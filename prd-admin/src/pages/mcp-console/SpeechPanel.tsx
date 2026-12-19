@@ -9,6 +9,7 @@ import { AudioAssetPlayer } from '@/components/assets/AudioAssetPlayer';
 import { generateSpeech, getSpeechCapabilities, getSpeechRun, getSpeechSettings, listSpeechPresets, listSpeechRuns, saveSpeechPreset } from '@/services/real/mcpSpeech';
 import type { SpeechCapabilities, SpeechPreset, SpeechRun, SpeechSettings } from '@/services/contracts/mcpSpeech';
 import { toast } from '@/lib/toast';
+import { speechQuotaSummary } from '@/lib/speechQuota';
 import { useAuthStore } from '@/stores/authStore';
 import { EMPTY_SPEECH_DRAFT, applySpeechPreset, isSpeechRunActive, repeatSpeechRun, selectSpeechProfile, speechDraftIssue, speechRunRequest } from './speechForm';
 import { SpeechSettingsPanel } from './SpeechSettingsPanel';
@@ -86,6 +87,16 @@ export function SpeechPanel({ refreshToken }: { refreshToken: number }) {
 
   const visibleRuns = focusedRun && !runs.some(run => run.id === focusedRun.id) ? [focusedRun, ...runs] : runs;
   const hasActiveRuns = visibleRuns.some(isSpeechRunActive);
+  const hadActiveRuns = useRef(false);
+  useEffect(() => {
+    if (hadActiveRuns.current && !hasActiveRuns) {
+      const gen = generation.current;
+      void getSpeechCapabilities().then(result => {
+        if (gen === generation.current && result.success && result.data) setCapabilities(result.data);
+      }).catch(() => { /* 保留上次额度，可随时手动刷新 */ });
+    }
+    hadActiveRuns.current = hasActiveRuns;
+  }, [hasActiveRuns]);
   useEffect(() => {
     if (!hasActiveRuns) return;
     let disposed = false;
@@ -111,6 +122,14 @@ export function SpeechPanel({ refreshToken }: { refreshToken: number }) {
   }, [loadedFocusId]);
 
   const profile = capabilities?.profiles.find(item => item.id === draft.profileId);
+  const quota = profile?.quota;
+  useEffect(() => {
+    if (!quota) return;
+    const next = Math.min(Date.parse(quota.resetsAt), quota.expandedUntil ? Date.parse(quota.expandedUntil) : Infinity);
+    if (!Number.isFinite(next) || next <= Date.now()) return;
+    const timer = setTimeout(() => void refresh(), next - Date.now() + 1000);
+    return () => clearTimeout(timer);
+  }, [quota, refresh]);
   const selectedPreset = presets.find(item => item.id === presetId);
   const issue = speechDraftIssue(draft, profile);
   const generate = async () => {
@@ -159,6 +178,8 @@ export function SpeechPanel({ refreshToken }: { refreshToken: number }) {
   const matchingRuns = visibleRuns.filter(run => (!statusFilter || run.status === statusFilter) &&
     (!query.trim() || `${run.title} ${run.text}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
   const characterCount = Array.from(draft.text).length;
+  const partCount = profile && characterCount <= (profile.maxRequestChars ?? profile.maxTextChars)
+    ? Math.ceil(characterCount / profile.maxTextChars) : 0;
   const repeat = (run: SpeechRun) => { setDraft(repeatSpeechRun(run)); setPresetId(''); navigateWorkspace(false); };
 
   if (loading) return <div className="speech-studio-loading"><MapSectionLoader text="正在读取当前环境的语音能力" /></div>;
@@ -209,9 +230,19 @@ export function SpeechPanel({ refreshToken }: { refreshToken: number }) {
             <div className="speech-page-heading"><h2>让文字，自然开口。</h2><p>写下要说的话，选好声音，即可生成专属音频。</p></div>
             {!capabilities?.profiles.length ? <div className="speech-empty"><Volume2 size={30} /><h3>当前环境尚未配置语音能力</h3><p>{settings?.canManage ? '在环境配置中添加语音能力，绑定可用的模型池与音色。' : '请联系管理员配置语音模型与音色。已有历史和音频资产仍可查阅。'}</p><Button size="sm" className="speech-control" onClick={() => navigateWorkspace(true)}>查看语音历史</Button></div> : <>
               <Field label="成品名称（选填）"><input className="speech-input" value={draft.title} onChange={event => setDraft(current => ({ ...current, title: event.target.value }))} placeholder="为这次表达起个名字" /></Field>
-              <div className="speech-script-label"><span>朗读文本</span><span>{characterCount}{profile ? ` / ${profile.maxTextChars}` : ' 字'}</span></div>
-              <div className="speech-script-editor"><textarea aria-label="需要朗读的文字" value={draft.text} onChange={event => setDraft(current => ({ ...current, text: event.target.value }))} placeholder="粘贴讲稿、产品介绍或希望朗读的文字。" /><p>按原文朗读，保留你的表达。</p></div>
-              <div className="speech-generate-row"><span><FileAudio size={16} />{characterCount} 字</span><Button variant="primary" className="speech-generate-button" disabled={submitting || !!issue} onClick={() => void generate()}>{submitting ? <MapSpinner size={18} /> : <AudioLines size={18} />}{submitting ? '正在提交语音任务' : '生成语音'}</Button></div>
+              <div className="speech-script-label"><span>朗读文本</span><span>{characterCount}{profile ? ` / ${profile.maxRequestChars ?? profile.maxTextChars}` : ' 字'}</span></div>
+              <div className="speech-script-editor"><textarea aria-label="需要朗读的文字" value={draft.text} onChange={event => setDraft(current => ({ ...current, text: event.target.value }))} placeholder="粘贴讲稿、产品介绍或希望朗读的文字。" />
+                <p>{partCount > 1 ? `自动分 ${partCount} 段，合成一份音频。按次计费时每段分别计费。` : '按原文朗读，保留你的表达。'}</p>
+              </div>
+              {quota && <p className="mt-2 text-xs leading-5" style={{ color: 'var(--speech-secondary)' }}>
+                {speechQuotaSummary(quota)}
+                {characterCount > quota.remaining && <span className="block" style={{ color: 'var(--semantic-warning-text)' }}>还差 {(characterCount - quota.remaining).toLocaleString()} 字，可联系管理员扩容。</span>}
+              </p>}
+              <div className="speech-generate-row"><span><FileAudio size={16} />{characterCount} 字</span>
+                {quota && characterCount > quota.remaining && !issue
+                  ? <Button className="speech-control" disabled={refreshing} onClick={() => void refresh()}><RefreshCw size={16} />刷新额度</Button>
+                  : <Button variant="primary" className="speech-generate-button" disabled={submitting || !!issue} onClick={() => void generate()}>{submitting ? <MapSpinner size={18} /> : <AudioLines size={18} />}{submitting ? '正在提交语音任务' : '生成语音'}</Button>}
+              </div>
               {issue && <p className="speech-form-help" role="status">{issue}</p>}
             </>}
             {!!visibleRuns.length && <section className="speech-recent"><h3>最近生成</h3><SpeechResultCard run={visibleRuns[0]} onOpen={() => navigateWorkspace(true, visibleRuns[0].id)} /></section>}
@@ -237,7 +268,7 @@ export function SpeechPanel({ refreshToken }: { refreshToken: number }) {
               {!showPresetEditor ? <Button className="speech-control" size="sm" disabled={!profile} onClick={() => setShowPresetEditor(true)}>保存为预设</Button> : <div className="speech-preset-editor"><input aria-label="声音预设名称" className="speech-input" value={presetName} onChange={event => setPresetName(event.target.value)} placeholder="为这组声音配置命名" /><Button className="speech-control" size="sm" disabled={savingPreset || !profile} onClick={() => void savePreset()}>{savingPreset ? <MapSpinner size={14} /> : <Save size={14} />}{selectedPreset ? '更新预设' : '保存预设'}</Button>{selectedPreset && <Button className="speech-control" size="sm" onClick={() => { setPresetId(''); setPresetName(''); }}>另存为</Button>}</div>}
               {presetError && <SpeechAlert>{presetError}</SpeechAlert>}
             </div>
-            <div className="speech-scope-note"><p>当前支持原文朗读</p><p>语音可用范围与参数由环境配置管理。</p>{profile && <p>单次 {profile.maxTextChars} 字 · 每日 {profile.dailyCharacterQuota} 字 · 并发 {profile.maxConcurrentRuns}</p>}</div>
+            <div className="speech-scope-note"><p>当前支持原文朗读</p><p>语音可用范围与参数由环境配置管理。</p>{profile && <p>每段 {profile.maxTextChars} 字 · 每日 {profile.dailyCharacterQuota} 字 · 并发 {profile.maxConcurrentRuns}</p>}</div>
           </>}
         </aside>
       </>}
@@ -299,6 +330,7 @@ function SpeechRunDetails({ run, profiles, onRepeat }: { run: SpeechRun; profile
       {run.userId && <div><dt>使用者</dt><dd>{owner || run.userId}</dd></div>}
       {run.usageSourceName && <div><dt>使用来源</dt><dd>{run.usageSourceName}</dd></div>}
       {billing && <div><dt>计费模式</dt><dd>{billing}</dd></div>}
+      {run.segments && run.segments.length > 1 && <div><dt>合成段数</dt><dd>{run.segments.length} 段</dd></div>}
       <div><dt>音色</dt><dd>{voice?.name || run.voiceId}</dd></div>
       {!!voice?.languages.length && <div><dt>语言</dt><dd>{voice.languages.join(' / ')}</dd></div>}
       <div><dt>声音配置</dt><dd>{run.speed}× · {run.format.toUpperCase()}</dd></div>

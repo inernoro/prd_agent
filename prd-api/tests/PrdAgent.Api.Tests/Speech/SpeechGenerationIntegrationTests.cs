@@ -106,6 +106,117 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task QuotaChangesKeepExistingVoicesAndOnlyExpandSelectedAccounts()
+    {
+        var profile = await ConfigureAsync("doubao-tts");
+        var settings = await service.GetSettingsAsync();
+        await db.SpeechSettings.UpdateOneAsync(x => x.Id == settings.Id,
+            Builders<SpeechSettings>.Update.Set("Profiles.0.DailyCharacterQuota", 500));
+        Assert.Equal(2000, (await service.GetSettingsAsync()).Profiles.Single().DailyCharacterQuota);
+        profile.DailyCharacterQuota = 1999;
+        await Assert.ThrowsAsync<SpeechException>(() => service.SaveSettingsAsync(settings.Revision, [profile], [], "admin"));
+        profile.DailyCharacterQuota = 2500;
+        var rule = new SpeechQuotaRule { ProfileId = profile.Id,
+            Expansion = new() { Scope = "users", UserIds = ["target-user"], Multiplier = 5, Duration = "7d" } };
+        var missing = await Assert.ThrowsAsync<SpeechException>(() => service.SaveSettingsAsync(settings.Revision, [profile], [rule], "admin"));
+        Assert.Equal("QUOTA_USER_INVALID", missing.Code);
+        await db.Users.InsertOneAsync(new User { UserId = "target-user", Username = "target-user" });
+        var updated = await service.SaveSettingsAsync(settings.Revision, [profile], [rule], "admin");
+        Assert.Equal(settings.Profiles.Single().Revision, updated.Profiles.Single().Revision);
+        var saved = await service.GetSettingsAsync();
+        var entry = Assert.Single(saved.QuotaHistory);
+        Assert.Equal(("admin", 2000, 2500), (entry.OperatorId, entry.PreviousBase, entry.CurrentBase));
+        var until = saved.QuotaRules.Single().Expansion!.ExpiresAt;
+        Assert.NotNull(until);
+        Assert.Equal(12500, (await service.GetQuotasAsync(saved, "target-user"))[profile.Id].Daily);
+        Assert.Equal(2500, (await service.GetQuotasAsync(saved, "other"))[profile.Id].Daily);
+        Assert.DoesNotContain("target-user", JsonSerializer.Serialize(await service.GetCapabilitiesAsync("other")));
+        var unchanged = await service.SaveSettingsAsync(saved.Revision, saved.Profiles, null, "admin");
+        Assert.Equal(until, unchanged.QuotaRules.Single().Expansion!.ExpiresAt);
+        Assert.Single(unchanged.QuotaHistory);
+        var disabled = await service.SaveSettingsAsync(unchanged.Revision, unchanged.Profiles, [], "admin");
+        Assert.Equal(2500, (await service.GetQuotasAsync(disabled, "target-user"))[profile.Id].Daily);
+        Assert.Equal(2, disabled.QuotaHistory.Count);
+    }
+
+    [Fact]
+    public async Task LongTextMergesSegmentsAndReplaysWithoutAdditionalCharges()
+    {
+        var profile = SpeechCapabilityPolicyTests.Profile();
+        profile.MaxTextChars = 1000;
+        profile.DailyCharacterQuota = 2000;
+        var rule = new SpeechQuotaRule { ProfileId = profile.Id, Expansion = new() { Multiplier = 2, Scope = "all", Duration = "today" } };
+        var settings = await service.SaveSettingsAsync(0, [profile], [rule], "admin");
+        var request = new SpeechCreateRequest { Text = new string('甲', 999) + "𠀀" + new string('乙', 1100), ClientRequestId = "long" };
+        var (run, _) = await service.CreateAsync("owner", "client", request);
+        Assert.True(await service.ProcessNextAsync("worker"));
+        var finished = (await service.GetRunAsync("owner", run.Id))!;
+        Assert.True(finished.Status == SpeechRunStatus.Completed, finished.ErrorCode);
+        Assert.Single(storage.Objects);
+        Assert.Equal([1000, 1000, 100], finished.Segments.Select(s => s.Characters));
+        Assert.Equal(request.Text, string.Concat(sent.Select(r => r.RequestBody!["input"]!.GetValue<string>())));
+        Assert.Equal(3, sent.Select(r => r.Context!.RequestId).Distinct().Count());
+        Assert.All(sent, r => Assert.Equal(("owner", run.Id), (r.Context!.UserId, r.Context.RunId)));
+        var status = (await service.GetQuotasAsync(settings, "owner"))[profile.Id];
+        Assert.Equal((4000, 2100, 1900), (status.Daily, status.Used, status.Remaining));
+        Assert.True((await service.CreateAsync("owner", "client", request)).Deduplicated);
+        var over = await Assert.ThrowsAsync<SpeechException>(() => service.CreateAsync("owner", null, new() { Text = request.Text }));
+        Assert.Equal("SPEECH_QUOTA_EXCEEDED", over.Code);
+        Assert.Equal(3, sent.Count);
+    }
+
+    [Fact]
+    public async Task JoinLosslessSegmentsRegeneratesFlacTimeline()
+    {
+        // 24 kHz 单声道、100 ms 静音。合并后的 STREAMINFO 必须包含三段总样本数。
+        var clip = Convert.FromBase64String("ZkxhQwAAACIJAAkAAAALAAAMBdwA8AAACWDnCTh7JO6yjCG2DlubZjnvhAAALAwAAABMYXZmNjEuNy4xMDMBAAAAFAAAAGVuY29kZXI9TGF2ZjYxLjcuMTAz//hHCACyAAAAy1L/+GcIAV9WAAAAPzY=");
+        var joined = await SpeechAudioMedia.JoinAsync([clip, clip, clip], "flac");
+        var samples = System.Buffers.Binary.BinaryPrimitives.ReadUInt64BigEndian(joined.AsSpan(18, 8)) & 0xFFFFFFFFFUL;
+        Assert.Equal(7200UL, samples);
+    }
+
+    [Fact]
+    public async Task OnlySubmittedSegmentsCountAfterRefusal()
+    {
+        var profile = SpeechCapabilityPolicyTests.Profile();
+        profile.MaxTextChars = 3;
+        var settings = await service.SaveSettingsAsync(0, [profile]);
+        gateway.Setup(x => x.SendRawWithResolutionAsync(It.IsAny<GatewayRawRequest>(), It.IsAny<GatewayModelResolution>(), It.IsAny<CancellationToken>()))
+            .Callback<GatewayRawRequest, GatewayModelResolution, CancellationToken>((request, _, _) => sent.Add(request))
+            .ReturnsAsync(() => sent.Count == 1 ? upstream : new GatewayRawResponse { Success = false, ErrorCode = "PROVIDER_RATE_LIMIT_EXHAUSTED" });
+        var (run, _) = await service.CreateAsync("owner", null, new() { Text = "甲乙丙丁戊己庚" });
+        Assert.True(await service.ProcessNextAsync("worker"));
+        Assert.Equal(SpeechRunStatus.Failed, (await service.GetRunAsync("owner", run.Id))!.Status);
+        Assert.Equal(2, sent.Count);
+        Assert.Equal(3, (await service.GetQuotasAsync(settings, "owner"))[profile.Id].Used);
+        Assert.Empty(storage.Objects);
+    }
+
+    [Fact]
+    public async Task QuickCreationSwitchOnlyCountsSubsequentRequests()
+    {
+        var profile = await ConfigureAsync("doubao-tts");
+        var choice = new QuickCreationNarrationChoice(profile.Id, profile.Revision, "voice-a", "测试音色", 1);
+        await service.SynthesizeNarrationAsync("owner", "observe", choice, ["仅统计"], CancellationToken.None);
+        var settings = await service.GetSettingsAsync();
+        profile.DailyCharacterQuota = 2000;
+        settings = await service.SaveSettingsAsync(settings.Revision, [profile],
+            [new() { ProfileId = profile.Id, IncludeQuickCreation = true }], "admin");
+        await service.SynthesizeNarrationAsync("owner", "preview", choice, ["试听"], CancellationToken.None, previewOnly: true);
+        await service.SynthesizeNarrationAsync("owner", "charged", choice, [new string('甲', 1998)], CancellationToken.None);
+        var over = await Assert.ThrowsAsync<SpeechException>(() =>
+            service.SynthesizeNarrationAsync("owner", "over", choice, ["超"], CancellationToken.None, previewOnly: true));
+        Assert.Equal("SPEECH_QUOTA_EXCEEDED", over.Code);
+        Assert.Equal(3, sent.Count);
+        var status = (await service.GetQuotasAsync(settings, "owner"))[profile.Id];
+        Assert.Equal((2000, 0, 2001L, 2L), (status.Used, status.Remaining, status.QuickCreationCharacters, status.PreviewCharacters));
+        var summary = JsonSerializer.SerializeToElement(await service.GetQuickUsageAsync())[0];
+        Assert.Equal(2001, summary.GetProperty("narration").GetInt64());
+        Assert.Equal(1, summary.GetProperty("users").GetInt32());
+        Assert.Equal(2, summary.GetProperty("preview").GetInt64());
+    }
+
+    [Fact]
     public async Task SourceAndBillingFollowTheOriginalCallerAndExecutionPrice()
     {
         var profile = await ConfigureAsync("doubao-tts");
@@ -238,9 +349,13 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
         await service.SaveSettingsAsync(0, [first, second]);
 
         var quick = new QuickCreationNarrationService(service, storage, protection);
-        var api = new SpeechOpenApiController(service, new McpLoopbackSignal());
+        var api = new SpeechOpenApiController(service, new McpLoopbackSignal()) { ControllerContext = new()
+        {
+            HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim("boundUserId", "owner")], "ApiKey")) },
+        } };
         var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-        var options = JsonSerializer.SerializeToElement(await quick.GetOptionsAsync(), json);
+        var options = JsonSerializer.SerializeToElement(await quick.GetOptionsAsync("owner"), json);
         async Task<JsonElement> Catalog(string? voice = null, bool quickCreationOnly = false)
         {
             var response = Assert.IsType<OkObjectResult>(await api.Capabilities(voice, quickCreationOnly));
@@ -539,17 +654,17 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
     {
         var quota = new SpeechQuotaService(db);
         var profile = SpeechCapabilityPolicyTests.Profile();
-        profile.DailyCharacterQuota = 10;
+        profile.DailyCharacterQuota = 2000;
         profile.MaxConcurrentRuns = 10;
         var runs = Enumerable.Range(0, 20).Select(_ => new SpeechRun
         {
             Environment = "quota-test", OwnerUserId = "owner-a", ProfileId = profile.Id,
-            ProfileSnapshot = profile, CharacterCount = 3,
+            ProfileSnapshot = profile, CharacterCount = 600,
         }).ToList();
         var decisions = await Task.WhenAll(runs.Select(run => quota.ReserveAsync(run)));
         Assert.Equal(3, decisions.Count(x => x));
         var ledger = await db.SpeechQuotaLedgers.Find(FilterDefinition<SpeechQuotaLedger>.Empty).SingleAsync();
-        Assert.Equal(9, ledger.Characters);
+        Assert.Equal(1800, ledger.Characters);
         Assert.Equal(3, ledger.ActiveRuns);
         var admitted = runs.Where((_, index) => decisions[index]).ToList();
         await Task.WhenAll(admitted.SelectMany(run => new[] { quota.ReleaseAsync(run, true), quota.ReleaseAsync(run, true) }));
@@ -565,7 +680,7 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
         const string selectedVoice = "male-custom";
         var profile = SpeechCapabilityPolicyTests.Profile("doubao-tts");
         profile.Voices.Add(new() { Id = selectedVoice, Name = "渊博小叔" });
-        profile.DailyCharacterQuota = 200;
+        profile.DailyCharacterQuota = 2000;
         profile.MaxTextChars = 100;
         profile.MaxConcurrentRuns = 1;
         resolution = Resolution("doubao-tts");
@@ -598,7 +713,10 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
         Assert.Equal((owner, "sample", "map", "快速创作 · 配音试听"),
             (preview.UserId, preview.RunId, preview.SourceSystem, preview.AppCallerTitle));
         var ledger = await db.SpeechQuotaLedgers.Find(x => x.Id == ordinarySpeech.QuotaLedgerId).SingleAsync();
-        Assert.Equal(200, ledger.Characters);
+        Assert.Equal(owner, ledger.OwnerUserId);
+        Assert.Equal(2000, ledger.Characters);
+        Assert.Equal(257, ledger.QuickCreationCharacters);
+        Assert.Equal(2, ledger.PreviewCharacters);
         Assert.Equal(0, ledger.ActiveRuns);
         Assert.Empty(ledger.Reservations);
     }

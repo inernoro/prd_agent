@@ -43,7 +43,7 @@ public sealed class McpSpeechController(SpeechGenerationService speech, IAdminPe
     public async Task<IActionResult> Capabilities()
     {
         await RequireAsync(AdminPermissionCatalog.McpSpeechRead);
-        return Ok(ApiResponse<object>.Ok(await speech.GetCapabilitiesAsync()));
+        return Ok(ApiResponse<object>.Ok(await speech.GetCapabilitiesAsync(this.GetRequiredUserId())));
     }
 
     [HttpGet("settings")]
@@ -61,6 +61,8 @@ public sealed class McpSpeechController(SpeechGenerationService speech, IAdminPe
             catch (HttpRequestException) { directoryError = "网关模型目录暂不可用，请检查模型网关连接后刷新。"; }
         }
         return Ok(ApiResponse<object>.Ok(new { settings.Environment, settings.Revision, settings.Profiles, canManage = manage,
+            quotaRules = manage ? settings.QuotaRules : null, quotaHistory = manage ? settings.QuotaHistory : null,
+            quickUsage = manage ? await speech.GetQuickUsageAsync() : null,
             modelPools = pools.Select(x => new { id = x.Code, name = x.Name }), directoryError }));
     }
 
@@ -68,13 +70,15 @@ public sealed class McpSpeechController(SpeechGenerationService speech, IAdminPe
     {
         public long Revision { get; set; }
         public List<SpeechProfile> Profiles { get; set; } = new();
+        public List<SpeechQuotaRule>? QuotaRules { get; set; }
     }
 
     [HttpPut("settings")]
     public async Task<IActionResult> SaveSettings([FromBody] SaveSettingsRequest request)
     {
         await RequireAsync(AdminPermissionCatalog.McpSpeechManage);
-        return Ok(ApiResponse<object>.Ok(await speech.SaveSettingsAsync(request.Revision, request.Profiles)));
+        return Ok(ApiResponse<object>.Ok(await speech.SaveSettingsAsync(request.Revision, request.Profiles,
+            request.QuotaRules, this.GetRequiredUserId())));
     }
 
     [HttpGet("presets")]

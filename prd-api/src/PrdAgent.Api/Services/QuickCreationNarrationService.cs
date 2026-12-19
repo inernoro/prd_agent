@@ -17,11 +17,14 @@ public sealed class QuickCreationNarrationService(
     private static readonly JsonSerializerOptions Json = QuickCreationBrowserPlayback.CompactJsonOptions;
     private static readonly string SampleText = "大家好，接下来用一个简短的故事，和你一起了解今天的重点。";
 
-    public async Task<object?> GetOptionsAsync()
+    public async Task<object?> GetOptionsAsync(string owner)
     {
-        var profiles = (await speech.GetQuickCreationProfilesAsync()).Select(entry => new
+        var settings = await speech.GetSettingsAsync();
+        var quotas = await speech.GetQuotasAsync(settings, owner);
+        var profiles = SpeechVoiceCatalog.Read(settings.Profiles, quickCreationOnly: true).Select(entry => new
         {
             profileId = entry.Profile.Id, profileRevision = entry.Profile.Revision, profileName = entry.Profile.Name,
+            quota = quotas[entry.Profile.Id],
             DefaultVoiceId = entry.PreferredVoiceId,
             entry.Profile.MinSpeed, entry.Profile.MaxSpeed,
             voices = entry.Voices.Select(voice => new { voice.Id, voice.Name, voice.Recommended }).ToArray(),
@@ -29,7 +32,7 @@ public sealed class QuickCreationNarrationService(
         if (profiles.FirstOrDefault() is not { } selected) return null;
         return new
         {
-            selected.profileId, selected.profileRevision, selected.profileName, selected.DefaultVoiceId,
+            selected.profileId, selected.profileRevision, selected.profileName, selected.DefaultVoiceId, selected.quota,
             selected.MinSpeed, selected.MaxSpeed, selected.voices, profiles,
         };
     }

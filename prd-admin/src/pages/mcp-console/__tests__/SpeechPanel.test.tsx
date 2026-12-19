@@ -9,6 +9,10 @@ import type { SpeechProfile, SpeechRun } from '@/services/contracts/mcpSpeech';
 
 const services = vi.hoisted(() => ({ getSpeechCapabilities: vi.fn(), getSpeechRun: vi.fn(), listSpeechRuns: vi.fn(), listSpeechPresets: vi.fn(), getSpeechSettings: vi.fn(), generateSpeech: vi.fn(), saveSpeechPreset: vi.fn(), saveSpeechSettings: vi.fn() }));
 vi.mock('@/services/real/mcpSpeech', () => services);
+vi.mock('@/components/UserSearchSelect', () => ({
+  UserSearchSelect: ({ onChange, value }: { onChange: (id: string) => void; value: string }) =>
+    <button onClick={() => onChange(value ? '' : 'member')}>{value || '添加使用者'}</button>,
+}));
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: (select: (state: unknown) => unknown) => select({ user: { userId: 'user-1', displayName: '小何' } }),
 }));
@@ -150,6 +154,63 @@ const clickStudioButton = async (prefix: string) => act(async () => {
   const button = [...host.querySelectorAll('button')].find(item => item.textContent?.startsWith(prefix));
   expect(button).toBeTruthy();
   button!.click();
+});
+
+it('普通用户看见自己的额度及分段计费提示，无法进入额度管理', async () => {
+  services.getSpeechCapabilities.mockResolvedValue(ok({ environment: 'preview', profiles: [{
+    ...profile, maxTextChars: 1000, maxRequestChars: 16000, dailyCharacterQuota: 4000,
+    quota: { base: 2000, daily: 4000, used: 200, remaining: 3800, resetsAt: new Date(Date.now() + 3600000).toISOString() },
+  }] }));
+  await render();
+  await editStudioText('甲'.repeat(2099) + '𠀀');
+  expect(host.textContent).toContain('今日已用 200 字');
+  expect(host.textContent).toContain('剩余 3,800 字');
+  expect(host.textContent).toContain('自动分 3 段');
+  expect(host.textContent).toContain('每段分别计费');
+  expect(host.querySelector<HTMLButtonElement>('.speech-generate-button')!.disabled).toBe(false);
+  expect(host.textContent).not.toContain('扩大每日额度');
+  await editStudioText('甲'.repeat(3801));
+  expect(host.textContent).toContain('还差 1 字');
+  expect(host.querySelector('.speech-generate-button')).toBeNull();
+  await clickStudioButton('刷新额度');
+  expect(services.generateSpeech).not.toHaveBeenCalled();
+  expect(host.querySelector('textarea')!.value.length).toBe(3801);
+});
+
+it('管理员扩容先选用户，校验保底，允许自定义倍数和独立开启快速创作扣量', async () => {
+  const target = { ...profile, protocol: 'doubao-tts', dailyCharacterQuota: 2000 };
+  services.getSpeechSettings.mockResolvedValue(ok({ environment: 'preview', revision: 4, profiles: [target], canManage: true,
+    quickUsage: [{ profileId: target.id, users: 2, narration: 315, preview: 10 }] }));
+  services.saveSpeechSettings.mockResolvedValue(ok({}));
+  await render();
+  await clickStudioButton('环境配置');
+  const input = async (el: HTMLInputElement | HTMLSelectElement, text: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')!.set!.call(el, text);
+    el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+  });
+  const switches = host.querySelectorAll<HTMLButtonElement>('[role=switch]');
+  expect(switches[0].getAttribute('aria-checked')).toBe('false');
+  expect(switches[1].getAttribute('aria-checked')).toBe('false');
+  expect(host.textContent).toContain('今日共 2 人，配音 315 字，试听 10 字');
+  const daily = host.querySelector<HTMLInputElement>('input[min="2000"]')!;
+  await input(daily, '1999');
+  await clickStudioButton('保存当前环境配置');
+  expect(services.saveSpeechSettings).not.toHaveBeenCalled();
+  await input(daily, '2000');
+  await act(async () => switches[0].click());
+  await clickStudioButton('保存当前环境配置');
+  expect(services.saveSpeechSettings).not.toHaveBeenCalled();
+  await clickStudioButton('添加使用者');
+  await input(host.querySelector('option[value=custom]')!.closest('select')!, 'custom');
+  await input(host.querySelector('input[min="2"]')!, '3');
+  await input(host.querySelector('option[value="7d"]')!.closest('select')!, '7d');
+  await act(async () => switches[1].click());
+  expect(host.textContent).toContain('每人每天 6,000 字');
+  await clickStudioButton('保存当前环境配置');
+  expect(services.saveSpeechSettings).toHaveBeenCalledWith({ revision: 4, profiles: [target], quotaRules: [{
+    profileId: target.id, includeQuickCreation: true,
+    expansion: expect.objectContaining({ multiplier: 3, scope: 'users', userIds: ['member'], duration: '7d' }),
+  }] });
 });
 
 it('工作台和历史切换保留原稿，浏览操作不提交生成预设或配置', async () => {

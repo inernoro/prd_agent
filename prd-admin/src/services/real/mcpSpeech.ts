@@ -9,4 +9,4 @@ export const generateSpeech = (body: SpeechRunInput) => apiRequest<SpeechRun>(`$
 export const listSpeechPresets = () => apiRequest<{ items: SpeechPreset[] }>(`${base}/presets`);
 export const saveSpeechPreset = (body: SpeechPresetInput) => apiRequest<SpeechPreset>(`${base}/presets`, { method: 'POST', body });
 export const getSpeechSettings = () => apiRequest<SpeechSettings>(`${base}/settings`);
-export const saveSpeechSettings = (body: Pick<SpeechSettings, 'profiles' | 'revision'>) => apiRequest<SpeechSettings>(`${base}/settings`, { method: 'PUT', body });
+export const saveSpeechSettings = (body: Pick<SpeechSettings, 'profiles' | 'revision' | 'quotaRules'>) => apiRequest<SpeechSettings>(`${base}/settings`, { method: 'PUT', body });

@@ -6,6 +6,44 @@ export interface SpeechVoice {
   previewUrl?: string;
 }
 
+export interface SpeechQuotaStatus {
+  base: number;
+  daily: number;
+  used: number;
+  remaining: number;
+  resetsAt: string;
+  expandedUntil?: string | null;
+  includeQuickCreation: boolean;
+  quickCreationCharacters: number;
+  previewCharacters: number;
+}
+
+export interface SpeechQuotaExpansion {
+  scope: 'all' | 'users';
+  userIds: string[];
+  multiplier: number;
+  duration: 'today' | '7d' | '30d' | 'permanent';
+  expiresAt?: string | null;
+  renew?: boolean;
+}
+
+export interface SpeechQuotaRule {
+  profileId: string;
+  includeQuickCreation: boolean;
+  expansion?: SpeechQuotaExpansion | null;
+}
+
+export interface SpeechQuotaChange {
+  operatorId: string;
+  changedAt: string;
+  profileId: string;
+  profileName: string;
+  previousBase?: number;
+  currentBase?: number;
+  previousRule?: SpeechQuotaRule;
+  currentRule?: SpeechQuotaRule;
+}
+
 export interface SpeechProfile {
   id: string;
   name: string;
@@ -18,6 +56,8 @@ export interface SpeechProfile {
   unavailableReason?: string;
   isDefault: boolean;
   maxTextChars: number;
+  maxRequestChars?: number;
+  quota?: SpeechQuotaStatus;
   voices: SpeechVoice[];
   formats: string[];
   supportsInstructions: boolean;
@@ -98,9 +138,13 @@ export interface SpeechRun {
   environment?: string;
   characterCount?: number;
   providerUsage?: Record<string, number>;
+  segments?: Array<{ characters: number; logId?: string; billingMode?: string }>;
 }
 
 export interface SpeechSettings extends SpeechCapabilities {
+  quotaRules?: SpeechQuotaRule[];
+  quotaHistory?: SpeechQuotaChange[];
+  quickUsage?: Array<{ profileId: string; users: number; narration: number; preview: number }>;
   canManage: boolean;
   revision: number;
   directoryError?: string;

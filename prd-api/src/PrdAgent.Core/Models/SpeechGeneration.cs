@@ -11,8 +11,31 @@ public sealed class SpeechSettings
     public string Environment { get; set; } = string.Empty;
     public long Revision { get; set; }
     public List<SpeechProfile> Profiles { get; set; } = new();
+    // 用户名单只随管理员设置传输，不进入公共音色目录、预设或任务快照。
+    public List<SpeechQuotaRule> QuotaRules { get; set; } = new();
+    [JsonIgnore] public List<SpeechQuotaChange> QuotaHistory { get; set; } = new();
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
+
+public sealed class SpeechQuotaRule
+{
+    public string ProfileId { get; set; } = string.Empty;
+    public bool IncludeQuickCreation { get; set; }
+    public SpeechQuotaExpansion? Expansion { get; set; }
+}
+
+public sealed class SpeechQuotaExpansion
+{
+    public string Scope { get; set; } = string.Empty;
+    public List<string> UserIds { get; set; } = new();
+    public int Multiplier { get; set; }
+    public string Duration { get; set; } = string.Empty;
+    public DateTime? ExpiresAt { get; set; }
+    public bool Renew { get; set; }
+}
+
+public sealed record SpeechQuotaChange(string OperatorId, DateTime ChangedAt, string ProfileId, string ProfileName,
+    int? PreviousBase, int? CurrentBase, SpeechQuotaRule? PreviousRule, SpeechQuotaRule? CurrentRule);
 
 public sealed class SpeechProfile
 {
@@ -123,6 +146,8 @@ public sealed class SpeechRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     [JsonIgnore] public string? AgentApiKeyId { get; set; }
     public string? UsageSource { get; set; }
     public string? BillingMode { get; set; }
+    public List<SpeechSegmentUsage> Segments { get; set; } = new();
+    [JsonIgnore] public int? SubmittedCharacters { get; set; }
     public string Environment { get; set; } = string.Empty;
     [JsonIgnore] public string? DeploymentSlug { get; set; }
     [JsonIgnore] public string? WorkerId { get; set; }
@@ -164,6 +189,8 @@ public sealed class SpeechRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     [JsonIgnore] public bool QuotaRefundRequested { get; set; }
 }
 
+public sealed record SpeechSegmentUsage(int Characters, string? LogId, string? BillingMode, Dictionary<string, long>? ProviderUsage);
+
 public static class SpeechRunStatus
 {
     public const string Queued = "queued";
@@ -181,8 +208,13 @@ public static class SpeechRunStatus
 public sealed class SpeechQuotaLedger
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string? OwnerUserId { get; set; }
+    public string? Environment { get; set; }
+    public string? ProfileId { get; set; }
     public string Day { get; set; } = string.Empty;
     public int Characters { get; set; }
+    public long QuickCreationCharacters { get; set; }
+    public long PreviewCharacters { get; set; }
     public int ActiveRuns { get; set; }
     public Dictionary<string, SpeechQuotaReservation> Reservations { get; set; } = new();
 }

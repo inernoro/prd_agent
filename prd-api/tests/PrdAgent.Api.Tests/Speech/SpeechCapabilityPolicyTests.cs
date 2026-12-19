@@ -20,6 +20,41 @@ public sealed class SpeechCapabilityPolicyTests
     };
 
     [Fact]
+    public void TemporaryExpansionExpiresAndDoesNotRenewDuringUnrelatedSaves()
+    {
+        var profile = Profile();
+        var now = new DateTime(2026, 2, 3, 21, 0, 0, DateTimeKind.Utc);
+        Assert.Equal(20000, SpeechQuotaPolicy.Resolve(profile, null, "owner", now).Daily);
+        profile.DailyCharacterQuota = 40;
+        Assert.Equal(2000, SpeechQuotaPolicy.Resolve(profile, null, "owner", now).Daily);
+        profile.DailyCharacterQuota = 2000;
+        var rule = new SpeechQuotaRule { ProfileId = profile.Id, Expansion = new() {
+            Scope = "all", Duration = "today", Multiplier = 3, ExpiresAt = now.AddYears(1) } };
+        SpeechQuotaPolicy.Normalize(rule, profile, null, now);
+        var tomorrow = now.Date.AddDays(1);
+        Assert.Equal(tomorrow, rule.Expansion.ExpiresAt);
+        Assert.Equal(6000, SpeechQuotaPolicy.Resolve(profile, rule, "owner", now).Daily);
+        var next = new SpeechQuotaRule { ProfileId = profile.Id, IncludeQuickCreation = true,
+            Expansion = new() { Scope = "all", Duration = "today", Multiplier = 3 } };
+        SpeechQuotaPolicy.Normalize(next, profile, rule, tomorrow);
+        Assert.Equal(2000, SpeechQuotaPolicy.Resolve(profile, next, "owner", tomorrow).Daily);
+        next.Expansion.Renew = true;
+        SpeechQuotaPolicy.Normalize(next, profile, rule, tomorrow);
+        Assert.Equal(tomorrow.AddDays(1), next.Expansion.ExpiresAt);
+        next.Expansion.Duration = "30d";
+        SpeechQuotaPolicy.Normalize(next, profile, rule, now);
+        Assert.Equal(now.AddDays(30), next.Expansion.ExpiresAt);
+        next.Expansion.Duration = "permanent";
+        SpeechQuotaPolicy.Normalize(next, profile, rule, now);
+        Assert.Null(next.Expansion.ExpiresAt);
+        next.Expansion.Multiplier = 5001;
+        Assert.Throws<SpeechException>(() => SpeechQuotaPolicy.Normalize(next, profile, rule, now));
+        next.Expansion.Multiplier = 2;
+        next.Expansion.Scope = "users";
+        Assert.Throws<SpeechException>(() => SpeechQuotaPolicy.Normalize(next, profile, rule, now));
+    }
+
+    [Fact]
     public void CatalogPreservesEveryQuickCreationVoiceAndItsProfileAcrossSearches()
     {
         const string xiaohe = "zh_female_wanwanxiaohe_moon_bigtts";
