@@ -1,3 +1,4 @@
+import { FolderArtwork } from '@/components/design/FolderArtwork';
 import { AssetSourceFilter } from '@/components/workspace/AssetSourceFilter';
 import { WorkspaceSearch } from '@/components/workspace/Workspace';
 import { useEffect, useState, useMemo } from 'react';
@@ -78,7 +79,7 @@ export default function MobileAssetsPage() {
           </div>
         ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-40 gap-2">
-            <FolderOpen size={32} className="text-token-muted" />
+            <FolderArtwork empty />
             {(query || sourceFilter) && <button type="button" className="ws-link" onClick={()=>{setQuery('');setSourceFilter('');}}>清除筛选</button>}
             <div className="text-[14px] text-token-secondary">
               {query || sourceFilter ? '没有匹配的资源' : activeTab === 'all' ? '还没有任何资产' : '该分类下暂无内容'}

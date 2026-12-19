@@ -66,6 +66,17 @@ describe('VOC progressive resources', () => {
     expect(services.trend).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps one mobile progress indicator while the map and insights are both pending', async () => {
+    window.innerWidth = 320;
+    window.dispatchEvent(new Event('resize'));
+    services.map.mockReturnValue(new Promise(() => {}));
+    services.insights.mockReturnValue(new Promise(() => {}));
+    await act(async () => root.render(<InsightsPanel from="2026-11-04T00:00:00Z" />));
+    expect(host.querySelectorAll('[aria-busy="true"][aria-label]')).toHaveLength(1);
+    expect(host.textContent).not.toContain('等待监测数据');
+    expect(host.textContent).not.toContain('ribbon');
+  });
+
   it('shows elapsed progress and changes timeout into a recoverable section error', async () => {
     vi.useFakeTimers();
     try {

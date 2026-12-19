@@ -319,6 +319,25 @@ def _build_single_pass_filter_complex(
     return ";".join(parts)
 
 
+MIN_CUE_LEAD_SEC = 0.8
+
+
+class CueTimingError(ValueError):
+    """时间轴需要修正，不能作为缺少编码器降级。"""
+
+
+def check_action_timing(cues, action_times):
+    """每次真实操作都要落在提前显示的操作提示内。结果截图不能代替预告。"""
+    intents = [c for c in cues if c.get("phase") == "intent"]
+    for cue in intents:
+        if "actionSec" in cue and not (cue["startSec"] + MIN_CUE_LEAD_SEC - 1e-6
+                                       <= cue["actionSec"] <= cue["endSec"]):
+            raise CueTimingError(f'{cue["startSec"]:g} 秒的操作提示被裁短，请保留操作前的阅读时间。')
+    for at in action_times:
+        if not any(c["startSec"] + MIN_CUE_LEAD_SEC - 1e-6 <= at <= c["endSec"] for c in intents):
+            raise CueTimingError(f"{at:g} 秒的操作缺少提前提示，请用 stepClick 或 withActionCue 录制。")
+
+
 def compact_and_transcode(
     clips: list[tuple[Path, float, float]],
     output: Path,
@@ -331,6 +350,7 @@ def compact_and_transcode(
     chapters: list[dict] | None = None,
     scene_switches: list[dict] | None = None,
     subtitles: list[dict] | None = None,
+    action_times: list[float] | None = None,
     overwrite: bool = False,
 ) -> dict:
     """核心剪辑与转码管线：可供 CLI 与 archive_report.py / harness 共同调用。"""
@@ -401,6 +421,19 @@ def compact_and_transcode(
         for seg_start, seg_end in kept:
             clips_segments.append((in_idx, eff_start + seg_start, eff_start + seg_end))
 
+    # 在写出 MP4 之前用成片时间检查。首屏裁白、去静帧或下一步字幕都可能吞掉预告。
+    def mapped(t):
+        return remap_timestamp(float(t), global_kept_for_first_clip)
+
+    intents = []
+    for cue in subtitles or []:
+        if cue.get("phase") != "intent" or not str(cue.get("text") or "").strip():
+            continue
+        if cue.get("rawActionSec") is not None:
+            intents.append(dict(phase="intent", startSec=mapped(cue["rawStartSec"]),
+                                actionSec=mapped(cue["rawActionSec"]), endSec=mapped(cue["rawEndSec"])))
+    mapped_actions = [mapped(t) for t in action_times or []]
+    check_action_timing(intents, mapped_actions)
     filter_complex = _build_single_pass_filter_complex(clips_segments)
     input_args: list[str] = []
     for src in unique_inputs:
@@ -518,6 +551,8 @@ def compact_and_transcode(
             "rawStartSec": round(raw_s, 2),
             "status": str(cue.get("status") or "pass"),
         }
+        if entry["phase"] == "intent" and cue.get("rawActionSec") is not None:
+            entry["actionSec"] = mapped(cue["rawActionSec"])
         if cue.get("stepNo") is not None:
             entry["stepNo"] = cue.get("stepNo")
         if cue.get("shotName"):
@@ -540,7 +575,7 @@ def compact_and_transcode(
                     "phase": "verify",
                     "badge": f"步骤 {idx + 1} · 重点核验",
                     "text": str(ch.get("label") or ch.get("name") or f"步骤 {idx + 1}"),
-                    "startSec": round(max(0.0, s_sec - 0.35), 2),
+                    "startSec": round(max(0.0, s_sec), 2),
                     "endSec": round(min(compact_duration, max(s_sec + 0.9, next_s)), 2),
                     "shotName": str(ch.get("name") or ""),
                     "status": "pass",
@@ -558,8 +593,9 @@ def compact_and_transcode(
         min_end = min(round(compact_duration, 2), round(item["startSec"] + 0.75, 2))
         target_end = max(item["endSec"], min_end)
         if idx + 1 < len(remapped_subtitles) and next_start > item["startSec"] + 0.25:
-            target_end = min(target_end, round(next_start - 0.02, 2))
+            target_end = min(target_end, next_start)
         item["endSec"] = round(max(item["startSec"] + 0.2, min(compact_duration, target_end)), 2)
+    check_action_timing(remapped_subtitles, mapped_actions)
 
     meta = {
         "output": str(output),
@@ -639,6 +675,7 @@ def main(argv: list[str] | None = None) -> int:
         chapters: list[dict] = []
         scene_switches: list[dict] = []
         subtitles: list[dict] = []
+        action_times = []
         if args.timeline and args.timeline.is_file():
             tl = json.loads(args.timeline.read_text(encoding="utf-8"))
             for item in tl.get("preserveRanges") or []:
@@ -646,6 +683,7 @@ def main(argv: list[str] | None = None) -> int:
             chapters = list(tl.get("chapters") or [])
             scene_switches = list(tl.get("sceneSwitches") or [])
             subtitles = list(tl.get("subtitles") or [])
+            action_times = list(tl.get("actionTimes") or [])
 
         meta = compact_and_transcode(
             clips,
@@ -658,8 +696,11 @@ def main(argv: list[str] | None = None) -> int:
             chapters=chapters,
             scene_switches=scene_switches,
             subtitles=subtitles,
+            action_times=action_times,
             overwrite=args.overwrite,
         )
+    except CueTimingError as error:
+        parser.exit(3, f"录屏字幕时序不合格：{error}\n")
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"无法生成录屏：{error}\n")
 

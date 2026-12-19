@@ -130,6 +130,34 @@ export async function sceneSwitch(page, pageTitle, { system = '', crossSystem, u
   if (inferred) meta.lastScene = inferred;
 }
 
+// 自带录屏的桌面与移动会话共用时钟。只记录操作时刻，不收集按键、输入内容或页面数据。
+async function startRecordingTimeline(ctx, touch) {
+  await installRecordingPointer(ctx, { touch });
+  const meta = {
+    device: touch ? 'mobile' : 'desktop',
+    chapters: [], preserveRanges: [], sceneSwitches: [], subtitles: [], actionTimes: [],
+    activeIntent: null, lastScene: null,
+  };
+  await ctx.exposeBinding('__acceptanceActionTime', (_, atMs) => {
+    if (Number.isSafeInteger(atMs) && atMs >= meta.startedAt) {
+      meta.actionTimes.push((atMs - meta.startedAt) / 1000);
+    }
+  });
+  await ctx.addInitScript(() => {
+    const record = event => {
+      if (event.isTrusted && (event.type === 'pointerdown' || event.key === 'Escape' || event.key === 'Enter')) {
+        // 使用事件发生时间。跨进程回调到达时，驱动可能已开始展示下一条字幕。
+        const atMs = Math.floor(performance.timeOrigin + event.timeStamp);
+        void window.__acceptanceActionTime(atMs).catch(() => {});
+      }
+    };
+    window.addEventListener('pointerdown', record, { capture: true, passive: true });
+    window.addEventListener('keydown', record, { capture: true, passive: true });
+  });
+  meta.startedAt = Date.now();
+  contextVideoMeta.set(ctx, meta);
+}
+
 function attachSceneTracker(page, meta) {
   page.on('framenavigated', (frame) => {
     if (frame !== page.mainFrame()) return;
@@ -228,19 +256,7 @@ export async function launch(cfg, opts = {}) {
       throw err;
     }
   }
-  if (activeVideoDir) {
-    await installRecordingPointer(ctx, { touch: Boolean(opts.isMobile) });
-    contextVideoMeta.set(ctx, {
-      device: opts.isMobile ? 'mobile' : 'desktop',
-      startedAt: Date.now(),
-      chapters: [],
-      preserveRanges: [],
-      sceneSwitches: [],
-      subtitles: [],
-      activeIntent: null,
-      lastScene: null,
-    });
-  }
+  if (activeVideoDir) await startRecordingTimeline(ctx, Boolean(opts.isMobile));
   const page = await ctx.newPage();
   if (activeVideoDir && contextVideoMeta.has(ctx)) {
     attachSceneTracker(page, contextVideoMeta.get(ctx));
@@ -283,19 +299,7 @@ export async function createMobileContext(browser, cfg, opts = {}) {
     ctxOpts.recordVideo = { dir: videoDir, size: { width: viewport.width, height: viewport.height } };
   }
   const ctx = await browser.newContext(ctxOpts);
-  if (videoDir) {
-    await installRecordingPointer(ctx, { touch: true });
-    contextVideoMeta.set(ctx, {
-      device: 'mobile',
-      startedAt: Date.now(),
-      chapters: [],
-      preserveRanges: [],
-      sceneSwitches: [],
-      subtitles: [],
-      activeIntent: null,
-      lastScene: null,
-    });
-  }
+  if (videoDir) await startRecordingTimeline(ctx, true);
   const page = await ctx.newPage();
   pageEnvironments.set(page, {
     configuredMobile: true,
@@ -325,37 +329,51 @@ export async function login(page, baseUrl, cfg) {
     throw new Error(`登录页加载失败（HTTP ${navigation.status()}${reason}），尚未提交登录信息。`);
   }
   await page.waitForSelector(b.userSelector, { timeout: 20000 });
-  await page.waitForTimeout(1000);
-  await page.fill(b.userSelector, user);
-  await page.fill(b.passSelector, pass);
-  await page.click(b.submitSelector);
+  if (!contextVideoMeta.has(page.context())) await page.waitForTimeout(1000);
+  await withActionCue(page, '填写账号信息并登录', async () => {
+    await page.fill(b.userSelector, user);
+    await page.fill(b.passSelector, pass);
+    await page.click(b.submitSelector);
+  });
   await page.waitForFunction(() => !location.pathname.startsWith('/login'), { timeout: 25000 }).catch(() => {});
   await page.waitForTimeout(2000);
   return page.url();
 }
 
-// 显式预告「即将做什么」：在鼠标开始移动或点击前切出讲解字幕，给审阅人视线预期锚点。
-export async function announceIntent(page, text, { stepNo = null, badge = '', leadInMs = 180 } = {}) {
+// 录屏时先让人看见操作提示。预留区间不能被静止帧压缩裁掉。
+export async function announceIntent(page, text, { stepNo = null, badge = '', leadInMs = 1000 } = {}) {
   const cleanText = String(text || '').trim();
   if (!cleanText) return null;
   const meta = page && page.context ? contextVideoMeta.get(page.context()) : null;
   if (!meta) return null;
   const nowSec = Math.max(0, (Date.now() - meta.startedAt) / 1000);
   if (meta.activeIntent && meta.activeIntent.rawEndSec == null) {
-    meta.activeIntent.rawEndSec = Number(nowSec.toFixed(2));
+    meta.activeIntent.rawEndSec = Number(nowSec.toFixed(3));
   }
   const cue = {
     phase: 'intent',
     stepNo: stepNo != null ? stepNo : undefined,
     badge: String(badge || (stepNo != null ? `步骤 ${stepNo} · 即将操作` : '即将操作')),
     text: cleanText,
-    rawStartSec: Number(nowSec.toFixed(2)),
+    rawStartSec: Number(nowSec.toFixed(3)),
     rawEndSec: null,
   };
   meta.subtitles.push(cue);
   meta.activeIntent = cue;
-  if (leadInMs > 0) await page.waitForTimeout(leadInMs);
+  await holdStatic(page, Math.max(1000, Number(leadInMs) || 0), '操作前阅读提示');
+  cue.rawActionSec = Number(((Date.now() - meta.startedAt) / 1000).toFixed(3));
   return cue;
+}
+
+// 覆盖原生点击、按键、触控和输入。回调执行前再记时，结果仍由断言后的 stepShot 提供。
+export async function withActionCue(page, text, action, options = {}) {
+  if (typeof action !== 'function' || !String(text || '').trim()) throw new Error('请同时填写操作提示和待执行的操作。');
+  const cue = await announceIntent(page, text, options);
+  try {
+    return await action();
+  } finally {
+    if (cue) closeActiveIntent(page);
+  }
 }
 
 function closeActiveIntent(page) {
@@ -363,7 +381,7 @@ function closeActiveIntent(page) {
   if (!meta || !meta.activeIntent) return;
   if (meta.activeIntent.rawEndSec == null) {
     const nowSec = Math.max(0, (Date.now() - meta.startedAt) / 1000);
-    meta.activeIntent.rawEndSec = Number(Math.max(meta.activeIntent.rawStartSec + 0.15, nowSec).toFixed(2));
+    meta.activeIntent.rawEndSec = Number(Math.max(meta.activeIntent.rawStartSec + 0.15, nowSec).toFixed(3));
   }
   meta.activeIntent = null;
 }
@@ -375,7 +393,7 @@ export async function announceVerify(page, text, {
   shotName = '',
   status = 'pass',
   marks = [],
-  holdMs = 820,
+  holdMs = 1500,
 } = {}) {
   const cleanText = String(text || '').trim();
   if (!cleanText) return null;
@@ -395,8 +413,8 @@ export async function announceVerify(page, text, {
     ...(shotName ? { shotName: String(shotName) } : {}),
     status: String(status || 'pass'),
     ...(Array.isArray(marks) && marks.length ? { marks } : {}),
-    rawStartSec: Number(startSec.toFixed(2)),
-    rawEndSec: Number(endSec.toFixed(2)),
+    rawStartSec: Number(startSec.toFixed(3)),
+    rawEndSec: Number(endSec.toFixed(3)),
   };
   meta.subtitles.push(cue);
   return cue;
@@ -411,24 +429,25 @@ export async function gotoByClick(page, navText, { timeout = 8000, settleMs = 38
   const shouldAutoIntent = intentText !== false && (!meta?.activeIntent || ((Date.now() - meta.startedAt) / 1000 - meta.activeIntent.rawStartSec) > 1.2);
   try {
     await loc.waitFor({ state: 'visible', timeout });
-    if (shouldAutoIntent) await announceIntent(page, intentText || `点击导航「${navText}」进入目标页面`, { leadInMs: 140 });
+    if (shouldAutoIntent) await announceIntent(page, intentText || `点击导航「${navText}」进入目标页面`);
     await clickWithPointer(page, loc, { timeout });
     if (allowStatic && holdMs > 0) await holdStatic(page, holdMs, `导航等待 ${navText}`);
     else await briskSettle(page, settleMs);
     if (shouldAutoIntent) closeActiveIntent(page);
     return { found: true, navText };
   } catch {
+    if (shouldAutoIntent) closeActiveIntent(page);
     for (const opt of [{ exact: true }, { exact: false }]) {
       try {
         const byText = page.getByText(navText, opt).first();
         await byText.waitFor({ state: 'visible', timeout: Math.min(timeout, 4000) });
-        if (shouldAutoIntent) await announceIntent(page, intentText || `点击导航「${navText}」进入目标页面`, { leadInMs: 140 });
+        if (shouldAutoIntent) await announceIntent(page, intentText || `点击导航「${navText}」进入目标页面`);
         await clickWithPointer(page, byText, { timeout });
         if (allowStatic && holdMs > 0) await holdStatic(page, holdMs, `导航等待 ${navText}`);
         else await briskSettle(page, settleMs);
         if (shouldAutoIntent) closeActiveIntent(page);
         return { found: true, navText, via: `getByText(${opt.exact ? 'exact' : 'loose'})` };
-      } catch { /* 试下一种匹配 */ }
+      } catch { if (shouldAutoIntent) closeActiveIntent(page); }
     }
     return { found: false, navText };
   }
@@ -440,27 +459,35 @@ export async function click(page, text, { timeout = 8000, settleMs = 340, holdMs
   const shouldAutoIntent = intentText !== false && (!meta?.activeIntent || ((Date.now() - meta.startedAt) / 1000 - meta.activeIntent.rawStartSec) > 1.2);
   try {
     await loc.waitFor({ state: 'visible', timeout });
-    if (shouldAutoIntent) await announceIntent(page, intentText || `点击「${text}」`, { leadInMs: 140 });
+    if (shouldAutoIntent) await announceIntent(page, intentText || `点击「${text}」`);
     await clickWithPointer(page, loc, { timeout });
     if (allowStatic && holdMs > 0) await holdStatic(page, holdMs, `点击等待 ${text}`);
     else await briskSettle(page, settleMs);
     if (shouldAutoIntent) closeActiveIntent(page);
     return { ok: true, text };
   } catch (e) {
+    if (shouldAutoIntent) closeActiveIntent(page);
     return { ok: false, text, error: e.message };
   }
 }
 
-export async function type(page, selector, text, { clear = true } = {}) {
-  if (clear) await page.fill(selector, '');
-  await page.fill(selector, text);
+export async function type(page, selector, text, { clear = true, intentText = '填写输入框' } = {}) {
+  // 不把输入值或选择器写入字幕。
+  const fill = async () => {
+    if (clear) await page.fill(selector, '');
+    await page.fill(selector, text);
+  };
+  if (contextVideoMeta.get(page.context())?.activeIntent || intentText === false) return fill();
+  return withActionCue(page, intentText, fill);
 }
 
 // 切主题（best-effort）：设 data-theme 属性。应用不支持亮色时调用方截单张并注明。
 export async function setTheme(page, mode, cfg) {
   const attr = (cfg.screenshot && cfg.screenshot.themeAttr) || 'data-theme';
-  await page.evaluate(([a, m]) => { try { document.documentElement.setAttribute(a, m); } catch (e) {} }, [attr, mode]);
-  await page.waitForTimeout(800);
+  await withActionCue(page, mode === 'light' ? '切换到浅色主题' : '切换到深色主题', async () => {
+    await page.evaluate(([a, m]) => document.documentElement.setAttribute(a, m), [attr, mode]);
+    await page.waitForTimeout(800);
+  });
 }
 
 export async function assertText(page, text) {
@@ -1151,7 +1178,7 @@ export async function shot(page, outDir, name, caption, opts = {}) {
         shotName: name,
         status: failureEvidence ? 'fail' : 'pass',
         marks,
-        holdMs: opts.verifyHoldMs ?? (annotated ? 780 : 480),
+        holdMs: opts.verifyHoldMs ?? 1500,
       });
     }
   }
@@ -1235,27 +1262,30 @@ export async function finalizeVideo(page, ctx, outDir, name = 'walkthrough', opt
   const vMeta = contextVideoMeta.get(ctx) || { chapters: [], preserveRanges: [], sceneSwitches: [], subtitles: [] };
   if (vMeta.activeIntent && vMeta.activeIntent.rawEndSec == null) {
     const endSec = Math.max(vMeta.activeIntent.rawStartSec + 0.2, (Date.now() - (vMeta.startedAt || Date.now())) / 1000);
-    vMeta.activeIntent.rawEndSec = Number(endSec.toFixed(2));
+    vMeta.activeIntent.rawEndSec = Number(endSec.toFixed(3));
     vMeta.activeIntent = null;
   }
   const timelinePath = `${outDir}/video-timeline.json`;
-  fs.writeFileSync(timelinePath, JSON.stringify({
+  const writeTimeline = () => fs.writeFileSync(timelinePath, JSON.stringify({
     device: vMeta.device,
     recordedAt: vMeta.startedAt ? new Date(vMeta.startedAt).toISOString() : undefined,
     chapters: vMeta.chapters,
     preserveRanges: vMeta.preserveRanges,
     sceneSwitches: vMeta.sceneSwitches || [],
     subtitles: vMeta.subtitles || [],
+    actionTimes: (vMeta.actionTimes || []).slice().sort((a, b) => a - b),
   }, null, 2));
 
   const video = page && page.video && page.video();
   if (!video) {
+    writeTimeline();
     const reason = lastLaunchVideoDegradedReason || '当前会话未启用浏览器视频录制，已自动降级为关键帧截图视图';
     fs.writeFileSync(statusPath, JSON.stringify({ status: 'degraded', reason }, null, 2));
     return null;
   }
   try {
-    await ctx.close(); // 触发 Playwright 录屏落盘
+    // 关闭期间仍可能收到最后一次按键的回调。录屏收尾异常时也保留已采集的时间轴。
+    try { await ctx.close(); } finally { writeTimeline(); }
     const raw = await video.path();
     const ext = raw.split('.').pop();
     const rawDest = `${outDir}/${name}.${ext}`;
@@ -1305,6 +1335,10 @@ export async function finalizeVideo(page, ctx, outDir, name = 'walkthrough', opt
         return mp4Dest;
       }
       const stderrText = String(run.stderr || run.stdout || '').trim().split('\n').pop() || '';
+      if (run.status === 3) {
+        fs.writeFileSync(statusPath, JSON.stringify({ status: 'invalid-timing', rawPath: rawDest, reason: stderrText }, null, 2));
+        throw Object.assign(new Error(stderrText), { code: 'INVALID_CUE_TIMING' });
+      }
       if (stderrText) lastReason = stderrText.replace(/^环境不支持视频转码（可降级）：/, '');
       break;
     }
@@ -1317,6 +1351,7 @@ export async function finalizeVideo(page, ctx, outDir, name = 'walkthrough', opt
     console.log(`  [录屏优雅降级] ${lastReason}`);
     return rawDest;
   } catch (e) {
+    if (e.code === 'INVALID_CUE_TIMING') throw e;
     const reason = `录屏收尾异常（${e.message}），已自动降级为关键帧截图视图`;
     fs.writeFileSync(statusPath, JSON.stringify({ status: 'degraded', reason }, null, 2));
     console.log('  finalizeVideo 降级:', reason);
@@ -1379,13 +1414,12 @@ export async function clearBoxes(page) {
 export async function stepClick(page, outDir, stepNo, locator, name, caption, { timeout = 10000, expectText, shape = 'circle', color = '#22c55e', settleMs = 380, holdMs = 0, allowStatic = false, intentText, intentBadge, ...shotOpts } = {}) {
   await locator.first().waitFor({ state: 'visible', timeout }).catch(() => {});
   if (!shotOpts.skipReady) await waitForReady(page, { customLoaderSelectors: shotOpts.customLoaderSelectors });
-  await announceIntent(page, intentText || caption, {
+  const cue = await announceIntent(page, intentText || caption, {
     stepNo,
     badge: intentBadge || `步骤 ${stepNo} · 即将操作`,
-    leadInMs: 200,
   });
   await box(page, locator, stepNo, { shape, color });
-  await shot(page, outDir, name, `步骤 ${stepNo} · ${caption}`, {
+  const rec = await shot(page, outDir, name, `步骤 ${stepNo} · ${caption}`, {
     expectText,
     ...shotOpts,
     skipReady: true,
@@ -1394,16 +1428,34 @@ export async function stepClick(page, outDir, stepNo, locator, name, caption, { 
   // 让目标圈选在点击前稳定呈现约 0.36s（消除 1 帧闪现），随后清框并执行极光指针移动与点击波纹
   await holdStatic(page, 360, `目标定位: ${name}`);
   await clearBoxes(page);
-  await clickWithPointer(page, locator.first(), { timeout }).catch((e) => console.log('  stepClick 点击失败', name, e.message));
-  if (allowStatic && holdMs > 0) await holdStatic(page, holdMs, caption);
-  else await briskSettle(page, settleMs);
-  closeActiveIntent(page);
+  if (cue) cue.rawActionSec = Number(((Date.now() - contextVideoMeta.get(page.context()).startedAt) / 1000).toFixed(3));
+  try {
+    await clickWithPointer(page, locator.first(), { timeout });
+  } catch (err) {
+    // 保留原驱动继续取证的能力。即使调用方忽略返回值，归档也不能把本次点击计作成功。
+    const error = err?.name === 'TimeoutError' ? '点击超时，请检查目标是否被遮挡。' : '点击未完成，请检查页面上的目标。';
+    // 记录操作结果，保留点击前截图自身的警告和证据属性。失败现场由驱动另拍。
+    rec.automatedStatus = '不通过';
+    rec.failedAction = 'click';
+    rec.failureReason = [rec.failureReason, error].filter(Boolean).join(' ');
+    rec.caption += '（点击前）';
+    console.log('  stepClick 点击失败', name, error);
+    closeActiveIntent(page);
+    return { ok: false, error };
+  }
+  try {
+    if (allowStatic && holdMs > 0) await holdStatic(page, holdMs, caption);
+    else await briskSettle(page, settleMs);
+    return { ok: true };
+  } finally {
+    closeActiveIntent(page);
+  }
 }
 
 // 结果/验证截图：可选框住"变化处"(toast/卡片/激活态)，序号入 caption。
 // v2.2: 支持 expectText 锁定结果断言（强烈推荐：结果图就是要证明 X 文本出现了）
 // opts.shape: 默认方框框住一片变化区域；指向单个元素时传 'circle'
-export async function stepShot(page, outDir, stepNo, name, caption, highlight, { expectText, shape = 'box', color = '#22c55e', holdMs = 0, allowStatic = false, verifyText, verifyBadge, verifyHoldMs = 840, ...shotOpts } = {}) {
+export async function stepShot(page, outDir, stepNo, name, caption, highlight, { expectText, shape = 'box', color = '#22c55e', holdMs = 0, allowStatic = false, verifyText, verifyBadge, verifyHoldMs = 1500, ...shotOpts } = {}) {
   if (!shotOpts.skipReady) await waitForReady(page, { customLoaderSelectors: shotOpts.customLoaderSelectors });
   closeActiveIntent(page);
   if (highlight) await box(page, highlight, stepNo, { shape, color });

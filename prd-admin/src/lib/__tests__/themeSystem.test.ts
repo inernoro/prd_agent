@@ -356,6 +356,20 @@ describe('主题系统契约', () => {
     expect(tokenValue(blocks[1], 'hosting-surface')).toBe('#FFFFFF');
   });
 
+  it('浅色首页和阅读区使用山野白，工作页用暖灰底和白卡，文字与更新标签保持可读', () => {
+    const css = fs.readFileSync(TOKENS_PATH, 'utf8');
+    const light = css.slice(css.indexOf('[data-theme="light"] {'), css.indexOf('/* 固定暗色可视化表面'));
+    const color = (name: string) => tokenValue(light, name);
+    expect(color('reading-bg')).toBe('var(--bg-paper)');
+    expect(color('bg-card')).toBe('#FEFEFD');
+    for (const bg of ['bg-paper', 'bg-base', 'bg-card']) {
+      for (const text of ['text-primary', 'text-secondary', 'text-muted']) {
+        expect(contrastRatio(color(text), color(bg))).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+    expect(contrastRatio(color('fresh-text'), color('fresh-bg'))).toBeGreaterThanOrEqual(4.5);
+  });
+
   it('正文与选择态文字在明暗卡片表面均满足 WCAG AA', () => {
     const tokens = fs.readFileSync(TOKENS_PATH, 'utf8');
     const blocks = [
@@ -474,7 +488,8 @@ describe('主题系统契约', () => {
   });
 
   it('移动端导航不再在组件内复制明暗色，弱文字也必须使用可读 token', () => {
-    const mobileTabBar = fs.readFileSync(MOBILE_TAB_BAR_PATH, 'utf8');
+    const mobileTabBar = fs.readFileSync(MOBILE_TAB_BAR_PATH, 'utf8')
+      + fs.readFileSync(path.resolve(TEST_DIR, '../../components/ui/MobileTabBar.css'), 'utf8');
     const mobileFab = fs.readFileSync(MOBILE_FAB_PATH, 'utf8');
     const appStoreTokens = fs.readFileSync(APP_STORE_TOKENS_PATH, 'utf8');
     const base = fs.readFileSync(path.resolve(TEST_DIR, '../../styles/base.css'), 'utf8');
@@ -482,7 +497,8 @@ describe('主题系统契约', () => {
     expect(mobileTabBar).not.toContain('useDataTheme');
     expect(mobileTabBar).not.toContain('AS_COLOR');
     expect(mobileTabBar).not.toMatch(/#007aff|rgba\(24,\s*25,\s*28|rgba\(255,\s*255,\s*255,\s*0\.(?:3|35)\)/i);
-    expect(mobileTabBar).toContain("labelIdle: 'var(--mobile-tab-idle)'");
+    expect(mobileTabBar).toContain('color: var(--mobile-tab-idle)');
+    expect(mobileTabBar).toContain('color: var(--mobile-tab-active)');
     expect(mobileFab).toContain("'var(--mobile-fab-from)'");
     expect(mobileFab).not.toMatch(/#0A84FF|#007aff/i);
     expect(appStoreTokens).not.toMatch(/blue:\s*'#(?:0A84FF|007aff)'/i);

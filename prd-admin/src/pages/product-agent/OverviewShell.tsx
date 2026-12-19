@@ -8,6 +8,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useProductListScope } from '@/lib/productListScope';
 import {
   LayoutDashboard,
@@ -238,6 +239,7 @@ export function OverviewShell({ sectionOverride, children }: { sectionOverride?:
 
 function DashboardSection({ stats, loading, onGoto }: { stats: OverviewStats | null; loading: boolean; onGoto: (s: Section) => void }) {
   const navigate = useNavigate();
+  const isMobile = useIsMobile();
   if (loading) return <MapSectionLoader text="正在加载仪表盘…" />;
   if (!stats) return <div className="text-token-muted text-sm text-center py-10">暂无数据</div>;
 
@@ -253,10 +255,21 @@ function DashboardSection({ stats, loading, onGoto }: { stats: OverviewStats | n
     Object.entries(group).filter(([, value]) => value > 0).map(([key, value]) => ({ label: label(key), value }));
 
   return (
-    <div className="flex flex-col gap-8">
-      <FigureRow items={figures.map(([label, value, section]) => ({ label, value, onClick: () => onGoto(section) }))} />
+    <div className="flex flex-col gap-5 md:gap-8">
+      {isMobile ? (
+        <div className={figures.some(([, value]) => value >= 10000) ? 'grid grid-cols-2' : 'grid grid-cols-3'}>
+          {figures.map(([label, value, section]) => (
+            <button key={section} type="button" onClick={() => onGoto(section)} className="rounded-lg py-1.5 text-left hover-bg-soft">
+              <span className="block text-xl font-semibold tabular-nums text-token-primary">{value.toLocaleString()}</span>
+              <span className="block text-xs text-token-muted">{label}</span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <FigureRow items={figures.map(([label, value, section]) => ({ label, value, onClick: () => onGoto(section) }))} />
+      )}
 
-      <div className="grid grid-cols-1 gap-x-12 gap-y-8 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-x-12 gap-y-5 md:gap-y-8 lg:grid-cols-3">
         <Breakdown title="需求分级" empty="还没有需求" rows={rows(stats.requirementsByGrade, key => ITEM_GRADE_LABEL[key as keyof typeof ITEM_GRADE_LABEL] ?? key)} />
         <Breakdown title="缺陷状态" empty="还没有关联的缺陷" rows={rows(stats.defectsByStatus, defectStatusLabel)} />
         <Breakdown title="版本阶段" empty="还没有版本" rows={rows(stats.versionsByLifecycle, key => VERSION_LIFECYCLE_LABEL[key as keyof typeof VERSION_LIFECYCLE_LABEL] ?? key)} />

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
 import { Button } from '@/components/design/Button';
+import { MobileBottomSheet, MobileSheetRow } from '@/components/mobile/MobileBottomSheet';
 import { Surface } from '@/components/design';
 import { TabBar } from '@/components/design/TabBar';
 import { useDefectStore } from '@/stores/defectStore';
@@ -10,7 +11,7 @@ import { useAuthStore } from '@/stores/authStore';
 import { toast } from '@/lib/toast';
 import { getDefect } from '@/services';
 import { DefectStatus } from '@/services/contracts/defectAgent';
-import { Bot, Bug, Plus, FileText, RefreshCw, LayoutGrid, List, Columns3, BarChart3, FolderKanban } from 'lucide-react';
+import { Bot, Bug, Plus, FileText, RefreshCw, LayoutGrid, List, Columns3, BarChart3, FolderKanban, SlidersHorizontal } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { DefectList } from './components/DefectList';
 import { DefectSubmitPanel } from './components/DefectSubmitPanel';
@@ -66,6 +67,7 @@ export default function DefectAgentPage() {
   const [showAutomationPanel, setShowAutomationPanel] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const isMobile = useIsMobile();
+  const [mobileOptions, setMobileOptions] = useState(false);
   const notifiedRef = useRef(false);
   const directLoadRef = useRef<string | null>(null);
   const queryDefectId = getDefectDeepLinkId(searchParams);
@@ -257,96 +259,68 @@ export default function DefectAgentPage() {
   return (
     <div className={cn('h-full min-h-0 flex flex-col', isMobile ? 'gap-2' : 'gap-4')}>
       {isMobile ? (
-        <div className="shrink-0 px-1 pb-0.5">
-          <div className="flex justify-center">
-            <div className="surface-choice-group w-full max-w-[240px]" role="group" aria-label="缺陷分区">
-              {tabItems.map((item) => (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => setFilter(item.key as 'submitted' | 'assigned')}
-                  className="surface-choice surface-segment flex-1"
-                  aria-pressed={item.key === filter}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div
-            className="-mx-1 mt-1.5 flex items-center gap-2 overflow-x-auto px-1 pb-0.5"
-            style={{ scrollbarWidth: 'none' }}
-          >
-            <select
-              data-tour-id="defect-project-filter"
-              value={projectFilter}
-              onChange={(e) => setProjectFilter(e.target.value)}
-              className={cn('toolbar-fill h-8 min-w-[112px] px-3 text-[13px]', !projectFilter && 'text-token-muted')}
-            >
-              <option value="">全部项目</option>
-              {projects.filter(p => !p.isArchived).map((p) => (
-                <option key={p.id} value={p.id}>[{p.key}] {p.name}</option>
-              ))}
-            </select>
-            {teams.length > 0 && (
-              <select
-                value={teamFilter}
-                onChange={(e) => setTeamFilter(e.target.value)}
-                className={cn('toolbar-fill h-8 min-w-[112px] px-3 text-[13px]', !teamFilter && 'text-token-muted')}
+        <div className="flex shrink-0 items-center gap-1.5">
+          <div className="surface-choice-group min-w-0 flex-1" role="group" aria-label="缺陷分区">
+            {tabItems.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => setFilter(item.key as 'submitted' | 'assigned')}
+                className="surface-choice surface-segment flex-1 whitespace-nowrap !px-1"
+                aria-pressed={item.key === filter}
               >
-                <option value="">全部团队</option>
-                {teams.map((t) => (
-                  <option key={t.id} value={t.id}>{t.name}</option>
-                ))}
-              </select>
-            )}
-
-            {viewModeSwitcher}
-
-            <button
-              type="button"
-              onClick={() => setShowAutomationPanel(true)}
-              className="surface-inset inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-token-secondary"
-              title="缺陷自动化"
-              aria-label="缺陷自动化"
-            >
-              <Bot size={14} />
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowProjectDialog(true)}
-              className="surface-inset inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-token-secondary"
-              title="项目管理"
-              aria-label="项目管理"
-            >
-              <FolderKanban size={14} />
-            </button>
-            <button
-              type="button"
-              data-tour-id="defect-template-btn"
-              onClick={() => setShowTemplateDialog(true)}
-              className="surface-inset inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-token-secondary"
-              title="我的模板"
-              aria-label="我的模板"
-            >
-              <FileText size={14} />
-            </button>
-            <button
-              type="button"
-              data-tour-id="defect-create"
-              onClick={() => setShowSubmitPanel(true)}
-              className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-[13px] font-semibold text-token-primary"
-              style={{
-                background: 'var(--accent-gold)',
-                color: 'var(--accent-on-gold)',
-                boxShadow: '0 4px 14px rgba(245, 158, 11, 0.22)',
-              }}
-            >
-              <Plus size={14} />
-              提交
-            </button>
+                {item.label}
+              </button>
+            ))}
           </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            aria-label="筛选与操作"
+            aria-haspopup="dialog"
+            aria-expanded={mobileOptions}
+            className="relative !h-9 !w-9 shrink-0 !px-0"
+            onClick={() => setMobileOptions(true)}
+          >
+            <SlidersHorizontal size={16} />
+            {(projectFilter || teamFilter) && <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-current" />}
+          </Button>
+          <Button size="sm" variant="primary" className="shrink-0 !h-9" data-tour-id="defect-create" onClick={() => setShowSubmitPanel(true)}>
+            <Plus size={14} /> 提交
+          </Button>
+          <MobileBottomSheet open={mobileOptions} title="筛选与操作" onClose={() => setMobileOptions(false)}>
+            <div className="flex flex-col gap-3 px-5 pb-3 text-[14px]">
+              <label className="flex items-center gap-3">
+                项目
+                <select
+                  data-tour-id="defect-project-filter"
+                  value={projectFilter}
+                  onChange={(e) => setProjectFilter(e.target.value)}
+                  className="toolbar-fill min-w-0 flex-1 h-10 px-3"
+                >
+                  <option value="">全部项目</option>
+                  {projects.filter((project) => !project.isArchived).map((project) => <option key={project.id} value={project.id}>[{project.key}] {project.name}</option>)}
+                </select>
+              </label>
+              {teams.length > 0 && (
+                <label className="flex items-center gap-3">
+                  团队
+                  <select
+                    value={teamFilter}
+                    onChange={(e) => setTeamFilter(e.target.value)}
+                    className="toolbar-fill min-w-0 flex-1 h-10 px-3"
+                  >
+                    <option value="">全部团队</option>
+                    {teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+                  </select>
+                </label>
+              )}
+              <div className="flex items-center gap-3">视图 {viewModeSwitcher}</div>
+            </div>
+            <MobileSheetRow icon={<Bot size={17} />} label="缺陷自动化" onClick={() => { setMobileOptions(false); setShowAutomationPanel(true); }} />
+            <MobileSheetRow icon={<FolderKanban size={17} />} label="项目管理" onClick={() => { setMobileOptions(false); setShowProjectDialog(true); }} />
+            <MobileSheetRow icon={<FileText size={17} />} label="我的模板" onClick={() => { setMobileOptions(false); setShowTemplateDialog(true); }} />
+          </MobileBottomSheet>
         </div>
       ) : (
         <TabBar

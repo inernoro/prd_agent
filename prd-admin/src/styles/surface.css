@@ -12,7 +12,7 @@
    .surface-raised 突出展示卡片（KPI、Hero）          ✓     强      —
    .surface-inset  嵌套内面板（card 内二级分区）      —     内陷    —
    .surface-row    列表/表格行                        —     —      背景+微影
-   .surface-interactive  可点击卡片                   —     —      上浮+光晕
+   .surface-interactive  可点击卡片                   —     —      底色变化
 
    用法:
      <div className="surface rounded-[16px] p-4">       主容器
@@ -376,6 +376,7 @@
 
 /* 分段控件：一条浅底槽，选中的那段浮起来。只靠底色与一层轻投影区分，不给每段描边。 */
 .surface-choice-group {
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -408,6 +409,7 @@
 
 /* 段的尺寸只在这里定一次；页面不再各自写高度与字号。 */
 .surface-segment {
+  position: relative;
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
@@ -418,6 +420,21 @@
   padding: 0 12px;
   border-radius: var(--radius-item);
   font-size: 13px;
+}
+
+/* 一条可变宽的选中底色，不让文字和图标跟着拉伸。 */
+.surface-choice.surface-segment:has(> .surface-segment-marker) {
+  background: transparent;
+  box-shadow: none;
+}
+.surface-segment-marker {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--segment-selected-bg);
+  box-shadow: var(--shadow-card-active);
 }
 
 .surface-segment[data-icon-only] {
@@ -2203,57 +2220,32 @@ button.list-row:focus-visible {
   border-left: 2px solid hsl(var(--primary));
 }
 
-/* ── .surface-interactive — 可点击卡片（上浮 + 光晕） ── */
+/* 山野：内容卡用明度和留白分组。透明边保留原有尺寸，给选中和拖放留出位置。 */
 .surface-interactive {
-  transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1),
-              border-color 0.25s ease,
-              box-shadow 0.3s ease;
+  isolation: isolate;
+  background-color: var(--glass-bg-start);
+  border: 1px solid transparent;
+  box-shadow: none;
+  transition: background-color 160ms ease, opacity 160ms ease;
+}
+.surface.surface-interactive::before,
+.surface.surface-interactive::after {
+  content: none;
 }
 
-.surface-interactive:hover {
-  transform: translateY(-3px);
-  border-color: var(--card-accent-border, rgba(255, 255, 255, 0.15)) !important;
-  box-shadow:
-    0 12px 40px -12px var(--card-accent-glow, rgba(0, 0, 0, 0.5)),
-    0 4px 16px -4px rgba(0, 0, 0, 0.4),
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.08) !important;
+@media (hover: hover) {
+  .surface-interactive:hover {
+    background-color: color-mix(in srgb, var(--glass-bg-start) 96%, var(--text-primary));
+  }
 }
-
 .surface-interactive:active {
-  transform: translateY(-1px);
-  transition-duration: 0.1s;
+  background-color: color-mix(in srgb, var(--glass-bg-start) 92%, var(--text-primary));
 }
-
-/* ── .glass-card-interactive — GlassCard 组件专用 (保留兼容) ── */
-.glass-card-interactive {
-  transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1),
-              border-color 0.25s ease,
-              box-shadow 0.3s ease !important;
-}
-
-.glass-card-interactive:hover {
-  transform: translateY(-3px);
-  border-color: var(--card-accent-border, rgba(255, 255, 255, 0.15)) !important;
-  box-shadow:
-    0 12px 40px -12px var(--card-accent-glow, rgba(0, 0, 0, 0.5)),
-    0 4px 16px -4px rgba(0, 0, 0, 0.4),
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.08) !important;
-}
-
-.glass-card-interactive:active {
-  transform: translateY(-1px);
-  transition-duration: 0.1s;
-}
-
-/* ── 知识库卡片（.kb-store-card）──
-   2026-07-16 起素色/玻璃由系统级界面材质统一接管（data-material，见 legacy.css）：
-   素色下 GlassCard 全站走纯平实底 + 安静 hover，知识库不再特例化，
-   本区仅保留置顶落点闪烁动画。 */
 
 /* ── 置顶/取消置顶的落点提示 ──
    配合卡片 FLIP 位移动画：动完在落点处外圈琥珀描边 1.6s 渐隐，一眼看到它挪去了哪。
-   用 outline 而非 box-shadow——底表面的 box-shadow 带 !important，动画层压不过。 */
-.kb-card-flash {
+   键盘导航时优先显示焦点。 */
+.kb-card-flash:not(:focus-visible) {
   outline: 2px solid transparent;
   outline-offset: 3px;
   animation: kbCardFlash 1.6s ease-out 1;
@@ -2621,3 +2613,54 @@ button.list-row:focus-visible {
 .skill-glyph .ink { filter: none; }
 [data-theme="light"] .skill-glyph .ink [stroke] { stroke-width: 2.2; }
 
+
+/* 底栏保留整格触控范围，页面提供专用新增入口时替换通用按钮。 */
+.mobile-create-slot > .mobile-create-trigger:first-child:not(:only-child) { display: none; }
+.mobile-create-trigger {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-height: var(--mobile-min-touch);
+  touch-action: manipulation;
+}
+.mobile-create-trigger > span {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  color: var(--button-primary-fg);
+  background: var(--button-primary-bg);
+}
+.reader-ask > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding-inline: 9px;
+  border-radius: 100px;
+  color: var(--selection-text);
+  background: var(--selection-bg);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.mobile-create-trigger:active > span, .reader-ask:active > span { opacity: .76; }
+@media (prefers-reduced-motion: no-preference) {
+  .mobile-create-trigger > span, .reader-ask > span { transition: transform 125ms ease-out; }
+  .mobile-create-trigger:active > span, .reader-ask:active > span { transform: scale(.97); }
+}
+
+/* 手机搜索复用分类所在的行，工具栏不向下挤压画廊。 */
+[data-tour-id="showcase-tabs"][data-searching] .toolbar-actions {
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .showcase-query { animation: showcase-search-in 190ms cubic-bezier(.2,.8,.25,1); }
+  @keyframes showcase-search-in {
+    from { clip-path: inset(-4px -4px -4px 84% round var(--radius-control)); opacity: .4; }
+    to { clip-path: inset(-4px round var(--radius-control)); }
+  }
+}

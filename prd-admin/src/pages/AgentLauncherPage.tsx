@@ -53,7 +53,6 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { PaSecretary } from '@/lib/paSecretaryIconRegistry';
 import { ConsciousnessHome } from '@/components/effects/ConsciousnessHome';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { useToolboxStore } from '@/stores/toolboxStore';
@@ -111,7 +110,6 @@ const ICON_MAP: Record<string, LucideIcon> = {
   AudioLines, Blocks, BookOpen, Clapperboard, Factory, FileText, Palette, PenTool, Bug, Video, Swords, FileBarChart, Code2, Languages, FileSearch, BarChart3, Bot, Workflow, Zap, Globe, ClipboardCheck, ScanSearch, Wand2,
   FlaskConical, ScrollText, Sparkle, Sparkles, Library, Store,
   FolderHeart, Cpu, Users, Hammer, FolderKanban, GitPullRequest, GraduationCap, Link2, ListTree, Mail, Mic, Plug, Route, Share2, Terminal, Radar,
-  PaSecretary,
 };
 
 function getIcon(name: string): LucideIcon {

@@ -3,6 +3,7 @@
 // 主题 token，不写死暗/浅色。DB 无字段的项统一「—」+ 注明（no-rootless-tree）。
 
 import { useEffect, useMemo, useState } from 'react';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { createPortal } from 'react-dom';
 import { getLlmLogDetail, restoreLlmLogText } from '@/services';
 import type { LlmRequestLog } from '@/types/admin';
@@ -20,7 +21,7 @@ function hasCosPlaceholder(...texts: (string | null | undefined)[]): boolean {
 function MetricCard({ title, value, note }: { title: string; value: string; note?: string }) {
   return (
     <div
-      className="shrink-0 rounded-lg px-3 py-2 min-w-[150px] bg-token-nested"
+      className="shrink-0 rounded-lg px-3 py-2 min-w-[150px] max-md:min-w-0 bg-token-nested"
       style={{ border: '1px solid var(--border-subtle)' }}
     >
       <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{title}</div>
@@ -35,7 +36,7 @@ function Row({ k, v, mono, copy }: { k: string; v?: string | null; mono?: boolea
   return (
     <div className="flex items-start justify-between gap-3 py-1.5" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
       <span className="text-[12px] shrink-0" style={{ color: 'var(--text-muted)' }}>{k}</span>
-      <span className={`text-[12px] text-right break-all ${mono ? 'font-mono' : ''}`} style={{ color: 'var(--text-secondary)' }}>
+      <span className={`text-[12px] max-md:text-[13px] text-right break-all ${mono ? 'font-mono' : ''}`} style={{ color: 'var(--text-secondary)' }}>
         {val}
         {copy && v ? (
           <button
@@ -96,7 +97,7 @@ function Collapsible({ title, body, canRestore, restoring, restored, onRestore }
       </button>
       {open ? (
         <pre
-          className="px-3 pb-3 text-[11px] whitespace-pre-wrap break-all"
+          className="px-3 pb-3 text-[11px] max-md:text-[13px] whitespace-pre-wrap break-all"
           style={{ color: 'var(--text-secondary)', maxHeight: 320, overflow: 'auto', margin: 0 }}
         >
           {body}
@@ -165,6 +166,7 @@ type RestoredText = {
 };
 
 export function GenerationDetailsDrawer({ logId, onClose }: { logId: string; onClose: () => void }) {
+  const isMobile = useIsMobile();
   const [detail, setDetail] = useState<LlmRequestLog | null>(null);
   const [loading, setLoading] = useState(true);
   const [restoring, setRestoring] = useState(false);
@@ -245,8 +247,9 @@ export function GenerationDetailsDrawer({ logId, onClose }: { logId: string; onC
         className="absolute top-0 right-0 flex flex-col"
         onClick={(e) => e.stopPropagation()}
         style={{
-          height: '100vh',
-          width: 'min(720px, 94vw)',
+          height: isMobile ? '100dvh' : '100vh',
+          width: isMobile ? '100%' : 'min(720px, 94vw)',
+          paddingBlock: isMobile ? 'env(safe-area-inset-top) env(safe-area-inset-bottom)' : undefined,
           // 必须用「完全不透明」surface：--bg-card 在暗色主题是 rgba(255,255,255,0.08) 几乎透明，
           // 会把背后表格透出来（看不清）。--bg-elevated 是不透明的（暗 #1e1e24 / 亮 #F0EEE8）。
           background: 'var(--bg-elevated, #1e1e24)',
@@ -254,27 +257,47 @@ export function GenerationDetailsDrawer({ logId, onClose }: { logId: string; onC
           boxShadow: '-8px 0 40px rgba(0,0,0,0.5)',
         }}
       >
-        <div className="shrink-0 flex items-center justify-between px-4 py-3" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
-          <div className="text-[14px] font-semibold" style={{ color: 'var(--text-primary)' }}>Generation details</div>
-          <button onClick={onClose} className="opacity-70 hover:opacity-100" style={{ color: 'var(--text-secondary)' }}><X size={18} /></button>
+        <div className="shrink-0 flex items-center justify-between px-4 py-3 max-md:py-1" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+          <div className="text-[14px] font-semibold" style={{ color: 'var(--text-primary)' }}>{isMobile ? '请求详情' : 'Generation details'}</div>
+          <button aria-label="关闭请求详情" onClick={onClose} className="opacity-70 hover:opacity-100 max-md:grid max-md:size-10 max-md:place-items-center" style={{ color: 'var(--text-secondary)' }}><X size={18} /></button>
         </div>
 
-        <div className="flex-1 px-4 py-3 space-y-4" style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
+        <div className="flex-1 px-4 py-3 space-y-4 max-md:[overflow-wrap:anywhere]" style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
           {loading || !detail ? (
             <MapSectionLoader text="正在加载详情…" />
           ) : (
             <>
               {/* 顶部模型/协议 chips */}
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>{detail.model || DASH}</span>
+                <span className="text-[13px] max-md:text-[16px] font-semibold" style={{ color: 'var(--text-primary)' }}>{detail.model || DASH}</span>
                 {detail.provider ? <span className="text-[12px]" style={{ color: 'var(--text-muted)' }}>· {detail.provider}</span> : null}
                 {(() => { const lc = deriveLifecycle(detail); return <span className={`inline-flex items-center gap-1 rounded-full px-2 h-5 text-[10px] font-semibold ${lc.pulse ? 'animate-pulse' : ''}`} style={{ color: lc.color, background: lc.bg }} title="请求生命周期：区分已发送未收到 / 接收中 / 已完成"><span className="inline-block w-1.5 h-1.5 rounded-full" style={{ background: lc.color }} />{lc.label}</span>; })()}
                 {fidelityChips(detail).map((c, i) => (
-                  <span key={i} className="inline-flex items-center rounded-full px-2 h-5 text-[10px] font-semibold" style={{ color: c.color, background: c.bg }}>{c.label}</span>
+                  <span key={i} className="inline-flex items-center rounded-full px-2 h-5 text-[10px] font-semibold" style={{ color: isMobile ? 'var(--text-secondary)' : c.color, background: isMobile ? 'var(--nested-block-bg)' : c.bg }}>{c.label}</span>
                 ))}
               </div>
 
               {/* 6 指标卡（横排，手机端横滚） */}
+              {isMobile ? (
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    <MetricCard title="请求耗时" value={fmtMs(detail.durationMs)} />
+                    <MetricCard title="输出速度" value={tps == null ? DASH : `${tps} tok/s`} />
+                    <MetricCard title="输入 tokens" value={String(detail.inputTokens ?? DASH)} />
+                    <MetricCard title="输出 tokens" value={String(detail.outputTokens ?? DASH)} />
+                  </div>
+                  <div>
+                    <Row k="应用" v={detail.appCallerCodeDisplayName || detail.appCallerCode} />
+                    <Row k="协议" v={detail.protocol} />
+                    <Row k="请求 ID" v={detail.requestId} mono copy />
+                    <Row k="日志 ID" v={detail.id} mono copy />
+                    <Row k="流式输出" v={streaming} />
+                    <Row k="结束原因" v={detail.finishReason} />
+                    <Row k="模型选择" v={detail.resolutionReason} />
+                    {detail.isFallback && <Row k="降级原因" v={detail.fallbackReason || '已降级'} />}
+                  </div>
+                </>
+              ) : <>
               <div className="flex gap-2 overflow-x-auto pb-1">
                 <MetricCard title="Provider latency" value={fmtMs(detail.durationMs)} />
                 <MetricCard title="Throughput" value={tps == null ? DASH : `${tps} tok/s`} />
@@ -304,9 +327,11 @@ export function GenerationDetailsDrawer({ logId, onClose }: { logId: string; onC
                 <Row k="Resolution" v={detail.resolutionReason} />
               </div>
 
+              </>}
+
               {/* Provider Responses（partial：仅最终一条 + 进度条） */}
               <div>
-                <div className="text-[12px] font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Provider Responses</div>
+                <div className="text-[12px] font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>{isMobile ? '上游响应' : 'Provider Responses'}</div>
                 <div className="rounded-lg px-3 py-2" style={{ border: '1px solid var(--border-subtle)' }}>
                   <div className="flex items-center justify-between text-[12px]">
                     <span style={{ color: 'var(--text-secondary)' }}>{detail.provider || DASH}</span>
@@ -325,7 +350,7 @@ export function GenerationDetailsDrawer({ logId, onClose }: { logId: string; onC
                   <div className="text-[12px] font-semibold mb-1" style={{ color: 'var(--accent-fg-blue)' }}>
                     函数调用 tool_calls{typeof detail.toolCallCount === 'number' ? ` ×${detail.toolCallCount}` : ''}
                   </div>
-                  <pre className="text-[11px] whitespace-pre-wrap break-all" style={{ color: 'var(--text-secondary)', maxHeight: 240, overflow: 'auto', margin: 0 }}>
+                  <pre className="text-[11px] max-md:text-[13px] whitespace-pre-wrap break-all" style={{ color: 'var(--text-secondary)', maxHeight: 240, overflow: 'auto', margin: 0 }}>
                     {(() => { try { return JSON.stringify(JSON.parse(detail.responseToolCalls!), null, 2); } catch { return detail.responseToolCalls; } })()}
                   </pre>
                 </div>

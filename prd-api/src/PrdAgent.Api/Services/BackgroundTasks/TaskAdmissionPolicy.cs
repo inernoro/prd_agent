@@ -120,7 +120,6 @@ public static class TaskAdmissionPolicies
             new[] { AppCallerRegistry.MarketplaceSkill.Summary }, false, 128,
             timing: TaskAdmissionTiming.AuthenticatedPaidBranch);
         Add("EmergenceController", "CreateRun", new[] { "emergence-explorer." });
-        Add("PaAgentController", "Chat ReviewRun", new[] { "pa-agent." });
         Add("BookshelfController", "StreamDigest", new[] { "prd-agent.bookshelf." });
         Add("TaskTreeController", "ExtractNode", new[] { "task-tree-agent." });
         Add("ActiveTasksImportController", "SplitStream", new[] { "active-tasks." });

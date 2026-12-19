@@ -7,7 +7,7 @@ import { useIsMobile } from '@/hooks/useBreakpoint';
 /**
  * 卡片嵌套深度上下文。顶层卡片 depth=0；任意 GlassCard 给子树提供 depth+1。
  * - 桌面 depth=0 但只是页面里的一段内容：没有底色、没有边、没有左右留白，直接写在纸面上。
- *   能点、能拖、浮在别的内容上面的，才是「可以独立拿走的一张卡」，才有边和投影。
+ *   能点、能拖的内容卡用一块底色分组，浮层和固定暗色画布单独处理。
  * - 桌面 depth>0（卡套卡）：不描边、不投影，只留一块浅底，圆角小一档。
  *   两圈同心的描边就是用户说的「圈圈套圈圈」，层级用底色就说得清。
  * - 手机 depth>0：连底色也去掉，满铺到边。见 .claude/rules/mobile-first-density.md。
@@ -95,11 +95,14 @@ export function GlassCard({
   const flat = (depth > 0 ? !floating : !standalone) && !flush;
   const section = flat && depth === 0;
 
+  // 普通内容卡与 Surface 共用无描边样式。显式传入的选中、报错和拖放样式仍然优先。
+  const contentCard = !flat && !flush && !floating && effectiveTone === 'adaptive';
   const cardStyle = useMemo((): React.CSSProperties => {
+    if (contentCard) return style ?? {};
     if (section) return { border: '1px solid transparent', ...style };
     if (flat) return buildFlatStyle(style);
     return solidSurface ? buildSolidStyle(variant, toneIsLight, style) : buildGlassStyle(variant, toneIsLight, style);
-  }, [variant, solidSurface, toneIsLight, style, flat, section]);
+  }, [variant, solidSurface, toneIsLight, style, flat, section, contentCard]);
 
   // 内边距：桌面保持原值；手机端整体收紧一档；嵌套满铺卡再收紧一档；
   // 顶层 mobileFlush 卡手机端直接 p-0（满铺到边，交给内容自己控制间距）
@@ -129,12 +132,13 @@ export function GlassCard({
         <div
           className={cn(
             radiusClass,
-            'relative no-focus-ring',
-            !solidSurface && !removeChrome && !flat && 'glass-blur-pseudo',
-            'transition-[border-color,box-shadow,opacity] duration-200',
+            'relative',
+            contentCard && 'surface-interactive',
+            !solidSurface && !removeChrome && !flat && !contentCard && 'glass-blur-pseudo',
+            !contentCard && 'transition-[border-color,box-shadow,opacity] duration-200',
             overflowClass[overflow],
             paddingClass,
-            interactive && 'cursor-pointer glass-card-interactive',
+            interactive && 'cursor-pointer',
             effectiveTone === 'dark' && 'surface-tone-dark',
             className
           )}

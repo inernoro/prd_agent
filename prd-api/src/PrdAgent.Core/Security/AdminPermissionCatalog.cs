@@ -363,11 +363,6 @@ public static class AdminPermissionCatalog
     public const string ShituAgentManage = "shitu-agent.manage";
 
     /// <summary>
-    /// 私人助理 Agent 权限：任务拆解、四象限排序、任务清单管理
-    /// </summary>
-    public const string PaAgentUse = "pa-agent.use";
-
-    /// <summary>
     /// 前端搭档智能体权限：API 接入、组件生成、前端报错诊断和视觉样式建议
     /// </summary>
     public const string FrontEndAgentUse = "front-end-agent.use";
@@ -515,7 +510,6 @@ public static class AdminPermissionCatalog
         new(EmailAgentUse, "邮件模板智能体", "常用流程邮件模板库：内容/发送/抄送对象一键复制 + 变量快填 + AI 起草润色"),
         new(ShituAgentUse, "识途智能体", "新人文化与制度问答（企业文化/事故教训/规章制度/奖赏表彰）"),
         new(ShituAgentManage, "识途智能体-管理", "维护识途内嵌分类知识库内容"),
-        new(PaAgentUse, "私人助理 Agent", "任务拆解、四象限排序、任务清单管理"),
         new(FrontEndAgentUse, "前端搭档智能体", "API 接入、组件生成、前端报错诊断和视觉样式建议"),
 
         new(PeerSyncManage, "系统互联-管理", "配置跨节点互传的对端节点（测试↔正式环境配对）"),

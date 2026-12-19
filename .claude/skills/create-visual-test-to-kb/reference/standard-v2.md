@@ -265,6 +265,10 @@ doc-store 归档是两步:`POST /entries`(建标题条目)→ `PUT /entries/{id}
 
 **交付操作**。准备仓库外的 `plan.json`。每场取原片一个连续区间，从 `startSec` 开始，到最后一步的 `endSec` 结束。各步沿用原片的绝对秒数。一个场次内部不拼接、不加速。前后各十秒用三行短句说明用户目标、风险、影响和下一步。以下为字段示例，执行时替换为真实记录。
 
+每步从上一条的结束帧开始展示操作提示，首步从场次起点开始。给观众留足阅读时间后才移动指针、点击或按键。默认预留 1 秒，成片不得少于 0.8 秒。看到结果再给结论，留至少 1.2 秒阅读，长句相应延长。用 `stepClick` 或 `withActionCue` 录制，断言后用 `stepShot` 单独写可见结果。录屏只记操作时刻，不记录按键内容或输入值。
+
+`actionSec` 指操作开始，`resultSec` 指结果可见。新录时从同目录 `video-timeline.json` 读取这一步的首次操作，以及与 `shotName` 对应的核验时刻。缺少时间轴时逐帧核对原片后填这两个字段。原片中操作早于提示、结果遮住下一步操作、静帧压缩裁掉提示时，应调整区间或重录，不得用结果截图时间减固定秒数补造预告。
+
 ```json
 {
   "source": "预览版本及日期 · 北京时间 · 浏览器自动实录",
@@ -275,8 +279,8 @@ doc-store 归档是两步:`POST /entries`(建标题条目)→ `PUT /entries/{id}
     "device": "desktop", "label": "作者发布", "recordedAt": "2026-01-01T09:01:00+08:00",
     "startSec": 8,
     "steps": [
-      {"endSec": 14, "action": "选择第二处数字，预览修改", "actual": "只有第二处高亮", "status": "pass", "shotName": "01-preview"},
-      {"endSec": 21, "action": "点发布，检查新版", "actual": "页面报错，草稿保留", "status": "fail", "severity": "P1", "impact": "无法发布", "shotName": "02-error"}
+      {"actionSec": 9.4, "resultSec": 11, "endSec": 14, "action": "选择第二处数字，预览修改", "actual": "只有第二处高亮", "status": "pass", "shotName": "01-preview"},
+      {"actionSec": 15.2, "resultSec": 17, "endSec": 21, "action": "点发布，检查新版", "actual": "页面报错，草稿保留", "status": "fail", "severity": "P1", "impact": "无法发布", "shotName": "02-error"}
     ]
   }]
 }
