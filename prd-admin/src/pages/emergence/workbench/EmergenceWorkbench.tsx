@@ -15,7 +15,9 @@ import { useLayoutStore } from '@/stores/layoutStore';
 import { systemDialog } from '@/lib/systemDialog';
 import type { EmergenceTreeSummary } from '@/services/contracts/emergence';
 import { DirectionMap, DriveChip, ProbeMark } from './DirectionMap';
+import { PRIMARY_WIDTH } from './treeLayout';
 import { DirectionPanel } from './DirectionPanel';
+import { PanelDrafts } from './panelDrafts';
 import { HistoryDialog } from './HistoryDialog';
 import { RecentCanvasHistory, type CanvasPreviewCache } from './RecentCanvasHistory';
 import { GatherStage, type GatherPhase } from './GatherStage';
@@ -201,9 +203,9 @@ function ResultCard() {
 }
 
 /* ── 手机：画布收成一条有层级的列表，层级和画布一致 ── */
-function DirectionList({ session, onScroll }: { session: Session; onScroll: (top: number) => void }) {
+function DirectionList({ session, onScroll, onPick }: { session: Session; onScroll: (top: number) => void; onPick: (id: string, button: HTMLElement) => void }) {
   const selected = useWorkbench(s => s.selected), waiting = useWorkbench(s => s.busy);
-  const { patch, grow } = useWorkbench.getState();
+  const grow = useWorkbench(s => s.grow);
   const open = useOpenWork();
   const flat = (d: Direction, depth: number): { d: Direction; depth: number }[] => [{ d, depth }, ...kidsOf(session, d.id).flatMap(k => flat(k, Math.min(depth + 1, 3)))];
   const combos = session.directions.filter(d => d.kind === 'combo'), dreams = session.directions.filter(d => d.kind === 'dream');
@@ -211,7 +213,7 @@ function DirectionList({ session, onScroll }: { session: Session; onScroll: (top
   const [dreaming, setDreaming] = useState(false);
   const rows = (list: Direction[]) => <ul>{list.flatMap(d => flat(d, 1)).map(({ d, depth }) => (
     <li key={d.id} data-planet={planetOf(session, d)} data-depth={depth}>
-      <button type="button" data-testid="direction-item" aria-pressed={selected === d.id} onClick={() => patch({ selected: d.id })}>
+      <button type="button" data-testid="direction-item" data-id={d.id} aria-pressed={selected === d.id} onClick={e => onPick(d.id, e.currentTarget)}>
         <DirectionFace session={session} direction={d} size={depth > 1 ? 30 : 38} />
         <span>{d.stance && <em className="emw-stance" data-testid="stance" data-stance={d.stance}>{STANCE_REGISTRY[d.stance].label}</em>}<strong>{d.title}</strong><small>{d.description}</small><ProbeMark session={session} id={d.id} /></span><ChevronRight size={16} aria-hidden /></button>
       {session.works.filter(w => w.nodeId === d.id).map(w => { const Icon = WORK_REGISTRY[w.kind].icon; return <button type="button" key={w.id} className="emw-list-work" data-testid="list-work" data-kind={w.kind} data-state={w.state} onClick={() => open(w)}><Icon size={15} aria-hidden /><span>{WORK_LABEL[w.kind]}</span><em>{w.stateLabel}</em></button>; })}
@@ -219,7 +221,7 @@ function DirectionList({ session, onScroll }: { session: Session; onScroll: (top
   return <div className="emw-list" data-testid="direction-list" onScroll={e => onScroll(e.currentTarget.scrollTop)}>
     <h2 className="emw-list-origin">{session.origin?.title}</h2>
     <div className="emw-list-meta">
-      <Button variant="ghost" data-testid="open-sources" onClick={() => patch({ selected: ORIGIN })}><BookOpen size={16} />{session.materials.length} 份材料{session.canEdit && ' · 再长一个方向'}</Button>
+      <Button variant="ghost" data-testid="open-sources" data-id={ORIGIN} onClick={e => onPick(ORIGIN, e.currentTarget)}><BookOpen size={16} />{session.materials.length} 份材料{session.canEdit && ' · 再长一个方向'}</Button>
       <DriveChip own={session.canEdit} />
     </div>
     {rows(rootsOf(session))}
@@ -338,10 +340,37 @@ export function EmergenceWorkbench() {
   const growing = growingRun(session), probing = probingRun(session);
 
   const page = useRef<HTMLElement>(null), keyboard = useKeyboardInset(page, isMobile);
-  /* 太阳画在内容后面，跟着一起滚走。换一屏是从头看起，太阳也回到原处 */
+  /* 只在刚生成时检查自动展开的详情。窄窗优先展示三个方向，之后手点卡片和带节点的链接都尊重选择。 */
+  const gathering = useRef<string>();
+  useLayoutEffect(() => {
+    const justOpened = inMap && gathering.current === session.id;
+    gathering.current = settling ? session.id : undefined;
+    if (!justOpened || !picked || isMobile || session.directions.length !== 3) return;
+    const canvas = page.current?.querySelector<HTMLElement>('[data-testid="direction-map"]');
+    if (canvas && (canvas.clientWidth < PRIMARY_WIDTH || canvas.clientHeight < canvas.parentElement!.clientHeight)) patch({ selected: undefined });
+  }, [settling, inMap, isMobile, session.id, session.directions.length, picked, patch]);
+  /* 手机详情会卸载列表。按点开那张卡距列表顶端的偏移返回，前面增删方向也不会跳行。 */
+  const bookmark = useRef<{ tree: string; id: string; offset: number; top: number }>();
+  const openItem = (id: string, button: HTMLElement) => {
+    const list = button.closest('.emw-list');
+    if (list) bookmark.current = { tree: session.id, id, offset: button.getBoundingClientRect().top - list.getBoundingClientRect().top, top: list.scrollTop };
+    patch({ selected: id });
+  };
   const slide = useCallback((top: number) => { page.current?.style.setProperty('--slide', `${-top}px`); }, []);
   const screen = `${mode}|${Boolean(picked || rooted)}|${session.id}`;
-  useLayoutEffect(() => slide(0), [screen, slide]);
+  useLayoutEffect(() => {
+    const mark = bookmark.current;
+    const list = page.current?.querySelector<HTMLElement>('.emw-list');
+    if (mark && mark.tree !== session.id) bookmark.current = undefined;
+    if (list && mark?.tree === session.id) {
+      const item = [...list.querySelectorAll<HTMLElement>('[data-id]')].find(el => el.dataset.id === mark.id);
+      // 原本只露出一部分也不擅自挪动。仅当可用高度缩小到看不见它时再往上让。
+      const offset = item && mark.offset >= list.clientHeight ? Math.max(0, list.clientHeight - item.offsetHeight) : mark.offset;
+      list.scrollTop = item ? list.scrollTop + item.getBoundingClientRect().top - list.getBoundingClientRect().top - offset : mark.top;
+      bookmark.current = undefined;
+    }
+    slide(list?.scrollTop ?? 0);
+  }, [screen, isMobile, session.id, slide]);
   const mobileHome = isMobile && mode === 'home';
   const newSessionButton = studio && <Button variant="ghost" size="sm" data-testid="new-session" data-tour-id="emergence-create-tree"
     aria-label="新的涌现" onClick={() => { startNew(); void loadHistory(); }}>
@@ -399,15 +428,16 @@ export function EmergenceWorkbench() {
 
       {mode === 'gather' && <GatherStage key={session.id} session={session} onPhase={onPhase} lines={from.home || session.materials.every(m => m.kind === 'system') ? river.lines : []} flight={flight} />}
 
-      {mode === 'map' && <div className="emw-canvas">
-        {!isMobile && session.canEdit && <LensRail />}
-        {isMobile ? (!picked && !rooted && <DirectionList session={session} onScroll={slide} />) : <DirectionMap session={session} narrow={Boolean(picked || rooted || reading)} />}
-        {reading ? <SourceReader /> : null}
-        {/* 手机上方向占一整屏，能做成什么排在最上面一行 */}
-        {rooted && <aside className="emw-side" aria-label="参考的原文" hidden={Boolean(reading) && !isMobile}><OriginPanel onClose={() => patch({ selected: undefined })} /></aside>}
-        {picked && <aside className="emw-side" aria-label="选定的方向" hidden={Boolean(reading) && !isMobile}><DirectionPanel key={picked.id} direction={picked} onClose={() => patch({ selected: undefined })} /></aside>}
-      </div>}
-
+      <PanelDrafts key={userId}>
+        {mode === 'map' && <div className="emw-canvas" data-detail={!isMobile && picked && !reading ? '' : undefined}>
+          {!isMobile && session.canEdit && <LensRail />}
+          {isMobile ? (!picked && !rooted && <DirectionList session={session} onScroll={slide} onPick={openItem} />) : <DirectionMap session={session} narrow={Boolean(picked || rooted || reading)} />}
+          {reading ? <SourceReader /> : null}
+          {/* 手机上方向占一整屏，能做成什么排在最上面一行 */}
+          {rooted && <aside className="emw-side" aria-label="参考的原文" hidden={Boolean(reading) && !isMobile}><OriginPanel onClose={() => patch({ selected: undefined })} /></aside>}
+          {picked && <aside className="emw-side" aria-label="选定的方向" hidden={Boolean(reading) && !isMobile}><DirectionPanel key={picked.id} direction={picked} onClose={() => patch({ selected: undefined })} /></aside>}
+        </div>}
+      </PanelDrafts>
       {session.canEdit && <TrialSheet />}
       {session.canEdit && <PosterSheet />}
       {exporting && <ExportDialog onClose={() => setExporting(false)} />}

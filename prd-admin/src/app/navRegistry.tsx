@@ -67,7 +67,6 @@ const CcasAgentPage = lazy(() => import('@/pages/ccas-agent').then(m => ({ defau
 const EmailAgentPage = lazy(() => import('@/pages/email-agent').then(m => ({ default: m.EmailAgentPage })));
 const ShituAgentPage = lazy(() => import('@/pages/shitu-agent').then(m => ({ default: m.ShituAgentPage })));
 const PrReviewPage = lazy(() => import('@/pages/pr-review').then(m => ({ default: m.PrReviewPage })));
-const PaAgentPage = lazy(() => import('@/pages/pa-agent').then(m => ({ default: m.PaAgentPage })));
 const FrontEndAgentPage = lazy(() => import('@/pages/front-end-agent').then(m => ({ default: m.FrontEndAgentPage })));
 const ProjectRouteAgentPage = lazy(() => import('@/pages/project-route-agent').then(m => ({ default: m.ProjectRouteAgentPage })));
 const TapdBugReportPage = lazy(() => import('@/pages/tapd-bug-agent').then(m => ({ default: m.TapdBugReportPage })));
@@ -491,12 +490,6 @@ export const NAV_REGISTRY: NavRegistryEntry[] = [
       appKey: 'pr-review',
       tags: ['PR', 'GitHub', '审查', 'OAuth'],
     },
-  },
-  {
-    path: '/pa-agent',
-    permission: 'pa-agent.use',
-    element: shellGuarded('pa-agent.use', <PaAgentPage />),
-    // 2026-12-04 先收起来：不进导航、百宝箱和搜索，旧链接还能打开
   },
   {
     path: '/front-end-agent',

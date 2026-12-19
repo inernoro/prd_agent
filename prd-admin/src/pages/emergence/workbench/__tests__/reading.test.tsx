@@ -8,9 +8,12 @@ import type { EmergenceMaterial, EmergenceRef, EmergenceWork } from '@/services/
 import { MaterialReader } from '@/components/emergence/Handoff';
 import { GatherStage } from '../GatherStage';
 import { OriginPanel } from '../OriginPanel';
+import { DirectionPanel } from '../DirectionPanel';
+import type { Direction } from '../model';
 import { WorkThumb } from '../pieces';
 import { ScopePicker } from '../ScopePicker';
 import { useWorkbench } from '../store';
+import { PanelDrafts } from '../panelDrafts';
 
 const api = vi.hoisted(() => ({ stores: vi.fn(), entries: vi.fn(), material: vi.fn(), trees: vi.fn(), lenses: vi.fn() }));
 vi.mock('@/services', async (load) => ({ ...await load<object>(), readEmergenceMaterial: api.material, listEmergenceTrees: api.trees, listEmergenceLenses: api.lenses }));
@@ -121,10 +124,70 @@ it('以前引用了标题的，打开时标出那个标题，不说原文改过'
 
 const material: EmergenceMaterial = { id: 'm', kind: 'document', title: '客服问题整理', state: 'ok', paragraphs: 2, readTo: 2, used: [] };
 const session = () => useWorkbench.getState().session;
+
+it('未发的追问跟着账号、画布和卡片，失败不清空，成功只清原稿', async () => {
+  const initial = useWorkbench.getState();
+  const grow = vi.fn().mockResolvedValue(false), keepNote = vi.fn().mockResolvedValue(false);
+  const cards = ['a', 'b'].map<Direction>(id => ({
+    id, parentId: 'origin', title: id, description: '主标题\n\n第一张卡', unknown: '', task: '', audience: '',
+    refs: [], notes: [], inherited: [], status: 'idea', value: 3, difficulty: 2,
+  }));
+  const pick = (card?: Direction, user = 'u') => show(<PanelDrafts key={user}>
+    {card && <DirectionPanel key={card.id} direction={card} onClose={vi.fn()} />}
+  </PanelDrafts>);
+  const read = () => $<HTMLInputElement>('note-text')!.value;
+  const type = (text: string) => act(async () => {
+    const input = $('note-text')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const click = (id: string) => act(async () => { $(id)!.click(); });
+  try {
+    useWorkbench.setState({ session: { ...initial.session, id: 't', directions: cards, canEdit: true }, grow, keepNote });
+    await pick(cards[0]);
+    await type('先写四张卡');
+    await click('note-limit');
+    await pick(cards[1]);
+    expect(read()).toBe('');
+    await type('这条单独留着');
+    await pick();
+    await pick(cards[0]);
+    expect(read()).toBe('先写四张卡');
+    expect($('note-limit')!.getAttribute('aria-pressed')).toBe('true');
+    await click('say-go');
+    expect(grow).toHaveBeenCalledWith({ kind: 'explore', nodeId: 'a', prompt: '先写四张卡', promptKind: 'limit' });
+    expect(read()).toBe('先写四张卡');
+    await click('note-keep');
+    expect(read()).toBe('先写四张卡');
+    await act(async () => useWorkbench.setState({ session: { ...session(), id: 'other' } }));
+    expect(read()).toBe('');
+    await act(async () => useWorkbench.setState({ session: { ...session(), id: 't' } }));
+    expect(read()).toBe('先写四张卡');
+    let resolve!: (ok: boolean) => void;
+    grow.mockReturnValueOnce(new Promise<boolean>(done => { resolve = done; }));
+    await click('say-go');
+    await type('发出后接着写');
+    await act(async () => resolve(true));
+    expect(read()).toBe('发出后接着写');
+    grow.mockResolvedValue(true);
+    await click('note-tip');
+    expect(read()).toBe('发出后接着写');
+    await click('say-go');
+    expect(read()).toBe('');
+    await pick(cards[1]);
+    expect(read()).toBe('这条单独留着');
+    await pick(cards[1], 'other-user');
+    expect(read()).toBe('');
+  } finally {
+    await act(async () => { root.render(null); });
+    useWorkbench.setState(initial);
+  }
+});
+
 it('原文没读到，给「重新读取」，再读就有', async () => {
   api.material.mockResolvedValueOnce(fail).mockResolvedValue({ success: true, data: text });
   useWorkbench.setState({ session: { ...session(), id: 't', materials: [material], origin: { title: '目标', refs: [], notes: [] }, directions: [] } });
-  await show(<OriginPanel onClose={vi.fn()} />);
+  await show(<PanelDrafts><OriginPanel onClose={vi.fn()} /></PanelDrafts>);
   expect($('origin-panel')!.textContent).toContain('服务正在换新版本');
   expect($('origin-panel')!.textContent).not.toContain('正在读取');
   await act(async () => $('read-again')!.click());

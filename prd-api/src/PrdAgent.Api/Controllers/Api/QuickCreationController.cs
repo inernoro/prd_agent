@@ -912,7 +912,7 @@ public sealed partial class DesignArtifactsController
     {
         if (!QuickCreationEnabled() || !BrowserFilmEnabled()) return NotFound();
         Response.Headers.CacheControl = "private, no-store";
-        return Ok(ApiResponse<object>.Ok(new { options = await narration.GetOptionsAsync(projectVideo, HttpContext.RequestAborted) }));
+        return Ok(ApiResponse<object>.Ok(new { options = await narration.GetOptionsAsync(this.GetRequiredUserId(), projectVideo, HttpContext.RequestAborted) }));
     }
 
     [HttpPost("/api/quick-creation/narration/preview")]

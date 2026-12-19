@@ -307,6 +307,8 @@ public class LlmRequestLog
     public decimal? CachedInputPricePerMillion { get; set; }
     public decimal? CacheWritePricePerMillion { get; set; }
     public decimal? PricePerCall { get; set; }
+    /// <summary>本次实际路由的计价方式。缺少价格快照时保持未知。</summary>
+    public string? BillingMode { get; set; }
     public string? PriceCurrency { get; set; }
     /// <summary>价格来源：upstream / admin / migrated；空表示这份价格没有来源可考。</summary>
     public string? PriceSource { get; set; }

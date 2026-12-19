@@ -107,8 +107,6 @@ export const ICON_HUE: Record<string, number> = {
   Rocket: INK_HUES.slate,
   Shield: INK_HUES.slate,
   Lock: INK_HUES.slate,
-  // 毒舌秘书：与 PaSecretaryHeroArt 内联插画呼应
-  PaSecretary: INK_HUES.slate,
 };
 
 export type Accent = { color: string; text: string; soft: string; border: string; faint: string; glow: string };

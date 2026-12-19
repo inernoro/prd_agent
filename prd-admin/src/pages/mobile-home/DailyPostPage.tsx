@@ -213,8 +213,8 @@ export default function DailyPostPage() {
         {/* ── 今日数字 stat-row ── */}
         <Kicker zh="七日数据" en="LAST 7 DAYS" />
         <div
-          className="grid grid-cols-4"
-          style={{ borderTop: `2px solid ${INK}`, borderBottom: `1px solid ${LINE_2}` }}
+          className="grid"
+          style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr)) minmax(25%, max-content)', borderTop: `2px solid ${INK}`, borderBottom: `1px solid ${LINE_2}` }}
         >
           {[
             // 会话/消息是桌面 PRD 解读时代的死指标(恒 0),与首页同步换当前真实用量口径
@@ -231,7 +231,7 @@ export default function DailyPostPage() {
                 borderLeft: idx > 0 ? `1px solid ${LINE}` : undefined,
               }}
             >
-              <div style={{ fontFamily: SERIF, fontSize: 22, lineHeight: 1.1, fontWeight: 800, color: idx === 0 ? TERRA : INK }}>
+              <div style={{ fontFamily: SERIF, fontSize: 'min(5.6vw, 22px)', lineHeight: 1.1, fontWeight: 800, color: idx === 0 ? TERRA : INK }}>
                 {data.loading ? '—' : formatCompactNumber(stat.value)}
               </div>
               <div style={{ marginTop: 3, fontFamily: MONO, fontSize: 9, letterSpacing: '0.14em', color: INK_3 }}>

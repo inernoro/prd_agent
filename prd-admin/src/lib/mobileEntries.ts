@@ -1,5 +1,5 @@
 import {
-  BookOpen, Bug, CalendarCheck, Clapperboard, Feather, FileText, FilePlus, Globe, Image, LayoutGrid, Mic, Newspaper, Store,
+  BookOpen, Bug, CalendarCheck, Clapperboard, Feather, FileText, FilePlus, Globe, Image, FolderOpen, Library, Megaphone, Mic, Newspaper, Store,
   type LucideIcon,
 } from 'lucide-react';
 import { INK_HUES } from '@/lib/tileAccent';
@@ -24,10 +24,10 @@ export const MOBILE_APPS: MobileEntry[] = [
   { key: 'literary-agent', title: '文学创作', route: '/literary-agent', Icon: Feather, hue: INK_HUES.pine },
   { key: 'marketplace', title: '海鲜市场', route: '/marketplace', Icon: Store, hue: INK_HUES.amber },
   { key: 'daily-post', title: '米多早报', route: '/daily-post', Icon: Newspaper, hue: INK_HUES.steel },
-  { key: 'ai-toolbox', title: '全部工具', route: '/ai-toolbox', Icon: LayoutGrid, hue: INK_HUES.celadon },
+  { key: 'bookshelf', title: '藏书阁', route: '/bookshelf', Icon: Library, hue: INK_HUES.celadon },
 ];
 
-/** 常驻首行，先于最近工作和自建工具的加载。网页托管打开列表，底栏的传网页仍直接新建。 */
+/** 默认放在常用应用首行。网页托管打开列表，底栏的传网页仍直接新建。 */
 const quickCreation = { key: 'quick-creation-agent', title: '快速创作', route: '/quick-creation-agent', Icon: Clapperboard, hue: INK_HUES.steel };
 const webPages = { key: 'web-pages', title: '网页托管', route: '/web-pages', Icon: Globe, hue: INK_HUES.celadon };
 export const MOBILE_CREATION_APPS: MobileEntry[] = [quickCreation, webPages];
@@ -59,3 +59,25 @@ export const MOBILE_CREATE: MobileEntry[] = [
   { ...quickCreation, key: 'quick' },
   { ...webPages, key: 'web', title: '传网页', route: `${webPages.route}?new=1` },
 ];
+
+/** 编辑器、浏览和更多应用共用。录音直达与底栏共用一个深链。 */
+export const HOME_APPS: MobileEntry[] = [
+  ...MOBILE_APPS.slice(0, -1),
+  { key: 'changelog', title: '更新中心', route: '/changelog', Icon: Megaphone, hue: INK_HUES.clay },
+  MOBILE_APPS[MOBILE_APPS.length - 1],
+  { ...MOBILE_CREATE.find((entry) => entry.key === 'record')!, title: '快速录音' },
+  ...MOBILE_CREATION_APPS,
+  { key: 'my-assets', title: '我的资产', route: '/my-assets', Icon: FolderOpen, hue: INK_HUES.amber },
+];
+
+export const MAX_HOME_APPS = 8;
+
+/** 存储中只信任已注册且当前可用的 key，不读出路由或标签。 */
+export function resolveHomeApps(stored: unknown, available: MobileEntry[]) {
+  const byKey = new Map(available.map((entry) => [entry.key, entry]));
+  const ordered = Array.isArray(stored) ? [...new Set(stored)].flatMap((key) => byKey.get(key) ?? []) : [];
+  if (ordered.length) return ordered.slice(0, MAX_HOME_APPS);
+  // 只给首次使用安排创作入口，已有的八格顺序和权限过滤沿用首页设置。
+  return [...new Set([...MOBILE_CREATION_APPS, ...MOBILE_APPS, ...available].map(entry => entry.key))]
+    .flatMap(key => byKey.get(key) ?? []).slice(0, MAX_HOME_APPS);
+}

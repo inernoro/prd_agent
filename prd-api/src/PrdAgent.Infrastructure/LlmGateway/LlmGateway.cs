@@ -1623,6 +1623,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
     {
         _invocationAuthority?.AssertAuthorized(request.AppCallerCode, request.Context);
         _invocationAuthority?.AssertRawTarget(request, resolution);
+        if (request.AppCallerCode == AppCallerRegistry.McpSpeech.Synthesize && string.IsNullOrWhiteSpace(request.Context?.UserId))
+            return GatewayRawResponse.Fail("SPEECH_USER_REQUIRED", "无法确认语音使用者，已停止生成。", 401);
         if (!TryValidateAppCaller(request.AppCallerCode, request.ModelType, out var error))
             return GatewayRawResponse.Fail(InvalidAppCallerErrorCode, error, 400);
 
@@ -3936,28 +3938,45 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         });
     }
 
-    private static string BuildDoubaoStreamAsrVerboseJson(StreamAsrResult result)
+    internal static string BuildDoubaoStreamAsrVerboseJson(StreamAsrResult result)
     {
-        var segments = new JsonArray();
-        var segmentId = 0;
-        foreach (var (startSec, endSec, text, speaker) in ExtractDoubaoSegments(result))
+        // 原始帧和执行器解析的分段是同一份语音的两种表示，只消费一份。
+        var text = result.FullText;
+        var source = result.Segments;
+        // 旧执行器的分段只有时长，仍从原始快照恢复绝对时间和说话人。
+        if (result.Responses.Count > 0 && !source.Any(s => s.StartSec.HasValue))
         {
+            var snapshot = DoubaoStreamAsrService.ExtractFinalSnapshot(result.Responses);
+            if (snapshot.Segments.Count > 0)
+                (text, source) = snapshot;
+        }
+        if (source.Count == 0 && !string.IsNullOrWhiteSpace(text))
+            source = [new StreamAsrSegment { Text = text }];
+
+        var segments = new JsonArray();
+        var cursor = 0.0;
+        foreach (var item in source)
+        {
+            if (string.IsNullOrWhiteSpace(item.Text)) continue;
+            var startSec = item.StartSec ?? cursor;
+            var endSec = startSec + Math.Max(0, item.DurationSec);
+            cursor = endSec;
             var segment = new JsonObject
             {
-                ["id"] = segmentId++,
+                ["id"] = segments.Count,
                 ["seek"] = 0,
                 ["start"] = startSec,
                 ["end"] = endSec,
-                ["text"] = text,
+                ["text"] = item.Text.Trim(),
             };
-            if (!string.IsNullOrWhiteSpace(speaker))
-                segment["speaker"] = speaker;
+            if (!string.IsNullOrWhiteSpace(item.SpeakerId))
+                segment["speaker"] = item.SpeakerId;
             segments.Add(segment);
         }
 
         var root = new JsonObject
         {
-            ["text"] = result.FullText ?? "",
+            ["text"] = text ?? "",
             ["segments"] = segments,
             ["language"] = "zh",
             ["gateway"] = new JsonObject
@@ -3971,55 +3990,6 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         };
 
         return root.ToJsonString();
-    }
-
-    private static IEnumerable<(double StartSec, double EndSec, string Text, string? Speaker)> ExtractDoubaoSegments(StreamAsrResult result)
-    {
-        foreach (var response in result.Responses)
-        {
-            if (response.PayloadMsg == null) continue;
-            var payload = response.PayloadMsg.Value;
-            if (!payload.TryGetProperty("result", out var responseResult)
-                || responseResult.ValueKind != JsonValueKind.Object
-                || !responseResult.TryGetProperty("utterances", out var utterances)
-                || utterances.ValueKind != JsonValueKind.Array)
-            {
-                continue;
-            }
-
-            foreach (var utterance in utterances.EnumerateArray())
-            {
-                var text = utterance.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
-                if (string.IsNullOrWhiteSpace(text)) continue;
-                var startMs = utterance.TryGetProperty("start_time", out var st) && st.ValueKind == JsonValueKind.Number
-                    ? st.GetDouble()
-                    : 0;
-                var endMs = utterance.TryGetProperty("end_time", out var et) && et.ValueKind == JsonValueKind.Number
-                    ? et.GetDouble()
-                    : startMs;
-                yield return (
-                    startMs / 1000.0,
-                    endMs / 1000.0,
-                    text.Trim(),
-                    DoubaoStreamAsrService.ResolveSpeakerId(utterance));
-            }
-        }
-
-        if (result.Segments.Count > 0)
-        {
-            var cursor = 0.0;
-            foreach (var segment in result.Segments)
-            {
-                if (string.IsNullOrWhiteSpace(segment.Text)) continue;
-                var end = cursor + Math.Max(0, segment.DurationSec);
-                yield return (cursor, end, segment.Text.Trim(), segment.SpeakerId);
-                cursor = end;
-            }
-            yield break;
-        }
-
-        if (!string.IsNullOrWhiteSpace(result.FullText))
-            yield return (0, 0, result.FullText.Trim(), null);
     }
 
     /// <inheritdoc />

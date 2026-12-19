@@ -1795,34 +1795,6 @@ public static class MarketplaceSkill
 }
 
 /// <summary>
-/// 毒舌秘书（PA Agent）— MBB 级私人执行助理，MECE 拆解 + 四象限 + 毒舌不鸡汤
-/// </summary>
-public static class PaAgent
-{
-    public static class Chat
-    {
-        [AppCallerMetadata(
-            "毒舌秘书-对话",
-            "MBB 级私人执行助理：MECE 拆解、四象限排序、毒舌幽默、不堆鸡汤",
-            ModelTypes = new[] { ModelTypes.Chat },
-            Category = "Assistant"
-        )]
-        public const string Conversation = "pa-agent.chat::chat";
-    }
-
-    public static class Review
-    {
-        [AppCallerMetadata(
-            "毒舌秘书-复盘",
-            "对一周/自定义时段的任务数据进行 MECE 复盘，输出数字 + 没干完的为什么 + 下周建议",
-            ModelTypes = new[] { ModelTypes.Chat },
-            Category = "Assistant"
-        )]
-        public const string Conversation = "pa-agent.review::chat";
-    }
-}
-
-/// <summary>
 /// 项目路由智能体 — 用户方案 md → 识别应用/模块 → 仓库 routemap 项目路径
 /// </summary>
 public static class ProjectRouteAgent

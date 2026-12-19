@@ -52,6 +52,8 @@ public class LlmRequestLogWriter : ILlmRequestLogWriter
 
     public async Task<string?> StartAsync(LlmLogStart start, CancellationToken ct = default)
     {
+        var billingMode = GatewayCostCalculator.BillingMode(start.PricePerCall, start.InputPricePerMillion,
+            start.OutputPricePerMillion, start.CachedInputPricePerMillion, start.CacheWritePricePerMillion);
         try
         {
             var settings = await _settingsService.GetSettingsAsync(ct);
@@ -97,7 +99,7 @@ public class LlmRequestLogWriter : ILlmRequestLogWriter
                 RequestType = start.RequestType,
                 Operation = start.Operation,
                 AppCallerCode = start.AppCallerCode,
-                AppCallerCodeDisplayName = GetDisplayName(start.AppCallerCode),
+                AppCallerCodeDisplayName = GetDisplayName(start),
                 AppCallerTitle = string.IsNullOrWhiteSpace(start.AppCallerTitle) ? null : start.AppCallerTitle,
                 SourceSystem = string.IsNullOrWhiteSpace(start.SourceSystem) ? null : start.SourceSystem,
                 IngressProtocol = string.IsNullOrWhiteSpace(start.IngressProtocol) ? null : start.IngressProtocol,
@@ -161,6 +163,7 @@ public class LlmRequestLogWriter : ILlmRequestLogWriter
                 CachedInputPricePerMillion = start.CachedInputPricePerMillion,
                 CacheWritePricePerMillion = start.CacheWritePricePerMillion,
                 PricePerCall = start.PricePerCall,
+                BillingMode = billingMode,
                 PriceCurrency = string.IsNullOrWhiteSpace(start.PriceCurrency) ? null : start.PriceCurrency.Trim().ToUpperInvariant(),
                 PriceSource = string.IsNullOrWhiteSpace(start.PriceSource) ? null : start.PriceSource.Trim(),
                 PriceObservedAt = start.PriceObservedAt,
@@ -233,7 +236,8 @@ public class LlmRequestLogWriter : ILlmRequestLogWriter
                     RequestType = start.RequestType,
                     Operation = start.Operation,
                     AppCallerCode = start.AppCallerCode,
-                    AppCallerCodeDisplayName = GetDisplayName(start.AppCallerCode),
+                    AppCallerCodeDisplayName = GetDisplayName(start),
+                    BillingMode = billingMode,
                     AppCallerTitle = string.IsNullOrWhiteSpace(start.AppCallerTitle) ? null : start.AppCallerTitle,
                     SourceSystem = string.IsNullOrWhiteSpace(start.SourceSystem) ? null : start.SourceSystem,
                     IngressProtocol = string.IsNullOrWhiteSpace(start.IngressProtocol) ? null : start.IngressProtocol,
@@ -480,10 +484,13 @@ public class LlmRequestLogWriter : ILlmRequestLogWriter
     /// <summary>
     /// 从 AppCallerRegistry 获取 AppCallerCode 的中文显示名
     /// </summary>
-    private static string? GetDisplayName(string? requestPurpose)
+    private static string? GetDisplayName(LlmLogStart start)
     {
-        if (string.IsNullOrWhiteSpace(requestPurpose)) return null;
-        var def = AppCallerRegistrationService.FindByAppCode(requestPurpose);
+        if (string.IsNullOrWhiteSpace(start.AppCallerCode)) return null;
+        // 共享 TTS 模型的入口不能都显示成 MCP。仅接受 MAP 语音服务定义的标题。
+        if (start.SourceSystem == "map" && start.AppCallerCode == AppCallerRegistry.McpSpeech.Synthesize
+            && SpeechUsageSources.IsKnownTitle(start.AppCallerTitle)) return start.AppCallerTitle;
+        var def = AppCallerRegistrationService.FindByAppCode(start.AppCallerCode);
         return def?.DisplayName;
     }
 }

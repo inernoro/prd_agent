@@ -1,5 +1,5 @@
+import { FolderArtwork } from '@/components/design/FolderArtwork';
 import { useEffect, useState } from 'react';
-import { Folder } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { ResponsiveDialog } from '@/components/ui/ResponsiveDialog';
 import { formatDate } from '@/lib/dateUtils';
@@ -44,7 +44,7 @@ export function SkillProjectsDialog({ skill, onClose }: { skill: MarketplaceSkil
           <ul className="mkt-project-rows">
             {projects.map(project => (
               <li key={project.projectName} className="mkt-project-row">
-                <span className="mkt-project-icon"><Folder size={16} aria-hidden="true" /></span>
+                <FolderArtwork identity={project.projectName} compact />
                 <div className="min-w-0">
                   <div className="mkt-project-name">{project.projectName}</div>
                   <div className="mkt-project-meta">

@@ -20,6 +20,7 @@
 //   }
 // op：match、notMatch（正则）、minLength、maxLength（字数）、minCount、maxCount（条数）、oneOf（数组）、notCopy（和哪个变量连续相同的字不超过 most 个）。
 // 退出码：0 通过或如实记缺；1 有断言没通过；2 配置问题。
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { designContentDigest, designModel } from '../../cli/design-publication-rules.mjs';
@@ -45,12 +46,18 @@ const ops = {
   oneOf: (v, want) => want.includes(v), notCopy: (v, want, check, vars) => shared(v, vars[want]) <= (check.most ?? 8),
 };
 
-async function ask(spec, vars) {
+async function ask(spec, vars, operationId) {
   const fill = text => lines(text).replace(/\{\{(.+?)\}\}/g, (all, name) => vars[name.trim()] ?? all), at = Date.now();
   const messages = [...(spec.system ? [{ role: 'system', content: fill(spec.system) }] : []), { role: 'user', content: fill(spec.user) }];
-  const response = await fetch(`${url}/chat/completions`, { method: 'POST', signal: AbortSignal.timeout(180_000), headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+  const response = await fetch(`${url}/chat/completions`, { method: 'POST', signal: AbortSignal.timeout(180_000), headers: { 'Content-Type': 'application/json', 'Idempotency-Key': operationId, Authorization: `Bearer ${key}` },
     body: JSON.stringify({ model, messages, ...(spec.json ? { response_format: { type: 'json_object' } } : {}), ...(spec.temperature === undefined ? {} : { temperature: spec.temperature }) }) });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.ok) {
+    const code = (await response.json().catch(() => null))?.error?.code;
+    const reason = typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(code) ? ` (${code})` : '';
+    const error = new Error(`HTTP ${response.status}${reason}`);
+    error.retryable = response.status >= 500 || [408, 429].includes(response.status);
+    throw error;
+  }
   const body = await response.json(), text = body.choices?.[0]?.message?.content;
   if (typeof text !== 'string' || !text.trim()) throw new Error('模型没有给出内容');
   return { text: text.replace(/^```(?:json)?\s*|\s*```$/g, ''), model: body.model ?? model, requestId: response.headers.get('x-request-id') ?? body.id, ms: Date.now() - at };
@@ -71,11 +78,25 @@ for (const row of rows) {
   const proof = { policy: designModel.policy, id: row.id, spec: digest, status: 'missing', checkedAt: new Date().toISOString() };
   if (!url || !key || !model) proof.reason = `出稿时没有模型凭据（${['DESIGN_MODEL_URL', 'DESIGN_MODEL_KEY', 'DESIGN_MODEL'].filter(name => !process.env[name]).join('、')}）`;
   else {
-    const jobs = spec.cases.flatMap(item => Array.from({ length: designModel.runs }, (_, n) => ({ item, n: n + 1 }))), outputs = [], failed = [];
+    // 同一材料的两次独立采样分别记账。传输重试复用原标识，不再发起一笔新任务。
+    const jobs = spec.cases.flatMap(item => Array.from({ length: designModel.runs }, (_, n) => ({ item, n: n + 1, operationId: randomUUID() })));
+    const outputs = [], failed = [];
+    let problem;
     try {
       await Promise.all(Array.from({ length: 4 }, async () => {
-        for (let job = jobs.shift(); job; job = jobs.shift()) {
-          const { item } = job, answer = await ask(spec, item.vars).catch(() => ask(spec, item.vars)), where = `${item.name} 第 ${job.n} 次`;
+        for (let job = jobs.shift(); job && !problem; job = jobs.shift()) {
+          const { item, operationId } = job, where = `${item.name} 第 ${job.n} 次`;
+          const send = () => ask(spec, item.vars, operationId);
+          let answer;
+          try {
+            answer = await send().catch(error => {
+              if (error.retryable === false) throw error;
+              return send();
+            });
+          } catch (error) {
+            problem ??= error;
+            return;
+          }
           let value = answer.text; if (spec.json) { try { value = JSON.parse(answer.text); } catch { failed.push({ case: where, check: '输出不是 JSON', got: answer.text.slice(0, 120) }); } }
           if (!spec.json || typeof value === 'object') for (const check of spec.checks) {
             const values = pick(value, check.path), wrong = values.find(v => !ops[check.op](v, check.value, check, item.vars));
@@ -85,6 +106,7 @@ for (const row of rows) {
           outputs.push({ case: item.name, kind: item.kind, run: job.n, ...answer }); proof.model = answer.model;
         }
       }));
+      if (problem) throw problem;
       Object.assign(proof, { status: failed.length ? 'failed' : 'passed', checks: spec.checks.length, failed, outputs: outputs.sort((a, b) => a.case.localeCompare(b.case) || a.run - b.run) });
     } catch (error) { proof.reason = `模型没有答复：${String(error.message).slice(0, 120)}`; }
   }

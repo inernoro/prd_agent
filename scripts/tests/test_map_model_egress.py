@@ -17,6 +17,7 @@ class MapModelEgressTests(unittest.TestCase):
         for relative in [
             'Controllers/Api/VideoAgentController.Import.cs',
             'Controllers/Api/VideoAgentController.Narration.cs',
+            'Services/Speech/SpeechAudioMedia.cs',
             'Services/VideoNarrationMedia.cs',
             'Services/VideoSceneMedia.cs',
         ]:
@@ -33,6 +34,14 @@ class MapModelEgressTests(unittest.TestCase):
                 future = root / 'prd-api/src/PrdAgent.Api/FutureBusiness.cs'
                 future.write_text(source + '\nvar unapproved = new HttpClient();\n')
                 self.assertTrue(any('新增或变更' in failure for failure in GUARD.check(root, fixture_ledger)))
+
+    def test_speech_join_uses_only_local_files_without_a_shell(self):
+        source = (ROOT / 'prd-api/src/PrdAgent.Api/Services/Speech/SpeechAudioMedia.cs').read_text()
+        code = GUARD.strip_non_code(source, strip_strings=False)
+        self.assertIn('new ProcessStartInfo("ffmpeg")', code)
+        self.assertIn('UseShellExecute = false', code)
+        self.assertIn('"-protocol_whitelist", "file"', code)
+        self.assertIn('"-safe", "1"', code)
 
     def test_production_notification_and_public_read_audits_reject_added_model_transport(self):
         ledger = json.loads((ROOT / 'scripts/fixtures/map-model-egress-audit.json').read_text())
@@ -76,6 +85,24 @@ class MapModelEgressTests(unittest.TestCase):
                 future = root / 'prd-api/src/PrdAgent.Api/FutureBusiness.cs'
                 future.write_text(source + '\nvar unapproved = new HttpClient();\n')
                 self.assertTrue(any('新增或变更' in failure for failure in GUARD.check(root, fixture_ledger)))
+
+    def test_openai_only_egress_is_bound_to_the_reviewed_calls(self):
+        ledger = json.loads((ROOT / 'scripts/fixtures/map-model-egress-audit.json').read_text())
+        gateway = 'prd-api/src/PrdAgent.Infrastructure/LlmGateway/'
+        for path, original, changed in [
+            (gateway + 'UpstreamProxyClientScope.cs', 'factory.CreateClient(OpenAIOnlyPolicy.ClientName)', 'factory.CreateClient("DifferentClient")'),
+            (gateway + 'OpenAIOnlyPolicy.cs', 'base.SendAsync(request, ct)', 'base.SendAsync(anotherRequest, ct)'),
+            ('llmgw/serving/Program.cs', 'new SocketsHttpHandler {', 'new HttpClientHandler {'),
+        ]:
+            with self.subTest(path=path):
+                source = (ROOT / path).read_text()
+                audit = ledger['files'][path]
+                self.assertEqual(audit['calls'], dict(GUARD.invocation_fingerprints(source)))
+                self.assertIn(original, source)
+                root, allowed = self.fixture(source.replace(original, changed, 1), granted={
+                    'prd-api/src/PrdAgent.Api/FutureBusiness.cs': audit,
+                })
+                self.assertTrue(any('新增或变更' in error for error in GUARD.check(root, allowed)))
 
     def fixture(self, source, *, granted=None, program=None, project=None, ci=None):
         temporary = tempfile.TemporaryDirectory()

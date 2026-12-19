@@ -758,7 +758,7 @@ export function TranscriptKaraoke({
       */}
       <div
         className={workbench
-          ? 'z-10 col-span-full flex h-[76px] items-center pl-4'
+          ? 'recording-playback-dock z-10 col-span-full flex h-[76px] items-center pl-4'
           : documentMode ? 'sticky top-0 z-10 -mx-4 -mt-3 flex w-[calc(100%+2rem)] flex-col items-center gap-2 px-4 pb-3 pt-3' : 'contents'}
         style={workbench
           // 右端让给「+」（--page-corner-inline 由那颗按钮自己声明，没有它就只留常规边距）

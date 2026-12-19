@@ -5,9 +5,10 @@ import { Button } from '@/components/design/Button';
 import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 import { Select } from '@/components/design/Select';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { Dialog } from '@/components/ui/Dialog';
 import { getUsers, createUser, updateUserPassword, updateUserRole, updateUserStatus, unlockUser, forceExpireUser, forceExpireAll, updateUserDisplayName, adminImpersonate, getSystemRoles, getUserAuthz, updateUserAuthz, getAdminPermissionCatalog, getUserRateLimit, updateUserRateLimit, bulkDeleteUsers, getMiduoSsoConfig, importMiduoSsoBindings, updateMiduoSsoConfig } from '@/services';
-import { MoreVertical, Pencil, Search, UserCog, Gauge, Trash2, FolderOpen, Image, Bug, Zap, Link2, RefreshCw } from 'lucide-react';
+import { SlidersHorizontal, MoreVertical, Pencil, Search, UserCog, Gauge, Trash2, FolderOpen, Image, Bug, Zap, Link2, RefreshCw } from 'lucide-react';
 import { getRoleMeta, ALL_ROLES } from '@/lib/roleConfig';
 import { AvatarEditDialog } from '@/components/ui/AvatarEditDialog';
 import { UserProfilePopover } from '@/components/ui/UserProfilePopover';
@@ -86,6 +87,7 @@ function StatCell({ icon: Icon, value }: { icon: typeof FolderOpen; value?: numb
 
 export default function UsersPage() {
   const { isMobile } = useBreakpoint();
+  const [toolsOpen, setToolsOpen] = useState(false);
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -924,13 +926,65 @@ export default function UsersPage() {
     setSelectedUserIds(new Set());
   }, [page, search, role, status]);
 
+  const filters = (
+    <>
+      <Select
+        aria-label="角色"
+        value={role}
+        onChange={(e) => {
+          setRole((e.target.value as UserRow['role'] | '') ?? '');
+          setPage(1);
+        }}
+        uiSize="sm"
+        style={{ background: 'var(--bg-secondary)', borderColor: 'transparent' }}
+        className={`${isMobile ? 'flex-1 min-w-0' : 'min-w-[72px]'} font-medium`}
+      >
+        <option value="">角色</option>
+        {ALL_ROLES.map((r) => (
+          <option key={r} value={r}>{getRoleMeta(r).label}</option>
+        ))}
+      </Select>
+
+      <Select
+        aria-label="状态"
+        value={status}
+        onChange={(e) => {
+          setStatus((e.target.value as UserRow['status'] | '') ?? '');
+          setPage(1);
+        }}
+        uiSize="sm"
+        style={{ background: 'var(--bg-secondary)', borderColor: 'transparent' }}
+        className={`${isMobile ? 'flex-1 min-w-0' : 'min-w-[72px]'} font-medium`}
+      >
+        <option value="">状态</option>
+        <option value="Active">已启用</option>
+        <option value="Disabled">禁用</option>
+      </Select>
+    </>
+  );
+  const management = (
+    <>
+      <Button variant="secondary" size={isMobile ? 'sm' : 'xs'} disabled={loading} onClick={() => { setToolsOpen(false); void load(); }}>
+        <RefreshCw size={12} className="mr-1" />
+        {loading ? '读取中...' : '刷新状态'}
+      </Button>
+      <Button variant="secondary" size={isMobile ? 'sm' : 'xs'} onClick={() => { setToolsOpen(false); void openMiduoConfig(); }}>
+        <Link2 size={12} className="mr-1" />
+        SSO 接入
+      </Button>
+      <Button variant="danger" size={isMobile ? 'sm' : 'xs'} onClick={() => { setToolsOpen(false); void handleForceExpireAll(); }}>
+        一键过期
+      </Button>
+    </>
+  );
+
   return (
     <div className="h-full min-h-0 flex flex-col gap-5 overflow-x-hidden">
       {/* 原先顶上单独一条带框的栏只写着「用户管理」，下面才是搜索和动作。标题留给读屏，工具行就是页头。 */}
       <h1 className="sr-only">用户管理</h1>
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className={`flex ${isMobile ? 'flex-col gap-2.5' : 'flex-wrap items-center gap-2.5'}`}>
-          <div className={`flex items-center gap-2.5 ${isMobile ? 'w-full flex-wrap' : 'min-w-0'}`}>
+        <div className={`flex ${isMobile ? 'items-center gap-2' : 'flex-wrap items-center gap-2.5'}`}>
+          <div className={`flex items-center gap-2.5 ${isMobile ? 'flex-1 min-w-0' : 'min-w-0'}`}>
             <div className={`${isMobile ? 'w-full min-w-0' : 'flex-1 min-w-[200px] max-w-[320px]'}`}>
               <div className="relative">
                 <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-token-muted" />
@@ -941,62 +995,38 @@ export default function UsersPage() {
                     setPage(1);
                   }}
                   className="toolbar-fill h-[34px] w-full pl-9 pr-4 text-[13px] text-token-primary"
-                  placeholder="搜索用户名或昵称"
+                  aria-label="搜索用户名或昵称"
+                  placeholder={isMobile ? '搜索用户' : '搜索用户名或昵称'}
                 />
               </div>
             </div>
 
-            <Select
-              value={role}
-              onChange={(e) => {
-                setRole((e.target.value as UserRow['role'] | '') ?? '');
-                setPage(1);
-              }}
-              uiSize="sm"
-              style={{ background: 'var(--bg-secondary)', borderColor: 'transparent' }}
-              className={`${isMobile ? 'flex-1 min-w-0' : 'min-w-[72px]'} font-medium`}
-            >
-              <option value="">角色</option>
-              {ALL_ROLES.map((r) => (
-                <option key={r} value={r}>{getRoleMeta(r).label}</option>
-              ))}
-            </Select>
-
-            <Select
-              value={status}
-              onChange={(e) => {
-                setStatus((e.target.value as UserRow['status'] | '') ?? '');
-                setPage(1);
-              }}
-              uiSize="sm"
-              style={{ background: 'var(--bg-secondary)', borderColor: 'transparent' }}
-              className={`${isMobile ? 'flex-1 min-w-0' : 'min-w-[72px]'} font-medium`}
-            >
-              <option value="">状态</option>
-              <option value="Active">已启用</option>
-              <option value="Disabled">禁用</option>
-            </Select>
+            {!isMobile && filters}
           </div>
 
           <div className={`toolbar-actions ${isMobile ? '' : 'ml-auto'} flex items-center gap-2 shrink-0 flex-wrap justify-end`}>
             {!isMobile && <TipsEntryButton compact />}
-            <Button variant="secondary" size="xs" disabled={loading} onClick={() => { void load(); }}>
-              <RefreshCw size={12} className="mr-1" />
-              {loading ? '读取中...' : '刷新状态'}
-            </Button>
-            <Button variant="secondary" size="xs" onClick={openMiduoConfig}>
-              <Link2 size={12} className="mr-1" />
-              SSO 接入
-            </Button>
-            <Button variant="danger" size="xs" onClick={handleForceExpireAll}>
-              一键过期
-            </Button>
-            <Button variant="primary" size="xs" onClick={openCreateUser}>
+            {isMobile ? (
+              <Button variant="secondary" size="sm" aria-label="筛选与管理" aria-haspopup="dialog" onClick={() => setToolsOpen(true)}>
+                <SlidersHorizontal size={15} />
+                {Number(!!role) + Number(!!status) || null}
+              </Button>
+            ) : management}
+            <Button variant="primary" size={isMobile ? 'sm' : 'xs'} onClick={openCreateUser}>
               创建用户
             </Button>
           </div>
         </div>
 
+        {isMobile && (
+          <MobileBottomSheet open={toolsOpen} onClose={() => setToolsOpen(false)} title="筛选与管理">
+            <div className="grid gap-4 px-4 pb-5">
+              <div className="flex gap-2">{filters}</div>
+              <div className="grid gap-2">{management}</div>
+              <Button onClick={() => setToolsOpen(false)}>查看用户</Button>
+            </div>
+          </MobileBottomSheet>
+        )}
         {loadError && (
           <div className="mt-2 text-xs" role="alert" style={{ color: 'var(--semantic-danger-text)' }}>
             用户状态更新失败，{observedAt !== null ? '当前展示上次读取结果' : '暂未读取到用户'}。请刷新重试。
@@ -1006,7 +1036,7 @@ export default function UsersPage() {
         {/* Bulk action bar */}
         {selectedUserIds.size > 0 && (
           <div
-            className="mt-3 flex items-center gap-3 rounded-lg px-4 py-2.5"
+            className="mt-3 flex flex-wrap items-center gap-3 rounded-lg px-4 py-2.5"
             style={{
               background: 'rgba(239,68,68,0.08)',
               border: '1px solid rgba(239,68,68,0.25)',
@@ -1418,14 +1448,14 @@ export default function UsersPage() {
         </div>
 
         {/* 翻页跟着计数靠左：右下角是全局通知铃的位置，「下一页」原先正好压在它下面 */}
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-token-subtle pt-3">
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-token-subtle pt-3 max-md:flex-col max-md:items-stretch">
           <div className="flex min-w-0 flex-wrap gap-x-3 text-[12px] text-token-muted">
             <span>共 {total} 人 · 第 {page} / {Math.max(1, Math.ceil(total / 50))} 页</span>
             <span role="status">
               {observedAt !== null && <>状态读取于 {new Date(observedAt).toLocaleTimeString('zh-CN', { hour12: false })}。账号启用与登录临时限制分别显示。</>}
             </span>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 max-md:justify-end">
             <Button
               variant="secondary"
               size="xs"

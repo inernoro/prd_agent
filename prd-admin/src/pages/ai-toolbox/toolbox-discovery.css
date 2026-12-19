@@ -33,7 +33,10 @@
 .toolbox-gallery .toolbox-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 244px), 1fr)); gap: 24px 16px; }
 .tool-tile { min-width: 0; cursor: pointer; }
 .tool-tile-art { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 2 / 1; overflow: hidden; border-radius: var(--radius-card); background: var(--media-card-base); transition: filter 160ms ease; }
-.tool-tile-art[data-plain] { background: var(--bg-tertiary); color: var(--text-muted); }
+.tool-tile-art[data-plain] {
+  background: var(--tool-placeholder-bg, var(--bg-tertiary));
+  color: var(--tool-placeholder-fg, var(--text-muted));
+}
 .tool-tile:hover .tool-tile-art { filter: brightness(1.12); }
 [data-theme="light"] .tool-tile:hover .tool-tile-art { filter: brightness(0.96); }
 .tool-tile-body { display: flex; align-items: flex-start; gap: 4px; padding: 10px 2px 0; }

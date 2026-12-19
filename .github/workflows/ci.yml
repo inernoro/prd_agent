@@ -291,6 +291,7 @@ jobs:
               - '.claude/skills/create-visual-test-to-kb/scripts/design-acceptance.mjs'
               - '.claude/skills/create-visual-test-to-kb/scripts/design_acceptance_bridge.py'
               - '.claude/skills/create-visual-test-to-kb/scripts/verify-open.mjs'
+              - '.claude/skills/create-visual-test-to-kb/scripts/report-view.mjs'
               # 设计复刻工具里被守卫盯着的判据函数（样例数据键、档位导出与比对）
               - '.claude/skills/design-replication/scripts/fixtures.mjs'
               - '.claude/skills/design-replication/scripts/spec-export.mjs'

@@ -1,3 +1,4 @@
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { WorkspaceSearch } from '@/components/workspace/Workspace';
 /**
@@ -63,6 +64,7 @@ function readPrivacyPreference(): boolean {
 }
 
 export default function TeamActivityPage() {
+  const isMobile = useIsMobile();
   // 视图切换：insights（行为洞察/VOC，默认首屏）/ feed（动态流），深链 ?tab=feed 回到动态流
   const [searchParams, setSearchParams] = useSearchParams();
   const view = searchParams.get('tab') === 'feed' ? 'feed' : 'insights';
@@ -200,28 +202,29 @@ export default function TeamActivityPage() {
     // 控制台三栏：左成员统计 / 中时间线 / 右分类统计。限一个上限宽避免巨幕下三栏间距失衡。
     // 高度约束只给 lg+：手机端单列堆叠靠页面自然滚动——曾因 h-full + 定高网格把三块统计压进一屏，
     // 内容互相渗透重叠（2026-07-12 用户真机截图），mobile-first-density 场景下禁止再引入定高。
-    <div className="flex flex-col gap-3 lg:h-full min-h-0 w-full mx-auto" style={{ maxWidth: 1840 }}>
+    <div className="flex flex-col gap-3 h-full min-h-0 w-full mx-auto" style={{ maxWidth: 1840 }}>
       {/* 页头：视图切换用全项目统一的 TabBar（与「应用模型池管理」完全同款 surface-nav 顶栏 +
           滑块指示 + hover），时间范围筛选放 actions（保留悬浮密度预览/自定义刷选，比纯分段更强）。 */}
       <TabBar
         items={[
-          { key: 'insights', label: '行为洞察', icon: <Radar size={14} /> },
-          { key: 'feed', label: '动态流', icon: <Activity size={14} /> },
+          { key: 'insights', label: '行为洞察', icon: isMobile ? undefined : <Radar size={14} /> },
+          { key: 'feed', label: '动态流', icon: isMobile ? undefined : <Activity size={14} /> },
         ]}
+        actionsFit={isMobile}
         activeKey={view}
         onChange={(key) => switchView(key === 'insights' ? 'insights' : 'feed')}
         actions={<TimeRangePicker value={timeRange} onChange={setTimeRange} />}
       />
 
       {/* 下方筛选栏：仅动态流视图保留（成员 / 模块 / 隐私脱敏）。行为洞察视图时间已上移页头，无需此栏。
-          手机端合并为一条横滚条（成员选择 + 模块 chips + 匿名开关同行，禁换行），sm 起恢复 wrap。 */}
+          手机端搜索与匿名开关同行，成员和模块各占半行。 */}
       {view === 'feed' ? (
-        <div className="flex items-center gap-2 sm:gap-3 flex-nowrap overflow-x-auto sm:flex-wrap sm:overflow-visible shrink-0" style={{ overscrollBehavior: 'contain' }}>
+        <div className="flex items-center gap-2 md:gap-3 flex-wrap shrink-0" style={{ overscrollBehavior: 'contain' }}>
           {/* 搜索与成员、模块是同一组筛选，住同一行；此前搜索单独占一行，中间空着半屏 */}
-          <div className="map-workspace shrink-0">
+          <div className="map-workspace shrink-0 max-md:min-w-0 max-md:flex-[1_0_65%] max-md:[&_.ws-search]:w-full">
             <WorkspaceSearch value={feedQuery} onChange={setFeedQuery} placeholder="搜索已载入动态" />
           </div>
-          <div className="w-40 shrink-0">
+          <div className="w-40 shrink-0 max-md:order-2 max-md:w-[calc(50%-4px)]">
             <UserSearchSelect
               value={filterUserId}
               onChange={setFilterUserId}
@@ -232,12 +235,17 @@ export default function TeamActivityPage() {
               style={{ background: 'var(--bg-secondary)', borderColor: 'transparent' }}
             />
           </div>
-          <SegmentPills
+          {isMobile ? (
+            <select className="toolbar-fill order-2 h-9 w-[calc(50%-4px)] min-w-0 px-2 text-[13px] text-token-primary" aria-label="模块" value={filterModule} onChange={(e) => setFilterModule(e.target.value)}>
+              <option value="">全部模块</option>
+              {modules.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
+            </select>
+          ) : <SegmentPills
             ariaLabel="模块"
             options={[{ value: '', label: '全部模块' }, ...modules.map((m) => ({ value: m.key, label: m.label }))]}
             value={filterModule}
             onChange={setFilterModule}
-          />
+          />}
           <span className="ml-auto hidden shrink-0 whitespace-nowrap text-[12px] tabular-nums text-token-muted xl:inline" title="搜索只在已载入的动态里找，往下可继续加载">
             已载入 {items.length} / {total} 条
           </span>
@@ -246,7 +254,7 @@ export default function TeamActivityPage() {
             onClick={togglePrivacy}
             title={privacy ? '匿名模式：隐藏成员姓名（文档标题保持明文），点击切换实名' : '实名模式：点击切换匿名（隐藏成员姓名）'}
             aria-pressed={privacy}
-            className="surface-choice surface-segment ml-auto xl:ml-0"
+            className="surface-choice surface-segment ml-auto xl:ml-0 max-md:shrink-0"
           >
             {privacy ? <EyeOff size={13} /> : <Eye size={13} />}
             {privacy ? '匿名' : '实名'}
@@ -259,24 +267,24 @@ export default function TeamActivityPage() {
       ) : (
       // 控制台三栏：两侧统计栏各自滚动，中间时间线吃满剩余宽度。
       // 窄屏单列纵向堆叠（手机三栏挤爆），lg 起恢复 264 / 1fr / 300 三栏。
-      // flex-1 只给 lg+：手机端网格若被 flex-1 定高，三行会被压缩到互相重叠（min-h-0 允许收缩到内容以下）。
+      // 窄屏每行按内容撑高，时间线和统计一起滚动。
       <div
-        className="lg:flex-1 grid gap-4 grid-cols-1 lg:[grid-template-columns:264px_minmax(0,1fr)_300px]"
+        className="flex-1 grid gap-4 grid-cols-1 max-lg:auto-rows-max max-lg:content-start max-lg:overflow-y-auto lg:[grid-template-columns:264px_minmax(0,1fr)_300px]"
         style={{ minHeight: 0 }}
       >
         {/* 左栏：成员统计（窄屏自然高度堆叠，lg 起独立滚动） */}
         <div
-          className="order-2 lg:order-none flex flex-col gap-4 min-h-0 lg:overflow-y-auto"
+          className="max-md:empty:hidden order-2 lg:order-none flex flex-col gap-4 min-h-0 lg:overflow-y-auto"
           style={{ overscrollBehavior: 'contain' }}
         >
-          <MemberStatsPanel
+          {(!isMobile || !statsLoading) && (<MemberStatsPanel
             stats={stats}
             loading={statsLoading}
             privacy={privacy}
             compareLabel={rangePresetKey ? COMPARE_LABELS[rangePresetKey] : null}
             activeActorId={filterUserId}
             onPickActor={pickActor}
-          />
+          />)}
         </div>
 
         {/* 中栏：时间线主体 */}
@@ -343,15 +351,15 @@ export default function TeamActivityPage() {
 
         {/* 右栏：分类统计（窄屏自然高度堆叠，lg 起独立滚动） */}
         <div
-          className="order-3 lg:order-none flex flex-col gap-4 min-h-0 lg:overflow-y-auto"
+          className="max-md:empty:hidden order-3 lg:order-none flex flex-col gap-4 min-h-0 lg:overflow-y-auto"
           style={{ overscrollBehavior: 'contain' }}
         >
-          <CategoryStatsPanel
+          {(!isMobile || !statsLoading) && (<CategoryStatsPanel
             stats={stats}
             loading={statsLoading}
             activeModule={filterModule}
             onPickModule={pickModule}
-          />
+          />)}
         </div>
       </div>
       )}

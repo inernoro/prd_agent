@@ -82,9 +82,13 @@ describe('describeCaptureChips', () => {
   it('录音中给出「已保护 / 本机已存 / 实时上传百分比」三块', () => {
     const chips = describeCaptureChips(base);
     expect(chips.map(c => c.key)).toEqual(['guarded', 'local', 'upload']);
-    expect(chips[0].label).toContain('无丢失');
+    expect(chips[0].label).toBe('已保护收到的录音分片');
     expect(chips[1].label).toBe('本机已存 19.1 MB');
     expect(chips[2].label).toBe('实时上传 18.4 MB · 96%');
+  });
+
+  it('还没有收到分片时，不提前承诺已保存', () => {
+    expect(describeCaptureChips({ ...base, localBytes: 0 })[0].label).toBe('正在准备保存');
   });
 
   it('上传通道不可用时说「上传等待中」，但仍然声明已保护', () => {
@@ -176,8 +180,8 @@ describe('本机保险箱写不进去时的凭据', () => {
   });
 
   it('拿不到这个信号时行为与此前一致（按落住处理）', () => {
-    expect(describeCaptureChips(base)[0].label).toContain('无丢失');
-    expect(describeCaptureChips({ ...base, vaultPersisted: true })[0].label).toContain('无丢失');
+    expect(describeCaptureChips(base)[0].label).toBe('已保护收到的录音分片');
+    expect(describeCaptureChips({ ...base, vaultPersisted: true })[0].label).toBe('已保护收到的录音分片');
   });
 });
 

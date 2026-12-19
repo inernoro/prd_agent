@@ -7,8 +7,15 @@ import { ok, fail } from '@/types/api';
 import { SpeechPanel } from '../SpeechPanel';
 import type { SpeechProfile, SpeechRun } from '@/services/contracts/mcpSpeech';
 
-const services = vi.hoisted(() => ({ getSpeechCapabilities: vi.fn(), getSpeechRun: vi.fn(), listSpeechRuns: vi.fn(), listSpeechPresets: vi.fn(), getSpeechSettings: vi.fn(), generateSpeech: vi.fn(), saveSpeechPreset: vi.fn(), saveSpeechSettings: vi.fn() }));
+const services = vi.hoisted(() => ({ getSpeechCapabilities: vi.fn(), getSpeechRun: vi.fn(), listSpeechRuns: vi.fn(), listSpeechPresets: vi.fn(), getSpeechSettings: vi.fn(), generateSpeech: vi.fn(), saveSpeechPreset: vi.fn(), saveSpeechSettings: vi.fn(), setSpeechTodayBoost: vi.fn() }));
 vi.mock('@/services/real/mcpSpeech', () => services);
+vi.mock('@/components/UserSearchSelect', () => ({
+  UserSearchSelect: ({ onChange, value }: { onChange: (id: string) => void; value: string }) =>
+    <button onClick={() => onChange(value ? '' : 'member')}>{value || '添加使用者'}</button>,
+}));
+vi.mock('@/stores/authStore', () => ({
+  useAuthStore: (select: (state: unknown) => unknown) => select({ user: { userId: 'user-1', displayName: '小何' } }),
+}));
 vi.mock('@/components/assets/AudioAssetPlayer', () => ({ AudioAssetPlayer: ({ title }: { title: string }) => <div>音频：{title}</div> }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/components/ui/VideoLoader', () => ({ MapSectionLoader: ({ text }: { text: string }) => <div>{text}</div>, MapSpinner: () => <span aria-label="正在处理" /> }));
@@ -33,6 +40,19 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi
 const render = (path = '/mcp-console?tab=speech') => act(async () => root.render(<MemoryRouter initialEntries={[path]}><SpeechPanel refreshToken={0} /></MemoryRouter>));
 
 describe('MCP语音面板', () => {
+  it.each([['per_call', '按次计费'], ['per_million_tokens', '按百万 Token 计费']])('按任务归属和价格快照展示 %s', async (billingMode, label) => {
+    services.listSpeechRuns.mockResolvedValue(ok({ items: [{ ...completed, userId: 'user-1', usageSourceName: 'MCP · 语音合成', billingMode }] }));
+    await render('/mcp-console?tab=speech&view=history');
+    const detail = host.querySelector('.speech-detail-metadata')!.textContent;
+    expect(detail).toContain('使用者小何');
+    expect(detail).toContain('使用来源MCP · 语音合成');
+    expect(detail).toContain('计费模式' + label);
+  });
+  it('旧记录缺少计价和归属时不根据字数或当前登录人代填', async () => {
+    services.listSpeechRuns.mockResolvedValue(ok({ items: [{ ...completed, characterCount: 7 }] }));
+    await render('/mcp-console?tab=speech&view=history');
+    expect(host.querySelector('.speech-detail-metadata')!.textContent).not.toMatch(/使用者|小何|计费模式|免费/);
+  });
   it('显示当前环境、音频历史和资产入口，普通用户不显示管理配置', async () => {
     await render();
     expect(host.textContent).toContain('当前环境：preview');
@@ -134,6 +154,121 @@ const clickStudioButton = async (prefix: string) => act(async () => {
   const button = [...host.querySelectorAll('button')].find(item => item.textContent?.startsWith(prefix));
   expect(button).toBeTruthy();
   button!.click();
+});
+
+it('空环境在工作台和配置页都能一键启用，打开页面不写入也不调用语音生成', async () => {
+  const starter = { ...profile, protocol: 'doubao-tts', voices: [{ id: 'a', name: '湾湾小何', languages: ['zh'] }] };
+  const initial = { environment: 'preview', revision: 0, profiles: [], canManage: true, starter };
+  services.getSpeechCapabilities.mockResolvedValueOnce(ok({ environment: 'preview', profiles: [] }))
+    .mockResolvedValue(ok({ environment: 'preview', profiles: [starter] }));
+  services.getSpeechSettings.mockResolvedValueOnce(ok(initial))
+    .mockResolvedValue(ok({ ...initial, revision: 1, profiles: [starter], starter: null }));
+  services.saveSpeechSettings.mockResolvedValue(ok({}));
+  await render();
+  expect(host.textContent).toContain('一键启用豆包配音');
+  expect(host.textContent).toContain('湾湾小何');
+  expect(host.textContent).toContain('20,000 字');
+  await clickStudioButton('环境配置');
+  expect(host.textContent).not.toContain('保存当前环境配置');
+  expect(services.saveSpeechSettings).not.toHaveBeenCalled();
+  await clickStudioButton('一键启用豆包配音');
+  expect(services.saveSpeechSettings).toHaveBeenCalledTimes(1);
+  expect(services.saveSpeechSettings).toHaveBeenCalledWith({ revision: 0, profiles: [starter], quotaRules: [] });
+  expect(services.generateSpeech).not.toHaveBeenCalled();
+  expect(host.querySelector('textarea[aria-label="需要朗读的文字"]')).not.toBeNull();
+  expect(host.textContent).not.toContain('一键启用豆包配音');
+});
+
+it('无法确认豆包线路时说明原因并提供重新检测和手动配置', async () => {
+  services.getSpeechCapabilities.mockResolvedValue(ok({ environment: 'preview', profiles: [] }));
+  services.getSpeechSettings.mockResolvedValue(ok({ environment: 'preview', revision: 0, profiles: [], canManage: true,
+    modelPools: [{ id: 'other', name: '名为豆包的其他线路' }] }));
+  await render();
+  expect(host.textContent).not.toContain('一键启用豆包配音');
+  expect(host.textContent).toContain('没有可用的豆包配音线路');
+  await clickStudioButton('重新检测');
+  expect(services.getSpeechSettings).toHaveBeenCalledTimes(2);
+  await clickStudioButton('手动配置');
+  expect(host.textContent).toContain('新语音能力');
+  expect(services.saveSpeechSettings).not.toHaveBeenCalled();
+});
+
+it('今日翻倍和恢复只提交能力标识与版本，保留原稿和已有的自定义额度', async () => {
+  const settings = { environment: 'preview', revision: 1, profiles: [profile], canManage: true };
+  const rule = { profileId: profile.id, includeQuickCreation: true, expansion: { multiplier: 2, scope: 'all', duration: 'today' } };
+  services.getSpeechSettings.mockResolvedValueOnce(ok(settings))
+    .mockResolvedValueOnce(ok({ ...settings, revision: 2, quotaRules: [rule] }))
+    .mockResolvedValue(ok({ ...settings, revision: 3, quotaRules: [{ ...rule, expansion: { ...rule.expansion, duration: '7d' } }] }));
+  services.setSpeechTodayBoost.mockResolvedValue(ok({}));
+  await render();
+  await editStudioText('继续创作');
+  await clickStudioButton('全员今日翻倍');
+  expect(services.setSpeechTodayBoost).toHaveBeenLastCalledWith({ profileId: profile.id, revision: 1, enabled: true });
+  expect(host.querySelector('textarea')!.value).toBe('继续创作');
+  await clickStudioButton('环境配置');
+  await clickStudioButton('恢复基础额度');
+  expect(services.setSpeechTodayBoost).toHaveBeenLastCalledWith({ profileId: profile.id, revision: 2, enabled: false });
+  expect(host.textContent).not.toMatch(/恢复基础额度|全员今日翻倍/);
+  expect(services.saveSpeechSettings).not.toHaveBeenCalled();
+  expect(services.generateSpeech).not.toHaveBeenCalled();
+});
+
+it('普通用户看见自己的额度及分段计费提示，无法进入额度管理', async () => {
+  services.getSpeechCapabilities.mockResolvedValue(ok({ environment: 'preview', profiles: [{
+    ...profile, maxTextChars: 1000, maxRequestChars: 16000, dailyCharacterQuota: 4000,
+    quota: { base: 2000, daily: 4000, used: 200, remaining: 3800, resetsAt: new Date(Date.now() + 3600000).toISOString() },
+  }] }));
+  await render();
+  await editStudioText('甲'.repeat(2099) + '𠀀');
+  expect(host.textContent).toContain('今日已用 200 字');
+  expect(host.textContent).toContain('剩余 3,800 字');
+  expect(host.textContent).toContain('自动分 3 段');
+  expect(host.textContent).toContain('每段分别计费');
+  expect(host.querySelector<HTMLButtonElement>('.speech-generate-button')!.disabled).toBe(false);
+  expect(host.textContent).not.toContain('扩大每日额度');
+  expect(host.textContent).not.toContain('全员今日翻倍');
+  await editStudioText('甲'.repeat(3801));
+  expect(host.textContent).toContain('还差 1 字');
+  expect(host.querySelector('.speech-generate-button')).toBeNull();
+  await clickStudioButton('刷新额度');
+  expect(services.generateSpeech).not.toHaveBeenCalled();
+  expect(host.querySelector('textarea')!.value.length).toBe(3801);
+});
+
+it('管理员扩容先选用户，校验保底，允许自定义倍数和独立开启快速创作扣量', async () => {
+  const target = { ...profile, protocol: 'doubao-tts', dailyCharacterQuota: 2000 };
+  services.getSpeechSettings.mockResolvedValue(ok({ environment: 'preview', revision: 4, profiles: [target], canManage: true,
+    quickUsage: [{ profileId: target.id, users: 2, narration: 315, preview: 10 }] }));
+  services.saveSpeechSettings.mockResolvedValue(ok({}));
+  await render();
+  await clickStudioButton('环境配置');
+  const input = async (el: HTMLInputElement | HTMLSelectElement, text: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')!.set!.call(el, text);
+    el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+  });
+  const switches = host.querySelectorAll<HTMLButtonElement>('[role=switch]');
+  expect(switches[0].getAttribute('aria-checked')).toBe('false');
+  expect(switches[1].getAttribute('aria-checked')).toBe('false');
+  expect(host.textContent).toContain('今日共 2 人，配音 315 字，试听 10 字');
+  const daily = host.querySelector<HTMLInputElement>('input[min="2000"]')!;
+  await input(daily, '1999');
+  await clickStudioButton('保存当前环境配置');
+  expect(services.saveSpeechSettings).not.toHaveBeenCalled();
+  await input(daily, '2000');
+  await act(async () => switches[0].click());
+  await clickStudioButton('保存当前环境配置');
+  expect(services.saveSpeechSettings).not.toHaveBeenCalled();
+  await clickStudioButton('添加使用者');
+  await input(host.querySelector('option[value=custom]')!.closest('select')!, 'custom');
+  await input(host.querySelector('input[min="2"]')!, '3');
+  await input(host.querySelector('option[value="7d"]')!.closest('select')!, '7d');
+  await act(async () => switches[1].click());
+  expect(host.textContent).toContain('每人每天 6,000 字');
+  await clickStudioButton('保存当前环境配置');
+  expect(services.saveSpeechSettings).toHaveBeenCalledWith({ revision: 4, profiles: [target], quotaRules: [{
+    profileId: target.id, includeQuickCreation: true,
+    expansion: expect.objectContaining({ multiplier: 3, scope: 'users', userIds: ['member'], duration: '7d' }),
+  }] });
 });
 
 it('工作台和历史切换保留原稿，浏览操作不提交生成预设或配置', async () => {

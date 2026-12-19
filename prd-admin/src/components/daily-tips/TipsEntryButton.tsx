@@ -20,7 +20,7 @@ export const START_TUTORIAL_EVENT = 'start-tutorial';
  *
  * 点击 → 派发 OPEN_TIPS_DRAWER_EVENT,由 App 根挂载的 TipsDrawer 展开教程抽屉。
  */
-export function TipsEntryButton({ className, compact = false }: { className?: string; compact?: boolean }) {
+export function TipsEntryButton({ className, compact = false, iconOnly = false }: { className?: string; compact?: boolean; iconOnly?: boolean }) {
   const location = useLocation();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const loaded = useDailyTipsStore((s) => s.loaded);
@@ -57,6 +57,7 @@ export function TipsEntryButton({ className, compact = false }: { className?: st
       type="button"
       className={className}
       data-tour-entry="1"
+      aria-label={iconOnly ? '本页教程' : undefined}
       title={newbie ? '本页教程 · 跟着走一遍' : '本页教程 / 新手指引'}
       onClick={() => {
         // 用户 2026-06-04:点击「本页教程」必须展示**完整列表**(哪怕本页只有一套),让用户看清本页全部
@@ -65,8 +66,8 @@ export function TipsEntryButton({ className, compact = false }: { className?: st
         window.dispatchEvent(new CustomEvent(OPEN_TIPS_DRAWER_EVENT));
       }}
       style={{
-        height: compact ? 34 : 28,
-        padding: compact ? '0 12px' : '0 10px',
+        height: iconOnly ? 40 : compact ? 34 : 28,
+        padding: iconOnly ? '0 11px' : compact ? '0 12px' : '0 10px',
         borderRadius: compact ? 'var(--radius-control)' : 8,
         display: 'inline-flex',
         alignItems: 'center',
@@ -89,8 +90,8 @@ export function TipsEntryButton({ className, compact = false }: { className?: st
       onMouseEnter={(e) => { e.currentTarget.style.opacity = '1'; }}
       onMouseLeave={(e) => { e.currentTarget.style.opacity = newbie ? '1' : '0.8'; }}
     >
-      <BookOpen size={13} strokeWidth={2} />
-      {compact ? '教程' : '本页教程'}
+      <BookOpen size={iconOnly ? 16 : 13} strokeWidth={2} />
+      {!iconOnly && (compact ? '教程' : '本页教程')}
       <style>{`@keyframes tipsEntryPulse {
         0%, 100% { box-shadow: 0 0 0 0 rgba(168,85,247,0); }
         50% { box-shadow: 0 0 0 3px rgba(168,85,247,0.14); }

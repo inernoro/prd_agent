@@ -35,7 +35,7 @@ vi.mock('@/services/real/agentUniverse', () => ({
 vi.mock('@/components/visual-creation/VisualCreationMiniPanel', () => ({ VisualCreationMiniPanel: () => null }));
 vi.mock('@/components/weekly-poster/WeeklyPosterModal', () => ({ PosterFeedCardView: () => null }));
 vi.mock('@/components/ui/VideoLoader', () => ({ MapSpinner: () => null, MapSectionLoader: () => null }));
-vi.mock('@/pages/pa-agent/ChatMarkdown', () => ({ ChatMarkdown: ({ content }: { content: string }) => <span>{content}</span> }));
+vi.mock('@/components/markdown/ChatMarkdown', () => ({ ChatMarkdown: ({ content }: { content: string }) => <span>{content}</span> }));
 vi.mock('@/components/streaming', () => ({ StreamingText: () => null }));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
