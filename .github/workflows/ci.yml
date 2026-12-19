@@ -1101,6 +1101,8 @@ jobs:
           pnpm exec vitest run tests/lint \
             tests/services/release-run-lifecycle.test.ts tests/services/release-governance.test.ts \
             tests/routes/release-governance.test.ts \
+            tests/routes/github-webhook.test.ts tests/routes/github-webhook-fanout-cleanup.test.ts \
+            tests/routes/engineering-planning-pull-requests.test.ts tests/routes/server-integration.test.ts \
             tests/routes/acceptance-task-reports.test.ts tests/services/acceptance-design-task.test.ts \
             tests/web/acceptance-check-item-words.test.ts \
             tests/services/build-scope-ci-parity.test.ts tests/services/open-design-runtime-supply-chain.test.ts
