@@ -1,3 +1,10 @@
+using PrdAgent.Core.Models;
+using Microsoft.AspNetCore.Mvc.ActionConstraints;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
+using PrdAgent.Api.Controllers;
+using PrdAgent.Api.Controllers.Api;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -21,6 +28,52 @@ namespace PrdAgent.Api.Tests.Mcp;
 public class McpCapabilityCatalogTests
 {
     private static readonly Regex McpToolNameRegex = new(@"^[a-zA-Z0-9_-]{1,64}$");
+
+    [Fact]
+    public void DefectManagement_RequiresCurrentUseAndManagementPermissions()
+    {
+        var defect = McpCapabilityCatalog.ByScope(McpCapabilityCatalog.ScopeDefectUse)!;
+        defect.ReadScope.ShouldBe(McpCapabilityCatalog.ScopeDefectUse);
+        defect.WriteScope.ShouldBe(McpCapabilityCatalog.ScopeDefectManage);
+        var key = new AgentApiKey { IsActive = true, Scopes = [McpCapabilityCatalog.ScopeDefectManage] };
+        var owner = new[] { AdminPermissionCatalog.Access, AdminPermissionCatalog.DefectAgentUse };
+        McpCapabilityCatalog.EffectiveScopesForKey(key, owner, DateTime.UtcNow).ShouldBeEmpty();
+        McpCapabilityCatalog.AutoScopesFor(owner).ShouldNotContain(McpCapabilityCatalog.ScopeDefectManage);
+        McpCapabilityCatalog.AutoScopesFor([.. owner, AdminPermissionCatalog.DefectAgentManage])
+            .ShouldContain(McpCapabilityCatalog.ScopeDefectManage);
+        McpCapabilityCatalog.AutoScopesFor([AdminPermissionCatalog.Access, AdminPermissionCatalog.DefectAgentManage])
+            .ShouldNotContain(McpCapabilityCatalog.ScopeDefectManage);
+    }
+
+    [Fact]
+    public void AllNonGetTools_AdvertiseTheIntentRequiredByAdmission()
+    {
+        foreach (var t in McpBuiltinTools.All.Where(t => t.Method != "GET"))
+        {
+            var schema = McpGatewayController.BuiltinToolToJson(t)["inputSchema"]!;
+            schema["required"]!.AsArray().Count(x => x!.GetValue<string>() == "clientRequestId").ShouldBe(1, t.Name);
+        }
+    }
+
+    [Fact]
+    public void RegisteredEndpoints_AutoUsesCurrentScope_ManualKeepsItsChoices()
+    {
+        const string scope = "agent.support:lookup";
+        var endpoint = new AgentOpenEndpoint { AgentKey = "support", Title = "查询", RequiredScopes = [scope],
+            HttpMethod = "GET", Path = "/api/open/support", IsActive = true, AllowedCallerUserIds = ["owner"] };
+        var catalog = McpCapabilityCatalog.WithRegistered([endpoint]);
+        var capability = catalog.Single(c => c.Key == scope);
+        var key = new AgentApiKey { ScopeMode = AgentApiKeyScopeMode.Auto, OwnerUserId = "owner", IsActive = true };
+        var effective = McpCapabilityCatalog.EffectiveScopesForKey(key, [], DateTime.UtcNow, catalog);
+        effective.ShouldContain(scope);
+        McpGatewayController.DynamicToolVisible(endpoint, effective.ToHashSet(), "owner").ShouldBeTrue();
+        McpGatewayController.DynamicToolVisible(endpoint, effective.ToHashSet(), "other").ShouldBeFalse();
+        McpCapabilityCatalog.ToolsOf(capability).Single().Name.ShouldBe(McpGatewayController.DynamicToolName(endpoint));
+        McpCapabilityCatalog.EffectiveScopesFor(AgentApiKeyScopeMode.Manual, [], [], catalog).ShouldNotContain(scope);
+        AgentApiKeysController.TryApplyMcpCapabilityAccess(key, [], new Dictionary<string, string> { ["market"] = "none" },
+            out var snapshot, out _, catalog).ShouldBeTrue();
+        snapshot.ShouldContain(scope);
+    }
 
     [Fact]
     public void EveryCapability_HasAtLeastOneTool_WiredToItsScope()
@@ -291,13 +344,54 @@ public class McpCapabilityCatalogTests
     // ── 工具接线：每块能力的工具都指向真实存在的开放接口路径前缀 ──
 
     [Fact]
-    public void CapabilityTools_PointAtOpenApiPaths()
+    public void GatewayAndExternalActions_AgreeInBothDirections()
     {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddControllers().AddApplicationPart(typeof(McpGatewayController).Assembly);
+        using var provider = services.BuildServiceProvider();
+        var actions = provider.GetRequiredService<IActionDescriptorCollectionProvider>().ActionDescriptors.Items
+            .OfType<ControllerActionDescriptor>()
+            .Where(a => a.AttributeRouteInfo?.Template != null)
+            .SelectMany(a => (a.ActionConstraints?.OfType<HttpMethodActionConstraint>() ?? []).SelectMany(c => c.HttpMethods)
+                .Select(method => (Method: method, Path: "/" + a.AttributeRouteInfo!.Template!.TrimStart('/'), Action: a)))
+            .ToList();
         foreach (var tool in McpBuiltinTools.All)
         {
-            tool.PathTemplate.StartsWith("/api/open/", StringComparison.Ordinal).ShouldBeTrue(
-                $"工具 {tool.Name} 的回环路径 {tool.PathTemplate} 不在 /api/open/ 下 —— 那些业务路由认的是登录态 sub，密钥打过去必然 401");
+            using var request = new HttpRequestMessage(new HttpMethod(tool.Method), "http://127.0.0.1" + tool.PathTemplate);
+            PrdAgent.Infrastructure.Security.MapModelEgressHandler.IsPaidModelProtocol(request).ShouldBeFalse(tool.Name);
+            var route = actions.SingleOrDefault(a => a.Method == tool.Method
+                && McpBuiltinTools.RouteTemplatesEqual(tool.PathTemplate, a.Path));
+            route.Action.ShouldNotBeNull($"{tool.Name} 没有匹配的真实接口 {tool.Method} {tool.PathTemplate}");
+            if (route.Action.ControllerTypeInfo.AsType() == typeof(DefectAgentController))
+                tool.RequiredScope.ShouldBe(route.Action.ActionName switch
+                {
+                    nameof(DefectAgentController.AssignDefect) or nameof(DefectAgentController.CreateProject)
+                        or nameof(DefectAgentController.UpdateProject) => McpCapabilityCatalog.ScopeDefectManage,
+                    _ when route.Path.Contains("/share/view/") => McpCapabilityCatalog.ScopeDefectShare,
+                    _ => McpCapabilityCatalog.ScopeDefectUse,
+                });
+            else if (route.Action.ControllerTypeInfo.AsType() == typeof(OpenApiController))
+                tool.RequiredScope.ShouldBe(McpCapabilityCatalog.ScopeOpenApi);
+            else route.Path.ShouldStartWith("/api/open/");
         }
+
+        var missing = actions.Where(a => a.Path.StartsWith("/api/open/") ||
+            a.Action.ControllerTypeInfo.AsType() == typeof(OpenApiController) ||
+            a.Action.ControllerTypeInfo.AsType() == typeof(DefectAgentController) &&
+            (a.Path.StartsWith("/api/defect-agent/share/view/") ||
+             a.Path.StartsWith("/api/defect-agent/agent/") && !a.Path.EndsWith("/automation-console")
+             && !a.Path.EndsWith("/authorization/ensure")))
+            .Where(a => McpBuiltinTools.MatchRouteTemplate(a.Method, a.Path) == null)
+            .Select(a => a.Method + " " + a.Path).ToList();
+        // 领取下一条会写入，统一使用 start-next。二进制下载走 fork 返回的链接。
+        if (missing.Remove("GET /api/defect-agent/agent/next"))
+            McpBuiltinTools.All.ShouldContain(t => t.Name == "map_defect_start_next" && t.Method == "POST");
+        if (missing.Remove("GET /api/open/marketplace/skills/{id}/download"))
+            McpBuiltinTools.All.ShouldContain(t => t.Name == "map_market_fork_skill");
+        if (missing.Remove("GET /api/open/speech/runs/{runId}/audio"))
+            McpBuiltinTools.All.ShouldContain(t => t.Name == "map_speech_get_run" && t.Description.Contains("audioUrl"));
+        missing.ShouldBeEmpty("新增开放操作时，需同步注册到智能体接入台");
     }
 
     [Fact]

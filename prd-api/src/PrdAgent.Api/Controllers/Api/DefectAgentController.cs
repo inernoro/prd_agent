@@ -1,4 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
+using PrdAgent.Api.Mcp;
 using Microsoft.AspNetCore.Mvc;
 using PrdAgent.Api.Authentication;
 using MongoDB.Driver;
@@ -37,8 +39,8 @@ public class DefectAgentController : ControllerBase
     internal const int AutomationMaxMinutesPerDefect = 10;
 
     private const string AppKey = "defect-agent";
-    private const string DefectResolveSkillName = "ai-defect-resolve";
-    private const string DefectResolveSkillMinVersion = "1.9.2";
+    private const string DefectResolveSkillName = "map-agent";
+    private const string DefectResolveSkillMinVersion = "2.0.0";
     private const string CommitInfoStructuredKey = "提交信息";
     private const string SuggestedAutomationKeyName = "缺陷处理 Agent 授权";
     private const string DefectAcceptanceStoreName = "缺陷修复验收报告";
@@ -126,6 +128,7 @@ public class DefectAgentController : ControllerBase
 
     private bool HasManagePermission()
     {
+        if (Middleware.AdminPermissionMiddleware.HasDefectManagementGrant(HttpContext)) return true;
         if (string.Equals(User.FindFirst(AiAccessKeyAuthenticationHandler.ClaimTypeIsAiSuperAccess)?.Value, "1", StringComparison.Ordinal))
             return true;
 
@@ -136,6 +139,10 @@ public class DefectAgentController : ControllerBase
 
     private bool IsAiAccessRequest()
         => string.Equals(User.FindFirst(AiAccessKeyAuthenticationHandler.ClaimTypeIsAiSuperAccess)?.Value, "1", StringComparison.Ordinal);
+
+    // 仅用于署名。普通接入凭证始终受本人对象权限限制，绝不能继承 AI 超级权限。
+    private string? ConnectedClientName => User.HasClaim("authType", "agent-apikey")
+        ? User.FindFirst("appName")?.Value : null;
 
     internal static string? ResolveAutomationAgentIdentifier(string? agentApiKeyId, string? appId)
     {
@@ -1136,10 +1143,11 @@ public class DefectAgentController : ControllerBase
         defect.ResolvedByAvatarFileName = resolver?.AvatarFileName;
         defect.ResolvedByName = resolverName;
         defect.ResolvedAt = DateTime.UtcNow;
-        if (IsAiAccessRequest())
+        var resolvedByAgent = IsAiAccessRequest() || ConnectedClientName != null;
+        if (resolvedByAgent)
         {
             defect.IsAiResolved = true;
-            defect.ResolvedByAgentName = request.AgentName?.Trim() ?? resolverName;
+            defect.ResolvedByAgentName = ConnectedClientName ?? request.AgentName?.Trim() ?? resolverName;
         }
         defect.ReporterUnread = true;
         defect.UpdatedAt = DateTime.UtcNow;
@@ -1152,7 +1160,7 @@ public class DefectAgentController : ControllerBase
             .Set(x => x.ResolvedAt, defect.ResolvedAt)
             .Set(x => x.ReporterUnread, defect.ReporterUnread)
             .Set(x => x.UpdatedAt, defect.UpdatedAt);
-        if (IsAiAccessRequest())
+        if (resolvedByAgent)
             stateUpdate = stateUpdate.Set(x => x.IsAiResolved, defect.IsAiResolved)
                 .Set(x => x.ResolvedByAgentName, defect.ResolvedByAgentName);
         var persisted = await DefectSubmissionPersistence.UpdateStateAsync(_db.DefectReports, stateSnapshot, stateUpdate, ct);
@@ -1462,6 +1470,7 @@ public class DefectAgentController : ControllerBase
     /// </summary>
     [Authorize(AuthenticationSchemes = "ApiKey,AiAccessKey")]
     [HttpGet("defects/{id}/messages")]
+    [HttpGet("defects/{id}/conversation")]
     public async Task<IActionResult> GetMessages(string id, [FromQuery] int? afterSeq, CancellationToken ct)
     {
         var userId = GetUserId();
@@ -1506,6 +1515,7 @@ public class DefectAgentController : ControllerBase
     /// </summary>
     [Authorize(AuthenticationSchemes = "ApiKey,AiAccessKey")]
     [HttpPost("defects/{id}/messages")]
+    [HttpPost("defects/{id}/conversation")]
     public async Task<IActionResult> SendMessage(string id, [FromBody] DefectSendMessageRequest request, CancellationToken ct)
     {
         var userId = GetUserId();
@@ -1525,8 +1535,8 @@ public class DefectAgentController : ControllerBase
 
         // 获取发送者信息
         var sender = await _db.Users.Find(x => x.UserId == userId).FirstOrDefaultAsync(ct);
-        var isAiAccess = IsAiAccessRequest();
-        var agentName = request.AgentName?.Trim();
+        var isAiAccess = IsAiAccessRequest() || ConnectedClientName != null;
+        var agentName = ConnectedClientName ?? request.AgentName?.Trim();
         var senderName = isAiAccess && !string.IsNullOrWhiteSpace(agentName)
             ? agentName
             : sender?.DisplayName ?? sender?.Username ?? GetUsername() ?? "未知用户";
@@ -1599,8 +1609,14 @@ public class DefectAgentController : ControllerBase
     private const long MaxAttachmentBytes = 10 * 1024 * 1024; // 10MB
 
     /// <summary>
-    /// 添加附件到缺陷（支持文件上传）
+    /// 获取当前缺陷专用的短时附件上传凭证
     /// </summary>
+    [HttpGet("defects/{id}/upload-info")]
+    [Authorize(AuthenticationSchemes = "ApiKey")]
+    public IActionResult AttachmentUploadInfo(string id, [FromServices] IDataProtectionProvider provider) =>
+        McpHostedSiteUploadTicket.UploadInfo(this, provider, $"/api/defect-agent/defects/{Uri.EscapeDataString(id)}/attachments",
+            MaxAttachmentBytes, ["file", "description", "clientRequestId"], "上传原始附件，重试请复用 clientRequestId。");
+
     [HttpPost("defects/{id}/attachments")]
     [RequestSizeLimit(MaxAttachmentBytes)]
     public async Task<IActionResult> AddAttachment(string id, [FromForm] IFormFile file, [FromForm] string? description, CancellationToken ct, [FromForm] string? clientRequestId = null)
@@ -2807,9 +2823,9 @@ public class DefectAgentController : ControllerBase
                 scheme = "Bearer",
                 env = "PRD_AGENT_API_KEY",
                 fallbackHeader = "X-AI-Access-Key",
-                obtainUrl = shareUrl,
+                obtainUrl = $"{baseUrl}/mcp-console",
                 requiredScope = AgentShareScope,
-                note = "如果没有明确传入 key，不要猜测环境变量；请打开分享链接或询问用户主站域名后，让用户一键签发临时 key。"
+                note = "复用同实例 MAP MCP 的缺陷分享授权，仅处理链接内的缺陷。未授权时前往智能体接入台。"
             },
             scope = new
             {
@@ -2828,9 +2844,9 @@ public class DefectAgentController : ControllerBase
                 minVersion = DefectResolveSkillMinVersion,
                 priority = new[] { "repo-builtin", "user-installed", "official-download", "hosted-marketplace" },
                 downloadUrl = $"{baseUrl}/api/official-skills/{DefectResolveSkillName}/download",
-                rule = "如果当前仓库已内置同名技能，必须使用仓库内置版本；托管/市场技能不得覆盖本项目内置技能。"
+                rule = "读取同实例 /api/official-skills/map-agent/SKILL.md，优先使用已连接的 MAP MCP，保留本地修改。"
             },
-            prompt = $"使用 {DefectResolveSkillName} 技能处理 scope.shareUrl 覆盖的缺陷；如果没有该技能，请从 skill.downloadUrl 下载并安装。"
+            prompt = $"read {baseUrl}/api/official-skills/{DefectResolveSkillName}/SKILL.md\n仅处理此分享范围内的缺陷 {shareUrl}"
         };
     }
 
@@ -2857,7 +2873,7 @@ public class DefectAgentController : ControllerBase
                 env = "PRD_AGENT_API_KEY",
                 requiredScope = AgentFixScope,
                 suggestedKeyName = "缺陷处理 Agent 授权",
-                note = "长期任务必须使用带 defect-agent:use scope 的 AgentApiKey。没有可复用 Key 时，在缺陷页面点击“缺陷自动化”生成名为“缺陷处理 Agent 授权”的长期 Key。"
+                note = "复用当前 MAP MCP 的缺陷管理授权。没有授权时请在智能体接入台接入客户端。"
             },
             scope = new
             {
@@ -2885,9 +2901,9 @@ public class DefectAgentController : ControllerBase
                 minVersion = DefectResolveSkillMinVersion,
                 priority = new[] { "repo-builtin", "user-installed", "official-download", "hosted-marketplace" },
                 downloadUrl = $"{baseUrl}/api/official-skills/{DefectResolveSkillName}/download",
-                rule = "如果当前仓库已内置同名技能，必须使用仓库内置版本；托管/市场技能不得覆盖本项目内置技能。"
+                rule = "读取同实例 /api/official-skills/map-agent/SKILL.md，优先使用已连接的 MAP MCP，保留本地修改。"
             },
-            prompt = $"使用 {DefectResolveSkillName} 技能按 daily-next 模式每次处理一个缺陷。"
+            prompt = BuildMcpDailyPlan(baseUrl, projectId, teamId, status ?? "submitted,assigned,processing")
         };
     }
 
@@ -2898,6 +2914,7 @@ public class DefectAgentController : ControllerBase
         if (!string.IsNullOrWhiteSpace(keyId))
         {
             currentKey = await _db.AgentApiKeys.Find(x => x.Id == keyId).FirstOrDefaultAsync(ct);
+            if (currentKey != null) currentKey.Scopes = User.FindAll("scope").Select(c => c.Value).ToList();
         }
 
         return new
@@ -2917,16 +2934,9 @@ public class DefectAgentController : ControllerBase
                         currentKey.ExpiresAt,
                         canReuse = CanReuseAutomationKey(currentKey, DateTime.UtcNow),
                     },
-                createEndpoint = "/api/agent-api-keys",
-                ensureEndpoint = "/api/defect-agent/agent/authorization/ensure",
-                createBody = new
-                {
-                    name = SuggestedAutomationKeyName,
-                    description = "缺陷自动化日常任务长期授权",
-                    scopes = new[] { AgentFixScope },
-                    ttlDays = 0,
-                },
-                note = "后端不保存明文 K。已创建的 Key 只能复用请求方当前携带的 K；没有 K 时由用户在 AgentApiKeys 创建并保存明文。"
+                consoleUrl = $"{Request.ResolveExternalBaseUrl()}/mcp-console",
+                skillUrl = $"{Request.ResolveExternalBaseUrl()}/api/official-skills/{DefectResolveSkillName}/SKILL.md",
+                note = "使用当前已连接的 MAP MCP，不要重复签发密钥。缺少授权时请前往智能体接入台。"
             },
             run = new
             {
@@ -2976,6 +2986,7 @@ public class DefectAgentController : ControllerBase
         [FromQuery] string? status,
         CancellationToken ct)
     {
+        if (User.HasClaim("authType", "agent-apikey")) return Forbid();
         var userId = GetUserId();
         var now = DateTime.UtcNow;
         var statusFilter = string.IsNullOrWhiteSpace(status)
@@ -2983,12 +2994,18 @@ public class DefectAgentController : ControllerBase
             : status.Trim();
 
         var keyFilter = Builders<AgentApiKey>.Filter.Eq(x => x.OwnerUserId, userId)
-                        & Builders<AgentApiKey>.Filter.AnyEq(x => x.Scopes, AgentFixScope);
+                        & (Builders<AgentApiKey>.Filter.Eq(x => x.ScopeMode, AgentApiKeyScopeMode.Auto)
+                           | Builders<AgentApiKey>.Filter.AnyEq(x => x.Scopes, AgentFixScope));
         var keys = await _db.AgentApiKeys
             .Find(keyFilter)
             .SortByDescending(x => x.CreatedAt)
             .Limit(20)
             .ToListAsync(ct);
+
+        var permissions = await HttpContext.RequestServices.GetRequiredService<IAdminPermissionService>()
+            .GetEffectivePermissionsAsync(userId, User.FindFirst("isRoot")?.Value == "1", ct);
+        foreach (var key in keys)
+            key.Scopes = McpCapabilityCatalog.EffectiveScopesForKey(key, permissions, now).ToList();
 
         var runFilter = Builders<DefectAutomationRun>.Filter.Eq(x => x.CreatedBy, userId);
         var recentRuns = await _db.DefectAutomationRuns
@@ -3049,17 +3066,19 @@ public class DefectAgentController : ControllerBase
                 lastRunAt = allRuns.OrderByDescending(x => x.CreatedAt).FirstOrDefault()?.CreatedAt,
             },
             recentRuns = recentRuns.Select(BuildAutomationRunDto).ToList(),
-            dailyPlan = BuildAutomationDailyPlanText(ResolveBaseUrl(), "{K}", projectId, teamId, statusFilter),
+            dailyPlan = BuildMcpDailyPlan(Request.ResolveExternalBaseUrl(), projectId, teamId, statusFilter),
         }));
     }
 
     /// <summary>
     /// [自动化] 确保当前登录用户有长期缺陷处理 Agent 授权。已有可用 Key 时复用；没有时新建并仅本次返回明文 K。
     /// </summary>
-    [Authorize]
+    [Authorize(AuthenticationSchemes = "Bearer")]
     [HttpPost("agent/authorization/ensure")]
     public async Task<IActionResult> EnsureAutomationAuthorization([FromBody] EnsureDefectAutomationAuthorizationRequest request, CancellationToken ct)
     {
+        if (User.HasClaim("authType", "agent-apikey")) return Forbid();
+        Response.Headers.CacheControl = "no-store";
         request ??= new EnsureDefectAutomationAuthorizationRequest();
         var userId = GetUserId();
         var ttlDays = request.TtlDays is > 0 and <= 1095 ? request.TtlDays.Value : 0;
@@ -4534,25 +4553,37 @@ public class DefectAgentController : ControllerBase
                 .ToList(),
         };
 
+    internal static string BuildMcpDailyPlan(string domain, string? projectId, string? teamId, string status)
+    {
+        var filters = System.Text.Json.JsonSerializer.Serialize(new { projectId, teamId, status });
+        return $"read {domain.TrimEnd('/')}/api/official-skills/{DefectResolveSkillName}/SKILL.md\n用已连接的 MAP MCP 执行每日缺陷修复，范围 {filters}";
+    }
+
     private object BuildAutomationCopyTemplate(string? plaintextKey, string? projectId, string? teamId, string? status)
     {
         var domain = ResolveBaseUrl();
         var statusFilter = string.IsNullOrWhiteSpace(status)
             ? $"{DefectStatus.Submitted},{DefectStatus.Assigned},{DefectStatus.Processing}"
             : status.Trim();
+        if (string.IsNullOrWhiteSpace(plaintextKey))
+        {
+            var plan = BuildMcpDailyPlan(Request.ResolveExternalBaseUrl(), projectId, teamId, statusFilter);
+            return new { domain, requiredScope = AgentFixScope, projectId, teamId, status = statusFilter,
+                skill = DefectResolveSkillName, command = plan, dailyPlan = plan };
+        }
         return new
         {
             domain,
-            key = string.IsNullOrWhiteSpace(plaintextKey) ? "{K}" : plaintextKey,
+            key = plaintextKey,
             requiredScope = AgentFixScope,
             suggestedKeyName = SuggestedAutomationKeyName,
             expires = "never",
             projectId,
             teamId,
             status = statusFilter,
-            skill = DefectResolveSkillName,
-            command = $"/{DefectResolveSkillName} domain={domain} K={(string.IsNullOrWhiteSpace(plaintextKey) ? "{K}" : plaintextKey)} status={statusFilter}",
-            dailyPlan = BuildAutomationDailyPlanText(domain, string.IsNullOrWhiteSpace(plaintextKey) ? "{K}" : plaintextKey, projectId, teamId, statusFilter),
+            skill = "ai-defect-resolve",
+            command = $"/ai-defect-resolve domain={domain} K={plaintextKey} status={statusFilter}",
+            dailyPlan = BuildAutomationDailyPlanText(domain, plaintextKey, projectId, teamId, statusFilter),
         };
     }
 
@@ -4614,7 +4645,7 @@ public class DefectAgentController : ControllerBase
     {
         if (key == null || !key.IsActive || key.RevokedAt.HasValue)
             return false;
-        if (!(key.Scopes ?? new List<string>()).Contains(AgentFixScope))
+        if (!key.Scopes.Contains(AgentFixScope, StringComparer.OrdinalIgnoreCase))
             return false;
         return key.ExpiresAt == null || key.ExpiresAt > now;
     }

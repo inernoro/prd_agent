@@ -72,6 +72,7 @@ public class OpenApiController : ControllerBase
     // ─────────────────────────── Chat ───────────────────────────
 
     [HttpPost("~/api/v1/chat/completions")]
+    [HttpPost("~/api/open/models/chat")]
     [Authorize(AuthenticationSchemes = "ApiKey")]
     [RequireScope(ScopeCall)]
     public async Task ChatCompletions(CancellationToken httpAborted)
@@ -330,6 +331,7 @@ public class OpenApiController : ControllerBase
     // ─────────────────────────── Images ───────────────────────────
 
     [HttpPost("~/api/v1/images/generations")]
+    [HttpPost("~/api/open/models/image")]
     [Authorize(AuthenticationSchemes = "ApiKey")]
     [RequireScope(ScopeCall)]
     public async Task ImageGenerations(CancellationToken httpAborted)
@@ -439,7 +441,7 @@ public class OpenApiController : ControllerBase
 
         // 有效 Key 但没有 open-api:call scope（如只授了 marketplace 的 Key）→ 403，
         // 与 chat/image 端点的 [RequireScope] 一致，避免越权用 Key 发现开放接口模型绑定。
-        if (key != null && !key.Scopes.Contains(ScopeCall))
+        if (key != null && (await HttpContext.AuthenticateAsync("ApiKey")).Principal?.HasClaim("scope", ScopeCall) != true)
             return new ContentResult
             {
                 StatusCode = 403, ContentType = "application/json",
@@ -489,7 +491,7 @@ public class OpenApiController : ControllerBase
         {
             name = key.Name,
             is_active = key.IsActive,
-            scopes = key.Scopes,
+            scopes = User.FindAll("scope").Select(c => c.Value),
             chat_models = key.OpenApiChatModels,
             image_models = key.OpenApiImageModels,
             default_chat_model = key.OpenApiChatModels.FirstOrDefault(),
