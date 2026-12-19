@@ -32,6 +32,84 @@ function fixture(mountProbe = ' return [] # Unit descriptor fixture; Docker moun
 }
 afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
 describe('independent native backup retention', () => {
+  // Run the actual native retention program and real file checks. Only Docker's
+  // read-only inventory is simulated. A stopped container can mount a parent.
+  function inspectInventory(scenario: string) {
+    const f = fixture('');
+    const file = f.backup('synthetic.gz', 20);
+    const trace = path.join(f.directory, '.inventory');
+    const program = f.program.replace('def backup_mount_references():', `
+scenario=${JSON.stringify(scenario)}
+trace=${JSON.stringify(trace)}
+inventory_calls=0
+def simulated_docker(cmd,**kwargs):
+ global inventory_calls
+ def done(text,rc=0):return subprocess.CompletedProcess(cmd,rc,stdout=text)
+ assert cmd[0]=='docker'
+ if cmd[1]=='ps':
+  inventory_calls+=1
+  count=513 if scenario=='large' else 450
+  if scenario=='churn' and inventory_calls%2==0:count+=1
+  if scenario in ('added','unrelated') and inventory_calls>=2:count+=1
+  if scenario=='late' and inventory_calls>=8:count+=1
+  with open(trace,'a') as out:out.write('ps\\n')
+  return done(''.join(format(i+1,'064x')+'\\n' for i in range(count)))
+ assert 'inspect' in cmd and '--format' in cmd
+ ids=cmd[cmd.index('--format')+2:]
+ with open(trace,'a') as out:out.write(str(len(ids))+'\\n')
+ if scenario=='denied':return done('',1)
+ if scenario=='missing':ids=ids[:-1]
+ if scenario=='timeout':raise subprocess.TimeoutExpired(cmd,8)
+ def mounts(i):
+  if scenario in ('added','late','large') and int(i,16)==(513 if scenario=='large' else 451):
+   return [{'Type':'bind','Source':req['directories'][0],'Destination':'/restore'}]
+  return []
+ return done(''.join(json.dumps({'id':i,'pid':0,'mounts':mounts(i)})+'\\n' for i in ids))
+subprocess.run=simulated_docker
+def backup_mount_references():`);
+    const result = JSON.parse(execFileSync('python3', ['-c', program], {
+      input: f.payload({ action: 'reconcile' }), encoding: 'utf8', timeout: 10_000,
+    }));
+    return { file, result, probes: fs.readFileSync(trace, 'utf8').trim().split('\n') };
+  }
+
+  it('restarts a changed Docker inventory from scratch and protects a newly mounted parent', () => {
+    const { file, probes, result } = inspectInventory('added');
+    expect(probes).toEqual(['ps', '450', 'ps', 'ps', '451', 'ps']);
+    expect(result.mountInventory).toEqual({ calls: 1, commands: 6, changes: 1, retries: 1, recovered: 1 });
+    expect(result.removed).toEqual([]);
+    expect(result.held).toContainEqual({ path: file, reason: 'running-or-stopped-container-mount' });
+    expect(fs.existsSync(file)).toBe(true);
+  });
+  it('checks all batches and repeats each identity fence even after a successful rescan', () => {
+    const large = inspectInventory('large');
+    expect(large.probes).toEqual(['ps', '512', '1', 'ps']);
+    expect(large.result.removed).toEqual([]);
+    expect(fs.existsSync(large.file)).toBe(true);
+    const clean = inspectInventory('unrelated');
+    expect(clean.probes).toEqual(['ps', '450', 'ps', ...Array(4).fill(['ps', '451', 'ps']).flat()]);
+    expect(clean.result.removed).toEqual([clean.file]);
+    expect(fs.existsSync(clean.file)).toBe(false);
+  });
+  it('holds even a quarantined file if a stopped container appeared in the last check', () => {
+    const { file, result, probes } = inspectInventory('late');
+    expect(probes.slice(-6)).toEqual(['ps', '450', 'ps', 'ps', '451', 'ps']);
+    expect(result.removed).toEqual([]);
+    expect(result.held.map((i: {reason: string}) => i.reason)).toContain('running-or-stopped-container-mount');
+    const retained = fs.readdirSync(path.dirname(file)).filter(name => name.startsWith('.retiring-'));
+    expect(retained).toHaveLength(1);
+    expect(fs.statSync(path.join(path.dirname(file), retained[0])).size).toBeGreaterThan(0);
+  });
+  it.each(['churn', 'missing', 'denied', 'timeout'])('holds files on %s and bounds Docker retries', scenario => {
+    const { result, probes, file } = inspectInventory(scenario);
+    expect(probes.filter(v => v === '450')).toHaveLength(scenario === 'churn' ? 2 : 1);
+    expect(result.mountInventory.recovered).toBe(0);
+    expect(result.mountInventory.retries).toBe(scenario === 'churn' ? 1 : 0);
+    expect(result.removed).toEqual([]);
+    expect(result.scanStatus).toBe('partial');
+    expect(fs.existsSync(file)).toBe(true);
+  });
+
   it('waits for short metadata contention before starting an actual backup lease', async () => {
     const f = fixture();
     f.backup('setup.gz', 0, 'active-db');
