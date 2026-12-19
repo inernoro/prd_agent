@@ -110,7 +110,8 @@ function client(fetch: typeof globalThis.fetch, path?: string, pageUrl = loginEn
   let entry = loginEntry;
   const state = {
     API: '/_cds/api', authEntry: () => entry, root: { isConnected: true },
-    location: new URL(pageUrl), CustomEvent,
+    location: new URL(pageUrl), CustomEvent, HOSTED_CDS: false, performance: { now: () => Date.now() }, clearTimeout,
+    onLoginPage: () => new URL(pageUrl).pathname === '/login',
     document: { querySelector: () => ({ href: entry, hasAttribute: () => path !== undefined, getAttribute: () => path }),
       dispatchEvent: vi.fn() },
     siteLoginEntry: '', siteSignInCheck: 0, siteSignInPending: false, siteSignInRefresh: false, siteSignInEnabled: false,
@@ -306,4 +307,42 @@ it('discards delayed results and stops retries after leaving the login page', as
   expect(fetch).toHaveBeenCalledOnce();
   expect(state.siteSignInEnabled).toBe(false);
   expect(state.render).not.toHaveBeenCalled();
+});
+
+it.each(['leave', 'expire', 'focus'])('discards public login discovery on %s without speculative credentials', async (reason) => {
+  const site = () => Response.json({ enabled: true, panelBinding: true, sessionCheckUrl: authoritySessionUrl });
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementationOnce(site)
+    .mockResolvedValueOnce(Response.json({ enabled: false }));
+  const { state, setEntry } = client(fetch, '/binding', 'https://map.example.test/login');
+  setEntry('');
+  await state.checkSiteSignIn();
+  await vi.advanceTimersByTimeAsync(299);
+  expect(state.render).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state.render).toHaveBeenCalledOnce();
+  expect(fetch.mock.calls[0]?.[1]).toMatchObject({ credentials: 'omit', cache: 'no-store', redirect: 'error' });
+  if (reason === 'leave') {
+    state.onLoginPage = () => false;
+    await state.checkSiteSignIn();
+    state.onLoginPage = () => true;
+  } else if (reason === 'expire') {
+    await vi.advanceTimersByTimeAsync(5000);
+  } else {
+    await state.checkSiteSignIn(true);
+  }
+  expect(state.render).toHaveBeenCalledTimes(2);
+  setEntry(loginEntry);
+  await state.checkSiteSignIn();
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([projectStatusUrl, projectStatusUrl]);
+  expect(state.siteSignInEnabled).toBe(false);
+});
+
+it('does not start login discovery, timers or session requests on a business page', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  const { state, setEntry } = client(fetch);
+  setEntry('');
+  await state.checkSiteSignIn();
+  await state.checkSiteSignIn(true);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(fetch).not.toHaveBeenCalled();
 });
