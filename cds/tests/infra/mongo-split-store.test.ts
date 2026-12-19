@@ -203,6 +203,118 @@ describe('bounded release log windows survive global pressure', () => {
     return store.load()!.releaseRuns!.a;
   }
 
+  function pressureFixture() {
+    const state = windowFixture();
+    state.customEnv = { FIXED: 'x'.repeat(12 * 1024 * 1024) };
+    const template = state.releaseRuns!.a;
+    state.releaseRuns = Object.fromEntries(Array.from({ length: 13 }, (_, i) => {
+      const releaseId = 'saved-' + i;
+      return [releaseId, { ...template, releaseId, startedAt: new Date(Date.UTC(2026, 11, 1 + i)).toISOString(),
+        logs: i === 0 ? [] : template.logs.slice(-5), seq: i === 0 ? 0 : template.seq,
+        firstEventSeq: i === 0 ? 1 : 1256,
+        previousReleaseId: i > 0 ? 'saved-' + (i - 1) : undefined }];
+    }));
+    return state;
+  }
+
+  async function reboot(handle: WindowHandle) {
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const state = store.load()!;
+    expect(state).not.toHaveProperty('releaseRunOverflow');
+    return { store, state };
+  }
+
+  it.each(['global', 'full', 'import'])('keeps entire release records and log references beyond the emergency budget via %s', async mode => {
+    const handle = new WindowHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const original = pressureFixture();
+    if (mode === 'import') await store.forceFullSave(original);
+    else {
+      store.save(original, mode === 'full' ? undefined : [{ kind: 'global' }]);
+      await store.flush();
+    }
+    const stored = handle.global.docs.get('global')!.state;
+    expect(Object.keys(stored.releaseRuns!)).toHaveLength(3);
+    const first = await reboot(handle);
+    expect(first.state.releaseRuns).toEqual(original.releaseRuns);
+    first.state.defaultBranch = 'elsewhere';
+    first.store.save(first.state, [{ kind: 'global' }]);
+    await first.store.flush();
+    const next = await reboot(handle);
+    expect(next.state.releaseRuns).toEqual(original.releaseRuns);
+    // A real retention decision must still remove a record. A smaller snapshot can move data back inline.
+    delete next.state.releaseRuns!['saved-4'];
+    next.state.customEnv = {};
+    next.store.save(next.state, [{ kind: 'global' }]);
+    await next.store.flush();
+    expect(handle.global.docs.get('global')!.state).not.toHaveProperty('releaseRunOverflow');
+    expect((await reboot(handle)).state.releaseRuns).toEqual(next.state.releaseRuns);
+    expect(handle.windows.docs.size).toBe(0);
+  });
+
+  it('keeps the old release index on a failed spill and the new one after a lost acknowledgement', async () => {
+    const handle = new WindowHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const state = pressureFixture();
+    const save = () => { store.save(state, [{ kind: 'global' }]); return store.flush(); };
+    await save();
+    const before = structuredClone(state.releaseRuns);
+    state.releaseRuns!['saved-1'].logs[0].message = 'changed';
+    handle.windows.failNextBulkWrite = new Error('unavailable');
+    await expect(save()).rejects.toThrow('unavailable');
+    expect((await reboot(handle)).state.releaseRuns).toEqual(before);
+    await save();
+    const count = handle.windows.docs.size;
+    handle.loseReceipt = true;
+    state.releaseRuns!['saved-1'].logs[0].message = 'after retry';
+    await expect(save()).rejects.toThrow('lost acknowledgement');
+    expect((await reboot(handle)).state.releaseRuns).toEqual(state.releaseRuns);
+    expect(handle.windows.docs.size).toBeGreaterThan(count);
+    handle.loseReceipt = false;
+    await save();
+    expect(handle.windows.docs.size).toBe(count);
+  });
+
+  it('retains a damaged record reference across a write to another project and retries on restart', async () => {
+    const handle = new WindowHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const state = pressureFixture();
+    await store.forceFullSave(state);
+    const index = handle.global.docs.get('global')!.state.releaseRunOverflow!;
+    const key = index['saved-1'] + ':0';
+    const saved = handle.windows.docs.get(key)!;
+    handle.windows.docs.set(key, { _id: key, text: handle.windows.docs.get(index['saved-2'] + ':0')!.text });
+    const degraded = await reboot(handle);
+    expect(degraded.state.releaseRuns!['saved-1']).toBeUndefined();
+    expect(degraded.state.releaseRuns!['saved-2']).toEqual(state.releaseRuns!['saved-2']);
+    degraded.state.customEnv = { OTHER: 'ok' };
+    degraded.store.save(degraded.state, [{ kind: 'global' }]);
+    await degraded.store.flush();
+    expect(handle.global.docs.get('global')!.state.releaseRunOverflow).toEqual({ 'saved-1': index['saved-1'] });
+    handle.windows.docs.set(key, saved);
+    expect((await reboot(handle)).state.releaseRuns).toEqual(state.releaseRuns);
+  });
+
+  it('does not import inaccessible references from the previous state or trust a supplied index', async () => {
+    const handle = new WindowHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    await store.forceFullSave(pressureFixture());
+    const original = handle.global.docs.get('global')!.state.releaseRunOverflow!;
+    const find = handle.windows.find;
+    handle.windows.find = () => { throw new Error('read interrupted'); };
+    const next = await reboot(handle);
+    handle.windows.find = find;
+    const clean = { ...emptyState(), releaseRunOverflow: original };
+    await next.store.forceFullSave(clean);
+    expect(handle.global.docs.get('global')!.state).not.toHaveProperty('releaseRunOverflow');
+    expect((await reboot(handle)).state.releaseRuns).toBeUndefined();
+  });
+
   it.each(['global', 'full', 'import'])('keeps 761..1260 across %s, unrelated writes and two restarts', async mode => {
     const handle = new WindowHandle();
     const store = new MongoSplitStateBackingStore(handle);
