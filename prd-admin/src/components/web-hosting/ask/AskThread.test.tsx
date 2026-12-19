@@ -159,12 +159,14 @@ describe('评分、表格和公共流式状态', () => {
     expect(region.querySelector('[data-citation-badge]')).not.toBeNull();
   });
 
-  it('等待与输出复用品牌光标和文字动效，状态提示保持轻量且停止可用', () => {
+  it('等待与输出保留单个品牌光标，正文和思考即时清晰，停止可用', () => {
     render({ isBusy: true, phaseMessage: '正在读取页面内容…', elapsedSeconds: 3 });
     expect(container.querySelector('[role="status"]')?.textContent).toContain('正在读取页面内容… · 已等待 3 秒');
-    render({ isBusy: true, phaseMessage: '正在回答…', messages: [messages[0], { ...messages[1], content: '**要点', streaming: true }] });
+    render({ isBusy: true, phaseMessage: '正在回答…', messages: [messages[0], { ...messages[1], content: '**要点', thinking: '核对 7.1 分', streaming: true }] });
     expect(container.querySelector('strong')?.textContent).toContain('要点');
-    expect(container.querySelector('strong .streaming-text--blur .streaming-u')).not.toBeNull();
+    expect(container.querySelector('.streaming-text--blur .streaming-u')).toBeNull();
+    expect(container.querySelector('strong .streaming-text--typewriter .streaming-u')).not.toBeNull();
+    expect(container.querySelector('.ask-thinking .streaming-text--typewriter')?.textContent).toContain('7.1');
     expect(container.querySelectorAll('.streaming-text-caret--custom')).toHaveLength(1);
     expect(container.querySelector('.streaming-text-caret--custom')?.textContent).toBe('M');
     expect(container.textContent).not.toContain('▌');
@@ -172,6 +174,17 @@ describe('评分、表格和公共流式状态', () => {
     expect(container.querySelector('[role="status"] .rounded-lg')).toBeNull();
     act(() => button('停止回答').click());
     expect(props.onCancel).toHaveBeenCalled();
+  });
+
+  it('回答生成中的列表、表格和思考内容不用模糊或淡入动画，数字立即可读', () => {
+    render({ isBusy: true, messages: [messages[0], { ...messages[1], content: '', thinking: '比较 7.1 分和 8.7 分', streaming: true }] });
+    expect(container.querySelector('.ask-thinking .streaming-text--typewriter')?.textContent).toContain('8.7');
+    render({ isBusy: true, messages: [messages[0], {
+      ...messages[1], content: '- 预留 **5** 人\n\n| 剩余 |\n| --- |\n| 69 |', streaming: true,
+    }] });
+    expect(container.querySelector('li strong .streaming-text--typewriter')?.textContent).toContain('5');
+    expect(container.querySelector('td .streaming-text--typewriter')?.textContent).toContain('69');
+    expect(container.querySelector('.streaming-text--blur .streaming-u')).toBeNull();
   });
 
   it('逐 chunk 更新保留旧文字节点，完成后移除动效并展示服务端校验引用', () => {

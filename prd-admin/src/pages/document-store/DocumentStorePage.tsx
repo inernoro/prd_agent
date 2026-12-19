@@ -223,6 +223,10 @@ import {
   vaultListSessions,
   vaultLoadSessionFile,
 } from './recordingVault';
+import { KnowledgeMatches } from './KnowledgeMatches';
+import './knowledgeScope.css';
+import { hasEffectivePermission } from '@/lib/permissionAccess';
+import { Sparkles } from 'lucide-react';
 import { ReprocessChatDrawer, saveActiveShortVideoRun, type ReadingDraft } from './ReprocessChatDrawer';
 import { ShortVideoRunIndicator } from './ShortVideoRunIndicator';
 import { ViewersDrawer } from './ViewersDrawer';
@@ -3232,6 +3236,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
           <ReprocessChatDrawer
             key={JSON.stringify([currentUserId, storeId, reprocessTarget.id, reprocessTarget.mode, reprocessTarget.initialInput])}
             docked={dockAsk}
+            canWrite={canWriteEntries}
             drafts={reprocessTarget.id && currentUserId ? readingDrafts : undefined}
             entryId={reprocessTarget.id}
             entryTitle={reprocessTarget.title}
@@ -3486,6 +3491,8 @@ export function DocumentStorePage() {
   const isMobile = useIsMobile();
   const initialDeepLinkRef = useRef(parseDocumentStoreDeepLink(location.search));
   const currentUserId = useAuthStore((s) => s.user?.userId ?? null);
+  const canAsk = useAuthStore(s => hasEffectivePermission(s.permissions, 'ai-toolbox.use', s.isRoot));
+  const [askAll, setAskAll] = useState(false);
   // 团队 id → 团队名（团队空间「全部」聚合视图给卡片标归属团队用）
   const myTeams = useTeamStore((s) => s.teams);
   const teamNameMap = useMemo(
@@ -4060,8 +4067,8 @@ export function DocumentStorePage() {
     { key: 'team', label: '团队空间', icon: Users },
     // 「最近」在收藏左侧：用户找的是「我刚存进来的那篇」，按库分组的卡片答不了这个问题
     { key: 'recent', label: '最近', icon: Clock },
-    { key: 'favorites', label: '我的收藏', icon: Bookmark },
-    { key: 'likes', label: '我的点赞', icon: Heart },
+    { key: 'favorites', label: isMobile ? '收藏' : '我的收藏', icon: Bookmark },
+    { key: 'likes', label: isMobile ? '点赞' : '我的点赞', icon: Heart },
   ];
 
   const isStoreTab = tab === 'mine' || tab === 'team';
@@ -4223,6 +4230,10 @@ export function DocumentStorePage() {
   );
   // 区分三种空态：1) 筛选有但被过滤掉了；2) 真·空（onboarding 引导）；3) 团队空间未选 team
   // 必须确认原始数据(stores)有内容才算"被筛选掉",否则 mine/team 真空态会被误判为"筛选无结果"
+  const askAllButton = canAsk && <Button variant="ghost" size="sm" aria-label="问问全部知识库" title="问问全部知识库"
+    className="shrink-0 max-md:min-h-11 max-md:min-w-11 max-md:px-2" onClick={() => setAskAll(true)}>
+    <Sparkles size={16} className="text-token-primary" />问问
+  </Button>;
   const isFilteredOut = isEmpty && isStoreTab
     && (stores as DocumentStoreWithPreview[]).length > 0
     && (search.trim().length > 0 || tagFilter.length > 0);
@@ -4241,7 +4252,7 @@ export function DocumentStorePage() {
           滚动感知：顶部保持透明（不压黑底），滚动后才亮出模糊底防透字 */}
       <div
         data-tour-id="library-tabs"
-        className="sticky top-0 z-20 flex flex-col gap-3 pb-5 -mb-5"
+        className="kb-library-tabs sticky top-0 z-20 flex flex-col gap-3 pb-5 -mb-5"
         style={listScrolled ? {
           background: 'linear-gradient(180deg, color-mix(in srgb, var(--bg-primary, #121218) 82%, transparent) 0%, color-mix(in srgb, var(--bg-primary, #121218) 58%, transparent) 74%, transparent 100%)',
           backdropFilter: 'blur(12px) saturate(130%)',
@@ -4254,7 +4265,7 @@ export function DocumentStorePage() {
           items={tabs.map(t => ({
             key: t.key,
             label: t.label,
-            icon: <t.icon size={12} />,
+            icon: isMobile ? undefined : <t.icon size={12} />,
             dataTourId: t.dataTourId,
           }))}
           activeKey={tab}
@@ -4276,15 +4287,15 @@ export function DocumentStorePage() {
           }}
           actions={isStoreTab && !isMobile ? (
             <div data-tour-id="library-toolbar" className="flex min-w-0 items-center gap-1">
-              <div className="surface-search-field relative mr-1 w-[120px] shrink xl:w-[220px]">
+              <div className="surface-search-field relative mr-1 w-[180px] shrink xl:w-[220px]">
                 <Search size={13} className="surface-search-icon absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden />
                 <input
                   data-tour-id="library-search"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Escape') setSearch(''); }}
-                  aria-label="按名称或标签筛选知识库"
-                  placeholder="按名称或标签筛选…"
+                  aria-label="搜索知识库、标签和文档"
+                  placeholder="搜索知识库和文档"
                   className="h-8 w-full bg-transparent pl-8 pr-7 text-[13px] text-token-primary outline-none"
                 />
                 {search && (
@@ -4294,7 +4305,8 @@ export function DocumentStorePage() {
                   </button>
                 )}
               </div>
-<div className="relative flex-none" ref={tagWrapRef}>
+              {askAllButton}
+              <div className="relative flex-none" ref={tagWrapRef}>
             <button
               type="button"
               data-tour-id="library-tag-filter"
@@ -4471,15 +4483,15 @@ export function DocumentStorePage() {
         <div data-tour-id="library-toolbar" className="px-5 flex flex-col gap-2 pb-1">
           {/* 搜索 */}
           <div className="flex items-center gap-2">
-          <div className="surface-search-field relative min-w-0 flex-1">
+          <div className="kb-mobile-search surface-search-field relative min-w-0 flex-1">
             <Search size={12} className="surface-search-icon absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden />
             <input
               data-tour-id="library-search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Escape') setSearch(''); }}
-              aria-label="按名称或标签筛选知识库"
-              placeholder="按名称或标签筛选…"
+              aria-label="搜索知识库、标签和文档"
+              placeholder="搜库或文档"
               className="h-[38px] w-full bg-transparent pl-8 pr-8 text-[14px] text-token-primary outline-none"
             />
             {search && (
@@ -4495,6 +4507,7 @@ export function DocumentStorePage() {
               </button>
             )}
           </div>
+            {askAllButton}
             <button
               type="button"
               data-tour-id="library-mobile-filter"
@@ -4662,6 +4675,9 @@ export function DocumentStorePage() {
           CreatePaletteFab 撞位且内容不一致——内外「+」必须点开显示一致的新增菜单。 */}
 
       <div className={`w-full pb-6 ${isMobile ? 'px-5' : ''}`}>
+        {askAll && canAsk && <ReprocessChatDrawer key={currentUserId} storeId="" initialMode="knowledge"
+          entryTitle="全部知识库" initialInput={search.trim()} onClose={() => setAskAll(false)} />}
+        {isStoreTab && !!search.trim() && <KnowledgeMatches key={JSON.stringify([currentUserId, search.trim()])} query={search.trim()} />}
         {tab === 'sync' ? (
           <SyncManagerPanel />
         ) : loading ? (
@@ -4669,7 +4685,7 @@ export function DocumentStorePage() {
         ) : tab === 'recent' ? (
           /* 「最近」：跨库的内容时间线（自带空态引导，不落到下面的库列表管线） */
           <RecentEntriesList items={recentEntries} onOpen={openRecentEntry} />
-        ) : isFilteredOut ? (
+        ) : isStoreTab && search.trim() && !tagFilter.length && isEmpty ? null : isFilteredOut ? (
           /* 筛选无结果 */
           <div className="flex flex-col items-center justify-center py-16">
             <Search size={36} style={{ color: 'var(--text-muted)', opacity: 0.3, marginBottom: 14 }} />
