@@ -51,7 +51,10 @@
 }
 .cds-decision .dd-account { display: grid; gap: .18em; min-width: 0; }
 .cds-decision .dd-account span { color: var(--dd-muted); font-size: .89em; }
-.cds-decision .dd-account bdi { font-weight: 560; }
+.cds-decision .dd-account bdi { font-size: 1.035em; font-weight: 570; }
+@media (min-width: 361px) {
+  .cds-decision .dd-accounts:not([data-stack]) .dd-account:last-child { text-align: right; }
+}
 .cds-decision .dd-link { display: flex; width: 1.42em; color: var(--dd-accent); }
 .cds-decision :is(.dd-link,.dd-warning) svg { width: 100%; height: auto; }
 .cds-decision .dd-accounts[data-stack] { grid-template-columns: 1fr; }
@@ -73,6 +76,13 @@ dialog.cds-decision {
   overflow: auto;
   overscroll-behavior: contain;
 }
+dialog.cds-decision.dd-wide { width: 41em; max-width: calc(100vw - 2em); }
+.cds-decision.dd-wide .dd-detail {
+  overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; white-space: pre-wrap;
+  font-size: .944em; line-height: 1.87; max-height: min(39dvh, 22em); border: none;
+  padding: .83em 1em; background: var(--dd-separator); user-select: text; -webkit-user-select: text;
+}
+.cds-decision.dd-wide .dd-actions { margin-top: .86em; padding-top: 0; border-top: none; }
 dialog.cds-decision:not([open]) { display: none; }
 dialog.cds-decision::backdrop, .cds-decision-shade { background: rgb(10 12 20 / .46); }
 .cds-decision.cds-decision-compact { max-width: min(24.8em, calc(100vw - 1.8em)); padding: 1.04em 1.14em .91em; border-radius: .72em; }

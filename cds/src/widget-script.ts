@@ -55,8 +55,8 @@ ${loginProgressStyles('.cds .cds-login')}
 .cds-account .cds-acts { flex-wrap:wrap; }
 .cds-feedback {
   position:absolute; bottom:calc(100% + 10px); left:0; width:max-content; max-width:min(290px,calc(100vw - 24px));
-  padding:9px 13px; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:14px;
-  font:500 13px/1.5 system-ui,sans-serif; box-shadow:0 4px 18px rgb(0 0 0 / .16); pointer-events:none;
+  padding:.62em .91em; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:.57em;
+  font:460 13.6px/1.5 system-ui,sans-serif; box-shadow:0 .3em 1em -.25em rgb(0 0 0 / .15); pointer-events:none;
 }
 .cds-feedback:empty { display:none; }
 .cds[data-h="right"] .cds-feedback { left:auto; right:0; }
@@ -276,15 +276,6 @@ ${dialogSource}
     #cds-widget .cds-log-btn:hover{border-color:#58a6ff;color:#c9d1d9}
     #cds-widget .cds-log-panel{margin-top:6px;padding:6px 8px;border-radius:6px;background:#0d1117;border:1px solid #30363d;max-height:200px;overflow-y:auto;font-size:10px;line-height:1.5;white-space:pre-wrap;word-break:break-all;color:#8b949e;font-family:ui-monospace,SFMono-Regular,monospace}
     #cds-widget .cds-log-header{display:flex;align-items:center;justify-content:space-between;margin-top:6px;margin-bottom:2px;font-size:10px;color:#8b949e}
-    #cds-log-modal-overlay{position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,0.6);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace}
-    #cds-log-modal{width:min(720px,calc(100vw - 48px));max-height:calc(100vh - 80px);border-radius:12px;background:#161b22;border:1px solid #30363d;box-shadow:0 8px 32px rgba(0,0,0,0.5);display:flex;flex-direction:column;overflow:hidden;color:#e2e8f0;font-size:12px}
-    #cds-log-modal .cds-log-modal-header{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid #30363d;flex-shrink:0}
-    #cds-log-modal .cds-log-modal-title{font-size:13px;font-weight:600;color:#e2e8f0}
-    #cds-log-modal .cds-log-modal-actions{display:flex;align-items:center;gap:6px}
-    #cds-log-modal .cds-log-modal-btn{display:flex;align-items:center;gap:4px;padding:4px 10px;border-radius:6px;border:1px solid #30363d;background:#21262d;color:#c9d1d9;font-size:11px;cursor:pointer;font-family:inherit;white-space:nowrap}
-    #cds-log-modal .cds-log-modal-btn:hover{border-color:#58a6ff;color:#58a6ff}
-    #cds-log-modal .cds-log-modal-btn.copied{border-color:#3fb950;color:#3fb950}
-    #cds-log-modal .cds-log-modal-body{flex:1;overflow-y:auto;padding:10px 14px;font-size:11px;line-height:1.6;white-space:pre-wrap;word-break:break-all;color:#8b949e;user-select:text;-webkit-user-select:text}
     #cds-widget .cds-mode-row{display:flex;align-items:center;gap:4px;margin-bottom:6px}
     #cds-widget .cds-mode-label{font-size:10px;color:#8b949e;flex-shrink:0}
     #cds-widget .cds-mode-select{font-size:10px;padding:2px 4px;border-radius:4px;border:1px solid #30363d;background:#161b22;color:#c9d1d9;cursor:pointer;flex:1;min-width:0}
@@ -453,23 +444,30 @@ ${dialogSource}
   var aiLastSeen=0;
   var AI_TTL=30000;
   var aiOverlay=null;
-  var aiBadgeEl=null,stopDecision=null;
+  var aiBadgeEl=null,stopDecision=null,endingBadge=null;
 
   function endAiSession(){
-    var btn=aiBadgeEl&&aiBadgeEl.querySelector('.cds-ai-badge-stop');
-    if(btn){btn.disabled=true;btn.textContent='结束中…';}
+    var current=aiBadgeEl;
+    if(!current||current===endingBadge)return;
+    endingBadge=current;
+    updateAiOverlay();
     fetch(API+'/bridge/end-session',{
       method:'POST',
       headers:{'Content-Type':'application/json'},
       credentials:'same-origin',
       body:JSON.stringify({branchId:BRANCH_ID,summary:'用户在预览页手动结束 AI 操控'}),
-    }).then(function(){
+    }).then(function(res){
+      if(!res.ok)throw Error('End session failed');
+      if(current!==aiBadgeEl||endingBadge!==current)return;
+      endingBadge=null;
       // 立刻隐藏，不等 SSE 推送 ttl 过期
       aiLastSeen=0;aiOccupant=null;
       updateAiOverlay();
     }).catch(function(err){
-      if(btn){btn.disabled=false;btn.innerHTML=ICON_X+' 结束';}
-      console.error('[cds-widget] end-session failed:',err);
+      if(current!==aiBadgeEl||endingBadge!==current)return;
+      endingBadge=null;
+      updateAiOverlay();
+      showHandshakeToast('未能确认操控已结束，请核对状态后重试。','#ff8a80');
     });
   }
 
@@ -502,7 +500,12 @@ ${dialogSource}
       var label='AI 操控中'+(aiOccupant!=='AI'?' · '+aiOccupant:'');
       aiBadgeEl.innerHTML='<span class="cds-ai-badge-dot"></span><span></span><button class="cds-ai-badge-stop" title="结束 AI 对本页的操控">'+ICON_X+' 结束</button>';
       aiBadgeEl.children[1].textContent=label;
+      if(endingBadge===aiBadgeEl){
+        var pending=aiBadgeEl.querySelector('.cds-ai-badge-stop');
+        pending.disabled=true;pending.textContent='结束中…';
+      }
     }else{
+      endingBadge=null;
       if(stopDecision){stopDecision.close();stopDecision.remove();stopDecision=null;}
       if(aiOverlay){aiOverlay.remove();aiOverlay=null;}
       if(aiBadgeEl){aiBadgeEl.remove();aiBadgeEl=null;}
@@ -529,8 +532,9 @@ ${dialogSource}
             updateAiOverlay();
           }
           else if(p.indexOf('start-session')>=0||p.indexOf('command/')>=0||p.indexOf('Bridge 已连接')>=0){
-            if(stopDecision&&(p.indexOf('start-session')>=0||p.indexOf('Bridge 已连接')>=0||aiOccupant!==(evt.agent||'AI'))){
-              stopDecision.close();stopDecision.remove();stopDecision=null;
+            if(p.indexOf('start-session')>=0||p.indexOf('Bridge 已连接')>=0||aiOccupant!==(evt.agent||'AI')){
+              endingBadge=null;
+              if(stopDecision){stopDecision.close();stopDecision.remove();stopDecision=null;}
             }
             aiOccupant=evt.agent||'AI';
             aiLastSeen=Date.now();
@@ -2358,47 +2362,38 @@ ${previewSetupScript}
   }
 
   function renderLogModal(){
-    var existing=document.getElementById('cds-log-modal-overlay');
-    if(!logModalOpen){
-      if(existing)existing.remove();
-      return;
-    }
-    var overlay=existing||document.createElement('div');
-    overlay.id='cds-log-modal-overlay';
-    var mh='<div id="cds-log-modal">';
-    mh+='<div class="cds-log-modal-header">';
-    mh+='<span class="cds-log-modal-title">'+logModalProfileName+' 日志</span>';
-    mh+='<div class="cds-log-modal-actions">';
-    mh+='<button class="cds-log-modal-btn" data-action="copy-log">'+ICON_COPY+' 复制全部</button>';
-    mh+='<button class="cds-log-modal-btn" data-action="close-log-modal">'+ICON_X+'</button>';
-    mh+='</div></div>';
-    mh+='<div class="cds-log-modal-body">'+escapeWidgetHtml(logModalContent||'暂无日志')+'</div>';
-    mh+='</div>';
-    overlay.innerHTML=mh;
-    if(!existing){
-      overlay.addEventListener('click',function(e){
-        if(e.target===overlay){logModalOpen=false;renderLogModal();}
-        var btn=e.target.closest('button');
-        if(!btn)return;
-        var act=btn.getAttribute('data-action');
-        if(act==='close-log-modal'){logModalOpen=false;renderLogModal();}
-        if(act==='copy-log'){
-          copyWidgetText(logModalContent||'').then(function(){
-            btn.classList.add('copied');btn.innerHTML=ICON_COPY+' 已复制';
-          }).catch(function(){
-            btn.textContent='复制失败，请重试';
-          }).finally(function(){
-            setTimeout(function(){btn.classList.remove('copied');btn.innerHTML=ICON_COPY+' 复制全部';},1500);
-          });
+    if(!logModalOpen)return;
+    var dialog=document.getElementById('cds-log-modal');
+    if(!dialog){
+      dialog=cdsDialogs.open({id:'cds-log-modal',title:logModalProfileName+' 日志',
+        detail:logModalContent||'暂无日志',notice:true,accept:'关闭'
+      },function(){logModalOpen=false;});
+      dialog.classList.add('dd-wide');
+      var copy=document.createElement('button');
+      copy.type='button';
+      copy.className='dd-btn';
+      copy.innerHTML=ICON_COPY+' 复制全部';
+      copy.onclick=async function(){
+        copy.disabled=true;
+        try{await copyWidgetText(logModalContent||'');copy.textContent='已复制';}
+        catch(err){copy.textContent='复制失败，请重试';}
+        setTimeout(function(){copy.disabled=false;copy.innerHTML=ICON_COPY+' 复制全部';},1500);
+      };
+      dialog.querySelector('.dd-actions').prepend(copy);
+      dialog.addEventListener('click',function(event){
+        if(event.target!==dialog)return;
+        var rect=dialog.getBoundingClientRect();
+        if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom){
+          dialog.querySelector('.dd-close').click();
         }
       });
-      // ESC to close
-      overlay.addEventListener('keydown',function(e){if(e.key==='Escape'){logModalOpen=false;renderLogModal();}});
-      document.body.appendChild(overlay);
     }
-    // Scroll to bottom
-    var body=overlay.querySelector('.cds-log-modal-body');
-    if(body)body.scrollTop=body.scrollHeight;
+    var body=dialog.querySelector('.dd-detail');
+    var follow=body.scrollHeight-body.scrollTop<=body.clientHeight+8;
+    var text=logModalContent||'暂无日志';
+    if(body.textContent!==text)body.textContent=text;
+    if(follow||!body.hasAttribute('tabindex'))body.scrollTop=body.scrollHeight;
+    body.tabIndex=0;
   }
 
   // ── Event delegation ──

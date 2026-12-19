@@ -997,15 +997,18 @@ async function checkAllUpdates() {
   isCheckingUpdates = false;
 }
 
-async function confirmOpenGithub(event) {
-  // Navigation must be stopped synchronously, before waiting for the dialog.
+function confirmOpenGithub(event) {
   event.preventDefault();
-  const link = event.currentTarget;
-  const href = link.href;
-  if (await cdsDialogs.decide('即将跳转到 GitHub.dev 在线编辑器浏览代码，是否继续？') &&
-      link.isConnected && href === link.href) {
-    window.open(href, '_blank', 'noopener,noreferrer');
-  }
+  const href = event.currentTarget.href;
+  const target = new URL(href, location.href);
+  if (!['https:', 'http:'].includes(target.protocol)) return;
+  // Keep the action in the click handler even when the branch list refreshes.
+  cdsDialogs.open({
+    title: '打开在线编辑器？', description: '将前往 GitHub.dev 浏览代码。',
+    detail: target.hostname, accept: '打开编辑器',
+  }, answer => {
+    if (answer !== null) window.open(href, '_blank', 'noopener,noreferrer');
+  });
 }
 
 function copyBranchName(name) {
@@ -5108,14 +5111,18 @@ window.infraBackup = function (id) {
   window.location.href = `/api/infra/${encodeURIComponent(id)}/backup`;
 };
 
-window.infraRestoreDialog = async function (id) {
-  if (!await cdsDialogs.decide(`恢复 ${id} 数据库？\n\n⚠ 这会用你上传的备份覆盖当前数据。\n恢复前 CDS 会自动保存当前状态到 /data/cds/<slug>/backups/，便于撤销。`, { danger: true })) return;
+window.infraRestoreDialog = function (id) {
+  // Open the picker under the original user gesture. Confirm the chosen file
+  // before sending any data, independently of how long the picker stays open.
   const input = document.createElement('input');
   input.type = 'file';
   input.accept = '.gz,.archive,.rdb,application/octet-stream,application/gzip';
   input.onchange = async function () {
     const file = input.files && input.files[0];
     if (!file) return;
+    if (!await cdsDialogs.decide('上传的备份将覆盖当前数据。恢复前 CDS 会自动保存当前状态，便于撤销。', {
+      title: `恢复 ${id} 数据库？`, detail: file.name, danger: true, accept: '上传并恢复',
+    })) return;
     showToast(`正在上传 ${Math.round(file.size / 1024 / 1024)} MB 到 ${id}…`, 'info');
     try {
       const resp = await fetch(`/api/infra/${encodeURIComponent(id)}/restore`, {
@@ -8071,7 +8078,7 @@ async function openClusterModal() {
             <code>${esc(statusBody.masterUrl || '未知')}</code><br>
             Executor ID：<code>${esc(statusBody.executorId || '未知')}</code>
           </p>
-          <button class="btn-danger cluster-action-btn" onclick="doLeaveCluster()" style="display:inline-flex;align-items:center;gap:6px;justify-content:center">
+          <button class="btn-danger cluster-action-btn" onclick="doLeaveCluster(this)" style="display:inline-flex;align-items:center;gap:6px;justify-content:center">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 2.75C2 1.784 2.784 1 3.75 1h2.5a.75.75 0 010 1.5h-2.5a.25.25 0 00-.25.25v10.5c0 .138.112.25.25.25h2.5a.75.75 0 010 1.5h-2.5A1.75 1.75 0 012 13.25V2.75zm10.44 4.5l-1.97-1.97a.75.75 0 111.06-1.06l3.25 3.25a.75.75 0 010 1.06l-3.25 3.25a.75.75 0 11-1.06-1.06l1.97-1.97H6.75a.75.75 0 010-1.5h5.69z"/></svg> 退出集群
           </button>
         ` : `
@@ -8262,12 +8269,12 @@ async function doJoinCluster() {
   }
 }
 
-async function doLeaveCluster() {
-  if (!await cdsDialogs.decide('确认退出集群？本机上运行中的容器不会被停止，但心跳会停止，主节点下一次健康检查会把本节点标记为 offline。')) {
-    return;
-  }
-  const btn = event?.currentTarget;
-  if (btn) { btn.disabled = true; btn.textContent = '⏳ 正在退出...'; }
+async function doLeaveCluster(btn) {
+  if (!await cdsDialogs.decide('本机容器会继续运行，但会停止心跳。下次健康检查时主节点会将本机标为离线。', {
+    title: '退出集群？', accept: '退出集群', danger: true,
+  })) return;
+  if (btn && (!btn.isConnected || btn.disabled)) return;
+  if (btn) { btn.disabled = true; btn.textContent = '正在退出…'; }
 
   try {
     const res = await fetch('/api/cluster/leave', {
