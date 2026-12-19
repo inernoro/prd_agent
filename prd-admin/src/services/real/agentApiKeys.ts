@@ -21,6 +21,7 @@ export const createAgentApiKeyReal: CreateAgentApiKeyContract = async (input) =>
       description: input.description,
       scopes: input.scopes,
       ttlDays: input.ttlDays,
+      includePairingCode: input.includePairingCode,
       scopeMode: input.scopeMode,
     },
   });

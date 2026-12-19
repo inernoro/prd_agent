@@ -91,6 +91,18 @@ public sealed class AdminPermissionMiddleware
                 && string.Equals(parts[1], "renew", StringComparison.OrdinalIgnoreCase)));
     }
 
+    // 只给登记的指派和项目管理操作授予管理权限。其它缺陷路径仍须逐项验证，
+    // 不能把管理员客户端整体提升为 owner 或 AI 特权身份。
+    internal static bool HasDefectManagementGrant(HttpContext context)
+    {
+        if (!context.User.HasClaim("authType", "agent-apikey")
+            || !context.User.HasClaim("scope", McpCapabilityCatalog.ScopeDefectManage)) return false;
+        var route = context.GetEndpoint()?.Metadata
+            .GetMetadata<Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor>()?.AttributeRouteInfo?.Template;
+        return McpBuiltinTools.MatchRouteTemplate(context.Request.Method, route)?.RequiredScope
+            == McpCapabilityCatalog.ScopeDefectManage;
+    }
+
     internal static bool HasDefectShareScopeGrant(
         IEnumerable<string> scopes,
         string requiredPermission,
@@ -222,6 +234,7 @@ public sealed class AdminPermissionMiddleware
                 || McpDestructiveActions.IsHostedSiteManagementPath(path)
                 || context.User.HasClaim(Authentication.ApiKeyAuthenticationHandler.DesignWriteClaim, "1");
             if ((moduleAllowsWrite && HasScopeGrant(context, required))
+                || (required == AdminPermissionCatalog.DefectAgentUse && HasDefectManagementGrant(context))
                 || HasDefectShareScopeGrant(context, required, path, method))
             {
                 // 仅在通过 scope 门禁后，才把 owner 身份(sub)注入到本次请求的 principal，

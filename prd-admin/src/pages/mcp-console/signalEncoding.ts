@@ -1,5 +1,5 @@
 import type { McpCapabilityDto, McpClientDto } from '@/services/contracts/mcpConsole';
-import { editableAuthorizationScopes } from './editAuthorization';
+import { editableAuthorizationScopes, hasManagementTier } from './editAuthorization';
 import { isReadOnlyTier } from './scopePlan';
 
 /**
@@ -97,7 +97,7 @@ export function clientSignal(
   }));
 
   const grantedCount = dots.filter((d) => d.tier !== 'none').length;
-  const readOnlyCount = dots.filter((d) => d.tier === 'read').length;
+  const readOnlyCount = dots.filter((d) => d.tier === 'read' && !hasManagementTier(d.key)).length;
 
   // 能力卡认领掉的 scope 之外还剩什么 —— 登记表里的开放接口走 `agent.*`，
   // 网关照样把它们当工具列出来，这一行不提就等于报一个假的零。

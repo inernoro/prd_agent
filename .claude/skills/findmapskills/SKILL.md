@@ -1,13 +1,13 @@
 ---
 name: findmapskills
 metadata:
-  version: "1.5.0"
+  version: "1.5.1"
 description: 搜索、下载、上传和订阅 MAP 海鲜市场技能，下载与更新时可登记项目名。区分用户上传与官方目录同步，核验发布后的版本和下载内容。用于找市场技能、安装技能、发布技能、官方上架、同步官方技能或检查更新。
 ---
 
 # 海鲜市场全操作（findmapskills）
 
-> **版本**：v1.5.0 | **状态**：已落地 | **触发**：`/findmapskills`、"海鲜市场"、"从市场装技能"、"官方技能同步"、"发布到市场"、"订阅新技能"
+> **版本**：v1.5.1 | **状态**：已落地 | **触发**：`/findmapskills`、"海鲜市场"、"从市场装技能"、"官方技能同步"、"发布到市场"、"订阅新技能"
 
 > **来源**：$PRD_AGENT_BASE —— PrdAgent 官方内置技能，持续跟随后端 API 契约更新
 > **最新版下载**：`curl -sSLo findmapskills.zip $PRD_AGENT_BASE/api/official-skills/findmapskills/download`
@@ -17,6 +17,8 @@ description: 搜索、下载、上传和订阅 MAP 海鲜市场技能，下载�
 > **本文件是唯一事实源**。后端下发给用户的技能包由打包脚本从本文件生成，
 > 下载时只做一处替换（把 `PRD_AGENT_BASE` 的默认值设为该实例的实际地址）。
 > 不存在第二份需要同步的副本。
+
+已有 MAP MCP 时复用同一连接，读取同一实例的 `/api/official-skills/map-agent/SKILL.md`，用 `tools/list` 查看海鲜市场工具。发布 ZIP 使用 `map_market_get_upload_info` 返回的短时上传凭证。仅需搜索公开技能时也可使用下文的匿名接口。
 
 ## 操作分流
 
@@ -54,7 +56,7 @@ fi
 ```
 
 **不要因为没有 Key 就停下来问用户**——直接搜索、直接下载。只有当用户要上传或收藏时，才引导去
-`$PRD_AGENT_BASE/marketplace` 右上角「接入 AI」新建 Key。
+左下角「智能体接入台」接入或调整授权，已连接时不要重新签发。
 
 明文 Key 只允许保存到本机 secrets/Keychain/CI Secret 或当前 shell 临时变量，禁止写入仓库、
 `.claude/settings.local.json`、PR、验收报告或公开日志。
@@ -213,7 +215,7 @@ curl -sS "$PRD_AGENT_BASE/api/open/marketplace/skills?sort=new&limit=50" "${AUTH
 - `X-AgentApiKey-Expiring: true` —— 已过期但在 7 天宽限期内
 - HTTP `401` —— 超过宽限期或被撤销
 
-检测到前两种情况就提示用户：打开 `$PRD_AGENT_BASE/marketplace` → 右上角「接入 AI」→ 我的 Key → 点「续期一年」。
+检测到前两种情况就提示用户：打开 「智能体接入台」→「接入配置」→「凭证管理与续期」。
 
 ## 响应契约
 

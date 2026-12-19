@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { accessLabel, changeCapabilityAccess } from '../editAuthorization';
 import { capabilityTier, clientSignal, tierLabel } from '../signalEncoding';
 import type { McpCapabilityDto } from '@/services/contracts/mcpConsole';
 
@@ -22,6 +23,16 @@ function cap(over: Partial<McpCapabilityDto> = {}): McpCapabilityDto {
 const held = (...s: string[]) => new Set(s.map((x) => x.toLowerCase()));
 
 describe('色点的档位判据', () => {
+  it('缺陷基础档可以处理缺陷，管理档必须同时保留基础档', () => {
+    const defect = cap({ key: 'defect', readScope: 'defect-agent:use', writeScope: 'defect-agent:manage' });
+    const scopes = changeCapabilityAccess([], defect, 'write');
+    expect(scopes).toEqual(['defect-agent:use', 'defect-agent:manage']);
+    const basic = changeCapabilityAccess(scopes, defect, 'read');
+    expect(basic).toEqual(['defect-agent:use']);
+    expect(accessLabel(defect, 'read')).toBe('处理缺陷');
+    expect(clientSignal({ scopes: basic, scopeMode: 'manual' }, [defect]).readOnlyCount).toBe(0);
+  });
+
   it('读写都有的能力：拿到写档是实心，只拿到读档是只读', () => {
     expect(capabilityTier(cap(), held('document-store:write'))).toBe('write');
     expect(capabilityTier(cap(), held('document-store:read'))).toBe('read');
