@@ -274,6 +274,100 @@ body.video-is-pinned.video-is-collapsed :is(h1,h2,h3,.figure-anchor,#evidence-ga
 .vw-scene-toast strong{color:#fff;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .vw-video-shell.is-pinned .vw-scene-toast{top:6px;padding:3px 9px;font-size:11px;gap:5px}
 .vw-video-shell.is-pinned .vw-scene-kind{font-size:10px;padding:0 5px}
+html.video-expanded,html.video-expanded body{overflow:hidden}
+.vw-video-shell.is-expanded{display:flex;flex-direction:column;position:fixed;inset:0;z-index:1000;width:100%;height:100%;border:0;border-radius:0}
+.vw-video-shell.is-expanded .vw-stage-deck{flex:1;min-height:0;height:auto}
+.vw-video-shell.is-expanded .vw-vmedia,.vw-video-shell.is-expanded .vw-vmedia video{height:100%;max-height:none}
+.vw-video-shell.is-expanded :is(.vw-mode-tabs,.vw-vnote,.vw-chapters,[data-vw-pin]){display:none}
+.vw-video-shell.is-expanded .vw-vhead{padding:4px 8px;flex:none}
+.vw-video-shell.is-expanded .vw-vtools{flex-wrap:wrap;justify-content:flex-end}
+.vw-video-shell:not(.is-expanded) [data-vw-natural]{display:none}
+.vw-video-shell.is-natural .vw-stage-deck{overflow:auto;overscroll-behavior:contain}
+.vw-video-shell.is-natural .vw-vmedia{width:var(--recording-width);height:var(--recording-height);margin:auto}
+.vw-video-shell.is-natural .vw-stage-deck{display:grid;grid-template-columns:100%;grid-template-rows:100%}
+.vw-vtools button[data-vw-expand],.vw-vtools button[data-vw-natural]{font-weight:600;color:var(--dw-ink)}
+@media(max-width:640px) and (orientation:portrait){
+  /* 手机报告嵌在有标题栏的阅读页里。保留结论与工具，将时间和视图切换并排。 */
+  .hero:has(+ .viewer [data-walkthrough]){padding:5px 0}
+  .hero:has(+ .viewer [data-walkthrough]) .hero-top{gap:3px 4px}
+  .hero:has(+ .viewer [data-walkthrough]) .badge{padding:2px 6px}
+  .hero:has(+ .viewer [data-walkthrough]) time{order:1}
+  .hero:has(+ .viewer [data-walkthrough]) .view-switch{order:1;margin-left:auto}
+  .hero:has(+ .viewer [data-walkthrough]) .view-switch button{padding:5px 3px}
+  .hero:has(+ .viewer [data-walkthrough]) .title{font-size:17px;line-height:1.3;margin-top:4px}
+  .hero:has(+ .viewer [data-walkthrough]) .lead{margin-top:2px;line-height:1.4}
+  .hero:has(+ .viewer [data-walkthrough]) .metric-grid{gap:3px;margin-top:4px}
+  .hero:has(+ .viewer [data-walkthrough]) .metric{gap:3px;padding:3px 5px}
+  /* 放大与画面切换同排。已有完整的逐段字幕，工具栏不重复挤出半句介绍。 */
+  .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-expanded) .vw-vhead{
+    display:grid;grid-template-columns:auto auto auto 1fr auto;column-gap:6px
+  }
+  .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-expanded) :is(.vw-mode-tabs,.vw-vbadge){
+    grid-column:1/5;justify-self:start
+  }
+  .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-expanded) .vw-vnote{display:none}
+  .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-expanded) .vw-vtools{display:contents}
+  .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-expanded) [data-vw-pin]{grid-column:4/6;justify-self:end}
+  .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-expanded) [data-vw-expand]{grid-area:1/5;background:var(--dw-sunken)}
+  /* 窄屏先读到本段动作，不用为了看字幕滑过整段视频。放大模式保留底部字幕。 */
+  .viewer[data-stage-mode="video"] .vw-video-shell[data-walkthrough]:not(.is-expanded):not(.is-pinned){
+    display:flex;flex-direction:column
+  }
+  .viewer[data-stage-mode="video"] .vw-video-shell[data-walkthrough]:not(.is-expanded):not(.is-pinned) .vw-pinned-sub{
+    order:-1;border-bottom:1px solid var(--dw-line)
+  }
+  .viewer[data-stage-mode="video"] .vw-video-shell[data-walkthrough]:not(.is-expanded):not(.is-pinned) .vw-stage-deck{
+    /* 小屏也为顶部导航、播放工具和字幕同时留位。 */
+    height:clamp(220px,calc(100dvh - 280px),clamp(285px,44dvh,460px));aspect-ratio:auto
+  }
+  .viewer[data-stage-mode="video"] .vw-video-shell[data-walkthrough]:not(.is-pinned) .vw-pinned-sub[data-burned-in]:not([hidden]){
+    height:calc(6.2em + 16px);padding:7px 10px
+  }
+}
+/* 视频原生控件暂停时占据底部。扩展显示区域给它留位，取景和字幕不被进度条盖住。 */
+@supports(object-view-box:inset(0 0 -16%)){
+  .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-pinned):not(.is-natural) video:not(:fullscreen){
+    object-view-box:inset(0 0 -16%);object-position:50% 50%
+  }
+  @media(min-width:641px){
+    .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-expanded):not(.is-pinned) .vw-stage-deck{
+      height:clamp(306px,calc(100dvh - 212px),842px)
+    }
+  }
+  @media(max-width:640px) and (orientation:portrait){
+    .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-pinned):not(.is-natural) video[data-footage]:not(:fullscreen){
+      object-view-box:inset(16.666667% var(--vw-edge) -22%);object-position:50% 0
+    }
+    /* 浏览器的 object-view-box 允许上方画外像素露在空白里。居中时按实际宽高裁掉这部分，
+       保留完整正文和底部控件。半高 = (900 + 1080 × 22%) / (1440 × 2) = 39.5%。 */
+    @supports (width:1cqw){
+      .vw-video-shell[data-walkthrough]:not(.is-pinned):not(.is-natural) .vw-vmedia{container-type:inline-size}
+      .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-pinned):not(.is-natural) video[data-footage]:not(:fullscreen){
+        object-position:50% 50%;clip-path:inset(max(0px,50% - 39.5cqw / var(--vw-visible-width)) 0 0)
+      }
+    }
+    .vw-video-shell[data-walkthrough]:not(.is-expanded) .vw-vhead{padding:4px 10px;row-gap:3px}
+    [data-walkthrough]:not(.is-pinned):not(.is-natural) .vw-pinned-sub[data-frame-label]::after{
+      content:attr(data-frame-label);display:block;margin-top:4px;color:var(--dw-muted);font-size:12px
+    }
+  }
+}
+@media(max-width:640px){
+  .vw-vtools{flex-wrap:wrap}
+  .viewer[data-stage-mode="video"] .vw-video-shell:not(.is-expanded):not(.is-pinned) .vw-stage-deck{
+    height:auto;min-height:200px;max-height:min(460px,52dvh);aspect-ratio:var(--recording-ratio,4/3)
+  }
+  .vw-vtools button:is([data-vw-expand],[data-vw-natural]){min-width:44px;min-height:44px}
+  /* 电脑画面缩到手机时，画内汉字会小于 10px。用同一条时间轴在画面下排一份可读文本。
+     固定字幕区的高度，换句时播放器和进度条不跳；不盖原视频，也不在看截图时出现。 */
+  .viewer[data-stage-mode="video"] .vw-video-shell:not(.is-pinned) .vw-pinned-sub[data-burned-in]:not([hidden]){
+    display:block;flex:none;box-sizing:border-box;height:calc(7.75em + 20px);overflow:auto;
+    border-top:1px solid var(--dw-line);padding:9px 14px;font-size:15px;line-height:1.55;overflow-wrap:anywhere
+  }
+  .vw-pinned-sub[data-burned-in] span{white-space:normal;overflow:visible}
+  .vw-pinned-sub[data-burned-in] .vw-sub-badge{display:inline;margin-right:7px;font-size:13px;line-height:inherit}
+}
+
 
 /* ── 1:1 像素级复刻 DesignQuestionView (.dc-workspace) ── */
 .dc-workspace{display:grid;gap:16px;min-width:0;margin:0 0 18px;color:var(--dw-ink)}
