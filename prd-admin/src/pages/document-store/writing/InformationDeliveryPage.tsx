@@ -29,7 +29,12 @@ import { writingKnowledgeHref, writingMediaTimeReached } from './writingView';
 const pageClass = 'h-dvh overflow-y-auto bg-[var(--bg-primary)] px-4 pt-6 text-token-primary sm:px-8 '
   + 'pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))] scroll-pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:pb-6 md:scroll-pb-6';
 const cardClass = 'min-w-0 break-words py-3';
-const uncertainResponse = (code?: string) => !code || ['DISCONNECTED', 'NETWORK_ERROR', 'TIMEOUT', 'UNKNOWN'].includes(code);
+// A successful HTTP status, an empty response, or a gateway error cannot establish
+// whether the command was committed. Release the request id only on a known receipt.
+function confirmedRunId(data?: { runId: string } | null): string | undefined {
+  return typeof data?.runId === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(data.runId) ? data.runId : undefined;
+}
+const admissionRejected = (code?: string) => code === 'RUNTIME_NOT_READY' || code === 'DESIGN_MODEL_UNAVAILABLE';
 const terminal = (status: string) => ['done', 'error', 'cancelled'].includes(status.toLowerCase());
 const fileLabels: Record<string, string> = { 'index.html': '网页预览', 'assets/delivery.json': '教程与依据' };
 type DeliveryProgress = { code: string; message: string };
@@ -92,13 +97,14 @@ export default function InformationDeliveryPage() {
     const resume = async () => {
       const result = await findInformationDeliveryRequest(pendingId, until - Date.now());
       if (!active) return;
-      if (result.success && result.data) {
+      const acceptedId = result.success && confirmedRunId(result.data);
+      if (acceptedId) {
         clearPendingDelivery(pendingKey, pendingId);
-        setParams({ run: result.data.runId }, { replace: true });
+        setParams({ run: acceptedId }, { replace: true });
       } else if (until - Date.now() > 3000) {
         timer = window.setTimeout(resume, 2000);
         return;
-      } else if (result.success) {
+      } else if (result.success && result.data === null) {
         clearPendingDelivery(pendingKey, pendingId);
         setError('没有查到上次提交的任务，请重新选择资料后开始生成。');
       } else {
@@ -195,16 +201,26 @@ export default function InformationDeliveryPage() {
         deliveryMediaFormats: mediaFormats,
       }, controller.signal);
       if (controller.signal.aborted) return;
-      if (!result.success) {
-        if (['RUNTIME_NOT_READY', 'DESIGN_MODEL_UNAVAILABLE', 'INVALID_FORMAT'].includes(result.error?.code ?? ''))
-          clearPendingDelivery(pendingKey, previousRequest.current.id);
-        setError(result.error?.code === 'RUNTIME_NOT_READY'
+      const acceptedId = result.success && confirmedRunId(result.data);
+      if (acceptedId) {
+        setParams({ run: acceptedId }, { replace: true });
+        clearPendingDelivery(pendingKey, previousRequest.current.id);
+        return;
+      }
+      const code = result.error?.code;
+      if (admissionRejected(code)) {
+        clearPendingDelivery(pendingKey, previousRequest.current.id);
+        setError(code === 'RUNTIME_NOT_READY'
           ? 'OpenDesign 尚未就绪，未创建任务。资料已保留，请在“OpenDesign 运行”查看状态后重试。'
           : result.error?.message || '无法开始生成');
         return;
       }
-      setParams({ run: result.data.runId }, { replace: true });
-      clearPendingDelivery(pendingKey, previousRequest.current.id);
+      setError(result.error?.message || '暂时未收到确认，请保留资料，核对原任务后再试。');
+      if (result.success || !code || ['DISCONNECTED', 'NETWORK_ERROR', 'TIMEOUT', 'UNKNOWN',
+        'SERVER_UNAVAILABLE', 'SERVER_ERROR', 'INVALID_FORMAT'].includes(code)) {
+        // Only query the original id, never POST from a recovery effect.
+        setRecoveryAttempt(value => value + 1);
+      }
     } finally {
       admission.current = undefined;
       startGuard.current = false;
@@ -469,18 +485,23 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
     setSendingCorrection(true);
     setCorrectionError('');
     try {
-      const result = await addInformationDeliveryCorrection(runId, {
-        ...correctionRequest.current,
-      });
-      if (!result.success) {
-        if (!uncertainResponse(result.error?.code)) correctionRequest.current = undefined;
-        setCorrectionError(result.error?.message || '纠正未保存');
+      const submitted = correctionRequest.current;
+      const result = await addInformationDeliveryCorrection(runId, { ...submitted });
+      const acknowledged = (data?: DesignArtifactRunSummary | null) =>
+        data?.runId === runId && data.deliveryCorrections?.some(item => item.id === submitted.id && item.text === text);
+      if (result.success && acknowledged(result.data)) {
+        setRun(result.data);
+      } else {
         const current = await getDesignArtifactRun(runId);
-        if (current.success && current.data.deliveryTemplateId) setRun(current.data);
-        return;
+        if (current.success && current.data?.runId === runId && current.data.deliveryTemplateId) setRun(current.data);
+        if (!current.success || !acknowledged(current.data)) {
+          if (['DELIVERY_CORRECTION_CONFLICT', 'DELIVERY_CORRECTION_CLOSED', 'DELIVERY_CORRECTION_PENDING']
+            .includes(result.error?.code ?? '')) correctionRequest.current = undefined;
+          setCorrectionError(result.error?.message || '暂时未收到补答确认，请保留内容并核对。');
+          return;
+        }
       }
-      setRun(result.data);
-      setCorrection('');
+      setCorrection(value => value.trim() === text ? '' : value);
       correctionRequest.current = undefined;
     } finally {
       setSendingCorrection(false);
@@ -525,14 +546,20 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
       const response = review
         ? await restartDesignArtifactRun(runId, reviewKey, review)
         : await restartDesignArtifactRun(runId, restartKey.current!);
-      if (response.success || !uncertainResponse(response.error?.code)) {
+      const nextId = response.success && confirmedRunId(response.data);
+      const accepted = nextId && nextId !== runId;
+      const code = response.error?.code;
+      if (!review && restartKey.current && (accepted || admissionRejected(code))) {
+        clearPendingDelivery(retrySlot, restartKey.current);
         restartKey.current = undefined;
-        try { sessionStorage.removeItem(retrySlot); } catch { /* Storage is optional. */ }
       }
-      if (response.success) navigate({ search: `?run=${encodeURIComponent(response.data.runId)}` });
-      else if (!review && response.error?.code === 'DESIGN_ARTIFACT_NOT_RESTARTABLE') {
+      if (accepted) navigate({ search: `?run=${encodeURIComponent(nextId)}` });
+      else if (!review && code === 'DESIGN_ARTIFACT_NOT_RESTARTABLE') {
         setRestartBlocked(true);
-      } else setRestartError(response.error?.message || '暂时无法开始，请重试');
+      } else if (admissionRejected(code) || code === 'DESIGN_ARTIFACT_RESTART_INPUT_MISSING'
+        || code === 'PERMISSION_DENIED' || code === 'DESIGN_ARTIFACT_RESTART_CONFLICT') {
+        setRestartError(response.error?.message || '暂时无法开始，请核对任务');
+      } else setRestartError('暂时未收到确认。请保留本次内容，重试会沿用同一个请求编号。');
     } catch {
       setRestartError('暂时未收到确认，请保留本次内容并重试。');
     } finally { restartingNow.current = false; setRestarting(false); }

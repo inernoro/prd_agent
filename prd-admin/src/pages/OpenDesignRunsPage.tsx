@@ -31,6 +31,7 @@ function OpenDesignRuns() {
   const [params, setParams] = useSearchParams();
   const selectedId = params.get('run');
   const storeId = params.get('store');
+  const [refreshAttempt, setRefreshAttempt] = useState(0);
   const [runs, setRuns] = useState<OpenDesignRun[]>();
   const [selectedRun, setSelectedRun] = useState<OpenDesignRun | null>();
   const [loadError, setLoadError] = useState('');
@@ -53,7 +54,7 @@ function OpenDesignRuns() {
     };
     void refresh();
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [selectedId]);
+  }, [selectedId, refreshAttempt]);
 
   useEffect(() => {
     let active = true;
@@ -109,7 +110,7 @@ function OpenDesignRuns() {
                     })}>
                     <span className="flex items-start justify-between gap-3">
                       <span className="min-w-0 break-words text-sm font-medium">{taskName(run)}</span>
-                    <span className="shrink-0 text-xs text-token-secondary">{run.deliveryWaitingSince ? '等待补答' : statusNames[run.status.toLowerCase()] ?? '状态未知'}</span>
+                    <span className="shrink-0 text-xs text-token-secondary">{run.status.toLowerCase() === 'queued' && run.deliveryWaitingSince ? '等待补答' : statusNames[run.status.toLowerCase()] ?? '状态未知'}</span>
                     </span>
                     <span className="mt-1 block text-xs text-token-secondary">{sourceNames[run.sourceSurface] ?? '设计'} · {displayTime(run.createdAt)}</span>
                   </button>
@@ -117,7 +118,7 @@ function OpenDesignRuns() {
               ))}
             </ul>
           </section>
-          {selected ? <RunDetails key={selected.runId} run={selected} storeId={storeId} /> : (
+          {selected ? <RunDetails key={selected.runId} run={selected} storeId={storeId} onRefresh={() => setRefreshAttempt(value => value + 1)} /> : (
             <p className={`${panel} p-5 text-sm text-token-secondary`}>当前账号或环境无法访问这条任务。</p>
           )}
         </div>
@@ -126,7 +127,7 @@ function OpenDesignRuns() {
   );
 }
 
-function RunDetails({ run, storeId }: { run: OpenDesignRun; storeId: string | null }) {
+function RunDetails({ run, storeId, onRefresh }: { run: OpenDesignRun; storeId: string | null; onRefresh: () => void }) {
   const [events, setEvents] = useState<OpenDesignRunEvent[]>();
   const [eventsError, setEventsError] = useState(false);
   const cursor = useRef(0);
@@ -207,12 +208,20 @@ function RunDetails({ run, storeId }: { run: OpenDesignRun; storeId: string | nu
           const result = await cancelDesignArtifactRun(run.runId);
           setCancelPending(false);
           setCancelOpen(false);
-          setCancelStatus(result.success ? '取消请求已提交，等待工作区确认。' : result.error?.message || '暂时无法取消任务');
+          if (result.success && result.data?.runId === run.runId && result.data.status?.toLowerCase() === 'cancelled') {
+            setCancelStatus('已取消');
+            onRefresh();
+          } else if (result.success && result.data?.runId === run.runId && result.data.cancelRequested) {
+            setCancelStatus('取消请求已提交，等待工作区确认。');
+          } else {
+            setCancelStatus(result.error?.message || '尚未确认取消结果，请核对任务状态。');
+            onRefresh();
+          }
         }}>{cancelPending ? '正在取消' : '确认取消'}</Button>
       </div>}
-      {cancelStatus && <p role="status" className="text-sm text-token-secondary">{cancelStatus}</p>}
+      {cancellable && cancelStatus && <p role="status" className="text-sm text-token-secondary">{cancelStatus}</p>}
       {run.hasDeliveryWorkspace && <WorkFiles runId={run.runId} ongoing={ongoing}
-        checkpointHash={run.deliveryCheckpointHash} waiting={!!run.deliveryWaitingSince} />}
+        checkpointHash={run.deliveryCheckpointHash} waiting={status === 'queued' && !!run.deliveryWaitingSince} />}
       {run.deliveryRuntimeExecutions && run.deliveryRuntimeExecutions.length > 0 && (
         <section aria-label="工作区执行版本" className="space-y-2 border-t border-token-subtle pt-3">
           <h3 className="text-sm font-semibold">工作区执行版本</h3>

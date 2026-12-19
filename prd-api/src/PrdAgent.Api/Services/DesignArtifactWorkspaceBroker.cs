@@ -6,8 +6,11 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Logging;
 using MongoDB.Driver;
+using PrdAgent.Api.Authentication;
+using PrdAgent.Api.Mcp;
 using PrdAgent.Api.Extensions;
 using PrdAgent.Core.Interfaces;
+using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Security;
 using PrdAgent.Infrastructure.Database;
@@ -103,6 +106,8 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
     private readonly IConfiguration _configuration;
     private readonly IDesignArtifactGatewayGrantService _gatewayGrants;
     private readonly IHostedSiteService? _sites;
+    private readonly IAdminPermissionService? _permissions;
+    private readonly LlmGatewayDataContext? _gatewayData;
     private readonly IDesignKnowledgeSnapshotResolver? _knowledge;
     private readonly ILogger<DesignArtifactWorkspaceBroker>? _logger;
     // CDS parseWorkspacePackage accepts at most 512 input files, not the 1024 workspace total.
@@ -129,8 +134,11 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         IDesignArtifactGatewayGrantService gatewayGrants,
         IHostedSiteService? sites = null,
         IDesignKnowledgeSnapshotResolver? knowledge = null,
-        ILogger<DesignArtifactWorkspaceBroker>? logger = null, ITaskExecutionCoordinator? taskExecutions = null)
+        ILogger<DesignArtifactWorkspaceBroker>? logger = null, ITaskExecutionCoordinator? taskExecutions = null,
+        IAdminPermissionService? permissions = null, LlmGatewayDataContext? gatewayData = null)
     {
+        _permissions = permissions;
+        _gatewayData = gatewayData;
         _taskExecutions = taskExecutions;
         _db = db;
         _storage = storage;
@@ -170,7 +178,6 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
                 || run.WorkspaceBaseRevision == null || run.RuntimeTicketExpiresAt is not { } originalExpiry
                 || run.CancelRequestedAt != null || run.WorkspaceResultAssetKey != null)
                 throw new InvalidOperationException("工作区恢复窗口已关闭，未重新发送资料。");
-            await RevalidateRecoverySourcesAsync(run, ct);
             var prepared = ManagedWorkspace(run, runtimeRoot, run.WorkspaceInputSha256, run.WorkspaceBaseRevision,
                 restart.Deadline < originalExpiry ? restart.Deadline : originalExpiry);
             await ReadInputPackageAsync(run.Id, prepared.TransferToken, ct);
@@ -327,6 +334,46 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
             isCodeFilm ? run.QuickCreation is { BrowserFilm: true } ? ["film-bundle.json", "film.json"]
                 : run.QuickCreation == null ? ["film.mp4"] : ["film.mp4", "film.json", "film-preview.mp4"] : AllowedOutputPaths,
             isCodeFilm ? MaxCodeFilmOutputBytes : MaxPublicOutputBytes);
+    }
+
+    // The store ACL and an unexpired lease do not imply that the original actor can still
+    // start a delivery. Use the server-issued permit, never a credential supplied by CDS.
+    private async Task<bool> CanResumeDeliveryAsync(DesignArtifactRun run, RuntimeTicket ticket, CancellationToken ct)
+    {
+        if (_permissions == null || _gatewayData == null || _taskExecutions == null
+            || ticket.UserId != run.UserId || ticket.Execution?.Lease is not { } lease
+            || lease.PermitId != run.TaskPermitId || lease.RunId != run.Id
+            || !await _taskExecutions.ValidateAsync(lease, false, ct))
+            return false;
+        var actor = await _gatewayData.Database.GetCollection<GatewayTaskPermitRecord>(GatewayTaskPermitRecord.CollectionName)
+            .Find(x => x.Id == lease.PermitId && x.ActorUserId == run.UserId && x.BoundRunIds.Contains(run.Id)
+                && x.RevokedAt == null && x.ExpiresAt > DateTime.UtcNow)
+            .Project(x => new { x.Origin, x.TriggerCredentialId }).FirstOrDefaultAsync(ct);
+        if (actor == null || string.IsNullOrWhiteSpace(actor.TriggerCredentialId)) return false;
+        var root = run.UserId == AdminPermissionCatalog.RootUserId;
+        if (!root && !await _db.Users.Find(user => user.UserId == run.UserId && user.Status == UserStatus.Active).AnyAsync(ct))
+            return false;
+        if (actor.Origin == TaskExecutionOrigins.Agent && actor.TriggerCredentialId == $"ai-access-key:{run.UserId}")
+            return true; // The existing AI super-access permit is still active, as checked above.
+        var permissions = await _permissions.GetEffectivePermissionsAsync(run.UserId, root, ct);
+        if (actor.Origin == TaskExecutionOrigins.Interactive)
+            return root || permissions.Contains(AdminPermissionCatalog.Super)
+                || (permissions.Contains(AdminPermissionCatalog.Access)
+                    && permissions.Contains(AdminPermissionCatalog.WebPagesWrite)
+                    && permissions.Contains(AdminPermissionCatalog.DocumentStoreWrite));
+
+        const string prefix = "agent-apikey:";
+        if (actor.Origin != TaskExecutionOrigins.Agent || !actor.TriggerCredentialId.StartsWith(prefix, StringComparison.Ordinal))
+            return false;
+        var keyId = actor.TriggerCredentialId[prefix.Length..];
+        var key = await _db.AgentApiKeys.Find(x => x.Id == keyId && x.OwnerUserId == run.UserId).FirstOrDefaultAsync(ct);
+        if (key == null) return false;
+        // Agent keys are scope-only, including keys owned by root or an administrator.
+        var auto = key.ScopeMode == AgentApiKeyScopeMode.Auto;
+        var catalog = auto ? await McpCapabilityCatalog.ForOwnerAsync(_db, run.UserId, ct) : null;
+        var scopes = McpCapabilityCatalog.EffectiveScopesForKey(key, permissions, DateTime.UtcNow, catalog);
+        return ApiKeyAuthenticationHandler.AllowsDesignWrite(auto, key.Scopes ?? [], scopes, permissions)
+            && scopes.Contains(McpCapabilityCatalog.ScopeDocStoreWrite, StringComparer.OrdinalIgnoreCase);
     }
 
     private async Task RevalidateRecoverySourcesAsync(DesignArtifactRun run, CancellationToken ct)
@@ -520,6 +567,15 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         EnsureActiveWorkspaceWindow(run);
         if (run.DeliveryTemplateId != null && ticket.WorkspaceLeaseOwner != run.LeaseOwnerId)
             throw new UnauthorizedAccessException("本轮工作区的资料授权已失效");
+        // Called both before launch and when the replacement workspace actually fetches the input.
+        if (run.DeliverySessionContainers && run.DeliveryWorkspaceRestart is { } restart
+            && restart.TurnRevision == run.DeliveryTurnRevision)
+        {
+            if (run.CancelRequestedAt != null || restart.Deadline <= DateTime.UtcNow
+                || !await CanResumeDeliveryAsync(run, ticket, ct))
+                throw new UnauthorizedAccessException("原任务的执行权限不可用，未重新发送资料。");
+            await RevalidateRecoverySourcesAsync(run, ct);
+        }
         if (string.IsNullOrWhiteSpace(run.WorkspaceInputAssetKey))
             throw new InvalidOperationException("设计任务输入尚未准备完成，请稍后重试");
         var bytes = await _storage.TryDownloadBytesAsync(run.WorkspaceInputAssetKey, CancellationToken.None)

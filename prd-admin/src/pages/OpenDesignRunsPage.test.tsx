@@ -3,10 +3,11 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { getDesignRuntimeCapabilities, listOpenDesignRuns, readInformationDeliveryFiles, readOpenDesignRunEvents, type DesignRuntimeCapability, type OpenDesignRun } from '@/services/real/webPages';
+import { cancelDesignArtifactRun, getDesignRuntimeCapabilities, listOpenDesignRuns, readInformationDeliveryFiles, readOpenDesignRunEvents, type DesignRuntimeCapability, type OpenDesignRun } from '@/services/real/webPages';
 import OpenDesignRunsPage from './OpenDesignRunsPage';
 
 vi.mock('@/services/real/webPages', () => ({
+  cancelDesignArtifactRun: vi.fn(),
   getDesignRuntimeCapabilities: vi.fn(), listOpenDesignRuns: vi.fn(), readOpenDesignRunEvents: vi.fn(), readInformationDeliveryFiles: vi.fn(),
 }));
 
@@ -33,6 +34,28 @@ afterEach(() => {
   container.remove();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it.each(['Cancelled', 'Running'])('取消回执 %s 后，终态优先于遗留的待补答时间与取消提示', async status => {
+  const queued = { ...run, status: 'Queued', deliveryWaitingSince: date };
+  const list = vi.mocked(listOpenDesignRuns);
+  list.mockResolvedValueOnce({ success: true, data: { items: [queued] }, error: null })
+    .mockResolvedValue({ success: true, data: { items: [{ ...queued, status: 'Cancelled' }] }, error: null });
+  vi.mocked(readOpenDesignRunEvents).mockResolvedValue({ success: true, data: { items: [], nextSeq: 0, lastAvailableSeq: 0 }, error: null });
+  vi.mocked(cancelDesignArtifactRun).mockResolvedValue({ success: true, data: { runId: run.runId, status, cancelRequested: true, changed: true }, error: null });
+  await act(async () => root.render(<MemoryRouter initialEntries={['/web-pages/opendesign?run=run-a']}><OpenDesignRunsPage /></MemoryRouter>));
+  expect(container.textContent).toContain('等待补答');
+  const button = (label: string) => Array.from(container.querySelectorAll('button')).find(b => b.textContent === label);
+  await act(async () => button('取消任务')!.click());
+  await act(async () => button('确认取消')!.click());
+  if (status === 'Running') {
+    expect(container.textContent).toContain('等待工作区确认');
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+  }
+  expect(container.textContent).toContain('已取消');
+  expect(container.textContent).not.toMatch(/等待补答|等待工作区确认/);
+  expect(button('取消任务')).toBeUndefined();
+  expect(cancelDesignArtifactRun).toHaveBeenCalledTimes(1);
 });
 
 it('沿原任务深链显示作者等待和实际模型，随后追加服务端事件与完成状态', async () => {

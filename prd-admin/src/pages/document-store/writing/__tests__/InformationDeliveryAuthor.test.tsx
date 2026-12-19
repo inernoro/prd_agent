@@ -6,10 +6,11 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import InformationDeliveryPage from '../InformationDeliveryPage';
 import { generateSpeech } from '@/services/real/mcpSpeech';
-import { createDesignArtifactRun, restartDesignArtifactRun, archiveInformationDelivery, findInformationDeliveryRequest } from '@/services/real/webPages';
+import { addInformationDeliveryCorrection, createDesignArtifactRun, restartDesignArtifactRun, archiveInformationDelivery, findInformationDeliveryRequest } from '@/services/real/webPages';
 
 const session = vi.hoisted(() => ({ noDraft: false, deliveryWorkspaceRestartedAt: '', failureCode: '', boundaries: [] as string[], questions: [] as string[], hasVideo: true, retryInstruction: '原任务要求' as string | null, status: 'Queued', phase: '等待作者补答', deliveryWaitingSince: '2026-12-17T00:01:00Z' }));
 vi.mock('@/services/real/webPages', () => ({
+  addInformationDeliveryCorrection: vi.fn(),
   restartDesignArtifactRun: vi.fn(),
   archiveInformationDelivery: vi.fn(),
   createDesignArtifactRun: vi.fn(),
@@ -227,6 +228,57 @@ it('节点明确拒绝后重试使用新请求，网络结果未知时保持原�
   const keys = retry.mock.calls.map(call => call[1]);
   expect(keys[0]).not.toBe(keys[1]);
   expect(keys[1]).toBe(keys[2]);
+});
+
+it.each(['SERVER_UNAVAILABLE', 'SERVER_ERROR', 'INVALID_FORMAT', 'UNEXPECTED', 'empty', 'missing-id'])(
+  '重试响应 %s 不能证明没有接单，刷新后重用同一编号，收到新任务才释放', async code => {
+    await renderTask('Error');
+    const retry = vi.mocked(restartDesignArtifactRun);
+    const click = () => Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('用原资料'))!.click();
+    retry.mockResolvedValueOnce((code === 'empty' || code === 'missing-id'
+      ? { success: true, data: code === 'empty' ? null : {}, error: null }
+      : { success: false, error: { code, message: '响应不完整' } }) as never)
+      .mockResolvedValueOnce({ success: true, data: { runId: 'restarted' }, error: null } as never);
+    await act(async () => click());
+    const key = 'map-information-delivery-retry:author:a:original';
+    expect(sessionStorage.getItem(key)).toBe(retry.mock.calls[0][1]);
+    expect(container.textContent).toContain('未收到确认');
+    await act(async () => root.render(<div />));
+    await renderTask('Error');
+    await act(async () => click());
+    expect(retry.mock.calls[1][1]).toBe(retry.mock.calls[0][1]);
+    expect(sessionStorage.getItem(key)).toBeNull();
+    expect(container.querySelector('a[href*="run=restarted"]')).not.toBeNull();
+  },
+);
+
+it('补答提交后代理超时，原话重发沿用同一条补答编号', async () => {
+  await renderTask('Queued');
+  const submit = vi.mocked(addInformationDeliveryCorrection);
+  submit.mockResolvedValue({ success: false, data: null, error: { code: 'SERVER_UNAVAILABLE', message: '服务异常' } } as never);
+  await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent === '补答此项')!.click());
+  for (let i = 0; i < 2; i++)
+    await act(async () => container.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+  expect(submit).toHaveBeenCalledTimes(2);
+  expect(submit.mock.calls[1][1]).toEqual(submit.mock.calls[0][1]);
+});
+
+it.each(['INVALID_FORMAT', 'empty', 'missing-id'])('创建回执 %s 后只回查原请求，不丢失任务编号', async code => {
+  const create = vi.mocked(createDesignArtifactRun);
+  create.mockResolvedValueOnce((code === 'INVALID_FORMAT'
+    ? { success: false, error: { code, message: '响应截断' } }
+    : { success: true, data: code === 'empty' ? null : {}, error: null }) as never);
+  const lookup = vi.mocked(findInformationDeliveryRequest);
+  lookup.mockResolvedValueOnce({ success: true, data: { runId: 'original' }, error: null });
+  session.status = 'Queued';
+  await act(async () => root.render(<MemoryRouter initialEntries={['/store/a']}>
+    <Routes><Route path="/store/:storeId" element={<InformationDeliveryPage />} /></Routes>
+  </MemoryRouter>));
+  await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent === '使用模板')!.click());
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="开始生成"]')!.click());
+  expect(lookup).toHaveBeenCalledWith(create.mock.calls[0][0].deliveryRequestId, expect.any(Number));
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(container.querySelector('a[href*="run=original"]')).not.toBeNull();
 });
 
 it('默认配音分段过多时先提示，作者可明确选择能容纳整份讲稿的配置', async () => {

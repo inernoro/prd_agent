@@ -1702,11 +1702,19 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
         => Convert.ToHexString(SHA256.HashData(content)).ToLowerInvariant();
 
     [DesignScopeMongoTheory]
-    [InlineData(true, true, 2)]
-    [InlineData(true, false, 1)]
-    [InlineData(false, true, 1)]
+    [InlineData(true, true, 2, null, "session")]
+    [InlineData(true, false, 1, null, "session")]
+    [InlineData(false, true, 1, null, "session")]
+    [InlineData(true, true, 2, null, "scoped")]
+    [InlineData(true, true, 1, "scope", "scoped")]
+    [InlineData(true, true, 1, "revoked-key", "scoped")]
+    [InlineData(true, true, 2, null, "super")]
+    [InlineData(true, true, 2, null, "root")]
+    [InlineData(true, true, 1, AdminPermissionCatalog.DocumentStoreWrite, "session")]
+    [InlineData(true, true, 1, AdminPermissionCatalog.WebPagesWrite, "session")]
+    [InlineData(true, true, 1, AdminPermissionCatalog.Access, "session")]
     public async Task DeliveryRestart_FirstTurnKeepsOnePaidLeaseAndRevokesStaleTickets(
-        bool reclaimed, bool canStillWrite, int expectedStarts)
+        bool reclaimed, bool canStillWrite, int expectedStarts, string? revoked, string actor)
     {
         // 本机协议测试。只到执行许可与工作区边界，不调用模型、不构造业务成品。
         var connection = DesignArtifactProviderCatalogTests.BuildConnection();
@@ -1717,6 +1725,21 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
         run.DeliverySessionContainers = true;
         run.DeliveryTemplateId = "team-tutorial";
         run.DeliveryTemplateVersion = "1";
+        if (actor == "root")
+            run.UserId = AdminPermissionCatalog.RootUserId;
+        else
+            await _db.Users.InsertOneAsync(new User
+            {
+                UserId = run.UserId, Username = run.UserId, Role = UserRole.ADMIN,
+                PermAllow = actor is "scoped" or "super" ? [AdminPermissionCatalog.Super]
+                    : [AdminPermissionCatalog.Access, AdminPermissionCatalog.WebPagesWrite, AdminPermissionCatalog.DocumentStoreWrite],
+            });
+        var scoped = actor == "scoped";
+        var originalKey = new AgentApiKey
+        {
+            OwnerUserId = run.UserId, Scopes = ["document-store:write", "web-pages:write"]
+        };
+        if (scoped) await _db.AgentApiKeys.InsertOneAsync(originalKey);
         run.DeliveryOriginStoreId = "writable-store";
         await _db.DocumentStores.InsertOneAsync(new DocumentStore { Id = run.DeliveryOriginStoreId, OwnerId = run.UserId });
         var coordinator = new TaskExecutionCoordinator(_gateway);
@@ -1728,7 +1751,8 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
             ExecutionContractVersion = TaskExecutionCoordinator.ContractVersion,
             BusinessKeyHash = TaskExecutionCoordinator.Fingerprint(run.Id),
             RequestFingerprint = TaskExecutionCoordinator.Fingerprint(run.Instruction),
-            Origin = TaskExecutionOrigins.Interactive, TriggerCredentialId = "synthetic-session",
+            Origin = scoped ? TaskExecutionOrigins.Agent : TaskExecutionOrigins.Interactive,
+            TriggerCredentialId = scoped ? "agent-apikey:" + originalKey.Id : "session:test",
             SourceDeployment = CurrentScope, SourceTask = "delivery-restart", MaxRuns = 1, MaxCalls = 20,
             AllowedAppCallerCodes = [AppCallerRegistry.Admin.WebHosting.GenerateHtml],
             CreatedAt = Now, ExpiresAt = Now.AddMinutes(15),
@@ -1749,7 +1773,8 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
         {
             var broker = new DesignArtifactWorkspaceBroker(_db, new LocalAssetStorage(root.FullName),
                 new EphemeralDataProtectionProvider(), config, Mock.Of<IDesignArtifactGatewayGrantService>(),
-                knowledge: knowledge.Object, taskExecutions: coordinator);
+                knowledge: knowledge.Object, taskExecutions: coordinator,
+                permissions: new AdminPermissionService(_db, Mock.Of<ISystemRoleCacheService>()), gatewayData: _gateway);
             var sessions = new Mock<IInfraAgentSessionService>();
             var launches = new List<InfraAgentManagedLaunchRequest>();
             var proofs = new List<TaskExecutionLeaseProof>();
@@ -1768,6 +1793,17 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
                 {
                     var launch = request.ManagedLaunch!;
                     launches.Add(launch);
+                    if (launches.Count == 2 && actor == "session")
+                    {
+                        // Revocation between ticket creation and the input GET must protect the bytes too.
+                        await _db.Users.UpdateOneAsync(x => x.UserId == run.UserId,
+                            Builders<User>.Update.Set(x => x.PermDeny, new List<string> { AdminPermissionCatalog.DocumentStoreWrite }),
+                            cancellationToken: ct);
+                        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                            broker.ReadInputPackageAsync(run.Id, launch.WorkspaceTransfer.TransferToken, ct));
+                        await _db.Users.UpdateOneAsync(x => x.UserId == run.UserId,
+                            Builders<User>.Update.Unset(x => x.PermDeny), cancellationToken: ct);
+                    }
                     inputs.Add(await broker.ReadInputPackageAsync(run.Id, launch.WorkspaceTransfer.TransferToken, ct));
                     proofs.Add((await broker.RestoreExecutionAsync(run.Id, launch.ModelApiKey, ct)).Lease!);
                     var active = await broker.ReserveModelCallAsync(run.Id, launch.ModelApiKey, ct);
@@ -1789,6 +1825,17 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
                         Assert.True(await broker.RecordServedModelAsync(run.Id, "active", null, active.LeaseOwnerId, ct));
                         rejectedOldCredentials = true;
                     }
+                    // The original author stays active and owns the same store. Only an
+                    // effective permission is removed after the first dispatch.
+                    if (launches.Count == 1 && revoked == "scope")
+                        await _db.AgentApiKeys.UpdateOneAsync(x => x.Id == originalKey.Id,
+                            Builders<AgentApiKey>.Update.Set(x => x.Scopes, new List<string> { "web-pages:write" }), cancellationToken: ct);
+                    else if (launches.Count == 1 && revoked == "revoked-key")
+                        await _db.AgentApiKeys.UpdateOneAsync(x => x.Id == originalKey.Id,
+                            Builders<AgentApiKey>.Update.Set(x => x.IsActive, false), cancellationToken: ct);
+                    else if (launches.Count == 1 && revoked != null)
+                        await _db.Users.UpdateOneAsync(x => x.UserId == run.UserId,
+                            Builders<User>.Update.Set(x => x.PermDeny, new List<string> { revoked }), cancellationToken: ct);
                     modelCounts.Add(active.RuntimeModelCallCount);
                     return Session(id);
                 });
@@ -1819,7 +1866,12 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
             var result = await Read(run.Id);
             Assert.True(launches.Count == expectedStarts, $"starts={launches.Count} error={result.Error}");
             Assert.Equal(RunStatuses.Error, result.Status); // 第二次中断也必须停止，不允许无限重跑。
-            Assert.Equal(reclaimed, result.DeliveryWorkspaceRestart != null);
+            // Key changes invalidate the original execution permit before rotation. A role-only
+            // change leaves that permit live and is caught before a new workspace gets any input.
+            var keyRevoked = scoped && revoked != null;
+            Assert.Equal(reclaimed && !keyRevoked, result.DeliveryWorkspaceRestart != null);
+            if (keyRevoked)
+                Assert.False(await coordinator.ValidateAsync(proofs.Single(), beforeDispatch: false, default));
             Assert.Equal(expectedStarts, proofs.Count);
             Assert.Single(proofs.Distinct());
             Assert.Equal(Enumerable.Range(1, expectedStarts), modelCounts);
