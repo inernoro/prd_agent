@@ -545,6 +545,157 @@ public sealed class InformationDeliveryTemplateTests
         Assert.Null(InformationDeliveryTemplates.EditorialProblem(Course(PracticeCourse), run));
     }
 
+    private const string FiveChapterRequest = "使用五章，按条件判断、执行人操作、审核人操作、时限与例外、练习和依据来教。每章用简短口语讲解，明确引用两份资料。";
+    private static readonly string[] ChapterNames = ["条件判断", "执行人操作", "审核人操作", "时限与例外", "练习和依据"];
+
+    private static DesignArtifactRun Planned(string? request = FiveChapterRequest) => new()
+    {
+        Id = "plan", UserId = "author", Operation = DesignArtifactOperations.Generate, DeliverySessionContainers = true,
+        DeliveryTemplateId = "team-tutorial", DeliveryTemplateVersion = "1",
+        Instruction = InformationDeliveryTemplates.Find("team-tutorial", "1")!.BuildInstructions(request),
+    };
+
+    private static ParsedDesignWorkspaceResult Chapters(IEnumerable<string> names)
+    {
+        var entries = names.Select(title => new
+        {
+            title, narration = "逐包确认。", steps = new[] { "逐包确认" }, basis = new[] { "归档说明" },
+            practice = new { question = "如何确认？", answer = "逐包确认。" }
+        });
+        return Course(JsonSerializer.Serialize(new { chapters = entries, openQuestions = Array.Empty<string>() })) with
+        {
+            IndexHtml = "<h1>归档说明</h1>" + string.Concat(names.Select(name => $"<h2>{name}</h2><p>逐包确认。</p>"))
+        };
+    }
+
+    [Fact]
+    public void ExplicitAuthorPlanIsCheckedInBothFilesBeforeCompletionAndBeforeArchive()
+    {
+        var run = Planned();
+        var real = Chapters(["先看结论：逐包确认后按时关闭", "按每包少于 200 条组织提交", "在首次提交当天 16:00 前关闭", "执行全流程检查"]);
+        Assert.Contains("5 章", InformationDeliveryTemplates.EditorialProblem(real, run) ?? "");
+        var valid = Chapters(ChapterNames);
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(valid, run));
+        var reverse = Chapters(ChapterNames.Reverse());
+        Assert.Contains("顺序", InformationDeliveryTemplates.EditorialProblem(reverse with { IndexHtml = valid.IndexHtml }, run) ?? "");
+        Assert.Contains("网页", InformationDeliveryTemplates.EditorialProblem(valid with { IndexHtml = reverse.IndexHtml }, run) ?? "");
+        Assert.NotNull(InformationDeliveryTemplates.EditorialProblem(valid with
+        {
+            IndexHtml = "<template>" + valid.IndexHtml + "</template><section hidden>" + valid.IndexHtml + "</section>"
+        }, run));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(valid with
+        {
+            IndexHtml = "<h2>资料摘要</h2>" + valid.IndexHtml.Replace("执行人操作", "执行人<em>操作</em>") + "<h2>引用原文</h2>"
+        }, run));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("请尽量简短，必要时分成五章。")]
+    [InlineData("举例说明“使用五章”的含义。")]
+    [InlineData("不要使用五章，按资料组织。")]
+    [InlineData("最多五章。")]
+    [InlineData("使用五章左右。")]
+    [InlineData("使用五章节选中的例子。")]
+    public void OnlyAnExplicitStructuralRequestCanConstrainTheCourse(string? prompt)
+    {
+        var run = Planned(prompt);
+        run.KnowledgeReferences = [new() { Title = "条例", Content = FiveChapterRequest }];
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(Chapters(["归档"]), run));
+    }
+
+    [Theory]
+    [InlineData("使用五章。")]
+    [InlineData(FiveChapterRequest)]
+    public void PageMustHaveMatchingVisibleChaptersEvenWithoutAnExplicitTitleList(string request)
+    {
+        var run = Planned(request);
+        var course = Chapters(ChapterNames);
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(course, run));
+        Assert.NotNull(InformationDeliveryTemplates.EditorialProblem(course with { IndexHtml = "<h2>条件判断</h2>" }, run));
+        var wrong = Chapters(["条件判断", "时限与例外", "练习和依据", "执行人操作"]).IndexHtml;
+        foreach (var style in new[] { "display: none!important", "color: blue; VISIBILITY:HIDDEN", "opacity: 0" })
+        {
+            var hidden = "<div style='" + style + "'>" + course.IndexHtml + "</div>";
+            Assert.NotNull(InformationDeliveryTemplates.EditorialProblem(course with { IndexHtml = hidden + wrong }, run));
+        }
+    }
+
+    [Fact]
+    public void HiddenHeadingsDoNotSatisfyAPlanEvenWhenAllTitlesMatch()
+    {
+        var course = Chapters(ChapterNames);
+        Assert.NotNull(InformationDeliveryTemplates.EditorialProblem(course with
+        {
+            IndexHtml = "<div style='display: none'>" + course.IndexHtml + "</div><h2>原文</h2>"
+        }, Planned()));
+        Assert.NotNull(InformationDeliveryTemplates.EditorialProblem(course with
+        {
+            IndexHtml = course.IndexHtml.Replace("条件判断", "<span hidden>条件判断</span>")
+        }, Planned()));
+    }
+
+    [Fact]
+    public void ExplicitReplacementTakesPrecedenceWithoutTruncatingNouns()
+    {
+        var two = Chapters(["准备", "视频讲解"]);
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(two, Planned("使用两章，按准备、视频讲解。")));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(two, Planned("使用五章。改为两章。")));
+    }
+
+    [Fact]
+    public void ReaffirmingTheCountKeepsEarlierTitles()
+    {
+        var run = Planned();
+        run.DeliveryCorrections = [new("again", 1, "使用五章。", DateTime.UtcNow)];
+        var plan = InformationDeliveryOutline.From(run, 1);
+        Assert.Equal(ChapterNames, plan!.Titles);
+        run.DeliveryCorrections.Add(new("titles", 2, "使用五章，保留原有标题。", DateTime.UtcNow));
+        Assert.Equal(ChapterNames, InformationDeliveryOutline.From(run, 2)!.Titles);
+    }
+
+    [Fact]
+    public void RecoveryEnvelopeUsesTheSelectedTurnEvenWithANewerQueuedAnswer()
+    {
+        var run = Planned();
+        run.DeliveryCorrections = [new("later", 1, "改为三章。", DateTime.UtcNow)];
+        run.DeliveryCorrectionRevision = 1;
+        Assert.Contains("exactly 5 chapters", DesignArtifactPromptBuilder.BuildRemoteEnvelope(run));
+        run.DeliveryTurnRevision = 1;
+        Assert.Contains("exactly 3 chapters", DesignArtifactPromptBuilder.BuildRemoteEnvelope(run));
+    }
+
+    [Fact]
+    public void ChangedChapterCountComesFromAnAppliedAuthorCorrectionOnly()
+    {
+        var run = Planned("请分成３章。");
+        var two = Chapters(["准备", "核对"]);
+        run.DeliveryCorrections = [new("author", 1, "改成两章。", DateTime.UtcNow)];
+        Assert.Contains("3 章", InformationDeliveryTemplates.EditorialProblem(two, run) ?? "");
+        run.DeliveryTurnRevision = 1;
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(two, run));
+        Assert.Contains("2 章", InformationDeliveryTemplates.EditorialProblem(Chapters(ChapterNames), run) ?? "");
+    }
+
+    [Fact]
+    public void ExplicitOutlineTravelsWithBothNewAndResumedWorkspacesWithoutBecomingEvidence()
+    {
+        var run = Planned();
+        for (var round = 0; round < 2; round++)
+        {
+            var files = DesignArtifactWorkspaceContract.BuildInputPackage(run, null).Files;
+            using var task = JsonDocument.Parse(Convert.FromBase64String(files.Single(f => f.Path == "brief/task.json").ContentBase64));
+            var input = task.RootElement.GetProperty("input");
+            var plan = input.GetProperty("chapterPlan");
+            Assert.Equal(5, plan.GetProperty("count").GetInt32());
+            Assert.Equal(ChapterNames, plan.GetProperty("titles").EnumerateArray().Select(t => t.GetString()).ToArray());
+            Assert.Contains("5 章", input.GetProperty("userSupplied").GetProperty("instruction").GetString());
+            Assert.Contains("exactly 5 chapters", DesignArtifactPromptBuilder.BuildRemoteEnvelope(run));
+            Assert.DoesNotContain(files, f => f.Path.StartsWith("knowledge/"));
+            run.DeliveryCheckpoint = new("draft", "hash", "base", "input", 0, null, DateTime.UtcNow);
+        }
+    }
+
     private static ParsedDesignWorkspaceResult Course(string json)
     {
         var bytes = Encoding.UTF8.GetBytes(json);

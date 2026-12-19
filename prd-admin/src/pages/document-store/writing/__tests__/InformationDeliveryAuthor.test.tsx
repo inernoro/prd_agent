@@ -531,3 +531,17 @@ it('归档期间锁定修订，完成后只能打开原来的确认版', async (
   expect(container.textContent).toContain('打开已归档成品');
   expect(container.querySelector('#revise-delivery')).toBeNull();
 });
+
+it('主 CDS 草稿提问带数量主语时只列两问并将补答定位到数量问题', async () => {
+  session.boundaries = ['200 条'];
+  session.questions = [
+    '关闭归档任务应采用哪一条规则：《归档审核规则-1219.md》“关闭时限”规定的首次提交后的第二个工作日，还是《source-A.md》“关闭时限”规定的首次提交当天 16:00 前？这一裁定会直接改变执行人的关闭时间。',
+    '提交数量正好为 200 条时，应单包提交还是分包？《source-A.md》“提交数量”只覆盖少于 200 条和超过 200 条，未覆盖等于 200 条；这一裁定会直接改变执行人的提交方式。',
+  ];
+  await renderTask('Queued');
+  const rows = Array.from(container.querySelectorAll('section[aria-label="待作者裁定"] li'));
+  expect(rows.map(row => row.textContent?.replace('补答此项', ''))).toEqual(session.questions);
+  expect(rows[0].querySelector('button')).toBeNull();
+  await act(async () => rows[1].querySelector('button')!.click());
+  expect(container.querySelector('textarea')?.value).toBe('恰好 200 条 时，');
+});

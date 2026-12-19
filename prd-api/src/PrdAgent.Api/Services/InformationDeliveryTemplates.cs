@@ -16,6 +16,8 @@ public sealed record InformationDeliveryTemplate(
     string ExampleTitle,
     IReadOnlyList<InformationDeliveryTemplateSection> Sections)
 {
+    internal const string FocusMarker = "\n\n作者希望突出的重点\n";
+
     public string BuildInstructions(string? authorFocus)
     {
         var outline = string.Join('\n', Sections.Select(section => $"- {section.Title}：{section.Purpose}"));
@@ -44,7 +46,7 @@ public sealed record InformationDeliveryTemplate(
             """;
         return string.IsNullOrWhiteSpace(authorFocus)
             ? instructions
-            : $"{instructions}\n\n作者希望突出的重点\n{authorFocus.Trim()}";
+            : instructions + FocusMarker + authorFocus.Trim();
     }
 }
 
@@ -64,6 +66,16 @@ public static class InformationDeliveryTemplates
         if (ReadQuestions(course).GetArrayLength() != 0)
             throw new InvalidOperationException("课程仍有待作者裁定的问题");
         return ReadChapters(course, requirePractice: true);
+    }
+
+    internal static string? OutlineProblem(ParsedDesignWorkspaceResult result, DesignArtifactRun run, JsonElement? course = null)
+    {
+        var revision = run.DeliverySessionContainers ? run.DeliveryTurnRevision : run.DeliveryAppliedRevision;
+        var plan = InformationDeliveryOutline.From(run, revision);
+        if (plan == null) return null;
+        if (course.HasValue) return plan.Problem(course.Value, result.IndexHtml);
+        using var json = ReadCourse(result);
+        return plan.Problem(json.RootElement, result.IndexHtml);
     }
 
     internal static bool ValidateSessionCourse(ParsedDesignWorkspaceResult result, IReadOnlyList<string> correctionIds, bool unresolvedBoundary = false)
@@ -113,6 +125,7 @@ public static class InformationDeliveryTemplates
         }
 
         using var json = ReadCourse(result);
+        if (OutlineProblem(result, run, json.RootElement) is { } mismatch) return mismatch;
         var readerText = HostedSiteRevisionRules.ExtractVisibleText(result.IndexHtml) + "。" +
             string.Join("。", Strings(json.RootElement.GetProperty("chapters")));
         // Recovered drafts may predate runtime checks. Check the actual title before any fallback,

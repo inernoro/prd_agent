@@ -187,6 +187,17 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         var expiresAt = DateTime.UtcNow.Add(isCodeFilm
             ? TimeSpan.FromSeconds((run.QuickCreation?.FilmTimeoutSeconds ?? 3300) + 600)
             : TicketTtl);
+        var repair = run.DeliverySessionContainers && run.DeliveryOutlineRepair?.TurnRevision == run.DeliveryCorrectionRevision
+            ? run.DeliveryOutlineRepair : null;
+        if (repair != null)
+        {
+            EnsureActiveWorkspaceWindow(run);
+            if (directGateway || run.DeliveryWorkspaceRestart != null || run.DeliveryCheckpoint == null
+                || run.WorkspaceInputAssetKey != null || run.WorkspaceResultAssetKey != null || run.CancelRequestedAt != null
+                || run.RuntimeTicketExpiresAt is not { } priorExpiry || priorExpiry > repair.Deadline)
+                throw new InvalidOperationException("原工作区或许可已变化，未重新编排课程。");
+            expiresAt = priorExpiry;
+        }
         IReadOnlyList<DesignWorkspaceFile>? currentFiles;
         if (run.DeliveryCheckpoint != null)
         {
@@ -278,7 +289,8 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
                 package.BaseRevision,
                 expiresAt,
                 updatedAt,
-                CancellationToken.None, run.DeliverySessionContainers ? run.DeliveryCorrectionRevision : null, localOriginals))
+                CancellationToken.None, run.DeliverySessionContainers ? run.DeliveryCorrectionRevision : null, localOriginals,
+                preserveDeliveryUsage: repair != null))
             throw new DesignArtifactRunLeaseLostException(run.Id);
 
         // 先把精确内容寻址 key 通过租约 CAS 记入 Run，再写对象。
@@ -309,13 +321,17 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         run.WorkspaceRejectedResultAssetKey = null;
         run.WorkspaceRejectedResultCleanupAttemptedAt = null;
         run.WorkspaceRejectedResultCleanupError = null;
-        run.RuntimeModelCallCount = 0;
+        if (repair == null) run.RuntimeModelCallCount = 0;
         run.DeliveryTurnRevision = run.DeliveryCorrectionRevision;
         run.RuntimeTicketExpiresAt = expiresAt;
         run.UpdatedAt = updatedAt;
 
         if (!directGateway)
-            return ManagedWorkspace(run, runtimeRoot, inputSha256, package.BaseRevision, expiresAt);
+        {
+            var workspace = ManagedWorkspace(run, runtimeRoot, inputSha256, package.BaseRevision, expiresAt);
+            if (repair != null) await ReadInputPackageAsync(run.Id, workspace.TransferToken, ct);
+            return workspace;
+        }
 
         var transferToken = ProtectTicket(run, "workspace", expiresAt);
         var modelGrant = await _gatewayGrants.IssueAsync(run, expiresAt, CancellationToken.None);
@@ -568,10 +584,12 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         if (run.DeliveryTemplateId != null && ticket.WorkspaceLeaseOwner != run.LeaseOwnerId)
             throw new UnauthorizedAccessException("本轮工作区的资料授权已失效");
         // Called both before launch and when the replacement workspace actually fetches the input.
-        if (run.DeliverySessionContainers && run.DeliveryWorkspaceRestart is { } restart
-            && restart.TurnRevision == run.DeliveryTurnRevision)
+        DateTime? previousDeadline = run.DeliveryWorkspaceRestart?.TurnRevision == run.DeliveryTurnRevision
+            ? run.DeliveryWorkspaceRestart.Deadline
+            : run.DeliveryOutlineRepair?.TurnRevision == run.DeliveryTurnRevision ? run.DeliveryOutlineRepair.Deadline : null;
+        if (run.DeliverySessionContainers && previousDeadline.HasValue)
         {
-            if (run.CancelRequestedAt != null || restart.Deadline <= DateTime.UtcNow
+            if (run.CancelRequestedAt != null || previousDeadline.Value <= DateTime.UtcNow
                 || !await CanResumeDeliveryAsync(run, ticket, ct))
                 throw new UnauthorizedAccessException("原任务的执行权限不可用，未重新发送资料。");
             await RevalidateRecoverySourcesAsync(run, ct);
@@ -896,12 +914,15 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         if (bytes == null && _storage is IAssetStorageRuntimeInfo { ProviderName: "local" }
             && run.DeliveryTemplateId != null && run.LocalDeliveryResultPackage is { Length: > 0 } local)
         {
-            var final = run.Status == RunStatuses.Done && assetKey == run.WorkspaceResultAssetKey
+            // 内部恢复只读同分支已提交的结果；外部成品下载仍需 ReadDeliveryResultAsync 的完成校验。
+            var committed = (run.Status == RunStatuses.Done || (run.DeliverySessionContainers
+                    && run.Status == RunStatuses.Running && run.DeploymentSlug == DeploymentScope.Current))
+                && assetKey == run.WorkspaceResultAssetKey
                 && resultSha == run.WorkspaceResultSha256 && baseRevision == run.WorkspaceBaseRevision;
             var draft = run.DeliverySessionContainers && run.DeliveryCheckpoint is { } checkpoint
                 && assetKey == checkpoint.AssetKey && resultSha == checkpoint.PackageSha256
                 && baseRevision == checkpoint.BaseRevision;
-            if (final || draft) bytes = local;
+            if (committed || draft) bytes = local;
         }
         if (bytes == null)
             throw new InvalidOperationException("远程设计结果暂时无法读取，请稍后重试");
@@ -985,7 +1006,8 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         DateTime ticketExpiresAt,
         DateTime updatedAt,
         CancellationToken ct,
-        int? deliveryTurnRevision = null, DesignKnowledgeOriginalSnapshot? localOriginals = null)
+        int? deliveryTurnRevision = null, DesignKnowledgeOriginalSnapshot? localOriginals = null,
+        bool preserveDeliveryUsage = false)
     {
         if (string.IsNullOrWhiteSpace(leaseOwner)) return false;
         var fields = Builders<DesignArtifactRun>.Update
@@ -1004,23 +1026,31 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
                 .Set(item => item.WorkspaceRejectedResultAssetKey, null)
                 .Set(item => item.WorkspaceRejectedResultCleanupAttemptedAt, null)
                 .Set(item => item.WorkspaceRejectedResultCleanupError, null)
-                .Set(item => item.RuntimeModelCallCount, 0)
                 .Set(item => item.RuntimeTicketExpiresAt, ticketExpiresAt)
                 .Max(item => item.UpdatedAt, updatedAt);
         // Keep the existing bounded copy through preparation. A successful commit replaces it.
+        if (!preserveDeliveryUsage) fields = fields.Set(item => item.RuntimeModelCallCount, 0);
         if (!deliveryTurnRevision.HasValue)
             fields = fields.Unset(item => item.LocalDeliveryResultPackage);
         if (localOriginals != null) fields = fields.Set(item => item.KnowledgeOriginals, localOriginals);
         if (deliveryTurnRevision.HasValue)
             fields = fields.Set(item => item.DeliveryTurnRevision, deliveryTurnRevision.Value);
-        var write = await db.DesignArtifactRuns.UpdateOneAsync(
-            item => item.DeploymentSlug == DeploymentScope.Current && (item.Id == runId
-                    && item.Status == RunStatuses.Running
-                    && item.LeaseOwnerId == leaseOwner
-                    && item.LeaseExpiresAt > updatedAt
-                    && item.WorkspaceInputAssetKey == null),
-            fields,
-            cancellationToken: ct);
+        var filter = Builders<DesignArtifactRun>.Filter.Where(item => item.DeploymentSlug == DeploymentScope.Current
+            && item.Id == runId && item.Status == RunStatuses.Running && item.LeaseOwnerId == leaseOwner
+            && item.LeaseExpiresAt > updatedAt && item.WorkspaceInputAssetKey == null);
+        if (preserveDeliveryUsage)
+        {
+            if (!deliveryTurnRevision.HasValue || ticketExpiresAt <= updatedAt) return false;
+            var turn = deliveryTurnRevision.Value;
+            var f = Builders<DesignArtifactRun>.Filter;
+            var revision = f.Eq(item => item.DeliveryCorrectionRevision, turn);
+            if (turn == 0) revision |= f.Exists(item => item.DeliveryCorrectionRevision, false);
+            filter &= revision & f.Where(item => item.DeliverySessionContainers && item.DeliveryNextPermitId == null
+                && item.DeliveryOutlineRepair != null && item.DeliveryOutlineRepair.TurnRevision == turn
+                && item.RuntimeTicketExpiresAt == ticketExpiresAt && item.DeliveryOutlineRepair.Deadline >= ticketExpiresAt
+                && item.WorkspaceResultAssetKey == null && item.CancelRequestedAt == null && item.DeliveryCorrectionsClosedAt == null);
+        }
+        var write = await db.DesignArtifactRuns.UpdateOneAsync(filter, fields, cancellationToken: ct);
         return write.ModifiedCount == 1;
     }
 
@@ -1438,6 +1468,7 @@ public static class DesignArtifactWorkspaceContract
             }, JsonOptions);
         var baseRevision = Convert.ToHexString(SHA256.HashData(semantic)).ToLowerInvariant();
         var files = new List<DesignWorkspaceFile>();
+        var outline = InformationDeliveryOutline.From(run, run.DeliveryCorrectionRevision);
         var workspaceInstruction = run.Instruction;
         // Quote each source paragraph at most once and bound the extra brief size.
         // The authoritative documents remain unchanged under knowledge/.
@@ -1486,6 +1517,21 @@ public static class DesignArtifactWorkspaceContract
                 workspaceInstruction += "\n读取 knowledge/author-corrections.md。按编号应用本轮新增裁定，保留原条文并标出裁定位置。"
                     + "保留草稿中已应用的裁定及其定位，保持原执行含义。课程 JSON 的 appliedCorrections 数组按顺序记录所有已写入的裁定 ID，各只出现一次。";
         }
+        if (run.DeliveryTemplateId != null)
+        {
+            workspaceInstruction += "\n核对操作顺序，先判断前提再执行，不要在提交后才判断是否满足条件。"
+                + "同一引用文档的文件名和正文标题是同一份资料，只列一项，按实际来源和段落定位。";
+        }
+        if (outline != null)
+        {
+            workspaceInstruction += $"\n作者明确要求 {outline.Count} 章。input.chapterPlan 约束编排，不作为事实依据。"
+                + "无论初稿还是续改，先写课程，再按相同结构写网页。只用可见的 h2 作章节标题，逐章照录课程标题，摘要或来源等其他小标题用 h3。交回前重新打开两个文件，逐项核对章数、顺序和对应内容，发现不符须自行修正。";
+            if (run.DeliveryOutlineRepair?.TurnRevision == run.DeliveryCorrectionRevision)
+                workspaceInstruction += "\n当前副本未通过章数或顺序校验。本轮只修正编排，保留作者已裁定的内容、引用、练习和补答记录。";
+            if (outline.Titles.Length > 0)
+                workspaceInstruction += "按 titles 的原文和顺序逐章写入课程 chapters[].title 和网页正文的 h2，每个标题恰好一次，不加序号和副标题。"
+                    + "原稿的章数和顺序如不符合要求，按新题纲重新组织原文，不丢失条件、例外、角色行动与依据。";
+        }
         var input = new Dictionary<string, object?>
         {
             ["userSupplied"] = new
@@ -1508,6 +1554,7 @@ public static class DesignArtifactWorkspaceContract
                 ? (object?)null
                 : new { authority = "server-owned-current-artifact", contentHash = HashText(currentHtml) },
         };
+        if (outline != null) input["chapterPlan"] = new { count = outline.Count, titles = outline.Titles };
         if (pendingBoundaries != null) input["pendingBoundaries"] = pendingBoundaries;
         var task = JsonSerializer.SerializeToUtf8Bytes(new
         {

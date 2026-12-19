@@ -6,17 +6,20 @@ function asksDisposition(question: string, boundary: string): boolean {
   // 原问句可紧接来源引文。不能把引文内的问句、条件限定或其他角色的问题当作通用处置。
   const text = compact(question);
   const cited = text.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/g, '“”');
-  const actionQuestion = /(?:段写|原文写|写道|规定|原文:|原文为)“”/.exec(cited);
-  const sentence = actionQuestion && !/[。!?]|仅限|如果|若为/.test(cited.slice(0, actionQuestion.index))
-    ? cited.slice(actionQuestion.index + actionQuestion[0].length) : text;
-  const equality = /^(?:(?:恰好|刚好|正好)(?:等于|为)?|等于)/.exec(sentence);
+  // 只剥离独立的引文格式，不能把引文前的“审核人处理退件时”等限制一起删除。
+  const citation = /^(?:(?:数量边界|提交数量)待裁定:)?(?:(?:《[^》]+》|[\w.-]+\.[a-z0-9]+|[\p{L}\d_-]+(?:说明|手册|规则|指南))(?:\((?:上传文件|知识库资料)\d+\))?(?:“”)?(?:段写|规定|写道)|原文(?:写|:|为))“”/iu;
+  const sentence = cited.replace(citation, '');
+  // 只跳过无条件的数量主语。保留角色、资料范围和加急等限定，不能仅凭数字相同合并。
+  const quantity = sentence.replace(/^(?:当|若|如果|在)/, '')
+    .replace(/^(?:提交|归档)?(?:数量|总条数|条数|总量|总数)/, '');
+  const equality = /^(?:(?:恰好|刚好|正好)(?:等于|为|是)?|等于|为|是)/.exec(quantity);
   if (!equality) return false;
   const label = compact(boundary);
-  const subject = sentence.slice(equality[0].length);
+  const subject = quantity.slice(equality[0].length);
   if (!subject.startsWith(label)) return false;
-  const action = subject.slice(label.length).replace(/^时?,?(?:执行人)?(?:应该|应|该)?/, '');
-  return /^(?:(?:怎么|如何)(?:做|处理|提交|分包)|采取什么行动)(?:[,。?]|$)/.test(action)
-    || /^(?:单包|分包)(?:提交)?(?:还是|[、,或])(?:单包|分包)(?:提交)?(?:[,。?]|$)/.test(action);
+  const action = subject.slice(label.length).replace(/^时?,?(?:执行人)?(?:应该|应|该|是)?/, '');
+  return /^(?:(?:怎么|如何)(?:做|处理|提交|分包)|采取什么行动)(?:[。?]|$)/.test(action)
+    || /^(?:单包|分包)(?:提交)?(?:还是|[、,或])(?:单包|分包)(?:提交)?(?:,还是采用其他处理)?(?:[。?]|$)/.test(action);
 }
 
 // 草稿可能晚于原文检查到达。只合并明确询问同一边界的通用提示，完整保留草稿里的问题和来源。

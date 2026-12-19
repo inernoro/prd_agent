@@ -194,6 +194,9 @@ public class DesignArtifactRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     public List<InformationDeliveryRuntimeExecution>? DeliveryRuntimeExecutions { get; set; }
 
     [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public InformationDeliveryOutlineRepair? DeliveryOutlineRepair { get; set; }
+
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
     public InformationDeliveryWorkspaceRestart? DeliveryWorkspaceRestart { get; set; }
 
     [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
@@ -749,6 +752,10 @@ public sealed record InformationDeliveryRuntimeExecution(
 // 每个信息传递任务只允许一次有回收凭证的执行中恢复，沿用原轮次的绝对截止时间。
 public sealed record InformationDeliveryWorkspaceRestart(
     string SessionId, int TurnRevision, DateTime At, DateTime Deadline, string? CdsProjectId = null);
+
+// 仅用于同一任务内的一次编排修订。与作者补答、CDS 中断恢复分别记账。
+public sealed record InformationDeliveryOutlineRepair(
+    string SessionId, int TurnRevision, DateTime At, DateTime Deadline, string CdsProjectId);
 
 public sealed record InformationDeliveryCheckpoint(
     string AssetKey, string PackageSha256, string BaseRevision, string InputSha256,

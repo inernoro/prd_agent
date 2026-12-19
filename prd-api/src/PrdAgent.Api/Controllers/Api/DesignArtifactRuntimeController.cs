@@ -244,13 +244,14 @@ public sealed class DesignArtifactRuntimeController : ControllerBase
             string? deliveryLease = null;
             var delivery = _db == null ? null : await _db.DesignArtifactRuns.Find(item => item.Id == runId
                     && item.DeploymentSlug == DeploymentScope.Current && item.DeliverySessionContainers)
-                .Project(item => new { item.DeliveryTurnRevision, item.DeliveryWorkspaceRestart }).FirstOrDefaultAsync(ct);
+                .Project(item => new { item.DeliveryTurnRevision, item.DeliveryWorkspaceRestart, item.DeliveryOutlineRepair }).FirstOrDefaultAsync(ct);
             if (delivery != null)
             {
                 if (revision is < 0 or >= 4096) return BadRequest(new { error = "preview_invalid" });
                 deliveryLease = await _broker.ValidateDeliveryFeedbackAsync(runId, ReadBearerToken(), ct);
-                // 同一作者轮次的替换工作区从零发序号。重启后所有轮次多留一个独立区间。
-                revision += (delivery.DeliveryTurnRevision + (delivery.DeliveryWorkspaceRestart == null ? 0 : 1)) * 4096;
+                // 每次替换工作区都从零发序号。其后的作者轮次也要避开已使用的整个区间。
+                revision += (delivery.DeliveryTurnRevision + (delivery.DeliveryWorkspaceRestart == null ? 0 : 1)
+                    + (delivery.DeliveryOutlineRepair == null ? 0 : 1)) * 4096;
             }
             if (document.RootElement.TryGetProperty("deliveryFiles", out var rawDeliveryFiles))
             {

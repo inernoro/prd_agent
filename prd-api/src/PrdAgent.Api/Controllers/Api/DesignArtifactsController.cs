@@ -1218,6 +1218,15 @@ public sealed partial class DesignArtifactsController : ControllerBase
                     .Set(item => item.Phase, "作者裁定已保存，等待空闲工作区")
                     .Set(item => item.UpdatedAt, DateTime.UtcNow);
             }
+            else if (current.Status == RunStatuses.Queued && current.LeaseOwnerId == null
+                && current.WorkspaceInputAssetKey == null && current.WorkspaceResultAssetKey == null)
+            {
+                // 未认领时所有补答会进入同一个输入包。认领后或已有待复核结果时才留给下一轮。
+                active &= filters.Eq(item => item.LeaseOwnerId, null) & filters.Eq(item => item.WorkspaceInputAssetKey, null)
+                    & filters.Eq(item => item.WorkspaceResultAssetKey, null);
+                update = update.Set(item => item.TaskPermitId, execution.PermitId)
+                    .Set(item => item.DeliveryNextPermitId, null);
+            }
             else
             {
                 update = update.Set(item => item.DeliveryNextPermitId, execution.PermitId);

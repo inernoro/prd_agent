@@ -17,7 +17,13 @@ public sealed record DesignArtifactExecutorChunk(
     IReadOnlyList<DesignWorkspaceFile>? VerifiedFiles = null,
     DesignArtifactResolvedModel? ResolvedModel = null,
     int? Progress = null,
-    string? PhaseCode = null);
+    string? PhaseCode = null)
+{
+    // 只在本进程同时拿到本轮结果和停止回执时产生，重启读取旧结果不得重造回执。
+    internal DeliveryWorkspaceCompletion? Completion { get; init; }
+}
+
+internal sealed record DeliveryWorkspaceCompletion(string SessionId, string CdsProjectId, DateTime Deadline);
 
 /// <summary>
 /// 本次生成实际用到的模型与平台（Codex P1，2026-09-15）。用户会因为「换了个模型」直接感到
@@ -614,16 +620,21 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
         var restart = run.DeliverySessionContainers && run.WorkspaceInputAssetKey != null
             && run.DeliveryWorkspaceRestart?.TurnRevision == run.DeliveryTurnRevision
                 ? run.DeliveryWorkspaceRestart : null;
-        var connection = await FindFrozenCdsConnectionAsync(run.RuntimeConnectionId, ct, restart != null);
+        var repair = run.DeliverySessionContainers && run.DeliveryOutlineRepair?.TurnRevision == run.DeliveryCorrectionRevision
+            ? run.DeliveryOutlineRepair : null;
+        var endBy = restart?.Deadline ?? repair?.Deadline;
+        var project = restart?.CdsProjectId ?? repair?.CdsProjectId;
+        var continuing = endBy.HasValue;
+        var connection = await FindFrozenCdsConnectionAsync(run.RuntimeConnectionId, ct, continuing);
         // The worker has fenced the previous lease and excluded committed or in-flight
         // results. A persisted stop can outlive a failed global cleanup on CDS. Never
         // use an old positive cache entry or re-select a different connection here.
-        if (restart != null)
+        if (continuing)
         {
-            var remaining = restart.Deadline - DateTime.UtcNow - TimeSpan.FromSeconds(15);
+            var remaining = endBy!.Value - DateTime.UtcNow - TimeSpan.FromSeconds(15);
             if (remaining <= TimeSpan.Zero)
                 throw OpenDesignFailureMessage.Failure(OpenDesignFailureStage.Deadline(RunTimeout), null, "open_design_run_timeout");
-            if (string.IsNullOrWhiteSpace(restart.CdsProjectId) || connection.ProjectId != restart.CdsProjectId)
+            if (string.IsNullOrWhiteSpace(project) || connection.ProjectId != project)
                 throw RestartBlocked(identityChanged: true);
             using var verify = CancellationTokenSource.CreateLinkedTokenSource(ct);
             verify.CancelAfter(remaining < TimeSpan.FromSeconds(60) ? remaining : TimeSpan.FromSeconds(60));
@@ -642,11 +653,12 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
             ct.ThrowIfCancellationRequested();
             if (!status.Enabled || status.ConnectionId != connection.Id)
                 throw RestartBlocked();
-            yield return new DesignArtifactExecutorChunk("phase", "已核对原项目的接单状态，正在准备恢复生成。",
+            yield return new DesignArtifactExecutorChunk("phase", repair != null
+                ? "已核对作者要求，正在按原题纲重新编排网页和教程。" : "已核对原项目的接单状态，正在准备恢复生成。",
                 Progress: 18, PhaseCode: DesignArtifactPhaseCodes.PreparingWorkspace);
         }
         var workspace = await _workspaceBroker.PrepareAsync(run, currentHtml, ct);
-        if (restart != null && DateTime.UtcNow >= restart.Deadline)
+        if (continuing && DateTime.UtcNow >= endBy!.Value)
             throw OpenDesignFailureMessage.Failure(OpenDesignFailureStage.Deadline(RunTimeout), null, "open_design_run_timeout");
         var createSessionRequest = new CreateInfraAgentSessionRequest(
             connection.Id,
@@ -661,18 +673,18 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
             IsolationMode: InfraAgentIsolationModes.SessionContainer);
         void VerifyRecoverySession(InfraAgentSessionView candidate)
         {
-            if (restart == null) return;
+            if (!continuing) return;
             if (string.IsNullOrWhiteSpace(candidate.Id) || candidate.UserId != run.UserId || candidate.TraceId != run.Id
-                || candidate.ConnectionId != run.RuntimeConnectionId || candidate.CdsProjectId != restart.CdsProjectId
+                || candidate.ConnectionId != run.RuntimeConnectionId || candidate.CdsProjectId != project
                 || candidate.Runtime != InfraAgentRuntimes.OpenDesign || candidate.WorkloadKind != InfraAgentWorkloadKinds.DesignArtifact
                 || candidate.IsolationMode != InfraAgentIsolationModes.SessionContainer)
                 throw RestartBlocked(identityChanged: true);
-            if (DateTime.UtcNow.AddSeconds(15) >= restart.Deadline)
+            if (DateTime.UtcNow.AddSeconds(15) >= endBy!.Value)
                 throw OpenDesignFailureMessage.Failure(OpenDesignFailureStage.Deadline(RunTimeout), null, "open_design_run_timeout");
         }
 
         var session = await _sessions.CreateAsync(run.UserId, createSessionRequest, ct);
-        var deadline = restart?.Deadline ?? DateTime.UtcNow.Add(RunTimeout);
+        var deadline = endBy ?? DateTime.UtcNow.Add(RunTimeout);
         var afterSeq = 0L;
         var nextSessionStatusCheckAt = DateTime.MinValue;
         var cleanupScheduled = false;
@@ -716,8 +728,8 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
                 {
                     var candidate = SingleWorkspace(await _sessions.ListRuntimeProvidersAsync(
                         run.UserId, connection.Id, providerToken));
-                    if (restart != null && candidate?.VerificationPending != true
-                        && (candidate == null || !IsReady(candidate) || candidate.VerifiedProjectId != restart.CdsProjectId))
+                    if (continuing && candidate?.VerificationPending != true
+                        && (candidate == null || !IsReady(candidate) || candidate.VerifiedProjectId != project))
                         throw RestartBlocked();
                     return candidate;
                 },
@@ -754,7 +766,7 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
             }
             if (run.DeliverySessionContainers)
                 runtimeExecutionRecorded = await TryCaptureDeliveryRuntimeExecutionAsync(run, session, ct);
-            if (restart != null && DateTime.UtcNow.AddSeconds(15) >= deadline)
+            if (continuing && DateTime.UtcNow.AddSeconds(15) >= deadline)
                 throw OpenDesignFailureMessage.Failure(OpenDesignFailureStage.Deadline(RunTimeout), null, "open_design_run_timeout");
             InfraAgentDispatchPendingException? pending = null;
             try
@@ -853,9 +865,14 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
                             if (run.DeliverySessionContainers)
                             {
                                 directStopAttempted = true;
-                                await ReleaseDeliverySessionAsync(run, session.Id);
+                                var stopped = await ReleaseDeliverySessionAsync(run, session.Id);
                                 cleanupScheduled = true;
-                                yield return new DesignArtifactExecutorChunk("delta", package.IndexHtml, package.Files);
+                                yield return new DesignArtifactExecutorChunk("delta", package.IndexHtml, package.Files)
+                                {
+                                    Completion = !stopped.RequiresCdsRestartVerification && completedCdsSessionId == session.CdsSessionId
+                                        && MatchesStoppedDelivery(run, session, stopped)
+                                        ? new(session.Id, stopped.CdsProjectId!, deadline) : null,
+                                };
                                 yield break;
                             }
                             // 走到这里产物**已经在手**：ReadResultAsync 读的是 CDS 早已提交完成的结果包。
@@ -1026,8 +1043,10 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
 
     internal static bool CanVerifyInterruptedDelivery(DesignArtifactRun run, InfraAgentSessionView started,
         InfraAgentSessionView stopped) =>
-        run.DeliverySessionContainers && run.DeliveryTemplateId != null
-        && stopped.RequiresCdsRestartVerification && stopped.Status == InfraAgentSessionStatuses.Stopped
+        stopped.RequiresCdsRestartVerification && MatchesStoppedDelivery(run, started, stopped);
+
+    private static bool MatchesStoppedDelivery(DesignArtifactRun run, InfraAgentSessionView started, InfraAgentSessionView stopped) =>
+        run.DeliverySessionContainers && run.DeliveryTemplateId != null && stopped.Status == InfraAgentSessionStatuses.Stopped
         && run.DeliveryRuntimeSessionId == started.Id && stopped.Id == started.Id
         && run.UserId == stopped.UserId && stopped.TraceId == run.Id
         && run.RuntimeConnectionId == stopped.ConnectionId && started.ConnectionId == stopped.ConnectionId
@@ -1406,6 +1425,9 @@ internal static class DesignArtifactPromptBuilder
                 ? (run.DeliveryCheckpoint == null
                     ? "Read the task and sources together. First write a short grounded course draft with sources and openQuestions to /workspace/assets/delivery.json in a separate tool call. Flag conflicts and uncovered boundaries."
                     : "Read the task, sources, author decisions, and /workspace/current/ first. Update /workspace/assets/delivery.json with the decisions and remaining openQuestions.")
+                    + (InformationDeliveryOutline.From(run, run.DeliveryTurnRevision) is { } plan
+                        ? $" Write exactly {plan.Count} chapters. Read input.chapterPlan in brief/task.json. Use chapterPlan titles verbatim if given. Match every chapters[].title to a visible h2 in order. Reserve h2 for chapters only. Reopen and compare both files before returning."
+                        : "")
                     + " Cite the original document title and section, or the author decision. Never copy workspace paths or internal identifiers into questions, sources, narration or the page, even in drafts."
                     + " Only ask about missing facts that change the requested actions. Group related gaps, retain unresolved conflicts and omit optional extensions."
                     + " Complete /workspace/index.html and the course. Base practice questions and answers on the original conditions. Do not invent example quantities. Keep unresolved points visible in both files for the author."
