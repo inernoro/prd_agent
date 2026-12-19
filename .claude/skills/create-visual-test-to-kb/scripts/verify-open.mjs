@@ -2,14 +2,13 @@
 // 用途：归档拿到可达链接后，headless 打开真页面断言报告确实渲染（标题 + 正文 + 截图），
 //       并全量核对交互报告的内部链接目标，真实点击当前桌面路径可见链接验证章节滚动。
 //       标准报告另逐张点击证据卡片，核对报告自身地址、正文图和返回证据列表。
-//       而不是"建了条目但点开空白"。空/打不开 → 退出码 2，调用方据此重新推送验收。
-// 链接来源（任选其一，脚本本身不关心存储）：
-//   - CDS 匿名分享链 /r/<token>（E6，无需登录，headless 可直接断言——首选）。
-//   - CDS 验收中心直达深链 /reports?project=&folder=&report=（登录态；headless 需带 CDS 会话，
-//     或改用 cds/cli/acceptance 的 proxyroute harness 认证打开）。
+//       空页或打不开时保留原回执与首次失败记录，排查后复验。
+// 链接来源：
+//   - 首选 CDS 归档回执或 cdscli report deeplink 的 JSON 文件。无需手工填写 URL。
+//   - 单独授权的 CDS 匿名分享链接，须实开该分享入口。
 //   - 旧 MAP 知识库分享链 /s/lib/<token>（mode=doc-store 向后兼容路径）。
-// 用法：PWPATH=$(npm root -g)/playwright node verify-open.mjs <url> "<标题或正文里必现的一段文字>" [最少图片数=1]
-//   例：node verify-open.mjs https://<cds-host>/r/<report-id> "SaaS空间模型" 4
+// 用法：node verify-open.mjs --receipt archive.log "<标题或正文里必现的一段文字>" [最少图片数=1]
+// 交付时原样输出最后一行 Markdown。只使用成功退出后生成的 VERIFIED_REPORT_JSON。
 // 入口不可达时默认最多尝试 3 次。报告内交互或图片失败立即保留现场。VERIFY_OPEN_MAX_ATTEMPTS=1 仅首开。
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -17,8 +16,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { verifiedReportId } from './design-acceptance.mjs';
 import { loadPlaywright } from './playwright-runtime.mjs';
-import { isConfiguredCdsTargetHost, readLoadedEvidenceImage, reportEntryState } from './report-view.mjs';
-const { chromium } = loadPlaywright();
+import { interactiveLoginOrigin, isConfiguredCdsTargetHost, readLoadedEvidenceImage, readReportReceipt,
+  reportDelivery, reportEntryState, waitForConsoleLogin } from './report-view.mjs';
 
 const rawArgs = process.argv.slice(2);
 function extractFlagValue(flag) {
@@ -30,30 +29,55 @@ function extractFlagValue(flag) {
 const taskId = extractFlagValue('--task-id');
 const explicitReportId = extractFlagValue('--report-id');
 const explicitCdsCli = extractFlagValue('--cds-cli');
+const receiptPath = extractFlagValue('--receipt');
+const interactive = rawArgs.includes('--interactive-login');
 const positional = [];
 let requireVideo = false;
 for (let i = 0; i < rawArgs.length; i += 1) {
   const cur = rawArgs[i];
+  if (cur === '--interactive-login') continue;
   if (cur === '--video') {
     requireVideo = true;
     continue;
   }
-  if (cur === '--task-id' || cur === '--report-id' || cur === '--cds-cli') {
+  if (cur === '--task-id' || cur === '--report-id' || cur === '--cds-cli' || cur === '--receipt') {
     if (rawArgs[i + 1] && !rawArgs[i + 1].startsWith('--')) i += 1;
     continue;
   }
   positional.push(cur);
+}
+let receipt;
+if (rawArgs.includes('--receipt')) {
+  try {
+    if (!receiptPath || rawArgs.filter(arg => arg === '--receipt').length !== 1
+        || /^(?:https?|file):/i.test(positional[0] || '')) throw new Error('请只提供一份回执，不要另外填写地址。');
+    receipt = readReportReceipt(fs.readFileSync(receiptPath, 'utf8'));
+    if (explicitReportId && explicitReportId !== receipt.cdsReportId) throw new Error('报告编号与回执不一致。');
+    if (receipt.designBind?.status === 'deferred-until-verify-open'
+        && (!taskId || taskId !== receipt.designBind.taskId || receipt.designBind.reportId !== receipt.cdsReportId)) {
+      throw new Error('本次归档需要延后关联，请提供与回执一致的 --task-id。');
+    }
+  } catch (err) {
+    console.error('无法读取报告回执：' + err.message);
+    process.exit(64);
+  }
+  positional.unshift(receipt.deeplink);
+}
+let loginOrigin;
+if (interactive) {
+  try { loginOrigin = interactiveLoginOrigin(receipt, process.env.CDS_HOST); }
+  catch (err) { console.error(err.message); process.exit(64); }
 }
 const rawUrlArg = positional[0];
 const url = (rawUrlArg && !/^https?:\/\/|^file:\/\//i.test(rawUrlArg) && fs.existsSync(rawUrlArg))
   ? pathToFileURL(path.resolve(rawUrlArg)).href
   : rawUrlArg;
 const secondIsMinImg = positional[1] && /^\d+$/.test(positional[1]);
-const mustText = secondIsMinImg ? '' : (positional[1] || '');
+const mustText = (!secondIsMinImg && positional[1]) || receipt?.title || '';
 const minImg = parseInt((secondIsMinImg ? positional[1] : positional[2]) || '1', 10);
 const extraStart = secondIsMinImg ? 2 : 3;
 const requiredTexts = positional.slice(extraStart).map((value) => value.trim()).filter((value) => value && value !== '--video');
-if (!url) { console.error('用法: node verify-open.mjs <shareUrl> "<必现文字>" [最少图片数] [--video] [--task-id <taskId>] [--report-id <reportId>]'); process.exit(64); }
+if (!url) { console.error('用法: node verify-open.mjs (--receipt archive.log | <原始地址>) "<必现文字>" [最少图片数] [--video] [--task-id <taskId>] [--report-id <reportId>]'); process.exit(64); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const maxAttempts = Math.max(1, parseInt(process.env.VERIFY_OPEN_MAX_ATTEMPTS || '3', 10) || 3);
 const retryDelayMs = Math.max(0, parseInt(process.env.VERIFY_OPEN_RETRY_DELAY_MS || '10000', 10) || 10000);
@@ -62,21 +86,25 @@ const settleTimeoutMs = Math.max(5000, parseInt(process.env.VERIFY_OPEN_SETTLE_T
 // 与 harness.launch 同一套 env 口子：镜像预装的 Chromium 版本常与 playwright 包要求的
 // 对不上，受限沙箱里又跑不了 `npx playwright install`，没有这个口子整条自查就走不下去。
 // ACC_BROWSER_PROXY 同理：出口代理环境下不配代理连不上 CDS。
-const browser = await chromium.launch({
+const { chromium } = loadPlaywright();
+const browserOptions = interactive ? { headless: false, chromiumSandbox: true } : {
   args: [
     '--no-sandbox',
     '--disable-setuid-sandbox',
     ...(process.env.ACC_BROWSER_ARGS ? process.env.ACC_BROWSER_ARGS.split(/\s+/).filter(Boolean) : []),
   ],
+};
+const browser = await chromium.launch({
+  ...browserOptions,
   ...(process.env.ACC_BROWSER_EXECUTABLE ? { executablePath: process.env.ACC_BROWSER_EXECUTABLE } : {}),
   ...(process.env.ACC_BROWSER_PROXY ? { proxy: { server: process.env.ACC_BROWSER_PROXY } } : {}),
 });
-const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 }, ignoreHTTPSErrors: true });
+const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 }, ignoreHTTPSErrors: !interactive });
 // CDS 登录态深链的安全回退：匿名分享不适合内部报告时，允许调用方仅通过环境变量
 // 注入 CDS access key。密钥不写入 URL、日志或报告。
 // 与 archive_report.py 的 _cds_auth_headers 一致：项目级 CDS_PROJECT_KEY 优先，
 // 否则回退全局 AI_ACCESS_KEY，避免只配了项目级 key 的环境验证时漏带鉴权而 exit 2。
-const cdsAccessKey = (process.env.CDS_PROJECT_KEY || process.env.AI_ACCESS_KEY || '').trim();
+const cdsAccessKey = interactive ? '' : (process.env.CDS_PROJECT_KEY || process.env.AI_ACCESS_KEY || '').trim();
 let targetHost = '';
 try { targetHost = new URL(url).host; } catch {}
 const trustedTargetHost = isConfiguredCdsTargetHost(targetHost, process.env.CDS_HOST || '');
@@ -381,6 +409,11 @@ async function runAttempt(attempt) {
     const state = await page.waitForFunction(reportEntryState, undefined, { timeout: settleTimeoutMs });
     const entryState = await state.jsonValue();
     await state.dispose();
+    if (receipt && entryState !== 'report') {
+      const reason = interactive ? '当前账号无法打开报告，请核对该账号的访问权限。'
+        : '直达入口需要控制台权限，请用同一份回执加 --interactive-login 登录后核验。';
+      throw Object.assign(new Error(reason), { code: 'REPORT_ACCESS_REQUIRED' });
+    }
     // 控制台身份与项目读取权限分开判断。正文接口仍由 CDS 校验当前密钥的项目范围。
     if (entryState !== 'report' && cdsAccessKey && new URL(page.url()).origin === entry.origin) {
       console.log(`  控制台显示${entryState === 'login' ? '登录页' : '访问范围页'}，使用同站点的授权报告正文核验。`);
@@ -417,9 +450,20 @@ async function runAttempt(attempt) {
 }
 
 let code = 2;
+let delivery;
 try {
-  console.log(`[verify-open] url=${url}`);
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+  console.log('[verify-open] 正在核验报告入口和页面内容');
+  let ready = true;
+  if (interactive) {
+    console.log('请在新窗口登录 ' + loginOrigin + '。进入项目列表后将自动核验原报告。');
+    try {
+      await waitForConsoleLogin(page, loginOrigin);
+    } catch {
+      console.error('未完成 CDS 登录，请确认能进入项目列表后再用原回执核验。');
+      ready = false;
+    }
+  }
+  for (let attempt = 1; ready && attempt <= maxAttempts; attempt += 1) {
     try {
       const result = await runAttempt(attempt);
       attempts.push(result);
@@ -450,6 +494,7 @@ try {
       const message = e && e.message ? e.message : String(e);
       attempts.push({ attempt, error: message, ok: false });
       console.log(`  第${attempt}次：加载异常=${message}`);
+      if (e?.code === 'REPORT_ACCESS_REQUIRED') break;
       if (attempt < maxAttempts) {
         console.log(`  第${attempt}次异常，${Math.round(retryDelayMs / 1000)}秒后重试一次。`);
         await sleep(retryDelayMs);
@@ -457,7 +502,14 @@ try {
     }
   }
   if (code === 0) {
-    if (taskId) {
+    try {
+      delivery = reportDelivery(url, page.url(), explicitReportId);
+      if (receipt && !delivery) throw new Error('尚未在原入口打开报告。请用有访问权限的 CDS 会话核验同一份回执。');
+    } catch (err) {
+      console.error('  未生成交付链接：' + err.message);
+      code = 2;
+    }
+    if (code === 0 && taskId) {
       try {
         const reportId = verifiedReportId(url, page.url(), explicitReportId);
         const bridge = fileURLToPath(new URL('./design_acceptance_bridge.py', import.meta.url));
@@ -478,5 +530,10 @@ try {
   }
 } finally {
   await browser.close();
+}
+// 图片、交互、录屏及本次要求的任务关联均成功后，才向调用方提供可转发的原文。
+if (code === 0 && delivery) {
+  console.log('VERIFIED_REPORT_JSON: ' + JSON.stringify(delivery));
+  console.log(delivery.markdown);
 }
 process.exit(code);

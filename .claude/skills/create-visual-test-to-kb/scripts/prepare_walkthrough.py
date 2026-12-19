@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 from unicodedata import east_asian_width
 
-from prepare_video import CDS_VIDEO_MAX_BYTES, clip_spec, probe_duration
+from prepare_video import CDS_VIDEO_MAX_BYTES, MIN_CUE_LEAD_SEC, clip_spec, probe_duration
 
 FPS = 25  # Playwright WebM 原始帧率，保留仅出现一帧的闪屏
 CARD_SEC = 10
@@ -31,6 +31,35 @@ def line(value, limit):
 def text_width(text):
     """按全角字宽估算字幕占用，避免警告与结果相撞。"""
     return sum(1 if east_asian_width(c) in "WF" else 0.63 for c in text)
+
+
+def step_timing(step, timeline, start, end):
+    """原片的操作发生时刻和结果可见时刻。新录优先用浏览器实测值，旧片由逐帧核对补足。"""
+    def inside(t):
+        return isinstance(t, (int, float)) and start <= round(t * FPS) < end
+
+    events = [t for t in timeline.get("actionTimes", []) if inside(t)]
+    cues = timeline.get("subtitles", [])
+    intents = [c["rawActionSec"] for c in cues if c.get("phase") == "intent" and inside(c.get("rawActionSec"))]
+    # 同一步内的首个操作决定最迟预告时间，手填时间不能覆盖更早的实测动作。
+    actions = events + intents
+    action = min(actions) if actions else step.get("actionSec")
+    result = step.get("resultSec")
+    if result is None and step.get("shotName"):
+        matches = [c["rawStartSec"] for c in cues if c.get("phase") == "verify"
+                   and c.get("shotName") == step["shotName"] and inside(c.get("rawStartSec"))]
+        if len(matches) == 1:
+            result = matches[0]
+    if not inside(action) or not inside(result):
+        raise ValueError("请按原片提供本步骤内的 actionSec 和 resultSec，分别标明操作和结果出现时间")
+    at, visible = round(action * FPS), round(result * FPS)
+    if at - start < MIN_CUE_LEAD_SEC * FPS:
+        raise ValueError("操作提示不足 0.8 秒，请提前开始这一步或重录")
+    if visible < at or any(round(t * FPS) > visible for t in actions):
+        raise ValueError("结果早于操作，请核实结果出现的时刻，多个操作须拆成独立步骤")
+    if end - visible < FPS * max(1.2, len(step["actual"]) / 8):
+        raise ValueError("结果展示时间太短，请延长观察时间或缩短讲解")
+    return at, visible
 
 
 def build_timeline(plan):
@@ -58,6 +87,11 @@ def build_timeline(plan):
         if src in seen or not run["steps"]:
             raise ValueError("每份原片只取一段连续流程，不能切回旧场次或省略步骤")
         seen.add(src)
+        sidecar = src.with_name("video-timeline.json")
+        timeline = json.loads(sidecar.read_text(encoding="utf-8")) if sidecar.is_file() else {}
+        recorded = timeline.get("recordedAt")
+        if timeline.get("device", device) != device or (recorded and datetime.fromisoformat(recorded.replace("Z", "+00:00")) != stamp):
+            raise ValueError("时间轴与录屏设备或启动时间不符，请按场次使用独立目录")
         label = line(run["label"], 14)
         start = round(run["startSec"] * FPS)
         if start < 0:
@@ -85,6 +119,7 @@ def build_timeline(plan):
             if frames < FPS * max(5 if warn else 3, (len(action) + len(actual)) / 8):
                 raise ValueError(f"原片时间倒退或字幕过快，请缩短文字或延长观察范围：{action}")
             t, until = round(cursor / FPS, 3), round((cursor + frames) / FPS, 3)
+            at, visible = step_timing(step, timeline, previous, end)
             shot = step.get("shotName", "")
             if shot:
                 chapters.append(dict(name=shot, label=action, timeSec=t, anchor=f"#fig-{shot}"))
@@ -92,6 +127,8 @@ def build_timeline(plan):
                              action=action, actual=actual, status=status, severity=step.get("severity"),
                              impact=step.get("impact"), shotName=shot, startSec=t, endSec=until,
                              device=device, session=number, label=label, recordedAt=run["recordedAt"],
+                             actionSec=(cursor + at - previous) / FPS, sourceActionSec=at / FPS,
+                             resultSec=(cursor + visible - previous) / FPS, sourceResultSec=visible / FPS,
                              crop=run.get("crop"),
                              sourceStartSec=round(previous / FPS, 3), sourceEndSec=round(end / FPS, 3)))
             cursor += frames
@@ -145,6 +182,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
         draw(card, 94, 622, fitted(49, lines[2], width), lines[2])
         draw(card, 94, 808, fitted(35, source, width), source, muted)
 
+    track = [cards[0]]
     for c in cues:
         time = datetime.fromisoformat(c["recordedAt"].replace("Z", "+00:00"))
         context = f"{DEVICE[c['device']]}  /  {c['label']}     第 {c['session']:02} 场"
@@ -158,8 +196,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
         # 同一条 ASS 事件内切换字重和颜色，让渲染器按实际字体排版警告与结果。
         result = c["badge"] + r"{\b0\c&HFFFFFF&}\h\h" + c["actual"]
         size = fitted(44, c["badge"] + "  " + c["actual"], 1440 - 2 * 38)
-        draw(c, 38, 141, size, result, color, bold=1)
-    return "\n".join(events) + "\n", [cards[0], *cues, cards[1]]
+        # 操作行从本步首帧起可读。结果行、问题级别与证据标记要等结果真正出现。
+        intent = {k: c[k] for k in ("stepNo", "device", "session", "label", "recordedAt", "crop",
+                                    "action", "actionSec", "sourceActionSec", "startSec", "sourceStartSec")}
+        intent.update(phase="intent", status="observe", badge="即将操作", text=c["action"],
+                      endSec=c["resultSec"], sourceEndSec=c["sourceResultSec"])
+        verification = dict(c, startSec=c["resultSec"], sourceStartSec=c["sourceResultSec"], text=c["actual"])
+        draw(verification, 38, 141, size, result, color, bold=1)
+        track.extend([intent, verification])
+    return "\n".join(events) + "\n", [*track, cards[1]]
 
 
 def transcript(track):
@@ -172,7 +217,9 @@ def transcript(track):
     for idx, c in enumerate(track, 1):
         if "device" in c:
             title = f"{DEVICE[c['device']]} · {c['label']} · 第 {c['session']} 场"
-            text = f"{title}\n{c['action']}\n{c['badge']} · {c['actual']}"
+            text = f"{title}\n{c['action']}"
+            if c["phase"] == "verify":
+                text += f"\n{c['badge']} · {c['actual']}"
         else:
             text = f"{c['badge']}\n{c['text']}"
         blocks.append(f"{idx}\n{timestamp(c['startSec'])} --> {timestamp(c['endSec'])}\n{text}\n")
