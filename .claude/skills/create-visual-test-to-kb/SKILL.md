@@ -2,7 +2,7 @@
 name: create-visual-test-to-kb
 description: "用于执行 /验收、/视觉验收、/video-check、视频验收、实走录屏与重剪、页面或功能验收、回归验收、视觉测试、功能交付收尾中的正式验收、验收报告纠偏与归档（create visual test）。先做验收设计和场景编排，真人路径取证，按 ZZ 照做风标准生成，经准入、CDS 项目归档和线上打开验证后交付可达深链。只列人工清单、代码审查或离线诊断不构成正式验收。先电脑后手机，按实际时间和原速呈现操作、结果与问题等级，复核压缩后的播放器、字幕和页面文字是否清晰。"
 metadata:
-  version: 1.3.0
+  version: 1.3.1
 ---
 
 # 验收归档 v2 — 统一视觉验收全流水线
@@ -425,7 +425,8 @@ curl -sSLo /tmp/acceptance-scenario-orchestrator.zip "$PRD_AGENT_BASE/api/offici
    - 自动区分检查项归属：可回填项（`flow/*`、`regress/*`、`human/*` 及项目自定义判法）由本技能提交；程序托管项（`visual/*`、`mece/*`、`smoke/<screenId>`、`compare/*` 及 `type=image` 项）保留给 CDS 程序取证，避免触发 `program_capture_required`。
 2. **圈注像素框转 `0..1` 归一化 `marks` 与逐项回填**：
    - 在浏览器 driver 中使用 `box()` / `stepClick()` / `stepShot()` 或在单图工具 `annotate.mjs` 中传入 `--marks-out <json>`，自动把目标包围盒 `(px, py, pw, ph)` 相对视口 `(vw, vh)` 裁剪并量化为严格满足 `0 <= x,y <= 1`、`w > 0`、`h > 0`、`x + w <= 1`、`y + h <= 1` 的 `marks: [{ x, y, w, h }]` 写入 `manifest.json`。
-   - manifest 条目通过 `caseId`（或 `caseIds`、`slotId`）关联 `cases[]`，可选带 `assertionId`、`evidenceKind`、`actualText`（`equal` 断言实测文本）、`actualValue`（`number` 或数字型 `equal` 断言实测数值），也可通过 `--observations <json>` 传按 `caseId -> assertionId` 组织的观测值。
+   - 用 `shot(..., { caseId, assertionId })` 指明截图证明的检查项和断言。多人在同一画面取证时，指定给一项的图和圈注只归该项。确实共用一张图时用 `caseIds` 列出各检查项。单项内多条断言共用整图时省略 `assertionId`，仍需分别填写实测值。旧记录只给 `slotId` 且能唯一对应时可照常使用。出现 `ambiguous_slot` 时补上适用的检查项编号，出现 `missing_assertion_evidence` 时补查提示的断言。
+   - manifest 可带 `evidenceKind`、`actualText`（`equal` 断言实测文本）、`actualValue`（`number` 或数字型 `equal` 断言实测数值），也可通过 `--observations <json>` 传按 `caseId -> assertionId` 组织的观测值。
    - `archive_report.py` 先将截图上传到 `/api/reports/assets` 取得不可变 HTTPS URL，由 `scripts/design_acceptance_bridge.py` 组装**无凭据** `AcceptanceSubmission`（仅 `{ submissionId, evidence: [...] }`，每个 `AcceptanceEvidence` 仅含 `kind`、`url`、`assertionId`、`commit`、`caption`、`text`、`value`、`marks`）并逐项调用 `cdscli acceptance result <taskId> --case <caseId> --file <tmp.json>`。
    - 严格查判分离：`human/*`（`review` 判法）仅提交带 `url` 与非空 `marks` 的图片证据，进入 `judging` 状态由评审人独立判定，不预填通过/不通过结论。
 3. **正式报告归档与双向绑定（`archive_report.py` + `verify-open.mjs`）**：
