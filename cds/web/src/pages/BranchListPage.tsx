@@ -1,4 +1,5 @@
 import { followBranchConsole } from '@/hooks/useCdsEvents';
+import { subscribeActivityStream } from '@/lib/activityStream';
 import { watchStreamDeadline } from '@/lib/streamDeadline';
 import { reconnectDelayMs } from '@/lib/cdsReconnectPolicy';
 import { beginExperience, useExperienceReady, observeExperienceStream } from '@/lib/experience-diagnostics';
@@ -2816,18 +2817,11 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   useEffect(() => {
     if (pauseStream || (combineActivity && !separateActivity)) return;
     if (!canManageConsole) return;
-    const diagnostics = observeExperienceStream(apiUrl('/api/activity-stream'));
-    const source = new EventSource(diagnostics.url);
-    source.onopen = diagnostics.open;
-    source.onmessage = event => acceptActivity(diagnostics.frame(event.data, () => parseSseJson<ActivityEvent>(event)));
-    source.onerror = () => {
-      diagnostics.error();
-      // 2026-05-28 之前注释说 "let browser retry",但 Cloudflare 偶发 400 时
-      // 浏览器每 3s 重试会产生 400 风暴。改为单次 close 阻断,真断了由其他
-      // 拉取路径兜底(host-stats setInterval 还在跑)。
-      try { source.close(); } catch { /* tolerate */ }
-    };
-    return () => { diagnostics.stop(); source.close(); };
+    return subscribeActivityStream(
+      () => observeExperienceStream(apiUrl('/api/activity-stream')),
+      event => parseSseJson<ActivityEvent>(event),
+      acceptActivity,
+    );
   }, [canManageConsole, combineActivity, separateActivity, pauseStream, acceptActivity]);
 
   const allBranches = state.status === 'ok' ? state.branches : [];
