@@ -140,6 +140,58 @@ it.each([
   expect(api.start).toHaveBeenCalledOnce();
 });
 
+it.each(['未改', '已改', '明确拒绝'] as const)('首次读取早于受理，后续画布更新核对中断的提问（%s）', async state => {
+  const reply = await sendAndWaitForReceipt();
+  await reply(state === '明确拒绝' ? rejected : { success: false, error: { code: 'NETWORK_ERROR', message: '连接中断' } });
+  await current().open('t');
+  expect(current().draft).toBe('怎么写？');
+  if (state === '已改') current().patch({ draft: '重新问' });
+  api.get.mockResolvedValue({ success: true, data: {
+    tree: { id: 't' }, canEdit: true, nodes: [], materials: [], works: [],
+    messages: [{ role: 'user', text: '怎么写？', runId: 'new' }],
+  } });
+  await current().refresh();
+  const expected = state === '未改' ? '' : state === '已改' ? '重新问' : '怎么写？';
+  expect(current().draft).toBe(expected);
+  expect(readDraft(draftKey('t'))?.text ?? '').toBe(expected);
+  expect(api.start).toHaveBeenCalledOnce();
+});
+
+it.each(['已打开', '读取中'] as const)('切回原画布时才受理，主动读回结果（%s）', async state => {
+  const reply = await sendAndWaitForReceipt();
+  current().startNew();
+  const stale = await api.get('t');
+  let release!: () => void;
+  api.get.mockReturnValueOnce(new Promise(resolve => { release = () => resolve(stale); }));
+  const opened = current().open('t');
+  if (state === '已打开') { release(); await opened; }
+  api.get.mockResolvedValue({ success: true, data: { ...stale.data, messages: [{ role: 'user', text: '怎么写？', runId: 'new' }] } });
+  await reply(accepted);
+  release(); await opened;
+  expect(current().session.messages[0]?.runId).toBe('new');
+  expect(current().draft).toBe('');
+  expect(api.start).toHaveBeenCalledOnce();
+});
+
+it.each(['稍后落卡', '未受理', '已离开'])('首次读取还没有结果时仅短暂补读，%s', async state => {
+  const reply = await sendAndWaitForReceipt();
+  await reply({ success: false, error: { code: 'DISCONNECTED', message: '已断开' } });
+  vi.useFakeTimers();
+  try {
+    await current().open('t');
+    api.get.mockClear();
+    if (state === '稍后落卡') api.get.mockResolvedValue({ success: true, data: {
+      tree: { id: 't' }, canEdit: true, nodes: [], materials: [], works: [],
+      messages: [{ role: 'user', text: '怎么写？', runId: 'new' }],
+    } });
+    if (state === '已离开') current().startNew();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(api.get).toHaveBeenCalledTimes(state === '已离开' ? 0 : state === '未受理' ? 3 : 1);
+    expect(readDraft(draftKey('t'))?.text).toBe(state === '稍后落卡' ? undefined : '怎么写？');
+    expect(api.start).toHaveBeenCalledOnce();
+  } finally { vi.useRealTimers(); }
+});
+
 it.each([true, false])('新建画布后刷新，不能只凭已更新的标题清掉首页输入（有新方向 %s）', async landed => {
   const reply = await sendAndWaitForReceipt(true);
   api.get.mockResolvedValueOnce({ success: true, data: {

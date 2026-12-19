@@ -135,18 +135,32 @@ const workbench = create<Workbench>((set, get, api) => {
 
   async function refresh() {
     const { session } = get(), mine = generation;
-    if (!session.id) return;
+    if (!session.id || get().opening !== 'idle') return;
     const result = await getEmergenceTree(session.id);
     if (mine !== generation) return;
     /* 被删了，或者换了账号：回到首页，不留着看不到的内容 */
     if (!result.success) { if (result.error?.code === 'NOT_FOUND') get().startNew(); return; }
+    const next = toSession(result.data);
+    const { pending, questionSent } = reconcileSubmissions(next);
     set((state) => {
-      const next = toSession(result.data);
       /* 快照比详情新时，正在写的那一条以快照为准，免得往回跳 */
       const live = state.session.run;
-      return { session: { ...next, run: next.run && live?.id === next.run.id && live.revision > next.run.revision ? live : next.run } };
+      return {
+        session: { ...next, run: next.run && live?.id === next.run.id && live.revision > next.run.revision ? live : next.run },
+        draft: questionSent ? '' : state.draft,
+        view: !state.session.directions.length && next.directions.length ? 'map' : state.view,
+      };
     });
     follow();
+    return pending;
+  }
+
+  // 整页刷新后旧请求已断开。只对尚无回执的画布短暂补读，绝不重发，切走即停。
+  async function catchUp(mine: number) {
+    for (const delay of [800, 1600, 3200]) {
+      await new Promise(resolve => window.setTimeout(resolve, delay));
+      if (mine !== generation || submitting || active(get().session.run) || !await refresh()) return;
+    }
   }
 
   function follow() {
@@ -217,7 +231,10 @@ const workbench = create<Workbench>((set, get, api) => {
         writeDraft(draftKey(treeId), { text: '' });
         if (get().session.id === treeId) set({ draft: '' });
       }
-      if (mine !== generation) return result.success;
+      if (mine !== generation) {
+        if (result.success && result.data.treeId === treeId && get().session.id === treeId) await refresh();
+        return result.success;
+      }
       if (!result.success) { fail(result.error?.message); if (result.error?.code === 'EMERGENCE_BUSY') await refresh(); return false; }
       /* 已经有方向的再涌现一次，服务端另开了一棵，跟过去 */
       const run = result.data.run;
@@ -254,7 +271,7 @@ const workbench = create<Workbench>((set, get, api) => {
     },
     setExpandAll: (on) => { set({ expandAll: on }); try { localStorage.setItem(EXPAND_KEY, on ? '1' : '0'); } catch { /* 存不下就只管这一次 */ } },
     keep: async (nodeId, on) => { await get().editNode(nodeId, { kept: on }); },
-    refresh,
+    refresh: async () => { await refresh(); },
     loadHistory: async () => {
       const result = await listEmergenceTrees(1, 6);
       if (result.success) set({ history: result.data.items, historyError: undefined });
@@ -265,7 +282,10 @@ const workbench = create<Workbench>((set, get, api) => {
       leave();
       const mine = generation;
       set({ session: { ...EMPTY, id: treeId }, opening: 'loading', view: 'discussion', selected: undefined, reading: undefined, lit: undefined, setup: undefined, draft: '', note: '', settling: false, bagOpen: false, armed: undefined, focusProbe: undefined, trying: undefined });
-      const result = await getEmergenceTree(treeId);
+      const waiting = submitting;
+      let result = await getEmergenceTree(treeId);
+      // 同一画布的回执先于打开请求返回时，首次读取的内容可能已经过期。
+      if (mine === generation && waiting?.tree === treeId && waiting !== submitting) result = await getEmergenceTree(treeId);
       if (mine !== generation) return;
       if (!result.success) {
         set({
@@ -276,13 +296,14 @@ const workbench = create<Workbench>((set, get, api) => {
         return;
       }
       const session = toSession(result.data);
-      reconcileSubmissions(session);
+      const { pending } = reconcileSubmissions(session);
       const draft = session.canEdit ? question(session.id) : '';
       const map = session.directions.length > 0 && !(at?.discussion && draft);
       const node = at?.node;
       const found = node === ORIGIN ? Boolean(session.origin) : session.directions.some(d => d.id === node);
       set({ session, draft, opening: 'idle', view: map ? 'map' : 'discussion', selected: found ? node : undefined });
       follow();
+      if (pending && !submitting) void catchUp(mine);
     },
     startNew: () => {
       leave();

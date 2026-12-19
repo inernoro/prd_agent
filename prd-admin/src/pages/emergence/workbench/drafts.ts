@@ -80,10 +80,10 @@ export function markSubmission(s: Session, input: StartEmergenceRunInput) {
   };
 }
 
-/** 刷新中断了回执时，仅在首次打开同一画布时核对。没有新证据就保留输入，绝不自动重发。 */
+/** 第一次取回画布可能早于受理。保留待核对的原稿，直到有新证据，或用户改写了它。 */
 export function reconcileSubmissions(s: Session) {
-  const base = prefix(s.id);
-  if (!base || !s.canEdit || !s.id) return;
+  const base = prefix(s.id), result = { pending: false, questionSent: false };
+  if (!base || !s.canEdit || !s.id) return result;
   try {
     for (const key of Object.keys(sessionStorage)) {
       if (!key.startsWith(base)) continue;
@@ -92,10 +92,13 @@ export function reconcileSubmissions(s: Session) {
       const { draft, action, before } = entry;
       const node = key.slice(base.length);
       const accepted = [...matchingRuns(s, action, node, draft)].some(id => !before.includes(id));
-      writeDraft(key, accepted ? { text: '' } : draft);
-      if (accepted && node) panelDrafts.setState(fields => new Map(fields).set(key, { text: '' }), true);
+      if (!accepted) { result.pending = true; continue; }
+      writeDraft(key, { text: '' });
+      if (node) panelDrafts.setState(fields => new Map(fields).set(key, { text: '' }), true);
+      else result.questionSent = true;
     }
   } catch { /* 读不到就不清稿，仍能打开画布 */ }
+  return result;
 }
 
 export function forgetTreeDrafts(tree: string) {
