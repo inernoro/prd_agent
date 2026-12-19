@@ -1,5 +1,6 @@
 import type { BranchOperationCoordinator } from './branch-operation-coordinator.js';
 import { scheduleArtifactRecheck } from './artifact-admission-wait.js';
+import { isArtifactConflict } from './artifact-conflict.js';
 import { diagnoseCiImage, mapArtifactProducer } from './ci-image-diagnosis.js';
 import { resolveEffectiveProfile } from './container.js';
 import { isSelfUpdateDraining } from './deploy-drain.js';
@@ -36,7 +37,8 @@ function receiptTarget(state: Projects, { pending, input }: Waiter) {
   const sha = admission?.targetCommitSha;
   if (request.trigger !== 'manual' || !request.commitPinned || !sha || !/^[a-f0-9]{40}$/.test(sha)
     || request.commitSha?.toLowerCase() !== sha || input.targetCommitSha?.toLowerCase() !== sha
-    || admission?.state !== 'waiting' || admission.reason !== 'missing' || !admission.profileIds?.length) return;
+    || admission?.state !== 'waiting' || (admission.reason !== 'missing' && !isArtifactConflict(admission))
+    || !admission.profileIds?.length) return;
   const branch = state.getBranch(pending.branchId);
   const projectId = request.projectId || 'default';
   const project = state.getProject(projectId);
@@ -97,7 +99,10 @@ export function createArtifactReceiptCheck(deps: {
         if (diagnosis.ciDiagnosis?.code !== 'result_unsynced' || diagnosis.ciDiagnosis.targetSha !== target.targetSha
           || diagnosis.ciWorkflowConclusion !== 'success' || !diagnosis.ciWorkflowRunUrl || !current()) return;
         // 与签名回执共用运行 URL 和代次去重。只有原准入完整复核通过才可领取。
-        scheduleArtifactRecheck(coordinator, pending, diagnosis.ciWorkflowRunUrl);
+        const [latest] = coordinator.getArtifactWaiters(1, 0, { keys });
+        if (latest && latest.input.artifactAdmission?.conflictWait?.receipt !== diagnosis.ciWorkflowRunUrl) {
+          scheduleArtifactRecheck(coordinator, pending, diagnosis.ciWorkflowRunUrl);
+        }
       }));
     } finally { running = false; }
   };
