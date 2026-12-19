@@ -14,6 +14,7 @@ import { WorkThumb } from '../pieces';
 import { ScopePicker } from '../ScopePicker';
 import { useWorkbench } from '../store';
 import { PanelDrafts } from '../panelDrafts';
+import { useAuthStore } from '@/stores/authStore';
 
 const api = vi.hoisted(() => ({ stores: vi.fn(), entries: vi.fn(), material: vi.fn(), trees: vi.fn(), lenses: vi.fn() }));
 vi.mock('@/services', async (load) => ({ ...await load<object>(), readEmergenceMaterial: api.material, listEmergenceTrees: api.trees, listEmergenceLenses: api.lenses }));
@@ -132,9 +133,12 @@ it('未发的追问跟着账号、画布和卡片，失败不清空，成功只�
     id, parentId: 'origin', title: id, description: '主标题\n\n第一张卡', unknown: '', task: '', audience: '',
     refs: [], notes: [], inherited: [], status: 'idea', value: 3, difficulty: 2,
   }));
-  const pick = (card?: Direction, user = 'u') => show(<PanelDrafts key={user}>
-    {card && <DirectionPanel key={card.id} direction={card} onClose={vi.fn()} />}
-  </PanelDrafts>);
+  const pick = (card?: Direction, user = 'u') => {
+    useAuthStore.setState({ user: { userId: user, username: user, displayName: user, role: 'QA' } });
+    return show(<PanelDrafts key={user}>
+      {card && <DirectionPanel key={card.id} direction={card} onClose={vi.fn()} />}
+    </PanelDrafts>);
+  };
   const read = () => $<HTMLInputElement>('note-text')!.value;
   const type = (text: string) => act(async () => {
     const input = $('note-text')!;
@@ -151,13 +155,18 @@ it('未发的追问跟着账号、画布和卡片，失败不清空，成功只�
     expect(read()).toBe('');
     await type('这条单独留着');
     await pick();
+    await show(null);
     await pick(cards[0]);
+    expect(grow).not.toHaveBeenCalled();
+    expect(keepNote).not.toHaveBeenCalled();
     expect(read()).toBe('先写四张卡');
     expect($('note-limit')!.getAttribute('aria-pressed')).toBe('true');
     await click('say-go');
     expect(grow).toHaveBeenCalledWith({ kind: 'explore', nodeId: 'a', prompt: '先写四张卡', promptKind: 'limit' });
     expect(read()).toBe('先写四张卡');
     await click('note-keep');
+    await show(null);
+    await pick(cards[0]);
     expect(read()).toBe('先写四张卡');
     await act(async () => useWorkbench.setState({ session: { ...session(), id: 'other' } }));
     expect(read()).toBe('');
@@ -167,20 +176,38 @@ it('未发的追问跟着账号、画布和卡片，失败不清空，成功只�
     grow.mockReturnValueOnce(new Promise<boolean>(done => { resolve = done; }));
     await click('say-go');
     await type('发出后接着写');
+    await type('先写四张卡');
+    await pick(cards[1]);
     await act(async () => resolve(true));
-    expect(read()).toBe('发出后接着写');
+    await show(null);
+    await pick(cards[0]);
+    expect(read()).toBe('先写四张卡');
+    await type('发出后接着写');
     grow.mockResolvedValue(true);
     await click('note-tip');
     expect(read()).toBe('发出后接着写');
     await click('say-go');
+    await show(null);
+    await pick(cards[0]);
     expect(read()).toBe('');
+    expect($('note-limit')!.getAttribute('aria-pressed')).toBe('false');
     await pick(cards[1]);
     expect(read()).toBe('这条单独留着');
     await pick(cards[1], 'other-user');
     expect(read()).toBe('');
+    await pick(cards[1]);
+    await click('note-must');
+    keepNote.mockResolvedValue(true);
+    await click('note-keep');
+    await show(null);
+    await pick(cards[1]);
+    expect(read()).toBe('');
+    expect($('note-must')!.getAttribute('aria-pressed')).toBe('false');
   } finally {
     await act(async () => { root.render(null); });
     useWorkbench.setState(initial);
+    useAuthStore.setState({ user: null });
+    sessionStorage.clear();
   }
 });
 

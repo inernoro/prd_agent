@@ -10,6 +10,8 @@ import {
 } from '@/services';
 import type { EmergenceDrive, EmergenceLens, EmergenceLensKind, EmergenceNoteKind, EmergenceRef, EmergenceRun, EmergenceTreeSummary, EmergenceWork, EmergenceWorkKind, StartEmergenceRunInput, UpdateEmergenceNodeInput } from '@/services/contracts/emergence';
 import { toast } from '@/lib/toast';
+import { registerLogoutReset } from '@/stores/authStore';
+import { draftKey, forgetTreeDrafts, readDraft, writeDraft } from './drafts';
 import type { LensDraft } from './lens';
 import { gathered, ORIGIN, refKey, toSession, type Session } from './model';
 
@@ -72,7 +74,7 @@ type Workbench = {
   /** 收进或拿出「好想法」袋子 */
   keep: (nodeId: string, on: boolean) => Promise<void>;
   loadHistory: () => Promise<void>;
-  open: (treeId: string, at?: { node?: string }) => Promise<void>;
+  open: (treeId: string, at?: { node?: string; discussion?: boolean }) => Promise<void>;
   startNew: () => void;
   refresh: () => Promise<void>;
   addMaterials: (entryIds: string[]) => Promise<boolean>;
@@ -109,10 +111,22 @@ type Workbench = {
   remove: (treeId: string) => Promise<boolean>;
 };
 
-const workbench = create<Workbench>((set, get) => {
+const question = (tree: string) => readDraft(draftKey(tree))?.text ?? '';
+const workbench = create<Workbench>((set, get, api) => {
   let watching: { id: string; abort: AbortController } | undefined;
   /** 换了一次涌现以后，上一次迟到的结果不许盖过来 */
   let generation = 0;
+  // 同样的文字也可能是用户在发送后重新输入的。
+  let questionVersion = 0;
+  const leave = () => {
+    generation += 1;
+    watching?.abort.abort();
+    watching = undefined;
+  };
+  registerLogoutReset(() => {
+    leave();
+    set(api.getInitialState(), true);
+  });
   /** 正在存的试用结果。写回方向前先等它们存完 */
   let marking: Promise<unknown> = Promise.resolve();
 
@@ -169,27 +183,46 @@ const workbench = create<Workbench>((set, get) => {
 
   /** 第一次真正放进东西时才在服务端开一次，只是打开页面看看不留痕迹 */
   async function ensureTree() {
-    const { session } = get();
+    const { session } = get(), mine = generation;
     if (session.id) return session.id;
     const result = await createEmergenceTree({ injectSystemCapabilities: session.system });
+    if (mine !== generation) return undefined;
     if (!result.success) { fail(result.error?.message); return undefined; }
+    // 选材料或第一次提交才有画布编号。把首页输入一起带走，提交被拒时还可接着改。
+    const text = get().draft;
+    if (text) {
+      writeDraft(draftKey(result.data.tree.id), { text });
+      writeDraft(draftKey(''), { text: '' });
+    }
     set((state) => ({ session: { ...state.session, id: result.data.tree.id } }));
     return result.data.tree.id;
   }
 
   async function start(input: StartEmergenceRunInput) {
     if (get().busy || active(get().session.run)) return false;
+    const mine = generation, version = questionVersion;
     set({ busy: true });
     try {
       const treeId = await ensureTree();
       if (!treeId) return false;
       const result = await startEmergenceRun(treeId, input, crypto.randomUUID());
+      if (mine !== generation) return result.success;
       if (!result.success) { fail(result.error?.message); if (result.error?.code === 'EMERGENCE_BUSY') await refresh(); return false; }
+      if ((input.kind === 'launch' || input.kind === 'discuss') && version === questionVersion) {
+        writeDraft(draftKey(treeId), { text: '' });
+        set({ draft: '' });
+      }
       /* 已经有方向的再涌现一次，服务端另开了一棵，跟过去 */
       const run = result.data.run;
       /* 问过的：服务端没有再跑，直接打开上次的结果 */
       if (!run) { await refresh(); set({ focusProbe: result.data.probeId }); return true; }
-      if (result.data.treeId !== treeId) { generation += 1; set((state) => ({ session: { ...state.session, id: result.data.treeId, directions: [], works: [], origin: undefined }, selected: undefined })); }
+      if (result.data.treeId !== treeId) {
+        leave();
+        set((state) => ({
+          session: { ...state.session, id: result.data.treeId, directions: [], works: [], origin: undefined },
+          selected: undefined, draft: question(result.data.treeId),
+        }));
+      }
       set((state) => ({ session: { ...state.session, run } }));
       await refresh();
       return true;
@@ -200,7 +233,13 @@ const workbench = create<Workbench>((set, get) => {
     session: EMPTY, opening: 'idle', missingReason: '', view: 'discussion', draft: '', note: '', busy: false, settling: false, pinned: [], deck: '关键假设',
     expandAll: readExpandAll(), bagOpen: false,
 
-    patch: (change) => set(change),
+    patch: (change) => {
+      if (change.draft !== undefined) {
+        questionVersion++;
+        writeDraft(draftKey(get().session.id), { text: change.draft });
+      }
+      set(change);
+    },
     setExpandAll: (on) => { set({ expandAll: on }); try { localStorage.setItem(EXPAND_KEY, on ? '1' : '0'); } catch { /* 存不下就只管这一次 */ } },
     keep: async (nodeId, on) => { await get().editNode(nodeId, { kept: on }); },
     refresh,
@@ -211,19 +250,23 @@ const workbench = create<Workbench>((set, get) => {
       else set((s) => ({ historyError: s.history ? undefined : result.error?.message ?? '最近涌现暂时读不出来' }));
     },
     open: async (treeId, at) => {
-      const mine = ++generation;
-      watching?.abort.abort(); watching = undefined;
+      leave();
+      const mine = generation;
       set({ session: { ...EMPTY, id: treeId }, opening: 'loading', view: 'discussion', selected: undefined, reading: undefined, lit: undefined, setup: undefined, draft: '', note: '', settling: false, bagOpen: false, armed: undefined, focusProbe: undefined, trying: undefined });
       const result = await getEmergenceTree(treeId);
       if (mine !== generation) return;
       if (!result.success) { set({ session: EMPTY, opening: 'missing', missingReason: result.error?.message ?? '这次涌现打不开，请稍后再试', missingId: result.error?.code === 'NOT_FOUND' ? undefined : treeId }); return; }
       const session = toSession(result.data);
-      set({ session, opening: 'idle', view: session.directions.length ? 'map' : 'discussion', selected: session.directions.some((d) => d.id === at?.node) ? at!.node : undefined });
+      const draft = session.canEdit ? question(session.id) : '';
+      const map = session.directions.length > 0 && !(at?.discussion && draft);
+      const node = at?.node;
+      const found = node === ORIGIN ? Boolean(session.origin) : session.directions.some(d => d.id === node);
+      set({ session, draft, opening: 'idle', view: map ? 'map' : 'discussion', selected: found ? node : undefined });
       follow();
     },
     startNew: () => {
-      generation += 1; watching?.abort.abort(); watching = undefined;
-      set({ session: EMPTY, opening: 'idle', view: 'discussion', selected: undefined, reading: undefined, lit: undefined, setup: undefined, draft: '', note: '', settling: false, bagOpen: false, armed: undefined, focusProbe: undefined, trying: undefined });
+      leave();
+      set({ session: EMPTY, opening: 'idle', view: 'discussion', selected: undefined, reading: undefined, lit: undefined, setup: undefined, draft: question(''), note: '', settling: false, bagOpen: false, armed: undefined, focusProbe: undefined, trying: undefined });
     },
 
     addMaterials: async (entryIds) => {
@@ -276,13 +319,14 @@ const workbench = create<Workbench>((set, get) => {
       if (!prompt) return;
       set({ reading: undefined });
       /* 话先留在输入框里，真的开始了再清，没发出去不用重打 */
-      if (await start({ kind: 'discuss', prompt })) set({ draft: '' });
+      await start({ kind: 'discuss', prompt });
     },
     launch: async () => {
-      const { setup, session } = get();
+      const { setup, session, draft } = get();
       const picked = gathered(session).map(refKey).filter((key) => !setup?.off.includes(key));
-      set({ reading: undefined, settling: false });
-      await start({ kind: 'launch', picked, focus: session.focus });
+      const focus = draft.trim();
+      set({ reading: undefined, settling: false, session: { ...session, focus } });
+      await start({ kind: 'launch', picked, focus });
     },
     grow: start,
     stop: async () => {
@@ -402,12 +446,16 @@ const workbench = create<Workbench>((set, get) => {
     remove: async (treeId) => {
       const result = await deleteEmergenceTree(treeId);
       if (!result.success) { fail(result.error?.message); return false; }
+      forgetTreeDrafts(treeId);
       set((s) => ({ history: s.history?.filter((h) => h.id !== treeId) }));
       if (get().session.id === treeId) get().startNew();
       return true;
     },
   };
 });
+
+// 空白初始状态还用于登出重置、首页缩略图，不能带上当前账号的草稿。
+workbench.setState({ draft: question('') });
 
 /** 截图用同一张画布，但不能把首页或用户正在看的画布切到另一棵树。 */
 export const CanvasWorkbench = createContext<StoreApi<Workbench> | null>(null);

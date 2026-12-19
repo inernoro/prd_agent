@@ -590,6 +590,68 @@ test('桌面上建议的问题放不下就换行，每一条都完整', async ({
   await installEmergenceFixture(page); await home(page); await threeSources(page);
   expect(await page.locator(id('suggestion')).evaluateAll((list) => list.map((b) => { const r = b.getBoundingClientRect(), box = b.closest('.emw-compose')!.getBoundingClientRect(); return r.left >= box.left && r.right <= box.right; }))).toEqual([true, true, true]);
 });
+test.describe('刷新恢复涌现草稿', () => {
+  test.use({ viewport: { width: 1280, height: 720 }, contextOptions: { reducedMotion: 'reduce' } });
+  test.beforeEach(async ({ page }) => { await installEmergenceFixture(page); });
+
+  test('首页的原句保留到受理，讨论和画布互不串稿', async ({ page }) => {
+    const question = page.getByTestId('question');
+    await home(page);
+    await question.fill('写四项方案首页，怎么写？');
+    await page.reload();
+    await expect(question).toHaveValue('写四项方案首页，怎么写？');
+    await page.goto('/emergence?tree=t-map');
+    await page.getByTestId('back-to-talk').click();
+    await expect(question).toHaveValue('');
+    await question.fill('  换一种表述\n保留第二行  ');
+    await page.reload();
+    await expect(question).toHaveValue('  换一种表述\n保留第二行  ');
+    await question.clear();
+    await home(page);
+    await expect(question).toHaveValue('写四项方案首页，怎么写？');
+    await page.getByTestId('compose-launch').click();
+    await page.waitForSelector(id('direction-map'), { timeout: 20000 });
+    await home(page);
+    await expect(question).toHaveValue('');
+  });
+
+  test('不同方向和目标各留一份，重载不生成、不记下，收起和手动清空也生效', async ({ page }) => {
+    const writes: string[] = [];
+    page.on('request', req => {
+      if (req.method() !== 'GET' && /\/api\/emergence\/(trees\/[^/]+\/runs|nodes\/[^/]+)$/.test(new URL(req.url()).pathname)) writes.push(req.method());
+    });
+    const input = page.getByTestId('note-text');
+    const choose = (key: string) => page.locator(`[data-testid="direction-card"][data-id="${key}"] h3`).click();
+    await page.goto('/emergence?tree=t-map');
+    await choose('a');
+    await input.fill('怎么写？');
+    await choose('c');
+    await input.fill('先写一个真实案例');
+    await page.getByTestId('note-limit').click();
+    await page.reload();
+    await expect(input).toHaveValue('先写一个真实案例');
+    await expect(page.getByTestId('note-limit')).toHaveAttribute('aria-pressed', 'true');
+    await choose('a');
+    await expect(input).toHaveValue('怎么写？');
+    await expect(page.getByTestId('note-limit')).toHaveAttribute('aria-pressed', 'false');
+    await input.clear();
+    await page.getByTestId('sun').click();
+    const wish = page.getByTestId('root-wish');
+    await wish.fill('补一个场景');
+    await page.reload();
+    await expect(wish).toHaveValue('补一个场景');
+    await page.getByRole('button', { name: '收起目标' }).click();
+    await page.reload();
+    await expect(page.getByTestId('direction-map')).toBeVisible();
+    await expect(wish).toHaveCount(0);
+    await choose('a');
+    await expect(input).toHaveValue('');
+    await choose('c');
+    await expect(input).toHaveValue('先写一个真实案例');
+    expect(writes).toEqual([]);
+  });
+});
+
 for (const [width, height] of [[320, 568], [390, 844], [430, 932]]) test.describe(`手机涌现首屏 ${width}`, () => {
   test.use({ viewport: { width, height }, hasTouch: true, isMobile: true, contextOptions: { reducedMotion: 'reduce' } });
   test('第十条收起后仍在原位，往返和提交被拒都保留草稿', async ({ page }) => {
@@ -628,6 +690,9 @@ for (const [width, height] of [[320, 568], [390, 844], [430, 932]]) test.describ
     await expect(limit).toHaveAttribute('aria-pressed', 'true');
     await Promise.all([page.waitForResponse('**/trees/t-deep/runs'), page.getByTestId('say-go').tap()]);
     await expect(page.getByTestId('say-go')).toBeEnabled();
+    await expect(input).toHaveValue('手机上四项怎么写？');
+    await expect(limit).toHaveAttribute('aria-pressed', 'true');
+    await page.reload();
     await expect(input).toHaveValue('手机上四项怎么写？');
     await expect(limit).toHaveAttribute('aria-pressed', 'true');
     await close.tap();
