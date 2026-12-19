@@ -122,12 +122,8 @@ export function describeCaptureChips(input: {
 }): CaptureChip[] {
   const persisted = input.vaultPersisted !== false;
   const chips: CaptureChip[] = persisted
-    // 本机保险箱在录音开始那一刻就生效，所以「无丢失」不依赖网络是否可用。
-    ? [{ key: 'guarded', label: '已保护 · 无丢失', tone: 'success', icon: 'shield' }]
-    /*
-      落不住盘就不许说「无丢失」。这一档只承诺「还在录」，并把用户唯一能做的事说清楚：
-      别关这一页。上传那条链路仍然照常展示——它是这一档里真正的活路。
-    */
+    // 只说明已收到的分片。系统挂起麦克风时，未采集的声音无法由本机存储保证。
+    ? [{ key: 'guarded', label: input.localBytes ? '已保护收到的录音分片' : '正在准备保存', tone: 'success', icon: 'shield' }]
     : [{ key: 'guarded', label: '本机存不下 · 请勿关闭本页', tone: 'warning', icon: 'shield' }];
   if (input.localBytes > 0 && persisted) {
     chips.push({
@@ -222,7 +218,7 @@ export function recordingSyncSummary(input: Parameters<typeof describeCaptureChi
     return { warning: true, text: protection === 'local' ? '本机保存和上传异常，请勿关闭' : '本机保存异常，请勿关闭' };
   }
   if (protection === 'local') {
-    return { warning: true, text: localBytes ? '暂存本机 · 结束后补传' : '实时上传不可用，请勿关闭' };
+    return { warning: true, text: localBytes ? '暂存本机 · 联网后补传' : '实时上传不可用，请勿关闭' };
   }
   if (!localBytes) return { text: '正在准备保存' };
   if (protection === 'pending') return { text: '本机已保存 · 正在连接云端' };

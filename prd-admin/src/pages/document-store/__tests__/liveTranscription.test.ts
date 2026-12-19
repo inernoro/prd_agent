@@ -226,6 +226,15 @@ describe('实时转写终态竞态', () => {
     return { socket, states, webSocket: MockWebSocket.latest! };
   };
 
+  it('等待最后一句时断网关闭，立即结束等待，交给完整录音补转写', async () => {
+    const { socket, webSocket } = createSocket();
+    webSocket.open();
+    const finishing = socket.finish();
+    socket.close();
+    await expect(finishing).resolves.toMatchObject({ type: 'degraded' });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('连接中断后自动建立新会话并继续发送后续音频', async () => {
     const { socket, webSocket } = createSocket();
     webSocket.open();

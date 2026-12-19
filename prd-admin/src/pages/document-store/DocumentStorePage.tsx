@@ -202,6 +202,8 @@ import { systemDialog } from '@/lib/systemDialog';
 import { SubscriptionDetailDrawer } from './SubscriptionDetailDrawer';
 import { SubtitleGenerationDrawer } from './SubtitleGenerationDrawer';
 import { TranscribeFlowDrawer } from './TranscribeFlowDrawer';
+import { Dialog } from '@/components/ui/Dialog';
+import { formatCapturedSize } from './recordingCaptureView';
 import { RecordAudioSheet } from './RecordAudioSheet';
 import {
   decideUploadedRecordingFollowUp,
@@ -223,6 +225,7 @@ import {
   vaultClearServerCompletion,
   vaultDeleteSession,
   vaultListSessions,
+  type VaultSessionMeta,
   vaultLoadSessionFile,
 } from './recordingVault';
 import { ReprocessChatDrawer, saveActiveShortVideoRun } from './ReprocessChatDrawer';
@@ -1285,6 +1288,21 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
   }, [currentUserId, selectedEntryId, watchBackgroundTranscription]);
   // 保险箱恢复只在进页时检查一次
   const vaultCheckedRef = useRef(false);
+  const [draftRecordings, setDraftRecordings] = useState<VaultSessionMeta[]>([]);
+  const [restoringRecording, setRestoringRecording] = useState(false);
+  const restoreRecording = async (draft: VaultSessionMeta) => {
+    if (restoringRecording) return;
+    setRestoringRecording(true);
+    const file = await vaultLoadSessionFile(draft.id);
+    setRestoringRecording(false);
+    if (!file || file.size !== draft.bytes) {
+      toast.error('未能完整读取录音', '请重新进入本库再试，本机草稿已保留');
+      return;
+    }
+    setDraftRecordings([]);
+    setTranscribeFlow({ file, title: file.name, vaultSessionId: draft.id, isNewRecording: true });
+    transcribeFlowOpenRef.current = true;
+  };
 
   // 进页检查录音保险箱：上次录音若因断网/崩溃/忘关没有完成上传，提示恢复并转录（不丢数据）
   useEffect(() => {
@@ -1348,29 +1366,8 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
         delete recoverable.serverUploadSessionId;
         sessions.push(recoverable);
       }
-      if (sessions.length === 0) return;
-      const latest = sessions[0];
-      const d = new Date(latest.startedAt);
-      const p = (n: number) => String(n).padStart(2, '0');
-      const when = `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-      const sizeMb = Math.max(0.1, latest.bytes / 1024 / 1024).toFixed(1);
-      const ok = await systemDialog.confirm({
-        title: '发现未完成的录音',
-        message: `上次有一段录音（${when} 开始，约 ${sizeMb}MB）没有完成上传。要恢复并转录成笔记吗？`,
-        confirmText: '恢复并转录',
-        cancelText: '丢弃',
-      });
-      if (ok) {
-        const file = await vaultLoadSessionFile(latest.id);
-        if (file) {
-          setTranscribeFlow({ file, title: file.name, vaultSessionId: latest.id, isNewRecording: true });
-          transcribeFlowOpenRef.current = true;
-        }
-        // 本库更老的滞留会话一并清理，只恢复最新一段（避免弹窗轰炸）
-        for (const s of sessions.slice(1)) void vaultDeleteSession(s.id);
-      } else {
-        for (const s of sessions) void vaultDeleteSession(s.id);
-      }
+      // 关闭提示或恢复其中一段都不能删除其他草稿。每段在自己的上传成功后清理。
+      setDraftRecordings(sessions);
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -2950,6 +2947,27 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
           />
         )}
       </AnimatePresence>
+
+      <Dialog
+        open={draftRecordings.length > 0 && !showRecorder && !transcribeFlow && initialAction?.action !== 'record'}
+        onOpenChange={open => { if (!open && !restoringRecording) setDraftRecordings([]); }}
+        title="发现未完成的录音"
+        description="录音在本机保留 7 天。可逐条恢复，关闭后下次进本库仍可处理。"
+        content={<div className="flex flex-col gap-3">
+          {draftRecordings.map(draft => (
+            <div key={draft.id} className="flex items-center justify-between gap-3">
+              <div className="min-w-0 tabular-nums">
+                <p className="text-sm font-medium text-token-primary">{new Date(draft.startedAt).toLocaleString('zh-CN')}</p>
+                <p className="text-xs text-token-muted">{formatCapturedSize(draft.bytes)}</p>
+              </div>
+              <Button variant="secondary" disabled={restoringRecording}
+                onClick={() => void restoreRecording(draft)}>恢复并转录</Button>
+            </div>
+          ))}
+        </div>}
+        actions={<Button variant="ghost" disabled={restoringRecording}
+          onClick={() => setDraftRecordings([])}>暂不处理</Button>}
+      />
 
       {/* 「录音转笔记」现场录音：MediaRecorder 录音 → 产出 File → 进入下方转录全链路；
           无权限/不支持/已有文件时兜底走 audioInputRef 文件选择 */}

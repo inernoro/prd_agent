@@ -396,6 +396,8 @@ export class LiveTranscriptionSocket {
 
   close(): void {
     this.intentionallyClosing = true;
+    // 断网可能发生在 finish 正等待最后一句时，立即解除等待并改用完整录音。
+    if (this.terminalWaiters.length) this.resolveTerminal({ type: 'degraded', message: '实时转写中断，结束后自动补转写' });
     this.onRetryScheduled(null);
     if (this.reconnectTimer != null) {
       window.clearTimeout(this.reconnectTimer);

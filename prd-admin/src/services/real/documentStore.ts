@@ -321,7 +321,7 @@ export type RecordingUploadSession = {
 export async function startRecordingUpload(storeId: string, fileName: string, mimeType: string) {
   return await apiRequest<RecordingUploadSession>(
     api.documentStore.entries.recordingUploadStart(storeId),
-    { method: 'POST', body: { fileName, mimeType } },
+    { method: 'POST', body: { fileName, mimeType }, timeoutMs: 15_000 },
   );
 }
 
@@ -329,29 +329,40 @@ export async function startRecordingUpload(storeId: string, fileName: string, mi
 export async function appendRecordingUploadChunk(sessionId: string, index: number, chunk: Blob) {
   const { useAuthStore } = await import('@/stores/authStore');
   const token = useAuthStore.getState().token;
-  const res = await fetch(api.documentStore.entries.recordingUploadChunk(sessionId, index), {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/octet-stream',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: chunk,
-  });
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    return { success: false, data: null as never, error: { code: 'CHUNK_UPLOAD_FAILED', message: documentUploadFailureMessage(text) } } as import('@/types/api').ApiResponse<{
+  // 弱网可能只挂起请求而不报错。中断后由录音队列按原会话、原序号重传。
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const timeout = window.setTimeout(abort, 15_000);
+  window.addEventListener('offline', abort);
+  try {
+    const res = await fetch(api.documentStore.entries.recordingUploadChunk(sessionId, index), {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: await chunk.arrayBuffer(),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      return { success: false, data: null as never, error: { code: 'CHUNK_UPLOAD_FAILED', message: documentUploadFailureMessage(text) } } as import('@/types/api').ApiResponse<{
+        accepted: boolean;
+        duplicate: boolean;
+        nextChunkIndex: number;
+        uploadedBytes: number;
+      }>;
+    }
+    return await res.json() as import('@/types/api').ApiResponse<{
       accepted: boolean;
       duplicate: boolean;
       nextChunkIndex: number;
       uploadedBytes: number;
     }>;
+  } finally {
+    window.clearTimeout(timeout);
+    window.removeEventListener('offline', abort);
   }
-  return await res.json() as import('@/types/api').ApiResponse<{
-    accepted: boolean;
-    duplicate: boolean;
-    nextChunkIndex: number;
-    uploadedBytes: number;
-  }>;
 }
 
 /** 合并已确认分片并创建正常音频条目。重复调用会返回同一条目。 */

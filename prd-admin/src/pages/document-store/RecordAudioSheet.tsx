@@ -29,6 +29,7 @@ import {
   vaultUpdateSessionStore,
 } from './recordingVault';
 import { recordingExtension, selectRecordingMimeType } from './recordingMedia';
+import { flushRecording, keepRecordingScreenAwake, RecordingUploadBuffer } from './recordingContinuity';
 import { describeMicHealth } from './recordingCompletionView';
 import {
   advanceLiveSentenceLog,
@@ -92,7 +93,6 @@ type RecState = 'requesting' | 'recording' | 'paused' | 'finalizing' | 'unavaila
 
 /** 后端单文件上限 20MB；录到接近上限时自动收尾，避免上传被拒 */
 const MAX_BYTES = 19 * 1024 * 1024;
-const TRANSPORT_CHUNK_BYTES = 512 * 1024;
 const MAX_UNCERTAIN_COMPLETION_ATTEMPTS = 32;
 const MAX_SERVER_OWNED_COMPLETION_ATTEMPTS = 24;
 const MAX_FOREGROUND_COMPLETION_WAIT_MS = 45_000;
@@ -253,6 +253,7 @@ export function RecordAudioSheet({
    * 而分片其实只在内存里，刷新或关页就没了（Codex P1）。
    */
   const [vaultPersisted, setVaultPersisted] = useState(true);
+  const vaultMetadataFailed = useRef(false);
   const [panel, setPanel] = useState<'more' | 'status' | 'discard' | 'pick' | 'finish' | null>(null);
   const [marks, setMarks] = useState<RecordingMark[]>([]);
   /** 这次录音将来的名字（录音 YYYY-MM-DD HH-mm）：顶栏归属那一行的第二段 */
@@ -308,7 +309,7 @@ export function RecordAudioSheet({
   // IndexedDB 写入也必须串行并在完成录音前收口。否则结果页可能先于最后一个
   // 分片落盘读取保险箱，表现为同一条录音偶发没有播放按钮。
   const vaultWriteQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const uploadChunkIndexRef = useRef(0);
+  const uploadBufferRef = useRef(new RecordingUploadBuffer());
   const liveUploadFailedRef = useRef(false);
   const liveTranscriptionRef = useRef<LiveTranscriptionSocket | null>(null);
 
@@ -321,7 +322,14 @@ export function RecordAudioSheet({
   const finalizationLockedRef = useRef(false);
   // 完成/取消/组件卸载 的意图标记：onstop 回调按它决定产出 File / 删保险箱 / 保留保险箱。
   // abandon = 录音中组件被卸载（如 SPA 路由跳走）：保留保险箱数据，下次进页可恢复。
-  const finishModeRef = useRef<'complete' | 'discard' | 'abandon'>('discard');
+  const finishModeRef = useRef<'recording' | 'complete' | 'discard' | 'abandon'>('recording');
+  // 系统终止轨道也会触发 stop。收齐最后一片再交给用户决定保存或放弃。
+  const stoppedActionRef = useRef<(() => void) | null>(null);
+  const [interrupted, setInterrupted] = useState(false);
+  const [micMuted, setMicMuted] = useState(false);
+  const [offline, setOffline] = useState(!navigator.onLine);
+  const [waitingForNetwork, setWaitingForNetwork] = useState(false);
+  const resumeSavingRef = useRef<(() => void) | null>(null);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
   const onUploadedRef = useRef(onUploaded);
@@ -370,9 +378,21 @@ export function RecordAudioSheet({
     for (const pcm of pendingLivePcmRef.current.splice(0)) socket.send(pcm);
   }, []);
 
+  // 隐藏时录音与实时 PCM 可能被系统分别挂起，不能用半段实时原文覆盖完整音频。
+  const deferToFullRecording = useCallback(() => {
+    if (!livePcmCompleteRef.current) return;
+    livePcmCompleteRef.current = false;
+    pendingLivePcmRef.current = [];
+    liveTranscriptionRef.current?.close();
+    liveTranscriptionRef.current = null;
+    setLiveTranscriptState('degraded');
+    setDegradedAtSec(prev => prev ?? elapsedRef.current);
+    setLiveTranscriptMessage('结束后将根据完整录音转写');
+  }, []);
+
   const ensureUploadSession = useCallback(async (): Promise<string | null> => {
     if (uploadSessionIdRef.current) return uploadSessionIdRef.current;
-    if (liveUploadFailedRef.current) return null;
+    if (!navigator.onLine || liveUploadFailedRef.current) return null;
     if (uploadSessionPromiseRef.current) return await uploadSessionPromiseRef.current;
     const destination = targetStoreIdRef.current || storeId;
     if (!destination || !fileNameRef.current) return null;
@@ -400,7 +420,9 @@ export function RecordAudioSheet({
         }
         uploadSessionIdRef.current = res.data.sessionId;
         setLiveProtection('active');
-        connectLiveTranscription(res.data.sessionId);
+        if (finishModeRef.current === 'recording' && livePcmCompleteRef.current) {
+          connectLiveTranscription(res.data.sessionId);
+        }
         return res.data.sessionId;
       })
       .catch(() => {
@@ -414,31 +436,38 @@ export function RecordAudioSheet({
     return await uploadSessionPromiseRef.current;
   }, [connectLiveTranscription, storeId]);
 
-  const uploadLiveChunk = useCallback(async (blob: Blob) => {
-    const sessionId = await ensureUploadSession();
-    if (!sessionId || liveUploadFailedRef.current) return;
-    for (let offset = 0; offset < blob.size; offset += TRANSPORT_CHUNK_BYTES) {
-      const part = blob.slice(offset, Math.min(blob.size, offset + TRANSPORT_CHUNK_BYTES), blob.type);
-      const index = uploadChunkIndexRef.current;
-      const res = await appendRecordingUploadChunk(sessionId, index, part);
-      if (!res.success) {
-        liveUploadFailedRef.current = true;
-        setLiveProtection('local');
-        return;
-      }
-      uploadChunkIndexRef.current = res.data.nextChunkIndex;
-      setProtectedBytes(res.data.uploadedBytes);
+  const flushUpload = useCallback(async (retry = false) => {
+    const buffer = uploadBufferRef.current;
+    if (!buffer.hasPending || finishModeRef.current === 'discard' || finishModeRef.current === 'abandon') return;
+    if (retry && navigator.onLine && liveUploadFailedRef.current) {
+      liveUploadFailedRef.current = false;
+      // 建会话失败的 Promise 不能一直缓存。已建立的会话仍按原序号重试。
+      if (!uploadSessionIdRef.current) uploadSessionPromiseRef.current = null;
     }
+    if (liveUploadFailedRef.current) return;
+    const sessionId = await ensureUploadSession();
+    const confirmed = sessionId && await buffer.drain(async (index, part) => {
+      if (!navigator.onLine) return null;
+      const res = await appendRecordingUploadChunk(sessionId, index, part);
+      return res.success ? res.data : null;
+    }, setProtectedBytes).catch(() => false);
+    liveUploadFailedRef.current = !confirmed;
+    setLiveProtection(confirmed ? 'active' : 'local');
   }, [ensureUploadSession]);
 
-  const queueLiveChunk = useCallback((blob: Blob) => {
+  const uploadLiveChunk = useCallback(async (blob: Blob) => {
+    uploadBufferRef.current.append(blob);
+    await flushUpload();
+  }, [flushUpload]);
+
+  const queueLiveChunk = useCallback((blob?: Blob) => {
     uploadQueueRef.current = uploadQueueRef.current.then(
-      () => uploadLiveChunk(blob),
+      () => blob ? uploadLiveChunk(blob) : flushUpload(true),
     ).catch(() => {
       liveUploadFailedRef.current = true;
       setLiveProtection('local');
     });
-  }, [uploadLiveChunk]);
+  }, [flushUpload, uploadLiveChunk]);
 
   const changeDestination = useCallback(async (nextStoreId: string) => {
     if (changingDestinationRef.current) return;
@@ -456,8 +485,11 @@ export function RecordAudioSheet({
       .then(() => vaultUpdateSessionStore(vaultIdRef.current, nextStoreId))
       // 与另外两个 vault 写一样读返回值：改不动归属库时分片留在旧库下，
       // 「已保护」这句就成了假话，凭据要跟着降级
-      .then((ok) => { if (!ok) setVaultPersisted(false); })
-      .catch(() => { setVaultPersisted(false); });
+      .catch(() => false)
+      .then((ok) => {
+        vaultMetadataFailed.current = !ok;
+        if (!ok) setVaultPersisted(false);
+      });
 
     // 已开始实时保护时，切库会重新建立会话，并把内存中的既有分片顺序补传到新库。
     // 这样用户不必在录音前做选择，也不会出现 UI 显示新库而文件实际留在旧库。
@@ -490,7 +522,7 @@ export function RecordAudioSheet({
           if (previousSessionId) await cancelRecordingUpload(previousSessionId).catch(() => null);
           uploadSessionIdRef.current = null;
           uploadSessionPromiseRef.current = null;
-          uploadChunkIndexRef.current = 0;
+          uploadBufferRef.current = new RecordingUploadBuffer();
           liveUploadFailedRef.current = false;
           setProtectedBytes(0);
           setLiveProtection('pending');
@@ -537,9 +569,10 @@ export function RecordAudioSheet({
     liveTranscriptionRef.current = null;
     pendingLivePcmRef.current = [];
     // 录音进行中被卸载（SPA 路由跳走等）：标记 abandon —— 停轨会触发 onstop，
-    // 不能让默认的 discard 把保险箱数据删掉（那是断网/忘关场景唯一的恢复来源）
-    if (finishModeRef.current === 'discard' && recorderRef.current && recorderRef.current.state !== 'inactive') {
+    // 保留保险箱，等待联网时离开也交给下次进库恢复
+    if (finishModeRef.current === 'recording' || resumeSavingRef.current) {
       finishModeRef.current = 'abandon';
+      resumeSavingRef.current?.();
     }
     streamRef.current?.getTracks().forEach(t => t.stop());
     streamRef.current = null;
@@ -548,6 +581,7 @@ export function RecordAudioSheet({
   }, []);
 
   const stopRecorder = useCallback((mode: 'complete' | 'discard') => {
+    if (finishModeRef.current !== 'recording') return;
     if (mode === 'discard' && !canDiscardRecording(finalizationLockedRef.current)) return;
     // 完成意图一旦被接受就同步锁定，不能等异步 onstop 才加锁；否则用户在
     // recorder.stop() 与 onstop 之间点击关闭，仍可能把完整录音改写为 discard。
@@ -576,12 +610,16 @@ export function RecordAudioSheet({
     }
     const rec = recorderRef.current;
     if (rec && rec.state !== 'inactive') rec.stop();
-    else if (mode === 'discard') onClose();
+    else if (stoppedActionRef.current) stoppedActionRef.current();
+    // inactive 到 stop 事件之间仍可能有最后一片，不能提前完成。
+    else if ((!rec || stateRef.current === 'unavailable') && mode === 'discard') onClose();
   }, [onClose]);
 
   // 打开即请求麦克风并开始录音（快启动：不让用户再点一次「开始」）
   useEffect(() => {
     let disposed = false;
+    finishModeRef.current = 'recording';
+    const events = new AbortController();
     (async () => {
       if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
         setUnavailableReason('当前浏览器不支持录音');
@@ -618,20 +656,32 @@ export function RecordAudioSheet({
           // 用路由那个 storeId 会把分片存到他没选的库下，恢复弹窗按库过滤，
           // 于是在他选的那一档里看不到（与下面切库那处同一个口径）
           targetStoreIdRef.current || storeId,
-        ).then((ok) => { if (!ok) setVaultPersisted(false); }).catch(() => { setVaultPersisted(false); });
+        ).catch(() => false).then((ok) => {
+          vaultMetadataFailed.current = !ok;
+          if (!ok) setVaultPersisted(false);
+        });
+        // 只追加连续的前缀。离线时浏览器可能暂时无法读取 Blob，保留失败位置，
+        // 新分片和联网事件都从这里继续，避免草稿缺了中段却仍可正常打开。
+        let persistedCount = 0;
+        const persistPending = () => {
+          const end = chunksRef.current.length;
+          const captured = bytesRef.current;
+          vaultWriteQueueRef.current = vaultWriteQueueRef.current.then(async () => {
+            while (persistedCount < end) {
+              const ok = await vaultAppendChunk(vaultIdRef.current, chunksRef.current[persistedCount]);
+              if (!ok) setVaultPersisted(false);
+              if (!ok) return;
+              persistedCount++;
+            }
+            if (!vaultMetadataFailed.current) setVaultPersisted(true);
+          }).catch(() => setVaultPersisted(false)).then(() => setLocalBytes(captured));
+        };
         void ensureUploadSession();
         rec.ondataavailable = (e) => {
           if (e.data.size > 0) {
             chunksRef.current.push(e.data);
             bytesRef.current += e.data.size;
-            setLocalBytes(bytesRef.current);
-            // 分片实时落本机保险箱：崩溃/断网/忘关都不丢已录内容
-            vaultWriteQueueRef.current = vaultWriteQueueRef.current
-              .then(() => vaultAppendChunk(vaultIdRef.current, e.data))
-              // 写失败不抛、只返回 false（录制不能因此中断），所以这里**读返回值**：
-              // 凭据要跟着降级，否则界面在替一件没发生的事作保
-              .then((ok) => { if (!ok) setVaultPersisted(false); })
-              .catch(() => { setVaultPersisted(false); });
+            persistPending();
             queueLiveChunk(e.data);
             // 接近后端 20MB 上限：自动收尾并直接进转录，不让录音白费
             if (bytesRef.current >= MAX_BYTES && rec.state !== 'inactive') {
@@ -641,12 +691,12 @@ export function RecordAudioSheet({
             }
           }
         };
-        rec.onstop = async () => {
+        const settle = async () => {
           if (finishModeRef.current === 'complete' && chunksRef.current.length > 0) {
             setFinalizationStage(2);
             await liveTranscriptionRef.current?.finish();
             const liveSessionId = uploadSessionIdRef.current;
-            if (liveSessionId) {
+            if (liveSessionId && livePcmCompleteRef.current && navigator.onLine) {
               // upstream final 先到浏览器，MAP 随后才把最终原文写入会话。
               // 完成音频条目前短轮询确认持久化，避免极小竞态让已成功实时转写又跑一遍批处理。
               for (let attempt = 0; attempt < 10; attempt++) {
@@ -657,11 +707,24 @@ export function RecordAudioSheet({
                 await new Promise((resolve) => window.setTimeout(resolve, 200));
               }
             }
-            await uploadQueueRef.current;
+            await vaultWriteQueueRef.current;
+            // 离线结束时先停麦、落盘，留在这里等联网。离开时不再自动提交。
+            do {
+              if (!navigator.onLine) {
+                if (disposed) return;
+                setWaitingForNetwork(true);
+                await new Promise<void>(resolve => { resumeSavingRef.current = resolve; });
+                resumeSavingRef.current = null;
+                if (disposed || finishModeRef.current !== 'complete') return;
+                setWaitingForNetwork(false);
+              }
+              queueLiveChunk();
+              await uploadQueueRef.current;
+            } while (!navigator.onLine);
             await vaultWriteQueueRef.current;
             setFinalizationStage(3);
             const sessionId = uploadSessionIdRef.current;
-            if (sessionId && !liveUploadFailedRef.current) {
+            if (sessionId && !liveUploadFailedRef.current && uploadBufferRef.current.fullyConfirmed(bytesRef.current)) {
               const completionStartedAt = Date.now();
               let serverOwnsCompletion = recordingCompletionOwnershipAfterRequestIssued();
               await vaultMarkServerCompletion(vaultIdRef.current, sessionId);
@@ -785,6 +848,84 @@ export function RecordAudioSheet({
           // abandon（录音中被卸载）：保留保险箱，下次进页提示恢复
           if (finishModeRef.current !== 'abandon') onClose();
         };
+        rec.onstop = () => {
+          stream.getTracks().forEach(track => track.stop());
+          if (finishModeRef.current === 'abandon') return;
+          if (!bytesRef.current && finishModeRef.current === 'complete') {
+            setUnavailableReason('未收到音频，无法保存。请检查麦克风后重新录音。');
+            setState('unavailable');
+            return;
+          }
+          if (finishModeRef.current === 'recording') {
+            deferToFullRecording();
+            liveCaptureEnabledRef.current = false;
+            liveCaptureRef.current?.stop();
+            liveCaptureRef.current = null;
+            setPanel(null);
+            if (!bytesRef.current) {
+              setUnavailableReason('麦克风已停止，未收到音频。请检查权限后重新录音。');
+              setState('unavailable');
+            } else {
+              setInterrupted(true);
+              setState('paused');
+            }
+            stoppedActionRef.current = () => {
+              stoppedActionRef.current = null;
+              void settle();
+            };
+            return;
+          }
+          void settle();
+        };
+        const track = stream.getAudioTracks()[0];
+        const options = { signal: events.signal };
+        const checkTrack = () => {
+          if (disposed || finishModeRef.current !== 'recording' || rec.state === 'inactive') return;
+          if (track.readyState === 'ended') {
+            deferToFullRecording();
+            rec.stop();
+          } else {
+            setMicMuted(track.muted);
+            if (track.muted && rec.state === 'recording') deferToFullRecording();
+          }
+        };
+        for (const event of ['mute', 'unmute', 'ended']) track.addEventListener(event, checkTrack, options);
+        const checkpoint = () => {
+          if (rec.state !== 'recording') return;
+          flushRecording(rec);
+          deferToFullRecording();
+        };
+        const foreground = () => {
+          checkTrack();
+          if (rec.state === 'recording') {
+            void audioCtxRef.current?.resume().catch(() => {});
+          }
+          if (navigator.onLine) retryUploads();
+        };
+        const retryUploads = () => {
+          setOffline(false);
+          if (persistedCount < chunksRef.current.length && finishModeRef.current !== 'discard') persistPending();
+          resumeSavingRef.current?.();
+          if (finishModeRef.current === 'recording' && liveUploadFailedRef.current) queueLiveChunk();
+        };
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'hidden') checkpoint();
+          else foreground();
+        }, options);
+        document.addEventListener('freeze', checkpoint, options);
+        window.addEventListener('pagehide', checkpoint, options);
+        window.addEventListener('pageshow', foreground, options);
+        window.addEventListener('offline', () => {
+          setOffline(true);
+          checkpoint();
+          deferToFullRecording();
+        }, options);
+        window.addEventListener('online', retryUploads, options);
+        // 运营商切网可能不发 online 事件。暂停时也应当补齐已经录下的部分。
+        const retryTimer = window.setInterval(() => {
+          if (navigator.onLine && (liveUploadFailedRef.current || resumeSavingRef.current)) retryUploads();
+        }, 8000);
+        events.signal.addEventListener('abort', () => window.clearInterval(retryTimer));
         // 电平波形：AnalyserNode 取 RMS，rAF 滚动绘制
         const AudioCtx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
         if (AudioCtx) {
@@ -835,22 +976,43 @@ export function RecordAudioSheet({
         }
         rec.start(1000);
         setState('recording');
+        checkTrack();
+        if (document.hidden || !navigator.onLine) checkpoint();
       } catch {
         if (disposed) return;
-        setUnavailableReason('无法访问麦克风：请检查浏览器地址栏的麦克风权限，或改用上传音频文件');
+        events.abort();
+        cleanup();
+        recorderRef.current = null;
+        setUnavailableReason('无法访问麦克风，请检查浏览器的麦克风权限，或改用上传音频文件');
         setState('unavailable');
       }
     })();
-    return () => { disposed = true; cleanup(); };
+    return () => { disposed = true; events.abort(); cleanup(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 计时：仅 recording 状态走秒
+  // 后台定时器会被节流。按活动时段累计，暂停和系统静音期间不走秒。
+  const recordedMs = useRef(0);
   useEffect(() => {
-    if (state !== 'recording') return;
-    const id = window.setInterval(() => setElapsed(v => v + 1), 1000);
-    return () => window.clearInterval(id);
-  }, [state]);
+    if (state !== 'recording' || micMuted) return;
+    const start = performance.now();
+    const update = () => setElapsed(Math.floor((recordedMs.current + performance.now() - start) / 1000));
+    const id = window.setInterval(update, 500);
+    const onVisibility = () => {
+      update();
+      release?.();
+      release = keepRecordingScreenAwake();
+    };
+    let release = keepRecordingScreenAwake();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisibility);
+      release?.();
+      recordedMs.current += performance.now() - start;
+      setElapsed(Math.floor(recordedMs.current / 1000));
+    };
+  }, [state, micMuted]);
 
   // 完成阶段单独计时：用户最容易把这段网络确认误判为卡死。
   useEffect(() => {
@@ -917,7 +1079,7 @@ export function RecordAudioSheet({
 
   // 录音中拦截关闭/刷新：给用户一次反悔机会（即使强关，分片已在保险箱，下次可恢复）
   useEffect(() => {
-    if (state !== 'recording' && state !== 'paused') return;
+    if (state !== 'recording' && state !== 'paused' && state !== 'finalizing') return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = '';
@@ -1061,16 +1223,18 @@ export function RecordAudioSheet({
         <MapSpinner size={28} />
       </motion.div>
       <div>
-        <p className="text-[18px] font-semibold text-token-primary">正在创建录音结果</p>
+        <p className="text-[18px] font-semibold text-token-primary">{waitingForNetwork ? '录音已结束，等待联网' : '正在创建录音结果'}</p>
         <p className="mt-2 text-[12px] leading-relaxed text-token-muted">
-          {finalizationStage === 1
+          {waitingForNetwork
+            ? vaultPersisted ? '录音已暂存本机。保持本页打开，联网后会自动补传。' : '本机未能完整保存，请保持本页打开并恢复网络。'
+            : finalizationStage === 1
             ? '正在锁定最后一段声音，避免结束瞬间漏字。'
             : finalizationStage === 2
               ? '正在核对并补传最后的录音分片。'
               : '录音已经安全保存，正在创建可立即播放的结果页。'}
         </p>
         <p className="mt-2 text-[11px] tabular-nums text-token-muted">
-          已等待 {formatElapsed(finalizingSeconds)} · 通常几秒，弱网时最多前台等待 45 秒
+          已等待 {formatElapsed(finalizingSeconds)}{!waitingForNetwork && ' · 正在确认保存进度'}
         </p>
       </div>
 
@@ -1113,9 +1277,24 @@ export function RecordAudioSheet({
         </div>
       </div>
 
-      <p className="text-[11px] leading-relaxed text-token-muted">
-        这里不做 AI 总结；结果页打开后，你可以立即播放，再决定是否一键整理。
-      </p>
+      {waitingForNetwork && !vaultPersisted && (
+        <Button variant="secondary" onClick={() => {
+          const url = URL.createObjectURL(new Blob(chunksRef.current, { type: mimeRef.current }));
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = fileNameRef.current;
+          link.click();
+          window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        }}>下载录音备份</Button>
+      )}
+      {waitingForNetwork && vaultPersisted ? (
+        <Button variant="ghost" onClick={() => {
+          finishModeRef.current = 'abandon';
+          onClose();
+        }}>保留草稿，稍后在本库恢复</Button>
+      ) : <p className="text-[11px] leading-relaxed text-token-muted">
+        {waitingForNetwork ? '请勿刷新或关闭页面' : '保存后可直接回放，确认录音内容。'}
+      </p>}
     </div>
   ) : null;
 
@@ -1129,12 +1308,16 @@ export function RecordAudioSheet({
     localBytes, uploadedBytes: protectedBytes, protection: liveProtection, paused, vaultPersisted,
   });
   const quiet = elapsed >= 2 && peakLevel < 0.02 && !paused;
-  const warning = liveView === 'degraded'
+  const warning = interrupted ? '系统已停止麦克风，请点「结束录音」保存已录部分'
+    : micMuted && !paused ? '系统暂时中断了麦克风，请检查设备'
+    : offline ? '网络已断开，联网后自动补传'
+    : liveView === 'degraded'
     ? [degradedAtSec == null ? '实时原文暂不可用' : `实时转写在 ${formatElapsed(degradedAtSec)} 中断`,
         retryCountdown ?? '结束后补转写'].join(' · ')
     : null;
   const askClose = () => {
     if (state === 'finalizing') return;
+    if (state === 'unavailable') { onClose(); return; }
     if (capturing) setPanel('discard');
     else stopRecorder('discard');
   };
@@ -1147,8 +1330,8 @@ export function RecordAudioSheet({
   const keys = (
     <div className="recording-actions">
       <div className="keys">
-        <button className="key hold" disabled={!capturing} aria-label={paused ? '继续录音' : '暂停录音'} onClick={togglePause}>
-          {paused ? <><Play />继续</> : <><Pause />暂停</>}
+        <button className="key hold" disabled={!capturing || interrupted} aria-label={interrupted ? '麦克风已停止' : paused ? '继续录音' : '暂停录音'} onClick={togglePause}>
+          {interrupted ? <><Pause />已停</> : paused ? <><Play />继续</> : <><Pause />暂停</>}
         </button>
         <button className="key mark" disabled={!capturing} aria-pressed={marked}
           aria-label={marked ? '取消当前标记' : '标记当前录音'}
@@ -1205,7 +1388,7 @@ export function RecordAudioSheet({
               <div className="workspace">
                 <div className="console">
                   <div className="hardware">
-                    <div className="machine recording-deck" data-testid="recording-state" data-state={state}>
+                    <div className="machine recording-deck" data-testid="recording-state" data-state={state} data-interrupted={interrupted}>
                       <div className="face" aria-hidden>
                         <TapeLandscape />
                         <div className="label"><i className="lamp" />FIELD NOTES / A <b>60</b></div>
@@ -1221,6 +1404,8 @@ export function RecordAudioSheet({
                         <div className="vents" />
                         <span className="state" role="status">
                           {state === 'requesting' ? <><MapSpinner size={14} />请求麦克风权限</>
+                            : interrupted ? <><AlertTriangle />录音中断</>
+                            : micMuted && !paused ? <><Pause />麦克风中断</>
                             : paused ? <><Pause />已暂停</> : <><Mic />正在录音</>}
                         </span>
                       </div>
@@ -1249,10 +1434,11 @@ export function RecordAudioSheet({
               content={panel === 'status' ? (
                 <div className="recorder-details">
                   <p>{recordingName} · {title}</p>
-                  <p data-testid="recording-mic-health">{describeMicHealth(peakLevel, elapsed)}</p>
+                  <p data-testid="recording-mic-health">{interrupted ? '麦克风已停止' : micMuted ? '麦克风暂时不可用' : describeMicHealth(peakLevel, elapsed)}</p>
                   {captureChips.map(chip => <p key={chip.key} data-alert={chip.tone === 'warning'}>{chip.label}</p>)}
                   {localBytes > 0 && <p>已上传 {formatCapturedSize(protectedBytes)} / {formatCapturedSize(localBytes)}</p>}
-                  {liveProtection === 'local' && <p>实时上传中断，结束后将尝试上传完整音频。</p>}
+                  <p>锁屏或切到后台可能中断收音，重要录音请保持本页在前台。</p>
+                  {liveProtection === 'local' && <p>暂时无法上传，网络恢复后会自动补传。</p>}
                   <p>{liveTranscriptTitle}</p>
                 </div>
               ) : more ? (
