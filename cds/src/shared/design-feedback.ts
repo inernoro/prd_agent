@@ -40,13 +40,16 @@ export function feedbackTurnActions(row: DesignFeedback): DesignFeedbackAction[]
   return ['confirm', row.turn.round >= 3 || row.transitions?.at(-1)?.action === 'timeout' ? 'reassign' : 'return'];
 }
 export const feedbackMessageLabels: Record<DesignFeedbackMessage['kind'], string> = {
-  answer: '答复', propose: '提议约定', evidence: '证据', confirm: '确认约定',
+  coedit: '同页改动', answer: '答复', propose: '提议约定', evidence: '证据', confirm: '确认约定',
 };
+
+export const coeditOutcomes = { pending: '待核对', combined: '合并', kept: '保留', replaced: '替换' };
 
 export function feedbackMessageText(body: string, message?: DesignFeedbackMessage): string {
   if (!message) return body;
   const detail = message.kind === 'answer' ? '涉及验收项：' + message.items.join('、')
     : message.kind === 'propose' ? '结论：' + message.conclusion + '\n范围：' + message.scope
+    : message.kind === 'coedit' ? ['同页改动', '起点 V' + message.baseVersion, message.screenId, message.region, coeditOutcomes[message.outcome]].join(' · ')
     : message.kind === 'evidence' ? '运行：' + message.runId + '\n提交：' + message.commit : '';
   return [message.lead, detail, body === message.lead ? '' : body].filter(Boolean).join('\n\n');
 }
@@ -80,13 +83,15 @@ export function checkFeedbackLanguage(lead: string, body: string, checkLead = tr
 }
 
 export function feedbackHandover(row: DesignFeedback, now = Date.now()) {
+  // 同页归档不催回复，也不重置等待时间或替代原接手人。
+  const replies = row.replies.filter(reply => reply.message?.kind !== 'coedit');
   const messages = [{ author: row.author, at: row.createdAt, needsReply: true },
-    ...row.replies.map(reply => ({ ...reply, needsReply: !reply.supplement })),
+    ...replies.map(reply => ({ ...reply, needsReply: !reply.supplement })),
     ...[...row.decisions, ...(row.transitions ?? [])].map(event => ({ ...event, needsReply: false }))]
     .sort((a, b) => (a.at ?? '').localeCompare(b.at ?? ''));
   const stage = row.stage ?? (row.status === 'closed' ? 'done' : row.status === 'responded' ? 'review'
-    : row.replies.length ? 'working' : 'raised');
-  const handler = row.handler ?? row.replies.find(item => item.author.id !== row.author.id)?.author;
+    : replies.length ? 'working' : 'raised');
+  const handler = row.handler ?? replies.find(item => item.author.id !== row.author.id)?.author;
   const clock = feedbackTurnClock(row, now);
   const holder = clock ? clock.holder : stage === 'done' ? undefined : stage === 'review' ? row.confirmer ?? row.author : handler;
   const since = clock?.turn.at ?? row.stageAt ?? messages.at(-1)!.at;
@@ -148,7 +153,7 @@ export function feedbackSummary(row: DesignFeedback) {
   ].filter(Boolean).join('\n\n');
   for (let index = row.replies.length - 1; index >= 0; index--) {
     const reply = row.replies[index];
-    if (!reply.supplement && reply.author.id !== row.author.id) continue;
+    if (reply.message?.kind === 'coedit' || (!reply.supplement && reply.author.id !== row.author.id)) continue;
     const { ask, done } = feedbackParts(reply.body);
     if (ask && done) return { parts: { ...original, problem, ask, done }, legacy: true, supplemented: true };
   }

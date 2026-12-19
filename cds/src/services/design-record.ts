@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { pendingMilestone, readingChecks, type RecordAction, type RecordFact, type RecordTopic, type RecordTrace, type RecordProgress } from '../shared/design-record.js';
-import { currentDesignRun, designAcceptanceTarget, designProgramEvidenceRequired, type DesignRule, type DesignAuthor, type DesignEntry, type DesignRun, type DesignVersion } from '../shared/design-workspace.js';
+import { currentDesignRun, designAcceptanceTarget, designProgramEvidenceRequired, type DesignRule, type DesignAuthor, type DesignCoedit, type DesignFeedback, type DesignEntry, type DesignRun, type DesignVersion } from '../shared/design-workspace.js';
 import { designProgramStatus, designVisualKey, designVisualSlots } from '../shared/design-visual.js';
 import { designRuleApplicable } from '../shared/design-methods.js';
 import { verifiedDesignProgramRow } from './design-question-evidence.js';
@@ -338,6 +338,48 @@ export function milestones(version: DesignVersion) {
   ])).slice(0, 32) }));
 }
 
+function recordReference(entry: DesignEntry, raw: unknown) {
+  const source = designRecord(raw, '原话', ['thread', 'at']);
+  const thread = designId(source.thread, '原讨论');
+  const at = planningText(source.at, '发言时间', 40);
+  const feedback = entry.feedback?.find(row => row.id === thread);
+  const comment = entry.comments.find(row => row.id === thread);
+  const times = feedback ? [feedback.createdAt, ...feedback.replies.map(row => row.at),
+    ...feedback.decisions.map(row => row.at), ...(feedback.transitions ?? []).map(row => row.at)] :
+    comment ? [comment.createdAt, ...comment.replies.map(row => row.createdAt), ...comment.reviews.map(row => row.at)] : [];
+  if (times.filter(t => t === at).length !== 1) conflict('请引用该稿件内能唯一定位的原话');
+  return { thread, at };
+}
+
+// 合稿只引用本稿已有发言与反馈附图。它不创建实施计划、验收结论或后续指派。
+export function prepareCoedit(entry: DesignEntry, version: DesignVersion, feedback: DesignFeedback,
+  message: Record<string, unknown>, lead: string): DesignCoedit {
+  designRecord(message, '同页改动', ['kind', 'lead', 'baseVersion', 'screenId', 'region', 'outcome', 'sources', 'attachmentIds']);
+  const { baseVersion, outcome } = message;
+  const screenId = designId(message.screenId, '画面');
+  const region = planningText(message.region, '区域', 60);
+  const base = entry.versions.find(row => row.version === baseVersion);
+  if (!base || base.version > version.version || !base.screens.some(screen => screen.id === screenId)
+      || !version.screens.some(screen => screen.id === screenId)) return invalidDesign('请核对共同版本和本版都有的画面编号');
+  if (outcome !== 'pending' && outcome !== 'combined' && outcome !== 'kept' && outcome !== 'replaced') {
+    return invalidDesign('请注明同页改动是待核对、合并、保留还是替换');
+  }
+  if (!Array.isArray(message.sources) || message.sources.length < 2 || message.sources.length > 8) {
+    return invalidDesign('请引用两至八条原话');
+  }
+  const sources = message.sources.map(raw => recordReference(entry, raw));
+  if (new Set(sources.map(row => row.thread + '/' + row.at)).size !== sources.length) invalidDesign('请勿重复引用同一条原话');
+  const attachmentIds = identifiers(message.attachmentIds ?? [], '同页附图', 8);
+  for (const id of attachmentIds) {
+    const shot = feedback.attachments?.find(item => item.id === id);
+    if (!shot || (shot.version ?? feedback.version) !== version.version ||
+        (shot.screenId ?? (feedback.version === version.version ? feedback.screenId : undefined)) !== screenId) {
+      invalidDesign('请引用本反馈中同版、同画面的附图');
+    }
+  }
+  return { kind: 'coedit', lead, baseVersion: base.version, screenId, region, outcome, sources, attachmentIds };
+}
+
 export function prepareRecord(entry: DesignEntry, version: DesignVersion, index: RecordIndex, actor: DesignActor,
   author: DesignAuthor, now: string, raw: unknown): RecordFact {
   const body = designRecord(raw, '记录');
@@ -367,18 +409,7 @@ export function prepareRecord(entry: DesignEntry, version: DesignVersion, index:
     if (actor.designRole === 'impl-agent' || !actor.permissions.includes('write') || (actor.id !== version.publisher.id && actor.designRole !== 'design-agent')) deny('请由设计方提交提议');
     if (!active || (round !== upgrade.id && (!run || run.signed || currentDesignRun(entry)?.id !== round))) conflict('请使用当前实施或验收轮次提出计划');
     if (prior || parents.some(id => !index.has(id)) || refs.length) conflict('请使用新事件编号和已有的直接起因，图证请单独提交');
-    if (body.source !== undefined) {
-      const source = designRecord(body.source, '原话', ['thread', 'at']);
-      const thread = designId(source.thread, '原讨论');
-      const at = planningText(source.at, '发言时间', 40);
-      const feedback = entry.feedback?.find(row => row.id === thread);
-      const comment = entry.comments.find(row => row.id === thread);
-      const times = feedback ? [feedback.createdAt, ...feedback.replies.map(row => row.at),
-        ...feedback.decisions.map(row => row.at), ...(feedback.transitions ?? []).map(row => row.at)] :
-        comment ? [comment.createdAt, ...comment.replies.map(row => row.createdAt), ...comment.reviews.map(row => row.at)] : [];
-      if (times.filter(t => t === at).length !== 1) conflict('请引用该稿件内能唯一定位的原话');
-      fact.source = { thread, at };
-    }
+    if (body.source !== undefined) fact.source = recordReference(entry, body.source);
     if (body.change !== undefined) {
       const change = designRecord(body.change, '计划变更', ['from', 'reason', 'type']);
       const from = designId(change.from, '原计划');
