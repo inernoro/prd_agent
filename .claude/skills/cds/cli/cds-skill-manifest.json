@@ -76,7 +76,7 @@
     "cds/tests/test_cdscli_deployment_version.py": "9acc9773bba8fe93d1b57781c1b8e6a142820e284d4629e6168ee7ecf20883bf",
     "cds/tests/test_cdscli_design_scaffold.py": "52e2280a6462baa1e464a1042f7555b5b558c369e9fb2069bd496a346abb6601",
     "cds/tests/test_cdscli_design_v2_pins.py": "6b8e40aceb343f9c419ae95cb93b04f61fa6fadbb83542c6a0abbfb39d2d9eaa",
-    "cds/tests/test_cdscli_design_version_diff.py": "6487d42d02fb2ca80c1fb424dd591036ea383c711fed86a6dd405c7a4f561e0a",
+    "cds/tests/test_cdscli_design_version_diff.py": "e8cd636f1d0f97017cc97eae5515f99a921112312861fae245cf0b1daa68755b",
     "cds/tests/test_cdscli_disk.py": "9eaa6fd1dc4669f26ba325533fc0497afde5bdda335d35aa6e6f872405f5a42a",
     "cds/tests/test_cdscli_dts.py": "83bd88247122e23194a4bcfaf1780de6fca0937a5d898f9a2818fb6ecf8906db",
     "cds/tests/test_cdscli_env.py": "1556d0403f60d6f6695f33f96b52db324ce62fe18d4e8fd20ad8c4906c8bfa99",
@@ -119,5 +119,5 @@
     "cds-release/references/configuration-contract.md": "f25c5b7650f5410780120a56472131dfecd9f3e754d136df4a1706caaf6b572e",
     "preview-url/SKILL.md": "cba546b198bc1e0bad384d447078663d0e6906f1d080722dd29db7b14a33f65b"
   },
-  "generatedAt": "2026-12-19T03:33:56.967172+00:00"
+  "generatedAt": "2026-12-19T03:39:57.679029+00:00"
 }

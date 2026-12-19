@@ -98,6 +98,7 @@ class DesignVersionCli(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
     def test_delivery_does_not_retry_denied_or_throttled_archives(self):
+        self.cli._cds_base = lambda: 'https://fixture.invalid'
         delivery = {'archiveId': 'archive', 'files': [{'path': 'a.md', 'id': 'a', 'sha256': '0' * 64}]}
         for status, headers in [(403, {}), (429, {}), (503, {'Retry-After': '4'}), (400, {'X-Cds-Request-Id': 'abcd0000'})]:
             with self.subTest(status=status), tempfile.TemporaryDirectory() as root, patch.object(
