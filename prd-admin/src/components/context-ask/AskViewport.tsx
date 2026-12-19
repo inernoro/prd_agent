@@ -19,7 +19,8 @@ export function previewGutter(rect: DOMRect, badge?: DOMRect, viewportWidth?: nu
 
 function observePreview(area: HTMLDivElement) {
   if (typeof ResizeObserver === 'undefined') return;
-  let badge: HTMLElement | null = null;
+  // undefined 表示本次刚打开。即使悬浮标在面板隐藏时已移除，也先清除上一次的留白。
+  let badge: HTMLElement | null | undefined;
   const fit = () => {
     const inset = previewGutter(area.getBoundingClientRect(), badge?.getBoundingClientRect(), document.documentElement.clientWidth);
     const set = (side: string, value?: number) => {
@@ -67,9 +68,10 @@ function observePreview(area: HTMLDivElement) {
 }
 
 /** 键盘有时只缩小 visual viewport，有时浏览器已经把整个页面缩小或平移。只补实际被挡住的部分。 */
-export function AskViewport({ children }: { children: ReactNode }) {
+export function AskViewport({ children, visible = true }: { children: ReactNode; visible?: boolean }) {
   const area = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => area.current ? observePreview(area.current) : undefined, []);
+  // 网页选区或切回正文时复用隐藏的会话。再次显示时同步测量，避免首帧沿用隐藏时的零尺寸。
+  useLayoutEffect(() => visible && area.current ? observePreview(area.current) : undefined, [visible]);
   useLayoutEffect(() => {
     const view = window.visualViewport;
     const box = area.current;

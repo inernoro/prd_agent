@@ -162,7 +162,7 @@ export function ContextAsk({
     <AskThread {...thread} editing={!!editor} />
     {editor ?? input(toggle, notice)}
   </>;
-  return <AskViewport>{edit ? <MicroReplace key={edit.sourceKey} {...edit} disabled={edit.disabled || thread.isBusy}
+  return <AskViewport visible={visible}>{edit ? <MicroReplace key={edit.sourceKey} {...edit} disabled={edit.disabled || thread.isBusy}
     skill={skill} onBegin={() => setTrigger(null)}>{conversation}</MicroReplace> : conversation()}</AskViewport>;
 }
 
