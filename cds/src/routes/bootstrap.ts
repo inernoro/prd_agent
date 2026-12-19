@@ -25,6 +25,14 @@ const execFileAsync = promisify(execFile);
 
 /** CDS 自己的技能：操作 CDS 必需，缺一个就等于装了个半成品。 */
 
+/**
+ * CDS 实例自带的可选技能：依赖 cdscli 和 CDS 服务端，所以不进公开市场；
+ * 又只服务于特定人群，所以不并入人人都装的 CDS 技能包。按预设单独分发。
+ */
+export const CDS_LOCAL_SKILL_KEYS = ['idea-to-ready'] as const;
+/** 本地技能包里不对外分发的部分：测试依赖本仓库结构，对使用者没有用处。 */
+const LOCAL_SKILL_EXCLUDED_DIRS = ['tests'];
+
 export interface BootstrapPreset {
   key: string;
   label: string;
@@ -34,6 +42,8 @@ export interface BootstrapPreset {
   marketplaceKeys: string[];
   /** 是否安装 CDS 自己的技能（CDS_SKILL_KEYS）。 */
   includeCdsSkills: boolean;
+  /** CDS 实例自带、只给特定预设的技能（见 CDS_LOCAL_SKILL_KEYS），与 CDS 技能包同源分发。 */
+  localSkills: string[];
   /** 装完之后用户该对 AI 说的第一句话。 */
   nextStep: string;
 }
@@ -46,6 +56,7 @@ export const BOOTSTRAP_PRESETS: readonly BootstrapPreset[] = [
     summary: '装齐方法论套装与 CDS 技能，随后由 sdd-init 生成协作规则、文档骨架和新人引导路线图。',
     marketplaceKeys: ['skill-validation', 'risk-matrix'],
     includeCdsSkills: true,
+    localSkills: [],
     nextStep: '/sdd-init',
   },
   {
@@ -55,6 +66,7 @@ export const BOOTSTRAP_PRESETS: readonly BootstrapPreset[] = [
     summary: '装齐开发方法论套装与 CDS 技能，随后由 sdd-init 生成协作规则与文档骨架。',
     marketplaceKeys: ['skill-validation', 'risk-matrix'],
     includeCdsSkills: true,
+    localSkills: [],
     nextStep: '/sdd-init',
   },
   {
@@ -69,6 +81,7 @@ export const BOOTSTRAP_PRESETS: readonly BootstrapPreset[] = [
       'create-visual-test-to-kb',
     ],
     includeCdsSkills: true,
+    localSkills: [],
     nextStep: '/sdd-init',
   },
   {
@@ -78,7 +91,18 @@ export const BOOTSTRAP_PRESETS: readonly BootstrapPreset[] = [
     summary: '只装 CDS 的六个技能，不带任何方法论约定。',
     marketplaceKeys: [],
     includeCdsSkills: true,
+    localSkills: [],
     nextStep: '让 AI 运行 cdscli connect 完成项目授权',
+  },
+  {
+    key: 'idea-project',
+    label: '从想法开始',
+    audience: '有想法、在本地用 Codex 直接产出的发起人，不写代码也可以',
+    summary: '装好想法技能与 CDS 技能：按三期三门推进，门禁由检查脚本和 CDS 判定，进度记在 CDS 的想法看板上。',
+    marketplaceKeys: [],
+    includeCdsSkills: true,
+    localSkills: ['idea-to-ready'],
+    nextStep: '我有个想法：（用一两句话说你想做什么、给谁用）',
   },
 ] as const;
 
@@ -109,6 +133,10 @@ export function isDistinctCdsUpstream(currentOrigin: string, configuredUpstream:
 export function resolveCdsSkillPackUpstream(currentOrigin: string, configuredUpstream: string): string | null {
   if (!isDistinctCdsUpstream(currentOrigin, configuredUpstream)) return null;
   return `${configuredUpstream.trim().replace(/\/+$/, '')}/api/skills/cds-pack/download`;
+}
+
+export function isCdsLocalSkillKey(key: string): key is typeof CDS_LOCAL_SKILL_KEYS[number] {
+  return (CDS_LOCAL_SKILL_KEYS as readonly string[]).includes(key);
 }
 
 /** 定位 CDS 技能源目录；CDS 部署为子目录时回退到父级。 */
@@ -157,7 +185,7 @@ async function buildCdsSkillPack(skillsRoot: string): Promise<Buffer | null> {
  * 技能内容签名：各技能目录里所有文件的数量与最新 mtime。
  * 只 stat 不读内容，够便宜；技能一改签名就变，缓存自然失效。
  */
-async function skillPackSignature(skillsRoot: string): Promise<string> {
+async function skillPackSignature(skillsRoot: string, keys: readonly string[] = CDS_SKILL_KEYS): Promise<string> {
   let files = 0;
   let newest = 0;
   const walk = async (dir: string): Promise<void> => {
@@ -170,7 +198,7 @@ async function skillPackSignature(skillsRoot: string): Promise<string> {
       if (st.mtimeMs > newest) newest = st.mtimeMs;
     }
   };
-  for (const key of CDS_SKILL_KEYS) {
+  for (const key of keys) {
     const dir = path.join(skillsRoot, key);
     if (fs.existsSync(dir)) await walk(dir);
   }
@@ -208,6 +236,51 @@ export class CdsSkillPackCache {
 }
 
 export const cdsSkillPackCache = new CdsSkillPackCache();
+
+/** 把一个 CDS 自带技能打成 tar.gz，结构为 skills/<key>/，与 CDS 技能包一致。 */
+async function buildLocalSkillPack(skillsRoot: string, key: string): Promise<Buffer | null> {
+  const source = path.join(skillsRoot, key);
+  if (!fs.existsSync(path.join(source, 'SKILL.md'))) return null;
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'cds-local-skill-'));
+  try {
+    const target = path.join(tmpDir, 'skills', key);
+    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    await copyCdsSkillSource(source, target);
+    for (const dir of LOCAL_SKILL_EXCLUDED_DIRS) await fs.promises.rm(path.join(target, dir), { recursive: true, force: true });
+    const outFile = path.join(tmpDir, `${key}.tar.gz`);
+    await execFileAsync('tar', ['-czf', outFile, '-C', tmpDir, 'skills']);
+    return await fs.promises.readFile(outFile);
+  } finally {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/** 本地技能包的缓存与单飞，理由同 CdsSkillPackCache：端点匿名，不能每次请求都打包。 */
+export class LocalSkillPackCache {
+  private cached = new Map<string, { signature: string; body: Buffer }>();
+  private inflight = new Map<string, Promise<Buffer | null>>();
+
+  async get(skillsRoot: string, key: string): Promise<{ body: Buffer; cached: boolean } | null> {
+    if (!isCdsLocalSkillKey(key)) return null;
+    const signature = await skillPackSignature(skillsRoot, [key]);
+    const hit = this.cached.get(key);
+    if (hit && hit.signature === signature) return { body: hit.body, cached: true };
+    let running = this.inflight.get(key);
+    if (!running) {
+      running = buildLocalSkillPack(skillsRoot, key)
+        .then((body) => {
+          if (body) this.cached.set(key, { signature, body });
+          return body;
+        })
+        .finally(() => { this.inflight.delete(key); });
+      this.inflight.set(key, running);
+    }
+    const body = await running;
+    return body ? { body, cached: false } : null;
+  }
+}
+
+export const localSkillPackCache = new LocalSkillPackCache();
 
 /** CDS 技能包的体积上限：本体只有几百 KB，10 MB 已经是三个数量级的余量。 */
 const UPSTREAM_PACK_MAX_BYTES = 10 * 1024 * 1024;
@@ -264,6 +337,8 @@ class UpstreamSkillPackCache {
 }
 
 export const upstreamSkillPackCache = new UpstreamSkillPackCache();
+/** 本地技能的上游副本：键只能是 CDS_LOCAL_SKILL_KEYS，数量有界。 */
+const upstreamLocalSkillCaches = new Map<string, UpstreamSkillPackCache>();
 export const __upstreamPackLimitsForTest = {
   maxBytes: UPSTREAM_PACK_MAX_BYTES,
   timeoutMs: UPSTREAM_PACK_TIMEOUT_MS,
@@ -327,6 +402,7 @@ CDS_UPSTREAM=${shq(upstream)}
 PRESET=${shq(preset.key)}
 MARKETPLACE_KEYS=${shq(marketplaceList)}
 INCLUDE_CDS_SKILLS=${preset.includeCdsSkills ? '1' : '0'}
+LOCAL_SKILL_KEYS=${shq(preset.localSkills.join(' '))}
 SKILLS_DIRS=""
 
 while [ $# -gt 0 ]; do
@@ -425,6 +501,28 @@ if [ "$INCLUDE_CDS_SKILLS" = "1" ]; then
     skipped="$skipped cds-skills(所有来源都取不到可用技能包)"
   fi
 fi
+
+# ── 3b. CDS 自带的可选技能（只有本预设需要；同样本实例优先，取不到回退上游）──
+for key in $LOCAL_SKILL_KEYS; do
+  local_pack="$TMP_DIR/local-$key.tar.gz"
+  local_dir="$TMP_DIR/local-$key"
+  got=""
+  for base in "$CDS_ORIGIN" "$CDS_UPSTREAM"; do
+    [ -n "$base" ] || continue
+    curl -fsSL --max-time 120 -o "$local_pack" "$base/api/skills/cds-local/$key/download" 2>/dev/null || continue
+    tar -tzf "$local_pack" >/dev/null 2>&1 || continue
+    rm -rf "$local_dir"; mkdir -p "$local_dir"
+    tar -xzf "$local_pack" -C "$local_dir" 2>/dev/null || continue
+    [ -f "$local_dir/skills/$key/SKILL.md" ] || continue
+    got="$base"; break
+  done
+  if [ -n "$got" ]; then
+    install_skill "$local_dir/skills/$key" "$key"
+    say "已安装 $key (来源 $got)"
+  else
+    skipped="$skipped $key(所有来源都取不到)"
+  fi
+done
 
 # ── 4. 方法论套装（走 CDS 代理，内容事实源在 MAP）─────────────────────
 for key in $MARKETPLACE_KEYS; do
@@ -581,6 +679,7 @@ export function createBootstrapRouter(deps: BootstrapRouterDeps): Router {
         summary: p.summary,
         marketplaceKeys: p.marketplaceKeys,
         includeCdsSkills: p.includeCdsSkills,
+        localSkills: p.localSkills,
         nextStep: p.nextStep,
       })),
     });
@@ -613,6 +712,46 @@ export function createBootstrapRouter(deps: BootstrapRouterDeps): Router {
     res.setHeader('Content-Disposition', 'attachment; filename="cds-skills.tar.gz"');
     res.setHeader('X-Skill-Cache', pack.source!);
     res.type('application/gzip').send(pack.body);
+  });
+
+  /** CDS 自带的可选技能（匿名，只读）。只认 CDS_LOCAL_SKILL_KEYS，本地没有时回源上游同名端点。 */
+  router.get('/skills/cds-local/:key/download', async (req, res) => {
+    const key = String(req.params.key || '');
+    if (!isCdsLocalSkillKey(key)) {
+      res.status(404).json({ error: '没有这个 CDS 自带技能', hint: `可用：${CDS_LOCAL_SKILL_KEYS.join('、')}` });
+      return;
+    }
+    let body: Buffer | null = null;
+    let source = '';
+    const skillsRoot = resolveSkillsRoot(deps.repoRoot);
+    if (skillsRoot) {
+      try {
+        const hit = await localSkillPackCache.get(skillsRoot, key);
+        if (hit) { body = hit.body; source = hit.cached ? 'local-cached' : 'local'; }
+      } catch (err) {
+        console.warn('[bootstrap] 本地打包技能失败，尝试回源上游', { key, error: String(err) });
+      }
+    }
+    if (!body) {
+      const origin = resolveOrigin(req);
+      if (isDistinctCdsUpstream(origin, deps.cdsUpstream)) {
+        const url = `${deps.cdsUpstream.trim().replace(/\/+$/, '')}/api/skills/cds-local/${key}/download`;
+        let cache = upstreamLocalSkillCaches.get(key);
+        if (!cache) { cache = new UpstreamSkillPackCache(); upstreamLocalSkillCaches.set(key, cache); }
+        try {
+          const hit = await cache.get(url);
+          body = hit.body; source = hit.cached ? 'upstream-cached' : 'upstream';
+        } catch { /* 下面统一报不可用 */ }
+      }
+    }
+    if (!body) {
+      res.status(503).json({ error: `本实例取不到 ${key} 技能`, hint: '本实例没有该技能的源目录，上游 CDS 也不可达。' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Disposition', `attachment; filename="${key}.tar.gz"`);
+    res.setHeader('X-Skill-Cache', source);
+    res.type('application/gzip').send(body);
   });
 
   router.get('/skills/bundles', async (_req, res) => {

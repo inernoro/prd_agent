@@ -522,3 +522,54 @@ describe('setup version follows the actual distributed skill bundle', () => {
     expect(await build.json()).toMatchObject({ minCliVersion: '0.26.30', cliVersion: version });
   });
 });
+
+describe('CDS 自带的可选技能按预设分发', () => {
+  let server: http.Server;
+  let origin: string;
+
+  beforeEach(async () => {
+    const app = express();
+    app.use(createGithubAuthMiddleware({ authService: { validateSession: vi.fn().mockResolvedValue(null) } as unknown as AuthService }));
+    app.use('/api', createBootstrapRouter({ repoRoot: path.resolve(process.cwd(), '..'), cdsUpstream: '', skillProxy: {} as SkillProxy }));
+    server = app.listen(0, '127.0.0.1');
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    origin = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
+  });
+
+  afterEach(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  it('匿名下载想法技能：只含 skills/idea-to-ready，不带仓库内测试', async () => {
+    const response = await fetch(`${origin}/api/skills/cds-local/idea-to-ready/download`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain('application/gzip');
+    const body = Buffer.from(await response.arrayBuffer());
+    const entries = execFileSync('tar', ['-tzf', '-'], { input: body, encoding: 'utf8' }).split('\n').filter(Boolean);
+    expect(entries).toContain('skills/idea-to-ready/SKILL.md');
+    expect(entries).toContain('skills/idea-to-ready/scripts/idea_check.py');
+    expect(entries.filter(entry => entry !== 'skills/').every(entry => entry.startsWith('skills/idea-to-ready'))).toBe(true);
+    expect(entries.some(entry => entry.includes('/tests/'))).toBe(false);
+    const again = await fetch(`${origin}/api/skills/cds-local/idea-to-ready/download`);
+    expect(again.headers.get('x-skill-cache')).toBe('local-cached');
+  });
+
+  it('只认登记过的本地技能，其余一律 404', async () => {
+    for (const key of ['cds', 'sdd-init', 'no-such-skill']) {
+      expect((await fetch(`${origin}/api/skills/cds-local/${key}/download`)).status).toBe(404);
+    }
+  });
+
+  it('想法预设的引导脚本安装 CDS 技能和想法技能，下一步是开场白', async () => {
+    const presets = await (await fetch(`${origin}/api/bootstrap/presets`)).json() as { presets: Array<{ key: string; localSkills: string[]; includeCdsSkills: boolean }> };
+    expect(presets.presets.find(row => row.key === 'idea-project')).toMatchObject({ localSkills: ['idea-to-ready'], includeCdsSkills: true });
+    expect(presets.presets.filter(row => row.key !== 'idea-project').every(row => row.localSkills.length === 0)).toBe(true);
+    const script = await (await fetch(`${origin}/api/bootstrap/idea-project`)).text();
+    expect(script).toContain("LOCAL_SKILL_KEYS='idea-to-ready'");
+    expect(script).toContain('/api/skills/cds-local/$key/download');
+    expect(script).toContain('我有个想法');
+    execFileSync('sh', ['-n'], { input: script });
+    expect(await (await fetch(`${origin}/api/bootstrap/cds-only`)).text()).toContain("LOCAL_SKILL_KEYS=''");
+  });
+});

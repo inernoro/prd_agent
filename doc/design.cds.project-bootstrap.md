@@ -148,8 +148,9 @@ AGENTS.md / CLAUDE.md + doc 七类骨架 + changelogs + 新人引导路线图
 | `cds-only` | 只想接 CDS，不要方法论 | CDS 技能包 | `cdscli connect` |
 | `dev-project` | 开发主导的新项目 | CDS 技能包 + `dev-starter` | `/sdd-init` |
 | `qa-project` | 测试或验收主导的项目 | CDS 技能包 + `qa-starter` | `/sdd-init` |
+| `idea-project` | 有想法、在本地用 Codex 直接产出的发起人 | CDS 技能包 + `idea-to-ready` | 「我有个想法：……」 |
 
-四个预设已全部落地（`phase0-guard` 含在三个角色套装里）。
+五个预设已全部落地（`phase0-guard` 含在三个角色套装里）。`idea-to-ready` 依赖 `cdscli idea` 和 CDS 服务端，不进公开市场，由 CDS 实例从 `/api/skills/cds-local/idea-to-ready/download` 匿名分发（本地没有时回源上游），流程见 [design.cds.idea-flow.md](./design.cds.idea-flow.md)。
 
 ### 5.4 CDS 新栏交互
 

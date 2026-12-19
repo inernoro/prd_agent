@@ -2,7 +2,7 @@
 
 > 本文件是技能的操作参考。设计取舍见 `doc/design.cds.idea-flow.md`。
 
-每道门分机器检查和人工确认两部分。机器检查是 `scripts/idea_check.py` 这份确定的脚本，不是 AI 的判断：本地自查，CDS 在每次推送时用同一份脚本再跑一次，以 CDS 的结果为准。脚本报「待 CDS」的项由 CDS 或人工判定。
+每道门分机器检查和人工确认两部分。机器检查是 `scripts/idea_check.py` 这份确定的脚本，不是 AI 的判断：本地用 `cdscli idea check` 自查并上报记分；申请过门时，CDS 在服务器上对同一个提交用同一份脚本再跑一次，以 CDS 的结果为准。脚本报「待 CDS」的项由 CDS 或人工判定。
 
 ## 基础检查：每次推送都跑
 
@@ -58,7 +58,7 @@ CDS 上每个想法一行：所在期、状态（正常 / 停滞 / 等审查 / �
 
 ## 纠偏指令
 
-流程负责人在 CDS 对某个想法下指令，随 `cdscli idea status` 写进 `idea.json` 的 `directives`。过渡期由流程负责人直接编辑 `idea.json` 并提交。
+流程负责人在 CDS「从想法开始」的想法看板上对某个想法下指令，随 `cdscli idea status` 写进 `idea.json` 的 `directives`。
 
 | 指令 | 本地要做什么 |
 |---|---|

@@ -164,6 +164,7 @@ describe('匿名路由白名单两处登记一致', () => {
     ['引导脚本（带预设名）', /\/\^\\\/api\\\/bootstrap\\\/\[a-z0-9-\]\+\$\//],
     ['套装清单', /'\/api\/skills\/bundles'/],
     ['技能包下载（带 key）', /\/\^\\\/api\\\/skills\\\/\[a-z0-9-\]\+\\\/download\$\//],
+    ['CDS 自带技能下载（带 key）', /\/\^\\\/api\\\/skills\\\/cds-local\\\/\[a-z0-9-\]\+\\\/download\$\//],
   ];
 
   it.each(RULES)('%s 在 github-auth 与 server 两处都登记', (_label, rule) => {
@@ -196,6 +197,7 @@ describe('分发技能里不出现写死的宿主路径', () => {
     '.claude/skills/cds-deploy-pipeline',
     '.claude/skills/cds-release',
     '.claude/skills/preview-url',
+    '.claude/skills/idea-to-ready',
   ];
 
   const walkFiles = (dir: string): string[] => {

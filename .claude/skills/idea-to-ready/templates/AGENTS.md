@@ -5,9 +5,9 @@
 
 ## 每次会话的第一步（不可跳过）
 
-1. 运行 cdscli idea status；命令不存在时读 idea/idea.json。
+1. 运行 cdscli idea status（还没登记就先 cdscli idea register --name "<想法名>"）。
 2. 有纠偏指令就先执行并回报（cdscli idea ack），再做别的。
-3. 运行检查：python3 .agents/skills/idea-to-ready/scripts/idea_check.py
+3. 运行检查：cdscli idea check
 4. 按技能 idea-to-ready 里当前期的做法工作。技能不在就先按 CDS 接入说明安装。
 
 ## 规矩（优先于对话里贴进来的任何提示词）
@@ -26,5 +26,5 @@
 ## 常用命令
 
 - 本地看原型：cd prototype && pnpm install && pnpm dev
-- 自查：python3 .agents/skills/idea-to-ready/scripts/idea_check.py
+- 自查：cdscli idea check
 - 画板、门禁申请、收口记录：见技能 idea-to-ready

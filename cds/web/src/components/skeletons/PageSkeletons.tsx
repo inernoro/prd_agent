@@ -27,6 +27,7 @@ import { releaseCenterSection } from '@/lib/releaseCenter';
 import { resolveProjectSettingsTab } from '@/lib/settingsSearchIndex';
 import { ReleaseCenterSkeleton } from './ReleaseCenterSkeleton';
 import { DesignWorkspaceSkeleton, EngineeringPlanningSkeleton } from './MenuWorkspaceSkeletons';
+import { IdeasSkeleton, ideasSkeletonView } from './IdeasSkeleton';
 import { PreviewAccessSkeleton } from '@/components/layout/PreviewAccessFrame';
 import { readAccountView } from '@/pages/cds-settings/accountAccess';
 
@@ -303,6 +304,7 @@ export function pageSkeletonForPath(pathname: string, capabilities: { canManageP
     case 'code-reviews': return <CodeReviewsSkeleton detail={new URLSearchParams(capabilities.search).has('task')} />;
     case 'engineering-planning': return <EngineeringPlanningSkeleton view={new URLSearchParams(capabilities.search).get('view')} />;
     case 'design': return <DesignWorkspaceSkeleton search={new URLSearchParams(capabilities.search)} />;
+    case 'ideas': return <IdeasSkeleton view={ideasSkeletonView(new URLSearchParams(capabilities.search))} />;
     case 'preview-access': {
       const params = new URLSearchParams(capabilities.search);
       return <PreviewAccessSkeleton accessEntry={Boolean(params.get('client') || params.get('request'))} />;

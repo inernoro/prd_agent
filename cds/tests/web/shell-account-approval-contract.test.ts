@@ -68,15 +68,18 @@ const serverSource = fs.readFileSync(
 );
 
 describe('CDS 壳层用户入口与授权提醒契约', () => {
-  it('主导航从项目列表开始，在审查之后保留工程规划和设计', () => {
+  it('主导航从项目列表开始，紧跟从想法开始的引导，在审查之后保留工程规划和设计', () => {
     const rail = shellSource.slice(shellSource.indexOf('function RailNav('), shellSource.indexOf('function RailThemeToggle('));
     const mainItems = rail.slice(0, rail.indexOf('<div className="flex-1" />'));
     expect([...mainItems.matchAll(/<Link\s+to="([^"]+)"/g)].map(([, href]) => href)).toEqual([
-      '/project-list', '/release-center', '/task-schedule', '/reports', '/status',
+      '/project-list', '/ideas', '/release-center', '/task-schedule', '/reports', '/status',
       '/code-reviews', '/engineering-planning', '/design',
     ]);
     const planningItem = mainItems.slice(mainItems.indexOf('<Link to="/engineering-planning"'), mainItems.indexOf('<Link to="/design"'));
     expect(planningItem).toContain('<Target />');
+    const ideasItem = mainItems.slice(mainItems.indexOf('<Link to="/ideas"'), mainItems.indexOf('</Link>', mainItems.indexOf('<Link to="/ideas"')));
+    expect(ideasItem).toContain('<Lightbulb />');
+    expect(ideasItem).not.toContain('canManageSettings');
     expect(appSource).not.toContain('path="/overview"');
   });
 

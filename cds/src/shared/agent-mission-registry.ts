@@ -230,6 +230,7 @@ const CDS_AGENT_CAPABILITY_SEEDS = [
   ['reports', '报告、资产、分享与 PR 回写', 'reports.ts', 'mixed', 'project', 'write', 'direct', 'cds', 'report / report-folder', '分享和推送 PR 前检查脱敏与目标项目'],
   ['acceptance-tasks', '结构化功能清单、领取任务与历史矩阵', 'acceptance-tasks.ts', 'project', 'project', 'write', 'direct', 'cds', 'acceptance', '先读冻结清单再领取，按真实业务路径回填断言、线上证据与清理；正式环境无需发布分支，报告绑定不等于线上验真通过'],
   ['engineering-planning', '工程规划与债务', 'engineering-planning.ts', 'project', 'project', 'write', 'guided', 'cds', 'planning / debt', 'MCP 读取当前项目并提交提案或明确授权的直接登记。项目成员确认提案及处理债务。'],
+  ['idea-flow', '从想法到上线', 'idea-flow.ts', 'project', 'project', 'write', 'guided', 'cds', 'idea', '本地会话可登记想法、同步状态、上报自检、申请过门和记录收口选择。发起人确认、审查放行、纠偏指令、豁免和预算只能由已登录成员在页面完成，门禁由服务器对同一提交复查。'],
   ['design-workspace', '项目设计稿件', 'design-workspace.ts', 'project', 'project', 'write', 'guided', 'cds-design', 'design / framework', '读取和发布授权项目的稿件及框架版本。定稿、框架采用和签收由项目成员确认。'],
   ['preview-workspace-demo', '隔离预览工作区演示', 'preview-workspace-demo.ts', 'project', 'public', 'read-only', 'internal-only', 'cds', '', '仅无登录的子预览提供固定演示数据，无项目存储读取、访问凭据或写入能力'],
   ['planning-preview-access', '分支预览进入票据', 'planning-preview-access.ts', 'system', 'protocol-token', 'write', 'protocol-only', 'cds', '', '票据只用于当前分支的登录。访问申请由项目授权流程审批。'],

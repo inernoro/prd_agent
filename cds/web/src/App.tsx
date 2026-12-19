@@ -39,6 +39,7 @@ const DtsPage = lazy(() => import('@/pages/DtsPage').then(m => ({ default: m.Dts
 const CodeReviewsPage = lazy(() => import('@/pages/CodeReviewsPage').then((m) => ({ default: m.CodeReviewsPage })));
 const DesignWorkspacePage = lazy(() => import('@/pages/DesignWorkspacePage').then(m => ({ default: m.DesignWorkspacePage })));
 const EngineeringPlanningPage = lazy(() => import('@/pages/EngineeringPlanningPage').then(m => ({ default: m.EngineeringPlanningPage })));
+const IdeasPage = lazy(() => import('@/pages/IdeasPage').then(m => ({ default: m.IdeasPage })));
 const ProjectStatusPage = lazy(() => import('@/pages/ProjectStatusPage').then((m) => ({ default: m.ProjectStatusPage })));
 const StatusPage = lazy(() => import('@/pages/StatusPage').then((m) => ({ default: m.StatusPage })));
 const TaskSchedulePage = lazy(() => import('@/pages/TaskSchedulePage').then((m) => ({ default: m.TaskSchedulePage })));
@@ -297,6 +298,7 @@ export function App(): JSX.Element {
               <Route path="/branch-relations/:branchId" element={<BranchRelationsPage />} />
               <Route path="/dts" element={<DtsPage />} />
               <Route path="/code-reviews" element={<CodeReviewsPage />} />
+              <Route path="/ideas" element={<IdeasPage />} />
               <Route path="/engineering-planning" element={<EngineeringPlanningPage />} />
               <Route path="/design" element={<DesignWorkspacePage />} />
               <Route path="/release-center/approval/:authorizationId?" element={<ReleaseApprovalPage />} />

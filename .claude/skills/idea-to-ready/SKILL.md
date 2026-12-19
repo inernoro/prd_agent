@@ -23,9 +23,10 @@ description: 把一个产品想法按 CDS 的三期三门推进：开始期过�
 
 ## 每次会话的第一步（不可跳过）
 
-1. 读状态：运行 `cdscli idea status`，结果写入 `idea/idea.json`。CDS 命令上线前，直接读 `idea/idea.json`，它由流程负责人维护。
-2. 有未回报的纠偏指令（`directives` 里 `ackedAt` 为空），先执行指令再做别的，执行完用 `cdscli idea ack` 回报；过渡期在该条指令上写 `ackedAt`（当前时间）和 `ackNote`（一句话说做了什么），这是本技能唯一允许改 `idea.json` 的地方。
-3. 跑检查：`python3 <技能目录>/scripts/idea_check.py`（CDS 命令上线后等价于 `cdscli idea check`）。
+0. 新想法（仓库里还没有 `idea/`）：先运行 `python3 <技能目录>/scripts/install_skeleton.py --root .` 装骨架；没连过 CDS 就运行 `cdscli connect`，请用户在浏览器里批准；再运行 `cdscli idea register --name "<想法名>"` 登记，把返回的 `boardUrl` 给用户。
+1. 读状态：运行 `cdscli idea status`。它记一次会话，并把 CDS 的最新阶段、预算和指令写入 `idea/idea.json`。这个文件只是副本，不要手改。
+2. 有未回报的纠偏指令（`directives` 里 `ackedAt` 为空），先执行指令再做别的，执行完运行 `cdscli idea ack --directive <编号> --note "<一句话说做了什么>"`。
+3. 跑检查：`cdscli idea check`。工作区干净时，它把结果和当前提交上报 CDS 记分；有未提交的改动时只在本地检查，先提交再查。连不上 CDS 时用 `cdscli idea check --offline`。
 4. 用一句话告诉用户：现在在哪一期、得分多少、离下一道门还差哪几项。
 5. 只做当前期的事。用户要做别的期的事，告诉他先过哪道门。
 
@@ -49,7 +50,7 @@ description: 把一个产品想法按 CDS 的三期三门推进：开始期过�
    `cdscli design board put-frame <BRD-ID> --project <项目> --code 1a --title "方向 A" --file 1a.html --width 1280 --height 800`
    `cdscli design board share <BRD-ID>`
 4. 用户选定后，把画板编号、选了哪个、为什么写进一页纸的「选定方向」，再跑检查。
-5. 机器检查全过后运行 `cdscli idea request-gate start`，把返回的确认链接给用户：「请在这个链接里确认立项，之后由流程负责人审查。」过渡期改为告诉用户「本地检查已全过，请通知流程负责人审查立项」。
+5. 机器检查全过后提交，再运行 `cdscli idea request-gate start`。CDS 会在服务器上对同一个提交复查：没过就按返回的缺项继续补；过了就把返回的 `boardUrl` 给用户：「请登录 CDS 打开这个链接确认立项，之后由流程负责人审查。」
 
 ## 迭代期（phase = iterate）
 
@@ -75,7 +76,7 @@ description: 把一个产品想法按 CDS 的三期三门推进：开始期过�
 > B. 把范围缩小到 <具体的一件事>，再申请过门
 > C. 暂停这个想法
 
-收口题没有「继续讨论」选项。用户选了以后用 `cdscli idea decide` 记录；过渡期把选择原话告诉流程负责人。
+收口题没有「继续讨论」选项。用户选了以后运行 `cdscli idea decide <A|B|C> --note "<用户的原话>"` 记录。
 
 ## 上线期（phase = launch）
 
@@ -83,7 +84,7 @@ description: 把一个产品想法按 CDS 的三期三门推进：开始期过�
 
 ## 接入与迁移
 
-新项目：运行 `python3 <技能目录>/scripts/install_skeleton.py --root <项目>` 装好骨架，再按开始期走。
+新项目：在 CDS「从想法开始」页面复制安装命令，在空文件夹执行，它装好本技能和 CDS 技能；然后按「每次会话的第一步」第 0 条装骨架、登记，再按开始期走。
 
 已有一堆旧产出的项目：流程负责人把 `reference/migration-prompt.md` 里的启动词发给老板贴进 Codex。流程负责人下「清洗」指令时执行的也是这一段。启动词只归档、不删除，旧内容随时可以找回。
 
@@ -94,7 +95,7 @@ description: 把一个产品想法按 CDS 的三期三门推进：开始期过�
 | `reference/gates.md` | 每道门的检查项、预算、看板、纠偏指令、豁免规则 |
 | `reference/migration-prompt.md` | 接入与清洗启动词全文 |
 | `templates/` | 五份文件、`idea.json`、`AGENTS.md`、原型注册表和假数据的模板 |
-| `scripts/idea_check.py` | 门禁检查脚本（只用标准库），本地和 CDS 跑同一份 |
+| `scripts/idea_check.py` | 门禁检查脚本（只用标准库），本地 `cdscli idea check` 和 CDS 过门复查跑同一份 |
 | `scripts/install_skeleton.py` | 把模板和本技能装进目标项目，不覆盖已有文件 |
 
 ## 不做的事

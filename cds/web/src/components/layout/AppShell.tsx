@@ -10,7 +10,7 @@ import { createContext, Suspense, useContext, useEffect, useRef, useState } from
 import { createPortal } from 'react-dom';
 import type { ReactNode } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
-import { Activity, Check, CircleAlert, Clock, Contrast, Database, Expand, FileText, Gauge, KeyRound, Layers, LayoutGrid,
+import { Activity, Check, CircleAlert, Clock, Contrast, Database, Expand, FileText, Gauge, KeyRound, Layers, LayoutGrid, Lightbulb,
   LogOut, Menu, Monitor, Moon, MoreVertical, Plus, RefreshCw, Rocket, Scaling, Search, SearchCode, Settings, ShieldCheck,
   ChartColumn, ClipboardList, Shrink, SlidersHorizontal, SquareTerminal, Sun, Target, Upload, UserRound, X } from 'lucide-react';
 import { CommandPalette } from '@/components/CommandPalette';
@@ -217,6 +217,7 @@ function activeNavKeyFor(pathname: string): AppNavKey {
   if (pathname.startsWith('/task-schedule')) return 'task-schedule';
   if (pathname.startsWith('/reports')) return 'reports';
   if (pathname.startsWith('/code-reviews')) return 'code-reviews';
+  if (pathname.startsWith('/ideas')) return 'ideas';
   if (pathname.startsWith('/engineering-planning')) return 'engineering-planning';
   if (pathname.startsWith('/design')) return 'design';
   if (pathname.startsWith('/status')) return 'status';
@@ -664,6 +665,13 @@ function RailNav({
           <LayoutGrid />
           <span className="cds-rail-full">项目列表</span>
           <span className="cds-rail-short">项目</span>
+        </Link>
+        {/* 从想法开始：三期三门的引导与看板，对所有成员可见，推广靠这一页而不是靠人记。 */}
+        <Link to="/ideas" className="cds-rail-item" onClick={onNavigate}
+          data-active={active === 'ideas' ? 'true' : 'false'} aria-label="从想法开始" title="从想法开始（三期三门引导 / 想法看板）">
+          <Lightbulb />
+          <span className="cds-rail-full">从想法开始</span>
+          <span className="cds-rail-short">想法</span>
         </Link>
         {canManageSettings ? <>
         {/*

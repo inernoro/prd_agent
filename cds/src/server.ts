@@ -66,6 +66,9 @@ import { createScheduledJobsRouter } from './routes/scheduled-jobs.js';
 import { createReportsRouter, createPublicReportShareRouter } from './routes/reports.js';
 import { createCodeReviewsRouter } from './routes/code-reviews.js';
 import { createEngineeringPlanningRouter, normalizedPlanningPath } from './routes/engineering-planning.js';
+import { createIdeaFlowRouter, normalizedIdeaPath } from './routes/idea-flow.js';
+import { IdeaFlowService, MongoIdeaFlowStore, type IdeaFlowCommit, type IdeaFlowStore } from './services/idea-flow.js';
+import { resolveIdeaChecker, runIdeaCheckAt } from './services/idea-flow-check.js';
 import { designProjectKeyAuthor, designProjectKeyOwnerUserId, resolveEngineeringPlanningAccess } from './services/engineering-planning-access.js';
 import { createPullRequestMerges } from './services/pull-request-merges.js';
 import { createCommitContainment } from './services/commit-containment.js';
@@ -1523,8 +1526,13 @@ function buildApiLabelIndex() {
     [/^GET \/projects\/[^/]+\/planning\/checkup$/, '查看巡检通知'],
     [/^POST \/projects\/[^/]+\/planning\/checkup\/read$/, '标记巡检已读'],
     [/^POST \/projects\/[^/]+\/planning\/commands$/, '提交规划变更'],
+    [/^GET \/projects\/[^/]+\/ideas$/, '查看想法看板'],
+    [/^POST \/projects\/[^/]+\/ideas\/commands$/, '提交想法变更'],
+    [/^GET \/projects\/[^/]+\/ideas\/[^/]+\/sync$/, '同步想法状态'],
+    [/^GET \/projects\/[^/]+\/ideas\/[^/]+$/, '查看想法详情'],
     [/^GET \/bootstrap\/([a-z0-9-]+)$/, '获取初始化脚本'],
     [/^GET \/skills\/([a-z0-9-]+)\/download$/, '下载技能包'],
+    [/^GET \/skills\/cds-local\/[^/]+\/download$/, '下载 CDS 自带技能'],
     [/^GET \/uptime\/targets\/(.+)\/history$/, '查看存活时序'],
     [/^POST \/uptime\/targets\/(.+)\/probe$/, '立即探测目标'],
     [/^PUT \/uptime\/targets\/[^/]+\/subscription$/, '调整监控总览订阅'],
@@ -2019,6 +2027,7 @@ function isPublicAccessRequestRoute(method: string, path: string): boolean {
   if (method === 'GET' && /^\/api\/bootstrap\/[a-z0-9-]+$/.test(path)) return true;
   if (method === 'GET' && path === '/api/skills/bundles') return true;
   if (method === 'GET' && /^\/api\/skills\/[a-z0-9-]+\/download$/.test(path)) return true;
+  if (method === 'GET' && /^\/api\/skills\/cds-local\/[a-z0-9-]+\/download$/.test(path)) return true;
   // 凭据自检（2026-09-01）：诊断一把过不了鉴权的凭据，必须在鉴权之前放行，
   // 否则它永远执行不到、只会再回一句「未授权」。出参不含明文与哈希。
   // 与 middleware/github-auth.ts 的 PUBLIC_PATHS 保持同步。
@@ -2175,6 +2184,15 @@ export function projectKeyAllowsRequest(
       || (key.designAccess === 'publish' && method === 'POST'
         && (path === `${route}/packages` || path === `${route}/frameworks/publish` || path === `${route}/handoff/check`
           || path === `${route}/acceptance/recheck`));
+  }
+  // 想法流程：任何有效的项目凭据都能读和发本地会话命令（登记、开工、上报、回报、申请过门、收口）；
+  // 只读规划凭据不能写。确认、审查、豁免、纠偏由服务端按身份拒绝 Agent，这里不重复判断。
+  if (/^\/ideas(?:\/|$)/.test(suffix)) {
+    const path = normalizedIdeaPath(url);
+    if (!path) return false;
+    if (read) return true;
+    return method === 'POST' && path === '/api/projects/:projectId/ideas/commands'
+      && (hasProjectAccess || legacy || Boolean(key.designAccess) || key.planningAccess === 'propose');
   }
   if (/^\/planning(?:\/|$)/.test(suffix)) {
     const path = normalizedPlanningPath(url);
@@ -2852,7 +2870,7 @@ export function createServer(deps: ServerDeps): express.Express {
   });
   app.use((req, res, next) => {
     if (isSealedStorageRequest(req)) return next();
-    if (normalizedPlanningPath(req.path) || normalizedDesignPath(req.path)) return next();
+    if (normalizedPlanningPath(req.path) || normalizedDesignPath(req.path) || normalizedIdeaPath(req.path)) return next();
     if (req.path === '/api/reports' || req.path.startsWith('/api/reports/')) return next();
     if (req.path === '/api/code-reviews' || req.path.startsWith('/api/code-reviews/')) return next();
     if (req.path === '/api/bug-reports' || req.path.startsWith('/api/bug-reports/')) return next();
@@ -6404,6 +6422,30 @@ export function createServer(deps: ServerDeps): express.Express {
       const facts = environmentAuditFacts(deps.stateService, projectId, branchId, includeArchive, policyKeys ? new Set(policyKeys) : undefined);
       return { projectId, branchId, facts };
     },
+  }));
+  // 从想法到上线：想法状态机与门禁。门禁检查在想法仓库的最新提交上跑本地同一份检查脚本。
+  const ideaStore: IdeaFlowStore = planningMongoUri
+    ? new MongoIdeaFlowStore(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db')
+    : new FileProjectRevisionStore<IdeaFlowCommit>(path.join(
+      path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json')), 'idea-flow'));
+  const ideaChecker = resolveIdeaChecker(deps.config.repoRoot);
+  const ideaFlow = new IdeaFlowService(ideaStore, {
+    runCheck: async ({ projectId, idea, gate, sync }) => {
+      if (!ideaChecker) throw new Error('本实例没有安装想法检查脚本');
+      const project = deps.stateService.getProject(projectId);
+      // 只认项目自己的克隆：没有克隆时回退到 CDS 自身仓库会检查错代码。
+      const sourceRoot = project && !project.mirror ? project.repoPath : undefined;
+      if (!sourceRoot) throw new Error('项目还没有克隆想法仓库，请先在项目里关联 GitHub 仓库');
+      const branch = idea.branch || deps.stateService.getDefaultBranchFor(projectId) || 'main';
+      const commit = await deps.worktreeService.resolveLatestRemoteHead(sourceRoot, branch);
+      const started = Date.now();
+      await deps.worktreeService.ensureCommitAvailable(sourceRoot, commit, () => undefined, () => 60_000 - (Date.now() - started));
+      return runIdeaCheckAt({ sourceRoot, commit, gate, sync, checker: ideaChecker });
+    },
+  });
+  app.use('/api', createIdeaFlowRouter({
+    service: ideaFlow,
+    resolveAccess: (req, projectId) => resolveEngineeringPlanningAccess(req, deps.stateService, projectId),
   }));
   const designStore: ProjectRevisionStore<DesignWorkspaceCommit> = planningMongoUri
     ? new MongoDesignWorkspaceStore(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db', 'cds_design_workspace_commits')

@@ -4628,6 +4628,200 @@ def cmd_planning(args: argparse.Namespace) -> None:
     die("不支持的工程规划操作")
 
 
+_IDEA_CHECKERS = (".agents/skills/idea-to-ready/scripts/idea_check.py", ".claude/skills/idea-to-ready/scripts/idea_check.py")
+_IDEA_STATE = os.path.join("idea", "idea.json")
+
+
+def _idea_git(root: str, *argv: str) -> str | None:
+    try:
+        done = subprocess.run(["git", "-C", root, *argv], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def cmd_idea(args: argparse.Namespace) -> None:
+    """想法流程：登记、同步状态、自检上报、申请过门、收口选择。"""
+    bound = os.environ.get("CDS_PROJECT_ID", "").strip()
+    project = (args.project or bound).strip()
+    if not project:
+        die("想法流程需要 CDS 项目，请先 cdscli connect 或指定 --project")
+    if os.environ.get("CDS_PROJECT_KEY", "").strip() and bound and project != bound:
+        die("项目凭据只能访问已绑定项目的想法")
+    root = _workspace_root()
+    state_path = os.path.join(root, _IDEA_STATE)
+    base = "/api/projects/" + urllib.parse.quote(project, safe="") + "/ideas"
+    action = args.idea_action
+
+    def request(method: str, endpoint: str = "", body: Any = None) -> dict[str, Any]:
+        try:
+            status, result, _ = _request(method, base + endpoint, body=body, timeout=120 if body else 45,
+                                         fatal_network_errors=False, follow_redirects=False)
+        except (http.client.HTTPException, OSError):
+            status, result = 0, None
+        if 200 <= status < 300:
+            if not isinstance(result, dict) or result.get("projectId", project) != project:
+                die("CDS 返回的想法记录与当前项目不符")
+            return result
+        if status == 0:
+            die("CDS 未返回可确认的结果，请检查连接后用同一个 --request-id 重试" if body else "想法读取失败，请检查连接后重试",
+                extra={"requestId": body["requestId"]} if body else None)
+        error = result.get("error") if isinstance(result, dict) else None
+        message = result.get("message") if isinstance(result, dict) and isinstance(result.get("message"), str) else None
+        extra: dict[str, Any] = {"errorCode": error} if error else {}
+        if error == "gate_check_failed" and isinstance(result, dict):
+            extra.update({"commit": result.get("commit"), "items": result.get("items")})
+            if _HUMAN:
+                for item in result.get("items") or []:
+                    if isinstance(item, dict):
+                        print(f"[未过] {item.get('id')} {item.get('title')}：{item.get('detail') or ''}", file=sys.stderr)
+        defaults = {400: "参数不符合要求", 401: "项目凭据无效或已过期", 403: "当前授权不允许此操作",
+                    404: "项目或想法不存在，或当前账户无法访问", 409: "当前状态不允许此操作",
+                    503: "想法流程暂不可用，请稍后用同一个 --request-id 重试"}
+        die(f"HTTP {status}: {message or defaults.get(status, '想法请求失败')}", code=2 if status < 500 else 3, extra=extra or None)
+        return {}
+
+    def local_state() -> dict[str, Any]:
+        try:
+            with open(state_path, encoding="utf-8") as handle:
+                value = json.load(handle)
+            return value if isinstance(value, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def idea_id(required: bool = True) -> str:
+        value = (getattr(args, "idea", None) or local_state().get("idea") or "").strip()
+        if not value and required:
+            die("还没有登记想法：先运行 cdscli idea register --name <名称>，或用 --idea 指定编号")
+        return value
+
+    def sync(ident: str) -> dict[str, Any]:
+        state = request("GET", "/" + urllib.parse.quote(ident, safe="") + "/sync")
+        state.pop("projectId", None)
+        os.makedirs(os.path.dirname(state_path), exist_ok=True)
+        with open(state_path, "w", encoding="utf-8") as handle:
+            json.dump(state, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+        return state
+
+    def board_url(ident: str) -> str:
+        query = urllib.parse.urlencode({"view": "board", "project": project, "idea": ident})
+        return _cds_base().rstrip("/") + "/ideas?" + query
+
+    def submit(body: dict[str, Any]) -> dict[str, Any]:
+        body["requestId"] = getattr(args, "request_id", None) or "cli-" + secrets.token_hex(8)
+        receipt = request("POST", "/commands", body)
+        summary = receipt.get("result")
+        if not isinstance(summary, dict) or not isinstance(summary.get("id"), str):
+            die("CDS 返回的想法回执格式无效")
+        return summary
+
+    if action == "board":
+        ok(request("GET"))
+    if action == "show":
+        ok(request("GET", "/" + urllib.parse.quote(idea_id(), safe="")))
+    if action == "register":
+        existing = idea_id(required=False)
+        if existing and not args.force:
+            die(f"本仓库已登记想法 {existing}；确实要另起一个请加 --force")
+        body: dict[str, Any] = {"type": "idea.register", "name": args.name}
+        if args.branch:
+            body["branch"] = args.branch
+        if args.sponsor_user_id:
+            body["sponsorUserId"] = args.sponsor_user_id
+        summary = submit(body)
+        ok({"idea": summary, "sync": sync(summary["id"]), "boardUrl": board_url(summary["id"])},
+           note=f"已登记想法 {summary['id']}，状态写入 {_IDEA_STATE}")
+    ident = idea_id(required=action != "check")
+    if action == "status":
+        summary = None if args.no_session else submit({"type": "idea.session", "ideaId": ident})
+        state = sync(ident)
+        ok({"idea": summary, "sync": state}, note=f"{state.get('name')}：{state.get('phase')} / {state.get('status')}")
+    if action == "ack":
+        summary = submit({"type": "directive.ack", "ideaId": ident, "directiveId": args.directive, "note": args.note})
+        ok({"idea": summary, "sync": sync(ident)}, note=f"已确认指令 {args.directive}")
+    if action == "decide":
+        summary = submit({"type": "idea.decide", "ideaId": ident, "choice": args.choice, "note": args.note})
+        ok({"idea": summary, "sync": sync(ident)}, note=f"已选择收口方案 {args.choice}")
+    if action == "request-gate":
+        summary = submit({"type": "gate.request", "ideaId": ident, "gate": args.gate})
+        ok({"idea": summary, "sync": sync(ident), "boardUrl": board_url(ident)},
+           note="CDS 复查通过，已申请过门：请发起人登录 CDS 打开看板链接确认，再由流程负责人审查")
+    if action == "check":
+        checker = next((os.path.join(root, rel) for rel in _IDEA_CHECKERS if os.path.isfile(os.path.join(root, rel))), None)
+        if not checker:
+            die("找不到 idea-to-ready 检查脚本，请先通过 CDS 安装想法技能")
+        online = bool(idea_id(required=False)) and not args.offline
+        if online:
+            sync(ident)
+        argv = [sys.executable, checker, "--root", root, "--json"]
+        if args.gate:
+            argv += ["--gate", args.gate]
+        if args.build:
+            argv.append("--build")
+        try:
+            done = subprocess.run(argv, capture_output=True, text=True, timeout=900)
+            report = json.loads(done.stdout)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            die("检查脚本没有给出可读的结果")
+        if done.returncode not in (0, 1) or not isinstance(report, dict):
+            die("检查脚本运行失败", extra={"stderr": done.stderr[-2000:]})
+        reported: Any = None
+        note = "本地检查通过" if done.returncode == 0 else "本地检查有未过项"
+        if online and not args.no_report:
+            dirty = _idea_git(root, "status", "--porcelain", "--", ".", ":(exclude)" + _IDEA_STATE)
+            head = (_idea_git(root, "rev-parse", "HEAD") or "").strip()
+            if dirty is None or not head:
+                note += "；不是 git 仓库或没有提交，未上报"
+            elif dirty.strip():
+                note += "；有未提交的改动，未上报（提交后再检查）"
+            else:
+                body = {key: report[key] for key in ("phase", "gates", "score", "items") if key in report}
+                body["commit"] = head
+                reported = submit({"type": "idea.report", "ideaId": ident, "report": body})
+                sync(ident)
+                note += f"；已上报提交 {head[:8]}"
+        ok({"report": report, "idea": reported}, note=note, code=done.returncode)
+    die(f"不认识的想法命令：{action}")
+
+
+def _register_idea_parser(sub: Any) -> None:
+    idea = sub.add_parser("idea", help="想法流程：登记、状态同步、自检、过门与收口").add_subparsers(dest="idea_action", required=True)
+
+    def add(name: str, help_text: str, with_idea: bool = True, write: bool = False) -> argparse.ArgumentParser:
+        parser = idea.add_parser(name, help=help_text)
+        parser.set_defaults(func=cmd_idea)
+        parser.add_argument("--project", help="CDS 项目 ID，默认当前仓库绑定项目")
+        if with_idea:
+            parser.add_argument("--idea", help="想法编号，默认读 idea/idea.json")
+        if write:
+            parser.add_argument("--request-id", help="请求编号；网络中断后用同一个编号重试不会重复记录")
+        return parser
+
+    register = add("register", "登记新想法，并把状态写入 idea/idea.json", with_idea=False, write=True)
+    register.add_argument("--name", required=True, help="想法名称，60 字以内")
+    register.add_argument("--branch", help="CDS 检查的分支，默认项目默认分支")
+    register.add_argument("--sponsor-user-id", help="发起人的 CDS 用户 ID，默认项目凭据的所有者")
+    register.add_argument("--force", action="store_true", help="本仓库已登记过也另起一个")
+    status = add("status", "记一次会话并同步最新状态（每次开工先运行）", write=True)
+    status.add_argument("--no-session", action="store_true", help="只同步，不计会话")
+    check = add("check", "运行本地门禁检查；工作区干净时把结果上报 CDS", write=True)
+    check.add_argument("--gate", choices=["base", "start", "iterate", "all"], help="指定门；默认按当前阶段")
+    check.add_argument("--build", action="store_true", help="额外构建 prototype/")
+    check.add_argument("--no-report", action="store_true", help="只在本地检查，不上报")
+    check.add_argument("--offline", action="store_true", help="不连 CDS，按本地 idea.json 检查")
+    ack = add("ack", "确认已处理流程负责人的指令", write=True)
+    ack.add_argument("--directive", required=True, help="指令编号，例如 D1")
+    ack.add_argument("--note", required=True, help="怎么处理的，300 字以内")
+    gate = add("request-gate", "申请过当前阶段的门（CDS 会在服务器上复查同一提交）", write=True)
+    gate.add_argument("gate", choices=["start", "iterate", "launch"])
+    decide = add("decide", "预算用完或停滞时记录收口选择：A 按现在的版本申请过门 / B 缩小范围再申请（补一点余量）/ C 暂停", write=True)
+    decide.add_argument("choice", choices=["A", "B", "C"])
+    decide.add_argument("--note", required=True, help="选择理由，300 字以内")
+    add("board", "查看项目里所有想法", with_idea=False)
+    add("show", "查看一个想法的详情和历史")
+
+
 def _register_planning_parser(sub: Any) -> None:
     planning = sub.add_parser("planning", help="工程规划：推进、权限与结构化提交").add_subparsers(dest="planning_action", required=True)
     debt = sub.add_parser("debt", help="工程债务：查询、登记、接手与演进").add_subparsers(dest="planning_action", required=True)
@@ -14746,6 +14940,7 @@ def _build_parser() -> argparse.ArgumentParser:
     _register_acceptance_parser(sub)
     _register_dts_parser(sub)
     _register_planning_parser(sub)
+    _register_idea_parser(sub)
     _register_design_parser(sub)
 
     # 验收报告(CDS 自托管 HTML/Markdown,登录态门控,可按项目/文件夹归类)

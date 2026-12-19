@@ -77,6 +77,13 @@
     "workspace": "fluid"
   },
   {
+    "route": "/ideas",
+    "name": "从想法开始",
+    "page": "pages/IdeasPage.tsx",
+    "kind": "ideas",
+    "workspace": "fluid"
+  },
+  {
     "route": "/engineering-planning",
     "name": "工程规划",
     "page": "pages/EngineeringPlanningPage.tsx",
