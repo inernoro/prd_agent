@@ -3,6 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import type { QcAttachment } from '../../prd-admin/src/pages/quick-creation-agent/types';
 
+// 只模拟 MAP 业务接口，保留 CDS 预览工具自身的状态流和真实布局。
+const mapApi = (url: URL) => url.pathname.startsWith('/api/');
+
 // 布局与阅读回归使用静止背景；动态画布单独由三档演示用例验证。
 test.beforeEach(async ({ page }) => { await page.emulateMedia({ reducedMotion: 'reduce' }); });
 
@@ -144,7 +147,7 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   const share = { id: 'code-video-share', token: 'code-video-share', siteId: hostedSiteId, siteIds: [hostedSiteId],
     shareType: 'single', visibility: 'logged-in', viewCount: 0, isRevoked: false,
     expiresAt: new Date(Date.now() + 7 * 86400_000).toISOString() };
-  await page.route('**/api/**', async route => {
+  await page.route(mapApi, async route => {
     const path = new URL(route.request().url()).pathname;
     let data: unknown = { items: [], total: 0, folders: [], tags: [], teams: [], fragments: [] };
     if (path === '/api/authz/me') data = { effectivePermissions: ['access', 'web-pages.read'], menuCatalog: [], isRoot: false };
@@ -424,7 +427,7 @@ for (const resume of ['点重试', '读回已保存回复']) {
         menuCatalog: [], menuCatalogLoaded: true,
       }, version: 0 }));
     });
-    await page.route('**/api/**', async route => {
+    await page.route(mapApi, async route => {
       const request = route.request();
       const pathname = new URL(request.url()).pathname;
       let data: unknown = { items: [], total: 0, folders: [], tags: [], teams: [], fragments: [] };
@@ -1341,7 +1344,7 @@ test('首页作品广场和视频资产都能预览团队发布的成片', async
       menuCatalog: [], menuCatalogLoaded: true,
     }, version: 0 }));
   });
-  await page.route('**/api/**', async route => {
+  await page.route(mapApi, async route => {
     const url = new URL(route.request().url());
     let data: unknown = { items: [], total: 0, folders: [], tags: [], teams: [], fragments: [] };
     if (url.pathname === '/api/authz/me') data = { effectivePermissions: ['access', 'web-pages.read'], menuCatalog: [], isRoot: false };
