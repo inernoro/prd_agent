@@ -31,28 +31,87 @@ public sealed class SpeechGenerationService(
     private string SettingsId => SpeechCapabilityPolicy.Hash($"speech-settings:{EnvironmentId}");
 
     public async Task<SpeechSettings> GetSettingsAsync()
-        => await db.SpeechSettings.Find(x => x.Id == SettingsId).FirstOrDefaultAsync()
+    {
+        var settings = await db.SpeechSettings.Find(x => x.Id == SettingsId).FirstOrDefaultAsync()
             ?? new SpeechSettings { Id = SettingsId, Environment = EnvironmentId };
+        foreach (var profile in settings.Profiles)
+            profile.DailyCharacterQuota = Math.Max(SpeechQuotaPolicy.Minimum, profile.DailyCharacterQuota);
+        return settings;
+    }
+
+    internal Task<Dictionary<string, SpeechQuotaStatus>> GetQuotasAsync(SpeechSettings settings, string owner)
+        => quota.StatusesAsync(settings, owner);
+
+    internal async Task<object> GetQuickUsageAsync()
+    {
+        var day = DateTime.UtcNow.ToString("yyyy-MM-dd");
+        return await db.SpeechQuotaLedgers.Aggregate()
+            .Match(l => l.Environment == EnvironmentId && l.Day == day && (l.QuickCreationCharacters > 0 || l.PreviewCharacters > 0))
+            .Group(l => l.ProfileId, g => new { profileId = g.Key, users = g.Count(),
+                narration = g.Sum(l => l.QuickCreationCharacters), preview = g.Sum(l => l.PreviewCharacters) })
+            .ToListAsync();
+    }
 
     public async Task<List<AvailableModelPool>> GetModelPoolsAsync()
         => await gateway.GetAvailablePoolsAsync(AppCallerRegistry.McpSpeech.Synthesize, ModelTypes.Tts, CancellationToken.None);
 
-    internal async Task<IReadOnlyList<SpeechProfile>> GetQuickCreationProfilesAsync()
-        => SelectQuickCreationProfiles((await GetSettingsAsync()).Profiles);
+    // 仅查看本环境授权给语音合成的线路。不按模型名字猜协议，也不触发试听或保存。
+    internal async Task<SpeechProfile?> GetDoubaoStarterAsync(IEnumerable<AvailableModelPool> pools, CancellationToken ct)
+    {
+        Exception? unavailable = null;
+        foreach (var pool in pools.OrderByDescending(p => p.IsDedicated).ThenByDescending(p => p.IsDefaultForType || p.IsDefault)
+            .Where(p => !string.IsNullOrWhiteSpace(p.Code)).DistinctBy(p => p.Code))
+        {
+            ct.ThrowIfCancellationRequested();
+            GatewayModelResolution metadata;
+            try
+            {
+                metadata = await gateway.ResolveModelMetadataAsync(AppCallerRegistry.McpSpeech.Synthesize,
+                    ModelTypes.Tts, pool.Code, ct: ct);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or TimeoutException)
+            {
+                ct.ThrowIfCancellationRequested();
+                unavailable ??= ex;
+                continue;
+            }
+            ct.ThrowIfCancellationRequested();
+            var starter = SpeechVoiceCatalog.DoubaoStarter(pool.Code);
+            try { ValidateResolution(starter, metadata); }
+            catch (SpeechException) { continue; }
+            starter.Model = metadata.ActualModel;
+            starter.OfferingId = metadata.OfferingId;
+            return starter;
+        }
+        // 仅在没有可用线路时提示重试，避免把暂时不可达误报为未授权。
+        if (unavailable != null) throw unavailable;
+        return null;
+    }
 
-    internal static IReadOnlyList<SpeechProfile> SelectQuickCreationProfiles(IEnumerable<SpeechProfile> profiles)
-        => profiles.Where(p => p.Enabled && p.Protocol == "doubao-tts"
-                && (p.Formats.Contains("pcm") || p.Formats.Contains("mp3")))
-            .OrderByDescending(p => p.IsDefault).ToArray();
+    internal async Task<IEnumerable<SpeechVoiceCatalog.Entry>> GetQuickCreationProfilesAsync()
+        => SpeechVoiceCatalog.Read((await GetSettingsAsync()).Profiles, quickCreationOnly: true);
 
-    internal async Task<SpeechProfile?> GetQuickCreationProfileAsync(string? profileId = null)
-        => (await GetQuickCreationProfilesAsync()).FirstOrDefault(p => profileId == null || p.Id == profileId);
+    private static void RequireOwner(string owner)
+    {
+        if (string.IsNullOrWhiteSpace(owner))
+            throw new SpeechException("SPEECH_USER_REQUIRED", "无法确认语音任务的使用者，已停止生成。请重新登录或连接 MAP。", 401);
+    }
+
+    private static GatewayRequestContext SpeechContext(SpeechRun run, string requestId, string businessId, int chars, string hash)
+        => new()
+        {
+            RequestId = requestId, RunId = businessId, UserId = run.OwnerUserId,
+            SourceSystem = "map", AppCallerTitle = SpeechUsageSources.Title(run),
+            DocumentChars = chars, DocumentHash = hash,
+        };
 
     internal async Task<(List<List<byte[]>> Clips, string Format, List<string> LogIds)> SynthesizeNarrationAsync(
         string owner, string businessId, QuickCreationNarrationChoice choice, IReadOnlyList<string> lines, CancellationToken ct,
         bool previewOnly = false)
     {
-        var profile = await GetQuickCreationProfileAsync(choice.ProfileId)
+        RequireOwner(owner);
+        var settings = await GetSettingsAsync();
+        var profile = SpeechVoiceCatalog.Read(settings.Profiles, quickCreationOnly: true).FirstOrDefault(e => e.Profile.Id == choice.ProfileId)?.Profile
             ?? throw new SpeechException("VOICE_UNAVAILABLE", "当前环境的豆包配音暂不可用。", 503);
         var options = SpeechCapabilityPolicy.ResolveOptions(profile, new SpeechOptions
         {
@@ -78,14 +137,21 @@ public sealed class SpeechGenerationService(
                 GatewayRouteFailure.HttpStatusCode(resolution.FailureCode)));
         ValidateResolution(profile, resolution);
         var quotaRun = new SpeechRun { OwnerUserId = owner, Environment = EnvironmentId, ProfileId = profile.Id,
+            UsageSource = previewOnly ? SpeechUsageSources.Preview : SpeechUsageSources.Narration,
+            CharacterCount = prepared.SelectMany(line => line).Sum(SpeechCapabilityPolicy.CountCharacters), SubmittedCharacters = 0,
             ProfileSnapshot = profile,
             VoiceId = options.VoiceId!, Speed = options.Speed!.Value, Format = options.Format! };
         var originalToken = ct;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromMinutes(20));
         ct = deadline.Token;
-        if (!await quota.ReserveNarrationSlotAsync(quotaRun, DateTime.UtcNow.AddMinutes(21)))
+        var rule = settings.QuotaRules.FirstOrDefault(r => r.ProfileId == profile.Id);
+        if (!await quota.ReserveAsync(quotaRun, DateTime.UtcNow.AddMinutes(21), rule))
+        {
+            if (rule?.IncludeQuickCreation == true)
+                await CheckRemainingAsync(settings, owner, profile.Id, quotaRun.CharacterCount);
             throw new SpeechException("NARRATION_CONCURRENCY_LIMIT", "正在处理的语音任务已达到并发上限，请等当前语音任务结束后再试。", 429);
+        }
         try
         {
             var clips = new List<List<byte[]>>(prepared.Length);
@@ -97,7 +163,7 @@ public sealed class SpeechGenerationService(
                 {
                     quotaRun.Text = part;
                     // 网关分钟限流发生在发送前，成片只等待被拒的这一段。
-                    var result = await SendNarrationLineAsync(quotaRun, owner, businessId, resolution, !previewOnly, ct);
+                    var result = await SendNarrationLineAsync(quotaRun, businessId, resolution, !previewOnly, ct);
                     if (!result.Success || result.BinaryContent is not { Length: > 0 and <= SpeechCapabilityPolicy.MaxAudioBytes } audio)
                     {
                         var failure = NarrationFailure(result);
@@ -122,8 +188,7 @@ public sealed class SpeechGenerationService(
     internal static string[] SplitNarrationLine(string text, int segmentSize, bool previewOnly)
     {
         // 各段仍属于原字幕条目，汇总音频后按整条字幕重新对齐。
-        var segments = text.Trim().EnumerateRunes().Chunk(segmentSize)
-            .Select(part => string.Concat(part.Select(rune => rune.ToString())))
+        var segments = SpeechCapabilityPolicy.SplitText(text.Trim(), segmentSize)
             .Where(part => !string.IsNullOrWhiteSpace(part));
         return (previewOnly ? segments.Take(1) : segments).ToArray();
     }
@@ -166,7 +231,7 @@ public sealed class SpeechGenerationService(
         };
     }
 
-    private async Task<GatewayRawResponse> SendNarrationLineAsync(SpeechRun run, string owner, string businessId,
+    private async Task<GatewayRawResponse> SendNarrationLineAsync(SpeechRun run, string businessId,
         GatewayModelResolution resolution, bool waitForProviderWindow, CancellationToken ct)
     {
         var chars = SpeechCapabilityPolicy.CountCharacters(run.Text);
@@ -177,7 +242,8 @@ public sealed class SpeechGenerationService(
             ct.ThrowIfCancellationRequested();
             var requestId = Guid.NewGuid().ToString("N");
             GatewayRawResponse result;
-            using (contextAccessor.BeginScope(new LlmRequestContext(requestId, null, null, owner, null,
+            await quota.AdjustQuickSubmissionAsync(run, chars);
+            using (contextAccessor.BeginScope(new LlmRequestContext(requestId, null, null, run.OwnerUserId, null,
                 chars, hash, null, RequestType: ModelTypes.Tts, AppCallerCode: AppCallerRegistry.McpSpeech.Synthesize, RunId: businessId)))
             {
                 result = await gateway.SendRawWithResolutionAsync(new GatewayRawRequest
@@ -185,10 +251,10 @@ public sealed class SpeechGenerationService(
                     AppCallerCode = AppCallerRegistry.McpSpeech.Synthesize, ModelType = ModelTypes.Tts,
                     ExpectedModel = run.ProfileSnapshot.ModelPoolId, RequiredLogicalModelPublicId = run.ProfileSnapshot.ModelPoolId,
                     RequiredOfferingId = resolution.OfferingId, RequestBody = body, TimeoutSeconds = 60,
-                    Context = new GatewayRequestContext { RequestId = requestId, RunId = businessId,
-                        UserId = owner, DocumentChars = chars, DocumentHash = hash },
+                    Context = SpeechContext(run, requestId, businessId, chars, hash),
                 }, resolution, ct);
             }
+            if (WasNotSent(result)) await quota.AdjustQuickSubmissionAsync(run, -chars);
             if (!waitForProviderWindow || attempt >= 2 || result.StatusCode != 429 || result.ErrorCode != "PROVIDER_RATE_LIMIT_EXHAUSTED")
                 return result;
             var now = DateTime.UtcNow;
@@ -197,7 +263,21 @@ public sealed class SpeechGenerationService(
         }
     }
 
-    public async Task<SpeechSettings> SaveSettingsAsync(long revision, List<SpeechProfile> profiles)
+    internal static bool WasNotSent(GatewayRawResponse response) => !response.Success && response.ErrorCode is
+        "PROVIDER_RATE_LIMIT_EXHAUSTED" or "PROVIDER_CONCURRENCY_EXHAUSTED"
+        or "TASK_CALL_BUDGET_EXHAUSTED" or "TASK_EXECUTION_NOT_ADMITTED"
+        or "SPEECH_USER_REQUIRED" or "OFFERING_RESOLUTION_MISMATCH" or "LOGICAL_MODEL_RESOLUTION_MISMATCH";
+
+    private async Task CheckRemainingAsync(SpeechSettings settings, string owner, string profileId, int requested)
+    {
+        var status = (await GetQuotasAsync(settings, owner))[profileId];
+        if (requested > status.Remaining)
+            throw new SpeechException("SPEECH_QUOTA_EXCEEDED",
+                $"本次需要 {requested} 字，今日还剩 {status.Remaining} 字。每日 UTC 00:00 恢复，可联系管理员扩容。", 429);
+    }
+
+    public async Task<SpeechSettings> SaveSettingsAsync(long revision, List<SpeechProfile> profiles,
+        List<SpeechQuotaRule>? quotaRules = null, string? operatorId = null)
     {
         if (profiles == null || profiles.Any(x => x == null) || profiles.Count > 30 || profiles.Select(x => x.Id).Distinct(StringComparer.Ordinal).Count() != profiles.Count
             || profiles.Count(x => x.Enabled && x.IsDefault) > 1)
@@ -213,15 +293,50 @@ public sealed class SpeechGenerationService(
             if (p.Enabled)
             {
                 var metadata = await gateway.ResolveModelMetadataAsync(AppCallerRegistry.McpSpeech.Synthesize, ModelTypes.Tts, p.ModelPoolId, ct: CancellationToken.None);
-                ValidateResolution(p, metadata, allowRebind: true);
+                // 首次启用必须仍是管理员看到的同一条线路，已有配置可由管理员显式重新绑定。
+                ValidateResolution(p, metadata, allowRebind: settings.Profiles.Any(existing => existing.Id == p.Id));
                 p.Model = metadata.ActualModel;
                 p.OfferingId = metadata.OfferingId;
             }
             var previous = settings.Profiles.FirstOrDefault(x => x.Id == p.Id);
             p.Revision = previous?.Revision ?? 0;
+            // 调整每日额度不改变音色和模型的绑定，也不应让预设与排队任务失效。
+            var daily = p.DailyCharacterQuota;
+            p.DailyCharacterQuota = previous?.DailyCharacterQuota ?? daily;
             if (previous == null || JsonSerializer.Serialize(previous) != JsonSerializer.Serialize(p)) p.Revision = settings.Revision + 1;
+            p.DailyCharacterQuota = daily;
         }
+        return await CommitSettingsAsync(settings, profiles, quotaRules, operatorId);
+    }
+
+    // 快捷操作只改指定能力的当日规则，不重新解析或切换已绑定的上游。
+    internal async Task<SpeechSettings> SetTodayBoostAsync(long revision, string profileId, bool enabled, string actor)
+    {
+        RequireOwner(actor);
+        var settings = await GetSettingsAsync();
+        if (settings.Revision != revision)
+            throw new SpeechException("SETTINGS_CHANGED", "配置已更新，请刷新后重试。", 409);
+        if (!settings.Profiles.Any(p => p.Enabled && p.Id == profileId))
+            throw new SpeechException("PROFILE_NOT_FOUND", "请先启用该语音能力。", 409);
+        var rule = settings.QuotaRules.FirstOrDefault(r => r.ProfileId == profileId);
+        if (rule?.Expansion is { } active && (active.ExpiresAt == null || active.ExpiresAt > DateTime.UtcNow)
+            && active is not { Scope: "all", Multiplier: 2, Duration: "today" })
+            throw new SpeechException("QUOTA_RULE_ACTIVE", "当前已有其他扩容设置，请在环境配置中调整。", 409);
+        var rules = settings.QuotaRules.Where(r => r.ProfileId != profileId).ToList();
+        rules.Add(new SpeechQuotaRule
+        {
+            ProfileId = profileId, IncludeQuickCreation = rule?.IncludeQuickCreation == true,
+            Expansion = enabled ? new() { Scope = "all", Multiplier = 2, Duration = "today", Renew = true } : null,
+        });
+        return await CommitSettingsAsync(settings, settings.Profiles, rules, actor);
+    }
+
+    private async Task<SpeechSettings> CommitSettingsAsync(SpeechSettings settings, List<SpeechProfile> profiles,
+        List<SpeechQuotaRule>? quotaRules, string? operatorId)
+    {
+        var revision = settings.Revision;
         var next = new SpeechSettings { Id = SettingsId, Environment = EnvironmentId, Revision = revision + 1, Profiles = profiles, UpdatedAt = DateTime.UtcNow };
+        await ApplyQuotaSettingsAsync(settings, next, quotaRules, operatorId);
         if (revision == 0)
         {
             try { await db.SpeechSettings.InsertOneAsync(next, cancellationToken: CancellationToken.None); }
@@ -236,15 +351,52 @@ public sealed class SpeechGenerationService(
         return next;
     }
 
-    public async Task<object> GetCapabilitiesAsync()
+    private async Task ApplyQuotaSettingsAsync(SpeechSettings current, SpeechSettings next, List<SpeechQuotaRule>? rules, string? actor)
+    {
+        // 旧客户端不提交规则时保留已有扩容。显式提交空数组表示关闭。
+        var ids = next.Profiles.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
+        if (rules != null) RequireOwner(actor ?? "");
+        rules ??= current.QuotaRules.Where(r => ids.Contains(r.ProfileId)).ToList();
+        if (rules.Any(r => r == null || !ids.Contains(r.ProfileId)) || rules.DistinctBy(r => r.ProfileId).Count() != rules.Count)
+            throw new SpeechException("QUOTA_PROFILE_INVALID", "额度配置必须绑定到唯一的语音能力。");
+        var users = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var rule in rules)
+        {
+            var previous = current.QuotaRules.FirstOrDefault(r => r.ProfileId == rule.ProfileId);
+            SpeechQuotaPolicy.Normalize(rule, next.Profiles.Single(p => p.Id == rule.ProfileId), previous, next.UpdatedAt);
+            // 历史名单中的停用账号不应阻止管理员调整其他能力。新授权及续期仍须核验。
+            if (rule.Expansion is { Scope: "users" } expansion &&
+                JsonSerializer.Serialize(expansion) != JsonSerializer.Serialize(previous?.Expansion))
+                users.UnionWith(expansion.UserIds);
+            if (rule.IncludeQuickCreation || rule.Expansion != null) next.QuotaRules.Add(rule);
+        }
+        if (users.Count > 0 && await db.Users.CountDocumentsAsync(x => users.Contains(x.UserId) && x.Status == UserStatus.Active) != users.Count)
+            throw new SpeechException("QUOTA_USER_INVALID", "扩容名单包含不存在或已停用的用户，请重新选择。");
+        var history = current.QuotaHistory.ToList();
+        foreach (var id in ids.Union(current.Profiles.Select(p => p.Id)))
+        {
+            var before = current.Profiles.FirstOrDefault(p => p.Id == id);
+            var after = next.Profiles.FirstOrDefault(p => p.Id == id);
+            var prior = current.QuotaRules.FirstOrDefault(r => r.ProfileId == id);
+            var updated = next.QuotaRules.FirstOrDefault(r => r.ProfileId == id);
+            if (before?.DailyCharacterQuota == after?.DailyCharacterQuota && JsonSerializer.Serialize(prior) == JsonSerializer.Serialize(updated)) continue;
+            if (!string.IsNullOrWhiteSpace(actor))
+                history.Add(new(actor, next.UpdatedAt, id, (after ?? before!).Name, before?.DailyCharacterQuota, after?.DailyCharacterQuota, prior, updated));
+        }
+        next.QuotaHistory = history.TakeLast(100).ToList();
+    }
+
+    public async Task<object> GetCapabilitiesAsync(string owner, string? voice = null, bool quickCreationOnly = false)
     {
         var settings = await GetSettingsAsync();
+        var quotas = await GetQuotasAsync(settings, owner);
         List<AvailableModelPool> pools;
         try { pools = await GetModelPoolsAsync(); }
         catch (Exception ex) { logger.LogWarning(ex, "Speech capability directory unavailable"); pools = new(); }
         var profiles = new List<object>();
-        foreach (var p in settings.Profiles.Where(x => x.Enabled))
+        foreach (var entry in SpeechVoiceCatalog.Read(settings.Profiles, quickCreationOnly, voice))
         {
+            var p = entry.Profile;
             var exists = pools.Any(x => x.Code == p.ModelPoolId);
             var reason = exists ? null : "当前环境的网关模型目录不可用或未开放此模型，请联系管理员检查配置。";
             if (exists)
@@ -258,8 +410,9 @@ public sealed class SpeechGenerationService(
                 { reason = "网关路由当前无法满足该语音能力，请检查模型和协议配置。"; }
             }
             profiles.Add(new { p.Id, p.Name, p.Protocol, p.Model, p.ModelPoolId, p.Revision, p.IsDefault, available = reason == null,
-                unavailableReason = reason, p.MaxTextChars, p.Voices, p.Formats, p.SupportsInstructions, p.SupportsEmotion,
-                p.Emotions, p.MinSpeed, p.MaxSpeed, p.DefaultVoiceId, p.DefaultFormat, p.DailyCharacterQuota, p.MaxConcurrentRuns });
+                unavailableReason = reason, p.MaxTextChars, entry.QuickCreation, entry.Voices, p.Formats, p.SupportsInstructions, p.SupportsEmotion,
+                p.Emotions, p.MinSpeed, p.MaxSpeed, p.DefaultVoiceId, p.DefaultFormat, dailyCharacterQuota = quotas[p.Id].Daily,
+                quota = quotas[p.Id], maxRequestChars = SpeechCapabilityPolicy.MaxRequestChars(p), p.MaxConcurrentRuns });
         }
         return new { environment = EnvironmentId, revision = settings.Revision, profiles };
     }
@@ -295,9 +448,13 @@ public sealed class SpeechGenerationService(
         return preset;
     }
 
-    public async Task<(SpeechRun Run, bool Deduplicated)> CreateAsync(string owner, string? keyId, SpeechCreateRequest request)
+    public async Task<(SpeechRun Run, bool Deduplicated)> CreateAsync(string owner, string? keyId, SpeechCreateRequest request,
+        bool viaMcp = false)
     {
-        if (string.IsNullOrWhiteSpace(request.Text) || request.Text.Length > 40000 || request.Title?.Length > 150 || request.ClientRequestId?.Length > 512)
+        RequireOwner(owner);
+        if ((viaMcp || keyId != null) && string.IsNullOrWhiteSpace(keyId))
+            throw new SpeechException("UNAUTHORIZED", "无法确认接入凭据，请重新连接 MAP。", 401);
+        if (string.IsNullOrWhiteSpace(request.Text) || request.Text.Length > 80000 || request.Title?.Length > 150 || request.ClientRequestId?.Length > 512)
             throw new SpeechException("INPUT_INVALID", "请输入有效文字；标题最长150字，请求标识最长512位。");
         var fingerprint = SpeechCapabilityPolicy.RequestFingerprint(request);
         var normalizedRequestId = PrdAgent.Api.Mcp.McpIdempotency.Normalize(request.ClientRequestId);
@@ -327,17 +484,19 @@ public sealed class SpeechGenerationService(
             Instructions = request.Instructions ?? preset?.Instructions, Emotion = request.Emotion ?? preset?.Emotion,
         });
         var chars = SpeechCapabilityPolicy.CountCharacters(request.Text);
-        if (chars > profile.MaxTextChars || chars > profile.DailyCharacterQuota)
-            throw new SpeechException("TEXT_TOO_LONG", $"当前能力单次最多{Math.Min(profile.MaxTextChars, profile.DailyCharacterQuota)}个字符，请缩短文字。");
+        if (chars > SpeechCapabilityPolicy.MaxRequestChars(profile))
+            throw new SpeechException("TEXT_TOO_LONG", $"每个任务最多 {SpeechCapabilityPolicy.MaxRequestChars(profile)} 字，请分成多个任务生成。");
+        await CheckRemainingAsync(settings, owner, profile.Id, chars);
         var pools = await GetModelPoolsAsync();
         if (!pools.Any(x => x.Code == profile.ModelPoolId))
             throw new SpeechException("MODEL_UNAVAILABLE", "当前环境未开放该语音模型，请联系管理员检查网关。", 503);
         var metadata = await gateway.ResolveModelMetadataAsync(AppCallerRegistry.McpSpeech.Synthesize, ModelTypes.Tts, profile.ModelPoolId, ct: CancellationToken.None);
         ValidateResolution(profile, metadata);
         var run = new SpeechRun { Id = idem ?? Guid.NewGuid().ToString("N"), OwnerUserId = owner, AgentApiKeyId = keyId,
+            UsageSource = viaMcp ? SpeechUsageSources.Mcp : keyId == null ? SpeechUsageSources.Console : SpeechUsageSources.OpenApi,
             TaskPermitId = TaskExecutionContext.Current?.PermitId,
             Environment = EnvironmentId, DeploymentSlug = DeploymentScope.Current, RequestFingerprint = fingerprint,
-            Title = string.IsNullOrWhiteSpace(request.Title) ? new string(request.Text.Take(40).ToArray()) : request.Title.Trim(), Text = request.Text,
+            Title = string.IsNullOrWhiteSpace(request.Title) ? string.Concat(request.Text.EnumerateRunes().Take(40)) : request.Title.Trim(), Text = request.Text,
             ProfileId = profile.Id, ProfileName = profile.Name, ProfileRevision = profile.Revision, ProfileSnapshot = profile,
             VoiceId = options.VoiceId!, Format = options.Format!, Speed = options.Speed!.Value,
             Instructions = options.Instructions, Emotion = options.Emotion, CharacterCount = chars,
@@ -373,6 +532,9 @@ public sealed class SpeechGenerationService(
         run.Id, runId = run.Id, run.Title, run.Status, run.Stage, run.Text, run.Environment, run.ProfileId, run.ProfileName,
         run.ProfileRevision, run.VoiceId, run.Format, run.Speed, run.Instructions, run.Emotion, run.CharacterCount,
         run.CreatedAt, run.UpdatedAt, run.CompletedAt, run.ActualModel, run.ActualPlatformName, run.OfferingId,
+        userId = openApi ? null : run.OwnerUserId,
+        usageSource = SpeechUsageSources.Of(run), usageSourceName = SpeechUsageSources.Title(run), run.BillingMode,
+        run.Segments,
         run.LogId, run.ProviderUsage, run.ErrorCode, run.ErrorMessage, run.AssetId, run.SizeBytes, run.Mime, deduplicated,
         finished = SpeechRunStatus.IsTerminal(run.Status),
         url = $"/mcp-console?tab=speech&run={Uri.EscapeDataString(run.Id)}",
@@ -423,6 +585,7 @@ public sealed class SpeechGenerationService(
         if (run == null) return false;
         try
         {
+            RequireOwner(run.OwnerUserId);
             await using var taskExecutionAttempt = await TaskExecutionAttempt.AcquireAsync(taskExecutions, run.TaskPermitId, run.Id);
             if (taskExecutionAttempt.ShouldSkip)
             {
@@ -436,13 +599,18 @@ public sealed class SpeechGenerationService(
                 ?? TaskExecutionContext.ForRun(run.TaskPermitId, run.Id));
             if (taskExecutions is not null && taskExecutionAttempt.Lease is null)
                 throw new SpeechException("TASK_EXECUTION_NOT_ADMITTED", "此历史任务缺少执行许可，未调用语音上游；请重新明确提交生成。", 409);
-            var currentProfile = (await GetSettingsAsync()).Profiles.FirstOrDefault(x => x.Id == run.ProfileId && x.Enabled);
+            var current = await GetSettingsAsync();
+            var currentProfile = current.Profiles.FirstOrDefault(x => x.Id == run.ProfileId && x.Enabled);
             if (currentProfile == null || currentProfile.Revision != run.ProfileRevision)
                 throw new SpeechException("PROFILE_CHANGED", "生成前语音能力配置发生变化，任务未调用上游。请检查声音配置后重新生成。", 409);
+            run.ProfileSnapshot.DailyCharacterQuota = currentProfile.DailyCharacterQuota;
             run.QuotaLedgerId = SpeechQuotaService.LedgerId(run);
             await db.SpeechRuns.UpdateOneAsync(x => x.Id == run.Id, Builders<SpeechRun>.Update.Set(x => x.QuotaLedgerId, run.QuotaLedgerId), cancellationToken: CancellationToken.None);
-            if (!await quota.ReserveAsync(run))
-                throw new SpeechException("SPEECH_QUOTA_EXCEEDED", "当前能力的每日字符额度或并发上限已达到，请稍后再试。每日额度按 UTC 自然日重置。", 429);
+            if (!await quota.ReserveAsync(run, rule: current.QuotaRules.FirstOrDefault(r => r.ProfileId == run.ProfileId)))
+            {
+                await CheckRemainingAsync(current, run.OwnerUserId, run.ProfileId, run.CharacterCount);
+                throw new SpeechException("SPEECH_CONCURRENCY_LIMIT", "正在处理的语音任务已达到并发上限，请稍后再试。", 429);
+            }
             using var scope = contextAccessor.BeginScope(new LlmRequestContext(run.Id, null, null, run.OwnerUserId, null,
                 run.CharacterCount, SpeechCapabilityPolicy.Hash(run.Text), null, RequestType: ModelTypes.Tts,
                 AppCallerCode: AppCallerRegistry.McpSpeech.Synthesize, RunId: run.Id));
@@ -452,48 +620,8 @@ public sealed class SpeechGenerationService(
             run.ActualModel = resolution.ActualModel;
             run.ActualPlatformName = resolution.ActualPlatformName;
             run.OfferingId = resolution.OfferingId;
-            run.UpstreamStartedAt = DateTime.UtcNow;
-            await db.SpeechRuns.UpdateOneAsync(x => x.Id == run.Id && x.WorkerId == workerId,
-                Builders<SpeechRun>.Update.Set(x => x.Status, SpeechRunStatus.Generating).Set(x => x.Stage, "正在合成语音")
-                    .Set(x => x.ActualModel, run.ActualModel).Set(x => x.ActualPlatformName, run.ActualPlatformName)
-                    .Set(x => x.OfferingId, run.OfferingId).Set(x => x.UpstreamStartedAt, run.UpstreamStartedAt).Set(x => x.UpdatedAt, DateTime.UtcNow),
-                cancellationToken: CancellationToken.None);
-            var response = await gateway.SendRawWithResolutionAsync(new GatewayRawRequest
-            {
-                AppCallerCode = AppCallerRegistry.McpSpeech.Synthesize, ModelType = ModelTypes.Tts,
-                ExpectedModel = run.ProfileSnapshot.ModelPoolId, RequiredLogicalModelPublicId = run.ProfileSnapshot.ModelPoolId,
-                RequiredOfferingId = resolution.OfferingId, RequestBody = SpeechCapabilityPolicy.BuildRequestBody(run), TimeoutSeconds = 180,
-                Context = new GatewayRequestContext { RequestId = run.Id, RunId = run.Id, UserId = run.OwnerUserId,
-                    DocumentChars = run.CharacterCount, DocumentHash = SpeechCapabilityPolicy.Hash(run.Text) },
-            }, resolution, CancellationToken.None);
-            run.LogId = response.LogId;
-            if (!string.IsNullOrEmpty(response.Content))
-            {
-                try
-                {
-                    using var body = JsonDocument.Parse(response.Content);
-                    if (body.RootElement.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
-                        run.ProviderUsage = usage.EnumerateObject().Where(x => x.Value.ValueKind == JsonValueKind.Number
-                            && x.Value.TryGetInt64(out var n) && n >= 0).Take(16).ToDictionary(x => x.Name, x => x.Value.GetInt64());
-                }
-                catch (JsonException) { /* 旧网关未返回结构化用量时保持未知，不推算账单。 */ }
-            }
-            await db.SpeechRuns.UpdateOneAsync(x => x.Id == run.Id, Builders<SpeechRun>.Update.Set(x => x.LogId, response.LogId)
-                .Set(x => x.ProviderUsage, run.ProviderUsage), cancellationToken: CancellationToken.None);
-            if (!response.Success)
-            {
-                var uncertain = response.StatusCode is 0 or 408 or 499 or 502 or 503 or 504;
-                await FinishAsync(run, uncertain ? SpeechRunStatus.Unknown : SpeechRunStatus.Failed,
-                    uncertain ? "UPSTREAM_RESULT_UNKNOWN" : response.ErrorCode ?? "SPEECH_GENERATION_FAILED",
-                    uncertain ? "上游结果尚不能确认，系统未自动重复生成。请凭任务标识联系管理员核查。"
-                        : response.ErrorCode == "TTS_RESOURCE_NOT_GRANTED"
-                            ? "语音服务账户未获授权，暂时无法生成。请联系管理员在模型网关检查音色与资源授权，恢复后重试。"
-                        : "上游未完成语音生成，请联系管理员按任务标识检查网关日志。", refund: false);
-                return true;
-            }
-            var audio = response.BinaryContent;
-            if (audio == null || audio.Length is 0 or > SpeechCapabilityPolicy.MaxAudioBytes)
-                throw new SpeechException("AUDIO_RESPONSE_INVALID", "上游返回的音频为空、格式不正确或超过32MB，请联系管理员检查网关日志。", 502);
+            var audio = await GeneratePartsAsync(run, workerId, resolution);
+            if (audio == null) return true;
             run.Mime = SpeechCapabilityPolicy.MimeFor(run.Format);
             run.SizeBytes = audio.Length;
             run.Status = SpeechRunStatus.Saving;
@@ -533,6 +661,88 @@ public sealed class SpeechGenerationService(
         return true;
     }
 
+    private async Task<byte[]?> GeneratePartsAsync(SpeechRun run, string workerId, GatewayModelResolution resolution)
+    {
+        var parts = SpeechCapabilityPolicy.SplitText(run.Text, run.ProfileSnapshot.MaxTextChars);
+        if (parts.Length is 0 or > SpeechCapabilityPolicy.MaxSegments)
+            throw new SpeechException("TEXT_TOO_LONG", "单个任务超出允许的分段数，请缩短后重试。");
+        var clips = new List<byte[]>(parts.Length);
+        run.SubmittedCharacters = 0;
+        run.BillingMode = GatewayCostCalculator.BillingMode(resolution);
+        for (var index = 0; index < parts.Length; index++)
+        {
+            var part = parts[index];
+            var chars = SpeechCapabilityPolicy.CountCharacters(part);
+            var requestId = parts.Length == 1 ? run.Id : SpeechCapabilityPolicy.Hash($"{run.Id}:speech:{index}")[..32];
+            var stage = parts.Length == 1 ? "正在合成语音" : $"正在合成第 {index + 1} / {parts.Length} 段";
+            var started = run.UpstreamStartedAt ?? DateTime.UtcNow;
+            var pending = run.SubmittedCharacters + chars;
+            var claim = await db.SpeechRuns.UpdateOneAsync(x => x.Id == run.Id && x.WorkerId == workerId
+                && (x.Status == SpeechRunStatus.Preparing || x.Status == SpeechRunStatus.Generating),
+                Builders<SpeechRun>.Update.Set(x => x.Status, SpeechRunStatus.Generating).Set(x => x.Stage, stage)
+                    .Set(x => x.LeaseUntil, DateTime.UtcNow.AddMinutes(6)).Set(x => x.ActualModel, run.ActualModel)
+                    .Set(x => x.ActualPlatformName, run.ActualPlatformName).Set(x => x.BillingMode, run.BillingMode)
+                    .Set(x => x.SubmittedCharacters, pending).Set(x => x.OfferingId, run.OfferingId)
+                    .Set(x => x.UpstreamStartedAt, started).Set(x => x.UpdatedAt, DateTime.UtcNow));
+            if (claim.MatchedCount != 1) return null;
+            run.UpstreamStartedAt = started;
+            run.SubmittedCharacters = pending;
+            var response = await gateway.SendRawWithResolutionAsync(new GatewayRawRequest
+            {
+                AppCallerCode = AppCallerRegistry.McpSpeech.Synthesize, ModelType = ModelTypes.Tts,
+                ExpectedModel = run.ProfileSnapshot.ModelPoolId, RequiredLogicalModelPublicId = run.ProfileSnapshot.ModelPoolId,
+                RequiredOfferingId = resolution.OfferingId, RequestBody = SpeechCapabilityPolicy.BuildRequestBody(run, part), TimeoutSeconds = 180,
+                Context = SpeechContext(run, requestId, run.Id, chars, SpeechCapabilityPolicy.Hash(part)),
+            }, resolution, CancellationToken.None);
+            if (WasNotSent(response)) run.SubmittedCharacters -= chars;
+            var mode = GatewayCostCalculator.BillingMode(response.Resolution ?? resolution);
+            run.Segments.Add(new(chars, response.LogId, mode, ReadUsage(response.Content)));
+            run.LogId ??= response.LogId;
+            run.BillingMode = run.Segments.All(s => s.BillingMode == mode) ? mode : null;
+            // 缺失的供应商用量不当成零，各段原始计量仍可单独核对。
+            run.ProviderUsage = run.Segments.All(s => s.ProviderUsage != null)
+                ? run.Segments.SelectMany(s => s.ProviderUsage!).GroupBy(item => item.Key)
+                    .Where(g => g.Count() == run.Segments.Count && g.Sum(x => (decimal)x.Value) <= long.MaxValue)
+                    .ToDictionary(g => g.Key, g => g.Sum(x => x.Value))
+                : null;
+            var saved = await db.SpeechRuns.UpdateOneAsync(x => x.Id == run.Id && x.WorkerId == workerId,
+                Builders<SpeechRun>.Update.Set(x => x.LogId, run.LogId).Set(x => x.BillingMode, run.BillingMode)
+                    .Set(x => x.ProviderUsage, run.ProviderUsage).Set(x => x.Segments, run.Segments)
+                    .Set(x => x.SubmittedCharacters, run.SubmittedCharacters));
+            if (saved.MatchedCount != 1) return null;
+            if (!response.Success)
+            {
+                var uncertain = !WasNotSent(response) && response.StatusCode is 0 or 408 or 499 or 502 or 503 or 504;
+                await FinishAsync(run, uncertain ? SpeechRunStatus.Unknown : SpeechRunStatus.Failed,
+                    uncertain ? "UPSTREAM_RESULT_UNKNOWN" : response.ErrorCode ?? "SPEECH_GENERATION_FAILED",
+                    uncertain ? "上游结果尚不能确认，系统未自动重复生成。请凭任务标识联系管理员核查。"
+                        : response.ErrorCode == "TTS_RESOURCE_NOT_GRANTED"
+                            ? "语音服务账户未获授权，暂时无法生成。请联系管理员在模型网关检查音色与资源授权，恢复后重试。"
+                        : "上游未完成语音生成，请联系管理员按任务标识检查网关日志。", refund: false);
+                return null;
+            }
+            if (response.BinaryContent is not { Length: > 0 } audio || clips.Sum(c => (long)c.Length) + audio.Length > SpeechCapabilityPolicy.MaxAudioBytes)
+                throw new SpeechException("AUDIO_RESPONSE_INVALID", "音频为空或超过 32 MB，请分成多个任务生成。", 502);
+            clips.Add(audio);
+        }
+        return await SpeechAudioMedia.JoinAsync(clips, run.Format);
+    }
+
+    private static Dictionary<string, long>? ReadUsage(string? content)
+    {
+        if (string.IsNullOrEmpty(content)) return null;
+        try
+        {
+            using var body = JsonDocument.Parse(content);
+            if (body.RootElement.ValueKind == JsonValueKind.Object
+                && body.RootElement.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
+                return usage.EnumerateObject().Where(x => x.Value.ValueKind == JsonValueKind.Number
+                    && x.Value.TryGetInt64(out var n) && n >= 0).Take(16).ToDictionary(x => x.Name, x => x.Value.GetInt64());
+        }
+        catch (JsonException) { /* 旧网关未返回结构化用量时保持未知。 */ }
+        return null;
+    }
+
     private async Task CompleteAsync(SpeechRun run)
     {
         await db.SpeechRuns.UpdateOneAsync(x => x.Id == run.Id,
@@ -549,6 +759,7 @@ public sealed class SpeechGenerationService(
             Builders<SpeechRun>.Update.Set(x => x.Status, status).Set(x => x.Stage, status == SpeechRunStatus.Unknown ? "结果待核查" : "生成未完成")
                 .Set(x => x.ErrorCode, code).Set(x => x.ErrorMessage, message).Set(x => x.CompletedAt, DateTime.UtcNow)
                 .Set(x => x.QuotaRefundRequested, refund)
+                .Set(x => x.SubmittedCharacters, run.SubmittedCharacters)
                 .Set(x => x.UpdatedAt, DateTime.UtcNow), cancellationToken: CancellationToken.None);
         await TryReleaseQuotaAsync(run, refund);
     }

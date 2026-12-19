@@ -11,8 +11,31 @@ public sealed class SpeechSettings
     public string Environment { get; set; } = string.Empty;
     public long Revision { get; set; }
     public List<SpeechProfile> Profiles { get; set; } = new();
+    // 用户名单只随管理员设置传输，不进入公共音色目录、预设或任务快照。
+    public List<SpeechQuotaRule> QuotaRules { get; set; } = new();
+    [JsonIgnore] public List<SpeechQuotaChange> QuotaHistory { get; set; } = new();
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
+
+public sealed class SpeechQuotaRule
+{
+    public string ProfileId { get; set; } = string.Empty;
+    public bool IncludeQuickCreation { get; set; }
+    public SpeechQuotaExpansion? Expansion { get; set; }
+}
+
+public sealed class SpeechQuotaExpansion
+{
+    public string Scope { get; set; } = string.Empty;
+    public List<string> UserIds { get; set; } = new();
+    public int Multiplier { get; set; }
+    public string Duration { get; set; } = string.Empty;
+    public DateTime? ExpiresAt { get; set; }
+    public bool Renew { get; set; }
+}
+
+public sealed record SpeechQuotaChange(string OperatorId, DateTime ChangedAt, string ProfileId, string ProfileName,
+    int? PreviousBase, int? CurrentBase, SpeechQuotaRule? PreviousRule, SpeechQuotaRule? CurrentRule);
 
 public sealed class SpeechProfile
 {
@@ -89,6 +112,31 @@ public sealed class SpeechPreset : SpeechOptions
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
 
+/// <summary>五个入口共享同一个语音模型和许可策略，入口由服务端判定。历史凭据任务无法区分 MCP 与直连。</summary>
+public static class SpeechUsageSources
+{
+    public const string Mcp = "mcp";
+    public const string OpenApi = "open-api";
+    public const string Console = "mcp-console";
+    public const string Preview = "quick-creation-preview";
+    public const string Narration = "quick-creation-narration";
+    private const string LegacyClient = "agent";
+
+    private static readonly Dictionary<string, string> Titles = new()
+    {
+        [Mcp] = "MCP · 语音合成",
+        [OpenApi] = "开放 API · 语音合成",
+        [Console] = "智能体接入台 · 语音创作",
+        [Preview] = "快速创作 · 配音试听",
+        [Narration] = "快速创作 · 视频配音",
+        [LegacyClient] = "智能体接入 · 语音合成",
+    };
+
+    public static string Of(SpeechRun run) => run.UsageSource ?? (run.AgentApiKeyId == null ? Console : LegacyClient);
+    public static string? Title(SpeechRun run) => Titles.GetValueOrDefault(Of(run));
+    public static bool IsKnownTitle(string? title) => title != null && Titles.ContainsValue(title);
+}
+
 [AppOwnership("mcp-speech", "基础语音", IsPrimary = true)]
 public sealed class SpeechRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
 {
@@ -96,6 +144,10 @@ public sealed class SpeechRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     [JsonIgnore] public string OwnerUserId { get; set; } = string.Empty;
     [JsonIgnore] public string? AgentApiKeyId { get; set; }
+    public string? UsageSource { get; set; }
+    public string? BillingMode { get; set; }
+    public List<SpeechSegmentUsage> Segments { get; set; } = new();
+    [JsonIgnore] public int? SubmittedCharacters { get; set; }
     public string Environment { get; set; } = string.Empty;
     [JsonIgnore] public string? DeploymentSlug { get; set; }
     [JsonIgnore] public string? WorkerId { get; set; }
@@ -137,6 +189,8 @@ public sealed class SpeechRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     [JsonIgnore] public bool QuotaRefundRequested { get; set; }
 }
 
+public sealed record SpeechSegmentUsage(int Characters, string? LogId, string? BillingMode, Dictionary<string, long>? ProviderUsage);
+
 public static class SpeechRunStatus
 {
     public const string Queued = "queued";
@@ -154,8 +208,13 @@ public static class SpeechRunStatus
 public sealed class SpeechQuotaLedger
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string? OwnerUserId { get; set; }
+    public string? Environment { get; set; }
+    public string? ProfileId { get; set; }
     public string Day { get; set; } = string.Empty;
     public int Characters { get; set; }
+    public long QuickCreationCharacters { get; set; }
+    public long PreviewCharacters { get; set; }
     public int ActiveRuns { get; set; }
     public Dictionary<string, SpeechQuotaReservation> Reservations { get; set; } = new();
 }
@@ -164,6 +223,8 @@ public sealed class SpeechQuotaReservation
 {
     public string Day { get; set; } = string.Empty;
     public int Characters { get; set; }
+    // 快速创作没有持久化的 SpeechRun。空值表示旧记录或由语音任务自行结算。
+    public int? SubmittedCharacters { get; set; }
     public bool Active { get; set; } = true;
     public bool Refunded { get; set; }
     public DateTime? ExpiresAt { get; set; }
