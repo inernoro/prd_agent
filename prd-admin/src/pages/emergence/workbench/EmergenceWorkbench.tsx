@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, ArrowUp, BookOpen, ChevronRight, CornerDownLeft, Download, Ellipsis, FilePen, History, Maximize2, Minimize2, Orbit, Paperclip, Plus, Sparkles, Square, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUp, BookOpen, Bot, ChevronRight, CornerDownLeft, Download, Ellipsis, FilePen, History, Maximize2, Minimize2, Orbit, Paperclip, Plus, Sparkles, Square, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/design/Button';
 import ContextMenu from '@/components/ui/ContextMenu';
@@ -39,6 +39,7 @@ import { useStill } from './hero/motion';
 import { Slide } from './Slide';
 import { useRiverLines } from './hero/useRiverLines';
 import './workbench.css';
+import { BuilderDesk } from './BuilderDesk';
 
 /** 全屏：收起左边的系统导航，再请浏览器铺满屏幕。浏览器不肯时至少导航已经收起；按 Esc 退出时导航跟着回来 */
 function useWholeScreen() {
@@ -332,6 +333,26 @@ export function EmergenceWorkbench() {
   const userId = useAuthStore(state => state.user?.userId);
   const canvasPreviews = useMemo<{ userId?: string; cache: CanvasPreviewCache }>(() => ({ userId, cache: new Map() }), [userId]);
   const picked = session.directions.find(d => d.id === selected), rooted = selected === ORIGIN;
+  const builderKey = JSON.stringify([userId, session.id]);
+  const [builder, setBuilder] = useState<{ scope: string; id: string }>();
+  const [selectTask, setSelectTask] = useState<{ x: number; y: number }>();
+  const agentButton = useRef<HTMLButtonElement>(null);
+  const developing = mode === 'map' && session.canEdit && builder?.scope === builderKey
+    ? session.directions.find(d => d.id === builder.id) : undefined;
+  const openBuilder = (id: string) => {
+    setSelectTask(undefined);
+    setBuilder({ scope: builderKey, id });
+    patch({ selected: id, reading: undefined });
+  };
+  const chooseDirection = () => {
+    if (picked) return openBuilder(picked.id);
+    const rect = agentButton.current?.getBoundingClientRect();
+    if (rect) setSelectTask({ x: rect.left, y: rect.bottom + 4 });
+  };
+  useEffect(() => {
+    setBuilder(prev => prev?.scope === builderKey && inMap ? prev : undefined);
+    setSelectTask(undefined);
+  }, [builderKey, inMap]);
   const pickHistory = (id: string) => { setAllHistory(false); void open(id); };
   const drop = async (item: EmergenceTreeSummary) => {
     const sure = await systemDialog.confirm({ title: `删除「${item.title}」？`, message: '材料清单、讨论和方向都会删掉，不能恢复。已经存进知识库的条目和做好的网页会留着。', confirmText: '删除', cancelText: '留着', tone: 'danger' });
@@ -385,11 +406,14 @@ export function EmergenceWorkbench() {
       <Sky />
       {(mode === 'home' || flying) && !arriving && <Hero phone={isMobile} lines={river.lines} fed={river.fed} held={held} flying={flying} flight={flight} onLive={setLive} onLanded={landed} />}
       <Core />
-      {!mobileHome && <header className="emw-top">
+      {!mobileHome && !developing && <header className="emw-top">
         <span className="emw-brand" data-tour-id="emergence-about"><Orbit size={19} strokeWidth={1.5} aria-hidden />涌现探索</span>
         {growing && <span className="emw-top-run" role="status"><MapSpinner size={13} />正在写第 {Math.min(growing.expected, growing.landed + 1)} 条，<RunClock /></span>}
         {probing && <span className="emw-top-run"><MapSpinner size={13} />{probing.asking ? `正在用「${probing.asking}」追问` : '正在追问'}，<RunClock /></span>}
         <span className="emw-top-actions">
+          {inMap && session.canEdit && <Button ref={agentButton} size="sm" variant="secondary" data-testid="builder-entry" onClick={chooseDirection}>
+            <Bot size={16} />开发智能体
+          </Button>}
           {(growing ?? probing) && <Button variant="ghost" size="sm" data-testid="stop-growing" onClick={() => void stop()}><Square size={13} fill="currentColor" />停下</Button>}
           {inMap && session.canEdit && <Button variant="ghost" size="sm" data-testid="back-to-talk" onClick={() => patch({ view: 'discussion', selected: undefined })}><ArrowLeft size={15} />讨论</Button>}
           {inMap && !isMobile && <Button variant="ghost" size="sm" data-testid="revise-open" title="把加固过的、收进袋子的写成修订清单，拿回去改原文档" onClick={() => setRevising(true)}><FilePen size={15} />改回原文</Button>}
@@ -399,6 +423,10 @@ export function EmergenceWorkbench() {
           {!isMobile && <Button variant="ghost" size="sm" data-testid="whole-screen" aria-pressed={whole} title={whole ? '退出全屏（Esc）' : '全屏'} onClick={toggleWhole}>{whole ? <Minimize2 size={15} /> : <Maximize2 size={15} />}{whole ? '退出全屏' : '全屏'}</Button>}
         </span>
       </header>}
+      {selectTask && inMap && session.canEdit && <ContextMenu anchorRef={agentButton} x={selectTask.x} y={selectTask.y}
+        label="选择要开发的方向" note="选择要开发的方向" className="surface-tone-dark"
+        items={session.directions.map(d => ({ key: d.id, label: d.title, onClick: () => openBuilder(d.id) }))}
+        onClose={() => setSelectTask(undefined)} />}
 
       {mode === 'home' && <div className="emw-home" onScroll={e => slide(e.currentTarget.scrollTop)}>
         {mobileHome && newSessionButton}
@@ -429,13 +457,14 @@ export function EmergenceWorkbench() {
       {mode === 'gather' && <GatherStage key={session.id} session={session} onPhase={onPhase} lines={from.home || session.materials.every(m => m.kind === 'system') ? river.lines : []} flight={flight} />}
 
       <PanelDrafts key={userId}>
-        {mode === 'map' && <div className="emw-canvas" data-detail={!isMobile && picked && !reading ? '' : undefined}>
+        {developing && <BuilderDesk key={JSON.stringify([builderKey, developing.id])} direction={developing} close={() => setBuilder(undefined)} />}
+        {mode === 'map' && !developing && <div className="emw-canvas" data-detail={!isMobile && picked && !reading ? '' : undefined}>
           {!isMobile && session.canEdit && <LensRail />}
           {isMobile ? (!picked && !rooted && <DirectionList session={session} onScroll={slide} onPick={openItem} />) : <DirectionMap session={session} narrow={Boolean(picked || rooted || reading)} />}
           {reading ? <SourceReader /> : null}
           {/* 手机上方向占一整屏，能做成什么排在最上面一行 */}
           {rooted && <aside className="emw-side" aria-label="参考的原文" hidden={Boolean(reading) && !isMobile}><OriginPanel onClose={() => patch({ selected: undefined })} /></aside>}
-          {picked && <aside className="emw-side" aria-label="选定的方向" hidden={Boolean(reading) && !isMobile}><DirectionPanel key={picked.id} direction={picked} onClose={() => patch({ selected: undefined })} /></aside>}
+          {picked && <aside className="emw-side" aria-label="选定的方向" hidden={Boolean(reading) && !isMobile}><DirectionPanel key={picked.id} direction={picked} onDevelop={() => openBuilder(picked.id)} onClose={() => patch({ selected: undefined })} /></aside>}
         </div>}
       </PanelDrafts>
       {session.canEdit && <TrialSheet />}

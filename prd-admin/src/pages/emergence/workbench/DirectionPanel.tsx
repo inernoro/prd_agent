@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowUp, Ban, Check, Compass, Copy, Lightbulb, Route, X, type LucideIcon } from 'lucide-react';
+import { ArrowUp, Ban, Bot, Check, Compass, Copy, Lightbulb, Route, X, type LucideIcon } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { TraceDialog } from '@/components/emergence/Handoff';
 import { MapSpinner } from '@/components/ui/VideoLoader';
@@ -85,8 +85,7 @@ function NoteComposer({ direction }: { direction: Direction }) {
   </div>;
 }
 
-/** CDS 由用户选的开发智能体接手。这里仅复制任务，不创建作品或跳转。 */
-function BoardTask({ direction }: { direction: Direction }) {
+function BoardTask({ direction, onDevelop }: { direction: Direction; onDevelop?: () => void }) {
   const session = useSession();
   const saving = useWorkbench(s => s.savingNotes > 0);
   const outdated = useWorkbench(s => s.notesOutdated);
@@ -94,7 +93,7 @@ function BoardTask({ direction }: { direction: Direction }) {
   const [reading, setReading] = useState(false);
   const [expanded, setExpanded] = useState(false);
   if (outdated && !saving) return <section aria-label="CDS 自由画板">
-    <p className="emw-unknown" role="alert">条件已保存。重新读取后再复制画板任务。</p>
+    <p className="emw-unknown" role="alert">条件已保存。重新读取后再交给开发智能体。</p>
     <Button size="sm" disabled={reading} data-testid="refresh-board-task" onClick={() => { setReading(true); void refresh().finally(() => setReading(false)); }}>
       {reading ? <><MapSpinner size={14} />读取中</> : '重新读取条件'}
     </Button>
@@ -105,6 +104,11 @@ function BoardTask({ direction }: { direction: Direction }) {
     if (!copied) setExpanded(true);
   };
   return <section className="flex flex-col gap-2" aria-label="CDS 自由画板">
+    {onDevelop && <Button size="sm" variant="secondary" disabled={saving} onClick={onDevelop} data-testid="builder-direction">
+      <Bot size={15} />和开发智能体一起做
+    </Button>}
+    <details open={!onDevelop || expanded || undefined}>
+    {onDevelop && <summary className="emw-b-backup">使用其他智能体</summary>}
     <div className="flex flex-wrap items-center gap-2">
       <Button size="sm" variant="secondary" data-testid="copy-board-task" disabled={saving} onClick={() => void copy()}>
         {saving ? <><MapSpinner size={14} />保存条件中</> : <><Copy size={14} aria-hidden />复制画板任务</>}
@@ -113,11 +117,12 @@ function BoardTask({ direction }: { direction: Direction }) {
     </div>
     <p className="emw-unknown">粘贴给已接入 CDS 的开发智能体，在个人自由画板上对比两版方案。</p>
     {expanded && !saving && <p className="emw-unknown select-text whitespace-pre-wrap break-words" data-testid="board-task-text">{text}</p>}
+    </details>
   </section>;
 }
 
 /** 右侧用来看清方向、补充条件和交接任务。直接做作品的入口在画布操作条里。 */
-export function DirectionPanel({ direction, onClose }: { direction: Direction; onClose: () => void }) {
+export function DirectionPanel({ direction, onClose, onDevelop }: { direction: Direction; onClose: () => void; onDevelop?: () => void }) {
   const session = useSession();
   const patch = useWorkbench((s) => s.patch), editNode = useWorkbench((s) => s.editNode);
   const isMobile = useIsMobile();
@@ -143,7 +148,7 @@ export function DirectionPanel({ direction, onClose }: { direction: Direction; o
         {works.length > 0 && <section aria-label="已经做出来的"><h3>已经做出来的</h3><ul className="emw-works">{works.map((w) => <WorkRow key={w.id} work={w} description={direction.description} onTrace={() => setTracing(w)} />)}</ul></section>}
 
         <p className="emw-lead">{direction.description}</p>
-        {session.canEdit && <BoardTask direction={direction} />}
+        {session.canEdit && <BoardTask direction={direction} onDevelop={onDevelop} />}
         {tried && <section data-testid="panel-tried"><h3>试过的结果</h3>{tried.map((r) => <p key={r.id} className="emw-unknown" data-held={Boolean(r.held)}><b>{r.held ? '没问题' : '有问题'}</b>{r.ask}{foundOf(r) && <q>{foundOf(r)}</q>}</p>)}</section>}
         {direction.unknown && !tried?.some((r) => r.ask === direction.unknown) && <section data-testid="panel-unknown"><h3>{direction.kind ? '要先成立' : '要先弄清'}</h3><p className="emw-unknown">{direction.unknown}</p></section>}
         <section><h3>依据</h3><Evidence session={session} direction={direction} /></section>
