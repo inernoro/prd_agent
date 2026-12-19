@@ -481,8 +481,8 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
     if (dragged.length) setMoved(old => { const next = new Map(old); for (const c of dragged) if (c.type === 'position' && c.position) next.set(c.id, c.position); return next; });
   }, []);
 
-  /* 只在开场、首排或作品变化时重新取景。深层方向升为主方向时仍留在原来的那一排。 */
-  const scene = `${growing && !exploring ? growing.id : ''}|${directions.filter(inBand).length}|${works.length}|${sizes.size > 0}`;
+  /* 只在开场或作品变化时取景。追加方向由本轮生成跟随，落卡后不能再跳回旧选区。 */
+  const scene = `${works.length}|${sizes.size > 0}`;
   const store = useStoreApi();
   /* 卡刚露出来时 React Flow 先量好、记下连接点，我们的尺寸要等下一次更新才跟上。这期间滑动动画每帧都在重建卡片，
      它若收到一张不带尺寸的卡，会当成没量过、把刚记下的连接点丢掉；卡的大小之后不再变，它也不会再量，连向这张卡的线就一直不画。
@@ -496,10 +496,8 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
   /* 关掉右侧以后，镜头还留在刚才看的那一条附近 */
   const seen = useRef(selected); if (selected) seen.current = selected;
   const focus = growing && session.directions.some(d => d.id === growing.nodeId) ? growing.nodeId : ghost?.id ?? selected ?? seen.current;
-  // 追加主方向、组合和设想时跟随正在写的卡。追问仍交给下方的分支跟随逻辑。
-  const writing = exploring ? undefined : ghost?.id;
-  const latest = useRef({ target, sizes, focus, dense, picked: selected, directions, writing });
-  latest.current = { target, sizes, focus, dense, picked: selected, directions, writing };
+  const latest = useRef({ target, sizes, focus, dense, picked: selected, directions });
+  latest.current = { target, sizes, focus, dense, picked: selected, directions };
   const held = useRef(moved); held.current = moved;
   /* 卡片与新生成的整排共用实际可见范围。 */
   const viewRoom = useCallback(() => {
@@ -527,14 +525,14 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
   }, [flow, shown, bare]);
 
   // 只跟随正在生成的这一轮。旧画布、同一方向上次的回答和缩略图都不跟随。
-  const follow = useRef<{ id: string; parent: string; selected?: string; previewed: boolean }>();
+  const follow = useRef<{ id: string; parent?: string; selected?: string; previewed?: string }>();
   const viewEpoch = useRef(0);
-  const exploreId = exploring ? growing?.id : undefined;
+  const runId = growing?.id;
   useEffect(() => {
-    if (capture || !exploring || !exploreId) return;
+    if (capture || !runId) return;
     viewEpoch.current++;
-    follow.current = { id: exploreId, parent: exploring, selected: latest.current.picked, previewed: false };
-  }, [exploreId, exploring, capture]);
+    follow.current = { id: runId, parent: exploring, selected: latest.current.picked };
+  }, [runId, exploring, capture]);
   useEffect(() => {
     const batch = follow.current;
     if (!batch || capture) return;
@@ -542,32 +540,34 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
     if (selected && selected !== batch.parent && selected !== batch.selected) { follow.current = undefined; return; }
     batch.selected = selected;
     // 开始时露出正在写的卡，结束时按实际尺寸一次摆好整排。逐字更新不追着挪。
-    if (exploring && batch.previewed) return;
-    const row = kidsOf({ directions }, batch.parent, batch.id);
-    if (exploring && ghost) row.push(ghost);
-    if (!row.length) { if (!exploring) follow.current = undefined; return; }
+    if (runId && (!ghost || (batch.previewed && (batch.parent || batch.previewed === ghost.id)))) return;
+    // 追问锁定父卡，追加主方向、组合和设想只看本轮的首排结果。
+    const row = batch.parent ? kidsOf({ directions }, batch.parent, batch.id)
+      : directions.filter(d => d.runId === batch.id && inBand(d));
+    if (runId && ghost) row.push(ghost);
+    if (!row.length) { follow.current = undefined; return; }
     if (!width || !height || row.some(d => !target.has(d.id) || !sizes.get(d.id)?.height)) return;
     const handle = requestAnimationFrame(() => {
       if (follow.current !== batch) return;
       const cards = row.map(({ id }) => ({ ...target.get(id)!, ...held.current.get(id), height: sizes.get(id)!.height }));
       const view = flow.getViewport(), next = revealResults(view, cards, viewRoom());
-      if (exploring) batch.previewed = true;
+      if (runId) batch.previewed = ghost?.id;
       else follow.current = undefined;
       if (next !== view) void flow.setViewport(next, { duration: isStill() ? 0 : 320, interpolate: 'linear' });
     });
     return () => cancelAnimationFrame(handle);
-  }, [exploring, capture, selected, directions, ghost, width, height, target, sizes, flow, viewRoom]);
+  }, [runId, capture, selected, directions, ghost, width, height, target, sizes, flow, viewRoom]);
   /* 按最终位置取景，不按滑到一半的位置。 */
   const frame = useCallback((all = false) => {
     const { width, height } = store.getState(), now = latest.current;
     if (!width || !now.target.size) return;
     const room = { width, height, card: cardSize(), dense: now.dense }, size = (id: string) => now.sizes.get(id)?.height;
     const boxes = all && held.current.size ? new Map([...now.target].map(([id, box]) => [id, { ...box, ...held.current.get(id) }])) : now.target;
-    const primary = !all && !now.writing && !now.dense && now.directions.length === 3 && !held.current.size
+    const primary = !all && !now.dense && now.directions.length === 3 && !held.current.size
       ? { ids: now.directions.map(d => d.id), screen: viewRoom() } : undefined;
     // 窄窗在绘制前会收起自动展开的详情，首屏只看仍然选中的卡，忽略上次的焦点。
-    const focus = now.writing ?? (primary ? now.picked : now.focus);
-    const view = all ? wholeView(boxes, size, room) : shown(openingView(boxes, size, room, focus, primary), now.writing ?? now.picked);
+    const focus = primary ? now.picked : now.focus;
+    const view = all ? wholeView(boxes, size, room) : shown(openingView(boxes, size, room, focus, primary), now.picked);
     void flow.setViewport(view, { duration: isStill() ? 0 : 420 });
   }, [flow, store, shown, viewRoom]);
   useEffect(() => {

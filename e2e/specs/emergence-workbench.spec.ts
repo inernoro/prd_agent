@@ -356,7 +356,7 @@ test('拖动后整理就近对齐，保留同级顺序和缩放，重开仍按�
   expect(second.x).toBeLessThan(first.x);
 });
 
-test('三条主方向之后放开了想，写到一半的新卡能看全', async ({ page }) => {
+test('三条主方向之后放开了想，新卡生成中和完成后都能看全', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await installEmergenceFixture(page);
@@ -380,6 +380,7 @@ test('三条主方向之后放开了想，写到一半的新卡能看全', async
   const writing = new Promise<void>(resolve => { finish = resolve; });
   await page.route('**/api/emergence/runs/new-dream/**', async route => {
     await writing;
+    data.nodes.push({ ...data.nodes[1], id: 'new-idea', title: '新的设想', nodeType: 'fantasy', parentId: 'a', parentIds: ['a', 'b', 'c'], runId: run.id });
     data.run = null;
     await route.fulfill({ contentType: 'text/event-stream', body: 'event: done\ndata: {}\n\n' });
   });
@@ -388,6 +389,12 @@ test('三条主方向之后放开了想，写到一半的新卡能看全', async
   try {
     await expect(page.getByTestId('growing')).toBeInViewport({ ratio: 0.999 });
   } finally { finish(); }
+  const result = page.locator('.react-flow__node[data-id="new-idea"]');
+  await expect(result).toBeAttached();
+  // 覆盖首排数量变化后的延迟取景，不能在替换占位卡的第一帧就判定成功。
+  await page.waitForTimeout(500);
+  await expect(result).toBeInViewport({ ratio: 0.999 });
+  await expect(page.locator('.react-flow__node[data-id="a"] > [data-selected]')).toBeAttached();
 });
 
 async function startDeepExplore(page: Page) {
