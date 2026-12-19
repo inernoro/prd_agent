@@ -16,13 +16,13 @@ const user = { userId: 'alice', username: 'a', displayName: '甲', role: 'QA' as
 const accepted = { success: true, data: { treeId: 't' } };
 const rejected = { success: false, error: { code: 'INVALID_FORMAT', message: '未受理' } };
 
-async function sendAndWaitForReceipt(launch = false) {
+async function sendAndWaitForReceipt(launch = false, text = '怎么写？') {
   await current().open('t');
-  current().patch({ draft: '怎么写？' });
+  current().patch({ draft: text });
   let reply!: (result: typeof accepted | typeof rejected) => void;
   const receipt = new Promise(resolve => { reply = resolve; });
   api.start.mockReturnValueOnce(receipt);
-  const sending = launch ? current().launch() : current().ask('怎么写？');
+  const sending = launch ? current().launch() : current().ask(text);
   await vi.waitFor(() => expect(api.start).toHaveBeenCalledOnce());
   return async (result: typeof accepted | typeof rejected) => { reply(result); await sending; };
 }
@@ -192,16 +192,22 @@ it.each(['稍后落卡', '未受理', '已离开'])('首次读取还没有结果
   } finally { vi.useRealTimers(); }
 });
 
-it.each([true, false])('新建画布后刷新，不能只凭已更新的标题清掉首页输入（有新方向 %s）', async landed => {
-  const reply = await sendAndWaitForReceipt(true);
+const boundary = '方'.repeat(198) + 'A，';
+it.each([
+  ['怎么写？', '怎么写？', true, true], ['怎么写？', '怎么写？', false, false],
+  [boundary, boundary, true, true], [boundary + '怎么写？', boundary + '…', true, true],
+  [boundary + '未受理', boundary + '…', false, false], [boundary + '另一题', '内容不同', true, false],
+] as const)('新建画布后按保存的目标和新任务核对，保留未发全文（第 %# 组）', async (text, focus, landed, clear) => {
+  const reply = await sendAndWaitForReceipt(true, text);
+  expect(api.start.mock.calls[0][1].focus).toBe(text);
   api.get.mockResolvedValueOnce({ success: true, data: {
-    tree: { id: 't', focus: '怎么写？' }, canEdit: true, materials: [], messages: [], works: [],
+    tree: { id: 't', focus }, canEdit: true, materials: [], messages: [], works: [],
     nodes: landed ? [{ id: 'seed', nodeType: 'seed' }, {
       id: 'a', runId: 'new', parentIds: [], nodeType: 'capability', description: '', bridgeAssumptions: [], missingCapabilities: [],
     }] : [],
   } });
   try { await current().open('t'); } finally { await reply(rejected); }
-  expect(current().draft).toBe(landed ? '' : '怎么写？');
+  expect(current().draft).toBe(clear ? '' : text);
 });
 
 it.each([true, false])('提问后先离开，迟到的回执只处理原画布的草稿（已受理 %s）', async success => {

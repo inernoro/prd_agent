@@ -52,7 +52,9 @@ function matchingRuns(s: Session, action: string, node: string, draft: Draft) {
   const ids = new Set<string>();
   if (action === 'discuss' && !node) {
     for (const m of s.messages) if (m.role === 'user' && m.text === text && m.runId) ids.add(m.runId);
-  } else if (action === 'launch' && !node && s.focus === text) {
+  } else if (action === 'launch' && !node) {
+    // CreateRun 保存的目标按 UTF-16 截到 200 后加省略号。只在核对时截断，草稿本身保留全文。
+    if (s.focus !== (text.length > 200 ? text.slice(0, 200) + '…' : text)) return ids;
     for (const d of s.directions) if (d.parentId === ORIGIN && d.runId) ids.add(d.runId);
   } else if ((action === 'root' && node === ORIGIN) || (action === 'explore' && node && node !== ORIGIN)) {
     for (const d of s.directions) {
