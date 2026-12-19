@@ -877,7 +877,8 @@ ${dialogSource}
           timer=setTimeout(function(){controller.abort();},5000);
           signal=controller.signal;
         }
-        var response=await fetch(url,{credentials:credentials,cache:'no-store',redirect:'error',signal:signal});
+        var response=await fetch(url,{credentials:credentials,cache:'no-store',redirect:'error',signal:signal,
+          priority:credentials==='include'&&onLoginPage()?'high':'auto'});
         if(response.ok){
           var data=await response.json();
           if(data&&typeof data[field]==='boolean')return data;
@@ -894,6 +895,36 @@ ${dialogSource}
   // Only overlap public discovery with the app's bootstrap. Never speculate
   // on a session, a ticket or the project's binding endpoint.
   var loginDiscovery=null,loginPageActive=false,loginChecking=false,loginHintTimer;
+  function loginAuthority(status){
+    if(!status?.enabled||typeof status.sessionCheckUrl!=='string')return null;
+    try{
+      var endpoint=new URL(status.sessionCheckUrl);
+      if(endpoint.protocol==='https:'&&!endpoint.username&&!endpoint.password&&endpoint.pathname==='/api/hosted-sso/panel/session')return endpoint;
+    }catch(_invalid){}
+    return null;
+  }
+  function warmLoginConnection(){
+    var work=loginDiscovery;
+    if(!work?.authority||work.link||work.authority.origin!==consoleOrigin||consoleOrigin===location.origin||
+      !root.isConnected||!onLoginPage()||!document.head||document.hidden||navigator.connection?.saveData)return;
+    // Match the connection pool of the eventual credentialed fetch. Only the
+    // origin goes into the hint, never the session URL or any login data.
+    var link=document.createElement('link');
+    link.rel='preconnect';
+    link.crossOrigin='use-credentials';
+    link.href=work.authority.origin;
+    document.head.appendChild(link);
+    work.link=link;
+  }
+  function takeDiscovery(){
+    var work=loginDiscovery;
+    if(work){
+      loginDiscovery=null;
+      clearTimeout(work.expire);
+      work.link?.remove();
+    }
+    return work;
+  }
   function clearLoginHint(){
     clearTimeout(loginHintTimer);
     var shown=loginChecking;
@@ -908,9 +939,7 @@ ${dialogSource}
     },Math.max(0,delay));
   }
   function dropDiscovery(){
-    if(!loginDiscovery)return;
-    clearTimeout(loginDiscovery.expire);
-    loginDiscovery=null;
+    if(!takeDiscovery())return;
     if(clearLoginHint()&&root.isConnected)render();
   }
   function prepareLogin(){
@@ -920,7 +949,9 @@ ${dialogSource}
     work.status=readSiteSignInStatus(API+'/hosted-sso/panel/status','omit','enabled',current,true);
     work.status.then(function(status){
       if(current()&&status?.enabled===true&&status.panelBinding===true){
-        scheduleLoginHint(current,300-(performance.now()-work.started));
+        if(work.status)scheduleLoginHint(current,300-(performance.now()-work.started));
+        work.authority=loginAuthority(status);
+        warmLoginConnection();
       }
     });
   }
@@ -941,7 +972,7 @@ ${dialogSource}
     if(!path||typeof ticket!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(ticket))return 'retry';
     try{
       var response=await fetch(new URL(path,location.origin).href,{
-        method:'POST',credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(7000),
+        method:'POST',credentials:'omit',redirect:'error',cache:'no-store',priority:'high',signal:AbortSignal.timeout(7000),
         headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket:ticket})
       });
       if(response.ok){
@@ -956,7 +987,14 @@ ${dialogSource}
     if(!root.isConnected)return;
     var login=onLoginPage();
     var entry=authEntry(login);
-    if(loginDiscovery&&(!login||force||entry==='bind'||performance.now()-loginDiscovery.started>=5000))dropDiscovery();
+    if(loginDiscovery&&(!login||force&&entry||entry==='bind'||performance.now()-loginDiscovery.started>=5000))dropDiscovery();
+    if(force&&loginDiscovery){
+      // A background tab may become visible before the app provides its entry.
+      // Keep only the connection hint. Login must discover the current policy again.
+      loginDiscovery.status=null;
+      if(clearLoginHint())render();
+      warmLoginConnection();
+    }
     if(login&&!loginPageActive&&!entry&&!HOSTED_CDS)prepareLogin();
     loginPageActive=login;
     if((!entry&&location.pathname!=='/login')||entry==='bind')rejectedLoginReturn=false;
@@ -970,8 +1008,7 @@ ${dialogSource}
     siteLoginEntry=entry;
     var check=++siteSignInCheck;
     siteSignInPending=Boolean(entry);
-    var work=entry&&loginDiscovery;
-    if(work){clearTimeout(work.expire);loginDiscovery=null;}
+    var work=entry&&takeDiscovery();
     var wasChecking=clearLoginHint();
     if((changed||login&&force)&&(siteSignInEnabled||siteAccountAction||wasChecking&&!work)){
       siteSignInEnabled=false;
@@ -986,13 +1023,7 @@ ${dialogSource}
     }
     var status=work?await work.status:null;
     if(!status?.enabled)status=await readSiteSignInStatus(API+'/hosted-sso/panel/status','omit','enabled',isCurrent);
-    var authority=null;
-    if(status&&status.enabled&&typeof status.sessionCheckUrl==='string'){
-      try{
-        var endpoint=new URL(status.sessionCheckUrl);
-        if(endpoint.protocol==='https:'&&!endpoint.username&&!endpoint.password&&endpoint.pathname==='/api/hosted-sso/panel/session')authority=endpoint;
-      }catch(_invalid){}
-    }
+    var authority=loginAuthority(status);
     var path=bindingCheckPath(entry);
     var verify=path!=='';
     if(authority&&verify)authority.searchParams.set('bindingCheck','1');
@@ -2013,6 +2044,7 @@ ${previewSetupScript}
     }
   }
   function syncLoginAction(){
+    if(loginDiscovery)warmLoginConnection();
     var recovery=v13Root.querySelector('.cds-bar [data-recover-login]');
     recovery.hidden=!loginChecking&&!(siteAccountAction&&loginEntry());
     recovery.disabled=loginChecking;
