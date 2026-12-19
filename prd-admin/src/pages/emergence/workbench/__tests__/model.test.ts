@@ -342,6 +342,21 @@ describe('一直往下拆：每一层都是整卡，横着铺在上一级下面'
     }
     expect(['1', '2', '3'].map(id => patternOf(deep, deep.directions.find(d => d.id === id)!)), '主方向还是原来那颗').toEqual([0, 1, 2]);
   });
+  it('首屏优先放全三条主方向，只缩到刚好露出两边的外圈，宽屏沿用全图比例', () => {
+    const ids = ['1', '2', '3'], tree = toSession(detail([seed, ...ids.map(id => node(id))]));
+    const first = layoutTree(tree, undefined, size);
+    const frame = (width: number, focus?: string) => openingView(first, size, room(width, 800, false), focus, {
+      ids, screen: { width, height: 800, below: 14, over: [{ l: 8, r: 350, t: 8, b: 40 }] },
+    });
+    const view = frame(744, '1');
+    expect(view.zoom).toBeCloseTo(716 / 808);
+    expect(view.zoom * BODY).toBeGreaterThan(READABLE);
+    expect(frame(1340, '1')).toEqual(wholeView(first, size, room(1340, 800, false)));
+    for (const [width, at] of [[744, view], [600, frame(600)]] as const) {
+      expect(at.x - 10 * at.zoom).toBeCloseTo(14);
+      expect(at.x + (first.get('3')!.x + LANE + 10) * at.zoom).toBeCloseTo(width - 14);
+    }
+  });
   it('整棵放得下就看整棵；放不下按原大停在正看的那一条，不缩小', () => {
     const few = toSession(detail([seed, node('1'), node('2'), node('3')]));
     const whole = layoutTree(few, undefined, size), wide = room(1340, 800, false);

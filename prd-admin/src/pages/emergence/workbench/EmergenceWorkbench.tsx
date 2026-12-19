@@ -15,6 +15,7 @@ import { useLayoutStore } from '@/stores/layoutStore';
 import { systemDialog } from '@/lib/systemDialog';
 import type { EmergenceTreeSummary } from '@/services/contracts/emergence';
 import { DirectionMap, DriveChip, ProbeMark } from './DirectionMap';
+import { PRIMARY_WIDTH } from './treeLayout';
 import { DirectionPanel } from './DirectionPanel';
 import { HistoryDialog } from './HistoryDialog';
 import { RecentCanvasHistory, type CanvasPreviewCache } from './RecentCanvasHistory';
@@ -338,6 +339,15 @@ export function EmergenceWorkbench() {
   const growing = growingRun(session), probing = probingRun(session);
 
   const page = useRef<HTMLElement>(null), keyboard = useKeyboardInset(page, isMobile);
+  /* 只在刚生成时检查自动展开的详情。窄窗优先展示三个方向，之后手点卡片和带节点的链接都尊重选择。 */
+  const gathering = useRef<string>();
+  useLayoutEffect(() => {
+    const justOpened = inMap && gathering.current === session.id;
+    gathering.current = settling ? session.id : undefined;
+    if (!justOpened || !picked || isMobile || session.directions.length !== 3) return;
+    const canvas = page.current?.querySelector<HTMLElement>('[data-testid="direction-map"]');
+    if (canvas && canvas.clientWidth < PRIMARY_WIDTH) patch({ selected: undefined });
+  }, [settling, inMap, isMobile, session.id, session.directions.length, picked, patch]);
   /* 太阳画在内容后面，跟着一起滚走。换一屏是从头看起，太阳也回到原处 */
   const slide = useCallback((top: number) => { page.current?.style.setProperty('--slide', `${-top}px`); }, []);
   const screen = `${mode}|${Boolean(picked || rooted)}|${session.id}`;

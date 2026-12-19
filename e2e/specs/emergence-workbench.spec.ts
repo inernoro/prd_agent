@@ -195,6 +195,46 @@ test('没有显卡：一帧都不画，用静态图，点「播放动效」才�
   await expect(page.locator(id('play-motion'))).toHaveCount(0);
 });
 
+for (const width of [1280, 1024, 800]) test(`首次生成三条主方向时右侧栏不遮卡，整排操作可点 ${width}`, async ({ page }, testInfo) => {
+  await page.setViewportSize({ width, height: 720 });
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: width === 1024 ? 'light' : 'dark' });
+  await installEmergenceFixture(page, { thinkMs: 300 });
+  await home(page);
+  await page.getByTestId('question').fill('写四项方案首页，怎么写？');
+  await page.getByTestId('compose-launch').click();
+  const side = page.getByRole('complementary', { name: '选定的方向' });
+  const cards = page.locator('.react-flow__node-emergence');
+  await expect(cards).toHaveCount(3, { timeout: 40000 });
+  await expect(side).toHaveCount(width === 1280 ? 1 : 0);
+  const measure = () => cards.evaluateAll(nodes => {
+    const pane = document.querySelector('.react-flow__pane')!.getBoundingClientRect();
+    return nodes.map(n => {
+      const r = n.getBoundingClientRect();
+      const actions = [...n.querySelectorAll('footer button')].map(button => {
+        const b = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+      });
+      return { left: r.left - pane.left, right: pane.right - r.right, top: r.top - pane.top, bottom: pane.bottom - r.bottom, width: r.width, actions };
+    });
+  });
+  const checkVisible = (lastOnly = false) => expect(async () => {
+    const row = await measure();
+    expect(row).toHaveLength(3);
+    for (const card of lastOnly ? row.slice(-1) : row) {
+      expect(Math.min(card.left, card.right, card.top, card.bottom)).toBeGreaterThanOrEqual(10);
+      expect(card.actions).toEqual([true, true]);
+      expect(card.width).toBeGreaterThan(width === 800 ? 170 : 200);
+    }
+  }).toPass({ timeout: 5000 });
+  await checkVisible();
+  await page.screenshot({ path: testInfo.outputPath('opening.png') });
+  if (width < 1280) {
+    await cards.last().click();
+    await expect(side).toBeVisible();
+    await checkVisible(true);
+  }
+});
+
 test.describe('画布', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
   for (const tree of ['t-map', 't-big']) test(`${tree}：点哪条，哪条连外圈和行星整个露出来，不压在浮着的东西下面`, async ({ page }) => {
@@ -314,6 +354,62 @@ test('拖动后整理就近对齐，保留同级顺序和缩放，重开仍按�
   await expect(card('d1b')).toBeInViewport();
   const [, first, second] = await read();
   expect(second.x).toBeLessThan(first.x);
+});
+
+for (const scenario of ['正常完成', '重开同一方向', '刷新后没有新卡']) test(`三条主方向之后放开了想，${scenario}时仍能看全结果`, async ({ page }) => {
+  const interrupted = scenario === '刷新后没有新卡', selected = scenario === '重开同一方向' ? 'c' : 'a';
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await installEmergenceFixture(page);
+  const detail = '**/api/emergence/trees/t-map';
+  const response = page.waitForResponse(detail);
+  await page.goto(`/emergence?tree=t-map&node=${selected}`);
+  const { data } = await (await response).json();
+  data.nodes = data.nodes.slice(0, 4);
+  data.works = [];
+  data.probes = [];
+  await page.route(detail, route => route.fulfill({ json: { success: true, data, error: null } }));
+  const run = { id: 'new-dream', treeId: 't-map', kind: 'dream', status: 'Running', phase: 'spread',
+    revision: 1, picked: [], landed: 0, expected: 1, liveText: '', estimateSeconds: 30, createdAt: new Date().toISOString() };
+  await page.route('**/api/emergence/trees/t-map/runs', route => {
+    data.run = run;
+    return route.fulfill({ json: { success: true, data: { treeId: run.treeId, run }, error: null } });
+  });
+  let finish!: () => void;
+  const writing = new Promise<void>(resolve => { finish = resolve; });
+  await page.route('**/api/emergence/runs/new-dream/**', async route => {
+    await writing;
+    if (!interrupted) data.nodes.push({ ...data.nodes[1], id: 'new-idea', title: '新的设想', nodeType: 'fantasy', parentId: 'a', parentIds: ['a', 'b', 'c'], runId: run.id });
+    data.run = null;
+    await route.fulfill({ contentType: 'text/event-stream', body: 'event: done\ndata: {}\n\n' });
+  });
+  if (interrupted) data.run = run;
+  await page.reload();
+  const cards = page.locator('.react-flow__node-emergence');
+  await expect(cards).toHaveCount(3, { timeout: 15000 });
+  if (!interrupted) {
+    await page.getByTestId('mix-dream').click();
+    await page.getByTestId('dream-go').click();
+  }
+  try {
+    await expect(page.getByTestId('growing')).toBeInViewport({ ratio: 0.999 });
+    if (scenario === '重开同一方向') {
+      await page.getByRole('button', { name: '收起方向' }).click();
+      await cards.last().click();
+      await expect(page.getByRole('complementary', { name: '选定的方向' })).toBeVisible();
+    }
+  } finally { finish(); }
+  if (interrupted) {
+    await expect(page.getByTestId('growing')).toHaveCount(0);
+    for (const card of await cards.all()) await expect(card).toBeInViewport({ ratio: 0.999 });
+    return;
+  }
+  const result = page.locator('.react-flow__node[data-id="new-idea"]');
+  await expect(result).toBeAttached();
+  // 覆盖首排数量变化后的延迟取景，不能在替换占位卡的第一帧就判定成功。
+  await page.waitForTimeout(500);
+  await expect(result).toBeInViewport({ ratio: 0.999 });
+  await expect(page.locator(`.react-flow__node[data-id="${selected}"] > [data-selected]`)).toBeAttached();
 });
 
 async function startDeepExplore(page: Page) {
