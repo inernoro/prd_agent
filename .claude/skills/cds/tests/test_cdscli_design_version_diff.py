@@ -97,6 +97,19 @@ class DesignVersionCli(unittest.TestCase):
                 self.assertIn('版本', payload['error'])
         self.assertEqual(self.calls, [])
 
+    def test_delivery_does_not_retry_denied_or_throttled_archives(self):
+        self.cli._cds_base = lambda: 'https://fixture.invalid'
+        delivery = {'archiveId': 'archive', 'files': [{'path': 'a.md', 'id': 'a', 'sha256': '0' * 64}]}
+        for status, headers in [(403, {}), (429, {}), (503, {'Retry-After': '4'}), (400, {'X-Cds-Request-Id': 'abcd0000'})]:
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as root, patch.object(
+                    self.cli.urllib.request, 'build_opener') as opener, contextlib.redirect_stdout(io.StringIO()):
+                fetch = opener.return_value.open
+                fetch.side_effect = self.cli.urllib.error.HTTPError('https://fixture.invalid', status, '', headers, io.BytesIO())
+                with self.assertRaises(SystemExit):
+                    self.cli._download_design_delivery('fixture', delivery, Path(root), {})
+                fetch.assert_called_once()
+                self.assertFalse(list(Path(root).iterdir()))
+
     def test_delivery_pins_the_requested_version_and_checks_every_file_receipt(self):
         filename = '交接清单.md'
         chunks = {0: '前𠀀', 3: '后\n'}

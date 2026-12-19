@@ -83,7 +83,12 @@ function main() {
     if (!body.ok) fail(`读取 CDS 失败：${body.error ?? '未知错误'}`);
     return body.data ?? body;
   };
-  const history = () => (cds('intake').designs ?? []).find(row => row.designId === design)?.versionHistory;
+  const project = JSON.parse(readFileSync(path.join(dir, 'design.json'), 'utf8')).project;
+  const history = () => {
+    const intake = cds('intake');
+    if (project && intake.projectId && project !== intake.projectId) fail('工作区和稿件的项目不同，未同步。');
+    return (intake.designs ?? []).find(row => row.designId === design)?.versionHistory;
+  };
   const head = () => git(['rev-parse', 'HEAD']).toString().trim();
   const initialHead = merge ? head() : null;
   const checkWorkspace = () => {
@@ -96,7 +101,15 @@ function main() {
   const { error, missing } = compareHistory(registry.versions, remote);
   if (error) fail(`${error}。不自动处理：先弄清哪边是对的，再改 versions.json。`);
   const startedFrom = registry.versions.at(-1)?.version;
-  if (!missing.length) { console.log(JSON.stringify({ sync: 'current', latest: startedFrom })); return; }
+  // 私有交付包中可能已登记了旧版，但本机没有发布者的 Git 对象。不能把登记当成可用的合并起点。
+  const refs = registry.versions.map(row => row.snapshot ?? row.commit);
+  if (refs.some(ref => !/^[0-9a-f]{7,64}$/i.test(ref)) || /[\r\n]/.test(rel)) fail('本地登记的提交或目录格式不正确。');
+  const types = refs.length ? git(['cat-file', '--batch-check=%(objecttype)'], {
+    input: refs.map(ref => `${ref}:${rel}\n`).join(''), env: { ...process.env, GIT_NO_LAZY_FETCH: '1' },
+  }).toString().trimEnd().split(/\r?\n/) : [];
+  const repair = remote.slice(0, refs.length).filter((row, index) => types[index] !== 'tree');
+  const latest = remote.at(-1)?.version;
+  if (!missing.length && !repair.length) { console.log(JSON.stringify({ sync: 'current', latest })); return; }
 
   const temp = mkdtempSync(path.join(os.tmpdir(), 'cds-sync-'));
   const readTree = (folder, sub = '') => new Map(readdirSync(path.join(folder, sub), { withFileTypes: true }).flatMap(entry => {
@@ -133,15 +146,17 @@ function main() {
   try {
     /* 以真正合入的版本为共同起点，预览不能推进它。 */
     const last = registry.versions.at(-1);
-    let base = new Map();
-    if (last) try { base = readCommit(last.snapshot ?? last.commit); } catch { fail(`本地 git 里找不到 V${last.version}（${String(last.commit).slice(0, 10)}），先取全历史再试`); }
     const fetched = [], deliveries = [];
-    for (const row of missing) {
+    for (const row of [...repair, ...missing]) {
       const out = path.join(temp, 'v' + row.version);
       const receipt = cds('delivery', design, '--version', String(row.version), '--out', out);
       if (receipt.sourceCommit !== row.sourceCommit) fail(`V${row.version} 的来源提交和历史不符，没有登记`);
+      if ((receipt.designId != null && receipt.designId !== design) || (receipt.version != null && receipt.version !== row.version)
+        || (project && receipt.projectId && receipt.projectId !== project)) fail(`V${row.version} 的交付回执与稿件不符，没有登记`);
       const files = readTree(out);
-      for (const file of receipt.files ?? []) {
+      if (!files.has('design.json') || files.size !== receipt.files?.length ||
+          new Set(receipt.files.map(file => file.path)).size !== files.size) fail(`V${row.version} 的文件清单不完整，没有登记`);
+      for (const file of receipt.files) {
         const local = files.get(file.path);
         if (!local || createHash('sha256').update(local).digest('hex') !== file.sha256) fail(`V${row.version} 的 ${file.path} 和 CDS 的校验值不符，没有登记`);
       }
@@ -151,7 +166,13 @@ function main() {
     checkWorkspace();
     registry.design ??= design; registry.path ??= rel;
     const { design: id, path: repo, note, versions, ...more } = registry;
-    const theirs = fetched.at(-1).tree, { files: ours, forDisk } = readCheckout(dir);
+    const { files: ours, forDisk } = readCheckout(dir);
+    // 仅修复历史时不合并任何文件，尤其不能把刚取回的旧版本当作对方的最新改动。
+    let base = ours, theirs = ours;
+    if (missing.length) {
+      base = last ? fetched.find(item => item.version === last.version)?.tree ?? readCommit(last.snapshot ?? last.commit) : new Map();
+      theirs = fetched.at(-1).tree;
+    }
     const plan = planMerge({ base, theirs, ours, mergeText: (b, t, o) => {
       const files = [['o', o], ['b', b], ['t', t]].map(([key, value]) => { const file = path.join(temp, 'merge-' + key); writeFileSync(file, value); return file; });
       const out = spawnSync('git', ['merge-file', '-p', '-L', '你的', '-L', `V${startedFrom ?? 0}`, '-L', `V${fetched.at(-1).version}`, ...files], { maxBuffer: 1 << 28 });
@@ -186,7 +207,9 @@ function main() {
             { env: { ...process.env, ...identity } }).toString().trim();
           create.push(`create refs/tags/${tag} ${snapshot}`);
         }
-        registry.versions.push({ version: row.version, commit: row.sourceCommit, tag, snapshot, committedAt: receipt.createdAt ?? null, subject: `从 CDS 取回，${receipt.publisher?.label ?? '别人'}发布` });
+        const registered = registry.versions.find(v => v.version === row.version);
+        if (registered) Object.assign(registered, { tag, snapshot });
+        else registry.versions.push({ version: row.version, commit: row.sourceCommit, tag, snapshot, committedAt: receipt.createdAt ?? null, subject: `从 CDS 取回，${receipt.publisher?.label ?? '别人'}发布` });
       }
       checkWorkspace();
       // 工作区之间共享标签。一次提交全部新引用，若被并发占用就留待下一次核对。
@@ -201,11 +224,11 @@ function main() {
       writeFileSync(registryPath, forDisk('versions.json', Buffer.from(updated)));
     }
     const names = rows => rows.map(row => row.name);
-    console.log(JSON.stringify({ sync: 'fetched', from: startedFrom ?? null, latest: fetched.at(-1).version, fetched: fetched.map(({ tree, ...row }) => row), merged: applied,
+    console.log(JSON.stringify({ sync: 'fetched', from: startedFrom ?? null, latest, restored: repair.map(row => row.version), fetched: fetched.map(({ tree, ...row }) => row), merged: applied,
       take: names(plan.take), remove: names(plan.remove), keep: names(plan.keep), combined: names(plan.merged), conflicts: plan.conflicts.map(({ name, why }) => ({ name, why })) }, null, 1));
     for (const row of fetched) console.error(`V${row.version} 由 ${row.by ?? '别人'} 发布，已核对 ${row.files} 个文件。${row.note}`);
     console.error(applied
-      ? `合并并登记至 V${fetched.at(-1).version}。重新构建原型，再运行 release.mjs check。`
+      ? missing.length ? `合并并登记至 V${latest}。重新构建原型，再运行 release.mjs check。` : '已补齐旧版快照，当前稿内容未变。'
       : plan.conflicts.length
         ? `有 ${plan.conflicts.length} 个冲突文件，未改稿件、标签或登记。用 design delivery 取回对方版本到独立目录，保留双方修改，先对齐冲突位置再合并。`
         : '仅预览，未改稿件、标签或登记。确认后加 --merge 合并。');
