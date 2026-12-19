@@ -59,6 +59,9 @@ public class AgentApiKeyService : IAgentApiKeyService
             ExpiresAt = ttlDays > 0 ? DateTime.UtcNow.AddDays(ttlDays) : null
         };
 
+        // 临时分享的截止时间必须与接入台展示一致，不能沿用常规客户端的续期宽限。
+        if (ttlDays == 1 && entity.Scopes is ["defect-agent:share"])
+            entity.GracePeriodDays = 0;
         await _db.AgentApiKeys.InsertOneAsync(entity, cancellationToken: ct);
         return (entity, plaintext);
     }

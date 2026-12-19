@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Book, Check, Copy, Download, Package, Terminal } from 'lucide-react';
+import { Book, Check, Copy, Terminal } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import {
   buildCurlForkSnippet,
@@ -9,10 +9,6 @@ import {
   buildTypeScriptSnippet,
   resolveOpenApiBase,
 } from './codeSnippets';
-import {
-  OFFICIAL_SKILL_FINDMAPSKILLS,
-  downloadOfficialSkill,
-} from './downloadOfficialSkill';
 
 type SnippetLang = 'curl-list' | 'curl-fork' | 'curl-upload' | 'ts' | 'python';
 
@@ -27,20 +23,7 @@ const LANG_TABS: Array<{ key: SnippetLang; label: string }> = [
 export function GuideTab() {
   const [lang, setLang] = useState<SnippetLang>('curl-list');
   const [copied, setCopied] = useState(false);
-  const [downloading, setDownloading] = useState(false);
   const baseUrl = useMemo(() => resolveOpenApiBase(), []);
-
-  const handleDownloadSkill = async () => {
-    setDownloading(true);
-    try {
-      await downloadOfficialSkill(OFFICIAL_SKILL_FINDMAPSKILLS);
-      toast.success('已下载 findmapskills.zip，解压到 ~/.claude/skills/ 即可使用');
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : '下载失败');
-    } finally {
-      setDownloading(false);
-    }
-  };
 
   const snippet = useMemo(() => {
     const PLACEHOLDER = 'YOUR_API_KEY';
@@ -71,34 +54,6 @@ export function GuideTab() {
 
   return (
     <div className="flex flex-col gap-4">
-      {/* 第 0 步 —— 下载官方技能包（CTA 居首） */}
-      <section className="surface-action-accent rounded-xl px-4 py-3.5">
-        <div className="flex items-start gap-3">
-          <div className="surface-action-accent flex h-9 w-9 shrink-0 items-center justify-center rounded-xl">
-            <Package size={16} />
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="mb-0.5 text-sm font-medium text-token-primary">
-              第 0 步：下载「海鲜市场开放接口」官方技能包
-            </div>
-            <div className="mb-2.5 text-[11px] leading-relaxed text-token-secondary">
-              没有这个技能包，AI 不知道怎么调用本平台的开放接口。
-              下载后解压到 <code className="font-mono">~/.claude/skills/</code>，
-              之后和 Key 一起喂给 AI 即可。
-            </div>
-            <button
-              type="button"
-              onClick={handleDownloadSkill}
-              disabled={downloading}
-              className="surface-action-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all"
-            >
-              <Download size={13} />
-              {downloading ? '下载中…' : '下载 findmapskills.zip'}
-            </button>
-          </div>
-        </div>
-      </section>
-
       {/* 快速上手 */}
       <section className="surface-inset rounded-xl px-4 py-3">
         <div className="flex items-start gap-2">
@@ -106,7 +61,7 @@ export function GuideTab() {
           <div className="text-xs leading-relaxed text-token-secondary">
             <div className="font-medium mb-1">三步接入海鲜市场开放接口</div>
             <ol className="space-y-0.5 list-decimal pl-4 opacity-95">
-              <li>在"新建 Key" Tab 创建一个带 <code className="font-mono">marketplace.skills:read</code> 的 API Key，妥善保存明文。</li>
+              <li>在智能体接入台接入客户端，展开手动配置后可获取带 <code className="font-mono">marketplace.skills:read</code> 的 API Key，妥善保存明文。</li>
               <li>把明文 Key 设置为 AI 工作站/CI 的环境变量 <code className="font-mono">PRD_AGENT_API_KEY</code>。</li>
               <li>使用下方任一语言的代码片段调用；<code className="font-mono">Authorization: Bearer &lt;Key&gt;</code>。</li>
             </ol>
@@ -158,22 +113,16 @@ export function GuideTab() {
             在 AI Agent 里按 <code className="font-mono">items[0].createdAt</code> 对比本地 cursor 判断是否有新发布。
           </li>
           <li>
-            <strong>修改技能：</strong>现阶段只支持"删除后重传"（调用方删除接口未开放给 Open API，请在 Web UI
-            里删除旧版本后用 <code className="font-mono">/upload</code> 重新上传）。后续会加 PATCH 端点。
+            <strong>修改技能：</strong>可删除自己发布的技能后通过 <code className="font-mono">/upload</code> 重新上传。
           </li>
           <li>
-            <strong>续期 Key：</strong>在"我的 Key" Tab 点"续期一年"即可延长有效期。响应头
+            <strong>续期 Key：</strong>在「凭证管理」 点"续期一年"即可延长有效期。响应头
             <code className="font-mono"> X-AgentApiKey-ExpiringSoon </code>
             在到期前 30 天内变为 <code className="font-mono">true</code>，SDK 应监听此头并提示调用方。
           </li>
           <li>
             <strong>不会动不动就 403：</strong>Key 过期后有 <em>7 天宽限期</em>，期间请求正常响应，
             仅在响应头 <code className="font-mono">X-AgentApiKey-Expiring=true</code> 提示。超过宽限期才真正 401。
-          </li>
-          <li>
-            <strong>findmapskills 技能：</strong>如果你用 Claude Code，把本仓库 <code className="font-mono">.claude/skills/findmapskills/</code>
-            作为技能目录（或手动复制到 <code className="font-mono">~/.claude/skills/</code>），
-            就可以用一句"找个海鲜市场的技能来做 X"触发 AI 自动调用本开放接口搜索。
           </li>
         </ul>
       </section>

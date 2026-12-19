@@ -82,7 +82,7 @@ const INCLUDE = new Set([
 // 友好显示名（key → 中文备注名）。缺省用 frontmatter name（多为英文 key）。
 // 卡片标题展示这个，像 findmapskills 那样「英文 · 中文一句话」。
 const DISPLAY_NAME = {
-  'map-agent': 'MAP 智能体接入与托管',
+  'map-agent': 'MAP 技能',
   'game-over': 'game-over · PR 交付闭环',
   'work-budget': 'work-budget · 开工预算与估算',
   'kill-debt': 'kill-debt · 债务核实与发收',
@@ -121,7 +121,7 @@ const DISPLAY_NAME = {
 // 给中文非技术用户看一段英文等于没写。这里只覆盖对外展示的 description，
 // **不动 frontmatter**（那是 harness 的触发依据，改了会影响技能识别准确度）。
 const DISPLAY_SUMMARY = {
-  'map-agent': '连接 MAP、安装更新技能、原样托管网站并管理公开永久分享',
+  'map-agent': '一次接入 MAP MCP，管理缺陷、任务、知识库、创作、模型、技能和网站',
   'game-over': '提交当前任务，持续跟踪 PR 的 CI 和评审，修复后复检并合并',
   'work-budget': '开工前估算成果与投入，执行中跟踪预算，估时失准后校准方法',
   'kill-debt': '先核实债务是否仍成立，再生成目标任务并按交付证据收账',

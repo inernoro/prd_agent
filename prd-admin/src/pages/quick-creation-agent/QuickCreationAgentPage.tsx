@@ -992,6 +992,11 @@ export function QuickCreationAgentPage() {
                 </div>
               )}
               {(run.publish.status === 'publishing' || (run.bundleUrl && run.publish.status === 'none')) && <div className="flex h-9 items-center gap-2 text-[12.5px] text-token-secondary"><MapSpinner size={13} />正在保存到网页托管…</div>}
+              {run.publish.status === 'unavailable' && (
+                <p className="text-[13px] leading-5 text-token-secondary" data-qc="hosting-unavailable">
+                  原托管页已不可用。你仍可在这里播放和导出影片。
+                </p>
+              )}
               {run.publish.status === 'failed' && (
                 <div className="rounded-lg border p-3" style={{ borderColor: 'var(--semantic-danger-border)', background: 'var(--semantic-danger-soft)' }} role="alert" data-qc="publish-failed">
                   <div className="text-[13px] font-medium" style={{ color: 'var(--accent-fg-error)' }}>网页托管未保存</div>
@@ -1020,7 +1025,7 @@ export function QuickCreationAgentPage() {
               {run.videoHome && <Button size="sm" variant="ghost" onClick={() => navigate('/showcase?type=video')}>在作品广场查看</Button>}
             </div>}
             {run.linkedSource && <p className="mt-2 text-xs text-token-secondary">
-              已关联{run.linkedSource.kind === 'site' ? '网页' : '知识库文档'}
+              {run.publish.status === 'unavailable' ? '来源' : '已关联'}{run.linkedSource.kind === 'site' ? '网页' : '知识库文档'}
               <button type="button" className="ml-1 underline" onClick={() => navigate(run.linkedSource!.href)}>{run.linkedSource.title}</button>
             </p>}
             {run.cover && run.publish.siteId && run.isOwner !== false && <FilmCoverSettings key={run.id} run={run}
@@ -1090,7 +1095,7 @@ export function QuickCreationAgentPage() {
       previewNote = [run.kind === 'video' && run.durationSec ? formatClock(run.durationSec) : null,
         run.kind === 'video' && run.voice ? `配音 ${run.voice}` : null, `风格 ${runTemplate.name}`].filter(Boolean).join(' · ');
       nextHint = run.status === 'trial-ready' ? ''
-        : run.kind === 'video' && run.bundleUrl ? (run.videoHome ? '已发布到作品广场。' : '在左边发布到作品广场，可以选择谁能预览。')
+        : run.kind === 'video' && run.bundleUrl ? (run.videoHome ? '已发布到作品广场。' : '')
           : run.publish.status === 'done' ? '已发布，网页托管里能找到它；改了稿件可以用同一份资料再做一个。' : '满意的话在左边发布到网页托管；发布只上传，不会重新生成。';
       body = run.kind === 'video' ? run.bundleUrl ? <BrowserFilmPlayer run={run} /> : <VideoPlayer run={run} template={runTemplate} /> : <WebPreview run={run} template={runTemplate} />;
     } else {

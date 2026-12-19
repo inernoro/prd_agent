@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.12"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.13"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -5067,8 +5067,25 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
 
     def request(method: str, endpoint: str = "", body: Any = None, headers: dict[str, str] | None = None,
                 retry_id: str | None = None, *, artifact_receipt: bool = False) -> dict:
-        status, result, _ = _request(method, base + endpoint, body, timeout=60,
-                                     extra_headers={**control_headers, **identity_headers, **(headers or {})}, follow_redirects=False, fatal_network_errors=False)
+        # 只允许交接查询在短暂断线时重读一次。POST 可能已经生效，必须留给调用方核对回执。
+        handoff_read = method == "GET" and args.design_action in ("control", "feedback", "feedback-assignees", "inbox")
+        request_headers = {**control_headers, **identity_headers, **(headers or {})}
+        deadline = time.monotonic() + 60
+        for attempt in range(2):
+            try:
+                status, result, response_headers = _request(
+                    method, base + endpoint, body, timeout=60 if not attempt else max(1, deadline - time.monotonic()),
+                    extra_headers=request_headers, follow_redirects=False, fatal_network_errors=False)
+            except (ConnectionError, http.client.IncompleteRead):
+                if not handoff_read:
+                    raise
+                status, result, response_headers = 0, {"transient": True}, {}
+            transient = status in (408, 502, 503, 504) or (status == 0 and isinstance(result, dict) and
+                                                        (result.get("transient") is True or result.get("error") == "timeout"))
+            if (not handoff_read or attempt or not transient or deadline - time.monotonic() < 2
+                    or any(name.lower() == "retry-after" for name in response_headers)):
+                break
+            time.sleep(0.5)
         if not 200 <= status < 300:
             message = result.get("message") if isinstance(result, dict) else None
             retry = {"retry": {"requestId": retry_id}} if retry_id and (status == 0 or status >= 500) else None
@@ -5203,7 +5220,9 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
         ok(receipt)
 
     if action == "feedback":
-        designs = request("GET").get("designs", [])
+        # 保留本稿所有版本的反馈、回复和附件，避免值守时下载项目内其他稿件、画板与全部运行。
+        query = urllib.parse.urlencode({"view": "content", "designId": args.id})
+        designs = request("GET", "?" + query).get("designs", [])
         item = next((row for row in designs if row.get("id") == args.id), None)
         if not item:
             die("请先读 design intake 并核对原稿编号")
