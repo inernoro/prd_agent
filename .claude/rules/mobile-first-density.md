@@ -1,6 +1,7 @@
 ---
 paths:
   - "prd-admin/src/**/*.tsx"
+  - "prd-admin/src/**/*.css"
 ---
 
 # 手机端密度优先（Mobile-First Density）
@@ -8,7 +9,7 @@ paths:
 **一句话**：手机端只留一层外边距、不堆嵌套卡片框、看到内容前最多一条控制条，核心内容要占首屏六成以上。
 **什么时候撞上**：改 prd-admin 的任何页面或共享布局组件。
 
-手机的外壳、图标、步数、浮层和文案以 [`.design/map-admin/rules.md`](../../.design/map-admin/rules.md) 第四节（R-24 到 R-28）为准，本文只管密度。
+手机默认沿用[MAP 移动端规范](../../.design/map-admin/rules.md#四手机)（R-24 到 R-28、R-31 到 R-38）。先查[同类页面与组件](../../.design/map-admin/components.md#手机页面怎么套用)，再按下表安排工作页密度。山野首页保留自己的留白和字号，沉浸阅读保留正文宽度。
 
 > 手机寸土寸金。桌面优先 + 手机端只是「缩小」会导致大量留白、卡套卡、控制条堆叠，**屏幕利用率低**。
 > 本规则把「手机端要把空间用满、内容优先」固化为系统纪律。触发：编辑 `prd-admin/src/**/*.tsx`、共享原语（`AppShell`/`GlassCard`/`PageHeader`）、`styles/tokens.css`。
@@ -24,7 +25,7 @@ paths:
 | 全局内容外边距 | `styles/tokens.css` 的 `--mobile-padding`（默认 10px，≤479px 8px） | AppShell 主区手机端左右 gutter。**不要在页面里硬编码 16px+ 的外层 padding**，用这个 token 或更小。 |
 | 卡片密度 + 嵌套去 chrome | `components/design/GlassCard.tsx` | 手机端整体收紧一档内边距；**嵌套卡片（depth>0）自动**再收紧 + 缩小圆角 + 去外投影。靠 `GlassCardDepthContext` 自动判定，无需手动传参。 |
 | 轻量 isMobile | `hooks/useBreakpoint.ts` 的 `useIsMobile()` | 只在跨 768px 阈值时重渲染，可在高频组件里安全调用。需要响应式分支用它，别自己 matchMedia。 |
-| 页头紧凑 | `components/design/PageHeader.tsx` | 手机端 `px-3`，桌面 `sm:px-4`。 |
+| 页头紧凑 | `components/design/PageHeader.tsx` | 手机由 `MobilePageTitle` 接管标题和返回，保留页内必要动作。 |
 
 ---
 
@@ -41,7 +42,7 @@ paths:
    | 视图/模式切换（图表类型、卡片⇄时间树、密度档位） | 并入唯一横滚条；对手机无价值的（如卡片密度档）直接 `hidden sm:flex` |
    | 多组筛选 chips（类型 + 权属 + 标签…） | 合并为**一条** `overflow-x-auto` 横滚条，组间加 `w-px` 细分隔 |
    | 次要动作（刷新/导出/上传/接入 AI/自动化） | 图标化并入唯一条尾部，或收进「更多」/ bottom sheet |
-   | 图例 legend | 手机端 `hidden sm:inline-flex`（颜色语义靠块色自明），或收进全屏视图 |
+   | 图例 | 保留判断状态所需的文字或图形，完整图例可收进全屏视图 |
    | 状态说明文字行（计数/采集说明/摘要标签） | 隐藏或并入横滚条内的小字，不许独占一行 |
    | 大标题 / Hero 区 | 高度至少减半，不得把核心内容挤出首屏（参照原则 4 的 ≥60%） |
    | 卡内头部（标题 + 控件两行） | 合并为单行 `overflow-x-auto`，标题 `shrink-0 whitespace-nowrap` |
@@ -62,7 +63,7 @@ paths:
 - [ ] 成排控件放不下时是横向滚动，不是换行/竖排？
 - [ ] 桌面端观感未变（断点渐进增强）？
 
-两条以上不达标 = 手机端利用率不合格，返工。
+按[交付前亲自走一遍](../../.design/map-admin/rules.md#交付前亲自走一遍)检查真实操作。遮挡、无法滚动、主操作消失或点错目标，任一项都应修复后复验。
 
 ---
 
