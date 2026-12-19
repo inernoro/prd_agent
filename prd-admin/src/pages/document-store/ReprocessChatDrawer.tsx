@@ -2062,6 +2062,8 @@ export function ReprocessChatDrawer({
     if (skill.kind === 'quick' && kb) pickKbAgent(kb);
     if (skill.kind === 'toolbox' && tool) pickToolbox(tool);
   };
+  // 阅读问答沿用外层淡入，避免输入区在进出时横穿预览浮标。
+  const slidePanel = !docked && (isShortVideoMode || isImagePanelActive);
   const canEditText = editableText && !docLoadError && !isShortVideoMode;
   const modal = (
     <motion.div
@@ -2078,9 +2080,9 @@ export function ReprocessChatDrawer({
         role={docked ? 'complementary' : 'dialog'} aria-modal={docked ? undefined : true} aria-labelledby="reprocess-title"
         className={`reader-ask-paper flex min-h-0 w-full flex-col ${!docked ? (isShortVideoMode ? 'md:max-w-[560px]' : 'md:max-w-[440px]') : ''}`}
         style={{ background: 'var(--reader-paper)', boxShadow: docked ? undefined : 'var(--paper-lift-3)', height: '100dvh', paddingTop: 'env(safe-area-inset-top)', paddingBottom: isImagePanelActive ? 'env(safe-area-inset-bottom)' : undefined }}
-        initial={docked ? false : { x: '100%' }}
+        initial={slidePanel ? { x: '100%' } : false}
         animate={{ x: 0 }}
-        exit={{ x: docked ? 0 : '100%' }}
+        exit={{ x: slidePanel ? '100%' : 0 }}
         transition={{ type: 'spring', stiffness: 320, damping: 32 }}
       >
         <AskHeading id="reprocess-title" title={isShortVideoMode ? '知识库智能体' : undefined}

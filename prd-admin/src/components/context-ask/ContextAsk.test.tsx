@@ -430,3 +430,15 @@ it('手机预览按实际位置避开左右悬浮徽章，键盘已避开或未�
   expect(previewGutter(new DOMRect(0, 110, 375, 383), left)).toEqual({});
   expect(previewGutter(viewport)).toEqual({});
 });
+
+it('手机问答从右侧滑入时，按落位后的全宽面板为预览浮标留空，首帧不盖字', () => {
+  const badge = new DOMRect(16, 712.8125, 35.1875, 35.1875);
+  for (const x of [375, 124, 0.25, 0]) {
+    expect(previewGutter(new DOMRect(x, 110, 375, 702), badge, 375)).toEqual({ left: 60 });
+  }
+  expect(previewGutter(new DOMRect(323, 110, 375.00003, 702), badge, 375)).toEqual({ left: 60 });
+  expect(previewGutter(new DOMRect(375, 110, 375, 360), badge, 375)).toEqual({});
+  const right = new DOMRect(768.8125, 712.8125, 35.1875, 35.1875);
+  expect(previewGutter(new DOMRect(379.55, 110, 440, 702), right, 820)).toEqual({ right: 60 });
+  expect(previewGutter(new DOMRect(450, 110, 375, 702), badge, 825)).toEqual({});
+});
