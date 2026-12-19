@@ -1,10 +1,16 @@
 # CDS state.json → MongoDB 迁移与回滚 · 规则
 
-> **版本**：v0.1 | **日期**：2026-04-12 | **状态**：已落地
+> **版本**：v0.1 | **日期**：2026-04-12 | **状态**：历史迁移设计，前置工具待核实
 
-**一句话**：把状态从单文件切到数据库的操作规范：三阶段流程、一致性校验与故障应急，违反硬规则即拒绝合并。
-**谁该读**：执行这次迁移的工程师与评审人。
-**读完能做什么**：按三阶段安全迁移，并在出事时按应急手册回退。
+**一句话**：说明从单文件迁往数据库的三阶段设计及必须保留的安全门槛。
+**谁该读**：评估旧版迁移方案、当前存储配置和回滚能力的工程师与评审人。
+**读完能做什么**：核对备份、校验、停机窗口和回退前提，区分设计目标与当前可执行能力。
+
+## 当前适用范围
+
+本检出未提供下文的四个迁移、比对、封存与反向导出脚本。以下 P3 操作与故障示例保留为历史设计要求，不能据此直接停机、切换存储或执行数据操作。须先核对目标版本实际工具、演练证据、数据范围、授权与回滚窗口。任何一项缺失均不能进入对应阶段。
+
+当前存储配置接受 `json`、`mongo`、`mongo-split`、`auto`，默认运行后端为 `mongo-split`。本文设计的 `dual` 和双写读源开关不能当作当前可用配置，单文档 `mongo` 与多集合 `mongo-split` 也不能混同。
 
 ---
 
@@ -45,9 +51,9 @@ cp -r state.json.bak state.json.bak.premigration-YYYYMMDD/
 
 ### R2：迁移脚本必须支持 `--dry-run` 模式
 
-`cds/scripts/migrate-state-to-mongo.ts` 必须至少支持两种模式：
+计划中的导入工具 `cds/scripts/migrate-state-to-mongo.ts` 当前未提供。实现须同时支持两种模式。
 
-- `--dry-run`：只读 state.json，模拟写入 mongo 的操作（打印 insert 语句），不实际修改数据库
+- `--dry-run` 只读 state.json，模拟写入并给出脱敏统计，不输出敏感记录或实际修改数据库。
 - `--execute`：真实写入，必须和 `--dry-run` 同一份代码路径，只在最后一刻分叉
 
 **禁止**：只有 execute 模式、或 dry-run 走不同代码路径。
@@ -58,7 +64,7 @@ P3c 的"封存 state.json"动作必须在停机窗口执行。即使 P3a / P3b �
 
 ### R4：双写期间必须持续一致性校验
 
-P3a / P3b 阶段每日运行 `cds/scripts/verify-state-consistency.ts`，对比 state.json 和 mongo 的全量数据：
+P3a / P3b 设计要求每日全量比对 state.json 和 Mongo。计划工具 `cds/scripts/verify-state-consistency.ts` 当前未提供，缺少实测证据不能推进。
 
 - 集合记录数
 - 每条记录的关键字段（id / name / status / updatedAt）
@@ -67,7 +73,7 @@ P3a / P3b 阶段每日运行 `cds/scripts/verify-state-consistency.ts`，对比 
 连续 3 天无告警才能从 P3a 推进到 P3b；连续 3 天无告警才能从 P3b 推进到 P3c。
 
 ### R5：任何时刻回退到 JSON 模式不需要代码变更
-
+以下环境变量是历史双写方案的设计目标，不能直接用于当前运行时。
 回滚机制必须做成环境变量开关：
 
 ```
@@ -94,7 +100,7 @@ P3c 阶段把 state.json 重命名为 `state.json.legacy-YYYYMMDD`，但**禁止
 
 ---
 
-## 3. 三阶段流程
+## 3. 三阶段流程（设计要求，待工具与能力验证）
 
 ### 3.1 P3a：双写阶段
 
@@ -180,7 +186,7 @@ P3c 阶段把 state.json 重命名为 `state.json.legacy-YYYYMMDD`，但**禁止
 
 1. 停 CDS
 2. 跑 `verify-state-consistency.ts` 最后一次基线确认
-3. 跑 `cds/scripts/seal-state-json.ts`：
+3. 使用计划中的封存工具 `cds/scripts/seal-state-json.ts`。当前未提供，不得手工删除原始文件。
    - 重命名 `state.json` → `state.json.legacy-YYYYMMDD`
    - 重命名 `state.json.bak/` → `state.json.bak.legacy-YYYYMMDD/`
    - 写一个 `state.json.SEALED` 标记文件（内容含日期、执行人、执行命令）
@@ -198,7 +204,7 @@ P3c 阶段把 state.json 重命名为 `state.json.legacy-YYYYMMDD`，但**禁止
 #### 回滚步骤
 
 1. 停 CDS
-2. 跑 `cds/scripts/mongo-to-state.ts`（反向迁移脚本，将 mongo 数据导出到新的 state.json）
+2. 回滚依赖计划中的反向迁移工具 `cds/scripts/mongo-to-state.ts`，用于导出到新的 state.json。当前未提供，缺少演练与一致性证据时禁止切换。
 3. 重命名 `state.json.legacy-YYYYMMDD` → `state.json.legacy-rollback.bak`
 4. 使用步骤 2 产出的新 state.json
 5. 设 `CDS_STORAGE_MODE=json`
@@ -232,7 +238,7 @@ P3c 阶段把 state.json 重命名为 `state.json.legacy-YYYYMMDD`，但**禁止
 
 ---
 
-## 5. 故障应急手册
+## 5. 故障应急设计（以目标版本经演练的回滚方案为准）
 
 ### 5.1 mongo 写入失败
 
@@ -319,3 +325,7 @@ P3c 阶段把 state.json 重命名为 `state.json.legacy-YYYYMMDD`，但**禁止
 - [doc/plan.cds.multi-project-phases.md](./plan.cds.multi-project-phases.md) — P3 的交付清单和验收标准
 - [doc/design.cds.data-migration.md](./design.cds.data-migration.md) — CDS 更早版本的数据迁移思路（参考）
 - `.claude/rules/no-auto-index.md` — 应用启动时不自动建索引（与本规则配套）
+
+## 实现来源
+
+当前运行时的存储模式以 `cds/src/index.ts` 的实际解析与校验为准。

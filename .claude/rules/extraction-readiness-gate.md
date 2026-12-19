@@ -1,3 +1,10 @@
+---
+paths:
+  - "doc/plan.*.md"
+  - "doc/*{migration,cutover,extraction}*.md"
+  - ".claude/skills/{scope-check,cds-plan,phase0-guard}/SKILL.md"
+---
+
 # 剥离干净度记分卡 + 可安全发布 Gate
 
 **一句话**：剥离型工程要维护一张可机器核对的干净度记分卡，七条判据全绿才准把默认态切到生产，任一红灯就明说不可发布。

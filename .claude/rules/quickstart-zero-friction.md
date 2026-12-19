@@ -4,21 +4,15 @@ paths:
   - "quick*.sh"
   - "quick*.ps1"
   - "**/Dockerfile*"
-  - "scripts/**/*.sh"
+  - "scripts/{init*,setup*,quick*,start*,bootstrap*}.sh"
 ---
 
 # 快速启动零摩擦原则（Quickstart Zero-Friction）
 
-**一句话**：启动脚本要大包大揽：一条命令检查并交互式安装依赖，装不了的给可复制的平台命令，不让用户先装 A 再装 B。
-**什么时候撞上**：写或重构任何入口脚本（init / quick / setup / Dockerfile）。
+**一句话**：启动脚本提供统一入口、依赖检查与交互式安装，失败时给出可执行的平台指引。
+**什么时候撞上**：编写或改造 init、quick、setup、Dockerfile 等启动入口时。
 
-> **核心主张**：任何系统的快速启动必须**大包大揽**。假设使用者是一个从没见过这个项目的小白——他只知道"跑一条命令能让系统启动"。
-
----
-
-## 一句话定义
-
-> **用户执行的唯一命令永远是 `./exec_xxx.sh init`（或等价物）。它负责把所有"从零到能跑"的准备工作一把包揽——检查依赖、交互式安装缺失项、生成配置、启动服务。禁止让用户手忙脚乱地"先装 A，再装 B，再改 C，再启动"。**
+下文约束启动脚本面向使用者的行为。脚本应通过 `./exec_xxx.sh init` 或等价入口处理依赖、配置与启动。普通会话、只读审计和查看启动说明不触发安装。执行准备工作前核对平台、模块版本、目标与授权，安装 Git hooks 或修改系统配置需单独授权。
 
 ---
 
@@ -35,10 +29,10 @@ paths:
 - **已安装**：打印版本号，继续
 - **未安装**：
   1. 先问用户 `[Y/n]` 是否允许自动安装
-  2. 用户同意 → 尝试最标准的安装命令（见下方表格）
+  2. 用户明确同意后，在授权范围使用下方表格对应的可信来源
   3. 安装成功 → 继续
   4. 安装失败 → 打印**平台特定的手工安装命令**（Ubuntu/CentOS/Mac 至少三种），让用户 copy-paste 一条命令即可，不要给模糊的 "请安装 X" 提示
-- **禁止**：报错后直接 `exit 1` 让用户自己去 Google
+- **禁止**：只报错退出而没有恢复建议
 
 ### 3. 禁止"先设置 A 再启动 B"
 
@@ -102,73 +96,20 @@ $ ./exec_cds.sh start
 
 ### 8. 最小依赖清单必须明确
 
-入口脚本顶部必须有注释列出所有依赖，让读脚本的人也能在 5 秒内看完：
+脚本顶部列出本模块实际需要的工具、最低版本与准备方式。依赖声明来自当前模块清单、锁文件及构建配置，避免把历史操作系统版本或个人机器路径写成项目要求。
 
-```bash
-# 依赖清单（init 会自动检查并尝试安装）:
-#   - Node.js >= 20     [自动: nvm / nodesource]
-#   - pnpm              [自动: npm install -g pnpm]
-#   - Docker            [手动: 平台相关，给 Ubuntu/CentOS/Mac 命令]
-#   - openssl           [自动: apt/yum/brew]
-#   - curl              [自动: apt/yum/brew]
-#   - python3           [自动: apt/yum/brew]
-```
+## 安装与权限
 
----
+入口一次列出全部依赖状态，分别说明已满足、可交互安装、需手工处理或检测失败。提供可核实的来源和恢复提示。
 
-## 标准依赖自动安装表
+| 依赖 | 处理边界 |
+|---|---|
+| Node.js | 核对目标模块的 `engines` 与实际运行环境，选择平台已有或经批准的版本管理方式。 |
+| pnpm | 沿用项目指定的 pnpm 和锁文件。核对 `packageManager` 与当前选用版本。不得为准备工作擅自新增全局安装或切换包管理器。 |
+| Docker | 系统安装、服务管理、用户组权限单独处理。按实际平台给出手工指引，不在普通启动中更改权限。 |
+| openssl、curl、python3、git | 按实际依赖检查版本与可用性。使用可信包源，涉及系统或全局安装时说明作用域并获取许可。 |
 
-实施脚本时参照这张表。"自动安装"指可以在脚本里直接执行；"手动提示"指需要系统级权限或复杂流程，由脚本打印命令让用户 copy-paste。
-
-| 依赖 | 自动/手动 | 命令 | 备注 |
-|---|---|---|---|
-| Node.js ≥ 20 | 半自动 | Debian/Ubuntu: `curl -fsSL https://deb.nodesource.com/setup_20.x \| sudo -E bash - && sudo apt-get install -y nodejs`<br>Mac: `brew install node@20`<br>或推荐：`curl -fsSL https://install.nvm.sh \| bash && nvm install 20` | 涉及 sudo，需用户确认 |
-| pnpm | 自动 | `npm install -g pnpm` 或 `corepack enable pnpm` | Node 装好后可直接装 |
-| Docker | **手动提示** | Ubuntu: `curl -fsSL https://get.docker.com \| sh && sudo usermod -aG docker $USER`<br>CentOS: 同上<br>Mac: `brew install --cask docker` | 需要 systemd + 用户组，**不要自动装**，打印命令让用户手动 |
-| openssl | 自动 | `apt-get install -y openssl` / `yum install -y openssl` / `brew install openssl` | 99% 系统自带 |
-| curl | 自动 | `apt-get install -y curl` / `yum install -y curl` / `brew install curl` | 99% 系统自带 |
-| python3 | 自动 | `apt-get install -y python3` / `yum install -y python3` / `brew install python3` | 用于美化 JSON 输出 |
-| git | 手动提示 | 各平台标准包管理器 | 99% 系统自带 |
-
----
-
-## 设计原则（为什么这样做）
-
-### 小白为什么会 give up
-
-传统开发者工具的失败模式：
-1. 用户 clone 项目
-2. 跑 `./start.sh` → 报错 "node not found"
-3. Google "install node ubuntu" → 看到 5 个不同答案
-4. 装错了版本
-5. 跑 `./start.sh` → 报错 "pnpm not found"
-6. Google "install pnpm" → 又 5 个答案
-7. 装完跑 → 报错 "docker socket permission denied"
-8. Google → 需要 `usermod -aG docker`
-9. 忘了要 `newgrp docker` 或重新登录
-10. **放弃**
-
-每一次报错 + 搜索都在流失耐心。从小白的角度，正确体验是：
-
-```
-$ ./exec_cds.sh init
-欢迎使用 CDS
-正在检查依赖 ...
-  [有] Node.js v20.11.1
-  [缺] pnpm 未安装
-  我可以帮你装，只需要你点一下 Y。方式: npm install -g pnpm [Y/n]: Y
-  [有] pnpm v9.15.0
-  [缺] Docker 未安装  
-  我不能自动装 Docker (需要 sudo + 修改用户组)，但给你准确的命令:
-    Ubuntu:  curl -fsSL https://get.docker.com | sh && sudo usermod -aG docker $USER
-    Mac:     brew install --cask docker
-  装完请重跑本命令。
-
-或者: 我的命令都装完了，你帮我继续配置 [Y/n]: Y
-  ...
-```
-
-每一个"小白会卡住"的点，都有脚本主动帮助。
+不得把下载内容直接传给特权 shell。安装前核对来源与完整性，拒绝或失败时保留现场并给出适用的恢复命令。安装后复核实际可用版本和缺失项，确认前置条件满足才启动。
 
 ### 与其他原则的关系
 

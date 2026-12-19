@@ -1,165 +1,22 @@
 ---
 name: find-skills
+description: "仅在用户要求 /find-skills、找技能、评估技能、安装特定技能或询问是否有对应 skill 时使用。普通求助直接处理业务任务。MAP 海鲜市场查询优先使用 findmapskills。"
 version: 1.0.0
-description: Helps users discover and install agent skills when they ask questions like "how do I do X", "find a skill for X", "is there a skill that can...", or express interest in extending capabilities. This skill should be used when the user is looking for functionality that might exist as an installable skill.
 ---
 
 # 技能发现与安装
 
-> **版本**：v1.0.0 | **状态**：已落地 | **触发**：`/find-skills`、"找技能"、"find a skill for X"、"is there a skill that can"
+> **版本**：v1.0.0 | **状态**：已落地 | **触发**：`/find-skills`、找技能、评估指定技能
 
-This skill helps you discover and install skills from the open agent skills ecosystem.
+## 搜索和评估
 
-## 何时使用
+- 仅在请求范围内查找。先看目标仓库 `.claude/skills`、`.agents/skills` 的实际 `SKILL.md` 与链接去向。只查项目就停在项目内。按名称、触发条件、适用宿主和交付格式判断是否匹配。
+- 需要外部候选时，可查 [公开目录](https://skills.sh/) 或现有可信客户端。查询中不带私有代码、密钥或个人信息。MAP 市场按 [findmapskills](../findmapskills/SKILL.md) 处理。
+- 推荐前核对维护者、来源、版本、许可、脚本与权限、兼容性和最近维护情况。可列已核实的下载或安装量，不能只按排行榜判断。给出候选名称、适用任务、来源链接、限制及安全安装范围。
+- 搜索到候选即完成发现任务。无合适技能时说明查过的范围，能直接做的工作继续完成。不要因此下载执行第三方代码、修改项目或初始化新技能。
 
-Use this skill when the user:
+## 安装与更新
 
-- Asks "how do I do X" where X might be a common task with an existing skill
-- Says "find a skill for X" or "is there a skill for X"
-- Asks "can you do X" where X is a specialized capability
-- Expresses interest in extending agent capabilities
-- Wants to search for tools, templates, or workflows
-- Mentions they wish they had help with a specific domain (design, testing, deployment, etc.)
+明确要求安装或更新时按 [安装约定](../../rules/skill-install-contract.md) 办理。只处理指定包、版本和项目宿主，尊重用户指定的更小范围。默认覆盖项目中已有的两类宿主，均不存在时用 `.agents/skills`。不写用户主目录，不默认全局安装、跳过确认或批量升级。
 
-## What is the Skills CLI?
-
-The Skills CLI (`npx skills`) is the package manager for the open agent skills ecosystem. Skills are modular packages that extend agent capabilities with specialized knowledge, workflows, and tools.
-
-**Key commands:**
-
-- `npx skills find [query]` - Search for skills interactively or by keyword
-- `npx skills add <package>` - Install a skill from GitHub or other sources
-- `npx skills check` - Check for skill updates
-- `npx skills update` - Update all installed skills
-
-**Browse skills at:** https://skills.sh/
-
-## How to Help Users Find Skills
-
-### Step 1: Understand What They Need
-
-When a user asks for help with something, identify:
-
-1. The domain (e.g., React, testing, design, deployment)
-2. The specific task (e.g., writing tests, creating animations, reviewing PRs)
-3. Whether this is a common enough task that a skill likely exists
-
-### Step 2: Search Local Project Skills First
-
-Before searching the public skills ecosystem, inspect the skills that are already shipped with this repository and the current agent environment. Local project skills are the source of truth for project-specific conventions, output formats, and workflows.
-
-Use fast local search before declaring that a skill does not exist:
-
-```bash
-find .claude/skills .agents/skills "$HOME/.agents/skills" "$HOME/.codex/skills" -maxdepth 3 -name SKILL.md -print 2>/dev/null
-rg -n "<keywords>" .claude/skills .agents/skills "$HOME/.agents/skills" "$HOME/.codex/skills" -g SKILL.md
-```
-
-Priority order:
-
-1. `.claude/skills` — repository-owned Claude/Codex workflow skills. Check this first when the user says "项目中的技能", "Claude skills", "规则", or points at repository conventions.
-2. `.agents/skills` — repository-owned agent skills loaded by Codex.
-3. `$HOME/.agents/skills` and `$HOME/.codex/skills` — user/global installed skills.
-4. Public ecosystem search (`skills.sh` / `npx skills find`) — only after local skills are checked.
-
-When a local skill matches, read that `SKILL.md` and apply it directly. Do not report "no skill found" until `.claude/skills` has been searched.
-
-### Step 3: Check the Leaderboard
-
-Before running a CLI search, check the [skills.sh leaderboard](https://skills.sh/) to see if a well-known skill already exists for the domain. The leaderboard ranks skills by total installs, surfacing the most popular and battle-tested options.
-
-For example, top skills for web development include:
-- `vercel-labs/agent-skills` — React, Next.js, web design (100K+ installs each)
-- `anthropics/skills` — Frontend design, document processing (100K+ installs)
-
-### Step 4: Search for Skills
-
-If the leaderboard doesn't cover the user's need, run the find command:
-
-```bash
-npx skills find [query]
-```
-
-For example:
-
-- User asks "how do I make my React app faster?" → `npx skills find react performance`
-- User asks "can you help me with PR reviews?" → `npx skills find pr review`
-- User asks "I need to create a changelog" → `npx skills find changelog`
-
-### Step 5: Verify Quality Before Recommending
-
-**Do not recommend a skill based solely on search results.** Always verify:
-
-1. **Install count** — Prefer skills with 1K+ installs. Be cautious with anything under 100.
-2. **Source reputation** — Official sources (`vercel-labs`, `anthropics`, `microsoft`) are more trustworthy than unknown authors.
-3. **GitHub stars** — Check the source repository. A skill from a repo with <100 stars should be treated with skepticism.
-
-### Step 6: Present Options to the User
-
-When you find relevant skills, present them to the user with:
-
-1. The skill name and what it does
-2. The install count and source
-3. The install command they can run
-4. A link to learn more at skills.sh
-
-Example response:
-
-```
-I found a skill that might help! The "react-best-practices" skill provides
-React and Next.js performance optimization guidelines from Vercel Engineering.
-(185K installs)
-
-To install it:
-npx skills add vercel-labs/agent-skills@react-best-practices
-
-Learn more: https://skills.sh/vercel-labs/agent-skills/react-best-practices
-```
-
-### Step 7: Offer to Install
-
-If the user wants to proceed, you can install the skill for them:
-
-```bash
-npx skills add <owner/repo@skill> -g -y
-```
-
-The `-g` flag installs globally (user-level) and `-y` skips confirmation prompts.
-
-## Common Skill Categories
-
-When searching, consider these common categories:
-
-| Category        | Example Queries                          |
-| --------------- | ---------------------------------------- |
-| Web Development | react, nextjs, typescript, css, tailwind |
-| Testing         | testing, jest, playwright, e2e           |
-| DevOps          | deploy, docker, kubernetes, ci-cd        |
-| Documentation   | docs, readme, changelog, api-docs        |
-| Code Quality    | review, lint, refactor, best-practices   |
-| Design          | ui, ux, design-system, accessibility     |
-| Productivity    | workflow, automation, git                |
-
-## Tips for Effective Searches
-
-1. **Use specific keywords**: "react testing" is better than just "testing"
-2. **Try alternative terms**: If "deploy" doesn't work, try "deployment" or "ci-cd"
-3. **Check popular sources**: Many skills come from `vercel-labs/agent-skills` or `ComposioHQ/awesome-claude-skills`
-
-## When No Skills Are Found
-
-If no relevant skills exist:
-
-1. Acknowledge that no existing skill was found
-2. Offer to help with the task directly using your general capabilities
-3. Suggest the user could create their own skill with `npx skills init`
-
-Example:
-
-```
-I searched for skills related to "xyz" but didn't find any matches.
-I can still help you with this task directly! Would you like me to proceed?
-
-If this is something you do often, you could create your own skill:
-npx skills init my-xyz-skill
-```
+核对目标现有版本、软链、未提交改动和安装包内容。覆盖前保留可恢复版本，避免重复覆盖同一源、目录逃逸或执行无关脚本。安装后回读每个目标的名称、触发说明、版本和必要资源，说明可发现性与是否需重载。

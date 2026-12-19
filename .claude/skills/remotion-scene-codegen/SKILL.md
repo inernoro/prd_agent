@@ -1,8 +1,7 @@
 ---
 name: remotion-scene-codegen
+description: "用户要求 /remotion-scene-codegen、生成或优化视频 Agent 的 Remotion JSX 场景、升级指定分镜动效或需要 Remotion API 上下文时使用。核对当前实现，普通视频播放或其他框架的动画不触发。"
 version: 1.0.0
-description: 'Provides Remotion knowledge context for video scene code generation. Supplies the LLM Gateway with Remotion API references, animation utilities, reusable component libraries, and scene design principles to generate high-quality Remotion JSX code for video Agent storyboard scenes. Trigger words: "优化场景", "升级动效", "美化视频", "remotion codegen", "scene code", "场景代码生成".'
-glob: prd-video/**/*.{ts,tsx}
 ---
 
 # 视频场景代码生成技能
@@ -21,7 +20,7 @@ glob: prd-video/**/*.{ts,tsx}
 
 本技能有两个作用：
 
-1. **AI 助手参考**：当你（Claude）需要编写或优化 prd-video 中的场景组件时，参考此文档中的 Remotion API、组件库和动效工具函数
+1. **AI 助手参考**：在目标项目已确认存在 Remotion 场景组件、需要编写或优化时，参考此文档中的 Remotion API、组件库和动效工具函数
 2. **LLM Gateway 系统提示词**：将本技能的核心知识嵌入到 `video-agent.scene.codegen::code` AppCallerCode 的请求中，让大模型为每个分镜生成定制化的 Remotion JSX 代码
 
 ## Remotion 核心 API
