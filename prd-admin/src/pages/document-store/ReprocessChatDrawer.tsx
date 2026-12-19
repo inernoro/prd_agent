@@ -5,7 +5,7 @@ import type { TextSelection } from '@/components/context-ask/MicroReplace';
 import { documentChanges, type SaveTextChange } from '@/components/context-ask/documentChanges';
 import { getFileTypeConfig } from '@/lib/fileTypeRegistry';
 import { ReaderCheckTool, ReaderLibrary } from '@/components/context-ask/ReaderChecks';
-import { ContextAsk } from '@/components/context-ask/ContextAsk';
+import { ContextAsk, agentSkillOptions } from '@/components/context-ask/ContextAsk';
 import type { ReadingSkill } from '@/components/web-hosting/ask/askTypes';
 import { AskExportMenu } from '@/components/web-hosting/ask/AskExportMenu';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -2428,7 +2428,7 @@ export function ReprocessChatDrawer({
             skill={currentSkill}
             allowMarket={canUseToolbox}
             localSkills={[
-              ...kbAgents.map(a => ({ id: a.id, kind: 'quick' as const, label: a.label, detail: a.description })),
+              ...agentSkillOptions(kbAgents),
               ...toolboxItems.map(t => ({ id: t.id, kind: 'toolbox' as const, label: t.name, detail: t.description })),
             ]}
             onSkill={isShortVideoMode ? undefined : selectSkill}

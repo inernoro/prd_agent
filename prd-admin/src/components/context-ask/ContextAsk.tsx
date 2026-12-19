@@ -6,6 +6,7 @@ import { MicroReplace, type EditOptions } from './MicroReplace';
 import { useAuthStore } from '@/stores/authStore';
 import { hasEffectivePermission } from '@/lib/permissionAccess';
 import { listMarketplaceSkillsReal } from '@/services/real/marketplaceSkills';
+import type { ReprocessAgent } from '@/services/contracts/documentStore';
 import { listReprocessAgents } from '@/services/real/documentStore';
 import { listToolboxItems } from '@/services/real/aiToolbox';
 import { MapSpinner } from '@/components/ui/VideoLoader';
@@ -13,7 +14,25 @@ import AskThread from '../web-hosting/ask/AskThread';
 import type { ReadingSkill } from '../web-hosting/ask/askTypes';
 import './contextAsk.css';
 
-export type SkillOption = ReadingSkill & { detail?: string };
+export type SkillOption = ReadingSkill & { detail?: string; origin?: '内置' | '自建' };
+
+type MenuAgent = Pick<ReprocessAgent, 'id' | 'key' | 'label' | 'description' | 'visibility'>;
+
+export function agentSkillOptions(agents: readonly MenuAgent[]): SkillOption[] {
+  const options: SkillOption[] = [];
+  const builtins = new Set<string>();
+  for (const a of agents) {
+    // 同一个内置 key 可能有多条初始化记录。沿用按 key 恢复会话的首项，不合并个人技能。
+    if (a.visibility === 'system' && a.key?.trim()) {
+      if (builtins.has(a.key)) continue;
+      builtins.add(a.key);
+    }
+    options.push({ id: a.id, kind: 'quick', label: a.label, detail: a.description,
+      origin: a.visibility === 'system' ? '内置' : '自建' });
+  }
+  return options;
+}
+
 type Props = ComponentProps<typeof AskThread> & {
   /** 预览侧栏收起时仍然挂载。焦点只跟随主动打开，不跟随流式更新。 */
   visible?: boolean;
@@ -171,10 +190,9 @@ function SkillMenu({ local, query, search, selected, onSelect, close, autoFocus,
     void Promise.all([canRead ? listReprocessAgents() : null, canChat ? listToolboxItems() : null]).then(([kb, tools]) => {
       if (!live) return;
       setPersonal([
+        ...(kb?.success ? agentSkillOptions(kb.data.items) : []),
         ...(tools?.success ? tools.data.items.filter(t => t.systemPrompt).map(t =>
           ({ id: t.id, kind: 'toolbox' as const, label: t.name, detail: t.description })) : []),
-        ...(kb?.success ? kb.data.items.map(a =>
-          ({ id: a.id, kind: 'quick' as const, label: a.label, detail: a.description })) : []),
       ]);
     }).catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
@@ -200,8 +218,10 @@ function SkillMenu({ local, query, search, selected, onSelect, close, autoFocus,
     }, query ? 220 : 0);
     return () => { live = false; window.clearTimeout(timer); };
   }, [allowMarket, market, query]);
-  const mine = (local ?? personal).filter(t => (t.label + ' ' + t.detail).toLowerCase().includes(query.trim().toLowerCase()));
+  const mine = (local ?? personal).filter(t => (t.label + ' ' + (t.detail ?? '')).toLowerCase().includes(query.trim().toLowerCase()));
   const items = market ? remote : [...mine, ...remote];
+  const counts = new Map<string, number>();
+  for (const t of items) counts.set(t.label.trim(), (counts.get(t.label.trim()) ?? 0) + 1);
   return <section className="context-skills surface-popover" aria-label="引用问答技能">
     <div className="context-ask-tools">
       <button type="button" aria-pressed={!market} onClick={() => setMarket(false)}>我的技能</button>
@@ -214,7 +234,11 @@ function SkillMenu({ local, query, search, selected, onSelect, close, autoFocus,
       }} /></label>
     <div className="context-skill-results" aria-busy={busy}>
       {items.map(t => <button type="button" key={t.kind + t.id} onClick={() => onSelect(t)}>
-        <strong>{t.label}</strong>{selected?.id === t.id && <Check size={13} />}
+        <strong>{t.label}</strong>
+        {(counts.get(t.label.trim()) ?? 0) > 1 && <span className="text-xs text-token-secondary">
+          {' · '}{t.origin ?? (t.kind === 'market' ? '海鲜市场' : t.kind === 'quick' ? '知识库' : '百宝箱')}
+        </span>}
+        {selected?.kind === t.kind && selected.id === t.id && <Check size={13} />}
         {t.detail?.trim() && t.detail.trim() !== t.label.trim() && <small>{t.detail}</small>}</button>)}
       {busy ? <MapSpinner size={14}/> : failed ? <small>部分技能未加载，请稍后重试。</small> : !items.length && <small>没有匹配的技能</small>}
     </div>

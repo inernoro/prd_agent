@@ -3,7 +3,7 @@ import { previewGutter } from './AskViewport';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { ContextAsk } from './ContextAsk';
+import { ContextAsk, agentSkillOptions } from './ContextAsk';
 import { MicroReplace } from './MicroReplace';
 import { publishTextChange } from './SiteMicroReplace';
 import { streamDirectChat } from '@/services/real/aiToolbox';
@@ -199,6 +199,35 @@ it('无模型权限可以直接改字，保存失败时保留原句和改稿', a
     expect(el.querySelector('del')?.textContent).toBe('37');
     expect(button('一键撤回')).toBeUndefined();
   } finally { dispose(); }
+});
+
+it('同一内置技能重复入库时只显示一个，名称相同的自建技能可单独选择', async () => {
+  const seed = { id: 'first', key: 'review', label: '评审员', description: '逐项评分', visibility: 'system' as const };
+  const local = agentSkillOptions([
+    seed, { ...seed, id: 'duplicate' }, { ...seed, id: 'mine', visibility: 'personal' },
+    { ...seed, id: 'another', key: 'other', label: '检查清单' },
+  ]);
+  expect(local.map(item => item.id)).toEqual(['first', 'mine', 'another']);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const select = vi.fn();
+  try {
+    await act(async () => root.render(<ContextAsk draft="" onDraft={vi.fn()} onSkill={select}
+      localSkills={local} allowMarket={false} skill={{ kind: 'toolbox', id: 'mine', label: '其他工具' }}
+      messages={[]} title="文档" welcome="提问" placeholder="提问" isBusy={false} onPick={vi.fn()}
+      openingQuestions={[]} refusal={null} onLogin={vi.fn()} onRetry={vi.fn()} onCancel={vi.fn()}
+      phaseMessage="" elapsedSeconds={0} />));
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="选择问答技能"]')!.click());
+    const choices = [...container.querySelectorAll<HTMLButtonElement>('.context-skill-results button')];
+    expect(choices).toHaveLength(3);
+    expect(choices[0].textContent).toContain('内置');
+    expect(choices[1].textContent).toContain('自建');
+    expect(choices[1].querySelector('svg')).toBeNull();
+    expect(choices[2].textContent).not.toContain('内置');
+    await act(async () => choices[1].click());
+    expect(select).toHaveBeenCalledWith({ kind: 'quick', id: 'mine', label: '评审员' });
+  } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
 
 it.each(['@', '/'])('%s 可以在已有问题中选用个人技能或临时使用市场技能，均不自动发送', async (trigger) => {
