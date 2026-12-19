@@ -1,4 +1,4 @@
-import type { BranchEntry, BranchPin, SchedulerConfig } from '../types.js';
+import type { BranchEntry, BranchPin, PreviewReclaimRecord, SchedulerConfig } from '../types.js';
 import { createBranchPin, pinExpired, pinNeedsReview, reviewedConfigPin } from './branch-pin.js';
 import type { StateService } from './state.js';
 import { resolveBranchProtection } from './branch-protection.js';
@@ -60,7 +60,7 @@ export interface SchedulerSnapshot {
 }
 
 export type WakeFn = (slug: string) => Promise<void>;
-export type CoolingCause = 'idle' | 'capacity' | 'memory' | 'startup';
+export type CoolingCause = Exclude<PreviewReclaimRecord['cause'], 'disk'>;
 export type CoolFn = (slug: string, cause: CoolingCause) => Promise<void>;
 
 /**
@@ -613,7 +613,7 @@ export class SchedulerService {
       const victim = this.selectLruVictim(excludeSlug);
       const before = this.hotIds(excludeSlug).size;
       if (!victim) throw new Error(`热池已满（${before}/${max}），现有保护或用途待确认，暂不新增唤醒`);
-      await this.markCold(victim.id);
+      await this.markCold(victim.id, 'capacity');
       if (this.hotIds(excludeSlug).size >= before) throw new Error('降温未确认释放容量，暂不新增唤醒');
       cooled++;
     }
@@ -685,7 +685,7 @@ export class SchedulerService {
         if (!victim || attempted.has(victim.id)) break;
         attempted.add(victim.id);
         try {
-          await this.markCold(victim.id);
+          await this.markCold(victim.id, 'capacity');
         } catch {
           break;
         }
