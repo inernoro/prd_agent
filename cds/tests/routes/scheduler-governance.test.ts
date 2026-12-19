@@ -50,6 +50,29 @@ describe('真实HTTP固定授权与期限', () => {
     return fetch(base + route, { method, headers: { 'Content-Type': 'application/json', 'x-fixture-role': role, ...headers }, body: JSON.stringify(body) });
   }
 
+  it('按认证来源记录休眠，并且拒绝跨项目、受保护或未确认的休眠', async () => {
+    const calls: string[] = [];
+    scheduler.setCoolFn(async (_slug, cause) => { calls.push(cause); });
+    const endpoint = '/scheduler/cool/branch';
+    expect((await request(endpoint, {}, 'other-project')).status).toBe(403);
+    expect((await request(endpoint, {}, 'owner')).status).toBe(409);
+    expect(calls).toEqual([]);
+    for (const [role, cause] of [['owner', 'manual'], ['project-first', 'api']]) {
+      const id = 'unprotected-' + role;
+      state.addBranch({ id, branch: id, projectId: 'default', status: 'running', heatState: 'hot',
+        services: {}, worktreePath: root, createdAt: new Date().toISOString() });
+      const response = await request('/scheduler/cool/' + id, { cause: 'memory' }, role, 'POST',
+        { 'x-cds-trigger': 'scheduler', 'x-ai-impersonate': 'misleading' });
+      expect(response.status).toBe(200);
+      expect(calls.at(-1)).toBe(cause);
+    }
+    scheduler.setEnabled(false);
+    state.addBranch({ id: 'disabled', branch: 'disabled', projectId: 'default', status: 'running',
+      services: {}, worktreePath: root, createdAt: new Date().toISOString() });
+    expect((await request('/scheduler/cool/disabled', {}, 'owner')).status).toBe(409);
+    expect(calls).toEqual(['manual', 'api']);
+  });
+
   it('轻量健康查询和活动回执无需构造所有分支的保护明细',async()=>{
     const full=scheduler.getSnapshot();
     scheduler.getSnapshot=()=>{ throw new Error('full snapshot should not be called'); };

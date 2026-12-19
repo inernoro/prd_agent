@@ -130,7 +130,7 @@ import { countReservedContainers } from '../services/resource-usage-sampler.js';
 import { getEventLoopLag } from '../services/event-loop-lag.js';
 import { recordMainThreadSection, timeMainThreadSection } from '../services/main-thread-diagnostics.js';
 import { workloadCgroupFlags } from '../services/workload-cgroup.js';
-import { isHumanSystemOwner } from '../services/human-auth.js';
+import { isAuthenticatedHuman, isHumanSystemOwner } from '../services/human-auth.js';
 import { branchPinActor, createBranchPin, mayChangePin } from '../services/branch-pin.js';
 import { previewAlternate } from './instance-catalog.js';
 import { canRetryPreview } from '../services/preview-healing.js';
@@ -28251,12 +28251,19 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       res.status(404).json({ error: `分支 "${slug}" 不存在` });
       return;
     }
+    const access = assertProjectAccess(req as any, branch.projectId || 'default');
+    if (access) { res.status(403).json({ error: access }); return; }
     if (schedulerService.isPinned(branch)) {
       res.status(409).json({ error: `分支 "${slug}" 已固定,无法手动休眠` });
       return;
     }
     try {
-      await schedulerService.markCold(slug);
+      // Never accept the caller's claimed trigger or a reason from the request body.
+      await schedulerService.markCold(slug, isAuthenticatedHuman(req) ? 'manual' : 'api');
+      if (stateService.getBranch(slug)?.heatState !== 'cold') {
+        res.status(409).json({ error: '分支休眠尚未确认，请检查调度器和在途操作' });
+        return;
+      }
       res.json({ ok: true, slug, heatState: 'cold' });
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
