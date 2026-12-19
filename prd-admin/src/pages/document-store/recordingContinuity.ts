@@ -46,6 +46,35 @@ export function flushRecording(recorder: Pick<MediaRecorder, 'state' | 'requestD
   try { recorder.requestData(); } catch { /* 系统可能已先终止轨道，等最后一次 dataavailable。 */ }
 }
 
+export type RecordingInputIssue = 'muted' | 'stalled' | 'paused';
+
+// 录音器约每秒交一片。给解锁后的音轨和分片几次恢复机会，不把安静当成停麦。
+const INPUT_GRACE_MS = 4_000;
+
+export class RecordingInputWatch {
+  private lastInputAt = 0;
+  private audioMs = 0;
+
+  restart(now: number) {
+    this.lastInputAt = now;
+  }
+
+  // 传入分片到达时间，不用异步读完 Blob 的时间。已知格式只认完整音频包的增长。
+  // 未识别的格式以非空分片为依据，不依赖实时转写、网络或音量。
+  received(at: number, totalMs: number | null, usable: boolean) {
+    const advanced = totalMs === null || totalMs > this.audioMs;
+    if (totalMs !== null) this.audioMs = totalMs;
+    if (usable && advanced) this.lastInputAt = Math.max(this.lastInputAt, at);
+  }
+
+  issue(now: number, state: RecordingState, track: Pick<MediaStreamTrack, 'muted' | 'enabled' | 'readyState'>): RecordingInputIssue | null {
+    if (state === 'inactive' || track.readyState === 'ended' || now - this.lastInputAt < INPUT_GRACE_MS) return null;
+    if (state === 'paused') return 'paused';
+    if (track.muted || !track.enabled) return 'muted';
+    return 'stalled';
+  }
+}
+
 /** 仅在前台录音时申请常亮。请求返回时，用户可能已经暂停、切走或结束。 */
 export function keepRecordingScreenAwake() {
   if (!navigator.wakeLock || document.visibilityState !== 'visible') return;

@@ -15,10 +15,11 @@ type Props = {
   title: string;
   message: string;
   warning: string | null;
+  deferred: boolean;
   active: boolean;
 };
 
-export function RecordingTranscript({ sentences, marks, expanded, onExpand, title, message, warning, active }: Props) {
+export function RecordingTranscript({ sentences, marks, expanded, onExpand, title, message, warning, deferred, active }: Props) {
   const log = useRef<HTMLDivElement>(null);
   const [filter, setFilter] = useState(false);
   const [following, setFollowing] = useState(true);
@@ -70,7 +71,7 @@ export function RecordingTranscript({ sentences, marks, expanded, onExpand, titl
   return (
     <section className="transcript" aria-label={title}>
       <div className="bar">
-        <h2>{filter ? '本次标记' : '实时原文'}</h2>
+        <h2>{filter ? '本次标记' : deferred ? (rows.length ? '结束后补转写' : '录音原文') : '实时原文'}</h2>
         {filter && rows.length > 0 && <button aria-label="复制标记" onClick={copy}><Copy /></button>}
         <button className="marks" aria-pressed={filter} onClick={toggleFilter}>
           <Bookmark />{filter ? '全部' : `标记 ${marks.length}`}
@@ -89,7 +90,7 @@ export function RecordingTranscript({ sentences, marks, expanded, onExpand, titl
           setFollowing(node.scrollHeight - node.scrollTop - node.clientHeight < 12);
         }}>
         {!rows.length ? <p className="empty">{filter ? '点「标记」记下当前句或时间。'
-          : warning ? '录音结束后将尝试补齐原文。' : '开始说话后，识别文字会显示在这里。'}</p>
+          : warning || deferred ? '录音结束后将尝试补齐原文。' : '开始说话后，识别文字会显示在这里。'}</p>
           : <ol>{rows.map((sentence, i) => {
             const marked = filter || marks.some(m => matchesRecordingMark(m, sentence));
             const current = !filter && i === rows.length - 1;

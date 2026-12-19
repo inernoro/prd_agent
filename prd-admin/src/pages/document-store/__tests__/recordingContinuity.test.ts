@@ -1,5 +1,55 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { flushRecording, keepRecordingScreenAwake, RecordingUploadBuffer } from '../recordingContinuity';
+import { flushRecording, keepRecordingScreenAwake, RecordingInputWatch, RecordingUploadBuffer } from '../recordingContinuity';
+
+describe('回到前台后的收音检查', () => {
+  const live = { muted: false, enabled: true, readyState: 'live' } as const;
+
+  it('锁屏时间不算等待时间，音频持续增长时即使房间安静也不提示', () => {
+    const watch = new RecordingInputWatch();
+    watch.received(1000, 960, true);
+    watch.restart(90_000);
+    expect(watch.issue(93_999, 'recording', live)).toBeNull();
+    for (let i = 1; i <= 7; i++) {
+      watch.received(92_000 + i * 1000, 960 + i * 1000, true);
+      expect(watch.issue(92_500 + i * 1000, 'recording', live)).toBeNull();
+    }
+  });
+
+  it('录音器仍在运行，旧分片迟到或没有新音频包时仍提醒。恢复后自动消除', () => {
+    const watch = new RecordingInputWatch();
+    watch.restart(10_000);
+    watch.received(9000, 6000, true);
+    watch.received(12_000, 6000, true);
+    expect(watch.issue(14_000, 'recording', live)).toBe('stalled');
+    watch.received(14_500, 7000, true);
+    expect(watch.issue(14_501, 'recording', live)).toBeNull();
+    expect(watch.issue(19_000, 'recording', live)).toBe('stalled');
+  });
+
+  it.each([{ ...live, muted: true }, { ...live, enabled: false }])('系统静音或禁用时，空白音轨仍交分片也不当成收音', track => {
+    const watch = new RecordingInputWatch();
+    watch.restart(2000);
+    watch.received(5000, 3000, false);
+    expect(watch.issue(5500, 'recording', track)).toBeNull();
+    expect(watch.issue(6000, 'recording', track)).toBe('muted');
+    expect(watch.issue(6100, 'recording', live)).toBe('stalled');
+    watch.received(6500, 4000, true);
+    expect(watch.issue(6600, 'recording', live)).toBeNull();
+  });
+
+  it('无法解析时长时检查非空分片，二次回前台重新等待，停麦交给结束流程', () => {
+    const watch = new RecordingInputWatch();
+    watch.restart(1000);
+    watch.received(4000, null, true);
+    expect(watch.issue(7500, 'recording', live)).toBeNull();
+    expect(watch.issue(8500, 'recording', live)).toBe('stalled');
+    watch.restart(10000);
+    expect(watch.issue(10500, 'recording', live)).toBeNull();
+    expect(watch.issue(15000, 'paused', live)).toBe('paused');
+    expect(watch.issue(15000, 'inactive', live)).toBeNull();
+    expect(watch.issue(15000, 'recording', { ...live, readyState: 'ended' })).toBeNull();
+  });
+});
 
 describe('断网补传', () => {
   it('后台积累的大分片中途掉线，重连后从未确认的部分继续，后到的音频排在后面', async () => {

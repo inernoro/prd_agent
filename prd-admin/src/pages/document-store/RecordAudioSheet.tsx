@@ -29,7 +29,10 @@ import {
   vaultUpdateSessionStore,
 } from './recordingVault';
 import { recordingExtension, selectRecordingMimeType } from './recordingMedia';
-import { flushRecording, keepRecordingScreenAwake, RecordingUploadBuffer } from './recordingContinuity';
+import {
+  flushRecording, keepRecordingScreenAwake, RecordingInputWatch, RecordingUploadBuffer,
+  type RecordingInputIssue,
+} from './recordingContinuity';
 import { createRecordingClock } from './recordingDuration';
 import { describeMicHealth } from './recordingCompletionView';
 import {
@@ -330,6 +333,8 @@ export function RecordAudioSheet({
   const stoppedActionRef = useRef<(() => void) | null>(null);
   const [interrupted, setInterrupted] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
+  const [returned, setReturned] = useState(false);
+  const [inputIssue, setInputIssue] = useState<RecordingInputIssue | null>(null);
   const [offline, setOffline] = useState(!navigator.onLine);
   const [waitingForNetwork, setWaitingForNetwork] = useState(false);
   const resumeSavingRef = useRef<(() => void) | null>(null);
@@ -690,6 +695,9 @@ export function RecordAudioSheet({
           }).catch(() => setVaultPersisted(false)).then(() => setLocalBytes(captured));
         };
         void ensureUploadSession();
+        const track = stream.getAudioTracks()[0];
+        const input = new RecordingInputWatch();
+        let backgrounded = false;
         // 独立串行读，不阻塞保险箱写入、补传或收尾。只按完整的音频包走秒。
         let clock = createRecordingClock(rec.mimeType || mime);
         if (clock) setAudioMs(0);
@@ -700,17 +708,21 @@ export function RecordAudioSheet({
             bytesRef.current += e.data.size;
             persistPending();
             queueLiveChunk(e.data);
+            const at = performance.now();
+            const usable = !backgrounded && rec.state === 'recording' && track.readyState === 'live' && !track.muted && track.enabled;
             if (clock) {
               measurements = measurements.then(async () => {
-                if (!clock || disposed) return;
-                const ms = clock.append(new Uint8Array(await e.data.arrayBuffer()));
+                if (disposed) return;
+                const ms = clock ? clock.append(new Uint8Array(await e.data.arrayBuffer())) : null;
+                input.received(at, ms, usable);
                 if (ms === null) clock = null;
                 if (!disposed) setAudioMs(ms);
               }).catch(() => {
                 clock = null;
+                input.received(at, null, usable);
                 if (!disposed) setAudioMs(null);
               });
-            }
+            } else input.received(at, null, usable);
             // 接近后端 20MB 上限：自动收尾并直接进转录，不让录音白费
             if (bytesRef.current >= MAX_BYTES && rec.state !== 'inactive') {
               // 与用户点击完成共用同一条收尾路径，先 flush 不足一百毫秒的 PCM
@@ -902,7 +914,6 @@ export function RecordAudioSheet({
           }
           void settle();
         };
-        const track = stream.getAudioTracks()[0];
         const options = { signal: events.signal };
         const checkTrack = () => {
           if (disposed || finishModeRef.current !== 'recording' || rec.state === 'inactive') return;
@@ -910,8 +921,9 @@ export function RecordAudioSheet({
             deferToFullRecording();
             rec.stop();
           } else {
-            setMicMuted(track.muted);
-            if (track.muted && rec.state === 'recording') deferToFullRecording();
+            const muted = track.muted || !track.enabled;
+            setMicMuted(muted);
+            if (muted && rec.state === 'recording') deferToFullRecording();
           }
         };
         for (const event of ['mute', 'unmute', 'ended']) track.addEventListener(event, checkTrack, options);
@@ -920,7 +932,23 @@ export function RecordAudioSheet({
           flushRecording(rec);
           deferToFullRecording();
         };
+        const startChecking = () => {
+          input.restart(performance.now());
+          setInputIssue(null);
+        };
+        const background = () => {
+          backgrounded = true;
+          setInputIssue(null);
+          // 隐藏后可能仍在收音，随后冻结或退出时仍要再冲刷一次。
+          checkpoint();
+        };
         const foreground = () => {
+          if (document.hidden) return;
+          if (backgrounded) {
+            backgrounded = false;
+            setReturned(true);
+            startChecking();
+          }
           checkTrack();
           if (rec.state === 'recording') {
             void audioCtxRef.current?.resume().catch(() => {});
@@ -934,12 +962,14 @@ export function RecordAudioSheet({
           if (finishModeRef.current === 'recording' && liveUploadFailedRef.current) queueLiveChunk();
         };
         document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'hidden') checkpoint();
+          if (document.hidden) background();
           else foreground();
         }, options);
-        document.addEventListener('freeze', checkpoint, options);
-        window.addEventListener('pagehide', checkpoint, options);
+        document.addEventListener('freeze', background, options);
+        document.addEventListener('resume', foreground, options);
+        window.addEventListener('pagehide', background, options);
         window.addEventListener('pageshow', foreground, options);
+        rec.addEventListener('resume', startChecking, options);
         window.addEventListener('offline', () => {
           setOffline(true);
           checkpoint();
@@ -991,9 +1021,18 @@ export function RecordAudioSheet({
         // 才允许实时原文标记 completed；捕获初始化失败时则明确走完整文件校准。
         // 1s 一片：既能实时统计体积，又保证中途异常时已录内容不整段丢失。
         rec.start(1000);
+        startChecking();
         setState('recording');
         checkTrack();
-        if (document.hidden || !navigator.onLine) checkpoint();
+        if (document.hidden) background();
+        else if (!navigator.onLine) checkpoint();
+        // 系统可能不派发 mute，也可能只停止交出音频。手动暂停和收尾期间不检查、不续录。
+        const inputTimer = window.setInterval(() => {
+          if (backgrounded || document.hidden || stateRef.current !== 'recording' || finishModeRef.current !== 'recording') return;
+          checkTrack();
+          setInputIssue(input.issue(performance.now(), rec.state, track));
+        }, 500);
+        events.signal.addEventListener('abort', () => window.clearInterval(inputTimer));
       } catch {
         if (disposed) return;
         events.abort();
@@ -1110,6 +1149,7 @@ export function RecordAudioSheet({
   const togglePause = () => {
     const rec = recorderRef.current;
     if (!rec) return;
+    setInputIssue(null);
     if (rec.state === 'recording') {
       // 先冲刷尾帧再切换 recorder.state；回调门禁仍看到 recording，暂停前的
       // 最后不足一帧样本不会被 shouldForwardLivePcm 当成暂停数据丢弃。
@@ -1327,18 +1367,25 @@ export function RecordAudioSheet({
   const summary = recordingSyncSummary({
     localBytes, uploadedBytes: protectedBytes, protection: liveProtection, paused, vaultPersisted,
   });
-  const quiet = elapsed >= 2 && peakLevel < 0.02 && !paused;
-  const showLockHint = state === 'recording' && !micMuted && !interrupted;
+  const issue = state === 'recording' ? inputIssue : null;
+  const systemPaused = issue === 'paused';
+  const canResume = paused || systemPaused;
+  const deckMode = state === 'recording' && (issue || micMuted) ? 'paused' : state;
+  const showLockHint = !returned && state === 'recording' && !micMuted && !issue && activeSeconds < 6;
+  // 历史时长差只在结束时提醒核对，不能据此认定回到前台后仍没收音。
   const lagging = audioMs !== null && activeSeconds - elapsed >= 4;
   const timeLabel = audioMs === null ? '录制用时' : '已录音频';
-  const warning = interrupted ? '系统已停止麦克风，请点「结束录音」保存已录部分'
-    : micMuted && !paused ? '系统暂时中断了麦克风，请检查设备'
-    : offline ? '网络已断开，联网后自动补传'
-    : lagging ? '音频进度落后，请保持前台并在结束后核对回放'
-    : liveView === 'degraded'
-    ? [degradedAtSec == null ? '实时原文暂不可用' : `实时转写在 ${formatElapsed(degradedAtSec)} 中断`,
-        retryCountdown ?? '结束后补转写'].join(' · ')
+  const inputWarning = interrupted ? '系统已停止麦克风，请点「结束录音」保存已录部分'
+    : systemPaused ? '系统暂停了录音，请点「继续」恢复收音'
+    : issue === 'muted' ? '麦克风暂时不可用，请检查是否静音或被其他应用占用'
+    : issue === 'stalled' ? '还没收到新音频，请检查麦克风。若仍未恢复，请先结束录音并保存。'
     : null;
+  const deferred = returned && liveView === 'degraded' && retryCountdown === null;
+  const warning = inputWarning ?? (offline ? '网络已断开，联网后自动补传'
+    : liveView === 'degraded' && !deferred
+      ? [degradedAtSec == null ? '实时原文暂不可用' : `实时转写在 ${formatElapsed(degradedAtSec)} 中断`,
+          retryCountdown ?? '结束后补转写'].join(' · ')
+      : null);
   const askClose = () => {
     if (state === 'finalizing') return;
     if (state === 'unavailable') { onClose(); return; }
@@ -1354,8 +1401,8 @@ export function RecordAudioSheet({
   const keys = (
     <div className="recording-actions">
       <div className="keys">
-        <button className="key hold" disabled={!capturing || interrupted} aria-label={interrupted ? '麦克风已停止' : paused ? '继续录音' : '暂停录音'} onClick={togglePause}>
-          {interrupted ? <><Pause />已停</> : paused ? <><Play />继续</> : <><Pause />暂停</>}
+        <button className="key hold" disabled={!capturing || interrupted} aria-label={interrupted ? '麦克风已停止' : canResume ? '继续录音' : '暂停录音'} onClick={togglePause}>
+          {interrupted ? <><Pause />已停</> : canResume ? <><Play />继续</> : <><Pause />暂停</>}
         </button>
         <button className="key mark" disabled={!capturing} aria-pressed={marked}
           aria-label={marked ? '取消当前标记' : '标记当前录音'}
@@ -1377,7 +1424,7 @@ export function RecordAudioSheet({
       <Modal.Portal>
         <Modal.Overlay className="recorder-backdrop">
           <Modal.Content className="field-recorder" aria-describedby={undefined}
-            data-mode={state} data-focus={liveTranscriptExpanded && !body}
+            data-mode={deckMode} data-focus={liveTranscriptExpanded && !body}
             onOpenAutoFocus={event => {
               // 默认聚焦容器，避免自动选中透明的原生下拉框。
               event.preventDefault();
@@ -1429,29 +1476,30 @@ export function RecordAudioSheet({
                         <span className="state" role="status">
                           {state === 'requesting' ? <><MapSpinner size={14} />请求麦克风权限</>
                             : interrupted ? <><AlertTriangle />录音中断</>
-                            : micMuted && !paused ? <><Pause />麦克风中断</>
-                            : paused ? <><Pause />已暂停</> : <><Mic />正在录音</>}
+                            : canResume ? <><Pause />已暂停</>
+                            : issue ? <><AlertTriangle />收音异常</>
+                            : micMuted ? <><Pause />等待收音</> : <><Mic />正在录音</>}
                         </span>
                       </div>
                     </div>
                   </div>
-                  <button className="sync" data-alert={summary.warning || quiet} onClick={() => setPanel('status')}
+                  <button className="sync" data-alert={summary.warning} onClick={() => setPanel('status')}
                     aria-describedby={showLockHint ? 'recording-lock-hint' : undefined}
                     aria-label="查看录音状态" data-testid="recording-guard-chips">
                     <span>
-                      {summary.warning || quiet ? <AlertTriangle /> : <ShieldCheck />}
-                      {quiet && !summary.warning ? '几乎无声，请检查麦克风' : summary.text}<ChevronRight />
+                      {summary.warning ? <AlertTriangle /> : <ShieldCheck />}
+                      {summary.text}<ChevronRight />
                     </span>
                     {summary.progress != null && <span role="progressbar" aria-label="上传进度"
                       aria-valuenow={summary.progress} className="line"><i style={{ width: `${summary.progress}%` }} /></span>}
                     {showLockHint && <span id="recording-lock-hint" className="text-[12px] leading-4 text-token-muted">
-                      锁屏可能暂停收音，解锁后请确认录音已继续
+                      锁屏可能暂停收音，解锁后会自动检查
                     </span>}
                   </button>
                   {!stacked && !liveTranscriptExpanded && keys}
                 </div>
                 <RecordingTranscript sentences={liveSentences} marks={marks} title={liveTranscriptTitle}
-                  message={liveTranscriptMessage} warning={warning} expanded={liveTranscriptExpanded}
+                  message={liveTranscriptMessage} warning={warning} deferred={deferred} expanded={liveTranscriptExpanded}
                   active={state === 'recording' && liveView === 'live'}
                   onExpand={() => setLiveTranscriptExpanded(value => !value)} />
                 {(stacked || liveTranscriptExpanded) && keys}
@@ -1463,11 +1511,11 @@ export function RecordAudioSheet({
                 <div className="recorder-details">
                   <p>{recordingName} · {title}</p>
                   <p>{timeLabel} {formatElapsed(elapsed)} · {audioMs === null ? '实际时长以回放为准' : '按已收到的音频分片计时'}</p>
-                  <p data-testid="recording-mic-health">{interrupted ? '麦克风已停止' : micMuted ? '麦克风暂时不可用' : describeMicHealth(peakLevel, elapsed)}</p>
+                  <p data-testid="recording-mic-health" data-alert={!!inputWarning}>{inputWarning ?? (paused ? '已手动暂停，点「继续」恢复录音。'
+                    : micMuted ? '等待收音' : describeMicHealth(peakLevel, elapsed))}</p>
                   {captureChips.map(chip => <p key={chip.key} data-alert={chip.tone === 'warning'}>{chip.label}</p>)}
                   {localBytes > 0 && <p>已上传 {formatCapturedSize(protectedBytes)} / {formatCapturedSize(localBytes)}</p>}
-                  {!interrupted && <p>{paused ? '已手动暂停，解锁后需点「继续」恢复录音。'
-                    : '锁屏或切到后台可能暂停收音。回到本页后，请确认显示「正在录音」且计时在继续。'}</p>}
+                  {!paused && !inputWarning && <p>锁屏或切到后台可能暂停收音。返回后会自动检查，未恢复时会提醒你。</p>}
                   {liveProtection === 'local' && <p>暂时无法上传，网络恢复后会自动补传。</p>}
                   <p>{liveTranscriptTitle}</p>
                 </div>
