@@ -149,7 +149,7 @@ export function ProgressPreview({ run, template }: { run: QcRun; template: QcTem
               <span className="font-medium text-token-primary">{focus.previewRevision ? focus.title : `第 ${focus.index} 幕 · ${focus.title}`}</span>
               <span className="inline-flex items-center gap-1.5 rounded-full px-2 leading-[22px]" style={{
                 background: focus.status === 'failed' ? 'var(--semantic-danger-soft)' : focus.status === 'ready' ? 'var(--semantic-success-soft)' : 'var(--selection-bg)',
-                color: focus.status === 'failed' ? 'var(--accent-fg-error)' : focus.status === 'ready' ? 'var(--accent-fg-success)' : 'var(--accent-primary)' }}>
+                color: focus.status === 'failed' ? 'var(--text-primary)' : focus.status === 'ready' ? 'var(--accent-fg-success)' : 'var(--accent-primary)' }}>
                 {focus.status === 'voicing' && <Wave />}{SCENE_STATUS[focus.status]}
               </span>
             </>
@@ -188,7 +188,7 @@ export function ProgressPreview({ run, template }: { run: QcRun; template: QcTem
                 </div>
                 <figcaption className="mt-1.5 px-0.5 text-[11.5px] leading-4">
                   <span className="tabular-nums text-token-muted">{s.frameScene == null ? s.title : `第 ${s.index} 幕`}</span>
-                  <span className="mt-0.5 flex items-center gap-1" style={{ color: s.status === 'ready' ? 'var(--accent-fg-success)' : s.status === 'failed' ? 'var(--accent-fg-error)' : s.status === 'voicing' || s.status === 'drawing' ? 'var(--accent-primary)' : 'var(--text-muted)' }}>
+                  <span className="mt-0.5 flex items-center gap-1" style={{ color: s.status === 'ready' ? 'var(--accent-fg-success)' : s.status === 'failed' ? 'var(--text-primary)' : s.status === 'voicing' || s.status === 'drawing' ? 'var(--accent-primary)' : 'var(--text-muted)' }}>
                     {s.status === 'voicing' && <Wave />}{paused && s.status === 'waiting' ? '待制作' : SCENE_STATUS[s.status]}
                   </span>
                 </figcaption>

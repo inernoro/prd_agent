@@ -236,7 +236,7 @@ export function QuickCreationAgentPage() {
       if (!active) return;
       if (res.success) {
         setWorks(res.data.items);
-        setWorksTotal(res.data.total);
+        setWorksTotal(res.data.total ?? res.data.items.length);
       } else setWorksFailed(true);
     }).catch(() => { if (active) setWorksFailed(true); });
     return () => { active = false; };

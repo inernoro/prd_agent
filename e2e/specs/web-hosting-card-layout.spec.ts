@@ -269,8 +269,9 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await expect(plus.getByRole('button')).toHaveText(['上传稿件或图片', '从知识库选择', '用示例稿件试一下']);
   await testInfo.attach('手机添加资料', { body: await page.screenshot(), contentType: 'image/png' });
   await plus.getByRole('button', { name: '从知识库选择' }).click();
-  const docs = page.getByRole('dialog', { name: '选择知识库稿件' });
+  const docs = page.getByRole('dialog', { name: '从知识库选择' });
   await expect(docs).toBeVisible();
+  await expect(docs.getByRole('button', { name: '放入', exact: true })).toBeInViewport();
   await page.keyboard.press('Escape');
   await expect(docs).toBeHidden();
   await tools.locator('[data-qc=composer-plus]').click();
@@ -282,10 +283,10 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   const outputChip = tools.locator('[data-qc=output-chip]');
   const styleChip = tools.locator('[data-qc=style-chip]');
   await outputChip.click();
-  const output = page.locator('[data-qc=output-popover]').getByRole('radiogroup', { name: '选择产出' });
+  const output = page.locator('[data-qc=output-popover]').getByRole('group', { name: '选择产出' });
   await expect(output).toBeVisible();
   await testInfo.attach('手机切换产出和风格', { body: await page.screenshot(), contentType: 'image/png' });
-  await output.getByRole('radio', { name: '视频', exact: true }).click();
+  await output.getByRole('button', { name: '视频', exact: true }).click();
   await expect(outputChip).toHaveAttribute('data-output', 'video');
   await expect(styleChip).toHaveAttribute('aria-label', /视觉笔记/);
   await page.keyboard.press('Escape');
@@ -300,8 +301,14 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await expect(send).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 
-  await page.locator('[data-qc=works-link]').click();
-  await expect(page.locator('[data-qc=recent-works]')).toBeInViewport();
+  const worksLink = page.locator('[data-qc=works-link]');
+  expect(await worksLink.evaluate(node => node.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+  await worksLink.click();
+  const recent = page.locator('[data-qc=recent-works]');
+  await expect(recent).toBeInViewport();
+  const tabs = recent.getByRole('tab');
+  await expect(tabs).toHaveCount(2);
+  expect(await tabs.evaluateAll(nodes => nodes.every(n => n.getBoundingClientRect().height >= 44))).toBe(true);
   const work = page.locator(`[data-work="${runId}"]`);
   await expect(work).toContainText('生成中');
   await work.click();
@@ -331,7 +338,8 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await expect(page.locator('[data-qc-ready=compose]')).toBeVisible();
   await page.goto(taskUrl);
   await expect(page.locator('[data-qc=stage-title]')).toHaveText('正在创作');
-  await expect(landingBackground).toHaveCount(0);
+  await expect(landing).toHaveCount(0);
+  await expect(page.locator('img.qc-landing-background')).toHaveCount(0);
 
   trialReady = true;
   await page.reload();
