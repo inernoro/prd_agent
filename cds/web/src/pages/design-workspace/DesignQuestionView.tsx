@@ -291,13 +291,14 @@ type Props = {
   replayable?: number;
   copyHandoff?: boolean;
   round?: AcceptanceTask;
+  readNotice?: ReactNode;
   runDetails?: ReactNode;
   children?: ReactNode;
 };
 
 export function DesignQuestionView({ entry, version, run, lockedQuestions, lockedWays, availableWays = designQuestionWays, active, busy, startAllowed,
   changeMethod, openCompare, onStart, onPrepare, onEnable, onDisable, onReplay, onAddQuestion, readiness, verdict,
-  actions, targetOptions, roundTarget, questionDetails, children, showAdd, onOpenAdd, replayable, copyHandoff, round, runDetails }: Props) {
+  actions, targetOptions, roundTarget, questionDetails, children, showAdd, onOpenAdd, replayable, copyHandoff, round, readNotice, runDetails }: Props) {
   const methods = lockedWays ?? designActiveQuestionWays(entry, version, run, availableWays);
   const method = methods.find(way => way.id === active);
   const allItems = useMemo(() => lockedQuestions ?? designQuestions(entry, version, run, undefined, availableWays),
@@ -320,6 +321,8 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
   const [scope, changeScope] = useState<'all' | 'changed'>('changed');
   const [copied, setCopied] = useState(false);
   const [nextMethod, setNextMethod] = useState<{ taskId: string; name: string }>();
+  // 读取异常时隐藏检查和提交入口，保留同轮已展开的检查项与未送出的意见。
+  if (readNotice) return readNotice;
   const select = (id: string) => { setFilter('all'); changeMethod(id); };
   const toggleGuide = () => {
     setGuideOpen(!guideOpen);
