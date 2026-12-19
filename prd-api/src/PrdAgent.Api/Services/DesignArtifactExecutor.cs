@@ -1406,6 +1406,7 @@ internal static class DesignArtifactPromptBuilder
                 ? (run.DeliveryCheckpoint == null
                     ? "Read the task and sources together. First write a short grounded course draft with sources and openQuestions to /workspace/assets/delivery.json in a separate tool call. Flag conflicts and uncovered boundaries."
                     : "Read the task, sources, author decisions, and /workspace/current/ first. Update /workspace/assets/delivery.json with the decisions and remaining openQuestions.")
+                    + " Cite the original document title and section, or the author decision. Never copy workspace paths or internal identifiers into questions, sources, narration or the page, even in drafts."
                     + " Only ask about missing facts that change the requested actions. Group related gaps, retain unresolved conflicts and omit optional extensions."
                     + " Complete /workspace/index.html and the course. Base practice questions and answers on the original conditions. Do not invent example quantities. Keep unresolved points visible in both files for the author."
                 : "Read the workspace task and referenced files, then implement it now. Continue using tools until /workspace/index.html exists and is complete. Do not stop after analysis, a plan, or a progress summary.",

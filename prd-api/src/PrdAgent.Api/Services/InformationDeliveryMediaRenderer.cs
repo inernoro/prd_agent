@@ -45,20 +45,17 @@ internal static class InformationDeliveryMediaRenderer
         {
             var media = new List<InformationDeliveryRenderedMedia>();
             var audioNames = new List<string>();
-            var videoNames = new List<string>();
+            var frames = new List<string>();
             var audioChapters = new List<InformationDeliveryChapterTime>();
-            var videoChapters = new List<InformationDeliveryChapterTime>();
             var audioStart = 0d;
-            var videoStart = 0d;
             var voiceIndex = 0;
+            var needsGaplessEncode = false;
             var family = formats.Contains("video") ? new FontCollection().Add(
                 Path.Combine(AppContext.BaseDirectory, "Assets", "Fonts", "default.ttf")) : default;
             for (var i = 0; i < chapters.Count; i++)
             {
                 var audioCues = new List<InformationDeliveryCue>();
-                var videoCues = new List<InformationDeliveryCue>();
                 var audioBegin = audioStart;
-                var videoBegin = videoStart;
                 while (voiceIndex < segments.Count && segments[voiceIndex].Chapter == i)
                 {
                     var n = voiceIndex++;
@@ -66,31 +63,25 @@ internal static class InformationDeliveryMediaRenderer
                     var audio = $"voice-{n}.mp3";
                     audioNames.Add(audio);
                     await WriteVoiceAsync(working.FullName, audio, voices[n], ct);
-                    var duration = await DurationAsync(working.FullName, audio, ct);
+                    var (duration, trimmed) = await MeasureVoiceAsync(working.FullName, audio, ct);
+                    needsGaplessEncode |= trimmed;
                     audioCues.Add(new(audioStart, segment.Offset, segment.Text.Length));
                     audioStart += duration;
                     if (!formats.Contains("video")) continue;
                     var frame = $"frame-{n}.png";
                     DrawNarration(family, chapters[i].Title, segment, chapters.Count, Path.Combine(working.FullName, frame));
-                    var video = $"chapter-{n}.mp4";
-                    videoNames.Add(video);
-                    await LaunchAsync(working.FullName, "ffmpeg", [
-                        "-loglevel", "error", "-xerror", "-nostdin", "-protocol_whitelist", "file,pipe",
-                        "-loop", "1", "-framerate", "12", "-i", frame,
-                        "-protocol_whitelist", "file,pipe", "-f", "mp3", "-i", audio, "-map", "0:v:0", "-map", "1:a:0",
-                        "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage", "-pix_fmt", "yuv420p",
-                        "-c:a", "aac", "-ar", "48000", "-ac", "1", "-t", duration.ToString("F6", CultureInfo.InvariantCulture),
-                        "-shortest", "-threads", "2", video,
-                    ], ct);
-                    videoCues.Add(new(videoStart, segment.Offset, segment.Text.Length));
-                    videoStart += await DurationAsync(working.FullName, video, ct);
+                    frames.Add($"file '{frame}'");
+                    frames.Add("duration " + duration.ToString("F6", CultureInfo.InvariantCulture));
                 }
                 audioChapters.Add(new(chapters[i].Title, audioBegin, audioStart - audioBegin) { Cues = audioCues });
-                videoChapters.Add(new(chapters[i].Title, videoBegin, videoStart - videoBegin) { Cues = videoCues });
             }
             if (formats.Contains("audio"))
             {
-                var audio = await JoinAsync(working.FullName, audioNames, "lesson.mp3", ["-map", "0:a:0", "-c:a", "copy"], ct);
+                // Copy ordinary CBR frames losslessly. A stream copy cannot preserve every
+                // segment's gapless trim metadata; encode those decoded samples as one track.
+                var audio = await JoinAsync(working.FullName, audioNames, "lesson.mp3", needsGaplessEncode
+                    ? ["-map", "0:a:0", "-af", "asetpts=N/SR/TB", "-c:a", "libmp3lame", "-b:a", "96k"]
+                    : ["-map", "0:a:0", "-c:a", "copy"], ct);
                 // Stream copy can succeed even when a decoder will drop a packet at a join.
                 await LaunchAsync(working.FullName, "ffmpeg", [
                     "-loglevel", "error", "-xerror", "-nostdin", "-protocol_whitelist", "file,pipe",
@@ -99,7 +90,24 @@ internal static class InformationDeliveryMediaRenderer
                 media.Add(new("audio", audio, audioChapters));
             }
             if (formats.Contains("video"))
-                media.Add(new("video", await JoinAsync(working.FullName, videoNames, "lesson.mp4", ["-c", "copy", "-movflags", "+faststart"], ct), videoChapters));
+            {
+                // A separately encoded AAC clip has its own priming packets. Stream-copying clips
+                // can move timestamps backwards at a join. Encode the whole narration once, with
+                // slides and player cues on the same clock. The final file marks the last duration.
+                frames.Add(frames[^2]);
+                await File.WriteAllLinesAsync(Path.Combine(working.FullName, "frames.list"), frames, ct);
+                var video = await JoinAsync(working.FullName, audioNames, "lesson.mp4", [
+                    "-protocol_whitelist", "file,pipe", "-f", "concat", "-safe", "1", "-i", "frames.list",
+                    // A concat demuxer can inherit the preceding duration on the repeated image.
+                    // Trim the picture stream only. Never cut off the last spoken word.
+                    "-map", "1:v:0", "-map", "0:a:0", "-vf", "fps=12:round=down,trim=duration=" + audioStart.ToString("F6", CultureInfo.InvariantCulture),
+                    "-af", "asetpts=N/SR/TB",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage", "-pix_fmt", "yuv420p",
+                    "-threads", "2", "-c:a", "aac", "-ar", "48000", "-ac", "1", "-movflags", "+faststart",
+                ], ct);
+                await CheckVideoTimelineAsync(working.FullName, audioStart, ct);
+                media.Add(new("video", video, audioChapters));
+            }
             return media;
         }
         finally
@@ -209,27 +217,61 @@ internal static class InformationDeliveryMediaRenderer
         await LaunchAsync(folder, "ffmpeg", [
             "-loglevel", "error", "-xerror", "-nostdin", "-protocol_whitelist", "file,pipe",
             "-f", "concat", "-safe", "1", "-i", listPath, .. options, destination,
-        ], ct);
+        ], ct, wholeVideo: destination == "lesson.mp4");
         var output = new FileInfo(Path.Combine(folder, destination));
         if (output.Length is <= 0 or > 64 * 1024 * 1024)
             throw new InvalidOperationException("讲解产物过大或没有内容，请拆分课程后重试");
         return await File.ReadAllBytesAsync(output.FullName, ct);
     }
 
-    private static async Task<double> DurationAsync(string folder, string name, CancellationToken ct)
+    // Container durations include encoder delay and padding. Decode the actual sample counts
+    // so that one short gap per segment does not move the fifth chapter into the fourth.
+    private static async Task<(double Duration, bool Trimmed)> MeasureVoiceAsync(
+        string folder, string name, CancellationToken ct)
     {
         var result = await LaunchAsync(folder, "ffprobe", [
-            "-v", "error", "-protocol_whitelist", "file,pipe", "-f", name.EndsWith(".mp3", StringComparison.Ordinal) ? "mp3" : "mov",
-            "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", name,
+            "-v", "error", "-protocol_whitelist", "file,pipe", "-f", "mp3", "-select_streams", "a:0",
+            "-read_intervals", "%+301", "-show_entries", "frame=nb_samples:stream=sample_rate", "-of", "json", name,
         ], ct);
-        if (!double.TryParse(result.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
-            || !double.IsFinite(seconds) || seconds is <= 0 or > 300)
+        using var probe = System.Text.Json.JsonDocument.Parse(result);
+        var root = probe.RootElement;
+        if (!root.TryGetProperty("streams", out var streams) || streams.GetArrayLength() != 1
+            || !int.TryParse(streams[0].GetProperty("sample_rate").GetString(), CultureInfo.InvariantCulture, out var rate)
+            || rate <= 0 || !root.TryGetProperty("frames", out var frames))
+            throw new InvalidOperationException("讲解音轨没有可用的采样信息");
+        long samples = 0;
+        var trimmed = false;
+        foreach (var frame in frames.EnumerateArray())
+        {
+            var count = frame.GetProperty("nb_samples").GetInt32();
+            samples += count;
+            trimmed |= count != (rate >= 32000 ? 1152 : 576);
+        }
+        var seconds = (double)samples / rate;
+        if (seconds is <= 0 or > 300)
             throw new InvalidOperationException("讲解音轨没有可用的时长");
-        return seconds;
+        return (seconds, trimmed);
+    }
+
+    private static async Task CheckVideoTimelineAsync(string folder, double duration, CancellationToken ct)
+    {
+        var result = await LaunchAsync(folder, "ffprobe", [
+            "-v", "error", "-protocol_whitelist", "file,pipe", "-f", "mov",
+            "-show_entries", "stream=codec_type,duration", "-of", "json", "lesson.mp4",
+        ], ct);
+        using var probe = System.Text.Json.JsonDocument.Parse(result);
+        var missing = new HashSet<string> { "audio", "video" };
+        foreach (var track in probe.RootElement.GetProperty("streams").EnumerateArray())
+            if (track.TryGetProperty("duration", out var value)
+                && double.TryParse(value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
+                && Math.Abs(seconds - duration) <= 0.12)
+                missing.Remove(track.GetProperty("codec_type").GetString()!);
+        if (missing.Count != 0)
+            throw new InvalidOperationException("讲解音画长度与课程分段不一致");
     }
 
     private static async Task<string> LaunchAsync(
-        string folder, string executable, IReadOnlyList<string> args, CancellationToken ct)
+        string folder, string executable, IReadOnlyList<string> args, CancellationToken ct, bool wholeVideo = false)
     {
         if (executable is not ("ffmpeg" or "ffprobe"))
             throw new InvalidOperationException("不支持的本地媒体工具");
@@ -245,12 +287,20 @@ internal static class InformationDeliveryMediaRenderer
         var output = process.StandardOutput.ReadToEndAsync(ct);
         var errors = process.StandardError.ReadToEndAsync(ct);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromMinutes(2));
+        timeout.CancelAfter(TimeSpan.FromMinutes(wholeVideo ? 4 : 2));
         try
         {
             await process.WaitForExitAsync(timeout.Token);
-            await errors;
-            if (process.ExitCode != 0) throw new InvalidOperationException("讲解媒体合成失败");
+            var diagnostic = await errors;
+            if (process.ExitCode != 0)
+            {
+                // Keep raw process output private. Leave enough information in the server log
+                // to distinguish an invalid timeline from a damaged input or a storage failure.
+                var cause = diagnostic.Contains("Non-monotonic DTS", StringComparison.OrdinalIgnoreCase) ? "时间戳回退"
+                    : diagnostic.Contains("No space left", StringComparison.OrdinalIgnoreCase) ? "临时空间不足"
+                    : diagnostic.Contains("Invalid data", StringComparison.OrdinalIgnoreCase) ? "输入无效" : "媒体工具退出";
+                throw new InvalidOperationException($"讲解媒体合成失败（{executable}，{cause}，退出码 {process.ExitCode}）");
+            }
             return await output;
         }
         catch

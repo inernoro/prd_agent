@@ -58,6 +58,41 @@ it.each(['Cancelled', 'Running'])('取消回执 %s 后，终态优先于遗留�
   expect(cancelDesignArtifactRun).toHaveBeenCalledTimes(1);
 });
 
+it('可先查看仅有的网页草稿，再独立核对课程来源和待答项，不改写正式文件或外链', async () => {
+  vi.mocked(listOpenDesignRuns).mockResolvedValue({ success: true, data: {
+    items: [{ ...run, hasDeliveryWorkspace: true }],
+  }, error: null });
+  vi.mocked(readOpenDesignRunEvents).mockResolvedValue({ success: true, data: {
+    items: [], nextSeq: 0, lastAvailableSeq: 0,
+  }, error: null });
+  const link = 'https://docs.example.org/page?file=knowledge/upload-01-source.md';
+  const html = '<!doctype html><html lang="zh"><head><style>.source{color:teal}</style></head><body>'
+    + '<p class="source">说明（knowledge/upload-01-source-A.md）</p><a href="' + link + '">网页</a></body></html>';
+  const course = JSON.stringify({ chapters: [], openQuestions: ['依据（knowledge/01-0123456789abcdef/source.pdf）如何处理？'] });
+  let draft = true;
+  vi.mocked(readInformationDeliveryFiles).mockImplementation(async (_, path) => ({ success: true, data: {
+    files: [{ path: 'index.html', draft, mediaType: 'text/html' }, ...(path ? [
+      { path: 'assets/delivery.json', draft, mediaType: 'application/json' },
+    ] : [])],
+    content: path === 'index.html' ? html : path ? course : null,
+  }, error: null }));
+  await act(async () => root.render(<MemoryRouter initialEntries={['/web-pages/opendesign?run=run-a&store=store-a']}><OpenDesignRunsPage /></MemoryRouter>));
+  const open = async (label: string) => act(async () => {
+    Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes(label))!.click();
+  });
+  await open('网页预览');
+  const draftHtml = container.querySelector('iframe')!.srcdoc;
+  expect(draftHtml).toContain('说明（上传文件 1）');
+  expect(draftHtml).toContain('.source{color:teal}');
+  expect(draftHtml).toContain(link);
+  expect(draftHtml).toContain('lang="zh"');
+  await open('教程与依据');
+  expect(container.textContent).toContain('依据（知识库资料 1）如何处理？');
+  draft = false;
+  await open('网页预览');
+  expect(container.querySelector('iframe')!.srcdoc.endsWith(html)).toBe(true);
+});
+
 it('沿原任务深链显示作者等待和实际模型，随后追加服务端事件与完成状态', async () => {
   vi.mocked(listOpenDesignRuns)
     .mockResolvedValueOnce({ success: true, data: { items: [run] }, error: null })

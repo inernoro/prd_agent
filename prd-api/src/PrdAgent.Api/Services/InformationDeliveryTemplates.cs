@@ -113,9 +113,23 @@ public static class InformationDeliveryTemplates
         }
 
         using var json = ReadCourse(result);
-        var visible = Compact(ConfirmedDeliveryTitle(result.IndexHtml, run) + "。" +
-            HostedSiteRevisionRules.ExtractVisibleText(result.IndexHtml) + "。" +
-            string.Join("。", Strings(json.RootElement.GetProperty("chapters"))));
+        var readerText = HostedSiteRevisionRules.ExtractVisibleText(result.IndexHtml) + "。" +
+            string.Join("。", Strings(json.RootElement.GetProperty("chapters")));
+        // Recovered drafts may predate runtime checks. Check the actual title before any fallback,
+        // as well as visible text split across inline tags. Keep valid URLs to original documents.
+        static bool HasWorkingLocation(string text)
+        {
+            const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+            var timeout = TimeSpan.FromSeconds(1);
+            var plain = Regex.Replace(text, @"https?://[^\s<>""'“”‘’（）【】。；，、)]+", " ", options, timeout);
+            return Regex.IsMatch(plain,
+                @"(?<![a-z0-9_./-])(?:/workspace/(?:knowledge|brief|current|assets)/|(?:\./)?(?:knowledge|知识)/" +
+                @"(?:author-corrections\.md|(?:upload-)?\d{2}-(?:[0-9a-f]{16,}/source\.[a-z0-9]{1,10}|[a-z0-9._-]+\.md))(?![a-z0-9_/-]|\.[a-z0-9]))",
+                options, timeout);
+        }
+        if (HasWorkingLocation(readerText) || HasWorkingLocation(System.Net.WebUtility.HtmlDecode(result.IndexHtml)))
+            return "发现工作区路径。请在网页和教程中用原文标题、小节或作者裁定标明出处。";
+        var visible = Compact(ConfirmedDeliveryTitle(result.IndexHtml, run) + "。" + readerText);
         var revision = run.DeliverySessionContainers ? run.DeliveryTurnRevision : run.DeliveryAppliedRevision;
         var replies = (run.DeliveryCorrections ?? []).Where(m => m.Revision <= revision)
             .OrderByDescending(m => m.Revision).Select(m => Compact(m.Text)).ToArray();

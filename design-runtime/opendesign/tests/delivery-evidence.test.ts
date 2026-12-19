@@ -6,6 +6,20 @@ const answer = '恰好200条要分包。每包必须少于 200 条。';
 const check = (body: string, course: object = {}, sources = text, replies: string[] = [answer]) =>
   deliveryEvidenceProblem('<html><body>' + body + '</body></html>', JSON.stringify({ chapters: [course] }), sources, replies);
 describe('delivery reader evidence', () => {
+  it.each(['./knowledge/upload-01-source-A.md', './knowledge/01-0123456789abcdef/source.pdf',
+    'knowledge/upload-01-source-A.md', 'knowledge/01-0123456789abcdef/source.md',
+    'knowledge/01-1219.md.md', 'knowledge/author-corrections.md', '/workspace/knowledge/01-.md.md'])(
+    'asks for source titles instead of local citation %s without changing public links', location => {
+      expect(check('审核', { basis: ['归档规则（' + location + '）'] })).toContain('工作区路径');
+      expect(check('<p>来源：' + location.replaceAll('/', '&#47;') + '</p>')).toContain('工作区路径');
+      expect(check('审核', { basis: ['source-A.md 见 https://docs.example.org/guide/' + location.replace(/^\//, '')] })).toBeUndefined();
+    },
+  );
+  it('does not turn remote links, query parameters or different file extensions into working paths', () => {
+    const url = 'https://docs.example.org/page?file=knowledge/upload-01-source.md';
+    expect(check(url, { basis: ['knowledge/01-policy.md.html'] })).toBeUndefined();
+    expect(check(url + '（knowledge/author-corrections.md）')).toContain('工作区路径');
+  });
   it('keeps the correction prompt out of the attributed facts in both files', () => {
     const unsupported = '角色数量不代表人数';
     expect(check(answer, { basis: ['作者裁定—' + unsupported + '。'] })).toContain('作者裁定');

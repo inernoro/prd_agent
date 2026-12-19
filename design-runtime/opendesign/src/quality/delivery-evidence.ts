@@ -6,6 +6,7 @@ const split = (s: string) => s.split(/[。！？!?;；,，\n]/).map(compact).fil
 export const correctionEditingNotes = [
   '以下是编辑检查项，不能引用为业务规则或作者裁定，也不要把这些检查项写进成品。',
   '只保留原文与裁定直接支持的要求和算例。不要增加适用范围或合规要求。核对时限约束的具体动作，不得把相邻步骤并入同一时限。不要根据角色推测人数。',
+  '从首份草稿开始，待答问题、依据和网页只用资料原题与小节或作者裁定定位，保留冲突原句，不粘贴内部文件位置。',
   '每章讲稿直接讲清条件、操作与例外，不能只说本章介绍什么。依据写真实中文标题和小节或作者裁定，不出现工作区路径。',
   '逐章比对两份成品，保留作者具体给出的算例、数量、单位和练习答案。不得将相邻步骤的职责转嫁给另一角色，未指定负责人时不推断。只列有依据的真实小节，不杜撰首段说明。',
 ].join('\n');
@@ -181,8 +182,10 @@ export function deliveryEvidenceProblem(html: string, course: string, source: st
         return '读者看到了内部回执编号。网页和教程只标注作者裁定及相关小节，回执编号仅保留在 appliedCorrections。';
     }
   }
-  const internal = /\/workspace\/(?:knowledge|brief|current|assets)\/|(?:knowledge|知识)\/(?:upload-\d{2}-|\d{2}-[0-9a-f]{16,}(?:\.md|\/))/i;
-  if (internal.test(decodeHtmlText(html)) || internal.test(publicText.replace(/\s+/g, '')))
+  // Match a working location, not a component inside a public URL.
+  const internal = /(?<![a-z0-9_./-])(?:\/workspace\/(?:knowledge|brief|current|assets)\/|(?:\.\/)?(?:knowledge|知识)\/(?:author-corrections\.md|(?:upload-)?\d{2}-(?:[0-9a-f]{16,}\/source\.[a-z0-9]{1,10}|[a-z0-9._-]+\.md))(?![a-z0-9_/-]|\.[a-z0-9]))/i;
+  const hasLocation = (text: string) => internal.test(text.replace(/https?:\/\/[^\s<>"'“”‘’（）【】。；，、)]+/gi, ' '));
+  if (hasLocation(decodeHtmlText(html)) || hasLocation(publicText))
     return '发现工作区路径。请把网页和课程中的内部引用换成原文实际标题及小节，区分原文和作者裁定。';
   if (Array.isArray(chapters)) {
     for (const [index, chapter] of chapters.entries()) {

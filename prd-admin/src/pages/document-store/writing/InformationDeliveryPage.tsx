@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { BookOpen, FileText, Library, Upload } from 'lucide-react';
 import { SegmentPills } from '@/components/design/SegmentPills';
@@ -22,7 +22,7 @@ import type { RecentDocumentEntry } from '@/services/contracts/documentStore';
 import { useApplyDocumentTheme } from '@/hooks/useApplyDocumentTheme';
 import { useAuthStore } from '@/stores/authStore';
 import { deliveryNarrationParts } from './deliveryNarration';
-import { deliveryQuestions } from './deliveryQuestions';
+import { deliveryQuestions, draftCitation, draftPageCitations } from './deliveryQuestions';
 import { writingKnowledgeHref, writingMediaTimeReached } from './writingView';
 
 // 触屏预览底部有悬浮入口。末行来源和聚焦的操作都要能滚到入口上方。
@@ -471,8 +471,11 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
     });
     return () => controller.abort();
   }, [runId, fileRevision, hasCourse, selectedFile, run?.deliveryWaitingSince, done, reconnect]);
-  const questions = deliveryQuestions(run?.deliveryPendingBoundaries ?? [],
-    courseText ? parseCourse(courseText)?.openQuestions ?? [] : []);
+  const courseDraft = files.find(file => file.path === 'assets/delivery.json')?.draft;
+  const courseQuestions = useMemo(() => courseText ? parseCourse(courseText, courseDraft)?.openQuestions ?? [] : [],
+    [courseText, courseDraft]);
+  const questions = deliveryQuestions(run?.deliveryPendingBoundaries ?? [], courseQuestions);
+  const canCorrect = running && !run.deliveryCorrectionsClosedAt;
   const answerBoundary = (label: string) => {
     const prefix = `恰好 ${label} 时，`;
     setCorrection(value => value.includes(prefix) ? value : (value.trim() ? value.trim() + '\n' : '') + prefix);
@@ -609,7 +612,7 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
             <p className="whitespace-pre-wrap break-words">{message.text}</p>
           </li>)}
         </ol>}
-        {running && !run.deliveryCorrectionsClosedAt && <form className="mb-4 grid gap-2" onSubmit={(event) => {
+        {canCorrect && <form className="mb-4 grid gap-2" onSubmit={(event) => {
           event.preventDefault();
           void sendCorrection();
         }}>
@@ -670,7 +673,9 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
       </section>
       <section className={cardClass} aria-label="文件预览">
         {readyMedia.length > 0 && <DeliveryMediaPreview storeId={storeId} runId={runId} media={readyMedia} course={courseText} />}
-        {content ? <InformationDeliveryWorkFile path={selectedFile} content={content} />
+        {content ? <InformationDeliveryWorkFile path={selectedFile} content={content}
+          draft={fileList.find(file => file.path === selectedFile)?.draft}
+          questionsInForm={canCorrect && courseQuestions.length > 0 && content === courseText} />
           : <p className="flex items-center gap-2 text-sm text-token-secondary"><BookOpen size={16} /> {emptyPreview}</p>}
       </section>
     </div>
@@ -1017,8 +1022,13 @@ function DeliveryHtml({ content }: { content: string }) {
     referrerPolicy="no-referrer" srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">${content}`} />;
 }
 
-export function InformationDeliveryWorkFile({ path, content }: { path: string; content: string }) {
-  return path === 'index.html' ? <DeliveryHtml content={content} /> : <CoursePreview content={content} />;
+export function InformationDeliveryWorkFile({ path, content, draft, questionsInForm }: {
+  path: string; content: string; draft?: boolean; questionsInForm?: boolean;
+}) {
+  const html = useMemo(() => path === 'index.html' && draft ? draftPageCitations(content) : content,
+    [path, draft, content]);
+  return path === 'index.html' ? <DeliveryHtml content={html} />
+    : <CoursePreview content={content} draft={draft} questionsInForm={questionsInForm} />;
 }
 
 function DeliverySources({ sources }: { sources: InformationDeliverySource[] }) {
@@ -1033,19 +1043,21 @@ type DeliveryCourse = { openQuestions: string[]; chapters: {
   title: string; narration: string; steps: string[]; basis: string[]; practice?: { question: string; answer: string };
 }[] };
 
-function parseCourse(content: string): DeliveryCourse | null {
+function parseCourse(content: string, draft = false): DeliveryCourse | null {
   try {
     const course = JSON.parse(content);
     if (!course || !Array.isArray(course.chapters) || !Array.isArray(course.openQuestions)) return null;
-    const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+    const visible = (text: string) => draft ? draftCitation(text) : text;
+    const strings = (value: unknown): string[] => Array.isArray(value)
+      ? value.filter((item): item is string => typeof item === 'string').map(visible) : [];
     return {
       openQuestions: strings(course.openQuestions),
       chapters: course.chapters.flatMap((chapter: { title?: unknown; narration?: unknown; steps?: unknown; basis?: unknown;
         practice?: { question?: unknown; answer?: unknown } } | null) => chapter && typeof chapter.title === 'string' && typeof chapter.narration === 'string'
         ? [{
-            title: chapter.title, narration: chapter.narration, steps: strings(chapter.steps), basis: strings(chapter.basis),
+            title: visible(chapter.title), narration: visible(chapter.narration), steps: strings(chapter.steps), basis: strings(chapter.basis),
             practice: typeof chapter.practice?.question === 'string' && typeof chapter.practice.answer === 'string'
-              ? { question: chapter.practice.question, answer: chapter.practice.answer } : undefined,
+              ? { question: visible(chapter.practice.question), answer: visible(chapter.practice.answer) } : undefined,
           }] : []),
     };
   } catch {
@@ -1053,11 +1065,13 @@ function parseCourse(content: string): DeliveryCourse | null {
   }
 }
 
-function CoursePreview({ content, onOpenSources }: { content: string; onOpenSources?: () => void }) {
-  const course = parseCourse(content);
+function CoursePreview({ content, onOpenSources, draft, questionsInForm }: {
+  content: string; onOpenSources?: () => void; draft?: boolean; questionsInForm?: boolean;
+}) {
+  const course = parseCourse(content, draft);
   if (!course) return <p role="status" className="text-sm text-token-secondary">课程文件还在写入，完整后即可阅读</p>;
   return <article className="space-y-5 break-words">
-    {course.openQuestions.length > 0 && <section>
+    {!questionsInForm && course.openQuestions.length > 0 && <section>
       <h3 className="font-semibold">需要作者确认</h3>
       <ul className="ml-5 list-disc space-y-1 text-sm">{course.openQuestions.map((q, index) => <li key={index}>{q}</li>)}</ul>
     </section>}

@@ -256,6 +256,39 @@ public sealed class InformationDeliveryTemplateTests
             """));
     }
 
+    [Theory]
+    [InlineData("./knowledge/upload-01-source-A.md")]
+    [InlineData("./knowledge/01-0123456789abcdef/source.pdf")]
+    [InlineData("knowledge/upload-01-source-A.md")]
+    [InlineData("knowledge/01-0123456789abcdef/source.md")]
+    [InlineData("knowledge/01-1219.md.md")]
+    [InlineData("knowledge/author-corrections.md")]
+    [InlineData("/workspace/knowledge/01-.md.md")]
+    public void WorkLocationsAreNotReaderSourcesWhenFinishingOrArchiving(string location)
+    {
+        var run = new DesignArtifactRun { DeliverySessionContainers = true };
+        var course = Course("""
+            {"chapters":[{"title":"审核","narration":"逐包确认","steps":["逐包确认"],"basis":["归档说明（LOCATION）"]}],"openQuestions":[]}
+            """.Replace("LOCATION", location));
+        var clean = Course("""
+            {"chapters":[{"title":"审核","narration":"逐包确认","steps":["逐包确认"],"basis":["归档说明"]}],"openQuestions":[]}
+            """);
+        Assert.Contains("工作区路径", InformationDeliveryTemplates.EditorialProblem(course, run));
+        Assert.Contains("工作区路径", InformationDeliveryTemplates.EditorialProblem(clean with
+        {
+            IndexHtml = $"<head><title>{location}</title></head><body><h1>审核</h1></body>"
+        }, run));
+        Assert.Contains("工作区路径", InformationDeliveryTemplates.EditorialProblem(clean with
+        {
+            IndexHtml = "<p>来源：" + location.Replace("/", "&#47;") + "</p>"
+        }, run));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(clean with
+        {
+            IndexHtml = $"<p>source-A.md 见 https://docs.example.org/guide/{location.TrimStart('/')}</p>" +
+                "<p>https://docs.example.org/page?file=knowledge/upload-01-source.md</p><p>knowledge/01-policy.md.html</p>"
+        }, run));
+    }
+
     [Fact]
     public void FinalAndRecoveredDeliveryCheckTheTitleThatTheReaderWillSee()
     {

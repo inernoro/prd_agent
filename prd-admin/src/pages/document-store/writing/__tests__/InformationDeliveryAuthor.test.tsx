@@ -31,7 +31,9 @@ vi.mock('@/services/real/webPages', () => ({
     files: session.noDraft ? [] : [{ path: 'index.html', draft: true }, { path: 'assets/delivery.json', draft: true }],
     content: session.noDraft ? undefined : path === 'index.html' ? '<p>提交规则</p>' : JSON.stringify(session.status === 'Done' ? {
       chapters: [{ title: '限制', narration: '首次提交当天关闭。'.repeat(165), steps: [], basis: [] }], openQuestions: [],
-    } : { chapters: [], openQuestions: session.questions }),
+    } : { chapters: [{ title: '执行人操作', narration: '逐包确认', steps: [],
+      basis: ['归档审核规则（knowledge/01-0123456789abcdef/source.md）“分工”段', 'knowledge/author-corrections.md 第三条'] }],
+      openQuestions: session.questions }),
   } }),
 }));
 vi.mock('@/components/web-hosting/designAttachments', () => ({
@@ -113,6 +115,39 @@ it('原文与草稿追问同一边界时，在带出处的原问题旁提供一�
   const fill = rows[0].querySelector('button')!;
   await act(async () => { fill.click(); });
   expect(container.querySelector('textarea')?.value).toBe('恰好 200 条 时，');
+});
+it('同一草稿只在表单询问一次，保留双方原句、段落和补答操作', async () => {
+  session.boundaries = ['200 条'];
+  session.questions = [
+    '数量边界待裁定：source-A.md（knowledge/upload-01-source-A.md）“提交数量”段写“少于 200 条可单包提交。超过 200 条需分包。”刚好等于 200 条时，执行人应采取什么行动？',
+    '归档审核规则（knowledge/01-0123456789abcdef/source.md）“关闭时限”段写“第二个工作日”。source-A.md（knowledge/upload-01-source-A.md）写“当天 16:00 前”。哪条优先？',
+    '确认后由谁关闭归档任务？',
+  ];
+  await renderTask('Queued');
+  const course = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('教程与依据'))!;
+  await act(async () => { course.click(); });
+  const area = container.querySelector('section[aria-label="待作者裁定"]')!;
+  expect(area.querySelectorAll('li')).toHaveLength(3);
+  expect(area.querySelectorAll('button')).toHaveLength(1);
+  expect(area.textContent).toContain('source-A.md（上传文件 1）“提交数量”');
+  expect(area.textContent).toContain('归档审核规则（知识库资料 1）“关闭时限”段写“第二个工作日”');
+  expect(area.textContent).toContain('写“当天 16:00 前”');
+  expect(container.textContent?.split('执行人应采取什么行动？')).toHaveLength(2);
+  expect(container.textContent).not.toContain('knowledge/');
+  expect(container.textContent).toContain('归档审核规则（知识库资料 1）“分工”段');
+  expect(container.textContent).toContain('作者裁定 第三条');
+  const fill = area.querySelector('li button') as HTMLButtonElement;
+  await act(async () => { fill.click(); fill.click(); });
+  expect(container.querySelector('textarea')?.value).toBe('恰好 200 条 时，');
+});
+it('没有补答表单时，保存的草稿仍能独立阅读待裁定项目', async () => {
+  session.questions = ['确认后由谁关闭归档任务？'];
+  await renderTask('Error');
+  const course = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('教程与依据'))!;
+  await act(async () => { course.click(); });
+  expect(container.textContent).toContain('需要作者确认');
+  expect(container.textContent).toContain('确认后由谁关闭归档任务？');
+  expect(container.textContent).not.toContain('knowledge/');
 });
 it('不同来源、不同单位、题中提到的数字不能吞掉待补边界，同一数量的追问保留原文', async () => {
   session.boundaries = ['200 条（资料 1 第 2 段）', '200 人', '20 条', '200 条'];

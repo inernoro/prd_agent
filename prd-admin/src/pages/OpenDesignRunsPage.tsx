@@ -306,6 +306,7 @@ function WorkFiles({ runId, ongoing, checkpointHash, waiting }: {
       aria-pressed={path === file.path} onClick={() => setPath(file.path)}>
       {file.path === 'index.html' ? '网页预览' : '教程与依据'}{file.draft && ' · 草稿'}
     </Button>)}</div>}
-    {path && opened?.path === path && <InformationDeliveryWorkFile path={path} content={opened.content} />}
+    {path && opened?.path === path && <InformationDeliveryWorkFile
+      path={path} content={opened.content} draft={files?.find(file => file.path === path)?.draft} />}
   </section>;
 }
