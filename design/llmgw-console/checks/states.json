@@ -2,8 +2,8 @@
  "policy": "states-v1",
  "status": "passed",
  "prototype": "319bfe3698f5146fd09cbb5428a9f64e5d92f83470de8ff4d01e43057478c9f0",
- "checkedAt": "2026-12-19T16:18:20.944Z",
- "seconds": 100,
+ "checkedAt": "2026-12-19T16:23:31.146Z",
+ "seconds": 99,
  "screens": {
   "overview": [
    "1000",

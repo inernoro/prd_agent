@@ -40,7 +40,12 @@
       { "kind": "add", "text": "上游密钥头尾指纹、替换前四步验证、替换后默认测调用量最高的 10 个型号", "screens": ["providers", "key-verify", "key-running", "key-result"] },
       { "kind": "add", "text": "型号详情新增测试分页与定时探测（默认关闭）", "screens": ["models-test"] }
     ],
-    "sources": ["BRD-03BDE2"]
+    "sources": [
+      { "kind": "said", "at": "2026-12-18T16:16:13Z", "by": "需求方", "quote": "不错，但是调性差一点、有点小学生的作品， 如果要你设计， 你会怎么设计这几个页面？ 做个demo我看看" },
+      { "kind": "said", "at": "2026-12-18T16:39:36Z", "by": "需求方", "quote": "方向a可以 、但是我还是觉得页面有点脏、不知道是什么原因， 字重还是什么？ 另外， 不要少功能，可以加功能" },
+      { "kind": "said", "at": "2026-12-18T17:46:44Z", "by": "需求方", "quote": "而且要有能看到部分上有key，方便替换key、测试等都得优化，替换之后自动测试等优化方案" },
+      { "kind": "said", "at": "2026-12-18T18:05:24Z", "by": "需求方", "quote": "1、用的最多的型号\n2、回滚我不清楚，目前按照模型池的来做即可、没有特殊回滚，我不了解这个\n3、旧密钥不用管，用户自己处理\n4、可以\n5、列todolist一次性到位、不过得把demo转设计稿和验收指标、实现不一定是你、你是设计者" }
+    ]
   },
   "screens": [
     { "id": "overview", "name": "概览", "route": "#/", "viewport": "desktop", "themes": ["light", "dark"], "impl": "/", "entryReadySelector": "[data-a3=\"overview-page\"]" },
