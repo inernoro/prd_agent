@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { UptimeMonitorService, type UptimeMonitorConfig } from '../../src/services/uptime-monitor.js';
+import { UptimeHistoryPrefetch, UptimeMonitorService, uptimeConfigFromEnv, type UptimeMonitorConfig } from '../../src/services/uptime-monitor.js';
 import { publicUptimeSample } from '../../src/services/monitor-evidence.js';
 
 const dirs: string[] = [];
@@ -25,6 +25,74 @@ function fixture(count = 40) {
 }
 
 describe('存活历史异步持久化', () => {
+  it('停机复用本进程已经同步并原子替换的历史，不重复序列化或改写保存时间', async () => {
+    const { monitor, fp } = fixture(2);
+    monitor.forgetTarget('b0::api');
+    await monitor.flush();
+    const before = fs.readFileSync(fp);
+    const rename = vi.spyOn(fs.promises, 'rename');
+    const stringify = vi.spyOn(JSON, 'stringify');
+    await monitor.stop();
+    const serialized = stringify.mock.calls.some(([item]) => item?.id === 'b1::api');
+    stringify.mockRestore();
+    expect(serialized).toBe(false);
+    expect(rename).not.toHaveBeenCalled();
+    expect(fs.readFileSync(fp).equals(before)).toBe(true);
+  });
+
+  it('已确认过历史，下一轮在变更后异常中断，停机仍补写未排队的变更', async () => {
+    const { monitor, fp } = fixture(2);
+    monitor.forgetTarget('b0::api');
+    await monitor.flush();
+    expect(JSON.parse(fs.readFileSync(fp, 'utf8')).targets).toHaveLength(1);
+    // 当前没有存活目标，清理旧目标后、发出保存请求前模拟轮次中断。
+    vi.spyOn(monitor as unknown as { probeBuiltins(): Promise<number> }, 'probeBuiltins')
+      .mockRejectedValueOnce(new Error('interrupted'));
+    await expect(monitor.runCycle()).rejects.toThrow('interrupted');
+    await monitor.stop();
+    expect(JSON.parse(fs.readFileSync(fp, 'utf8')).targets).toEqual([]);
+  });
+
+  it('停机遇到在途原子替换，等待它完成，不追加一笔相同写入', async () => {
+    const { monitor, fp } = fixture(2);
+    const replace = fs.promises.rename.bind(fs.promises);
+    let release!: () => void, enter!: () => void;
+    const barrier = new Promise<void>(r => { release = r; });
+    const started = new Promise<void>(r => { enter = r; });
+    const rename = vi.spyOn(fs.promises, 'rename').mockImplementationOnce(async (src, dst) => {
+      enter(); await barrier; return replace(src, dst);
+    });
+    monitor.forgetTarget('b0::api');
+    await started;
+    let stopped = false;
+    const stop = monitor.stop().then(() => { stopped = true; });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(stopped).toBe(false);
+    release(); await stop;
+    expect(rename).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fs.readFileSync(fp, 'utf8')).targets[0].id).toBe('b1::api');
+  });
+
+  it.each(['removed', 'replaced', 'failed'] as const)('没有可复用的确认文件时停机仍保存最新样本 %s', async kind => {
+    const { monitor, fp } = fixture(3);
+    monitor.forgetTarget('b0::api');
+    await monitor.flush();
+    if (kind === 'removed') fs.unlinkSync(fp);
+    if (kind === 'replaced') {
+      fs.writeFileSync(fp + '.other', Buffer.alloc(fs.statSync(fp).size));
+      fs.renameSync(fp + '.other', fp);
+    }
+    if (kind === 'failed') {
+      vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(new Error('disk full'));
+      monitor.forgetTarget('b1::api');
+      await expect(monitor.flush()).rejects.toThrow('disk full');
+    }
+    await monitor.stop();
+    const rows = JSON.parse(fs.readFileSync(fp, 'utf8')).targets;
+    expect(rows.map((row: {id: string}) => row.id)).toEqual(kind === 'failed' ? ['b2::api'] : ['b1::api', 'b2::api']);
+    expect(rows.at(-1).samples).toHaveLength(1000);
+  });
+
   it.each([false, true])('恢复时只复用刚解码的标准计时样本，其他字段仍经公开投影，预读 %s', async prepared => {
     const { fp, config } = fixture(0);
     const normal = { t: 1, up: true, ms: 7, code: 200 };
@@ -136,6 +204,41 @@ describe('存活历史异步持久化', () => {
 
 describe('主控接管前恢复存活历史', () => {
   const state = { getAllBranches: () => [] };
+
+  it.each(['same', 'retry', 'limit', 'path', 'replacement', 'broken', 'legacy'] as const)(
+    '分片首次读到全局配置后只预取一次，按最终配置和文件核对 %s', async kind => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-uptime-prefetch-')); dirs.push(dir);
+      const config = uptimeConfigFromEnv(dir);
+      fs.mkdirSync(path.dirname(config.storePath));
+      const text = JSON.stringify({ version: 1, targets: [{ id: 'one', samples: [] }] });
+      fs.writeFileSync(config.storePath, kind === 'broken' ? '[invalid' : text);
+      const read = vi.spyOn(fs.promises, 'readFile');
+      const pending = new UptimeHistoryPrefetch();
+      const env = kind === 'legacy' ? { CDS_REPO_ROOT: dir } : { _global: { CDS_REPO_ROOT: dir } };
+      pending.start(dir + '/unused', env);
+      if (kind !== 'legacy') await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+      if (kind === 'retry') pending.cancel();
+      pending.start(dir + '/unused', env);
+      if (kind === 'path') config.storePath += '.changed';
+      if (kind === 'limit') config.maxSamples++;
+      if (kind === 'replacement') {
+        fs.writeFileSync(config.storePath + '.next', text.replace('one', 'two'));
+        fs.renameSync(config.storePath + '.next', config.storePath);
+      }
+      const result = await pending.take(config);
+      expect(read).toHaveBeenCalledTimes(kind === 'legacy' ? 0 : 1);
+      expect(await pending.take(config)).toBeUndefined();
+      if (kind === 'same') {
+        const m = new UptimeMonitorService({ config, state, preparedHistory: result!.prepared });
+        expect(m.getRecord('one')).toBeDefined();
+      } else expect(result).toBeUndefined();
+      if (kind === 'replacement' || kind === 'broken') {
+        const m = new UptimeMonitorService({ config, state, preparedHistory: await UptimeMonitorService.prepareHistory(config) });
+        if (kind === 'replacement') expect(m.getRecord('two')).toBeDefined();
+        else expect(m.getCycleHealth().historyReadOnly).toBe(true);
+      }
+    },
+  );
 
   it('预读只做一次，保持 v1 的原始样本、脱敏、交换窗口、告警和历史上限', async () => {
     const { fp, config } = fixture(1);
@@ -268,7 +371,6 @@ describe('主控接管前恢复存活历史', () => {
     const defaultDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-uptime-default-'));
     const actualDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-uptime-custom-'));
     dirs.push(defaultDir, actualDir);
-    const { uptimeConfigFromEnv } = await import('../../src/services/uptime-monitor.js');
     const file = (dir: string) => path.join(dir, '.cds', 'uptime-monitor.json');
     for (const dir of [defaultDir, actualDir]) {
       fs.mkdirSync(path.dirname(file(dir)));
@@ -291,8 +393,10 @@ describe('主控接管前恢复存活历史', () => {
   it('先取持久化目录再预读，执行器不读，主控等待恢复完成才接管', () => {
     const source = fs.readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8');
     expect(source).toMatch(/async function prepareUptimeHistory\(\) \{\s*if \(config.mode === 'executor'\) return;/);
+    expect(source).toContain("if (config.mode !== 'executor') historyPrefetch.start(config.repoRoot, env)");
     const order = ['config.storageInstanceId = await restoreWithPools({', 'const customEnv = stateService.getCustomEnv()',
-      'uptimeConfigFromEnv(config.repoRoot, customEnv.CDS_REPO_ROOT)', 'UptimeMonitorService.prepareHistory(uptimeConfig)',
+      'uptimeConfigFromEnv(config.repoRoot, customEnv.CDS_REPO_ROOT)', 'await historyPrefetch.take(uptimeConfig)',
+      'UptimeMonitorService.prepareHistory(uptimeConfig)',
       "rawStorageMode === 'mongo-split' ? prepareUptimeHistory() : undefined", 'await initAuthStore()',
       'async function recoverReservations()', 'await containerService.restoreStaticWebRuntimes(',
       'restoreDeploymentMemoryReservations(localMemoryBranches,', 'resolveWorkloadCgroup(shell)',

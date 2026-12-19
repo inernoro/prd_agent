@@ -2867,6 +2867,27 @@ describe('验收记录单独存放', () => {
 });
 
 describe('Mongo 分片冷启动', () => {
+  it('只有已存在的全局设置才能提前通知预读，其余集合和索引依旧必须读完', async () => {
+    const handle = new FakeSplitHandle();
+    const env = { _global: { CDS_REPO_ROOT: '/test/actual' } };
+    handle.global.docs.set('global', { _id: 'global', state: { ...emptyState(), customEnv: env }, updatedAt: '' });
+    const observer = vi.fn();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vi.spyOn(handle.activityLogs, 'find').mockImplementationOnce(() => ({ toArray: async () => { await gate; return []; } }));
+    let ready = false;
+    const store = new MongoSplitStateBackingStore(handle);
+    const pending = store.init(observer).then(() => { ready = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    const results = [ready, observer.mock.calls.length];
+    release(); await pending;
+    expect(results).toEqual([false, 1]);
+    expect(observer).toHaveBeenCalledWith(env);
+    await store.init(observer);
+    await new MongoSplitStateBackingStore(new FakeSplitHandle()).init(observer);
+    expect(observer).toHaveBeenCalledOnce();
+  });
+
   it('索引不挡集合读取，所有准备结束前不对外提供状态', async () => {
     const handle = new FakeSplitHandle();
     let release!: () => void;
