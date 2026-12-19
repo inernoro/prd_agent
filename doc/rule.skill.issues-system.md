@@ -59,7 +59,7 @@ GitHub issue 在本项目同时承载三类工作：日常 bug/feature 维护、
 | 主线 | 触发方式 | 谁处理 | 何时关闭 |
 |---|---|---|---|
 | 日常 bug/feature | `/issues-autofix` 手动批跑 | 通用 Agent | 修完合并 / 答复完毕 |
-| 视觉验收 | `/issues-visual-create` 开单 → `/issues-visual-run` 接单 | 24h 视觉测试 Agent | P0/P1 全清零 |
+| 视觉验收 | `/issues-visual-create` 开单，`/issues-visual-run` 手动接单 | 单实例视觉测试 Agent | P0/P1 全清零 |
 | 协议演化 | 直接评论 #605 | 维护者 | **永不关闭** |
 
 ---
@@ -88,7 +88,7 @@ GitHub issue 在本项目同时承载三类工作：日常 bug/feature 维护、
 | Label | 颜色 hex | 含义 | 谁加 | 谁清 |
 |---|---|---|---|---|
 | `visual-test:protocol` | `8B5CF6` 紫 | **元 issue (#605) 独占**，演化讨论 | 维护者 | 不清 |
-| `visual-test:pending` | `FBBF24` 黄 | 执行者订阅，看到即接单 | `/issues-visual-create` | `/issues-visual-run` **终态评论写入后**（不是接单时——接单后立刻删 pending 会让崩溃丢失结果，详见 visual-run §2 处理结束节） |
+| `visual-test:pending` | `FBBF24` 黄 | 等待手动执行，标签用于筛选 | `/issues-visual-create` | `/issues-visual-run` **终态评论写入后**（不是接单时——接单后立刻删 pending 会让崩溃丢失结果，详见 visual-run §2 处理结束节） |
 | `visual-test:reviewing` | `3B82F6` 蓝 | 已接单，等待开发者回应 | `/issues-visual-run` 报失败时 | 开发者修复 push 后**同时加回 `visual-test:pending`**（否则 visual-run 接单条件只看 pending，永远不会重测） |
 | `visual-test:passed` | `10B981` 绿 | 全部 P0/P1 通过，可关闭 | `/issues-visual-run` 通过时 | — |
 | `visual-test:blocked` | `EF4444` 红 | 环境不通 / 模板填不全 | `/issues-visual-run` 阻塞时 | 开发者澄清后**同时加回 `visual-test:pending`**（同上，没有 pending 永远不被接单） |
@@ -118,7 +118,7 @@ gh label create "duplicate"          --color D1D5DB --description "重复 issue,
 gh label create "agent-timeout"      --color EF4444 --description "处理超时"                 --repo $REPO
 gh label create "cannot-reproduce"   --color DC2626 --description "复现失败 ≥ 3 次"           --repo $REPO
 # 视觉验收
-gh label create "visual-test:pending"   --color FBBF24 --description "执行者订阅：接单中"           --repo $REPO
+gh label create "visual-test:pending"   --color FBBF24 --description "等待手动执行"           --repo $REPO
 gh label create "visual-test:reviewing" --color 3B82F6 --description "已接单，等待开发者回应"        --repo $REPO
 gh label create "visual-test:passed"    --color 10B981 --description "全部 P0/P1 通过，可关闭"      --repo $REPO
 gh label create "visual-test:blocked"   --color EF4444 --description "环境/需求阻塞，需澄清"        --repo $REPO
@@ -313,7 +313,7 @@ v0.1 → v1.0 收敛的执行侧共识（实现见 `create-visual-test-to-kb/scr
   - #605 元 issue 创建（含模板 v0.1 + 协议正文）
   - 自动化 issue Agent 加跳过规则
   - 用户决议："保留 10 条硬约束"、"用 label 触发不依赖 @-mention"、"先开元 issue 不动 `.github/`"
-- **Phase 1 进行中**：等 24h 视觉测试 Agent 上线 + 订阅 `visual-test:pending` label
+- 早期设想的全天订阅尚非现行协议。按 §0 手动运行，标签只表明队列状态。自动调度或多实例并发需要重新设计接单、幂等和崩溃恢复。
 - **Phase 3 计划**：模板稳定后固化为 `.github/ISSUE_TEMPLATE/visual-test.yml`，本文件 §5 改为引用
 
 ---

@@ -22,14 +22,15 @@ Phase 2 开头那段（`--check-shallow-only`，退出码 `0` 放行 / `2` 先�
 > 4. 不做时区换算，不再用 `--since/--until` 作为最终边界判断
 
 ```bash
-DEFAULT_BRANCH=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')
-DEFAULT_BRANCH=${DEFAULT_BRANCH:-main}
+# 前置条件见 SKILL.md 纪律 2。只读场景不能为统计更新当前仓库。
+: "${BASELINE_SHA:?缺少核实过的远端主干提交}"
+set -o pipefail
+REPORT_TMP=$(mktemp -d) || exit 1
+COMMITS_FILE="$REPORT_TMP/weekly-commits.tsv"
+PRS_FILE="$REPORT_TMP/weekly-prs.tsv"
 
-COMMITS_FILE=/tmp/weekly-commits.$$.tsv
-PRS_FILE=/tmp/weekly-prs.$$.tsv
-
-git log "$DEFAULT_BRANCH" --format="%cd\t%H\t%an\t%s" --date=short | \
-  awk -F '\t' -v s="$MONDAY" -v e="$SUNDAY" '$1 >= s && $1 <= e' > "$COMMITS_FILE"
+git log "$BASELINE_SHA" --format="%cd%x09%H%x09%an%x09%s" --date=short | \
+  awk -F '\t' -v s="$MONDAY" -v e="$SUNDAY" '$1 >= s && $1 <= e' > "$COMMITS_FILE" || exit 1
 ```
 
 ## 2.1 提交总量
@@ -41,26 +42,16 @@ cut -f1,2,4 "$COMMITS_FILE"
 
 ## 2.2 去重文件/行数统计
 
-> **绝对禁止使用 `git log --shortstat` 逐条累加！**
->
-> 该方式会导致被多次提交修改的文件和行数被重复计算，产生严重膨胀的数字。
-> 本仓库为 shallow clone（`.git/shallow` 含 9 个边界提交），膨胀更为极端。
->
-> **实际案例**：W06 真实净变更为 +53K 行，但累加 shortstat 得到 +2.3M 行（膨胀 44 倍）。
+使用首尾提交间的一次净差分。按提交累加 `--shortstat` 会重复计算同一文件和行。
 
-**正确做法** — 使用 `git diff --shortstat` 在首尾提交之间做一次性差分：
+仅有真实提交时做净差分。首条为根提交时核实后与空树对比。无法读取父提交时按 [边界处理](edge-cases.md) 补齐历史或标记统计缺口。
 
 ```bash
 FIRST_COMMIT=$(tail -n 1 "$COMMITS_FILE" | cut -f2)
 LAST_COMMIT=$(head -n 1 "$COMMITS_FILE" | cut -f2)
 
-# 尝试包含第一个提交的变更 (FIRST^..LAST)
-STATS=$(git diff --shortstat "$FIRST_COMMIT^..$LAST_COMMIT" 2>/dev/null)
-if [ $? -ne 0 ]; then
-  # 浅克隆边界：第一个提交的 parent 不可达，退而使用 FIRST..LAST
-  STATS=$(git diff --shortstat "$FIRST_COMMIT..$LAST_COMMIT")
-  # 注意：此方式少算第一个提交的变更，误差通常可忽略
-fi
+# 失败或未知历史须查清原因，不能把失败当作零改动。
+STATS=$(git diff --shortstat "$FIRST_COMMIT^..$LAST_COMMIT") || exit 1
 
 echo "$STATS"
 # 输出格式: "325 files changed, 37362 insertions(+), 5449 deletions(-)"
@@ -76,7 +67,7 @@ echo "$STATS"
 >
 > 1. 只取 `base = DEFAULT_BRANCH` 且 `merged = true` 的 PR
 > 2. 对每个 PR，取其最终落地主干的 SHA（优先 `merge_commit_sha`）
-> 3. 用本地 `git show -s --format="%cd" --date=short <sha>` 判定是否属于 `MONDAY ~ SUNDAY`
+> 3. 按纪律 3 检查落地 SHA 是否在锁定基线内。用本地 `git show -s --format="%cd" --date=short <sha>` 判定是否属于 `MONDAY ~ SUNDAY`
 
 ```bash
 # 建议优先使用 GitHub MCP / gh / GitHub API 获取：
@@ -87,15 +78,15 @@ echo "$STATS"
 # - pr.merge_commit_sha
 #
 # 然后对每个候选 PR 执行：
-git show -s --format="%cd\t%H\t%s" --date=short "$LANDING_SHA"
+git show -s --format="%cd%x09%H%x09%s" --date=short "$LANDING_SHA"
 ```
 
 **Step 1 fallback — 如果拿不到 GitHub 元数据，再退化为主干 first-parent merge commits**：
 
 ```bash
-git log "$DEFAULT_BRANCH" --first-parent --merges --format="%cd\t%H\t%s" --date=short | \
+git log "$BASELINE_SHA" --first-parent --merges --format="%cd%x09%H%x09%s" --date=short | \
   awk -F '\t' -v s="$MONDAY" -v e="$SUNDAY" \
-    '$1 >= s && $1 <= e && $3 ~ /^Merge pull request #[0-9]+ /' > "$PRS_FILE"
+    '$1 >= s && $1 <= e && $3 ~ /^Merge pull request #[0-9]+ /' > "$PRS_FILE" || exit 1
 ```
 
 **Step 2 — 获取 PR 列表**：

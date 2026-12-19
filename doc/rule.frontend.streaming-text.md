@@ -29,8 +29,8 @@
 | 流式中途的 Markdown 补全 | `prd-admin/src/components/streaming/streamingMarkdown.ts` |
 | 渲染器身份稳定的参考实现与守卫 | `prd-admin/src/components/file-preview/MarkdownViewer.tsx` |
 | 光标 | `prd-admin/src/components/streaming/MapCursor.tsx` |
-| AI 预览弹窗 | `prd-admin/src/components/ai-preview/AiPreviewModal.tsx` |
-| 前端流式状态 | `prd-admin/src/hooks/useAiPreviewStream.ts` |
+| AI 预览弹窗 | `prd-admin/src/components/streaming/AiPreviewModal.tsx` |
+| 前端流式状态 | `prd-admin/src/lib/useAiPreviewStream.ts` |
 | 后端 SSE 写入 | `AiStreamingHelpers.WriteSseStreamAsync` |
 
 调用方只需传两样：**累计到目前为止的全文**与**是否还在流式中**，是否按 Markdown 渲染另给一个开关。

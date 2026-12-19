@@ -1,16 +1,17 @@
 ---
 paths:
-  - "cds/src/**/*.ts"
+  - "cds/src/{routes,services}/bridge.ts"
+  - "cds/src/widget-script.ts"
+  - "cds/tests/**/*bridge*.test.ts"
+  - "doc/design.page-agent.bridge.md"
 ---
 
 # Page Agent Bridge 操作规范
 
-**一句话**：用 CDS Bridge 操作预览页面时：分支 id 放 URL、每条命令必须带中文 description、页面内跳转只能用 spa-navigate（否则登录态会丢）。
-**什么时候撞上**：要用 Bridge 驱动页面做验收或排障时（该能力目前默认关闭，主要作历史兼容参考）。
+**一句话**：Bridge 发送命令时分支 ID 放 URL，命令带中文 description，登录后用 spa-navigate 保留页面状态。
+**什么时候撞上**：排查历史 Bridge 兼容问题，或已确认功能启用且获准用 Bridge 操作指定分支时。
 
-> 暂停状态（2026-05-28）：Bridge HTTP 轮询已默认关闭，`CDS_BRIDGE_ENABLED=1` 才会恢复。Agent 不应再把 Bridge 作为默认页面验收/操作手段；本规则只作为历史兼容和故障定位参考。
-
-Agent 通过 CDS Bridge 操作预览页面时的强制规则。
+Bridge HTTP 轮询默认关闭。核对实际配置和 `CDS_BRIDGE_ENABLED=1` 的生效状态。未启用时不得为验收自行开启。默认页面验收走 [AGENTS.md §8](../../AGENTS.md) 的真实入口与证据链。
 
 ## 端点 URL 规约（2026-04-19 核对)
 

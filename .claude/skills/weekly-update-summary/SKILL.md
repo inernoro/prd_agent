@@ -1,13 +1,15 @@
 ---
 name: weekly-update-summary
-description: 'Generates business-facing weekly project reports for executives, product managers and business owners. Aggregates git history with this week''s daily reports, CDS acceptance verdicts, defect ledger and production releases, then produces a structured Chinese-language weekly report (business value, quality gate, daily trail, evidence links, next-week priorities) saved to doc/report.YYYY-WXX.md and published as a weekly magazine edition. Trigger words: "生成周报", "写周报", "weekly report", "本周总结".'
+description: "用户要求 /weekly、生成周报、写周报、weekly report 或项目本周总结时，按主干与六类事实制作业务周刊。按授权分别交付草稿、落盘、归档和分享。发版与碎片归并另行处理。"
 ---
 
 # 自动化周报生成
 
 > **版本**：v2.0.0 | **状态**：已落地 | **触发**：`/weekly`、"生成周报"、"写周报"、"weekly report"、"本周总结"
 
-把一周内**本项目产生的全部事实**（git 提交与 PR、每日日报、验收结论、缺陷台账、线上发布）聚合成一份**面向老板 / 产品经理 / 业务经理**的周报。
+从本项目主干与六类关联事实生成面向负责人、产品和业务经理的周报。
+
+**交付范围** 只要求内容或草稿时，在对话交付所需版本，不改仓库或知识库。明确要求落盘才写对应底稿与双索引。向知识库发布、覆盖同周条目、清理重复项、生成分享链、发通知与发布海报分别按本次委托或已配置任务的实际权限执行。只读时不为补历史改变当前仓库，无法核实基线时标明缺口，不能发布不完整统计。仅向获准的读者提供已有深链。
 
 ## 读者是谁（决定一切写法，v2 最重要的一条）
 
@@ -35,66 +37,29 @@ description: 'Generates business-facing weekly project reports for executives, p
 2. 统一使用 **提交时间**（`%cd`）并配合 `--date=short` 输出 `YYYY-MM-DD`
 3. 只按这个日期文本过滤：`$1 >= MONDAY && $1 <= SUNDAY`
 4. **不要**再用 `--since/--until` 做最终统计判断
-
 ```bash
-git log "$DEFAULT_BRANCH" --format="%cd\t%H\t%an\t%s" --date=short | \
+: "${BASELINE_SHA:?按纪律 2 先锁定统计基线}"
+git log "$BASELINE_SHA" --format="%cd%x09%H%x09%an%x09%s" --date=short | \
   awk -F '\t' -v s="$MONDAY" -v e="$SUNDAY" '$1 >= s && $1 <= e'
 ```
 
 ### 纪律 2：统计基线必须是 `origin/<DEFAULT_BRANCH>`，不是本地分支也不是 HEAD
 
-> **根因案例 v1**：`--all` 会把未合并分支、WIP merge、临时调试分支和历史噪声一起统计进去，导致"研发活动周报"和"主干落地周报"混淆。
->
-> **根因案例 v2（2026-06-07）**：上周 EtJga 分支当天写 W22 周报时，技能跑在该分支 checkout 上，`git log "$DEFAULT_BRANCH"` 用了本地 `main`（未 fetch 最新）/ 或当前 checkout 的 EtJga 分支，结果把 EtJga 分支独有的 #663 / #668 / #669 / #673 / #674 / #681 / #683 / #687 / #698 等"未合 main"的 PR 全算进了 W22 主干，导致同一周（W22）由两次 session 跑出**192 提交 / 33 PR vs 250 提交 / 24 PR**两套不一致结果。
+主干统计只计入已落地的提交。先从项目配置或远端默认分支信息核实 `DEFAULT_BRANCH`，变量只含分支名。只读场景使用已有的可核验历史，必要时在仓库外隔离副本中补历史。没有同步授权时不更改当前仓库的远端跟踪引用。已获准同步时先更新目标主干并检查返回码，确认其 SHA 与远端匹配。
 
-**正确做法**：
-1. **检测默认主干分支**：
-   ```bash
-   DEFAULT_BRANCH=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')
-   DEFAULT_BRANCH=${DEFAULT_BRANCH:-main}
-   ```
-2. **强制 fetch 一次**（无网络重试 4 次指数退避，参考 git-fetch/pull 规则）：
-   ```bash
-   git fetch origin "$DEFAULT_BRANCH" --quiet
-   ```
-3. **所有后续 `git log` / `git diff` / `git show` 必须以 `origin/$DEFAULT_BRANCH` 为基线**，不允许使用 `$DEFAULT_BRANCH`（本地分支）/ `HEAD` / 当前 checkout 分支：
-   ```bash
-   # 正确
-   git log "origin/$DEFAULT_BRANCH" --format="%cd%x09%H%x09%an%x09%s" --date=short
+```bash
+# 仅在已核实远端、主干和历史深度后固定基线。后续统计全程使用同一提交。
+: "${DEFAULT_BRANCH:?缺少已核实的默认分支名}"
+BASELINE_SHA=$(git rev-parse --verify "refs/remotes/origin/$DEFAULT_BRANCH^{commit}") || exit 1
+```
 
-   # 错误（用本地分支，可能落后于远端 / 用错分支）
-   git log "$DEFAULT_BRANCH" ...
-   git log main ...
-   git log ...   # 默认走 HEAD
-   ```
-4. **禁止** `git log --all ...`
-5. **判定脚本**（生成报告前自查）：
-   - 我执行了 `git fetch origin <DEFAULT_BRANCH>` 吗？
-   - 我所有 `git log` / `git diff` 都加了 `origin/` 前缀吗？
-   - 我手头的 `origin/main` HEAD commit 与远端最新一致吗？（再 fetch 一次比对 SHA）
-6. **冷启动场景**：在浅克隆（shallow clone）下，PR 的 merge commit 父级可能未拉取，需要 `git fetch origin --deepen=500` 或更多直到能解析所有 W 内 PR 的 `merge_commit_sha^`
-7. **浅克隆现在由采集器自己挡**（2026-09-07 落地）：`collect_week_context.py` 启动即断言
-   `git rev-parse --is-shallow-repository`，是浅克隆就 **exit 2** 并打印修法，不再往下采。
-   确有理由在浅克隆上采集时加 `--allow-shallow` 显式放行，此时报告必须注明数字为下限。
-   采集结果里多一段 `repoDepth` 记录本次判定。
+`git log`、`git diff` 和 `git show` 以该提交及其已验证的历史为准。不能用当前工作分支、本地同名分支或 `--all` 汇总活动。跨分支查找旧周报仅限纪律 7 的历史对照。
 
-   **闸有两个调用点，同一份判据**：Phase 2.0 用 `--check-shallow-only` 在 git 统计之前先过一次
-   （否则 2.0-2.6 已经按截断值算完，闸再红也来不及）；Phase 2.7 正式采集时再自动过一次兜底。
-   两处走的都是脚本里那一个 `assert_not_shallow()`，不另写第二份判据。**2.0 红过就得从 2.0 整段
-   重跑**——`--unshallow` 补的是本地历史，不会回头改写你已经记下的数字。
+浅克隆会截断 PR 父提交。采集器 `collect_week_context.py` 检查历史深度。已知浅克隆返回 2，深度未查明返回 3。需要补历史时先确认环境允许，再按 Phase 2 复核。只有明确要求 `--allow-shallow` 才能采集下限，须在报告标明。
+采集结果的 `repoDepth` 记录深度判定。
 
-   **2.0 的退出码三分 + 默认拒绝**：`0` 查过没问题 / `2` 查明是浅克隆 / `3` **没查成**（深度未知）／
-   其余一律当作「闸没跑起来」拒绝。放行的出口只有 `0` 一个，「没查成」和「没跑成」都不许当「没问题」。
-   `2` 那条补救分支跑完 `--unshallow` 后**必须重新问一次闸**——`--unshallow` 会因离线 / 鉴权 / 网络
-   失败，拿「补救命令跑过了」当「问题已解决」，等于又开了一个静默放行的口子。`--allow-shallow` 是唯一的显式担责开关，两个调用点
-   都认它。**两处对「没查成」的处理有意不同**：2.0 硬失败（它守的 2.0-2.6 全是深度敏感的 git 统计），
-   2.7 只警告并把判定写进 `repoDepth`（采集器自己那六段数据不依赖仓库深度，在这里也硬失败只会
-   让老 git 环境连不相干的数据都采不到）。
+Phase 2.0 在 Git 统计前执行 `--check-shallow-only`，只有 0 放行。补全历史后必须重新检查，并从 2.0 整段重算。Phase 2.7 的关联资料采集共用判定函数，在深度未知时只告警并记入 `repoDepth`，不能据此回推 Git 统计有效。
 
-   **为什么把它写进脚本而不是写进本文档**：W33 / W34 / W35 / W36 连续四周踩同一个坑——
-   容器里的 clone 只有几百个提交，提交数与逐日分布安静地少算约 11%，事后靠人工发现再
-   `git fetch --unshallow` 重算。每一期报告的正文都写下了「下期应该断言」，四期无一执行。
-   写进报告正文的待办没人执行，写进采集脚本才拦得住：采集是所有数字的唯一入口。
 ### 纪律 3：PR 边界按"本周实际落地 origin/<DEFAULT_BRANCH> 的 PR"判断，不按 PR 编号连续段、不信 GitHub `mergedAt`
 
 > **根因案例 v1**：本仓库存在"低编号 PR 晚于高编号 PR 合并"的情况。如果用 `#FIRST ~ #LAST` 当周边界，会把跨周 PR 和下周 PR 一起卷进来。
@@ -105,17 +70,23 @@ git log "$DEFAULT_BRANCH" --format="%cd\t%H\t%an\t%s" --date=short | \
 
 **正确做法**：
 1. **PR 身份**：先用 GitHub API 拿候选 PR 列表（`base = DEFAULT_BRANCH` 且 `merged = true`）
-2. **二次校验**：对每个候选 PR，用 `git log "origin/$DEFAULT_BRANCH" --grep="#<PR_NUM>" --format="%H"` 或解析 PR 的 `merge_commit_sha` 在 `origin/$DEFAULT_BRANCH` 上是否可达：
+2. **二次校验**：核实 PR 最终落地提交在本轮主干基线上的可达性。仅退出码 1 表示非祖先。命令失败、未知对象或历史不足保留为待核。
    ```bash
-   git merge-base --is-ancestor "$MERGE_SHA" "origin/$DEFAULT_BRANCH" && echo "yes" || echo "no"
+   if git merge-base --is-ancestor "$MERGE_SHA" "$BASELINE_SHA"; then
+     echo "已在本次主干历史内"
+   else
+     rc=$?
+     [ "$rc" -eq 1 ] || exit "$rc"
+     echo "本次基线不可达"
+   fi
    ```
-   `no` = 这个 PR 没真正落到主干，**不计入**
+   已确认不在本轮基线内的 PR 不计入。
 3. **周归属**：以**本地 `origin/$DEFAULT_BRANCH` 上 merge commit 的 `%cd --date=short`** 为准（不是 GitHub mergedAt）：
    ```bash
    git show -s --format="%cd" --date=short "$MERGE_SHA"
    ```
 4. 同时覆盖三种落地方式：merge commit / fast-forward merge / rebase merge / squash merge
-5. 只在 GitHub API 完全不可用时，才退化为 `git log "origin/$DEFAULT_BRANCH" --first-parent --merges`
+5. 只在 GitHub API 完全不可用时，才退化为 `git log "$BASELINE_SHA" --first-parent --merges`
 6. 附录列出**本周实际 PR 集合**，每条带 PR 号 + 本地 commit date + 标题
 7. 头部和附录标题**不要**再写 `#FIRST ~ #LAST`
 8. **判定脚本**（生成报告前自查）：
@@ -147,9 +118,7 @@ git log "$DEFAULT_BRANCH" --format="%cd\t%H\t%an\t%s" --date=short | \
 
 ### 纪律 5：先列脉络确认，再写完整报告
 
-> **根因案例**：直接生成完整报告，脉络分组有误，修改成本高。先列脉络候选让用户确认，一次通过。
-
-**正确做法**：完成数据收集和 PR 深读后，**必须先向用户展示重大脉络候选列表**，等用户确认后再生成完整报告。
+首次形成脉络或范围出现实质变化时，先向用户展示重大脉络候选列表，确认后再写完整报告。已确认的脉络直接沿用，不重复确认。仅润色指定段落时保留既定分组。自动运行的适用条件见 4.1。
 
 输出格式：
 ```
@@ -185,7 +154,7 @@ git log "$DEFAULT_BRANCH" --format="%cd\t%H\t%an\t%s" --date=short | \
 
 ### 纪律 8：读者交付默认 html 周刊版，doc/ 的 md 是机器底稿
 
-周报有两个产物，职责不同、**都要产出**：
+完整周报保留两个同源版本，分别按交付范围保存。只请求草稿或摘要时按需交付内容。
 
 | 产物 | 模板 | 去向 | 角色 |
 |------|------|------|------|
@@ -198,14 +167,7 @@ html 周刊版硬约束（publish.py `--report-html` 发布前校验，与日报
 - **必带 `<meta viewport>`**：否则移动端按 980px 桌面视口缩放、整页变小
 - **禁 `data:image`**：插图一律内联 `<svg>`、图表纯 CSS
 - **`<a href>` 导航链接允许**（不是加载型资源）：日报深链与验收报告深链都靠它，是 v2 的关键载体
-- **每个 `<a href>` 必须带 `target="_blank" rel="noopener noreferrer"`**（血泪，2026-07-29）：
-  知识库把正文渲染在**自增高的 sandbox iframe** 里（`FilePreview.tsx`，父页用 ResizeObserver
-  持续把 iframe 高度跟内容同步）。链接若不开新标签，点击会**在这个 iframe 内导航**到整个 MAP SPA，
-  而 SPA 是 `100vh` 布局——内容高度反过来依赖 iframe 高度，与自增高逻辑互相喂高，
-  ResizeObserver 每帧触发一次，主线程被打满，**整页卡死**（用户实测控制台 210 条
-  `ResizeObserver loop completed with undelivered notifications`，间隔 16ms）。
-  阅读器侧已加父页点击拦截兜底（`FilePreview` 一律新标签打开），但**生成端仍必须写 target**：
-  周刊在知识库之外（分享页、下载后本地打开）没有那层兜底。
+- **每个 `<a href>` 必须带 `target="_blank" rel="noopener noreferrer"`**，防止自增高的 sandbox iframe 内加载整站导致反复调整高度。分享页和本地阅读也需要这一保护。
 - 版式即「米多智能体周刊」（刊系归属见 `.claude/rules/report-design-system.md`）。**v2 章节顺序**：刊头 + 期号 dateline + 统计基线行 + 封面故事 + **质量闸**（四宫格 + 类别拆分表 + 未通过清单 + 提醒 callout）+ **业务价值看板**（`.cap` 卡片，六段式 + 用量口径行）+ **团队与用量**（四宫格 + 关注项表 + 上线→采用表）+ 一周脉络（逐日挂日报深链）+ 上周方向落地对照 + 下周优先级三卡 + **术语表** + 附录 A 验收表 + 附录 B PR 表 + 附录 C 工程数据页脚
 - verdict 三色是 v2 新增语义色，勿改：`--green` 通过 / `--amber` 有条件通过 / `--red` 未通过
 - 内容与 md 底稿同源同数（纪律 5：数字全部来自 git 与 Phase 2.7 采集器），格式只改皮不改骨
@@ -224,43 +186,30 @@ html 周刊版硬约束（publish.py `--report-html` 发布前校验，与日报
 - [ ] **每条能力条目都有用量口径行**，且 token 前缀是 llm/route/dim/none 之一（写 `none:` 也算写了）
 - [ ] baseline 行含统计基线 SHA + 采集时间 + **六源可用性说明**；触发纪律 3.5/7 时追加基线漂移 / 历史版本对照行
 
-- 发布命令（复用日报发布脚本的刊系参数）：
+- 以下仅适用于已授权的完整发布。先核对目标环境、受权身份、同周条目与既有分享范围。`publish.py` 会尝试生成持链可读的单篇分享，`--replace-same-date` 还可能清理重复旧项。若超出授权，改用经核验可满足范围的接口或保留草稿并报告，不能靠省略参数或事后撤销控制权限。示例中的 `MAP_CDS_MAIN_HOST`、`MAP_USERNAME` 只取已核定目标和被授权身份，不使用默认代办身份。
 
 ```bash
-# BASELINE_SHA 必须在这里先取值 —— 它就是报告头部「统计基线」那个 SHA，同一个值两处用。
-# 不先赋值直接引用，shell 会展开成空串，而 publish.py 对 weekly-report 允许空 --last-commit
-# 且只打一行告警，于是「发布成功但元数据没写上」，看不出问题（Codex #1319 P1）。
-BASELINE_SHA=$(git rev-parse "origin/${DEFAULT_BRANCH}")
+# BASELINE_SHA 取自统计时已锁定的远端主干提交，发布前再次核对与刊头一致。
+: "${REPORT_TMP:?缺少任务目录}"
+: "${BASELINE_SHA:?缺少统计基线}" "${MAP_CDS_MAIN_HOST:?缺少目标}" "${MAP_USERNAME:?缺少授权身份}"
 
 python3 .claude/skills/daily-report-summary/reference/publish.py \
-  --base https://main-prd-agent.miduo.org \
-  --impersonate inernoro \
+  --base "$MAP_CDS_MAIN_HOST" \
+  --impersonate "$MAP_USERNAME" \
   --title "周报-${ISO_YEAR}-W${WEEK_NUM}-本周纵深" \
   --daily-date "${MONDAY}" \
-  --report-html /tmp/weekly-${ISO_YEAR}-W${WEEK_NUM}.html \
+  --report-html "$REPORT_TMP/weekly-${ISO_YEAR}-W${WEEK_NUM}.html" \
   --store "周报知识库" --kind weekly-report --tags "周报,本周纵深" \
   --replace-same-date \
   --last-commit "${BASELINE_SHA}"
 # --replace-same-date：同一周重跑（补数据 / 改结论 / 修错字）时**原地更新**那条，
 #   不叠第二篇。缺了它，每重跑一次就在库里多一条同周周刊，读者不知道该信哪篇。
 #   匹配键是 dailyDate(=MONDAY) + kind(=weekly-report)，故只会命中同一周的周刊，不会误伤别周。
-#   这是本命令里**唯一有实际保护作用**的开关。
-# --last-commit：**只是出处记录（provenance），不是水位线**。周报侧目前没有任何消费方读它——
-#   `collect_week_context.py` 的 collect_prev_weekly 只返回上期标题与 entryId，
-#   唯一的水位线读取方 coverage_window.py 跑在**日报**的 store + kind 上。所以它今天的作用
-#   仅是「把这期基于哪个 SHA 算的」写进条目元数据备查，**不能**指望它让下期自动续采
-#   （Codex #1319 P2）。要真有续采能力，得先给周报侧接一个消费方，见 https://github.com/inernoro/prd_agent/blob/853023509128fb785541408fd88591db860ce9bf/doc/debt.acceptance-center-cds.md。
-# 无密钥 / 无文档空间时退化：加 --local --out <path>，落本地文件（仅自查，不算交付）
+# --last-commit 仅记周报出处，日报 coverage_window.py 才把它当作水位线。
+# 已授权仅本地保存时可使用 --local --out <path>，不能据此宣称已发布。
 ```
 
-> **为什么 `--replace-same-date` 必须写死在命令里**（2026-08-02 实测）：`publish.py` 的去重是
-> **opt-in**（`--replace-same-date` 是 `store_true`），日报技能的命令传了、周报技能的没传 ——
-> 同一条「重跑不叠篇」的规则在两处各写一遍然后漂移了（`predicate-and-wiring-discipline.md` 形状 3）。
-> 实测后果：W31 周刊发布后重跑一次，库里立刻多出一条同周周刊，只能手工 `DELETE /entries/{id}` 收拾。
-> **重跑是常态**（改结论、修错字、补元数据），所以它是默认必带，不是可选项。
->
-> **`--last-commit` 则不要夸大**：它今天只是出处记录，周报侧无人消费（见上方注释）。写它是为了
-> 日后接续采能力时有数据可用，以及排查「这期基于哪个 SHA 算的」；把它说成「防漏采」是无根之木。
+同周重跑按 `dailyDate=周一` 和 `kind=weekly-report` 定位。保留原链接，复查条目唯一性和正文。查不到原状态或存在无法安全清理的重复项时，保留现场并说明。
 
 ### 纪律 9：必须关联本周的每日日报（逐日，一天都不能少）
 
@@ -343,7 +292,7 @@ python3 .claude/skills/daily-report-summary/reference/publish.py \
 
 ## 触发词
 
-"生成周报" / "写周报" / "本周总结" / "周报" / "weekly report" / "weekly summary" / "上周总结"
+明确要求 `/weekly`、项目周报、指定周总结或业务周刊时使用。只问周报在哪里、查看已有版本、总结对话时，不启动完整采集或发布。
 
 ---
 
@@ -351,31 +300,16 @@ python3 .claude/skills/daily-report-summary/reference/publish.py \
 
 ### Phase 1: 确定目标周
 
-根据当前日期自动判断应该生成哪一周的周报。
+优先采用用户指定的目标周、日期范围或已配置任务的周期。未指定时沿用既定约定，周末取本周，周一取上周，周二到周五在上下文仍无法确定目标周时询问。已知任意一个目标周内的日期 `TARGET_DATE` 就可以确定范围，按报告约定的日期口径与 ISO 周计算。下例使用 GNU date。
 
 ```bash
-DOW=$(date +%u)   # 1=周一 ... 7=周日
-TODAY=$(date +%Y-%m-%d)
-```
-
-**判断规则**：
-- 周六 (6) 或周日 (7)：生成**本周**周报
-- 周一 (1)：生成**上周**周报
-- 周二到周五 (2-5)：询问用户要生成本周还是上周
-
-**计算周范围**：
-
-```bash
-if [ "$DOW" -ge 6 ]; then
-  MONDAY=$(date -d "$TODAY - $((DOW - 1)) days" +%Y-%m-%d)
-elif [ "$DOW" -eq 1 ]; then
-  MONDAY=$(date -d "$TODAY - 7 days" +%Y-%m-%d)
-fi
-
-SUNDAY=$(date -d "$MONDAY + 6 days" +%Y-%m-%d)
+: "${TARGET_DATE:?缺少目标周日期}"
+DOW=$(date -d "$TARGET_DATE" +%u) || exit 1
+MONDAY=$(date -d "$TARGET_DATE - $((DOW - 1)) days" +%Y-%m-%d) || exit 1
+SUNDAY=$(date -d "$MONDAY + 6 days" +%Y-%m-%d) || exit 1
 WEEK_NUM=$(date -d "$MONDAY" +%V)
 ISO_YEAR=$(date -d "$MONDAY" +%G)
-
+PREV_WEEK_HINT=$(date -d "$MONDAY - 7 days" +%G-W%V)
 REPORT_FILE="doc/report.${ISO_YEAR}-W${WEEK_NUM}.md"
 ```
 
@@ -383,56 +317,17 @@ REPORT_FILE="doc/report.${ISO_YEAR}-W${WEEK_NUM}.md"
 
 ---
 
-### Phase 1.5: 检查历史空缺周次（盲区补丁）
+### Phase 1.5: 检查历史空缺周次
 
-> **背景**：2026-05-09 用户反馈 "17、18 不见了"——周报技能 Phase 1 只算"本周该不该写"，不查 doc/report.* 找最近一份，导致 W17 W18 连续两周空缺没人察觉。本阶段强制扫描最近 6 周，发现空缺主动询问用户。
+制作完整周报时核对目标周及之前 5 周是否各有对应 `doc/report.YYYY-WXX.md`，用 ISO 年和周号跨年查找。报告实际扫描结果。历史缺口单列，列出可以全部补齐、选择部分或只做本周的选项，按已确认范围处理。没有补齐授权时继续完成目标周，不因历史缺口搁置或扩大本次任务。只做草稿时不改索引、不提交。
 
-#### 1.5.1 扫描最近 6 周
-
-```bash
-# 列出 doc/report.YYYY-WXX.md 已存在的周次
-ls doc/report.*.md 2>/dev/null | grep -oE 'report\.[0-9]{4}-W[0-9]{2}' | sort -u > /tmp/existing_weeks.txt
-
-# 计算最近 6 周（包括目标周）应有的周次
-for i in 0 1 2 3 4 5; do
-  CHK_DATE=$(date -d "$MONDAY - $((i * 7)) days" +%Y-%m-%d)
-  CHK_YEAR=$(date -d "$CHK_DATE" +%G)
-  CHK_WEEK=$(date -d "$CHK_DATE" +%V)
-  echo "report.${CHK_YEAR}-W${CHK_WEEK}"
-done | sort -u > /tmp/expected_weeks.txt
-
-# 找出空缺
-comm -23 /tmp/expected_weeks.txt /tmp/existing_weeks.txt > /tmp/missing_weeks.txt
-```
-
-#### 1.5.2 处理空缺
-
-如果 `/tmp/missing_weeks.txt` 非空（且不只包含本次目标周）：
-
-```
-检测到最近 6 周内有 N 个周报空缺：
-- report.2026-W17（2026-04-20 ~ 2026-04-26）
-- report.2026-W18（2026-04-27 ~ 2026-05-03）
-
-是否在生成本周（W19）周报的同时补齐这些空缺？
-[Y] 全部补齐（推荐，每周一次性同步）
-[N] 只生成本周
-[S] 选择性补齐（让我选）
-```
-
-**选择 Y 时**：用并行子智能体逐周补齐（每周走完整 Phase 2-5 流程），最后由父智能体统一同步索引 + commit。
-
-**选择 N 时**：跳过补齐，但在最终输出里**显式提醒** "本次只生成 W19，历史 W17/W18 仍空缺，建议下次手动跑 `/weekly` 补齐"。
-
-#### 1.5.3 不要静默跳过
-
-**禁止**没有发现空缺就跳过；必须在输出里说一句"已扫描最近 6 周，无空缺"或"发现 N 个空缺，已按用户选择处理"。让用户知道这个盲区已被覆盖。
+获准补齐时，逐周复用 Phase 2–5 的数据和证据标准，再统一核对本次获准写入的文件和索引。已有同周稿件先按纪律 7 比对，覆盖、发布、分享分别核验。
 
 ---
 
 ### Phase 2: 数据收集
 
-依次执行 6 组 git 命令收集原始数据 → 见 [reference/data-collection.md](reference/data-collection.md)
+按 [数据收集](reference/data-collection.md) 核实提交量、净变更、PR、贡献者、类型与每日分布。下方含 fetch 的补救代码仅用于允许补齐历史的工作区。只读时仅做深度检查，改用已授权的隔离副本取证，不能向当前检出写入。
 
 **开跑前先过浅克隆闸（必须在 2.0 那条 `git log` 之前）**：2.0-2.6 全部是 git 统计，浅克隆会让它们
 安静地少算。闸放在 Phase 2.7 的采集器里太晚——那时候提交数、逐日分布已经按截断值算完了。
@@ -481,7 +376,7 @@ fi
 | 步骤 | 目的 | 关键点 |
 |------|------|--------|
 | 2.0 | 边界准备 + **浅克隆闸** | 默认主干 + `MONDAY/SUNDAY` 日期字符串；**闸必须排在这一步的 `git log` 之前**；退 2 就先 unshallow 再从 2.0 整段起跑 |
-| 2.1 | 提交总量 | `git log "$DEFAULT_BRANCH" --date=short` + 日期文本过滤 |
+| 2.1 | 提交总量 | `git log "$BASELINE_SHA" --date=short` + 日期文本过滤 |
 | 2.2 | 去重文件/行数 | 禁止 `--shortstat` 累加，用 `git diff --shortstat FIRST^..LAST` |
 | 2.3 | PR 列表与深读 | 只取本周实际 merge 到主干的 PR |
 | 2.4 | 贡献者统计 | 从本周 commit 集合提取 author |
@@ -492,14 +387,17 @@ fi
 
 ### Phase 2.7: 采集关联产物（日报 / 验收 / 缺陷 / 发布 / 团队 / 采用）—— v2 新增，不可跳过
 
-git 只知道代码，回答不了纪律 9/10/12 的问题。本阶段用采集器把另外五类事实拉齐：
+补充日报、验收、缺陷、发布、团队与采用情况。先核实目标主机、实际授权身份和 CDS 项目标识。下面的变量由当前任务提供，不使用脚本内置的示例身份、项目或地址。代表他人查询须另有授权。凭据仅由受信环境提供，日志和报告不得输出未脱敏的访问链接。
 
 ```bash
+: "${REPORT_TMP:?沿用采集阶段的任务目录}"
 python3 .claude/skills/weekly-update-summary/scripts/collect_week_context.py \
+  --base "${MAP_CDS_MAIN_HOST:?缺少目标}" --impersonate "${MAP_USERNAME:?缺少授权身份}" \
+  --project "${PROJECT_ID:?缺少当前项目}" \
   --week-start "$MONDAY" --week-end "$SUNDAY" \
-  --prev-week-hint "${PREV_ISO_YEAR}-W$(printf '%02d' $PREV_WEEK_NUM)" \
+  --prev-week-hint "$PREV_WEEK_HINT" \
   --deeplinks \
-  --out /tmp/week-context-${ISO_YEAR}-W${WEEK_NUM}.json --human
+  --out "$REPORT_TMP/week-context-${ISO_YEAR}-W${WEEK_NUM}.json" --human
 ```
 
 **若 Phase 2.0 是靠 `--allow-shallow` 担责放行的，这条命令也必须带上 `--allow-shallow`**，否则采集器
@@ -534,14 +432,9 @@ python3 .claude/skills/weekly-update-summary/scripts/collect_week_context.py \
 ### Phase 3: 加载上周报告
 
 ```bash
-PREV_WEEK_NUM=$((10#$WEEK_NUM - 1))
-if [ "$PREV_WEEK_NUM" -lt 1 ]; then
-  PREV_ISO_YEAR=$((ISO_YEAR - 1))
-  PREV_WEEK_NUM=52
-else
-  PREV_ISO_YEAR=$ISO_YEAR
-fi
-PREV_FILE="doc/report.${PREV_ISO_YEAR}-W$(printf '%02d' $PREV_WEEK_NUM).md"
+# 从目标周周一回退 7 天得出 PREV_WEEK_HINT，兼容上年有 53 周的情形。
+: "${PREV_WEEK_HINT:?缺少上一周的 ISO 年与周号}"
+PREV_FILE="doc/report.$PREV_WEEK_HINT.md"
 ```
 
 如果 `$PREV_FILE` 存在：
@@ -577,11 +470,8 @@ v1 直接把 PR 按模块聚类就开写，产出的是工程视角。v2 必须�
      - `route:<归一化路由>` —— 该能力有页面入口，参数段写 `:id`（覆盖不打模型的功能）
      - `dim:<维度>` —— 走业务集合计数，取值 `docs` / `sites` / `reports` / `image-gen` / `workflows` / `defects`
      - `none:<原因>` —— 本就不产生产品内用量信号，原因限 `平台能力` / `研发流程` / `基础设施`
-   - **写 `none:` 不丢人，写错才丢人**。约 2/3 的能力条目（部署平台、模型网关、技能套装、验收体系）
-     本质上就没有产品内用量信号；不显式声明的话，它们会在采用率里静默消失，报表会系统性低估平台类工作。
-3. **向用户展示候选列表，等待确认后才进入 Phase 5**
-
-> **例外（自动运行）**：用户在触发时明确说了「不用问我 / 你觉得好就好 / 自动跑」，或本次为定时任务（scheduled task）自动触发时，跳过等待确认，直接进入 Phase 5，并在最终交付消息里说明「已按自动模式跳过脉络确认」。除此之外禁止跳过。
+   - 未产生产品内用量信号的条目须显式标 `none:` 并给出原因，避免平台类工作被遗漏。
+3. 首次选定脉络时按纪律 5 展示候选，待确认后进入 Phase 5。已有同一范围的确认时直接继续。用户明确委托自主选取，或已获授权的定时任务执行时按自动模式选择，并在交付时写明依据。脉络确认与发布权限分别核对。
 
 #### 分类与排序详细规则
 
@@ -591,10 +481,10 @@ v1 直接把 PR 按模块聚类就开写，产出的是工程视角。v2 必须�
 
 ### Phase 5: 生成报告
 
-两个产物都要生成（纪律 8）：
+按纪律 8 准备同源内容，以下路径用于已授权的完整落盘。
 
-1. **md 底稿**：使用模板生成完整报告，写入 `$REPORT_FILE` → 见 [reference/report-template.md](reference/report-template.md)
-2. **html 周刊版（读者交付）**：整页复制 [reference/report-template-html.html](reference/report-template-html.html)，用本周真实数据替换周次/统计/各栏目正文，落 `/tmp/weekly-{ISO_YEAR}-W{WEEK_NUM}.html`
+1. **md 底稿**：使用 [reference/report-template.md](reference/report-template.md) 生成，获准后写入 `$REPORT_FILE`，已有同周版本时先核对覆盖范围。
+2. **html 周刊版（读者交付）**：整页复制 [reference/report-template-html.html](reference/report-template-html.html)，用本周真实数据替换周次/统计/各栏目正文，落 本任务私有临时目录 `$REPORT_TMP/weekly-{ISO_YEAR}-W{WEEK_NUM}.html`
 
 #### v2 章节顺序（业务优先，两个产物同构）
 
@@ -616,18 +506,16 @@ v1 直接把 PR 按模块聚类就开写，产出的是工程视角。v2 必须�
 
 ---
 
-### Phase 5.5: 发布 html 周刊版到知识库
+### Phase 5.5: 按授权发布 html 周刊版
 
-按纪律 8 的发布命令调 `daily-report-summary/reference/publish.py`（`--store 周报知识库 --kind weekly-report`），**必带 `--replace-same-date` 与 `--last-commit`**（理由见纪律 8 的命令注释：前者防重跑叠篇，后者写水位线给下一期）。发布成功后记录分享链，Phase 6 一并输出。无密钥/环境不可达时退化 `--local` 并在输出里明确说明「周刊版未发布，仅 md 底稿落盘」。
-
-发布后自查一条：库里同一周的周刊**有且只有一条**。多于一条说明开关漏传，先删重复再交付——别把重复条目留给读者去猜哪篇是准的（这正是本周报自己在质量闸里点名的「重复归档」问题，技能自身不能犯）。
+仅在纪律 8 的发布条件满足时执行。核对实际条目、同周唯一性、基线 SHA 与获准分享的可读性。缺权限、密钥或环境不可用时明确未执行项。
 
 ---
 
 ### Phase 6: 输出与确认
 
-1. 将报告写入 `doc/report.{ISO_YEAR}-W{WEEK_NUM}.md`
-2. 向用户展示摘要：
+1. 写明实际交付状态，未落盘、未发布或未分享的字段省略或注明。以下为完整发布示例。
+2. 向用户展示摘要。
 
 摘要要按**业务读者**的口径给（先结论、先质量，后规模）：
 
@@ -656,7 +544,7 @@ v1 直接把 PR 按模块聚类就开写，产出的是工程视角。v2 必须�
 
 ### Phase 6.5: 定时任务模式下的通知纪律
 
-本技能常由定时任务无人值守触发。那种模式下，**整轮只发一条推送**：
+只有已获授权的定时通知才适用以下约定，尽量合并为一条。
 
 - 发在「出现了需要人拍板的事」那一刻，把当时已知的结论与最终状态一并写进去；
 - 合并成功、CI 变绿、评审收敛这类进度**本身不值得单独响一次**——它们只是过程；
@@ -664,70 +552,9 @@ v1 直接把 PR 按模块聚类就开写，产出的是工程视角。v2 必须�
   才允许追加第二条；
 - 整轮没有需要人决定的事，就**一条都不发**。
 
-> **背景**（2026-09-06 W36 那轮）：先在 PR 评审迭代期间发了一条（认证迁移 09-17 到期，
-> 有硬期限，该发），合并后又发了一条完成通知——第二条的绝大部分内容与第一条重复，
-> 唯一新信息是「已合并」。用户当场问「为什么要给我发 3 条信息？你处理了三次吗？」。
-> 通知是打断，重复的打断会累积成噪音，把真正该看的那条淹掉。
+### Phase 7: 已写入的周报同步索引
 
----
-
-### Phase 7: 同步文档索引
-
-周报生成后，**自动调用 `doc-sync` 技能（静默模式）**，将新增的周报文件同步到 `index.yml` 和 `guide.list.directory.md`。
-
-> 不需要用户确认，直接以静默模式执行。如果索引无变更，输出一行 `文档索引已是最新` 即可。
-
----
-
-### Phase 7.5: 归档本周 changelog 碎片到 CHANGELOG.md
-
-> **背景**：`changelogs/` 目录里每个 PR 提交时落一个碎片（CLAUDE.md 规则 4），原本只在 `release-version` 技能发版时才合并。但发版节奏 ≠ 周报节奏，过去出现过 19 天积压 353 个碎片的情况。本阶段把"归档"和"周报"对齐，杜绝积压。
->
-> **判定**：仅当 `changelogs/` 目录存在且至少有 1 个匹配 `^[0-9]{4}-[0-9]{2}-[0-9]{2}_*.md` 格式的碎片文件时执行；否则跳过本阶段。
-
-#### 7.5.1 预检（dry-run）
-
-```bash
-# 先 dry-run 显示将合并多少碎片，给用户一个数量预期
-bash scripts/assemble-changelog.sh --dry-run 2>&1 | head -3
-```
-
-如果脚本输出"没有碎片文件需要合并"，**跳过 7.5.2 / 7.5.3**，直接进 Phase 8。
-
-#### 7.5.2 真正合并
-
-```bash
-bash scripts/assemble-changelog.sh
-```
-
-脚本行为：
-1. 扫描 `changelogs/*.md`
-2. 按文件名日期分组
-3. 在 `CHANGELOG.md` 的 `## [未发布]` 段顶部插入 `### YYYY-MM-DD` 块（按日期降序）
-4. `git rm` 已合并的碎片文件
-
-#### 7.5.3 输出与提示
-
-合并完成后，向用户输出一行精简反馈：
-
-```
-已归档 N 个 changelog 碎片到 CHANGELOG.md [未发布]（待下次发版 promote 成正式版本号）
-```
-
-注意事项：
-- **不要 commit**：本阶段只修改文件，由用户/外层流程统一 commit（与 Phase 5 / Phase 7 输出一致）
-- **不要按周过滤**：当前 `assemble-changelog.sh` 是无差别合并所有积压。若想精确按本周过滤，需要先扩展脚本加 `--week-start` / `--week-end` 参数（属于未来优化，本阶段不做）
-- **静默模式**：用户没有要求时不要询问"要不要合并"，直接执行（碎片合并是无破坏性的，最坏情况也只是 [未发布] 段长一点）
-
-#### 7.5.4 例外情况
-
-| 场景 | 处理 |
-|------|------|
-| `scripts/assemble-changelog.sh` 不存在 | 跳过本阶段，不报错 |
-| `changelogs/` 目录不存在 | 跳过本阶段，不报错 |
-| `CHANGELOG.md` 不存在或没有 `## [未发布]` 标记 | 脚本会报错并退出 1，本阶段输出"changelog 合并失败：CHANGELOG.md 缺 [未发布] 标记，请人工检查"，继续 Phase 8 |
-| 当前在 detached HEAD 或 git rebase 进行中 | 跳过本阶段（避免污染 rebase 状态） |
-
+仅对本次已获准写入的周报用 [doc-sync](../doc-sync/SKILL.md) 对齐双索引，核对差异。周报只读取 changelog，不合并或删除碎片，不修改 CHANGELOG.md。归并属于独立授权的 [发版流程](../release-version/SKILL.md)。
 ---
 
 ### Phase 8: 建议用户去「AI 周报海报工坊」出海报（可选但推荐）

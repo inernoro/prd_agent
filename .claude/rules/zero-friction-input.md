@@ -1,14 +1,17 @@
 ---
 paths:
-  - "prd-admin/src/**/*.tsx"
+  - "prd-admin/src/**/*{Form,Input,Import,Upload,Editor,Setup,Settings,Config,Register,Connect,Create}*.tsx"
+  - "prd-admin/src/{pages,components}/{settings,model-manage,open-platform,config-management,channels,authz}/**/*.tsx"
+  - "cds/web/src/**/*{Form,Input,Import,Upload,Editor,Setup,Settings,Config,Register,Connect,Create,ProjectList}*.tsx"
+  - "cds/web/src/pages/{cds-settings,project-settings}/**/*.tsx"
 ---
 
 # 输入零摩擦原则
 
-**一句话**：能上传就别让用户手输，拿不准就上传和手输都给，别让人对着空白输入框发呆超过三秒。
-**什么时候撞上**：设计任何输入表单或数据导入入口。
+**一句话**：能复用现有文件就提供上传，需要手填时允许就地编辑，来源不确定时同时提供两种入口。
+**什么时候撞上**：设计表单、导入、上传、空白编辑器及其初始引导时。
 
-> 用户能上传的，绝对不让用户手输。无法确定的，两个都给。
+先按 [最少输入](minimal-user-input.md) 复用已有数据，再按 [就地编辑](anti-detour.md) 检查没有文件时的路径。空状态需让用户在 3 秒内知道如何开始。
 
 ## 强制规则
 

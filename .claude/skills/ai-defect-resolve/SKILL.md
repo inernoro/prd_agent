@@ -1,13 +1,13 @@
 ---
 name: ai-defect-resolve
-description: 当用户要领取修复任务、回写进展或处理分享的缺陷时，使用已接入的 MAP MCP 执行日常缺陷修复与分享协作，兼容存量 REST 定时任务。
+description: "在用户明确委托 MAP 缺陷领单、回写进展或处理指定分享时使用。优先复用同实例 MAP MCP，兼容存量 REST 定时任务及已授权的 agentLaunch。一般缺陷修复或查询不进入自动化领单。"
 ---
 
 # AI 辅助缺陷修复
 
-> **版本**：v1.9.3 | **状态**：已落地 | **触发**：「修复缺陷」、「缺陷自动修复」、`ai-defect-resolve` | **SSOT**：`doc/design.defect-agent.automation-autonomy.md`
+> **版本**：v1.9.3 | **状态**：已落地 | **触发**：`ai-defect-resolve`、明确委托的 MAP 缺陷自动化任务、指定缺陷分享或已授权的有效 `agentLaunch` | **SSOT**：`doc/design.defect-agent.automation-autonomy.md`
 
-本技能的主目标是自动化闭环，不是让人在更新中心手动关联缺陷。
+本技能的主目标是自动化闭环。仅在本次授权涵盖相应目标和动作时领取一条缺陷并走下述协议。普通代码修复、只读诊断、查看分享或讨论流程不触发领单、回写、通知或提交。自动化执行仍须满足下文的身份、版本、自治分档和通知前置条件。
 
 ## 版本与优先级
 
@@ -27,23 +27,25 @@ description: 当用户要领取修复任务、回写进展或处理分享的缺�
 
 ## 自动化主流程
 
-完成标准不是“生成计划”，而是至少有一条真实缺陷完成可审计闭环。日常任务执行时必须先跑线上接口，不能停在流程复述或提示词整理。
+仅对已委托的日常领单任务执行本节。按筛选条件查询当前队列，`hasNext=false` 时记录无待处理项并正常结束，不扩大查询范围。有任务时逐条保留真实修复、验证与回写记录，或记录阻塞原因。指定分享只使用分享工具。
 
 优先使用缺陷工作流协议 `defect-agent-workflow.v1`。固定编排由后端工作流端点完成，智能体只负责理解缺陷、评论计划、判断轻量、修代码、验证和提交。
 
-如果仓库存在 `scripts/defect-automation-probe.mjs`，日常任务启动前必须先运行安全自检：
+领单前只读自检。MCP 使用同一实例的 `map_defect_connector` 核对权限、任务范围与工作流版本，按需用 `map_defect_published_pending` 查询待验收记录。已接入的客户端无需另取长期密钥。
+
+存量 REST 任务在仓库提供 `scripts/defect-automation-probe.mjs` 时，先通过已授权的私有环境注入 `DEFECT_AGENT_DOMAIN` 与 `DEFECT_AGENT_KEY`，再运行安全自检：
 
 ```bash
-DEFECT_AGENT_DOMAIN="{domain}" DEFECT_AGENT_KEY="{K}" node scripts/defect-automation-probe.mjs --safe
+node scripts/defect-automation-probe.mjs --safe
 ```
 
-安全自检只调用 `connector` 和 `published-pending`，不会领取缺陷。它必须证明：
+REST 自检只调用 `connector` 和 `published-pending`，不会领取缺陷。它必须证明：
 
 - `connector` 返回 200。
 - `auth.requiredScope == defect-agent:use`。
 - `workflow.version == defect-agent-workflow.v1`。
 
-自检失败时停止本轮，不要调用 `start-next`。
+任一路径自检失败时停止本轮，不调用 `start-next`，不切换身份。下列工作流步骤在 MCP 中使用对应工具。
 
 1. 读取连接器协议。
 2. 调用 `workflow/start-next` 创建或复用运行记录，并领取一条缺陷。

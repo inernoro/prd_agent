@@ -1,6 +1,6 @@
 ---
 name: release-version
-description: 一键发版本。用户说"发布版本：X.Y.Z"或"发版"时触发，自动盘点用户级改动、起草 release notes、调 release-prepare 备料、调 quick.sh release 完成 tag + push。所有 emoji 输出严格禁止（CLAUDE.md 规则 #0）。
+description: "用户明确要求发布版本 X.Y.Z、发版或准备 release notes 时使用。按请求止于说明、备料或发布，打标签和推送前核对版本并取得最终确认。"
 ---
 
 # 一键发版本
@@ -161,12 +161,8 @@ CHANGELOG.md 已就位。Review 一下：
 
 可能反馈：
 
-- "发布" / "OK" / "继续" → Phase 7
-- "改 XX" → 用 git 撤销备料 commit 重做：
-  ```bash
-  git reset --soft HEAD~1
-  # 调整 bullets 后重新 Phase 5
-  ```
+- 用户明确确认本次目标版本和发布动作，才进入 Phase 7。含糊的继续或仅确认文案不能用于打标签和推送。
+- 要求修改说明时，先核实备料提交的 SHA、归属、暂存区、工作区及远端状态。仅更正本次内容，已提交时优先追加更正提交，不自行重置分支、改写历史或强推。重新展示最终差异，再取得发布确认。
 
 ### Phase 7：发布
 

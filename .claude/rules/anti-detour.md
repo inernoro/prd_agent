@@ -1,23 +1,21 @@
 ---
 paths:
-  - "prd-admin/src/**/*.tsx"
-  - "cds/web/src/**/*.tsx"
+  - "prd-admin/src/**/*{Form,Input,Import,Upload,Editor,Setup,Settings,Config,Register,Connect,Create}*.tsx"
+  - "prd-admin/src/{pages,components}/{settings,model-manage,open-platform,config-management,channels,authz}/**/*.tsx"
+  - "cds/web/src/**/*{Form,Input,Import,Upload,Editor,Setup,Settings,Config,Register,Connect,Create,ProjectList}*.tsx"
+  - "cds/web/src/pages/{cds-settings,project-settings}/**/*.tsx"
 ---
 
 # 少绕路原则（Anti-Detour）
 
-**一句话**：要用户给数据的地方默认给一个能就地编辑的入口，别逼他先去别处准备一个文件再回来。
-**什么时候撞上**：设计任何需要用户提供数据的表单、弹窗或接入流程。
-
-> 用户是懒惰的、没准备好数据的。能一步做完的，绝不让他走多步、绝不逼他先去准备一个文件再回来。核心一个字：**少绕路**。
-
-本规则补强 `zero-friction-input.md`（输入零摩擦）与 `quickstart-zero-friction.md`（启动零摩擦），把视角从"别让用户发呆"升级为"**别让用户为了喂数据而离开当前流程**"。
+**一句话**：数据录入应支持就地编辑，避免用户为准备文件离开当前流程。
+**什么时候撞上**：设计录入、编辑、配置、导入或接入流程时，包括页面内的表单与弹窗。
 
 ---
 
 ## 0. 一句话
 
-> 任何需要用户提供数据的地方，默认假设：用户手头**没有**现成文件、**懒得**去准备、希望**就地**敲两下就完事。所以——**优先给一个可就地编辑的入口**（粘贴框 / 可编辑文本域 / 智能预填），上传文件只是补充而非唯一路径。
+有现成数据就提供选择或上传，没有文件也应能粘贴、编辑或使用可调整的预填值。只有天然要求文件的数据才限制为仅上传。
 
 ---
 
@@ -69,7 +67,7 @@ paths:
 ## 3. 自查清单（设计任何"要用户给数据"的输入时）
 
 - [ ] 这份数据用户能就地敲/粘贴吗？能 → 必须有可编辑入口，upload 只作补充
-- [ ] 我有没有逼用户"先去别处准备文件再回来"？有 → 砍掉这一步，挪到当前流程里
+- [ ] 无现成文件时能否在当前流程完成数据准备和编辑？
 - [ ] 我有没有给空白框？有 → 加智能默认/检测预填
 - [ ] 我的默认值换个技术栈还成立吗？不成立 → 按运行时分流 + auto 检测
 - [ ] 复杂项目（monorepo / 多服务 / 自定义构建 / 多个同类数据库）这条路走得通吗？走不通 → 补齐，别假设用户项目很简单
@@ -78,12 +76,9 @@ paths:
 
 ## 4. 与其他规则的关系
 
-- `zero-friction-input.md`：管"别让用户面对空白发呆"（输入焦虑）
-- `quickstart-zero-friction.md`：管"启动脚本大包大揽"（环境焦虑）
-- **本规则**：管"别让用户为喂数据离开当前流程去准备文件"（绕路焦虑）
-- `no-rootless-tree.md`：智能默认必须有根（真实检测），不能编造
-
-三者共同目标：用户在任何一步都**不需要中断当前心流去别处准备东西**。
+- [最少输入](minimal-user-input.md) 规定可自动获取的内容，默认值须有[真实来源](no-rootless-tree.md)。
+- [输入方式](zero-friction-input.md) 规定选择、上传、手填与空状态的组合。
+- [启动入口](quickstart-zero-friction.md) 仅约束脚本的初始化交互。
 
 ---
 
