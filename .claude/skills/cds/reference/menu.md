@@ -312,7 +312,7 @@
 | 你可以说 | 任务 | 先读 | 命令 | 风险 |
 | --- | --- | --- | --- | --- |
 | `/cds 设计一个 xx 的 Demo`、`/cds 做一个 xx 的原型`、`/cds 探索 xx 的前端方案` | 零、Demo 与前端探索（免申权直落个人自由画板） | `reference/design-loop.md`「零、Demo 与前端探索（免申权直落个人自由画板）」 | — | 见文档 |
-| `/cds 帮我设计一个页面`、`/cds 为 xx 提出设计`、`/cds 改 xx 模块的设计`、`/cds 修复 xx 页面的设计`、`/cds 出一版新设计` | 发布设计稿件和框架 | `cds-design/SKILL.md`、`reference/design-loop.md` | `cdscli design`、`cdscli framework` | 会写入 |
+| `/cds 帮我设计一个页面`、`/cds 为 xx 提出设计`、`/cds 改 xx 模块的设计`、`/cds 修复 xx 页面的设计`、`/cds 出一版新设计`、`/cds 接入设计框架`、`/cds 更新设计框架并同步给团队` | 发布设计稿件和框架 | `cds-design/SKILL.md`、`reference/design-loop.md` | `cdscli design`、`cdscli framework` | 会写入 |
 | `/cds 帮我实现 DSN-xxx`、`/cds 按交接清单实现` | 六、实现方：按交接清单实现 | `reference/design-loop.md`「六、实现方：按交接清单实现」 | — | 见文档 |
 
 ### 发布设计稿件和框架
@@ -322,16 +322,17 @@
 步骤：
 1. 读取 cds-design 技能，运行 cds/scripts/skill-fresh.mjs 检查版本，读取当前项目设计接入清单，缺发布授权时先申请
 2. 发布框架时使用已有本项目设计发布授权，调用 cdscli --workspace-credential framework publish 或已确认使用同一凭据的 cds_design_framework_publish，按最新版本续发并回读回执
-3. 以接入清单 requirements 中指定标识的已确认原文为输入；需要补充时，在同一需求内回复并提出具体问题
-4. 读取所属系统、模块、已采用的框架版本及该稿的未关闭反馈；有歧义先在原处澄清，再按稳定稿件键查重
-5. 按接入清单 acceptancePolicy 补齐各项验收手段、覆盖维度和不适用理由
-6. 用 cdscli design preview --dir 在与 CDS 相同的沙箱中检查画面，再把窗口尺寸、变更和待核对项写进交付资料
-7. 核对当前工作树，只在本地提交用户授权的稿件目录
-8. 发布前运行 CDS 技能的 scripts/design/release.mjs check，门禁不通过不发布
-9. 用 cdscli --workspace-credential design publish --private 或已确认使用同一凭据的 cds_design_publish 的 sourceMode=private 提交项目私有归档，回读稿件和版本，再用 release.mjs register --workspace-credential 登记版本
-10. 核对固定版本的交接检查回执，按失败步骤修正并在原稿续版
+3. 框架首发和更新必读 cds-design 的「发布框架」。对比 adoptedVersion 写变更说明，沿用原框架编号，以 latestVersion 防止覆盖他人更新。把 adoptionUrl、变化和新旧稿影响交给项目成员。仅发布框架时到此转入采用核对，跳过出稿步骤
+4. 以接入清单 requirements 中指定标识的已确认原文为输入；需要补充时，在同一需求内回复并提出具体问题
+5. 读取所属系统、模块、已采用的框架版本及该稿的未关闭反馈；有歧义先在原处澄清，再按稳定稿件键查重
+6. 按接入清单 acceptancePolicy 补齐各项验收手段、覆盖维度和不适用理由
+7. 用 cdscli design preview --dir 在与 CDS 相同的沙箱中检查画面，再把窗口尺寸、变更和待核对项写进交付资料
+8. 核对当前工作树，只在本地提交用户授权的稿件目录
+9. 发布前运行 CDS 技能的 scripts/design/release.mjs check，门禁不通过不发布
+10. 用 cdscli --workspace-credential design publish --private 或已确认使用同一凭据的 cds_design_publish 的 sourceMode=private 提交项目私有归档，回读稿件和版本，再用 release.mjs register --workspace-credential 登记版本
+11. 核对固定版本的交接检查回执，按失败步骤修正并在原稿续版
 
-完成标准：在服务端核对项目、来源提交和归档摘要；同稿修订可读回原编号和新增版本；把稿件地址交给用户（release.mjs register 会打印），稿件发布前不改正式代码。
+完成标准：在服务端核对项目、来源提交和归档摘要；框架由有审批权限的成员确认采用，回读 adoptedVersion 与目标一致后才报告已同步。已有稿件保留原绑定；同稿修订可读回原编号和新增版本；把稿件地址交给用户（release.mjs register 会打印），稿件发布前不改正式代码。
 
 ## 接入 Agent
 
