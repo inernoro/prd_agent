@@ -118,12 +118,18 @@ describe('预览浮窗的登录接入引导', () => {
       const badge = page.locator('#cds-v13-widget .cds-entry');
       await checking.waitFor({ timeout: 4000 });
       expect(await checking.isDisabled()).toBe(true);
+      const connection = page.locator('head link[rel="preconnect"][crossorigin="use-credentials"]');
+      if (!slowBranch) {
+        await connection.waitFor({ state: 'attached', timeout: 3000 });
+        expect(await connection.getAttribute('href')).toBe('https://cds.example.test');
+      } else expect(await connection.count()).toBe(0);
       expect(history).toEqual(['public']);
       const request = page.waitForRequest('https://app.example.test/binding', { timeout: 3000 });
       await page.locator('main').evaluate(el => {
         el.innerHTML = '<a hidden data-cds-login-entry href="/start" data-cds-binding-check="/binding"></a>';
       });
       await request;
+      expect(await connection.count()).toBe(0);
       await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow')));
       expect(await login.isVisible()).toBe(false);
       finishBinding();
