@@ -34,9 +34,9 @@
 }
 
 .qc-range { appearance: none; background: transparent; cursor: pointer; margin: 0; }
-.qc-range::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--border-default); }
+.qc-range::-webkit-slider-runnable-track { height: 4px; border-radius: var(--radius-tag); background: var(--border-default); }
 .qc-range::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; margin-top: -4px; border-radius: 50%; background: var(--accent-primary); }
-.qc-range::-moz-range-track { height: 4px; border-radius: 2px; background: var(--border-default); }
+.qc-range::-moz-range-track { height: 4px; border-radius: var(--radius-tag); background: var(--border-default); }
 .qc-range::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: var(--accent-primary); }
 
 @keyframes qc-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.7); } }
@@ -68,7 +68,7 @@
 /* 配音中的声波：几根竖条高低起伏 */
 @keyframes qc-wave { 0%, 100% { transform: scaleY(.3); } 50% { transform: scaleY(1); } }
 .qc-wave { display: inline-flex; align-items: center; gap: 2px; height: 14px; }
-.qc-wave > i { display: block; width: 2.5px; height: 100%; border-radius: 2px; background: currentColor; transform-origin: center; animation: qc-wave 1s ease-in-out infinite; }
+.qc-wave > i { display: block; width: 2.5px; height: 100%; border-radius: var(--radius-tag); background: currentColor; transform-origin: center; animation: qc-wave 1s ease-in-out infinite; }
 .qc-wave > i:nth-child(2) { animation-delay: -.8s; }
 .qc-wave > i:nth-child(3) { animation-delay: -.6s; }
 .qc-wave > i:nth-child(4) { animation-delay: -.4s; }
@@ -96,20 +96,21 @@
   /* 定位交给工具类（relative / absolute），这里写了会压过 absolute */
   isolation: isolate;
   height: var(--qc-face-h, 32px);
-  border-radius: var(--qc-face-r, 999px);
+  border-radius: var(--qc-face-r, var(--radius-panel));
   background: var(--qc-face-bg, transparent);
-  box-shadow: var(--qc-face-ring, none);
+  box-shadow: none;
   border: 0;
 }
-.qc-face-chip { --qc-face-h: 30px; --qc-face-bg: var(--bg-input); --qc-face-ring: inset 0 0 0 1px var(--border-default); }
+.qc-face-chip { --qc-face-h: 30px; --qc-face-bg: var(--bg-input); }
+.qc-face-chip[aria-checked="true"] { --qc-face-bg: var(--selection-bg); }
 .qc-face-chip:hover:not(:disabled) { --qc-face-bg: var(--bg-tertiary); }
-.qc-face-send { --qc-face-h: 32px; --qc-face-r: 999px; width: 32px; --qc-face-bg: var(--button-primary-bg); color: var(--button-primary-fg); }
+.qc-face-send { --qc-face-h: 32px; width: 32px; --qc-face-bg: var(--button-primary-bg); color: var(--button-primary-fg); }
 .qc-face-send:disabled { --qc-face-bg: var(--bg-tertiary); color: var(--text-muted); cursor: not-allowed; }
-.map-btn.qc-face-primary { --qc-face-h: 32px; --qc-face-r: 10px; --qc-face-bg: var(--button-primary-bg); color: var(--button-primary-fg); background: var(--qc-face-bg); box-shadow: none; }
+.map-btn.qc-face-primary { --qc-face-h: 32px; --qc-face-r: var(--radius-control); --qc-face-bg: var(--button-primary-bg); color: var(--button-primary-fg); background: var(--qc-face-bg); box-shadow: none; }
 .map-btn.qc-face-primary:hover:not(:disabled) { --qc-face-bg: var(--button-primary-bg-hover); }
 /* 禁用不用半透明：主色打五折会变成一块发灰的塑料色，改成实心的中性底 */
 .map-btn.qc-face-primary:disabled { --qc-face-bg: var(--bg-tertiary); color: var(--text-muted); opacity: 1; }
-.map-btn.qc-face-secondary { --qc-face-h: 32px; --qc-face-r: 10px; --qc-face-bg: var(--bg-input); background: var(--qc-face-bg); box-shadow: none; }
+.map-btn.qc-face-secondary { --qc-face-h: 32px; --qc-face-r: var(--radius-control); --qc-face-bg: var(--bg-input); background: var(--qc-face-bg); box-shadow: none; }
 .map-btn.qc-face-secondary:hover:not(:disabled) { --qc-face-bg: var(--bg-tertiary); }
 .map-btn.qc-face-secondary:disabled { color: var(--text-muted); opacity: 1; }
 @media (max-width: 767px) {
@@ -127,9 +128,9 @@
     top: 50%;
     height: var(--qc-face-h, 32px);
     transform: translateY(-50%);
-    border-radius: var(--qc-face-r, 999px);
+    border-radius: var(--qc-face-r, var(--radius-panel));
     background: var(--qc-face-bg, transparent);
-    box-shadow: var(--qc-face-ring, none);
+    box-shadow: none;
     transition: background-color .15s;
     z-index: -1;
   }
@@ -141,7 +142,7 @@
 .qc-face-quiet { --qc-face-h: 32px; --qc-face-bg: transparent; }
 .qc-face-quiet:hover:not(:disabled) { --qc-face-bg: var(--bg-tertiary); color: var(--text-primary); }
 /* 不依赖 Button 组件的主按钮（浮层里用） */
-.qc-face-primary-plain { --qc-face-h: 34px; --qc-face-r: 10px; --qc-face-bg: var(--button-primary-bg); color: var(--button-primary-fg); }
+.qc-face-primary-plain { --qc-face-h: 34px; --qc-face-r: var(--radius-control); --qc-face-bg: var(--button-primary-bg); color: var(--button-primary-fg); }
 .qc-face-primary-plain:hover:not(:disabled) { --qc-face-bg: var(--button-primary-bg-hover); }
 
 /* 页面继承外壳的主题。弹层和贴在图上的标签使用同一块不透明底色。 */
@@ -358,8 +359,9 @@
   background: var(--button-primary-bg);
   color: var(--button-primary-fg);
 }
-.qc-pattern[data-selected="true"] .qc-pattern-preview {
-  box-shadow: 0 0 0 2px var(--bg-base), 0 0 0 4px var(--accent-primary);
+.qc-pattern[data-selected="true"] .qc-pattern-preview:not(:focus-visible) {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
 }
 .qc-pattern-use { margin-left: auto; min-height: 34px; padding: 0 14px; }
 .qc-try-pattern.prd-dialog-content { background: var(--dialog-surface); color: var(--text-primary); }

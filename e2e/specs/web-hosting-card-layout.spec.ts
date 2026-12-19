@@ -384,6 +384,22 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await page.reload();
   await expect(shareCard.getByRole('textbox', { name: '分享链接' })).toHaveValue(/\/s\/wp\/code-video-share$/);
   expect(hostingRequests).toBe(1);
+
+  // 切回输入区时，不能只露出正文而把模板名称留在屏外。这里不主动滚动输入框。
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto('/quick-creation-agent?webdev=lesson');
+  const lessonInput = landing.getByRole('textbox', { name: '发给快速创作' });
+  const lessonGoal = '给新同事讲解一次慢请求，先让大家猜原因，再展示每一步的证据。'.repeat(4);
+  await lessonInput.fill(lessonGoal);
+  for (const name of ['决策工作坊', '案例推演']) {
+    await landing.getByRole('button', { name: `使用${name}模板` }).click();
+    await expect(landing.getByRole('button', { name: `移除${name}模板` })).toBeInViewport({ ratio: 0.99 });
+    await expect(lessonInput).toHaveValue(lessonGoal);
+    await expect(lessonInput).not.toBeFocused();
+    await expect(landing.getByRole('button', { name: '选教材' })).toBeInViewport({ ratio: 0.99 });
+    await expect(landing.locator('[data-qc=submit]')).toBeInViewport({ ratio: 0.99 });
+    await expect(landing.locator('[data-qc=submit]')).toBeDisabled();
+  }
 });
 
 for (const resume of ['点重试', '读回已保存回复']) {
@@ -449,6 +465,17 @@ for (const resume of ['点重试', '读回已保存回复']) {
     await page.goto(`/quick-creation-agent?from=web-pages&brief=${briefId}`);
     const composerStatus = page.locator('[data-qc=composer-status]');
     await expect(composerStatus).toContainText('简报已就绪');
+    await expect(composerStatus).not.toContainText('0/0');
+    await expect(composerStatus).toContainText('可以生成分镜');
+    const briefPill = composerStatus.getByRole('button', { name: '查看创作简报，已就绪' });
+    await briefPill.click();
+    const briefPopover = page.locator('[data-qc=brief-popover]');
+    const summary = briefPopover.getByText('视频 · 需求评审 · 视觉笔记', { exact: true });
+    await expect(summary).toBeInViewport({ ratio: 0.99 });
+    await summary.hover();
+    await expect(briefPopover).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(briefPopover).toBeHidden();
     const primaryAction = page.locator('[data-qc=submit]');
     await expect(primaryAction).toHaveText('生成分镜');
     await expect(primaryAction).toBeEnabled();

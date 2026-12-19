@@ -16,25 +16,30 @@ export function BriefPill({ session, ready }: { session: QcBriefSession; ready: 
   const { fields } = session.brief;
   const required = fields.filter(field => field.required);
   const filled = required.filter(field => field.value).length;
+  const progress = required.length ? `${filled}/${required.length}` : null;
   const percent = required.length ? filled * 100 / required.length : ready ? 100 : 0;
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
         <button type="button" data-qc="brief" data-ready={ready} data-filled={filled}
-          className="qc-brief-pill" aria-label={`查看创作简报，必填 ${filled}/${required.length}${ready ? '，已就绪' : ''}`}>
+          className="qc-brief-pill" aria-label={`查看创作简报${progress ? `，必填 ${progress}` : ''}${ready ? '，已就绪' : ''}`}>
           <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden>
             <circle cx="10" cy="10" r="7" fill="none" stroke="var(--border-default)" strokeWidth="2.5" />
             <circle cx="10" cy="10" r="7" fill="none" stroke={ready ? 'var(--accent-fg-success)' : 'var(--accent-primary)'}
               strokeWidth="2.5" pathLength={100} strokeDasharray={`${percent} 100`} transform="rotate(-90 10 10)" />
           </svg>
-          简报 {filled}/{required.length}
+          {progress ? `简报 ${progress}` : ready ? '简报已就绪' : '创作简报'}
         </button>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content side="top" align="start" sideOffset={8} collisionPadding={12} aria-label="创作简报" data-qc="brief-popover"
           className="qc-menu-surface z-[110] max-h-[var(--radix-popover-content-available-height)] w-80 max-w-[calc(100vw-24px)] overflow-y-auto rounded-2xl border border-token-subtle p-4 shadow-lg">
           <h3 className="m-0 text-sm font-semibold">创作简报</h3>
-          <dl className="mb-0 mt-3 flex flex-col gap-2.5 text-[13px]" data-qc="brief-line">
+          {!fields.length ? (
+            <p className="mb-0 mt-2 text-[13px] text-token-secondary [overflow-wrap:anywhere]">
+              {session.brief.summary.join(' · ') || session.brief.title || (ready ? '创作要求已确认' : '等待补充创作要求')}
+            </p>
+          ) : <dl className="mb-0 mt-3 flex flex-col gap-2.5 text-[13px]" data-qc="brief-line">
             {fields.map(field => (
               <div key={field.key} className="flex items-start gap-2" data-brief-field={field.key} data-filled={!!field.value}>
                 <dt className="flex w-20 shrink-0 items-center gap-1.5 text-token-secondary">
@@ -46,7 +51,7 @@ export function BriefPill({ session, ready }: { session: QcBriefSession; ready: 
                 </dd>
               </div>
             ))}
-          </dl>
+          </dl>}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
@@ -111,7 +116,7 @@ export function BriefConversation({ session, pending, templates, disabled, ready
                   if (!template) return null;
                   return (
                     <div key={template.id} className="flex flex-col gap-2 max-sm:flex-row max-sm:gap-3" data-qc="rec-style" data-style={template.id}>
-                      <div className={`overflow-hidden rounded-xl max-sm:w-28 max-sm:shrink-0 max-sm:self-start ${session?.styleId === template.id ? 'shadow-[0_0_0_2px_var(--accent-primary)]' : 'shadow-[var(--shadow-card-sm)]'}`}><StyleFrame template={{ ...template, frame: undefined }} /></div>
+                      <div className={`overflow-hidden rounded-xl max-sm:w-28 max-sm:shrink-0 max-sm:self-start ${session?.styleId === template.id ? 'outline outline-2 outline-[color:var(--accent-primary)]' : 'shadow-[var(--shadow-card-sm)]'}`}><StyleFrame template={{ ...template, frame: undefined }} /></div>
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="text-[13px] font-medium">{index + 1}. {template.name}</div>
                         <p className="m-0 text-[12px] leading-5 text-token-secondary">{item.reason}</p>

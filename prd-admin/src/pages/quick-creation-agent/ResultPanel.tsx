@@ -181,7 +181,7 @@ export function ProgressPreview({ run, template }: { run: QcRun; template: QcTem
             return (
               <figure key={s.index} className="relative m-0" data-scene={s.index} data-scene-status={s.status}>
                 <div className={cn('overflow-hidden rounded-md border',
-                  s.status === 'failed' ? 'border-[color:var(--accent-fg-error)]' : on ? 'border-[color:var(--accent-primary)] shadow-[0_0_0_1px_var(--accent-primary)]' : 'border-token-subtle',
+                  s.status === 'failed' ? 'border-[color:var(--accent-fg-error)]' : on ? 'border-[color:var(--accent-primary)] outline outline-1 outline-[color:var(--accent-primary)]' : 'border-token-subtle',
                   s.status === 'drawing' && 'qc-shimmer')}>
                   {paused && s.status === 'waiting' ? <div aria-hidden className={cn('bg-token-nested', portrait ? 'aspect-[9/16]' : 'aspect-video')} />
                     : s.status === 'waiting' ? <FrameSkeleton portrait={portrait} /> : <div className={cn(s.status === 'drawn' && 'opacity-80')}><SceneFrame key={run.id} runId={run.id} scene={s} template={template} portrait={portrait} attempt={attempt} /></div>}

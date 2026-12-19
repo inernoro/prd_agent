@@ -199,6 +199,17 @@ export function QuickCreationAgentPage() {
   const [assetsLoading, setAssetsLoading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const askRef = useRef<HTMLTextAreaElement>(null);
+  const landingComposer = useRef<HTMLDivElement>(null);
+  const revealLessonComposer = (focus: boolean) => {
+    if (!lesson) return;
+    // 选材和模板都会改变输入区高度。等布局更新后展示整个输入区，手机上避免弹出键盘。
+    requestAnimationFrame(() => {
+      const composer = landingComposer.current;
+      if (!composer) return;
+      composer.scrollIntoView?.({ block: isMobile ? 'end' : 'nearest' });
+      if (focus && !isMobile) askRef.current?.focus({ preventScroll: true });
+    });
+  };
   const focusChatOnOpen = useRef(false);
   const restoreBrief = useCallback((value: QcBriefSession) => {
     setKind(value.kind);
@@ -714,7 +725,7 @@ export function QuickCreationAgentPage() {
   const showSend = !lesson && !!ask.trim() && (!hasText || chatting);
   const showComposerStatus = !!briefId || !!brief || briefBusy || !!briefError || attachments.length > 0;
   const composerStatus = quickBlockReason ?? (lesson ? '可以生成交互课' : hasScript ? '分镜已就绪，可以确认并继续'
-    : briefReady ? '可以直接生成' : `可以生成${OUTPUT_LABEL[kind]}`);
+    : briefReady ? `可以${submitLabel}` : `可以生成${OUTPUT_LABEL[kind]}`);
   const outputSwitch = (
     <SegmentPills<OutputKind> ariaLabel="选择产出" value={kind} onChange={setKind}
         options={[{ value: 'video', label: '视频', title: '能播放的成片：配音、字幕与画面' }, { value: 'web', label: '网页', title: '能浏览的网页：桌面与手机都能读' }]} />
@@ -880,11 +891,10 @@ export function QuickCreationAgentPage() {
         {lesson && <p className="mt-2 text-center text-[14px] leading-relaxed text-token-secondary">
           选 1 至 3 篇教材，套用模板或自己设计练习。
         </p>}
-        <div className="mt-6 max-md:mt-4">{composer}</div>
+        <div ref={landingComposer} className="mt-6 scroll-my-2 max-md:mt-4">{composer}</div>
         {lesson && <LessonPatterns current={pattern} onPick={item => {
           setPattern(item);
-          askRef.current?.scrollIntoView?.({ block: 'nearest' });
-          if (!isMobile) askRef.current?.focus({ preventScroll: true });
+          revealLessonComposer(true);
         }} />}
         {!lesson && <Starters onSample={() => void addSample()} onKnowledge={openKnowledge} onSay={t => void sendToBrief(t)} showSay={!attachments.length && !!template} />}
         {fromHosting && <div className="mt-3 text-center">
@@ -1219,6 +1229,7 @@ export function QuickCreationAgentPage() {
           setAttachments(current => [...current.filter(a => !a.knowledge && !added.some(b => b.id === a.id)), ...added]);
           setKnowledgeOpen(false);
           setPanel(null);
+          revealLessonComposer(false);
         }} />}
       <div className="min-h-0 flex-1">
         {loading ? (
