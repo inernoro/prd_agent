@@ -1,3 +1,4 @@
+import * as Popover from '@radix-ui/react-popover';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { ArrowRight, Check, Circle, Clapperboard, Play, Sparkles } from 'lucide-react';
 import { Button } from '@/components/design/Button';
@@ -11,27 +12,44 @@ import type { QcBriefSession, QcTemplate } from './types';
 
 export const BRIEF_STARTERS = ['我想做一个宣传片', '给新同事做个培训短片', '不知道选什么风格'];
 
-export function BriefStrip({ session, ready }: { session: QcBriefSession; ready: boolean }) {
+export function BriefPill({ session, ready }: { session: QcBriefSession; ready: boolean }) {
   const { fields } = session.brief;
   const required = fields.filter(field => field.required);
   const filled = required.filter(field => field.value).length;
+  const percent = required.length ? filled * 100 / required.length : ready ? 100 : 0;
   return (
-    <div className="mb-2 flex items-center gap-2 overflow-x-auto px-1 pb-0.5 text-[12px] [scrollbar-width:none]" aria-label="创作简报"
-      data-qc="brief" data-ready={ready} data-filled={filled}>
-      <span className="shrink-0 font-medium text-token-secondary max-md:hidden">创作简报</span>
-      <span className="min-w-0 truncate text-token-secondary md:hidden" data-qc="brief-line">
-        {required.map(field => field.value).filter(Boolean).join(' · ')}
-      </span>
-      {fields.map(field => (
-        <span key={field.key} data-brief-field={field.key} data-filled={!!field.value}
-          title={field.value || (field.required ? '待补' : '可选')}
-          className={`inline-flex h-6 max-w-[190px] shrink-0 items-center gap-1 rounded-md text-token-secondary max-md:hidden ${!field.value && field.required ? 'border border-dashed border-[var(--border-default)] px-1.5' : 'px-0.5'}`}>
-          {field.value ? <Check size={12} aria-hidden /> : <Circle size={10} aria-hidden />}
-          <span className="shrink-0 text-token-muted">{field.label}</span>
-          <span className="truncate">{field.value || (field.required ? '待补' : '可选')}{field.source === 'default' && '（默认）'}</span>
-        </span>
-      ))}
-    </div>
+    <Popover.Root>
+      <Popover.Trigger asChild>
+        <button type="button" data-qc="brief" data-ready={ready} data-filled={filled}
+          className="qc-brief-pill" aria-label={`查看创作简报，必填 ${filled}/${required.length}${ready ? '，已就绪' : ''}`}>
+          <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden>
+            <circle cx="10" cy="10" r="7" fill="none" stroke="var(--border-default)" strokeWidth="2.5" />
+            <circle cx="10" cy="10" r="7" fill="none" stroke={ready ? 'var(--accent-fg-success)' : 'var(--accent-primary)'}
+              strokeWidth="2.5" pathLength={100} strokeDasharray={`${percent} 100`} transform="rotate(-90 10 10)" />
+          </svg>
+          简报 {filled}/{required.length}
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content side="top" align="start" sideOffset={8} collisionPadding={12} aria-label="创作简报" data-qc="brief-popover"
+          className="qc-menu-surface z-[110] max-h-[var(--radix-popover-content-available-height)] w-80 max-w-[calc(100vw-24px)] overflow-y-auto rounded-2xl border border-token-subtle p-4 shadow-lg">
+          <h3 className="m-0 text-sm font-semibold">创作简报</h3>
+          <dl className="mb-0 mt-3 flex flex-col gap-2.5 text-[13px]" data-qc="brief-line">
+            {fields.map(field => (
+              <div key={field.key} className="flex items-start gap-2" data-brief-field={field.key} data-filled={!!field.value}>
+                <dt className="flex w-20 shrink-0 items-center gap-1.5 text-token-secondary">
+                  {field.value ? <Check size={14} className="text-[color:var(--accent-fg-success)]" aria-hidden /> : <Circle size={12} aria-hidden />}
+                  {field.label}
+                </dt>
+                <dd className="m-0 min-w-0 flex-1 [overflow-wrap:anywhere]">
+                  {field.value || (field.required ? '待补充' : '可选')}{field.source === 'default' && '（默认）'}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 

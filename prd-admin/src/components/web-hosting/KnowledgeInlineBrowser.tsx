@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Check, Clock3, Library, Search } from 'lucide-react';
+import { Check, ChevronDown, Clock3, Library, Search } from 'lucide-react';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import {
   MAX_KNOWLEDGE_ENTRY_SELECTIONS,
@@ -27,6 +27,9 @@ const KEYWORD_DEBOUNCE_MS = 300;
 interface Props {
   recentEntries: RecentDocumentEntry[];
   loadingRecent: boolean;
+  recentError?: () => void;
+  /** 高度足够的选稿弹窗：可筛选库，窄屏在库与稿件之间就地切换。 */
+  searchStores?: boolean;
   selectedEntries: KnowledgeEntrySelection[];
   onChange: (entries: KnowledgeEntrySelection[]) => void;
   disabled?: boolean;
@@ -93,6 +96,8 @@ function formatDay(value?: string) {
 export default function KnowledgeInlineBrowser({
   recentEntries,
   loadingRecent,
+  recentError,
+  searchStores = false,
   selectedEntries,
   onChange,
   disabled = false,
@@ -104,6 +109,10 @@ export default function KnowledgeInlineBrowser({
   const [storesWarning, setStoresWarning] = useState<string | null>(null);
   const [storesAttempt, setStoresAttempt] = useState(0);
   const [activeStoreId, setActiveStoreId] = useState<string>(RECENT_KEY);
+  const [storeSearch, setStoreSearch] = useState('');
+  const [choosing, setChoosing] = useState(false);
+  const visibleStores = !searchStores || !storeSearch.trim() ? stores
+    : stores.filter(s => s.name.toLowerCase().includes(storeSearch.trim().toLowerCase()));
   const [keywordInput, setKeywordInput] = useState('');
   const [keyword, setKeyword] = useState('');
   const [rows, setRows] = useState<EntryRow[]>([]);
@@ -155,10 +164,12 @@ export default function KnowledgeInlineBrowser({
   }), []);
 
   const loadEntries = useCallback(async () => {
+    setLoadingMore(false);
     setRowsTotal(0);
     setRowsPage(1);
     setLoadMoreError(null);
     if (activeStoreId === RECENT_KEY) {
+      setRowsLoading(false);
       const lowered = keyword.toLowerCase();
       setRows(recentEntries
         .filter((item) => !lowered || item.title.toLowerCase().includes(lowered))
@@ -200,9 +211,9 @@ export default function KnowledgeInlineBrowser({
       pageSize: ENTRY_PAGE_SIZE,
       keyword: keyword || undefined,
     });
-    setLoadingMore(false);
     // 期间换了库或关键词：这一页属于上一个列表，丢掉。
     if (!entryGateRef.current.isCurrent(generation)) return;
+    setLoadingMore(false);
     if (!result.success) {
       setLoadMoreError(result.error?.message || '后面的稿子暂时没读出来');
       return;
@@ -240,6 +251,7 @@ export default function KnowledgeInlineBrowser({
   };
 
   const chooseStore = (storeId: string) => {
+    setChoosing(false);
     if (storeId === activeStoreId) return;
     entryGateRef.current.invalidate();
     setActiveStoreId(storeId);
@@ -255,6 +267,7 @@ export default function KnowledgeInlineBrowser({
         key={id}
         type="button"
         aria-pressed={active}
+        title={label}
         onClick={() => chooseStore(id)}
         className="flex min-h-10 w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-[13px] transition-colors hover-bg-soft focus-visible:outline-none focus-visible:ring-2"
         style={{
@@ -265,7 +278,7 @@ export default function KnowledgeInlineBrowser({
       >
         <span className="flex min-w-0 items-center gap-1.5">
           {icon}
-          <span className="truncate">{label}</span>
+          <span className={searchStores ? 'line-clamp-2 break-words' : 'truncate'}>{label}</span>
         </span>
         {count != null && <span className="shrink-0 text-[12px] tabular-nums text-token-muted">{count}</span>}
       </button>
@@ -273,13 +286,33 @@ export default function KnowledgeInlineBrowser({
   };
 
   return (
-    <div className="grid h-full min-h-0 min-w-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] overflow-hidden md:grid-cols-[240px_minmax(0,1fr)] md:grid-rows-1">
+    <div data-search-stores={searchStores || undefined} data-choosing={choosing}
+      className="grid h-full min-h-0 min-w-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] overflow-hidden md:grid-cols-[240px_minmax(0,1fr)] md:grid-rows-1">
+      {searchStores && (
+        <button type="button" className="mx-3 mt-2 flex min-h-11 min-w-0 items-center gap-2 rounded-lg bg-[var(--bg-secondary)] px-3 text-sm text-token-primary md:hidden"
+          aria-expanded={choosing} onClick={() => setChoosing(v => !v)}>
+          <Library className="shrink-0" size={16} aria-hidden />
+          <span className="min-w-0 flex-1 truncate text-left">{activeStore?.name ?? '最近使用'}</span>
+          <span className="shrink-0 text-xs text-token-secondary">{choosing ? '返回稿件' : '切换知识库'}</span>
+          <ChevronDown size={15} className={choosing ? 'rotate-180' : ''} aria-hidden />
+        </button>
+      )}
       <div
+        data-knowledge-stores=""
         className="flex min-h-0 min-w-0 flex-col gap-1 overflow-y-auto p-3 max-md:max-h-40 max-md:border-b md:border-r"
         style={{ borderColor: 'var(--border-subtle)' }}
         aria-label="我能看到的知识库"
       >
-        <div className="px-2 pb-1.5 pt-1 text-[12px] tracking-wide text-token-muted">我能看到的知识库</div>
+        {searchStores ? (
+          <div className="sticky top-0 z-[1] shrink-0 bg-[var(--bg-secondary)] pb-2 pt-3.5">
+            <label className="flex min-h-10 items-center gap-2 rounded-lg border border-token-subtle bg-[var(--bg-card)] px-3 focus-within:border-[var(--border-focus)]">
+              <Search size={15} className="shrink-0 text-token-muted" aria-hidden />
+              <input type="search" autoComplete="off" aria-label="搜索知识库" placeholder="搜索我的和团队的库"
+                className="min-w-0 flex-1 bg-transparent text-sm text-token-primary outline-none placeholder:text-token-muted max-md:text-base"
+                value={storeSearch} onChange={event => setStoreSearch(event.target.value)} />
+            </label>
+          </div>
+        ) : <div className="px-2 pb-1.5 pt-1 text-[12px] tracking-wide text-token-muted">我能看到的知识库</div>}
         {storeButton(RECENT_KEY, '最近使用', loadingRecent ? null : recentEntries.length, <Clock3 size={13} className="shrink-0" />)}
         {!storesLoading && (storesError || storesWarning) && (
           <div
@@ -297,13 +330,15 @@ export default function KnowledgeInlineBrowser({
         {storesLoading ? (
           <MapSectionLoader text="正在读取知识库" />
         ) : storesError ? null : stores.length === 0 ? (
-          <p className="px-2 py-2 text-[12px] text-token-muted">还没有可引用的知识库，可改用「直接上传」。</p>
+          <p className="px-2 py-2 text-[12px] text-token-muted">还没有可引用的知识库。</p>
+        ) : !visibleStores.length ? (
+          <p className="px-2 py-2 text-[12px] text-token-muted">没找到这个库，请换个关键词。</p>
         ) : (
-          stores.map((store) => storeButton(store.id, store.name, store.documentCount))
+          visibleStores.map((store) => storeButton(store.id, store.name, store.documentCount))
         )}
       </div>
 
-      <div className="flex min-h-0 min-w-0 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-col" data-knowledge-docs="">
         <form
           className="mx-4 mb-1.5 mt-3.5 flex h-10 shrink-0 items-center gap-2 rounded-lg px-3"
           style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
@@ -312,7 +347,7 @@ export default function KnowledgeInlineBrowser({
           <Search size={15} className="shrink-0 text-token-muted" />
           <label className="sr-only" htmlFor="design-knowledge-search">搜索知识</label>
           <input
-            id="design-knowledge-search"
+            id="design-knowledge-search" type="search" autoComplete="off"
             value={keywordInput}
             onChange={(event) => setKeywordInput(event.target.value)}
             onBlur={() => setKeyword(keywordInput.trim())}
@@ -323,13 +358,16 @@ export default function KnowledgeInlineBrowser({
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2" style={{ overscrollBehavior: 'contain' }}>
           {(activeStoreId === RECENT_KEY ? loadingRecent : rowsLoading) ? (
             <MapSectionLoader text="正在读取知识条目" />
-          ) : rowsError ? (
-            <p className="p-4 text-center text-[12px]" style={{ color: 'var(--semantic-danger-text)' }}>{rowsError}</p>
+          ) : rowsError || (activeStoreId === RECENT_KEY && recentError) ? (
+            <p className="p-4 text-center text-[13px]" role="status">
+              {rowsError || '最近使用暂时无法读取，你仍可以从知识库选择。'}
+              <button type="button" className="ml-2 underline" onClick={activeStoreId === RECENT_KEY ? recentError : () => void loadEntries()}>重试</button>
+            </p>
           ) : rows.length === 0 ? (
             <div className="flex flex-col items-center gap-2 p-6 text-center">
               <Library size={22} className="text-token-muted" />
               <p className="text-[12px] text-token-muted">
-                {keyword ? '没有匹配的知识，换个关键词试试。' : activeStoreId === RECENT_KEY ? '最近没有用过的知识，从左侧挑一个知识库。' : '这个知识库暂时没有可引用的条目。'}
+                {keyword ? '没有匹配的知识，换个关键词试试。' : activeStoreId === RECENT_KEY ? '最近没有用过的稿件，请切换到知识库选择。' : '这个知识库暂时没有可引用的条目。'}
               </p>
             </div>
           ) : (
@@ -363,7 +401,7 @@ export default function KnowledgeInlineBrowser({
                     {checked && <Check size={12} strokeWidth={3} />}
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className={`truncate text-[14px] ${checked ? 'font-medium' : ''} text-token-primary`}>{selection.title}</span>
+                    <span className={`${searchStores ? 'break-words [overflow-wrap:anywhere]' : 'truncate'} text-[14px] ${checked ? 'font-medium' : ''} text-token-primary`}>{selection.title}</span>
                     {meta && <span className="truncate text-[12px] text-token-muted">{meta}</span>}
                   </span>
                   {checked && (
