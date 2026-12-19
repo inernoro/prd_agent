@@ -1,5 +1,5 @@
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, Check, Copy, Download, ExternalLink, GraduationCap, Loader2, Package, Rocket, ShieldCheck } from 'lucide-react';
 
 import {
@@ -7,7 +7,6 @@ import {
   defaultMissionForMap,
   type AgentAccessMapSelection,
 } from '@/components/AgentAccessMap';
-import { AgentStarterTab } from '@/components/AgentStarterTab';
 import { Button } from '@/components/ui/button';
 import { AGENT_ROLE_PROFILES } from '@/lib/agent-starter';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -24,6 +23,15 @@ import {
   type AgentPageContextId,
   type CdsConnectTarget,
 } from '@/lib/agent-onboarding';
+
+const AgentStarterTab = lazy(() => import('@/components/AgentStarterTab').then(
+  module => ({ default: module.AgentStarterTab }),
+  () => ({ default: () => (
+    <p role="alert" className="p-4 text-sm">
+      上手助手加载失败。其他标签仍可使用，请刷新页面后重试。
+    </p>
+  ) }),
+));
 
 const MARKETPLACE_URL = String(import.meta.env.VITE_SKILL_MARKETPLACE_URL || '').trim();
 
@@ -69,6 +77,7 @@ const TABS: Array<{ key: TabKey; label: string; icon: typeof Bot; recommended?: 
 
 export function SkillDownloadDialog({ open, onOpenChange, projects, projectsLoading = false, projectsError = '', onReloadProjects, context }: Props): JSX.Element {
   const [active, setActive] = useState<TabKey>('connect');
+  const [starterRequested, setStarterRequested] = useState(false);
   const sourceContext = context || createAgentMissionContext('projects');
   const [mapSelection, setMapSelection] = useState<AgentAccessMapSelection>(
     () => initialAgentConnectSelection(projects, sourceContext),
@@ -220,7 +229,10 @@ export function SkillDownloadDialog({ open, onOpenChange, projects, projectsLoad
               <button
                 key={tab.key}
                 type="button"
-                onClick={() => setActive(tab.key)}
+                onClick={() => {
+                  if (tab.key === 'starter') setStarterRequested(true);
+                  setActive(tab.key);
+                }}
                 className={`relative inline-flex h-10 min-w-0 items-center justify-center gap-1 px-1 text-sm transition-colors sm:gap-2 sm:px-3 ${
                   selected ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
                 }`}
@@ -243,7 +255,7 @@ export function SkillDownloadDialog({ open, onOpenChange, projects, projectsLoad
            * 上手助手切走时只藏不卸：卸载会把用户在向导里选的技能、交付方式连同
            * 所在步骤一起丢掉，回来直接退回步骤 01。而「去技能市场」这个入口正好
            * 开在完成页——那一屏的状态最贵，用户可能还没把结果抄走。
-           * starter 本来就是默认 tab、进弹窗即挂载，藏起来不额外产生开销。
+           * 默认接入说明无需向导和技能清单，首次选中上手助手后才常驻。
            */}
           <div
             /*
@@ -264,12 +276,16 @@ export function SkillDownloadDialog({ open, onOpenChange, projects, projectsLoad
             data-agent-starter-slot={active === 'starter' ? 'true' : undefined}
             className={active === 'starter' ? undefined : 'hidden'}
           >
-            {setupError ? <ProjectScopeError message={setupError} onRetry={onReloadProjects} /> : <AgentStarterTab
-              active={active === 'starter'}
-              cdsPrompt={prompt}
-              projectId={targetKind === 'existing' ? effectiveProjectId : ''}
-              onOpenMarketplace={() => setActive('marketplace')}
-            />}
+            {setupError ? <ProjectScopeError message={setupError} onRetry={onReloadProjects} /> : starterRequested && (
+              <Suspense fallback={<ContentLoading label="加载上手助手" />}>
+                <AgentStarterTab
+                  active={active === 'starter'}
+                  cdsPrompt={prompt}
+                  projectId={targetKind === 'existing' ? effectiveProjectId : ''}
+                  onOpenMarketplace={() => setActive('marketplace')}
+                />
+              </Suspense>
+            )}
           </div>
           {active === 'init' ? <ProjectInitTab /> : null}
           {active === 'connect' ? setupError
