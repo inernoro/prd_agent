@@ -235,6 +235,14 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await expect(landing.locator('img.qc-landing-background')).toHaveCount(0);
   await expect(landing).toHaveCSS('background-image', 'none');
   await expect(landing.getByRole('textbox', { name: '发给快速创作', exact: true })).toBeInViewport();
+  const starters = landing.locator('[data-qc=starter]');
+  await expect(starters).toHaveCount(3);
+  await starters.first().focus();
+  expect(await starters.first().evaluate(el => {
+    const row = el.parentElement!;
+    const style = getComputedStyle(row);
+    return style.overflowX === 'visible' && style.overflowY === 'visible';
+  })).toBe(true);
   await expect(page.getByRole('heading', { name: '把一份文档，变成视频或网页' })).toBeInViewport();
   await testInfo.attach('快速创作首页', { body: await page.screenshot(), contentType: 'image/png' });
   await page.getByRole('button', { name: '返回网页托管', exact: true }).click();
@@ -283,13 +291,19 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   const outputChip = tools.locator('[data-qc=output-chip]');
   const styleChip = tools.locator('[data-qc=style-chip]');
   await outputChip.click();
-  const output = page.locator('[data-qc=output-popover]').getByRole('group', { name: '选择产出' });
+  const outputMenu = page.locator('[data-qc=output-popover]');
+  const output = outputMenu.getByRole('group', { name: '选择产出' });
   await expect(output).toBeVisible();
+  // 时长面板滚动到底时，背景作品仍留在原位。
+  await expect(outputMenu).toHaveCSS('overscroll-behavior-y', 'contain');
   await testInfo.attach('手机切换产出和风格', { body: await page.screenshot(), contentType: 'image/png' });
   await output.getByRole('button', { name: '视频', exact: true }).click();
   await expect(outputChip).toHaveAttribute('data-output', 'video');
   await expect(styleChip).toHaveAttribute('aria-label', /视觉笔记/);
   await page.keyboard.press('Escape');
+  await expect(landing).toHaveCSS('overflow-y', 'auto');
+  await expect(outputChip).toBeFocused();
+  await expect(outputMenu).toBeHidden();
   await page.locator('[data-qc=sample-doc]').click();
   await expect(outputChip).toContainText('3 分钟');
   await expect(styleChip).toHaveAttribute('aria-label', /视觉笔记/);

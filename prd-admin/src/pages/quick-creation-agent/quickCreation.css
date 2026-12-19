@@ -146,7 +146,8 @@
 
 /* 页面继承外壳的主题。弹层和贴在图上的标签使用同一块不透明底色。 */
 .qc-scope, .qc-menu-surface { color: var(--text-primary); }
-.qc-menu-surface { background: var(--dialog-surface); }
+/* 滚到菜单边缘时，避免继续滚动下方作品。 */
+.qc-menu-surface { background: var(--dialog-surface); overscroll-behavior: contain; }
 
 /* ---------- 字重 ----------
  * 600 只给页面标题、状态标题与分区标题；500 给卡片标题、名字与按钮；正文与说明 400。
@@ -228,8 +229,24 @@
   .qc-knowledge-dialog [data-knowledge-stores] { margin-top: 8px; }
   .qc-knowledge-dialog [data-knowledge-docs] form { margin: 8px 12px 4px; height: 44px; }
   .qc-knowledge-dialog input { font-size: 16px; }
-  .qc-knowledge-picked { padding: 4px 12px; }
-  .qc-knowledge-picked button { min-height: 44px; flex-shrink: 0; }
+  .qc-knowledge-picked {
+    flex-direction: column;
+    gap: 4px;
+    max-height: min(148px, 26dvh);
+    padding: 4px 12px;
+    overflow: hidden auto;
+    scroll-padding-block: 4px;
+  }
+  .qc-knowledge-picked button {
+    justify-content: space-between;
+    max-width: 100%;
+    min-height: 44px;
+    flex-shrink: 0;
+    text-align: left;
+  }
+  .qc-knowledge-picked button svg { flex-shrink: 0; }
+  /* 预览浮钮默认停在手机左下角，已选稿件的标题和移除按钮都要可见。 */
+  body:has(> #cds-v13-widget) .qc-knowledge-dialog .qc-knowledge-picked { margin-inline-start: 44px; }
 }
 
 /* 一处写作区，顶部放材料与简报，底部保持一个主动作。 */

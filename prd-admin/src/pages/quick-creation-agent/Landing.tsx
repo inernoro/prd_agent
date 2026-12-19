@@ -44,7 +44,7 @@ export function Starters({ onSample, onKnowledge, onSay, showSay }: { onSample: 
     <div className="mt-3 flex flex-wrap items-center justify-center gap-x-2 md:gap-x-4" aria-label="从这里开始">
       <button type="button" data-qc="pick-knowledge" className={chip} onClick={onKnowledge}><BookOpen size={15} aria-hidden />从知识库选</button>
       <button type="button" data-qc="sample-doc" className={chip} onClick={onSample}><FileText size={15} aria-hidden />用示例稿件试一下</button>
-      {showSay && <div className="flex max-w-full items-center gap-1 overflow-x-auto no-scrollbar">
+      {showSay && <div className="flex max-w-full flex-wrap items-center justify-center gap-1">
         {[
           ['我想做一个宣传片', '做宣传片'],
           ['给新同事做个培训短片', '做培训短片'],

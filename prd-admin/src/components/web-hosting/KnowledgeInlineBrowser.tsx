@@ -355,7 +355,7 @@ export default function KnowledgeInlineBrowser({
             className="min-w-0 flex-1 bg-transparent text-[14px] text-token-primary outline-none placeholder:text-token-muted"
           />
         </form>
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2" style={{ overscrollBehavior: 'contain' }}>
+        <div className="min-h-0 flex-1 scroll-py-1 overflow-y-auto p-2" style={{ overscrollBehavior: 'contain' }}>
           {(activeStoreId === RECENT_KEY ? loadingRecent : rowsLoading) ? (
             <MapSectionLoader text="正在读取知识条目" />
           ) : rowsError || (activeStoreId === RECENT_KEY && recentError) ? (
