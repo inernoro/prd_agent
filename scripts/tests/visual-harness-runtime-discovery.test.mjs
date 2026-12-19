@@ -78,7 +78,9 @@ test('点击超时保留失败标记，驱动可以继续拍摄失败现场', as
   assert.match(result.error, /超时/);
   const rec = h.manifest().at(-1);
   assert.equal(rec.automatedStatus, '不通过');
-  assert.equal(rec.failureEvidence, true);
+  assert.equal(rec.failedAction, 'click');
+  assert.equal(rec.failureEvidence, false);
+  assert.match(rec.caption, /点击前/);
   assert.equal(rec.failureReason, result.error);
   assert.equal(rec.warnings, undefined);
   assert.doesNotMatch(JSON.stringify([result, rec]), /PRIVATE_LOCATOR/);
@@ -86,12 +88,25 @@ test('点击超时保留失败标记，驱动可以继续拍摄失败现场', as
     { ...opts, failureEvidence: true, failureReason: '操作区仍被遮挡，无法提交' });
   assert.equal(scene.failureEvidence, true);
   assert.ok(readFileSync(scene.path).length);
+  const warned = await h.stepClick(page, dir, 3, target, 'warned', '点击提交',
+    { ...opts, expectText: '尚未加载的内容' });
+  const prior = h.manifest().at(-1);
+  assert.ok(prior.warnings?.some(s => s.includes('expectText')));
+  assert.equal(prior.failureEvidence, false);
+  assert.equal(prior.failedAction, 'click');
+  assert.equal(prior.failureReason, warned.error);
+  assert.doesNotMatch(JSON.stringify(prior), /PRIVATE_LOCATOR/);
   const gate = spawnSync(process.platform === 'win32' ? 'python' : 'python3', ['-B', '-c', [
-    'import json, sys, archive_report',
-    'for shot in json.load(sys.stdin):',
+    'import json, sys, archive_report, scaffold_report_md',
+    'before, scene, warned = shots = json.load(sys.stdin)',
+    'scaffold_report_md.build_scaffold_markdown(manifest=shots, target="提交", url="https://example.test")',
+    'assert [s["failureEvidence"] for s in shots] == [False, True, False]',
+    'assert archive_report._warning_evidence_errors("fail", warned)',
+    'for shot in [before, scene]:',
     '    assert not archive_report._warning_evidence_errors("fail", shot)',
     '    assert archive_report._warning_evidence_errors("pass", shot)',
-  ].join('\n')], { cwd: new URL('.', harness), input: JSON.stringify([rec, scene]), encoding: 'utf8' });
+    '    assert archive_report._warning_evidence_errors("conditional", shot)',
+  ].join('\n')], { cwd: new URL('.', harness), input: JSON.stringify([rec, scene, prior]), encoding: 'utf8' });
   assert.equal(gate.status, 0, gate.stderr || gate.error?.message);
 });
 

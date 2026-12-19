@@ -1004,6 +1004,8 @@ def _warning_evidence_errors(verdict, shot):
     """Apply the evidence contract even when the browser emitted no warning."""
     warnings = shot.get("warnings") or []
     name = shot.get("name", shot.get("path", "未命名"))
+    if shot.get("failedAction") and verdict != "fail":
+        return [f"[证据] 操作未完成，请保留失败现场并判 fail：{name}"]
     if shot.get("failureEvidence") is True:
         reason = str(shot.get("failureReason") or "").strip()
         severity = shot.get("failureSeverity")

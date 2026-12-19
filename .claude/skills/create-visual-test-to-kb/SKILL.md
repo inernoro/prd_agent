@@ -45,7 +45,7 @@ metadata:
    ```
    - 用 `const cfg = loadConfig('<SKILL_DIR>/acceptance.config.json')` 与 `const { browser, ctx, page } = await launch(cfg, { outDir })` 启动桌面端（自动开启 1:1 防闪烁录屏、极光指针轨迹与同源 5xx/console 异常捕获）。
    - 逐步调用 `await stepClick(page, outDir, 1, locator, '01-entry', '点击导航进入目标页')` 与 `await stepShot(page, outDir, 2, '02-result', '核验列表与状态展示正常', highlightLocator)`（若发现失败现场，传 `{ color: '#ff3b30', failureEvidence: true, failureSeverity: 'P1', failureReason: '具体报错和用户影响' }`）。
-   - 普通点击用 `stepClick`，检查返回的 `ok`。点击失败会标记该步骤未通过。此时先用 `stepShot` 保存失败现场，停止依赖该点击的后续操作，保留录屏并写入清单。
+   - 普通点击用 `stepClick`，检查返回的 `ok`。点击失败时，清单保留操作失败原因，报告判为未通过。点击前的定位图只能说明目标位置。用 `stepShot` 另拍失败现场，停止依赖该点击的后续操作，保留录屏并写入清单。
    - 键盘或原生操作用 `await withActionCue(page, '按 Escape 取消', () => page.keyboard.press('Escape'))`，必须传回调。等弹窗消失并验证焦点后用 `stepShot` 写“弹窗已关闭，焦点回到创建快照”。不要先操作再用结果截图讲操作，提示里不得包含输入值或凭据。
    - 若正文在 iframe 内，传给 `shot` 的 `frameSelector` 指向当前唯一可见的正文 iframe，`expectText` 填完整原句。分别核对内外层错误和目标处遮挡，保留正文最小字数限制。不要把工具栏文字当作发布或撤回的证明。
    - 每场结束先用 `await finalizeVideo(page, ctx, outDir + '/desktop', 'walkthrough', { transcode: false })` 保存原片和时间轴。手机另用 `const {ctx: mCtx, page: mPage} = await createMobileContext(browser, cfg, { recordVideoDir: outDir + '/mobile' })`，从首页重走触控流程。L1 至少一张手机证据，L2 至少两张，分别覆盖入口或操作与结果。用 `await finalizeVideo(mPage, mCtx, outDir + '/mobile', 'walkthrough', { transcode: false })` 收尾。多个独立场次各用新目录。统一 `writeManifest(outDir, { target: '验收目标名称' })` 后再关闭浏览器。
