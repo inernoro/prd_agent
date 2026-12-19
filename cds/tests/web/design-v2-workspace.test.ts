@@ -2219,6 +2219,36 @@ describe('设计的导航与状态', () => {
       }, { viewport: { width: 375, height: 812 }, hasTouch: true });
   });
 
+  it('记录页后续计划给操作单独一行，手机也能读出接手顺序并操作原入口', async () => {
+    const { navigationExample } = await import('../../src/routes/preview-workspace-demo.js');
+    const draft: DesignEntry = { ...navigationExample(), projectId, frozen: 1 };
+    draft.recordDeployment = { ...draft.recordDeployment!, version: 1, target: 'installed', status: 'changed', runId: 'old' };
+    delete draft.control;
+    await withLayout(design(`&design=${draft.id}&version=1&tab=log`, { ...workspace, designs: [draft] }),
+      [...draftHeaderStyles, 'web/src/pages/design-workspace/design-control.css', 'web/src/pages/design-workspace/record-timeline.css'],
+      async page => {
+        const plan = page.locator('.rt-future');
+        const heading = plan.getByRole('heading', { name: /实现智能体.*尚未指派，建议仅重查变化项/ });
+        expect(await plan.locator('p').first().innerText()).toContain('收到新证据后独立复验');
+        for (const width of [375, 320, 1280]) {
+          await page.setViewportSize({ width, height: 812 });
+          const layout = await heading.evaluate(el => {
+            const action = document.createRange();
+            action.selectNodeContents(el.lastChild!);
+            const rect = action.getBoundingClientRect();
+            return {
+              separate: el.querySelector('.rt-role')!.getBoundingClientRect().bottom <= rect.top,
+              oneLine: rect.height > 0 && rect.height <= parseFloat(getComputedStyle(el).lineHeight) + 1,
+              fits: el.scrollWidth <= el.clientWidth + 1,
+            };
+          });
+          expect(layout, `计划宽度 ${width}`).toEqual({ separate: true, oneLine: true, fits: true });
+          await plan.locator('[data-plan]').click({ trial: true });
+          await plan.getByRole('button', { name: '前往验收' }).click({ trial: true });
+        }
+      }, { viewport: { width: 375, height: 812 }, hasTouch: true });
+  });
+
   it('换版后记录与单链接按同一持有人安排下一步，旧反馈和发起者都不会顶替持有人', async () => {
     const { navigationExample } = await import('../../src/routes/preview-workspace-demo.js');
     const draft: DesignEntry = { ...navigationExample(), projectId, frozen: 1 };
