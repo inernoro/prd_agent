@@ -279,6 +279,22 @@ for (const width of [1280, 1024, 800]) test(`多层历史切回首排时三个�
   await roots.last().locator('h3').click();
   await expect(page.getByTestId('direction-panel')).toHaveAttribute('data-direction', 'c');
   await check();
+  // 手动缩放后换卡仍用当前比例。再次主动看全图，再回首卡时要能比较三个方向。
+  const cardWidth = () => roots.first().evaluate(el => el.getBoundingClientRect().width);
+  const initial = await cardWidth();
+  await page.getByRole('button', { name: '缩小', exact: true }).click();
+  await expect.poll(cardWidth).toBeLessThan(initial - 10);
+  const smaller = await cardWidth();
+  await roots.nth(1).locator('h3').click();
+  await expect(page.getByTestId('direction-panel')).toHaveAttribute('data-direction', 'b');
+  await expect.poll(cardWidth).toBeCloseTo(smaller, 0);
+  await page.getByRole('button', { name: '放大', exact: true }).click();
+  await expect.poll(cardWidth).toBeCloseTo(initial, 0);
+  await page.getByRole('button', { name: '查看全图' }).click();
+  await expect.poll(cardWidth).toBeLessThan(125);
+  await roots.first().locator('h3').click();
+  await expect(page.getByTestId('direction-panel')).toHaveAttribute('data-direction', 'a');
+  await check();
 });
 
 test('全图点回一张方向恢复可读比例，再看全图可以回到总览', async ({ page }) => {

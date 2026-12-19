@@ -30,6 +30,8 @@ export function deferFraming(epoch: { current: number }, delay: number, frame: (
 export const BODY = 12.5;
 /** 缩小以后，正文至少还要有这么多像素 */
 export const READABLE = 10;
+/** 上下分栏时，全图要能把多层方向放在顶部工具条与底部操作条之间。 */
+export const MIN_ZOOM = .1;
 const legible = (zoom: number) => zoom * BODY >= READABLE - 0.25;
 const FRAME_PAD = 14, RING = 10;
 const PRIMARY_SPAN = 3 * LANE + 2 * GAP + 2 * RING;
@@ -60,11 +62,11 @@ export function wholeView(boxes: Map<string, Box>, size: (id: string) => number 
   const all = [...boxes], left = Math.min(...all.map(([, b]) => b.x)), right = Math.max(...all.map(([, b]) => b.x + b.w)), bottom = Math.max(...all.map(([id, b]) => b.y + (size(id) ?? 90)));
   const y = Math.min(0, ...all.map(([, b]) => b.y));
   const bounds = { x: left, y, width: right - left, height: bottom - y }, fit = dense ? DOCKED : FIT;
-  const first = getViewportForBounds(bounds, width, height, 0.15, 1.25, fit);
+  const first = getViewportForBounds(bounds, width, height, MIN_ZOOM, 1.25, fit);
   /* 太阳旁边放得下说明，只让第一排避开；放不下，整棵树都往下挪 */
   const sun = boxes.get('origin')!, beside = (sun.x + 40) * first.zoom + first.x > card.width + 24;
   const top = Math.round(card.height + 14 - (beside ? (size('origin') ?? GUESS.origin) * first.zoom : -18));
-  return first.y >= top ? first : getViewportForBounds(bounds, width, height, 0.15, 1.25, { ...fit, top: `${top}px` });
+  return first.y >= top ? first : getViewportForBounds(bounds, width, height, MIN_ZOOM, 1.25, { ...fit, top: `${top}px` });
 }
 
 /**
@@ -95,7 +97,7 @@ type ViewRoom = { width: number; height: number; below: number; over: Frame[]; g
 
 /** 历史三方向展开详情时，用当前缩放让出侧栏。窄窗上下分栏后也给整排留出外圈。 */
 export function revealPrimary(view: Viewport, cards: (Box & { height: number })[], room: ViewRoom): Viewport {
-  let zoom = Math.min(view.zoom, Math.max(.15, (room.width - 2 * FRAME_PAD) / PRIMARY_SPAN));
+  let zoom = Math.min(view.zoom, Math.max(MIN_ZOOM, (room.width - 2 * FRAME_PAD) / PRIMARY_SPAN));
   let y = view.y;
   // 原问题和首排能一起读时，把标题让到工具栏下。高度不足时仍优先看全三张卡。
   if (room.goal && cards.length) {

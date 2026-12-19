@@ -370,6 +370,15 @@ describe('一直往下拆：每一层都是整卡，横着铺在上一级下面'
       expect(short.y + (y + 282) * short.zoom).toBeLessThanOrEqual(356);
     }
   });
+  it('上下分栏看七层全图，首排可点，末层在操作条上方', () => {
+    const tall = new Map<string, Box>([['origin', { x: 166, y: 0, w: 430 }]]);
+    for (let i = 0; i < 7; i++) tall.set(String(i), { x: 270, y: 308 + i * 360, w: LANE });
+    const view = wholeView(tall, id => id === 'origin' ? 240 : 292, {
+      width: 836, height: 448, card: { width: 0, height: 40 }, dense: true,
+    });
+    expect(view.y + 308 * view.zoom).toBeGreaterThan(40);
+    expect(view.y + (2468 + 292) * view.zoom).toBeLessThanOrEqual(448 - 87);
+  });
   it('全图回到选中卡恢复可读比例，手动缩小或已经能读时不改缩放', () => {
     const overview = { x: 20, y: 114, zoom: .2517 };
     expect(readingView(overview)).toBe(overview);

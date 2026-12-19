@@ -17,7 +17,7 @@ import { NodeBar } from './NodeBar';
 import { Cracks, DreamFace } from './FlatArt';
 import { DreamAsk } from './DreamAsk';
 import { DirectionFace, planetOf, Sun } from './Stars';
-import { branchTurns, deferFraming, inBand, LANE, latestOpen, layoutTree, openingView, pathTo, PRIMARY_WIDTH, readingView, reveal, revealPrimary, revealResults, ROW_GAP, shelfOf, tidyOrder, wholeView, type Box } from './treeLayout';
+import { branchTurns, deferFraming, inBand, LANE, latestOpen, layoutTree, MIN_ZOOM, openingView, pathTo, PRIMARY_WIDTH, readingView, reveal, revealPrimary, revealResults, ROW_GAP, shelfOf, tidyOrder, wholeView, type Box } from './treeLayout';
 
 /**
  * 整棵树都在这里：原点、方向、往下拆的、组合、设想，还有每个方向做成的作品。
@@ -629,6 +629,8 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
   };
   const overview = () => {
     cancelFollow();
+    // 主动看全图后，旧的平移和缩放不再限制回看首排。拖过卡片时仍尊重实际摆放。
+    manual.current = held.current.size > 0;
     beforeOverview.current ??= flow.getZoom();
     frame(true);
   };
@@ -654,7 +656,7 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
         onNodeClick={(_, node) => take(node.id, node.type)} onFocus={seek} autoPanOnNodeFocus={false}
         onKeyDown={event => { const el = event.target as HTMLElement; if (event.key !== 'Enter' || !el.classList.contains('react-flow__node') || !el.dataset.id) return; const node = nodes.find(n => n.id === el.dataset.id); if (node?.type === 'origin' && !armed) patch({ selected: ORIGIN }); else take(el.dataset.id, node?.type); }}
         onPaneClick={() => patch({ selected: undefined })}
-        minZoom={capture ? .01 : .15} maxZoom={2} proOptions={{ hideAttribution: true }} nodesConnectable={false}
+        minZoom={capture ? .01 : MIN_ZOOM} maxZoom={2} proOptions={{ hideAttribution: true }} nodesConnectable={false}
         panOnScroll panOnScrollSpeed={0.8} panOnDrag zoomOnScroll={false} zoomOnPinch zoomOnDoubleClick={false}
         zoomActivationKeyCode={['Meta', 'Control']} panActivationKeyCode="Space" selectionOnDrag={false}>
         {capture ? <CaptureFrame ready={capture.onFramed} />
