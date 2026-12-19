@@ -418,6 +418,7 @@ const PRESENTATION_EDIT_CONTENT_RULE =
 /** 安全交付约束与上游任务要求；正文、设计和自查由 OpenDesign 的原生技能负责。 */
 export function buildPlatformRules(input: {
   knowledgeFiles: readonly string[];
+  interactiveLesson?: boolean;
   editingExistingPage: boolean;
   presentation?: PresentationContract;
 }): string[] {
@@ -446,6 +447,9 @@ export function buildPlatformRules(input: {
   }
   return [
     'The workspace is already prepared by MAP. Read /workspace/brief/task.json first; its operation, instruction, and title are authoritative.',
+    ...(input.interactiveLesson && !editingExistingPage ? [
+      'Give each lesson surface a solid, opaque CSS background-color matching its intended palette. Layer grids, textures and gradients with background-image. Keep headings, links and buttons readable with images both on and off. Use the lesson subject for illustrations, not the sample subject in a style guide.',
+    ] : []),
     'Work in three explicit production steps: first plan the hierarchy, required facts, brand constraints, and responsive structure from the frozen task package; then form the page using the selected OpenDesign design system; finally inspect the saved file and correct proven mismatches before stopping.',
     'Use the active OpenDesign skill to plan, author, and check the requested page against the supplied sources and user intent. Content accuracy, placeholders, structure, responsive design, and interactions belong to that native self-check; MAP checks safe complete delivery and does not grade the copy or appearance.',
     knowledgeFiles.length > 0

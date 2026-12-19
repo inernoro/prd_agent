@@ -817,8 +817,10 @@ export class DesignTaskExecutor {
         ? budget.finalizationDeadline - budget.minimumQualityPassMs
         : budget.finalizationDeadline;
       const hasReferenceImages = prepared.inputFiles.some((file) => file.path.startsWith('reference/'));
+      const lesson = designContext.interactiveLesson && !editingExistingPage;
       const platformRules = buildPlatformRules({
         knowledgeFiles,
+        interactiveLesson: lesson,
         editingExistingPage,
         presentation: designContext.presentation,
       });
@@ -909,7 +911,6 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
         );
       }
       const browserAttempts: BrowserQualityAttemptEvidence[] = [];
-      const lesson = designContext.interactiveLesson && !editingExistingPage;
       const lessonJob = lesson ? { interactiveLesson: true } : {};
       for (let reviewPass = 0; reviewPass < reviewPasses; reviewPass += 1) {
         const stableRunId = finalRunId;
