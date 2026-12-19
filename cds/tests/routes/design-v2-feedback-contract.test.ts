@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDesignWorkspaceRouter } from '../../src/routes/design-workspace.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
 import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
-import { feedbackHandover, feedbackTurnActions } from '../../src/shared/design-feedback.js';
+import { coeditsByRegion, feedbackHandover, feedbackTurnActions } from '../../src/shared/design-feedback.js';
 import { designViewports, type DesignFeedback, type DesignWorkspace } from '../../src/shared/design-workspace.js';
 import { buildZip, crc32 } from '../../src/utils/zip.js';
 import { versionedDesignFixture } from '../helpers/versioned-design-fixture.js';
@@ -400,6 +400,58 @@ describe('CDS V2 feedback contract', () => {
     await publish(revisedFile, { prior: designId });
     expect((await send('/feedback', { ...reply, revision: 2, message: { ...message, screenId: 'revised-phone' } })).status).toBe(400);
     expect((await send('/feedback', { ...reply, message: { ...message, baseVersion: 2 } })).status).toBe(400);
+  });
+
+  it('同名区域按版本和画面区分，保留每处的全部原话顺序', () => {
+    const note = (screenId: string, at: string, version = 2) => ({ message: { screenId, region: '页头' }, at, version });
+    const older = note('desktop', '01'), newer = note('desktop', '03'), phone = note('phone', '02');
+    const notes = Object.freeze([older, phone, newer, note('desktop', '04', 1)]);
+    expect([...coeditsByRegion(notes, 2).values()]).toEqual([[newer, older], [phone]]);
+    expect([...coeditsByRegion(notes, 1).values()]).toEqual([[notes[3]]]);
+  });
+
+  it('接手按区域保留最新意见，连续改页头和超过五处时都能找回早先待核对的区域', async () => {
+    const designId = await publish(initialFile);
+    const opened = await send('/feedback', handoverReport(designId), 'publisher');
+    const { result: { id: feedbackId } } = await opened.json();
+    const reply = { type: 'feedback.reply', designId, feedbackId, body: '保留原有入口。' };
+    expect((await send('/feedback', { ...reply, message: { kind: 'answer', lead: reply.body, items: ['A-01'] } })).status).toBe(201);
+    const before = await threadFor(designId, feedbackId);
+    const sources = [before.createdAt, before.replies[0].at].map(at => ({ thread: feedbackId, at }));
+    const append = async (region: string, outcome = 'combined') => {
+      const message = { kind: 'coedit', screenId: 'initial-desktop', baseVersion: 1, region, outcome,
+        lead: region + '需要兼容移动端。', sources, attachmentIds: [] };
+      expect((await send('/feedback', { ...reply, message }, 'publisher')).status).toBe(201);
+    };
+    const resume = async () => (await (await read('?view=control&designId=' + designId, 'implementer')).json()).continuation;
+    await append('返回区', 'pending');
+    await append('页头', 'pending');
+    for (let i = 0; i < 5; i++) await append('页头');
+    const first = await resume();
+    expect(first.coedits.recent).toMatchObject([{ region: '页头', outcome: 'combined' }, { region: '返回区', outcome: 'pending' }]);
+    expect(first.coedits).toMatchObject({ count: 7, regionCount: 2, pendingCount: 1 });
+    expect(first.coedits.pendingOutsideRecent).toBeUndefined();
+    for (const area of ['画布', '评论', '详情', '工具栏']) await append(area);
+    const next = await resume();
+    const stored = await threadFor(designId, feedbackId);
+    expect(next.coedits.recent).toHaveLength(5);
+    expect(next.coedits).toMatchObject({ count: 11, regionCount: 6, pendingCount: 1,
+      pendingOutsideRecent: [{ feedbackId, at: stored.replies[1].at, screenId: 'initial-desktop', region: '返回区' }] });
+    expect(next.threads).toEqual(first.threads);
+    expect(stored.replies).toHaveLength(12);
+    expect(feedbackHandover(stored, 0)).toEqual(feedbackHandover(before, 0));
+    await append('返回区', 'kept');
+    const resolved = await resume();
+    expect(resolved.coedits.pendingCount).toBe(0);
+    expect(resolved.coedits.pendingOutsideRecent).toBeUndefined();
+    for (let i = 0; i < 11; i++) await append('区域' + i, 'pending');
+    const full = await resume();
+    expect(full.coedits).toMatchObject({ regionCount: 17, pendingCount: 11 });
+    expect(full.coedits.recent).toHaveLength(5);
+    expect(full.coedits.pendingOutsideRecent).toHaveLength(5);
+    expect(full.coedits.readMore).toContain('design feedback');
+    await publish(revisedFile, { prior: designId });
+    expect((await resume()).coedits).toBeUndefined();
   });
 
   it('A-77 and A-79 validate structured messages and persist the authenticated author role', async () => {

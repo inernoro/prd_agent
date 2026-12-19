@@ -1,4 +1,4 @@
-import type { DesignEntry, DesignFeedback, DesignFeedbackAction, DesignFeedbackMessage, DesignFeedbackProof, DesignFeedbackSeat, DesignRun, DesignSlot } from './design-workspace.js';
+import type { DesignCoedit, DesignEntry, DesignFeedback, DesignFeedbackAction, DesignFeedbackMessage, DesignFeedbackProof, DesignFeedbackSeat, DesignRun, DesignSlot } from './design-workspace.js';
 
 export const feedbackActionLabels = {
   take: '接手', deliver: '交付，请确认', confirm: '完结', return: '退回',
@@ -44,6 +44,20 @@ export const feedbackMessageLabels: Record<DesignFeedbackMessage['kind'], string
 };
 
 export const coeditOutcomes = { pending: '待核对', combined: '合并', kept: '保留', replaced: '替换' };
+
+// 记录页与链接接手共用同一组历史。先选版本，再按画面和区域分组，首条为该处最新意见。
+export function coeditsByRegion<T extends { version: number; at: string; message: Pick<DesignCoedit, 'screenId' | 'region'> }>(
+  notes: readonly T[], version: number,
+) {
+  const groups = new Map<string, T[]>();
+  for (const note of notes.filter(row => row.version === version).sort((a, b) => b.at.localeCompare(a.at))) {
+    const key = JSON.stringify([note.message.screenId, note.message.region]);
+    const group = groups.get(key);
+    if (group) group.push(note);
+    else groups.set(key, [note]);
+  }
+  return groups;
+}
 
 export function feedbackMessageText(body: string, message?: DesignFeedbackMessage): string {
   if (!message) return body;

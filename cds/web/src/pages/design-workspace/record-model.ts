@@ -3,6 +3,7 @@ import { changedDeploymentSteps } from '../../../../src/shared/design-continuati
 import { designProgramStatus } from '../../../../src/shared/design-visual';
 import { pendingMilestone, recordStage, type RecordFact, type RecordTopic, type RecordTrace } from '../../../../src/shared/design-record';
 import { collect } from './DesignRecord';
+export { coeditsByRegion } from '../../../../src/shared/design-feedback';
 
 export type TraceLink = { fact: RecordFact; trace: RecordTrace };
 export type Line = {
@@ -70,17 +71,6 @@ export function recordGroups(entry: DesignEntry) {
   rows.forEach(group => group.lines.reverse());
   rows.sort((a, b) => Number(!!b.event) - Number(!!a.event) || b.lines[0].at.localeCompare(a.lines[0].at));
   return { rows, coedits, all: rows.flatMap(row => row.lines).sort((a, b) => b.at.localeCompare(a.at)) };
-}
-
-export function coeditsByRegion(notes: CoeditNote[], version: number) {
-  const groups = new Map<string, CoeditNote[]>();
-  for (const note of notes.filter(row => row.version === version).sort((a, b) => b.at.localeCompare(a.at))) {
-    const key = note.message.screenId + '/' + note.message.region;
-    const group = groups.get(key);
-    if (group) group.push(note);
-    else groups.set(key, [note]);
-  }
-  return groups;
 }
 
 // 讨论可能在续版后才补写。只按完整编号找线索，不能用发言时间、作者或关键词推断复验。
