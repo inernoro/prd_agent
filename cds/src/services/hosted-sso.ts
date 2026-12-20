@@ -437,7 +437,8 @@ export class HostedSso {
           return { ready: false, binding: 'retry' };
         }
         if (accepted && this.authorizedIdentity(site, accepted) && current()) {
-          return { ready: true, binding: result.state };
+          return { ready: true, binding: result.state,
+            ...(result.state === 'linked' ? { loginPath: site.application.loginPath } : {}) };
         }
       }
       return { ready: false, binding: 'retry' };

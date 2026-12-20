@@ -55,7 +55,7 @@ export function servePreviewWidgetAsset(req: IncomingMessage, res: ServerRespons
 }
 
 export function previewLoginDocument(req: IncomingMessage): boolean {
-  return req.method === 'GET' && /^\/login\/?(?:\?|$)/.test(req.url || '')
+  return req.method === 'GET' && /^\/login\/?(?:\?returnUrl=[^&#]*)?$/.test(req.url || '')
     && (!req.headers['sec-fetch-dest'] || req.headers['sec-fetch-dest'] === 'document');
 }
 
@@ -82,5 +82,8 @@ export function buildPreviewWidgetTag(
     ...(!hosted && loginIssuer && /^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(loginIssuer)
       ? ['data-cds-login-issuer="' + loginIssuer + '"'] : []),
   ];
-  return '<script defer ' + attributes.join(' ') + ' src="' + assetPath + '"></script>';
+  // This tag is inserted at the end of the body. The login-only check can
+  // start as soon as the widget arrives, without queueing behind app modules.
+  const scheduling = attributes.some(attr => attr.startsWith('data-cds-login-issuer=')) ? 'async' : 'defer';
+  return '<script ' + scheduling + ' ' + attributes.join(' ') + ' src="' + assetPath + '"></script>';
 }

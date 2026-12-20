@@ -134,6 +134,38 @@ afterEach(() => {
 
 const standardCheck = '/api/v1/auth/cds/binding/status';
 const page = 'https://map.example.test/login';
+it.each([
+  ['?returnUrl=%2Fnotes', '/api/v1/auth/cds/start', true],
+  ['', '/api/v1/auth/cds/start', true],
+  ['?returnUrl=%2F%2Fother.test', '/api/v1/auth/cds/start', false],
+  ['?returnUrl=%2F%5Cother.test', '/api/v1/auth/cds/start', false],
+  ['?cdsSso=denied', '/api/v1/auth/cds/start', false],
+  ['?state=callback', '/api/v1/auth/cds/start', false],
+  ['#callback', '/api/v1/auth/cds/start', false],
+  ['', 'https://other.test/start', false],
+] as const)('only the live registered path can precede app initialization (%s %s)', async (suffix, loginPath, enabled) => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () =>
+    Response.json({ ready: true, binding: 'linked', loginPath }));
+  const { state } = client(fetch, standardCheck, page + suffix);
+  const script = buildWidgetScript('owned', 'main');
+  const scope = Object.assign(state, { window: { top: {} }, projectAccount: { state: 'hidden' },
+    document: { ...state.document, querySelector: () => null }, loginIssuer: state.consoleOrigin });
+  scope.window.top = scope.window;
+  vm.runInNewContext(script.slice(script.indexOf('function loginEntry('), script.indexOf('async function readSiteSignInStatus(')), scope);
+  await state.checkSiteSignIn();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(state.siteSignInEnabled).toBe(enabled);
+  expect(fetch).toHaveBeenCalledOnce();
+  if (enabled) {
+    expect(state.siteLoginEntry).toBe(loginEntry + '?returnUrl=' + (suffix ? '%2Fnotes' : '%2F'));
+    fetch.mockResolvedValueOnce(Response.json({ ready: false, switchAccount: true }));
+    await state.checkSiteSignIn(true);
+    await vi.advanceTimersByTimeAsync(5);
+    expect(state.siteSignInEnabled).toBe(false);
+    expect(state.siteLoginEntry).toBe('');
+  }
+});
+
 it.each(['linked', 'unbound', 'denied', 'retry', undefined])('one live request overlaps bootstrap, waits for the application and requires a verified binding (%s)', async binding => {
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json({ ready: true, binding }));
   const { state, setEntry } = client(fetch, standardCheck, page);

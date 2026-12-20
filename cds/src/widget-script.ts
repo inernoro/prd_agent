@@ -857,8 +857,14 @@ ${dialogSource}
   }
   function loginEntry(loginPage){
     if(!(loginPage??onLoginPage()))return;
-    var link=document.querySelector('a[data-cds-login-entry][href]');
-    if(link&&link.origin===location.origin)return link.href;
+    var link=document.querySelector('a[data-cds-login-entry]');
+    if(link){
+      registeredLogin=null;
+      if(link.hasAttribute('href')&&link.origin===location.origin)return link.href;
+    }
+    if(registeredLogin?.page===location.href&&!document.hidden&&!document.querySelector('[data-cds-authenticated]')){
+      return registeredLogin.href;
+    }
   }
 
   function authEntry(loginPage){
@@ -896,9 +902,20 @@ ${dialogSource}
   // An injected public origin can start one read during bootstrap. It cannot
   // replace the page's own opt-in, the current session or the live binding.
   var loginDiscovery=null,loginPageActive=false,loginChecking=false,loginHintTimer;
+  var registeredLogin=null;
+  function loginDestination(){
+    var page=new URL(location.href);
+    if(page.hash||Array.from(page.searchParams).some(function(pair){return pair[0]!=='returnUrl';})||
+      page.searchParams.getAll('returnUrl').length>1)return null;
+    var back=page.searchParams.get('returnUrl')||'/';
+    if(!back.startsWith('/')||back.startsWith('//')||back.includes('\\\\')||/%5c|[\\x00-\\x1f]/i.test(back))return null;
+    var dest=new URL(back,page.origin);
+    if(dest.origin!==page.origin||dest.pathname.startsWith('/_cds/')||dest.pathname.startsWith('/api/'))return null;
+    return back;
+  }
   function liveAuthority(){
     if(typeof loginIssuer!=='string'||HOSTED_CDS||!onLoginPage()||document.hidden||
-      navigator.connection?.saveData||location.protocol!=='https:'||rejectedLoginReturn)return null;
+      navigator.connection?.saveData||location.protocol!=='https:'||rejectedLoginReturn||loginDestination()===null)return null;
     var url=loginAuthority({enabled:true,sessionCheckUrl:loginIssuer+'/api/hosted-sso/panel/session'});
     if(!url||url.origin!==loginIssuer||url.origin===location.origin)return null;
     url.searchParams.set('bindingCheck','live');
@@ -962,7 +979,20 @@ ${dialogSource}
     work.expire=setTimeout(dropDiscovery,5000);
     var live=liveAuthority();
     if(live){
+      var page=location.href;
       work.live=readSiteSignInStatus(live.href,'include','ready',current,true);
+      // The authority returns a registered relative path only after this
+      // deployment has redeemed the challenge and confirmed its local user.
+      // Never synthesize an action from remembered state or an arbitrary URL.
+      work.live.then(function(result){
+        if(!current()||!work.live||!liveAuthority()||location.href!==page||result?.ready!==true||
+          result.binding!=='linked'||result.loginPath!=='/api/v1/auth/cds/start'||result.unsupported||
+          authEntry()||document.querySelector('a[data-cds-login-entry],[data-cds-authenticated]'))return;
+        var start=new URL(result.loginPath,location.origin);
+        start.searchParams.set('returnUrl',loginDestination());
+        registeredLogin={page:page,href:start.href};
+        checkSiteSignIn();
+      });
       scheduleLoginHint(current,300);
       return;
     }
@@ -983,6 +1013,7 @@ ${dialogSource}
   function bindingCheckPath(entry){
     if(entry==='bind'||typeof document==='undefined')return '';
     var link=document.querySelector('a[data-cds-login-entry][href]');
+    if(!link&&registeredLogin&&entry===registeredLogin.href&&location.href===registeredLogin.page)return '/api/v1/auth/cds/binding/status';
     if(!link||link.href!==entry||!link.hasAttribute('data-cds-binding-check'))return '';
     var path=link.getAttribute('data-cds-binding-check');
     // Only a relative, same-origin check. Never follow redirects with a ticket.
@@ -1006,6 +1037,10 @@ ${dialogSource}
   async function checkSiteSignIn(force){
     if(!root.isConnected)return;
     var login=onLoginPage();
+    if(registeredLogin&&(force||!login||registeredLogin.page!==location.href)){
+      registeredLogin=null;
+      loginPageActive=false;
+    }
     var entry=authEntry(login);
     if(loginDiscovery&&(!login||force&&entry||entry==='bind'||performance.now()-loginDiscovery.started>=5000))dropDiscovery();
     if(force&&loginDiscovery){

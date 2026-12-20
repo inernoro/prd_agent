@@ -115,7 +115,7 @@ describe('CDS hosted SSO', () => {
         expect(await sso.consumeBindingCheck(site, ticket)).toBeUndefined();
         return linked;
       });
-      expect(await check()).toEqual({ ready: true, binding: 'linked' });
+      expect(await check()).toEqual({ ready: true, binding: 'linked', loginPath: live.previewLogin.start });
       expect(saved[0].details).toMatchObject({ httpStatus: 200, localDecision: 'success', snapshot: '{"status":"linked"}' });
       expect(JSON.stringify(saved)).not.toContain(session.token);
       expect(JSON.stringify(saved)).not.toContain('ignored');
@@ -146,10 +146,14 @@ describe('CDS hosted SSO', () => {
     const eligible = (url: string, dest = 'document') =>
       previewLoginDocument({ url, method: 'GET', headers: { 'sec-fetch-dest': dest } } as IncomingMessage);
     expect(eligible('/login?returnUrl=/')).toBe(true);
+    expect(eligible('/login?cdsSso=unbound')).toBe(false);
+    expect(eligible('/login?returnUrl=/&code=callback')).toBe(false);
     expect(eligible('/login', 'iframe')).toBe(false);
     expect(eligible('/profile')).toBe(false);
     const tag = (issuer: string, hosted = false) => buildPreviewWidgetTag('', {}, 'b', 'main', '', '', hosted, issuer);
     expect(tag(authority.origin)).toContain('data-cds-login-issuer="https://cds.shared.test"');
+    expect(tag(authority.origin)).toContain('<script async ');
+    expect(tag('')).toContain('<script defer ');
     expect(tag(authority.origin, true)).not.toContain('data-cds-login-issuer');
     expect(tag('https://host.invalid/" onload="')).not.toContain('data-cds-login-issuer');
   });
