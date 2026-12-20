@@ -6,6 +6,9 @@ import fs from 'node:fs';
 import { parseInstanceCatalog } from '../src/shared/instance-catalog';
 import { cdsHoleImage, cdsHoleImageHash } from '../src/shared/cds-hole';
 
+// Rollup supplies one graph per output. Never reuse a previous watch build's imports.
+const iconDependencies = new WeakMap<object, Set<string>>();
+
 const favicon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" width="192" height="192"><image width="192" height="192" href="' + cdsHoleImage + '"/></svg>\n';
 
 // CDS web build config (React + Vite + Tailwind + shadcn/ui).
@@ -114,9 +117,38 @@ export default defineConfig({
         // executable banner is retained in every emitted module, forcing new
         // fingerprints so browsers cannot reuse a previously failed chunk.
         banner: 'globalThis.__CDS_ATOMIC_WEB_DIST_GENERATION__ = "v1";',
-        // 多个页面共用的图标原先按单个文件请求；只合并这一组，保留其余路由的懒加载。
-        manualChunks(id) {
-          if (id.includes('/node_modules/lucide-react/dist/esm/icons/')) return 'icons';
+        // 子面板若从父页面分块导入共享状态，即使父页面通过 ?cds-retry=1 恢复，
+        // 再打开子面板仍会读失败的原 URL。只把独占模块和懒加载页面打进同一块，
+        // 共享状态由 Rollup 单独分配，避免重复实例，也不提前下载面板。
+        onlyExplicitManualChunks: true,
+        manualChunks(id, graph) {
+          // 保留原 icons 包的静态依赖，否则 icons 与入口会相互引用。
+          let icons = iconDependencies.get(graph);
+          if (!icons) {
+            icons = new Set<string>();
+            for (const file of graph.getModuleIds()) {
+              if (file.includes('/node_modules/lucide-react/dist/esm/icons/')) icons.add(file);
+            }
+            // Set 迭代也会遍历新加入的项，自动去重并终止环路。
+            for (const file of icons) {
+              for (const dep of graph.getModuleInfo(file)?.importedIds ?? []) icons.add(dep);
+            }
+            iconDependencies.set(graph, icons);
+          }
+          if (icons.has(id)) return 'icons';
+
+          const seen = new Set<string>();
+          while (id.includes('/src/') && !seen.has(id)) {
+            seen.add(id);
+            const info = graph.getModuleInfo(id);
+            if (!info || info.isEntry) return;
+            if (info.dynamicImporters.length) {
+              if (info.importers.length || !info.dynamicallyImportedIds.length) return;
+              return /\/src\/pages\/([\w-]+Page)\.tsx$/.exec(id)?.[1];
+            }
+            if (info.importers.length !== 1) return;
+            id = info.importers[0];
+          }
         },
       },
     },
