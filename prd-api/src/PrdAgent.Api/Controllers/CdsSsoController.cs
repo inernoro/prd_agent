@@ -33,10 +33,19 @@ public sealed class CdsSsoController(
     public async Task<IActionResult> CheckGateway([FromBody] string proof,
         [FromServices] IAdminPermissionService permissions, CancellationToken ct)
     {
-        if (!settings.IsForRequest(Request) || string.IsNullOrEmpty(proof)
-            || !await sessions.VerifyGatewayAsync(proof, localSessions, permissions, ct))
+        if (!settings.IsForRequest(Request) || string.IsNullOrEmpty(proof))
             return Unauthorized();
-        return NoContent();
+        try
+        {
+            if (!await sessions.VerifyGatewayAsync(proof, localSessions, permissions, ct))
+                return Unauthorized();
+            return NoContent();
+        }
+        catch (Exception ex) when (IsUpstreamFailure(ex, ct))
+        {
+            logger.LogWarning("CDS gateway session check unavailable ({Reason})", ex.GetBaseException().GetType().Name);
+            return LoginUnavailable();
+        }
     }
     private const string AccountChoiceCookie = "__Host-map-cds-account-choice";
     private const string BindingReadyCookie = "__Host-map-cds-binding";

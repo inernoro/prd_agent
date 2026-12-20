@@ -204,12 +204,50 @@ builder.Services
                 if (context.Principal is not { } user || !GwJwt.IsPreviewSession(user)) return;
                 var now = DateTime.UtcNow;
                 if (mapPreviewScope is null || mapPreviewOrigin is null || user.FindFirst(GwJwt.PreviewScopeClaim)?.Value != mapPreviewScope
-                    || context.SecurityToken.ValidTo <= now
-                    || !await MapSsoTicketStore.IsSourceActiveAsync(mapSsoTickets, mapPreviewScope, mapPreviewOrigin,
-                        user.FindFirst(GwJwt.PreviewSessionClaim)!.Value, now, context.HttpContext.RequestAborted,
-                        row => AuditPreviewCheck(context.HttpContext, "request", row)))
+                    || context.SecurityToken.ValidTo <= now)
+                {
                     context.Fail("MAP preview session is no longer active");
-            }
+                    return;
+                }
+                var outcome = await MapSsoTicketStore.VerifySourceStateAsync(
+                    mapSsoTickets,
+                    mapPreviewScope,
+                    mapPreviewOrigin,
+                    user.FindFirst(GwJwt.PreviewSessionClaim)!.Value,
+                    now,
+                    context.HttpContext.RequestAborted,
+                    row => AuditPreviewCheck(context.HttpContext, "request", row));
+                if (outcome == PreviewSourceCheckOutcome.Active) return;
+                if (outcome == PreviewSourceCheckOutcome.Unavailable)
+                {
+                    // Fail-closed（绝不放行未核验请求），但由 OnChallenge 返回 503 而非 401，
+                    // 防止预览源站滚动升级或瞬时网络抖动误清空浏览器 localStorage 登录态。
+                    context.HttpContext.Items["PreviewSessionCheckUnavailable"] = true;
+                    context.Fail("MAP preview session check temporarily unavailable");
+                    return;
+                }
+                context.Fail("MAP preview session is no longer active");
+            },
+            OnChallenge = async context =>
+            {
+                if (!context.HttpContext.Items.ContainsKey("PreviewSessionCheckUnavailable")
+                    || context.Response.HasStarted)
+                {
+                    return;
+                }
+                context.HandleResponse();
+                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                context.Response.Headers.RetryAfter = "2";
+                await context.Response.WriteAsJsonAsync(new
+                {
+                    success = false,
+                    error = new
+                    {
+                        code = "PREVIEW_SESSION_CHECK_UNAVAILABLE",
+                        message = "预览登录状态核验暂时不可用，正在恢复，请稍后重试",
+                    },
+                });
+            },
         };
     });
 builder.Services.AddAuthorization(options =>

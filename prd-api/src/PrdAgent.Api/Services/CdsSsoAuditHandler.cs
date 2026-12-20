@@ -87,11 +87,21 @@ public sealed class CdsSsoAuditHandler(
                 throw new HttpRequestException("CDS OIDC response exceeded its size limit.");
             }
 
-            try { snapshot = Describe(body, out upstreamError); }
-            catch (JsonException error)
+            if (count == 0 && response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
             {
-                snapshot = DescribeUnparsed(body, error);
-                throw;
+                // RFC 6750 UserInfo 在 401/403 拒绝访问时合法返回空正文（错误码在 WWW-Authenticate 头），
+                // 不能按 JSON 解析抛异常把明确的 401/403 拒绝误升级为未处理 500。
+                upstreamError = response.StatusCode == System.Net.HttpStatusCode.Unauthorized ? "invalid_token" : "access_denied";
+                snapshot = DescribeUnparsed(body, error: null);
+            }
+            else
+            {
+                try { snapshot = Describe(body, out upstreamError); }
+                catch (JsonException error)
+                {
+                    snapshot = DescribeUnparsed(body, error);
+                    throw;
+                }
             }
             stage = response.IsSuccessStatusCode && upstreamError is null ? "received" : "upstream_denied";
 

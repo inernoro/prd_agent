@@ -428,8 +428,11 @@ function buildQuery(query?: RequestOptions['query']): string {
   return parts.length ? `?${parts.join('&')}` : '';
 }
 
-async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<ApiResponse<T>> {
+const PREVIEW_CHECK_UNAVAILABLE_CODE = 'PREVIEW_SESSION_CHECK_UNAVAILABLE';
+
+async function apiRequest<T>(path: string, options: RequestOptions = {}, retryAttempt = 0): Promise<ApiResponse<T>> {
   const url = `${API_BASE}${path}${buildQuery(options.query)}`;
+  const method = options.method || 'GET';
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   const token = getToken();
   const anonymous = ANONYMOUS_PATHS.some((p) => path === p || path.startsWith(`${p}?`));
@@ -444,7 +447,7 @@ async function apiRequest<T>(path: string, options: RequestOptions = {}): Promis
   let res: Response;
   try {
     res = await fetch(url, {
-      method: options.method || 'GET',
+      method,
       headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     });
@@ -479,6 +482,17 @@ async function apiRequest<T>(path: string, options: RequestOptions = {}): Promis
   const envelope = payload && typeof payload === 'object' && 'success' in (payload as Record<string, unknown>)
     ? (payload as ApiResponse<T>)
     : null;
+
+  // 预览源站滚动部署或瞬时抖动导致在线会话核验返回 503 时，不清空本地登录态；只读请求自动退避重试一次。
+  if (
+    res.status === 503
+    && envelope?.error?.code === PREVIEW_CHECK_UNAVAILABLE_CODE
+    && retryAttempt < 1
+    && (method.toUpperCase() === 'GET' || method.toUpperCase() === 'HEAD')
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    return apiRequest<T>(path, options, retryAttempt + 1);
+  }
 
   if (res.status === 401) {
     // 带着会话去调业务接口却被 401 → 会话确实失效：清会话 + 广播，路由守卫会把用户送回登录页。

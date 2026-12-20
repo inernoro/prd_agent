@@ -374,6 +374,30 @@ public sealed class CdsSsoTests
         Assert.Equal("complete_body", summary.GetProperty("fingerprintScope").GetString());
     }
 
+    [Fact]
+    public async Task EmptyBearerChallengeOnUserInfoDoesNotThrowJsonReaderException()
+    {
+        var config = Configuration(ReturnUri);
+        var writer = new Mock<IMiduoPlanetSsoAuditWriter>();
+        ApiRequestLog? evidence = null;
+        writer.Setup(w => w.BeginAsync(It.IsAny<ApiRequestLog>()))
+            .Callback<ApiRequestLog>(log => evidence = log).ReturnsAsync(true);
+        var handler = new CdsSsoAuditHandler(writer.Object, new HttpContextAccessor(), CdsSsoSettings.Read(config), config)
+        {
+            InnerHandler = new FixtureHandler(_ => new HttpResponseMessage(HttpStatusCode.Unauthorized)
+            {
+                Content = new ByteArrayContent([])
+            })
+        };
+        using var client = new HttpClient(handler);
+        using var response = await client.GetAsync(Issuer + "/userinfo");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.NotNull(evidence);
+        Assert.Equal("invalid_token", evidence.ErrorCode);
+        Assert.Equal(401, evidence.StatusCode);
+    }
+
     [Theory]
     [InlineData("admin", "cds-fixture-session", "", true, false)]
     [InlineData("admin", "local-session", "", true, true)]
