@@ -143,6 +143,34 @@ function setup() {
   return { context, changes, saves, timers, resolveDetail, refreshReady, restore, place };
 }
 
+describe('上传图片的最近空位', () => {
+  function nearest(existing: placement.PlacementRect[], w: number, h: number) {
+    const context = vm.createContext({
+      ...placement, module: { exports: null }, existing, w, h,
+      stageSizeRef: { current: { w: 1440, h: 900 } },
+    });
+    const code = ts.transpileModule(`module.exports = (${callback('findNearestFreeTopLeft').getText()});`, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+    }).outputText;
+    vm.runInContext(code, context);
+    // 隔离运行时间，避免旧版在 3 万像素的样本上耗尽测试进程内存。
+    return vm.runInContext('module.exports(existing, w, h, { x: w / 2, y: h / 2 })', context, { timeout: 1000 });
+  }
+
+  it('长截图在空画板居中，有遮挡时沿用 48 像素网格和等距时的顺序', () => {
+    expect(nearest([], 1000, 30000)).toEqual({ x: 0, y: 0 });
+    expect(nearest([{ x: 0, y: 0, w: 1000, h: 30000 }], 1000, 30000)).toEqual({ x: -1056, y: 0 });
+  });
+
+  it('跨过两个障碍物的交角，恰好满足安全间距时不移动', () => {
+    expect(nearest([
+      { x: 0, y: -1000, w: 60, h: 2000 },
+      { x: -1000, y: 0, w: 2000, h: 60 },
+    ], 60, 60)).toEqual({ x: -96, y: -96 });
+    expect(nearest([{ x: 78, y: 0, w: 100, h: 100 }], 60, 60)).toEqual({ x: 0, y: 0 });
+  });
+});
+
 describe('当前工作区快照成功应用之后才接受持久化编辑', () => {
   for (const kind of ['shape', 'text'] as const) for (const mode of ['stored', 'fallback'] as const) {
     it(`${kind}/${mode}：延迟恢复前拒绝放置，恢复后立即编辑、保存并可回放`, async () => {

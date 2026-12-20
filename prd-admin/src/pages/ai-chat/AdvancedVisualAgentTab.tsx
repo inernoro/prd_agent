@@ -8,7 +8,7 @@ import { Switch } from '@/components/design/Switch';
 import { Dialog } from '@/components/ui/Dialog';
 import { PrdPetalBreathingLoader } from '@/components/ui/PrdPetalBreathingLoader';
 import { GenDevelopLoader } from '@/components/ui/GenDevelopLoader'; // 生图等待动效=显影（进度画在画框上，替换旧流光进度条）
-import { anchorRectOf, FALLBACK_ITEM_SIZE, findAlignedFreeTopLeft, occupiedRects, type PlacementRect } from '@/lib/canvasPlacement';
+import { anchorRectOf, FALLBACK_ITEM_SIZE, findAlignedFreeTopLeft, occupiedRects, PLACEMENT_PAD, type PlacementRect } from '@/lib/canvasPlacement';
 import { mergeSendCanvas } from '@/lib/sendCanvasMerge'; // 发送时把「刚加、还没刷」的元素并进画布 // 新图贴着锚点共边落位
 import { PosterHandoff, portraitSize } from '@/components/emergence/PosterHandoff';
 import type { VisualAgentTransfer } from '@/hooks/useVisualAgentHandoff';
@@ -4193,73 +4193,50 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
 
   const findNearestFreeTopLeft = useCallback(
     (
-      existing: Array<{ x: number; y: number; w: number; h: number }>,
+      existing: PlacementRect[],
       desiredW: number,
       desiredH: number,
       nearWorld: { x: number; y: number }
     ) => {
-      const intersects = (
-        a: { x: number; y: number; w: number; h: number },
-        b: { x: number; y: number; w: number; h: number },
-        pad = 16
-      ) => {
-        const ax0 = a.x - pad;
-        const ay0 = a.y - pad;
-        const ax1 = a.x + a.w + pad;
-        const ay1 = a.y + a.h + pad;
-        const bx0 = b.x;
-        const by0 = b.y;
-        const bx1 = b.x + b.w;
-        const by1 = b.y + b.h;
-        return ax0 < bx1 && ax1 > bx0 && ay0 < by1 && ay1 > by0;
-      };
-
       const w = Math.max(1, Math.round(desiredW));
       const h = Math.max(1, Math.round(desiredH));
       const step = 48;
-      // 自适应搜索半径
-      const viewSpan = Math.max(stageSizeRef.current.w || 900, stageSizeRef.current.h || 700);
-      const existingMax = existing.length ? Math.max(...existing.map((r) => Math.max(r.w, r.h))) : 0;
-      const maxDim = Math.max(viewSpan * 2, existingMax * 2, w * 2, h * 2);
-      const maxSteps = Math.max(26, Math.ceil((maxDim + 240) / step));
+      const x0 = Math.round(nearWorld.x - w / 2);
+      const y0 = Math.round(nearWorld.y - h / 2);
+      const blocked = (x: number, y: number) => existing.some((r) =>
+        x - PLACEMENT_PAD < r.x + r.w && x + w + PLACEMENT_PAD > r.x &&
+        y - PLACEMENT_PAD < r.y + r.h && y + h + PLACEMENT_PAD > r.y
+      );
+      if (!blocked(x0, y0)) return { x: x0, y: y0 };
 
-      // 使用欧氏距离优先的搜索：生成候选位置并按欧氏距离排序
-      // 这样可以确保选择真正几何距离最近的空闲位置
-      type Candidate = { gx: number; gy: number; dist: number };
-      const candidates: Candidate[] = [];
-      const seen = new Set<string>();
+      // 最近空位的每个非零坐标，往中心走一格必然碰到已有元素。
+      // 因此只需检查各条边外的第一个网格点，长截图也无需按像素尺寸展开网格。
+      const xs = new Set([0]);
+      const ys = new Set([0]);
+      for (const r of existing) {
+        xs.add(Math.floor((r.x - PLACEMENT_PAD - w - x0) / step));
+        xs.add(Math.ceil((r.x + r.w + PLACEMENT_PAD - x0) / step));
+        ys.add(Math.floor((r.y - PLACEMENT_PAD - h - y0) / step));
+        ys.add(Math.ceil((r.y + r.h + PLACEMENT_PAD - y0) / step));
+      }
 
-      // 生成网格候选位置（从中心向外扩展）
-      for (let r = 0; r <= maxSteps; r++) {
-        for (let gx = -r; gx <= r; gx++) {
-          for (let gy = -r; gy <= r; gy++) {
-            // 只取当前环上的点（曼哈顿距离 == r 或 首次出现）
-            const key = `${gx},${gy}`;
-            if (seen.has(key)) continue;
-            seen.add(key);
-            // 欧氏距离
-            const dist = Math.sqrt(gx * gx + gy * gy);
-            candidates.push({ gx, gy, dist });
+      // 保持旧网格的欧氏距离优先级。等距时依次比较所在方环、横坐标、纵坐标。
+      let best: { x: number; y: number; distance: number; ring: number } | undefined;
+      for (const gx of xs) {
+        for (const gy of ys) {
+          const x = x0 + gx * step;
+          const y = y0 + gy * step;
+          const distance = gx * gx + gy * gy;
+          const ring = Math.max(Math.abs(gx), Math.abs(gy));
+          if (best && distance > best.distance) continue;
+          if (best && distance === best.distance) {
+            if (ring > best.ring) continue;
+            if (ring === best.ring && (x > best.x || (x === best.x && y >= best.y))) continue;
           }
+          if (!blocked(x, y)) best = { x, y, distance, ring };
         }
       }
-
-      // 按欧氏距离排序（最近的在前）
-      candidates.sort((a, b) => a.dist - b.dist);
-
-      // 依次检查候选位置，返回第一个不重叠的
-      for (const c of candidates) {
-        const worldCx = nearWorld.x + c.gx * step;
-        const worldCy = nearWorld.y + c.gy * step;
-        const x = Math.round(worldCx - w / 2);
-        const y = Math.round(worldCy - h / 2);
-        const cand = { x, y, w, h };
-        const hit = existing.some((r) => intersects(r, cand, 18));
-        if (!hit) return { x, y };
-      }
-
-      // fallback：直接放在中心
-      return { x: Math.round(nearWorld.x - w / 2), y: Math.round(nearWorld.y - h / 2) };
+      return best ? { x: best.x, y: best.y } : { x: x0, y: y0 };
     },
     []
   );
