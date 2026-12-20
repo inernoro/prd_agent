@@ -74,6 +74,33 @@ describe.skipIf(!uri)('读写记录存进真实 MongoDB', () => {
     } finally { await restart.close(); }
   });
 
+  it('restores large card histories across restarts within the stored limit and rejects changed bytes', async () => {
+    const db = client.db(database);
+    const name = 'cds_library_large';
+    const projectId = 'large';
+    const n = 1030;
+    await db.collection(name).insertMany(Array.from({ length: n }, (_, i) => ({ projectId, revision: i + 1,
+      request: { key: 'key' + i, fingerprint: String(i) } })));
+    const cache = db.collection<{ _id: string; body: string }>(name + '_library_cache');
+    const body = JSON.stringify(Array.from({ length: n }, (_, i) => ({ version: i, note: '设计'.repeat(900) })));
+    const limit = 4 * 1024 * 1024;
+    expect(Buffer.byteLength(body)).toBeGreaterThan(limit);
+    const store = new MongoDesignWorkspaceStore(uri!, database, name);
+    try {
+      await store.saveLibrary(projectId, n, () => body);
+      const saved = await cache.findOne({ _id: projectId });
+      expect(saved).not.toBeNull();
+      expect(Buffer.byteLength(saved!.body)).toBeLessThanOrEqual(limit);
+    } finally { await store.close(); }
+    const next = new MongoDesignWorkspaceStore(uri!, database, name);
+    try {
+      const restore = async () => (await next.loadLibrary(projectId))?.body === body;
+      expect(await restore()).toBe(true);
+      await cache.updateOne({ _id: projectId }, { $set: { body: 'damaged' } });
+      expect(await next.loadLibrary(projectId)).toBeUndefined();
+    } finally { await next.close(); }
+  });
+
   it('restores only live board bodies across batches and retains earlier handoffs and replay receipts', async () => {
     const name = 'cds_design_board_commits';
     const store = new MongoDesignBoardStore(uri!, database, name);

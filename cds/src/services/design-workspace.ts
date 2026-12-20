@@ -42,7 +42,7 @@ import {
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
 import { addReviewNotices, DesignReviewIndex, type DesignWorkspaceStore } from './design-review-notices.js';
 import type { DesignLibraryDelta } from './design-library-store.js';
-import { encodeLibrarySnapshot } from './design-library-checkpoint.js';
+import { encodeLibrarySnapshot, recordLibraryRestore } from './design-library-checkpoint.js';
 import type { ProjectRevisionAsset } from './project-revision-store.js';
 import type { DesignBoardService } from './design-board.js';
 import {
@@ -987,7 +987,10 @@ export class DesignWorkspaceService {
     if (cold && this.store.loadLibrary) {
       try {
         const saved = await this.store.loadLibrary(projectId);
-        if (saved) base = restoreLibrary(projectId, saved);
+        if (saved) {
+          try { base = restoreLibrary(projectId, saved); }
+          finally { recordLibraryRestore(Boolean(base)); }
+        }
       } catch { /* A checkpoint is disposable. Do not suppress any error from the real scan. */ }
     }
     const after = base?.revision ?? 0;
@@ -1010,6 +1013,12 @@ export class DesignWorkspaceService {
     else if (!base && this.store.forEachRevision) await this.store.forEachRevision(projectId, after, undefined, visit);
     else for (const commit of await this.store.read(projectId, after)) visit(commit);
     const state = next ?? base ?? draft();
+    // A concurrent detail read can win the memory cache. Save the independently
+    // built card projection before returning that full state, never the full state itself.
+    if (cold && this.store.saveLibrary && (!base || state.revision - after >= 512)) {
+      void this.store.saveLibrary(projectId, state.revision, () => encodeLibrarySnapshot(librarySnapshot(projectId, state)))
+        .catch(() => { /* History remains the source of truth. */ });
+    }
     if (cards) {
       const full = this.latest.get(projectId);
       if (full) return full.revision >= state.revision ? full : state;
@@ -1018,10 +1027,6 @@ export class DesignWorkspaceService {
     if (cached && cached.revision > state.revision) return cached;
     cache.set(projectId, state);
     if (!cards) this.libraries.delete(projectId);
-    if (cold && this.store.saveLibrary && (!base || state.revision - after >= 512)) {
-      void this.store.saveLibrary(projectId, state.revision, () => encodeLibrarySnapshot(librarySnapshot(projectId, state)))
-        .catch(() => { /* History remains the source of truth. */ });
-    }
     return state;
   }
 

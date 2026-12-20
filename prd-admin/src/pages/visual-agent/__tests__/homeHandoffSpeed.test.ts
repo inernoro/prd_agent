@@ -19,6 +19,8 @@ const PAGE = strip(readFileSync(resolve(ROOT, 'src/pages/visual-agent/VisualAgen
 const TAB = strip(readFileSync(resolve(ROOT, 'src/pages/ai-chat/AdvancedVisualAgentTab.tsx'), 'utf8'));
 const MOBILE = strip(readFileSync(resolve(ROOT, 'src/pages/visual-agent/MobileVisualAgentEditor.tsx'), 'utf8'));
 
+const TRANSFER = strip(readFileSync(resolve(ROOT, 'src/hooks/useVisualAgentHandoff.ts'), 'utf8'));
+
 const submitBody = (() => {
   const at = PAGE.indexOf('const onQuickSubmit');
   expect(at, '提交函数应存在').toBeGreaterThan(0);
@@ -60,19 +62,24 @@ describe('首页点发送后立刻进画板', () => {
 
   it('【关键】参考图的像素尺寸要量出来并交给画板', () => {
     // 缺了它，画布上这张卡在落位那一刻没有真实体积，新生成的图会压上去。
-    expect(submitBody).toContain('measureDataUrl(selectedImage.previewUrl)');
-    expect(submitBody).toMatch(/imageSize/);
+    expect(PAGE).toContain('startReferencePreview(file');
+    expect(PAGE).toContain('preview?.size');
+    expect(submitBody).toContain('imageSize: selectedImage?.size');
     expect(TAB).toContain('initialImageSizeRef');
     expect(TAB).toMatch(/handoff\.imageSize/);
   });
 
-  it('【关键】data URL 参考图必须走交接包独立字段，不能再借消息标记传递', () => {
-    // buildInlineImageToken 会拒绝 data:/blob:；把首页预览图交给它会得到空字符串，
-    // 页面仍显示缩略图，但画板只收到文字，最终静默变成文生图。
+  it('首页只交接原文件引用和元数据，不把大图或缩略图写进站点存储', () => {
+    expect(PAGE).not.toMatch(/readAsDataURL|normalizeFileToSquareDataUrl|toDataURL/);
     expect(submitBody).toContain('createVisualAgentHandoffPayload({');
-    expect(submitBody).toMatch(/inlineImage:\s*selectedImage/);
-    expect(TAB).toContain('parseVisualAgentHandoff(stored)');
-    expect(MOBILE).toContain('parseVisualAgentHandoff(stored)');
+    expect(submitBody).toContain('hasLocalImage: !!selectedImage');
+    expect(submitBody).toContain('stageVisualReference(ws.id, selectedImage.file)');
+    expect(submitBody).not.toContain('previewUrl');
+    expect(TRANSFER).toContain('parseVisualAgentHandoff(stored)');
+    expect(TRANSFER).toContain('takeVisualReference(workspaceId)');
+    expect(TRANSFER).toContain('uploadVisualAgentWorkspaceAsset({');
+    expect(TAB).toContain('sha256: transfer?.asset?.sha256');
+    expect(MOBILE).toContain('transfer?.asset ??');
   });
 
   it('【关键】首页带入的图必须直接递给发送，不靠 setState 刷新', () => {
@@ -94,7 +101,7 @@ describe('首页点发送后立刻进画板', () => {
   });
 
   it('交接包写不进 sessionStorage 时不能整个提交挂掉', () => {
-    // dataURL 可能有好几 MB，超配额会抛。
+    // 即使交接包很小，禁用存储或配额用尽仍然会抛。
     expect(submitBody).toMatch(/try\s*\{[\s\S]{0,200}sessionStorage\.setItem/);
   });
 
@@ -142,13 +149,24 @@ describe('画布落位：新图贴着参考图排', () => {
   it('【关键】首页带入的参考图必须落位，否则当不了锚点', () => {
     const at = TAB.indexOf('const inlinePos = findNearestFreeTopLeft(');
     expect(at, '带入的参考图应显式落位').toBeGreaterThan(0);
-    const item = TAB.slice(TAB.indexOf('const inlineCanvasItem'), TAB.indexOf('setCanvas((prev) => [...prev, inlineCanvasItem])'));
+    const item = TAB.slice(TAB.indexOf('const inlineCanvasItem'), TAB.indexOf('updateCanvasForSend((prev) => [...prev, inlineCanvasItem])'));
     expect(item).toContain('x: inlinePos.x');
     expect(item).toContain('y: inlinePos.y');
   });
 
+  it('已上传的参考图和生成占位必须进入第一次保存，不能只等防抖保存', () => {
+    const at = TAB.indexOf('const updateCanvasForSend =');
+    expect(at).toBeGreaterThan(0);
+    expect(TAB.slice(at, at + 390)).toContain('canvasRef.current = next');
+    expect(TAB).toContain('updateCanvasForSend((prev) => [...prev, inlineCanvasItem])');
+    const placement = TAB.indexOf('updateCanvasForSend((prev) => {');
+    expect(placement).toBeGreaterThan(0);
+    expect(TAB.indexOf('const alignedPos =', placement)).toBeGreaterThan(placement);
+    expect(MOBILE).toContain('assetId: source.id, sha256: source.sha256');
+  });
+
   it('没有 assetId 的带入图标 pending，交给生成前的落盘逻辑', () => {
-    const item = TAB.slice(TAB.indexOf('const inlineCanvasItem'), TAB.indexOf('setCanvas((prev) => [...prev, inlineCanvasItem])'));
+    const item = TAB.slice(TAB.indexOf('const inlineCanvasItem'), TAB.indexOf('updateCanvasForSend((prev) => [...prev, inlineCanvasItem])'));
     expect(item).toMatch(/syncStatus: 'pending'/);
     expect(TAB).toContain("refForInit.syncStatus !== 'synced'");
   });
@@ -164,14 +182,7 @@ describe('交接包有两个消费方，改一个就得改另一个', () => {
     expect(MOBILE).toContain('pendingInitRef');
   });
 
-  it('【关键】只有这两个文件读交接包；多出第三个必须同步适配', () => {
-    // 判据必须**先扫出真实消费方**再断言，不能拿一份写死的名单去过滤自己。
-    //
-    // 上一版是 `['A','B'].filter(读了交接包)` 然后 expect(length===2)：
-    // 第三个消费方无论怎么加都进不了这个数组，守卫永远绿——而它宣传的正是
-    // 「多出第三个必须同步适配」。一条不会红的守卫比没有守卫更糟：
-    // 它让下一个人以为这件事已经有人盯着了（Codex PR #1476 P2，
-    // 判据纪律形状 2：接线只建一半 + 形状 4：测试自己坏了）。
+  it('工作区页面统一接收交接包，切换编辑器不重复读取', () => {
     const walk = (dir: string): string[] =>
       readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
         const full = resolve(dir, e.name);
@@ -180,16 +191,18 @@ describe('交接包有两个消费方，改一个就得改另一个', () => {
       });
     const SRC = resolve(ROOT, 'src');
     const PRODUCER = resolve(SRC, 'pages/visual-agent/VisualAgentWorkspaceListPage.tsx');
-    const found = walk(SRC)
+    const readers = walk(SRC)
       .filter((f) => f !== PRODUCER && !f.includes('__tests__') && !/\.test\.tsx?$/.test(f))
-      .filter((f) => readFileSync(f, 'utf8').includes('visual_agent_init_'))
+      .map((f) => ({ path: f, source: strip(readFileSync(f, 'utf8')) }));
+    const found = (pattern: RegExp) => readers
+      .filter(({ source }) => pattern.test(source))
+      .map(({ path }) => path)
       .map((f) => f.slice(SRC.length + 1).split(sep).join('/'))
       .sort();
     // companion：扫描本身得能扫到东西，否则下面那条会对着空数组判绿。
-    expect(found.length, '应至少扫到消费方；扫不到说明遍历/过滤写坏了').toBeGreaterThan(0);
-    expect(found).toEqual([
-      'pages/ai-chat/AdvancedVisualAgentTab.tsx',
-      'pages/visual-agent/MobileVisualAgentEditor.tsx',
+    expect(found(/visual_agent_init_/)).toEqual(['hooks/useVisualAgentHandoff.ts']);
+    expect(found(/= useVisualAgentHandoff\(/)).toEqual([
+      'pages/visual-agent/VisualAgentWorkspaceEditorPage.tsx',
     ]);
   });
 

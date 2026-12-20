@@ -1,5 +1,5 @@
 import { useShallow } from 'zustand/react/shallow';
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useCallback, useEffect, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { GlassCard } from '@/components/design/GlassCard';
 import { Button } from '@/components/design/Button';
@@ -12,6 +12,7 @@ import {
   analyzeDefectImage,
 } from '@/services';
 import { toast } from '@/lib/toast';
+import { fileToDataUri, validDefectFiles } from '@/lib/attachmentFiles';
 import { resolveApiUrl } from '@/services/real/apiClient';
 import { DefectSeverity } from '@/services/contracts/defectAgent';
 import { MapSpinner } from '@/components/ui/VideoLoader';
@@ -50,20 +51,6 @@ function revokeAttachmentPreview(item: AnalyzedAttachment | undefined) {
   if (item?.previewUrl) {
     URL.revokeObjectURL(item.previewUrl);
   }
-}
-
-/** 将 File 转为 base64 字符串（不含 data: 前缀） */
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = reader.result as string;
-      const base64 = result.split(',')[1] || '';
-      resolve(base64);
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
 }
 
 export function DefectSubmitPanel() {
@@ -128,8 +115,9 @@ export function DefectSubmitPanel() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const attachmentsRef = useRef<AnalyzedAttachment[]>([]);
+  const analysisQueue = useRef(Promise.resolve());
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     attachmentsRef.current = attachments;
   }, [attachments]);
 
@@ -144,7 +132,7 @@ export function DefectSubmitPanel() {
    * 添加文件并对图片自动触发 VLM 分析
    */
   const addFiles = useCallback((files: File[]) => {
-    const newItems: AnalyzedAttachment[] = files.map((file) => ({
+    const newItems: AnalyzedAttachment[] = validDefectFiles(files).map((file) => ({
       file,
       previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined,
       status: file.type.startsWith('image/') ? 'analyzing' as const : 'idle' as const,
@@ -155,9 +143,10 @@ export function DefectSubmitPanel() {
     for (const item of newItems) {
       if (item.status !== 'analyzing') continue;
 
-      (async () => {
+      analysisQueue.current = analysisQueue.current.then(async () => {
         try {
-          const base64 = await fileToBase64(item.file);
+          const base64 = (await fileToDataUri(item.file)).split(',')[1];
+          if (!attachmentsRef.current.some(a => a.file === item.file)) return;
           const res = await analyzeDefectImage({
             base64,
             mimeType: item.file.type || 'image/png',
@@ -207,7 +196,7 @@ export function DefectSubmitPanel() {
             )
           );
         }
-      })();
+      });
     }
   }, []);
 

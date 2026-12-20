@@ -28,6 +28,7 @@ export type ImageAsset = {
   height: number;
   sizeBytes: number;
   url: string;
+  canvasPreviewUrl?: string | null;
   prompt?: string | null;
   createdAt: string;
   articleInsertionIndex?: number | null;
@@ -165,6 +166,7 @@ export type SaveVisualAgentWorkspaceCanvasContract = (input: {
 }) => Promise<ApiResponse<{ canvas: VisualAgentCanvas }>>;
 export type UploadVisualAgentWorkspaceAssetContract = (input: {
   id: string;
+  file?: File;
   data?: string;
   sourceUrl?: string;
   prompt?: string;

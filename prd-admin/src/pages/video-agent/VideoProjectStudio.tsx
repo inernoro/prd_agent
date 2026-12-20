@@ -1,3 +1,4 @@
+import { toast } from '@/lib/toast';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
@@ -238,11 +239,25 @@ export const VideoProjectStudio: React.FC<VideoProjectStudioProps> = ({
     .slice(0, 6);
   const recentWorkCount = projects.length + recentRuns.length;
 
+  const readVersion = useRef(0);
   const readFile = async (file: File) => {
-    if (file.size > 2 * 1024 * 1024) return;
-    const text = await file.text();
-    setSourceMarkdown(text.trim());
-    if (!title.trim()) setTitle(file.name.replace(/\.(md|markdown|txt)$/i, ''));
+    const version = ++readVersion.current;
+    if (!file.size || file.size > 2 * 1024 * 1024) {
+      toast.warning('未替换文稿', '请选择非空且不超过 2 MB 的文本文件。');
+      return;
+    }
+    try {
+      const text = (await file.text()).trim();
+      if (version !== readVersion.current) return;
+      if (!text) {
+        toast.warning('未替换文稿', '文件中没有文字，请重新选择。');
+        return;
+      }
+      setSourceMarkdown(text);
+      if (!title.trim()) setTitle(file.name.replace(/\.(md|markdown|txt)$/i, ''));
+    } catch {
+      if (version === readVersion.current) toast.error('文稿读取失败', '已保留原内容，请重新选择文件。');
+    }
   };
 
   const selectModel = (nextModelId: string) => {
