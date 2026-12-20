@@ -390,6 +390,32 @@ def test_equivalent_hosts_are_still_bound_to_the_same_origin(site, monkeypatch):
         up.bound_host(site.root, "http://localhost.example.org", None)
 
 
+@pytest.mark.parametrize(("host", "canonical", "switch"), [
+    ("localhost:8090", "http://localhost:8090", True),
+    ("127.0.0.1:80", "http://127.0.0.1", True),
+    ("https://CDS.example.org:443/", "https://cds.example.org", True),
+    ("https://cds.example.org:8443", "https://cds.example.org", False),
+    ("https://cds.example.org/path", "https://cds.example.org", False),
+])
+def test_host_entry_and_updater_agree_on_credential_origin(site, host, canonical, switch):
+    original = package("0.27.24")
+    install(site.base, original)
+    install(site.managed / "skills", package(site.version))
+    binding = {"host": canonical, "projectId": "project-a", "source": "credentials",
+               "entries": {".agents": up.digest(original[up.CLI])}}
+    install(site.managed, {"binding.json": json.dumps(binding).encode(), ".gitignore": b"*\n"})
+    site.credentials.write_text(json.dumps({"host": host, "projectId": "project-a", "projectKey": KEY}))
+    if switch:
+        assert up.bound_host(site.root, None, None, managed=True) == canonical
+    else:
+        with pytest.raises(up.Skip):
+            up.bound_host(site.root, None, None, managed=True)
+    before = git_snapshot()
+    result = run(sys.executable, site.base / up.CLI, "--version")
+    assert result.stdout.strip() == "cdscli " + (site.version if switch else "0.27.24")
+    assert git_snapshot() == before and not site.requests
+
+
 def test_old_agent_without_updater_then_normal_cli_and_idempotent_reuse(site):
     old = package("0.27.23", legacy=True)
     install(site.base, old)

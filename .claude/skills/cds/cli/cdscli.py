@@ -291,16 +291,7 @@ def _load_local_credentials() -> dict[str, Any]:
 
 # ── HTTP helpers ───────────────────────────────────────────────────
 
-def _cds_base() -> str:
-    host = os.environ.get("CDS_HOST", "").strip()
-    if not host:
-        # 新机器上照着签发页跑完 `identity save --host ...` 之后，CDS_HOST 通常
-        # 仍然没设。save 时已经把主机记进了用户级凭证档，这里回退用它 ——
-        # 否则那条一次性命令跑成功了，下一条命令还是「CDS_HOST 未设置」。
-        host = _default_user_credential_host()
-    if not host:
-        die("CDS_HOST 未设置。请 export CDS_HOST=cds.miduo.org，"
-            "或先跑一次 `cdscli identity save --host <CDS 主机>`", code=1)
+def _with_cds_scheme(host: str) -> str:
     if "://" not in host:
         # 本机/localhost/IP 默认 http(无 TLS),公网域名默认 https
         # 用户可以显式 export CDS_HOST=http://xxx 或 https://xxx 覆盖。
@@ -314,6 +305,20 @@ def _cds_base() -> str:
             or host.startswith("172.")
         )
         host = ("http://" if is_local else "https://") + host
+    return host
+
+
+def _cds_base() -> str:
+    host = os.environ.get("CDS_HOST", "").strip()
+    if not host:
+        # 新机器上照着签发页跑完 `identity save --host ...` 之后，CDS_HOST 通常
+        # 仍然没设。save 时已经把主机记进了用户级凭证档，这里回退用它 ——
+        # 否则那条一次性命令跑成功了，下一条命令还是「CDS_HOST 未设置」。
+        host = _default_user_credential_host()
+    if not host:
+        die("CDS_HOST 未设置。请 export CDS_HOST=cds.miduo.org，"
+            "或先跑一次 `cdscli identity save --host <CDS 主机>`", code=1)
+    host = _with_cds_scheme(host)
     try:
         parsed = urllib.parse.urlsplit(host)
         if (parsed.scheme not in ("http", "https") or not parsed.hostname
@@ -15579,7 +15584,7 @@ def _follow_managed_entry() -> None:
                 return
             saved = json.loads(auth.read_bytes())
             if (not saved.get("projectKey") or saved["projectId"] != state["projectId"]
-                    or _credential_origin(saved["host"]) != _credential_origin(state["host"])):
+                    or _setup_origin(_with_cds_scheme(saved["host"].strip().rstrip("/"))) != state["host"]):
                 return
         elif (key not in state.get("launchers", []) or state["entry"] != entry_hash
               or state["repository"] != hashlib.sha256(_origin_repository().encode()).hexdigest()):
