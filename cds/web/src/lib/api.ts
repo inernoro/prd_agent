@@ -97,7 +97,7 @@ function looksTransient(res: Response, parsed: unknown, requestId?: string): boo
 // 只重读列表的只读快照。不能扩大到 live、fresh 或隐式触发远端同步的 GET。
 function isListSnapshot(path: string): boolean {
   return path === '/api/projects?view=cards'
-    || /^\/api\/projects\/[a-zA-Z0-9_-]+\?view=branch-list$/.test(path)
+    || /^\/api\/projects\/[a-zA-Z0-9_-]+\?view=branch-list(?:&projection=header)?$/.test(path)
     || /^\/api\/branches\?project=[a-zA-Z0-9_-]+&view=cards&live=false&fresh=0$/.test(path);
 }
 
