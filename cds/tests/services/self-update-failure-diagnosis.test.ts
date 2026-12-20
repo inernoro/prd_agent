@@ -24,6 +24,17 @@ function isChineseProse(text: string): boolean {
 }
 
 describe('diagnoseSelfUpdateFailure', () => {
+  it('区分停止未确认和维护到期，不臆断镜像仓库、磁盘或网络故障', () => {
+    const uncertain = diagnoseSelfUpdateFailure({ stage: 'prebuilt', message: '预构建镜像拉取期间，维护写者停止尚未确认。' });
+    const timedOut = diagnoseSelfUpdateFailure({ stage: 'prebuilt', message: '预构建镜像拉取期间，维护任务超时。' });
+    expect(uncertain.cause).toContain('预构建镜像拉取');
+    expect(uncertain.cause).toContain('停止尚未确认');
+    expect(uncertain.nextAction).toContain('停止');
+    expect(timedOut.cause).toContain('维护任务超时');
+    expect(timedOut.cause).not.toContain('停止尚未确认');
+    expect(uncertain.cause + timedOut.cause).not.toMatch(/网络故障|磁盘|内存不足|认证失败/);
+  });
+
   it('git 认证失败归因到凭据，而不是把英文原文当主文案', () => {
     const d = diagnoseSelfUpdateFailure({
       stage: 'fetch',
@@ -108,7 +119,7 @@ describe('diagnoseSelfUpdateFailure', () => {
   it('任何阶段、任何输入都同时给出中文原因和恢复动作', () => {
     const stages: SelfUpdateFailureStage[] = [
       'concurrency', 'restart-drain', 'fetch', 'gate', 'checkout', 'reset',
-      'install', 'typecheck', 'build', 'swap', 'restart', 'unknown',
+      'install', 'typecheck', 'build', 'prebuilt', 'swap', 'restart', 'unknown',
     ];
     for (const stage of stages) {
       for (const raw of ['', 'some opaque english failure', '  ']) {

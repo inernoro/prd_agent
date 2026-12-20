@@ -1,3 +1,4 @@
+import { FolderArtwork } from '@/components/design/FolderArtwork';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { AssetSourceFilter } from '@/components/workspace/AssetSourceFilter';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -662,7 +663,7 @@ function StatCard({ label, value }: { label: string; value: string }) {
 function EmptyState({ tab }: { tab: AssetTab }) {
   return (
     <div className="flex flex-col items-center justify-center py-24 gap-3">
-      <FolderOpen size={40} style={{ color: 'var(--text-muted)' }} />
+      <FolderArtwork empty />
       <div className="text-sm font-medium" style={{ color: 'var(--text-muted)' }}>
         {tab === 'all' ? '还没有任何资产' : '该分类下暂无内容'}
       </div>

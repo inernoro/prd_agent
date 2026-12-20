@@ -1229,13 +1229,47 @@ function hasRegisteredRawMaterial(material?: DesignMaterial): boolean {
   return false;
 }
 
+// MAP 第 6 版只在 profile 里登记画板说明，色值和字号仍在同版的 colors 和 type 中。
+// 画板和代码模板会按位置取品牌色、分隔线和状态背景。它们与色板展示顺序不同。
+function mapMaterialDefaults(base: DesignFrameworkProfile, material: DesignMaterial): DesignFrameworkProfile {
+  const colors = new Map<string, ColorSwatchSpec>();
+  for (const color of extractColorsFromMaterial(material)) {
+    // 早期生成器把变量名放在用途开头（"--bg-base · 工作区底色"）。
+    const cssVar = color.cssVar.startsWith('--token-color-')
+      ? /^(--[\w-]+) · /.exec(color.use)?.[1] : color.cssVar;
+    if (cssVar) colors.set(cssVar, { ...color, cssVar, contrast: '按实际前景与背景组合检查（R-03）' });
+  }
+  const typeScale = extractTypeFromMaterial(material);
+  const defaults = { ...base, typeScale: typeScale.length ? typeScale : base.typeScale };
+  if (!colors.size) return defaults;
+
+  const take = (slots: ColorSwatchSpec[], names: string[]) => names.map((name, index) => {
+    const fallback = slots[index];
+    const color = colors.get(name);
+    if (!color) return fallback;
+    colors.delete(name);
+    // 保留随框架登记的语义浅底和深底。材料只给出了状态文字的颜色。
+    return { ...fallback, ...color };
+  });
+  const primaryColors = take(base.primaryColors, ['--button-primary-bg', '--accent-primary']);
+  const neutralColors = take(base.neutralColors, [
+    '--bg-base', '--bg-card', '--border-faint', '--border-subtle',
+    '--text-primary', '--text-secondary', '--text-muted',
+  ]);
+  const semanticColors = take(base.semanticColors, base.semanticColors.map(slot => slot.cssVar));
+  const specialColors = [...colors.values()];
+  return { ...defaults, primaryColors, neutralColors, semanticColors, specialColors };
+}
+
 export function resolveFrameworkProfile(framework: DesignFramework, revision?: FrameworkRevision): DesignFrameworkProfile {
   const current = revision ?? framework.versions.at(-1);
   const builtin = BUILTIN_FRAMEWORK_PROFILES[framework.id];
   const storedRaw = current?.material?.tokens?.profile;
 
   if (storedRaw && typeof storedRaw === 'object' && !Array.isArray(storedRaw)) {
-    const base = builtin ?? synthesizeCustomFrameworkProfile(framework, current);
+    const base = builtin && framework.id === 'FW-MAP-ADMIN' && current?.material.tokens?.source === 'prd-admin/src/styles/tokens.css'
+      ? mapMaterialDefaults(builtin, current.material)
+      : builtin ?? synthesizeCustomFrameworkProfile(framework, current);
     const normalized = normalizeStoredProfile(storedRaw as Record<string, unknown>, base);
     return applyMaterialOverlays(normalized, framework.id, current);
   }

@@ -288,7 +288,10 @@ describe('增量 CI 与完整产物准入的复用契约', () => {
       isComponentUnchangedSince: missing === 'comparator' ? undefined : async () => {
         if (missing === 'history') throw new Error('history missing'); return false;
       } });
-    expect(result).toMatchObject({ state: 'waiting', reason: 'revision-mismatch', artifacts: [] });
+    const unavailable = missing === 'history' || missing === 'comparator';
+    expect(result).toMatchObject({ state: 'waiting', reason: unavailable ? 'verification-unavailable' : 'revision-mismatch', artifacts: [],
+      conflict: { kind: unavailable ? 'comparison-unavailable' : missing === 'scope' ? 'scope-missing' : 'inputs-different',
+        candidate: 'fallback', revision: actualRevision } });
   });
 
   it('回退镜像平台错误不能借等价证明绕过或继续别的候选', async () => {

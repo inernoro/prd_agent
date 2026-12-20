@@ -45,7 +45,7 @@ export const MOBILE_COMPAT_REGISTRY: Record<string, MobileCompatEntry> = {
   // ── 受限：可以用但体验降级 ──
   '/executive':               { level: 'limited', note: '图表较宽，横屏查看更佳' },
   '/users':                   { level: 'limited', note: '表格较宽，横向滑动查看' },
-  '/logs':                    { level: 'limited', note: '日志表格较宽，建议横屏' },
+  '/logs':                    { level: 'limited', note: '手机可查请求明细，完整参数建议在电脑查看' },
   '/prompts':                 { level: 'limited' },
   '/automations':             { level: 'limited' },
   '/open-platform':           { level: 'limited' },

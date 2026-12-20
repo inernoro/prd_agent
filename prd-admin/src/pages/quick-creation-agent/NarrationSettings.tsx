@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Volume2 } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { MapSpinner } from '@/components/ui/VideoLoader';
-import { sampleQuickCreationNarration } from '@/services/real/quickCreation';
+import { speechQuotaSummary } from '@/lib/speechQuota';
+import { getQuickCreationNarration, sampleQuickCreationNarration } from '@/services/real/quickCreation';
 import type { QcNarrationChoice, QcNarrationOptions, QcNarrationProfile } from './types';
 
 export function defaultNarration(options: QcNarrationOptions): QcNarrationChoice {
@@ -29,6 +30,9 @@ export function NarrationSettings({ options, value, onChange, disabled }: {
   const profiles = options.profiles ?? [options];
   const voiceCount = profiles.reduce((count, profile) => count + profile.voices.length, 0);
   const activeProfile = profiles.find(profile => profile.profileId === value.profileId);
+  const [snapshot, setSnapshot] = useState<{ source: QcNarrationOptions; profiles: QcNarrationProfile[] }>();
+  const quota = (snapshot?.source === options ? snapshot.profiles.find(p => p.profileId === value.profileId)?.quota : null)
+    ?? activeProfile?.quota;
   const currentVoice = activeProfile?.voices.find(voice => voice.id === value.voiceId);
   const voiceKey = (profileId: string, voiceId: string) => JSON.stringify([profileId, voiceId]);
   const selectedKey = voiceKey(value.profileId, value.voiceId);
@@ -61,6 +65,13 @@ export function NarrationSettings({ options, value, onChange, disabled }: {
     } else {
       setError(result.success ? '试听音频暂时无法打开' : result.error?.message || '这次没有生成试听，请稍后重试');
     }
+    if (quota) {
+      const latest = await getQuickCreationNarration().catch(() => null);
+      if (latest?.success && latest.data.options) {
+        const fresh = latest.data.options;
+        setSnapshot({ source: options, profiles: fresh.profiles ?? [fresh] });
+      }
+    }
   };
   return <fieldset className="min-w-0 space-y-2" disabled={disabled || busy} data-qc="narration-settings">
     <legend className="mb-2 text-[12.5px] text-token-muted">配音</legend>
@@ -82,6 +93,11 @@ export function NarrationSettings({ options, value, onChange, disabled }: {
         {busy ? <MapSpinner size={14} /> : <Volume2 size={14} />}试听
       </Button>
     </div>
+    {quota && <p className="text-xs leading-5 text-token-muted">
+      {quota.includeQuickCreation
+        ? '配音和试听共用每日额度。' + speechQuotaSummary(quota)
+        : '配音和试听仅统计字数，不扣每日额度。'}
+    </p>}
     <label className="block text-xs text-token-secondary">
       语速 <span className="tabular-nums">{value.speed.toFixed(2)} 倍</span>
       {activeProfile && activeProfile.minSpeed < activeProfile.maxSpeed && <input type="range" className="mt-1 block w-full accent-[var(--accent-primary)]"

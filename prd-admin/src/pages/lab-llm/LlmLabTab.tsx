@@ -2570,7 +2570,7 @@ export default function LlmLabTab() {
           {copyToast.text}
         </div>
       ) : null}
-      <div className="h-full min-h-0 grid grid-cols-1 gap-x-5 gap-y-4 lg:grid-cols-[360px_1fr] lg:grid-rows-[auto_1fr]">
+      <div className="h-full min-h-0 grid grid-cols-1 gap-x-5 gap-y-5 max-lg:auto-rows-max max-lg:content-start max-lg:overflow-y-auto max-lg:overscroll-contain lg:gap-y-4 lg:grid-cols-[360px_1fr] lg:grid-rows-[auto_1fr]">
         {/* 左上：试验区 */}
         <div className="min-w-0 min-h-0 lg:col-start-1 lg:row-start-1">
           <GlassCard className="lg:h-full">
@@ -2612,7 +2612,7 @@ export default function LlmLabTab() {
             </button>
           </div>
 
-          <div className="mt-3 grid gap-2 grid-cols-1 sm:grid-cols-2">
+          <div className="mt-3 grid gap-2 grid-cols-2">
             <label className="text-xs text-token-muted">
               并发（1-50）
               <input
@@ -2830,9 +2830,9 @@ export default function LlmLabTab() {
         <div className="min-w-0 min-h-0 lg:col-start-2 lg:row-start-1">
           <GlassCard className="lg:h-full">
           {/* Row 1: 一行放所有“切换/动作”按钮（避免堆叠） */}
-          <div className="flex items-start justify-between gap-3 min-w-0">
-            <div className="min-w-0 flex-1 overflow-x-auto pr-1">
-              <div className="inline-flex items-center gap-2 w-max">
+          <div className="flex items-start justify-between gap-3 min-w-0 max-sm:flex-col">
+            <div className="min-w-0 flex-1 overflow-x-auto pr-1 max-sm:w-full max-sm:flex-none">
+              <div className="inline-flex items-center gap-2 sm:w-max max-sm:flex-wrap">
                 <SegmentPills
                   ariaLabel="实验类型"
                   options={[
@@ -2969,7 +2969,7 @@ export default function LlmLabTab() {
               </div>
             </div>
 
-            <div className="flex gap-2 shrink-0">
+            <div className="flex gap-2 shrink-0 max-sm:w-full max-sm:flex-wrap max-sm:justify-end">
               {mainMode === 'infer' ? (
                 <SuccessConfettiButton
                   title="一键开始实验"
@@ -3284,13 +3284,13 @@ export default function LlmLabTab() {
           <GlassCard className="overflow-hidden flex flex-col min-h-0 lg:h-full">
           {mainMode === 'infer' ? (
             <>
-          <div className="flex items-center justify-between shrink-0">
+          <div className="flex items-center justify-between shrink-0 max-sm:flex-wrap max-sm:gap-2">
             <div className="min-w-0 text-sm font-semibold text-token-primary">
               {mode === 'imageGenPlan'
                 ? '结果，识别条目多的在前'
                 : `结果，${sortBy === 'ttft' ? '先出字' : '先写完'}的在前`}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 max-sm:flex-wrap">
               {mode === 'imageGenPlan' ? (
                 <div
                   className="surface-action-accent rounded-lg px-2 py-1 text-xs font-semibold"
@@ -3628,7 +3628,7 @@ export default function LlmLabTab() {
           </>
           ) : mainMode === 'vision' ? (
             <>
-          <div className="flex items-center justify-between shrink-0">
+          <div className="flex items-center justify-between shrink-0 max-sm:flex-wrap max-sm:gap-2">
             <div className="min-w-0 text-sm font-semibold text-token-primary">
               {`结果，${visionSortBy === 'ttft' ? '先出字' : '先写完'}的在前`}
             </div>

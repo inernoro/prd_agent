@@ -212,6 +212,7 @@ export function ConnectAgentDialog({
 
   return (
     <Dialog
+      contentClassName="mcp-mobile-dialog"
       open={open}
       onOpenChange={handleClose}
       title="接入你的智能体"
@@ -411,14 +412,14 @@ export function ConnectAgentDialog({
 
 function ClientTabs({ value, onChange }: { value: ClientKind; onChange: (kind: ClientKind) => void }) {
   return (
-    <div className="flex flex-wrap gap-1 rounded-lg p-1" style={{ background: 'var(--tab-container-bg)' }} aria-label="接入客户端">
+    <div className="grid grid-cols-2 gap-1 rounded-lg p-1 md:flex md:flex-wrap" style={{ background: 'var(--tab-container-bg)' }} aria-label="接入客户端">
       {CLIENT_KINDS.map((kind) => (
         <button
           key={kind}
           type="button"
           aria-pressed={value === kind}
           onClick={() => onChange(kind)}
-          className="flex-1 whitespace-nowrap rounded-md px-1.5 py-1.5 text-[12px] font-medium"
+          className="flex-1 whitespace-nowrap rounded-md px-1.5 py-1.5 text-[12px] font-medium max-md:min-h-11"
           style={value === kind
             ? { background: 'var(--bg-card)', color: 'var(--text-primary)' }
             : { background: 'transparent', color: 'var(--text-muted)' }}

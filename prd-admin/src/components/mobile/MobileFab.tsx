@@ -24,27 +24,27 @@ export function MobileFab({ onClick, icon: Icon = Plus, label, tourId, accent }:
       onClick={onClick}
       aria-label={label ?? '新建'}
       data-tour-id={tourId}
-      className="fixed flex items-center justify-center active:scale-90"
+      className="fixed flex items-center justify-center motion-safe:active:scale-[.97] active:opacity-80"
       style={{
         right: 18,
         bottom: 'calc(var(--mobile-tab-height, 60px) + env(safe-area-inset-bottom, 0px) + 16px)',
-        height: 56,
-        paddingLeft: label ? 18 : 0,
-        paddingRight: label ? 20 : 0,
-        width: label ? undefined : 56,
-        gap: label ? 8 : 0,
-        borderRadius: label ? 20 : 19,
+        height: 44,
+        paddingLeft: label ? 14 : 0,
+        paddingRight: label ? 14 : 0,
+        width: label ? undefined : 44,
+        gap: label ? 6 : 0,
+        borderRadius: 'var(--radius-panel)',
         border: 'none',
         background: `linear-gradient(135deg, ${from}, ${to})`,
-        boxShadow: accent ? `0 12px 30px -8px ${from}99` : '0 12px 30px -8px var(--mobile-fab-shadow)',
+        boxShadow: accent ? `0 3px 9px -3px ${from}99` : '0 3px 9px -3px var(--mobile-fab-shadow)',
         color: accent ? '#fff' : 'var(--mobile-fab-text)',
         // 页面级主操作必须低于 Dialog/SitePreviewModal 的 z=100，避免弹窗打开后继续浮在内容上方。
         zIndex: 90,
         transition: 'transform 0.15s ease',
       }}
     >
-      <Icon size={26} strokeWidth={2.6} />
-      {label && <span style={{ fontSize: 16, fontWeight: 700 }}>{label}</span>}
+      <Icon size={19} strokeWidth={2} />
+      {label && <span style={{ fontSize: 14, fontWeight: 600 }}>{label}</span>}
     </button>
   );
 }

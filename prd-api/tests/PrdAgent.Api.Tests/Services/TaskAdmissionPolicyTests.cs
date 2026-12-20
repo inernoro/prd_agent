@@ -45,13 +45,13 @@ public sealed class TaskAdmissionPolicyTests
     [Theory]
     [InlineData("McpSpeechController")]
     [InlineData("SpeechOpenApiController")]
-    public void SpeechCreation_IsLimitedToOneSpeechCall_AndReadOperationsHaveNoPaidAuthority(string controller)
+    public void SpeechCreation_IsLimitedToSpeechSegments_AndReadOperationsHaveNoPaidAuthority(string controller)
     {
         var type = "PrdAgent.Api.Controllers.Api." + controller;
         var policy = TaskAdmissionPolicies.Find(type, "Create")!;
         Assert.Equal(new[] { PrdAgent.Core.Models.AppCallerRegistry.McpSpeech.Synthesize }, policy.AppCallers);
-        Assert.Equal(1, policy.InteractiveMaxCalls);
-        Assert.Equal(1, policy.AgentMaxCalls);
+        Assert.Equal(16, policy.InteractiveMaxCalls);
+        Assert.Equal(16, policy.AgentMaxCalls);
         Assert.Null(TaskAdmissionPolicies.Find(type, "Capabilities"));
         Assert.Null(TaskAdmissionPolicies.Find(type, "Runs"));
         Assert.Null(TaskAdmissionPolicies.Find(type, "Audio"));

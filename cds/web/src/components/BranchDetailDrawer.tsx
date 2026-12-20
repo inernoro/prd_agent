@@ -1,5 +1,5 @@
 import { beginExperience, useExperienceReady } from '@/lib/experience-diagnostics';
-import { useDrawerRead } from './useDrawerRead';
+import { useDrawerRead, type FirstDrawerRead } from './useDrawerRead';
 import { useDrawerPolling, type DrawerReadTask } from './useDrawerPolling';
 import { MotionLink } from '@/components/layout/RouteMotion';
 import { AnchoredPopover } from '@/components/ui/anchored-popover';
@@ -12,13 +12,14 @@ import { databaseFailure, type DatabaseFailure } from '@/lib/databaseFailure';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { DatabaseExecutionNotice } from '@/components/branch/DatabaseExecutionNotice';
 import { DatabasePassPanel } from '@/components/branch/DatabasePassPanel';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { deferredPanel } from './DeferredPanel';
 import { AlertCircle, ArrowDownToLine, Braces, CheckCircle2, ChevronDown, ChevronUp, Clock, Columns2, Copy, Database, Eye, EyeOff, ExternalLink, GitBranch, GitPullRequest, HelpCircle, Loader2, Maximize2, Minimize2, MoreHorizontal, Play, PowerOff, RefreshCw, Rocket, RotateCw, Search, Settings, Square, Table2, Terminal, Trash2, WrapText, Wrench, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownDivider, DropdownItem, DropdownLabel, DropdownMenu } from '@/components/ui/dropdown-menu';
 import { useCanManageConsole, useFocusTrap, canUseConsolePreview, MEMBER_PREVIEW_MODE_NOTICE } from '@/components/layout/AppShell';
-import { apiRequest, apiUrl, ApiError } from '@/lib/api';
+import { apiRequest, apiUrl, ApiError, readActivitySnapshot } from '@/lib/api';
 import { githubPullRequestUrl } from '@/lib/github-urls';
 import { createLatestWinsGate } from '@/lib/latest-wins';
 import { resolveWebEntryPresentation, type PreviewMode, type WebEntryCollectionLike } from '@/lib/previewUrl';
@@ -27,15 +28,13 @@ import { statusClass, statusRailClass } from '@/lib/statusStyle';
 import { ErrorBlock, LoadingBlock } from '@/pages/cds-settings/components';
 import { BranchDrawerSkeleton } from '@/components/branch/BranchDrawerSkeleton';
 import { DRAWER_TAB_BUTTON_CLASS, DRAWER_TAB_NAV_CLASS, drawerTabs, resolveDrawerTabShortcutIndex, type DrawerTab } from '@/components/branch/drawerTabs';
-import { EnvEditor } from '@/pages/cds-settings/EnvEditor';
 import type { DeploymentPath } from '../../../src/shared/deployment-path';
 import { DeploymentFailurePath } from '@/components/deployment/DeploymentFailurePath';
 import { ActiveDeployment } from '@/components/deployment/ActiveDeployment';
 import { HistoryRow } from '@/components/deployment/HistoryRow';
 import { PreviewActionSplitButton } from '@/components/branch/PreviewActionSplitButton';
-import { ExtraServicesPanel } from '@/components/branch/ExtraServicesPanel';
-import { ReplicaSetPanel, type ProfileReplicaSetView } from '@/components/branch/ReplicaSetPanel';
-import { WebEntryConfigDialog } from '@/components/branch/WebEntryConfigDialog';
+import { DbProbePanel } from '@/components/branch/DbProbePanel';
+import type { ProfileReplicaSetView } from '@/components/branch/ReplicaSetPanel';
 import {
   OverviewPanel,
   seedMetricSeries,
@@ -45,11 +44,7 @@ import {
 } from '@/components/branch/OverviewPanel';
 import { Layers, Lock, Plus } from 'lucide-react';
 import { createPortal } from 'react-dom';
-import { EffectiveConfigPanel } from '@/components/branch/EffectiveConfigPanel';
 import { BranchDbKeepList, type BranchDbChoice } from '@/components/branch/BranchDbKeepList';
-import { DbProbePanel } from '@/components/branch/DbProbePanel';
-import { IndexCatalogPanel } from '@/components/branch/IndexCatalogPanel';
-import { ReferencesPanel } from '@/components/branch/ReferencesPanel';
 import { RelationCard } from '@/components/branch/RelationCard';
 import { BranchCommitsLedger } from '@/components/branch/BranchCommitsLedger';
 import { BranchServiceMaintenanceBar, resolveSingleServiceSseOutcome } from '@/components/branch/BranchServiceMaintenanceBar';
@@ -69,6 +64,15 @@ import {
   type BranchResourceProfileInput,
 } from '@/lib/resources';
 import type { PhaseLogState } from '@/components/deployment/PhaseTree';
+
+// Load secondary editors and tools on demand, each behind its own boundary.
+const EnvEditor = deferredPanel('环境变量编辑器', () => import('@/pages/cds-settings/EnvEditor'), module => module.EnvEditor);
+const IndexCatalogPanel = deferredPanel('索引目录', () => import('@/components/branch/IndexCatalogPanel'), module => module.IndexCatalogPanel);
+const ExtraServicesPanel = deferredPanel('额外服务', () => import('@/components/branch/ExtraServicesPanel'), module => module.ExtraServicesPanel);
+const ReplicaSetPanel = deferredPanel('副本管理', () => import('@/components/branch/ReplicaSetPanel'), module => module.ReplicaSetPanel);
+const WebEntryConfigDialog = deferredPanel('入口配置', () => import('@/components/branch/WebEntryConfigDialog'), module => module.WebEntryConfigDialog);
+const EffectiveConfigPanel = deferredPanel('生效配置', () => import('@/components/branch/EffectiveConfigPanel'), module => module.EffectiveConfigPanel);
+const ReferencesPanel = deferredPanel('引用关系', () => import('@/components/branch/ReferencesPanel'), module => module.ReferencesPanel);
 
 /*
  * BranchDetailDrawer — right-side slide-in showing the most-used parts
@@ -152,6 +156,7 @@ interface BranchDetailData {
 }
 
 export type BranchDetailSeed = Omit<BranchDetailData, 'replicaSets' | 'resources'>;
+export type BranchDetailSnapshot = { branches: BranchDetailData[] };
 
 interface BuildProfileOverride {
   dockerImage?: string;
@@ -370,7 +375,7 @@ interface BranchActivityLog {
 }
 type SystemLogsState =
   | { status: 'idle' }
-  | { status: 'loading' }
+  | { status: 'loading'; retrying?: 'timeout' | 'gateway' }
   | { status: 'ok'; logs: BranchActivityLog[] }
   | { status: 'error'; message: string };
 
@@ -962,6 +967,7 @@ export function BranchDetailDrawer({
   open,
   onClose,
   initialBranch = null,
+  firstSnapshot,
   deployments = [],
   activityEvents = [],
   previewUrl = '',
@@ -990,6 +996,7 @@ export function BranchDetailDrawer({
   onClose: () => void;
   /** 父列表已持有的分支卡片快照：打开或切换分支首帧立即直出顶栏与服务矩阵，消除整屏假骨架闪白与顶挤重排 */
   initialBranch?: BranchDetailSeed | null;
+  firstSnapshot?: FirstDrawerRead<BranchDetailSnapshot>;
   onOpenRelations?: (branchId: string, expanded: boolean) => void;
   initialRelationExpanded?: boolean;
   onRelationRestoreConsumed?: () => void;
@@ -1079,12 +1086,12 @@ export function BranchDetailDrawer({
   const scope = useMemo(() => ({ projectId, branchId, canManageConsole }), [projectId, branchId, canManageConsole]);
   const query = open && branchId ? `project=${encodeURIComponent(projectId)}&branch=${encodeURIComponent(branchId)}` : null;
   const base = open && branchId ? `/api/branches/${encodeURIComponent(branchId)}` : null;
-  const snapshot = useDrawerRead<{ branches: BranchDetailData[] }>(scope, query ? `/api/branches?${query}&live=false` : null, 2_000);
+  const snapshot = useDrawerRead<BranchDetailSnapshot>(scope, query ? `/api/branches?${query}&live=false` : null, 2_000, firstSnapshot);
   const liveBranch = snapshot.data?.branches?.find(item => item.id === branchId) ?? null;
   const branchNotFound = Boolean(snapshot.data && !liveBranch);
   const seededBranch = useMemo<BranchDetailData | null>(
-    () => (!branchNotFound && initialBranch && initialBranch.id === branchId ? { ...initialBranch } : null),
-    [branchId, branchNotFound, initialBranch],
+    () => (!snapshot.discarded && !branchNotFound && initialBranch && initialBranch.id === branchId ? { ...initialBranch } : null),
+    [branchId, branchNotFound, initialBranch, snapshot.discarded],
   );
   const branch = liveBranch ?? seededBranch;
   const loading = snapshot.pending;
@@ -1298,20 +1305,23 @@ export function BranchDetailDrawer({
   const [versionBusyId, setVersionBusyId] = useState<string | null>(null);
   const currentActionBusy = actionBusy?.branchId === branchId ? actionBusy.action : null;
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [logsMode, setLogsMode] = useState<LogsMode>('system');
+  const [logsMode, setLogsMode] = useState<LogsMode>(initialLogProfileId ? 'container' : 'system');
   const activity = useDrawerRead<{ logs: BranchActivityLog[] }>(scope,
-    base && branch && activeTab === 'logs' && logsMode === 'system' ? `${base}/activity-logs?limit=100` : null);
-  const loadSystemLogs = activity.refresh;
+    base && branch && activeTab === 'logs' && logsMode === 'system' ? `${base}/activity-logs?limit=100` : null, readActivitySnapshot);
   const systemLogsState: SystemLogsState = activity.error ? { status: 'error', message: activity.error }
     : activity.data ? { status: 'ok', logs: Array.isArray(activity.data.logs) ? activity.data.logs : [] }
-    : { status: activity.pending ? 'loading' : 'idle' };
+    : activity.pending ? { status: 'loading', retrying: activity.retrying } : { status: 'idle' };
   useExperienceReady('branch-detail', open && branchId ? branchId : null,
     !loading && liveBranch?.id === branchId && Boolean(liveBranch), Boolean(error));
-  useExperienceReady('system-logs', open && branchId && activeTab === 'logs' && logsMode === 'system' ? branchId : null,
-    systemLogsState.status === 'ok', systemLogsState.status === 'error');
+  const markLogRefresh = useExperienceReady('system-logs', open && branchId && activeTab === 'logs' && logsMode === 'system' ? branchId : null,
+    !activity.pending && systemLogsState.status === 'ok', systemLogsState.status === 'error');
+  const loadSystemLogs = () => {
+    markLogRefresh();
+    return activity.refresh();
+  };
   const [selectedBuildLog, setSelectedBuildLog] = useState<BuildLogSelection | null>(null);
-  const [selectedServiceId, setSelectedServiceId] = useState<string | null>(null);
-  const [selectedResourceId, setSelectedResourceId] = useState<string | null>(null);
+  const [selectedServiceId, setSelectedServiceId] = useState<string | null>(initialLogProfileId || null);
+  const [selectedResourceId, setSelectedResourceId] = useState<string | null>(initialResourceId || null);
   const [serviceLogs, setServiceLogs] = useState<ServiceLogsState>({ status: 'idle' });
   const primaryLogGateRef = useRef(createLatestWinsGate());
   const [splitLogsOpen, setSplitLogsOpen] = useState(false);
@@ -1509,14 +1519,15 @@ export function BranchDetailDrawer({
     }
     setSelectedBuildLog(null);
     setSelectedServiceId(initialLogProfileId || null);
-    setLogIssuesSeed({ nonce: focusNonce, enabled: Boolean(initialLogIssuesOnly) });
+    setLogIssuesSeed(prev => prev.nonce === focusNonce && prev.enabled === Boolean(initialLogIssuesOnly)
+      ? prev : { nonce: focusNonce, enabled: Boolean(initialLogIssuesOnly) });
     setSelectedResourceId(initialResourceId || null);
     setPendingConfigRestart(null);
     setMaintenanceFocusProfileId(null);
     setSplitLogsOpen(false);
     setTempWideForSplit(false);
     setSecondaryLogServiceId(null);
-    setSecondaryServiceLogs({ status: 'idle' });
+    setSecondaryServiceLogs(prev => prev.status === 'idle' ? prev : { status: 'idle' });
     secondaryLogGateRef.current.newSession();
     activeSecondaryLogIdRef.current = null;
     // 2026-05-14 Codex review P2：切到另一分支时必须清空内联容器日志的
@@ -1524,21 +1535,21 @@ export function BranchDetailDrawer({
     // 的 profile 会粘住，deploymentLogProfileId 不再回退到新分支的
     // errored/running service。
     setSelectedDeploymentLogProfileId(null);
-    setServiceLogs({ status: 'idle' });
+    setServiceLogs(prev => prev.status === 'idle' ? prev : { status: 'idle' });
     primaryLogGateRef.current.newSession();
     setLogQuery('');
     setShowAllHistory(false);
     setVersionBusyId(null);
     drawerSessionRef.current += 1;
-    setEnvState({ status: 'idle' });
+    setEnvState(prev => prev.status === 'idle' ? prev : { status: 'idle' });
     envGateRef.current.newSession();
     setModeSavingProfileId(null);
-    setRevealedValues(new Map());
+    setRevealedValues(prev => prev.size ? new Map() : prev);
     setEnvQuery('');
     setBranchEnvEditorOpen(false);
     setWebEntryConfigOpen(false);
     setConfirmDelete(false);
-    setTriggerLogsState({ status: 'idle' });
+    setTriggerLogsState(prev => prev.status === 'idle' ? prev : { status: 'idle' });
     triggerLogsGateRef.current.newSession();
     triggerLogsLoadMoreInFlightRef.current = false;
     if (branchOrSessionChanged) {
@@ -3478,27 +3489,31 @@ export function BranchDetailDrawer({
                 </div> : null}
                 {activeTab === 'run' ? (
                   <>
-                    {canManageConsole ? <ReplicaSetPanel
-                      key={branch.id}
-                      branchId={branch.id}
-                      previewUrl={primaryEntryUrl}
-                      services={branch.services || {}}
-                      infra={infraServices.map((svc) => ({ id: svc.id, name: svc.name, dockerImage: svc.dockerImage, status: svc.status }))}
-                      entries={[
-                        // 入口卡入画布（2026-07-26 用户拍板）：抽屉头部入口卡只留总览，
-                        // 运行画布的入口节点承载同一组公开入口（主应用 + 其他 Web 页面）
-                        ...(primaryEntryUrl ? [{ name: primaryEntry?.name || '主应用', url: primaryEntryUrl }] : []),
-                        ...[...webEntries]
-                          .sort((a, b) => a.name.localeCompare(b.name))
-                          .map((entry) => ({ name: entry.name, url: entry.url })),
-                      ]}
-                      onToast={onToast}
-                      onSelectService={(pid) => setMaintenanceFocusProfileId(pid)}
-                      onOpenRelations={() => {
-                        if (onOpenRelations) onOpenRelations(branch.id, false);
-                        else setActiveTab('overview');
-                      }}
-                    /> : <section className="cds-surface-raised cds-hairline px-5 py-8 text-sm text-muted-foreground">
+                    {canManageConsole ? (
+                      <Suspense fallback={<ContentLoading variant="panel" label="读取副本管理" />}>
+                        <ReplicaSetPanel
+                          key={branch.id}
+                          branchId={branch.id}
+                          previewUrl={primaryEntryUrl}
+                          services={branch.services || {}}
+                          infra={infraServices.map((svc) => ({ id: svc.id, name: svc.name, dockerImage: svc.dockerImage, status: svc.status }))}
+                          entries={[
+                            // 入口卡入画布（2026-07-26 用户拍板）：抽屉头部入口卡只留总览，
+                            // 运行画布的入口节点承载同一组公开入口（主应用 + 其他 Web 页面）
+                            ...(primaryEntryUrl ? [{ name: primaryEntry?.name || '主应用', url: primaryEntryUrl }] : []),
+                            ...[...webEntries]
+                              .sort((a, b) => a.name.localeCompare(b.name))
+                              .map((entry) => ({ name: entry.name, url: entry.url })),
+                          ]}
+                          onToast={onToast}
+                          onSelectService={(pid) => setMaintenanceFocusProfileId(pid)}
+                          onOpenRelations={() => {
+                            if (onOpenRelations) onOpenRelations(branch.id, false);
+                            else setActiveTab('overview');
+                          }}
+                        />
+                      </Suspense>
+                    ) : <section className="cds-surface-raised cds-hairline px-5 py-8 text-sm text-muted-foreground">
                       副本管理仅系统所有者可用，请联系所有者配置副本、分流实测或数据库保护。已授权分支的部署、启停和资源只读查看仍可使用。
                     </section>}
                     {canManageConsole ? <BranchServiceMaintenanceBar
@@ -4283,11 +4298,15 @@ export function BranchDetailDrawer({
                 ) : null}
 
                 {activeTab === 'config' && configSection === 'references' && branchId ? (
-                  <ReferencesPanel key={branchId} branchId={branchId} onToast={onToast} />
+                  <Suspense fallback={<ContentLoading variant="panel" label="读取引用关系" />}>
+                    <ReferencesPanel key={branchId} branchId={branchId} onToast={onToast} />
+                  </Suspense>
                 ) : null}
 
                 {activeTab === 'config' && configSection === 'inspector' && branchId ? (
-                  <EffectiveConfigPanel key={branchId} branchId={branchId} onToast={onToast} />
+                  <Suspense fallback={<ContentLoading variant="panel" label="读取生效配置" />}>
+                    <EffectiveConfigPanel key={branchId} branchId={branchId} onToast={onToast} />
+                  </Suspense>
                 ) : null}
 
                 {activeTab === 'config' && configSection === 'settings' ? (
@@ -4458,17 +4477,20 @@ export function BranchDetailDrawer({
           </footer>
         ) : null}
       </div>
-      {branchId ? (
-        <WebEntryConfigDialog
-          open={webEntryConfigOpen}
-          branchId={branchId}
-          onClose={() => setWebEntryConfigOpen(false)}
-          onSaved={(message) => {
-            onToast?.(message);
-            // 入口卡的数据来自 /subdomain-aliases，重拉一次才能看到刚配的入口
-            void load();
-          }}
-        />
+      {branchId && webEntryConfigOpen ? (
+        <Suspense fallback={<ContentLoading variant="panel" label="读取入口配置" />}>
+          <WebEntryConfigDialog
+            key={branchId}
+            open
+            branchId={branchId}
+            onClose={() => setWebEntryConfigOpen(false)}
+            onSaved={(message) => {
+              onToast?.(message);
+              // 入口卡的数据来自 /subdomain-aliases，重拉一次才能看到刚配的入口
+              void load();
+            }}
+          />
+        </Suspense>
       ) : null}
     </div>
   );
@@ -4718,6 +4740,8 @@ function deploymentRunStatusMeta({ status, phase, failure }: DeploymentRunSummar
       : failure?.code === 'registry.authentication_required' ? '缺少拉取凭据'
       : failure?.code === 'registry.access_denied' ? '镜像访问被拒'
       : failure?.code === 'deployment.artifact_verification_stalled' ? '镜像核验中断'
+      : failure?.code === 'deployment.artifact_conflict' ? '镜像未通过核验'
+      : failure?.code === 'config.artifact_unresolved' ? '部署配置不完整'
       : phase === 'artifact-wait-ended' ? '等待部署产物超时' : '部署失败',
     className: 'border-destructive/30 bg-destructive/10 text-destructive',
   };
@@ -4839,7 +4863,14 @@ function systemLogTypeMeta(type: string): { label: string; cls: string } {
 }
 
 function SystemLogsPanel({ state, query }: { state: SystemLogsState; query: string }): JSX.Element {
-  if (state.status === 'loading') return <ContentLoading label="加载系统日志" variant="log" />;
+  if (state.status === 'loading') {
+    return <div>
+      {state.retrying ? <p className="px-3 pt-3 text-xs text-muted-foreground" role="status">
+        {state.retrying === 'timeout' ? '首次读取超时，正在重试一次…' : '未收到有效响应，正在重试一次…'}
+      </p> : null}
+      <ContentLoading label="加载系统日志" variant="log" />
+    </div>;
+  }
   if (state.status === 'error') {
     return <div className={`${DETAIL_LOG_EMPTY_CLASS} text-destructive`}>加载失败：{state.message}</div>;
   }
@@ -9447,19 +9478,21 @@ export function VariablesPanel({
       </div>
       {canManageConsole && editorOpen ? (
         <div className="border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/18 px-4 py-3">
-          <EnvEditor
-            scope={branchId}
-            title="本分支环境变量覆盖"
-            description="这些变量只写入当前分支，优先级高于项目和全局变量。保存后需要重新部署本分支，容器才会使用新值。"
-            emptyDescription="当前分支还没有覆盖变量。新增后只影响本分支。"
-            onToast={onToast}
-            onChanged={onEnvChanged}
-            topContent={(
-              <div className="rounded-md border border-warn/25 bg-warn-soft px-3 py-2 text-xs leading-5 text-warn">
-                保存目标是分支 scope <code className="font-mono">{branchId}</code>，不会写入项目环境变量。
-              </div>
-            )}
-          />
+          <Suspense fallback={<ContentLoading variant="panel" label="读取环境变量编辑器" />}>
+            <EnvEditor
+              scope={branchId}
+              title="本分支环境变量覆盖"
+              description="这些变量只写入当前分支，优先级高于项目和全局变量。保存后需要重新部署本分支，容器才会使用新值。"
+              emptyDescription="当前分支还没有覆盖变量。新增后只影响本分支。"
+              onToast={onToast}
+              onChanged={onEnvChanged}
+              topContent={(
+                <div className="rounded-md border border-warn/25 bg-warn-soft px-3 py-2 text-xs leading-5 text-warn">
+                  保存目标是分支 scope <code className="font-mono">{branchId}</code>，不会写入项目环境变量。
+                </div>
+              )}
+            />
+          </Suspense>
         </div>
       ) : null}
       <div className="flex flex-wrap items-center gap-2 border-b border-[hsl(var(--hairline))] px-4 py-2">
@@ -9809,6 +9842,9 @@ export function SettingsPanel({
   onToast?: (message: string) => void;
 }): JSX.Element {
   const [dbChoices, setDbChoices] = useState<BranchDbChoice[]>([]);
+  // Mount once per branch to preserve edits and in-flight monitoring when collapsed.
+  const [openedDiagnostics, setOpenedDiagnostics] = useState(false);
+  const [openedExtras, setOpenedExtras] = useState(false);
   if (!branch) {
     return (
       <ContentLoading label="读取分支设置" variant="rows" />
@@ -9951,15 +9987,20 @@ export function SettingsPanel({
             ) : null}
             {profileState.profiles.length > 0 ? (
               /* 收敛 0：诊断类工具折叠收纳并改为按需实测，避免一打开分支设置就堆满七层卡片及触发长耗时自动连库超时 */
-              <details className="group rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/30">
+              <details className="group rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/30"
+                onToggle={event => { if (event.currentTarget.open) setOpenedDiagnostics(true); }}>
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground">
                   <span>数据库连通实测与索引诊断（切换隔离档位并重部署后按需展开核对）</span>
                   <ChevronDown className="h-3.5 w-3.5 text-muted-foreground transition-transform group-open:rotate-180" />
                 </summary>
-                <div className="space-y-2.5 border-t border-[hsl(var(--hairline))] p-3">
-                  <DbProbePanel branchId={branch.id} autoLoad={false} key={branch.id} onToast={onToast} />
-                  <IndexCatalogPanel branchId={branch.id} key={branch.id} onToast={onToast} />
-                </div>
+                {openedDiagnostics ? (
+                  <div className="space-y-2.5 border-t border-[hsl(var(--hairline))] p-3">
+                    <DbProbePanel branchId={branch.id} autoLoad={false} key={branch.id} onToast={onToast} />
+                    <Suspense fallback={<ContentLoading variant="panel" label="读取索引诊断" />}>
+                      <IndexCatalogPanel branchId={branch.id} key={branch.id} onToast={onToast} />
+                    </Suspense>
+                  </div>
+                ) : null}
               </details>
             ) : null}
           </div>
@@ -9967,14 +10008,19 @@ export function SettingsPanel({
       </div>
 
       {/* 波1 W1b & 项目级配置跳转：收纳为渐进式折叠面板，让首屏聚焦运行模式、分支动作与关键元信息 */}
-      <details className="group rounded-md border border-[hsl(var(--hairline))] bg-card">
+      <details className="group rounded-md border border-[hsl(var(--hairline))] bg-card"
+        onToggle={event => { if (event.currentTarget.open) setOpenedExtras(true); }}>
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground">
           <span>临时额外服务与扩展中间件（如分支独立 Nacos / 调试侧车）</span>
           <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />
         </summary>
-        <div className="border-t border-[hsl(var(--hairline))] p-3">
-          <ExtraServicesPanel key={branch.id} branchId={branch.id} onToast={onToast} />
-        </div>
+        {openedExtras ? (
+          <div className="border-t border-[hsl(var(--hairline))] p-3">
+            <Suspense fallback={<ContentLoading variant="panel" label="读取额外服务" />}>
+              <ExtraServicesPanel key={branch.id} branchId={branch.id} onToast={onToast} />
+            </Suspense>
+          </div>
+        ) : null}
       </details>
 
       {/* 异常恢复 */}

@@ -315,8 +315,7 @@ public class DoubaoStreamAsrService : IDoubaoStreamAsrExecutor
             // 5. 合并结果
             result.Responses = responses;
             result.Success = responses.All(r => r.Code == 0);
-            result.FullText = ExtractFullText(responses);
-            result.Segments = ExtractSegments(responses);
+            (result.FullText, result.Segments) = ExtractFinalSnapshot(responses);
 
             if (!result.Success)
             {
@@ -527,8 +526,7 @@ public class DoubaoStreamAsrService : IDoubaoStreamAsrExecutor
 
             result.Responses = responses;
             result.Success = responses.All(r => r.Code == 0);
-            result.FullText = ExtractFullText(responses);
-            result.Segments = ExtractSegments(responses);
+            (result.FullText, result.Segments) = ExtractFinalSnapshot(responses);
 
             if (!result.Success)
             {
@@ -994,6 +992,8 @@ public class DoubaoStreamAsrService : IDoubaoStreamAsrExecutor
                 ["enable_itn"] = GetBool(config, "enableItn", true),
                 ["enable_punc"] = GetBool(config, "enablePunc", true),
                 ["enable_ddc"] = GetBool(config, "enableDdc", true),
+                // 实时预览和整段补转写都使用累计结果，后一帧可以修正前一帧。
+                ["result_type"] = "full",
                 ["show_utterances"] = true,
                 ["enable_speaker_info"] = GetBool(config, "enableSpeakerInfo", true),
                 ["enable_nonstream"] = false
@@ -1133,17 +1133,6 @@ public class DoubaoStreamAsrService : IDoubaoStreamAsrExecutor
     // 结果提取
     // ═══════════════════════════════════════════════════════════
 
-    private static string ExtractFullText(List<AsrResponseFrame> responses)
-    {
-        // 取最后一个有 text 的帧（nostream 模式最后一帧包含完整文本）
-        for (var i = responses.Count - 1; i >= 0; i--)
-        {
-            var text = ExtractTextFromPayload(responses[i]);
-            if (!string.IsNullOrEmpty(text)) return text;
-        }
-        return "";
-    }
-
     private static string ExtractTextFromPayload(AsrResponseFrame resp)
     {
         if (resp.PayloadMsg == null) return "";
@@ -1173,69 +1162,79 @@ public class DoubaoStreamAsrService : IDoubaoStreamAsrExecutor
         return "";
     }
 
-    private static List<StreamAsrSegment> ExtractSegments(List<AsrResponseFrame> responses)
+    // full 模式中每帧都是截至当前的全文快照。收尾空包不覆盖有效结果，
+    // 同一快照中的相同句子可能确实说了两次，不能按文本去重。
+    internal static (string Text, List<StreamAsrSegment> Segments) ExtractFinalSnapshot(
+        IReadOnlyList<AsrResponseFrame> responses)
     {
-        var segments = new List<StreamAsrSegment>();
-        foreach (var resp in responses)
+        for (var i = responses.Count - 1; i >= 0; i--)
         {
-            if (resp.PayloadMsg == null) continue;
-            try
-            {
-                var payload = resp.PayloadMsg.Value;
-                if (!payload.TryGetProperty("result", out var result)) continue;
+            if (responses[i].PayloadMsg is not { ValueKind: JsonValueKind.Object } payload
+                || !payload.TryGetProperty("result", out var result)) continue;
 
-                // result 是对象（WebSocket）：提取 utterances 或直接 text
-                if (result.ValueKind == JsonValueKind.Object)
+            var segments = new List<StreamAsrSegment>();
+            if (result.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in result.EnumerateArray())
                 {
-                    // 尝试 utterances（含时间戳的细粒度分段）
-                    if (result.TryGetProperty("utterances", out var utts) && utts.ValueKind == JsonValueKind.Array)
-                    {
-                        foreach (var utt in utts.EnumerateArray())
-                        {
-                            var text = utt.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
-                            if (string.IsNullOrWhiteSpace(text)) continue;
-                            double startMs = utt.TryGetProperty("start_time", out var st) ? st.GetDouble() : 0;
-                            double endMs = utt.TryGetProperty("end_time", out var et) ? et.GetDouble() : 0;
-                            segments.Add(new StreamAsrSegment
-                            {
-                                Text = text,
-                                DurationSec = (endMs - startMs) / 1000.0,
-                                SpeakerId = ResolveSpeakerId(utt),
-                            });
-                        }
-                    }
-                    else
-                    {
-                        // 没有 utterances，用顶层 text + additions.duration
-                        var text = result.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
-                        if (!string.IsNullOrWhiteSpace(text))
-                        {
-                            double duration = 0;
-                            if (result.TryGetProperty("additions", out var adds) &&
-                                adds.TryGetProperty("duration", out var dur))
-                            {
-                                var durStr = dur.GetString() ?? "0";
-                                double.TryParse(durStr, out duration);
-                                duration /= 1000.0;
-                            }
-                            segments.Add(new StreamAsrSegment { Text = text, DurationSec = duration });
-                        }
-                    }
+                    if (ReadText(item) is { Length: > 0 } part)
+                        segments.Add(new StreamAsrSegment { Text = part });
                 }
-                // result 是数组（HTTP 模式兜底）
-                else if (result.ValueKind == JsonValueKind.Array)
+                if (segments.Count == 0) continue;
+                return (string.Concat(segments.Select(s => s.Text)), segments);
+            }
+            if (result.ValueKind != JsonValueKind.Object) continue;
+
+            var text = ReadText(result);
+            if (result.TryGetProperty("utterances", out var utterances)
+                && utterances.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var utterance in utterances.EnumerateArray())
                 {
-                    foreach (var item in result.EnumerateArray())
+                    var sentence = ReadText(utterance);
+                    if (sentence.Length == 0) continue;
+                    var start = ReadTime(utterance, "start_time");
+                    var end = ReadTime(utterance, "end_time");
+                    segments.Add(new StreamAsrSegment
                     {
-                        var text = item.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
-                        if (string.IsNullOrWhiteSpace(text)) continue;
-                        segments.Add(new StreamAsrSegment { Text = text });
-                    }
+                        Text = sentence,
+                        StartSec = start,
+                        DurationSec = Math.Max(0, (end ?? 0) - (start ?? 0)),
+                        SpeakerId = ResolveSpeakerId(utterance),
+                    });
                 }
             }
-            catch { /* skip */ }
+
+            if (segments.Count > 0)
+            {
+                var joined = string.Concat(segments.Select(s => s.Text));
+                if (text.Length == 0) return (joined, segments);
+                // 部分响应只给出已定稿句的时间轴。若全文另有内容，不能让
+                // 下游优先读取不完整的分段而丢掉尾句。
+                if (Content(joined).SequenceEqual(Content(text))) return (text, segments);
+            }
+
+            if (text.Length == 0) continue;
+            var duration = result.TryGetProperty("additions", out var additions)
+                ? ReadTime(additions, "duration") : null;
+            return (text, [new StreamAsrSegment { Text = text, DurationSec = duration ?? 0 }]);
         }
-        return segments;
+        return ("", []);
+
+        static string ReadText(JsonElement node) =>
+            node.ValueKind == JsonValueKind.Object && node.TryGetProperty("text", out var text)
+                && text.ValueKind == JsonValueKind.String ? text.GetString()!.Trim() : "";
+
+        static IEnumerable<char> Content(string value) =>
+            value.Where(c => !char.IsWhiteSpace(c) && !char.IsPunctuation(c));
+
+        static double? ReadTime(JsonElement node, string name)
+        {
+            if (node.ValueKind != JsonValueKind.Object || !node.TryGetProperty(name, out var value))
+                return null;
+            return double.TryParse(value.ToString(), System.Globalization.CultureInfo.InvariantCulture, out var ms)
+                && double.IsFinite(ms) && ms >= 0 ? ms / 1000.0 : null;
+        }
     }
 
     internal static string? ResolveSpeakerId(JsonElement utterance)
@@ -1506,6 +1505,8 @@ public class StreamAsrResult
 /// <summary>流式 ASR 分段</summary>
 public class StreamAsrSegment
 {
+    /// <summary>上游提供的绝对起点。只有时长的旧结果按前一段终点顺推。</summary>
+    public double? StartSec { get; set; }
     public string Text { get; set; } = "";
     public double DurationSec { get; set; }
     public string? SpeakerId { get; set; }

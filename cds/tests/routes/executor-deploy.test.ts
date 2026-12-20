@@ -615,8 +615,15 @@ describe('Executor /exec/deploy', () => {
       RepoDigests: [`ghcr.io/owned/api@${f.imageId}`], Os: 'linux', Architecture: 'amd64',
       Config: { Labels: { 'org.opencontainers.image.revision': A } } }]), stderr: '', exitCode: 0 }));
     // 本fixture没有独立Git读取能力；不得因为Master传了localArtifact就跳过它。
+    const { branchId, branchName, projectId } = f.payload;
+    // The initial preflight inspects registry profiles. Deploy rechecks the
+    // same pinned identity with the master's localArtifact marker applied.
+    const preflight = await artifactPost({ profiles: [{ ...profile, localArtifact: false }], commitSha: f.target, remainingMs: 120_000,
+      owner: { branchId, branchName, projectId } });
+    expect(preflight.body).toMatchObject({ state: 'waiting', reason: 'verification-unavailable',
+      conflict: { kind: 'comparison-unavailable', revision: A } });
     const result = await postSse(server, '/exec/deploy', { ...f.payload, profiles: [profile], artifactCommitSha: f.target });
-    expect(result.events.find(e => e.event === 'error')?.data).toMatchObject({ accepted: false, reason: 'revision-mismatch' });
+    expect(result.events.find(e => e.event === 'error')?.data).toMatchObject({ accepted: false, reason: 'verification-unavailable' });
     expect(stateService.getBranch(f.entry.id)).toEqual(before);
     expect(mock.commands.some(command => /docker (run|create|stop|rm)|git fetch|git worktree/.test(command))).toBe(false);
   });

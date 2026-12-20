@@ -31,6 +31,7 @@ import { SitePreview } from '@/components/SitePreview';
 import { PdfThumbnail, isPdfSite } from '@/components/PdfThumbnail';
 import { UserAvatar } from '@/components/ui/UserAvatar';
 import { resolveAvatarUrl } from '@/lib/avatar';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useDockDrag } from '@/components/share-dock';
 import { CardIconAction, CardMoreButton, type CardMoreAction } from './SiteCardActions';
 import { resolveSiteForm, siteFormBadge, SITE_FORM_REGISTRY } from './siteFormRegistry';
@@ -227,7 +228,9 @@ export function SiteCard({
   onAiEdit, onGenerateVideo, videoJob,
 }: SiteCardProps) {
   const c = caps ?? { canEdit: true, canDelete: true, canShare: true, canSetVisibility: true };
-  const canDrag = canDragSiteCard(c);
+  // 与列表行一致，手机卡片上的纵向手势交给滚动容器。
+  const phone = useIsMobile();
+  const canDrag = !phone && canDragSiteCard(c);
   const isPublic = site.visibility === 'public';
   const isSmall = size === 'small';
   const isLarge = size === 'large';
@@ -319,7 +322,7 @@ export function SiteCard({
       /* h-full + flex 链：grid item 本来就被拉伸到行高，但内部盒子是内容高，
          于是同一行的卡片下边缘参差（标题一行/两行、有无标签都会差几十像素）。
          设计稿的 grid 是默认 stretch，卡片在行内等高——这条链把高度真正传下去。 */
-      className={['group @container relative flex h-full w-full flex-col touch-none', selectionMode ? 'cursor-crosshair' : canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-default', fresh ? 'site-card-fresh' : ''].join(' ')}
+      className={['group @container relative flex h-full w-full flex-col', phone ? '' : 'touch-none', selectionMode ? 'cursor-crosshair' : canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-default', fresh ? 'site-card-fresh' : ''].join(' ')}
       data-dock-draggable={!selectionMode && canDrag ? 'true' : 'false'}
       /* 半径必须跟内框同一个值：`.site-card-fresh::before` 的光环是 border-radius:inherit，
          这里写死 20 而内框是 SPEC.radius(10/11/12)，光环就会比卡片圆一大圈、错开成两条边。
@@ -371,7 +374,7 @@ export function SiteCard({
           data-card-aspect={portrait ? 'portrait' : undefined}
           // 预览按 1280×800 的网页缩放，缩略图跟着同一个比例，任何列宽都不露底；竖版封面在同一高度里完整显示，同排卡片等高
           style={{ aspectRatio: '16 / 10', borderRadius: SPEC.radius }}
-          onClick={onVisit}
+          onClick={phone && selectionMode ? onSelect : onVisit}
         >
           {showTitle ? (
             <CodeFilmTitleCover title={site.title} />
@@ -403,7 +406,7 @@ export function SiteCard({
             {/* 视频还在做、或做好了还没挂进关联时才显示进度；挂进关联后由上面的「视频」标接替 */}
             {videoJob && !(videoJob.status === 'done' && relatedSummary?.video) && <QuickVideoJobLink job={videoJob} from="web-pages"
               className="h-5 max-w-[160px] truncate !py-0 text-[11px]" />}
-            {statusItems.length > 0 && <span data-site-shared-badge={shared ? '' : undefined} className="inline-flex items-center">
+            {!phone && statusItems.length > 0 && <span data-site-shared-badge={shared ? '' : undefined} className="inline-flex items-center">
               <span className="hidden items-center gap-1 @[235px]:inline-flex" aria-label={statusItems.map(item => item.label).join('、')}>
                 {statusItems.map(item => <span key={item.label} title={item.label} className="inline-flex h-4 w-4 items-center justify-center rounded" style={{ color: 'var(--text-secondary)', background: 'var(--scrim-badge-bg)' }}>{item.icon}</span>)}
               </span>
@@ -417,7 +420,7 @@ export function SiteCard({
           {/* 类型只在左下角放一枚圆形图标，不再写字（2026-12-07 用户要求去掉右上角的文字类型标）。
               普通单网页不挂：这一页大多是网页，每张都标一遍等于没标；视频、ZIP、PDF、MD、幻灯片、图片才标。
               悬停看类型名、说明和文件数；hover 操作条出现时会盖住它，不和操作抢位置。 */}
-          {form !== 'html' && <span data-site-card-type={form} role="img" aria-label={`类型：${formConfig.label}`}
+          {form !== 'html' && !(phone && (form === 'zip' || (form === 'code-video' && !site.coverImageUrl))) && <span data-site-card-type={form} role="img" aria-label={`类型：${formConfig.label}`}
             title={[formConfig.label, formConfig.hint, formBadge].filter(Boolean).join(' · ')}
             className="absolute bottom-2 left-2 z-10 inline-flex size-6 items-center justify-center rounded-full bg-black/65 text-white">
             <FormIcon size={video ? 15 : 13} aria-hidden />
@@ -449,7 +452,7 @@ export function SiteCard({
           )}
 
           {/* 右上：视觉勾选框保持 20×20，真实按钮热区为 44×44，触屏不用精准点中小方框。 */}
-          <button
+          {(!phone || selectionMode || selected) && <button
             type="button"
             onClick={(e) => { e.stopPropagation(); onSelect(); }}
             aria-label={selected ? '取消选择' : '选择'}
@@ -470,7 +473,7 @@ export function SiteCard({
             >
               {selected && <Check size={12} strokeWidth={2.8} style={{ color: 'var(--accent-on-primary)' }} />}
             </span>
-          </button>
+          </button>}
 
           {/*
             操作条压在缩略图内、常驻信息带上方：底衬一层渐变让按钮在任何画面上都读得出来。
@@ -518,26 +521,27 @@ export function SiteCard({
             <h3
               className="min-w-0 truncate cursor-pointer hover:underline"
               style={{ fontSize: SPEC.title, fontWeight: 600, lineHeight: 1.35, letterSpacing: 'var(--tracking-title)', color: 'var(--text-primary)' }}
-              onClick={onVisit}
+              onClick={phone && selectionMode ? onSelect : onVisit}
               title={site.title}
             >
               {site.title}
             </h3>
-            <SiteNewBadge activity={activity} />
+            {phone ? activity?.isNew && <span role="img" aria-label="新网页，尚未打开" className="size-1.5 shrink-0 rounded-full bg-current text-token-secondary" /> : <SiteNewBadge activity={activity} />}
             {ownerCard && <span className="shrink-0" title={ownerCard.displayName}><UserAvatar src={resolveAvatarUrl({ avatarFileName: ownerCard.avatarFileName })} className="h-[18px] w-[18px] rounded-full" /></span>}
             <button ref={detailsButton} type="button" data-site-details-button data-no-drag
               aria-label="查看网页详情" aria-haspopup="dialog" aria-expanded={detailsOpen} title="查看完整信息"
-              className="ml-auto inline-flex h-5 w-5 shrink-0 items-center justify-center rounded hover-bg-soft focus-visible:outline focus-visible:outline-2"
+              className={`ml-auto inline-flex ${phone ? 'size-9' : 'h-5 w-5'} shrink-0 items-center justify-center rounded hover-bg-soft focus-visible:outline focus-visible:outline-2`}
               style={{ color: 'var(--text-tertiary)' }}
               onClick={(event) => { event.stopPropagation(); setDetailsOpen(true); }}>
               <Info size={14} aria-hidden />
             </button>
           </div>
 
-          <div data-site-card-meta className="flex min-w-0 items-center gap-2" style={{ fontFamily: 'var(--font-code)', fontSize: 10, lineHeight: '16px', color: 'var(--text-tertiary)' }}>
+          {/* 窄屏用详情查看文件、访问和分享状态，访客操作仍在更多菜单内。 */}
+          {!phone && <div data-site-card-meta className="flex min-w-0 items-center gap-2" style={{ fontFamily: 'var(--font-code)', fontSize: 10, lineHeight: '16px', color: 'var(--text-tertiary)' }}>
             <span className="shrink-0" title={fmtSize(site.totalSize)}>{fmtSize(site.totalSize)}</span>
             <SiteCardMetrics activity={activity} traffic={traffic} onViewers={onViewers} />
-          </div>
+          </div>}
           {isLarge && site.description && <p className="line-clamp-2" style={{ fontSize: 12, lineHeight: 1.55, color: 'var(--text-secondary)' }}>{site.description}</p>}
 
         </div>

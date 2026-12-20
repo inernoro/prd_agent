@@ -3,7 +3,8 @@ import { PageHeader } from '@/components/design/PageHeader';
 import { EmptyState, SearchField } from '@/components/design/ListPage';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Users, Eye } from 'lucide-react';
+import { ChevronRight, X, Users, Eye } from 'lucide-react';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
 import { UserAvatar } from '@/components/ui/UserAvatar';
 import { resolveAvatarUrl } from '@/lib/avatar';
@@ -37,6 +38,7 @@ function formatTime(iso?: string): string {
  * 仅 web-pages.viewAll 权限可见（路由层 RequirePermission 门控 + 后端二次校验）。
  */
 export default function AdminWebPagesPage() {
+  const mobile = useIsMobile();
   const [keyword, setKeyword] = useState('');
   const [appliedKeyword, setAppliedKeyword] = useState('');
   const [sort, setSort] = useState<SortKey>('newest');
@@ -82,11 +84,11 @@ export default function AdminWebPagesPage() {
   }, [keyword]);
 
   return (
-    <div className="flex flex-col gap-4 h-full min-h-0">
+    <div className="flex flex-col md:gap-4 h-full min-h-0">
       <PageHeader title="全部网页" description={`所有用户托管的网页，共 ${total} 个`} />
-      <form className="toolbar-actions flex shrink-0 flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); submitSearch(); }}>
-        <SearchField value={keyword} onChange={(value) => { setKeyword(value); if (!value) setAppliedKeyword(''); }} placeholder="搜索标题或描述，回车查找" />
-        <select aria-label="排序" value={sort} onChange={(e) => setSort(e.target.value as SortKey)} className="toolbar-fill h-[34px] px-3 text-[13px] text-token-primary">
+      <form className="toolbar-actions flex shrink-0 md:flex-wrap items-center gap-2 max-md:mb-2" onSubmit={(e) => { e.preventDefault(); submitSearch(); }}>
+        <SearchField value={keyword} onChange={(value) => { setKeyword(value); if (!value) setAppliedKeyword(''); }} placeholder={mobile ? '搜索标题或描述' : '搜索标题或描述，回车查找'} className="max-md:min-w-0 max-md:flex-1 max-md:[&>input]:h-11" />
+        <select aria-label="排序" value={sort} onChange={(e) => setSort(e.target.value as SortKey)} className="toolbar-fill h-11 md:h-[34px] shrink-0 px-2 md:px-3 text-[13px] text-token-primary">
           <option value="newest">最新创建</option>
           <option value="most-viewed">阅读量最高</option>
         </select>
@@ -105,6 +107,38 @@ export default function AdminWebPagesPage() {
           <EmptyState title="列表没有加载出来" description={error} action={<Button size="sm" onClick={() => void loadSites()}>重试</Button>} className="h-full" />
         ) : sites.length === 0 ? (
           <EmptyState className="h-full" title={appliedKeyword ? '没有匹配的网页' : '还没有人托管网页'} description={appliedKeyword ? '换个关键词试试，或清空搜索查看全部。' : undefined} />
+        ) : mobile ? (
+          <ul aria-label="全部网页" className="divide-y divide-token-subtle px-1 pb-12">
+            {sites.map(site => {
+              const owner = owners[site.ownerUserId];
+              const ownerName = owner?.displayName || site.ownerUserId || '未知用户';
+              const title = site.title || '未命名站点';
+              return (
+                <li key={site.id}>
+                  <button
+                    type="button"
+                    aria-label={`查看「${title}」的访客，${ownerName}，阅读量 ${site.viewCount}`}
+                    onClick={() => setViewerSite(site)}
+                    className="flex w-full items-center gap-3 px-1 py-3 text-left active:opacity-70"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[15px] font-semibold text-token-primary">{title}</span>
+                      {site.description && <span className="mt-0.5 block truncate text-[13px] text-token-secondary">{site.description}</span>}
+                      <span className="mt-1.5 flex items-center gap-1.5 text-xs text-token-muted">
+                        <UserAvatar src={resolveAvatarUrl({ avatarFileName: owner?.avatarFileName })} alt="" className="size-5 shrink-0 rounded-full object-cover" />
+                        <span className="truncate">{ownerName}</span>
+                        <time className="shrink-0 tabular-nums" dateTime={site.createdAt}>{formatTime(site.createdAt)}</time>
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 flex-col items-end gap-1 text-xs">
+                      <span className="inline-flex items-center gap-1 tabular-nums text-token-secondary"><Eye size={14} />{site.viewCount.toLocaleString('zh-CN')}</span>
+                      <span className="inline-flex items-center text-token-muted">访客<ChevronRight size={14} /></span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
         ) : (
           <table className="w-full text-sm border-collapse">
             <thead>
@@ -265,7 +299,7 @@ function ViewersModal({ site, onClose }: { site: AdminSite; onClose: () => void 
             <h2 className="text-base font-semibold truncate" style={{ color: 'var(--text-primary)' }} title={site.title}>
               访客记录 · {site.title || '未命名站点'}
             </h2>
-            <div className="flex items-center gap-4 mt-1 text-xs" style={{ color: 'var(--text-muted)' }}>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1 text-xs" style={{ color: 'var(--text-muted)' }}>
               <span className="inline-flex items-center gap-1">
                 <Eye size={12} /> 阅读量 {site.viewCount.toLocaleString('zh-CN')}
               </span>
@@ -278,7 +312,7 @@ function ViewersModal({ site, onClose }: { site: AdminSite; onClose: () => void 
           <button
             type="button"
             onClick={onClose}
-            className="shrink-0 rounded-md p-1.5"
+            className="shrink-0 rounded-md p-1.5 max-md:grid max-md:size-11 max-md:place-items-center"
             style={{ color: 'var(--text-muted)' }}
             aria-label="关闭"
           >
@@ -326,7 +360,7 @@ function ViewersModal({ site, onClose }: { site: AdminSite; onClose: () => void 
                 return (
                   <div
                     key={v.id || `${v.viewerUserId ?? 'anon'}-${idx}`}
-                    className="flex items-center gap-3 rounded-md px-3 py-2"
+                    className="flex items-center gap-3 rounded-md px-3 py-2 max-md:grid max-md:grid-cols-[auto_minmax(0,1fr)] max-md:gap-y-1"
                     style={{ background: 'var(--bg-input)' }}
                   >
                     <UserAvatar src={avatar} alt={name} className="w-7 h-7 rounded-full shrink-0 object-cover" />
@@ -340,12 +374,12 @@ function ViewersModal({ site, onClose }: { site: AdminSite; onClose: () => void 
                         </div>
                       )}
                     </div>
-                    <div className="text-right shrink-0">
+                    <div className="md:text-right shrink-0 max-md:col-start-2">
                       <div className="text-xs whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>
                         {formatTime(v.viewedAt)}
                       </div>
                       {v.ipAddress && (
-                        <div className="text-[11px] tabular-nums whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>
+                        <div className="text-[11px] tabular-nums md:whitespace-nowrap max-md:break-all" style={{ color: 'var(--text-muted)' }}>
                           {v.ipAddress}
                         </div>
                       )}

@@ -1,4 +1,4 @@
-import { ObservationExecutionError } from '../services/isolated-shell-executor.js';
+import { ObservationExecutionError, OperationExecutionError } from '../services/isolated-shell-executor.js';
 import { canFinishWebhookDelete } from '../services/webhook-branch-cleanup.js';
 import { startupTimingSnapshot } from '../services/startup-timing.js';
 import {assertConfigOnlyInfraStorage,planFreshCatalogInfra,assertFreshLegacyVolumesAbsent,type FreshInfraPlan} from '../services/fresh-catalog-storage-plan.js';
@@ -10,7 +10,7 @@ import { assertProfileStorageBoundary, profileStoragePreflightFailure } from '..
 import { DOCKER_LOG_LIMIT_FLAGS } from '../services/docker-log-policy.js';
 import { normalizeRestrictedIpv4Allowlist } from '../services/restricted-ipv4-allowlist.js';
 import { createPreviewAddressRouter } from './preview-address.js';
-import { computePublishedBranchWebEntries, publicPreviewHost } from '../services/branch-web-entrypoints.js';
+import { computePublishedBranchWebEntries, createPublishedBranchWebEntriesReader, publicPreviewHost } from '../services/branch-web-entrypoints.js';
 import { preserveServingRuntime, runtimeRef, servingRuntime } from '../services/service-runtime.js';
 import { buildCdsSkillManifest, copyCdsSkillSource } from '../services/cds-skill-manifest.js';
 import { CDS_SKILL_KEYS } from '../shared/agent-setup.js';
@@ -52,7 +52,8 @@ import { captureDeploymentInput, deploymentInputBranch, type DeploymentInputSnap
 import { appendEnvironmentAudit, freezeEnvironmentAudit } from '../services/environment-audit.js';
 import { admittedArtifactProfile, artifactInspectionContext, verifyArtifactAdmission, type ArtifactAdmission } from '../services/artifact-admission.js';
 import { ArtifactVerificationAttempt, artifactVerificationMonitorEnabled } from '../services/artifact-verification-probe.js';
-import { ARTIFACT_VERIFICATION_SIGNALS, ARTIFACT_VERIFICATION_SOURCE, ARTIFACT_WAIT_REASONS } from '../shared/artifact-verification-metrics.js';
+import { ARTIFACT_VERIFICATION_SIGNALS, ARTIFACT_VERIFICATION_SOURCE, ARTIFACT_WAIT_REASONS, readArtifactConflict } from '../shared/artifact-verification-metrics.js';
+import { ARTIFACT_WAIT_LIMIT, explainArtifactConflict, isArtifactConflict, planArtifactConflict } from '../services/artifact-conflict.js';
 import { resolveArtifactCommitIdentity } from '../services/artifact-commit-identity.js';
 import { refreshArtifactWaiters, registerArtifactWaitRefresher, requestArtifactWaitRefresh, scheduleArtifactRecheck } from '../services/artifact-admission-wait.js';
 import { ARTIFACT_STALL_FAILURE, ARTIFACT_STALL_STOP_MS, artifactVerificationStalledSince, isArtifactVerifierWait } from '../services/artifact-verification-stall.js';
@@ -2295,6 +2296,8 @@ export function validateWebDistCandidate(candidatePath: string): WebDistValidati
   return { ok: true, entryFiles: files };
 }
 
+class PrebuiltMaintenanceStopped extends Error {}
+
 interface MaintenanceArtifactCleanup {
   assertActive(): void;
   remove(directory: string): Promise<boolean>;
@@ -2328,10 +2331,25 @@ async function tryApplyCdsPrebuiltForSelfUpdate(input: {
   const cleanup = input.createCleanup(stagingRoot);
   const cleanStaging = () => timePrebuilt(phases, 'cleanupMs', () => cleanup.remove(stagingRoot));
   send('prebuilt', 'running', `正在拉取 CI 预构建产物 ${decision.imageRef}`);
+  // A CLI exit permits fallback. An owner cancellation or unconfirmed writer never does.
+  // Remember the first such failure even if the extraction helper next tries to remove a container.
+  let interrupted: PrebuiltMaintenanceStopped | undefined;
   const fetched = await fetchCdsPrebuilt(
     {
-      exec: (cmd, opts) => shell.exec(cmd, { cwd: repoRoot, timeout: opts?.timeout }),
-      webContainerName: (create) => ownedPrebuiltWebContainer(path.join(cdsDir, '.cds', 'prebuilt-web-container-id'), create),
+      exec: async (cmd, opts) => {
+        if (interrupted) throw interrupted;
+        try { return await shell.exec(cmd, { cwd: repoRoot, timeout: opts.timeout }); }
+        catch (error) {
+          if (error instanceof OperationExecutionError && ['deadline', 'cancelled', 'cleanup', 'callback'].includes(error.code)) {
+            const action = { pull: '镜像拉取', create: '临时容器创建', copy: '产物复制', remove: '临时容器清理' }[opts.step];
+            const reason = error.code === 'cleanup' ? '维护写者停止尚未确认'
+              : error.code === 'deadline' ? '维护任务超时' : '维护任务已取消';
+            interrupted = new PrebuiltMaintenanceStopped(`预构建${action}期间，${reason}，已停止本次更新。`);
+          }
+          throw error;
+        }
+      },
+      containerName: () => ownedPrebuiltWebContainer(path.join(cdsDir, '.cds', 'prebuilt-web-container-id'), true),
       readManifest: async (manifestPath) => {
         try {
           return fs.existsSync(manifestPath) ? fs.readFileSync(manifestPath, 'utf8') : null;
@@ -2349,6 +2367,7 @@ async function tryApplyCdsPrebuiltForSelfUpdate(input: {
     stagingRoot,
     { pullTimeoutMs: 45_000, webOnly: input.webOnly, timings: phases },
   );
+  if (interrupted) throw interrupted;
   if (!fetched.ok || !fetched.webDistDir || (!input.webOnly && !fetched.distDir)) {
     await cleanStaging();
     return { applied: false, reason: fetched.reason || 'prebuilt fetch failed' };
@@ -3350,7 +3369,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
         }).map(profile => profile.dockerImage));
       }
       return { ...await containerService.inspectDeploymentArtifacts(profiles, target, assertOwner,
-        { ...context, projectId, retry, roundPulls, registryRunId, previousArtifacts: input.artifactAdmission?.executorId === 'local' ? input.artifactAdmission.artifacts : [] }), executorId: 'local' };
+        { ...context, projectId, retry, roundPulls, registryRunId,
+          conflictProfileId: input.artifactAdmission && isArtifactConflict(input.artifactAdmission) ? input.artifactAdmission.profileIds?.[0] : undefined,
+          previousArtifacts: input.artifactAdmission?.executorId === 'local' ? input.artifactAdmission.artifacts : [] }), executorId: 'local' };
     }
     assertCurrent();
     const response = await fetch(`http://${executor.host}:${executor.port}/exec/artifact-preflight`, {
@@ -3404,7 +3425,17 @@ export function createBranchRouter(deps: RouterDeps): Router {
       return { state: 'waiting', targetCommitSha: target, checkedAt: new Date().toISOString(),
         reason: 'verification-unavailable', artifacts: [], executorId: executor.id };
     }
-    return { ...result, artifacts: result.state === 'ready' ? result.artifacts : [], executorId: executor.id };
+    // A remote executor reports facts only. The controller owns the clock,
+    // service identities and generation. Never persist a remote diagnostic blob.
+    const base = { executorId: executor.id, targetCommitSha: target, checkedAt: new Date().toISOString() };
+    if (result.state === 'ready') return { ...base, state: 'ready', artifacts: result.artifacts };
+    const reason = result.reason && ARTIFACT_WAIT_REASONS.includes(result.reason) ? result.reason : 'verification-unavailable';
+    const profileIds = Array.isArray(result.profileIds)
+      ? profiles.map(profile => profile.id).filter(id => result.profileIds!.includes(id)) : undefined;
+    const conflict = readArtifactConflict(result.conflict);
+    return { ...base, state: 'waiting', reason, artifacts: [], profileIds,
+      conflict: conflict && reason === (conflict.kind === 'comparison-unavailable' ? 'verification-unavailable'
+        : conflict.kind === 'platform-different' ? 'platform-mismatch' : 'revision-mismatch') ? conflict : undefined };
   }
 
   // 仅在本次核验明确返回 access-denied 时调用。错误原文可能包含凭据，不能进入回执。
@@ -3441,7 +3472,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
             await finishWait(error.failure);
             return input.artifactAdmission!;
           }
-          result = { ...input.artifactAdmission!, state: 'waiting', checkedAt: new Date().toISOString(), reason: 'verification-unavailable' };
+          result = { ...input.artifactAdmission!, state: 'waiting', checkedAt: new Date().toISOString(), reason: 'verification-unavailable',
+            conflict: undefined, conflictWait: undefined };
         } finally {
           if (monitoredRun && measurement && result) {
             const log = measurement.record(serverEventLogStore, monitoredRun, pending.request, result);
@@ -3464,15 +3496,16 @@ export function createBranchRouter(deps: RouterDeps): Router {
           await finishWait(registryAccessFailure(measurement));
           return result;
         }
-        await deploymentRunService.checkpointArtifactWait(run, result).catch(() => {
-          try { deploymentRunService.append(run.id, { phase: 'artifact-check', status: 'queued', level: 'warn',
-            message: '镜像核验进度保存失败，重启后可能需要重新核验' }); } catch { /* The owner may have changed. */ }
-        });
-        assertCurrent();
+        if (result.reason === 'target-unresolved' || result.reason === 'image-unresolved') {
+          await finishWait({ code: 'config.artifact_unresolved', owner: 'unknown', serviceId: result.profileIds?.[0],
+            summary: result.reason === 'target-unresolved' ? '本次部署缺少完整目标提交' : '本次部署的镜像地址未解析完成',
+            suggestedAction: '请核对分支提交和镜像变量后重新部署，原服务保留。' });
+          return result;
+        }
         const stalledSince = artifactVerificationStalledSince(run);
         const previousRoles = new Set(input.artifactAdmission!.artifacts.flatMap(artifact => artifact.profileIds));
         const advanced = result.artifacts.some(artifact => artifact.profileIds.some(profileId => !previousRoles.has(profileId)));
-        if (!advanced && isArtifactVerifierWait(result.reason) && stalledSince !== undefined && Date.now() - stalledSince >= ARTIFACT_STALL_STOP_MS) {
+        if (!advanced && !isArtifactConflict(result) && isArtifactVerifierWait(result.reason) && stalledSince !== undefined && Date.now() - stalledSince >= ARTIFACT_STALL_STOP_MS) {
           const capacity = result.reason === 'cache-budget' || measurement?.hasSignal('image-budget');
           await finishWait({ code: ARTIFACT_STALL_FAILURE, owner: 'unknown',
             summary: '执行器镜像核验持续无进展，未进入应用启动，原服务保留',
@@ -3485,12 +3518,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
         const repository = project?.githubRepoFullName || '';
         const installationId = entry.githubInstallationId || project?.githubInstallationId;
         const waitedMs = Date.now() - Date.parse(run.startedAt);
-        const waitLimitMs = 6 * 60 * 60_000;
+        const waitLimitMs = ARTIFACT_WAIT_LIMIT;
         let unresolvedCi = false;
-        if (result.reason === 'missing' && result.profileIds?.length && serverEventLogStore && repository) {
-          const captured = deploymentInputBranch(input, entry);
-          const profile = input.profiles.find(profile => result.profileIds!.includes(profile.id));
-          const image = profile ? resolveEffectiveProfile(profile, captured).dockerImage : '';
+        let building = false, receipt: string | undefined;
+        const conflict = isArtifactConflict(result);
+        const blocked = input.profiles.find(profile => profile.id === result.profileIds?.[0]);
+        const image = blocked ? resolveEffectiveProfile(blocked, deploymentInputBranch(input, entry)).dockerImage : '';
+        if ((result.reason === 'missing' || conflict) && result.profileIds?.length && serverEventLogStore && repository) {
           const artifactProducer = mapArtifactProducer(repository, image || '', result.targetCommitSha);
           if (artifactProducer) {
             const branch = entry.branch;
@@ -3515,11 +3549,27 @@ export function createBranchRouter(deps: RouterDeps): Router {
               return result;
             }
             if (ci?.code === 'result_unsynced' && diagnosis?.ciWorkflowConclusion === 'success' && diagnosis.ciWorkflowRunUrl) {
-              scheduleArtifactRecheck(branchOperationCoordinator, pending, diagnosis.ciWorkflowRunUrl);
+              receipt = diagnosis.ciWorkflowRunUrl;
             }
+            building = ci?.code === 'building' || ci?.code === 'queued';
             unresolvedCi = ci?.code === 'unknown' || !ci;
           }
         }
+        if (conflict) {
+          const plan = planArtifactConflict(input.artifactAdmission!, result, {
+            now: Date.now(), deadline: Date.parse(run.startedAt) + waitLimitMs, building, receipt,
+            immutable: !!image && /@sha256:[a-f0-9]{64}$/.test(image) && result.conflict?.candidate === 'primary',
+          });
+          if (plan.failure) { await finishWait(plan.failure); return result; }
+          result.conflictWait = plan.wait;
+          receipt = plan.wake;
+        }
+        await deploymentRunService.checkpointArtifactWait(run, result).catch(() => {
+          try { deploymentRunService.append(run.id, { phase: 'artifact-check', status: 'queued', level: 'warn',
+            message: '镜像核验进度保存失败，重启后可能需要重新核验' }); } catch { /* The owner may have changed. */ }
+        });
+        assertCurrent();
+        if (receipt) scheduleArtifactRecheck(branchOperationCoordinator, pending, receipt);
         if (waitedMs >= waitLimitMs) {
           const summary = unresolvedCi ? '等待部署产物超时，GitHub 构建状态未确认' : '等待部署产物超时';
           await finishWait({ code: 'deployment.artifact_wait_timeout', owner: 'unknown', summary,
@@ -3541,6 +3591,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       onChecked: (pending, previous, result) => {
         const verifiedProfileIds = result.artifacts.flatMap(artifact => artifact.profileIds);
         if (previous.state === result.state && previous.reason === result.reason
+          && previous.conflict?.kind === result.conflict?.kind
           && previous.artifacts.flatMap(artifact => artifact.profileIds).join(',') === verifiedProfileIds.join(',')
           && previous.profileIds?.join(',') === result.profileIds?.join(',')) return;
         const run = deploymentRunService?.getForOperation(pending.operationId, pending.generation);
@@ -3557,7 +3608,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
         deploymentRunService!.heartbeat(run.id, phase);
         deploymentRunService!.append(run.id, { phase, status: 'queued', level: 'info',
           message: result.state === 'ready' ? '全部必需产物核验通过，等待部署资格与执行槽'
-            : messages[result.reason!] || '产物核验暂不可用，等待重试；旧服务继续保留',
+            : result.conflict ? explainArtifactConflict(result.reason, result.conflict).evidence + '，等待新回执或定时复核，旧服务保留'
+              : messages[result.reason!] || '产物核验暂不可用，等待重试；旧服务继续保留',
           detail: { reason: result.reason, profileIds: result.profileIds, verifiedProfileIds, targetCommitSha: result.targetCommitSha } });
       } });
     for (const pending of ready) dispatchPendingWebhookDeploy(pending);
@@ -3583,7 +3635,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const verifiedProfiles = new Set((Array.isArray(result.artifacts) ? result.artifacts : [])
       .flatMap(item => Array.isArray(item?.profileIds) ? item.profileIds : []).filter(id => ids.has(id))).size;
     const code = 'deployment.artifact_preflight_rejected';
-    const artifactCheck = { reason, profileId, verifiedProfiles, requiredProfiles: ids.size };
+    const artifactCheck = { reason, profileId, verifiedProfiles, requiredProfiles: ids.size,
+      ...(result.conflict && { conflict: readArtifactConflict(result.conflict) }) };
     const message = `部署未受理，未排队。已核验 ${verifiedProfiles}/${ids.size}。${profileId ? `服务 ${profileId} ` : ''}${hints[reason]}。`;
     if (measurement) {
       try {
@@ -5869,6 +5922,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     payload: BranchesListPayload;
     serialized?: string;
     cardsSerialized?: string;
+    cardsSnapshot?: string;
     timings: Record<string, number>;
   }
   function branchCards(payload: BranchesListPayload) {
@@ -5919,7 +5973,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // explicit operator action (`?live=true`) so passive page loads, polling,
     // widgets, and preview pages cannot silently turn reads into expensive
     // reconciliation work.
-    const branches = requestedBranches(branchFilter).filter(
+    const candidates = requestedBranches(branchFilter);
+    const branches = candidates.filter(
       (b) => !projectFilter || (b.projectId || 'default') === projectFilter,
     );
     markTiming('filterBranches');
@@ -6010,6 +6065,16 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // 估时只依赖项目的两组样本。同一份列表每项目只计算一次，重算列表时读取新样本。
     const estimatesByProject = new Map<string, ReturnType<typeof stateService.getBranchDeployEstimate>>();
 
+    const profilesByProject = new Map<string, BuildProfile[]>();
+    const profilesFor = (pid: string): BuildProfile[] => {
+      let v = profilesByProject.get(pid);
+      if (!v) { v = stateService.getBuildProfilesForProject(pid); profilesByProject.set(pid, v); }
+      return v;
+    };
+    // Project definitions are common, extra profiles are branch-specific. Only reuse
+    // definitions for this computation. An explicit live read may await Git below.
+    const effectiveFor = (b: BranchEntry) => mergeBranchProfiles(profilesFor(b.projectId || 'default'), b);
+
     // Fetch latest commit subject + short SHA for each branch + 计算 v3 previewSlug
     // 让 dashboard 前端不再自己拼 URL（避免又出现"代码改了文档没跟上"），
     // 公式由 cds/src/services/preview-slug.ts 唯一控制。
@@ -6021,10 +6086,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           : undefined;
         const projectSlug = preview?.projectIdentity.slug || b.projectId || '';
         const previewSlug = preview?.previewSlug || b.id;
-        const deployRuntime = summarizeBranchDeployRuntime(
-          b,
-          stateService.getEffectiveProfilesForBranch(b),
-        );
+        const deployRuntime = summarizeBranchDeployRuntime(b, effectiveFor(b));
         // 2026-06-20：随分支下发两种模式的历史中位预计耗时，分支卡片在
         // 构建中据此展示"预计 MM:SS（近 N 次中位值）"，无需额外请求。
         const projectId = b.projectId || 'default';
@@ -6102,8 +6164,87 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // project B has 10 additional containers running (actual free = 171/186).
     const totalMemGB = Math.round(os.totalmem() / (1024 * 1024 * 1024));
     const maxContainers = Math.max(2, (totalMemGB - 1) * 2);
-    const runningContainers = countReservedContainers(Object.values(state.branches));
+    // Passive project lists already hold the unfiltered global snapshot. A
+    // narrowed detail read or a live reconcile still needs all current owners.
+    const allBranches = branchFilter || live ? stateService.getAllBranches() : candidates;
+    const runningContainers = countReservedContainers(allBranches);
     markTiming('capacity');
+    // 每个分支直接下发 CDS 在公开 previewDomain 上实际发布的用户可见 Web 入口。
+    // 路由拓扑(cds.subdomain)与入口展示(cds.web-entry-*)是两份职责：API/健康
+    // 路由可以发布，但不能因此自动出现在给人点击的 previewUrl(s) 中。
+    // rootDomains 可能包含隐藏、备用或内部路由域名，不能枚举到 Agent 面向的
+    // previewUrl(s) 中。仅在旧配置缺少 previewDomain 时兼容取首个 rootDomain。
+    // CLI / Agent 只能消费 previewUrl(s)，不得再根据其他字段猜域名。
+    const previewHost = publicPreviewHost(config);
+    if (live) profilesByProject.clear();
+    const readEntries = previewHost && branchesWithSubject.length ? createPublishedBranchWebEntriesReader({
+      getProject: id => stateService.getProject(id),
+      getAllBranches: () => allBranches,
+      getEffectiveProfilesForBranch: effectiveFor,
+    }, previewHost) : undefined;
+    for (const b of branchesWithSubject as Array<BranchEntry & {
+      previewSlug?: string;
+      previewUrl?: string;
+      previewUrls?: string[];
+      previewEntries?: Array<{ name: string; url: string; serviceId?: string; primary: boolean }>;
+    }>) {
+      const entries = readEntries?.(b) ?? [];
+      b.previewEntries = entries;
+      b.previewUrls = Array.from(new Set(entries.map((entry) => entry.url)));
+      b.previewUrl = b.previewUrls[0] || '';
+      // 父实例镜像来的分支：地址用父实例算好的那份（本实例的域名算出来的是一个不存在的入口）
+      if (b.mirror?.previewUrl) {
+        const parentUrls = b.mirror.previewUrls?.length ? b.mirror.previewUrls : [b.mirror.previewUrl];
+        b.previewUrls = parentUrls.filter((url) => !isPrivateApiDocPath(url));
+        b.previewUrl = b.previewUrls[0] || '';
+        // 入口卡也跟着换：名字沿用本实例按 compose 算出的入口名，地址换成父实例的
+        b.previewEntries = b.previewUrls.map((url, i) => ({ name: entries[i]?.name || (i === 0 ? '主应用入口' : `入口 ${i + 1}`), url, serviceId: entries[i]?.serviceId, primary: i === 0 }));
+      }
+    }
+    markTiming('previewEntries');
+    const infraByProject = new Map<string, InfraService[]>();
+    const infraFor = (pid: string): InfraService[] => {
+      let v = infraByProject.get(pid);
+      if (!v) { v = stateService.getInfraServicesForProject(pid); infraByProject.set(pid, v); }
+      return v;
+    };
+    // Expiration can await a proxy change. Keep it in request latency but out
+    // of synchronous main-thread accounting.
+    const beforeResources = Date.now() - startedAt;
+    // 并发解析每个分支的资源（原本 48 个 await 串行 ~一个一个排队，是单请求耗时大头）。
+    await Promise.all(
+      (branchesWithSubject as Array<BranchEntry & {
+        previewUrl?: string;
+        previewUrls?: string[];
+        resources?: unknown[];
+      }>).map(
+        async (b) => {
+          const branchProjectId = b.projectId || 'default';
+          b.resources = buildUnifiedBranchResources({
+            branch: b,
+            // 分支额外服务也要在分支列表资源视图里可见 → 项目底座(走 profilesFor 缓存) + 本分支额外。
+            profiles: effectiveFor(b),
+            infraServices: infraFor(branchProjectId),
+            externalAccessPolicies: await getActiveResourceExternalAccessForBranch(branchProjectId, b),
+            cloneTasks: stateService.listResourceCloneTasks({ projectId: branchProjectId, branchId: b.id }),
+            previewUrl: b.previewUrl || '',
+            publicHost: previewHost,
+          });
+        },
+      ),
+    );
+
+    markTiming('resources');
+
+    const payload = {
+      // 列表序列化同样给 extraProfiles env 脱敏（Codex P1），避免分支列表泄露额外服务原始密钥。
+      branches: branchesWithSubject.map(branchForView),
+      ...endpoints,
+      defaultBranch: state.defaultBranch,
+      capacity: { maxContainers, runningContainers, totalMemGB },
+      tabTitleEnabled: stateService.isTabTitleEnabled(),
+    };
+    markTiming('view');
     timings.total = Date.now() - startedAt;
     const slowThresholdRaw = Number.parseInt(process.env.CDS_BRANCHES_SLOW_MS || '1000', 10);
     const slowThresholdMs = Number.isFinite(slowThresholdRaw) ? Math.max(0, slowThresholdRaw) : 1000;
@@ -6130,78 +6271,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       });
     }
 
-    // 每个分支直接下发 CDS 在公开 previewDomain 上实际发布的用户可见 Web 入口。
-    // 路由拓扑(cds.subdomain)与入口展示(cds.web-entry-*)是两份职责：API/健康
-    // 路由可以发布，但不能因此自动出现在给人点击的 previewUrl(s) 中。
-    // rootDomains 可能包含隐藏、备用或内部路由域名，不能枚举到 Agent 面向的
-    // previewUrl(s) 中。仅在旧配置缺少 previewDomain 时兼容取首个 rootDomain。
-    // CLI / Agent 只能消费 previewUrl(s)，不得再根据其他字段猜域名。
-    const previewHost = publicPreviewHost(config);
-    for (const b of branchesWithSubject as Array<BranchEntry & {
-      previewSlug?: string;
-      previewUrl?: string;
-      previewUrls?: string[];
-      previewEntries?: Array<{ name: string; url: string; serviceId?: string; primary: boolean }>;
-    }>) {
-      const entries = previewHost ? computeBranchWebEntries(b, previewHost) : [];
-      b.previewEntries = entries;
-      b.previewUrls = Array.from(new Set(entries.map((entry) => entry.url)));
-      b.previewUrl = b.previewUrls[0] || '';
-      // 父实例镜像来的分支：地址用父实例算好的那份（本实例的域名算出来的是一个不存在的入口）
-      if (b.mirror?.previewUrl) {
-        const parentUrls = b.mirror.previewUrls?.length ? b.mirror.previewUrls : [b.mirror.previewUrl];
-        b.previewUrls = parentUrls.filter((url) => !isPrivateApiDocPath(url));
-        b.previewUrl = b.previewUrls[0] || '';
-        // 入口卡也跟着换：名字沿用本实例按 compose 算出的入口名，地址换成父实例的
-        b.previewEntries = b.previewUrls.map((url, i) => ({ name: entries[i]?.name || (i === 0 ? '主应用入口' : `入口 ${i + 1}`), url, serviceId: entries[i]?.serviceId, primary: i === 0 }));
-      }
-    }
-    const profilesByProject = new Map<string, BuildProfile[]>();
-    const infraByProject = new Map<string, InfraService[]>();
-    const profilesFor = (pid: string): BuildProfile[] => {
-      let v = profilesByProject.get(pid);
-      if (!v) { v = stateService.getBuildProfilesForProject(pid); profilesByProject.set(pid, v); }
-      return v;
-    };
-    const infraFor = (pid: string): InfraService[] => {
-      let v = infraByProject.get(pid);
-      if (!v) { v = stateService.getInfraServicesForProject(pid); infraByProject.set(pid, v); }
-      return v;
-    };
-    // 并发解析每个分支的资源（原本 48 个 await 串行 ~一个一个排队，是单请求耗时大头）。
-    await Promise.all(
-      (branchesWithSubject as Array<BranchEntry & {
-        previewUrl?: string;
-        previewUrls?: string[];
-        resources?: unknown[];
-      }>).map(
-        async (b) => {
-          const branchProjectId = b.projectId || 'default';
-          b.resources = buildUnifiedBranchResources({
-            branch: b,
-            // 分支额外服务也要在分支列表资源视图里可见 → 项目底座(走 profilesFor 缓存) + 本分支额外。
-            profiles: mergeBranchProfiles(profilesFor(branchProjectId), b),
-            infraServices: infraFor(branchProjectId),
-            externalAccessPolicies: await getActiveResourceExternalAccessForBranch(branchProjectId, b),
-            cloneTasks: stateService.listResourceCloneTasks({ projectId: branchProjectId, branchId: b.id }),
-            previewUrl: b.previewUrl || '',
-            publicHost: previewHost,
-          });
-        },
-      ),
-    );
-
-    const payload = {
-      // 列表序列化同样给 extraProfiles env 脱敏（Codex P1），避免分支列表泄露额外服务原始密钥。
-      branches: branchesWithSubject.map(branchForView),
-      ...endpoints,
-      defaultBranch: state.defaultBranch,
-      capacity: { maxContainers, runningContainers, totalMemGB },
-      tabTitleEnabled: stateService.isTabTitleEnabled(),
-    };
-    // 非 live 路径整段同步（无真实 I/O），总耗时就是它占主线程的时间；live 路径含
-    // docker/git 等待，不能算进主线程分段，否则卡顿归因会把等待误当成阻塞。
-    if (!live) recordMainThreadSection('api.branches.compute', timings.total);
+    if (!live) recordMainThreadSection('api.branches.compute', beforeResources + timings.view);
     return { payload, timings };
   }
 
@@ -6254,7 +6324,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // 过滤 wrapper 逐请求裁剪；dashboard(无 source 头)无需裁剪，直接发预序列化串，
     // 把每请求的全量再序列化省掉——这是高并发下单线程的主要可省成本。
     const isWidgetRequest = !!(
-      req.headers['x-cds-source-host']
+      '_cdsSourceProject' in req
+      || req.headers['x-cds-source-host']
       || req.headers['x-cds-source-project-id']
       || req.headers['x-cds-source-branch-id']
     );
@@ -6264,6 +6335,19 @@ export function createBranchRouter(deps: RouterDeps): Router {
       const key = cards ? 'cardsSerialized' : 'serialized';
       const encoded = result[key] ??= timeMainThreadSection('api.branches.serialize',
         () => JSON.stringify(forView(payload)), out => out.length);
+      // A slow browser can finish mounting after the short cache has expired.
+      // Compare exact response bytes *after* the normal read and permission checks.
+      // This does not extend the TTL, cache a response in the browser or skip a live read.
+      if (cards && projectFilter && !branchFilter && !live && req.query.fresh !== '1') {
+        const cardsSnapshot = result.cardsSnapshot ??= createHash('sha256')
+          .update(JSON.stringify([projectFilter, endpoints.consoleOrigin])).update(encoded).digest('hex');
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.setHeader('X-CDS-Cards-Snapshot', cardsSnapshot);
+        if (req.headers['x-cds-if-cards-snapshot'] === cardsSnapshot) {
+          res.json({ unchanged: true, cardsSnapshot });
+          return;
+        }
+      }
       res.type('application/json').send(encoded);
     }
   });
@@ -10201,6 +10285,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
   async function getActiveResourceExternalAccessForBranch(projectId: string, branch: BranchEntry): Promise<ResourceExternalAccessPolicy[]> {
     const policies = stateService.getResourceExternalAccessForBranch(projectId, branch.id);
+    if (!policies.length) return policies;
     for (const policy of policies) {
       await expireResourceExternalAccessIfNeeded(projectId, branch, policy.resourceId, policy);
     }
@@ -18138,9 +18223,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
         .replace(/^https?:\/\//, '')
         .replace(/\/+$/, '')
         .trim();
+      const readEntries = previewHost ? createPublishedBranchWebEntriesReader(stateService, previewHost) : undefined;
       const mirror = buildPreviewMirror(stateService, {
         previewFor: (b) => {
-          const entries = previewHost ? computeBranchWebEntries(b, previewHost) : [];
+          const entries = readEntries?.(b) ?? [];
           const urls = Array.from(new Set(entries.map((e) => e.url)));
           return { url: urls[0] || '', urls };
         },
@@ -26153,6 +26239,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     let requestedTargetSha = '';
     let requestedBaseSha: string | undefined;
     const targetUnconfirmed = new Error('无法核对等待开始时的远端版本。');
+    let prebuiltStop: PrebuiltMaintenanceStopped | undefined;
     let checkpoint: Awaited<ReturnType<typeof createSelfUpdateCheckpoint>> | undefined, keepUpdate = false;
     let confirmRetained: (() => void) | undefined;
     const rollbackCheckpoint = async (): Promise<void> => {
@@ -26733,6 +26820,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
             timingRecorder.merge(await runInProcessWebBuild(newHead, send, res, shell, maintenanceOwner, ensureDependenciesSaved));
           }
         } catch (webBuildErr) {
+          if (webBuildErr instanceof PrebuiltMaintenanceStopped) throw webBuildErr;
           recordFailure(`web-only build 失败: ${(webBuildErr as Error).message}`);
           return;
         }
@@ -27041,6 +27129,12 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
         failWith('gate', { code: 'self_update_target_unconfirmed', message: targetUnconfirmed.message });
         return;
       }
+      if (err instanceof PrebuiltMaintenanceStopped) {
+        // Publish one receipt after rollback. A second generic rollback failure used to
+        // hide the failing stage in the dashboard and double-count the same update.
+        prebuiltStop = err;
+        return;
+      }
       if (err instanceof SelfUpdateHandoffError) {
         if (!res.writableEnded) failWith('restart', { code: err.code, raw: err.message });
         else recordFailure(err.diagnosis.cause, err.diagnosis);
@@ -27073,7 +27167,15 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
           }
         } else await rollbackCheckpoint();
       }
-      catch (error) { recordFailure((error as Error).message); console.error('[self-update] rollback failed', error); }
+      catch (error) {
+        if (!prebuiltStop) recordFailure((error as Error).message);
+        console.error('[self-update] rollback failed', error);
+      }
+      if (prebuiltStop) {
+        const message = prebuiltStop.message + (maintenanceComplete ? '' : '恢复点回滚未完成，请先核对维护状态。');
+        if (!res.writableEnded) failWith('prebuilt', { message });
+        else recordFailure(message, diagnoseSelfUpdateFailure({ stage: 'prebuilt', message }));
+      }
       // Bugbot 31da8d97 (HIGH):兜底清 in-progress 标记。
       // recordSelfUpdate 已经在 success/aborted/failed 三种正常路径上清掉,
       // 但若 catch handler 自身抛(send / sendSSE / res.end 在异常态下),

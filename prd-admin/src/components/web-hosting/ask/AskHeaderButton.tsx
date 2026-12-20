@@ -25,7 +25,8 @@ export async function enableSiteAsk(siteId: string): Promise<string | null> {
  * - 未开启、当前人是作者：灰色，点一下开启并直接展开；
  * - 未开启、访客：灰色且不可点。
  */
-export function AskHeaderButton({ on, active, canEnable, disabled, onOpen, onEnable }: {
+export function AskHeaderButton({ on, active, canEnable, disabled, onOpen, onEnable, menu }: {
+  menu?: boolean;
   on: boolean;
   active: boolean;
   canEnable: boolean;
@@ -38,7 +39,8 @@ export function AskHeaderButton({ on, active, canEnable, disabled, onOpen, onEna
   const title = on ? (active ? '收起提问' : '向这个网页提问')
     : canEnable ? '提问未开启，点一下开启' : '作者未开启提问';
   return <span className="review-ask-wrap">
-    <button type="button" className="share-topbar-btn review-ask-trigger" data-off={on ? undefined : ''}
+    <button type="button" role={menu ? 'menuitem' : undefined} data-menu-keep-open={menu ? '' : undefined}
+      className="share-topbar-btn review-ask-trigger" data-off={on ? undefined : ''}
       aria-pressed={on ? active : undefined} aria-label={on ? '提问' : canEnable ? '开启提问' : '提问未开启'} title={error ?? title}
       disabled={disabled || enabling || (!on && !canEnable)}
       onClick={async () => {
@@ -48,7 +50,7 @@ export function AskHeaderButton({ on, active, canEnable, disabled, onOpen, onEna
         setEnabling(false);
         if (failure) setError(failure); else onOpen();
       }}>
-      {enabling ? <MapSpinner size={15} /> : <MessageCircleQuestion size={16} />}<span>提问</span>
+      {enabling ? <MapSpinner size={15} /> : <MessageCircleQuestion size={16} />}<span>{menu ? '开启提问' : '提问'}</span>
     </button>
     {error && <span className="review-ask-error" role="alert">{error}</span>}
   </span>;

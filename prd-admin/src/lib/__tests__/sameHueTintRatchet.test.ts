@@ -166,7 +166,7 @@ function selectorAt(text: string, index: number): string {
  * 的要求（Codex 在 PR #1374 第七/二十二/三十一轮反复指同一件事）。
  *
  * 已知边界：按浅色档命名的覆盖（若将来出现）也会被一并豁免。目前仓库里
- * 钉死档全是深色（pa-agent 的 mountain、纸面页的 surface-tone-dark），暂不区分。
+ * 钉死档全是深色（如纸面页的 surface-tone-dark），暂不区分。
  */
 function pinnedThemeScope(sel: string): boolean {
   return /\[data-(?:[a-z-]+-)?theme\s*=|\.surface-tone-dark/.test(sel);

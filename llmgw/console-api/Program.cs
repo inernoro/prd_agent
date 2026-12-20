@@ -17580,6 +17580,7 @@ static LlmLogDetail MapDetail(BsonDocument d) => new()
     InputPricePerMillion = d.AsNullableDecimal("InputPricePerMillion"),
     OutputPricePerMillion = d.AsNullableDecimal("OutputPricePerMillion"),
     PricePerCall = d.AsNullableDecimal("PricePerCall"),
+    BillingMode = d.AsNullableString("BillingMode"),
     PriceCurrency = d.AsNullableString("PriceCurrency"),
     EstimatedInputCost = d.AsNullableDecimal("EstimatedInputCost"),
     EstimatedOutputCost = d.AsNullableDecimal("EstimatedOutputCost"),

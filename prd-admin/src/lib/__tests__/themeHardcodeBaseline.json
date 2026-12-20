@@ -395,12 +395,6 @@
     "darkRgbaBg": 1,
     "lightFg": 1
   },
-  "/pages/ai-toolbox/components/PaSecretaryHeroArt.tsx": {
-    "whiteAlpha": 1,
-    "darkHex": 3,
-    "darkRgbaBg": 0,
-    "lightFg": 0
-  },
   "/pages/ai-toolbox/components/QuickCreateWizard.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
@@ -820,42 +814,6 @@
     "darkHex": 0,
     "darkRgbaBg": 0,
     "lightFg": 1
-  },
-  "/pages/pa-agent/paAgent.css": {
-    "whiteAlpha": 13,
-    "darkHex": 8,
-    "darkRgbaBg": 1,
-    "lightFg": 10
-  },
-  "/pages/pa-agent/PaAgentPage.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 4
-  },
-  "/pages/pa-agent/PaAssistantChat.tsx": {
-    "whiteAlpha": 1,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 6
-  },
-  "/pages/pa-agent/PaProfilePanel.tsx": {
-    "whiteAlpha": 1,
-    "darkHex": 5,
-    "darkRgbaBg": 1,
-    "lightFg": 6
-  },
-  "/pages/pa-agent/PaReviewDrawer.tsx": {
-    "whiteAlpha": 1,
-    "darkHex": 1,
-    "darkRgbaBg": 1,
-    "lightFg": 9
-  },
-  "/pages/pa-agent/PaTaskBoard.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 8
   },
   "/pages/pm-agent/AuditLogView.tsx": {
     "whiteAlpha": 0,

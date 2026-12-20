@@ -265,7 +265,7 @@ describe('浮动回退镜像的源码归属证明', () => {
       targetSha: SHA_A,
       buildScope: ['prd-api/**'],
       isComponentUnchangedSince: async () => { throw new Error('git history missing'); },
-    })).resolves.toMatchObject({ accepted: false, reason: 'component-changed-or-unverifiable' });
+    })).resolves.toMatchObject({ accepted: false, reason: 'comparison-unavailable' });
   });
 });
 

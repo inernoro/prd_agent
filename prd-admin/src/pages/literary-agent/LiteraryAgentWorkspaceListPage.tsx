@@ -156,7 +156,7 @@ function WorkspaceCard({
       className="group cursor-pointer select-none"
     >
       <div
-        className="surface-tone-dark relative w-full overflow-hidden rounded-2xl transition-all duration-300 group-hover:shadow-xl group-hover:shadow-black/30 group-hover:scale-[1.02]"
+        className="surface-tone-dark relative w-full max-md:min-h-36 overflow-hidden rounded-2xl transition-all duration-300 group-hover:shadow-xl group-hover:shadow-black/30 group-hover:scale-[1.02]"
         style={{
           aspectRatio: '3/2',
           background: hasCover ? '#0a0a0f' : getCardGradient(ws.id),
@@ -177,7 +177,7 @@ function WorkspaceCard({
 
         {/* Subtle decorative element — only when no cover */}
         {!hasCover && (
-          <div className="absolute inset-0 pointer-events-none select-none">
+          <div className="absolute inset-0 pointer-events-none select-none max-md:hidden">
             <span
               className="absolute -right-4 -top-4 text-[140px] font-serif leading-none"
               style={{ color: 'var(--text-muted)' }}
@@ -200,10 +200,10 @@ function WorkspaceCard({
         {/* Content overlay */}
         <div className="absolute inset-0 z-10 flex flex-col justify-between p-4">
           {/* Top: folder badge + date */}
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-1">
             {badgeLabel ? (
               <div
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-full backdrop-blur-md border border-token-subtle"
+                className="flex min-w-0 items-center gap-1.5 px-2.5 py-1 rounded-full backdrop-blur-md border border-token-subtle"
                 style={{ background: 'rgba(0,0,0,0.3)' }}
               >
                 <FolderOpen size={11} style={{ color: 'rgba(165,180,252,0.9)' }} />
@@ -214,7 +214,7 @@ function WorkspaceCard({
             ) : (
               <div />
             )}
-            <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+            <span className="shrink-0 text-[10px]" style={{ color: 'var(--text-muted)' }}>
               {dateStr}
             </span>
           </div>
@@ -685,7 +685,7 @@ export default function LiteraryAgentWorkspaceListPage() {
         className="surface-choice surface-segment"
         onClick={() => { setViewMode('time'); sessionStorage.setItem('literary-view-mode', 'time'); }}
       >
-        <Clock size={12} />
+        {!isMobile && <Clock size={12} />}
         按时间
       </button>
       <button
@@ -695,7 +695,7 @@ export default function LiteraryAgentWorkspaceListPage() {
         className="surface-choice surface-segment"
         onClick={() => { setViewMode('folder'); sessionStorage.setItem('literary-view-mode', 'folder'); }}
       >
-        <Folder size={12} />
+        {!isMobile && <Folder size={12} />}
         按文件夹
       </button>
     </div>
@@ -704,14 +704,14 @@ export default function LiteraryAgentWorkspaceListPage() {
   return (
     <div
       data-tour-id="literary-root"
-      className="h-full min-h-0 flex flex-col gap-5"
+      className="h-full min-h-0 flex flex-col gap-3 md:gap-5"
       onContextMenu={handleContainerContextMenu}
     >
       {contextMenu.Menu}
 
       <TabBar
-        title="文学创作"
-        icon={<BookOpen size={16} />}
+        title={isMobile ? viewModeToggle : '文学创作'}
+        icon={!isMobile && <BookOpen size={16} />}
         actionsFit
         actions={
           <>
@@ -727,8 +727,6 @@ export default function LiteraryAgentWorkspaceListPage() {
           </>
         }
       />
-
-      {isMobile && <div className="shrink-0">{viewModeToggle}</div>}
 
       {error && (
         <GlassCard className="py-2 px-3">
