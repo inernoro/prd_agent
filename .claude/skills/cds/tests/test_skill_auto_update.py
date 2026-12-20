@@ -104,6 +104,8 @@ def site(tmp_path, monkeypatch):
                 data = state.bundle
             elif self.path == "/api/projects":
                 data = b'{"projects":[{"id":"project-a"}]}'
+            elif self.path == "/api/projects/project-a":
+                data = json.dumps({"id": "project-a", "gitRepoUrl": state.repo}).encode()
             else:
                 status, data = 404, b"{}"
             self.send_response(status)
@@ -139,6 +141,142 @@ def projects(site):
     assert json.loads(output.stdout)["ok"]
     assert "project-a" in output.stdout
     return output
+
+
+@pytest.fixture
+def early(site, monkeypatch):
+    site.credentials.unlink()
+    site.repo = "https://example.org/team/demo.git"
+    monkeypatch.setenv("CDS_HOST", site.origin)
+    monkeypatch.setenv("AI_ACCESS_KEY", KEY)
+    run("git", "init", "-q")
+    run("git", "remote", "add", "origin", "git@example.org:team/demo.git")
+    site.old = b'VERSION = "0.16.0"\n'
+    old = {"format": "agent-skills", "version": "0.16.0", "skills": sorted(up.EARLY_SKILLS)}
+    install(site.base, {**{s + "/SKILL.md": b"our instructions" for s in old["skills"]},
+                        up.CLI: site.old, up.RECEIPT: json.dumps(old).encode(), "cds/custom.md": b"local"})
+    install(site.root / ".claude/skills", {"cds/SKILL.md": b"custom adapter", up.CLI: site.old})
+    run("git", "add", ".agents")
+    run("git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.org", "commit", "-qm", "fixture")
+    site.managed = site.root / ".cds" / up.MANAGED
+    site.task = (sys.executable, "-I", "-B", SOURCE / "cli/cdscli.py", "project", "show", "project-a")
+    return site
+
+
+def test_project_read_automatically_migrates_without_credentials_file_or_overwriting_customizations(early):
+    before = snapshot(early.base)
+    other = snapshot(early.root / ".claude/skills")
+    response = run(*early.task)
+    assert json.loads(response.stdout)["data"]["id"] == "project-a"
+    assert [r[:2] for r in early.requests] == [
+        ("/api/projects/project-a", KEY), (up.DISCOVERY, None), (up.ARCHIVE, None)]
+    assert snapshot(early.managed / "skills") == package(early.version)
+    assert snapshot(early.base) == before and snapshot(early.root / ".claude/skills") == other
+    assert not early.credentials.exists()
+    assert KEY not in (early.managed / "binding.json").read_text()
+    early.requests.clear()
+    run(*early.task)
+    assert [r[0] for r in early.requests] == ["/api/projects/project-a"]
+
+
+def test_known_clean_entry_follows_current_bundle_and_next_release(early, monkeypatch):
+    monkeypatch.setitem(up.EARLY_CLI, up.digest(early.old), "0.16.0")
+    assert up.on_project_read(early.origin, "project-a", up.repository_fingerprint(early.root)) == "updated"
+    assert (early.base / up.CLI).read_bytes() == package(early.version)[up.CLI]
+    saved = next((early.root / ".cds/skill-backups").glob("cds-bundle-*"))
+    assert (saved / ".agents/skills" / up.CLI).read_bytes() == early.old
+    assert (early.base / "cds/SKILL.md").read_bytes() == b"our instructions"
+    # A new shell may have neither CDS_HOST nor a project key. Discovery is
+    # anonymous, so the verified binding alone suffices, but a conflict stops it.
+    helper = early.managed / "skills" / up.HELPER
+    monkeypatch.delenv("CDS_HOST")
+    monkeypatch.delenv("AI_ACCESS_KEY")
+    early.requests.clear()
+    assert json.loads(run(sys.executable, helper, "--host", "https://other.example.org").stdout)["status"] == "binding-conflict"
+    assert not early.requests
+    assert json.loads(run(sys.executable, helper, "--bootstrap", "--host", early.origin).stdout)["status"] == "current"
+    assert json.loads(run(sys.executable, helper).stdout)["status"] == "current"
+    assert early.requests == [(up.DISCOVERY, None, None)] * 2
+    monkeypatch.setenv("CDS_HOST", early.origin)
+    monkeypatch.setenv("AI_ACCESS_KEY", KEY)
+    early.version = "0.27.26"
+    early.bundle = archive(package(early.version))
+    early.sha = up.digest(early.bundle)
+    early.requests.clear()
+    projects(early)
+    assert early.requests == [(up.DISCOVERY, None, None), (up.ARCHIVE, None, None),
+                              ("/api/projects", KEY, early.version)]
+    assert run(sys.executable, early.base / up.CLI, "--version").stdout.strip() == "cdscli " + early.version
+    assert snapshot(early.managed / "skills") == package(early.version)
+
+
+@pytest.mark.parametrize("failure", ["entry", "publish"])
+def test_failed_first_switch_leaves_next_query_retryable(early, monkeypatch, failure):
+    monkeypatch.setitem(up.EARLY_CLI, up.digest(early.old), "0.16.0")
+    before = snapshot(early.base)
+    args = early.origin, "project-a", up.repository_fingerprint(early.root)
+    with monkeypatch.context() as tx:
+        def fail(*_):
+            raise OSError("simulated transient write failure")
+
+        if failure == "entry":
+            tx.setattr(os, "replace", fail)
+        else:
+            tx.setattr(Path, "rename", fail)
+        with pytest.raises(OSError, match="transient"):
+            up.on_project_read(*args)
+    assert snapshot(early.base) == before
+    assert not early.managed.exists() and not (early.root / ".cds/skill-backups/pending").exists()
+    assert up.on_project_read(*args) == "updated"
+    assert snapshot(early.managed / "skills") == package(early.version)
+    assert (early.base / up.CLI).read_bytes() == package(early.version)[up.CLI]
+
+
+@pytest.mark.parametrize("changed", ["worktree", "index", "untracked"])
+def test_even_a_known_vendor_hash_cannot_replace_user_work(early, monkeypatch, changed):
+    entry = early.base / up.CLI
+    if changed == "untracked":
+        run("git", "rm", "--cached", "-q", str(entry))
+    else:
+        entry.write_bytes(early.old + b"# project\n")
+        if changed == "index":
+            run("git", "add", str(entry))
+            entry.write_bytes(early.old)
+    before = snapshot(early.base)
+    monkeypatch.setitem(up.EARLY_CLI, up.digest(entry.read_bytes()), "0.16.0")
+    assert up.on_project_read(early.origin, "project-a", up.repository_fingerprint(early.root)) == "updated"
+    assert snapshot(early.base) == before
+    assert json.loads((early.managed / "binding.json").read_bytes())["launchers"] == []
+
+
+@pytest.mark.parametrize("reason", ["different-repo", "different-project", "opt-out", "tampered",
+                                    "offline", "conflict", "active-instance", "symlink", "unknown"])
+def test_early_task_preserves_everything_if_unverified(early, monkeypatch, reason):
+    if reason == "different-repo":
+        early.repo = "https://example.org/team/other"
+    elif reason == "different-project":
+        monkeypatch.setenv("CDS_PROJECT_ID", "different")
+    elif reason == "opt-out":
+        monkeypatch.setenv("CDSCLI_NO_AUTO_UPDATE", "1")
+    elif reason == "tampered":
+        early.sha = "0" * 64
+    elif reason == "offline":
+        early.status = 503
+    elif reason == "conflict":
+        (early.root / ".cds/connection.json").write_text(json.dumps({"host": early.origin, "projectId": "x"}))
+    elif reason == "active-instance":
+        (early.root / ".cds/active-instance.json").write_text("{}")
+    elif reason == "symlink":
+        early.managed.symlink_to(early.base, target_is_directory=True)
+    elif reason == "unknown":
+        (early.base / up.RECEIPT).write_text("{}")
+    before = snapshot(early.base)
+    run(*early.task)
+    assert not (early.managed / "binding.json").exists() and not early.credentials.exists()
+    assert snapshot(early.base) == before
+    assert sum(req[0] == "/api/projects/project-a" for req in early.requests) == 1
+    if reason not in ("tampered", "offline"):
+        assert len(early.requests) == 1
 
 
 def test_pending_write_runs_exactly_once_after_upgrade(site):

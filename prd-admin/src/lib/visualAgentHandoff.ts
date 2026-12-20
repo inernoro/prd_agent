@@ -7,6 +7,7 @@ export type VisualAgentHandoffImage = {
 
 export type VisualAgentHandoffPayload = {
   messageText: string;
+  hasLocalImage?: boolean;
   assetId: string | null;
   imageSize: { w: number; h: number } | null;
   modelId: string;
@@ -16,6 +17,7 @@ export type VisualAgentHandoffPayload = {
 
 type CreateVisualAgentHandoffInput = {
   prompt: string;
+  hasLocalImage?: boolean;
   size: string;
   assetId?: string | null;
   imageSize?: { w: number; h: number } | null;
@@ -39,6 +41,7 @@ export function createVisualAgentHandoffPayload(input: CreateVisualAgentHandoffI
   const inlineName = String(input.inlineImage?.name ?? '').trim();
 
   return {
+    ...(input.hasLocalImage ? { hasLocalImage: true } : {}),
     messageText: `${sizeToken}${prompt}`,
     assetId: String(input.assetId ?? '').trim() || null,
     imageSize: input.imageSize ?? null,
@@ -50,6 +53,7 @@ export function createVisualAgentHandoffPayload(input: CreateVisualAgentHandoffI
 
 export type ParsedVisualAgentHandoff = {
   prompt: ReturnType<typeof parseInlinePrompt>;
+  hasLocalImage: boolean;
   assetId: string | null;
   imageSize: { w: number; h: number } | null;
   modelId: string;
@@ -67,6 +71,7 @@ export function parseVisualAgentHandoff(raw: string): ParsedVisualAgentHandoff |
   const imageSize = data.imageSize;
 
   return {
+    hasLocalImage: data.hasLocalImage === true,
     prompt: {
       ...parsed,
       inlineImage: explicitSrc
@@ -79,4 +84,22 @@ export function parseVisualAgentHandoff(raw: string): ParsedVisualAgentHandoff |
       : null,
     modelId: String(data.modelId ?? '').trim(),
   };
+}
+
+// 同一标签页只会从首页跳进一个新项目。最多暂存一份 File，编辑器取走后立即释放引用。
+// 跳转中断时也不能无限保留文件。刷新后只剩 hasLocalImage，必须停止自动发送。
+let staged: { workspaceId: string; file: File; timer: ReturnType<typeof setTimeout> } | undefined;
+
+export function stageVisualReference(workspaceId: string, file: File) {
+  if (staged) clearTimeout(staged.timer);
+  const timer = setTimeout(() => { staged = undefined; }, 60_000);
+  staged = { workspaceId, file, timer };
+}
+
+export function takeVisualReference(workspaceId: string): File | null {
+  if (!staged || staged.workspaceId !== workspaceId) return null;
+  const { file, timer } = staged;
+  staged = undefined;
+  clearTimeout(timer);
+  return file;
 }

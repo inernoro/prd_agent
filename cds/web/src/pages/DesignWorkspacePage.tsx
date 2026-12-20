@@ -2,7 +2,7 @@ import { useExperienceReady } from '@/lib/experience-diagnostics';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
-import { ChevronLeft, Layers, Link2, Maximize, MoreHorizontal, PanelRightOpen, Upload, X } from 'lucide-react';
+import { ChevronDown, ChevronLeft, Layers, Link2, Maximize, MoreHorizontal, PanelRightOpen, Upload, X } from 'lucide-react';
 import { AppShell, TopBar, Workspace } from '@/components/layout/AppShell';
 import { CdsGem } from '@/components/brand/CdsGem';
 import { MotionLink, rememberRouteFocus, useCardOrigin, useCardGroupOrigin, useSurfaceNavigate } from '@/components/layout/RouteMotion';
@@ -633,28 +633,38 @@ export function DesignWorkspacePage() {
     return undefined;
   }, [activeBoard, applyServerSideBoardUpdate, ensureCleanBoardBeforeSideAction, project]);
 
-  const patchBoardFromLibrary = useCallback(async (targetBoardId: string, patch: BoardMetaPatch) => {
-    if (!project || demo || isIsolatedOfflineCapture()) return;
-    setIssue('');
-    try {
-      const res = await apiRequest<{ projectId: string; board: DesignBoardEntry }>(
-        `${designPath(project)}/boards/${encodeURIComponent(targetBoardId)}`,
-        {
-          method: 'PUT',
-          body: patch,
-        },
-      );
-      if (res?.board) {
-        const bKey = boardStateKey(project, res.board.id);
-        if (typeof res.board.revision === 'number') {
-          latestServerRevisionRef.current[bKey] = res.board.revision;
+  const libraryPatchQueueRef = useRef<Record<string, Promise<unknown>>>({});
+  const patchBoardFromLibrary = useCallback(async (targetBoardId: string, patch: BoardMetaPatch): Promise<boolean> => {
+    if (!project || demo || isIsolatedOfflineCapture()) return false;
+    const bKey = boardStateKey(project, targetBoardId);
+    const prev = libraryPatchQueueRef.current[bKey] ?? Promise.resolve();
+    const run = prev
+      .catch(() => undefined)
+      .then(async () => {
+        setIssue('');
+        try {
+          const res = await apiRequest<{ projectId: string; board: DesignBoardEntry }>(
+            `${designPath(project)}/boards/${encodeURIComponent(targetBoardId)}`,
+            {
+              method: 'PUT',
+              body: patch,
+            },
+          );
+          if (res?.board) {
+            if (typeof res.board.revision === 'number') {
+              latestServerRevisionRef.current[bKey] = res.board.revision;
+            }
+            setBoardEdits(cur => ({ ...cur, [bKey]: res.board }));
+            refreshWorkspace();
+          }
+          return true;
+        } catch (err) {
+          setIssue(err instanceof Error ? err.message : '更新画板目录、团队或标签失败，请稍后重试');
+          return false;
         }
-        setBoardEdits(prev => ({ ...prev, [bKey]: res.board }));
-        refreshWorkspace();
-      }
-    } catch (err) {
-      setIssue(err instanceof Error ? err.message : '移动画板目录或团队失败，请稍后重试');
-    }
+      });
+    libraryPatchQueueRef.current[bKey] = run;
+    return run;
   }, [demo, project, refreshWorkspace]);
 
   const tagBoardVersion = useCallback(async (label?: string, note?: string) => {
@@ -1256,19 +1266,22 @@ export function DesignWorkspacePage() {
         <MotionLink className="db-topbar-back" to={libraryPath}><ChevronLeft size={14} />返回主页</MotionLink>
         <span className="db-topbar-tag"><BoardCanvasGlyph size={12} />画板</span>
         {!isMobileViewport && (
-          <select
-            aria-label="切换画板"
-            data-testid="board-switcher"
-            className="db-board-select"
-            value={activeBoard.id}
-            onChange={event => onChange({ board: event.target.value, frame: '', mode: '', panel: '' })}
-          >
-            {boards.map(item => (
-              <option key={item.id} value={item.id}>
-                {item.id} · {item.title}
-              </option>
-            ))}
-          </select>
+          <span className="db-board-select-wrap">
+            <select
+              aria-label="切换画板"
+              data-testid="board-switcher"
+              className="db-board-select"
+              value={activeBoard.id}
+              onChange={event => onChange({ board: event.target.value, frame: '', mode: '', panel: '' })}
+            >
+              {boards.map(item => (
+                <option key={item.id} value={item.id}>
+                  {item.id} · {item.title}
+                </option>
+              ))}
+            </select>
+            <ChevronDown size={14} className="db-board-select-arrow" aria-hidden="true" />
+          </span>
         )}
         {!isMobileViewport && activeBoard.referencedByDesignId && (
           <button

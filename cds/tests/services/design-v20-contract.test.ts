@@ -6,6 +6,7 @@ import { deflateSync } from 'node:zlib';
 import express from 'express';
 import { describe, expect, it, vi } from 'vitest';
 import { createDesignWorkspaceRouter } from '../../src/routes/design-workspace.js';
+import { DesignLibraryCheckpoints, encodeLibrarySnapshot, libraryCheckpointStats } from '../../src/services/design-library-checkpoint.js';
 import { DesignBoardService } from '../../src/services/design-board.js';
 import { MongoDesignWorkspaceStore } from '../../src/services/design-review-notices.js';
 import type { DesignReferenceCapture } from '../../src/services/design-framework-browser.js';
@@ -600,6 +601,32 @@ describe('设计库卡片冷读', () => {
   });
   type Visit = (row: Omit<DesignWorkspaceCommit, 'request' | 'assets'>) => void;
 
+  it('超大快照提前停止编码，不再展开余下内容', () => {
+    const rest = vi.fn();
+    expect(() => encodeLibrarySnapshot({ body: '文'.repeat(4 * 1024 * 1024), get rest() { return rest(); } })).toThrow(RangeError);
+    expect(rest).not.toHaveBeenCalled();
+  });
+
+  it('多段可压缩摘要可进入后台写入，超出解压上限时不触碰数据库', async () => {
+    const part = '片'.repeat(400_000);
+    const state = Array(6).fill(part);
+    expect(encodeLibrarySnapshot(state)).toBe(JSON.stringify(state));
+    const fail = vi.fn(async (): Promise<never> => { throw new Error('unavailable'); });
+    const snapshots = new DesignLibraryCheckpoints(fail, fail);
+    const before = libraryCheckpointStats();
+    await snapshots.schedule(project, 2000, () => encodeLibrarySnapshot(Array(20).fill(part)));
+    expect(fail).not.toHaveBeenCalled();
+    expect(libraryCheckpointStats().oversized).toBe(before.oversized + 1);
+    const first = snapshots.schedule(project, 2000, () => 'card');
+    const skipped = vi.fn(() => 'busy');
+    await snapshots.schedule(otherDesignId, 2000, skipped);
+    expect(skipped).not.toHaveBeenCalled();
+    await expect(first).rejects.toThrow('unavailable');
+    expect(libraryCheckpointStats().collectionError).toBe(before.collectionError + 1);
+    expect(libraryCheckpointStats().busy).toBe(before.busy + 1);
+    expect(JSON.stringify(libraryCheckpointStats())).not.toMatch(/unavailable|design-v20-fixture/);
+  });
+
   function libraryWithArt() {
     const bytes = referencePng(96, 64);
     const sha256 = createHash('sha256').update(bytes).digest('hex');
@@ -634,6 +661,64 @@ describe('设计库卡片冷读', () => {
     const service = new DesignWorkspaceService({ ...origin, read, readAsset, readLibrary, forEachRevision: scan });
     return { service, origin, rows, bytes, file, cover, render, read, scan, readAsset, readLibrary };
   }
+
+  it('重启后从卡片快照续读，增量、图片定位和完整详情与首次加载相同', async () => {
+    const { origin, rows, scan, readLibrary, file, bytes } = libraryWithArt();
+    let saved: { revision: number; body: string } | undefined;
+    const store = { ...origin, readLibrary, forEachRevision: scan,
+      loadLibrary: async (id: string) => id === project ? saved : undefined,
+      saveLibrary: async (id: string, revision: number, encode: () => string) => {
+        expect(id).toBe(project);
+        saved = { revision, body: encode() };
+      } };
+    await new DesignWorkspaceService(store).workspace(project, reviewer, projection);
+    expect(saved?.revision).toBe(3);
+    expect(saved?.body).not.toContain('base64');
+    expect(saved?.body).not.toContain('fingerprint');
+    rows.push(change(4));
+    const resumed = new DesignWorkspaceService(store);
+    const current = await resumed.workspace(project, reviewer, projection);
+    expect(readLibrary.mock.calls.at(-1)?.[1]).toBe(3);
+    expect(current).toEqual(await new DesignWorkspaceService({ ...origin, readLibrary }).workspace(project, reviewer, projection));
+    expect((await resumed.artifact(project, reviewer, file.id)).bytes).toEqual(bytes);
+    expect(scan.mock.calls.at(-1)?.slice(0, 3)).toEqual([project, 0, 1]);
+    expect(await resumed.workspace(project, reviewer)).toEqual(await new DesignWorkspaceService(origin).workspace(project, reviewer));
+    expect(scan.mock.calls.at(-1)?.slice(0, 3)).toEqual([project, 0, undefined]);
+  });
+
+  it('详情抢先读完时仍保存已开始的卡片投影，不能把详情内容带进快照', async () => {
+    const { origin, readLibrary } = libraryWithArt();
+    let resume!: () => void;
+    const barrier = new Promise<void>(resolve => { resume = resolve; });
+    let saved = '';
+    const saveLibrary = vi.fn(async (_id: string, _revision: number, encode: () => string) => { saved = encode(); });
+    const service = new DesignWorkspaceService({ ...origin, saveLibrary,
+      readLibrary: async (id, after, visit) => { await barrier; await readLibrary(id, after, visit); } });
+    const loading = service.workspace(project, reviewer, projection);
+    await service.workspace(project, reviewer);
+    resume();
+    await loading;
+    expect(saveLibrary).toHaveBeenCalledOnce();
+    expect(JSON.parse(saved)).toMatchObject({ projectId: project, revision: 3 });
+    expect(saved).not.toMatch(/base64|fingerprint|archiveRoot/);
+    await service.workspace(project, reviewer, projection);
+    expect(saveLibrary).toHaveBeenCalledOnce();
+  });
+
+  it('快照不可读、失配或写入失败不会阻塞，断号仍须报错', async () => {
+    const { origin, rows, readLibrary } = libraryWithArt();
+    const broken = async (): Promise<never> => { throw new Error('cache offline'); };
+    const cold = () => new DesignWorkspaceService({ ...origin, readLibrary }).workspace(project, reviewer, projection);
+    const expected = await cold();
+    for (const loadLibrary of [broken, async () => ({ revision: 3, body: '{' }),
+      async () => ({ revision: 3, body: JSON.stringify({ projectId: 'other', revision: 3 }) })]) {
+      const store = { ...origin, readLibrary, loadLibrary, saveLibrary: broken };
+      expect(await new DesignWorkspaceService(store).workspace(project, reviewer, projection)).toEqual(expected);
+      expect(readLibrary.mock.calls.at(-1)?.[1]).toBe(0);
+    }
+    rows.splice(1, 1);
+    await expect(cold()).rejects.toThrow('inconsistent');
+  });
 
   it('卡片后的封面、生成图与打包图各只读对应修订，详情随后仍从完整历史开始', async () => {
     const { service, origin, bytes, file, cover, render, read, scan, readAsset } = libraryWithArt();

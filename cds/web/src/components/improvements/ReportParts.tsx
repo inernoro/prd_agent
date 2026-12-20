@@ -3,8 +3,8 @@ import {
   Activity, ArrowRight, Box, CircleAlert, CircleCheck, CircleDashed, Clock3,
   Download, GitBranch, Info, Layers, Rocket, Server, Timer, Wrench,
 } from 'lucide-react';
-import { improvementVerdicts, type ImprovementScope, type ImprovementVerdict } from '../../../../src/shared/improvements.js';
-import { scopes, tone, type Group, type Summary, type Tone } from './report-model';
+import { improvementSources, improvementVerdicts, type ImprovementSample, type ImprovementScope, type ImprovementVerdict } from '../../../../src/shared/improvements.js';
+import { pageBuild, scopes, tone, versionLabel, type Group, type Summary, type Tone } from './report-model';
 
 export interface Navigate {
   evidence: (revision: number) => void;
@@ -68,6 +68,28 @@ export function Stamp({ value, short = false }: { value: number; short?: boolean
   const iso = new Date(value).toISOString();
   const text = iso.slice(short ? 5 : 0, short || iso.endsWith('.000Z') ? 19 : -1).replace('T', ' ');
   return <time dateTime={iso} title={iso}>{text} UTC</time>;
+}
+
+export function PageBuildNote() {
+  const build = pageBuild();
+  return <div className="ir-build-note">
+    <span>本页版本 {build ? <code title={build}>{build.slice(0, 10)}</code> : '未确认'}</span>
+    <span>结论仅适用于各自的观测时段，不能判断主站当前状态。</span>
+  </div>;
+}
+
+export function ObservationStamp({ sample }: { sample: ImprovementSample }) {
+  const build = pageBuild();
+  const replay = sample.source === 'replay';
+  const prefix = sample.release?.slice(0, 10);
+  const showFull = prefix && build?.startsWith(prefix) && sample.release !== build;
+  return <small className="ir-observation-stamp">
+    <span className="ir-version" data-replay={replay}>{versionLabel(sample, build)}</span>
+    {sample.release ? <span>{!build && '证据版本 '}<code title={sample.release}>{showFull ? sample.release : prefix}</code></span>
+      : replay && <span>证据版本未确认</span>}
+    {!replay && <span>{improvementSources[sample.source]}</span>}
+    <span>观测至 <Stamp value={sample.to} /></span>
+  </small>;
 }
 
 export function ExportButton({ file, getData, children }: {
