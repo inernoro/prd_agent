@@ -2,8 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Hammer, Loader2, Play, RotateCcw, Save, ShieldCheck, SlidersHorizontal, TerminalSquare, Wrench } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
-import { apiRequest, ApiError } from '@/lib/api';
-import { postSse } from '@/lib/sse';
+import { apiRequest, ApiError, postSse } from '@/lib/api';
 import { statusClass } from '@/lib/statusStyle';
 import { useDrawerRead } from '../useDrawerRead';
 

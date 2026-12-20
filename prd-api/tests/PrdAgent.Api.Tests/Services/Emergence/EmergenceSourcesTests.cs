@@ -117,7 +117,7 @@ public class EmergenceSourcesTests
             },
         };
 
-        var history = EmergencePrompts.BranchHistory(new[] { origin, selected }, selected, focus, sources);
+        var history = EmergencePrompts.BranchHistory(new[] { origin, selected }, selected, new EmergenceTree { Focus = focus }, sources);
 
         history.Select(x => (x.Role, x.Content.ReplaceLineEndings("\n"))).ShouldBe(new[]
         {
@@ -130,7 +130,7 @@ public class EmergenceSourcesTests
     [Fact]
     public void Branch_without_goal_or_cards_does_not_add_placeholder_history()
     {
-        EmergencePrompts.BranchHistory(Array.Empty<EmergenceNode>(), new EmergenceNode(), null, Sample())
+        EmergencePrompts.BranchHistory(Array.Empty<EmergenceNode>(), new EmergenceNode(), new EmergenceTree(), Sample())
             .ShouldBeEmpty();
     }
 
