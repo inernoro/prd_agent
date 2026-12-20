@@ -6,6 +6,7 @@ import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SelfMaintenanceRuntime, selfMaintenanceHealthy } from '../../src/services/self-maintenance-runtime.js';
+import { fetchCdsPrebuilt } from '../../src/services/cds-prebuilt-runtime.js';
 import { maintenanceDirectoryIdentity, type MaintenanceFilesInput } from '../../src/services/self-maintenance-files-process.js';
 import { IsolatedShellExecutor, OperationExecutionError } from '../../src/services/isolated-shell-executor.js';
 import { ShellExecutor } from '../../src/services/shell-executor.js';
@@ -55,6 +56,39 @@ describe('四来源维护runtime与真实owned文件组件', () => {
     await Promise.all(pools.splice(0).map(instance => instance.close()));
     fs.rmSync(root, { recursive: true, force: true }); vi.restoreAllMocks();
   });
+
+  it.runIf(process.platform === 'linux')('预构建拉取超时先结束真实子进程，同一维护票仍可执行回退', async () => {
+    const instance = runtime(pool());
+    const owner = instance.acquire({ source: 'self-update', actor: 'fixture-owner' })!;
+    const marker = path.join(root, 'pid');
+    const name = 'cds-prebuilt-web-ce541514-b5c7-48bf-bc02-9ffbaef812d7';
+    const ref = 'fixture.invalid/image:fixture';
+    let exit: number | undefined;
+    const outcome = await fetchCdsPrebuilt({
+      containerName: async () => name,
+      rmrf: async () => {}, mkdirp: () => {}, readManifest: async () => null,
+      exec: async (cmd, opts) => {
+        if (cmd.endsWith('docker rm ' + name)) return { stdout: '', stderr: '', exitCode: 0 };
+        // Keep the production deadline wrapper and the actual owned process group. Never run Docker.
+        const pull = 'docker pull ' + ref;
+        if (!cmd.endsWith(pull)) throw new Error('意外的预构建操作');
+        const prefix = cmd.slice(0, -pull.length);
+        if (!/^timeout --foreground -k 2s 0\.5s $/.test(prefix)) throw new Error('缺少独立超时');
+        const child = shellQuote('echo $$ > pid && exec sleep 30');
+        const result = await instance.exec(owner, prefix + '/bin/sh -c ' + child, { cwd: root, timeout: opts.timeout });
+        exit = result.exitCode;
+        return result;
+      },
+    }, ref, 'a'.repeat(40), path.join(root, 'stage'), { pullTimeoutMs: 500 });
+    expect(exit).toBe(124);
+    expect(outcome.ok).toBe(false);
+    const pid = Number(fs.readFileSync(marker, 'utf8'));
+    expect(pid).toBeGreaterThan(1);
+    expect(fs.existsSync('/proc/' + pid)).toBe(false);
+    expect(instance.observe()).toMatchObject({ state: 'running', activeJobCount: 0, unconfirmedJobCount: 0 });
+    expect((await instance.exec(owner, 'printf fallback', { cwd: root, timeout: 5000 })).stdout).toBe('fallback');
+    expect(instance.finish(owner)).toBe(true);
+  }, 20_000);
 
   it.each(sources)('%s同步持票、同源身份、有限阶段与匹配释放，不按经过时间解锁', source => {
     const instance = runtime(new ShellExecutor());
