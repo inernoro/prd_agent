@@ -97,6 +97,11 @@ function MaterialMenu({ busy, adding, onPick, onUpload, hasMaterials }: {
   </>;
 }
 
+/* 请求很快失败时按钮可能在双击之间恢复。只忽略同一串点击的后续事件，键盘激活和主动重试仍有效。 */
+function singleClick(send: () => void) {
+  return (event: React.MouseEvent<HTMLButtonElement>) => { if (event.detail <= 1) send(); };
+}
+
 /* 回车继续提问，右下角箭头带着当前问题发起涌现。 */
 function Composer({ studio, onLaunch }: { studio: boolean; onLaunch: () => void }) {
   const session = useSession();
@@ -113,6 +118,7 @@ function Composer({ studio, onLaunch }: { studio: boolean; onLaunch: () => void 
   const suggestions = own.length && !typed && !asked.length ? QUESTIONS.slice(own.length > 1 ? 0 : 1) : [];
   const partial = halfRead(session);
   const compact = mobileHome && !own.length && !draft && !note;
+  const onAsk = singleClick(() => void ask(draft));
   const launchLabel = typed ? (again ? '用这句再涌现一次' : '用这句开始涌现') : again ? '再涌现一次' : '开始涌现';
   const hint = again ? '已有方向会保留在历史里' : typed ? '用这个问题生成方向' : `留空也能从${own.length ? '所选材料' : '本系统'}生成方向`;
 
@@ -133,15 +139,15 @@ function Composer({ studio, onLaunch }: { studio: boolean; onLaunch: () => void 
       {own.some(m => m.state !== 'ok') && <p className="emw-error" role="alert">{own.filter(m => m.state !== 'ok').map(m => `《${m.title}》：${m.message}`).join('；')}</p>}
       <label className="emw-question"><span className="sr-only">围绕材料提问</span>
         <textarea data-testid="question" rows={1} value={draft} placeholder={!canLaunch ? '接着问' : asked.length ? '接着问，或写下新的问题' : mobileHome ? '想解决什么问题？' : '这次想解决什么问题？'} onChange={e => patch({ draft: e.target.value })}
-          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!busy) void ask(draft); } }} /></label>
+          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!busy && !e.repeat) void ask(draft); } }} /></label>
       {suggestions.length > 0 && <Slide className="emw-suggest">{suggestions.map(q => <button type="button" key={q} data-testid="suggestion" disabled={busy} onClick={() => patch({ draft: q })}>{q}</button>)}</Slide>}
       <div className="emw-tools" data-tour-id="emergence-steps">
         <MaterialMenu busy={busy} adding={adding} hasMaterials={own.length > 0} onPick={() => setPicking(true)} onUpload={() => file.current?.click()} />
-        {typed && canLaunch && <Button variant="ghost" size="sm" data-testid="ask" disabled={busy} onClick={() => void ask(draft)}>问一句<CornerDownLeft size={14} aria-hidden /></Button>}
+        {typed && canLaunch && <Button variant="ghost" size="sm" data-testid="ask" disabled={busy} onClick={onAsk}>问一句<CornerDownLeft size={14} aria-hidden /></Button>}
         {canLaunch
           ? <Button variant="primary" className="emw-round rounded-full" data-testid="compose-launch" data-tour-id={studio ? undefined : 'emergence-dimensions'}
-              aria-label={launchLabel} title={`${launchLabel}，${hint}`} disabled={busy} onClick={onLaunch}><ArrowUp size={21} strokeWidth={2.3} aria-hidden /></Button>
-          : <Button variant="primary" className="emw-round rounded-full" data-testid="ask" aria-label="问一句" title="问一句" disabled={busy || !typed} onClick={() => void ask(draft)}>
+              aria-label={launchLabel} title={`${launchLabel}，${hint}`} disabled={busy} onClick={singleClick(onLaunch)}><ArrowUp size={21} strokeWidth={2.3} aria-hidden /></Button>
+          : <Button variant="primary" className="emw-round rounded-full" data-testid="ask" aria-label="问一句" title="问一句" disabled={busy || !typed} onClick={onAsk}>
               {run?.kind === 'discuss' ? <MapSpinner size={16} /> : <ArrowUp size={21} aria-hidden />}</Button>}
       </div>
       <input ref={file} data-testid="files" hidden type="file" multiple accept=".txt,.md,.markdown,.csv,.json,.yaml,.yml,.log,.pdf,.docx" onChange={async e => { const list = Array.from(e.currentTarget.files ?? []); e.currentTarget.value = ''; setAdding(true); try { await addFiles(list); } finally { setAdding(false); } }} />

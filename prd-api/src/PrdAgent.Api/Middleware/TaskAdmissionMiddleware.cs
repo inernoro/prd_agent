@@ -1,6 +1,9 @@
+using MongoDB.Driver;
 using PrdAgent.Api.Services.BackgroundTasks;
 using PrdAgent.Core.Security;
 using PrdAgent.Core.Models;
+using PrdAgent.Infrastructure.Database;
+using PrdAgent.Infrastructure.Security;
 using System.Text;
 using System.Text.Json;
 
@@ -44,6 +47,15 @@ public sealed class TaskAdmissionMiddleware(RequestDelegate next)
                 http.Response.ContentType = permit.AcceptedResponseContentType ?? "application/json";
                 await original.WriteAsync(Encoding.UTF8.GetBytes(body), CancellationToken.None);
             }
+            else if (permit.SourceTask == "PrdAgent.Api.Controllers.Api.EmergenceController.CreateRun"
+                     && permit.RevokedAt is null && permit.ExpiresAt > DateTime.UtcNow
+                     && permit.AcceptedResponseStatus is null or StatusCodes.Status200OK
+                     && permit.SourceDeployment == TaskPermitDeployment.Resolve(http.RequestServices.GetRequiredService<IConfiguration>())
+                     && await FindAcceptedLaunchAsync(http, permit.Id, permit.ActorUserId) is { } run)
+            {
+                // 再涌现会另开画布。已入队但响应未存下时，只回读原任务，不重新执行创建操作。
+                await http.Response.WriteAsJsonAsync(ApiResponse<object>.Ok(new { run, treeId = run.TreeId }), CancellationToken.None);
+            }
             else
             {
                 http.Response.StatusCode = StatusCodes.Status409Conflict;
@@ -57,6 +69,20 @@ public sealed class TaskAdmissionMiddleware(RequestDelegate next)
             if (http.Items[TaskAdmissionRequestState.ItemKey] is TaskAdmissionRequestState state)
                 foreach (var lease in state.Leases.AsEnumerable().Reverse()) await lease.DisposeAsync();
         }
+    }
+
+    private static async Task<EmergenceRun?> FindAcceptedLaunchAsync(HttpContext http, string permitId, string ownerId)
+    {
+        if (string.IsNullOrWhiteSpace(permitId) || string.IsNullOrWhiteSpace(ownerId)
+            || TaskAdmissionService.ResolveActor(http.User) != ownerId) return null;
+        var db = http.RequestServices.GetRequiredService<MongoDbContext>();
+        var deployment = DeploymentScope.Current;
+        var run = await db.EmergenceRuns.Find(x => x.TaskPermitId == permitId && x.OwnerId == ownerId
+            && x.DeploymentSlug == deployment && x.Kind == EmergenceRunKind.Launch).FirstOrDefaultAsync(http.RequestAborted);
+        // 删除画布会保留任务记录，不能用它确认已不存在的结果。
+        if (run == null || !await db.EmergenceTrees.Find(x => x.Id == run.TreeId && x.OwnerId == ownerId)
+                .AnyAsync(http.RequestAborted)) return null;
+        return run;
     }
 
     private static async Task<string?> RebindMcpReplayIdAsync(HttpRequest request, string cachedBody)

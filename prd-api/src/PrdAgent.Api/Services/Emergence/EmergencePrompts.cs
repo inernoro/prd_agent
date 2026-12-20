@@ -255,5 +255,11 @@ public static class EmergencePrompts
         return sb.ToString();
     }
 
-    public static string Clip(string text, int size) => text.Length <= size ? text : text[..size] + "…";
+    public static string Clip(string text, int size, string suffix = "…")
+    {
+        if (text.Length <= size) return text;
+        // 仍按 UTF-16 计长度。截在代理对中间时退一位，避免留下 BSON 无法编码的半个字符。
+        if (size > 0 && char.IsSurrogatePair(text, size - 1)) size--;
+        return text[..size] + suffix;
+    }
 }
