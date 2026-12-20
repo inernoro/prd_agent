@@ -174,7 +174,7 @@ export type RotationTest = {
   passed: number;
   failed: number;
   elapsedMs: number;
-  costUsd: number;
+  costUsd: number | null;
   /** 例如「近 7 天调用量前 10 的型号，占调用的 92%」 */
   coverage: string;
   oldFingerprint: string | null;

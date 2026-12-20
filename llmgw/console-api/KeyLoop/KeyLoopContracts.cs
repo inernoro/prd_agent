@@ -252,7 +252,7 @@ public sealed class RotationTestDto
     public int Passed { get; set; }
     public int Failed { get; set; }
     public long ElapsedMs { get; set; }
-    public decimal CostUsd { get; set; }
+    public decimal? CostUsd { get; set; }
     public string Coverage { get; set; } = string.Empty;
     public string? OldFingerprint { get; set; }
     public string? NewFingerprint { get; set; }

@@ -119,7 +119,8 @@ public static class KeyLoopPolicy
         }
 
         var combinedHint = $"{upstreamErrorCode} {upstreamErrorType} {upstreamMessage}";
-        var isQuota = httpStatus == 402 || QuotaKeywordRegex.IsMatch(combinedHint);
+        var is5xx = httpStatus is >= 500;
+        var isQuota = httpStatus == 402 || (!is5xx && QuotaKeywordRegex.IsMatch(combinedHint));
         if (isQuota)
         {
             var codeLabel = httpStatus.HasValue ? $"额度不足（{httpStatus}）" : "额度不足";
@@ -139,7 +140,7 @@ public static class KeyLoopPolicy
                 "请到出口线路设置核对代理账号与密码。");
         }
 
-        if (httpStatus == 401 || AuthKeywordRegex.IsMatch(combinedHint))
+        if (httpStatus == 401 || (!is5xx && AuthKeywordRegex.IsMatch(combinedHint)))
         {
             return new UpstreamFailureClassification(
                 "UNAUTHORIZED",
@@ -599,6 +600,80 @@ public static class KeyLoopPolicy
             }
         }
         return (changes.AsNullableString("previousFingerprint"), changes.AsNullableString("fingerprint"));
+    }
+
+    /// <summary>
+    /// 聚合批量轮换测试的总费用：若已有任一成功执行（State == "ok"）的型号缺失费用（如未定价或上游未回填用量），
+    /// 返回 null（未知）而非按 0 累加，避免把实际已调用但未定价的请求静默低估为免费。
+    /// </summary>
+    public static decimal? AggregateRotationTotalCostUsd(IEnumerable<(string State, decimal? CostUsd)> items)
+    {
+        decimal sum = 0m;
+        foreach (var (state, cost) in items)
+        {
+            if (string.Equals(state, "ok", StringComparison.OrdinalIgnoreCase) && !cost.HasValue)
+            {
+                return null;
+            }
+            if (cost.HasValue)
+            {
+                sum += cost.Value;
+            }
+        }
+        return Math.Round(sum, 6);
+    }
+
+    /// <summary>
+    /// 转接上游（Exchange）保存的 TargetUrl 已是完整上游端点地址（可能含 {model} 占位符或 wss:// 前缀），
+    /// 直接替换占位符而不再追加 /v1/chat/completions 或 /v1/messages。
+    /// </summary>
+    public static string ResolveExchangeInvokeUrl(string targetUrl, string upstreamModelId)
+    {
+        var url = (targetUrl ?? string.Empty).Trim()
+            .Replace("{model}", Uri.EscapeDataString(upstreamModelId ?? string.Empty), StringComparison.Ordinal);
+        if (url.StartsWith("wss://", StringComparison.OrdinalIgnoreCase))
+        {
+            url = "https://" + url["wss://".Length..];
+        }
+        return url;
+    }
+
+    /// <summary>
+    /// OpenAI 兼容流式测试收到 400 时的精确参数降级：
+    /// 仅当报错涉及 stream_options 时移除 stream_options；仅当报错涉及 max_tokens / max_completion_tokens 且尚未翻转过时切换 token 参数名，
+    /// 避免上游仅拒绝 stream_options 时被无条件翻转 token 参数导致二次 400。
+    /// </summary>
+    public static (bool ShouldRetry, bool NextIncludeStreamOptions, bool NextUseCompletionTokens, bool DidFlipTokenParam)
+        AdaptOpenAiStreamingRetryParameters(
+            bool includeStreamOptions,
+            bool useCompletionTokens,
+            bool canFlipTokenParam,
+            string? upstreamReason)
+    {
+        if (string.IsNullOrWhiteSpace(upstreamReason))
+        {
+            return (false, includeStreamOptions, useCompletionTokens, false);
+        }
+
+        var nextStreamOpt = includeStreamOptions;
+        var nextCompletionTokens = useCompletionTokens;
+        var flippedToken = false;
+
+        if (includeStreamOptions && upstreamReason.Contains("stream_options", StringComparison.OrdinalIgnoreCase))
+        {
+            nextStreamOpt = false;
+        }
+
+        if (canFlipTokenParam
+            && (upstreamReason.Contains("max_completion_tokens", StringComparison.OrdinalIgnoreCase)
+                || upstreamReason.Contains("max_tokens", StringComparison.OrdinalIgnoreCase)))
+        {
+            nextCompletionTokens = !useCompletionTokens;
+            flippedToken = true;
+        }
+
+        var changed = nextStreamOpt != includeStreamOptions || nextCompletionTokens != useCompletionTokens;
+        return (changed, nextStreamOpt, nextCompletionTokens, flippedToken);
     }
 
     private static bool? TryReadToBool(BsonDocument changes, string field)

@@ -7,6 +7,7 @@ using MongoDB.Driver;
 using PrdAgent.LlmGw.Auth;
 using PrdAgent.LlmGw.LogicalModels;
 using PrdAgent.LlmGw.Logs;
+using PrdAgent.LlmGw.Models;
 using PrdAgent.LlmGw.Mongo;
 using PrdAgent.LlmGw.Provisioning;
 using PrdAgent.LlmGw.Security;
@@ -1590,9 +1591,11 @@ public sealed class KeyLoopService
             var doneCount = itemsArr.Count(x => x.IsBsonDocument && x.AsBsonDocument.GetStringOrEmpty("State") is "ok" or "err");
             var passedCount = itemsArr.Count(x => x.IsBsonDocument && x.AsBsonDocument.GetStringOrEmpty("State") == "ok");
             var failedCount = itemsArr.Count(x => x.IsBsonDocument && x.AsBsonDocument.GetStringOrEmpty("State") == "err");
-            var totalCost = itemsArr
-                .Where(x => x.IsBsonDocument)
-                .Sum(x => x.AsBsonDocument.AsNullableDecimal("CostUsd") ?? 0m);
+            var initialAggCost = KeyLoopPolicy.AggregateRotationTotalCostUsd(
+                itemsArr.Where(x => x.IsBsonDocument)
+                    .Select(x => (x.AsBsonDocument.GetStringOrEmpty("State"), x.AsBsonDocument.AsNullableDecimal("CostUsd"))));
+            var hasUnknownSucceededCost = initialAggCost is null;
+            var totalCost = initialAggCost ?? 0m;
 
             var tasks = pendingIndices.Select(async entry =>
             {
@@ -1676,10 +1679,20 @@ public sealed class KeyLoopService
                     try
                     {
                         doneCount++;
-                        if (outcome.Passed) passedCount++;
-                        else failedCount++;
-                        totalCost += outcome.CostUsd ?? 0m;
+                        if (outcome.Passed)
+                        {
+                            passedCount++;
+                            if (!outcome.CostUsd.HasValue) hasUnknownSucceededCost = true;
+                        }
+                        else
+                        {
+                            failedCount++;
+                        }
+                        if (outcome.CostUsd.HasValue) totalCost += outcome.CostUsd.Value;
                         var elapsedNow = Math.Max(1L, (long)(DateTime.UtcNow - startedAt).TotalMilliseconds);
+                        BsonValue persistedTotalCost = hasUnknownSucceededCost
+                            ? BsonNull.Value
+                            : new BsonDecimal128(Math.Round(totalCost, 6));
 
                         var itemState = outcome.Passed ? "ok" : "err";
                         await RotationTests.UpdateOneAsync(
@@ -1699,7 +1712,7 @@ public sealed class KeyLoopService
                                 .Set("Passed", passedCount)
                                 .Set("Failed", failedCount)
                                 .Set("ElapsedMs", elapsedNow)
-                                .Set("CostUsd", new BsonDecimal128(Math.Round(totalCost, 6)))
+                                .Set("CostUsd", persistedTotalCost)
                                 .Set("LeaseUntil", DateTime.UtcNow.AddSeconds(60))
                                 .Set("UpdatedAt", DateTime.UtcNow),
                             cancellationToken: CancellationToken.None);
@@ -2682,6 +2695,28 @@ public sealed class KeyLoopService
             doc,
             new ReplaceOptions { IsUpsert = true });
 
+        var notifiedRecipients = await DeliverAlertNotificationsToOwnersAndAdminsAsync(
+            tenantId,
+            alertId,
+            kind,
+            targetType,
+            targetId,
+            targetName,
+            consecutiveFailures,
+            httpStatus,
+            text,
+            keyFingerprint,
+            now);
+
+        if (notifiedRecipients > 0)
+        {
+            await Alerts.UpdateOneAsync(
+                Builders<BsonDocument>.Filter.Eq("_id", alertId),
+                Builders<BsonDocument>.Update
+                    .Set("NotifiedCount", notifiedRecipients)
+                    .Set("LastNotifiedAt", now));
+        }
+
         // 首次触发连续 2 次失败阈值时同步写入系统操作审计，确保管理员在审计中心可追溯
         if (!wasOpen)
         {
@@ -2703,6 +2738,7 @@ public sealed class KeyLoopService
                     { "failureKind", (BsonValue?)failureKind ?? BsonNull.Value },
                     { "keyFingerprint", string.IsNullOrEmpty(keyFingerprint) ? BsonNull.Value : keyFingerprint },
                     { "notify", KeyLoopConstants.DefaultNotifyTarget },
+                    { "notifiedRecipients", notifiedRecipients },
                 },
                 remoteIp: null,
                 userAgent: "key-verification-scheduler");
@@ -2721,6 +2757,240 @@ public sealed class KeyLoopService
                 .Set("Status", "resolved")
                 .Set("ResolvedAt", now)
                 .Set("UpdatedAt", now));
+
+        await ResolveDeliveredAlertNotificationsAsync(tenantId, targetType, targetId, now);
+    }
+
+    /// <summary>
+    /// 与 PrdAgent DeploymentAuthority.IsAuthoritativeDeployment 保持同一权威口径：
+    /// 共享 _mapDb 的 admin_notifications 被生产与各 CDS 分支预览共享，默认仅非分支预览（无 CDS_PROJECT_ID）
+    /// 或显式开启 PlatformKeyIntegrity:ManageGlobalNotification=true 时写入/关闭站内通知，防止分支预览误污染全局通知中心。
+    /// </summary>
+    private bool CanDeliverSharedAdminNotifications()
+    {
+        var explicitFlag = _config["PlatformKeyIntegrity:ManageGlobalNotification"];
+        if (bool.TryParse(explicitFlag, out var forced))
+        {
+            return forced;
+        }
+        return string.IsNullOrWhiteSpace(_config["CDS_PROJECT_ID"]);
+    }
+
+    private async Task<List<string>> ResolveTenantOwnerAndAdminMapUserIdsAsync(string tenantId)
+    {
+        var recipients = new HashSet<string>(StringComparer.Ordinal);
+        var memberships = _gatewayDb.GetCollection<BsonDocument>("llmgw_memberships");
+        var users = _gatewayDb.GetCollection<BsonDocument>("llmgw_console_users");
+        var tenants = _gatewayDb.GetCollection<BsonDocument>("llmgw_tenants");
+
+        var memberDocs = await memberships.Find(Builders<BsonDocument>.Filter.And(
+                Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
+                Builders<BsonDocument>.Filter.Eq("Status", "active"),
+                Builders<BsonDocument>.Filter.In("Role", new[] { LlmGwTenantRoles.Owner, LlmGwTenantRoles.Admin })))
+            .ToListAsync();
+
+        var consoleUserIds = memberDocs
+            .Select(m => m.GetStringOrEmpty("UserId"))
+            .Where(x => x.Length > 0)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var tenantDoc = await tenants.Find(Builders<BsonDocument>.Filter.Eq("_id", tenantId)).FirstOrDefaultAsync();
+        if (tenantDoc?.AsNullableString("OwnerUserId") is { Length: > 0 } ownerUid)
+        {
+            consoleUserIds.Add(ownerUid);
+        }
+
+        if (consoleUserIds.Count > 0)
+        {
+            var userDocs = await users.Find(Builders<BsonDocument>.Filter.And(
+                    Builders<BsonDocument>.Filter.In("_id", consoleUserIds),
+                    Builders<BsonDocument>.Filter.Ne("IsActive", false)))
+                .ToListAsync();
+
+            foreach (var u in userDocs)
+            {
+                var subject = u.AsNullableString("ExternalSubjectId")?.Trim();
+                if (!string.IsNullOrWhiteSpace(subject) && subject.StartsWith("map:", StringComparison.OrdinalIgnoreCase))
+                {
+                    var mapUid = subject["map:".Length..].Trim();
+                    if (mapUid.Length > 0) recipients.Add(mapUid);
+                }
+            }
+        }
+
+        // 内部租户兜底：同时覆盖尚未打开过网关 SSO 的活跃 MAP 系统管理员
+        if (string.Equals(tenantId, _internalTenantId, StringComparison.Ordinal))
+        {
+            var mapUsers = _mapDb.GetCollection<BsonDocument>("users");
+            var adminFilter = Builders<BsonDocument>.Filter.Or(
+                Builders<BsonDocument>.Filter.In("SystemRoleKey", new[] { "admin", "super_admin", "owner" }),
+                Builders<BsonDocument>.Filter.Eq("Role", "ADMIN"),
+                Builders<BsonDocument>.Filter.Eq("Role", 3));
+            var mapAdmins = await mapUsers.Find(adminFilter)
+                .Project(Builders<BsonDocument>.Projection.Include("_id").Include("UserId").Include("Status"))
+                .Limit(50)
+                .ToListAsync();
+
+            foreach (var a in mapAdmins)
+            {
+                var st = a.AsNullableString("Status");
+                if (string.Equals(st, "Disabled", StringComparison.OrdinalIgnoreCase) || string.Equals(st, "1", StringComparison.Ordinal))
+                    continue;
+                var uid = a.AsNullableString("UserId") ?? a.GetStringOrEmpty("_id");
+                if (!string.IsNullOrWhiteSpace(uid)) recipients.Add(uid.Trim());
+            }
+        }
+
+        return recipients.ToList();
+    }
+
+    private async Task<int> DeliverAlertNotificationsToOwnersAndAdminsAsync(
+        string tenantId,
+        string alertId,
+        string kind,
+        string targetType,
+        string targetId,
+        string targetName,
+        long consecutiveFailures,
+        int? httpStatus,
+        string text,
+        string? keyFingerprint,
+        DateTime now)
+    {
+        if (!CanDeliverSharedAdminNotifications())
+        {
+            _logger.LogWarning(
+                "[KeyLoop] 非权威部署观测到连续失败告警 {AlertId}（{TargetName}: {Reason}），仅写入网关告警表与日志，不写共享站内通知",
+                alertId, targetName, text);
+            return 0;
+        }
+
+        try
+        {
+            var recipientMapUserIds = await ResolveTenantOwnerAndAdminMapUserIdsAsync(tenantId);
+            if (recipientMapUserIds.Count == 0)
+            {
+                return 0;
+            }
+
+            var notifications = _mapDb.GetCollection<BsonDocument>("admin_notifications");
+            var title = kind == "model-probe"
+                ? $"模型网关定时探测连续失败：{targetName}"
+                : $"模型网关上游密钥验证连续失败：{targetName}";
+            var statusPart = httpStatus.HasValue ? $"（HTTP {httpStatus.Value}）" : string.Empty;
+            var fpPart = !string.IsNullOrWhiteSpace(keyFingerprint) ? $"，密钥 {keyFingerprint}" : string.Empty;
+            var message = $"{targetName} 连续 {consecutiveFailures} 次健康探测未通过{statusPart}：{text}{fpPart}。请前往模型网关控制台核查线路或更换密钥。";
+            var actionUrl = targetType == "model"
+                ? $"/models?open={Uri.EscapeDataString(targetId)}&tab=test"
+                : targetType == "exchange"
+                    ? "/platforms?view=exchange&kind=exchange"
+                    : $"/platforms?open=replace-{Uri.EscapeDataString(targetId)}";
+            var actionLabel = targetType == "model" ? "去模型网关查看型号探测" : "去模型网关检查密钥";
+            var alertTargetKey = $"{tenantId}:{targetType}:{targetId}";
+
+            foreach (var mapUserId in recipientMapUserIds)
+            {
+                var noticeKey = $"llmgw-key-loop:{alertId}:{mapUserId}";
+                var existing = await notifications.Find(Builders<BsonDocument>.Filter.Eq("Key", noticeKey)).FirstOrDefaultAsync();
+                if (existing is not null)
+                {
+                    var wasHandled = !string.Equals(existing.AsNullableString("Status"), "open", StringComparison.OrdinalIgnoreCase);
+                    var prevEpisode = existing.AsNullableLong("PushEpisode") ?? 0L;
+                    var prevCount = existing.AsNullableLong("OccurrenceCount") ?? 1L;
+                    var update = Builders<BsonDocument>.Update
+                        .Set("Title", title)
+                        .Set("Message", message)
+                        .Set("Level", "error")
+                        .Set("Status", "open")
+                        .Set("IncidentState", "open")
+                        .Set("AlertTargetKey", alertTargetKey)
+                        .Set("LastOccurredAt", now)
+                        .Set("OccurrenceCount", prevCount + 1)
+                        .Set("ActionLabel", actionLabel)
+                        .Set("ActionUrl", actionUrl)
+                        .Set("ActionKind", "llm-gateway")
+                        .Set("UpdatedAt", now)
+                        .Set("ExpiresAt", now.AddDays(7));
+                    if (wasHandled)
+                    {
+                        update = update
+                            .Set("PushEpisode", prevEpisode + 1)
+                            .Set("PushEpisodeStartedAtUtcTicks", now.Ticks)
+                            .Set("HandledAt", BsonNull.Value)
+                            .Set("RecoveredAt", BsonNull.Value);
+                    }
+                    await notifications.UpdateOneAsync(Builders<BsonDocument>.Filter.Eq("_id", existing["_id"]), update);
+                }
+                else
+                {
+                    var noticeDoc = new BsonDocument
+                    {
+                        { "_id", Guid.NewGuid().ToString("N") },
+                        { "Key", noticeKey },
+                        { "AlertTargetKey", alertTargetKey },
+                        { "TargetUserId", mapUserId },
+                        { "Title", title },
+                        { "Message", message },
+                        { "Level", "error" },
+                        { "Status", "open" },
+                        { "IncidentId", alertId },
+                        { "IncidentState", "open" },
+                        { "OccurrenceCount", consecutiveFailures },
+                        { "FirstOccurredAt", now },
+                        { "LastOccurredAt", now },
+                        { "RecoveredAt", BsonNull.Value },
+                        { "PushEpisode", 1L },
+                        { "PushEpisodeStartedAtUtcTicks", now.Ticks },
+                        { "ActionLabel", actionLabel },
+                        { "ActionUrl", actionUrl },
+                        { "ActionKind", "llm-gateway" },
+                        { "Source", "llmgw-key-loop" },
+                        { "Section", "admin" },
+                        { "CreatedAt", now },
+                        { "UpdatedAt", now },
+                        { "HandledAt", BsonNull.Value },
+                        { "ExpiresAt", now.AddDays(7) },
+                    };
+                    await notifications.InsertOneAsync(noticeDoc);
+                }
+            }
+
+            return recipientMapUserIds.Count;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "[KeyLoop] 投递连续失败站内通知异常（alertId={AlertId}）", alertId);
+            return 0;
+        }
+    }
+
+    private async Task ResolveDeliveredAlertNotificationsAsync(string tenantId, string targetType, string targetId, DateTime now)
+    {
+        if (!CanDeliverSharedAdminNotifications())
+        {
+            return;
+        }
+
+        try
+        {
+            var notifications = _mapDb.GetCollection<BsonDocument>("admin_notifications");
+            var alertTargetKey = $"{tenantId}:{targetType}:{targetId}";
+            await notifications.UpdateManyAsync(
+                Builders<BsonDocument>.Filter.And(
+                    Builders<BsonDocument>.Filter.Eq("Source", "llmgw-key-loop"),
+                    Builders<BsonDocument>.Filter.Eq("AlertTargetKey", alertTargetKey),
+                    Builders<BsonDocument>.Filter.Eq("Status", "open")),
+                Builders<BsonDocument>.Update
+                    .Set("Status", "handled")
+                    .Set("IncidentState", "recovered")
+                    .Set("HandledAt", now)
+                    .Set("RecoveredAt", now)
+                    .Set("UpdatedAt", now));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "[KeyLoop] 自动恢复站内通知状态异常（target={TargetType}:{TargetId}）", targetType, targetId);
+        }
     }
 
     private async Task PurgeExpiredRetentionDocumentsAsync(DateTime now, CancellationToken ct)
@@ -3321,7 +3591,9 @@ public sealed class KeyLoopService
             Passed = d.AsNullableInt("Passed") ?? 0,
             Failed = d.AsNullableInt("Failed") ?? 0,
             ElapsedMs = storedElapsed,
-            CostUsd = d.AsNullableDecimal("CostUsd") ?? 0m,
+            CostUsd = items.Count > 0
+                ? KeyLoopPolicy.AggregateRotationTotalCostUsd(items.Select(i => (i.State, i.CostUsd)))
+                : d.AsNullableDecimal("CostUsd"),
             Coverage = d.GetStringOrEmpty("Coverage"),
             OldFingerprint = KeyLoopPolicy.MaskFingerprint(d.AsNullableString("OldFingerprint"), revealFp),
             NewFingerprint = KeyLoopPolicy.MaskFingerprint(d.AsNullableString("NewFingerprint"), revealFp),

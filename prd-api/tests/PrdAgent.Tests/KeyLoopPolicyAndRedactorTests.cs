@@ -322,4 +322,102 @@ public sealed class KeyLoopPolicyAndRedactorTests
         var (supportedOnVisionModel, _, _) = KeyLoopPolicy.ValidateModelPreset(visionModel, "vision");
         Assert.True(supportedOnVisionModel);
     }
+
+    [Fact]
+    public void ClassifyUpstreamFailure_DoesNotOverride5xxOutageWithAuthOrQuotaKeywords()
+    {
+        var outageWithAuthWord = KeyLoopPolicy.ClassifyUpstreamFailure(
+            httpStatus: 502,
+            upstreamErrorCode: null,
+            upstreamErrorType: "bad_gateway",
+            upstreamMessage: "upstream internal worker unauthorized handshake",
+            failureStage: null,
+            forModelInvoke: true);
+        Assert.Equal("UPSTREAM_ERROR", outageWithAuthWord.FailureKind);
+
+        var outageWithQuotaWord = KeyLoopPolicy.ClassifyUpstreamFailure(
+            httpStatus: 503,
+            upstreamErrorCode: null,
+            upstreamErrorType: "service_unavailable",
+            upstreamMessage: "billing microservice quota cache unavailable",
+            failureStage: null,
+            forModelInvoke: false);
+        Assert.Equal("UPSTREAM_ERROR", outageWithQuotaWord.FailureKind);
+
+        var real401 = KeyLoopPolicy.ClassifyUpstreamFailure(
+            httpStatus: 401,
+            upstreamErrorCode: "invalid_api_key",
+            upstreamErrorType: "authentication_error",
+            upstreamMessage: "Incorrect API key provided",
+            failureStage: null,
+            forModelInvoke: false);
+        Assert.Equal("UNAUTHORIZED", real401.FailureKind);
+    }
+
+    [Fact]
+    public void AggregateRotationTotalCostUsd_ReturnsNullWhenSucceededItemLacksPricing()
+    {
+        var allPricedWithFailed = new (string State, decimal? CostUsd)[]
+        {
+            ("ok", 0.00012m),
+            ("err", null),
+            ("ok", 0.00008m),
+        };
+        Assert.Equal(0.0002m, KeyLoopPolicy.AggregateRotationTotalCostUsd(allPricedWithFailed));
+
+        var mixedUnpricedSucceeded = new (string State, decimal? CostUsd)[]
+        {
+            ("ok", 0.00012m),
+            ("ok", null),
+        };
+        Assert.Null(KeyLoopPolicy.AggregateRotationTotalCostUsd(mixedUnpricedSucceeded));
+    }
+
+    [Fact]
+    public void ResolveExchangeInvokeUrl_PreservesFullEndpointAndReplacesModelPlaceholder()
+    {
+        var fullOpenAi = KeyLoopPolicy.ResolveExchangeInvokeUrl(
+            "https://provider.example/v1/chat/completions",
+            "gpt-5.6-sol");
+        Assert.Equal("https://provider.example/v1/chat/completions", fullOpenAi);
+
+        var withPlaceholderAndWss = KeyLoopPolicy.ResolveExchangeInvokeUrl(
+            "wss://relay.example/models/{model}:streamGenerateContent",
+            "gemini-2.5-pro");
+        Assert.Equal("https://relay.example/models/gemini-2.5-pro:streamGenerateContent", withPlaceholderAndWss);
+    }
+
+    [Fact]
+    public void AdaptOpenAiStreamingRetryParameters_IsolatesStreamOptionsFromTokenParamFlip()
+    {
+        // 仅拒绝 stream_options 时：只关闭 stream_options，保留 max_tokens（useCompletionTokens=false）不变
+        var step1 = KeyLoopPolicy.AdaptOpenAiStreamingRetryParameters(
+            includeStreamOptions: true,
+            useCompletionTokens: false,
+            canFlipTokenParam: true,
+            upstreamReason: "Unknown parameter: 'stream_options'.");
+        Assert.True(step1.ShouldRetry);
+        Assert.False(step1.NextIncludeStreamOptions);
+        Assert.False(step1.NextUseCompletionTokens);
+        Assert.False(step1.DidFlipTokenParam);
+
+        // 随后若上游再拒绝 max_tokens：单独切换为 max_completion_tokens
+        var step2 = KeyLoopPolicy.AdaptOpenAiStreamingRetryParameters(
+            includeStreamOptions: step1.NextIncludeStreamOptions,
+            useCompletionTokens: step1.NextUseCompletionTokens,
+            canFlipTokenParam: true,
+            upstreamReason: "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.");
+        Assert.True(step2.ShouldRetry);
+        Assert.False(step2.NextIncludeStreamOptions);
+        Assert.True(step2.NextUseCompletionTokens);
+        Assert.True(step2.DidFlipTokenParam);
+
+        // 已翻转过一次 token 参数后不再来回翻转
+        var step3 = KeyLoopPolicy.AdaptOpenAiStreamingRetryParameters(
+            includeStreamOptions: step2.NextIncludeStreamOptions,
+            useCompletionTokens: step2.NextUseCompletionTokens,
+            canFlipTokenParam: false,
+            upstreamReason: "Invalid max_completion_tokens value");
+        Assert.False(step3.ShouldRetry);
+    }
 }

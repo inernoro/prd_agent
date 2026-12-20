@@ -1113,13 +1113,15 @@ public sealed class UpstreamTestInvoker
         int timeoutSeconds,
         CancellationToken ct)
     {
-        var url = ResolveOpenAiEndpoint(target.BaseUrl, target.EndpointPath, "chat/completions");
-        var preferCompletionTokens = LooksLikeOpenAiReasoningModel(target.UpstreamModelId);
+        var url = target.TargetType == "exchange"
+            ? KeyLoopPolicy.ResolveExchangeInvokeUrl(target.BaseUrl, target.UpstreamModelId)
+            : ResolveOpenAiEndpoint(target.BaseUrl, target.EndpointPath, "chat/completions");
+        var includeStreamOptions = true;
+        var useCompletionTokens = LooksLikeOpenAiReasoningModel(target.UpstreamModelId);
+        var tokenParamFlipped = false;
 
-        for (var attempt = 1; attempt <= 2; attempt++)
+        for (var attempt = 1; attempt <= 3; attempt++)
         {
-            var includeStreamOptions = attempt == 1;
-            var useCompletionTokens = attempt == 1 ? preferCompletionTokens : !preferCompletionTokens;
             var payload = BuildOpenAiPresetBody(target.UpstreamModelId, preset, userMessage, stream: true, includeStreamOptions, useCompletionTokens);
 
             var startedAt = DateTime.UtcNow;
@@ -1165,13 +1167,22 @@ public sealed class UpstreamTestInvoker
                         target.ProviderName, "openai.chat.stream", "POST", url, target.PlainApiKey, target.KeyFingerprint,
                         startedAt, sw.ElapsedMilliseconds, true, null, httpStatus, contentType, safeHeaders, errSnap, cls.FailureKind, cls.ShortText, cls.Next);
 
-                    // 第 1 次若因 stream_options 或 max_tokens 参数不被该模型接受而 400，第 2 次降级参数重试
-                    if (attempt == 1 && httpStatus == 400 && errSnap.RedactedUpstreamReason is { } r
-                        && (r.Contains("stream_options", StringComparison.OrdinalIgnoreCase)
-                            || r.Contains("max_completion_tokens", StringComparison.OrdinalIgnoreCase)
-                            || r.Contains("max_tokens", StringComparison.OrdinalIgnoreCase)))
+                    // 按上游实际拒绝的参数精确降级：仅拒绝 stream_options 时不翻转 token 参数名，避免二次 400
+                    if (attempt < 3 && httpStatus == 400)
                     {
-                        continue;
+                        var (shouldRetry, nextStreamOpt, nextCompletionTokens, didFlipToken) =
+                            KeyLoopPolicy.AdaptOpenAiStreamingRetryParameters(
+                                includeStreamOptions,
+                                useCompletionTokens,
+                                canFlipTokenParam: !tokenParamFlipped,
+                                errSnap.RedactedUpstreamReason);
+                        if (shouldRetry)
+                        {
+                            includeStreamOptions = nextStreamOpt;
+                            useCompletionTokens = nextCompletionTokens;
+                            if (didFlipToken) tokenParamFlipped = true;
+                            continue;
+                        }
                     }
 
                     return new ModelInvokeOutcome(false, httpStatus, null, sw.ElapsedMilliseconds, null, null, null, string.Empty,
@@ -1345,10 +1356,11 @@ public sealed class UpstreamTestInvoker
         int timeoutSeconds,
         CancellationToken ct)
     {
-        var cleanBase = StripTrailingV1(target.BaseUrl);
-        var url = string.IsNullOrWhiteSpace(target.EndpointPath)
-            ? $"{cleanBase}/v1/messages"
-            : CombineBaseAndPath(cleanBase, target.EndpointPath);
+        var url = target.TargetType == "exchange"
+            ? KeyLoopPolicy.ResolveExchangeInvokeUrl(target.BaseUrl, target.UpstreamModelId)
+            : (string.IsNullOrWhiteSpace(target.EndpointPath)
+                ? $"{StripTrailingV1(target.BaseUrl)}/v1/messages"
+                : CombineBaseAndPath(StripTrailingV1(target.BaseUrl), target.EndpointPath));
         var payload = BuildClaudePresetBody(target.UpstreamModelId, preset, userMessage, stream: true);
 
         var startedAt = DateTime.UtcNow;
@@ -1371,7 +1383,10 @@ public sealed class UpstreamTestInvoker
             {
                 Content = new StringContent(payload, Encoding.UTF8, "application/json"),
             };
-            req.Headers.TryAddWithoutValidation("x-api-key", target.PlainApiKey);
+            if (target.TargetType == "exchange" && !string.IsNullOrWhiteSpace(target.ExchangeAuthScheme))
+                ApplyExchangeAuthHeader(req, target.ExchangeAuthScheme, target.PlainApiKey);
+            else
+                req.Headers.TryAddWithoutValidation("x-api-key", target.PlainApiKey);
             req.Headers.TryAddWithoutValidation("anthropic-version", "2023-06-01");
             req.Options.Set(EnforcePublicTargetKey, enforcePublic);
 

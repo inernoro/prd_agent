@@ -152,7 +152,8 @@ public static class MapSsoTicketStore
         Uri target,
         Func<BsonDocument, Task> audit)
     {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        // 单次探测上限 8s，重试间隔 200ms，外层留足两次完整探测加余量（18s），避免首次慢超时挤占第二次重试预算
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(18));
         try
         {
             return await ProbeSourceWithRetryAsync(ticket, target, cts.Token, audit, client: null);

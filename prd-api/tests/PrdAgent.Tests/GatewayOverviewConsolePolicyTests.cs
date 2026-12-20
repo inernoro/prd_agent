@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Configuration;
+using MongoDB.Bson;
 using PrdAgent.LlmGw.Overview;
 using Xunit;
 
@@ -141,5 +143,35 @@ public sealed class GatewayOverviewConsolePolicyTests
         bool expectedExcluded)
     {
         Assert.Equal(expectedExcluded, OverviewConsolePolicy.IsExcludedTestOrProbeTraffic(isHealthProbe, requestPurpose));
+    }
+
+    [Fact]
+    public void EvaluateProvidersAndTodos_ReportsFullUnhealthyCountBeforeTop8Truncation()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ApiKeyCrypto:Secret"] = "unit-test-crypto-secret-key-32bytes!",
+            })
+            .Build();
+
+        var platforms = Enumerable.Range(1, 10)
+            .Select(i => new BsonDocument
+            {
+                { "_id", $"p-{i}" },
+                { "Name", $"Provider-{i:00}" },
+                { "Enabled", true },
+                // 无 ApiKeyEncrypted -> missing -> !upstreamOk
+            })
+            .ToList();
+
+        var (upstreams, totalUnhealthyCount, _, _) = OverviewConsoleEndpoints.EvaluateProvidersAndTodos(
+            platforms,
+            new Dictionary<string, OverviewConsoleEndpoints.PlatformWindowStats>(),
+            config,
+            DateTime.UtcNow);
+
+        Assert.Equal(8, upstreams.Count);
+        Assert.Equal(10, totalUnhealthyCount);
     }
 }

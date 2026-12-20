@@ -103,7 +103,7 @@ function useElapsed(active: boolean) {
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 const fmtDuration = (s: number) => (s < 60 ? `${Math.max(1, Math.round(s))} 秒` : `${Math.round(s / 60)} 分钟`);
-const fmtCost = (v: number) => fmtUsd(v, v > 0 && v < 0.01 ? 4 : 3);
+const fmtCost = (v: number | null | undefined) => fmtUsd(v, v != null && v > 0 && v < 0.01 ? 4 : 3);
 
 function normalizeCheck(data: unknown): KeyCheckResult | null {
   const value = data as Partial<KeyCheckResult> | null;

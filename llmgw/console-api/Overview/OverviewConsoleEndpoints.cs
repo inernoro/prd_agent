@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using PrdAgent.LlmGw.Auth;
+using PrdAgent.LlmGw.KeyLoop;
 using PrdAgent.LlmGw.Logs;
 using PrdAgent.LlmGw.Models;
 using PrdAgent.LlmGw.Mongo;
@@ -15,6 +16,10 @@ namespace PrdAgent.LlmGw.Overview;
 
 public static class OverviewConsoleEndpoints
 {
+    private const int CursorBatchSize = 2000;
+    private const int WindowDurationReservoirCapacity = 32_768;
+    private const int BucketDurationReservoirCapacity = 4_096;
+
     public static void MapOverviewConsoleEndpoints(
         this WebApplication app,
         IMongoDatabase gatewayDatabase,
@@ -30,6 +35,7 @@ public static class OverviewConsoleEndpoints
         var serviceKeys = gatewayDatabase.GetCollection<BsonDocument>("llmgw_service_keys");
         var legacyKeyCutovers = gatewayDatabase.GetCollection<BsonDocument>("llmgw_legacy_key_cutovers");
         var legacyKeyUsage = gatewayDatabase.GetCollection<BsonDocument>("llmgw_legacy_key_usage");
+        var keyLoopAlerts = gatewayDatabase.GetCollection<BsonDocument>(KeyLoopConstants.KeyAlertsCollection);
         var mapPlatforms = mapDatabase.GetCollection<BsonDocument>("llmplatforms");
         var mapModels = mapDatabase.GetCollection<BsonDocument>("llmmodels");
 
@@ -60,6 +66,24 @@ public static class OverviewConsoleEndpoints
             var currentFilter = TenantAccess.FilterTeamScope(http, BuildOverviewBusinessLogFilter(currentFromUtc, nowUtc));
             var prevFilter = TenantAccess.FilterTeamScope(http, BuildOverviewBusinessLogFilter(prevFromUtc, currentFromUtc));
 
+            var keyProjection = Builders<BsonDocument>.Projection
+                .Include("Name")
+                .Include("KeyPrefix");
+            var keyDocs = await serviceKeys.Find(TenantAccess.FilterTeamScope(http, Builders<BsonDocument>.Filter.Empty))
+                .Project(keyProjection)
+                .ToListAsync(ct);
+            var keyNamesById = keyDocs
+                .Where(d => !string.IsNullOrWhiteSpace(d.GetStringOrEmpty("_id")))
+                .ToDictionary(
+                    d => d.GetStringOrEmpty("_id"),
+                    d =>
+                    {
+                        var name = d.AsNullableString("Name")?.Trim();
+                        var prefix = d.AsNullableString("KeyPrefix")?.Trim();
+                        return !string.IsNullOrWhiteSpace(name) ? name : (!string.IsNullOrWhiteSpace(prefix) ? prefix : "未命名密钥");
+                    },
+                    StringComparer.Ordinal);
+
             var currentProjection = Builders<BsonDocument>.Projection
                 .Include("StartedAt")
                 .Include("Status")
@@ -78,8 +102,6 @@ public static class OverviewConsoleEndpoints
                 .Include("ReconciliationStatus")
                 .Include("UserId")
                 .Include("AppCallerCode")
-                .Include("AppCallerCodeDisplayName")
-                .Include("AppCallerTitle")
                 .Include("Model")
                 .Include("LogicalModelPublicId")
                 .Include("PlatformId")
@@ -105,37 +127,46 @@ public static class OverviewConsoleEndpoints
                 .Include("IsHealthProbe")
                 .Include("RequestPurpose");
 
-            var currentRawDocs = await logs.Find(currentFilter).Project(currentProjection).ToListAsync(ct);
-            var prevRawDocs = await logs.Find(prevFilter).Project(prevProjection).ToListAsync(ct);
-
-            var currentDocs = currentRawDocs
-                .Where(d => !OverviewConsolePolicy.IsExcludedTestOrProbeTraffic(
-                    d.AsNullableBool("IsHealthProbe"),
-                    d.AsNullableString("RequestPurpose")))
-                .ToList();
-            var prevDocs = prevRawDocs
-                .Where(d => !OverviewConsolePolicy.IsExcludedTestOrProbeTraffic(
-                    d.AsNullableBool("IsHealthProbe"),
-                    d.AsNullableString("RequestPurpose")))
-                .ToList();
-
-            var keyProjection = Builders<BsonDocument>.Projection
-                .Include("Name")
-                .Include("KeyPrefix");
-            var keyDocs = await serviceKeys.Find(TenantAccess.FilterTeamScope(http, Builders<BsonDocument>.Filter.Empty))
-                .Project(keyProjection)
-                .ToListAsync(ct);
-            var keyNamesById = keyDocs
-                .Where(d => !string.IsNullOrWhiteSpace(d.GetStringOrEmpty("_id")))
-                .ToDictionary(
-                    d => d.GetStringOrEmpty("_id"),
-                    d =>
+            // 流式游标聚合（BatchSize=2000），不在内存物化 30 天全量 BsonDocument 列表
+            var currentAcc = new CurrentWindowAccumulator(spec, currentFromUtc, nowUtc, keyNamesById);
+            using (var curCursor = await logs.Find(currentFilter, new FindOptions { BatchSize = CursorBatchSize })
+                       .Project(currentProjection)
+                       .ToCursorAsync(ct))
+            {
+                while (await curCursor.MoveNextAsync(ct))
+                {
+                    foreach (var doc in curCursor.Current)
                     {
-                        var name = d.AsNullableString("Name")?.Trim();
-                        var prefix = d.AsNullableString("KeyPrefix")?.Trim();
-                        return !string.IsNullOrWhiteSpace(name) ? name : (!string.IsNullOrWhiteSpace(prefix) ? prefix : "未命名密钥");
-                    },
-                    StringComparer.Ordinal);
+                        if (OverviewConsolePolicy.IsExcludedTestOrProbeTraffic(
+                                doc.AsNullableBool("IsHealthProbe"),
+                                doc.AsNullableString("RequestPurpose")))
+                        {
+                            continue;
+                        }
+                        currentAcc.Add(ParseLogSample(doc));
+                    }
+                }
+            }
+
+            var prevAcc = new PrevWindowAccumulator();
+            using (var prevCursor = await logs.Find(prevFilter, new FindOptions { BatchSize = CursorBatchSize })
+                       .Project(prevProjection)
+                       .ToCursorAsync(ct))
+            {
+                while (await prevCursor.MoveNextAsync(ct))
+                {
+                    foreach (var doc in prevCursor.Current)
+                    {
+                        if (OverviewConsolePolicy.IsExcludedTestOrProbeTraffic(
+                                doc.AsNullableBool("IsHealthProbe"),
+                                doc.AsNullableString("RequestPurpose")))
+                        {
+                            continue;
+                        }
+                        prevAcc.Add(ParseLogSample(doc));
+                    }
+                }
+            }
 
             // 供应方与模型（内部租户合并 MAP 遗留集合，去重 _id，与 /gw/platforms 及 /gw/models 一致）
             var gwPlatformDocs = await gwPlatforms.Find(TenantAccess.Filter(http)).ToListAsync(ct);
@@ -162,15 +193,11 @@ public static class OverviewConsoleEndpoints
                 .Concat(mapModelDocs.Where(d => !gwModelIds.Contains(d.GetStringOrEmpty("_id"))))
                 .ToList();
 
-            // ── 1. 解析每笔日志的归一化指标 ──
-            var parsedCurrent = currentDocs.Select(ParseLogSample).ToList();
-            var parsedPrev = prevDocs.Select(ParseLogSample).ToList();
-
-            // ── 2. 六项 KPI 与小走势（12–16 点）──
-            var kpis = BuildKpis(parsedCurrent, parsedPrev, spec, currentFromUtc, nowUtc);
+            // ── 1 & 2. 六项 KPI 与小走势（12–16 点）──
+            var kpis = currentAcc.BuildKpis(prevAcc, spec);
 
             // ── 3. 请求量成败分桶柱图 ──
-            var traffic = BuildTrafficBuckets(parsedCurrent, spec, currentFromUtc, nowUtc);
+            var traffic = currentAcc.BuildTrafficBuckets(spec, currentFromUtc, nowUtc);
             var axisLabels = OverviewConsolePolicy.BuildAxisLabels(spec.Range, currentFromUtc, nowUtc);
 
             // ── 4. 最近请求（最多 20 条，仅 LogsRead 可见）──
@@ -252,58 +279,71 @@ public static class OverviewConsoleEndpoints
             }
 
             // ── 5. 调用分布四维（caller / model / identity / key）──
-            var callerGroups = parsedCurrent
-                .Where(x => !string.IsNullOrWhiteSpace(x.CallerCode))
-                .GroupBy(x => x.CallerCode!, StringComparer.OrdinalIgnoreCase)
-                .Select(g => (Key: g.Key, Label: g.Key, Count: g.LongCount()));
-
-            var modelGroups = parsedCurrent
-                .Where(x => !string.IsNullOrWhiteSpace(x.ModelName))
-                .GroupBy(x => x.ModelName!, StringComparer.OrdinalIgnoreCase)
-                .Select(g => (Key: g.Key, Label: g.Key, Count: g.LongCount()));
-
-            var identityGroups = parsedCurrent
-                .Select(x => OverviewConsolePolicy.MaskIdentity(x.RawUserId))
-                .Where(x => !string.IsNullOrWhiteSpace(x))
-                .GroupBy(x => x!, StringComparer.Ordinal)
-                .Select(g => (Key: g.Key, Label: g.Key, Count: g.LongCount()));
-
-            var keyGroups = parsedCurrent
-                .Select(x => ResolveKeyBucketLabel(x.ServiceKeyId, x.ServiceKeyPrefix, keyNamesById))
-                .Where(x => !string.IsNullOrWhiteSpace(x.Key))
-                .GroupBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
-                .Select(g => (Key: g.Key, Label: g.First().Label, Count: g.LongCount()));
-
-            var distribution = new OverviewDistributionDto(
-                Caller: OverviewConsolePolicy.BuildDistribution(callerGroups, "个调用方", topCount: 3),
-                Model: OverviewConsolePolicy.BuildDistribution(modelGroups, "个型号", topCount: 3),
-                Identity: OverviewConsolePolicy.BuildDistribution(identityGroups, "个身份", topCount: 3),
-                Key: OverviewConsolePolicy.BuildDistribution(keyGroups, "把密钥", topCount: 3));
+            var distribution = currentAcc.BuildDistribution();
 
             // ── 6. 费用可信度（priced / unpriced / unreconciled）──
-            var pricedCount = parsedCurrent.LongCount(x => x.CostStatus == OverviewConsolePolicy.CostStatusPriced);
-            var unpricedCount = parsedCurrent.LongCount(x =>
-                x.CostStatus is OverviewConsolePolicy.CostStatusUnpriced or OverviewConsolePolicy.CostStatusStaleCurrency);
-            // 复用 /gw/cost-reconciliations 的未对账口径：当前窗口业务请求中缺少 ReconciliationStatus 或未标记为 reconciled 的记录数
-            var unreconciledCount = parsedCurrent.LongCount(x =>
-                !string.Equals(x.ReconciliationStatus, "reconciled", StringComparison.OrdinalIgnoreCase));
-
             var trust = new OverviewTrustDto(
-                Priced: pricedCount,
-                Unpriced: unpricedCount,
-                Unreconciled: unreconciledCount);
+                Priced: currentAcc.PricedCount,
+                Unpriced: currentAcc.UnpricedCount,
+                Unreconciled: currentAcc.UnreconciledCount);
 
-            // ── 7. 供应方健康与需要处理（todos 最多 3 条）──
-            var (upstreams, providerTodos, alertedPlatformIds) = EvaluateProvidersAndTodos(
+            // ── 7. 供应方健康与需要处理（todos 最多 3 条；异常上游计数在 Take(8) 截断前统计）──
+            var (upstreams, totalUnhealthyUpstreams, providerTodos, alertedPlatformIds) = EvaluateProvidersAndTodos(
                 allPlatformDocs,
-                parsedCurrent,
+                currentAcc.PlatformStatsById,
                 config,
                 nowUtc);
 
             var todoCandidates = new List<OverviewTodoCandidate>(providerTodos);
 
+            // 待办 (1b)：定时健康探测或密钥巡检连续失败告警（llmgw_key_loop_alerts）
+            var openAlertDocs = await keyLoopAlerts.Find(Builders<BsonDocument>.Filter.And(
+                    Builders<BsonDocument>.Filter.Eq("TenantId", access.TenantId),
+                    Builders<BsonDocument>.Filter.Eq("Status", "open")))
+                .Sort(Builders<BsonDocument>.Sort.Descending("UpdatedAt"))
+                .Limit(20)
+                .ToListAsync(ct);
+
+            foreach (var alertDoc in openAlertDocs)
+            {
+                var targetType = alertDoc.GetStringOrEmpty("TargetType");
+                var targetId = alertDoc.GetStringOrEmpty("TargetId");
+                if (targetType == "platform" && alertedPlatformIds.Contains(targetId))
+                {
+                    continue;
+                }
+
+                var targetName = alertDoc.AsNullableString("TargetName")?.Trim();
+                if (string.IsNullOrWhiteSpace(targetName)) targetName = targetId;
+                var kind = alertDoc.GetStringOrEmpty("Kind");
+                var consecutive = alertDoc.AsNullableLong("ConsecutiveFailures") ?? 2L;
+                var reasonText = alertDoc.AsNullableString("Text")?.Trim() ?? "健康探测未通过";
+                var updatedAt = alertDoc.AsNullableUtcDateTime("UpdatedAt");
+                var actionUrl = targetType == "model"
+                    ? $"/models?open={Uri.EscapeDataString(targetId)}&tab=test"
+                    : targetType == "exchange"
+                        ? "/platforms?view=exchange&kind=exchange"
+                        : $"/platforms?open=replace-{Uri.EscapeDataString(targetId)}";
+                var alertTitle = kind == "model-probe"
+                    ? $"{targetName} 定时探测连续失败"
+                    : $"{targetName} 密钥巡检连续失败";
+
+                todoCandidates.Add(new OverviewTodoCandidate(
+                    Tone: "err",
+                    CategoryOrder: 1,
+                    ImpactScore: Math.Max(60L, consecutive * 20L),
+                    Title: alertTitle,
+                    Desc: $"连续 {consecutive} 次未通过：{reasonText}",
+                    When: OverviewConsolePolicy.FormatRelativeWhen(updatedAt, nowUtc),
+                    To: actionUrl));
+            }
+
             // 待办 (2)：上游近期限流或调用失败激增
-            var failureTodo = EvaluateFailureOrRateLimitTodo(parsedCurrent, alertedPlatformIds, nowUtc);
+            var failureTodo = EvaluateFailureOrRateLimitTodo(
+                currentAcc.Total,
+                currentAcc.PlatformStatsById,
+                alertedPlatformIds,
+                nowUtc);
             if (failureTodo is not null)
                 todoCandidates.Add(failureTodo);
 
@@ -321,10 +361,10 @@ public static class OverviewConsoleEndpoints
             if (enabledUnpricedModels > 0)
             {
                 string unpricedDesc;
-                if (parsedCurrent.Count > 0 && unpricedCount > 0)
+                if (currentAcc.Total > 0 && currentAcc.UnpricedCount > 0)
                 {
                     var unpricedPct = Math.Clamp(
-                        (int)Math.Round(unpricedCount * 100m / parsedCurrent.Count, MidpointRounding.AwayFromZero),
+                        (int)Math.Round(currentAcc.UnpricedCount * 100m / currentAcc.Total, MidpointRounding.AwayFromZero),
                         1,
                         100);
                     unpricedDesc = $"{unpricedPct}% 的调用费用无法估算";
@@ -337,7 +377,7 @@ public static class OverviewConsoleEndpoints
                 todoCandidates.Add(new OverviewTodoCandidate(
                     Tone: "warn",
                     CategoryOrder: 3,
-                    ImpactScore: Math.Max(enabledUnpricedModels, unpricedCount),
+                    ImpactScore: Math.Max(enabledUnpricedModels, currentAcc.UnpricedCount),
                     Title: $"{enabledUnpricedModels} 个启用型号未定价",
                     Desc: unpricedDesc,
                     When: "持续",
@@ -387,9 +427,8 @@ public static class OverviewConsoleEndpoints
 
             var todos = OverviewConsolePolicy.SelectTopTodos(todoCandidates, maxItems: 3);
 
-            var unhealthyUpstreamCount = upstreams.Count(u => !u.Ok);
-            var gatewayOk = unhealthyUpstreamCount == 0;
-            var statusText = gatewayOk ? "网关运行正常" : $"{unhealthyUpstreamCount} 个上游需处理";
+            var gatewayOk = totalUnhealthyUpstreams == 0;
+            var statusText = gatewayOk ? "网关运行正常" : $"{totalUnhealthyUpstreams} 个上游需处理";
             var versionText = FormatVersion(gitCommit);
 
             var health = new OverviewHealthDto(
@@ -522,142 +561,309 @@ public static class OverviewConsoleEndpoints
             ServiceKeyPrefix: d.AsNullableString("ServiceKeyPrefix")?.Trim());
     }
 
-    private static List<OverviewKpiDto> BuildKpis(
-        IReadOnlyList<LogSample> current,
-        IReadOnlyList<LogSample> previous,
-        OverviewRangeSpec spec,
-        DateTime fromUtc,
-        DateTime toUtc)
+    /// <summary>
+    /// 有界蓄水池采样器：样本数 <= capacity 时保留 100% 精确样本，超出超大流量时按 Algorithm R 等概率保留 capacity 个耗时值，避免无界内存增长。
+    /// </summary>
+    private sealed class DurationReservoir(int capacity)
     {
-        var bucketCount = spec.SparkBuckets;
-        var totalTicks = Math.Max(1L, (toUtc - fromUtc).Ticks);
+        private readonly List<long> _values = new();
+        private long _seen;
+        private uint _rng = 0x9E3779B9u;
 
-        var buckets = Enumerable.Range(0, bucketCount).Select(_ => new List<LogSample>()).ToArray();
-        foreach (var item in current)
+        public void Add(long durationMs)
         {
-            var idx = ResolveBucketIndex(item.StartedAtUtc, fromUtc, totalTicks, bucketCount);
-            buckets[idx].Add(item);
-        }
-
-        var curTotal = current.LongCount();
-        var prevTotal = previous.LongCount();
-        var curSucceeded = current.LongCount(x => x.Status == "succeeded");
-        var prevSucceeded = previous.LongCount(x => x.Status == "succeeded");
-
-        var curDurations = current.Where(x => x.DurationMs is >= 0).Select(x => x.DurationMs!.Value).OrderBy(x => x).ToList();
-        var prevDurations = previous.Where(x => x.DurationMs is >= 0).Select(x => x.DurationMs!.Value).OrderBy(x => x).ToList();
-        var curP95 = OverviewConsolePolicy.Percentile95(curDurations);
-        var prevP95 = OverviewConsolePolicy.Percentile95(prevDurations);
-
-        var curIdentities = current
-            .Where(x => !string.IsNullOrWhiteSpace(x.RawUserId))
-            .Select(x => x.RawUserId!)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Count();
-        var prevIdentities = previous
-            .Where(x => !string.IsNullOrWhiteSpace(x.RawUserId))
-            .Select(x => x.RawUserId!)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Count();
-        var curCallers = current
-            .Where(x => !string.IsNullOrWhiteSpace(x.CallerCode))
-            .Select(x => x.CallerCode!)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Count();
-
-        var curTokens = current.Sum(x => x.TotalTokens);
-        var prevTokens = previous.Sum(x => x.TotalTokens);
-        var cacheSavings = current.Sum(x => x.CacheSavingsUsd);
-
-        var curPriced = current.Where(x => x.CostStatus == OverviewConsolePolicy.CostStatusPriced && x.UsdAmount is not null).ToList();
-        var prevPriced = previous.Where(x => x.CostStatus == OverviewConsolePolicy.CostStatusPriced && x.UsdAmount is not null).ToList();
-        var curUsd = curPriced.Sum(x => x.UsdAmount!.Value);
-        var prevUsd = prevPriced.Sum(x => x.UsdAmount!.Value);
-
-        var reqSeries = buckets.Select(b => (double)b.Count).ToList();
-
-        var fallbackSuccRate = curTotal > 0 ? Math.Round(curSucceeded * 100.0 / curTotal, 1) : 100.0;
-        var lastSuccRate = fallbackSuccRate;
-        var succSeries = new List<double>(bucketCount);
-        foreach (var b in buckets)
-        {
-            if (b.Count > 0)
+            _seen++;
+            if (_values.Count < capacity)
             {
-                lastSuccRate = Math.Round(b.Count(x => x.Status == "succeeded") * 100.0 / b.Count, 1);
+                _values.Add(durationMs);
+                return;
             }
-            succSeries.Add(lastSuccRate);
-        }
-
-        var fallbackP95Sec = curP95 is not null ? Math.Round(curP95.Value / 1000.0, 2) : 0.0;
-        var lastP95Sec = fallbackP95Sec;
-        var p95Series = new List<double>(bucketCount);
-        foreach (var b in buckets)
-        {
-            var durs = b.Where(x => x.DurationMs is >= 0).Select(x => x.DurationMs!.Value).OrderBy(x => x).ToList();
-            var bp95 = OverviewConsolePolicy.Percentile95(durs);
-            if (bp95 is not null)
+            // xorshift32 确定性无锁采样
+            _rng ^= _rng << 13;
+            _rng ^= _rng >> 17;
+            _rng ^= _rng << 5;
+            var slot = (long)(_rng % (ulong)_seen);
+            if (slot < capacity)
             {
-                lastP95Sec = Math.Round(bp95.Value / 1000.0, 2);
+                _values[(int)slot] = durationMs;
             }
-            p95Series.Add(lastP95Sec);
         }
 
-        var idSeries = buckets
-            .Select(b => (double)b.Where(x => !string.IsNullOrWhiteSpace(x.RawUserId))
-                .Select(x => x.RawUserId!)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Count())
-            .ToList();
-
-        var tokSeries = buckets.Select(b => (double)b.Sum(x => x.TotalTokens)).ToList();
-        var costSeries = buckets
-            .Select(b => (double)b.Where(x => x.CostStatus == OverviewConsolePolicy.CostStatusPriced && x.UsdAmount is not null)
-                .Sum(x => x.UsdAmount!.Value))
-            .ToList();
-
-        return
-        [
-            OverviewConsolePolicy.ComputeRequestKpi(curTotal, prevTotal, spec.PeriodLabel, reqSeries),
-            OverviewConsolePolicy.ComputeSuccessRateKpi(curTotal, curSucceeded, prevTotal, prevSucceeded, spec.PeriodLabel, succSeries),
-            OverviewConsolePolicy.ComputeP95Kpi(curP95, prevP95, spec.PeriodLabel, p95Series),
-            OverviewConsolePolicy.ComputeIdentityKpi(curIdentities, curCallers, prevIdentities, spec.PeriodLabel, idSeries),
-            OverviewConsolePolicy.ComputeTokenKpi(curTokens, prevTokens, cacheSavings, spec.PeriodLabel, tokSeries),
-            OverviewConsolePolicy.ComputeCostKpi(curTotal, curPriced.Count, curUsd, prevPriced.Count, prevUsd, spec.PeriodLabel, costSeries),
-        ];
+        public long? ComputeP95()
+        {
+            if (_values.Count == 0) return null;
+            _values.Sort();
+            return OverviewConsolePolicy.Percentile95(_values);
+        }
     }
 
-    private static List<OverviewTrafficBucketDto> BuildTrafficBuckets(
-        IReadOnlyList<LogSample> current,
-        OverviewRangeSpec spec,
-        DateTime fromUtc,
-        DateTime toUtc)
+    public sealed class PlatformWindowStats
     {
-        var count = spec.TrafficBuckets;
-        var totalTicks = Math.Max(1L, (toUtc - fromUtc).Ticks);
-        var okCounts = new long[count];
-        var errCounts = new long[count];
+        public long TotalCalls { get; set; }
+        public long FailedCalls { get; set; }
+        public long RateLimitedCalls { get; set; }
+        public DateTime? LatestFailedAt { get; set; }
+        public Dictionary<string, long> FailedCallerCounts { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, long> RateLimitedPlatformNames { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
 
-        foreach (var item in current)
+    private sealed class PrevWindowAccumulator
+    {
+        public long Total { get; private set; }
+        public long Succeeded { get; private set; }
+        public long Tokens { get; private set; }
+        public int PricedCount { get; private set; }
+        public decimal Usd { get; private set; }
+        public HashSet<string> Identities { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public DurationReservoir Durations { get; } = new(WindowDurationReservoirCapacity);
+
+        public void Add(LogSample x)
         {
-            var idx = ResolveBucketIndex(item.StartedAtUtc, fromUtc, totalTicks, count);
-            if (item.Status == "succeeded")
-                okCounts[idx] += 1;
-            else if (item.Status == "failed")
-                errCounts[idx] += 1;
+            Total++;
+            if (x.Status == "succeeded") Succeeded++;
+            if (x.DurationMs is >= 0) Durations.Add(x.DurationMs.Value);
+            if (!string.IsNullOrWhiteSpace(x.RawUserId)) Identities.Add(x.RawUserId!);
+            Tokens += x.TotalTokens;
+            if (x.CostStatus == OverviewConsolePolicy.CostStatusPriced && x.UsdAmount is not null)
+            {
+                PricedCount++;
+                Usd += x.UsdAmount.Value;
+            }
+        }
+    }
+
+    private sealed class CurrentWindowAccumulator
+    {
+        private readonly DateTime _fromUtc;
+        private readonly long _totalTicks;
+        private readonly int _sparkBucketCount;
+        private readonly int _trafficBucketCount;
+        private readonly IReadOnlyDictionary<string, string> _keyNamesById;
+
+        private readonly long[] _sparkTotal;
+        private readonly long[] _sparkSucceeded;
+        private readonly long[] _sparkTokens;
+        private readonly decimal[] _sparkUsd;
+        private readonly HashSet<string>[] _sparkUsers;
+        private readonly DurationReservoir[] _sparkDurations;
+
+        private readonly long[] _trafficOk;
+        private readonly long[] _trafficErr;
+
+        private readonly Dictionary<string, long> _callerCounts = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, long> _modelCounts = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, long> _identityCounts = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, (string Label, long Count)> _keyCounts = new(StringComparer.OrdinalIgnoreCase);
+
+        public long Total { get; private set; }
+        public long Succeeded { get; private set; }
+        public long Tokens { get; private set; }
+        public decimal CacheSavings { get; private set; }
+        public long PricedCount { get; private set; }
+        public decimal Usd { get; private set; }
+        public long UnpricedCount { get; private set; }
+        public long UnreconciledCount { get; private set; }
+        public HashSet<string> Identities { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> Callers { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public DurationReservoir Durations { get; } = new(WindowDurationReservoirCapacity);
+        public Dictionary<string, PlatformWindowStats> PlatformStatsById { get; } = new(StringComparer.Ordinal);
+
+        public CurrentWindowAccumulator(
+            OverviewRangeSpec spec,
+            DateTime fromUtc,
+            DateTime toUtc,
+            IReadOnlyDictionary<string, string> keyNamesById)
+        {
+            _fromUtc = fromUtc;
+            _totalTicks = Math.Max(1L, (toUtc - fromUtc).Ticks);
+            _sparkBucketCount = spec.SparkBuckets;
+            _trafficBucketCount = spec.TrafficBuckets;
+            _keyNamesById = keyNamesById;
+
+            _sparkTotal = new long[_sparkBucketCount];
+            _sparkSucceeded = new long[_sparkBucketCount];
+            _sparkTokens = new long[_sparkBucketCount];
+            _sparkUsd = new decimal[_sparkBucketCount];
+            _sparkUsers = Enumerable.Range(0, _sparkBucketCount).Select(_ => new HashSet<string>(StringComparer.OrdinalIgnoreCase)).ToArray();
+            _sparkDurations = Enumerable.Range(0, _sparkBucketCount).Select(_ => new DurationReservoir(BucketDurationReservoirCapacity)).ToArray();
+
+            _trafficOk = new long[_trafficBucketCount];
+            _trafficErr = new long[_trafficBucketCount];
         }
 
-        var ChinaOffset = TimeSpan.FromHours(8);
-        var result = new List<OverviewTrafficBucketDto>(count);
-        for (var i = 0; i < count; i++)
+        public void Add(LogSample x)
         {
-            var bucketStart = fromUtc.AddTicks(totalTicks * i / count) + ChinaOffset;
-            var label = spec.Range == "24h"
-                ? bucketStart.ToString("HH:mm", CultureInfo.InvariantCulture)
-                : bucketStart.ToString("MM/dd", CultureInfo.InvariantCulture);
-            result.Add(new OverviewTrafficBucketDto(label, okCounts[i], errCounts[i]));
+            Total++;
+            var isOk = x.Status == "succeeded";
+            var isErr = x.Status == "failed";
+            if (isOk) Succeeded++;
+            if (x.DurationMs is >= 0) Durations.Add(x.DurationMs.Value);
+            if (!string.IsNullOrWhiteSpace(x.RawUserId)) Identities.Add(x.RawUserId!);
+            if (!string.IsNullOrWhiteSpace(x.CallerCode)) Callers.Add(x.CallerCode!);
+
+            Tokens += x.TotalTokens;
+            CacheSavings += x.CacheSavingsUsd;
+
+            var isPriced = x.CostStatus == OverviewConsolePolicy.CostStatusPriced;
+            if (isPriced)
+            {
+                PricedCount++;
+                if (x.UsdAmount is not null) Usd += x.UsdAmount.Value;
+            }
+            else if (x.CostStatus is OverviewConsolePolicy.CostStatusUnpriced or OverviewConsolePolicy.CostStatusStaleCurrency)
+            {
+                UnpricedCount++;
+            }
+
+            if (!string.Equals(x.ReconciliationStatus, "reconciled", StringComparison.OrdinalIgnoreCase))
+            {
+                UnreconciledCount++;
+            }
+
+            // Spark buckets
+            var sIdx = ResolveBucketIndex(x.StartedAtUtc, _fromUtc, _totalTicks, _sparkBucketCount);
+            _sparkTotal[sIdx]++;
+            if (isOk) _sparkSucceeded[sIdx]++;
+            if (x.DurationMs is >= 0) _sparkDurations[sIdx].Add(x.DurationMs.Value);
+            if (!string.IsNullOrWhiteSpace(x.RawUserId)) _sparkUsers[sIdx].Add(x.RawUserId!);
+            _sparkTokens[sIdx] += x.TotalTokens;
+            if (isPriced && x.UsdAmount is not null) _sparkUsd[sIdx] += x.UsdAmount.Value;
+
+            // Traffic buckets
+            var tIdx = ResolveBucketIndex(x.StartedAtUtc, _fromUtc, _totalTicks, _trafficBucketCount);
+            if (isOk) _trafficOk[tIdx]++;
+            else if (isErr) _trafficErr[tIdx]++;
+
+            // Four-dimensional distribution
+            if (!string.IsNullOrWhiteSpace(x.CallerCode))
+            {
+                _callerCounts[x.CallerCode!] = _callerCounts.GetValueOrDefault(x.CallerCode!) + 1;
+            }
+            if (!string.IsNullOrWhiteSpace(x.ModelName))
+            {
+                _modelCounts[x.ModelName!] = _modelCounts.GetValueOrDefault(x.ModelName!) + 1;
+            }
+            var maskedId = OverviewConsolePolicy.MaskIdentity(x.RawUserId);
+            if (!string.IsNullOrWhiteSpace(maskedId))
+            {
+                _identityCounts[maskedId!] = _identityCounts.GetValueOrDefault(maskedId!) + 1;
+            }
+            var keyBucket = ResolveKeyBucketLabel(x.ServiceKeyId, x.ServiceKeyPrefix, _keyNamesById);
+            if (!string.IsNullOrWhiteSpace(keyBucket.Key))
+            {
+                if (_keyCounts.TryGetValue(keyBucket.Key, out var existing))
+                    _keyCounts[keyBucket.Key] = (existing.Label, existing.Count + 1);
+                else
+                    _keyCounts[keyBucket.Key] = (keyBucket.Label, 1);
+            }
+
+            // Per-platform call & failure statistics (empty key for logs without PlatformId)
+            var pKey = x.PlatformId ?? string.Empty;
+            if (!PlatformStatsById.TryGetValue(pKey, out var pStats))
+            {
+                pStats = new PlatformWindowStats();
+                PlatformStatsById[pKey] = pStats;
+            }
+            pStats.TotalCalls++;
+            if (isErr)
+            {
+                pStats.FailedCalls++;
+                if (x.StartedAtUtc is not null && (pStats.LatestFailedAt is null || x.StartedAtUtc > pStats.LatestFailedAt))
+                {
+                    pStats.LatestFailedAt = x.StartedAtUtc;
+                }
+                if (!string.IsNullOrWhiteSpace(x.CallerCode))
+                {
+                    pStats.FailedCallerCounts[x.CallerCode!] = pStats.FailedCallerCounts.GetValueOrDefault(x.CallerCode!) + 1;
+                }
+                if (x.StatusCode == 429)
+                {
+                    pStats.RateLimitedCalls++;
+                    if (!string.IsNullOrWhiteSpace(x.PlatformName))
+                    {
+                        pStats.RateLimitedPlatformNames[x.PlatformName!] = pStats.RateLimitedPlatformNames.GetValueOrDefault(x.PlatformName!) + 1;
+                    }
+                }
+            }
         }
 
-        return result;
+        public List<OverviewKpiDto> BuildKpis(PrevWindowAccumulator prev, OverviewRangeSpec spec)
+        {
+            var curP95 = Durations.ComputeP95();
+            var prevP95 = prev.Durations.ComputeP95();
+
+            var reqSeries = _sparkTotal.Select(c => (double)c).ToList();
+
+            var fallbackSuccRate = Total > 0 ? Math.Round(Succeeded * 100.0 / Total, 1) : 100.0;
+            var lastSuccRate = fallbackSuccRate;
+            var succSeries = new List<double>(_sparkBucketCount);
+            for (var i = 0; i < _sparkBucketCount; i++)
+            {
+                if (_sparkTotal[i] > 0)
+                {
+                    lastSuccRate = Math.Round(_sparkSucceeded[i] * 100.0 / _sparkTotal[i], 1);
+                }
+                succSeries.Add(lastSuccRate);
+            }
+
+            var fallbackP95Sec = curP95 is not null ? Math.Round(curP95.Value / 1000.0, 2) : 0.0;
+            var lastP95Sec = fallbackP95Sec;
+            var p95Series = new List<double>(_sparkBucketCount);
+            for (var i = 0; i < _sparkBucketCount; i++)
+            {
+                var bp95 = _sparkDurations[i].ComputeP95();
+                if (bp95 is not null)
+                {
+                    lastP95Sec = Math.Round(bp95.Value / 1000.0, 2);
+                }
+                p95Series.Add(lastP95Sec);
+            }
+
+            var idSeries = _sparkUsers.Select(u => (double)u.Count).ToList();
+            var tokSeries = _sparkTokens.Select(t => (double)t).ToList();
+            var costSeries = _sparkUsd.Select(c => (double)c).ToList();
+
+            return
+            [
+                OverviewConsolePolicy.ComputeRequestKpi(Total, prev.Total, spec.PeriodLabel, reqSeries),
+                OverviewConsolePolicy.ComputeSuccessRateKpi(Total, Succeeded, prev.Total, prev.Succeeded, spec.PeriodLabel, succSeries),
+                OverviewConsolePolicy.ComputeP95Kpi(curP95, prevP95, spec.PeriodLabel, p95Series),
+                OverviewConsolePolicy.ComputeIdentityKpi(Identities.Count, Callers.Count, prev.Identities.Count, spec.PeriodLabel, idSeries),
+                OverviewConsolePolicy.ComputeTokenKpi(Tokens, prev.Tokens, CacheSavings, spec.PeriodLabel, tokSeries),
+                OverviewConsolePolicy.ComputeCostKpi(Total, (int)Math.Min(int.MaxValue, PricedCount), Usd, prev.PricedCount, prev.Usd, spec.PeriodLabel, costSeries),
+            ];
+        }
+
+        public List<OverviewTrafficBucketDto> BuildTrafficBuckets(OverviewRangeSpec spec, DateTime fromUtc, DateTime toUtc)
+        {
+            var count = _trafficBucketCount;
+            var totalTicks = Math.Max(1L, (toUtc - fromUtc).Ticks);
+            var chinaOffset = TimeSpan.FromHours(8);
+            var result = new List<OverviewTrafficBucketDto>(count);
+            for (var i = 0; i < count; i++)
+            {
+                var bucketStart = fromUtc.AddTicks(totalTicks * i / count) + chinaOffset;
+                var label = spec.Range == "24h"
+                    ? bucketStart.ToString("HH:mm", CultureInfo.InvariantCulture)
+                    : bucketStart.ToString("MM/dd", CultureInfo.InvariantCulture);
+                result.Add(new OverviewTrafficBucketDto(label, _trafficOk[i], _trafficErr[i]));
+            }
+            return result;
+        }
+
+        public OverviewDistributionDto BuildDistribution()
+        {
+            var callerGroups = _callerCounts.Select(kv => (Key: kv.Key, Label: kv.Key, Count: kv.Value));
+            var modelGroups = _modelCounts.Select(kv => (Key: kv.Key, Label: kv.Key, Count: kv.Value));
+            var identityGroups = _identityCounts.Select(kv => (Key: kv.Key, Label: kv.Key, Count: kv.Value));
+            var keyGroups = _keyCounts.Select(kv => (Key: kv.Key, Label: kv.Value.Label, Count: kv.Value.Count));
+
+            return new OverviewDistributionDto(
+                Caller: OverviewConsolePolicy.BuildDistribution(callerGroups, "个调用方", topCount: 3),
+                Model: OverviewConsolePolicy.BuildDistribution(modelGroups, "个型号", topCount: 3),
+                Identity: OverviewConsolePolicy.BuildDistribution(identityGroups, "个身份", topCount: 3),
+                Key: OverviewConsolePolicy.BuildDistribution(keyGroups, "把密钥", topCount: 3));
+        }
     }
 
     private static int ResolveBucketIndex(DateTime? timestampUtc, DateTime fromUtc, long totalTicks, int bucketCount)
@@ -692,23 +898,19 @@ public static class OverviewConsoleEndpoints
         return ("internal-or-untagged", "内部直连身份");
     }
 
-    private static (
+    public static (
         List<OverviewUpstreamHealthDto> Upstreams,
+        int TotalUnhealthyCount,
         List<OverviewTodoCandidate> Todos,
         HashSet<string> AlertedPlatformIds)
         EvaluateProvidersAndTodos(
             IReadOnlyList<BsonDocument> platformDocs,
-            IReadOnlyList<LogSample> currentLogs,
+            IReadOnlyDictionary<string, PlatformWindowStats> platformStatsById,
             IConfiguration config,
             DateTime nowUtc)
     {
         var todos = new List<OverviewTodoCandidate>();
         var alertedIds = new HashSet<string>(StringComparer.Ordinal);
-        var logsByPlatform = currentLogs
-            .Where(x => !string.IsNullOrWhiteSpace(x.PlatformId))
-            .GroupBy(x => x.PlatformId!, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
-
         var upstreamsWithCalls = new List<(OverviewUpstreamHealthDto Dto, long Calls)>();
 
         foreach (var doc in platformDocs)
@@ -728,9 +930,9 @@ public static class OverviewConsoleEndpoints
             }
 
             var (verifyState, verifyText, verifyHttpStatus, verifyAt, consecutiveFailures) = ReadKeyVerification(doc);
-            var platformLogs = logsByPlatform.GetValueOrDefault(id) ?? [];
-            var totalCalls = platformLogs.LongCount();
-            var failedCalls = platformLogs.LongCount(x => x.Status == "failed");
+            platformStatsById.TryGetValue(id, out var pStats);
+            var totalCalls = pStats?.TotalCalls ?? 0L;
+            var failedCalls = pStats?.FailedCalls ?? 0L;
 
             var isUnreadable = decryptState == "unreadable"
                 || string.Equals(verifyState, "unreadable", StringComparison.OrdinalIgnoreCase);
@@ -766,11 +968,9 @@ public static class OverviewConsoleEndpoints
                     descParts.Add($"HTTP {verifyHttpStatus}");
                 if (consecutiveFailures is > 1)
                     descParts.Add($"连续 {consecutiveFailures} 次失败");
-                var topCaller = platformLogs
-                    .Where(x => x.Status == "failed" && !string.IsNullOrWhiteSpace(x.CallerCode))
-                    .GroupBy(x => x.CallerCode!, StringComparer.OrdinalIgnoreCase)
-                    .OrderByDescending(g => g.Count())
-                    .Select(g => g.Key)
+                var topCaller = pStats?.FailedCallerCounts
+                    .OrderByDescending(kv => kv.Value)
+                    .Select(kv => kv.Key)
                     .FirstOrDefault();
                 if (!string.IsNullOrWhiteSpace(topCaller))
                     descParts.Add($"影响 {topCaller}");
@@ -786,6 +986,9 @@ public static class OverviewConsoleEndpoints
             }
         }
 
+        // 在 Take(8) 截断展示列表前先统计真实异常上游总数
+        var totalUnhealthyCount = upstreamsWithCalls.Count(x => !x.Dto.Ok);
+
         var orderedUpstreams = upstreamsWithCalls
             .OrderBy(x => x.Dto.Ok ? 1 : 0)
             .ThenByDescending(x => x.Calls)
@@ -794,7 +997,7 @@ public static class OverviewConsoleEndpoints
             .Select(x => x.Dto)
             .ToList();
 
-        return (orderedUpstreams, todos, alertedIds);
+        return (orderedUpstreams, totalUnhealthyCount, todos, alertedIds);
     }
 
     private static (string? State, string? Text, int? HttpStatus, DateTime? At, long? ConsecutiveFailures)
@@ -817,67 +1020,83 @@ public static class OverviewConsoleEndpoints
     }
 
     private static OverviewTodoCandidate? EvaluateFailureOrRateLimitTodo(
-        IReadOnlyList<LogSample> currentLogs,
+        long totalWindowCalls,
+        IReadOnlyDictionary<string, PlatformWindowStats> platformStatsById,
         IReadOnlySet<string> alertedPlatformIds,
         DateTime nowUtc)
     {
-        if (currentLogs.Count == 0) return null;
+        if (totalWindowCalls <= 0) return null;
 
-        var failed = currentLogs
-            .Where(x => x.Status == "failed" && (x.PlatformId is null || !alertedPlatformIds.Contains(x.PlatformId)))
-            .ToList();
-        if (failed.Count == 0) return null;
+        long failedCount = 0;
+        long rateLimitedCount = 0;
+        DateTime? latestFailedAt = null;
+        var callerCounts = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        var rateLimitedPlatforms = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
 
-        var rateLimited = failed.Where(x => x.StatusCode == 429).ToList();
-        var latestFailedAt = failed
-            .Where(x => x.StartedAtUtc is not null)
-            .Select(x => x.StartedAtUtc)
-            .OrderByDescending(x => x)
-            .FirstOrDefault();
-        var topCaller = failed
-            .Where(x => !string.IsNullOrWhiteSpace(x.CallerCode))
-            .GroupBy(x => x.CallerCode!, StringComparer.OrdinalIgnoreCase)
-            .OrderByDescending(g => g.Count())
-            .Select(g => g.Key)
-            .FirstOrDefault();
-
-        if (rateLimited.Count >= 3)
+        foreach (var (platformId, stats) in platformStatsById)
         {
-            var topPlatform = rateLimited
-                .Where(x => !string.IsNullOrWhiteSpace(x.PlatformName))
-                .GroupBy(x => x.PlatformName!, StringComparer.OrdinalIgnoreCase)
-                .OrderByDescending(g => g.Count())
-                .Select(g => g.Key)
+            if (platformId.Length > 0 && alertedPlatformIds.Contains(platformId))
+            {
+                continue;
+            }
+            failedCount += stats.FailedCalls;
+            rateLimitedCount += stats.RateLimitedCalls;
+            if (stats.LatestFailedAt is not null && (latestFailedAt is null || stats.LatestFailedAt > latestFailedAt))
+            {
+                latestFailedAt = stats.LatestFailedAt;
+            }
+            foreach (var (caller, cnt) in stats.FailedCallerCounts)
+            {
+                callerCounts[caller] = callerCounts.GetValueOrDefault(caller) + cnt;
+            }
+            foreach (var (pName, cnt) in stats.RateLimitedPlatformNames)
+            {
+                rateLimitedPlatforms[pName] = rateLimitedPlatforms.GetValueOrDefault(pName) + cnt;
+            }
+        }
+
+        if (failedCount == 0) return null;
+
+        var topCaller = callerCounts
+            .OrderByDescending(kv => kv.Value)
+            .Select(kv => kv.Key)
+            .FirstOrDefault();
+
+        if (rateLimitedCount >= 3)
+        {
+            var topPlatform = rateLimitedPlatforms
+                .OrderByDescending(kv => kv.Value)
+                .Select(kv => kv.Key)
                 .FirstOrDefault();
             var title = !string.IsNullOrWhiteSpace(topPlatform)
                 ? $"{topPlatform} 近期触发限流"
                 : "上游近期触发限流";
             var desc = !string.IsNullOrWhiteSpace(topCaller)
-                ? $"{rateLimited.Count} 次 429 限流，影响 {topCaller}"
-                : $"共观测到 {rateLimited.Count} 次 429 限流请求";
+                ? $"{rateLimitedCount} 次 429 限流，影响 {topCaller}"
+                : $"共观测到 {rateLimitedCount} 次 429 限流请求";
 
             return new OverviewTodoCandidate(
-                Tone: rateLimited.Count >= 20 ? "err" : "warn",
+                Tone: rateLimitedCount >= 20 ? "err" : "warn",
                 CategoryOrder: 2,
-                ImpactScore: rateLimited.Count,
+                ImpactScore: rateLimitedCount,
                 Title: title,
                 Desc: desc,
                 When: OverviewConsolePolicy.FormatRelativeWhen(latestFailedAt, nowUtc),
                 To: "/logs?status=failed");
         }
 
-        var failRate = failed.Count * 100.0 / currentLogs.Count;
-        if (failed.Count >= 5 || (failed.Count >= 3 && failRate >= 5.0))
+        var failRate = failedCount * 100.0 / totalWindowCalls;
+        if (failedCount >= 5 || (failedCount >= 3 && failRate >= 5.0))
         {
-            var tone = failRate >= 10.0 || failed.Count >= 20 ? "err" : "warn";
+            var tone = failRate >= 10.0 || failedCount >= 20 ? "err" : "warn";
             var desc = !string.IsNullOrWhiteSpace(topCaller)
-                ? $"{failed.Count} 次调用失败，影响 {topCaller}"
-                : $"当前范围共 {failed.Count} 次请求调用失败";
+                ? $"{failedCount} 次调用失败，影响 {topCaller}"
+                : $"当前范围共 {failedCount} 次请求调用失败";
 
             return new OverviewTodoCandidate(
                 Tone: tone,
                 CategoryOrder: 2,
-                ImpactScore: failed.Count,
+                ImpactScore: failedCount,
                 Title: "近期调用失败激增",
                 Desc: desc,
                 When: OverviewConsolePolicy.FormatRelativeWhen(latestFailedAt, nowUtc),
