@@ -115,6 +115,43 @@ describe('预览登录按钮的只读检查', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(8);
     expect(copies.stage).toHaveBeenCalledOnce();
   });
+
+  it('本地待传列表暂时不可读不会熔断其他审计，空列表恢复后清除诊断', async () => {
+    vi.useFakeTimers();
+    try {
+      const { open, copies, fetchImpl } = fixture();
+      copies.pending.mockRejectedValueOnce(new Error('not ready'));
+      const sink = open();
+      await sink.flush();
+      expect(sink.lastFailure()).toContain('读取待传记录');
+      expect(sink.breakerState()).toMatchObject({ consecutiveFailures: 0, open: false });
+      await vi.advanceTimersByTimeAsync(30_000);
+      await sink.flush();
+      expect(sink.lastFailure()).toBeNull();
+      expect(fetchImpl).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('多数写入超时拒绝本次检查，稍后只对已写入的记录补传', async () => {
+    vi.useFakeTimers();
+    try {
+      const { open, copies, rows } = fixture();
+      const sink = open();
+      await sink.flush();
+      const stage = copies.stage.getMockImplementation()!;
+      copies.stage.mockImplementationOnce(async row => {
+        await stage(row);
+        throw new Error('MongoOperationTimeoutError');
+      });
+      await expect(sink.recordImmediate(probe)).rejects.toThrow('MongoOperationTimeoutError');
+      expect(rows.size).toBe(1);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await sink.flush();
+      expect(copies.stage).toHaveBeenCalledOnce();
+      expect(copies.confirm).toHaveBeenCalledOnce();
+      expect(rows.size).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
 });
 
 describe('离机审计日志', () => {

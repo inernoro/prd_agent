@@ -24,16 +24,16 @@ describe('ServerEventLogStore query builder', () => {
       const copies = store.previewCopies!;
       const doc = await copies.stage({ category: 'system', severity: 'info', source: 'preview-login',
         action: 'preview.binding.response', requestId: 'request-id', details: { cookie: 'sensitive', challengeVerified: true } });
-      expect(collection.insertOne).toHaveBeenCalledWith(doc, { writeConcern: { w: 'majority', j: true } });
+      expect(collection.insertOne).toHaveBeenCalledWith(doc, { timeoutMS: 1200, writeConcern: { w: 'majority', j: true } });
       expect(doc.details).toEqual({ cookie: '[redacted]', challengeVerified: true, copyPending: true });
       await copies.pending();
       const filter = { operationTrigger: 'preview-login', source: 'preview-login',
         action: 'preview.binding.response', 'details.copyPending': true };
-      expect(collection.find).toHaveBeenCalledWith(filter);
+      expect(collection.find).toHaveBeenCalledWith(filter, { timeoutMS: 5000 });
       expect(cursor.limit).toHaveBeenCalledWith(16);
       await copies.confirm(doc._id);
       expect(collection.updateOne).toHaveBeenCalledWith({ ...filter, _id: doc._id },
-        { $unset: { 'details.copyPending': '' }, $currentDate: { 'details.copyVerifiedAt': true } });
+        { $unset: { 'details.copyPending': '' }, $currentDate: { 'details.copyVerifiedAt': true } }, { timeoutMS: 5000 });
       collection.updateOne.mockResolvedValueOnce({ matchedCount: 0 });
       await expect(copies.confirm(doc._id)).rejects.toThrow('未匹配');
     } finally {

@@ -413,18 +413,20 @@ export class ServerEventLogStore implements ServerEventLogSink {
       stage: async record => {
         const doc = this.buildDocument({ ...record, operationTrigger: filter.operationTrigger,
           details: { ...record.details, copyPending: true } });
-        await collection.insertOne(doc, { writeConcern: { w: 'majority', j: true } });
+        // Bound server selection, journal/majority acknowledgement and socket
+        // wait together. An ambiguous write must never enable the button.
+        await collection.insertOne(doc, { timeoutMS: 1200, writeConcern: { w: 'majority', j: true } });
         this.schedulePrune();
         return doc;
       },
       pending: async () => {
         if (!this.indexesReady) throw new Error('预览登录审计等待事件索引就绪');
-        return mongoReadMeter.read('server-history', collection.find(filter).sort({ ts: 1 }).limit(16));
+        return mongoReadMeter.read('server-history', collection.find(filter, { timeoutMS: 5000 }).sort({ ts: 1 }).limit(16));
       },
       confirm: async id => {
         const result = await collection.updateOne({ _id: id, ...filter }, {
           $unset: { 'details.copyPending': '' }, $currentDate: { 'details.copyVerifiedAt': true },
-        });
+        }, { timeoutMS: 5000 });
         if (!result.matchedCount) throw new Error('预览登录审计回执未匹配');
       },
     };

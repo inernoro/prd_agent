@@ -20,7 +20,7 @@ function copyFailure(progress: CopyProgress, error: unknown): string {
     : progress.stage === '长度和摘要核验' ? '远端长度或摘要不匹配'
     : name === 'TimeoutError' || name === 'AbortError' ? name
     : typeof code === 'number' && Number.isInteger(code) ? '错误码 ' + code
-    : /^Mongo(?:Server|Network|NetworkTimeout|ServerSelection|WriteConcern)Error$/.test(name) ? name
+    : /^Mongo(?:Server|Network|NetworkTimeout|OperationTimeout|ServerSelection|WriteConcern)Error$/.test(name) ? name
     : '未完成';
   return '预览登录审计副本 ' + progress.stage + ' ' + reason;
 }
@@ -240,6 +240,11 @@ export class OffHostAuditLogSink implements ServerEventLogSink {
         const doc = await this.previewStore.stage(record);
         this.previewQueue.push(doc);
         this.drainPreviewCopies(false);
+      } catch (error) {
+        // A write timeout may still leave a pending document. Recover the
+        // copy by ID later without retrying a one-time identity operation.
+        this.schedulePreviewRecovery();
+        throw error;
       } finally {
         this.staging--;
       }
@@ -318,16 +323,22 @@ export class OffHostAuditLogSink implements ServerEventLogSink {
             details: { stage: progress.stage, auditRequestId: progress.requestId } });
         }
       }
-      this.previewRetry = setTimeout(() => {
-        this.previewRetry = undefined;
-        this.drainPreviewCopies(true);
-      }, Math.max(30_000, this.nextRetryAt - this.now()));
-      this.previewRetry.unref();
+      this.schedulePreviewRecovery();
     }).finally(() => {
       this.previewWork = undefined;
       this.previewRecovering = false;
       if (this.previewQueue.length) this.drainPreviewCopies(false);
     });
+  }
+
+  private schedulePreviewRecovery(): void {
+    if (this.previewRetry) return;
+    this.previewRetry = setTimeout(() => {
+      this.previewRetry = undefined;
+      if (this.previewWork) this.schedulePreviewRecovery();
+      else this.drainPreviewCopies(true);
+    }, Math.max(30_000, this.nextRetryAt - this.now()));
+    this.previewRetry.unref();
   }
 
   findRecent(filter?: Parameters<NonNullable<ServerEventLogSink['findRecent']>>[0]): ReturnType<NonNullable<ServerEventLogSink['findRecent']>> {
