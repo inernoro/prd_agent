@@ -186,13 +186,18 @@ export function createDesignWorkspaceRouter(deps: {
       const fromGrp = req.body?.fromGroup ?? req.body?.from;
       const toGrp = req.body?.toGroup ?? req.body?.to;
       const dissGrp = req.body?.group ?? req.body?.name;
-      if (req.body?.type === 'folder.rename' && typeof fromGrp === 'string' && typeof toGrp === 'string') {
-        if (!info.reused) {
-          await boardService.renameGroupAcrossBoards(projectId, actor, fromGrp, toGrp);
-        }
-      } else if (req.body?.type === 'folder.dissolve' && typeof dissGrp === 'string') {
-        if (!info.reused) {
-          await boardService.renameGroupAcrossBoards(projectId, actor, dissGrp, null);
+      const srcFolder =
+        req.body?.type === 'folder.rename'
+          ? (typeof fromGrp === 'string' ? fromGrp.trim() : '')
+          : req.body?.type === 'folder.dissolve'
+            ? (typeof dissGrp === 'string' ? dissGrp.trim() : '')
+            : '';
+      if (srcFolder) {
+        const authoritativeWs = await deps.service.workspace(projectId, actor);
+        const aliases = authoritativeWs.libraryOrganization?.folderAliases ?? {};
+        const authoritativeTarget = Object.hasOwn(aliases, srcFolder) ? aliases[srcFolder] : srcFolder;
+        if (authoritativeTarget !== srcFolder) {
+          await boardService.renameGroupAcrossBoards(projectId, actor, srcFolder, authoritativeTarget);
         }
       } else if (
         (req.body?.type === 'team.rename' || req.body?.type === 'team.delete') &&
