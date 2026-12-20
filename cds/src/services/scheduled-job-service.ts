@@ -40,6 +40,7 @@ export interface ScheduledJobReleasePort {
 }
 
 export interface ScheduledJobServiceDeps {
+  onFailure?: (run: ScheduledJobRun) => void;
   stateService: StateService;
   shell: IShellExecutor;
   config: Pick<CdsConfig, 'masterPort' | 'repoRoot'>
@@ -586,6 +587,9 @@ export class ScheduledJobService {
   }
 
   private patchJobAfterRun(job: ScheduledJob, run: ScheduledJobRun): void {
+    if (run.status === 'failed') {
+      try { this.deps.onFailure?.(run); } catch { /* keep the original job outcome */ }
+    }
     const latest = this.deps.stateService.getScheduledJob(job.id);
     if (!latest) return;
     const latestPush = latest.lastPushRun || (run.trigger === 'push'
