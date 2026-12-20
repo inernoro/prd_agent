@@ -5600,7 +5600,7 @@ export function DesignBoardCanvas({
 
       {/* Dialog 7: Board Versions & Manual Rollback */}
       {panel === 'versions' && (
-        <BoardDialog open onOpenChange={open => !open && onOpenPanel('')}>
+        <BoardDialog open onOpenChange={open => { if (!open && !versionBusy) onOpenPanel(''); }}>
           <BoardDialogContent
             className="ep-dialog dw-board-dialog"
             data-testid="board-versions-dialog"
@@ -5721,7 +5721,7 @@ export function DesignBoardCanvas({
             </div>
 
             <footer className="dw-row justify-end">
-              <button type="button" className="ep-button" onClick={() => onOpenPanel('')}>
+              <button type="button" className="ep-button" disabled={versionBusy} onClick={() => onOpenPanel('')}>
                 关闭
               </button>
             </footer>
@@ -5731,7 +5731,7 @@ export function DesignBoardCanvas({
 
       {/* Dialog 8: Unified Local HTML/ZIP + MAP Web Hosting Direct Import */}
       {panel === 'import' && (
-        <BoardDialog open onOpenChange={open => !open && onOpenPanel('')}>
+        <BoardDialog open onOpenChange={open => { if (!open && !mapBusy) onOpenPanel(''); }}>
           <BoardDialogContent
             className="ep-dialog dw-board-dialog"
             data-testid="board-import-dialog"
@@ -5979,7 +5979,7 @@ export function DesignBoardCanvas({
             )}
 
             <footer className="dw-row justify-end">
-              <button type="button" className="ep-button" onClick={() => onOpenPanel('')}>
+              <button type="button" className="ep-button" disabled={mapBusy} onClick={() => onOpenPanel('')}>
                 关闭
               </button>
             </footer>

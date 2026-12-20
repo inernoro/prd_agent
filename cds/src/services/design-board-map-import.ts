@@ -1102,7 +1102,8 @@ export class DesignBoardMapImportService {
     if (action === 'import-pages' || action === 'import-share') {
       this.requirePersistentAuditSink();
       const explicitReqId = typeof body.requestId === 'string' && body.requestId.trim() ? body.requestId.trim().slice(0, 80) : '';
-      const idempotencyKey = explicitReqId ? `${projectId}:${actor.id}:${explicitReqId}` : '';
+      const targetBoardId = typeof body.boardId === 'string' && body.boardId.trim() ? body.boardId.trim() : '';
+      const idempotencyKey = explicitReqId && !targetBoardId ? `${projectId}:${actor.id}:${explicitReqId}` : '';
       const payloadFingerprint = explicitReqId
         ? createHash('sha256')
             .update(
@@ -1118,14 +1119,7 @@ export class DesignBoardMapImportService {
             )
             .digest('hex')
         : '';
-      if (idempotencyKey) {
-        const cached = this.recentReceipts.get(idempotencyKey);
-        if (cached) {
-          if (cached.fingerprint !== payloadFingerprint) {
-            rejectPlanning(409, 'board_request_conflict', '同一 requestId 不能用于不同的 MAP 导入请求参数');
-          }
-          return { ...structuredClone(cached.response), reused: true };
-        }
+      if (explicitReqId && targetBoardId) {
         const persisted = await boardService.findPersistedMapImportReceipt(
           projectId,
           actor,
@@ -1141,8 +1135,15 @@ export class DesignBoardMapImportService {
             board: persisted.board,
           };
         }
+      } else if (idempotencyKey) {
+        const cached = this.recentReceipts.get(idempotencyKey);
+        if (cached) {
+          if (cached.fingerprint !== payloadFingerprint) {
+            rejectPlanning(409, 'board_request_conflict', '同一 requestId 不能用于不同的 MAP 导入请求参数');
+          }
+          return { ...structuredClone(cached.response), reused: true };
+        }
       }
-      const targetBoardId = typeof body.boardId === 'string' && body.boardId.trim() ? body.boardId.trim() : '';
       const precheckedBoard = targetBoardId ? await boardService.get(projectId, actor, targetBoardId) : undefined;
       let frames: ImportedMapFrameDraft[] = [];
       let attemptSeq = 0;

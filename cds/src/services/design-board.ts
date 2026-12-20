@@ -1484,14 +1484,20 @@ export class DesignBoardService {
       sourceSiteId?: string;
     }>;
   } | null> {
+    const liveBoard = state.boards.get(result.boardId);
+    if (!liveBoard) {
+      rejectPlanning(404, 'board_not_found', `未找到自由画板 ${result.boardId}`);
+    }
     const historicalBoard = await this.readHistoricalCommitSnapshot(projectId, result.commitRevision);
-    const snapshotBoard = historicalBoard ?? state.boards.get(result.boardId);
-    if (!snapshotBoard) return null;
+    if (historicalBoard && historicalBoard.createdAt !== liveBoard!.createdAt) {
+      rejectPlanning(409, 'board_request_conflict', '原导入目标画板已被删除重建，请使用新的 requestId 重新导入');
+    }
+    const frameSourceBoard = historicalBoard ?? liveBoard!;
     const designs =
       knownDesigns ?? (this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : []);
-    const board = attachBoardDesignReferences([sanitizeBoardForClient(snapshotBoard)], designs)[0]!;
+    const board = attachBoardDesignReferences([sanitizeBoardForClient(liveBoard!)], designs)[0]!;
     const metaList = result.importedFrames ?? [];
-    const byId = new Map(snapshotBoard.frames.map(f => [f.id, f]));
+    const byId = new Map(frameSourceBoard.frames.map(f => [f.id, f]));
     const frames = metaList
       .map(meta => {
         const savedFrame = byId.get(meta.frameId);

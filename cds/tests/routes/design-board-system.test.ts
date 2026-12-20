@@ -3284,6 +3284,8 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       expect(replayedMultiFrames[0]!.html).toContain('MULTI_SHARE_MULTI-A_HTML');
       expect(replayedMultiFrames[1]!.html).toContain('MULTI_SHARE_MULTI-B_HTML');
       expect(JSON.stringify(replayedMultiFrames)).not.toContain('UNRELATED_LATER_FRAME');
+      // And replayed board reflects the live board (retaining frame 9z) rather than regressing to a stale snapshot!
+      expect((replayedMultiImport.board as DesignBoardEntry).frames.some(f => f.code === '9z')).toBe(true);
 
       // Client-supplied __persistedFingerprint cannot bypass update requestId conflict detection nor collide with map-import namespace
       await boardSvcA.update(projectId, inernoroSteward, multiTargetBoard.id, {
@@ -3351,6 +3353,53 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       expect(String(gwDetails.rawBodyPreview)).toMatch(/Bearer (?:\*\*\*\[masked\]\*\*\*|\[redacted\])/);
       expect(String(gwDetails.rawBodyPreview)).not.toContain('secret-gw-token-999');
       expect(String(gwDetails.snapshot)).toContain('Gateway route not configured');
+
+      // Deleting and recreating multiTargetBoard with the same ID rejects stale import replay with 409
+      await new Promise(resolve => setTimeout(resolve, 10));
+      await boardSvcA.remove(projectId, inernoroSteward, multiTargetBoard.id);
+      await boardSvcA.create(projectId, inernoroSteward, {
+        id: multiTargetBoard.id,
+        title: '同编号重建的新一代画板',
+      });
+      await expect(
+        importerB.execute(projectId, inernoroSteward, boardSvcB, {
+          requestId: 'req-multi-share-replay-1',
+          action: 'import-share',
+          shareUrl: `${mockMapOrigin}/s/wp/multi-share-tok`,
+          boardId: multiTargetBoard.id,
+        }),
+      ).rejects.toMatchObject({ status: 409, code: 'board_request_conflict' });
+
+      // mergeServerMetaIntoPendingDraft('import') preserves concurrent local edits while appending newly imported frames
+      const localEditedDraft: DesignBoardEntry = {
+        ...adminBoard,
+        title: '并发本地改名保留',
+        revision: 4,
+        frames: adminBoard.frames.map((f, idx) => (idx === 0 ? { ...f, x: 777, y: 555 } : f)),
+      };
+      const serverImportedSnapshot: DesignBoardEntry = {
+        ...adminBoard,
+        revision: 5,
+        frames: [
+          ...adminBoard.frames,
+          {
+            id: 'frame-m99',
+            code: 'M99',
+            title: '并发导入新画面',
+            file: 'm99.html',
+            x: 1200,
+            y: 80,
+            width: 1280,
+            height: 800,
+            html: '<main>M99</main>',
+          },
+        ],
+      };
+      const mergedConcurrent = mergeServerMetaIntoPendingDraft(localEditedDraft, serverImportedSnapshot, 'import', true);
+      expect(mergedConcurrent.title).toBe('并发本地改名保留');
+      expect(mergedConcurrent.revision).toBe(5);
+      expect(mergedConcurrent.frames[0]!.x).toBe(777);
+      expect(mergedConcurrent.frames.some(f => f.id === 'frame-m99')).toBe(true);
     } finally {
       await new Promise<void>(resolve => mockMapServer.close(() => resolve()));
     }
