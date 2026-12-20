@@ -71,6 +71,35 @@ it('练习题先供读者判断，配音讲稿与答案分别展开，普通讲�
   expect(script.open).toBe(false);
 });
 
+it('空练习不提供操作，尚未配对的题目和答案仍可读', async () => {
+  const examples = [
+    { question: '', answer: '' },
+    { question: '　', answer: '\n' },
+    { question: '哪一步需要确认？' },
+    { question: ' ', answer: '全部确认后才能关闭。' },
+    { question: '谁来关闭？', answer: '执行人。' },
+  ];
+  const lesson = chapters.map((ch, i) => ({ ...ch, practice: examples[i] }));
+  const content = JSON.stringify({ chapters: lesson, openQuestions: [] });
+  for (const draft of [true, false]) {
+    await act(async () => root.render(<InformationDeliveryWorkFile path="assets/delivery.json" content={content} draft={draft} />));
+    const sections = container.querySelectorAll('article > section');
+    expect(sections).toHaveLength(5);
+    for (const section of [sections[0], sections[1]]) {
+      expect(section.querySelector('h4, details')).toBeNull();
+      expect(section.textContent).toContain('资料 A');
+    }
+    expect(sections[2].textContent).toContain('哪一步需要确认？');
+    expect(sections[2].querySelector('details')).toBeNull();
+    expect(sections[3].textContent).toContain('全部确认后才能关闭。');
+    expect(sections[3].textContent).not.toContain('试一试');
+    expect(sections[3].querySelector('details')).toBeNull();
+    expect(sections[4].textContent).toContain('谁来关闭？');
+    expect(sections[4].querySelector('details p')?.textContent).toBe('执行人。');
+    expect(container.querySelectorAll('summary')).toHaveLength(1);
+  }
+});
+
 function archiveWithDecisions(texts: string[]) {
   const html = '<blockquote>第二个工作日关闭</blockquote><blockquote>提交当天关闭</blockquote>';
   vi.mocked(readInformationDeliveryArchive).mockResolvedValue({
@@ -301,7 +330,8 @@ it('下载完成后播放器解码出错时，可以从原章节重新打开', a
 
 it('音频第五章切视频时按视频的第五章定位，打开步骤后焦点落在同一章', async () => {
   const lesson = chapters.map((chapter, index) => index === 4
-    ? { ...chapter, practice: { question: '最后一步由谁关闭？', answer: '全部确认后由执行人关闭。' } } : chapter);
+    ? { ...chapter, practice: { question: '最后一步由谁关闭？', answer: '全部确认后由执行人关闭。' } }
+    : { ...chapter, practice: { question: '', answer: '' } });
   const video = chapters.map((c, n) => ({ ...c, start: n * 36, duration: 36, cues: [{ start: n * 36, offset: 0, length: 4 }] }));
   vi.mocked(readInformationDeliveryArchive).mockResolvedValue({
     success: true, error: null, data: {
@@ -315,6 +345,8 @@ it('音频第五章切视频时按视频的第五章定位，打开步骤后焦�
     await act(async () => button.click());
   };
   await click('打开音频讲解');
+  expect(container.textContent).toContain('查看本章步骤');
+  expect(container.textContent).not.toContain('查看本章步骤与练习');
   await click('第5章');
   await click('打开视频教程');
   const player = container.querySelector('video')!;

@@ -21,9 +21,10 @@ function asksDisposition(question: string, boundary: string): boolean {
   const citation = /^(?:(?:数量边界|提交数量)待裁定:)?(?:(?:《[^》]+》|[\w.-]+\.[a-z0-9]+|[\p{L}\d_-]+(?:说明|手册|规则|指南))(?:\((?:上传文件|知识库资料)\d+\))?(?:“”)?(?:段写|规定|写道)|原文(?:写|:|为))“”/iu;
   const label = compact(boundary);
   const direct = afterQuantityRule(text, label);
-  // 不把问号之后的适用范围当成一般说明丢弃。仅允许没有附加条件的影响提示。
-  if (direct && /[?。]./.test(direct) && !/^[^?。]+[?。](?:这|该决定)会改变执行人的(?:准备动作|提交方式)。?$/.test(direct)) return false;
-  const sentence = direct ?? cited.replace(citation, '');
+  // 只在匹配副本中略过无附加条件的影响说明。问号后还有适用范围时保留独立提醒。
+  const sentence = direct?.replace(/([?。])(?:这|该决定)会改变执行人的(?:准备|提交)(?:动作|方式)。?$/, '$1')
+    ?? cited.replace(citation, '');
+  if (direct && /[?。]./.test(sentence)) return false;
   // 只跳过无条件的数量主语。保留角色、资料范围和加急等限定，不能仅凭数字相同合并。
   const quantity = sentence.replace(/^(?:当|若|如果|在)/, '')
     .replace(/^(?:提交|归档)?(?:数量|总条数|条数|总量|总数)/, '');

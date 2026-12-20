@@ -1156,7 +1156,7 @@ function DeliveryMediaPreview({ storeId, runId, media, course, chapterControl, o
           if (player.current) setTime(player.current.currentTime);
           onReadChapter(index);
         }
-      }}>查看本章步骤{transcript.practice ? '与练习' : ''}</Button>}
+      }}>查看本章步骤{transcript.practice?.question ? '与练习' : ''}</Button>}
     {url && transcript && <details className="rounded-lg border border-token-subtle p-3 text-sm">
       <summary className="cursor-pointer py-3 md:py-1">本章讲稿与依据</summary>
       <p className="my-2">{transcript.narration}</p>
@@ -1202,6 +1202,16 @@ function parseCourse(content: string, draft = false): DeliveryCourse | null {
     const course = JSON.parse(content);
     if (!course || !Array.isArray(course.chapters) || !Array.isArray(course.openQuestions)) return null;
     const visible = (text: string) => draft ? draftCitation(text) : text;
+    // 普通章可能保留模板的空字段。只处理显示值，草稿中已写出的题目或答案单独保留。
+    const practiceText = (value: unknown) => {
+      const text = typeof value === 'string' ? visible(value) : '';
+      return text.trim() ? text : '';
+    };
+    const practice = (value?: { question?: unknown; answer?: unknown }) => {
+      const question = practiceText(value?.question);
+      const answer = practiceText(value?.answer);
+      return question || answer ? { question, answer } : undefined;
+    };
     const strings = (value: unknown): string[] => Array.isArray(value)
       ? value.filter((item): item is string => typeof item === 'string').map(visible) : [];
     return {
@@ -1210,8 +1220,7 @@ function parseCourse(content: string, draft = false): DeliveryCourse | null {
         practice?: { question?: unknown; answer?: unknown } } | null) => chapter && typeof chapter.title === 'string' && typeof chapter.narration === 'string'
         ? [{
             title: visible(chapter.title), narration: visible(chapter.narration), steps: strings(chapter.steps), basis: strings(chapter.basis),
-            practice: typeof chapter.practice?.question === 'string' && typeof chapter.practice.answer === 'string'
-              ? { question: visible(chapter.practice.question), answer: visible(chapter.practice.answer) } : undefined,
+            practice: practice(chapter.practice),
           }] : []),
     };
   } catch {
@@ -1239,7 +1248,7 @@ function CoursePreview({ content, onOpenSources, draft, questionsInForm, reading
     {course.chapters.map((chapter, index) => <section key={index}>
       <h3 tabIndex={-1} ref={reading?.index === index ? heading : undefined}
         className="scroll-mt-4 text-lg font-semibold">{chapter.title}</h3>
-      {chapter.practice && chapter.narration.trim() ===
+      {chapter.practice?.question && chapter.practice.answer && chapter.narration.trim() ===
         chapter.practice.question.trim() + '请先想一想。参考答案是，' + chapter.practice.answer.trim()
         ? <details className="my-2 text-sm">
           <summary className="cursor-pointer py-3 underline md:py-1">展开本章讲稿（含答案）</summary>
@@ -1256,9 +1265,12 @@ function CoursePreview({ content, onOpenSources, draft, questionsInForm, reading
             onClick={() => onOpenChapter(entry, index)}>{entry.format === 'audio' ? '本章音频' : '本章视频'}</button>)}
       </div>}
       {chapter.practice && <section className="mt-3 rounded-lg border border-token-subtle p-3 text-sm">
-        <h4 className="font-medium">试一试</h4>
-        <p className="my-2">{chapter.practice.question}</p>
-        <details><summary className="cursor-pointer py-3 md:py-1 underline">看参考答案</summary><p className="mt-2">{chapter.practice.answer}</p></details>
+        <h4 className="font-medium">{chapter.practice.question ? '试一试' : '参考答案'}</h4>
+        <p className="my-2">{chapter.practice.question || chapter.practice.answer}</p>
+        {chapter.practice.question && chapter.practice.answer && <details>
+          <summary className="cursor-pointer py-3 md:py-1 underline">看参考答案</summary>
+          <p className="mt-2">{chapter.practice.answer}</p>
+        </details>}
       </section>}
     </section>)}
   </article>;

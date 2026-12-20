@@ -6,6 +6,24 @@ const pending = '刚好等于 200 条时，执行人应采取什么行动？';
 const sides = '《归档操作说明》“提交数量”只规定少于 200 条可单包提交、超过 200 条需分包。';
 const counted = '《归档操作说明》“提交数量”仅规定归档条目少于 200 条时可单包提交、归档条目超过 200 条时需分包。';
 const choice = '归档条目恰好为 200 条时，是可单包提交还是需分包？';
+const totalQuestion = '《source-A》“提交数量”只说明少于 200 条可单包提交、超过 200 条需分包。提交总量恰好为 200 条时，应单包提交还是分包？';
+it('带可选与必须的完整处置问句后附行动影响，仍沿用原句', () => {
+  const question = counted + choice + '这会改变执行人的准备方式。';
+  expect(deliveryQuestions(['200 条'], [question])).toEqual([{ text: question, boundary: '200 条' }]);
+});
+it.each(['准备方式', '准备动作', '提交方式', '提交动作'])('末句只说明对执行人%s的影响，保留原句并合并提醒', impact => {
+  const question = totalQuestion + '这会改变执行人的' + impact + '。';
+  const deadline = '哪一条是当前生效的关闭时限？';
+  expect(deliveryQuestions(['200 条'], [deadline, question])).toEqual([
+    { text: deadline }, { text: question, boundary: '200 条' },
+  ]);
+});
+it.each(['仅限加急件。', '这会改变执行人的准备方式。仅限夜班。', '这会改变审核人的准备方式。'])(
+  '后文包含适用条件或角色变化，保留独立提醒 %s', suffix => {
+    const question = totalQuestion + suffix;
+    expect(deliveryQuestions(['200 条'], [question]).map(row => row.boundary)).toEqual(['200 条', undefined]);
+  },
+);
 it('保留原有时限冲突与带出处的数量问题，不额外问第二次等号', () => {
   const question = counted + choice;
   const deadline = '两份原文应采用哪个关闭时限？';
