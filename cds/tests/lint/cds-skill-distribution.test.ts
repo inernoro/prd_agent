@@ -1,0 +1,92 @@
+import { expect, it } from 'vitest';
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { once } from 'node:events';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import express from 'express';
+import { createBootstrapRouter } from '../../src/routes/bootstrap.js';
+import type { SkillProxy } from '../../src/services/skill-proxy.js';
+import { CDS_SKILL_KEYS } from '../../src/shared/agent-setup.js';
+
+const run = promisify(execFile);
+const sha = (value: Buffer | string) => createHash('sha256').update(value).digest('hex');
+
+// Guard the whole distribution contract. A Python-only fixture cannot catch drift between
+// the live archive, the metadata, the generated shell script and the checked-in installer.
+it('公开分发包、旧项目接入脚本和技能清单使用同一版本，保护已有工作区', async () => {
+  const repoRoot = path.resolve(process.cwd(), '..');
+  const cwd = await mkdtemp(path.join(tmpdir(), 'cds-skill-contract-'));
+  const app = express();
+  const seen: string[] = [];
+  app.use((req, _res, next) => {
+    if (req.headers.authorization || req.headers['x-ai-access-key']) seen.push(req.path);
+    next();
+  });
+  app.use('/api', createBootstrapRouter({ repoRoot, cdsUpstream: '', skillProxy: {} as SkillProxy }));
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const origin = 'http://127.0.0.1:' + (server.address() as import('node:net').AddressInfo).port;
+    const setup = '/api/agent/setup.json?target=system&skills=cds';
+    const metadata = await (await fetch(origin + setup)).json();
+    const receipt = 'cds/cli/cds-skill-manifest.json';
+    const source = JSON.parse(await readFile(path.join(repoRoot, '.claude/skills', receipt), 'utf8'));
+    expect(metadata.cliVersion).toBe(source.version);
+    expect(metadata.skillUpdate).toMatchObject({ protocol: 'cds-skill-update.v1', policy: 'reuse-existing',
+      installer: 'skills/cds/cli/skill_update.py', archive: '/api/skills/cds-pack/download' });
+    const bytes = await (await fetch(origin + metadata.skillUpdate.archive)).arrayBuffer();
+    expect(metadata.skillUpdate.sha256).toBe(sha(Buffer.from(bytes)));
+    for (const stage of ['connect', 'task']) {
+      const url = origin + '/api/agent/setup.md?target=existing&project=p&mission=design-publish&stage=' + stage;
+      const guide = await (await fetch(url)).text();
+      expect(guide).toContain('Agent 代办升级');
+      expect(guide).toContain('skillUpdate.sha256');
+      expect(guide).toContain('--bootstrap');
+      expect(guide).toContain('stale_cli');
+    }
+
+    const base = path.join(cwd, '.agents/skills');
+    const credentials = path.join(cwd, '.cds/credentials.json');
+    const oldAuth = JSON.stringify({ host: origin, projectId: 'p', projectKey: 'fixture-only' });
+    await mkdir(path.dirname(credentials));
+    await writeFile(credentials, oldAuth);
+    const files: Record<string, string> = {};
+    for (const name of CDS_SKILL_KEYS) {
+      await mkdir(path.join(base, name), { recursive: true });
+      await writeFile(path.join(base, name, 'SKILL.md'), name);
+      files[name + '/SKILL.md'] = sha(name);
+    }
+    const cli = 'cds/cli/cdscli.py';
+    const oldCli = 'VERSION = "0.27.23"';
+    await mkdir(path.join(base, 'cds/cli'));
+    await writeFile(path.join(base, cli), oldCli);
+    files[cli] = sha(oldCli);
+    await writeFile(path.join(base, receipt), JSON.stringify({ format: 'agent-skills',
+      version: '0.27.23', skills: CDS_SKILL_KEYS, files }));
+    await writeFile(path.join(base, 'cds/custom.md'), 'keep');
+    const script = await (await fetch(origin + '/api/bootstrap/cds-only')).text();
+    await writeFile(path.join(cwd, 'install.sh'), script);
+    const env = { PATH: process.env.PATH, NO_PROXY: '127.0.0.1', HOME: tmpdir() };
+    const launch = () => run('sh', ['install.sh'], { cwd, env, timeout: 15000 });
+    const doc = path.join(base, 'cds/SKILL.md');
+    await writeFile(doc, 'user changes');
+    await expect(launch()).rejects.toMatchObject({ stdout: expect.stringContaining('local-changes') });
+    expect(await readFile(doc, 'utf8')).toBe('user changes');
+    await writeFile(doc, 'cds');
+    expect(JSON.parse((await launch()).stdout).status).toBe('updated');
+    expect(JSON.parse((await launch()).stdout).status).toBe('current');
+    expect(JSON.parse(await readFile(path.join(base, receipt), 'utf8')).files).toEqual(source.files);
+    const result = await run('python3', [path.join(base, cli), '--version'], { cwd, env });
+    expect(result.stdout.trim()).toBe('cdscli ' + source.version);
+    expect(await readFile(credentials, 'utf8')).toBe(oldAuth);
+    expect(await readFile(path.join(base, 'cds/custom.md'), 'utf8')).toBe('keep');
+    expect(seen).toEqual([]);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    await rm(cwd, { recursive: true, force: true });
+  }
+}, 45000);
