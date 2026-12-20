@@ -1164,9 +1164,15 @@ function DeliveryMediaPreview({ storeId, runId, media, course, chapterControl, o
   </section>;
 }
 
+// 宽表的最小宽度不应撑开整列正文。仅给预览提供可被原稿覆盖的布局默认值。
+const tablePreviewStyle = `<style>@layer {
+  :where(body :is(main, section, article, aside, details, div, figure):has(table)) { min-inline-size: 0; }
+  :where(body :is(div, figure):has(> table:only-child)) { overflow-x: auto; }
+}</style>`;
+
 function DeliveryHtml({ content }: { content: string }) {
   return <iframe title="网页预览" className="block h-[60vh] min-h-96 w-full rounded-lg border border-token-subtle" sandbox=""
-    referrerPolicy="no-referrer" srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">${content}`} />;
+    referrerPolicy="no-referrer" srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">${tablePreviewStyle}${content}`} />;
 }
 
 export function InformationDeliveryWorkFile({ path, content, draft, questionsInForm }: {

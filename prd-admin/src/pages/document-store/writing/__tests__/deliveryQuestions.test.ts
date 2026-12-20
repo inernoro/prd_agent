@@ -4,6 +4,30 @@ import { deliveryQuestions, draftCitation } from '../deliveryQuestions';
 const cited = '数量边界待裁定：归档说明“提交数量”段写“少于 200 条可单包提交。超过 200 条需分包。”';
 const pending = '刚好等于 200 条时，执行人应采取什么行动？';
 const sides = '《归档操作说明》“提交数量”只规定少于 200 条可单包提交、超过 200 条需分包。';
+const counted = '《归档操作说明》“提交数量”仅规定归档条目少于 200 条时可单包提交、归档条目超过 200 条时需分包。';
+const choice = '归档条目恰好为 200 条时，是可单包提交还是需分包？';
+it('保留原有时限冲突与带出处的数量问题，不额外问第二次等号', () => {
+  const question = counted + choice;
+  const deadline = '两份原文应采用哪个关闭时限？';
+  expect(deliveryQuestions(['200 条'], [deadline, question])).toEqual([
+    { text: deadline }, { text: question, boundary: '200 条' },
+  ]);
+});
+it.each([
+  counted.replace('超过 200', '超过 300') + choice,
+  counted.replace('归档条目超过', '退件条目超过') + choice,
+  counted + '紧急' + choice,
+  counted + choice.replace('是可', '审核人是可'),
+  counted + choice.replace('需分包？', '需分包，限夜班？'),
+  counted + choice.replace('200 条', '200 份'),
+  counted + choice.replace('归档条目', '复核条目'),
+  counted + choice + '此问题只针对加急退件。',
+  counted + choice.replace('可单包提交还是需分包？', '单包还是分包？仅适用夜班。'),
+  '《归档操作说明》“提交数量”规定“少于100条可单包提交，超过100条需分包。”恰好200条时，是可单包提交还是需分包？',
+  '原文写“仅限夜班，少于200条可单包提交，超过200条需分包。”恰好200条时，是可单包提交还是需分包？',
+])('带主语的两侧条件或具体问题改变时保留原提示 %s', question => {
+  expect(deliveryQuestions(['200 条'], [question]).map(row => row.boundary)).toEqual(['200 条', undefined]);
+});
 it.each([
   sides + '归档包等于 200 条时，执行人应单包提交还是分包提交？这会改变执行人的准备动作。',
   sides.replace('规定', '说明') + '归档包恰好 200 条时，执行人应按单包提交还是分包提交，并应查哪处或找谁核实？',

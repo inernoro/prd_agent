@@ -4,9 +4,13 @@ const compact = (s: string) => s.normalize('NFKC').replace(/\s/g, '');
 
 // 只认同一段无附加条件的两侧规则。标题、大小两侧的数值和单位都要对应，不能跨资料猜测。
 function afterQuantityRule(text: string, label: string): string | undefined {
-  const rule = /^《[^》]+》“(?:提交数量|数量边界)”只(?:规定|说明)(?:少于|小于)(\d+(?:\.\d+)?\p{L}+)可单包提交[、,](?:超过|大于)(\d+(?:\.\d+)?\p{L}+)需分包。/u.exec(text);
-  if (!rule || rule[1] !== label || rule[2] !== label) return;
-  return text.slice(rule[0].length).replace(/^归档包/, '');
+  const rule = /^《[^》]+》“(?:提交数量|数量边界)”(?:只|仅)(?:规定|说明)(归档条目)?(?:少于|小于)(\d+(?:\.\d+)?\p{L}+)可单包提交[、,]\1(?:超过|大于)\2需分包。/u.exec(text);
+  if (!rule || (rule[2] !== label && rule[2] !== label + '时')) return;
+  const question = text.slice(rule[0].length);
+  const subject = rule[1];
+  if (!subject) return question.replace(/^归档包/, '');
+  // 引文重复指定了统计对象时，只有问句也指向同一对象才合并。
+  return question.startsWith(subject) ? question.slice(subject.length) : undefined;
 }
 
 function asksDisposition(question: string, boundary: string): boolean {
@@ -16,7 +20,10 @@ function asksDisposition(question: string, boundary: string): boolean {
   // 只剥离独立的引文格式，不能把引文前的“审核人处理退件时”等限制一起删除。
   const citation = /^(?:(?:数量边界|提交数量)待裁定:)?(?:(?:《[^》]+》|[\w.-]+\.[a-z0-9]+|[\p{L}\d_-]+(?:说明|手册|规则|指南))(?:\((?:上传文件|知识库资料)\d+\))?(?:“”)?(?:段写|规定|写道)|原文(?:写|:|为))“”/iu;
   const label = compact(boundary);
-  const sentence = afterQuantityRule(text, label) ?? cited.replace(citation, '');
+  const direct = afterQuantityRule(text, label);
+  // 不把问号之后的适用范围当成一般说明丢弃。仅允许没有附加条件的影响提示。
+  if (direct && /[?。]./.test(direct) && !/^[^?。]+[?。](?:这|该决定)会改变执行人的(?:准备动作|提交方式)。?$/.test(direct)) return false;
+  const sentence = direct ?? cited.replace(citation, '');
   // 只跳过无条件的数量主语。保留角色、资料范围和加急等限定，不能仅凭数字相同合并。
   const quantity = sentence.replace(/^(?:当|若|如果|在)/, '')
     .replace(/^(?:提交|归档)?(?:数量|总条数|条数|总量|总数)/, '');
@@ -26,6 +33,7 @@ function asksDisposition(question: string, boundary: string): boolean {
   if (!subject.startsWith(label)) return false;
   const action = subject.slice(label.length).replace(/^时?,?(?:执行人)?(?:应该|应|该|是)?/, '');
   return /^(?:(?:怎么|如何)(?:做|处理|提交|分包)|采取什么行动)(?:[。?]|$)/.test(action)
+    || (direct !== undefined && /^可单包提交还是需分包(?:提交)?[。?]?$/.test(action))
     || /^按?(?:单包|分包)(?:提交)?(?:还是|[、,或])(?:单包|分包)(?:提交)?(?:,还是采用其他处理|,并应查哪处或找谁核实)?(?:[。?]|$)/.test(action);
 }
 

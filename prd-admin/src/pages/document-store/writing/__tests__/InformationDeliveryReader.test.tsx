@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { writingMediaTimeReached } from '../writingView';
-import { InformationDeliveryReaderPage } from '../InformationDeliveryPage';
+import { InformationDeliveryReaderPage, InformationDeliveryWorkFile } from '../InformationDeliveryPage';
 import { readInformationDeliveryArchive, downloadInformationDeliveryMedia } from '@/services/real/webPages';
 
 vi.mock('@/services/real/webPages', () => ({
@@ -83,6 +83,20 @@ function archiveWithDecisions(texts: string[]) {
   });
   return html;
 }
+
+it('时限对照宽表只在表格容器内滚动，保留沙箱与原文件', async () => {
+  const html = '<!doctype html><main><div><table style="min-width:640px"><tr><td>关闭时限</td></tr></table></div></main>';
+  await act(async () => root.render(<InformationDeliveryWorkFile path="index.html" content={html} />));
+  const frame = container.querySelector('iframe')!;
+  expect(frame.getAttribute('sandbox')).toBe('');
+  expect(frame.getAttribute('referrerpolicy')).toBe('no-referrer');
+  expect(frame.srcdoc.endsWith(html)).toBe(true);
+  const prefix = frame.srcdoc.slice(0, -html.length);
+  expect(prefix).toContain("default-src 'none'");
+  expect(prefix).toMatch(/:has\(table\)[^{]*\{\s*min-inline-size:\s*0/);
+  expect(prefix).toMatch(/:has\(>\s*table:only-child\)[^{]*\{\s*overflow-x:\s*auto/);
+  expect(prefix).not.toMatch(/overflow[^:]*:\s*(hidden|clip)/);
+});
 
 it('已有归档在教程、音频和网页之前直接显示作者裁定，网页引文保持原样', async () => {
   const ruling = '以提交当天 16:00 前为准。16:00 整已超时，还要审核人明确批准并记录原因。';
