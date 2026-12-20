@@ -186,6 +186,19 @@ def test_known_clean_entry_follows_current_bundle_and_next_release(early, monkey
     saved = next((early.root / ".cds/skill-backups").glob("cds-bundle-*"))
     assert (saved / ".agents/skills" / up.CLI).read_bytes() == early.old
     assert (early.base / "cds/SKILL.md").read_bytes() == b"our instructions"
+    # A new shell may have neither CDS_HOST nor a project key. Discovery is
+    # anonymous, so the verified binding alone suffices, but a conflict stops it.
+    helper = early.managed / "skills" / up.HELPER
+    monkeypatch.delenv("CDS_HOST")
+    monkeypatch.delenv("AI_ACCESS_KEY")
+    early.requests.clear()
+    assert json.loads(run(sys.executable, helper, "--host", "https://other.example.org").stdout)["status"] == "binding-conflict"
+    assert not early.requests
+    assert json.loads(run(sys.executable, helper, "--bootstrap", "--host", early.origin).stdout)["status"] == "current"
+    assert json.loads(run(sys.executable, helper).stdout)["status"] == "current"
+    assert early.requests == [(up.DISCOVERY, None, None)] * 2
+    monkeypatch.setenv("CDS_HOST", early.origin)
+    monkeypatch.setenv("AI_ACCESS_KEY", KEY)
     early.version = "0.27.26"
     early.bundle = archive(package(early.version))
     early.sha = up.digest(early.bundle)

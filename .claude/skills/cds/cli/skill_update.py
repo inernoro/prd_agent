@@ -125,8 +125,8 @@ def bound_host(root, host, project, *, managed=False):
             saved = json.loads(file.read_bytes())
             require(canonical_origin(saved["host"]) == auth["host"]
                     and saved["projectId"] == auth["projectId"], "binding-conflict")
-        else:
-            require(os.environ.get("CDS_HOST"), "unbound")
+        # This verified, repository-scoped origin is only used for anonymous
+        # package reads. Explicit hosts are checked below, never set business auth.
     else:
         require(file.is_file(), "unbound")
         auth = json.loads(file.read_bytes())
