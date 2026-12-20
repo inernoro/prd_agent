@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -164,6 +165,26 @@ def test_checks_and_conflicting_bindings_do_not_install(site):
     assert not (site.root / ".cds/skill-backups").exists()
 
 
+def test_equivalent_hosts_are_still_bound_to_the_same_origin(site, monkeypatch):
+    install(site.base, package("0.27.24"))
+    origin = site.origin.replace("127.0.0.1", "localhost")
+    site.credentials.write_text(json.dumps({"host": origin, "projectId": "project-a", "projectKey": KEY}))
+    monkeypatch.setenv("NO_PROXY", "localhost")
+    monkeypatch.setenv("CDS_HOST", origin.split("://")[1])
+    assert up.update(bootstrap=True, host=origin + "/") == "updated"
+    assert site.requests == [(up.DISCOVERY, None, None), (up.ARCHIVE, None, None)]
+    site.credentials.write_text(json.dumps({"host": "https://CDS.example.org:443",
+                                            "projectId": "project-a", "projectKey": KEY}))
+    monkeypatch.setenv("CDS_HOST", "cds.example.org")
+    (site.root / ".cds/connection.json").write_text(json.dumps({"host": "https://cds.example.org/",
+                                                               "projectId": "project-a"}))
+    assert up.bound_host(site.root, "cds.example.org", None) == "https://cds.example.org"
+    with pytest.raises(up.Skip, match="binding-conflict"):
+        up.bound_host(site.root, "cds.example.org:444", None)
+    with pytest.raises(up.Skip, match="untrusted-host"):
+        up.bound_host(site.root, "http://localhost.example.org", None)
+
+
 def test_old_agent_without_updater_then_normal_cli_and_idempotent_reuse(site):
     old = package("0.27.23", legacy=True)
     install(site.base, old)
@@ -314,6 +335,56 @@ def test_mid_update_failure_restores_both_hosts(site, monkeypatch):
         up.update(bootstrap=True, host=site.origin)
     assert failed
     assert snapshot(site.base) == snapshot(peer) == before
+
+
+def test_sigterm_during_promotion_rolls_back_before_retry(site, monkeypatch):
+    before = package("0.27.24")
+    peer = site.root / ".claude/skills"
+    for base in (site.base, peer):
+        install(base, before)
+    real_replace = os.replace
+    interrupted = False
+    original = signal.getsignal(signal.SIGTERM)
+
+    def replace(source, target):
+        nonlocal interrupted
+        real_replace(source, target)
+        if not interrupted and target == site.base / up.CLI:
+            interrupted = True
+            assert callable(signal.getsignal(signal.SIGTERM))
+            signal.raise_signal(signal.SIGTERM)
+
+    monkeypatch.setattr(os, "replace", replace)
+    with pytest.raises(up.Skip, match="interrupted"):
+        up.update(bootstrap=True, host=site.origin)
+    assert interrupted and signal.getsignal(signal.SIGTERM) == original
+    assert snapshot(site.base) == snapshot(peer) == before
+    assert up.update(bootstrap=True, host=site.origin) == "updated"
+    assert snapshot(site.base) == snapshot(peer) == package(site.version)
+
+
+@pytest.mark.parametrize("blocked", ["busy", "restore-required"])
+def test_unfinished_upgrade_blocks_cli_and_preflight_even_offline(site, blocked):
+    install(site.base, package("0.27.24"))
+    private = site.root / ".cds"
+
+    def check():
+        result = subprocess.run([sys.executable, site.base / up.CLI, "project", "list"],
+                                capture_output=True, text=True, timeout=20)
+        assert result.returncode != 0
+        assert ("稍后重试" if blocked == "busy" else "pending") in json.loads(result.stdout)["error"]
+        if shutil.which("node"):
+            result = subprocess.run(["node", site.base / FRESH], capture_output=True, text=True, timeout=20)
+            assert result.returncode != 0 and json.loads(result.stdout.splitlines()[0])["reason"] == blocked
+        assert all(request[0] == up.DISCOVERY for request in site.requests)
+
+    if blocked == "busy":
+        with up.update_lock(private):
+            check()
+    else:
+        site.status = 503
+        install(private, {"skill-backups/pending": b"cds-bundle-interrupted\n"})
+        check()
 
 
 def test_symlink_guard_and_workspace_lock(site):

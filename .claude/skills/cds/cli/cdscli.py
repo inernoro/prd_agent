@@ -15430,14 +15430,22 @@ def _refresh_installed_skills(args: argparse.Namespace) -> None:
             command.extend(["--" + option, value])
     try:
         result = subprocess.run(command, capture_output=True, text=True)
+        if result.returncode and not result.stdout:
+            die("技能检查意外中断，本次操作尚未执行。请重试。")
         status = json.loads(result.stdout)["status"]
     except (OSError, ValueError, KeyError):
         return
+    if status == "busy":
+        die("另一个命令正在更新技能，本次操作尚未执行。请稍后重试。")
+    if status == "interrupted":
+        die("技能更新已中断并回退，本次操作尚未执行。请重试。")
     if status == "restore-required":
-        die("技能升级未能完整回退，已停止操作。请从 .cds/skill-backups 恢复原版后重试。")
+        die("技能更新未完成，已停止操作。请按 .cds/skill-backups/pending 指向的备份恢复原版，确认完整后移除 pending 并重试。")
     if status == "permission-required":
         print("[cdscli] 新版技能的授权范围有变化，已保留当前版本。请确认权限后再升级。", file=sys.stderr)
-    if status == "updated":
+    # A peer may have finished while this process was waiting for the lock.
+    if status == "updated" or (status == "current" and not re.search(
+            rf'^VERSION\s*=\s*"{re.escape(VERSION)}"', Path(__file__).read_text(encoding="utf-8"), re.M)):
         os.environ["_CDSCLI_REFRESHED"] = "1"
         original = sys.orig_argv[1:] if hasattr(sys, "orig_argv") else sys.argv
         os.execv(sys.executable, [sys.executable, *original])

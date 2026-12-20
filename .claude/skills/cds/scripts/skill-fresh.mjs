@@ -60,14 +60,17 @@ if (!process.env.CDSCLI_NO_AUTO_UPDATE && existsSync(updater)) {
     status = JSON.parse(output).status;
   } catch (error) {
     if (error.stdout?.includes('restore-required')) {
-      say(1, '技能升级未能完整回退。请从 .cds/skill-backups 恢复原版后重试。', { reason: 'restore-required' });
+      say(1, '技能更新未完成。请按 .cds/skill-backups/pending 指向的备份恢复原版，确认完整后移除 pending 并重试。', { reason: 'restore-required' });
     }
+    if (error.signal || error.status) say(1, '技能检查意外中断，请重试。', { reason: 'interrupted' });
   }
+  if (status === 'busy') say(1, '另一个命令正在更新技能，请稍后重试。', { reason: status });
+  if (status === 'interrupted') say(1, '技能更新已中断并回退，请重试。', { reason: status });
   if (status === 'updated') say(0, '已升级，请重新读取本次所需的技能，并用已有授权自检。', { skillDir, updated: true });
   if (status === 'current') say(0, '当前技能包已是最新版本。', { skillDir });
   if (status === 'permission-required') say(1, '请先确认新版授权范围。保留原版，不自动申请权限。', { reason: status });
   if (status === 'local-changes') say(0, '保留本地改动，跳过升级。', { reason: status, fresh: false });
-  if (['unavailable', 'busy', 'invalid-package'].includes(status)) {
+  if (['unavailable', 'invalid-package'].includes(status)) {
     say(0, '本次未升级，继续使用原版，下次自动重试。', { reason: status, fresh: false });
   }
 }
