@@ -137,16 +137,23 @@ public partial class InfraAgentSessionService
         return doc.RootElement.ValueKind == JsonValueKind.Object && GetBool(doc.RootElement, "ok");
     }
 
-    internal static void CheckPoolRejection(int status, string raw, bool deploy, InfraProjectRecovery? recovery)
+    internal static void CheckPoolRejection(int status, ProjectReceipt receipt, bool deploy, InfraProjectRecovery? recovery)
     {
         // 回收已受理后，CDS 状态查询偶尔返回空白 400。沿用有时限的只读核对，不重发回收。
-        if (!deploy && status == 400 && raw.Length == 0 && recovery is { Current: null, DeploymentRunId.Length: > 0 })
-            throw RecoveryPending(status);
+        if (!deploy && receipt.Missing)
+        {
+            if (recovery is { Current: null, DeploymentRunId: { } run } && Regex.IsMatch(run, @"\Adr_[0-9a-f]{24}\z"))
+                throw RecoveryPending(status);
+            if (recovery == null)
+                throw new InfraAgentSessionException("project_pool_no_response",
+                    "暂时无法核对专用容器状态，未发起回收。请稍后在原对话重试。", 503, status);
+        }
 
         if (status is 400 or 401 or 403 or 404 or 409 or 422 or 429)
         {
             throw new InfraAgentSessionException("project_pool_rejected", status switch
             {
+                400 when receipt.Missing => "没有收到容器操作的回执。请先刷新原对话，核对容器和草稿状态。",
                 401 or 403 => "CDS 拒绝了项目凭证，请管理员核对该项目的读取与部署权限。",
                 429 => "CDS 请求过于频繁，请稍后重试。",
                 409 => "CDS 暂时无法部署此服务，请核对正在进行的操作后重试。",
@@ -158,10 +165,27 @@ public partial class InfraAgentSessionService
     private async Task<PoolState> PoolRequest(InfraAgentSession s, (Uri Branch, string Profile, string Key) target,
         bool deploy, CancellationToken ct, InfraProjectRecovery? recovery = null)
     {
+        // 仅在回收前的只读检查退避。部署请求不重放，已受理的部署由原回执驱动状态核对。
+        for (var attempt = 0; ; attempt++)
+        {
+            try { return await PoolAttempt(s, target, deploy, ct, recovery, attempt); }
+            catch (InfraAgentSessionException ex) when (!deploy && recovery == null
+                && ex.ErrorCode == "project_pool_no_response" && ProjectRetryDelayMs(attempt) > 0)
+            {
+                await Task.Delay(ProjectRetryDelayMs(attempt), ct);
+            }
+        }
+    }
+
+    private async Task<PoolState> PoolAttempt(InfraAgentSession s, (Uri Branch, string Profile, string Key) target,
+        bool deploy, CancellationToken ct, InfraProjectRecovery? recovery, int attempt)
+    {
         var url = deploy ? new Uri(target.Branch.AbsoluteUri + "/deploy/" + target.Profile + "?force=1") : target.Branch;
         using var req = new HttpRequestMessage(deploy ? HttpMethod.Post : HttpMethod.Get, url);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", target.Key);
         if (deploy) req.Content = JsonContent.Create(new { });
+        if (attempt > 0) req.Headers.ConnectionClose = true;
+        ProjectReceipt? receipt = null;
         var started = DateTime.UtcNow;
         var raw = "";
         int? status = null;
@@ -183,6 +207,7 @@ public partial class InfraAgentSessionService
                     lines.Clear();
                     if (AcceptedDeployment(raw) is { } accepted)
                     {
+                        receipt = ProjectReceipt.Observe(response, raw);
                         result = "accepted/" + accepted;
                         return new("", accepted);
                     }
@@ -190,7 +215,8 @@ public partial class InfraAgentSessionService
                 }
             }
             else raw = await response.Content.ReadAsStringAsync(ct);
-            CheckPoolRejection(status.Value, raw, deploy, recovery);
+            receipt = ProjectReceipt.Observe(response, raw);
+            CheckPoolRejection(status.Value, receipt, deploy, recovery);
             if (!response.IsSuccessStatusCode || deploy && !RecycleCompleted(raw)) throw RecycleUnconfirmed();
             if (deploy) { result = "deployed"; return new(""); }
             var pool = ReadPool(raw, s.CdsProjectId, target.Branch.Segments.Last(), target.Profile, recovery);
@@ -207,7 +233,11 @@ public partial class InfraAgentSessionService
             result = ex.GetType().Name;
             throw deploy ? RecycleUnconfirmed() : DraftConflict("暂时无法从 CDS 核对项目容器，请稍后重试。");
         }
-        finally { await DocumentOperation(s, deploy ? "pool/deploy" : "pool/inspect", started, status, raw, result, recovery?.DeploymentRunId); }
+        finally
+        {
+            await DocumentOperation(s, deploy ? "pool/deploy" : "pool/inspect", started, status, raw, result,
+                recovery?.DeploymentRunId, new { attempt = attempt + 1, receipt });
+        }
     }
 
     private async Task CheckExclusivePoolAsync(InfraAgentSession s, CancellationToken ct)

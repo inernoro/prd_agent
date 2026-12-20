@@ -3228,7 +3228,7 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
         Func<NativeDelivery, Task>? nativeAudit = null)
     {
         var baseUrl = connection.PartnerBaseUrl.TrimEnd('/');
-        // 只对读取和有幂等键的请求重试一次入口返回的非协议 400。业务拒绝、限流和普通写操作不重放。
+        // 原生项目仅对无回执的空拒绝退避。其他连接保留原有策略，普通写操作不重放。
         var keyed = body is CdsAgentTurn { ClientMessageId.Length: > 0 } || !string.IsNullOrWhiteSpace(createAttemptId);
         for (var attempt = 0; ; attempt++)
         {
@@ -3241,6 +3241,7 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
                     ? new CdsAgentTurnContent(connection, turn)
                     : new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
             }
+            var delayMs = 0;
             var start = DateTime.UtcNow;
             HttpResponseMessage? response = null;
             try
@@ -3250,20 +3251,23 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
                 var text = await response.Content.ReadAsStringAsync(ct);
                 var status = (int)response.StatusCode;
                 var media = response.Content.Headers.ContentType?.MediaType;
-                // 原生单轮只接受已复现的无协议空拒绝。复用同一会话、消息标识、正文和已准备的票据。
-                var emptyRejection = status == 400 && media == null && text.Length == 0;
-                var retry = retryTransport && attempt == 0 && (nativeAudit == null || emptyRejection)
-                    && CanRepeatCdsTransport(method, keyed, status, media, text);
                 if (nativeAudit != null)
                 {
-                    await nativeAudit(new(attempt + 1, start, status, media, text, retry ? "retry_empty_rejection"
-                        : response.IsSuccessStatusCode ? "received" : "rejected"));
+                    var receipt = ProjectReceipt.Observe(response, text);
+                    if (retryTransport && receipt.Missing && (method == HttpMethod.Get ||
+                        method == HttpMethod.Post && body is CdsAgentTurn { Native: true } message
+                        && Regex.IsMatch(message.ClientMessageId, @"\A[A-Za-z0-9._:-]{8,128}\z")))
+                        delayMs = ProjectRetryDelayMs(attempt);
+
+                    await nativeAudit(new(attempt + 1, start, status, media, text, delayMs > 0 ? "retry_empty_rejection"
+                        : response.IsSuccessStatusCode ? "received" : "rejected", receipt, delayMs));
                     if (response.IsSuccessStatusCode) return response;
-                    if (emptyRejection && !retry)
-                        throw new InfraAgentSessionException("project_delivery_rejected",
-                            "项目消息未送达(project_delivery_rejected)：草稿已保留。请稍后刷新原对话，核对后再发送。",
-                            StatusCodes.Status502BadGateway, status);
+                    if (method == HttpMethod.Post && receipt.Missing && delayMs == 0) throw ProjectNotDelivered();
                 }
+                else if (retryTransport && attempt == 0 && CanRepeatCdsTransport(method, keyed, status, media, text))
+                    delayMs = 350;
+
+                var retry = delayMs > 0;
                 if (status == 400)
                     _logger.LogWarning("CDS request rejected connection={Id} method={Method} http={Status} media={Media} chars={Chars} sha256={Digest} retry={Retry}",
                         connection.Id, method.Method, status, media, text.Length,
@@ -3284,7 +3288,12 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
                 throw;
             }
             response.Dispose();
-            await Task.Delay(350, ct);
+            try { await Task.Delay(delayMs, ct); }
+            catch (OperationCanceledException) when (nativeAudit != null && method == HttpMethod.Post)
+            {
+                // 等待期间上一笔已经明确空拒绝，下一笔还未发出。不能把它挂到未决任务队列。
+                throw ProjectNotDelivered();
+            }
         }
     }
 
@@ -3347,26 +3356,13 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
             await PrepareProjectTurn(session, binding, executor, content, clientMessageId, recoveryCts.Token);
         else if (executor != null)
             throw ProjectAccessDenied();
-        async Task RecordDelivery(NativeDelivery delivery)
-        {
-            try
-            {
-                await DocumentOperation(session, "cds/messages", delivery.Start, delivery.Status, delivery.Body,
-                    delivery.Result, dispatch: new { clientMessageId, projectId, executor, delivery.Attempt, delivery.Media,
-                        method = "POST", timeoutMs = CdsCreateRecoveryTimeout.TotalMilliseconds });
-            }
-            catch (Exception ex)
-            {
-                // 记录异常不能改变这次授权的接单状态，更不能因此重发一轮。
-                _logger.LogError("原生项目消息送达审计失败 message={MessageId} attempt={Attempt} reason={Type}",
-                    clientMessageId, delivery.Attempt, ex.GetType().Name);
-            }
-        }
         return await SendPreparedCdsTurnAsync(connection, token, projectId,
-            new CdsAgentTurn(cdsSessionId, content, clientMessageId, Native: executor != null), RecordDelivery, recoveryCts.Token);
+            new CdsAgentTurn(cdsSessionId, content, clientMessageId, Native: executor != null),
+            delivery => RecordProjectDeliveryAsync(session, delivery, clientMessageId, executor), recoveryCts.Token);
     }
 
-    internal sealed record NativeDelivery(int Attempt, DateTime Start, int? Status, string? Media, string Body, string Result)
+    internal sealed record NativeDelivery(int Attempt, DateTime Start, int? Status, string? Media, string Body, string Result,
+        ProjectReceipt? Receipt = null, int DelayMs = 0)
     {
         public override string ToString() => $"CDS 消息送达 {Attempt} {Status} {Result}";
     }
