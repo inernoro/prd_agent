@@ -8,6 +8,47 @@ namespace PrdAgent.Api.Tests.Services;
 
 public sealed class InformationDeliveryTemplateTests
 {
+    [Theory]
+    [InlineData("", "", "", "", false)]
+    [InlineData("首次提交后在当天关闭。", "给首次操作的人写教程", "补充超时处理", "", false)]
+    [InlineData("跨时区值班。", "", "", "", true)]
+    [InlineData("各地按当地时间交接。", "", "", "", true)]
+    [InlineData("执行人以 UTC+8 为准。", "", "", "", true)]
+    [InlineData("纽约和上海两地接力。", "", "", "", true)]
+    [InlineData("上海执行人提交，伦敦审核人确认。", "", "", "", true)]
+    [InlineData("上海团队按上海时间 16:00 关闭，迪拜团队按迪拜时间 16:00 关闭。", "", "", "", true)]
+    [InlineData("上海和柏林协作交接。", "", "", "", true)]
+    [InlineData("", "请把文中日期和时间列清楚", "", "", false)]
+    [InlineData("按负责人所在地的时间截止。", "", "", "", true)]
+    [InlineData("", "给中美团队协作用", "", "", true)]
+    [InlineData("", "给跨时区协作团队", "", "", true)]
+    [InlineData("", "", "补充伦敦与东京两地协作", "", true)]
+    [InlineData("", "", "", "海外值班要求", true)]
+    public void WorkspaceChecksQuestionScopeAgainstMaterialAndAuthorOnly(
+        string source, string focus, string correction, string title, bool expected)
+    {
+        var template = InformationDeliveryTemplates.All.First();
+        var run = new DesignArtifactRun
+        {
+            Id = "delivery-context", UserId = "author", Operation = DesignArtifactOperations.Generate,
+            DeliveryTemplateId = template.Id, DeliverySessionContainers = true,
+            Instruction = template.BuildInstructions(focus),
+            UploadedSources = [new() { FileName = "规则.md", Content = "首次提交当天 16:00 前关闭任务。" + source }],
+            KnowledgeReferences = [new() { Title = title.Length > 0 ? title : "交接", Content = "执行人关闭。" }],
+        };
+        if (correction.Length > 0)
+        {
+            run.DeliveryCorrectionRevision = 1;
+            run.DeliveryCorrections = [new("first", 1, correction, DateTime.UtcNow)];
+        }
+        var package = DesignArtifactWorkspaceContract.BuildInputPackage(run, null);
+        var task = package.Files.Single(f => f.Path == "brief/task.json");
+        using var doc = JsonDocument.Parse(Convert.FromBase64String(task.ContentBase64));
+        var input = doc.RootElement.GetProperty("input");
+        Assert.Equal(expected, input.GetProperty("deliveryCourse").GetProperty("timeZoneContext").GetBoolean());
+        Assert.Contains("假设", input.GetProperty("userSupplied").GetProperty("instruction").GetString());
+    }
+
     [Fact]
     public void NarrationRemovesInStreamTagsOnlyAtProbedMp3PacketBoundaries()
     {

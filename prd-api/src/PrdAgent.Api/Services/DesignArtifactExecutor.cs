@@ -1442,6 +1442,7 @@ internal static class DesignArtifactPromptBuilder
                 ? (run.DeliveryCheckpoint == null
                     ? "Read the task and sources together. First write a short grounded course draft with sources and openQuestions to /workspace/assets/delivery.json in a separate tool call. Flag conflicts and uncovered boundaries."
                     : "Read the task, sources, author decisions, and /workspace/current/ first. Update /workspace/assets/delivery.json with the decisions and remaining openQuestions.")
+                    + " Before writing even the first draft, verify each question's premise against the sources or author's request. Preserve conflicting deadlines. Do not add or ask about hypothetical scenarios such as cross-zone work without evidence."
                     + (InformationDeliveryOutline.From(run, run.DeliveryTurnRevision) is { } plan
                         ? $" Write exactly {plan.Count} chapters. Read input.chapterPlan in brief/task.json. Use chapterPlan titles verbatim if given. Match every chapters[].title to a visible h2 in order. Reserve h2 for chapters only. Reopen and compare both files before returning."
                         : "")

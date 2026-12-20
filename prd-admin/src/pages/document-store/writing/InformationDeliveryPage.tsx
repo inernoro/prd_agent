@@ -335,7 +335,7 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
   const [fileState, setFileState] = useState<'reading' | 'ready' | 'unavailable'>('reading');
   const [files, setFiles] = useState<InformationDeliveryFile[]>([]);
   const [selectedFile, setSelectedFile] = useState('index.html');
-  const [preview, setPreview] = useState<{ path: string; resultHash?: string | null; text: string }>();
+  const [preview, setPreview] = useState<{ path: string; snapshot: string; text: string }>();
   const [fileError, setFileError] = useState('');
   const [fileRevision, setFileRevision] = useState(-1);
   const [correction, setCorrection] = useState('');
@@ -349,7 +349,7 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
   const restartKey = useRef<string>();
   const author = useAuthStore(state => state.user?.userId);
   const retrySlot = `map-information-delivery-retry:${author}:${storeId}:${runId}`;
-  const [courseText, setCourseText] = useState<string>();
+  const [course, setCourse] = useState<{ snapshot: string; text?: string; unavailable?: boolean }>();
   const hasRun = !!run;
 
   useEffect(() => {
@@ -418,7 +418,10 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
   const done = run?.status.toLowerCase() === 'done';
   // A Done notification can arrive before the bytes of the final file.
   const resultHash = done ? run?.deliveryResultHash : undefined;
-  const content = preview?.path === selectedFile && preview.resultHash === resultHash ? preview.text : undefined;
+  // 待答通知可能先于文件。只展示同一次读取的稿件，不能把旧稿问题升级为本轮正式待答。
+  const snapshot = JSON.stringify([runId, fileRevision, run?.deliveryCorrectionRevision, run?.deliveryWaitingSince, resultHash, reconnect]);
+  const content = preview?.path === selectedFile && preview.snapshot === snapshot ? preview.text : undefined;
+  const courseText = course?.snapshot === snapshot ? course.text : undefined;
   const failed = run?.status.toLowerCase() === 'error';
   const cancelled = run?.status.toLowerCase() === 'cancelled';
   const stopped = failed || cancelled;
@@ -454,6 +457,7 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
       setFileState('unavailable');
       setFileError(message);
       setPreview(undefined);
+      if (selectedFile === 'assets/delivery.json') setCourse(undefined);
       if (done) setFiles([]);
     };
     void readInformationDeliveryFiles(runId, selectedFile).then((result) => {
@@ -470,28 +474,32 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
       }
       setFileState('ready');
       setFiles(available);
-      if (selectedFile === 'assets/delivery.json') setCourseText(text ?? undefined);
-      setPreview(text ? { path: selectedFile, resultHash, text } : undefined);
+      if (selectedFile === 'assets/delivery.json') setCourse({ snapshot, text: text ?? undefined });
+      setPreview(text ? { path: selectedFile, snapshot, text } : undefined);
       if (available.length && !file) setSelectedFile(available[0].path);
     });
     return () => { active = false; };
-  }, [runId, selectedFile, done, resultHash, stopped, reconnect, fileRevision, hasRun, run?.deliveryWaitingSince]);
+  }, [runId, selectedFile, done, stopped, snapshot, hasRun]);
 
   const hasCourse = files.some(file => file.path === 'assets/delivery.json');
   useEffect(() => {
-    if (!hasCourse) { setCourseText(undefined); return; }
+    if (!hasCourse) { setCourse(undefined); return; }
     if (selectedFile === 'assets/delivery.json') return;
     const controller = new AbortController();
     void readInformationDeliveryFiles(runId, 'assets/delivery.json', controller.signal).then(result => {
-      if (!controller.signal.aborted) setCourseText(result.success ? result.data.content ?? undefined : undefined);
+      if (!controller.signal.aborted) setCourse(result.success
+        ? { snapshot, text: result.data.content ?? undefined }
+        : { snapshot, unavailable: true });
     });
     return () => controller.abort();
-  }, [runId, fileRevision, hasCourse, selectedFile, run?.deliveryWaitingSince, done, reconnect]);
+  }, [runId, snapshot, hasCourse, selectedFile, done]);
   const courseDraft = files.find(file => file.path === 'assets/delivery.json')?.draft;
   const courseQuestions = useMemo(() => courseText ? parseCourse(courseText, courseDraft)?.openQuestions ?? [] : [],
     [courseText, courseDraft]);
   const questions = deliveryQuestions(run?.deliveryPendingBoundaries ?? [], courseQuestions);
   const canCorrect = running && !run.deliveryCorrectionsClosedAt;
+  const questionError = canCorrect && run.deliveryWaitingSince && course?.snapshot === snapshot && course.unavailable
+    ? '本轮待答问题读取失败，请重连后核对' : '';
   const answerBoundary = (label: string) => {
     const prefix = `恰好 ${label} 时，`;
     setCorrection(value => value.includes(prefix) ? value : (value.trim() ? value.trim() + '\n' : '') + prefix);
@@ -619,7 +627,7 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
             {progressLog.map((entry, index) => <li key={`${index}-${entry.code}`}>{entry.message}</li>)}
           </ol>
         </details>}
-        {(error || fileError) && <div role="alert" className="mb-4 text-sm">{error || fileError} <Button variant="secondary" onClick={() => setReconnect((v) => v + 1)}>重连</Button></div>}
+        {(error || fileError || questionError) && <div role="alert" className="mb-4 text-sm">{error || fileError || questionError} <Button variant="secondary" onClick={() => setReconnect((v) => v + 1)}>重连</Button></div>}
         {!!run?.deliveryCorrections?.length && <ol aria-label="作者纠正" className="mb-4 grid gap-2">
           {run.deliveryCorrections.map((message) => <li key={message.id} className="rounded-lg border border-token-subtle p-3 text-sm">
             <span className="block text-xs text-token-secondary">
@@ -632,8 +640,8 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
           event.preventDefault();
           void sendCorrection();
         }}>
-          {!!questions.length && <section aria-label="待作者裁定" className="rounded-lg bg-token-nested p-3 text-sm">
-            <h3 className="mb-1 font-medium">请核对后补答</h3>
+          {!!questions.length && <section aria-label={run.deliveryWaitingSince ? '待作者裁定' : '草稿核对中'} className="rounded-lg bg-token-nested p-3 text-sm">
+            <h3 className="mb-1 font-medium">{run.deliveryWaitingSince ? '请核对后补答' : '正在核对草稿，可随时纠正'}</h3>
             <ol className="ml-5 list-decimal space-y-2">
               {questions.map(({ text, boundary }, index) => <li key={boundary ?? index}>
                 {text}

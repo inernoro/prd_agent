@@ -9,6 +9,25 @@ namespace PrdAgent.Api.Services;
 // 工作区预检可以指导修订，但不能代替交回时对冻结原件和当轮补答的核对。
 internal static partial class InformationDeliverySources
 {
+    // 有跨地区线索就留给作者判断。这里只限定追问的范围，不能据此补写时区或换算时刻。
+    [GeneratedRegex(@"时\s*区|時區|时差|夏令时|标准时间|当地|本地时间|所在地|北京时间|跨(?:国|境|区|地区)|海外|境外|国际|全球|(?:多|各|两|异)地"
+        + @"|(?<![a-z])(?:utc|gmt|[ecmp][ds]t|jst|bst|time[\s-]*zones?|local time)(?![a-z])|\d{1,2}:\d{2}(?::\d{2})?\s*(?:[+-]\d\d:?\d\d|Z\b)"
+        + @"|(?:按|以|采用|使用)\p{L}{2,10}时间|(?:中[美欧英日]|\p{L}{2,6}[与和、]\p{L}{2,6})(?:团队|交接|协作|合作|接力|联合)"
+        + @"|\p{L}{2,6}(?:执行人|团队|办公室|分部)[^。\n]{0,40}?[，,、]\p{L}{2,6}(?:审核人|执行人|团队|办公室|分部)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 500)]
+    private static partial Regex RegionalTime();
+
+    internal static bool HasTimeZoneContext(DesignArtifactRun run, InformationDeliveryCorrection[] corrections)
+    {
+        var marker = run.Instruction.IndexOf(InformationDeliveryTemplate.FocusMarker, StringComparison.Ordinal);
+        var focus = marker < 0 ? run.Instruction : run.Instruction[(marker + InformationDeliveryTemplate.FocusMarker.Length)..];
+        // 绝不把工作区自查指令中的反例、旧版草稿或模型写出的提问当作用户资料。
+        var evidence = run.KnowledgeReferences.SelectMany(k => new[] { k.Title, k.Content })
+            .Concat((run.UploadedSources ?? []).SelectMany(s => new[] { s.FileName, s.Content }))
+            .Append(focus).Concat(corrections.Select(c => c.Text));
+        return evidence.Any(s => !string.IsNullOrEmpty(s) && RegionalTime().IsMatch(s.Normalize(NormalizationForm.FormKC)));
+    }
+
     [GeneratedRegex(@"(?:记录|登记|记下|填写|填报|记载|注明)([\u4e00-\u9fff]{0,16}?)(?:时间|时刻|日期)", RegexOptions.CultureInvariant, 500)]
     private static partial Regex TimeLog();
 

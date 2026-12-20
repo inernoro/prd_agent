@@ -13,7 +13,7 @@ const answer = '恰好 200 条也要分包，每包必须少于 200 条。少于
 const merged = '提交数量恰好 200 条或超过 200 条时，必须分包。';
 const split = '恰好 200 条也要分包。超过 200 条需分包。';
 
-function check(t, html, { source = policy, correction = answer, previous, ids, link, step = '确认提交条件' } = {}) {
+function check(t, html, { source = policy, correction = answer, previous, ids, link, step = '确认提交条件', questions = [], timeZoneContext } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'map-check-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const write = (file, data) => fs.writeFileSync(path.join(root, file), data);
@@ -21,11 +21,11 @@ function check(t, html, { source = policy, correction = answer, previous, ids, l
   fs.copyFileSync(script, path.join(root, 'brief/check-delivery.cjs'));
   const expected = correction ? ['saved'] : [];
   write('brief/task.json', JSON.stringify({
-    input: { deliveryCourse: { expectedCorrectionIds: expected } },
+    input: { deliveryCourse: { expectedCorrectionIds: expected, timeZoneContext } },
     instruction: '补充收到 777 条私信。',
   }));
   write('assets/delivery.json', JSON.stringify({
-    openQuestions: [], appliedCorrections: ids ?? expected,
+    openQuestions: questions, appliedCorrections: ids ?? expected,
     chapters: [{ title: '条件', narration: '核对原文', steps: [step], basis: ['操作说明'],
       practice: { question: '先看什么？', answer: '提交条件' } }],
   }));
@@ -40,6 +40,29 @@ function check(t, html, { source = policy, correction = answer, previous, ids, l
   assert.ifError(result.error);
   return result;
 }
+
+test('只给出关闭时限时，先修正假设的跨时区追问，不能让草稿自行扩展范围', t => {
+  const question = '《归档交接说明》“时限与例外”未说明当天 16:00 采用何种时区。跨时区协作时，应按哪一时区判断关闭截止时间？';
+  const source = '执行人应在首次提交当天 16:00 前关闭归档任务。';
+  for (const item of [question, '16:00 按谁的时区计算？', '若跨时区办理，以谁的当地时间为准？', '如需跨时区，关闭时间如何换算？']) {
+    const result = check(t, '<p>关闭时限</p>', { source, correction: '', questions: [item],
+      previous: '<p>跨时区办理</p>', timeZoneContext: false });
+    assert.equal(result.status, 1, item);
+    assert.match(result.stderr, /跨时区/);
+    assert.doesNotMatch(result.stderr, /归档交接说明/);
+  }
+  assert.equal(check(t, '<p>关闭时限</p>', { questions: [question], timeZoneContext: true }).status, 0);
+  assert.equal(check(t, '<p>关闭时限</p>', { questions: [question] }).status, 0);
+});
+
+test('时区假设与有原文依据的待答事项分别核对，不代作者回答或去掉未决问题', t => {
+  const real = ['两份原文分别要求首次提交当天和第二个工作日关闭，应按哪个时限执行？', '恰好 200 条时应如何处理？'];
+  assert.equal(check(t, '<p>待裁定</p>', { questions: real, timeZoneContext: false }).status, 0);
+  const review = check(t, '<p>待裁定</p>', { questions: [...real, '若跨时区协作，按何处时间？'], timeZoneContext: false });
+  assert.equal(review.status, 1);
+  assert.match(review.stderr, /第 3 项/);
+  assert.match(review.stderr, /保留/);
+});
 
 test('时限和记录原因不授权新增记时动作，不能从上版草稿自证', t => {
   const step = '执行人与审核人记录首次提交时间。';

@@ -3,6 +3,27 @@ import { deliveryQuestions, draftCitation } from '../deliveryQuestions';
 
 const cited = '数量边界待裁定：归档说明“提交数量”段写“少于 200 条可单包提交。超过 200 条需分包。”';
 const pending = '刚好等于 200 条时，执行人应采取什么行动？';
+const sides = '《归档操作说明》“提交数量”只规定少于 200 条可单包提交、超过 200 条需分包。';
+it.each([
+  sides + '归档包等于 200 条时，执行人应单包提交还是分包提交？这会改变执行人的准备动作。',
+  sides.replace('规定', '说明') + '归档包恰好 200 条时，执行人应按单包提交还是分包提交，并应查哪处或找谁核实？',
+  sides.replace('、', '，') + '归档包正好 200 条时，执行人应单包提交还是分包？该决定会改变执行人的提交方式。',
+])('两侧原文紧接等值处置问题时只去掉通用提醒，保留原句、来源和追问 %s', q => {
+  expect(deliveryQuestions(['200 条'], [q, '哪个关闭时限适用？'])).toEqual([
+    { text: q, boundary: '200 条' }, { text: '哪个关闭时限适用？' },
+  ]);
+});
+it.each([
+  sides + '仅夜班归档包等于 200 条时，执行人应单包提交还是分包提交？',
+  sides + '归档包等于 200 条时，审核人应单包提交还是分包提交？',
+  sides + '归档包等于 200 条时，执行人应单包提交还是分包提交，仅限退件？',
+  sides.replace('超过 200', '超过 300') + '归档包等于 200 条时，执行人应单包提交还是分包？',
+  sides.replace('少于 200 条', '少于 200 人') + '归档包等于 200 条时，执行人应单包提交还是分包？',
+  sides.replace('提交数量', '退件') + '归档包等于 200 条时，执行人应单包提交还是分包？',
+  sides + '归档包等于 200 条款时，执行人应单包提交还是分包？',
+])('两侧阈值或适用条件不相同，保留通用提醒与具体问题 %s', q => {
+  expect(deliveryQuestions(['200 条'], [q]).map(row => row.boundary)).toEqual(['200 条', undefined]);
+});
 it.each([cited + pending, '恰好等于 200 条时，怎么做？', '正好 200 条时，执行人该如何提交？', '等于２００条，怎么处理？'])(
   '在明确询问处置的原句旁补答，不另造第二个问题 %s', question => {
     expect(deliveryQuestions(['200 条'], [question])).toEqual([{ text: question, boundary: '200 条' }]);

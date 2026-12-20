@@ -9,7 +9,7 @@ import { generateSpeech, getSpeechRun } from '@/services/real/mcpSpeech';
 import type { SpeechRun } from '@/services/contracts/mcpSpeech';
 import { assembleInformationDeliveryMedia, addInformationDeliveryCorrection, createDesignArtifactRun, restartDesignArtifactRun, archiveInformationDelivery, findInformationDeliveryRequest } from '@/services/real/webPages';
 
-const session = vi.hoisted(() => ({ speechRevision: 1, shortCourse: false, noDraft: false, fileError: false, staleFiles: false, uploads: false, reserved: false, deliveryWorkspaceRestartedAt: '', failureCode: '', boundaries: [] as string[], questions: [] as string[], hasVideo: true, retryInstruction: '原任务要求' as string | null, status: 'Queued', phase: '等待作者补答', deliveryWaitingSince: '2026-12-17T00:01:00Z' }));
+const session = vi.hoisted(() => ({ speechRevision: 1, shortCourse: false, noDraft: false, fileError: false, courseError: false, staleFiles: false, uploads: false, reserved: false, deliveryWorkspaceRestartedAt: '', failureCode: '', boundaries: [] as string[], questions: [] as string[], hasVideo: true, retryInstruction: '原任务要求' as string | null, status: 'Queued', phase: '等待作者补答', deliveryWaitingSince: '2026-12-17T00:01:00Z' }));
 vi.mock('@/services/real/webPages', () => ({
   assembleInformationDeliveryMedia: vi.fn(),
   addInformationDeliveryCorrection: vi.fn(),
@@ -31,7 +31,7 @@ vi.mock('@/services/real/webPages', () => ({
     ...(session.status === 'Done' ? { deliveryResultHash: 'fixed', deliveryMediaFormats: session.hasVideo ? ['video'] : [] } : {}),
   } }),
   streamDesignArtifactRun: () => new Promise(() => {}),
-  readInformationDeliveryFiles: async (_runId: string, path: string) => session.fileError
+  readInformationDeliveryFiles: async (_runId: string, path: string) => session.fileError || (session.courseError && path === 'assets/delivery.json')
     ? { success: false, error: { message: '成品文件读取失败' } }
     : ({ success: true, data: {
     files: session.noDraft ? [] : [{ path: 'index.html', draft: session.status !== 'Done' || session.staleFiles }, { path: 'assets/delivery.json', draft: session.status !== 'Done' || session.staleFiles }],
@@ -80,7 +80,7 @@ afterEach(() => {
   session.shortCourse = false;
   session.speechRevision = 1;
   session.noDraft = false;
-  session.fileError = session.staleFiles = session.uploads = session.reserved = false;
+  session.fileError = session.courseError = session.staleFiles = session.uploads = session.reserved = false;
   session.phase = '等待作者补答';
   session.failureCode = '';
   sessionStorage.clear();
@@ -88,7 +88,7 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-async function renderTask(status: 'Queued' | 'Error' | 'Cancelled' | 'Done' | 'Denied') {
+async function renderTask(status: 'Queued' | 'Running' | 'Error' | 'Cancelled' | 'Done' | 'Denied') {
   session.status = status;
   session.deliveryWaitingSince = status === 'Queued' ? '2026-12-17T00:01:00Z' : '';
   await act(async () => root.render(<MemoryRouter initialEntries={['/store/a?run=original']}>
@@ -124,6 +124,30 @@ it('原文与草稿追问同一边界时，在带出处的原问题旁提供一�
   await renderTask('Queued');
   const rows = Array.from(container.querySelectorAll('section[aria-label="待作者裁定"] li'));
   expect(rows.map(row => row.textContent?.replace('补答此项', ''))).toEqual(session.questions);
+  const fill = rows[0].querySelector('button')!;
+  await act(async () => { fill.click(); });
+  expect(container.querySelector('textarea')?.value).toBe('恰好 200 条 时，');
+});
+it('首稿仍在生成时可主动纠正，只有任务真正停下来才要求作者补答', async () => {
+  session.questions = ['当前应该按哪一份资料执行？'];
+  await renderTask('Running');
+  expect(container.textContent).toContain(session.questions[0]);
+  expect(container.textContent).toContain('正在核对草稿');
+  expect(container.textContent).not.toContain('请核对后补答');
+  expect(container.querySelector('[aria-label="待作者裁定"]')).toBeNull();
+  expect(container.querySelector('textarea')?.disabled).toBe(false);
+});
+it('原文直接引出等号问题时，作者从完整问题旁补答一次，时限问题独立保留', async () => {
+  session.boundaries = ['200 条'];
+  session.questions = [
+    '《归档操作说明》“提交数量”只规定少于 200 条可单包提交、超过 200 条需分包。归档包等于 200 条时，执行人应单包提交还是分包提交？这会改变执行人的准备动作。',
+    '两份原文要求的关闭时限不同，以哪条为准？',
+  ];
+  await renderTask('Queued');
+  const rows = container.querySelectorAll('section[aria-label="待作者裁定"] li');
+  expect(rows).toHaveLength(2);
+  expect(rows[0].textContent).toContain(session.questions[0]);
+  expect(rows[1].textContent).toBe(session.questions[1]);
   const fill = rows[0].querySelector('button')!;
   await act(async () => { fill.click(); });
   expect(container.querySelector('textarea')?.value).toBe('恰好 200 条 时，');
@@ -525,6 +549,49 @@ it('未确认成品能带原文与裁定另开修订，保留原结果且同一�
   });
   expect(retry).toHaveBeenCalledTimes(2);
   expect(retry.mock.calls[0][1]).toEqual(retry.mock.calls[1][1]);
+});
+
+it('作者停在网页时，后台待答读取失败也有重连入口', async () => {
+  session.courseError = true;
+  session.boundaries = [];
+  session.questions = ['本轮核实哪一项？'];
+  await renderTask('Queued');
+  expect(container.textContent).toContain('本轮待答问题读取失败');
+  expect(container.querySelector('[aria-label="待作者裁定"]')).toBeNull();
+  session.courseError = false;
+  await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent === '重连')!.click());
+  expect(container.querySelector('[aria-label="待作者裁定"]')?.textContent).toContain(session.questions[0]);
+  expect(container.textContent).not.toContain('本轮待答问题读取失败');
+});
+
+it('生成转为等待时只显示本轮问题，读取失败不重新要求回答旧稿，重连保留已写的补答', async () => {
+  vi.useFakeTimers();
+  try {
+    session.boundaries = [];
+    session.questions = ['旧稿的假设问题'];
+    await renderTask('Running');
+    await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('教程与依据'))!.click());
+    expect(container.textContent).toContain('旧稿的假设问题');
+    const input = container.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '保留作者刚输入的意见');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    session.fileError = true;
+    session.status = 'Queued';
+    session.deliveryWaitingSince = '2026-12-17T01:00:00Z';
+    session.questions = ['本轮问题'];
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(container.textContent).toContain('成品文件读取失败');
+    expect(container.textContent).not.toContain('旧稿的假设问题');
+    session.fileError = false;
+    await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent === '重连')!.click());
+    expect(container.querySelector('[aria-label="待作者裁定"]')?.textContent).toContain('本轮问题');
+    expect(container.querySelector('textarea')?.value).toBe('保留作者刚输入的意见');
+  } finally {
+    session.fileError = false;
+    vi.useRealTimers();
+  }
 });
 
 it('等待补答转成完成，文件读取失败时撤下草稿，重连拿到成品才能确认', async () => {

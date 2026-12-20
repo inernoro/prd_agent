@@ -26,6 +26,14 @@ for (const [i, chapter] of course.chapters.entries()) {
     '请核对第 ' + (i + 1) + ' 章的 title、narration、steps 和 basis');
   if (text(chapter.practice?.question, 300) && text(chapter.practice?.answer, 800)) practice = true;
 }
+// 只提示本轮工作区修改无依据的假设，不能把同一问题中的真实时限冲突一并消掉。
+if (contract.timeZoneContext === false) {
+  for (const [i, question] of course.openQuestions.entries()) {
+    const premise = question.normalize('NFKC').replace(/\s/g, '');
+    assert(!/(?:跨|不同|多个|何种|哪个|哪一|哪种|什么|谁的|何地的)时区/.test(premise),
+      '待答第 ' + (i + 1) + ' 项可能引入了额外的跨时区场景。重新核对网页和课程，只移除无依据的假设，不补写时区。若原文存在不同地点或时间基准，直接引用双方的规定并询问采用哪条。保留时限、例外、真实冲突和所有其他待答事项。');
+  }
+}
 if (!course.openQuestions.length) {
   assert(practice, '请提供至少一组基于资料的练习题和答案');
   if (chapterPlan) {

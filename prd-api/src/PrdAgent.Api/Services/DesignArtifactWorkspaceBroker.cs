@@ -1490,6 +1490,9 @@ public static class DesignArtifactWorkspaceContract
             : null;
         if (run.DeliverySessionContainers)
         {
+            workspaceInstruction += "\n写首稿之前，逐项核对 openQuestions 的场景来自哪段资料或哪个作者要求。"
+                + "例如原文只有截止时刻，没有跨时区协作的依据，就照录时限，不假设异地情形，不追问或指定时区。"
+                + "若资料确实涉及不同地区或互相矛盾的时限，保留影响行动的疑问。自查示例不属于本次资料。";
             workspaceInstruction += "\n出题前先选原文或作者裁定中的一句条件，问在这个条件下谁应采取什么行动，再给出依据。"
                 + "只用原句中的数量。不得计算相邻值举例，练习题和答案、网页全文、折叠内容、讲稿都要逐项复查。"
                 + "未决时只问应查哪处或找谁核实，不虚构答案。";
@@ -1568,6 +1571,7 @@ public static class DesignArtifactWorkspaceContract
             {
                 path = InformationDeliveryTemplates.CoursePath,
                 expectedCorrectionIds = corrections.Select(item => item.Id).ToArray(),
+                timeZoneContext = InformationDeliverySources.HasTimeZoneContext(run, corrections),
             };
         if (outline != null) input["chapterPlan"] = new { count = outline.Count, titles = outline.Titles };
         if (pendingBoundaries != null) input["pendingBoundaries"] = pendingBoundaries;
