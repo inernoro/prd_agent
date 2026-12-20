@@ -13,7 +13,11 @@ import { canHumanAccessProject, supportsHumanProjectGrant } from './human-projec
 import type { StateService } from './state.js';
 import { normalizeReleaseEnvironment } from './release-environment.js';
 import type { BranchEntry, Project } from '../types.js';
-import { branchEntrypointDepsFromState, resolveBranchEntrypointsEnv, resolveBranchPublishedEntrypoints } from './preview-entrypoints.js';
+import { bindingTimeoutMs, maxBindingBytes, previewLogin, readPreviewBinding } from './preview-login-check.js';
+import type { ServerEventLogSink } from './server-event-log-store.js';
+import { createExternalResponseAudit } from './standby-response-audit.js';
+import { servingRuntime } from './service-runtime.js';
+import { branchEntrypointDepsFromState, buildPublishedEntrypoints, resolveBranchEntrypointsEnv, resolvePrimaryPreviewUrl } from './preview-entrypoints.js';
 
 const BROWSER_COOKIE = '__Host-cds-sso-browser';
 const BROWSER_TTL = 30 * 24 * 3_600_000;
@@ -37,9 +41,24 @@ export interface HostedSsoProjectPolicy {
 }
 
 function hostedProjectSiteOrigin(state: StateService, branch: BranchEntry, previewHost: string | undefined, authority: URL): URL | null {
-  const entry = resolveBranchPublishedEntrypoints(branch, branchEntrypointDepsFromState(state, previewHost));
-  const origin = trustedAuthOrigin(entry.previewUrl);
+  const origin = trustedAuthOrigin(resolvePrimaryPreviewUrl(branch, state.getProject(branch.projectId), previewHost));
   return origin && isCommonSite(authority, origin) ? origin : null;
+}
+
+function standardPreview(policy?: HostedSsoProjectPolicy) {
+  return policy && !policy.suspended && policy.application.loginPath === previewLogin.start
+    && policy.application.callbackPath === previewLogin.callback;
+}
+
+/** Public discovery only. The issuer re-resolves the site, grant and route on each request. */
+export function previewLoginHint(project: Project | undefined, branch: BranchEntry, previewSlug: string, previewHost?: string) {
+  if (process.env.CDS_HOSTED_SSO_ENABLED !== '1' || !project || project.mirror || branch.deleting
+    || project.id !== branch.projectId || !supportsHumanProjectGrant(project) || !standardPreview(project.hostedSso)) return;
+  const authority = trustedAuthOrigin(process.env.CDS_PUBLIC_BASE_URL?.trim());
+  // The publisher already resolved the canonical slug. Don't rescan all
+  // branches, aliases and profiles to publish the primary document hint.
+  const site = trustedAuthOrigin(buildPublishedEntrypoints({ previewHost, previewSlug, subdomains: [] }).previewUrl);
+  if (site && authority && isCommonSite(authority, site)) return { host: site.host, issuer: authority.origin };
 }
 
 const hostedProjectEnvironmentKeys = [
@@ -112,13 +131,15 @@ export class HostedSso {
   private readonly browsers = new ExpiringTokens<BrowserAccounts>(10_000);
   private readonly bindingChecks = new ExpiringTokens<{
     id: string; projectId: string; origin: string; revision: string; session: string;
+    receipt?: { verified: boolean };
   }>(5_000);
+  private liveChecks = 0;
   private readonly updatingSites = new Set<string>();
   private readonly updatingProjects = new Set<string>();
   private nextBrowserCleanup = 0;
 
   constructor(readonly authority: URL, private readonly stateSource: StateService | (() => StateService), private readonly auth: AuthService,
-    private readonly routes: () => RouteRecord[], private readonly persistence?: Collection<OidcArtifact>,
+    private readonly routes: (host?: string) => RouteRecord[], private readonly persistence?: Collection<OidcArtifact>,
     private readonly previewHost?: string) {}
 
   private get state(): StateService {
@@ -126,7 +147,7 @@ export class HostedSso {
   }
 
   private publishedBranch(host: string): string | undefined {
-    const published = this.routes().filter(route => route.host.toLowerCase() === host && route.weight > 0);
+    const published = this.routes(host).filter(route => route.host.toLowerCase() === host && route.weight > 0);
     const branch = published[0]?.branchId;
     return branch && published.every(route => route.branchId === branch) ? branch : undefined;
   }
@@ -264,12 +285,32 @@ export class HostedSso {
       deniedUserIds: config.deniedUserIds, application: app };
   }
 
-  private servedBy(host: string, path: string, profileId: string): boolean {
-    const matches = this.routes().filter(route => route.host.toLowerCase() === host && route.weight > 0
+  private bestRoutes(host: string, path: string) {
+    const matches = this.routes(host).filter(route => route.host.toLowerCase() === host && route.weight > 0
       && pathPrefixMatches(route.pathPrefix, path));
     const specificity = Math.max(...matches.map(route => (route.pathPrefix ?? '').length));
-    const best = matches.filter(route => (route.pathPrefix ?? '').length === specificity);
+    return matches.filter(route => (route.pathPrefix ?? '').length === specificity);
+  }
+
+  private servedBy(host: string, path: string, profileId: string): boolean {
+    const best = this.bestRoutes(host, path);
     return best.length > 0 && best.every(route => route.profileId === profileId);
+  }
+
+  private bindingPort(site: Site): number | undefined {
+    const policy = this.state.getProject(site.projectId)?.hostedSso;
+    if (site.scope === 'project' || !policy || !standardPreview(policy) || site.revision !== policy.revision) return;
+    const svc = this.state.getBranch(site.id)?.services?.[policy.apiProfileId];
+    const port = servingRuntime(svc)?.hostPort;
+    if (!port || !Number.isInteger(port) || port < 10001 || port > 65535) return;
+    for (const path of Object.values(previewLogin)) {
+      const routes = this.bestRoutes(site.origin.host, path);
+      const route = routes[0];
+      if (routes.length !== 1 || route.branchId !== site.id || route.profileId !== policy.apiProfileId
+        || route.replicaGroup || route.preserveHost || route.healthState !== 'running'
+        || (route.upstreamHost ?? '127.0.0.1') !== '127.0.0.1' || route.upstreamPort !== port) return;
+    }
+    return port;
   }
 
   async updateProjectPolicy(projectId: string, policy: HostedSsoProjectPolicy): Promise<void> {
@@ -340,15 +381,70 @@ export class HostedSso {
 
   // Only give a registered preview the next action. Never distinguish a
   // system session from a signed-in account without a project grant.
-  async panelSession(site: Site, token: string | null, hasSystemSession: () => boolean, checkBinding = false) {
+  async panelSession(site: Site, token: string | null, hasSystemSession: () => boolean, checkBinding = false,
+    receipt?: { verified: boolean }) {
     const identity = await this.auth.validateSession(token, { renew: false });
     if (this.authorizedIdentity(site, identity)) {
       if (!checkBinding || !token || site.scope === 'project') return { ready: true };
       const ticket = this.bindingChecks.issue({ id: site.id, projectId: site.projectId,
-        origin: site.origin.origin, revision: site.revision, session: token }, 30_000);
+        origin: site.origin.origin, revision: site.revision, session: token, receipt }, 30_000);
       return { ready: true, ticket };
     }
     return identity || hasSystemSession() ? { ready: false, switchAccount: true } : { ready: false };
+  }
+
+  // Eliminate the browser round trip, never the project's redemption of the
+  // one-use challenge. No reusable credential or subject leaves this endpoint.
+  async livePanelSession(site: Site, token: string | null, hasSystemSession: () => boolean,
+    sink?: ServerEventLogSink | null, requestId?: string) {
+    const port = this.bindingPort(site);
+    if (!port || !sink?.recordImmediate || !sink.findRecent) return { ready: false, unsupported: true };
+    if (this.liveChecks >= 32) return { ready: false, binding: 'retry' };
+    this.liveChecks++;
+    const receipt = { verified: false };
+    let ticket: string | undefined;
+    try {
+      const session = await this.panelSession(site, token, hasSystemSession, true, receipt);
+      if (!session.ready) return { ready: false, switchAccount: session.switchAccount === true };
+      ticket = session.ticket;
+      if (ticket && this.bindingPort(site) === port) {
+        const profile = this.state.getProject(site.projectId)?.hostedSso?.apiProfileId;
+        const runtime = profile ? servingRuntime(this.state.getBranch(site.id)?.services?.[profile]) : null;
+        const started = Date.now();
+        const result = await readPreviewBinding(port, site.origin, ticket);
+        const current = () => this.site(site.id)?.origin.origin === site.origin.origin && this.bindingPort(site) === port;
+        const accepted = result.state && receipt.verified && current() && await this.authorized(site, token);
+        const scope = {
+          businessRequestId: requestId && /^[a-f0-9-]{8,36}$/i.test(requestId) ? requestId : randomUUID(),
+          projectId: site.projectId, remoteProjectId: site.id, policy: 'preview-login', dryRun: false,
+          revision: site.revision, branchId: site.id, responseLimit: maxBindingBytes, declaredBytes: result.declaredBytes,
+          profileId: profile, commitSha: runtime?.sourceCommitSha, challengeVerified: receipt.verified,
+        };
+        const audit = createExternalResponseAudit(sink, scope, {
+          source: 'preview-login', action: 'preview.binding.response', message: '项目预览登录绑定校验',
+        });
+        try {
+          await audit.record({
+            ...result, peerId: site.id, method: 'POST', url: new URL(previewLogin.binding, site.origin).href,
+            startedAt: new Date(started).toISOString(), durationMs: Date.now() - started, timeoutMs: bindingTimeoutMs,
+            json: { status: result.reason }, secrets: [ticket],
+            localDecision: accepted ? 'success' : 'retry',
+            error: accepted ? undefined : !result.state ? result.reason : !receipt.verified ? 'missing-redemption' :
+              !current() ? 'route-changed' : 'authorization-changed',
+          });
+        } catch {
+          return { ready: false, binding: 'retry' };
+        }
+        if (accepted && this.authorizedIdentity(site, accepted) && current()) {
+          return { ready: true, binding: result.state,
+            ...(result.state === 'linked' ? { loginPath: site.application.loginPath } : {}) };
+        }
+      }
+      return { ready: false, binding: 'retry' };
+    } finally {
+      if (ticket) this.bindingChecks.read(ticket, true);
+      this.liveChecks--;
+    }
   }
 
   // Not a login grant. No access or refresh token is created by this check.
@@ -357,7 +453,10 @@ export class HostedSso {
     if (!check || site.scope === 'project' || site.id !== check.id || site.projectId !== check.projectId
       || site.revision !== check.revision || site.origin.origin !== check.origin) return;
     const identity = await this.authorized(site, check.session);
-    if (identity) return { sub: identity.user.id, projectId: site.projectId };
+    if (identity) {
+      if (check.receipt) check.receipt.verified = true;
+      return { sub: identity.user.id, projectId: site.projectId };
+    }
   }
 
   async browser(cookie: string | undefined): Promise<{ accounts: BrowserAccounts; newCookie?: string } | undefined> {

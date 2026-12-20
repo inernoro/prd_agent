@@ -42,6 +42,7 @@ import {
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
 import { addReviewNotices, DesignReviewIndex, type DesignWorkspaceStore } from './design-review-notices.js';
 import type { DesignLibraryDelta } from './design-library-store.js';
+import { encodeLibrarySnapshot, recordLibraryRestore } from './design-library-checkpoint.js';
 import type { ProjectRevisionAsset } from './project-revision-store.js';
 import type { DesignBoardService } from './design-board.js';
 import {
@@ -98,6 +99,8 @@ export type DesignWorkspaceCommit = {
 };
 type Changes = Pick<DesignWorkspaceCommit, 'assets' | 'design' | 'framework' | 'frameworkRemoved' | 'frameworkGovernance' | 'libraryOrganization' | 'designGroupOverrides' | 'system' | 'brief' | 'viewing'>;
 type Preview = { commit: string; url: string };
+type ArchivedFile = { archiveId: string; root: string; file: DesignDeliveryFile };
+type ArtifactLocation = { revision: number; storedId: string; archived?: ArchivedFile; pngDigest?: string };
 type WorkspaceState = {
   records: Map<string, RecordIndex>;
   /** 显式关联 PR 当时的实施目标。稿件级 pullRequest 本身会跨版本留存。 */
@@ -106,14 +109,48 @@ type WorkspaceState = {
   revision: number; designs: Map<string, DesignEntry>; frameworks: Map<string, DesignFramework>;
   frameworkGovernance?: DesignFrameworkGovernance;
   libraryOrganization?: DesignLibraryOrganization;
-  requests: Map<string, RequestReceipt>; assets: Map<string, number>;
+  requests: Map<string, RequestReceipt>;
+  assets: Map<string, { revision: number; pngDigest?: string }>;
   reviewNotices: Map<string, DesignReviewNotice[]>;
   requirements: Map<string, DesignRequirement>;
   systems: Map<string, DesignSystem>;
   viewers: Map<string, DesignViewerState>;
   controls: Map<string, DesignControlHistory>;
-  deliveryFiles: Map<string, { archiveId: string; root: string; file: DesignDeliveryFile }>;
+  deliveryFiles: Map<string, ArchivedFile>;
+  /** Card snapshots only, never a source of attachment metadata. */
+  imageRevisions?: Map<string, number>;
 };
+// This is a projection of the same card deltas as a cold replay. Never persist
+// a WorkspaceState wholesale: it may include commands, assets and record bodies.
+function librarySnapshot(projectId: string, state: WorkspaceState) {
+  if (!state.imageRevisions || state.requests.size || state.assets.size || state.records.size || state.deliveryFiles.size) {
+    throw new Error('expected library projection');
+  }
+  return {
+    projectId, revision: state.revision, designs: [...state.designs], frameworks: [...state.frameworks],
+    frameworkGovernance: state.frameworkGovernance, libraryOrganization: state.libraryOrganization,
+    recordLinkVersions: [...state.recordLinkVersions], imageRevisions: [...state.imageRevisions],
+    acceptanceActors: [...state.acceptanceActors].map(([id, actors]) => [id, [...actors]] as const),
+    requirements: [...state.requirements], systems: [...state.systems], viewers: [...state.viewers],
+    controls: [...state.controls], reviewNotices: [...state.reviewNotices],
+  };
+}
+
+function restoreLibrary(projectId: string, saved: { revision: number; body: string }): WorkspaceState | undefined {
+  const view: ReturnType<typeof librarySnapshot> = JSON.parse(saved.body);
+  if (view.projectId !== projectId || view.revision !== saved.revision || !Number.isSafeInteger(view.revision)
+      || view.revision < 1 || view.designs.some(([id, entry]) => entry.projectId !== projectId || entry.id !== id)) return;
+  return {
+    revision: view.revision, designs: new Map(view.designs), frameworks: new Map(view.frameworks),
+    frameworkGovernance: view.frameworkGovernance, libraryOrganization: view.libraryOrganization,
+    recordLinkVersions: new Map(view.recordLinkVersions), imageRevisions: new Map(view.imageRevisions),
+    acceptanceActors: new Map(view.acceptanceActors.map(([id, actors]) => [id, new Set(actors)])),
+    requirements: new Map(view.requirements), systems: new Map(view.systems), viewers: new Map(view.viewers),
+    controls: new Map(view.controls), reviewNotices: new Map(view.reviewNotices),
+    records: new Map(), requests: new Map(), assets: new Map(), deliveryFiles: new Map(),
+  };
+}
+
 type Context = { projectId: string; actor: DesignActor; state: WorkspaceState; now: string };
 type PreparedCapture = { binding: string; outcome: DesignCaptureOutcome;
   alternatives?: Awaited<ReturnType<DesignWorkspaceService['comparisonReferences']>> };
@@ -259,7 +296,10 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit | DesignLibr
   state.revision = commit.revision;
   if ('request' in commit) {
     state.requests.set(commit.request.key, commit.request);
-    for (const asset of commit.assets ?? []) state.assets.set(asset.id, commit.revision);
+    const png = commit.design?.generatedCover?.cover ?? commit.design?.generatedRender;
+    for (const asset of commit.assets ?? []) {
+      state.assets.set(asset.id, { revision: commit.revision, pngDigest: png?.id === asset.id ? png.sha256 : undefined });
+    }
   }
   if (commit.framework) state.frameworks.set(commit.framework.id, commit.framework);
   if (commit.frameworkRemoved) state.frameworks.delete(commit.frameworkRemoved);
@@ -273,6 +313,14 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit | DesignLibr
   }
   if (commit.design) {
     const update = commit.design;
+    const images = state.imageRevisions;
+    if (images) {
+      if (update.generatedCover) images.set(update.generatedCover.cover.id, commit.revision);
+      if (update.generatedRender) images.set(update.generatedRender.id, commit.revision);
+      for (const views of Object.values(update.version?.renders ?? {})) {
+        for (const image of Object.values(views)) if (image) images.set(image.id, commit.revision);
+      }
+    }
     const previous = state.designs.get(update.id);
     const design: DesignEntry = previous ? { ...previous, versions: [...previous.versions], comments: [...previous.comments], runs: [...previous.runs] }
       : { id: update.id, projectId: commit.projectId, versions: [], comments: [], runs: [] };
@@ -934,7 +982,17 @@ export class DesignWorkspaceService {
 
   private async readHistory(projectId: string, cards: boolean): Promise<WorkspaceState> {
     const cache = cards ? this.libraries : this.latest;
-    const base = cache.get(projectId);
+    let base = cache.get(projectId);
+    const cold = cards && !base;
+    if (cold && this.store.loadLibrary) {
+      try {
+        const saved = await this.store.loadLibrary(projectId);
+        if (saved) {
+          try { base = restoreLibrary(projectId, saved); }
+          finally { recordLibraryRestore(Boolean(base)); }
+        }
+      } catch { /* A checkpoint is disposable. Do not suppress any error from the real scan. */ }
+    }
     const after = base?.revision ?? 0;
     const draft = (): WorkspaceState => ({ revision: after, requests: new Map(base?.requests),
       acceptanceActors: new Map(base?.acceptanceActors),
@@ -942,6 +1000,7 @@ export class DesignWorkspaceService {
       records: new Map(base?.records), designs: new Map(base?.designs), frameworks: new Map(base?.frameworks),
       frameworkGovernance: base?.frameworkGovernance ? structuredClone(base.frameworkGovernance) : undefined,
       libraryOrganization: base?.libraryOrganization ? structuredClone(base.libraryOrganization) : undefined,
+      imageRevisions: cards ? new Map(base?.imageRevisions) : undefined,
       assets: new Map(base?.assets), reviewNotices: new Map(base?.reviewNotices),
       requirements: new Map(base?.requirements), systems: new Map(base?.systems), viewers: new Map(base?.viewers), controls: new Map(base?.controls), deliveryFiles: new Map(base?.deliveryFiles) });
     let next: WorkspaceState | undefined;
@@ -954,6 +1013,12 @@ export class DesignWorkspaceService {
     else if (!base && this.store.forEachRevision) await this.store.forEachRevision(projectId, after, undefined, visit);
     else for (const commit of await this.store.read(projectId, after)) visit(commit);
     const state = next ?? base ?? draft();
+    // A concurrent detail read can win the memory cache. Save the independently
+    // built card projection before returning that full state, never the full state itself.
+    if (cold && this.store.saveLibrary && (!base || state.revision - after >= 512)) {
+      void this.store.saveLibrary(projectId, state.revision, () => encodeLibrarySnapshot(librarySnapshot(projectId, state)))
+        .catch(() => { /* History remains the source of truth. */ });
+    }
     if (cards) {
       const full = this.latest.get(projectId);
       if (full) return full.revision >= state.revision ? full : state;
@@ -1230,7 +1295,7 @@ export class DesignWorkspaceService {
       return Promise.resolve(saved);
     }
     const { archiveId, files } = delivery;
-    const revision = state.assets.get(archiveId);
+    const revision = state.assets.get(archiveId)?.revision;
     if (revision === undefined) return Promise.resolve(saved);
     const key = projectId + '/' + archiveId;
     const cached = this.presentations.get(key);
@@ -1331,7 +1396,9 @@ export class DesignWorkspaceService {
     const input = designRecord(value, '设计阅读进度');
     const kind = input.kind;
     const now = (this.deps.now ?? (() => new Date()))();
-    const base = await this.load(projectId);
+    // The library projection contains the complete viewer rows. A visit
+    // can be a no-op, but a real write must still check full receipts in mutate.
+    const base = await this.load(projectId, kind === 'library' && this.libraries.has(projectId));
     const previous = base.viewers.get(actor.id);
     let build: (state: WorkspaceState, next: DesignViewerState) => void;
     let identity: string[];
@@ -1423,15 +1490,53 @@ export class DesignWorkspaceService {
     });
   }
 
+  /** Library projections only suggest where to look. Resolve the actual
+   * attachment from the committed row, never from a summary or a client. */
+  private async imageLocation(projectId: string, id: string, revision: number): Promise<ArtifactLocation | undefined> {
+    if (!this.store.forEachRevision) return;
+    let commit: DesignWorkspaceCommit | undefined;
+    await this.store.forEachRevision(projectId, revision - 1, revision, row => {
+      if (commit || row.projectId !== projectId || row.revision !== revision || !row.request) {
+        throw new Error('Design revision history is inconsistent');
+      }
+      commit = row;
+    });
+    const change = commit?.design;
+    if (!change) return;
+    const direct = change.generatedCover?.cover ?? change.generatedRender;
+    if (direct?.id === id && commit?.assets?.some(a => a.id === id && a.mime === 'image/png')) {
+      return { revision, storedId: id, pngDigest: direct.sha256 };
+    }
+    const delivery = change.version?.delivery;
+    const file = delivery?.files.find(f => f.id === id && f.kind === 'render');
+    if (file && delivery && commit?.assets?.some(a => a.id === delivery.archiveId && a.mime === 'application/zip')) {
+      return { revision, storedId: delivery.archiveId, archived: { archiveId: delivery.archiveId, root: delivery.archiveRoot, file } };
+    }
+  }
+
+  private async artifactLocation(projectId: string, id: string): Promise<ArtifactLocation> {
+    // Published files have server-generated immutable IDs. A known asset
+    // from full history does not require another tail poll for every image.
+    const full = this.latest.get(projectId);
+    if (!full) {
+      const hint = this.libraries.get(projectId)?.imageRevisions?.get(id);
+      const image = hint && await this.imageLocation(projectId, id, hint);
+      if (image) return image;
+    }
+    const state = full && (full.assets.has(id) || full.deliveryFiles.has(id)) ? full : await this.load(projectId);
+    const archived = state.deliveryFiles.get(id);
+    const storedId = archived?.archiveId ?? id;
+    const source = state.assets.get(storedId) ?? missing('该稿件附件不存在');
+    return { ...source, storedId, archived };
+  }
+
   async artifact(projectId: string, actor: DesignActor, artifactId: string): Promise<DesignArtifact> {
     requireProjectRead(actor);
-    const state = await this.load(projectId);
-    const archived = state.deliveryFiles.get(artifactId);
-    const storedId = archived?.archiveId ?? artifactId;
-    const revision = state.assets.get(storedId) ?? missing('该稿件附件不存在');
+    const { storedId, revision, archived, pngDigest } = await this.artifactLocation(projectId, artifactId);
     const asset = await this.store.readAsset?.(projectId, revision, storedId);
-    if (!asset?.base64) return missing('该稿件附件不存在');
+    if (!asset?.base64 || asset.id !== storedId) return missing('该稿件附件不存在');
     const bytes = Buffer.from(asset.base64, 'base64');
+    if (pngDigest && (asset.mime !== 'image/png' || designDigest(bytes) !== pngDigest)) return missing('该版本附件不可读');
     if (!archived) return { mime: asset.mime, bytes, ...(asset.mime === 'application/zip' ? { attachment: 'design-package.zip' } : {}) };
 
     const { file } = archived;

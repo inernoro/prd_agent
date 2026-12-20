@@ -6,9 +6,9 @@ import {
 } from '../../../../src/shared/improvements.js';
 import {
   changeNotes, changeText, exportEvidence, failureBreakdown, failures, formatMeasure, impact, number,
-  proportion, reading, sampleLabel, sourceLabels, speedText, tone, type Observation, type Summary, type TimeUnit,
+  proportion, reading, sampleLabel, sourceLabels, speedText, tone, versionLabel, type Observation, type Summary, type TimeUnit,
 } from './report-model';
-import { Caption, ExportButton, LinkButton, Marker, Pill, Stamp, type Navigate } from './ReportParts';
+import { Caption, ExportButton, LinkButton, Marker, ObservationStamp, PageBuildNote, Pill, Stamp, type Navigate } from './ReportParts';
 
 function Measurement({ data, time }: { data?: ImprovementMeasure; time: TimeUnit }) {
   if (!data) return <small>缺少对照</small>;
@@ -64,7 +64,7 @@ function Assessment({ item, go }: { item: Observation; go: Navigate }) {
   const issues = failureBreakdown(after);
   const risk = failures(after) || after.stopped || after.httpErrors;
   return <section className="ir-panel ir-judgment">
-    <div className="ir-head"><h2>验收判断</h2><LinkButton onClick={go.acceptance}>验收报告</LinkButton></div>
+    <div className="ir-head"><h2>本批验收判断</h2><LinkButton onClick={go.acceptance}>验收报告</LinkButton></div>
     <div className="ir-judge-list">
       <div className="ir-judge"><Marker color={tone(verdict)} />
         <div><h3>{improvementVerdicts[verdict]}</h3><p>{reason}。</p></div>
@@ -99,7 +99,8 @@ function Sample({ sample, label }: { sample: ImprovementSample; label: string })
   return <div className="ir-sample">
     <h3>{label} · {improvementSources[sample.source]} {sample.stopped && <span className="ir-bad">提前停止</span>}</h3>
     <p><Stamp value={sample.from} /> 至 <Stamp value={sample.to} /></p>
-    <p>版本　<code>{sample.release ?? '未确认单一版本'}</code></p>
+    <p>版本　<code>{sample.release ?? '未确认单一版本'}</code>
+      {sample.release && sample.source !== 'replay' && <> · {versionLabel(sample)}</>}</p>
     <p>卡片数　{sample.cards === null ? '未记录或不适用' : `${number(sample.cards)} 张`}</p>
     <dl className="ir-counts">
       {counts.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{number(value)}</dd></div>)}
@@ -154,16 +155,17 @@ export function ReportEvidence({ item, summary, go }: { item: Observation; summa
   const timed = assessment.rows.some(row => improvementMetrics[row.metric][1] === 'ms');
   const notes = changeNotes(record);
   return <>
+    <PageBuildNote />
     <div className="ir-between ir-selector">
       <label>对照项目
         <select value={record.revision} onChange={event => go.evidence(Number(event.target.value))}>
           {!isLatest && <option value={record.revision}>历史 · {item.title} #{record.revision}</option>}
           {summary.entries.map(entry => <option key={entry.record.revision} value={entry.record.revision}>
-            {entry.title} · {improvementVerdicts[entry.assessment.verdict]}
+            {entry.title} · {versionLabel(entry.record.after)} · {improvementVerdicts[entry.assessment.verdict]}
           </option>)}
         </select>
       </label>
-      <small>{isLatest ? '本场景最新观测' : '历史观测'} · #{record.revision} · <Stamp value={record.after.to} /></small>
+      <small>{isLatest ? '本场景最近一次已发布观测' : '历史观测'} · #{record.revision}</small>
     </div>
     <div className="ir-layout">
       <section className="ir-panel ir-evidence">
@@ -174,6 +176,7 @@ export function ReportEvidence({ item, summary, go }: { item: Observation; summa
               onClick={() => setTime(value)}>{value === 'ms' ? '毫秒' : '秒'}</button>)}
           </div>}
         </div>
+        <ObservationStamp sample={record.after} />
         <h2>{impact(item, time)}</h2>
         <p>{improvementChanges[record.change]} · {assessment.reason}。</p>
         {notes && <Caption>{notes}</Caption>}

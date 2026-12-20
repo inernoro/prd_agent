@@ -2,7 +2,7 @@ import { mongoReadMeter } from './mongo-read-meter.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { link, mkdir, open, readdir, readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { MongoClient, type Collection } from 'mongodb';
+import { MongoClient, type Collection, type Document } from 'mongodb';
 
 export type ProjectRevisionAsset = { id: string; mime: string; base64?: string };
 type ProjectRevision = { projectId: string; revision: number; assets?: ProjectRevisionAsset[] };
@@ -123,6 +123,12 @@ export class MongoProjectRevisionStore<T extends ProjectRevision> implements Rev
   private client?: MongoClient;
   constructor(private readonly uri: string, private readonly database: string, private readonly collectionName: string,
     private readonly indexMode: 'project' | 'id-only' = 'project') {}
+
+  /** Derived data shares the source's connection and database, never its revision namespace. */
+  protected async derivedCollection<R extends Document>(suffix: string) {
+    await this.collection();
+    return this.client!.db(this.database).collection<R>(this.collectionName + suffix);
+  }
 
   protected collection() {
     if (this.connection) return this.connection;

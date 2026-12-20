@@ -26,6 +26,7 @@ import { designPngDimensions } from '../../src/services/design-package.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
 import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import {
+  alignNotesToFrames,
   applyJsonCanvasDocument,
   arrangeBoardFrames,
   attachBoardDesignReferences,
@@ -2038,6 +2039,115 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(mixedGrid[1].x).toBeGreaterThanOrEqual(mixedGrid[0].x + mixedGrid[0].width + 28);
     expect(mixedGrid[2].y).toBeGreaterThanOrEqual(mixedGrid[0].y + mixedGrid[0].height + 84);
 
+    // 13b. Grid, Row, and Freeform presets produce three unmistakably distinct, zero-overlap 2D distributions
+    const fourteenDesktopSeeds: DesignBoardFrame[] = Array.from({ length: 14 }, (_, idx) => ({
+      id: `preset-${idx + 1}`,
+      code: `${String(idx + 1).padStart(2, '0')}-screen`,
+      title: `画面 ${idx + 1}`,
+      file: `${idx + 1}.html`,
+      x: 0,
+      y: 0,
+      width: 1280,
+      height: 800,
+    }));
+    const arrangedGrid14 = arrangeBoardFrames(fourteenDesktopSeeds, 'grid');
+    const arrangedRow14 = arrangeBoardFrames(fourteenDesktopSeeds, 'row');
+    const arrangedFree14 = arrangeBoardFrames(fourteenDesktopSeeds, 'freeform');
+
+    const spanWidth = (list: DesignBoardFrame[]) =>
+      Math.max(...list.map(f => f.x + f.width)) - Math.min(...list.map(f => f.x));
+    const spanHeight = (list: DesignBoardFrame[]) =>
+      Math.max(...list.map(f => f.y + f.height)) - Math.min(...list.map(f => f.y));
+
+    // Row is a strict single horizontal filmstrip
+    expect(new Set(arrangedRow14.map(f => f.y)).size).toBe(1);
+    expect(spanWidth(arrangedRow14)).toBeGreaterThan(17000);
+
+    // Grid is a strict aligned 3x5 orthogonal matrix
+    expect(new Set(arrangedGrid14.map(f => f.x)).size).toBe(3);
+    expect(new Set(arrangedGrid14.map(f => f.y)).size).toBe(5);
+
+    // Freeform is a multi-column staggered masonry pinboard (never collapsing into Row's 18k-px strip, nor sharing Grid's aligned row baselines)
+    expect(spanWidth(arrangedFree14)).toBeLessThan(spanWidth(arrangedRow14) * 0.45);
+    expect(spanHeight(arrangedFree14)).toBeGreaterThan(spanHeight(arrangedRow14) * 3);
+    expect(new Set(arrangedFree14.map(f => f.y)).size).toBeGreaterThanOrEqual(10);
+    expect(Math.abs(arrangedFree14[1].y - arrangedFree14[0].y)).toBeGreaterThanOrEqual(300);
+
+    // Zero bounding-box overlap across all pairs in freeform (including mixed desktop + mobile widths)
+    const mixedFree = arrangeBoardFrames(
+      [
+        ...fourteenDesktopSeeds.slice(0, 5),
+        { id: 'mf-mob-1', code: 'm1', title: '移动 1', file: 'm1.html', x: 0, y: 0, width: 375, height: 812 },
+        { id: 'mf-mob-2', code: 'm2', title: '移动 2', file: 'm2.html', x: 0, y: 0, width: 375, height: 660 },
+      ],
+      'freeform',
+      true,
+    );
+    for (let i = 0; i < mixedFree.length; i += 1) {
+      for (let j = i + 1; j < mixedFree.length; j += 1) {
+        const a = mixedFree[i];
+        const b = mixedFree[j];
+        const separatedX = a.x + a.width + 24 <= b.x || b.x + b.width + 24 <= a.x;
+        const separatedY = a.y + a.height + 80 <= b.y || b.y + b.height + 80 <= a.y;
+        expect(separatedX || separatedY).toBe(true);
+      }
+    }
+
+    // Tall linked sticky notes (up to 900px) in freeform & grid never collide with upper frames after alignNotesToFrames
+    const sevenSeeds = fourteenDesktopSeeds.slice(0, 7);
+    const tallNotes = [
+      {
+        id: 'tall-note-5',
+        title: '长篇方案评审说明',
+        text: '900px 高度便签',
+        linkedFrameId: sevenSeeds[4].id,
+        x: 0,
+        y: 0,
+        width: 1280,
+        height: 900,
+      },
+    ];
+    for (const mode of ['freeform', 'grid'] as const) {
+      const arrangedWithTall = arrangeBoardFrames(sevenSeeds, mode, true, tallNotes);
+      const alignedTallNotes = alignNotesToFrames(arrangedWithTall, tallNotes)!;
+      for (const note of alignedTallNotes) {
+        expect(note.y).toBeGreaterThanOrEqual(16);
+        for (const frame of arrangedWithTall) {
+          if (frame.id === note.linkedFrameId) continue;
+          const sepX = frame.x + frame.width + 16 <= note.x || note.x + note.width + 16 <= frame.x;
+          const sepY = frame.y + frame.height + 64 <= note.y || note.y + note.height + 16 <= frame.y;
+          expect(sepX || sepY).toBe(true);
+        }
+      }
+    }
+
+    // Low overview zoom (14% minimum counter-scale clamp at 85% and 100% root font sizes) never causes counter-scaled frame headers to collide with upper viewports
+    for (const list of [arrangedFree14, arrangedGrid14]) {
+      for (const zoom of [0.14, 0.25, 0.5, 1]) {
+        const invZ = Math.abs(zoom - 1) > 0.01 ? 1 / Math.max(0.14, Math.min(2.2, zoom)) : 1;
+        const renderedBoxes = list.map(f => {
+          const maxHs = Math.max(3.4, Math.min(9.2, Number((f.width / 120).toFixed(2))));
+          const hs = Math.min(invZ, maxHs);
+          const headerAndGap = (1.75 + 0.5625) * 16 * hs;
+          return {
+            x1: f.x,
+            x2: f.x + f.width,
+            y1: f.y,
+            y2: f.y + headerAndGap + f.height,
+          };
+        });
+        for (let i = 0; i < renderedBoxes.length; i += 1) {
+          for (let j = i + 1; j < renderedBoxes.length; j += 1) {
+            const a = renderedBoxes[i];
+            const b = renderedBoxes[j];
+            const sepX = a.x2 + 16 <= b.x1 || b.x2 + 16 <= a.x1;
+            const sepY = a.y2 + 16 <= b.y1 || b.y2 + 16 <= a.y1;
+            expect(sepX || sepY).toBe(true);
+          }
+        }
+      }
+    }
+
     const freeformNoteBoard: DesignBoardEntry = {
       ...legacyZipBoard.board,
       notes: [
@@ -3520,6 +3630,141 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
           name: '只读成员越权建目录',
         }),
       ).rejects.toMatchObject({ status: 403 });
+
+      // 7. Board #tags persistence + team.rename / team.delete synchronization across boards
+      currentActor = inernoroSteward;
+      const createTeamRes = await fetch(`${api}/commands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'team.create',
+          requestId: 'req-team-create-rail',
+          teamId: 'team-rail-ux',
+          label: '体验精修组',
+        }),
+      });
+      expect(createTeamRes.status).toBe(201);
+
+      const taggedBoardRes = await fetch(`${api}/boards`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: '带标签与团队归属的画板',
+          visibility: 'team',
+          teamId: 'team-rail-ux',
+          teamLabel: '体验精修组',
+          tags: ['#移动端', '  双排布局 ', '移动端', 'board:BRD-INTERNAL'],
+        }),
+      });
+      expect(taggedBoardRes.status).toBe(201);
+      const taggedBoard = (await taggedBoardRes.json()).board as DesignBoardEntry;
+      expect(taggedBoard.tags).toEqual(['移动端', '双排布局']);
+      expect(taggedBoard.teamId).toBe('team-rail-ux');
+      expect(taggedBoard.teamLabel).toBe('体验精修组');
+
+      // Update board tags (including comma+space+#, lowercase 'n' English tags, newline delimiter, and mixed casing) and verify workspace summary retains tags
+      const updatedTagsRes = await fetch(`${api}/boards/${taggedBoard.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          expectedRevision: taggedBoard.revision,
+          tags: '#网页托管风格, #frontend, #design\n#Mobile, #网页托管风格',
+        }),
+      });
+      expect(updatedTagsRes.status).toBe(200);
+      const updatedTaggedBoard = (await updatedTagsRes.json()).board as DesignBoardEntry;
+      expect(updatedTaggedBoard.tags).toEqual(['网页托管风格', 'frontend', 'design', 'Mobile']);
+
+      const wsWithTags = await (await fetch(api)).json();
+      const listedTaggedBoard = (wsWithTags.boards as DesignBoardEntry[]).find(b => b.id === taggedBoard.id);
+      expect(listedTaggedBoard?.tags).toEqual(['网页托管风格', 'frontend', 'design', 'Mobile']);
+
+      // Renaming team updates teamLabel across boards in that team, and replaying an older requestId never overwrites newer authoritative team state
+      const renameTeamRes = await fetch(`${api}/commands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'team.rename',
+          requestId: 'req-team-rename-rail',
+          teamId: 'team-rail-ux',
+          label: '核心体验设计组',
+        }),
+      });
+      expect(renameTeamRes.status).toBe(201);
+      const afterTeamRename = (await (await fetch(api)).json()).boards as DesignBoardEntry[];
+      expect(afterTeamRename.find(b => b.id === taggedBoard.id)?.teamLabel).toBe('核心体验设计组');
+
+      const renameTeamSecondRes = await fetch(`${api}/commands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'team.rename',
+          requestId: 'req-team-rename-rail-2',
+          teamId: 'team-rail-ux',
+          label: '平台设计委员会',
+        }),
+      });
+      expect(renameTeamSecondRes.status).toBe(201);
+      const replayStaleRenameRes = await fetch(`${api}/commands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'team.rename',
+          requestId: 'req-team-rename-rail',
+          teamId: 'team-rail-ux',
+          label: '核心体验设计组',
+        }),
+      });
+      expect(replayStaleRenameRes.status).toBe(200);
+      const afterStaleReplay = (await (await fetch(api)).json()).boards as DesignBoardEntry[];
+      expect(afterStaleReplay.find(b => b.id === taggedBoard.id)?.teamLabel).toBe('平台设计委员会');
+
+      // Deleting team clears stale teamId/teamLabel on boards while keeping visibility='team' (no ghost team resurrection)
+      const deleteTeamRes = await fetch(`${api}/commands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'team.delete',
+          requestId: 'req-team-delete-rail',
+          teamId: 'team-rail-ux',
+        }),
+      });
+      expect(deleteTeamRes.status).toBe(201);
+      const afterTeamDeleteWs = await (await fetch(api)).json();
+      const boardAfterTeamDelete = (afterTeamDeleteWs.boards as DesignBoardEntry[]).find(b => b.id === taggedBoard.id);
+      expect(boardAfterTeamDelete?.visibility).toBe('team');
+      expect(boardAfterTeamDelete?.teamId).toBeUndefined();
+      expect(boardAfterTeamDelete?.teamLabel).toBeUndefined();
+
+      // SSR verification for MAP Web-Hosting-inspired Left Rail, Conclusion Headline & unified #Tag filtering on boards
+      const wsForRail = await workspaceService.workspace(projectId, inernoroSteward);
+      const railHtml = renderToStaticMarkup(
+        createElement(
+          MemoryRouter,
+          null,
+          createElement(DesignLibrary, {
+            workspace: wsForRail,
+            boards: [boardAfterTeamDelete!],
+            kindFilter: 'all',
+            query: { search: '', group: '', status: '', tag: '#mobile', framework: '', system: '', module: '', view: '', team: '' },
+            onChange: () => {},
+            mode: 'cards',
+            viewer: { designs: {}, briefs: {} },
+            frameworkList: false,
+            onFramework: () => {},
+            onReview: () => {},
+            onLarge: () => {},
+            onPatchBoard: () => {},
+            command: async () => true,
+          }),
+        ),
+      );
+      expect(railHtml).toContain('data-testid="design-library-rail"');
+      expect(railHtml).toContain('data-testid="design-library-headline"');
+      expect(railHtml).toContain('data-testid="rail-tag-网页托管风格"');
+      expect(railHtml).toContain(`data-testid="board-card-${taggedBoard.id}"`);
+      expect(railHtml).toContain(`data-testid="board-tag-input-${taggedBoard.id}"`);
+      expect(EMOJI_OR_CIRCLED_RE.test(railHtml)).toBe(false);
     } finally {
       await new Promise<void>(resolve => mockMapServer.close(() => resolve()));
     }

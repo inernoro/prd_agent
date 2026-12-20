@@ -279,6 +279,8 @@ describe('正式浏览器样本收据', () => {
     expect([...data.thread.current.rows, ...data.thread.previous?.rows ?? []]).toContainEqual(
       expect.objectContaining({name:'快照细分 · 发布与任务记录'}));
     expect(res.body.database).toMatchObject({ current: expect.any(Object), startup: expect.any(Object) });
+    expect(res.body.libraryCheckpoints).toMatchObject({ restored: expect.any(Number), written: expect.any(Number) });
+    expect(Object.values(res.body.libraryCheckpoints).every(Number.isSafeInteger)).toBe(true);
     expect(JSON.stringify(res.body.database)).toContain('设计稿修订');
     expect(res.body.services).toBeNull();
   });

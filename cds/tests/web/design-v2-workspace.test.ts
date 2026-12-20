@@ -2227,6 +2227,64 @@ describe('已发布的演示、评论和交付布局', () => {
     });
   });
 
+  it('设计库的屏外文件夹暂缓取图，滚动后显示，移回原处不重复读取', async () => {
+    const drafts: DesignEntry[] = Array.from({ length: 16 }, (_, i) => ({
+      id: 'DSN-folder-' + i, projectId, comments: [], runs: [], versions: [{
+        ...first, title: '稿件 ' + i, group: '分组 ' + i, screens: [currentScreen],
+        cover: { id: 'folder-image-' + i, sha256: 'd'.repeat(64), screenId: currentScreen.id, theme: 'light' },
+      }],
+    }));
+    const library = { ...workspace, designs: drafts };
+    const css = await layoutStyles(design('', library), draftStyles);
+    for (const observer of [true, false]) {
+      await withDesignBrowser(() => library, async (page, commands) => {
+        const reads: string[] = [];
+        await page.route(url => url.pathname === '/design', route => route.fulfill({ contentType: 'text/html', body:
+          '<!doctype html><html data-theme="light"><head><meta charset="UTF-8"><style>' + css + '</style></head>' +
+          '<body><div id="root"></div><script src="/fixture-design.js"></script></body></html>',
+        }));
+        if (!observer) await page.addInitScript(() => Object.defineProperty(window, 'IntersectionObserver', { value: undefined }));
+        await page.route(url => url.pathname.includes('/design/artifacts/'), route => {
+          reads.push(new URL(route.request().url()).pathname);
+          return route.fulfill({ contentType: 'image/png', body: thumbnailPng });
+        });
+        await page.goto(browserDesignUrl());
+        const images = page.locator('.dw-folder-art img');
+        const tile = page.locator('.dw-design-card img').first();
+        await tile.waitFor();
+        await tile.scrollIntoViewIfNeeded();
+        await expect.poll(() => tile.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+        expect(await images.count()).toBe(drafts.length);
+        const offscreen = await images.evaluateAll(nodes => {
+          const active = new Set([...document.querySelectorAll<HTMLImageElement>('.dw-design-card img')].map(x => x.src));
+          return nodes.flatMap((image, index) => {
+            const name = image.closest('button')!.querySelector('strong')!.textContent!;
+            const url = '/api/projects/fixture-design-v2/design/artifacts/folder-image-' + name.slice(3);
+            return image.getBoundingClientRect().top >= innerHeight && !active.has(new URL(url, location.href).href)
+              ? [{ index, url }] : [];
+          });
+        });
+        expect(offscreen.length).toBeGreaterThan(0);
+        const { index, url } = offscreen[0];
+        const next = images.nth(index);
+        if (observer) {
+          expect(await next.getAttribute('src')).toBeNull();
+          expect(reads).not.toContain(url);
+        } else {
+          expect(await next.getAttribute('src')).toContain(url);
+        }
+        await next.scrollIntoViewIfNeeded();
+        await expect.poll(() => next.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+        expect(new URL((await next.getAttribute('src'))!, browserDesignOrigin).pathname).toBe(url);
+        await tile.scrollIntoViewIfNeeded();
+        await next.scrollIntoViewIfNeeded();
+        expect(reads.filter(path => path === url)).toHaveLength(1);
+        expect(commands).toHaveLength(0);
+      }, { viewport: { width: 850, height: 520 } });
+    }
+  }, 30_000);
+
+
   it('设计库自动读取新封面，稿件和文件夹共用私有图片并保持正常打开入口', async () => {
     const title = '自动生成封面的稿件';
     const group = '接入与授权示例';
@@ -2275,8 +2333,8 @@ describe('已发布的演示、评论和交付布局', () => {
         const img = card.locator('img');
         await img.waitFor();
         await img.scrollIntoViewIfNeeded();
-        expect(new URL((await img.getAttribute('src'))!, browserDesignOrigin).pathname).toBe(image);
         await expect.poll(() => img.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBeGreaterThan(0);
+        expect(new URL((await img.getAttribute('src'))!, browserDesignOrigin).pathname).toBe(image);
       }
       expect(reads.length).toBeGreaterThanOrEqual(2);
       expect(reads.every(query => query.get('view') === 'summary')).toBe(true);

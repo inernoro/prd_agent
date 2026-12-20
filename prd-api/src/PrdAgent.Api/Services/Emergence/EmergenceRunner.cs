@@ -182,7 +182,7 @@ public sealed class EmergenceRunner(
         {
             placed = true;
             // 用户说了要做什么，太阳就是它；没说，就是从材料里看出来的那句话
-            title = EmergencePrompts.Clip(string.IsNullOrWhiteSpace(tree.Focus) ? title : tree.Focus.Trim(), 60);
+            title = string.IsNullOrWhiteSpace(tree.GenerationFocus) ? EmergencePrompts.Clip(title, 60) : EmergenceTreeRules.OriginTitle(tree.GenerationFocus);
             if (refs.Count == 0) refs = pickedRefs.Take(3).ToList();
             if (origin == null)
             {
@@ -232,7 +232,8 @@ public sealed class EmergenceRunner(
         var inBranch = plan.History != null;
         var exists = inBranch ? string.Empty
             : $"已经有的，不要重复：{string.Join("、", nodes.Where(x => x.NodeType != EmergenceNodeType.Seed).TakeLast(40).Select(x => x.Title))}\n";
-        var goal = !inBranch && EmergenceTreeRules.Origin(nodes) is { } origin ? $"{EmergenceDrive.Label(origin.Drive)}：{origin.Title}\n" : string.Empty;
+        var goal = !inBranch && EmergenceTreeRules.Origin(nodes) is { } origin
+            ? $"{EmergenceDrive.Label(origin.Drive)}：{EmergenceTreeRules.CurrentGoal(origin, tree.GenerationFocus)}\n" : string.Empty;
         var repeated = new List<(string Title, string Match)>();
         await WriteObjectsAsync(run, tree, _ => EmergencePrompts.Grow(sources.ToPrompt(), plan.Job, inBranch),
             count => inBranch ? $"卡片数：{count}\n{plan.Ask}" : $"{goal}{plan.Ask}\n{exists}{RetryNote()}写出 {count} 条。", plan.Caller,
@@ -268,7 +269,7 @@ public sealed class EmergenceRunner(
         return new(EmergencePrompts.AnswerInBranch, ask,
             AppCallerRegistry.EmergenceExplorer.Explore.Chat,
             (item, node) => { node.ParentId = parent.Id; node.ParentIds = new List<string> { parent.Id }; node.Wish = wish; node.WishKind = wish == null ? null : run.PromptKind; node.Role = EmergenceRole.Parse(EmergenceTreeRules.Text(item, "role", 10)); },
-            History: EmergencePrompts.BranchHistory(nodes, parent, tree.Focus, sources));
+            History: EmergencePrompts.BranchHistory(nodes, parent, tree, sources));
     }
 
     private static GrowPlan Root(EmergenceRun run, List<EmergenceNode> nodes, EmergenceSources sources)
@@ -366,13 +367,18 @@ public sealed class EmergenceRunner(
         if (cards.Count == 0) throw new EmergenceRunException("这张论点已经不在了，换一张再问。");
         var one = run.LensId != null;
         var landed = new List<EmergenceProbe>();
+        var origin = EmergenceTreeRules.Origin(nodes);
+        var currentGoal = EmergenceTreeRules.CurrentGoal(origin, tree.GenerationFocus);
+        var goal = origin != null && origin.Id != target.Id ? $"{EmergenceDrive.Label(origin.Drive)}：{currentGoal}\n" : string.Empty;
+        var targetText = target.NodeType == EmergenceNodeType.Seed
+            ? EmergencePrompts.Describe(target, "要追问的目标", goal: currentGoal)
+            : EmergencePrompts.Describe(target, "要追问的方向");
 
         // 一副里挑得出几张就是几张，不凑数；一张都没写成，再问一次
         for (var round = 0; round < 2 && landed.Count == 0; round++)
         {
-            var goal = EmergenceTreeRules.Origin(nodes) is { } origin && origin.Id != target.Id ? $"{EmergenceDrive.Label(origin.Drive)}：{origin.Title}\n" : string.Empty;
             var quotes = EmergenceTreeRules.Cited(new[] { target }).Select(x => $"- {x.Quote}\n").ToList();
-            var ask = goal + EmergencePrompts.Describe(target, target.NodeType == EmergenceNodeType.Seed ? "要追问的目标" : "要追问的方向") + Notes(nodes, target)
+            var ask = goal + targetText + Notes(nodes, target)
                 + (quotes.Count > 0 ? $"它依据的原文：\n{string.Concat(quotes)}" : string.Empty)
                 + (before.Count > 0 ? $"已经问出来的，不要重复：{string.Join("、", before.Select(x => x.Title))}\n" : string.Empty)
                 + (round > 0 ? "上一次写的不能用：要么照抄了牌上的原话，要么少写了几栏。重新写，说这个方向自己的事。" : "开始追问。");

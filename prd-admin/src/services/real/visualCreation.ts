@@ -215,14 +215,4 @@ export async function listVisualSizes(modelName?: string): Promise<string[]> {
   }
 }
 
-/**
- * 将 File 读取为 dataURI 字符串（用于参考图传参）。
- */
-export function fileToDataUri(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () => reject(new Error('读取文件失败'));
-    reader.readAsDataURL(file);
-  });
-}
+export { fileToDataUri } from '@/lib/attachmentFiles';

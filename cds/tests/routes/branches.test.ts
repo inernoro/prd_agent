@@ -25,6 +25,7 @@ import { BranchOperationCoordinator, BranchOperationSupersededError, pendingDepl
 import { DeploymentRunService } from '../../src/services/deployment-run.js';
 import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
 import { deploymentPhaseBudget, setDeploymentPhaseMemoryProvider } from '../../src/services/deployment-phase-budget.js';
+import { DeploymentPhaseTimeout } from '../../src/services/deployment-admission.js';
 import { commitServiceReplacements } from '../../src/services/service-replacement.js';
 import { ObservationExecutionError } from '../../src/services/isolated-shell-executor.js';
 import { branchAppNetworkName } from '../../src/services/branch-network.js';
@@ -551,6 +552,16 @@ describe('Branch Routes', () => {
     expect(result.body).toMatchObject({ code: 'invalid_default_deploy_mode' });
     expect(stateService.getAllBranches()).toEqual(branchesBefore);
     expect(mock.commands.slice(commandsBefore).filter(command => /mkdir|git worktree add|docker (?:run|create)/.test(command))).toEqual([]);
+  });
+
+  it('旧版分支查询带版本检查，同一份分支缓存不会把提示返回给新客户端', async () => {
+    stateService.addBranch({ id: 'legacy-test', projectId: 'default', branch: 'original',
+      worktreePath: '/tmp/legacy-test', services: {}, status: 'idle', createdAt: new Date().toISOString() });
+    const read = async (version: string) => (await request(server, 'GET', '/api/branches?project=default', undefined,
+      { 'x-ai-access-key': 'fixture', 'x-cdscli-version': version })).body.branches.find((b: any) => b.id === 'legacy-test');
+    expect(await read('0.27.28')).not.toHaveProperty('skillMaintenance');
+    expect((await read('0.27.25')).skillMaintenance).toMatchObject({ kind: 'cds.bound-project.v1' });
+    expect(await read('0.27.28')).not.toHaveProperty('skillMaintenance');
   });
 
   it('项目默认模式校验不让历史已选坏模式阻断只读和新分支地址检查', async () => {
@@ -4701,6 +4712,34 @@ describe('Branch Routes', () => {
   });
 
   describe('structured deployment diagnosis', () => {
+    it.each([
+      ['deploy', 'launch'], ['deploy/api', 'launch'], ['deploy', 'source'], ['deploy/api', 'source'],
+    ])('preserves the admission phase and evidence after %s settles (%s)', async (route, phase) => {
+      await request(server, 'POST', '/api/build-profiles', {
+        id: 'api', name: 'API', dockerImage: 'node:22', command: 'pnpm start', workDir: '.', containerPort: 3000,
+      });
+      stateService.addBranch({ id: 'wait-proof', projectId: 'default', branch: 'feature/wait-proof',
+        worktreePath: path.join(tmpDir, 'worktrees', 'wait-proof'), status: 'idle',
+        createdAt: new Date().toISOString(), services: {} });
+      stateService.save();
+      const timeout = new DeploymentPhaseTimeout('start', { profileId: 'api', reason: 'memory-headroom',
+        enqueuedAt: 0, memory: { availableMB: 320, requiredMB: 1536, requestedMB: 512, headroomMB: 1024,
+          reservedMB: 0, deficitMB: 1216 } }, 1200001);
+      const runner = phase === 'source'
+        ? vi.spyOn(deploymentPhaseBudget, 'acquireSourceStart').mockRejectedValueOnce(timeout)
+        : vi.spyOn(containerService, 'runService').mockRejectedValueOnce(timeout);
+      try {
+        const r = await request(server, 'POST', '/api/branches/wait-proof/' + route);
+        const id = String(r.headers['x-cds-deployment-run-id']);
+        const run = deploymentRunService.get(id);
+        expect(runner).toHaveBeenCalledTimes(1);
+        expect(run).toMatchObject({ phase: 'start-admission', status: 'failed',
+          failure: { code: 'cds.start.memory_timeout', phase: 'start-admission', owner: 'cds', serviceId: 'api',
+            retryable: true, summary: expect.stringContaining('可用 320 MB，需要 1536 MB') } });
+        expect(run?.failure?.evidenceRefs).toEqual(expect.arrayContaining([`deployment-run:${id}`, `operation:${run?.operationId}`]));
+      } finally { runner.mockRestore(); }
+    });
+
     it('classifies the first concrete build error and keeps evidence references on the run', async () => {
       await request(server, 'POST', '/api/build-profiles', {
         id: 'api', name: 'API', dockerImage: 'node:22', command: 'pnpm build && pnpm start', workDir: '.', containerPort: 3000,

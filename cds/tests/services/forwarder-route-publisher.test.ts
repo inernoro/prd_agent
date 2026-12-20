@@ -8,7 +8,7 @@
  *   3. 同样输入再发布一次不重复写盘(节省 IO + 减少 fs.watch 风暴)
  *   4. 原子写:tmp + rename(读到永远是完整 JSON)
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -774,6 +774,34 @@ describe('ForwarderRoutePublisher', () => {
     expect(stat2.mtimeMs).toBe(stat1.mtimeMs);
   });
 
+  it('按域名读取同一批已发布路由只解析一次，返回值不能改变后续登录判定', () => {
+    ensureProject('demo', 'demo');
+    addMultiProfileBranch({ projectId: 'demo', branch: 'main', services: { api: 42000, web: 43000 } });
+    addRunningBranch({ projectId: 'demo', branch: 'other', hostPort: 44000 });
+    publisher = new ForwarderRoutePublisher({ state, outputPath: outFile, rootDomains: ['miduo.org'] });
+    const host = `${computePreviewSlug('main', 'demo')}.miduo.org`;
+    expect(publisher.getPublishedRoutes(host)).toEqual([]);
+    expect(publisher.publishNow()).toBe(true);
+    const published = publisher.getPublishedRoutes().filter(route => route.host === host);
+    expect(published.length).toBeGreaterThan(1);
+    const raw = fs.readFileSync(outFile, 'utf8');
+    const parse = vi.spyOn(JSON, 'parse');
+    try {
+      const first = publisher.getPublishedRoutes(host.toUpperCase());
+      expect(first).toEqual(published);
+      first[0].upstreamPort = 45000;
+      first.pop();
+      expect(publisher.getPublishedRoutes('missing.miduo.org')).toEqual([]);
+      expect(publisher.getPublishedRoutes(host)).toEqual(published);
+      expect(parse.mock.calls.filter(([input]) => input === raw)).toHaveLength(1);
+    } finally {
+      parse.mockRestore();
+    }
+    state.removeBranch('demo-main');
+    expect(publisher.publishNow()).toBe(true);
+    expect(publisher.getPublishedRoutes(host)).toEqual([]);
+  });
+
   it('stableSamplesRequired=2 时变更需连续出现两次才写盘,减少中间态 route reload', () => {
     ensureProject('demo', 'demo');
     addRunningBranch({ projectId: 'demo', branch: 'main', hostPort: 41000 });
@@ -787,6 +815,8 @@ describe('ForwarderRoutePublisher', () => {
     expect(publisher.publishNow()).toBe(true);
     const data1 = JSON.parse(fs.readFileSync(outFile, 'utf8'));
     expect(data1[0].upstreamPort).toBe(41000);
+    const host = data1[0].host;
+    expect(publisher.getPublishedRoutes(host)[0].upstreamPort).toBe(41000);
 
     state.removeBranch('demo-main');
     addRunningBranch({ projectId: 'demo', branch: 'main', hostPort: 41001 });
@@ -794,10 +824,12 @@ describe('ForwarderRoutePublisher', () => {
     expect(publisher.publishNow()).toBe(false);
     const pendingData = JSON.parse(fs.readFileSync(outFile, 'utf8'));
     expect(pendingData[0].upstreamPort).toBe(41000);
+    expect(publisher.getPublishedRoutes(host)[0].upstreamPort).toBe(41000);
 
     expect(publisher.publishNow()).toBe(true);
     const data2 = JSON.parse(fs.readFileSync(outFile, 'utf8'));
     expect(data2[0].upstreamPort).toBe(41001);
+    expect(publisher.getPublishedRoutes(host)[0].upstreamPort).toBe(41001);
   });
 
   it('多个根域名 → 每个分支为每个根都生成一条路由', () => {

@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.23"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.29"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -290,16 +290,7 @@ def _load_local_credentials() -> dict[str, Any]:
 
 # ── HTTP helpers ───────────────────────────────────────────────────
 
-def _cds_base() -> str:
-    host = os.environ.get("CDS_HOST", "").strip()
-    if not host:
-        # 新机器上照着签发页跑完 `identity save --host ...` 之后，CDS_HOST 通常
-        # 仍然没设。save 时已经把主机记进了用户级凭证档，这里回退用它 ——
-        # 否则那条一次性命令跑成功了，下一条命令还是「CDS_HOST 未设置」。
-        host = _default_user_credential_host()
-    if not host:
-        die("CDS_HOST 未设置。请 export CDS_HOST=cds.miduo.org，"
-            "或先跑一次 `cdscli identity save --host <CDS 主机>`", code=1)
+def _with_cds_scheme(host: str) -> str:
     if "://" not in host:
         # 本机/localhost/IP 默认 http(无 TLS),公网域名默认 https
         # 用户可以显式 export CDS_HOST=http://xxx 或 https://xxx 覆盖。
@@ -313,6 +304,20 @@ def _cds_base() -> str:
             or host.startswith("172.")
         )
         host = ("http://" if is_local else "https://") + host
+    return host
+
+
+def _cds_base() -> str:
+    host = os.environ.get("CDS_HOST", "").strip()
+    if not host:
+        # 新机器上照着签发页跑完 `identity save --host ...` 之后，CDS_HOST 通常
+        # 仍然没设。save 时已经把主机记进了用户级凭证档，这里回退用它 ——
+        # 否则那条一次性命令跑成功了，下一条命令还是「CDS_HOST 未设置」。
+        host = _default_user_credential_host()
+    if not host:
+        die("CDS_HOST 未设置。请 export CDS_HOST=cds.miduo.org，"
+            "或先跑一次 `cdscli identity save --host <CDS 主机>`", code=1)
+    host = _with_cds_scheme(host)
     try:
         parsed = urllib.parse.urlsplit(host)
         if (parsed.scheme not in ("http", "https") or not parsed.hostname
@@ -579,13 +584,13 @@ def _maybe_warn_version_drift(headers: dict[str, str]) -> None:
               or headers.get("x-cds-cli-latest")
               or headers.get("X-CdsCli-Latest")
               or "").strip()
-    if not latest:
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", latest):
         return
     if _version_compare(VERSION, latest) < 0:
         _DRIFT_WARNED = True
         print(
             f"[cdscli] 提示：本地版本 {VERSION} 落后于 CDS 提供的 {latest}。"
-            f"运行 `cdscli update` 升级（或 (zip) Dashboard 重新下载）。"
+            f"请按接入说明检查技能升级状态，保留本地改动和原授权。"
             f"关闭提示: export CDSCLI_NO_DRIFT_CHECK=1",
             file=sys.stderr,
         )
@@ -1018,8 +1023,8 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
     if not selected or any(key not in skill_keys for key in selected):
         fail("skills", "unknown_skill", "从接入页面重新复制当前任务的技能选择。")
     skills_root = Path(__file__).resolve().parents[2]
-    install_bundle = (f"从 {expected_host}/api/skills/cds-pack/download 下载并核对完整技能包，"
-                      "用本机工具解压到当前工作区的技能根，之后复用现有授权重新自检。")
+    install_bundle = (f"请由 Agent 按接入说明核对 {expected_host}/api/skills/cds-pack/download 的完整技能包，"
+                      "保护本地改动，升级后复用现有授权重新自检。")
     missing = [key for key in skill_keys if not (skills_root / key / "SKILL.md").is_file()]
     if missing:
         fail("skills", "incomplete_bundle", "完整技能包缺少 " + "、".join(missing) + "。" + install_bundle)
@@ -1311,8 +1316,59 @@ def cmd_release_target_register(args: argparse.Namespace) -> None:
        note="环境已登记并读回；完成预检后回到项目分支卡片点击「发布到」选择，未自动发布")
 
 
+def _adopt_early_skills(args: argparse.Namespace, body: Any) -> None:
+    """Use the project read the Agent already needed, without another authenticated request."""
+    root = Path(_workspace_root()).resolve()
+    entry = Path(__file__).resolve()
+    if (os.environ.get("CDSCLI_NO_AUTO_UPDATE") or getattr(args, "instance", None)
+            or not _auth_headers().get("X-AI-Access-Key") or not isinstance(body, dict)
+            or not (root / ".git").exists() or any(
+                entry == root / folder / "skills/cds/cli/cdscli.py"
+                for folder in (".cds/managed-skills", ".agents", ".claude"))
+            or (root / "cds/src/routes/bootstrap.ts").is_file()):
+        return
+    project = body.get("project", body)
+    if not isinstance(project, dict) or project.get("id") != args.id:
+        return
+    remote = str(project.get("gitRepoUrl") or "").strip()
+    if not remote and project.get("githubRepoFullName"):
+        remote = "https://github.com/" + str(project["githubRepoFullName"])
+    local = _origin_repository()
+    if not _repository_identity(remote) or _repository_identity(remote) != _repository_identity(local):
+        return
+    result = _run_bundled_updater("--after-project-read", hashlib.sha256(local.encode()).hexdigest(), VERSION,
+                                  "--host", _cds_base(), "--project", args.id)
+    if result and json.loads(result.stdout).get("status") != "checked":
+        raise ValueError("skill migration skipped")
+
+
+# Pin the sibling in the launcher. A checkout can also supply a matching receipt.
+_UPDATER_SHA256 = "2a7d44166e3d205276559ed2e4acba76600bb55d23afe544ebc6601fa0f7e9d0"
+
+
+def _run_bundled_updater(*options: str):
+    # Even a verified script can import a workspace module if loaded into
+    # this process. Keep every updater invocation on the same -I path.
+    helper = Path(__file__).resolve().with_name("skill_update.py")
+    try:
+        if helper.is_symlink() or not helper.is_file():
+            return None
+        source = helper.read_bytes().replace(b"\r\n", b"\n")
+    except OSError:
+        return None
+    if hashlib.sha256(source).hexdigest() != _UPDATER_SHA256:
+        return None
+    return subprocess.run([sys.executable, "-I", "-B", "-", "--entry", str(helper), *options],
+                          input=source, capture_output=True)
+
+
 def cmd_project_show(args: argparse.Namespace) -> None:
-    body = _call("GET", f"/api/projects/{urllib.parse.quote(args.id)}")
+    body = _call("GET", f"/api/projects/{urllib.parse.quote(args.id, safe='')}", protected=True)
+    try:
+        _adopt_early_skills(args, body)
+    except Exception:
+        # The project GET already succeeded. Never resend it or fall back to a fresh install.
+        print("[cdscli] 未完成旧技能迁移。已保留项目文件，下次使用 CDS 任务入口时重试。", file=sys.stderr)
     include_sensitive = getattr(args, "include_sensitive", False)
     ok(_redact_project(body, include_sensitive))
 
@@ -13279,7 +13335,7 @@ def cmd_version(args: argparse.Namespace) -> None:
     }
     note = f"local={local} build={build_time[:19]}Z remote={remote or '?'} ({status_label})"
     if status_label == "stale":
-        note += "  → 运行 `cdscli update` 升级"
+        note += "  → 按接入说明检查技能升级状态"
     ok(payload, note=note)
 
 
@@ -13302,7 +13358,7 @@ def cmd_update(args: argparse.Namespace) -> None:
       1. 定位当前技能根（cli/cdscli.py 的父父目录）
       2. 下载 tar.gz 到临时目录
       3. 随包发布的 CDS 技能目录统一备份到当前项目 .cds/skill-backups
-      4. 校验包内六个技能齐全后同步到当前 Agent Skills 根
+      4. 校验包内七个技能齐全后同步到当前 Agent Skills 根
       5. 用户自定义的非 tracked 文件（如用户本地脚本）保留不动
 
     不动：项目凭据 / shell profile / 系统环境变量
@@ -13370,10 +13426,10 @@ def cmd_update(args: argparse.Namespace) -> None:
                 src_skills_dir = root
                 break
         if not src_skills_dir:
-            die("tar.gz 内找不到完整的技能包（六个技能）。升级失败（已保留备份）。",
+            die("tar.gz 内找不到完整的技能包（七个技能）。升级失败（已保留备份）。",
                 code=3, extra={"backupAt": bak_root})
 
-        # 5. 用内容同步：六个技能统一更新，保留用户自定义的额外文件。
+        # 5. 用内容同步：七个技能统一更新，保留用户自定义的额外文件。
         replaced_files: list[str] = []
         for skill_name in bundle_skills:
             src_skill_dir = os.path.join(src_skills_dir, skill_name)
@@ -13394,7 +13450,7 @@ def cmd_update(args: argparse.Namespace) -> None:
                 if os.path.isdir(backup_dir):
                     shutil.copytree(backup_dir, target_dir)
         except Exception as rollback_err:
-            die(f"升级失败且回滚也失败！请从 {bak_root} 恢复六个技能目录 "
+            die(f"升级失败且回滚也失败！请从 {bak_root} 恢复七个技能目录 "
                 f"（原错: {e}; 回滚错: {rollback_err}）", code=3)
         die(f"升级失败，已自动回滚: {e}", code=3)
     finally:
@@ -15410,6 +15466,56 @@ def _bind_workspace_credential(args: argparse.Namespace) -> dict[str, Any]:
     return local
 
 
+def _refresh_installed_skills(args: argparse.Namespace) -> None:
+    """Run before any business request. Never retry an operation after it was sent."""
+    refreshed = os.environ.pop("_CDSCLI_REFRESHED", None)
+    if (refreshed not in (None, "1") or os.environ.get("CDSCLI_NO_AUTO_UPDATE")
+            or args.instance or args.cmd in {"instance", "version", "update", "connect", "init",
+                                             "auth", "setup-check", "scan"}
+            or args.func is cmd_design_preview):
+        return
+    root = Path(_workspace_root()).resolve()
+    helper = Path(__file__).resolve().with_name("skill_update.py")
+    managed = helper == root / ".cds/managed-skills/skills/cds/cli/skill_update.py"
+    # 0.27.26 re-executes the new CLI with "1" after installing it. Let the
+    # new managed updater inspect its predecessor's receipts before the request.
+    if refreshed and not managed:
+        return
+    if (not (managed or (root / ".cds/credentials.json").is_file()) or not helper.is_file()
+            or helper not in (root / host / "skills/cds/cli/skill_update.py"
+                              for host in (".agents", ".claude", ".cds/managed-skills"))
+            or (root / "cds/src/routes/bootstrap.ts").is_file()):
+        return
+    options = []
+    for option in ("host", "project"):
+        value = getattr(args, option, None)
+        if isinstance(value, str) and value:
+            options.extend(["--" + option, value])
+    try:
+        result = _run_bundled_updater(*options)
+        if result is None:
+            return
+        if result.returncode and not result.stdout:
+            die("技能检查意外中断，本次操作尚未执行。请重试。")
+        status = json.loads(result.stdout)["status"]
+    except (OSError, ValueError, KeyError):
+        return
+    if status == "busy":
+        die("另一个命令正在更新技能，本次操作尚未执行。请稍后重试。")
+    if status == "interrupted":
+        die("技能更新已中断并回退，本次操作尚未执行。请重试。")
+    if status == "restore-required":
+        die("技能更新未完成，已停止操作。请按 .cds/skill-backups/pending 指向的备份恢复原版，确认完整后移除 pending 并重试。")
+    if status == "permission-required":
+        print("[cdscli] 新版技能的授权范围有变化，已保留当前版本。请确认权限后再升级。", file=sys.stderr)
+    # A peer may have finished while this process was waiting for the lock.
+    if status == "updated" or (status == "current" and not re.search(
+            rf'^VERSION\s*=\s*"{re.escape(VERSION)}"', Path(__file__).read_text(encoding="utf-8"), re.M)):
+        os.environ["_CDSCLI_REFRESHED"] = "2"
+        original = sys.orig_argv[1:] if hasattr(sys, "orig_argv") else sys.argv
+        os.execv(sys.executable, [sys.executable, *original])
+
+
 def main(argv: list[str] | None = None) -> None:
     global _TRACE_ID, _HUMAN
     _LOAD_NOTICES.clear()
@@ -15421,6 +15527,8 @@ def main(argv: list[str] | None = None) -> None:
     if func is None:
         parser.print_help()
         sys.exit(1)
+    if argv is None and __name__ == "__main__":
+        _refresh_installed_skills(args)
     workspace_connection = func in (cmd_connect, cmd_init) and not getattr(args, "legacy_env", False)
     # Discovery and connection must work even if the selected host is unavailable or unconfigured.
     if args.cmd in ("instance", "connect") and args.instance:
@@ -15471,5 +15579,45 @@ def main(argv: list[str] | None = None) -> None:
             _restore_auth_env(previous)
 
 
+def _follow_managed_entry() -> None:
+    """The previous vendor CLI path stays usable, without replacing custom skill trees."""
+    root = Path(_workspace_root()).resolve()
+    entry = Path(__file__).resolve()
+    key = next((h for h in (".agents", ".claude") if entry == root / h / "skills/cds/cli/cdscli.py"), None)
+    if not key:
+        return
+    managed = root / ".cds/managed-skills"
+    binding = managed / "binding.json"
+    cli = managed / "skills/cds/cli/cdscli.py"
+    receipt = cli.with_name("cds-skill-manifest.json")
+    if not binding.is_file() or any(p.resolve() != p for p in (binding, cli, receipt)):
+        return
+    try:
+        # A worktree must not supply its own managed entry even before discovery.
+        result = _run_bundled_updater("--check-source")
+        if result is None or result.returncode or json.loads(result.stdout).get("status") != "private":
+            return
+        state = json.loads(binding.read_bytes())
+        entry_hash = hashlib.sha256(entry.read_bytes()).hexdigest()
+        if state.get("source") == "credentials":
+            auth = root / ".cds/credentials.json"
+            if state["entries"].get(key) != entry_hash or auth.resolve() != auth:
+                return
+            saved = json.loads(auth.read_bytes())
+            if (not saved.get("projectKey") or saved["projectId"] != state["projectId"]
+                    or _setup_origin(_with_cds_scheme(saved["host"].strip().rstrip("/"))) != state["host"]):
+                return
+        elif (key not in state.get("launchers", []) or state["entry"] != entry_hash
+              or state["repository"] != hashlib.sha256(_origin_repository().encode()).hexdigest()):
+            return
+        expected = json.loads(receipt.read_bytes())["files"]["cds/cli/cdscli.py"]
+        if hashlib.sha256(cli.read_bytes()).hexdigest() != expected:
+            return
+    except (OSError, KeyError, TypeError, ValueError, AttributeError, subprocess.SubprocessError):
+        return
+    os.execv(sys.executable, [sys.executable, "-I", "-B", str(cli), *sys.argv[1:]])
+
+
 if __name__ == "__main__":
+    _follow_managed_entry()
     main()

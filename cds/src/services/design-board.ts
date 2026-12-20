@@ -24,6 +24,7 @@ import {
   renderBoardReviewDocumentHtml,
   resolveBoardFrameSrcDoc,
   sameBoardSource,
+  sanitizeBoardTags,
   summarizeBoardDeviceHint,
   toJsonCanvasDocument,
   toPortableDcHtml,
@@ -577,6 +578,7 @@ function sanitizeEdges(raw: unknown, fallback?: DesignBoardEdge[]): DesignBoardE
 function summarizeBoardForLibrary(board: DesignBoardEntry): DesignBoardEntry {
   return {
     ...board,
+    ...(board.tags?.length ? { tags: [...board.tags] } : {}),
     ...(board.shares?.length
       ? {
           shares: board.shares.map(s => ({
@@ -1236,6 +1238,14 @@ export class DesignBoardService {
         rejectPlanning(422, 'board_too_many_frames', `单张画板最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
       }
       let frames = rawFrames.map((item, idx) => sanitizeFrame(item, idx));
+      let notes: DesignBoardNote[] | undefined;
+      const rawNotes = Array.isArray(body.notes) ? body.notes : importedNotes;
+      if (rawNotes) {
+        if (rawNotes.length > MAX_BOARD_NOTES) {
+          rejectPlanning(422, 'board_too_many_notes', `单张画板最多容纳 ${MAX_BOARD_NOTES} 张方案便签`);
+        }
+        notes = rawNotes.map((n, idx) => sanitizeNote(n, idx));
+      }
       if (Array.isArray(body.frames) && frames.length > 1) {
         const allUnpositioned = body.frames.every(
           r =>
@@ -1244,17 +1254,12 @@ export class DesignBoardService {
             ((r as Record<string, unknown>).x === undefined && (r as Record<string, unknown>).y === undefined),
         );
         if (allUnpositioned) {
-          frames = arrangeBoardFrames(frames, defaultLayout, false);
+          const hasInitialLinked = Boolean(notes?.some(n => n.linkedFrameId));
+          frames = arrangeBoardFrames(frames, defaultLayout, hasInitialLinked, notes);
+          if (hasInitialLinked) {
+            notes = alignNotesToFrames(frames, notes);
+          }
         }
-      }
-
-      let notes: DesignBoardNote[] | undefined;
-      const rawNotes = Array.isArray(body.notes) ? body.notes : importedNotes;
-      if (rawNotes) {
-        if (rawNotes.length > MAX_BOARD_NOTES) {
-          rejectPlanning(422, 'board_too_many_notes', `单张画板最多容纳 ${MAX_BOARD_NOTES} 张方案便签`);
-        }
-        notes = rawNotes.map((n, idx) => sanitizeNote(n, idx));
       }
       let edges = sanitizeEdges(body.edges !== undefined ? body.edges : importedEdges);
 
@@ -1323,7 +1328,7 @@ export class DesignBoardService {
             r => !r || typeof r !== 'object' || ((r as Record<string, unknown>).x === undefined && (r as Record<string, unknown>).y === undefined),
           );
           if (allUnpositioned) {
-            frames = arrangeBoardFrames(frames, defaultLayout, true);
+            frames = arrangeBoardFrames(frames, defaultLayout, true, inlineNotes);
           }
           notes = alignNotesToFrames(frames, inlineNotes);
         } else if (inlineNotes.length > 0) {
@@ -1357,7 +1362,7 @@ export class DesignBoardService {
       }
       if (body.arrangeLayout === true) {
         const hasLinked = Boolean(notes?.some(n => n.linkedFrameId));
-        frames = arrangeBoardFrames(frames, defaultLayout, hasLinked);
+        frames = arrangeBoardFrames(frames, defaultLayout, hasLinked, notes);
         notes = alignNotesToFrames(frames, notes);
       }
 
@@ -1397,6 +1402,7 @@ export class DesignBoardService {
             : undefined;
       const teamId = sanitizeOptionalIdentity(body.teamId, 80);
       const teamLabel = sanitizeOptionalIdentity(body.teamLabel, 80);
+      const tags = sanitizeBoardTags(body.tags);
 
       const board: DesignBoardEntry = {
         id,
@@ -1417,6 +1423,7 @@ export class DesignBoardService {
         ...(ownerLabel ? { ownerLabel } : {}),
         ...(teamId ? { teamId } : {}),
         ...(teamLabel ? { teamLabel } : {}),
+        ...(tags.length ? { tags } : {}),
         defaultLayout,
         deviceHint,
         ...(referencedByDesignId ? { referencedByDesignId } : {}),
@@ -1874,6 +1881,12 @@ export class DesignBoardService {
           : visibility === 'personal' && body.visibility === 'personal'
             ? undefined
             : current.teamLabel;
+      const tags =
+        body.tags === undefined
+          ? current.tags
+          : body.tags === null
+            ? undefined
+            : sanitizeBoardTags(body.tags);
 
       const ownerReassigned =
         Boolean(current.ownerId) &&
@@ -1896,6 +1909,7 @@ export class DesignBoardService {
         ...(ownerLabel ? { ownerLabel } : { ownerLabel: undefined }),
         ...(teamId ? { teamId } : { teamId: undefined }),
         ...(teamLabel ? { teamLabel } : { teamLabel: undefined }),
+        ...(tags?.length ? { tags } : { tags: undefined }),
         updatedAt: now,
         revision: currentRev + 1,
         defaultLayout,
@@ -2866,6 +2880,65 @@ export class DesignBoardService {
       moved += receipt.result.frameCount ?? 0;
     }
     return moved;
+  }
+
+  async renameOrClearTeamAcrossBoards(
+    projectId: string,
+    actor: DesignActor,
+    teamId: string,
+    nextLabel: string | null,
+  ): Promise<number> {
+    requireRead(actor);
+    if (actor.kind !== 'human') return 0;
+    const cleanTeamId = teamId.trim();
+    const cleanLabel = nextLabel && nextLabel.trim() ? nextLabel.trim().slice(0, 80) : null;
+    if (!cleanTeamId) return 0;
+    const knownDesigns = this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : [];
+    const state = await this.load(projectId);
+    const targetIds = [...state.boards.values()]
+      .filter(board => {
+        if ((board.teamId ?? '') !== cleanTeamId) return false;
+        if (cleanLabel !== null && board.teamLabel === cleanLabel) return false;
+        const eff = knownDesigns.length ? attachBoardDesignReferences([board], knownDesigns)[0] : board;
+        return canActorMutateBoard(eff, actor);
+      })
+      .map(board => board.id);
+    let touched = 0;
+    for (const targetId of targetIds) {
+      const receipt = await this.mutate(
+        projectId,
+        actor,
+        undefined,
+        { boardId: targetId, teamId: cleanTeamId, nextTeamLabel: cleanLabel },
+        (curState, now) => {
+          const cur = curState.boards.get(targetId);
+          if (!cur || (cur.teamId ?? '') !== cleanTeamId) {
+            return { result: { type: 'board.update' as const, boardId: targetId, frameCount: 0 } };
+          }
+          if (cleanLabel !== null && cur.teamLabel === cleanLabel) {
+            return { result: { type: 'board.update' as const, boardId: targetId, frameCount: 0 } };
+          }
+          const eff = knownDesigns.length ? attachBoardDesignReferences([cur], knownDesigns)[0] : cur;
+          if (!canActorMutateBoard(eff, actor)) {
+            return { result: { type: 'board.update' as const, boardId: targetId, frameCount: 0 } };
+          }
+          const updated: DesignBoardEntry = {
+            ...cur,
+            ...(cleanLabel !== null
+              ? { teamId: cleanTeamId, teamLabel: cleanLabel }
+              : { teamId: undefined, teamLabel: undefined }),
+            updatedAt: now,
+            revision: (cur.revision ?? 1) + 1,
+          };
+          return {
+            result: { type: 'board.update' as const, boardId: updated.id, frameCount: 1 },
+            board: updated,
+          };
+        },
+      );
+      touched += receipt.result.frameCount ?? 0;
+    }
+    return touched;
   }
 
   async listVersions(
