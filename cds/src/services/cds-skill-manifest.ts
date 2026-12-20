@@ -36,5 +36,6 @@ export async function buildCdsSkillManifest(skillsRoot: string) {
     await walk(skill);
     if (!files[`${skill}/SKILL.md`]) throw new Error(`CDS skill bundle is missing ${skill}/SKILL.md`);
   }
-  return { format: 'agent-skills', version, skills: [...CDS_SKILL_KEYS], files, generatedAt: new Date().toISOString() };
+  return { format: 'agent-skills', version, skills: [...CDS_SKILL_KEYS], files,
+    updatePolicy: 'reuse-existing', generatedAt: new Date().toISOString() };
 }
