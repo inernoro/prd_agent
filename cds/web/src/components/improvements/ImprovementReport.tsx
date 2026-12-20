@@ -48,7 +48,8 @@ export function ImprovementReport(props: ImprovementReportProps) {
     const byRevision = new Map([...latest, ...records].map(row => [row.revision, row]));
     return [...byRevision.values()].sort((a, b) => b.revision - a.revision).map(observation);
   }, [latest, records]);
-  const past = history.find(item => interrupted(item) && !latest.some(row => row.revision === item.record.revision));
+  const past = history.find(item => (interrupted(item) || item.assessment.verdict === 'regressed')
+    && !latest.some(row => row.revision === item.record.revision));
 
   const [view, setView] = useState<View>(initialRevision ? { mode: 'evidence', revision: initialRevision } : { mode: 'overview' });
   const [guide, setGuide] = useState(false);
