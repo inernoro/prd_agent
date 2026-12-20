@@ -5,7 +5,7 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { ChevronLeft, Layers, Link2, Maximize, MoreHorizontal, PanelRightOpen, Upload, X } from 'lucide-react';
 import { AppShell, TopBar, Workspace } from '@/components/layout/AppShell';
 import { CdsGem } from '@/components/brand/CdsGem';
-import { MotionLink, rememberRouteFocus, useCardOrigin, useCardGroupOrigin } from '@/components/layout/RouteMotion';
+import { MotionLink, rememberRouteFocus, useCardOrigin, useCardGroupOrigin, useSurfaceNavigate } from '@/components/layout/RouteMotion';
 import { cardSnapshot } from '@/components/layout/CardVisit';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
@@ -24,7 +24,7 @@ import { DesignRequirementView } from './design-workspace/DesignRequirements';
 import { DesignWays } from './design-workspace/DesignWays';
 import { DesignControlBar } from './design-workspace/DesignControl';
 import { HighlightStrip } from './design-workspace/DesignHighlights';
-import { BoardCanvasGlyph, DesignLibrary, libraryStatus, type LibraryKindFilter } from './design-workspace/DesignLibrary';
+import { BoardCanvasGlyph, DesignLibrary, libraryStatus, type BoardMetaPatch, type LibraryKindFilter } from './design-workspace/DesignLibrary';
 import type {
   BoardFrameDecisionInput,
   BoardPanelKind,
@@ -73,18 +73,36 @@ function boardStateKey(projectId: string, boardId: string): string {
 export function mergeServerMetaIntoPendingDraft(
   pending: DesignBoardEntry,
   serverBoard: DesignBoardEntry,
-  mode: 'put' | 'decide' | 'share',
+  mode: 'put' | 'decide' | 'share' | 'import',
   allowAdvanceRevision = mode === 'put',
 ): DesignBoardEntry {
   const serverFramesById = new Map(serverBoard.frames.map(f => [f.id, f]));
   const serverFramesByCode = new Map(serverBoard.frames.map(f => [f.code.toLowerCase(), f]));
-  const frames = pending.frames.map(f => {
+  const pendingIds = new Set(pending.frames.map(f => f.id));
+  const usedCodes = new Set(pending.frames.map(f => f.code.toLowerCase()));
+  const baseFrames = pending.frames.map(f => {
     const sf = serverFramesById.get(f.id) ?? serverFramesByCode.get(f.code.toLowerCase());
     if (!sf) return f;
     return mode === 'decide'
       ? { ...f, votes: sf.votes, comments: sf.comments }
       : { ...f, votes: sf.votes ?? f.votes, comments: sf.comments ?? f.comments };
   });
+  const appendedFrames =
+    mode === 'import'
+      ? serverBoard.frames
+          .filter(sf => !pendingIds.has(sf.id))
+          .map(sf => {
+            let uniqueCode = sf.code;
+            let seq = 2;
+            while (usedCodes.has(uniqueCode.toLowerCase())) {
+              uniqueCode = `${sf.code}-${seq}`;
+              seq += 1;
+            }
+            usedCodes.add(uniqueCode.toLowerCase());
+            return uniqueCode === sf.code ? sf : { ...sf, code: uniqueCode };
+          })
+      : [];
+  const frames = appendedFrames.length ? [...baseFrames, ...appendedFrames] : baseFrames;
   const mergedVisibility =
     mode === 'decide'
       ? (serverBoard.visibility ?? pending.visibility)
@@ -97,8 +115,9 @@ export function mergeServerMetaIntoPendingDraft(
     ...(mergedVisibility ? { visibility: mergedVisibility } : {}),
     ...(pending.ownerId ?? serverBoard.ownerId ? { ownerId: pending.ownerId ?? serverBoard.ownerId } : {}),
     ...(pending.ownerLabel ?? serverBoard.ownerLabel ? { ownerLabel: pending.ownerLabel ?? serverBoard.ownerLabel } : {}),
-    ...(pending.teamId ?? serverBoard.teamId ? { teamId: pending.teamId ?? serverBoard.teamId } : {}),
-    ...(pending.teamLabel ?? serverBoard.teamLabel ? { teamLabel: pending.teamLabel ?? serverBoard.teamLabel } : {}),
+    ...(pending.teamId !== undefined ? { teamId: pending.teamId } : serverBoard.teamId ? { teamId: serverBoard.teamId } : {}),
+    ...(pending.teamLabel !== undefined ? { teamLabel: pending.teamLabel } : serverBoard.teamLabel ? { teamLabel: serverBoard.teamLabel } : {}),
+    ...(serverBoard.versions ?? pending.versions ? { versions: serverBoard.versions ?? pending.versions } : {}),
     ...(mode === 'decide'
       ? {
           winnerFrameId: serverBoard.winnerFrameId,
@@ -145,18 +164,21 @@ export function DesignWorkspacePage() {
   const deliveryReturn = useRef<{ designId: string; version: number; origin: string; fields: Record<string, string> }>();
   const pending = useRef<{ key: string; id: string }>();
   const mode = params.get('mode') === 'list' ? 'list' : 'cards';
+  const viewParam = params.get('view') ?? '';
   const group = params.get('group') ?? '';
   const tag = params.get('tag') ?? '';
   const system = params.get('system') ?? '';
   const module = params.get('module') ?? '';
+  const team = params.get('team') ?? '';
   const search = params.get('q') ?? '';
   const status = libraryStatus(params.get('status') ?? params.get('filter'));
   const frameworkId = params.get('framework');
-  const libraryFilter = params.get('view') === 'library' || Boolean((group || tag || status || search) && !params.has('tab') && !params.has('version'));
+  const libraryFilter = viewParam === 'library' || viewParam === 'all' || Boolean((group || tag || status || search || team) && !params.has('tab') && !params.has('version'));
   const frameworkFilter = params.get('frameworkFilter') || (libraryFilter ? frameworkId : null) || '';
   const panels = useDesignPanelStatus(params, libraryFilter);
-  const query = { search, group, tag, status, system, module, framework: frameworkFilter };
+  const query = { search, group, tag, status, system, module, framework: frameworkFilter, view: viewParam, team };
 
+  const surfaceNavigate = useSurfaceNavigate();
   const previousList = designList.usePrevious();
   const projects = usePlanningRead<WorkspaceProjectList>('/api/projects?view=workspace-picker', 0, previousList?.projects);
   const publicDemo = projects.data?.workspaceDemoProjectId !== undefined;
@@ -169,7 +191,7 @@ export function DesignWorkspacePage() {
   const selectedVersion = Number(versionParam);
   // Never reuse a card projection in a full framework, brief, canvas or board.
   const libraryOnly = !draftId && !boardId && !frameworkId && !params.has('brief') && !params.has('full')
-    && params.get('mode') !== 'canvas' && (!params.get('view') || params.get('view') === 'library');
+    && params.get('mode') !== 'canvas' && (!viewParam || viewParam === 'library' || viewParam === 'all');
   // The design endpoint resolves the selector and checks access. Start deep-link reads
   // alongside the picker while waiting for its project scope before rendering.
   const loadPath = !selector || (publicDemo && !option) ? null : draftId
@@ -209,6 +231,18 @@ export function DesignWorkspacePage() {
   const pendingBoardDraftRef = useRef<Record<string, DesignBoardEntry>>({});
   const dirtyBoardRef = useRef<Record<string, DesignBoardEntry>>({});
   const latestServerRevisionRef = useRef<Record<string, number>>({});
+  const sideMutationInFlightRef = useRef<Record<string, number>>({});
+  const acquireSideMutationLock = useCallback((lockKey: string) => {
+    sideMutationInFlightRef.current[lockKey] = (sideMutationInFlightRef.current[lockKey] ?? 0) + 1;
+  }, []);
+  const releaseSideMutationLock = useCallback((lockKey: string) => {
+    const nextCount = (sideMutationInFlightRef.current[lockKey] ?? 1) - 1;
+    if (nextCount <= 0) {
+      delete sideMutationInFlightRef.current[lockKey];
+    } else {
+      sideMutationInFlightRef.current[lockKey] = nextCount;
+    }
+  }, []);
   const flushBoardSaveRef = useRef<(targetProject: string, targetBoardId: string) => Promise<boolean>>(async () => true);
   useEffect(() => () => {
     for (const [bKey, timer] of Object.entries(boardSaveTimersRef.current)) {
@@ -374,13 +408,14 @@ export function DesignWorkspacePage() {
   const boardPanel: BoardPanelKind =
     rawBoardPanel === 'export' || rawBoardPanel === 'share' || rawBoardPanel === 'spec'
       || rawBoardPanel === 'note' || rawBoardPanel === 'frame-edit' || rawBoardPanel === 'review'
+      || rawBoardPanel === 'versions' || rawBoardPanel === 'import'
       ? rawBoardPanel
       : '';
   const applyServerSideBoardUpdate = useCallback(
     (
       targetProject: string,
       serverBoard: DesignBoardEntry,
-      mode: 'decide' | 'share',
+      mode: 'decide' | 'share' | 'import',
       prevCleanRevision?: number,
     ) => {
       const bKey = boardStateKey(targetProject, serverBoard.id);
@@ -521,6 +556,7 @@ export function DesignWorkspacePage() {
     const targetProject = updated.projectId || project;
     if (!targetProject) return;
     const bKey = boardStateKey(targetProject, updated.id);
+    if ((sideMutationInFlightRef.current[bKey] ?? 0) > 0) return;
     if (typeof updated.revision === 'number' && latestServerRevisionRef.current[bKey] === undefined) {
       latestServerRevisionRef.current[bKey] = updated.revision;
     }
@@ -596,6 +632,131 @@ export function DesignWorkspacePage() {
     }
     return undefined;
   }, [activeBoard, applyServerSideBoardUpdate, ensureCleanBoardBeforeSideAction, project]);
+
+  const patchBoardFromLibrary = useCallback(async (targetBoardId: string, patch: BoardMetaPatch) => {
+    if (!project || demo || isIsolatedOfflineCapture()) return;
+    setIssue('');
+    try {
+      const res = await apiRequest<{ projectId: string; board: DesignBoardEntry }>(
+        `${designPath(project)}/boards/${encodeURIComponent(targetBoardId)}`,
+        {
+          method: 'PUT',
+          body: patch,
+        },
+      );
+      if (res?.board) {
+        const bKey = boardStateKey(project, res.board.id);
+        if (typeof res.board.revision === 'number') {
+          latestServerRevisionRef.current[bKey] = res.board.revision;
+        }
+        setBoardEdits(prev => ({ ...prev, [bKey]: res.board }));
+        refreshWorkspace();
+      }
+    } catch (err) {
+      setIssue(err instanceof Error ? err.message : '移动画板目录或团队失败，请稍后重试');
+    }
+  }, [demo, project, refreshWorkspace]);
+
+  const tagBoardVersion = useCallback(async (label?: string, note?: string) => {
+    if (!activeBoard || !project || isIsolatedOfflineCapture()) return undefined;
+    const targetProject = project;
+    const lockKey = boardStateKey(targetProject, activeBoard.id);
+    acquireSideMutationLock(lockKey);
+    try {
+      await ensureCleanBoardBeforeSideAction(targetProject, activeBoard.id);
+      const res = await apiRequest<{ projectId: string; board: DesignBoardEntry }>(
+        `${designPath(targetProject)}/boards/${encodeURIComponent(activeBoard.id)}/versions`,
+        {
+          method: 'POST',
+          body: {
+            ...(label ? { label } : {}),
+            ...(note ? { note } : {}),
+          },
+        },
+      );
+      if (res?.board) {
+        const bKey = boardStateKey(targetProject, res.board.id);
+        if (typeof res.board.revision === 'number') {
+          latestServerRevisionRef.current[bKey] = res.board.revision;
+        }
+        delete pendingBoardDraftRef.current[bKey];
+        delete dirtyBoardRef.current[bKey];
+        setBoardEdits(prev => ({ ...prev, [bKey]: res.board }));
+        refreshWorkspace();
+        return res.board;
+      }
+      return undefined;
+    } finally {
+      releaseSideMutationLock(lockKey);
+    }
+  }, [acquireSideMutationLock, activeBoard, ensureCleanBoardBeforeSideAction, project, refreshWorkspace, releaseSideMutationLock]);
+
+  const rollbackBoardVersion = useCallback(async (targetVersion: number, note?: string) => {
+    if (!activeBoard || !project || isIsolatedOfflineCapture()) return undefined;
+    const targetProject = project;
+    const lockKey = boardStateKey(targetProject, activeBoard.id);
+    acquireSideMutationLock(lockKey);
+    try {
+      await ensureCleanBoardBeforeSideAction(targetProject, activeBoard.id);
+      const res = await apiRequest<{ projectId: string; board: DesignBoardEntry }>(
+        `${designPath(targetProject)}/boards/${encodeURIComponent(activeBoard.id)}/versions/${encodeURIComponent(String(targetVersion))}/rollback`,
+        {
+          method: 'POST',
+          body: {
+            ...(note ? { note } : {}),
+          },
+        },
+      );
+      if (res?.board) {
+        const bKey = boardStateKey(targetProject, res.board.id);
+        if (typeof res.board.revision === 'number') {
+          latestServerRevisionRef.current[bKey] = res.board.revision;
+        }
+        delete pendingBoardDraftRef.current[bKey];
+        delete dirtyBoardRef.current[bKey];
+        setBoardEdits(prev => ({ ...prev, [bKey]: res.board }));
+        refreshWorkspace();
+        return res.board;
+      }
+      return undefined;
+    } finally {
+      releaseSideMutationLock(lockKey);
+    }
+  }, [acquireSideMutationLock, activeBoard, ensureCleanBoardBeforeSideAction, project, refreshWorkspace, releaseSideMutationLock]);
+
+  const importBoardFromMap = useCallback(async (payload: Record<string, unknown>) => {
+    if (!project) throw new Error('尚未选定目标项目');
+    const targetBoardId = typeof payload.boardId === 'string' && payload.boardId ? payload.boardId : '';
+    const lockKey = targetBoardId ? boardStateKey(project, targetBoardId) : '';
+    if (lockKey) acquireSideMutationLock(lockKey);
+    try {
+      if (targetBoardId) {
+        await ensureCleanBoardBeforeSideAction(project, targetBoardId);
+      }
+      const res = await apiRequest<Record<string, unknown>>(
+        `${designPath(project)}/boards/map-import`,
+        {
+          method: 'POST',
+          body: payload,
+        },
+      );
+      const updatedBoard = res?.board as DesignBoardEntry | undefined;
+      if (updatedBoard && updatedBoard.id) {
+        const bKey = boardStateKey(project, updatedBoard.id);
+        if (typeof updatedBoard.revision === 'number') {
+          latestServerRevisionRef.current[bKey] = updatedBoard.revision;
+        }
+        delete pendingBoardDraftRef.current[bKey];
+        delete dirtyBoardRef.current[bKey];
+        setBoardEdits(prev => ({ ...prev, [bKey]: updatedBoard }));
+        refreshWorkspace();
+        return { ...(res ?? {}), board: updatedBoard };
+      }
+      return res ?? {};
+    } finally {
+      if (lockKey) releaseSideMutationLock(lockKey);
+    }
+  }, [acquireSideMutationLock, ensureCleanBoardBeforeSideAction, project, refreshWorkspace, releaseSideMutationLock]);
 
   // Silent incremental board revision sync (replaces heavy WebSocket when external Agent pushes frames)
   useEffect(() => {
@@ -1054,6 +1215,9 @@ export function DesignWorkspacePage() {
   const sourceList = useCardOrigin(draftId ? `design:${draftId}` : boardId ? `board:${boardId}` :
     requirementKey ? `brief:${requirementKey}` : undefined) ?? frameworkOrigin;
   const libraryPath = sourceList ?? scopePath(project);
+  const backFromBoard = useCallback(() => {
+    surfaceNavigate(libraryPath);
+  }, [libraryPath, surfaceNavigate]);
   const [isMobileViewport, setIsMobileViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768);
   useEffect(() => {
     const sync = () => setIsMobileViewport(window.innerWidth < 768);
@@ -1365,28 +1529,92 @@ export function DesignWorkspacePage() {
       ? createPortal(embedNode, document.body)
       : embedNode;
   }
-  if (activeBoard && activeBoardReady && boardPresent) {
-    return (
-      <DesignBoardCanvas
-        projectId={workspace?.projectId ?? project}
-        boards={boards}
-        activeBoard={activeBoard}
-        initialFrameCode={params.get('frame') ?? undefined}
-        presentMode
-        canWrite={canMutateActiveBoard}
-        canManageOwnership={canManageActiveBoardOwnership}
-        canPromoteDesign={canPromoteBoardToDesign}
-        panel={boardPanel}
-        onSelectBoard={nextId => onChange({ board: nextId, frame: '', mode: '', panel: '' })}
-        onOpenPanel={nextPanel => onChange({ panel: nextPanel }, true)}
-        onTogglePresent={(nextPresent, frameCode) =>
-          onChange({ mode: nextPresent ? 'present' : '', frame: frameCode ?? '', panel: '' })
-        }
-        onOpenDesign={designId => selectEntry(designId)}
-        onUpdateBoard={persistBoardUpdate}
-        onForkBoard={forkPersonalBoard}
-      />
+
+  if (!draftId && activeBoard && activeBoardReady) {
+    if (boardPresent) {
+      return (
+        <DesignBoardCanvas
+          projectId={workspace?.projectId ?? project}
+          boards={boards}
+          activeBoard={activeBoard}
+          frameworks={workspace?.frameworks}
+          teams={workspace?.libraryOrganization?.teams}
+          initialFrameCode={params.get('frame') ?? undefined}
+          presentMode
+          canWrite={canMutateActiveBoard}
+          canManageOwnership={canManageActiveBoardOwnership}
+          canPromoteDesign={canPromoteBoardToDesign}
+          panel={boardPanel}
+          onSelectBoard={nextId => onChange({ board: nextId, frame: '', mode: '', panel: '' })}
+          onOpenPanel={nextPanel => onChange({ panel: nextPanel }, true)}
+          onTogglePresent={(nextPresent, frameCode) =>
+            onChange({ mode: nextPresent ? 'present' : '', frame: frameCode ?? '', panel: '' })
+          }
+          onBackToLibrary={backFromBoard}
+          onOpenDesign={designId => selectEntry(designId)}
+          onUpdateBoard={persistBoardUpdate}
+          onForkBoard={forkPersonalBoard}
+          onTagVersion={tagBoardVersion}
+          onRollbackVersion={rollbackBoardVersion}
+          onImportFromMap={importBoardFromMap}
+        />
+      );
+    }
+
+    const studioNode = (
+      <main
+        className="cds-main db-studio-shell"
+        data-board-screen={`studio-${activeBoard.id}`}
+        data-testid="board-fullscreen-studio"
+        aria-label={`自由画板全屏工作台 ${activeBoard.title}`}
+      >
+        {(issue || notice) && <div className="db-studio-messages">{messages}</div>}
+        <DesignBoardCanvas
+          projectId={workspace?.projectId ?? project}
+          boards={boards}
+          activeBoard={activeBoard}
+          frameworks={workspace?.frameworks}
+          teams={workspace?.libraryOrganization?.teams}
+          initialFrameCode={params.get('frame') ?? undefined}
+          initialNoteId={params.get('note') ?? undefined}
+          initialMinimapOpen={params.get('minimap') === '1'}
+          presentMode={false}
+          fullscreenMode
+          canWrite={canMutateActiveBoard}
+          canManageOwnership={canManageActiveBoardOwnership}
+          canPromoteDesign={canPromoteBoardToDesign}
+          actorId={permissions?.actorId ?? 'member'}
+          actorLabel={
+            permissions?.actorLabel ||
+            (activeBoard.ownerId === permissions?.actorId && activeBoard.ownerLabel
+              ? activeBoard.ownerLabel
+              : activeBoard.author.id === permissions?.actorId
+                ? activeBoard.author.label
+                : '团队成员')
+          }
+          panel={boardPanel}
+          onSelectBoard={nextId => onChange({ board: nextId, frame: '', note: '', minimap: '', mode: '', panel: '' })}
+          onOpenPanel={nextPanel => onChange({ panel: nextPanel, ...(nextPanel ? {} : { note: '' }) }, true)}
+          onTogglePresent={(nextPresent, frameCode) =>
+            onChange({ mode: nextPresent ? 'present' : '', frame: frameCode ?? '', panel: '' })
+          }
+          onBackToLibrary={backFromBoard}
+          onOpenDesign={designId => selectEntry(designId)}
+          onOpenBrief={designKey => onChange({ board: '', frame: '', mode: '', panel: '', brief: designKey })}
+          onUpdateBoard={persistBoardUpdate}
+          onForkBoard={forkPersonalBoard}
+          onDecideFrame={decideBoardFrame}
+          onCreateShare={createBoardShare}
+          onRevokeShare={revokeBoardShare}
+          onTagVersion={tagBoardVersion}
+          onRollbackVersion={rollbackBoardVersion}
+          onImportFromMap={importBoardFromMap}
+        />
+      </main>
     );
+    return typeof document !== 'undefined' && document.body
+      ? createPortal(studioNode, document.body)
+      : studioNode;
   }
   return <AppShell active="design" topbar={breadcrumbs} wide>
     <Workspace fluid className={`ep-workspace dw-workspace${entry && !demo ? ' dw-workspace--detail' : ''}${activeBoardReady || boardDeepLinkLoading ? ' cds-workspace--fill cds-workspace--bleed dw-board-workspace' : ''}${canvas ? ' cds-workspace--fill dw-workspace--canvas' : ''}${entry && tab === 'log' ? ' cds-workspace--fill dw-workspace--log' : ''}`}>
@@ -1557,42 +1785,7 @@ export function DesignWorkspacePage() {
               ? onChange({ ...deliveryQuery, tab: 'log', log: 'delivery', part: 'feedback', fb: key.slice(2), thread: '' })
               : onChange({ ...deliveryQuery, tab: 'delivery', pane: 'comments', thread: key, side: '', screen: '' })} />}
         </>}
-      </> : activeBoard && activeBoardReady ? <DesignBoardCanvas
-        projectId={workspace.projectId}
-        boards={boards}
-        activeBoard={activeBoard}
-        initialFrameCode={params.get('frame') ?? undefined}
-        initialNoteId={params.get('note') ?? undefined}
-        initialMinimapOpen={params.get('minimap') === '1'}
-        presentMode={boardPresent}
-        fullscreenMode={params.get('full') === '1'}
-        canWrite={canMutateActiveBoard}
-        canManageOwnership={canManageActiveBoardOwnership}
-        canPromoteDesign={canPromoteBoardToDesign}
-        actorId={permissions?.actorId ?? 'member'}
-        actorLabel={
-          activeBoard.ownerId === permissions?.actorId && activeBoard.ownerLabel
-            ? activeBoard.ownerLabel
-            : activeBoard.author.id === permissions?.actorId
-              ? activeBoard.author.label
-              : '团队成员'
-        }
-        panel={boardPanel}
-        onSelectBoard={nextId => onChange({ board: nextId, frame: '', note: '', minimap: '', mode: '', panel: '' })}
-        onOpenPanel={nextPanel => onChange({ panel: nextPanel, ...(nextPanel ? {} : { note: '' }) }, true)}
-        onTogglePresent={(nextPresent, frameCode) =>
-          onChange({ mode: nextPresent ? 'present' : '', frame: frameCode ?? '', panel: '' })
-        }
-        onToggleFullscreen={nextFull => onChange({ full: nextFull ? '1' : '' }, true)}
-        onBackToLibrary={() => onChange({ board: '', frame: '', note: '', minimap: '', mode: '', panel: '', full: '' })}
-        onOpenDesign={designId => selectEntry(designId)}
-        onOpenBrief={designKey => onChange({ board: '', frame: '', mode: '', panel: '', brief: designKey })}
-        onUpdateBoard={persistBoardUpdate}
-        onForkBoard={forkPersonalBoard}
-        onDecideFrame={decideBoardFrame}
-        onCreateShare={createBoardShare}
-        onRevokeShare={revokeBoardShare}
-      /> : boardDeepLinkLoading ? <ContentLoading variant="panel" label="正在读取自由画板" />
+      </> : boardDeepLinkLoading ? <ContentLoading variant="panel" label="正在读取自由画板" />
       : !draftId && boardId && boardDetail.error ? <p role="alert" className="dw-placeholder">
         {boardDetail.error}{' '}
         <button type="button" className="ep-button" onClick={() => refresh(value => value + 1)}>重试</button>{' '}
@@ -1602,6 +1795,7 @@ export function DesignWorkspacePage() {
         types={params.get('types') === '1'} canWrite={Boolean(permissions?.write)} onChange={fields => onChange(fields, true)} /> : <>
         <DesignLibrary workspace={workspace} boards={boards} kindFilter={kindFilter} query={query} onChange={changeLibrary} mode={mode}
           viewer={viewer} frameworkList={frameworkList} onFramework={selectFramework} command={command}
+          onPatchBoard={patchBoardFromLibrary}
           onOpenTutorial={() => onChange({ panel: 'tutorial' })}
           onReview={openReview} onLarge={openLarge} headerActions={demo ? <span className="ep-caption">只读演示</span> : <>
             <DesignSkillsMenu linked={panel === 'cli' || panel === 'skills'} projectId={workspace.projectId}
@@ -1624,7 +1818,10 @@ export function DesignWorkspacePage() {
         projectId={project}
         existingIds={boards.map(b => b.id)}
         systems={workspace.systems ?? []}
+        teams={workspace.libraryOrganization?.teams}
         actorId={permissions?.actorId ?? 'member'}
+        actorLabel={permissions?.actorLabel ?? '团队成员'}
+        onImportFromMap={importBoardFromMap}
         onClose={() => dismissPanel('new-board')}
         onCreated={async created => {
           if (isIsolatedOfflineCapture()) {
