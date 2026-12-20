@@ -1,200 +1,181 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { JSDOM } from 'jsdom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const origin = 'https://map-login-parallel-codex-prd-agent.miduo.org';
 const check = 'https://cds.miduo.org/api/hosted-sso/panel/session?bindingCheck=live';
 const sw = readFileSync(new URL('../../public/sw.js', import.meta.url), 'utf8');
+const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 const navigation = { mode: 'navigate', destination: 'document' };
 const panel = { mode: 'cors', credentials: 'include', cache: 'no-store', redirect: 'error', destination: '' };
 
 function harness(site = origin, saveData = false) {
   const handlers: Array<(event: object) => void> = [];
-  const fetch = vi.fn((_request: unknown, _init?: RequestInit) => Promise.resolve(Response.json({ ready: false })));
-  const current = { type: 'window', frameType: 'top-level', visibilityState: 'visible', url: site + '/login' };
-  const get = vi.fn(async () => current);
+  const fetch = vi.fn((_request: unknown, _init?: RequestInit) => Promise.resolve(new Response('page')));
   const cacheOpen = vi.fn(async () => ({ keys: async () => [], put: vi.fn() }));
-  const redirect = vi.fn();
-  let now = 0;
   runInNewContext(sw, {
     self: {
-      location: { origin: site }, navigator: { connection: { saveData } }, clients: { get },
+      location: { origin: site }, navigator: { connection: { saveData } },
       addEventListener: (name: string, cb: (event: object) => void) => { if (name === 'fetch') handlers.push(cb); },
     },
-    performance: { now: () => now }, fetch, URL, setTimeout, clearTimeout, AbortController,
-    Response: { redirect, error: Response.error }, caches: { open: cacheOpen },
+    fetch, URL, setTimeout, clearTimeout, AbortController, Response, caches: { open: cacheOpen },
   });
 
-  function send(url: string, params: Record<string, unknown>, id: string) {
+  function send(url: string, params: Record<string, unknown>) {
     const request = { url, headers: new Headers(), method: 'GET', signal: new AbortController().signal, ...params };
     const respondWith = vi.fn<(value: Promise<Response>) => void>();
-    const waitUntil = vi.fn<(work: Promise<void>) => void>();
-    const event = { request, clientId: id, resultingClientId: params.mode === 'navigate' ? id : '', respondWith, waitUntil };
-    for (const handle of handlers) handle(event);
-    return { request, response: respondWith.mock.calls[0]?.[0], work: waitUntil.mock.calls[0]?.[0] };
+    for (const handle of handlers) handle({ request, respondWith });
+    return { request, response: respondWith.mock.calls[0]?.[0] };
   }
-
   return {
-    fetch, current, get, cacheOpen, redirect, send, advance: (ms: number) => { now += ms; },
-    visit: (path = '/login', id = 'one', overrides = {}) => send(site + path, { ...navigation, ...overrides }, id),
-    read: (id = 'one', overrides = {}) => send(check, { ...panel, ...overrides }, id),
+    fetch, cacheOpen, send,
+    visit: (path = '/login', overrides = {}) => send(site + path, { ...navigation, ...overrides }),
   };
 }
 
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
-describe('MAP 登录预览并行校验', () => {
-  it.each([{ ready: true, binding: 'linked' }, { ready: false }, { ready: true, binding: 'unbound' },
-    { ready: true, binding: 'denied' }])('当前导航只交付一次未经改写的实时响应 %j', async verdict => {
+describe('MAP 预览导航', () => {
+  it('慢导航、并发标签和撤权后刷新均不抢跑、拦截或复用浮窗校验', async () => {
+    vi.useFakeTimers();
     const x = harness();
-    const result = Response.json(verdict);
-    let release!: (response: Response) => void;
-    x.fetch.mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
-    expect(x.visit().response).toBeUndefined();
-    expect(x.fetch).toHaveBeenCalledWith(check, expect.objectContaining({
-      credentials: 'include', mode: 'cors', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
+    let deliver!: (r: Response) => void;
+    x.fetch.mockReturnValueOnce(new Promise(resolve => { deliver = resolve; }));
+    const slow = x.visit('/login?returnUrl=%2Fquick-creation-agent');
+    await vi.advanceTimersByTimeAsync(3100);
+    const page = new Response('real', { headers: { 'Content-Security-Policy': "default-src 'self'" } });
+    const denied = new Response('denied', { status: 403 });
+    x.fetch.mockResolvedValueOnce(denied);
+    expect(await x.visit().response).toBe(denied);
+    expect(x.send(check, panel).response).toBeUndefined();
+    deliver(page);
+    expect(await slow.response).toBe(page);
+    expect(x.send(check, panel).response).toBeUndefined();
+    const redirect = Response.redirect(origin + '/login', 302);
+    x.fetch.mockResolvedValueOnce(redirect);
+    expect(await x.visit().response).toBe(redirect);
+    expect(x.send(check, panel).response).toBeUndefined();
+    expect(x.fetch.mock.calls.map(([req]) => (req as Request).url)).toEqual([
+      slow.request.url, origin + '/login', origin + '/login',
+    ]);
+    expect(x.cacheOpen).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('其他主机、非登录页、回调、框架、预取与节流模式不产生额外请求', () => {
+    expect(harness('https://other.example').visit().response).toBeUndefined();
+    expect(harness(origin, true).visit().response).toBeUndefined();
+    const x = harness();
+    for (const url of ['/', '/app', '/login/callback', '/login?code=test', '/login?returnUrl=%2F%2Fother.example',
+      '/login?returnUrl=%2Fapi%2Fprivate', '/login?returnUrl=%2F%5Cother', '/login?returnUrl=%2F&state=test']) {
+      expect(x.visit(url).response).toBeUndefined();
+    }
+    for (const overrides of [{ method: 'POST' }, { destination: 'iframe' }, { signal: AbortSignal.abort() },
+      { headers: new Headers({ 'sec-purpose': 'prefetch' }) }, { headers: new Headers({ 'save-data': 'on' }) }]) {
+      expect(x.visit('/login', overrides).response).toBeUndefined();
+    }
+    expect(x.send(origin + '/assets/app.js', { destination: 'script' }).response).toBeUndefined();
+    expect(x.fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(['empty', 'offline', 'timeout', 'no-content'])('空文档或网络中断只提供无表单的手动恢复 %s', async kind => {
+    vi.useFakeTimers();
+    const x = harness();
+    if (kind === 'offline') x.fetch.mockRejectedValueOnce(new Error('private'));
+    if (kind === 'empty') x.fetch.mockResolvedValueOnce(new Response('', { headers: { 'Content-Length': '0' } }));
+    if (kind === 'no-content') x.fetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    if (kind === 'timeout') x.fetch.mockImplementationOnce((_, init) => new Promise((_, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new Error('private')));
     }));
-    expect(x.read('another').response).toBeUndefined();
-    const first = x.read();
-    expect(x.read().response).toBeUndefined();
-    release(result);
-    expect(await first.response).toBe(result);
-    expect(x.fetch).toHaveBeenCalledTimes(1);
+    const visit = x.visit('/login?returnUrl=%2Fprivate');
+    await vi.advanceTimersByTimeAsync(8100);
+    const res = await visit.response;
+    expect(res?.status).toBe(503);
+    expect(res?.headers.get('cache-control')).toBe('no-store');
+    expect(res?.headers.get('content-security-policy')).toContain("default-src 'none'");
+    const markup = await res?.text();
+    expect(markup).toContain('重新打开');
+    expect(markup).not.toMatch(/private|<input|<script|<form|refresh|一键登录/);
+    expect(x.fetch).toHaveBeenCalledOnce();
     expect(x.cacheOpen).not.toHaveBeenCalled();
   });
 
-  it('两个标签页、刷新和权限变更不会复用旧结果', async () => {
+  it('取消导航中止请求，不以错误页替换', async () => {
     const x = harness();
-    const yes = Response.json({ ready: true, binding: 'linked' });
-    const no = new Response('', { status: 403 });
-    x.fetch.mockResolvedValueOnce(yes).mockResolvedValueOnce(no);
-    x.visit('/login', 'A');
-    x.visit('/login', 'B');
-    expect(await x.read('B').response).toBe(no);
-    expect(await x.read('A').response).toBe(yes);
-    x.visit('/login', 'new');
-    expect(await (await x.read('new').response).json()).toEqual({ ready: false });
-    expect(x.fetch).toHaveBeenCalledTimes(3);
+    const controller = new AbortController();
+    x.fetch.mockImplementationOnce((_, init) => new Promise((_, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new Error()));
+    }));
+    const visit = x.visit('/login', { signal: controller.signal });
+    controller.abort();
+    expect((await visit.response)?.type).toBe('error');
+    expect(x.fetch).toHaveBeenCalledOnce();
   });
 
-  it.each(['/', '/dashboard', '/login-other', '/login?cdsSso=denied', '/login?returnUrl=%2F%2Felsewhere.invalid',
-    '/login?returnUrl=/api/auth', '/login?returnUrl=/a&returnUrl=/b', '/login?returnUrl=/%5Cbad', '/login?returnUrl=/_cds/a'])(
-    '普通页面、回调和不合规跳转不启动校验 %s', path => {
-      const x = harness();
-      expect(x.visit(path).response).toBeUndefined();
-      expect(x.fetch).not.toHaveBeenCalled();
-    });
-
-  it('正常回跳不转发地址参数，仅对当前试验站启用', async () => {
+  it('原有分享收件箱仍单独处理 POST', async () => {
     const x = harness();
-    const path = '/login?returnUrl=%2Fquick-creation-agent';
-    x.current.url = origin + path;
-    x.visit(path);
-    expect(x.fetch.mock.calls[0][0]).toBe(check);
-    expect((await x.read().response).status).toBe(200);
-    for (const y of [harness('https://example.invalid'), harness(origin + '.invalid'), harness(origin, true)]) {
-      y.visit();
-      expect(y.fetch).not.toHaveBeenCalled();
-    }
-  });
-
-  it('拒绝嵌套、预取、省流、无新文档标识的导航和变更过的请求', () => {
-    const x = harness();
-    x.visit('/login', '');
-    x.visit('/login', 'iframe', { destination: 'iframe' });
-    x.visit('/login', 'low', { headers: new Headers({ 'save-data': 'on' }) });
-    x.visit('/login', 'prefetch', { headers: new Headers({ 'sec-purpose': 'prefetch' }) });
-    expect(x.fetch).not.toHaveBeenCalled();
-    x.visit();
-    for (const override of [{ credentials: 'omit' }, { redirect: 'follow' }, { cache: 'default' },
-      { mode: 'no-cors' }, { method: 'POST' }, { headers: new Headers({ authorization: 'test' }) }]) {
-      expect(x.read('one', override).response).toBeUndefined();
-    }
-    expect(x.send(check + '&other=1', panel, 'one').response).toBeUndefined();
-    expect(x.fetch).toHaveBeenCalledTimes(1);
-  });
-
-  it.each([{ visibilityState: 'hidden' }, { url: origin + '/other' }, { frameType: 'nested' }])(
-    '客户端变化时保留原请求 %j', async change => {
-      const x = harness();
-      x.visit();
-      Object.assign(x.current, change);
-      const read = x.read();
-      await read.response;
-      expect(x.fetch).toHaveBeenLastCalledWith(read.request);
-    });
-
-  it('错过首帧、取消和网络故障时绝不复用', async () => {
-    vi.useFakeTimers();
-    const x = harness();
-    await x.visit().work;
-    x.advance(200);
-    const late = x.read();
-    await late.response;
-    expect(x.fetch).toHaveBeenLastCalledWith(late.request);
-    const nav = new AbortController();
-    x.visit('/login', 'cancel', { signal: nav.signal });
-    nav.abort();
-    expect(x.read('cancel').response).toBeUndefined();
-    x.visit('/login', 'expired');
-    vi.advanceTimersByTime(1500);
-    expect(x.read('expired').response).toBeUndefined();
-    x.fetch.mockRejectedValueOnce(new Error('unavailable'));
-    await x.visit().work;
-    expect(x.read().response).toBeUndefined();
-  });
-
-  it('文档加载较慢时只接管同次导航仍在途的校验，不重复请求', async () => {
-    vi.useFakeTimers();
-    const x = harness();
-    let finish!: (response: Response) => void;
-    x.fetch.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
-    x.visit();
-    x.advance(880);
-    vi.advanceTimersByTime(880);
-    const accepted = x.read();
-    const live = Response.json({ ready: true, binding: 'linked' });
-    finish(live);
-    expect(await accepted.response).toBe(live);
-    expect(x.read().response).toBeUndefined();
-    expect(x.fetch).toHaveBeenCalledTimes(1);
-  });
-
-  it('响应一旦返回即缩短交付时限，即使正在核验窗口也不放宽', async () => {
-    vi.useFakeTimers();
-    const x = harness();
-    await x.visit().work;
-    vi.advanceTimersByTime(150);
-    expect(x.read().response).toBeUndefined();
-    const work = x.visit();
-    let finish!: (client: typeof x.current) => void;
-    x.get.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
-    const late = x.read();
-    await work.work;
-    x.advance(151);
-    finish(x.current);
-    await late.response;
-    expect(x.fetch).toHaveBeenLastCalledWith(late.request);
-  });
-
-  it('导航的绝对时限不随响应到达时间延长，后台计时器延迟也不复用', async () => {
-    const x = harness();
-    const work = x.visit();
-    x.advance(1490);
-    await work.work;
-    x.advance(11);
-    const late = x.read();
-    await late.response;
-    expect(x.fetch).toHaveBeenLastCalledWith(late.request);
-  });
-
-  it('原有分享收件箱仍单独处理 POST，其他资源原样放行', async () => {
-    const x = harness();
-    expect(x.send(origin + '/assets/app.js', { destination: 'script' }, 'one').response).toBeUndefined();
-    await x.send(origin + '/share-defect', { method: 'POST', formData: async () => new FormData() }, 'one').response;
+    const redirect = vi.spyOn(Response, 'redirect').mockReturnValue(new Response(null, { status: 303 }));
+    await x.send(origin + '/share-defect', { method: 'POST', formData: async () => new FormData() }).response;
     expect(x.cacheOpen).toHaveBeenCalledOnce();
-    expect(x.redirect).toHaveBeenCalledWith('/defect-agent?action=submit&shared=1', 303);
+    expect(redirect).toHaveBeenCalledWith('/defect-agent?action=submit&shared=1', 303);
     expect(x.fetch).not.toHaveBeenCalled();
+  });
+});
+
+async function boot(url = origin + '/login', frame = false) {
+  const { window } = new JSDOM(html, { url, pretendToBeVisual: true });
+  const { document, MutationObserver, HTMLScriptElement, location, navigator } = window;
+  const script = document.querySelector('script')!.textContent!;
+  runInNewContext(script, { window: frame ? { top: window } : window, location, navigator, document,
+    MutationObserver, HTMLScriptElement, setTimeout, clearTimeout });
+  document.head.append(document.createComment('end'));
+  document.body.append(document.createComment('end'));
+  await Promise.resolve();
+  return { window, document };
+}
+
+describe('MAP 登录首屏', () => {
+  it('只在预览登录页等待挂载，字库异步就绪，挂载后移除全部占位与计时器', async () => {
+    vi.useFakeTimers();
+    const { window, document } = await boot(origin + '/login?returnUrl=%2Fapp');
+    expect(document.querySelector('link[href="https://cds.miduo.org"]')?.getAttribute('rel')).toBe('preconnect');
+    expect(document.querySelector('[role=status]')?.textContent).toContain('正在打开');
+    expect(document.querySelector('#login-boot button, #login-boot input')).toBeNull();
+    const font = document.querySelector<HTMLLinkElement>('#map-fonts')!;
+    expect(font.media).toBe('print');
+    font.dispatchEvent(new window.Event('load'));
+    expect(font.media).toBe('all');
+    document.querySelector('#root')!.append(document.createElement('main'));
+    await Promise.resolve();
+    expect(document.querySelector('#login-boot, [data-login-boot]')).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+    window.close();
+  });
+
+  it.each(['error', 'timeout'])('主资源加载失败可手动重试，迟到的真实页面仍可接管 %s', async kind => {
+    vi.useFakeTimers();
+    const { window, document } = await boot();
+    const retry = document.querySelector<HTMLAnchorElement>('#login-boot a')!;
+    expect(retry.hidden).toBe(true);
+    if (kind === 'error') document.querySelector('script[type=module]')!.dispatchEvent(new window.Event('error'));
+    else await vi.advanceTimersByTimeAsync(6600);
+    expect(retry.hidden).toBe(false);
+    expect(retry.href).toBe(origin + '/login');
+    document.querySelector('#root')!.append(document.createElement('main'));
+    await Promise.resolve();
+    expect(document.querySelector('#login-boot')).toBeNull();
+    window.close();
+  });
+
+  it('其他入口和嵌套文档不预连接、不挂载、不改字体', async () => {
+    for (const [url, frame] of [[origin + '/', false], ['https://other.example/login', false],
+      [origin + '/login', true]] as const) {
+      const { window, document } = await boot(url, frame);
+      expect(document.querySelector('#login-boot, [data-login-boot], link[href="https://cds.miduo.org"]')).toBeNull();
+      expect(document.querySelector<HTMLLinkElement>('#map-fonts')?.media).toBe('');
+      window.close();
+    }
   });
 });

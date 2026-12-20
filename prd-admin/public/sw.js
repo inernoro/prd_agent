@@ -22,16 +22,9 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
-// Only the isolated preview returned by CDS for this experiment. Never infer
-// an issuer from the hostname, a query parameter, or a message from a page.
+// Only the isolated preview. The official widget owns the entire live check.
+// Never start a credentialed request for a navigation that may not commit.
 if (self.location.origin === 'https://map-login-parallel-codex-prd-agent.miduo.org') {
-  const liveCheck = 'https://cds.miduo.org/api/hosted-sso/panel/session?bindingCheck=live';
-  const navigations = new Map();
-  // A slow connection can keep both requests in flight beyond one frame.
-  // Never extend the freshness limit of an already completed response.
-  const pendingLimit = 1500;
-  const responseLimit = 150;
-
   function isLogin(request) {
     if (request.destination !== 'document' || self.navigator.connection?.saveData ||
         request.headers.get('save-data') === 'on' || request.headers.has('purpose') ||
@@ -45,66 +38,46 @@ if (self.location.origin === 'https://map-login-parallel-codex-prd-agent.miduo.o
     return dest.origin === page.origin && !/^\/(?:_cds|api)\//.test(dest.pathname);
   }
 
-  self.addEventListener('fetch', (event) => {
-    const { request } = event;
-    if (request.method !== 'GET') return;
-    if (request.mode === 'navigate') {
-      const id = event.resultingClientId;
-      if (!id || navigations.size >= 8 || navigations.has(id) || !isLogin(request)) return;
-      // Let Chrome load the original HTML normally. Start only the widget's
-      // read-only CORS request, without forwarding any navigation headers.
-      const controller = new AbortController();
-      const work = { page: request.url, deadline: performance.now() + pendingLimit, controller };
-      const discard = () => {
-        if (navigations.get(id) !== work) return;
-        navigations.delete(id);
-        clearTimeout(work.timer);
-        controller.abort();
-      };
-      navigations.set(id, work);
-      work.timer = setTimeout(discard, pendingLimit);
-      request.signal.addEventListener('abort', discard, { once: true });
-      work.response = fetch(liveCheck, {
-        mode: 'cors', credentials: 'include', cache: 'no-store', redirect: 'error',
-        referrerPolicy: 'no-referrer', priority: 'high', signal: controller.signal,
-      });
-      // Only keep the original response stream for this navigation. Never
-      // parse, persist, clone or share a result with another document.
-      event.waitUntil(work.response.then(() => {
-        const now = performance.now();
-        work.deadline = Math.min(work.deadline, now + responseLimit);
-        if (navigations.get(id) !== work) return;
-        clearTimeout(work.timer);
-        work.timer = setTimeout(discard, Math.max(0, work.deadline - now));
-      }, discard));
-      return;
+  function unavailable() {
+    return new Response(
+      '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
+      '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+      '<title>暂时无法打开 MAP</title><style>body{display:grid;place-content:center;' +
+      'min-height:90vh;margin:0;background:#141416;color:#f5f5f6;font:16px system-ui}' +
+      'a{color:#ee967a}</style><main><p>登录页加载失败，请检查网络后重试。</p>' +
+      '<a href="">重新打开</a></main></html>',
+      { status: 503, headers: {
+        'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+        'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
+      } },
+    );
+  }
+
+  async function openLogin(request) {
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    const timer = setTimeout(cancel, 8000);
+    request.signal.addEventListener('abort', cancel, { once: true });
+    try {
+      // Do not replace redirects, denials or the site's security headers.
+      const response = await fetch(request, { signal: controller.signal });
+      if (response.status === 204 || response.status === 205 ||
+          (response.status === 200 && response.headers.get('Content-Length') === '0')) return unavailable();
+      return response;
+    } catch {
+      return request.signal.aborted ? Response.error() : unavailable();
+    } finally {
+      clearTimeout(timer);
+      request.signal.removeEventListener('abort', cancel);
     }
-    if (!navigations.size || request.url !== liveCheck || request.destination !== '' ||
-        request.mode !== 'cors' || request.credentials !== 'include' || request.redirect !== 'error' ||
-        request.cache !== 'no-store' || request.integrity || request.headers.has('authorization') ||
-        request.headers.has('range') || request.signal.aborted) return;
-    const work = navigations.get(event.clientId);
-    if (!work) return;
-    // Claim synchronously before awaiting anything. Focus/revocation checks
-    // and all subsequent reads always use the network.
-    navigations.delete(event.clientId);
-    clearTimeout(work.timer);
-    const abort = () => work.controller.abort();
-    request.signal.addEventListener('abort', abort, { once: true });
-    event.respondWith((async () => {
-      const client = await self.clients.get(event.clientId).catch(() => undefined);
-      const now = performance.now();
-      if (request.signal.aborted) {
-        abort();
-        return Response.error();
-      }
-      if (client?.type !== 'window' || client.frameType !== 'top-level' ||
-          client.visibilityState !== 'visible' || client.url !== work.page || now >= work.deadline) {
-        abort();
-        return fetch(request);
-      }
-      return work.response;
-    })());
+  }
+
+  self.addEventListener('fetch', event => {
+    const { request } = event;
+    if (request.mode === 'navigate' && request.method === 'GET' && isLogin(request)) {
+      event.respondWith(openLogin(request));
+    }
   });
 }
 

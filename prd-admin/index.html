@@ -7,6 +7,81 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="alternate icon" type="image/png" href="/favicon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <script>
+      (() => {
+        if (location.origin !== 'https://map-login-parallel-codex-prd-agent.miduo.org' ||
+            !/^\/login\/?$/.test(location.pathname) || window.top !== window) return;
+        document.documentElement.dataset.loginBoot = '';
+        // The browser can open the connection before processing stylesheets.
+        // Do not send credentials or fetch a sign-in decision speculatively.
+        if (!document.hidden && !navigator.connection?.saveData && !location.hash &&
+            (!location.search || /^\?returnUrl=[^&]*$/.test(location.search))) {
+          const link = document.createElement('link');
+          link.rel = 'preconnect';
+          link.crossOrigin = 'use-credentials';
+          link.href = 'https://cds.miduo.org';
+          document.head.appendChild(link);
+          // Pilot timing only. Do not copy the event payload, URL or account.
+          document.addEventListener('cds:binding-status', () => {
+            requestAnimationFrame(() => {
+              const button = document.getElementById('cds-v13-widget')?.shadowRoot?.querySelector('.cds-login');
+              if (!button || button.hidden || button.disabled || !button.getClientRects().length ||
+                  document.hidden || getComputedStyle(button).visibility !== 'visible') return;
+              const nav = performance.getEntriesByType('navigation')[0];
+              const live = performance.getEntriesByName('https://cds.miduo.org/api/hosted-sso/panel/session?bindingCheck=live');
+              const times = [nav?.responseStart, nav?.responseEnd, live[0]?.startTime, live[0]?.responseEnd,
+                performance.now(), live.length].map(ms => Math.round(ms || 0));
+              console.info('[MAP preview ms]', JSON.stringify(times));
+            });
+          }, { once: true });
+        }
+        // Remote typography is optional. Don't serialize first paint behind it.
+        const fonts = new MutationObserver(() => {
+          const link = document.getElementById('map-fonts');
+          if (!link) return;
+          fonts.disconnect();
+          if (!link.sheet) {
+            link.addEventListener('load', () => { link.media = 'all'; }, { once: true });
+            link.media = 'print';
+          }
+        });
+        fonts.observe(document.head, { childList: true });
+        // No blocking inline script after the app stylesheet. Let the browser
+        // discover and run the original CDS widget while the app loads.
+        const boot = new MutationObserver(() => {
+          const root = document.getElementById('root');
+          if (!root) return;
+          boot.disconnect();
+          if (root.hasChildNodes()) return;
+          const screen = document.createElement('div');
+          screen.id = 'login-boot';
+          screen.setAttribute('role', 'status');
+          screen.innerHTML = '<span>正在打开 MAP 登录页</span><progress aria-label="正在加载"></progress><a href="" hidden>重新打开</a>';
+          root.after(screen);
+          function recover() {
+            if (root.hasChildNodes()) return;
+            screen.querySelector('span').textContent = '登录页加载遇到问题，请重试。';
+            screen.querySelector('progress').hidden = true;
+            screen.querySelector('a').hidden = false;
+          }
+          const timer = setTimeout(recover, 6500);
+          const failed = e => {
+            if (e.target instanceof HTMLScriptElement && e.target.type === 'module') recover();
+          };
+          window.addEventListener('error', failed, true);
+          const mounted = new MutationObserver(() => {
+            if (!root.hasChildNodes()) return;
+            clearTimeout(timer);
+            mounted.disconnect();
+            window.removeEventListener('error', failed, true);
+            screen.remove();
+            delete document.documentElement.dataset.loginBoot;
+          });
+          mounted.observe(root, { childList: true });
+        });
+        boot.observe(document.documentElement, { childList: true, subtree: true });
+      })();
+    </script>
     <!-- PWA：安装到手机桌面后，系统分享菜单可把截图直接分享进缺陷提交面板（share_target） -->
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icons/icon-192.png" />
@@ -14,6 +89,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
+      id="map-fonts"
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,500;8..60,600&family=VT323&display=swap"
     />
@@ -35,6 +111,20 @@
         background: #0a0a0c;
         z-index: 99999;
       }
+      [data-login-boot] #root:empty::before { display: none; }
+      [data-login-boot] #root:empty + #login-boot {
+        display: grid;
+        position: fixed;
+        inset: 0;
+        place-content: center;
+        justify-items: center;
+        gap: 14px;
+        background: #141416;
+        color: #e1dedf;
+        font: 14px system-ui, sans-serif;
+      }
+      #login-boot progress { width: 120px; height: 4px; accent-color: #df8265; }
+      #login-boot a { color: #ee967a; }
     </style>
   </head>
   <body style="background:#0a0a0c;margin:0">
