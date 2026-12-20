@@ -543,6 +543,29 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     gap: var(--cds-branch-card-gap);
   }
 
+  /* The grid defines the width. A card's contents need not size the track
+     again while it changes from multiple columns to the side rail. */
+  .cds-branch-card-grid > article[data-branch-card-id].cds-cv-auto {
+    contain: inline-size layout style;
+  }
+  /* Keep the name, favourite and menu controls below this strip unobstructed. */
+  [data-branch-opening] > header::after {
+    content: '正在打开详情…';
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 5;
+    padding: 0 0.625rem;
+    border-radius: 0 0 0.5rem 0.5rem;
+    font-size: 0.75rem;
+    line-height: 1.125rem;
+    white-space: nowrap;
+    color: hsl(var(--primary-foreground));
+    background: hsl(var(--primary));
+    pointer-events: none;
+  }
+
   /* 桌面端主从同屏导览轨：右侧 2/3 详情抽屉打开时，左侧主列表区收缩至 1/3 可见轨内并自适应单列，
      彻底消除抽屉左边界把卡片操作按钮、过滤工具栏或紧凑表列切成半截的硬遮挡。 */
   @media (min-width: 48rem) {

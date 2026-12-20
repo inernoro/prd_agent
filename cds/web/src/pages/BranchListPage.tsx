@@ -74,6 +74,7 @@ import { AppShell, Crumb, PaletteHint, TopBar, Workspace, ConsoleAuthContext, us
 import { BranchListSkeleton } from '@/components/skeletons/PageSkeletons';
 import type { BranchDeploymentItem, BranchDetailSnapshot, BranchDrawerNavContext, BranchResourceDetailTab } from '@/components/BranchDetailDrawer';
 import { startDrawerRead, type FirstDrawerRead } from '@/components/useDrawerRead';
+import { showBranchOpenFeedback } from '@/lib/branchOpenFeedback';
 import { DatabaseDirectoryDialog } from '@/components/branch/DatabaseDirectoryDialog';
 import { useNowTick } from '@/hooks/useNowTick';
 import { buildProjectGroups } from '@/lib/replicaGroups';
@@ -1741,7 +1742,7 @@ function closePreviewTarget(target: PreviewTarget): void {
   }
 }
 
-// 先请求列表，再预热包含日志、数据工作台和配置编辑器的详情抽屉；缓存已解析模块引用以便点击瞬间零异步跳帧同步展开。
+// 列表请求发出后预热抽屉。点击时复用已解析的组件，卡片先给出反馈再展开详情。
 const loadBranchDrawerModule = () => import('@/components/BranchDetailDrawer');
 let cachedBranchDrawerComponent: Awaited<ReturnType<typeof loadBranchDrawerModule>>['BranchDetailDrawer'] | undefined;
 const loadBranchDrawer = () => loadBranchDrawerModule().then((mod) => {
@@ -3279,18 +3280,23 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const BranchDetailDrawer = readyDrawer ?? cachedBranchDrawerComponent ?? LazyBranchDetailDrawer;
   const drawerRequest = useRef(0);
   const openingRead = useRef<FirstDrawerRead<BranchDetailSnapshot>>();
+  const openingFeedback = useRef<ReturnType<typeof showBranchOpenFeedback>>();
   const { open: expandCard, retarget: retargetCard, close: collapseCard } = useCardDrawer();
   const railAnchorRef = useRef<{ branchId: string; beforeTop: number | null; mode: 'open' | 'switch' | 'close' } | null>(null);
   const prevMasterRailOpenRef = useRef(masterRailOpen);
   const prevDrawerBranchIdRef = useRef<string | null>(detailDrawerBranchId);
-  useEffect(() => () => {
+  useLayoutEffect(() => () => {
     drawerRequest.current++;
+    openingFeedback.current?.finish();
+    openingFeedback.current = undefined;
     openingRead.current?.discard();
     openingRead.current = undefined;
   }, [location.key]);
   const showDrawer = useCallback(async (branchId: string, show: () => void) => {
-    beginExperience('branch-detail', branchId);
+    const startedAt = performance.now();
     const request = ++drawerRequest.current;
+    openingFeedback.current?.finish();
+    openingFeedback.current = undefined;
     const wasOpen = Boolean(detailDrawerBranchIdRef.current);
     if (!wasOpen) {
       openingRead.current?.discard();
@@ -3301,9 +3307,11 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           `/api/branches?project=${encodeURIComponent(projectId)}&branch=${encodeURIComponent(branchId)}&live=false`, 2_000)
         : undefined;
     }
-    const source = findSurfaceCard(`branch:${branchId}`);
+    let source = findSurfaceCard(`branch:${branchId}`);
     const beforeTop = source ? source.getBoundingClientRect().top : null;
     const commitShow = () => {
+      // Keep the original click time, but never match a cancelled click to a future deep link.
+      beginExperience('branch-detail', branchId, startedAt);
       if (!wasOpen) {
         setDrawerEffectiveWide(readStoredDrawerWide());
       }
@@ -3325,20 +3333,36 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       return;
     }
     const warmComponent = readyDrawer ?? cachedBranchDrawerComponent;
-    if (warmComponent) {
-      expandCard(source, () => {
-        if (request !== drawerRequest.current) return;
-        if (!readyDrawer) setReadyDrawer(() => warmComponent);
-        commitShow();
-      });
-      return;
+    // A navigation can change browser history before React commits the new
+    // route. A late import or view transition must not reopen the old detail.
+    const href = window.location.href;
+    const historyKey = window.history.state?.key;
+    const leftPage = () => window.location.href !== href || window.history.state?.key !== historyKey;
+    const cancelOpen = () => {
+      if (request !== drawerRequest.current) return;
+      drawerRequest.current++;
+      openingRead.current?.discard();
+      openingRead.current = undefined;
+      openingFeedback.current = undefined;
+    };
+    const feedback = showBranchOpenFeedback(source, cancelOpen);
+    openingFeedback.current = feedback;
+    // 反馈、读请求和组件加载重叠。加载失败交给原有的 lazy 错误边界。
+    const component = warmComponent ?? await loadBranchDrawer().then(m => m.BranchDetailDrawer, () => undefined);
+    if (feedback) await feedback.painted;
+    feedback?.finish();
+    if (request !== drawerRequest.current) return;
+    if (leftPage()) return cancelOpen();
+    openingFeedback.current = undefined;
+    if (source && !source.isConnected) {
+      // Group changes and live updates can remount the same card between frames.
+      source = findSurfaceCard(`branch:${branchId}`);
+      if (!source) return cancelOpen();
     }
-    // 加载失败则交给 lazy 的现有错误边界处理；慢网下不冻结整个视图。
-    const module = await loadBranchDrawer().catch(() => null);
-    if (request !== drawerRequest.current || (source && !source.isConnected)) return;
     expandCard(source, () => {
       if (request !== drawerRequest.current) return;
-      if (module) setReadyDrawer(() => module.BranchDetailDrawer);
+      if (leftPage()) return cancelOpen();
+      if (!readyDrawer && component) setReadyDrawer(() => component);
       commitShow();
     });
   }, [authPending, expandCard, projectId, readStoredDrawerWide, retargetCard]);
