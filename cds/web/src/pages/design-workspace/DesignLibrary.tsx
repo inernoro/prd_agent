@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type Rea
 import { cdsHoleImage } from '../../../../src/shared/cds-hole';
 import type { DesignComment, DesignEntry, DesignModuleRef, DesignTeamGroup, DesignTheme, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../../src/shared/design-workspace';
 import { charterOf, FrameworkBadge, FrameworkPreview, FrameworkStatus, frameworkTabs, frameworkUses } from './DesignFrameworkCards';
+import { FolderCover } from './FolderCover';
 import { DesignFrameworkHub } from './DesignPanels';
 import { DesignRequirementList } from './DesignRequirements';
 import { designWayLibraryPath } from './DesignQuestionView';
@@ -234,8 +235,8 @@ function DesignMicroCoverSvg({ entry, version, theme }: { entry?: DesignEntry; v
   );
 }
 
-function DesignCover({ projectId, entry, version, theme, pending, richFallback }: {
-  projectId: string; entry?: DesignEntry; version: DesignVersion; theme: DesignTheme; pending?: boolean; richFallback?: boolean;
+function DesignCover({ projectId, entry, version, theme, pending, richFallback, folder }: {
+  projectId: string; entry?: DesignEntry; version: DesignVersion; theme: DesignTheme; pending?: boolean; richFallback?: boolean; folder?: boolean;
 }) {
   const screen = version.screens.find(scene => version.renders?.[scene.id]?.[theme])
     ?? version.screens.find(scene => version.renders?.[scene.id]);
@@ -243,7 +244,10 @@ function DesignCover({ projectId, entry, version, theme, pending, richFallback }
   const shot = screen && version.renders?.[screen.id];
   const render = [version.cover, version.coverDark].find(cover => cover?.theme === theme) ?? shot?.[theme]
     ?? version.cover ?? shot?.[selectedTheme];
-  if (render) return <img src={designArtifact(projectId, render.id)} alt="" loading="lazy" />;
+  if (render) {
+    const src = designArtifact(projectId, render.id);
+    return folder ? <FolderCover key={src} src={src} /> : <img src={src} alt="" loading="lazy" />;
+  }
   if (richFallback) return <DesignMicroCoverSvg entry={entry} version={version} theme={theme} />;
   return <span className="dw-mini-empty" aria-hidden>{pending ? '封面生成中' : <Layers size={16} />}</span>;
 }
@@ -1793,7 +1797,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                       onDrop={handleDropOnFolder(key, folder.name, folder.scope)}
                     >
                       <span className="dw-folder-art" data-count={previews.length + folderBoards.length}>
-                        {previews.map(row => <span key={row.id}><DesignCover projectId={projectId} entry={row} version={latestDesign(row)}
+                        {previews.map(row => <span key={row.id}><DesignCover folder projectId={projectId} entry={row} version={latestDesign(row)}
                           theme={theme} pending={workspace.coverPending} richFallback={hasAnyBoards || isPrototypeBuild()} /></span>)}
                         {folderBoards.map(board => <span key={board.id}><BoardMiniThumbnail board={board} theme={theme} /></span>)}
                         {previews.length + folderBoards.length === 0 && (
