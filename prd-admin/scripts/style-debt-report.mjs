@@ -168,14 +168,13 @@ function isPreciseAdaptiveFinding(finding) {
 }
 
 function moduleKey(relativePath) {
-  const parts = relativePath.split(path.sep);
+  const parts = relativePath.split('/');
   if (parts[0] === 'pages') return `pages/${parts[1] ?? '(root)'}`;
   if (parts[0] === 'components') return `components/${parts[1] ?? '(root)'}`;
   return parts[0] ?? '(root)';
 }
 
-function analyzeFile(projectRoot, filePath) {
-  const relativePath = path.relative(path.join(projectRoot, 'src'), filePath);
+function analyzeFile(filePath, relativePath) {
   const ext = path.extname(filePath);
   const text = readFileSync(filePath, 'utf8');
   const counts = {};
@@ -344,10 +343,11 @@ function isTestSource(relativePath) {
 }
 
 function summarize(projectRoot, includeTestSources = false) {
-  const sourceFiles = walkFiles(path.join(projectRoot, 'src'));
-  const relativeSource = (file) => path.relative(path.join(projectRoot, 'src'), file).replace(/\\/g, '/');
+  const src = path.join(projectRoot, 'src');
+  const sourceFiles = walkFiles(src);
+  const relativeSource = (file) => path.relative(src, file).split(path.sep).join('/');
   const files = sourceFiles.filter((file) => includeTestSources || !isTestSource(relativeSource(file)));
-  const allRows = files.map((file) => analyzeFile(projectRoot, file));
+  const allRows = files.map((file) => analyzeFile(file, relativeSource(file)));
   const rows = allRows.filter((row) => !isExcluded(row));
   const emptyPatternCounts = Object.fromEntries(Object.keys(PATTERNS).map((key) => [key, 0]));
   const totals = rows.reduce(

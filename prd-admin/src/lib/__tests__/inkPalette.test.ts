@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(TEST_DIR, '../..');
+const sourcePath = (file: string) => path.relative(SRC, file).split(path.sep).join('/');
 
 /** 受管范围：三个首页表面 + 它们共享的色板 SSOT。 */
 const GUARDED: string[] = [
@@ -150,7 +151,7 @@ describe('米多墨系色带（首页三端不许发紫）', () => {
 
     for (const entry of GUARDED) {
       for (const file of walk(path.join(SRC, entry))) {
-        const rel = file.slice(SRC.length + 1);
+        const rel = sourcePath(file);
         const content = fs.readFileSync(file, 'utf8');
 
         for (const match of content.matchAll(HEX_RE)) {
@@ -462,7 +463,7 @@ describe('米多墨系色带（首页三端不许发紫）', () => {
         const full = path.join(dir, entry.name);
         if (entry.isDirectory()) { scan(full); continue; }
         if (!/\.tsx?$/.test(entry.name) || full.includes('__tests__')) continue;
-        const rel = full.slice(SRC.length + 1);
+        const rel = sourcePath(full);
         const guardedSurface = GUARDED.some((entry) => rel === entry || rel.startsWith(`${entry}/`));
         const content = fs.readFileSync(full, 'utf8');
         for (const line of offendingLines(content, guardedSurface)) {
@@ -491,8 +492,8 @@ describe('米多墨系色带（首页三端不许发紫）', () => {
     // 一条 linear-gradient / 一组 SVG stop 都在这个量级内。
     const COPY_WINDOW = 240;
     for (const file of walk(path.join(SRC, 'pages/home'))) {
-      const rel = file.slice(SRC.length + 1);
-      if (rel.endsWith('sections/heroGradient.ts')) continue;
+      const rel = sourcePath(file);
+      if (rel === 'pages/home/sections/heroGradient.ts') continue;
       const content = fs.readFileSync(file, 'utf8').toLowerCase();
       for (let at = 0; at < content.length; at += COPY_WINDOW / 2) {
         const window = content.slice(at, at + COPY_WINDOW);

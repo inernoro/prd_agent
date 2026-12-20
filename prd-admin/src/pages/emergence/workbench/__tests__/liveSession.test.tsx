@@ -12,7 +12,7 @@ import { projectRoom } from '../useLiveSession';
 const request = vi.hoisted(() => vi.fn());
 const voice = vi.hoisted(() => ({ supported: false, local: false, transcribing: false, listening: false, start: vi.fn(), stop: vi.fn(), cancel: vi.fn() }));
 vi.mock('@/services/real/apiClient', async load => ({ ...await load<object>(), apiRequest: request }));
-vi.mock('../useLiveSpeech', () => ({ useLiveSpeech: () => voice }));
+vi.mock('../useLiveSpeech', () => ({ useLiveSpeech: () => ({ ...voice, hint: voice.local ? '本地听写 · 最长 20 秒' : '' }) }));
 
 const base = '/api/emergence/live';
 const path = base + '/rooms/session';
@@ -57,6 +57,44 @@ afterEach(async () => {
   host.remove();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it('访客手机拿到会场入场事件后才落地，接手只跳到登录路径', async () => {
+  const id = 'p' + '4'.repeat(32);
+  const url = '/api/live-preview/' + id;
+  room = { ...initial(), id, preview: true, serverTime: 10000, ideas: [idea('another')] };
+  request.mockImplementation(async (target: string) => {
+    if (target === url) return ok(room);
+    if (target === url + '/arrive') return ok({ ...room, flightAt: 11450, revision: 1 });
+    throw new Error();
+  });
+  await act(async () => root.render(<MemoryRouter><Current /><LiveDesk id={id} stage={false} guest /></MemoryRouter>));
+  expect(find('girl')?.dataset.flight).toBeUndefined();
+  expect(posts()).toHaveLength(1);
+  expect(posts()[0][1]).toMatchObject({ auth: false, headers: { 'X-Live-Intent': 'join' } });
+  await tick(2980);
+  expect(find('girl')?.dataset.flight).toBe('11450');
+  await act(async () => find('take')!.click());
+  expect(route()).toBe('?join=' + id);
+  expect(posts()).toHaveLength(1);
+});
+
+it('独立大屏根据手机触发的同一个时间起跳，后续轮询不重播', async () => {
+  const id = 'p' + '5'.repeat(32);
+  room = { ...initial(), id, preview: true, serverTime: 10000 };
+  request.mockImplementation(async () => ok(room));
+  await act(async () => root.render(<MemoryRouter><LiveDesk id={id} stage guest /></MemoryRouter>));
+  expect(find('stage')?.dataset.mode).toBe('idle');
+  expect(find('close')).toBeNull();
+  expect(find('jump')).toBeNull();
+  room = { ...room, flightAt: 11450, revision: 1, serverTime: 10650 };
+  await tick(650);
+  await tick(930);
+  expect(find('actor')?.dataset.flight).toBe('11450');
+  const actor = find('actor');
+  await tick(1400);
+  expect(find('actor')).toBe(actor);
+  expect(posts()).toHaveLength(0);
 });
 
 it('过期会话重新登录只还原会场地址，其他路径保持原行为', () => {

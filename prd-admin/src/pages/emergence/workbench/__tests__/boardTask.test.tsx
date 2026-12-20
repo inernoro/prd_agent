@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { EmergenceDetail, EmergenceNode } from '@/services/contracts/emergence';
 import { DirectionPanel } from '../DirectionPanel';
-import { PanelDrafts } from '../panelDrafts';
+import { panelDrafts } from '../drafts';
 import { useSession, useWorkbench } from '../store';
 import { boardTask, toSession } from '../model';
 
@@ -39,7 +39,8 @@ async function mount(canEdit = true, mobile = false) {
   api.mobile.mockReturnValue(mobile);
   useWorkbench.setState({ session: toSession({ ...detail, canEdit }) });
   root = createRoot(host);
-  await act(async () => root.render(<MemoryRouter><PanelDrafts><Selected /></PanelDrafts></MemoryRouter>));
+  panelDrafts.setState(new Map(), true);
+  await act(async () => root.render(<MemoryRouter><Selected /></MemoryRouter>));
 }
 afterEach(async () => {
   await act(async () => root.unmount());

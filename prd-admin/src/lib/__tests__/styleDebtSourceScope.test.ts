@@ -85,6 +85,7 @@ describe('样式债务扫描的生产输入边界', () => {
     expect(current.themeLayers).toMatchObject({
       actionableThemeRisk: 2, ordinaryUiRisk: 2, unclassifiedThemeRisk: 2,
     });
+    expect(current.topModules).toMatchObject([{ module: 'components/testing-controls', files: 1 }]);
     expect(current.adaptiveFindings.map((finding: { path: string }) => finding.path))
       .toEqual(['components/testing-controls/Control.tsx', 'components/testing-controls/Control.tsx']);
     const checked = run(root, '--check-baseline');

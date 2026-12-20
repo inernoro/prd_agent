@@ -78,6 +78,7 @@ const DataSyncCallbackPage = lazy(() => import('@/pages/data-sync/DataSyncCallba
 const JoinTeamPage = lazy(() => import('@/pages/JoinTeamPage'));
 const ShareViewPage = lazy(() => import('@/pages/ShareViewPage'));
 const ShortLinkRouter = lazy(() => import('@/pages/ShortLinkRouter'));
+const LivePreviewPage = lazy(() => import('@/pages/emergence/workbench/LiveDesk').then(m => ({ default: m.LivePreviewPage })));
 const PublicProfilePage = lazy(() => import('@/pages/PublicProfilePage'));
 const PublicActiveTaskBoardPage = lazy(() => import('@/pages/active-tasks').then(m => ({ default: m.PublicBoardPage })));
 const ReportTeamShareViewPage = lazy(() => import('@/pages/ReportTeamShareViewPage'));
@@ -300,6 +301,8 @@ export default function App() {
 
         {/* 公开分享页面 - 无需登录 */}
         <Route path="/s/collection/:token" element={<HostedCollectionPage />} />
+        <Route path="/s/live/:id" element={<LivePreviewPage />} />
+        <Route path="/s/live/:id/stage" element={<LivePreviewPage stage />} />
         <Route path="/s/wp/:token" element={<ShareViewPage />} />
         <Route path="/s/shortcut/:id" element={<ShortcutInstallPage />} />
         <Route path="/shared/toolbox/:shareId" element={<SharedConversation />} />

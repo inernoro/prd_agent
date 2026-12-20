@@ -2118,13 +2118,13 @@ public class GatewayDataDomainGuardTests
         {
             using var process = Process.Start(new ProcessStartInfo
             {
-                FileName = "python3",
+                FileName = OperatingSystem.IsWindows() ? "python" : "python3",
                 WorkingDirectory = root,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 ArgumentList =
                 {
-                    "scripts/llmgw-protocol-router-audit.py",
+                    "-X", "utf8", "scripts/llmgw-protocol-router-audit.py",
                     "--json-out", report,
                 }
             })!;

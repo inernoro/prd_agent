@@ -31,7 +31,7 @@ const explain = (error: unknown) => toUserReadableErrorMessage(error, {
 });
 
 /** 账号、会场、观看角色各自独立挂载。只轮询读取，网络中断不会自动重发投稿。 */
-export function useLiveSession(id: string, stage: boolean) {
+export function useLiveSession(id: string, stage: boolean, guest = false) {
   const [room, setRoom] = useState<LiveRoom>();
   const [error, fail] = useState('');
   const [busy, setBusy] = useState(false);
@@ -49,14 +49,16 @@ export function useLiveSession(id: string, stage: boolean) {
       if (controller.signal.aborted || reading || document.visibilityState === 'hidden') return;
       clearTimeout(timer);
       reading = true;
-      let wait = stage ? 1000 : 1500;
+      let wait = stage ? 650 : 1500;
       try {
-        const response = await readLiveRoom(id, stage, controller.signal);
+        const start = performance.now();
+        const response = await readLiveRoom(id, stage, controller.signal, guest);
         if (controller.signal.aborted) return;
         if (!response.success) throw response.error;
         const next = response.data;
-        if (next.id !== id || (stage && !next.owner)) throw new Error();
-        accept(next);
+        if (next.id !== id || (stage && !next.owner && !(guest && next.preview))) throw new Error();
+        // 以同一服务器时钟计时，手机系统时间不影响两端动作。
+        accept(stage && next.serverTime ? { ...next, serverTime: next.serverTime + (performance.now() - start) / 2 } : next);
         fail('');
         if (next.closed && !next.phase && !next.ideas.some(i => i.takes.some(t => t.state === 'queued' || t.state === 'running'))) wait = 30000;
       } catch (e) {
@@ -74,7 +76,7 @@ export function useLiveSession(id: string, stage: boolean) {
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', poll);
     };
-  }, [id, stage, check]);
+  }, [id, stage, guest, check]);
 
   const write = async (command?: LiveCommand) => {
     if (lock.current || !room || room.closed) return '现场状态已变化，请刷新后重试。';

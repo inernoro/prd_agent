@@ -1490,6 +1490,17 @@ public static class EmergenceExplorer
         )]
         public const string Chat = "emergence-explorer.emerge::chat";
     }
+
+    public static class LiveDictation
+    {
+        [AppCallerMetadata(
+            "涌现现场听写",
+            "将现场参与者主动录制的一句话转为可编辑文字",
+            ModelTypes = new[] { ModelTypes.Asr },
+            Category = "Emergence"
+        )]
+        public const string Audio = "emergence-explorer.live-dictation::asr";
+    }
 }
 
 /// <summary>

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using PrdAgent.Api.Services;
 using Shouldly;
@@ -111,7 +112,9 @@ public class VideoExportCommandBuilderTests
     public async Task Build_ShouldBurnSynchronizedSubtitlesAndKeepNarrationTailAcrossThreeShotsAndReexport()
     {
         // 特殊字符覆盖 filename 选项和 filter graph 两轮解析；不用 shell。
-        var tempDir = Path.Combine(Path.GetTempPath(), $"video-export-test-{Guid.NewGuid():N}'[clips],part:1");
+        // Windows 的绝对路径已带盘符冒号，文件夹名中不能再出现冒号。
+        var suffix = OperatingSystem.IsWindows() ? "part 1" : "part:1";
+        var tempDir = Path.Combine(Path.GetTempPath(), $"video-export-test-{Guid.NewGuid():N}'[clips],{suffix}");
         Directory.CreateDirectory(tempDir);
         try
         {
@@ -212,6 +215,8 @@ public class VideoExportCommandBuilderTests
             FileName = fileName,
             RedirectStandardError = true,
             RedirectStandardOutput = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
             UseShellExecute = false,
             CreateNoWindow = true,
         };

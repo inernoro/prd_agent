@@ -14,7 +14,7 @@ function imagePath(key: keyof typeof clips) {
 /** Baked Blender poses. Keep a single frame clock across polling and layout updates. */
 export function LiveGirl({ mode, className }: { mode: Performance; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
-  const reduce = useStill(mode === 'land');
+  const reduce = useStill(true);
   useEffect(() => {
     const actor = ref.current;
     if (!actor) return;

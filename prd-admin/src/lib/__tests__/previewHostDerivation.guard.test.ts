@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /**
  * 全仓守卫：前端不许自己按 hostname 推算预览域名。
@@ -16,8 +17,8 @@ import { join } from 'node:path';
  */
 
 const PACKAGES = [
-  { name: 'prd-admin', root: new URL('../../', import.meta.url).pathname },
-  { name: 'llmgw/web', root: new URL('../../../../llmgw/web/src/', import.meta.url).pathname },
+  { name: 'prd-admin', root: fileURLToPath(new URL('../../', import.meta.url)) },
+  { name: 'llmgw/web', root: fileURLToPath(new URL('../../../../llmgw/web/src/', import.meta.url)) },
 ];
 
 /**
@@ -70,8 +71,10 @@ function stripComments(source: string): string {
 describe('前端不许自己推算预览域名（根 CLAUDE.md 规则 #11）', () => {
   it.each(PACKAGES)('$name 源码里没有未登记的域名推算', ({ name, root }) => {
     const offenders: string[] = [];
-    for (const file of collectSourceFiles(root)) {
-      const rel = file.slice(root.length);
+    const files = collectSourceFiles(root);
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const rel = relative(root, file).split(sep).join('/');
       const key = `${name}:${rel}`;
       const code = stripComments(readFileSync(file, 'utf-8'));
       for (const { label, re } of PATTERNS) {

@@ -211,11 +211,13 @@ public sealed class GatewayFeatureReadinessTests
         while (root != null && !File.Exists(Path.Combine(root.FullName, "scripts", "llmgw-serving-probe.py")))
             root = root.Parent;
         root.ShouldNotBeNull();
-        var start = new ProcessStartInfo("python3")
+        var start = new ProcessStartInfo(OperatingSystem.IsWindows() ? "python" : "python3")
         {
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             UseShellExecute = false,
         };
+        start.ArgumentList.Add("-X");
+        start.ArgumentList.Add("utf8");
         start.ArgumentList.Add("-c");
         start.ArgumentList.Add("""
             import importlib.util,json,sys

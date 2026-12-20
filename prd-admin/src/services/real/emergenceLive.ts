@@ -37,6 +37,10 @@ export type LiveRoom = {
   phase: string;
   error?: string | null;
   revision: number;
+  preview?: boolean;
+  flightAt?: number;
+  serverTime?: number;
+  expiresAt?: string;
 };
 export type LiveSubmission = { clientId: string; text: string; role: LiveRole; isPublic: boolean };
 export type LiveReaction = { clientId: string; ideaId: string; action: 'echo' | 'note' | 'take'; text?: string };
@@ -50,10 +54,26 @@ export function readLiveList(treeId: string, signal: AbortSignal) {
 export function startLiveRoom(treeId: string, nodeId: string) {
   return apiRequest<LiveRoom>(routes.rooms(), { method: 'POST', body: { treeId, nodeId }, timeoutMs: 20000 });
 }
-export function readLiveRoom(id: string, stage: boolean, signal: AbortSignal) {
+const intent = { 'X-Live-Intent': 'join' };
+export const isPreviewRoom = (id: string) => /^p[0-9a-f]{32}$/.test(id);
+export function readLiveRoom(id: string, stage: boolean, signal: AbortSignal, guest = false) {
+  if (isPreviewRoom(id)) return apiRequest<LiveRoom>(
+    guest ? routes.preview(id) + (stage ? '?stage=true' : '') : routes.resume(id),
+    { auth: !guest, headers: intent, signal, timeoutMs: 12000 });
   return apiRequest<LiveRoom>(routes.room(id) + (stage ? '?stage=true' : ''), { signal, timeoutMs: 12000 });
 }
+export function arriveInRoom(id: string, signal: AbortSignal) {
+  const preview = isPreviewRoom(id);
+  return apiRequest<LiveRoom>((preview ? routes.preview(id) : routes.room(id)) + '/arrive', {
+    auth: !preview, method: 'POST', body: {}, signal, headers: intent, timeoutMs: 6500,
+  });
+}
 export function sendLiveWrite(id: string, body: LiveWrite) {
+  if (isPreviewRoom(id)) {
+    const take = 'ideaId' in body && body.action === 'take';
+    return apiRequest<LiveRoom>(take ? routes.resume(id) + '/take' : routes.preview(id) + ('ideaId' in body ? '/react' : '/ideas'),
+      { auth: take, headers: intent, method: 'POST', body, timeoutMs: 20000 });
+  }
   return apiRequest<LiveRoom>('ideaId' in body ? routes.react(id) : routes.ideas(id), {
     method: 'POST', body, timeoutMs: 20000,
   });

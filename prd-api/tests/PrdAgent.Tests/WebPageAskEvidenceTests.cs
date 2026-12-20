@@ -56,6 +56,16 @@ public class WebPageAskEvidenceTests
     }
 
     [Fact]
+    public void 混合换行的原文和脚注在所有平台保持一致()
+    {
+        var evidence = new WebPageAskEvidence("甲\r\n乙\r丙\n丁");
+        Assert.Equal("甲\n乙\n丙\n丁", Assert.Single(evidence.Excerpts));
+        var result = evidence.CompleteAnswer("回答[引用:1][引用:2]");
+        Assert.Equal("回答[^1]\n\n[^1]: 甲\n    乙\n    丙\n    丁\n\n> 部分引用无法对应已读取的原文，已移除无效编号。", result);
+        Assert.Equal("回答", WebPageAskEvidence.ToHistoryText(result));
+    }
+
+    [Fact]
     public void 同一段原文出现在多个片段编号时只生成一个脚注()
     {
         var evidence = new WebPageAskEvidence("需要审核。\n\n需要审核。\n\n例外见规则。");

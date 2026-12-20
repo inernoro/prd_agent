@@ -77,6 +77,8 @@ public class RequestResponseLoggingMiddleware
         // 仍按路径段匹配，不能把 /api/users-history 或 /api/v1/authorizations 一起挡掉。
         "/api/v1/auth",
         "/api/users",
+        "/api/live-preview",
+        "/api/emergence/live",
         // 本轮知识问答：消息/回答与 kb_read、kb_search 的正文只留在有权限的业务记录。
         "/api/chat-agent",
         "/api/agent-tools",

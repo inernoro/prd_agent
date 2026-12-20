@@ -52,11 +52,12 @@ public sealed class RepoSearchTool : IAgentTool
                 : 80;
             var target = _workspace.ResolvePath(path, allowDirectory: true);
             var relativeTarget = _workspace.NormalizeRelative(target);
+            // 统一返回相对路径的斜杠。直接传 / 会被 Git for Windows 转换成安装目录。
             var command =
                 "if command -v rg >/dev/null 2>&1; then " +
-                $"rg --line-number --no-heading --color never {ShellArg(query)} {ShellArg(relativeTarget)}; " +
+                $"rg --line-number --no-heading --color never --path-separator='\\x2f' -- {ShellArg(query)} {ShellArg(relativeTarget)}; " +
                 "else " +
-                $"grep -RIn --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=bin --exclude-dir=obj --exclude-dir=dist {ShellArg(query)} {ShellArg(relativeTarget)}; " +
+                $"grep -RIn --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=bin --exclude-dir=obj --exclude-dir=dist -- {ShellArg(query)} {ShellArg(relativeTarget)}; " +
                 $"fi | head -n {maxLines}";
             var result = await _workspace.RunCommandAsync(command, ".", 30, ct);
             var payload = JsonSerializer.Serialize(new

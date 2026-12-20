@@ -288,6 +288,12 @@
     ]
   },
   {
+    "code": "emergence-explorer.live-dictation::asr",
+    "modelTypes": [
+      "asr"
+    ]
+  },
+  {
     "code": "front-end-agent.assistant::chat",
     "modelTypes": [
       "chat"

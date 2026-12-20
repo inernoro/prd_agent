@@ -14,6 +14,10 @@ public sealed class EmergenceLiveRoom
     public string SourceTitle { get; set; } = "";
     public bool HasTeaching { get; set; }
     public bool Closed { get; set; }
+    public DateTime? ExpiresAt { get; set; }
+    public string? PreviewSlot { get; set; }
+    public int Dictations { get; set; }
+    public long FlightAt { get; set; }
     public long Version { get; set; }
     public long Revision { get; set; }
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
@@ -42,6 +46,18 @@ public sealed class EmergenceLiveRoom
     }
 
     public bool Seen(string actor, string key) => Submissions.Any(s => s.Actor == actor && s.Key == key);
+
+    // 一批同时扫码的人共享一次起跳。起跳前给投影端留一个完整轮询周期，之后再来的人单独落地。
+    public long Arrive(long now)
+    {
+        if (Closed) return 0;
+        if (now >= FlightAt + 3300 || FlightAt == 0)
+        {
+            FlightAt = now + 1450;
+            Changed();
+        }
+        return FlightAt;
+    }
 
     public string? Post(string actor, string key, string text, string role, bool isPublic)
     {
@@ -169,9 +185,9 @@ public sealed class EmergenceLiveRoom
     }
 
     // 按白名单投影。投屏连房主自己的私有内容、本人标识和接手的树号也不返回。
-    public LiveView View(string user, bool stage)
+    public LiveView View(string user, bool stage, string? visitor = null)
     {
-        bool Mine(string id) => !stage && id == user;
+        bool Mine(string id) => !stage && (id == user || id == visitor);
         var shown = Ideas.Where(i => i.IsPublic).ToList();
         var people = shown.Select(i => i.Actor).Concat(shown.SelectMany(i => i.Notes.Select(n => n.Actor))).Distinct().Count();
         var visible = Ideas.Where(i => i.IsPublic || Mine(i.Actor)).Select(i => new LiveIdeaView(i.Id, i.Text, i.Role,
@@ -184,7 +200,11 @@ public sealed class EmergenceLiveRoom
                 }, Mine(t.Actor) && t.State == "done" ? t.TreeId : null, t.State == "done" ? t.Directions : [])).ToList())).ToList();
         return new LiveView(Id, OwnerId == user, stage && OwnerId == user ? TreeId : null, Closed, Seed, SourceTitle,
             HasTeaching, people, Groups, visible, Execution?.Step == "classify" ? Execution.Phase :
-                NeedsGroups() ? "正在收集公开想法，等待整理" : "", Error, Revision);
+                NeedsGroups() ? "正在收集公开想法，等待整理" : "", Error, Revision)
+        {
+            FlightAt = FlightAt, ServerTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            Preview = PreviewSlot != null, ExpiresAt = ExpiresAt
+        };
     }
 }
 
@@ -232,4 +252,10 @@ public sealed record LiveTakeView(bool Mine, string State, string Phase, string?
 public sealed record LiveIdeaView(string Id, string Text, string Role, bool Mine, bool IsPublic, int Echoes, bool Echoed,
     List<string> Notes, List<LiveTakeView> Takes);
 public sealed record LiveView(string Id, bool Owner, string? TreeId, bool Closed, string Seed, string SourceTitle,
-    bool HasTeaching, int People, List<LiveGroup> Groups, List<LiveIdeaView> Ideas, string Phase, string? Error, long Revision);
+    bool HasTeaching, int People, List<LiveGroup> Groups, List<LiveIdeaView> Ideas, string Phase, string? Error, long Revision)
+{
+    public long FlightAt { get; init; }
+    public long ServerTime { get; init; }
+    public bool Preview { get; init; }
+    public DateTime? ExpiresAt { get; init; }
+}

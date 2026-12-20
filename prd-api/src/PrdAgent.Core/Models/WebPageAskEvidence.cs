@@ -38,7 +38,8 @@ public sealed class WebPageAskEvidence
                 excerpts.Add(remaining[..end]);
                 remaining = remaining[end..];
             }
-            if (section.Length > 0) section.AppendLine();
+            // 原文和生成的 Markdown 都使用 LF，避免宿主系统改变片段内容和长度。
+            if (section.Length > 0) section.Append('\n');
             section.Append(remaining);
         }
         Flush();
@@ -78,17 +79,17 @@ public sealed class WebPageAskEvidence
         var result = new StringBuilder(body.TrimEnd());
         if (used.Count > 0)
         {
-            result.AppendLine().AppendLine();
+            result.Append("\n\n");
             for (var i = 0; i < used.Count; i++)
             {
                 var excerpt = EscapeMarkdown(used[i]);
-                result.AppendLine($"[^{i + 1}]: {excerpt.Replace("\n", "\n    ")}");
+                result.Append($"[^{i + 1}]: {excerpt.Replace("\n", "\n    ")}").Append('\n');
             }
         }
         if (invalid)
-            result.AppendLine().AppendLine("> 部分引用无法对应已读取的原文，已移除无效编号。");
+            result.Append("\n> 部分引用无法对应已读取的原文，已移除无效编号。\n");
         if (used.Count == 0)
-            result.AppendLine().AppendLine("> 本次回答未提供可核对的原文引用。");
+            result.Append("\n> 本次回答未提供可核对的原文引用。\n");
         return result.ToString().TrimEnd();
     }
 

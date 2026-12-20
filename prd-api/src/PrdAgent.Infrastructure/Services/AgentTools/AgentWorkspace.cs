@@ -85,6 +85,23 @@ public sealed class AgentWorkspace
             || string.Equals(normalizedPath.TrimEnd(Path.DirectorySeparatorChar), Root.TrimEnd(Path.DirectorySeparatorChar), StringComparison.Ordinal);
     }
 
+    private static string? ResolveShell()
+    {
+        if (!OperatingSystem.IsWindows()) return "/bin/sh";
+
+        // 仓库工具依赖 POSIX 管道和转义。使用 PATH 中 Git for Windows 配套的 sh，
+        // 不在当前工作目录中搜索同名可执行文件，也不改用 cmd 或 WSL。
+        var path = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+        foreach (var entry in path.Split(Path.PathSeparator, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            var dir = entry.Trim('"');
+            if (!Path.IsPathFullyQualified(dir) || !File.Exists(Path.Combine(dir, "git.exe"))) continue;
+            var shell = Path.GetFullPath(Path.Combine(dir, "..", "bin", "sh.exe"));
+            if (File.Exists(shell)) return shell;
+        }
+        return null;
+    }
+
     public async Task<CommandResult> RunCommandAsync(
         string command,
         string? cwd,
@@ -109,15 +126,23 @@ public sealed class AgentWorkspace
             return new CommandResult(2, string.Empty, $"cwd not found: {cwd}");
         }
 
+        var shell = ResolveShell();
+        if (shell == null)
+        {
+            return new CommandResult(127, string.Empty, "Git for Windows shell not found. Add Git for Windows to PATH.");
+        }
+
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 1, 180)));
 
         var psi = new ProcessStartInfo
         {
-            FileName = "/bin/sh",
+            FileName = shell,
             WorkingDirectory = workingDirectory,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
             UseShellExecute = false
         };
         psi.ArgumentList.Add("-c");

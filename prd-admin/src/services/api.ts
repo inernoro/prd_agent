@@ -1621,6 +1621,9 @@ export const api = {
     live: {
       mine: () => '/api/emergence/live/mine',
       dictation: () => '/api/emergence/live/dictation',
+      guestDictation: (id: string) => `/api/live-preview/${encodeURIComponent(id)}/dictation`,
+      preview: (id: string) => `/api/live-preview/${encodeURIComponent(id)}`,
+      resume: (id: string) => `/api/emergence/live/preview/${encodeURIComponent(id)}`,
       rooms: () => '/api/emergence/live/rooms',
       room: (id: string) => `/api/emergence/live/rooms/${encodeURIComponent(id)}`,
       ideas: (id: string) => `/api/emergence/live/rooms/${encodeURIComponent(id)}/ideas`,

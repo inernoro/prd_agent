@@ -36,6 +36,9 @@ html:has(.live-join), body:has(.live-join) { overflow: hidden; overscroll-behavi
 .live-join summary { cursor: pointer; padding-block: 11px; min-height: 44px; }
 .live-intro details:not([open]) summary { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live-girl { width: 118%; margin: 0 -9%; pointer-events: none; position: relative; }
+.live-enroute { display: grid; place-items: center; aspect-ratio: 1; color: var(--lj-rust); font-size: 14px; }
+.live-prompt .live-consent { color: var(--lj-mute); font-size: 13px; }
+.live-prompt [data-testid=live-save] { width: 100%; color: var(--lj-mute); }
 .live-girl::after { content: ''; position: absolute; bottom: 1%; left: 25%; right: 25%; height: 7%; z-index: -1;
   background: color-mix(in srgb, var(--lj-rust) 25%, transparent); filter: blur(8px); border-radius: 50%; }
 .live-join .emw-compose { display: grid; gap: 12px; min-width: 0; padding: 0; border: none; background: transparent; }

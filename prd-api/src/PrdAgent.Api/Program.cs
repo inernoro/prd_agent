@@ -480,6 +480,7 @@ builder.Services.AddScoped<PrdAgent.Api.Services.Emergence.EmergenceRunner>();
 builder.Services.AddScoped<PrdAgent.Api.Services.Emergence.EmergenceWorkService>();
 builder.Services.AddSingleton<PrdAgent.Api.Services.Emergence.EmergenceRunSignal>();
 builder.Services.AddHostedService<PrdAgent.Api.Services.Emergence.EmergenceRunWorker>();
+builder.Services.AddHostedService<PrdAgent.Api.Services.Emergence.EmergenceLiveWorker>();
 builder.Services.AddScoped<PrdAgent.Api.Services.PmAgentService>();
 builder.Services.AddScoped<PrdAgent.Api.Services.MarketingConsultService>();
 

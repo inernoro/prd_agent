@@ -87,22 +87,24 @@ public class AgentToolsTests : IDisposable
     [Fact]
     public async Task RepoGitStatusAndDiffExposeReadonlyAuditContext()
     {
-        await new RepoRunCommandTool(_workspace).InvokeAsync(
+        var init = await new RepoRunCommandTool(_workspace).InvokeAsync(
             JsonDocument.Parse("""{"command":"git init && git config user.email test@example.com && git config user.name Tester","timeoutSeconds":10}""").RootElement,
             new AgentToolInvocationContext(),
             CancellationToken.None);
+        init.Success.ShouldBeTrue(init.Message);
         await File.WriteAllTextAsync(Path.Combine(_root, "tracked.txt"), "before\n");
-        await new RepoRunCommandTool(_workspace).InvokeAsync(
+        var commit = await new RepoRunCommandTool(_workspace).InvokeAsync(
             JsonDocument.Parse("""{"command":"git add tracked.txt && git commit -m initial","timeoutSeconds":10}""").RootElement,
             new AgentToolInvocationContext(),
             CancellationToken.None);
+        commit.Success.ShouldBeTrue(commit.Message);
         await File.WriteAllTextAsync(Path.Combine(_root, "tracked.txt"), "before\nafter\n");
 
         var status = await new RepoGitStatusTool(_workspace).InvokeAsync(
             JsonDocument.Parse("""{}""").RootElement,
             new AgentToolInvocationContext(),
             CancellationToken.None);
-        status.Success.ShouldBeTrue();
+        status.Success.ShouldBeTrue(status.Message);
         status.Content.ShouldNotBeNull();
         status.Content.ShouldContain("tracked.txt");
 
@@ -110,7 +112,7 @@ public class AgentToolsTests : IDisposable
             JsonDocument.Parse("""{"path":"tracked.txt","maxBytes":20000}""").RootElement,
             new AgentToolInvocationContext(),
             CancellationToken.None);
-        diff.Success.ShouldBeTrue();
+        diff.Success.ShouldBeTrue(diff.Message);
         diff.Content.ShouldNotBeNull();
         using var doc = JsonDocument.Parse(diff.Content);
         var diffText = doc.RootElement.GetProperty("diff").GetString();
@@ -350,6 +352,13 @@ public class AgentToolsTests : IDisposable
     {
         if (Directory.Exists(_root))
         {
+            // Windows 的 Git 对象带只读属性，仅清理本测试新建的临时仓库。
+            var objects = Path.Combine(_root, ".git", "objects");
+            if (OperatingSystem.IsWindows() && Directory.Exists(objects))
+            {
+                foreach (var file in Directory.EnumerateFiles(objects, "*", SearchOption.AllDirectories))
+                    File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
+            }
             Directory.Delete(_root, recursive: true);
         }
     }

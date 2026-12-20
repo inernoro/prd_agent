@@ -8,7 +8,7 @@ import type { Delivery } from '../builderDelivery';
 import { BuilderListWorks, BuilderShelfProvider } from '../BuilderShelf';
 import { DirectionMap } from '../DirectionMap';
 import { DirectionPanel } from '../DirectionPanel';
-import { PanelDrafts } from '../panelDrafts';
+import { panelDrafts } from '../drafts';
 import { useWorkbench } from '../store';
 import type { Direction, Session } from '../model';
 import { layoutTree, openingView, shelfOf } from '../treeLayout';
@@ -49,11 +49,12 @@ const find = (id: string, node = 'a') => host.querySelector<HTMLButtonElement>(`
 const show = (index: Map<string, Delivery>, current = a, capture = false) => act(async () => {
   root.render(<MemoryRouter><BuilderShelfProvider index={index} onOpen={open}>
     <DirectionMap session={session} capture={capture ? { nodes: new Set(['a', shelfOf('a')]), onFramed: vi.fn() } : undefined} />
-    <PanelDrafts><DirectionPanel key={current.id} direction={current} onClose={vi.fn()} /></PanelDrafts>
+    <DirectionPanel key={current.id} direction={current} onClose={vi.fn()} />
     <BuilderListWorks nodeId={current.id} />
   </BuilderShelfProvider></MemoryRouter>);
 });
 beforeEach(() => {
+  panelDrafts.setState(new Map(), true);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   host = document.body.appendChild(document.createElement('div'));
   root = createRoot(host);

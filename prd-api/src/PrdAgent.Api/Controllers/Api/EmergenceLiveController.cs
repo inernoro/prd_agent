@@ -40,9 +40,38 @@ public sealed class EmergenceLiveController(MongoDbContext db, IConfiguration co
 
     private async Task<bool> Member()
     {
-        if (!Configured || User.HasClaim("authType", "agent-apikey")) return false;
+        return Configured && await Human();
+    }
+
+    private async Task<bool> Human()
+    {
+        if (User.HasClaim("authType", "agent-apikey")) return false;
         var user = Me;
         return await db.Users.Find(x => x.UserId == user && x.Status == UserStatus.Active && x.UserType == UserType.Human).AnyAsync();
+    }
+
+    // 演示访客进入受保护的涌现路径后，仍要经过 MAP 登录、涌现权限和真人账号校验。
+    [HttpGet("preview/{id}")]
+    public async Task<IActionResult> ResumePreview(string id, CancellationToken ct)
+    {
+        if (LivePreviewAccess.Scope is not { } scope || !LivePreviewAccess.ValidId(id) || !await Human() ||
+            LivePreviewAccess.Visitor(HttpContext, id, true) is not { } guest) return Missing();
+        var room = await LivePreviewAccess.Rooms(db).Find(LivePreviewAccess.Active(scope) & F.Eq(r => r.Id, id)).FirstOrDefaultAsync(ct);
+        return room == null ? Missing() : Done(room.View(Me, false, guest));
+    }
+
+    [HttpPost("preview/{id}/take")]
+    public async Task<IActionResult> TakePreview(string id, [FromBody] Reaction input, CancellationToken ct)
+    {
+        if (!Guid.TryParse(input.ClientId, out var key) || input.Action != "take" ||
+            LivePreviewAccess.Visitor(HttpContext, id) is not { } guest || !await Human()) return Missing();
+        var (view, error) = await LivePreviewAccess.UpdateAsync(db, id, guest, Me, room =>
+        {
+            if (room.Ideas.Any(i => i.Id == input.IdeaId && i.Actor == guest))
+                return "请选择另一位参与者的公开想法。";
+            return room.React(Me, key.ToString("N"), input.IdeaId, "take", input.Text?.Trim() ?? "");
+        }, ct);
+        return error != null ? Bad(error) : view == null ? Missing() : Done(view);
     }
 
     private async Task<bool> Attached(EmergenceLiveRoom room) =>
@@ -118,6 +147,13 @@ public sealed class EmergenceLiveController(MongoDbContext db, IConfiguration co
 
     public sealed record Submission(string ClientId, string Text, string Role, bool IsPublic);
     public sealed record Reaction(string ClientId, string IdeaId, string Action, string? Text);
+
+    [HttpPost("rooms/{id}/arrive")]
+    public Task<IActionResult> Arrive(string id) => Change(id, false, room =>
+    {
+        room.Arrive(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        return null;
+    });
 
     [HttpPost("rooms/{id}/ideas")]
     public Task<IActionResult> Submit(string id, [FromBody] Submission input) =>
@@ -235,7 +271,17 @@ public sealed class EmergenceLiveController(MongoDbContext db, IConfiguration co
     }
 
     // 写入顺序是方向、私有树、会场回执。保存前已固定所有编号，断线重做不会复制一棵树或覆盖后续编辑。
-    private async Task<bool> PublishTree(EmergenceLiveRoom room)
+    private Task<bool> PublishTree(EmergenceLiveRoom room) => SaveBranch(db, Rooms, Owned, room, logger);
+
+    internal static Task<bool> PublishPreviewTree(MongoDbContext db, EmergenceLiveRoom room, ILogger logger)
+    {
+        var scope = LivePreviewAccess.Scope;
+        return scope == null || room.ProjectId != scope ? Task.FromResult(false) :
+            SaveBranch(db, LivePreviewAccess.Rooms(db), LivePreviewAccess.Active(scope), room, logger);
+    }
+
+    private static async Task<bool> SaveBranch(MongoDbContext db, IMongoCollection<EmergenceLiveRoom> rooms,
+        FilterDefinition<EmergenceLiveRoom> filter, EmergenceLiveRoom room, ILogger logger)
     {
         var request = room.Execution!;
         var take = room.CurrentTake()!;
@@ -260,11 +306,12 @@ public sealed class EmergenceLiveController(MongoDbContext db, IConfiguration co
             }
             for (var attempt = 0; attempt < 40; attempt++)
             {
-                var latest = await Rooms.Find(Owned & F.Eq(r => r.Id, room.Id)).FirstOrDefaultAsync();
+                var latest = await rooms.Find(filter & F.Eq(r => r.Id, room.Id)).FirstOrDefaultAsync();
                 if (latest?.Execution?.RequestId != request.RequestId || !latest.Execution.Saving) return false;
                 var version = latest.Version;
                 latest.TreeSaved();
-                if (await Store(latest, version)) return true;
+                if ((await rooms.ReplaceOneAsync(filter & F.Eq(r => r.Id, room.Id) & F.Eq(r => r.Version, version), latest)).MatchedCount == 1)
+                    return true;
             }
         }
         catch (Exception error)

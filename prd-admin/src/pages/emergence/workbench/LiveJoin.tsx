@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ArrowUp, Cuboid, Globe2, GraduationCap, HandHeart, LockKeyhole, MessageCirclePlus, Mic, Sprout, Square, UsersRound } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { SegmentPills } from '@/components/design/SegmentPills';
@@ -6,19 +6,20 @@ import { ReadAgain } from '@/components/emergence/ReadAgain';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { toUserReadableErrorMessage } from '@/lib/userReadableError';
 import type { LiveIdea, LiveRole, LiveRoom } from '@/services/real/emergenceLive';
+import { arriveInRoom } from '@/services/real/emergenceLive';
 import { LiveGirl } from './LiveGirl';
 import { useLiveSpeech } from './useLiveSpeech';
 import type { LiveSend } from './useLiveSession';
 import { useKeyboardInset } from './useKeyboardInset';
 import './liveJoin.css';
 
-type Actions = { busy: boolean; send: LiveSend; onOpen: (tree: string) => void };
+type Actions = { busy: boolean; send: LiveSend; onOpen: (tree: string) => void; signIn?: (idea: string) => void; resume?: string };
 const roles = [
   { value: 'build', label: '做个东西', icon: <Cuboid size={17} /> },
   { value: 'teach', label: '教会别人', icon: <GraduationCap size={18} /> },
 ] as const;
 
-function IdeaInput({ busy, send }: Pick<Actions, 'busy' | 'send'>) {
+function IdeaInput({ busy, send, roomId, preview }: Pick<Actions, 'busy' | 'send'> & { roomId: string; preview?: boolean }) {
   const [role, setRole] = useState<LiveRole>('build');
   const [words, write] = useState('');
   const [publish, setPublish] = useState(false);
@@ -27,6 +28,7 @@ function IdeaInput({ busy, send }: Pick<Actions, 'busy' | 'send'>) {
   const before = useRef('');
   const edit = (text: string) => { warn(''); confirm(''); write(text); };
   const speech = useLiveSpeech({
+    roomId, guest: preview,
     onResult: (final, partial) => {
       const value = before.current + final + partial;
       edit(value.slice(0, 500));
@@ -46,17 +48,17 @@ function IdeaInput({ busy, send }: Pick<Actions, 'busy' | 'send'>) {
       warn('暂时无法使用麦克风。请允许录音，或改用键盘输入。');
     }
   };
-  const submit = async () => {
+  const submit = async (share = publish) => {
     const text = words.trim();
     if (!text || busy || recording) return;
     warn('');
     confirm('');
     speech.cancel();
-    const failure = await send({ text, role, isPublic: publish });
+    const failure = await send({ text, role, isPublic: share });
     if (failure) { warn(failure); return; }
     write('');
     setPublish(false);
-    confirm(publish ? '已送上大屏，可以在下方查看进展。' : '已存下这句话，只有你能看见。');
+    confirm(share ? '已送上大屏，可以在下方查看进展。' : '已存下这句话，只有你能看见。');
   };
   return <section aria-label="说出你的想法" className="live-prompt emw-compose">
     <div data-testid="live-role">
@@ -69,15 +71,22 @@ function IdeaInput({ busy, send }: Pick<Actions, 'busy' | 'send'>) {
       <div className="live-mic-row">
         {speech.supported ? <Button variant="ghost" className="live-mic" data-testid="live-mic" aria-pressed={speech.listening}
           disabled={busy || speech.transcribing || (!speech.listening && words.length >= 500)} onClick={dictate}>
-          {speech.transcribing ? <><MapSpinner size={16} />正在识别</>
+          {speech.transcribing ? <><MapSpinner size={16} />{speech.requesting ? '正在打开麦克风' : '正在识别'}</>
             : speech.listening ? <><Square size={14} />说好了</> : <><Mic size={17} />说一说</>}
         </Button> : <small>也可以用键盘上的语音输入</small>}
         <small aria-live="polite">
-          {speech.supported && (speech.local ? '本地听写 · 最长 20 秒' : '浏览器听写')}
+          {speech.supported && speech.hint}
           {speech.listening ? ' · 正在听' : words.length > 0 && <span> {words.length} / 500</span>}
         </small>
       </div>
     </div>
+    {preview ? <>
+      <p className="live-consent">核对后再公开。大家可以看到原话、接手想法，智能体会归类。请勿填写个人信息。</p>
+      <Button variant="primary" className="live-send" data-testid="live-submit" onClick={() => void submit(true)}
+        disabled={busy || recording || !words.trim()}><ArrowUp size={17} />确认公开，送上大屏</Button>
+      <Button variant="ghost" data-testid="live-save" disabled={busy || recording || !words.trim()} onClick={() => void submit(false)}>
+        <LockKeyhole size={16} />仅自己保存</Button>
+    </> : <>
     <label className="live-permission">
       <input type="checkbox" data-testid="live-public" checked={publish} disabled={busy}
         onChange={e => { setPublish(e.currentTarget.checked); confirm(''); }} />
@@ -89,13 +98,14 @@ function IdeaInput({ busy, send }: Pick<Actions, 'busy' | 'send'>) {
       disabled={busy || recording || !words.trim()}>
       {publish ? <><ArrowUp size={17} />送上大屏</> : <><LockKeyhole size={16} />仅自己保存</>}
     </Button>
+    </>}
     {error && <p role="alert">{error}</p>}
     {receipt && <p role="status">{receipt}</p>}
   </section>;
 }
 
-function LiveResponse({ idea, busy, send }: { idea: LiveIdea } & Pick<Actions, 'busy' | 'send'>) {
-  const [extra, select] = useState<'note' | 'take'>();
+function LiveResponse({ idea, busy, send, signIn, resume }: { idea: LiveIdea } & Pick<Actions, 'busy' | 'send' | 'signIn' | 'resume'>) {
+  const [extra, select] = useState<'note' | 'take' | undefined>(!signIn && !idea.mine && resume === idea.id && !idea.takes.some(t => t.mine) ? 'take' : undefined);
   const [text, write] = useState('');
   const [error, warn] = useState('');
   const taken = idea.takes.find(t => t.mine && t.state !== 'failed');
@@ -126,8 +136,8 @@ function LiveResponse({ idea, busy, send }: { idea: LiveIdea } & Pick<Actions, '
       <Button data-testid="live-echo" variant="ghost" disabled={busy || idea.mine || idea.echoed} aria-pressed={idea.echoed}
         onClick={() => void submit('echo')}><HandHeart size={16} />{idea.echoed ? '已共鸣' : '共鸣'}{idea.echoes ? ' ' + idea.echoes : ''}</Button>
       <Button data-testid="live-note" variant="ghost" disabled={busy} onClick={() => open('note')}><MessageCirclePlus size={16} />补充</Button>
-      {!idea.mine && !taken && <Button variant="ghost" data-testid="live-take" disabled={busy} onClick={() => open('take')}>
-        <Sprout size={16} />{retry ? '重试接手' : '接手'}
+      {!idea.mine && !taken && <Button variant="ghost" data-testid="live-take" disabled={busy} onClick={() => signIn ? signIn(idea.id) : open('take')}>
+        <Sprout size={16} />{signIn ? '登录 MAP 接手' : retry ? '重试接手' : '接手'}
       </Button>}
     </div>}
     {error && <p role="alert">{error}</p>}
@@ -159,17 +169,61 @@ function Thought({ idea, group, closed, onOpen, ...actions }: Actions & { idea: 
   </article>;
 }
 
+function Landing({ id, sync }: { id: string; sync: boolean }) {
+  const [at, land] = useState<number | null>(sync ? null : 0);
+  useEffect(() => {
+    if (!sync) return;
+    const controller = new AbortController();
+    let timer = 0, started = false;
+    const join = async () => {
+      if (started || document.hidden) return;
+      started = true;
+      const sprite = new Image();
+      sprite.src = '/emergence/live/land.webp';
+      try {
+        if (sprite.decode) await Promise.race([sprite.decode(), new Promise(resolve => window.setTimeout(resolve, 2200))]);
+      } catch { /* 仍然可以发言 */ }
+      if (controller.signal.aborted) return;
+      const start = performance.now();
+      try {
+        const result = await arriveInRoom(id, controller.signal);
+        if (!result.success || !result.data.flightAt || !result.data.serverTime) throw new Error();
+        const jump = result.data.flightAt;
+        const wait = jump + 1430 - result.data.serverTime - (performance.now() - start) / 2;
+        if (!controller.signal.aborted) timer = window.setTimeout(() => land(jump), Math.max(0, Math.min(3200, wait)));
+      } catch { if (!controller.signal.aborted) land(0); }
+    };
+    void join();
+    document.addEventListener('visibilitychange', join);
+    return () => { controller.abort(); window.clearTimeout(timer); document.removeEventListener('visibilitychange', join); };
+  }, [id, sync]);
+  return <div className="live-girl" data-testid="live-girl" data-flight={at}>
+    {at == null ? <span className="live-enroute" role="status">我从大屏过来啦…</span> : <LiveGirl mode={sync && !at ? 'idle' : 'land'} />}
+  </div>;
+}
+
 export function LiveJoin({ room, onExit, error, refresh, ...actions }: Actions & {
   room: LiveRoom; onExit: () => void; error: string; refresh: () => void;
 }) {
   const area = useRef<HTMLDivElement>(null);
+  const [resume] = useState(() => {
+    if (room.preview && !actions.signIn) {
+      try { return sessionStorage.getItem('live-take-' + room.id) ?? undefined; } catch { return; }
+    }
+  });
+  useEffect(() => {
+    if (!resume) return;
+    try { sessionStorage.removeItem('live-take-' + room.id); } catch { /* 可以手动选中 */ }
+    Array.from(area.current?.querySelectorAll<HTMLElement>('[data-idea-id]') ?? [])
+      .find(el => el.dataset.ideaId === resume)?.scrollIntoView({ block: 'center' });
+  }, [resume, room.id]);
   const keyboard = useKeyboardInset(area, true);
   const visible = room.ideas.filter(i => i.mine || i.isPublic).reverse();
   const titles = new Map(room.groups.flatMap(g => g.ideaIds.map(id => [id, g.title] as const)));
   return <main className="live-join" data-theme="light" data-testid="live-join">
     <div ref={area} className="live-join-body" style={keyboard ? { height: `calc(100% - ${keyboard}px)` } : undefined}>
       <header className="live-heading">
-        <Button variant="ghost" onClick={onExit}><ArrowLeft size={16} />涌现</Button>
+        {actions.signIn ? <span>MAP · 预演</span> : <Button variant="ghost" onClick={onExit}><ArrowLeft size={16} />涌现</Button>}
         <span><UsersRound size={16} />{room.closed ? '已收尾' : '现场共创'} · {room.people} 人已公开</span>
       </header>
       <section className="live-intro">
@@ -177,15 +231,15 @@ export function LiveJoin({ room, onExit, error, refresh, ...actions }: Actions &
           <h1>{room.closed ? '回看这棵树' : <>这一次，<br />换你了。</>}</h1>
           <details><summary>{room.sourceTitle}</summary><p>{room.seed}</p></details>
         </div>
-        <div className="live-girl" data-testid="live-girl" aria-hidden><LiveGirl mode="land" /></div>
+        <Landing id={room.id} sync={!!room.serverTime && !room.closed && (!room.preview || !!actions.signIn)} />
       </section>
       {error && <ReadAgain text={error} onRetry={refresh} />}
-      {!room.closed && <IdeaInput busy={actions.busy} send={actions.send} />}
+      {!room.closed && <IdeaInput busy={actions.busy} send={actions.send} roomId={room.id} preview={room.preview} />}
       {!!visible.length && <section className="live-stream" aria-label="会场想法">
         <h2>{room.closed ? '留下来的想法' : '大家的想法'}</h2>
         {room.phase && <p role="status"><MapSpinner size={16} />{room.phase}</p>}
         {room.error && <p role="alert">{toUserReadableErrorMessage(room.error, { fallbackMessage: '智能体暂时没有完成归类', recoveryMessage: '请稍后查看进展' })}</p>}
-        {visible.map(i => <Thought key={i.id} idea={i} group={titles.get(i.id)} closed={room.closed} {...actions} />)}
+        {visible.map(i => <Thought key={i.id} idea={i} group={titles.get(i.id)} closed={room.closed} resume={resume} {...actions} />)}
       </section>}
     </div>
   </main>;

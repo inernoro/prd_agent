@@ -66,8 +66,22 @@ function Detail({ bough, first, close }: {bough:Bough; first:string; close:()=>v
 
 /** 只投映真实的公开内容。主持节奏是本屏的本地状态，与是否继续接收投稿分开。 */
 export function LiveStage({room, joinUrl, onClose, onExit}: Props) {
-  const still = useStill();
+  const still = useStill(true);
   const [mode, setMode] = useState<Mode>('idle');
+  const [flight, setFlight] = useState(0);
+  const lastFlight = useRef(0);
+  useEffect(() => {
+    const at = room.flightAt;
+    if (!at || !room.serverTime || lastFlight.current >= at || room.closed) return;
+    const wait = at - room.serverTime;
+    if (wait < -1200 || wait > 2500) return;
+    const timer = window.setTimeout(() => {
+      lastFlight.current = at;
+      setFlight(at);
+      setMode('jump');
+    }, Math.max(0, wait));
+    return () => window.clearTimeout(timer);
+  }, [room.flightAt, room.serverTime, room.closed]);
   const [page, showPage] = useState(0);
   const [view, open] = useState('');
   const [fresh, highlight] = useState('');
@@ -118,7 +132,7 @@ export function LiveStage({room, joinUrl, onClose, onExit}: Props) {
   const local = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])[:/]/i.test(joinUrl);
   return <div className="lv-stage" data-testid="live-stage" data-mode={mode} data-still={still || undefined} data-groups={count} data-ideas={ideas.length}>
     <header className="lv-heading">
-      <p><Sprout /> MAP / 涌现 · 现场共创</p>
+      <p><Sprout /> MAP / 涌现 · {room.preview ? '现场共创预演' : '现场共创'}</p>
       <h1>{mode === 'return' ? '一棵树，长出更多可能。' : '下一位 Builder，是你。'}</h1>
     </header>
     <div className="lv-figures" aria-live="polite">
@@ -127,7 +141,7 @@ export function LiveStage({room, joinUrl, onClose, onExit}: Props) {
     </div>
     <div className="lv-tree" data-testid="live-tree">
       <LiveTreeArt />
-      <div className="lv-ancestor lv-built">开发者 <span>{room.sourceTitle}</span></div>
+      <div className="lv-ancestor lv-built">{room.preview ? '话题' : '开发者'} <span>{room.sourceTitle}</span></div>
       {room.hasTeaching && <div className="lv-ancestor lv-taught">讲师 <span>培训合集</span></div>}
       <details className="lv-seed"><summary><span>原点</span><b>{room.seed}</b></summary><p>{room.seed}</p></details>
       {visible.map((b, slot) => <IdeaCard key={b.id} bough={b} slot={slot} fresh={fresh} open={open} roomy={slot < 3 && !visible[slot+3]} />)}
@@ -138,13 +152,13 @@ export function LiveStage({room, joinUrl, onClose, onExit}: Props) {
       </div>}
       {selected && <Detail bough={selected} first={view} close={() => open('')} />}
     </div>
-    <div className="lv-actor" data-testid="live-actor"><LiveGirl mode={mode} /></div>
+    <div className="lv-actor" key={flight} data-flight={flight} data-testid="live-actor"><LiveGirl mode={mode} /></div>
     <aside className="lv-sign">
       <div className="lv-invite">
         <h2>{room.closed ? '投稿已结束' : '扫码，说出你的想法'}</h2>
         {!room.closed && <>
           <QRCodeSVG data-testid="live-qr" value={joinUrl} size={360} level="M" marginSize={4} title="扫码加入现场共创" />
-          <p>{local ? '本机预演 · 仅本机可用' : '登录 MAP，选择公开上树'}</p>
+          <p>{room.preview ? '免登录发言 · 确认公开后上树' : local ? '本机预演 · 仅本机可用' : '登录 MAP，选择公开上树'}</p>
         </>}
         {room.closed && <p>已保留公开想法与接手成果</p>}
       </div>
@@ -152,7 +166,7 @@ export function LiveStage({room, joinUrl, onClose, onExit}: Props) {
         {error || room.error || room.phase || (count > 0 ? `智能体已归为 ${count} 类` : room.closed ? '' : '公开的想法会长在树上')}
       </div>
       <div className="lv-host">
-        {mode === 'idle' && <Button variant="ghost" data-testid="live-jump" onClick={() => setMode('jump')}>请大家接手 <ArrowRight size={18} /></Button>}
+        {mode === 'idle' && (room.preview ? <span>扫码后，她会跳进你的手机</span> : <Button variant="ghost" data-testid="live-jump" onClick={() => setMode('jump')}>请大家接手 <ArrowRight size={18} /></Button>)}
         {mode === 'jump' && <Button variant="ghost" data-testid="live-return" onClick={() => setMode('return')}>收尾 <ArrowRight size={18} /></Button>}
         {mode === 'return' && <Button variant="ghost" data-testid="live-restart" onClick={() => setMode('idle')}><RotateCcw size={17} />回到开场</Button>}
       </div>
@@ -160,8 +174,8 @@ export function LiveStage({room, joinUrl, onClose, onExit}: Props) {
     <footer className="lv-nav">
       {still && <Button size="sm" variant="ghost" data-testid="live-motion" onClick={allowMotion}>播放动效</Button>}
       <Button size="sm" variant="ghost" data-testid="live-fullscreen" onClick={() => void fullscreen()}>{full ? <Minimize size={15} /> : <Maximize size={15} />}{full ? '退出全屏' : '全屏'}</Button>
-      {!room.closed && <Button size="sm" variant="ghost" data-testid="live-close" onClick={onClose}>结束投稿</Button>}
-      <Button size="sm" variant="ghost" data-testid="live-exit" onClick={onExit}>回到涌现</Button>
+      {!room.preview && !room.closed && <Button size="sm" variant="ghost" data-testid="live-close" onClick={onClose}>结束投稿</Button>}
+      {!room.preview && <Button size="sm" variant="ghost" data-testid="live-exit" onClick={onExit}>回到涌现</Button>}
     </footer>
   </div>;
 }
