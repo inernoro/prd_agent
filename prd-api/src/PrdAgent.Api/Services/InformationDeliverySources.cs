@@ -63,6 +63,36 @@ internal static partial class InformationDeliverySources
     private static string Compact(string text) => string.Concat(text.Normalize(NormalizationForm.FormKC)
         .Where(c => !char.IsWhiteSpace(c) && c is not ('*' or '_')));
 
+    // 仅给工作区的复核提示。多来源、不同计算对象或范围不明时，不能替作者断定有唯一口径。
+    [GeneratedRegex(@"口径|计入|纳入|计数|去重|重复|作废|剔除|排除|过滤|合并|拆单|区分|分别统计|汇总|无效|有效条|"
+        + @"另计|含税|含附件|两种|不同|待定|(?:如何|怎样|怎么).{0,6}(?:计算|统计)|统计范围|计算范围|统计方式|计算方式|是否包含|按.{1,24}还是按|"
+        + @"(?:导入|原始|订单|商品|明细|记录|业务|实际|申请|用户|客户|多种)(?:条|件|项|个)?数", RegexOptions.CultureInvariant, 500)]
+    private static partial Regex CountingScope();
+
+    internal static bool SingleTotal(DesignArtifactRun run, InformationDeliveryCorrection[] corrections)
+    {
+        var sources = run.KnowledgeReferences.Select(k => (k.Title, k.Content))
+            .Concat((run.UploadedSources ?? []).Select(s => (s.FileName, s.Content))).Take(2).ToArray();
+        if (sources.Length != 1) return false;
+        var (name, content) = sources[0];
+        var marker = run.Instruction.IndexOf(InformationDeliveryTemplate.FocusMarker, StringComparison.Ordinal);
+        var focus = marker >= 0 ? run.Instruction[(marker + InformationDeliveryTemplate.FocusMarker.Length)..]
+            : run.Instruction.StartsWith("按平台模板《", StringComparison.Ordinal) ? "" : run.Instruction;
+        var original = Compact(HostedSiteEditRunWorker.EvidenceOf(content));
+        var total = Regex.Matches(original, @"(?:统计|清点|计算)总([条份件项个])数");
+        if (total.Count != 1 || CountingScope().IsMatch(original) || CountingScope().IsMatch(name)
+            || CountingScope().IsMatch(focus) || corrections.Any(c => CountingScope().IsMatch(c.Text))) return false;
+
+        // 同一计量单位、同一界值的三种条件和每份上限都已给出，才建议沿用原文的总数。
+        var unit = total[0].Groups[1].Value;
+        if (Regex.IsMatch(original, @"(?<!总)" + unit + "数") || Regex.IsMatch(focus, @"总(?:[条份件项个]数|量)")
+            || corrections.Any(c => Regex.IsMatch(c.Text, @"总(?:[条份件项个]数|量)"))) return false;
+        var limits = Limits(original).ToHashSet(StringComparer.Ordinal);
+        if (limits.Count != 3 || !Regex.IsMatch(original, @"每(?:一)?(?:包|批|份)(?:必须|应|须)?(?:少于|小于|低于)\d+" + unit)) return false;
+        return limits.Where(s => s.StartsWith("等于", StringComparison.Ordinal) && s.EndsWith(unit, StringComparison.Ordinal))
+            .Any(s => limits.Contains("少于" + s[2..]) && limits.Contains("超过" + s[2..]));
+    }
+
     // 只从明确的裁定提取动作和时刻。两个动作可以同一时刻截止，不能仅按数字匹配。
     internal sealed record Deadline(string Action, string Clock);
     internal sealed record ActionChecks(Deadline[] Deadlines, string[] ReasonWriters);

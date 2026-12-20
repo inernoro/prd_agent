@@ -13,7 +13,7 @@ const answer = '恰好 200 条也要分包，每包必须少于 200 条。少于
 const merged = '提交数量恰好 200 条或超过 200 条时，必须分包。';
 const split = '恰好 200 条也要分包。超过 200 条需分包。';
 
-function check(t, html, { source = policy, correction = answer, previous, ids, link, step = '确认提交条件', questions = [], timeZoneContext, actionChecks, spokenPractice, lesson, pendingBoundaries } = {}) {
+function check(t, html, { source = policy, correction = answer, previous, ids, link, step = '确认提交条件', questions = [], timeZoneContext, singleTotal, actionChecks, spokenPractice, lesson, pendingBoundaries } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'map-check-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const write = (file, data) => fs.writeFileSync(path.join(root, file), data);
@@ -21,7 +21,7 @@ function check(t, html, { source = policy, correction = answer, previous, ids, l
   fs.copyFileSync(script, path.join(root, 'brief/check-delivery.cjs'));
   const expected = correction ? ['saved'] : [];
   write('brief/task.json', JSON.stringify({
-    input: { deliveryCourse: { expectedCorrectionIds: expected, timeZoneContext, actionChecks, spokenPractice }, pendingBoundaries },
+    input: { deliveryCourse: { expectedCorrectionIds: expected, timeZoneContext, singleTotal, actionChecks, spokenPractice }, pendingBoundaries },
     instruction: '补充收到 777 条私信。',
   }));
   write('assets/delivery.json', JSON.stringify({
@@ -58,6 +58,46 @@ test('练习章讲稿依次读出题目、思考提示与完整答案，不能�
   assert.equal(trial('漏题', { lesson: { title: '练习 和　依据', narration: '漏题' } }).status, 1);
   assert.equal(trial('等候补答。', { questions: ['等于时如何做？'] }).status, 0);
   assert.equal(trial('原稿保留。', { spokenPractice: undefined }).status, 0);
+});
+
+const totalQuestion = '《归档交接说明》“何时分包”未说明“总条数”的统计口径。执行人应按什么口径统计总条数，以判断是否必须分包？';
+const completeTotal = '执行人先统计总条数。少于 200 条可以单包提交，也可以分包。恰好 200 条或超过 200 条必须分包。每包必须少于 200 条。';
+
+test('单一总数不凭空要求作者提供统计口径，已有待答事项原样保留', t => {
+  const other = '手册和合同的关闭时限不同，应以哪一条为准？';
+  for (const q of [totalQuestion, '总条数如何统计？', '应按哪种口径计算总量？']) {
+    const result = check(t, '<p>判断提交方式</p>', { source: completeTotal, correction: '', singleTotal: true, questions: [other, q] });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /待答第 2 项.*统计口径.*保留/);
+  }
+  for (const q of [other, '总条数恰好 200 条如何提交？', '何时统计总条数，谁负责核对？', '是否按总条数确定服务费？']) {
+    assert.equal(check(t, '<p>待作者确认</p>', { singleTotal: true, questions: [q] }).status, 0);
+  }
+  for (const singleTotal of [false, undefined]) {
+    assert.equal(check(t, '<p>统计口径尚未覆盖</p>', { singleTotal, questions: [totalQuestion] }).status, 0);
+  }
+});
+
+test('列表清空后网页和讲稿也不能保留凭空引入的待答口径', t => {
+  const opts = { singleTotal: true, source: completeTotal, correction: '' };
+  for (const page of ['<p>统计口径尚未覆盖</p>', '<p>未覆盖：“总条数”的统计口径。</p>', '<p>没有说明“总条数”的统计口径。该口径需要作者确认。</p>']) {
+    assert.match(check(t, page, opts).stderr, /网页.*统计口径/);
+  }
+  assert.match(check(t, '<p>统计总条数</p>', { ...opts, lesson: { narration: '总条数的统计口径仍待确认。' } }).stderr, /第 1 章.*统计口径/);
+  for (const page of ['<p>执行人先统计总条数。</p>', '<p>无需另设统计口径。</p>', '<p hidden>统计口径尚未覆盖</p><p>查看原文</p>', '<p>执行人统计总条数。</p><p>时限未说明</p>']) {
+    assert.equal(check(t, page, opts).status, 0);
+  }
+});
+
+test('区分教学问答和对作者的追问，检查同一张卡内的未决说明', t => {
+  const opts = { singleTotal: true, source: completeTotal, correction: '' };
+  const question = '总条数如何统计？';
+  assert.equal(check(t, '<h3>总条数如何统计</h3>', { ...opts, lesson: {
+    title: question, practice: { question, answer: '执行人先统计总条数。' } } }).status, 0);
+  assert.match(check(t, '<p>按总量判断</p>', { ...opts, lesson: {
+    practice: { question, answer: '请作者确定。' } } }).stderr, /第 1 章.*统计口径/);
+  assert.match(check(t, '<section><h3>统计口径</h3><p>待作者确认</p></section>', opts).stderr, /网页.*统计口径/);
+  assert.equal(check(t, '<section><h3>统计口径</h3></section><section><p>待作者确认</p></section>', opts).status, 0);
 });
 
 test('只给出关闭时限时，先修正假设的跨时区追问，不能让草稿自行扩展范围', t => {

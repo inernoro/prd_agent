@@ -1503,13 +1503,15 @@ public static class DesignArtifactWorkspaceContract
         if (run.DeliverySessionContainers)
         {
             workspaceInstruction += "\n写首稿之前，逐项核对 openQuestions 的场景来自哪段资料或哪个作者要求。"
+                + "每个问题都要能指出原文已有的两种解释或确实缺失的行动条件。只有一套总数、分支和每份上限时，按原文教人判断，不要求补充统计口径。"
+                + "有去重、不同统计对象、缺失的等号边界或时限冲突时，保留有依据的疑问。同步检查摘要、原文卡、课程和待答清单。"
                 + "例如原文只有截止时刻，没有跨时区协作的依据，就照录时限，不假设异地情形，不追问或指定时区。"
                 + "若资料确实涉及不同地区或互相矛盾的时限，保留影响行动的疑问。自查示例不属于本次资料。";
             workspaceInstruction += "\n出题前先选原文或作者裁定中的一句条件，问在这个条件下谁应采取什么行动，再给出依据。"
                 + "只用原句中的数量。不得计算相邻值举例，练习题和答案、网页全文、折叠内容、讲稿都要逐项复查。"
                 + "未决时只问应查哪处或找谁核实，不虚构答案。"
                 + "定稿前分别只读每一行规则、只听角色讲稿、只看一道题和答案。读者在这一处就应知道适用范围和具体动作。"
-                + "材料按总量决定拆分且给出每份共同上限时，上限另列并带到各拆分分支，不能只写在等号分支。"
+                + "材料按总量决定拆分且给出每份共同上限时，上限另列并带到各拆分分支，不能只写在等号分支。跨原文与补答的摘要要分列出处或共同署名。"
                 + "讲到有明确时限的动作时，同处交代截止时刻、边界和有依据的例外做法。提问只考一个判断，回答全部所问。";
             if (removedExample)
                 workspaceInstruction += "\n工作副本中已移除没有原文依据的练习。请为缺题的章节重新出题并给出答案，按原文条件表述，勿从旧算例推导规则。";
@@ -1601,6 +1603,7 @@ public static class DesignArtifactWorkspaceContract
             {
                 ["path"] = InformationDeliveryTemplates.CoursePath,
                 ["expectedCorrectionIds"] = corrections.Select(item => item.Id).ToArray(),
+                ["singleTotal"] = InformationDeliverySources.SingleTotal(run, corrections),
                 ["timeZoneContext"] = InformationDeliverySources.HasTimeZoneContext(run, corrections),
             };
             if (corrections.Length > 0)

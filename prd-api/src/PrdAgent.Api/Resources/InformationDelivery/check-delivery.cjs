@@ -80,6 +80,13 @@ function visibleText(html, authorBlocks, citations) {
         // 只看独立的出处标签及其所在的最小区块。不能把相邻卡片的来源混在一起。
         if (authorBlocks && !hidden && parts.length - element.start <= 128) {
           const parent = stack.at(-1);
+          // 只把同一卡片里紧邻的标题与未决标识合看，不能串到下一张卡。
+          if (contract.singleTotal === true && parent && !pendingBoundaries?.length) {
+            const label = element.blocks === 0 ? decode(parts.slice(element.start)).replace(/\s/g, '') : '';
+            if (parent.countLabel && /^待作者(?:确认|核实|裁定)[。！]?$/.test(label))
+              checkCountStatement('网页', '统计口径' + label);
+            parent.countLabel = /^(?:统计|计算|计数)口径$/.test(label);
+          }
           if (citations && element.citation) {
             citations.push(decode(parts.slice(element.start)));
           }
@@ -327,6 +334,33 @@ function checkActions(body) {
   check('网页', body);
 }
 
+// 显式提示工作区复审，不修改原件和待答列表。旧包、多个统计对象及缺边界的材料不启用。
+function checkCountStatement(where, value, unanswered = false) {
+  for (const clause of value.normalize('NFKC').replace(/[\s“”「」*_]/g, '').split(/[。!?；;]/)) {
+    if (/(?:不必|无须|无需|不用|不需要|不要求|不再).{0,8}(?:口径|统计|核实|确认)/.test(clause)) continue;
+    const scope = /(?:统计|计算|计数)口径|总(?:[条份件项个]数|量).{0,8}口径|口径.{0,10}总(?:[条份件项个]数|量)/.test(clause);
+    const pending = /未(?:明确|给出|说明|提供|覆盖|确定)|没有(?:说明|明确)|待(?:作者)?(?:定|答|核实|确认|裁定)|需(?:要)?(?:作者)?确认/.test(clause);
+    const askHow = /总(?:[条份件项个]数|量)(?:应|该)?(?:如何|怎样|怎么)(?:计算|统计)|(?:如何|怎样|怎么)(?:计算|统计)总(?:[条份件项个]数|量)/.test(clause);
+    if ((scope && pending) || (unanswered && (askHow || (scope && /什么|哪种|何种|哪个|如何|怎样/.test(clause)))))
+      assert.fail(where + '可能凭空追问统计口径。原文已有总数、完整分支与每份上限，请复查网页、讲稿和待答清单。没有第二种计算依据就沿用原文，不推定算法。保留有出处的差异、真实缺口和其他待答问题。');
+  }
+}
+
+function checkCountQuestions(body) {
+  if (contract.singleTotal !== true || pendingBoundaries?.length) return;
+  course.openQuestions.forEach((q, i) => checkCountStatement('待答第 ' + (i + 1) + ' 项', q, true));
+  checkCountStatement('网页', body);
+  course.chapters.forEach((ch, i) => {
+    const where = '第 ' + (i + 1) + ' 章';
+    for (const s of [ch.title, ch.narration, ...ch.steps, ...ch.basis, ch.practice?.answer]) {
+      if (typeof s === 'string') checkCountStatement(where, s);
+    }
+    const task = ch.practice;
+    if (typeof task?.question === 'string' && /(?:待|请|需要|须由)作者(?:确认|核实|确定|裁定|补充)/.test(task.answer))
+      checkCountStatement(where, task.question, true);
+  });
+}
+
 function checkPageQuantities() {
   const page = path.join(root, 'index.html');
   assert(fs.existsSync(page) && fs.lstatSync(page).isFile() && fs.statSync(page).size <= 6291456,
@@ -363,6 +397,7 @@ function checkPageQuantities() {
   const body = visibleText(fs.readFileSync(page, 'utf8'), blocks, citations);
   checkSources(originals.join('。'), replies, blocks, body, citations);
   checkActions(body);
+  checkCountQuestions(body);
   for (const claim of quantities(body)) {
     position++;
     if (claim.structural || source.get(claim.key)?.some(item => aligns(item, claim))) continue;

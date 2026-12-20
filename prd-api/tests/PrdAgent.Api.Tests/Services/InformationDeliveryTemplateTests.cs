@@ -207,6 +207,48 @@ public sealed class InformationDeliveryTemplateTests
         Assert.Contains("假设", input.GetProperty("userSupplied").GetProperty("instruction").GetString());
     }
 
+    private const string CompleteCount = "执行人先统计总条数。少于 200 条可以单包提交，也可以分包。恰好 200 条或超过 200 条必须分包。每包必须少于 200 条。";
+
+    [Theory]
+    [InlineData(CompleteCount, "", "", "", true)]
+    [InlineData(CompleteCount, "写成操作教程，保留条件和例外", "", "", true)]
+    [InlineData("请统计总件数。小于 50 件可整批。等于 50 件或大于 50 件分批。每批小于 50 件。", "", "", "", true)]
+    [InlineData("统计总条数。少于 200 条单包，超过 200 条分包。每包少于 200 条。", "", "", "", false)]
+    [InlineData("统计总条数。少于 100 条单包，恰好 150 条或超过 200 条分包。每包少于 100 条。", "", "", "", false)]
+    [InlineData(CompleteCount + "数据分为主表和附表，主表条数和附表条数单列。", "", "", "", false)]
+    [InlineData(CompleteCount, "请核实总条数如何统计", "", "", false)]
+    [InlineData(CompleteCount, "", "该怎么统计总条数？", "", false)]
+    [InlineData(CompleteCount, "第一章标题为总条数如何统计", "", "", false)]
+    [InlineData(CompleteCount + "同时列出导入条数与去重后有效条数。", "", "", "", false)]
+    [InlineData(CompleteCount + "同时汇总两种数量，统计范围待定。", "", "", "", false)]
+    [InlineData(CompleteCount + "两个团队分别提供订单数和商品数。", "", "", "", false)]
+    [InlineData(CompleteCount, "核实作废记录是否计入", "", "", false)]
+    [InlineData(CompleteCount, "", "统计口径待确定", "", false)]
+    [InlineData(CompleteCount, "", "", "另一来源，作废记录不计入。", false)]
+    [InlineData("先统计总条数。", "", "", "", false)]
+    public void WorkspaceLimitsCountQuestionsOnlyForSingleUnambiguousTotal(
+        string source, string focus, string correction, string other, bool expected)
+    {
+        var template = InformationDeliveryTemplates.All.First();
+        var run = new DesignArtifactRun
+        {
+            Id = "count-review", UserId = "author", Operation = DesignArtifactOperations.Generate,
+            DeliveryTemplateId = template.Id, DeliverySessionContainers = true, Instruction = template.BuildInstructions(focus),
+            UploadedSources = [new() { FileName = "说明.md", Content = source }],
+        };
+        if (other.Length > 0) run.KnowledgeReferences = [new() { Title = "其他条件", Content = other }];
+        if (correction.Length > 0)
+        {
+            run.DeliveryCorrectionRevision = 1;
+            run.DeliveryCorrections = [new("first", 1, correction, DateTime.UtcNow)];
+        }
+        var task = DesignArtifactWorkspaceContract.BuildInputPackage(run, null).Files.Single(f => f.Path == "brief/task.json");
+        using var doc = JsonDocument.Parse(Convert.FromBase64String(task.ContentBase64));
+        var input = doc.RootElement.GetProperty("input");
+        Assert.Equal(expected, input.GetProperty("deliveryCourse").GetProperty("singleTotal").GetBoolean());
+        Assert.Contains("统计口径", input.GetProperty("userSupplied").GetProperty("instruction").GetString());
+    }
+
     [Fact]
     public void NarrationRemovesInStreamTagsOnlyAtProbedMp3PacketBoundaries()
     {
