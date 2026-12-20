@@ -25,6 +25,7 @@
  */
 
 import type { DeploymentRunStatus, ReleaseRun } from '../types.js';
+import { summarizeDrain } from './self-restart-wait.js';
 
 /**
  * 两条生命周期：分支预览部署（DeploymentRun）与生产发布（ReleaseRun）。
@@ -41,6 +42,8 @@ export interface DrainableRun {
   status: string;
   /** 属于哪条生命周期；缺省按 'deployment' 处理（历史调用方不带该字段）。 */
   kind?: DrainableRunKind;
+  operationId?: string | null;
+  operationGeneration?: number;
   branchId?: string;
   /** 心跳时间（ISO）；用于识别「早已死掉但状态还挂在 running」的僵尸 run。 */
   heartbeatAt?: string;
@@ -150,8 +153,8 @@ export function resolveSelfUpdateDrainTimeoutMs(body: unknown, env = process.env
 
 export class SelfUpdateRestartBlockedError extends Error {
   readonly code = 'self_update_restart_cancelled';
-  constructor(readonly remaining: string[], readonly waitedMs: number) {
-    super(`等待其他项目操作结束超时，仍有 ${remaining.length} 个在途操作；已取消本次更新与重启。`);
+  constructor(readonly remaining: string[], readonly waitedMs: number, readonly operations = remaining.length) {
+    super(`等待其他项目操作结束超时，仍有 ${operations} 个在途操作。已取消本次更新与重启。`);
     this.name = 'SelfUpdateRestartBlockedError';
   }
 }
@@ -276,6 +279,8 @@ export interface DrainOutcome {
   waitedMs: number;
   /** 放弃时仍在途的 run id（如实记录，绝不静默）。 */
   remaining: string[];
+  /** 展示数不参与重启判断。 */
+  remainingOperations?: number;
   /** 一开始就没有在途 run 时为 true（未真正等待）。 */
   skipped: boolean;
 }
@@ -310,7 +315,8 @@ export async function drainInFlightDeploys(deps: DrainDeps): Promise<DrainOutcom
       return { drained: true, waitedMs: waited, remaining: [], skipped: false };
     }
     if (waited >= deps.timeoutMs) {
-      return { drained: false, waitedMs: waited, remaining: pending.map((r) => r.id), skipped: false };
+      return { drained: false, waitedMs: waited, remaining: pending.map((r) => r.id),
+        remainingOperations: summarizeDrain(pending).operations, skipped: false };
     }
     await deps.onWait?.(pending, waited);
     const remainingMs = deps.timeoutMs - (deps.now() - started);
