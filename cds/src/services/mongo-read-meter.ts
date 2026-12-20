@@ -1,6 +1,7 @@
 /** Only fixed labels leave the process. Do not retain filters, records, actor IDs or errors. */
 const labels = new Map([
   ['cds_design_workspace_commits', '设计稿修订'],
+  ['design-library', '设计库摘要'],
   ['design-reviews', '设计评审通知'],
   ['design-board-index', '设计画板索引'],
   ['cds_design_board_commits', '设计画板修订'],

@@ -1,5 +1,6 @@
 import type { DesignReviewNotice, DesignVersion } from '../shared/design-workspace.js';
 import type { DesignWorkspaceCommit } from './design-workspace.js';
+import { libraryDelta, libraryProjection, type DesignLibraryDelta, type LibraryRow } from './design-library-store.js';
 import { mongoReadMeter } from './mongo-read-meter.js';
 import { MongoProjectRevisionStore, REVISION_STREAM_BATCH_SIZE, type ProjectRevisionStore } from './project-revision-store.js';
 
@@ -11,11 +12,19 @@ type ReviewChange = {
 };
 type ReviewRevision = { projectId: string; revision: number; design?: ReviewChange };
 export interface DesignWorkspaceStore extends ProjectRevisionStore<DesignWorkspaceCommit> {
+  readLibrary?(projectId: string, after: number, visit: (row: DesignLibraryDelta) => void): Promise<void>;
   readReviews?(projectId: string, after: number, visit: (row: ReviewRevision) => void): Promise<void>;
 }
 
-/** Retain every revision number for continuity, but never read artwork, comments or test runs here. */
 export class MongoDesignWorkspaceStore extends MongoProjectRevisionStore<DesignWorkspaceCommit> {
+  async readLibrary(projectId: string, after: number, visit: (row: DesignLibraryDelta) => void) {
+    const collection = await this.collection();
+    const cursor = collection.find<LibraryRow>({ projectId, revision: { $gt: after } }, { projection: libraryProjection })
+      .sort({ revision: 1 }).batchSize(REVISION_STREAM_BATCH_SIZE);
+    await mongoReadMeter.scan('design-library', cursor, row => visit(libraryDelta(row)));
+  }
+
+  /** Retain every revision number for continuity, but never read artwork, comments or test runs here. */
   async readReviews(projectId: string, after: number, visit: (row: ReviewRevision) => void) {
     const collection = await this.collection();
     const cursor = collection.find<ReviewRevision>({ projectId, revision: { $gt: after } }, { projection: {
