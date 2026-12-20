@@ -29,32 +29,7 @@ POLICY = "reuse-existing"
 MAX_PACK = 10 * 1024 * 1024
 MANAGED = "managed-skills"
 EARLY_SKILLS = SKILLS - {"cds-build", "cds-design"}
-# SHA-256 of the actual upstream CLI, never of a project's working tree.
-# git log --first-parent 6aec8efa8a^..7dc75e89e5^ -- .claude/skills/cds/cli/cdscli.py
-EARLY_CLI = {
-    "5bf2a89c23a88bb6818bfe9aee64296cb2e78502c17f5321bd7eab72c6700779": "0.16.10",  # 38a158d64a
-    "378ad9410bfc198d0c8e67a1c565eefb0684880f8ab9d39217c060dcad6d381b": "0.16.9",  # f42255b11e
-    "d7ec309e1c8201c686d26a1b15c2fdfbd6fb5a5e4cdcd5aecb64de8f58b47efe": "0.16.9",  # 4e2ed3cd6d
-    "4ec83d8716b18eca0eb1dc5cb0e6a1988c21af122deb293264b55366c70c4879": "0.16.6",  # e1a87480ad
-    "0b10874dc019c3b6301bad2eac0b1fec3982ca010b40e7341ce7fb63f227d725": "0.16.6",  # 727cdfb2b0
-    "3b5ae10079133279dc45376f7d80d70d6906536691f6b0c4810497a0d9465d3f": "0.16.6",  # 502c2b96f6
-    "5ce2a1364fac97dc2c57e3269e229b8f17fa0a9161e583a9e826f5c6cd81dc0b": "0.16.5",  # e2d18c38d8
-    "faf149e26134b9f54180be8cbfb5d98a8b85fcee2a7821b2d75166e1cd5166e3": "0.16.5",  # a038859af0
-    "5c2e10ef45181bd3b22533569cd2ce802594c79a72937fe36546d7f409bd0a38": "0.16.5",  # ff5c97dbc7
-    "1d43c219bc78fd9d9bac948d56d5bcceccb10783eabf3b87cbd1ed6be10489d4": "0.16.5",  # 6d1b6fca53
-    "053f7d7ce63771f4c2496325965b3edc1d6405f4a2f982ceef129418cfece91b": "0.16.0",  # e77e31f9b2
-    "0cbfeb54ad0c69eee82ce637647094510b23ce1bf6d0ab89bc8f4610f150ae08": "0.16.0",  # 2973003876
-    "eda0202b02119ddd07aa45c383df7611a4b46a83b5cd26a50d4289aab06a3cd8": "0.16.0",  # 05ab62b953
-    "a54a4cc98265b7780b54a763de365081d3b503743fb9780ebdff1107dcfcc877": "0.14.0",  # 390c309224
-    "08df3290aeb2fdada4f7babb0731521fce0814de3abdb1c1594351db0f7feb06": "0.14.0",  # 0b3b0310c8
-    "520e0cf7be478330d5d08c09007214e466d34af9a0448054c01df1b7264bb1e4": "0.13.2",  # 162da57c08
-    "231ffb3adb0b39930d1b436d16cd7f0efb635575f7a61f47797a3a55bfb63d59": "0.13.2",  # 6307f33220
-    "ed3d29131ea2959a25a5268ce0041b7f9dbe12bad3d15c2a33c8afc92fc87940": "0.13.2",  # 5e8f8b0315
-    "30d223b4b101f40e9290abba28f1db07eec0f8d11c71bd53332fe6a8a60a4ebe": "0.13.0",  # f55912732c
-    "42746eaf06e7937c307652cbfaea5b1f57613a61e231bef0f2ef6ec32ee3f8df": "0.12.1",  # 19d76e8791
-    "34d1e00eb98a3056daca540fbf5fc00cca3c935cd2bcc674045f8921f68066ff": "0.12.1",  # cea4c6145d
-    "105d083e849d3a52ca7f1b256c96c629c50680ce3f403f86e65471d89bb4dfec": "0.12.0",  # 6aec8efa8a
-}
+PROTOCOL = "cds-skill-update.v2"
 
 
 class Skip(Exception):
@@ -120,7 +95,10 @@ def bound_host(root, host, project, *, managed=False):
         state = private / MANAGED / "binding.json"
         require(state.resolve() == state and state.is_file(), "unbound")
         auth = json.loads(state.read_bytes())
-        require(auth["repository"] == repository_fingerprint(root), "binding-conflict")
+        if auth.get("source") == "credentials":
+            require(file.is_file() and json.loads(file.read_bytes()).get("projectKey"), "unbound")
+        else:
+            require(auth["repository"] == repository_fingerprint(root), "binding-conflict")
         if file.exists():
             saved = json.loads(file.read_bytes())
             require(canonical_origin(saved["host"]) == auth["host"]
@@ -203,6 +181,7 @@ def unpack(data, expected):
                     and total <= 48 * 1024 * 1024 and name not in files)
             files[name] = (bundle.extractfile(member).read(), member.mode & 0o111)
     receipt = manifest(files[RECEIPT][0])
+    require(receipt.get("updateProtocol") == PROTOCOL)
     require(receipt["version"] == expected and files.keys() == set(receipt["files"]) | {RECEIPT})
     for name, sha in receipt["files"].items():
         require(digest(files[name][0]) == sha)
@@ -216,7 +195,10 @@ def unpack(data, expected):
 def installed_roots(root, bootstrap):
     require(not (root / "cds/src/routes/bootstrap.ts").is_file(), "source")
     managed = root / ".cds" / MANAGED / "skills"
-    if (managed / HELPER) == Path(__file__).resolve() or (bootstrap and (managed / RECEIPT).is_file()):
+    helper = Path(__file__).resolve()
+    if helper == managed / HELPER or (os.path.lexists(managed.parent) and (
+            bootstrap or any(helper == root / host / "skills" / HELPER for host in (".agents", ".claude")))):
+        require((managed / RECEIPT).is_file(), "local-changes")
         require(all((managed / name).resolve() == managed / name for name in (CLI, HELPER, RECEIPT)),
                 "local-changes")
         return [managed]
@@ -252,10 +234,28 @@ def unchanged(base, name, sha):
         data.decode("utf-8")
 
 
+def check_storage(private):
+    """Neither an existing checkout nor the index may own this private runtime."""
+    root = private.parent
+    require(private.resolve() == private, "local-changes")
+    if (root / ".git").exists():
+        for args in (("--cached",), ("--others", "--exclude-standard")):
+            require(not git(root, "ls-files", "-z", *args, "--", ".cds/skill-backups", ".cds/" + MANAGED),
+                    "local-changes")
+    for path in (private / "skill-backups", private / MANAGED):
+        require(not path.is_symlink() and not os.path.lexists(path / ".git"), "local-changes")
+        ignore = path / ".gitignore"
+        if os.path.lexists(ignore):
+            require(not ignore.is_symlink() and ignore.read_bytes() in (b"*\n", b"*\r\n"), "local-changes")
+        elif path == private / MANAGED:
+            require(not path.exists(), "local-changes")
+
+
 @contextmanager
 def update_lock(private):
     backups = private / "skill-backups"
-    require(not backups.is_symlink(), "local-changes")
+    require(not os.path.lexists(backups / "pending"), "restore-required")
+    check_storage(private)
     backups.mkdir(mode=0o700, exist_ok=True)
     ignore = backups / ".gitignore"
     try:
@@ -310,6 +310,8 @@ def defer_termination():
 
 
 def install(roots, incoming, remote, backups):
+    require(roots == [backups.parent / MANAGED / "skills"], "local-changes")
+    check_storage(backups.parent)
     # Re-read under the lock. A second caller or a local editor may have won the race.
     plan = []
     for base in roots:
@@ -349,7 +351,7 @@ def install(roots, incoming, remote, backups):
     return "updated"
 
 
-def promote(changes, incoming, backup, *, publish=None):
+def promote(changes, incoming, backup):
     applied = []
     pending = backup.parent / "pending"
     with defer_termination() as checkpoint:
@@ -369,8 +371,6 @@ def promote(changes, incoming, backup, *, publish=None):
                     target.unlink()
                 applied.append((target, saved))
                 checkpoint()
-            if publish is not None:
-                publish()
         except BaseException:
             failed = False
             for target, saved in reversed(applied):
@@ -422,13 +422,35 @@ def update_locked(root, roots, origin, host, project, bootstrap, archive, info, 
     incoming = verified_package(origin, info, archive, bootstrap)
     managed = roots == [root / ".cds" / MANAGED / "skills"]
     require(bound_host(root, host, project, managed=managed) == origin, "binding-conflict")
-    return install(roots, incoming, remote, backups)
+    if managed:
+        return install(roots, incoming, remote, backups)
+    # The source is a receipt and a launcher, never a write target. Keep
+    # the old collision checks even though the new tree is published separately.
+    target = root / ".cds" / MANAGED
+    if target.exists():  # A peer published while we waited for the lock.
+        require(bound_host(root, host, project, managed=True) == origin, "binding-conflict")
+        return install([target / "skills"], incoming, remote, backups)
+    auth = json.loads((root / ".cds/credentials.json").read_bytes())
+    entries = {}
+    for base in roots:
+        receipt = manifest((base / RECEIPT).read_bytes(), legacy=True)
+        require(version(receipt["version"]) <= version(remote), "local-changes")
+        for name in incoming.keys() | receipt["files"].keys():
+            if name != RECEIPT:
+                unchanged(base, name, receipt["files"].get(name))
+        entries[base.parent.name] = digest((base / CLI).read_bytes())
+    binding = {"host": origin, "projectId": auth["projectId"], "source": "credentials", "entries": entries}
+
+    def recheck():
+        require(bound_host(root, host, auth["projectId"]) == origin, "binding-conflict")
+
+    return publish_managed(backups, incoming, binding, recheck)
 
 
 def verified_package(origin, info, archive=None, bootstrap=False):
     remote = info["cliVersion"]
     policy = info.get("skillUpdate", {})
-    require(policy.get("protocol") == "cds-skill-update.v1" and policy.get("policy"))
+    require(policy.get("protocol") == PROTOCOL and policy.get("policy"))
     require(policy.get("policy") == POLICY, "permission-required")
     require(policy.get("archive") == ARCHIVE and policy.get("installer") == "skills/" + HELPER
             and set(info["installedSkills"]) == SKILLS and not info.get("error")
@@ -463,22 +485,24 @@ def early_installations(root):
         yield base, old["version"]
 
 
-def clean_launcher(root, base, old_version):
-    path = base / CLI
-    raw = path.read_bytes()
-    sha = digest(raw)
-    if EARLY_CLI.get(sha) != old_version:
-        return None
-    # The worktree, index and HEAD must agree. Never adopt an untracked file,
-    # even when it happens to match a different official version.
-    relative = path.relative_to(root).as_posix()
-    try:
-        if (git(root, "show", "HEAD:" + relative) == raw == git(root, "show", ":" + relative)
-                and not git(root, "status", "--porcelain", "--", relative)):
-            return sha
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return None
+def publish_managed(backups, incoming, binding, recheck):
+    """Publish the complete verified bundle atomically, without patching either host."""
+    private = backups.parent
+    managed = private / MANAGED
+    with tempfile.TemporaryDirectory(dir=backups) as tmp:
+        stage = Path(tmp) / MANAGED
+        for name, (content, execute) in incoming.items():
+            file = stage / "skills" / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(content)
+            file.chmod(0o644 | execute)
+        (stage / ".gitignore").write_text("*\n", encoding="utf-8")
+        (stage / "binding.json").write_text(json.dumps(binding) + "\n", encoding="utf-8")
+        recheck()
+        check_storage(private)
+        require(not os.path.lexists(managed), "local-changes")
+        stage.rename(managed)
+    return "updated"
 
 
 def first_use_binding(root, host, project, repository):
@@ -500,15 +524,28 @@ def first_use_binding(root, host, project, repository):
     return origin
 
 
-def on_project_read(host, project, repository):
+def on_project_read(host, project, repository, task_version=None):
     """Only called after the authenticated project response matched this Git origin."""
     root = workspace()
     private = root / ".cds"
     managed = private / MANAGED
-    if os.environ.get("CDSCLI_NO_AUTO_UPDATE") or os.path.lexists(managed):
+    if os.environ.get("CDSCLI_NO_AUTO_UPDATE"):
+        return
+    if os.path.lexists(managed):
+        # A v1 runtime cannot install a v2 archive. The trusted task CLI can
+        # refresh that runtime directly, without replaying the authenticated GET.
+        receipt = managed / "skills" / RECEIPT
+        require(receipt.resolve() == receipt and receipt.is_file(), "local-changes")
+        active = json.loads(receipt.read_bytes())
+        if task_version and version(active["version"]) < version(task_version):
+            require(repository_fingerprint(root) == repository, "binding-conflict")
+            return update(host=host, project=project, bootstrap=True)
         return
     installs = list(early_installations(root))
     if not installs:
+        if (root / ".cds/credentials.json").is_file() and any(
+                (root / host / "skills" / RECEIPT).is_file() for host in (".agents", ".claude")):
+            return update(host=host, project=project, bootstrap=True)
         return
     origin = first_use_binding(root, host, project, repository)
     info = json.loads(download(origin + DISCOVERY, 128 * 1024, 10))
@@ -518,48 +555,12 @@ def on_project_read(host, project, repository):
     with update_lock(private) as backups:
         if os.path.lexists(managed):
             return
-        require(installs == list(early_installations(root)), "local-changes")
-        with tempfile.TemporaryDirectory(dir=backups) as tmp:
-            stage = Path(tmp) / MANAGED
-            for name, (content, execute) in incoming.items():
-                file = stage / "skills" / name
-                file.parent.mkdir(parents=True, exist_ok=True)
-                file.write_bytes(content)
-                file.chmod(0o644 | execute)
-            (stage / ".gitignore").write_text("*\n", encoding="utf-8")
-            # No credentials and no per-project file hashes are sent to the server.
-            binding = {"host": origin, "projectId": project, "repository": repository,
-                       "entry": digest(incoming[CLI][0]), "launchers": []}
-            changes = []
-            for base, old_version in installs:
-                sha = clean_launcher(root, base, old_version)
-                if not sha:
-                    continue
-                if not changes:
-                    backup = Path(tempfile.mkdtemp(prefix="cds-bundle-", dir=backups))
-                key = base.parent.name
-                saved = backup / key / "skills" / CLI
-                saved.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(base / CLI, saved)
-                unchanged(backup / key / "skills", CLI, sha)
-                target = Path(tmp) / key
-                shutil.copy2(stage / "skills" / CLI, target)
-                target.chmod((base / CLI).stat().st_mode & 0o777)
-                changes.append((base, CLI, sha, target, saved))
-                binding["launchers"].append(key)
-            (stage / "binding.json").write_text(json.dumps(binding) + "\n", encoding="utf-8")
-            # The standalone CLI remains usable until this final atomic rename.
-            # No persistent installation is advertised on a rolled-back switch.
-            def publish():
-                first_use_binding(root, host, project, repository)
-                require(not os.path.lexists(managed), "local-changes")
-                stage.rename(managed)
+        def recheck():
+            require(installs == list(early_installations(root)), "local-changes")
+            first_use_binding(root, host, project, repository)
 
-            if changes:
-                promote(changes, incoming, backup, publish=publish)
-            else:
-                publish()
-    return "updated"
+        binding = {"host": origin, "projectId": project, "repository": repository}
+        return publish_managed(backups, incoming, binding, recheck)
 
 
 def main():
@@ -576,7 +577,10 @@ def main():
         status = str(exc)
     except Exception:
         status = "unavailable"
-    print(json.dumps({"status": status}))
+    result = {"status": status}
+    if status in ("current", "updated") and (workspace() / ".cds" / MANAGED / "skills" / RECEIPT).is_file():
+        result["skillsRoot"] = str(workspace() / ".cds" / MANAGED / "skills")
+    print(json.dumps(result))
     if status == "restore-required" or (args.bootstrap and status not in ("current", "updated")):
         sys.exit(1)
 

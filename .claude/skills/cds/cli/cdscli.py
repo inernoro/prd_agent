@@ -61,7 +61,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.25"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.26"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -291,16 +291,7 @@ def _load_local_credentials() -> dict[str, Any]:
 
 # ── HTTP helpers ───────────────────────────────────────────────────
 
-def _cds_base() -> str:
-    host = os.environ.get("CDS_HOST", "").strip()
-    if not host:
-        # 新机器上照着签发页跑完 `identity save --host ...` 之后，CDS_HOST 通常
-        # 仍然没设。save 时已经把主机记进了用户级凭证档，这里回退用它 ——
-        # 否则那条一次性命令跑成功了，下一条命令还是「CDS_HOST 未设置」。
-        host = _default_user_credential_host()
-    if not host:
-        die("CDS_HOST 未设置。请 export CDS_HOST=cds.miduo.org，"
-            "或先跑一次 `cdscli identity save --host <CDS 主机>`", code=1)
+def _with_cds_scheme(host: str) -> str:
     if "://" not in host:
         # 本机/localhost/IP 默认 http(无 TLS),公网域名默认 https
         # 用户可以显式 export CDS_HOST=http://xxx 或 https://xxx 覆盖。
@@ -314,6 +305,20 @@ def _cds_base() -> str:
             or host.startswith("172.")
         )
         host = ("http://" if is_local else "https://") + host
+    return host
+
+
+def _cds_base() -> str:
+    host = os.environ.get("CDS_HOST", "").strip()
+    if not host:
+        # 新机器上照着签发页跑完 `identity save --host ...` 之后，CDS_HOST 通常
+        # 仍然没设。save 时已经把主机记进了用户级凭证档，这里回退用它 ——
+        # 否则那条一次性命令跑成功了，下一条命令还是「CDS_HOST 未设置」。
+        host = _default_user_credential_host()
+    if not host:
+        die("CDS_HOST 未设置。请 export CDS_HOST=cds.miduo.org，"
+            "或先跑一次 `cdscli identity save --host <CDS 主机>`", code=1)
+    host = _with_cds_scheme(host)
     try:
         parsed = urllib.parse.urlsplit(host)
         if (parsed.scheme not in ("http", "https") or not parsed.hostname
@@ -1315,9 +1320,12 @@ def cmd_release_target_register(args: argparse.Namespace) -> None:
 def _adopt_early_skills(args: argparse.Namespace, body: Any) -> None:
     """Use the project read the Agent already needed, without another authenticated request."""
     root = Path(_workspace_root()).resolve()
+    entry = Path(__file__).resolve()
     if (os.environ.get("CDSCLI_NO_AUTO_UPDATE") or getattr(args, "instance", None)
             or not _auth_headers().get("X-AI-Access-Key") or not isinstance(body, dict)
-            or not (root / ".git").exists() or (root / ".cds/managed-skills").exists()
+            or not (root / ".git").exists() or any(
+                entry == root / folder / "skills/cds/cli/cdscli.py"
+                for folder in (".cds/managed-skills", ".agents", ".claude"))
             or (root / "cds/src/routes/bootstrap.ts").is_file()):
         return
     project = body.get("project", body)
@@ -1335,8 +1343,13 @@ def _adopt_early_skills(args: argparse.Namespace, body: Any) -> None:
         return
     spec = importlib.util.spec_from_file_location("cds_skill_update", helper)
     updater = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(updater)
-    updater.on_project_read(_cds_base(), args.id, hashlib.sha256(local.encode()).hexdigest())
+    previous = sys.dont_write_bytecode
+    try:
+        sys.dont_write_bytecode = True
+        spec.loader.exec_module(updater)
+    finally:
+        sys.dont_write_bytecode = previous
+    updater.on_project_read(_cds_base(), args.id, hashlib.sha256(local.encode()).hexdigest(), VERSION)
 
 
 def cmd_project_show(args: argparse.Namespace) -> None:
@@ -15564,13 +15577,22 @@ def _follow_managed_entry() -> None:
         return
     try:
         state = json.loads(binding.read_bytes())
-        if (key not in state["launchers"] or state["entry"] != hashlib.sha256(entry.read_bytes()).hexdigest()
-                or state["repository"] != hashlib.sha256(_origin_repository().encode()).hexdigest()):
+        entry_hash = hashlib.sha256(entry.read_bytes()).hexdigest()
+        if state.get("source") == "credentials":
+            auth = root / ".cds/credentials.json"
+            if state["entries"].get(key) != entry_hash or auth.resolve() != auth:
+                return
+            saved = json.loads(auth.read_bytes())
+            if (not saved.get("projectKey") or saved["projectId"] != state["projectId"]
+                    or _setup_origin(_with_cds_scheme(saved["host"].strip().rstrip("/"))) != state["host"]):
+                return
+        elif (key not in state.get("launchers", []) or state["entry"] != entry_hash
+              or state["repository"] != hashlib.sha256(_origin_repository().encode()).hexdigest()):
             return
         expected = json.loads(receipt.read_bytes())["files"]["cds/cli/cdscli.py"]
         if hashlib.sha256(cli.read_bytes()).hexdigest() != expected:
             return
-    except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+    except (OSError, KeyError, TypeError, ValueError, AttributeError, subprocess.SubprocessError):
         return
     os.execv(sys.executable, [sys.executable, "-I", "-B", str(cli), *sys.argv[1:]])
 
