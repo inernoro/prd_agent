@@ -240,6 +240,14 @@ export function isBoardVisibleInActorList(
 ): boolean {
   if (effectiveBoardVisibility(board) === 'team') return true;
   if (isBoardOwnedByActor(board, actor.id, actor.ownerUserId)) return true;
+  if (
+    actor.id &&
+    board.author.kind === 'agent' &&
+    board.author.id === actor.id.trim() &&
+    (!actor.ownerUserId || !board.ownerId || board.ownerId === actor.ownerUserId.trim())
+  ) {
+    return true;
+  }
   // 严格个人空间隔离：已绑定具体成员账号（如 admin 与 inernoro）的个人画板绝不因 steward 身份互相泄漏；仅无归属人的历史孤儿智能体草稿对 steward 可见以供认领
   if (Boolean(actor.steward) && isAgentAuthoredBoard(board)) return true;
   return false;
