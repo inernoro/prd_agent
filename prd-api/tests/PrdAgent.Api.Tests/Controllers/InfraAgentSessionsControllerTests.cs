@@ -136,7 +136,44 @@ public class InfraAgentSessionsControllerTests
         Should.Throw<InfraAgentSessionException>(() => InfraAgentSessionService.CheckedPage(s, commit)).HttpStatus.ShouldBe(403);
     }
 
+    [Fact]
+    public void PreviewRequestsUnmodifiedHtmlWithOneExtraByte()
+    {
+        using var request = InfraAgentSessionService.PreviewRequest("https://preview.example.org/ride.html", 7552);
+        request.Headers.Range!.ToString().ShouldBe("bytes=0-7552");
+        request.Headers.CacheControl!.NoCache.ShouldBeTrue();
+        request.Headers.CacheControl.NoTransform.ShouldBeTrue();
+        request.Headers.AcceptEncoding.Single().Value.ShouldBe("identity");
+        request.Headers.GetValues("Sec-Fetch-Dest").Single().ShouldBe("empty");
+        request.Headers.Authorization.ShouldBeNull();
+    }
+
     [Theory]
+    [InlineData(206, "bytes 0-11/12", "骑行练习", true)]
+    [InlineData(206, "bytes 0-11/13", "骑行练习", false)]
+    [InlineData(206, "bytes 0-11/*", "骑行练习", false)]
+    [InlineData(206, "bytes 1-12/13", "骑行练习", false)]
+    [InlineData(206, "bytes 0-10/12", "骑行练习", false)]
+    [InlineData(206, "rows 0-11/12", "骑行练习", false)]
+    [InlineData(206, "bytes 0-11/12", "骑行", false)]
+    [InlineData(206, "bytes 0-11/12", "旧版页面", false)]
+    [InlineData(206, "bytes 0-12/42", "骑行练习<script></script>", false)]
+    [InlineData(200, "bytes 0-11/36", "骑行练习", false)]
+    public async Task PreviewAcceptsOnlyACompleteByteRangeOfTheApprovedHtml(int status, string range, string html, bool matched)
+    {
+        var expected = System.Text.Encoding.UTF8.GetBytes("骑行练习");
+        using var response = new HttpResponseMessage((System.Net.HttpStatusCode)status)
+        {
+            Content = new StringContent(html, System.Text.Encoding.UTF8, "text/html")
+        };
+        response.Content.Headers.ContentRange = System.Net.Http.Headers.ContentRangeHeaderValue.Parse(range);
+        var evidence = await InfraAgentSessionService.ComparePreviewAsync(response, expected, CancellationToken.None);
+        evidence.Matched.ShouldBe(matched);
+        evidence.Bytes.ShouldBeLessThanOrEqualTo(expected.Length + 1);
+    }
+
+    [Theory]
+    [InlineData(206, "text/html", "骑行练习", false)]
     [InlineData(200, "text/html", "骑行练习", true)]
     [InlineData(200, "text/html", "MAP 首页", false)]
     [InlineData(200, "text/html", "骑行练习旧版", false)]

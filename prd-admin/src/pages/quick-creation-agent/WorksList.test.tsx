@@ -75,11 +75,41 @@ it('优先采用已保存封面，失效时显示本页首屏，站点缺失也�
   expect(host.textContent).toContain(web.title);
 });
 
+it('多文件作品只在接近视口时载入一次，立即露出已绘制的首屏，底层保留标题', async () => {
+  let enter!: (entries: { isIntersecting: boolean }[]) => void;
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(notify: typeof enter) { enter = notify; }
+    observe() {}
+    disconnect() {}
+  });
+  await act(async () => root.render(<WorkCover work={{ ...web, webPreview: { ...page, contentShape: 'multi-file' } }} />));
+  expect(host.querySelector('iframe')).toBeNull();
+  act(() => enter([{ isIntersecting: true }]));
+  const frame = host.querySelector('iframe')!;
+  expect(frame.getAttribute('src')).toBe(page.siteUrl);
+  expect(frame.getAttribute('sandbox')).toBe('');
+  expect(frame.getAttribute('loading')).toBe('eager');
+  expect(frame.style.opacity).toBe('1');
+  expect(host.textContent).toContain(web.title);
+  expect(getSiteContent).not.toHaveBeenCalled();
+  act(() => enter([{ isIntersecting: false }]));
+  expect(host.querySelector('iframe')).toBeNull();
+});
+
 it('读取托管正文被拒绝时封面不会自行打开原网页', async () => {
+  const direct: string[] = [];
+  const seen = new MutationObserver(records => {
+    for (const record of records) for (const node of Array.from(record.addedNodes)) {
+      if (node instanceof HTMLIFrameElement && node.hasAttribute('src')) direct.push(node.src);
+    }
+  });
+  seen.observe(host, { childList: true, subtree: true });
   vi.mocked(getSiteContent).mockResolvedValue(fail('FORBIDDEN', '无权访问'));
   await act(async () => root.render(<WorkCover work={{ ...web, webPreview: page }} template={sample} />));
+  seen.disconnect();
   expect(getSiteContent).toHaveBeenCalledTimes(1);
   expect(host.querySelector('iframe')).toBeNull();
+  expect(direct).toEqual([]);
 });
 
 const ids = () => Array.from(host.querySelectorAll<HTMLElement>('[data-run-id]'), row => row.dataset.runId);

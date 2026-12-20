@@ -18,7 +18,7 @@ export function WorkCover({ work, template }: { work: QcWork | QcAsset; template
   </span> : null;
   const site = work.webPreview;
   if (site) return <span role="img" aria-label={work.title + ' · 网页首屏'} className="pointer-events-none absolute inset-0">
-    <SitePreview key={site.id + site.siteUrl} url={site.siteUrl} site={site} decorative staticCover className="size-full" />
+    <SitePreview key={site.id + site.siteUrl} url={site.siteUrl} site={site} decorative staticCover={{ title: work.title }} className="size-full" />
   </span>;
   return <span aria-hidden className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-[var(--bg-secondary)] px-3 text-token-muted">
     <Globe size={18} />

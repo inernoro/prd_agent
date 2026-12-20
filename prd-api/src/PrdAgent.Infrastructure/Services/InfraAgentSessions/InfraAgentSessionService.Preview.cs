@@ -29,6 +29,17 @@ public partial class InfraAgentSessionService
         return page;
     }
 
+    internal static HttpRequestMessage PreviewRequest(string url, int approvedBytes)
+    {
+        // 请求完整的原始字节，避免 CDN 给普通 HTML 加入统计脚本。末端多取一字节以识别旧版长页面。
+        var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoTransform = true };
+        request.Headers.Add("Sec-Fetch-Dest", "empty");
+        request.Headers.AcceptEncoding.ParseAdd("identity");
+        request.Headers.Range = new RangeHeaderValue(0, approvedBytes);
+        return request;
+    }
+
     internal sealed record PreviewEvidence(bool Matched, int Bytes, string Digest, bool Truncated);
 
     internal static async Task<PreviewEvidence> ComparePreviewAsync(HttpResponseMessage response, byte[] approved, CancellationToken ct)
@@ -37,7 +48,16 @@ public partial class InfraAgentSessionService
         await using var body = await response.Content.ReadAsStreamAsync(ct);
         var sample = new byte[approved.Length + 1];
         var count = await body.ReadAtLeastAsync(sample, sample.Length, throwOnEndOfStream: false, cancellationToken: ct);
-        var match = response.StatusCode == HttpStatusCode.OK
+        // 有些源站忽略 Range 并返回完整的 200。206 必须从 0 覆盖到文件末尾，总长度也要吻合。
+        var range = response.Content.Headers.ContentRange;
+        var complete = response.StatusCode switch
+        {
+            HttpStatusCode.OK => !response.Content.Headers.Contains("Content-Range"),
+            HttpStatusCode.PartialContent => range is { From: 0 } && range.To == approved.Length - 1
+                && range.Length == approved.Length && range.Unit.Equals("bytes", StringComparison.OrdinalIgnoreCase),
+            _ => false
+        };
+        var match = complete
             && string.Equals(response.Content.Headers.ContentType?.MediaType, "text/html", StringComparison.OrdinalIgnoreCase)
             && sample.AsSpan(0, count).SequenceEqual(approved);
         return new(match, count, Convert.ToHexString(SHA256.HashData(sample.AsSpan(0, count))), count == sample.Length);
@@ -59,25 +79,26 @@ public partial class InfraAgentSessionService
         var start = DateTime.UtcNow;
         int? status = null;
         string? type = null, upstreamId = null;
-        long? length = null;
+        long? length = null, rangeFrom = null, rangeTo = null, rangeTotal = null;
         PreviewEvidence? evidence = null;
         var result = "unavailable";
         try
         {
             // 使用全新的无凭据请求和禁跟随重定向的公共地址处理器。读取资源原文，避免 CDS 注入导航浮条。
             using var client = new HttpClient(_previewHandlers.CreateHandler());
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
-            request.Headers.Add("Sec-Fetch-Dest", "empty");
-            request.Headers.AcceptEncoding.ParseAdd("identity");
+            using var request = PreviewRequest(url, approved.Length);
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             status = (int)response.StatusCode;
             type = response.Content.Headers.ContentType?.MediaType;
             length = response.Content.Headers.ContentLength;
+            var range = response.Content.Headers.ContentRange;
+            rangeFrom = range?.From;
+            rangeTo = range?.To;
+            rangeTotal = range?.Length;
             if (response.Headers.TryGetValues("X-Request-Id", out var ids)
                 && ids.FirstOrDefault() is { } value && Regex.IsMatch(value, @"\A[\w.-]{1,100}\z")) upstreamId = value;
             evidence = await ComparePreviewAsync(response, approved, timeout.Token);
-            result = evidence.Matched ? "matched" : status is 200 or 404 ? "not_serving_page" : "unavailable";
+            result = evidence.Matched ? "matched" : status is 200 or 206 or 404 ? "not_serving_page" : "unavailable";
             return new(commit, evidence.Matched ? url : null, result == "unavailable");
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -94,7 +115,7 @@ public partial class InfraAgentSessionService
         {
             await DocumentOperation(s, "cds/page", start, status, "", ct.IsCancellationRequested ? "cancelled" : result, upstreamId,
                 new { method = "GET", host = origin.Host, page = Hash(page.Path), commit, timeoutSeconds, trace = System.Diagnostics.Activity.Current?.TraceId.ToString(),
-                    approvedHash = Hash(page.PreviewHtml), limit = approved.Length + 1, type, length, evidence });
+                    approvedHash = Hash(page.PreviewHtml), limit = approved.Length + 1, type, length, rangeFrom, rangeTo, rangeTotal, evidence });
         }
     }
 }
