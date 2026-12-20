@@ -44,6 +44,7 @@ V25_RECEIPTS = {
     "636a8f14287061c52a93c5d6552a937c834429ae009e4591c85037d2043abd0a",
 }
 V25_MARK = "recovery-0.27.25.json"
+WINDOWS = os.name == "nt"
 # Exact original launcher allowlist from 767f6e9743, for reading old backups only.
 EARLY_CLI = {
     "5bf2a89c23a88bb6818bfe9aee64296cb2e78502c17f5321bd7eab72c6700779": "0.16.10",  # 38a158d64a
@@ -435,19 +436,30 @@ def regular_snapshot(path):
             stat.S_IMODE(meta.st_mode))
 
 
-def git_original(root, path, original, mode):
+def git_original(root, path, original, mode, old_digest):
     """Only a tracked file with an unchanged stage-0 entry and a plain worktree edit."""
     relative = path.relative_to(root).as_posix()
     args = ("--no-optional-locks",)
     tree = git(root, *args, "ls-tree", "-z", "HEAD", "--", relative)
-    expected = b"100755" if mode & 0o100 else b"100644"
     parts = tree.split(b"\t", 1)
     require(len(parts) == 2 and parts[1] == relative.encode() + b"\0", "local-changes")
     kind, obj, oid = parts[0].split()
-    require(kind == expected and obj == b"blob", "local-changes")
+    require(kind in (b"100644", b"100755") and obj == b"blob", "local-changes")
+    require(WINDOWS or (kind == b"100755") == bool(mode & 0o100), "local-changes")
     index = git(root, *args, "ls-files", "-v", "--stage", "-z", "--", relative)
     require(index == b"H " + kind + b" " + oid + b" 0\t" + parts[1], "local-changes")
-    require(git(root, *args, "cat-file", "blob", oid.decode()) == original, "local-changes")
+    raw = git(root, *args, "cat-file", "blob", oid.decode())
+    if raw != original:
+        # The old full-bundle updater accepted CRLF checkouts. Require the
+        # exact checkout bytes from Git, never a custom filter or a loose match.
+        require(b"\0" not in raw and b"\r" not in raw
+                and raw.replace(b"\n", b"\r\n") == original, "local-changes")
+        attrs = git(root, *args, "check-attr", "-z", "filter", "working-tree-encoding", "ident", "--", relative)
+        values = attrs.split(b"\0")[2::3]
+        require(len(values) == 3 and all(v in (b"unspecified", b"unset") for v in values), "local-changes")
+        require(git(root, *args, "cat-file", "--filters", "--path=" + relative, oid.decode()) == original,
+                "local-changes")
+    require(old_digest in (digest(original), digest(raw)), "local-changes")
     status = git(root, *args, "status", "--porcelain=v1", "-z", "--", relative)
     require(status == b" M " + parts[1], "local-changes")
 
@@ -494,15 +506,16 @@ def restore_v25_file(root, path, saved, old_digest, generated_digest, binding, p
     original_stat = regular_snapshot(saved)
     target_stat = regular_snapshot(path)
     mode = target_stat[-1]
-    require(mode in (0o644, 0o755) and original_stat[-1] == mode, "local-changes")
+    # Win32 stat exposes writable regular files as 0666, without Git's execute bit.
+    require(mode in ((0o666,) if WINDOWS else (0o644, 0o755)) and original_stat[-1] == mode, "local-changes")
     require(target_stat[3] <= proof[3], "local-changes")
     original = saved.read_bytes()
-    require(digest(original) == old_digest and digest(path.read_bytes()) == generated_digest, "local-changes")
+    require(digest(path.read_bytes()) == generated_digest, "local-changes")
     with tempfile.TemporaryDirectory(dir=backups) as tmp:
         staged = Path(tmp) / "original"
         staged.write_bytes(original)
         staged.chmod(mode)
-        git_original(root, path, original, mode)
+        git_original(root, path, original, mode, old_digest)
         # A concurrent edit or replacement while Git was reading cancels this file only.
         require(regular_snapshot(binding) == proof and regular_snapshot(saved) == original_stat
                 and regular_snapshot(path) == target_stat and digest(path.read_bytes()) == generated_digest
@@ -533,23 +546,48 @@ def recover_v25(root, backups, origin, project):
     require(version(receipt["version"]) >= (0, 27, 27) and receipt.get("updateProtocol") == PROTOCOL)
     for name in (CLI, HELPER):
         unchanged(runtime, name, receipt["files"][name])
-    # Consume evidence before any write. A later revert/unstage is a user
-    # decision, never an invitation to revisit a previously skipped file.
-    with marker.open("x", encoding="utf-8") as record:
-        restored = []
+    # Keep completed decisions across interruptions, including deliberate skips.
+    # Only an atomic rename after the last candidate declares the pass finished.
+    pending = managed / (V25_MARK + ".partial")
+    decisions = {"version": "0.27.25", "restored": [], "skipped": []}
+    if os.path.lexists(pending):
+        regular_snapshot(pending)
+        decisions = json.loads(pending.read_bytes())
+        require(decisions["version"] == "0.27.25" and all(
+            isinstance(decisions[k], list) and all(isinstance(p, str) for p in decisions[k])
+            for k in ("restored", "skipped")), "local-changes")
+    done = set(decisions["restored"] + decisions["skipped"])
+    with tempfile.TemporaryDirectory(dir=backups) as tmp:
+        def checkpoint():
+            staged = Path(tmp) / "decisions.json"
+            staged.write_text(json.dumps(decisions), encoding="utf-8")
+            require(regular_snapshot(binding) == proof, "binding-conflict")
+            os.replace(staged, pending)
+
+        checkpoint()
         for host in hosts:
             base = root / host / "skills"
+            if host in done:
+                continue
             try:
                 saved, changes = v25_candidates(base, backups, host, standalone)
             except (Skip, OSError, ValueError, TypeError, KeyError):
+                decisions["skipped"].append(host)
+                checkpoint()
                 continue
             for name, before, after in changes:
+                relative = f"{host}/skills/{name}"
+                if relative in done:
+                    continue
                 try:
                     restore_v25_file(root, base / name, saved / name, before, after, binding, proof, backups)
-                except (Skip, OSError, ValueError, subprocess.SubprocessError):
-                    continue
-                restored.append(f"{host}/skills/{name}")
-        json.dump({"version": "0.27.25", "restored": restored}, record)
+                except (Skip, OSError, ValueError, subprocess.CalledProcessError):
+                    decisions["skipped"].append(relative)
+                else:
+                    decisions["restored"].append(relative)
+                checkpoint()
+        require(not os.path.lexists(marker), "local-changes")
+        os.replace(pending, marker)
 
 
 def update(*, host=None, project=None, bootstrap=False, archive=None):

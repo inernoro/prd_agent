@@ -475,6 +475,80 @@ def test_v25_rechecks_after_git_read(early, releases, monkeypatch):
     assert entry.read_bytes() == b"edit during verification"
 
 
+def test_v25_timeout_resumes_remaining_host_without_revisiting_user_skip(early, releases, monkeypatch):
+    entry = migrated(early, releases, hosts=(".agents", ".claude"))
+    other = early.root / ".claude/skills" / up.CLI
+    run("git", "add", str(entry))
+    verify = up.git_original
+
+    def timeout(root, path, *args):
+        if path == other:
+            raise subprocess.TimeoutExpired("git", 10)
+        return verify(root, path, *args)
+
+    monkeypatch.setattr(up, "git_original", timeout)
+    assert up.update(bootstrap=True, host=early.origin) == "updated"
+    assert not (early.managed / up.V25_MARK).exists()
+    assert other.read_bytes() == releases["launcher"]
+    run("git", "restore", "--staged", "--", str(entry))
+    run(*early.task)
+    assert entry.read_bytes() == releases["launcher"]
+    assert other.read_bytes() == releases["early"]
+    result = json.loads((early.managed / up.V25_MARK).read_bytes())
+    assert result["skipped"] == [".agents/skills/" + up.CLI]
+    assert result["restored"] == [".claude/skills/" + up.CLI]
+
+
+def test_v25_cannot_leave_empty_final_marker_on_interruption(early, releases, monkeypatch):
+    entry = migrated(early, releases)
+    marker = early.managed / up.V25_MARK
+    replace = os.replace
+
+    def interrupt(src, dst):
+        if dst == marker:
+            raise OSError("publish interrupted")
+        return replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", interrupt)
+    assert up.update(bootstrap=True, host=early.origin) == "updated"
+    assert entry.read_bytes() == releases["early"] and not marker.exists()
+    entry.write_bytes(releases["launcher"])
+    run(*early.task)
+    assert entry.read_bytes() == releases["launcher"]
+    assert json.loads(marker.read_bytes())["restored"] == [".agents/skills/" + up.CLI]
+
+
+@pytest.mark.parametrize("windows,mode,restored", [(True, 0o666, True), (True, 0o444, False), (False, 0o666, False)])
+def test_v25_windows_writable_stat_is_platform_specific(early, releases, monkeypatch, windows, mode, restored):
+    entry = migrated(early, releases)
+    monkeypatch.setattr(up, "WINDOWS", windows)
+    for file in (entry, early.backup / ".agents/skills" / up.CLI):
+        file.chmod(mode)
+    assert up.update(bootstrap=True, host=early.origin) == "updated"
+    assert entry.read_bytes() == releases["early" if restored else "launcher"]
+
+
+@pytest.mark.parametrize("conversion", ["autocrlf", "eol", "disabled", "filter", "modified", "mixed"])
+def test_v25_full_bundle_preserves_only_git_proven_checkout_bytes(early, releases, conversion):
+    run("git", "config", "core.autocrlf", "true" if conversion == "autocrlf" else "false")
+    if conversion not in ("disabled", "autocrlf"):
+        attrs = "*.py text eol=crlf" + (" filter=custom" if conversion == "filter" else "")
+        (early.root / ".git/info/attributes").write_text(attrs + "\n")
+    entry = migrated(early, releases, bundle=True, active="0.27.26")
+    original = releases["before"].replace(b"\n", b"\r\n")
+    if conversion == "mixed":
+        original = original.replace(b"\r\n", b"\n", 1)
+    (early.backup / ".agents/skills" / up.CLI).write_bytes(original)
+    if conversion == "modified":
+        entry.write_bytes(entry.read_bytes().replace(b"\n", b"\r\n"))
+    current = entry.read_bytes()
+    run(*early.task)
+    if conversion in ("autocrlf", "eol"):
+        assert entry.read_bytes() == original and git_snapshot() == early.before
+    else:
+        assert entry.read_bytes() == current
+
+
 @pytest.mark.parametrize("private", ["managed-skills", "skill-backups"])
 def test_tracked_runtime_path_must_not_be_written(early, private):
     owned = early.root / ".cds" / private / "ours"
