@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { JSDOM } from 'jsdom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { previewLoginModule } from '../../vite.config';
 
 const origin = 'https://map-login-parallel-codex-prd-agent.miduo.org';
 const check = 'https://cds.miduo.org/api/hosted-sso/panel/session?bindingCheck=live';
@@ -207,9 +208,10 @@ describe('MAP 预览原生导航与实时校验', () => {
   });
 });
 
-async function boot(url = origin + '/login', frame = false) {
-  const { window } = new JSDOM(html, { url, pretendToBeVisual: true });
+async function boot(url = origin + '/login', frame = false, source = html, saveData = false) {
+  const { window } = new JSDOM(source, { url, pretendToBeVisual: true });
   const { document, MutationObserver, HTMLScriptElement, location, navigator } = window;
+  if (saveData) Object.defineProperty(navigator, 'connection', { value: { saveData } });
   const script = document.querySelector('script')!.textContent!;
   runInNewContext(script, { window: frame ? { top: window } : window, location, navigator, document,
     MutationObserver, HTMLScriptElement, setTimeout, clearTimeout });
@@ -220,6 +222,34 @@ async function boot(url = origin + '/login', frame = false) {
 }
 
 describe('MAP 登录首屏', () => {
+  const chunk = { type: 'chunk', fileName: 'assets/LoginPage-aB_9-local.js', isDynamicEntry: true,
+    facadeModuleId: '/repo/prd-admin/src/pages/LoginPage.tsx' };
+
+  it('只提前取当前构建的登录模块，不在授权回调、其他页面或省流模式请求', async () => {
+    vi.useFakeTimers();
+    const built = previewLoginModule(html, [chunk]);
+    for (const [url, frame, saveData, expected] of [
+      [origin + '/login', false, false, true], [origin + '/login?returnUrl=%2Fapp', false, false, true],
+      [origin + '/login?code=test', false, false, false], [origin + '/login#callback', false, false, false],
+      [origin + '/login', true, false, false], [origin + '/login', false, true, false],
+      [origin + '/quick-creation-agent', false, false, false], ['https://other.example/login', false, false, false],
+    ] as const) {
+      const { window, document } = await boot(url, frame, built, saveData);
+      const hints = document.querySelectorAll<HTMLLinkElement>('link[rel=modulepreload]');
+      expect([...hints].map(h => h.href)).toEqual(expected ? [origin + '/' + chunk.fileName] : []);
+      if (expected) expect(hints[0].crossOrigin).toBe('anonymous');
+      window.close();
+    }
+  });
+
+  it('构建缺少唯一登录入口或路径不合法时不提前加载', () => {
+    for (const files of [[], [chunk, chunk], [{ ...chunk, type: 'asset' }], [{ ...chunk, isDynamicEntry: false }],
+      [{ ...chunk, facadeModuleId: '/src/pages/SyntheticLoginPage.tsx' }],
+      [{ ...chunk, fileName: 'assets/LoginPage-../other.js' }], [{ ...chunk, fileName: 'https://other.example/login.js' }]]) {
+      expect(previewLoginModule(html, files)).toContain("const chunk = ''");
+    }
+  });
+
   it('只在预览登录页等待挂载，字库异步就绪，挂载后移除全部占位与计时器', async () => {
     vi.useFakeTimers();
     const { window, document } = await boot(origin + '/login?returnUrl=%2Fapp');

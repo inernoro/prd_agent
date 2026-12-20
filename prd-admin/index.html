@@ -21,7 +21,34 @@
           link.crossOrigin = 'use-credentials';
           link.href = 'https://cds.miduo.org';
           document.head.appendChild(link);
+          // Let the browser prepare the public route chunk alongside the app.
+          // Only the router imports it. Never preload an API or a session.
+          const chunk = '__MAP_PREVIEW_LOGIN_MODULE__';
+          if (chunk.startsWith('/assets/')) {
+            const hint = document.createElement('link');
+            hint.rel = 'modulepreload';
+            hint.crossOrigin = 'anonymous';
+            hint.fetchPriority = 'low';
+            hint.href = location.origin + chunk;
+            document.head.appendChild(hint);
+          }
           // Pilot timing only. Do not copy the event payload, URL or account.
+          const form = new MutationObserver(() => {
+            if (!document.querySelector('#root main[aria-label="登录 MAP"] input')) return;
+            form.disconnect();
+            clearTimeout(stop);
+            requestAnimationFrame(() => {
+              if (document.hidden) return;
+              const resources = performance.getEntriesByType('resource');
+              const main = resources.find(r => r.name.startsWith(location.origin + '/assets/index-') && r.name.endsWith('.js'));
+              const route = resources.filter(r => r.name === location.origin + chunk);
+              const times = [main?.startTime, main?.responseEnd, route[0]?.startTime, route[0]?.responseEnd,
+                route.length, performance.now()].map(ms => Math.round(ms || 0));
+              console.info('[MAP entry ms]', JSON.stringify(times));
+            });
+          });
+          const stop = chunk.startsWith('/assets/') ? setTimeout(() => form.disconnect(), 15000) : undefined;
+          if (stop !== undefined) form.observe(document.documentElement, { childList: true, subtree: true });
           document.addEventListener('cds:binding-status', () => {
             requestAnimationFrame(() => {
               const button = document.getElementById('cds-v13-widget')?.shadowRoot?.querySelector('.cds-login');
@@ -31,7 +58,11 @@
               const live = performance.getEntriesByName('https://cds.miduo.org/api/hosted-sso/panel/session?bindingCheck=live');
               const paint = performance.getEntriesByName('first-contentful-paint', 'paint')[0];
               const times = [nav?.responseStart, nav?.responseEnd, live[0]?.startTime, live[0]?.responseEnd,
-                performance.now(), live.length, paint?.startTime].map(ms => Math.round(ms || 0));
+                performance.now(), live.length, paint?.startTime, nav?.workerStart, nav?.fetchStart,
+                nav?.domainLookupStart, nav?.domainLookupEnd, nav?.connectStart, nav?.secureConnectionStart,
+                nav?.connectEnd, nav?.requestStart, nav?.transferSize,
+                nav?.nextHopProtocol === 'h2' ? 2 : nav?.nextHopProtocol === 'h3' ? 3 : 0]
+                .map(ms => Math.round(ms || 0));
               console.info('[MAP preview ms]', JSON.stringify(times));
             });
           }, { once: true });
@@ -42,6 +73,7 @@
           if (!link) return;
           fonts.disconnect();
           if (!link.sheet) {
+            link.fetchPriority = 'low';
             link.addEventListener('load', () => { link.media = 'all'; }, { once: true });
             link.media = 'print';
           }

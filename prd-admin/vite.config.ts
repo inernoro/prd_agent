@@ -19,8 +19,26 @@ const buildId = getBuildId();
 /** CDS static 部署会注入 VITE_BUILD_ID；此时启用更低内存的 build 配置 */
 const isCdsBuild = Boolean(process.env.VITE_BUILD_ID);
 
+// Only this build's actual lazy route can supply a hint. If Rollup inlines
+// the route or the layout changes, leave discovery to the original import.
+export function previewLoginModule(html: string, files: ReadonlyArray<{
+  type: string; fileName: string; isDynamicEntry?: boolean; facadeModuleId?: string | null;
+}>) {
+  const chunks = files.filter(file => file.type === 'chunk' && file.isDynamicEntry &&
+    file.facadeModuleId?.replace(/\\/g, '/').endsWith('/src/pages/LoginPage.tsx') &&
+    /^assets\/LoginPage-[\w-]+\.js$/.test(file.fileName));
+  return html.replace('__MAP_PREVIEW_LOGIN_MODULE__', chunks.length === 1 ? '/' + chunks[0].fileName : '');
+}
+
 export default defineConfig({
-  plugins: [tailwindcss(), react()],
+  plugins: [tailwindcss(), react(), {
+    name: 'map-preview-login-module',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler: (html, ctx) => previewLoginModule(html, Object.values(ctx.bundle ?? {})),
+    },
+  }],
   // 默认 Vite 只暴露 VITE_ 前缀；这里额外暴露 TENCENT_ 前缀，便于前端拼接 COS 公网资源地址（如头像）
   envPrefix: ['VITE_', 'TENCENT_'],
   server: {
