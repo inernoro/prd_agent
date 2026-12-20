@@ -32,6 +32,7 @@ import {
   fingerprintTail, fmtCalls, fmtWhen, useQuery,
 } from '@/components/a3/kit';
 import { ReplaceKeyDrawer, RotationDrawer, type KeyTarget } from '@/components/a3/KeyFlow';
+import { isWithin24Hours } from '@/lib/providerHealthPolicy';
 import {
   MODEL_PURPOSES,
   PROVIDER_CALL_STATUS_LABELS,
@@ -445,7 +446,7 @@ export function ModelsPage() {
 
       const providerAlert = keyStatus === 'unreadable'
         ? '密钥无法解密'
-        : platform?.recentCallStatus && PROVIDER_CALL_STATUS_LABELS[platform.recentCallStatus]
+        : platform?.recentCallStatus && isWithin24Hours(platform.recentCallAt) && PROVIDER_CALL_STATUS_LABELS[platform.recentCallStatus]
           ? PROVIDER_CALL_STATUS_LABELS[platform.recentCallStatus]
           : firstModelAlert;
 

@@ -309,6 +309,7 @@ textarea.a3-input { min-height: 64px; padding: 8px 10px; resize: vertical; }
 .a3-meter { height: 6px; border-radius: 3px; background: var(--a3-press); overflow: hidden; display: flex; margin-bottom: 12px; }
 .a3-meter i { display: block; height: 100%; }
 .a3-help { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 36px 32px; }
+.a3-help.is-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .a3-help a { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: var(--radius-lg); background: var(--bg-page); }
 .a3-help a:hover { background: var(--a3-press); }
 .a3-help b { display: block; font-weight: 600; font-size: var(--fs-secondary); }

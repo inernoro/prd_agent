@@ -975,7 +975,7 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
         </div>
       )}
 
-      <div className="a3-help" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+      <div className="a3-help is-two">
         <HelpLink
           icon={<RotateCw className="a3-ic" />}
           title="批量维护模型专属密钥"
