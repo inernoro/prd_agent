@@ -71,16 +71,25 @@ function answerTopics(body: string) {
     .replace(/[\s\p{P}\p{S}]+/gu, ' ');
 }
 
-function refersToAnswer(question: string, topics: string) {
+function refersToAnswer(question: string, topics: string, latestQuestion: string) {
   // “可恢复性”指一种属性，不足以支持“恢复投放”这个动作。仍保留追问该属性的入口。
   const source = topics.replace(/可\p{Script=Han}{2}性/gu, term => question.includes(term) ? term : ' ');
-  const tokens = question.toLowerCase().match(/[a-z0-9]+|[\p{Script=Han}]{2,}/gu) ?? [];
+  // “若……，该怎么处理？”的主题在前提里，后半句的泛用动词不能给前提作证。
+  // 长前提至少命中两个不同字对，或一个本轮双方都提过的对象。保留独立的型号、数字等。
+  const normalized = question.normalize('NFKC').toLowerCase().trim();
+  const premise = normalized.match(/^(?:如果|若)([^,]{6,}),\s*(?:应当|应该|应|该|要)?(?:如何|怎么|怎样)/u)?.[1];
+  const tokens = (premise ?? normalized).match(/[a-z0-9]+|[\p{Script=Han}]{2,}/gu) ?? [];
+  const matched = new Set<string>();
   return tokens.some(token => {
     if (/^[a-z0-9]/.test(token)) return token.length > 1 && source.includes(token);
     for (let i = 0; i < token.length - 1; i++) {
       const pair = token.slice(i, i + 2);
       if (!/哪些|什么|怎么|如何|为何|这个|这些|原文|页面|本页|可以|是否|还有|没有|提到|回答|内容|文档|说明|需要|问题|情况|相关|如果|因为|所以/.test(pair)
-        && source.includes(pair)) return true;
+        && source.includes(pair)) {
+        if (!premise || latestQuestion.includes(pair)) return true;
+        matched.add(pair);
+        if (matched.size >= 2) return true;
+      }
     }
     return false;
   });
@@ -117,6 +126,7 @@ function suggestions(messages: AskMessage[], answer?: AskMessage, allowed?: Set<
   const displayed: string[] = [];
   const seen: Topic[] = [];
   const groups: Topic[][] = [];
+  let latestQuestion = '';
   const select = (message: AskMessage) => {
     if (!seen.length || !message.followUps?.length || message.streaming || message.error) return [];
     const body = copyableAskAnswer(message.content).replace(/\[引用:\d+\]/g, '');
@@ -124,7 +134,7 @@ function suggestions(messages: AskMessage[], answer?: AskMessage, allowed?: Set<
     const result: string[] = [];
     const topics: Topic[] = [];
     for (const q of message.followUps) {
-      if (typeof q !== 'string' || q.length > 100 || /[\r\n]/.test(q) || !refersToAnswer(q, source) || alreadyStatesValue(q, body)) continue;
+      if (typeof q !== 'string' || q.length > 100 || /[\r\n]/.test(q) || !refersToAnswer(q, source, latestQuestion) || alreadyStatesValue(q, body)) continue;
       const proposal = subject(q);
       if (seen.some(other => isRewording(proposal, other)) || combinesShownTopics(proposal, groups)) continue;
       result.push(q.trim());
@@ -137,8 +147,10 @@ function suggestions(messages: AskMessage[], answer?: AskMessage, allowed?: Set<
   };
   for (const message of messages) {
     if (message.id === answer?.id) break;
-    if (message.role === 'user') seen.push(subject(message.content));
-    else {
+    if (message.role === 'user') {
+      seen.push(subject(message.content));
+      latestQuestion = message.content.normalize('NFKC').toLowerCase();
+    } else {
       const items = select(message);
       if (!answer && (!allowed || allowed.has(message.id))) displayed.push(...items);
     }

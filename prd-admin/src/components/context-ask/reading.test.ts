@@ -80,6 +80,29 @@ describe('连续追问', () => {
     expect(contextualQuestions(next, [first, { ...firstAnswer, error: '失败' }, next])).toContain('周六下午几点收摊？');
     expect(contextualQuestions({ ...next, streaming: true }, messages)).toEqual([]);
   });
+  it('不能把恢复时间和处理顺序拼成恢复投放的前提，但允许对损失扩散提出新做法', () => {
+    const current = { ...first, id: '3', content: '如果发出去的钱可以马上全部追回，还能照原来的顺序处理吗？' };
+    const reply = { ...answer, id: '4', content: '需要对照重建演练、影响范围和恢复时间重新判断。损失持续扩散时也要复评，不能直接决定先处理红包还是报表。', followUps: [
+      '如果恢复投放后余额仍有差额，应如何核对和处理？',
+      '如果红包损失仍在持续扩散，应采取哪些具体措施控制损失？',
+      '报表重建演练的记录由谁保管？',
+    ] };
+    const messages = [{ ...first, content: '什么时候恢复投放？' }, answer, current, reply];
+    expect(contextualQuestions(reply, messages)).toEqual(reply.followUps.slice(1));
+    expect(shownFollowUps(messages)).toEqual(reply.followUps.slice(1));
+  });
+
+  it('长假设不能只碰上一个普通动词，保留本轮明确的短主题、相邻新角度和独立术语', () => {
+    const question = { ...first, content: '航班遇到大雾怎么办？' };
+    const reply = { ...answer, content: '航班已暂停，天气好转后恢复运行。可申请改签，另有 VIP 服务。', followUps: [
+      '若恢复供电后机器仍然异常，该怎么申请维修？',
+      '如果航班再次取消，如何退票？',
+      '如果VIP名额用完了，怎样排队？',
+      '怎么联系改签柜台？',
+    ] };
+    expect(contextualQuestions(reply, [question, reply])).toEqual(reply.followUps.slice(1));
+  });
+
   it('相同的恢复条件换个问法不再推荐，其他阈值和恢复后的处置仍可追问', () => {
     const firstReply = { ...answer, content: '红包投放可以先恢复到 5%。',
       followUps: ['红包投放满足什么条件后可以恢复到5%？'] };
