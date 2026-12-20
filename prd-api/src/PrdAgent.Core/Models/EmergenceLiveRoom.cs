@@ -29,13 +29,24 @@ public sealed class EmergenceLiveRoom
     public int ClassifiedCount { get; set; }
     public int FailedAttempts { get; set; }
     public string Error { get; set; } = "";
+    // 全员场的各批独立领取和续租，Execution 仍用于接手和旧会场。
+    public List<LiveExecution> GroupRuns { get; set; } = [];
+    public List<List<string>> GroupRetries { get; set; } = [];
+    public List<string> DeferredIds { get; set; } = [];
+    public DateTime? GroupReadyAt { get; set; }
     public LiveExecution? Execution { get; set; }
     public bool HasWork { get; set; }
     public bool TakeFirst { get; set; }
     public List<LiveSubmission> Submissions { get; set; } = [];
     public static readonly TimeSpan Lease = TimeSpan.FromMinutes(4);
+    public const int BatchSize = 25;
+    public const int GroupSlots = 5;
+    public const string OtherTopic = "更多灵感";
 
-    private bool NeedsGroups() => PublicCount > ClassifiedCount && FailedAttempts < 2;
+    private int WaitingCount() => PublicCount - ClassifiedCount - DeferredIds.Count - GroupRuns.Sum(run => run.Inputs.Count);
+    private bool NeedsGroups() => Audience ? WaitingCount() > 0 : PublicCount > ClassifiedCount && FailedAttempts < 2;
+    // 首批由智能体提炼主题。后续批次携带已锁定的题名并行处理。
+    private bool GroupSlotAvailable() => GroupRuns.Count < (Groups.Count == 0 ? 1 : GroupSlots);
     private IEnumerable<LiveTake> Takes() => Ideas.Where(i => i.IsPublic).SelectMany(i => i.Takes);
 
     public void Changed(bool visible = true)
@@ -44,7 +55,14 @@ public sealed class EmergenceLiveRoom
         if (visible) Revision++;
         UpdatedAt = DateTime.UtcNow;
         TakeFirst = Execution == null && Takes().Any(t => t.State == "queued");
-        HasWork = TakeFirst || Execution != null || NeedsGroups();
+        HasWork = TakeFirst || Execution != null || GroupRuns.Count > 0 || NeedsGroups();
+        if (Audience)
+        {
+            var count = WaitingCount();
+            if (count <= 0 || !GroupSlotAvailable()) GroupReadyAt = null;
+            else if (count >= BatchSize) GroupReadyAt = DateTime.UnixEpoch;
+            else GroupReadyAt ??= UpdatedAt.AddSeconds(2);
+        }
     }
 
     public bool Seen(string actor, string key) => Submissions.Any(s => s.Actor == actor && s.Key == key);
@@ -69,7 +87,11 @@ public sealed class EmergenceLiveRoom
             return "请选择角色，写下 1 到 500 个字的想法。";
         Ideas.Add(new LiveIdea { Actor = actor, Role = role, Text = text, IsPublic = isPublic });
         Submissions.Add(new(actor, key));
-        if (isPublic) { PublicCount++; FailedAttempts = 0; Error = ""; }
+        if (isPublic)
+        {
+            PublicCount++;
+            if (!Audience) { FailedAttempts = 0; Error = ""; }
+        }
         Changed(isPublic);
         return null;
     }
@@ -99,7 +121,8 @@ public sealed class EmergenceLiveRoom
                     if (earlier.State != "failed") return null;
                     idea.Takes.Remove(earlier);
                 }
-                idea.Takes.Add(new LiveTake { Actor = actor, Words = words, Notes = idea.Notes.Select(n => n.Text).ToList() });
+                var notes = Audience ? idea.Notes.TakeLast(2) : idea.Notes;
+                idea.Takes.Add(new LiveTake { Actor = actor, Words = words, Notes = notes.Select(n => n.Text).ToList() });
                 break;
             default: return "无法执行这项操作，请刷新后重试。";
         }
@@ -111,28 +134,66 @@ public sealed class EmergenceLiveRoom
     /// <summary>每份任务冻结一个公开输入批次。归类期间的新投稿保留到下一轮，私有想法不进模型。</summary>
     public LiveWork? Claim(DateTime now)
     {
-        if (Execution != null) return null;
-        var idea = Ideas.Find(i => i.IsPublic && i.Takes.Any(t => t.State == "queued"));
+        if (!Audience && Execution != null) return null;
+        var idea = Execution == null ? Ideas.Find(i => i.IsPublic && i.Takes.Any(t => t.State == "queued")) : null;
         if (idea == null && !NeedsGroups()) return null;
         var take = idea?.Takes.Find(t => t.State == "queued");
         if (take != null) take.State = "running";
-        var selected = idea == null ? Ideas.Where(i => i.IsPublic).ToList() : [idea];
+        var batch = Audience && idea == null;
+        if (batch && !GroupSlotAvailable()) return null;
+        var retry = batch && GroupRetries.Count > 0;
+        var selected = idea != null ? [idea] : batch ? ClaimBatch(retry) : Ideas.Where(i => i.IsPublic).ToList();
+        if (selected.Count == 0) return null;
         var run = new LiveExecution
         {
-            Step = take == null ? "classify" : "take", TakeId = take?.Id,
+            Step = take == null ? "classify" : "take", TakeId = take?.Id, IsRetry = retry,
             Inputs = selected.Select(i => i.Id).ToList(), Heartbeat = now,
             Phase = take == null ? "正在整理公开想法" : "正在从这条想法继续涌现"
         };
-        Execution = run;
+        if (batch) GroupRuns.Add(run);
+        else Execution = run;
         Changed();
         return new LiveWork(Id, run.RequestId, run.Step, selected.Select(i => new LiveInput(i.Id, i.Text, i.Role)).ToList(),
             take?.Notes ?? [], take?.Words ?? "");
     }
 
+    private List<LiveIdea> ClaimBatch(bool retry)
+    {
+        if (retry)
+        {
+            // 重试保持原批次及其最后一位发言人的许可，不能借用新投稿的次数。
+            var ids = GroupRetries[0];
+            var byId = Ideas.Where(i => i.IsPublic).ToDictionary(i => i.Id);
+            var selected = ids.Select(id => byId[id]).ToList();
+            GroupRetries.RemoveAt(0);
+            return selected;
+        }
+        var reserved = Groups.SelectMany(g => g.IdeaIds).ToHashSet();
+        reserved.UnionWith(DeferredIds);
+        reserved.UnionWith(GroupRuns.SelectMany(r => r.Inputs));
+        return Ideas.Where(i => i.IsPublic && !reserved.Contains(i.Id)).Take(BatchSize).ToList();
+    }
+
+    public LiveExecution? Run(string requestId) => Execution?.RequestId == requestId
+        ? Execution : GroupRuns.Find(run => run.RequestId == requestId);
+
     public LiveTake? CurrentTake() => Execution?.TakeId is { } id ? Takes().FirstOrDefault(t => t.Id == id) : null;
 
-    public void Interrupt()
+    public void Interrupt(string? requestId = null)
     {
+        if (Audience && requestId != null && GroupRuns.Find(r => r.RequestId == requestId) is { } batch)
+        {
+            GroupRuns.Remove(batch);
+            if (batch.IsRetry)
+            {
+                DeferredIds.AddRange(batch.Inputs);
+                Error = $"有 {DeferredIds.Count} 条想法暂未归类，原话已保留，可以继续查看或接手。";
+            }
+            else GroupRetries.Add(batch.Inputs);
+            Changed();
+            return;
+        }
+        if (requestId != null && requestId != Execution?.RequestId) return;
         if (Execution == null || Execution.Saving) return;
         if (CurrentTake() is { } take) take.State = "failed";
         else if (Execution.Step == "classify" && Execution.Inputs.Count == PublicCount)
@@ -144,13 +205,42 @@ public sealed class EmergenceLiveRoom
         Changed();
     }
 
-    public bool FinishGroups(List<LiveGroup> groups)
+    public bool FinishGroups(List<LiveGroup> groups, string? requestId = null)
     {
-        if (Execution is not { Step: "classify" } run || groups.Count is 0 or > 50 ||
+        var run = requestId == null ? Execution : Run(requestId);
+        if (run is not { Step: "classify" } || groups.Count is 0 or > 50 ||
             groups.Any(g => g == null || string.IsNullOrWhiteSpace(g.Title) || g.Title.Length > 80 ||
                 g.IdeaIds == null || g.IdeaIds.Count == 0)) return false;
         var ids = groups.SelectMany(g => g.IdeaIds).ToList();
         if (ids.Count != run.Inputs.Count || !run.Inputs.ToHashSet().SetEquals(ids)) return false;
+        if (Audience)
+        {
+            if (!GroupRuns.Contains(run) || Groups.Any(g => g.IdeaIds.Intersect(ids).Any())) return false;
+            foreach (var group in groups)
+            {
+                var topic = Groups.Find(g => g.Title.Equals(group.Title, StringComparison.OrdinalIgnoreCase));
+                if (topic == null)
+                {
+                    var other = Groups.Find(g => g.Title == OtherTopic);
+                    // 已显示的主题只追加，不重排。并发返回的新主题超出五个位置时汇到第六枝。
+                    if (group.Title == OtherTopic || Groups.Count(g => g.Title != OtherTopic) >= 5)
+                    {
+                        topic = other ?? new LiveGroup(OtherTopic, []);
+                        if (other == null) Groups.Add(topic);
+                    }
+                    else
+                    {
+                        topic = new LiveGroup(group.Title, []);
+                        Groups.Insert(other == null ? Groups.Count : Groups.Count - 1, topic);
+                    }
+                }
+                topic.IdeaIds.AddRange(group.IdeaIds);
+            }
+            ClassifiedCount += run.Inputs.Count;
+            GroupRuns.Remove(run);
+            Changed();
+            return true;
+        }
         // 旧批确认收到，但不把过时分组写成当前版本。
         if (run.Inputs.Count == PublicCount)
         {
@@ -241,9 +331,10 @@ public sealed class EmergenceLiveRoom
                     t.State == "done" && (!Audience || Mine(t.Actor)) ? t.Directions : [])).ToList()) { Number = receipt });
         }
         visible.Reverse();
+        var phase = GroupRuns.FirstOrDefault()?.Phase ?? (Execution?.Step == "classify" ? Execution.Phase :
+            GroupRetries.Count > 0 ? "正在重试中断的归类" : NeedsGroups() ? "正在收集公开想法，等待整理" : "");
         return new LiveView(Id, OwnerId == user, stage && OwnerId == user ? TreeId : null, Closed, Seed, SourceTitle,
-            HasTeaching, people.Count, Groups, visible, Execution?.Step == "classify" ? Execution.Phase :
-                NeedsGroups() ? "正在收集公开想法，等待整理" : "", Error, Revision)
+            HasTeaching, people.Count, Groups, visible, phase, Error, Revision)
         {
             Audience = Audience, Arrivals = Arrivals, PublicCount = PublicCount, PageNumbers = pageNumbers,
             ClassifiedCount = ClassifiedCount, CompletedTakes = completed,
@@ -288,6 +379,7 @@ public sealed class LiveExecution
     public string Phase { get; set; } = "";
     public DateTime Heartbeat { get; set; }
     public bool Saving { get; set; }
+    public bool IsRetry { get; set; }
 }
 
 public sealed record LiveSubmission(string Actor, string Key);

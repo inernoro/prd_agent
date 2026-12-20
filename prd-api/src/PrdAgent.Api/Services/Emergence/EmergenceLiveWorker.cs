@@ -3,6 +3,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using MongoDB.Driver;
+using MongoDB.Driver.Linq;
 using PrdAgent.Api.Controllers.Api;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.LlmGateway;
@@ -22,33 +23,50 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        while (!stoppingToken.IsCancellationRequested && LivePreviewAccess.Scope is { Length: > 0 } scope)
+        // 领取串行、模型调用并行。每次领取先落库再出发，为接手保留独立的执行机会。
+        var running = new List<Task>();
+        try
         {
-            try
+            while (!stoppingToken.IsCancellationRequested && LivePreviewAccess.Scope is { Length: > 0 } scope)
             {
-                if (await TryProcessAsync(scope, stoppingToken)) continue;
+                try
+                {
+                    running.RemoveAll(t => t.IsCompleted);
+                    if (running.Count >= EmergenceLiveRoom.GroupSlots + 1)
+                    {
+                        await Task.WhenAny(running);
+                        continue;
+                    }
+                    if (await TryStartAsync(scope, running, stoppingToken)) continue;
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+                catch (Exception ex)
+                {
+                    logger.LogWarning("Live preview polling interrupted ({Category})", ex.GetType().Name);
+                }
+                await Task.WhenAny(running.Append(Task.Delay(500, stoppingToken)));
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
-            catch (Exception ex)
-            {
-                logger.LogWarning("Live preview polling interrupted ({Category})", ex.GetType().Name);
-            }
-            await Task.Delay(1000, stoppingToken);
         }
+        finally { await Task.WhenAll(running); }
     }
 
-    private async Task<bool> TryProcessAsync(string scope, CancellationToken ct)
+    private async Task<bool> TryStartAsync(string scope, List<Task> running, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
-        var ready = F.Eq(r => r.Execution, null) |
-            F.Lt(r => r.Execution!.Heartbeat, now - EmergenceLiveRoom.Lease) |
+        var stale = now - EmergenceLiveRoom.Lease;
+        var interrupted = F.Lt(r => r.Execution!.Heartbeat, stale) |
             (F.Eq(r => r.Execution!.Saving, true) & F.Lt(r => r.Execution!.Heartbeat, now - SaveRetry));
-        var room = await LivePreviewAccess.Rooms(db).Find(LivePreviewAccess.Active(scope) & ready &
-                F.Eq(r => r.HasWork, true) & F.Lte(r => r.PublicCount, MaxIdeas))
+        var legacy = F.Ne(r => r.Audience, true) & F.Lte(r => r.PublicCount, MaxIdeas) &
+            (F.Eq(r => r.Execution, null) | interrupted);
+        var audience = F.Eq(r => r.Audience, true) & (interrupted | F.Eq(r => r.TakeFirst, true) |
+            (F.Ne(r => r.GroupReadyAt, null) & F.Lte(r => r.GroupReadyAt, now)) |
+            F.ElemMatch(r => r.GroupRuns, run => run.Heartbeat < stale));
+        var room = await LivePreviewAccess.Rooms(db).Find(LivePreviewAccess.Active(scope) &
+                F.Eq(r => r.HasWork, true) & (legacy | audience))
             .SortByDescending(r => r.TakeFirst).ThenBy(r => r.UpdatedAt).FirstOrDefaultAsync(ct);
         if (room == null) return false;
         var version = room.Version;
-        if (room.Execution is { Saving: true } saving)
+        if (room.Execution is { Saving: true } saving && saving.Heartbeat < now - SaveRetry)
         {
             // 已冻结方向和树编号。保存可能已经部分成功，重领只重放幂等写入。
             saving.Heartbeat = DateTime.UtcNow;
@@ -57,11 +75,33 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
                 await EmergenceLiveController.PublishPreviewTree(db, room, logger);
             return true;
         }
-        if (room.Execution != null) room.Interrupt();
+        if (room.Execution is { Saving: false } task && task.Heartbeat < stale) room.Interrupt(task.RequestId);
+        foreach (var batch in room.GroupRuns.Where(r => r.Heartbeat < stale).ToList())
+            room.Interrupt(batch.RequestId);
         var job = room.Claim(DateTime.UtcNow);
-        if (room.Version == version || !await StoreAsync(scope, room, version, ct)) return false;
-        if (job == null) return true;
+        if (room.Version == version) return false;
+        if (!await StoreAsync(scope, room, version, ct))
+        {
+            await Task.Delay(Random.Shared.Next(15, 65), ct);
+            return true;
+        }
+        if (job != null) running.Add(ProcessAsync(scope, room, job, ct));
+        return true;
+    }
 
+    private async Task ProcessAsync(string scope, EmergenceLiveRoom room, LiveWork job, CancellationToken ct)
+    {
+        try { await ExecuteJobAsync(scope, room, job, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            logger.LogWarning("Live preview {RequestId} interrupted before persistence ({Category})",
+                job.RequestId, ex.GetType().Name);
+        }
+    }
+
+    private async Task ExecuteJobAsync(string scope, EmergenceLiveRoom room, LiveWork job, CancellationToken ct)
+    {
         EmergenceLiveRoom? completed;
         try
         {
@@ -84,6 +124,8 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
             timeout.CancelAfter(EmergenceLiveRoom.Lease - TimeSpan.FromSeconds(20));
             var answer = await ReadAnswerAsync(gateway.StreamAsync(request, timeout.Token), job, async phase =>
             {
+                if (room.Audience && job.Step == "classify")
+                    return await GroupProgressAsync(scope, job, phase, timeout.Token);
                 var refreshed = await UpdateAsync(scope, job, latest =>
                 {
                     var run = latest.Execution!;
@@ -94,7 +136,7 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
                 }, timeout.Token);
                 return refreshed != null;
             }, timeout.Token, code => logger.LogWarning("Live preview {RequestId} gateway error {Code}", job.RequestId, code));
-            if (answer == null) return true;
+            if (answer == null) return;
             timeout.Token.ThrowIfCancellationRequested();
             completed = await UpdateAsync(scope, job, latest => Apply(latest, job, answer), ct);
         }
@@ -102,13 +144,27 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
         {
             logger.LogWarning("Live preview {RequestId} step {Step} failed ({Category})",
                 job.RequestId, job.Step, ex is TaskExecutionAdmissionException failure ? failure.Code : ex.GetType().Name);
-            await UpdateAsync(scope, job, latest => latest.Interrupt(), ct);
-            return true;
+            await UpdateAsync(scope, job, latest => latest.Interrupt(job.RequestId), ct);
+            return;
         }
 
-        if (completed?.Execution?.Saving == true)
+        if (job.Step == "take" && completed?.Execution?.Saving == true)
             await EmergenceLiveController.PublishPreviewTree(db, completed, logger);
-        return true;
+    }
+
+    // 批次进度只更新自己的租约和阶段，避免并发流反复读取、重写数百条发言。
+    private async Task<bool> GroupProgressAsync(string scope, LiveWork job, string phase, CancellationToken ct)
+    {
+        if (scope != LivePreviewAccess.Scope) return false;
+        var now = DateTime.UtcNow;
+        var stale = now - EmergenceLiveRoom.Lease;
+        var filter = LivePreviewAccess.Active(scope) & F.Eq(r => r.Id, job.Id) & F.Eq(r => r.Audience, true) &
+            F.ElemMatch(r => r.GroupRuns, run => run.RequestId == job.RequestId && run.Heartbeat >= stale);
+        var update = Builders<EmergenceLiveRoom>.Update
+            .Set(r => r.GroupRuns.FirstMatchingElement().Heartbeat, now)
+            .Set(r => r.GroupRuns.FirstMatchingElement().Phase, phase)
+            .Inc(r => r.Version, 1L).Inc(r => r.Revision, 1L);
+        return (await LivePreviewAccess.Rooms(db).UpdateOneAsync(filter, update, cancellationToken: ct)).MatchedCount == 1;
     }
 
     private async Task<bool> StoreAsync(string scope, EmergenceLiveRoom room, long version, CancellationToken ct) =>
@@ -117,7 +173,7 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
             room, cancellationToken: ct)).MatchedCount == 1;
 
     internal static bool Owns(EmergenceLiveRoom room, LiveWork job, DateTime now) =>
-        room.Id == job.Id && room.Execution is { Saving: false } run && run.RequestId == job.RequestId &&
+        room.Id == job.Id && room.Run(job.RequestId) is { Saving: false } run &&
         run.Step == job.Step && run.Heartbeat >= now - EmergenceLiveRoom.Lease &&
         run.Inputs.SequenceEqual(job.Ideas.Select(x => x.Id));
 
@@ -128,7 +184,8 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
         for (var i = 0; i < 40 && LivePreviewAccess.Scope == scope; i++)
         {
             var latest = await LivePreviewAccess.Rooms(db).Find(LivePreviewAccess.Active(scope) &
-                F.Eq(r => r.Id, job.Id) & F.Eq(r => r.Execution!.RequestId, job.RequestId)).FirstOrDefaultAsync(ct);
+                F.Eq(r => r.Id, job.Id) & (F.Eq(r => r.Execution!.RequestId, job.RequestId) |
+                    F.ElemMatch(r => r.GroupRuns, run => run.RequestId == job.RequestId))).FirstOrDefaultAsync(ct);
             if (latest == null || !Owns(latest, job, DateTime.UtcNow)) return null;
             var version = latest.Version;
             apply(latest);
@@ -141,25 +198,33 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
     // 只使用本批次最后一次明确公开提交或接手的许可，后续到达的发言不替换在途任务身份。
     internal static (string Actor, string? Permit) Source(EmergenceLiveRoom room, LiveWork job)
     {
-        if (room.Execution?.RequestId != job.RequestId || room.Execution.Step != job.Step)
+        if (room.Run(job.RequestId) is not { } run || run.Step != job.Step)
             throw new InvalidDataException();
         if (job.Step == "take")
         {
             var take = room.CurrentTake() ?? throw new InvalidDataException();
             return (take.Actor, take.TaskPermitId);
         }
-        var id = room.Execution.Inputs[^1];
+        var id = run.Inputs[^1];
         var idea = room.Ideas.Single(i => i.IsPublic && i.Id == id);
         return (idea.Actor, idea.TaskPermitId);
     }
 
     internal static GatewayRequest BuildRequest(EmergenceLiveRoom room, LiveWork job)
     {
-        if (job.Ideas.Count is 0 or > MaxIdeas || !Owns(room, job, DateTime.UtcNow) ||
+        if (job.Ideas.Count == 0 || job.Ideas.Count > (room.Audience ? EmergenceLiveRoom.BatchSize : MaxIdeas) ||
+            !Owns(room, job, DateTime.UtcNow) ||
             job.Ideas.Any(x => !room.Ideas.Any(i => i.IsPublic && i.Id == x.Id && i.Text == x.Text && i.Role == x.Role)))
             throw new InvalidDataException();
         var instruction = job.Step switch
         {
+            "classify" when room.Audience => """
+                把本批发言按真实工作目标归类。topics 是已出现的主题，含义相近时必须逐字沿用原名。
+                没有匹配主题时，可用两到六个汉字概括新的工作目标。全场已有和新增的主题合计不超过五个。
+                若无法归入这五个主题，则归入第六组「更多灵感」。不虚构主题，不列出本批没有发言的组。
+                仅输出 {"groups":[{"title":"组名","indices":[1]}]}。组名互不重复。indices 中仅用本批整数序号 n，
+                每个序号恰好出现一次，不得遗漏、重复或新增，不解释。
+                """,
             "classify" => """
                 合并目标相近的想法，保留不同意见。用简明中文概括每组的共同需求，不超过 20 字。
                 只返回 {"groups":[{"title":"组名","indices":[1]}]}。indices 使用输入的整数序号 n。
@@ -175,6 +240,8 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
         var data = JsonSerializer.Serialize(new
         {
             seed = room.Seed, subject = room.SourceTitle,
+            topics = room.Audience && job.Step == "classify"
+                ? room.Groups.Where(g => g.Title != EmergenceLiveRoom.OtherTopic).Select(g => g.Title).ToArray() : null,
             ideas = job.Ideas.Select((i, n) => new { n = n + 1, text = i.Text, role = i.Role }),
             notes = job.Notes, requirement = job.Words
         }, new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
@@ -263,7 +330,7 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
             if (row.ValueKind != JsonValueKind.Object || row.EnumerateObject().Count() != 2 ||
                 !row.TryGetProperty("title", out var title) || !row.TryGetProperty(field, out var value))
                 throw new InvalidDataException();
-            var label = ReadText(title, 80);
+            var label = ReadText(title, room.Audience && classify ? 10 : 80);
             if (!titles.Add(label)) throw new InvalidDataException();
             if (classify)
             {
@@ -279,8 +346,8 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
             }
             else directions.Add(new TeachingDirection(label, ReadText(value, 500)));
         }
-        // 复用房间的全集校验、旧批作废和树编号冻结，不拼接缺项。
-        if (!(classify ? room.FinishGroups(groups) : room.PrepareTree(directions))) throw new InvalidDataException();
+        // 分组严格校验本批全集，任何缺项都不能在本地代填。
+        if (!(classify ? room.FinishGroups(groups, job.RequestId) : room.PrepareTree(directions))) throw new InvalidDataException();
     }
 
     private static string ReadText(JsonElement value, int limit)

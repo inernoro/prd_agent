@@ -78,4 +78,142 @@ public sealed class AudienceLiveTests
         Assert.Empty(room.View("viewer", false, topic: "不存在").Ideas);
         Assert.Equal(125, room.View("viewer", true, page: 0, topic: "活动").Ideas.Count);
     }
+
+    private static string Answer(LiveWork job, string topic) => JsonSerializer.Serialize(new
+    {
+        groups = new[] { new { title = topic, indices = Enumerable.Range(1, job.Ideas.Count) } }
+    });
+
+    [Theory]
+    [InlineData(300)]
+    [InlineData(500)]
+    [InlineData(1500)]
+    public void IncrementalBatchesAreDisjointAndPreserveLiveSubmissionsEvenWhenCompletingInReverse(int count)
+    {
+        var room = Room(count);
+        Assert.Equal(DateTime.UnixEpoch, room.GroupReadyAt);
+        var first = room.Claim(DateTime.UtcNow)!;
+        Assert.Null(room.Claim(DateTime.UtcNow));
+        room.Post("private", "x", "仅我自己能看", "teach", false);
+        room.Post("late", "y", "后来的一条公开投稿", "teach", true);
+        room.Ideas[^1].TaskPermitId = "permit-late";
+        Assert.Equal(25, first.Ideas.Count);
+        Assert.Equal(("guest-25", "permit-25"), EmergenceLiveWorker.Source(room, first));
+        var prompt = EmergenceLiveWorker.BuildRequest(room, first).RequestBody!["messages"]![1]!["content"]!.GetValue<string>();
+        Assert.DoesNotContain("后来的一条公开投稿", prompt);
+        Assert.DoesNotContain("仅我自己能看", prompt);
+        EmergenceLiveWorker.Apply(room, first, Answer(first, "新人带教"));
+        Assert.Equal(25, room.ClassifiedCount);
+        Assert.Equal("新人带教", Assert.Single(room.Groups).Title);
+        Assert.Throws<InvalidDataException>(() => EmergenceLiveWorker.Apply(room, first, Answer(first, "禁止重放")));
+
+        var permits = new HashSet<string?> { "permit-25" };
+        var previousTitles = Array.Empty<string>();
+        var before = room.Groups[0].IdeaIds.ToArray();
+        while (room.HasWork)
+        {
+            var jobs = new List<LiveWork>();
+            while (room.Claim(DateTime.UtcNow) is { } next)
+            {
+                Assert.Equal("classify", next.Step);
+                Assert.InRange(next.Ideas.Count, 1, 25);
+                var source = EmergenceLiveWorker.Source(room, next);
+                Assert.NotNull(source.Permit);
+                Assert.True(permits.Add(source.Permit));
+                var content = EmergenceLiveWorker.BuildRequest(room, next).RequestBody!["messages"]![1]!["content"]!.GetValue<string>();
+                Assert.Contains("新人带教", content);
+                Assert.DoesNotContain("仅我自己能看", content);
+                Assert.DoesNotContain("permit-", content);
+                jobs.Add(next);
+            }
+            Assert.InRange(jobs.Count, 1, 5);
+            if (permits.Count == 6) Assert.Equal(5, jobs.Count);
+            var ids = jobs.SelectMany(t => t.Ideas.Select(i => i.Id)).ToArray();
+            Assert.Equal(ids.Length, ids.Distinct().Count());
+            Assert.Null(room.GroupReadyAt);
+            room = BsonSerializer.Deserialize<EmergenceLiveRoom>(room.ToBson());
+            foreach (var job in jobs.AsEnumerable().Reverse())
+            {
+                var prior = room.ClassifiedCount;
+                var title = prior > 200 ? "新人带教" : $"主题{prior}";
+                EmergenceLiveWorker.Apply(room, job, Answer(job, title));
+                Assert.Equal(prior + job.Ideas.Count, room.ClassifiedCount);
+                Assert.Equal(previousTitles, room.Groups.Take(previousTitles.Length).Select(g => g.Title));
+                previousTitles = room.Groups.Select(g => g.Title).ToArray();
+                Assert.InRange(room.Groups.Count, 1, 6);
+            }
+        }
+        Assert.Equal("更多灵感", room.Groups[^1].Title);
+        Assert.Equal(before, room.Groups[0].IdeaIds.Take(25));
+        Assert.Equal(count + 1, room.ClassifiedCount);
+        Assert.Equal(count / 25 + 1, permits.Count);
+        Assert.Equal(room.Ideas.Where(i => i.IsPublic).Select(i => i.Id).Order(),
+            room.Groups.SelectMany(g => g.IdeaIds).Order());
+        Assert.Contains("permit-late", permits);
+        Assert.Empty(room.GroupRuns);
+        Assert.Null(room.GroupReadyAt);
+    }
+
+    [Fact]
+    public void BadGroupCannotConsumeOtherBatchesOrReborrowTheirPermits()
+    {
+        var room = Room(75);
+        var first = room.Claim(DateTime.UtcNow)!;
+        EmergenceLiveWorker.Apply(room, first, Answer(first, "日报"));
+        var bad = room.Claim(DateTime.UtcNow)!;
+        var other = room.Claim(DateTime.UtcNow)!;
+        Assert.Throws<InvalidDataException>(() => EmergenceLiveWorker.Apply(room, bad,
+            """{"groups":[{"title":"错分","indices":[1,1]}]}"""));
+        Assert.False(room.FinishGroups([new("越界", other.Ideas.Select(i => i.Id).ToList())], bad.RequestId));
+        room.Interrupt(bad.RequestId);
+        Assert.True(EmergenceLiveWorker.Owns(room, other, DateTime.UtcNow));
+        Assert.False(EmergenceLiveWorker.Owns(room, bad, DateTime.UtcNow));
+        room.Post("late", "2", "后来的一条", "teach", true);
+        room = BsonSerializer.Deserialize<EmergenceLiveRoom>(room.ToBson());
+        var retry = room.Claim(DateTime.UtcNow)!;
+        Assert.NotEqual(bad.RequestId, retry.RequestId);
+        Assert.Equal(bad.Ideas, retry.Ideas);
+        Assert.Equal(("guest-50", "permit-50"), EmergenceLiveWorker.Source(room, retry));
+        room.Interrupt(bad.RequestId);
+        Assert.True(EmergenceLiveWorker.Owns(room, retry, DateTime.UtcNow));
+        room.Interrupt(retry.RequestId);
+        var last = room.Claim(DateTime.UtcNow)!;
+        Assert.Equal("后来的一条", Assert.Single(last.Ideas).Text);
+        EmergenceLiveWorker.Apply(room, last, Answer(last, "更新"));
+        EmergenceLiveWorker.Apply(room, other, Answer(other, "日报"));
+        Assert.Equal(51, room.ClassifiedCount);
+        Assert.Equal(25, room.DeferredIds.Count);
+        Assert.Equal(76, room.View("", true).Ideas.Count);
+        Assert.NotEmpty(room.Error);
+        Assert.False(room.HasWork);
+        Assert.Null(room.Claim(DateTime.UtcNow));
+    }
+
+    [Fact]
+    public void TakeAndGroupingCanProgressIndependentlyAndTakeRetainsTheTwoLatestNotes()
+    {
+        var room = Room(50);
+        var batch = room.Claim(DateTime.UtcNow)!;
+        var idea = room.Ideas[0];
+        for (var i = 1; i <= 3; i++) room.React("guest-2", $"note-{i}", idea.Id, "note", $"补充{i}");
+        room.React("member", "1", idea.Id, "take", "我来接手");
+        room.React("other", "1", idea.Id, "take", "再接手");
+        room.Ideas[0].Takes[0].TaskPermitId = "member-permit";
+        var take = room.Claim(DateTime.UtcNow)!;
+        Assert.Equal("take", take.Step);
+        Assert.Equal(new[] { "补充2", "补充3" }, take.Notes);
+        Assert.Equal(3, idea.Notes.Count);
+        Assert.Equal(("member", "member-permit"), EmergenceLiveWorker.Source(room, take));
+        EmergenceLiveWorker.Apply(room, batch, Answer(batch, "签到"));
+        var second = room.Claim(DateTime.UtcNow)!;
+        Assert.Equal("classify", second.Step);
+        Assert.True(EmergenceLiveWorker.Owns(room, take, DateTime.UtcNow));
+        Assert.True(room.PrepareTree([new("报名", "填表"), new("签到", "确认到场"), new("改期", "重选时间")]));
+        EmergenceLiveWorker.Apply(room, second, Answer(second, "签到"));
+        Assert.True(room.Execution!.Saving);
+        room.TreeSaved();
+        Assert.Equal(1, room.View("", true).CompletedTakes);
+        Assert.Equal(50, Assert.Single(room.Groups).IdeaIds.Count);
+        Assert.Equal("再接手", room.Claim(DateTime.UtcNow)!.Words);
+    }
 }
