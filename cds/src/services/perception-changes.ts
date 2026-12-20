@@ -3,22 +3,30 @@ import { lstat, open, rename } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { join, isAbsolute } from 'node:path';
 import { cdsEventsBus, type CdsEventEnvelope } from './cds-events-bus.js';
-import type { ReleaseTarget } from '../types.js';
+import { releaseEventTypeForStatus } from './release-events.js';
+import type { ReleaseRunStatus, ReleaseTarget } from '../types.js';
 
 type Lookup = (id: string) => Pick<ReleaseTarget,'id' | 'projectId' | 'environment'> | undefined;
-const kinds = new Map([['release.started', 'start'], ['release.succeeded', 'success'],
-  ['release.failed', 'fail'], ['release.rolled-back', 'success']]);
+const rolledBack = releaseEventTypeForStatus('rollback_success');
+const kinds = new Map<string | null, string>([
+  [releaseEventTypeForStatus('running'), 'start'],
+  [releaseEventTypeForStatus('success'), 'success'],
+  [releaseEventTypeForStatus('failed'), 'fail'],
+  [rolledBack, 'success'],
+]);
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 
 /** An unclassified destination is not proof of production. Do not copy operator, log, host or commit. */
 export function productionChange(e: Pick<CdsEventEnvelope,'type' | 'data'>, lookup: Lookup, now: number) {
-  const phase = kinds.get(e.type);
+  const phase = e.type && kinds.get(e.type);
   const data = e.data as Record<string, unknown> | undefined;
   if (!phase || !data || typeof data.releaseId !== 'string' || !data.releaseId
     || typeof data.targetId !== 'string' || !data.targetId || data.projectId !== 'prd-agent') return;
+  if (data.status !== undefined && (typeof data.status !== 'string'
+    || releaseEventTypeForStatus(data.status as ReleaseRunStatus) !== e.type)) return;
   const target = lookup(data.targetId);
   if (target?.environment !== 'production' || target.id !== data.targetId || target.projectId !== data.projectId) return;
-  const rollback = e.type === 'release.rolled-back' || data.rollbackOf || String(data.status).startsWith('rollback_');
+  const rollback = e.type === rolledBack || data.rollbackOf || String(data.status).startsWith('rollback_');
   return { project: data.projectId, run: digest(JSON.stringify([data.projectId, data.targetId, data.releaseId])),
     kind: (rollback ? 'rollback.' : 'release.') + phase, at: now };
 }

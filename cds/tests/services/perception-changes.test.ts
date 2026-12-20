@@ -14,10 +14,12 @@ it('正式变更只接受已登记的生产目标，保留回滚且不写入原�
     const stop = attachProductionChanges(lookup,dir);
     cdsEventsBus.publish('release.started',{...data,targetId:'stage'});
     cdsEventsBus.publish('release.started',{...data,projectId:'other'});
-    cdsEventsBus.publish('release.started',data);
+    cdsEventsBus.publish('release.succeeded',{...data,status:'failed'});
+    cdsEventsBus.publish('release.started',{...data,status:'healthchecking'});
+    cdsEventsBus.publish('release.started',{...data,status:'queued'});
     cdsEventsBus.publish('release.failed',data);
     cdsEventsBus.publish('release.started',{...data,rollbackOf:'private-release'});
-    cdsEventsBus.publish('release.rolled-back',data);
+    cdsEventsBus.publish('release.rolled-back',{...data,status:'rollback_success'});
     await stop!();
     const file = readFileSync(join(dir,'cds-changes.jsonl'),'utf8');
     expect(file).not.toContain('private');
