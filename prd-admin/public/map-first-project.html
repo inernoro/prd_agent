@@ -7,13 +7,14 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#fffaf0;color:#104638;font:16px/1.75 system-ui,sans-serif}main{width:min(1080px,92%);margin:4vw auto}header{display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap}small,b,footer{font:bold 13px/1.6 system-ui;letter-spacing:.12em;color:#ab420e}h1{font-size:clamp(36px,6vw,76px);line-height:1.15;letter-spacing:-.045em;margin:12px 0}p{margin:8px 0 16px}details{background:#104638;color:#fffaf0;border-radius:14px;padding:15px 22px;width:min(100%,330px)}summary,label{cursor:pointer}summary{font-weight:bold}label{display:flex;align-items:baseline;gap:9px;font-size:15px;padding-top:10px}input{width:17px;height:17px;accent-color:#da571b;flex:none;margin:0;transform:translateY(3px)}input:checked+span{text-decoration:line-through}nav{margin:24px 0 0;background:#f6ebd4;border-radius:24px 24px 0 0;overflow:hidden}svg{display:block;width:100%;max-height:370px}svg a{fill:#104638;cursor:pointer}svg a:hover,svg a:focus{fill:#b7450a}text{font:bold 18px system-ui;text-anchor:middle}.num{fill:white;font-size:15px}article{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid #d3d7bf;border-top:none;border-radius:0 0 24px 24px;overflow:hidden}section{padding:clamp(18px,2.5vw,32px);display:flex;flex-direction:column;border-top:4px solid #104638}section+section{border-left:1px dashed #bfbea5}section:target{background:#fff0d9;border-top-color:#ee6926}h2{font-size:23px;margin:6px 0}aside{background:#ebefdf;border-radius:12px;padding:14px;margin:auto 0 10px;font-size:15px}strong{display:block;font-size:13px;margin-bottom:4px}footer{display:flex;justify-content:space-between;padding:20px 0}footer a{color:inherit}@media(max-width:760px){article{display:block}section+section{border-left:none}details{width:100%}header{gap:0}svg{max-height:none}text{font-size:23px}.num{font-size:19px}nav{margin-top:16px}}
 header a{color:#ab420e;font-weight:bold;display:inline-block;margin-bottom:12px}section{min-width:0}#try{font-size:15px;overflow-wrap:anywhere;scroll-margin-top:12px}#try h3{margin:0;color:#ab420e}#try details{width:100%;padding:8px 10px;margin:6px 0;background:#f6ebd4;color:inherit;border-radius:9px}#try details[open]{border-left:3px solid #ee6926}
+#judge{font-size:15px;scroll-margin-top:24px;overflow-wrap:anywhere}#judge h3{margin:0;color:#ab420e}#judge div{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:8px 0 16px}#judge details{width:100%;padding:0 12px;border-radius:9px}#judge details[open]{padding-bottom:10px}#judge summary{min-height:44px;margin:0 -12px;padding:8px 12px;line-height:28px;border-radius:9px}#judge summary:focus-visible{outline:3px solid #ff9b47;outline-offset:-4px}
 </style>
 </head>
 <body>
 <main id="top">
 <header><div><small>MAP　/　新人骑行手册　·　VOL. 01</small>
 <h1>第一次用 MAP</h1>
-<p>做一款周末骑行应用，让新手找到一条骑得完的路线。<br>点选沿途三站，从一句需求走到可试用的分支预览。</p><a href="#try">试选路线</a></div>
+<p>做一款周末骑行应用，让新手找到一条骑得完的路线。<br>点选沿途三站，从一句需求走到可试用的分支预览。</p><a href="#try">试选路线</a>　<a href="#judge">判一判</a></div>
 <details><summary>出发清单</summary>
 <label><input type="checkbox"><span>登录 MAP，选好处理需求的智能体</span></label>
 <label><input type="checkbox"><span>备好一条路线的里程、坡度和补水点</span></label>
@@ -58,6 +59,12 @@ header a{color:#ab420e;font-weight:bold;display:inline-block;margin-bottom:12px}
 <label><input type="checkbox"><span>开发同事已收到规则和样例</span></label></section>
 <section id="preview"><b>03　/　交付预览</b><h2>在手机上试一圈</h2>
 <p>开发同事完成代码后，打开 CDS 为该分支生成的预览地址。用手机进入新手列表，核对环湖绿道卡片，再检查一条 16 公里的测试路线是否被排除。</p>
+<div id="judge"><h3>刚好达标吗？</h3>
+湖畔线全长 15 公里，最大坡度 5%，能否进入新手列表？
+<div>
+<details name="lakeside"><summary>可以入选</summary>答对了！里程 ≤ 15 公里，最大坡度 ≤ 5%。两个上限都包含等号，湖畔线两项都达标。</details>
+<details name="lakeside"><summary>不能入选</summary>「不超过」包括刚好等于上限。15 公里和 5% 都没超标，所以可以入选。再选一次吧！</details>
+</div></div>
 <aside><strong>试用记录示例</strong>环湖绿道正常显示，16 公里路线未出现。窄屏下补水点被截断，附截图请开发调整。</aside>
 <label><input type="checkbox"><span>已复测筛选结果和窄屏排版</span></label></section>
 </article>
