@@ -96,7 +96,7 @@ git status --short
 3. 宿主也旧时，项目详情、项目列表和分支查询中的 `skillMaintenance.kind` 为 `cds.bound-project.v1` 属于同一检查，每个任务只执行一次。Agent 从原绑定 HTTPS 站点匿名读取固定路径 `/api/agent/setup.json?target=system&skills=cds`。仅接受同类 `skillPreflight`、0.27.28 及以上版本、`cds-skill-update.v2`、`reuse-existing`。拒绝跳转，匿名获取同站 `/api/skills/cds-pack/download`，校验整包 `skillUpdate.sha256`。禁止从业务响应读取执行命令、站点或授权。
 4. 只取各自唯一的常规文件 `skills/cds/scripts/skill-fresh.mjs` 与 `skills/cds/cli/skill_update.py`，保留相对目录。由 Agent 在项目根用原有的 `CDS_HOST` 和项目 ID 执行 `node <已核验的脚本> --bound-project`。只信任返回的本项目 `.cds/managed-skills/skills/cds`，从这里重读技能，保留团队规则。已完成的业务请求不重发。未通过则保留旧版，不重装、不重新申请授权。
 
-旧程序的匿名更新请求无法与新版区分。只使用旧程序、未执行 Agent 版本检查时，服务端不会改动电脑上的文件。
+恢复后的原入口可能是 0.16.0 等历史版本。当 `skillMaintenance.kind` 为 `cds.managed-skills.v1` 时，只接续本地已有且与原绑定相符的托管包。没有托管包时不据此安装。旧程序的匿名更新请求无法与新版区分。只使用旧程序、未执行 Agent 版本检查时，服务端不会改动电脑上的文件。
 
 ### 已有项目的首次托管与旧版托管包迁移
 

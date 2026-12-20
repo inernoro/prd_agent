@@ -58,10 +58,10 @@ const updater = path.join(skillDir, 'cli', 'skill_update.py');
 const host = process.env.CDS_HOST;
 const project = process.env.CDS_PROJECT_ID;
 const rootDir = tryGit(process.cwd(), 'rev-parse', '--show-toplevel');
-function legacyWorkspace() {
+function boundWorkspace() {
   if (!rootDir || !host || existsSync(path.join(rootDir, 'cds/src/routes/bootstrap.ts'))) return false;
-  // An installed v2 helper already selects its own checkout. Only a trusted
-  // external host needs to take over from a workspace with a v1 receipt.
+  // Keep using the existing managed package after recovery restores the
+  // original vendor CLI. Never fetch the host checkout's main on its behalf.
   const roots = ['.cds/managed-skills', '.agents', '.claude'].map(dir => path.join(rootDir, dir, 'skills', 'cds'));
   if (roots.includes(skillDir)) return false;
   for (const dir of roots) {
@@ -70,12 +70,13 @@ function legacyWorkspace() {
     try {
       if (realpathSync(receipt) !== receipt || !statSync(receipt).isFile()) return false;
       const installed = JSON.parse(readFileSync(receipt, 'utf8'));
-      return /^0\.27\.2[45]$/.test(installed.version) && !installed.updateProtocol;
+      return (dir === roots[0] && installed.updateProtocol === 'cds-skill-update.v2')
+        || (/^0\.27\.2[45]$/.test(installed.version) && !installed.updateProtocol);
     } catch { return false; }
   }
   return false;
 }
-const bound = (process.argv.length === 3 && process.argv[2] === '--bound-project') || legacyWorkspace();
+const bound = (process.argv.length === 3 && process.argv[2] === '--bound-project') || boundWorkspace();
 if (bound) {
   if (process.env.CDSCLI_NO_AUTO_UPDATE) say(0, '已关闭自动更新。', { reason: 'disabled', fresh: false });
   if (!host || !rootDir || !existsSync(updater)) {

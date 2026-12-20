@@ -439,7 +439,9 @@ def test_slash_cds_pinned_v25_to_current(legacy_project, releases, monkeypatch, 
     assert git_snapshot() == (site.before if case == "clean" else before)
     assert (site.root / "notes.txt").read_text() == "untracked"
     previous = marker.stat().st_mtime_ns
-    projects(site, live)
+    second = json.loads(run("node", SOURCE / "scripts/skill-fresh.mjs").stdout.splitlines()[0])
+    assert second["fresh"] and not second.get("updated")
+    projects(site, Path(second["skillDir"]).parent)
     assert site.requests[-1] == ("/api/projects", KEY, TASK_VERSION)
     assert marker.stat().st_mtime_ns == previous
     assert git_snapshot() == (site.before if case == "clean" else before)

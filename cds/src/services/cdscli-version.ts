@@ -40,7 +40,18 @@ export function clearBundledCdsCliVersionCache(): void {
 // The Agent resolves only the *local* binding and the public v2 manifest.
 export function legacySkillPreflight(req: { headers: Record<string, unknown> }) {
   const caller = req.headers['x-cdscli-version'];
-  if (typeof caller !== 'string' || !/^0\.27\.2[45]$/.test(caller) || !isMachineCaller(req)) return undefined;
+  if (typeof caller !== 'string' || !isMachineCaller(req)) return undefined;
+  const match = /^0\.(1[2-9]|2[0-7])\.(0|[1-9]\d{0,7})$/.exec(caller);
+  if (!match || (match[1] === '27' && Number(match[2]) > 25)) return undefined;
+  // Recovery intentionally restores an older vendor CLI. On its next call
+  // point the Agent at the existing managed runtime, never re-onboard it.
+  if (match[1] !== '27' || Number(match[2]) < 24) {
+    return {
+      kind: 'cds.managed-skills.v1', scope: 'existing-managed',
+      skillsRoot: '.cds/managed-skills/skills',
+      hint: '本项目若已有同站同项目的托管包，/cds 优先用它做日常版本检查并读取技能。保留旧入口，不重复业务操作。只读或关闭更新时跳过维护。',
+    } as const;
+  }
   return {
     kind: 'cds.bound-project.v1',
     discovery: '/api/agent/setup.json?target=system&skills=cds',
