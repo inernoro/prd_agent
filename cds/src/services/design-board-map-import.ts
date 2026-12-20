@@ -3,7 +3,7 @@ import dns from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
-import { computeNextGridFramePosition, type DesignBoardEntry, type DesignBoardFrame } from '../shared/design-board.js';
+import type { DesignBoardEntry } from '../shared/design-board.js';
 import type { DesignBoardService } from './design-board.js';
 import type { DesignActor } from './design-workspace.js';
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
@@ -16,6 +16,7 @@ const DEFAULT_UPSTREAM_TIMEOUT_MS = 12_000;
 const AUDIT_SOURCE = 'map-webpage-import-audit';
 const AUDIT_ACTION = 'design.board.map.response';
 const SNAPSHOT_MAX_BYTES = 3072;
+const RAW_BODY_PREVIEW_MAX_BYTES = 512;
 const SECRET_LEAK_PATTERN =
   /(?:\bAI_ACCESS_KEY\s*=\s*\S+|\bcds[pu]_[A-Za-z0-9_-]{12,}|\bghp_[A-Za-z0-9]{20,}|\bsk-(?:ant|proj|ak)-[A-Za-z0-9_-]{12,})/i;
 
@@ -152,12 +153,48 @@ function redactDiagnosticText(value: string, secrets: readonly string[]): string
     }
   }
   return maskSecrets(out, { mask: true })
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [redacted]')
+    .replace(/\b(?:Set-Cookie|Cookie)\s*:\s*[^\r\n;]+/gi, 'Cookie: [redacted]')
     .replace(/\bsk-ak-[A-Za-z0-9_-]+/gi, 'sk-ak-[redacted]')
     .replace(/\/s\/wp\/[A-Za-z0-9_-]+/gi, '/s/wp/[token]')
     .replace(/\/shares\/view\/[A-Za-z0-9_-]+/gi, '/shares/view/[token]')
-    .replace(/([?&](?:password|token|key|secret|signature)=)[^&\s]+/gi, '$1[redacted]')
+    .replace(/([?&](?:password|token|key|secret|signature)=)[^&\s"'<>]+/gi, '$1[redacted]')
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]')
     .replace(/\b\+?\d[\d ()-]{8,}\d\b/g, '[phone]');
+}
+
+function buildSanitizedRawBodyPreview(
+  rawText: string | undefined,
+  secrets: readonly string[],
+): { preview: string | null; previewTruncated: boolean } {
+  if (rawText === undefined) return { preview: null, previewTruncated: false };
+  const sanitized = redactDiagnosticText(rawText, secrets)
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const buf = Buffer.from(sanitized, 'utf8');
+  if (buf.length <= RAW_BODY_PREVIEW_MAX_BYTES) {
+    return { preview: sanitized, previewTruncated: false };
+  }
+  return {
+    preview: buf.subarray(0, RAW_BODY_PREVIEW_MAX_BYTES).toString('utf8').replace(/\uFFFD+$/, ''),
+    previewTruncated: true,
+  };
+}
+
+function validateExplicitSiteIds(raw: unknown): string[] {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 8) {
+    rejectPlanning(400, 'invalid_site_ids', '请勾选 1 至 8 个要导入画板的 MAP 托管网页');
+  }
+  const siteIds: string[] = [];
+  for (const item of raw as unknown[]) {
+    const trimmed = typeof item === 'string' ? item.trim() : '';
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(trimmed)) {
+      rejectPlanning(400, 'invalid_site_ids', '所选 MAP 托管网页标识格式无效，未导入任何画面');
+    }
+    siteIds.push(trimmed);
+  }
+  return siteIds;
 }
 
 function redactTargetUrl(rawUrl: string, secrets: readonly string[]): string {
@@ -774,16 +811,36 @@ export class DesignBoardMapImportService {
       clearTimeout(timer);
       const endedAt = new Date().toISOString();
       const durationMs = Math.max(0, Date.now() - startedMs);
+      const isUnparseableBody =
+        responseReceived && (parseState === 'json-parse-failed' || parseState === 'json-non-object');
+      const rawPreviewInfo = isUnparseableBody
+        ? buildSanitizedRawBodyPreview(rawText, params.secrets)
+        : { preview: null, previewTruncated: false };
       const safeSnapshotObj = {
         upstreamSuccess,
         upstreamCode,
         upstreamMessage,
         fieldDiagnostics,
+        ...(isUnparseableBody
+          ? {
+              rawBodyPreview: rawPreviewInfo.preview,
+              rawBodyPreviewTruncated: rawPreviewInfo.previewTruncated,
+              rawBodyPreviewMaxBytes: RAW_BODY_PREVIEW_MAX_BYTES,
+            }
+          : {}),
       };
       const snapshotJson = JSON.stringify(safeSnapshotObj);
       const snapBytes = Buffer.from(snapshotJson, 'utf8');
-      const truncated =
-        snapBytes.length > SNAPSHOT_MAX_BYTES || (rawBytes !== null && rawBytes > SNAPSHOT_MAX_BYTES);
+      const truncated = isUnparseableBody
+        ? snapBytes.length > SNAPSHOT_MAX_BYTES || rawPreviewInfo.previewTruncated
+        : snapBytes.length > SNAPSHOT_MAX_BYTES || (rawBytes !== null && rawBytes > SNAPSHOT_MAX_BYTES);
+      const omissionReason = !responseReceived
+        ? 'no upstream response received due to network/timeout failure'
+        : isUnparseableBody
+          ? rawPreviewInfo.previewTruncated
+            ? `non-JSON upstream response redacted and truncated to ${RAW_BODY_PREVIEW_MAX_BYTES} UTF-8 bytes in rawBodyPreview; full payload sha256 retained`
+            : `non-JSON upstream response redacted and retained in full within ${RAW_BODY_PREVIEW_MAX_BYTES} UTF-8 byte rawBodyPreview; full payload sha256 retained`
+          : 'HTML content, tokens, passwords and user documents omitted; status, upstream business code, field states and sha256 retained';
       const details: Record<string, unknown> = {
         projectId: params.projectId,
         businessRequestId: params.businessRequestId,
@@ -807,10 +864,15 @@ export class DesignBoardMapImportService {
         originalBytes: rawBytes,
         responseSha256: rawText !== undefined ? createHash('sha256').update(rawText).digest('hex') : null,
         snapshot: snapBytes.subarray(0, SNAPSHOT_MAX_BYTES).toString('utf8'),
+        ...(isUnparseableBody
+          ? {
+              rawBodyPreview: rawPreviewInfo.preview,
+              rawBodyPreviewTruncated: rawPreviewInfo.previewTruncated,
+              rawBodyPreviewMaxBytes: RAW_BODY_PREVIEW_MAX_BYTES,
+            }
+          : {}),
         truncated,
-        omissionReason: !responseReceived
-          ? 'no upstream response received due to network/timeout failure'
-          : 'HTML content, tokens, passwords and user documents omitted; status, upstream business code, field states and sha256 retained',
+        omissionReason,
         fieldDiagnostics,
         parseState,
         localDecision,
@@ -1050,6 +1112,8 @@ export class DesignBoardMapImportService {
                 mapOrigin: body.mapOrigin ?? null,
                 shareUrl: body.shareUrl ?? body.shareToken ?? null,
                 siteIds: body.siteIds ?? null,
+                titlesById: body.titlesById ?? null,
+                urlsById: body.urlsById ?? null,
               }),
             )
             .digest('hex')
@@ -1062,35 +1126,25 @@ export class DesignBoardMapImportService {
           }
           return { ...structuredClone(cached.response), reused: true };
         }
-        const persisted = await boardService.findPersistedRequestReceipt(
+        const persisted = await boardService.findPersistedMapImportReceipt(
           projectId,
           actor,
           explicitReqId,
           `map-import:${payloadFingerprint}`,
         );
         if (persisted) {
-          const requestedCount =
-            Array.isArray(body.siteIds) && body.siteIds.length > 0 ? Math.min(8, body.siteIds.length) : 1;
-          const tailFrames = persisted.board.frames.slice(-requestedCount).map(f => ({
-            code: f.code,
-            title: f.title,
-            file: f.file,
-            width: f.width,
-            height: f.height,
-            html: f.html ?? '',
-          }));
           return {
             projectId,
             reused: true,
-            importedCount: tailFrames.length,
-            frames: tailFrames,
+            importedCount: persisted.frames.length,
+            frames: persisted.frames,
             board: persisted.board,
           };
         }
       }
       const targetBoardId = typeof body.boardId === 'string' && body.boardId.trim() ? body.boardId.trim() : '';
       const precheckedBoard = targetBoardId ? await boardService.get(projectId, actor, targetBoardId) : undefined;
-      const frames: ImportedMapFrameDraft[] = [];
+      let frames: ImportedMapFrameDraft[] = [];
       let attemptSeq = 0;
 
       if (action === 'import-pages') {
@@ -1102,13 +1156,7 @@ export class DesignBoardMapImportService {
         if (!apiKey || !apiKey.startsWith('sk-ak-')) {
           rejectPlanning(400, 'invalid_map_api_key', '请输入以 sk-ak- 开头的 MAP 智能体密钥');
         }
-        const rawIds = Array.isArray(body.siteIds) ? body.siteIds : [];
-        const siteIds = rawIds
-          .filter((id): id is string => typeof id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(id.trim()))
-          .map(id => id.trim());
-        if (!siteIds.length || siteIds.length > 8) {
-          rejectPlanning(400, 'invalid_site_ids', '请勾选 1 至 8 个要导入画板的 MAP 托管网页');
-        }
+        const siteIds = validateExplicitSiteIds(body.siteIds);
         if (precheckedBoard && precheckedBoard.frames.length + siteIds.length > 40) {
           rejectPlanning(422, 'board_too_many_frames', '导入后画面总数超出单张画板 40 帧上限，未写入任何画面');
         }
@@ -1205,11 +1253,9 @@ export class DesignBoardMapImportService {
         const password = typeof body.password === 'string' && body.password.trim() ? body.password.trim() : '';
 
         let targets: Array<{ siteId?: string; title?: string }> = [];
-        if (Array.isArray(body.siteIds) && body.siteIds.length > 0) {
-          targets = body.siteIds
-            .filter((id): id is string => typeof id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(id.trim()))
-            .slice(0, 8)
-            .map(siteId => ({ siteId: siteId.trim() }));
+        if (body.siteIds !== undefined && body.siteIds !== null) {
+          const validatedIds = validateExplicitSiteIds(body.siteIds);
+          targets = validatedIds.map(siteId => ({ siteId }));
         } else {
           const viewUrl = new URL(`/api/web-pages/shares/view/${encodeURIComponent(token)}`, originUrl);
           if (password) viewUrl.searchParams.set('password', password);
@@ -1301,63 +1347,21 @@ export class DesignBoardMapImportService {
       }
 
       let updatedBoard: DesignBoardEntry | undefined;
+      let reusedFromStore = false;
       if (targetBoardId) {
-        const currentBoard = await boardService.get(projectId, actor, targetBoardId);
-        if (currentBoard.frames.length + frames.length > 40) {
-          rejectPlanning(422, 'board_too_many_frames', '导入后画面总数超出单张画板 40 帧上限，未写入任何画面');
-        }
-        const existingCodes = new Set(currentBoard.frames.map(f => f.code.toLowerCase()));
-        const existingIds = new Set(currentBoard.frames.map(f => f.id));
-        const hasLinkedNotes = Boolean(currentBoard.notes?.some(n => n.linkedFrameId));
-        const isGrid = (currentBoard.defaultLayout ?? 'grid') === 'grid';
-        const accumulated: DesignBoardFrame[] = [...currentBoard.frames];
-
-        for (const frame of frames) {
-          let code = frame.code;
-          let seq = 1;
-          while (existingCodes.has(code.toLowerCase())) {
-            seq += 1;
-            code = `M${currentBoard.frames.length + seq}`;
-          }
-          existingCodes.add(code.toLowerCase());
-
-          let id = `frame-${code.toLowerCase().replace(/[^a-z0-9_-]/g, '') || randomUUID().slice(0, 6)}`;
-          while (existingIds.has(id)) {
-            id = `frame-${randomUUID().slice(0, 8)}`;
-          }
-          existingIds.add(id);
-
-          const maxX = accumulated.reduce((acc, f) => Math.max(acc, f.x + f.width), 8);
-          const nextPos = isGrid
-            ? computeNextGridFramePosition(accumulated, { width: frame.width, height: frame.height }, hasLinkedNotes)
-            : {
-                x: accumulated.length ? maxX + 28 : 40,
-                y: accumulated[0]?.y ?? 56,
-              };
-          accumulated.push({
-            id,
-            code,
-            title: frame.title,
-            file: frame.file,
-            x: nextPos.x,
-            y: nextPos.y,
-            width: frame.width,
-            height: frame.height,
-            html: frame.html,
-          });
-        }
-
-        const saved = await boardService.update(projectId, actor, currentBoard.id, {
+        const saved = await boardService.appendImportedMapFrames(projectId, actor, targetBoardId, {
           requestId: businessRequestId,
-          ...(payloadFingerprint ? { __persistedFingerprint: `map-import:${payloadFingerprint}` } : {}),
-          expectedRevision: currentBoard.revision ?? 1,
-          frames: accumulated,
+          ...(payloadFingerprint ? { fingerprint: `map-import:${payloadFingerprint}` } : {}),
+          drafts: frames,
         });
         updatedBoard = saved.board;
+        frames = saved.frames;
+        reusedFromStore = saved.reused;
       }
 
       const responsePayload: Record<string, unknown> = {
         projectId,
+        ...(reusedFromStore ? { reused: true } : {}),
         importedCount: frames.length,
         frames,
         ...(updatedBoard ? { board: updatedBoard } : {}),

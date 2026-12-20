@@ -2873,6 +2873,37 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         },
       });
     });
+    mockMapApp.get('/api/web-pages/shares/view/multi-share-tok', (_req, res) => {
+      res.json({
+        success: true,
+        data: {
+          title: 'MAP 多页分享合集',
+          shareType: 'collection',
+          sites: [
+            { id: 'multi-a', title: '多页分享 A' },
+            { id: 'multi-b', title: '多页分享 B' },
+          ],
+        },
+      });
+    });
+    mockMapApp.get('/api/web-pages/shares/view/multi-share-tok/content', (req, res) => {
+      const siteId = String(req.query.siteId || 'multi-a');
+      res.json({
+        success: true,
+        data: {
+          siteId,
+          title: siteId === 'multi-b' ? '多页分享 B' : '多页分享 A',
+          contentType: 'text/html',
+          html: `<!doctype html><html><body><main>MULTI_SHARE_${siteId.toUpperCase()}_HTML</main></body></html>`,
+        },
+      });
+    });
+    mockMapApp.get('/api/web-pages/shares/view/gateway-bad-html', (_req, res) => {
+      res
+        .status(502)
+        .type('text/html')
+        .send('<html><body>502 Bad Gateway: Gateway route not configured (Bearer secret-gw-token-999)</body></html>');
+    });
     mockMapApp.get('/api/web-pages/shares/view/:token', (req, res) => {
       if (req.params.token !== secretShareToken || req.query.password !== 'pass888') {
         res.status(403).json({ success: false, error: { code: 'INVALID_PASSWORD', message: '提取码错误' } });
@@ -3209,6 +3240,117 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       const wsAfterRecreate = await workspaceService.workspace(projectId, inernoroSteward);
       expect(wsAfterRecreate.libraryOrganization?.folders).toContain('智能体归档前目录');
       expect(wsAfterRecreate.libraryOrganization?.folderAliases?.['智能体归档前目录']).toBeUndefined();
+
+      // Multi-page share import without siteIds replayed across shared store instances recovers exact original frames even after later board edits
+      const sharedStore = new InMemoryBoardRevisionStore();
+      const boardSvcA = new DesignBoardService(sharedStore);
+      const boardSvcB = new DesignBoardService(sharedStore);
+      const importerA = new DesignBoardMapImportService({ auditSink: mapAuditSink, allowLocalHttp: true });
+      const importerB = new DesignBoardMapImportService({ auditSink: mapAuditSink, allowLocalHttp: true });
+      const multiTargetBoard = (
+        await boardSvcA.create(projectId, inernoroSteward, {
+          title: '跨实例多页分享回执验证画板',
+        })
+      ).board;
+      const firstMultiImport = await importerA.execute(projectId, inernoroSteward, boardSvcA, {
+        requestId: 'req-multi-share-replay-1',
+        action: 'import-share',
+        shareUrl: `${mockMapOrigin}/s/wp/multi-share-tok`,
+        boardId: multiTargetBoard.id,
+      });
+      expect(firstMultiImport.importedCount).toBe(2);
+      expect((firstMultiImport.frames as Array<{ html: string }>).map(f => f.html)).toEqual([
+        expect.stringContaining('MULTI_SHARE_MULTI-A_HTML'),
+        expect.stringContaining('MULTI_SHARE_MULTI-B_HTML'),
+      ]);
+      // Append an unrelated frame C afterwards on boardSvcA
+      await boardSvcA.upsertFrame(projectId, inernoroSteward, multiTargetBoard.id, {
+        code: '9z',
+        title: '后续追加无关画面',
+        html: '<main>UNRELATED_LATER_FRAME</main>',
+      });
+      // Replay exact same multi-page share import on cold second instance (boardSvcB + importerB)
+      const replayedMultiImport = await importerB.execute(projectId, inernoroSteward, boardSvcB, {
+        requestId: 'req-multi-share-replay-1',
+        action: 'import-share',
+        shareUrl: `${mockMapOrigin}/s/wp/multi-share-tok`,
+        boardId: multiTargetBoard.id,
+      });
+      expect(replayedMultiImport.reused).toBe(true);
+      expect(replayedMultiImport.importedCount).toBe(2);
+      const replayedMultiFrames = replayedMultiImport.frames as Array<{ html: string; sourceSiteId?: string }>;
+      expect(replayedMultiFrames).toHaveLength(2);
+      expect(replayedMultiFrames.map(f => f.sourceSiteId)).toEqual(['multi-a', 'multi-b']);
+      expect(replayedMultiFrames[0]!.html).toContain('MULTI_SHARE_MULTI-A_HTML');
+      expect(replayedMultiFrames[1]!.html).toContain('MULTI_SHARE_MULTI-B_HTML');
+      expect(JSON.stringify(replayedMultiFrames)).not.toContain('UNRELATED_LATER_FRAME');
+
+      // Client-supplied __persistedFingerprint cannot bypass update requestId conflict detection nor collide with map-import namespace
+      await boardSvcA.update(projectId, inernoroSteward, multiTargetBoard.id, {
+        requestId: 'req-multi-share-replay-1',
+        title: '同 requestId 但属于普通画板更新命名空间',
+        __persistedFingerprint: 'spoofed-fp',
+      });
+      await expect(
+        boardSvcA.update(projectId, inernoroSteward, multiTargetBoard.id, {
+          requestId: 'req-multi-share-replay-1',
+          title: '篡改标题企图伪造指纹绕过冲突校验',
+          __persistedFingerprint: 'spoofed-fp',
+        }),
+      ).rejects.toMatchObject({ status: 409, code: 'board_request_conflict' });
+
+      // Invalid or >8 siteIds in import-pages and import-share reject cleanly with 400 invalid_site_ids without partial import or board rewrite
+      const revBeforeInvalid = (await boardSvcA.get(projectId, inernoroSteward, multiTargetBoard.id)).revision;
+      await expect(
+        importerA.execute(projectId, inernoroSteward, boardSvcA, {
+          action: 'import-pages',
+          mapOrigin: mockMapOrigin,
+          apiKey: secretMapKey,
+          siteIds: ['site-proto-01', '../bad-id'],
+          boardId: multiTargetBoard.id,
+        }),
+      ).rejects.toMatchObject({ status: 400, code: 'invalid_site_ids' });
+      await expect(
+        importerA.execute(projectId, inernoroSteward, boardSvcA, {
+          action: 'import-share',
+          shareUrl: `${mockMapOrigin}/s/wp/multi-share-tok`,
+          siteIds: ['../bad-id'],
+          boardId: multiTargetBoard.id,
+        }),
+      ).rejects.toMatchObject({ status: 400, code: 'invalid_site_ids' });
+      await expect(
+        importerA.execute(projectId, inernoroSteward, boardSvcA, {
+          action: 'import-share',
+          shareUrl: `${mockMapOrigin}/s/wp/multi-share-tok`,
+          siteIds: ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9'],
+          boardId: multiTargetBoard.id,
+        }),
+      ).rejects.toMatchObject({ status: 400, code: 'invalid_site_ids' });
+      expect((await boardSvcA.get(projectId, inernoroSteward, multiTargetBoard.id)).revision).toBe(revBeforeInvalid);
+
+      // Non-JSON 502 HTML upstream error preserves sanitized bounded rawBodyPreview in audit sink
+      await expect(
+        importerA.execute(projectId, inernoroSteward, boardSvcA, {
+          requestId: 'req-gw-502-html',
+          action: 'inspect-share',
+          shareUrl: `${mockMapOrigin}/s/wp/gateway-bad-html`,
+        }),
+      ).rejects.toMatchObject({ status: 502, code: 'map_invalid_response' });
+      const gwAuditRows = await mapAuditSink.findRecent({
+        projectId,
+        source: 'map-webpage-import-audit',
+        limit: 5,
+      });
+      const gwHtmlAudit = gwAuditRows.find(
+        r => (r.details as Record<string, unknown>)?.businessRequestId === 'req-gw-502-html',
+      );
+      expect(gwHtmlAudit).toBeDefined();
+      const gwDetails = gwHtmlAudit!.details as Record<string, unknown>;
+      expect(gwDetails.parseState).toBe('json-parse-failed');
+      expect(String(gwDetails.rawBodyPreview)).toContain('Gateway route not configured');
+      expect(String(gwDetails.rawBodyPreview)).toMatch(/Bearer (?:\*\*\*\[masked\]\*\*\*|\[redacted\])/);
+      expect(String(gwDetails.rawBodyPreview)).not.toContain('secret-gw-token-999');
+      expect(String(gwDetails.snapshot)).toContain('Gateway route not configured');
     } finally {
       await new Promise<void>(resolve => mockMapServer.close(() => resolve()));
     }

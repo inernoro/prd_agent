@@ -73,6 +73,12 @@ const SECRET_LEAK_PATTERN =
 
 export type DesignBoardExportFormat = 'dc-html' | 'canvas' | 'tokens' | 'zip' | 'png' | 'pdf';
 
+export type DesignBoardImportedFrameReceiptMeta = {
+  frameId: string;
+  draftCode: string;
+  sourceSiteId?: string;
+};
+
 export type DesignBoardReceiptResult = {
   type: string;
   boardId: string;
@@ -83,6 +89,8 @@ export type DesignBoardReceiptResult = {
   handoffRevision?: number;
   version?: number;
   rolledBackToVersion?: number;
+  commitRevision?: number;
+  importedFrames?: DesignBoardImportedFrameReceiptMeta[];
 };
 
 type PendingBriefPromotion = {
@@ -1025,6 +1033,10 @@ export class DesignBoardService {
       deletedBoardId?: string;
       pendingBriefPromotion?: PendingBriefPromotion;
     },
+    options?: {
+      requestNamespace?: string;
+      fingerprintOverride?: string;
+    },
   ): Promise<{
     projectId: string;
     reused: boolean;
@@ -1036,14 +1048,9 @@ export class DesignBoardService {
       typeof rawRequestId === 'string' && rawRequestId.trim()
         ? rawRequestId.trim().slice(0, 120)
         : randomUUID();
-    const requestKey = `${actor.id}:${requestId}`;
-    const fingerprint =
-      typeof payload === 'object' &&
-      payload !== null &&
-      typeof (payload as Record<string, unknown>).__persistedFingerprint === 'string' &&
-      (payload as Record<string, unknown>).__persistedFingerprint
-        ? String((payload as Record<string, unknown>).__persistedFingerprint)
-        : fingerprintPayload(payload);
+    const namespacePrefix = options?.requestNamespace ? `${options.requestNamespace}:` : '';
+    const requestKey = `${namespacePrefix}${actor.id}:${requestId}`;
+    const fingerprint = options?.fingerprintOverride ?? fingerprintPayload(payload);
 
     for (let attempt = 0; attempt < 8; attempt++) {
       const state = await this.load(projectId);
@@ -1439,26 +1446,233 @@ export class DesignBoardService {
     return { ...receipt, board: receipt.board! };
   }
 
-  async findPersistedRequestReceipt(
+  private async readHistoricalCommitSnapshot(
+    projectId: string,
+    commitRevision: number | undefined,
+  ): Promise<DesignBoardEntry | undefined> {
+    if (!commitRevision || !Number.isSafeInteger(commitRevision) || commitRevision < 1) {
+      return undefined;
+    }
+    let commit: DesignBoardCommit | undefined;
+    if (this.store.forEachRevision) {
+      await this.store.forEachRevision(projectId, commitRevision - 1, commitRevision, row => {
+        commit = row;
+      });
+    } else {
+      commit = (await this.store.read(projectId, commitRevision - 1)).find(
+        row => row.revision === commitRevision,
+      );
+    }
+    return commit?.board;
+  }
+
+  private async reconstructMapImportReceipt(
+    projectId: string,
+    actor: DesignActor,
+    state: BoardProjectState,
+    result: DesignBoardReceiptResult,
+    knownDesigns?: DesignEntry[],
+  ): Promise<{
+    board: DesignBoardEntry;
+    frames: Array<{
+      code: string;
+      title: string;
+      file: string;
+      width: number;
+      height: number;
+      html: string;
+      sourceSiteId?: string;
+    }>;
+  } | null> {
+    const historicalBoard = await this.readHistoricalCommitSnapshot(projectId, result.commitRevision);
+    const snapshotBoard = historicalBoard ?? state.boards.get(result.boardId);
+    if (!snapshotBoard) return null;
+    const designs =
+      knownDesigns ?? (this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : []);
+    const board = attachBoardDesignReferences([sanitizeBoardForClient(snapshotBoard)], designs)[0]!;
+    const metaList = result.importedFrames ?? [];
+    const byId = new Map(snapshotBoard.frames.map(f => [f.id, f]));
+    const frames = metaList
+      .map(meta => {
+        const savedFrame = byId.get(meta.frameId);
+        if (!savedFrame) return null;
+        return {
+          code: meta.draftCode,
+          title: savedFrame.title,
+          file: savedFrame.file,
+          width: savedFrame.width,
+          height: savedFrame.height,
+          html: savedFrame.html ?? '',
+          ...(meta.sourceSiteId ? { sourceSiteId: meta.sourceSiteId } : {}),
+        };
+      })
+      .filter((f): f is NonNullable<typeof f> => f !== null);
+    return { board, frames };
+  }
+
+  async findPersistedMapImportReceipt(
     projectId: string,
     actor: DesignActor,
     rawRequestId: string,
     expectedFingerprint: string,
-  ): Promise<{ board: DesignBoardEntry; result: DesignBoardReceiptResult } | null> {
+  ): Promise<{
+    board: DesignBoardEntry;
+    frames: Array<{
+      code: string;
+      title: string;
+      file: string;
+      width: number;
+      height: number;
+      html: string;
+      sourceSiteId?: string;
+    }>;
+  } | null> {
     requireRead(actor);
     const requestId = rawRequestId.trim().slice(0, 120);
     if (!requestId) return null;
     const state = await this.load(projectId);
-    const prior = state.requests.get(`${actor.id}:${requestId}`);
+    const prior = state.requests.get(`map-import:${actor.id}:${requestId}`);
     if (!prior) return null;
     if (prior.fingerprint !== expectedFingerprint) {
-      rejectPlanning(409, 'board_request_conflict', '同一 requestId 不能用于不同画板写入参数');
+      rejectPlanning(409, 'board_request_conflict', '同一 requestId 不能用于不同的 MAP 导入请求参数');
     }
-    const savedBoard = state.boards.get(prior.result.boardId);
-    if (!savedBoard) return null;
+    return this.reconstructMapImportReceipt(projectId, actor, state, prior.result);
+  }
+
+  async appendImportedMapFrames(
+    projectId: string,
+    actor: DesignActor,
+    rawBoardId: unknown,
+    params: {
+      requestId?: string;
+      fingerprint?: string;
+      drafts: Array<{
+        code: string;
+        title: string;
+        file: string;
+        width: number;
+        height: number;
+        html: string;
+        sourceSiteId?: string;
+      }>;
+    },
+  ): Promise<{
+    reused: boolean;
+    board: DesignBoardEntry;
+    frames: Array<{
+      code: string;
+      title: string;
+      file: string;
+      width: number;
+      height: number;
+      html: string;
+      sourceSiteId?: string;
+    }>;
+  }> {
+    requireRead(actor);
+    const boardId = normalizeBoardId(rawBoardId);
     const knownDesigns = this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : [];
-    const board = attachBoardDesignReferences([sanitizeBoardForClient(savedBoard)], knownDesigns)[0]!;
-    return { board, result: prior.result };
+    const receipt = await this.mutate(
+      projectId,
+      actor,
+      params.requestId,
+      { op: 'map.import', boardId, drafts: params.drafts },
+      (state, now) => {
+        const existing = state.boards.get(boardId);
+        if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
+        const current = existing!;
+        requireBoardMutation(current, actor, knownDesigns);
+        if (current.frames.length + params.drafts.length > MAX_BOARD_FRAMES) {
+          rejectPlanning(422, 'board_too_many_frames', '导入后画面总数超出单张画板 40 帧上限，未写入任何画面');
+        }
+        const existingCodes = new Set(current.frames.map(f => f.code.toLowerCase()));
+        const existingIds = new Set(current.frames.map(f => f.id));
+        const hasLinkedNotes = Boolean(current.notes?.some(n => n.linkedFrameId));
+        const isGrid = (current.defaultLayout ?? 'grid') === 'grid';
+        const accumulated: DesignBoardFrame[] = current.frames.map(f => structuredClone(f));
+        const importedMeta: DesignBoardImportedFrameReceiptMeta[] = [];
+
+        for (const draft of params.drafts) {
+          let code = draft.code;
+          let seq = 1;
+          while (existingCodes.has(code.toLowerCase())) {
+            seq += 1;
+            code = `M${current.frames.length + seq}`;
+          }
+          existingCodes.add(code.toLowerCase());
+
+          let id = `frame-${code.toLowerCase().replace(/[^a-z0-9_-]/g, '') || randomUUID().slice(0, 6)}`;
+          while (existingIds.has(id)) {
+            id = `frame-${randomUUID().slice(0, 8)}`;
+          }
+          existingIds.add(id);
+
+          const maxX = accumulated.reduce((acc, f) => Math.max(acc, f.x + f.width), 8);
+          const nextPos = isGrid
+            ? computeNextGridFramePosition(accumulated, { width: draft.width, height: draft.height }, hasLinkedNotes)
+            : {
+                x: accumulated.length ? maxX + 28 : 40,
+                y: accumulated[0]?.y ?? 56,
+              };
+          const sanitized = sanitizeFrame(
+            {
+              id,
+              code,
+              title: draft.title,
+              file: draft.file,
+              x: nextPos.x,
+              y: nextPos.y,
+              width: draft.width,
+              height: draft.height,
+              html: draft.html,
+            },
+            accumulated.length,
+          );
+          accumulated.push(sanitized);
+          importedMeta.push({
+            frameId: sanitized.id,
+            draftCode: draft.code,
+            ...(draft.sourceSiteId ? { sourceSiteId: draft.sourceSiteId } : {}),
+          });
+        }
+
+        const commitRev = state.revision + 1;
+        const updated: DesignBoardEntry = {
+          ...current,
+          updatedAt: now,
+          revision: (current.revision ?? 1) + 1,
+          deviceHint: summarizeBoardDeviceHint(accumulated),
+          frames: accumulated,
+        };
+        return {
+          result: {
+            type: 'board.map.import',
+            boardId,
+            frameCount: accumulated.length,
+            commitRevision: commitRev,
+            importedFrames: importedMeta,
+          },
+          board: updated,
+        };
+      },
+      {
+        requestNamespace: 'map-import',
+        ...(params.fingerprint ? { fingerprintOverride: params.fingerprint } : {}),
+      },
+    );
+    if (receipt.reused) {
+      const state = await this.load(projectId);
+      const recovered = await this.reconstructMapImportReceipt(projectId, actor, state, receipt.result, knownDesigns);
+      if (recovered) {
+        return { reused: true, board: recovered.board, frames: recovered.frames };
+      }
+    }
+    const board = attachBoardDesignReferences([receipt.board!], knownDesigns)[0]!;
+    return {
+      reused: receipt.reused,
+      board,
+      frames: params.drafts.map(d => ({ ...d })),
+    };
   }
 
   async update(
