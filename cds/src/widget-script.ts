@@ -142,6 +142,7 @@ function widgetJavaScript(context: { id: string; name: string; sha: string; mode
   var BRIDGE_ENABLED=${context.bridge};
   var DEPLOY_MODE_LABEL=${context.mode};
   var HOSTED_CDS=${context.hosted};
+  var loginIssuer=document.currentScript?.dataset?.cdsLoginIssuer;
 
 ${v13HoleSource}
 ${v13PanelSource}
@@ -892,9 +893,22 @@ ${dialogSource}
     return null;
   }
 
-  // Only overlap public discovery with the app's bootstrap. Never speculate
-  // on a session, a ticket or the project's binding endpoint.
+  // An injected public origin can start one read during bootstrap. It cannot
+  // replace the page's own opt-in, the current session or the live binding.
   var loginDiscovery=null,loginPageActive=false,loginChecking=false,loginHintTimer;
+  function liveAuthority(){
+    if(typeof loginIssuer!=='string'||HOSTED_CDS||!onLoginPage()||document.hidden||
+      navigator.connection?.saveData||location.protocol!=='https:'||rejectedLoginReturn)return null;
+    var url=loginAuthority({enabled:true,sessionCheckUrl:loginIssuer+'/api/hosted-sso/panel/session'});
+    if(!url||url.origin!==loginIssuer||url.origin===location.origin)return null;
+    url.searchParams.set('bindingCheck','live');
+    return url;
+  }
+  function standardEntry(entry,path){
+    if(!entry||entry==='bind'||path!=='/api/v1/auth/cds/binding/status')return false;
+    var link=new URL(entry);
+    return link.origin===location.origin&&link.pathname==='/api/v1/auth/cds/start'&&!link.username&&!link.password;
+  }
   function loginAuthority(status){
     if(!status?.enabled||typeof status.sessionCheckUrl!=='string')return null;
     try{
@@ -946,6 +960,12 @@ ${dialogSource}
     var work=loginDiscovery={started:performance.now()};
     function current(){return loginDiscovery===work&&root.isConnected&&onLoginPage();}
     work.expire=setTimeout(dropDiscovery,5000);
+    var live=liveAuthority();
+    if(live){
+      work.live=readSiteSignInStatus(live.href,'include','ready',current,true);
+      scheduleLoginHint(current,300);
+      return;
+    }
     work.status=readSiteSignInStatus(API+'/hosted-sso/panel/status','omit','enabled',current,true);
     work.status.then(function(status){
       if(current()&&status?.enabled===true&&status.panelBinding===true){
@@ -992,6 +1012,7 @@ ${dialogSource}
       // A background tab may become visible before the app provides its entry.
       // Keep only the connection hint. Login must discover the current policy again.
       loginDiscovery.status=null;
+      loginDiscovery.live=null;
       if(clearLoginHint())render();
       warmLoginConnection();
     }
@@ -1021,17 +1042,28 @@ ${dialogSource}
       if(work&&wasChecking)loginChecking=true;
       else scheduleLoginHint(isCurrent,work?300-(performance.now()-work.started):300);
     }
-    var status=work?await work.status:null;
-    if(!status?.enabled)status=await readSiteSignInStatus(API+'/hosted-sso/panel/status','omit','enabled',isCurrent);
-    var authority=loginAuthority(status);
     var path=bindingCheckPath(entry);
     var verify=path!=='';
-    if(authority&&verify)authority.searchParams.set('bindingCheck','1');
-    var session=authority?await readSiteSignInStatus(authority.href,'include','ready',isCurrent):null;
-    var binding=verify&&session&&session.ready===true&&isCurrent()&&!siteSignInRefresh?await checkBinding(path,session.ticket):'';
+    var authority=login&&standardEntry(entry,path)?liveAuthority():null;
+    var session,binding='',status;
+    if(authority){
+      session=await (work?.live||readSiteSignInStatus(authority.href,'include','ready',isCurrent,true));
+      if(session?.unsupported===true)authority=null;
+      else if(session?.ready===true||session?.binding==='retry'){
+        binding=['linked','unbound','denied'].includes(session.binding)?session.binding:'retry';
+      }
+    }
+    if(!authority){
+      status=work?await work.status:null;
+      if(!status?.enabled)status=await readSiteSignInStatus(API+'/hosted-sso/panel/status','omit','enabled',isCurrent);
+      authority=loginAuthority(status);
+      if(authority&&verify)authority.searchParams.set('bindingCheck','1');
+      session=authority?await readSiteSignInStatus(authority.href,'include','ready',isCurrent):null;
+      binding=verify&&session&&session.ready===true&&isCurrent()&&!siteSignInRefresh?await checkBinding(path,session.ticket):'';
+    }
     if(!root.isConnected||check!==siteSignInCheck)return;
     siteSignInPending=false;
-    if(authEntry()!==entry)return checkSiteSignIn();
+    if(authEntry()!==entry||bindingCheckPath(entry)!==path)return checkSiteSignIn(true);
     if(siteSignInRefresh)return checkSiteSignIn(true);
     var hideHint=clearLoginHint();
     if(entry==='bind')previewSetup?.acceptStatus(status);

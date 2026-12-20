@@ -54,9 +54,15 @@ export function servePreviewWidgetAsset(req: IncomingMessage, res: ServerRespons
   return true;
 }
 
+export function previewLoginDocument(req: IncomingMessage): boolean {
+  return req.method === 'GET' && /^\/login\/?(?:\?|$)/.test(req.url || '')
+    && (!req.headers['sec-fetch-dest'] || req.headers['sec-fetch-dest'] === 'document');
+}
+
 export function buildPreviewWidgetTag(
   html: string, headers: IncomingMessage['headers'],
   branchId: string, branchName: string, sha = '', mode = '', hosted = false,
+  loginIssuer?: string,
 ): string {
   // Preserve the page's inline-script policy (including CSP via meta), and never
   // resolve the widget URL against a base element that could name another origin.
@@ -73,6 +79,8 @@ export function buildPreviewWidgetTag(
     'data-cds-widget', 'data-branch-id="' + id + '"', 'data-branch-name="' + name + '"',
     ...(safeSha ? ['data-sha="' + safeSha + '"'] : []), ...(safeMode ? ['data-mode="' + safeMode + '"'] : []),
     ...(hosted ? ['data-hosted'] : []), ...(process.env.CDS_BRIDGE_ENABLED === '1' ? ['data-bridge'] : []),
+    ...(!hosted && loginIssuer && /^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(loginIssuer)
+      ? ['data-cds-login-issuer="' + loginIssuer + '"'] : []),
   ];
   return '<script defer ' + attributes.join(' ') + ' src="' + assetPath + '"></script>';
 }

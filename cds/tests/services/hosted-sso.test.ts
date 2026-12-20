@@ -1,7 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as live from '../../src/services/preview-login-check.js';
+import { buildPreviewWidgetTag, previewLoginDocument } from '../../src/services/preview-widget-asset.js';
+import http, { type IncomingMessage } from 'node:http';
+import { EventEmitter } from 'node:events';
 import { AuthService } from '../../src/services/auth-service.js';
 import { MemoryAuthStore } from '../../src/infra/auth-store/memory-store.js';
-import { HostedSso, hostedProjectDeploymentEnv, isCommonSite, isApplicationPath, siteReturnPath, type HostedSsoConfig } from '../../src/services/hosted-sso.js';
+import { HostedSso, hostedProjectDeploymentEnv, isCommonSite, isApplicationPath, previewLoginHint, siteReturnPath, type HostedSsoConfig } from '../../src/services/hosted-sso.js';
 import type { BranchEntry } from '../../src/types.js';
 import type { RouteRecord } from '../../src/forwarder/types.js';
 import type { StateService } from '../../src/services/state.js';
@@ -28,6 +32,105 @@ async function fixture() {
 }
 
 describe('CDS hosted SSO', () => {
+  it.each([
+    [200, 'application/json; charset=utf-8', '{"state":"linked"}', 'linked'],
+    [302, 'application/json', '{"state":"linked"}', undefined],
+    [200, 'text/html', '{"state":"linked"}', undefined],
+    [200, 'application/json', ' '.repeat(1024) + '{"state":"linked"}', undefined],
+    [200, 'application/json', '{"state":"unknown"}', undefined],
+    [200, 'application/json', '{', undefined],
+  ] as const)('bounds the local binding response (%s %s, case %#) without sending browser credentials', async (code, type, body, expected) => {
+    const end = vi.fn();
+    const request = vi.spyOn(http, 'request').mockImplementation(((options: http.RequestOptions, respond: (res: EventEmitter) => void) => {
+      expect(options).toMatchObject({ method: 'POST', hostname: '127.0.0.1', port: 21000, path: live.previewLogin.binding });
+      expect(options.headers).toEqual({ Origin: origin.origin, 'X-CDS-Forwarded-Host': origin.host, 'X-Forwarded-Proto': 'https',
+        'Content-Type': 'application/json', 'Content-Length': expect.any(Number) });
+      const res = Object.assign(new EventEmitter(), { statusCode: code, headers: { 'content-type': type }, complete: true, destroy: vi.fn() });
+      respond(res);
+      res.emit('data', Buffer.from(body));
+      res.emit('end');
+      return Object.assign(new EventEmitter(), { end });
+    }) as typeof http.request);
+    try {
+      expect(await live.readPreviewBinding(21000, origin, 'test')).toBe(expected);
+      expect(end).toHaveBeenCalledWith('{"ticket":"test"}');
+      expect(request).toHaveBeenCalledOnce();
+    } finally { request.mockRestore(); }
+  });
+
+  it('ties the live response to a consumed challenge, the same serving API and the current grant', async () => {
+    const { auth, session, user, grants } = await fixture();
+    const project = { id: 'map', slug: 'map', kind: 'git', hostedSso: { apiProfileId: 'api',
+      application: { loginPath: live.previewLogin.start, callbackPath: live.previewLogin.callback }, deniedUserIds: [], revision: 'rev' } };
+    const branch = { id: 'test-id', projectId: project.id, branch: 'main',
+      services: { api: { hostPort: 21000, status: 'running' } } } as unknown as BranchEntry;
+    const state = {
+      getProject: () => project, getBranch: () => branch, getAllBranches: () => [branch],
+      getEffectiveProfilesForBranch: () => [], getProjectGrants: () => grants, getPrincipal: () => undefined,
+      getHumanAccessRecoveries: () => ({}),
+    } as unknown as StateService;
+    const host = new URL(hostedProjectDeploymentEnv(state, branch, 'api', 'shared.test', authority).CdsSso__RedirectUri).host;
+    const api: RouteRecord = { _id: 'api', host, branchId: branch.id, profileId: 'api',
+      upstreamPort: 21000, pathPrefix: '/api/', weight: 100, healthState: 'running' };
+    const routes = [api];
+    const sso = new HostedSso(authority, state, auth, () => routes, undefined, 'shared.test');
+    const site = sso.site(branch.id)!;
+    const check = () => sso.livePanelSession(site, session.token, () => false);
+    const upstream = vi.spyOn(live, 'readPreviewBinding');
+    try {
+      vi.stubEnv('CDS_HOSTED_SSO_ENABLED', '1');
+      vi.stubEnv('CDS_PUBLIC_BASE_URL', authority.origin);
+      expect(previewLoginHint(state.getProject(project.id), branch, host.split('.')[0], 'shared.test')).toEqual({ host, issuer: authority.origin });
+      expect(await sso.livePanelSession(site, null, () => false)).toEqual({ ready: false, switchAccount: false });
+      api.upstreamHost = 'other.test';
+      expect(await check()).toMatchObject({ unsupported: true });
+      delete api.upstreamHost;
+      routes.push({ ...api, _id: 'other', pathPrefix: live.previewLogin.binding, profileId: 'other' });
+      expect(await check()).toMatchObject({ unsupported: true });
+      routes.pop();
+      expect(upstream).not.toHaveBeenCalled();
+      upstream.mockResolvedValueOnce('linked');
+      expect(await check()).toEqual({ ready: false, binding: 'retry' });
+      expect(await sso.consumeBindingCheck(site, upstream.mock.calls[0][2])).toBeUndefined();
+      upstream.mockImplementation(async (port, origin, ticket) => {
+        expect([port, origin.host]).toEqual([21000, host]);
+        expect(await sso.consumeBindingCheck(site, ticket)).toEqual({ sub: user.id, projectId: project.id });
+        expect(await sso.consumeBindingCheck(site, ticket)).toBeUndefined();
+        return 'linked';
+      });
+      expect(await check()).toEqual({ ready: true, binding: 'linked' });
+      upstream.mockImplementationOnce(async (_port, _origin, ticket) => {
+        await sso.consumeBindingCheck(site, ticket);
+        api.upstreamPort++;
+        return 'linked';
+      });
+      expect(await check()).toEqual({ ready: false, binding: 'retry' });
+      api.upstreamPort--;
+      upstream.mockImplementationOnce(async (_port, _origin, ticket) => {
+        await sso.consumeBindingCheck(site, ticket);
+        grants.pop();
+        return 'linked';
+      });
+      expect(await check()).toEqual({ ready: false, binding: 'retry' });
+      expect(await check()).toEqual({ ready: false, switchAccount: true });
+    } finally {
+      upstream.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('injects only public HTTPS discovery on top-level login pages', () => {
+    const eligible = (url: string, dest = 'document') =>
+      previewLoginDocument({ url, method: 'GET', headers: { 'sec-fetch-dest': dest } } as IncomingMessage);
+    expect(eligible('/login?returnUrl=/')).toBe(true);
+    expect(eligible('/login', 'iframe')).toBe(false);
+    expect(eligible('/profile')).toBe(false);
+    const tag = (issuer: string, hosted = false) => buildPreviewWidgetTag('', {}, 'b', 'main', '', '', hosted, issuer);
+    expect(tag(authority.origin)).toContain('data-cds-login-issuer="https://cds.shared.test"');
+    expect(tag(authority.origin, true)).not.toContain('data-cds-login-issuer');
+    expect(tag('https://host.invalid/" onload="')).not.toContain('data-cds-login-issuer');
+  });
+
   it('requires a separate origin on the same registrable domain and local paths', () => {
     expect(isCommonSite(authority, origin)).toBe(true);
     expect(isCommonSite(authority, authority)).toBe(false);

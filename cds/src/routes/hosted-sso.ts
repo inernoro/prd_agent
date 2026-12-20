@@ -206,7 +206,10 @@ export function createHostedSsoRouter(deps: {
     res.set('Access-Control-Allow-Origin', site.origin.origin);
     res.set('Access-Control-Allow-Credentials', 'true');
     const token = readAuthCookie(req.get('cookie'), sessionCookieName(GH_SESSION_COOKIE, true));
-    res.json(await sso.panelSession(site, token, () => deps.hasSystemSession?.(req) === true, req.query.bindingCheck === '1'));
+    const hasSystemSession = () => deps.hasSystemSession?.(req) === true;
+    res.json(req.query.bindingCheck === 'live'
+      ? await sso.livePanelSession(site, token, hasSystemSession)
+      : await sso.panelSession(site, token, hasSystemSession, req.query.bindingCheck === '1'));
   })().catch(next); });
 
   // Back channel only. Do not expose a CDS subject to a browser or accept
