@@ -281,8 +281,13 @@ def classify(row, now, extra):
             return finding(level, original + "包含核验无进展满 5 分钟的部署和近 15 分钟因核验停滞结束的部署。",
                            "查看 CDS 系统事件，区分仍在等待和已经超时结束的任务。", "部署镜像核验异常")
 
+    if project == MAP and name == IMAGE + "requests" and value is None and row["code"] == 200 and not row["empty"]:
+        return finding("gap", "生图调用日志没有有效读数，无法判断实际调用量。", "核对网关日志读取与采样权限。",
+                       "生图日志采集缺口")
     if level == "gap" and not newer:
         return finding(level, "缺少有效的新读数，旧结论保留。", "检查采集周期、授权与探针心跳。")
+    if project == MAP and name == IMAGE + "latency" and (level == "quiet" or value == 0):
+        return finding("quiet", "缺少最近一次成功生图的有效耗时。", "等待有耗时记录的成功生图。")
     if level == "quiet" and not newer:
         if name == "self.bundle-stale" and project == CDS:
             return finding(level, "本次没有可比对的前端版本。", "核对启动或自更新进度，等待新版本读数。")
@@ -501,12 +506,20 @@ def link_map(group, key, metric, template, now, extra):
     if not metric or not recent(metric["at"], now, DIRECT_TTL):
         return combine_targets(group) if group else None
     failed = metric["status"] == "fail" or key == BOARD and metric["status"] == "warn"
-    if not failed and metric["status"] != "pass":
+    value = metric["value"]
+    missing_count = key == IMAGE + "requests" and value is None
+    no_result = (key in (IMAGE + "latency", IMAGE + "recent-outcomes") and metric["status"] == "warn"
+                 and value in (None, 0))
+    limit = 48 if key == BOARD else metric.get("limit") or template.get("limit")
+    if key == IMAGE + "latency" and metric["status"] == "warn" and limit and value and value > limit > 0:
+        failed = True
+    if not (failed or metric["status"] == "pass" or missing_count or no_result
+            or (key == IMAGE + "requests" and value == 0 and metric["status"] == "warn")):
         return combine_targets(group) if group else None
     row = dict(project=MAP, component=key, target=DIRECT, interval=DIRECT_PERIOD,
-               unavailable=False, empty=False, status="down" if failed else "up", up=not failed,
-               at=metric["at"], value=metric["value"], code=200, op=template.get("op", ""),
-               limit=48 if key == BOARD else template.get("limit"))
+               unavailable=False, empty=no_result, status="down" if failed else "up", up=not failed,
+               at=metric["at"], value=value, code=200,
+               op="lte" if key == IMAGE + "latency" else template.get("op", ""), limit=limit)
     probe = classify(row, now, extra)
     combined = combine_targets([probe, *group])
     samples = combined.setdefault("_samples", {DIRECT: metric["at"]})

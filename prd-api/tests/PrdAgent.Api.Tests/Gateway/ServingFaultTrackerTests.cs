@@ -185,6 +185,7 @@ public sealed class ServingFaultTrackerTests
     private const string UnhandledCheckMarker = "[\"serving:unhandled-exceptions\"] = new object[]";
     private const string RequestsCheckMarker = "[\"serving:requests\"] = new object[]";
     private const string DeploymentVersionCheckMarker = "[\"deployment:version-match\"] = new object[]";
+    private const string ImageSamplesCheckMarker = "[\"visual-image:sample-counts\"] = new object[]";
     private const string ImageOutcomeCheckMarker = "[\"visual-image:recent-outcomes\"] = new object[]";
     private const string ImageRequestsCheckMarker = "[\"visual-image:requests\"] = new object[]";
     private const string ImageLatencyCheckMarker = "[\"visual-image:latency\"] = new object[]";
@@ -269,10 +270,53 @@ public sealed class ServingFaultTrackerTests
     }
 
     [Fact]
+    public void 读取失败和窗口零调用不能共用一条零读数()
+    {
+        var missing = VisualImageObservation.From(null);
+        var quiet = VisualImageObservation.From([]);
+        missing.Requests.ShouldBeNull();
+        missing.ConsecutiveFailures.ShouldBeNull();
+        quiet.Requests.ShouldBe(0);
+        quiet.ConsecutiveFailures.ShouldBe(0);
+        foreach (var image in new[] { missing, quiet })
+        {
+            image.OutcomeStatus.ShouldBe("warn");
+            image.OutcomeSamples.ShouldBe(0);
+            image.LatencySamples.ShouldBe(0);
+            image.DurationMs.ShouldBeNull();
+        }
+    }
+
+    [Fact]
+    public void 只有成功且耗时有效的最近一笔生图才能证明耗时()
+    {
+        var failed = VisualImageObservation.From([(false, 500), (false, 700)]);
+        failed.Requests.ShouldBe(2);
+        failed.OutcomeStatus.ShouldBe("fail");
+        failed.ConsecutiveFailures.ShouldBe(2);
+        failed.OutcomeSamples.ShouldBe(2);
+        failed.DurationMs.ShouldBeNull();
+        failed.LatencySamples.ShouldBe(0);
+        foreach (var invalid in new long?[] { null, 0, -1 })
+        {
+            var missing = VisualImageObservation.From([(true, invalid), (true, 123)]);
+            missing.OutcomeStatus.ShouldBe("pass");
+            missing.DurationMs.ShouldBeNull();
+            missing.LatencySamples.ShouldBe(0);
+        }
+        var mixed = VisualImageObservation.From([(false, 55), (true, 180001), (true, 1)]);
+        mixed.ConsecutiveFailures.ShouldBe(1);
+        mixed.OutcomeStatus.ShouldBe("fail");
+        mixed.DurationMs.ShouldBe(180001L);
+        mixed.LatencySamples.ShouldBe(1);
+    }
+
+    [Fact]
     public void MAP深度自检必须监控生图真实结果样本量与响应耗时()
     {
         var program = File.ReadAllText(
             Path.Combine(RepoRoot(), "prd-api", "src", "PrdAgent.Api", "Program.cs"));
+        var samples = CheckBlock(program, ImageSamplesCheckMarker, ImageOutcomeCheckMarker);
         var outcomes = CheckBlock(program, ImageOutcomeCheckMarker, ImageRequestsCheckMarker);
         var requests = CheckBlock(program, ImageRequestsCheckMarker, ImageLatencyCheckMarker);
         var latency = CheckBlock(program, ImageLatencyCheckMarker, DatabaseCheckMarker);
@@ -285,16 +329,28 @@ public sealed class ServingFaultTrackerTests
             customMessage: "真实结果必须只统计与 MAP 生图路由相同的三个调用场景");
         outcomes.ShouldContain("[\"componentId\"] = \"visual-image.recent-outcomes\"");
         outcomes.ShouldContain("[\"cds:monitor\"]");
+        samples.ShouldContain("componentId = \"visual-image.outcome-samples\"");
+        samples.ShouldContain("observedValue = image.OutcomeSamples");
+        samples.ShouldContain("componentId = \"visual-image.latency-samples\"");
+        samples.ShouldContain("observedValue = image.LatencySamples");
+        samples.ShouldNotContain("[\"cds:monitor\"]");
+        outcomes.ShouldContain("observeMode = \"passive\"");
         outcomes.ShouldContain(
-            "sampleComponentId = \"visual-image.requests\"",
+            "sampleComponentId = \"visual-image.outcome-samples\"",
             customMessage: "零连续失败必须带真实样本量，否则零调用也会被误判为健康");
         requests.ShouldContain("[\"componentId\"] = \"visual-image.requests\"");
         requests.ShouldContain("[\"cds:monitor\"]");
+        requests.ShouldContain("[\"observedValue\"] = image.Requests");
+        requests.ShouldContain("observeMode = \"passive\"");
+        requests.ShouldContain("sampleComponentId = \"visual-image.requests\"",
+            customMessage: "调用数本身为零只表示缺少观测，不能由此判定生图服务故障或恢复");
         latency.ShouldContain("[\"componentId\"] = \"visual-image.latency\"");
         latency.ShouldContain("value = visualImageLatencyBudgetMs");
         latency.ShouldContain("severity = \"P1\"");
+        latency.ShouldContain("observeMode = \"passive\"");
+        latency.ShouldContain("[\"observedValue\"] = image.DurationMs");
         latency.ShouldContain(
-            "sampleComponentId = \"visual-image.requests\"",
+            "sampleComponentId = \"visual-image.latency-samples\"",
             customMessage: "响应耗时必须带真实样本量，不能把没有成功调用误报成性能正常");
     }
 
