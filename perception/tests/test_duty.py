@@ -321,8 +321,8 @@ class DutyTests(LedgerFixture):
         self.assertEqual(self.tick(30_000), 1)
         self.assertEqual(duty.status(self.db, ref)[0]["role"], "backup")
 
-    def test_restart_after_process_interruption_claims_once_and_keeps_the_same_map_identity(self):
-        ref = self.sample()
+    def interrupted_send(self):
+        ref = self.sample(state="warn")
         secret = receipts.key_for(self.db)
         routes = {role: receipts.route(secret, "duty", dict(channel=route.host, recipient=route.target))
                   for role, route in (("primary", self.config.primary), ("backup", self.config.backup))}
@@ -330,6 +330,11 @@ class DutyTests(LedgerFixture):
         self.assertEqual(duty._post(job, self.config.primary, evidence, self.config.board), "accepted")
         # Process died after MAP accepted but before our ledger recorded the response.
         self.restart()
+        return ref
+
+    def test_restart_after_process_interruption_claims_once_and_keeps_the_same_map_identity(self):
+        ref = self.interrupted_send()
+        self.assertEqual(self.sample(10_000, state="failed"), ref)
         self.assertEqual(self.tick(10_000), 0)
         self.assertEqual(self.tick(21_000), 1)
         self.assertEqual(self.calls[0], self.calls[1])
@@ -337,6 +342,14 @@ class DutyTests(LedgerFixture):
         self.assertEqual(delivery["attempts"], 2)
         self.assertEqual([a["evidence"]["result"] for a in duty.audit(self.db, delivery["delivery"])],
                          ["interrupted", "accepted"])
+
+    def test_interrupted_send_with_a_new_gap_does_not_leave_an_expired_lease_forever(self):
+        ref = self.interrupted_send()
+        self.assertEqual(self.sample(10_000, state="gap"), ref)
+        self.assertEqual(self.tick(21_000), 1)
+        self.assertEqual(self.calls[0], self.calls[1])
+        self.assertEqual(self.tick(30_000), 1)
+        self.assertEqual(duty.status(self.db, ref)[0]["role"], "backup")
 
     def test_pruning_preserves_pending_recovery_and_releases_the_case_once_settled(self):
         ref = self.sample()

@@ -232,7 +232,7 @@ def _claim(db, config, routes, now):
             elif row["kind"] == "alert":
                 if row["closed"] or row["owner"]:
                     reason = "事件已关闭或有人接手，取消未发出的告警。"
-                elif row["role"] == "primary" and card["state"] not in ("warn", "failed"):
+                elif row["role"] == "primary" and not row["attempts"] and card["state"] not in ("warn", "failed"):
                     continue
             elif not row["closed"]:
                 continue
@@ -246,12 +246,20 @@ def _claim(db, config, routes, now):
             attempt = row["attempts"] + 1
             db.execute("""UPDATE duty_deliveries SET status='sending',reason='投递中',attempts=?,next_at=?
                           WHERE delivery=?""", (attempt, now + LEASE, delivery))
+            # An interrupted post may have reached MAP. A new level on the same incident can trigger
+            # a second push. Keep the original allowlisted fields, even if the live signal changed.
+            state = card["state"] if card["state"] in ("warn", "failed", "verifying") else "check"
+            event = dict(state=state, probe=card.get("lane") == "probe")
+            if attempt > 1:
+                first = db.execute("SELECT evidence FROM duty_attempts WHERE delivery=? AND attempt=1",
+                                   (delivery,)).fetchone()
+                event = json.loads(first["evidence"]).get("event", event)
             evidence = dict(method="POST", path=PATH, service="MAP", project=row["project"],
                             role=row["role"], routeTag=row["route"][:16],
-                            timeout=TIMEOUT, limit=LIMIT, result="sending")
+                            timeout=TIMEOUT, limit=LIMIT, result="sending", event=event)
             db.execute("INSERT INTO duty_attempts VALUES (?,?,?,NULL,?)",
                        (delivery, attempt, now, json.dumps(evidence)))
-            return dict(row, attempts=attempt), evidence
+            return dict(row, attempts=attempt, snapshot=event), evidence
     return None
 
 
@@ -261,11 +269,11 @@ def _iso(at):
 
 def _payload(row, target, board):
     recovered = row["kind"] == "recovery"
-    card = json.loads(row["card"])
+    card = row["snapshot"]
     feature = "MAP" if row["project"] == MAP else "CDS"
     if row["project"] == MAP and row["signal"].startswith("literary."):
         feature += " 文学创作"
-        if card.get("lane") == "probe":
+        if card["probe"]:
             feature += "探针"
     stage = {"failed": "检查失败", "warn": "存在风险", "verifying": "恢复待确认"}.get(card["state"], "待复核")
     if recovered:
