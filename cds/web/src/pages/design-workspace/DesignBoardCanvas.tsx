@@ -3833,11 +3833,10 @@ export function DesignBoardCanvas({
                   </span>
                   <ChevronDown size={14} />
                 </summary>
-                <div className="db-studio-popover" role="menu" aria-label="移动画板到个人或团队空间">
+                <div className="db-studio-popover" role="group" aria-label="移动画板到个人或团队空间">
                   {allowOwnershipManage && (
                     <button
                       type="button"
-                      role="menuitem"
                       data-testid="board-move-space-personal"
                       data-active={boardVisibility === 'personal' ? 'true' : undefined}
                       onClick={e => moveBoardToSpace('personal', undefined, e.currentTarget)}
@@ -3848,7 +3847,6 @@ export function DesignBoardCanvas({
                   )}
                   <button
                     type="button"
-                    role="menuitem"
                     data-testid="board-move-space-public-team"
                     data-active={boardVisibility === 'team' && !activeBoard.teamId ? 'true' : undefined}
                     onClick={e => moveBoardToSpace('team', undefined, e.currentTarget)}
@@ -3860,7 +3858,6 @@ export function DesignBoardCanvas({
                     <button
                       key={team.id}
                       type="button"
-                      role="menuitem"
                       data-testid={`board-move-space-team-${team.id}`}
                       data-active={
                         boardVisibility === 'team' && activeBoard.teamId === team.id
