@@ -9,7 +9,7 @@ import { AcceptanceError, type AcceptanceTaskService } from './acceptance-tasks.
 import { matchesDesignTask, designActiveQuestionWays, designQuestionArtifactPrefix, designQuestionCases, designQuestionPlanEnabled, designQuestionWays, type DesignQuestion } from '../shared/design-questions.js';
 import { designComparisonCases, designProgramAnswer, designSmokeAssertions, reviewOfProgramImage, verifiedDesignProgramRow } from './design-question-evidence.js';
 import type {
-  DesignCell, DesignComment, DesignEntry, DesignFramework, DesignFrameworkCheck, DesignMaterial, DesignReviewer, DesignReviewNotice, DesignRun, DesignScreen, DesignSlot, DesignSmokeEnvironment, DesignVersion, DesignWorkspace,
+  DesignCell, DesignComment, DesignEntry, DesignFramework, DesignFrameworkCheck, DesignLibraryOrganization, DesignMaterial, DesignReviewer, DesignReviewNotice, DesignRun, DesignScreen, DesignSlot, DesignSmokeEnvironment, DesignTeamGroup, DesignVersion, DesignWorkspace,
   DesignDelivery, DesignDeliveryFile, DesignFeedback, DesignFrameworkCharter, DesignImplementation, DesignIntake, DesignRequirement, DesignScope, DesignSharePreparation, DesignSystem, DesignThumbnailStatus, DesignUpgrade, DesignViewerState, FrameworkResolutions,
 } from '../shared/design-workspace.js';
 import type { DesignAuthor, DesignFeedbackAction, DesignFeedbackMessage, DesignFeedbackProof, DesignFeedbackStage, DesignInboxItem } from '../shared/design-workspace.js';
@@ -75,7 +75,7 @@ type Receipt = {
 type RequestReceipt = { key: string; fingerprint: string; result: Receipt['result'] };
 export type DesignWorkspaceCommit = {
   projectId: string; revision: number; request: RequestReceipt; assets?: ProjectRevisionAsset[];
-  design?: { id: string; record?: RecordFact; designKey?: string; scope?: DesignScope; version?: DesignVersion; comment?: DesignComment; run?: DesignRun; feedback?: DesignFeedback;
+  design?: { id: string; record?: RecordFact; designKey?: string; scope?: DesignScope; scopeCleared?: true; groupOverride?: string | null; version?: DesignVersion; comment?: DesignComment; run?: DesignRun; feedback?: DesignFeedback;
     control?: DesignControlHistory;
     frozen?: number; freeze?: NonNullable<DesignEntry['freezes']>[number]; unfreeze?: NonNullable<DesignEntry['unfreezes']>[number];
     pullRequest?: number; reviewRequested?: boolean;
@@ -90,11 +90,13 @@ export type DesignWorkspaceCommit = {
   framework?: DesignFramework;
   frameworkRemoved?: string;
   frameworkGovernance?: DesignFrameworkGovernance;
+  libraryOrganization?: DesignLibraryOrganization;
+  designGroupOverrides?: Record<string, string | null>;
   system?: DesignSystem;
   viewing?: { actorId: string; state: DesignViewerState };
   brief?: { designKey: string; value: DesignRequirement | null };
 };
-type Changes = Pick<DesignWorkspaceCommit, 'assets' | 'design' | 'framework' | 'frameworkRemoved' | 'frameworkGovernance' | 'system' | 'brief' | 'viewing'>;
+type Changes = Pick<DesignWorkspaceCommit, 'assets' | 'design' | 'framework' | 'frameworkRemoved' | 'frameworkGovernance' | 'libraryOrganization' | 'designGroupOverrides' | 'system' | 'brief' | 'viewing'>;
 type Preview = { commit: string; url: string };
 type WorkspaceState = {
   records: Map<string, RecordIndex>;
@@ -103,6 +105,7 @@ type WorkspaceState = {
   acceptanceActors: Map<string, ReadonlySet<string>>;
   revision: number; designs: Map<string, DesignEntry>; frameworks: Map<string, DesignFramework>;
   frameworkGovernance?: DesignFrameworkGovernance;
+  libraryOrganization?: DesignLibraryOrganization;
   requests: Map<string, RequestReceipt>; assets: Map<string, number>;
   reviewNotices: Map<string, DesignReviewNotice[]>;
   requirements: Map<string, DesignRequirement>;
@@ -261,6 +264,7 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit | DesignLibr
   if (commit.framework) state.frameworks.set(commit.framework.id, commit.framework);
   if (commit.frameworkRemoved) state.frameworks.delete(commit.frameworkRemoved);
   if (commit.frameworkGovernance) state.frameworkGovernance = structuredClone(commit.frameworkGovernance);
+  if (commit.libraryOrganization) state.libraryOrganization = structuredClone(commit.libraryOrganization);
   if (commit.system) state.systems.set(commit.system.id, commit.system);
   if (commit.viewing) state.viewers.set(commit.viewing.actorId, commit.viewing.state);
   if (commit.brief) {
@@ -297,7 +301,9 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit | DesignLibr
       design.recordAt = commit.recordAt;
     }
     if (update.designKey !== undefined) design.designKey = update.designKey;
-    if (update.scope) design.scope = update.scope;
+    if (update.scopeCleared) delete design.scope;
+    else if (update.scope) design.scope = update.scope;
+    if (update.groupOverride !== undefined) design.groupOverride = update.groupOverride;
     if (update.version) {
       design.versions.push(update.version);
       const delivery = update.version.delivery;
@@ -371,6 +377,14 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit | DesignLibr
     if (update.sharePreparation) design.sharePreparations = [...(design.sharePreparations ?? []), update.sharePreparation];
     if (update.notifyReviewersAt && design.reviewRequested) {
       addReviewNotices(state.reviewNotices, commit, design.reviewers ?? [], design.versions.at(-1)!);
+    }
+  }
+  if (commit.designGroupOverrides) {
+    for (const [did, overrideVal] of Object.entries(commit.designGroupOverrides)) {
+      const existing = state.designs.get(did);
+      if (existing) {
+        state.designs.set(did, { ...existing, groupOverride: overrideVal });
+      }
     }
   }
 }
@@ -927,6 +941,7 @@ export class DesignWorkspaceService {
       recordLinkVersions: new Map(base?.recordLinkVersions),
       records: new Map(base?.records), designs: new Map(base?.designs), frameworks: new Map(base?.frameworks),
       frameworkGovernance: base?.frameworkGovernance ? structuredClone(base.frameworkGovernance) : undefined,
+      libraryOrganization: base?.libraryOrganization ? structuredClone(base.libraryOrganization) : undefined,
       assets: new Map(base?.assets), reviewNotices: new Map(base?.reviewNotices),
       requirements: new Map(base?.requirements), systems: new Map(base?.systems), viewers: new Map(base?.viewers), controls: new Map(base?.controls), deliveryFiles: new Map(base?.deliveryFiles) });
     let next: WorkspaceState | undefined;
@@ -1152,6 +1167,7 @@ export class DesignWorkspaceService {
       requirements: visibleRequirements(state),
       ...(state.systems.size ? { systems: visibleSystems(state) } : {}),
       ...(state.frameworkGovernance ? { frameworkGovernance: structuredClone(state.frameworkGovernance) } : {}),
+      ...(state.libraryOrganization ? { libraryOrganization: structuredClone(state.libraryOrganization) } : {}),
       ...(actor.kind === 'human' ? { viewer: structuredClone(state.viewers.get(actor.id) ?? { designs: {}, briefs: {} }) } : {}),
       permissions: { write: actor.permissions.includes('write'), feedback: canLeaveFeedback(actor), visual: !actor.gitPublishOnly && actor.permissions.includes('write'), review: actor.kind === 'human' && actor.permissions.includes('approve'),
         ...(canManageImplementation(actor) ? { implementation: true } : {}),
@@ -1160,7 +1176,7 @@ export class DesignWorkspaceService {
         sign: actor.kind === 'human' && actor.permissions.includes('write'),
         ...((actor.gitPublishOnly || actor.projectCollaborator || actor.kind === 'human' && actor.permissions.includes('approve')) ? { programRecheck: true } : {}),
         ...(installed ? { installedAcceptance: true } : {}),
-        steward: actor.steward === true, human: actor.kind === 'human', feedbackSupplement: actor.kind === 'human' && actor.feedbackSupplement === true, actorId: actor.id,
+        steward: actor.steward === true, human: actor.kind === 'human', feedbackSupplement: actor.kind === 'human' && actor.feedbackSupplement === true, actorId: actor.id, actorLabel: actor.label,
         ...(actor.ownerUserId ? { ownerUserId: actor.ownerUserId } : {}) } };
   }
 
@@ -1297,6 +1313,16 @@ export class DesignWorkspaceService {
     requireProjectRead(actor);
     const state = await this.load(projectId);
     return [...state.designs.values()];
+  }
+
+  /**
+   * 返回项目中已由人工或系统模块登记的合法文件夹名称集合。
+   * 智能体（actor.kind === 'agent'）仅允许归入已有文件夹，禁止擅自制造新文件夹污染设计库。
+   */
+  async allowedFoldersForAgent(projectId: string, actor: DesignActor): Promise<Set<string>> {
+    requireProjectRead(actor);
+    const state = await this.load(projectId);
+    return collectKnownProjectFolders(state);
   }
 
   async viewed(projectId: string, actor: DesignActor, value: unknown) {
@@ -1551,7 +1577,15 @@ export class DesignWorkspaceService {
           && !existing?.feedback?.some(thread => thread.id === threadId && thread.status !== 'closed'))) {
           invalidDesign('只能声明处理此稿件仍开放的评论或反馈');
         }
-        const { title, sha256, rationale, screens, acceptance, spec, checks, group, tags, decisionIds } = loaded;
+        const { title, sha256, rationale, screens, acceptance, spec, checks, group: rawLoadedGroup, tags, decisionIds } = loaded;
+        const knownFolders = collectKnownProjectFolders(state);
+        const group =
+          actor.kind === 'agent' &&
+          rawLoadedGroup &&
+          rawLoadedGroup !== previous?.group &&
+          !knownFolders.has(rawLoadedGroup)
+            ? previous?.group
+            : rawLoadedGroup;
         const source = !privateUpload && sourcePath && await this.deps.sourcePackage?.(projectId, sourceCommit, sourcePath);
         if (requireGit && !source) rejectPlanning(409, 'design_git_source_required', '项目 Git 尚无法核验此稿件的提交和目录，请同步已提交的稿件再发布。');
         if (source && (await readDesignPackage(source)).filesSha256 !== loaded.filesSha256) conflict('上传内容与项目 Git 中的提交和目录不一致');
@@ -2347,6 +2381,25 @@ export class DesignWorkspaceService {
     if (type === 'share.prepare') {
       requireProjectRead(actor);
       review(actor);
+    }
+    if (type === 'folder.create' || type === 'folder.rename' || type === 'folder.dissolve'
+      || type === 'team.create' || type === 'team.rename' || type === 'team.delete') {
+      requireProjectRead(actor);
+      if (actor.kind !== 'human') forbidden('仅登录成员可创建、重命名或调整文件夹与团队空间，智能体不得擅自新建文件夹');
+      if (!actor.steward) write(actor);
+      return this.mutate(projectId, actor, requestId, input, context => this.libraryOrganizationCommand(type, input, context), a => {
+        requireProjectRead(a);
+        if (!a.steward) write(a);
+      });
+    }
+    if (type === 'design.folder.move') {
+      requireProjectRead(actor);
+      if (actor.kind !== 'human') forbidden('仅登录成员可拖拽或移动稿件所属文件夹');
+      if (!actor.steward) write(actor);
+      return this.mutate(projectId, actor, requestId, input, context => this.moveDesignFolderCommand(input, context), a => {
+        requireProjectRead(a);
+        if (!a.steward) write(a);
+      });
     }
     if (type.startsWith('framework.')) {
       return this.withFrameworkLocks([projectId], () =>
@@ -4303,4 +4356,220 @@ export class DesignWorkspaceService {
     return { result: { type, frameworkId: id, version },
       changes: { framework: { id, projectId, versions: [...(previous?.versions ?? []), revision] } } };
   }
+
+  private libraryOrganizationCommand(
+    type: 'folder.create' | 'folder.rename' | 'folder.dissolve' | 'team.create' | 'team.rename' | 'team.delete',
+    input: Record<string, unknown>,
+    { actor, state, now }: Context,
+  ): Update {
+    const current: DesignLibraryOrganization = state.libraryOrganization
+      ? structuredClone(state.libraryOrganization)
+      : {};
+    const folders = [...(current.folders ?? [])];
+    const teams: DesignTeamGroup[] = [...(current.teams ?? [])];
+    const aliases: Record<string, string | null> = { ...(current.folderAliases ?? {}) };
+    const pinnedDesignOverrides: Record<string, string | null> = {};
+    const reclaimFolderAlias = (folderName: string, skipIfMappedTo?: string) => {
+      if (!Object.hasOwn(aliases, folderName)) return;
+      const mapped = aliases[folderName];
+      if (mapped !== folderName && (skipIfMappedTo === undefined || mapped !== skipIfMappedTo)) {
+        for (const entry of state.designs.values()) {
+          if (entry.scope || entry.groupOverride === null) continue;
+          const rawGroup = (entry.groupOverride ?? entry.versions.at(-1)?.group)?.trim();
+          if (rawGroup === folderName) {
+            pinnedDesignOverrides[entry.id] = mapped ?? null;
+          }
+        }
+      }
+      delete aliases[folderName];
+    };
+
+    if (type === 'folder.create') {
+      const name = planningText(input.name, '文件夹名称', 80).trim();
+      if (!name || name === '未分组') invalidDesign('请输入有效的文件夹名称');
+      if (folders.length >= 80 && !folders.includes(name)) conflict('单项目自定义文件夹数量已达上限');
+      reclaimFolderAlias(name);
+      if (!folders.includes(name)) folders.push(name);
+    } else if (type === 'folder.rename') {
+      const fromGroup = planningText(input.fromGroup ?? input.from, '原文件夹名称', 80).trim();
+      const toGroup = planningText(input.toGroup ?? input.to, '新文件夹名称', 80).trim();
+      if (!fromGroup || !toGroup || toGroup === '未分组') invalidDesign('请输入有效的新文件夹名称');
+      if (fromGroup !== toGroup) {
+        reclaimFolderAlias(toGroup, fromGroup);
+        const idx = folders.indexOf(fromGroup);
+        if (idx >= 0) {
+          if (folders.includes(toGroup)) folders.splice(idx, 1);
+          else folders[idx] = toGroup;
+        } else if (!folders.includes(toGroup)) {
+          folders.push(toGroup);
+        }
+        aliases[fromGroup] = toGroup;
+        for (const [k, v] of Object.entries(aliases)) {
+          if (v === fromGroup) aliases[k] = toGroup;
+        }
+        if (aliases[toGroup] === toGroup || aliases[toGroup] === null) {
+          delete aliases[toGroup];
+        }
+      }
+    } else if (type === 'folder.dissolve') {
+      const group = planningText(input.group ?? input.name, '文件夹名称', 80).trim();
+      if (!group) invalidDesign('请指定要移出解散的文件夹');
+      const nextFolders = folders.filter(item => item !== group);
+      folders.length = 0;
+      folders.push(...nextFolders);
+      for (const entry of state.designs.values()) {
+        if (entry.scope || entry.groupOverride === null) continue;
+        const rawGroup = (entry.groupOverride ?? entry.versions.at(-1)?.group)?.trim();
+        if (!rawGroup) continue;
+        const effectiveGroup = Object.hasOwn(aliases, rawGroup) ? aliases[rawGroup] : rawGroup;
+        if (effectiveGroup === group) {
+          pinnedDesignOverrides[entry.id] = null;
+        }
+      }
+      aliases[group] = null;
+      for (const [k, v] of Object.entries(aliases)) {
+        if (v === group) aliases[k] = null;
+      }
+    } else if (type === 'team.create') {
+      const label = planningText(input.label, '团队名称', 60).trim();
+      if (!label) invalidDesign('请输入有效的团队名称');
+      if (teams.length >= 40) conflict('单项目团队空间数量已达上限');
+      const rawId = typeof input.teamId === 'string' && input.teamId.trim()
+        ? input.teamId.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 48)
+        : `team-${randomUUID().slice(0, 6).toLowerCase()}`;
+      const id = rawId || `team-${randomUUID().slice(0, 6).toLowerCase()}`;
+      if (teams.some(t => t.id === id || t.label === label)) conflict('同名或同编号的团队已存在');
+      teams.push({ id, label, createdBy: actor.id, createdAt: now });
+      return {
+        result: { type, id },
+        changes: {
+          libraryOrganization: {
+            ...(folders.length ? { folders } : {}),
+            ...(teams.length ? { teams } : {}),
+            ...(Object.keys(aliases).length ? { folderAliases: aliases } : {}),
+          },
+        },
+      };
+    } else if (type === 'team.rename') {
+      const teamId = planningText(input.teamId, '团队编号', 60).trim();
+      const label = planningText(input.label, '团队新名称', 60).trim();
+      const target = teams.find(t => t.id === teamId);
+      if (!target) missing('未找到要重命名的团队空间');
+      if (teams.some(t => t.id !== teamId && t.label === label)) conflict('同名团队已存在');
+      target!.label = label;
+    } else if (type === 'team.delete') {
+      const teamId = planningText(input.teamId, '团队编号', 60).trim();
+      const idx = teams.findIndex(t => t.id === teamId);
+      if (idx >= 0) teams.splice(idx, 1);
+    }
+
+    return {
+      result: { type },
+      changes: {
+        libraryOrganization: {
+          ...(folders.length ? { folders } : {}),
+          ...(teams.length ? { teams } : {}),
+          ...(Object.keys(aliases).length ? { folderAliases: aliases } : {}),
+        },
+        ...(Object.keys(pinnedDesignOverrides).length ? { designGroupOverrides: pinnedDesignOverrides } : {}),
+      },
+    };
+  }
+
+  private moveDesignFolderCommand(input: Record<string, unknown>, { actor, state }: Context): Update {
+    const id = designId(input.designId, '稿件编号');
+    const entry = state.designs.get(id) ?? missing('该稿件不存在');
+    if (entry.readOnlyDemo) forbidden('只读演示稿件不可移动');
+    if (input.scope !== undefined && input.scope !== null) {
+      if (!actor.steward) forbidden('请由项目管理者调整正式模块归属');
+      const scope = parseDesignScope(input.scope);
+      validateScope(state, scope);
+      return {
+        result: { type: 'design.folder.move', designId: id },
+        changes: { design: { id, scope, groupOverride: null } },
+      };
+    }
+    if (entry.scope && !actor.steward) {
+      forbidden('请由项目管理者调整已绑定正式模块的稿件归属');
+    }
+    const rawGroup = typeof input.group === 'string' ? input.group.trim() : '';
+    if (!rawGroup || rawGroup === '未分组') {
+      return {
+        result: { type: 'design.folder.move', designId: id },
+        changes: { design: { id, scopeCleared: true, groupOverride: null } },
+      };
+    }
+    const targetGroup = planningText(rawGroup, '目标文件夹', 80);
+    const currentOrg = state.libraryOrganization ? structuredClone(state.libraryOrganization) : {};
+    const folders = [...(currentOrg.folders ?? [])];
+    const aliases: Record<string, string | null> = { ...(currentOrg.folderAliases ?? {}) };
+    const pinnedDesignOverrides: Record<string, string | null> = {};
+    let orgMutated = false;
+    if (!folders.includes(targetGroup)) {
+      folders.push(targetGroup);
+      orgMutated = true;
+    }
+    if (Object.hasOwn(aliases, targetGroup)) {
+      const mapped = aliases[targetGroup];
+      if (mapped !== targetGroup) {
+        for (const d of state.designs.values()) {
+          if (d.id === id || d.scope || d.groupOverride === null) continue;
+          const dRawGroup = (d.groupOverride ?? d.versions.at(-1)?.group)?.trim();
+          if (dRawGroup === targetGroup) {
+            pinnedDesignOverrides[d.id] = mapped ?? null;
+          }
+        }
+      }
+      delete aliases[targetGroup];
+      orgMutated = true;
+    }
+    return {
+      result: { type: 'design.folder.move', designId: id },
+      changes: {
+        design: { id, scopeCleared: true, groupOverride: targetGroup },
+        ...(Object.keys(pinnedDesignOverrides).length ? { designGroupOverrides: pinnedDesignOverrides } : {}),
+        ...(orgMutated
+          ? {
+              libraryOrganization: {
+                ...currentOrg,
+                folders,
+                ...(Object.keys(aliases).length ? { folderAliases: aliases } : { folderAliases: undefined }),
+              },
+            }
+          : {}),
+      },
+    };
+  }
+}
+
+function resolveEffectiveDesignEntryGroup(
+  entry: DesignEntry,
+  aliases?: Record<string, string | null>,
+): string | undefined {
+  if (entry.groupOverride === null) return undefined;
+  const raw = (entry.groupOverride ?? entry.versions.at(-1)?.group)?.trim();
+  if (!raw || raw === '未分组') return undefined;
+  if (aliases && Object.hasOwn(aliases, raw)) {
+    const mapped = aliases[raw];
+    return mapped && mapped !== '未分组' ? mapped : undefined;
+  }
+  return raw;
+}
+
+function collectKnownProjectFolders(state: WorkspaceState): Set<string> {
+  const known = new Set<string>();
+  const aliases = state.libraryOrganization?.folderAliases;
+  for (const folder of state.libraryOrganization?.folders ?? []) {
+    if (folder && folder !== '未分组') known.add(folder);
+  }
+  for (const system of state.systems.values()) {
+    for (const mod of system.modules) {
+      if (mod.name && mod.name !== '未分组') known.add(mod.name);
+    }
+  }
+  for (const design of state.designs.values()) {
+    const g = resolveEffectiveDesignEntryGroup(design, aliases);
+    if (g) known.add(g);
+  }
+  return known;
 }

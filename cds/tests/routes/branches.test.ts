@@ -481,6 +481,8 @@ describe('Branch Routes', () => {
     delete process.env.CDS_BRANCHES_SLOW_MS;
     delete process.env.CDS_BRANCH_NETWORK_ISOLATION;
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    // 补查定时器属于本次路由实例，不能在后续用例的执行器或 fetch 替身上发起请求。
+    branchOperationCoordinator?.clearForTest();
     if (fs.existsSync(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
