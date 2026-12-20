@@ -1701,7 +1701,7 @@ export function DesignBoardCanvas({
         !handActive &&
         ctx.toolMode !== 'connect' &&
         event.button === 0 &&
-        !target.closest('button, .db-frame-handle-actions')
+        !target.closest('button')
       ) {
         event.preventDefault();
         clearNativeSelection();

@@ -809,7 +809,7 @@ main.cds-main {
 }
 
 .db-frame-handle > .dw-row:first-child {
-  flex: 1 1 7.5em;
+  flex: 1 1 6.5em;
   min-width: 0;
   overflow: hidden;
   max-width: 100%;
@@ -858,53 +858,15 @@ main.cds-main {
   justify-content: flex-end;
   row-gap: 0.24em;
   font-size: calc(0.96875rem * var(--hbs, 1));
+  opacity: 0.76;
   transition: opacity 0.14s ease;
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .db-frame-handle {
-    flex-wrap: nowrap;
-    overflow: visible;
-  }
-
-  .db-frame-handle > .dw-row:first-child {
-    flex: 1 1 0%;
-    width: 100%;
-  }
-
-  .db-frame-handle > .dw-row.db-frame-handle-actions {
-    position: absolute;
-    top: calc(100% - 1px);
-    right: 0;
-    z-index: 22;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  .db-frame-node:not([data-interactive='true']):hover .db-frame-handle > .dw-row.db-frame-handle-actions,
-  .db-frame-handle:hover > .dw-row.db-frame-handle-actions,
-  .db-frame-node:focus-within .db-frame-handle > .dw-row.db-frame-handle-actions,
-  .db-frame-node[data-selected='true']:not([data-interactive='true']) .db-frame-handle > .dw-row.db-frame-handle-actions {
-    width: auto;
-    height: auto;
-    max-width: 100%;
-    padding: 0.22em 0.42em;
-    margin: 0;
-    overflow: visible;
-    clip: auto;
-    border-radius: 0.56em;
-    border: 1px solid var(--db-line-strong);
-    background: var(--db-glass-float);
-    box-shadow: var(--db-float-shadow);
-    opacity: 1;
-    pointer-events: auto;
-  }
+.db-frame-node:hover .db-frame-handle > .dw-row.db-frame-handle-actions,
+.db-frame-node:focus-within .db-frame-handle > .dw-row.db-frame-handle-actions,
+.db-frame-node[data-selected='true'] .db-frame-handle > .dw-row.db-frame-handle-actions,
+.db-frame-node[data-interactive='true'] .db-frame-handle > .dw-row.db-frame-handle-actions {
+  opacity: 1;
 }
 
 .db-frame-code {
