@@ -354,7 +354,7 @@ describe('极速版 — dispatcher', () => {
         stateService, shell, worktreeService: new MockWorktree(shell), config: buildConfig(), githubApp,
         runPushRules, serverEventLogStore: { record },
       });
-      return { branch, receiver, fetchImpl, record, runPushRules };
+      return { branch, receiver, fetchImpl, record, runPushRules, githubApp };
     }
 
     it('只有构建成功回执也能补认单次续改，重复回执和迟到的 push 都不再部署或退回等待', async () => {
@@ -418,7 +418,7 @@ describe('极速版 — dispatcher', () => {
       stateService.setProjectPaused('p1', false);
       stateService.getProject('p1')!.githubEventPolicy = { push: false };
       await receiver.handle('workflow_run', receipt);
-      stateService.getProject('p1')!.githubEventPolicy = { push: true };
+      stateService.getProject('p1')!.githubEventPolicy = {};
       stateService.updateProject('p1', { githubAutoDeploy: false });
       await receiver.handle('workflow_run', receipt);
       stateService.updateProject('p1', { githubAutoDeploy: true });
@@ -429,6 +429,14 @@ describe('极速版 — dispatcher', () => {
       await receiver.handle('workflow_run', receipt);
       expect(fetchImpl).not.toHaveBeenCalled();
       expect(branch.ciTargetSha).toBe(FULL_SHA);
+    });
+
+    it('漏收推送时与正常推送遵循相同策略，显式启用优先于旧开关', async () => {
+      const { branch, receiver } = await setup();
+      stateService.updateProject('p1', { githubAutoDeploy: false });
+      stateService.getProject('p1')!.githubEventPolicy = { push: true };
+      const receipt = await receiver.handle('workflow_run', makeReceipt());
+      expect(receipt.deployRequest).toEqual({ branchId: branch.id, commitSha: next });
     });
 
     it('只认本项目的改动范围，移出范围的重命名也要计入原路径', async () => {
@@ -529,6 +537,30 @@ describe('极速版 — dispatcher', () => {
       await pushOnce(newer);
       expect((await pending).deployRequest).toBeUndefined();
       expect(branch).toMatchObject({ githubCommitSha: newer, ciTargetSha: newer, ciImageStatus: 'waiting' });
+    });
+
+    it.each([false, true])('工作流核验期间允许文档更新，仅由更新的代码接管部署（新代码 %s）', async hasNewerCode => {
+      const { branch, receiver, githubApp } = await setup();
+      let release!: () => void;
+      const held = new Promise<'exists'>(resolve => { release = () => resolve('exists'); });
+      const check = vi.spyOn(githubApp, 'workflowFileExists').mockReturnValueOnce(held).mockResolvedValue('exists');
+      const push = (after: string, file: string) => receiver.handle('push', {
+        ref: 'refs/heads/feature', after, repository: { id: 1, full_name: 'octocat/repo' },
+        commits: [{ id: after, modified: [file] }],
+      });
+      const pending = push(next, 'prd-admin/page.ts');
+      expect(check).toHaveBeenCalledTimes(1);
+      const target = hasNewerCode ? 'c'.repeat(40) : next;
+      if (hasNewerCode) expect((await push(target, 'prd-admin/page.ts')).action).toBe('ci-image-waiting');
+      const docs = 'd'.repeat(40);
+      expect((await push(docs, 'README.md')).action).toBe('ignored-doc-only');
+      release();
+      expect((await pending).action).toBe(hasNewerCode ? 'ignored-event' : 'ci-image-waiting');
+      const receipt = makeReceipt();
+      receipt.workflow_run.head_sha = target;
+      expect((await receiver.handle('workflow_run', receipt)).deployRequest)
+        .toEqual({ branchId: branch.id, commitSha: target });
+      expect(branch).toMatchObject({ githubCommitSha: docs, ciTargetSha: target, ciImageStatus: 'ready' });
     });
 
     it('收到 push 校验工作流期间到达的回执也能被认领', async () => {

@@ -564,6 +564,8 @@ export class GitHubWebhookDispatcher {
    * API 异常，不缓存（下次 push 再试）。
    */
   private readonly workflowPresenceCache = new Map<string, { result: 'exists' | 'missing'; checkedAt: number }>();
+  // githubCommitSha 也记录文档更新。仅让新的代码推送接管同一分支尚未结束的工作流校验。
+  private readonly pendingWorkflowChecks = new WeakMap<BranchEntry, symbol>();
 
   private async checkExpressWorkflowPresence(
     repoFullName: string,
@@ -1108,7 +1110,7 @@ export class GitHubWebhookDispatcher {
     const run = event.workflow_run!;
     const name = run.head_branch;
     const repo = event.repository!.full_name.toLowerCase();
-    if (!project || !this.isEventEnabled(project, 'push') || project.githubAutoDeploy === false
+    if (!project || !this.isEventEnabled(project, 'push')
       || !project.githubInstallationId || project.githubInstallationId !== event.installation?.id
       || project.githubRepoFullName?.toLowerCase() !== repo || run.head_repository?.full_name?.toLowerCase() !== repo
       || !/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(repo) || repo.split('/').some(part => part === '.' || part === '..')
@@ -1961,6 +1963,7 @@ export class GitHubWebhookDispatcher {
     // 误判成极速版 → 置 waiting 等 CI,但 deploy 仍走源码模式,自相矛盾。created 分支在创建前
     // 已 applyDefaultDeployModesToBranch 写了 override,靠 override 即可命中。
     const entryForMode = this.deps.stateService.getBranch(branchId) ?? entry;
+    this.pendingWorkflowChecks.delete(entryForMode);
     const isExpress = branchUsesPrebuiltMode(profiles, entryForMode);
     if (isExpress) {
       // 竞态认领:若 branch-image.yml 的 workflow_run.completed 早于本次 push 到达,
@@ -1974,12 +1977,17 @@ export class GitHubWebhookDispatcher {
       // 仓库该 commit 下真的有 branch-image.yml。缺文件时 CI 完成事件永远不会来，
       // 与其让分支苦等 15 分钟看门狗超时，不如立即按看门狗同一失败语义归因。
       // API 失败/无凭据 = unknown → fail-open 照旧 waiting（看门狗仍兜底）。
+      const check = Symbol(commitSha);
+      const previousTarget = entryForMode.ciTargetSha;
+      this.pendingWorkflowChecks.set(entryForMode, check);
       const workflowPresence = await this.checkExpressWorkflowPresence(
         repoFullName, branchName, commitSha, project.githubInstallationId ?? event.installation?.id,
       );
       // 校验工作流期间也可能收到完成回执或更新的推送，不能把更新的状态写回旧版本。
       const current = this.deps.stateService.getBranch(branchId);
-      if (!current || current.archive || current.githubCommitSha !== commitSha
+      const active = this.pendingWorkflowChecks.get(entryForMode) === check;
+      if (active) this.pendingWorkflowChecks.delete(entryForMode);
+      if (!active || current !== entryForMode || current.archive || current.ciTargetSha !== previousTarget
         || (current.ciTargetSha === commitSha && current.ciImageStatus === 'ready')
         || !branchUsesPrebuiltMode(this.deps.stateService.getBuildProfilesForProject(project.id), current)) {
         return { action: 'ignored-event', branchId, message: '分支版本或部署模式已变化，忽略旧的工作流校验结果。' };
