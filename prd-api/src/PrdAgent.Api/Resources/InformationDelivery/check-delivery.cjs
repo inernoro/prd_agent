@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const root = path.dirname(__dirname);
-const { deliveryCourse: contract, chapterPlan } =
+const { deliveryCourse: contract, chapterPlan, pendingBoundaries } =
   JSON.parse(fs.readFileSync(path.join(__dirname, 'task.json'), 'utf8')).input;
 const file = path.join(root, 'assets', 'delivery.json');
 assert(fs.lstatSync(path.dirname(file)).isDirectory() && fs.lstatSync(file).isFile(), '请保存实际课程文件');
@@ -35,6 +35,15 @@ if (contract.timeZoneContext === false) {
   }
 }
 if (!course.openQuestions.length) {
+  const spec = contract.spokenPractice;
+  if (spec && !pendingBoundaries?.length) for (const [i, chapter] of course.chapters.entries()) {
+    if (!spec.titles.includes(chapter.title.normalize('NFKC').replace(/\s/g, ''))) continue;
+    const task = chapter.practice;
+    assert(text(task?.question, 300) && text(task?.answer, 800),
+      '第 ' + (i + 1) + ' 章请补齐 practice.question 和 practice.answer，题目及答案必须有原文依据');
+    assert.equal(chapter.narration.trim() === task.question.trim() + spec.bridge + task.answer.trim(), true,
+      '第 ' + (i + 1) + ' 章请在写文件时直接赋值 narration = practice.question.trim() + input.deliveryCourse.spokenPractice.bridge + practice.answer.trim()。保留题目、完整答案与依据，不要把出题要求读给学员。');
+  }
   assert(practice, '请提供至少一组基于资料的练习题和答案');
   if (chapterPlan) {
     assert(course.chapters.length === chapterPlan.count, '请核对指定章数');

@@ -8,6 +8,90 @@ namespace PrdAgent.Api.Tests.Services;
 
 public sealed class InformationDeliveryTemplateTests
 {
+    private const string TaskQuestion = "归档条目恰好 200 条，且归档任务在首次提交当天 16:00 整仍未关闭时，各角色应采取什么动作？";
+    private const string TaskAnswer = "执行人必须分包，并确保每包少于 200 条，然后逐包提交。审核人逐包明确确认，还须明确批准超时并记录原因。全部归档包均获确认后，执行人关闭归档任务。";
+    private const string TaskSpeech = TaskQuestion + "请先想一想。参考答案是，" + TaskAnswer;
+
+    private static ParsedDesignWorkspaceResult Spoken(string narration, string title = "练习和依据", bool complete = true,
+        string answer = TaskAnswer)
+        => Course(JsonSerializer.Serialize(new
+        {
+            chapters = new[] { new { title, narration, steps = new[] { "逐包提交" }, basis = new[] { "操作说明" },
+                practice = complete ? new { question = TaskQuestion, answer } : null } },
+            openQuestions = Array.Empty<string>()
+        }));
+
+    [Theory]
+    [InlineData("练习按原始条件和作者裁定判断，不补造数量。先判断归档条目数量，再组织归档包并逐包提交。审核人逐包明确确认。全部归档包均获确认后，执行人关闭归档任务。现行关闭时限是首次提交当天 16:00 前；16:00 整也算超时。")]
+    [InlineData(TaskQuestion)]
+    [InlineData(TaskAnswer + TaskQuestion)]
+    [InlineData(TaskQuestion + "请先想一想。参考答案是，超时后自动通过。")]
+    [InlineData("不要补造数量。" + TaskSpeech)]
+    public void ListenOnlyRequiresTheSameExerciseAndCompleteAnswerBeforeMedia(string speech)
+    {
+        var run = SpokenRun();
+        var problem = InformationDeliveryTemplates.OutlineProblem(Spoken(speech), run);
+        Assert.Contains("练习", problem ?? "");
+        Assert.DoesNotContain("归档", problem);
+        Assert.Equal(problem, InformationDeliveryTemplates.EditorialProblem(Spoken(speech), run));
+    }
+
+    private static DesignArtifactRun SpokenRun()
+    {
+        var run = Planned(null);
+        run.DeliveryMediaFormats = ["audio", "video"];
+        run.DeliverySpokenPractice = true;
+        return run;
+    }
+
+    [Fact]
+    public void RepairOnlyChangesSpeechAndNewDecisionsCanChangeTheExercise()
+    {
+        var run = SpokenRun();
+        var old = Spoken("这是一段漏题的讲稿。");
+        Assert.Null(InformationDeliveryTemplates.RetainPracticeForRepair(old, run));
+        run.KnowledgeReferences = [new() { Title = "操作说明", Content = TaskQuestion + TaskAnswer }];
+        Assert.Contains("练习", InformationDeliveryTemplates.OutlineProblem(Spoken("漏题。", "练习 和　依据"), run));
+        Assert.Null(InformationDeliveryTemplates.RetainPracticeForRepair(Spoken("漏题。", complete: false), run));
+        var original = InformationDeliveryTemplates.RetainPracticeForRepair(old, run);
+        Assert.NotNull(original);
+        run.DeliveryOutlineRepair = new("first", 0, DateTime.UtcNow, DateTime.UtcNow.AddMinutes(5), "demo")
+        {
+            PracticeHash = original
+        };
+        var shorter = Spoken(TaskQuestion + "请先想一想。参考答案是，执行人必须分包。", answer: "执行人必须分包。");
+        Assert.Contains("改变", InformationDeliveryTemplates.OutlineProblem(shorter, run));
+        Assert.Null(InformationDeliveryTemplates.OutlineProblem(Spoken(TaskSpeech), run));
+        Assert.Contains("改变", InformationDeliveryTemplates.OutlineProblem(Spoken(TaskSpeech, "其他"), run));
+        run.DeliveryTurnRevision = run.DeliveryCorrectionRevision = 1;
+        run.DeliveryCorrections = [new("later", 1, "以最后答复为准。", DateTime.UtcNow)];
+        Assert.Null(InformationDeliveryTemplates.OutlineProblem(shorter, run));
+    }
+
+    [Fact]
+    public void PracticeOnlyChangesNewMediaBriefsAndLeavesTheSavedCourseAndOtherChaptersAlone()
+    {
+        var run = SpokenRun();
+        Assert.Null(InformationDeliveryTemplates.OutlineProblem(Spoken(TaskSpeech), run));
+        Assert.NotNull(InformationDeliveryTemplates.OutlineProblem(Spoken(TaskSpeech, "练习与原文", false), run));
+        Assert.Null(InformationDeliveryTemplates.OutlineProblem(Spoken("先了解练习场地。", "练习场地"), run));
+        var old = Planned(null);
+        old.DeliveryMediaFormats = ["video"];
+        var before = DesignArtifactWorkspaceContract.BuildInputPackage(old, null);
+        Assert.Null(InformationDeliveryTemplates.OutlineProblem(Spoken("保留旧稿。"), old));
+        var after = DesignArtifactWorkspaceContract.BuildInputPackage(run, null);
+        Assert.NotEqual(before.BaseRevision, after.BaseRevision);
+        using var task = JsonDocument.Parse(Convert.FromBase64String(after.Files.Single(f => f.Path == "brief/task.json").ContentBase64));
+        var input = task.RootElement.GetProperty("input");
+        var spec = input.GetProperty("deliveryCourse").GetProperty("spokenPractice");
+        Assert.Contains("spokenPractice.bridge", DesignArtifactPromptBuilder.BuildRemoteEnvelope(run));
+        Assert.Contains("练习和依据", spec.GetProperty("titles").EnumerateArray().Select(s => s.GetString()));
+        Assert.Equal(TaskSpeech, TaskQuestion + spec.GetProperty("bridge").GetString() + TaskAnswer);
+        Assert.Contains("practice.question", input.GetProperty("userSupplied").GetProperty("instruction").GetString());
+        run.DeliveryMediaFormats = [];
+        Assert.Null(InformationDeliveryTemplates.OutlineProblem(Spoken("纯图文。"), run));
+    }
+
     [Theory]
     [InlineData(DesignReviewModes.Light, true, true, true, DesignReviewModes.Off)]
     [InlineData(DesignReviewModes.Light, true, true, false, DesignReviewModes.Light)]

@@ -502,6 +502,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             DeliveryRequestFingerprint = deliveryFingerprint,
             DeliveryRequestScope = isDelivery ? DeploymentScope.CurrentDurable : null,
             DeliveryMediaFormats = deliveryFormats,
+            DeliverySpokenPractice = deliverySessions && deliveryTemplate?.Id == "team-tutorial" && deliveryFormats is { Count: > 0 },
             DestinationTeamId = destinationTeamId,
             Runtime = runtime,
             LlmRequestPolicy = requestPolicy,
@@ -889,7 +890,11 @@ public sealed partial class DesignArtifactsController : ControllerBase
             restarted = CloneForRestart(source, capability, deterministicId, keyHash, now);
             if (review) DeliveryReview.Append(source, restarted, deterministicId, note, now);
             if (isDelivery)
+            {
                 restarted.DeliverySessionContainers = OpenDesignTransportResolver.Resolve(_configuration).Transport == OpenDesignTransport.CdsSession;
+                restarted.DeliverySpokenPractice = restarted.DeliverySessionContainers
+                    && restarted.DeliveryTemplateId == "team-tutorial" && restarted.DeliveryMediaFormats is { Count: > 0 };
+            }
         }
         catch (DesignArtifactModelUnavailableException ex)
         {

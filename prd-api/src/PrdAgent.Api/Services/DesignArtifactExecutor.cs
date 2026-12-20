@@ -1446,6 +1446,9 @@ internal static class DesignArtifactPromptBuilder
                     + (InformationDeliveryOutline.From(run, run.DeliveryTurnRevision) is { } plan
                         ? $" Write exactly {plan.Count} chapters. Read input.chapterPlan in brief/task.json. Use chapterPlan titles verbatim if given. Match every chapters[].title to a visible h2 in order. Reserve h2 for chapters only. Reopen and compare both files before returning."
                         : "")
+                    + (SpokenPractice.For(run) != null
+                        ? " For chapters listed in input.deliveryCourse.spokenPractice.titles, set narration in code to practice.question.trim() + input.deliveryCourse.spokenPractice.bridge + practice.answer.trim() before final delivery. Do not shorten the answer or read editing instructions aloud."
+                        : "")
                     + " Cite the original document title and section, or the author decision. Never copy workspace paths or internal identifiers into questions, sources, narration or the page, even in drafts."
                     + (run.DeliverySessionContainers
                         ? " Apply decisions in knowledge/author-corrections.md when present. Verify both files, then record appliedCorrections as an ordered array of ID strings only, never objects. Match input.deliveryCourse.expectedCorrectionIds exactly, or use the IDs in that source for older briefs. Keep separate conditions in separate sentences. Wherever a quantity appears, keep its subject and action with it in the same clause. If present, run " + DeliveryCourseContract.CheckCommand + " after writing both files and after each revision. Fix the reported page or course and recheck."

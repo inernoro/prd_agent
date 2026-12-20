@@ -1232,7 +1232,13 @@ function CoursePreview({ content, onOpenSources, draft, questionsInForm, reading
     {course.chapters.map((chapter, index) => <section key={index}>
       <h3 tabIndex={-1} ref={reading?.index === index ? heading : undefined}
         className="scroll-mt-4 text-lg font-semibold">{chapter.title}</h3>
-      <p className="my-2 text-sm leading-relaxed">{chapter.narration}</p>
+      {chapter.practice && chapter.narration.trim() ===
+        chapter.practice.question.trim() + '请先想一想。参考答案是，' + chapter.practice.answer.trim()
+        ? <details className="my-2 text-sm">
+          <summary className="cursor-pointer py-3 underline md:py-1">展开本章讲稿（含答案）</summary>
+          <p className="leading-relaxed">{chapter.narration}</p>
+        </details>
+        : <p className="my-2 text-sm leading-relaxed">{chapter.narration}</p>}
       <ol className="ml-5 list-decimal text-sm">{chapter.steps.map((step, i) => <li key={i}>{step}</li>)}</ol>
       <p className="mt-2 text-xs text-token-secondary">{chapter.basis.join(' · ')}</p>
       {onOpenSources && <div className="mt-2 flex flex-wrap items-center gap-x-4 text-sm">

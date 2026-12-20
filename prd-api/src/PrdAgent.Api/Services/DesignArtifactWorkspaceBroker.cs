@@ -1392,6 +1392,7 @@ public static class DesignArtifactWorkspaceContract
             removedExample = !currentFiles.SequenceEqual(originals);
         }
         var workspaceOperation = run.DeliveryCheckpoint == null ? run.Operation : DesignArtifactOperations.Edit;
+        var spokenPractice = SpokenPractice.For(run);
         var factualSources = new List<string>();
         // 直接上传的文档和知识库条目一样落在 knowledge/ 下，CDS 按「有没有 knowledge/ 文件」核对这一项。
         if (run.KnowledgeReferences.Count > 0 || uploadedSources.Count > 0 || corrections.Length > 0) factualSources.Add("server-knowledge");
@@ -1437,6 +1438,8 @@ public static class DesignArtifactWorkspaceContract
                     run.DesignContextProvenance.ParentBrandPackageFingerprint,
                 },
             }, JsonOptions);
+        if (spokenPractice != null)
+            semantic = JsonSerializer.SerializeToUtf8Bytes(new { inputRevision = HashBytes(semantic), spokenPractice }, JsonOptions);
         if (run.PresentationInput != null)
             semantic = JsonSerializer.SerializeToUtf8Bytes(new
             {
@@ -1550,12 +1553,21 @@ public static class DesignArtifactWorkspaceContract
         {
             workspaceInstruction += $"\n作者明确要求 {outline.Count} 章。input.chapterPlan 约束编排，不作为事实依据。"
                 + "无论初稿还是续改，先写课程，再按相同结构写网页。只用可见的 h2 作章节标题，逐章照录课程标题，摘要或来源等其他小标题用 h3。交回前重新打开两个文件，逐项核对章数、顺序和对应内容，发现不符须自行修正。";
-            if (run.DeliveryOutlineRepair?.TurnRevision == run.DeliveryCorrectionRevision)
-                workspaceInstruction += "\n当前副本未通过章数或顺序校验。本轮只修正编排，保留作者已裁定的内容、引用、练习和补答记录。";
             if (outline.Titles.Length > 0)
                 workspaceInstruction += "按 titles 的原文和顺序逐章写入课程 chapters[].title 和网页正文的 h2，每个标题恰好一次，不加序号和副标题。"
                     + "原稿的章数和顺序如不符合要求，按新题纲重新组织原文，不丢失条件、例外、角色行动与依据。";
         }
+        if (run.DeliveryOutlineRepair?.TurnRevision == run.DeliveryCorrectionRevision)
+        {
+            workspaceInstruction += "\n当前副本未通过章节校验。复核章数、顺序与练习章讲稿，仅修正不符项，保留已裁定的内容、引用、练习和补答记录。";
+            if (run.DeliveryOutlineRepair.PracticeHash != null)
+                workspaceInstruction += "本轮仅修专门练习章的 narration。直接复用 current/ 中的标题、题目和答案原文，不修改题解。";
+        }
+        if (spokenPractice != null)
+            workspaceInstruction += "\n有声教程交付前，核对 input.deliveryCourse.spokenPractice。对标题在 titles 中的专门练习章，"
+                + "先依据原文写好 practice.question 和 practice.answer，答案含必要条件、角色、例外和简短依据。"
+                + "直接在写文件的代码中赋值 narration = practice.question.trim() + spokenPractice.bridge + practice.answer.trim()。"
+                + "不要读出制稿要求。其他章仍按原文正常讲解，保留步骤和依据。";
         var input = new Dictionary<string, object?>
         {
             ["userSupplied"] = new
@@ -1579,12 +1591,16 @@ public static class DesignArtifactWorkspaceContract
                 : new { authority = "server-owned-current-artifact", contentHash = HashText(currentHtml) },
         };
         if (run.DeliverySessionContainers)
-            input["deliveryCourse"] = new
+        {
+            var course = new Dictionary<string, object>
             {
-                path = InformationDeliveryTemplates.CoursePath,
-                expectedCorrectionIds = corrections.Select(item => item.Id).ToArray(),
-                timeZoneContext = InformationDeliverySources.HasTimeZoneContext(run, corrections),
+                ["path"] = InformationDeliveryTemplates.CoursePath,
+                ["expectedCorrectionIds"] = corrections.Select(item => item.Id).ToArray(),
+                ["timeZoneContext"] = InformationDeliverySources.HasTimeZoneContext(run, corrections),
             };
+            if (spokenPractice != null) course["spokenPractice"] = spokenPractice;
+            input["deliveryCourse"] = course;
+        }
         if (outline != null) input["chapterPlan"] = new { count = outline.Count, titles = outline.Titles };
         if (pendingBoundaries != null) input["pendingBoundaries"] = pendingBoundaries;
         var task = JsonSerializer.SerializeToUtf8Bytes(new

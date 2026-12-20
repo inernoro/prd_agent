@@ -13,7 +13,7 @@ const answer = '恰好 200 条也要分包，每包必须少于 200 条。少于
 const merged = '提交数量恰好 200 条或超过 200 条时，必须分包。';
 const split = '恰好 200 条也要分包。超过 200 条需分包。';
 
-function check(t, html, { source = policy, correction = answer, previous, ids, link, step = '确认提交条件', questions = [], timeZoneContext } = {}) {
+function check(t, html, { source = policy, correction = answer, previous, ids, link, step = '确认提交条件', questions = [], timeZoneContext, spokenPractice, lesson, pendingBoundaries } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'map-check-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const write = (file, data) => fs.writeFileSync(path.join(root, file), data);
@@ -21,13 +21,13 @@ function check(t, html, { source = policy, correction = answer, previous, ids, l
   fs.copyFileSync(script, path.join(root, 'brief/check-delivery.cjs'));
   const expected = correction ? ['saved'] : [];
   write('brief/task.json', JSON.stringify({
-    input: { deliveryCourse: { expectedCorrectionIds: expected, timeZoneContext } },
+    input: { deliveryCourse: { expectedCorrectionIds: expected, timeZoneContext, spokenPractice }, pendingBoundaries },
     instruction: '补充收到 777 条私信。',
   }));
   write('assets/delivery.json', JSON.stringify({
     openQuestions: questions, appliedCorrections: ids ?? expected,
     chapters: [{ title: '条件', narration: '核对原文', steps: [step], basis: ['操作说明'],
-      practice: { question: '先看什么？', answer: '提交条件' } }],
+      practice: { question: '先看什么？', answer: '提交条件' }, ...lesson }],
   }));
   write('knowledge/policy.md', source);
   if (correction) write('knowledge/author-corrections.md', correction);
@@ -40,6 +40,25 @@ function check(t, html, { source = policy, correction = answer, previous, ids, l
   assert.ifError(result.error);
   return result;
 }
+
+test('练习章讲稿依次读出题目、思考提示与完整答案，不能播放出题要求', t => {
+  const spokenPractice = { titles: ['练习和依据'], bridge: '请先想一想。参考答案是，' };
+  const practice = { question: '恰好 200 条且到 16:00 整未关闭怎么办？', answer: '分包，审核人逐包明确确认，另须批准超时并记因。' };
+  const valid = practice.question + spokenPractice.bridge + practice.answer;
+  const trial = (narration, options = {}) => check(t, '<p>按条件提交</p>', {
+    spokenPractice, lesson: { title: '练习和依据', practice, narration }, ...options });
+  for (const text of ['练习按原始条件和作者裁定判断，不补造数量。', practice.question, practice.answer + practice.question, '不要补造。' + valid]) {
+    const result = trial(text);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /第 1 章.*practice.question/);
+    assert.doesNotMatch(result.stderr, /逐包明确确认/);
+  }
+  assert.equal(trial(valid).status, 0);
+  assert.equal(trial('等待裁定。', { pendingBoundaries: [{ label: '200 条' }] }).status, 0);
+  assert.equal(trial('漏题', { lesson: { title: '练习 和　依据', narration: '漏题' } }).status, 1);
+  assert.equal(trial('等候补答。', { questions: ['等于时如何做？'] }).status, 0);
+  assert.equal(trial('原稿保留。', { spokenPractice: undefined }).status, 0);
+});
 
 test('只给出关闭时限时，先修正假设的跨时区追问，不能让草稿自行扩展范围', t => {
   const question = '《归档交接说明》“时限与例外”未说明当天 16:00 采用何种时区。跨时区协作时，应按哪一时区判断关闭截止时间？';

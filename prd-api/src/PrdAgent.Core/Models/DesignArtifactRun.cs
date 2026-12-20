@@ -219,6 +219,10 @@ public class DesignArtifactRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
     public List<string>? DeliveryMediaFormats { get; set; }
 
+    /// <summary>仅新建的有声教程启用练习章题解核对，旧任务及其已确认的讲稿保持原样。</summary>
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfDefault]
+    public bool DeliverySpokenPractice { get; set; }
+
     [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
     public List<InformationDeliveryMediaFile>? DeliveryMediaFiles { get; set; }
 
@@ -759,7 +763,11 @@ public sealed record InformationDeliveryWorkspaceRestart(
 
 // 仅用于同一任务内的一次编排修订。与作者补答、CDS 中断恢复分别记账。
 public sealed record InformationDeliveryOutlineRepair(
-    string SessionId, int TurnRevision, DateTime At, DateTime Deadline, string CdsProjectId);
+    string SessionId, int TurnRevision, DateTime At, DateTime Deadline, string CdsProjectId)
+{
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public string? PracticeHash { get; init; }
+}
 
 public sealed record InformationDeliveryCheckpoint(
     string AssetKey, string PackageSha256, string BaseRevision, string InputSha256,

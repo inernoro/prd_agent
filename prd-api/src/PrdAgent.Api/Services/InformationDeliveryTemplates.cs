@@ -55,6 +55,58 @@ public sealed record InformationDeliveryTemplate(
     }
 }
 
+// 只约束专门教练习的章节。普通讲解也可附练习，不能因此把讲解替换为问答。
+internal sealed record SpokenPractice(IReadOnlyList<string> Titles, string Bridge)
+{
+    private static readonly SpokenPractice Format = new(
+        Array.AsReadOnly(new[] { "练习与原文", "练习和依据", "练习与依据", "练习" }), "请先想一想。参考答案是，");
+
+    internal static SpokenPractice? For(DesignArtifactRun run) =>
+        run.DeliverySpokenPractice && run.DeliverySessionContainers && run.DeliveryTemplateId == "team-tutorial"
+            && run.DeliveryMediaFormats is { Count: > 0 } ? Format : null;
+
+    private bool Dedicated(JsonElement chapter) =>
+        Titles.Contains(string.Concat(chapter.GetProperty("title").GetString()!
+            .Normalize(System.Text.NormalizationForm.FormKC).Where(c => !char.IsWhiteSpace(c))), StringComparer.Ordinal);
+
+    private static bool Complete(JsonElement chapter, out JsonElement practice) =>
+        chapter.TryGetProperty("practice", out practice) && practice.ValueKind == JsonValueKind.Object
+            && InformationDeliveryTemplates.IsText(practice, "question", 300)
+            && InformationDeliveryTemplates.IsText(practice, "answer", 800);
+
+    internal string? PracticeHash(JsonElement course)
+    {
+        var items = new List<string[]>();
+        foreach (var chapter in course.GetProperty("chapters").EnumerateArray().Where(Dedicated))
+        {
+            if (!Complete(chapter, out var practice)) return null;
+            items.Add([chapter.GetProperty("title").GetString()!, practice.GetProperty("question").GetString()!,
+                practice.GetProperty("answer").GetString()!]);
+        }
+        return items.Count == 0 ? null
+            : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(items)));
+    }
+
+    internal string? Problem(JsonElement course, string? expectedHash)
+    {
+        if (expectedHash != null && PracticeHash(course) != expectedHash)
+            return "同轮修订讲稿时改变了练习题或答案，请恢复原题解后再核对讲稿。";
+        var index = 0;
+        foreach (var chapter in course.GetProperty("chapters").EnumerateArray())
+        {
+            index++;
+            if (!Dedicated(chapter)) continue;
+            if (!Complete(chapter, out var practice))
+                return $"第 {index} 章是练习章，请补齐有依据的题目与参考答案。";
+            var question = practice.GetProperty("question").GetString()!.Trim();
+            var answer = practice.GetProperty("answer").GetString()!.Trim();
+            if (chapter.GetProperty("narration").GetString()?.Trim() != question + Bridge + answer)
+                return $"第 {index} 章练习讲稿需要先读原题，留出思考提示，再读完整参考答案。";
+        }
+        return null;
+    }
+}
+
 public static class InformationDeliveryTemplates
 {
     public const string CoursePath = "assets/delivery.json";
@@ -77,10 +129,21 @@ public static class InformationDeliveryTemplates
     {
         var revision = run.DeliverySessionContainers ? run.DeliveryTurnRevision : run.DeliveryAppliedRevision;
         var plan = InformationDeliveryOutline.From(run, revision);
-        if (plan == null) return null;
-        if (course.HasValue) return plan.Problem(course.Value, result.IndexHtml);
+        var practice = SpokenPractice.For(run);
+        if (plan == null && practice == null) return null;
+        using var json = course.HasValue ? null : ReadCourse(result);
+        var content = course ?? json!.RootElement;
+        var expected = run.DeliveryOutlineRepair?.TurnRevision == revision ? run.DeliveryOutlineRepair.PracticeHash : null;
+        return plan?.Problem(content, result.IndexHtml) ?? practice?.Problem(content, expected);
+    }
+
+    // 只修配音时，输入已核实的题解不能随讲稿一起缩短。新补答及未通过来源校验的题解不锁定。
+    internal static string? RetainPracticeForRepair(ParsedDesignWorkspaceResult result, DesignArtifactRun run)
+    {
+        if (SpokenPractice.For(run) is not { } practice || run.DeliveryTurnRevision != run.DeliveryCorrectionRevision
+            || EditorialProblem(result, run, skipSpeech: true) != null) return null;
         using var json = ReadCourse(result);
-        return plan.Problem(json.RootElement, result.IndexHtml);
+        return practice.PracticeHash(json.RootElement);
     }
 
     internal static bool ValidateSessionCourse(ParsedDesignWorkspaceResult result, IReadOnlyList<string> correctionIds, bool unresolvedBoundary = false)
@@ -115,7 +178,7 @@ public static class InformationDeliveryTemplates
 
     // Check the rendered material, not receipt IDs. Resumed workspaces can contain notes
     // from an older prompt, so verify those against the sources and this turn's replies too.
-    internal static string? EditorialProblem(ParsedDesignWorkspaceResult result, DesignArtifactRun run)
+    internal static string? EditorialProblem(ParsedDesignWorkspaceResult result, DesignArtifactRun run, bool skipSpeech = false)
     {
         static string Compact(string s) => string.Concat(s.Where(c => !char.IsWhiteSpace(c) && c is not ('*' or '_' or '`')));
         static IEnumerable<string> Strings(JsonElement node)
@@ -130,7 +193,10 @@ public static class InformationDeliveryTemplates
         }
 
         using var json = ReadCourse(result);
-        if (OutlineProblem(result, run, json.RootElement) is { } mismatch) return mismatch;
+        var outlineProblem = skipSpeech
+            ? InformationDeliveryOutline.From(run, run.DeliveryTurnRevision)?.Problem(json.RootElement, result.IndexHtml)
+            : OutlineProblem(result, run, json.RootElement);
+        if (outlineProblem != null) return outlineProblem;
         var readerText = HostedSiteRevisionRules.ExtractVisibleText(result.IndexHtml) + "。" +
             string.Join("。", Strings(json.RootElement.GetProperty("chapters")));
         // Recovered drafts may predate runtime checks. Check the actual title before any fallback,
@@ -308,7 +374,7 @@ public static class InformationDeliveryTemplates
         return ready;
     }
 
-    private static bool IsText(JsonElement parent, string key, int maxLength) =>
+    internal static bool IsText(JsonElement parent, string key, int maxLength) =>
         parent.TryGetProperty(key, out var text) && text.ValueKind == JsonValueKind.String
         && text.GetString() is { Length: > 0 } value && value.Length <= maxLength && !string.IsNullOrWhiteSpace(value);
 

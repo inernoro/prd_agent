@@ -46,6 +46,31 @@ async function renderRun(runId: string) {
     <Routes><Route path="/read/:storeId/:runId" element={<InformationDeliveryReaderPage />} /></Routes>
   </MemoryRouter>));
 }
+it('练习题先供读者判断，配音讲稿与答案分别展开，普通讲解照常显示', async () => {
+  const practice = { question: '超时怎么办？', answer: '审核人明确批准并记录原因。' };
+  const narration = practice.question + '请先想一想。参考答案是，' + practice.answer;
+  const lesson = [chapters[0], { ...chapters[1], title: '练习与原文', practice, narration }];
+  vi.mocked(readInformationDeliveryArchive).mockResolvedValueOnce({
+    success: true, error: null, data: {
+      title: '课程', confirmedAt: '2026-11-20T08:00:00Z', resultHash: 'fixed',
+      sources: [], html: '', course: JSON.stringify({ chapters: lesson, openQuestions: [] }), media: [],
+    },
+  });
+  await renderRun('practice');
+  const article = container.querySelector('article')!;
+  const paragraphs = Array.from(article.querySelectorAll('p'));
+  const find = (text: string) => paragraphs.find(p => p.textContent === text)!;
+  expect(find(chapters[0].narration).closest('details')).toBeNull();
+  expect(find(practice.question).closest('details')).toBeNull();
+  const script = find(narration).closest('details')!;
+  const answer = find(practice.answer).closest('details')!;
+  expect(script?.open).toBe(false);
+  expect(answer.open).toBe(false);
+  await act(async () => answer.querySelector('summary')!.click());
+  expect(answer.open).toBe(true);
+  expect(script.open).toBe(false);
+});
+
 function archiveWithDecisions(texts: string[]) {
   const html = '<blockquote>第二个工作日关闭</blockquote><blockquote>提交当天关闭</blockquote>';
   vi.mocked(readInformationDeliveryArchive).mockResolvedValue({

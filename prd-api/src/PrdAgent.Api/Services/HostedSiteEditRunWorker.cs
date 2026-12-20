@@ -393,7 +393,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
 
     // 仅同一付费轮次内修正一次。已确认停止、结果和原许可三者缺一都不能再发起模型调用。
     internal static async Task<DesignArtifactRun?> TryStageOutlineRepairAsync(MongoDbContext db,
-        DesignArtifactRun current, DeliveryWorkspaceCompletion completed, string owner, DateTime now)
+        DesignArtifactRun current, DeliveryWorkspaceCompletion completed, string owner, DateTime now, string? practiceHash = null)
     {
         if (!current.DeliverySessionContainers || current.DeliveryTemplateId == null
             || current.Runtime != DesignArtifactRuntimes.OpenDesign || current.DeploymentSlug != DeploymentScope.Current
@@ -435,7 +435,8 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             current.WorkspaceBaseRevision, current.WorkspaceInputSha256, version, current.DeploymentSlug, now);
         var changes = Builders<DesignArtifactRun>.Update
             .Set(r => r.DeliveryCheckpoint, saved).Set(r => r.DeliveryAppliedRevision, version)
-            .Set(r => r.DeliveryOutlineRepair, new InformationDeliveryOutlineRepair(completed.SessionId, version, now, deadline, completed.CdsProjectId))
+            .Set(r => r.DeliveryOutlineRepair, new InformationDeliveryOutlineRepair(completed.SessionId, version, now, deadline, completed.CdsProjectId)
+                { PracticeHash = practiceHash })
             .Set(r => r.LeaseOwnerId, owner).Set(r => r.LeaseExpiresAt, now + LeaseDuration)
             .Set(r => r.RuntimeTicketExpiresAt, deadline)
             .Set(r => r.WorkspaceInputAssetKey, null).Set(r => r.WorkspaceInputSha256, null)
@@ -1025,7 +1026,8 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                     {
                         ct.ThrowIfCancellationRequested();
                         var next = await TryStageOutlineRepairAsync(db, current, completion,
-                            $"{_instanceId}:{Guid.NewGuid():N}", DateTime.UtcNow);
+                            $"{_instanceId}:{Guid.NewGuid():N}", DateTime.UtcNow,
+                            InformationDeliveryTemplates.RetainPracticeForRepair(result, current));
                         if (next != null) throw new OutlineRepairReady(next);
                         // 新回复、取消或租约变更与提交并发时，重新读取当前轮次。
                         if (attempt == 0) continue;
