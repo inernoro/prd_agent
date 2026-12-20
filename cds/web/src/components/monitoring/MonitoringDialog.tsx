@@ -58,6 +58,7 @@ export function MonitoringDialog(props: MonitoringDialogProps): JSX.Element {
 }
 
 function Workspace({onOpenChange,projectId,projectName,owner,takeHealth,opsTabs = []}: MonitoringDialogProps & {owner:boolean}) {
+  const { status } = useContext(ConsoleAuthContext);
   const [tab,setTab] = useState('performance');
   const [refresh,setRefresh] = useState(0);
   const [period,setPeriod] = useState<OpsPeriod>('1h');
@@ -88,6 +89,9 @@ function Workspace({onOpenChange,projectId,projectName,owner,takeHealth,opsTabs 
           <span className="truncate">{projectName || '全部项目'}</span>
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {status?.improvementAccess && <Button asChild variant="outline" size="sm">
+            <a href="/improvements" aria-label="持续优化" title="持续优化"><ChartNoAxesCombined/><span className="hidden sm:inline">持续优化</span></a>
+          </Button>}
           {!action && tab !== 'logs' && <Button variant="outline" size="sm" onClick={() => setRefresh(n => n+1)}>
             <RefreshCw/>刷新</Button>}
           <Button ref={close} variant="ghost" size="icon" onClick={() => onOpenChange(false)} aria-label="关闭"><X/></Button>

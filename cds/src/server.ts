@@ -66,6 +66,8 @@ import { createCacheRouter } from './routes/cache.js';
 import { createScheduledJobsRouter } from './routes/scheduled-jobs.js';
 import { createReportsRouter, createPublicReportShareRouter } from './routes/reports.js';
 import { createCodeReviewsRouter } from './routes/code-reviews.js';
+import { createImprovementAccess, createImprovementsRouter } from './routes/improvements.js';
+import { ImprovementsService, type ImprovementCommit } from './services/improvements.js';
 import { createEngineeringPlanningRouter, normalizedPlanningPath } from './routes/engineering-planning.js';
 import { designProjectKeyAuthor, designProjectKeyOwnerUserId, resolveEngineeringPlanningAccess } from './services/engineering-planning-access.js';
 import { createPullRequestMerges } from './services/pull-request-merges.js';
@@ -97,7 +99,7 @@ import { servingRuntime } from './services/service-runtime.js';
 import { designShareHandoffConfig } from './services/design-share-handoff.js';
 import { readDesignSourceZip } from './services/design-package.js';
 import { MongoDesignWorkspaceStore } from './services/design-review-notices.js';
-import { FileProjectRevisionStore, MongoProjectRevisionStore, type ProjectRevisionStore } from './services/project-revision-store.js';
+import { FileProjectRevisionStore, MongoProjectRevisionStore, type ProjectRevisionStore, type RevisionWindowStore } from './services/project-revision-store.js';
 import { EngineeringPlanningService, FileEngineeringPlanningStore, MongoEngineeringPlanningStore } from './services/engineering-planning.js';
 import type { EngineeringPlanningStore } from './services/engineering-planning-store.js';
 import { startPlanningSweep } from './services/engineering-planning-sweep.js';
@@ -775,11 +777,16 @@ function isDatabasePassCredentialRequest(req: express.Request): boolean {
 
 function normalizedPrivateWorkspacePath(value: unknown) {
   const path = String(value ?? '').split('?')[0].replace(/^\/_cds\/api\//i, '/api/');
+  if (isImprovementPath(path)) return '/api/improvements';
   const environment = /^\/api\/env(?:\/(?:[^/]+))?\/?$/i.test(path) ? '/api/env' : undefined;
   const profile = /^\/api\/build-profiles(?:\/[^/]+)?\/?$/i.test(path) ? '/api/build-profiles'
     : /^\/api\/branches\/[^/]+\/profile-overrides(?:\/[^/]+)?\/?$/i.test(path) ? '/api/branches/:branchId/profile-overrides' : undefined;
   return normalizedPlanningPath(value) ?? normalizedDesignPath(value) ?? normalizedPreviewAccessPath(value)
     ?? environment ?? profile ?? registryCredentialLogPath(path);
+}
+
+function isImprovementPath(path: string): boolean {
+  return /^\/api\/improvements(?:\/|$)/i.test(path);
 }
 
 function requestPathForLogs(req: express.Request, res: express.Response): string {
@@ -1026,6 +1033,8 @@ function buildApiLabelIndex() {
     'GET /cluster/identity/status': '读取身份同步',
     'PUT /cluster/identity/config': '配置集群身份',
     'GET /cluster/identity/login': '登录集群成员',
+    'GET /improvements': '查看优化报告',
+    'POST /improvements': '发布优化报告',
     'GET /host-capacity/observation': '查看容量观测',
     'GET /host-capacity/sampling': '查看容量采样',
     'PUT /host-capacity/sampling': '配置容量采样',
@@ -2772,6 +2781,7 @@ export function createServer(deps: ServerDeps): express.Express {
     if (url === '/_cds/api' || url.startsWith('/_cds/api/')) {
       req.url = url.slice('/_cds'.length) || '/api';
     }
+    if (isImprovementPath(req.path)) res.set('Cache-Control', 'private, no-store');
     next();
   });
   let resolvePanelSso: () => HostedSso | undefined = () => undefined;
@@ -2857,6 +2867,7 @@ export function createServer(deps: ServerDeps): express.Express {
   });
   app.use((req, res, next) => {
     if (isSealedStorageRequest(req)) return next();
+    if (isImprovementPath(req.path)) return next();
     if (normalizedPlanningPath(req.path) || normalizedDesignPath(req.path)) return next();
     if (req.path === '/api/reports' || req.path.startsWith('/api/reports/')) return next();
     if (req.path === '/api/code-reviews' || req.path.startsWith('/api/code-reviews/')) return next();
@@ -4845,7 +4856,12 @@ export function createServer(deps: ServerDeps): express.Express {
     });
   }
 
+  const improvementAccess = createImprovementAccess({
+    primary: () => authMode !== 'disabled' && clusterIdentity.getConfig()?.role !== 'member',
+    publicBaseUrl: configuredPublicBaseUrl, hostSessionCookies,
+  });
   app.get('/api/auth/status', (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
     const sessionUser = (req as {
       cdsUser?: {
         id?: string;
@@ -4887,6 +4903,7 @@ export function createServer(deps: ServerDeps): express.Express {
         ? { username: cdsUser, authProvider: 'legacy', isSystemOwner: true }
         : null;
     res.json({
+      improvementAccess: improvementAccess(req),
       approvalCapabilities: {
         operator: isHumanSystemOwner(req),
         accessRequests: authMode === 'disabled' || isHumanSystemOwner(req),
@@ -6355,6 +6372,21 @@ export function createServer(deps: ServerDeps): express.Express {
   });
   app.use('/api', createCodeReviewsRouter({ state: deps.stateService, service: reviews }));
 
+  const improvementStore: RevisionWindowStore<ImprovementCommit> = planningMongoUri
+    ? new MongoProjectRevisionStore<ImprovementCommit>(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db',
+      'cds_improvement_commits', 'id-only')
+    : new FileProjectRevisionStore<ImprovementCommit>(path.join(workspaceStateDirectory, 'improvements'));
+  app.use('/api', createImprovementsRouter(new ImprovementsService(improvementStore), improvementAccess, async req => {
+    if (!authService) return false;
+    const cookie = (name: string) => readBrowserCookie(req.headers.cookie, sessionCookieName(name, hostSessionCookies));
+    if ((req as express.Request & { _cdsBasicHumanAuth?: boolean })._cdsBasicHumanAuth) {
+      return !!improvementAccess(req) && authEnabled && verifyHumanSessionToken(cookie(LEGACY_SESSION_COOKIE), cdsUser!, browserPassword(), sessionTtlMs);
+    }
+    const session = await authService.validateSession(cookie(GH_SESSION_COOKIE) ?? null, { renew: false });
+    return !!session && !!improvementAccess(req) && session.user.id === verifiedHumanAccountId(req)
+      && session.user.isSystemOwner === isHumanSystemOwner(req);
+  }));
+
   const planningStore: EngineeringPlanningStore = deps.engineeringPlanningStore ?? (planningMongoUri
     ? new MongoEngineeringPlanningStore(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db')
     : new FileEngineeringPlanningStore(path.join(path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json')), 'engineering-planning')));
@@ -6702,7 +6734,7 @@ export function createServer(deps: ServerDeps): express.Express {
     });
     try {
       await Promise.race([deadline, stopPlanningSweep().then(async () => {
-        await Promise.all([planningStore.close?.(), designStore.close?.(), designBoardStore.close?.(), previewAccessStore.close?.()]);
+        await Promise.all([planningStore.close?.(), designStore.close?.(), designBoardStore.close?.(), previewAccessStore.close?.(), improvementStore.close?.()]);
       })]);
     } finally {
       clearTimeout(timer);

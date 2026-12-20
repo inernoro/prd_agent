@@ -35,6 +35,7 @@ const ReleaseApprovalPage = lazy(() => import('@/pages/release-center/ReleaseApp
 const ReleaseCenterPage = lazy(() => import('@/pages/ReleaseCenterPage').then((m) => ({ default: m.ReleaseCenterPage })));
 const ReleaseConsolePage = lazy(() => import('@/pages/ReleaseConsolePage').then((m) => ({ default: m.ReleaseConsolePage })));
 const ReportsPage = lazy(() => import('@/pages/ReportsPage').then((m) => ({ default: m.ReportsPage })));
+const ImprovementsPage = lazy(() => import('@/pages/ImprovementsPage').then(m => ({ default: m.ImprovementsPage })));
 const DtsPage = lazy(() => import('@/pages/DtsPage').then(m => ({ default: m.DtsPage })));
 const CodeReviewsPage = lazy(() => import('@/pages/CodeReviewsPage').then((m) => ({ default: m.CodeReviewsPage })));
 const DesignWorkspacePage = lazy(() => import('@/pages/DesignWorkspacePage').then(m => ({ default: m.DesignWorkspacePage })));
@@ -299,6 +300,7 @@ export function App(): JSX.Element {
               <Route path="/code-reviews" element={<CodeReviewsPage />} />
               <Route path="/engineering-planning" element={<EngineeringPlanningPage />} />
               <Route path="/design" element={<DesignWorkspacePage />} />
+              <Route path="/improvements" element={<ImprovementsPage />} />
               <Route path="/release-center/approval/:authorizationId?" element={<ReleaseApprovalPage />} />
               <Route element={<OwnerConsoleRoute />}>
               <Route path="/branch-topology" element={<BranchTopologyPage />} />
