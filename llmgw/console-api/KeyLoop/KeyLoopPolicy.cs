@@ -638,10 +638,36 @@ public static class KeyLoopPolicy
         return url;
     }
 
+    private static readonly Regex UnsupportedParamReasonRegex = new(
+        @"\b(unsupported|unknown|unrecognized|unexpected|unpermitted|not\s+supported|not\s+allowed|not\s+permitted|extra_forbidden|additionalProperties)\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>
+    /// 判断 OpenAI 兼容接口返回的 400 错误是否确实属于「当前 token 上限参数名不被该模型支持」（而非参数数值越界）：
+    /// 仅当报错提到了对侧参数名，或明确指出当前参数名 unsupported / unknown / unrecognized 时才翻转参数名。
+    /// </summary>
+    public static bool ShouldFlipOpenAiTokenParameterName(bool currentlyUsingCompletionTokens, string? upstreamReason)
+    {
+        if (string.IsNullOrWhiteSpace(upstreamReason))
+        {
+            return false;
+        }
+
+        var currentParam = currentlyUsingCompletionTokens ? "max_completion_tokens" : "max_tokens";
+        var oppositeParam = currentlyUsingCompletionTokens ? "max_tokens" : "max_completion_tokens";
+
+        if (upstreamReason.Contains(oppositeParam, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return upstreamReason.Contains(currentParam, StringComparison.OrdinalIgnoreCase)
+            && UnsupportedParamReasonRegex.IsMatch(upstreamReason);
+    }
+
     /// <summary>
     /// OpenAI 兼容流式测试收到 400 时的精确参数降级：
-    /// 仅当报错涉及 stream_options 时移除 stream_options；仅当报错涉及 max_tokens / max_completion_tokens 且尚未翻转过时切换 token 参数名，
-    /// 避免上游仅拒绝 stream_options 时被无条件翻转 token 参数导致二次 400。
+    /// 仅当报错涉及 stream_options 时移除 stream_options；仅当 ShouldFlipOpenAiTokenParameterName 成立且尚未翻转过时切换 token 参数名。
     /// </summary>
     public static (bool ShouldRetry, bool NextIncludeStreamOptions, bool NextUseCompletionTokens, bool DidFlipTokenParam)
         AdaptOpenAiStreamingRetryParameters(
@@ -664,9 +690,7 @@ public static class KeyLoopPolicy
             nextStreamOpt = false;
         }
 
-        if (canFlipTokenParam
-            && (upstreamReason.Contains("max_completion_tokens", StringComparison.OrdinalIgnoreCase)
-                || upstreamReason.Contains("max_tokens", StringComparison.OrdinalIgnoreCase)))
+        if (canFlipTokenParam && ShouldFlipOpenAiTokenParameterName(useCompletionTokens, upstreamReason))
         {
             nextCompletionTokens = !useCompletionTokens;
             flippedToken = true;
@@ -674,6 +698,77 @@ public static class KeyLoopPolicy
 
         var changed = nextStreamOpt != includeStreamOptions || nextCompletionTokens != useCompletionTokens;
         return (changed, nextStreamOpt, nextCompletionTokens, flippedToken);
+    }
+
+    /// <summary>
+    /// 有界 SSE 按行读取器：在底层字节流上直接限制单行最大字节数与响应累计最大字节数，
+    /// 防止恶意或异常上游发送无换行符的超长 data: 行或持续高速推流耗尽控制台 API 内存。
+    /// </summary>
+    public static async IAsyncEnumerable<(string? Line, bool LimitExceeded)> ReadBoundedSseLinesAsync(
+        Stream stream,
+        int maxLineBytes,
+        int maxTotalBytes,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        var chunkBuf = new byte[8192];
+        using var lineBuffer = new MemoryStream(capacity: Math.Min(maxLineBytes, 4096));
+        long totalRead = 0;
+        var skipNextLf = false;
+
+        while (!ct.IsCancellationRequested)
+        {
+            var read = await stream.ReadAsync(chunkBuf.AsMemory(0, chunkBuf.Length), ct);
+            if (read <= 0)
+            {
+                break;
+            }
+
+            totalRead += read;
+            if (totalRead > maxTotalBytes)
+            {
+                yield return (null, true);
+                yield break;
+            }
+
+            for (var i = 0; i < read; i++)
+            {
+                var b = chunkBuf[i];
+                if (skipNextLf)
+                {
+                    skipNextLf = false;
+                    if (b == (byte)'\n')
+                    {
+                        continue;
+                    }
+                }
+
+                if (b == (byte)'\r' || b == (byte)'\n')
+                {
+                    if (b == (byte)'\r')
+                    {
+                        skipNextLf = true;
+                    }
+                    var lineText = System.Text.Encoding.UTF8.GetString(lineBuffer.GetBuffer(), 0, (int)lineBuffer.Length);
+                    lineBuffer.SetLength(0);
+                    yield return (lineText, false);
+                    continue;
+                }
+
+                if (lineBuffer.Length + 1 > maxLineBytes)
+                {
+                    yield return (null, true);
+                    yield break;
+                }
+
+                lineBuffer.WriteByte(b);
+            }
+        }
+
+        if (lineBuffer.Length > 0)
+        {
+            var tailText = System.Text.Encoding.UTF8.GetString(lineBuffer.GetBuffer(), 0, (int)lineBuffer.Length);
+            yield return (tailText, false);
+        }
     }
 
     /// <summary>

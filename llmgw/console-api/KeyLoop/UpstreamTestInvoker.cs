@@ -27,7 +27,8 @@ public sealed record AuthProbeOutcome(
     string? Next,
     HashSet<string>? DiscoveredModelIds,
     bool ModelsListUnsupported,
-    string RequestId);
+    string RequestId,
+    bool AuthOrderIndeterminate = false);
 
 public sealed record ModelInvokeOutcome(
     bool Passed,
@@ -382,11 +383,34 @@ public sealed class UpstreamTestInvoker
                     second.Snapshot.UpstreamErrorType,
                     second.Snapshot.RedactedUpstreamReason))
             {
+                // 发送不带 Authorization 的空结构对照探测：仅当未授权请求返回 401/403 时，
+                // 才能证明该上游在参数体校验前已校验并接受了候选密钥（防止先验 body 再验 key 的网关假阳性放行无效密钥）
+                var control = await SendAndAuditAsync(
+                    client, enforcePublic, tenantId, correlationId, requestId, attempt: 3,
+                    targetType, targetId, serviceName, operation: "openai.auth.control",
+                    method: HttpMethod.Post, url: chatValidateUrl,
+                    configureHeaders: _ => { },
+                    jsonBody: "{}", plainKey: plainKey, keyFingerprint: fingerprint,
+                    maxBytes: 16 * 1024, timeoutSeconds: timeoutSeconds, ct: ct);
+
+                totalElapsed += control.ElapsedMs;
+                if (control.ReceivedResponse && control.HttpStatus is 401 or 403)
+                {
+                    return new AuthProbeOutcome(
+                        Connected: true, AuthPassed: true, HttpStatus: 200, ElapsedMs: totalElapsed,
+                        FailureStage: null, FailureKind: null,
+                        ShortText: "验证通过", Reason: null, Next: null,
+                        DiscoveredModelIds: null, ModelsListUnsupported: true, RequestId: requestId);
+                }
+
                 return new AuthProbeOutcome(
-                    Connected: true, AuthPassed: true, HttpStatus: 200, ElapsedMs: totalElapsed,
-                    FailureStage: null, FailureKind: null,
-                    ShortText: "验证通过", Reason: null, Next: null,
-                    DiscoveredModelIds: null, ModelsListUnsupported: true, RequestId: requestId);
+                    Connected: true, AuthPassed: false, HttpStatus: second.HttpStatus, ElapsedMs: totalElapsed,
+                    FailureStage: "auth", FailureKind: "AUTH_UNVERIFIABLE_WITHOUT_MODEL",
+                    ShortText: "需结合型号试调用确认",
+                    Reason: "上游未提供 GET /models 接口，且在校验请求体前未校验密钥，无法仅凭空请求确认密钥有效。",
+                    Next: "请确保该供应方下至少有一个型号以通过试调用验证密钥。",
+                    DiscoveredModelIds: null, ModelsListUnsupported: true, RequestId: requestId,
+                    AuthOrderIndeterminate: true);
             }
 
             var errCls2 = KeyLoopPolicy.ClassifyUpstreamFailure(
@@ -486,15 +510,39 @@ public sealed class UpstreamTestInvoker
                 cls.FailureKind, cls.ShortText, cls.Reason, cls.Next, null, true, requestId);
         }
 
-        // Claude 先验 x-api-key 再验 body：400 invalid_request_error 说明鉴权已通过且不消耗任何 token
-        if (second.HttpStatus is 200 or 400)
+        // Claude 兼容上游：发送不带 x-api-key 的空请求对照探测，确认该上游在校验请求体前已执行鉴权
+        if (second.HttpStatus is 400 or 422)
         {
             var errType = second.Snapshot.UpstreamErrorType ?? string.Empty;
+            var reasonText = second.Snapshot.RedactedUpstreamReason ?? string.Empty;
             if (!errType.Contains("authentication", StringComparison.OrdinalIgnoreCase)
-                && !errType.Contains("permission", StringComparison.OrdinalIgnoreCase))
+                && !errType.Contains("permission", StringComparison.OrdinalIgnoreCase)
+                && !reasonText.Contains("api-key", StringComparison.OrdinalIgnoreCase)
+                && !reasonText.Contains("api key", StringComparison.OrdinalIgnoreCase))
             {
-                return new AuthProbeOutcome(true, true, 200, totalElapsed, null,
-                    null, "验证通过", null, null, null, ModelsListUnsupported: true, requestId);
+                var control = await SendAndAuditAsync(
+                    client, enforcePublic, tenantId, correlationId, requestId, attempt: 3,
+                    targetType, targetId, serviceName, operation: "claude.auth.control",
+                    method: HttpMethod.Post, url: messagesUrl,
+                    configureHeaders: req => req.Headers.TryAddWithoutValidation("anthropic-version", "2023-06-01"),
+                    jsonBody: "{}", plainKey: plainKey, keyFingerprint: fingerprint,
+                    maxBytes: 16 * 1024, timeoutSeconds: timeoutSeconds, ct: ct);
+
+                totalElapsed += control.ElapsedMs;
+                if (control.ReceivedResponse && control.HttpStatus is 401 or 403)
+                {
+                    return new AuthProbeOutcome(true, true, 200, totalElapsed, null,
+                        null, "验证通过", null, null, null, ModelsListUnsupported: true, requestId);
+                }
+
+                return new AuthProbeOutcome(
+                    Connected: true, AuthPassed: false, HttpStatus: second.HttpStatus, ElapsedMs: totalElapsed,
+                    FailureStage: "auth", FailureKind: "AUTH_UNVERIFIABLE_WITHOUT_MODEL",
+                    ShortText: "需结合型号试调用确认",
+                    Reason: "上游未提供 GET /v1/models 接口，且在校验请求体前未校验密钥，无法仅凭空请求确认密钥有效。",
+                    Next: "请确保该供应方下至少有一个型号以通过试调用验证密钥。",
+                    DiscoveredModelIds: null, ModelsListUnsupported: true, RequestId: requestId,
+                    AuthOrderIndeterminate: true);
             }
         }
 
@@ -661,9 +709,12 @@ public sealed class UpstreamTestInvoker
         string userMessage,
         Func<string, Task> onDelta,
         int timeoutSeconds,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? requestId = null)
     {
-        var requestId = "klmt-" + Guid.NewGuid().ToString("N")[..20];
+        requestId = string.IsNullOrWhiteSpace(requestId)
+            ? "klmt-" + Guid.NewGuid().ToString("N")[..20]
+            : requestId.Trim();
         var (proxy, proxyErr) = await TryResolveProxyAsync(target.TenantId, target.ProxyOwnerDoc, ct);
         if (proxyErr is not null)
         {
@@ -763,6 +814,8 @@ public sealed class UpstreamTestInvoker
             jsonBody: null, plainKey: target.PlainApiKey, keyFingerprint: target.KeyFingerprint,
             maxBytes: 64 * 1024, timeoutSeconds: timeoutSeconds, ct: ct);
 
+        var singleGotInvalid2xx = false;
+        var singleHadIdMismatch = false;
         if (res.ReceivedResponse && res.HttpStatus is >= 200 and < 300)
         {
             if (KeyLoopPolicy.TryValidateSingleModelMetadataJson(
@@ -781,20 +834,13 @@ public sealed class UpstreamTestInvoker
                     bizCls.FailureKind, bizCls.Reason, bizCls.Next, requestId);
             }
 
-            if (idMismatch)
-            {
-                var mismatchCls = KeyLoopPolicy.ClassifyUpstreamFailure(404, null, null, null, null, forModelInvoke: true);
-                return new ModelInvokeOutcome(false, 404, null, res.ElapsedMs, null, null, null, string.Empty,
-                    mismatchCls.FailureKind, mismatchCls.Reason, mismatchCls.Next, requestId);
-            }
-
-            var badShapeCls = KeyLoopPolicy.ClassifyUpstreamFailure(res.HttpStatus, null, null, null, "bad-shape", forModelInvoke: true);
-            return new ModelInvokeOutcome(false, res.HttpStatus, null, res.ElapsedMs, null, null, null, string.Empty,
-                badShapeCls.FailureKind, badShapeCls.Reason, badShapeCls.Next, requestId);
+            // 某些兼容网关对不支持的 GET /models/{id} 回退返回 200 HTML 或通用包装 JSON，继续尝试 GET /models 列表确认
+            singleGotInvalid2xx = true;
+            singleHadIdMismatch = idMismatch;
         }
 
-        // 部分兼容网关不支持 GET /models/{id} 而返回 404/405，退回 GET /models 核对该型号是否在列表中
-        if (res.ReceivedResponse && res.HttpStatus is 404 or 405)
+        // 部分兼容网关不支持 GET /models/{id}（返回 404/405 或通用 200 回退），退回 GET /models 核对该型号是否在列表中
+        if (res.ReceivedResponse && (res.HttpStatus is 404 or 405 || singleGotInvalid2xx))
         {
             var listRes = await SendAndAuditAsync(
                 client, enforcePublic, target.TenantId, correlationId, requestId, attempt: 2,
@@ -813,9 +859,25 @@ public sealed class UpstreamTestInvoker
                     var summary = $"上游型号清单包含生图型号 {target.UpstreamModelId}，密钥鉴权通过。";
                     return new ModelInvokeOutcome(true, listRes.HttpStatus, totalMs, totalMs, 0, 0, 0m, summary, null, null, null, requestId);
                 }
-                var missingCls = KeyLoopPolicy.ClassifyUpstreamFailure(404, null, null, null, null, forModelInvoke: true);
-                return new ModelInvokeOutcome(false, 404, null, totalMs, null, null, null, string.Empty,
-                    missingCls.FailureKind, missingCls.Reason, missingCls.Next, requestId);
+                if (ids is not null)
+                {
+                    var missingCls = KeyLoopPolicy.ClassifyUpstreamFailure(404, null, null, null, null, forModelInvoke: true);
+                    return new ModelInvokeOutcome(false, 404, null, totalMs, null, null, null, string.Empty,
+                        missingCls.FailureKind, missingCls.Reason, missingCls.Next, requestId);
+                }
+            }
+
+            if (singleGotInvalid2xx)
+            {
+                if (singleHadIdMismatch)
+                {
+                    var mismatchCls = KeyLoopPolicy.ClassifyUpstreamFailure(404, null, null, null, null, forModelInvoke: true);
+                    return new ModelInvokeOutcome(false, 404, null, totalMs, null, null, null, string.Empty,
+                        mismatchCls.FailureKind, mismatchCls.Reason, mismatchCls.Next, requestId);
+                }
+                var badShapeCls = KeyLoopPolicy.ClassifyUpstreamFailure(res.HttpStatus, null, null, null, "bad-shape", forModelInvoke: true);
+                return new ModelInvokeOutcome(false, res.HttpStatus, null, totalMs, null, null, null, string.Empty,
+                    badShapeCls.FailureKind, badShapeCls.Reason, badShapeCls.Next, requestId);
             }
         }
 
@@ -836,6 +898,27 @@ public sealed class UpstreamTestInvoker
         int timeoutSeconds,
         CancellationToken ct)
     {
+        if (target.TargetType == "exchange")
+        {
+            var exTransformer = target.ExchangeTransformerType?.ToLowerInvariant() ?? string.Empty;
+            var resolvedExUrl = KeyLoopPolicy.ResolveExchangeInvokeUrl(target.BaseUrl, target.UpstreamModelId);
+            var isGeminiEx = exTransformer.Contains("gemini", StringComparison.OrdinalIgnoreCase)
+                || resolvedExUrl.Contains("generativelanguage.googleapis.com", StringComparison.OrdinalIgnoreCase);
+
+            if (isGeminiEx || exTransformer is not ("" or "passthrough" or "openai" or "openai-compatible"))
+            {
+                var exProbe = await VerifyExchangeAuthOnlyAsync(
+                    client, enforcePublic, target.TenantId, correlationId, requestId,
+                    target.TargetId, target.ProviderName, isGeminiEx ? "gemini" : exTransformer, target.BaseUrl,
+                    target.PlainApiKey, target.KeyFingerprint, target.ExchangeAuthScheme, target.UpstreamModelId, timeoutSeconds, ct);
+                return exProbe.AuthPassed
+                    ? new ModelInvokeOutcome(true, exProbe.HttpStatus ?? 200, exProbe.ElapsedMs, exProbe.ElapsedMs,
+                        null, null, 0m, "转接上游向量线路鉴权与连通探测通过", null, null, null, requestId)
+                    : new ModelInvokeOutcome(false, exProbe.HttpStatus, null, exProbe.ElapsedMs,
+                        null, null, null, string.Empty, exProbe.FailureKind, exProbe.Reason, exProbe.Next, requestId);
+            }
+        }
+
         var url = target.TargetType == "exchange"
             ? KeyLoopPolicy.ResolveExchangeInvokeUrl(target.BaseUrl, target.UpstreamModelId)
             : ResolveOpenAiEndpoint(target.BaseUrl, target.EndpointPath, "embeddings");
@@ -965,11 +1048,9 @@ public sealed class UpstreamTestInvoker
             jsonBody: openAiBody, plainKey: target.PlainApiKey, keyFingerprint: target.KeyFingerprint,
             maxBytes: MaxInvokeBodyBytes, timeoutSeconds: timeoutSeconds, ct: ct);
 
-        // 自适应兼容：上游报 max_tokens 不支持需改用 max_completion_tokens（或反之）时自动重试一次
+        // 自适应兼容：仅当上游明确拒绝当前 token 上限参数名（而非数值越界）时才翻转参数名重试一次
         if (firstRes.ReceivedResponse && firstRes.HttpStatus == 400
-            && firstRes.Snapshot.RedactedUpstreamReason is { } reasonText
-            && (reasonText.Contains("max_completion_tokens", StringComparison.OrdinalIgnoreCase)
-                || reasonText.Contains("max_tokens", StringComparison.OrdinalIgnoreCase)))
+            && KeyLoopPolicy.ShouldFlipOpenAiTokenParameterName(preferCompletionTokens, firstRes.Snapshot.RedactedUpstreamReason))
         {
             var retryBody = BuildOpenAiMinimalBody(target.UpstreamModelId, prompt, Math.Max(32, maxTokens), !preferCompletionTokens);
             var secondRes = await SendAndAuditAsync(
@@ -1056,9 +1137,7 @@ public sealed class UpstreamTestInvoker
             maxBytes: MaxInvokeBodyBytes, timeoutSeconds: timeoutSeconds, ct: ct);
 
         if (res.ReceivedResponse && res.HttpStatus == 400
-            && res.Snapshot.RedactedUpstreamReason is { } exReasonText
-            && (exReasonText.Contains("max_completion_tokens", StringComparison.OrdinalIgnoreCase)
-                || exReasonText.Contains("max_tokens", StringComparison.OrdinalIgnoreCase)))
+            && KeyLoopPolicy.ShouldFlipOpenAiTokenParameterName(preferCompletionTokens, res.Snapshot.RedactedUpstreamReason))
         {
             var retryBody = BuildOpenAiMinimalBody(target.UpstreamModelId, prompt, Math.Max(32, maxTokens), !preferCompletionTokens);
             var secondRes = await SendAndAuditAsync(
@@ -1225,6 +1304,27 @@ public sealed class UpstreamTestInvoker
         int timeoutSeconds,
         CancellationToken ct)
     {
+        if (target.TargetType == "exchange")
+        {
+            var exTransformer = target.ExchangeTransformerType?.ToLowerInvariant() ?? string.Empty;
+            if (exTransformer is not ("" or "passthrough" or "openai" or "openai-compatible" or "claude"))
+            {
+                var exProbe = await VerifyExchangeAuthOnlyAsync(
+                    client, enforcePublic, target.TenantId, correlationId, requestId,
+                    target.TargetId, target.ProviderName, exTransformer, target.BaseUrl,
+                    target.PlainApiKey, target.KeyFingerprint, target.ExchangeAuthScheme, target.UpstreamModelId, timeoutSeconds, ct);
+                if (exProbe.AuthPassed)
+                {
+                    const string msg = "转接上游连接与鉴权探测通过";
+                    await onDelta(msg);
+                    return new ModelInvokeOutcome(true, exProbe.HttpStatus ?? 200, exProbe.ElapsedMs, exProbe.ElapsedMs,
+                        null, null, 0m, msg, null, null, null, requestId);
+                }
+                return new ModelInvokeOutcome(false, exProbe.HttpStatus, null, exProbe.ElapsedMs,
+                    null, null, null, string.Empty, exProbe.FailureKind, exProbe.Reason, exProbe.Next, requestId);
+            }
+        }
+
         var url = target.TargetType == "exchange"
             ? KeyLoopPolicy.ResolveExchangeInvokeUrl(target.BaseUrl, target.UpstreamModelId)
             : ResolveOpenAiEndpoint(target.BaseUrl, target.EndpointPath, "chat/completions");
@@ -1316,14 +1416,21 @@ public sealed class UpstreamTestInvoker
                     return parsed;
                 }
 
+                const int MaxSseLineBytes = 128 * 1024;
+                const int MaxRetainedTextChars = 32_768;
                 await using var stream = await resp.Content.ReadAsStreamAsync(linkedCts.Token);
-                using var reader = new StreamReader(stream, Encoding.UTF8);
                 string? streamErrMsg = null;
                 var sawStreamTermination = false;
 
-                while (!linkedCts.Token.IsCancellationRequested)
+                await foreach (var (line, limitExceeded) in KeyLoopPolicy.ReadBoundedSseLinesAsync(stream, MaxSseLineBytes, MaxInvokeBodyBytes, linkedCts.Token))
                 {
-                    var line = await reader.ReadLineAsync(linkedCts.Token);
+                    if (limitExceeded)
+                    {
+                        streamErrMsg = "上游流式响应单行或累计字节数超出安全上限，已中止读取。";
+                        linkedCts.Cancel();
+                        resp.Dispose();
+                        break;
+                    }
                     if (line is null) break;
                     if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
                     var chunk = line[5..].Trim();
@@ -1372,7 +1479,7 @@ public sealed class UpstreamTestInvoker
                                 if (!string.IsNullOrEmpty(piece))
                                 {
                                     firstTokenMs ??= sw.ElapsedMilliseconds;
-                                    textBuilder.Append(piece);
+                                    AppendCapped(textBuilder, piece, MaxRetainedTextChars);
                                     await onDelta(piece);
                                 }
 
@@ -1390,7 +1497,7 @@ public sealed class UpstreamTestInvoker
                                                 {
                                                     var callHeader = textBuilder.Length > 0 ? $"\n[工具调用 {nameStr}] " : $"[工具调用 {nameStr}] ";
                                                     firstTokenMs ??= sw.ElapsedMilliseconds;
-                                                    textBuilder.Append(callHeader);
+                                                    AppendCapped(textBuilder, callHeader, MaxRetainedTextChars);
                                                     await onDelta(callHeader);
                                                 }
                                             }
@@ -1400,7 +1507,7 @@ public sealed class UpstreamTestInvoker
                                                 if (!string.IsNullOrEmpty(argPiece))
                                                 {
                                                     firstTokenMs ??= sw.ElapsedMilliseconds;
-                                                    textBuilder.Append(argPiece);
+                                                    AppendCapped(textBuilder, argPiece, MaxRetainedTextChars);
                                                     await onDelta(argPiece);
                                                 }
                                             }
@@ -1551,14 +1658,21 @@ public sealed class UpstreamTestInvoker
                 return parsed;
             }
 
+            const int MaxSseLineBytes = 128 * 1024;
+            const int MaxRetainedTextChars = 32_768;
             await using var stream = await resp.Content.ReadAsStreamAsync(linkedCts.Token);
-            using var reader = new StreamReader(stream, Encoding.UTF8);
             string? streamErr = null;
             var sawClaudeTermination = false;
 
-            while (!linkedCts.Token.IsCancellationRequested)
+            await foreach (var (line, limitExceeded) in KeyLoopPolicy.ReadBoundedSseLinesAsync(stream, MaxSseLineBytes, MaxInvokeBodyBytes, linkedCts.Token))
             {
-                var line = await reader.ReadLineAsync(linkedCts.Token);
+                if (limitExceeded)
+                {
+                    streamErr = "上游流式响应单行或累计字节数超出安全上限，已中止读取。";
+                    linkedCts.Cancel();
+                    resp.Dispose();
+                    break;
+                }
                 if (line is null) break;
                 if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
                 var chunk = line[5..].Trim();
@@ -1610,7 +1724,7 @@ public sealed class UpstreamTestInvoker
                     {
                         var header = $"[工具调用 {toolName.GetString()}] ";
                         firstTokenMs ??= sw.ElapsedMilliseconds;
-                        textBuilder.Append(header);
+                        AppendCapped(textBuilder, header, MaxRetainedTextChars);
                         await onDelta(header);
                     }
                     else if (type == "content_block_delta" && root.TryGetProperty("delta", out var delta))
@@ -1624,7 +1738,7 @@ public sealed class UpstreamTestInvoker
                         if (!string.IsNullOrEmpty(piece))
                         {
                             firstTokenMs ??= sw.ElapsedMilliseconds;
-                            textBuilder.Append(piece);
+                            AppendCapped(textBuilder, piece, MaxRetainedTextChars);
                             await onDelta(piece);
                         }
                     }
@@ -1747,6 +1861,23 @@ public sealed class UpstreamTestInvoker
         if (parsed.Passed && parsed.Text.Length > 0)
             await onDelta(parsed.Text);
         return parsed;
+    }
+
+    private static void AppendCapped(StringBuilder sb, string piece, int maxChars)
+    {
+        if (string.IsNullOrEmpty(piece) || sb.Length >= maxChars)
+        {
+            return;
+        }
+        var remaining = maxChars - sb.Length;
+        if (piece.Length <= remaining)
+        {
+            sb.Append(piece);
+        }
+        else
+        {
+            sb.Append(piece.AsSpan(0, remaining));
+        }
     }
 
     private sealed record RawHttpAuditOutcome(

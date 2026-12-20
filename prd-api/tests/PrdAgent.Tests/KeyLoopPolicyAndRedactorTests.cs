@@ -468,4 +468,46 @@ public sealed class KeyLoopPolicyAndRedactorTests
             upstreamErrorType: "authentication_error",
             upstreamMessage: "Incorrect API key provided"));
     }
+
+    [Fact]
+    public void ShouldFlipOpenAiTokenParameterName_DoesNotFlipOnValueRangeErrors()
+    {
+        // max_tokens 数值范围报错（而非参数名不支持）：绝不能翻转为 max_completion_tokens
+        Assert.False(KeyLoopPolicy.ShouldFlipOpenAiTokenParameterName(
+            currentlyUsingCompletionTokens: false,
+            upstreamReason: "Invalid 'max_tokens': integer below minimum value. Expected a value >= 16."));
+
+        // 明确指出当前参数名 unsupported 或提示使用对侧参数名：允许翻转
+        Assert.True(KeyLoopPolicy.ShouldFlipOpenAiTokenParameterName(
+            currentlyUsingCompletionTokens: false,
+            upstreamReason: "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead."));
+        Assert.True(KeyLoopPolicy.ShouldFlipOpenAiTokenParameterName(
+            currentlyUsingCompletionTokens: true,
+            upstreamReason: "Unknown parameter: 'max_completion_tokens'."));
+    }
+
+    [Fact]
+    public async Task ReadBoundedSseLinesAsync_StopsImmediatelyWhenSingleLineOrTotalBytesExceedCap()
+    {
+        // 单行无换行超限
+        var hugeLine = new byte[1024];
+        Array.Fill(hugeLine, (byte)'a');
+        using var lineStream = new MemoryStream(hugeLine);
+        var lineItems = new List<(string? Line, bool LimitExceeded)>();
+        await foreach (var item in KeyLoopPolicy.ReadBoundedSseLinesAsync(lineStream, maxLineBytes: 256, maxTotalBytes: 4096, CancellationToken.None))
+        {
+            lineItems.Add(item);
+        }
+        Assert.Contains(lineItems, x => x.LimitExceeded);
+
+        // 多行累计字节超限
+        var multiLines = System.Text.Encoding.UTF8.GetBytes(string.Join("\n", Enumerable.Repeat("data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}", 30)) + "\n");
+        using var totalStream = new MemoryStream(multiLines);
+        var totalItems = new List<(string? Line, bool LimitExceeded)>();
+        await foreach (var item in KeyLoopPolicy.ReadBoundedSseLinesAsync(totalStream, maxLineBytes: 256, maxTotalBytes: 512, CancellationToken.None))
+        {
+            totalItems.Add(item);
+        }
+        Assert.Contains(totalItems, x => x.LimitExceeded);
+    }
 }
