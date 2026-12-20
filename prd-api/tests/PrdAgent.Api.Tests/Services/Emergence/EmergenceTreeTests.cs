@@ -29,6 +29,7 @@ public class EmergenceTreeTests
     { new LoadedMaterial(new EmergenceMaterial { Id = "a", Title = "客服问题" }, new[] { "一", "二", "三" }, EmergenceMaterialState.Ok) });
 
     [Fact]
+    [Trait("Category", TestCategories.Integration)]
     public async Task Replayed_launch_without_response_follows_only_the_accepted_fork()
     {
         await using var fixture = await RunMongoFixture.CreateAsync("emergence_fork");
