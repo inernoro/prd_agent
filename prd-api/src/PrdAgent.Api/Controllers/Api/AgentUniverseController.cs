@@ -290,7 +290,8 @@ public class AgentUniverseController : ControllerBase
 
         var includeFollowUps = request.IncludeFollowUps && cap.InvokeMode == AgentInvokeModes.Chat;
         var suggestions = new ReadingAnswerStream(includeFollowUps);
-        if (includeFollowUps) userMessage += ReadingAnswerStream.Instruction;
+        if (includeFollowUps)
+            userMessage = ReadingAnswerStream.WithSeen(userMessage, request.SeenFollowUps) + ReadingAnswerStream.Instruction;
         var context = new AgentExecutionContext
         {
             RunId = Guid.NewGuid().ToString("N"),
@@ -425,7 +426,8 @@ public class AgentUniverseController : ControllerBase
         // 混在一起会让长文档在每一轮里重复出现，几轮就把上下文撑爆。
         var userMessage = BuildDocUserMessage(text, request.DocumentContent);
         var suggestions = new ReadingAnswerStream(request.IncludeFollowUps);
-        if (request.IncludeFollowUps) userMessage += ReadingAnswerStream.Instruction;
+        if (request.IncludeFollowUps)
+            userMessage = ReadingAnswerStream.WithSeen(userMessage, request.SeenFollowUps) + ReadingAnswerStream.Instruction;
         var history = (request.History ?? new List<AgentInvokeHistoryItem>())
             .Where(h => !string.IsNullOrWhiteSpace(h.Content))
             .Select(h => new ChatAgentOneOffMessage(
@@ -631,7 +633,11 @@ public class AgentUniverseController : ControllerBase
         });
 
         var suggestions = new ReadingAnswerStream(request.IncludeFollowUps);
-        if (request.IncludeFollowUps) systemPrompt += ReadingAnswerStream.Instruction;
+        if (request.IncludeFollowUps)
+        {
+            systemPrompt += ReadingAnswerStream.Instruction;
+            userMessage = ReadingAnswerStream.WithSeen(userMessage, request.SeenFollowUps);
+        }
         // 多轮历史：把短气泡历史插在 system 与当前 user 之间，恢复 direct-chat 的多轮上下文
         // （Cursor High / Codex P2：invoke 丢 history）。
         var messages = new JsonArray
@@ -739,6 +745,7 @@ public class AgentUniverseController : ControllerBase
 public class AgentInvokeRequest
 {
     public bool IncludeFollowUps { get; set; }
+    public string?[]? SeenFollowUps { get; set; }
     /// <summary>智能体标识（必填，对应 AgentCapability.AgentKey）。</summary>
     public string AgentKey { get; set; } = string.Empty;
 

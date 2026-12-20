@@ -1,3 +1,33 @@
+.ask-question { display:flex; justify-content:flex-end; }
+.ask-question > div {
+  max-width:85%; padding:8px 12px; border-radius:var(--radius-control);
+  background:var(--bg-tertiary); color:var(--text-primary);
+  font-size:14px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere;
+}
+.ask-answer { font-size:14px; line-height:1.7; color:var(--text-primary); overflow-wrap:anywhere; min-width:0; }
+/* 窄栏里的短表允许折行，避免最后一个引用只露出半边。宽表沿用 Markdown 的横向滚动。 */
+.ask-answer .markdown-table-scroll > table:not(:has(tr > :nth-child(4))) :is(th, td)[data-markdown-column] {
+  min-inline-size: 0;
+  inline-size: auto;
+  padding-inline: 0.5em;
+  white-space: normal;
+  text-wrap: balance;
+}
+.ask-answer .markdown-table-scroll > table:not(:has(tr > :nth-child(4))) [data-markdown-column="compact"]:first-child {
+  inline-size: 25%;
+}
+.ask-heading { display:var(--ask-heading-display, flex); align-items:center; gap:8px; padding:12px 14px; flex-shrink:0; }
+.ask-heading-label { min-width:0; flex:1; }
+.ask-heading-label > * { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ask-heading-label strong { display:block; font-size:14px; font-weight:600; color:var(--text-primary); }
+.ask-heading-label div { font-size:12px; color:var(--text-secondary); }
+.ask-heading .ask-new-chat { min-height:32px; display:inline-flex; gap:3px; align-items:center; padding-inline:5px;
+  color:var(--text-secondary); font-size:12px; border-radius:var(--radius-control); }
+@media (max-width:767px) {
+  .ask-heading .ask-new-chat { min-height:44px; min-width:44px; justify-content:center; }
+  .ask-heading .ask-new-chat span { display:none; }
+}
+
 .ask-thinking {
   margin-bottom: 8px;
   background: var(--nested-block-bg);
