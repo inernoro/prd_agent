@@ -46,6 +46,8 @@ class DesignVersionCli(unittest.TestCase):
                 return 200, {'projectId': 'fixture', 'permissions': {'visual': self.can_record}, 'frameworks': [], 'designs': [
                     {'id': DESIGN_ID, 'projectId': 'fixture', 'frozen': 17, 'pullRequest': 42, 'versions': [{'version': 11}, {'version': 17}]}]}, {}
             receipt = {'type': body['type'], 'designId': DESIGN_ID, 'version': body.get('version', 17)}
+            if body['type'] == 'design.parent':
+                receipt['parentLink'] = {'parentId': body['parentId'], 'revision': body['expectedRevision'] + 1}
             if body['type'].startswith('implementation.'):
                 receipt['upgradeId'] = 'UP-fixture'
             if body['type'] == 'acceptance.start':
@@ -69,6 +71,19 @@ class DesignVersionCli(unittest.TestCase):
             with self.assertRaises(SystemExit) as ending:
                 self.cli.cmd_design_workspace(parsed)
         return ending.exception.code, json.loads(output.getvalue())
+
+    def test_project_parent_preserves_both_preconditions_and_checks_receipt(self):
+        args = ['set-parent', DESIGN_ID, '--expected-version', '17', '--expected-revision', '3']
+        for option, parent in [(['--parent', 'DSN-suite'], 'DSN-suite'), (['--clear'], None)]:
+            code, _ = self.command(*args, *option)
+            self.assertEqual(code, 0)
+            method, path, sent = self.calls[-1]
+            self.assertEqual((method, path), ('POST', BASE + '/commands'))
+            self.assertEqual((sent['type'], sent['parentId'], sent['expectedVersion'], sent['expectedRevision']),
+                             ('design.parent', parent, 17, 3))
+        self.assertNotEqual(self.command(*args, '--parent', DESIGN_ID)[0], 0)
+        self.assertNotEqual(self.command(*args, '--expected-version', '18', '--clear')[0], 0)
+        self.assertEqual(len(self.calls), 3)
 
     def test_archive_is_read_only_and_matches_requested_scope(self):
         receipt = dict(projectId='fixture', designId=DESIGN_ID, version=4, screens=[{'id': 'home'}],

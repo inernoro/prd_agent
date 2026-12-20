@@ -300,7 +300,19 @@ export function designVersionGap(baseline?: number, implemented?: number): Desig
   return { direction: difference > 0 ? 'behind' : difference < 0 ? 'ahead' : 'aligned', count: Math.abs(difference) };
 }
 
+// Only the child's parent link is stored. The two directions and their version labels
+// are projected together when the reader opens a draft, never copied into a version.
+export type DesignParentLink = { parentId: string | null; revision: number };
+export type DesignPeer = {
+  handoff?: { role: string; received: boolean };
+  designId: string; title: string; latestVersion: number; targetVersion: number | null;
+  implementedVersion?: number; framework?: string; frameworkVersion?: number;
+};
+export type DesignRelations = { parent?: DesignPeer; children: DesignPeer[] };
+
 export type DesignEntry = {
+  parentLink?: DesignParentLink;
+  relations?: DesignRelations;
   readOnlyDemo?: true;
   recordTopics?: import('./design-record.js').RecordTopic[];
   /** 详情读取时由 CDS 核对。commit 仅指本次查到的实际部署，runId 指被比对的验收轮次。 */
@@ -400,6 +412,7 @@ export type DesignIntake = {
   requirements: DesignRequirement[];
   designs: Array<{
     designId: string; designKey?: string; title: string; latestVersion: number;
+    parentLink?: DesignParentLink;
     sourceCommit: string; sourcePaths: string[]; scope?: DesignScope; canRevise: boolean; openFeedbackCount?: number;
     baselineVersion?: number; implementationTargetVersion: number | null; handoffStatus?: DesignHandoffState['status'];
     implementedVersion?: number; versionGap?: DesignVersionGap; upgrade?: DesignUpgrade;

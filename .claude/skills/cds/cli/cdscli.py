@@ -61,7 +61,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.25"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.26"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -5265,6 +5265,21 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
             intake = {**intake, "defaultBinding": _design_default_binding(intake, *args.check_default)}
         ok(intake)
 
+    if action == "set-parent":
+        if (args.expected_revision < 0 or args.expected_version < 1
+                or (not args.clear and (not args.parent.strip() or args.id == args.parent))):
+            die("请核对专项稿、主稿和关联修订号")
+        receipt = send({"type": "design.parent", "designId": args.id, "parentId": args.parent,
+                        "expectedRevision": args.expected_revision, "expectedVersion": args.expected_version})
+        result = receipt.get("result")
+        link = result.get("parentLink") if isinstance(result, dict) else None
+        if (not isinstance(link, dict) or result.get("type") != "design.parent"
+                or result.get("designId") != args.id or result.get("version") != args.expected_version
+                or "parentId" not in link or link["parentId"] != args.parent or type(link.get("revision")) is not int
+                or link["revision"] not in (args.expected_revision, args.expected_revision + 1)):
+            die("CDS 返回的主稿关联与提交不符，请用 design control 核对原稿")
+        ok(receipt)
+
     if action in ("handoff", "delivery"):
         if args.version < 1:
             die("请指定已发布的正整数版本")
@@ -6606,7 +6621,7 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--bg", choices=("dots", "solid"), default="dots", help="PNG 导出背景")
 
     framework = sub.add_parser("framework", help="项目设计框架").add_subparsers(dest="design_action", required=True)
-    for routes, actions in ((design, ("archive", "records", "record-append", "intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method", "answer", "judge", "return-question", "reask", "versus", "question", "turn-start", "turn-finish", "turn-assign", "control", "control-accept", "control-beat", "control-extend", "control-give", "control-finish", "control-reclaim")),
+    for routes, actions in ((design, ("archive", "set-parent", "records", "record-append", "intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method", "answer", "judge", "return-question", "reask", "versus", "question", "turn-start", "turn-finish", "turn-assign", "control", "control-accept", "control-beat", "control-extend", "control-give", "control-finish", "control-reclaim")),
                             (framework, ("show", "list", "publish", "import"))):
         for action in actions:
             parser = routes.add_parser(action, help="发布项目框架版本" if action == "publish" and routes is framework else None)
@@ -6616,6 +6631,13 @@ def _register_design_parser(sub: Any) -> None:
             parser.add_argument("--as-user", help="由 CDS 成员在交互终端登录后执行")
             if action not in ("intake", "list", "publish", "reviewers", "scaffold", "inbox", "feedback-assignees", "control") or (routes is framework and action == "publish"):
                 parser.add_argument("id")
+            if action == "set-parent":
+                choice = parser.add_mutually_exclusive_group(required=True)
+                choice.add_argument("--parent", help="同项目主稿编号，传入原有稿件")
+                choice.add_argument("--clear", action="store_true", help="只解除当前关联")
+                parser.add_argument("--expected-revision", required=True, type=int, help="接入清单 parentLink.revision，首次为 0")
+                parser.add_argument("--expected-version", required=True, type=int, help="专项稿的 latestVersion")
+                parser.add_argument("--request-id")
             if action == "intake":
                 parser.add_argument("--check-default", nargs=2, metavar=("SYSTEM_ID", "FRAMEWORK_ID"),
                                     help="只读核对系统默认框架，首次采用且系统未绑定时给出确认提示")

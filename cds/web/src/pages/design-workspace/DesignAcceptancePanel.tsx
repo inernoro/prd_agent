@@ -1,3 +1,4 @@
+import { recordSnapshot } from './record-snapshot';
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, FileCheck2, RefreshCw, ScrollText } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -196,7 +197,8 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
   const runs = entry.runs.filter(row => row.version === version.version);
   const run = runs.find(row => row.id === runId) ?? runs.at(-1);
   const [taskRevision, refreshTask] = useState(0);
-  const taskRead = usePlanningRead<{ task: AcceptanceTask }>(run?.taskId ? '/api/acceptance/tasks/' + encodeURIComponent(run.taskId) : null, taskRevision);
+  const snapshot = !canWrite && recordSnapshot(entry, version.version, run);
+  const taskRead = usePlanningRead<{ task: AcceptanceTask }>(!snapshot && run?.taskId ? '/api/acceptance/tasks/' + encodeURIComponent(run.taskId) : null, taskRevision);
   // 轮询中 usePlanningRead 保留同一路径的数据。收到空回执或另一轮时不能沿用旧判定。
   const liveTask = taskRead.data?.task;
   const sameRound = liveTask && run && matchesDesignTask(liveTask, entry, run);
@@ -212,12 +214,12 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
     }
   }, [task?.id, task?.replay?.finishedAt, onPreviewStale]);
   useEffect(() => {
-    if (!run?.taskId || run.signed) return;
+    if (snapshot || !run?.taskId || run.signed) return;
     const refresh = () => { if (document.visibilityState === 'visible') refreshTask(value => value + 1); };
     window.addEventListener('focus', refresh);
     const timer = window.setInterval(refresh, taskRunning ? 3000 : 10_000);
     return () => { window.removeEventListener('focus', refresh); window.clearInterval(timer); };
-  }, [run?.taskId, run?.signed, taskRunning]);
+  }, [run?.taskId, run?.signed, taskRunning, snapshot]);
   const selected = selection?.runId === run?.id ? selection?.cell : undefined;
   const setSelected = (cell?: DesignCell) => setSelection(cell && run ? { runId: run.id, cell } : undefined);
   const installed = run?.target === 'installed';
@@ -503,6 +505,25 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
   if (questionView && !params.get('compare-screen')) {
     const reason = taskRead.error || (liveTask && !sameRound
       ? '返回的检查项与本轮验收不一致。' : '未能读到本轮的完整检查项。');
+    if (snapshot && run) {
+      const returnToRecord = (proof: boolean) => setParams(former => {
+        const next = new URLSearchParams(former);
+        next.set('tab', 'log');
+        for (const field of ['check', 'run', 'log', 'recordProof', 'thread']) next.delete(field);
+        if (proof) next.set('recordProof', run.id);
+        return next;
+      }, { state: { recordPlan: run.id } });
+      return <section className="dw-surface rt-snapshot" data-archived-round={run.id}>
+        <small>V{run.version} · 历史快照 · {run.signed ? '已签收' : '未签收'}</small>
+        <h2>这轮验收只保留了摘要和 {snapshot.pairs.length} 组图证</h2>
+        <p>完整检查项和独立重拍图未收录。可查看同轮设计图和实拍，逐项判定请回到原稿查看。</p>
+        <p>构建 <code>{run.commit.slice(0, 9)}</code> · {run.createdAt.slice(0, 10)}</p>
+        <div>
+          {snapshot.pairs.length > 0 && <button type="button" className="ep-button" data-snapshot-proof onClick={() => returnToRecord(true)}>查看同轮图证</button>}
+          <button type="button" className="ep-button" data-back-plan onClick={() => returnToRecord(false)}>返回后续计划</button>
+        </div>
+      </section>;
+    }
     const readNotice = run?.taskId && !task && (taskRead.loading
       ? <ContentLoading label="读取已锁定的检查项" variant="table" />
       : <p className="dw-dl-missing" role="alert">{reason} <button type="button" className="ep-link"

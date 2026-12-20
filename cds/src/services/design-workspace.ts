@@ -68,7 +68,7 @@ type Receipt = {
   projectId: string; reused: boolean;
   /** 写反馈不受控制权影响，但控制权已被收回时要让智能体知道。 */
   notice?: string;
-  result: { type: string; designId?: string; version?: number; id?: string; frameworkId?: string; targetProjectId?: string; runId?: string;
+  result: { type: string; designId?: string; parentLink?: DesignEntry['parentLink']; version?: number; id?: string; frameworkId?: string; targetProjectId?: string; runId?: string;
     state?: DesignSharePreparation['state']; sourceCommit?: string; designKey?: string; planId?: string; artifactId?: string; screenId?: string; slot?: DesignSlot;
     upgradeId?: string; implementedVersion?: number; previousCheck?: string | null;
     replayed?: NonNullable<DesignRun['programCases']>[string] };
@@ -76,7 +76,7 @@ type Receipt = {
 type RequestReceipt = { key: string; fingerprint: string; result: Receipt['result'] };
 export type DesignWorkspaceCommit = {
   projectId: string; revision: number; request: RequestReceipt; assets?: ProjectRevisionAsset[];
-  design?: { id: string; record?: RecordFact; designKey?: string; scope?: DesignScope; scopeCleared?: true; groupOverride?: string | null; version?: DesignVersion; comment?: DesignComment; run?: DesignRun; feedback?: DesignFeedback;
+  design?: { id: string; parentLink?: DesignEntry['parentLink']; record?: RecordFact; designKey?: string; scope?: DesignScope; scopeCleared?: true; groupOverride?: string | null; version?: DesignVersion; comment?: DesignComment; run?: DesignRun; feedback?: DesignFeedback;
     control?: DesignControlHistory;
     frozen?: number; freeze?: NonNullable<DesignEntry['freezes']>[number]; unfreeze?: NonNullable<DesignEntry['unfreezes']>[number];
     pullRequest?: number; reviewRequested?: boolean;
@@ -352,6 +352,7 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit | DesignLibr
     if (update.scopeCleared) delete design.scope;
     else if (update.scope) design.scope = update.scope;
     if (update.groupOverride !== undefined) design.groupOverride = update.groupOverride;
+    if (update.parentLink) design.parentLink = update.parentLink;
     if (update.version) {
       design.versions.push(update.version);
       const delivery = update.version.delivery;
@@ -568,6 +569,43 @@ function libraryFramework(framework: DesignFramework): DesignFramework {
     return { ...identity, libraryRuleCount: designFrameworkRules(material.rules ?? '').size,
       material: tokens ? { tokens: { colors: tokens.colors, type: tokens.type, typography: tokens.typography } } : {} };
   }) };
+}
+
+function draftRelations(state: WorkspaceState, entry: DesignEntry): Pick<DesignEntry, 'relations'> {
+  const parent = entry.parentLink?.parentId && state.designs.get(entry.parentLink.parentId);
+  const peer = (item: DesignEntry) => {
+    const latest = item.versions.at(-1)!;
+    const control = state.controls.get(item.id)?.current;
+    return { designId: item.id, title: latest.title, latestVersion: latest.version,
+      ...(control && { handoff: { role: designRoleName(control.holder), received: !!control.accepted } }),
+      targetVersion: designImplementationTargetVersion(item), implementedVersion: item.implementedVersion,
+      framework: latest.framework, frameworkVersion: latest.frameworkVersion };
+  };
+  const children = [...state.designs.values()].filter(row => row.parentLink?.parentId === entry.id).map(peer);
+  return parent || children.length ? { relations: { ...(parent && { parent: peer(parent) }), children } } : {};
+}
+
+function setDesignParent(input: Record<string, unknown>, state: WorkspaceState, entry: DesignEntry): Update {
+  designRecord(input, '稿件关联', ['type', 'requestId', 'designId', 'parentId', 'expectedRevision', 'expectedVersion']);
+  const version = entry.versions.at(-1)!.version;
+  const link = entry.parentLink ?? { parentId: null, revision: 0 };
+  const parentId = input.parentId === null ? null : designId(input.parentId, '主稿编号');
+  if (input.expectedRevision !== link.revision || number(input.expectedVersion, '专项稿版本') !== version) {
+    conflict('稿件版本或关联已更新，请回读最新稿和当前主稿后再操作');
+  }
+  // Recheck in the revision transaction, including on concurrent reciprocal links.
+  const seen = new Set([entry.id]);
+  let next = parentId;
+  while (next !== null) {
+    if (seen.has(next)) conflict('主稿不能是稿件自身或下属专项稿');
+    seen.add(next);
+    const target = state.designs.get(next) ?? missing('当前项目中找不到指定主稿');
+    next = target.parentLink?.parentId ?? null;
+  }
+  const changed = parentId !== link.parentId;
+  const parentLink = changed ? { parentId, revision: link.revision + 1 } : link;
+  return { result: { type: 'design.parent', designId: entry.id, version, parentLink },
+    changes: changed ? { design: { id: entry.id, parentLink } } : {} };
 }
 
 function libraryEntry(entry: DesignEntry, cardsOnly = false): DesignEntry {
@@ -1208,6 +1246,7 @@ export class DesignWorkspaceService {
     const designs: DesignEntry[] = structuredClone(visible.map(entry => {
       const run = signoffs.get(entry.id);
       return { ...entry, ...extras,
+        ...(detail && draftRelations(state, entry)),
         ...(recordDeployment && { recordDeployment }),
         ...(recordTopics?.length ? { recordTopics:
           attachRecordTraces({ ...recordSource(entries[0], run), recordDeployment }, recordTopics) } : {}),
@@ -1334,6 +1373,7 @@ export class DesignWorkspaceService {
         const latest = entry.versions.at(-1)!;
         return { designId: entry.id, designKey: entry.designKey, title: latest.title, latestVersion: latest.version,
           sourceCommit: latest.sourceCommit, sourcePaths: registeredDesignPaths(entry),
+          ...(entry.parentLink && { parentLink: { ...entry.parentLink } }),
           baselineVersion: entry.frozen, implementationTargetVersion: designImplementationTargetVersion(entry),
           implementedVersion: entry.implementedVersion, upgrade: entry.upgrade,
           handoffStatus: this.handoffStatus(projectId, entry, latest)?.status,
@@ -2397,7 +2437,7 @@ export class DesignWorkspaceService {
         designId: entry.id, title: entry.versions.at(-1)!.title, version: entry.versions.at(-1)!.version,
         mine: state.controls.get(entry.id)?.current?.holder.id === actor.id, ...this.controlOf(state, entry.id, activity) })),
       ...details,
-      ...(id !== undefined && { continuation: designContinuation({ ...entries[0], recordDeployment: deployment }, this.controlOf(state, id, activity), authorIdentity(actor)) }),
+      ...(id !== undefined && { continuation: designContinuation({ ...entries[0], ...draftRelations(state, entries[0]), recordDeployment: deployment }, this.controlOf(state, id, activity), authorIdentity(actor)) }),
       agents: [...activity?.values() ?? []].map(({ last, activeAt }) => ({ actor: last.actor, activeAt,
         last: { at: last.at, kind: last.kind, text: last.text, object: last.object, ok: last.ok } }))
         .sort((a, b) => b.last.at.localeCompare(a.last.at)) };
@@ -2537,6 +2577,7 @@ export class DesignWorkspaceService {
       if (type === 'known.create') return this.recordKnownIssue(input, context, entry);
       if (type === 'share.prepare') return this.prepareShare(input, context, entry);
       const result = { type, designId: id };
+      if (type === 'design.parent') return setDesignParent(input, context.state, entry);
       if (type === 'design.review') {
         designRecord(input, '稿件评审请求', ['type', 'requestId', 'designId', 'reviewerIds']);
         if (!actor.projectCollaborator) authored(actor, entry.versions.at(-1)!.publisher);

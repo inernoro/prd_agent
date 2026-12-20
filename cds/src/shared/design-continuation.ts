@@ -117,6 +117,7 @@ export function designContinuation(entry: DesignEntry, view: DesignControlView, 
     : !active ? '设计方核对方案和实施目标'
     : !run ? '设计方在原反馈交给实现智能体，接收后核对版本、实际部署和未完成的交付项' : '设计方核对该轮检查、部署与独立复验状态');
   return {
+    ...(entry.relations && { relations: entry.relations }),
     designId: entry.id, title: latest.title, designKey: entry.designKey,
     latestVersion: latest.version, baselineVersion: entry.frozen, targetVersion: target,
     archiveAvailable: true,

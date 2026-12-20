@@ -276,10 +276,11 @@
 }
 
 
-/* 弹窗期间正文保留原滚动位置。长记录按时间分段，时间导航仍可直达任意事件。 */
-.rt:has(> dialog[open]) > :is(.rt-scroll, aside) { overflow: hidden; }
+/* 由 showModal 阻止背景交互。保留正文滚动区，避免关闭时丢失原有位置。 */
+.rt > dialog[open] { overscroll-behavior: contain; }
 .rt .rt-pager { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 0; justify-content: space-between; }
 .rt .rt-pager button { min-height: 36px; padding: 0 8px; border-radius: 6px; font-size: 13px; color: var(--accent); }
+.rt nav.rt-pager button { width: auto; min-height: 40px; }
 .rt .rt-pager button:disabled { color: var(--soft); opacity: .6; cursor: default; }
 .rt .rt-pager small { font-variant-numeric: tabular-nums; }
 .rt aside .rt-open-map { color: var(--accent); justify-content: space-between; }
@@ -381,3 +382,34 @@
 @media (max-width: 735px) {
   .rt .rt-explanation, .rt .rt-next > span > small { text-wrap: balance; }
 }
+
+.rt .rt-reason-link {
+  gap: 6px;
+  margin-block: 8px;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--soft);
+}
+.rt .rt-reason-link b { color: var(--accent); font-weight: 560; }
+.rt .rt-body select { font: inherit; }
+.rt-snapshot { width: min(100%, 660px); margin-inline: auto; padding: clamp(16px, 4vw, 28px); line-height: 1.7; }
+.rt-snapshot small, .rt-snapshot p { color: hsl(var(--muted-foreground)); }
+.rt-snapshot h2 { margin-block: 8px; text-wrap: balance; font-size: 18px; line-height: 1.5; font-weight: 600; }
+.rt-snapshot p { margin-block: 10px; }
+.rt-snapshot > div { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+@media (max-width: 735px) {
+  .rt .rt-reason-link { font-size: 13px; }
+  .rt .rt-links { gap: 9px 12px; }
+}
+@media (max-width: 359px) {
+  /* 壳体在极窄视口贴边时，将原来的轮廓收至表面内。 */
+  .cds-app-shell .cds-main:has(.rt, .rt-snapshot) { box-shadow: inset 0 0 0 1px hsl(var(--foreground) / .07); }
+}
+/* 收起的稿件抽屉不占绘制空间。窄桌面打开后留足面板投影和滚动余量。 */
+.rt-bar .dw-draft-actions details.dw-info:not([open]) > .dw-info-panel { display: none; }
+@media (min-width: 768px) and (max-width: 1100px) {
+  .rt-bar .dw-draft-actions .dw-info-panel:has(.dw-sg-mini) { max-height: calc(100dvh - 172px); }
+}
+
+.rt:has(> dialog[open]) > :is(.rt-scroll, aside) { overflow: hidden; }
+@media (max-width: 640px) { .rt .rt-body select#da-screen { min-height: 40px; } }

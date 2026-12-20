@@ -1,3 +1,4 @@
+import { DesignRelations } from './design-workspace/DesignRelations';
 import { useExperienceReady } from '@/lib/experience-diagnostics';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -1208,7 +1209,7 @@ export function DesignWorkspacePage() {
       return true;
     } catch (error) {
       setIssue(error instanceof Error ? error.message : '未能保存操作，请重试');
-      if (type === 'implementation.switch' || type === 'framework.adopt') refreshWorkspace();
+      if (type === 'implementation.switch' || type === 'framework.adopt' || type === 'design.parent') refreshWorkspace();
       return false;
     }
     finally { writing.current = false; setBusy(false); }
@@ -1366,6 +1367,8 @@ export function DesignWorkspacePage() {
         <header className="dw-row"><strong>{entry.id}</strong><small>V{version.version} · {designDate(version.createdAt)}</small></header>
         <dl>
           <dt>稿件</dt><dd>{version.title}</dd>
+          <DesignRelations key={entry.id + '/' + (entry.parentLink?.revision ?? 0)} entry={entry}
+            write={!!permissions?.write && !demo} busy={busy} command={command} />
           <dt>发布</dt><dd>{designPublisherLabel(version.publisher.label)}</dd>
           <dt>来源</dt><dd><code>{version.sourceCommit.slice(0, 12)}</code> · {designSourceNames[version.sourceVerification ?? 'declared']}</dd>
           <dt>{activeUpgrade ? '实施' : '基线'}</dt><dd>{activeUpgrade ? `正在实施 V${activeUpgrade.targetVersion}`

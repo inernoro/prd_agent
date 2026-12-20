@@ -9,6 +9,18 @@ export type DesignFixtureSnapshot = { responses: Array<[string, unknown]>; artif
 const fixtureWorkspace = (snapshot: DesignFixtureSnapshot, project: string) =>
   snapshot.responses.find(([path]) => path === '/api/projects/' + project + '/design')?.[1] as DesignWorkspace | undefined;
 
+// Archived record navigation must return to the exact task that supplied the snapshot.
+export function archivedRecordRun(snapshot: DesignFixtureSnapshot, project: string, target: URL) {
+  if (target.searchParams.get('tab') !== 'log' || target.searchParams.get('project') !== project) return;
+  const entry = fixtureWorkspace(snapshot, project)?.designs?.find(row => row.id === target.searchParams.get('design'));
+  const saved = (entry as { recordSnapshot?: Partial<DesignRun> & { designId?: string; projectId?: string; runId?: string } })?.recordSnapshot;
+  if (!entry || !saved?.runId || !saved.taskId || !saved.commit || !saved.upgradeId ||
+      saved.projectId !== entry.projectId || saved.designId !== entry.id ||
+      saved.version !== Number(target.searchParams.get('version'))) return;
+  return entry.runs.find(run => run.id === saved.runId && run.version === saved.version && run.taskId === saved.taskId &&
+    run.commit === saved.commit && run.upgradeId === saved.upgradeId)?.id;
+}
+
 export function isRecordedDemoStep(snapshot: DesignFixtureSnapshot, target: URL, project: string, selector: string) {
   const action = /^\[data-action=(["'])(switch-upgrade|round-start)\1\](?::not\(\[disabled\]\))?$/.exec(selector)?.[2];
   if (!action) return false;

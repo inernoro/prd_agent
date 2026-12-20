@@ -78,6 +78,7 @@ export function designArchive(entry: DesignEntry, version: DesignVersion) {
       failed: [...new Set(failed.map(c => c.rule.id))], missing };
   });
   return {
+    ...(entry.relations && { relations: entry.relations }),
     designId: entry.id, version: n, latestVersion: entry.versions.at(-1)?.version, targetVersion: target,
     sourceCommit: version.sourceCommit, framework: version.framework, frameworkVersion: version.frameworkVersion,
     deployment: deployment?.status ?? 'unverified', invalidEvidence: !!proof?.invalid, runId: run?.id, commit: run?.commit, signed,

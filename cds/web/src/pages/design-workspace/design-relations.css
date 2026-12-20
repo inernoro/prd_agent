@@ -1,0 +1,23 @@
+.dw-related, .dw-parent-edit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.dw-related { margin-bottom: 6px; }
+.dw-related a { color: var(--dw-link-ink); }
+.dw-related a:hover { text-decoration: underline; }
+.dw-related small, .dw-parent-edit small { display: block; color: var(--dw-muted); font-size: 12px; }
+.dw-parent-edit select {
+  width: 100%;
+  min-width: 0;
+  background: var(--dw-pane);
+  color: var(--dw-ink);
+  border: 1px solid var(--dw-line);
+  border-radius: 6px;
+  padding: 7px;
+}
+.dw-parent-edit button { justify-self: start; }
