@@ -1,7 +1,9 @@
+using PrdAgent.Core.Models;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Jpeg;
 using SixLabors.ImageSharp.Formats.Png;
+using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 
@@ -11,19 +13,28 @@ namespace PrdAgent.Infrastructure.Services.VisualAgent;
 public static class CanvasPreview
 {
     public const int MaxEdge = 2560;
+    public const int MaxPixels = 64 * 1024 * 1024;
     private static readonly SemaphoreSlim Slots = new(2);
 
     public sealed record Copy(byte[] Bytes, string Mime);
 
-    public static async Task<Copy?> CreateAsync(byte[] bytes, string mime, CancellationToken ct)
+    /// <summary>用文件头校正画板上的原件尺寸。只有确实需要显示副本时才解码像素。</summary>
+    public static async Task<Copy?> PrepareAsync(ImageAsset asset, byte[] bytes, CancellationToken ct)
     {
+        var mime = asset.Mime;
         if (mime is not ("image/jpeg" or "image/png" or "image/webp")) return null;
         await Slots.WaitAsync(ct);
         try
         {
             var options = new DecoderOptions { MaxFrames = 2, TargetSize = new Size(MaxEdge, MaxEdge) };
             var info = Image.Identify(options, bytes);
-            if ((long)info.Width * info.Height > 64 * 1024 * 1024 || info.FrameMetadataCollection.Count > 1)
+            // EXIF 方向 5–8 会交换两轴，和浏览器及下方 AutoOrient 的显示方向保持一致。
+            var swap = info.Metadata.ExifProfile?.TryGetValue(ExifTag.Orientation, out var orientation) == true
+                && orientation.Value is >= 5 and <= 8;
+            (asset.Width, asset.Height) = swap ? (info.Height, info.Width) : (info.Width, info.Height);
+            if (Math.Max(info.Width, info.Height) <= MaxEdge && bytes.Length <= 8 * 1024 * 1024)
+                return null;
+            if ((long)info.Width * info.Height > MaxPixels || info.FrameMetadataCollection.Count > 1)
                 return null;
 
             // 读取两帧即可识别动图，即使解码器在 Identify 阶段只报告了第一帧。

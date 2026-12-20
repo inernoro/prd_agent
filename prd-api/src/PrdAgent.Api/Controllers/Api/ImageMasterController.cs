@@ -1404,14 +1404,23 @@ public class ImageMasterController : ControllerBase
         };
         if (asset.Prompt != null && asset.Prompt.Length > 300) asset.Prompt = asset.Prompt[..300].Trim();
         asset.OriginalMarkerText = PrdAgent.Core.Services.LiteraryMcpWorkflow.ClampOriginalMarkerText(asset.OriginalMarkerText);
-        if (request?.Width is > 0 and < 20000) asset.Width = request.Width!.Value;
-        if (request?.Height is > 0 and < 20000) asset.Height = request.Height!.Value;
-
-        if (file != null && (asset.Width > CanvasPreview.MaxEdge || asset.Height > CanvasPreview.MaxEdge || bytes.Length > 8 * 1024 * 1024))
+        if (file == null)
         {
+            if (request?.Width is > 0 and < 20000) asset.Width = request.Width.Value;
+            if (request?.Height is > 0 and < 20000) asset.Height = request.Height.Value;
+        }
+        else
+        {
+            // 读不到文件头或不生成副本的格式沿用前端校验过的尺寸，长截图按总像素判断。
+            if (request?.Width is > 0 && request.Height is > 0 &&
+                (long)request.Width.Value * request.Height.Value <= CanvasPreview.MaxPixels)
+            {
+                asset.Width = request.Width.Value;
+                asset.Height = request.Height.Value;
+            }
             try
             {
-                var preview = await CanvasPreview.CreateAsync(bytes, mime, ct);
+                var preview = await CanvasPreview.PrepareAsync(asset, bytes, ct);
                 if (preview != null)
                 {
                     var copy = await _assetStorage.SaveAsync(preview.Bytes, preview.Mime, ct,
