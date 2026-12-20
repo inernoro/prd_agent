@@ -26,6 +26,10 @@ describe('mobile web hosting layout', () => {
     expect(toolbar).toContain('display: flex');
     expect(toolbar).toContain('flex-wrap: nowrap');
     expect(toolbar).toContain('height: calc(48px + env(safe-area-inset-top, 0px))');
+    const title = reviewStyles.match(/\.review-reader-identity-line > span \{([^}]*)\}/)?.[1];
+    expect(title).toContain('white-space: nowrap');
+    expect(title).toContain('text-overflow: ellipsis');
+    expect(reviewStyles).not.toMatch(/\.review-reader-identity-line > span:first-child \{[^}]*(?:white-space: normal|line-clamp: 2)/);
     for (const source of [previewSource, shareSource]) {
       expect(source).toContain('<ReviewReaderTabs discussion={showComments}');
       expect(source).toContain('mobileMenu={isMobile}');
