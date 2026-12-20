@@ -73,7 +73,7 @@ import { pruneWebhookDeliveries } from '../../services/webhook-delivery-retentio
 import { ReleaseLogWindows, type ReleaseRunOverflow, type WindowProjection, type WindowPart } from './release-log-windows.js';
 import { withReleaseLogWindow } from '../../services/release-log-buffer.js';
 import { isReleaseRunInFlight, isSuccessfulReleaseRun } from '../../services/release-retention.js';
-import { recordMainThreadSection, timeMainThreadSection } from '../../services/main-thread-diagnostics.js';
+import { recordMainThreadBreakdown, recordMainThreadSection, timeMainThreadSection } from '../../services/main-thread-diagnostics.js';
 import { recordFullSnapshot, recordSlowProjectSnapshot, snapshotCallers, type FullSnapshotReason } from '../../services/experience-diagnostics.js';
 
 /** Mongo 集合最小接口 — 与 mongo-backing-store 风格一致，便于单测。 */
@@ -276,10 +276,6 @@ function sanitizeSelfUpdateRecord(record: SelfUpdateRecord): SelfUpdateRecord {
   };
 }
 
-function jsonByteLength(value: unknown): number {
-  return Buffer.byteLength(JSON.stringify(value), 'utf8');
-}
-
 /** 再怎么压缩也留下的成功记录数：线上这一版，加上能退回去的上一版。 */
 const MIN_SUCCESSFUL_RELEASE_RUNS = 2;
 
@@ -388,6 +384,7 @@ function leanScheduledRun(run: ScheduledJobRun): ScheduledJobRun {
 function historyTail<T>(record: Record<string, T>, sanitize: (value: T) => T) {
   const keys = Object.keys(record);
   const tail: [string, T][] = [];
+  const fragments: string[] = [];
   const bytes = [0];
   function measure(limit: number, budget: number): number {
     const count = Math.min(limit, keys.length);
@@ -398,15 +395,20 @@ function historyTail<T>(record: Record<string, T>, sanitize: (value: T) => T) {
       const value = sanitize(record[key]);
       tail.push([key, value]);
       // 保留 JSON 键值转义和 undefined 省略规则，减掉外层 {}，非空项间补逗号。
-      const item = jsonByteLength({ [key]: value }) - 2;
+      const json = JSON.stringify({ [key]: value });
+      const item = Buffer.byteLength(json) - 2;
+      fragments.push(json.slice(1, -1));
       bytes.push(previous + item + Number(previous > 0 && item > 0));
     }
     return bytes[count];
   }
   // 只有通过预算的档位才能落库。恢复输入顺序，保留数字键和 __proto__ 等自有属性。
-  function materialize(limit: number): Record<string, T> {
+  function materialize(limit: number, fields: GlobalFields, root: string): Record<string, T> {
     const count = Math.min(limit, keys.length);
     if (count > tail.length) throw new Error('Unmeasured history tail');
+    // 只拼接 JSON.stringify 产生的完整键值片段。空片段表示省略的项，不计逗号。
+    const pairs = fragments.slice(0, count).reverse().filter(Boolean);
+    fields.set(root, '{' + pairs.join(',') + '}');
     return Object.fromEntries(tail.slice(0, count).reverse());
   }
   return { measure, materialize };
@@ -427,21 +429,43 @@ function encodeFields(source: object, fields: GlobalFields): number {
   return bytes;
 }
 
-function compactGlobalRestToFit(restOfState: GlobalRest, fields?: GlobalFields, windows?: WindowProjection): GlobalRest {
+// JSON 中一行普通消息的 UTF-8 字节数至少为其 UTF-16 码元数。
+// 下界只能排除放不下的档位；候选档位仍按原始、转义后的完整 JSON 字节数判定。
+function exceedsLogBudget(runs: GlobalRest['releaseRuns'], budget: number): boolean {
+  for (const run of Object.values(runs || {})) {
+    for (const log of run.logs || []) {
+      if (typeof log?.message === 'string') budget -= log.message.length;
+      if (budget < 0) return true;
+    }
+  }
+  return false;
+}
+
+function compactGlobalRestToFit(restOfState: GlobalRest, fields: GlobalFields, windows?: WindowProjection): GlobalRest {
+  const projectionStarted = performance.now();
+  let historyMs = 0;
   const logs = historyTail(restOfState.logs || {}, entries =>
     (entries || []).slice(-MAX_LOGS_PER_BRANCH).map(sanitizeOperationLog));
   const archives = historyTail(restOfState.containerLogArchives || {}, entries =>
     (entries || []).slice(-MAX_CONTAINER_ARCHIVES_PER_BRANCH).map(sanitizeContainerArchive));
   const deployments = historyTail(restOfState.serviceDeployments || {}, sanitizeServiceDeployment);
   const counters = [logs.measure, archives.measure, deployments.measure];
+  historyMs += performance.now() - projectionStarted;
   // 在可能新增 releaseRuns 等字段前占位，保持既有的文档键序。原始三张表不改动。
   restOfState.logs = {};
   restOfState.containerLogArchives = {};
   restOfState.serviceDeployments = {};
   const finish = (limit: number): GlobalRest => {
-    restOfState.logs = logs.materialize(limit);
-    restOfState.containerLogArchives = archives.materialize(limit);
-    restOfState.serviceDeployments = deployments.materialize(limit);
+    const started = performance.now();
+    restOfState.logs = logs.materialize(limit, fields, 'logs');
+    restOfState.containerLogArchives = archives.materialize(limit, fields, 'containerLogArchives');
+    restOfState.serviceDeployments = deployments.materialize(limit, fields, 'serviceDeployments');
+    // 每份快照各记一次。记录固定类别，不把分支、消息或自定义字段名交给诊断接口。
+    const end = performance.now();
+    historyMs += end - started;
+    recordMainThreadBreakdown('state.snapshot.global.fixed', fixedMs, fixedBytes);
+    recordMainThreadBreakdown('state.snapshot.global.history', historyMs);
+    recordMainThreadBreakdown('state.snapshot.global.runs', Math.max(0, end - projectionStarted - fixedMs - historyMs));
     return restOfState;
   };
   // 先计入键和 {}，上方只累计括号内的字节。
@@ -449,17 +473,32 @@ function compactGlobalRestToFit(restOfState: GlobalRest, fields?: GlobalFields, 
   delete fixed.releaseRuns;
   delete fixed.scheduledJobRuns;
   // 保留预算检查已经产生的 JSON，避免在克隆后再次编码数 MB 的相同内容。
-  const fixedBytes = fields ? encodeFields(fixed, fields) : jsonByteLength(fixed);
+  const fixedStarted = performance.now();
+  const fixedBytes = encodeFields(fixed, fields);
+  const fixedMs = performance.now() - fixedStarted;
+  // 200/100/50/20 档的发布窗口相同。仅在本次同步投影内复用，下一次 save 必须重新检查。
+  let releases: { runs: GlobalRest['releaseRuns']; bytes: number } | undefined;
   const fits = (limit = Infinity) => {
     let budget = MAX_GLOBAL_REST_BYTES - fixedBytes;
+    const started = performance.now();
     for (const counter of counters) {
       budget -= counter(limit, budget);
-      if (budget < 0) return false;
+      if (budget < 0) break;
     }
-    // 两类运行史会随档位逐条改写，不能复用原条目。去外层 {}，非空时补一个逗号。
-    const runs = { releaseRuns: restOfState.releaseRuns, scheduledJobRuns: restOfState.scheduledJobRuns };
-    const extra = (fields ? encodeFields(runs, fields) : jsonByteLength(runs)) - 2;
-    return extra + Number(extra > 0) <= budget;
+    historyMs += performance.now() - started;
+    if (budget < 0) return false;
+    if (!releases || releases.runs !== restOfState.releaseRuns) {
+      if (exceedsLogBudget(restOfState.releaseRuns, budget)) return false;
+      releases = {
+        runs: restOfState.releaseRuns,
+        bytes: encodeFields({ releaseRuns: restOfState.releaseRuns }, fields) - 2,
+      };
+    }
+    // 固定部分至少包含三张历史表。每个非空字段去掉外层 {}，再补一个逗号。
+    budget -= releases.bytes + Number(releases.bytes > 0);
+    if (budget < 0) return false;
+    const jobs = encodeFields({ scheduledJobRuns: restOfState.scheduledJobRuns }, fields) - 2;
+    return jobs + Number(jobs > 0) <= budget;
   };
   if (fits()) return finish(Infinity);
 
@@ -495,14 +534,12 @@ function compactGlobalRestToFit(restOfState: GlobalRest, fields?: GlobalFields, 
   windows?.spill(restOfState.releaseRuns, inline);
   restOfState.releaseRuns = inline;
   // 固定部分已超预算时最后一档也可能没有比较 runs。不得复用上一个档位。
-  if (fields) {
-    fields.set('releaseRuns', JSON.stringify(restOfState.releaseRuns));
-    fields.set('scheduledJobRuns', JSON.stringify(restOfState.scheduledJobRuns));
-  }
+  fields.set('releaseRuns', JSON.stringify(restOfState.releaseRuns));
+  fields.set('scheduledJobRuns', JSON.stringify(restOfState.scheduledJobRuns));
   return finish(0);
 }
 
-function globalRestOf(state: CdsState, fields?: GlobalFields, windows?: WindowProjection): GlobalRest {
+function globalRestOf(state: CdsState, fields: GlobalFields, windows?: WindowProjection): GlobalRest {
   const restOfState: GlobalRest = { ...state } as CdsState;
   // A submitted state cannot supply Mongo pointers. An interrupted read can only
   // carry references forward from the store that opened the original document.
@@ -539,16 +576,10 @@ function globalRestOf(state: CdsState, fields?: GlobalFields, windows?: WindowPr
   windows?.finish(rest.releaseRuns);
   if (windows?.overflow.size) {
     rest.releaseRunOverflow = Object.fromEntries(windows.overflow);
-    fields?.set('releaseRunOverflow', JSON.stringify(rest.releaseRunOverflow));
+    fields.set('releaseRunOverflow', JSON.stringify(rest.releaseRunOverflow));
   }
-  if (fields) {
-    // 换掉预算占位，保留实际进入最终文档的字段。
-    for (const key of ['logs', 'containerLogArchives', 'serviceDeployments'] as const) {
-      fields.set(key, JSON.stringify(rest[key]));
-    }
-    for (const key of ['releaseRuns', 'scheduledJobRuns'] as const) {
-      if (!Object.hasOwn(rest, key)) fields.delete(key);
-    }
+  for (const key of ['releaseRuns', 'scheduledJobRuns'] as const) {
+    if (!Object.hasOwn(rest, key)) fields.delete(key);
   }
   return rest;
 }
@@ -1485,12 +1516,13 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
   private snapshotGlobal(live: CdsState, mode: 'partial' | 'full' | 'import' = 'partial'): GlobalSnapshot | undefined {
     const fields: GlobalFields = new Map();
     const full = mode !== 'partial';
-    const windows = this.windows?.projection(mode === 'import');
+    const idle = !full && !this.writeInFlight && !this.pendingWrite && !this.forceGlobalRewrite && !!this.persistedGlobalFields;
+    const windows = this.windows?.projection(mode === 'import', idle);
     const source = mode !== 'import' && this.windows && live.releaseRuns
       ? { ...live, releaseRuns: this.windows.pending(live.releaseRuns) } : live;
     const rest = globalRestOf(source, fields, windows);
     // flush 可在上一次写尚未确认时排入新的快照（包括 A→B→A）。此时不能相对 A 做差分。
-    if (!full && !this.writeInFlight && !this.pendingWrite && !this.forceGlobalRewrite && this.persistedGlobalFields) {
+    if (idle && this.persistedGlobalFields) {
       const changed = changedRoots(this.persistedGlobalFields, fields);
       if (!changed.length && !(windows && this.windows!.needsWrite(windows))) return;
       if (changed.length && this.confirmedGlobalAt && this.handle.updateGlobal

@@ -110,7 +110,7 @@ public static class EmergencePrompts
             goal = focus.Trim();
         if (!string.IsNullOrWhiteSpace(goal))
         {
-            var reference = origin?.GoalRef is { } source && sources.CodeOf(source) is { } code ? $"\n依据：{code}" : "";
+            var reference = Evidence(origin) is { } line ? $"\n{line}" : "";
             history.Add(("user", $"{EmergenceDrive.Label(origin?.Drive)}：{goal}{reference}"));
         }
 
@@ -141,11 +141,19 @@ public static class EmergencePrompts
                 shown.Add(card.Id);
                 var label = card.Id == selected.Id ? "当前选中" : branch.Contains(card.Id) ? "选中方向" : "同轮结果";
                 cards.Append(Describe(card, label, BranchAnswerTextLimit));
-                var refs = card.Refs.Select(sources.CodeOf).OfType<string>().ToList();
-                if (refs.Count > 0) cards.AppendLine($"依据：{string.Join("、", refs)}");
+                if (Evidence(card) is { } line) cards.AppendLine(line);
             }
         }
         return history;
+
+        // 首次生成的原点用 Refs，手动选择目标还会有 GoalRef。按本轮可读段落重新编号，在每个节点内去重。
+        string? Evidence(EmergenceNode? node)
+        {
+            if (node == null) return null;
+            var codes = EmergenceTreeRules.Cited(new[] { node }).Select(sources.CodeOf).OfType<string>().Distinct();
+            var refs = string.Join("、", codes);
+            return refs.Length > 0 ? $"依据：{refs}" : null;
+        }
     }
 
     public static string BranchQuestion(EmergenceNode selected, string? question, string? kind, IReadOnlyCollection<EmergenceNote> notes)

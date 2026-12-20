@@ -43,7 +43,7 @@ export type DesignFrameworkCharter = {
   moduleDiffs?: Array<{ module: string; diff: string; reason: string; decision: 'module' | 'framework' | 'pending' }>;
 };
 
-function comparableMaterial(value: unknown) {
+export function comparableMaterial(value: unknown) {
   if (typeof value === 'string') return value.replace(/\r\n/g, '\n').trim();
   return JSON.stringify(value, (_key, item: unknown) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
@@ -350,6 +350,8 @@ export function currentDesignRun(entry: DesignEntry): DesignRun | undefined {
     && (entry.upgrade?.status !== 'active' || run.upgradeId === entry.upgrade.id));
 }
 export type FrameworkRevision = {
+  /** Computed for the library preview only. Full revisions carry the actual rules. */
+  libraryRuleCount?: number;
   version: number; title: string; sourceCommit: string; at: string; by: string;
   sourcePath?: string; sourceVerification?: 'git' | 'declared';
   from?: { designId: string; version: number; projectId?: string }; material: DesignMaterial; note?: string;

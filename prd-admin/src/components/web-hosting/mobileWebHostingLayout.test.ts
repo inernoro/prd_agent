@@ -16,6 +16,11 @@ const changelogBellSource = readFileSync(path.resolve(__dirname, '../changelog/C
 const dialogSource = readFileSync(path.resolve(__dirname, '../ui/Dialog.tsx'), 'utf8');
 
 describe('mobile web hosting layout', () => {
+  it('手机卡片允许原生滑动，桌面保留拖放', () => {
+    expect(cardSource).toContain('const canDrag = !phone && canDragSiteCard(c)');
+    expect(cardSource).toContain("phone ? '' : 'touch-none'");
+  });
+
   it('keeps preview and share headers on one line with or without contextual controls', () => {
     const toolbar = reviewStyles.match(/\[data-review-layout="mobile"\] \.review-reader-toolbar \{([^}]*)\}/)?.[1];
     expect(toolbar).toContain('display: flex');

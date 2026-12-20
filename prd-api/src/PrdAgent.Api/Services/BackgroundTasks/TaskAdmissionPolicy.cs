@@ -28,8 +28,10 @@ public static class TaskAdmissionPolicies
         var result = new Dictionary<string, TaskAdmissionPolicy>(StringComparer.Ordinal);
         // 多能力工具与工作流只可用平台注册的有限能力，不接受未注册 caller 或任意字符串。
         var all = AppCallerRegistrationService.GetAllDefinitions().Select(x => x.AppCode).Distinct().ToArray();
-        Register("McpSpeechController", "Create", new[] { AppCallerRegistry.McpSpeech.Synthesize }, false, 1, 1);
-        Register("SpeechOpenApiController", "Create", new[] { AppCallerRegistry.McpSpeech.Synthesize }, false, 1, 1);
+        // 仅语音创建允许长文分段，沿用 MCP 任务的调用上限。试听仍限一次。
+        const int speechSegments = PrdAgent.Core.Services.SpeechCapabilityPolicy.MaxSegments;
+        Register("McpSpeechController", "Create", new[] { AppCallerRegistry.McpSpeech.Synthesize }, false, speechSegments, speechSegments);
+        Register("SpeechOpenApiController", "Create", new[] { AppCallerRegistry.McpSpeech.Synthesize }, false, speechSegments, speechSegments);
         Add("ModelLabController", "RunStream", new[] { "prd-agent-web.model-lab." });
         Register("TapdBugAgentController", "PreviewStream", new[] { AppCallerRegistry.TapdBugAgent.Extract.Chat },
             false, 1, 1, timing: TaskAdmissionTiming.AuthenticatedPaidBranch);
@@ -118,7 +120,6 @@ public static class TaskAdmissionPolicies
             new[] { AppCallerRegistry.MarketplaceSkill.Summary }, false, 128,
             timing: TaskAdmissionTiming.AuthenticatedPaidBranch);
         Add("EmergenceController", "CreateRun", new[] { "emergence-explorer." });
-        Add("PaAgentController", "Chat ReviewRun", new[] { "pa-agent." });
         Add("BookshelfController", "StreamDigest", new[] { "prd-agent.bookshelf." });
         Add("TaskTreeController", "ExtractNode", new[] { "task-tree-agent." });
         Add("ActiveTasksImportController", "SplitStream", new[] { "active-tasks." });

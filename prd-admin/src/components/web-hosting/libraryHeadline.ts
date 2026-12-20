@@ -10,6 +10,7 @@ export interface HeadlineInput {
   /** 已加载条目里最近 N 天新增的条数 */
   recentCount: number;
   recentDays?: number;
+  compact?: boolean;
   /** 搜索/筛选后实际展示的条数；等于 loaded 时不单列 */
   shown: number;
 }
@@ -42,6 +43,8 @@ export function buildLibraryHeadline(input: HeadlineInput): HeadlineView {
   const partial = input.loaded < input.total;
   if (input.filtered) {
     parts.push(`${partial ? `在前 ${input.loaded.toLocaleString()} 个里` : '当前'}筛出 ${input.shown.toLocaleString()} 个`);
+  } else if (partial && input.compact) {
+    parts.push(`显示前 ${input.loaded.toLocaleString()} 个`);
   } else if (partial) {
     parts.push(`只显示前 ${input.loaded.toLocaleString()} 个，其余请搜索`);
   }

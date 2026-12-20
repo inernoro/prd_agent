@@ -6,7 +6,7 @@ import { decorateDesignPrototype, designPrototypeCsp } from '../services/design-
 import type { DesignShareHandoffConfig } from '../services/design-share-handoff.js';
 import { DesignBoardService, type DesignBoardExportFormat } from '../services/design-board.js';
 import { handleDesignBoardMcpRpc } from '../services/design-board-mcp.js';
-import type { DesignActor, DesignWorkspaceRead, DesignWorkspaceService } from '../services/design-workspace.js';
+import type { DesignActor, DesignLibraryTimings, DesignWorkspaceRead, DesignWorkspaceService } from '../services/design-workspace.js';
 import { PlanningError, planningId, rejectPlanning } from '../services/engineering-planning-input.js';
 import type { DesignReviewer } from '../shared/design-workspace.js';
 
@@ -92,13 +92,22 @@ export function createDesignWorkspaceRouter(deps: {
       return;
     }
     let projection: DesignWorkspaceRead | undefined;
-    if (view === 'summary' && id === undefined && version === undefined && fromVersion === undefined) projection = { summary: true };
+    if (view === 'summary' && id === undefined && version === undefined && fromVersion === undefined) {
+      projection = req.query.projection === 'library' ? { summary: true, library: true,
+        ...(req.query.acceptance === 'detail' && { deferAcceptance: true }) } : { summary: true };
+    }
     else if ((view === undefined || view === 'content') && id !== undefined) projection = { designId: designId(id, '稿件编号'),
       ...(view === 'content' ? { contentOnly: true } : {}),
       ...(version === undefined ? {} : { version: readVersion(version) }),
       ...(fromVersion === undefined ? {} : { fromVersion: readVersion(fromVersion) }) };
     else if (view !== undefined || version !== undefined || fromVersion !== undefined) return invalidDesign('请指定稿件和需要读取的版本');
-    res.json(await deps.service.workspace(projectId, actor, projection));
+    const timing: DesignLibraryTimings | undefined = actor.kind === 'human' && projection && 'library' in projection
+      && projection.library ? {} : undefined;
+    const data = await deps.service.workspace(projectId, actor, projection, timing);
+    if (timing && Object.keys(timing).length) {
+      res.append('Server-Timing', Object.entries(timing).map(([name, ms]) => `dw-${name};dur=${ms}`).join(', '));
+    }
+    res.json(data);
   }));
   router.get(`${route}/intake`, authorized, handle(async (_req, res, projectId, actor) => res.json(await deps.service.intake(projectId, actor))));
   router.get(`${route}/diff`, authorized, handle(async (req, res, projectId, actor) => {

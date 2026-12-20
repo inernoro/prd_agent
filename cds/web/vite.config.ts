@@ -42,18 +42,20 @@ export default defineConfig({
       for (const entry of Object.values(bundle)) {
         if (entry.type !== 'chunk' || entry.isEntry) continue;
         // 与详情抽屉共享导出时，Rollup 可以让页面的 facadeModuleId 为空。
-        const page = ['ProjectListPage', 'BranchListPage', 'BranchDetailPage', 'LoginPage']
+        const page = ['ProjectListPage', 'BranchListPage', 'BranchDetailPage', 'DesignWorkspacePage', 'LoginPage']
           .find(name => entry.moduleIds.some(id => id.endsWith('/pages/' + name + '.tsx')));
         if (!page) continue;
         const modules = new Set<string>();
+        const styles = new Set<string>();
         function collect(file: string) {
           const chunk = bundle?.[file];
           if (!chunk || chunk.type !== 'chunk' || chunk.isEntry || modules.has(file)) return;
           modules.add(file);
+          chunk.viteMetadata?.importedCss.forEach(style => styles.add(style));
           chunk.imports.forEach(collect);
         }
         collect(entry.fileName);
-        routes[page] = [...modules].map(file => '/' + file);
+        routes[page] = [...modules, ...styles].map(file => '/' + file);
       }
       // Vite 已在 head 尾部插入入口、共享模块提示和样式表。排在样式表后的
       // 内联脚本会一直等到 CSS 返回。保留入口优先级，让路由模块和 CSS 并行。
@@ -62,11 +64,17 @@ export default defineConfig({
           var page = path === 'project-list' ? 'ProjectListPage'
             : path === 'branch-list' || path === 'branches' ? 'BranchListPage'
             : path === 'branch-panel' ? 'BranchDetailPage'
+            : location.pathname === '/design' || location.pathname === '/design/' ? 'DesignWorkspacePage'
             : path === 'login' ? 'LoginPage' : '';
+          var saveData = typeof navigator !== 'undefined' && navigator.connection && navigator.connection.saveData;
           (routes[page] || []).forEach(function (href) {
-            if (document.querySelector('link[rel="modulepreload"][href="' + href + '"]')) return;
+            var css = href.endsWith('.css');
+            if (css && saveData) return;
+            if (document.querySelector('link[rel="' + (css ? 'stylesheet' : 'modulepreload') + '"][href="' + href + '"]')) return;
             var hint = document.createElement('link');
-            hint.rel = 'modulepreload';
+            // 让 Vite 继续决定样式应用时机和错误处理，跨域模式与其保持一致。
+            hint.rel = css ? 'preload' : 'modulepreload';
+            if (css) hint.as = 'style';
             hint.crossOrigin = '';
             hint.href = href;
             document.head.appendChild(hint);

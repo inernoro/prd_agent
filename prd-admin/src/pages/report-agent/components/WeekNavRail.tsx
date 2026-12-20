@@ -299,21 +299,22 @@ export function WeekNavRail({
     // 曾因固定 280px 宽把手机端团队内容挤成竖条（2026-07-12 用户真机截图），禁止再回定宽。
     <aside
       className="flex-none flex flex-col min-h-0 overflow-hidden w-full lg:w-[280px]"
-      style={{ border: '1px solid var(--border-primary)' }}
+      style={isMobile ? undefined : { border: '1px solid var(--border-primary)' }}
     >
       {/* 顶部：年/周选择器 */}
       <div
-        className="shrink-0 px-3 py-3 flex flex-col gap-2"
+        className="shrink-0 px-3 py-3 flex flex-col gap-2 max-md:px-0 max-md:py-1 max-md:flex-row-reverse"
         style={{ borderBottom: isMobile && !mobileTreeOpen ? 'none' : '1px solid var(--border-primary)' }}
       >
         <div className="flex items-center gap-1.5">
-          <CalendarDays size={14} style={{ color: 'var(--text-muted)' }} />
-          <span className="text-[12px] font-semibold" style={{ color: 'var(--text-primary)' }}>周导航</span>
+          <CalendarDays className="max-md:hidden" size={14} style={{ color: 'var(--text-muted)' }} />
+          <span className="text-[12px] font-semibold max-md:hidden" style={{ color: 'var(--text-primary)' }}>周导航</span>
           {isMobile ? (
             <button
               type="button"
               onClick={() => setMobileTreeOpen((v) => !v)}
-              className="ml-auto inline-flex items-center gap-1 text-[11px] rounded-md px-2 py-1 surface-inset"
+              aria-expanded={mobileTreeOpen}
+              className="ml-auto inline-flex items-center gap-1 text-[12px] rounded-lg px-2 h-9 surface-inset"
               style={{ color: 'var(--text-muted)', border: '1px solid var(--border-primary)' }}
             >
               周列表
@@ -321,8 +322,9 @@ export function WeekNavRail({
             </button>
           ) : null}
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 max-md:min-w-0 max-md:flex-1 max-md:[&>select]:h-9">
           <select
+            aria-label="年份"
             value={jumpYear}
             onChange={(e) => setJumpYear(Number.parseInt(e.target.value, 10))}
             className="shrink-0 rounded-lg px-2 py-1.5 text-[12px] surface-inset"
@@ -333,6 +335,7 @@ export function WeekNavRail({
             ))}
           </select>
           <select
+            aria-label="周次"
             value={jumpWeek}
             onChange={(e) => {
               const newWeek = Number.parseInt(e.target.value, 10);
@@ -351,7 +354,7 @@ export function WeekNavRail({
 
       {/* 年/周两级列表：手机端默认收起（年/周下拉已覆盖跳转），展开时限高内滚不吃整屏 */}
       <div
-        className={`${isMobile && !mobileTreeOpen ? 'hidden' : ''} flex-1 min-h-0 overflow-y-auto px-2 py-2 max-h-[320px] lg:max-h-none`}
+        className={`${isMobile && !mobileTreeOpen ? 'hidden' : ''} flex-1 min-h-0 overflow-y-auto px-2 py-2 max-h-[320px] max-md:max-h-[32dvh] lg:max-h-none`}
         style={{ overscrollBehavior: 'contain' }}
       >
         {yearGroups.map((group) => {

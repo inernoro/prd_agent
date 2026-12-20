@@ -10,6 +10,16 @@ namespace PrdAgent.Tests;
 /// </summary>
 public sealed class GatewayCostCalculatorTests
 {
+    [Fact]
+    public void BillingUnitComesFromThePriceSnapshotEvenForUnchargedCalls()
+    {
+        Assert.Null(GatewayCostCalculator.BillingMode(new GatewayModelResolution()));
+        Assert.Equal("per_million_tokens", GatewayCostCalculator.BillingMode(null, 1m, 2m, null, null));
+        Assert.Equal("per_million_tokens", GatewayCostCalculator.BillingMode(null, null, null, 0m, null));
+        Assert.Equal("per_call", GatewayCostCalculator.BillingMode(0m, 1m, 2m, null, null));
+        Assert.Equal("per_call", GatewayCostCalculator.BillingMode(0.01m, null, null, null, null));
+    }
+
     private static GatewayCostBreakdown Calc(
         string? protocol = "openai",
         string? currency = "USD",

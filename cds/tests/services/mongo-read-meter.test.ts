@@ -1,6 +1,44 @@
 import { expect, it, vi } from 'vitest';
 import { MongoReadMeter } from '../../src/services/mongo-read-meter.js';
 
+it('网络批次与 CPU 切片独立，满 32 行或耗时 4 毫秒先响应其他请求', async () => {
+  let now = 0;
+  const meter = new MongoReadMeter(() => now);
+  let received = 0, buffered = 0;
+  const cursor = {
+    bufferedCount: vi.fn(() => buffered),
+    async *[Symbol.asyncIterator]() {
+      for (const size of [2048, 37, 1]) {
+        for (let i = 0; i < size; i++) {
+          buffered = size - i - 1;
+          yield ++received;
+        }
+      }
+    },
+  };
+  const other: number[] = [];
+  await meter.scan('cds_design_workspace_commits', cursor, n => {
+    if (n === 1 || n === 33) setImmediate(() => other.push(received));
+    if (n === 34) now += 4;
+  });
+  expect(other).toEqual([32, 34]);
+  expect(cursor.bufferedCount).toHaveBeenCalledTimes(3);
+  expect(meter.snapshot().current.rows[0]).toMatchObject({
+    count: 1, streamBatches: 3, documents: 2086, maxDocuments: 2086, errors: 0,
+  });
+});
+
+it('中途失败也只计已消费的非空批，不把普通读当成流式批次', async () => {
+  const meter = new MongoReadMeter(() => 0);
+  const rows = { bufferedCount: () => 0, async *[Symbol.asyncIterator]() { yield 1; yield 2; yield 3; } };
+  await expect(meter.scan('design-reviews', rows, row => {
+    if (row === 2) throw new Error('stop');
+  })).rejects.toThrow('stop');
+  await meter.read('design-reviews', { toArray: async () => [1, 2] });
+  await meter.scan('design-reviews', { async *[Symbol.asyncIterator]() {} }, () => {});
+  expect(meter.snapshot().startup.rows[0]).toMatchObject({ count: 3, streamBatches: 2, documents: 4, errors: 1 });
+});
+
 it('跨窗口的慢读按结束时刻记录，保留启动窗口，不重复拉取或保存正文', async () => {
   let now = 59_900;
   const meter = new MongoReadMeter(() => now);

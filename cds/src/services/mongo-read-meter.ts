@@ -1,6 +1,7 @@
 /** Only fixed labels leave the process. Do not retain filters, records, actor IDs or errors. */
 const labels = new Map([
   ['cds_design_workspace_commits', '设计稿修订'],
+  ['design-library', '设计库摘要'],
   ['design-reviews', '设计评审通知'],
   ['design-board-index', '设计画板索引'],
   ['cds_design_board_commits', '设计画板修订'],
@@ -19,6 +20,7 @@ interface Stat {
   count: number;
   documents: number;
   maxDocuments: number;
+  streamBatches?: number;
   totalMs: number;
   maxMs: number;
   errors: number;
@@ -27,7 +29,7 @@ type Bucket = Map<string, Stat>;
 const minute = 60_000;
 const warmup = 2 * minute;
 
-function record(bucket: Bucket, name: string, elapsed: number, documents: number, error: boolean) {
+function record(bucket: Bucket, name: string, elapsed: number, documents: number, error: boolean, batches: number) {
   let stat = bucket.get(name);
   if (!stat) {
     stat = { name, count: 0, documents: 0, maxDocuments: 0, totalMs: 0, maxMs: 0, errors: 0 };
@@ -36,6 +38,7 @@ function record(bucket: Bucket, name: string, elapsed: number, documents: number
   stat.count++;
   stat.documents += documents;
   stat.maxDocuments = Math.max(stat.maxDocuments, documents);
+  if (batches) stat.streamBatches = (stat.streamBatches ?? 0) + batches;
   stat.totalMs += elapsed;
   stat.maxMs = Math.max(stat.maxMs, elapsed);
   if (error) stat.errors++;
@@ -74,25 +77,35 @@ export class MongoReadMeter {
   }
 
   /** End-to-end cursor time includes consumption. Partial rows count even if the draft is discarded. */
-  scan<T>(source: string, cursor: AsyncIterable<T>, visit: (row: T) => void): Promise<void> {
+  scan<T>(source: string, cursor: AsyncIterable<T> & { bufferedCount?(): number }, visit: (row: T) => void): Promise<void> {
     return this.measure(source, async recordCount => {
-      let count = 0;
+      let count = 0, batches = 0, served = 0;
+      let buffered = 0, sliceStart = this.now();
       for await (const row of cursor) {
-        recordCount(++count);
+        // Count nonempty cursor batches only, without advancing the cursor.
+        if (buffered === 0 && cursor.bufferedCount) {
+          batches++;
+          buffered = cursor.bufferedCount();
+        } else if (buffered > 0) buffered--;
+        recordCount(++count, batches);
         visit(row);
-        if (count % 32 === 0) await new Promise<void>(resolve => setImmediate(resolve));
+        if (++served >= 32 || this.now() - sliceStart >= 4) {
+          await new Promise<void>(resolve => setImmediate(resolve));
+          served = 0;
+          sliceStart = this.now();
+        }
       }
     });
   }
 
-  private async measure<R>(source: string, run: (count: (value: number) => void) => Promise<R>): Promise<R> {
+  private async measure<R>(source: string, run: (count: (value: number, batches?: number) => void) => Promise<R>): Promise<R> {
     const name = labels.get(source) ?? '其他集合';
     const start = this.now();
     this.active.set(name, (this.active.get(name) ?? 0) + 1);
-    let count = 0;
+    let count = 0, batches = 0;
     let failed = true;
     try {
-      const result = await run(value => { count = value; });
+      const result = await run((value, seen = 0) => { count = value; batches = seen; });
       failed = false;
       return result;
     } finally {
@@ -101,8 +114,8 @@ export class MongoReadMeter {
       if (left) this.active.set(name, left);
       else this.active.delete(name);
       this.rotate(end);
-      record(this.current, name, end - start, count, failed);
-      if (end < warmup) record(this.startup, name, end - start, count, failed);
+      record(this.current, name, end - start, count, failed, batches);
+      if (end < warmup) record(this.startup, name, end - start, count, failed, batches);
     }
   }
 

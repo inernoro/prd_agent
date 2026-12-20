@@ -36,7 +36,8 @@ export function PrItemList() {
     return (
       <div className="flex min-h-[280px] flex-col items-center justify-center gap-3 text-[13px] text-token-muted">
         <Inbox size={32} className="text-token-muted" />
-        <div>还没有添加任何 PR——在左侧粘贴 GitHub PR 链接即可开始</div>
+        <div className="max-md:hidden">还没有添加任何 PR——在左侧粘贴 GitHub PR 链接即可开始</div>
+        <div className="md:hidden">点加号，选择“添加 PR”并粘贴 GitHub 链接</div>
       </div>
     );
   }
@@ -44,9 +45,9 @@ export function PrItemList() {
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3 max-md:space-y-0">
       <div className="flex items-center justify-between px-1">
-        <div className="text-xs text-token-muted">共 {total} 条</div>
+        <div className="text-xs text-token-muted max-md:hidden">共 {total} 条</div>
         {listLoading && (
           <div className="flex items-center gap-1 text-xs text-token-muted">
             <MapSpinner size={12} />
@@ -63,9 +64,10 @@ export function PrItemList() {
         <div className="flex items-center justify-center gap-2 pt-2">
           <button
             type="button"
+            aria-label="上一页"
             onClick={() => void loadItems(page - 1)}
             disabled={page <= 1 || listLoading}
-            className="p-2 rounded-lg bg-token-nested text-token-secondary hover-bg-soft disabled:opacity-30 transition"
+            className="p-2 max-md:p-3.5 rounded-lg bg-token-nested text-token-secondary hover-bg-soft disabled:opacity-30 transition"
           >
             <ChevronLeft size={16} />
           </button>
@@ -74,9 +76,10 @@ export function PrItemList() {
           </span>
           <button
             type="button"
+            aria-label="下一页"
             onClick={() => void loadItems(page + 1)}
             disabled={page >= totalPages || listLoading}
-            className="p-2 rounded-lg bg-token-nested text-token-secondary hover-bg-soft disabled:opacity-30 transition"
+            className="p-2 max-md:p-3.5 rounded-lg bg-token-nested text-token-secondary hover-bg-soft disabled:opacity-30 transition"
           >
             <ChevronRight size={16} />
           </button>

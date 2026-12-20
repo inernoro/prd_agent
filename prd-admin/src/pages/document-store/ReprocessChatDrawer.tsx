@@ -419,7 +419,6 @@ const FOCUSED_TOOLBOX_IDS = [
   // 偏文本对话型 builtin agent 排前；视觉/视频/缺陷管理放后面
   'builtin-literary-agent',
   'builtin-report-agent',
-  'builtin-pa-agent',
   'builtin-pm-agent',
   'builtin-task-tree',
 ];

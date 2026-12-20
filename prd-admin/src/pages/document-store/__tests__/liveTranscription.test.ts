@@ -4,11 +4,33 @@ import {
   StreamingPcm16Resampler,
   PcmFrameAccumulator,
   LivePcmFrameGate,
+  prepareLivePcmCapture,
   bufferPendingLivePcm,
   encodeLivePcmFrame,
   floatToPcm16,
   reduceLiveTranscriptionView,
 } from '../liveTranscription';
+
+it('转写模块仍在加载时同步接入备用采集，停止后不再接收音频', () => {
+  vi.stubGlobal('AudioWorkletNode', vi.fn());
+  const addModule = vi.fn(() => new Promise<void>(() => {}));
+  const processor = { connect: vi.fn(), disconnect: vi.fn(), onaudioprocess: null };
+  const createScriptProcessor = vi.fn(() => processor);
+  const source = { connect: vi.fn(), disconnect: vi.fn() };
+  const ctx = {
+    sampleRate: 48000, audioWorklet: { addModule }, createScriptProcessor,
+    createGain: () => ({ gain: {}, connect: vi.fn(), disconnect: vi.fn() }),
+  } as unknown as AudioContext;
+  const attach = prepareLivePcmCapture(ctx);
+  expect(addModule).toHaveBeenCalledOnce();
+  const capture = attach(source as unknown as MediaStreamAudioSourceNode, vi.fn());
+  expect(createScriptProcessor).toHaveBeenCalledOnce();
+  expect(processor.onaudioprocess).toBeTypeOf('function');
+  capture.stop();
+  capture.stop();
+  expect(processor.onaudioprocess).toBeNull();
+  expect(source.disconnect).toHaveBeenCalledOnce();
+});
 
 class MockWebSocket {
   static readonly CONNECTING = 0;
@@ -225,6 +247,15 @@ describe('实时转写终态竞态', () => {
     socket.connect();
     return { socket, states, webSocket: MockWebSocket.latest! };
   };
+
+  it('等待最后一句时断网关闭，立即结束等待，交给完整录音补转写', async () => {
+    const { socket, webSocket } = createSocket();
+    webSocket.open();
+    const finishing = socket.finish();
+    socket.close();
+    await expect(finishing).resolves.toMatchObject({ type: 'degraded' });
+    expect(vi.getTimerCount()).toBe(0);
+  });
 
   it('连接中断后自动建立新会话并继续发送后续音频', async () => {
     const { socket, webSocket } = createSocket();

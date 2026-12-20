@@ -396,6 +396,8 @@ export class LiveTranscriptionSocket {
 
   close(): void {
     this.intentionallyClosing = true;
+    // 断网可能发生在 finish 正等待最后一句时，立即解除等待并改用完整录音。
+    if (this.terminalWaiters.length) this.resolveTerminal({ type: 'degraded', message: '实时转写中断，结束后自动补转写' });
     this.onRetryScheduled(null);
     if (this.reconnectTimer != null) {
       window.clearTimeout(this.reconnectTimer);
@@ -492,16 +494,19 @@ export class LiveTranscriptionSocket {
   }
 }
 
-export async function startLivePcmCapture(
-  context: AudioContext,
-  source: MediaStreamAudioSourceNode,
-  onPcm: (pcm: Int16Array) => void,
-): Promise<LivePcmCaptureController> {
-  const gate = new LivePcmFrameGate(context.sampleRate, onPcm);
+// 申请麦克风时并行预热。拿到音轨就同步接入，不能等模块下载或编译才开始录音。
+export function prepareLivePcmCapture(context: AudioContext) {
+  let ready = false;
   if (context.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
     const sourceCode = `
       class MapLivePcmProcessor extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          this.stopped = false;
+          this.port.onmessage = () => { this.stopped = true; };
+        }
         process(inputs) {
+          if (this.stopped) return false;
           const input = inputs[0] && inputs[0][0];
           if (input && input.length) this.port.postMessage(input.slice());
           return true;
@@ -511,7 +516,26 @@ export async function startLivePcmCapture(
     `;
     const moduleUrl = URL.createObjectURL(new Blob([sourceCode], { type: 'text/javascript' }));
     try {
-      await context.audioWorklet.addModule(moduleUrl);
+      void context.audioWorklet.addModule(moduleUrl)
+        .then(() => { ready = true; }, () => {})
+        .finally(() => URL.revokeObjectURL(moduleUrl));
+    } catch {
+      URL.revokeObjectURL(moduleUrl);
+    }
+  }
+  return (source: MediaStreamAudioSourceNode, onPcm: (pcm: Int16Array) => void) =>
+    startLivePcmCapture(context, source, onPcm, ready);
+}
+
+function startLivePcmCapture(
+  context: AudioContext,
+  source: MediaStreamAudioSourceNode,
+  onPcm: (pcm: Int16Array) => void,
+  workletReady: boolean,
+): LivePcmCaptureController {
+  const gate = new LivePcmFrameGate(context.sampleRate, onPcm);
+  if (workletReady) {
+    try {
       const node = new AudioWorkletNode(context, 'map-live-pcm');
       const silent = context.createGain();
       silent.gain.value = 0;
@@ -528,6 +552,7 @@ export async function startLivePcmCapture(
           disconnected = true;
           gate.stop();
           node.port.onmessage = null;
+          node.port.postMessage('stop');
           source.disconnect(node);
           node.disconnect();
           silent.disconnect();
@@ -535,8 +560,6 @@ export async function startLivePcmCapture(
       };
     } catch {
       // 部分 Safari 版本暴露 audioWorklet 但禁止 blob module；继续走 ScriptProcessor 兼容路径。
-    } finally {
-      URL.revokeObjectURL(moduleUrl);
     }
   }
 

@@ -20,6 +20,85 @@ public sealed class SpeechCapabilityPolicyTests
     };
 
     [Fact]
+    public void TemporaryExpansionExpiresAndDoesNotRenewDuringUnrelatedSaves()
+    {
+        var profile = Profile();
+        var now = new DateTime(2026, 2, 3, 21, 0, 0, DateTimeKind.Utc);
+        Assert.Equal(20000, SpeechQuotaPolicy.Resolve(profile, null, "owner", now).Daily);
+        profile.DailyCharacterQuota = 40;
+        Assert.Equal(2000, SpeechQuotaPolicy.Resolve(profile, null, "owner", now).Daily);
+        profile.DailyCharacterQuota = 2000;
+        var rule = new SpeechQuotaRule { ProfileId = profile.Id, Expansion = new() {
+            Scope = "all", Duration = "today", Multiplier = 3, ExpiresAt = now.AddYears(1) } };
+        SpeechQuotaPolicy.Normalize(rule, profile, null, now);
+        var tomorrow = now.Date.AddDays(1);
+        Assert.Equal(tomorrow, rule.Expansion.ExpiresAt);
+        Assert.Equal(6000, SpeechQuotaPolicy.Resolve(profile, rule, "owner", now).Daily);
+        var next = new SpeechQuotaRule { ProfileId = profile.Id, IncludeQuickCreation = true,
+            Expansion = new() { Scope = "all", Duration = "today", Multiplier = 3 } };
+        SpeechQuotaPolicy.Normalize(next, profile, rule, tomorrow);
+        Assert.Equal(2000, SpeechQuotaPolicy.Resolve(profile, next, "owner", tomorrow).Daily);
+        next.Expansion.Renew = true;
+        SpeechQuotaPolicy.Normalize(next, profile, rule, tomorrow);
+        Assert.Equal(tomorrow.AddDays(1), next.Expansion.ExpiresAt);
+        next.Expansion.Duration = "30d";
+        SpeechQuotaPolicy.Normalize(next, profile, rule, now);
+        Assert.Equal(now.AddDays(30), next.Expansion.ExpiresAt);
+        next.Expansion.Duration = "permanent";
+        SpeechQuotaPolicy.Normalize(next, profile, rule, now);
+        Assert.Null(next.Expansion.ExpiresAt);
+        next.Expansion.Multiplier = 5001;
+        Assert.Throws<SpeechException>(() => SpeechQuotaPolicy.Normalize(next, profile, rule, now));
+        next.Expansion.Multiplier = 2;
+        next.Expansion.Scope = "users";
+        Assert.Throws<SpeechException>(() => SpeechQuotaPolicy.Normalize(next, profile, rule, now));
+    }
+
+    [Fact]
+    public void CatalogPreservesEveryQuickCreationVoiceAndItsProfileAcrossSearches()
+    {
+        const string xiaohe = "zh_female_wanwanxiaohe_moon_bigtts";
+        var pcm = Profile("doubao-tts");
+        pcm.Formats = ["pcm"];
+        pcm.DefaultFormat = "pcm";
+        var mp3 = Profile("doubao-tts");
+        mp3.Id = "mp3";
+        mp3.IsDefault = false;
+        mp3.Voices.Add(new() { Id = xiaohe, Name = "湾湾小何", Languages = ["zh"], PreviewUrl = "https://example.org/test.mp3" });
+        var disabled = Profile("doubao-tts");
+        disabled.Id = "disabled";
+        disabled.Enabled = false;
+        var other = Profile("doubao-tts");
+        other.Id = "opus";
+        other.Formats = ["ogg_opus"];
+        other.DefaultFormat = "ogg_opus";
+        var openAi = Profile();
+        openAi.Id = "openai";
+        var profiles = new[] { pcm, disabled, other, openAi, mp3 };
+
+        var all = SpeechVoiceCatalog.Read(profiles, false).ToArray();
+        Assert.Equal(new[] { pcm.Id, other.Id, openAi.Id, mp3.Id }, all.Select(p => p.Profile.Id));
+        var quick = SpeechVoiceCatalog.Read(profiles, true).ToArray();
+        Assert.Equal(new[] { mp3.Id, pcm.Id }, quick.Select(p => p.Profile.Id));
+        Assert.Equal(xiaohe, quick[0].PreferredVoiceId);
+        Assert.Equal(pcm.DefaultVoiceId, quick[1].PreferredVoiceId);
+        Assert.Equal("voice-a", mp3.DefaultVoiceId);
+        Assert.Equal(2, SpeechVoiceCatalog.Read(profiles, true, "测试音色").Count());
+        Assert.Empty(SpeechVoiceCatalog.Read(profiles, false, "未配置的声音"));
+        Assert.Equal(all.Length, SpeechVoiceCatalog.Read(profiles, false, "  ").Count());
+        foreach (var query in new[] { " 湾湾小何 ", "WANWANXIAOHE", xiaohe })
+        {
+            var entry = Assert.Single(SpeechVoiceCatalog.Read(profiles, true, query));
+            Assert.Same(mp3, entry.Profile);
+            var voice = Assert.Single(entry.Voices);
+            Assert.Equal(xiaohe, voice.Id);
+            Assert.True(voice.Recommended);
+            Assert.Equal("zh", Assert.Single(voice.Languages));
+            Assert.Equal(mp3.Voices.Last().PreviewUrl, voice.PreviewUrl);
+        }
+    }
+
+    [Fact]
     public void LongCaptionsSplitAtCompleteUnicodeCharactersAndPreviewUsesOneRequest()
     {
         const string caption = "甲𠮷乙丙";

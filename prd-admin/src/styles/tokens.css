@@ -1,4 +1,65 @@
 :root {
+  /* 山野实物插画。机壳、读数和琴键作为同一台实物，明暗背景下保留本色。 */
+  --tape-case: linear-gradient(123deg, #faf9f1, #e3e1d6 46%, #d8d6ca 78%, #e1dfd3);
+  --tape-counter: #253a32;
+  --tape-live: #904226;
+  --tape-face: linear-gradient(163deg, #49594a, #253d33 65%, #20362e);
+  --tape-engraving: #f4e9ca;
+  --tape-well: linear-gradient(#0e1915, #182720);
+  --tape-signal: #f1bc76;
+  --tape-case-shadow: 0 0 0 1px #948f7f80,inset 0 1px 2px #fffffff5,inset 0 -2px 2px #817f6e42,0 3px 0 #aaa99a,0 4px 0 #8a887ca8,0 7px 10px -4px #15271938,0 18px 30px -16px #1c2b2252;
+  --tape-face-shadow: inset 0 2px 5px #000b,0 1px 1px #fcfbf4;
+  --tape-label-shadow: 0 1px 1px #0005;
+  --tape-lamp: #ff7845;
+  --tape-lamp-shadow: 0 0 0 2px #172a2190,inset 1px 1px 2px #fff8,0 0 8px 2px #ff643696;
+  --tape-lamp-off: #9fa18c;
+  --tape-lamp-off-shadow: inset 0 1px 2px #0007,0 1px #fff7;
+  --tape-well-shadow: 0 -1px 2px #101511,0 1px 1px #fff5,inset 0 3px 8px #0007;
+  --tape-spool: conic-gradient(#fff9eb,#dbcfb6,#fcf8e8,#d5cbb5,#efe6cf,#fff9eb);
+  --tape-spool-shadow: 0 0 0 2px #766a54,0 0 0 4px #171f1b,0 2px 3px 3px #0009,inset 0 0 0 1px #fff8;
+  --tape-rotor: repeating-conic-gradient(#efe7d3 0deg 13deg,#17231e 13deg 60deg);
+  --tape-rotor-shadow: 0 0 0 1px #bfb398;
+  --tape-hub: radial-gradient(circle,#111c18 15%,#485147 17%,#25312b 21%,#151f1b 48%,#14211c 70%);
+  --tape-hub-shadow: inset 0 2px 4px #071511;
+  --tape-scale: repeating-linear-gradient(90deg,#ecdfbd99 0 1px,transparent 1px 20%) center/50% 100%,repeating-linear-gradient(90deg,#ecdfbd70 0 1px,transparent 1px 4%) center bottom/50% 50% repeat-x;
+  --tape-display-shadow: 0 1px #ffffffe0;
+  --tape-vents: repeating-linear-gradient(90deg,#a29f8f 0,#b7b4a6 2px,#fff8 2px 3px,transparent 3px 6px);
+  --tape-tray: #c4c2b6;
+  --tape-tray-shadow: inset 0 2px 4px #69675e99,0 1px 1px #fff8,0 0 0 1px #79776738;
+  --tape-key: linear-gradient(#f7f6ed,#e7e5da 78%,#e1dfd4);
+  --tape-key-shadow: inset 0 1px 1px white,inset 0 -1px 1px #c4c3b9,0 2px 0 #a49f91,0 3px 4px #3329125c;
+  --tape-key-dark: linear-gradient(#42594c,#293e34);
+  --tape-key-dark-shadow: inset 0 1px 1px #ffffff59,inset 0 -1px 1px #12221a63,0 2px 0 #17291f,0 3px 4px #33291280;
+  --tape-key-light-ink: #fff9eb;
+  --tape-key-pressed: inset 0 2px 4px #141f1b50;
+  --tape-stop: #ff9669;
+  --tape-idle: #899d90;
+
+  --ruler-bar: #98c6ab;
+  --ruler-error: #f59b65;
+  /* 移动首页 · 山野手作 */
+  --mh-bg: #191917;
+  --mh-paper: #262623;
+  --mh-ink: #f9f7f1;
+  --mh-muted: #b6b4aa;
+  --mh-hair: #ffffff1e;
+  --mh-accent: #f1a37c;
+  --mh-ash: #373632;
+  --mh-soft: #493328;
+  --mh-sand: #3d3026;
+  --mh-title: #fff1de;
+  --mh-meta: #e6d2bf;
+  --mh-cta: #f1a37c;
+  --mh-on-cta: #332015;
+  --mh-ai: #ff7b4d;
+  --mh-image: #68b8ef;
+  --mh-defect: #50c5a1;
+  --mh-token: #ffc846;
+  --mh-shadow: 0 0 0 1px #44270a0a, 0 2px 3px #47260608, 0 5px 14px -7px #44270a12;
+  --mh-scrim: #16110d70;
+  --mh-plus: #ae492b;
+  --mh-plus-shadow: inset 0 1px 2px #ffffff35, 0 3px 6px #9e431c27;
+  --mh-plus-ink: #ffffff;
   /* 网页托管 Ledger：已确认目录设计的独立双主题色板。 */
   --hosting-bg: #0C0E12;
   --hosting-surface: #14171D;
@@ -281,6 +342,8 @@
   --text-primary: #f7f7fb;
   --text-secondary: rgba(247, 247, 251, 0.88);
   --text-muted: rgba(247, 247, 251, 0.76);
+  --fresh-bg: rgba(34, 197, 94, 0.12);
+  --fresh-text: rgba(74, 222, 128, 0.95);
 
   /* Markdown 代码块 / 行内代码：正文阅读区唯一的等宽块，必须跟着主题翻面。
      浅色纸面上摆黑底白字的代码框曾是「文档样式混乱」的头号来源（2026-07-31）。 */
@@ -361,7 +424,19 @@
   --mobile-tab-bg: linear-gradient(0deg, rgba(10, 10, 14, 0.97) 0%, rgba(16, 16, 22, 0.92) 100%);
   --mobile-tab-border: 1px solid rgba(255, 255, 255, 0.08);
   --mobile-tab-highlight: linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.10) 30%, rgba(255,255,255,0.15) 50%, rgba(255,255,255,0.10) 70%, transparent 100%);
-  --mobile-tab-active: var(--selection-text);
+  --mobile-tab-active: #ffc4a9;
+  --dock-lens-shadow: inset 0 0 0 1px #fff8, inset 0 2px 2px #fffb,
+    inset 0 -4px 5px #2222, inset 0 5px 5px #5552, 0 2px 5px #1a272337;
+  --dock-lens-rim:
+    transparent 9%, #fff9 12%, #ffedcd 14%, white 15%, #baedff 16%, transparent 19%,
+    #fff2 22%, #ffe0a6 24%, white 26%, #b8deff 29%, transparent 32% 69%, #a2cdff 71%,
+    white 73%, #ffdfae 74%, transparent 78%, #def 80%, transparent 83%, #ffebc5 85%,
+    white 86%, #b3daff 88%, transparent 90%;
+  --dock-track: #303037;
+  --dock-track-shadow: inset 0 2px 5px #10191428, 0 1px 1px #fff4;
+  --dock-lens-surface: linear-gradient(#faf8ff24, #c4c4d919), #ffffff26;
+  --dock-glint-opacity: .34;
+  --dock-highlight-opacity: .34;
   --mobile-tab-idle: var(--text-muted);
   --mobile-tab-center-bg: var(--bg-card);
   --mobile-tab-center-bg-open: var(--bg-card-hover);
@@ -371,6 +446,8 @@
   /* 手机应用图标：底和图形明度各一档，所有图标共用 */
   --app-icon-bg: #2B2B31;
   --app-icon-ink: 68%;
+  --folder-slate: #526580;
+  --folder-sage-ink: #183c30;
   --mobile-fab-from: #C8623A;
   --mobile-fab-to: #E8A87C;
   --mobile-fab-text: #241915;
@@ -711,7 +788,7 @@
   --mobile-padding-sm: 8px;
   --mobile-radius: 12px;
   --mobile-header-height: 48px;
-  --mobile-tab-height: 56px;
+  --mobile-tab-height: 70px;
   --mobile-min-touch: 44px;
 
   /* ── Canvas / ReactFlow 共享 Token ──
@@ -786,6 +863,26 @@
 }
 /* 浅色模式是全站 token 的唯一覆盖层。运行时只设置 data-theme，不写颜色。 */
 [data-theme="light"] {
+  --ruler-bar: var(--accent-primary);
+  --ruler-error: #cd5d32;
+  /* 移动首页 · 山野手作 */
+  --mh-bg: var(--bg-paper);
+  --mh-paper: var(--bg-site-card);
+  --mh-ink: #272723;
+  --mh-muted: #746f69;
+  --mh-hair: #3324131a;
+  --mh-accent: #ad482b;
+  --mh-ash: #eeede8;
+  --mh-soft: #f8e8dc;
+  --mh-sand: #fff5e5;
+  --mh-title: #31271e;
+  --mh-meta: #735c4e;
+  --mh-cta: #a5462b;
+  --mh-on-cta: var(--button-primary-fg);
+  --mh-ai: #b45535;
+  --mh-image: #487fa5;
+  --mh-defect: #37886f;
+  --mh-token: #c98a30;
   /* 网页托管 Ledger：已确认目录设计的独立双主题色板。 */
   --hosting-bg: #EEF0F3;
   --hosting-surface: #FFFFFF;
@@ -809,13 +906,13 @@
 
 
   /* ── 设计稿规格 token · 浅色档（暖纸）。与深色档同批双写，见 :root 同名注释 ── */
-  --text-tertiary: rgba(15, 23, 42, 0.70);
-  --text-disabled: rgba(15, 23, 42, 0.45);
+  --text-tertiary: rgba(32, 38, 31, 0.70);
+  --text-disabled: rgba(32, 38, 31, 0.45);
   --bg-rail: #EFEEEC;
-  --bg-well: #ECEBE9;
+  --bg-well: var(--bg-base);
   --bg-toolbar: #F9F8F7;
-  --bg-row: #FDFCFB;
-  --bg-site-card: #FEFEFD;
+  --bg-row: var(--bg-card);
+  --bg-site-card: var(--bg-card);
   --segment-selected-bg: #FFFFFE;
   --border-control: rgba(26, 26, 31, 0.14);
   --border-strong: rgba(26, 26, 31, 0.28);
@@ -846,18 +943,20 @@
   --info-action-border: rgba(29, 78, 216, 0.45);
   color-scheme: light;
 
-  --bg-base: #ECEBE9;
-  --bg-elevated: #E8E7E5;
-  /* 浅色是近白的中性纸：页面浅灰白、卡片更白、文字石墨，靠明度拉开层级，不靠米黄。 */
-  --bg-card: #FDFCFB;
+  /* 首页与阅读区用山野白。工作页加深一档，白卡靠底色分组。 */
+  --bg-paper: #FAF9F6;
+  --bg-base: #F1F0EC;
+  --app-backdrop: var(--bg-base);
+  --bg-elevated: #EDECE9;
+  --bg-card: #FEFEFD;
   --bg-card-hover: rgba(26, 26, 31, 0.04);
   --bg-input: rgba(26, 26, 31, 0.045);
   --bg-input-hover: rgba(26, 26, 31, 0.07);
   --bg-sunken: #FEFDFC;
 
-  --panel: linear-gradient(180deg, #FDFCFB 0%, #F7F6F4 100%);
-  --panel-solid: #FDFCFB;
-  --reading-bg: linear-gradient(180deg, #FEFDFD 0%, #FDFCFB 100%);
+  --panel: linear-gradient(180deg, var(--bg-card) 0%, var(--bg-paper) 100%);
+  --panel-solid: var(--bg-card);
+  --reading-bg: var(--bg-paper);
   --reading-header-bg: linear-gradient(180deg, rgba(254, 253, 253, 0.88) 0%, rgba(253, 252, 251, 0.82) 100%);
   --reading-border: rgba(28, 28, 30, 0.13);
   --reading-header-border: rgba(28, 28, 30, 0.10);
@@ -881,7 +980,7 @@
   --border-hover: rgba(26, 26, 31, 0.28);
   --border-focus: rgba(63, 93, 69, 0.48);
 
-  /* 卡片是更白的一张纸：靠明度和很轻的落影从页面里分出来，边只留一丝。 */
+  /* 内容卡跟随白卡底色。 */
   --glass-bg-start: var(--bg-card);
   --glass-bg-end: var(--bg-card);
   --glass-border: rgba(26, 26, 31, 0.06);
@@ -935,30 +1034,32 @@
 
   /* 浮层在浅色下走暖纸色，且保持近实心 —— 半透明深色叠在纸面上就是「白底浮暗卡」。 */
   --overlay-panel-bg: linear-gradient(180deg, #FEFDFD 0%, #FAF9F7 100%);
-  --overlay-panel-solid: #FDFCFB;
+  --overlay-panel-solid: var(--bg-card);
   --tab-container-bg: rgba(26, 26, 31, 0.06);
   --tooltip-bg: rgba(253, 252, 251, 0.98);
   --tooltip-border: rgba(26, 26, 31, 0.14);
 
   --glass-bg: rgba(253, 252, 251, 0.94);
-  --glass-bg-strong: #FDFCFB;
+  --glass-bg-strong: var(--bg-card);
   --glass-ring: rgba(26, 26, 31, 0.10);
   --glass-shadow: 0 4px 16px rgba(15, 23, 42, 0.08), 0 1px 4px rgba(15, 23, 42, 0.04);
 
   /* 同 themeApplier 管理：嵌套块/列表/表格 —— 浅色下也需覆盖避免白底白字 */
   --nested-block-bg: rgba(26, 26, 31, 0.04);
   --nested-block-border: rgba(26, 26, 31, 0.08);
-  --list-item-bg: rgba(253, 252, 251, 0.88);
+  --list-item-bg: rgba(254, 254, 253, 0.88);
   --list-item-border: rgba(26, 26, 31, 0.08);
   --list-item-hover-bg: rgba(254, 253, 252, 0.96);
   --table-header-bg: rgba(26, 26, 31, 0.04);
   --table-row-border: rgba(26, 26, 31, 0.06);
   --table-row-hover-bg: rgba(26, 26, 31, 0.03);
 
-  /* 文字色加深到 slate-900 色阶,确保米底上达到 WCAG AAA 7:1 对比度 */
-  --text-primary: #0F172A;
-  --text-secondary: rgba(15, 23, 42, 0.90);
-  --text-muted: rgba(15, 23, 42, 0.78);
+  /* 标题、正文和时间在工作页及白卡上共用同一组墨色。 */
+  --text-primary: #20261F;
+  --text-secondary: #323831;
+  --text-muted: #555D55;
+  --fresh-bg: #DEEDDF;
+  --fresh-text: #26543B;
 
   /* 浅色下代码块走「比纸面深一档的暖灰 + 石墨字」，与正文同源，不再是纸上的黑洞。 */
   --code-block-bg: #F7F6F4;
@@ -1038,9 +1139,9 @@
   /* 骨架浅色档：纸上要用**深**的低透明度打底，扫光反过来用近白。 */
   --skeleton-base: rgba(28, 28, 30, 0.075);
   --skeleton-sheen: rgba(255, 255, 255, 0.55);
-  /* 浅色档的玻璃底色 = --bg-elevated #E8E7E5 / --bg-card #FDFCFB 带同一个 0.618。 */
-  --glass-surface: rgba(232, 231, 229, 0.618);
-  --glass-surface-sub: rgba(253, 252, 251, 0.618);
+  /* 玻璃表面与抬升层、卡片同色，透明度保持一致。 */
+  --glass-surface: rgba(237, 236, 233, 0.618);
+  --glass-surface-sub: rgba(254, 254, 253, 0.618);
   --gold-gradient: linear-gradient(135deg, #B7C9B0 0%, #3F5D45 52%, #6E8C6F 100%);
   --selection-bg: rgba(63, 93, 69, 0.10);
   --selection-icon-bg: rgba(63, 93, 69, 0.14);
@@ -1188,7 +1289,12 @@
   --mobile-tab-bg: linear-gradient(0deg, rgba(254, 253, 253,0.98) 0%, rgba(253, 252, 251,0.96) 100%);
   --mobile-tab-border: 1px solid var(--border-subtle);
   --mobile-tab-highlight: linear-gradient(90deg, transparent 0%, rgba(28, 28, 30,0.07) 50%, transparent 100%);
-  --mobile-tab-active: var(--selection-text);
+  --mobile-tab-active: #22482d;
+  --dock-track: #e0e3de;
+  --dock-track-shadow: inset 0 2px 5px #10191428, 0 1px 1px white;
+  --dock-lens-surface: linear-gradient(#ffffff52, #ffffff3d 68%, #ffffff21), #ffffff26;
+  --dock-glint-opacity: .57;
+  --dock-highlight-opacity: 1;
   --mobile-tab-idle: var(--text-muted);
   --mobile-tab-center-bg: var(--bg-card-hover);
   --mobile-tab-center-bg-open: var(--selection-bg);
@@ -1197,6 +1303,8 @@
   --mobile-tab-center-icon: var(--text-primary);
   --app-icon-bg: #FFFFFE;
   --app-icon-ink: 40%;
+  --folder-slate: #252d3e;
+  --folder-sage-ink: #112c23;
   --mobile-fab-from: #587A5E;
   --mobile-fab-to: #3F5D45;
   --mobile-fab-text: #FEFDFD;
@@ -1210,7 +1318,7 @@
      周报 Agent / SkillAgentDialog / TemplateManager 等 122 处使用,
      若浅色不覆盖会落到暗色值导致深底浅字。
      设计原则同 --bg-card / --bg-input,不再单独造一套色阶。 */
-  --bg-primary:       #FDFCFB;
+  --bg-primary:       var(--bg-card);
   --bg-secondary:     rgba(15, 23, 42, 0.05);
   --bg-tertiary:      rgba(15, 23, 42, 0.08);
   --border-primary:   rgba(15, 23, 42, 0.14);
@@ -1230,6 +1338,56 @@
  */
 [data-theme="light"][data-material="solid"] {
   --selection-overlay-bg: rgba(254, 253, 253, 0.99);
+}
+
+[data-theme="light"] .kb-store-card h3 {
+  font-weight: 700;
+}
+
+/* 根画布也跟随首页，移动浏览器弹性滚动时不露出启动黑底。 */
+html[data-theme="light"]:has(.map-home) {
+  --app-backdrop: var(--bg-paper);
+}
+
+/* 首页外壳和挂到 body 的移动首页弹层共用山野白。 */
+[data-theme="light"] :is(.map-home, .mh-sheet) {
+  --bg-base: var(--bg-paper);
+}
+
+/* 桌面浅色。纸面底色单独补偿纹理带来的压暗，实色面板仍使用合成后的底色。 */
+@media screen and (min-width: 1024px) {
+  html[data-theme="light"] {
+    --bg-base: #F3F3EE;
+    --bg-card: #FEFEFC;
+    --bg-input: rgba(35, 49, 38, 0.078);
+    --bg-input-hover: rgba(35, 49, 38, 0.10);
+    --rail-shade: rgba(29, 47, 35, 0.10);
+    --text-primary: #151E19;
+    --text-secondary: #253129;
+    --text-muted: #3F4A42;
+    --text-tertiary: #4B574E;
+    --media-art-filter: saturate(1) contrast(1.18) brightness(0.93);
+    --media-art-tint-opacity: 0.22;
+    --media-art-tint-opacity-hover: 0.26;
+    --media-art-tint-blend: color;
+    --paper-canvas: #FEFEF9;
+    --paper-desk: #F5F7F0;
+    --tool-placeholder-bg: #DCE4DD;
+    --tool-placeholder-fg: #36513E;
+  }
+
+  html[data-theme="light"] .map-library {
+    --paper-canvas: var(--paper-desk);
+  }
+
+  html[data-theme="light"] .map-library .doc-reading-column {
+    background-color: var(--bg-paper);
+  }
+
+  html[data-theme="light"] .app-aurora input::placeholder {
+    color: var(--text-muted);
+    opacity: 1;
+  }
 }
 
 /* 固定暗色可视化表面：容器声明一次，嵌套卡片沿上下文继承。
@@ -1472,13 +1630,18 @@ html:not([data-theme="light"]):not([data-entry-arriving]) .app-aurora::before {
   opacity: 0.6;
 }
 [data-theme="light"] .app-aurora {
-  /* 纸纹只铺在工作区底层。噪点会把底色整体压暗，所以浅色档只留三分之一，页面才是白纸而不是旧纸。 */
-  --app-paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cfilter id='grain' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='1' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100' height='100' filter='url(%23grain)' opacity='.014'/%3E%3C/svg%3E");
-  background-color: var(--bg-base);
-  background-image: var(--app-paper-grain);
+  /* 手机和平板保留 1.4% 细纹。桌面复用暗色原纹，直接铺一层 9%。 */
+  --app-paper-faint: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cfilter id='grain' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='1' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100' height='100' filter='url(%23grain)' opacity='.014'/%3E%3C/svg%3E");
+  background-color: var(--paper-canvas, var(--bg-base));
+  background-image: var(--app-paper-faint);
   background-size: 100px 100px;
   background-repeat: repeat;
   animation: none;
+}
+@media screen and (min-width: 1024px) {
+  [data-theme="light"] .app-aurora {
+    background-image: var(--app-paper-grain);
+  }
 }
 @keyframes app-aurora-drift {
   0%   { background-position: 0% 0%; }

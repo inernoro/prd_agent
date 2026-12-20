@@ -1,3 +1,4 @@
+import { useSelectionGlide } from './useSelectionGlide';
 import { useEffect, useRef, type FocusEvent, type MouseEvent, type ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 
@@ -35,6 +36,7 @@ export function SegmentPills<T extends string>({
   onOptionEnter?: (value: T, event: MouseEvent<HTMLButtonElement> | FocusEvent<HTMLButtonElement>) => void;
   onOptionLeave?: () => void;
 }) {
+  const marker = useSelectionGlide(value);
   const groupRef = useRef<HTMLDivElement | null>(null);
   const selectedRef = useRef<HTMLButtonElement | null>(null);
   // 窄屏横滚时，选中的那段不能停在屏外。只滚这条槽自己：scrollIntoView 会连外层
@@ -43,10 +45,17 @@ export function SegmentPills<T extends string>({
     const group = groupRef.current;
     const selected = selectedRef.current;
     if (!group || !selected) return;
-    const groupBox = group.getBoundingClientRect();
-    const box = selected.getBoundingClientRect();
-    if (box.left < groupBox.left) group.scrollLeft -= groupBox.left - box.left;
-    else if (box.right > groupBox.right) group.scrollLeft += box.right - groupBox.right;
+    const reveal = () => {
+      const groupBox = group.getBoundingClientRect();
+      const box = selected.getBoundingClientRect();
+      if (box.left < groupBox.left) group.scrollLeft -= groupBox.left - box.left;
+      else if (box.right > groupBox.right) group.scrollLeft += box.right - groupBox.right;
+    };
+    reveal();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(group);
+    return () => observer.disconnect();
   }, [value]);
 
   return (
@@ -78,6 +87,7 @@ export function SegmentPills<T extends string>({
             onFocus={onOptionEnter && (event => onOptionEnter(option.value, event))}
             onBlur={onOptionLeave}
           >
+            {selected && <span ref={marker} className="surface-segment-marker" aria-hidden />}
             {option.icon}
             {!option.iconOnly && option.label}
             {option.badge != null && <span className="surface-segment-badge">{option.badge}</span>}

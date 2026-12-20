@@ -6,7 +6,7 @@
  */
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { BookOpen, Bug, Check, CheckCircle2, ClipboardList, EyeOff as IgnoreIcon, LayoutGrid, Maximize2, Megaphone, Microscope, Network, Radar, RotateCcw, ScrollText, TrendingUp, Users, X } from 'lucide-react';
+import { BookOpen, Bug, Check, CheckCircle2, ClipboardList, EyeOff as IgnoreIcon, LayoutGrid, Maximize2, Microscope, Network, Radar, RotateCcw, ScrollText, Users, X } from 'lucide-react';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { GlassCard } from '@/components/design';
 import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
@@ -586,27 +586,26 @@ export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
   };
 
   // 移动端：四图不适合小屏，改单图视图切换器 + 单图展示（满宽满铺，嵌套卡 GlassCard 自动去 chrome）。
-  // 控制条收纳（mobile-first-density）：视图切换 + 站点地图子模式 + AI 用户分析 全部合并进**一条**横滚条，
-  // 地图卡头不再注入 headerExtra（桌面才注入）——手机端进内容前只有这一条控制条。
   const renderMobileSingle = () => {
     const pickView = (next: 'heatmap' | 'sitemap' | 'trend' | 'board') => {
       if (next === 'heatmap' || next === 'sitemap') { setHeroView('heatmap'); setMapMode(next); } else setHeroView(next);
     };
     return (
       <div className="flex flex-col gap-2 lg:hidden">
-        <div className="-mx-1 px-1 flex items-center gap-2 overflow-x-auto" style={{ overscrollBehavior: 'contain' }}>
+        <div className="flex items-center justify-between gap-2">
           <SegmentPills
+            dense
             ariaLabel="图表"
             options={[
-              { value: 'heatmap', label: '热力图', icon: <LayoutGrid size={12} /> },
-              { value: 'sitemap', label: '站点地图', icon: <Network size={12} /> },
-              { value: 'trend', label: '趋势爆点', icon: <TrendingUp size={12} /> },
-              { value: 'board', label: '声道看板', icon: <Megaphone size={12} /> },
+              { value: 'heatmap', label: '热力图' },
+              { value: 'sitemap', label: '站点' },
+              { value: 'trend', label: '趋势爆点' },
+              { value: 'board', label: '声道' },
             ]}
             value={heroView === 'heatmap' ? mapMode : heroView}
             onChange={pickView}
           />
-          {aiAnalysisHeaderBtn}
+          <button type="button" onClick={startBrief} className="inline-flex h-9 shrink-0 items-center gap-1 px-1 text-xs font-medium text-token-primary" aria-label="AI 用户分析"><ScrollText size={14} />AI 分析</button>
         </div>
         <div key={`${heroView}-${mapMode}`} style={{ animation: 'voc-hero-swap .3s cubic-bezier(.22,1,.36,1) both', minHeight: 0 }}>
           {heroView === 'heatmap'
@@ -636,19 +635,37 @@ export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
         .voc-bento-tile { transition: grid-column .45s cubic-bezier(.2,.7,.2,1), grid-row .45s cubic-bezier(.2,.7,.2,1); min-height: 0; }
         .voc-bento-tile > * { height: 100%; min-height: 0; }`}</style>
       {/* 闭环 ribbon 作为固定头部（不随内容滚动），让下方 hero 能精确填满滚动视口首屏 */}
-      <div className="shrink-0">
-        <ExperienceRibbon mapData={mapData} insights={data} />
-      </div>
+      {isDesktop && <ExperienceRibbon mapData={mapData} insights={data} />}
       {/* 滚动区：hero 桌面填满首屏（lg:h-full），底部数据行 + 痛点明细全宽放其下方、滚动可见 */}
       <div className="flex-1 flex flex-col" style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
         {/* Hero：桌面 2/3 热力图 + 1/3 仪表盘填满首屏 / 移动单图切换。切换时间窗(loading && data)叠「更新中」过渡态。 */}
-        <div className="relative lg:h-full lg:shrink-0">
+        {!isDesktop && (mapData || data) && (
+          <div className="grid shrink-0 grid-cols-3 gap-2 px-2 py-3">
+            {[
+              { label: '接口请求', value: mapData?.totalRequests },
+              { label: '路由事件', value: data?.behaviorEventCount },
+              { label: '待处理', value: data?.items.filter((item) => item.status !== 'resolved' && item.status !== 'ignored').length },
+            ].map(({ label, value }) => (
+              <div key={label}>
+                <div className="text-xs text-token-secondary">{label}</div>
+                <div className="mt-1 text-lg font-semibold tabular-nums text-token-primary">{value?.toLocaleString() ?? '—'}</div>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="relative lg:h-full shrink-0">
             {renderHeroView()}
 
           </div>
+        {!isDesktop && data && mapData && (
+          <details className="shrink-0 px-2 py-2">
+            <summary className="cursor-pointer py-2 text-[13px] font-semibold text-token-secondary">查看监测与处理进展</summary>
+            <ExperienceRibbon mapData={mapData} insights={data} />
+          </details>
+        )}
         {/* 数据源状态行：诚实告知信号从哪来、采集到什么程度 */}
         {data ? (
-          <div className="viz-sticky-surface sticky top-0 z-10 flex items-center gap-3 flex-wrap px-2 sm:px-5 py-2.5 text-[11px] border-b">
+          <div className="viz-sticky-surface lg:sticky top-0 z-10 flex items-center gap-3 flex-wrap px-2 sm:px-5 py-2.5 text-[11px] border-b">
             <span className="font-mono tabular-nums">
               {fmtDate(data.windowFrom)} ~ {fmtDate(data.windowTo)}
             </span>
@@ -663,7 +680,7 @@ export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
             <button
               type="button"
               onClick={startBrief}
-              className="inline-flex items-center gap-1 px-2 h-[20px] rounded text-[11px] bg-cyan-500/10 text-semantic-cyan hover:bg-cyan-500/20 transition-colors cursor-pointer"
+              className="hidden lg:inline-flex items-center gap-1 px-2 h-[20px] rounded text-[11px] bg-cyan-500/10 text-semantic-cyan hover:bg-cyan-500/20 transition-colors cursor-pointer"
             >
               <ScrollText size={11} />
               AI 用户分析
@@ -681,7 +698,9 @@ export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
           </div>
         ) : null}
 
-        {loading || error ? (
+        {!isDesktop && loading ? (
+          heroView === 'heatmap' && !mapLoading ? <p role="status" className="p-3 text-sm text-token-muted">正在整理行为洞察…</p> : null
+        ) : loading || error ? (
           <ActivitySectionState title="行为洞察" loading={loading} error={error} onRetry={reload} />
         ) : !data || data.items.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-3 py-16 text-center px-2 sm:px-5">
@@ -755,7 +774,7 @@ export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
                       ))}
                     </div>
                     {/* 处理闭环：洞察不该只能看 */}
-                    <div className="flex items-center gap-1.5 pt-1">
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
                       {busy ? (
                         <MapSpinner size={13} />
                       ) : status === 'ignored' || status === 'resolved' ? (

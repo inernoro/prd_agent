@@ -347,6 +347,71 @@ describe('bounded release log windows survive global pressure', () => {
     expect(await reopen(handle)).toBeUndefined();
   });
 
+  it('心跳保存不再编码装不下的整份发布史，重启后也能复用已核实的分片', async () => {
+    const handle = new WindowHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const original = windowFixture();
+    original.releaseRuns!.a.logs[0].message = '开头'.repeat(50_000);
+    await store.forceFullSave(original);
+    const next = await reboot(handle);
+    const run = next.state.releaseRuns!.a;
+    const stringify = vi.spyOn(JSON, 'stringify');
+    try {
+      next.state.nextPortIndex++;
+      next.store.save(next.state, [{ kind: 'global' }]);
+      await next.store.flush();
+      expect(stringify.mock.calls.some(([v]) => v === run.logs || v === next.state.releaseRuns)).toBe(false);
+    } finally {
+      stringify.mockRestore();
+    }
+    expect(handle.windows.bulkWrites).toHaveLength(1);
+    expect(await reopen(handle)).toEqual(original.releaseRuns!.a);
+
+    // 序号、尾行和数组引用全都不变，任意旧行或发布身份改变也必须重新持久化。
+    for (const edit of [
+      () => { run.logs[2].phase = 'rollback'; },
+      () => { run.logs[0].message = '开头'.repeat(49_999) + '末尾'; },
+      () => { run.commitSha = 'b'.repeat(40); },
+    ]) {
+      edit();
+      next.store.save(next.state, [{ kind: 'global' }]);
+      await next.store.flush();
+      expect(await reopen(handle)).toEqual(run);
+      expect(handle.windows.docs.size).toBe(1);
+    }
+  });
+
+  it.each([false, true])('分片回收后恢复同一数组不能引用已删除的版本，排队写入 %s', async queued => {
+    const handle = new WindowHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    await store.forceFullSave(windowFixture());
+    const next = await reboot(handle);
+    const { state } = next;
+    const original = state.releaseRuns!.a;
+    const save = () => { next.store.save(state, [{ kind: 'global' }]); return next.store.flush(); };
+    // 重启后的首次保存先写完整文档，拿到确认版本后下一次才会走带版本的增量写。
+    state.nextPortIndex++;
+    await save();
+    expect(handle.updates).toHaveLength(0);
+    let release!: () => void;
+    if (queued) handle.waitForUpdate = new Promise(resolve => { release = resolve; });
+    delete state.releaseRuns!.a;
+    const remove = save();
+    if (queued) await vi.waitFor(() => expect(handle.updates).toHaveLength(1));
+    else {
+      await remove;
+      expect(handle.windows.docs.size).toBe(0);
+    }
+    state.releaseRuns!.a = original;
+    const restore = save();
+    if (queued) release();
+    await Promise.all([remove, restore]);
+    expect(handle.windows.docs.size).toBe(1);
+    expect(await reopen(handle)).toEqual(original);
+  });
+
   it.each(['import', 'global'])('repairs unreadable window parts with a complete %s snapshot even when the new pointer is identical', async mode => {
     const handle = new WindowHandle();
     const store = new MongoSplitStateBackingStore(handle);
@@ -2027,6 +2092,39 @@ describe('MongoSplitStateBackingStore', () => {
     expect(Buffer.byteLength(JSON.stringify(persisted), 'utf8')).toBeLessThanOrEqual(12 * 1024 * 1024);
     // 预算检查和落库比较必须复用同一次编码，不管经历了几档历史压缩。
     expect(unchangedPayloadSerializations).toBe(1);
+  });
+
+  it('历史表复用预算编码，重启后特殊键与转义字符不应产生额外写入', async () => {
+    const handle = new PatchHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const state = emptyState();
+    const keys = ['9', '2', '__proto__', '多字节"键', 'constructor', 'x\n𠀀'];
+    state.logs = Object.fromEntries(keys.map(id => [id, [{
+      id, events: [{ log: '保留"键\n𠀀' + id }],
+    }]])) as any;
+    const spy = vi.spyOn(JSON, 'stringify');
+    try {
+      store.save(state, [{ kind: 'global' }]);
+      await store.flush();
+      expect(spy.mock.calls.some(([v]) => typeof v === 'object' && v?.['2'] && v?.['9'])).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+    const saved = handle.global.docs.get('global')!.state;
+    expect(Object.keys(saved.logs)).toEqual(Object.keys(state.logs));
+    for (const id of keys) expect(saved.logs[id][0].events[0].log).toBe(state.logs[id][0].events[0].log);
+    state.logs['__proto__'][0].events[0].log = '更新';
+    store.save(state, [{ kind: 'global' }]);
+    await store.flush();
+    const reopened = new MongoSplitStateBackingStore(handle);
+    await reopened.init();
+    const next = reopened.load()!;
+    expect(next.logs['__proto__'][0].events[0].log).toBe('更新');
+    const writes = handle.global.replaceWrites.length;
+    reopened.save(next, [{ kind: 'global' }]);
+    await reopened.flush();
+    expect(handle.global.replaceWrites).toHaveLength(writes);
   });
 
   it('大日志只编码尾部，结果与整行转 UTF-8 再截取逐字节相同', async () => {
