@@ -3400,11 +3400,14 @@ describe('工程规划与设计 V2 前端回归', () => {
       expect(await page.getByRole('region', { name: '本项目框架' }).count()).toBe(0);
       await frameworks.click();
       const drawer = page.getByRole('dialog', { name: '框架', exact: true });
+      await drawer.locator('.dw-fwc').first().waitFor({ state: 'visible' });
       expect(await drawer.locator('.dw-fwc').count()).toBe(1);
       expect(await drawer.locator('.dw-fwc-meta em').innerText()).toBe('2 份稿件 · 1 份可升级');
       await drawer.getByRole('button', { name: '打开框架页' }).click();
       await page.waitForURL(url => url.searchParams.get('view') === 'frameworks');
       const card = page.locator('.dw-framework-card');
+      // The URL updates before the deferred framework panel finishes loading.
+      await card.first().waitFor({ state: 'visible' });
       expect(await card.count()).toBe(1);
       expect(await card.innerText()).toContain(frameworkTitle);
       expect(await card.locator('.dw-fwc-meta em').innerText()).toBe('2 份稿件 · 1 份可升级');
