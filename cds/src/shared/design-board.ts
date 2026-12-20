@@ -754,9 +754,9 @@ export function buildDefaultFrameHtml(frame: Pick<DesignBoardFrame, 'code' | 'ti
 
 const FRAME_BASE_CSS = `
 *{box-sizing:border-box;margin:0;padding:0}
-html,body{width:100%;height:100%;overflow-x:hidden;overflow-y:auto;font-family:'Inter',-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;-webkit-font-smoothing:antialiased}
+html,body{width:100%;height:100%;overflow-x:hidden;overflow-y:auto;font-family:'Inter Variable','Inter',-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;-webkit-font-smoothing:antialiased}
 button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
-.mono{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.mono{font-family:'JetBrains Mono Variable','JetBrains Mono',SFMono-Regular,Menlo,Monaco,Consolas,'PingFang SC','Microsoft YaHei',monospace;font-variant-numeric:tabular-nums}
 .shell{width:100%;min-height:100%;padding:16px;display:flex;flex-direction:column;justify-content:space-between;gap:12px;position:relative}
 .row{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .toast{position:fixed;left:12px;right:12px;bottom:12px;padding:7px 11px;border-radius:9px;background:rgba(124,58,237,0.94);color:#fff;font-size:12px;font-weight:600;box-shadow:0 8px 20px rgba(0,0,0,0.35);opacity:0;pointer-events:none;transform:translateY(6px);transition:all .18s ease;z-index:50;text-align:center}
@@ -2117,7 +2117,7 @@ export function toPortableDcHtml(
   <title>${escapeHtmlAttr(board.id)} · ${escapeHtmlAttr(board.title)}</title>
   <style>
     *{box-sizing:border-box}
-    html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;overscroll-behavior-x:none;background:#f2f0ea;color:#1c1917;font-family:Inter,-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;-webkit-font-smoothing:antialiased;text-rendering:geometricPrecision}
+    html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;overscroll-behavior-x:none;background:#f2f0ea;color:#1c1917;font-family:'Inter Variable',Inter,-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;-webkit-font-smoothing:antialiased;text-rendering:geometricPrecision}
     #stage{position:relative;width:100%;height:100%;background:#f2f0ea;cursor:grab;overflow:hidden;touch-action:none;overscroll-behavior:none;user-select:none;-webkit-user-select:none}
     #grid-layer{position:absolute;inset:0;pointer-events:none;background-image:radial-gradient(rgba(28,25,23,0.14) 1.1px,transparent 1.1px);background-size:24px 24px;opacity:0}
     #stage.panning,#stage.panning *{cursor:grabbing!important}
@@ -2135,7 +2135,7 @@ export function toPortableDcHtml(
     .seg-btn{border:0;background:transparent;color:#44403c;padding:5px 10px;border-radius:999px;font-size:12px;font-weight:600;cursor:pointer;transition:background .14s ease,color .14s ease}
     .seg-btn:hover{background:rgba(28,25,23,0.06);color:#1c1917}
     .seg-btn[aria-pressed="true"]{background:#ebe8e0;color:#1c1917}
-    .zoom-btn{border:0;background:rgba(28,25,23,0.045);color:#1c1917;padding:5px 10px;border-radius:999px;font:700 12px/1 'JetBrains Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums;min-width:50px;text-align:center;cursor:pointer;transition:background .14s ease}
+    .zoom-btn{border:0;background:rgba(28,25,23,0.045);color:#1c1917;padding:5px 10px;border-radius:999px;font:650 12px/1 'JetBrains Mono Variable','JetBrains Mono',SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-variant-numeric:tabular-nums;min-width:50px;text-align:center;cursor:pointer;transition:background .14s ease}
     .zoom-btn:hover{background:rgba(28,25,23,0.09)}
     .note-card{padding:13px 16px;border-radius:14px;background:rgba(255,255,255,0.92);border:1px solid rgba(28,25,23,0.1);box-shadow:0 12px 28px -8px rgba(28,25,23,0.08);backdrop-filter:blur(10px);font-size:12.5px;line-height:1.55;color:#292524;transition:opacity .18s ease,transform .18s ease}
     .note-card[data-wide="true"]{padding:15px 18px;font-size:14.5px;line-height:1.52}
@@ -2148,14 +2148,15 @@ export function toPortableDcHtml(
     body.notes-folded .note-card:not(.note-peek){opacity:0;pointer-events:none;transform:translateY(6px)}
     body:not(.notes-folded) [data-peek-note]{display:none}
     section[data-artboard-id]{--hs:min(var(--inv-z,1),var(--max-hs,5));--hbs:min(var(--inv-z,1),var(--max-hbs,3.2))}
-    .frame-head{position:relative;display:flex;align-items:center;justify-content:space-between;gap:calc(10px * var(--hs,1));min-height:calc(24px * var(--hs,1));padding:0 calc(2px * var(--hs,1));margin-bottom:calc(9px * var(--hs,1));background:transparent;border:0;font-family:Inter,-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;font-size:calc(13.5px * var(--hs,1));line-height:1.35;color:#1c1917}
-    .frame-head-title{min-width:0;max-width:100%;display:inline-flex;align-items:center;gap:calc(7px * var(--hs,1));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .frame-dot{width:calc(7px * var(--hs,1));height:calc(7px * var(--hs,1));border-radius:999px;background:#78716c;flex:none;transition:background .15s ease,transform .15s ease}
-    .frame-code{font:700 calc(12px * var(--hs,1))/1.2 'JetBrains Mono',ui-monospace,monospace;color:#1c1917;padding:calc(1.5px * var(--hs,1)) calc(6px * var(--hs,1));border-radius:calc(5px * var(--hs,1));background:rgba(28,25,23,0.075);flex:none}
-    .frame-name{color:#1c1917;font-weight:600;letter-spacing:-0.005em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    section:hover .frame-dot{background:#1c1917;transform:scale(1.12)}
-    section.is-winner .frame-dot{background:#16a34a}
-    section.is-interactive .frame-dot{background:#e05d26;transform:scale(1.18)}
+    .frame-head{position:relative;display:flex;align-items:center;justify-content:space-between;gap:calc(10px * var(--hs,1));min-height:calc(24px * var(--hs,1));padding:0 calc(2px * var(--hs,1));margin-bottom:calc(8px * var(--hs,1));background:transparent;border:0;font-family:'Inter Variable',Inter,-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;font-size:calc(13px * var(--hs,1));line-height:1.35;color:#44403c}
+    .frame-head-title{min-width:0;max-width:100%;display:inline-flex;align-items:center;gap:calc(5px * var(--hs,1));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .frame-dot{display:none;width:calc(6.5px * var(--hs,1));height:calc(6.5px * var(--hs,1));border-radius:999px;background:#78716c;flex:none;transition:background .15s ease,transform .15s ease}
+    .frame-code{font:500 calc(11.5px * var(--hs,1))/1.25 'JetBrains Mono Variable','JetBrains Mono',SFMono-Regular,Menlo,Monaco,Consolas,'PingFang SC','Microsoft YaHei',monospace;letter-spacing:-0.01em;color:#78716c;padding:0;background:transparent;flex:none}
+    .frame-code::after{content:'/';margin-left:calc(5px * var(--hs,1));opacity:0.38}
+    .frame-name{color:#44403c;font-weight:560;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:color .15s ease}
+    section:hover .frame-name,section.is-winner .frame-name,section.is-interactive .frame-name{color:#1c1917}
+    section.is-winner .frame-dot{display:inline-block;background:#16a34a}
+    section.is-interactive .frame-dot{display:inline-block;background:#e05d26;transform:scale(1.12)}
     .winner-chip{margin-left:calc(2px * var(--hs,1));padding:calc(1.5px * var(--hs,1)) calc(7px * var(--hs,1));border-radius:999px;background:#dcfce7;color:#15803d;font-size:calc(11px * var(--hs,1));font-weight:700;flex:none}
     .meta-chip{margin-left:calc(2px * var(--hs,1));padding:calc(1.5px * var(--hs,1)) calc(7px * var(--hs,1));border-radius:999px;background:rgba(28,25,23,0.065);color:#44403c;font-size:calc(11px * var(--hs,1));font-weight:600;flex:none}
     .meta-chip--tweak{background:#ffedd5;color:#c2410c;border:1px solid rgba(224,93,38,0.24)}
@@ -2165,7 +2166,7 @@ export function toPortableDcHtml(
       .frame-head-actions{position:absolute;right:0;top:50%;opacity:0;pointer-events:none;transform:translateY(-46%);padding-left:calc(18px * var(--hbs,1));background:linear-gradient(90deg,rgba(242,240,234,0) 0%,#f2f0ea 18%,#f2f0ea 100%)}
       section:hover .frame-head-actions,section:focus-within .frame-head-actions,section.is-interactive .frame-head-actions,section.has-peek .frame-head-actions{opacity:1;pointer-events:auto;transform:translateY(-50%)}
     }
-    .frame-dim{font:500 calc(11px * var(--hbs,1))/1 'JetBrains Mono',ui-monospace,monospace;color:#57534e;margin-right:calc(2px * var(--hbs,1))}
+    .frame-dim{font:500 calc(11px * var(--hbs,1))/1 'JetBrains Mono Variable','JetBrains Mono',SFMono-Regular,Menlo,Monaco,Consolas,monospace;color:#57534e;margin-right:calc(2px * var(--hbs,1))}
     .mini-btn{border:1px solid rgba(28,25,23,0.13);background:rgba(255,255,255,0.94);color:#292524;padding:calc(2.5px * var(--hbs,1)) calc(8.5px * var(--hbs,1));border-radius:999px;font-size:calc(11px * var(--hbs,1));font-weight:600;cursor:pointer;line-height:1.35;box-shadow:0 1px 2px rgba(28,25,23,0.04);transition:background .14s ease,border-color .14s ease,color .14s ease}
     .mini-btn:hover{background:#ffffff;border-color:rgba(28,25,23,0.28);color:#1c1917}
     .mini-btn[data-active="true"]{background:#e05d26;border-color:#e05d26;color:#ffffff}
@@ -2192,7 +2193,7 @@ export function toPortableDcHtml(
     .tw-hint{padding:10px 11px;border-radius:12px;background:#f5f3ed;border:1px dashed rgba(28,25,23,0.14);color:#57534e;font-size:11.5px;line-height:1.5}
     .tw-target{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border-radius:10px;background:#f5f3ed;border:1px solid rgba(28,25,23,0.08)}
     .tw-target-info{min-width:0;display:flex;flex-direction:column;gap:2px}
-    .tw-sel{font:600 11px/1.25 'JetBrains Mono',ui-monospace,monospace;color:#1d4ed8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .tw-sel{font:600 11px/1.25 'JetBrains Mono Variable','JetBrains Mono',SFMono-Regular,Menlo,Monaco,Consolas,monospace;color:#1d4ed8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .tw-txt{font-size:11px;color:#57534e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .tw-body{display:flex;flex-direction:column;gap:7px}
     .tw-row{display:flex;align-items:center;justify-content:space-between;gap:6px}
@@ -2201,7 +2202,7 @@ export function toPortableDcHtml(
     .tw-btn{border:1px solid rgba(28,25,23,0.12);background:#ffffff;color:#292524;min-width:26px;height:24px;padding:0 7px;border-radius:7px;font-size:11px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:background .12s ease,border-color .12s ease}
     .tw-btn:hover{background:#f5f3ed;border-color:rgba(28,25,23,0.24);color:#1c1917}
     .tw-btn[data-on="true"]{background:#ebe8e0;border-color:rgba(28,25,23,0.3);color:#1c1917;font-weight:700}
-    .tw-val{font:600 11px/1 'JetBrains Mono',ui-monospace,monospace;color:#1c1917;min-width:38px;text-align:center}
+    .tw-val{font:600 11px/1 'JetBrains Mono Variable','JetBrains Mono',SFMono-Regular,Menlo,Monaco,Consolas,monospace;color:#1c1917;min-width:38px;text-align:center}
     .tw-input{width:100%;height:28px;padding:0 9px;border-radius:8px;border:1px solid rgba(28,25,23,0.12);background:#faf9f5;color:#1c1917;font:500 11.5px/1 Inter,system-ui,sans-serif;outline:none;user-select:text;-webkit-user-select:text}
     .tw-input:focus{border-color:rgba(28,25,23,0.34);background:#ffffff}
     .tw-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;padding-top:4px;border-top:1px solid rgba(28,25,23,0.08)}
@@ -2211,7 +2212,7 @@ export function toPortableDcHtml(
     .tw-primary[data-has="true"]:hover{background:#c94e1c}
     #hud-pill{position:fixed;bottom:18px;left:50%;transform:translate(-50%,8px);z-index:26;display:inline-flex;align-items:center;gap:7px;padding:5px 12px;border-radius:999px;background:rgba(255,255,255,0.95);border:1px solid rgba(28,25,23,0.11);box-shadow:0 10px 26px rgba(28,25,23,0.09);backdrop-filter:blur(14px);color:#1c1917;font-size:12px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .18s ease,transform .18s ease}
     #hud-pill.on{opacity:1;transform:translate(-50%,0)}
-    .hud-kbd{padding:1px 6px;border-radius:5px;background:#f3f1eb;border:1px solid rgba(28,25,23,0.16);box-shadow:0 1.5px 0 rgba(28,25,23,0.12);font:700 10.5px/1.35 'JetBrains Mono',ui-monospace,monospace;color:#1c1917}
+    .hud-kbd{padding:1px 6px;border-radius:5px;background:#f3f1eb;border:1px solid rgba(28,25,23,0.16);box-shadow:0 1.5px 0 rgba(28,25,23,0.12);font:700 10.5px/1.35 'JetBrains Mono Variable','JetBrains Mono',SFMono-Regular,Menlo,Monaco,Consolas,monospace;color:#1c1917}
   </style>
 </head>
 <body class="${hasNotes ? 'notes-folded' : ''}">
@@ -3338,16 +3339,74 @@ export function arrangeBoardFrames(
       };
     });
   }
-  const offsets = [0, 52, -14, 58, 24];
-  let cursorX = 40;
+  // 自由错落灵感墙（Masonry / Staggered Pinboard）：多列错位瀑布流 + 有机水平呼吸偏移，
+  // 彻底区别于「双排矩阵（严格齐行齐列）」与「一行并排（单行横向长卷）」，且保证任意尺寸画框与便签零重叠。
+  if (frames.length <= 1) {
+    return frames.map(frame => ({ ...frame, x: 40, y: topY }));
+  }
+  const gridCols = computeOptimalGridColumns(frames);
+  let freeCols: number;
+  if (frames.length <= 3) {
+    freeCols = 2;
+  } else {
+    const cap = hasWideDesktop ? 4 : 5;
+    const baseCols = Math.min(
+      cap,
+      Math.max(3, Math.ceil(Math.sqrt(frames.length * (hasWideDesktop ? 1.15 : 1.35)))),
+    );
+    freeCols =
+      baseCols === gridCols && frames.length >= gridCols + 2
+        ? Math.min(cap, gridCols + 1)
+        : baseCols;
+  }
+  const minFrameH = Math.max(300, Math.min(...frames.map(f => f.height)));
+  const staggerRatios = [0, 0.44, 0.19, 0.62, 0.31];
+  const jitterXPattern = [0, 32, -20, 36, -14, 24];
+  const extraYPattern = [0, 42, 16, 56, 28];
+
+  // 第一遍先按最短列瀑布流决定每张画框落入哪一列，从而精确计算混合宽度下的列宽与零碰撞基准 X
+  const simCursorY = Array.from(
+    { length: freeCols },
+    (_, c) => topY + Math.round(minFrameH * staggerRatios[c % staggerRatios.length]),
+  );
+  const assignedCol = new Array<number>(frames.length).fill(0);
+  const colMaxWidths = new Array<number>(freeCols).fill(0);
+  frames.forEach((frame, index) => {
+    let targetCol = 0;
+    if (index < freeCols) {
+      targetCol = index;
+    } else {
+      for (let c = 1; c < freeCols; c += 1) {
+        if (simCursorY[c] < simCursorY[targetCol]) {
+          targetCol = c;
+        }
+      }
+    }
+    assignedCol[index] = targetCol;
+    colMaxWidths[targetCol] = Math.max(colMaxWidths[targetCol], frame.width);
+    simCursorY[targetCol] += frame.height + 84 + gapY + extraYPattern[index % extraYPattern.length];
+  });
+
+  const colBaseX = new Array<number>(freeCols).fill(64);
+  for (let c = 1; c < freeCols; c += 1) {
+    colBaseX[c] = colBaseX[c - 1] + colMaxWidths[c - 1] + gapX + 84;
+  }
+
+  const liveCursorY = Array.from(
+    { length: freeCols },
+    (_, c) => topY + Math.round(minFrameH * staggerRatios[c % staggerRatios.length]),
+  );
   return frames.map((frame, index) => {
-    const next = {
+    const col = assignedCol[index];
+    const jitterX = col === 0 && index === 0 ? 0 : jitterXPattern[index % jitterXPattern.length];
+    const x = Math.max(40, colBaseX[col] + jitterX);
+    const y = liveCursorY[col];
+    liveCursorY[col] += frame.height + 84 + gapY + extraYPattern[index % extraYPattern.length];
+    return {
       ...frame,
-      x: cursorX,
-      y: topY + 8 + offsets[index % offsets.length],
+      x,
+      y,
     };
-    cursorX += frame.width + 34;
-    return next;
   });
 }
 

@@ -2038,6 +2038,60 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(mixedGrid[1].x).toBeGreaterThanOrEqual(mixedGrid[0].x + mixedGrid[0].width + 28);
     expect(mixedGrid[2].y).toBeGreaterThanOrEqual(mixedGrid[0].y + mixedGrid[0].height + 84);
 
+    // 13b. Grid, Row, and Freeform presets produce three unmistakably distinct, zero-overlap 2D distributions
+    const fourteenDesktopSeeds: DesignBoardFrame[] = Array.from({ length: 14 }, (_, idx) => ({
+      id: `preset-${idx + 1}`,
+      code: `${String(idx + 1).padStart(2, '0')}-screen`,
+      title: `画面 ${idx + 1}`,
+      file: `${idx + 1}.html`,
+      x: 0,
+      y: 0,
+      width: 1280,
+      height: 800,
+    }));
+    const arrangedGrid14 = arrangeBoardFrames(fourteenDesktopSeeds, 'grid');
+    const arrangedRow14 = arrangeBoardFrames(fourteenDesktopSeeds, 'row');
+    const arrangedFree14 = arrangeBoardFrames(fourteenDesktopSeeds, 'freeform');
+
+    const spanWidth = (list: DesignBoardFrame[]) =>
+      Math.max(...list.map(f => f.x + f.width)) - Math.min(...list.map(f => f.x));
+    const spanHeight = (list: DesignBoardFrame[]) =>
+      Math.max(...list.map(f => f.y + f.height)) - Math.min(...list.map(f => f.y));
+
+    // Row is a strict single horizontal filmstrip
+    expect(new Set(arrangedRow14.map(f => f.y)).size).toBe(1);
+    expect(spanWidth(arrangedRow14)).toBeGreaterThan(17000);
+
+    // Grid is a strict aligned 3x5 orthogonal matrix
+    expect(new Set(arrangedGrid14.map(f => f.x)).size).toBe(3);
+    expect(new Set(arrangedGrid14.map(f => f.y)).size).toBe(5);
+
+    // Freeform is a multi-column staggered masonry pinboard (never collapsing into Row's 18k-px strip, nor sharing Grid's aligned row baselines)
+    expect(spanWidth(arrangedFree14)).toBeLessThan(spanWidth(arrangedRow14) * 0.45);
+    expect(spanHeight(arrangedFree14)).toBeGreaterThan(spanHeight(arrangedRow14) * 3);
+    expect(new Set(arrangedFree14.map(f => f.y)).size).toBeGreaterThanOrEqual(10);
+    expect(Math.abs(arrangedFree14[1].y - arrangedFree14[0].y)).toBeGreaterThanOrEqual(300);
+
+    // Zero bounding-box overlap across all pairs in freeform (including mixed desktop + mobile widths)
+    const mixedFree = arrangeBoardFrames(
+      [
+        ...fourteenDesktopSeeds.slice(0, 5),
+        { id: 'mf-mob-1', code: 'm1', title: '移动 1', file: 'm1.html', x: 0, y: 0, width: 375, height: 812 },
+        { id: 'mf-mob-2', code: 'm2', title: '移动 2', file: 'm2.html', x: 0, y: 0, width: 375, height: 660 },
+      ],
+      'freeform',
+      true,
+    );
+    for (let i = 0; i < mixedFree.length; i += 1) {
+      for (let j = i + 1; j < mixedFree.length; j += 1) {
+        const a = mixedFree[i];
+        const b = mixedFree[j];
+        const separatedX = a.x + a.width + 24 <= b.x || b.x + b.width + 24 <= a.x;
+        const separatedY = a.y + a.height + 80 <= b.y || b.y + b.height + 80 <= a.y;
+        expect(separatedX || separatedY).toBe(true);
+      }
+    }
+
     const freeformNoteBoard: DesignBoardEntry = {
       ...legacyZipBoard.board,
       notes: [

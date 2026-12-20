@@ -1266,7 +1266,13 @@ export function DesignWorkspacePage() {
         <MotionLink className="db-topbar-back" to={libraryPath}><ChevronLeft size={14} />返回主页</MotionLink>
         <span className="db-topbar-tag"><BoardCanvasGlyph size={12} />画板</span>
         {!isMobileViewport && (
-          <span className="db-board-select-wrap">
+          <span className="db-board-select-wrap" title={`${activeBoard.id} · ${activeBoard.title}`}>
+            <span className="db-board-select-display" aria-hidden="true">
+              <code className="db-board-select-id">{activeBoard.id}</code>
+              <span className="db-board-select-sep">·</span>
+              <span className="db-board-select-title">{activeBoard.title}</span>
+              <ChevronDown size={14} className="db-board-select-arrow" />
+            </span>
             <select
               aria-label="切换画板"
               data-testid="board-switcher"
@@ -1280,7 +1286,6 @@ export function DesignWorkspacePage() {
                 </option>
               ))}
             </select>
-            <ChevronDown size={14} className="db-board-select-arrow" aria-hidden="true" />
           </span>
         )}
         {!isMobileViewport && activeBoard.referencedByDesignId && (
