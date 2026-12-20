@@ -1136,7 +1136,10 @@ export class DesignBoardMapImportService {
                 },
               });
               resolvedSiteUrl = metaRes.dataObj?.siteUrl ?? metaRes.dataObj?.url;
-            } catch {
+            } catch (err) {
+              if (err instanceof PlanningError && err.code === 'map_audit_unavailable') {
+                throw err;
+              }
               /* optional siteUrl enrichment — proceed with raw html if detail endpoint is unimplemented */
             }
           }
