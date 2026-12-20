@@ -260,6 +260,88 @@ export function SpeechPanel({ refreshToken, toolsHost, onMobileBackChange }: Spe
     ? <Button variant="ghost" size="sm" aria-label="更多语音操作" aria-haspopup="dialog" aria-expanded={toolsOpen}
         onClick={() => setToolsOpen(true)}><MoreHorizontal size={18} /></Button>
     : tools;
+  // 窄屏把声音设置放在稿件与生成按钮之间，键盘与读屏也按此顺序访问。
+  const voiceSettings = !historyView && !showSettings && capabilities?.profiles.length ? (
+    <aside className="speech-inspector" aria-label="声音设置">
+      {!canFoldVoice ? <h2>声音设置</h2> :
+        <Button className="speech-voice-toggle" aria-expanded={voiceOpen} onClick={() => setVoiceOpen(open => !open)}>
+          <SlidersHorizontal size={16} aria-hidden />声音设置
+          <span className="ml-auto truncate">{selectedVoice?.name ?? '选择音色'} · {draft.speed}× · {draft.format.toUpperCase()}</span>
+          <ChevronDown size={16} aria-hidden className={voiceOpen ? 'rotate-180' : ''} />
+        </Button>}
+      {(!canFoldVoice || voiceOpen) && <>
+        <Field label="语音能力">
+          <select aria-label="语音能力" className="speech-input toolbar-fill" value={draft.profileId}
+            onChange={event => changeProfile(event.target.value)}>
+            <option value="">选择语音能力</option>
+            {!profile && draft.profileId && <option value={draft.profileId}>原语音能力已不可用</option>}
+            {capabilities.profiles.map(item =>
+              <option key={item.id} value={item.id}>{item.name}{!item.available ? '（暂不可用）' : ''}</option>)}
+          </select>
+        </Field>
+        {profile && <>
+          {!profile.available && <SpeechAlert>{profile.unavailableReason || '此能力暂不可用，请联系管理员检查配置。'}</SpeechAlert>}
+          {staleProfile && <div className="speech-version-warning">
+            <p>原声音配置已更新，需重新确认音色。</p>
+            <Button size="sm" onClick={() => changeProfile(profile.id)}>载入最新声音配置</Button>
+          </div>}
+          <Field label={<>音色<span className="speech-muted">{selectedVoice?.languages.join(' / ')}</span></>}>
+            <select aria-label="音色" className="speech-input toolbar-fill" value={draft.voiceId}
+              onChange={event => setDraft(current => ({ ...current, voiceId: event.target.value }))}>
+              {!selectedVoice && <option value={draft.voiceId}>请选择可用音色</option>}
+              {profile.voices.map(voice => <option key={voice.id} value={voice.id}>{voice.name}</option>)}
+            </select>
+          </Field>
+          {selectedVoice?.previewUrl && <audio controls preload="none" className="w-full" src={selectedVoice.previewUrl} aria-label="音色试听" />}
+          <Field label={<>语速<span className="speech-speed-value">{Number.isFinite(draft.speed) ? draft.speed.toFixed(1) + '×' : '请选择语速'}</span></>}>
+            <input aria-label="语速" className="speech-range" type="range" min={profile.minSpeed} max={profile.maxSpeed}
+              step={0.1} value={draft.speed} onChange={event => setDraft(current => ({ ...current, speed: event.target.valueAsNumber }))} />
+            <span className="speech-range-labels"><span>{profile.minSpeed}×</span><span>{profile.maxSpeed}×</span></span>
+          </Field>
+          <Field label="输出格式">
+            {profile.formats.length === 1 && profile.formats.includes(draft.format)
+              ? <span className="speech-format-value">{draft.format.toUpperCase()}</span>
+              : <select aria-label="输出格式" className="speech-input toolbar-fill" value={draft.format}
+                  onChange={event => setDraft(current => ({ ...current, format: event.target.value }))}>
+                  {!profile.formats.includes(draft.format) && <option value={draft.format}>请选择输出格式</option>}
+                  {profile.formats.map(format => <option key={format} value={format}>{format.toUpperCase()}</option>)}
+                </select>}
+          </Field>
+          {profile.supportsInstructions && <Field label="声音指令（可选）">
+            <textarea aria-label="声音指令（可选）" rows={2} className="speech-input toolbar-fill" value={draft.instructions}
+              onChange={event => setDraft(current => ({ ...current, instructions: event.target.value }))} placeholder="描述希望的朗读方式" />
+          </Field>}
+          {profile.supportsEmotion && <Field label="情绪（可选）">
+            <select aria-label="情绪（可选）" className="speech-input toolbar-fill" value={draft.emotion}
+              onChange={event => setDraft(current => ({ ...current, emotion: event.target.value }))}>
+              <option value="">上游默认</option>
+              {profile.emotions.map(emotion => <option key={emotion}>{emotion}</option>)}
+            </select>
+          </Field>}
+        </>}
+        <div className="speech-preset-settings">
+          {presets.length > 0 && <Field label="我的声音预设">
+            <select className="speech-input toolbar-fill" value={presetId} onChange={event => selectPreset(event.target.value)}>
+              <option value="">自定义声音配置</option>
+              {presets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
+            </select>
+          </Field>}
+          {!showPresetEditor ? <Button variant="ghost" size="sm" disabled={!profile} onClick={() => setShowPresetEditor(true)}>
+            <Save size={15} aria-hidden />{selectedPreset ? '编辑声音预设' : '保存为预设'}
+          </Button> : <div className="speech-preset-editor">
+            <input aria-label="声音预设名称" className="speech-input toolbar-fill" value={presetName}
+              onChange={event => setPresetName(event.target.value)} placeholder="预设名称" />
+            <Button size="sm" disabled={savingPreset || !profile} onClick={() => void savePreset()}>
+              {savingPreset ? <MapSpinner size={14} /> : <Save size={14} />}{selectedPreset ? '更新预设' : '保存预设'}
+            </Button>
+            {selectedPreset && <Button size="sm" onClick={() => selectPreset('')}>另存为</Button>}
+            <Button variant="ghost" size="sm" onClick={() => setShowPresetEditor(false)}>取消</Button>
+          </div>}
+          {presetError && <SpeechAlert>{presetError}</SpeechAlert>}
+        </div>
+      </>}
+    </aside>
+  ) : null;
   return <section className="speech-studio" aria-label="语音创作" data-testid="speech-studio">
     <span className="sr-only">当前环境：{environment}</span>
     {toolsHost ? createPortal(toolbar, toolsHost) : <div className="flex flex-wrap gap-2">{toolbar}</div>}
@@ -286,13 +368,13 @@ export function SpeechPanel({ refreshToken, toolsHost, onMobileBackChange }: Spe
             {Object.entries(RUN_STATUS).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
           </select>
         </div>
-        <div className="speech-history-list">
+        <ul className="speech-history-list">
           {matchingRuns.map(run => <SpeechHistoryItem key={run.id} run={run} selected={desktop && run.id === selectedRun?.id}
             onSelect={() => navigateWorkspace('history', run.id)} />)}
-          {!matchingRuns.length && !historyError && !focusedRunError && <EmptyState
+          {!matchingRuns.length && !historyError && !focusedRunError && <li><EmptyState
             icon={<FileAudio size={24} />} title={query || statusFilter ? '没有匹配的语音任务' : '还没有语音任务'}
-            description={query || statusFilter ? '试试其他名称、文字或状态。' : '在工作台或通过已授权的 MCP 客户端生成的语音会显示在这里。'} />}
-        </div>
+            description={query || statusFilter ? '试试其他名称、文字或状态。' : '在工作台或通过已授权的 MCP 客户端生成的语音会显示在这里。'} /></li>}
+        </ul>
       </section>}
       {(desktop || historyDetail) && <aside className="speech-detail" aria-label="音频详情">
         {historyDetail && (!mobile || !toolsHost) && <Button size="sm" variant="ghost" onClick={() => navigateWorkspace('history')}>
@@ -318,6 +400,7 @@ export function SpeechPanel({ refreshToken, toolsHost, onMobileBackChange }: Spe
             <span className="shrink-0 tabular-nums">{characterCount}{profile && ' / ' + (profile.maxRequestChars ?? profile.maxTextChars)} 字</span>
           </div>
         </div>
+        {!desktop && voiceSettings}
         <div className="speech-generate-row">
           <div className="speech-allowance">
             {quota && <span>{speechQuotaSummary(quota)}</span>}
@@ -336,85 +419,7 @@ export function SpeechPanel({ refreshToken, toolsHost, onMobileBackChange }: Spe
           <SpeechResultCard run={visibleRuns[0]} onOpen={() => navigateWorkspace('history', visibleRuns[0].id)} />
         </section>}
       </section>
-      <aside className="speech-inspector" aria-label="声音设置">
-        {!canFoldVoice ? <h2>声音设置</h2> :
-          <Button className="speech-voice-toggle" aria-expanded={voiceOpen} onClick={() => setVoiceOpen(open => !open)}>
-            <SlidersHorizontal size={16} aria-hidden />声音设置
-            <span className="ml-auto truncate">{selectedVoice?.name ?? '选择音色'} · {draft.speed}× · {draft.format.toUpperCase()}</span>
-            <ChevronDown size={16} aria-hidden className={voiceOpen ? 'rotate-180' : ''} />
-          </Button>}
-        {(!canFoldVoice || voiceOpen) && <>
-          <Field label="语音能力">
-            <select aria-label="语音能力" className="speech-input toolbar-fill" value={draft.profileId}
-              onChange={event => changeProfile(event.target.value)}>
-              <option value="">选择语音能力</option>
-              {!profile && draft.profileId && <option value={draft.profileId}>原语音能力已不可用</option>}
-              {capabilities.profiles.map(item =>
-                <option key={item.id} value={item.id}>{item.name}{!item.available ? '（暂不可用）' : ''}</option>)}
-            </select>
-          </Field>
-          {profile && <>
-            {!profile.available && <SpeechAlert>{profile.unavailableReason || '此能力暂不可用，请联系管理员检查配置。'}</SpeechAlert>}
-            {staleProfile && <div className="speech-version-warning">
-              <p>原声音配置已更新，需重新确认音色。</p>
-              <Button size="sm" onClick={() => changeProfile(profile.id)}>载入最新声音配置</Button>
-            </div>}
-            <Field label={<>音色<span className="speech-muted">{selectedVoice?.languages.join(' / ')}</span></>}>
-              <select aria-label="音色" className="speech-input toolbar-fill" value={draft.voiceId}
-                onChange={event => setDraft(current => ({ ...current, voiceId: event.target.value }))}>
-                {!selectedVoice && <option value={draft.voiceId}>请选择可用音色</option>}
-                {profile.voices.map(voice => <option key={voice.id} value={voice.id}>{voice.name}</option>)}
-              </select>
-            </Field>
-            {selectedVoice?.previewUrl && <audio controls preload="none" className="w-full" src={selectedVoice.previewUrl} aria-label="音色试听" />}
-            <Field label={<>语速<span className="speech-speed-value">{Number.isFinite(draft.speed) ? draft.speed.toFixed(1) + '×' : '请选择语速'}</span></>}>
-              <input aria-label="语速" className="speech-range" type="range" min={profile.minSpeed} max={profile.maxSpeed}
-                step={0.1} value={draft.speed} onChange={event => setDraft(current => ({ ...current, speed: event.target.valueAsNumber }))} />
-              <span className="speech-range-labels"><span>{profile.minSpeed}×</span><span>{profile.maxSpeed}×</span></span>
-            </Field>
-            <Field label="输出格式">
-              {profile.formats.length === 1 && profile.formats.includes(draft.format)
-                ? <span className="speech-format-value">{draft.format.toUpperCase()}</span>
-                : <select aria-label="输出格式" className="speech-input toolbar-fill" value={draft.format}
-                    onChange={event => setDraft(current => ({ ...current, format: event.target.value }))}>
-                    {!profile.formats.includes(draft.format) && <option value={draft.format}>请选择输出格式</option>}
-                    {profile.formats.map(format => <option key={format} value={format}>{format.toUpperCase()}</option>)}
-                  </select>}
-            </Field>
-            {profile.supportsInstructions && <Field label="声音指令（可选）">
-              <textarea aria-label="声音指令（可选）" rows={2} className="speech-input toolbar-fill" value={draft.instructions}
-                onChange={event => setDraft(current => ({ ...current, instructions: event.target.value }))} placeholder="描述希望的朗读方式" />
-            </Field>}
-            {profile.supportsEmotion && <Field label="情绪（可选）">
-              <select aria-label="情绪（可选）" className="speech-input toolbar-fill" value={draft.emotion}
-                onChange={event => setDraft(current => ({ ...current, emotion: event.target.value }))}>
-                <option value="">上游默认</option>
-                {profile.emotions.map(emotion => <option key={emotion}>{emotion}</option>)}
-              </select>
-            </Field>}
-          </>}
-          <div className="speech-preset-settings">
-            {presets.length > 0 && <Field label="我的声音预设">
-              <select className="speech-input toolbar-fill" value={presetId} onChange={event => selectPreset(event.target.value)}>
-                <option value="">自定义声音配置</option>
-                {presets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
-              </select>
-            </Field>}
-            {!showPresetEditor ? <Button variant="ghost" size="sm" disabled={!profile} onClick={() => setShowPresetEditor(true)}>
-              <Save size={15} aria-hidden />{selectedPreset ? '编辑声音预设' : '保存为预设'}
-            </Button> : <div className="speech-preset-editor">
-              <input aria-label="声音预设名称" className="speech-input toolbar-fill" value={presetName}
-                onChange={event => setPresetName(event.target.value)} placeholder="预设名称" />
-              <Button size="sm" disabled={savingPreset || !profile} onClick={() => void savePreset()}>
-                {savingPreset ? <MapSpinner size={14} /> : <Save size={14} />}{selectedPreset ? '更新预设' : '保存预设'}
-              </Button>
-              {selectedPreset && <Button size="sm" onClick={() => selectPreset('')}>另存为</Button>}
-              <Button variant="ghost" size="sm" onClick={() => setShowPresetEditor(false)}>取消</Button>
-            </div>}
-            {presetError && <SpeechAlert>{presetError}</SpeechAlert>}
-          </div>
-        </>}
-      </aside>
+      {desktop && voiceSettings}
     </div>}
   </section>;
 }
@@ -435,10 +440,10 @@ function SpeechRunStatus({ run }: { run: SpeechRun }) {
 }
 
 function SpeechHistoryItem({ run, selected, onSelect }: { run: SpeechRun; selected: boolean; onSelect: () => void }) {
-  return <div id={`speech-run-${run.id}`}>
-    <ListRow title={run.title || run.text || '语音生成'} selected={selected} onClick={onSelect}
+  return <li id={`speech-run-${run.id}`} aria-current={selected || undefined}>
+    <ListRow title={<>{run.title || run.text || '语音生成'}{selected && <span className="sr-only">，当前选中</span>}</>} selected={selected} onClick={onSelect}
       trailing={run.status === 'completed' ? <RelativeTime value={run.createdAt} /> : <SpeechRunStatus run={run} />} />
-  </div>;
+  </li>;
 }
 
 function SpeechResultCard({ run, onOpen }: { run: SpeechRun; onOpen: () => void }) {

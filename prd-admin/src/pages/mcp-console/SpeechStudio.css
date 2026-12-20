@@ -167,15 +167,13 @@
 }
 @media (max-width: 1023px) {
   .speech-workspace, .speech-history { display: flex; flex-direction: column; gap: 18px; }
-  .speech-composer { display: contents; }
+  .speech-composer { overflow: visible; gap: 18px; }
   .speech-library, .speech-history-list, .speech-inspector, .speech-detail, .speech-setup { overflow: visible; }
   .speech-script-editor { flex: none; min-height: 260px; padding: 18px; gap: 10px; }
   .speech-title { font-size: 18px; }
   .speech-script-editor textarea { min-height: 144px; font-size: 16px; }
   .speech-script-footer { font-size: 12px; }
   .speech-inspector { gap: 14px; padding: 0; }
-  .speech-generate-row, .speech-composer > .speech-warning { order: 1; }
-  .speech-recent { order: 2; }
   .speech-voice-toggle { width: 100%; min-height: 44px; }
   .speech-voice-toggle > span { color: var(--text-secondary); font-weight: 400; }
   .speech-detail { padding: 0; }

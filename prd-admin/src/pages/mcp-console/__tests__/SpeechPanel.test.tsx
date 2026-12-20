@@ -305,6 +305,22 @@ it('语音操作只在接入台页头出现，往返配置和创作时稿件保�
   } finally { toolbar.remove(); }
 });
 
+it('桌面配音历史的当前项和按钮读屏提示随详情切换', async () => {
+  const second = { ...completed, id: 'run-2', title: '活动开场' };
+  services.listSpeechRuns.mockResolvedValue(ok({ items: [completed, second] }));
+  services.getSpeechRun.mockResolvedValue(ok(second));
+  await render('/mcp-console?tab=speech&view=history');
+  const selected = () => [...host.querySelectorAll('.speech-history-list [aria-current="true"] button')];
+  expect(selected()).toHaveLength(1);
+  expect(selected()[0].textContent).toContain('产品介绍');
+  expect(selected()[0].textContent).toContain('当前选中');
+  await clickStudioButton('活动开场');
+  expect(selected()).toHaveLength(1);
+  expect(selected()[0].textContent).toContain('活动开场');
+  expect(host.querySelector('#speech-run-run-1')?.textContent).not.toContain('当前选中');
+  expect(host.querySelector('.speech-detail')?.textContent).toContain('音频：活动开场');
+});
+
 it('历史筛选隐藏不匹配的音频详情，清空后恢复深链任务', async () => {
   services.getSpeechRun.mockResolvedValue(ok(completed));
   await render('/mcp-console?tab=speech&run=run-1');
@@ -359,6 +375,27 @@ it('普通用户从环境配置深链进入时仍可创作且看不到管理操�
   expect(host.querySelector('textarea[aria-label="需要朗读的文字"]')).toBeTruthy();
   expect(host.querySelector('.speech-settings, .speech-config-button')).toBeNull();
   expect(services.saveSpeechSettings).not.toHaveBeenCalled();
+});
+
+it.each([375, 820])('窄屏 %i 的键盘顺序与稿件、声音设置、生成、最近生成的视觉顺序一致', async width => {
+  const originalWidth = window.innerWidth;
+  try {
+    window.innerWidth = width;
+    window.dispatchEvent(new Event('resize'));
+    await render();
+    await editStudioText('测试焦点顺序');
+    const controls = () => [...host.querySelectorAll('.speech-workspace :is(button, input, textarea, select):enabled')];
+    const index = (selector: string) => controls().indexOf(host.querySelector(selector)!);
+    const toggle = host.querySelector<HTMLButtonElement>('.speech-voice-toggle')!;
+    expect(controls()[index('.speech-script-editor textarea') + 1]).toBe(toggle);
+    expect(controls()[controls().indexOf(toggle) + 1]).toBe(host.querySelector('.speech-generate-button'));
+    await act(async () => toggle.click());
+    expect(index('[aria-label="音色"]')).toBeGreaterThan(index('.speech-script-editor textarea'));
+    expect(index('.speech-generate-button')).toBeGreaterThan(index('[aria-label="音色"]'));
+    expect(index('.speech-recent button')).toBeGreaterThan(index('.speech-generate-button'));
+  } finally {
+    await act(async () => { window.innerWidth = originalWidth; window.dispatchEvent(new Event('resize')); });
+  }
 });
 
 it('手机收起声音参数后仍能看到所选音色并直接生成', async () => {
