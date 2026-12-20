@@ -986,12 +986,12 @@ export function ModelsPage() {
                             {row.pending ? <Tag tone="warn">待导入</Tag> : null}
                           </div>
                         </td>
-                        <td className="a3-t2">
+                        <td className="a3-t2" title={row.caps.length > 0 ? row.caps.map(capDisplayLabel).join('、') : undefined}>
                           {row.caps.length > 0 ? (
-                            <>
-                              {row.caps.slice(0, 3).map(capDisplayLabel).join('、')}
-                              {row.caps.length > 3 ? ` +${row.caps.length - 3}` : ''}
-                            </>
+                            <span className="a3-caps-cell">
+                              <span className="a3-caps-list">{row.caps.slice(0, 3).map(capDisplayLabel).join('、')}</span>
+                              {row.caps.length > 3 ? <span className="a3-caps-more a3-num">+{row.caps.length - 3}</span> : null}
+                            </span>
                           ) : (
                             <span className="a3-t3">—</span>
                           )}
@@ -1001,14 +1001,14 @@ export function ModelsPage() {
                             ? protocolLabel(m.protocol)
                             : <span className="a3-t3">继承</span>}
                         </td>
-                        <td>
+                        <td className="a3-keep">
                           <PriceCell row={row} canWrite={canWrite} onFill={() => openPricing(m.id)} />
                         </td>
-                        <td>
+                        <td className="a3-keep">
                           <KeyCell row={row} showFingerprint={showFingerprint} />
                         </td>
-                        <td className="a3-r a3-num">{fmtCalls(row.usage?.calls7d)}</td>
-                        <td>
+                        <td className="a3-r a3-num a3-keep">{fmtCalls(row.usage?.calls7d)}</td>
+                        <td className="a3-keep">
                           <StatusCell row={row} />
                         </td>
                         <td className="a3-acts" onClick={(e) => e.stopPropagation()}>

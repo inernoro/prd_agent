@@ -63,6 +63,36 @@ export function PageHead({ title, meta, actions }: { title: string; meta?: React
   );
 }
 
+/** 横向可滑动页签与分段条：检测左右溢出并附加渐隐类名，滑到尽头自动取消对应侧渐隐（D3） */
+function useScrollFade<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  const [fade, setFade] = useState<{ l: boolean; r: boolean }>({ l: false, r: false });
+  const sync = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    const l = el.scrollLeft > 2;
+    const r = el.scrollWidth - el.clientWidth - el.scrollLeft > 2;
+    setFade((prev) => (prev.l === l && prev.r === r ? prev : { l, r }));
+  }, []);
+  useLayoutEffect(() => {
+    sync();
+  });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.addEventListener('scroll', sync, { passive: true });
+    window.addEventListener('resize', sync);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(sync) : null;
+    ro?.observe(el);
+    return () => {
+      el.removeEventListener('scroll', sync);
+      window.removeEventListener('resize', sync);
+      ro?.disconnect();
+    };
+  }, [sync]);
+  return { ref, cls: `${fade.l ? ' is-fade-l' : ''}${fade.r ? ' is-fade-r' : ''}` };
+}
+
 export type UpstreamTabKey = 'providers' | 'models' | 'exchanges' | 'catalog' | 'imagegen';
 const UPSTREAM_TABS: Array<{ key: UpstreamTabKey; label: string; to: string }> = [
   { key: 'providers', label: '供应方', to: '/platforms' },
@@ -74,8 +104,9 @@ const UPSTREAM_TABS: Array<{ key: UpstreamTabKey; label: string; to: string }> =
 /** 上游一组页面共用同一条页签，固定在标题下方；counts 只给已知的数量，未知不显示 */
 export function UpstreamTabs({ active, counts }: { active: UpstreamTabKey; counts?: Partial<Record<UpstreamTabKey, number | null>> }) {
   const navigate = useNavigate();
+  const fade = useScrollFade<HTMLElement>();
   return (
-    <nav className="a3-tabs" role="tablist" aria-label="上游">
+    <nav ref={fade.ref} className={`a3-tabs${fade.cls}`} role="tablist" aria-label="上游">
       {UPSTREAM_TABS.map(t => {
         const n = counts?.[t.key];
         return (
@@ -89,8 +120,9 @@ export function UpstreamTabs({ active, counts }: { active: UpstreamTabKey; count
 }
 
 export function Seg<T extends string>({ items, value, onChange, label, testid }: { items: Array<{ key: T; label: string; n?: number | null }>; value: T; onChange: (v: T) => void; label: string; testid?: string }) {
+  const fade = useScrollFade<HTMLDivElement>();
   return (
-    <div className="a3-seg" role="group" aria-label={label} data-a3={testid}>
+    <div ref={fade.ref} className={`a3-seg${fade.cls}`} role="group" aria-label={label} data-a3={testid}>
       {items.map(i => (
         <button key={i.key} type="button" data-f={i.key} aria-pressed={i.key === value} onClick={() => onChange(i.key)}>
           {i.label}{i.n != null ? <span className="a3-n">{i.n}</span> : null}
@@ -124,6 +156,7 @@ export function Drawer({ title, badge, idline, tabs, tab, onTab, onClose, childr
   onClose: () => void; children: ReactNode; footer?: ReactNode; testid?: string; wide?: boolean;
 }) {
   const ref = useRef<HTMLElement>(null);
+  const tabsFade = useScrollFade<HTMLDivElement>();
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   const [trigger] = useState(() =>
@@ -160,7 +193,7 @@ export function Drawer({ title, badge, idline, tabs, tab, onTab, onClose, childr
           <div className="a3-dr-row1"><h2>{title}</h2>{badge}<button type="button" className="a3-iconbtn is-sm" aria-label="关闭详情" data-a3="drawer-close" onClick={onClose}><X className="a3-ic" /></button></div>
           {idline ? <div className="a3-idline">{idline}</div> : null}
           {tabs ? (
-            <div className="a3-dr-tabs" role="tablist">
+            <div ref={tabsFade.ref} className={`a3-dr-tabs${tabsFade.cls}`} role="tablist">
               {tabs.map(t => <button key={t.key} type="button" role="tab" className="a3-tab" data-tab={t.key} aria-selected={t.key === tab} onClick={() => onTab?.(t.key)}>{t.label}</button>)}
             </div>
           ) : null}

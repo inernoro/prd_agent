@@ -340,21 +340,21 @@ export function OverviewPage() {
             <div className="a3-table-wrap">
               <table className="a3-table a3-mini">
                 <colgroup>
-                  <col style={{ width: '12%' }} />
-                  <col style={{ width: '24%' }} />
-                  <col style={{ width: '24%' }} />
-                  <col style={{ width: '21%' }} />
-                  <col style={{ width: '9%' }} />
-                  <col style={{ width: '10%' }} />
+                  <col style={{ width: 68 }} />
+                  <col />
+                  <col />
+                  <col style={{ width: 116 }} />
+                  <col style={{ width: 88 }} />
+                  <col className="a3-col-ov-cost" style={{ width: 84 }} />
                 </colgroup>
                 <thead>
                   <tr>
-                    <th>时间</th>
+                    <th className="a3-keep">时间</th>
                     <th>调用方</th>
                     <th>型号</th>
-                    <th>结果</th>
-                    <th className="a3-r">耗时</th>
-                    <th className="a3-r">费用</th>
+                    <th className="a3-keep">结果</th>
+                    <th className="a3-r a3-keep">耗时</th>
+                    <th className="a3-r a3-keep a3-col-ov-cost">费用</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -375,17 +375,17 @@ export function OverviewPage() {
                         }
                       }}
                     >
-                      <td className="a3-num a3-t2">{r.time}</td>
-                      <td className="a3-mono-main">{r.caller}</td>
-                      <td className="a3-mono-main a3-t2">{r.model}</td>
-                      <td>
+                      <td className="a3-num a3-t2 a3-keep">{r.time}</td>
+                      <td className="a3-mono-main" title={r.caller}>{r.caller}</td>
+                      <td className="a3-mono-main a3-t2" title={r.model}>{r.model}</td>
+                      <td className="a3-keep">
                         <span className="a3-st">
                           <Dot tone={r.ok ? 'ok' : 'err'} />
                           <span className={r.ok ? '' : 'a3-err'}>{r.result}</span>
                         </span>
                       </td>
-                      <td className="a3-r a3-num a3-t2">{r.ms}</td>
-                      <td className={`a3-r a3-num ${r.cost === '未知' ? 'a3-warn' : 'a3-t2'}`}>{r.cost}</td>
+                      <td className="a3-r a3-num a3-t2 a3-keep">{r.ms}</td>
+                      <td className={`a3-r a3-num a3-keep a3-col-ov-cost ${r.cost === '未知' ? 'a3-warn' : 'a3-t2'}`}>{r.cost}</td>
                     </tr>
                   ))}
                 </tbody>

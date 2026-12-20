@@ -2056,18 +2056,18 @@ export function ServiceKeysPage() {
                 </button>
               </div>
             ) : (
-              <table className="a3-table">
+              <table className="a3-table a3-keys-table">
                 <colgroup>
-                  <col style={{ width: 56 }} />
-                  <col style={{ width: '22%' }} />
-                  <col style={{ width: '15%' }} />
-                  <col style={{ width: '10%' }} />
-                  <col style={{ width: '14%' }} />
-                  <col style={{ width: '10%' }} />
-                  <col style={{ width: '9%' }} />
-                  <col style={{ width: '8%' }} />
-                  <col style={{ width: '9%' }} />
-                  <col style={{ width: 120 }} />
+                  <col style={{ width: 52 }} />
+                  <col />
+                  <col className="a3-col-key-client" style={{ width: '14%' }} />
+                  <col className="a3-col-key-env" style={{ width: '10%' }} />
+                  <col style={{ width: '17%' }} />
+                  <col className="a3-col-key-team" style={{ width: 108 }} />
+                  <col style={{ width: 112 }} />
+                  <col style={{ width: 104 }} />
+                  <col style={{ width: 96 }} />
+                  <col style={{ width: 96 }} />
                 </colgroup>
                 <thead>
                   <tr>
@@ -2083,13 +2083,13 @@ export function ServiceKeysPage() {
                       />
                     </th>
                     <th>名称</th>
-                    <th>客户端</th>
-                    <th>环境</th>
+                    <th className="a3-col-key-client">客户端</th>
+                    <th className="a3-col-key-env">环境</th>
                     <th>调用用途</th>
-                    <th>团队</th>
-                    <th>最近使用</th>
-                    <th>过期</th>
-                    <th>状态</th>
+                    <th className="a3-col-key-team">团队</th>
+                    <th className="a3-keep">最近使用</th>
+                    <th className="a3-keep">过期</th>
+                    <th className="a3-keep">状态</th>
                     <th />
                   </tr>
                 </thead>
@@ -2138,21 +2138,28 @@ export function ServiceKeysPage() {
                           />
                         </td>
                         <td>
-                          <div className="a3-cell2">
-                            <span className="a3-main" style={{ flexShrink: 1 }}>
-                              {k.name}
+                          <div className="a3-vcell">
+                            <div className="a3-cell2">
+                              <span className="a3-main" style={{ flexShrink: 1 }} title={k.name}>
+                                {k.name}
+                              </span>
+                              <span className="a3-sub a3-mono">{k.keyPrefix}</span>
+                            </div>
+                            <span className="a3-key-compact-meta">
+                              {k.clientCode && k.clientCode !== '历史未标注' ? k.clientCode : '—'}
+                              {k.environment && k.environment !== 'unknown' ? ` · ${ENV_LABELS[k.environment] || k.environment}` : ''}
+                              <span className="a3-key-compact-team">{teamDisplay ? ` · ${teamDisplay}` : ''}</span>
                             </span>
-                            <span className="a3-sub a3-mono">{k.keyPrefix}</span>
                           </div>
                         </td>
-                        <td>
+                        <td className="a3-col-key-client">
                           {k.clientCode && k.clientCode !== '历史未标注' ? (
-                            <span className="a3-mono-main">{k.clientCode}</span>
+                            <span className="a3-mono-main" title={k.clientCode}>{k.clientCode}</span>
                           ) : (
                             <span className="a3-t2">多个调用方共用</span>
                           )}
                         </td>
-                        <td>
+                        <td className="a3-col-key-env">
                           {k.environment && k.environment !== 'unknown' ? (
                             <>
                               <span className="a3-t2">{ENV_LABELS[k.environment] || k.environment}</span>
@@ -2162,7 +2169,7 @@ export function ServiceKeysPage() {
                             <span className="a3-t3">—</span>
                           )}
                         </td>
-                        <td>
+                        <td title={k.appCallerCodes.length > 0 ? k.appCallerCodes.join(', ') : undefined}>
                           {k.appCallerCodes.length === 0 ? (
                             <span className="a3-t3">未限定</span>
                           ) : k.appCallerCodes.length === 1 ? (
@@ -2171,11 +2178,11 @@ export function ServiceKeysPage() {
                             <span className="a3-t2 a3-num">{k.appCallerCodes.length} 个用途</span>
                           )}
                         </td>
-                        <td className="a3-t2">{teamDisplay}</td>
-                        <td className="a3-t2 a3-num" title={formatTime(k.lastUsedAt)}>
+                        <td className="a3-t2 a3-col-key-team" title={teamDisplay}>{teamDisplay}</td>
+                        <td className="a3-t2 a3-num a3-keep" title={formatTime(k.lastUsedAt)}>
                           {k.lastUsedAt ? fmtWhen(k.lastUsedAt) : '从未使用'}
                         </td>
-                        <td title={formatTime(k.expiresAt)}>
+                        <td className="a3-keep" title={formatTime(k.expiresAt)}>
                           {validity.value === 'expired' ? (
                             <span className="a3-err a3-num">{fmtExpiryShort(k.expiresAt, validityNow)}</span>
                           ) : attn.state === 'soon' || attn.state === 'legacy' ? (
@@ -2184,7 +2191,7 @@ export function ServiceKeysPage() {
                             <span className="a3-t2 a3-num">{fmtExpiryShort(k.expiresAt, validityNow)}</span>
                           )}
                         </td>
-                        <td>
+                        <td className="a3-keep">
                           <span className="lg-collection-key-status">{renderStatusCell(k)}</span>
                         </td>
                         <td className="a3-acts" onClick={(e) => e.stopPropagation()}>

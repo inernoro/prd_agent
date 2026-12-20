@@ -61,6 +61,8 @@ export type ProviderKeyOverview = {
   failed24h: number;
   successRate24h: number | null;
   lastCallAt: string | null;
+  lastCallStatus24h?: string | null;
+  lastCallHttpStatus24h?: number | null;
   keyHistory: KeyHistoryEntry[];
   verificationSchedule: VerificationSchedule;
 };

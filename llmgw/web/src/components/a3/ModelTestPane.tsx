@@ -145,6 +145,8 @@ export function ModelTestPane({ modelId, publicId, providerName, canRun }: { mod
   const running = run.phase === 'running';
   const tokens = result && (result.inputTokens != null || result.outputTokens != null) ? (result.inputTokens ?? 0) + (result.outputTokens ?? 0) : null;
   const probe = tests?.probe;
+  const latestHistory = tests?.items?.[0] ?? null;
+  const activeRequestId = run.requestId ?? latestHistory?.requestId ?? null;
 
   return (
     <div data-a3="test-pane">
@@ -153,10 +155,19 @@ export function ModelTestPane({ modelId, publicId, providerName, canRun }: { mod
           <div className="a3-field is-full">
             <span>调用路径</span>
             <div className="a3-segwide" role="group" aria-label="调用路径">
-              <button type="button" aria-pressed={via === 'public'} disabled={!publicId} title={publicId ? undefined : '还没有公开模型引用这个型号'} onClick={() => setVia('public')}>
-                经公开模型 <span className="a3-mono">{publicId ?? '—'}</span>
+              <button
+                type="button"
+                aria-pressed={via === 'public'}
+                disabled={!publicId}
+                title={publicId ? `经公开模型 ${publicId}` : '还没有公开模型引用这个型号'}
+                onClick={() => setVia('public')}
+              >
+                <span className="a3-segwide-lbl">经公开模型</span>
+                <span className="a3-mono a3-segwide-id">{publicId ?? '—'}</span>
               </button>
-              <button type="button" aria-pressed={via === 'direct'} onClick={() => setVia('direct')}>直连上游（绕过路由）</button>
+              <button type="button" aria-pressed={via === 'direct'} title="直连上游（绕过路由）" onClick={() => setVia('direct')}>
+                直连上游（绕过路由）
+              </button>
             </div>
           </div>
           <div className="a3-field is-full">
@@ -182,9 +193,38 @@ export function ModelTestPane({ modelId, publicId, providerName, canRun }: { mod
         </div>
       </Sec>
 
-      <Sec title="最近一次结果" action={run.requestId ? <Link className="a3-link is-accent" to={buildLogRequestHref(run.requestId)}>在请求记录中打开</Link> : null}>
+      <Sec title="最近一次结果" action={activeRequestId ? <Link className="a3-link is-accent" to={buildLogRequestHref(activeRequestId)}>在请求记录中打开</Link> : null}>
         {run.phase === 'idle' ? (
-          <p className="a3-t3 a3-small a3-flush" data-a3="stream">还没有运行过测试。点「运行测试」发一次真实请求，回复会逐字出现。</p>
+          latestHistory ? (
+            <>
+              <div className="a3-stat" data-a3="latest-history-summary">
+                <div>
+                  <span>结果</span>
+                  <strong className={latestHistory.state === 'ok' ? 'a3-ok' : 'a3-err'}>
+                    {latestHistory.httpStatus ?? (latestHistory.state === 'ok' ? '通过' : '失败')}
+                  </strong>
+                </div>
+                <div>
+                  <span>总耗时</span>
+                  <strong>{fmtMs(latestHistory.totalMs)}</strong>
+                </div>
+                <div>
+                  <span>测试时间</span>
+                  <strong>{fmtWhen(latestHistory.at)}</strong>
+                </div>
+              </div>
+              <p className="a3-hint a3-flush" data-a3="stream">
+                {TRIGGER_LABELS[latestHistory.trigger] ?? latestHistory.trigger}
+                {latestHistory.via ? ` · ${latestHistory.via === 'public' ? `经公开模型${publicId ? ` ${publicId}` : ''}` : `直连 ${providerName}`}` : ''}
+                {latestHistory.detail ? ` · ${latestHistory.detail}` : ''}
+                {latestHistory.requestId ? <><span className="a3-gap" />requestId <span className="a3-mono">{latestHistory.requestId}</span></> : null}
+              </p>
+            </>
+          ) : !tests && !testsError ? (
+            <p className="a3-t3 a3-small a3-flush" data-a3="stream">正在读取最近测试记录…</p>
+          ) : (
+            <p className="a3-t3 a3-small a3-flush" data-a3="stream">还没有运行过测试。点「运行测试」发一次真实请求，回复会逐字出现。</p>
+          )
         ) : (
           <>
             {result ? (

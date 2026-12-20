@@ -118,8 +118,8 @@ public sealed class KeyLoopService
 
         var testSummaries = await LoadRotationTestSummariesAsync(access.TenantId, keyAudits, ct);
 
-        // 一次聚合查询 24h 调用与失败统计 + 近 30 天最近调用时间（排除健康探测与测试流量）
-        var stats24hByPlatform = new Dictionary<string, (long Calls, long Succeeded, long Failed, DateTime? LastAt)>(StringComparer.Ordinal);
+        // 一次聚合查询 24h 调用与失败统计 + 近 24h 最近一次调用状态/状态码 + 近 30 天最近调用时间（排除健康探测与测试流量）
+        var stats24hByPlatform = new Dictionary<string, (long Calls, long Succeeded, long Failed, DateTime? LastAt, string? LastStatus, int? LastHttpStatus)>(StringComparer.Ordinal);
         var lastCall30dByPlatform = new Dictionary<string, DateTime>(StringComparer.Ordinal);
 
         if (platformIds.Count > 0)
@@ -132,6 +132,7 @@ public sealed class KeyLoopService
 
             var agg24h = await Logs.Aggregate()
                 .Match(filter24h)
+                .Sort(Builders<BsonDocument>.Sort.Descending("StartedAt"))
                 .Group(new BsonDocument
                 {
                     { "_id", "$PlatformId" },
@@ -140,7 +141,9 @@ public sealed class KeyLoopService
                         { new BsonDocument("$eq", new BsonArray { "$Status", "succeeded" }), 1, 0 })) },
                     { "failed", new BsonDocument("$sum", new BsonDocument("$cond", new BsonArray
                         { new BsonDocument("$eq", new BsonArray { "$Status", "failed" }), 1, 0 })) },
-                    { "lastAt", new BsonDocument("$max", "$StartedAt") },
+                    { "lastAt", new BsonDocument("$first", "$StartedAt") },
+                    { "lastStatus", new BsonDocument("$first", "$Status") },
+                    { "lastHttpStatus", new BsonDocument("$first", "$StatusCode") },
                 })
                 .ToListAsync(ct);
 
@@ -152,7 +155,9 @@ public sealed class KeyLoopService
                     row.AsNullableLong("calls") ?? 0,
                     row.AsNullableLong("succeeded") ?? 0,
                     row.AsNullableLong("failed") ?? 0,
-                    row.AsNullableUtcDateTime("lastAt"));
+                    row.AsNullableUtcDateTime("lastAt"),
+                    row.AsNullableString("lastStatus"),
+                    row.AsNullableInt("lastHttpStatus"));
             }
 
             var missingLastIds = platformIds.Where(id => !stats24hByPlatform.ContainsKey(id)).ToList();
@@ -225,12 +230,16 @@ public sealed class KeyLoopService
             long failed24 = 0;
             double? succRate24 = null;
             DateTime? lastCallAt = null;
+            string? lastCallStatus24 = null;
+            int? lastCallHttp24 = null;
             if (stats24hByPlatform.TryGetValue(pid, out var st))
             {
                 calls24 = st.Calls;
                 failed24 = st.Failed;
                 succRate24 = st.Calls > 0 ? Math.Round(st.Succeeded * 100.0 / st.Calls, 1, MidpointRounding.AwayFromZero) : null;
                 lastCallAt = st.LastAt;
+                lastCallStatus24 = st.LastStatus;
+                lastCallHttp24 = st.LastHttpStatus;
             }
             else if (lastCall30dByPlatform.TryGetValue(pid, out var dt30))
             {
@@ -257,6 +266,8 @@ public sealed class KeyLoopService
                 Failed24h = failed24,
                 SuccessRate24h = succRate24,
                 LastCallAt = lastCallAt.ToIso(),
+                LastCallStatus24h = lastCallStatus24,
+                LastCallHttpStatus24h = lastCallHttp24,
                 KeyHistory = history,
                 VerificationSchedule = new VerificationScheduleDto(),
             });

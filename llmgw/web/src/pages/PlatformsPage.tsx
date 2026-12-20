@@ -51,6 +51,11 @@ import type {
 } from '@/lib/keyLoopTypes';
 import { formatPlatformTime } from '@/lib/platformTime';
 import {
+  buildFallbackVerification,
+  evaluateProviderHealth,
+  type ProviderStatusKind,
+} from '@/lib/providerHealthPolicy';
+import {
   EditableProxyBadge,
   GlobalUpstreamProxyControl,
   ProxyBadge,
@@ -103,15 +108,6 @@ const VERIFY_TONE: Record<VerifyState, 'ok' | 'err' | 'warn' | 'off'> = {
   unknown: 'off',
 };
 
-const CALL_OUTCOMES: Record<NonNullable<PlatformItem['recentCallStatus']>, string> = {
-  quota_exhausted: '余额或额度不足',
-  rate_limited: '请求限流',
-  rejected: '请求被拒绝',
-  service_error: '上游服务异常',
-  succeeded: '调用成功',
-  failed: '调用失败',
-};
-
 const DEFAULT_SCHEDULE: VerificationSchedule = {
   enabled: true,
   intervalMinutes: 30,
@@ -137,8 +133,10 @@ type MergedProviderRow = {
   successRate24h: number | null;
   keyHistory: KeyHistoryEntry[];
   schedule: VerificationSchedule;
-  statusKind: 'ok' | 'err' | 'pending' | 'off';
+  statusKind: ProviderStatusKind;
   needsAttention: boolean;
+  alertMessage: string | null;
+  alertPriority: 0 | 1 | 2 | 3;
 };
 
 function parseHost(apiUrl?: string | null): string {
@@ -152,22 +150,6 @@ function parseHost(apiUrl?: string | null): string {
 
 function platformTypeLabel(value: string) {
   return ({ openai: 'OpenAI 兼容', claude: 'Claude 兼容' } as Record<string, string>)[value] || value || '未配置';
-}
-
-function fallbackVerification(p: PlatformItem, keyStatus: KeyStatus): KeyVerification {
-  if (keyStatus === 'unreadable') {
-    return { state: 'unreadable', text: '密文无法解密', failureKind: 'crypto', httpStatus: null, at: p.updatedAt ?? null, elapsedMs: null, consecutiveFailures: 1, trigger: null };
-  }
-  if (keyStatus === 'missing') {
-    return { state: 'missing', text: '未配置密钥', failureKind: null, httpStatus: null, at: null, elapsedMs: null, consecutiveFailures: 0, trigger: null };
-  }
-  if (p.recentCallStatus && p.recentCallStatus !== 'succeeded') {
-    return { state: 'err', text: CALL_OUTCOMES[p.recentCallStatus], failureKind: p.recentCallStatus, httpStatus: null, at: p.recentCallAt ?? null, elapsedMs: null, consecutiveFailures: 1, trigger: null };
-  }
-  if (p.recentCallStatus === 'succeeded') {
-    return { state: 'ok', text: '近期调用正常', failureKind: null, httpStatus: 200, at: p.recentCallAt ?? null, elapsedMs: null, consecutiveFailures: 0, trigger: null };
-  }
-  return { state: 'unknown', text: '待自动验证', failureKind: null, httpStatus: null, at: null, elapsedMs: null, consecutiveFailures: 0, trigger: null };
 }
 
 export function PlatformsPage({ section = 'provider' }: { section?: PlatformSection }) {
@@ -307,22 +289,18 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
       const ov = overviewMap.get(p.id) ?? null;
       const keyStatus: KeyStatus = ov?.keyStatus ?? p.keyStatus ?? (p.hasKey ? 'ok' : 'missing');
       const keyFingerprint = canWrite && revealFp ? (ov?.keyFingerprint ?? p.keyFingerprint ?? null) : null;
-      const verify = ov?.verification ?? fallbackVerification(p, keyStatus);
+      const verify = ov?.verification ?? buildFallbackVerification(p, keyStatus);
       const localModels = ownedModels.filter((m) => m.platformId === p.id);
       const modelCount = ov ? ov.modelCount : localModels.length;
       const ownKeyCount = ov ? ov.ownKeyModelCount : localModels.filter((m) => m.hasKey).length;
       const inheritCount = ov ? ov.inheritModelCount : localModels.filter((m) => !m.hasKey).length;
-      const callFailed = p.recentCallStatus != null && p.recentCallStatus !== 'succeeded';
-      const verifyBad = verify.state === 'err' || verify.state === 'unreadable';
-      const pendingConfig = p.authority !== 'llm_gateway' || keyStatus === 'missing' || !p.apiUrl;
-      const statusKind: MergedProviderRow['statusKind'] = !p.enabled
-        ? 'off'
-        : verifyBad || callFailed
-          ? 'err'
-          : pendingConfig
-            ? 'pending'
-            : 'ok';
-      const needsAttention = p.enabled && (statusKind === 'err' || statusKind === 'pending');
+      const health = evaluateProviderHealth({
+        platform: p,
+        overview: ov,
+        keyStatus,
+        verify,
+        inheritCount,
+      });
       return {
         p,
         ov,
@@ -341,8 +319,10 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
         successRate24h: ov ? ov.successRate24h : null,
         keyHistory: ov?.keyHistory ?? [],
         schedule: ov?.verificationSchedule ?? DEFAULT_SCHEDULE,
-        statusKind,
-        needsAttention,
+        statusKind: health.statusKind,
+        needsAttention: health.needsAttention,
+        alertMessage: health.alertMessage,
+        alertPriority: health.alertPriority,
       };
     });
   }, [items, overviewMap, canWrite, revealFp, ownedModels]);
@@ -678,9 +658,9 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
   const offRows = mergedRows.filter((r) => !r.p.enabled);
   const verifiedCount = mergedRows.filter((r) => r.p.enabled && r.keyStatus === 'ok' && r.verify.state === 'ok').length;
   const alertRow =
-    mergedRows.find((r) => r.p.enabled && r.verify.state === 'err')
-    ?? mergedRows.find((r) => r.p.enabled && r.verify.state === 'unreadable')
-    ?? mergedRows.find((r) => r.p.enabled && r.p.recentCallStatus && r.p.recentCallStatus !== 'succeeded')
+    mergedRows.find((r) => r.alertPriority === 1)
+    ?? mergedRows.find((r) => r.alertPriority === 2)
+    ?? mergedRows.find((r) => r.alertPriority === 3)
     ?? null;
 
   const activeDetailRow = expandedModelsFor ? rowById(expandedModelsFor) : null;
@@ -745,14 +725,12 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
         );
       })}
 
-      {alertRow ? (
+      {alertRow && alertRow.alertMessage ? (
         <div className="a3-notice is-err" role="status" data-a3="notice-key">
           <AlertTriangle className="a3-ic" />
           <span className="a3-grow">
             <b>{alertRow.p.name}</b>
-            {alertRow.verify.state === 'unreadable'
-              ? ` 的通讯密钥当前无法解密，${alertRow.inheritCount} 个型号受影响。重新录入后会先验证，再自动测试调用量最高的型号。`
-              : ` 的密钥验证或最近调用异常（${alertRow.verify.text}），${alertRow.inheritCount} 个型号受影响。替换后会先验证，再自动测试调用量最高的型号。`}
+            {alertRow.alertMessage}
           </span>
           <Link className="a3-link is-sub" to={`/logs?platformId=${encodeURIComponent(alertRow.p.id)}&status=failed`}>
             查看失败请求
@@ -873,7 +851,7 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
                           {p.authority !== 'llm_gateway' ? <Tag tone="warn">待认领</Tag> : null}
                         </div>
                       </td>
-                      <td>
+                      <td className="a3-keep">
                         {row.keyStatus === 'unreadable' ? (
                           <Tag tone="err">无法解密</Tag>
                         ) : row.keyStatus === 'missing' ? (
@@ -925,7 +903,7 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
                           <span className="a3-num">{row.modelCount} 个型号</span>
                         )}
                       </td>
-                      <td className="a3-r">
+                      <td className="a3-r a3-keep">
                         {row.calls24h && row.calls24h > 0 ? (
                           <div className="a3-vcell">
                             <span className="a3-num">{fmtCalls(row.calls24h)} 次</span>
@@ -935,7 +913,7 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
                           <span className="a3-t3 a3-num">{row.calls24h === 0 ? '0' : '—'}</span>
                         )}
                       </td>
-                      <td>
+                      <td className="a3-keep">
                         {row.statusKind === 'off' ? (
                           <span className="a3-t3">已停用</span>
                         ) : row.statusKind === 'err' ? (

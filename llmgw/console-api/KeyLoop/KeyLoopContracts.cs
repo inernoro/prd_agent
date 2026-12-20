@@ -78,6 +78,8 @@ public sealed class ProviderKeyOverviewDto
     public long Failed24h { get; set; }
     public double? SuccessRate24h { get; set; }
     public string? LastCallAt { get; set; }
+    public string? LastCallStatus24h { get; set; }
+    public int? LastCallHttpStatus24h { get; set; }
     public List<KeyHistoryEntryDto> KeyHistory { get; set; } = new();
     public VerificationScheduleDto VerificationSchedule { get; set; } = new();
 }
