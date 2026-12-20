@@ -6,6 +6,7 @@ import { EmptyState } from '@/components/design/ListPage';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { MarkdownContent } from '@/components/ui/MarkdownContent';
 import { MapSpinner } from '@/components/ui/VideoLoader';
+import { useProjectBottomInset } from './useProjectBottomInset';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { useAuthStore } from '@/stores/authStore';
 import type { InfraAgentSessionView, ProjectDraft, InfraAgentMessageView, ProjectExecutor } from '@/services/real/infraAgentSessions';
@@ -76,7 +77,8 @@ interface WorkspaceProps {
 }
 
 function Workspace({ session, chat, draft, actions, refresh, pending, posting, verified, retryBlocked }: WorkspaceProps) {
-  const { isDesktop } = useBreakpoint();
+  const { isDesktop, isMobile } = useBreakpoint();
+  const { chatInset, canvasInset } = useProjectBottomInset(isMobile);
   const [query, setQuery] = useSearchParams();
   const [projectMenu, setProjectMenu] = useState(false);
   const githubStart = useLocation().state?.githubStart;
@@ -178,7 +180,7 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
       {!checkingDraft && <Button size="sm" disabled={locked} onClick={reload}>刷新对话</Button>}</div>}
     {checkingDraft && actions}
   </>;
-  // 外壳已处理底边和安全区。仅手机预览的浮条位于操作区内，宽屏浮球在左侧导航。
+  // 外壳已处理底边和安全区。手机浮条在导航上方，宽屏仅实际被挡的列避让。
   return <div className="flex h-full min-h-0 w-full min-w-0 flex-col gap-2 overflow-hidden max-md:[body:has(>#cds-v13-widget)_&]:pb-12 max-lg:[&_.map-btn]:min-h-11 max-lg:[&_.surface-segment]:min-h-11 px-2 pt-1 text-token-primary lg:flex-row lg:gap-6 lg:px-5 lg:pt-3" data-project-desk="">
     {!isDesktop && <div className="flex shrink-0 items-center justify-between gap-1">
       {chooseProject}
@@ -188,7 +190,7 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
         { value: 'library', label: '作品' }, { value: 'chat', label: '对话' },
       ]} value={talk ? 'chat' : tab} onChange={value => value === 'chat' ? setTalk(true) : changePanel(value)} />
     </div>}
-    <section aria-label="项目对话" className={(showingChat ? 'flex' : 'hidden') + ' min-h-0 min-w-0 flex-1 flex-col gap-3 lg:w-[clamp(320px,27vw,460px)] lg:flex-none'}>
+    <section {...chatInset} aria-label="项目对话" className={(showingChat ? 'flex' : 'hidden') + ' min-h-0 min-w-0 flex-1 flex-col gap-3 lg:w-[clamp(320px,27vw,460px)] lg:flex-none'}>
       {isDesktop && <div className="toolbar-actions flex min-h-10 shrink-0 items-center gap-2">
         {chooseProject}<h1 title={title} className="min-w-0 flex-1 truncate text-lg font-semibold">{title}</h1>
         <Button variant="ghost" size="sm" aria-label="刷新对话与草稿" title="刷新对话与草稿" disabled={locked || pending} onClick={reload}><RefreshCw size={15} /></Button>
@@ -229,7 +231,7 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
         </div>
       </div>
     </section>
-    <section aria-label="作品预览" className={(showingWork ? 'flex' : 'hidden') + ' min-h-0 min-w-0 flex-1 flex-col gap-3'}>
+    <section {...canvasInset} aria-label="作品预览" className={(showingWork ? 'flex' : 'hidden') + ' min-h-0 min-w-0 flex-1 flex-col gap-3'}>
       <div className="hidden min-h-10 shrink-0 items-center justify-between gap-2 lg:flex">
         <SegmentPills<Panel> className="min-w-0" options={tabs} ariaLabel="选择画面" value={tab} onChange={value => changePanel(value)} />
         {isDesktop && <div className="toolbar-actions flex items-center gap-1">
