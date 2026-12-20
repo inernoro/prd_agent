@@ -210,9 +210,13 @@ export function answerPoints(text: string): AnswerPoint[] {
   return out.map((p) => ({ ...p, refs: [...new Set(p.refs)] }));
 }
 
-/** 截断处不留半个英文词和孤零零的标点 */
-export const clip = (text: string, size: number) =>
-  text.length > size ? `${text.slice(0, size).replace(/[A-Za-z0-9]+$/, '').replace(/[\s，。、：；「『（《]+$/, '')}…` : text;
+/** 和服务端 EmergencePrompts.Clip 一样不切开代理对。只有展示摘要才清理半个英文词和末尾标点。 */
+export function clip(text: string, size: number, mode: 'display' | 'stored' = 'display') {
+  if (text.length <= size) return text;
+  const splitPair = (text.codePointAt(size - 1) ?? 0) > 0xffff;
+  const prefix = text.slice(0, splitPair ? size - 1 : size);
+  return (mode === 'stored' ? prefix : prefix.replace(/[A-Za-z0-9]+$/, '').replace(/[\s，。、：；「『（《]+$/, '')) + '…';
+}
 
 /** 正在写的这一条：先占好位置。没在长就是空 */
 export function growingAt(s: Session): Direction | undefined {

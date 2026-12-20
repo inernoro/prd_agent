@@ -19,7 +19,7 @@
 .react-flow .react-flow__node[data-over] > *, [data-armed] .react-flow__node-emergence:hover > * { outline: 4px dashed var(--emw-paper); outline-offset: 5px; border-radius: var(--radius-panel); }
 .emw-probes li[data-focus] { outline: 2px solid var(--emw-core); outline-offset: 2px; }
 .emw-picker-list, .emw-trial ol, .emw-revise ul { padding: var(--emw-room); margin: calc(-1 * var(--emw-room)); }
-.emw-home, .emw-log, .emw-bag ul, .emw-lenses-list, .emw-decks, .emw-panel-body, .emw-picker-list, .emw-trial ol, .emw-lens-dialog ul, .emw-revise ul, .emw-list { scroll-padding: 8px; }
+.emw-home, .emw-talk-main, .emw-log, .emw-bag ul, .emw-lenses-list, .emw-decks, .emw-panel-body, .emw-picker-list, .emw-trial ol, .emw-lens-dialog ul, .emw-revise ul, .emw-list { scroll-padding: 8px; }
 
 .emw .map-btn { white-space: nowrap; }
 .emw-sky { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; pointer-events: none; }
@@ -790,7 +790,14 @@
 
   .emw-history { grid-template-columns: 1fr; }
   .emw-talk { flex-direction: column; }
-  .emw-talk-main { order: 2; min-height: 0; padding: 0 12px 12px; }
+  .emw-talk-main { order: 2; min-height: 0; padding: 0 12px 12px; overflow-y: auto; }
+  /* 按键盘上方实际剩下的空间给长文限高，材料和发送键仍可点。 */
+  .emw-home, .emw-talk-main { container: emw-write / size; }
+  @container emw-write (max-height: 320px) {
+    .emw-log { padding-block: 0; }
+    .emw-compose:has(.emw-scope) { padding-block: 4px; }
+    .emw-question textarea { max-height: clamp(48px, 100cqh - 140px, 150px); }
+  }
   .emw-answer { font-size: 17px; }
   .emw .emw-quote { min-height: 44px; }
   .emw-strip { width: calc(100vw - 56px); } .emw-strip p { font-size: 14px; line-height: 1.5; -webkit-line-clamp: 2; } .emw-strip small { display: none; }
