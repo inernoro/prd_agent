@@ -257,6 +257,23 @@ test('可独立阅读的出处卡保留原句并就地注明已被替代，别�
   assert.equal(check(t, '<article>《其他规则》新员工必须在第二个工作日签到。</article>', opts).status, 0);
 });
 
+test('单独读问答也能得到所问时限，其他讲稿提及时刻不能替代答案', t => {
+  const actionChecks = { deadlines: [{ clock: '9:30', action: '提交' }] };
+  function practice(question, answer) {
+    return check(t, '<p>当天 9:30 前提交。</p>', { actionChecks, lesson: { practice: { question, answer } } });
+  }
+  for (const answer of ['审核后提交。', '10:30 前提交。', '19:30 前提交。']) {
+    assert.match(practice('何时由谁提交？', answer).stderr, /练习时限/);
+  }
+  assert.match(practice('9:30 还是次日，何时提交？', '准备好再提交。').stderr, /练习时限/);
+  assert.equal(practice('只考虑确认顺序，何时才能提交？', '确认后。').status, 0);
+  assert.equal(practice('几点提交？', '截止时间：09:30 前。').status, 0);
+  for (const [question, answer] of [['何时由谁提交？', '执行人于 09：30 前提交。'], ['何时关闭？', '确认后。'],
+    ['谁来提交？', '执行人。'], ['超过时限后何时能提交？', '批准后。'], ['什么时候提交？', '上午 9 点 30 分前。']]) {
+    assert.equal(practice(question, answer).status, 0);
+  }
+});
+
 test('独立讲稿、步骤、练习和网页不能从整点起超时改成超过才超时', t => {
   const actionChecks = { deadlines: [{ clock: '9:30', action: '提交' }] };
   const wrong = '任务超过首次提交当天 09：30 提交时，审核人仍须明确批准。';

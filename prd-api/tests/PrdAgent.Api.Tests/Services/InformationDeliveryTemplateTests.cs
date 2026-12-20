@@ -703,6 +703,30 @@ public sealed class InformationDeliveryTemplateTests
         Assert.Null(InformationDeliveryTemplates.EditorialProblem(valid with { IndexHtml = $"<p hidden>{text}</p>" }, run));
     }
 
+    [Theory]
+    [InlineData("执行人应如何提交，审核人如何确认，任务何时由谁关闭？", "所有归档包都得到确认后，执行人关闭任务。", false)]
+    [InlineData("何时关闭？", "当天 18:00 之前。", false)]
+    [InlineData("任务何时由谁关闭？", "逐包确认后由执行人在首次提交当天 16:00 前关闭。", true)]
+    [InlineData("审核人什么时候确认？", "逐包明确确认。", true)]
+    [InlineData("关闭时间是 16:00 前还是第二个工作日，何时关闭？", "全部确认后。", false)]
+    [InlineData("何时关闭？", "关闭时限：16:00 前。", true)]
+    [InlineData("只讨论先后顺序，执行人何时才能关闭？", "全部确认后。", true)]
+    [InlineData("谁来关闭？", "执行人。", true)]
+    [InlineData("已经超时后何时才能关闭？", "逐包确认且审核人批准并记因后。", true)]
+    public void AnswerAnExplicitTimeQuestionLocally(string question, string answer, bool allowed)
+    {
+        var run = PracticeRun();
+        run.DeliveryCorrections = [new("first", 1, FinalDeadline, DateTime.UtcNow)];
+        var result = Course($$"""
+            {"chapters":[{"title":"条件","narration":"{{FinalDeadline}}","steps":["核对"],"basis":["作者裁定"],
+                 "practice":{"question":"{{question}}","answer":"{{answer}}"} }],
+             "openQuestions":[],"appliedCorrections":["first"]}
+            """);
+        var error = InformationDeliveryTemplates.EditorialProblem(result, run);
+        if (allowed) Assert.Null(error);
+        else Assert.Contains("练习时限", error);
+    }
+
     [Fact]
     public void ActionBoundariesApplyOnlyToTheDecidedTimeAndRole()
     {

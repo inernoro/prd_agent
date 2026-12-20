@@ -302,7 +302,26 @@ function checkActions(body) {
       if (!line.endsWith('?') && !line.includes('已被作者裁定替代')) statement(where, line);
     }
   };
+  // 应逐题作答，不能用别处的时钟或另一动作的时限补齐缺失的答案。
+  const localTime = (where, practice) => {
+    if (!rules.deadlines?.length || typeof practice?.question !== 'string' || typeof practice?.answer !== 'string') return;
+    const compact = value => value.normalize('NFKC').replace(/[\s*_]/g, '');
+    const asking = /(?:何时|什么时候|几点|哪个时刻)(?:起|前|之前|时)?(?:才|由谁|该|应当|应该|应|必须|可以|能|最迟|须|需要|才能){0,5}(关闭|提交|完成|交接|审批|签收|上报|交付|确认)/g;
+    for (const clause of compact(practice.question).split(/[。!?;]/)) {
+      if (/(?:超时|超过时限|逾期)(?:之后|后|时)|仅就.{0,8}顺序|只(?:考虑|讨论|问|看).{0,8}(?:顺序|先后|前置条件)/.test(clause)) continue;
+      for (const [, action] of clause.matchAll(asking)) {
+        const due = rules.deadlines.find(d => d.action === action);
+        if (!due) continue;
+        const answer = compact(practice.answer).replace(/(?<![0-9]):(?=[0-9])/g, '。');
+        const [hour, minute] = due.clock.split(':').map(Number);
+        const suffix = minute ? '0?' + minute + '分' : '(?:整|00?分)?(?![0-9半])';
+        const time = new RegExp('(?<![0-9:])0?' + hour + '(?::' + String(minute).padStart(2, '0') + '(?![0-9:])|[点时]' + suffix + ')');
+        assert(time.test(answer), where + '练习时限缺失或不符。题目询问' + action + '时间，请在本题答中写明生效时限、行动条件及例外，或只问实际回答的内容。');
+      }
+    }
+  };
   for (const [i, ch] of course.chapters.entries()) {
+    localTime('第 ' + (i + 1) + ' 章', ch.practice);
     for (const entry of [ch.title, ch.narration, ...ch.steps, ch.practice?.answer]) check('第 ' + (i + 1) + ' 章', entry);
   }
   check('网页', body);

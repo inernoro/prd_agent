@@ -137,6 +137,39 @@ internal static partial class InformationDeliverySources
         return new(deadlines.ToArray(), writers);
     }
 
+    // “确认后”回答了先后顺序，无法回答已裁定的截止时刻。判断单位是一对题答。
+    [GeneratedRegex(@"(?:何时|什么时候|几点|哪个时刻)(?:起|前|之前|时)?(?:才|由谁|该|应当|应该|应|必须|可以|能|最迟|须|需要|才能){0,5}" + Action, RegexOptions.CultureInvariant, 500)]
+    private static partial Regex AskedAction();
+
+    private static string? MissingPracticeTime(ActionChecks checks, JsonElement chapter)
+    {
+        if (checks.Deadlines.Length == 0 || !chapter.TryGetProperty("practice", out var practice)
+            || practice.ValueKind != JsonValueKind.Object
+            || !practice.TryGetProperty("question", out var q) || q.ValueKind != JsonValueKind.String
+            || !practice.TryGetProperty("answer", out var a) || a.ValueKind != JsonValueKind.String) return null;
+        var question = Compact(q.GetString()!);
+        // 题面可能并列多个候选时限，只核验作答。保留数字之间的冒号。
+        var answer = Regex.Replace(Compact(a.GetString()!), @"(?<![0-9]):(?=[0-9])", "。");
+        foreach (var clause in question.Split('。', '!', '?', ';'))
+        {
+            if (Regex.IsMatch(clause, "(?:超时|超过时限|逾期)(?:之后|后|时)|仅就.{0,8}顺序|只(?:考虑|讨论|问|看).{0,8}(?:顺序|先后|前置条件)")) continue;
+            foreach (Match m in AskedAction().Matches(clause))
+            {
+                var due = checks.Deadlines.FirstOrDefault(d => d.Action == m.Groups["action"].Value);
+                if (due == null) continue;
+                if (DueClock().Matches(answer).Any(t => TimeOf(t) == due.Clock)) continue;
+                var parts = due.Clock.Split(':');
+                var minutes = parts[1] == "00" ? @"(?:整|00?分)?(?![0-9半])" : "0?" + parts[1].TrimStart('0') + "分";
+                if (!Regex.IsMatch(answer, $@"(?<![0-9:])0?{parts[0]}[点时]{minutes}"))
+                    return "练习时限缺失或不符。题目询问" + due.Action + "时间，请在本题答中写明生效时限、行动条件及例外，或将题目改为只问实际回答的内容。";
+            }
+        }
+        return null;
+    }
+
+    [GeneratedRegex(Clock, RegexOptions.CultureInvariant, 500)]
+    private static partial Regex DueClock();
+
     private static string? ActionProblem(ActionChecks checks, string instruction)
     {
         // 设问和明确作废的引文不构成当前指令。只在当前句内判断，其他章节的正确答案不能代替本章。
@@ -216,6 +249,7 @@ internal static partial class InformationDeliverySources
             {
                 index++;
                 if (chapter.ValueKind != JsonValueKind.Object) continue;
+                if (MissingPracticeTime(checks, chapter) is { } missing) return $"第 {index} 章{missing}";
                 foreach (var part in Instructions(chapter))
                     if (ActionProblem(checks, Compact(part)) is { } issue) return $"第 {index} 章{issue}";
             }
