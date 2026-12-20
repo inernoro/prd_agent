@@ -7,7 +7,10 @@ import { createPortal } from 'react-dom';
 import { ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, Clock3, Coins, Copy, Gauge, Image as ImageIcon, RefreshCw, RotateCcw, Timer, X } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { buildLogDetailHref, buildLogTraceHref, getLogTaskContext, type LogTaskContext } from '@/lib/logNavigation';
-import { getLogDetail } from '@/lib/api';
+import { getKeyLoopEvidence, getLogDetail } from '@/lib/api';
+import { canUseCapability } from '@/lib/access';
+import { useAuth } from '@/lib/auth';
+import type { UpstreamEvidenceItem } from '@/lib/keyLoopTypes';
 import type { LlmLogDetail } from '@/lib/types';
 import { Chip, SectionLoader } from './ui';
 import { AppEntityIcon, ModelEntityIcon, ProviderEntityIcon } from './LogEntityIcon';
@@ -358,7 +361,10 @@ export function GenerationDetailsDrawer({
   const isPage = presentation === 'page';
   const location = useLocation();
   const context = { ...(navigationContext || getLogTaskContext(location.search)), selectedLogId: getLogTaskContext(location.search).selectedLogId || logId };
+  const { tenant } = useAuth();
+  const canReadUpstreamEvidence = canUseCapability(tenant?.role, 'configWrite');
   const [detail, setDetail] = useState<LlmLogDetail | null>(null);
+  const [upstreamEvidence, setUpstreamEvidence] = useState<UpstreamEvidenceItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [viewTab, setViewTab] = useState<'overview' | 'content' | 'routing' | 'audit'>('overview');
@@ -393,6 +399,24 @@ export function GenerationDetailsDrawer({
       alive = false;
     };
   }, [logId, reload]);
+
+  useEffect(() => {
+    if (!detail?.requestId || !canReadUpstreamEvidence || (detail.requestPurpose !== 'key-verification' && detail.requestPurpose !== 'model-test')) {
+      setUpstreamEvidence([]);
+      return;
+    }
+    let alive = true;
+    getKeyLoopEvidence({ requestId: detail.requestId, limit: 5 }).then((res) => {
+      if (alive && res.success && Array.isArray(res.data?.items)) {
+        setUpstreamEvidence(res.data.items);
+      }
+    }).catch(() => {
+      if (alive) setUpstreamEvidence([]);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [detail?.requestId, detail?.requestPurpose, canReadUpstreamEvidence]);
 
   useEffect(() => {
     if (isPage) return;
@@ -784,6 +808,24 @@ export function GenerationDetailsDrawer({
                     <Row k="首字节时间" v={detail.firstByteAt} mono />
                     <Row k="结束时间" v={detail.endedAt} mono />
                   </section>
+                  {upstreamEvidence.length > 0 ? (
+                    <section data-testid="upstream-call-evidence">
+                      <div style={{ fontSize: 'var(--fs-secondary)', fontWeight: 600, marginBottom: 4, color: 'var(--text-primary)' }}>上游原始响应脱敏证据</div>
+                      {upstreamEvidence.map((ev) => (
+                        <div key={ev.id} style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+                          <Row k="本地判定" v={ev.localConclusion} />
+                          <Row k="故障分类" v={ev.failureKind || '无（成功）'} mono />
+                          {ev.recoveryNextStep ? <Row k="恢复建议" v={ev.recoveryNextStep} /> : null}
+                          <Row k="上游请求" v={`${ev.method} ${ev.redactedUrl}`} mono />
+                          <Row k="上游状态与耗时" v={`${ev.httpStatus != null ? `HTTP ${ev.httpStatus}` : (ev.failureStage || '未收到响应')} · ${ev.elapsedMs} ms`} mono />
+                          <Row k="密钥指纹" v={ev.keyFingerprint} mono />
+                          <Row k="上游请求 ID" v={ev.upstreamRequestId} mono copy />
+                          <Row k="响应解析" v={`${ev.parseSucceeded ? '解析成功' : '解析异常或非 JSON'} · ${ev.originalBytes} B${ev.truncated ? '（已截断）' : ''}`} />
+                          <CodeBlock body={prettyJson(ev.bodySnapshot)} empty="上游未返回响应体" />
+                        </div>
+                      ))}
+                    </section>
+                  ) : null}
                 </div>
               ) : null}
             </div>

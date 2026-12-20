@@ -246,3 +246,39 @@ export type ModelTestsData = {
   estimates: Record<ModelTestPreset, { calls: number; costUsd: number | null }>;
   retentionDays: number;
 };
+
+/** 第三方上游调用脱敏响应证据（GET /gw/key-loop/evidence，对应 external-response-audit 契约） */
+export type UpstreamEvidenceItem = {
+  id: string;
+  correlationId: string;
+  requestId: string;
+  targetType: string;
+  targetId: string;
+  service: string;
+  operation: string;
+  attempt: number;
+  method: string;
+  redactedUrl: string;
+  keyFingerprint: string | null;
+  startedAt: string;
+  endedAt: string;
+  elapsedMs: number;
+  receivedResponse: boolean;
+  failureStage: string | null;
+  httpStatus: number | null;
+  contentType: string | null;
+  upstreamRequestId: string | null;
+  upstreamErrorCode: string | null;
+  upstreamErrorType: string | null;
+  redactedUpstreamReason: string | null;
+  safeHeaders: Record<string, string>;
+  bodySnapshot: string | null;
+  originalBytes: number;
+  truncated: boolean;
+  truncateReason: string | null;
+  parseSucceeded: boolean;
+  fieldStates: Record<string, string>;
+  failureKind: string | null;
+  localConclusion: string;
+  recoveryNextStep: string | null;
+};

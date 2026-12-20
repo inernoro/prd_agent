@@ -1146,6 +1146,10 @@ export function getExchangeKeyOverview(): Promise<ApiResponse<import('./keyLoopT
 export function getModelChanges(modelId: string): Promise<ApiResponse<{ items: import('./keyLoopTypes').ModelChangeEntry[] }>> {
   return apiRequest(`/key-loop/models/${encodeURIComponent(modelId)}/changes`);
 }
+/** 查询密钥验证与型号测试落库的第三方上游脱敏响应证据（仅 ConfigWrite 角色可读） */
+export function getKeyLoopEvidence(params: { correlationId?: string; requestId?: string; limit?: number }): Promise<ApiResponse<{ items: import('./keyLoopTypes').UpstreamEvidenceItem[] }>> {
+  return apiRequest('/key-loop/evidence', { query: params });
+}
 /** 保存前四步验证（只验证不保存）；useStoredKey=true 时用当前保存的密钥 */
 export function checkApiKey(type: import('./keyLoopTypes').KeyTargetType, id: string, body: import('./keyLoopTypes').KeyCheckRequest): Promise<ApiResponse<import('./keyLoopTypes').KeyCheckResult>> {
   return apiRequest(`/${keyTargetPath(type)}/${encodeURIComponent(id)}/api-key/check`, { method: 'POST', body });
