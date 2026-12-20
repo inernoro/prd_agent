@@ -100,7 +100,7 @@ public class DataSyncScopeCoverageTests
         // 已知会带密钥的可导出集合 -> 至少要清空的字段。
         var required = new Dictionary<string, string[]>(StringComparer.Ordinal)
         {
-            ["users"] = new[] { "PasswordHash", "NotificationIdentityProtected" },
+            ["users"] = new[] { "PasswordHash", "NotificationIdentityProtected", "MiduoSsoUserIdHash" },
             ["product_agent_settings"] = new[] { "ClaimWebhook", "ScheduledNotificationDebugWebhook", "ScheduledNotificationGroups" },
             ["product_initiations"] = new[] { "ClaimNotification" },
             ["product_releases"] = new[] { "ClaimNotification" },

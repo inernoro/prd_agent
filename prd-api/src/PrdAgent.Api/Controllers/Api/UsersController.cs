@@ -1574,15 +1574,24 @@ public class UsersController : ControllerBase
                 continue;
             }
 
-            await _db.Users.UpdateOneAsync(
-                u => u.UserId == user.UserId,
-                Builders<User>.Update
-                    .Set(u => u.MiduoSsoSubjectType, subjectType)
-                    .Set(u => u.MiduoSsoSubjectHash, hash)
-                    .Set(u => u.MiduoSsoSubjectMasked, MaskMiduoSubject(subjectType, normalized))
-                    .Set(u => u.MiduoSsoDisplayNameSnapshot, string.IsNullOrWhiteSpace(displayName) ? user.DisplayName : displayName)
-                    .Set(u => u.MiduoSsoBoundAt, DateTime.UtcNow),
-                cancellationToken: ct);
+            var update = Builders<User>.Update
+                .Set(u => u.MiduoSsoSubjectType, subjectType)
+                .Set(u => u.MiduoSsoSubjectHash, hash)
+                .Set(u => u.MiduoSsoSubjectMasked, MaskMiduoSubject(subjectType, normalized))
+                .Set(u => u.MiduoSsoDisplayNameSnapshot, string.IsNullOrWhiteSpace(displayName) ? user.DisplayName : displayName)
+                .Set(u => u.MiduoSsoBoundAt, DateTime.UtcNow);
+            // 换绑时同时吊销旧身份。重复导入同一手机号保留已验证的用户 ID。
+            if (user.MiduoSsoSubjectType != subjectType || user.MiduoSsoSubjectHash != hash)
+                update = update.Unset(u => u.MiduoSsoUserIdHash);
+            var result = await _db.Users.UpdateOneAsync(
+                u => u.UserId == user.UserId && u.MiduoSsoSubjectType == user.MiduoSsoSubjectType
+                    && u.MiduoSsoSubjectHash == user.MiduoSsoSubjectHash, update, cancellationToken: ct);
+            if (result.MatchedCount != 1)
+            {
+                response.FailedItems.Add(new MiduoSsoBindingImportError { Line = raw, Username = username,
+                    Code = "SSO_BINDING_CHANGED", Message = "绑定已变更，请核对后重试" });
+                continue;
+            }
 
             response.ImportedItems.Add(new MiduoSsoBindingImportItem
             {

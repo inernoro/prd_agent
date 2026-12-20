@@ -19,6 +19,13 @@ public class MiduoPlanetSsoControllerTests
     [InlineData(200, "{\"return_data\":{\"valid\":true}}", "SSO_PROFILE_INCOMPLETE")]
     [InlineData(503, "{}", "SSO_PROVIDER_UNAVAILABLE")]
     [InlineData(200, "{\"return_data\":{\"valid\":true,\"mobile\":\"18600000000\"}}", null)]
+    [InlineData(200, """{"return_code":0,"return_data":{"valid":true,"mobile":"","userId":"A12"}}""", null)]
+    [InlineData(200, """{"return_code":0,"return_data":{"valid":true,"mobile":null,"userId":"A12"}}""", "SSO_PROFILE_INCOMPLETE")]
+    [InlineData(200, """{"return_code":0,"return_data":{"valid":true,"userId":"A12"}}""", "SSO_PROFILE_INCOMPLETE")]
+    [InlineData(200, """{"return_code":0,"return_data":{"valid":true,"mobile":" ","userId":"A12"}}""", "SSO_PROFILE_INCOMPLETE")]
+    [InlineData(200, """{"return_code":0,"return_data":{"valid":true,"mobile":"","userId":"A12","userId":"B34"}}""", "SSO_PROVIDER_UNAVAILABLE")]
+    [InlineData(200, """{"return_code":0,"return_data":{"valid":false,"mobile":"","userId":"A12"}}""", "SSO_TOKEN_INVALID")]
+    [InlineData(200, """{"return_code":1,"return_data":{"valid":true,"mobile":"","userId":"A12"}}""", "SSO_PROVIDER_UNAVAILABLE")]
     public async Task TokenExchange_ShouldPreserveValidIdentityAndDistinguishFailures(int status, string json, string? expected)
     {
         using var client = new HttpClient(new ValidationResponseHandler(status, json));
@@ -30,7 +37,7 @@ public class MiduoPlanetSsoControllerTests
         ApiRequestLog? stored = null;
         writer.Setup(x => x.CompleteAsync(It.IsAny<ApiRequestLog>())).Callback<ApiRequestLog>(x => stored = x).ReturnsAsync(true);
         var controller = new MiduoPlanetSsoController(null!, null!, null!, null!, null!, null!, factory.Object,
-            NullLogger<MiduoPlanetSsoController>.Instance, writer.Object)
+            NullLogger<MiduoPlanetSsoController>.Instance, writer.Object, null!)
         { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
         controller.HttpContext.Items["RequestId"] = "incoming-request-1";
         var optionsType = typeof(MiduoPlanetSsoController).GetNestedType("MiduoPlanetSsoOptions", BindingFlags.NonPublic)!;
@@ -111,7 +118,7 @@ public class MiduoPlanetSsoControllerTests
         var factory = new Mock<IHttpClientFactory>();
         factory.Setup(x => x.CreateClient("SafeOutbound")).Returns(client);
         var controller = new MiduoPlanetSsoController(null!, null!, null!, null!, null!, null!, factory.Object,
-            NullLogger<MiduoPlanetSsoController>.Instance, writer)
+            NullLogger<MiduoPlanetSsoController>.Instance, writer, null!)
         { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
         controller.HttpContext.Items["RequestId"] = "incoming-failure-test";
         var optionsType = typeof(MiduoPlanetSsoController).GetNestedType("MiduoPlanetSsoOptions", BindingFlags.NonPublic)!;
