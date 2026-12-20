@@ -1,4 +1,4 @@
-import { useCallback, useRef, type ChangeEvent, type ClipboardEvent } from 'react';
+import { useCallback, useLayoutEffect, useRef, type ChangeEvent, type ClipboardEvent } from 'react';
 import { Image as ImageIcon, X } from 'lucide-react';
 import { toast } from '@/lib/toast';
 
@@ -15,7 +15,7 @@ function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.onerror = () => reject(reader.error ?? new Error('读取图片失败'));
+    reader.onerror = reader.onabort = () => reject(reader.error ?? new Error('读取图片失败'));
     reader.readAsDataURL(file);
   });
 }
@@ -45,40 +45,49 @@ export function FrontEndScreenshotInput({
 }: FrontEndScreenshotInputProps) {
   const imageInputRef = useRef<HTMLInputElement | null>(null);
 
-  const addImageFiles = useCallback(async (files: File[]) => {
-    const imageFiles = files.filter((f) => f.type.startsWith('image/'));
-    if (imageFiles.length === 0) {
-      toast.error('仅支持粘贴或上传图片');
-      return;
-    }
+  // 在读取之前按选择顺序占位。重置、删除或第二次粘贴后，旧读取只能更新自己的格子。
+  const current = useRef(screenshots);
+  const readQueue = useRef(Promise.resolve());
+  useLayoutEffect(() => { current.current = screenshots; }, [screenshots]);
+  const commit = useCallback((next: ScreenshotAttachment[]) => {
+    current.current = next;
+    onScreenshotsChange(next);
+  }, [onScreenshotsChange]);
 
-    const remaining = MAX_SCREENSHOTS - screenshots.length;
-    if (remaining <= 0) {
-      toast.error(`最多添加 ${MAX_SCREENSHOTS} 张截图`);
-      return;
-    }
-
-    const batch = imageFiles.slice(0, remaining);
-    const next: ScreenshotAttachment[] = [...screenshots];
-
-    for (const file of batch) {
-      if (file.size > MAX_IMAGE_BYTES) {
-        toast.error(`${file.name || '图片'} 超过 4MB，请压缩后再粘贴`);
+  const addImageFiles = useCallback((files: File[]) => {
+    const images = files.filter(file => file.type.startsWith('image/'));
+    if (!images.length) return toast.error('仅支持粘贴或上传图片');
+    const batch = [];
+    for (const file of images) {
+      if (current.current.length + batch.length >= MAX_SCREENSHOTS) {
+        toast.warning('最多添加 4 张截图，多出的图片未添加');
+        break;
+      }
+      if (!file.size || file.size > MAX_IMAGE_BYTES) {
+        toast.error(`${file.name || '图片'} 为空或超过 4 MB，请重新选择`);
         continue;
       }
-      try {
-        const dataUrl = await fileToDataUrl(file);
-        next.push(createAttachment(file, dataUrl));
-      } catch {
-        toast.error('读取图片失败，请换一张截图重试');
-      }
+      batch.push({ file, slot: createAttachment(file, '') });
     }
-
-    if (next.length > screenshots.length) {
-      onScreenshotsChange(next);
-      toast.success(`已添加 ${next.length - screenshots.length} 张截图`);
+    if (!batch.length) return;
+    commit([...current.current, ...batch.map(({ slot }) => slot)]);
+    for (const { file, slot } of batch) {
+      readQueue.current = readQueue.current.then(async () => {
+        if (!current.current.includes(slot)) return;
+        try {
+          const dataUrl = await fileToDataUrl(file);
+          if (!dataUrl) throw new Error();
+          if (!current.current.includes(slot)) return;
+          commit(current.current.map(item => item === slot ? { ...slot, dataUrl } : item));
+        } catch {
+          if (!current.current.includes(slot)) return;
+          commit(current.current.filter(item => item !== slot));
+          toast.error('读取图片失败，请换一张截图重试');
+        }
+      });
     }
-  }, [onScreenshotsChange, screenshots]);
+    return readQueue.current;
+  }, [commit]);
 
   const handlePaste = useCallback(async (e: ClipboardEvent<HTMLTextAreaElement>) => {
     const pastedFiles: File[] = [];
@@ -100,8 +109,8 @@ export function FrontEndScreenshotInput({
   }, [addImageFiles]);
 
   const removeScreenshot = useCallback((id: string) => {
-    onScreenshotsChange(screenshots.filter((item) => item.id !== id));
-  }, [onScreenshotsChange, screenshots]);
+    commit(current.current.filter(item => item.id !== id));
+  }, [commit]);
 
   return (
     <label className="block">
@@ -124,11 +133,11 @@ export function FrontEndScreenshotInput({
               key={shot.id}
               className="relative rounded-xl bg-token-nested overflow-hidden group"
             >
-              <img
+              {shot.dataUrl ? <img
                 src={shot.dataUrl}
                 alt={shot.name}
                 className="w-full h-28 object-cover object-top"
-              />
+              /> : <span role="status" className="skeleton-sheen grid h-28 place-items-center text-xs">正在读取截图</span>}
               <div className="absolute inset-x-0 bottom-0 px-2 py-1 bg-gradient-to-t from-black/80 to-transparent">
                 <p className="text-[10px] text-token-secondary truncate">{shot.name}</p>
               </div>

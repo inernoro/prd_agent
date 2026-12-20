@@ -1,6 +1,7 @@
 import { GlassCard } from '@/components/design/GlassCard';
 import AdvancedVisualAgentTab from '@/pages/ai-chat/AdvancedVisualAgentTab';
 import MobileVisualAgentEditor from '@/pages/visual-agent/MobileVisualAgentEditor';
+import { useVisualAgentHandoff } from '@/hooks/useVisualAgentHandoff';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useParams, Link } from 'react-router-dom';
 import { useRef, useState } from 'react';
@@ -11,6 +12,7 @@ export default function VisualAgentWorkspaceEditorPage() {
   const workspaceId = String(params.workspaceId ?? '').trim();
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const isMobile = useIsMobile();
+  const transfer = useVisualAgentHandoff(workspaceId);
   // 手机端默认进入线性生成流；点「画布」可切到完整画布浏览，再点浮标切回
   const [mobileCanvasMode, setMobileCanvasMode] = useState(false);
 
@@ -29,16 +31,15 @@ export default function VisualAgentWorkspaceEditorPage() {
   if (isMobile && !mobileCanvasMode) {
     return (
       <div ref={wrapRef} className="h-full min-h-0 flex flex-col">
-        <MobileVisualAgentEditor workspaceId={workspaceId} onOpenCanvas={() => setMobileCanvasMode(true)} />
+        <MobileVisualAgentEditor key={workspaceId} workspaceId={workspaceId} transfer={transfer} onOpenCanvas={() => setMobileCanvasMode(true)} />
       </div>
     );
   }
 
   // AdvancedVisualAgentTab 内部使用大量 h-full/min-h-0 布局，必须由父容器提供稳定高度
-  // initialPrompt 现在在移动生成流 / AdvancedVisualAgentTab 内部从 sessionStorage 读取
   return (
     <div ref={wrapRef} className="h-full min-h-0 flex flex-col relative">
-      <AdvancedVisualAgentTab workspaceId={workspaceId} />
+      <AdvancedVisualAgentTab key={workspaceId} workspaceId={workspaceId} transfer={transfer} />
       {isMobile && mobileCanvasMode ? (
         <button
           type="button"
