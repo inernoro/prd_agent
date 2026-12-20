@@ -10,6 +10,7 @@ import { handleDesignBoardMcpRpc } from '../services/design-board-mcp.js';
 import type { DesignActor, DesignLibraryTimings, DesignWorkspaceRead, DesignWorkspaceService } from '../services/design-workspace.js';
 import { PlanningError, planningId, rejectPlanning } from '../services/engineering-planning-input.js';
 import type { ServerEventLogSink } from '../services/server-event-log-store.js';
+import { archiveReceipt } from '../shared/design-archive.js';
 import type { DesignReviewer } from '../shared/design-workspace.js';
 
 const route = '/projects/:projectId/design';
@@ -92,6 +93,19 @@ export function createDesignWorkspaceRouter(deps: {
     if (view === 'records' && version === undefined && fromVersion === undefined) {
       return res.json(await deps.service.records(projectId, actor, designId(id, '稿件编号'),
         req.query.topic === undefined ? undefined : designId(req.query.topic, '事件')));
+    }
+    if (view === 'archive' && fromVersion === undefined) {
+      const key = designId(id, '稿件编号');
+      const n = readVersion(version);
+      if (!Number.isSafeInteger(n)) return invalidDesign('请指定已发布的稿件版本');
+      const screen = req.query.screenId === undefined ? undefined : designId(req.query.screenId, '画面编号');
+      const data = await deps.service.workspace(projectId, actor, { designId: key, version: n, contentOnly: true });
+      const entry = data.designs.find(d => d.id === key);
+      const selected = entry?.versions.find(v => v.version === n);
+      if (!entry || !selected || (screen && !selected.screens.some(s => s.id === screen))) {
+        return invalidDesign('请核对档案所属稿件、版本与画面编号');
+      }
+      return res.json({ ...archiveReceipt(entry, selected, screen), actorId: actor.id });
     }
     if (view === 'control' && version === undefined && fromVersion === undefined) {
       return res.json(await deps.service.controls(projectId, actor, id === undefined ? undefined : designId(id, '稿件编号')));

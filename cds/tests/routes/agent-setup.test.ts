@@ -93,6 +93,8 @@ describe('Agent public bootstrap through the real auth gate', () => {
     expect(guide).toContain('等待中断时，运行同一条命令继续领取原申请');
     expect(guide).toContain('同稿发布或回填反馈');
     expect(guide).toContain('首次接入和后续更新框架都必读 cds-design');
+    expect(guide).toContain('首次采用且系统未绑定时，随链接询问是否一起设为系统默认');
+    expect(guide).toContain('只确认采用不改绑定');
     expect(guide).toContain('adoptionUrl');
     expect(guide).toContain(`${origin}/api/skills/cds-pack/download`);
     expect(guide).toContain('用本机工具解压');
@@ -120,6 +122,11 @@ describe('Agent public bootstrap through the real auth gate', () => {
     expect(instructions).toContain('cdscli --workspace-credential framework publish');
     expect(instructions).toContain('cds_design_framework_publish');
     expect(instructions).toMatch(/adoptedVersion.*latestVersion.*adoptionUrl/);
+    expect(instructions).toContain('design intake --check-default');
+    expect(instructions).toContain('首次采用且系统未绑定时，随链接询问是否一起设为系统默认');
+    expect(instructions).toContain('仅在用户明确同意且回读仍未绑定时设置');
+    expect(instructions).toContain('已有默认不覆盖，模块单独设置优先');
+    expect(instructions).toContain('另查系统默认和模块设置');
     expect(instructions).toContain('已有稿件保留原绑定');
     expect(instructions).not.toMatch(/git push|推送[^。]*稿件/);
   });
@@ -144,6 +151,7 @@ describe('Agent public bootstrap through the real auth gate', () => {
     expect(guide).toContain('已签发密钥');
     expect(guide).toContain('交付 → 反馈');
     expect(guide).toContain('读取已获准的实施版本、该版本的交付资料和交接回执');
+    expect(guide).not.toContain('是否一起设为系统默认');
     expect(guide).not.toContain('branch set-mode');
     expect(guide).not.toContain('previewUrl / previewUrls');
     expect(guide).not.toContain('--design-access publish');

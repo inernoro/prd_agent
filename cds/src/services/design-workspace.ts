@@ -1,4 +1,4 @@
-import { designContinuation, assignedFeedback } from '../shared/design-continuation.js';
+import { designContinuation, designRoleName, assignedFeedback } from '../shared/design-continuation.js';
 import { appendRecord, attachRecordTraces, deploymentItems, milestones, prepareCoedit, prepareRecord, proofRows, readTopics, type RecordIndex } from './design-record.js';
 import { pendingMilestone, recordStage, type RecordFact } from '../shared/design-record.js';
 import { designHandoffCaseLimit, designHandoffFailureMessages, designHandoffPolicy, designHandoffRetryDelays, designHandoffQuestionExpectation, type DesignHandoffCase, type DesignHandoffCaseResult, type DesignHandoffReceipt, type DesignHandoffState } from '../shared/design-handoff.js';
@@ -236,6 +236,16 @@ function validateScope(state: WorkspaceState, scope: DesignScope) {
   const configured = configuredModule(state, scope);
   for (const related of scope.related ?? []) configuredModule(state, related);
   return configured;
+}
+
+function visibleSystems(state: WorkspaceState) {
+  // 旧修订可能把未配置的框架存成 null。只在回执中省略该字段，保留原始修订和模块归属。
+  const systems = structuredClone([...state.systems.values()]);
+  for (const system of systems) {
+    if (system.framework === null) delete system.framework;
+    for (const item of system.modules) if (item.framework === null) delete item.framework;
+  }
+  return systems;
 }
 
 function visibleRequirements(state: WorkspaceState) {
@@ -1146,7 +1156,7 @@ export class DesignWorkspaceService {
       ...(ways.length ? { ways } : {}), ...(judgeTypes.length ? { judgeTypes } : {}),
       ...(coverPending ? { coverPending: true } : {}),
       requirements: visibleRequirements(state),
-      ...(state.systems.size ? { systems: structuredClone([...state.systems.values()]) } : {}),
+      ...(state.systems.size ? { systems: visibleSystems(state) } : {}),
       ...(state.frameworkGovernance ? { frameworkGovernance: structuredClone(state.frameworkGovernance) } : {}),
       ...(state.libraryOrganization ? { libraryOrganization: structuredClone(state.libraryOrganization) } : {}),
       ...(actor.kind === 'human' ? { viewer: structuredClone(state.viewers.get(actor.id) ?? { designs: {}, briefs: {} }) } : {}),
@@ -1241,13 +1251,16 @@ export class DesignWorkspaceService {
     requireProjectRead(actor);
     const state = await this.load(projectId);
     const canWrite = actor.permissions.includes('write');
+    // 项目协作可以共享写权限。沿用交接记录的身份，不公开账号和凭据名称。
+    const author = authorIdentity(actor);
     return {
+      actor: { kind: author.kind ?? 'agent', role: designRoleName(author) },
       protocolVersion: 1, projectId, permissions: { write: canWrite, feedback: canLeaveFeedback(actor), frameworkPublish: canWrite,
         ...(canManageImplementation(actor) ? { implementation: true } : {}) },
       keyFormat: 'module/draft', intents: ['create', 'revise'], acceptancePolicy: designAcceptancePolicy,
       ...(this.deps.handoff ? { handoffPolicy: designHandoffPolicy, handoffCaseLimit: designHandoffCaseLimit } : {}),
       requirements: visibleRequirements(state),
-      ...(state.systems.size ? { systems: structuredClone([...state.systems.values()]) } : {}),
+      ...(state.systems.size ? { systems: visibleSystems(state) } : {}),
       designs: [...state.designs.values()].map(entry => {
         const latest = entry.versions.at(-1)!;
         return { designId: entry.id, designKey: entry.designKey, title: latest.title, latestVersion: latest.version,

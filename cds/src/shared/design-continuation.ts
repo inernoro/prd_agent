@@ -119,6 +119,7 @@ export function designContinuation(entry: DesignEntry, view: DesignControlView, 
   return {
     designId: entry.id, title: latest.title, designKey: entry.designKey,
     latestVersion: latest.version, baselineVersion: entry.frozen, targetVersion: target,
+    archiveAvailable: true,
     implementedVersion: entry.implementedVersion ?? null,
     signoffText: entry.implementedVersion === undefined ? '尚未签收' : `最近签收 V${entry.implementedVersion}`,
     goals: (active ?? latest).goals?.map(g => ({ goal: g.goal, doneWhen: g.doneWhen })),
