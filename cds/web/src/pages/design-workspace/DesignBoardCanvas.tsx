@@ -200,6 +200,9 @@ interface SavedBoardCamera {
   zoom: number;
 }
 
+const MIN_CANVAS_ZOOM = 0.05;
+const MAX_CANVAS_ZOOM = 2;
+
 function readSavedBoardCamera(projectId: string, boardId: string): SavedBoardCamera | null {
   try {
     if (typeof window !== 'undefined' && window.localStorage && projectId && boardId) {
@@ -213,7 +216,7 @@ function readSavedBoardCamera(projectId: string, boardId: string): SavedBoardCam
         Number.isFinite(parsed.y) &&
         typeof parsed.zoom === 'number' &&
         Number.isFinite(parsed.zoom) &&
-        parsed.zoom >= 0.1 &&
+        parsed.zoom >= MIN_CANVAS_ZOOM &&
         parsed.zoom <= 2.5
       ) {
         return { x: parsed.x, y: parsed.y, zoom: parsed.zoom };
@@ -482,8 +485,6 @@ function resolveBoardNoteById(board: DesignBoardEntry, noteId?: string): DesignB
 }
 
 const BOARD_HINT = '可直接点击画面内部按钮交互 · 支持键盘方向键切帧 · Esc 退出回 2D 画板';
-const MIN_CANVAS_ZOOM = 0.12;
-const MAX_CANVAS_ZOOM = 2;
 
 function computeAdaptiveGridStep(z: number): number {
   let step = 24 * z;
@@ -1432,10 +1433,11 @@ export function DesignBoardCanvas({
       let maxY = -Infinity;
       const frameFooterH = embedMode ? 40 : 74;
       for (const f of frames) {
+        const headerOffset = f.width >= 720 ? 236 : 168;
         minX = Math.min(minX, f.x);
         minY = Math.min(minY, f.y);
         maxX = Math.max(maxX, f.x + f.width);
-        maxY = Math.max(maxY, f.y + f.height + frameFooterH);
+        maxY = Math.max(maxY, f.y + headerOffset + f.height + frameFooterH);
       }
       if (notesVisibleRef.current) {
         for (const n of notes ?? []) {

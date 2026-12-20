@@ -230,6 +230,7 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
     shell,
     config,
     githubApp: githubApp || undefined,
+    serverEventLogStore,
     runPushRules,
   });
 
@@ -439,14 +440,16 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
         installation?: { account?: { login?: string } };
         ref?: string;
         head_commit?: { id?: string; message?: string };
+        workflow_run?: GitHubWorkflowRunEvent['workflow_run'];
         after?: string;
         pull_request?: { head?: { sha?: string; ref?: string }; title?: string };
         sender?: { login?: string; avatar_url?: string };
       };
       outcome.repoFullName = p.repository?.full_name;
       outcome.githubOwner = ownerFromRepoFullName(p.repository?.full_name) || p.installation?.account?.login;
-      outcome.ref = p.ref || p.pull_request?.head?.ref;
-      const sha = p.head_commit?.id || p.after || p.pull_request?.head?.sha;
+      const run = eventName === 'workflow_run' ? p.workflow_run : undefined;
+      outcome.ref = p.ref || p.pull_request?.head?.ref || (run?.head_branch ? `refs/heads/${run.head_branch}` : undefined);
+      const sha = p.head_commit?.id || p.after || p.pull_request?.head?.sha || run?.head_sha;
       outcome.commitSha = sha ? sha.slice(0, 7) : undefined;
       outcome.commitMessage = (p.head_commit?.message || p.pull_request?.title || '').slice(0, 200);
       outcome.actor = p.sender?.login;
