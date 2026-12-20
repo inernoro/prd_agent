@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MongoDB.Driver;
+using PrdAgent.Api.Services.BackgroundTasks;
 using PrdAgent.Api.Services.Emergence;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Database;
@@ -43,19 +44,31 @@ public sealed class LivePreviewController(MongoDbContext db) : ControllerBase
     }, ct);
 
     [HttpPost("{id}/ideas")]
-    public Task<IActionResult> Post(string id, [FromBody] EmergenceLiveController.Submission data, CancellationToken ct) =>
-        Write(id, (r, guest) => Guid.TryParse(data.ClientId, out var key) ?
-            r.Post(guest, key.ToString("N"), data.Text.Trim(), data.Role, data.IsPublic) : "这次发言没有送达，请重试。", ct);
+    public Task<IActionResult> Post(string id, [FromBody] EmergenceLiveController.Submission data, CancellationToken ct)
+    {
+        // 仅在业务校验和额度通过后签发，版本冲突重试沿用同一次授权。
+        string? permit = null;
+        return Write(id, (r, guest) => Guid.TryParse(data.ClientId, out var key) ?
+            r.Post(guest, key.ToString("N"), data.Text.Trim(), data.Role, data.IsPublic) : "这次发言没有送达，请重试。", ct,
+            async room =>
+            {
+                if (!data.IsPublic) return;
+                permit ??= (await HttpContext.RequestServices.GetRequiredService<TaskAdmissionService>()
+                    .AdmitLiveGuestAsync(HttpContext, id, ct)).PermitId;
+                room.Ideas[^1].TaskPermitId = permit;
+            });
+    }
 
     [HttpPost("{id}/react")]
     public Task<IActionResult> React(string id, [FromBody] EmergenceLiveController.Reaction data, CancellationToken ct) =>
         Write(id, (r, guest) => data.Action is "note" or "echo" && Guid.TryParse(data.ClientId, out var key) ?
             r.React(guest, key.ToString("N"), data.IdeaId, data.Action, data.Text?.Trim() ?? "") : "请登录 MAP 后再接手。", ct);
 
-    private async Task<IActionResult> Write(string id, Func<EmergenceLiveRoom, string, string?> change, CancellationToken ct)
+    private async Task<IActionResult> Write(string id, Func<EmergenceLiveRoom, string, string?> change, CancellationToken ct,
+        Func<EmergenceLiveRoom, Task>? beforeSave = null)
     {
         if (Visitor(HttpContext, id) is not { } visitor) return Bad("无法保留本次入场，请允许浏览器使用 Cookie，重新扫码。");
-        var (view, error) = await UpdateAsync(db, id, visitor, null, room => change(room, visitor), ct);
+        var (view, error) = await UpdateAsync(db, id, visitor, null, room => change(room, visitor), ct, beforeSave);
         return error != null ? Bad(error) : view == null ? Missing() : Done(view);
     }
 }

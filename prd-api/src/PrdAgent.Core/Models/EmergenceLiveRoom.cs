@@ -210,6 +210,7 @@ public sealed class EmergenceLiveRoom
 
 public sealed class LiveIdea
 {
+    public string? TaskPermitId { get; set; }
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Actor { get; set; } = "";
     public string Text { get; set; } = "";
@@ -222,6 +223,7 @@ public sealed class LiveIdea
 
 public sealed class LiveTake
 {
+    public string? TaskPermitId { get; set; }
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Actor { get; set; } = "";
     public string Words { get; set; } = "";

@@ -38,7 +38,7 @@ public sealed class EmergenceLiveWorkerTests
         Assert.True(request.Stream);
         Assert.True(request.IncludeThinking);
         Assert.Equal(job.RequestId, request.Context?.RunId);
-        Assert.Equal(room.OwnerId, request.Context?.UserId);
+        Assert.Equal(take ? "somebody" : "guest-user", request.Context?.UserId);
         Assert.False(request.RequestBody!.ContainsKey("temperature"));
         var prompt = request.RequestBody["messages"]![1]!["content"]!.GetValue<string>();
         using var data = JsonDocument.Parse(prompt);
@@ -51,6 +51,26 @@ public sealed class EmergenceLiveWorkerTests
         Assert.DoesNotContain("guest-user", prompt);
         Assert.DoesNotContain(room.OwnerId, prompt);
         foreach (var idea in room.Ideas) Assert.DoesNotContain(idea.Id, prompt);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OnlyUsesCurrentPublicBatchOrTakerPermitAndNeverExposesIt(bool take)
+    {
+        var (room, job) = Begin(take);
+        room.Ideas[0].TaskPermitId = "permit-private";
+        room.Ideas[^1].TaskPermitId = "permit-public";
+        if (take) room.CurrentTake()!.TaskPermitId = "permit-take";
+        room.Post("late", "5", "新想法", "teach", true);
+        room.Ideas[^1].TaskPermitId = "permit-late";
+        var source = EmergenceLiveWorker.Source(room, job);
+        Assert.Equal(take ? "somebody" : "guest-user", source.Actor);
+        Assert.Equal(take ? "permit-take" : "permit-public", source.Permit);
+        Assert.DoesNotContain("permit-", JsonSerializer.Serialize(room.View("somebody", false)));
+        Assert.DoesNotContain("permit-", JsonSerializer.Serialize(room.View("", true)));
+        room.Interrupt();
+        Assert.Throws<InvalidDataException>(() => EmergenceLiveWorker.Source(room, job));
     }
 
     [Fact]

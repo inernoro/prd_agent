@@ -8,7 +8,7 @@ html:has(.live-join), body:has(.live-join) { overflow: hidden; overscroll-behavi
   --lj-oat: hsl(35 57% 87%);
   --lj-book: Georgia, 'STSong', 'Noto Serif SC', 'Songti SC', SimSun, serif;
   position: fixed; inset: 0; z-index: 100; isolation: isolate; overflow: hidden;
-  background: var(--app-paper-grain), radial-gradient(ellipse at 36% 42%, var(--lj-sheet), transparent 77%), var(--lj-oat);
+  background: var(--app-paper-grain, none), radial-gradient(ellipse at 36% 42%, var(--lj-sheet), transparent 77%), var(--lj-oat);
   color: var(--lj-ink); color-scheme: light; font-size: 15px; line-height: 1.55;
 }
 .live-join-body {

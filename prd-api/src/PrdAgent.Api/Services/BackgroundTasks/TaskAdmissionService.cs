@@ -89,6 +89,19 @@ public sealed class TaskAdmissionService(LlmGatewayDataContext data, IConfigurat
             $"verified-integration:{credentialReference}", intent, http, ct);
     }
 
+    /// <summary>业务层先核对有效邀请及本场额度。身份只取当前会场的访客，不借用登录用户或房主。</summary>
+    internal async Task<TaskExecutionIdentity> AdmitLiveGuestAsync(HttpContext http, string roomId, CancellationToken ct)
+    {
+        var action = http.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
+        var policy = action is null ? null : TaskAdmissionPolicies.Find(action.ControllerTypeInfo.FullName!, action.ActionName);
+        if (policy?.Timing != TaskAdmissionTiming.VerifiedLiveGuest ||
+            !Emergence.LivePreviewAccess.ValidId(roomId) ||
+            Emergence.LivePreviewAccess.Visitor(http, roomId) is not { } actor)
+            throw new TaskExecutionAdmissionException("TASK_TRIGGER_IDENTITY_MISSING", "当前入场信息已失效，请重新扫码。");
+        var intent = await TaskBusinessIntent.ResolveAsync(http, policy.Operation, TaskExecutionOrigins.Agent, true, ct);
+        return await IssueAsync(policy, actor, TaskExecutionOrigins.Agent, $"verified-integration:live:{actor}", intent, http, ct);
+    }
+
     /// <summary>平台调度每次只签发一个具体任务，后台服务启动授权不是付费通票。</summary>
     public Task<TaskExecutionIdentity> AdmitScheduledTaskAsync(
         string worker, string taskId, string subjectUserId, CancellationToken ct)

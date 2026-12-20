@@ -168,6 +168,15 @@ public class BackgroundTaskAdmissionTests
     }
 
     [Fact]
+    public void LivePreview_IsAUserRunConsumerForExplicitAudienceSubmissions()
+    {
+        var registry = new BackgroundTaskAdmissionRegistry(Configuration(grant: false, preview: true));
+        var decision = registry.Check(typeof(PrdAgent.Api.Services.Emergence.EmergenceLiveWorker));
+        decision.Kind.ShouldBe(BackgroundTaskKind.UserRunConsumer);
+        decision.Allowed.ShouldBeTrue();
+    }
+
+    [Fact]
     public void ConsumptionNotification_HasStableDedupKeyAndExplainsPreUpstreamBlock()
     {
         var alert = new BsonDocument

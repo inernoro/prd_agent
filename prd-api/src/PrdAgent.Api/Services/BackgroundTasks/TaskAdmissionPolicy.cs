@@ -6,6 +6,7 @@ public enum TaskAdmissionTiming
 {
     Middleware,
     AuthenticatedPaidBranch,
+    VerifiedLiveGuest,
 }
 
 public sealed record TaskAdmissionPolicy(string Operation, IReadOnlyList<string> AppCallers,
@@ -120,6 +121,15 @@ public static class TaskAdmissionPolicies
             new[] { AppCallerRegistry.MarketplaceSkill.Summary }, false, 128,
             timing: TaskAdmissionTiming.AuthenticatedPaidBranch);
         Add("EmergenceController", "CreateRun", new[] { "emergence-explorer." });
+        // 仅限本次主动发言 / 接手。扫码、投屏、回看、私存和听写预检均不领取许可。
+        Register("LivePreviewController", "Post", [AppCallerRegistry.EmergenceExplorer.Explore.Chat],
+            false, 2, 2, timing: TaskAdmissionTiming.VerifiedLiveGuest);
+        Register("LiveGuestDictationController", "Dictate", [AppCallerRegistry.EmergenceExplorer.LiveDictation.Audio],
+            false, 1, 1, timing: TaskAdmissionTiming.VerifiedLiveGuest);
+        Register("LiveDictationController", "Dictate", [AppCallerRegistry.EmergenceExplorer.LiveDictation.Audio],
+            false, 1, 1, timing: TaskAdmissionTiming.AuthenticatedPaidBranch);
+        Register("EmergenceLiveController", "TakePreview", [AppCallerRegistry.EmergenceExplorer.Explore.Chat],
+            false, 1, 1, timing: TaskAdmissionTiming.AuthenticatedPaidBranch);
         Add("BookshelfController", "StreamDigest", new[] { "prd-agent.bookshelf." });
         Add("TaskTreeController", "ExtractNode", new[] { "task-tree-agent." });
         Add("ActiveTasksImportController", "SplitStream", new[] { "active-tasks." });

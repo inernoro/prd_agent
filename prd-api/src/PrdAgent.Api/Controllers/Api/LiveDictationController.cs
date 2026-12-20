@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using MongoDB.Driver;
 using PrdAgent.Api.Extensions;
 using PrdAgent.Api.Services;
+using PrdAgent.Api.Services.BackgroundTasks;
 using PrdAgent.Api.Services.Emergence;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.LlmGateway;
@@ -35,6 +36,8 @@ public sealed class LiveDictationController(IConfiguration config, ILlmGateway g
         var user = this.GetRequiredUserId();
         // 保留旧本地听写客户端。网关只接受当前工作区会场的有效真人账号。
         if (body.Mode == "map" && !await CanRecord(user, body.RoomId, ct)) return Unavailable();
+        using var execution = body.Mode != "map" ? null : TaskExecutionContext.Enter(
+            await HttpContext.RequestServices.GetRequiredService<TaskAdmissionService>().AdmitAuthenticatedPaidBranchAsync(HttpContext, ct));
         return await TranscribeAsync(body, user, ct);
     }
 
@@ -72,6 +75,8 @@ public sealed class LiveGuestDictationController(IConfiguration config, ILlmGate
         if (ValidateClip(body) is { } invalid) return invalid;
         var user = await LivePreviewAccess.AllowSpeechAsync(db, roomId, HttpContext, ct);
         if (string.IsNullOrWhiteSpace(user)) return Unavailable();
+        using var execution = body.Mode != "map" ? null : TaskExecutionContext.Enter(
+            await HttpContext.RequestServices.GetRequiredService<TaskAdmissionService>().AdmitLiveGuestAsync(HttpContext, roomId, ct));
         return await TranscribeAsync(body, user, ct);
     }
 }

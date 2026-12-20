@@ -118,7 +118,9 @@ public sealed class BackgroundTaskAdmissionRegistry
             typeof(TranscriptRunWorker), typeof(DocumentStoreAgentWorker),
             typeof(DocumentRecordingArchiveWorker), typeof(ShortVideoMaterialWorker),
             typeof(InfraAgentRuntimeWorker), typeof(InfraAgentSessionCleanupWorker), typeof(ChatAgentTurnWorker),
-            typeof(Emergence.EmergenceRunWorker));
+            typeof(Emergence.EmergenceRunWorker),
+            // 只消费当前预演版本中用户主动公开的发言、已登录者主动发起的接手。
+            typeof(Emergence.EmergenceLiveWorker));
         Add(BackgroundTaskKind.SharedAutomatic,
             typeof(TapdModelAdvisoryWorker),
             typeof(ProductAgent.ProductScheduledNotificationWorker),

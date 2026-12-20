@@ -100,7 +100,8 @@ public static class LivePreviewAccess
     }
 
     internal static async Task<(LiveView? View, string? Error)> UpdateAsync(MongoDbContext db, string id, string guest,
-        string? member, Func<EmergenceLiveRoom, string?> change, CancellationToken ct)
+        string? member, Func<EmergenceLiveRoom, string?> change, CancellationToken ct,
+        Func<EmergenceLiveRoom, Task>? beforeSave = null)
     {
         if (Scope is not { } scope || !ValidId(id)) return (null, null);
         var rooms = Rooms(db);
@@ -114,6 +115,7 @@ public static class LivePreviewAccess
             if (error != null) return (null, error);
             if (room.Ideas.Count > 60 || room.Submissions.Count > 300)
                 return (null, "本次预演的名额已用完，仍可回看已公开的想法。");
+            if (room.Version != version && beforeSave != null) await beforeSave(room);
             if (room.Version == version || (await rooms.ReplaceOneAsync(filter & F.Eq(r => r.Version, version),
                     room, cancellationToken: ct)).MatchedCount == 1)
                 return (room.View(member ?? guest, false, guest), null);

@@ -29,7 +29,7 @@ async function request<T>(roomId: string | undefined, guest: boolean, signal: Ab
   try {
     const response = await fetch(api.emergence.live.guestDictation(roomId), {
       method, mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
-      headers: { 'X-Live-Intent': 'join', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      headers: { 'X-Live-Intent': 'join', ...(body ? { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() } : {}) },
       body: body ? JSON.stringify(body) : undefined,
       signal: timeout.signal,
     });

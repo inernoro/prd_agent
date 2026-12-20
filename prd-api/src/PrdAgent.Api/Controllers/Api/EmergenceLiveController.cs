@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using PrdAgent.Api.Extensions;
+using PrdAgent.Api.Services.BackgroundTasks;
 using PrdAgent.Api.Services.Emergence;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Security;
@@ -65,12 +66,18 @@ public sealed class EmergenceLiveController(MongoDbContext db, IConfiguration co
     {
         if (!Guid.TryParse(input.ClientId, out var key) || input.Action != "take" ||
             LivePreviewAccess.Visitor(HttpContext, id) is not { } guest || !await Human()) return Missing();
+        string? permit = null;
         var (view, error) = await LivePreviewAccess.UpdateAsync(db, id, guest, Me, room =>
         {
             if (room.Ideas.Any(i => i.Id == input.IdeaId && i.Actor == guest))
                 return "请选择另一位参与者的公开想法。";
             return room.React(Me, key.ToString("N"), input.IdeaId, "take", input.Text?.Trim() ?? "");
-        }, ct);
+        }, ct, async room =>
+        {
+            permit ??= (await HttpContext.RequestServices.GetRequiredService<TaskAdmissionService>()
+                .AdmitAuthenticatedPaidBranchAsync(HttpContext, ct)).PermitId;
+            room.Ideas.Single(i => i.Id == input.IdeaId).Takes[^1].TaskPermitId = permit;
+        });
         return error != null ? Bad(error) : view == null ? Missing() : Done(view);
     }
 

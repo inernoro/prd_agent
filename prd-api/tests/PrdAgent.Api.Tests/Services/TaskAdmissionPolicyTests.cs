@@ -12,6 +12,25 @@ namespace PrdAgent.Api.Tests.Services;
 
 public sealed class TaskAdmissionPolicyTests
 {
+    [Fact]
+    public void GuestPreview_OnlyTwoExplicitActionsAndNoDelegation()
+    {
+        const string api = "PrdAgent.Api.Controllers.Api.";
+        var policies = TaskAdmissionPolicies.Operations.Select(operation =>
+        {
+            var dot = operation.LastIndexOf('.');
+            return TaskAdmissionPolicies.Find(operation[..dot], operation[(dot + 1)..])!;
+        }).Where(p => p.Timing == TaskAdmissionTiming.VerifiedLiveGuest).ToDictionary(p => p.Operation);
+        Assert.Equal(2, policies.Count);
+        var post = policies[api + "LivePreviewController.Post"];
+        var speech = policies[api + "LiveGuestDictationController.Dictate"];
+        Assert.All(policies.Values, p => Assert.False(p.AllowDelegatedSubjects));
+        Assert.Equal(AppCallerRegistry.EmergenceExplorer.Explore.Chat, Assert.Single(post.AppCallers));
+        Assert.Equal(AppCallerRegistry.EmergenceExplorer.LiveDictation.Audio, Assert.Single(speech.AppCallers));
+        Assert.Equal(2, post.AgentMaxCalls);
+        Assert.Equal(1, speech.AgentMaxCalls);
+    }
+
     [Theory]
     [InlineData("CreateQuickCreationRun")]
     [InlineData("RetryQuickCreationRun")]
@@ -142,6 +161,8 @@ public sealed class TaskAdmissionPolicyTests
             "PrdAgent.Api.Controllers.Api.DefectAgentController.StreamScores",
             "PrdAgent.Api.Controllers.Api.ReviewAgentController.StreamReviewResult",
             "PrdAgent.Api.Controllers.Api.MarketplaceSkillsController.Upload",
+            "PrdAgent.Api.Controllers.Api.LiveDictationController.Dictate",
+            "PrdAgent.Api.Controllers.Api.EmergenceLiveController.TakePreview",
         }, onDemand);
         // 上传与重置评审仅处理普通数据，不能在模型调用之前要求治理库可用。
         Assert.Null(TaskAdmissionPolicies.Find("PrdAgent.Api.Controllers.Api.ReviewAgentController", "CreateSubmission"));

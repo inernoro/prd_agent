@@ -7,6 +7,7 @@ using PrdAgent.Api.Controllers.Api;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
+using PrdAgent.Core.Security;
 using PrdAgent.Infrastructure.Database;
 
 namespace PrdAgent.Api.Services.Emergence;
@@ -65,16 +66,21 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
         try
         {
             using var services = scopes.CreateScope();
+            var (actor, permit) = Source(room, job);
+            if (string.IsNullOrWhiteSpace(permit)) throw new InvalidOperationException("Missing live task permit");
+            var coordinator = services.ServiceProvider.GetRequiredService<ITaskExecutionCoordinator>();
+            await using var lease = await coordinator.AcquireAsync(permit, job.RequestId, ct);
+            using var identity = TaskExecutionContext.Enter(lease.Identity);
             var gateway = services.ServiceProvider.GetRequiredService<ILlmGateway>();
             var context = services.ServiceProvider.GetRequiredService<ILLMRequestContextAccessor>();
             var request = BuildRequest(room, job);
             using var trace = context.BeginScope(new LlmRequestContext(
-                RequestId: job.RequestId, GroupId: null, SessionId: room.Id, UserId: room.OwnerId,
+                RequestId: job.RequestId, GroupId: null, SessionId: room.Id, UserId: actor,
                 ViewRole: null, DocumentChars: null, DocumentHash: null,
                 SystemPromptRedacted: $"[emergence:live:{job.Step}]", RequestType: "chat",
                 AppCallerCode: request.AppCallerCode, RunId: job.RequestId));
             // 即使上游长时间无字节，也在租约内结束这次调用。
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct, lease.LostToken);
             timeout.CancelAfter(EmergenceLiveRoom.Lease - TimeSpan.FromSeconds(20));
             var answer = await ReadAnswerAsync(gateway.StreamAsync(request, timeout.Token), job, async phase =>
             {
@@ -87,14 +93,15 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
                     latest.Changed(changed);
                 }, timeout.Token);
                 return refreshed != null;
-            }, timeout.Token);
+            }, timeout.Token, code => logger.LogWarning("Live preview {RequestId} gateway error {Code}", job.RequestId, code));
             if (answer == null) return true;
+            timeout.Token.ThrowIfCancellationRequested();
             completed = await UpdateAsync(scope, job, latest => Apply(latest, job, answer), ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             logger.LogWarning("Live preview {RequestId} step {Step} failed ({Category})",
-                job.RequestId, job.Step, ex.GetType().Name);
+                job.RequestId, job.Step, ex is TaskExecutionAdmissionException failure ? failure.Code : ex.GetType().Name);
             await UpdateAsync(scope, job, latest => latest.Interrupt(), ct);
             return true;
         }
@@ -131,6 +138,21 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
         return null;
     }
 
+    // 只使用本批次最后一次明确公开提交或接手的许可，后续到达的发言不替换在途任务身份。
+    internal static (string Actor, string? Permit) Source(EmergenceLiveRoom room, LiveWork job)
+    {
+        if (room.Execution?.RequestId != job.RequestId || room.Execution.Step != job.Step)
+            throw new InvalidDataException();
+        if (job.Step == "take")
+        {
+            var take = room.CurrentTake() ?? throw new InvalidDataException();
+            return (take.Actor, take.TaskPermitId);
+        }
+        var id = room.Execution.Inputs[^1];
+        var idea = room.Ideas.Single(i => i.IsPublic && i.Id == id);
+        return (idea.Actor, idea.TaskPermitId);
+    }
+
     internal static GatewayRequest BuildRequest(EmergenceLiveRoom room, LiveWork job)
     {
         if (job.Ideas.Count is 0 or > MaxIdeas || !Owns(room, job, DateTime.UtcNow) ||
@@ -164,13 +186,13 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
         };
         return EmergenceRunner.BuildRequest(new EmergenceRun
         {
-            Id = job.RequestId, OwnerId = room.OwnerId, Prompt = job.Step == "classify" ? "整理现场公开想法" : "接手现场想法"
+            Id = job.RequestId, OwnerId = Source(room, job).Actor, Prompt = job.Step == "classify" ? "整理现场公开想法" : "接手现场想法"
         }, messages, AppCallerRegistry.EmergenceExplorer.Explore.Chat);
     }
 
     // 公共大屏只接收真实阶段和计数，不广播思考原文、未校验的 JSON 或供应商错误。
     internal static async Task<string?> ReadAnswerAsync(IAsyncEnumerable<GatewayStreamChunk> stream,
-        LiveWork job, Func<string, Task<bool>> progress, CancellationToken ct)
+        LiveWork job, Func<string, Task<bool>> progress, CancellationToken ct, Action<string>? onError = null)
     {
         var text = new StringBuilder();
         var task = job.Step == "classify" ? $"正在整理 {job.Ideas.Count} 条公开想法" : "正在构思三个方向";
@@ -201,6 +223,11 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
                     done = true;
                     status = job.Step == "classify" ? "正在核对每条想法的归属" : "正在核对三个方向";
                     break;
+                case GatewayChunkType.Error:
+                    var code = chunk.ErrorCode;
+                    onError?.Invoke(code is { Length: > 0 and <= 80 } && code.All(c => char.IsAsciiLetterOrDigit(c) || c == '_')
+                        ? code : "UNCLASSIFIED");
+                    throw new InvalidDataException();
                 default:
                     throw new InvalidDataException();
             }
