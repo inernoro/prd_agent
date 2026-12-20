@@ -7,6 +7,7 @@ import { useNavigate } from 'react-router-dom';
 import { getHealth } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { resolveMapHomeHref, usePlatformMapHome } from '@/lib/mapNavigation';
+import { getRuntimeBasePath } from '@/lib/runtimeBase';
 
 const MAP_SSO_CODE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
@@ -22,7 +23,7 @@ export function takeSafeMapReturnTo(search: string): string {
     const code = char.charCodeAt(0);
     return code <= 31 || code === 127;
   });
-  if (!value || value.length > 512 || !value.startsWith('/') || value.startsWith('//') || hasControlCharacter) return '/';
+  if (!value || value.length > 512 || !value.startsWith('/') || value.startsWith('//') || value.includes('\\') || hasControlCharacter) return '/';
   return value;
 }
 
@@ -32,6 +33,7 @@ export function MapSsoPage() {
   usePlatformMapHome();
   const navigate = useNavigate();
   const [code] = useState(readMapSsoCode);
+  const [viaCds] = useState(() => new URLSearchParams(window.location.search).get('via') === 'cds');
   const [returnTo] = useState(() => takeSafeMapReturnTo(window.location.search));
   const [error, setError] = useState<string | null>(null);
   const exchange = useRef<ReturnType<typeof loginWithMapCode> | null>(null);
@@ -41,7 +43,7 @@ export function MapSsoPage() {
   useEffect(() => {
     let active = true;
     if (!code) {
-      setError('登录链接无效或已过期，请从 MAP 重新打开模型网关。');
+      setError(viaCds ? '登录链接已失效，请重新发起一键登录。' : '登录链接无效或已过期，请从 MAP 重新打开模型网关。');
       return () => { active = false; };
     }
 
@@ -55,20 +57,22 @@ export function MapSsoPage() {
         navigate(destination, { replace: true });
         return;
       }
-      setError('安全登录未完成。一次性链接可能已使用或已过期，请从 MAP 重新打开。');
+      setError(viaCds ? '网关未能确认此次登录，请检查账号权限后重试。' : '安全登录未完成。一次性链接可能已使用或已过期，请从 MAP 重新打开。');
     }).catch(() => {
-      if (active) setError('暂时无法完成安全登录，请返回 MAP 后重试。');
+      if (active) setError(viaCds ? '暂时无法连接网关，请稍后重试。' : '暂时无法完成安全登录，请返回 MAP 后重试。');
     });
     return () => { active = false; };
-  }, [code, loginWithMapCode, navigate, returnTo]);
+  }, [code, loginWithMapCode, navigate, returnTo, viaCds]);
 
   return (
     <main className="gateway-entry cinema-login gateway-login" data-phase={error ? 'idle' : 'verifying'}>
       <ConsciousnessScene stillLogin />
       <section className="cinema-login-center gateway-sso-copy" aria-labelledby="map-sso-title">
-        <h1 id="map-sso-title">{error ? '需要重新发起安全登录' : '正在从 MAP 安全登录'}</h1>
+        <h1 id="map-sso-title">{error ? '需要重新发起安全登录' : viaCds ? '正在登录模型网关' : '正在从 MAP 安全登录'}</h1>
         <p role={error ? 'alert' : 'status'}>{error ?? '正在验证账号…'}</p>
-        {error && <a href={resolveMapHomeHref()}><ArrowLeft size={16} />返回 MAP 重新打开</a>}
+        {error && (viaCds
+          ? <a href={getRuntimeBasePath() + '/login'}><ArrowLeft size={16} />返回网关登录</a>
+          : <a href={resolveMapHomeHref()}><ArrowLeft size={16} />返回 MAP 重新打开</a>)}
       </section>
     </main>
   );

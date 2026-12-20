@@ -44,6 +44,96 @@ public sealed class CdsSsoTests
         return config;
     }
 
+    private static CdsSsoController GatewayController(IConfiguration config)
+    {
+        var settings = CdsSsoSettings.Read(config);
+        var factory = new Mock<IHttpClientFactory>();
+        factory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(() => new HttpClient(new FixtureHandler(r =>
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(
+                r.RequestUri!.AbsolutePath.EndsWith("/jwks", StringComparison.Ordinal) ? "{\"keys\":[]}" :
+                JsonSerializer.Serialize(new { issuer = Issuer, authorization_endpoint = Issuer + "/auth",
+                    token_endpoint = Issuer + "/token", userinfo_endpoint = Issuer + "/me", jwks_uri = Issuer + "/jwks" })) })));
+        var context = new DefaultHttpContext();
+        context.Request.Host = new HostString("one.shared.test");
+        context.Request.Scheme = "https";
+        context.Request.Headers.Origin = "https://gateway.shared.test";
+        return new CdsSsoController(settings, new CdsSsoClient(settings, factory.Object), null!,
+            new EphemeralDataProtectionProvider(), null!, null!, null!, config, NullLogger<CdsSsoController>.Instance)
+            { ControllerContext = new() { HttpContext = context } };
+    }
+
+    private static IConfiguration GatewayPreview()
+    {
+        var config = Preview("one");
+        config["CDS_PREVIEW_URL"] = "https://one.shared.test";
+        config["CDS_CONSOLE_URL"] = "https://gateway.shared.test";
+        return config;
+    }
+
+    [Fact]
+    public async Task GatewayOnlyAcceptsTheExplicitPreviewPair()
+    {
+        foreach (var (key, value) in new[] {
+            ("CDS_PREVIEW_SSO_TRUST_GATEWAY", "0"), ("CDS_PREVIEW_URL", "https://two.shared.test"),
+            ("CDS_CONSOLE_URL", ""), ("CDS_CONSOLE_URL", "http://gateway.shared.test"),
+            ("CDS_CONSOLE_URL", "https://cds.shared.test"), ("CDS_CONSOLE_URL", "https://gateway.shared.test/login"),
+            ("CdsSso:ClientId", "cds-site:project:map") })
+        {
+            var config = GatewayPreview();
+            config[key] = value;
+            var invalid = GatewayController(config);
+            Assert.IsType<NotFoundResult>(invalid.GatewayStatus());
+            Assert.IsType<NotFoundResult>(await invalid.StartGateway("/", default));
+        }
+        var controller = GatewayController(GatewayPreview());
+        foreach (var origin in new[] { "", "null", "https://gateway.shared.test.example", "https://two.shared.test" })
+        {
+            controller.Request.Headers.Origin = origin;
+            var result = await controller.StartGateway("/", default);
+            Assert.Equal(403, Assert.IsType<StatusCodeResult>(result).StatusCode);
+            Assert.False(controller.Response.Headers.ContainsKey("Set-Cookie"));
+        }
+        controller.Request.Host = new HostString("two.shared.test");
+        Assert.IsType<NotFoundResult>(controller.GatewayStatus());
+    }
+
+    [Fact]
+    public async Task GatewayUsesIndependentFlowCookieAndReturnsToConsoleOnFailure()
+    {
+        var controller = GatewayController(GatewayPreview());
+        var hint = Assert.IsType<ContentResult>(controller.GatewayStatus()).Content;
+        Assert.Contains("bindingCheck=live", hint);
+        Assert.Contains("frame-ancestors https://gateway.shared.test;", controller.Response.Headers.ContentSecurityPolicy.ToString());
+        Assert.DoesNotContain("ticket", hint);
+        var start = Assert.IsType<RedirectResult>(await controller.StartGateway("/usage", default));
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri(start.Url).Query);
+        Assert.Equal("https://one.shared.test/api/v1/auth/cds/callback", query["redirect_uri"].ToString());
+        Assert.Equal("S256", query["code_challenge_method"].ToString());
+        Assert.Equal("cds-current-account", query["login_hint"].ToString());
+        var cookie = Assert.Single(controller.Response.Headers.SetCookie)!;
+        Assert.StartsWith("__Host-map-cds-gateway-flow=", cookie);
+        Assert.Contains("httponly", cookie.ToLowerInvariant());
+        Assert.Contains("secure", cookie.ToLowerInvariant());
+        controller.Request.Headers.Cookie = cookie.Split(';')[0];
+        var state = query["state"].ToString();
+        var stale = Assert.IsType<RedirectResult>(await controller.Callback(state[..^1] + "!", null, "access_denied", default));
+        Assert.Equal("https://gateway.shared.test/login?cdsSso=expired", stale.Url);
+        var cancel = Assert.IsType<RedirectResult>(await controller.Callback(state, null, "access_denied", default));
+        Assert.Equal("https://gateway.shared.test/login?cdsSso=cancelled", cancel.Url);
+        Assert.DoesNotContain("__Host-map-cds-ready", controller.Response.Headers.SetCookie.ToString());
+    }
+
+    [Theory]
+    [InlineData("/logs?requestId=sample", "/logs?requestId=sample")]
+    [InlineData("https://other.test/", "/")]
+    [InlineData("//other.test/", "/")]
+    [InlineData("/%2fother.test", "/")]
+    [InlineData("/logs/../auth/map", "/")]
+    [InlineData("/auth/map?via=cds", "/")]
+    [InlineData("/login", "/")]
+    public void GatewayReturnStaysInsideTheConsole(string path, string expected) =>
+        Assert.Equal(expected, CdsSsoController.GatewayDestination(path));
+
     [Fact]
     public void PreviewSharesOnlyBindingScopeWithinProjectIssuerAndDatabase()
     {
