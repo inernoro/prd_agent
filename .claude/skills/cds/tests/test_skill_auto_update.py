@@ -110,7 +110,11 @@ def site(tmp_path, monkeypatch):
             elif self.path == "/api/projects":
                 data = b'{"projects":[{"id":"project-a"}]}'
             elif self.path == "/api/projects/project-a":
-                data = json.dumps({"id": "project-a", "gitRepoUrl": state.repo}).encode()
+                reply = {"id": "project-a", "gitRepoUrl": state.repo}
+                if state.protocol == up.PROTOCOL and self.headers.get("X-CdsCli-Version") == "0.27.25":
+                    reply["skillMaintenance"] = {"kind": "cds.bound-project.v1", "discovery": up.DISCOVERY,
+                                                 "scope": "current-binding"}
+                data = json.dumps(reply).encode()
             else:
                 status, data = 404, b"{}"
             self.send_response(status)
@@ -311,7 +315,7 @@ def test_existing_v1_runtime_migrates_through_project_read_without_changing_the_
     assert (early.base / up.CLI).read_bytes() == early.old
 
 
-# The shipped CLI files are data only. Never execute a historical installer.
+# Only the pinned replay below executes historical code, with fixture credentials and a loopback server.
 HISTORY = os.environ.get("CDS_RECOVERY_FIXTURES")
 
 
@@ -323,18 +327,179 @@ def releases():
         ("before", "6f6c79bc500ef742772576e72a9ee60e3ab4ec85", up.CLI),
         ("old-receipt", "6f6c79bc500ef742772576e72a9ee60e3ab4ec85", up.RECEIPT),
         ("launcher", "767f6e974325d54d3e6b3c042ca6a829296cdb40", up.CLI),
+        ("old-helper", "767f6e974325d54d3e6b3c042ca6a829296cdb40", up.HELPER),
+        ("old-fresh", "767f6e974325d54d3e6b3c042ca6a829296cdb40", FRESH),
         ("new-receipt", "767f6e974325d54d3e6b3c042ca6a829296cdb40", up.RECEIPT),
     ):
         fixtures[key] = ((Path(HISTORY) / key).read_bytes() if HISTORY else subprocess.check_output(
             ["git", "-C", str(SOURCE), "show", f"{rev}:.claude/skills/{name}"]))
     assert up.EARLY_CLI[up.digest(fixtures["early"])] == "0.16.0"
     assert up.digest(fixtures["launcher"]) == up.V25_ENTRY
+    assert up.digest(fixtures["old-helper"]) == "3d6a151d845cf1976b7b2c88a7edb2e56448f67ec487cfd03d7a9853d6011aea"
+    assert up.digest(fixtures["old-fresh"]) == "d5d0b6efec4525d3db34bc3c8aca3c5bd4c94e465a8186b869e43ea91f03222b"
     return fixtures
 
 
 def commit_skills():
     run("git", "add", ".agents", ".claude")
     run("git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.org", "commit", "-qm", "original")
+
+
+@pytest.fixture
+def legacy_project(early, releases, tmp_path_factory):
+    # Generate the actual residue by running the released task against a v1
+    # server first. Do not install today's CLI or helper into this project.
+    files = {s + "/SKILL.md": s.encode() for s in up.SKILLS}
+    files.update({up.CLI: releases["launcher"], up.HELPER: releases["old-helper"], FRESH: releases["old-fresh"]})
+    files[up.RECEIPT] = json.dumps({
+        "format": "agent-skills", "skills": sorted(up.SKILLS), "version": "0.27.25",
+        "files": {k: up.digest(v) for k, v in files.items()}, "updatePolicy": up.POLICY,
+    }).encode()
+    early.protocol = "cds-skill-update.v1"
+    early.bundle = archive(files)
+    early.sha = up.digest(early.bundle)
+    launcher = early.base / up.CLI
+    launcher.write_bytes(releases["early"])
+    commit_skills()
+    (early.base / "cds/custom.md").write_text("personal")
+    run("git", "add", ".agents/skills/cds/custom.md")
+    (early.base / "cds/custom.md").write_text("more personal")
+    (early.root / "notes.txt").write_text("untracked")
+    early.before = git_snapshot()
+    task = tmp_path_factory.mktemp("pinned-task")
+    install(task, files)
+    run(sys.executable, "-I", "-B", task / up.CLI, "project", "show", "project-a")
+    assert launcher.read_bytes() == releases["launcher"]
+    assert snapshot(early.managed / "skills") == files
+    assert git_snapshot() != early.before
+    early.protocol = up.PROTOCOL
+    early.version = TASK_VERSION
+    early.bundle = archive(package(TASK_VERSION))
+    early.sha = up.digest(early.bundle)
+    early.requests.clear()
+    return early
+
+
+@pytest.mark.parametrize("case", ["clean", "edited", "staged", "disabled", "other-project", "wrong-origin",
+                                  "other-repo", "bad-digest", "offline", "permission", "managed-edit"])
+def test_slash_cds_pinned_v25_to_current(legacy_project, releases, monkeypatch, case):
+    site = legacy_project
+    live = site.managed / "skills"
+    entry = site.base / up.CLI
+    # An unmodified legacy runtime rejects v2 and still delivers the Agent's
+    # project response. This by itself must NEVER be counted as migration.
+    old = run("node", live / FRESH)
+    assert json.loads(old.stdout.splitlines()[0])["reason"] == "invalid-package"
+    reply = json.loads(run(sys.executable, "-I", "-B", entry, "project", "show", "project-a").stdout)
+    assert reply["data"]["skillMaintenance"]["discovery"] == up.DISCOVERY
+    assert (live / up.HELPER).read_bytes() == releases["old-helper"]
+    assert not (site.managed / up.V25_MARK).exists()
+    if case != "clean":
+        monkeypatch.setenv("CDS_PROJECT_ID", "project-a")
+    if case in ("edited", "staged"):
+        entry.write_bytes(entry.read_bytes() + b"\n# mine\n")
+        if case == "staged":
+            run("git", "add", str(entry))
+    elif case == "disabled":
+        monkeypatch.setenv("CDSCLI_NO_AUTO_UPDATE", "1")
+    elif case == "other-project":
+        monkeypatch.setenv("CDS_PROJECT_ID", "project-b")
+    elif case == "wrong-origin":
+        monkeypatch.setenv("CDS_HOST", "https://other.example.org")
+    elif case == "other-repo":
+        run("git", "remote", "set-url", "origin", "git@example.org:team/other.git")
+    elif case == "bad-digest":
+        site.sha = "0" * 64
+    elif case == "offline":
+        site.status = 503
+    elif case == "permission":
+        site.policy = "new-grant"
+    elif case == "managed-edit":
+        (live / up.HELPER).write_bytes(b"# personal")
+    before, runtime = git_snapshot(), snapshot(site.managed)
+    # The normal, trusted host preflight runs in the original cwd. No project
+    # setup URL, manual update command or second authenticated call.
+    args = [] if case == "clean" else ["--bound-project"]
+    env = os.environ.copy()
+    if case == "clean":
+        # The original shell has gone away. The Git-scoped binding alone
+        # supplies the anonymous discovery origin, never a credential.
+        env.pop("CDS_HOST")
+        env.pop("AI_ACCESS_KEY")
+    result = subprocess.run(["node", SOURCE / "scripts/skill-fresh.mjs", *args],
+                            capture_output=True, text=True, timeout=25, env=env)
+    assert KEY not in result.stdout + result.stderr
+    assert result.returncode == (1 if case == "permission" else 0), result
+    check = json.loads(result.stdout.splitlines()[0])
+    assert [r for r in site.requests if r[1]] == [("/api/projects/project-a", KEY, "0.27.25")]
+    assert all(r[0] in (up.DISCOVERY, up.ARCHIVE) for r in site.requests if not r[1])
+    if case not in ("clean", "edited", "staged"):
+        assert not check["fresh"] and not check.get("updated")
+        assert snapshot(site.managed) == runtime and git_snapshot() == before
+        return
+    assert check["updated"] and Path(check["skillDir"]) == live / "cds"
+    assert snapshot(live) == package(TASK_VERSION)
+    marker = site.managed / up.V25_MARK
+    decision = json.loads(marker.read_bytes())
+    assert decision["restored"] == ([".agents/skills/" + up.CLI] if case == "clean" else [])
+    assert git_snapshot() == (site.before if case == "clean" else before)
+    assert (site.root / "notes.txt").read_text() == "untracked"
+    previous = marker.stat().st_mtime_ns
+    second = json.loads(run("node", SOURCE / "scripts/skill-fresh.mjs").stdout.splitlines()[0])
+    assert second["fresh"] and not second.get("updated")
+    projects(site, Path(second["skillDir"]).parent)
+    assert site.requests[-1] == ("/api/projects", KEY, TASK_VERSION)
+    assert marker.stat().st_mtime_ns == previous
+    assert git_snapshot() == (site.before if case == "clean" else before)
+
+
+@pytest.mark.parametrize("mode", ["credentials", "linked-checkout", "second-host", "linked-receipt", "read-only",
+                                  "equivalent-host"])
+def test_trusted_host_respects_workspace_boundaries(site, tmp_path_factory, mode):
+    # No environment overrides. A trusted host can be installed outside Git.
+    host = tmp_path_factory.mktemp("host")
+    install(host, package("0.27.28"))
+    legacy = package("0.27.25")
+    receipt = json.loads(legacy[up.RECEIPT])
+    receipt.pop("updateProtocol")
+    legacy[up.RECEIPT] = json.dumps(receipt).encode()
+    if mode == "second-host":
+        install(site.base, package("0.27.23", legacy=True))
+        install(site.root / ".claude/skills", legacy)
+    else:
+        install(site.base, legacy)
+    if mode == "linked-receipt":
+        p = site.base / up.RECEIPT
+        p.rename(host / "outside.json")
+        p.symlink_to(host / "outside.json")
+    cwd = site.root
+    if mode == "linked-checkout":
+        cwd = host / "checkout"
+        cwd.symlink_to(site.root, target_is_directory=True)
+    env = os.environ.copy()
+    if mode == "read-only":
+        env["CDSCLI_NO_AUTO_UPDATE"] = "1"
+    if mode == "equivalent-host":
+        env["CDS_HOST"] = "  " + site.origin.upper() + "/  "
+    site.version = "0.27.29"
+    site.bundle = archive(package(site.version))
+    site.sha = up.digest(site.bundle)
+    before = git_snapshot()
+    output = subprocess.run(["node", host / FRESH], cwd=cwd, env=env, capture_output=True, text=True, timeout=25)
+    assert KEY not in output.stdout + output.stderr
+    assert git_snapshot() == before
+    check = json.loads(output.stdout.splitlines()[0])
+    if mode == "linked-receipt":
+        assert not check["fresh"] and check["reason"] == "local-changes"
+        assert not site.requests and not site.managed.exists()
+    elif mode == "read-only":
+        assert output.returncode == 1 and not check["fresh"] and check["remote"] == site.version
+        assert site.requests == [(up.DISCOVERY, None, None)]
+        assert not site.managed.exists()
+    else:
+        assert output.returncode == 0 and check["updated"]
+        assert snapshot(site.managed / "skills") == package(site.version)
+        assert site.requests == [(up.DISCOVERY, None, None), (up.ARCHIVE, None, None)]
 
 
 def migrated(early, releases, hosts=(".agents",), bundle=False, active="0.27.25", checkout=None):

@@ -298,6 +298,26 @@ describe('Projects router (P4 Part 2)', () => {
       expect(siblings).not.toHaveBeenCalled();
     });
 
+    it('旧版项目命令能读到同站版本检查，浏览器和新版不受影响', async () => {
+      seedProjectViews();
+      const key = { 'x-test-project-key': 'idle', 'x-cdscli-version': '0.27.25' };
+      const url = '/api/projects/idle';
+      const detail = await request(server, 'GET', url, undefined, key);
+      const hint = detail.body.skillMaintenance;
+      expect(hint).toMatchObject({ kind: 'cds.bound-project.v1', scope: 'current-binding',
+        discovery: '/api/agent/setup.json?target=system&skills=cds' });
+      const list = await request(server, 'GET', '/api/projects', undefined, key);
+      expect(list.body.projects).toMatchObject([{ id: 'idle', skillMaintenance: hint }]);
+      const restored = await request(server, 'GET', url, undefined, { ...key, 'x-cdscli-version': '0.16.0' });
+      expect(restored.body.skillMaintenance).toMatchObject({ kind: 'cds.managed-skills.v1',
+        scope: 'existing-managed', skillsRoot: '.cds/managed-skills/skills', ifMissing: 'continue-first-migration' });
+      expect(restored.body.skillMaintenance).not.toHaveProperty('discovery');
+      for (const headers of [{ 'x-cdscli-version': '0.27.25' }, { ...key, 'x-cdscli-version': '0.27.26' },
+        { ...key, 'x-cdscli-version': '0.27.25-custom' }]) {
+        expect((await request(server, 'GET', url, undefined, headers)).body).not.toHaveProperty('skillMaintenance');
+      }
+    });
+
     it.each(['cards', 'branch-switcher'])('%s 保留项目密钥与成员授权边界，撤销立即生效', async view => {
       seedProjectViews();
       const path = `/api/projects?view=${view}`;

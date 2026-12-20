@@ -67,6 +67,9 @@ jobs:
           read_release_file 6f6c79bc500ef742772576e72a9ee60e3ab4ec85 cdscli.py before
           read_release_file 6f6c79bc500ef742772576e72a9ee60e3ab4ec85 cds-skill-manifest.json old-receipt
           read_release_file 767f6e974325d54d3e6b3c042ca6a829296cdb40 cdscli.py launcher
+          read_release_file 767f6e974325d54d3e6b3c042ca6a829296cdb40 skill_update.py old-helper
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/.claude/skills/cds/scripts/skill-fresh.mjs?ref=767f6e974325d54d3e6b3c042ca6a829296cdb40" > "$dest/old-fresh"
           read_release_file 767f6e974325d54d3e6b3c042ca6a829296cdb40 cds-skill-manifest.json new-receipt
       - name: Verify CLI including real HTTP host isolation
         env:

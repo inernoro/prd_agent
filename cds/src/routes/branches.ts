@@ -200,7 +200,7 @@ import { confirmWebTarget, isolatedDeployments, planConcurrentWebUpdate } from '
 import { analyzeChangeImpact, isWebOnlyChange } from '../services/change-impact-analyzer.js';
 import { computeBundleFreshness } from '../services/bundle-freshness.js';
 import { SELF_UPDATE_CHECKPOINT_TIMEOUT_MS, waitForSelfUpdateCheckpoint, waitForFlushWithTimeout, type BoundedFlushResult } from '../services/bounded-flush.js';
-import { readBundledCdsCliVersion } from '../services/cdscli-version.js';
+import { legacySkillPreflight, readBundledCdsCliVersion } from '../services/cdscli-version.js';
 import { isFullCommitSha, shouldTryCdsPrebuilt } from '../services/cds-prebuilt.js';
 import { isPreviewInstance, profileHostsPreviewInstance } from '../services/preview-instance.js';
 import { buildPreviewMirror, findMirrorLeaks, replayPreviewMirrorSeries, writePreviewMirror } from '../services/preview-mirror.js';
@@ -6314,7 +6314,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
       .map(([name, duration]) => `${name};dur=${duration}`)
       .join(', '));
     const cards = req.query.view === 'cards';
-    const forView = (page: BranchesListPayload) => cards ? branchCards(page) : page;
+    const skillMaintenance = !req.query.view && legacySkillPreflight(req);
+    // Decorate only the already scoped result. Never put client-specific data
+    // in the shared branch cache or the pre-serialized browser response.
+    const forView = (page: BranchesListPayload) => cards ? branchCards(page)
+      : skillMaintenance ? { ...page, branches: page.branches.map(b => ({ ...b, skillMaintenance })) } : page;
     const { payload } = result;
     if (isScopedHuman(req) || projectKey) {
       res.json(forView({
@@ -6336,7 +6340,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       || req.headers['x-cds-source-project-id']
       || req.headers['x-cds-source-branch-id']
     );
-    if (isWidgetRequest) {
+    if (isWidgetRequest || skillMaintenance) {
       timeMainThreadSection('api.branches.widget-serialize', () => res.json(forView(payload)));
     } else {
       const key = cards ? 'cardsSerialized' : 'serialized';
