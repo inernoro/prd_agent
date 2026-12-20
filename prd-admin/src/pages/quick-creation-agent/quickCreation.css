@@ -29,6 +29,8 @@
 .qc-page-head header > :first-child { flex-wrap: nowrap; }
 .qc-page-head .toolbar-actions { flex-wrap: nowrap; }
 @media (max-width: 767px) {
+  /* CDS 浮条在底栏上方。为它留出一行，避免与任务页底部菜单反复避让。 */
+  body:has(> #cds-v13-widget) .qc-scope[data-run-id]:not([data-run-id=""]) { max-height: calc(100% - 48px); }
   .qc-page-head .toolbar-actions .map-btn { min-width: 44px; min-height: 44px; padding-inline: 8px; }
   .qc-page-head .surface-choice-group { min-width: 0; }
 }
