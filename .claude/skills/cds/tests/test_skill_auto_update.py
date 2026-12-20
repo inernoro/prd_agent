@@ -337,8 +337,8 @@ def commit_skills():
     run("git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.org", "commit", "-qm", "original")
 
 
-def migrated(early, releases, hosts=(".agents",), bundle=False, active="0.27.25"):
-    old = releases["before"] if bundle else releases["early"]
+def migrated(early, releases, hosts=(".agents",), bundle=False, active="0.27.25", checkout=None):
+    old = checkout if checkout is not None else releases["before" if bundle else "early"]
     original = {up.CLI: old}
     changed = {up.CLI: releases["launcher"]}
     if bundle:
@@ -534,17 +534,26 @@ def test_v25_full_bundle_preserves_only_git_proven_checkout_bytes(early, release
     if conversion not in ("disabled", "autocrlf"):
         attrs = "*.py text eol=crlf" + (" filter=custom" if conversion == "filter" else "")
         (early.root / ".git/info/attributes").write_text(attrs + "\n")
-    entry = migrated(early, releases, bundle=True, active="0.27.26")
     original = releases["before"].replace(b"\n", b"\r\n")
+    # The checkout and its backup must agree before the upgrade. Git records
+    # the checkout's size in the index even though the object itself uses LF.
+    checkout = releases["before"] if conversion == "disabled" else original
+    entry = migrated(early, releases, bundle=True, active="0.27.26", checkout=checkout)
+    blob = subprocess.check_output(["git", "show", "HEAD:.agents/skills/" + up.CLI])
+    assert up.digest(blob) == up.digest(releases["before"])
+    saved = early.backup / ".agents/skills" / up.CLI
+    assert up.digest(saved.read_bytes()) == up.digest(checkout)
     if conversion == "mixed":
-        original = original.replace(b"\r\n", b"\n", 1)
-    (early.backup / ".agents/skills" / up.CLI).write_bytes(original)
+        saved.write_bytes(original.replace(b"\r\n", b"\n", 1))
+    if conversion == "disabled":
+        saved.write_bytes(original)
     if conversion == "modified":
         entry.write_bytes(entry.read_bytes().replace(b"\n", b"\r\n"))
     current = entry.read_bytes()
     run(*early.task)
     if conversion in ("autocrlf", "eol"):
-        assert entry.read_bytes() == original and git_snapshot() == early.before
+        assert up.digest(entry.read_bytes()) == up.digest(original)
+        assert git_snapshot() == early.before
     else:
         assert entry.read_bytes() == current
 
