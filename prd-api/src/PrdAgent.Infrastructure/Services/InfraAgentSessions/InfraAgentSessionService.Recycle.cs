@@ -36,8 +36,8 @@ public partial class InfraAgentSessionService
     private static InfraAgentSessionException RecycleUnconfirmed() =>
         new("project_recycle_unconfirmed", "尚未确认旧容器已回收、原草稿已恢复。已暂停写入，请稍后在原对话再次点回收核对，不会重复回收。", 409);
 
-    private static InfraAgentSessionException RecoveryPending() =>
-        new("project_recycle_pending", "正在等待专用工作区并核对草稿，确认前已暂停修改与提交。", 409);
+    private static InfraAgentSessionException RecoveryPending(int? upstreamStatus = null) =>
+        new("project_recycle_pending", "正在等待专用工作区并核对草稿，确认前已暂停修改与提交。", 409, upstreamStatus);
 
     // 首帧只证明已受理。成功仍须回读同一专用池、旧实例退役、工作卷与草稿。
     internal static string? AcceptedDeployment(string frame)
@@ -137,6 +137,24 @@ public partial class InfraAgentSessionService
         return doc.RootElement.ValueKind == JsonValueKind.Object && GetBool(doc.RootElement, "ok");
     }
 
+    internal static void CheckPoolRejection(int status, string raw, bool deploy, InfraProjectRecovery? recovery)
+    {
+        // 回收已受理后，CDS 状态查询偶尔返回空白 400。沿用有时限的只读核对，不重发回收。
+        if (!deploy && status == 400 && raw.Length == 0 && recovery is { Current: null, DeploymentRunId.Length: > 0 })
+            throw RecoveryPending(status);
+
+        if (status is 400 or 401 or 403 or 404 or 409 or 422 or 429)
+        {
+            throw new InfraAgentSessionException("project_pool_rejected", status switch
+            {
+                401 or 403 => "CDS 拒绝了项目凭证，请管理员核对该项目的读取与部署权限。",
+                429 => "CDS 请求过于频繁，请稍后重试。",
+                409 => "CDS 暂时无法部署此服务，请核对正在进行的操作后重试。",
+                _ => "CDS 未接受该项目的容器操作，请管理员检查分支与服务配置。"
+            }, status == 429 ? 429 : 409, status);
+        }
+    }
+
     private async Task<PoolState> PoolRequest(InfraAgentSession s, (Uri Branch, string Profile, string Key) target,
         bool deploy, CancellationToken ct, InfraProjectRecovery? recovery = null)
     {
@@ -172,17 +190,7 @@ public partial class InfraAgentSessionService
                 }
             }
             else raw = await response.Content.ReadAsStringAsync(ct);
-            if (status is 400 or 401 or 403 or 404 or 409 or 422 or 429)
-            {
-                result = "rejected";
-                throw new InfraAgentSessionException("project_pool_rejected", status switch
-                {
-                    401 or 403 => "CDS 拒绝了项目凭证，请管理员核对该项目的读取与部署权限。",
-                    429 => "CDS 请求过于频繁，请稍后重试。",
-                    409 => "CDS 暂时无法部署此服务，请核对正在进行的操作后重试。",
-                    _ => "CDS 未接受该项目的容器操作，请管理员检查分支与服务配置。"
-                }, status == 429 ? 429 : 409, status);
-            }
+            CheckPoolRejection(status.Value, raw, deploy, recovery);
             if (!response.IsSuccessStatusCode || deploy && !RecycleCompleted(raw)) throw RecycleUnconfirmed();
             if (deploy) { result = "deployed"; return new(""); }
             var pool = ReadPool(raw, s.CdsProjectId, target.Branch.Segments.Last(), target.Profile, recovery);
@@ -199,7 +207,7 @@ public partial class InfraAgentSessionService
             result = ex.GetType().Name;
             throw deploy ? RecycleUnconfirmed() : DraftConflict("暂时无法从 CDS 核对项目容器，请稍后重试。");
         }
-        finally { await DocumentOperation(s, deploy ? "pool/deploy" : "pool/inspect", started, status, raw, result); }
+        finally { await DocumentOperation(s, deploy ? "pool/deploy" : "pool/inspect", started, status, raw, result, recovery?.DeploymentRunId); }
     }
 
     private async Task CheckExclusivePoolAsync(InfraAgentSession s, CancellationToken ct)

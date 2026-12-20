@@ -240,6 +240,30 @@ public class InfraAgentSessionServiceRecycleTests
     }
 
     [Fact]
+    public void EmptyBadRequestOnlyKeepsCheckingAnAcceptedUnfinishedRecycle()
+    {
+        var record = new InfraProjectRecovery { DeploymentRunId = "dr_0123456789abcdef01234567" };
+        static string Code(int status, string raw, bool deploy, InfraProjectRecovery? recovery)
+        {
+            var error = Assert.Throws<InfraAgentSessionException>(() =>
+                InfraAgentSessionService.CheckPoolRejection(status, raw, deploy, recovery));
+            Assert.Equal(status, error.UpstreamStatus);
+            return error.ErrorCode;
+        }
+
+        Assert.Equal("project_recycle_pending", Code(400, "", false, record));
+        Assert.Equal("project_pool_rejected", Code(400, "{}", false, record));
+        Assert.Equal("project_pool_rejected", Code(400, "", true, record));
+        Assert.Equal("project_pool_rejected", Code(400, "", false, null));
+        Assert.Equal("project_pool_rejected", Code(400, "", false, new InfraProjectRecovery()));
+        foreach (var status in new[] { 401, 403, 404, 409, 422, 429 })
+            Assert.Equal("project_pool_rejected", Code(status, "", false, record));
+
+        record.Current = "bbbbbbbbbbbb";
+        Assert.Equal("project_pool_rejected", Code(400, "", false, record));
+    }
+
+    [Fact]
     public void NewWorkerMustProveOriginalUncommittedDraftAndMountedVolume()
     {
         const string old = "aaaaaaaaaaaa", next = "bbbbbbbbbbbb";
