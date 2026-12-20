@@ -842,37 +842,45 @@ main.cds-main {
   transform: scale(1.18);
 }
 
-.db-frame-handle > .db-frame-handle-actions {
+.db-frame-handle > .dw-row.db-frame-handle-actions {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 64%;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 0.2em;
   font-size: calc(0.96875rem * var(--hbs, 1));
   transition: opacity 0.14s ease;
 }
 
-.db-frame-handle > .db-frame-handle-actions::-webkit-scrollbar {
-  display: none;
+.db-frame-handle > .dw-row.db-frame-handle-actions .db-frame-mini-btn {
+  min-height: 1.78em;
+  padding: 0.16em 0.52em;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .db-frame-handle > .db-frame-handle-actions {
-    flex: 0 0 0px;
-    max-width: 0;
-    margin-left: calc(-0.5625rem * var(--hs, 1));
+  .db-frame-handle > .dw-row.db-frame-handle-actions {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
     opacity: 0;
     pointer-events: none;
   }
 
-  .db-frame-node:hover .db-frame-handle > .db-frame-handle-actions,
-  .db-frame-node:focus-within .db-frame-handle > .db-frame-handle-actions,
-  .db-frame-node[data-selected='true'] .db-frame-handle > .db-frame-handle-actions,
-  .db-frame-node[data-interactive='true'] .db-frame-handle > .db-frame-handle-actions {
-    flex: 0 1 auto;
-    max-width: 64%;
-    margin-left: 0;
+  .db-frame-node:hover .db-frame-handle > .dw-row.db-frame-handle-actions,
+  .db-frame-node:focus-within .db-frame-handle > .dw-row.db-frame-handle-actions,
+  .db-frame-node[data-selected='true'] .db-frame-handle > .dw-row.db-frame-handle-actions,
+  .db-frame-node[data-interactive='true'] .db-frame-handle > .dw-row.db-frame-handle-actions {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    overflow: visible;
+    clip: auto;
     opacity: 1;
     pointer-events: auto;
   }
