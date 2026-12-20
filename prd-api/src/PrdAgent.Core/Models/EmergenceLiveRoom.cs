@@ -16,6 +16,8 @@ public sealed class EmergenceLiveRoom
     public bool Closed { get; set; }
     public DateTime? ExpiresAt { get; set; }
     public string? PreviewSlot { get; set; }
+    public bool Audience { get; set; }
+    public int Arrivals { get; set; }
     public int Dictations { get; set; }
     public long FlightAt { get; set; }
     public long Version { get; set; }
@@ -51,7 +53,7 @@ public sealed class EmergenceLiveRoom
     public long Arrive(long now)
     {
         if (Closed) return 0;
-        if (now >= FlightAt + 3300 || FlightAt == 0)
+        if (FlightAt == 0 || (!Audience && now >= FlightAt + 3300))
         {
             FlightAt = now + 1450;
             Changed();
@@ -185,23 +187,66 @@ public sealed class EmergenceLiveRoom
     }
 
     // 按白名单投影。投屏连房主自己的私有内容、本人标识和接手的树号也不返回。
-    public LiveView View(string user, bool stage, string? visitor = null)
+    public LiveView View(string user, bool stage, string? visitor = null, int? page = null, string? topic = null,
+        string? ideaId = null)
     {
         bool Mine(string id) => !stage && (id == user || id == visitor);
-        var shown = Ideas.Where(i => i.IsPublic).ToList();
-        var people = shown.Select(i => i.Actor).Concat(shown.SelectMany(i => i.Notes.Select(n => n.Actor))).Distinct().Count();
-        var visible = Ideas.Where(i => i.IsPublic || Mine(i.Actor)).Select(i => new LiveIdeaView(i.Id, i.Text, i.Role,
-            Mine(i.Actor), i.IsPublic, i.Echoes.Count, !stage && i.Echoes.Contains(user), i.Notes.Select(n => n.Text).ToList(),
-            i.Takes.Select(t => new LiveTakeView(Mine(t.Actor), t.State,
-                t.State switch
+        const int pageSize = 25;
+        var paged = Audience && !stage;
+        HashSet<string>? filter = paged && !string.IsNullOrEmpty(topic)
+            ? Groups.Find(g => g.Title == topic)?.IdeaIds.ToHashSet() ?? [] : null;
+        var skip = (long)Math.Max(0, page ?? 0) * pageSize;
+        var people = new HashSet<string>();
+        var visible = new List<LiveIdeaView>();
+        var pageNumbers = new List<int>();
+        var completed = 0;
+        var number = PublicCount;
+        var position = 0;
+        // 从新到旧计算页码，只为当前页、本人和接手目标构造详情。私有投稿不计入公开编号。
+        for (var index = Ideas.Count - 1; index >= 0; index--)
+        {
+            var idea = Ideas[index];
+            var mine = Mine(idea.Actor);
+            int? receipt = null;
+            if (idea.IsPublic)
+            {
+                if (Audience) receipt = number--;
+                people.Add(idea.Actor);
+                foreach (var note in idea.Notes) people.Add(note.Actor);
+                var took = false;
+                foreach (var take in idea.Takes)
                 {
-                    "running" => Execution?.Phase ?? "正在继续涌现", "queued" => "等待智能体接手",
-                    "failed" => "未能生成方向，请重新接手。", _ => ""
-                }, Mine(t.Actor) && t.State == "done" ? t.TreeId : null, t.State == "done" ? t.Directions : [])).ToList())).ToList();
+                    if (take.State == "done") completed++;
+                    if (Mine(take.Actor)) took = true;
+                }
+                if (paged)
+                {
+                    var inTopic = filter == null || filter.Contains(idea.Id);
+                    var onPage = inTopic && position >= skip && position < skip + pageSize;
+                    if (onPage && receipt is int n) pageNumbers.Add(n);
+                    if (inTopic) position++;
+                    if (!onPage && !mine && !took && idea.Id != ideaId) continue;
+                }
+            }
+            else if (!mine) continue;
+            visible.Add(new LiveIdeaView(idea.Id, idea.Text, idea.Role, mine, idea.IsPublic, idea.Echoes.Count,
+                !stage && (idea.Echoes.Contains(user) || (visitor != null && idea.Echoes.Contains(visitor))),
+                idea.Notes.Select(n => n.Text).ToList(),
+                idea.Takes.Select(t => new LiveTakeView(Mine(t.Actor), t.State,
+                    t.State switch
+                    {
+                        "running" => Execution?.Phase ?? "正在继续涌现", "queued" => "等待智能体接手",
+                        "failed" => "未能生成方向，请重新接手。", _ => ""
+                    }, Mine(t.Actor) && t.State == "done" ? t.TreeId : null,
+                    t.State == "done" && (!Audience || Mine(t.Actor)) ? t.Directions : [])).ToList()) { Number = receipt });
+        }
+        visible.Reverse();
         return new LiveView(Id, OwnerId == user, stage && OwnerId == user ? TreeId : null, Closed, Seed, SourceTitle,
-            HasTeaching, people, Groups, visible, Execution?.Step == "classify" ? Execution.Phase :
+            HasTeaching, people.Count, Groups, visible, Execution?.Step == "classify" ? Execution.Phase :
                 NeedsGroups() ? "正在收集公开想法，等待整理" : "", Error, Revision)
         {
+            Audience = Audience, Arrivals = Arrivals, PublicCount = PublicCount, PageNumbers = pageNumbers,
+            ClassifiedCount = ClassifiedCount, CompletedTakes = completed,
             FlightAt = FlightAt, ServerTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             Preview = PreviewSlot != null, ExpiresAt = ExpiresAt
         };
@@ -252,11 +297,20 @@ public sealed record LiveInput(string Id, string Text, string Role);
 public sealed record LiveWork(string Id, string RequestId, string Step, List<LiveInput> Ideas, List<string> Notes, string Words);
 public sealed record LiveTakeView(bool Mine, string State, string Phase, string? TreeId, List<TeachingDirection> Directions);
 public sealed record LiveIdeaView(string Id, string Text, string Role, bool Mine, bool IsPublic, int Echoes, bool Echoed,
-    List<string> Notes, List<LiveTakeView> Takes);
+    List<string> Notes, List<LiveTakeView> Takes)
+{
+    public int? Number { get; init; }
+}
 public sealed record LiveView(string Id, bool Owner, string? TreeId, bool Closed, string Seed, string SourceTitle,
     bool HasTeaching, int People, List<LiveGroup> Groups, List<LiveIdeaView> Ideas, string Phase, string? Error, long Revision)
 {
     public long FlightAt { get; init; }
+    public bool Audience { get; init; }
+    public int Arrivals { get; init; }
+    public int PublicCount { get; init; }
+    public int ClassifiedCount { get; init; }
+    public int CompletedTakes { get; init; }
+    public List<int> PageNumbers { get; init; } = [];
     public long ServerTime { get; init; }
     public bool Preview { get; init; }
     public DateTime? ExpiresAt { get; init; }
