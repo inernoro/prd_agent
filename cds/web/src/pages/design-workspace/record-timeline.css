@@ -377,3 +377,7 @@
 @media (max-width: 340px) {
   .rt-tools > button { min-width: 29px; }
 }
+/* 只平衡手机记录摘要与下一步的短文，保留原话、代码和大屏的换行。 */
+@media (max-width: 735px) {
+  .rt .rt-explanation, .rt .rt-next > span > small { text-wrap: balance; }
+}
