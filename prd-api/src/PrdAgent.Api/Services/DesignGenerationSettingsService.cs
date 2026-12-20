@@ -543,13 +543,13 @@ public sealed class DesignGenerationSettingsService : IDesignGenerationSettingsS
     }
 
     /// <summary>风格、自查强度与三段提示词共同决定这次「怎么设计」，任一变化指纹就变。</summary>
-    internal static string Fingerprint(DesignArtifactDesignDirection direction)
+    internal static string Fingerprint(DesignArtifactDesignDirection direction, string? reviewMode = null)
     {
         var material = string.Join('\u001f',
             "map-design-direction-v1",
             direction.StyleId,
             direction.DesignSystemId,
-            direction.ReviewMode,
+            reviewMode ?? direction.ReviewMode,
             direction.GeneratePrompt,
             direction.EditPrompt,
             direction.ReviewPrompt,

@@ -9,6 +9,80 @@ namespace PrdAgent.Api.Tests.Services;
 public sealed class InformationDeliveryTemplateTests
 {
     [Theory]
+    [InlineData(DesignReviewModes.Light, true, true, true, DesignReviewModes.Off)]
+    [InlineData(DesignReviewModes.Light, true, true, false, DesignReviewModes.Light)]
+    [InlineData(DesignReviewModes.Light, false, true, true, DesignReviewModes.Light)]
+    [InlineData(DesignReviewModes.Light, true, false, true, DesignReviewModes.Light)]
+    [InlineData(DesignReviewModes.Strict, true, true, true, DesignReviewModes.Strict)]
+    [InlineData(DesignReviewModes.Off, true, true, true, DesignReviewModes.Off)]
+    public void OnlyMandatoryDecisionDraftDefersDefaultVisualPass(
+        string mode, bool session, bool delivery, bool gap, string expected)
+    {
+        const string source = "少于 200 条可单包提交。超过 200 条需分包。";
+        var direction = new DesignArtifactDesignDirection
+        {
+            StyleId = "editorial", StyleName = "编辑刊物", DesignSystemId = "editorial",
+            ReviewMode = mode, ReviewPrompt = "检查手机阅读顺序", BrandColors = ["#123456"],
+        };
+        var original = direction.PromptFingerprint = DesignGenerationSettingsService.Fingerprint(direction);
+        var run = new DesignArtifactRun
+        {
+            Id = "author-first", UserId = "author", Operation = DesignArtifactOperations.Generate,
+            DeliveryTemplateId = delivery ? "team-tutorial" : null, DeliverySessionContainers = session,
+            DesignDirection = direction, Instruction = "保留条件和例外",
+            UploadedSources = [new() { FileName = "操作说明.md", Content = gap ? source : source + "恰好 200 条也要分包。" }],
+            KnowledgeReferences = [new() { Title = "审核规则", Content = "逐包确认。" }],
+        };
+        (JsonElement Brief, string Revision) Package()
+        {
+            var package = DesignArtifactWorkspaceContract.BuildInputPackage(run, null);
+            var task = package.Files.Single(f => f.Path == "brief/task.json");
+            using var json = JsonDocument.Parse(Convert.FromBase64String(task.ContentBase64));
+            return (json.RootElement.Clone(), package.BaseRevision);
+        }
+        var (draft, revision) = Package();
+        var sent = draft.GetProperty("designDirection");
+        Assert.Equal(expected, sent.GetProperty("reviewMode").GetString());
+        Assert.Equal("检查手机阅读顺序", sent.GetProperty("prompts").GetProperty("review").GetString());
+        Assert.True(draft.GetProperty("qualityContract").GetProperty("finalReviewRequired").GetBoolean());
+        Assert.Equal(mode, direction.ReviewMode);
+        Assert.Equal(original, direction.PromptFingerprint);
+        Assert.Equal(revision, Package().Revision);
+        if (expected == mode)
+        {
+            Assert.Equal(original, sent.GetProperty("promptFingerprint").GetString());
+            return;
+        }
+
+        var input = draft.GetProperty("input");
+        var instructions = input.GetProperty("userSupplied").GetProperty("instruction").GetString();
+        Assert.Contains("待答草稿", instructions);
+        Assert.Contains(DeliveryCourseContract.CheckCommand, instructions);
+        Assert.Single(input.GetProperty("pendingBoundaries").EnumerateArray());
+        Assert.NotEqual(original, sent.GetProperty("promptFingerprint").GetString());
+        // 除本轮自查强度外输入相同，版本必须绑定实际发给 OpenDesign 的指纹。
+        direction.ReviewMode = DesignReviewModes.Off;
+        direction.PromptFingerprint = DesignGenerationSettingsService.Fingerprint(direction);
+        Assert.Equal(direction.PromptFingerprint, sent.GetProperty("promptFingerprint").GetString());
+        Assert.Equal(revision, Package().Revision);
+        direction.ReviewMode = mode;
+        direction.PromptFingerprint = original;
+
+        // 构建新包时 DeliveryTurnRevision 仍为上一轮，不能继续沿用草稿设置。
+        run.DeliveryCorrectionRevision = 1;
+        run.DeliveryCorrections = [new("choice", 1, "恰好 200 条也要分包。", DateTime.UtcNow)];
+        var (resolved, after) = Package();
+        var final = resolved.GetProperty("designDirection");
+        Assert.Equal(DesignReviewModes.Light, final.GetProperty("reviewMode").GetString());
+        Assert.Equal(original, final.GetProperty("promptFingerprint").GetString());
+        Assert.NotEqual(revision, after);
+        var updated = resolved.GetProperty("input");
+        Assert.Empty(updated.GetProperty("pendingBoundaries").EnumerateArray());
+        Assert.DoesNotContain("待答草稿", updated.GetProperty("userSupplied").GetProperty("instruction").GetString());
+        Assert.Equal("choice", Assert.Single(updated.GetProperty("deliveryCourse").GetProperty("expectedCorrectionIds").EnumerateArray()).GetString());
+    }
+
+    [Theory]
     [InlineData("", "", "", "", false)]
     [InlineData("首次提交后在当天关闭。", "给首次操作的人写教程", "补充超时处理", "", false)]
     [InlineData("跨时区值班。", "", "", "", true)]
