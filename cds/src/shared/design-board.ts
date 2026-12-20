@@ -3292,6 +3292,21 @@ export function computeOptimalGridColumns(frames: readonly Pick<DesignBoardFrame
   return Math.max(3, Math.min(4, Math.round(Math.sqrt((count * 1.72 * avgH) / Math.max(240, avgW)))));
 }
 
+function estimateCounterScaledChromeClearance(frame: Pick<DesignBoardFrame, 'width'>): number {
+  // DesignBoardCanvas 在最低 14% 缩放下将 --inv-z 钳制在 1 / 0.14 ≈ 7.143：
+  // 顶栏 (.db-frame-handle 1.75rem + 顶距 0.5625rem) 从 frame.y 向下推开 iframe，
+  // 底栏 (.db-frame-decision 2.125rem + 底距 0.5625rem) 位于 iframe 下方。
+  // 按全缩放范围 [0.14, 2.0] 预留同列上下画框间距，确保缩小鸟瞰时下一张标题绝不压住上一张画面底部。
+  const maxInvZ = 1 / 0.14;
+  const maxHs = Math.max(3.4, Math.min(9.2, Number((frame.width / 120).toFixed(2))));
+  const maxHbs = frame.width >= 720 ? 3.8 : 2.2;
+  const hs = Math.min(maxInvZ, maxHs);
+  const hbs = Math.min(maxInvZ, maxHbs);
+  const headerAndTopGap = Math.ceil((1.75 + 0.5625) * 16 * hs);
+  const footerReserve = Math.ceil((0.5625 * hs + 2.25 * hbs) * 13.6);
+  return headerAndTopGap + footerReserve;
+}
+
 export function arrangeBoardFrames(
   frames: DesignBoardFrame[],
   mode: DesignBoardLayoutMode,
@@ -3322,7 +3337,7 @@ export function arrangeBoardFrames(
     noteReserveByFrameId.get(frame.id) ?? fallbackNotePad;
   const maxHeadroom = frames.reduce((acc, f) => Math.max(acc, headroomForFrame(f)), 0);
   const topY = maxHeadroom > 0 ? Math.max(256, maxHeadroom + 20) : 56;
-  const baseGapY = 68;
+  const baseGapY = 36;
   if (mode === 'row') {
     let cursorX = 40;
     return frames.map(frame => {
@@ -3336,12 +3351,14 @@ export function arrangeBoardFrames(
     const rows = Math.ceil(frames.length / cols);
     const colWidths = new Array<number>(cols).fill(0);
     const rowHeights = new Array<number>(rows).fill(0);
+    const rowChromes = new Array<number>(rows).fill(152);
     const rowHeadrooms = new Array<number>(rows).fill(0);
     frames.forEach((frame, index) => {
       const col = index % cols;
       const row = Math.floor(index / cols);
       colWidths[col] = Math.max(colWidths[col], frame.width);
       rowHeights[row] = Math.max(rowHeights[row], frame.height);
+      rowChromes[row] = Math.max(rowChromes[row], estimateCounterScaledChromeClearance(frame));
       rowHeadrooms[row] = Math.max(rowHeadrooms[row], headroomForFrame(frame));
     });
     const colOffsets = new Array<number>(cols).fill(40);
@@ -3351,7 +3368,8 @@ export function arrangeBoardFrames(
     const row0Top = rowHeadrooms[0] > 0 ? Math.max(256, rowHeadrooms[0] + 20) : 56;
     const rowOffsets = new Array<number>(rows).fill(row0Top);
     for (let r = 1; r < rows; r += 1) {
-      rowOffsets[r] = rowOffsets[r - 1] + rowHeights[r - 1] + 84 + baseGapY + rowHeadrooms[r];
+      rowOffsets[r] =
+        rowOffsets[r - 1] + rowHeights[r - 1] + rowChromes[r - 1] + baseGapY + rowHeadrooms[r];
     }
     return frames.map((frame, index) => {
       const col = index % cols;
@@ -3364,7 +3382,7 @@ export function arrangeBoardFrames(
     });
   }
   // 自由错落灵感墙（Masonry / Staggered Pinboard）：多列错位瀑布流 + 有机水平呼吸偏移，
-  // 彻底区别于「双排矩阵（严格齐行齐列）」与「一行并排（单行横向长卷）」，且按每张画框关联便签的真实高度预留列内净空，保证画框与高便签零重叠。
+  // 彻底区别于「双排矩阵（严格齐行齐列）」与「一行并排（单行横向长卷）」，且同时计入反向缩放标题净空与关联便签真实高度，保证全缩放范围零重叠。
   if (frames.length <= 1) {
     return frames.map(frame => ({ ...frame, x: 40, y: topY }));
   }
@@ -3393,7 +3411,7 @@ export function arrangeBoardFrames(
     return colBaseTop + Math.round(minFrameH * staggerRatios[col % staggerRatios.length]);
   };
 
-  // 第一遍先按最短列瀑布流决定每张画框落入哪一列，计入各画框关联便签真实高度，精确计算列宽与零碰撞坐标
+  // 第一遍先按最短列瀑布流决定每张画框落入哪一列，计入缩放标题净空与各画框关联便签真实高度，精确计算列宽与零碰撞坐标
   const simCursorY = new Array<number>(freeCols).fill(56);
   const assignedCol = new Array<number>(frames.length).fill(0);
   const assignedY = new Array<number>(frames.length).fill(topY);
@@ -3416,7 +3434,11 @@ export function arrangeBoardFrames(
     assignedY[index] = y;
     colMaxWidths[targetCol] = Math.max(colMaxWidths[targetCol], frame.width);
     simCursorY[targetCol] =
-      y + frame.height + 84 + baseGapY + extraYPattern[index % extraYPattern.length];
+      y +
+      frame.height +
+      estimateCounterScaledChromeClearance(frame) +
+      baseGapY +
+      extraYPattern[index % extraYPattern.length];
   });
 
   const colBaseX = new Array<number>(freeCols).fill(64);

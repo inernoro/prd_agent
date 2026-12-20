@@ -2121,6 +2121,33 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       }
     }
 
+    // Low overview zoom (14% minimum counter-scale clamp at 85% and 100% root font sizes) never causes counter-scaled frame headers to collide with upper viewports
+    for (const list of [arrangedFree14, arrangedGrid14]) {
+      for (const zoom of [0.14, 0.25, 0.5, 1]) {
+        const invZ = Math.abs(zoom - 1) > 0.01 ? 1 / Math.max(0.14, Math.min(2.2, zoom)) : 1;
+        const renderedBoxes = list.map(f => {
+          const maxHs = Math.max(3.4, Math.min(9.2, Number((f.width / 120).toFixed(2))));
+          const hs = Math.min(invZ, maxHs);
+          const headerAndGap = (1.75 + 0.5625) * 16 * hs;
+          return {
+            x1: f.x,
+            x2: f.x + f.width,
+            y1: f.y,
+            y2: f.y + headerAndGap + f.height,
+          };
+        });
+        for (let i = 0; i < renderedBoxes.length; i += 1) {
+          for (let j = i + 1; j < renderedBoxes.length; j += 1) {
+            const a = renderedBoxes[i];
+            const b = renderedBoxes[j];
+            const sepX = a.x2 + 16 <= b.x1 || b.x2 + 16 <= a.x1;
+            const sepY = a.y2 + 16 <= b.y1 || b.y2 + 16 <= a.y1;
+            expect(sepX || sepY).toBe(true);
+          }
+        }
+      }
+    }
+
     const freeformNoteBoard: DesignBoardEntry = {
       ...legacyZipBoard.board,
       notes: [
