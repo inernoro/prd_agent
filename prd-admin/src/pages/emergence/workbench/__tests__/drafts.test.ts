@@ -193,10 +193,16 @@ it.each(['稍后落卡', '未受理', '已离开'])('首次读取还没有结果
 });
 
 const boundary = '方'.repeat(198) + 'A，';
+const surname = '方'.repeat(197) + 'A，';
 it.each([
   ['怎么写？', '怎么写？', true, true], ['怎么写？', '怎么写？', false, false],
   [boundary, boundary, true, true], [boundary + '怎么写？', boundary + '…', true, true],
   [boundary + '未受理', boundary + '…', false, false], [boundary + '另一题', '内容不同', true, false],
+  [surname + '𠮷田。', surname + '…', true, true],
+  [surname + '𠮷田。', surname + '…', false, false],
+  [surname + '𠮷田。', surname.slice(0, -2) + '…', true, false],
+  ['方'.repeat(198) + '𠮷田', '方'.repeat(198) + '𠮷…', true, true],
+  ['方'.repeat(198) + '𠮷', '方'.repeat(198) + '𠮷', true, true],
 ] as const)('新建画布后按保存的目标和新任务核对，保留未发全文（第 %# 组）', async (text, focus, landed, clear) => {
   const reply = await sendAndWaitForReceipt(true, text);
   expect(api.start.mock.calls[0][1].focus).toBe(text);
@@ -208,6 +214,26 @@ it.each([
   } });
   try { await current().open('t'); } finally { await reply(rejected); }
   expect(current().draft).toBe(clear ? '' : text);
+  expect(readDraft(draftKey('t'))?.text).toBe(clear ? undefined : text);
+  expect(api.start).toHaveBeenCalledOnce();
+});
+
+it('长问题断线后按运行编号核对，改写相同前缀的新稿不被旧任务清掉', async () => {
+  const text = surname + '𠮷田。';
+  const reply = await sendAndWaitForReceipt(true, text);
+  await reply({ success: false, error: { code: 'NETWORK_ERROR', message: '连接中断' } });
+  await current().open('t');
+  expect(current().draft).toBe(text);
+  const edited = surname + '𠮷川。';
+  current().patch({ draft: edited });
+  api.get.mockResolvedValue({ success: true, data: {
+    tree: { id: 't', focus: surname + '…' }, canEdit: true, materials: [], messages: [], works: [], nodes: [],
+    run: { id: 'accepted', kind: 'launch', status: 'Running' },
+  } });
+  await current().open('t');
+  expect(current().draft).toBe(edited);
+  expect(readDraft(draftKey('t'))?.text).toBe(edited);
+  expect(api.start).toHaveBeenCalledOnce();
 });
 
 it.each([true, false])('提问后先离开，迟到的回执只处理原画布的草稿（已受理 %s）', async success => {

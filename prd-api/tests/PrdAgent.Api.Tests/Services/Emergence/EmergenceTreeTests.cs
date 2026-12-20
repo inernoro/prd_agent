@@ -1,4 +1,6 @@
 using System.Text.Json.Nodes;
+using MongoDB.Bson;
+using MongoDB.Bson.Serialization;
 using PrdAgent.Api.Services.Emergence;
 using PrdAgent.Core.Models;
 using Shouldly;
@@ -10,6 +12,29 @@ public class EmergenceTreeTests
 {
     private static readonly EmergenceSources Sources = EmergenceSources.Plan(new[]
     { new LoadedMaterial(new EmergenceMaterial { Id = "a", Title = "客服问题" }, new[] { "一", "二", "三" }, EmergenceMaterialState.Ok) });
+
+    [Theory]
+    [InlineData(40)]
+    [InlineData(60)]
+    [InlineData(200)]
+    public void Clipped_text_can_round_trip_through_bson_when_a_character_straddles_the_limit(int limit)
+    {
+        var prefix = new string('方', limit - 1);
+        var tree = new EmergenceTree { Focus = EmergencePrompts.Clip(prefix + "𠮷田。", limit) };
+        var saved = BsonSerializer.Deserialize<EmergenceTree>(tree.ToBson());
+        saved.Focus.ShouldBe(prefix + "…");
+    }
+
+    [Fact]
+    public void Clipping_preserves_complete_characters_and_the_existing_utf16_budget()
+    {
+        var full = new string('方', 198) + "𠮷";
+        EmergencePrompts.Clip(full, 200).ShouldBe(full);
+        EmergencePrompts.Clip(full + "田", 200).ShouldBe(full + "…");
+        EmergencePrompts.Clip("𠮷田，甲", 4).ShouldBe("𠮷田，…");
+        EmergencePrompts.Clip("𠮷田", 1).ShouldBe("…");
+        EmergencePrompts.Clip("𠮷田", 0).ShouldBe("…");
+    }
 
     // ── 一边写一边落位 ──
 
@@ -297,6 +322,16 @@ public class EmergenceTreeTests
         var two = EmergenceHandoff.Body(new[] { EmergenceSources.ToRef(big, 5), EmergenceSources.ToRef(big, 30) }, new[] { big });
         two.ShouldContain("\n\n……\n\n第27段", customMessage: "中间省掉的地方写省略号");
         two.Length.ShouldBeLessThanOrEqualTo(EmergenceHandoff.MaterialCharacters);
+    }
+
+    [Fact]
+    public void Handed_off_material_stops_before_a_split_character_without_adding_an_ellipsis()
+    {
+        var prefix = new string('文', EmergenceHandoff.MaterialCharacters - 1);
+        var refs = new[] { new EmergenceRef { MaterialId = "m", Quote = prefix + "𠮷田" } };
+        var body = EmergenceHandoff.Body(refs, Array.Empty<LoadedMaterial>());
+        body.Length.ShouldBe(prefix.Length);
+        body.ShouldBe(prefix);
     }
 
     [Fact]

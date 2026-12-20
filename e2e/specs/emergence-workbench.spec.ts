@@ -618,6 +618,46 @@ test.describe('刷新恢复涌现草稿', () => {
     await expect(question).toHaveValue('');
   });
 
+  test('生僻字跨过目标上限时，被拒后刷新保留全文，重试已受理但回执丢失时只读回结果', async ({ page }) => {
+    const detail = '**/api/emergence/trees/t-talk';
+    const first = page.waitForResponse(detail);
+    await page.goto('/emergence?tree=t-talk');
+    const data = (await (await first).json()).data;
+    const prefix = '方'.repeat(197) + 'A，', text = prefix + '𠮷田。';
+    const question = page.getByTestId('question'), send = page.getByTestId('compose-launch');
+    const posted: string[] = [];
+    await page.route('**/api/emergence/trees/*/runs', async route => {
+      posted.push(route.request().postDataJSON().focus);
+      if (posted.length === 1) return route.fulfill({
+        status: 400, json: { success: false, data: null, error: { code: 'INVALID_FORMAT', message: '未受理' } },
+      });
+      // 第二次已经写入，浏览器没收到回执。刷新后只能通过实际目标和新卡片判断。
+      data.tree.focus = prefix + '…';
+      data.nodes = [
+        { id: 'seed', nodeType: 'seed', title: '原点', notes: [], refs: [] },
+        { id: 'a', nodeType: 'capability', runId: 'new', parentId: 'seed', parentIds: ['seed'], title: '首期范围',
+          description: '跑通回访流程', bridgeAssumptions: [], missingCapabilities: [], notes: [], refs: [] },
+      ];
+      await page.route(detail, r => r.fulfill({ json: { success: true, data, error: null } }));
+      await route.abort('connectionreset');
+    });
+    await question.fill(text);
+    await send.click();
+    await expect.poll(() => posted).toEqual([text]);
+    await expect(send).toBeEnabled();
+    await page.reload();
+    await expect(question).toHaveValue(text);
+    expect(posted).toEqual([text]);
+    await send.click();
+    await expect.poll(() => posted).toEqual([text, text]);
+    await expect(send).toBeEnabled();
+    await page.reload();
+    await expect(page.getByTestId('direction-card')).toContainText('首期范围');
+    await page.getByTestId('back-to-talk').click();
+    await expect(question).toHaveValue('');
+    expect(posted).toEqual([text, text]);
+  });
+
   test('不同方向和目标各留一份，重载不生成、不记下，收起和手动清空也生效', async ({ page }) => {
     const writes: string[] = [];
     page.on('request', req => {

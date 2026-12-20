@@ -1,7 +1,7 @@
 import { createStore } from 'zustand';
 import { registerLogoutReset, useAuthStore } from '@/stores/authStore';
 import type { EmergenceNoteKind, StartEmergenceRunInput } from '@/services/contracts/emergence';
-import { NOTE_LABEL, ORIGIN, type Session } from './model';
+import { clip, NOTE_LABEL, ORIGIN, type Session } from './model';
 
 export type Draft = { text: string; kind?: EmergenceNoteKind };
 export type Bookmark = { tree: string; id: string; offset: number; top: number };
@@ -53,8 +53,8 @@ function matchingRuns(s: Session, action: string, node: string, draft: Draft) {
   if (action === 'discuss' && !node) {
     for (const m of s.messages) if (m.role === 'user' && m.text === text && m.runId) ids.add(m.runId);
   } else if (action === 'launch' && !node) {
-    // CreateRun 保存的目标按 UTF-16 截到 200 后加省略号。只在核对时截断，草稿本身保留全文。
-    if (s.focus !== (text.length > 200 ? text.slice(0, 200) + '…' : text)) return ids;
+    // 只在核对 CreateRun 保存的目标时截断，草稿和发送内容都保留全文。
+    if (s.focus !== clip(text, 200, 'stored')) return ids;
     for (const d of s.directions) if (d.parentId === ORIGIN && d.runId) ids.add(d.runId);
   } else if ((action === 'root' && node === ORIGIN) || (action === 'explore' && node && node !== ORIGIN)) {
     for (const d of s.directions) {
