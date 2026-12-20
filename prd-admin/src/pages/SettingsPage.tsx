@@ -379,7 +379,7 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className={isMobile ? 'h-full min-h-0 flex flex-col gap-5' : 'flex h-full min-h-0'}>
+    <div className={isMobile ? 'h-full min-h-0 flex flex-col gap-2' : 'flex h-full min-h-0'}>
       {isMobile ? (
         <TabBar items={tabs} activeKey={visibleTab} onChange={handleTabChange} tabGroupLabel="设置分区" />
       ) : (

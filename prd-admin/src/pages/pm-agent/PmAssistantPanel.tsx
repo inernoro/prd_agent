@@ -178,7 +178,7 @@ export function PmAssistantPanel({ prefill }: { prefill?: { text: string; nonce:
   return (
     <div className="h-full min-h-0 flex flex-col">
       {/* 头部 */}
-      <div className="shrink-0 flex items-center gap-2 px-5 py-3.5 border-b border-token-subtle">
+      <div className={`shrink-0 flex items-center gap-2 px-5 py-3.5 border-b border-token-subtle ${history.length ? '' : 'max-md:hidden'}`}>
         <Sparkles size={16} className="text-token-secondary" />
         <div className="flex flex-col min-w-0">
           <span className="text-sm font-semibold text-token-primary">AI助手</span>
@@ -202,7 +202,7 @@ export function PmAssistantPanel({ prefill }: { prefill?: { text: string; nonce:
         style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}
       >
         {history.length === 0 && !pendingQ && (
-          <div className="h-full flex flex-col items-center justify-center gap-3 text-center px-6">
+          <div className="min-h-full flex flex-col items-center justify-center gap-3 text-center md:px-6">
             <div className="w-12 h-12 rounded-2xl flex items-center justify-center bg-blue-500/10">
               <Sparkles size={22} className="text-token-secondary" />
             </div>
@@ -239,7 +239,7 @@ export function PmAssistantPanel({ prefill }: { prefill?: { text: string; nonce:
       </div>
 
       {/* 快捷问题 */}
-      <div className="shrink-0 px-5 pt-2 flex flex-wrap gap-1.5">
+      <div className="shrink-0 px-5 pt-2 flex md:flex-wrap max-md:overflow-x-auto max-md:whitespace-nowrap gap-1.5">
         {PRESETS.map((p) => (
           <button
             key={p}

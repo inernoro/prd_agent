@@ -36,6 +36,24 @@ test('单链接只读。链接版本、最新和目标独立，读到换版就�
   continuation.targetVersion = 5;
   assert.throws(() => summary(link, get));
 });
+test('档案按链接版读取，迟到的目标和串稿回执不能用作接手依据', () => {
+  const { page, continuation } = fixture();
+  continuation.archiveAvailable = true;
+  const draft = { designId: link.design, latestVersion: 5, implementationTargetVersion: 4, versionHistory: [{ version: 3 }] };
+  const archive = { projectId: link.project, designId: link.design, latestVersion: 5, version: 3,
+    targetVersion: 4, screens: [], actorId: page.actorId, controlId: continuation.controlId, readOnly: true };
+  const get = (name, ...args) => {
+    if (name === 'archive') assert.deepEqual(args, [link.design, '--version', '3']);
+    return ({ control: page, intake: { designs: [draft] }, archive })[name];
+  };
+  const old = { ...link, version: 3 };
+  assert.equal(summary(old, get).archive.version, 3);
+  for (const change of [{ actorId: 'changed' }, { controlId: 'changed' }, { targetVersion: 3 }, { version: 4 }, { designId: 'other' }, { latestVersion: 6 }]) {
+    assert.throws(() => summary(old, (key, ...args) => key === 'archive' ? { ...archive, ...change } : get(key, ...args)));
+  }
+  delete continuation.archiveAvailable;
+  assert.match(summary(old, get).archiveUnavailable, /缺少延续档案/);
+});
 test('仅按同一角色和指定控制权领取一次，重复到达不抢占', () => {
   const { api } = fixture();
   assert.equal(pickup(options, api).action, 'accepted');

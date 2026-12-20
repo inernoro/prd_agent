@@ -2,6 +2,8 @@ import type { DeploymentRun } from '../types.js';
 import type { DeploymentPath } from '../shared/deployment-path.js';
 import { readArtifactVerificationProbe } from './artifact-verification-probe.js';
 import { ARTIFACT_STALL_FAILURE } from './artifact-verification-stall.js';
+import { ARTIFACT_CONFLICT_FAILURE, explainArtifactConflict } from './artifact-conflict.js';
+import { readArtifactConflict } from '../shared/artifact-verification-metrics.js';
 import { storageDeclarationFailureByCode } from './deployment-failure-classifier.js';
 
 type Finding = Pick<DeploymentPath, 'title' | 'handler' | 'evidence' | 'actions'> & {
@@ -13,6 +15,14 @@ function identify(run: DeploymentRun, last: DeploymentRun['events'][number] | un
   const reason = last?.detail?.reason;
   const wait = code === ARTIFACT_STALL_FAILURE || code === 'deployment.artifact_wait_timeout';
   const storage = storageDeclarationFailureByCode(code, run.phase);
+  if (code === ARTIFACT_CONFLICT_FAILURE || wait && (reason === 'revision-mismatch' || reason === 'platform-mismatch')) {
+    const conflict = readArtifactConflict(last?.detail?.conflict);
+    const message = explainArtifactConflict(reason, conflict);
+    return { stop: 'image', title: message.title,
+      handler: conflict?.candidate === 'pending-local' || conflict?.kind === 'comparison-unavailable'
+        ? 'CDS 运维先排查' : '项目构建负责人和 CDS 管理员',
+      evidence: message.evidence, actions: [message.action] };
+  }
   if (storage) {
     const detail = last?.detail;
     const total = detail?.requiredProfiles;

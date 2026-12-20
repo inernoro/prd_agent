@@ -1,10 +1,14 @@
 /** Only fixed labels leave the process. Do not retain filters, records, actor IDs or errors. */
 const labels = new Map([
   ['cds_design_workspace_commits', '设计稿修订'],
+  ['design-library', '设计库摘要'],
+  ['design-library-keys', '设计库修订索引'],
+  ['design-library-checkpoint', '设计库快照'],
   ['design-reviews', '设计评审通知'],
   ['design-board-index', '设计画板索引'],
   ['cds_design_board_commits', '设计画板修订'],
   ['cds_engineering_planning_commits', '工程规划修订'],
+  ['cds_improvement_commits', '持续优化报告'],
   ['cds_preview_access_requests', '预览访问申请'],
   ['cds_projects', '项目状态'], ['cds_branches', '分支状态'],
   ['cds_deployment_runs', '部署记录'], ['cds_deployment_versions', '部署版本'],
@@ -19,15 +23,19 @@ interface Stat {
   count: number;
   documents: number;
   maxDocuments: number;
+  streamBatches?: number;
+  streamYields?: number;
+  streamYieldMs?: number;
   totalMs: number;
   maxMs: number;
   errors: number;
 }
 type Bucket = Map<string, Stat>;
+type Pauses = { count: number; ms: number };
 const minute = 60_000;
 const warmup = 2 * minute;
 
-function record(bucket: Bucket, name: string, elapsed: number, documents: number, error: boolean) {
+function record(bucket: Bucket, name: string, elapsed: number, documents: number, error: boolean, batches: number, pauses?: Pauses) {
   let stat = bucket.get(name);
   if (!stat) {
     stat = { name, count: 0, documents: 0, maxDocuments: 0, totalMs: 0, maxMs: 0, errors: 0 };
@@ -36,6 +44,11 @@ function record(bucket: Bucket, name: string, elapsed: number, documents: number
   stat.count++;
   stat.documents += documents;
   stat.maxDocuments = Math.max(stat.maxDocuments, documents);
+  if (batches) stat.streamBatches = (stat.streamBatches ?? 0) + batches;
+  if (pauses?.count) {
+    stat.streamYields = (stat.streamYields ?? 0) + pauses.count;
+    stat.streamYieldMs = (stat.streamYieldMs ?? 0) + pauses.ms;
+  }
   stat.totalMs += elapsed;
   stat.maxMs = Math.max(stat.maxMs, elapsed);
   if (error) stat.errors++;
@@ -44,6 +57,7 @@ function record(bucket: Bucket, name: string, elapsed: number, documents: number
 function snapshot(bucket: Bucket, offset: number, durationMs: number) {
   const rows = Array.from(bucket.values(), row => ({
     ...row, totalMs: Math.round(row.totalMs * 10) / 10, maxMs: Math.round(row.maxMs * 10) / 10,
+    ...(row.streamYieldMs === undefined ? {} : { streamYieldMs: Math.round(row.streamYieldMs * 10) / 10 }),
   })).sort((a, b) => b.totalMs - a.totalMs || b.documents - a.documents);
   return { startedAt: new Date(performance.timeOrigin + offset).toISOString(), durationMs: Math.floor(durationMs), rows };
 }
@@ -74,25 +88,46 @@ export class MongoReadMeter {
   }
 
   /** End-to-end cursor time includes consumption. Partial rows count even if the draft is discarded. */
-  scan<T>(source: string, cursor: AsyncIterable<T>, visit: (row: T) => void): Promise<void> {
+  scan<T>(source: string, cursor: AsyncIterable<T> & { bufferedCount?(): number }, visit: (row: T) => void): Promise<void> {
+    // Projections and index keys are usually cheap. A fixed 32-row quantum
+    // makes a 12k-row index wait behind other callbacks 375 times. Check
+    // elapsed time after each row with a tighter budget for lightweight reads.
+    // The next row may still take longer than the budget by itself.
+    const projection = source === 'design-library-keys' || source === 'design-library';
+    const maxRows = projection ? 256 : 32;
+    const budgetMs = projection ? 1 : 4;
+    const pauses = { count: 0, ms: 0 };
     return this.measure(source, async recordCount => {
-      let count = 0;
+      let count = 0, batches = 0, served = 0;
+      let buffered = 0, sliceStart = this.now();
       for await (const row of cursor) {
-        recordCount(++count);
+        // Count nonempty cursor batches only, without advancing the cursor.
+        if (buffered === 0 && cursor.bufferedCount) {
+          batches++;
+          buffered = cursor.bufferedCount();
+        } else if (buffered > 0) buffered--;
+        recordCount(++count, batches);
         visit(row);
-        if (count % 32 === 0) await new Promise<void>(resolve => setImmediate(resolve));
+        const before = this.now();
+        if (++served >= maxRows || before - sliceStart >= budgetMs) {
+          await new Promise<void>(resolve => setImmediate(resolve));
+          served = 0;
+          sliceStart = this.now();
+          pauses.count++;
+          pauses.ms += sliceStart - before;
+        }
       }
-    });
+    }, pauses);
   }
 
-  private async measure<R>(source: string, run: (count: (value: number) => void) => Promise<R>): Promise<R> {
+  private async measure<R>(source: string, run: (count: (value: number, batches?: number) => void) => Promise<R>, pauses?: Pauses): Promise<R> {
     const name = labels.get(source) ?? '其他集合';
     const start = this.now();
     this.active.set(name, (this.active.get(name) ?? 0) + 1);
-    let count = 0;
+    let count = 0, batches = 0;
     let failed = true;
     try {
-      const result = await run(value => { count = value; });
+      const result = await run((value, seen = 0) => { count = value; batches = seen; });
       failed = false;
       return result;
     } finally {
@@ -101,8 +136,8 @@ export class MongoReadMeter {
       if (left) this.active.set(name, left);
       else this.active.delete(name);
       this.rotate(end);
-      record(this.current, name, end - start, count, failed);
-      if (end < warmup) record(this.startup, name, end - start, count, failed);
+      record(this.current, name, end - start, count, failed, batches, pauses);
+      if (end < warmup) record(this.startup, name, end - start, count, failed, batches, pauses);
     }
   }
 

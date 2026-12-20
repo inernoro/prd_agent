@@ -101,16 +101,14 @@ public static class EmergencePrompts
 
     // nodes 已按落卡时间排序。追问存放在回答卡上，同一轮只还原一次，保留该轮卡片的原始次序。
     public static List<(string Role, string Content)> BranchHistory(IReadOnlyList<EmergenceNode> nodes,
-        EmergenceNode selected, string? focus, EmergenceSources sources)
+        EmergenceNode selected, EmergenceTree tree, EmergenceSources sources)
     {
         var history = new List<(string Role, string Content)>();
         var origin = EmergenceTreeRules.Origin(nodes);
-        var goal = origin?.Title;
-        if (origin?.GoalRef == null && !string.IsNullOrWhiteSpace(focus) && (origin == null || goal == Clip(focus.Trim(), 60)))
-            goal = focus.Trim();
+        var goal = EmergenceTreeRules.CurrentGoal(origin, tree.GenerationFocus);
         if (!string.IsNullOrWhiteSpace(goal))
         {
-            var reference = origin?.GoalRef is { } source && sources.CodeOf(source) is { } code ? $"\n依据：{code}" : "";
+            var reference = Evidence(origin) is { } line ? $"\n{line}" : "";
             history.Add(("user", $"{EmergenceDrive.Label(origin?.Drive)}：{goal}{reference}"));
         }
 
@@ -141,11 +139,19 @@ public static class EmergencePrompts
                 shown.Add(card.Id);
                 var label = card.Id == selected.Id ? "当前选中" : branch.Contains(card.Id) ? "选中方向" : "同轮结果";
                 cards.Append(Describe(card, label, BranchAnswerTextLimit));
-                var refs = card.Refs.Select(sources.CodeOf).OfType<string>().ToList();
-                if (refs.Count > 0) cards.AppendLine($"依据：{string.Join("、", refs)}");
+                if (Evidence(card) is { } line) cards.AppendLine(line);
             }
         }
         return history;
+
+        // 首次生成的原点用 Refs，手动选择目标还会有 GoalRef。按本轮可读段落重新编号，在每个节点内去重。
+        string? Evidence(EmergenceNode? node)
+        {
+            if (node == null) return null;
+            var codes = EmergenceTreeRules.Cited(new[] { node }).Select(sources.CodeOf).OfType<string>().Distinct();
+            var refs = string.Join("、", codes);
+            return refs.Length > 0 ? $"依据：{refs}" : null;
+        }
     }
 
     public static string BranchQuestion(EmergenceNode selected, string? question, string? kind, IReadOnlyCollection<EmergenceNote> notes)
@@ -194,8 +200,8 @@ public static class EmergencePrompts
     public static string LaunchRequest(EmergenceTree tree, IReadOnlyList<string> picked, IReadOnlyList<string> questions, int count)
     {
         var sb = new StringBuilder();
-        if (!string.IsNullOrWhiteSpace(tree.Focus))
-            sb.AppendLine($"我要做的事：{tree.Focus.Trim()}").AppendLine("原点就写这件事，方向都要为它服务。");
+        if (!string.IsNullOrWhiteSpace(tree.GenerationFocus))
+            sb.AppendLine($"我要做的事：{tree.GenerationFocus}").AppendLine("原点就写这件事，方向都要为它服务。");
         if (questions.Count > 0) sb.AppendLine($"我问过：{string.Join("；", questions)}");
         if (picked.Count > 0) sb.AppendLine($"我挑出来、觉得要紧的段落：{string.Join("、", picked)}。先从它们出发，其余的也要看。");
         sb.Append($"写出 1 个原点和 {count} 个方向。");
@@ -203,10 +209,10 @@ public static class EmergencePrompts
     }
 
     /// <summary>一条方向现在的样子，给模型接着想</summary>
-    public static string Describe(EmergenceNode node, string? name = null, int descriptionLimit = 300)
+    public static string Describe(EmergenceNode node, string? name = null, int descriptionLimit = 300, string? goal = null)
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"{name ?? "方向"}：{node.Title}");
+        sb.AppendLine($"{name ?? "方向"}：{goal ?? node.Title}");
         if (node.NodeType != EmergenceNodeType.Seed && node.Description.Length > 0) sb.AppendLine($"说明：{Clip(node.Description, descriptionLimit)}");
         if (!string.IsNullOrWhiteSpace(node.Task)) sb.AppendLine($"做什么：{node.Task}");
         else if (!string.IsNullOrWhiteSpace(node.TechPlan)) sb.AppendLine($"做法：{Clip(node.TechPlan, 300)}");
@@ -247,5 +253,11 @@ public static class EmergencePrompts
         return sb.ToString();
     }
 
-    public static string Clip(string text, int size) => text.Length <= size ? text : text[..size] + "…";
+    public static string Clip(string text, int size, string suffix = "…")
+    {
+        if (text.Length <= size) return text;
+        // 仍按 UTF-16 计长度。截在代理对中间时退一位，避免留下 BSON 无法编码的半个字符。
+        if (size > 0 && char.IsSurrogatePair(text, size - 1)) size--;
+        return text[..size] + suffix;
+    }
 }

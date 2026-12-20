@@ -17,7 +17,7 @@ import { NodeBar } from './NodeBar';
 import { Cracks, DreamFace } from './FlatArt';
 import { DreamAsk } from './DreamAsk';
 import { DirectionFace, planetOf, Sun } from './Stars';
-import { branchTurns, deferFraming, inBand, LANE, latestOpen, layoutTree, openingView, pathTo, PRIMARY_WIDTH, reveal, revealResults, ROW_GAP, shelfOf, tidyOrder, wholeView, type Box } from './treeLayout';
+import { branchTurns, deferFraming, inBand, LANE, latestOpen, layoutTree, MIN_ZOOM, openingView, pathTo, PRIMARY_WIDTH, readingView, reveal, revealPrimary, revealResults, ROW_GAP, shelfOf, tidyOrder, wholeView, type Box } from './treeLayout';
 
 /**
  * 整棵树都在这里：原点、方向、往下拆的、组合、设想，还有每个方向做成的作品。
@@ -417,7 +417,12 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
 
   const { directions, works } = session;
   const width = useStore(state => state.width), height = useStore(state => state.height);
-  const dense = works.length > 0 || directions.some(d => d.parentId !== 'origin');
+  const dense = works.length > 0 || directions.some(d => d.parentId !== ORIGIN);
+  // 往下追问不会改变首排。插入组合、设想后不能再按三卡宽度取景。
+  const primaryIds = useMemo(() => {
+    const row = directions.filter(inBand);
+    return row.length === 3 && row.every(d => d.parentId === ORIGIN) ? row.map(d => d.id) : undefined;
+  }, [directions]);
   /* 展开哪一支：点到哪条就是哪条，正在往下想的那条先展开，都没有就停在最近拆出来的那一层。关掉右侧也不收起 */
   const [chosen, setChosen] = useState(() => latestOpen(session));
   const exploring = growing?.kind === 'explore' ? growing.nodeId : undefined;
@@ -496,16 +501,19 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
   /* 关掉右侧以后，镜头还留在刚才看的那一条附近 */
   const seen = useRef(selected); if (selected) seen.current = selected;
   const focus = growing && session.directions.some(d => d.id === growing.nodeId) ? growing.nodeId : ghost?.id ?? selected ?? seen.current;
-  const latest = useRef({ target, sizes, focus, dense, picked: selected, directions });
-  latest.current = { target, sizes, focus, dense, picked: selected, directions };
+  const latest = useRef({ target, sizes, focus, dense, picked: selected, directions, primaryIds });
+  latest.current = { target, sizes, focus, dense, picked: selected, directions, primaryIds };
   const held = useRef(moved); held.current = moved;
   /* 卡片与新生成的整排共用实际可见范围。 */
-  const viewRoom = useCallback(() => {
+  const viewRoom = useCallback((primary = false) => {
     const { width, height } = store.getState(), map = document.querySelector('[data-testid=direction-map]')!.getBoundingClientRect();
     const over = [...document.querySelectorAll('.emw-mapbar > button, .emw-mini, .emw-zoom')].map(el => el.getBoundingClientRect()).filter(r => r.width > 0).map(r => ({ l: r.left - map.left, t: r.top - map.top, r: r.right - map.left, b: r.bottom - map.top }));
-    // 窄窗手动展开详情时，方向操作条可能只能停到底部。平移前它还在画面外，提前留出位置。
-    const now = latest.current, dock = now.dense || (now.picked && now.directions.length === 3 && width < PRIMARY_WIDTH);
-    return { width, height, below: dock ? 92 : 14, over };
+    // 主方向与原点之间留有操作条的位置。窄窗或上下分栏时，它仍可能停靠到底部。
+    const now = latest.current, dock = (!primary && now.dense) || (now.picked && now.primaryIds && (width < PRIMARY_WIDTH || height < 520));
+    const title = primary && document.querySelector<HTMLElement>('.emw-origin-title');
+    const bar = primary && document.querySelector('.emw-mapbar')?.getBoundingClientRect();
+    const goal = title && bar ? { y: title.offsetTop, top: bar.bottom - map.top + 8 } : undefined;
+    return { width, height, below: dock ? 92 : 14, over, goal };
   }, [store]);
   const bare = useCallback((view: Viewport, card: { l: number; t: number; r: number; b: number }) => reveal(view, card, viewRoom()), [viewRoom]);
   const shown = useCallback((view: Viewport, id?: string): Viewport => {
@@ -515,14 +523,28 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
     return bare(view, id === 'origin' ? { l: at.x + box.w / 2 - 62, t: at.y, r: at.x + box.w / 2 + 62, b: at.y + 138 }
       : { l: at.x - ring, t: at.y - ring - planet, r: at.x + box.w + ring, b: at.y + (now.sizes.get(id)?.height ?? 90) + ring });
   }, [store, bare]);
-  /* 点开一张，先把它自己整个露出来；连下一层一起也放得下、它自己还露全，镜头就带上下一层。键盘走过去只露出那一张 */
+  const manual = useRef(false);
+  const beforeOverview = useRef<number>();
+  const resumeReading = useCallback((view: Viewport) => {
+    const next = readingView(view, beforeOverview.current);
+    beforeOverview.current = undefined;
+    return next;
+  }, []);
+  /* 回看主方向时优先保留三张主卡。拖动后只让出当前卡，不抢回用户摆好的位置。 */
   const show = useCallback((id: string, down = true) => {
-    const view = flow.getViewport(), now = latest.current, at = now.target.get(id), height = (k: string) => now.sizes.get(k)?.height ?? 300;
+    const current = flow.getViewport(), view = down ? resumeReading(current) : current;
+    const now = latest.current, at = now.target.get(id), height = (k: string) => now.sizes.get(k)?.height ?? 300;
+    if (down && !manual.current && now.primaryIds?.includes(id)) {
+      const primary = now.primaryIds.map(k => ({ ...now.target.get(k)!, height: height(k) }));
+      const next = revealPrimary(view, primary, viewRoom(true));
+      if (next !== current) void flow.setViewport(next, { duration: isStill() ? 0 : 260 });
+      return;
+    }
     const row = !down || !at ? [] : kidsOf(now, id).filter(k => now.target.has(k.id)).map(k => ({ id: k.id, ...now.target.get(k.id)! }));
     const card = shown(view, id), both = row.length ? bare(card, { l: Math.min(at!.x, ...row.map(b => b.x)) - 10, t: at!.y - 44, r: Math.max(at!.x + at!.w, ...row.map(b => b.x + b.w)) + 10, b: Math.max(...row.map(b => b.y + height(b.id))) + 10 }) : card;
     const next = shown(both, id) === both ? both : card;
-    if (next !== view) void flow.setViewport(next, { duration: isStill() ? 0 : 260 });
-  }, [flow, shown, bare]);
+    if (next !== current) void flow.setViewport(next, { duration: isStill() ? 0 : 260 });
+  }, [flow, shown, bare, viewRoom, resumeReading]);
 
   /* 按最终位置取景，不按滑到一半的位置。 */
   const frame = useCallback((all = false) => {
@@ -530,11 +552,12 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
     if (!width || !now.target.size) return;
     const room = { width, height, card: cardSize(), dense: now.dense }, size = (id: string) => now.sizes.get(id)?.height;
     const boxes = all && held.current.size ? new Map([...now.target].map(([id, box]) => [id, { ...box, ...held.current.get(id) }])) : now.target;
-    const primary = !all && !now.dense && now.directions.length === 3 && !held.current.size
-      ? { ids: now.directions.map(d => d.id), screen: viewRoom() } : undefined;
+    const primary = !all && !manual.current && now.primaryIds && !held.current.size
+      ? { ids: now.primaryIds, screen: viewRoom(true) } : undefined;
     // 窄窗在绘制前会收起自动展开的详情，首屏只看仍然选中的卡，忽略上次的焦点。
-    const focus = primary ? now.picked : now.focus;
-    const view = all ? wholeView(boxes, size, room) : shown(openingView(boxes, size, room, focus, primary), now.picked);
+    const focus = primary && !now.dense ? now.picked : now.focus;
+    const start = all ? wholeView(boxes, size, room) : openingView(boxes, size, room, focus, primary);
+    const view = all || (now.picked && primary?.ids.includes(now.picked)) ? start : shown(start, now.picked);
     void flow.setViewport(view, { duration: isStill() ? 0 : 420 });
   }, [flow, store, shown, viewRoom]);
 
@@ -565,13 +588,13 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
     const handle = requestAnimationFrame(() => {
       if (follow.current !== batch) return;
       const cards = row.map(({ id }) => ({ ...target.get(id)!, ...held.current.get(id), height: sizes.get(id)!.height }));
-      const view = flow.getViewport(), next = revealResults(view, cards, viewRoom());
+      const view = flow.getViewport(), next = revealResults(resumeReading(view), cards, viewRoom());
       if (runId) batch.previewed = ghost?.id;
       else follow.current = undefined;
       if (next !== view) void flow.setViewport(next, { duration: isStill() ? 0 : 320, interpolate: 'linear' });
     });
     return () => cancelAnimationFrame(handle);
-  }, [runId, capture, selected, directions, ghost, width, height, target, sizes, flow, viewRoom, frame]);
+  }, [runId, capture, selected, directions, ghost, width, height, target, sizes, flow, viewRoom, frame, resumeReading]);
   useEffect(() => {
     if (capture || follow.current) return;
     return deferFraming(viewEpoch, 120, () => frame());
@@ -579,19 +602,38 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
   /* 手上拿着论点就追问它，没拿就打开它。点和键盘一样 */
   const take = (id: string, type?: string) => {
     if (type !== 'emergence' && type !== 'origin') return;
-    if (armed) void probe(id, armed); else if (type === 'emergence') patch({ selected: id });
+    if (armed) void probe(id, armed);
+    else if (type === 'emergence') {
+      if (id === selected && beforeOverview.current != null) show(id);
+      patch({ selected: id });
+    }
   };
-  /* 换一条看或者右侧开合时，只平移露出选中卡。流式刷新不能把镜头抢回父卡。 */
+  /* 换卡、聚焦分支或右侧开合时重新检查可见范围。流式刷新不能把镜头抢回父卡。 */
   useEffect(() => {
     if (capture || !selected || follow.current) return;
     return deferFraming(viewEpoch, 60, () => show(selected));
-  }, [selected, narrow, width, height, show, capture]);
+  }, [selected, narrow, width, height, show, capture, expandAll]);
   /* 键盘走到没露全的卡上也一样。浏览器自己滚的那一下会被画布弹回去 */
   const seek = (event: ReactFocusEvent<HTMLElement>) => {
     const el = event.target as HTMLElement, pane = event.currentTarget, id = el.closest<HTMLElement>('.react-flow__node')?.dataset.id;
     if (id && el.matches(':focus-visible')) requestAnimationFrame(() => { pane.scrollTo(0, 0); show(id, false); });
   };
-  const stopFollowing = () => { viewEpoch.current++; follow.current = undefined; };
+  const cancelFollow = () => {
+    viewEpoch.current++;
+    follow.current = undefined;
+  };
+  const stopFollowing = () => {
+    cancelFollow();
+    manual.current = true;
+    beforeOverview.current = undefined;
+  };
+  const overview = () => {
+    cancelFollow();
+    // 主动看全图后，旧的平移和缩放不再限制回看首排。拖过卡片时仍尊重实际摆放。
+    manual.current = held.current.size > 0;
+    beforeOverview.current ??= flow.getZoom();
+    frame(true);
+  };
   const tidy = () => {
     stopFollowing();
     if (!moved.size) return;
@@ -614,7 +656,7 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
         onNodeClick={(_, node) => take(node.id, node.type)} onFocus={seek} autoPanOnNodeFocus={false}
         onKeyDown={event => { const el = event.target as HTMLElement; if (event.key !== 'Enter' || !el.classList.contains('react-flow__node') || !el.dataset.id) return; const node = nodes.find(n => n.id === el.dataset.id); if (node?.type === 'origin' && !armed) patch({ selected: ORIGIN }); else take(el.dataset.id, node?.type); }}
         onPaneClick={() => patch({ selected: undefined })}
-        minZoom={capture ? .01 : .15} maxZoom={2} proOptions={{ hideAttribution: true }} nodesConnectable={false}
+        minZoom={capture ? .01 : MIN_ZOOM} maxZoom={2} proOptions={{ hideAttribution: true }} nodesConnectable={false}
         panOnScroll panOnScrollSpeed={0.8} panOnDrag zoomOnScroll={false} zoomOnPinch zoomOnDoubleClick={false}
         zoomActivationKeyCode={['Meta', 'Control']} panActivationKeyCode="Space" selectionOnDrag={false}>
         {capture ? <CaptureFrame ready={capture.onFramed} />
@@ -628,7 +670,7 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
       <div className="emw-zoom" role="group" aria-label="画布">
         <button type="button" aria-label="缩小" onClick={() => { stopFollowing(); void flow.zoomOut({ duration: isStill() ? 0 : 200 }); }}><Minus size={15} /></button>
         <button type="button" aria-label="放大" onClick={() => { stopFollowing(); void flow.zoomIn({ duration: isStill() ? 0 : 200 }); }}><Plus size={15} /></button>
-        <button type="button" aria-label="查看全图" title="查看全图" onClick={() => { stopFollowing(); frame(true); }}><Maximize size={14} aria-hidden /></button>
+        <button type="button" aria-label="查看全图" title="查看全图" onClick={overview}><Maximize size={14} aria-hidden /></button>
         <button type="button" data-testid="tidy" title="对齐卡片，保留同排的左右顺序" onClick={tidy}>整理</button>
       </div>
       </>}

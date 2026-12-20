@@ -377,6 +377,7 @@ public static class DataSyncScope
     /// </summary>
     public static readonly IReadOnlyDictionary<string, string> Excluded = new Dictionary<string, string>
     {
+        ["document_ask_profiles"] = "个人提问记忆和关闭记录仅属于本站当前账号，不随共享知识库同步或导出。",
         ["product_permission_configurations"] = "产品管理权限覆盖快照：绑定本站账号及权限边界，跨实例复制会意外覆盖目标站授权；由目标站MAP管理员单独导入确认",
         ["product_scheduled_notifications"] = "包含本站加密的企微 Webhook 与任务执行状态，跨实例复制可能重复发送通知",
         ["account_data_transfers"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",
@@ -466,10 +467,6 @@ public static class DataSyncScope
         ["open_api_request_logs"] = "日志与埋点：量大且只对源站有意义",
         ["openplatformapps"] = "凭据/票据/分享令牌：跨实例复制等于复制访问权",
         ["openplatformrequestlogs"] = "日志与埋点：量大且只对源站有意义",
-        ["pa_messages"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",
-        ["pa_sessions"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",
-        ["pa_tasks"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",
-        ["pa_user_profiles"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",
         ["peer_nodes"] = "凭据/票据/分享令牌：跨实例复制等于复制访问权",
         ["peer_pairing_codes"] = "凭据/票据/分享令牌：跨实例复制等于复制访问权",
         ["peer_sync_runs"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",

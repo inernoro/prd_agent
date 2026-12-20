@@ -22,16 +22,47 @@
 | 状态小标 | `Badge` | components/design/Badge.tsx |
 | 排序、卡片尺寸这类偶尔才改的 | `ToolbarPopover` 加 `ListDisplayOptions` | components/design/ |
 | 页面里的一段内容 | `GlassCard` 不加参数：没有底、没有边，直接写在纸面上；里面再放一层就是一块浅底 | components/design/GlassCard.tsx |
-| 可以独立拿走的一张卡 | `GlassCard interactive`（能点、能拖），弹窗和浮层加 `floating` | components/design/GlassCard.tsx |
+| 知识库等可操作内容卡 | `GlassCard interactive` 和 `Surface variant="interactive"` 共用无描边底色。保留卡片间的留白，选中和拖放时才强调边缘。弹窗和浮层加 `floating` | components/design/GlassCard.tsx |
 | 弹窗、手机底部面板 | `Dialog`、`BottomSheet`、`ResponsiveDialog` | components/ui/ |
 | 加载 | `MapSpinner`、`MapSectionLoader` | components/ui/VideoLoader.tsx |
+| 模型调用 | `MapSectionLoader` 配合流式内容、阶段进度与预计耗时，避免静止等待（R-08） | components/ui/VideoLoader.tsx |
+| 业务请求 | `apiRequest` 传原始对象，按 `res.success` 判断结果，错误读 `res.error?.message` | services/real/apiClient.ts |
 | 轻提示 | `toast` | lib/toast |
-| 右键、「⋯」和「+」的菜单 | `ContextMenu`，冷门项标 `rare`，删除这类标 `danger` | components/ui/ContextMenu.tsx |
-| 手机应用图标、四个一行的入口 | `AppIcon`、`AppGrid`，入口登记在 `lib/mobileEntries.ts` | components/mobile/AppIcon.tsx |
+| 电脑右键、「⋯」和「+」的菜单 | `ContextMenu`，冷门项标 `rare`，删除这类标 `danger` | components/ui/ContextMenu.tsx |
+| 手机首页、继续和新建入口 | `HomeIcon`、`AppGrid illustrated`，入口登记在 `lib/mobileEntries.ts` | components/mobile/AppIcon.tsx |
 | 手机上弹出几个选项 | `MobileBottomSheet` | components/mobile/MobileBottomSheet.tsx |
 | 「谁 做了什么 什么时候」一行 | `PersonLine`，头像没设就用名字第一个字 | components/ui/PersonLine.tsx |
-| 页面右下角的主按钮 | `CreatePaletteFab` | components/doc-browser/CreatePaletteFab.tsx |
+| 知识库新增 | `CreatePaletteFab`，电脑右下角，手机有底栏时交给中央加号 | components/doc-browser/CreatePaletteFab.tsx |
 | 通知要不要弹 | `needsAttention` | lib/notificationPresentation.ts |
+
+## 手机页面怎么套用
+
+路径从 `prd-admin/src/` 开始。选最接近的页面，复用原有操作和状态。尺寸由样式和组件维护，下表用于核对效果。
+
+### 先定首屏和动作
+
+| 场景 | 先给用户看什么 | 复用位置 |
+|---|---|---|
+| 首页 | 继续上次工作、常用入口、最近动态。沿用首页自己的 20px 留白、20px 分组标题、15px 行标题、13px 应用名、12px 辅助字和约 52px 插画。短屏先收间距 | pages/MobileHomePage.tsx、pages/mobile-home/mobile-home.css、assets/shanye/ |
+| 知识库 | 列表先看库名和分类，文章数优先于体量。窄卡让操作换位置，纸页按下轻动，整行仍能打开。普通入口走 /document-store，带 store、entry 才定位原文 | pages/document-store/DocumentStorePage.tsx、StoreCardHeading.css、components/design/FolderArtwork.tsx |
+| PR 审查、智能体接入 | 首屏先看当前列表或接入状态，创建入口在中央加号。添加 PR 和接入客户端分别直达 /pr-review?create=1、/mcp-console?create=1。消费参数后清除，保留其他参数 | pages/pr-review/MobilePrHeader.tsx、pages/mcp-console/McpConsolePage.tsx、components/mobile/MobileToolShortcuts.tsx |
+| 请求日志、团队动态 | 请求先看模型、结果与耗时，点开看明细。本页耗时筛选收起仍显示阈值和命中数。动态先读谁做了什么，时间退一层 | components/llm-logs/MobileLogList.tsx、DurationRuler.tsx、components/ui/PersonLine.tsx |
+| 网页托管、作品广场 | 让缩略图和名称成为入口。托管资产窄屏可用两列，分区并排，教程与同级入口同行。点搜索再原位展开，不用三排工具占住首屏 | pages/WebPagesPage.tsx、components/web-hosting/、components/design/SegmentPills.tsx |
+| 录音 | 手机全屏，磁带、已录时间、状态、波形和按键组成一组，给原文留出滚动空间。保留暂停、继续、标记、复制和结束，上传细节按需看，放弃前确认。电脑可并排看原文 | pages/document-store/RecordAudioSheet.tsx、recording-deck.css、recordingCaptureView.ts |
+
+### 组件和尺寸
+
+| 使用位置 | 共用件 | 套用方法 |
+|---|---|---|
+| 外壳 | AppShell、useBreakpoint | 工作页左右只留一层 --mobile-padding，通常 10px，宽度不超过 479px 时为 8px。首页和沉浸阅读由内容自身排版 |
+| 顶栏 | PageHeader、MobilePageTitle | --mobile-header-height 为 48px，另计顶部安全区。由外壳接管标题与返回时，页内保留操作和可访问标题。桌面保留 34px 工具栏 |
+| 导航 | MobileTabBar、useDockLens | --mobile-tab-height 为 70px，另计底部安全区。轨道 58px，图标 21px，中央圆面 42px。视觉尺寸与最小 44px 触区分开 |
+| 新增 | MobileCreateSlot、MobileCreateSheet | 接入当前页操作，保留通用创建。首页由 MobileHomeDock 接管本页动作。无底栏的独立页保留自己的入口 |
+| 触控与弹层 | MobileBottomSheet | 拖动手柄，内部保留原生滚动。纵向布局中间层用 min-h-0，滚动交给内容层。主体别再叠一层 100vh |
+| 应用入口 | HomeIcon、AppGrid illustrated | 同一入口复用 assets/shanye 下的插画。操作图标用 lucide-react，按钮提供可访问名称 |
+| 主题 | DaylightSwitch | 轻点或拨动日月切换主题。首页用 compact，设置页保留完整选择。内容页不重复放开关 |
+| 文件夹 | FolderArtwork | 真实容器显示分类和内容预览，普通文件与操作不套文件夹。图形只作装饰，点击和焦点交给外层入口 |
+| 数值筛选 | DurationRuler | 用 compact 收纳标尺，读数和结果针对同一页。不能只靠颜色或拖动位置表达阈值 |
 
 ## 样式类
 
@@ -63,5 +94,9 @@
 | 菜单十几项平铺，彩色图标 | 冷门项标 `rare`，删除标 `danger`，图标不配色（R-20） |
 | 页面顶上摆一排不常用的图标 | 收进「⋯」（R-19） |
 | 手机上点「新建」却到了列表 | 落地参数直达，用 `useOneShotParam` 接（R-25） |
+| 文章里再点知识库仍留在旧文章 | 普通入口清掉详情参数，「继续」与分享链接保留目标（R-25） |
+| 首页应用又变成彩色方块和白色线条 | 用 `AppGrid illustrated`，检查入口键与山野插画映射（R-26） |
+| 顶部两个标题、底部两颗加号 | 标题交给 `MobilePageTitle`，创建动作交给 `MobileCreateSlot`（R-24、R-33） |
+| 只有在卡片之间才能上下滑 | 检查手势捕获和滚动容器，拖动限制在手柄，给竖滑留路（R-35） |
 | 手机上把电脑弹窗缩小了用 | 选项用底部面板，填写用整页（R-28） |
 | 页面看着冷清 | 用 `PersonLine` 露出人和刚发生的事，不加大图、排行和彩色大卡 |

@@ -22,10 +22,10 @@
 
 - `GET /api/agent/setup.md`：匿名接入说明，只返回公开操作约定；目标使用 `target=existing&project=<id>`、`target=new` 或 `target=system`。
 - `mission=<登记任务 ID>` 复用页面任务目录；`stage=task` 在自检后按需读取该任务的步骤、安全边界和验收条件。
-- `GET /api/agent/setup.json`：匿名协议与 CLI 版本、技能选择，不查询项目数据、不签发凭据。
+- `GET /api/agent/setup.json`：匿名协议与 CLI 版本、技能选择，不查询项目数据、不签发凭据。可升级的归档通过 `skillUpdate` 返回协议、权限策略和归档摘要。Agent 按[首次自动升级](drop-in.md#首次自动升级)核对同站归档。
 - `cdscli setup-check --host <接入主机> --project <真实项目 ID> --skills <逗号分隔技能>`：实际校验技能、版本、凭据及目标访问；系统只读任务使用 `--system`。失败返回非零状态和脱敏的阶段、原因与恢复动作，不能作为业务验收通过的证据。
   自检请求不跟随重定向；任一阶段遇到 301/302/303/307/308 时返回 `unexpected_redirect`，停止后续请求并提示核对主机与代理，不把它当作缺权限重新授权。
-  完整技能包（六个技能）必须包含可读、版本匹配的 `cds/cli/cds-skill-manifest.json`，并通过其中所有分发文件的 SHA-256 摘要校验；缺失或混装时统一更新完整包，用户额外文件不受影响。
+  完整技能包（七个技能）必须包含可读、版本匹配的 `cds/cli/cds-skill-manifest.json`，并通过其中所有分发文件的 SHA-256 摘要校验；缺失或混装时统一更新完整包，用户额外文件不受影响。
 
 ## 核心分组速查
 

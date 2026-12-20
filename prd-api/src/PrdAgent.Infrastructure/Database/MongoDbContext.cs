@@ -335,12 +335,6 @@ public class MongoDbContext
     // Webhook 通知
     public IMongoCollection<WebhookDeliveryLog> WebhookDeliveryLogs => _database.GetCollection<WebhookDeliveryLog>("webhook_delivery_logs");
 
-    // PA Agent 私人助理
-    public IMongoCollection<PaTask> PaTasks => _database.GetCollection<PaTask>("pa_tasks");
-    public IMongoCollection<PaMessage> PaMessages => _database.GetCollection<PaMessage>("pa_messages");
-    public IMongoCollection<PaSession> PaSessions => _database.GetCollection<PaSession>("pa_sessions");
-    public IMongoCollection<PaUserProfile> PaUserProfiles => _database.GetCollection<PaUserProfile>("pa_user_profiles");
-
     // Arena 竞技场（盲评对战）
     public IMongoCollection<ArenaGroup> ArenaGroups => _database.GetCollection<ArenaGroup>("arena_groups");
     public IMongoCollection<ArenaSlot> ArenaSlots => _database.GetCollection<ArenaSlot>("arena_slots");
@@ -436,6 +430,7 @@ public class MongoDbContext
     public IMongoCollection<DocumentRecordingUploadSession> DocumentRecordingUploadSessions => _database.GetCollection<DocumentRecordingUploadSession>("document_recording_upload_sessions");
     public IMongoCollection<DocumentRecordingUploadChunk> DocumentRecordingUploadChunks => _database.GetCollection<DocumentRecordingUploadChunk>("document_recording_upload_chunks");
     public IMongoCollection<DocumentStoreConversation> DocumentStoreConversations => _database.GetCollection<DocumentStoreConversation>("document_store_conversations");
+    public IMongoCollection<DocumentAskProfile> DocumentAskProfiles => _database.GetCollection<DocumentAskProfile>("document_ask_profiles");
     public IMongoCollection<ReprocessAgent> ReprocessAgents => _database.GetCollection<ReprocessAgent>("reprocess_agents");
     public IMongoCollection<DocumentStoreViewEvent> DocumentStoreViewEvents => _database.GetCollection<DocumentStoreViewEvent>("document_store_view_events");
     public IMongoCollection<DocumentInlineComment> DocumentInlineComments => _database.GetCollection<DocumentInlineComment>("document_inline_comments");

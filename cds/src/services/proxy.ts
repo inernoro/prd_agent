@@ -12,7 +12,8 @@ import type { WorktreeService } from './worktree.js';
 import type { SchedulerService } from './scheduler.js';
 import { isPreviewWidgetNavigation } from '../widget-script.js';
 import { applyPreviewCachePolicy } from './preview-cache-policy.js';
-import { buildPreviewWidgetTag, servePreviewWidgetAsset } from './preview-widget-asset.js';
+import { buildPreviewWidgetTag, previewLoginDocument, servePreviewWidgetAsset } from './preview-widget-asset.js';
+import { previewLoginHint } from './hosted-sso.js';
 import { profileHostsPreviewInstance } from './preview-instance.js';
 import { computePreviewSlug, previewProjectSlugCandidates } from './preview-slug.js';
 import { classifyDeployRuntime } from './deploy-runtime.js';
@@ -2635,6 +2636,11 @@ ${shouldAutoRefresh ? `;(function(){
           const hostedCds = this.stateService.getBuildProfiles()
             .filter((p) => p.projectId === entry?.projectId)
             .some((p) => profileHostsPreviewInstance(p, this.stateService.getCustomEnv(entry?.projectId)));
+          const project = entry && !hostedCds && previewLoginDocument(clientReq)
+            ? this.stateService.getProject(entry.projectId) : undefined;
+          const login = project && entry
+            ? previewLoginHint(project, entry, projectBranchPreviewSlugs(entry, project)[0],
+              this.config?.previewDomain || this.config?.rootDomains?.[0]) : undefined;
           const widget = buildPreviewWidgetTag(
             body, headers,
             branchCtx.branchId,
@@ -2642,6 +2648,7 @@ ${shouldAutoRefresh ? `;(function(){
             badgeSha,
             modeLabel,
             hostedCds,
+            login && login.host === clientReq.headers.host?.toLowerCase() ? login.issuer : undefined,
           );
 
           // Inject before </body> if present, otherwise append

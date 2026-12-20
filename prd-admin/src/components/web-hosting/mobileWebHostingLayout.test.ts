@@ -16,11 +16,20 @@ const changelogBellSource = readFileSync(path.resolve(__dirname, '../changelog/C
 const dialogSource = readFileSync(path.resolve(__dirname, '../ui/Dialog.tsx'), 'utf8');
 
 describe('mobile web hosting layout', () => {
+  it('手机卡片允许原生滑动，桌面保留拖放', () => {
+    expect(cardSource).toContain('const canDrag = !phone && canDragSiteCard(c)');
+    expect(cardSource).toContain("phone ? '' : 'touch-none'");
+  });
+
   it('keeps preview and share headers on one line with or without contextual controls', () => {
     const toolbar = reviewStyles.match(/\[data-review-layout="mobile"\] \.review-reader-toolbar \{([^}]*)\}/)?.[1];
     expect(toolbar).toContain('display: flex');
     expect(toolbar).toContain('flex-wrap: nowrap');
     expect(toolbar).toContain('height: calc(48px + env(safe-area-inset-top, 0px))');
+    const title = reviewStyles.match(/\.review-reader-identity-line > span \{([^}]*)\}/)?.[1];
+    expect(title).toContain('white-space: nowrap');
+    expect(title).toContain('text-overflow: ellipsis');
+    expect(reviewStyles).not.toMatch(/\.review-reader-identity-line > span:first-child \{[^}]*(?:white-space: normal|line-clamp: 2)/);
     for (const source of [previewSource, shareSource]) {
       expect(source).toContain('<ReviewReaderTabs discussion={showComments}');
       expect(source).toContain('mobileMenu={isMobile}');

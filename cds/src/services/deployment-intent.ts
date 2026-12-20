@@ -53,8 +53,10 @@ export function readDeploymentIntent(run: DeploymentRun, intent: PersistedDeploy
     try {
       const checkpoint = JSON.parse(unsealToken(intent.artifactCheckpoint, key));
       const admission = checkpoint.admission as ArtifactAdmission;
-      if (checkpoint.inputDigest === intent.inputDigest && admission.state === 'waiting' && admission.executorId === 'local'
+      // The controller may persist a remote cooldown, never a remote digest.
+      if (checkpoint.inputDigest === intent.inputDigest && admission.state === 'waiting' && admission.executorId
         && admission.targetCommitSha === input.artifactAdmission.targetCommitSha && Array.isArray(admission.artifacts)
+        && (admission.executorId === 'local' || !admission.artifacts.length && admission.conflictWait)
         && admission.artifacts.every(item => Array.isArray(item?.profileIds) && typeof item.image === 'string')) {
         input.artifactAdmission = admission;
       }

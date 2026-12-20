@@ -19,6 +19,21 @@ function stopped(code: string, reason = 'access-denied', runs = 1): DeploymentRu
 }
 
 describe('deployment interruption evidence', () => {
+  it('distinguishes a rejected local candidate from an upstream failure without disclosing registry output', () => {
+    const run = stopped('deployment.artifact_conflict', 'revision-mismatch');
+    run.events[0].detail!.conflict = { kind: 'inputs-different', candidate: 'pending-local',
+      revision: 'a'.repeat(40), raw: 'private registry output' };
+    const path = deploymentPath(run)!;
+    expect(path.nodes.map(n => n.state)).toEqual(['received', 'unknown', 'blocked', 'not-started', 'not-started']);
+    expect(path.service).toBe('api-example');
+    expect(path.handler).toContain('CDS 运维');
+    expect(path.evidence).toContain('构建输入不同');
+    expect(path.evidence).toContain('aaaaaaaaaa');
+    expect(JSON.stringify(path)).not.toContain('private');
+    const old = deploymentPath(stopped('deployment.artifact_wait_timeout', 'revision-mismatch'))!;
+    expect(old.title).toContain('未能确认');
+    expect(old.evidence).not.toContain('构建输入不同');
+  });
   it('blocks at storage before image verification and trusts only the matching attempt for late failures', () => {
     const run = stopped('config.storage.contract_required');
     run.phase = run.failure!.phase = 'storage-preflight';

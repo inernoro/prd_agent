@@ -39,6 +39,22 @@ public static class GatewayCostCalculator
     /// <summary>计价口径：这套账只认美金，非 USD 的存量价格一律不进汇总。</summary>
     public const string BillingCurrency = "USD";
 
+    public const string PerCall = "per_call";
+    public const string PerMillionTokens = "per_million_tokens";
+
+    /// <summary>只描述价格快照的计价单位，不代表本次已收费或能算出金额。零单价仍是已配置。</summary>
+    public static string? BillingMode(decimal? pricePerCall, decimal? inputPricePerMillion,
+        decimal? outputPricePerMillion, decimal? cachedInputPricePerMillion, decimal? cacheWritePricePerMillion)
+    {
+        if (pricePerCall is not null) return PerCall;
+        return (inputPricePerMillion ?? outputPricePerMillion ?? cachedInputPricePerMillion ?? cacheWritePricePerMillion)
+            is not null ? PerMillionTokens : null;
+    }
+
+    public static string? BillingMode(GatewayModelResolution resolution) => BillingMode(resolution.PricePerCall,
+        resolution.InputPricePerMillion, resolution.OutputPricePerMillion, resolution.CachedInputPricePerMillion,
+        resolution.CacheWritePricePerMillion);
+
     /// <summary>
     /// 缓存命中的 token 是不是已经被算进 <c>InputTokens</c> 里了。
     ///

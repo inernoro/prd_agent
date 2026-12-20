@@ -228,7 +228,10 @@ export type EmergenceTree = {
   title: string;
   description?: string;
   isPublic: boolean;
+  /** 仅用于展示的目标摘要。 */
   focus?: string;
+  /** 只回给画布主人，用于核对断线前提交的原稿。 */
+  launchRequestId?: string | null;
   fedCount: number;
   useSystem: boolean;
   /** 旧入口建的树：有一份种子全文 */

@@ -40,9 +40,9 @@ export const DOCKER_CREATE_PLACEHOLDER_CMD = '/manifest.json';
 
 export interface PrebuiltFetchDeps {
   /** 执行一条 docker 命令。 */
-  exec: (cmd: string, opts?: { timeout?: number }) => Promise<PrebuiltExecResult>;
-  /** Instance-owned container identity persisted across interrupted web extractions. */
-  webContainerName?: (create: boolean) => Promise<string | undefined>;
+  exec: (cmd: string, opts: { timeout: number; step: 'pull' | 'create' | 'copy' | 'remove' }) => Promise<PrebuiltExecResult>;
+  /** Full and web-only updates have the same exclusive owner and persisted temporary container. */
+  containerName: () => Promise<string | undefined>;
   /** 读取 staged manifest.json 文本（不存在返回 null）。 */
   readManifest: (manifestPath: string) => Promise<string | null>;
   /** 递归删除路径；异步清理必须终态后才可重建 staging。 */
@@ -114,46 +114,54 @@ export async function fetchCdsPrebuilt(
     if (!opts?.webOnly) deps.mkdirp(distDir);
     deps.mkdirp(webDistDir);
 
-    // A Docker timeout must yield to Vite before the maintenance owner's own
-    // deadline. This also covers create, both copies and cleanup on web-only runs.
+    // Expiring the owned operation cancels the whole maintenance job, including recovery by
+    // local compilation. Give the CLI a shorter deadline and keep it in the worker's process
+    // group. The outer supervisor still owns cancellation, queueing and proof of termination.
     const webOnly = opts?.webOnly === true;
-    const webExec = (command: string, seconds: number) =>
-      deps.exec(`timeout -k 2s ${seconds}s ${command}`, { timeout: (seconds + 10) * 1000 });
-    const name = await deps.webContainerName?.(webOnly);
-    if (webOnly && !name) return { ok: false, reason: '未记录前端预构建临时容器身份' };
+    const run = (step: 'pull' | 'create' | 'copy' | 'remove', command: string, limitMs: number) => {
+      if (!Number.isSafeInteger(limitMs) || limitMs <= 0 || limitMs > 2_147_483_647 - 10_000) {
+        throw new Error('预构建操作时限无效');
+      }
+      return deps.exec(`timeout --foreground -k 2s ${limitMs / 1000}s ${command}`, { step, timeout: limitMs + 10_000 });
+    };
+    const name = await deps.containerName();
+    if (!name || !/^cds-prebuilt-web-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(name)) {
+      return { ok: false, reason: '未确认预构建临时容器身份' };
+    }
     const removeOwned = async () => {
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        const result = await webExec(`docker rm -f ${name}`, 3);
-        if (result.exitCode === 0 || /No such container:/i.test(result.stderr)) return;
+        const result = await run('remove', `docker rm ${name}`, 3_000);
+        if (result.exitCode === 0 || (result.exitCode === 1 && /No such container:/i.test(result.stderr))) return;
       }
       throw new Error(`未确认临时容器 ${name} 已移除，已保留标识供下次清理`);
     };
-    if (name) await timePrebuilt(stages, 'removePreviousMs', removeOwned);
-    const pull = await timePrebuilt(stages, 'pullMs', () => webOnly ? webExec(`docker pull ${imageRef}`, 5)
-      : deps.exec(`docker pull ${imageRef}`, { timeout: pullTimeoutMs }));
+    await timePrebuilt(stages, 'removePreviousMs', removeOwned);
+    const limit = webOnly ? 5_000 : pullTimeoutMs;
+    const pull = await timePrebuilt(stages, 'pullMs', () => run('pull', `docker pull ${imageRef}`, limit));
+    if (pull.exitCode === 124) return { ok: false, reason: `预构建镜像拉取超时（${limit / 1000} 秒），未使用未核验的镜像` };
+    if (pull.exitCode === 137) return { ok: false, reason: '预构建镜像拉取进程被终止，未使用未核验的镜像' };
     if (pull.exitCode !== 0) return { ok: false, reason: `docker pull 失败: ${(pull.stderr || '').slice(0, 200)}` };
 
     // FROM scratch has no default command. The placeholder is never started.
-    const createCmd = `docker create ${DOCKER_LOG_LIMIT_FLAGS.join(' ')}${webOnly ? ` --name ${name}` : ''} ${imageRef} ${DOCKER_CREATE_PLACEHOLDER_CMD}`;
-    let cid: string | null = null;
+    const createCmd = `docker create ${DOCKER_LOG_LIMIT_FLAGS.join(' ')} --name ${name} --pull=never ${imageRef} ${DOCKER_CREATE_PLACEHOLDER_CMD}`;
     try {
-      const create = await timePrebuilt(stages, 'createMs', () => webOnly
-        ? webExec(createCmd, 5) : deps.exec(createCmd, { timeout: 30_000 }));
+      const create = await timePrebuilt(stages, 'createMs', () => run('create', createCmd, webOnly ? 5_000 : 30_000));
       if (create.exitCode !== 0) return { ok: false, reason: `docker create 失败: ${(create.stderr || '').slice(0, 200)}` };
-      cid = parseDockerCreateId(create.stdout);
+      const cid = parseDockerCreateId(create.stdout);
       if (!cid) return { ok: false, reason: 'docker create 未返回有效容器 id' };
-      const copy = (source: string, dest: string, seconds: number, fullTimeout: number) => {
-        const command = `docker cp ${cid}:${source} ${dest}`;
-        return webOnly ? webExec(command, seconds) : deps.exec(command, { timeout: fullTimeout });
-      };
-      const cpDist = webOnly ? undefined : await timePrebuilt(stages, 'distCopyMs', () => copy('/dist/.', distDir, 0, 60_000));
-      const cpWeb = await timePrebuilt(stages, 'webCopyMs', () => copy('/web-dist/.', webDistDir, 12, 60_000));
-      if ((cpDist && cpDist.exitCode !== 0) || cpWeb.exitCode !== 0) return { ok: false, reason: 'docker cp 解出产物失败' };
-      const cpManifest = await timePrebuilt(stages, 'manifestCopyMs', () => copy('/manifest.json', manifestPath, 3, 15_000));
+      const copy = (source: string, dest: string, ms: number) => run('copy', `docker cp ${cid}:${source} ${dest}`, ms);
+      if (!webOnly) {
+        const backend = await timePrebuilt(stages, 'distCopyMs', () => copy('/dist/.', distDir, 60_000));
+        if (backend.exitCode !== 0) return { ok: false, reason: 'docker cp 解出产物失败（后端）' };
+      }
+      const cpWeb = await timePrebuilt(stages, 'webCopyMs', () => copy('/web-dist/.', webDistDir, webOnly ? 12_000 : 60_000));
+      if (cpWeb.exitCode !== 0) return { ok: false, reason: 'docker cp 解出产物失败（前端）' };
+      const cpManifest = await timePrebuilt(stages, 'manifestCopyMs', () => copy('/manifest.json', manifestPath, webOnly ? 3_000 : 15_000));
       if (cpManifest.exitCode !== 0) return { ok: false, reason: 'docker cp 解出清单失败' };
     } finally {
-      if (webOnly) await timePrebuilt(stages, 'removeMs', removeOwned);
-      else if (cid) await timePrebuilt(stages, 'removeMs', () => deps.exec(`docker rm -f ${cid}`, { timeout: 15_000 }).catch(() => undefined));
+      // Docker may have created the container before returning its ID. Reuse the same
+      // instance-scoped identity on the next update if Docker cannot confirm removal now.
+      await timePrebuilt(stages, 'removeMs', removeOwned);
     }
 
     const manifest = await timePrebuilt(stages, 'manifestCheckMs', async () =>

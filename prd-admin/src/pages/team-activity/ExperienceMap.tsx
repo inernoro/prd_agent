@@ -6,6 +6,7 @@
  */
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Maximize2, Minimize2 } from 'lucide-react';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { GlassCard } from '@/components/design';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
@@ -101,6 +102,18 @@ type LeafCell = {
   rect: Rect;
 };
 
+// 手机上的分区标题与告警共用一行。中文占一个字宽，数字和小写拉丁字母通常更窄。
+function fitMapLabel(value: string, width: number, size: number) {
+  let remaining = width;
+  let result = '';
+  for (const char of value) {
+    remaining -= (/[a-z0-9 ._-]/.test(char) ? 0.68 : 1.05) * size;
+    if (remaining < 0) return Array.from(result).slice(0, -1).join('') + '…';
+    result += char;
+  }
+  return result;
+}
+
 export function ExperienceMap({
   data,
   loading,
@@ -123,6 +136,7 @@ export function ExperienceMap({
   headerExtra?: ReactNode;
 }) {
   // 两个范围模式：all=全域(全部端点按访问量) / pain=痛点(只看病灶，按问题严重度放大)
+  const isMobile = useIsMobile();
   const [mode, setMode] = useState<'all' | 'pain'>('all');
   // aspect-aware：量出 SVG 容器真实像素宽高比，让 treemap 布局高度跟容器同比例铺满，消除上下 letterbox 空白。
   // ResizeObserver 量到前用回退值（避免 SSR/首帧白屏）。
@@ -280,11 +294,13 @@ export function ExperienceMap({
                       letterSpacing: '0.3px',
                     }}
                   >
-                    {g.label}
+                    {isMobile
+                      ? fitMapLabel(g.label, g.rect.w - 10 - (g.errorLeaves + g.slowLeaves ? (g.rect.w < 108 ? 37 : 54) : 0), 10.5)
+                      : g.label}
                     {g.errorLeaves + g.slowLeaves > 0 ? (
                       <tspan style={{ fill: g.errorLeaves > 0 ? ERR : SLOW, fontSize: 9.5 }}>
                         {'  '}
-                        {g.errorLeaves + g.slowLeaves} 处告警
+                        {isMobile && g.rect.w < 108 ? `告警 ${g.errorLeaves + g.slowLeaves}` : `${g.errorLeaves + g.slowLeaves} 处告警`}
                       </tspan>
                     ) : null}
                   </text>
@@ -320,7 +336,7 @@ export function ExperienceMap({
                     const labelFont = r.w < 56 ? 10 : 11;
                     const maxChars = Math.max(1, Math.floor((r.w - 8) / (labelFont * 0.6)));
                     const full = c.leaf.label ?? '';
-                    const text = full.length > maxChars ? `${full.slice(0, Math.max(1, maxChars - 1))}…` : full;
+                    const text = isMobile ? fitMapLabel(full, r.w - 10, labelFont) : full.length > maxChars ? `${full.slice(0, Math.max(1, maxChars - 1))}…` : full;
                     return (
                       <text
                         x={r.x + 5}
@@ -337,7 +353,7 @@ export function ExperienceMap({
                       y={r.y + 26}
                       style={{ fill: ink, fontSize: 10 }}
                     >
-                      {hasBurst && r.h > 30
+                      {hasBurst && r.h > 30 && (!isMobile || r.w > 96)
                         ? `突增 +${c.leaf.burstPct}%`
                         : c.leaf.status === 'error'
                           ? '报错'

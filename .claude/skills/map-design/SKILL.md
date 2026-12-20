@@ -1,6 +1,6 @@
 ---
 name: map-design
-description: MAP 后台页面（prd-admin）的唯一设计标准。新建、改版、统一或检查 MAP 页面的样式时使用，用 cds-design 给 MAP 出稿前也先读它。触发词："设计页面"、"页面改版"、"统一样式"、"修复样式"、"页面太乱"、"圈圈套圈圈"、"按 MAP 标准"、"surface check"、"/map-design"、"/fix-surface"。CDS 自己的界面不用它。
+description: MAP 后台页面（prd-admin）的唯一设计标准。新建、改版、统一或检查 MAP 页面的样式时使用，用 cds-design 给 MAP 出稿前也先读它。手机适配默认沿用山野版移动端规范。触发词："设计页面"、"页面改版"、"统一样式"、"修复样式"、"页面太乱"、"圈圈套圈圈"、"按 MAP 标准"、"移动端适配"、"山野风格"、"surface check"、"/map-design"、"/fix-surface"。CDS 自己的界面不用它。
 ---
 
 # MAP 页面设计（`/map-design`）
@@ -9,11 +9,13 @@ description: MAP 后台页面（prd-admin）的唯一设计标准。新建、改
 
 ## 一、先读这三份
 
-1. [`rules.md`](../../../.design/map-admin/rules.md)：23 条规则，每条有编号和检查办法。末尾列了不适用的页面。
+1. [`rules.md`](../../../.design/map-admin/rules.md) 收录通用规则与检查办法，第四节是手机规范。末尾列了适用范围。
 2. [`components.md`](../../../.design/map-admin/components.md)：三种页面骨架、共用件、常见的错和改法。
 3. 同类页面的正式代码。参考页是知识库、网页托管和产品评审。
 
 动手前用一句话写下：谁来这一页，第一件事做什么。那件事占首屏最大的一块，也是唯一的主按钮。
+
+**涉及手机，或将电脑页面改成双端时，默认按山野版执行。** 直接读[第四节「手机」](../../../.design/map-admin/rules.md#四手机)和[手机页面怎么套用](../../../.design/map-admin/components.md#手机页面怎么套用)。先选同类页面，确定普通入口、继续和新建各到哪里，再决定顶栏、加号与滚动由谁接管。保留电脑端已有操作。用户只说「按 MAP 规范」时也沿用这些选择。
 
 ## 二、做页面
 
@@ -43,6 +45,8 @@ node e2e/edge-audit.mjs --page <网址> --scope "main, [role=dialog]" --out <截
 
 **全部通过不等于好看。** 打开四张截图自己看：内容是不是最大的一块，主次一眼能不能分清，有没有该并排却叠在一起的内容。再按 `rules.md` 里标「人工」的规则逐条看。
 
+手机按[交付前亲自走一遍](../../../.design/map-admin/rules.md#交付前亲自走一遍)补短屏、长标题、滑到末尾、面板和键盘、返回与恢复。测量脚本只检查实际显示的底栏。能滑、能点和恢复正确需要走真实路径。
+
 改了正式代码还要跑：`pnpm tsc`、`pnpm lint`、`pnpm test`。页头、嵌套卡片、整页背景、写死颜色都有测试守着。
 
 给用户看对比图时，一页一张、原始大小，不拼成小图。
@@ -62,6 +66,6 @@ node e2e/edge-audit.mjs --page <网址> --scope "main, [role=dialog]" --out <截
 标准只有一份，改它就是改所有页面的约定：
 
 1. 先改 `.design/map-admin/` 里的文件。已发布的规则编号不改含义、不复用，要加就往后编。
-2. 颜色和圆角改 `prd-admin/src/styles/tokens.css`，再运行 `node .claude/skills/map-design/scripts/framework.mjs` 重新生成。不手改 `tokens.json`。
+2. 颜色和圆角来自 `prd-admin/src/styles/tokens.css`。CDS「05 移动端规范」从 `rules.md` 第四节和 `components.md` 的手机表格生成。修改这些来源后运行 `node .claude/skills/map-design/scripts/framework.mjs` 重新生成，不手改 `tokens.json`。
 3. 能自动判断的规则，同时补进 `measure.mjs` 或 `prd-admin` 的测试。
 4. 提交并推送后发布新版：先用 `framework.mjs --pack <文件>` 打包，再按 [发布框架](../cds/reference/design-intake.md#发布框架) 发 `FW-MAP-ADMIN`，`--source-path .design/map-admin`。新版要由项目成员在 CDS「设计 › 框架 › 采用」里确认，之后的新稿才会默认用它。

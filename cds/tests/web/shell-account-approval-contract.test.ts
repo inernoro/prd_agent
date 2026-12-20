@@ -72,7 +72,7 @@ describe('CDS 壳层用户入口与授权提醒契约', () => {
     const rail = shellSource.slice(shellSource.indexOf('function RailNav('), shellSource.indexOf('function RailThemeToggle('));
     const mainItems = rail.slice(0, rail.indexOf('<div className="flex-1" />'));
     expect([...mainItems.matchAll(/<Link\s+to="([^"]+)"/g)].map(([, href]) => href)).toEqual([
-      '/project-list', '/release-center', '/task-schedule', '/reports', '/status',
+      '/project-list', '/release-center', '/task-schedule', '/reports', '/status', '/improvements',
       '/code-reviews', '/engineering-planning', '/design',
     ]);
     const planningItem = mainItems.slice(mainItems.indexOf('<Link to="/engineering-planning"'), mainItems.indexOf('<Link to="/design"'));

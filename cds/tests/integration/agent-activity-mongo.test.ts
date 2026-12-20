@@ -1,5 +1,7 @@
 import { MongoDesignBoardStore } from '../../src/services/design-board-store.js';
 import { MongoDesignWorkspaceStore } from '../../src/services/design-review-notices.js';
+import { mongoReadMeter } from '../../src/services/mongo-read-meter.js';
+import { setTimeout as delay } from 'node:timers/promises';
 import { MongoProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import type { CdsState } from '../../src/types.js';
 import { MongoSplitStateBackingStore } from '../../src/infra/state-store/mongo-split-store.js';
@@ -7,7 +9,7 @@ import { RealMongoSplitHandle } from '../../src/infra/state-store/mongo-split-ha
 import { MongoEngineeringPlanningStore, type EngineeringPlanningCommit } from '../../src/services/engineering-planning-store.js';
 import { randomUUID } from 'node:crypto';
 import { MongoClient } from 'mongodb';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { MongoAgentActivityStore, type AgentActivityInput } from '../../src/services/agent-activity-store.js';
 
 const uri = process.env.CDS_TEST_MONGO_URI;
@@ -30,6 +32,116 @@ describe.skipIf(!uri)('读写记录存进真实 MongoDB', () => {
     await store?.close();
     await client?.db(database).dropDatabase();
     await client?.close();
+  });
+
+  it('validates every request from a covering index before reusing a project card checkpoint', async () => {
+    const db = client.db(database);
+    const name = 'cds_library_fixture';
+    const projectId = 'library';
+    const journal = db.collection(name);
+    const cache = db.collection<{ _id: string; body: string; revision: number; expiresAt: Date }>(name + '_library_cache');
+    const revisions = Array.from({ length: 2050 }, (_, i) => ({ projectId, revision: i + 1,
+      request: { key: 'k' + i, fingerprint: 'r' + i }, assets: [{ id: 'ignored', base64: 'do not cache' }] }));
+    await journal.insertMany([...revisions, { ...revisions[0], projectId: 'other' }]);
+    const store = new MongoDesignWorkspaceStore(uri!, database, name);
+    try {
+      await store.saveLibrary('other', 1, () => { throw new Error('small history'); });
+      await store.saveLibrary(projectId, revisions.length, () => 'summary');
+      expect(await cache.countDocuments()).toBe(1);
+      expect(await cache.findOne()).not.toHaveProperty('assets');
+      expect((await cache.indexes()).some(index => index.expireAfterSeconds === 0)).toBe(true);
+    } finally { await store.close(); }
+    const restart = new MongoDesignWorkspaceStore(uri!, database, name);
+    try {
+      const revision = revisions.length;
+      expect(await restart.loadLibrary('other')).toBeUndefined();
+      expect(await restart.loadLibrary(projectId)).toEqual({ revision, body: 'summary' });
+      const index = { projectId: 1, revision: 1, 'request.fingerprint': 1, 'request.key': 1 };
+      const plan = await journal.find({ projectId, revision: { $gt: 0, $lte: revision } },
+        { projection: { _id: 0, revision: 1, 'request.fingerprint': 1, 'request.key': 1 }, hint: index })
+        .sort({ revision: 1 }).explain('executionStats');
+      expect(plan.executionStats).toMatchObject({ nReturned: revision, totalDocsExamined: 0 });
+      await journal.insertOne({ projectId, revision: revision + 1, request: { key: 'tail', fingerprint: 'tail' } });
+      expect(await restart.loadLibrary(projectId)).toEqual({ revision, body: 'summary' });
+      await journal.updateOne({ projectId, revision: 11 }, { $set: { 'request.fingerprint': 'changed' } });
+      expect(await restart.loadLibrary(projectId)).toBeUndefined();
+      await journal.updateOne({ projectId, revision: 11 }, { $set: { 'request.fingerprint': 'r10' } });
+      await cache.updateOne({ _id: projectId }, { $set: { body: 'invalid' } });
+      expect(await restart.loadLibrary(projectId)).toBeUndefined();
+      await restart.saveLibrary(projectId, revision, () => 'summary');
+      await journal.deleteOne({ projectId, revision: 1000 });
+      await expect(restart.loadLibrary(projectId)).rejects.toThrow('Invalid library revision');
+      await cache.updateOne({ _id: projectId }, { $set: { expiresAt: new Date(0) } });
+      expect(await restart.loadLibrary(projectId)).toBeUndefined();
+    } finally { await restart.close(); }
+  });
+
+  it('completes a progressing multi-batch proof even when consumption crosses the first 1.5 s', async () => {
+    const db = client.db(database);
+    const name = 'cds_library_progress';
+    const projectId = 'multi-batch';
+    const journal = db.collection(name);
+    const revision = 11_971;
+    await journal.insertMany(Array.from({ length: revision }, (_, i) => ({
+      projectId, revision: i + 1, request: { key: 'key' + i, fingerprint: String(i) },
+    })));
+    // Exercise the actual driver deadline on getMore. Each batch arrives in
+    // time. The consumer yields to other work between batches.
+    const scan = mongoReadMeter.scan.bind(mongoReadMeter);
+    const visits: number[] = [];
+    const spy = vi.spyOn(mongoReadMeter, 'scan').mockImplementation(async (source, cursor, visit) => {
+      if (source !== 'design-library-keys') return scan(source, cursor, visit);
+      const index = visits.push(0) - 1;
+      async function* busy() {
+        for await (const item of cursor) {
+          yield item;
+          const seen = ++visits[index];
+          if (index < 2 && seen <= 6144 && seen % 2048 === 0) await delay(520);
+        }
+      }
+      return scan(source, busy(), visit);
+    });
+    const store = new MongoDesignWorkspaceStore(uri!, database, name);
+    const next = new MongoDesignWorkspaceStore(uri!, database, name);
+    try {
+      await store.saveLibrary(projectId, revision, () => 'projection');
+      await store.close();
+      expect(await next.loadLibrary(projectId)).toEqual({ revision, body: 'projection' });
+      expect(visits).toEqual([revision, revision]);
+      await journal.updateOne({ projectId, revision: 6145 }, { $set: { 'request.key': 'different' } });
+      expect(await next.loadLibrary(projectId)).toBeUndefined();
+      expect(visits[2]).toBe(revision);
+    } finally {
+      spy.mockRestore();
+      await Promise.all([store.close(), next.close()]);
+    }
+  }, 20_000);
+
+  it('restores large card histories across restarts within the stored limit and rejects changed bytes', async () => {
+    const db = client.db(database);
+    const name = 'cds_library_large';
+    const projectId = 'large';
+    const n = 1030;
+    await db.collection(name).insertMany(Array.from({ length: n }, (_, i) => ({ projectId, revision: i + 1,
+      request: { key: 'key' + i, fingerprint: String(i) } })));
+    const cache = db.collection<{ _id: string; body: string }>(name + '_library_cache');
+    const body = JSON.stringify(Array.from({ length: n }, (_, i) => ({ version: i, note: '设计'.repeat(900) })));
+    const limit = 4 * 1024 * 1024;
+    expect(Buffer.byteLength(body)).toBeGreaterThan(limit);
+    const store = new MongoDesignWorkspaceStore(uri!, database, name);
+    try {
+      await store.saveLibrary(projectId, n, () => body);
+      const saved = await cache.findOne({ _id: projectId });
+      expect(saved).not.toBeNull();
+      expect(Buffer.byteLength(saved!.body)).toBeLessThanOrEqual(limit);
+    } finally { await store.close(); }
+    const next = new MongoDesignWorkspaceStore(uri!, database, name);
+    try {
+      const restore = async () => (await next.loadLibrary(projectId))?.body === body;
+      expect(await restore()).toBe(true);
+      await cache.updateOne({ _id: projectId }, { $set: { body: 'damaged' } });
+      expect(await next.loadLibrary(projectId)).toBeUndefined();
+    } finally { await next.close(); }
   });
 
   it('restores only live board bodies across batches and retains earlier handoffs and replay receipts', async () => {

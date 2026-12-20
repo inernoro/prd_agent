@@ -465,8 +465,8 @@ export function TechDocFormatAgentPage() {
       />
 
       {activeTab === 'generate' && (
-        <div className="min-h-0 flex-1 grid auto-rows-max content-start gap-8 overflow-y-auto xl:auto-rows-auto xl:content-stretch xl:grid-cols-[400px_minmax(0,1fr)] xl:overflow-hidden">
-          <section className="flex min-h-[420px] flex-col gap-4 xl:min-h-0">
+        <div className="min-h-0 flex-1 grid grid-cols-1 auto-rows-max content-start gap-8 overflow-y-auto xl:auto-rows-auto xl:content-stretch xl:grid-cols-[400px_minmax(0,1fr)] xl:overflow-hidden">
+          <section className="flex min-h-[420px] min-w-0 flex-col gap-4 xl:min-h-0">
             <div
               className="space-y-3 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:pr-1"
               style={{ overscrollBehavior: 'contain' }}
@@ -666,7 +666,7 @@ export function TechDocFormatAgentPage() {
                           </div>
                           <div className="mt-1 flex items-center gap-2 text-[10px] text-[color:var(--text-secondary)]">
                             <GitBranch size={11} />
-                            {repo.defaultBranch || '默认分支'}
+                            <span className="truncate">{repo.defaultBranch || '默认分支'}</span>
                           </div>
                         </button>
                       ))}
@@ -796,7 +796,7 @@ export function TechDocFormatAgentPage() {
             </div>
           </section>
 
-          <section className="flex min-h-[420px] flex-col xl:min-h-0">
+          <section className="flex min-h-[420px] min-w-0 flex-col xl:min-h-0">
             <div className="shrink-0 flex flex-col gap-2  lg:flex-row lg:items-center lg:justify-between">
               <div>
                 <h2 className="text-[15px] font-semibold text-[color:var(--text-primary)]">输出文档</h2>
@@ -854,13 +854,13 @@ export function TechDocFormatAgentPage() {
                   text={generatedDoc}
                   streaming={phase === 'streaming'}
                   mode="blur"
-                  className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-[color:var(--text-primary)]"
+                  className="whitespace-pre-wrap max-xl:[overflow-wrap:anywhere] font-mono text-xs leading-relaxed text-[color:var(--text-primary)]"
                 />
               ) : (
                 <div className="flex h-full min-h-[260px] flex-col items-center justify-center text-center text-[color:var(--text-secondary)]">
                   <FileText size={36} className="mb-3 opacity-60" />
                   <p className="text-sm font-medium text-[color:var(--text-primary)]">等待生成 PM2502 技术分析文档</p>
-                  <p className="mt-1 max-w-md text-xs">先填写左侧信息，可生成本地底稿，也可调用 AI 生成完整技术分析文档。</p>
+                  <p className="mt-1 max-w-md text-xs">先填写项目信息，可生成本地底稿，也可调用 AI 生成完整技术分析文档。</p>
                 </div>
               )}
             </div>
@@ -873,8 +873,8 @@ export function TechDocFormatAgentPage() {
       )}
 
       {activeTab === 'check' && (
-        <div className="min-h-0 flex-1 grid auto-rows-max content-start gap-8 overflow-y-auto xl:auto-rows-auto xl:content-stretch xl:grid-cols-[minmax(0,1fr)_380px] xl:overflow-hidden">
-          <section className="flex min-h-[420px] flex-col xl:min-h-0">
+        <div className="min-h-0 flex-1 grid grid-cols-1 auto-rows-max content-start gap-8 overflow-y-auto xl:auto-rows-auto xl:content-stretch xl:grid-cols-[minmax(0,1fr)_380px] xl:overflow-hidden">
+          <section className="flex min-h-[420px] min-w-0 flex-col xl:min-h-0">
             <div className="shrink-0 flex flex-col gap-2  lg:flex-row lg:items-center lg:justify-between">
               <div>
                 <h2 className="text-[15px] font-semibold text-[color:var(--text-primary)]">待检查的文档</h2>
@@ -909,7 +909,7 @@ export function TechDocFormatAgentPage() {
             />
           </section>
 
-          <section className="flex min-h-[420px] flex-col xl:min-h-0">
+          <section className="flex min-h-[420px] min-w-0 flex-col xl:min-h-0">
             <div className="shrink-0 flex items-center justify-between ">
               <div>
                 <h2 className="text-[15px] font-semibold text-[color:var(--text-primary)]">检查结果</h2>
@@ -944,7 +944,7 @@ export function TechDocFormatAgentPage() {
             </div>
           </div>
           <pre
-            className="mt-3 min-h-0 flex-1 whitespace-pre-wrap rounded-xl bg-token-nested p-4 font-mono text-xs leading-relaxed text-[color:var(--text-primary)]"
+            className="mt-3 min-h-0 flex-1 whitespace-pre-wrap max-xl:[overflow-wrap:anywhere] rounded-xl bg-token-nested p-4 font-mono text-xs leading-relaxed text-[color:var(--text-primary)]"
             style={{ overflowY: 'auto', overscrollBehavior: 'contain' }}
           >
             {PM2502_TECH_DOC_TEMPLATE}

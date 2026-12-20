@@ -228,7 +228,22 @@ export function TimeRangePicker({ value, onChange }: { value: TeamRange; onChang
   const customDisplay = value.kind === 'custom' ? customLabel(value.from, value.to) : null;
 
   return (
-    <div className="flex items-center gap-1.5 flex-wrap">
+    <div className="flex items-center gap-1.5 md:flex-wrap">
+      {isMobile ? (
+        <select
+          aria-label="时间范围"
+          title={customDisplay || undefined}
+          value={activePreset ?? ''}
+          className="toolbar-fill h-9 w-[68px] px-1.5 text-[13px] text-token-primary"
+          onChange={(e) => {
+            const preset = PRESET_OPTIONS.find((p) => p.key === e.target.value);
+            if (preset) onChange({ kind: 'preset', preset: preset.key });
+          }}
+        >
+          {customDisplay && <option disabled value="">自定义</option>}
+          {PRESET_OPTIONS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
+        </select>
+      ) : (
       <SegmentPills
         ariaLabel="时间范围"
         options={PRESET_OPTIONS.map((p) => ({ value: p.key, label: p.label }))}
@@ -237,9 +252,11 @@ export function TimeRangePicker({ value, onChange }: { value: TeamRange; onChang
         onOptionEnter={(key, event) => { if (!isMobile || event.type === 'focus') openHover(key, event.currentTarget); }}
         onOptionLeave={closeHover}
       />
+      )}
 
       <button
         ref={customBtnRef}
+        aria-label="自定义范围"
         type="button"
         onClick={openBrush}
         title="活动密度刷选条：拖动两个把手刷选任意窗口"
@@ -247,7 +264,7 @@ export function TimeRangePicker({ value, onChange }: { value: TeamRange; onChang
         className="surface-choice surface-segment"
       >
         <CalendarRange size={13} />
-        {customDisplay ?? '自定义范围'}
+        {!isMobile && (customDisplay ?? '自定义范围')}
       </button>
 
       {/* 方案2 悬浮微预览 popover（createPortal 锚定，非全屏） */}

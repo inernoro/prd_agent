@@ -37,6 +37,24 @@ export interface DesignBoardFrameComment {
   createdAt: string;
 }
 
+export type DesignBoardFrameArchetype =
+  | 'sidebar-table'
+  | 'split-drawer'
+  | 'mobile-cards'
+  | 'kpi-dashboard'
+  | 'form-flow'
+  | 'editorial';
+
+export interface DesignBoardFramePreviewMeta {
+  bg?: string;
+  surface?: string;
+  accent?: string;
+  ink?: string;
+  dark?: boolean;
+  archetype?: DesignBoardFrameArchetype;
+  headings?: string[];
+}
+
 export interface DesignBoardFrame {
   id: string;
   code: string;
@@ -49,9 +67,10 @@ export interface DesignBoardFrame {
   template?: DesignBoardTemplateKind;
   /** 独立 HTML 源码（在 <iframe sandbox="allow-scripts"> 中硬隔离渲染） */
   html?: string;
-  /** 列表摘要投影省去大体积 HTML 时的字节数与省略标记 */
+  /** 列表摘要投影省去大体积 HTML 时的字节数、省略标记与真实视觉骨架摘要 */
   htmlBytes?: number;
   htmlOmitted?: boolean;
+  previewMeta?: DesignBoardFramePreviewMeta;
   /** 画框级赞同投票（轻量选型拍板） */
   votes?: DesignBoardFrameVote[];
   /** 画框级一句话评审简评 */
@@ -100,6 +119,21 @@ export type DesignBoardLayoutMode = 'row' | 'grid' | 'freeform';
 
 export type DesignBoardVisibility = 'personal' | 'team';
 
+export interface DesignBoardVersionTag {
+  version: number;
+  label: string;
+  note?: string;
+  createdAt: string;
+  author: { id: string; label: string; kind?: 'human' | 'agent' };
+  /** 指向修订存储中的精确不可变提交序号，支持 O(1) 无损回读与手动/智能体回滚 */
+  commitRevision: number;
+  boardRevision: number;
+  frameCount: number;
+  frameCodes: string[];
+  defaultLayout: DesignBoardLayoutMode;
+  winnerFrameId?: string;
+}
+
 export interface DesignBoardEntry {
   id: string;
   projectId: string;
@@ -116,9 +150,11 @@ export interface DesignBoardEntry {
   /** 个人归属成员 ID（默认等于创建者 author.id；智能体创建草稿时也可绑定归属成员） */
   ownerId?: string;
   ownerLabel?: string;
-  /** 预留多团队工作空间隔离标识（后续支持按团队/业务线归组共享而不打扰全局） */
+  /** 多团队工作空间隔离标识（支持将画板自由移入指定团队） */
   teamId?: string;
   teamLabel?: string;
+  /** 业务与专题标签（对齐 MAP 网页托管 #标签 筛选体系，支持与设计稿跨类型统一过滤） */
+  tags?: string[];
   defaultLayout: DesignBoardLayoutMode;
   deviceHint: string;
   referencedByDesignId?: string;
@@ -133,6 +169,8 @@ export interface DesignBoardEntry {
   edges?: DesignBoardEdge[];
   /** 免登录只读签名分享令牌记录（已脱敏） */
   shares?: DesignBoardShareRecord[];
+  /** 已标记的里程碑版本列表（支持手动回滚与智能体基于指定版本提交） */
+  versions?: DesignBoardVersionTag[];
   frames: DesignBoardFrame[];
 }
 
@@ -158,6 +196,36 @@ export function effectiveBoardVisibility(
   return 'personal';
 }
 
+export const MAX_BOARD_TAGS = 16;
+
+export function normalizeBoardTagToken(raw: string): string {
+  return raw.trim().replace(/^#+/, '').trim();
+}
+
+/**
+ * 规范化画板标签数组：按中英文逗号或换行切分，先去除空白再剥离前导 #、截断单标签长度至 32 字符、剔除系统内部 board:* 引用标签、忽略大小写去重，最多保留 16 个标签。
+ */
+export function sanitizeBoardTags(raw: unknown): string[] {
+  if (raw === null || raw === undefined) return [];
+  const pieces: string[] = Array.isArray(raw)
+    ? raw.filter((item): item is string => typeof item === 'string')
+    : typeof raw === 'string'
+      ? raw.split(/[,，\r\n]+/)
+      : [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const piece of pieces) {
+    const cleaned = normalizeBoardTagToken(piece).slice(0, 32);
+    if (!cleaned || /^board:/i.test(cleaned)) continue;
+    const lower = cleaned.toLowerCase();
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+    out.push(cleaned);
+    if (out.length >= MAX_BOARD_TAGS) break;
+  }
+  return out;
+}
+
 export function isAgentAuthoredBoard(
   board: Pick<DesignBoardEntry, 'author' | 'ownerId'>,
 ): boolean {
@@ -174,10 +242,37 @@ export function isBoardOwnedByActor(
   const cleanOwnerUser = ownerUserId?.trim();
   if (!cleanActor && !cleanOwnerUser) return false;
   const assignedOwner = board.ownerId?.trim();
-  if (assignedOwner && (assignedOwner === cleanActor || (cleanOwnerUser && assignedOwner === cleanOwnerUser))) {
-    return true;
+  if (assignedOwner) {
+    return Boolean(
+      (cleanActor && assignedOwner === cleanActor) ||
+        (cleanOwnerUser && assignedOwner === cleanOwnerUser),
+    );
   }
-  return Boolean(cleanActor && board.author.id === cleanActor);
+  return Boolean(
+    (cleanActor && board.author.id === cleanActor) ||
+      (cleanOwnerUser && board.author.id === cleanOwnerUser),
+  );
+}
+
+export function isHumanIsolatedPersonalBoard(
+  board: Pick<
+    DesignBoardEntry,
+    'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
+  >,
+): boolean {
+  return effectiveBoardVisibility(board) === 'personal' && !isAgentAuthoredBoard(board);
+}
+
+// The creating agent can continue a member-assigned draft even when a later
+// request has no owner binding. Reassignment replaces the original author.
+// This never confers ownership or applies to a different bound member.
+function isContinuingBoardAgent(
+  board: Pick<DesignBoardEntry, 'author' | 'ownerId'>,
+  actor: { id?: string; kind?: 'human' | 'agent'; ownerUserId?: string },
+): boolean {
+  return actor.kind === 'agent' && board.author.kind === 'agent' &&
+    Boolean(actor.id?.trim()) && board.author.id === actor.id?.trim() &&
+    (!actor.ownerUserId || !board.ownerId || board.ownerId === actor.ownerUserId.trim());
 }
 
 export function isBoardVisibleInActorList(
@@ -189,16 +284,24 @@ export function isBoardVisibleInActorList(
 ): boolean {
   if (effectiveBoardVisibility(board) === 'team') return true;
   if (isBoardOwnedByActor(board, actor.id, actor.ownerUserId)) return true;
+  if (isContinuingBoardAgent(board, actor)) return true;
+  // 严格个人空间隔离：已绑定具体成员账号（如 admin 与 inernoro）的个人画板绝不因 steward 身份互相泄漏；仅无归属人的历史孤儿智能体草稿对 steward 可见以供认领
   if (Boolean(actor.steward) && isAgentAuthoredBoard(board)) return true;
   return false;
 }
 
 export function canActorManageBoardOwnership(
-  board: Pick<DesignBoardEntry, 'author' | 'ownerId'>,
-  actor: { id?: string; ownerUserId?: string; steward?: boolean; permissions?: readonly string[] },
+  board: Pick<
+    DesignBoardEntry,
+    'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
+  >,
+  actor: { id?: string; ownerUserId?: string; kind?: 'human' | 'agent'; steward?: boolean; permissions?: readonly string[] },
 ): boolean {
   if (!actor?.permissions?.includes('read')) return false;
-  return Boolean(actor.steward) || isBoardOwnedByActor(board, actor.id, actor.ownerUserId) || isAgentAuthoredBoard(board);
+  if (isBoardOwnedByActor(board, actor.id, actor.ownerUserId)) return true;
+  // 他人的个人画板严格受归属人保护（admin 与 inernoro 即使同为 steward 亦严格隔离，不可直接篡改或强制公开他人个人草稿，仅可通过直达链接复制个人副本）
+  if (isHumanIsolatedPersonalBoard(board)) return false;
+  return Boolean(actor.steward) || isAgentAuthoredBoard(board);
 }
 
 export function canActorMutateBoard(
@@ -206,13 +309,15 @@ export function canActorMutateBoard(
     DesignBoardEntry,
     'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
-  actor: { id?: string; ownerUserId?: string; steward?: boolean; permissions?: readonly string[] },
+  actor: { id?: string; ownerUserId?: string; kind?: 'human' | 'agent'; steward?: boolean; permissions?: readonly string[] },
 ): boolean {
   if (!actor?.permissions?.includes('read')) return false;
+  if (isBoardOwnedByActor(board, actor.id, actor.ownerUserId)) return true;
+  if (isContinuingBoardAgent(board, actor)) return true;
+  if (isHumanIsolatedPersonalBoard(board)) return false;
   return (
-    Boolean(actor.steward) ||
-    isBoardOwnedByActor(board, actor.id, actor.ownerUserId) ||
     effectiveBoardVisibility(board) === 'team' ||
+    Boolean(actor.steward) ||
     isAgentAuthoredBoard(board)
   );
 }
@@ -222,7 +327,7 @@ export function canActorShareBoard(
     DesignBoardEntry,
     'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
-  actor: { id?: string; ownerUserId?: string; steward?: boolean; permissions?: readonly string[] },
+  actor: { id?: string; ownerUserId?: string; kind?: 'human' | 'agent'; steward?: boolean; permissions?: readonly string[] },
 ): boolean {
   if (!canActorMutateBoard(board, actor)) return false;
   return (
@@ -649,9 +754,9 @@ export function buildDefaultFrameHtml(frame: Pick<DesignBoardFrame, 'code' | 'ti
 
 const FRAME_BASE_CSS = `
 *{box-sizing:border-box;margin:0;padding:0}
-html,body{width:100%;height:100%;overflow-x:hidden;overflow-y:auto;font-family:'Inter',-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;-webkit-font-smoothing:antialiased}
+html,body{width:100%;height:100%;overflow-x:hidden;overflow-y:auto;font-family:'Inter Variable','Inter',-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;-webkit-font-smoothing:antialiased}
 button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
-.mono{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.mono{font-family:'JetBrains Mono Variable','JetBrains Mono',SFMono-Regular,Menlo,Monaco,Consolas,'PingFang SC','Microsoft YaHei',monospace;font-variant-numeric:tabular-nums}
 .shell{width:100%;min-height:100%;padding:16px;display:flex;flex-direction:column;justify-content:space-between;gap:12px;position:relative}
 .row{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .toast{position:fixed;left:12px;right:12px;bottom:12px;padding:7px 11px;border-radius:9px;background:rgba(124,58,237,0.94);color:#fff;font-size:12px;font-weight:600;box-shadow:0 8px 20px rgba(0,0,0,0.35);opacity:0;pointer-events:none;transform:translateY(6px);transition:all .18s ease;z-index:50;text-align:center}
@@ -2012,7 +2117,7 @@ export function toPortableDcHtml(
   <title>${escapeHtmlAttr(board.id)} · ${escapeHtmlAttr(board.title)}</title>
   <style>
     *{box-sizing:border-box}
-    html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;overscroll-behavior-x:none;background:#f2f0ea;color:#1c1917;font-family:Inter,-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;-webkit-font-smoothing:antialiased;text-rendering:geometricPrecision}
+    html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;overscroll-behavior-x:none;background:#f2f0ea;color:#1c1917;font-family:'Inter Variable',Inter,-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;-webkit-font-smoothing:antialiased;text-rendering:geometricPrecision}
     #stage{position:relative;width:100%;height:100%;background:#f2f0ea;cursor:grab;overflow:hidden;touch-action:none;overscroll-behavior:none;user-select:none;-webkit-user-select:none}
     #grid-layer{position:absolute;inset:0;pointer-events:none;background-image:radial-gradient(rgba(28,25,23,0.14) 1.1px,transparent 1.1px);background-size:24px 24px;opacity:0}
     #stage.panning,#stage.panning *{cursor:grabbing!important}
@@ -2030,7 +2135,7 @@ export function toPortableDcHtml(
     .seg-btn{border:0;background:transparent;color:#44403c;padding:5px 10px;border-radius:999px;font-size:12px;font-weight:600;cursor:pointer;transition:background .14s ease,color .14s ease}
     .seg-btn:hover{background:rgba(28,25,23,0.06);color:#1c1917}
     .seg-btn[aria-pressed="true"]{background:#ebe8e0;color:#1c1917}
-    .zoom-btn{border:0;background:rgba(28,25,23,0.045);color:#1c1917;padding:5px 10px;border-radius:999px;font:700 12px/1 'JetBrains Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums;min-width:50px;text-align:center;cursor:pointer;transition:background .14s ease}
+    .zoom-btn{border:0;background:rgba(28,25,23,0.045);color:#1c1917;padding:5px 10px;border-radius:999px;font:650 12px/1 'JetBrains Mono Variable','JetBrains Mono',SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-variant-numeric:tabular-nums;min-width:50px;text-align:center;cursor:pointer;transition:background .14s ease}
     .zoom-btn:hover{background:rgba(28,25,23,0.09)}
     .note-card{padding:13px 16px;border-radius:14px;background:rgba(255,255,255,0.92);border:1px solid rgba(28,25,23,0.1);box-shadow:0 12px 28px -8px rgba(28,25,23,0.08);backdrop-filter:blur(10px);font-size:12.5px;line-height:1.55;color:#292524;transition:opacity .18s ease,transform .18s ease}
     .note-card[data-wide="true"]{padding:15px 18px;font-size:14.5px;line-height:1.52}
@@ -2043,14 +2148,15 @@ export function toPortableDcHtml(
     body.notes-folded .note-card:not(.note-peek){opacity:0;pointer-events:none;transform:translateY(6px)}
     body:not(.notes-folded) [data-peek-note]{display:none}
     section[data-artboard-id]{--hs:min(var(--inv-z,1),var(--max-hs,5));--hbs:min(var(--inv-z,1),var(--max-hbs,3.2))}
-    .frame-head{position:relative;display:flex;align-items:center;justify-content:space-between;gap:calc(10px * var(--hs,1));min-height:calc(24px * var(--hs,1));padding:0 calc(2px * var(--hs,1));margin-bottom:calc(9px * var(--hs,1));background:transparent;border:0;font-family:Inter,-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;font-size:calc(13.5px * var(--hs,1));line-height:1.35;color:#1c1917}
-    .frame-head-title{min-width:0;max-width:100%;display:inline-flex;align-items:center;gap:calc(7px * var(--hs,1));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .frame-dot{width:calc(7px * var(--hs,1));height:calc(7px * var(--hs,1));border-radius:999px;background:#78716c;flex:none;transition:background .15s ease,transform .15s ease}
-    .frame-code{font:700 calc(12px * var(--hs,1))/1.2 'JetBrains Mono',ui-monospace,monospace;color:#1c1917;padding:calc(1.5px * var(--hs,1)) calc(6px * var(--hs,1));border-radius:calc(5px * var(--hs,1));background:rgba(28,25,23,0.075);flex:none}
-    .frame-name{color:#1c1917;font-weight:600;letter-spacing:-0.005em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    section:hover .frame-dot{background:#1c1917;transform:scale(1.12)}
-    section.is-winner .frame-dot{background:#16a34a}
-    section.is-interactive .frame-dot{background:#e05d26;transform:scale(1.18)}
+    .frame-head{position:relative;display:flex;align-items:center;justify-content:space-between;gap:calc(10px * var(--hs,1));min-height:calc(24px * var(--hs,1));padding:0 calc(2px * var(--hs,1));margin-bottom:calc(8px * var(--hs,1));background:transparent;border:0;font-family:'Inter Variable',Inter,-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;font-size:calc(13px * var(--hs,1));line-height:1.35;color:#44403c}
+    .frame-head-title{min-width:0;max-width:100%;display:inline-flex;align-items:center;gap:calc(5px * var(--hs,1));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .frame-dot{display:none;width:calc(6.5px * var(--hs,1));height:calc(6.5px * var(--hs,1));border-radius:999px;background:#78716c;flex:none;transition:background .15s ease,transform .15s ease}
+    .frame-code{font:500 calc(11.5px * var(--hs,1))/1.25 'JetBrains Mono Variable','JetBrains Mono',SFMono-Regular,Menlo,Monaco,Consolas,'PingFang SC','Microsoft YaHei',monospace;letter-spacing:-0.01em;color:#78716c;padding:0;background:transparent;flex:none}
+    .frame-code::after{content:'/';margin-left:calc(5px * var(--hs,1));opacity:0.38}
+    .frame-name{color:#44403c;font-weight:560;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:color .15s ease}
+    section:hover .frame-name,section.is-winner .frame-name,section.is-interactive .frame-name{color:#1c1917}
+    section.is-winner .frame-dot{display:inline-block;background:#16a34a}
+    section.is-interactive .frame-dot{display:inline-block;background:#e05d26;transform:scale(1.12)}
     .winner-chip{margin-left:calc(2px * var(--hs,1));padding:calc(1.5px * var(--hs,1)) calc(7px * var(--hs,1));border-radius:999px;background:#dcfce7;color:#15803d;font-size:calc(11px * var(--hs,1));font-weight:700;flex:none}
     .meta-chip{margin-left:calc(2px * var(--hs,1));padding:calc(1.5px * var(--hs,1)) calc(7px * var(--hs,1));border-radius:999px;background:rgba(28,25,23,0.065);color:#44403c;font-size:calc(11px * var(--hs,1));font-weight:600;flex:none}
     .meta-chip--tweak{background:#ffedd5;color:#c2410c;border:1px solid rgba(224,93,38,0.24)}
@@ -2060,7 +2166,7 @@ export function toPortableDcHtml(
       .frame-head-actions{position:absolute;right:0;top:50%;opacity:0;pointer-events:none;transform:translateY(-46%);padding-left:calc(18px * var(--hbs,1));background:linear-gradient(90deg,rgba(242,240,234,0) 0%,#f2f0ea 18%,#f2f0ea 100%)}
       section:hover .frame-head-actions,section:focus-within .frame-head-actions,section.is-interactive .frame-head-actions,section.has-peek .frame-head-actions{opacity:1;pointer-events:auto;transform:translateY(-50%)}
     }
-    .frame-dim{font:500 calc(11px * var(--hbs,1))/1 'JetBrains Mono',ui-monospace,monospace;color:#57534e;margin-right:calc(2px * var(--hbs,1))}
+    .frame-dim{font:500 calc(11px * var(--hbs,1))/1 'JetBrains Mono Variable','JetBrains Mono',SFMono-Regular,Menlo,Monaco,Consolas,monospace;color:#57534e;margin-right:calc(2px * var(--hbs,1))}
     .mini-btn{border:1px solid rgba(28,25,23,0.13);background:rgba(255,255,255,0.94);color:#292524;padding:calc(2.5px * var(--hbs,1)) calc(8.5px * var(--hbs,1));border-radius:999px;font-size:calc(11px * var(--hbs,1));font-weight:600;cursor:pointer;line-height:1.35;box-shadow:0 1px 2px rgba(28,25,23,0.04);transition:background .14s ease,border-color .14s ease,color .14s ease}
     .mini-btn:hover{background:#ffffff;border-color:rgba(28,25,23,0.28);color:#1c1917}
     .mini-btn[data-active="true"]{background:#e05d26;border-color:#e05d26;color:#ffffff}
@@ -2087,7 +2193,7 @@ export function toPortableDcHtml(
     .tw-hint{padding:10px 11px;border-radius:12px;background:#f5f3ed;border:1px dashed rgba(28,25,23,0.14);color:#57534e;font-size:11.5px;line-height:1.5}
     .tw-target{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border-radius:10px;background:#f5f3ed;border:1px solid rgba(28,25,23,0.08)}
     .tw-target-info{min-width:0;display:flex;flex-direction:column;gap:2px}
-    .tw-sel{font:600 11px/1.25 'JetBrains Mono',ui-monospace,monospace;color:#1d4ed8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .tw-sel{font:600 11px/1.25 'JetBrains Mono Variable','JetBrains Mono',SFMono-Regular,Menlo,Monaco,Consolas,monospace;color:#1d4ed8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .tw-txt{font-size:11px;color:#57534e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .tw-body{display:flex;flex-direction:column;gap:7px}
     .tw-row{display:flex;align-items:center;justify-content:space-between;gap:6px}
@@ -2096,7 +2202,7 @@ export function toPortableDcHtml(
     .tw-btn{border:1px solid rgba(28,25,23,0.12);background:#ffffff;color:#292524;min-width:26px;height:24px;padding:0 7px;border-radius:7px;font-size:11px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:background .12s ease,border-color .12s ease}
     .tw-btn:hover{background:#f5f3ed;border-color:rgba(28,25,23,0.24);color:#1c1917}
     .tw-btn[data-on="true"]{background:#ebe8e0;border-color:rgba(28,25,23,0.3);color:#1c1917;font-weight:700}
-    .tw-val{font:600 11px/1 'JetBrains Mono',ui-monospace,monospace;color:#1c1917;min-width:38px;text-align:center}
+    .tw-val{font:600 11px/1 'JetBrains Mono Variable','JetBrains Mono',SFMono-Regular,Menlo,Monaco,Consolas,monospace;color:#1c1917;min-width:38px;text-align:center}
     .tw-input{width:100%;height:28px;padding:0 9px;border-radius:8px;border:1px solid rgba(28,25,23,0.12);background:#faf9f5;color:#1c1917;font:500 11.5px/1 Inter,system-ui,sans-serif;outline:none;user-select:text;-webkit-user-select:text}
     .tw-input:focus{border-color:rgba(28,25,23,0.34);background:#ffffff}
     .tw-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;padding-top:4px;border-top:1px solid rgba(28,25,23,0.08)}
@@ -2106,7 +2212,7 @@ export function toPortableDcHtml(
     .tw-primary[data-has="true"]:hover{background:#c94e1c}
     #hud-pill{position:fixed;bottom:18px;left:50%;transform:translate(-50%,8px);z-index:26;display:inline-flex;align-items:center;gap:7px;padding:5px 12px;border-radius:999px;background:rgba(255,255,255,0.95);border:1px solid rgba(28,25,23,0.11);box-shadow:0 10px 26px rgba(28,25,23,0.09);backdrop-filter:blur(14px);color:#1c1917;font-size:12px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .18s ease,transform .18s ease}
     #hud-pill.on{opacity:1;transform:translate(-50%,0)}
-    .hud-kbd{padding:1px 6px;border-radius:5px;background:#f3f1eb;border:1px solid rgba(28,25,23,0.16);box-shadow:0 1.5px 0 rgba(28,25,23,0.12);font:700 10.5px/1.35 'JetBrains Mono',ui-monospace,monospace;color:#1c1917}
+    .hud-kbd{padding:1px 6px;border-radius:5px;background:#f3f1eb;border:1px solid rgba(28,25,23,0.16);box-shadow:0 1.5px 0 rgba(28,25,23,0.12);font:700 10.5px/1.35 'JetBrains Mono Variable','JetBrains Mono',SFMono-Regular,Menlo,Monaco,Consolas,monospace;color:#1c1917}
   </style>
 </head>
 <body class="${hasNotes ? 'notes-folded' : ''}">
@@ -3170,16 +3276,68 @@ export function parsePortableDcHtml(
   };
 }
 
+export function computeOptimalGridColumns(frames: readonly Pick<DesignBoardFrame, 'width' | 'height'>[]): number {
+  const count = frames.length;
+  if (count <= 1) return 1;
+  if (count <= 4) return 2;
+  const avgW = frames.reduce((sum, f) => sum + (f.width || 640), 0) / count;
+  const avgH = frames.reduce((sum, f) => sum + (f.height || 520), 0) / count;
+  if (avgW >= 720) {
+    // 宽屏桌面画框默认双排（5-6 屏采用 3x2 双排，7+ 屏按 16:9 屏幕比例限制 2-3 列，绝不一字排开超出屏幕）
+    if (count <= 6) return Math.min(3, Math.ceil(count / 2));
+    return Math.max(2, Math.min(3, Math.round(Math.sqrt((count * 1.72 * avgH) / Math.max(320, avgW)))));
+  }
+  // 窄屏移动画框按 16:9 屏幕比例采用 3-4 列双排矩阵
+  if (count <= 6) return 3;
+  return Math.max(3, Math.min(4, Math.round(Math.sqrt((count * 1.72 * avgH) / Math.max(240, avgW)))));
+}
+
+function estimateCounterScaledChromeClearance(frame: Pick<DesignBoardFrame, 'width'>): number {
+  // DesignBoardCanvas 在最低 14% 缩放下将 --inv-z 钳制在 1 / 0.14 ≈ 7.143：
+  // 顶栏 (.db-frame-handle 1.75rem + 顶距 0.5625rem) 从 frame.y 向下推开 iframe，
+  // 底栏 (.db-frame-decision 2.125rem + 底距 0.5625rem) 位于 iframe 下方。
+  // 按全缩放范围 [0.14, 2.0] 预留同列上下画框间距，确保缩小鸟瞰时下一张标题绝不压住上一张画面底部。
+  const maxInvZ = 1 / 0.14;
+  const maxHs = Math.max(3.4, Math.min(9.2, Number((frame.width / 120).toFixed(2))));
+  const maxHbs = frame.width >= 720 ? 3.8 : 2.2;
+  const hs = Math.min(maxInvZ, maxHs);
+  const hbs = Math.min(maxInvZ, maxHbs);
+  const headerAndTopGap = Math.ceil((1.75 + 0.5625) * 16 * hs);
+  const footerReserve = Math.ceil((0.5625 * hs + 2.25 * hbs) * 13.6);
+  return headerAndTopGap + footerReserve;
+}
+
 export function arrangeBoardFrames(
   frames: DesignBoardFrame[],
   mode: DesignBoardLayoutMode,
   hasLinkedNotes = false,
+  notes?: readonly DesignBoardNote[],
 ): DesignBoardFrame[] {
   const hasWideDesktop = frames.some(f => f.width >= 800);
   const gapX = hasWideDesktop ? 56 : 32;
-  const topY = hasLinkedNotes ? 256 : 56;
-  const rowNotePad = hasLinkedNotes ? 236 : 0;
-  const gapY = 68 + rowNotePad;
+  const noteReserveByFrameId = new Map<string, number>();
+  let anyActualLinkedNote = false;
+  if (notes?.length) {
+    const frameById = new Map(frames.map(f => [f.id, f]));
+    for (const note of notes) {
+      if (!note.linkedFrameId) continue;
+      const target = frameById.get(note.linkedFrameId);
+      if (!target) continue;
+      anyActualLinkedNote = true;
+      const minReadableH = target.width >= 860 ? 156 : 186;
+      const effectiveH = Math.max(minReadableH, note.height || minReadableH);
+      const prev = noteReserveByFrameId.get(target.id) ?? 0;
+      if (effectiveH + 36 > prev) {
+        noteReserveByFrameId.set(target.id, effectiveH + 36);
+      }
+    }
+  }
+  const fallbackNotePad = hasLinkedNotes && !anyActualLinkedNote ? 236 : 0;
+  const headroomForFrame = (frame: DesignBoardFrame): number =>
+    noteReserveByFrameId.get(frame.id) ?? fallbackNotePad;
+  const maxHeadroom = frames.reduce((acc, f) => Math.max(acc, headroomForFrame(f)), 0);
+  const topY = maxHeadroom > 0 ? Math.max(256, maxHeadroom + 20) : 56;
+  const baseGapY = 36;
   if (mode === 'row') {
     let cursorX = 40;
     return frames.map(frame => {
@@ -3189,23 +3347,29 @@ export function arrangeBoardFrames(
     });
   }
   if (mode === 'grid') {
-    const cols = Math.max(1, frames.length <= 2 ? 2 : Math.ceil(frames.length / 2));
+    const cols = computeOptimalGridColumns(frames);
     const rows = Math.ceil(frames.length / cols);
     const colWidths = new Array<number>(cols).fill(0);
     const rowHeights = new Array<number>(rows).fill(0);
+    const rowChromes = new Array<number>(rows).fill(152);
+    const rowHeadrooms = new Array<number>(rows).fill(0);
     frames.forEach((frame, index) => {
       const col = index % cols;
       const row = Math.floor(index / cols);
       colWidths[col] = Math.max(colWidths[col], frame.width);
       rowHeights[row] = Math.max(rowHeights[row], frame.height);
+      rowChromes[row] = Math.max(rowChromes[row], estimateCounterScaledChromeClearance(frame));
+      rowHeadrooms[row] = Math.max(rowHeadrooms[row], headroomForFrame(frame));
     });
     const colOffsets = new Array<number>(cols).fill(40);
     for (let c = 1; c < cols; c += 1) {
       colOffsets[c] = colOffsets[c - 1] + colWidths[c - 1] + gapX;
     }
-    const rowOffsets = new Array<number>(rows).fill(topY);
+    const row0Top = rowHeadrooms[0] > 0 ? Math.max(256, rowHeadrooms[0] + 20) : 56;
+    const rowOffsets = new Array<number>(rows).fill(row0Top);
     for (let r = 1; r < rows; r += 1) {
-      rowOffsets[r] = rowOffsets[r - 1] + rowHeights[r - 1] + 84 + gapY;
+      rowOffsets[r] =
+        rowOffsets[r - 1] + rowHeights[r - 1] + rowChromes[r - 1] + baseGapY + rowHeadrooms[r];
     }
     return frames.map((frame, index) => {
       const col = index % cols;
@@ -3217,17 +3381,242 @@ export function arrangeBoardFrames(
       };
     });
   }
-  const offsets = [0, 52, -14, 58, 24];
-  let cursorX = 40;
-  return frames.map((frame, index) => {
-    const next = {
-      ...frame,
-      x: cursorX,
-      y: topY + 8 + offsets[index % offsets.length],
-    };
-    cursorX += frame.width + 34;
-    return next;
+  // 自由错落灵感墙（Masonry / Staggered Pinboard）：多列错位瀑布流 + 有机水平呼吸偏移，
+  // 彻底区别于「双排矩阵（严格齐行齐列）」与「一行并排（单行横向长卷）」，且同时计入反向缩放标题净空与关联便签真实高度，保证全缩放范围零重叠。
+  if (frames.length <= 1) {
+    return frames.map(frame => ({ ...frame, x: 40, y: topY }));
+  }
+  const gridCols = computeOptimalGridColumns(frames);
+  let freeCols: number;
+  if (frames.length <= 3) {
+    freeCols = 2;
+  } else {
+    const cap = hasWideDesktop ? 4 : 5;
+    const baseCols = Math.min(
+      cap,
+      Math.max(3, Math.ceil(Math.sqrt(frames.length * (hasWideDesktop ? 1.15 : 1.35)))),
+    );
+    freeCols =
+      baseCols === gridCols && frames.length >= gridCols + 2
+        ? Math.min(cap, gridCols + 1)
+        : baseCols;
+  }
+  const minFrameH = Math.max(300, Math.min(...frames.map(f => f.height)));
+  const staggerRatios = [0, 0.44, 0.19, 0.62, 0.31];
+  const jitterXPattern = [0, 32, -20, 36, -14, 24];
+  const extraYPattern = [0, 42, 16, 56, 28];
+  const initialColTop = (col: number, firstFrame: DesignBoardFrame): number => {
+    const head = headroomForFrame(firstFrame);
+    const colBaseTop = head > 0 ? Math.max(256, head + 20) : 56;
+    return colBaseTop + Math.round(minFrameH * staggerRatios[col % staggerRatios.length]);
+  };
+
+  // 第一遍先按最短列瀑布流决定每张画框落入哪一列，计入缩放标题净空与各画框关联便签真实高度，精确计算列宽与零碰撞坐标
+  const simCursorY = new Array<number>(freeCols).fill(56);
+  const assignedCol = new Array<number>(frames.length).fill(0);
+  const assignedY = new Array<number>(frames.length).fill(topY);
+  const colMaxWidths = new Array<number>(freeCols).fill(0);
+  frames.forEach((frame, index) => {
+    let targetCol = 0;
+    let y: number;
+    if (index < freeCols) {
+      targetCol = index;
+      y = initialColTop(targetCol, frame);
+    } else {
+      for (let c = 1; c < freeCols; c += 1) {
+        if (simCursorY[c] < simCursorY[targetCol]) {
+          targetCol = c;
+        }
+      }
+      y = simCursorY[targetCol] + headroomForFrame(frame);
+    }
+    assignedCol[index] = targetCol;
+    assignedY[index] = y;
+    colMaxWidths[targetCol] = Math.max(colMaxWidths[targetCol], frame.width);
+    simCursorY[targetCol] =
+      y +
+      frame.height +
+      estimateCounterScaledChromeClearance(frame) +
+      baseGapY +
+      extraYPattern[index % extraYPattern.length];
   });
+
+  const colBaseX = new Array<number>(freeCols).fill(64);
+  for (let c = 1; c < freeCols; c += 1) {
+    colBaseX[c] = colBaseX[c - 1] + colMaxWidths[c - 1] + gapX + 84;
+  }
+
+  return frames.map((frame, index) => {
+    const col = assignedCol[index];
+    const jitterX = col === 0 && index === 0 ? 0 : jitterXPattern[index % jitterXPattern.length];
+    const x = Math.max(40, colBaseX[col] + jitterX);
+    return {
+      ...frame,
+      x,
+      y: assignedY[index],
+    };
+  });
+}
+
+/**
+ * 为新追加的未定位画框计算下一个双排网格空位，绝不改动任何已有画框的保存坐标。
+ */
+export function computeNextGridFramePosition(
+  existingFrames: readonly DesignBoardFrame[],
+  newSize: { width: number; height: number },
+  hasLinkedNote = false,
+): { x: number; y: number } {
+  if (!existingFrames.length) {
+    return { x: 40, y: hasLinkedNote ? 256 : 56 };
+  }
+  const allProbe = [...existingFrames, { width: newSize.width, height: newSize.height }];
+  const cols = computeOptimalGridColumns(allProbe);
+  const gapX = allProbe.some(f => f.width >= 800) ? 56 : 32;
+  const gapY = 68 + (hasLinkedNote ? 236 : 0);
+  const baseX = Math.min(...existingFrames.map(f => f.x), 40);
+  const baseY = Math.min(...existingFrames.map(f => f.y), hasLinkedNote ? 256 : 56);
+  const cellW = Math.max(newSize.width, ...existingFrames.map(f => f.width)) + gapX;
+  const cellH = Math.max(newSize.height, ...existingFrames.map(f => f.height)) + 84 + gapY;
+
+  const overlapsExisting = (candX: number, candY: number) =>
+    existingFrames.some(
+      f =>
+        candX < f.x + f.width + 20 &&
+        candX + newSize.width + 20 > f.x &&
+        candY < f.y + f.height + 64 &&
+        candY + newSize.height + 64 > f.y,
+    );
+
+  for (let slot = existingFrames.length; slot < existingFrames.length + 32; slot += 1) {
+    const col = slot % cols;
+    const row = Math.floor(slot / cols);
+    const candX = Math.round(baseX + col * cellW);
+    const candY = Math.round(baseY + row * cellH);
+    if (!overlapsExisting(candX, candY)) {
+      return { x: candX, y: candY };
+    }
+  }
+  const maxX = Math.max(...existingFrames.map(f => f.x + f.width), 40);
+  return { x: maxX + gapX, y: existingFrames[0]?.y ?? 56 };
+}
+
+const SAFE_PREVIEW_COLOR = /^(?:#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/;
+
+function pickSafeCssColor(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim().replace(/!important/gi, '').trim();
+  return SAFE_PREVIEW_COLOR.test(trimmed) ? trimmed : undefined;
+}
+
+function isHexColorDark(color: string | undefined): boolean | undefined {
+  if (!color) return undefined;
+  const hex = color.trim().match(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
+  if (hex) {
+    const h = hex[1].length === 3 ? hex[1].split('').map(c => c + c).join('') : hex[1];
+    const r = parseInt(h.slice(0, 2), 16);
+    const g = parseInt(h.slice(2, 4), 16);
+    const b = parseInt(h.slice(4, 6), 16);
+    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return lum < 0.36;
+  }
+  const rgb = color.trim().match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/);
+  if (rgb) {
+    const lum = (0.299 * Number(rgb[1]) + 0.587 * Number(rgb[2]) + 0.114 * Number(rgb[3])) / 255;
+    return lum < 0.36;
+  }
+  return undefined;
+}
+
+/**
+ * 从画框 HTML 源码或内置模板中提取轻量真实视觉摘要（主背景、表面色、强调色、布局结构与真实标题词），
+ * 供设计库外层缩略图在省略 HTML 正文后依然呈现每张画板真实的配色、版式与文字轮廓。
+ */
+export function extractBoardFramePreviewMeta(
+  frame: Pick<DesignBoardFrame, 'code' | 'title' | 'file' | 'width' | 'height' | 'template' | 'html' | 'previewMeta'>,
+): DesignBoardFramePreviewMeta {
+  if (frame.previewMeta && !frame.html) return frame.previewMeta;
+  const html = frame.html ?? '';
+  if (!html) {
+    const tpl = frame.template ?? '';
+    const isMob = tpl.startsWith('mob-') || frame.width <= 460;
+    const isGw = tpl.startsWith('gw-');
+    const dark = (isMob || isGw) ? frame.code.toLowerCase() !== '1d' : false;
+    return {
+      dark,
+      bg: dark ? '#14161c' : '#faf9f5',
+      surface: dark ? '#1e212b' : '#ffffff',
+      accent: isGw ? '#7c3aed' : isMob ? '#d97757' : '#e05d26',
+      ink: dark ? '#f4f4f5' : '#1c1917',
+      archetype: isMob ? 'mobile-cards' : tpl === 'gw-split' ? 'split-drawer' : tpl === 'cds-lanes' ? 'kpi-dashboard' : 'sidebar-table',
+      headings: [frame.title.slice(0, 18)],
+    };
+  }
+  const headSlice = html.slice(0, 24_000);
+  const bgVar =
+    headSlice.match(/--(?:bg-page|bg-canvas|bg-base|bg-root|page-bg|surface-0|bg)\s*:\s*([^;}\n]+)/i)?.[1] ??
+    headSlice.match(/body\s*\{[^}]*?\bbackground(?:-color)?\s*:\s*([^;}\n]+)/i)?.[1] ??
+    headSlice.match(/<(?:body|html)\b[^>]*?\bstyle=['"][^'"]*?\bbackground(?:-color)?\s*:\s*([^;'"\n]+)/i)?.[1] ??
+    headSlice.match(/<(?:body|html)\b[^>]*?\bclass=['"][^'"]*?\bbg-\[(#[0-9a-fA-F]{3,8})\]/i)?.[1];
+  const surfaceVar =
+    headSlice.match(/--(?:bg-card|bg-surface|card-bg|surface-1|panel-bg)\s*:\s*([^;}\n]+)/i)?.[1];
+  const accentVar =
+    headSlice.match(/--(?:accent|primary|brand|cta|color-primary|theme-accent)\s*:\s*([^;}\n]+)/i)?.[1] ??
+    headSlice.match(/\.(?:btn-primary|primary|cta)[^{]*\{[^}]*?\bbackground(?:-color)?\s*:\s*([^;}\n]+)/i)?.[1];
+  const inkVar =
+    headSlice.match(/--(?:text-primary|ink|fg|text-main)\s*:\s*([^;}\n]+)/i)?.[1] ??
+    headSlice.match(/body\s*\{[^}]*?(?:^|[;\s])color\s*:\s*([^;}\n]+)/i)?.[1] ??
+    headSlice.match(/<(?:body|html)\b[^>]*?\bstyle=['"][^'"]*?(?:^|[;\s'"])color\s*:\s*([^;'"\n]+)/i)?.[1];
+
+  const bg = pickSafeCssColor(bgVar);
+  const surface = pickSafeCssColor(surfaceVar);
+  const accent = pickSafeCssColor(accentVar);
+  const ink = pickSafeCssColor(inkVar);
+  const explicitDark =
+    /<html[^>]*data-theme=['"]dark['"]/i.test(headSlice.slice(0, 1200)) ||
+    /class=['"][^'"]*\b(?:dark|bg-(?:slate|zinc|neutral|stone|gray)-(?:900|950)|bg-black)\b/i.test(headSlice.slice(0, 1500));
+  const dark = explicitDark || (isHexColorDark(bg) ?? (/dark/i.test(frame.file) || /深色|暗色|夜间/.test(frame.title)));
+
+  let archetype: DesignBoardFrameArchetype = 'editorial';
+  if (frame.width <= 460) {
+    archetype = 'mobile-cards';
+  } else if (/<table[\s>]/i.test(headSlice) && /<(?:aside|nav)[\s>]/i.test(headSlice)) {
+    archetype = 'sidebar-table';
+  } else if (/(?:drawer|inspector|detail-pane|split)/i.test(headSlice) && /<aside[\s>]/i.test(headSlice)) {
+    archetype = 'split-drawer';
+  } else if (/(?:kpi|metric|chart|stat-card)/i.test(headSlice) || (headSlice.match(/<svg[\s>]/gi)?.length ?? 0) >= 3) {
+    archetype = 'kpi-dashboard';
+  } else if (/<form[\s>]/i.test(headSlice) || (headSlice.match(/<(?:input|select|textarea)[\s>]/gi)?.length ?? 0) >= 3) {
+    archetype = 'form-flow';
+  } else if (/<(?:aside|nav)[\s>]/i.test(headSlice)) {
+    archetype = 'sidebar-table';
+  }
+
+  const headings: string[] = [];
+  const tagRe = /<(?:h1|h2|h3)\b[^>]*>([\s\S]*?)<\/(?:h1|h2|h3)>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = tagRe.exec(headSlice)) !== null && headings.length < 3) {
+    const plain = match[1]
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&[a-zA-Z0-9#]+;/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (plain.length >= 2 && !headings.includes(plain.slice(0, 18))) {
+      headings.push(plain.slice(0, 18));
+    }
+  }
+  if (!headings.length && frame.title.trim()) {
+    headings.push(frame.title.trim().slice(0, 18));
+  }
+
+  return {
+    dark,
+    ...(bg ? { bg } : {}),
+    ...(surface ? { surface } : {}),
+    ...(accent ? { accent } : {}),
+    ...(ink ? { ink } : {}),
+    archetype,
+    ...(headings.length ? { headings } : {}),
+  };
 }
 
 export function alignNotesToFrames(

@@ -16,6 +16,7 @@ public class GatewayDoubaoStreamAsrTests
     {
         var request = DoubaoStreamAsrService.BuildRecognitionRequest(1, 16, 16000, null);
 
+        request["request"]!["result_type"]!.GetValue<string>().ShouldBe("full");
         request["request"]!["show_utterances"]!.GetValue<bool>().ShouldBeTrue();
         request["request"]!["enable_speaker_info"]!.GetValue<bool>().ShouldBeTrue();
 
@@ -25,6 +26,70 @@ public class GatewayDoubaoStreamAsrTests
             16000,
             new Dictionary<string, object> { ["enableSpeakerInfo"] = false });
         explicitlyDisabled["request"]!["enable_speaker_info"]!.GetValue<bool>().ShouldBeFalse();
+    }
+
+    private static AsrResponseFrame Frame(string json) =>
+        new() { PayloadMsg = JsonSerializer.Deserialize<JsonElement>(json) };
+
+    [Fact]
+    public void BatchFallback_UsesOneCorrectedSnapshot_AndKeepsRepeatedSpeechAtDistinctTimes()
+    {
+        List<AsrResponseFrame> frames =
+        [
+            Frame("""{"result":{"text":"邮","utterances":[{"text":"邮","start_time":500,"end_time":700}]}}"""),
+            Frame("""{"result":{"text":"邮局。明信骗","utterances":[{"text":"邮局。"},{"text":"明信骗"}]}}"""),
+            Frame("""
+                {"result":{"text":"邮局。明信片。明信片。","utterances":[
+                    {"text":"邮局。","start_time":500,"end_time":1500,"speaker_id":"A"},
+                    {"text":"明信片。","start_time":4000,"end_time":5500,"speaker":2},
+                    {"text":"明信片。","start_time":6100,"end_time":7000,"speaker_info":{"speaker_id":2}}
+                ]}}
+                """),
+            Frame("""{"result":{"text":" ","utterances":[]}}"""),
+            new AsrResponseFrame { IsLastPackage = true },
+        ];
+
+        var snapshot = DoubaoStreamAsrService.ExtractFinalSnapshot(frames);
+        snapshot.Text.ShouldBe("邮局。明信片。明信片。");
+        snapshot.Segments.Select(s => s.Text).ShouldBe(new[] { "邮局。", "明信片。", "明信片。" });
+        var result = new StreamAsrResult
+        {
+            FullText = snapshot.Text, Segments = snapshot.Segments, Responses = frames, Success = true,
+        };
+        using var doc = JsonDocument.Parse(LlmGateway.BuildDoubaoStreamAsrVerboseJson(result));
+        var segments = doc.RootElement.GetProperty("segments").EnumerateArray().ToArray();
+        string.Concat(segments.Select(s => s.GetProperty("text").GetString())).ShouldBe(snapshot.Text);
+        segments.Select(s => s.GetProperty("start").GetDouble()).ShouldBe(new[] { 0.5, 4.0, 6.1 });
+        segments.Select(s => s.GetProperty("end").GetDouble()).ShouldBe(new[] { 1.5, 5.5, 7.0 });
+        segments.Select(s => s.GetProperty("speaker").GetString()).ShouldBe(new[] { "A", "2", "2" });
+    }
+
+    [Theory]
+    [InlineData("""{"result":{"text":"上船了。","additions":{"duration":"2300"}}}""")]
+    [InlineData("""{"result":{"text":"上船了。","utterances":[]}}""")]
+    [InlineData("""{"result":{"utterances":[{"text":"上船了。"}]}}""")]
+    [InlineData("""{"result":{"text":"上船了。","utterances":[{"text":"上船"}]}}""")]
+    [InlineData("""{"result":[{"text":"上船"},{"text":"了。"}]}""")]
+    public void Snapshot_UsesFinalContentEvenWithoutCompleteTimestamps(string last)
+    {
+        var snapshot = DoubaoStreamAsrService.ExtractFinalSnapshot(
+            [Frame("""{"result":{"text":"上"}}"""), Frame(last)]);
+        snapshot.Text.ShouldBe("上船了。");
+        string.Concat(snapshot.Segments.Select(s => s.Text)).ShouldBe(snapshot.Text);
+    }
+
+    [Fact]
+    public void Gateway_WithoutFrames_UsesOnlyOneFallback()
+    {
+        var result = new StreamAsrResult { FullText = "甲乙" };
+        using var plain = JsonDocument.Parse(LlmGateway.BuildDoubaoStreamAsrVerboseJson(result));
+        plain.RootElement.GetProperty("segments").GetArrayLength().ShouldBe(1);
+        result.Segments = [new() { Text = "甲", DurationSec = 1 }, new() { Text = "乙", DurationSec = 2 }];
+        using var timed = JsonDocument.Parse(LlmGateway.BuildDoubaoStreamAsrVerboseJson(result));
+        var segments = timed.RootElement.GetProperty("segments");
+        segments.GetArrayLength().ShouldBe(2);
+        segments[1].GetProperty("start").GetDouble().ShouldBe(1);
+        segments[1].GetProperty("end").GetDouble().ShouldBe(3);
     }
 
     [Fact]
@@ -91,6 +156,7 @@ public class GatewayDoubaoStreamAsrTests
         using var doc = JsonDocument.Parse(response.Content!);
         var root = doc.RootElement;
         root.GetProperty("text").GetString().ShouldBe("第一句字幕");
+        root.GetProperty("segments").GetArrayLength().ShouldBe(1);
         var segment = root.GetProperty("segments")[0];
         segment.GetProperty("start").GetDouble().ShouldBe(1);
         segment.GetProperty("end").GetDouble().ShouldBe(2.5);
@@ -246,8 +312,11 @@ public class GatewayDoubaoStreamAsrTests
             {
                 Success = true,
                 FullText = "第一句字幕",
+                // 执行器同时提供原始帧和已解析分段，两者描述的是同一次发言。
+                Segments = [new StreamAsrSegment { Text = "第一句字幕", DurationSec = 1.5, SpeakerId = "2" }],
                 Responses =
                 [
+                    Frame("""{"result":{"text":"第一","utterances":[{"text":"第一","start_time":1000,"end_time":1500}]}}"""),
                     new AsrResponseFrame
                     {
                         Code = 0,

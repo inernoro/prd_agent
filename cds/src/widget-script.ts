@@ -22,7 +22,7 @@ ${selector}[aria-busy="true"]::after {
 }
 `;
 const v13IntegrationStyles = `
-${loginProgressStyles('.cds .cds-login')}
+${loginProgressStyles('.cds :is(.cds-login,[data-recover-login])')}
 .cds .cds-login[aria-busy="true"] { width:calc(6em + 2px); padding-inline:0; }
 .cds[data-runtime] :is(.cds-rail,.cds-ci,.cds-fresh,.cds-time,.cds-refresh,.cds-login,[data-recover-login],.cds-account,.cds-account-tip,.cds-setup-tip,[data-cds-receipt]),
 .cds[data-stale] :is(.cds-links,.cds-foot,.cds-acts,.cds-mark svg),
@@ -142,6 +142,7 @@ function widgetJavaScript(context: { id: string; name: string; sha: string; mode
   var BRIDGE_ENABLED=${context.bridge};
   var DEPLOY_MODE_LABEL=${context.mode};
   var HOSTED_CDS=${context.hosted};
+  var loginIssuer=document.currentScript?.dataset?.cdsLoginIssuer;
 
 ${v13HoleSource}
 ${v13PanelSource}
@@ -851,18 +852,27 @@ ${dialogSource}
     if(!value&&panelOrigin){pos.x=panelOrigin.x;pos.y=panelOrigin.y;panelOrigin=null;}
   }
 
-  function loginEntry(){
-    if(window.top!==window||!/^\\/login\\/?$/.test(location.pathname))return;
-    var link=document.querySelector('a[data-cds-login-entry][href]');
-    if(link&&link.origin===location.origin)return link.href;
+  function onLoginPage(){
+    return window.top===window&&/^\\/login\\/?$/.test(location.pathname);
+  }
+  function loginEntry(loginPage){
+    if(!(loginPage??onLoginPage()))return;
+    var link=document.querySelector('a[data-cds-login-entry]');
+    if(link){
+      registeredLogin=null;
+      if(link.hasAttribute('href')&&link.origin===location.origin)return link.href;
+    }
+    if(registeredLogin?.page===location.href&&!document.hidden&&!document.querySelector('[data-cds-authenticated]')){
+      return registeredLogin.href;
+    }
   }
 
-  function authEntry(){
-    return loginEntry()||(window.top===window&&projectAccount.state!=='hidden'?'bind':'');
+  function authEntry(loginPage){
+    return loginEntry(loginPage)||(window.top===window&&projectAccount.state!=='hidden'?'bind':'');
   }
 
-  async function readSiteSignInStatus(url,credentials,field,isCurrent){
-    var delays=[0,300,900];
+  async function readSiteSignInStatus(url,credentials,field,isCurrent,once){
+    var delays=once?[0]:[0,300,900];
     for(var attempt=0;attempt<delays.length&&isCurrent();attempt++){
       if(delays[attempt])await new Promise(function(resolve){setTimeout(resolve,delays[attempt]);});
       if(!isCurrent())return null;
@@ -874,7 +884,8 @@ ${dialogSource}
           timer=setTimeout(function(){controller.abort();},5000);
           signal=controller.signal;
         }
-        var response=await fetch(url,{credentials:credentials,cache:'no-store',redirect:'error',signal:signal});
+        var response=await fetch(url,{credentials:credentials,cache:'no-store',redirect:'error',signal:signal,
+          priority:credentials==='include'&&onLoginPage()?'high':'auto'});
         if(response.ok){
           var data=await response.json();
           if(data&&typeof data[field]==='boolean')return data;
@@ -888,6 +899,113 @@ ${dialogSource}
     return null;
   }
 
+  // An injected public origin can start one read during bootstrap. It cannot
+  // replace the page's own opt-in, the current session or the live binding.
+  var loginDiscovery=null,loginPageActive=false,loginChecking=false,loginHintTimer;
+  var registeredLogin=null;
+  function loginDestination(){
+    var page=new URL(location.href);
+    if(page.hash||Array.from(page.searchParams).some(function(pair){return pair[0]!=='returnUrl';})||
+      page.searchParams.getAll('returnUrl').length>1)return null;
+    var back=page.searchParams.get('returnUrl')||'/';
+    if(!back.startsWith('/')||back.startsWith('//')||back.includes('\\\\')||/%5c|[\\x00-\\x1f]/i.test(back))return null;
+    var dest=new URL(back,page.origin);
+    if(dest.origin!==page.origin||dest.pathname.startsWith('/_cds/')||dest.pathname.startsWith('/api/'))return null;
+    return back;
+  }
+  function liveAuthority(){
+    if(typeof loginIssuer!=='string'||HOSTED_CDS||!onLoginPage()||document.hidden||
+      navigator.connection?.saveData||location.protocol!=='https:'||rejectedLoginReturn||loginDestination()===null)return null;
+    var url=loginAuthority({enabled:true,sessionCheckUrl:loginIssuer+'/api/hosted-sso/panel/session'});
+    if(!url||url.origin!==loginIssuer||url.origin===location.origin)return null;
+    url.searchParams.set('bindingCheck','live');
+    return url;
+  }
+  function standardEntry(entry,path){
+    if(!entry||entry==='bind'||path!=='/api/v1/auth/cds/binding/status')return false;
+    var link=new URL(entry);
+    return link.origin===location.origin&&link.pathname==='/api/v1/auth/cds/start'&&!link.username&&!link.password;
+  }
+  function loginAuthority(status){
+    if(!status?.enabled||typeof status.sessionCheckUrl!=='string')return null;
+    try{
+      var endpoint=new URL(status.sessionCheckUrl);
+      if(endpoint.protocol==='https:'&&!endpoint.username&&!endpoint.password&&endpoint.pathname==='/api/hosted-sso/panel/session')return endpoint;
+    }catch(_invalid){}
+    return null;
+  }
+  function warmLoginConnection(){
+    var work=loginDiscovery;
+    if(!work?.authority||work.link||work.authority.origin!==consoleOrigin||consoleOrigin===location.origin||
+      !root.isConnected||!onLoginPage()||!document.head||document.hidden||navigator.connection?.saveData)return;
+    // Match the connection pool of the eventual credentialed fetch. Only the
+    // origin goes into the hint, never the session URL or any login data.
+    var link=document.createElement('link');
+    link.rel='preconnect';
+    link.crossOrigin='use-credentials';
+    link.href=work.authority.origin;
+    document.head.appendChild(link);
+    work.link=link;
+  }
+  function takeDiscovery(){
+    var work=loginDiscovery;
+    if(work){
+      loginDiscovery=null;
+      clearTimeout(work.expire);
+      work.link?.remove();
+    }
+    return work;
+  }
+  function clearLoginHint(){
+    clearTimeout(loginHintTimer);
+    var shown=loginChecking;
+    loginChecking=false;
+    return shown;
+  }
+  function scheduleLoginHint(current,delay){
+    loginHintTimer=setTimeout(function(){
+      if(!current()||siteSignInEnabled||siteAccountAction)return;
+      loginChecking=true;
+      render();
+    },Math.max(0,delay));
+  }
+  function dropDiscovery(){
+    if(!takeDiscovery())return;
+    if(clearLoginHint()&&root.isConnected)render();
+  }
+  function prepareLogin(){
+    var work=loginDiscovery={started:performance.now()};
+    function current(){return loginDiscovery===work&&root.isConnected&&onLoginPage();}
+    work.expire=setTimeout(dropDiscovery,5000);
+    var live=liveAuthority();
+    if(live){
+      var page=location.href;
+      work.live=readSiteSignInStatus(live.href,'include','ready',current,true);
+      // The authority returns a registered relative path only after this
+      // deployment has redeemed the challenge and confirmed its local user.
+      // Never synthesize an action from remembered state or an arbitrary URL.
+      work.live.then(function(result){
+        if(!current()||!work.live||!liveAuthority()||location.href!==page||result?.ready!==true||
+          result.binding!=='linked'||result.loginPath!=='/api/v1/auth/cds/start'||result.unsupported||
+          authEntry()||document.querySelector('a[data-cds-login-entry],[data-cds-authenticated]'))return;
+        var start=new URL(result.loginPath,location.origin);
+        start.searchParams.set('returnUrl',loginDestination());
+        registeredLogin={page:page,href:start.href};
+        checkSiteSignIn();
+      });
+      scheduleLoginHint(current,300);
+      return;
+    }
+    work.status=readSiteSignInStatus(API+'/hosted-sso/panel/status','omit','enabled',current,true);
+    work.status.then(function(status){
+      if(current()&&status?.enabled===true&&status.panelBinding===true){
+        if(work.status)scheduleLoginHint(current,300-(performance.now()-work.started));
+        work.authority=loginAuthority(status);
+        warmLoginConnection();
+      }
+    });
+  }
+
   // Older apps strip the callback error with replaceState right after mount.
   // A rejected callback may suppress a retry, but can never grant access.
   var rejectedLoginReturn=typeof location!=='undefined'&&location.pathname==='/login'&&
@@ -895,6 +1013,7 @@ ${dialogSource}
   function bindingCheckPath(entry){
     if(entry==='bind'||typeof document==='undefined')return '';
     var link=document.querySelector('a[data-cds-login-entry][href]');
+    if(!link&&registeredLogin&&entry===registeredLogin.href&&location.href===registeredLogin.page)return '/api/v1/auth/cds/binding/status';
     if(!link||link.href!==entry||!link.hasAttribute('data-cds-binding-check'))return '';
     var path=link.getAttribute('data-cds-binding-check');
     // Only a relative, same-origin check. Never follow redirects with a ticket.
@@ -904,7 +1023,7 @@ ${dialogSource}
     if(!path||typeof ticket!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(ticket))return 'retry';
     try{
       var response=await fetch(new URL(path,location.origin).href,{
-        method:'POST',credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(7000),
+        method:'POST',credentials:'omit',redirect:'error',cache:'no-store',priority:'high',signal:AbortSignal.timeout(7000),
         headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket:ticket})
       });
       if(response.ok){
@@ -917,7 +1036,23 @@ ${dialogSource}
 
   async function checkSiteSignIn(force){
     if(!root.isConnected)return;
-    var entry=authEntry();
+    var login=onLoginPage();
+    if(registeredLogin&&(force||!login||registeredLogin.page!==location.href)){
+      registeredLogin=null;
+      loginPageActive=false;
+    }
+    var entry=authEntry(login);
+    if(loginDiscovery&&(!login||force&&entry||entry==='bind'||performance.now()-loginDiscovery.started>=5000))dropDiscovery();
+    if(force&&loginDiscovery){
+      // A background tab may become visible before the app provides its entry.
+      // Keep only the connection hint. Login must discover the current policy again.
+      loginDiscovery.status=null;
+      loginDiscovery.live=null;
+      if(clearLoginHint())render();
+      warmLoginConnection();
+    }
+    if(login&&!loginPageActive&&!entry&&!HOSTED_CDS)prepareLogin();
+    loginPageActive=login;
     if((!entry&&location.pathname!=='/login')||entry==='bind')rejectedLoginReturn=false;
     var changed=entry!==siteLoginEntry;
     if(!changed){
@@ -929,30 +1064,43 @@ ${dialogSource}
     siteLoginEntry=entry;
     var check=++siteSignInCheck;
     siteSignInPending=Boolean(entry);
-    if(changed&&(siteSignInEnabled||siteAccountAction)){
+    var work=entry&&takeDiscovery();
+    var wasChecking=clearLoginHint();
+    if((changed||login&&force)&&(siteSignInEnabled||siteAccountAction||wasChecking&&!work)){
       siteSignInEnabled=false;
       siteAccountAction=siteAccountLogin=accountTip='';
       render();
     }
     if(!entry)return;
     function isCurrent(){return root.isConnected&&check===siteSignInCheck&&authEntry()===entry;}
-    var status=await readSiteSignInStatus(API+'/hosted-sso/panel/status','omit','enabled',isCurrent);
-    var authority=null;
-    if(status&&status.enabled&&typeof status.sessionCheckUrl==='string'){
-      try{
-        var endpoint=new URL(status.sessionCheckUrl);
-        if(endpoint.protocol==='https:'&&!endpoint.username&&!endpoint.password&&endpoint.pathname==='/api/hosted-sso/panel/session')authority=endpoint;
-      }catch(_invalid){}
+    if(login&&entry!=='bind'&&!siteSignInEnabled&&!siteAccountAction){
+      if(work&&wasChecking)loginChecking=true;
+      else scheduleLoginHint(isCurrent,work?300-(performance.now()-work.started):300);
     }
     var path=bindingCheckPath(entry);
     var verify=path!=='';
-    if(authority&&verify)authority.searchParams.set('bindingCheck','1');
-    var session=authority?await readSiteSignInStatus(authority.href,'include','ready',isCurrent):null;
-    var binding=verify&&session&&session.ready===true&&isCurrent()?await checkBinding(path,session.ticket):'';
+    var authority=login&&standardEntry(entry,path)?liveAuthority():null;
+    var session,binding='',status;
+    if(authority){
+      session=await (work?.live||readSiteSignInStatus(authority.href,'include','ready',isCurrent,true));
+      if(session?.unsupported===true)authority=null;
+      else if(session?.ready===true||session?.binding==='retry'){
+        binding=['linked','unbound','denied'].includes(session.binding)?session.binding:'retry';
+      }
+    }
+    if(!authority){
+      status=work?await work.status:null;
+      if(!status?.enabled)status=await readSiteSignInStatus(API+'/hosted-sso/panel/status','omit','enabled',isCurrent);
+      authority=loginAuthority(status);
+      if(authority&&verify)authority.searchParams.set('bindingCheck','1');
+      session=authority?await readSiteSignInStatus(authority.href,'include','ready',isCurrent):null;
+      binding=verify&&session&&session.ready===true&&isCurrent()&&!siteSignInRefresh?await checkBinding(path,session.ticket):'';
+    }
     if(!root.isConnected||check!==siteSignInCheck)return;
     siteSignInPending=false;
-    if(authEntry()!==entry)return checkSiteSignIn();
+    if(authEntry()!==entry||bindingCheckPath(entry)!==path)return checkSiteSignIn(true);
     if(siteSignInRefresh)return checkSiteSignIn(true);
+    var hideHint=clearLoginHint();
     if(entry==='bind')previewSetup?.acceptStatus(status);
     var enabled=Boolean(session&&session.ready===true&&(verify?binding==='linked':!rejectedLoginReturn));
     if(verify)document.dispatchEvent(new CustomEvent('cds:binding-status',{detail:binding}));
@@ -960,7 +1108,7 @@ ${dialogSource}
     var action=binding==='unbound'||binding==='denied'||(!verify&&rejectedLoginReturn&&session?.ready)?'':binding==='retry'?'retry':
       !authority||enabled?'':!session?'retry':session.switchAccount===true?'switch':'login';
     siteAccountLogin=authority?authority.origin+'/login?choose_account=1':'';
-    if(enabled===siteSignInEnabled&&action===siteAccountAction)return;
+    if(!hideHint&&enabled===siteSignInEnabled&&action===siteAccountAction)return;
     siteAccountAction=action;
     accountTip='';
     siteSignInEnabled=enabled;
@@ -1064,6 +1212,10 @@ ${dialogSource}
   }
 
   function recheckSiteSignIn(){checkSiteSignIn(true);probeProjectAccount();}
+  function restoreSiteSignIn(event){
+    // Initial pageshow follows the boot check. A bfcache restore needs fresh identity.
+    if(event.persisted||!onLoginPage())recheckSiteSignIn();
+  }
 
   function resumePreview(){
     if(document.visibilityState!=='visible')return;
@@ -1142,9 +1294,7 @@ ${dialogSource}
     var bind=siteLoginEntry==='bind'&&(siteSignInEnabled||siteAccountAction)&&projectAccount.state!=='confirm';
     var blocked=projectAccount.state==='ineligible';
     var choose=canChooseProjectAccount();
-    var recovery=v13Root.querySelector('.cds-bar [data-recover-login]');
-    recovery.hidden=!(siteAccountAction&&loginEntry());
-    recovery.textContent=siteActionLabel();
+    syncLoginAction();
     var canRequest=siteAccountAction==='switch'&&!blocked;
     section.hidden=!bind&&!choose&&!canRequest;
     section.querySelector('[data-project-access]').hidden=!canRequest;
@@ -1343,7 +1493,7 @@ ${previewSetupScript}
   document.addEventListener('cds:account-link-state',projectAccountChanged);
   probeProjectAccount();
   window.addEventListener('focus',recheckSiteSignIn);
-  window.addEventListener('pageshow',recheckSiteSignIn);
+  window.addEventListener('pageshow',restoreSiteSignIn);
   document.addEventListener('visibilitychange',resumePreview);
   checkSiteSignIn();
   if(window.visualViewport){
@@ -1862,7 +2012,7 @@ ${previewSetupScript}
     });
   }
 
-  function renderV13(delivery,facts,runningSha){
+  function ensureV13Panel(){
     if(!v13Panel){
       // 原样加载模板到隔离的样式树，业务页面和已有挂件的 CSS 均不参与模板渲染。
       v13Host=document.createElement('div');
@@ -1926,7 +2076,7 @@ ${previewSetupScript}
       feedbackBox.setAttribute('role','status');
       feedbackBox.setAttribute('aria-atomic','true');
       v13Root.querySelector('.cds-bar').before(feedbackBox);
-      previewSetup=installPreviewSetup(v13Root);
+      previewSetup=installPreviewSetup(v13Root,function(){return loginDiscovery?.status;});
       v13Layout=fitV13Panel(v13Root);
       v13Root.querySelector('.cds-seg').addEventListener('click',setV13Links);
       var log=v13Root.querySelector('.cds-log');
@@ -1959,6 +2109,18 @@ ${previewSetupScript}
       v13Root.querySelector('.cds-bar').appendChild(receipt);
       root.hidden=true;
     }
+  }
+  function syncLoginAction(){
+    if(loginDiscovery)warmLoginConnection();
+    var recovery=v13Root.querySelector('.cds-bar [data-recover-login]');
+    recovery.hidden=!loginChecking&&!(siteAccountAction&&loginEntry());
+    recovery.disabled=loginChecking;
+    if(loginChecking)recovery.setAttribute('aria-busy','true');
+    else recovery.removeAttribute('aria-busy');
+    recovery.textContent=loginChecking?'检测登录中':siteActionLabel();
+  }
+  function renderV13(delivery,facts,runningSha){
+    if(!v13Panel)ensureV13Panel();
     if(facts.githubCommitSha&&facts.githubCommitSha!==v13LastPush){
       if(v13LastPush){
         v13DeployNotice='';
@@ -2009,6 +2171,7 @@ ${previewSetupScript}
       v13Payload=key;
     }
     syncAccountPanel();
+    v13Root.querySelector('.cds-entry').hidden=false;
     syncLoginNavigation();
     showSaveResult();
     scheduleWidgetAvoidance();
@@ -2127,12 +2290,25 @@ ${previewSetupScript}
   // ── Render ──
   function render(){
     // Select one renderer from real branch facts; never paint the legacy badge as a loading skeleton.
-    if(initialBranchPending)return;
+    if(initialBranchPending){
+      // Use the real V13 action while awaiting branch facts. No invented delivery state.
+      var available=!branchStreamInterrupted&&branchConnectionState==='connecting';
+      var linked=available&&siteSignInEnabled&&loginEntry()===siteLoginEntry&&bindingCheckPath(siteLoginEntry);
+      if(!v13Panel&&!(available&&loginChecking||linked))return;
+      ensureV13Panel();
+      v13Root.querySelector('.cds-entry').hidden=true;
+      v13Root.querySelector('.cds-login').hidden=!linked;
+      syncLoginAction();
+      if(!available)v13Root.querySelector('[data-recover-login]').hidden=true;
+      syncLoginNavigation();
+      return;
+    }
     var h='';
-    var showSiteAction=siteSignInEnabled||siteAccountAction;
+    var showSiteAction=siteSignInEnabled||siteAccountAction||loginChecking;
     var primary=showSiteAction&&siteLoginEntry!=='bind';
     var badgeActionsClass='cds-badge-actions'+(primary?' has-site-login':'');
     var loginButton=primary?'<button class="cds-login-button" type="button" data-action="site-sign-in">'+ICON_LOGIN+escapeWidgetHtml(siteActionLabel())+'</button>':'';
+    if(loginChecking)loginButton='<button class="cds-login-button" type="button" disabled aria-busy="true">检测登录中</button>';
     // 同步（自动更新）进行中或失败时不许缩成圆钮：缩了就看不见转圈、进度轨和失败态，
     // 用户会以为什么都没发生；同步结束（visible 归位）后下一次渲染自然回到紧凑态。
     var facts=liveDeliverySnapshot||deliveryFacts;
@@ -2429,7 +2605,8 @@ ${previewSetupScript}
       clearTimeout(feedbackTimer);
       closeAccountConsent();
       window.removeEventListener('focus',recheckSiteSignIn);
-      window.removeEventListener('pageshow',recheckSiteSignIn);
+      window.removeEventListener('pageshow',restoreSiteSignIn);
+      clearLoginHint();dropDiscovery();
       document.removeEventListener('visibilitychange',resumePreview);
       if(avoidanceFrame)cancelAnimationFrame(avoidanceFrame);
       document.removeEventListener('scroll',scheduleWidgetAvoidance,true);

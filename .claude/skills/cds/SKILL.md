@@ -2,14 +2,16 @@
 name: cds
 description: "CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话>」，按 CDS 左侧菜单路由到对应任务，例如 /cds 建项目、/cds 部署这个分支、/cds 发布到 xx 环境、/cds 回滚、/cds 添加一个任务调度、/cds 加一个 xx 的监控、/cds 审查这次改动、/cds 记下这个决策、/cds 记一笔债、/cds 改 xx 模块的设计、/cds 领一个验收任务、/cds 给智能体授权、/cds 更新 CDS。也用于 CDS 授权接入、cdscli 命令、预览地址、部署记录和版本回滚。页面验收和验收报告的取证仍用 create-visual-test-to-kb；报告上传只是传输，不等于验收执行。"
 metadata:
-  version: 0.27.19
+  version: 0.27.28
 ---
 
 # CDS — 核心技能：安全接入 / cdscli / 托管交付 / self-update / 分诊器
 
 只收到 CDS 的 `/design?project=…&design=DSN-…` 稿件链接时，从仓库根目录运行 `node <技能根>/cds/scripts/design/resume.mjs '<完整稿件链接>'`。先读服务端的角色、目标、最近反馈与证据，说明下一步由谁做。链接本身只授权读取。读不到就报告缺口，历史文件不能当成当前交接。
 
-> **版本**：v0.27.19 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
+接续设计时，先核对回执里的 `archive`（稿件「记录 → 设计延续档案」）。按画面回读原依据、同页取舍和证据缺口，见[设计接入](reference/design-intake.md#设计延续档案)。实施目标与最新稿可能不同。
+
+> **版本**：v0.27.28 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
 
 > **冷热分离**：
 > - 接入新项目、生成 compose、上传 YAML → **`cds-project-scan`**（冷路径）
@@ -22,8 +24,9 @@ metadata:
 
 - **`/cds` 是范围技能，精准技能各管一段**。出稿、修订或发布框架用 [cds-design](../cds-design/SKILL.md)。`/cds 帮我实现 DSN-xxx` 或按交接清单实现时，先读 [cds-build](../cds-build/SKILL.md)。
 - **设计验收**。查和复验走 [cds-build](../cds-build/SKILL.md)。用户要求「加验收方式、加一项检查、登记判法」时，先按 [验收检查项](reference/design-intake.md#验收检查项)读取当前稿件和项目方式，再登记到已有稿件或验收中心模板。
-- **执行接入或远端操作前核对技能版本**：`node <技能根>/cds/scripts/skill-fresh.mjs`。用户说「获取最新代码」时也要跑：拉代码不会更新已经加载的技能（项目技能从主检出读，主检出可能落后）。返回过期（退出码 1）就按它给的路径改读最新的 SKILL.md 和 reference/，需要更新且已获项目安装授权时，按接入说明下载、验包并更新当前工作区。已有授权可复用后再次自检。
+- **执行接入或远端操作前核对技能版本**。已启用托管包时从 `.cds/managed-skills/skills` 运行，按返回的 `skillDir` 读取当前版本。运行 `node <技能根>/cds/scripts/skill-fresh.mjs`。用户说「获取最新代码」时也要跑。已授权安装的项目自动检查并升级整包，返回 `updated: true` 后重读本次所需的 SKILL.md 和 reference，再复用现有授权自检。只读任务、禁止修改技能或未获安装授权时，整个任务设置 `CDSCLI_NO_AUTO_UPDATE=1`。过期、冲突与首次升级见[完整技能包与版本协作](#完整技能包与版本协作)。
 - 按本次请求区分查询、提案和执行。对象与授权明确时直接完成对应目标。只说 `/cds` 时先查当前项目可用的只读上下文，再澄清缺失的目标。
+- **原项目直接使用 `/cds`**。遇到 0.27.24、0.27.25 旧升级器，或查询返回 `skillMaintenance.kind=cds.bound-project.v1` 时，Agent 按[原项目版本检查](reference/drop-in.md#原项目版本检查)接续。优先使用可信宿主的新版检查器。无需打开接入页，不重放业务请求。收到 `cds.managed-skills.v1` 时优先读取已有托管包，尚无托管目录则继续[首次自动升级](reference/drop-in.md#首次自动升级)。只读、禁用或绑定冲突时跳过。
 - 菜单、命令示例与工具可用性均不授予写权限。只读任务不更新工作区、提交审批、发布、改配置、停服务或删除。涉及账号、数据库、发布和恢复仍须满足各自审批与回读要求。
 - 交接只走 CDS：需求、评论、反馈、验收结果、债务和决策都在 CDS 里流转，不让用户在对话之间转述。
 - 下表由程序从 CDS 的 Agent 任务注册表生成，改说法只改 `reference/menu-intents.json`。
@@ -320,18 +323,22 @@ python3 <当前项目技能根>/cds/cli/cdscli.py monitor add \
 
 ## 完整技能包与版本协作
 
-CDS 对外技能包固定包含六个目录：
+CDS 对外技能包固定包含以下七个目录。
 
-- `cds-design`：设计接入、框架发布、稿件交付。
+- `cds-design` 用于设计接入、框架发布和稿件交付
+- `cds-build` 用于按设计稿实施
 - `cds`
 - `cds-project-scan`
 - `cds-deploy-pipeline`
 - `cds-release`
 - `preview-url`
 
-Agent 接入时先运行 `cdscli version`。只有六个技能都存在、manifest 可读且版本不是
-`stale` 时才静默复用。`cdscli update` 会统一备份并更新完整技能包（六个技能）；不能只更新
-`skills/cds/` 后让其余技能继续漂移。
+已绑定项目在技能检查和普通 CLI 调用前匿名检查同站版本。仅在版本更高、清单可信且沿用原有权限时升级。正常升级只写 Git 忽略的 `.cds/managed-skills` 与 `.cds/skill-backups`。项目中的原始技能、CLI、定制说明、凭据与 Git 索引保持不变。源码仓库、实例切换、诊断和只读自检不会触发安装。
+
+- 0.27.25 曾原地写入项目。0.27.27 起，托管包生效后自动做[一次性恢复](reference/drop-in.md#一次性恢复)。仅恢复能同时核对自动升级记录、原始备份、官方内容及 Git 状态的未暂存差异。已改动或来源不明的文件保留。不要用 Git 重置、清理或二次覆盖。
+- 旧版缺少 v2 升级器或收到 `stale_cli` 时，Agent 按[首次自动升级](reference/drop-in.md#首次自动升级)处理，复用已有授权。五技能旧清单没有 files 时，用同站已校验任务 CLI 正常查询原项目。已有 `.cds/managed-skills/skills` 时用它作为完整技能根，同时保留并遵循项目定制规则。不要让用户手动升级或重新接入。
+- 有本地修改、缺少可信清单或下载校验失败时保留原版，禁止强行覆盖。升级需要新权限时先解释变化并征得用户同意。自检要求新版时仍须升级后才能继续。
+- 在维护技能的源码检出中，按版本检查返回的路径读取新版，不改写主检出。
 
 仓库内 Web 任务使用能力注册表登记真实接口模块族、认证、风险、首选技能和 CLI 状态。
 任务卡只是面向用户的场景入口，不代表所有 REST 端点都能由 Agent 直接调用。
@@ -456,6 +463,8 @@ $CLI debt stats
 暂缓时分别确认下次回看和偿还计划。通过 `planning submit --as-user <用户名> --file <暂缓命令.json>` 提交 `debt.defer`，带当前 `expectedVersion`、`reviewAt` 和 `reason`。可选 `dueAt` 和 `trigger` 同次提交并保存变更前后。省略可选字段会保留原值，传 `null` 清除。`debt brief` 会回读来源编号，也会标明还缺可追溯来源。链接、原台账定位、实际复核或再次遇到的记录可作为追溯依据。
 
 ## 设计稿件与框架
+
+接入设计框架、更新规范或同步给团队时，必读 [cds-design 的框架发布流程](../cds-design/SKILL.md#发布框架)。交付「采用与绑定」链接前，按[系统默认框架核对流程](reference/design-intake.md#系统默认框架)运行 `design intake --check-default <系统编号> <框架编号>`。**首次采用且目标系统未绑定时，随链接一起询问是否设为系统默认。** 成员确认采用和用户同意绑定分别核实，已有默认不覆盖。回读后分别说明项目采用版、系统默认和新稿实际使用的框架。
 
 记录页交接使用 [结构化记录](reference/design-record.md)。执行 `design records <稿件>` 回读服务端目标、里程碑和最新轮次，再按直接引用提交事实。提议或回复涉及具体检查时，附上本目标的 itemIds，回读 trace 核对责任角色、下一步及逐项结果。不能替别人签收、声称独立复验或把讨论文字当成结论。
 

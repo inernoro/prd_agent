@@ -53,17 +53,8 @@ import { isPermanentLookupFailure, isTranscriptionInflight, isTranscriptionSucce
 import { canGoBackInApp } from '@/hooks/useSmartBack';
 import { useAuthStore } from '@/stores/authStore';
 import { toast } from '@/lib/toast';
+import { formatRecordingDuration } from './recordingDuration';
 import '@/styles/recording-design-palette.css';
-
-/** mm:ss / h:mm:ss。给不出时长就不显示那一段，不摆一个假的 0:00。 */
-function formatDuration(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds <= 0) return '';
-  const total = Math.round(seconds);
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  if (m < 60) return `${m}:${String(s).padStart(2, '0')}`;
-  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
 
 type DocumentEntryLike = {
   id: string;
@@ -554,7 +545,7 @@ export function RecordingResultPage() {
     if (state.kind !== 'ready') return '';
     const parts: string[] = [];
     if (state.storeName) parts.push(`已保存到「${state.storeName}」`);
-    const duration = formatDuration(durationSec);
+    const duration = formatRecordingDuration(durationSec);
     if (duration) parts.push(duration);
     if (speakerCount > 0) parts.push(`${speakerCount} 位说话人`);
     return parts.join(' · ');

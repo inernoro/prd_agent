@@ -1,14 +1,16 @@
-import { useState } from 'react';
-import { Plus, Save, Settings2 } from 'lucide-react';
+import { lazy, Suspense, useState } from 'react';
+import { ChevronDown, ChevronRight, Plus, Save, ToggleLeft, ToggleRight } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { saveSpeechSettings } from '@/services/real/mcpSpeech';
-import type { SpeechProfile, SpeechSettings } from '@/services/contracts/mcpSpeech';
+import type { SpeechProfile, SpeechSettings, SpeechQuotaRule, SpeechQuotaExpansion } from '@/services/contracts/mcpSpeech';
 import { toast } from '@/lib/toast';
+import { speechQuotaTime } from '@/lib/speechQuota';
+import { SpeechTodayBoost } from './SpeechQuickActions';
 
-export const speechInputClass = 'w-full min-w-0 rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-inset';
-export const speechInputStyle = { background: 'var(--bg-input)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' };
-export const speechCardStyle = { background: 'var(--bg-card)', borderColor: 'var(--border-subtle)' };
+const UserSearchSelect = lazy(() => import('@/components/UserSearchSelect').then(m => ({ default: m.UserSearchSelect })));
+
+const speechInputClass = 'speech-input toolbar-fill';
 
 const PROTOCOL_LABELS: Record<string, string> = { openai: 'OpenAI 语音接口', 'doubao-tts': '豆包语音合成' };
 
@@ -17,63 +19,226 @@ function newProfile(): SpeechProfile {
 }
 
 export function SpeechSettingsPanel({ settings, onSaved }: { settings: SpeechSettings; onSaved: () => Promise<void> }) {
-  const [profiles, setProfiles] = useState(settings.profiles);
+  const [initial] = useState(settings);
+  const [profiles, setProfiles] = useState(() => settings.profiles.length ? settings.profiles : [newProfile()]);
+  const [collapsed, setCollapsed] = useState(() => profiles.filter(p => p.voices.length > 5).map(p => p.id));
+  const [rules, setRules] = useState<SpeechQuotaRule[]>(settings.quotaRules ?? []);
+  const updateRule = (rule: SpeechQuotaRule) => setRules(old => [...old.filter(r => r.profileId !== rule.profileId), rule]);
   const [saving, setSaving] = useState(false);
+  const clean = profiles === initial.profiles && (initial.quotaRules ? rules === initial.quotaRules : rules.length === 0);
   const patch = (id: string, values: Partial<SpeechProfile>) => setProfiles(items => items.map(profile => profile.id === id ? { ...profile, ...values } : profile));
   const save = async () => {
+    const quotaRules = rules.filter(r => r.expansion || r.includeQuickCreation);
+    for (const profile of profiles) {
+      const error = quotaError(profile, quotaRules.find(r => r.profileId === profile.id)?.expansion);
+      if (error) { toast.error((profile.name || '新语音能力') + ' · ' + error); return; }
+    }
     setSaving(true);
     try {
-      const res = await saveSpeechSettings({ revision: settings.revision, profiles });
+      const res = await saveSpeechSettings({ revision: settings.revision, profiles, quotaRules });
       if (!res.success) { toast.error(res.error?.message || '配置未保存，请检查后重试。'); return; }
       toast.success('当前环境的语音配置已保存');
       await onSaved();
     } catch { toast.error('保存中断，请刷新确认配置后再试。'); }
     finally { setSaving(false); }
   };
-  return <section className="rounded-xl border p-4" style={speechCardStyle}>
-    <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="flex items-center gap-2 text-sm font-semibold"><Settings2 size={16} aria-hidden />当前环境配置</h2><span className="text-xs" style={{ color: 'var(--text-muted)' }}>{settings.environment} · 配置版本 {settings.revision}</span></div>
-    <p className="my-3 text-xs leading-6" style={{ color: 'var(--text-muted)' }}>服务地址和凭据由模型网关管理。这里将已授权的语音模型池与实际支持的音色、参数绑定；配置只作用于当前环境。请先配置可用音色，再启用能力。</p>
+  return <section className="speech-settings" aria-label="管理当前环境的语音能力">
+    <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <h2>管理当前环境的语音能力</h2>
+      <span className="break-all text-xs text-token-muted">{settings.environment} · 配置版本 {settings.revision}</span>
+    </div>
+    <p className="my-3 text-xs leading-6" style={{ color: 'var(--text-muted)' }}>{settings.profiles.length
+      ? '展开可修改音色和每日额度，保存后生效。快捷调整会立即应用到当前环境。'
+      : '请选择已授权的模型池，添加可用音色并启用能力。服务地址和凭据由模型网关管理。'}</p>
     {settings.directoryError && <p role="status" className="mb-3 text-xs" style={{ color: 'var(--semantic-warning-text)' }}>{settings.directoryError}</p>}
-    <div className="flex flex-col gap-3">{profiles.map(profile => <details key={profile.id} className="rounded-lg border p-3" style={{ borderColor: 'var(--border-subtle)' }} open={!profile.name}>
-      <summary className="cursor-pointer text-sm font-medium">{profile.name || '新语音能力'}<span className="ml-3 text-xs font-normal" style={{ color: 'var(--text-muted)' }}>{PROTOCOL_LABELS[profile.protocol] ?? profile.protocol} · {profile.enabled ? '已启用' : '未启用'}</span></summary>
+    <div className="flex flex-col gap-3">{profiles.map(profile => <div key={profile.id} className="speech-profile flex flex-wrap items-center gap-3">
+      <details className="peer min-w-0 grow basis-64 open:basis-full" open={profile.revision === 0}>
+      <summary className="cursor-pointer text-sm font-medium">
+        {profile.name || '新语音能力'}
+        <span className="speech-profile-summary">
+          {profile.enabled ? '已启用' : '未启用'} · {profile.voices.length} 个音色 · {quotaLabel(profile, rules)}
+        </span>
+      </summary>
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <SettingsField label="能力名称"><input className={speechInputClass} style={speechInputStyle} value={profile.name} onChange={event => patch(profile.id, { name: event.target.value })} placeholder="例如：中文解说" /></SettingsField>
-        <SettingsField label="上游协议"><select aria-label="上游协议" className={speechInputClass} style={speechInputStyle} value={profile.protocol} onChange={event => patch(profile.id, { protocol: event.target.value })}>{Object.entries(PROTOCOL_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></SettingsField>
-        <SettingsField label="模型网关中的语音模型池"><select aria-label="模型网关中的语音模型池" className={speechInputClass} style={speechInputStyle} value={profile.modelPoolId} onChange={event => patch(profile.id, { modelPoolId: event.target.value })}><option value="">请选择已配置的模型池</option>{!(settings.modelPools ?? []).some(pool => pool.id === profile.modelPoolId) && profile.modelPoolId && <option value={profile.modelPoolId}>{profile.modelPoolId}（当前目录不可用）</option>}{(settings.modelPools ?? []).map(pool => <option value={pool.id} key={pool.id}>{pool.name}</option>)}</select></SettingsField>
-        <SettingsField label="输出格式（逗号分隔）"><ListInput value={profile.formats} onChange={formats => patch(profile.id, { formats })} /></SettingsField>
-        <SettingsField label="默认音色"><select aria-label="默认音色" className={speechInputClass} style={speechInputStyle} value={profile.defaultVoiceId} onChange={event => patch(profile.id, { defaultVoiceId: event.target.value })}><option value="">请选择音色</option>{profile.voices.map(voice => <option key={voice.id} value={voice.id}>{voice.name || voice.id}</option>)}</select></SettingsField>
-        <SettingsField label="默认输出格式"><select aria-label="默认输出格式" className={speechInputClass} style={speechInputStyle} value={profile.defaultFormat} onChange={event => patch(profile.id, { defaultFormat: event.target.value })}><option value="">请选择格式</option>{profile.formats.map(format => <option key={format}>{format}</option>)}</select></SettingsField>
-        <SettingsField label="单次文字上限"><NumberInput value={profile.maxTextChars} min={1} onChange={maxTextChars => patch(profile.id, { maxTextChars })} /></SettingsField>
-        <SettingsField label="每用户每日字符额度"><NumberInput value={profile.dailyCharacterQuota} min={1} onChange={dailyCharacterQuota => patch(profile.id, { dailyCharacterQuota })} /></SettingsField>
-        <SettingsField label="最小语速"><NumberInput value={profile.minSpeed} min={0.01} step={0.1} onChange={minSpeed => patch(profile.id, { minSpeed })} /></SettingsField>
-        <SettingsField label="最大语速"><NumberInput value={profile.maxSpeed} min={0.01} step={0.1} onChange={maxSpeed => patch(profile.id, { maxSpeed })} /></SettingsField>
-        <SettingsField label="每用户同时生成数"><NumberInput value={profile.maxConcurrentRuns} min={1} onChange={maxConcurrentRuns => patch(profile.id, { maxConcurrentRuns })} /></SettingsField>
-        <SettingsField label="支持的情绪（逗号分隔）"><ListInput value={profile.emotions} onChange={emotions => patch(profile.id, { emotions })} /></SettingsField>
+        <SettingsField label="能力名称"><input className={speechInputClass} value={profile.name} onChange={event => patch(profile.id, { name: event.target.value })} placeholder="例如：中文解说" /></SettingsField>
+        <SettingsField label="上游协议"><select aria-label="上游协议" className={speechInputClass} value={profile.protocol} onChange={event => patch(profile.id, { protocol: event.target.value })}>{Object.entries(PROTOCOL_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></SettingsField>
+        <SettingsField label="模型网关中的语音模型池"><select aria-label="模型网关中的语音模型池" className={speechInputClass} value={profile.modelPoolId} onChange={event => patch(profile.id, { modelPoolId: event.target.value })}><option value="">请选择已配置的模型池</option>{!(settings.modelPools ?? []).some(pool => pool.id === profile.modelPoolId) && profile.modelPoolId && <option value={profile.modelPoolId}>{profile.modelPoolId}（当前目录不可用）</option>}{(settings.modelPools ?? []).map(pool => <option value={pool.id} key={pool.id}>{pool.name}</option>)}</select></SettingsField>
+        <SettingsField label="默认音色"><select aria-label="默认音色" className={speechInputClass} value={profile.defaultVoiceId} onChange={event => patch(profile.id, { defaultVoiceId: event.target.value })}><option value="">请选择音色</option>{profile.voices.map(voice => <option key={voice.id} value={voice.id}>{voice.name || voice.id}</option>)}</select></SettingsField>
       </div>
-      <div className="mt-4 flex flex-wrap gap-4 text-xs">{([
-        ['enabled', '启用能力'], ['isDefault', '作为默认能力'], ['supportsInstructions', '支持声音指令'], ['supportsEmotion', '支持情绪参数'],
-      ] as const).map(([key, label]) => <label key={key} className="flex items-center gap-2"><input type="checkbox" checked={profile[key]} onChange={event => patch(profile.id, { [key]: event.target.checked })} />{label}</label>)}</div>
-      <div className="mt-4 flex items-center justify-between"><h3 className="text-xs font-semibold">可用音色</h3><Button size="sm" onClick={() => patch(profile.id, { voices: [...profile.voices, { id: '', name: '', languages: [] }] })}><Plus size={12} aria-hidden />添加音色</Button></div>
-      {profile.voices.map((voice, index) => <div className="mt-2 grid grid-cols-1 gap-2 rounded-lg border p-3 sm:grid-cols-3" key={index} style={{ borderColor: 'var(--border-subtle)' }}>
-        <SettingsField label={`音色 ${index + 1} 标识`}><input className={speechInputClass} style={speechInputStyle} value={voice.id} onChange={event => patch(profile.id, { voices: profile.voices.map((item, n) => n === index ? { ...item, id: event.target.value } : item) })} /></SettingsField>
-        <SettingsField label="显示名称"><input className={speechInputClass} style={speechInputStyle} value={voice.name} onChange={event => patch(profile.id, { voices: profile.voices.map((item, n) => n === index ? { ...item, name: event.target.value } : item) })} /></SettingsField>
+      <div className="mt-4 flex flex-wrap gap-4 text-xs">
+        <label className="flex items-center gap-2"><input type="checkbox" checked={profile.enabled}
+          onChange={event => patch(profile.id, { enabled: event.target.checked })} />启用能力</label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={profile.isDefault}
+          onChange={event => patch(profile.id, { isDefault: event.target.checked })} />作为默认能力</label>
+      </div>
+      <h3 className="mt-6 text-sm font-semibold">用量与额度</h3>
+      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <SettingsField label="每人每日基础额度（至少 2,000 字）"><NumberInput value={profile.dailyCharacterQuota} min={2000} onChange={dailyCharacterQuota => patch(profile.id, { dailyCharacterQuota })} /></SettingsField>
+        <SettingsField label="每段字数上限"><NumberInput value={profile.maxTextChars} min={1} onChange={maxTextChars => patch(profile.id, { maxTextChars })} /></SettingsField>
+      </div>
+      <QuotaEditor profile={profile} settings={settings} onChange={updateRule}
+        rule={rules.find(r => r.profileId === profile.id) ?? { profileId: profile.id, includeQuickCreation: false }} />
+      <details className="mt-4">
+        <summary className="cursor-pointer text-sm font-medium">输出格式、语速与高级参数</summary>
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <SettingsField label="输出格式（逗号分隔）"><ListInput value={profile.formats} onChange={formats => patch(profile.id, { formats })} /></SettingsField>
+          <SettingsField label="默认输出格式"><select aria-label="默认输出格式" className={speechInputClass} value={profile.defaultFormat} onChange={event => patch(profile.id, { defaultFormat: event.target.value })}><option value="">请选择格式</option>{profile.formats.map(format => <option key={format}>{format}</option>)}</select></SettingsField>
+          <SettingsField label="最小语速"><NumberInput value={profile.minSpeed} min={0.01} step={0.1} onChange={minSpeed => patch(profile.id, { minSpeed })} /></SettingsField>
+          <SettingsField label="最大语速"><NumberInput value={profile.maxSpeed} min={0.01} step={0.1} onChange={maxSpeed => patch(profile.id, { maxSpeed })} /></SettingsField>
+          <SettingsField label="每用户同时生成数"><NumberInput value={profile.maxConcurrentRuns} min={1} onChange={maxConcurrentRuns => patch(profile.id, { maxConcurrentRuns })} /></SettingsField>
+          <SettingsField label="支持的情绪（逗号分隔）"><ListInput value={profile.emotions} onChange={emotions => patch(profile.id, { emotions })} /></SettingsField>
+        </div>
+        <div className="mt-4 flex flex-wrap gap-4 text-xs">
+          <label className="flex items-center gap-2"><input type="checkbox" checked={profile.supportsInstructions}
+            onChange={event => patch(profile.id, { supportsInstructions: event.target.checked })} />支持声音指令</label>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={profile.supportsEmotion}
+            onChange={event => patch(profile.id, { supportsEmotion: event.target.checked })} />支持情绪参数</label>
+        </div>
+      </details>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+        <button className="speech-voices-toggle flex items-center gap-1 text-sm font-medium" aria-expanded={!collapsed.includes(profile.id)}
+          onClick={() => setCollapsed(ids => ids.includes(profile.id) ? ids.filter(id => id !== profile.id) : [...ids, profile.id])}>
+          {collapsed.includes(profile.id) ? <ChevronRight size={14} /> : <ChevronDown size={14} />}可用音色（{profile.voices.length}）
+        </button>
+        <Button size="sm" onClick={() => {
+          setCollapsed(ids => ids.filter(id => id !== profile.id));
+          patch(profile.id, { voices: [...profile.voices, { id: '', name: '', languages: [] }] });
+        }}><Plus size={12} aria-hidden />添加音色</Button>
+      </div>
+      {!collapsed.includes(profile.id) && profile.voices.map((voice, index) => <div className="mt-4 grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-3" key={index}>
+        <SettingsField label={`音色 ${index + 1} 标识`}><input className={speechInputClass} value={voice.id} onChange={event => patch(profile.id, { voices: profile.voices.map((item, n) => n === index ? { ...item, id: event.target.value } : item) })} /></SettingsField>
+        <SettingsField label="显示名称"><input className={speechInputClass} value={voice.name} onChange={event => patch(profile.id, { voices: profile.voices.map((item, n) => n === index ? { ...item, name: event.target.value } : item) })} /></SettingsField>
         <SettingsField label="语言（逗号分隔）"><ListInput value={voice.languages} onChange={languages => patch(profile.id, { voices: profile.voices.map((item, n) => n === index ? { ...item, languages } : item) })} /></SettingsField>
-        <SettingsField label="音色试听地址（可选 HTTPS）"><input className={speechInputClass} style={speechInputStyle} value={voice.previewUrl ?? ''} onChange={event => patch(profile.id, { voices: profile.voices.map((item, n) => n === index ? { ...item, previewUrl: event.target.value || undefined } : item) })} /></SettingsField>
+        <SettingsField label="音色试听地址（可选 HTTPS）"><input className={speechInputClass} value={voice.previewUrl ?? ''} onChange={event => patch(profile.id, { voices: profile.voices.map((item, n) => n === index ? { ...item, previewUrl: event.target.value || undefined } : item) })} /></SettingsField>
         <Button size="sm" onClick={() => patch(profile.id, { voices: profile.voices.filter((_, n) => n !== index) })}>移除此音色</Button>
       </div>)}
       {!profile.voices.length && <p className="mt-2 text-xs" style={{ color: 'var(--text-muted)' }}>请按此上游账号实际开通的资源添加音色，音色名称不会自动跨上游转换。</p>}
-    </details>)}</div>
-    <div className="mt-4 flex flex-wrap gap-2"><Button size="sm" onClick={() => setProfiles(items => [...items, newProfile()])}><Plus size={14} aria-hidden />添加语音能力</Button><Button size="sm" variant="primary" disabled={saving} onClick={() => void save()}>{saving ? <MapSpinner size={14} /> : <Save size={14} aria-hidden />}{saving ? '正在保存' : '保存当前环境配置'}</Button></div>
+      </details>
+      {clean && !saving && <div className="peer-open:hidden">
+        <SpeechTodayBoost settings={settings} profileId={profile.id} refresh={onSaved} />
+      </div>}
+    </div>)}</div>
+    <div className="mt-5 flex flex-wrap gap-2">
+      <Button onClick={() => setProfiles(items => [...items, newProfile()])}>
+        <Plus size={15} aria-hidden />添加语音能力
+      </Button>
+      <Button variant="primary" disabled={saving || clean} onClick={() => void save()}>
+        {saving ? <MapSpinner size={15} /> : <Save size={15} aria-hidden />}{saving ? '正在保存' : '保存当前环境配置'}
+      </Button>
+    </div>
+    {!!settings.quotaHistory?.length && <details className="mt-4 text-xs leading-6">
+      <summary className="cursor-pointer">额度变更记录（最近 {settings.quotaHistory.length} 条）</summary>
+      {[...settings.quotaHistory].reverse().map((entry, i) => <div key={i} className="mt-2 break-words py-2">
+        <p>{new Date(entry.changedAt).toLocaleString()} · {entry.profileName} · 操作人 {entry.operatorId}</p>
+        <p style={{ color: 'var(--text-muted)' }}>{describeRule(entry.previousBase, entry.previousRule)} → {describeRule(entry.currentBase, entry.currentRule)}</p>
+      </div>)}
+    </details>}
   </section>;
 }
 
+const durations = { today: '当日', '7d': '7 天', '30d': '30 天', permanent: '长期' };
+const multipliers = [2, 5, 10];
+
+function quotaLabel(profile: SpeechProfile, rules: SpeechQuotaRule[]) {
+  const extra = rules.find(r => r.profileId === profile.id)?.expansion;
+  const base = Number.isFinite(profile.dailyCharacterQuota) ? '每日基础 ' + profile.dailyCharacterQuota.toLocaleString() + ' 字' : '请填写基础额度';
+  if (!extra) return base;
+  if (extra.expiresAt && Date.parse(extra.expiresAt) <= Date.now()) return base + ' · 扩容已到期';
+  const scope = extra.scope === 'all' ? '全员' : extra.userIds.length + ' 人';
+  return base + ' · ' + scope + '扩容 ' + extra.multiplier + ' 倍';
+}
+
+function describeRule(base?: number, rule?: SpeechQuotaRule) {
+  if (!base) return '未配置';
+  const extra = rule?.expansion;
+  return [base.toLocaleString() + ' 字', extra && (extra.scope === 'all' ? '全员' : extra.userIds.join('、')),
+    extra && extra.multiplier + ' 倍', extra && (extra.expiresAt ? new Date(extra.expiresAt).toLocaleString() + ' 到期' : '长期'),
+    rule?.includeQuickCreation ? '快速创作共用' : '快速创作仅统计'].filter(Boolean).join(' · ');
+}
+
+function quotaError(profile: SpeechProfile, extra?: SpeechQuotaExpansion | null) {
+  const base = profile.dailyCharacterQuota;
+  if (!Number.isInteger(base) || base < 2000 || base > 10000000) return '基础额度须为 2,000 到 10,000,000 的整数。';
+  if (!extra) return '';
+  if (!Number.isInteger(extra.multiplier) || extra.multiplier < 2 || extra.multiplier * base > 10000000)
+    return '倍数须为至少 2 的整数，扩容后每天最多 10,000,000 字。';
+  if (extra.scope === 'users' && !extra.userIds.length) return '请先添加使用者。';
+  return '';
+}
+
+function QuotaSwitch({ label, checked, onCheckedChange }: {
+  label: string; checked: boolean; onCheckedChange: (value: boolean) => void;
+}) {
+  const Toggle = checked ? ToggleRight : ToggleLeft;
+  return <Button role="switch" variant="ghost" className="speech-quota-switch"
+    aria-checked={checked} onClick={() => onCheckedChange(!checked)}>
+    <Toggle size={25} aria-hidden />{label}
+  </Button>;
+}
+
+function QuotaEditor({ profile, rule, settings, onChange }: {
+  profile: SpeechProfile; rule: SpeechQuotaRule; settings: SpeechSettings; onChange: (rule: SpeechQuotaRule) => void;
+}) {
+  const extra = rule.expansion;
+  const [custom, setCustom] = useState(!!extra && !multipliers.includes(extra.multiplier));
+  const usage = settings.quickUsage?.find(item => item.profileId === profile.id);
+  const error = quotaError(profile, extra);
+  const expired = extra?.expiresAt && new Date(extra.expiresAt).getTime() <= Date.now();
+  const update = (patch: Partial<SpeechQuotaExpansion>) => {
+    if (extra) onChange({ ...rule, expansion: { ...extra, ...patch, renew: true, expiresAt: null } });
+  };
+  return <div className="mt-3 space-y-2 text-[13px] leading-5">
+    <QuotaSwitch label="扩大每日额度" checked={!!extra && !expired} onCheckedChange={checked => {
+        if (expired) { update({ renew: true }); return; }
+        setCustom(false);
+        onChange({ ...rule, expansion: checked ? { scope: 'users', userIds: [], multiplier: 2, duration: 'today' } : null });
+      }} />
+    {expired && <p>上次扩容已到期。打开开关可按原设置重新启用，保存后生效。</p>}
+    {extra && !expired && <>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <SettingsField label="适用范围"><select className={speechInputClass} value={extra.scope}
+          onChange={e => update({ scope: e.target.value === 'all' ? 'all' : 'users', userIds: [] })}>
+          <option value="users">指定用户</option><option value="all">全员</option>
+        </select></SettingsField>
+        <SettingsField label="扩容倍数"><select className={speechInputClass}
+          value={custom ? 'custom' : extra.multiplier} onChange={e => {
+            setCustom(e.target.value === 'custom');
+            if (e.target.value !== 'custom') update({ multiplier: Number(e.target.value) });
+          }}>{multipliers.map(n => <option key={n} value={n}>{n} 倍</option>)}<option value="custom">自定义</option></select></SettingsField>
+        <SettingsField label="有效期"><select className={speechInputClass} value={extra.duration}
+          onChange={e => update({ duration: e.target.value as SpeechQuotaExpansion['duration'] })}>
+          {Object.entries(durations).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select></SettingsField>
+        {custom && <SettingsField label="自定义倍数"><NumberInput value={extra.multiplier} min={2} onChange={multiplier => update({ multiplier })} /></SettingsField>}
+      </div>
+      {extra.scope === 'users' && <Suspense fallback={<MapSpinner size={14} />}>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {extra.userIds.map(id => <UserSearchSelect value={id} key={id} onChange={next =>
+            update({ userIds: [...new Set(extra.userIds.map(item => item === id ? next : item).filter(Boolean))] })} />)}
+          {extra.userIds.length < 50 && <UserSearchSelect value="" placeholder="添加使用者（最多 50 人）"
+            onChange={id => { if (id && !extra.userIds.includes(id)) update({ userIds: [...extra.userIds, id] }); }} />}
+        </div>
+      </Suspense>}
+      {!error && <p>{extra.scope === 'all' ? '全员' : extra.userIds.length + ' 位使用者'} · 每人每天 {(profile.dailyCharacterQuota * extra.multiplier).toLocaleString()} 字
+        {' · '}{extra.expiresAt ? '北京时间 ' + speechQuotaTime(extra.expiresAt) + ' 到期' : extra.duration === 'today' ? '下次重置时到期' : durations[extra.duration] + '有效'}</p>}
+    </>}
+    {error && <p role="alert" style={{ color: 'var(--semantic-warning-text)' }}>{error}</p>}
+    {(profile.protocol === 'doubao-tts' || rule.includeQuickCreation || usage) && <>
+      <QuotaSwitch label="快速创作配音和试听计入每日额度"
+        checked={rule.includeQuickCreation} onCheckedChange={includeQuickCreation => onChange({ ...rule, includeQuickCreation })} />
+      <p style={{ color: 'var(--text-muted)' }}>今日共 {usage?.users ?? 0} 人，配音 {(usage?.narration ?? 0).toLocaleString()} 字，试听 {(usage?.preview ?? 0).toLocaleString()} 字。关闭时仅统计，开启后只扣新用量。</p>
+    </>}
+    <p style={{ color: 'var(--text-muted)' }}>接入台、MCP 和 API 共用额度。每日北京时间 08:00 重置，调整额度保留当日已用字数。</p>
+  </div>;
+}
+
 function SettingsField({ label, children }: { label: string; children: React.ReactNode }) {
-  return <label className="flex min-w-0 flex-col gap-1.5 text-xs"><span style={{ color: 'var(--text-secondary)' }}>{label}</span>{children}</label>;
+  return <label className="flex min-w-0 flex-col gap-1.5 text-[13px]"><span style={{ color: 'var(--text-secondary)' }}>{label}</span>{children}</label>;
 }
 function NumberInput({ value, onChange, min, step = 1 }: { value: number; onChange: (value: number) => void; min: number; step?: number }) {
-  return <input type="number" className={speechInputClass} style={speechInputStyle} value={Number.isFinite(value) ? value : ''} min={min} step={step} onChange={event => onChange(event.target.valueAsNumber)} />;
+  return <input type="number" className={speechInputClass} value={Number.isFinite(value) ? value : ''} min={min} step={step} onChange={event => onChange(event.target.valueAsNumber)} />;
 }
 function ListInput({ value, onChange }: { value: string[]; onChange: (value: string[]) => void }) {
   const [text, setText] = useState(value.join(', '));
-  return <input className={speechInputClass} style={speechInputStyle} value={text} onChange={event => { setText(event.target.value); onChange([...new Set(event.target.value.split(/[,，]/).map(item => item.trim()).filter(Boolean))]); }} />;
+  return <input className={speechInputClass} value={text} onChange={event => { setText(event.target.value); onChange([...new Set(event.target.value.split(/[,，]/).map(item => item.trim()).filter(Boolean))]); }} />;
 }

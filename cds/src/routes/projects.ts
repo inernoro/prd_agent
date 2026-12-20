@@ -55,6 +55,7 @@ import { projectIdentityActorFromRequest, projectIdentityResponse, projectIdenti
 import { isSafeGitRef } from '../services/github-webhook-dispatcher.js';
 import { resolveProjectScope } from '../services/project-scope.js';
 import { isMachineCaller } from '../services/machine-caller.js';
+import { legacySkillPreflight } from '../services/cdscli-version.js';
 import {
   buildPrebuiltGateRejection,
   findNonPrebuiltDefaultModes,
@@ -886,9 +887,13 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
     };
   }
 
-  function statsFor(project: Project, projectBranches?: readonly BranchEntry[]): ProjectStats {
-    const branches = project.kind === 'shared-service' ? []
+  function previewBranchesFor(project: Project, projectBranches?: readonly BranchEntry[]) {
+    return project.kind === 'shared-service' ? []
       : (projectBranches ?? stateService.getBranchesForProject(project.id)).filter(branch => !branch.archive);
+  }
+
+  function statsFor(project: Project, projectBranches?: readonly BranchEntry[]): ProjectStats {
+    const branches = previewBranchesFor(project, projectBranches);
     let runningBranchCount = 0;
     let appServiceCount = 0;
     let runningServiceCount = 0;
@@ -1896,6 +1901,10 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       // so projects with running services bubble up — useful once you
       // have many projects and only a few are active.
       summaries.sort(projectActivityOrder);
+      const skillMaintenance = legacySkillPreflight(req);
+      if (skillMaintenance && !req.query.view) {
+        for (const item of summaries) Object.assign(item, { skillMaintenance });
+      }
       const workspaceDemoProjectId = demoId === undefined ? undefined
         : summaries.some(project => project.id === demoId && !project.mirror) ? demoId : null;
       res.json({ projects: summaries, total: summaries.length, canManageProjects: !isScopedHuman(req), workspaceDemoProjectId });
@@ -1918,6 +1927,24 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
         res.status(404).json({
           error: 'project_not_found',
           message: `Project '${req.params.id}' does not exist.`,
+        });
+        return;
+      }
+      // 保留原项目详情的权限检查和旧客户端协议。页头只读列表需要的字段，
+      // 不组装环境变量、图标、服务明细、仓库共享关系或全站用量。
+      const branchPreview = req.query.view === 'branch-list' && config ? {
+        mode: stateService.getPreviewModeFor(project.id),
+        address: {
+          workerPort: config.workerPort, mainDomain: config.mainDomain,
+          previewDomain: config.previewDomain || config.rootDomains?.[0],
+        },
+      } : undefined;
+      if (req.query.view === 'branch-list' && req.query.projection === 'header') {
+        const { id, slug, name, aliasName, gitDefaultBranch, defaultBranch, cloneStatus, resourceChipDisplay } = project;
+        res.json({
+          id, slug, name, aliasName, gitDefaultBranch, defaultBranch, cloneStatus, resourceChipDisplay, branchPreview,
+          cloneError: hasOwnerAccess(req, id) ? project.cloneError : undefined,
+          branchCount: previewBranchesFor(project).length,
         });
         return;
       }
@@ -1951,16 +1978,8 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
             : 'CDS 仍未配置 reposBase，请先在 .cds.env 设置 CDS_REPOS_BASE 后重试。',
         };
       }
-      // Same project guard as the two legacy reads. Only the address fields
-      // exposed by GET /config?view=preview-address belong in the card view.
-      const branchPreview = req.query.view === 'branch-list' && config ? {
-        mode: stateService.getPreviewModeFor(project.id),
-        address: {
-          workerPort: config.workerPort, mainDomain: config.mainDomain,
-          previewDomain: config.previewDomain || config.rootDomains?.[0],
-        },
-      } : undefined;
-      res.json({ ...summary, ...(recovery ? { recovery } : {}), ...(branchPreview ? { branchPreview } : {}) });
+      res.json({ ...summary, skillMaintenance: legacySkillPreflight(req),
+        ...(recovery ? { recovery } : {}), ...(branchPreview ? { branchPreview } : {}) });
     } catch (err) {
       const msg = (err as Error)?.message || String(err);
       // eslint-disable-next-line no-console

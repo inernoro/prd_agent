@@ -43,6 +43,7 @@ jobs:
       server: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.server == 'true' }}
       admin: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.admin == 'true' }}
       cds: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.cds == 'true' }}
+      cds_framework: ${{ steps.filter.outputs.cds_framework }}
       docs: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.docs == 'true' }}
       release_scripts: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.release_scripts == 'true' }}
       playwright_checks: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.playwright_checks == 'true' }}
@@ -136,6 +137,12 @@ jobs:
               - 'scripts/fixtures/generated-html-normalization-v1.json'
               - 'scripts/fixtures/opendesign-task-v1.json'
               - 'scripts/fixtures/opendesign-task-v1-direction.json'
+            cds_framework:
+              - 'cds/web/src/pages/design-workspace/*Framework*.tsx'
+              - 'cds/web/src/pages/design-workspace/design-framework*.css'
+              - 'cds/web/src/pages/DesignWorkspacePage.tsx'
+              - 'cds/src/shared/design-workspace.ts'
+              - 'cds/tests/web/design-v2-workspace.test.ts'
             cds:
               - 'cds/**'
               - 'cds-instances.json'
@@ -685,6 +692,12 @@ jobs:
           dotnet test tests/PrdAgent.Api.Tests/PrdAgent.Api.Tests.csproj -c Release --no-build --no-restore \
             --filter 'FullyQualifiedName~GatewayRuntimeGovernanceTests.Initializer_RestartKeepsExpiredExecutionBodiesAndTemporaryStateTtl|FullyQualifiedName~GatewayRuntimeGovernanceTests.ArchivedDetailFailuresReturnRecoverableError'
 
+      - name: Verify Emergence launch replay in isolated MongoDB
+        run: |
+          dotnet test tests/PrdAgent.Api.Tests/PrdAgent.Api.Tests.csproj -c Release --no-build --no-restore \
+            --filter 'FullyQualifiedName=PrdAgent.Api.Tests.Services.Emergence.EmergenceTreeTests.Replayed_launch_without_response_follows_only_the_accepted_fork' \
+            --logger 'console;verbosity=detailed' -- RunConfiguration.TreatNoTestsAsError=true
+
       - name: LLMGW protocol simulation (production adapters, synthetic provider)
         working-directory: ${{ github.workspace }}
         env:
@@ -1104,6 +1117,23 @@ jobs:
             tests/routes/acceptance-task-reports.test.ts tests/services/acceptance-design-task.test.ts \
             tests/web/acceptance-check-item-words.test.ts \
             tests/services/build-scope-ci-parity.test.ts tests/services/open-design-runtime-supply-chain.test.ts
+      - name: Check framework adoption in desktop and mobile Chrome
+        if: needs.changes.outputs.cds_framework == 'true'
+        env:
+          CDS_FRAMEWORK_EVIDENCE_DIR: ${{ runner.temp }}/framework-adoption
+        run: |
+          if [[ -z "$(fc-list :lang=zh)" ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          fi
+          pnpm exec vitest run tests/web/design-v2-workspace.test.ts -t '已发布框架待采用时|框架采用页'
+      - name: Keep framework adoption screenshots
+        if: always() && needs.changes.outputs.cds_framework == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cds-framework-adoption
+          path: ${{ runner.temp }}/framework-adoption/framework-v2-*.png
+          retention-days: 7
 
   cds-build:
     name: CDS Build & Test

@@ -34,11 +34,17 @@ it('无系统权限或主控不可用时仍提供本地耗时，不构造服务�
 
 it('展示独立的数据库读数，旧主控没有样本时不把未知显示为零', () => {
   const dbFrame = { ...frame, rows: [{name:'设计稿修订', count:2, totalMs:410, maxMs:350,
-    documents:78, maxDocuments:76, errors:1}] };
+    documents:78, maxDocuments:76, errors:1, streamBatches:3}] };
   const database = { current:dbFrame, previous:null, startup:dbFrame, active:[{name:'分支状态',count:3}] };
   const html = render({data:{...data, database}, local, hasProject:false});
-  for (const word of ['MongoDB 批量读取', '设计稿修订', '78 行', '单次最多 76 行', '失败 1 次', '分支状态 × 3', '启动后 2 分钟']) {
+  for (const word of ['MongoDB 批量读取', '设计稿修订', '78 行', '单次最多 76 行', '流式读取 3 批', '失败 1 次', '分支状态 × 3', '启动后 2 分钟']) {
     expect(html).toContain(word);
   }
   expect(render({data,local,hasProject:false})).not.toContain('MongoDB 批量读取');
+  expect(html).not.toContain('恢复等待');
+  const measured = { ...dbFrame, rows: [{ ...dbFrame.rows[0], streamYields: 9, streamYieldMs: 213 }] };
+  const current = render({data:{...data, database:{...database, current:measured}}, local, hasProject:false});
+  expect(current).toContain('让出主线程 9 次');
+  expect(current).toContain('恢复等待 213 ms');
+  expect(current).toContain('已计入累计耗时');
 });

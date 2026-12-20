@@ -47,9 +47,10 @@ import { createPortal } from 'react-dom';
 import { buildVisualAgentModelOptions, type VisualAgentModelOption } from '@/pages/ai-chat/visualAgentModelOptions';
 import { normalizeSizesByResolution, reconcileSize, type SizesByResolution } from '@/lib/visualModelSizes';
 import { useNavigate } from 'react-router-dom';
-import { computeRequestedSizeByRefRatio, readImageSizeFromFile } from '@/lib/visualAgentPromptUtils';
-import { createVisualAgentHandoffPayload } from '@/lib/visualAgentHandoff';
-import { normalizeFileToSquareDataUrl } from '@/lib/imageSquare';
+import { computeRequestedSizeByRefRatio } from '@/lib/visualAgentPromptUtils';
+import { visualFileError } from '@/lib/visualUpload';
+import { createReferencePreview } from '@/lib/visualReferencePreview';
+import { createVisualAgentHandoffPayload, stageVisualReference } from '@/lib/visualAgentHandoff';
 import { BackdropPhoto, PageVignette } from '@/components/effects/PageBackdrop';
 import { BackdropSettings, readBackdropMode, resolveBackdrop, type BackdropMode } from '@/components/visual-agent/BackdropSettings';
 import type { BackdropAsset } from '@/lib/backdropRotation';
@@ -431,16 +432,19 @@ function ModelPickerButton(props: {
 }
 
 // ============ 快捷输入框（深色卡片样式） ============
+type SelectedReference = {
+  file: File;
+  previewUrl: string;
+  failed?: boolean;
+  size: { w: number; h: number } | null;
+};
+
 function QuickInputBox(props: {
   value: string;
   onChange: (v: string) => void;
-  onSubmit: () => void;
+  onSubmit: (image: SelectedReference | null, size: string) => void;
   loading: boolean;
-  onImageSelect?: (file: File) => void;
-  selectedImage?: { file: File; previewUrl: string } | null;
-  onRemoveImage?: () => void;
-  size?: string;
-  onSizeChange?: (size: string) => void;
+  defaultSizeKey: string;
   /** 该模型支持的尺寸（来自 adapter-info）。给不出就传 null，尺寸表退回静态档位。 */
   availableSizes?: SizesByResolution | null;
   /** 绘图模型：目录 + 当前选中 + 切换。默认值来自用户上次生成用的那个模型。 */
@@ -453,14 +457,94 @@ function QuickInputBox(props: {
   inputRef?: React.MutableRefObject<HTMLTextAreaElement | null>;
 }) {
   const {
-    value, onChange, onSubmit, loading, onImageSelect, selectedImage, onRemoveImage,
-    size = '1024x1024', onSizeChange, availableSizes, modelOptions, modelId, onModelChange, modelsLoading, inputRef,
+    value, onChange, onSubmit, loading, defaultSizeKey, availableSizes, modelOptions, modelId, onModelChange, modelsLoading, inputRef,
   } = props;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isFocused, setIsFocused] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const openDefectDialog = useGlobalDefectStore((s) => s.openDialog);
+
+  const [selectedImage, setSelectedImage] = useState<SelectedReference | null>(null);
+  const previewRef = useRef<string | null>(null);
+  const [previewJob] = useState(createReferencePreview);
+  const releasePreview = useCallback(() => {
+    if (previewRef.current) URL.revokeObjectURL(previewRef.current);
+    previewRef.current = null;
+  }, []);
+  useEffect(() => () => {
+    previewJob.dispose();
+    releasePreview();
+  }, [previewJob, releasePreview]);
+  // 默认尺寸：从 sessionStorage 读取用户偏好，与编辑器共享同一 key
+  const [selectedSize, setSelectedSize] = useState<string>(() => {
+    if (!defaultSizeKey) return '1024x1024';
+    try { return sessionStorage.getItem(defaultSizeKey) || '1024x1024'; } catch { return '1024x1024'; }
+  });
+
+  const selectReferenceSize = (dimensions: { w: number; h: number }) => {
+    const requested = computeRequestedSizeByRefRatio(dimensions) ?? '1024x1024';
+    setSelectedSize(reconcileSize(requested, availableSizes ?? null) ?? requested);
+  };
+
+  // 选图、拖放和粘贴共用一次预览。传给画板的是原文件及其尺寸，不能拿缩略图代替。
+  const onImageSelect = (file: File) => {
+    if (loading) return;
+    const error = visualFileError(file);
+    if (error) {
+      previewJob.dispose();
+      releasePreview();
+      setSelectedImage({ file, previewUrl: '', size: null, failed: true });
+      toast.warning(error);
+      return;
+    }
+    releasePreview();
+    setSelectedImage({ file, previewUrl: '', size: null });
+    previewJob.startReferencePreview(file, preview => {
+      const previewUrl = URL.createObjectURL(preview?.thumbnail ?? file);
+      previewRef.current = previewUrl;
+      const size = preview?.size ?? null;
+      setSelectedImage({ file, previewUrl, size });
+      if (size) selectReferenceSize(size);
+    });
+  };
+
+  const onRemoveImage = () => {
+    previewJob.dispose();
+    releasePreview();
+    setSelectedImage(null);
+  };
+
+  const onPreviewError = (url: string) => {
+    if (url !== previewRef.current) return;
+    releasePreview();
+    setSelectedImage(prev => prev && { ...prev, previewUrl: '', size: null, failed: true });
+    toast.error('无法读取这张参考图', '请重新选择可打开的图片。');
+  };
+
+  const onPreviewReady = (url: string, image: HTMLImageElement) => {
+    if (url !== previewRef.current) return; // 已换图或移除
+    const size = { w: image.naturalWidth, h: image.naturalHeight };
+    if (!size.w || !size.h) return onPreviewError(url);
+    setSelectedImage(prev => prev?.previewUrl === url ? { ...prev, size } : prev);
+    selectReferenceSize(size);
+  };
+
+  const onSelectedSizeChange = (size: string) => {
+    setSelectedSize(size);
+    if (defaultSizeKey) { try { sessionStorage.setItem(defaultSizeKey, size); } catch { /* ignore */ } }
+  };
+
+  // 换模型之后把尺寸纠正到新模型支持的那一个。
+  // 放在 effect 里而不是 onModelChange 里：尺寸清单是异步拉回来的，
+  // 在点击那一刻还不知道新模型支持什么，当场纠正必然是拿旧清单算的（形状 6：读的不是生效的那个值）。
+  useEffect(() => {
+    const next = reconcileSize(selectedSize, availableSizes ?? null);
+    if (next && next !== selectedSize) onSelectedSizeChange(next);
+    // selectedSize 不进依赖：这里只在「模型的尺寸清单变了」时纠正一次，
+    // 把它加进来会让用户随后手选的尺寸被同一条规则再纠一遍，选不动。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [availableSizes]);
 
   // 从剪贴板 / 拖拽事件里提取第一张图片文件（与编辑器画板保持一致的交互）
   const pickFirstImageFile = (list: FileList | null | undefined, items?: DataTransferItemList | null): File | null => {
@@ -476,7 +560,7 @@ function QuickInputBox(props: {
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      onSubmit();
+      onSubmit(selectedImage, selectedSize);
     }
   };
 
@@ -489,6 +573,7 @@ function QuickInputBox(props: {
   const handleImageButtonClick = (e: React.MouseEvent) => {
     e.stopPropagation(); // 阻止冒泡到容器，避免触发 handleContainerClick
     fileInputRef.current?.click();
+    previewJob.prepare();
   };
 
   // 处理文件选择
@@ -501,10 +586,7 @@ function QuickInputBox(props: {
         e.target.value = '';
         return;
       }
-      // 调用回调
-      if (onImageSelect) {
-        onImageSelect(file);
-      }
+      onImageSelect(file);
     }
     // 清空 input 值，允许重复选择同一文件
     e.target.value = '';
@@ -512,7 +594,7 @@ function QuickInputBox(props: {
 
   // 粘贴剪贴板里的图片（Ctrl/Cmd+V）——首页此前缺失，仅编辑器支持
   const handlePaste = (e: React.ClipboardEvent) => {
-    if (loading || !onImageSelect) return;
+    if (loading) return;
     const img = pickFirstImageFile(e.clipboardData?.files, e.clipboardData?.items);
     if (!img) return; // 没有图片时放行，允许正常粘贴文本
     e.preventDefault();
@@ -524,7 +606,7 @@ function QuickInputBox(props: {
     e.preventDefault();
     e.stopPropagation();
     setIsDragging(false);
-    if (loading || !onImageSelect) return;
+    if (loading) return;
     const img = pickFirstImageFile(e.dataTransfer?.files, e.dataTransfer?.items);
     if (!img) {
       toast.warning('请拖入图片文件');
@@ -534,9 +616,10 @@ function QuickInputBox(props: {
   };
 
   const handleDragOver = (e: React.DragEvent) => {
-    if (loading || !onImageSelect) return;
+    if (loading) return;
     if (Array.from(e.dataTransfer?.types ?? []).includes('Files')) {
       e.preventDefault();
+      previewJob.prepare();
       setIsDragging(true);
     }
   };
@@ -550,7 +633,7 @@ function QuickInputBox(props: {
     setIsDragging(false);
   };
 
-  const canSubmit = value.trim() && !loading;
+  const canSubmit = !!value.trim() && !loading && (!selectedImage || !!selectedImage.size);
 
   // 暗房档的输入区。行为一行没改（粘贴 / 拖入 / 选文件 / 尺寸 / 缺陷 / 回车提交都在），
   // 换掉的是那套「老」：20px 大圆角 + 靛蓝描边 + 渐变主按钮 + 15px 正文。
@@ -708,35 +791,43 @@ function QuickInputBox(props: {
                 className="relative group/ref shrink-0"
                 title={`参考图：${selectedImage.file.name}`}
               >
-                <img
-                  src={selectedImage.previewUrl}
-                  alt=""
-                  style={{
-                    width: 56, height: 56, borderRadius: 'var(--radius-tag)', objectFit: 'cover', display: 'block',
-                    boxShadow: 'inset 0 0 0 1px var(--border-subtle)',
-                  }}
-                />
-                {onRemoveImage && (
-                  <button
-                    type="button"
-                    aria-label="移除参考图"
-                    onClick={(e) => { e.stopPropagation(); onRemoveImage(); }}
-                    className="absolute -top-1.5 -right-1.5 grid place-items-center transition-opacity opacity-0 group-hover/ref:opacity-100 focus-visible:opacity-100"
+                {selectedImage.previewUrl ? (
+                  <img
+                    key={selectedImage.previewUrl}
+                    src={selectedImage.previewUrl}
+                    decoding="async"
+                    onLoad={selectedImage.size ? undefined : (e) => onPreviewReady(selectedImage.previewUrl, e.currentTarget)}
+                    onError={() => onPreviewError(selectedImage.previewUrl)}
+                    alt=""
                     style={{
-                      width: 18, height: 18, borderRadius: 'var(--radius-item)', border: 0, cursor: 'pointer',
-                      background: 'var(--panel-solid)', color: 'var(--text-secondary)',
-                      boxShadow: '0 1px 4px rgba(0,0,0,0.35)',
+                      width: 56, height: 56, borderRadius: 'var(--radius-tag)', objectFit: 'cover', display: 'block',
+                      boxShadow: 'inset 0 0 0 1px var(--border-subtle)',
                     }}
-                  >
-                    <X size={10} />
-                  </button>
+                  />
+                ) : (
+                  <span role="status" className="skeleton-sheen grid place-items-center text-[10px]" style={{ width: 56, height: 56 }}>{selectedImage.failed ? '读取失败' : '读取中'}</span>
                 )}
+                <button
+                  type="button"
+                  aria-label="移除参考图"
+                  disabled={loading}
+                  onClick={(e) => { e.stopPropagation(); onRemoveImage(); }}
+                  className="absolute -top-1.5 -right-1.5 grid place-items-center transition-opacity opacity-0 group-hover/ref:opacity-100 focus-visible:opacity-100"
+                  style={{
+                    width: 18, height: 18, borderRadius: 'var(--radius-item)', border: 0, cursor: 'pointer',
+                    background: 'var(--panel-solid)', color: 'var(--text-secondary)',
+                    boxShadow: '0 1px 4px rgba(0,0,0,0.35)',
+                  }}
+                >
+                  <X size={10} />
+                </button>
               </div>
               <span
+                title="发送时会保存原图及其元数据"
                 className="truncate pb-0.5"
                 style={{ color: 'var(--text-muted)', fontSize: 10, maxWidth: 220 }}
               >
-                {selectedImage.file.name}
+                {selectedImage.failed ? selectedImage.file.name : `将保存原图 · ${selectedImage.file.name}`}
               </span>
             </div>
           )}
@@ -809,11 +900,9 @@ function QuickInputBox(props: {
                 )}
               </span>
             )}
-            {onSizeChange && (
-              <span data-tour-id="visual-size-btn" className="inline-flex shrink-0 whitespace-nowrap">
-                <SizePickerButton size={size} onSizeChange={onSizeChange} availableSizes={availableSizes} />
-              </span>
-            )}
+            <span data-tour-id="visual-size-btn" className="inline-flex shrink-0 whitespace-nowrap">
+              <SizePickerButton size={selectedSize} onSizeChange={onSelectedSizeChange} availableSizes={availableSizes} />
+            </span>
             <button
               type="button"
               data-tour-id="visual-defect-btn"
@@ -830,7 +919,7 @@ function QuickInputBox(props: {
           {/* 反色主按钮：视频创作的主操作就是这么做的，也是「控制台感」里最见效的一笔。 */}
           <button
             type="button"
-            onClick={(e) => { e.stopPropagation(); onSubmit(); }}
+            onClick={(e) => { e.stopPropagation(); onSubmit(selectedImage, selectedSize); }}
             disabled={!canSubmit}
             data-tour-id="visual-submit-btn"
             className="inline-flex items-center gap-[7px] shrink-0 whitespace-nowrap transition-opacity"
@@ -1184,36 +1273,12 @@ function ProjectCarousel(props: {
   );
 }
 
-/**
- * 量出 dataURL 图片的像素尺寸。纯本地，不发网络。
- *
- * 这个值有两处用途，缺了都会出问题：
- *   1. 画布落位——尺寸未知的元素在碰撞表里没有体积，新生成的图会直接压到参考图上；
- *   2. 存进资产——后端不解码图片算尺寸，客户端不给就永远是空，下次重建画布还是没体积。
- *
- * 量不出来（解码失败 / 非图片）就返回 null，让下游走兜底档，不编一个尺寸。
- */
-function measureDataUrl(dataUrl: string): Promise<{ w: number; h: number } | null> {
-  return new Promise((resolve) => {
-    if (!dataUrl) return resolve(null);
-    // 注意：这个文件从 lucide-react 引了名为 Image 的图标，遮住了全局构造器，必须走 window。
-    const img = new window.Image();
-    img.onload = () => {
-      const w = img.naturalWidth;
-      const h = img.naturalHeight;
-      resolve(w > 0 && h > 0 ? { w, h } : null);
-    };
-    img.onerror = () => resolve(null);
-    img.src = dataUrl;
-  });
-}
-
 // ============ 主页面 ============
 /**
  * 站点存储此刻能不能写。
  *
  * 只写一个一次性小键再删掉——探的是「被禁用 / 隐私模式」这一类整体不可用，
- * 不是配额：几 MB 的 dataURL 放不下要到真写那一刻才知道，那条路径另有降级。
+ * 交接包只含提示词和元数据，真实写入仍需处理剩余配额不足。
  */
 function canUseSessionStorage(): boolean {
   try {
@@ -1382,14 +1447,6 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
     [generatedBackdrops],
   );
   const backdrop = useMemo(() => resolveBackdrop(backdropAssets, backdropMode), [backdropAssets, backdropMode]);
-  const [selectedImage, setSelectedImage] = useState<{ file: File; previewUrl: string } | null>(null);
-  // 默认尺寸：从 sessionStorage 读取用户偏好，与编辑器共享同一 key
-  const defaultSizeKey = userId ? `prdAdmin.visualAgent.defaultSize.${userId}` : '';
-  const [selectedSize, setSelectedSize] = useState<string>(() => {
-    if (!defaultSizeKey) return '1024x1024';
-    try { return sessionStorage.getItem(defaultSizeKey) || '1024x1024'; } catch { return '1024x1024'; }
-  });
-
   // 共享对话框状态
   const [shareOpen, setShareOpen] = useState(false);
   const [shareWs, setShareWs] = useState<VisualAgentWorkspace | null>(null);
@@ -1513,18 +1570,11 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
   };
 
   // 快捷输入提交：创建 workspace 并跳转（带初始 prompt 和图片）
-  const onQuickSubmit = async () => {
+  const onQuickSubmit = async (selectedImage: SelectedReference | null, selectedSize: string) => {
     const prompt = inputValue.trim();
-    if (!prompt) return;
+    if (!prompt || inputLoading || (selectedImage && !selectedImage.size)) return;
 
-    // 0. 先探一下站点存储能不能写。
-    //
-    // 交接包存不进去就不该跳转（下面第 5 步会拦），但那个拦截发生在**工作区已经建好之后**：
-    // 用户看到错误、再点一次发送，就又建一个空项目，排查过程本身在制造垃圾数据
-    //（Codex PR #1476 P2）。所以把「能不能存」提到建工作区之前问，一个空项目都不留。
-    //
-    // 这里只探「存储可不可用」，探不出「这次的图太大放不下」——配额要到真写才知道。
-    // 那条路径不会留孤儿：它退化成不带图的那一份、照常跳转，见第 5 步。
+    // 确认至少可写，再建项目。回车和按钮共用上方的图片就绪检查。
     if (!canUseSessionStorage()) {
       toast.error('浏览器禁用了站点存储，没法把这次输入带进画板', '请允许本站存储后重试；输入已经留着。');
       return;
@@ -1535,7 +1585,7 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
       // 1. 把这次选的模型写回账号偏好——**发了就不等**。
       //
       // 它的作用只是「下次回首页还默认这个模型」，与本次创作无关：
-      // 本次用哪个模型由交接包里的 modelId 直接决定（见下面第 5 步），
+      // 本次用哪个模型由交接包里的 modelId 直接决定，
       // 编辑器优先用它、不读偏好。
       //
       // 一开始把它并进 Promise.all 与建工作区一起等，理由是「避免编辑器读到旧偏好」。
@@ -1551,7 +1601,7 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
       if (modelId) void updateVisualAgentPreferences({ modelAuto: false, modelId }).catch(() => null);
 
       // 2. 创建 workspace —— 跳转前唯一必须等的网络往返。
-      // 参考图的上传也不在这里等（见下面第 4 步）。
+      // 参考图进入编辑器后上传。
       const res = await createVisualAgentWorkspace({
         title: prompt.slice(0, 20) || '未命名',
         idempotencyKey: `ws_quick_${Date.now()}`,
@@ -1562,52 +1612,16 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
       }
       const ws = res.data.workspace;
 
-      // 3. 准备参考图交接数据。图片必须是独立字段，不能借消息标记传递：
-      // buildInlineImageToken 会刻意拒绝 data:/blob:，避免把大图写进聊天文本。
-      const assetId: string | null = null;
-      let imageSize: { w: number; h: number } | null = null;
-
-      // 4. 参考图**不在这里上传**。
-      //
-      // 以前是「传完图才跳转」：一张手机照片转成 base64 要多传三分之一体积，用户就对着
-      // 一个不动的「生成中…」等十几秒，而这段时间画布明明已经可以打开了。
-      // 现在直接把 dataURL 交给画布，由画布在生成前的既有落盘逻辑上传
-      //（AdvancedVisualAgentTab 的 needEnsure 分支：dataURL 参考图先传一次拿 sha 再生成，
-      //  失败会把卡片标成「未持久化」并提示，不是静默丢图）。
-      //
-      // 顺带把像素尺寸量出来一起交过去：画布拿它当卡片的真实体积，
-      // 上传时也会带给后端，否则这张资产的 width/height 永远是空。
-      if (selectedImage) {
-        imageSize = await measureDataUrl(selectedImage.previewUrl);
-      }
-
-      // 5. 使用 sessionStorage 传递参数（避免刷新时重复创建）
-      //
-      // dataURL 可能有好几 MB，超配额时 setItem 会抛。抛了不能让整个提交挂掉——
-      // 退而存一份不带图的，用户至少还能带着文字进画板（参考图需要重新拖一次）。
+      // 保留原文件给当前标签页的编辑器。sessionStorage 只传尺寸和引用标记，
+      // 页面切换时可以立即释放缩略图地址，文件也不需要转成字符串。
       const sessionKey = `visual_agent_init_${ws.id}`;
-      // modelId 必须进交接包：偏好接口写失败时只返回 { success:false }，
-      // 编辑器再去读偏好就会拿到上一次的模型，用户在首页选的 A 会变成 B——
-      // 而这是一次要花钱的生成。交接包直接带上，编辑器就不必依赖那次写。
       const payload = createVisualAgentHandoffPayload({
         prompt,
         size: selectedSize,
-        assetId,
-        imageSize,
         modelId,
-        inlineImage: selectedImage
-          ? { src: selectedImage.previewUrl, name: selectedImage.file.name || '参考图' }
-          : null,
+        imageSize: selectedImage?.size,
+        hasLocalImage: !!selectedImage,
       });
-      // 图太大存不下时**不再退化成「只带文字」**。
-      //
-      // 上一版是：丢掉 [IMAGE] 标记、只存文字、照常跳转，然后提示「请在画板里重新拖入」。
-      // 但两个编辑器消费方拿到交接包都会**自动发送**——用户还没来得及照提示做，
-      // 一次纯文字的付费生成已经跑掉了，而他要的是「按这张图改」（Codex PR #1476 P1）。
-      // 这和上一轮手机端那条是同一个错：把语义变更通告一遍，当成了征得同意。
-      //
-      // 现在只留一条路径：整份交接包存不进去（配额不够 / 站点存储被禁用）就不跳转，
-      // 留在原地、保住输入、说清原因。想要纯文字的话，把图去掉再发一次——那是他的选择。
       let handoffStored = false;
       try {
         sessionStorage.setItem(sessionKey, JSON.stringify(payload));
@@ -1616,36 +1630,17 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
         handoffStored = false;
       }
 
-      // 交接包一个字都没存进去（站点存储被禁用等）时**不要跳转**。
-      //
-      // 跳过去只会得到一个空工作区：提示词、尺寸、模型全都没带过去，而这边又把
-      // 输入清空了——用户刚敲的那句话就这么没了，还得自己重打一遍（Codex PR #1476 P2）。
-      // 留在原地、保住输入、说清原因，比「看起来成功了其实什么都没带」强。
       if (!handoffStored) {
-        // 工作区在上面**已经建出来了**，这里一走了之就把它留在列表里：
-        // 一个没标题、没内容的空画板。而这条路径的设计正是「保住输入让他重试」——
-        // 重试一次多一个，最后是一串空画板要用户自己去删（Codex PR #1476 P2）。
-        //
-        // 存储探针探不出这一档：它只写得下几个字节，判得出「站点存储被禁用」，
-        // 判不出「整份交接包超了剩余配额」。所以这里必须自己收尾。
-        // 删失败就算了——真正要紧的是不发送、不丢输入，多一个空画板不该再报一次错。
         void deleteVisualAgentWorkspace({ id: ws.id, idempotencyKey: `ws_del_handoff_${ws.id}` });
-        toast.error(
-          selectedImage ? '这张参考图太大，没能带进画板' : '浏览器存不下这次输入，没能带进画板',
-          selectedImage
-            ? '这次没有发送。换一张小一点的图再发；或者去掉图片只发文字。输入已经留着。'
-            : '这次没有发送。允许本站存储后重试，输入已经留着。',
-        );
+        toast.error('浏览器没能保存这次输入', '这次没有发送，输入已保留。请检查浏览器的站点存储后重试。');
         return;
       }
+      if (selectedImage) stageVisualReference(ws.id, selectedImage.file);
 
-      // 6. 跳转到 workspace 页面（不传递 URL 参数，避免刷新重复创建）
+      // 只在完整交接成功后离开首页。
       navigate(getEditorPath(ws.id));
 
-      // 清空输入和图片
       setInputValue('');
-      setSelectedImage(null);
-      setSelectedSize('1024x1024');
     } finally {
       setInputLoading(false);
     }
@@ -1698,59 +1693,11 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
     }
   };
 
-  // 处理图片选择
-  const onImageSelect = async (file: File) => {
-    // 验证文件大小（例如限制为 10MB）
-    const maxSize = 10 * 1024 * 1024; // 10MB
-    if (file.size > maxSize) {
-      toast.warning('图片文件过大，请选择小于 10MB 的图片');
-      return;
-    }
-    const dim = await readImageSizeFromFile(file);
-    const autoSize = computeRequestedSizeByRefRatio(dim) ?? '1024x1024';
-    setSelectedSize(autoSize);
-    // 生成预览 URL
-    const normalized = await normalizeFileToSquareDataUrl(file);
-    let previewUrl = normalized.dataUrl || '';
-    if (!previewUrl) {
-      previewUrl = await new Promise<string>((resolve) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => resolve('');
-        reader.readAsDataURL(file);
-      });
-    }
-    if (previewUrl) {
-      setSelectedImage({ file, previewUrl });
-    }
-  };
-
-  // 移除图片
-  const onRemoveImage = () => {
-    setSelectedImage(null);
-  };
-
-  const onSelectedSizeChange = (size: string) => {
-    setSelectedSize(size);
-    if (defaultSizeKey) { try { sessionStorage.setItem(defaultSizeKey, size); } catch { /* ignore */ } }
-  };
-
   const onModelChange = (id: string) => {
     // 这一笔是「用户自己选的」，从此不许被晚到的偏好覆盖回去。
     userPickedModelRef.current = true;
     setModelId(id);
   };
-
-  // 换模型之后把尺寸纠正到新模型支持的那一个。
-  // 放在 effect 里而不是 onModelChange 里：尺寸清单是异步拉回来的，
-  // 在点击那一刻还不知道新模型支持什么，当场纠正必然是拿旧清单算的（形状 6：读的不是生效的那个值）。
-  useEffect(() => {
-    const next = reconcileSize(selectedSize, availableSizes);
-    if (next && next !== selectedSize) onSelectedSizeChange(next);
-    // selectedSize 不进依赖：这里只在「模型的尺寸清单变了」时纠正一次，
-    // 把它加进来会让用户随后手选的尺寸被同一条规则再纠一遍，选不动。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [availableSizes]);
 
   const onRename = async (ws: VisualAgentWorkspace) => {
     const title = await systemDialog.prompt({
@@ -1848,7 +1795,7 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
       {/* 顶栏：品牌 + 创作/作品 + 右侧动作，与视频创作同结构。
           旧版这里只有一个孤零零的返回箭头和一枚教程胶囊，页面没有身份。 */}
       <div
-        className={`glass-pane relative z-20 grid items-center px-6${wake ? ' wake-rise' : ''}`}
+        className={`glass-pane relative z-20 flex justify-between md:grid items-center whitespace-nowrap px-3 md:px-6${wake ? ' wake-rise' : ''}`}
         style={{
           gridTemplateColumns: '1fr auto 1fr',
           minHeight: 64,
@@ -1856,12 +1803,12 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
           ...(wake ? ({ '--wake-delay': '160ms' } as React.CSSProperties) : {}),
         }}
       >
-        <div className="flex items-center gap-2.5 justify-self-start">
+        <div className="flex min-w-0 items-center gap-1 md:gap-2.5 justify-self-start">
           <button
             type="button"
             aria-label="返回"
             onClick={onHeaderBack}
-            className="grid place-items-center hover-bg-soft"
+            className="grid shrink-0 place-items-center hover-bg-soft max-md:min-w-9 max-md:min-h-9"
             style={{ width: 30, height: 30, borderRadius: 'var(--radius-item)', border: 0, background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer' }}
           >
             <ArrowLeft size={16} />
@@ -1873,7 +1820,7 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
             线性、低对比、和背景同源：它标身份，不抢注意力。
           */}
           <span
-            className="grid place-items-center shrink-0"
+            className="hidden md:grid place-items-center shrink-0"
             style={{
               width: 30,
               height: 30,
@@ -1888,7 +1835,7 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
               <path d="M12 3v18M3 12h18" strokeLinecap="round" />
             </svg>
           </span>
-          <span className="min-w-0">
+          <span className="min-w-0 truncate">
             <strong className="block" style={{ fontSize: 13, fontWeight: 650, color: 'var(--text-primary)' }}>视觉创作</strong>
             <small className="block" style={{ marginTop: 1, fontSize: 9, fontWeight: 500, letterSpacing: '.08em', color: 'var(--text-muted)' }}>DARKROOM</small>
           </span>
@@ -1900,7 +1847,7 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
             （「只有一个选项的选择器一律不显示」）。等真做出「作品」那一栏，
             再把控件外壳加回来。 */}
         <span
-          className="justify-self-center"
+          className="hidden md:block justify-self-center"
           style={{ fontSize: 11, letterSpacing: '.06em', color: 'var(--text-secondary)' }}
         >
           创作
@@ -1947,11 +1894,7 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
           }}
           onSubmit={onQuickSubmit}
           loading={inputLoading}
-          onImageSelect={onImageSelect}
-          selectedImage={selectedImage}
-          onRemoveImage={onRemoveImage}
-          size={selectedSize}
-          onSizeChange={onSelectedSizeChange}
+          defaultSizeKey={userId ? `prdAdmin.visualAgent.defaultSize.${userId}` : ''}
           availableSizes={availableSizes}
           modelOptions={modelOptions}
           modelsLoading={modelsLoading}

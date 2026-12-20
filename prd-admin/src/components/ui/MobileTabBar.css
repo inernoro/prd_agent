@@ -1,0 +1,84 @@
+/* 内容区和底栏共用 --mobile-tab-height，安全区只在底部另算一次。 */
+.mobile-dock {
+  height: calc(var(--mobile-tab-height) + env(safe-area-inset-bottom, 0px));
+  padding: 4px max(10px, env(safe-area-inset-right, 0px)) 0 max(10px, env(safe-area-inset-left, 0px));
+  color: var(--mobile-tab-idle);
+}
+.mobile-dock-rail {
+  display: grid;
+  isolation: isolate;
+  grid-template-columns: 1fr 1fr 52px 1fr 1fr;
+  max-width: 480px;
+  margin-inline: auto;
+  height: 58px;
+  padding: 4px;
+  border-radius: 999px;
+  position: relative;
+  background: var(--dock-track);
+  box-shadow: var(--dock-track-shadow);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.mobile-dock-tab {
+  position: relative;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 2px;
+  min-height: 44px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 500;
+  touch-action: pan-y pinch-zoom;
+  white-space: nowrap;
+  border-radius: 999px;
+}
+.mobile-dock-marker {
+  position: absolute;
+  inset: 4px auto 4px 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  box-shadow: var(--dock-lens-shadow);
+  background: var(--dock-lens-surface);
+}
+/* 光谱只留在镜片的两道窄边，按钮和页面内容不参与滤镜。 */
+.mobile-dock-marker::before,
+.mobile-dock-marker::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 3px;
+  background: conic-gradient(from var(--glint, 0deg), var(--dock-lens-rim));
+  -webkit-mask: linear-gradient(black 0 0) content-box, linear-gradient(black 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: var(--dock-glint-opacity);
+}
+.mobile-dock-marker::after {
+  inset: 2px;
+  padding: 1.5px;
+  filter: blur(.65px);
+  opacity: var(--dock-highlight-opacity);
+}
+.mobile-dock-tab[data-under-lens] {
+  color: var(--mobile-tab-active);
+  font-weight: 600;
+}
+.mobile-dock :is(.mobile-dock-tab, .mobile-create-trigger):focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+  border-radius: 999px;
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .mobile-dock-rail { background: var(--dialog-surface); box-shadow: none; }
+  .mobile-dock-marker {
+    background: var(--selection-bg);
+    box-shadow: none;
+    outline: 1px solid var(--mobile-tab-active);
+    outline-offset: -1px;
+  }
+  .mobile-dock-marker::before, .mobile-dock-marker::after { content: none; }
+}
