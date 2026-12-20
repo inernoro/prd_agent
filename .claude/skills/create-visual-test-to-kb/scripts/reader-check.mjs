@@ -47,7 +47,8 @@ async function measureFirstFrame(timeout) {
     const closeup = video.closest('[data-vw-video-shell]').querySelector('[data-vw-detail] canvas');
     const box = closeup?.getBoundingClientRect();
     if (!box || box.width < r.width * .85 || box.height < 115 || box.top < r.bottom
-        || box.right > innerWidth || !closeup.checkVisibility({ visibilityProperty: true })) {
+        || box.right > innerWidth || (innerWidth >= 359 && innerHeight >= 580 && box.bottom > innerHeight + 1)
+        || !closeup.checkVisibility({ visibilityProperty: true })) {
       throw new Error('竖屏查看电脑实录时，同步放大缺失或挡住全景');
     }
     metrics.detail = { width: Math.round(box.width), height: Math.round(box.height) };

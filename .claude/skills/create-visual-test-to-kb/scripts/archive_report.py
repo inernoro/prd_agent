@@ -3730,7 +3730,7 @@ def build_interactive_html(
     {recording_link if video_src else ""}
     <div class="side-tabs" role="tablist" aria-label="报告导航">
       <button class="side-tab active" type="button" role="tab" aria-selected="true" aria-controls="side-panel-evidence" data-side-tab="evidence">截图<small>{evidence_count}</small></button>
-      <button class="side-tab" type="button" role="tab" aria-selected="false" aria-controls="side-panel-contents" data-side-tab="contents">目录</button>
+      <button class="side-tab" type="button" role="tab" aria-selected="false" aria-controls="side-panel-contents" data-side-tab="contents">{'章节' if recording_link else '目录'}</button>
     </div>
     <button class="side-drawer-toggle" type="button" aria-expanded="false" aria-controls="mobile-nav-drawer" data-mobile-nav-toggle>展开导航</button>
   </div>

@@ -226,3 +226,16 @@
   }
 }
 .viewer[data-stage-mode="image"] .vw-video-shell > [data-vw-detail] { display:none }
+/* 验收中心在 375 × 812 时内页只有 363 × 598。先给字幕、播放条和局部各留一行。 */
+@media screen and (min-width:359px) and (max-width:640px) and (orientation:portrait) and (max-height:calc(82vw + 390px)) {
+  .viewer[data-stage-mode="video"] .vw-video-shell[data-narrow-detail]:not(.is-expanded):not(.is-pinned) .vw-stage-deck {
+    height:clamp(240px,calc(100dvh - 332px),min(82vw,520px))
+  }
+  .viewer[data-stage-mode="video"] .vw-video-shell[data-narrow-detail]:not(.is-pinned) .vw-pinned-sub[data-frame-label]:not([hidden]) {
+    height:68px; line-height:1.32; padding:4px 8px
+  }
+  .vw-video-shell[data-narrow-detail] > [data-vw-detail] { padding-block:0 4px; line-height:20px }
+  .vw-video-shell[data-narrow-detail] > [data-vw-detail] canvas {
+    height:clamp(116px,calc(100dvh - min(82vw,520px) - 218px),238px)
+  }
+}
