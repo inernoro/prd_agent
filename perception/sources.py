@@ -358,6 +358,7 @@ def build_progress(doc, now):
         raise ValueError
     old = silent = stalled = unknown = 0
     recent_event = stale_event = after_environment = 0
+    stalled_refs = []
     seen = set()
     for row in rows:
         if row["projectId"] != MAP or row["status"] != "building" or not identifier(row["id"]):
@@ -374,6 +375,8 @@ def build_progress(doc, now):
         old += too_old
         silent += no_progress
         stalled += too_old or no_progress
+        if too_old or no_progress:
+            stalled_refs.append(verifier_ref(row["id"]))
         if no_progress:
             # A run event and a heartbeat are independent. Never retain the payload or profile.
             event = row.get("latestEvent")
@@ -389,7 +392,41 @@ def build_progress(doc, now):
                 phase = event.get("phase")
                 after_environment += isinstance(phase, str) and phase.startswith("env-")
     return dict(old=old, silent=silent, stalled=stalled, total=len(seen), partial=bool(unknown or len(rows) == 50),
-                recentEvent=recent_event, staleEvent=stale_event, lastEnv=after_environment)
+                recentEvent=recent_event, staleEvent=stale_event, lastEnv=after_environment, stalledRefs=stalled_refs)
+
+
+def build_outcomes(doc, now):
+    """Keep only a private join key, an explicit terminal status and a small set of explanations."""
+    rows = doc["runs"]
+    if not isinstance(rows, list) or len(rows) > 50:
+        raise ValueError
+    results = {}
+    for row in rows:
+        if row["projectId"] != MAP or not identifier(row["id"]):
+            raise ValueError
+        end = timestamp(row.get("finishedAt"))
+        if not end or end > now or row["status"] not in ("running", "cancelled", "failed"):
+            continue
+        ref = verifier_ref(row["id"])
+        if ref in results:
+            raise ValueError
+        code = None
+        if row["status"] == "failed":
+            failure = row.get("failure") or {}
+            code = failure.get("code")
+            if code == "deploy.unknown" and (failure.get("phase") or row.get("phase")) == "ready":
+                # Older CDS instances supply the final summary but no specific admission code.
+                message = failure.get("summary")
+                if isinstance(message, str) and 0 < len(message) <= 2048:
+                    reasons = {re.sub(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}: ", "", line)
+                               for line in re.split(r"\r?\n", message)}
+                    if reasons == {"部署阶段等待超时，旧服务保持可用"}:
+                        code = "cds.phase.wait_timeout"
+                    elif reasons == {"本地产物的实际提交、平台或访问无法确认，请检查执行器或重新生成该版本"}:
+                        code = "cds.artifact.unconfirmed"
+        cause = {"cds.phase.wait_timeout": "wait", "cds.artifact.unconfirmed": "artifact"}.get(code)
+        results[ref] = dict(end=end, state=row["status"], cause=cause)
+    return results
 
 
 def verifier_queue(host, key, timeout):
@@ -645,6 +682,8 @@ def collect(source, projects, timeout=10, *, receipt_key=None):
                 path, project = "/api/projects/prd-agent/inspection-checks", MAP
             elif source == "builds":
                 path, project = "/api/deployment-runs?project=prd-agent&status=building&limit=50", MAP
+            elif source == "buildOutcomes":
+                path, project = "/api/deployment-runs?project=prd-agent&limit=50", MAP
             elif source == "dispatch":
                 path, project = "/api/branches?fresh=1", CDS
             elif source == "janitor":
@@ -669,6 +708,7 @@ def collect(source, projects, timeout=10, *, receipt_key=None):
         response = catalog(host, started, timeout) if source == "board" else get_json(host + path, key, timeout)
         convert = {"overview": lambda d: overview(d, projects), "map": map_health,
                    "inspections": lambda d: inspections(d, receipt_key), "builds": lambda d: build_progress(d, started),
+                   "buildOutcomes": lambda d: build_outcomes(d, clock()),
                    "dispatch": lambda d: dispatch(d, projects, started),
                    "blocks": lambda d: rejections(d, cutoff, started), "streams": streams,
                    "board": lambda data: data, "janitor": janitor,

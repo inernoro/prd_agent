@@ -18,6 +18,33 @@ function runWithError(message: string, detail?: Record<string, unknown>): Deploy
 }
 
 describe('classifyDeploymentFailure', () => {
+  const wait = '部署阶段等待超时，旧服务保持可用';
+  const artifact = '本地产物的实际提交、平台或访问无法确认，请检查执行器或重新生成该版本';
+
+  it.each([
+    ['api: ' + wait + '\nweb: ' + wait, 'cds.phase.wait_timeout', '执行槽'],
+    ['web: ' + artifact, 'cds.artifact.unconfirmed', '目标提交'],
+  ])('identifies a final admission result and projects old reports without modifying them (%s)', (message, code, action) => {
+    const run = runWithError('previous attempt: exit code 1');
+    const result = classifyDeploymentFailure({ message, phase: 'ready', run });
+    expect(result).toMatchObject({ code, owner: 'cds', retryable: true, summary: message });
+    expect(result.suggestedAction).toContain(action);
+    run.status = 'failed';
+    run.failure = { ...result, code: 'deploy.unknown', owner: 'unknown', suggestedAction: undefined };
+    const old = structuredClone(run);
+    expect(deploymentRunForDisplay(run).failure).toEqual(result);
+    expect(run).toEqual(old);
+    run.failure.code = 'runtime.readiness.timeout';
+    expect(deploymentRunForDisplay(run)).toBe(run);
+  });
+
+  it('ignores quoted errors, mixed outcomes, intermediate events and unrelated phases', () => {
+    for (const message of ['api: ' + wait + '\nweb: ' + artifact, '日志片段 ' + wait, wait + '\n恢复后另有错误']) {
+      expect(classifyDeploymentFailure({ message, phase: 'ready', run: runWithError(artifact) }).code).toBe('deploy.unknown');
+    }
+    expect(classifyDeploymentFailure({ message: wait, phase: 'build' }).code).toBe('deploy.unknown');
+  });
+
   it.each([
     ['storage-bind-pin-required', 'config.storage.bind_pin_required'],
     ['storage-contract-required', 'config.storage.contract_required'],

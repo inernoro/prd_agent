@@ -61,6 +61,9 @@ class Cases(LedgerFixture):
         rows = [dict(id="dr_a", projectId=MAP, status="building", startedAt=NOW-46*MINUTE, heartbeatAt=NOW-11*MINUTE),
                 dict(id="dr_b", projectId=MAP, status="building", startedAt=NOW-45*MINUTE, updatedAt=NOW-10*MINUTE)]
         builds = build_progress(dict(runs=[*rows,rows[0]]), NOW)
+        refs = builds.pop("stalledRefs")
+        self.assertEqual(len(refs), 1)
+        self.assertNotIn("dr_a", refs[0])
         self.assertEqual(builds,dict(total=2, old=1, silent=1, stalled=1, partial=False,
                                      recentEvent=0, staleEvent=0, lastEnv=0))
         self.assertRaises(ValueError,build_progress,dict(runs=[dict(rows[0],projectId="other")]),NOW)
@@ -83,6 +86,33 @@ class Cases(LedgerFixture):
         self.assertIn("1 个近 10 分钟有新事件",case["evidence"])
         self.assertIn("1 个最后记录为环境配置",case["evidence"])
         self.assertIn("2 个缺少可比",case["evidence"])
+
+    def test_stalls_can_end_in_failure_and_only_matching_terminal_evidence_counts(self):
+        from perception.sources import build_progress, build_outcomes
+        builds = build_progress(dict(runs=[
+            dict(projectId=MAP, id=f"private_{i}", status="building", startedAt=NOW-50*MINUTE,
+                 updatedAt=NOW-12*MINUTE) for i in range(5)
+        ]), NOW)
+        wait = "部署阶段等待超时，旧服务保持可用"
+        def terminal(i, status="failed", end=NOW+30, message=wait):
+            return dict(id=f"private_{i}", projectId=MAP, status=status, phase="ready", finishedAt=end,
+                        failure=dict(summary=message, code="deploy.unknown"))
+        doc = dict(runs=[terminal(0, message="api: "+wait+"\nweb: "+wait),
+                         terminal(1, message="api: 本地产物的实际提交、平台或访问无法确认，请检查执行器或重新生成该版本"),
+                         terminal(2,"cancelled"), terminal(3,"running"), terminal(4,end=NOW-60),
+                         terminal(6),terminal(7, message=wait+"\nweb: 另一个错误")])
+        done = build_outcomes(doc, NOW+100)
+        self.assertEqual(sum(r["cause"] == "wait" for r in done.values()), 3)
+        self.assertNotIn("private_", str(done))
+        self.assertNotIn("api:", str(done))
+        self.assertRaises(ValueError, build_outcomes, dict(runs=[dict(terminal(0),projectId="other")]), NOW+100)
+        self.run_at(0, record("builds",builds))
+        gone = self.run_at(10,record("builds",build_progress(dict(runs=[]), NOW+10),at=NOW+10))
+        self.assertEqual(gone["buildFollowup"]["pending"],5)
+        result = self.run_at(100, record("buildOutcomes",done,at=NOW+100))
+        self.assertEqual(result["buildFollowup"],dict(observed=5,failed=2,pending=1,cancelled=1,running=1,wait=1,artifact=1))
+        self.assertNotIn("stalledRefs",str(self.view()))
+        self.assertIsNone(self.run_at(HOUR+101)["buildFollowup"])
 
     def test_warn_before_red_ack_and_restart(self):
         d = self.disk(0)

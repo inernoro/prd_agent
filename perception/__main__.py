@@ -20,7 +20,7 @@ from .ledger import TTL, history, open_db, refresh_delivery, report, review, tak
 from .sources import CDS, MAP, WEBHOOK, clock, collect, identifier
 
 PERIOD = {"overview": 60, "map": DIRECT_PERIOD, "inspections": 300, "board": 3600, "boardReference": 3600,
-          "janitor": 300, "blocks": 60, "dispatch": 300, "verifier": 60, "builds": 300}
+          "janitor": 300, "blocks": 60, "dispatch": 300, "verifier": 60, "builds": 300, "buildOutcomes": 300}
 STATIC_SECONDS = 30
 REVIEWS = {"tested": "本地验证通过，待线上复核", "investigated": "已核查，持续观察", "incomplete": "已核查，待补证据"}
 EVENTS = {"opened": "立项", "taken": "接手", "reviewed": "核查", "changed": "变化",
@@ -57,7 +57,7 @@ def channels(projects, diagnose=False, compare_board=False):
     if CDS in projects and diagnose:
         result.extend(["streams", "handoffs", "janitor", "blocks"])
         if MAP in projects:
-            result.extend(["dispatch", "verifier", "builds"])
+            result.extend(["dispatch", "verifier", "builds", "buildOutcomes"])
     return result
 
 
@@ -103,6 +103,11 @@ def show(data, structured=False):
             print(f"  预告比首条已核实的部署拦截早 {seconds//60} 分 {seconds%60} 秒。")
     for case in data.get("closed", []):
         print(case, "已采到两次独立通过，结束跟踪。")
+    followup = data.get("buildFollowup")
+    if followup:
+        print(f"近一小时 MAP 构建超时 {followup['observed']} 个。已运行 {followup['running']}，"
+              f"已取消 {followup['cancelled']}，失败 {followup['failed']}，终态待确认 {followup['pending']}。"
+              f"失败中阶段等待超时 {followup['wait']}，本地产物未确认 {followup['artifact']}。")
     if data["quiet"]:
         print(f"{len(data['quiet'])} 项无有效样本，未据此派发故障。")
     if data["gaps"]:
@@ -220,7 +225,7 @@ def signature_of(card):
 
 
 def poll(db, path, projects, options, workers=()):
-    previous = last_lane = None
+    previous = last_lane = last_builds = None
     for record in readings(projects, options, receipt_key=receipts.key_for(db)):
         if any(not worker.is_alive() for worker in workers):
             raise ValueError("值班服务异常退出，请核查进程并恢复。")
@@ -230,11 +235,12 @@ def poll(db, path, projects, options, workers=()):
         journey = data.get("literary", {})
         lane = (journey.get("feed"), [(x["tasks"], x["pending"], x["complete"], x["events"][-1:],
                                       x["last"]) for x in journey.get("lanes", [])])
-        if (previous != signature or lane != last_lane) and (signature or data["sourceAt"] or journey):
+        builds = data.get("buildFollowup")
+        if (previous != signature or lane != last_lane or builds != last_builds) and (signature or data["sourceAt"] or journey or builds):
             changed = [c for c in data["cases"] if (previous or {}).get(c["id"]) != signature[c["id"]]]
             closed = sorted((previous or {}).keys() - signature.keys())
             show(dict(data, cases=changed, closed=closed), options.json)
-            previous, last_lane = signature, lane
+            previous, last_lane, last_builds = signature, lane, builds
 
 
 

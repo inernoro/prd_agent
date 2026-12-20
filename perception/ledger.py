@@ -190,6 +190,32 @@ def latest(db):
     return {row["source"]: json.loads(row["payload"]) for row in rows}
 
 
+def build_followup(db, now):
+    """Follow only observed MAP stalls. A disappearing row is never proof of success."""
+    seen, outcomes = {}, {}
+    records = db.execute("""SELECT source,payload FROM samples WHERE source IN ('builds','buildOutcomes')
+                             AND started BETWEEN ? AND ? ORDER BY started""", (now-HOUR, now))
+    for source, payload in records:
+        record = json.loads(payload)
+        if record["outcome"] != "ok":
+            continue
+        if source == "builds":
+            for ref in record["data"].get("stalledRefs", ()):
+                seen.setdefault(ref, record["started"])
+        else:
+            for ref, result in record["data"].items():
+                if ref in seen and seen[ref] <= result["end"] <= now:
+                    outcomes[ref] = result
+    if not seen:
+        return None
+    return dict(observed=len(seen), pending=len(seen)-len(outcomes),
+                running=sum(x["state"] == "running" for x in outcomes.values()),
+                cancelled=sum(x["state"] == "cancelled" for x in outcomes.values()),
+                failed=sum(x["state"] == "failed" for x in outcomes.values()),
+                wait=sum(x["cause"] == "wait" for x in outcomes.values()),
+                artifact=sum(x["cause"] == "artifact" for x in outcomes.values()))
+
+
 def event(db, case, at, kind, detail):
     db.execute("INSERT INTO events VALUES (?,?,?,?)", (case, at, kind, encode(detail)))
     db.execute("""DELETE FROM events WHERE id=? AND kind NOT IN ('opened','taken','blocked') AND rowid IN
@@ -598,6 +624,8 @@ def _report(db, projects, now, records, path, required):
         for name in required:
             snapshots.setdefault(name, dict(outcome="missing", at=0, data=None))
         data = analyze(snapshots, projects, now, TTL, receipts.summary(db, now))
+        if "builds" in snapshots:
+            data["buildFollowup"] = build_followup(db, now)
         if MAP in projects:
             journey = literary.project(db, now, snapshots.get("literary"), transition if path else None)
             _deliveries(db, journey)

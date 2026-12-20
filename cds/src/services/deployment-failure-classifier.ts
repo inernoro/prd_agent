@@ -48,10 +48,30 @@ function parseStorageFailure(message: string, phase: string, serviceId?: string)
   if (match) return storageDeclarationFailure(match[2], phase, serviceId || (match[1] === 'plan' ? undefined : match[1]));
 }
 
+// Only the complete terminal summary (one line per failed service) is authoritative.
+// A previous attempt, a log quoting the message or mixed failures must not classify the run.
+function admissionFailure(message: string, phase: string) {
+  if (phase !== 'ready' || !message || message.length > 2048) return;
+  const reasons = message.split(/\r?\n/).map(line => line.replace(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}: /, ''));
+  if (!reasons.every(reason => reason === reasons[0])) return;
+  if (reasons[0] === '部署阶段等待超时，旧服务保持可用') {
+    return { code: 'cds.phase.wait_timeout', owner: 'cds' as const,
+      suggestedAction: '核对部署阶段的排队时长、执行槽占用和前序任务进度，确认有可用执行槽后再试' };
+  }
+  if (reasons[0] === '本地产物的实际提交、平台或访问无法确认，请检查执行器或重新生成该版本') {
+    return { code: 'cds.artifact.unconfirmed', owner: 'cds' as const,
+      suggestedAction: '核对执行器能否访问本地产物，并比对目标提交与运行平台。缺少匹配产物时重新构建该版本' };
+  }
+}
+
 /** Reinterpret old terminal summaries on read. Never modify the stored run or its evidence. */
 export function deploymentRunForDisplay(run: DeploymentRun): DeploymentRun {
   if (run.status !== 'failed' || !run.failure) return run;
   const original = run.failure;
+  if (original.code === 'deploy.unknown') {
+    const cause = admissionFailure(original.summary, original.phase || run.phase);
+    if (cause) return { ...run, failure: { ...original, ...cause } };
+  }
   const failure = original.code === 'deploy.unknown'
     ? parseStorageFailure(original.summary, original.phase || run.phase, run.profileId) : original;
   if (!failure || !storageDeclarationReason(failure.code)) return run;
@@ -161,6 +181,11 @@ export function classifyDeploymentFailure(input: {
 }): DeploymentFailure {
   const storage = parseStorageFailure(input.message, input.phase, input.serviceId);
   if (storage) return { ...storage, evidenceRefs: collectEvidenceRefs(input.run, input.evidenceRefs) };
+  const cause = admissionFailure(input.message, input.phase);
+  if (cause) {
+    return { ...cause, phase: input.phase, serviceId: input.serviceId, retryable: true,
+      summary: input.message, evidenceRefs: collectEvidenceRefs(input.run, input.evidenceRefs) };
+  }
   const eventText = (input.run?.events || [])
     .filter((event) => event.level === 'error' || event.status === 'error')
     .slice(-10)
