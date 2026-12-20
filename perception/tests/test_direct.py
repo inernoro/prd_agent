@@ -2,7 +2,7 @@
 
 from perception import ledger
 from perception.analysis import MINUTE
-from perception.sources import BOARD, CATALOG, MAP
+from perception.sources import BOARD, CATALOG, IMAGE, MAP, map_health
 from perception.tests.test_incidents import LedgerFixture, NOW, PROJECTS, direct, point, record, summary
 
 
@@ -15,6 +15,57 @@ def monitor(t, red=False, component=CATALOG):
 
 def probe(t, red=False):
     return direct(CATALOG, "fail" if red else "pass", 3 if red else 0, NOW+t)
+
+
+def image_window(t, requests, failures, duration):
+    def check(name, value, status):
+        return dict(componentId=IMAGE + name, observedValue=value, observedUnit="count", time=NOW+t, status=status)
+    items = [
+        check("requests", requests, "pass" if requests else "warn"),
+        check("recent-outcomes", failures, "fail" if failures else "pass" if requests else "warn"),
+        {**check("latency", duration, "pass" if duration and duration <= 180000 else "warn"),
+         "cds:monitor": dict(op="lte", value=180000, field="observedValue")},
+    ]
+    return record("map", map_health(dict(checks={"image": items})), NOW+t)
+
+
+class ImageEvidence(LedgerFixture):
+    def test_legacy_red_count_and_absent_measurements_are_quiet_not_a_business_outage(self):
+        count = point(IMAGE + "requests", 0, project=MAP, status="down", up=False, op="gt")
+        report = self.run_at(0, summary(point(value=60), count), image_window(0, 0, 0, None))
+        self.assertEqual(report["red"], 1)
+        self.assertFalse(report["cases"])
+        self.assertEqual({c["title"] for c in report["quiet"]}, {"生图调用量", "生图调用结果", "生图响应耗时"})
+
+    def test_query_error_is_one_gap_on_old_and_new_map_never_three_failures(self):
+        first = self.only(self.run_at(0, image_window(0, 0, -1, 0)))
+        self.assertEqual((first["state"], first["title"]), ("gap", "生图日志采集缺口"))
+        rows = [
+            point(IMAGE + "requests", None, NOW+1, project=MAP, status="down", up=False, op="gt"),
+            point(IMAGE + "recent-outcomes", None, NOW+1, project=MAP, empty=True, status="unknown", up=False),
+            point(IMAGE + "latency", None, NOW+1, project=MAP, empty=True, status="unknown", up=False),
+        ]
+        current = self.run_at(1, summary(point(value=60), *rows, at=NOW+1), image_window(1, None, None, None))
+        self.assertEqual((self.only(current)["id"], len(current["gaps"])), (first["id"], 1))
+        self.assertEqual(len(current["quiet"]), 2)
+
+    def test_no_successful_duration_cannot_clear_latency_or_hide_request_failures(self):
+        latency = point(IMAGE + "latency", 0, project=MAP, op="lte", limit=180000)
+        current = self.run_at(0, summary(point(value=60), latency), image_window(0, 2, 2, None))
+        self.assertEqual(self.only(current)["title"], "生图调用结果")
+        self.assertEqual([q["title"] for q in current["quiet"]], ["生图响应耗时"])
+        for t in [1, 2]:
+            self.assertEqual(self.only(self.run_at(t, image_window(t, 0, 0, None)))["state"], "gap")
+
+    def test_duration_alarm_uses_contract_limit_and_requires_measured_recovery(self):
+        first = self.only(self.run_at(0, image_window(0, 3, 0, 180001)))
+        self.assertEqual((first["title"], first["state"]), ("生图响应耗时", "failed"))
+        self.assertIn("180000", first["evidence"])
+        for t in [1, 2]:
+            case = self.only(self.run_at(t, image_window(t, 1, 0, None)))
+            self.assertEqual((case["state"], case["id"]), ("gap", first["id"]))
+        self.assertEqual(self.only(self.run_at(3, image_window(3, 1, 0, 180000)))["state"], "verifying")
+        self.assertFalse(self.run_at(4, image_window(4, 1, 0, 150))["cases"])
 
 
 class IndependentInputs(LedgerFixture):

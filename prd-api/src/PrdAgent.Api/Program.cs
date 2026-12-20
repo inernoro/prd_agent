@@ -1978,10 +1978,8 @@ static async Task<IResult> DeepHealth(
     // 这里读取网关已经脱敏的请求日志，只看最近 6 小时内 MAP 三个生图场景的最终状态。
     // 判据用「最新连续失败数」而不是窗口失败总数：故障后成功一次即表示链路已经恢复，
     // CDS 会留下故障/恢复事件；旧失败不会让红灯再挂 6 小时。
-    var visualImageRecentRequests = 0;
-    var visualImageConsecutiveFailures = -1;
     const long visualImageLatencyBudgetMs = 180_000;
-    long visualImageLatestSuccessDurationMs = 0;
+    VisualImageObservation image;
     string visualImageOutcomeOutput;
     string visualImageLatencyOutput;
     try
@@ -1998,23 +1996,21 @@ static async Task<IResult> DeepHealth(
             .Limit(20)
             .Project(x => new { x.Status, x.DurationMs })
             .ToListAsync(cancellationToken);
-        visualImageRecentRequests = outcomes.Count;
-        visualImageConsecutiveFailures = outcomes.TakeWhile(x => x.Status != "succeeded").Count();
-        var latestSuccess = outcomes.FirstOrDefault(x => x.Status == "succeeded");
-        visualImageLatestSuccessDurationMs = Math.Max(0, latestSuccess?.DurationMs ?? 0);
+        image = VisualImageObservation.From(outcomes.Select(x => (x.Status == "succeeded", x.DurationMs)).ToArray());
         visualImageOutcomeOutput = outcomes.Count == 0
             ? $"最近 {faults.WindowMinutes} 分钟没有生图真实调用，无法用真实结果证明链路可用"
-            : visualImageConsecutiveFailures == 0
+            : image.ConsecutiveFailures == 0
                 ? $"最近一笔生图真实调用成功；窗口内采样 {outcomes.Count} 笔"
-                : $"最近连续 {visualImageConsecutiveFailures} 笔生图真实调用失败；详情见网关调用日志";
-        visualImageLatencyOutput = latestSuccess == null
-            ? $"最近 {faults.WindowMinutes} 分钟没有成功的生图调用，无法评估响应耗时"
-            : visualImageLatestSuccessDurationMs <= visualImageLatencyBudgetMs
-                ? $"最近一笔成功生图耗时 {visualImageLatestSuccessDurationMs}ms，处于 180000ms 体验预算内"
-                : $"最近一笔成功生图耗时 {visualImageLatestSuccessDurationMs}ms，超过 180000ms 体验预算；详情见网关调用日志";
+                : $"最近连续 {image.ConsecutiveFailures} 笔生图真实调用失败；详情见网关调用日志";
+        visualImageLatencyOutput = image.DurationMs is null
+            ? $"最近 {faults.WindowMinutes} 分钟缺少最近一笔成功生图的有效耗时，无法评估"
+            : image.DurationMs <= visualImageLatencyBudgetMs
+                ? $"最近一笔成功生图耗时 {image.DurationMs}ms，处于 180000ms 体验预算内"
+                : $"最近一笔成功生图耗时 {image.DurationMs}ms，超过 180000ms 体验预算；详情见网关调用日志";
     }
     catch (Exception ex)
     {
+        image = VisualImageObservation.From(null);
         visualImageOutcomeOutput = $"读取生图真实调用结果失败：{ex.GetType().Name}";
         visualImageLatencyOutput = $"读取生图响应耗时失败：{ex.GetType().Name}";
     }
@@ -2024,7 +2020,7 @@ static async Task<IResult> DeepHealth(
         ["status"] = faultCount == 0 && mongoMs >= 0 && deploymentIdentityFailures == 0
             && visualImageRouteFailures == 0
             && modelCatalogResult.FailureCount == 0
-            && visualImageConsecutiveFailures == 0 ? "pass" : "fail",
+            && image.ConsecutiveFailures == 0 ? "pass" : "fail",
         ["version"] = "1",
         ["serviceId"] = "prd-api",
         ["description"] = "MAP 后端深度自检",
@@ -2265,17 +2261,25 @@ static async Task<IResult> DeepHealth(
                     },
                 },
             },
+            // 两个分母只描述下游可用样本，不注册独立告警。采集失败由 requests 一处报告。
+            ["visual-image:sample-counts"] = new object[]
+            {
+                new { componentId = "visual-image.outcome-samples", componentType = "service",
+                    observedValue = image.OutcomeSamples, observedUnit = "count",
+                    status = image.OutcomeSamples > 0 ? "pass" : "warn", time = now.ToString("o") },
+                new { componentId = "visual-image.latency-samples", componentType = "service",
+                    observedValue = image.LatencySamples, observedUnit = "count",
+                    status = image.LatencySamples > 0 ? "pass" : "warn", time = now.ToString("o") },
+            },
             ["visual-image:recent-outcomes"] = new object[]
             {
                 new Dictionary<string, object?>
                 {
                     ["componentId"] = "visual-image.recent-outcomes",
                     ["componentType"] = "service",
-                    ["observedValue"] = visualImageConsecutiveFailures,
+                    ["observedValue"] = image.ConsecutiveFailures,
                     ["observedUnit"] = "count",
-                    ["status"] = visualImageConsecutiveFailures == 0
-                        ? (visualImageRecentRequests > 0 ? "pass" : "warn")
-                        : "fail",
+                    ["status"] = image.OutcomeStatus,
                     ["time"] = now.ToString("o"),
                     ["output"] = visualImageOutcomeOutput,
                     ["cds:monitor"] = new
@@ -2288,7 +2292,7 @@ static async Task<IResult> DeepHealth(
                         failuresToAlarm = 1,
                         severity = "P0",
                         observeMode = "passive",
-                        sampleComponentId = "visual-image.requests",
+                        sampleComponentId = "visual-image.outcome-samples",
                         environment = "production",
                         publicVisible = true,
                         publicName = "MAP 生图真实调用",
@@ -2301,19 +2305,25 @@ static async Task<IResult> DeepHealth(
                 {
                     ["componentId"] = "visual-image.requests",
                     ["componentType"] = "service",
-                    ["observedValue"] = visualImageRecentRequests,
+                    ["observedValue"] = image.Requests,
                     ["observedUnit"] = "count",
-                    ["status"] = visualImageRecentRequests > 0 ? "pass" : "warn",
+                    ["status"] = image.Requests > 0 ? "pass" : "warn",
                     ["time"] = now.ToString("o"),
-                    ["output"] = visualImageRecentRequests > 0
-                        ? $"最近 {faults.WindowMinutes} 分钟采样到 {visualImageRecentRequests} 笔生图真实调用"
-                        : $"最近 {faults.WindowMinutes} 分钟没有生图真实调用",
+                    ["output"] = image.Requests switch
+                    {
+                        null => "生图调用日志读取失败，无法确认样本量",
+                        0 => $"最近 {faults.WindowMinutes} 分钟没有生图真实调用",
+                        _ => $"最近 {faults.WindowMinutes} 分钟采样到 {image.Requests} 笔生图真实调用",
+                    },
                     ["cds:monitor"] = new
                     {
                         name = "MAP 生图近期真实调用数",
                         field = "observedValue",
                         op = "gt",
                         value = 0,
+                        // 客户流量只能提供观测样本。没有调用时保留上次有效结论，不能据此宣告服务中断或恢复。
+                        observeMode = "passive",
+                        sampleComponentId = "visual-image.requests",
                         intervalSeconds = 21600,
                         failuresToAlarm = 2,
                         severity = "P2",
@@ -2328,11 +2338,11 @@ static async Task<IResult> DeepHealth(
                 {
                     ["componentId"] = "visual-image.latency",
                     ["componentType"] = "service",
-                    ["observedValue"] = visualImageLatestSuccessDurationMs,
+                    ["observedValue"] = image.DurationMs,
                     ["observedUnit"] = "ms",
-                    ["status"] = visualImageLatestSuccessDurationMs == 0
+                    ["status"] = image.DurationMs is null
                         ? "warn"
-                        : visualImageLatestSuccessDurationMs <= visualImageLatencyBudgetMs ? "pass" : "warn",
+                        : image.DurationMs <= visualImageLatencyBudgetMs ? "pass" : "warn",
                     ["time"] = now.ToString("o"),
                     ["output"] = visualImageLatencyOutput,
                     ["cds:monitor"] = new
@@ -2345,7 +2355,7 @@ static async Task<IResult> DeepHealth(
                         failuresToAlarm = 1,
                         severity = "P1",
                         observeMode = "passive",
-                        sampleComponentId = "visual-image.requests",
+                        sampleComponentId = "visual-image.latency-samples",
                         environment = "production",
                         publicVisible = true,
                         publicName = "MAP 生图响应耗时",
@@ -2506,3 +2516,19 @@ static string? ShortCommit(string? commit)
 
 // 使 Program 类可被测试项目访问（用于 WebApplicationFactory<Program>）
 public partial class Program { }
+
+// 日志按时间从新到旧。null 表示未读到日志，空数组表示读到了一个没有已结束请求的窗口。
+internal sealed record VisualImageObservation(int? Requests, int? ConsecutiveFailures, long? DurationMs)
+{
+    public int OutcomeSamples => Requests ?? 0;
+    public int LatencySamples => DurationMs.HasValue ? 1 : 0;
+    public string OutcomeStatus => OutcomeSamples == 0 ? "warn" : ConsecutiveFailures == 0 ? "pass" : "fail";
+
+    public static VisualImageObservation From((bool Success, long? DurationMs)[]? newestFirst)
+    {
+        if (newestFirst is null) return new(null, null, null);
+        var latest = newestFirst.FirstOrDefault(item => item.Success).DurationMs;
+        return new(newestFirst.Length, newestFirst.TakeWhile(item => !item.Success).Count(),
+            latest is > 0 ? latest : null);
+    }
+}

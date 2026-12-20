@@ -24,7 +24,7 @@ BOARD = "model-leaderboard.staleness"
 INSPECTION = "inspection.freshness."
 IMAGE = "visual-image."
 LIVE = "production"
-EXTRA = (CATALOG, BOARD, IMAGE + "default-route", IMAGE + "recent-outcomes", IMAGE + "latency")
+EXTRA = (CATALOG, BOARD, IMAGE + "default-route", IMAGE + "recent-outcomes", IMAGE + "latency", IMAGE + "requests")
 ID = re.compile(r"[a-zA-Z0-9_.:@-]{1,160}")
 BOARDS = ("agent", "code", "text", "vision", "search", "document", "text-to-image", "image-edit",
           "text-to-video", "image-to-video", "video-edit")
@@ -175,7 +175,17 @@ def map_health(doc):
                 metric["selectors"] = number(check.get("targetCount"))
             if key == BOARD:
                 metric.update(board_health(check))
+            if key == IMAGE + "latency":
+                rule = check.get("cds:monitor")
+                if isinstance(rule, dict) and rule.get("op") == "lte" and rule.get("field") == "observedValue":
+                    metric["limit"] = number(rule.get("value"))
             facts[key] = metric
+    # Legacy MAP exposes -1 failed results and 0 requests when its log query throws.
+    # The observation failed. No customer result or recovery was measured.
+    outcomes = facts.get(IMAGE + "recent-outcomes")
+    if outcomes and outcomes["value"] == -1:
+        outcomes.update(value=None, status="warn")
+        facts[IMAGE + "requests"] = dict(at=outcomes["at"], value=None, status="warn")
     if not facts:
         raise ValueError
     return facts
