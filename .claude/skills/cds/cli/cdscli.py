@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.20"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.21"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -899,6 +899,19 @@ def _design_scope_available(body: dict[str, Any], scope: str) -> bool:
     return scope == "read" or body["permissions"].get("write" if scope == "publish" else "feedback") is True
 
 
+def _design_role_receipt(intake: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """只回显服务端的角色。旧实例没有角色时，不从发布权限或凭据名称推断。"""
+    actor = intake.get("actor")
+    check = "用 design control <稿件编号> 核对当前指派和下一步。"
+    if isinstance(actor, dict):
+        for kind, role in (("design-agent", "设计智能体"), ("impl-agent", "实现智能体"),
+                           ("person", "成员"), ("agent", "待核对角色")):
+            if actor.get("kind") == kind and actor.get("role") == role:
+                note = "当前角色待核对。" if kind == "agent" else f"当前角色为{role}。"
+                return {"actor": {"kind": kind, "role": role}}, note + check
+    return {}, "接入清单未确认角色。" + check
+
+
 def _fail_setup_check(checks: list[dict[str, Any]], stage: str, reason: str, action: str, **diagnostics: Any) -> None:
     checks.append({"stage": stage, "passed": False, "reason": reason, "nextStep": action, **diagnostics})
     if _HUMAN:
@@ -1152,10 +1165,11 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
         if not isinstance(resolved, dict) or resolved.get("id") != project:
             fail("access", "target_mismatch", "服务端返回的项目与目标不一致，停止当前操作。")
     checks.append({"stage": "access", "passed": True, "status": status})
+    actor, guidance = _design_role_receipt(body) if design_access else ({}, "")
     ok({"connected": True, "host": expected_host, "projectId": project or None,
         "scope": f"design-{design_access}" if design_access else "project" if project else "system-read", "checks": checks,
-        **({"credential": credential} if design_access else {})},
-       note="接入自检通过。设计稿是否发布以实际提交回执为准。" if design_access
+        **({"credential": credential, **actor} if design_access else {})},
+       note="接入自检通过。" + guidance + "设计稿是否发布以实际提交回执为准。" if design_access
        else "接入自检通过；只证明当前目标的只读访问，业务执行仍需独立验收。")
 
 
@@ -8154,8 +8168,9 @@ def cmd_connect(args: argparse.Namespace) -> None:
             if check_status == 200 and _design_intake_matches(intake, project_id):
                 if _design_scope_available(intake, design_access):
                     _restore_auth_env(previous)
-                    ok({"projectId": project_id, "scope": design_scope, "reused": True},
-                       note="已复用当前项目的设计权限。")
+                    actor, guidance = _design_role_receipt(intake)
+                    ok({"projectId": project_id, "scope": design_scope, "reused": True, **actor},
+                       note="已复用当前项目的设计权限。" + guidance)
                     return
             elif check_status not in (401, 403, 404):
                 _restore_auth_env(previous)
@@ -8430,13 +8445,15 @@ def cmd_connect(args: argparse.Namespace) -> None:
                 + ("，一次性授权已换成项目级授权" if outcome["adopted"] else ""))
         return
 
+    actor, guidance = _design_role_receipt(_verify_body) if design_access else ({}, "")
     ok({
         "host": host,
         "projectId": resolved_project_id or None,
         "scope": auth_scope,
         "credentialsPath": credentials_path,
         "approvalUrl": approval_url,
-    }, note="CDS 接入完成；未修改 shell 配置或系统环境变量")
+        **actor,
+    }, note="CDS 接入完成；未修改 shell 配置或系统环境变量" + ("。" + guidance if guidance else ""))
 
 
 def cmd_init(args: argparse.Namespace) -> None:
