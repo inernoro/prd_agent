@@ -886,9 +886,13 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
     };
   }
 
-  function statsFor(project: Project, projectBranches?: readonly BranchEntry[]): ProjectStats {
-    const branches = project.kind === 'shared-service' ? []
+  function previewBranchesFor(project: Project, projectBranches?: readonly BranchEntry[]) {
+    return project.kind === 'shared-service' ? []
       : (projectBranches ?? stateService.getBranchesForProject(project.id)).filter(branch => !branch.archive);
+  }
+
+  function statsFor(project: Project, projectBranches?: readonly BranchEntry[]): ProjectStats {
+    const branches = previewBranchesFor(project, projectBranches);
     let runningBranchCount = 0;
     let appServiceCount = 0;
     let runningServiceCount = 0;
@@ -1921,6 +1925,24 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
         });
         return;
       }
+      // 保留原项目详情的权限检查和旧客户端协议。页头只读列表需要的字段，
+      // 不组装环境变量、图标、服务明细、仓库共享关系或全站用量。
+      const branchPreview = req.query.view === 'branch-list' && config ? {
+        mode: stateService.getPreviewModeFor(project.id),
+        address: {
+          workerPort: config.workerPort, mainDomain: config.mainDomain,
+          previewDomain: config.previewDomain || config.rootDomains?.[0],
+        },
+      } : undefined;
+      if (req.query.view === 'branch-list' && req.query.projection === 'header') {
+        const { id, slug, name, aliasName, gitDefaultBranch, defaultBranch, cloneStatus, resourceChipDisplay } = project;
+        res.json({
+          id, slug, name, aliasName, gitDefaultBranch, defaultBranch, cloneStatus, resourceChipDisplay, branchPreview,
+          cloneError: hasOwnerAccess(req, id) ? project.cloneError : undefined,
+          branchCount: previewBranchesFor(project).length,
+        });
+        return;
+      }
       const summary = maskProjectSummary(req, toSummary(project, statsFor(project), resourceUsageLookup().get(project.id) || null));
       summary.repoSharing = repoSharingFor(req, project);
       // CDS-CLI-007 / #551 (a)：识别"半成品"项目（cloneStatus=error 或 git
@@ -1951,15 +1973,6 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
             : 'CDS 仍未配置 reposBase，请先在 .cds.env 设置 CDS_REPOS_BASE 后重试。',
         };
       }
-      // Same project guard as the two legacy reads. Only the address fields
-      // exposed by GET /config?view=preview-address belong in the card view.
-      const branchPreview = req.query.view === 'branch-list' && config ? {
-        mode: stateService.getPreviewModeFor(project.id),
-        address: {
-          workerPort: config.workerPort, mainDomain: config.mainDomain,
-          previewDomain: config.previewDomain || config.rootDomains?.[0],
-        },
-      } : undefined;
       res.json({ ...summary, ...(recovery ? { recovery } : {}), ...(branchPreview ? { branchPreview } : {}) });
     } catch (err) {
       const msg = (err as Error)?.message || String(err);

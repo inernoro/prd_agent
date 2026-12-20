@@ -57,6 +57,11 @@ export function planArtifactConflict(previous: ArtifactAdmission, result: Artifa
       suggestedAction: message.action + '修复后重新部署。', evidenceRefs: receipt ? [receipt] : [], serviceId: result.profileIds?.[0] } };
   }
   const delay = wake ? MINUTE : DELAYS[Math.min(checks - 1, DELAYS.length - 1)];
-  return { wait: { since, checks, nextAt: Math.min(now + delay, building || wake ? deadline : until),
+  // Keep the deadline on the same watchdog cadence. Adding the elapsed time
+  // of a comparison to every due tick can cost a whole extra polling period.
+  // A receipt gets its own wake. After a long pause never replay missed checks.
+  const scheduled = !wake && prior && !prior.receipt && prior.nextAt <= now
+    && prior.nextAt + delay >= now + MINUTE ? prior.nextAt + delay : now + delay;
+  return { wait: { since, checks, nextAt: Math.min(scheduled, building || wake ? deadline : until),
     receipt: receipt || prior?.receipt }, wake };
 }

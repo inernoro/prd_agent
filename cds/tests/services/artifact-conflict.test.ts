@@ -13,6 +13,39 @@ const blocked: ArtifactAdmission = { ...initial, executorId: 'local', reason: 'r
 const options = { now: 1, deadline: ARTIFACT_WAIT_LIMIT, immutable: false, building: false };
 
 describe('相同部署的镜像冲突退避与终止', () => {
+  it('以前一次到期时间推进，毫秒级核验耗时不会吞掉第六分钟的复查', () => {
+    // Real-clock replay. The sixth tick arrived at 360395 ms. The second
+    // inspection had reported at 120395 ms, before finishing CI diagnosis.
+    let previous = initial;
+    const rounds: number[] = [];
+    for (const tick of [0, 60388, 120389, 180391, 240391, 300394, 360395, 420395, 480406,
+      540407, 600411, 660411, 720413, 780414, 840418, 900418]) {
+      if ((previous.conflictWait?.nextAt ?? 0) > tick) continue;
+      const now = tick + (tick ? 19 : 111);
+      const plan = planArtifactConflict(previous, blocked, { ...options, now });
+      rounds.push(tick);
+      if (plan.failure) break;
+      previous = { ...blocked, conflictWait: plan.wait };
+    }
+    expect(rounds).toEqual([0, 120389, 360395, 900418]);
+    expect(previous.conflictWait?.since).toBe(111);
+  });
+  it('重启、长时间排队和提前唤醒不连续追补旧时点，仍遵守本次部署的截止时间', () => {
+    const first = planArtifactConflict(initial, blocked, options);
+    const prior = { ...blocked, conflictWait: first.wait };
+    for (const now of [200, 300002, 600000]) {
+      const next = planArtifactConflict(prior, blocked, { ...options, now });
+      expect(next.wait?.nextAt).toBe(now + 240000);
+    }
+    expect(planArtifactConflict(prior, blocked, { ...options, now: 180001 }).wait?.nextAt).toBe(360001);
+    const receiptAt = 121002;
+    const fresh = planArtifactConflict(prior, blocked, { ...options, now: receiptAt, receipt });
+    expect(fresh.wait?.nextAt).toBe(receiptAt + 60000);
+    expect(fresh.wake).toBe(receipt);
+    const last = planArtifactConflict(prior, blocked, { ...options, now: 899000 });
+    expect(last.wait?.nextAt).toBe(900001);
+    expect(planArtifactConflict(prior, blocked, { ...options, now: 900001 }).failure?.code).toBe('deployment.artifact_conflict');
+  });
   it.each(['revision-mismatch', 'platform-mismatch'] as const)('六小时的 354 次调度遇到 %s 最多核验四次，旧执行器同样受限', reason => {
     let previous = initial, count = 0, finished = 0;
     for (let i = 0; i < 354; i++) {

@@ -26,7 +26,7 @@ describe('首屏并行预取', () => {
       const urls = (query: string) => hints('/design', 'cds.example.org', flags, query).slice(2).map(link => link.href);
       const library = urls('?project=app-main');
       const picker = apiUrl('/api/projects?view=workspace-picker');
-      expect(library).toEqual([picker, apiUrl('/api/projects/app-main/design?view=summary&projection=library')]);
+      expect(library).toEqual([picker, apiUrl('/api/projects/app-main/design?view=summary&projection=library&acceptance=detail')]);
       for (const q of ['', '?project=app%2Fteam', '?project=..', '?project=a&project=b', '?project=__proto__',
         ...['board=abc', 'brief=k', 'framework=id', 'design=x', 'full=1', 'mode=canvas', 'view=frameworks', 'view=ways']
           .map(key => '?project=app-main&' + key)]) expect(urls(q)).toEqual([picker]);
@@ -47,23 +47,24 @@ describe('首屏并行预取', () => {
     })));
   });
 
-  it('只为当前文档中的标准项目分支预取两项核心数据，沿用当前实例与用户凭据', () => {
-    const id = '123abc456def';
-    for (const flags of [{}, { __CDS_PREVIEW_INSTANCE__: true }]) {
+  it.each(['123abc456def', 'default', 'legacy-project', 'a-2-team', 'x-' + 'y'.repeat(48)])(
+    '为分支入口 %s 同时取回项目和卡片，沿用当前实例与用户凭据', id => {
+    for (const flags of [{}, { __CDS_PREVIEW_INSTANCE__: true }, { __CDS_SAME_ORIGIN_API__: true }]) {
       const links = hints('/branches/' + id, 'cds.example.org', flags);
       expect(links.slice(2)).toEqual([
-        '/api/projects/' + id + '?view=branch-list',
+        '/api/projects/' + id + '?view=branch-list&projection=header',
         '/api/branches?project=' + id + '&view=cards&live=false&fresh=0',
       ].map(path => ({ rel: 'preload', as: 'fetch', crossOrigin: 'use-credentials', href: apiUrl(path) })));
     }
-    const legacy = hints('/branches/legacy-project', 'cds.example.org');
-    expect(legacy.slice(2).map(item => item.href)).toEqual([apiUrl('/api/branches?project=legacy-project&view=cards&live=false&fresh=0')]);
-    for (const name of ['bad%2Fid', '__proto__', 'access-requests', 'a%3Fx', 'bad--id', 'bad-', 'x-' + 'y'.repeat(49)]) {
+    expect(hints('/branches/' + id, 'cds.example.org', { navigator: { connection: { saveData: true } } })).toHaveLength(2);
+  });
+
+  it('分支入口不将保留段、编码路径或超长名称用于项目预取', () => {
+    for (const name of ['bad%2Fid', '__proto__', 'access-requests', 'a%3Fx', 'bad--id', 'bad-', 'x-' + 'y'.repeat(49),
+      'team', 't%2de-am', 'team-%2e%2e', '-bad', 'team.a-b', 'team-B']) {
       expect(hints('/branches/' + name, 'cds.example.org')).toHaveLength(2);
     }
-    for (const name of ['legacy-project', id]) {
-      expect(hints('/branches/' + name, 'cds.example.org', { navigator: { connection: { saveData: true } } })).toHaveLength(2);
-    }
+    expect(hints('/branches/a/b-c', 'cds.example.org')).toHaveLength(0);
   });
 
   it.each(['/', '/login', '/auth/sso', '/s/hello', '/branches/a/extra', '/project-list-other'])(

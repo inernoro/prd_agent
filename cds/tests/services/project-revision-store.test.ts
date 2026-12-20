@@ -69,7 +69,7 @@ describe('Mongo 项目历史流式读取', () => {
       }, { projection: { 'assets.base64': 0 } });
       expect(seen).toEqual(rows.filter(r => through === undefined || r.revision <= through).map(r => r.revision));
       expect(cursor.sort).toHaveBeenCalledWith({ revision: 1 });
-      expect(cursor.batchSize).toHaveBeenCalledWith(32);
+      expect(cursor.batchSize).toHaveBeenCalledWith(2048);
       expect(cursor.toArray).not.toHaveBeenCalled();
       expect(closed).toBe(true);
       closed = false;

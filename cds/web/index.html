@@ -54,20 +54,15 @@
           if (project && /^[a-z0-9][a-z0-9-]{0,62}$/.test(project) && query.getAll('project').length === 1 &&
               !['design', 'board', 'brief', 'framework', 'full'].some(function (key) { return query.has(key); }) &&
               query.get('mode') !== 'canvas' && (!query.get('view') || query.get('view') === 'library')) {
-            endpoints.push('/api/projects/' + project + '/design?view=summary&projection=library');
+            endpoints.push('/api/projects/' + project + '/design?view=summary&projection=library&acceptance=detail');
           }
         }
-        var branch = /^\/branches\/([a-f0-9]{12}|default)\/?$/.exec(location.pathname);
-        if (branch && !saveData) {
-          endpoints.push('/api/projects/' + branch[1] + '?view=branch-list',
+        // 旧项目也要等项目和卡片两项读取结束才能展示。仅接收原始路径中
+        // 一个完整的项目标识，不解码、不接收保留名称或额外路径段。
+        var branch = /^\/branches\/([a-f0-9]{12}|default|[a-z0-9]+(?:-[a-z0-9]+)+)\/?$/.exec(location.pathname);
+        if (!saveData && branch && branch[1].length <= 50 && branch[1] !== 'access-requests') {
+          endpoints.push('/api/projects/' + branch[1] + '?view=branch-list&projection=header',
             '/api/branches?project=' + branch[1] + '&view=cards&live=false&fresh=0');
-        } else if (!saveData) {
-          // Older installations also use hyphenated project slugs. Keep these
-          // in the project query, never interpolate them into an API route.
-          var legacy = /^\/branches\/([a-z0-9]+(?:-[a-z0-9]+)+)\/?$/.exec(location.pathname);
-          if (legacy && legacy[1].length <= 50 && legacy[1] !== 'access-requests') {
-            endpoints.push('/api/branches?project=' + legacy[1] + '&view=cards&live=false&fresh=0');
-          }
         }
         endpoints.forEach(function (endpoint) {
           var hint = document.createElement('link');

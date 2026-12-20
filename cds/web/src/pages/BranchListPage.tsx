@@ -714,6 +714,14 @@ export function createBranchResourceLookup(
   };
 }
 
+// 卡片只用构建配置筛选失败服务和错误文案。健康卡片不依赖整套配置，避免
+// 每次配置晚到都重绘全部卡片。额外服务仍交给原来的判定处理。
+export function cardProfileFilter(branch: Pick<BranchSummary, 'services'>, ids: ReadonlySet<string> | null) {
+  return ids && Object.values(branch.services || {}).some(service =>
+    (service.status === 'error' || service.errorMessage) && !ids.has(service.profileId),
+  ) ? ids : null;
+}
+
 function estimatedNewContainers(branch: BranchSummary): number {
   if (branch.status === 'running') return 0;
   const knownServices = serviceCount(branch);
@@ -2162,7 +2170,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     pendingSnapshots.current.add(snapshot);
     try {
       const [projectResult, branchesResult] = await Promise.allSettled([
-        apiRequest<ProjectSummary>(`/api/projects/${encodeURIComponent(projectId)}`),
+        apiRequest<ProjectSummary>(`/api/projects/${encodeURIComponent(projectId)}?view=branch-list&projection=header`),
         apiRequest<BranchesResponse>(`/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=false`),
       ]);
       const unavailable = projectResult.status === 'rejected' ? projectUnavailable(projectResult.reason) : null;
@@ -2300,7 +2308,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       const profilesUrl = `/api/build-profiles?project=${encodeURIComponent(projectId)}`;
       let cardsSnapshot: string | undefined;
       const [projectResult, branchesResult] = await Promise.allSettled([
-        apiRequest<ProjectSummary>(`/api/projects/${encodeURIComponent(projectId)}?view=branch-list`),
+        apiRequest<ProjectSummary>(`/api/projects/${encodeURIComponent(projectId)}?view=branch-list&projection=header`),
         apiRequest<BranchesResponse>(branchUrl, {
           onSuccessHeaders(headers) { cardsSnapshot = headers.get('x-cds-cards-snapshot') ?? undefined; },
         }),
@@ -4401,7 +4409,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           activityEvents={aiActivityByBranch.get(branch.id) || EMPTY_ACTIVITY}
           capacityWarning={state.status === 'ok' ? capacityMessage(state.capacity, [branch]) : ''}
           activeTagFilter={activeTagFilter}
-          projectProfileIds={projectProfileIds}
+          projectProfileIds={cardProfileFilter(branch, projectProfileIds)}
           handlers={cardHandlers}
           groupMenu={groupMenu}
           currentGroupId={groupedView ? groupedBranches.assignment.get(branch.id)?.groupId ?? null : null}
@@ -5041,15 +5049,19 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
             said wasn't useful. Daily flow: focus the input, see all branches,
             type a few characters, click a row OR press Enter to preview. */}
         <div key={projectId} className={masterRailOpen ? 'cds-branch-master-rail' : undefined}>
-        {state.status === 'ok' && masterRailOpen ? (
-          <div
-            data-testid="master-rail-search-dock"
-            data-keep-drawer-open
-            className="cds-master-rail-search-dock"
-          >
-            {renderBranchSearchBox('rail')}
-          </div>
-        ) : null}
+        {/* 保持列表的前置兄弟节点稳定。直接在网格前插拔搜索栏会使所有后续卡片的
+            兄弟选择器失效。contents 不建立滚动容器，搜索栏仍然吸附到 main。 */}
+        <div className="contents">
+          {state.status === 'ok' && masterRailOpen ? (
+            <div
+              data-testid="master-rail-search-dock"
+              data-keep-drawer-open
+              className="cds-master-rail-search-dock"
+            >
+              {renderBranchSearchBox('rail')}
+            </div>
+          ) : null}
+        </div>
         {state.status === 'loading' ? <BranchListSkeleton /> : null}
         {state.status === 'unavailable' ? (
           <div className="mt-6 rounded-lg border border-border bg-card p-6" role="status">
