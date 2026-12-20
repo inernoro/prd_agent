@@ -41,13 +41,17 @@ it('报告首次打开时通过、风险和失败标记均不遮住视频，旧�
   try {
     const page = await browser.newPage({ viewport: { width: 940, height: 645 } });
     await page.route('**/*', route => route.abort());
-    const older = versions[2].replace('name="map-acceptance-reader" content="4"', 'name="map-acceptance-reader" content="2"')
+    const older = versions[2].replace('name="map-acceptance-reader" content="5"', 'name="map-acceptance-reader" content="4"')
       .replace(/^ +aside:.*(?:is-risk|white-space:nowrap).*$/gm, '');
     for (const [index, pageHtml] of [...versions, prepareReportHtml(older, compat)].entries()) {
       await page.setContent(pageHtml);
       const last = page.locator('.evidence-nav a').last();
       expect((await last.getAttribute('class')) ?? '').toContain(['', 'is-risk', 'is-fail', 'is-fail'][index]);
       expect(await last.locator('.nav-time').textContent()).toBe('14:00');
+      for (const selector of ['.evidence-nav img', '#evidence-gallery .evidence-card img']) {
+        expect(await page.locator(selector).evaluateAll(imgs => imgs.map(img => img.getAttribute('loading'))))
+          .toEqual(['eager', 'eager', 'eager', 'eager', 'lazy']);
+      }
       for (const width of [641, 839, 840, 940, 1014, 1199]) {
         await page.setViewportSize({ width, height: 645 });
         const info = await page.evaluate(async () => {
@@ -66,7 +70,7 @@ it('报告首次打开时通过、风险和失败标记均不遮住视频，旧�
         expect(info.inside).toBe(true);
       }
       if (index === 1) {
-        for (const width of [320, 375, 390, 430, 940, 1366]) {
+        for (const width of [308, 320, 348, 375, 390, 430, 940, 1366]) {
           await page.setViewportSize({ width, height: 720 });
           const link = page.locator('.reader-index-link');
           const directory = page.locator('#reader-recordings');

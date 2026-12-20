@@ -218,6 +218,8 @@ async function auditEvidenceCards(frame) {
       const figure = frame.locator(`#reportBody .figure-anchor[id=${JSON.stringify(id)}] + figure.shot`);
       if (targets.has(id) || await figure.count() !== 1) throw new Error('图卡和正文锚点无法唯一对应');
       targets.add(id);
+      // 长报告中的缩略图滚动到附近才加载，仍逐张等到解码后再比对正文。
+      await card.scrollIntoViewIfNeeded({ timeout: settleTimeoutMs });
       const thumbnailSource = await readEvidenceImageSource(card.locator('img'), '证据缩略图');
       await clickEvidenceLink(card);
       await waitForEvidenceAnchor(frame, id);
@@ -249,6 +251,7 @@ async function auditStage(frame) {
     const link = links.nth(index);
     const label = (await link.getAttribute('href')) || `第 ${index + 1} 张`;
     try {
+      await link.scrollIntoViewIfNeeded({ timeout: settleTimeoutMs });
       const expected = await readEvidenceImageSource(link.locator('img'), '导航缩略图');
       await clickEvidenceLink(link);
       if (await readEvidenceImageSource(image, '首屏大图') !== expected) throw new Error('首屏大图没有换成这一张');

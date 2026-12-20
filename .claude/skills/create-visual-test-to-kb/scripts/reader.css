@@ -106,7 +106,7 @@
   .lb-bar [data-lb-close] { grid-area:close }
   .lb-bar button { min-width:44px; min-height:44px; white-space:nowrap; padding:5px 9px }
 }
-@media screen and (max-width:358px) {
+@media screen and (max-width:303px) {
   .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-expanded) .vw-vhead { display:grid }
 }
 @media screen and (max-height:240px) {
@@ -230,7 +230,7 @@
 }
 .viewer[data-stage-mode="image"] .vw-video-shell > [data-vw-detail] { display:none }
 /* 验收中心在 375 × 812 时内页只有 363 × 598。先给字幕、播放条和局部各留一行。 */
-@media screen and (min-width:359px) and (max-width:640px) and (orientation:portrait) and (max-height:calc(82vw + 390px)) {
+@media screen and (min-width:304px) and (max-width:640px) and (orientation:portrait) and (max-height:calc(82vw + 390px)) {
   .viewer[data-stage-mode="video"] .vw-video-shell[data-narrow-detail]:not(.is-expanded):not(.is-pinned) .vw-stage-deck {
     height:clamp(240px,calc(100dvh - 332px),min(82vw,520px))
   }
@@ -241,4 +241,50 @@
   .vw-video-shell[data-narrow-detail] > [data-vw-detail] canvas {
     height:clamp(116px,calc(100dvh - min(82vw,520px) - 218px),238px)
   }
+}
+
+/* 320 像素的手机中，嵌入区最窄约 308 像素。总数已在首行，给倍速和放大按钮留足点按空间。 */
+@media screen and (min-width:304px) and (max-width:358px) {
+  .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-expanded) .vw-vhead {
+    display:flex; flex-wrap:nowrap; padding-inline:2px; gap:1px
+  }
+  .viewer.has-video .vw-mode-btn { padding-inline:1px; white-space:nowrap }
+  .viewer.has-video .vw-mode-tabs small { display:none }
+  .viewer.has-video .vw-vtools button { padding-inline:1px; white-space:nowrap }
+  .side-controls .reader-verdict { text-wrap:balance; word-break:keep-all }
+}
+/* 内页低到 426px 时，全景和细节各分一半剩余高度。来源行仍可在文字稿查看。 */
+@media screen and (max-width:640px) and (orientation:portrait) and (max-height:571px) {
+  .viewer[data-stage-mode="video"] .vw-video-shell[data-full-recording]:not(.is-expanded):not(.is-pinned) .vw-stage-deck {
+    height:clamp(210px,calc(100dvh - 218px),min(82vw,520px))
+  }
+  .viewer[data-stage-mode="video"] [data-narrow-detail]:not(.is-pinned):not(.is-natural) video:not([data-footage]):not(:fullscreen) {
+    object-view-box:inset(0)
+  }
+  .viewer[data-stage-mode="video"] .vw-video-shell[data-narrow-detail]:not(.is-expanded):not(.is-pinned) .vw-stage-deck {
+    min-height:0; height:clamp(155px,calc(50dvh - 29px),min(82vw,520px))
+  }
+  .viewer[data-stage-mode="video"] .vw-video-shell[data-narrow-detail]:not(.is-expanded):not(.is-pinned) .vw-pinned-sub[data-frame-label]:not([hidden]) {
+    height:43px; line-height:1.24; padding:1px 7px
+  }
+  [data-narrow-detail]:not(.is-pinned):not(.is-expanded) .vw-pinned-sub[data-frame-label]::after { display:none }
+  .vw-video-shell[data-narrow-detail] > [data-vw-detail] { padding-bottom:2px; line-height:17px }
+  .vw-video-shell[data-narrow-detail] > [data-vw-detail] canvas {
+    height:clamp(72px,calc(50dvh - 141px),116px)
+  }
+}
+
+/* 竖屏录像只需完整画面和同步字幕。横竖同片时，进入竖屏章节也给足高度。 */
+@media screen and (max-width:640px) and (orientation:portrait) {
+  #report-navigation:has(.reader-verdict) { padding-block:1px }
+  .viewer.has-video { margin-top:1px }
+  .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-expanded) .vw-vhead { padding-block:0 }
+  .viewer.has-video .vw-mode-tabs { padding-block:0 }
+  .viewer[data-stage-mode="video"] .vw-video-shell[data-portrait-recording]:not(.is-expanded):not(.is-pinned) .vw-stage-deck {
+    height:clamp(195px,calc(100dvh - 161px),228vw)
+  }
+  .viewer[data-stage-mode="video"] .vw-video-shell[data-portrait-recording]:not(.is-expanded):not(.is-pinned) .vw-pinned-sub[data-burned-in]:not([hidden]) {
+    height:56px; padding:1px 7px; line-height:1.18
+  }
+  [data-portrait-recording]:not(.is-pinned):not(.is-natural) .vw-pinned-sub[data-frame-label]::after { margin-top:1px }
 }

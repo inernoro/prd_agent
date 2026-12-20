@@ -2844,6 +2844,7 @@ def _normalize_video_subtitles(video_subtitles, video_chapters, manifest):
             item["gutterPct"] = max(0, round(50 * (1 - fit * box[2] / 1440), 8))
             item["padY"] = max(0, (900 - fit * box[3]) / 2 - 2) if item["fullPage"] else 0
             if item["fullPage"]:
+                item["portrait"] = box[3] > box[2]
                 focus = shot
                 if not focus and type(raw.get("session")) is int and type(raw.get("stepNo")) is int:
                     focus = focus_by_step.get((raw["session"], raw["stepNo"]))
@@ -3039,8 +3040,10 @@ def build_interactive_html(
         if not raw_src:
             raise RuntimeError(f"交互报告证据关系门禁未通过：{anchor} 缺少最终图片地址")
         src = html.escape(raw_src, quote=True)
-        thumb = f'<img src="{src}" alt="{cap}" loading="eager" decoding="async"/>'
-        nav_thumb = f'<img class="nav-thumb" src="{src}" alt="{cap}" loading="eager" decoding="async"/>'
+        # 两列共用前四张。其余图片靠近视口时再取，避免打开长报告就请求每一张原图。
+        loading = "eager" if len(stage_shots) < 4 else "lazy"
+        thumb = f'<img src="{src}" alt="{cap}" loading="{loading}" decoding="async"/>'
+        nav_thumb = f'<img class="nav-thumb" src="{src}" alt="{cap}" loading="{loading}" decoding="async"/>'
         warnings = " ".join(str(w) for w in (shot.get("warnings") or []))
         severity = problem_anchors.get(anchor) or _severity_from_text(warnings)
         status_class = _severity_class(severity)
@@ -3144,10 +3147,15 @@ def build_interactive_html(
             recorded = [cue for cue in normalized_subtitles if "gutterPct" in cue]
             if all(cue.get("fullPage") for cue in recorded):
                 framed_attr += f' data-full-recording data-frame-at="{recorded[0]["startSec"]}"'
-                if all(cue["gutterPct"] > 18.75 for cue in recorded):
+                portrait = recorded[0]["portrait"]
+                if portrait:
                     framed_attr += " data-portrait-recording"
-                if recorded[0].get("desktop"):
+                if any(cue.get("desktop") for cue in recorded):
                     framed_attr += " data-narrow-detail"
+                # 按设备分章的同一条实录，在进入另一类画幅后再验一次首屏。
+                other = next((c for c in recorded if c["portrait"] != portrait), None)
+                if other:
+                    framed_attr += f' data-switch-at="{other["startSec"]}"'
         cc_button = "" if burned_in else (
             '<button type="button" class="active" data-vw-video-only data-vw-cc aria-pressed="true">字幕：开</button>'
         )
@@ -3716,7 +3724,7 @@ def build_interactive_html(
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <meta name="map-acceptance-template" content="interactive-html-v2"/>
-<meta name="map-acceptance-reader" content="4"/>
+<meta name="map-acceptance-reader" content="5"/>
 <title>{html.escape(title)}</title>
 <style>{_REPORT_CSS}
 {ledger_css}
@@ -4293,7 +4301,7 @@ def build_interactive_html(
       Array.prototype.slice.call(accVideo.textTracks||[]).forEach(function(tr){{try{{tr.mode='hidden';}}catch(e){{}}}});
       // 窄屏读实录时复用同一字幕与设备信息。只去掉制作时的左右补边，原尺寸和原生全屏保留全帧。
       var framed=videoShell.hasAttribute('data-walkthrough');
-      var visibleFrame=null;
+      var visibleFrame=null, firstPortrait=videoShell.hasAttribute('data-portrait-recording');
       {(Path(_SCRIPT_DIR) / "reader-detail.js").read_text(encoding="utf-8")}
       var syncDetail=videoShell.hasAttribute('data-full-recording') && subtitleCues.some(function(c){{return !!(c.phone||c.desktop);}})
         ? createPlaybackDetail(accVideo,videoShell) : null;
@@ -4306,6 +4314,10 @@ def build_interactive_html(
         var active=cue&&cue.frameLabel&&accVideo.videoWidth===1440&&accVideo.videoHeight===1080;
         accVideo.toggleAttribute('data-footage',!!active);
         accVideo.toggleAttribute('data-full-page',!!(active && cue.fullPage));
+        if(videoShell.hasAttribute('data-switch-at')){{
+          if(active && cue.fullPage)videoShell.toggleAttribute('data-portrait-recording',cue.portrait);
+          else if(t<Number(videoShell.dataset.frameAt))videoShell.toggleAttribute('data-portrait-recording',firstPortrait);
+        }}
         if(active){{
           var edge=Math.max(0,cue.gutterPct-0.15);
           var y=cue.padY||0;
@@ -4491,8 +4503,9 @@ def build_interactive_html(
         if (!caption.height || deck.top >= window.innerHeight || deck.bottom <= 0) return;
         var nav = document.getElementById('report-navigation');
         var top = Math.max(0,nav ? nav.getBoundingClientRect().bottom : 0);
-        var above = Math.floor(Math.min(deck.top,caption.top) - top - 6);
-        var below = Math.ceil(Math.max(deck.bottom,caption.bottom) - window.innerHeight + 6);
+        // 字幕贴近下沿但已完整可见时，按播放不应为补留白而移动整个页面。
+        var above = Math.floor(Math.min(deck.top,caption.top) - top);
+        var below = Math.ceil(Math.max(deck.bottom,caption.bottom) - window.innerHeight);
         if (above >= 0 && below <= 0) return;
         window.scrollBy({{
           top: Math.min(above,below > 0 ? below : 0),

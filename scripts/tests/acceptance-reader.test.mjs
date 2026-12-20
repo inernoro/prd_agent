@@ -25,11 +25,14 @@ for n, (w,h) in enumerate(sizes, 1):
     src = f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><rect width="100%" height="100%" fill="green"/></svg>'
     url = 'data:image/svg+xml;base64,' + base64.b64encode(src.encode()).decode()
     sources['fig-' + name] = url
-    shots.append(dict(name=name, caption=cap, warnings=[]))
+    shots.append(dict(name=name, caption=cap, warnings=[], marks=[dict(x=.61,y=.7,w=.27,h=.2)]))
     evidence.append(ar._with_figure_anchor(name, f"![{cap}]({url})"))
-desktop = sys.argv[1] == 'desktop'
-cues = [dict(text='核对窗口内的完整操作', phase='intent', startSec=.5, endSec=3, burnedIn=True,
-             coverage='full', sourceStartSec=0, device=sys.argv[1], sourceSize=[1220,768] if desktop else [375,812])]
+desktop = sys.argv[1] != 'mobile'
+cues = [dict(text='找到两个库的三份资料，能看出同名文件所属库', phase='intent', shotName='01-open', startSec=.5, endSec=3, burnedIn=True,
+             coverage='full', sourceStartSec=0, device='desktop' if desktop else 'mobile', sourceSize=[1220,768] if desktop else [375,812])]
+if sys.argv[1] == "mixed":
+    cues[0]["endSec"] = 1.5
+    cues.append(dict(cues[0], startSec=1.5, endSec=3, device="mobile", sourceSize=[375,812], shotName="02-open"))
 print(ar.build_interactive_html(
     '阅读器测试', 'conditional', "\n\n".join(evidence), shots, figure_srcs=sources,
     video_src="data:video/mp4;base64," + base64.b64encode(video).decode(), video_subtitles=cues))
@@ -39,27 +42,52 @@ print(ar.build_interactive_html(
 const { chromium } = loadPlaywright();
 const browser = await chromium.launch({ executablePath: process.env.ACC_BROWSER_EXECUTABLE, args: ['--no-sandbox'] });
 try {
-  for (const device of ['desktop', 'mobile']) {
+  for (const device of ['desktop', 'mobile', 'mixed']) {
     const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
     await page.setContent(`<style>
       body {margin:0} iframe {width:calc(100vw - 426px);height:calc(100vh - 123px);border:none}
       @media (max-width:700px){iframe {width:calc(100vw - 12px);height:calc(100vh - 214px)}}
+      @media (max-width:320px){iframe {width:100vw}}
     </style><iframe sandbox="allow-scripts" allowfullscreen></iframe>`);
     await page.locator('iframe').evaluate((frame, source) => { frame.srcdoc = source; }, sample(device));
     const reader = page.frameLocator('iframe');
     await reader.locator('video').waitFor();
     const rows = await auditReader(page, 12000);
-    assert.equal(rows.length, 4);
+    assert.deepEqual(rows.map(r => r.width), [1366, 1440, 375, 390, 360, 320]);
     for (const row of rows) {
       if (row.width < 500) {
         assert.equal(row.slides.checked, 2);
         assert.equal(row.slides.portrait, device === 'mobile' ? 1 : 2);
-        assert.ok(row.slides.minSide > 150);
+        assert.ok(row.slides.minSide > (row.width === 320 ? 110 : 150));
+        assert.ok(row.footage.subtitleBottom > row.footage.bottom && row.footage.subtitleBottom <= row.footage.viewport[1] + 1);
       }
-      if (device === 'desktop') assert.ok(row.footage.paintedWidth >= (row.width < 500 ? 340 : 700));
-      else assert.ok(row.footage.paintedHeight > 380);
+      if (device !== 'mobile') {
+        const minWidth = { 320: 230, 360: 325, 375: 340, 390: 340 };
+        assert.ok(row.footage.paintedWidth >= (minWidth[row.width] ?? 700), JSON.stringify(row));
+      }
+      if (device !== 'desktop') {
+        const shot = device === 'mixed' ? row.afterSwitch : row.footage;
+        const minHeight = { 320: 220, 360: 360 };
+        assert.ok(shot.paintedHeight > (minHeight[row.width] ?? 380), JSON.stringify(row));
+      }
     }
     const video = reader.locator('video');
+    if (device === 'mobile') {
+      // 同步字幕已经可见，主动播放不应把整个播放器推到导航下面。
+      await page.setViewportSize({ width: 375, height: 812 });
+      await video.evaluate(v => { v.pause(); v.currentTime = 1; });
+      await reader.locator('video[data-full-page]').waitFor();
+      const top = await video.evaluate(v => v.getBoundingClientRect().top);
+      await video.click();
+      const frame = await (await page.locator('iframe').elementHandle()).contentFrame();
+      await frame.waitForFunction(() => {
+        const v = document.querySelector('video');
+        return !v.paused && v.currentTime > 1.3;
+      }, null, { timeout: 4000 });
+      await video.evaluate(v => v.pause());
+      assert.equal(await video.evaluate(v => v.getBoundingClientRect().top), top);
+      await page.setViewportSize({ width: 1366, height: 768 });
+    }
     await video.evaluate(v => { v.pause(); v.currentTime = 1; v.playbackRate = 1.5; });
     await reader.locator('[data-vw-expand]').click();
     await reader.locator('[data-vw-natural]').click();

@@ -42,12 +42,38 @@ async function measureFirstFrame(timeout) {
       throw new Error('同步放大未显示或盖住了全景与控件 ' + JSON.stringify(metrics));
     }
   }
-  if (footage && w > h && video.closest('[data-narrow-detail]') && video.requestVideoFrameCallback
-      && matchMedia('(max-width:640px) and (orientation:portrait)').matches) {
+  const narrow = matchMedia('(max-width:640px) and (orientation:portrait)').matches;
+  const enoughRoom = innerWidth >= 304 && innerHeight >= 426;
+  if (footage && narrow && enoughRoom) {
+    const sub = video.closest('[data-vw-video-shell]').querySelector('[data-vw-pinned-sub]');
+    const b = sub?.getBoundingClientRect();
+    metrics.subtitleBottom = Math.round(b?.bottom);
+    if (h > w && paintedHeight < (innerHeight - r.top - (b?.height ?? 0)) * .82 && paintedWidth < r.width * .83) {
+      throw new Error('竖屏实录仍在使用横屏高度 ' + JSON.stringify(metrics));
+    }
+    if (!b?.height || b.top < r.bottom - 1 || b.bottom > innerHeight + 1 || sub.scrollHeight > sub.clientHeight + 1
+        || sub.scrollWidth > sub.clientWidth + 1 || !sub.checkVisibility({ visibilityProperty: true })) {
+      throw new Error('竖屏实录的同步字幕被截断或不在首屏内 ' + JSON.stringify(metrics));
+    }
+    const tools = video.closest('[data-vw-video-shell]').querySelectorAll('.vw-vhead button');
+    let rowCenter;
+    for (const control of tools) {
+      const box = control.getBoundingClientRect();
+      if (!box.width) continue;
+      const center = box.top + box.height / 2;
+      rowCenter ??= center;
+      if (box.width < 44 || box.height < 44 || box.left < 0 || box.right > innerWidth + 1
+          || box.bottom > r.top + 1 || box.top < navBottom - 1 || Math.abs(center - rowCenter) > 3) {
+        throw new Error('竖屏实录的播放工具换行、越界或点按区域过小 ' + control.textContent.trim());
+      }
+    }
+  }
+  if (footage && narrow && w > h && video.closest('[data-narrow-detail]') && video.requestVideoFrameCallback) {
     const closeup = video.closest('[data-vw-video-shell]').querySelector('[data-vw-detail] canvas');
     const box = closeup?.getBoundingClientRect();
-    if (!box || box.width < r.width * .85 || box.height < 115 || box.top < r.bottom
-        || box.right > innerWidth || (innerWidth >= 359 && innerHeight >= 580 && box.bottom > innerHeight + 1)
+    if (!box || box.width < r.width * .85 || box.height < (innerHeight < 572 ? 72 : 115)
+        || box.top < (metrics.subtitleBottom ?? r.bottom) - 1
+        || box.right > innerWidth || (enoughRoom && box.bottom > innerHeight + 1)
         || !closeup.checkVisibility({ visibilityProperty: true })) {
       throw new Error('竖屏查看电脑实录时，同步放大缺失或挡住全景');
     }
@@ -106,7 +132,8 @@ export async function auditReader(page, timeout) {
   const readings = [];
   try {
     // 首次打开时先原样测量，改窗口和点全屏都必须在它之后。窄屏验证排版，不冒充真机触控。
-    for (const size of [original, { width: 1440, height: 900 }, { width: 375, height: 812 }, { width: 390, height: 844 }]) {
+    for (const size of [original, { width: 1440, height: 900 }, { width: 375, height: 812 }, { width: 390, height: 844 },
+      { width: 360, height: 800 }, { width: 320, height: 640 }]) {
       if (size !== original) await page.setViewportSize(size);
       let frame;
       for (const candidate of page.frames()) {
@@ -142,21 +169,25 @@ export async function auditReader(page, timeout) {
       }
       const movie = frame.locator('[data-full-recording] video[data-acceptance-video]');
       if (first && await movie.count()) {
-        // 片头没有业务页面，测完片头还要读一次实际操作和同步字幕。
-        const before = await movie.evaluate(v => {
-          const originalTime = v.currentTime;
-          v.currentTime = Number(v.closest('[data-frame-at]').dataset.frameAt) + 0.25;
-          return originalTime;
+        // 片头不能代表日常操作。横竖分章时再核对切换后的第一段，最后恢复原播放位置。
+        const times = await movie.evaluate(v => {
+          const { frameAt, switchAt } = v.closest('[data-frame-at]').dataset;
+          return { original: v.currentTime, frameAt, switchAt };
         });
         try {
-          await frame.waitForFunction(() => {
-            const v = document.querySelector('video[data-full-page]');
-            const sub = document.querySelector('[data-vw-pinned-sub][data-frame-label]');
-            return v && !v.seeking && sub && sub.clientHeight > 0 && sub.textContent.trim();
-          }, null, { timeout });
-          row.footage = await frame.evaluate(measureFirstFrame, timeout);
+          for (const [key, start] of [['footage', times.frameAt], ['afterSwitch', times.switchAt]]) {
+            if (start == null) continue;
+            await movie.evaluate((v, t) => { v.currentTime = Number(t) + 0.25; }, start);
+            await frame.waitForFunction(switched => {
+              const v = document.querySelector('video[data-full-page]');
+              const sub = document.querySelector('[data-vw-pinned-sub][data-frame-label]');
+              if (!v || v.seeking || !sub?.clientHeight || !sub.textContent.trim()) return false;
+              return switched == null || !!v.closest('[data-portrait-recording]') === switched;
+            }, key === 'footage' ? null : row.footage.paintedHeight < row.footage.paintedWidth, { timeout });
+            row[key] = await frame.evaluate(measureFirstFrame, timeout);
+          }
         } finally {
-          await movie.evaluate((v, t) => { v.currentTime = t; }, before);
+          await movie.evaluate((v, t) => { v.currentTime = t; }, times.original);
           await frame.waitForFunction(() => !document.querySelector('video[data-acceptance-video]')?.seeking, null, { timeout });
         }
       }
