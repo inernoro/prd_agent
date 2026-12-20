@@ -490,6 +490,9 @@ export function DesignWorkspacePage() {
         );
         if (res?.board) {
           succeeded = true;
+          setIssue(prev =>
+            prev.startsWith('画板自动保存') || prev.startsWith('自由画板保存失败') ? '' : prev,
+          );
           if (typeof res.board.revision === 'number') {
             latestServerRevisionRef.current[bKey] = res.board.revision;
           }
@@ -519,7 +522,15 @@ export function DesignWorkspacePage() {
           } else if (!boardSaveTimersRef.current[bKey]) {
             shouldFlushFollowup = true;
           }
-          setIssue(err instanceof Error ? err.message : '自由画板保存失败，本地修改已保留，请稍后重试');
+          const rawMsg = err instanceof Error ? err.message : '';
+          const isTransientNet =
+            !(err instanceof ApiError) &&
+            /failed to fetch|networkerror|load failed|aborted/i.test(rawMsg);
+          setIssue(
+            isTransientNet
+              ? '画板自动保存网络中断，本地排版与修改已保留在当前页面；请继续操作触发重试保存，或先打开导出面板备份，勿直接刷新页面'
+              : rawMsg || '自由画板保存失败，本地修改已保留，请稍后重试',
+          );
         }
       } finally {
         delete boardSaveInFlightRef.current[bKey];
