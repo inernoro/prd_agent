@@ -73,6 +73,7 @@ const USER_FACING_CODE_MESSAGES = new Map<string, string>([
   ['PROJECT_GITHUB_ACCESS', 'GitHub 拒绝了提交，草稿已保留。请检查仓库写入权限和分支保护规则。'],
   ['PROJECT_GITHUB_LIMIT', 'GitHub 请求过于频繁，草稿已保留。请稍后再批准。'],
   ['PROJECT_GITHUB_UNCONFIRMED', '尚未确认 GitHub 提交结果。草稿已保留，请先核对分支记录。'],
+  ['RUNTIME_NOT_READY', '生成服务暂时不可用，请稍后重试。如果仍无法生成，请联系管理员检查服务状态。'],
   ['HOSTED_SITE_HISTORY_UNAVAILABLE', '版本记录暂时无法读取，请刷新重试；若仍失败，请联系管理员检查网页文件。'],
   ['NOT_FOUND', '目标内容不存在或已被删除，请返回后刷新列表。'],
   ['CONTENT_EMPTY', '提交内容为空，请输入内容后重试。'],

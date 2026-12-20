@@ -80,6 +80,8 @@ it('切换仓库和分支时清空选择，主分支不在列表时仍能选，�
   expect(confirm().disabled).toBe(true);
   expect(document.body.textContent).toContain('默认');
   await click('dev/test');
+  expect(document.querySelector('[aria-label="GitHub 仓库"]')?.textContent).toContain('默认分支 main');
+  expect(document.querySelector('[aria-label="选择分支，当前为dev/test"]')).not.toBeNull();
   await click(path);
   expect(api.add).not.toHaveBeenCalled();
   await click('放入稿件');

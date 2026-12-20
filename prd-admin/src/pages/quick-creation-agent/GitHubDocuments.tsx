@@ -126,7 +126,7 @@ function Repositories({ active, choose, reconnect }: {
     <SearchField className="shrink-0 sm:w-full" value={query} onChange={setQuery} placeholder="查找仓库或粘贴仓库地址" />
     <div className={list} aria-label="GitHub 仓库">
       {visible.map(r => <ListRow key={r.id} selected={r.id === active} title={<span title={r.fullName}>{r.fullName}</span>}
-        meta={[r.defaultBranch, r.isPrivate && <span key="private" className="inline-flex items-center gap-1"><LockKeyhole size={12} />私有</span>]}
+        meta={[r.defaultBranch && `默认分支 ${r.defaultBranch}`, r.isPrivate && <span key="private" className="inline-flex items-center gap-1"><LockKeyhole size={12} />私有</span>]}
         onClick={() => choose(r)} />)}
       {failed ? <Retry text="没能读取仓库列表。" retry={() => setAttempt(n => n + 1)} />
         : pending ? <Loading label="正在读取仓库" /> : <>

@@ -568,7 +568,10 @@ export function QuickCreationAgentPage() {
       ...(handoff && !fromBrief ? { title: handoff.work.title, emergenceWorkId: handoff.work.id, reviseRunId: revisingRunId } : {}),
       ...(fromBrief ? { briefId: fromBrief.id, briefRevision: fromBrief.revision, briefMode: mode } : {}),
     }, filmComparison).finally(() => { submitLock.current = false; setSubmitting(false); });
-    if (!res.success) { toast.error('没有提交成功', `${res.error?.message || '请稍后重试'}，稿件仍在输入框里`); return; }
+    if (!res.success) {
+      toast.error('没有提交成功', `稿件仍在输入框里。${res.error?.message || '请稍后重试。'}`);
+      return;
+    }
     openRun(res.data.id);
   };
   const loadingBrief = restoringBrief || (!!briefId && !brief && !pendingBrief && !briefError);
