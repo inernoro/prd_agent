@@ -95,10 +95,23 @@ public class ImageMasterController : ControllerBase
 
     private string GetAdminId() => this.GetRequiredUserId();
 
-    private async Task<bool> TryDeleteUnreferencedGeneratedImageAsync(
-        string? sha256,
-        CancellationToken ct)
-        => await _workspaceDeletion.TryDeleteUnreferencedGeneratedImageAsync(sha256, ct);
+    // 记录已删除，客户端断开后也要分别检查原件与副本，避免其中一个回收失败影响另一个。
+    private async Task CleanupDeletedAssetFilesAsync(ImageAsset asset)
+    {
+        var shas = new[] { asset.Sha256, asset.CanvasPreviewSha256 };
+        foreach (var sha in shas.OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                if (await _workspaceDeletion.TryDeleteUnreferencedGeneratedImageAsync(sha, CancellationToken.None))
+                    _logger.LogInformation("ImageMaster deleted asset file. assetId={AssetId} sha={Sha}", asset.Id, sha);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "ImageMaster delete asset file failed: assetId={AssetId} sha={Sha}", asset.Id, sha);
+            }
+        }
+    }
 
     private async Task<ImageMasterWorkspace?> GetWorkspaceIfAllowedAsync(string workspaceId, string adminId, CancellationToken ct)
     {
@@ -2005,15 +2018,7 @@ public class ImageMasterController : ControllerBase
 
         await _db.ImageAssets.DeleteOneAsync(x => x.Id == aid && x.WorkspaceId == wid, ct);
 
-        // 仅当 sha 不再被资产、上传记录或生图任务引用时才删除底层文件。
-        try
-        {
-            await TryDeleteUnreferencedGeneratedImageAsync(asset.Sha256, ct);
-        }
-        catch
-        {
-            // ignore
-        }
+        await CleanupDeletedAssetFilesAsync(asset);
 
         // 资产变化：更新 assetsHash/contentHash；同时保证封面引用不指向已删除资产（不做“刷新”，仅做一致性修复）
         var now = DateTime.UtcNow;
@@ -2283,25 +2288,8 @@ public class ImageMasterController : ControllerBase
 
         await _db.ImageAssets.DeleteOneAsync(x => x.Id == aid && x.OwnerUserId == adminId, ct);
 
-        // 仅当 sha 不再被任何持久化记录引用时才删除底层文件，避免误删共享内容。
-        try
-        {
-            if (await TryDeleteUnreferencedGeneratedImageAsync(asset.Sha256, ct))
-            {
-                _logger.LogInformation(
-                    "ImageMaster deleting physical asset. adminId={AdminId} assetId={AssetId} sha={Sha} url={Url} domain={Domain} type={Type}",
-                    adminId,
-                    asset.Id,
-                    asset.Sha256,
-                    asset.Url,
-                    AppDomainPaths.DomainVisualAgent,
-                    AppDomainPaths.TypeImg);
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "ImageMaster delete asset file failed: sha={Sha}", asset.Sha256);
-        }
+        await CleanupDeletedAssetFilesAsync(asset);
+
         return Ok(ApiResponse<object>.Ok(new { deleted = true }));
     }
 

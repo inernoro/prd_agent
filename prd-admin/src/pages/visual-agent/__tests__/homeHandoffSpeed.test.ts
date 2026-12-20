@@ -182,14 +182,7 @@ describe('交接包有两个消费方，改一个就得改另一个', () => {
     expect(MOBILE).toContain('pendingInitRef');
   });
 
-  it('【关键】只有这两个文件读交接包；多出第三个必须同步适配', () => {
-    // 判据必须**先扫出真实消费方**再断言，不能拿一份写死的名单去过滤自己。
-    //
-    // 上一版是 `['A','B'].filter(读了交接包)` 然后 expect(length===2)：
-    // 第三个消费方无论怎么加都进不了这个数组，守卫永远绿——而它宣传的正是
-    // 「多出第三个必须同步适配」。一条不会红的守卫比没有守卫更糟：
-    // 它让下一个人以为这件事已经有人盯着了（Codex PR #1476 P2，
-    // 判据纪律形状 2：接线只建一半 + 形状 4：测试自己坏了）。
+  it('工作区页面统一接收交接包，切换编辑器不重复读取', () => {
     const walk = (dir: string): string[] =>
       readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
         const full = resolve(dir, e.name);
@@ -209,8 +202,7 @@ describe('交接包有两个消费方，改一个就得改另一个', () => {
     // companion：扫描本身得能扫到东西，否则下面那条会对着空数组判绿。
     expect(found(/visual_agent_init_/)).toEqual(['hooks/useVisualAgentHandoff.ts']);
     expect(found(/= useVisualAgentHandoff\(/)).toEqual([
-      'pages/ai-chat/AdvancedVisualAgentTab.tsx',
-      'pages/visual-agent/MobileVisualAgentEditor.tsx',
+      'pages/visual-agent/VisualAgentWorkspaceEditorPage.tsx',
     ]);
   });
 

@@ -40,7 +40,7 @@ import { VisualModelIcon, VisualModelOptionContent, VisualModelMenuHeading, Visu
 import { buildInlineImageToken, tryParseWxH } from '@/lib/visualAgentPromptUtils';
 import { PosterHandoff, portraitSize } from '@/components/emergence/PosterHandoff';
 import { prepareVisualUpload, requireVisualAsset } from '@/lib/visualUpload';
-import { useVisualAgentHandoff } from '@/hooks/useVisualAgentHandoff';
+import type { VisualAgentTransfer } from '@/hooks/useVisualAgentHandoff';
 
 // 与 AdvancedVisualAgentTab 的持久化契约一致（schemaVersion=1）
 const PERSIST_SCHEMA_VERSION = 1;
@@ -121,7 +121,7 @@ function cardRatio(size: string): number {
   return Math.min(2, Math.max(0.5, parsed.h / parsed.w));
 }
 
-export default function MobileVisualAgentEditor(props: { workspaceId: string; onOpenCanvas: () => void }) {
+export default function MobileVisualAgentEditor(props: { workspaceId: string; transfer?: VisualAgentTransfer | null; onOpenCanvas: () => void }) {
   const { workspaceId, onOpenCanvas } = props;
   // 智能返回：弹栈回真正的上一页；深链直达无历史时兜底回列表
   const goBack = useSmartBack('/visual-agent');
@@ -243,7 +243,7 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
     return () => list.forEach((ac) => ac.abort());
   }, []);
 
-  const transfer = useVisualAgentHandoff(workspaceId);
+  const { transfer } = props;
   const uploadingReference = uploadingRef || transfer?.status === 'uploading';
   useEffect(() => {
     if (!transfer || initFiredRef.current) return;
@@ -254,6 +254,7 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
     const parsed = handoff.prompt;
     if (transfer.status === 'failed') {
       initFiredRef.current = true;
+      transfer.consume();
       toast.error('参考图没能带进来，这次没有发送', '请重新选择参考图后再试。');
       setInput(parsed.text);
       if (parsed.size) setSize(parsed.size);
@@ -575,6 +576,7 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
     if (!pending || !pickedPool?.enabled || !capabilitiesReady) return;
     initFiredRef.current = true;
     pendingInitRef.current = null;
+    transfer?.consume();
     void (async () => {
       let ref: RefImage | null = null;
       if (pending.assetId) {

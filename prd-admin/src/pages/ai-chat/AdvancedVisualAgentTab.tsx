@@ -11,7 +11,7 @@ import { GenDevelopLoader } from '@/components/ui/GenDevelopLoader'; // 生图�
 import { anchorRectOf, FALLBACK_ITEM_SIZE, findAlignedFreeTopLeft, occupiedRects, type PlacementRect } from '@/lib/canvasPlacement';
 import { mergeSendCanvas } from '@/lib/sendCanvasMerge'; // 发送时把「刚加、还没刷」的元素并进画布 // 新图贴着锚点共边落位
 import { PosterHandoff, portraitSize } from '@/components/emergence/PosterHandoff';
-import { useVisualAgentHandoff } from '@/hooks/useVisualAgentHandoff';
+import type { VisualAgentTransfer } from '@/hooks/useVisualAgentHandoff';
 import { recordGenDurationMs } from '@/lib/genTiming';
 import { TwoPhaseRichComposer, type TwoPhaseRichComposerRef, type ImageOption } from '@/components/RichComposer';
 import { WatermarkSettingsPanel, type WatermarkSettingsPanelHandle } from '@/components/watermark/WatermarkSettingsPanel';
@@ -933,7 +933,7 @@ function StageClampedQuickActionBar({
   );
 }
 
-export default function AdvancedVisualAgentTab(props: { workspaceId: string; initialPrompt?: string }) {
+export default function AdvancedVisualAgentTab(props: { workspaceId: string; initialPrompt?: string; transfer?: VisualAgentTransfer | null }) {
   // workspaceId：视觉创作 Agent 的稳定主键（用于替代易漂移的 sessionId）
   const workspaceId = String(props.workspaceId ?? '').trim();
   const initialPromptFromProps = String(props.initialPrompt ?? '').trim();
@@ -5576,7 +5576,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
     [selected, executeQuickAction],
   );
 
-  const transfer = useVisualAgentHandoff(initialPromptFromProps ? '' : workspaceId);
+  const transfer = initialPromptFromProps ? null : props.transfer;
   const [batchProgress, setBatchProgress] = useState('');
   const pendingUploads = useRef(0);
   const uploadingReference = transfer?.status === 'uploading' || !!batchProgress;
@@ -5611,6 +5611,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
     const frame = requestAnimationFrame(() => {
       if (!canEditCanvas()) return;
       initialPromptHandledRef.current = true;
+      transfer?.consume();
       toast.error('参考图没能带进来，这次没有发送', '请重新选择参考图后再试。');
       richComposerRef.current?.focus();
       richComposerRef.current?.insertText(transfer.handoff.prompt.text);
@@ -5631,6 +5632,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
     const frame = requestAnimationFrame(() => {
       if (!canEditCanvas() || initialPromptHandledRef.current) return;
       initialPromptHandledRef.current = true;
+      transfer?.consume();
       const inline = initialPrompt.inlineImage;
       // 这一拍刚加进画布 / 刚选中的东西。setCanvas 与 setSelectedKeys 都要到下一次渲染
       // 才生效，所以必须原样递给 sendText，否则解析器在旧画布里找不到它。
