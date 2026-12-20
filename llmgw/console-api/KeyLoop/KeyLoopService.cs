@@ -1115,7 +1115,8 @@ public sealed class KeyLoopService
         {
             var failedAuthByInvoke = deferredAuthToInvoke
                 && (invokeOutcome.HttpStatus is 401 or 402 or 403
-                    || invokeOutcome.FailureKind is "AUTH_INVALID" or "AUTH_FORBIDDEN" or "QUOTA_EXCEEDED" or "INSUFFICIENT_BALANCE");
+                    || invokeOutcome.FailureKind is "UNAUTHORIZED" or "FORBIDDEN" or "QUOTA_EXHAUSTED"
+                        or "AUTH_INVALID" or "AUTH_FORBIDDEN" or "QUOTA_EXCEEDED" or "INSUFFICIENT_BALANCE");
             if (failedAuthByInvoke)
             {
                 // 仅当试调用明确返回鉴权或额度拒绝时才把鉴权步骤标红，避免将超时/限流/404/5xx 误标为密钥无效
@@ -1340,7 +1341,9 @@ public sealed class KeyLoopService
                 inheritedFilter,
                 Builders<BsonDocument>.Update
                     .Set("ProbeCredentialEpoch", Guid.NewGuid().ToString("N"))
-                    .Set("ProbeConsecutiveFailures", 0));
+                    .Set("ProbeConsecutiveFailures", 0)
+                    .Unset("ProbeLastRunAt")
+                    .Unset("ProbeLastState"));
             foreach (var m in inheritedIds)
             {
                 var mid = m.GetStringOrEmpty("_id");
@@ -2899,7 +2902,10 @@ public sealed class KeyLoopService
             {
                 await GwModels.UpdateOneAsync(
                     mfb.And(mfb.Eq("TenantId", tenantId), mfb.Eq("_id", modelId), epochFilter),
-                    Builders<BsonDocument>.Update.Set("ProbeConsecutiveFailures", 0),
+                    Builders<BsonDocument>.Update
+                        .Set("ProbeConsecutiveFailures", 0)
+                        .Unset("ProbeLastRunAt")
+                        .Unset("ProbeLastState"),
                     cancellationToken: CancellationToken.None);
                 return;
             }

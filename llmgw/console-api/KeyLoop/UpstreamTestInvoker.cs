@@ -510,40 +510,37 @@ public sealed class UpstreamTestInvoker
                 cls.FailureKind, cls.ShortText, cls.Reason, cls.Next, null, true, requestId);
         }
 
-        // Claude 兼容上游：发送不带 x-api-key 的空请求对照探测，确认该上游在校验请求体前已执行鉴权（同时覆盖 2xx 与 400/422）
-        if (second.HttpStatus is (>= 200 and < 300) or 400 or 422)
+        // Claude 兼容上游：先校验 2xx 为合法 Messages JSON 或 400/422 为结构化参数错误，再通过不带 x-api-key 的对照探测确认鉴权顺序
+        if (KeyLoopPolicy.IsClaudeZeroTokenAuthValidationPassed(
+                second.HttpStatus,
+                second.BodyBytes,
+                second.Snapshot.UpstreamErrorCode,
+                second.Snapshot.UpstreamErrorType,
+                second.Snapshot.RedactedUpstreamReason))
         {
-            var errType = second.Snapshot.UpstreamErrorType ?? string.Empty;
-            var reasonText = second.Snapshot.RedactedUpstreamReason ?? string.Empty;
-            if (!errType.Contains("authentication", StringComparison.OrdinalIgnoreCase)
-                && !errType.Contains("permission", StringComparison.OrdinalIgnoreCase)
-                && !reasonText.Contains("api-key", StringComparison.OrdinalIgnoreCase)
-                && !reasonText.Contains("api key", StringComparison.OrdinalIgnoreCase))
+            var control = await SendAndAuditAsync(
+                client, enforcePublic, tenantId, correlationId, requestId, attempt: 3,
+                targetType, targetId, serviceName, operation: "claude.auth.control",
+                method: HttpMethod.Post, url: messagesUrl,
+                configureHeaders: req => req.Headers.TryAddWithoutValidation("anthropic-version", "2023-06-01"),
+                jsonBody: "{}", plainKey: plainKey, keyFingerprint: fingerprint,
+                maxBytes: 16 * 1024, timeoutSeconds: timeoutSeconds, ct: ct);
+
+            totalElapsed += control.ElapsedMs;
+            if (control.ReceivedResponse && control.HttpStatus is 401 or 403)
             {
-                var control = await SendAndAuditAsync(
-                    client, enforcePublic, tenantId, correlationId, requestId, attempt: 3,
-                    targetType, targetId, serviceName, operation: "claude.auth.control",
-                    method: HttpMethod.Post, url: messagesUrl,
-                    configureHeaders: req => req.Headers.TryAddWithoutValidation("anthropic-version", "2023-06-01"),
-                    jsonBody: "{}", plainKey: plainKey, keyFingerprint: fingerprint,
-                    maxBytes: 16 * 1024, timeoutSeconds: timeoutSeconds, ct: ct);
-
-                totalElapsed += control.ElapsedMs;
-                if (control.ReceivedResponse && control.HttpStatus is 401 or 403)
-                {
-                    return new AuthProbeOutcome(true, true, 200, totalElapsed, null,
-                        null, "验证通过", null, null, null, ModelsListUnsupported: true, requestId);
-                }
-
-                return new AuthProbeOutcome(
-                    Connected: true, AuthPassed: false, HttpStatus: second.HttpStatus, ElapsedMs: totalElapsed,
-                    FailureStage: "auth", FailureKind: "AUTH_UNVERIFIABLE_WITHOUT_MODEL",
-                    ShortText: "需结合型号试调用确认",
-                    Reason: "上游未提供 GET /v1/models 接口，且在校验请求体前未校验密钥，无法仅凭空请求确认密钥有效。",
-                    Next: "请确保该供应方下至少有一个型号以通过试调用验证密钥。",
-                    DiscoveredModelIds: null, ModelsListUnsupported: true, RequestId: requestId,
-                    AuthOrderIndeterminate: true);
+                return new AuthProbeOutcome(true, true, 200, totalElapsed, null,
+                    null, "验证通过", null, null, null, ModelsListUnsupported: true, requestId);
             }
+
+            return new AuthProbeOutcome(
+                Connected: true, AuthPassed: false, HttpStatus: second.HttpStatus, ElapsedMs: totalElapsed,
+                FailureStage: "auth", FailureKind: "AUTH_UNVERIFIABLE_WITHOUT_MODEL",
+                ShortText: "需结合型号试调用确认",
+                Reason: "上游未提供 GET /v1/models 接口，且在校验请求体前未校验密钥，无法仅凭空请求确认密钥有效。",
+                Next: "请确保该供应方下至少有一个型号以通过试调用验证密钥。",
+                DiscoveredModelIds: null, ModelsListUnsupported: true, RequestId: requestId,
+                AuthOrderIndeterminate: true);
         }
 
         var errCls2 = KeyLoopPolicy.ClassifyUpstreamFailure(
@@ -1435,20 +1432,45 @@ public sealed class UpstreamTestInvoker
 
                 const int MaxSseLineBytes = 128 * 1024;
                 const int MaxRetainedTextChars = 32_768;
+                const int MaxRetainedSseLines = 512;
                 await using var stream = await resp.Content.ReadAsStreamAsync(linkedCts.Token);
                 string? streamErrMsg = null;
+                string? inStreamErrCode = null;
+                string? inStreamErrType = null;
+                string? streamFinishReason = null;
                 var sawStreamTermination = false;
+                var hitSseReadLimit = false;
+                var totalSseBytes = 0;
+                var parsedSseFrames = 0;
+                var invalidSseFrames = 0;
+                var rawSseHeadLines = new List<string>();
+                var rawSseTailLines = new Queue<string>();
 
                 await foreach (var (line, limitExceeded) in KeyLoopPolicy.ReadBoundedSseLinesAsync(stream, MaxSseLineBytes, MaxInvokeBodyBytes, linkedCts.Token))
                 {
                     if (limitExceeded)
                     {
+                        hitSseReadLimit = true;
                         streamErrMsg = "上游流式响应单行或累计字节数超出安全上限，已中止读取。";
                         linkedCts.Cancel();
                         resp.Dispose();
                         break;
                     }
                     if (line is null) break;
+                    totalSseBytes += Encoding.UTF8.GetByteCount(line) + 1;
+                    if (line.Length > 0)
+                    {
+                        if (rawSseHeadLines.Count < MaxRetainedSseLines / 2)
+                        {
+                            rawSseHeadLines.Add(line);
+                        }
+                        else
+                        {
+                            if (rawSseTailLines.Count >= MaxRetainedSseLines / 2)
+                                rawSseTailLines.Dequeue();
+                            rawSseTailLines.Enqueue(line);
+                        }
+                    }
                     if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
                     var chunk = line[5..].Trim();
                     if (chunk.Length == 0) continue;
@@ -1461,12 +1483,24 @@ public sealed class UpstreamTestInvoker
                     try
                     {
                         using var doc = JsonDocument.Parse(chunk);
+                        parsedSseFrames++;
                         var root = doc.RootElement;
                         if (root.TryGetProperty("error", out var errObj) && errObj.ValueKind != JsonValueKind.Null)
                         {
-                            streamErrMsg = errObj.ValueKind == JsonValueKind.Object && errObj.TryGetProperty("message", out var m)
-                                ? m.GetString()
-                                : errObj.ToString();
+                            if (errObj.ValueKind == JsonValueKind.Object)
+                            {
+                                if (errObj.TryGetProperty("code", out var ec) && ec.ValueKind is JsonValueKind.String or JsonValueKind.Number)
+                                    inStreamErrCode = ec.ToString();
+                                if (errObj.TryGetProperty("type", out var et) && et.ValueKind == JsonValueKind.String)
+                                    inStreamErrType = et.GetString();
+                                streamErrMsg = errObj.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String
+                                    ? m.GetString()
+                                    : errObj.ToString();
+                            }
+                            else
+                            {
+                                streamErrMsg = errObj.ToString();
+                            }
                             break;
                         }
 
@@ -1483,6 +1517,7 @@ public sealed class UpstreamTestInvoker
                                 && fr.ValueKind == JsonValueKind.String
                                 && !string.IsNullOrEmpty(fr.GetString()))
                             {
+                                streamFinishReason = fr.GetString();
                                 sawStreamTermination = true;
                             }
                             if (c0.TryGetProperty("delta", out var delta) && delta.ValueKind == JsonValueKind.Object)
@@ -1536,7 +1571,7 @@ public sealed class UpstreamTestInvoker
                     }
                     catch (JsonException)
                     {
-                        // 忽略非 JSON 心跳行
+                        invalidSseFrames++;
                     }
                 }
 
@@ -1545,19 +1580,28 @@ public sealed class UpstreamTestInvoker
                 {
                     streamErrMsg = "上游流式响应在收到结束标记前提前中断。";
                 }
-                var summaryJson = Encoding.UTF8.GetBytes(new JsonObject
-                {
-                    ["streamCompleted"] = streamErrMsg is null && sawStreamTermination,
-                    ["outputChars"] = textBuilder.Length,
-                    ["inputTokens"] = inTok,
-                    ["outputTokens"] = outTok,
-                    ["error"] = streamErrMsg,
-                }.ToJsonString());
-                var streamSnap = UpstreamEvidenceRedactor.BuildResponseSnapshot(summaryJson, "application/json", target.PlainApiKey, expectedOperation: "stream-summary");
+                var retainedOpenAiLines = new List<string>(rawSseHeadLines.Count + rawSseTailLines.Count);
+                retainedOpenAiLines.AddRange(rawSseHeadLines);
+                retainedOpenAiLines.AddRange(rawSseTailLines);
+                var streamSnap = UpstreamEvidenceRedactor.BuildSseResponseSnapshot(
+                    retainedOpenAiLines,
+                    totalSseBytes,
+                    hitSseReadLimit,
+                    parsedSseFrames,
+                    invalidSseFrames,
+                    sawStreamTermination,
+                    streamFinishReason,
+                    textBuilder.Length,
+                    inTok,
+                    outTok,
+                    inStreamErrCode,
+                    inStreamErrType,
+                    streamErrMsg,
+                    target.PlainApiKey);
 
                 if (streamErrMsg is not null)
                 {
-                    var cls = KeyLoopPolicy.ClassifyUpstreamFailure(502, null, null, streamErrMsg, null, forModelInvoke: true);
+                    var cls = KeyLoopPolicy.ClassifyUpstreamFailure(502, inStreamErrCode, inStreamErrType, streamErrMsg, null, forModelInvoke: true);
                     await SaveEvidenceDocumentAsync(target.TenantId, correlationId, requestId, attempt, target.TargetType, target.TargetId,
                         target.ProviderName, "openai.chat.stream", "POST", url, target.PlainApiKey, target.KeyFingerprint,
                         startedAt, sw.ElapsedMilliseconds, true, "stream-error", httpStatus, contentType, safeHeaders, streamSnap, cls.FailureKind, cls.ShortText, cls.Next);
@@ -1677,20 +1721,45 @@ public sealed class UpstreamTestInvoker
 
             const int MaxSseLineBytes = 128 * 1024;
             const int MaxRetainedTextChars = 32_768;
+            const int MaxRetainedSseLines = 512;
             await using var stream = await resp.Content.ReadAsStreamAsync(linkedCts.Token);
             string? streamErr = null;
+            string? claudeErrCode = null;
+            string? claudeErrType = null;
+            string? claudeStopReason = null;
             var sawClaudeTermination = false;
+            var hitClaudeReadLimit = false;
+            var totalClaudeSseBytes = 0;
+            var parsedClaudeFrames = 0;
+            var invalidClaudeFrames = 0;
+            var rawClaudeHeadLines = new List<string>();
+            var rawClaudeTailLines = new Queue<string>();
 
             await foreach (var (line, limitExceeded) in KeyLoopPolicy.ReadBoundedSseLinesAsync(stream, MaxSseLineBytes, MaxInvokeBodyBytes, linkedCts.Token))
             {
                 if (limitExceeded)
                 {
+                    hitClaudeReadLimit = true;
                     streamErr = "上游流式响应单行或累计字节数超出安全上限，已中止读取。";
                     linkedCts.Cancel();
                     resp.Dispose();
                     break;
                 }
                 if (line is null) break;
+                totalClaudeSseBytes += Encoding.UTF8.GetByteCount(line) + 1;
+                if (line.Length > 0)
+                {
+                    if (rawClaudeHeadLines.Count < MaxRetainedSseLines / 2)
+                    {
+                        rawClaudeHeadLines.Add(line);
+                    }
+                    else
+                    {
+                        if (rawClaudeTailLines.Count >= MaxRetainedSseLines / 2)
+                            rawClaudeTailLines.Dequeue();
+                        rawClaudeTailLines.Enqueue(line);
+                    }
+                }
                 if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
                 var chunk = line[5..].Trim();
                 if (chunk.Length == 0) continue;
@@ -1703,13 +1772,25 @@ public sealed class UpstreamTestInvoker
                 try
                 {
                     using var doc = JsonDocument.Parse(chunk);
+                    parsedClaudeFrames++;
                     var root = doc.RootElement;
                     var type = root.TryGetProperty("type", out var tEl) && tEl.ValueKind == JsonValueKind.String ? tEl.GetString() : null;
                     if (type == "error")
                     {
-                        streamErr = root.TryGetProperty("error", out var eObj) && eObj.ValueKind == JsonValueKind.Object && eObj.TryGetProperty("message", out var em)
-                            ? em.GetString()
-                            : "上游流式返回错误";
+                        if (root.TryGetProperty("error", out var eObj) && eObj.ValueKind == JsonValueKind.Object)
+                        {
+                            if (eObj.TryGetProperty("code", out var ec) && ec.ValueKind is JsonValueKind.String or JsonValueKind.Number)
+                                claudeErrCode = ec.ToString();
+                            if (eObj.TryGetProperty("type", out var et) && et.ValueKind == JsonValueKind.String)
+                                claudeErrType = et.GetString();
+                            streamErr = eObj.TryGetProperty("message", out var em) && em.ValueKind == JsonValueKind.String
+                                ? em.GetString()
+                                : "上游流式返回错误";
+                        }
+                        else
+                        {
+                            streamErr = "上游流式返回错误";
+                        }
                         break;
                     }
                     if (type == "message_stop")
@@ -1732,6 +1813,7 @@ public sealed class UpstreamTestInvoker
                             && md.TryGetProperty("stop_reason", out var sr) && sr.ValueKind == JsonValueKind.String
                             && !string.IsNullOrEmpty(sr.GetString()))
                         {
+                            claudeStopReason = sr.GetString();
                             sawClaudeTermination = true;
                         }
                     }
@@ -1760,7 +1842,10 @@ public sealed class UpstreamTestInvoker
                         }
                     }
                 }
-                catch (JsonException) { }
+                catch (JsonException)
+                {
+                    invalidClaudeFrames++;
+                }
             }
 
             sw.Stop();
@@ -1768,19 +1853,28 @@ public sealed class UpstreamTestInvoker
             {
                 streamErr = "上游流式响应在收到结束标记前提前中断。";
             }
-            var summaryBytes = Encoding.UTF8.GetBytes(new JsonObject
-            {
-                ["streamCompleted"] = streamErr is null && sawClaudeTermination,
-                ["outputChars"] = textBuilder.Length,
-                ["inputTokens"] = inTok,
-                ["outputTokens"] = outTok,
-                ["error"] = streamErr,
-            }.ToJsonString());
-            var snap = UpstreamEvidenceRedactor.BuildResponseSnapshot(summaryBytes, "application/json", target.PlainApiKey, expectedOperation: "stream-summary");
+            var retainedClaudeLines = new List<string>(rawClaudeHeadLines.Count + rawClaudeTailLines.Count);
+            retainedClaudeLines.AddRange(rawClaudeHeadLines);
+            retainedClaudeLines.AddRange(rawClaudeTailLines);
+            var snap = UpstreamEvidenceRedactor.BuildSseResponseSnapshot(
+                retainedClaudeLines,
+                totalClaudeSseBytes,
+                hitClaudeReadLimit,
+                parsedClaudeFrames,
+                invalidClaudeFrames,
+                sawClaudeTermination,
+                claudeStopReason,
+                textBuilder.Length,
+                inTok,
+                outTok,
+                claudeErrCode,
+                claudeErrType,
+                streamErr,
+                target.PlainApiKey);
 
             if (streamErr is not null)
             {
-                var cls = KeyLoopPolicy.ClassifyUpstreamFailure(502, null, null, streamErr, null, forModelInvoke: true);
+                var cls = KeyLoopPolicy.ClassifyUpstreamFailure(502, claudeErrCode, claudeErrType, streamErr, null, forModelInvoke: true);
                 await SaveEvidenceDocumentAsync(target.TenantId, correlationId, requestId, 1, target.TargetType, target.TargetId,
                     target.ProviderName, "claude.messages.stream", "POST", url, target.PlainApiKey, target.KeyFingerprint,
                     startedAt, sw.ElapsedMilliseconds, true, "stream-error", httpStatus, contentType, safeHeaders, snap, cls.FailureKind, cls.ShortText, cls.Next);

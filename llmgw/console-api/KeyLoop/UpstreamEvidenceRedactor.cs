@@ -342,6 +342,161 @@ public static class UpstreamEvidenceRedactor
             FieldStates: fieldStates);
     }
 
+    /// <summary>
+    /// 构建流式 SSE 上游响应的脱敏原始帧证据快照（遵循 .claude/rules/external-response-audit.md）：
+    /// BodySnapshot 保存经脱敏的真实 SSE 响应帧（超限时保留首尾关键帧以便查回流尾 error / finish_reason / [DONE]），
+    /// OriginalBytes 与 ParseSucceeded 反映真实上游 SSE 字节数与帧解析结果，归一化摘要另存于 FieldStates。
+    /// </summary>
+    public static RedactedSnapshotResult BuildSseResponseSnapshot(
+        IReadOnlyList<string> rawLines,
+        int originalBytes,
+        bool hitReadLimit,
+        int parsedJsonFrames,
+        int invalidJsonFrames,
+        bool sawTermination,
+        string? finishReason,
+        int outputChars,
+        int? inputTokens,
+        int? outputTokens,
+        string? upstreamErrorCode,
+        string? upstreamErrorType,
+        string? streamErrorMessage,
+        string? activeSecret,
+        int snapshotMaxBytes = KeyLoopConstants.EvidenceSnapshotMaxBytes)
+    {
+        var fieldStates = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["$format"] = "text/event-stream",
+            ["streamCompleted"] = (streamErrorMessage is null && sawTermination) ? "true" : "false",
+            ["sawTermination"] = sawTermination ? "true" : "false",
+            ["finishReason"] = string.IsNullOrWhiteSpace(finishReason) ? "missing" : RedactFreeText(finishReason, activeSecret, 64),
+            ["parsedFrames"] = parsedJsonFrames.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["invalidFrames"] = invalidJsonFrames.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["outputChars"] = outputChars.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["inputTokens"] = inputTokens?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "missing",
+            ["outputTokens"] = outputTokens?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "missing",
+            ["error"] = string.IsNullOrWhiteSpace(streamErrorMessage) ? "missing" : "present",
+        };
+
+        var safeCode = string.IsNullOrWhiteSpace(upstreamErrorCode) ? null : RedactFreeText(upstreamErrorCode, activeSecret, 96);
+        var safeType = string.IsNullOrWhiteSpace(upstreamErrorType) ? null : RedactFreeText(upstreamErrorType, activeSecret, 96);
+        var safeReason = string.IsNullOrWhiteSpace(streamErrorMessage) ? null : RedactFreeText(streamErrorMessage, activeSecret, 240);
+
+        if (rawLines is null || rawLines.Count == 0)
+        {
+            return new RedactedSnapshotResult(
+                ParseSucceeded: false,
+                BodySnapshot: null,
+                OriginalBytes: Math.Max(0, originalBytes),
+                Truncated: hitReadLimit,
+                TruncateReason: hitReadLimit ? "response-exceeded-read-limit" : "empty-response-body",
+                UpstreamErrorCode: safeCode,
+                UpstreamErrorType: safeType,
+                RedactedUpstreamReason: safeReason,
+                FieldStates: fieldStates);
+        }
+
+        var redactedLines = new List<string>(rawLines.Count);
+        foreach (var rawLine in rawLines)
+        {
+            redactedLines.Add(RedactSingleSseLine(rawLine, activeSecret));
+        }
+
+        var joined = string.Join("\n", redactedLines);
+        var truncated = hitReadLimit || Encoding.UTF8.GetByteCount(joined) > snapshotMaxBytes || Encoding.UTF8.GetByteCount(joined) < originalBytes;
+        string? truncateReason = hitReadLimit ? "response-exceeded-read-limit" : null;
+
+        if (Encoding.UTF8.GetByteCount(joined) > snapshotMaxBytes)
+        {
+            truncated = true;
+            truncateReason ??= "exceeded-snapshot-byte-limit";
+            var headBudget = Math.Max(256, (snapshotMaxBytes * 2) / 3);
+            var tailBudget = Math.Max(192, snapshotMaxBytes - headBudget - 64);
+
+            var headSb = new StringBuilder();
+            var headBytes = 0;
+            var headIdx = 0;
+            while (headIdx < redactedLines.Count)
+            {
+                var lineBytes = Encoding.UTF8.GetByteCount(redactedLines[headIdx]) + 1;
+                if (headBytes + lineBytes > headBudget && headSb.Length > 0) break;
+                if (headSb.Length > 0) headSb.Append('\n');
+                var piece = redactedLines[headIdx];
+                if (Encoding.UTF8.GetByteCount(piece) > headBudget)
+                {
+                    piece = piece[..Math.Min(piece.Length, Math.Max(64, headBudget / 2))] + "...(line-truncated)";
+                }
+                headSb.Append(piece);
+                headBytes += Encoding.UTF8.GetByteCount(piece) + 1;
+                headIdx++;
+            }
+
+            var tailStack = new Stack<string>();
+            var tailBytes = 0;
+            var tailIdx = redactedLines.Count - 1;
+            while (tailIdx >= headIdx)
+            {
+                var piece = redactedLines[tailIdx];
+                if (Encoding.UTF8.GetByteCount(piece) > tailBudget)
+                {
+                    piece = piece[..Math.Min(piece.Length, Math.Max(64, tailBudget / 2))] + "...(line-truncated)";
+                }
+                var lineBytes = Encoding.UTF8.GetByteCount(piece) + 1;
+                if (tailBytes + lineBytes > tailBudget && tailStack.Count > 0) break;
+                tailStack.Push(piece);
+                tailBytes += lineBytes;
+                tailIdx--;
+            }
+
+            var omittedCount = Math.Max(0, tailIdx - headIdx + 1);
+            joined = tailStack.Count > 0
+                ? $"{headSb}\n...(omitted {omittedCount} SSE lines)...\n{string.Join("\n", tailStack)}"
+                : $"{headSb}\n...(truncated)";
+        }
+        else if (truncated && truncateReason is null)
+        {
+            truncateReason = "exceeded-snapshot-byte-limit";
+        }
+
+        var parseSucceeded = (parsedJsonFrames > 0 || sawTermination) && invalidJsonFrames == 0;
+        return new RedactedSnapshotResult(
+            ParseSucceeded: parseSucceeded,
+            BodySnapshot: joined,
+            OriginalBytes: Math.Max(originalBytes, 0),
+            Truncated: truncated,
+            TruncateReason: truncateReason,
+            UpstreamErrorCode: safeCode,
+            UpstreamErrorType: safeType,
+            RedactedUpstreamReason: safeReason,
+            FieldStates: fieldStates);
+    }
+
+    private static string RedactSingleSseLine(string line, string? activeSecret)
+    {
+        if (string.IsNullOrEmpty(line)) return string.Empty;
+        if (line.StartsWith("data:", StringComparison.Ordinal))
+        {
+            var payload = line[5..].Trim();
+            if (payload.Length == 0) return "data:";
+            if (payload == "[DONE]") return "data: [DONE]";
+            if (payload.StartsWith('{') || payload.StartsWith('['))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(payload);
+                    var redacted = RedactJsonElement(doc.RootElement, activeSecret, depth: 0);
+                    var json = redacted?.ToJsonString(new JsonSerializerOptions { WriteIndented = false }) ?? "null";
+                    return $"data: {json}";
+                }
+                catch (JsonException)
+                {
+                    // 非法 JSON 帧按自由文本脱敏原样保留，便于排查上游协议异常
+                }
+            }
+        }
+        return RedactFreeText(line, activeSecret, 1024);
+    }
+
     private static void PopulateExpectedMissingFields(Dictionary<string, string> fieldStates, string? expectedOperation)
     {
         var op = expectedOperation?.ToLowerInvariant() ?? string.Empty;

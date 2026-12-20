@@ -516,4 +516,63 @@ public sealed class KeyLoopPolicyAndRedactorTests
         }
         Assert.Contains(totalItems, x => x.LimitExceeded);
     }
+
+    [Fact]
+    public void IsClaudeZeroTokenAuthValidationPassed_RejectsPortalOrError2xxAndAcceptsValidMessageOrParamError()
+    {
+        var html200 = System.Text.Encoding.UTF8.GetBytes("<html><body>Portal</body></html>");
+        Assert.False(KeyLoopPolicy.IsClaudeZeroTokenAuthValidationPassed(200, html200, null, null, null));
+
+        var err200 = System.Text.Encoding.UTF8.GetBytes("{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"bad key\"}}");
+        Assert.False(KeyLoopPolicy.IsClaudeZeroTokenAuthValidationPassed(200, err200, null, "authentication_error", "bad key"));
+
+        var generic200 = System.Text.Encoding.UTF8.GetBytes("{\"ok\":true}");
+        Assert.False(KeyLoopPolicy.IsClaudeZeroTokenAuthValidationPassed(200, generic200, null, null, null));
+
+        var msg200 = System.Text.Encoding.UTF8.GetBytes("{\"id\":\"msg_1\",\"type\":\"message\",\"content\":[]}");
+        Assert.True(KeyLoopPolicy.IsClaudeZeroTokenAuthValidationPassed(200, msg200, null, null, null));
+
+        var param400 = System.Text.Encoding.UTF8.GetBytes("{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"model: Field required\"}}");
+        Assert.True(KeyLoopPolicy.IsClaudeZeroTokenAuthValidationPassed(400, param400, null, "invalid_request_error", "model: Field required"));
+    }
+
+    [Fact]
+    public void BuildSseResponseSnapshot_PreservesRedactedRawFramesAndExtractsInStreamErrorAndSummary()
+    {
+        const string secret = "sk-ant-secret-key-999999";
+        var lines = new[]
+        {
+            "event: message_start",
+            "data: {\"type\":\"message_start\",\"apiKey\":\"" + secret + "\"}",
+            "data: not-valid-json-frame",
+            "data: {\"type\":\"error\",\"error\":{\"code\":\"overloaded\",\"type\":\"overloaded_error\",\"message\":\"Upstream overloaded for " + secret + "\"}}",
+        };
+        var rawBytes = lines.Sum(l => System.Text.Encoding.UTF8.GetByteCount(l) + 1);
+        var snap = UpstreamEvidenceRedactor.BuildSseResponseSnapshot(
+            rawLines: lines,
+            originalBytes: rawBytes,
+            hitReadLimit: false,
+            parsedJsonFrames: 2,
+            invalidJsonFrames: 1,
+            sawTermination: false,
+            finishReason: null,
+            outputChars: 0,
+            inputTokens: 12,
+            outputTokens: 0,
+            upstreamErrorCode: "overloaded",
+            upstreamErrorType: "overloaded_error",
+            streamErrorMessage: "Upstream overloaded for " + secret,
+            activeSecret: secret);
+
+        Assert.False(snap.ParseSucceeded);
+        Assert.Equal(rawBytes, snap.OriginalBytes);
+        Assert.Equal("overloaded", snap.UpstreamErrorCode);
+        Assert.Equal("overloaded_error", snap.UpstreamErrorType);
+        Assert.DoesNotContain(secret, snap.BodySnapshot ?? string.Empty);
+        Assert.DoesNotContain(secret, snap.RedactedUpstreamReason ?? string.Empty);
+        Assert.Contains("data: not-valid-json-frame", snap.BodySnapshot ?? string.Empty);
+        Assert.Contains("overloaded_error", snap.BodySnapshot ?? string.Empty);
+        Assert.Equal("false", snap.FieldStates["streamCompleted"]);
+        Assert.Equal("1", snap.FieldStates["invalidFrames"]);
+    }
 }

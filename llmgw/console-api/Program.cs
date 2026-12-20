@@ -2971,10 +2971,10 @@ app.MapGet("/gw/logs/timeseries", async (
     string? sourceSystem, string? ingressProtocol, string? modelPolicy, string? releaseCommit,
     string? runId, string? requestId, string? sessionId, string? modelPoolId,
     string? serviceKeyId, string? clientCode, string? environment,
-    string? operation, string? view, string? platformId) =>
+    string? operation, string? view, string? platformId, string? purpose) =>
 {
     var (fromUtc, toUtc) = ResolveRange(from, to, defaultDays: 7);
-    var filter = TenantAccess.FilterTeamScope(http, BuildFilter(fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, runId, requestId, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation, view, platformId));
+    var filter = TenantAccess.FilterTeamScope(http, BuildFilter(fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, runId, requestId, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation, view, platformId: platformId, purpose: purpose));
 
     // 仅取 StartedAt 字段做内存分组（按 UTC 日期）。
     var projection = Builders<BsonDocument>.Projection.Include("StartedAt");
@@ -3005,11 +3005,11 @@ app.MapGet("/gw/logs/summary", async (
     string? sourceSystem, string? ingressProtocol, string? modelPolicy, string? releaseCommit,
     string? runId, string? requestId, string? sessionId, string? modelPoolId,
     string? serviceKeyId, string? clientCode, string? environment,
-    string? operation, string? view, string? platformId) =>
+    string? operation, string? view, string? platformId, string? purpose) =>
 {
     var (fromUtc, toUtc) = ResolveRange(from, to, defaultDays: 7);
-    var filter = TenantAccess.FilterTeamScope(http, BuildFilter(fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, runId, requestId, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation, view, platformId));
-    var physicalFilter = TenantAccess.FilterTeamScope(http, BuildFilter(fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, runId, requestId, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation: null, view: "physical", platformId: platformId));
+    var filter = TenantAccess.FilterTeamScope(http, BuildFilter(fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, runId, requestId, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation, view, platformId: platformId, purpose: purpose));
+    var physicalFilter = TenantAccess.FilterTeamScope(http, BuildFilter(fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, runId, requestId, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation: null, view: "physical", platformId: platformId, purpose: purpose));
     var projection = Builders<BsonDocument>.Projection
         .Include("Status")
         .Include("DurationMs")
@@ -3419,7 +3419,7 @@ app.MapGet("/gw/logs/sessions", async (
     string? model, string? status, string? provider, string? appCallerCode, string? transport, string? requestType,
     string? sourceSystem, string? ingressProtocol, string? modelPolicy, string? releaseCommit,
     string? runId, string? requestId, string? sessionId, string? modelPoolId,
-    string? serviceKeyId, string? clientCode, string? environment, string? platformId) =>
+    string? serviceKeyId, string? clientCode, string? environment, string? platformId, string? purpose) =>
 {
     var p = page is > 0 ? page.Value : 1;
     var ps = pageSize is > 0 and <= 500 ? pageSize.Value : 50;
@@ -3428,7 +3428,7 @@ app.MapGet("/gw/logs/sessions", async (
     // platformId 必须跟着传：前端会话页与请求页共用同一份筛选参数，
     // 这里不收的话，用户从平台行「查看日志」深链进来切到会话页，
     // 界面上平台筛选还亮着，列出来的却是所有平台的会话——筛选条件在说谎。
-    var filter = TenantAccess.FilterTeamScope(http, BuildFilter(fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, runId, requestId, sessionId, modelPoolId, serviceKeyId, clientCode, environment, view: "logical", platformId: platformId));
+    var filter = TenantAccess.FilterTeamScope(http, BuildFilter(fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, runId, requestId, sessionId, modelPoolId, serviceKeyId, clientCode, environment, view: "logical", platformId: platformId, purpose: purpose));
 
     var docs = await logs.Find(filter)
         .Sort(Builders<BsonDocument>.Sort.Descending("StartedAt"))
@@ -20803,7 +20803,9 @@ static async Task<long> ResetOfferingsAfterCredentialChangeAsync(
             inheritedModelFilter,
             Builders<BsonDocument>.Update
                 .Set("ProbeCredentialEpoch", newProbeEpoch)
-                .Set("ProbeConsecutiveFailures", 0));
+                .Set("ProbeConsecutiveFailures", 0)
+                .Unset("ProbeLastRunAt")
+                .Unset("ProbeLastState"));
     }
     else if (string.Equals(objectType, "model", StringComparison.Ordinal))
     {
@@ -20813,7 +20815,9 @@ static async Task<long> ResetOfferingsAfterCredentialChangeAsync(
                 Builders<BsonDocument>.Filter.In("_id", ids)),
             Builders<BsonDocument>.Update
                 .Set("ProbeCredentialEpoch", newProbeEpoch)
-                .Set("ProbeConsecutiveFailures", 0));
+                .Set("ProbeConsecutiveFailures", 0)
+                .Unset("ProbeLastRunAt")
+                .Unset("ProbeLastState"));
     }
     if (targetIds.Count == 0) return 0;
 

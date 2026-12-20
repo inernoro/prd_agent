@@ -920,6 +920,86 @@ public static class KeyLoopPolicy
         return true;
     }
 
+    /// <summary>
+    /// 校验 Claude 兼容网关在无 GET /v1/models 时的空结构 POST /v1/messages 响应：
+    /// 1) 若返回 2xx，响应体必须是合法 Messages JSON 对象（含 type=="message" 或 content 数组，且无非空 error），防止 200 HTML 门户页或 200 错误包装假阳性通过；
+    /// 2) 若返回 400/422，响应体必须是合法结构化参数错误 JSON 且不含鉴权/权限/额度拒绝特征。
+    /// </summary>
+    public static bool IsClaudeZeroTokenAuthValidationPassed(
+        int? httpStatus,
+        ReadOnlySpan<byte> bodyBytes,
+        string? upstreamErrorCode,
+        string? upstreamErrorType,
+        string? upstreamMessage)
+    {
+        if (bodyBytes.IsEmpty)
+        {
+            return false;
+        }
+
+        var combined = $"{upstreamErrorCode} {upstreamErrorType} {upstreamMessage}";
+        if (AuthKeywordRegex.IsMatch(combined)
+            || QuotaKeywordRegex.IsMatch(combined)
+            || combined.Contains("permission", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("forbidden", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(bodyBytes.ToArray());
+            var root = doc.RootElement;
+            if (root.ValueKind != System.Text.Json.JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            if (httpStatus is >= 200 and < 300)
+            {
+                if (root.TryGetProperty("error", out var errEl)
+                    && errEl.ValueKind != System.Text.Json.JsonValueKind.Null
+                    && errEl.ValueKind != System.Text.Json.JsonValueKind.False)
+                {
+                    return false;
+                }
+                if (root.TryGetProperty("errors", out var errsEl)
+                    && errsEl.ValueKind != System.Text.Json.JsonValueKind.Null)
+                {
+                    return false;
+                }
+                if (root.TryGetProperty("type", out var typeEl)
+                    && typeEl.ValueKind == System.Text.Json.JsonValueKind.String
+                    && string.Equals(typeEl.GetString(), "error", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                var isMessageType = root.TryGetProperty("type", out var msgType)
+                    && msgType.ValueKind == System.Text.Json.JsonValueKind.String
+                    && string.Equals(msgType.GetString(), "message", StringComparison.Ordinal);
+                var hasContentArray = root.TryGetProperty("content", out var contentEl)
+                    && contentEl.ValueKind == System.Text.Json.JsonValueKind.Array;
+                return isMessageType || hasContentArray;
+            }
+
+            if (httpStatus is 400 or 422)
+            {
+                return !string.IsNullOrWhiteSpace(upstreamErrorCode)
+                    || !string.IsNullOrWhiteSpace(upstreamErrorType)
+                    || !string.IsNullOrWhiteSpace(upstreamMessage)
+                    || root.TryGetProperty("detail", out _)
+                    || root.TryGetProperty("errors", out _);
+            }
+
+            return false;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
+    }
+
     private static bool? TryReadToBool(BsonDocument changes, string field)
     {
         if (!changes.TryGetValue(field, out var val)) return null;
