@@ -479,6 +479,8 @@ builder.Services.AddScoped<PrdAgent.Api.Services.Emergence.EmergenceLensService>
 builder.Services.AddScoped<PrdAgent.Api.Services.Emergence.EmergenceRunner>();
 builder.Services.AddScoped<PrdAgent.Api.Services.Emergence.EmergenceWorkService>();
 builder.Services.AddSingleton<PrdAgent.Api.Services.Emergence.EmergenceRunSignal>();
+builder.Services.AddSingleton<PrdAgent.Api.Services.Emergence.LiveAudienceStore>();
+builder.Services.AddSingleton<PrdAgent.Api.Services.Emergence.LiveAudienceSpeech>();
 builder.Services.AddHostedService<PrdAgent.Api.Services.Emergence.EmergenceRunWorker>();
 builder.Services.AddHostedService<PrdAgent.Api.Services.Emergence.EmergenceLiveWorker>();
 builder.Services.AddScoped<PrdAgent.Api.Services.PmAgentService>();

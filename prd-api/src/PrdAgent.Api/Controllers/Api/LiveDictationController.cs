@@ -57,14 +57,15 @@ public sealed class LiveDictationController(IConfiguration config, ILlmGateway g
 [AllowAnonymous]
 [Route("api/live-preview/{roomId}/dictation")]
 public sealed class LiveGuestDictationController(IConfiguration config, ILlmGateway gateway,
-    ILLMRequestContextAccessor context, ILogger<LiveGuestDictationController> logger, MongoDbContext db)
+    ILLMRequestContextAccessor context, ILogger<LiveGuestDictationController> logger, MongoDbContext db,
+    LiveAudienceStore audience, LiveAudienceSpeech speech)
     : LiveDictationBase(config, gateway, context, logger)
 {
     [HttpGet]
     public async Task<IActionResult> Mode(string roomId, CancellationToken ct)
     {
         if (LivePreviewAccess.Visitor(HttpContext, roomId) is not { } guest ||
-            !await LivePreviewAccess.IsActiveAsync(db, roomId, ct)) return Unavailable();
+            await audience.ReadAsync(roomId, ct) == null) return Unavailable();
         return await CheckAsync(guest, ct);
     }
 
@@ -73,8 +74,18 @@ public sealed class LiveGuestDictationController(IConfiguration config, ILlmGate
     public async Task<IActionResult> Dictate(string roomId, [FromBody] Clip body, CancellationToken ct)
     {
         if (ValidateClip(body) is { } invalid) return invalid;
+        if (LivePreviewAccess.Visitor(HttpContext, roomId) is not { } guest ||
+            await audience.ReadAsync(roomId, ct) is not { } room) return Unavailable();
+        if (room.Audience)
+            return await speech.RunAsync(room, guest, body.ClientId, body.Pcm!, () => Recognize(roomId, body, guest, ct), ct)
+                ?? Unavailable();
         var user = await LivePreviewAccess.AllowSpeechAsync(db, roomId, HttpContext, ct);
         if (string.IsNullOrWhiteSpace(user)) return Unavailable();
+        return await Recognize(roomId, body, user, ct);
+    }
+
+    private async Task<IActionResult> Recognize(string roomId, Clip body, string user, CancellationToken ct)
+    {
         using var execution = body.Mode != "map" ? null : TaskExecutionContext.Enter(
             await HttpContext.RequestServices.GetRequiredService<TaskAdmissionService>().AdmitLiveGuestAsync(HttpContext, roomId, ct));
         return await TranscribeAsync(body, user, ct);
@@ -131,7 +142,7 @@ public abstract class LiveDictationBase(IConfiguration config, ILlmGateway gatew
         return Ok(ApiResponse<object>.Ok(new { available, mode = "map" }));
     }
 
-    public sealed record Clip(byte[]? Pcm, string? Mode = null, string? RoomId = null);
+    public sealed record Clip(byte[]? Pcm, string? Mode = null, string? RoomId = null, string? ClientId = null);
 
     protected IActionResult? ValidateClip(Clip body)
     {

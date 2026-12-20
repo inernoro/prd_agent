@@ -3,6 +3,9 @@ using System.Text.Json;
 using PrdAgent.Api.Extensions;
 using PrdAgent.Api.Json;
 using PrdAgent.Api.Services.Mcp;
+using PrdAgent.Api.Services.Emergence;
+using PrdAgent.Api.Controllers.Api;
+using Microsoft.AspNetCore.Mvc.Controllers;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 
@@ -112,6 +115,14 @@ public class RateLimitMiddleware
         // 控制，无条件采信等于让调用方自选桶键，每个请求换一个头就是一份新配额。
         // GetAbuseControlClientIp 只在对端是回环/私网（即我方反代）时才采信该头。
         var ip = context.GetAbuseControlClientIp() ?? "unknown";
+        // 全员会场的数百部手机常共用同一出口。只对服务端已确认的全员邀请、同源且真实的访客端点分桶。
+        // 开场、其他匿名接口和已登录请求均维持原有策略，每个桶仍执行 Redis 的频率和并发检查。
+        var type = context.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>()?.ControllerTypeInfo.AsType();
+        if ((type == typeof(LivePreviewController) || type == typeof(LiveGuestDictationController)) &&
+            context.Request.RouteValues[type == typeof(LivePreviewController) ? "id" : "roomId"] is string room &&
+            LivePreviewAccess.ValidId(room) && LivePreviewAccess.SameSite(context) &&
+            context.RequestServices.GetRequiredService<LiveAudienceStore>().Known(room))
+            return LiveAudienceStore.RateBucket($"ip:{ip}", room, LivePreviewAccess.Visitor(context, room));
         return $"ip:{ip}";
     }
 

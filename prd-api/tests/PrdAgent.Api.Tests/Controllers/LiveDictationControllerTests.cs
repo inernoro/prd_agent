@@ -49,7 +49,7 @@ public sealed class LiveDictationControllerTests
                 scanner.GetRequiredPermission("/api/emergence/live/dictation", method));
         }
         var guest = new LiveGuestDictationController(new ConfigurationManager(), _gateway.Object, _context,
-            NullLogger<LiveGuestDictationController>.Instance, null!)
+            NullLogger<LiveGuestDictationController>.Instance, null!, null!, null!)
         {
             ControllerContext = new() { HttpContext = new DefaultHttpContext() }
         };

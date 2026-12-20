@@ -65,13 +65,13 @@ public static class LivePreviewAccess
     public static async Task<string?> AllowSpeechAsync(MongoDbContext db, string roomId, HttpContext http, CancellationToken ct)
     {
         if (Scope is not { } scope || !ValidId(roomId) || Visitor(http, roomId) is not { } guest) return null;
-        var filter = Active(scope) & F.Eq(r => r.Id, roomId) & F.Lt(r => r.Dictations, 90);
+        var filter = Active(scope) & F.Eq(r => r.Id, roomId) & F.Ne(r => r.Audience, true) & F.Lt(r => r.Dictations, 90);
         var update = Builders<EmergenceLiveRoom>.Update.Inc(r => r.Dictations, 1).Inc(r => r.Version, 1L);
         var result = await Rooms(db).UpdateOneAsync(filter, update, cancellationToken: ct);
         return result.MatchedCount == 1 ? guest : null;
     }
 
-    internal static async Task<EmergenceLiveRoom?> CreateAsync(MongoDbContext db, string scope, CancellationToken ct)
+    internal static async Task<EmergenceLiveRoom?> CreateAsync(MongoDbContext db, string scope, CancellationToken ct, bool audience = false)
     {
         var rooms = Rooms(db);
         var idx = Builders<EmergenceLiveRoom>.IndexKeys;
@@ -84,7 +84,7 @@ public static class LivePreviewAccess
         {
             var room = new EmergenceLiveRoom
             {
-                Id = "p" + Guid.NewGuid().ToString("N"), ProjectId = scope,
+                Id = "p" + Guid.NewGuid().ToString("N"), ProjectId = scope, Audience = audience,
                 OwnerId = "live-guest-" + Guid.NewGuid().ToString("N"), ExpiresAt = DateTime.UtcNow.AddDays(7),
                 PreviewSlot = DeploymentScope.CurrentDurable + "/" + slot,
                 Seed = "如果明天能少做一件重复的事，你会选哪件？", SourceTitle = "从门店报名到你的工作"
@@ -109,7 +109,7 @@ public static class LivePreviewAccess
         for (var attempt = 0; attempt < 24; attempt++)
         {
             var room = await rooms.Find(filter).FirstOrDefaultAsync(ct);
-            if (room == null) return (null, null);
+            if (room == null || room.Audience) return (null, null);
             var version = room.Version;
             var error = change(room);
             if (error != null) return (null, error);

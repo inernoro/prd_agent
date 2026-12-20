@@ -53,12 +53,13 @@ public sealed class EmergenceLiveController(MongoDbContext db, IConfiguration co
 
     // 演示访客进入受保护的涌现路径后，仍要经过 MAP 登录、涌现权限和真人账号校验。
     [HttpGet("preview/{id}")]
-    public async Task<IActionResult> ResumePreview(string id, CancellationToken ct)
+    public async Task<IActionResult> ResumePreview(string id, CancellationToken ct, long? since = null,
+        int? page = null, string? topic = null, string? ideaId = null, int? number = null)
     {
-        if (LivePreviewAccess.Scope is not { } scope || !LivePreviewAccess.ValidId(id) || !await Human() ||
+        if (LivePreviewAccess.Scope == null || !LivePreviewAccess.ValidId(id) || !await Human() ||
             LivePreviewAccess.Visitor(HttpContext, id, true) is not { } guest) return Missing();
-        var room = await LivePreviewAccess.Rooms(db).Find(LivePreviewAccess.Active(scope) & F.Eq(r => r.Id, id)).FirstOrDefaultAsync(ct);
-        return room == null ? Missing() : Done(room.View(Me, false, guest));
+        var room = await HttpContext.RequestServices.GetRequiredService<LiveAudienceStore>().ReadAsync(id, ct);
+        return room == null ? Missing() : Done(LiveAudienceStore.Project(room, Me, false, guest, since, page, topic, ideaId, number));
     }
 
     [HttpPost("preview/{id}/take")]
@@ -66,6 +67,18 @@ public sealed class EmergenceLiveController(MongoDbContext db, IConfiguration co
     {
         if (!Guid.TryParse(input.ClientId, out var key) || input.Action != "take" ||
             LivePreviewAccess.Visitor(HttpContext, id) is not { } guest || !await Human()) return Missing();
+        var audience = HttpContext.RequestServices.GetRequiredService<LiveAudienceStore>();
+        var snapshot = await audience.ReadAsync(id, ct);
+        if (snapshot == null) return Missing();
+        if (snapshot.Audience)
+        {
+            var request = new AudienceAction(guest, key.ToString("N"), "take", input.Text?.Trim() ?? "",
+                IdeaId: input.IdeaId, Member: Me);
+            var result = await audience.SubmitAsync(snapshot, request, async () =>
+                (await HttpContext.RequestServices.GetRequiredService<TaskAdmissionService>()
+                    .AdmitAuthenticatedPaidBranchAsync(HttpContext, ct)).PermitId, ct);
+            return result.Error != null ? Bad(result.Error) : result.View == null ? Missing() : Done(result.View);
+        }
         string? permit = null;
         var (view, error) = await LivePreviewAccess.UpdateAsync(db, id, guest, Me, room =>
         {
