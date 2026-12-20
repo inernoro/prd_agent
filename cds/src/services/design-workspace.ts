@@ -42,6 +42,7 @@ import {
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
 import { addReviewNotices, DesignReviewIndex, type DesignWorkspaceStore } from './design-review-notices.js';
 import type { DesignLibraryDelta } from './design-library-store.js';
+import { encodeLibrarySnapshot } from './design-library-checkpoint.js';
 import type { ProjectRevisionAsset } from './project-revision-store.js';
 import type { DesignBoardService } from './design-board.js';
 import {
@@ -119,6 +120,37 @@ type WorkspaceState = {
   /** Card snapshots only, never a source of attachment metadata. */
   imageRevisions?: Map<string, number>;
 };
+// This is a projection of the same card deltas as a cold replay. Never persist
+// a WorkspaceState wholesale: it may include commands, assets and record bodies.
+function librarySnapshot(projectId: string, state: WorkspaceState) {
+  if (!state.imageRevisions || state.requests.size || state.assets.size || state.records.size || state.deliveryFiles.size) {
+    throw new Error('expected library projection');
+  }
+  return {
+    projectId, revision: state.revision, designs: [...state.designs], frameworks: [...state.frameworks],
+    frameworkGovernance: state.frameworkGovernance, libraryOrganization: state.libraryOrganization,
+    recordLinkVersions: [...state.recordLinkVersions], imageRevisions: [...state.imageRevisions],
+    acceptanceActors: [...state.acceptanceActors].map(([id, actors]) => [id, [...actors]] as const),
+    requirements: [...state.requirements], systems: [...state.systems], viewers: [...state.viewers],
+    controls: [...state.controls], reviewNotices: [...state.reviewNotices],
+  };
+}
+
+function restoreLibrary(projectId: string, saved: { revision: number; body: string }): WorkspaceState | undefined {
+  const view: ReturnType<typeof librarySnapshot> = JSON.parse(saved.body);
+  if (view.projectId !== projectId || view.revision !== saved.revision || !Number.isSafeInteger(view.revision)
+      || view.revision < 1 || view.designs.some(([id, entry]) => entry.projectId !== projectId || entry.id !== id)) return;
+  return {
+    revision: view.revision, designs: new Map(view.designs), frameworks: new Map(view.frameworks),
+    frameworkGovernance: view.frameworkGovernance, libraryOrganization: view.libraryOrganization,
+    recordLinkVersions: new Map(view.recordLinkVersions), imageRevisions: new Map(view.imageRevisions),
+    acceptanceActors: new Map(view.acceptanceActors.map(([id, actors]) => [id, new Set(actors)])),
+    requirements: new Map(view.requirements), systems: new Map(view.systems), viewers: new Map(view.viewers),
+    controls: new Map(view.controls), reviewNotices: new Map(view.reviewNotices),
+    records: new Map(), requests: new Map(), assets: new Map(), deliveryFiles: new Map(),
+  };
+}
+
 type Context = { projectId: string; actor: DesignActor; state: WorkspaceState; now: string };
 type PreparedCapture = { binding: string; outcome: DesignCaptureOutcome;
   alternatives?: Awaited<ReturnType<DesignWorkspaceService['comparisonReferences']>> };
@@ -950,7 +982,14 @@ export class DesignWorkspaceService {
 
   private async readHistory(projectId: string, cards: boolean): Promise<WorkspaceState> {
     const cache = cards ? this.libraries : this.latest;
-    const base = cache.get(projectId);
+    let base = cache.get(projectId);
+    const cold = cards && !base;
+    if (cold && this.store.loadLibrary) {
+      try {
+        const saved = await this.store.loadLibrary(projectId);
+        if (saved) base = restoreLibrary(projectId, saved);
+      } catch { /* A checkpoint is disposable. Do not suppress any error from the real scan. */ }
+    }
     const after = base?.revision ?? 0;
     const draft = (): WorkspaceState => ({ revision: after, requests: new Map(base?.requests),
       acceptanceActors: new Map(base?.acceptanceActors),
@@ -979,6 +1018,10 @@ export class DesignWorkspaceService {
     if (cached && cached.revision > state.revision) return cached;
     cache.set(projectId, state);
     if (!cards) this.libraries.delete(projectId);
+    if (cold && this.store.saveLibrary && (!base || state.revision - after >= 512)) {
+      void this.store.saveLibrary(projectId, state.revision, () => encodeLibrarySnapshot(librarySnapshot(projectId, state)))
+        .catch(() => { /* History remains the source of truth. */ });
+    }
     return state;
   }
 
