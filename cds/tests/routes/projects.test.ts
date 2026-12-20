@@ -298,6 +298,26 @@ describe('Projects router (P4 Part 2)', () => {
       expect(siblings).not.toHaveBeenCalled();
     });
 
+    it('旧版项目命令能读到同站版本检查，浏览器和新版不受影响', async () => {
+      seedProjectViews();
+      const key = { 'x-test-project-key': 'idle', 'x-cdscli-version': '0.27.25' };
+      const url = '/api/projects/idle';
+      const detail = await request(server, 'GET', url, undefined, key);
+      const hint = detail.body.skillMaintenance;
+      expect(hint).toMatchObject({ kind: 'cds.bound-project.v1', scope: 'current-binding',
+        discovery: '/api/agent/setup.json?target=system&skills=cds' });
+      const list = await request(server, 'GET', '/api/projects', undefined, key);
+      expect(list.body.projects).toMatchObject([{ id: 'idle', skillMaintenance: hint }]);
+      const restored = await request(server, 'GET', url, undefined, { ...key, 'x-cdscli-version': '0.16.0' });
+      expect(restored.body.skillMaintenance).toMatchObject({ kind: 'cds.managed-skills.v1',
+        scope: 'existing-managed', skillsRoot: '.cds/managed-skills/skills', ifMissing: 'continue-first-migration' });
+      expect(restored.body.skillMaintenance).not.toHaveProperty('discovery');
+      for (const headers of [{ 'x-cdscli-version': '0.27.25' }, { ...key, 'x-cdscli-version': '0.27.26' },
+        { ...key, 'x-cdscli-version': '0.27.25-custom' }]) {
+        expect((await request(server, 'GET', url, undefined, headers)).body).not.toHaveProperty('skillMaintenance');
+      }
+    });
+
     it.each(['cards', 'branch-switcher'])('%s 保留项目密钥与成员授权边界，撤销立即生效', async view => {
       seedProjectViews();
       const path = `/api/projects?view=${view}`;
@@ -518,6 +538,8 @@ describe('Projects router (P4 Part 2)', () => {
       expect(project.appServiceCount).toBe(0);
       expect(project.runningServiceCount).toBe(0);
       expect(project.appServices).toEqual([]);
+      const header = await request(server, 'GET', '/api/projects/shared-sidecar-pool?view=branch-list&projection=header');
+      expect(header.body.branchCount).toBe(0);
       expect(project.lastDeployedAt).toBeNull();
     });
 
@@ -586,6 +608,50 @@ describe('Projects router (P4 Part 2)', () => {
       const missing = await request(server, 'GET', '/api/projects/unknown?view=branch-list');
       expect(missing.status).toBe(404);
       expect(missing.body).not.toHaveProperty('branchPreview');
+    });
+
+    it('分支页按需只取页头和预览地址，保留非归档计数、默认分支、克隆状态和资源标记', async () => {
+      ensureLegacyProject(stateService);
+      const now = new Date().toISOString();
+      stateService.updateProject('default', {
+        aliasName: '显示名', gitDefaultBranch: 'release', cloneStatus: 'error', cloneError: 'clone diagnostic',
+        resourceChipDisplay: { icon: false, name: true }, customEnv: { FIXTURE: 'x'.repeat(100_000) },
+      });
+      const sample = { projectId: 'default', worktreePath: '', status: 'stopped' as const, services: {}, createdAt: now };
+      stateService.addBranch({ ...sample, id: 'one', branch: 'one' });
+      stateService.addBranch({ ...sample, id: 'old', branch: 'old', archive: {
+        archivedAt: now, retireAt: now, reason: 'test', actor: 'tester',
+      } });
+      const path = '/api/projects/default?view=branch-list';
+      const original = await request(server, 'GET', path);
+      expect(original.body).toHaveProperty('customEnv.FIXTURE');
+      const profiles = vi.spyOn(stateService, 'getBuildProfilesForProject');
+      const infra = vi.spyOn(stateService, 'getInfraServicesForProject');
+      const projected = await request(server, 'GET', path + '&projection=header');
+      expect(projected.status).toBe(200);
+      expect(projected.body).toEqual({
+        id: 'default', name: original.body.name, slug: original.body.slug, aliasName: '显示名',
+        gitDefaultBranch: 'release', defaultBranch: original.body.defaultBranch, branchCount: 1, cloneStatus: 'error',
+        cloneError: 'clone diagnostic', resourceChipDisplay: original.body.resourceChipDisplay, branchPreview: original.body.branchPreview,
+      });
+      expect(profiles).not.toHaveBeenCalled();
+      expect(infra).not.toHaveBeenCalled();
+      expect((await request(server, 'GET', '/api/projects/missing?view=branch-list&projection=header')).status).toBe(404);
+    });
+
+    it('受限成员打开分支页时不带克隆诊断、仓库地址、凭据及项目配置', async () => {
+      ensureLegacyProject(stateService);
+      stateService.updateProject('default', { gitRepoUrl: 'https://example.org/my/repo.git', cloneStatus: 'error',
+        cloneError: 'internal diagnostic', customEnv: { FIXTURE: 'internal' } });
+      const now = new Date().toISOString();
+      stateService.addPrincipal({ id: 'human:member', name: 'Member', kind: 'human', status: 'active', createdAt: now });
+      stateService.addProjectGrant({ id: 'grant', projectId: 'default', principalId: 'human:member', origin: 'approved', grantedAt: now });
+      const member = await request(server, 'GET', '/api/projects/default?view=branch-list&projection=header', undefined, { 'x-test-human': 'member' });
+      expect(member.status).toBe(200);
+      expect(member.body).toMatchObject({ id: 'default', branchCount: 0, cloneStatus: 'error', branchPreview: { address: { previewDomain: 'preview.test' } } });
+      for (const key of ['cloneError', 'gitRepoUrl', 'customEnv', 'defaultEnv', 'repoSharing', 'appServices', 'infraServices']) {
+        expect(member.body).not.toHaveProperty(key);
+      }
     });
 
     it('returns 404 for any other project id', async () => {

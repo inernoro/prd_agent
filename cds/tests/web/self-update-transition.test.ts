@@ -355,14 +355,21 @@ describe('自更新重启的结构（源码守卫）', () => {
     expect(launch).toContain('if (operationsInterrupted && branchOperationCoordinator) deploymentRunService?.restoreQueued(branchOperationCoordinator);');
   });
 
-  it('中断终态保存及pipe许可后才排退出，仍用原期限与开闸兜底', () => {
+  it('保存和许可完成后按原期限触发交接，保留无监听时退出和开闸兜底', () => {
     const interruptAt = launch.indexOf('interruptAll('), flushAt = launch.indexOf('stateService.flush()');
     const permitAt = launch.indexOf('await permit.release()'), exitAt = launch.indexOf('process.exit(plannedMasterExitCode(input.source))');
     expect(interruptAt).toBeGreaterThan(-1);
     expect(flushAt).toBeGreaterThan(interruptAt);
     expect(permitAt).toBeGreaterThan(flushAt);
     expect(exitAt).toBeGreaterThan(permitAt);
-    expect(launch).toContain('setTimeout(() => process.exit(plannedMasterExitCode(input.source)), Math.max(0, deadline - Date.now()))');
+    const parkAt = launch.indexOf('const finishHandoff = parkDashboard(cdsDir)');
+    expect(parkAt).toBeGreaterThan(permitAt);
+    expect(exitAt).toBeGreaterThan(parkAt);
+    expect(launch.slice(parkAt)).toContain('if (finishHandoff) confirm = scheduleDashboardExit(finishHandoff, deadline, input.response, exit);');
+    expect(launch.slice(parkAt)).toContain('else setTimeout(exit, Math.max(0, deadline - Date.now()));');
+    expect(routes.match(/scheduleDetachedCdsRestart\(\{ response: res,/g)).toHaveLength(3);
+    expect(routes.match(/checkpoint\?\.retainForRestart\(confirmRetained\)/g)).toHaveLength(2);
+    expect(helper).toContain('runtime.retainCheckpoint(owner, checkpoint).then(onRetained)');
     expect(launch).toContain('}, RESTART_GATE_RELEASE_MS).unref?.()');
   });
 

@@ -13,8 +13,10 @@
  *
  * 详见 doc/design.knowledge-base.mention-network.md §宇宙图。
  */
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { withDocumentStoreEntry } from './documentStoreDeepLink';
 import { Settings as SettingsIcon, ArrowLeft, Loader2, Orbit, Link2, Search, ToggleLeft, ToggleRight, Maximize2 } from 'lucide-react';
 import { getStoreGraph, type GraphNode, type GraphEdge } from '@/services/real/mentions';
 import { listDocumentStoresReal, startAutoLink, getAgentRun, getDocumentContent } from '@/services/real/documentStore';
@@ -89,6 +91,7 @@ export interface UniverseGraphPageProps {
 }
 
 export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGraph, loadContent, onBack, onOpenGalaxy }: UniverseGraphPageProps = {}) {
+  const mobile = useIsMobile();
   const { storeId: storeIdParam } = useParams();
   const navigate = useNavigate();
   const [storeId, setStoreId] = useState<string | undefined>(storeIdOverride ?? storeIdParam);
@@ -828,10 +831,7 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
     const { sx, sy } = toLocal(e);
     const n = pickNode(sx, sy);
     if (!n || !storeId) return;
-    // 把当前库 + 目标条目存到 sessionStorage，DocumentStorePage 会自动恢复选中状态
-    sessionStorage.setItem('doc-store-selected-id', storeId);
-    sessionStorage.setItem('doc-store-pending-entry', n.id);
-    navigate('/document-store');
+    navigate('/document-store' + withDocumentStoreEntry('', storeId, n.id));
   };
 
   // 当前 hover 节点信息（用于浮 tooltip）
@@ -874,7 +874,7 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
     <div className="surface-tone-dark h-full flex-1 flex flex-col" style={{ background: '#16161d', color: 'var(--text-secondary)', minHeight: 0 }}>
       {/* ── 实体顶栏（对齐知识星球顶栏 token,不再让控件浮在画布上看不清） ── */}
       <div
-        className="shrink-0 border-b border-b-token-subtle"
+        className="shrink-0 border-b border-b-token-subtle max-md:flex-wrap max-md:[&_button]:min-h-9"
         style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'rgba(18,18,26,0.92)', zIndex: 15 }}
       >
         <button
@@ -884,21 +884,20 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
               onBack();
               return;
             }
-            // 回到知识库详情：把当前库 ID 塞回 sessionStorage，让 DocumentStorePage 自动选中
-            if (storeId) sessionStorage.setItem('doc-store-selected-id', storeId);
-            navigate('/document-store');
+            navigate(storeId ? '/document-store' + withDocumentStoreEntry('', storeId, null) : '/document-store');
           }}
           style={topBtnStyle}
         >
           <ArrowLeft size={13} /> 返回
         </button>
-        <span style={{ flexShrink: 0, fontSize: 13, fontWeight: 600, color: '#eaeaf0', maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={storeName}>
+        <span style={{ flexShrink: mobile ? 1 : 0, fontSize: 13, fontWeight: 600, color: '#eaeaf0', maxWidth: mobile ? 'calc(100% - 80px)' : 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={storeName}>
           {storeName || '加载中…'}
         </span>
-        <span style={{ flexShrink: 0, fontSize: 11, color: '#8a8a96', whiteSpace: 'nowrap' }}>
+        <div className="contents max-md:flex max-md:w-full max-md:items-center max-md:gap-2 max-md:overflow-x-auto max-md:overscroll-x-contain">
+        <span className="max-md:order-last" style={{ flexShrink: 0, fontSize: 11, color: '#8a8a96', whiteSpace: 'nowrap' }}>
           {nodes.length} 节点 · {edges.length} 引用
         </span>
-        <span className="bg-token-nested" style={{ width: 1, height: 16, flexShrink: 0 }} />
+        <span className="bg-token-nested max-md:hidden" style={{ width: 1, height: 16, flexShrink: 0 }} />
 
         {/* 搜索（结构名 + 正文标题双字段过滤,直接作用于画布） */}
         <div
@@ -910,11 +909,11 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
             onChange={(e) => {
               stateRef.current.searchQuery = e.target.value;
             }}
-            style={{ background: 'transparent', border: 'none', outline: 'none', color: '#e8e8ee', fontSize: 12, width: 150 }}
+            style={{ background: 'transparent', border: 'none', outline: 'none', color: '#e8e8ee', fontSize: mobile ? 16 : 12, width: mobile ? 104 : 150 }}
           />
         </div>
 
-        <div style={{ flex: 1, minWidth: 8 }} />
+        <div className="max-md:hidden" style={{ flex: 1, minWidth: 8 }} />
 
         {/* 完成/失败结果 chip（数秒后自动淡出） */}
         {autoLink.status === 'done' && (
@@ -1000,12 +999,13 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
         {/* 库切换器 */}
         {stores.length > 1 && (
           <select
+            aria-label="切换知识库"
             value={storeId}
             onChange={(e) => {
               setStoreId(e.target.value);
               navigate(`/document-store/${e.target.value}/universe`);
             }}
-            className="border border-token-subtle" style={{ flexShrink: 0, background: 'rgba(45,45,55,0.85)', borderRadius: 'var(--radius-tag)', padding: '5px 8px', color: '#cfcfd6', fontSize: 12 }}
+            className="border border-token-subtle max-md:max-w-48 max-md:min-h-9" style={{ flexShrink: 0, background: 'rgba(45,45,55,0.85)', borderRadius: 'var(--radius-tag)', padding: '5px 8px', color: '#cfcfd6', fontSize: 12 }}
           >
             {stores.map((s) => (
               <option key={s.id} value={s.id}>{s.name}</option>
@@ -1029,19 +1029,30 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
             <Orbit size={13} /> 星系
           </button>
         )}
+        </div>
       </div>
 
       {/* ── 画布容器（canvas 与全部浮层相对它定位） ── */}
       <div ref={containerRef} className="flex-1 min-h-0 relative" style={{ background: '#1e1e1e' }}>
         <canvas
           ref={canvasRef}
-          onMouseDown={onMouseDown}
-          onMouseMove={onMouseMove}
-          onMouseUp={onMouseUp}
-          onMouseLeave={onMouseUp}
+          onPointerDown={e => {
+            if (!e.isPrimary) return;
+            if (e.pointerType === 'touch') e.currentTarget.setPointerCapture(e.pointerId);
+            onMouseDown(e);
+          }}
+          onPointerMove={e => { if (e.isPrimary) onMouseMove(e); }}
+          onPointerUp={e => { if (e.isPrimary) onMouseUp(e); }}
+          onPointerLeave={e => { if (e.isPrimary && e.pointerType === 'mouse') onMouseUp(e); }}
+          onPointerCancel={e => {
+            if (!e.isPrimary) return;
+            const drag = dragRef.current;
+            if (drag.node) drag.node.dragged = false;
+            drag.mode = null;
+          }}
           onWheel={onWheel}
           onDoubleClick={onDoubleClickNode}
-          style={{ position: 'absolute', inset: 0, cursor: hoverNodeId ? 'pointer' : dragRef.current.mode === 'pan' ? 'grabbing' : 'grab' }}
+          style={{ position: 'absolute', inset: 0, touchAction: 'none', cursor: hoverNodeId ? 'pointer' : dragRef.current.mode === 'pan' ? 'grabbing' : 'grab' }}
         />
 
         {/* 齿轮按钮 */}
@@ -1243,6 +1254,7 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
         <div
           style={{
             position: 'absolute',
+            display: mobile ? 'none' : undefined,
             bottom: 12,
             left: 12,
             fontSize: 11,

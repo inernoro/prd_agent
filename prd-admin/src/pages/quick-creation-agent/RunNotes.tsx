@@ -4,6 +4,16 @@ import { Button } from '@/components/design/Button';
 import { addQuickCreationRunNote, retryQuickCreationRun, reviseQuickCreationFilm } from '@/services/real/quickCreation';
 import type { QcRun, QcRunNote } from './types';
 
+const recoveryErrors: Record<string, string> = {
+  RUNTIME_NOT_READY: '生成服务暂时不可用，任务还没重新开始。请稍后重试，原稿和已保存的进度仍在。',
+  DESIGN_MODEL_UNAVAILABLE: '生成模型暂时不可用。请稍后重试，持续出现请联系管理员检查模型服务。',
+  FILM_CHECKPOINT_UNAVAILABLE: '暂时读不到已保存的进度，请稍后重试。原稿仍在。',
+  FILM_CHECKPOINT_NOT_RETAINED: '续做所需的画面或配音已不保留。原稿仍在，可以从头重新做。',
+  QUICK_CREATION_RETRY_CONFLICT: '任务已有新的续做记录，请在「我的作品」中打开最新任务。',
+  QUICK_CREATION_PAUSE_CHANGED: '暂停状态已经变化，请刷新页面查看进度。',
+  STYLE_CHANGED: '原风格已更新，请回到创作页核对风格后再生成。',
+};
+
 function noteReceipt(note: QcRunNote, run: QcRun) {
   if (run.kind === 'web' && note.deliveredAt) return '已送到执行器，供未完成的网页内容参考。';
   if (note.deliveredAt && note.scenes?.length) {
@@ -12,7 +22,8 @@ function noteReceipt(note: QcRunNote, run: QcRun) {
     return `已送到执行器，供${[title, content.length ? `第 ${content.join('、')} 幕` : ''].filter(Boolean).join('和')}参考`;
   }
   if (run.status === 'trial-ready') return '已保存。确认续做后会送给未完成的幕。';
-  if (run.status === 'done' || run.status === 'failed' || run.status === 'paused') return '已保存。这次生成未收到这条要求。';
+  if (run.status === 'paused') return '已保存，继续时一起用上。';
+  if (run.status === 'done' || run.status === 'failed') return '已保存。这次生成未收到这条要求。';
   return '已保存，等待送给执行器。';
 }
 
@@ -34,7 +45,9 @@ export function RunNoteHistory({ run }: { run: QcRun }) {
   );
 }
 
-export function RunNoteComposer({ run, onSaved, onOpenWebEdit, onChangeNarration }: {
+export function RunNoteComposer({ run, onSaved, onOpenWebEdit, onChangeNarration, onBusy, onActionError }: {
+  onBusy?: (busy: boolean) => void;
+  onActionError?: (error: string) => void;
   run: QcRun;
   onSaved: (updated: QcRun) => void;
   onOpenWebEdit: (text: string, requestId: string) => Promise<string | undefined>;
@@ -46,21 +59,23 @@ export function RunNoteComposer({ run, onSaved, onOpenWebEdit, onChangeNarration
   const finished = run.status === 'done';
   const failed = run.status === 'failed';
   const paused = run.status === 'paused';
-  const [startOver, setStartOver] = useState(false);
-  const canResume = paused && run.failure?.actions.includes('resume');
-  const resume = canResume && !startOver;
-  const restart = paused && run.failure?.actions.includes('requeue');
-  const ready = (paused ? resume || restart : !!text.trim()) && !busy && !run.pausing;
+  const canSend = !paused || run.canAddNotes;
+  const ready = canSend && !!text.trim() && !busy && !run.pausing;
   const [scene, setScene] = useState<number>();
   const canReplaceVoice = run.kind === 'video' && Boolean(run.bundleUrl) && (finished || run.status === 'trial-ready');
-  const placeholder = paused ? '补充要求（选填），继续时一起提交' : failed ? '说说怎么处理' : finished && scene !== undefined ? '说说这幕要改什么'
+  const placeholder = paused ? (run.pause?.from === 'queued' ? '补充要求（选填），重新排队时一起用上' : '补充要求（选填），点「继续」时一起用上') : failed ? '说说怎么处理' : finished && scene !== undefined ? '说说这幕要改什么'
     : canReplaceVoice ? '想改哪里？也可以说「把配音换成渊博小叔」'
     : finished ? '想改哪里？说一句会做一个新版本'
     : run.kind === 'video' ? '还想改什么？会用在还没做好的幕' : '补充网页要求';
   const attempt = useRef<{ id: string; text: string }>();
   const send = async (event: FormEvent) => {
     event.preventDefault();
-    if (!ready) return;
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    const recovery = paused && submitter instanceof HTMLButtonElement ? submitter.value : '';
+    const recover = (recovery === 'resume' || recovery === 'requeue') && run.failure?.actions.includes(recovery) ? recovery : null;
+    if (busy || run.pausing || (!ready && !recover)) return;
+    if (paused) { onBusy?.(true); onActionError?.(''); }
+    const failure = (reason: string) => recover && onActionError ? onActionError(reason) : setMessage(reason);
     const submission = attempt.current?.text === text ? attempt.current : { id: crypto.randomUUID().replaceAll('-', ''), text };
     attempt.current = submission;
     setBusy(true);
@@ -86,7 +101,7 @@ export function RunNoteComposer({ run, onSaved, onOpenWebEdit, onChangeNarration
       const frame = /片头|封面幕/u.test(submission.text) ? 1 : explicit ? Number(explicit) + 1 : scene;
       if (finished && !frame) { setMessage('请选要改的一幕，或在要求里写「第 3 幕」。'); return; }
       const actions = run.failure?.actions ?? [];
-      const action = paused ? (resume ? 'resume' : 'requeue')
+      const action = paused ? recover
         : /断点|继续|续做/u.test(submission.text) && actions.includes('resume') ? 'resume'
         : /重新排队|原稿|重新开始/u.test(submission.text) && actions.includes('requeue') ? 'requeue'
           : /重试/u.test(submission.text) && actions.includes('retry-unit') && (!frame || frame === run.failure?.unitIndex) ? 'retry-unit' : null;
@@ -94,19 +109,24 @@ export function RunNoteComposer({ run, onSaved, onOpenWebEdit, onChangeNarration
       const response = finished ? await reviseQuickCreationFilm(run.id, { ...submission, scene: frame! })
         : action ? await retryQuickCreationRun(run.id, { action, unitIndex: action === 'retry-unit' ? run.failure?.unitIndex : undefined, noteId: submission.id, note: submission.text })
           : await addQuickCreationRunNote(run.id, submission.id, submission.text);
-      if (!response.success) { setMessage(response.error.message || '补充要求没发出去，请重试'); return; }
+      if (!response.success) {
+        const reason = recoveryErrors[response.error.code ?? ''];
+        failure(action && reason ? reason : response.error.message || (recover ? '暂时不能继续，请稍后再试' : '补充要求没发出去，请重试'));
+        return;
+      }
       setText('');
-      setMessage(finished ? '已开始新版本' : failed || paused ? '任务已重新提交' : '补充要求已保存');
+      setMessage(finished ? '已开始新版本' : failed || recover ? '任务已重新提交' : paused ? '补充要求已保存，继续时一起用上。' : '补充要求已保存');
       attempt.current = undefined;
       onSaved(response.data);
     } catch {
-      setMessage('暂时无法确认是否发出，请重试');
+      failure('暂时无法确认是否发出，请重试');
     } finally {
+      if (paused) onBusy?.(false);
       setBusy(false);
     }
   };
   return (
-    <form onSubmit={event => void send(event)} className="rounded-xl border border-token-subtle p-2" data-qc="run-note-composer">
+    <form id={'qc-notes-' + run.id} onSubmit={event => void send(event)} className="rounded-xl border border-token-subtle p-2" data-qc="run-note-composer">
       {finished && run.kind === 'video' && (run.sceneCount ?? 0) > 0 && (
         <label className="mb-1 flex items-center gap-2 px-2 text-xs text-token-secondary">
           修改范围
@@ -117,17 +137,13 @@ export function RunNoteComposer({ run, onSaved, onOpenWebEdit, onChangeNarration
           </select>
         </label>
       )}
-      {canResume && restart && <label className="flex min-h-11 items-center gap-2 px-2 text-sm text-token-secondary">
-        <input type="checkbox" checked={startOver} disabled={busy} onChange={event => setStartOver(event.target.checked)} />
-        放弃沿用进度，从原稿重新生成
-      </label>}
       <div className="flex items-end gap-2">
         <textarea aria-label={placeholder} placeholder={placeholder} rows={2}
           value={text} onChange={event => setText(event.target.value)} disabled={busy || run.pausing}
           className="min-h-11 min-w-0 flex-1 resize-y bg-transparent px-2 py-1 text-sm text-token-primary placeholder:text-token-muted" />
-        <Button type="submit" size="sm" variant={paused ? 'primary' : 'secondary'} className="shrink-0 max-md:min-h-11" disabled={!ready}>
-          <Send size={14} aria-hidden />{busy ? '发送中' : resume ? '从断点继续' : paused ? '用原稿重新排队' : '发送'}
-        </Button>
+        {canSend && <Button type="submit" size="sm" variant="secondary" className="shrink-0 max-md:min-h-11" disabled={!ready}>
+          <Send size={14} aria-hidden />{busy ? '提交中' : '发送'}
+        </Button>}
       </div>
       {message && <p className="m-0 px-2 text-xs text-token-muted" role="status">{message}</p>}
     </form>

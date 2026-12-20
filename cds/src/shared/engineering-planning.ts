@@ -231,6 +231,7 @@ export type PlanningEvent = {
   proposal?: { id: string; source: PlanningProposalSource; skill?: string };
   relatedDebtId?: string;
   relatedPlanId?: string;
+  previousPlan?: { version: number; title: string; summary?: string; stepOrder: string[] };
   stepChange?: { stepId: string; from?: PlanningStep['status']; to: PlanningStep['status'] };
   fromStatus?: DebtStatus;
   toStatus?: DebtStatus;
@@ -422,6 +423,7 @@ type PlanningCommandFields =
   | ({ type: 'decision.change'; change: 'accepted' | 'amended' | 'reviewed' | 'superseded' | 'deprecated'; reason: string;
       successorId?: string; transfer?: boolean; links?: PlanningDecisionLink[]; pullRequest?: PlanningPullRequestReference | null; structure?: DecisionStructure } & VersionedDecision)
   | ({ type: 'plan.create'; source: PlanningSource; initialSteps?: PlanningStepDraft[] } & PlanDraft)
+  | ({ type: 'plan.revise'; title?: string; summary?: string; stepOrder?: string[]; note: string } & VersionedPlan)
   | ({ type: 'plan.add-step' } & PlanningStepDraft & VersionedPlan)
   | ({ type: 'plan.step'; stepId: string; status: 'todo' | 'doing' | 'done'; note: string } & VersionedPlan);
 export type PlanningCommand = PlanningCommandFields & { requestId: string };

@@ -7,6 +7,15 @@ const success = { repository: { full_name: 'acme/demo' }, head_sha: input.commit
 function response(body: unknown, status = 200) { return new Response(JSON.stringify(body), { status }); }
 
 describe('手动认领镜像的真实 CI 证据', () => {
+  it('列表乱序时按最新运行查详情，旧成功不覆盖新一轮等待', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(response({ workflow_runs: [{ ...success, id: 123 }, { ...success, id: 456 }] }))
+      .mockImplementation(async url => response(String(url).endsWith('/456')
+        ? { ...success, id: 456, status: 'in_progress', conclusion: null } : { ...success, id: 123 }));
+    const result = await verifyPrebuiltWorkflowRun({ ...input, workflowRunUrl: '', fetchImpl });
+    expect(fetchImpl.mock.calls[1][0]).toBe('https://api.github.com/repos/acme/demo/actions/runs/456');
+    expect(result).toMatchObject({ ok: false, error: 'ci_not_successful' });
+  });
   it('只向固定 GitHub API 核对绑定仓库、分支、提交及 Branch Image 成功结果', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response(success));
     expect(await verifyPrebuiltWorkflowRun({ ...input, fetchImpl: fetcher })).toEqual({ ok: true, workflowRunUrl: input.workflowRunUrl });
@@ -77,4 +86,29 @@ describe('手动认领镜像的真实 CI 证据', () => {
     expect(await verifyPrebuiltWorkflowRun({ ...input, fetchImpl: fetcher })).toMatchObject({ ok: false, error: 'ci_evidence_mismatch' });
   });
 
+});
+
+describe('认领回执的构建身份', () => {
+  const run = { ...success, id: 123, run_attempt: 2, created_at: '2026-07-07T07:00:00Z',
+    run_started_at: '2026-07-07T07:12:34Z', head_repository: success.repository };
+  const verify = (fields: object) => verifyPrebuiltWorkflowRun({ ...input,
+    fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(response({ ...run, ...fields })) });
+
+  it('使用实际核对的运行号和轮次，旧轮次排队时间不计入重跑', async () => {
+    const evidence = await verify({});
+    expect(evidence).toMatchObject({ ok: true, timing: { targetSha: input.commitSha, runId: 123, attempt: 2,
+      startedAt: run.run_started_at } });
+    if (evidence.ok) expect(evidence.timing?.queuedAt).toBeUndefined();
+  });
+
+  it('首轮保留排队时刻，无效时间不进统计', async () => {
+    const evidence = await verify({ run_attempt: 1, run_started_at: 'invalid' });
+    expect(evidence).toMatchObject({ ok: true, timing: { queuedAt: run.created_at } });
+    if (evidence.ok) expect(evidence.timing?.startedAt).toBeUndefined();
+  });
+
+  it.each([{ id: 124 }, { run_attempt: -1 }, { head_repository: { full_name: 'different/repo' } }])(
+    '拒绝矛盾的运行身份 %j', async patch => {
+      expect(await verify(patch)).toMatchObject({ ok: false, error: 'ci_evidence_mismatch' });
+    });
 });

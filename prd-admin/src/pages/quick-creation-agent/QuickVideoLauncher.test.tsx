@@ -7,7 +7,7 @@ import { quickVideoJobLabel, QuickVideoLauncher } from './QuickVideoLauncher';
 
 it('网页托管和知识库的已暂停任务不显示预计完成时间', () => {
   const job = { runId: 'film', linked: false, expectedAt: new Date(Date.now() + 60000).toISOString() };
-  expect(quickVideoJobLabel({ ...job, status: 'paused' })).toBe('视频已暂停 · 查看任务');
+  expect(quickVideoJobLabel({ ...job, status: 'paused' })).toBe('视频已暂停 · 点开继续');
   expect(quickVideoJobLabel({ ...job, status: 'running' })).toContain('正在生成视频');
 });
 
@@ -31,6 +31,8 @@ vi.mock('@/services/real/quickCreation', () => {
     } })),
     getQuickCreationNarration: vi.fn(async () => ({ success: true, data: { options: {
       profileId: 'doubao', profileRevision: 3, defaultVoiceId: 'brayan', minSpeed: 0.8, maxSpeed: 1.4,
+      quota: { base: 2000, daily: 2000, used: 0, remaining: 2000, includeQuickCreation: false,
+        resetsAt: '2026-12-20T00:00:00Z', quickCreationCharacters: 0, previewCharacters: 0 },
       voices: [{ id: 'brayan', name: '少年梓辛' }, { id: 'xiaohe', name: '湾湾小何', recommended: true }],
     } } })),
     sampleQuickCreationNarration: vi.fn(async () => ({ success: true, data: { mime: 'audio/mpeg', audio: 'AQ==' } })),
@@ -82,7 +84,15 @@ it('等音色就绪后提交，试听所选配音，并在配置更新后保留�
     await act(async () => twoMinutes.click());
     expect(twoMinutes.getAttribute('aria-checked')).toBe('true');
 
+    expect(document.body.textContent).toContain('配音和试听仅统计字数');
+    narrationApi.mockImplementationOnce(async (...args) => {
+      const result = await readOptions(...args);
+      if (!result.success || !result.data.options?.quota) return result;
+      const fresh = { ...result.data.options.quota, includeQuickCreation: true, used: 28, remaining: 1972, previewCharacters: 28 };
+      return { ...result, data: { options: { ...result.data.options, quota: fresh } } };
+    });
     await act(async () => button('试听')!.click());
+    expect(document.body.textContent).toContain('今日已用 28 字，剩余 1,972 字');
     expect(sampleQuickCreationNarration).toHaveBeenCalledWith(chosen);
     expect(document.querySelector('audio[aria-label="配音试听"]')).not.toBeNull();
 
@@ -100,6 +110,7 @@ it('等音色就绪后提交，试听所选配音，并在配置更新后保留�
     }), undefined, expect.any(String));
     expect(started).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain('音色配置已更新，请确认配音后再生成。');
+    expect(document.body.textContent).toContain('配音和试听仅统计字数');
     expect(document.querySelector<HTMLSelectElement>('[data-qc="narration-settings"] select')?.value)
       .toBe(JSON.stringify(['doubao', 'brayan']));
 

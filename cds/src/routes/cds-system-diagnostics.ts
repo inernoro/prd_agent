@@ -1,3 +1,5 @@
+import { mongoReadMeter } from '../services/mongo-read-meter.js';
+import { libraryCheckpointStats } from '../services/design-library-checkpoint.js';
 /**
  * CDS 主线程诊断路由（系统级，2026-10-08 卡顿复盘药方第 1 步）。
  *
@@ -60,6 +62,8 @@ const sectionLabels = new Map([
   ['sse.branches.snapshot.project', '推送项目分支快照'], ['sse.branches.snapshot.all', '推送全部分支快照'],
   ['sse.branches.event', '分发分支事件'], ['uptime.persist', '保存探活历史'],
   ['state.snapshot.full-clone', '复制完整状态'], ['state.snapshot.partial-clone', '复制增量状态'],
+  ['state.snapshot.global.fixed', '快照细分 · 全局配置'], ['state.snapshot.global.history', '快照细分 · 构建与容器日志'],
+  ['state.snapshot.global.runs', '快照细分 · 发布与任务记录'],
   ['state.snapshot.sanitize', '整理状态快照'], ['state.persist.serialize.global', '序列化全局状态'],
   ['state.persist.serialize.json-file', '写入本地状态'], ['state.persist.serialize.projects', '序列化项目'],
   ['state.persist.serialize.branches', '序列化分支'], ['state.persist.serialize.deploymentRuns', '序列化部署记录'],
@@ -129,6 +133,8 @@ export function createCdsSystemDiagnosticsRouter(archive?: BrowserArchive,
     res.json({
       generatedAt: new Date(now).toISOString(),
       requests: getOperationHotspots(),
+      database: mongoReadMeter.snapshot(),
+      libraryCheckpoints: libraryCheckpointStats(),
       thread: {
         current: threadWindow(thread.current),
         previous: thread.previous && threadWindow(thread.previous),

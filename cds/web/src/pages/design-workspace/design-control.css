@@ -31,24 +31,17 @@
   .dw-head--draft .dw-draft-tabbar:has(> .dw-ctl) { flex-wrap: wrap; height: auto; row-gap: 4px; margin-block-start: 8px; } .dw-ctl[data-mine] .dw-ctl-line :is(small, .dw-ctl-live) { display: none; } .dw-draft-tabbar > .dw-ctl { order: -1; flex: 1 0 100%; margin: 0; } .dw-ctl-line { flex: 0 1 auto; height: 40px; } .dw-ctl-go { height: 40px; min-height: 40px; }
   .dw-ctl-panel { position: fixed; top: auto; right: 12px; bottom: 12px; left: 12px; width: auto; max-height: 72vh; }
 }
-@media (min-width: 761px) and (max-width: 1120px) { .dw-ctl { margin-inline-start: 12px; } .dw-ctl-line > small, .dw-ctl-live { display: none; } }
+@media (min-width: 761px) and (max-width: 1280px) { .dw-ctl { margin-inline-start: 12px; } .dw-ctl-line > small, .dw-ctl-live { display: none; } }
 /* 窄屏先保证「谁、什么状态」看得全，上线情况在面板里看 */
 @media (max-width: 760px) { .dw-ctl[data-late] .dw-ctl-live { display: none; } }
 @media (max-width: 360px) { .dw-ctl[data-late] .dw-ctl-line > small, .dw-ctl .dw-ctl-live { display: none; } }
+@media (max-width: 480px) { .dw-ctl[data-state=waiting] .dw-ctl-live { display: none; } }
 .dw-ctl .dw-ctl-panel h4 small { margin-inline-start: 10px; font-size: 12.5px; font-weight: 400; color: hsl(var(--warn-ink)); }
 .dw-ctl-ship > li[data-unknown] i { border-style: dashed; border-color: hsl(var(--muted-foreground)); }
 
-@media (min-width: 768px) and (max-width: 879px) {
-  .dw-head--v18:has(.dw-ctl[data-mine][data-state=waiting]) { grid-template-columns: minmax(0, 1fr); }
-  .dw-head--v18:has(.dw-ctl[data-mine][data-state=waiting]) .dw-draft-bar {
-    grid-column: 1; justify-content: flex-end;
-  }
-  .dw-head--v18:has(.dw-ctl[data-mine][data-state=waiting]) .dw-draft-tabbar {
-    grid-row: 2; height: auto;
-  }
-}
-@media (min-width: 880px) and (max-width: 1023px) {
-  .dw-head--v18:has(.dw-ctl[data-mine][data-state=waiting]) { column-gap: 8px; }
-  .dw-draft-tabbar > .dw-ctl[data-mine][data-state=waiting] { order: 1; margin-inline-start: auto; }
-  .dw-draft-tabbar > .dw-ctl[data-mine][data-state=waiting] + .dw-implementation-mark { margin-inline-start: 0; }
+@media (min-width: 768px) {
+  /* 按实际内容宽度换行，保留接手人和版本操作各自的点击区。 */
+  .dw-head--v18:has(.dw-ctl) { display: flex; flex-flow: row-reverse wrap; column-gap: 8px; }
+  .dw-head--v18:has(.dw-ctl) .dw-draft-tabbar { flex: 1 1 auto; flex-wrap: wrap; height: auto; }
+  .dw-head--v18 .dw-ctl-line b { max-width: 14em; }
 }

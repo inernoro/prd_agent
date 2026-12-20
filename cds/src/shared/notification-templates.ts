@@ -121,6 +121,7 @@ export interface ReportMonitorEvent {
 }
 
 
+export const phoneMore = (count: number) => catalog.phoneMore.replace('{count}', String(count));
 export const NOTIFICATION_DIGEST = { ...catalog.digest, text: NOTIFICATION_TEMPLATES['MSG-01'].text };
 export function renderNotificationDigest(facts: Array<NotificationFacts | undefined>, count: number) {
   const environments = new Set(facts.map(f => f?.environment || 'unknown'));

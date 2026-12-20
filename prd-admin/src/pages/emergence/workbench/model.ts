@@ -30,6 +30,8 @@ export const ROLE_REGISTRY: Record<EmergenceRole, { label: string; hint: string 
 };
 export type Direction = {
   id: string;
+  /** 同一方向可以多次追问，按生成批次区分各轮回答。 */
+  runId?: string;
   /** 'origin'、另一条方向的编号，或者 'mix'（由几条合起来的） */
   parentId: string;
   /** combo：两个方向接起来的新东西；dream：先不管做不做得到的设想。两种都挂在 parents 上 */
@@ -60,6 +62,7 @@ export type Direction = {
 export type Tree = { directions: Direction[]; works: EmergenceWork[] };
 export type Session = Tree & {
   id: string; title: string; focus: string; fed: number; system: boolean; legacy: boolean; canEdit: boolean;
+  launchRequestId?: string;
   materials: EmergenceMaterial[];
   messages: EmergenceDetail['messages'];
   origin?: { id?: string; title: string; refs: EmergenceRef[]; /** 目标取自哪一段 */ goalRef?: EmergenceRef; /** 目标、想法还是点子；早先的没有 */ drive?: EmergenceDrive; /** 用户想要的、材料里写的、两者没对上的地方；早先的没有 */ asked?: string; stated?: string; gap?: string; /** 加固目标留下的，整棵树都带着 */ notes: EmergenceNote[] };
@@ -92,6 +95,7 @@ export function toSession(detail: EmergenceDetail): Session {
   const directions = rest.map((n) => toDirection(n, byId, nextFace, detail.inherited?.[n.id] ?? []));
   return {
     id: detail.tree.id, title: detail.tree.title, focus: detail.tree.focus ?? '', fed: detail.tree.fedCount,
+    launchRequestId: detail.tree.launchRequestId ?? undefined,
     system: detail.tree.useSystem, legacy: detail.tree.legacy, canEdit: detail.canEdit,
     materials: detail.materials, messages: detail.messages, works: detail.works, run: detail.run ?? undefined,
     probes: detail.probes ?? [], probeFailed: detail.probeFailed ?? undefined,
@@ -104,7 +108,7 @@ export function toSession(detail: EmergenceDetail): Session {
 function toDirection(n: EmergenceNode, byId: Map<string, EmergenceNode>, nextFace: () => number, inherited: InheritedNote[]): Direction {
   const parents = [...new Set([...n.parentIds, ...(n.parentId ? [n.parentId] : [])])].filter((id) => byId.has(id) && id !== n.id);
   const base = {
-    id: n.id, title: n.title, description: n.description, refs: n.refs ?? [],
+    id: n.id, runId: n.runId, title: n.title, description: n.description, refs: n.refs ?? [],
     task: n.task || n.techPlan || n.description, audience: n.audience ?? '',
     unknown: n.unknown || [...n.bridgeAssumptions, ...n.missingCapabilities].join('；'),
     ...(n.refs?.length ? {} : { grounding: n.groundingContent }),
@@ -126,7 +130,8 @@ function loops(id: string, byId: Map<string, EmergenceNode>) {
 
 // ── 在树上找 ──
 export const rootsOf = (s: Pick<Tree, 'directions'>) => s.directions.filter((d) => d.parentId === ORIGIN);
-export const kidsOf = (s: Pick<Tree, 'directions'>, id: string) => s.directions.filter((d) => d.parentId === id);
+export const kidsOf = (s: Pick<Tree, 'directions'>, id: string, runId?: string) =>
+  s.directions.filter(d => d.parentId === id && (!runId || d.runId === runId));
 export const parentsOf = (s: Pick<Tree, 'directions'>, d: Direction) =>
   (d.parents ?? []).map((id) => s.directions.find((x) => x.id === id)).filter((x): x is Direction => Boolean(x));
 /** 组合、设想只连一条线：在画布上、横向离它最近的那一条上级。都不在画布上就不连 */
@@ -207,16 +212,20 @@ export function answerPoints(text: string): AnswerPoint[] {
   return out.map((p) => ({ ...p, refs: [...new Set(p.refs)] }));
 }
 
-/** 截断处不留半个英文词和孤零零的标点 */
-export const clip = (text: string, size: number) =>
-  text.length > size ? `${text.slice(0, size).replace(/[A-Za-z0-9]+$/, '').replace(/[\s，。、：；「『（《]+$/, '')}…` : text;
+/** 和服务端 EmergencePrompts.Clip 一样不切开代理对。只有展示摘要才清理半个英文词和末尾标点。 */
+export function clip(text: string, size: number, mode: 'display' | 'stored' = 'display') {
+  if (text.length <= size) return text;
+  const splitPair = (text.codePointAt(size - 1) ?? 0) > 0xffff;
+  const prefix = text.slice(0, splitPair ? size - 1 : size);
+  return (mode === 'stored' ? prefix : prefix.replace(/[A-Za-z0-9]+$/, '').replace(/[\s，。、：；「『（《]+$/, '')) + '…';
+}
 
 /** 正在写的这一条：先占好位置。没在长就是空 */
 export function growingAt(s: Session): Direction | undefined {
   const run = s.run;
   if (!run || run.kind === 'discuss' || run.kind === 'launch' || run.kind === 'probe' || run.landed >= run.expected) return undefined;
   const draft: Direction = {
-    id: `ghost-${run.id}-${run.landed}`, parentId: ORIGIN, title: run.draftTitle ?? '', description: run.draftDescription ?? '',
+    id: `ghost-${run.id}-${run.landed}`, runId: run.id, parentId: ORIGIN, title: run.draftTitle ?? '', description: run.draftDescription ?? '',
     task: '', audience: '', unknown: '', refs: [], notes: [], inherited: [], value: 0, difficulty: 0, status: 'idea',
   };
   if (run.kind === 'explore') return s.directions.some((d) => d.id === run.nodeId) ? { ...draft, parentId: run.nodeId! } : undefined;

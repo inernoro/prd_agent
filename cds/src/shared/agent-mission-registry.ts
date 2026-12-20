@@ -163,6 +163,7 @@ type CapabilitySeed = readonly [
 const CDS_AGENT_CAPABILITY_SEEDS = [
   ['dts', '数据传输与账号资料同步', 'dts.ts', 'project', 'project', 'write', 'direct', 'cds', 'dts', '项目内批准连接的版本与容量比较、只追加和选定账号字段校准；SeaTunnel 原生传输后独立对账；MCP 与 CLI 共用项目权限，连接与引擎仅系统所有者配置；暂停取消须确认终态，未知结果保留写入保护，不支持未经验证的连接器写入'],
   ['host-capacity-sampling', '只读容量采样', 'host-capacity-sampling.ts', 'system', 'human-only', 'write', 'guided', 'cds', '', '仅正常系统所有者可显式启用/暂停或立即采样；固定已知CDS目录，历史有界，不接受任意路径或命令，不执行清理，机器与项目凭据均不可配置'],
+  ['improvements', '持续优化报告', 'improvements.ts', 'system', 'human-only', 'write', 'guided', 'cds', '', '主站活跃成员可查看已发布的脱敏汇总，系统所有者可在原站发布。机器凭据和预览身份不可用。'],
   ['host-capacity-observation', '宿主容量来源与增长', 'host-capacity-observation.ts', 'system', 'human-only', 'read-only', 'guided', 'cds', '', '仅正常系统所有者可查看宿主报告；项目凭据、普通成员、SSO及机器身份不能读取。只读缓存，不执行采集、清理或变更保留策略'],
   ['janitor-observation', '部署源码回收候选与保护原因', 'janitor-observation.ts', 'mixed', 'project', 'read-only', 'direct', 'cds', 'disk', '只读预览，不签发删除许可；项目 Key 只能盘点本项目，完整宿主盘点由系统所有者或既有全局只读授权执行；未知引用保持保护，分配块估计不代表实际释放'],
   ['backup-retention', '全局备份保留与退役', 'backup-retention.ts', 'mixed', 'system', 'destructive', 'guided', 'cds', 'disk', '全局 Agent 仅只读盘点；归属登记、有限批次与取消需要系统所有者；唯一业务恢复点或未知来源保持保护并报告15天策略冲突'],
@@ -272,6 +273,7 @@ const MCP_TOOLS_BY_CAPABILITY: Readonly<Partial<Record<string, readonly string[]
 
 const CAPABILITIES_WITHOUT_MCP = new Set([
   'registry-credentials',
+  'improvements',
   'host-capacity-observation',
   'host-capacity-sampling',
   'account-recovery',
@@ -317,7 +319,7 @@ export const AGENT_MISSION_CAPABILITY_BINDINGS: Record<AgentPageContextId, reado
   github: ['github-oauth', 'github-webhook'],
   projects: ['projects', 'managed-projects', 'workspaces'],
   'system-health': ['server-control-plane', 'cds-system-topology', 'cds-system-diagnostics', 'docker-network-health', 'cluster', 'executor-scheduler'],
-  'system-observability': ['server-control-plane', 'cds-events', 'operator-console'],
+  'system-observability': ['server-control-plane', 'cds-events', 'operator-console', 'improvements'],
   maintenance: ['operator-console', 'server-control-plane', 'cache', 'snapshots', 'storage-mode', 'legacy-cleanup', 'janitor-observation', 'host-capacity-observation', 'host-capacity-sampling', 'backup-retention', 'owned-resource-retention'],
   settings: ['comment-template', 'cds-system-connections', 'cds-system-offsite-backup', 'cds-system-sealed-storage', 'peer-sync', 'remote-hosts'],
   'project-onboarding': ['projects', 'pending-import', 'project-compose'],
@@ -605,6 +607,8 @@ export const AGENT_MISSION_DEFINITIONS: Record<AgentPageContextId, AgentMissionD
     requiredSkills: ['cds-design'],
     steps: ['读取 cds-design 技能，运行 cds/scripts/skill-fresh.mjs 检查版本，读取当前项目设计接入清单，缺发布授权时先申请',
       '发布框架时使用已有本项目设计发布授权，调用 cdscli --workspace-credential framework publish 或已确认使用同一凭据的 cds_design_framework_publish，按最新版本续发并回读回执',
+      '框架首发和更新必读 cds-design 的「发布框架」。对比 adoptedVersion 写变更说明，沿用原框架编号，以 latestVersion 防止覆盖他人更新。交付 adoptionUrl 前用 design intake --check-default <系统编号> <框架编号> 核对目标系统',
+      '首次采用且系统未绑定时，随链接询问是否一起设为系统默认，说明变化和新旧稿影响。成员确认采用后，仅在用户明确同意且回读仍未绑定时设置。已有默认不覆盖，模块单独设置优先。仅发布框架时转入完成核对，跳过出稿步骤',
       '以接入清单 requirements 中指定标识的已确认原文为输入；需要补充时，在同一需求内回复并提出具体问题',
       '读取所属系统、模块、已采用的框架版本及该稿的未关闭反馈；有歧义先在原处澄清，再按稳定稿件键查重',
       '按接入清单 acceptancePolicy 补齐各项验收手段、覆盖维度和不适用理由',
@@ -616,7 +620,7 @@ export const AGENT_MISSION_DEFINITIONS: Record<AgentPageContextId, AgentMissionD
     checks: ['同稿修订使用原稿编号和当前版本', '设计发布权限可读取已交给设计的需求。目标需求缺失时核对项目和标识，请管理者从原计划交接，无需申请工程规划权限',
       '先核对交付资料、稿件目录和本地提交，缺失时说明需补充的信息',
       '超时使用原请求编号继续，角色权限以该项目的设计接入清单为准'],
-    completion: ['在服务端核对项目、来源提交和归档摘要', '同稿修订可读回原编号和新增版本', '把稿件地址交给用户（release.mjs register 会打印），稿件发布前不改正式代码'],
+    completion: ['在服务端核对项目、来源提交和归档摘要', '框架由有审批权限的成员确认采用。回读 adoptedVersion 与目标一致后报告已采用，另查系统默认和模块设置，说明新稿实际使用的框架。已有稿件保留原绑定', '同稿修订可读回原编号和新增版本', '把稿件地址交给用户（release.mjs register 会打印），稿件发布前不改正式代码'],
     pagePath: projectId => projectQueryPath('/design', projectId),
   },
   branches: {

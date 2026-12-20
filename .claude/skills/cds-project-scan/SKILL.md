@@ -1,8 +1,8 @@
 ---
 name: cds-project-scan
+description: "为项目接入 CDS 识别本地服务、检查或生成 compose 配置。只读扫描不上传，已接入项目的运行排查走 cds-deploy-pipeline。触发词：/cds-scan、扫描项目、接入 CDS、生成 compose、--apply-to-cds。"
 metadata:
   version: 1.2.0
-description: Scans local project structure and generates or uploads CDS compose YAML for project onboarding (the cold path of CDS lifecycle). Activates when the user wants to register a new project to CDS, regenerate the compose contract after structural changes, or push cds-compose.yml to CDS for approval. Checks startup code for configuration providers and indirect dependencies (Apollo, Redis) even with existing Compose. Detects tech stacks (.NET, Node, Rust, Python, Go), infrastructure services (MongoDB/Redis/Postgres), environment variables and routing prefixes; can submit via --apply-to-cds. Does NOT handle deployed-branch debugging, container logs, deploy failures, smoke tests, or CDS service self-update — those belong to cds-deploy-pipeline (hot path) and cds (core). Trigger phrases include "扫描项目", "接入 CDS", "生成 compose", "上传 cds 配置", "apply to cds", "注册项目到 cds", "register project", "/cds-scan", "--apply-to-cds".
 ---
 
 # CDS 项目扫描（冷路径：项目接入 / 配置生成）
@@ -29,19 +29,22 @@ description: Scans local project structure and generates or uploads CDS compose 
 | 提交 YAML 到 CDS 等待审批（`--apply-to-cds`） | 配置 `AI_ACCESS_KEY` / 项目 Key（`cds`） |
 | 重新扫描、刷新 compose 契约 | 更新 CDS 服务本体代码（`cds` 的 self-update） |
 
-## 触发判定
+## 交付范围
 
-满足任一即进入本技能（不与 cds-deploy-pipeline 共享触发词）：
+使用当前项目宿主的 `cds/cli/cdscli.py`。只出现“部署”或“CDS”时不推断用户需要创建项目。
 
-- 用户明确说："**扫描**项目"、"**接入** CDS"、"**生成** compose"、"**上传** cds 配置"
-- 用户传命令：`/cds-scan`、`cdscli scan`、`--apply-to-cds <projectId>`
-- 用户表达"项目还没在 CDS 上 / 想让 Claude 帮忙装到 CDS"
+| 本次目标 | 应交付结果 |
+|---|---|
+| 扫描或评估 | 用 `cdscli scan --signals-only` 识别服务、技术栈、基础设施和缺失项。只报告脱敏信号及差异，不写配置、不接入、不上传。 |
+| 生成配置 | 已有 `cds-compose.yml` 时先核对正本。没有时依据 compose 或 monorepo 清单推导端口、镜像与入口。仅在要求落盘时写指定目标，保护现有配置。 |
+| 提交导入 | 用户明确要求提交到目标项目、批准导入方案或指定 `--apply-to-cds <projectId>` 后，按下方提交约定申请审批并回读编号。提交不等于通过。 |
+| 初始化基础设施 | 必须另有对应资源与操作授权。只接入项目不启动服务或创建数据。 |
 
-歧义场景（用户只说"cds"或"部署"，未提扫描/接入）→ 让 `cds` 分诊器先反问方向。
+信号不足时标出未识别项和需要的最小输入。不得展示真实连接串、凭据或整份环境。识别细则见[技术栈检测](reference/tech-detection.md)。
 
 ## 快速开始
 
-按 `cds` 接入说明完成自检，复用工作区技能包中的 `cds/cli/cdscli.py`。本流程需要 CLI 0.26.46 或更新版本，缺命令时更新整个技能包。
+按 `cds` 接入说明完成自检，复用工作区技能包中的 `cds/cli/cdscli.py`。本流程需要 CLI 0.26.46 或更新版本，缺命令时先说明缺口，获准安装后更新整个技能包。
 
 ```bash
 # 在待接入仓库根目录运行，CDS_CLI 指向实际安装的 cds/cli 目录
@@ -55,7 +58,7 @@ python3 "$CDS_CLI/cdscli.py" scan --signals-only
 3. 按服务列出依赖类别、启动必需或可选、现有来源、作用域、隔离方式、缺口与验收方法。确认同项目信任边界后才可使用项目私网专属依赖。只修改已授权的预览分支覆盖，保留原覆盖与其他服务，不自动连接生产或改动项目默认配置。无法确认隔离时说明具体缺口。
 4. 无现有契约且需要生成时，使用 `cdscli scan --output cds-compose.yml`，检查生成内容并移除真实凭据。项目级持久依赖走经确认的 Compose 变更和审批。按实际使用方声明 `depends_on`，需要外部配置时用受保护的配置引用。禁止向对话、日志或仓库输出原始 YAML、密码、连接串、令牌或配置值。普通 `scan` 会输出完整 YAML，Agent 默认使用 `--signals-only`。
 5. 运行 `cdscli verify <repo-root>`，展示脱敏差异。获准提交项目变更时再运行 `cdscli scan --apply-to-cds <projectId>`。仅分支覆盖无需重新导入整个项目。
-6. 固定提交重新部署，按 `cds-deploy-pipeline` 检查冷启动、全部健康检查、实际依赖访问和运行版本。通过 `preview-url` 验证公开入口。分别报告已验证、失败和未验证项。
+6. 已另获部署授权时按固定提交重新部署，按 `cds-deploy-pipeline` 检查冷启动、全部健康检查、实际依赖访问和运行版本。通过 `preview-url` 验证公开入口。分别报告已验证、失败和未验证项。
 
 扫描信号覆盖范围见 [技术栈检测规则](reference/tech-detection.md)。
 
@@ -107,7 +110,7 @@ python3 "$CDS_CLI/cdscli.py" scan --signals-only
 
 默认关闭。仅当用户说"提交到 CDS" / "apply to cds"，或传 `--apply-to-cds <projectId>` 才执行。
 
-进度可见性硬要求（违反 CLAUDE.md 规则 #6 即缺陷）：每步必须渲染清单：
+提交时按实际状态展示以下五步进度，未完成不能勾选。
 
 ```
 CDS 提交进度：

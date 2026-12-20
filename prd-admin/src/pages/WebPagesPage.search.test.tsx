@@ -31,6 +31,14 @@ vi.mock('@/components/web-hosting/useSitePreviewHtml', () => ({
   useSitePreviewHtml: () => ({ srcDoc: '<input autofocus>' }),
 }));
 
+vi.mock('@/services/real/webPages', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/services/real/webPages')>(),
+  getSite: async () => ({ success: true, data: { ...site, id: 'film', sourceType: 'quick-creation', isCodeVideo: true } }),
+}));
+vi.mock('@/components/web-hosting/SitePreviewModal', () => ({
+  default: ({ onClose }: { onClose: () => void }) => <button data-close-film onClick={onClose}>关闭影片</button>,
+}));
+
 const site = {
   id: 'site-1', title: '架构', siteUrl: 'https://example.test/index.html', files: [],
   tags: [], teamIds: [], sourceType: 'upload', visibility: 'private',
@@ -78,6 +86,23 @@ function inputText(input: HTMLInputElement, value: string, isComposing = false) 
   input.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing }));
 }
 
+it('手机网格只报一次数量，点多选后整张封面用于勾选，取消后恢复浏览', async () => {
+  viewport.isMobile = true;
+  localStorage.setItem(viewModePreference, 'grid');
+  await act(async () => root.render(<MemoryRouter initialEntries={['/web-pages']}><WebPagesPage /></MemoryRouter>));
+  const button = (label: string) => Array.from(host.querySelectorAll('button')).find(item => item.textContent === label)!;
+  expect(host.textContent?.match(/1 个站点/g)).toHaveLength(1);
+  expect(host.querySelector('[data-site-select]')).toBeNull();
+  expect(host.querySelector('[data-site-details-button]')).not.toBeNull();
+  expect(host.querySelector('[data-site-card-meta]')).toBeNull();
+  await act(async () => button('多选').click());
+  expect(host.querySelector('[data-site-select]')?.getAttribute('aria-pressed')).toBe('false');
+  await act(async () => host.querySelector<HTMLElement>('[data-site-card-thumbnail]')!.click());
+  expect(host.querySelector('[data-site-select]')?.getAttribute('aria-pressed')).toBe('true');
+  await act(async () => button('取消选择').click());
+  expect(host.querySelector('[data-site-select]')).toBeNull();
+});
+
 it.each([
   ['桌面网格', false, 'grid', '搜索标题、描述、标签'],
   ['桌面列表', false, 'list', '搜索标题、描述、标签'],
@@ -116,4 +141,15 @@ it.each([
   expect(listSites).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: undefined }));
   await act(async () => input.blur());
   expect(host.querySelectorAll(preview)).toHaveLength(previewCount);
+});
+
+it.each(['grid', 'list'])('从关联打开影片期间暂停背景网页预览，关闭后恢复（%s）', async viewMode => {
+  viewport.isMobile = false;
+  localStorage.setItem(viewModePreference, viewMode);
+  await act(async () => root.render(<MemoryRouter initialEntries={['/web-pages?openSite=film']}><WebPagesPage /></MemoryRouter>));
+  const close = host.querySelector<HTMLButtonElement>('[data-close-film]')!;
+  expect(close).not.toBeNull();
+  expect(host.querySelector(preview)).toBeNull();
+  await act(async () => close.click());
+  expect(host.querySelector(preview)).not.toBeNull();
 });

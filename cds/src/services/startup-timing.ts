@@ -3,14 +3,26 @@ import type { Server } from 'node:http';
 /** Current process only. Durations can overlap. No command lines, paths or request data. */
 const timings = new Map<string, { durationMs: number; sinceProcessStartMs: number }>();
 
-export function logStartupStage(stage: string, startedAt: number): void {
+export function logStartupStage(stage: string, startedAt: number, endedAt = performance.now()): void {
   const sample = {
-    durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
-    sinceProcessStartMs: Math.round(process.uptime() * 1000),
+    durationMs: Math.max(0, Math.round(endedAt - startedAt)),
+    // 并行恢复的分段在整批成功后才发布，保留实际结束时刻。
+    sinceProcessStartMs: Math.max(0, Math.round(process.uptime() * 1000 - (performance.now() - endedAt))),
   };
   // Keep the first observation, including the original listen time on port retries.
   if (!timings.has(stage)) timings.set(stage, sample);
   console.log(`[startup-timing] ${JSON.stringify({ stage, ...sample })}`);
+}
+
+/** Launcher and Node use the same PID across exec. Only durations enter diagnostics. */
+export function logLauncherStages(raw: string | undefined, origin = performance.timeOrigin): void {
+  if (!raw || !/^\d{1,10}(:\d{10}[.,]\d{6}){3}$/.test(raw)) return;
+  const [pid, start, install, synced] = raw.replaceAll(',', '.').split(':').map(Number);
+  if (pid !== process.pid || !Number.isFinite(origin) || start > install || install > synced) return;
+  const gap = origin - synced * 1000;
+  if (gap < 0 || gap > 30_000 || synced - start > 300) return;
+  logStartupStage('launcher-install', start * 1000 - origin, install * 1000 - origin);
+  logStartupStage('launcher-sync', install * 1000 - origin, synced * 1000 - origin);
 }
 
 export function startupTimingSnapshot() {

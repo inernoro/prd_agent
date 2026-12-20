@@ -1,4 +1,4 @@
-import { BookOpen, Globe, Image, ListTodo, PenLine, Store, Volume2, type LucideIcon } from 'lucide-react';
+import { Bug, Link2, Boxes, BookOpen, Globe, Image, ListTodo, PenLine, Store, Volume2, type LucideIcon } from 'lucide-react';
 
 /**
  * 能力卡的视觉登记表 —— 图标与配色按 `capability.key` 查，不在组件里写 switch。
@@ -18,6 +18,24 @@ export interface CapabilityVisual {
 }
 
 export const CAPABILITY_VISUAL_REGISTRY: Record<string, CapabilityVisual> = {
+  defect: {
+    icon: Bug,
+    text: 'var(--text-secondary)',
+    soft: 'var(--bg-sunken)',
+    border: 'var(--border-subtle)',
+  },
+  'defect-share': {
+    icon: Link2,
+    text: 'var(--text-secondary)',
+    soft: 'var(--bg-sunken)',
+    border: 'var(--border-subtle)',
+  },
+  'open-api': {
+    icon: Boxes,
+    text: 'var(--text-secondary)',
+    soft: 'var(--bg-sunken)',
+    border: 'var(--border-subtle)',
+  },
   speech: {
     icon: Volume2,
     text: 'var(--text-secondary)',

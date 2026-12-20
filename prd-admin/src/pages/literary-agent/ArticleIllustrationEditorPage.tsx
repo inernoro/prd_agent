@@ -2800,7 +2800,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
         </div>
       )}
       {/* 左侧：文章编辑器 */}
-      <div className={cn("flex-1 min-w-0 flex flex-col gap-4", isMobile && mobileTab !== 'article' && "hidden")}>
+      <div className={cn("flex-1 min-w-0 min-h-0 flex flex-col gap-4", isMobile && mobileTab !== 'article' && "hidden")}>
         <GlassCard className="flex-1 min-h-0 flex flex-col">
           <ArticleEditorToolbar
             title={
@@ -2819,6 +2819,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                 <div className="min-w-0 truncate text-sm font-semibold" style={{ color: 'var(--text-primary)' }} title={uploadedFileName || '文章内容'}>
                   {uploadedFileName || '文章内容'}
                 </div>
+                {isMobile && <TipsEntryButton compact className="ml-auto shrink-0" />}
               </div>
             }
             actions={
@@ -2876,7 +2877,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                   <span>历史配图</span>
                 </button>
                 {/* 本页教程入口(内嵌头部右侧):自动开讲关掉/已消费后,仍可手动重开编辑器教程 */}
-                <TipsEntryButton compact />
+                {!isMobile && <TipsEntryButton compact />}
               </>
             }
           />

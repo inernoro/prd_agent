@@ -196,6 +196,10 @@ describe('CDS 可撤销重启交接', () => {
       expect(failure).toContain(failureMode === 'drain-timeout' ? 'self_update_restart_cancelled' : 'CDS 重启未获可靠交接许可');
       if (failureMode === 'physical-flush') {
         expect(failure).toContain('self_update_final_flush_failed');
+        expect(state.getSelfUpdateHistory(1)[0].timings?.backup).toMatchObject({
+          inputsMs: expect.any(Number), prepareMs: expect.any(Number), workerMs: expect.any(Number),
+          backendCopyMs: expect.any(Number), webCopyMs: expect.any(Number), recordMs: expect.any(Number),
+        });
         const diagnosis = state.getSelfUpdateHistory(1)[0].failure;
         expect(diagnosis?.stage).toBe('restart');
         expect(diagnosis?.cause).toContain('写入最终状态失败');
@@ -390,6 +394,20 @@ describe('CDS 可撤销重启交接', () => {
     const artifacts = ['cds/dist/', 'cds/web/dist'];
     const isArtifact = (file: string) => artifacts.some(prefix => file.startsWith(prefix));
 
+    it.each([undefined, 'cds/package.json'])('备份分段只报告实际复制的目录和数值耗时 (%s)', async changed => {
+      const fixture = await prepare(changed);
+      await fixture.checkpoint.captureArtifacts(fixture.target);
+      const measured = fixture.checkpoint.backupTimings();
+      const names = ['inputsMs', 'prepareMs', 'workerMs', 'recordMs', 'backendCopyMs', 'webCopyMs', 'previousWebCopyMs'];
+      if (changed) names.push('dependenciesCopyMs', 'webDependenciesCopyMs');
+      expect(Object.keys(measured).sort()).toEqual(names.sort());
+      expect(Object.values(measured).every(value => Number.isSafeInteger(value) && value >= 0)).toBe(true);
+      measured.workerMs = -1;
+      expect(fixture.checkpoint.backupTimings().workerMs).toBeGreaterThanOrEqual(0);
+      await fixture.checkpoint.rollback();
+      fixture.expectRestored();
+    });
+
     it('清单没变只存三份产物；更新失败时产物与源码完整恢复，依赖目录原地不动', async () => {
       const fixture = await prepare();
       const modules = path.join(fixture.root, 'cds/node_modules'), inode = fs.statSync(modules).ino;
@@ -467,7 +485,9 @@ describe('CDS 可撤销重启交接', () => {
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       owner.restartScheduled = true;
-      await expect(Promise.resolve(checkpoint.retainForRestart())).resolves.toBeUndefined();
+      const confirmed = vi.fn();
+      await expect(Promise.resolve(checkpoint.retainForRestart(confirmed))).resolves.toBeUndefined();
+      expect(confirmed).not.toHaveBeenCalled();
       await checkpoint.rollback();
       expect(dispatches.map(job => job.action)).toEqual(['snapshot']);
       expect(warning).toHaveBeenCalledWith(expect.stringContaining('回执未确认'));
@@ -514,7 +534,10 @@ describe('CDS 可撤销重启交接', () => {
     const { runtime, dispatches } = realCheckpointRuntime(root);
     const owner = runtime.acquire({ source: 'self-update', actor: 'retention-still-alive' })!;
     const checkpoint = await createSelfUpdateCheckpoint(runtime, owner, root);
-    owner.restartScheduled = true; await checkpoint.retainForRestart();
+    const confirmed = vi.fn();
+    owner.restartScheduled = true;
+    await checkpoint.retainForRestart(confirmed);
+    expect(confirmed).toHaveBeenCalledOnce();
     const file = path.join(root, 'cds/.cds/checkpoint-retention.json'), before = fs.readFileSync(file, 'utf8');
     const record = JSON.parse(before);
     expect(record.slots[0].producer.birth.pid).toBe(process.pid);

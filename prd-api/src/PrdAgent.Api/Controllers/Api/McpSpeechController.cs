@@ -43,7 +43,7 @@ public sealed class McpSpeechController(SpeechGenerationService speech, IAdminPe
     public async Task<IActionResult> Capabilities()
     {
         await RequireAsync(AdminPermissionCatalog.McpSpeechRead);
-        return Ok(ApiResponse<object>.Ok(await speech.GetCapabilitiesAsync()));
+        return Ok(ApiResponse<object>.Ok(await speech.GetCapabilitiesAsync(this.GetRequiredUserId())));
     }
 
     [HttpGet("settings")]
@@ -54,13 +54,24 @@ public sealed class McpSpeechController(SpeechGenerationService speech, IAdminPe
         var granted = await PermissionsAsync();
         var manage = granted.Contains(AdminPermissionCatalog.McpSpeechManage) || granted.Contains(AdminPermissionCatalog.Super);
         List<PrdAgent.Core.LlmGateway.AvailableModelPool> pools = new();
+        SpeechProfile? starter = null;
         string? directoryError = null;
         if (manage)
         {
-            try { pools = await speech.GetModelPoolsAsync(); }
+            try
+            {
+                pools = await speech.GetModelPoolsAsync();
+                if (settings.Profiles.Count == 0)
+                    starter = await speech.GetDoubaoStarterAsync(pools, HttpContext.RequestAborted);
+            }
             catch (HttpRequestException) { directoryError = "网关模型目录暂不可用，请检查模型网关连接后刷新。"; }
+            catch (TimeoutException) { directoryError = "网关查询超时，请重新检测语音模型。"; }
+            catch (OperationCanceledException) when (!HttpContext.RequestAborted.IsCancellationRequested)
+            { directoryError = "网关查询超时，请重新检测语音模型。"; }
         }
-        return Ok(ApiResponse<object>.Ok(new { settings.Environment, settings.Revision, settings.Profiles, canManage = manage,
+        return Ok(ApiResponse<object>.Ok(new { settings.Environment, settings.Revision, settings.Profiles, canManage = manage, starter,
+            quotaRules = manage ? settings.QuotaRules : null, quotaHistory = manage ? settings.QuotaHistory : null,
+            quickUsage = manage ? await speech.GetQuickUsageAsync() : null,
             modelPools = pools.Select(x => new { id = x.Code, name = x.Name }), directoryError }));
     }
 
@@ -68,13 +79,25 @@ public sealed class McpSpeechController(SpeechGenerationService speech, IAdminPe
     {
         public long Revision { get; set; }
         public List<SpeechProfile> Profiles { get; set; } = new();
+        public List<SpeechQuotaRule>? QuotaRules { get; set; }
     }
 
     [HttpPut("settings")]
     public async Task<IActionResult> SaveSettings([FromBody] SaveSettingsRequest request)
     {
         await RequireAsync(AdminPermissionCatalog.McpSpeechManage);
-        return Ok(ApiResponse<object>.Ok(await speech.SaveSettingsAsync(request.Revision, request.Profiles)));
+        return Ok(ApiResponse<object>.Ok(await speech.SaveSettingsAsync(request.Revision, request.Profiles,
+            request.QuotaRules, this.GetRequiredUserId())));
+    }
+
+    public sealed record TodayBoostRequest(long Revision, string ProfileId, bool Enabled);
+
+    [HttpPut("settings/today-boost")]
+    public async Task<IActionResult> SetTodayBoost([FromBody] TodayBoostRequest request)
+    {
+        await RequireAsync(AdminPermissionCatalog.McpSpeechManage);
+        var saved = await speech.SetTodayBoostAsync(request.Revision, request.ProfileId, request.Enabled, this.GetRequiredUserId());
+        return Ok(ApiResponse<object>.Ok(new { saved.Revision }));
     }
 
     [HttpGet("presets")]

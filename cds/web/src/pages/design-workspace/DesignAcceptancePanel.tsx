@@ -13,7 +13,7 @@ import { AcceptanceScreens, AcceptanceTrace, EvidenceCauses, HistoricalAcceptanc
 import { needTrace } from './DesignNeed';
 import { DesignVisualAcceptance } from './DesignVisualAcceptance';
 import { DesignQuestionActions, DesignQuestionView } from './DesignQuestionView';
-import { designActiveQuestionWays, designQuestionPlanEnabled, designQuestionWays, lockedDesignQuestions, type DesignQuestionWay } from '../../../../src/shared/design-questions';
+import { matchesDesignTask, designActiveQuestionWays, designQuestionPlanEnabled, designQuestionWays, lockedDesignQuestions, type DesignQuestionWay } from '../../../../src/shared/design-questions';
 import { designHandoffQuestionExpectation, type DesignHandoffStep } from '../../../../src/shared/design-handoff';
 import type { AcceptanceTask } from '../../../../src/acceptance-types';
 import { copyTextToClipboard } from '@/lib/clipboard';
@@ -197,10 +197,11 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
   const run = runs.find(row => row.id === runId) ?? runs.at(-1);
   const [taskRevision, refreshTask] = useState(0);
   const taskRead = usePlanningRead<{ task: AcceptanceTask }>(run?.taskId ? '/api/acceptance/tasks/' + encodeURIComponent(run.taskId) : null, taskRevision);
-  const lastTask = useRef<AcceptanceTask>();
+  // 轮询中 usePlanningRead 保留同一路径的数据。收到空回执或另一轮时不能沿用旧判定。
   const liveTask = taskRead.data?.task;
-  useEffect(() => { if (liveTask) lastTask.current = liveTask; }, [liveTask]);
-  const task = liveTask?.id === run?.taskId ? liveTask : lastTask.current?.id === run?.taskId ? lastTask.current : undefined;
+  const sameRound = liveTask && run && matchesDesignTask(liveTask, entry, run);
+  const task = sameRound && Array.isArray(liveTask.cases) && liveTask.cases.length && liveTask.results && liveTask.summary
+    && liveTask.cases.every(row => row?.assertions?.length && Array.isArray(row.steps)) ? liveTask : undefined;
   const taskRunning = Boolean(task?.replay && !task.replay.finishedAt);
   const refreshedTask = useRef('');
   useEffect(() => {
@@ -500,10 +501,12 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
   });
   const questionView = objective && questionVersion;
   if (questionView && !params.get('compare-screen')) {
-    if (run?.taskId && !task) return taskRead.error
-      ? <p className="dw-dl-missing" role="alert">{taskRead.error} <button type="button" className="ep-link"
-        onClick={() => refreshTask(value => value + 1)}>重试</button></p>
-      : <ContentLoading label="读取已锁定的检查项" variant="table" />;
+    const reason = taskRead.error || (liveTask && !sameRound
+      ? '返回的检查项与本轮验收不一致。' : '未能读到本轮的完整检查项。');
+    const readNotice = run?.taskId && !task && (taskRead.loading
+      ? <ContentLoading label="读取已锁定的检查项" variant="table" />
+      : <p className="dw-dl-missing" role="alert">{reason} <button type="button" className="ep-link"
+        onClick={() => refreshTask(value => value + 1)}>重试</button></p>);
     const sendQuestion = async (type: string, fields: Record<string, unknown>) => {
       if (!run) return false;
       const saved = await send(type, { runId: run.id, ...fields });
@@ -516,7 +519,7 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
     const waiting = task?.cases.filter(item => (!task.results[item.caseId] || task.results[item.caseId].status === 'not-run')
       && (item.programCase || item.wayId === 'mece' || item.screenId && ['smoke', 'compare', 'visual'].includes(item.wayId ?? ''))) ?? [];
     return <><DesignQuestionView entry={entry} version={version} run={run} active={requestedCheck} busy={busy}
-      lockedQuestions={task && run ? lockedDesignQuestions(task, entry, version, run) : undefined}
+      readNotice={readNotice} lockedQuestions={task && run ? lockedDesignQuestions(task, entry, version, run) : undefined}
       availableWays={availableWays} lockedWays={task?.ways} round={task}
       startAllowed={canWrite && isBaseline && (targetInstalled ? Boolean(run || startCommit) : Number(pr) > 0)} changeMethod={go}
       openCompare={openPair} onStart={scope => void start(scope)} onPrepare={!isBaseline ? onSetBaseline : undefined}
@@ -550,7 +553,7 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
           <option value="installed">主用 CDS</option><option value="preview">PR 预览</option></select>}
         {!targetInstalled && <label>PR 编号<input type="number" min={1} value={pr} onChange={event => setPr(event.target.value)} /></label>}
       </div>} />
-      {disableWay && <Dialog open onOpenChange={open => { if (!open && !busy) setDisablePanel(false); }}>
+      {!readNotice && disableWay && <Dialog open onOpenChange={open => { if (!open && !busy) setDisablePanel(false); }}>
         <DialogContent className="dw-modal dw-surface dw-disable-dialog">
           <DialogTitle>这一版不查「{disableWay.name}」</DialogTitle>
           <DialogDescription>{run?.taskId ? '这一轮的检查项已经锁定，下一轮开始不查。' : '确认后，这一版暂不查这一类。'}</DialogDescription>

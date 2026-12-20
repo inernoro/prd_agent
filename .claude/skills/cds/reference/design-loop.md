@@ -1,8 +1,10 @@
 # 设计闭环（`/cds 改 xx 模块的设计`）
 
-> 入口是精准技能 `cds-design`（`/cds-design`），它按本文执行；`/cds` 里说的设计相关的话也会交给它。
+本流程用于用户明确委托的 CDS 设计交付，入口为 `cds-design` 或 `/cds` 的设计菜单。仅征求建议、查看草稿或普通页面修复时不执行发布流程。沿用目标系统设计规范。
 
-用户只说一句话，例如「/cds 修复工程规划的看板，把逾期债务排到最前」。属于菜单「设计」。剩下的由本流程完成。
+**交付物是 CDS 上的稿件地址**。获准出具正式 CDS 稿件时核对设计发布权限，按接入流程办理，不以本地 HTML 代替。发布之前不改正式代码。只有同时受托实现时才按本稿 `交接清单.md` 实施。
+
+**交接在 CDS 完成。** 从原需求、评论与清单读取背景。按委托范围写回实施反馈和验收结果，用户决定产品取舍和必要签收。
 
 **先区分自由画板与正式设计稿**：
 - **Demo / 前端探索 / 多方向视觉选型 → 优先做自由画板（`BRD-*`，免申请 `design-publish` 权限，默认个人空间不干扰他人）**：即使用户只说「帮我设计一个 XX 的 Demo」而**只字未提「画板」**，也直接走自由画板轨道！复用常规项目凭据调用 `cdscli design board`（或 MCP `/api/projects/<项目 ID>/design/boards-mcp`）：`frameworks` → `template` → `validate --strict` → `create --empty` → `put-frame`（默认 `visibility: "personal"`，仅归属人列表可见、不污染团队《设计》主页；直达链接 `/design?project=<项目 ID>&board=BRD-XXXX` 可发给用户全屏无遮挡审阅或 Present 演示，需要团队协作时再一键「共享到团队」）。
@@ -26,15 +28,30 @@ $CLI design board template --project <项目 ID> --framework FW-CDS-UI --title "
 # 3. 基于模板编写 1 张基准 + 1~3 张对比方向 HTML 后，逐张跑 9 道框架合规门禁（零告警通过）
 $CLI design board validate --project <项目 ID> --framework FW-CDS-UI --file /tmp/demo-1a.html --strict
 
-# 4. 创建个人自由画板（默认 visibility=personal 不打扰团队）并推入多张画框与说明便签
-$CLI design board create --project <项目 ID> --title "<Demo 标题>" --layout row --empty
+# 4. 创建个人自由画板（默认 visibility=personal 账号严格隔离、默认 --layout grid 双排适配屏幕；禁止擅自填写未登记的新 --group 文件夹）并推入画框与版本标记
+$CLI design board create --project <项目 ID> --title "<Demo 标题>" --layout grid --empty
 $CLI design board put-frame <BRD-XXXX> --project <项目 ID> --code 1a --title "基准方案" --file /tmp/demo-1a.html \
-  --width 1280 --height 800 --definition "这块屏幕解决什么" --approach "核心交互做法" --tradeoff "取舍与边界"
+  --width 1280 --height 800 --definition "这块屏幕解决什么" --approach "核心交互做法" --tradeoff "取舍与边界" \
+  --tag-version "V1 基准初稿"
+
+# 5. 查看历史版本、基于指定版本续改提交或手动回滚
+$CLI design board versions <BRD-XXXX> --project <项目 ID>
+$CLI design board show <BRD-XXXX> --project <项目 ID> --version 1
+$CLI design board put-frame <BRD-XXXX> --project <项目 ID> --code 1a --file /tmp/demo-1a-v2.html \
+  --base-version 1 --tag-version "V2 收敛版"
+$CLI design board rollback <BRD-XXXX> --project <项目 ID> --version 1 --note "回退至 V1 基准对照"
 
 # 上传与下载全链路（支持 .html / .dc.html / .zip 导入，以及 dc-html / zip / canvas / tokens / png / pdf 六格式导出）
 $CLI design board put-frame <BRD-XXXX> --project <项目 ID> --file /tmp/bundle.zip
 $CLI design board export <BRD-XXXX> --project <项目 ID> --format zip --out /tmp/board-export.zip
 ```
+
+### 多人续改同一画框
+
+1. 修改前用 `$CLI design board show <BRD-XXXX>` 或 MCP `cds_board_get` 读取正文与 `revision`，保留起点。核对画框 ID、代号、最近的便签、批注和同页已上线改动。
+2. 在已读版本上合并自己的改动。只改一屏就提交这一屏，用 `$CLI design board put-frame <BRD-XXXX> --code 1a --file <合并后的文件> --expected-revision <起点修订号>`，或给 `cds_board_put_frame` 传 `expectedRevision`。用 `cds_board_put_note` 更新已有便签、连线时也传原修订号。独立新增画框或便签可省略。写完回读确认原改动和本次修改都保留。
+3. 网络中断时复用原请求编号和原参数。遇到 `board_revision_conflict`、`board_revision_required` 或 `board_frame_conflict` 时，比较起点、线上现版与本地修改。自动合并互不影响的内容，重新验证并提交。不可只换修订号强推。若同一处意图冲突，保留双方原始内容，在原反馈说明分歧再请设计方决定。
+4. 新导出的同板 `.dc.html` 和 ZIP 自带修订号。离线期间画板有更新时，从最新导出合入离线增量。旧包缺原修订号时先核对历史，无法确认就导入个人副本比对。正式稿续版仍须核对原稿版本和来源提交。
 
 交付给用户时直接附上全屏无遮挡画板深链：`<CDS 地址>/design?project=<项目 ID>&board=<BRD-XXXX>`（需要免密外发审阅时运行 `$CLI design board share <BRD-XXXX>`，需要团队共享时运行 `$CLI design board visibility <BRD-XXXX> --set team`）。
 
@@ -46,7 +63,7 @@ $CLI design board export <BRD-XXXX> --project <项目 ID> --format zip --out /tm
    - 匹配到一份：同稿续版，基于最新版本修改。
    - 匹配到多份：列出候选，问一次。
    - 没有匹配：新建稿件，`cdscli design scaffold --framework <框架编号> --dir design/<目录> --title "<标题>"`，`designKey` 用 `<模块>/<稿件>`。
-4. 本地没有稿件目录时，从 CDS 下载最新版归档，解到 `design/<目录>`，再提交一次作为起点。
+4. 本地没有稿件目录时，从 CDS 下载最新版归档，解到 `design/<目录>`，核对版本与工作区差异，仅在获准提交时记录起点。
 
 ## 二、从 CDS 读上下文
 
@@ -60,6 +77,24 @@ $CLI design board export <BRD-XXXX> --project <项目 ID> --format zip --out /tm
 | 验收结果 | `cdscli design result <稿件编号>` | 哪些验收项没过、挡住了什么 |
 | 实施基线和已实现版本 | MCP `cds_design_read {view:"design", id}` | 决定 `changes/` 要附完整源码差异的起点 |
 | 交付资料 | MCP `cds_design_read {view:"delivery", id}` | 上一版的思路、交付说明和验收缺项 |
+
+### 同页协作
+
+1. 设计方按稳定的稿件、画面编号和区域读最新反馈、已有实现和在途修改。文字、截图或提交链接都可以，先在原线程归纳「区域 / 来源版本或提交 / 要保留的行为 / 本轮改动 / 联合验证」。一页可以同时有多位贡献者，保留各自的来源和原话。
+2. 续稿用 `release.mjs sync --workspace-credential --dir <稿件目录>` 预览，再用同一命令加 `--merge`。以本地上次实际合入的版本为起点做三方合并。新工作区可能只有版本登记，没有旧版 Git 对象。查看预览的 `restored`，核对来源和文件摘要后合入。只补历史时不改当前稿的内容。同步时自动识别 Git 检出的 CRLF，写回已有文件沿用本地换行。保留交付包原件，不要整页转换换行或重建标签。相同位置冲突时，两边都保留。用 `cdscli --workspace-credential design delivery <稿件> --version <版号> --out <新目录>` 对照。先在独立工作区接入对方版本，再将自己保存的修改按区域补回并验证。没有产品取舍的冲突由智能体处理。
+3. 实现方按授权核对真实部署、最新主线、同页改动和原稿。若正式站上已有主线未包含的功能，先保留对应提交或核实等效改动。只合入已获授权的内容，不替其他人发布在途分支。不得整页套用旧快照或用强推解决冲突。
+4. 合并前和上线前再核对稿件版本、主线、正式部署与受影响区域。新增改动仅重查相关区域。即使文本不冲突，也要在同一页面测试双方路径，包括不同身份、手机布局和原入口返回。交付时回读实际部署，在原反馈记录结果，旧证据保留原提交。
+
+#### 留下同页改动
+
+- 从稿件链接接手时，先看 `continuation.coedits` 中实施目标版本最近的改动，再从 `design feedback` 回读原讨论和附图。历史留言、普通反馈、未合并的分支也要核对。没有整理过的内容仍可直接讨论。
+- 设计或实现智能体可以在原反馈用 `feedback.reply` 追加一条同页记录。CLI 用 `design feedback-reply <稿件> --feedback-id <完整反馈编号> --body <原因与联合验证结果> --message-file <JSON 文件>`，或 MCP `cds_design_feedback` 的 `message`。要记录的版本与该反馈不同，使用 `--revision` 指到对应已发布版本。沿用同一请求编号重试。不要另起反馈，不需要用户填表。
+- 每条记录对应一个画面和区域。共同起点 `baseVersion` 与记录版本须都有该画面。引用本稿反馈或评论的完整编号与原发言时间，按原值填入 `sources`。附图只引用本反馈这一版、这一屏的附件编号，没有可用图时省略。正文写清楚保留了什么、为什么、如何核对、还有什么没查。只记录实际观察，不据此判定验收。
+- 同处冲突先记 `pending`，保留双方原话和改动。处理后沿用画面和区域名追加 `combined`（合并）、`kept`（保留）或 `replaced`（替换）。从「记录 → 同页改动」回看此前记录和原话。发言人、职责、权属及签收都由 CDS 确定。此记录不切换控制权，交接仍用原线程明确回写并正式转交。
+
+```json
+{"kind":"coedit","lead":"保留键盘返回和项目筛选。","baseVersion":2,"screenId":"overview","region":"项目入口","outcome":"combined","sources":[{"thread":"FDB-example","at":"2026-01-01T01:15:00.000Z"},{"thread":"CMT-example","at":"2026-01-01T02:00:00.000Z"}],"attachmentIds":["example-image"]}
+```
 
 ## 三、出稿
 

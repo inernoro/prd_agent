@@ -16,11 +16,20 @@ const changelogBellSource = readFileSync(path.resolve(__dirname, '../changelog/C
 const dialogSource = readFileSync(path.resolve(__dirname, '../ui/Dialog.tsx'), 'utf8');
 
 describe('mobile web hosting layout', () => {
+  it('手机卡片允许原生滑动，桌面保留拖放', () => {
+    expect(cardSource).toContain('const canDrag = !phone && canDragSiteCard(c)');
+    expect(cardSource).toContain("phone ? '' : 'touch-none'");
+  });
+
   it('keeps preview and share headers on one line with or without contextual controls', () => {
     const toolbar = reviewStyles.match(/\[data-review-layout="mobile"\] \.review-reader-toolbar \{([^}]*)\}/)?.[1];
     expect(toolbar).toContain('display: flex');
     expect(toolbar).toContain('flex-wrap: nowrap');
     expect(toolbar).toContain('height: calc(48px + env(safe-area-inset-top, 0px))');
+    const title = reviewStyles.match(/\.review-reader-identity-line > span \{([^}]*)\}/)?.[1];
+    expect(title).toContain('white-space: nowrap');
+    expect(title).toContain('text-overflow: ellipsis');
+    expect(reviewStyles).not.toMatch(/\.review-reader-identity-line > span:first-child \{[^}]*(?:white-space: normal|line-clamp: 2)/);
     for (const source of [previewSource, shareSource]) {
       expect(source).toContain('<ReviewReaderTabs discussion={showComments}');
       expect(source).toContain('mobileMenu={isMobile}');
@@ -79,7 +88,10 @@ describe('mobile web hosting layout', () => {
     expect(previewSource).toContain("aria-hidden={isMobile && rightPanel !== 'none' ? true : undefined}");
     expect(previewSource).toContain("width: isMobile ? '100%' : reviewSidebar.width");
     expect(previewSource).toContain('!isMobile && <ReviewSidebarResizeHandle');
-    expect(previewSource).toContain('sm:w-[380px]');
+    const askStyles = readFileSync(path.resolve(__dirname, '../context-ask/contextAsk.css'), 'utf8');
+    expect(previewSource).toContain("isMobile ? 'absolute inset-0 z-20 flex min-h-0 w-full flex-col'");
+    expect(previewSource).toContain('reader-ask-width');
+    expect(askStyles).toMatch(/\.reader-ask-width, \.reader-ask-room\s*\{[^}]*--reader-width: clamp\(380px, 30vw, 440px\)/);
     expect(previewSource).not.toContain('sm:w-[440px]');
     expect(previewSource).toContain("background: 'var(--ask-edit-background, var(--dialog-surface))'");
     expect(previewSource).not.toContain("background: 'var(--panel-solid, var(--bg-elevated))'");

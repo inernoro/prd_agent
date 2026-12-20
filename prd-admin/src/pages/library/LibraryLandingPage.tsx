@@ -36,6 +36,7 @@ import {
 import { listPublicDocumentStores } from '@/services';
 import type { PublicDocumentStore } from '@/services/contracts/documentStore';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { ClayButton } from './ClayButton';
 import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 
@@ -72,6 +73,7 @@ function useFredokaFonts() {
 }
 
 export function LibraryLandingPage() {
+  const mobile = useIsMobile();
   const navigate = useNavigate();
   // 智能返回：弹栈回真正的上一页；深链直达无历史时兜底回首页
   const goBack = useSmartBack('/');
@@ -113,7 +115,7 @@ export function LibraryLandingPage() {
 
   return (
     <div
-      className="min-h-screen w-full overflow-y-auto"
+      className="h-dvh md:h-auto md:min-h-screen w-full overflow-y-auto"
       style={{
         // 纯奶油色背景，无 gradient，无 radial
         background: '#FEF3C7',
@@ -131,7 +133,7 @@ export function LibraryLandingPage() {
       />
 
       {/* ── Hero 区 ── */}
-      <section className="relative px-6 pt-44 pb-16">
+      <section className="relative px-4 pt-[calc(7rem+env(safe-area-inset-top,0px))] md:px-6 md:pt-44 pb-16">
         <div className="max-w-6xl mx-auto">
           <div className="grid md:grid-cols-2 gap-12 items-center">
             {/* 左侧文字 */}
@@ -157,10 +159,10 @@ export function LibraryLandingPage() {
               {/* 超大标题 */}
               <h1
                 data-tour-id="library-hero-title"
-                className="mb-6 leading-[0.9]"
+                className="mb-6 leading-[1.14] md:leading-[0.9]"
                 style={{
                   fontFamily: "'Fredoka', 'Nunito', sans-serif",
-                  fontSize: 'clamp(56px, 9vw, 112px)',
+                  fontSize: mobile ? 'clamp(40px, 13vw, 60px)' : 'clamp(56px, 9vw, 112px)',
                   fontWeight: 700,
                   color: '#1E1B4B',
                   letterSpacing: '-0.04em',
@@ -180,10 +182,10 @@ export function LibraryLandingPage() {
               </p>
 
               {/* 双按钮 */}
-              <div className="flex flex-wrap gap-4 mb-14">
+              <div className="flex items-center flex-wrap gap-3 md:gap-4 mb-14">
                 <span data-tour-id="library-explore" className="inline-block">
                   <ClayButton
-                    size="lg"
+                    size={mobile ? 'sm' : 'lg'}
                     variant="primary"
                     onClick={() => {
                       const el = document.getElementById('catalog');
@@ -194,7 +196,7 @@ export function LibraryLandingPage() {
                   </ClayButton>
                 </span>
                 <span data-tour-id="library-create" className="inline-block">
-                  <ClayButton size="lg" variant="secondary" onClick={() => navigate('/document-store')}>
+                  <ClayButton size={mobile ? 'sm' : 'lg'} variant="secondary" onClick={() => navigate('/document-store')}>
                     发布我的知识
                   </ClayButton>
                 </span>
@@ -222,7 +224,7 @@ export function LibraryLandingPage() {
       </section>
 
       {/* ── 课程目录区（Popular Courses → Explore Top-Rated Courses） ── */}
-      <section id="catalog" className="relative px-6 py-24" style={{ background: '#FFFFFF' }}>
+      <section id="catalog" className="relative px-4 md:px-6 py-24 max-md:scroll-mt-[env(safe-area-inset-top,0px)]" style={{ background: '#FFFFFF' }}>
         <div className="max-w-6xl mx-auto">
           {/* 居中 badge */}
           <div className="text-center mb-6">
@@ -277,7 +279,7 @@ export function LibraryLandingPage() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="搜索知识库名称 / 作者 / 标签..."
-                className="flex-1 bg-transparent outline-none text-[15px] font-semibold placeholder:font-medium"
+                className="min-w-0 flex-1 bg-transparent outline-none text-[15px] font-semibold placeholder:font-medium"
                 style={{ color: '#1E1B4B' }}
               />
               {searchQuery && (
@@ -470,18 +472,19 @@ export function LibraryLandingPage() {
 // ── 顶部悬浮导航栏（LearnHub style） ──
 
 function FloatingNavbar({ onStartExplore, onBack }: { onStartExplore: () => void; onBack: () => void }) {
+  const mobile = useIsMobile();
   return (
     <nav
-      className="z-50 px-4 md:px-6"
+      className="z-50 px-3 md:px-6"
       style={{
         position: 'fixed',
-        top: 24,
+        top: mobile ? 'calc(12px + env(safe-area-inset-top, 0px))' : 24,
         left: 0,
         right: 0,
       }}
     >
       <div
-        className="max-w-6xl mx-auto rounded-[28px] px-5 md:px-6 py-3 flex items-center justify-between"
+        className="max-w-6xl mx-auto rounded-[28px] px-3 md:px-6 py-2 md:py-3 whitespace-nowrap flex items-center justify-between"
         style={{
           background: '#FFFFFF',
           border: '4px solid #1E1B4B',
@@ -491,10 +494,10 @@ function FloatingNavbar({ onStartExplore, onBack }: { onStartExplore: () => void
         {/* Logo */}
         <button
           onClick={onBack}
-          className="flex items-center gap-3 cursor-pointer hover:-translate-y-0.5 transition-transform"
+          className="flex items-center gap-1.5 md:gap-3 cursor-pointer hover:-translate-y-0.5 transition-transform"
         >
           <div
-            className="w-11 h-11 rounded-2xl flex items-center justify-center flex-shrink-0"
+            className="size-9 md:size-11 rounded-2xl flex items-center justify-center flex-shrink-0"
             style={{
               background: '#FECACA',
               border: '3px solid #1E1B4B',
@@ -504,7 +507,7 @@ function FloatingNavbar({ onStartExplore, onBack }: { onStartExplore: () => void
             <BookOpen size={20} style={{ color: '#DC2626' }} strokeWidth={2.8} />
           </div>
           <span
-            className="text-[20px] md:text-[22px] font-black"
+            className="text-[16px] md:text-[22px] font-black"
             style={{ fontFamily: "'Fredoka', sans-serif", color: '#1E1B4B' }}
           >
             智识殿堂
@@ -530,8 +533,8 @@ function FloatingNavbar({ onStartExplore, onBack }: { onStartExplore: () => void
         </div>
 
         {/* Right actions */}
-        <div className="flex items-center gap-3">
-          <TipsEntryButton compact />
+        <div className="flex items-center gap-1 md:gap-3">
+          <TipsEntryButton compact iconOnly={mobile} className="max-md:[--text-muted:currentColor] max-md:[--accent-primary:currentColor]" />
           <button
             onClick={onBack}
             className="hidden md:flex items-center gap-1.5 px-3 py-1.5 text-[14px] font-bold cursor-pointer transition-colors hover:opacity-60"
@@ -540,7 +543,7 @@ function FloatingNavbar({ onStartExplore, onBack }: { onStartExplore: () => void
             <ArrowLeft size={14} strokeWidth={2.8} />
             返回
           </button>
-          <ClayButton size="md" variant="primary" onClick={onStartExplore}>
+          <ClayButton size={mobile ? 'sm' : 'md'} variant="primary" onClick={onStartExplore}>
             开始探索
           </ClayButton>
         </div>

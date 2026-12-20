@@ -70,6 +70,21 @@ class DesignVersionCli(unittest.TestCase):
                 self.cli.cmd_design_workspace(parsed)
         return ending.exception.code, json.loads(output.getvalue())
 
+    def test_archive_is_read_only_and_matches_requested_scope(self):
+        receipt = dict(projectId='fixture', designId=DESIGN_ID, version=4, screens=[{'id': 'home'}],
+                       screen={'id': 'home'}, readOnly=True)
+        args = ['archive', DESIGN_ID, '--version', '4', '--screen-id', 'home']
+        with patch.object(self.cli, '_design_read', return_value=(200, receipt, {})) as read:
+            status, payload = self.command(*args)
+            self.assertEqual(status, 0, payload)
+            self.assertEqual(payload['data'], receipt)
+            self.assertEqual(parse_qs(urlsplit(read.call_args.args[0]).query),
+                             dict(view=['archive'], designId=[DESIGN_ID], version=['4'], screenId=['home']))
+            for mismatch in [dict(projectId='other'), dict(screen={'id': 'other'}), dict(version=5), dict(readOnly=False)]:
+                with patch.dict(receipt, mismatch):
+                    self.assertNotEqual(self.command(*args)[0], 0)
+        self.assertFalse(self.calls)
+
     def test_named_versions_use_single_server_side_diff(self):
         status, payload = self.command('diff', DESIGN_ID, '--from', '11', '--to', '17')
         self.assertEqual(status, 0, payload)
@@ -96,6 +111,19 @@ class DesignVersionCli(unittest.TestCase):
                 self.assertNotEqual(status, 0, payload)
                 self.assertIn('版本', payload['error'])
         self.assertEqual(self.calls, [])
+
+    def test_delivery_does_not_retry_denied_or_throttled_archives(self):
+        self.cli._cds_base = lambda: 'https://fixture.invalid'
+        delivery = {'archiveId': 'archive', 'files': [{'path': 'a.md', 'id': 'a', 'sha256': '0' * 64}]}
+        for status, headers in [(403, {}), (429, {}), (503, {'Retry-After': '4'}), (400, {'X-Cds-Request-Id': 'abcd0000'})]:
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as root, patch.object(
+                    self.cli.urllib.request, 'build_opener') as opener, contextlib.redirect_stdout(io.StringIO()):
+                fetch = opener.return_value.open
+                fetch.side_effect = self.cli.urllib.error.HTTPError('https://fixture.invalid', status, '', headers, io.BytesIO())
+                with self.assertRaises(SystemExit):
+                    self.cli._download_design_delivery('fixture', delivery, Path(root), {})
+                fetch.assert_called_once()
+                self.assertFalse(list(Path(root).iterdir()))
 
     def test_delivery_pins_the_requested_version_and_checks_every_file_receipt(self):
         filename = '交接清单.md'

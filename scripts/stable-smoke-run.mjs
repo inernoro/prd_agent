@@ -21,6 +21,7 @@ const defaultOutputRoot = '/tmp/prd-agent-stable-smoke';
 const credentialRegistryPath = resolve(repoRoot, '.claude/skills/stable-smoke/reference/credential-registry.json');
 
 const valueOptions = new Set([
+  '--cds-main-id',
   '--run-id',
   '--output-root',
   '--env-file',
@@ -40,6 +41,7 @@ export const runnerHelpText = `稳定冒烟本地运行器
 选项：
   --preflight          只检查双环境地址、身份和 CDS 部署状态，不启动测试
   --cds-only           只运行 CDS 环境
+  --cds-main-id <值>   仅预检或生成计划时，从 CDS 查询 MAP 主干预览，不改变执行目标
   --production-only    只运行正式环境只读健康检查；写入旅程必须先在同一轮完成 CDS 验证
   --dry-run            生成计划并检查凭据，不执行业务旅程、结果门禁、归档或通知
   --run-id <值>        指定本轮稳定冒烟标识
@@ -73,6 +75,10 @@ export function parseRunnerArgs(argv) {
   }
   if (flags.has('--cds-only') && flags.has('--production-only')) {
     throw new Error('--cds-only 与 --production-only 不能同时使用');
+  }
+  if (values['--cds-main-id'] && (!flags.has('--cds-only')
+    || !(flags.has('--preflight') || flags.has('--dry-run')) || flags.has('--force-unlock'))) {
+    throw new Error('--cds-main-id 只允许配合 --cds-only 预检或生成计划，不能执行部署、测试或解锁');
   }
   return {
     has: (name) => flags.has(name),
@@ -526,10 +532,11 @@ export function isValidationOnlyPath(path) {
 }
 
 export function deployedRuntimeCommit(branch) {
-  const commits = new Set(Object.values(branch?.services || {}).flatMap((service) => {
-    const match = String(service?.deployedImage || '').match(/:sha-([0-9a-f]{7,40})$/i);
-    return match ? [match[1]] : [];
-  }));
+  // Source builds do not identify an image revision. Keep invalid image
+  // references in the set so they cannot be masked by a valid peer.
+  const commits = new Set(Object.values(branch?.services || {})
+    .filter(service => service?.deployedImage && (!service.deployedMode || service.deployedMode === 'express'))
+    .map(deployedImageCommit));
   return commits.size === 1 ? [...commits][0] : '';
 }
 
@@ -541,8 +548,18 @@ const serviceBuildScopes = [
   { matches: (name) => name.startsWith('api'), paths: ['prd-api/', '.github/workflows/branch-image.yml'] },
 ];
 
+function deployedImageTag(service) {
+  const image = String(service?.deployedImage || '');
+  // The sha tag identifies the revision. A registry digest can pin the exact same tag.
+  if (image.startsWith('cds-managed/')) return '';
+  const tag = image.replace(/@sha256:[0-9a-f]{64}$/i, '');
+  return tag.includes('@') ? '' : tag;
+}
+
 function deployedImageCommit(service) {
-  return String(service?.deployedImage || '').match(/:sha-([0-9a-f]{7,40})$/i)?.[1] || '';
+  // Inferring a revision still requires a conventional SHA. When the exact target is
+  // known, compare the entire tag instead, including any legacy short revision.
+  return deployedImageTag(service).match(/:sha-([0-9a-f]{7,40})$/i)?.[1] || '';
 }
 
 function serviceNeedsCurrentCommit(serviceName, changedFiles) {
@@ -617,7 +634,7 @@ export function evaluateCdsReadiness(branch, expectedCommit, runtimeExpectation 
     if (service.status !== 'running') reasons.push(`${serviceName} 未运行`);
     const expectedServiceCommit = serviceRuntimeCommits[serviceKey] || runtimeCommit;
     const sourceMode = service.deployedMode && service.deployedMode !== 'express';
-    if (!sourceMode && !String(service.deployedImage || '').endsWith(`:sha-${expectedServiceCommit}`)) {
+    if (!sourceMode && (!expectedServiceCommit || !deployedImageTag(service).endsWith(`:sha-${expectedServiceCommit}`))) {
       reasons.push(`${serviceName} 尚未切换到运行时目标镜像`);
     }
   }
@@ -656,15 +673,26 @@ function runtimeExpectationForBranch(branch, expectedCommit) {
   );
 }
 
-function readCdsBranchStatus() {
-  const branchIdResult = command('python3', ['.claude/skills/cds/cli/cdscli.py', 'branch-id']);
-  const branchIdPayload = branchIdResult.status === 0 ? JSON.parse(String(branchIdResult.stdout || '{}')) : null;
-  const branchId = branchIdPayload?.data?.branchId;
+function readCdsBranchStatus(mainId = '') {
+  let branchId = mainId;
+  if (!branchId) {
+    const branchIdResult = command('python3', ['.claude/skills/cds/cli/cdscli.py', 'branch-id']);
+    const branchIdPayload = branchIdResult.status === 0 ? JSON.parse(String(branchIdResult.stdout || '{}')) : null;
+    branchId = branchIdPayload?.data?.branchId;
+  }
   if (!branchId) throw new Error('CDS 权威分支标识读取失败，拒绝在未知部署版本上开测');
   const statusResult = command('python3', ['.claude/skills/cds/cli/cdscli.py', 'branch', 'status', branchId]);
   const statusPayload = statusResult.status === 0 ? JSON.parse(String(statusResult.stdout || '{}')) : null;
   if (!statusPayload?.data) throw new Error('CDS 分支部署状态读取失败，拒绝在未知部署版本上开测');
+  if (mainId) assertMainPreview(statusPayload.data, mainId);
   return statusPayload.data;
+}
+
+export function assertMainPreview(branch, requestedId) {
+  if (!requestedId || branch?.id !== requestedId || branch.projectId !== 'prd-agent' || branch.branch !== 'main'
+    || branch.status !== 'running' || branch.archive || branch.deleting || branch.mirror) {
+    throw new Error('指定入口不是运行中的 MAP 主干预览，已停止预检');
+  }
 }
 
 async function waitForCdsDeployment(expectedCommit, timeoutMs = 15 * 60 * 1000) {
@@ -1492,12 +1520,18 @@ async function main() {
   );
   const preflightBlockers = [];
   const cdsAddressBlockers = [];
+  const mainId = options.read('--cds-main-id');
   if (selected.includes('cds')) {
     try {
+      const main = mainId ? readCdsBranchStatus(mainId) : null;
       const cdsUrls = resolveCdsPreviewUrls(
         values.STABLE_SMOKE_CDS_BASE_URL || '',
         values.STABLE_SMOKE_CDS_GW_BASE_URL || '',
+        main ? () => command('python3', ['.claude/skills/cds/cli/cdscli.py', '--human', 'branch', 'preview-url', mainId]) : undefined,
       );
+      if (main && (main.previewUrl !== cdsUrls.appUrl || main.previewUrls?.[1] !== cdsUrls.gatewayUrl)) {
+        throw new Error('两次查询的主干预览入口不一致，已停止预检');
+      }
       values.STABLE_SMOKE_CDS_BASE_URL = cdsUrls.appUrl;
       values.STABLE_SMOKE_CDS_GW_BASE_URL = cdsUrls.gatewayUrl;
     } catch (error) {
@@ -1514,7 +1548,7 @@ async function main() {
       const productionReadOnly = environment === 'production'
         && selected.length === 1
         && selected[0] === 'production';
-      if (!productionReadOnly
+      if (!productionReadOnly && (environment !== 'cds' || !cdsAddressBlockers.length)
         && validateSelectedEnvironmentConfig(environment, selected, values).length === 0) {
         preflightBlockers.push(...await validateEnvironmentIdentities(environment, values));
       }
@@ -1528,9 +1562,17 @@ async function main() {
         preflightBlockers.push('无法读取待验收提交');
       } else {
         try {
-          const branch = readCdsBranchStatus();
-          const readiness = evaluateCdsReadiness(branch, expectedCommit, runtimeExpectationForBranch(branch, expectedCommit));
-          preflightBlockers.push(...readiness.reasons);
+          const branch = readCdsBranchStatus(mainId);
+          if (mainId && branch.commitSha !== expectedCommit && /^[a-f0-9]{40}$/.test(branch.commitSha)) {
+            const baseline = evaluateCdsReadiness(branch, branch.commitSha, runtimeExpectationForBranch(branch, branch.commitSha));
+            process.stdout.write(`工具提交 ${expectedCommit}，主干预览运行提交 ${branch.commitSha}。\n`);
+            process.stdout.write(baseline.ready ? '当前预览的 CI、部署和服务镜像一致。\n' : `当前预览自身未就绪，${baseline.reasons.join('，')}。\n`);
+            preflightBlockers.push('当前预览与工具提交不同，不能作为同提交验收结果');
+            preflightBlockers.push(...baseline.reasons);
+          } else {
+            const readiness = evaluateCdsReadiness(branch, expectedCommit, runtimeExpectationForBranch(branch, expectedCommit));
+            preflightBlockers.push(...readiness.reasons);
+          }
         } catch (error) {
           preflightBlockers.push(error instanceof Error ? error.message : 'CDS 部署状态读取失败');
         }
@@ -2128,7 +2170,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   try {
     await main();
   } catch (error) {
-    await deliverUnhandledFailure(process.argv.slice(2), error);
+    if (process.argv.includes('--preflight') || process.argv.includes('--cds-main-id')) {
+      process.stderr.write('预检未完成，请核查预检参数和所选分支。未执行测试或通知。\n');
+    } else {
+      await deliverUnhandledFailure(process.argv.slice(2), error);
+    }
     process.exitCode = 2;
   }
 }

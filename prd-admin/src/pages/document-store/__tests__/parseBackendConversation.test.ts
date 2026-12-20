@@ -73,7 +73,7 @@ describe('parseBackendConversation — 智能体对话后端恢复', () => {
 // 重开只取到较旧后端快照而丢掉本地更新的消息（Cursor Medium F4）。
 describe('mergeChatSnapshots — 后端 + sessionStorage 两源合并', () => {
   const msg = (id: string, content: string, role: 'user' | 'assistant' = 'user') =>
-    ({ id, role, content }) as never;
+    ({ id, role, content });
 
   it('一方为空 → 返回另一方', () => {
     const s = { messages: [msg('m1', 'hi')], activeRef: undefined };
@@ -94,6 +94,14 @@ describe('mergeChatSnapshots — 后端 + sessionStorage 两源合并', () => {
     const session = { messages: [msg('b1', 'x'), msg('b2', 'y')], activeRef: undefined }; // b1 与 a1 内容相同 → 去重
     const merged = mergeChatSnapshots(backend, session)!;
     expect(merged.messages.map((m) => m.content)).toEqual(['x', 'y']);
+  });
+
+  it('相同的问题切换范围或在同一段对话中再次询问均保留', () => {
+    const first = msg('q1', '几点集合？');
+    const again = { ...msg('q2', '几点集合？'), scope: 'all' as const };
+    const backend = { messages: [first, again], activeRef: undefined };
+    const session = { messages: [first, again, { ...again, id: 'q3' }], activeRef: undefined };
+    expect(mergeChatSnapshots(backend, session)!.messages.map(m => m.id)).toEqual(['q1', 'q2', 'q3']);
   });
 
   it('activeRef 后端优先、回退本地', () => {

@@ -23,6 +23,42 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it.each([false, true])('WebKit 线上写入原始字节，离线读取受限时保留原 Blob（离线 %s）', async offline => {
+  const stored: (ArrayBuffer | Blob)[] = [];
+  const db = {
+    close: vi.fn(),
+    transaction: () => {
+      const tx = {
+        oncomplete: () => {},
+        objectStore: () => ({
+          add({ blob }: { blob: ArrayBuffer | Blob }) {
+            if (!offline && !(blob instanceof ArrayBuffer)) throw new Error('Blob 存储不可用');
+            stored.push(blob);
+            queueMicrotask(() => tx.oncomplete());
+          },
+        }),
+      };
+      return tx;
+    },
+  };
+  vi.stubGlobal('indexedDB', { open() {
+    const req = { result: db, onsuccess: () => {} };
+    queueMicrotask(() => req.onsuccess());
+    return req;
+  } });
+  try {
+    const input = new Uint8Array([0, 1, 128, 255]);
+    const part = new Blob([input]);
+    if (offline) vi.spyOn(part, 'arrayBuffer').mockRejectedValue(new Error('NotReadableError'));
+    expect(await vaultAppendChunk('rec', part)).toBe(true);
+    expect(stored).toHaveLength(1);
+    if (offline) expect(stored[0]).toBe(part);
+    else expect(stored[0]).toEqual(input.buffer);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 describe('recording vault completion retry gate', () => {
   it('retries every non-terminal bound session, including pre-claim uploading', () => {
     expect(shouldRetryVaultServerCompletion({
@@ -566,4 +602,3 @@ describe('本机保险箱失败时如实返回', () => {
     await expect(vaultAppendChunk('sess-2', new Blob(['y']))).resolves.not.toThrow;
   });
 });
-

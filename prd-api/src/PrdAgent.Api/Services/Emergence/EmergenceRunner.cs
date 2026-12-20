@@ -108,7 +108,7 @@ public sealed class EmergenceRunner(
         messages.Add(Message("user", run.Prompt!));
 
         var raw = new StringBuilder();
-        await StreamAsync(run, tree, messages, AppCallerRegistry.EmergenceExplorer.Explore.Chat, 0.3,
+        await StreamAsync(run, tree, messages, AppCallerRegistry.EmergenceExplorer.Explore.Chat,
             chunk => { raw.Append(chunk); return Task.CompletedTask; }, () => new Live(Text: sources.Cite(raw.ToString()).Text), ct);
         var (text, refs) = sources.Cite(raw.ToString());
         if (text.Length == 0) throw new EmergenceRunException("模型没有给出回答，问题还在，可以再问一次。");
@@ -143,7 +143,7 @@ public sealed class EmergenceRunner(
         await WriteObjectsAsync(run, tree,
             count => EmergencePrompts.Launch(sources.ToPrompt(), count),
             count => EmergencePrompts.LaunchRequest(tree, picked, questions, count),
-            AppCallerRegistry.EmergenceExplorer.Explore.Chat, 0.6, TakeAsync, Landed, ct);
+            AppCallerRegistry.EmergenceExplorer.Explore.Chat, TakeAsync, Landed, ct);
 
         var landed = Landed().Count;
         if (landed == 0)
@@ -182,7 +182,7 @@ public sealed class EmergenceRunner(
         {
             placed = true;
             // 用户说了要做什么，太阳就是它；没说，就是从材料里看出来的那句话
-            title = EmergencePrompts.Clip(string.IsNullOrWhiteSpace(tree.Focus) ? title : tree.Focus.Trim(), 60);
+            title = string.IsNullOrWhiteSpace(tree.GenerationFocus) ? EmergencePrompts.Clip(title, 60) : EmergenceTreeRules.OriginTitle(tree.GenerationFocus);
             if (refs.Count == 0) refs = pickedRefs.Take(3).ToList();
             if (origin == null)
             {
@@ -215,45 +215,45 @@ public sealed class EmergenceRunner(
 
     // ── 往下想、再长一个、接起来、放开了想 ──
 
-    private sealed record GrowPlan(string Job, string Ask, string Caller, double Temperature, Action<JsonObject, EmergenceNode> Place, IReadOnlySet<string>? Only = null, Func<EmergenceNode, string?>? Repeats = null);
+    private sealed record GrowPlan(string Job, string Ask, string Caller, Action<JsonObject, EmergenceNode> Place, IReadOnlySet<string>? Only = null, Func<EmergenceNode, string?>? Repeats = null,
+        IReadOnlyList<(string Role, string Content)>? History = null);
 
     private async Task<string?> GrowAsync(EmergenceRun run, EmergenceTree tree, EmergenceSources sources, CancellationToken ct)
     {
         var nodes = await NodesAsync(tree.Id);
-        var answering = run.Kind == EmergenceRunKind.Explore && Wish(run) != null;
-        // 追问只带选中方向与资料，别把别的方向和旧答案喂回去让模型复述。
-        var exists = answering ? string.Empty
-            : $"已经有的，不要重复：{string.Join("、", nodes.Where(x => x.NodeType != EmergenceNodeType.Seed).TakeLast(40).Select(x => x.Title))}\n";
         var plan = run.Kind switch
         {
-            EmergenceRunKind.Explore => await ExploreAsync(run, nodes),
+            EmergenceRunKind.Explore => await ExploreAsync(run, tree, nodes, sources),
             EmergenceRunKind.Root => Root(run, nodes, sources),
             EmergenceRunKind.Combine => Combine(run, nodes),
             _ => Dream(run, nodes),
         };
-        var goal = EmergenceTreeRules.Origin(nodes) is { } origin ? $"{EmergenceDrive.Label(origin.Drive)}：{origin.Title}\n" : string.Empty;
+        // 继续探索和手动追问共用分支历史。只有整棵树上的操作才需要其他方向的标题。
+        var inBranch = plan.History != null;
+        var exists = inBranch ? string.Empty
+            : $"已经有的，不要重复：{string.Join("、", nodes.Where(x => x.NodeType != EmergenceNodeType.Seed).TakeLast(40).Select(x => x.Title))}\n";
+        var goal = !inBranch && EmergenceTreeRules.Origin(nodes) is { } origin
+            ? $"{EmergenceDrive.Label(origin.Drive)}：{EmergenceTreeRules.CurrentGoal(origin, tree.GenerationFocus)}\n" : string.Empty;
         var repeated = new List<(string Title, string Match)>();
-        await WriteObjectsAsync(run, tree, _ => EmergencePrompts.Grow(sources.ToPrompt(), plan.Job, answering),
-            count => $"{goal}{plan.Ask}\n{exists}{RetryNote()}写出 {count} 条。", plan.Caller, plan.Temperature,
+        await WriteObjectsAsync(run, tree, _ => EmergencePrompts.Grow(sources.ToPrompt(), plan.Job, inBranch),
+            count => inBranch ? $"卡片数：{count}\n{plan.Ask}" : $"{goal}{plan.Ask}\n{exists}{RetryNote()}写出 {count} 条。", plan.Caller,
             async item =>
             {
-                if (Landed().Count >= run.Expected || EmergenceTreeRules.ReadDirection(item, sources, plan.Only, answering) is not { } node) return;
+                if (Landed().Count >= run.Expected || EmergenceTreeRules.ReadDirection(item, sources, plan.Only, inBranch) is not { } node) return;
                 if (plan.Repeats?.Invoke(node) is { } same) { repeated.Add((node.Title, same)); return; }
                 plan.Place(item, node);
                 await LandAsync(run, tree, node, nodes);
-            }, Landed, ct);
+            }, Landed, ct, plan.History);
         if (Landed().Count == 0 && repeated.Count > 0) throw new EmergenceRunException("这次想出来的和已经有的是一回事，没有留下。再点一次，或者先多接几个方向。");
         if (Landed().Count == 0) throw new EmergenceRunException("这次没有写出有依据的内容，原来的都在，可以再点一次。");
         return null;
 
         List<EmergenceNode> Landed() => nodes.Where(x => x.RunId == run.Id).ToList();
 
-        string RetryNote() => answering && repeated.Count > 0
-            ? $"这些标题刚被判为重复，不能使用：{string.Join("、", repeated.Select(x => x.Title).Distinct())}。换个角度直接回答追问。\n"
-            : string.Concat(repeated.Select(x => $"刚才写的不能用：「{x.Title}」说的还是{x.Match}。换一件完全不同的。\n"));
+        string RetryNote() => string.Concat(repeated.Select(x => $"刚才写的不能用：「{x.Title}」说的还是{x.Match}。换一件完全不同的。\n"));
     }
 
-    private async Task<GrowPlan> ExploreAsync(EmergenceRun run, List<EmergenceNode> nodes)
+    private async Task<GrowPlan> ExploreAsync(EmergenceRun run, EmergenceTree tree, List<EmergenceNode> nodes, EmergenceSources sources)
     {
         var parent = nodes.FirstOrDefault(x => x.Id == run.NodeId) ?? throw new EmergenceRunException("要往下想的那一条已经不在了。");
         // 被继续往下想的，就是主方向
@@ -265,17 +265,11 @@ public sealed class EmergenceRunner(
                 Builders<EmergenceNode>.Update.Set(x => x.Main, true).Set(x => x.Face, face), cancellationToken: CancellationToken.None);
         }
         var wish = Wish(run);
-        const string exploreJob = "你在帮用户把一个方向往下想：它要做成，先得把哪几件具体的事想清楚、做出来。每一条都能单独动手，合起来让这个方向更容易成。"
-            + "每个对象多写一个 \"role\"，说它回答上一级的哪个问题：step（拆步骤：要做到它，先做哪一步）、evidence（补证据：凭什么相信它成立，去查或去证实什么）、counter（找反例：什么情况下它不成立，怎么提前挡住）。"
-            + "几条里尽量不全是同一种。";
-        var ask = wish == null ? EmergencePrompts.Describe(parent) + Notes(nodes, parent)
-            : EmergencePrompts.ExploreAnswer(parent, wish, run.PromptKind, NotesOf(nodes, parent));
-        return new(wish == null ? exploreJob : EmergencePrompts.AnswerInBranch, ask,
-            AppCallerRegistry.EmergenceExplorer.Explore.Chat, wish == null ? 0.6 : 0.3,
+        var ask = EmergencePrompts.BranchQuestion(parent, wish, run.PromptKind, NotesOf(nodes, parent));
+        return new(EmergencePrompts.AnswerInBranch, ask,
+            AppCallerRegistry.EmergenceExplorer.Explore.Chat,
             (item, node) => { node.ParentId = parent.Id; node.ParentIds = new List<string> { parent.Id }; node.Wish = wish; node.WishKind = wish == null ? null : run.PromptKind; node.Role = EmergenceRole.Parse(EmergenceTreeRules.Text(item, "role", 10)); },
-            Repeats: wish == null ? null : node => nodes.Any(x => x.ParentId == parent.Id
-                && string.Equals(x.Title.Trim(), node.Title, StringComparison.OrdinalIgnoreCase))
-                    ? "同一方向下已经有的卡片" : null);
+            History: EmergencePrompts.BranchHistory(nodes, parent, tree, sources));
     }
 
     private static GrowPlan Root(EmergenceRun run, List<EmergenceNode> nodes, EmergenceSources sources)
@@ -287,7 +281,7 @@ public sealed class EmergenceRunner(
         if (wish == null && left.Count == 0) throw new EmergenceRunException("读到的每一段都已经有方向用了。说一句想要什么，或者放进新材料。");
         return new("你在帮用户从材料里再找一个和现有方向都不一样的入手处。",
             (wish == null ? $"只从这些还没人用过的段落出发，refs 只能写它们：{string.Join("、", left)}\n" : $"我想要的：{wish}\n") + Notes(nodes, origin),
-            AppCallerRegistry.EmergenceExplorer.Explore.Chat, 0.6,
+            AppCallerRegistry.EmergenceExplorer.Explore.Chat,
             (_, node) =>
             {
                 node.ParentId = origin.Id; node.ParentIds = new List<string> { origin.Id }; node.Wish = wish;
@@ -304,7 +298,7 @@ public sealed class EmergenceRunner(
         return new("你在帮用户把两个方向接成一件新的事：一个的结果正好给另一个用，合起来能做到单独做不到的。不是把两件事并排放。"
                 + "每对只写一条，对象里多写一个 \"pair\"，值是第几对。unknown 写这件事要先成立什么。",
             string.Join("\n", pairs.Select((x, i) => $"第 {i + 1} 对\n{EmergencePrompts.Describe(x.A, "甲")}{EmergencePrompts.Describe(x.B, "乙")}{Notes(nodes, x.A, x.B)}")),
-            AppCallerRegistry.EmergenceExplorer.Emerge.Chat, 0.6,
+            AppCallerRegistry.EmergenceExplorer.Emerge.Chat,
             (item, node) =>
             {
                 var asked = int.TryParse(EmergenceTreeRules.Text(item, "pair", 8)?.Trim('第', '对', ' '), out var n) ? n - 1 : -1;
@@ -323,7 +317,7 @@ public sealed class EmergenceRunner(
         var names = "甲乙丙丁戊己";
         return new("你在帮用户把他挑出来的几个好想法接成一件新的事：一个的结果正好给另一个用，合起来能做到单独做不到的。不是把几件事并排放。只写一条。unknown 写这件事要先成立什么。",
             string.Concat(chosen.Select((x, i) => EmergencePrompts.Describe(x, names[i].ToString()))) + Notes(nodes, chosen.ToArray()),
-            AppCallerRegistry.EmergenceExplorer.Emerge.Chat, 0.6,
+            AppCallerRegistry.EmergenceExplorer.Emerge.Chat,
             (_, node) =>
             {
                 node.ParentId = chosen[0].Id; node.ParentIds = chosen.Select(x => x.Id).ToList();
@@ -339,7 +333,7 @@ public sealed class EmergenceRunner(
         if (from.Count == 0) throw new EmergenceRunException("先涌现出几个方向，再放开了想。");
         var notes = NotesOf(nodes, from.ToArray());
         return new(EmergencePrompts.DreamJob, EmergencePrompts.DreamRequest(from.Take(6).ToList(), notes, wish),
-            AppCallerRegistry.EmergenceExplorer.Emerge.Chat, 0.9,
+            AppCallerRegistry.EmergenceExplorer.Emerge.Chat,
             (_, node) =>
             {
                 node.ParentId = from[0].Id; node.ParentIds = from.Select(x => x.Id).ToList(); node.Wish = wish;
@@ -373,19 +367,24 @@ public sealed class EmergenceRunner(
         if (cards.Count == 0) throw new EmergenceRunException("这张论点已经不在了，换一张再问。");
         var one = run.LensId != null;
         var landed = new List<EmergenceProbe>();
+        var origin = EmergenceTreeRules.Origin(nodes);
+        var currentGoal = EmergenceTreeRules.CurrentGoal(origin, tree.GenerationFocus);
+        var goal = origin != null && origin.Id != target.Id ? $"{EmergenceDrive.Label(origin.Drive)}：{currentGoal}\n" : string.Empty;
+        var targetText = target.NodeType == EmergenceNodeType.Seed
+            ? EmergencePrompts.Describe(target, "要追问的目标", goal: currentGoal)
+            : EmergencePrompts.Describe(target, "要追问的方向");
 
         // 一副里挑得出几张就是几张，不凑数；一张都没写成，再问一次
         for (var round = 0; round < 2 && landed.Count == 0; round++)
         {
-            var goal = EmergenceTreeRules.Origin(nodes) is { } origin && origin.Id != target.Id ? $"{EmergenceDrive.Label(origin.Drive)}：{origin.Title}\n" : string.Empty;
             var quotes = EmergenceTreeRules.Cited(new[] { target }).Select(x => $"- {x.Quote}\n").ToList();
-            var ask = goal + EmergencePrompts.Describe(target, target.NodeType == EmergenceNodeType.Seed ? "要追问的目标" : "要追问的方向") + Notes(nodes, target)
+            var ask = goal + targetText + Notes(nodes, target)
                 + (quotes.Count > 0 ? $"它依据的原文：\n{string.Concat(quotes)}" : string.Empty)
                 + (before.Count > 0 ? $"已经问出来的，不要重复：{string.Join("、", before.Select(x => x.Title))}\n" : string.Empty)
                 + (round > 0 ? "上一次写的不能用：要么照抄了牌上的原话，要么少写了几栏。重新写，说这个方向自己的事。" : "开始追问。");
             var reader = new EmergenceObjectStream();
             await StreamAsync(run, tree, new JsonArray { Message("system", EmergencePrompts.Probe(sources.ToPrompt(), EmergenceProbes.Cards(cards), one)), Message("user", ask) },
-                AppCallerRegistry.EmergenceExplorer.Explore.Chat, 0.5,
+                AppCallerRegistry.EmergenceExplorer.Explore.Chat,
                 async chunk => { foreach (var item in reader.Append(chunk)) await TakeAsync(item); },
                 () => new Live(Title: reader.Written("title"), Asking: one ? cards[0].Title
                     : EmergenceProbes.LensOf(reader.Written("lens"), cards.Count) is { } at ? cards[at].Title : null), ct);
@@ -414,7 +413,8 @@ public sealed class EmergenceRunner(
 
     /// <summary>写对象，少了就补要一次。模型一次没写够、或者写了没依据的，多半再问一句就有</summary>
     private async Task WriteObjectsAsync(EmergenceRun run, EmergenceTree tree, Func<int, string> system, Func<int, string> ask,
-        string caller, double temperature, Func<JsonObject, Task> take, Func<List<EmergenceNode>> landed, CancellationToken ct)
+        string caller, Func<JsonObject, Task> take, Func<List<EmergenceNode>> landed, CancellationToken ct,
+        IReadOnlyList<(string Role, string Content)>? history = null)
     {
         for (var round = 0; round < 2; round++)
         {
@@ -424,10 +424,15 @@ public sealed class EmergenceRunner(
             if (round > 0)
             {
                 var have = string.Join("、", landed().Select(x => x.Title));
-                request += $"\n上一次没写够。已经有了：{(have.Length == 0 ? "无" : have)}。再写 {missing} 条不一样的，每条的 refs 都要用材料里真实出现的编号。";
+                request += history != null ? $"\n本轮已保存的卡片：{(have.Length == 0 ? "无" : have)}。"
+                    : $"\n上一次没写够。已经有了：{(have.Length == 0 ? "无" : have)}。再写 {missing} 条不一样的，每条的 refs 都要用材料里真实出现的编号。";
             }
             var reader = new EmergenceObjectStream();
-            await StreamAsync(run, tree, new JsonArray { Message("system", system(missing)), Message("user", request) }, caller, temperature,
+            var messages = new JsonArray { Message("system", system(missing)) };
+            if (history != null)
+                foreach (var (role, content) in history) messages.Add(Message(role, content));
+            messages.Add(Message("user", request));
+            await StreamAsync(run, tree, messages, caller,
                 async chunk => { foreach (var item in reader.Append(chunk)) await take(item); },
                 () => { var (title, description) = reader.Draft(); return new Live(Title: title, Description: description); }, ct);
         }
@@ -454,19 +459,22 @@ public sealed class EmergenceRunner(
 
     private sealed record Live(string? Text = null, string? Title = null, string? Description = null, string? Asking = null);
 
-    private async Task StreamAsync(EmergenceRun run, EmergenceTree tree, JsonArray messages, string caller, double temperature,
+    internal static GatewayRequest BuildRequest(EmergenceRun run, JsonArray messages, string caller) => new()
+    {
+        AppCallerCode = caller, ModelType = ModelTypes.Chat, Stream = true, IncludeThinking = true, TimeoutSeconds = 240,
+        // Astra 仅接受默认温度，涌现不覆盖模型的采样设置。
+        RequestBody = new JsonObject { ["messages"] = messages },
+        Context = new GatewayRequestContext { UserId = run.OwnerId, RunId = run.Id, QuestionText = run.Prompt },
+    };
+
+    private async Task StreamAsync(EmergenceRun run, EmergenceTree tree, JsonArray messages, string caller,
         Func<string, Task> onText, Func<Live> live, CancellationToken ct)
     {
         using var _ = llmContext.BeginScope(new LlmRequestContext(
             RequestId: Guid.NewGuid().ToString("N"), GroupId: null, SessionId: tree.Id, UserId: run.OwnerId, ViewRole: null,
             DocumentChars: null, DocumentHash: null, SystemPromptRedacted: $"[emergence:{run.Kind}]", RequestType: "chat",
             AppCallerCode: caller, RunId: run.Id));
-        var request = new GatewayRequest
-        {
-            AppCallerCode = caller, ModelType = ModelTypes.Chat, Stream = true, IncludeThinking = true, TimeoutSeconds = 240,
-            RequestBody = new JsonObject { ["messages"] = messages, ["temperature"] = temperature },
-            Context = new GatewayRequestContext { UserId = run.OwnerId, RunId = run.Id, QuestionText = run.Prompt },
-        };
+        var request = BuildRequest(run, messages, caller);
         var thinking = new StringBuilder();
         var savedAt = 0L;
         Live? saved = null;

@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -37,9 +37,11 @@ function makeHarness() {
     '',
   ].join('\n'), { mode: 0o755 });
 
+  // A developer's checkout or pre-commit index must not leak into the fixture.
   const env = {
-    ...process.env,
+    ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))),
     PATH: `${binDir}:${process.env.PATH || ''}`,
+    CDS_REPO_ROOT: root,
     CDS_TEST_SCRIPT_DIR: cdsDir,
     CDS_FORWARDER_SELF_SYNC_STATE_DIR: stateDir,
     CDS_TEST_RESTART_LOG: restartLog,
@@ -58,7 +60,7 @@ function makeHarness() {
     }
   };
 
-  return { cdsDir, stateDir, run, restartCount };
+  return { cdsDir, stateDir, env, run, restartCount };
 }
 
 describe('exec_cds.sh forwarder self-sync', () => {
@@ -81,6 +83,31 @@ describe('exec_cds.sh forwarder self-sync', () => {
     h.run();
     expect(h.restartCount()).toBe(1);
 
+    h.run();
+    expect(h.restartCount()).toBe(1);
+  });
+
+  it.each(['git', 'src', 'dist'])('只改登录浮窗注入器时 %s 安装只同步一次', mode => {
+    const h = makeHarness();
+    const root = path.dirname(h.cdsDir);
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: root, env: h.env });
+    if (mode === 'git') git('init', '--quiet');
+    if (mode === 'dist') renameSync(path.join(h.cdsDir, 'src'), path.join(root, 'sources'));
+    const dir = path.join(h.cdsDir, mode === 'dist' ? 'dist' : 'src', 'services');
+    mkdirSync(dir, { recursive: true });
+    const asset = path.join(dir, 'preview-widget-asset.' + (mode === 'dist' ? 'js' : 'ts'));
+    const publish = (version: string) => {
+      writeFileSync(asset, version);
+      if (mode === 'git') {
+        git('add', 'cds/src');
+        git('-c', 'user.name=CDS', '-c', 'user.email=cds@example.test', 'commit', '--no-gpg-sign', '-qm', version);
+      }
+      h.run();
+    };
+    publish('初版');
+    expect(h.restartCount()).toBe(0);
+    publish('提前建连');
+    expect(h.restartCount()).toBe(1);
     h.run();
     expect(h.restartCount()).toBe(1);
   });

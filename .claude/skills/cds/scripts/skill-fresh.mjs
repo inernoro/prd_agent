@@ -6,7 +6,8 @@
 // 为什么需要：项目技能从主检出读取，在工作树里拉最新代码不会更新已经加载的技能。
 // 2026-11-25 的教训：工作树已是最新，加载的却是主检出里落后 180 个提交的 v0.23.1，「提出设计」被当成了直接改代码。
 //
-// 做法：在技能所在的仓库 fetch origin/main，比较技能目录在 HEAD 和 origin/main 的树。
+// 已绑定的项目安装包先走受保护的整包升级。源码检出、未绑定项目和禁用升级时仍只检查。
+// 在技能所在的仓库 fetch origin/main，比较技能目录在 HEAD 和 origin/main 的树。
 //   一致 → 退出码 0。
 //   不一致且本地落后 → 退出码 1：先看当前工作目录（工作树）里有没有和 origin/main 一致的技能，有就给出路径；
 //     没有就给用户一条 git pull 命令。不自己 pull，不改主检出。
@@ -15,7 +16,7 @@
 //   和 origin/main 一致时也问 CDS：仓库里的 CLI 比线上旧时退出码 1，提示从同一 CDS 的公开归档更新。
 //   本地有未提交改动 → 退出码 0 并说明原因（不拦）。
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -50,6 +51,85 @@ async function againstCds(why, inGit = false) {
   say(1, status + "\n" + update, { skillDir, local, remote, inGit });
 }
 
+const updater = path.join(skillDir, 'cli', 'skill_update.py');
+// A trusted Agent may be using the current preflight outside the old checkout.
+// Never select another project from a list or infer a host from an API payload.
+// Use the same updater and the same lock, binding, recovery and opt-out checks.
+function workspaceRoot() {
+  const top = tryGit(process.cwd(), 'rev-parse', '--show-toplevel');
+  try { return top && realpathSync(top); } catch { return null; }
+}
+const rootDir = workspaceRoot();
+function workspaceJson(relative) {
+  if (!rootDir) return null;
+  const file = path.join(rootDir, relative);
+  try {
+    // Resolve the checkout itself once. Links below it remain untrusted.
+    if (realpathSync(file) !== file || !statSync(file).isFile()) return null;
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch { return null; }
+}
+function boundWorkspace() {
+  if (!rootDir || existsSync(path.join(rootDir, 'cds/src/routes/bootstrap.ts'))) return false;
+  const roots = ['.cds/managed-skills', '.agents', '.claude'];
+  if (roots.some(dir => path.join(rootDir, dir, 'skills', 'cds') === skillDir)) return false;
+  // Both hosts may exist at different versions. The updater validates the
+  // complete installation and binding again, including any managed tree.
+  return roots.some(dir => {
+    const installed = workspaceJson(path.join(dir, 'skills/cds/cli/cds-skill-manifest.json'));
+    return installed && ((dir === roots[0] && installed.updateProtocol === 'cds-skill-update.v2')
+      || (/^0\.27\.2[45]$/.test(installed.version) && !installed.updateProtocol));
+  });
+}
+const requested = process.argv.length === 3 && process.argv[2] === '--bound-project';
+// An ordinary read-only check must still check freshness of the loaded host.
+const bound = requested || (!process.env.CDSCLI_NO_AUTO_UPDATE && boundWorkspace());
+const args = ['-I', '-B', updater];
+if (bound) {
+  if (process.env.CDSCLI_NO_AUTO_UPDATE) say(0, '已关闭自动更新。', { reason: 'disabled', fresh: false });
+  // Resolve only metadata. The updater checks all saved bindings, Git origin,
+  // current instance and any explicit overrides before the anonymous request.
+  const origin = process.env.CDS_HOST || workspaceJson('.cds/managed-skills/binding.json')?.host
+    || workspaceJson('.cds/credentials.json')?.host;
+  const host = typeof origin === 'string' ? origin.trim() : '';
+  if (!rootDir || !existsSync(updater) || !/^(?:https?:\/\/)?[a-z0-9.:[\]-]+\/*$/i.test(host)) {
+    say(0, '未确认当前项目的原有绑定，保留原版。', { reason: 'unbound', fresh: false });
+  }
+  args.push('--bootstrap', '--host', host);
+  if (process.env.CDS_PROJECT_ID) args.push('--project', process.env.CDS_PROJECT_ID);
+}
+if (!process.env.CDSCLI_NO_AUTO_UPDATE && existsSync(updater)) {
+  let status, skillsRoot;
+  try {
+    const output = execFileSync(process.platform === 'win32' ? 'python' : 'python3',
+      args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    ({ status, skillsRoot } = JSON.parse(output));
+  } catch (error) {
+    if (error.stdout?.includes('restore-required')) {
+      say(1, '技能更新未完成。请按 .cds/skill-backups/pending 指向的备份恢复原版，确认完整后移除 pending 并重试。', { reason: 'restore-required' });
+    }
+    // The bootstrap helper also returns 1 for a deliberate skip (e.g. edited files).
+    if (bound && error.status === 1) {
+      try { ({ status } = JSON.parse(error.stdout)); } catch { /* no verified result */ }
+    }
+    if (error.signal || (error.status && !status)) say(1, '技能检查意外中断，请重试。', { reason: 'interrupted' });
+  }
+  if (status === 'busy') say(1, '另一个命令正在更新技能，请稍后重试。', { reason: status });
+  if (status === 'interrupted') say(1, '技能更新已中断并回退，请重试。', { reason: status });
+  if (bound && !skillsRoot && ['current', 'updated'].includes(status)) {
+    say(0, '未找到当前项目的托管技能，保留原版。', { reason: 'unmanaged', fresh: false });
+  }
+  const activeDir = skillsRoot ? path.join(skillsRoot, 'cds') : skillDir;
+  if (status === 'updated') say(0, '已升级，请重新读取本次所需的技能，并用已有授权自检。', { skillDir: activeDir, updated: true });
+  if (status === 'current') say(0, '当前技能包已是最新版本。', { skillDir: activeDir });
+  if (status === 'permission-required') say(1, '请先确认新版授权范围。保留原版，不自动申请权限。', { reason: status });
+  if (status === 'local-changes') say(0, '保留本地改动，跳过升级。', { reason: status, fresh: false });
+  if (['unavailable', 'invalid-package'].includes(status)) {
+    say(0, '本次未升级，继续使用原版，下次自动重试。', { reason: status, fresh: false });
+  }
+  if (bound) say(0, '当前项目未满足自动更新条件，保留原版。', { reason: status || 'unavailable', fresh: false });
+}
+
 const root = tryGit(skillDir, 'rev-parse', '--show-toplevel');
 if (!root) await againstCds('技能不在 git 检出里（通过接入 CDS 安装）');
 const rel = path.relative(root, skillDir).split(path.sep).join('/');
@@ -67,7 +147,7 @@ if (tryGit(root, 'merge-base', '--is-ancestor', 'origin/main', 'HEAD') !== null)
 const behind = Number(tryGit(root, 'rev-list', '--count', 'HEAD..origin/main') ?? 0);
 
 /* 当前工作目录（多半是工作树）里有没有最新的技能 */
-const cwdRoot = tryGit(process.cwd(), 'rev-parse', '--show-toplevel');
+const cwdRoot = rootDir;
 const fresher = cwdRoot && cwdRoot !== root && existsSync(path.join(cwdRoot, rel)) && tryGit(cwdRoot, 'rev-parse', `HEAD:${rel}`) === remote
   && !tryGit(cwdRoot, 'status', '--porcelain', '--untracked-files=no', '--', rel) ? path.join(cwdRoot, rel) : null;
 say(1, [

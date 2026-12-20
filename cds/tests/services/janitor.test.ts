@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import { StateService } from '../../src/services/state.js';
-import { JanitorService, type JanitorConfig, type JanitorClock, type DiskUsageFn } from '../../src/services/janitor.js';
+import { createJanitorDockerAdapters, JanitorService, type JanitorConfig, type JanitorClock, type DiskUsageFn } from '../../src/services/janitor.js';
 import { isBranchProtected } from '../../src/services/branch-protection.js';
 import type { BranchEntry, Project } from '../../src/types.js';
 
@@ -605,6 +605,33 @@ describe('JanitorService', () => {
   });
 
   describe('回收结果可观测（2026-07-27 复盘）', () => {
+    it.each([
+      ['ID  RECLAIMABLE  SIZE\nTotal:\t0B', 0, 'completed', 0],
+      ['Total reclaimed space: 3.2GB', 0, 'completed', 3_200_000_000],
+      ['Total: 1.5MiB\n', 0, 'completed', 1_572_864],
+      ['partial-output', 0, 'unconfirmed', null],
+      ['Total: 9GB', 1, 'failed', null],
+    ] as const)('reports builder cache separately and bounds the command for %s / %i', async (stdout, exitCode, status, bytes) => {
+      const calls: string[] = [];
+      const { dockerPrune } = createJanitorDockerAdapters({ exec: async (command, options) => {
+        const words = command.replace(/'/g, '');
+        calls.push(words);
+        expect(options?.executionLane).toBe('operation');
+        return words.includes('builder')
+          ? { stdout, exitCode, stderr: 'private-docker-context' }
+          : { stdout: 'Total reclaimed space: 7GB', exitCode: 0, stderr: '' };
+      } });
+      const service = new JanitorService(stateService, { ...defaultConfig, enabled: false },
+        '/tmp/wt', clock, mockDiskUsage, dockerPrune);
+      await service.sweep();
+      expect(calls.filter(s => s.includes('builder'))).toEqual(['docker builder prune -f --keep-storage 10GB']);
+      expect(calls.join(' ')).not.toMatch(/--all| -a |volume|container prune/);
+      const full = service.getSnapshot().lastFullSweep!;
+      expect(full.builderCache).toEqual({ status, reportedBytes: bytes, keepStorage: '10GB' });
+      expect(JSON.stringify(full)).not.toContain('private-docker-context');
+      expect(full.errors > 0).toBe(status !== 'completed');
+    });
+
     it('sweep 后快照带上本轮摘要——外部据此确认回收是否真的在跑', async () => {
       setup({ dockerPrune: false, imageRetention: false });
       expect(janitor.getSnapshot().lastSweep).toBeNull();
@@ -617,6 +644,7 @@ describe('JanitorService', () => {
       // 两项回收都关掉时如实报 null，而不是假装跑过
       expect(last!.imageRetention).toBeNull();
       expect(last!.dockerPrune).toBeNull();
+      expect(last!.builderCache).toBeNull();
     });
   });
 });

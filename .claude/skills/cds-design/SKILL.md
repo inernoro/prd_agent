@@ -1,24 +1,38 @@
 ---
 name: cds-design
-description: CDS 设计（精准技能）。用户说「/cds-design」、「新建画板」、「做个画板」、「Demo 预览」、「前端探索」、「发布框架」、「帮我设计一个页面」、「为 xx 提出设计」、「改/修复 xx 页面的设计」或「出一版新设计」时使用。凡涉及 Demo 与前端界面探索优先创建自由画板（BRD-*，免申请权限，默认个人空间不干扰他人）；定稿进入实施基线与客观验收时发布正式设计稿（DSN-*，需 design-publish 权限），实现交接使用 cds-build。
+description: "用于 /cds-design、个人画板、交互 Demo、前端方案探索、CDS 私有设计稿、同稿续版、框架发布、首次采用与系统默认绑定。优先用个人自由画板 BRD-* 做探索，锁定实施与验收基线时使用需 design-publish 权限的 DSN-*。只收稿件链接时先只读核实，实施交给 cds-build。"
 ---
 
 # CDS 设计（`/cds-design`）
 
+仅查询、仅本地或只读任务不创建或发布画板。普通代码修复不自动扩大为设计委托。涉及对外分享、团队共享或转换为正式稿件时核对实际委托与发布权限。
+
+只收到 CDS 的 `/design?project=…&design=DSN-…` 稿件链接时，从仓库根目录运行 `node <技能根>/cds/scripts/design/resume.mjs '<完整稿件链接>'`。先读服务端的角色、目标、最近反馈与证据，说明下一步由谁做。链接本身只授权读取。读不到就报告缺口，历史文件不能当成当前交接。
+
+接入自检和清单的 `actor.kind` 标明身份，`permissions` 说明可用能力。同项目可共享发布权限。接手前用 `design control <稿件编号>` 或 MCP `cds_design_read` 的 `control` 视图核对本次指派。角色不符时沿用原授权，只读核对原反馈和下一步。
+
+涉及设计记录的提议、交图、复验和接手时，先查 [结构化记录](../cds/reference/design-record.md)。沿用同一工作区身份，用 `design records` 核对服务端回执，按当前角色提交事实。对可验收的提议或回复用 itemIds 指定本目标下实际涉及的检查项，按话题回读 trace 中的责任角色和结果。已有讨论由设计方用 source 引用原话，未关联时不推断已纳入。
+
+
 > `/cds` 是范围技能：按 CDS 左侧菜单把一句话分到各个技能。设计相关的话都交到这里，本技能就是设计流程本身，不再跳转。
 > 详细规则在核心技能的 `cds/reference/design-loop.md`（设计闭环）和 `cds/reference/design-intake.md`（接入与出稿）。两个技能装在同一个技能目录下。
+
+### 接续已有设计
+单链接回执会附[设计延续档案](../cds/reference/design-intake.md#设计延续档案)。先说明自己是谁、当前由谁处理、查看哪一版和接下来做什么。按画面读原规则、框架、实现方交付和同页决策。保留同事刚更新的可用交互和已选方案，已否决或存在缺陷的样式不可当作模板。遇到待合并意见，先在原讨论核对同一区域的来源、原因和保留范围，再在原稿续版。交付时写明保留、修改、放弃的内容和理由，附同条件前后证据，留给下一位设计者。链接没有授权写入。
 
 ## 零、先选对轨道：自由画板优先（免申权 · 个人空间） vs 正式设计稿（需申权 · 客观验收）
 
 | 轨道 | 适用场景 | 权限要求 | 归属与防打扰规则 | 交付方式 |
 | --- | --- | --- | --- | --- |
-| **自由画板（`画板` / `BRD-*`，类 FigJam，前端与 Demo 默认首选）** | 凡与 **Demo 演示、前端新页面/组件探索、多方案对比（如基准 + 2–4 个方向）、视觉样张预演** 有关的任务（**即使用户完全没提「画板」二字**），**一律优先做自由画板** | **免申请 `design-publish` 权限** —— 任何已登录项目成员或持常规项目级凭据（`cdsp_`）的智能体均可直接通过 `cdscli design board` 或 MCP `/api/projects/<项目 ID>/design/boards-mcp` 创建和更新自有画板 | **默认属于个人（`visibility: "personal"`）** —— 仅归属人自己的「我的个人画板」可见，**绝不混入团队共享《设计》主页的「最近更新」或他人列表，不干扰任何同事**；发直达链接（`/design?project=<项目>&board=BRD-XXXX` 或免登录 `/b/<token>`）给他人即可只读预览、投票简评或一键「复制为我的画板」；需要团队协同时再一键「共享到团队」（`visibility: "team"`，预留 `teamId` 多团队隔离） | CLI：`cdscli design board frameworks` → `template --framework <FW-ID> --out ...` → `validate --file ... --strict` → `create --empty` + `put-frame`（或导入导出 `.html` / `.dc.html` / `.zip` / `canvas` / `tokens` / `png` / `pdf`）；MCP：`cds_framework_list` → `cds_framework_get_template` → `cds_framework_validate` → `cds_board_create` / `cds_board_put_frame` |
+| **自由画板（`画板` / `BRD-*`，类 FigJam，前端与 Demo 默认首选）** | 凡与 **Demo 演示、前端新页面/组件探索、多方案对比（如基准 + 2–4 个方向）、视觉样张预演** 有关的任务（**即使用户完全没提「画板」二字**），**一律优先做自由画板** | **免申请 `design-publish` 权限** —— 任何已登录项目成员或持常规项目级凭据（`cdsp_`）的智能体均可直接通过 `cdscli design board` 或 MCP `/api/projects/<项目 ID>/design/boards-mcp` 创建和更新自有画板 | **默认属于个人（`visibility: "personal"`，各账号如 `admin` 与 `inernoro` 严格隔离）** —— 仅归属人自己的「我的个人空间」可见，**绝不混入团队空间或他人列表，且严禁智能体擅自新增 `group` 文件夹**（未指定已有文件夹时一律留空归入外层根目录）；用户可在页面上自由将画板移入指定团队（`visibility: "team"` + `teamId`）或拖拽整理文件夹 | CLI：`cdscli design board frameworks` → `template --framework <FW-ID> --out ...` → `validate --file ... --strict` → `create --layout grid --empty` + `put-frame --tag-version`（支持 `versions` / `tag-version` / `rollback`、`put-frame --base-version <N>` 按版本提交，以及本地 `.html` / `.dc.html` / `.zip` 与 MAP 网页托管直通导入）；MCP：`cds_framework_list` → `cds_framework_get_template` → `cds_framework_validate` → `cds_board_create` / `cds_board_put_frame` / `cds_board_tag_version` / `cds_board_rollback_version` |
 | **正式设计稿（`设计稿` / `DSN-*`，类 Figma，基线与验收专用）** | 方案方向已拍板、需要锁定实施基线、生成正式 `交接清单.md` 并走 14 道门禁与 7 种客观验收闭环（或从画板胜出帧「转需求」） | **必须具备 `design-publish` 权限**（缺权限时先发起 `design-publish` 审批） | 纳入项目共享《设计》主页、模块文件夹、版本记录与评审流转 | `prototype-build.mjs` + `release.mjs check` + `cdscli design publish --private` + `release.mjs register` |
+
+多人接力或阶段迭代时先按[同一画框的续改流程](../cds/reference/design-loop.md#多人续改同一画框)读原稿、版本（`cdscli design board versions <BRD-XXXX>` 或 `show <BRD-XXXX> --version <N>`）与最新改动。更新已有画框带上编辑前的 `--expected-revision`（或按已标记版本传 `--base-version <N>`，阶段定稿时附 `--tag-version "<版本说明>"` 方便用户一键回滚），有冲突就重新合并并回读。**严禁重排用户已摆放好的画框坐标，严禁智能体擅自创建新文件夹（未明确指定已有文件夹时 `--group` 一律留空）。**
 
 ## 一、先做两件事（每次都做）
 
 1. **技能是最新的**：`node <技能根>/cds/scripts/skill-fresh.mjs`。用户说「获取最新代码」时也要跑：拉代码不会更新已经加载的技能。
-   - 退出码 1 表示过期：按返回的新版路径加载文件。有归档地址时，按接入说明下载并核对摘要，在当前工作区更新后复用已有授权自检。
+   - 已接入项目自动检查升级。返回 `updated: true` 时重读本次所需技能，再复用已有授权自检。只读或禁止写入时全程设置 `CDSCLI_NO_AUTO_UPDATE=1`。旧版提示过期时按[首次自动升级](../cds/reference/drop-in.md#首次自动升级)处理，遇到本地改动或权限变化停止覆盖。
    - 通过「接入 CDS」安装的技能不在 git 里时，它对照 CDS 上的技能包版本。
    - 仓库里的 CLI 比线上 CDS 旧时也会报出来（设计发布自检会拒绝）：先改用仓库里更新的技能（main 或技能 PR 分支，用 `git archive` 取到仓库外的临时目录，不改当前分支）；需要更新技能包时，使用当前 CDS 接入说明提供的公开归档。
 2. **按轨道核对工作区授权**：
@@ -41,9 +55,13 @@ description: CDS 设计（精准技能）。用户说「/cds-design」、「新�
 
 ## 发布框架
 
-1. 回读接入清单，确认项目中的框架编号和最新版。首发的 `expectedVersion` 为 0，续版沿用原框架编号。
-2. 用现有设计发布授权调用 `cdscli --workspace-credential framework publish` 或 MCP `cds_design_framework_publish`。回读框架版本、材料和来源。
-3. 试用时在稿件中指定框架版本。项目默认版本按[框架采用流程](../cds/reference/design-intake.md#发布框架)切换。
+**首次接入和每次更新都执行[发布与采用核对](../cds/reference/design-intake.md#发布框架)。** 适用于所有项目。仓库规范变更、CDS 发布和项目采用分别记录。
+
+1. 读 `design intake`，核对项目、框架编号、已采用版 `adoptedVersion` 和最新发布版 `latestVersion`。首发用稳定编号和 `expectedVersion=0`，续版沿用原编号和刚读到的最新版本。已发布同一材料时直接交接原版。
+2. 对比已采用版，写清新增、调整、移除和对使用者的影响。仅在授权范围内用 `cdscli --workspace-credential framework publish --note` 或 MCP `cds_design_framework_publish` 的 `note` 发布，按固定版回读材料、来源提交及项目。
+3. 交付 `adoptionUrl` 前，按[系统默认框架](../cds/reference/design-intake.md#系统默认框架)运行 `design intake --check-default <系统编号> <框架编号>`。首次采用且该系统未绑定时，把是否一起设为默认、对新旧稿的影响、变更摘要和链接放在同一条消息里。已有默认不覆盖，模块单独设置优先。
+4. 引导有审批权限的项目成员在「采用与绑定」点击「确认采用 vN」。不得代点或借用成员身份。待确认时可指定 `frameworkVersion` 试用。回读同项目、同框架的 `adoptedVersion` 匹配后，才按用户对该系统的明确授权设置默认。只确认采用不改绑定。
+5. 再读接入清单，分别交代项目采用版、系统默认、目标模块的新稿使用版本和固定链接。旧稿保留绑定。接手方出稿前重新核对。未经授权不代发消息。
 
 ## 三、设计（设计方）
 
@@ -51,7 +69,7 @@ description: CDS 设计（精准技能）。用户说「/cds-design」、「新�
 
 1. **找到稿件**：读设计接入清单，按 `designKey`（`<模块>/<稿件>`）匹配。匹配到就同稿续版，没有就新建（`cdscli design scaffold`）。
 2. **从 CDS 读上下文**：未关闭的评论、实施反馈、验收结果、实施基线。续版先读原稿「记录 → 反馈和资料」，包括已结案的业务变更。将已确认的实施行为沿用到原型和验收项，交付说明引用原反馈编号。需要改动已确认的行为时，先在原线程澄清并记录结论。
-   - 续版动手前先对齐：`node <技能根>/cds/scripts/design/release.mjs sync --workspace-credential --dir design/<目录>`。别人（包括实现方）在你之前发过版本时，它从 CDS 取回缺的版本并登记；加 `--merge` 合并进你手上的稿子。不跳号，不覆盖别人的版本。
+   - 续版前和提交前都用 `node <技能根>/cds/scripts/design/release.mjs sync --workspace-credential --dir design/<目录>` 预览差异。发现新版本或缺本地历史时，从私有交付核对并恢复快照。按已有授权在独立工作区保存本地提交，再对同一命令加 `--merge` 合入并登记。[同页协作](../cds/reference/design-loop.md#同页协作)要求同时保留其他人已交付的行为和本次变化。
 3. **出稿**：按 [设计闭环](../cds/reference/design-loop.md#三出稿) 先分大小。小改直接改；大改先定下五件事，重大视觉给 2 到 4 套能玩的样张挑一次，再打通一条最短的真实路径，走通了才铺开。`design.json` 将全部已对齐视图与弹窗展开进 `screens` 和 `demo`，写齐目标、验收项、交互交接场景 `handoff`、演示数据和 `modelOutputs`；验收计划按接入清单的 `acceptancePolicy` 填好后，七种验收方式与检查项默认全量开启，无需重复申明 `ways`。
 4. **门禁**：`node <技能根>/cds/scripts/design/release.mjs check --workspace-credential --dir design/<目录> --checkout <检出>`。一条命令查完画面的各种状态和机器、交接场景、真实模型和全部规则，并生成 `交接清单.md`。被驳回就按编号改完重跑，**没过之前不请用户看**。
 5. **私有发布**：`cdscli --workspace-credential design publish --private`，回读核对版本和来源提交。
@@ -61,15 +79,13 @@ description: CDS 设计（精准技能）。用户说「/cds-design」、「新�
 
 ## 四、交给实现方
 
-在稿件「交付」右上角复制实现提示词，交给实现智能体。实现方使用 [`cds-build`](../cds-build/SKILL.md) 回读固定目标并接手，实施反馈和验收记录留在原稿。
+设计负责人先读上轮的实施修正，保留已验证的业务行为和现行导航。完成交接检查并核对目标后，直接在原线程以控制权交给实现智能体。没有执行器时可在稿件「交付」右上角复制实现提示词。实现方使用 [`cds-build`](../cds-build/SKILL.md) 回读固定目标并接手，实施反馈和验收记录留在原稿。
 
 ## 无人值守：用户不传话
 
 用户说「你们自己去取」「定时去拿」「睡一觉起来做完」时，按 [无人值守接棒](../cds/reference/design-intake.md#无人值守接棒) 循环：
 
-1. `node <技能根>/cds/scripts/design/watch.mjs check --design <稿件> --side design --feedback <实施线程>`。
-2. `act`：`claim --expect <预计时长>`，按这一手的内容做（独立复验、改稿续版、回复），每完成一步 `beat`；回复的最后一行写下一手；`release --next <下一手>`。
-3. `wait`、`busy`：20–30 分钟后再查。`human`、`stop`：写摘要给用户，停止循环。
+已正式指派时，按[从稿件链接接续](../cds/reference/design-intake.md#从稿件链接接续)执行 `watch.mjs pickup --side design`，在原反馈写明本轮结果后用 `watch.mjs pass --side design` 交回并核对接收状态。等待中的会话继续监听，未收到时不报开工。老稿件还没有控制权记录时先用 `watch.mjs check` 核对意图与身份。只有项目负责人专属的决策或签收才进入用户待办。
 
 续版照常走门禁、发布、交接检查和登记，只是不等用户转述。
 

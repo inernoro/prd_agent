@@ -93,7 +93,7 @@ function StatCard({
   return (
     <div className="relative overflow-hidden rounded-lg p-3.5 transition-all duration-200" style={{ background: colors.bg, border: `1px solid ${colors.border}` }}>
       <div className="relative flex items-start gap-3">
-        <div className="shrink-0 w-9 h-9 rounded-lg flex items-center justify-center" style={{ background: 'var(--bg-input)', border: '1px solid var(--bg-card-hover)' }}>
+        <div className="shrink-0 w-9 h-9 rounded-lg hidden md:flex items-center justify-center" style={{ background: 'var(--bg-input)', border: '1px solid var(--bg-card-hover)' }}>
           <span style={{ color: colors.icon }}>{icon}</span>
         </div>
         <div className="min-w-0 flex-1">
@@ -454,12 +454,18 @@ export default function DataManagePage() {
     </div>
   );
 
+  const transferButton = (
+    <Button variant="primary" size="sm" onClick={() => setTransferOpen(true)} title="配置导入/导出">
+      <Database size={14} />{isMobile ? '导入/导出' : '配置导入/导出'}
+    </Button>
+  );
+
   return (
     <div className={`h-full min-h-0 flex flex-col overflow-x-hidden overflow-y-auto ${isMobile ? 'gap-4' : 'gap-5'}`}>
-      <TabBar title="数据管理" icon={<Database size={16} />} actions={<>
-        {!isMobile && <Button variant="secondary" size="sm" onClick={() => { void loadSummary(); void loadMappings(); }} disabled={loading || mappingsLoading}>{loading || mappingsLoading ? <MapSpinner size={14} /> : <RefreshCw size={14} />}刷新</Button>}
-        <Button variant="primary" size="sm" onClick={() => setTransferOpen(true)} title="配置导入/导出"><Database size={14} />{isMobile ? '导入/导出' : '配置导入/导出'}</Button>
-      </>} />
+      {!isMobile && <TabBar title="数据管理" icon={<Database size={16} />} actions={<>
+        <Button variant="secondary" size="sm" onClick={() => { void loadSummary(); void loadMappings(); }} disabled={loading || mappingsLoading}>{loading || mappingsLoading ? <MapSpinner size={14} /> : <RefreshCw size={14} />}刷新</Button>
+        {transferButton}
+      </>} />}
 
       {err && <div className="rounded-lg px-4 py-2.5 text-[13px] flex items-center gap-2.5" style={{ background: 'linear-gradient(135deg, rgba(239,68,68,0.08) 0%, rgba(239,68,68,0.04) 100%)', border: '1px solid rgba(239,68,68,0.2)', color: 'rgba(239,68,68,0.9)' }}><AlertTriangle size={15} />{err}</div>}
       {msg && <div className="rounded-lg px-4 py-2.5 text-[13px] flex items-center gap-2.5" style={{ background: 'linear-gradient(135deg, rgba(34,197,94,0.08) 0%, rgba(34,197,94,0.04) 100%)', border: '1px solid rgba(34,197,94,0.2)', color: 'rgba(34,197,94,0.9)' }}><Zap size={15} />{msg}</div>}
@@ -467,11 +473,18 @@ export default function DataManagePage() {
       {/* 上栏：统计 */}
       <GlassCard>
         <div className="flex items-center justify-between gap-3 mb-4">
-          <div><h2 className="text-[14px] font-bold text-token-primary">数据统计</h2><p className="text-[11px] mt-0.5 text-token-muted">系统核心配置与业务数据概览</p></div>
-          <div className="flex items-center gap-2">
-            <Badge variant="subtle" size="sm">{mappings ? `${mappings.totalCollections} 集合` : '-'}</Badge>
-            <Badge variant="subtle" size="sm">{mappings ? `${mappings.totalEntities} 实体` : '-'}</Badge>
+          <div>
+            <h2 className="text-[14px] font-bold text-token-primary">数据统计</h2>
+            <p className="text-[11px] mt-0.5 text-token-muted">
+              {isMobile && mappings ? `${mappings.totalCollections} 集合 · ${mappings.totalEntities} 实体` : '系统核心配置与业务数据概览'}
+            </p>
           </div>
+          {isMobile ? transferButton : (
+            <div className="flex items-center gap-2">
+              <Badge variant="subtle" size="sm">{mappings ? `${mappings.totalCollections} 集合` : '-'}</Badge>
+              <Badge variant="subtle" size="sm">{mappings ? `${mappings.totalEntities} 实体` : '-'}</Badge>
+            </div>
+          )}
         </div>
         <div className="grid gap-2.5 grid-cols-2 lg:grid-cols-4">
           <StatCard icon={<Users size={18} />} label="用户账号" value={fmtNum(summary?.users ?? 0)} subValue="系统用户" accent="gold" loading={loading} />
@@ -483,7 +496,7 @@ export default function DataManagePage() {
 
       {/* 中栏：实体与集合对比 */}
       <GlassCard>
-        <div className="flex items-center justify-between gap-3 mb-4">
+        <div className="flex max-md:flex-col max-md:items-start items-center justify-between gap-3 mb-4">
           <div><h2 className="text-[14px] font-bold text-token-primary">实体与集合对比</h2><p className="text-[11px] mt-0.5 text-token-muted">MongoDB 集合与 C# 实体类的映射关系</p></div>
           <div className="flex items-center gap-2">
             {mappings?.unmappedCollections ? <Badge variant="danger" size="sm">{mappings.unmappedCollections} 无实体</Badge> : null}

@@ -156,6 +156,7 @@ public class McpGatewayController : ControllerBase
         {
             ["protocolVersion"] = ProtocolVersionDefault,
             ["capabilities"] = new JsonObject { ["tools"] = new JsonObject() },
+            ["instructions"] = "使用 MAP 技能，先以 tools/list 核对当前授权。操作说明见同实例 /api/official-skills/map-agent/SKILL.md。写入和动态工具须提供 clientRequestId，每次操作使用新值，重试复用。仅在用户明确授权后进行发布、删除和通知。",
             ["serverInfo"] = new JsonObject { ["name"] = ServerName, ["version"] = ServerVersion },
         };
     }
@@ -230,7 +231,7 @@ public class McpGatewayController : ControllerBase
             if (p.Required) required.Add(p.Name);
         }
         // 准入层已读取此标识；未声明领域参数的工具也须向客户端公开入口。
-        // 保留原有工具自己的同名参数及必填规则，回环只转发 t.Params 中的领域参数。
+        // 写入还需通过任务准入，普通 MCP 客户端未必能加自定义头或分配 UUID 型 RPC id。
         if (!props.ContainsKey("clientRequestId"))
             props["clientRequestId"] = new JsonObject
             {
@@ -238,6 +239,8 @@ public class McpGatewayController : ControllerBase
                 ["maxLength"] = 256,
                 ["description"] = "本次逻辑操作的稳定标识；每次新操作使用新值，重试保持标识和原始请求不变。也可由客户端通过 Idempotency-Key 请求头提供。",
             };
+        if (!HttpMethods.IsGet(t.Method) && !required.Any(field => field?.GetValue<string>() == "clientRequestId"))
+            required.Add("clientRequestId");
         var schema = new JsonObject { ["type"] = "object", ["properties"] = props };
         if (t.RejectUnknownArguments) schema["additionalProperties"] = false;
         if (required.Count > 0) schema["required"] = required;
@@ -254,6 +257,12 @@ public class McpGatewayController : ControllerBase
         var desc = string.IsNullOrWhiteSpace(e.Description) ? e.Title : $"{e.Title} — {e.Description}";
         var schema = InferSchema(e.RequestExampleJson);
         AddPathParamsAsRequired(schema, e.Path);
+        // 动态接口同样经过任务准入，GET 也需要稳定的逻辑请求标识。
+        if (schema["properties"] is not JsonObject props) schema["properties"] = props = new JsonObject();
+        props["clientRequestId"] ??= new JsonObject { ["type"] = "string", ["maxLength"] = 256,
+            ["description"] = "每次操作使用新标识，同一次重试保持不变。" };
+        if (schema["required"] is not JsonArray required) schema["required"] = required = new JsonArray();
+        if (!required.Any(field => field?.GetValue<string>() == "clientRequestId")) required.Add("clientRequestId");
         return new JsonObject
         {
             ["name"] = DynamicToolName(e),
@@ -400,6 +409,8 @@ public class McpGatewayController : ControllerBase
 
         // 先替换 Path 中的 {param} 占位（取自 arguments），已用于路径的键不再进 query/body
         var consumed = new HashSet<string>(StringComparer.Ordinal);
+        if (InferSchema(match.RequestExampleJson)["properties"]?["clientRequestId"] == null)
+            consumed.Add("clientRequestId");
         var dynPath = SubstitutePathParams(match.Path, args, consumed);
         var pathAndQuery = isGetDyn ? AppendQuery(dynPath, args, consumed) : dynPath;
         JsonNode? dynBody = isGetDyn ? null : BodyExcluding(args, consumed);
@@ -564,7 +575,7 @@ public class McpGatewayController : ControllerBase
             return (t.PathTemplate, null, "包含当前工具不支持的参数，请查询能力与工具定义后重试。");
         var path = t.PathTemplate;
         var query = new List<string>();
-        JsonObject? body = null;
+        JsonObject? body = t.Params.Any(p => p.In == "body") ? new JsonObject() : null;
 
         foreach (var p in t.Params)
         {
@@ -578,7 +589,10 @@ public class McpGatewayController : ControllerBase
             switch (p.In)
             {
                 case "path":
-                    path = path.Replace("{" + p.Name + "}", Uri.EscapeDataString(JsonValToString(val!)));
+                    var segment = JsonValToString(val!);
+                    if (string.IsNullOrWhiteSpace(segment) || segment is "." or ".." || segment.IndexOfAny(['/', '\\']) >= 0)
+                        return (string.Empty, null, $"请提供单个有效标识: {p.Name}");
+                    path = path.Replace("{" + p.Name + "}", Uri.EscapeDataString(segment));
                     break;
                 case "query":
                     query.Add($"{Uri.EscapeDataString(p.Name)}={Uri.EscapeDataString(JsonValToString(val!))}");
@@ -647,7 +661,7 @@ public class McpGatewayController : ControllerBase
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "[MCP] 回环调用失败 {Method} {Path}", method, pathAndQuery);
+            _logger.LogWarning("[MCP] 回环调用失败 {Method} {ErrorType}", method, ex.GetType().Name);
             // 只回一句稳定的说明：异常原文里带着回环主机名、端口、传输层细节，那是部署形态，
             // 不该顺着 MCP 响应流到外部客户端手里。真正的原因上一行已经进服务端日志了。
             var errBody = new JsonObject

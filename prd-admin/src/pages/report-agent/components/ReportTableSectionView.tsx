@@ -32,7 +32,7 @@ export function ReportTableSectionView({ section, isLight }: { section: WeeklyRe
   };
 
   return (
-    <div style={{ overflowX: 'auto', overscrollBehavior: 'contain' }}>
+    <div style={{ overflowX: 'auto', overscrollBehaviorX: 'contain' }}>
       <table
         className="w-full"
         style={{

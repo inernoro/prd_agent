@@ -4,6 +4,7 @@ import { GH_SESSION_COOKIE, sessionCookieName } from './auth.js';
 import { isRecentAuthentication, readAuthCookie, trustedAuthOrigin } from './passkeys.js';
 import { PROJECT_SITE_PREFIX, isApplicationPath, preferenceKey, siteReturnPath, type HostedSso, type Site } from '../services/hosted-sso.js';
 import type { AuthService } from '../services/auth-service.js';
+import type { ServerEventLogSink } from '../services/server-event-log-store.js';
 import type { StateService } from '../services/state.js';
 import type { CdsUser } from '../domain/auth.js';
 import type { Collection } from 'mongodb';
@@ -54,6 +55,15 @@ function panelSessionSite(req: Request, sso: HostedSso): Site | undefined {
   const origin = trustedAuthOrigin(req.get('origin'));
   const site = origin && sso.siteForHost(origin.host);
   if (site && req.get('origin') === site.origin.origin) return site;
+}
+
+// Node fetch adds Sec-Fetch-Mode: cors even for backend requests. Accept that
+// single transport header, never a browser context or forwarded credentials.
+function isPanelBackChannel(req: Request): boolean {
+  const headers = req.headers;
+  if ('origin' in headers || 'referer' in headers || 'cookie' in headers) return false;
+  return Object.keys(headers).every(name => !name.startsWith('sec-fetch-')
+    || (name === 'sec-fetch-mode' && headers[name] === 'cors'));
 }
 
 export function protectHostedSsoControlBrowser(authority: URL, resolveSso: () => HostedSso | undefined,
@@ -148,6 +158,7 @@ function clientSite(sso: HostedSso, client: unknown): Site | undefined {
 
 export function createHostedSsoRouter(deps: {
   sso: HostedSso;
+  bindingAudit?: ServerEventLogSink | null;
   auth: AuthService;
   state: StateService;
   accepting: () => boolean;
@@ -169,15 +180,22 @@ export function createHostedSsoRouter(deps: {
 
   // Only the preview proxy supplies this source host. These public responses
   // never carry a browser session or a CDS identity.
-  function panelSite(req: Request): Site | undefined {
+  function panelHost(req: Request): string | undefined {
     if (!oidcStore || !deps.accepting() || req.get('x-cds-internal') !== '1'
       || !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress || '')) return;
-    return sso.siteForHost(req.get('x-cds-source-host')?.toLowerCase() ?? '');
+    return req.get('x-cds-source-host')?.toLowerCase();
+  }
+
+  function panelSite(req: Request): Site | undefined {
+    const host = panelHost(req);
+    return host ? sso.siteForHost(host) : undefined;
   }
 
   router.get('/hosted-sso/panel/status', (req, res) => {
-    const site = panelSite(req);
-    res.json(site ? { enabled: true, panelBinding: true, sessionCheckUrl: new URL(`/api${PANEL_SESSION_PATH}`, sso.authority).href } : { enabled: false });
+    const host = panelHost(req);
+    const site = host && sso.siteForHost(host);
+    res.json(site ? { enabled: true, panelBinding: true, sessionCheckUrl: new URL(`/api${PANEL_SESSION_PATH}`, sso.authority).href }
+      : { enabled: false, setup: host ? sso.previewSetup(host) : undefined });
   });
 
   router.get(PANEL_SESSION_PATH, (req, res, next) => { void (async () => {
@@ -190,13 +208,16 @@ export function createHostedSsoRouter(deps: {
     res.set('Access-Control-Allow-Origin', site.origin.origin);
     res.set('Access-Control-Allow-Credentials', 'true');
     const token = readAuthCookie(req.get('cookie'), sessionCookieName(GH_SESSION_COOKIE, true));
-    res.json(await sso.panelSession(site, token, () => deps.hasSystemSession?.(req) === true, req.query.bindingCheck === '1'));
+    const hasSystemSession = () => deps.hasSystemSession?.(req) === true;
+    res.json(req.query.bindingCheck === 'live'
+      ? await sso.livePanelSession(site, token, hasSystemSession, deps.bindingAudit, res.locals.cdsRequestId)
+      : await sso.panelSession(site, token, hasSystemSession, req.query.bindingCheck === '1'));
   })().catch(next); });
 
   // Back channel only. Do not expose a CDS subject to a browser or accept
   // a browser cookie, a caller-supplied identity or the production client.
   router.post('/hosted-sso/panel/check', (req, res, next) => { void (async () => {
-    if (!oidcStore || !primaryHost(req) || req.get('origin') || req.get('cookie') || req.get('sec-fetch-mode')
+    if (!oidcStore || !primaryHost(req) || !isPanelBackChannel(req)
       || !req.is('application/json')) { res.sendStatus(403); return; }
     const site = clientSite(sso, req.body?.clientId);
     if (!site?.application || site.scope === 'project'

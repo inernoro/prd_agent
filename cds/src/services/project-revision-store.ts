@@ -1,23 +1,44 @@
+import { mongoReadMeter } from './mongo-read-meter.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { link, mkdir, open, readdir, readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { MongoClient, type Collection } from 'mongodb';
+import { MongoClient, type Collection, type Document } from 'mongodb';
 
 export type ProjectRevisionAsset = { id: string; mime: string; base64?: string };
 type ProjectRevision = { projectId: string; revision: number; assets?: ProjectRevisionAsset[] };
 
 export interface ProjectRevisionStore<T extends ProjectRevision> {
   read(projectId: string, after: number): Promise<T[]>;
+  /** Ordered histories for an already scoped set of projects. Empty projects may be absent. */
+  readMany?(projectIds: readonly string[]): Promise<Map<string, T[]>>;
   append(commit: T): Promise<boolean>;
+  /** Scan committed rows in order. A consumer must discard its partial result on failure. */
+  forEachRevision?(projectId: string, after: number, through: number | undefined, visit: (commit: T) => void): Promise<void>;
   readAsset?(projectId: string, revision: number, id: string): Promise<ProjectRevisionAsset | undefined>;
   close?(): Promise<void>;
 }
 
-const directoryKey = (projectId: string) => createHash('sha256').update(projectId).digest('hex');
-const revisionName = (revision: number) => String(revision).padStart(16, '0') + '.json';
-const PROJECT_REVISION_BATCH_SIZE = 32;
+/** Small, contiguous histories can use point lookups without scanning the directory or building an index. */
+export interface RevisionWindowStore<T extends ProjectRevision> extends ProjectRevisionStore<T> {
+  readWindow(projectId: string, after: number, count: number): Promise<T[]>;
+}
 
-export class FileProjectRevisionStore<T extends ProjectRevision> implements ProjectRevisionStore<T> {
+function revisionWindow(after: number, count: number) {
+  if (!Number.isSafeInteger(after) || after < 0 || !Number.isInteger(count) || count < 1
+    || count > PROJECT_REVISION_BATCH_SIZE || !Number.isSafeInteger(after + count)) throw new RangeError('invalid revision window');
+  return Array.from({ length: count }, (_, i) => after + i + 1);
+}
+
+const directoryKey = (projectId: string) => createHash('sha256').update(projectId).digest('hex');
+const mongoRevisionId = (prefix: string, revision: number) => `${prefix}:${revision}`;
+const revisionName = (revision: number) => String(revision).padStart(16, '0') + '.json';
+export const PROJECT_REVISION_BATCH_SIZE = 32;
+// Network fetch size for ordered, non-materializing scans. The MongoDB driver
+// decodes one document per cursor.next(). The server also caps reply bytes.
+// MongoReadMeter.scan yields independently every 32 rows or earlier.
+export const REVISION_STREAM_BATCH_SIZE = 2048;
+
+export class FileProjectRevisionStore<T extends ProjectRevision> implements RevisionWindowStore<T> {
   constructor(private readonly directory: string) {}
 
   async read(projectId: string, after: number): Promise<T[]> {
@@ -37,6 +58,24 @@ export class FileProjectRevisionStore<T extends ProjectRevision> implements Proj
       }));
       commits.push(...batch);
     }
+    return commits;
+  }
+
+  async readWindow(projectId: string, after: number, count: number): Promise<T[]> {
+    const directory = path.join(this.directory, directoryKey(projectId));
+    const rows = await Promise.all(revisionWindow(after, count).map(async revision => {
+      try {
+        const row = JSON.parse(await readFile(path.join(directory, revisionName(revision)), 'utf8')) as T;
+        if (row.projectId !== projectId || row.revision !== revision) throw new Error('invalid revision');
+        if (row.assets) row.assets = row.assets.map(({ id, mime }) => ({ id, mime }));
+        return row;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+        throw error;
+      }
+    }));
+    const commits: T[] = [];
+    for (const row of rows) if (row !== undefined) commits.push(row);
     return commits;
   }
 
@@ -79,18 +118,25 @@ export class FileProjectRevisionStore<T extends ProjectRevision> implements Proj
 
 type MongoCommit = ProjectRevision & { _id: string };
 
-export class MongoProjectRevisionStore<T extends ProjectRevision> implements ProjectRevisionStore<T> {
+export class MongoProjectRevisionStore<T extends ProjectRevision> implements RevisionWindowStore<T> {
   private connection?: Promise<Collection<MongoCommit>>;
   private client?: MongoClient;
-  constructor(private readonly uri: string, private readonly database: string, private readonly collectionName: string) {}
+  constructor(private readonly uri: string, private readonly database: string, private readonly collectionName: string,
+    private readonly indexMode: 'project' | 'id-only' = 'project') {}
 
-  private collection() {
+  /** Derived data shares the source's connection and database, never its revision namespace. */
+  protected async derivedCollection<R extends Document>(suffix: string) {
+    await this.collection();
+    return this.client!.db(this.database).collection<R>(this.collectionName + suffix);
+  }
+
+  protected collection() {
     if (this.connection) return this.connection;
     const client = new MongoClient(this.uri, { serverSelectionTimeoutMS: 5000, maxPoolSize: 4, writeConcern: { w: 'majority' } });
     this.client = client;
     this.connection = client.connect().then(async () => {
       const commits = client.db(this.database).collection<MongoCommit>(this.collectionName);
-      await commits.createIndex({ projectId: 1, revision: 1 }, { unique: true });
+      if (this.indexMode === 'project') await commits.createIndex({ projectId: 1, revision: 1 }, { unique: true });
       return commits;
     }).catch(async error => {
       await client.close().catch(() => undefined);
@@ -101,15 +147,50 @@ export class MongoProjectRevisionStore<T extends ProjectRevision> implements Pro
     return this.connection;
   }
 
-  async read(projectId: string, after: number) {
+  async readWindow(projectId: string, after: number, count: number): Promise<T[]> {
+    const prefix = directoryKey(projectId);
+    const ids = revisionWindow(after, count).map(n => mongoRevisionId(prefix, n));
     const collection = await this.collection();
-    // BSON decoding is synchronous within a MongoDB batch, including on a cold history read.
-    const records = await collection.find({ projectId, revision: { $gt: after } },
-      { projection: { 'assets.base64': 0 } })
+    const cursor = collection.find({ _id: { $in: ids } }, { projection: { 'assets.base64': 0 } }).sort({ revision: 1 });
+    return await mongoReadMeter.read(this.collectionName, cursor) as unknown as T[];
+  }
+
+  async readMany(projectIds: readonly string[]): Promise<Map<string, T[]>> {
+    const ids = [...new Set(projectIds)];
+    const groups = new Map<string, T[]>();
+    if (!ids.length) return groups;
+    const collection = await this.collection();
+    // Bound the $in list and use the existing (projectId, revision) index.
+    const size = 64;
+    for (let i = 0; i < ids.length; i += size) {
+      const cursor = collection.find({ projectId: { $in: ids.slice(i, i + size) }, revision: { $gt: 0 } },
+        { projection: { 'assets.base64': 0 } }).sort({ projectId: 1, revision: 1 }).batchSize(PROJECT_REVISION_BATCH_SIZE);
+      const rows = await mongoReadMeter.read(this.collectionName, cursor);
+      for (const row of rows) {
+        const group = groups.get(row.projectId) ?? [];
+        group.push(row as unknown as T);
+        groups.set(row.projectId, group);
+      }
+    }
+    return groups;
+  }
+
+  private async revisions(projectId: string, after: number, batchSize: number, through?: number) {
+    const collection = await this.collection();
+    const revision = through === undefined ? { $gt: after } : { $gt: after, $lte: through };
+    return collection.find({ projectId, revision }, { projection: { 'assets.base64': 0 } })
       .sort({ revision: 1 })
-      .batchSize(PROJECT_REVISION_BATCH_SIZE)
-      .toArray();
-    return records as unknown as T[];
+      .batchSize(batchSize);
+  }
+
+  async read(projectId: string, after: number) {
+    const cursor = await this.revisions(projectId, after, PROJECT_REVISION_BATCH_SIZE);
+    return await mongoReadMeter.read(this.collectionName, cursor) as unknown as T[];
+  }
+
+  async forEachRevision(projectId: string, after: number, through: number | undefined, visit: (commit: T) => void) {
+    const cursor = await this.revisions(projectId, after, REVISION_STREAM_BATCH_SIZE, through);
+    await mongoReadMeter.scan(this.collectionName, cursor, commit => visit(commit as unknown as T));
   }
 
   async readAsset(projectId: string, revision: number, id: string) {
@@ -121,7 +202,7 @@ export class MongoProjectRevisionStore<T extends ProjectRevision> implements Pro
   async append(commit: T) {
     const collection = await this.collection();
     try {
-      await collection.insertOne({ ...commit, _id: `${directoryKey(commit.projectId)}:${commit.revision}` });
+      await collection.insertOne({ ...commit, _id: mongoRevisionId(directoryKey(commit.projectId), commit.revision) });
       return true;
     } catch (error) {
       if ((error as { code?: number }).code === 11000) return false;

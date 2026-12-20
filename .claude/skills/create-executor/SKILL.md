@@ -88,24 +88,11 @@ new() { Key = "{kebabName}Config", Label = "xxx", FieldType = "text", Required =
 
 ### Phase 4: 编译验证
 
-执行：
-```bash
-cd prd-api && dotnet build --no-restore 2>&1 | grep -E "error CS|warning CS" | head -30
-```
-
-如果有编译错误，自行修复后重新编译，直到零错误。
+按仓库 §2 核实 SDK 和依赖，在 `prd-api/` 运行 `dotnet build --no-restore`。保留原命令退出码，再筛选日志。修复编译错误和本次新增警告后重验。
 
 ### Phase 5: 自测
 
-构造一个最小测试用例，验证执行器可以运行：
-
-```bash
-# 自测方法：直接在 C# 中构造 WorkflowNode 调用执行器
-# 如果环境有 dotnet，写一个简单的测试脚本
-cd prd-api && dotnet build --no-restore
-```
-
-编译通过即为 Phase 5 通过（实际运行时测试需要完整环境）。
+用最小测试节点验证注册、分派和返回值。对照预期结果并记录失败路径。构建成功只证明能编译。缺少运行依赖时，明确列出未验证行为和原因。
 
 对于可以静态验证的部分：
 - 确认 switch 分支的字符串与 Registry Option Value 一致

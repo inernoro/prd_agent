@@ -10,9 +10,10 @@ describe('authenticated report body rendering', () => {
     expect(viewer).toContain('fetchReportRaw(report.id)');
     expect(viewer).not.toContain("report.format !== 'md'");
     expect(viewer).toContain("if (report.format === 'html')");
-    expect(viewer).toContain('srcDoc={mdHtml} sandbox="allow-scripts"');
+    expect(viewer).toContain('srcDoc={mdHtml} sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"');
     expect(viewer).not.toContain('src={reportRawUrl');
     expect(viewer).not.toContain('allow-same-origin');
+    expect(viewer).toContain("allowFullScreen={report.format === 'html'}");
   });
   it('shows loading errors with an explicit retry instead of a blank frame', () => {
     expect(viewer).toContain('正在加载报告正文');

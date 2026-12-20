@@ -153,6 +153,14 @@ export function VisualCreationMiniPanel({
 
   // 参考图
   const [refImageUri, setRefImageUri] = useState<string | null>(null);
+  const [referenceState, setReferenceState] = useState<'idle' | 'reading' | 'failed'>('idle');
+  const referenceVersion = useRef(0);
+  const clearReference = useCallback(() => {
+    referenceVersion.current++;
+    setRefImageUri(null);
+    setReferenceState('idle');
+  }, []);
+  useEffect(() => () => { referenceVersion.current++; }, []);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // 模型 / 尺寸
@@ -293,19 +301,30 @@ export function VisualCreationMiniPanel({
   const handleRefImageSelect = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    e.target.value = '';
+    const version = ++referenceVersion.current;
+    setRefImageUri(null);
+    setReferenceState('reading');
     try {
+      if (file.size > 15 * 1024 * 1024 || !file.size || !file.type.startsWith('image/')) {
+        throw new Error('请选择不超过 15 MB 的图片');
+      }
       const uri = await fileToDataUri(file);
+      if (referenceVersion.current !== version) return;
+      if (!uri) throw new Error('请重新选择图片');
       setRefImageUri(uri);
-    } catch {
-      toast.error('读取图片失败', '请重试');
+      setReferenceState('idle');
+    } catch (error) {
+      if (referenceVersion.current !== version) return;
+      setReferenceState('failed');
+      toast.error('参考图未加载', error instanceof Error ? error.message : '请重新选择图片');
     }
-    // 清 input value，允许重复选同一文件
-    if (fileInputRef.current) fileInputRef.current.value = '';
   }, []);
 
   // ============ 生成 ============
 
   const handleGenerate = useCallback(async () => {
+    if (appKey === 'visual-agent' && referenceState !== 'idle') return;
     const trimmedPrompt = prompt.trim();
     if (!trimmedPrompt) {
       toast.error('请输入提示词', '提示词不能为空');
@@ -345,7 +364,7 @@ export function VisualCreationMiniPanel({
     setResultUrl(url);
     setGenState('done');
     onResultChange?.(url);  // 上报父级持久化（关窗也不丢）
-  }, [prompt, selectedModel, selectedSize, refImageUri, appKey, onResultChange]);
+  }, [prompt, selectedModel, selectedSize, refImageUri, referenceState, appKey, onResultChange]);
 
   // ============ 取消等待 ============
 
@@ -529,7 +548,8 @@ export function VisualCreationMiniPanel({
                 />
                 <button
                   type="button"
-                  onClick={() => setRefImageUri(null)}
+                  aria-label="移除参考图"
+                  onClick={clearReference}
                   style={{
                     position: 'absolute',
                     top: -6,
@@ -559,6 +579,14 @@ export function VisualCreationMiniPanel({
                 <ImagePlus size={13} />
                 选择参考图
               </button>
+            )}
+            {referenceState !== 'idle' && (
+              <>
+                <span role="status" className="inline-flex items-center gap-1 text-xs">
+                  {referenceState === 'reading' ? <><MapSpinner size={13} />正在读取</> : '读取失败，请重选'}
+                </span>
+                <button type="button" style={btnGhost} onClick={clearReference}>移除</button>
+              </>
             )}
             {refImageUri && (
               <button
@@ -619,6 +647,7 @@ export function VisualCreationMiniPanel({
         <button
           type="button"
           style={{ ...btnPrimary, justifyContent: 'center', padding: '9px 16px' }}
+          disabled={appKey === 'visual-agent' && referenceState !== 'idle'}
           onClick={handleGenerate}
         >
           <ImageIcon size={14} />

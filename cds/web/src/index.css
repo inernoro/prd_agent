@@ -18,6 +18,14 @@
 @tailwind components;
 @tailwind utilities;
 
+/* 模态遮罩存在时，信息中心和授权浮窗保留待办，暂时让出点击与焦点。
+ * 只影响 body 下的独立浮层，弹窗内的提示、非模态抽屉和信息中心入口照常工作。 */
+body:has(> [data-cds-modal-overlay], > dialog:modal) > [data-cds-notice-surface] {
+  /* 定位器用内联 visibility 显示信息中心。保留尺寸供定位，关闭遮罩后恢复原值。 */
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
 /* 父 CDS 注入的诊断浮标层级高于应用弹窗；模态操作期间让出操作区，关闭后恢复。 */
 body:has([role='dialog'][data-state='open'], dialog[open], [aria-modal='true']) #cds-widget[data-cds-widget-root] {
   visibility: hidden !important;
@@ -543,6 +551,29 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     gap: var(--cds-branch-card-gap);
   }
 
+  /* The grid defines the width. A card's contents need not size the track
+     again while it changes from multiple columns to the side rail. */
+  .cds-branch-card-grid > article[data-branch-card-id].cds-cv-auto {
+    contain: inline-size layout style;
+  }
+  /* Keep the name, favourite and menu controls below this strip unobstructed. */
+  [data-branch-opening] > header::after {
+    content: '正在打开详情…';
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 5;
+    padding: 0 0.625rem;
+    border-radius: 0 0 0.5rem 0.5rem;
+    font-size: 0.75rem;
+    line-height: 1.125rem;
+    white-space: nowrap;
+    color: hsl(var(--primary-foreground));
+    background: hsl(var(--primary));
+    pointer-events: none;
+  }
+
   /* 桌面端主从同屏导览轨：右侧 2/3 详情抽屉打开时，左侧主列表区收缩至 1/3 可见轨内并自适应单列，
      彻底消除抽屉左边界把卡片操作按钮、过滤工具栏或紧凑表列切成半截的硬遮挡。 */
   @media (min-width: 48rem) {
@@ -550,7 +581,7 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
       padding-right: calc(66.6667vw - var(--cds-main-px, 1.5rem) + 0.75rem) !important;
     }
     .cds-branch-master-rail .cds-branch-card-grid {
-      --cds-branch-card-min: 14rem;
+      /* 单列不读取列宽下限。不要改写继承变量，否则每张卡的整棵子树都要重算样式。 */
       grid-template-columns: minmax(0, 1fr);
     }
   }
@@ -4334,6 +4365,35 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     display: block;
   }
 
+  /* The login skeleton is part of the initial route graph, including /branches. */
+  .cds-auth-shine {
+    color: rgba(92, 64, 38, 0.55);
+    --auth-shine: rgba(45, 28, 12, 0.98);
+  }
+
+  [data-theme='dark'] .cds-auth-shine {
+    color: rgba(226, 226, 235, 0.58);
+    --auth-shine: rgba(255, 247, 238, 0.98);
+  }
+
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    @supports (background-clip: text) or (-webkit-background-clip: text) {
+      .cds-auth-shine {
+        background-image: linear-gradient(112deg, currentColor 35%, var(--auth-shine) 50%, currentColor 65%);
+        background-size: 200% auto;
+        -webkit-background-clip: text;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+        animation: cds-auth-shine 3.4s linear infinite;
+      }
+    }
+  }
+
+  @keyframes cds-auth-shine {
+    from { background-position: 150% center; }
+    to { background-position: -50% center; }
+  }
+
   .cds-auth-story {
     margin-top: 1.375rem;
     max-width: 28rem;
@@ -6474,6 +6534,7 @@ body:has([role='dialog'][data-state='open'] [data-agent-starter='true']) .cds-ag
 :root.cds-surface-motion::view-transition { pointer-events: none; }
 :root.cds-surface-motion .cds-main { view-transition-name: cds-content; }
 .cds-branch-detail-drawer { view-transition-name: cds-detail; }
+:root.cds-detail-motion [data-surface-dialog] { view-transition-name: cds-detail; animation: none !important; }
 :root.cds-surface-motion::view-transition-new(root),
 :root.cds-surface-motion::view-transition-old(root),
 :root.cds-surface-motion::view-transition-new(cds-content),

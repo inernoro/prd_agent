@@ -155,7 +155,7 @@ export interface QcFailure {
   actions: Array<'retry-unit' | 'retry-step' | 'skip-unit' | 'requeue' | 'resume'>;
 }
 
-export type PublishStatus = 'none' | 'publishing' | 'failed' | 'done';
+export type PublishStatus = 'none' | 'publishing' | 'failed' | 'done' | 'unavailable';
 
 export interface QcPublish {
   status: PublishStatus;
@@ -239,6 +239,7 @@ export interface QcRun {
   canAddNotes?: boolean;
   canPause?: boolean;
   pausing?: boolean;
+  pause?: { from: 'running' | 'queued'; at: string; total?: number | null; progressUnknown: boolean } | null;
   revision?: { parentRunId: string; number: number; scene: number; text: string };
   cover?: { scene?: number | null; revision?: string | null };
   contentSource?: 'chat' | 'doc';
@@ -337,6 +338,7 @@ export interface QcNarrationChoice {
 }
 
 export interface QcNarrationProfile {
+  quota?: import('../../services/contracts/mcpSpeech').SpeechQuotaStatus;
   profileId: string;
   profileRevision: number;
   profileName?: string;

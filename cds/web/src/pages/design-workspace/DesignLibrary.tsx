@@ -1,25 +1,34 @@
-import { Folder, Grid2X2, Layers, Link2, List, Lock, Maximize, MessageSquare, Search, Users, X } from 'lucide-react';
+import { ArrowUpLeft, Check, Edit3, Folder, FolderPlus, Grid2X2, Hash, Layers, Link2, List, Lock, Maximize, MessageSquare, MoreHorizontal, Plus, Search, Trash2, Users, X } from 'lucide-react';
 import { MotionLink as Link } from '@/components/layout/RouteMotion';
+import { cardSnapshot } from '@/components/layout/CardVisit';
 import { SurfaceCard } from '@/components/layout/SurfaceCard';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
 import { cdsHoleImage } from '../../../../src/shared/cds-hole';
-import type { DesignComment, DesignEntry, DesignModuleRef, DesignTheme, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../../src/shared/design-workspace';
-import { charterOf, DesignFrameworkHub, FrameworkBadge, FrameworkPreview, FrameworkStatus, frameworkTabs, frameworkUses } from './DesignFramework';
+import type { DesignComment, DesignEntry, DesignModuleRef, DesignTeamGroup, DesignTheme, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../../src/shared/design-workspace';
+import { charterOf, FrameworkBadge, FrameworkPreview, FrameworkStatus, frameworkTabs, frameworkUses } from './DesignFrameworkCards';
+import { FolderCover } from './FolderCover';
+import { DesignFrameworkHub } from './DesignPanels';
 import { DesignRequirementList } from './DesignRequirements';
 import { designWayLibraryPath } from './DesignQuestionView';
 import { controlShort } from './DesignControl';
 import { adoptedFrameworkVersion } from '../../../../src/shared/design-workspace';
 import { designArtifact, designDate, designPublisherLabel, designStatus, failedBaseline, isNewDesignRequirement, latestDesign, legacyRequirementGroup, newDesignLabel, openReviews, scopeKey, statusNames, type DesignCommand } from './design-ui';
 import {
+  canActorManageBoardOwnership,
+  canActorMutateBoard,
   effectiveBoardVisibility,
+  extractBoardFramePreviewMeta,
   isAgentAuthoredBoard,
   isBoardOwnedByActor,
+  MAX_BOARD_TAGS,
+  normalizeBoardTagToken,
   sourceBoardIdOfVersion,
   type DesignBoardEntry,
 } from '../../../../src/shared/design-board';
 
 export const libraryStatuses = [
-  ['all', '全部状态'], ['attention', '等你处理'], ['review', statusNames.review], ['failed', statusNames.failed],
+  ['all', '全部状态'], ['attention', '等你处理'], ['unassigned', '待认领需求'],
+  ['review', statusNames.review], ['failed', statusNames.failed],
   ['draft', statusNames.draft], ['passed', statusNames.passed],
 ] as const;
 const legacyStatuses: Record<string, string> = { active: '原筛选 · 实现中', signed: '原筛选 · 已验收', frozen: '原筛选 · 已定稿' };
@@ -30,10 +39,127 @@ export type LibraryKindFilter = 'all' | 'design' | 'board';
 
 type LibraryQuery = {
   search: string; group: string; status: string; tag: string; framework: string; system: string; module: string;
+  view?: string; team?: string;
 };
+
+export interface BoardMetaPatch {
+  group?: string | null;
+  scope?: DesignModuleRef | null;
+  visibility?: 'personal' | 'team';
+  teamId?: string | null;
+  teamLabel?: string | null;
+  tags?: string[] | null;
+}
+
+type DraggedDesignItem = {
+  kind: 'board' | 'design';
+  id: string;
+  title: string;
+  currentFolder?: string;
+};
+
+/**
+ * 原生中文拼音输入法（IME）与 Delete / Backspace 零阻塞受控搜索输入框：
+ * 本地 draft 态同步响应每一次击键与删除，不在 composition 进行中触发路由 startTransition 回写覆盖 DOM value。
+ */
+function CompositionSearchInput({
+  value,
+  placeholder,
+  ariaLabel,
+  onCommit,
+}: {
+  value: string;
+  placeholder: string;
+  ariaLabel: string;
+  onCommit: (next: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  const composingRef = useRef(false);
+  const focusedRef = useRef(false);
+
+  useEffect(() => {
+    if (!composingRef.current && (!focusedRef.current || value === '')) {
+      setDraft(value);
+    }
+  }, [value]);
+
+  return (
+    <label className="dw-search db-search-box">
+      <Search />
+      <input
+        type="text"
+        data-testid="design-library-search-input"
+        aria-label={ariaLabel}
+        placeholder={placeholder}
+        value={draft}
+        onFocus={() => {
+          focusedRef.current = true;
+        }}
+        onBlur={() => {
+          focusedRef.current = false;
+          if (!composingRef.current && draft !== value) {
+            onCommit(draft);
+          }
+        }}
+        onCompositionStart={() => {
+          composingRef.current = true;
+        }}
+        onCompositionEnd={event => {
+          composingRef.current = false;
+          const next = event.currentTarget.value;
+          setDraft(next);
+          onCommit(next);
+        }}
+        onChange={event => {
+          const next = event.target.value;
+          setDraft(next);
+          if (!composingRef.current) {
+            onCommit(next);
+          }
+        }}
+        onKeyDown={event => {
+          event.stopPropagation();
+          if (event.key === 'Escape' && !composingRef.current && draft) {
+            event.preventDefault();
+            setDraft('');
+            onCommit('');
+          }
+        }}
+      />
+      {draft.length > 0 && (
+        <button
+          type="button"
+          className="db-search-clear"
+          data-testid="design-library-search-clear"
+          aria-label="清空搜索词"
+          onMouseDown={event => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onClick={event => {
+            event.preventDefault();
+            event.stopPropagation();
+            composingRef.current = false;
+            setDraft('');
+            onCommit('');
+          }}
+        >
+          <X size={13} />
+        </button>
+      )}
+    </label>
+  );
+}
 const normalize = (value: string) => value.normalize('NFKC').toLowerCase();
 const isPrototypeBuild = () =>
   Boolean(typeof document !== 'undefined' && document?.querySelector?.('meta[name="cds-prototype-build"]'));
+
+function entryWasMovedToRoot(entry: DesignEntry, aliases: Record<string, string | null>): boolean {
+  if (entry.groupOverride === null) return true;
+  const orig = (entry.groupOverride ?? latestDesign(entry).group)?.trim();
+  if (orig && Object.hasOwn(aliases, orig) && aliases[orig] === null) return true;
+  return false;
+}
 
 const pageTheme = (): DesignTheme =>
   typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark' ? 'dark' : 'light';
@@ -110,23 +236,30 @@ function DesignMicroCoverSvg({ entry, version, theme }: { entry?: DesignEntry; v
           ))}
         </>
       )}
-      <text x="228" y="135" textAnchor="end" fill={inkMuted} fontSize="7.5" fontFamily="JetBrains Mono, monospace">
+      <text x="228" y="135" textAnchor="end" fill={inkMuted} fontSize="7.5" fontFamily="var(--cds-font-mono)">
         V{version.version}
       </text>
     </svg>
   );
 }
 
-function DesignCover({ projectId, entry, version, theme, pending, richFallback }: {
-  projectId: string; entry?: DesignEntry; version: DesignVersion; theme: DesignTheme; pending?: boolean; richFallback?: boolean;
+function DesignCover({ projectId, entry, version, theme, pending, richFallback, folder }: {
+  projectId: string; entry?: DesignEntry; version: DesignVersion; theme: DesignTheme; pending?: boolean; richFallback?: boolean; folder?: boolean;
 }) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const screen = version.screens.find(scene => version.renders?.[scene.id]?.[theme])
     ?? version.screens.find(scene => version.renders?.[scene.id]);
   const selectedTheme = screen?.themes.includes(theme) ? theme : screen?.themes[0] ?? theme;
   const shot = screen && version.renders?.[screen.id];
   const render = [version.cover, version.coverDark].find(cover => cover?.theme === theme) ?? shot?.[theme]
     ?? version.cover ?? shot?.[selectedTheme];
-  if (render) return <img src={designArtifact(projectId, render.id)} alt="" loading="lazy" />;
+  if (render) {
+    const src = designArtifact(projectId, render.id);
+    if (folder) return <FolderCover key={src} src={src} />;
+    if (failedSrc !== src || !richFallback) {
+      return <img src={src} alt="" loading="lazy" onError={richFallback ? () => setFailedSrc(src) : undefined} />;
+    }
+  }
   if (richFallback) return <DesignMicroCoverSvg entry={entry} version={version} theme={theme} />;
   return <span className="dw-mini-empty" aria-hidden>{pending ? '封面生成中' : <Layers size={16} />}</span>;
 }
@@ -169,42 +302,132 @@ function resolveBoardBrandKind(board: DesignBoardEntry): 'cds' | 'map' | 'llmgw'
   return 'cds';
 }
 
-function isDarkFrame(frame: DesignBoardEntry['frames'][number]): boolean {
-  if (frame.template && (frame.template.startsWith('mob-') || frame.template.startsWith('gw-') || frame.template.startsWith('cds-'))) {
-    return frame.code.toLowerCase() !== '1d';
-  }
-  const head = (frame.html ?? '').slice(0, 600);
-  if (/<html[^>]*data-theme=['"]dark['"]/i.test(head)) return true;
-  if (/dark/i.test(frame.file) || /深色|黑天|夜间/.test(frame.title)) return true;
-  return false;
-}
-
 function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: DesignTheme }) {
   const frames = board.frames;
   const count = frames.length;
   const patternId = `dots-${board.id.replace(/[^a-zA-Z0-9_-]/g, '')}-${theme}`;
   const dark = theme === 'dark';
   const brandKind = resolveBoardBrandKind(board);
-  const hasNotes = Boolean(board.notes?.length);
+  const latestVer = board.versions?.at(-1);
 
   const cardBg = dark ? '#1f2229' : '#ffffff';
   const cardAlt = dark ? '#262932' : '#f8f6f2';
-  const darkFrameBg = '#14161c';
-  const darkFrameBlock = '#252833';
   const border = dark ? '#383c48' : '#d8d3c9';
-  const borderFocus = dark ? '#d4d4d8' : '#44403c';
+  const borderFocus = dark ? '#e4e4e7' : '#292524';
   const ink = dark ? '#e4e4e7' : '#292524';
   const sub = dark ? '#9ca3af' : '#78716c';
-  const block = dark ? '#2c303b' : '#ece8e1';
-  const warmHint = brandKind === 'cds'
-    ? (dark ? 'rgba(242, 109, 13, 0.38)' : 'rgba(242, 109, 13, 0.24)')
-    : brandKind === 'llmgw'
-      ? (dark ? 'rgba(139, 92, 246, 0.36)' : 'rgba(124, 58, 237, 0.2)')
-      : (dark ? 'rgba(217, 119, 87, 0.36)' : 'rgba(194, 65, 12, 0.2)');
+  const defaultBlock = dark ? '#2c303b' : '#ece8e1';
+  const brandAccent =
+    brandKind === 'cds' ? '#e05d26' : brandKind === 'llmgw' ? '#7c3aed' : '#d97757';
 
-  const hasWideDesktop = frames.some(f => f.width >= 720);
-  const previewFrames = frames.slice(0, hasWideDesktop ? 3 : 4);
+  const useTwoRowMatrix =
+    count >= 3 && (board.defaultLayout === 'grid' || frames.some(f => f.y > (frames[0]?.y ?? 0) + 180));
+  const previewFrames = frames.slice(0, useTwoRowMatrix ? 4 : frames.some(f => f.width >= 720) ? 3 : 4);
   const extraCount = Math.max(0, count - previewFrames.length);
+  const boardHeadline = board.title.replace(/^[^·]+·\s*/, '').slice(0, 18);
+
+  const renderArchetypeBody = (
+    meta: ReturnType<typeof extractBoardFramePreviewMeta>,
+    w: number,
+    h: number,
+    accent: string,
+    labelFill: string,
+    innerBlock: string,
+    compactRow: boolean,
+  ) => {
+    const pad = w <= 56 ? 4.5 : 6.5;
+    const topY = compactRow ? 13 : 15;
+    const availW = Math.max(14, w - pad * 2);
+    const availH = Math.max(12, h - topY - 4);
+    const heading = meta.headings?.[0]?.slice(0, Math.max(4, Math.floor(availW / 6.2))) ?? '';
+
+    if (meta.archetype === 'mobile-cards') {
+      return (
+        <g transform={`translate(${pad}, ${topY})`}>
+          {heading && availH >= 34 && (
+            <text x="0" y="6.2" fill={labelFill} fillOpacity="0.78" fontSize="5.8" fontWeight="600" fontFamily="Inter, system-ui, sans-serif">
+              {heading}
+            </text>
+          )}
+          <rect x="0" y={heading ? 9 : 2} width={availW} height={Math.min(18, availH * 0.34)} rx="3" fill={accent} fillOpacity="0.18" />
+          <rect x="0" y={(heading ? 12 : 5) + Math.min(18, availH * 0.34)} width={availW} height={Math.min(14, availH * 0.25)} rx="2.5" fill={innerBlock} />
+          {availH >= 48 && (
+            <rect x="0" y={availH - 9} width={availW} height="6.5" rx="3" fill={accent} fillOpacity="0.78" />
+          )}
+        </g>
+      );
+    }
+
+    if (meta.archetype === 'kpi-dashboard') {
+      const kpiW = Math.max(8, (availW - 6) / 3);
+      return (
+        <g transform={`translate(${pad}, ${topY})`}>
+          {[0, 1, 2].map(k => (
+            <rect
+              key={k}
+              x={k * (kpiW + 3)}
+              y="0"
+              width={kpiW}
+              height={Math.min(14, availH * 0.32)}
+              rx="2.4"
+              fill={k === 0 ? accent : innerBlock}
+              fillOpacity={k === 0 ? 0.24 : 0.92}
+            />
+          ))}
+          <rect x="0" y={Math.min(17, availH * 0.38)} width={availW} height={Math.max(10, availH - Math.min(19, availH * 0.4))} rx="3" fill={innerBlock} fillOpacity="0.72" />
+          <polyline
+            points={`3,${availH - 6} ${availW * 0.3},${availH - 12} ${availW * 0.58},${availH - 9} ${availW - 3},${availH - 16}`}
+            fill="none"
+            stroke={accent}
+            strokeWidth="1.35"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </g>
+      );
+    }
+
+    if (meta.archetype === 'split-drawer') {
+      const mainW = Math.max(10, availW * 0.62);
+      const sideW = Math.max(8, availW - mainW - 3);
+      return (
+        <g transform={`translate(${pad}, ${topY})`}>
+          <rect x="0" y="0" width={mainW} height={availH} rx="2.5" fill={innerBlock} fillOpacity="0.65" />
+          <rect x="3" y="4" width={Math.max(6, mainW * 0.6)} height="3.2" rx="1.4" fill={labelFill} fillOpacity="0.55" />
+          <rect x="3" y="10" width={Math.max(6, mainW - 6)} height={Math.max(6, availH * 0.34)} rx="2" fill={accent} fillOpacity="0.16" />
+          <rect x={mainW + 3} y="0" width={sideW} height={availH} rx="2.5" fill={accent} fillOpacity="0.14" stroke={accent} strokeOpacity="0.32" strokeWidth="0.6" />
+        </g>
+      );
+    }
+
+    // sidebar-table / form-flow / editorial
+    const railW = availW >= 54 ? 7 : 0;
+    const bodyX = railW ? railW + 3.5 : 0;
+    const bodyW = Math.max(10, availW - bodyX);
+    const rowCount = compactRow ? 2 : 3;
+    return (
+      <g transform={`translate(${pad}, ${topY})`}>
+        {railW > 0 && <rect x="0" y="0" width={railW} height={availH} rx="2" fill={innerBlock} fillOpacity="0.82" />}
+        {heading ? (
+          <text x={bodyX} y="5.8" fill={labelFill} fillOpacity="0.78" fontSize="5.6" fontWeight="600" fontFamily="Inter, system-ui, sans-serif">
+            {heading}
+          </text>
+        ) : (
+          <rect x={bodyX} y="1" width={bodyW * 0.54} height="3.6" rx="1.5" fill={labelFill} fillOpacity="0.58" />
+        )}
+        {Array.from({ length: rowCount }).map((_, rIdx) => {
+          const ry = 9 + rIdx * (compactRow ? 8.5 : 11);
+          if (ry + 6 > availH) return null;
+          return (
+            <g key={rIdx}>
+              <rect x={bodyX} y={ry} width={bodyW} height={compactRow ? 6.2 : 8} rx="2" fill={rIdx === 0 ? accent : innerBlock} fillOpacity={rIdx === 0 ? 0.16 : 0.8} />
+              <rect x={bodyX + 3} y={ry + 2} width={bodyW * (rIdx % 2 === 0 ? 0.46 : 0.36)} height="2.4" rx="1" fill={labelFill} fillOpacity="0.5" />
+            </g>
+          );
+        })}
+      </g>
+    );
+  };
 
   return (
     <svg
@@ -221,29 +444,42 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
       <rect width="260" height="150" fill="var(--db-canvas-bg)" />
       <rect width="260" height="150" fill={`url(#${patternId})`} />
 
-      {/* 左上角真实企业品牌标识与画板题头锚点 */}
-      <g transform="translate(12, 11)">
+      {/* 左上角真实企业品牌标识、画板简题与版本徽章 */}
+      <g transform="translate(11, 9)">
         {brandKind === 'cds' ? (
-          <image x="0" y="0" width="14" height="14" href={cdsHoleImage} />
+          <image x="0" y="1" width="13" height="13" href={cdsHoleImage} />
         ) : brandKind === 'map' ? (
-          <g transform="scale(0.44)" fill="#d97757">
+          <g transform="translate(0,1) scale(0.42)" fill="#d97757">
             <path d="m10 12.6 6 6.2v6.6l-6-6.2ZM22 12.6l-6 6.2v6.6l6-6.2Z" opacity="0.5" />
             <path d="M5 7.4 10 12.8v12.8H5ZM27 7.4 22 12.8v12.8h5Z" stroke="#d97757" strokeWidth="1.8" strokeLinejoin="round" />
           </g>
         ) : (
-          <g>
-            <rect x="0" y="0" width="14" height="14" rx="3.5" fill="#7c3aed" />
-            <path d="M2.5 7h1.6l1.3 3.6 2.3-7.2 1.5 3.6h2.3" fill="none" stroke="#ffffff" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+          <g transform="translate(0,1)">
+            <rect x="0" y="0" width="13" height="13" rx="3.2" fill="#7c3aed" />
+            <path d="M2.2 6.5h1.5l1.2 3.3 2.1-6.6 1.4 3.3h2.1" fill="none" stroke="#ffffff" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
           </g>
         )}
-        <rect x="19" y="3" width="68" height="4.5" rx="2" fill={ink} fillOpacity="0.62" />
-        <rect x="19" y="10" width="44" height="3" rx="1.5" fill={sub} fillOpacity="0.42" />
-        {extraCount > 0 && (
-          <g transform="translate(208, 0)">
-            <rect width="28" height="14" rx="7" fill={cardBg} stroke={border} strokeWidth="0.9" />
-            <text x="14" y="10" textAnchor="middle" fill={sub} fontSize="7.5" fontWeight="600" fontFamily="JetBrains Mono, monospace">
-              +{extraCount}
-            </text>
+        <text x="18" y="10.5" fill={ink} fillOpacity="0.82" fontSize="7.4" fontWeight="600" fontFamily="Inter, system-ui, sans-serif">
+          {boardHeadline}
+        </text>
+        {(latestVer || extraCount > 0) && (
+          <g transform="translate(184, 0)">
+            {latestVer && (
+              <g transform={`translate(${extraCount > 0 ? 0 : 28}, 0)`}>
+                <rect width="26" height="14" rx="7" fill={cardBg} stroke={border} strokeWidth="0.9" />
+                <text x="13" y="9.8" textAnchor="middle" fill={ink} fontSize="7.2" fontWeight="700" fontFamily="var(--cds-font-mono)">
+                  V{latestVer.version}
+                </text>
+              </g>
+            )}
+            {extraCount > 0 && (
+              <g transform="translate(30, 0)">
+                <rect width="26" height="14" rx="7" fill={cardBg} stroke={border} strokeWidth="0.9" />
+                <text x="13" y="9.8" textAnchor="middle" fill={sub} fontSize="7.2" fontWeight="600" fontFamily="var(--cds-font-mono)">
+                  +{extraCount}
+                </text>
+              </g>
+            )}
           </g>
         )}
       </g>
@@ -253,93 +489,80 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
           <rect width="112" height="68" rx="8" fill={cardAlt} stroke={border} strokeWidth="1" strokeDasharray="3 2" />
           <text x="56" y="38" textAnchor="middle" fill={sub} fontSize="8.5" fontFamily="Inter, system-ui, sans-serif">空白自由画板</text>
         </g>
-      ) : hasWideDesktop ? (
+      ) : useTwoRowMatrix ? (
         (() => {
-          const cols = previewFrames.length;
-          const gap = cols === 1 ? 0 : 8;
-          const totalPad = 24;
-          const cardW = Math.floor((260 - totalPad - gap * (cols - 1)) / cols);
-          const noteH = hasNotes ? 14 : 0;
-          const frameY = hasNotes ? 50 : 38;
-          const frameH = hasNotes ? 86 : 96;
+          const cols = 2;
+          const gapX = 8;
+          const gapY = 7;
+          const cardW = Math.floor((260 - 22 - gapX) / cols);
+          const cardH = 51;
           return previewFrames.map((f, idx) => {
-            const x = 12 + idx * (cardW + gap);
-            const isMobileFrame = f.width <= 440;
-            const actualW = isMobileFrame ? Math.min(cardW, 44) : cardW;
-            const fDark = isDarkFrame(f);
-            const surface = fDark ? darkFrameBg : cardBg;
-            const innerBlock = fDark ? darkFrameBlock : block;
-            const labelFill = fDark ? '#f4f4f5' : ink;
+            const col = idx % cols;
+            const row = Math.floor(idx / cols);
+            const x = 11 + col * (cardW + gapX);
+            const y = 29 + row * (cardH + gapY);
+            const meta = extractBoardFramePreviewMeta(f);
+            const fDark = Boolean(meta.dark);
+            const surface = meta.bg ?? (fDark ? '#14161c' : cardBg);
+            const topStrip = meta.surface ?? (fDark ? '#1e212b' : cardAlt);
+            const innerBlock = fDark ? '#262a36' : defaultBlock;
+            const labelFill = meta.ink ?? (fDark ? '#f4f4f5' : ink);
+            const accent = meta.accent ?? brandAccent;
             const isSelected = board.winnerFrameId ? board.winnerFrameId === f.id : idx === 0;
             return (
-              <g key={f.id} transform={`translate(${x}, 32)`}>
-                {idx > 0 && (
-                  <line x1={-gap + 1} y1={frameY - 32 + frameH * 0.45} x2="-1" y2={frameY - 32 + frameH * 0.45} stroke={sub} strokeWidth="0.9" strokeDasharray="2 1.5" />
-                )}
-                {hasNotes && (
-                  <g>
-                    <rect width={actualW} height={noteH} rx="3.5" fill={cardAlt} stroke={border} strokeWidth="0.75" />
-                    <rect x="5" y="4" width={Math.max(12, actualW * 0.48)} height="2.6" rx="1.2" fill={ink} fillOpacity="0.45" />
-                    <rect x="5" y="9" width={Math.max(10, actualW * 0.72)} height="2.2" rx="1" fill={sub} fillOpacity="0.38" />
-                  </g>
-                )}
-                <g transform={`translate(0, ${frameY - 32})`}>
-                  <rect width={actualW} height={frameH} rx="6" fill={surface} stroke={isSelected ? borderFocus : border} strokeWidth={isSelected ? '1.3' : '0.95'} />
-                  {/* 真实顶栏 + 左轨 + 业务卡片骨架 */}
-                  <rect x="1" y="1" width={actualW - 2} height="12" rx="5" fill={fDark ? '#1c1f28' : cardAlt} />
-                  <circle cx="7" cy="7" r="2.3" fill={brandKind === 'cds' ? '#f26d0d' : brandKind === 'llmgw' ? '#7c3aed' : '#d97757'} />
-                  <text x="13" y="9.8" fill={labelFill} fontSize="7.2" fontWeight="700" fontFamily="JetBrains Mono, monospace">
-                    {f.code.slice(0, 4)}
-                  </text>
-                  <rect x={Math.max(16, actualW - 18)} y="4.5" width="13" height="5" rx="2" fill={warmHint} />
-                  {!isMobileFrame && (
-                    <rect x="3.5" y="16" width="6" height={frameH - 20} rx="2" fill={innerBlock} fillOpacity="0.75" />
-                  )}
-                  <g transform={`translate(${isMobileFrame ? 5 : 13}, 17)`}>
-                    <rect x="0" y="0" width={Math.max(12, (actualW - (isMobileFrame ? 10 : 18)) * 0.52)} height="4.2" rx="1.6" fill={labelFill} fillOpacity="0.62" />
-                    <rect x="0" y="8" width={Math.max(14, (actualW - (isMobileFrame ? 10 : 18)) * 0.46)} height="24" rx="3" fill={innerBlock} />
-                    {!isMobileFrame && (
-                      <rect
-                        x={Math.max(16, (actualW - 18) * 0.51)}
-                        y="8"
-                        width={Math.max(12, (actualW - 18) * 0.47)}
-                        height="24"
-                        rx="3"
-                        fill={idx === 1 ? warmHint : innerBlock}
-                      />
-                    )}
-                    <rect x="0" y="36" width={Math.max(14, actualW - (isMobileFrame ? 10 : 18))} height="22" rx="3" fill={innerBlock} fillOpacity="0.82" />
-                  </g>
-                </g>
+              <g key={f.id} transform={`translate(${x}, ${y})`}>
+                <rect width={cardW} height={cardH} rx="5.5" fill={surface} stroke={isSelected ? borderFocus : border} strokeWidth={isSelected ? '1.25' : '0.9'} />
+                <rect x="0.8" y="0.8" width={cardW - 1.6} height="10.5" rx="4.5" fill={topStrip} />
+                <circle cx="6.5" cy="6" r="2.1" fill={accent} />
+                <text x="11.5" y="8.4" fill={labelFill} fontSize="6.5" fontWeight="650" fontFamily="var(--cds-font-mono)">
+                  {f.code.slice(0, 5)}
+                </text>
+                <text x={cardW - 5} y="8.2" textAnchor="end" fill={labelFill} fillOpacity="0.58" fontSize="5.6" fontFamily="Inter, system-ui, sans-serif">
+                  {f.title.slice(0, 9)}
+                </text>
+                {renderArchetypeBody(meta, cardW, cardH, accent, labelFill, innerBlock, true)}
               </g>
             );
           });
         })()
       ) : (
-        previewFrames.map((f, idx) => {
-          const cols = Math.max(1, previewFrames.length);
-          const gap = 8;
-          const cardW = Math.min(54, Math.floor((236 - gap * (cols - 1)) / cols));
-          const startX = Math.round((260 - (cardW * cols + gap * (cols - 1))) / 2);
-          const x = startX + idx * (cardW + gap);
-          const fDark = isDarkFrame(f);
-          const surface = fDark ? darkFrameBg : cardBg;
-          const innerBlock = fDark ? darkFrameBlock : block;
-          const labelFill = fDark ? '#f4f4f5' : ink;
-          const isSelected = board.winnerFrameId ? board.winnerFrameId === f.id : idx === 1;
-          return (
-            <g key={f.id} transform={`translate(${x}, ${idx % 2 === 1 ? 33 : 38})`}>
-              <rect width={cardW} height="96" rx="7" fill={surface} stroke={isSelected ? borderFocus : border} strokeWidth={isSelected ? '1.35' : '0.95'} />
-              <text x="6" y="12" fill={labelFill} fontSize="7.4" fontWeight="600" fontFamily="JetBrains Mono, monospace">
-                {f.code.slice(0, 4)}
-              </text>
-              <rect x="6" y="18" width={cardW - 12} height="24" rx="4" fill={idx === 1 ? warmHint : innerBlock} />
-              <rect x="6" y="47" width={Math.floor((cardW - 16) / 2)} height="18" rx="3" fill={innerBlock} />
-              <rect x={10 + Math.floor((cardW - 16) / 2)} y="47" width={Math.floor((cardW - 16) / 2)} height="18" rx="3" fill={innerBlock} />
-              <rect x="6" y="70" width={cardW - 12} height="16" rx="3" fill={innerBlock} />
-            </g>
-          );
-        })
+        (() => {
+          const cols = previewFrames.length;
+          const gap = cols === 1 ? 0 : 8;
+          const hasWide = previewFrames.some(f => f.width >= 720);
+          const cardW = hasWide
+            ? Math.floor((260 - 22 - gap * (cols - 1)) / cols)
+            : Math.min(56, Math.floor((236 - gap * (cols - 1)) / cols));
+          const startX = hasWide ? 11 : Math.round((260 - (cardW * cols + gap * (cols - 1))) / 2);
+          const frameH = 104;
+          return previewFrames.map((f, idx) => {
+            const x = startX + idx * (cardW + gap);
+            const meta = extractBoardFramePreviewMeta(f);
+            const fDark = Boolean(meta.dark);
+            const surface = meta.bg ?? (fDark ? '#14161c' : cardBg);
+            const topStrip = meta.surface ?? (fDark ? '#1e212b' : cardAlt);
+            const innerBlock = fDark ? '#262a36' : defaultBlock;
+            const labelFill = meta.ink ?? (fDark ? '#f4f4f5' : ink);
+            const accent = meta.accent ?? brandAccent;
+            const isSelected = board.winnerFrameId ? board.winnerFrameId === f.id : idx === 0;
+            return (
+              <g key={f.id} transform={`translate(${x}, 31)`}>
+                <rect width={cardW} height={frameH} rx="6" fill={surface} stroke={isSelected ? borderFocus : border} strokeWidth={isSelected ? '1.3' : '0.95'} />
+                <rect x="0.8" y="0.8" width={cardW - 1.6} height="11.5" rx="5" fill={topStrip} />
+                <circle cx="6.8" cy="6.5" r="2.2" fill={accent} />
+                <text x="12" y="9" fill={labelFill} fontSize="6.8" fontWeight="650" fontFamily="var(--cds-font-mono)">
+                  {f.code.slice(0, 5)}
+                </text>
+                {cardW >= 82 && (
+                  <text x={cardW - 5} y="8.8" textAnchor="end" fill={labelFill} fillOpacity="0.6" fontSize="5.8" fontFamily="Inter, system-ui, sans-serif">
+                    {f.title.slice(0, 10)}
+                  </text>
+                )}
+                {renderArchetypeBody(meta, cardW, frameH, accent, labelFill, innerBlock, false)}
+              </g>
+            );
+          });
+        })()
       )}
     </svg>
   );
@@ -350,10 +573,35 @@ type CardProps = {
   onLarge: (entry: DesignEntry, version: DesignVersion) => void;
   task?: CardTask;
   showKindBadge?: boolean;
+  folderName?: string;
+  activeTag?: string;
+  onSelectTag?: (tag: string) => void;
+  canOrganize?: boolean;
+  folderOptions?: Array<{ key: string; name: string; scope?: DesignModuleRef }>;
+  onMoveDesignFolder?: (designId: string, group: string | null, scope?: DesignModuleRef | null) => void;
+  onDragStartItem?: (item: DraggedDesignItem, event: ReactDragEvent<HTMLElement>) => void;
+  onDragEndItem?: () => void;
 };
 type CardTask = { label: string; href: string } | { label: string; open: () => void };
 
-function DesignCard({ entry, workspace, viewer, theme, href, onLarge, task, showKindBadge }: CardProps) {
+function DesignCard({
+  entry,
+  workspace,
+  viewer,
+  theme,
+  href,
+  onLarge,
+  task,
+  showKindBadge,
+  folderName,
+  activeTag,
+  onSelectTag,
+  canOrganize,
+  folderOptions = [],
+  onMoveDesignFolder,
+  onDragStartItem,
+  onDragEndItem,
+}: CardProps) {
   const version = latestDesign(entry);
   const status = designStatus(entry);
   const failed = failedBaseline(entry);
@@ -363,7 +611,30 @@ function DesignCard({ entry, workspace, viewer, theme, href, onLarge, task, show
   const held = controlShort(entry.control);
   const framework = workspace.frameworks.find(row => row.id === version.framework);
   const refBoardId = sourceBoardIdOfVersion(version.note, version.tags);
-  return <SurfaceCard surfaceId={`design:${entry.id}`} className="dw-design-card" data-state={status} data-testid={`design-card-${entry.id}`}>
+  const visibleTags = (() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of version.tags) {
+      const cleaned = normalizeBoardTagToken(raw);
+      if (!cleaned || /^board:/i.test(cleaned)) continue;
+      const lower = cleaned.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      out.push(cleaned);
+    }
+    return out;
+  })();
+  const normalizedActiveTag = activeTag ? normalizeBoardTagToken(activeTag).toLowerCase() : '';
+  const allowDrag = Boolean(canOrganize && !entry.readOnlyDemo && onMoveDesignFolder);
+  return <SurfaceCard
+    surfaceId={`design:${entry.id}`}
+    className="dw-design-card"
+    data-state={status}
+    data-testid={`design-card-${entry.id}`}
+    draggable={allowDrag || undefined}
+    onDragStart={allowDrag ? event => onDragStartItem?.({ kind: 'design', id: entry.id, title: version.title, currentFolder: folderName }, event) : undefined}
+    onDragEnd={allowDrag ? onDragEndItem : undefined}
+  >
     <div className="dw-thumb">
       <DesignCover projectId={workspace.projectId} entry={entry} version={version} theme={theme} pending={workspace.coverPending} richFallback={showKindBadge || isPrototypeBuild()} />
       {action && 'open' in action
@@ -371,15 +642,59 @@ function DesignCard({ entry, workspace, viewer, theme, href, onLarge, task, show
         : <Link className="dw-card-cover" to={target}
           aria-label={'打开稿件 ' + version.title} aria-description={action?.label} />}
       {unread && <span className="dw-card-new">{unread}</span>}
-      <button className="ep-button dw-card-screen" type="button" aria-label={'大屏查看 ' + version.title}
-        onClick={() => onLarge(entry, version)}><Maximize />大屏</button>
+      {!entry.readOnlyDemo && <button className="ep-button dw-card-screen" type="button" aria-label={'大屏查看 ' + version.title}
+        onClick={() => onLarge(entry, version)}><Maximize />大屏</button>}
     </div>
     <footer>
       <div className="dw-card-heading">
         <Link className="dw-card-title" to={target} title={version.title}>{version.title}</Link>
+        {allowDrag && (
+          <details className="db-card-menu" data-testid={`design-organize-menu-${entry.id}`}>
+            <summary className="db-card-menu-btn" aria-label={`整理稿件 ${version.title}`} title="移动到文件夹或外层目录">
+              <MoreHorizontal size={15} />
+            </summary>
+            <div className="db-card-menu-pop">
+              <div className="db-card-menu-group-label">移动到目录</div>
+              <button
+                type="button"
+                className="db-card-menu-item"
+                data-testid={`design-move-root-${entry.id}`}
+                onClick={event => {
+                  const det = event.currentTarget.closest('details');
+                  if (det) det.open = false;
+                  onMoveDesignFolder?.(entry.id, null, null);
+                }}
+              >
+                <ArrowUpLeft size={13} />
+                外层根目录（未分组）
+              </button>
+              {folderOptions.map(opt => (
+                <button
+                  type="button"
+                  key={opt.key}
+                  className="db-card-menu-item"
+                  onClick={event => {
+                    const det = event.currentTarget.closest('details');
+                    if (det) det.open = false;
+                    onMoveDesignFolder?.(entry.id, opt.scope ? null : opt.name, opt.scope ?? null);
+                  }}
+                >
+                  <Folder size={13} />
+                  {opt.name}
+                </button>
+              ))}
+            </div>
+          </details>
+        )}
       </div>
       <div className="dw-card-meta">
-        <span className="dw-status" data-state={status}>{status === 'failed' && failed !== undefined ? `V${failed} 未通过` : statusNames[status]}</span>
+        <span className="dw-status" data-state={status}>{entry.readOnlyDemo ? '只读演示' : status === 'failed' && failed !== undefined ? `V${failed} 未通过` : statusNames[status]}</span>
+        {folderName && folderName !== '未分组' && (
+          <span className="db-folder-chip" title={`所属文件夹：${folderName}`}>
+            <Folder size={11} />
+            {folderName}
+          </span>
+        )}
         {held ? <span className="dw-card-ctl" data-state={held.state} data-mine={held.mine || undefined} title={held.title}>{held.text}</span>
           : refBoardId ? (
             <Link
@@ -392,6 +707,26 @@ function DesignCard({ entry, workspace, viewer, theme, href, onLarge, task, show
           )
           : <time dateTime={version.createdAt}>{designDate(version.createdAt)}</time>}
       </div>
+      {(showKindBadge || Boolean(activeTag)) && visibleTags.length > 0 && onSelectTag && (
+        <div className="db-card-tags-row">
+          {visibleTags.slice(0, 3).map(t => {
+            const isTagActive = Boolean(normalizedActiveTag && normalizedActiveTag === t.toLowerCase());
+            return (
+              <button
+                type="button"
+                key={t}
+                className="db-tag-chip"
+                data-active={isTagActive || undefined}
+                onClick={() => onSelectTag(isTagActive ? '' : t)}
+                title={`按标签 #${t} 筛选`}
+              >
+                #{t}
+              </button>
+            );
+          })}
+          {visibleTags.length > 3 && <span className="db-tag-more">+{visibleTags.length - 3}</span>}
+        </div>
+      )}
       <div className="dw-card-provenance">
         <span className="dw-card-person" title={designPublisherLabel(version.publisher.label)}>{designPublisherLabel(version.publisher.label).slice(0, 1)}</span>
         <code>V{version.version}</code>
@@ -404,28 +739,317 @@ function DesignCard({ entry, workspace, viewer, theme, href, onLarge, task, show
   </SurfaceCard>;
 }
 
-function DesignBoardCard({ board, projectId, theme }: { board: DesignBoardEntry; projectId: string; theme: DesignTheme }) {
+function DesignBoardCard({
+  board,
+  projectId,
+  theme,
+  folderName,
+  activeTag,
+  availableTags = [],
+  onSelectTag,
+  canEdit,
+  canManageOwnership,
+  teams = [],
+  folderOptions = [],
+  onPatchBoard,
+  onDragStartItem,
+  onDragEndItem,
+}: {
+  board: DesignBoardEntry;
+  projectId: string;
+  theme: DesignTheme;
+  folderName?: string;
+  activeTag?: string;
+  availableTags?: string[];
+  onSelectTag?: (tag: string) => void;
+  canEdit?: boolean;
+  canManageOwnership?: boolean;
+  teams?: DesignTeamGroup[];
+  folderOptions?: Array<{ key: string; name: string; scope?: DesignModuleRef }>;
+  onPatchBoard?: (boardId: string, patch: BoardMetaPatch) => void | boolean | Promise<void | boolean>;
+  onDragStartItem?: (item: DraggedDesignItem, event: ReactDragEvent<HTMLElement>) => void;
+  onDragEndItem?: () => void;
+}) {
+  const [tagDraft, setTagDraft] = useState('');
+  const [optimisticTags, setOptimisticTags] = useState<string[] | null>(null);
+  const serverTagsRef = useRef<string[]>(board.tags ?? []);
+  const latestTagsRef = useRef<string[]>(board.tags ?? []);
+  const inFlightTagPatchesRef = useRef(0);
+  const tagPatchQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const serverTagsKey = (board.tags ?? []).join('\u0000');
+
+  useEffect(() => {
+    const incoming = board.tags ?? [];
+    serverTagsRef.current = incoming;
+    if (inFlightTagPatchesRef.current === 0) {
+      latestTagsRef.current = incoming;
+      setOptimisticTags(null);
+    }
+  }, [board.id, board.revision, serverTagsKey]);
+
   const boardHref = '/design?' + new URLSearchParams({ project: projectId, board: board.id });
   const isTeam = effectiveBoardVisibility(board) === 'team';
   const isAgentDraft = !isTeam && isAgentAuthoredBoard(board);
+  const latestVer = board.versions?.at(-1);
+  const boardTags = optimisticTags ?? (board.tags ?? []);
+  const normalizedActiveTag = activeTag ? normalizeBoardTagToken(activeTag).toLowerCase() : '';
+  const atTagLimit = boardTags.length >= MAX_BOARD_TAGS;
   const visLabel = isTeam
     ? (board.teamLabel ? `团队 · ${board.teamLabel}` : '团队共享')
     : isAgentDraft
       ? '智能体草稿'
       : '个人画板';
+  const allowDrag = Boolean(canEdit && onPatchBoard);
+  const candidateTags = (() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const t of [...boardTags, ...availableTags.slice(0, 8)]) {
+      const k = t.toLowerCase();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(t);
+    }
+    return out;
+  })();
+
+  const enqueueTagsPatch = (next: string[]) => {
+    if (!onPatchBoard) return;
+    latestTagsRef.current = next;
+    setOptimisticTags(next);
+    inFlightTagPatchesRef.current += 1;
+    tagPatchQueueRef.current = tagPatchQueueRef.current
+      .then(async () => {
+        const res = await onPatchBoard(board.id, { tags: next });
+        if (res === false && inFlightTagPatchesRef.current === 1) {
+          latestTagsRef.current = serverTagsRef.current;
+          setOptimisticTags(null);
+        }
+      })
+      .catch(() => {
+        if (inFlightTagPatchesRef.current === 1) {
+          latestTagsRef.current = serverTagsRef.current;
+          setOptimisticTags(null);
+        }
+      })
+      .finally(() => {
+        inFlightTagPatchesRef.current = Math.max(0, inFlightTagPatchesRef.current - 1);
+      });
+  };
+
+  const toggleTag = (tag: string) => {
+    if (!onPatchBoard) return;
+    const current = latestTagsRef.current;
+    const exists = current.some(t => t.toLowerCase() === tag.toLowerCase());
+    if (!exists && current.length >= MAX_BOARD_TAGS) return;
+    const next = exists
+      ? current.filter(t => t.toLowerCase() !== tag.toLowerCase())
+      : [...current, tag];
+    enqueueTagsPatch(next);
+  };
+
+  const commitNewTag = () => {
+    if (!onPatchBoard) return;
+    const clean = tagDraft.trim().replace(/^#+/, '').trim().slice(0, 32);
+    if (!clean || /^board:/i.test(clean)) {
+      setTagDraft('');
+      return;
+    }
+    const current = latestTagsRef.current;
+    if (current.length >= MAX_BOARD_TAGS) return;
+    if (!current.some(t => t.toLowerCase() === clean.toLowerCase())) {
+      enqueueTagsPatch([...current, clean]);
+    }
+    setTagDraft('');
+  };
+
   return (
-    <SurfaceCard surfaceId={`board:${board.id}`} detailHref={boardHref} className="dw-design-card" data-kind="board" data-vis={isTeam ? 'team' : 'personal'} data-testid={`board-card-${board.id}`}>
+    <SurfaceCard
+      surfaceId={`board:${board.id}`}
+      detailHref={boardHref}
+      className="dw-design-card"
+      data-kind="board"
+      data-vis={isTeam ? 'team' : 'personal'}
+      data-testid={`board-card-${board.id}`}
+      draggable={allowDrag || undefined}
+      onDragStart={allowDrag ? event => onDragStartItem?.({ kind: 'board', id: board.id, title: board.title, currentFolder: folderName }, event) : undefined}
+      onDragEnd={allowDrag ? onDragEndItem : undefined}
+    >
       <div className="dw-thumb">
         <BoardMiniThumbnail board={board} theme={theme} />
         <Link className="dw-card-cover" to={boardHref} aria-label={'打开画板 ' + board.title} />
-        <span className="dw-card-new db-board-tag"><BoardCanvasGlyph size={11} />画板 · {board.frames.length} 屏</span>
+        <span className="dw-card-new db-board-tag">
+          <BoardCanvasGlyph size={11} />
+          画板 · {board.frames.length} 屏{latestVer ? ` · V${latestVer.version}` : ''}
+        </span>
       </div>
       <footer>
         <div className="dw-card-heading">
           <Link className="dw-card-title" to={boardHref} title={board.title}>{board.title}</Link>
+          {(canEdit || canManageOwnership) && onPatchBoard && (
+            <details className="db-card-menu" data-testid={`board-organize-menu-${board.id}`}>
+              <summary className="db-card-menu-btn" aria-label={`整理画板 ${board.title}`} title="管理团队空间、文件夹与 #标签">
+                <MoreHorizontal size={15} />
+              </summary>
+              <div className="db-card-menu-pop">
+                {(canManageOwnership || (isTeam && canEdit)) && !board.referencedByDesignId && !board.promotedDesignKey && (
+                  <>
+                    <div className="db-card-menu-group-label">可见性与团队空间</div>
+                    {canManageOwnership && (
+                      <button
+                        type="button"
+                        className="db-card-menu-item"
+                        data-testid={`board-move-personal-${board.id}`}
+                        data-active={!isTeam || undefined}
+                        aria-current={!isTeam || undefined}
+                        onClick={event => {
+                          const det = event.currentTarget.closest('details');
+                          if (det) det.open = false;
+                          void onPatchBoard(board.id, { visibility: 'personal', teamId: null, teamLabel: null });
+                        }}
+                      >
+                        <Lock size={13} />
+                        我的个人空间（仅自己可见）
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="db-card-menu-item"
+                      data-testid={`board-move-public-team-${board.id}`}
+                      data-active={(isTeam && !board.teamId) || undefined}
+                      aria-current={(isTeam && !board.teamId) || undefined}
+                      onClick={event => {
+                        const det = event.currentTarget.closest('details');
+                        if (det) det.open = false;
+                        void onPatchBoard(board.id, { visibility: 'team', teamId: null, teamLabel: null });
+                      }}
+                    >
+                      <Users size={13} />
+                      移入项目公共团队
+                    </button>
+                    {teams.map(team => (
+                      <button
+                        type="button"
+                        key={team.id}
+                        className="db-card-menu-item"
+                        data-testid={`board-move-team-${board.id}-${team.id}`}
+                        data-active={(isTeam && board.teamId === team.id) || undefined}
+                        aria-current={(isTeam && board.teamId === team.id) || undefined}
+                        onClick={event => {
+                          const det = event.currentTarget.closest('details');
+                          if (det) det.open = false;
+                          void onPatchBoard(board.id, { visibility: 'team', teamId: team.id, teamLabel: team.label });
+                        }}
+                      >
+                        <Users size={13} />
+                        移入团队 · {team.label}
+                      </button>
+                    ))}
+                  </>
+                )}
+                {canEdit && (
+                  <>
+                    <div className="db-card-menu-group-label">移动到文件夹</div>
+                    <button
+                      type="button"
+                      className="db-card-menu-item"
+                      data-testid={`board-move-root-${board.id}`}
+                      onClick={event => {
+                        const det = event.currentTarget.closest('details');
+                        if (det) det.open = false;
+                        void onPatchBoard(board.id, { group: null, scope: null });
+                      }}
+                    >
+                      <ArrowUpLeft size={13} />
+                      外层根目录（移出文件夹）
+                    </button>
+                    {folderOptions.map(opt => (
+                      <button
+                        type="button"
+                        key={opt.key}
+                        className="db-card-menu-item"
+                        onClick={event => {
+                          const det = event.currentTarget.closest('details');
+                          if (det) det.open = false;
+                          void onPatchBoard(board.id, {
+                            group: opt.scope ? opt.name : opt.name,
+                            scope: opt.scope ?? null,
+                          });
+                        }}
+                      >
+                        <Folder size={13} />
+                        {opt.name}
+                      </button>
+                    ))}
+                    <div className="db-card-menu-group-label">
+                      标签（#）{atTagLimit ? ` · 已满 ${MAX_BOARD_TAGS} 个` : ''}
+                    </div>
+                    {candidateTags.length > 0 && (
+                      <div className="db-card-menu-tags" role="group" aria-label="快捷切换标签">
+                        {candidateTags.map(t => {
+                          const selected = boardTags.some(cur => cur.toLowerCase() === t.toLowerCase());
+                          const blockedByCap = !selected && atTagLimit;
+                          return (
+                            <button
+                              type="button"
+                              key={t}
+                              className="db-tag-chip"
+                              data-active={selected || undefined}
+                              disabled={blockedByCap}
+                              title={blockedByCap ? `单张画板最多关联 ${MAX_BOARD_TAGS} 个标签` : undefined}
+                              onClick={() => toggleTag(t)}
+                            >
+                              #{t}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <div className="db-card-tag-adder">
+                      <input
+                        type="text"
+                        data-testid={`board-tag-input-${board.id}`}
+                        placeholder={atTagLimit ? `已达 ${MAX_BOARD_TAGS} 个标签上限` : '添加 #标签 回车'}
+                        disabled={atTagLimit}
+                        value={tagDraft}
+                        onChange={e => setTagDraft(e.target.value)}
+                        onKeyDown={e => {
+                          e.stopPropagation();
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            commitNewTag();
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="db-rail-head-action"
+                        data-testid={`board-tag-add-${board.id}`}
+                        aria-label="添加画板标签"
+                        disabled={atTagLimit}
+                        onClick={commitNewTag}
+                      >
+                        <Plus size={13} />
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </details>
+          )}
         </div>
         <div className="dw-card-meta">
-          <span className="db-board-status"><BoardCanvasGlyph size={12} />自由画板 · {board.frames.length} 屏</span>
+          <span className="db-card-meta-lead">
+            <span className="db-vis-pill" data-vis={isTeam ? 'team' : 'personal'} data-testid={`board-vis-pill-${board.id}`}>
+              {isTeam ? <Users size={11} /> : <Lock size={11} />}
+              {visLabel}
+            </span>
+            {folderName && folderName !== '未分组' && (
+              <span className="db-folder-chip" title={`所属文件夹：${folderName}`}>
+                <Folder size={11} />
+                {folderName}
+              </span>
+            )}
+          </span>
           {board.referencedByDesignId ? (
             <Link
               className="db-ref-inline"
@@ -435,39 +1059,115 @@ function DesignBoardCard({ board, projectId, theme }: { board: DesignBoardEntry;
               <Link2 size={11} />被 {board.referencedByDesignId} 引用
             </Link>
           ) : (
-            <span className="db-vis-pill" data-vis={isTeam ? 'team' : 'personal'} data-testid={`board-vis-pill-${board.id}`}>
-              {isTeam ? <Users size={11} /> : <Lock size={11} />}
-              {visLabel}
-            </span>
+            <time className="db-board-meta-time" dateTime={board.updatedAt}>{designDate(board.updatedAt)}</time>
           )}
         </div>
+        {boardTags.length > 0 && (
+          <div className="db-card-tags-row" data-testid={`board-tags-${board.id}`}>
+            {boardTags.slice(0, 3).map(t => {
+              const cleanT = normalizeBoardTagToken(t);
+              const isTagActive = Boolean(normalizedActiveTag && normalizedActiveTag === cleanT.toLowerCase());
+              return (
+                <button
+                  type="button"
+                  key={t}
+                  className="db-tag-chip"
+                  data-active={isTagActive || undefined}
+                  onClick={() => onSelectTag?.(isTagActive ? '' : cleanT)}
+                  title={`按标签 #${cleanT} 筛选`}
+                >
+                  #{cleanT}
+                </button>
+              );
+            })}
+            {boardTags.length > 3 && <span className="db-tag-more">+{boardTags.length - 3}</span>}
+          </div>
+        )}
         <div className="dw-card-provenance">
           <span className="dw-card-person" title={board.ownerLabel ?? board.author.label}>{(board.ownerLabel ?? board.author.label).slice(0, 1)}</span>
           <code>{board.id}</code>
           <small className="dw-card-framework">{board.deviceHint}</small>
-          {!board.referencedByDesignId && <time className="db-board-meta-time" dateTime={board.updatedAt}>{designDate(board.updatedAt)}</time>}
+          <time className="db-board-meta-time" dateTime={board.updatedAt}>{designDate(board.updatedAt)}</time>
         </div>
       </footer>
     </SurfaceCard>
   );
 }
 
-export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', query, onChange, mode, viewer, frameworkList, onFramework, onReview, onLarge, headerActions, command, onOpenTutorial }: {
+const frameworkDrawer = cardSnapshot<string>();
+
+export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', query, onChange, mode, viewer, frameworkList, onFramework, onReview, onLarge, headerActions, command, onPatchBoard, onOpenTutorial }: {
   workspace: DesignWorkspace;
   boards?: DesignBoardEntry[];
   kindFilter?: LibraryKindFilter;
-  query: LibraryQuery; onChange: (fields: Record<string, string>) => void;
+  query: LibraryQuery; onChange: (fields: Record<string, string>, replace?: boolean) => void;
   mode: 'cards' | 'list'; viewer: DesignViewerState; frameworkList: boolean;
   onFramework: (id: string, tab?: (typeof frameworkTabs)[number]) => void;
   onReview: (entry: DesignEntry, comment: DesignComment, version: DesignVersion) => void; onLarge: CardProps['onLarge'];
   headerActions?: ReactNode;
   command?: DesignCommand;
+  onPatchBoard?: (boardId: string, patch: BoardMetaPatch) => void | boolean | Promise<void | boolean>;
   onOpenTutorial?: () => void;
 }) {
   const theme = usePageTheme();
   const { frameworks, permissions, projectId } = workspace;
   const systems = workspace.systems ?? [];
   const requirements = workspace.requirements ?? [];
+  const org = workspace.libraryOrganization;
+  const folderAliases = org?.folderAliases ?? {};
+  const canHumanOrganize = Boolean(
+    permissions.human !== false &&
+      (permissions.write || permissions.steward) &&
+      (command || onPatchBoard),
+  );
+
+  const [expandAllPersonal, setExpandAllPersonal] = useState(false);
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [renamingFolderKey, setRenamingFolderKey] = useState<string | null>(null);
+  const [renameFolderDraft, setRenameFolderDraft] = useState('');
+  const [creatingTeam, setCreatingTeam] = useState(false);
+  const [newTeamLabel, setNewTeamLabel] = useState('');
+  const [renamingTeamId, setRenamingTeamId] = useState<string | null>(null);
+  const [renameTeamDraft, setRenameTeamDraft] = useState('');
+  const [showAllFolders, setShowAllFolders] = useState(false);
+  const [showAllTags, setShowAllTags] = useState(false);
+  const [mobileRailExpanded, setMobileRailExpanded] = useState(false);
+  const [draggingItem, setDraggingItem] = useState<DraggedDesignItem | null>(null);
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+
+  const actorForBoard = {
+    id: permissions.actorId,
+    ownerUserId: permissions.ownerUserId,
+    kind: permissions.human !== false ? ('human' as const) : ('agent' as const),
+    steward: permissions.steward,
+    permissions: ['read', ...(permissions.write ? ['write'] : [])],
+  };
+
+  // 合并已登记团队与画板上已使用的团队标签，让用户可以一键切换或拖入任一团队
+  const allTeams: DesignTeamGroup[] = (() => {
+    const map = new Map<string, DesignTeamGroup>();
+    for (const t of org?.teams ?? []) {
+      map.set(t.id, t);
+    }
+    for (const b of boards) {
+      if (b.teamId && !map.has(b.teamId)) {
+        map.set(b.teamId, { id: b.teamId, label: b.teamLabel || b.teamId });
+      }
+    }
+    return [...map.values()];
+  })();
+
+  const resolveMappedGroupName = (rawGroup: string | undefined | null): string => {
+    if (rawGroup === null || rawGroup === undefined) return '未分组';
+    const trimmed = rawGroup.trim();
+    if (!trimmed || trimmed === '未分组') return '未分组';
+    if (Object.hasOwn(folderAliases, trimmed)) {
+      const target = folderAliases[trimmed];
+      return target && target !== '未分组' ? target : '未分组';
+    }
+    return trimmed;
+  };
   const exampleVersions = new Set(frameworks.flatMap(row => row.versions.flatMap(revision => {
     const example = charterOf(revision)?.example;
     return example ? [example.designId + '/' + example.version] : [];
@@ -479,35 +1179,74 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const system = systems.find(row => row.id === query.system);
   const module = system?.modules.find(row => row.id === query.module);
   const systemModules = systems.flatMap(owner => owner.modules.map(row => ({ owner, module: row })));
-  const tags = [...new Set(drafts.flatMap(row => latestDesign(row).tags).filter(t => !/^board:/i.test(t)))].sort();
   const scopeMatches = (ref?: DesignModuleRef) => (!query.system || ref?.systemId === query.system)
     && (!query.module || ref?.moduleId === query.module);
   const inScope = (entry: DesignEntry) => scopeMatches(entry.scope) || entry.scope?.related?.some(scopeMatches);
   const boardInScope = (board: DesignBoardEntry) => scopeMatches(board.scope) || board.scope?.related?.some(scopeMatches);
+  const scopedBoards = boards.filter(boardInScope);
+  const tagFreq = new Map<string, { tag: string; count: number }>();
+  const accumulateItemTags = (rawTags: readonly string[]) => {
+    const seenOnItem = new Set<string>();
+    for (const raw of rawTags) {
+      const cleaned = raw.trim().replace(/^#+/, '').trim();
+      if (!cleaned || /^board:/i.test(cleaned)) continue;
+      const lower = cleaned.toLowerCase();
+      if (seenOnItem.has(lower)) continue;
+      seenOnItem.add(lower);
+      const prev = tagFreq.get(lower);
+      if (prev) prev.count += 1;
+      else tagFreq.set(lower, { tag: cleaned, count: 1 });
+    }
+  };
+  for (const row of drafts.filter(inScope)) {
+    accumulateItemTags(latestDesign(row).tags);
+  }
+  for (const board of scopedBoards) {
+    accumulateItemTags(board.tags ?? []);
+  }
+  const tagStats = [...tagFreq.values()].sort(
+    (a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'zh-CN'),
+  );
+  const tags = tagStats.map(item => item.tag);
+  const activeTagLower = query.tag.trim().replace(/^#+/, '').trim().toLowerCase();
+  const itemMatchesActiveTag = (rawTags: readonly string[]) =>
+    !activeTagLower ||
+    rawTags.some(t => t.trim().replace(/^#+/, '').trim().toLowerCase() === activeTagLower);
   const tasks = new Map<string, CardTask>();
   for (const entry of drafts) {
     const head = latestDesign(entry);
     const href = draftHref(entry);
-    const canManage = permissions.steward || head.publisher.id === permissions.actorId;
-    const review = permissions.review ? openReviews(entry).find(row => permissions.steward || row.comment.author.id === permissions.actorId) : undefined;
-    const canReview = entry.reviewRequested && permissions.review && (!entry.reviewers?.length || entry.reviewers.some(row => row.id === permissions.actorId));
+    // 能管理整个项目不等于每份稿件的处理人。失败项仍可从状态筛选和验收页查看。
+    const canManage = !permissions.human && head.publisher.id === permissions.actorId;
+    const review = permissions.review ? openReviews(entry).find(row => row.comment.author.id === permissions.actorId) : undefined;
+    const canReview = entry.reviewRequested && permissions.review && entry.reviewers?.some(row => row.id === permissions.actorId);
     const failed = canManage ? failedBaseline(entry) : undefined;
-    if (entry.control?.mine && entry.control.state === 'waiting') tasks.set(entry.id, { label: '收到，开始做', href });
+    if (entry.control?.mine && entry.control.state === 'waiting' && entry.control.control?.holder.id === permissions.actorId) tasks.set(entry.id, { label: '收到，开始做', href });
     else if (review) tasks.set(entry.id, { label: '核对评审回复', open: () => onReview(entry, review.comment, review.version) });
     else if (canReview) tasks.set(entry.id, { label: '评审 V' + head.version, href });
     else if (failed !== undefined) tasks.set(entry.id, { label: `V${failed} 未通过`, href: href + '&tab=accept&version=' + failed });
   }
   const attention = (entry: DesignEntry) => tasks.has(entry.id);
-  const groupOf = (entry: DesignEntry) => latestDesign(entry).group ?? '未分组';
+  const groupOf = (entry: DesignEntry) =>
+    entry.groupOverride === null
+      ? '未分组'
+      : resolveMappedGroupName(entry.groupOverride ?? latestDesign(entry).group);
   const folderOf = (entry: DesignEntry) => entry.scope ? scopeKey(entry.scope) : groupOf(entry);
-  const boardFolderOf = (board: DesignBoardEntry) => board.scope ? scopeKey(board.scope) : (board.group ?? '未分组');
-  const folders = new Map<string, { name: string; entries: DesignEntry[]; boards: DesignBoardEntry[]; scope?: DesignModuleRef }>();
+  const boardGroupOf = (board: DesignBoardEntry) => resolveMappedGroupName(board.group);
+  const boardFolderOf = (board: DesignBoardEntry) => board.scope ? scopeKey(board.scope) : boardGroupOf(board);
+  const folders = new Map<string, { name: string; entries: DesignEntry[]; boards: DesignBoardEntry[]; scope?: DesignModuleRef; isCustom?: boolean }>();
   for (const { owner, module: child } of systemModules) {
     const ref = { systemId: owner.id, moduleId: child.id };
     if (scopeMatches(ref)) folders.set(scopeKey(ref), { name: child.name, entries: [], boards: [], scope: ref });
   }
+  for (const customFolderName of org?.folders ?? []) {
+    if (customFolderName && customFolderName !== '未分组' && !folders.has(customFolderName)) {
+      folders.set(customFolderName, { name: customFolderName, entries: [], boards: [], isCustom: true });
+    }
+  }
   for (const row of drafts.filter(inScope)) {
     const key = folderOf(row);
+    if (key === '未分组' && entryWasMovedToRoot(row, folderAliases)) continue;
     const folder = folders.get(key);
     if (folder) folder.entries.push(row);
     else if (!row.scope) folders.set(key, { name: key, entries: [row], boards: [] });
@@ -516,19 +1255,37 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   for (const board of boards.filter(boardInScope)) {
     if (effectiveBoardVisibility(board) !== 'team') continue;
     const key = boardFolderOf(board);
+    if (key === '未分组') continue;
     const folder = folders.get(key);
     if (folder) folder.boards.push(board);
-    else folders.set(key, { name: board.group ?? key, entries: [], boards: [board], scope: board.scope });
+    else folders.set(key, { name: boardGroupOf(board), entries: [], boards: [board], scope: board.scope });
   }
-  const requirementFolder = (brief: typeof requirements[number]) => brief.scope ? scopeKey(brief.scope) : legacyRequirementGroup(brief, drafts);
+  const requirementFolder = (brief: typeof requirements[number]) =>
+    brief.scope ? scopeKey(brief.scope) : resolveMappedGroupName(legacyRequirementGroup(brief, drafts));
   for (const brief of requirements) {
     if (brief.scope || !scopeMatches(brief.scope)) continue;
     const key = requirementFolder(brief);
-    if (!folders.has(key)) folders.set(key, { name: key, entries: [], boards: [] });
+    if (key !== '未分组' && !folders.has(key)) folders.set(key, { name: key, entries: [], boards: [] });
   }
   const scoped = drafts.filter(inScope);
+  const activeTeamFilter = (query.team ?? '').trim();
+  const isAllFlatView = query.view === 'all';
+  const teamBoardIdSet =
+    activeTeamFilter && activeTeamFilter !== 'personal' && activeTeamFilter !== 'public-team'
+      ? new Set(
+          scopedBoards
+            .filter(b => effectiveBoardVisibility(b) === 'team' && b.teamId === activeTeamFilter)
+            .map(b => b.id.toUpperCase()),
+        )
+      : null;
+
   const selectedDesigns = scoped.filter(row => {
+    if (activeTeamFilter === 'personal') return false;
     const head = latestDesign(row);
+    if (teamBoardIdSet) {
+      const refId = sourceBoardIdOfVersion(head.note, head.tags);
+      if (!refId || !teamBoardIdSet.has(refId.toUpperCase())) return false;
+    }
     const state = designStatus(row);
     const matchesStatus = query.status === 'attention' ? attention(row)
       : query.status === 'active' ? Boolean(row.pullRequest && state !== 'review' && state !== 'passed')
@@ -536,15 +1293,25 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
       : query.status === 'signed' ? state === 'passed'
       : !query.status || query.status === 'all' || state === query.status;
     return matchesStatus && (!query.group || groupOf(row) === query.group || folderOf(row) === query.group)
-      && (!query.tag || head.tags.includes(query.tag)) && (!query.framework || head.framework === query.framework)
+      && itemMatchesActiveTag(head.tags) && (!query.framework || head.framework === query.framework)
       && normalize([head.title, row.id, groupOf(row), folders.get(folderOf(row))?.name, ...head.tags,
         row.pullRequest ? 'PR #' + row.pullRequest : ''].join(' ')).includes(normalize(query.search.trim()));
   });
-  const selectedBoards = boards.filter(boardInScope).filter(board => {
+  const selectedBoards = scopedBoards.filter(board => {
     if (query.status && query.status !== 'all') return false;
-    if (query.tag || query.framework) return false;
-    const matchesGroup = !query.group || (board.group ?? '未分组') === query.group || boardFolderOf(board) === query.group;
-    return matchesGroup && normalize([board.title, board.id, board.group, board.deviceHint, ...board.frames.map(f => f.title)].join(' '))
+    if (query.framework) return false;
+    if (!itemMatchesActiveTag(board.tags ?? [])) return false;
+    if (activeTeamFilter === 'personal') {
+      if (!(effectiveBoardVisibility(board) === 'personal' && isBoardOwnedByActor(board, permissions.actorId, permissions.ownerUserId))) {
+        return false;
+      }
+    } else if (activeTeamFilter === 'public-team') {
+      if (effectiveBoardVisibility(board) !== 'team') return false;
+    } else if (activeTeamFilter) {
+      if (effectiveBoardVisibility(board) !== 'team' || board.teamId !== activeTeamFilter) return false;
+    }
+    const matchesGroup = !query.group || boardGroupOf(board) === query.group || boardFolderOf(board) === query.group;
+    return matchesGroup && normalize([board.title, board.id, boardGroupOf(board), board.teamLabel, board.deviceHint, ...(board.tags ?? []), ...board.frames.map(f => f.title)].join(' '))
       .includes(normalize(query.search.trim()));
   });
 
@@ -572,18 +1339,36 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
 
   const pending = showDesigns ? selected.filter(attention) : [];
   const recentDesigns = showDesigns ? selected.filter(row => !attention(row)) : [];
-  // 共享主页「最近更新」仅混排团队共享画板（effectiveBoardVisibility === 'team'），个人草稿不干扰团队成员
-  const sharedRecentBoards = visibleBoards.filter(b => effectiveBoardVisibility(b) === 'team');
+  // 主页「最近更新」按时间倒序呈现本人可见的最新个人画板、团队共享画板与设计稿，确保最新面板永远排在第一眼位置，无需去文件夹翻找
+  const myOrTeamRecentBoards = visibleBoards.filter(
+    b =>
+      effectiveBoardVisibility(b) === 'team' ||
+      isBoardOwnedByActor(b, permissions.actorId, permissions.ownerUserId),
+  );
   const mixedRecent: Array<{ kind: 'design'; at: string; entry: DesignEntry } | { kind: 'board'; at: string; board: DesignBoardEntry }> = [
     ...recentDesigns.map(entry => ({ kind: 'design' as const, at: latestDesign(entry).createdAt, entry })),
-    ...sharedRecentBoards.map(board => ({ kind: 'board' as const, at: board.updatedAt, board })),
-  ].sort((a, b) => b.at.localeCompare(a.at)).slice(0, hasAnyBoards ? 6 : 4);
+    ...myOrTeamRecentBoards.map(board => ({ kind: 'board' as const, at: board.updatedAt, board })),
+  ].sort((a, b) => b.at.localeCompare(a.at)).slice(0, visibleBoards.length > 0 ? 6 : 4);
+
+  // 「全部平铺」统一时间流：跨所有文件夹与空间平铺，支持直接全局搜索
+  const allFlatItems: Array<{ kind: 'design'; at: string; entry: DesignEntry } | { kind: 'board'; at: string; board: DesignBoardEntry }> = [
+    ...selected.map(entry => ({ kind: 'design' as const, at: latestDesign(entry).createdAt, entry })),
+    ...visibleBoards.map(board => ({ kind: 'board' as const, at: board.updatedAt, board })),
+  ].sort((a, b) => b.at.localeCompare(a.at));
 
   const awaitingDraft = (row: typeof requirements[number]) => !drafts.some(entry => entry.designKey === row.designKey);
-  const pendingBriefs = showDesigns && permissions.write ? requirements.filter(row => scopeMatches(row.scope) && awaitingDraft(row)
-    && (!row.assignee || row.assignee.id === permissions.actorId)) : [];
+  const openBriefs = showDesigns ? requirements.filter(row => scopeMatches(row.scope) && awaitingDraft(row)
+    && (!query.group || requirementFolder(row) === query.group)) : [];
+  const matchesBrief = (row: typeof requirements[number]) => !query.tag && !query.framework
+    && normalize([row.title, row.designKey, requirementFolder(row)].join(' ')).includes(normalize(query.search.trim()));
+  const myBriefs = permissions.write ? openBriefs.filter(row => row.assignee && row.assignee.id === permissions.actorId) : [];
+  const pendingBriefs = myBriefs.filter(matchesBrief);
+  const unassigned = openBriefs.filter(row => !row.assignee);
+  const teamBriefs = unassigned.filter(matchesBrief);
+  const attentionOnly = showDesigns && query.status === 'attention';
+  const teamOnly = showDesigns && query.status === 'unassigned';
   const pendingTotal = pending.length + pendingBriefs.length;
-  const home = kindFilter !== 'board' && !query.search.trim() && (!query.status || query.status === 'all') && !query.group && !query.tag && !query.framework && !query.module;
+  const home = !isAllFlatView && !activeTeamFilter && kindFilter !== 'board' && !query.search.trim() && (!query.status || query.status === 'all') && !query.group && !query.tag && !query.framework && !query.module;
   const statusGroups = query.module || query.group;
   const sections = new Map<string, DesignEntry[]>();
   for (const row of selected) {
@@ -601,51 +1386,339 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     system: scope?.systemId ?? query.system, module: scope?.moduleId ?? '', view: '' });
   const folderTitle = (key: string) => folders.get(key)?.name ?? key;
   const folderRequirements = (key: string) => requirements.filter(row => requirementFolder(row) === key);
-  const populatedFolders = [...folders].filter(([key, row]) => row.entries.length || row.boards.length || folderRequirements(key).length);
+  const folderBriefs = statusGroups && showDesigns
+    ? folderRequirements(module && system ? scopeKey({ systemId: system.id, moduleId: module.id }) : query.group)
+    : [];
+  const populatedFolders = [...folders].filter(
+    ([key, row]) =>
+      row.isCustom || row.entries.length || row.boards.length || folderRequirements(key).length,
+  );
+  const folderOptions = populatedFolders.map(([key, row]) => ({ key, name: row.name, scope: row.scope }));
   const layout = mode === 'cards' ? 'dw-card-grid' : 'dw-list';
-  const renderCard = (entry: DesignEntry) => <DesignCard key={entry.id} entry={entry} workspace={workspace}
-    theme={theme} viewer={viewer} href={draftHref(entry)} onLarge={onLarge} task={tasks.get(entry.id)} showKindBadge={hasAnyBoards} />;
+
+  const handleDragStartItem = (item: DraggedDesignItem, event: ReactDragEvent<HTMLElement>) => {
+    setDraggingItem(item);
+    try {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('application/x-cds-design-item', JSON.stringify(item));
+      event.dataTransfer.setData('text/plain', `${item.kind}:${item.id}`);
+    } catch {
+      /* synthetic drag events in jsdom may omit full DataTransfer */
+    }
+  };
+
+  const readDroppedItem = (event: ReactDragEvent<HTMLElement>): DraggedDesignItem | null => {
+    if (draggingItem) return draggingItem;
+    try {
+      const raw = event.dataTransfer?.getData('application/x-cds-design-item');
+      if (raw) return JSON.parse(raw) as DraggedDesignItem;
+    } catch {
+      /* ignore malformed payload */
+    }
+    return null;
+  };
+
+  const handleMoveDesignFolder = (designId: string, targetGroup: string | null, targetScope?: DesignModuleRef | null) => {
+    if (!command) return;
+    void command('design.folder.move', {
+      designId,
+      ...(targetScope ? { scope: targetScope } : { group: targetGroup }),
+    });
+  };
+
+  const handleDropOnFolder = (folderKey: string, folderName: string, folderScope?: DesignModuleRef) => (event: ReactDragEvent<HTMLElement>) => {
+    event.preventDefault();
+    setDropTargetId(null);
+    const item = readDroppedItem(event);
+    setDraggingItem(null);
+    if (!item) return;
+    if (item.kind === 'board' && onPatchBoard) {
+      void onPatchBoard(item.id, {
+        group: folderName,
+        scope: folderScope ?? null,
+      });
+    } else if (item.kind === 'design') {
+      handleMoveDesignFolder(item.id, folderScope ? null : folderName, folderScope ?? null);
+    }
+    void folderKey;
+  };
+
+  const handleDropOnOuterRoot = (event: ReactDragEvent<HTMLElement>) => {
+    event.preventDefault();
+    setDropTargetId(null);
+    const item = readDroppedItem(event);
+    setDraggingItem(null);
+    if (!item) return;
+    if (item.kind === 'board' && onPatchBoard) {
+      void onPatchBoard(item.id, { group: null, scope: null });
+    } else if (item.kind === 'design') {
+      handleMoveDesignFolder(item.id, null, null);
+    }
+  };
+
+  const handleDropOnSpace = (targetSpace: 'personal' | 'public-team' | DesignTeamGroup) => (event: ReactDragEvent<HTMLElement>) => {
+    event.preventDefault();
+    setDropTargetId(null);
+    const item = readDroppedItem(event);
+    setDraggingItem(null);
+    if (!item || item.kind !== 'board' || !onPatchBoard) return;
+    if (targetSpace === 'personal') {
+      void onPatchBoard(item.id, { visibility: 'personal', teamId: null, teamLabel: null });
+    } else if (targetSpace === 'public-team') {
+      void onPatchBoard(item.id, { visibility: 'team', teamId: null, teamLabel: null });
+    } else {
+      void onPatchBoard(item.id, { visibility: 'team', teamId: targetSpace.id, teamLabel: targetSpace.label });
+    }
+  };
+
+  const submitCreateFolder = async () => {
+    const trimmed = newFolderName.trim();
+    if (!trimmed || !command) return;
+    const ok = await command('folder.create', { name: trimmed });
+    if (ok) {
+      setNewFolderName('');
+      setCreatingFolder(false);
+    }
+  };
+
+  const submitRenameFolder = async (fromName: string) => {
+    const trimmed = renameFolderDraft.trim();
+    if (!trimmed || trimmed === fromName || !command) {
+      setRenamingFolderKey(null);
+      return;
+    }
+    const ok = await command('folder.rename', { fromGroup: fromName, toGroup: trimmed });
+    if (ok) {
+      setRenamingFolderKey(null);
+      setRenameFolderDraft('');
+      if (query.group === fromName) {
+        onChange({ group: trimmed });
+      }
+    }
+  };
+
+  const submitDissolveFolder = async (folderName: string) => {
+    if (!command) return;
+    const ok = await command('folder.dissolve', { group: folderName });
+    if (ok && query.group === folderName) {
+      onChange({ group: '' });
+    }
+  };
+
+  const submitCreateTeam = async () => {
+    const trimmed = newTeamLabel.trim();
+    if (!trimmed || !command) return;
+    const ok = await command('team.create', { label: trimmed });
+    if (ok) {
+      setNewTeamLabel('');
+      setCreatingTeam(false);
+    }
+  };
+
+  const submitRenameTeam = async (teamId: string, currentLabel: string) => {
+    const trimmed = renameTeamDraft.trim();
+    if (!trimmed || trimmed === currentLabel || !command) {
+      setRenamingTeamId(null);
+      return;
+    }
+    const ok = await command('team.rename', { teamId, label: trimmed });
+    if (ok) {
+      setRenamingTeamId(null);
+      setRenameTeamDraft('');
+    }
+  };
+
+  const submitDeleteTeam = async (teamId: string) => {
+    if (!command) return;
+    const ok = await command('team.delete', { teamId });
+    if (ok && activeTeamFilter === teamId) {
+      onChange({ team: '' });
+    }
+  };
+
+  const renderCard = (entry: DesignEntry) => {
+    const fName = folderTitle(folderOf(entry));
+    return (
+      <DesignCard
+        key={entry.id}
+        entry={entry}
+        workspace={workspace}
+        theme={theme}
+        viewer={viewer}
+        href={draftHref(entry)}
+        onLarge={onLarge}
+        task={tasks.get(entry.id)}
+        showKindBadge={hasAnyBoards}
+        folderName={isAllFlatView || Boolean(query.search.trim()) ? fName : undefined}
+        activeTag={query.tag}
+        onSelectTag={nextTag => onChange({ tag: nextTag })}
+        canOrganize={canHumanOrganize}
+        folderOptions={folderOptions}
+        onMoveDesignFolder={handleMoveDesignFolder}
+        onDragStartItem={handleDragStartItem}
+        onDragEndItem={() => {
+          setDraggingItem(null);
+          setDropTargetId(null);
+        }}
+      />
+    );
+  };
+  const renderBoardCard = (board: DesignBoardEntry) => {
+    const fName = folderTitle(boardFolderOf(board));
+    return (
+      <DesignBoardCard
+        key={board.id}
+        board={board}
+        projectId={projectId}
+        theme={theme}
+        folderName={isAllFlatView || Boolean(query.search.trim()) ? fName : undefined}
+        activeTag={query.tag}
+        availableTags={tags}
+        onSelectTag={nextTag => onChange({ tag: nextTag })}
+        canEdit={canActorMutateBoard(board, actorForBoard)}
+        canManageOwnership={canActorManageBoardOwnership(board, actorForBoard)}
+        teams={allTeams}
+        folderOptions={folderOptions}
+        onPatchBoard={onPatchBoard}
+        onDragStartItem={handleDragStartItem}
+        onDragEndItem={() => {
+          setDraggingItem(null);
+          setDropTargetId(null);
+        }}
+      />
+    );
+  };
   const cardGrid = (rows: DesignEntry[]) => <div className={layout}>{rows.map(renderCard)}</div>;
   const filters = [
     ['status', query.status && query.status !== 'all' ? libraryStatuses.find(([id]) => id === query.status)?.[1] ?? legacyStatuses[query.status] : ''],
     ['tag', query.tag && '#' + query.tag],
     ['framework', query.framework && (frameworks.find(row => row.id === query.framework)?.versions.at(-1)?.title ?? query.framework)],
+    ['team', activeTeamFilter ? (activeTeamFilter === 'personal' ? '我的个人空间' : activeTeamFilter === 'public-team' ? '团队共享' : `团队 · ${allTeams.find(t => t.id === activeTeamFilter)?.label ?? activeTeamFilter}`) : ''],
   ].filter(([, label]) => label);
   const visibleFrameworkIds = new Set(system ? [system.framework, ...system.modules.filter(row => !module || row.id === module.id).map(row => row.framework),
     ...scoped.map(row => latestDesign(row).framework)] : frameworks.map(row => row.id));
   const visibleFrameworks = frameworks.filter(row => visibleFrameworkIds.has(row.id));
-  const [frameworksOpen, setFrameworksOpen] = useState(false);
+  const previousDrawer = frameworkDrawer.usePrevious();
+  const [frameworksOpen, setFrameworksOpen] = useState(previousDrawer === workspace.projectId);
+  frameworkDrawer.useRemember(frameworksOpen ? workspace.projectId : undefined);
   const frameworkTiles = (surface: 'drawer' | 'page' | 'tile') => visibleFrameworks.map(row => {
     const latest = row.versions.at(-1)!;
     const charter = charterOf(latest);
     const used = frameworkUses(row.id, drafts);
     const adopted = adoptedFrameworkVersion(row);
     const outdated = adopted === undefined ? 0 : used.filter(({ binding }) => binding.frameworkVersion !== undefined && binding.frameworkVersion < adopted).length;
-    if (surface !== 'tile') return <button type="button" key={row.id} className="dw-surface dw-framework-card dw-fwc" data-framework={row.id}
+    if (surface !== 'tile') return <SurfaceCard asChild key={row.id} surfaceId={`framework:${row.id}:${surface}`}><button type="button" className="dw-surface dw-framework-card dw-fwc" data-framework={row.id}
       title={charter?.intent} onClick={() => onFramework(row.id)}>
-      <span className="dw-fwc-preview"><FrameworkPreview material={latest.material} /></span>
+      <span className="dw-fwc-preview"><FrameworkPreview material={latest.material} ruleCount={latest.libraryRuleCount} /></span>
       <span className="dw-fwc-info">
         <strong>{latest.title}</strong>
         <span className="dw-fwc-meta"><FrameworkStatus revision={latest} /><code>{row.id} v{latest.version}</code>
           <em>{used.length} 份稿件{outdated ? ` · ${outdated} 份可升级` : ''}</em></span>
       </span>
-    </button>;
-    return <button type="button" key={row.id} className="dw-surface dw-fw-tile" onClick={() => onFramework(row.id)}>
+    </button></SurfaceCard>;
+    return <SurfaceCard asChild key={row.id} surfaceId={`framework:${row.id}:${surface}`}><button type="button" className="dw-surface dw-fw-tile" onClick={() => onFramework(row.id)}>
       <span className="dw-row"><FrameworkBadge id={row.id} version={latest.version} compact /><FrameworkStatus revision={latest} /></span>
       <strong>{latest.title}</strong>
       <small>{charter?.intent ?? '还没有写设计初衷'}</small><small>{used.length} 份稿件在用</small>
-    </button>;
+    </button></SurfaceCard>;
   });
 
   const totalDesignCount = selectedDesigns.length;
   const totalBoardCount = selectedBoards.length;
+  const allSpaceCount = scoped.length + scopedBoards.length;
+  const personalSpaceCount = scopedBoards.filter(
+    b => effectiveBoardVisibility(b) === 'personal' && isBoardOwnedByActor(b, permissions.actorId, permissions.ownerUserId),
+  ).length;
+  const publicTeamSpaceCount = scoped.length + scopedBoards.filter(b => effectiveBoardVisibility(b) === 'team').length;
+  const countForTeam = (teamId: string) => {
+    const tBoards = scopedBoards.filter(b => effectiveBoardVisibility(b) === 'team' && b.teamId === teamId);
+    const tIds = new Set(tBoards.map(b => b.id.toUpperCase()));
+    const linkedDesigns = scoped.filter(row => {
+      const refId = sourceBoardIdOfVersion(latestDesign(row).note, latestDesign(row).tags);
+      return Boolean(refId && tIds.has(refId.toUpperCase()));
+    });
+    return tBoards.length + linkedDesigns.length;
+  };
+  const VISIBLE_RAIL_FOLDERS = 8;
+  const visibleRailFolders = (() => {
+    if (showAllFolders || Boolean(draggingItem) || populatedFolders.length <= VISIBLE_RAIL_FOLDERS) {
+      return populatedFolders;
+    }
+    const head = populatedFolders.slice(0, VISIBLE_RAIL_FOLDERS);
+    const activeHit = populatedFolders.find(([key, folder]) =>
+      folder.scope
+        ? query.system === folder.scope.systemId && query.module === folder.scope.moduleId
+        : query.group === key,
+    );
+    if (activeHit && !head.some(([k]) => k === activeHit[0])) {
+      return [...head.slice(0, VISIBLE_RAIL_FOLDERS - 1), activeHit];
+    }
+    return head;
+  })();
+  const VISIBLE_RAIL_TAGS = 8;
+  const visibleTagStats = (() => {
+    if (showAllTags || tagStats.length <= VISIBLE_RAIL_TAGS) return tagStats;
+    const head = tagStats.slice(0, VISIBLE_RAIL_TAGS);
+    if (activeTagLower && !head.some(t => t.tag.toLowerCase() === activeTagLower)) {
+      const activeItem =
+        tagStats.find(t => t.tag.toLowerCase() === activeTagLower) ?? { tag: query.tag, count: 0 };
+      return [...head.slice(0, VISIBLE_RAIL_TAGS - 1), activeItem];
+    }
+    return head;
+  })();
+  const hasActiveRailFilter = Boolean(
+    activeTeamFilter ||
+      query.group ||
+      query.module ||
+      query.tag ||
+      query.search.trim() ||
+      (query.status && query.status !== 'all'),
+  );
+  const showLibraryRail = Boolean(
+    !frameworkList &&
+      !attentionOnly &&
+      !teamOnly &&
+      (selected.length + visibleBoards.length > 0 ||
+        hasAnyBoards ||
+        allTeams.length > 0 ||
+        isAllFlatView ||
+        hasActiveRailFilter),
+  );
+  const activeCustomTeam =
+    activeTeamFilter && activeTeamFilter !== 'personal' && activeTeamFilter !== 'public-team'
+      ? allTeams.find(t => t.id === activeTeamFilter) ?? { id: activeTeamFilter, label: activeTeamFilter }
+      : undefined;
+  const sevenDaysAgoIso = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
+  const recent7dCount =
+    selectedDesigns.filter(d => latestDesign(d).createdAt >= sevenDaysAgoIso).length +
+    selectedBoards.filter(b => b.updatedAt >= sevenDaysAgoIso).length;
+  const spaceContributors = [
+    ...new Set([
+      ...selectedBoards.map(b => (b.ownerLabel ?? b.author.label).trim()).filter(Boolean),
+      ...selectedDesigns.map(d => designPublisherLabel(latestDesign(d).publisher.label).trim()).filter(Boolean),
+    ]),
+  ];
+  const shownHomeDesignIds = new Set<string>([
+    ...pending.map(row => row.id),
+    ...mixedRecent.flatMap(item => (item.kind === 'design' ? [item.entry.id] : [])),
+  ]);
+  const shownHomeBoardIds = new Set<string>([
+    ...mixedRecent.flatMap(item => (item.kind === 'board' ? [item.board.id] : [])),
+    ...(kindFilter === 'all' ? (expandAllPersonal ? myPersonalBoards : myPersonalBoards.slice(0, 6)).map(b => b.id) : []),
+  ]);
+  const outerRootItems: Array<{ kind: 'design'; at: string; entry: DesignEntry } | { kind: 'board'; at: string; board: DesignBoardEntry }> = [
+    ...selected
+      .filter(row => !row.scope && entryWasMovedToRoot(row, folderAliases) && !shownHomeDesignIds.has(row.id))
+      .map(entry => ({ kind: 'design' as const, at: latestDesign(entry).createdAt, entry })),
+    ...visibleBoards
+      .filter(b => effectiveBoardVisibility(b) === 'team' && !b.scope && boardFolderOf(b) === '未分组' && !shownHomeBoardIds.has(b.id))
+      .map(board => ({ kind: 'board' as const, at: board.updatedAt, board })),
+  ].sort((a, b) => b.at.localeCompare(a.at));
 
   return <>
     <div className="dw-library-bar dw-row">
       <div className="dw-row dw-library-scope">
         <h1>{frameworkList ? '框架' : module?.name ?? (query.group ? folderTitle(query.group) : '设计')}</h1>
-        {!frameworkList && (module || query.group) && <button type="button" className="ep-text-button"
-          onClick={() => onChange({ group: '', module: '', view: '' })}>全部文件夹</button>}
         {systems.length > 0 && <select value={query.system} aria-label="所属系统" onChange={event => onChange({ system: event.target.value, module: '', group: '' })}>
           <option value="">全部系统</option>{systems.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
         </select>}
@@ -688,13 +1761,22 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
         </div>}
       </div>
       {!frameworkList && <div className="dw-tools dw-right">
-        <label className="dw-search"><Search /><input aria-label={hasAnyBoards ? '搜索稿件与画板' : '搜索稿件'} placeholder={hasAnyBoards ? '搜稿件、画板或 PR' : '搜名称、文件夹、编号或 PR'} value={query.search}
-          onChange={event => onChange({ q: event.target.value })} /></label>
+        <CompositionSearchInput
+          ariaLabel={hasAnyBoards ? '搜索稿件与画板' : '搜索稿件'}
+          placeholder={hasAnyBoards ? '搜稿件、画板或 PR' : '搜名称、文件夹、编号或 PR'}
+          value={query.search}
+          onCommit={next => onChange({ q: next }, true)}
+        />
         <select value={query.status || 'all'} aria-label="状态" onChange={event => onChange({ status: event.target.value === 'all' ? '' : event.target.value, filter: '' })}>
-          {libraryStatuses.map(([value, label]) => <option key={value} value={value}>{label}{value === 'attention' ? ' ' + (scoped.filter(attention).length + pendingBriefs.length) : ''}</option>)}
+          {libraryStatuses.map(([value, label]) => {
+            if (value === 'unassigned' && !unassigned.length && !teamOnly) return null;
+            const count = value === 'attention' ? scoped.filter(attention).length + myBriefs.length
+              : value === 'unassigned' ? unassigned.length : 0;
+            return <option key={value} value={value}>{label}{count > 0 ? ' ' + count : ''}</option>;
+          })}
           {Object.hasOwn(legacyStatuses, query.status) && <option value={query.status}>{legacyStatuses[query.status]}</option>}
         </select>
-        {tags.length > 0 && <select value={query.tag} aria-label="标签" onChange={event => onChange({ tag: event.target.value })}>
+        {!showLibraryRail && tags.length > 0 && <select value={query.tag} aria-label="标签" onChange={event => onChange({ tag: event.target.value })}>
           <option value="">标签</option>{tags.map(value => <option key={value}>{value}</option>)}</select>}
         <div className="dw-segments" aria-label="稿件布局">
           <button aria-pressed={mode === 'cards'} type="button" onClick={() => onChange({ mode: '' })} aria-label="卡片墙"><Grid2X2 /></button>
@@ -717,15 +1799,532 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
         <div className="dw-fw-ways"><Link className="ep-link" to={designWayLibraryPath(workspace.projectId)} onClick={() => setFrameworksOpen(false)}>验收方式</Link></div>
       </aside>
     </>}
-    <div className="dw-gallery dw-library" data-board-screen="library" data-mixed-library={hasAnyBoards || undefined}>
+    <div className="db-library-shell" data-has-rail={showLibraryRail || undefined}>
+      {showLibraryRail && (
+        <aside
+          className="db-library-rail"
+          aria-label="空间、目录与标签导航"
+          data-testid="design-library-rail"
+          data-mobile-open={mobileRailExpanded || undefined}
+        >
+          {/* 顶部浏览维度切换 + 窄屏折叠展开按钮 */}
+          <div className="db-rail-top-row">
+            <div className="dw-segments db-rail-mode-segments" aria-label="浏览维度" data-testid="view-mode-segments">
+              <button
+                type="button"
+                data-testid="view-mode-overview"
+                aria-pressed={!isAllFlatView}
+                onClick={() => onChange({ view: '' })}
+                title="按最新面板、团队空间与文件夹分层浏览"
+              >
+                分层总览
+              </button>
+              <button
+                type="button"
+                data-testid="view-mode-all"
+                aria-pressed={isAllFlatView}
+                onClick={() => onChange({ view: 'all', group: '', module: '' })}
+                title="打通所有文件夹与空间平铺展示，按最近更新时间排序直接搜索"
+              >
+                全部平铺 {totalDesignCount + totalBoardCount}
+              </button>
+            </div>
+            <button
+              type="button"
+              className="db-rail-mobile-toggle"
+              aria-expanded={mobileRailExpanded}
+              onClick={() => setMobileRailExpanded(v => !v)}
+            >
+              目录与标签{tags.length > 0 ? ` · ${tags.length}` : ''}
+            </button>
+          </div>
+
+          {/* 空间与团队（借鉴 MAP 网页托管 SpaceBar / TeamSwitcher：行内即建、双击重命名、拖拽即移入） */}
+          <div className="db-rail-section" data-testid="section-teams-bar">
+            <div className="db-rail-heading">
+              <span>空间与团队</span>
+              {canHumanOrganize && command && (
+                <button
+                  type="button"
+                  className="db-rail-head-action"
+                  data-testid="create-team-btn"
+                  aria-label="新建团队空间"
+                  title="新建团队空间"
+                  onClick={() => setCreatingTeam(v => !v)}
+                >
+                  <Plus size={13} />
+                </button>
+              )}
+            </div>
+            {creatingTeam && (
+              <div className="db-rail-inline-form" data-testid="create-team-form">
+                <input
+                  type="text"
+                  data-testid="create-team-input"
+                  placeholder="团队名称（回车创建）"
+                  value={newTeamLabel}
+                  onChange={e => setNewTeamLabel(e.target.value)}
+                  onKeyDown={e => {
+                    e.stopPropagation();
+                    if (e.key === 'Enter') void submitCreateTeam();
+                    if (e.key === 'Escape') {
+                      setCreatingTeam(false);
+                      setNewTeamLabel('');
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="db-rail-form-btn db-rail-form-btn--primary"
+                  data-testid="confirm-create-team-btn"
+                  aria-label="保存新团队"
+                  onClick={() => void submitCreateTeam()}
+                >
+                  <Check size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="db-rail-form-btn"
+                  aria-label="取消新建团队"
+                  onClick={() => {
+                    setCreatingTeam(false);
+                    setNewTeamLabel('');
+                  }}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            )}
+            <div className="db-rail-list">
+              <button
+                type="button"
+                className="db-rail-item"
+                data-testid="space-pill-all"
+                aria-pressed={!activeTeamFilter}
+                onClick={() => onChange({ team: '' })}
+              >
+                <Layers size={13} className="db-rail-icon" />
+                <span className="db-rail-item-name">全部空间</span>
+                <span className="db-rail-count">{allSpaceCount}</span>
+              </button>
+              <button
+                type="button"
+                className="db-rail-item"
+                data-testid="space-pill-personal"
+                data-drop-active={dropTargetId === 'space:personal' || undefined}
+                aria-pressed={activeTeamFilter === 'personal'}
+                onClick={() => onChange({ team: activeTeamFilter === 'personal' ? '' : 'personal' })}
+                onDragOver={event => {
+                  if (draggingItem?.kind === 'board' || event.dataTransfer?.types?.includes('application/x-cds-design-item')) {
+                    event.preventDefault();
+                    setDropTargetId('space:personal');
+                  }
+                }}
+                onDragLeave={() => {
+                  if (dropTargetId === 'space:personal') setDropTargetId(null);
+                }}
+                onDrop={handleDropOnSpace('personal')}
+                title="点击筛选仅本人可见的个人画板（各账号严格隔离）；将画板拖到此处可收回个人空间"
+              >
+                <Lock size={13} className="db-rail-icon" />
+                <span className="db-rail-item-name">我的个人空间</span>
+                {dropTargetId === 'space:personal' ? (
+                  <span className="db-rail-drop-hint">松开收回</span>
+                ) : (
+                  <span className="db-rail-count">{personalSpaceCount}</span>
+                )}
+              </button>
+              <button
+                type="button"
+                className="db-rail-item"
+                data-testid="space-pill-public-team"
+                data-drop-active={dropTargetId === 'space:public-team' || undefined}
+                aria-pressed={activeTeamFilter === 'public-team'}
+                onClick={() => onChange({ team: activeTeamFilter === 'public-team' ? '' : 'public-team' })}
+                onDragOver={event => {
+                  if (draggingItem?.kind === 'board' || event.dataTransfer?.types?.includes('application/x-cds-design-item')) {
+                    event.preventDefault();
+                    setDropTargetId('space:public-team');
+                  }
+                }}
+                onDragLeave={() => {
+                  if (dropTargetId === 'space:public-team') setDropTargetId(null);
+                }}
+                onDrop={handleDropOnSpace('public-team')}
+                title="点击查看项目公共共享资产；将个人画板拖到此处即可共享到团队"
+              >
+                <Users size={13} className="db-rail-icon" />
+                <span className="db-rail-item-name">项目公共团队</span>
+                {dropTargetId === 'space:public-team' ? (
+                  <span className="db-rail-drop-hint">松开共享</span>
+                ) : (
+                  <span className="db-rail-count">{publicTeamSpaceCount}</span>
+                )}
+              </button>
+              {allTeams.map(team => {
+                const isRenamingThisTeam = renamingTeamId === team.id;
+                const teamCount = countForTeam(team.id);
+                if (isRenamingThisTeam) {
+                  return (
+                    <div key={team.id} className="db-rail-inline-form" data-testid={`rename-team-form-${team.id}`}>
+                      <input
+                        type="text"
+                        data-testid={`rename-team-input-${team.id}`}
+                        value={renameTeamDraft}
+                        onChange={e => setRenameTeamDraft(e.target.value)}
+                        onKeyDown={e => {
+                          e.stopPropagation();
+                          if (e.key === 'Enter') void submitRenameTeam(team.id, team.label);
+                          if (e.key === 'Escape') setRenamingTeamId(null);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="db-rail-form-btn db-rail-form-btn--primary"
+                        aria-label="确认重命名团队"
+                        onClick={() => void submitRenameTeam(team.id, team.label)}
+                      >
+                        <Check size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="db-rail-form-btn"
+                        aria-label="取消重命名团队"
+                        onClick={() => setRenamingTeamId(null)}
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  );
+                }
+                return (
+                  <div key={team.id} className="db-rail-row">
+                    <button
+                      type="button"
+                      className="db-rail-item"
+                      data-testid={`space-pill-team-${team.id}`}
+                      data-drop-active={dropTargetId === `space:${team.id}` || undefined}
+                      aria-pressed={activeTeamFilter === team.id}
+                      onClick={() => onChange({ team: activeTeamFilter === team.id ? '' : team.id })}
+                      onDragOver={event => {
+                        if (draggingItem?.kind === 'board' || event.dataTransfer?.types?.includes('application/x-cds-design-item')) {
+                          event.preventDefault();
+                          setDropTargetId(`space:${team.id}`);
+                        }
+                      }}
+                      onDragLeave={() => {
+                        if (dropTargetId === `space:${team.id}`) setDropTargetId(null);
+                      }}
+                      onDrop={handleDropOnSpace(team)}
+                      title={`点击查看「${team.label}」团队空间，或直接将画板拖入该团队`}
+                    >
+                      <Users size={13} className="db-rail-icon" />
+                      <span className="db-rail-item-name">{team.label}</span>
+                      {dropTargetId === `space:${team.id}` ? (
+                        <span className="db-rail-drop-hint">松开移入</span>
+                      ) : (
+                        <span className="db-rail-count">{teamCount}</span>
+                      )}
+                    </button>
+                    {canHumanOrganize && command && (
+                      <span className="db-rail-row-actions">
+                        <button
+                          type="button"
+                          className="db-rail-micro-btn"
+                          data-testid={`rename-team-btn-${team.id}`}
+                          aria-label={`重命名团队 ${team.label}`}
+                          title="重命名团队"
+                          onClick={() => {
+                            setRenamingTeamId(team.id);
+                            setRenameTeamDraft(team.label);
+                          }}
+                        >
+                          <Edit3 size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="db-rail-micro-btn"
+                          data-testid={`delete-team-btn-${team.id}`}
+                          aria-label={`移出并删除团队 ${team.label}`}
+                          title="解散团队（内部画板自动保留在项目公共团队）"
+                          onClick={() => void submitDeleteTeam(team.id)}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 文件夹目录树（常驻左轨，无需滚到底部即可随时将卡片拖入任意文件夹或外层根目录） */}
+          <div className="db-rail-section db-rail-collapsible" data-testid="rail-folders-section">
+            <div className="db-rail-heading">
+              <span>文件夹</span>
+              <span className="db-rail-heading-tools">
+                {hasActiveRailFilter && (
+                  <button
+                    type="button"
+                    className="db-rail-clear-link"
+                    data-testid="rail-clear-filters-btn"
+                    onClick={() => onChange({ group: '', module: '', tag: '', team: '', status: '', filter: '', q: '' })}
+                    title="清空当前空间、目录、标签与搜索筛选"
+                  >
+                    清空筛选
+                  </button>
+                )}
+                {canHumanOrganize && command && (
+                  <button
+                    type="button"
+                    className="db-rail-head-action"
+                    data-testid="create-folder-btn"
+                    aria-label="新建文件夹"
+                    title="新建文件夹（仅人工可建，智能体不可擅自新增文件夹）"
+                    onClick={() => setCreatingFolder(v => !v)}
+                  >
+                    <FolderPlus size={13} />
+                  </button>
+                )}
+              </span>
+            </div>
+            {creatingFolder && (
+              <div className="db-rail-inline-form" data-testid="create-folder-form">
+                <input
+                  type="text"
+                  data-testid="create-folder-input"
+                  placeholder="新文件夹名称（回车创建）"
+                  value={newFolderName}
+                  onChange={e => setNewFolderName(e.target.value)}
+                  onKeyDown={e => {
+                    e.stopPropagation();
+                    if (e.key === 'Enter') void submitCreateFolder();
+                    if (e.key === 'Escape') {
+                      setCreatingFolder(false);
+                      setNewFolderName('');
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="db-rail-form-btn db-rail-form-btn--primary"
+                  data-testid="confirm-create-folder-btn"
+                  aria-label="创建文件夹"
+                  onClick={() => void submitCreateFolder()}
+                >
+                  <Check size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="db-rail-form-btn"
+                  aria-label="取消创建文件夹"
+                  onClick={() => {
+                    setCreatingFolder(false);
+                    setNewFolderName('');
+                  }}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            )}
+            <div className="db-rail-list">
+              <button
+                type="button"
+                className="db-rail-item"
+                data-testid="drop-outer-root"
+                data-drop-active={dropTargetId === 'drop:outer-root' || undefined}
+                aria-pressed={!module && !query.group && !isAllFlatView}
+                onClick={() => onChange({ group: '', module: '', view: '' })}
+                onDragOver={event => {
+                  if (!canHumanOrganize) return;
+                  event.preventDefault();
+                  setDropTargetId('drop:outer-root');
+                }}
+                onDragLeave={() => {
+                  if (dropTargetId === 'drop:outer-root') setDropTargetId(null);
+                }}
+                onDrop={canHumanOrganize ? handleDropOnOuterRoot : undefined}
+                title="点击回到全部目录总览；将卡片拖到此处即可移出文件夹放回外层根目录"
+              >
+                <ArrowUpLeft size={13} className="db-rail-icon" />
+                <span className="db-rail-item-name">全部目录（外层根）</span>
+                {dropTargetId === 'drop:outer-root' ? (
+                  <span className="db-rail-drop-hint">松开移出</span>
+                ) : (
+                  <span className="db-rail-count">{populatedFolders.length}</span>
+                )}
+              </button>
+              {visibleRailFolders.map(([key, folder]) => {
+                const totalCount = folder.entries.length + folder.boards.length;
+                const isFolderActive = folder.scope
+                  ? query.system === folder.scope.systemId && query.module === folder.scope.moduleId
+                  : query.group === key;
+                const dropKey = `rail-folder:${key}`;
+                return (
+                  <button
+                    type="button"
+                    key={key}
+                    className="db-rail-item"
+                    data-testid={`rail-folder-${folder.name}`}
+                    data-drop-active={dropTargetId === dropKey || undefined}
+                    aria-pressed={isFolderActive}
+                    onClick={() => openFolder(key, folder.scope)}
+                    onDragOver={event => {
+                      if (!canHumanOrganize) return;
+                      event.preventDefault();
+                      setDropTargetId(dropKey);
+                    }}
+                    onDragLeave={() => {
+                      if (dropTargetId === dropKey) setDropTargetId(null);
+                    }}
+                    onDrop={canHumanOrganize ? handleDropOnFolder(key, folder.name, folder.scope) : undefined}
+                    title={`点击打开「${folder.name}」；将卡片拖到此处即可归入该文件夹`}
+                  >
+                    <Folder size={13} className="db-rail-icon" />
+                    <span className="db-rail-item-name">{folder.name}</span>
+                    {dropTargetId === dropKey ? (
+                      <span className="db-rail-drop-hint">松开移入</span>
+                    ) : (
+                      <span className="db-rail-count">{totalCount}</span>
+                    )}
+                  </button>
+                );
+              })}
+              {populatedFolders.length > VISIBLE_RAIL_FOLDERS && !draggingItem && (
+                <button
+                  type="button"
+                  className="db-rail-more"
+                  data-testid="rail-folders-more-btn"
+                  onClick={() => setShowAllFolders(v => !v)}
+                >
+                  {showAllFolders ? '收起目录' : `更多目录 · ${populatedFolders.length - VISIBLE_RAIL_FOLDERS}`}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* #标签索引（借鉴 MAP 网页托管 LibraryRail：频次排序、跨设计稿与画板统一过滤、渐进展开） */}
+          {(tagStats.length > 0 || Boolean(query.tag)) && (
+            <div className="db-rail-section db-rail-collapsible" data-testid="rail-tags-section">
+              <div className="db-rail-heading">
+                <span>标签</span>
+                {query.tag && (
+                  <button
+                    type="button"
+                    className="db-rail-clear-link"
+                    data-testid="rail-clear-tag-btn"
+                    onClick={() => onChange({ tag: '' })}
+                    title="清除标签筛选"
+                  >
+                    <X size={11} /> 清除
+                  </button>
+                )}
+              </div>
+              <div className="db-rail-list">
+                {visibleTagStats.map(item => {
+                  const isActiveRailTag = Boolean(activeTagLower && item.tag.toLowerCase() === activeTagLower);
+                  return (
+                    <button
+                      type="button"
+                      key={item.tag}
+                      className="db-rail-item"
+                      data-testid={`rail-tag-${item.tag}`}
+                      aria-pressed={isActiveRailTag}
+                      onClick={() => onChange({ tag: isActiveRailTag ? '' : item.tag })}
+                      title={`#${item.tag}（${item.count} 项）`}
+                    >
+                      <Hash size={12} className="db-rail-icon" />
+                      <span className="db-rail-item-name">{item.tag}</span>
+                      <span className="db-rail-count">{item.count}</span>
+                    </button>
+                  );
+                })}
+                {tagStats.length > VISIBLE_RAIL_TAGS && (
+                  <button
+                    type="button"
+                    className="db-rail-more"
+                    data-testid="rail-tags-more-btn"
+                    onClick={() => setShowAllTags(v => !v)}
+                  >
+                    {showAllTags ? '收起标签' : `更多标签 · ${tagStats.length - VISIBLE_RAIL_TAGS}`}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </aside>
+      )}
+      <div className="dw-gallery dw-library" data-board-screen="library" data-mixed-library={hasAnyBoards || undefined}>
       {frameworkList ? (visibleFrameworks.length ? <DesignFrameworkHub workspace={workspace} frameworks={visibleFrameworks} designs={drafts} command={command} onSelectFramework={onFramework} />
         : <p className="dw-placeholder">此范围还没有已登记的设计框架。</p>)
         : <>
-          {showDesigns && ((home && (scoped.length > 0 || pendingTotal > 0))
-            || (query.status === 'attention' && !query.tag && !query.framework && !query.group && !query.module && pendingTotal > 0))
-            && <section aria-label="等你处理" data-testid="section-attention">
+          {/* 空间结论横条（借鉴 MAP 网页托管 libraryHeadline + TeamSpaceHeader：结论先行 + 团队协作成员标识 + 目录返回） */}
+          {showLibraryRail && (hasAnyBoards || isAllFlatView || hasActiveRailFilter) && (
+            <div
+              className="db-library-headline"
+              data-testid="design-library-headline"
+              data-filtered={(hasActiveRailFilter || isAllFlatView || Boolean(draggingItem)) ? 'true' : undefined}
+            >
+              <div className="db-headline-main">
+                <strong className="db-headline-lead">
+                  {activeTeamFilter === 'personal' ? (
+                    <><Lock size={13} />我的个人空间</>
+                  ) : activeTeamFilter === 'public-team' ? (
+                    <><Users size={13} />项目公共团队</>
+                  ) : activeCustomTeam ? (
+                    <><Users size={13} />团队 · {activeCustomTeam.label}</>
+                  ) : query.tag ? (
+                    <><Hash size={13} />{normalizeBoardTagToken(query.tag)}</>
+                  ) : module || query.group ? (
+                    <><Folder size={13} />{module?.name ?? folderTitle(query.group)}</>
+                  ) : isAllFlatView ? (
+                    '全部面板与稿件平铺'
+                  ) : (
+                    '设计资产总览'
+                  )}
+                </strong>
+                <span className="db-headline-stats">
+                  共 {totalDesignCount + totalBoardCount} 项（{totalDesignCount} 份稿件 · {totalBoardCount} 张画板）
+                  {recent7dCount > 0 ? ` · 近 7 天活跃 ${recent7dCount} 项` : ''}
+                </span>
+              </div>
+              <div className="db-headline-actions">
+                {spaceContributors.length > 0 && (Boolean(activeTeamFilter) || isAllFlatView) && (
+                  <span className="db-contributor-stack" aria-label={`参与成员 ${spaceContributors.length} 人`}>
+                    {spaceContributors.slice(0, 5).map(person => (
+                      <span key={person} className="db-contributor-dot" title={person}>
+                        {person.slice(0, 1)}
+                      </span>
+                    ))}
+                    {spaceContributors.length > 5 && (
+                      <span className="db-contributor-more">+{spaceContributors.length - 5}</span>
+                    )}
+                  </span>
+                )}
+                {(module || query.group) && (
+                  <button
+                    type="button"
+                    className="ep-text-button"
+                    data-testid="back-all-folders-btn"
+                    onClick={() => onChange({ group: '', module: '', view: '' })}
+                  >
+                    <ArrowUpLeft size={13} />
+                    返回全部文件夹
+                  </button>
+                )}
+                {draggingItem && canHumanOrganize && (
+                  <span className="db-headline-drag-tip">
+                    正在拖拽「{draggingItem.title}」— 拖至左侧团队空间、文件夹或外层根即可归档
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {(home || attentionOnly) && pendingTotal > 0 && <section aria-label="等你处理" data-testid="section-attention">
             <h2>等你处理 <small>{pendingTotal}</small></h2>
-            {pendingTotal ? <div className={layout}>
+            <div className={layout}>
               {pending.map(renderCard)}
               {pendingBriefs.map(brief => <SurfaceCard asChild key={brief.designKey} surfaceId={`brief:${brief.designKey}`}>
                 <Link className="dw-design-card dw-brief-card"
@@ -741,22 +2340,53 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 </footer>
                 </Link>
               </SurfaceCard>)}
-            </div> : <p className="dw-muted">没有等你处理的事项。</p>}
+            </div>
           </section>}
+          {attentionOnly && !pendingTotal && <p className="dw-placeholder">当前范围没有等你处理的事项。</p>}
+          {teamOnly && (teamBriefs.length
+            ? <DesignRequirementList workspace={workspace} viewer={viewer} requirements={teamBriefs} />
+            : <p className="dw-placeholder">当前范围没有待认领的需求。</p>)}
+
           {home && mixedRecent.length > 0 && <section aria-label="最近更新" data-testid="section-recent">
-            <h2>最近更新</h2>
+            <div className="db-sec-head-row dw-row">
+              <h2>最近更新</h2>
+              {(selected.length + visibleBoards.length) > mixedRecent.length && (
+                <button
+                  type="button"
+                  className="ep-text-button"
+                  data-testid="open-all-flat-from-recent"
+                  onClick={() => onChange({ view: 'all' })}
+                >
+                  查看全部 {selected.length + visibleBoards.length} 项
+                </button>
+              )}
+            </div>
             <div className={layout} data-testid="recent-mixed-grid">
               {mixedRecent.map(item => item.kind === 'design'
                 ? renderCard(item.entry)
-                : <DesignBoardCard key={item.board.id} board={item.board} projectId={projectId} theme={theme} />)}
+                : renderBoardCard(item.board))}
             </div>
           </section>}
+
           {home && kindFilter === 'all' && myPersonalBoards.length > 0 && (
             <section aria-label="我的个人画板" data-testid="section-personal-boards">
               <div className="db-personal-sec-head">
                 <h2>我的个人画板 <small>{myPersonalBoards.length}</small></h2>
                 <span className="db-personal-sec-hint">
-                  免申请权限 · 仅自己列表可见，不打扰团队主页 · 定向后可在画板内一键共享到团队
+                  免申请权限 · 账号严格隔离（仅本人可见，不打扰团队） · 可拖拽或一键移入团队空间
+                  {myPersonalBoards.length > 6 && (
+                    <>
+                      {' · '}
+                      <button
+                        type="button"
+                        className="db-inline-guide-link"
+                        data-testid="toggle-expand-personal-boards"
+                        onClick={() => setExpandAllPersonal(v => !v)}
+                      >
+                        {expandAllPersonal ? '收起' : `查看全部 ${myPersonalBoards.length} 张`}
+                      </button>
+                    </>
+                  )}
                   {onOpenTutorial && (
                     <>
                       {' · '}
@@ -768,99 +2398,226 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 </span>
               </div>
               <div className={layout}>
-                {myPersonalBoards.slice(0, 4).map(board => (
-                  <DesignBoardCard key={board.id} board={board} projectId={projectId} theme={theme} />
-                ))}
+                {(expandAllPersonal ? myPersonalBoards : myPersonalBoards.slice(0, 6)).map(renderBoardCard)}
               </div>
             </section>
           )}
+
+          {home && outerRootItems.length > 0 && (
+            <section aria-label="外层目录文件" data-testid="section-outer-root-items">
+              <h2>外层目录 <small>{outerRootItems.length}</small></h2>
+              <div className={layout}>
+                {outerRootItems.map(item => item.kind === 'design' ? renderCard(item.entry) : renderBoardCard(item.board))}
+              </div>
+            </section>
+          )}
+
           {home && populatedFolders.length > 0 && <section aria-label="文件夹" data-testid="section-folders">
             <h2>文件夹 <small>{populatedFolders.length}</small></h2>
-            <div className="dw-card-grid">{populatedFolders.map(([key, folder]) => {
-              const waiting = folder.entries.filter(attention).length;
-              const waitingDraft = folderRequirements(key).filter(awaitingDraft).length;
-              const newVersions = folder.entries.filter(row => newDesignLabel(row, viewer)).length;
-              const totalCount = folder.entries.length + folder.boards.length;
-              return <button className="dw-folder dw-surface" type="button" key={key} onClick={() => openFolder(key, folder.scope)}>
-                <span className="dw-folder-art" data-count={Math.min(4, Math.max(1, totalCount))}>
-                  {folder.entries.slice(0, 2).map(row => <span key={row.id}><DesignCover projectId={projectId} entry={row} version={latestDesign(row)}
-                    theme={theme} pending={workspace.coverPending} richFallback={hasAnyBoards || isPrototypeBuild()} /></span>)}
-                  {folder.boards.slice(0, 2).map(board => <span key={board.id}><BoardMiniThumbnail board={board} theme={theme} /></span>)}
-                  {!totalCount && <span className="dw-mini-empty"><Folder size={20} /></span>}
-                  {newVersions > 0 && <small className="dw-card-new">{newVersions} 份新</small>}
-                </span>
-                <span className="dw-folder-title"><Folder size={15} /><strong>{folder.name}</strong><small>{totalCount} 项</small></span>
-                <span className="dw-folder-meta">
-                  <small>{hasAnyBoards ? `${folder.entries.length} 份设计稿 · ${folder.boards.length} 张画板` : `${folder.entries.length} 份稿件`}</small>
-                  {waiting > 0 && <small>{waiting} 件等你处理</small>}
-                  {waitingDraft > 0 && <small>{waitingDraft} 份待出稿</small>}
-                </span>
-              </button>;
-            })}</div>
-          </section>}
-          {!home && <>
-            {module?.note && <p className="dw-muted">{module.note}</p>}
-            {statusGroups && showDesigns && <DesignRequirementList workspace={workspace} viewer={viewer}
-              requirements={folderRequirements(module && system ? scopeKey({ systemId: system.id, moduleId: module.id }) : query.group)} />}
-            {kindFilter === 'board' && visibleBoards.length > 0 && (
-              <div className="db-board-scope-bar" role="toolbar" aria-label="画板归属筛选" data-testid="board-scope-toolbar">
-                <div className="dw-segments">
-                  <button
-                    type="button"
-                    data-testid="board-scope-all"
-                    aria-pressed={boardScope === 'all'}
-                    onClick={() => setBoardScope('all')}
+            {populatedFolders.length > 0 && (
+              <div className="dw-card-grid">{populatedFolders.map(([key, folder]) => {
+                const waiting = folder.entries.filter(attention).length;
+                const waitingDraft = folderRequirements(key).filter(awaitingDraft).length;
+                const newVersions = folder.entries.filter(row => newDesignLabel(row, viewer)).length;
+                const totalCount = folder.entries.length + folder.boards.length;
+                const counts = [
+                  folder.entries.length > 0 && `${folder.entries.length} 份${hasAnyBoards ? '设计稿' : '稿件'}`,
+                  folder.boards.length > 0 && `${folder.boards.length} 张画板`,
+                ].filter(Boolean).join(' · ') || '空文件夹 · 可拖入文件';
+                const previews = folder.entries.slice(0, 2);
+                const folderBoards = folder.boards.slice(0, 2);
+                const tone = ['sage', 'sand', 'slate'][Math.abs([...key].reduce((n, c) => (31 * n + c.charCodeAt(0)) | 0, 0)) % 3];
+                const isRenaming = renamingFolderKey === key;
+                const canRenameOrDissolve = canHumanOrganize && Boolean(command) && !folder.scope;
+                return (
+                  <div
+                    key={key}
+                    className="db-folder-cell"
+                    data-testid={`folder-card-${folder.name}`}
+                    data-drop-active={dropTargetId === `folder:${key}` || undefined}
                   >
-                    全部可见 {selectedBoards.length}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="board-scope-mine"
-                    aria-pressed={boardScope === 'mine'}
-                    onClick={() => setBoardScope('mine')}
-                  >
-                    我的画板 {mineBoards.length}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="board-scope-team"
-                    aria-pressed={boardScope === 'team'}
-                    onClick={() => setBoardScope('team')}
-                  >
-                    团队共享 {teamBoards.length}
-                  </button>
-                  {agentDraftBoards.length > 0 && (
                     <button
                       type="button"
-                      data-testid="board-scope-agent"
-                      aria-pressed={boardScope === 'agent'}
-                      onClick={() => setBoardScope('agent')}
+                      className="dw-folder dw-surface"
+                      data-tone={tone}
+                      onClick={() => openFolder(key, folder.scope)}
+                      onDragOver={event => {
+                        event.preventDefault();
+                        setDropTargetId(`folder:${key}`);
+                      }}
+                      onDragLeave={() => {
+                        if (dropTargetId === `folder:${key}`) setDropTargetId(null);
+                      }}
+                      onDrop={handleDropOnFolder(key, folder.name, folder.scope)}
                     >
-                      智能体草稿 {agentDraftBoards.length}
+                      <span className="dw-folder-art" data-count={previews.length + folderBoards.length}>
+                        {previews.map(row => <span key={row.id}><DesignCover folder projectId={projectId} entry={row} version={latestDesign(row)}
+                          theme={theme} pending={workspace.coverPending} richFallback={hasAnyBoards || isPrototypeBuild()} /></span>)}
+                        {folderBoards.map(board => <span key={board.id}><BoardMiniThumbnail board={board} theme={theme} /></span>)}
+                        {previews.length + folderBoards.length === 0 && (
+                          <span className="dw-mini-empty"><Folder size={20} /></span>
+                        )}
+                        {newVersions > 0 && <small className="dw-card-new">{newVersions} 份新</small>}
+                      </span>
+                      <span className="dw-folder-title">
+                        <strong title={folder.name}>{folder.name}</strong>
+                        <small>{totalCount} 项</small>
+                      </span>
+                      <span className="dw-folder-meta">
+                        <small>{counts}</small>
+                        {waiting > 0 && <small>{waiting} 件等你处理</small>}
+                        {waitingDraft > 0 && <small>{waitingDraft} 份待出稿</small>}
+                      </span>
                     </button>
-                  )}
-                </div>
-                <span className="db-personal-sec-hint">新建画板免申请权限，默认归属个人不干扰他人；需团队协同评审时在画板顶栏一键切换「共享到团队」</span>
-              </div>
+                    {canRenameOrDissolve && !isRenaming && (
+                      <details className="db-folder-menu" data-testid={`folder-menu-${folder.name}`}>
+                        <summary
+                          className="db-folder-menu-btn"
+                          data-testid={`folder-menu-trigger-${folder.name}`}
+                          aria-label={`管理文件夹 ${folder.name}`}
+                          title="重命名文件夹或将内部文件移回外层目录"
+                        >
+                          <MoreHorizontal size={15} />
+                        </summary>
+                        <div className="db-folder-menu-pop">
+                          <button
+                            type="button"
+                            className="db-card-menu-item"
+                            data-testid={`rename-folder-btn-${folder.name}`}
+                            onClick={event => {
+                              const det = event.currentTarget.closest('details');
+                              if (det) det.open = false;
+                              setRenamingFolderKey(key);
+                              setRenameFolderDraft(folder.name);
+                            }}
+                          >
+                            <Edit3 size={13} />
+                            重命名文件夹
+                          </button>
+                          <button
+                            type="button"
+                            className="db-card-menu-item"
+                            data-testid={`dissolve-folder-btn-${folder.name}`}
+                            onClick={event => {
+                              const det = event.currentTarget.closest('details');
+                              if (det) det.open = false;
+                              void submitDissolveFolder(folder.name);
+                            }}
+                          >
+                            <Trash2 size={13} />
+                            解散并移回外层根目录
+                          </button>
+                        </div>
+                      </details>
+                    )}
+                    {isRenaming && (
+                      <div className="db-folder-rename-inline" data-testid={`rename-folder-form-${folder.name}`}>
+                        <input
+                          type="text"
+                          data-testid={`rename-folder-input-${folder.name}`}
+                          value={renameFolderDraft}
+                          onChange={e => setRenameFolderDraft(e.target.value)}
+                          onKeyDown={e => {
+                            e.stopPropagation();
+                            if (e.key === 'Enter') void submitRenameFolder(folder.name);
+                            if (e.key === 'Escape') setRenamingFolderKey(null);
+                          }}
+                        />
+                        <button type="button" className="ep-button ep-button--primary" data-testid={`confirm-rename-folder-${folder.name}`} onClick={() => void submitRenameFolder(folder.name)}>
+                          确定
+                        </button>
+                        <button type="button" className="ep-button" onClick={() => setRenamingFolderKey(null)}>
+                          取消
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}</div>
             )}
-            {!selected.length && !filteredTabBoards.length && <p className="dw-placeholder">{hasAnyBoards ? '这个范围没有匹配的设计稿或画板。' : '这个范围没有匹配的稿件。'}</p>}
-            {filteredTabBoards.length > 0 && <section aria-label="自由画板">
-              <h2>自由画板 <small>{filteredTabBoards.length}</small></h2>
-              <div className={layout}>
-                {filteredTabBoards.map(board => <DesignBoardCard key={board.id} board={board} projectId={projectId} theme={theme} />)}
-              </div>
-            </section>}
-            {[...sections].map(([key, rows]) => <section key={key}>
-              <h2>{statusGroups ? statusNames[key as keyof typeof statusNames] : <button type="button" className="ep-text-button"
-                onClick={() => openFolder(key, folders.get(key)?.scope)}>{folderTitle(key)}</button>} <small>{rows.length}</small></h2>
-              {cardGrid(rows)}
-            </section>)}
+          </section>}
+
+          {!home && !attentionOnly && !teamOnly && <>
+            {module?.note && <p className="dw-muted">{module.note}</p>}
+            {folderBriefs.length > 0 && <DesignRequirementList workspace={workspace} viewer={viewer} requirements={folderBriefs} />}
+            {isAllFlatView && !statusGroups ? (
+              <section aria-label="全部面板与稿件" data-testid="section-all-flat">
+                <div className="db-sec-head-row">
+                  <h2>全部面板与稿件 <small>{allFlatItems.length}</small></h2>
+                  <span className="db-personal-sec-hint">已跨所有文件夹与团队空间按最新更新时间倒序平铺，可直接输入关键词全局检索</span>
+                </div>
+                {allFlatItems.length === 0 ? (
+                  <p className="dw-placeholder">没有找到匹配的设计稿或自由画板。</p>
+                ) : (
+                  <div className={layout} data-testid="all-flat-grid">
+                    {allFlatItems.map(item => item.kind === 'design' ? renderCard(item.entry) : renderBoardCard(item.board))}
+                  </div>
+                )}
+              </section>
+            ) : (
+              <>
+                {kindFilter === 'board' && visibleBoards.length > 0 && (
+                  <div className="db-board-scope-bar" role="toolbar" aria-label="画板归属筛选" data-testid="board-scope-toolbar">
+                    <div className="dw-segments">
+                      <button
+                        type="button"
+                        data-testid="board-scope-all"
+                        aria-pressed={boardScope === 'all'}
+                        onClick={() => setBoardScope('all')}
+                      >
+                        全部可见 {selectedBoards.length}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="board-scope-mine"
+                        aria-pressed={boardScope === 'mine'}
+                        onClick={() => setBoardScope('mine')}
+                      >
+                        我的画板 {mineBoards.length}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="board-scope-team"
+                        aria-pressed={boardScope === 'team'}
+                        onClick={() => setBoardScope('team')}
+                      >
+                        团队共享 {teamBoards.length}
+                      </button>
+                      {agentDraftBoards.length > 0 && (
+                        <button
+                          type="button"
+                          data-testid="board-scope-agent"
+                          aria-pressed={boardScope === 'agent'}
+                          onClick={() => setBoardScope('agent')}
+                        >
+                          智能体草稿 {agentDraftBoards.length}
+                        </button>
+                      )}
+                    </div>
+                    <span className="db-personal-sec-hint">新建画板免申请权限，默认归属个人不干扰他人；可随时拖拽或一键移入任一团队</span>
+                  </div>
+                )}
+                {!selected.length && !filteredTabBoards.length && !folderBriefs.length && <p className="dw-placeholder">{hasAnyBoards ? '这个范围没有匹配的设计稿或画板。' : '这个范围没有匹配的稿件。'}</p>}
+                {filteredTabBoards.length > 0 && <section aria-label="自由画板">
+                  <h2>自由画板 <small>{filteredTabBoards.length}</small></h2>
+                  <div className={layout}>
+                    {filteredTabBoards.map(renderBoardCard)}
+                  </div>
+                </section>}
+                {[...sections].map(([key, rows]) => <section key={key}>
+                  <h2>{statusGroups ? statusNames[key as keyof typeof statusNames] : <button type="button" className="ep-text-button"
+                    onClick={() => openFolder(key, folders.get(key)?.scope)}>{folderTitle(key)}</button>} <small>{rows.length}</small></h2>
+                  {cardGrid(rows)}
+                </section>)}
+              </>
+            )}
           </>}
           {module && visibleFrameworks.length > 0 && <section className="dw-fw-strip" aria-label="适用框架">
             <h2>适用框架 <small>{visibleFrameworks.length}</small></h2><div>{frameworkTiles('tile')}</div>
           </section>}
-          {home && !populatedFolders.length && !selected.length && !visibleBoards.length && <p className="dw-placeholder">{system ? '此系统还没有稿件。' : '此项目还没有稿件。'}可以发布第一版设计，或从需求开始。</p>}
+          {home && !pendingTotal && !populatedFolders.length && !selected.length && !visibleBoards.length && <p className="dw-placeholder">{system ? '此系统还没有稿件。' : '此项目还没有稿件。'}可以发布第一版设计，或从需求开始。</p>}
         </>}
+      </div>
     </div>
   </>;
 }

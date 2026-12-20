@@ -701,6 +701,7 @@ export function streamDirectChat(
     message: string;
     readingSkill?: { kind: 'market' | 'quick' | 'toolbox'; id: string };
     onFollowUps?: (questions: string[]) => void;
+    seenFollowUps?: string[];
     agentKey?: string;
     itemId?: string;
     sessionId?: string;
@@ -734,6 +735,7 @@ export function streamDirectChat(
           message: options.message,
           readingSkill: options.readingSkill,
           includeFollowUps: options.onFollowUps ? true : undefined,
+          seenFollowUps: options.onFollowUps ? options.seenFollowUps : undefined,
           agentKey: options.agentKey,
           itemId: options.itemId,
           sessionId: options.sessionId,

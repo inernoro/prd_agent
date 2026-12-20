@@ -1,17 +1,15 @@
 ---
 name: daily-report-summary
-description: 从 git 历史生成「今日大事早知道」开发日报，并发布到知识库（文档空间）。按「新增功能多讲 → 优化/修复次之 → 计划/遗留垫底」的固定权重分层叙事。自动 find-or-create「日报知识库」并出分享链。触发词："生成日报"、"写日报"、"今日大事"、"日报"、"daily report"、"/daily"、"今天干了啥"。
+description: "用户要求 /daily、写开发日报、今日大事早知道、daily report 或补某日开发日报时使用。按主干水位线和固定权重编写，写库、同日覆盖及分享依任务授权。"
 ---
 
 # 日报生成（今日大事早知道）
 
 > **版本**：v1.0.0 | **状态**：已落地 | **触发**：`/daily`、"生成日报"、"写日报"、"今日大事"、"日报"、"今天干了啥"
 
-每天从 git 历史收集当日落地的改动，按**固定权重分层**写成一篇可读日报，并发布到知识库。
+根据主干历史按**固定权重分层**写日报。沿用固定短提示词，具体交付范围取自当前请求或已明确设定的任务。只要求内容时交付草稿，不写库、不更新水位线、不创建或分发分享链。日报归档到「日报知识库」，不写入 doc/。读取历史需要已授权的目标和身份。无法取得真实窗口时注明缺口，不能发布或猜测一份完整日报。
 
-> 与 `weekly-update-summary`（周报）互补：周报按 ISO 周 + PR 边界统计，落 `doc/report.YYYY-WXX.md`；日报按**单日提交日期文本**统计，落**知识库条目**（不进 `doc/`），主打「今天大事早知道」的早读体验。
->
-> 行业参照（`/find-skills` 调研）：公开生态里最流行的是「standup / 站会」格式（如 `googleworkspace/cli@gws-workflow-standup-report`，16K+ 安装），三段式「昨天做了/今天做/卡点」。本技能借鉴其「卡点（blockers）前置可见」的优点，但把叙事重心放在**当日实际落地的价值**上，而非待办计划，更贴合「日报回顾」而非「站会播报」。
+示例使用已核实的 `MAP_CDS_MAIN_HOST` 与本次获准的 `MAP_USERNAME`。账号名称本身不授予代办权限。显式核对目标环境、登录身份与可读范围，未确认时不能使用脚本的默认身份。
 
 ## 与验收链路的边界
 
@@ -35,7 +33,7 @@ description: 从 git 历史生成「今日大事早知道」开发日报，并�
 | 2. 新增方向（feat） | 当日新功能/新能力 | **最重（每条展开 3-5 句）** | 讲清「是什么 + 解决什么 + 用户怎么用」 |
 | 3. 优化（perf/refactor/style/体验） | 既有功能打磨 | 中（每条 1-2 句） | 聚类成主题，不逐条流水 |
 | 4. 修复（fix） | bug/审查修复 | 中（聚类计数 + 重点点名） | 安全/数据类单独点名，UI 竞态类合并计数 |
-| 5. 计划与遗留 | 未完成/已知边界/下一步 | 短，**置于最后** | 从 `debt.*` + commit 中的 TODO/遗留提取 |
+| 5. 计划与遗留 | 未完成/已知边界/下一步 | 短，**置于最后** | 从授权可读的 CDS 工程规划及提交中的 TODO/遗留提取。标注来源，无法核实时说明缺口 |
 
 > 禁止把修复写在新增前面，禁止因为「今天修的多」就让修复段落喧宾夺主。
 
@@ -68,30 +66,7 @@ description: 从 git 历史生成「今日大事早知道」开发日报，并�
 > 因为时间戳表达不了「图上哪些点没被覆盖过」：改写后的提交常保留更早的 committer date，
 > 会被 `--since` 整批排除，而水位线照样前进 → 那批改动永久跳过。这种情况必须人工确认。
 
-```bash
-# 0. 主干：所有 git log 必须带 "$DEFAULT_BRANCH" + --first-parent（见纪律 3），
-#    否则在 feature 分支上跑会把未合并的本地提交当成「主干落地」统计上去。
-DEFAULT_BRANCH=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null)
-DEFAULT_BRANCH=${DEFAULT_BRANCH:-origin/main}
-git fetch origin --quiet          # 必须先 fetch：容器多为浅克隆，不 fetch 会少看好几天
-
-# 1. 读水位线（stdout 是单份 JSON，诊断走 stderr）
-WIN=$(python3 .claude/skills/daily-report-summary/reference/coverage_window.py \
-        --base https://main-prd-agent.miduo.org --impersonate inernoro --target-date "$TODAY")
-MODE=$(echo "$WIN" | python3 -c 'import json,sys;print(json.load(sys.stdin)["mode"])')
-RANGE=$(echo "$WIN" | python3 -c 'import json,sys;print(json.load(sys.stdin)["revRange"])')
-HEAD_SHA=$(echo "$WIN" | python3 -c 'import json,sys;print(json.load(sys.stdin)["headSha"])')
-
-# 2. 按 mode 取本期区间内的主干条目
-case "$MODE" in
-  sha)   git log --first-parent "$RANGE" --format="%cd%x09%H%x09%an%x09%s" --date=short ;;
-  since) SINCE=$(echo "$WIN" | python3 -c 'import json,sys;print(json.load(sys.stdin)["sinceIso"])')
-         # 右端用 $HEAD_SHA（已按 target-date 收敛），不用分支 tip——补历史时用 tip 会越界
-         git log --first-parent "$HEAD_SHA" --since="$SINCE" --format="%cd%x09%H%x09%an%x09%s" --date=short ;;
-  today) git log --first-parent "$DEFAULT_BRANCH" --format="%cd%x09%H%x09%an%x09%s" --date=short \
-           | awk -F '\t' -v d="$TODAY" '$1==d' ;;
-esac
-```
+采集只进行一次。Phase 1 核实目标、授权、仓库深度和主干提交，再读取上期水位线。Phase 2 复用同一窗口，按 `--first-parent` 统计落地，并穿透合并提交统计真实改动。取不到历史、读取被拒绝、目标日期无法收敛或查询失败都不能等同于首次运行。
 
 **发布时必须回写水位线**：`publish.py --last-commit "$HEAD_SHA"`（见 Phase 5）。
 不回写，下一期就读不到水位线、退回当日口径，这个洞立刻复发。
@@ -109,7 +84,7 @@ esac
 
 ### 纪律 4：标题固定格式，库固定名
 
-- 知识库名：`日报知识库`（find-or-create，缺则建，isPublic=false 私有）
+- 知识库名为 `日报知识库`，默认 `isPublic=false`。仅在获准发布并允许建库时创建缺失的私有库。
 - 条目标题：`日报-YYYY-MM-DD-今日大事早知道`
 - 正文以 `# {标题}` H1 打头（根治分享阅读器目录 `---`）
 
@@ -175,30 +150,18 @@ html 报纸版硬约束（publish.py 发布前校验，违者拒发）：
 # 后续 Phase 5 的 --title/--daily-date 一律复用它，禁止引入 ARG_DATE 等别名。
 TODAY=${1:-$(date +%Y-%m-%d)}
 
-# 采集范围由水位线决定，与 TODAY 解耦。必须先 fetch：容器多为浅克隆，不 fetch 会少看好几天。
-DEFAULT_BRANCH=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null)
-DEFAULT_BRANCH=${DEFAULT_BRANCH:-origin/main}
-git fetch origin --quiet
-# 浅克隆必须**真的**补全：失败不能吞。浅克隆下 merge 的父提交不可达（.git/shallow 的
-# graft 会让边界提交看起来根本没有父），Phase 2 的穿透判据会把每个 merge 误判成「直接提交」，
-# 于是只统计到一行 merge 标题、PR 里的真实提交全部丢失——而 Phase 5 照样把水位线推到 HEAD，
-# 那些提交**永久**不会再被任何一期采到。这正是本 PR 要根治的漏报，必须当场中止。
-if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
-  git fetch origin --unshallow --quiet || git fetch origin --deepen=2000 --quiet || true
-  if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
-    echo "[致命] 仓库仍是浅克隆，merge 无法穿透：统计会静默丢失 PR 内提交，而水位线仍会前进。" >&2
-    echo "       请先手动跑通 git fetch origin --unshallow 再生成日报。" >&2
-    exit 3
-  fi
-fi
-
+# 核实 DEFAULT_BRANCH 为远端默认主干引用（例如 origin/main）。
+# 需同步或补全历史时，只在获准工作区或隔离副本处理并复核，不能为只读请求更新当前检出。
+: "${DEFAULT_BRANCH:?缺少已核实的远端主干引用}"
+case "$DEFAULT_BRANCH" in origin/*) ;; *) exit 3 ;; esac
+BASELINE_SHA=$(git rev-parse --verify "$DEFAULT_BRANCH^{commit}") || exit 3
+DEPTH=$(git rev-parse --is-shallow-repository) || exit 3
+[ "$DEPTH" = false ] || { echo "浅克隆或深度未知，不能完整统计" >&2; exit 3; }
+REPORT_TMP=$(mktemp -d) || exit 3
 WIN=$(python3 .claude/skills/daily-report-summary/reference/coverage_window.py \
-        --base https://main-prd-agent.miduo.org --impersonate inernoro --target-date "$TODAY")
-echo "$WIN"    # {mode, baseSha, sinceIso, headSha, revRange, spanDays, prevDate, gap}
-
-# 窗口三变量在此**一次性**解出，Phase 2 与 Phase 5 只引用、不重复解析——
-# 重复解析是上一轮的真实事故：Phase 2 只解了 MODE/RANGE 却引用 $HEAD_SHA，
-# since 模式下它是空串，git log 直接 exit 128，降级路径整条跑不起来。
+        --base "${MAP_CDS_MAIN_HOST:?缺少目标}" --impersonate "${MAP_USERNAME:?缺少授权身份}" \
+        --branch "$BASELINE_SHA" --target-date "$TODAY") || exit 3
+# 解析结果供 Phase 2 与 Phase 5 共用。
 MODE=$(echo "$WIN"  | python3 -c 'import json,sys;print(json.load(sys.stdin)["mode"])')
 RANGE=$(echo "$WIN" | python3 -c 'import json,sys;print(json.load(sys.stdin)["revRange"])')
 HEAD_SHA=$(echo "$WIN" | python3 -c 'import json,sys;print(json.load(sys.stdin)["headSha"])')
@@ -216,57 +179,59 @@ EXCLUDE_SHA=$(echo "$WIN" | python3 -c 'import json,sys;print(json.load(sys.stdi
 ### Phase 2：数据收集（按纪律 2/3）
 
 ```bash
-# 0. 把 Phase 1 解出的窗口落成一个可复用的 first-parent 列表 /tmp/win_fp.tsv：<date>\t<sha>\t<author>\t<subject>
+set -o pipefail
+# 本期主干列表按日期、提交、作者、主题四列保存于任务的私有临时目录。
 #    以下所有统计都从这个列表派生，保证「报头数字」与「正文叙事」同源，不会各算各的。
 #    MODE / RANGE / HEAD_SHA / SINCE 均来自 Phase 1，此处不重新解析（重解就会漏解）。
 case "$MODE" in
-  sha)   git log --first-parent "$RANGE" --format="%cd%x09%H%x09%an%x09%s" --date=short ;;
-  since) # 右端用 $HEAD_SHA（已按 target-date 收敛），不用分支 tip——补历史时用 tip 会越界。
+  sha)   : "${RANGE:?缺少提交范围}"
+         git log --first-parent "$RANGE" --format="%cd%x09%H%x09%an%x09%s" --date=short ;;
+  since) : "${SINCE:?缺少时间范围}"
+         # 右端用 $HEAD_SHA（已按 target-date 收敛），不用分支 tip——补历史时用 tip 会越界。
          # git 的 --since 是闭区间（实测 git 2.43：喂某提交的 %cI 会把该提交自身返回），
          # 而 $SINCE 正是上期最后一个提交的 %cI，故必须按 SHA 把它剔掉还原「左开」，
          # 否则上期末条被重复统计；它若是 merge，Phase 2 还会穿透它把上个 PR 整个重算。
          git log --first-parent "$HEAD_SHA" --since="$SINCE" --format="%cd%x09%H%x09%an%x09%s" --date=short \
            | awk -F '\t' -v x="$EXCLUDE_SHA" 'x=="" || $2!=x' ;;
-  today) git log --first-parent "$DEFAULT_BRANCH" --format="%cd%x09%H%x09%an%x09%s" --date=short \
+  today) git log --first-parent "$HEAD_SHA" --format="%cd%x09%H%x09%an%x09%s" --date=short \
            | awk -F '\t' -v d="$TODAY" '$1==d' ;;
-esac > /tmp/win_fp.tsv
+  *) echo "未知采集模式" >&2; exit 3 ;;
+esac > "$REPORT_TMP/win_fp.tsv" || exit 3
 
 # 2.1 本期落地主干的 first-parent 条目——看"这期落了哪些 PR/直接提交"
-cat /tmp/win_fp.tsv
+wc -l < "$REPORT_TMP/win_fp.tsv"
 
 # 2.2 收集"本期落地的真实提交"——类型分布/贡献者/新增展开的【权威来源】。
 #   关键：first-parent 多为 "Merge pull request…"，直接 grep 会把 feat/fix 统计成 0、
 #   贡献者只剩 merge 作者。所以真实提交 = (a) 直接落主干的非 merge 提交
-#   + (b) 每个 merge 内部穿透出来的真实提交。产出 /tmp/today_real.tsv：<author>\t<subject>
-: > /tmp/today_real.tsv
+#   + (b) 每个 merge 内部穿透出来的真实提交。产出 "$REPORT_TMP/today_real.tsv"：<author>\t<subject>
+: > "$REPORT_TMP/today_real.tsv" || exit 3
 while IFS=$'\t' read -r d sha an s; do
   # 是不是 merge 必须看**提交对象本身**的 parent 行数（git cat-file -p），不能用
   # `rev-parse ^2 是否可解` 来推断：浅克隆的 .git/shallow graft 会让边界提交
   # 「看起来没有父」，于是 merge 被误判成直接提交、PR 内提交全部丢失且不报错。
-  # 实测：浅克隆下同一个 merge，cat-file 显示 2 个 parent，而 rev-list --parents 显示 0 个。
-  nparent=$(git cat-file -p "$sha" | grep -c '^parent')
+  nparent=$(git cat-file -p "$sha" | awk '/^$/{body=1} !body && /^parent /{n++} END{print n+0}') || exit 3
   if [ "$nparent" -ge 2 ]; then                                    # 是 merge
     if ! git rev-parse -q --verify "$sha^2" >/dev/null 2>&1; then  # 但父不可达 → 不能静默降级
       echo "[致命] merge $sha 的父提交不可达（浅克隆/部分克隆未补全），穿透会静默丢失该 PR 的全部提交" >&2
       exit 3
     fi
-    git log "$sha^1..$sha^2" --no-merges --format="%an%x09%s" >> /tmp/today_real.tsv
+    git log "$sha^1..$sha^2" --no-merges --format="%an%x09%s" >> "$REPORT_TMP/today_real.tsv" || exit 3
   else                                                             # 直接提交：自己算一条
-    printf '%s\t%s\n' "$an" "$s" >> /tmp/today_real.tsv
+    printf '%s\t%s\n' "$an" "$s" >> "$REPORT_TMP/today_real.tsv" || exit 3
   fi
-done < /tmp/win_fp.tsv
+done < "$REPORT_TMP/win_fp.tsv"
 
 # 类型分布（权威：从真实提交主题统计，不是 merge 标题）
-cut -f2 /tmp/today_real.tsv | grep -oE '^(feat|fix|perf|refactor|style|docs|chore|test|ci)' | sort | uniq -c | sort -rn
+cut -f2 "$REPORT_TMP/today_real.tsv" | grep -oE '^(feat|fix|perf|refactor|style|docs|chore|test|ci)' | sort | uniq -c | sort -rn
 # 提交总数（报告头 N 用这个：真实落地提交数，不含 merge 壳）
-wc -l < /tmp/today_real.tsv
+wc -l < "$REPORT_TMP/today_real.tsv"
 
 # 2.3 穿透本期 merge commit（人读，判断主题归属；与 2.2(b) 同源）
-cut -f2 /tmp/win_fp.tsv \
-  | while read m; do echo "== PR merge $m =="; git log "$m^1..$m^2" --no-merges --oneline 2>/dev/null; done
+# 从已核实存在第二父提交的合并记录读取主题，跳过直接提交。查询失败时报告缺口，不填零。
 
 # 2.4 贡献者（权威：真实提交作者，含 PR 内作者，不是按 merge 作者；与 2.2 同源）
-cut -f1 /tmp/today_real.tsv | sort | uniq -c | sort -rn
+cut -f1 "$REPORT_TMP/today_real.tsv" | sort | uniq -c | sort -rn
 ```
 
 > 报告头的 `feat M / fix K / 贡献者 C / 提交 N` 一律取 2.2/2.4 的【真实提交】口径，**不要**用 2.1 的 first-parent 行数（合并日会把 N 缩成 PR 个数、把 feat/fix 显示成 0、贡献者只剩按 merge 的人），否则与正文「新增/修复」叙述自相矛盾。
@@ -283,7 +248,7 @@ cut -f1 /tmp/today_real.tsv | sort | uniq -c | sort -rn
 
 按纪律 6 选格式：**默认 html 报纸版**（`reference/report-template-html.html`，整页复制后替换日期/期号/统计与正文），用户明确要 md 时用 `reference/report-template.md`。分层权重见纪律 1。语言全中文，用户视角，禁止 emoji（CLAUDE.md 规则 0）。
 
-> **零提交硬闸（纪律 5）**：判据用 Phase 2.2 的**真实提交数**（`wc -l < /tmp/today_real.tsv`），**不是** 2.1 的 first-parent 行数——否则一条孤立的 merge 壳会被误当"有活动"，跳过硬闸却发出 header 显示 0 提交的报告。真实提交数为 0 即**到此为止**：写一句「{date} 主干无落地提交」回报用户，**不进入 Phase 4.5 / Phase 5**，绝不发布空壳条目。
+> **零提交硬闸（纪律 5）**：判据用 Phase 2.2 的**真实提交数**（`wc -l < "$REPORT_TMP/today_real.tsv"`），**不是** 2.1 的 first-parent 行数——否则一条孤立的 merge 壳会被误当"有活动"，跳过硬闸却发出 header 显示 0 提交的报告。真实提交数为 0 即**到此为止**：写一句「{date} 主干无落地提交」回报用户，**不进入 Phase 4.5 / Phase 5**，绝不发布空壳条目。
 
 ### Phase 4.5：视觉验收取证（新增方向必做，与 create-visual-test-to-kb 联动）
 
@@ -294,16 +259,7 @@ cut -f1 /tmp/today_real.tsv | sort | uniq -c | sort -rn
 - **每张截图必须标注「验证了什么」**：caption 写成「{功能}：{这张图证明了什么}」，例如「AI 大事双栏布局：feed 居左 + 右侧栏填充，宽屏无大片留白」。**禁止**只写功能名不写验证点——读者不能靠猜。
 - 走真实用户路径（点击导航进入，禁地址栏直达），双主题按 `acceptance.config.json` 决定。
 
-**取证方式：写 driver，不是直接跑 harness。** `harness.mjs` 只导出 helper（`login/gotoByClick/click/shot/writeManifest/waitForReady/stepClick/stepShot…`），**没有 CLI 入口、不吃 `--base/--steps/--out`**。必须复制 `create-visual-test-to-kb/scripts/example-driver.mjs` 改成本次真人路径脚本，再用 `node` 跑：
-
-```bash
-# 凭据在环境变量：MAP_AI_USER + MAP_ACCEPT_PASS（仅有 MAP_AI_PASSWORD 时取它兜底）
-export PWPATH=$(npm root -g)/playwright
-export MAP_ACCEPT_PASS="${MAP_ACCEPT_PASS:-$MAP_AI_PASSWORD}"
-PREVIEW_URL=$(python3 .claude/skills/cds/cli/cdscli.py --human preview-url | head -1)
-# driver 内 import harness helpers，对 2-4 个重要功能 login → gotoByClick → shot(带验证点 caption) → writeManifest(OUT)
-node /tmp/daily-driver.mjs "$PREVIEW_URL"      # 产出 OUT/*.png + OUT/manifest.json
-```
+使用 [预览入口](../preview-url/SKILL.md) 核对全部公开入口和实际分支，选择对应业务页面。不能截取输出首行猜测地址。先核对已有截图的版本与证明范围。需要重新取证时，只使用获准的测试身份与已核实的依赖，按 `create-visual-test-to-kb/scripts/example-driver.mjs` 的方式调用 `harness.mjs` 导出的 helper，完成登录、实际导航、截图标注和 manifest 写入。脚本与证据使用本任务的私有临时目录。没有权限或证据时标明未取证，不能宣称正式验收完成。
 
 在报告对应的新功能小节插入「{{IMG:<name>}}」占位（report-template.md 已支持逐步配图），**并把 harness 产出的 `manifest.json` 一起传给 Phase 5 的 `publish.py --manifest`**——脚本会先把截图上传到知识库拿可访问 URL、回填占位，再写正文。`publish.py` 发布前有硬闸：正文里若残留任何未替换的 `{{IMG:}}`/`{{EVIDENCE}}` 占位（即占位有了却没传对应截图）会**直接拒发**，杜绝读者看到坏占位。**缺少截图取证的新功能段落，必须显式写「本功能未取截图，原因：……」**（用文字，不要留占位），不留空白让读者疑惑。
 
@@ -321,40 +277,39 @@ node /tmp/daily-driver.mjs "$PREVIEW_URL"      # 产出 OUT/*.png + OUT/manifest
 
 ### Phase 5：发布到知识库
 
-仅当**真实提交数 > 0**（`wc -l < /tmp/today_real.tsv`，与 Phase 4 零提交硬闸同一判据，不是 2.1 的 first-parent 行数）才执行。调 `reference/publish.py` 完成 find-or-create「日报知识库」+ 建条目 + 写正文（含 Phase 4.5 截图）+ 出分享链：
+只在**真实提交数 > 0**（`wc -l < "$REPORT_TMP/today_real.tsv"`）且已授权对应写入时发布。先核对目标库、是否允许新建、同日条目与已有分享范围。`publish.py` 会尝试生成持链可读的单篇分享，`--replace-same-date` 会原地更新且可能清理旧重复项。仅当这些动作均在权限内时使用下方完整示例。只准私有归档时用已核实不会分享或清理的途径，否则交付草稿并说明，不能省略去重标记强行重发。
 
 ```bash
-export AI_ACCESS_KEY=...            # 已在 CDS 远端环境注入
-# 注意：续行反斜杠必须是行尾最后一个字符，行内注释会截断命令（Codex P2 教训）
+# 已通过受信环境注入最小权限凭据。禁止回显或把凭据写入脚本。
+: "${MAP_CDS_MAIN_HOST:?缺少目标}" "${MAP_USERNAME:?缺少授权身份}"
+: "${REPORT_TMP:?缺少任务目录}" "${HEAD_SHA:?缺少本期提交}"
 # HEAD_SHA 来自 Phase 1，不重解
-COVER_TO=$(git log -1 "$HEAD_SHA" --format=%cI)
+COVER_TO=$(git log -1 "$HEAD_SHA" --format=%cI) || exit 3
 python3 .claude/skills/daily-report-summary/reference/publish.py \
-  --base https://main-prd-agent.miduo.org \
-  --impersonate inernoro \
+  --base "${MAP_CDS_MAIN_HOST:?缺少目标}" \
+  --impersonate "${MAP_USERNAME:?缺少授权身份}" \
   --title "日报-${TODAY}-今日大事早知道" \
   --daily-date "${TODAY}" \
-  --report-html /tmp/daily-${TODAY}.html \
+  --report-html "$REPORT_TMP/daily-${TODAY}.html" \
   --last-commit "$HEAD_SHA" \
   --cover-to "$COVER_TO" \
   --replace-same-date \
-  --manifest /tmp/acc_shots/manifest.json
+  --manifest "$REPORT_TMP/acc_shots/manifest.json"
 # --last-commit：**必传，脚本已强制**（纪律 2；不传直接 exit 7 拒发）。它是下一期的水位线起点；
 #   当天晚些时候的提交会永久漏报（2026-07-30 实测漏 36 个真实提交的根因）。
-# --cover-to：SHA 因 force push / 浅克隆不可达时的降级水位线，一并写上。
-# --replace-same-date：同一天重跑/修正时替换旧条目而不是叠一篇（先建新、校验落库成功、再删旧）。
-# --report-html 为默认报纸版；用户要 md 时换成 --report-md /tmp/daily-${TODAY}.md
+# --cover-to：保留时间出处。历史 SHA 不可达时仍按纪律 2 中止，不能据此跳过缺口。
+# --replace-same-date：同日同类重跑优先原地更新。核实回读后才可按授权清理未分享的冗余项。
+# --report-html 为默认报纸版；用户要 md 时换成 --report-md "$REPORT_TMP/daily-${TODAY}.md"
 # --manifest：有 Phase 4.5 截图时必传，脚本据此上传图 + 回填 {{IMG:}} 占位；无截图可省略
 # 二选项：--report-html 与 --report-md 恰好传一个（纪律 6）；html 版发布前有自包含/禁脚本/viewport 硬校验
 # 无密钥 / 无文档空间时退化：加 --local --out <path>，落本地文件（仅自查，不算交付）
 ```
 
-鉴权优先级（同 create-visual-test-to-kb）：
-- 优先 `DAILY_DOC_STORE_KEY=sk-ak-*`（带 `document-store:write` scope 的最小权限长效 Key）→ `Authorization: Bearer`
-- 回退 `AI_ACCESS_KEY` 超级密钥 + `X-AI-Impersonate: <user>`
-
-发布成功后必须向用户回报：知识库名 + 条目标题 + 分享链（`/s/lib/{token}?entry={eid}`）+ owner 登录路径。
+鉴权优先使用具有 `document-store:write` 权限的专用令牌。仅在已明确授权代办时使用 `AI_ACCESS_KEY` 和匹配的目标身份，禁止失败后自动提权。
 
 ### Phase 6：输出
+
+回读日期、正文、条目 ID、水位线、原链接和可见性，区分已写入、已分享与未完成。仅向核定的接收方交付获准的单篇链接。只有草稿时直接交付内容。以下是完整发布示例。
 
 ```
 日报已发布：
@@ -370,14 +325,14 @@ python3 .claude/skills/daily-report-summary/reference/publish.py \
 
 | 场景 | 处理 |
 |------|------|
-| 窗口内真实提交数为 0（`wc -l /tmp/today_real.tsv`） | 写「自上期日报（{prevDate}）以来主干无新落地提交」，不发布空报告。**注意措辞**：水位线口径下这句话的含义是「上期之后没有新东西」，不是「今天没干活」 |
+| 窗口内真实提交数为 0（`wc -l "$REPORT_TMP/today_real.tsv"`） | 写「自上期日报（{prevDate}）以来主干无新落地提交」，不发布空报告。**注意措辞**：水位线口径下这句话的含义是「上期之后没有新东西」，不是「今天没干活」 |
 | 上期日报中断/漏跑（`gap=true`） | 无需人工干预：窗口自动从上期水位线一路续到本期 HEAD。dateline 与「今日大事」首条必须写明这是补记期、补的是哪几天（纪律 2） |
 | 水位线读取失败（知识库不可达/鉴权失败） | `coverage_window.py` 直接 exit 3，**不要**当成「首次运行」继续——那会把历史重报一遍。修好再跑 |
 | 上期条目无 `lastCommit` 也无 `coverTo`（本机制上线前的老条目） | 自动退化为当日口径并在 stderr 告警；本期正常出报，回写水位线后下期即恢复连续 |
-| 本地是浅克隆（容器默认） | Phase 1 已带 `--unshallow`；不做的话 `git log <sha>..HEAD` 会因为 SHA 不可达而降级成时间戳口径 |
-| 预览环境 524 / 不可达 | 正文已就绪，提示稍后用同命令重跑（publish.py 自带退避重试 + 空壳兜底） |
-| 「日报知识库」已存在 | 复用，不重复建；同日重跑用 `--replace-same-date` 替换旧条目，不叠第二篇 |
-| 没有 AI 密钥 / 无文档空间 | 退化为 `--local` 落 `doc/` 外的本地 md（仅自查，不算交付）。注意 `--local` 不写水位线，下期会退化为当日口径 |
+| 本地是浅克隆 | 在获准的环境补齐历史并重验，再从 Phase 1 重跑。若上期 SHA 仍不可达则暂停发布，不降级成时间戳。 |
+| 预览不可达或提交结果不明确 | 记录受影响部分，先回读已有状态，按授权重试，防止重复创建或误报成功。 |
+| 已有同日日报 | 先核实同日条目与分享范围。获准覆盖和必要的去重才用 `--replace-same-date`，只写草稿不动原件。 |
+| 无凭据或文档空间 | 有可靠窗口时可交付所需草稿。`--local` 用于获准的本地自查，不写水位线，下期仍须回读最近一次已发布记录。 |
 
 ## 注意事项
 

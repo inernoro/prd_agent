@@ -57,13 +57,13 @@ export function QueueCard({ run }: { run: QcRun }) {
   return (
     <section className="qc-rise" data-qc="queue-card" data-position={q.position}>
       <div className="flex items-baseline justify-between gap-3">
-        <div className="text-[20px] font-semibold tracking-tight text-token-primary">{q.shared ? '同类排队' : '排队中'} · 第 {q.position} 位</div>
-        <div className="shrink-0 text-[13px] tabular-nums text-token-secondary">{waiting ? '等待接单' : eta ? `约 ${mins(eta)}后开始` : '暂无法估算'}</div>
+        <div className="text-[20px] font-semibold tracking-tight text-token-primary">排队中 · 第 {q.position} 位</div>
+        <div className="shrink-0 text-[13px] tabular-nums text-token-secondary">{waiting ? '等待开始' : eta ? `约 ${mins(eta)}后开始` : '暂无法估算'}</div>
       </div>
       <p className="m-0 mt-1.5 text-[13px] leading-5 text-token-secondary" data-qc="queue-reason">
-        {delayed ? '生成服务还未接单。稿件已保存，可以先离开，稍后在「我的作品」查看，无需重复提交。'
-          : waiting ? '稿件已排队，生成服务接单后会自动开始。'
-            : <>{q.shared ? '网页和视频轮流制作。' : ''}当前有 {q.running} 个任务执行中，轮到你会自动开始。</>}
+        {delayed ? '生成服务还没开始处理。稿件已保存，无需重复提交。'
+          : waiting ? '稿件已排队，轮到你会自动开始。'
+            : <>{q.shared ? '网页和视频轮流制作。' : ''}同时最多生成 {q.capacity} 个，当前有 {q.running} 个在做。轮到你会自动开始。</>}
       </p>
       <p className="m-0 mt-1 text-xs tabular-nums text-token-muted" data-qc="queue-timing">
         已等 {clock(q.waitedSec ?? 0)} · {q.expectedStartAt ? `预计 ${estimateTime(q.expectedStartAt)} 开始` : '暂无预计开始时间'}
@@ -82,7 +82,7 @@ export function QueueCard({ run }: { run: QcRun }) {
           <Initial name="你" me />
           <span className="shrink-0 font-semibold text-token-primary">你</span>
           <span className="min-w-0 flex-1 truncate text-token-secondary">{run.title}</span>
-          <span className="shrink-0 font-medium tabular-nums text-[color:var(--accent-primary)]">{waiting ? '待接单' : eta ? `${mins(eta)}后` : '待定'}</span>
+          <span className="shrink-0 font-medium tabular-nums text-[color:var(--accent-primary)]">{waiting ? '等待开始' : eta ? `${mins(eta)}后` : '待定'}</span>
         </li>
       </ol>
       {runningItems.length > 0 && <button type="button" aria-expanded={showRunning} onClick={() => setShowRunning(v => !v)} data-qc="queue-running-toggle"

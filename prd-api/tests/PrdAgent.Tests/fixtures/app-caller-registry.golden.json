@@ -432,18 +432,6 @@
     ]
   },
   {
-    "code": "pa-agent.chat::chat",
-    "modelTypes": [
-      "chat"
-    ]
-  },
-  {
-    "code": "pa-agent.review::chat",
-    "modelTypes": [
-      "chat"
-    ]
-  },
-  {
     "code": "page-agent.generate::chat",
     "modelTypes": [
       "chat"

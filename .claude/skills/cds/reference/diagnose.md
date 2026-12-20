@@ -87,15 +87,13 @@ found in: logs.api line 123
 
 ## 未命中已知模式时
 
-1. 输出全量 `logs.<profile>` 末尾 80 行，让 LLM 接手分析
-2. 建议用户补充补丁到本文件的根因模式库
-3. 如果完全看不懂 → 要求用户把 `cdscli diagnose <id> | tee /tmp/d.json` 贴给 LLM
+仅提取与本次部署关联的脱敏错误类型、失败阶段与最少上下文。证据不足时写明未知项，不要求用户转发整份诊断、日志或环境。
 
 ## 常见伪阳性
 
 | 现象 | 实际 | 处理 |
 |------|------|------|
-| status=starting 持续 2min+ | 容器已启动，CDS 状态延迟 | 看日志含 `listening on` 就算 running |
-| 404 GET /api/global-agent-keys | CDS 是旧版本 | 用户升级 CDS |
-| HTTP 500 空 body 调认证 API | Cloudflare 把 401 改写了 | 改走 container-exec 本地验证 |
+| 状态长时间为 starting | 进程监听不代表就绪 | 结合探活、部署记录和实际入口核对 |
+| 404 | 版本、路由或目标可能不符 | 先核对运行版本与接口契约 |
+| 认证 API 出现空体 500 | 代理或后端可能出错 | 对照脱敏日志与授权诊断，修复后在同一入口重验 |
 | build_ts 跳过编译 | HEAD SHA sentinel 命中 | 这是正确行为（2026-04-18 修复后的机制） |

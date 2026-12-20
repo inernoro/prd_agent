@@ -43,6 +43,7 @@ import { useAuthStore } from '@/stores/authStore';
 import { clearLlmLabImagesForUser, getLlmLabImageBlob, putLlmLabImageBlob } from '@/lib/llmLabImageDb';
 import { systemDialog } from '@/lib/systemDialog';
 import { toast } from '@/lib/toast';
+import { fileToDataUri, visionFilesError } from '@/lib/attachmentFiles';
 import { ASPECT_OPTIONS as NEW_ASPECT_OPTIONS } from '@/lib/imageAspectOptions';
 
 type ViewRunItem = {
@@ -918,7 +919,15 @@ export default function LlmLabTab() {
   const abortRef = useRef<AbortController | null>(null);
 
   // 识图模式状态
-  const [visionImages, setVisionImages] = useState<{ id: string; base64: string; name: string; preview: string }[]>([]);
+  const [visionImages, setVisionImages] = useState<{ file: File; preview: string }[]>([]);
+  const visionUrls = useRef(new Set<string>());
+  useEffect(() => {
+    const urls = visionUrls.current;
+    return () => {
+      urls.forEach(url => URL.revokeObjectURL(url));
+      urls.clear();
+    };
+  }, []);
   const [visionRunning, setVisionRunning] = useState(false);
   const [visionRunItems, setVisionRunItems] = useState<Record<string, ViewRunItem>>({});
   const [visionRunError, setVisionRunError] = useState<string | null>(null);
@@ -2183,35 +2192,25 @@ export default function LlmLabTab() {
   // ==================== 识图模式 ====================
 
   const handleVisionImageUpload = (files: FileList | null) => {
-    if (!files) return;
-    const maxFiles = 10;
-    const existingCount = visionImages.length;
-    const remaining = maxFiles - existingCount;
-    if (remaining <= 0) {
-      toast.warning(`最多上传 ${maxFiles} 张图片`);
+    if (!files?.length) return;
+    const selected = Array.from(files);
+    const error = visionFilesError([...visionImages.map(img => img.file), ...selected]);
+    if (error) {
+      toast.warning('本次选择未添加', error);
       return;
     }
-    const toProcess = Array.from(files).slice(0, remaining);
-    for (const file of toProcess) {
-      if (!file.type.startsWith('image/')) continue;
-      if (file.size > 20 * 1024 * 1024) {
-        toast.warning(`${file.name} 超过 20MB，已跳过`);
-        continue;
-      }
-      const reader = new FileReader();
-      reader.onload = () => {
-        const base64 = reader.result as string;
-        setVisionImages((prev) => [
-          ...prev,
-          { id: `${Date.now()}_${Math.random().toString(16).slice(2)}`, base64, name: file.name, preview: base64 },
-        ]);
-      };
-      reader.readAsDataURL(file);
-    }
+    const next = selected.map(file => {
+      const preview = URL.createObjectURL(file);
+      visionUrls.current.add(preview);
+      return { file, preview };
+    });
+    setVisionImages(prev => [...prev, ...next]);
   };
 
-  const removeVisionImage = (id: string) => {
-    setVisionImages((prev) => prev.filter((img) => img.id !== id));
+  const removeVisionImage = (preview: string) => {
+    URL.revokeObjectURL(preview);
+    visionUrls.current.delete(preview);
+    setVisionImages(prev => prev.filter(img => img.preview !== preview));
   };
 
   const startVisionRun = async () => {
@@ -2243,6 +2242,19 @@ export default function LlmLabTab() {
     const ac = new AbortController();
     visionAbortRef.current = ac;
 
+    const imageBase64List: string[] = [];
+    try {
+      for (const { file } of visionImages) {
+        if (ac.signal.aborted) return;
+        imageBase64List.push(await fileToDataUri(file));
+      }
+    } catch {
+      if (ac.signal.aborted) return;
+      setVisionRunning(false);
+      setVisionRunError('图片读取失败，请重新选择后再试');
+      return;
+    }
+    if (ac.signal.aborted) return;
     await saveExperiment();
 
     const res = await runModelLabStream({
@@ -2252,7 +2264,7 @@ export default function LlmLabTab() {
         models: enabledModels,
         promptText: (promptText ?? '').trim() || DEFAULT_VISION_PROMPT,
         params,
-        imageBase64List: visionImages.map((img) => img.base64),
+        imageBase64List,
       },
       signal: ac.signal,
       onEvent: (evt) => {
@@ -2570,7 +2582,7 @@ export default function LlmLabTab() {
           {copyToast.text}
         </div>
       ) : null}
-      <div className="h-full min-h-0 grid grid-cols-1 gap-x-5 gap-y-4 lg:grid-cols-[360px_1fr] lg:grid-rows-[auto_1fr]">
+      <div className="h-full min-h-0 grid grid-cols-1 gap-x-5 gap-y-5 max-lg:auto-rows-max max-lg:content-start max-lg:overflow-y-auto max-lg:overscroll-contain lg:gap-y-4 lg:grid-cols-[360px_1fr] lg:grid-rows-[auto_1fr]">
         {/* 左上：试验区 */}
         <div className="min-w-0 min-h-0 lg:col-start-1 lg:row-start-1">
           <GlassCard className="lg:h-full">
@@ -2612,7 +2624,7 @@ export default function LlmLabTab() {
             </button>
           </div>
 
-          <div className="mt-3 grid gap-2 grid-cols-1 sm:grid-cols-2">
+          <div className="mt-3 grid gap-2 grid-cols-2">
             <label className="text-xs text-token-muted">
               并发（1-50）
               <input
@@ -2830,9 +2842,9 @@ export default function LlmLabTab() {
         <div className="min-w-0 min-h-0 lg:col-start-2 lg:row-start-1">
           <GlassCard className="lg:h-full">
           {/* Row 1: 一行放所有“切换/动作”按钮（避免堆叠） */}
-          <div className="flex items-start justify-between gap-3 min-w-0">
-            <div className="min-w-0 flex-1 overflow-x-auto pr-1">
-              <div className="inline-flex items-center gap-2 w-max">
+          <div className="flex items-start justify-between gap-3 min-w-0 max-sm:flex-col">
+            <div className="min-w-0 flex-1 overflow-x-auto pr-1 max-sm:w-full max-sm:flex-none">
+              <div className="inline-flex items-center gap-2 sm:w-max max-sm:flex-wrap">
                 <SegmentPills
                   ariaLabel="实验类型"
                   options={[
@@ -2969,7 +2981,7 @@ export default function LlmLabTab() {
               </div>
             </div>
 
-            <div className="flex gap-2 shrink-0">
+            <div className="flex gap-2 shrink-0 max-sm:w-full max-sm:flex-wrap max-sm:justify-end">
               {mainMode === 'infer' ? (
                 <SuccessConfettiButton
                   title="一键开始实验"
@@ -3137,22 +3149,25 @@ export default function LlmLabTab() {
                       accept="image/*"
                       multiple
                       className="hidden"
-                      onChange={(e) => handleVisionImageUpload(e.target.files)}
+                      onChange={e => {
+                        handleVisionImageUpload(e.target.files);
+                        e.target.value = '';
+                      }}
                     />
                     <div
                       className="surface-inset flex min-h-[140px] flex-wrap content-start items-start gap-2 rounded-xl p-2.5"
                     >
                       {visionImages.map((img) => (
                         <div
-                          key={img.id}
+                          key={img.preview}
                           className="surface-inset group relative h-16 w-16 overflow-hidden rounded-lg"
                         >
-                          <img src={img.preview} alt={img.name} className="w-full h-full object-cover" />
+                          <img src={img.preview} alt={img.file.name} className="w-full h-full object-cover" />
                           <button
                             type="button"
                             className="absolute top-0.5 right-0.5 h-4 w-4 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
                             style={{ background: 'rgba(0,0,0,0.6)' }}
-                            onClick={() => removeVisionImage(img.id)}
+                            onClick={() => removeVisionImage(img.preview)}
                             title="移除"
                           >
                             <X size={10} style={{ color: '#fff' }} />
@@ -3284,13 +3299,13 @@ export default function LlmLabTab() {
           <GlassCard className="overflow-hidden flex flex-col min-h-0 lg:h-full">
           {mainMode === 'infer' ? (
             <>
-          <div className="flex items-center justify-between shrink-0">
+          <div className="flex items-center justify-between shrink-0 max-sm:flex-wrap max-sm:gap-2">
             <div className="min-w-0 text-sm font-semibold text-token-primary">
               {mode === 'imageGenPlan'
                 ? '结果，识别条目多的在前'
                 : `结果，${sortBy === 'ttft' ? '先出字' : '先写完'}的在前`}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 max-sm:flex-wrap">
               {mode === 'imageGenPlan' ? (
                 <div
                   className="surface-action-accent rounded-lg px-2 py-1 text-xs font-semibold"
@@ -3628,7 +3643,7 @@ export default function LlmLabTab() {
           </>
           ) : mainMode === 'vision' ? (
             <>
-          <div className="flex items-center justify-between shrink-0">
+          <div className="flex items-center justify-between shrink-0 max-sm:flex-wrap max-sm:gap-2">
             <div className="min-w-0 text-sm font-semibold text-token-primary">
               {`结果，${visionSortBy === 'ttft' ? '先出字' : '先写完'}的在前`}
             </div>

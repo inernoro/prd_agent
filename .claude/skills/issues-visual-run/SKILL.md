@@ -1,27 +1,27 @@
 ---
 name: issues-visual-run
-description: 24h 视觉测试执行者 Agent 的逻辑。手动触发后从仓库拉取所有 label = visual-test:pending 的 issue，按子 issue body 的矩阵跑用例，回评论失败项 + 截图 + 严重级，或 /visual-pass 通过。完全不创建新 issue。触发词："/issues-visual-run"、"执行视觉验收"、"视觉测试接单"、"visual test run"。
+description: "仅在手动委托 /issues-visual-run、执行 visual-test:pending 议题或复测指定视觉议题时运行。单实例，每天最多一次。按矩阵执行，获准后先评论再改标签。"
 ---
 
 # 视觉测试执行者
 
-> **版本**：v1.0.0 | **状态**：已落地 | **触发**：`/issues-visual-run`、"执行视觉验收"、"视觉测试接单"、"visual test run" | **SSOT**：`doc/rule.skill.issues-system.md`
+> **版本**：v1.0.0 | **状态**：已落地 | **触发**：`/issues-visual-run`、手动执行视觉议题队列或受托复测指定视觉议题 | **SSOT**：`doc/rule.skill.issues-system.md`
 
 > 视觉测试执行者 Agent 的"接单 → 跑测 → 回报"逻辑。
 >
-> **本技能不开 issue**（那是 `/issues-visual-create` 的活）。只读取已存在的 `visual-test:pending` issue、按 issue body 的矩阵跑、回评论。
+> 本技能不开 issue。只接已核实的待办，按矩阵执行。只查队列时不接单、不评论、不修改标签。执行与写回需要相应委托，正式执行验收仍按根规则 §8。
 >
 > 协议本体与 label 体系见 `doc/rule.skill.issues-system.md`。模板演化讨论在 #605。
 
 ## 0. 何时触发 / 何时别用
 
 **用本技能**：
-- 24h 调度命中 `visual-test:pending` 队列
+- 用户手动要求执行 `visual-test:pending` 队列，当前没有其他执行实例
 - 用户手动让你"过一遍视觉验收待办"
 - 开发者修了 P0/P1 后让你"重测受影响项"
 
 **别用**：
-- 改协议、改模板 → 去 #605 评论
+- 修改协议或模板时准备 #605 建议，获准后再发送。
 - 自己想测但还没开 issue → 用 `/issues-visual-create`
 - 通用 issue 维护 → 用 `/issues-autofix`（且本技能与之**互斥避让**）
 
@@ -154,7 +154,7 @@ description: 24h 视觉测试执行者 Agent 的逻辑。手动触发后从仓�
 - 哪个失败列名不够用
 - 哪个严重级口径不清
 
-**不要**改本技能,**直接去 #605 评论建议**。维护者会 bump 模板版本,本技能下次跑时自动按新版本。
+协议改进归 #605。按授权交付建议草稿或发送评论，维护者确认新模板后再按实际生效版本执行。
 
 ## 10. 绝对禁止
 

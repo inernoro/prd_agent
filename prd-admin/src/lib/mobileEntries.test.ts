@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { resolveMobileCompat } from '@/lib/mobileCompatibility';
-import { MOBILE_APPS, MOBILE_CREATE } from '@/lib/mobileEntries';
+import { HOME_APPS, MOBILE_APPS, MOBILE_CREATE, resolveHomeApps } from '@/lib/mobileEntries';
 
 const src = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file: string) => readFileSync(path.join(src, file), 'utf8');
@@ -12,11 +12,22 @@ const routes = read('app/App.tsx') + read('app/navRegistry.tsx');
 /** 手机常用功能：首页图标一下到，底部「+」两下就能开始做（R-25）。 */
 describe('手机入口', () => {
   it('每个入口都有真实页面，而且手机上能用', () => {
-    for (const { title, route } of [...MOBILE_APPS, ...MOBILE_CREATE]) {
+    for (const { title, route } of [...HOME_APPS, ...MOBILE_CREATE]) {
       const pathname = route.split('?')[0];
       expect(new RegExp(`path(=|: )['"]/?${pathname.slice(1)}['"]`).test(routes), `${title} ${pathname}`).toBe(true);
       expect(resolveMobileCompat(pathname)?.level, title).not.toBe('pc-only');
     }
+  });
+
+  it('常用应用按选择顺序恢复，排除失效、重复和无权入口', () => {
+    const visible = HOME_APPS.filter((app) => app.key !== 'record');
+    const keys = ['record', 'my-assets', 'my-assets', 'obsolete', 'report-agent'];
+    expect(resolveHomeApps(keys, visible).map((app) => app.key)).toEqual(['my-assets', 'report-agent']);
+    expect(resolveHomeApps(null, visible)).toEqual(MOBILE_APPS);
+    expect(resolveHomeApps(['record'], visible)).toEqual(MOBILE_APPS);
+    expect(resolveHomeApps(visible.map((app) => app.key), visible)).toEqual(visible.slice(0, 8));
+    expect(resolveHomeApps([], [])).toEqual([]);
+    expect(new Set(HOME_APPS.map((app) => app.key)).size).toBe(12);
   });
 
   it('两处都刚好两行，不重复', () => {

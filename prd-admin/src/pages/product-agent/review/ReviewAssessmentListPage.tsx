@@ -1,5 +1,6 @@
 // 产品管理专用视图：独立评审智能体保持原样；接口、弹框及流式组件继续复用。
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Upload, ChevronRight, ChevronLeft, FileSpreadsheet } from 'lucide-react';
 import { Button } from '@/components/design/Button';
@@ -21,6 +22,7 @@ const ASSESSMENT_STATUS: Record<string, { label: string; color: string }> = {
 };
 
 export function ReviewAssessmentListPage() {
+  const isMobile = useIsMobile();
   const navigate = useNavigate();
   const reviewNav = useReviewNavigation();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -75,15 +77,19 @@ export function ReviewAssessmentListPage() {
   };
 
   const totalPages = Math.ceil(total / PAGE_SIZE);
+  const uploadButton = (
+    <Button size="sm" onClick={() => fileInputRef.current?.click()} disabled={uploading}>{uploading ? <MapSpinner size={14} /> : <Upload size={14} />}{uploading ? '正在解析…' : '上传需求表'}</Button>
+  );
 
   return (
     <SectionShell title="需求评估" count={loading ? undefined : total} desc="上传 Excel 需求表，AI 按八因子规则评估并给出优先级排序" actions={
       <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
         <Button size="sm" variant="ghost" onClick={() => navigate(reviewNav.requirementHome)} aria-label={reviewNav.inProductManagement ? '返回需求' : '返回产品评审'}><ArrowLeft size={14} /><span className="hidden sm:inline">{reviewNav.inProductManagement ? '返回需求' : '返回产品评审'}</span></Button>
-        <Button size="sm" onClick={() => fileInputRef.current?.click()} disabled={uploading}>{uploading ? <MapSpinner size={14} /> : <Upload size={14} />}{uploading ? '正在解析…' : '上传需求表'}</Button>
+        {!isMobile && uploadButton}
       </div>
     }>
       <div className="flex min-h-full min-w-0 flex-col gap-4">
+        {isMobile && (items.length > 0 || loadError) && uploadButton}
         <input
           ref={fileInputRef}
           type="file"
@@ -106,7 +112,7 @@ export function ReviewAssessmentListPage() {
           onDragLeave={() => setDragOver(false)}
           onDrop={e => { e.preventDefault(); setDragOver(false); handleFile(e.dataTransfer.files?.[0]); }}
           onClick={() => fileInputRef.current?.click()}
-          className={`flex min-h-64 w-full flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed p-6 text-center transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-wait ${
+          className={`flex min-h-64 w-full flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed p-3 sm:p-6 text-center transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-wait ${
             dragOver ? 'border-[var(--accent-fg-blue)] bg-token-input' : 'border-token-subtle bg-token-nested hover-bg-soft'
           }`}
         >
@@ -122,6 +128,25 @@ export function ReviewAssessmentListPage() {
       {/* 任务列表 */}
       {loading ? (
         <MapSectionLoader text="正在加载需求评估…" />
+      ) : items.length > 0 && isMobile ? (
+        <ul className="divide-y divide-token-subtle">
+          {items.map(run => {
+            const status = ASSESSMENT_STATUS[run.status] ?? ASSESSMENT_STATUS.Draft;
+            return (
+              <li key={run.id}>
+                <button type="button" onClick={() => navigate(reviewNav.assessment(run.id))} className="flex w-full flex-col gap-1 py-3 text-left [overflow-wrap:anywhere]">
+                  <span className="text-sm font-medium text-token-primary">{run.title}</span>
+                  <span className="text-xs text-token-muted">{run.fileName}</span>
+                  <span className="flex flex-wrap gap-2 text-xs text-token-secondary">
+                    <span className={status.color}>{status.label}</span>
+                    <span>{run.itemCount > 0 ? `已评 ${run.scoredCount} / ${run.itemCount} 条` : `${run.totalRowCount} 行`}</span>
+                    <span>{new Date(run.createdAt).toLocaleString('zh-CN')}</span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
       ) : items.length > 0 && (
         <OverviewDataTable tableKey="requirement-assessments" rows={items} onRowClick={(run) => navigate(reviewNav.assessment(run.id))} columns={[
           { key: 'title', header: '评估任务', defaultWidth: 320, render: (run) => <button type="button" className="w-full truncate text-left text-sm text-token-primary hover:underline" onClick={(event) => { event.stopPropagation(); navigate(reviewNav.assessment(run.id)); }}>{run.title}</button> },

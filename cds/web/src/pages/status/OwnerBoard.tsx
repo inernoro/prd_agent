@@ -1,3 +1,4 @@
+import { SurfaceCard } from '@/components/layout/SurfaceCard';
 /*
  * 项目负责人的第一屏。
  *
@@ -238,7 +239,7 @@ function BusinessCard({ row, now, onOpen, rehearsing }: { row: BusinessRow; now:
       : 'text-ok';
 
   return (
-    <button
+    <SurfaceCard asChild surfaceId={`monitor:${row.key}`}><button
       type="button"
       onClick={() => onOpen(worstCell?.targetId ?? row.cells[0]?.targetId ?? '')}
       className={cn(
@@ -318,7 +319,7 @@ function BusinessCard({ row, now, onOpen, rehearsing }: { row: BusinessRow; now:
           {describeEvidence(row, now)}
         </span>
       </div>
-    </button>
+    </button></SurfaceCard>
   );
 }
 

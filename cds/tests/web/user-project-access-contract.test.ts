@@ -107,11 +107,12 @@ describe('human project access UI wiring', () => {
   });
   it('opens the global activity stream only after the owner capability is confirmed', () => {
     const branches = read('pages/BranchListPage.tsx');
-    const activity = branches.indexOf("observeExperienceStream(apiUrl('/api/activity-stream'))");
+    const activity = branches.indexOf("observeExperienceStream(apiUrl('/api/activity-stream'), reason)");
     expect(activity).toBeGreaterThan(-1);
     const effect = branches.slice(branches.lastIndexOf('useEffect(() => {', activity), branches.indexOf('const branches =', activity));
-    expect(effect).toMatch(/if \(!canManageConsole\) return;\s*const diagnostics = observeExperienceStream/);
-    expect(effect).toContain('const source = new EventSource(diagnostics.url);');
+    expect(effect).toMatch(/if \(!canManageConsole\) return;\s*return subscribeActivityStream\(/);
+    expect(effect).toContain('if (pauseStream || (combineActivity && !separateActivity)) return;');
+    expect(read('lib/activityStream.ts')).toContain('source = new EventSource(diagnostics.url);');
     expect(effect).toContain('}, [canManageConsole, combineActivity, separateActivity, pauseStream, acceptActivity]);');
     expect(branches).toContain('const combineActivity = http1 && canManageConsole && Boolean(projectId)');
     expect(branches).toContain("const query = combineActivity ? '&activity=1&consoleEvents=1' : ''");
@@ -131,8 +132,9 @@ describe('human project access UI wiring', () => {
   });
   it('gates replica management and the remaining drawer settings with the existing owner capability', () => {
     const drawer = read('components/BranchDetailDrawer.tsx');
-    expect(drawer).toContain('canManageConsole ? <ReplicaSetPanel');
-    expect(drawer).toContain('副本管理仅系统所有者可用');
+    expect(drawer.match(/<ReplicaSetPanel\b/g)).toHaveLength(1);
+    expect(drawer).toMatch(/\{canManageConsole \? \(\s*<Suspense fallback=\{<ContentLoading [^>]+\/>\}>\s*<ReplicaSetPanel\b/);
+    expect(drawer).toMatch(/<\/Suspense>\s*\) : <section [^>]+>\s*副本管理仅系统所有者可用/);
     expect(drawer).toContain('onQuickReplica={canManageConsole ? quickAddReplicas : undefined}');
     expect(drawer).toContain('onDbGuard={canManageConsole ? startDbGuard : undefined}');
     const settings = drawer.slice(drawer.indexOf('function SettingsPanel('));

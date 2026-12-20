@@ -15,10 +15,14 @@ export function changeCapabilityAccess(scopes: string[], cap: McpCapabilityDto, 
   return Array.from(new Set(next));
 }
 
-/** 任务台 use 包含新增、建议和同步，不是只读权限。 */
+/** 任务台和缺陷处理的基础档都允许日常写入，提升后才可管理。 */
+export function hasManagementTier(key: string): boolean {
+  return key === 'tasks' || key === 'defect';
+}
 export function accessLabel(cap: Pick<McpCapabilityDto, 'key' | 'writeScope'>, level: AccessLevel): string {
   if (cap.key === 'web' && level === 'write') return '完整权限';
   if (level === 'none') return '未开放';
+  if (cap.key === 'defect') return level === 'read' ? '处理缺陷' : '指派与项目管理';
   if (cap.key === 'tasks') return level === 'read' ? '使用任务台' : '管理任务台';
   return level === 'read' ? (cap.writeScope ? '只读' : '可查询') : '可执行';
 }

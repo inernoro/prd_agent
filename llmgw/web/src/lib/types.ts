@@ -213,6 +213,7 @@ export type LlmLogDetail = {
   cachedInputPricePerMillion?: number | null;
   cacheWritePricePerMillion?: number | null;
   pricePerCall?: number | null;
+  billingMode?: 'per_call' | 'per_million_tokens' | null;
   priceCurrency?: string | null;
   /** 价格来源：upstream / admin / migrated。 */
   priceSource?: string | null;

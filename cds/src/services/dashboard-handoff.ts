@@ -6,13 +6,25 @@
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import type { Server } from 'node:http';
+import type { Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 
 let dashboard: Server | undefined;
+// server.close() stops accepting new sockets. It does not keep process.exit()
+// from cutting through an already accepted response. Track only live responses,
+// including those waiting on authentication. No request/body copies or timers.
+const responses = new WeakMap<Server, Set<ServerResponse>>();
 export function registerDashboard(server: Server): void {
   dashboard = server;
+  if (responses.has(server)) return;
+  const active = new Set<ServerResponse>();
+  responses.set(server, active);
+  function finished(this: ServerResponse) { active.delete(this); }
+  server.prependListener('request', (_req, res) => {
+    active.add(res);
+    res.once('close', finished);
+  });
   server.once('close', () => { if (dashboard === server) dashboard = undefined; });
 }
 
@@ -92,8 +104,68 @@ with socket.socket(socket.AF_UNIX) as listener:
         os.unlink(endpoint)
 `;
 
+type FinishHandoff = ((exit: () => void, remainingMs?: number) => void) & { listening: Promise<void> };
+
+/**
+ * The last flush has already succeeded. Its unused deadline is a fallback,
+ * not a mandatory sleep. Only drain early after the holder has confirmed
+ * ownership, the caller's final response finished and recovery was sealed.
+ */
+export function scheduleDashboardExit(handoff: FinishHandoff, deadline: number,
+  response: ServerResponse, exit: () => void): () => void {
+  let started = false;
+  let listening = false;
+  let completed = response.writableFinished;
+  let retained = false;
+  const drain = () => {
+    if (started) return;
+    started = true;
+    clearTimeout(timer);
+    response.off('finish', finish);
+    handoff(exit, Math.max(0, deadline - Date.now()));
+  };
+  const check = () => {
+    // Let other finish listeners (including request accounting) run before exit.
+    if (!started && listening && completed && retained) setImmediate(drain);
+  };
+  const finish = () => { completed = true; check(); };
+  const timer = setTimeout(drain, Math.max(0, deadline - Date.now()));
+  if (!completed) response.once('finish', finish);
+  void handoff.listening.then(() => { listening = true; check(); });
+  return () => { retained = true; check(); };
+}
+
+function finishResponses(server: Server, exit: () => void, remainingMs = 0): void {
+  // Early draining must not shorten the response window for in-flight requests.
+  const graceMs = 1500 + Math.min(1000, remainingMs);
+  const started = performance.now();
+  const active = responses.get(server);
+  const check = () => {
+    const elapsed = Math.round(performance.now() - started);
+    let waiting = 0;
+    for (const res of active ?? []) {
+      if (res.destroyed || res.writableFinished) continue;
+      // writeHead(status, headers) may send Content-Length without putting
+      // it in getHeader(). Only actual chunked streams can be skipped. An
+      // unidentified stream retains its original time up to the deadline.
+      if (res.headersSent && !res.writableEnded && res.chunkedEncoding && !res.hasHeader('content-length')) {
+        const mime = String(res.getHeader('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
+        if (mime === 'text/event-stream' || elapsed >= remainingMs) continue;
+      }
+      waiting++;
+    }
+    if (!waiting || elapsed >= graceMs) {
+      if (elapsed || waiting) console.log(`[handoff] response drain waitedMs=${elapsed} remaining=${waiting}`);
+      exit();
+      return;
+    }
+    setTimeout(check, Math.min(20, graceMs - elapsed));
+  };
+  check();
+}
+
 /** Invoke only after the restart permit, never on drain, failed flush or rollback. */
-export function parkDashboard(cdsDir: string, server = dashboard): void {
+export function parkDashboard(cdsDir: string, server = dashboard): FinishHandoff | undefined {
   try {
     if (!server?.listening || !fs.existsSync(path.join(cdsDir,'dist/services/dashboard-handoff.js'))) return;
     const file = endpoint(cdsDir, true);
@@ -104,11 +176,19 @@ export function parkDashboard(cdsDir: string, server = dashboard): void {
       stdio: ['ignore','pipe','ignore',fd],
     });
     holder.once('error', () => console.warn('[handoff] 监听交接不可用，按常规重启'));
-    holder.stdout?.once('data', () => {
-      // Finish already accepted responses during the existing exit grace period.
-      if (server.listening) server.close();
+    const listening = new Promise<void>(resolve => {
+      holder.stdout?.once('data', () => {
+        if (server.listening) server.close();
+        resolve();
+      });
     });
     holder.unref();
+    // The old exit timer can run before Python prints ready if the final
+    // checkpoint used its entire budget. The child already inherited fd 3.
+    if (holder.pid) return Object.assign(
+      (exit: () => void, remainingMs?: number) => finishResponses(server, exit, remainingMs),
+      { listening },
+    );
   } catch { console.warn('[handoff] 监听交接不可用，按常规重启'); }
 }
 

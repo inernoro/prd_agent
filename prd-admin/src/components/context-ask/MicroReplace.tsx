@@ -39,7 +39,7 @@ export type EditOptions = {
   reveal?: Reveal;
   onEditingChange?: (editing: boolean) => void;
   startOpen?: boolean;
-  openRequest?: number;
+  openRequest?: number | TextSelection;
   canGenerate: boolean;
   disabled?: boolean;
 };
@@ -175,7 +175,40 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
   const confirm = changed && (direct || !instruction.trim()) && !running;
   const review = checkState === 'checking';
   const frozen = !!busy || disabled || review;
-  const focus = () => requestAnimationFrame(() => field.current?.focus({ preventScroll: true }));
+  // 只划选了数字时，把原值选好。段落里出现数字并不代表要替换整段。
+  useLayoutEffect(() => {
+    if (!selection || !original) return;
+    if (/^[+-]?\d{1,12}(?:\.\d{1,6})?%?$/.test(original)) {
+      setManual(true);
+      const frame = requestAnimationFrame(() => {
+        field.current?.focus({ preventScroll: true });
+        field.current?.select();
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+    field.current?.focus({ preventScroll: true });
+  }, [selection, original]);
+
+  // 以按钮并排时的真实行数判断。只在宽度或改动变化时复测，避免折行后反复来回切换。
+  useLayoutEffect(() => {
+    const line = area.current;
+    const row = line?.closest<HTMLElement>('.micro-preview');
+    if (!row || !line) return;
+    let width = -1;
+    const fit = () => {
+      if (row.clientWidth === width) return;
+      width = row.clientWidth;
+      row.removeAttribute('data-stacked');
+      if (confirm && line.scrollHeight > parseFloat(getComputedStyle(line).lineHeight) * 2 + 8) {
+        row.setAttribute('data-stacked', '');
+      }
+    };
+    fit();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(fit);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [changes, confirm, confirmRisk, selection]);
   const cancel = () => {
     epoch.current++;
     stop.current?.();
@@ -194,7 +227,7 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
     onDismiss?.();
   };
   const choose = (next: Selection) => {
-    reset(); setSelection(next); focus();
+    reset(); setSelection(next);
   };
   const pick = (source: Fragment[]) => {
     if (!pickOnPage) return;
@@ -331,18 +364,27 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
     } finally { lock.current = false; setBusy(null); }
   };
 
-  const toggle = <button type="button" disabled={frozen} onClick={() => void begin()}>
-    <Replace size={14} />微替换
-  </button>;
   if (!open) {
-    const notice = saved && <EditNotice saved={saved} next={nextUndo} reveal={reveal} frozen={frozen} busy={!!busy} error={error}
-      undo={() => void write(true)} close={() => { setSaved(undefined); setError(''); onDismiss?.(); }} />;
+    const toggle = <>
+      <button type="button" disabled={frozen} onClick={() => void begin()} aria-label="微替换">
+        <Replace size={14} />微替换
+      </button>
+      {nextUndo && <button type="button" className="micro-undo" disabled={frozen} onClick={() => void write(true)}
+        title={'撤回 ' + describeChange(nextUndo.changes, false)}>
+        <Undo2 size={14}/>{busy ? '撤回中…' : saved?.undone ? '继续撤回' : '一键撤回'}</button>}
+    </>;
+    // 提示可以自动收起，撤回入口跟随版本栈留在输入框旁。无提问工具栏时保留原地撤回。
+    const notice = saved ? <EditNotice saved={saved} next={children ? undefined : nextUndo} reveal={reveal}
+      frozen={frozen} busy={!!busy} error={error} undo={() => void write(true)}
+      close={() => { setSaved(undefined); setError(''); onDismiss?.(); }} />
+      : error && <div className="micro-result"><div role="alert">{error}</div></div>;
     return children ? children(toggle, notice) : notice;
   }
   const needle = search.trim().toLowerCase();
   const matches = selection || picking ? [] : fragments.map((f, i) => ({ ...f, i })).filter(f => f.text.toLowerCase().includes(needle));
   const switchMode = () => {
-    setManual(!direct); setError(''); setRewriteError(''); focus();
+    setManual(!direct); setError(''); setRewriteError('');
+    requestAnimationFrame(() => field.current?.focus({ preventScroll: true }));
   };
   const refine = () => {
     if (changed || frozen || !item || !area.current) return;

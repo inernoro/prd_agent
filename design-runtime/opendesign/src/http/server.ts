@@ -268,7 +268,10 @@ async function handle(context: ServerContext, req: http.IncomingMessage, res: ht
   }
 
   if (action === 'film-preview' && method === 'GET') {
-    const progress = tasks.activeFilmProgress(taskId);
+    const owner = req.headers['x-film-owner-sha256'];
+    const progress = url.searchParams.get('retained') === 'true'
+      ? context.filmProjects?.preview(taskId, typeof owner === 'string' ? owner : '')
+      : tasks.activeFilmProgress(taskId);
     const scene = url.searchParams.get('scene');
     const revision = url.searchParams.get('revision');
     if (progress && scene === null) {
@@ -294,7 +297,9 @@ async function handle(context: ServerContext, req: http.IncomingMessage, res: ht
   if (action === 'film-project' && method === 'PUT') {
     try {
       const bytes = await readBody(req, MAX_CHECKPOINT_BYTES);
-      if (req.headers['x-content-sha256'] === sha256(bytes) && context.filmProjects?.importSnapshot(taskId, bytes)) {
+      const capturedAt = req.headers['x-film-captured-at'];
+      if (req.headers['x-content-sha256'] === sha256(bytes)
+          && context.filmProjects?.importSnapshot(taskId, bytes, capturedAt === undefined ? undefined : Number(capturedAt))) {
         res.writeHead(204, { 'Cache-Control': 'no-store' });
         res.end();
         return;

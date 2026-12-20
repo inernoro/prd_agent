@@ -7,28 +7,20 @@
 
 ## 核心认知
 
-这个技能的"源码"就住在 **prd_agent 仓库本身**的 `.claude/skills/cds/` 下。
-CDS 服务端的 `/api/export-skill` 端点每次被调用时，都是**实时**从
-`{config.repoRoot}/.claude/skills/cds/` 把当前代码打包成 tar.gz 返回。
-所以你改一下 → commit push → CDS 下次 self-update 拉到新代码 →
-下一个点 (zip) 的用户就拿到新版，**没有发布、构建、CI 环节**。
-
-```
-维护者改技能 → commit → push origin
-                          ↓
-                CDS 定期 self-update (或运维手动)
-                          ↓
-         .claude/skills/cds/ 已是新代码
-                          ↓
-   其他人下载 (zip) / `cdscli update` → 拿到新版
-```
+技能源码在本仓库的 `.claude/skills`。分支检查、合并和 CDS 实例更新分别核对。实例上线后，检查匿名接入元数据的 `cliVersion` 和 `skillUpdate.sha256` 是否对应同一实例的公开压缩包，再检查旧项目首次升级和新版日常调用。
 
 ## AI 辅助同步（推荐工作流）
 
+原项目的 `/cds` 由 Agent 执行[原项目版本检查](drop-in.md#原项目版本检查)。匿名请求无法区分 0.27.25 与 0.27.26，不按来源 IP、请求顺序或时间猜测协议。旧版的项目与分支查询仅提供同站检查标识。回放须用固定提交的 CLI、版本脚本与旧升级器产生真实差异，确认旧程序独自运行仍拒绝 v2，再验证可信宿主的日常检查。区分历史回放与未迁移的真实工作区。
+
+早期五技能安装使用 `project show` 的已认证回执和 Git 来源核对归属。首次迁移和常规更新统一使用 `cds-skill-update.v2`，只在 Git 忽略的托管目录中发布和备份。v1 会原地改写项目文件，禁止将 v2 包标成 v1。回归须覆盖早期项目、带文件摘要的安装、已有托管包和两个宿主。对比前后的 Git 状态、索引、团队定制、未跟踪文件与活动版本，保留冲突、中断和断网场景。不得靠执行显式升级命令代替普通项目查询取证。
+
+0.27.25 遗留恢复是一次性例外。历史 CLI、文件清单与备份来源以发布提交和已核验的官方包为准。禁止用用户磁盘上当前文件的摘要扩展可恢复范围。历史版本只作测试数据。回归须核对正常项目查询、用户编辑、暂存、提交、双宿主、备份不唯一、权限、链接、重复使用及检查期间并发编辑。
+
 ### 修改随仓库分发的技能包
 
-修改 `cds`、`cds-project-scan`、`cds-deploy-pipeline`、`cds-release` 或 `preview-url`
-后，在仓库根运行 `pnpm -C cds run sync:skill-manifest`，将生成的
+修改 `cds`、`cds-design`、`cds-build`、`cds-project-scan`、`cds-deploy-pipeline`、`cds-release` 或 `preview-url`
+后，同步递增 CLI 的 VERSION 和 cds/SKILL.md 的版本。升级涉及新权限时必须在两种清单生成器中将 updatePolicy 改为需要确认的策略，不能沿用 reuse-existing。然后在仓库根运行 `pnpm -C cds run sync:skill-manifest`，将生成的
 `cds/cli/cds-skill-manifest.json` 与改动一同提交。它记录完整包的版本与文件 SHA-256，
 使仓库内 CLI 无需下载即可通过 `setup-check`；CI 会拒绝缺失或过期的 manifest。
 匿名下载和已登录导出也使用同一生成器。预览镜像仍需 CI 构建并实际冒烟通过后才发布。
@@ -94,7 +86,7 @@ Agent 按最终版改三个文件 → 本地自检 → 汇报
  ↓
 Agent 提交 + push
  ↓
-CDS 下次 self-update 拉到新代码 → 其他消费方 `cdscli update` 自动拿新版
+CDS 下次 self-update 拉到新代码 → 已接入项目下次通过 Agent 使用时按绑定自动升级
 ```
 
 **关键属性**：
@@ -129,7 +121,7 @@ CDS 下次 self-update 拉到新代码 → 其他消费方 `cdscli update` 自�
    ```
 5. 如果端点需要 reference 文档（比如新端点的契约、认证要求），**同时改**
    `reference/api.md` 加一行。**不要让 reference 和 CLI 失同步**。
-6. commit → push → 其它人用 `cdscli update` 或 (zip) 重下即可升级。
+6. commit → push → CDS 实例更新后，核对公开归档与老项目的自动升级路径。
 
 ### 场景 B：CDS 改了某个响应字段（schema drift）
 

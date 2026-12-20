@@ -105,11 +105,33 @@ export interface JanitorConfig {
   orphanWorktreeMaxRemovalsPerSweep?: number;
 }
 
+const BUILDER_KEEP_STORAGE = '10GB';
+
+interface BuilderCacheResult {
+  status: 'completed' | 'unconfirmed' | 'failed';
+  /** Docker's rounded estimate, independent of concurrent filesystem writes. */
+  reportedBytes: number | null;
+  keepStorage: string;
+}
+
+function builderCacheResult(output: string): BuilderCacheResult {
+  const unknown = { reportedBytes: null, keepStorage: BUILDER_KEEP_STORAGE };
+  if (output.startsWith('__ERR__')) return { ...unknown, status: 'failed' };
+  const total = /^Total(?: reclaimed space)?:[ \t]*(\d+(?:\.\d+)?)\s*([kmgtp]?)(i?)B[ \t]*$/im.exec(output);
+  if (total && (total[2] || !total[3])) {
+    const exponent = ' kmgtp'.indexOf(total[2].toLowerCase());
+    const bytes = Math.round(Number(total[1]) * (total[3] ? 1024 : 1000) ** exponent);
+    if (Number.isSafeInteger(bytes)) return { ...unknown, status: 'completed', reportedBytes: bytes };
+  }
+  return { ...unknown, status: 'unconfirmed' };
+}
+
 /** 一次 Docker 垃圾清理的结果。 */
 export interface DockerPruneResult {
   ran: boolean;
   /** docker 报告回收的空间(原文，如 "Total reclaimed space: 3.2GB")。 */
   reclaimed: string[];
+  builderCache?: BuilderCacheResult;
   errors: string[];
 }
 
@@ -223,12 +245,21 @@ function createDockerPrune(run: DockerRunner): DockerPruneFn {
     const result: DockerPruneResult = { ran: true, reclaimed: [], errors: [] };
     for (const [label, args] of [
       ['悬空镜像', ['image', 'prune', '-f']],
-      ['构建缓存', ['builder', 'prune', '-f', '--keep-storage', '10GB']],
+      ['构建缓存', ['builder', 'prune', '-f', '--keep-storage', BUILDER_KEEP_STORAGE]],
     ] as Array<[string, string[]]>) {
       if (args[0] === 'image' && configuredImageCacheGovernance()) {
         result.reclaimed.push('悬空镜像由镜像ID引用策略接管；构建缓存仍保留10GB预算');continue;
       }
-      const out = await execDocker(args, 120_000, run);
+      // A failure in image pruning must not skip the independent builder cache.
+      const out = await execDocker(args, 120_000, run).catch(() => '__ERR__ 命令执行未确认');
+      if (args[0] === 'builder') {
+        result.builderCache = builderCacheResult(out);
+        if (result.builderCache.status !== 'completed') {
+          result.errors.push(result.builderCache.status === 'failed'
+            ? '构建缓存清理失败，释放量未知' : '未收到构建缓存清理总量，释放量未知');
+          continue;
+        }
+      }
       if (out.startsWith('__ERR__')) {
         result.errors.push(`${label}: ${out.replace('__ERR__ ', '')}`);
       } else {
@@ -590,6 +621,7 @@ export interface JanitorSnapshot {
     deploymentSources?: { scanned: number; attempted: number; removed: number; failed: number; held: number; deferred: number;
       heldReasons?: Partial<Record<DeploymentSourceHoldReason, number>>; filesystem?: DeploymentSourceRetentionReport['filesystem'] };
     dockerPrune: string[] | null;
+    builderCache: BuilderCacheResult | null;
     errors: number;
     capacity?: { reasons: string[]; sourceDeferred: number; followUpScheduled: boolean; followUpsRemaining: number;
       fullRecheckScheduled?: boolean; fullRechecksRemaining?: number };
@@ -1200,6 +1232,7 @@ export class JanitorService {
             filesystem: report.deploymentSources.filesystem,
           } } : {}),
           dockerPrune: report.dockerPrune?.reclaimed ?? null,
+          builderCache: report.dockerPrune?.builderCache ?? null,
           errors: report.errors.length,
           ...(generation === this.schedulingGeneration ? { capacity: this.updateCapacity(report, sourceOnly) } : {}),
         };

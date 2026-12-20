@@ -48,7 +48,7 @@ describe('profileHostsPreviewInstance', () => {
 describe('接线守卫：父实例注入时真的判了，子实例真的让位了', () => {
   it('proxy.ts 把 hostedCds 传进了预览角标', () => {
     const src = fs.readFileSync(path.resolve(__dirname, '../../src/services/proxy.ts'), 'utf8');
-    expect(src).toMatch(/buildPreviewWidgetTag\([\s\S]*?hostedCds,\s*\)/);
+    expect(src).toMatch(/buildPreviewWidgetTag\([\s\S]*?hostedCds,\s*login && login\.host === clientReq\.headers\.host\?\.toLowerCase\(\) \? login\.issuer : undefined,\s*\)/);
     expect(src).toContain('profileHostsPreviewInstance(');
   });
   it('AppShell 只在没有父徽章（#cds-widget）时才画自己的 pill', () => {

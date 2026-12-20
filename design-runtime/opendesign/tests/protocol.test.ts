@@ -429,6 +429,7 @@ describe('POST /v1/tasks', () => {
       fs.mkdirSync(voice, { recursive: true });
       fs.writeFileSync(path.join(root, 'TREATMENT.md'), '# Review');
       fs.writeFileSync(path.join(root, 'browser-film.json'), '{"scenes":[1,2,3]}');
+      const inputHash = filmProjectInputHash('original', []);
       const finished = 'export async function prepare(canvas) {} export function renderFrame(canvas, seconds) {}';
       const partial = 'export async function prepare(';
       fs.writeFileSync(path.join(scenes, '1.mjs'), finished);
@@ -444,20 +445,47 @@ describe('POST /v1/tasks', () => {
       fs.writeFileSync(path.join(voice, '1.wav'), clip);
       fs.writeFileSync(path.join(voice, '2.wav'), clip);
       const store = new FilmProjectCheckpointStore(path.join(directory, 'checkpoints'));
-      expect(store.capture('first', 'owner', 'inputs', work)).toBe(true);
+      expect(store.capture('first', 'owner', inputHash, work)).toBe(true);
       expect(store.inspect('first')).toEqual({ completedScenes: 1, narrationClips: 2 });
       fs.writeFileSync(path.join(voice, '3.wav'), clip);
-      expect(store.capture('first', 'owner', 'inputs', work)).toBe(true);
+      expect(store.capture('first', 'owner', inputHash, work)).toBe(true);
       expect(store.inspect('first')).toEqual({ completedScenes: 2, narrationClips: 3, incompleteScene: 2 });
       fs.rmSync(path.join(voice, '3.wav'));
       // A previous process may be terminated after staging a write but before renaming it.
       fs.writeFileSync(path.join(store.directory, 'first.json.pending'), 'abandoned');
-      expect(store.capture('first', 'owner', 'inputs', work)).toBe(true);
+      expect(store.capture('first', 'owner', inputHash, work)).toBe(true);
       fs.rmSync(work, { recursive: true, force: true });
       const recoveredStore = new FilmProjectCheckpointStore(store.directory);
-      expect(recoveredStore.restore('first', 'another-owner', 'inputs', next)).toBeUndefined();
+      const owner = sha256(Buffer.from('owner'));
+      expect(recoveredStore.preview('first', sha256(Buffer.from('other')))).toBeUndefined();
+      const replacement = new FilmProjectCheckpointStore(path.join(directory, 'replacement'));
+      const saved = store.exportSnapshot('first')!;
+      const captured = Date.now() - 23 * 60 * 60 * 1000;
+      expect(replacement.importSnapshot('first', saved, captured - 2 * 60 * 60 * 1000)).toBe(false);
+      expect(replacement.importSnapshot('first', saved, captured)).toBe(true);
+      expect(Math.abs(fs.statSync(path.join(replacement.directory, 'first.json')).mtimeMs - captured)).toBeLessThan(2);
+      expect(replacement.preview('first', sha256(Buffer.from('someone-else')))).toBeUndefined();
+      const preview = recoveredStore.preview('first', owner)!;
+      expect(replacement.preview('first', owner)?.snapshot()).toEqual(preview.snapshot());
+      expect(store.preview('first', owner)?.snapshot()).toEqual(preview.snapshot());
+      const revision = sha256(Buffer.from(finished));
+      expect(preview.snapshot()).toEqual([
+        { index: 1, status: 'ready', previewRevision: revision },
+        { index: 2, status: 'waiting' },
+        { index: 3, status: 'waiting' },
+      ]);
+      expect(preview.read(1, revision)?.toString()).toBe(finished);
+      expect(preview.read(1, 'stale')).toBeUndefined();
+      expect(preview.read(2, revision)).toBeUndefined();
+      expect(recoveredStore.preview('first', '0'.repeat(64))).toBeUndefined();
+      const original = path.join(store.directory, 'first.json');
+      const expired = new Date(Date.now() - 25 * 60 * 60 * 1000);
+      fs.utimesSync(original, expired, expired);
+      expect(recoveredStore.preview('first', owner)).toBeUndefined();
+      fs.utimesSync(original, new Date(), new Date());
+      expect(recoveredStore.restore('first', 'another-owner', inputHash, next)).toBeUndefined();
       expect(recoveredStore.restore('first', 'owner', 'other-inputs', next)).toBeUndefined();
-      const restored = recoveredStore.restore('first', 'owner', 'inputs', next)!;
+      const restored = recoveredStore.restore('first', 'owner', inputHash, next)!;
       expect(restored.protectedMedia.filter(asset => asset.absolute.endsWith('.mjs'))
         .map(asset => path.basename(asset.absolute))).toEqual(['1.mjs']);
       // A rejected program next to its finished narration would look like a finished scene; it is not restored.

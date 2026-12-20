@@ -30,6 +30,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { StateService } from './state.js';
 import { servingRuntime } from './service-runtime.js';
+import { previewLoginHint } from './hosted-sso.js';
 import type { BranchEntry, BuildProfile } from '../types.js';
 import { resolveEffectiveProfile } from './container.js';
 import { namedServiceLabel, occupiedHostOwners, publishedServiceLabels, subdomainWithLegacyAliases, projectBranchPreviewSlugs, replicaMemberLabel } from './preview-entrypoints.js';
@@ -81,6 +82,7 @@ export { dnsSafeProfile } from './preview-entrypoints.js';
 export class ForwarderRoutePublisher {
   private timer: ReturnType<typeof setInterval> | null = null;
   private lastPublishedJson: string = '';
+  private publishedByHost?: Map<string, RouteRecord[]>;
   private pendingJson: string = '';
   private pendingStableSamples: number = 0;
   private publishCount: number = 0;
@@ -142,6 +144,7 @@ export class ForwarderRoutePublisher {
       }
       this.writeAtomic(this.opts.outputPath, json);
       this.lastPublishedJson = json;
+      this.publishedByHost = undefined;
       this.pendingJson = '';
       this.pendingStableSamples = 0;
       this.publishCount += 1;
@@ -157,12 +160,29 @@ export class ForwarderRoutePublisher {
     }
   }
 
+  private readPublishedRoutes(): RouteRecord[] {
+    const parsed = JSON.parse(this.lastPublishedJson) as { routes?: RouteRecord[] } | RouteRecord[];
+    return Array.isArray(parsed) ? parsed : (parsed.routes ?? []);
+  }
+
   /** 最近一次写盘的路由表（路由判定查询用；未发布过返回空）。 */
-  getPublishedRoutes(): RouteRecord[] {
+  getPublishedRoutes(host?: string): RouteRecord[] {
     if (!this.lastPublishedJson) return [];
     try {
-      const parsed = JSON.parse(this.lastPublishedJson) as { routes?: RouteRecord[] } | RouteRecord[];
-      return Array.isArray(parsed) ? parsed : (parsed.routes ?? []);
+      // Index exactly the successfully published bytes, never candidate routes
+      // or an authorization decision. Keep all prefixes, collisions and replicas.
+      if (host === undefined) return this.readPublishedRoutes();
+      if (!this.publishedByHost) {
+        const index = new Map<string, RouteRecord[]>();
+        for (const route of this.readPublishedRoutes()) {
+          const key = route.host.toLowerCase();
+          const bucket = index.get(key);
+          if (bucket) bucket.push(route);
+          else index.set(key, [route]);
+        }
+        this.publishedByHost = index;
+      }
+      return (this.publishedByHost.get(host.toLowerCase()) ?? []).map(route => ({ ...route }));
     } catch {
       return [];
     }
@@ -206,6 +226,8 @@ export class ForwarderRoutePublisher {
       const project = projectById.get(branch.projectId);
       const previewSlugs = projectBranchPreviewSlugs(branch, project);
       const canonicalPreviewSlug = previewSlugs[0] || '';
+      const login = previewLoginHint(project, branch, canonicalPreviewSlug,
+        process.env.CDS_PREVIEW_DOMAIN || process.env.PREVIEW_DOMAIN || this.opts.rootDomains[0]);
       let idx = 0;
       for (const previewSlug of previewSlugs) {
         if (!previewSlug) continue;
@@ -308,6 +330,8 @@ export class ForwarderRoutePublisher {
         ): void => {
           // 每条路由都带上它把流量交给谁：响应头 X-CDS-Profile 与路由判定查询据此回答「落到了谁」
           base = { ...base, profileId };
+          if (login?.host === base.host && !override && !replicaByProfile.has(profileId)
+            && (!base.pathPrefix || base.pathPrefix === '/')) base.previewLoginIssuer = login.issuer;
           if (override) {
             // 成员直达路由必须带上副本身份（Codex 第二十八轮 P2）：第二十四轮把
             // X-CDS-Replica 改成「以路由为准」后，proxy 对**非副本路由**会显式删掉

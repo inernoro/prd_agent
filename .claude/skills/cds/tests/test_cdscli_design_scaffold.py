@@ -32,13 +32,77 @@ def test_framework_publish_reuses_project_authorization_and_validates_receipt(wo
     for action in ('publish', 'import'):
         code, output = run('framework', action, *args)
         assert code == 0, output
-        assert json.loads(output)['data']['result']['version'] == 1
+        receipt = json.loads(output)['data']
+        assert receipt['result']['version'] == 1
+        assert receipt['adoptionUrl'] == 'https://cds.example/design?project=fixture&framework=FW-shared&version=1&tab=adoption'
     assert commands[0] == commands[1]
     assert commands[0] == {'type': 'framework.publish', 'frameworkId': 'FW-shared', 'title': 'Shared',
                            'expectedVersion': 0, 'sourceCommit': 'a' * 40, 'material': {'rules': '# Shared'},
                            'requestId': commands[0]['requestId']}
     code, output = run('framework', 'publish', *args, '--expected-version', '1')
     assert code == 2 and '回执' in output
+
+
+@pytest.mark.parametrize('adopted, current, ask', [
+    (None, None, True),          # 首次采用的版本也可能已经是 v6
+    (5, None, True),             # 项目曾采用旧版，目标系统仍未接入
+    (6, None, False),            # 没有待采用版本，回读不重复提示
+    (5, 'FW-shared', False),      # 默认框架自动跟随下一次采用
+    (None, 'FW-existing', False),  # 不提议覆盖其他框架
+])
+def test_intake_prompts_for_an_unbound_system_without_writing(workspace, monkeypatch, adopted, current, ask):
+    save('https://cds.example', 'fixture', 'cdsp_fixture')
+    system = {'id': 'orders', 'name': '订单系统', 'modules': [
+        {'id': 'list'}, {'id': 'archive', 'framework': 'FW-legacy'}]}
+    frame = {'id': 'FW-shared', 'latestVersion': 6}
+    if current:
+        system['framework'] = current
+    if adopted:
+        frame['adoptedVersion'] = adopted
+    data = {'protocolVersion': 1, 'projectId': 'fixture', 'frameworks': [frame],
+            'systems': [{'id': 'other', 'name': '订单系统', 'framework': 'FW-other', 'modules': []}, system]}
+    requests = []
+
+    def request(method, path, **kwargs):
+        requests.append((method, path))
+        return 200, data, {}
+
+    monkeypatch.setattr(cli, '_request', request)
+    args = ('--workspace-credential', 'design', 'intake')
+    code, output = run(*args, '--check-default', 'orders', 'FW-shared')
+    assert code == 0, output
+    binding = json.loads(output)['data']['defaultBinding']
+    assert binding['systemId'] == 'orders' and binding['currentFramework'] == current
+    assert binding['adoptedVersion'] == adopted and binding['latestVersion'] == 6
+    assert binding['moduleOverrides'] == [{'id': 'archive', 'framework': 'FW-legacy'}]
+    assert ('prompt' in binding) is ask
+    if ask:
+        assert all(word in binding['prompt'] for word in ('订单系统', 'FW-shared', '采用 v6', '默认框架', '已有稿件'))
+    assert requests == [('GET', '/api/projects/fixture/design/intake')]
+
+
+def test_intake_distinguishes_unknown_or_incomplete_targets_from_unbound(workspace, monkeypatch):
+    save('https://cds.example', 'fixture', 'cdsp_fixture')
+    data = {'protocolVersion': 1, 'projectId': 'fixture', 'frameworks': [{'id': 'FW-a', 'latestVersion': 2}],
+            'systems': [{'id': 'a', 'name': '系统 A', 'modules': []}, {'id': 'b', 'name': '系统 B'}]}
+    monkeypatch.setattr(cli, '_request', lambda method, path, **kwargs: (200, data, {}))
+    args = ('--workspace-credential', 'design', 'intake')
+    code, output = run(*args)
+    assert code == 0 and json.loads(output)['data'] == data
+    for system_id, frame_id in [('missing', 'FW-a'), ('a', 'FW-missing'), ('b', 'FW-a')]:
+        code, output = run(*args, '--check-default', system_id, frame_id)
+        assert code != 0 and 'prompt' not in output and 'error' in json.loads(output)
+
+
+def test_default_binding_check_is_discoverable_in_the_shipped_skills_and_menu():
+    skills = Path(__file__).resolve().parents[2]
+    for path in ('cds/SKILL.md', 'cds-design/SKILL.md', 'cds/reference/menu.md', 'cds/reference/design-intake.md'):
+        guide = (skills / path).read_text(encoding='utf-8')
+        assert 'design intake --check-default <系统编号> <框架编号>' in guide, path
+        assert '系统默认' in guide and '首次采用' in guide, path
+    reference = (skills / 'cds/reference/design-intake.md').read_text(encoding='utf-8')
+    assert '只点了确认采用，都不写绑定' in reference
+    assert 'moduleOverrides' in reference and 'scope.register' in reference
 
 
 def test_scaffold_keeps_adopted_default_and_allows_an_explicit_trial(workspace, monkeypatch):

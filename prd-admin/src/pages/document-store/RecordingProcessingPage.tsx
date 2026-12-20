@@ -45,17 +45,8 @@ import {
 } from '@/services/real/documentStore';
 import { canGoBackInApp } from '@/hooks/useSmartBack';
 import { toast } from '@/lib/toast';
+import { formatRecordingDuration } from './recordingDuration';
 import '@/styles/recording-design-palette.css';
-
-/** mm:ss / h:mm:ss。给不出时长就不显示那一段，不摆一个假的 0:00。 */
-function formatDuration(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds <= 0) return '';
-  const total = Math.round(seconds);
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  if (m < 60) return `${m}:${String(s).padStart(2, '0')}`;
-  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
 
 /** 「19.1 MB」。拿不到体积就返回 null，界面不会编一个出来。 */
 function formatSizeLabel(bytes: number | null | undefined): string | null {
@@ -355,7 +346,7 @@ export function RecordingProcessingPage() {
     else navigate(`/document-store?store=${owningStoreId}`);
   }, [navigate, owningStoreId]);
 
-  const durationLabel = durationSec > 0 ? formatDuration(durationSec) : '';
+  const durationLabel = formatRecordingDuration(durationSec);
   const subtitle = [storeName ? `已保存到「${storeName}」` : '', durationLabel].filter(Boolean).join(' · ');
 
   return (

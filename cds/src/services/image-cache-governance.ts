@@ -62,19 +62,42 @@ export class ImageCacheGovernance {
   private lastIdleEvidence?: string;
   constructor(readonly options: { shell: IShellExecutor; catalog: string; instanceId: string; budgetBytes: number; diskReserveBytes?: number; protectedReferences: () => string[]; peakBytes?: number; audit?: ServerEventLogSink | null; journal?: ReclaimExecutionJournal }) { this.execution = resumedReclaimExecution(options.journal); }
   private persist() { recordReclaimExecution(this.options.journal, this.execution); }
-  private async registryManifest(reference: string, audit: ReturnType<typeof createExternalResponseAudit>) {
+  private async registryManifest(reference: string, audit: ReturnType<typeof createExternalResponseAudit>,
+    lookup?: { assertCurrent: () => void; timeout: number }) {
     audit.assertAvailable();const started = Date.now();let result: Awaited<ReturnType<IShellExecutor['exec']>> | undefined;
-    try { result = await this.options.shell.exec(`docker manifest inspect ${shellQuoteArg(reference)}`, { executionLane: 'observation', timeout: 8000 }); } catch { /* No response remains distinct from native CLI diagnostics. */ }
+    const timeout = lookup?.timeout ?? 8000;
+    const method = lookup ? 'docker manifest inspect --verbose' : 'docker manifest inspect';
+    try { result = await this.options.shell.exec(`${method} ${shellQuoteArg(reference)}`, {
+      executionLane: 'observation', timeout, beforeStart: lookup?.assertCurrent,
+    }); } catch { /* No response remains distinct from native CLI diagnostics. */ }
     let parsed: any;try { parsed = result?.exitCode === 0 ? JSON.parse(result.stdout) : undefined; } catch { /* Audit preserves malformed response evidence. */ }
     const target = reference.split('@')[0], slash=target.indexOf('/'), registry=slash<0?'registry-1.docker.io':target.slice(0,slash);
-    await audit.record({ peerId: registry, url: `oci://${registry}/${target.slice(slash+1)}@${reference.split('@')[1]}`,
-      method: 'docker manifest inspect', startedAt: new Date(started).toISOString(), durationMs: Date.now()-started, timeoutMs: 8000,
+    await audit.record({ peerId: registry, url: lookup ? `oci://${reference}` : `oci://${registry}/${target.slice(slash+1)}@${reference.split('@')[1]}`,
+      method, startedAt: new Date(started).toISOString(), durationMs: Date.now()-started, timeoutMs: timeout,
       responseReceived: Boolean(parsed), httpStatus: null, contentType: parsed ? 'application/json' : null, upstreamRequestId: null,
       text: result?.exitCode === 0 ? result.stdout : result?.stderr || '', json: parsed,
       parseState: parsed ? 'json' : result ? 'native-cli-diagnostic' : 'no-cli-response', localDecision: parsed ? 'success' : 'registry-proof-unconfirmed',
       error: parsed ? undefined : 'Native CLI does not expose HTTP status/headers; no HTTP response fact is inferred.', secrets: [] });
     if (!parsed) throw new Error('registry 返回未确认，相关镜像已保留；可在系统事件查询脱敏响应证据。');
     return parsed;
+  }
+  /** An unresolved tag writer keeps its reservation. Only an independently
+   * addressable manifest from this same GHCR alias can be checked in parallel.
+   * A manifest is a lookup hint, never a receipt, a pin, or a revision proof. */
+  async pendingFallbackDigest(reference: string, platform: string, projectId: string, assertCurrent: () => void, remainingMs?: number) {
+    if (!/^ghcr\.io\/[a-z0-9._-]+(?:\/[a-z0-9._-]+)+:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$/.test(reference)
+      || !projectId || remainingMs !== undefined && remainingMs < 1000) return;
+    const audit = createExternalResponseAudit(this.options.audit, { projectId, remoteProjectId: 'registry',
+      policy: 'host-image-cache', dryRun: false },
+      { source: 'image-cache-registry-audit', action: 'image-cache.registry.response', message: '核对待结清回退标签的当前镜像摘要' });
+    assertCurrent();
+    const data = await this.registryManifest(reference, audit, { assertCurrent, timeout: Math.min(remainingMs ?? 8000, 8000) });
+    assertCurrent();
+    const matches = (Array.isArray(data) ? data : [data]).map(row => row?.Descriptor)
+      .filter(d => d?.platform && d.platform.os + '/' + d.platform.architecture === platform);
+    const digest = matches[0]?.digest;
+    if (matches.length !== 1 || typeof digest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(digest)) return;
+    return reference.slice(0, reference.lastIndexOf(':')) + '@' + digest;
   }
   private async recoveryProofs(reference: string, platform: { os: string; architecture: string }, audit: ReturnType<typeof createExternalResponseAudit>) {
     const manifest = await this.registryManifest(reference, audit);
@@ -243,15 +266,49 @@ export class ImageCacheGovernance {
     this.options.audit?.record({ category: 'system', severity, source: 'image-cache-retention',
       action: `image.cache.pull.${kind}.${severity === 'info' ? 'recovered' : 'alert'}`, message, details });
   }
+  // Back off only the expensive full Docker list. Each fallback reads
+  // current IDs, containers, references and receipts afresh. Registry proofs
+  // and the mandatory final check under the catalog lock are never cached.
+  private inventoryTimeout?: { at: number; reason: string };
+
+  private async previewInventory() {
+    const references = this.options.protectedReferences();
+    const previous = this.inventoryTimeout;
+    const age = previous ? Date.now() - previous.at : -1;
+    let reason: string;
+    if (previous && age >= 0 && age < 3 * 60_000) {
+      reason = previous.reason;
+    } else {
+      const full = await this.request('preview', { references });
+      if (!this.options.diskReserveBytes ||
+          !['docker-query-timeout', 'inspection-budget-exceeded'].includes(full.catalogError)) {
+        this.inventoryTimeout = undefined;
+        return full;
+      }
+      reason = full.catalogError;
+      this.inventoryTimeout = { at: Date.now(), reason };
+    }
+    const partial = await this.request('preview', { references: this.options.protectedReferences(), knownBatch: true });
+    return { ...partial, inventoryError: reason, canExecute: false };
+  }
+
   async inspect(dryRun = true, alreadyLocked = false, executionId?: string) {
     if (!dryRun && !this.options.budgetBytes) throw new Error('宿主总量策略尚未启用。');
     const run = async () => {
-      if (dryRun) return this.request('preview', { references: this.options.protectedReferences() });
+      if (dryRun) {
+        const preview = await this.previewInventory();
+        // Older dashboards gate manual reconciliation on catalogError alone.
+        return preview.inventoryError
+          ? { ...preview, catalogError: preview.catalogError ?? preview.inventoryError, canExecute: false }
+          : preview;
+      }
       await this.publish();
-      const references = this.options.protectedReferences();
-      let preview = await this.request('preview', { references });
-      if (preview.catalogError && this.options.diskReserveBytes) {
-        preview = await this.request('preview', { references, knownBatch: true });
+      let preview = await this.previewInventory();
+      if (preview.catalogError && !preview.inventoryError && this.options.diskReserveBytes) {
+        const inventoryError = preview.catalogError;
+        preview = { ...await this.request('preview', {
+          references: this.options.protectedReferences(), knownBatch: true,
+        }), inventoryError };
       }
       if (preview.catalogError) return preview;
       const batch: any[] = preview.nextBatch || [];
@@ -266,6 +323,19 @@ export class ImageCacheGovernance {
       const report = await this.request('reconcile', () => ({ maxRemovals:2, targetIdentities:batch.filter(item=>!failed.some(f=>f.identity===item.identity)).map(item=>item.identity), attemptedIdentities:batch.map(item=>item.identity), registryProofs:proofs,
         ...(preview.knownBatch ? { knownBatch: true, scanCursor: preview.scanCursor } : {}),
         registryAuditId:audit.operationId, references:this.options.protectedReferences(),...(executionId?{executionId}:{}) }));
+      if (preview.knownBatch) {
+        // Reconcile sees only the offered IDs. Preserve inspection progress
+        // separately so an empty deletion batch cannot look like an empty host.
+        report.inventoryError = preview.inventoryError;
+        report.batchCoverage = preview.batchCoverage;
+        report.scanCursor = preview.scanCursor;
+        const held: Record<string, number> = Object.create(null);
+        for (const row of preview.held || []) held[row.reason] = (held[row.reason] ?? 0) + 1;
+        report.batchHeld = held;
+      }
+      // A second inventory can fail after preview (for instance during
+      // container churn). Return its reason instead of dereferencing absent lists.
+      if (report.catalogError) return report;
       const retainedFailures=failed.filter(f=>!report.held.some((row:any)=>row.identity===f.identity));
       report.pending=report.pending.filter((id:string)=>!retainedFailures.some(f=>f.identity===id));report.counts.pending=report.pending.length;
       report.failed.push(...retainedFailures);report.counts.failed=report.failed.length;if(retainedFailures.length)report.scanStatus='partial';report.registryAuditId=audit.operationId;return report;

@@ -53,7 +53,7 @@ describe('预设行六格都能点', () => {
   });
 
   it('onTagSelect 不吞空 prompt——MAP Pro 的 prompt 本来就是空串', () => {
-    const fn = page.slice(page.indexOf('const onTagSelect'), page.indexOf('const onImageSelect'));
+    const fn = page.slice(page.indexOf('const onTagSelect'), page.indexOf('const onModelChange'));
     expect(fn).toContain('setInputValue(prompt)');
     expect(fn).not.toMatch(/if\s*\(!prompt\)\s*return/);
   });

@@ -141,6 +141,40 @@ describe('SchedulerService', () => {
       expect(cooled).toEqual(['idle-old']);
     });
 
+    it('rotates failed idle previews under memory pressure without stopping two per tick', async () => {
+      const idle = (id: string, age: number) => stateService.addBranch(makeBranch(id, 'running', {
+        lastAccessedAt: new Date(clock.now() - age).toISOString(),
+      }));
+      idle('oldest', 4_000_000);
+      idle('second', 3_000_000);
+      idle('third', 2_000_000);
+      idle('just-active', 100);
+      idle('became-active', 2_500_000);
+      const memory: PreviewMemoryCapacity = { scope: 'host', totalMB: 100, limitMB: 85, usedMB: 92 };
+      scheduler.setMemoryCapacityProvider(async () => memory);
+      scheduler.setCoolFn(async id => {
+        cooled.push(id);
+        if (id !== 'third') throw new Error('cooling failed');
+      });
+      await expect(scheduler.tick()).rejects.toThrow('cooling failed');
+      expect(cooled).toEqual(['oldest']);
+      scheduler.touch('became-active');
+      await expect(scheduler.tick()).rejects.toThrow('cooling failed');
+      expect(cooled).toEqual(['oldest', 'second']);
+      await scheduler.tick();
+      expect(cooled).toEqual(['oldest', 'second', 'third']);
+      expect(stateService.getBranch('oldest')?.heatState).toBe('hot');
+      expect(stateService.getBranch('third')?.heatState).toBe('cold');
+      await expect(scheduler.tick()).rejects.toThrow('cooling failed');
+      expect(cooled.at(-1)).toBe('oldest');
+      memory.usedMB = 75;
+      await scheduler.tick();
+      expect(cooled).toHaveLength(4);
+      memory.usedMB = 92;
+      await expect(scheduler.tick()).rejects.toThrow('cooling failed');
+      expect(cooled.at(-1)).toBe('oldest');
+    });
+
     it('releases confirmed idle memory for a queued deployment before physical usage reaches the ceiling', async () => {
       stateService.addBranch(makeBranch('idle', 'running', { lastAccessedAt: new Date(clock.now() - 2_000_000).toISOString() }));
       stateService.addBranch(makeBranch('recent', 'running', { lastAccessedAt: new Date(clock.now()).toISOString() }));
@@ -180,6 +214,25 @@ describe('SchedulerService', () => {
       clock.advance(120_001);
       await scheduler.tick();
       expect(cooled).toHaveLength(1);
+    });
+
+    it('writes only the target branch during heat and pin transitions, including failures', async () => {
+      stateService.addBranch(makeBranch('a'));
+      const save = vi.spyOn(stateService, 'save');
+      try {
+        scheduler.markHot('a');
+        scheduler.pin('a'); scheduler.unpin('a');
+        scheduler.setCoolFn(async () => { throw new Error('cool failure'); });
+        await expect(scheduler.markCold('a')).rejects.toThrow('cool failure');
+        scheduler.setCoolFn(async () => {});
+        await scheduler.markCold('a');
+        scheduler.setWakeFn(async () => { throw new Error('wake failure'); });
+        await expect(scheduler.wake('a')).rejects.toThrow('wake failure');
+        scheduler.setWakeFn(async () => {});
+        await scheduler.wake('a');
+        expect(save.mock.calls.length).toBeGreaterThanOrEqual(11);
+        for (const [hints] of save.mock.calls) expect(hints).toEqual([{ kind: 'branches', id: 'a' }]);
+      } finally { save.mockRestore(); }
     });
 
     it('markHot succeeds when under capacity', () => {

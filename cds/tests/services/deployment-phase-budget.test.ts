@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DeploymentPhaseTimeout } from '../../src/services/deployment-admission.js';
+import { DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS } from '../../src/services/deployment-phase-budget.js';
 import { calculatePreviewMemoryCapacity, DeploymentPhaseBudget, restoreDeploymentMemoryReservations } from '../../src/services/deployment-phase-budget.js';
 
 import { acquireBuildSlot, buildGateStatus, __resetBuildGateForTest, setMaxConcurrentBuildsProvider,
@@ -323,6 +325,86 @@ describe('重启后的部署内存预留', () => {
     return { branch, shell, budget };
   }
 
+  function delayedInspection() {
+    const f = fixture('exited');
+    let reply!: (result: { stdout: string; stderr: string; exitCode: number }) => void;
+    const pending = new Promise<Parameters<typeof reply>[0]>(resolve => { reply = resolve; });
+    const exec = vi.spyOn(f.shell, 'exec').mockImplementation(() => pending);
+    const stopped = { id, status: 'exited', running: false, restarting: false, project: 'project', branch: 'branch', profile: 'web' };
+    const finish = (changes = {}) => reply({ stdout: JSON.stringify({ ...stopped, ...changes }), stderr: '', exitCode: 0 });
+    const local = [f.branch];
+    const start = (restoreStatic = async () => {}) => restoreDeploymentMemoryReservations([f.branch], () => [], {
+      ...f, restoreStatic, currentLocalBranches: () => local,
+    });
+    return { ...f, exec, finish, reply, start, local };
+  }
+
+  it('慢盘点不阻塞主控，先恢复内存与 PID 责任，实证停止后才唤醒其他启动', async () => {
+    const f = delayedInspection();
+    const pending = f.start();
+    let initial: Awaited<typeof pending> | undefined;
+    try {
+      pending.then(value => { initial = value; });
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(initial).toMatchObject({ confirmedFinished: 0, retained: 1 });
+      expect(f.budget.memorySnapshot()).toMatchObject([{ key: 'old-web', memoryMB: 512, pids: 64 }]);
+      expect(f.budget.hasStartupMemoryHeadroom(600)).toBe(false);
+      const request = f.budget.acquire('start', { projectId: 'other' }, { memoryMB: 600, reservationKey: 'other' });
+      expect(f.budget.snapshot().start.queued).toHaveLength(1);
+      f.finish();
+      expect(await initial!.inspection).toBe(1);
+      const release = await request;
+      release(); f.budget.releaseMemory('other');
+      expect(f.budget.memorySnapshot()).toEqual([]);
+      expect(f.exec).toHaveBeenCalledOnce();
+    } finally { f.finish(); await pending; }
+  });
+
+  it.each(['预约替换', '容器替换', '服务替换', '已在运行', '迁出本机', '分支替换', '同名多项', '标识不符', '重启中', '超时', '不确定'])(
+    '后台收到旧回执时保留责任 · %s', async reason => {
+      const f = delayedInspection();
+      const service = f.branch.services.web;
+      if (reason === '同名多项') f.branch.services.api = { ...service, profileId: 'api', containerId: 'b'.repeat(64) };
+      const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+      try {
+        const result = await f.start();
+        if (reason === '预约替换') f.budget.reserveKnownMemory('old-web', 768, f.budget.memorySnapshot()[0].owner, 64, true, id);
+        if (reason === '容器替换') service.containerId = 'c'.repeat(64);
+        if (reason === '服务替换') f.branch.services.web = { ...service };
+        if (reason === '已在运行') service.status = 'running';
+        if (reason === '迁出本机') f.local.length = 0;
+        if (reason === '分支替换') f.local[0] = { ...f.branch };
+        if (reason === '超时') clock.mockReturnValue(15_000);
+        if (reason === '不确定') f.reply({ stdout: '', stderr: 'daemon unavailable', exitCode: 1 });
+        else f.finish(reason === '标识不符' ? { profile: 'api' } : reason === '重启中' ? { restarting: true } : {});
+        expect(await result.inspection).toBe(0);
+        expect(f.budget.memorySnapshot()).toMatchObject([{ key: 'old-web', memoryMB: reason === '预约替换' ? 768 : 512 }]);
+      } finally { clock.mockRestore(); f.finish(); }
+    });
+
+  it('仅精确缺失的回执可在后台结清，静态恢复失败后迟到的结果不能记账', async () => {
+    const f = delayedInspection();
+    const result = await f.start();
+    f.reply({ stdout: '', stderr: 'Error: No such container: ' + id, exitCode: 1 });
+    expect(await result.inspection).toBe(1);
+    expect(f.budget.memorySnapshot()).toEqual([]);
+    const failed = delayedInspection();
+    await expect(failed.start(async () => { throw new Error('restore failed'); })).rejects.toThrow('restore failed');
+    failed.finish();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(failed.budget.memorySnapshot()).toEqual([]);
+  });
+
+  it('静态恢复前已到达的停止回执不额外占用启动额度', async () => {
+    const f = delayedInspection();
+    const result = await f.start(async () => {
+      f.finish();
+      await new Promise<void>(resolve => setImmediate(resolve));
+    });
+    expect(result).toEqual({ confirmedFinished: 1, retained: 0 });
+    expect(f.budget.memorySnapshot()).toEqual([]);
+  });
+
   it('静态恢复未结束时允许只读盘点先行，恢复结束后才解析并记账', async () => {
     const f = fixture('running');
     let done!: () => void;
@@ -508,6 +590,47 @@ describe('重启后的部署内存预留', () => {
 
 const owner = { projectId: 'p1', branchId: 'b1', profileId: 'api', operationId: 'op-old', operationGeneration: 1 };
 const idlePressure = (): BuildLoadPressure => ({ load1: 0, cores: 18, ratio: 0, factor: 1.2, saturated: false });
+
+describe('阶段队列超时证据', () => {
+  it.each([
+    [320.24, 256, 'memory_timeout', '可用 320 MB，需要 1536 MB'],
+    [NaN, 256, 'memory_unknown', '采样不可用'],
+    [5000, 1, 'pid_timeout', '进程数预算'],
+    [5000, 256, 'build_timeout', '联合额度'],
+  ] as const)('按超时时的实际阻塞区分 %d MB、%d PID、%s', async (mb, pids, code, text) => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(100);
+    try {
+      const budget = new DeploymentPhaseBudget(() => mb, {}, 1024, () => pids, idlePressure);
+      const attempt = budget.acquire('start', owner, { reservationKey: 'fresh', tryAcquireBuild: () => false }).catch(e => e);
+      clock.mockReturnValue(100 + DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS);
+      budget.pump();
+      expect(budget.startQueueSnapshot()).toHaveLength(1);
+      clock.mockReturnValue(101 + DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS);
+      budget.pump();
+      const error = await attempt;
+      expect(error).toBeInstanceOf(DeploymentPhaseTimeout);
+      expect(error.failure).toMatchObject({ phase: 'start-admission', owner: 'cds', serviceId: 'api',
+        code: 'cds.start.' + code, summary: expect.stringContaining(text), retryable: true });
+      expect(budget.memorySnapshot()).toEqual([]);
+      expect(budget.startQueueSnapshot()).toEqual([]);
+    } finally { clock.mockRestore(); }
+  });
+
+  it('保留取消优先级。就绪队列满不能写成内存故障', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(10);
+    try {
+      const budget = new DeploymentPhaseBudget(() => 0, { ready: 0 });
+      let stale = false;
+      const cancelled = budget.acquire('start', owner, { check: () => { if (stale) throw new Error('cancel'); } });
+      const ready = budget.acquire('ready', owner);
+      stale = true;
+      clock.mockReturnValue(11 + DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS);
+      budget.pump();
+      await expect(cancelled).rejects.toThrow('cancel');
+      await expect(ready).rejects.toMatchObject({ failure: { code: 'cds.ready.queue_timeout', phase: 'ready-admission' } });
+    } finally { clock.mockRestore(); }
+  });
+});
 
 describe('启动期CPU占位与物理责任分离', () => {
   it.each(['qualification', 'physical'] as const)('三份启动在%s结算前阻止第四份，资格和物理责任分别保留', async mode => {

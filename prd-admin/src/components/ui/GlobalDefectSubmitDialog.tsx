@@ -4,7 +4,7 @@
  * 支持截图自动 VLM 分析（异步后台完成，不阻塞用户输入）
  */
 import { useShallow } from 'zustand/react/shallow';
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useCallback, useEffect, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { GlassCard } from '@/components/design/GlassCard';
@@ -19,6 +19,7 @@ import {
   previewApiLogs,
 } from '@/services';
 import { toast } from '@/lib/toast';
+import { fileToDataUri, validDefectFiles } from '@/lib/attachmentFiles';
 import { resolveApiUrl } from '@/services/real/apiClient';
 import { useAiPreviewStream } from '@/lib/useAiPreviewStream';
 import { AiPreviewModal } from '@/components/streaming/AiPreviewModal';
@@ -79,21 +80,6 @@ function extractTitleFromContent(content: string): string {
   return '';
 }
 
-/** 将 File 转为 base64 字符串（不含 data: 前缀） */
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = reader.result as string;
-      // 去掉 "data:image/png;base64," 前缀
-      const base64 = result.split(',')[1] || '';
-      resolve(base64);
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}
-
 export function GlobalDefectSubmitDialog() {
   const { showDialog, closeDialog, prefill, onCreated } = useGlobalDefectStore(useShallow((s) => ({ showDialog: s.showDialog, closeDialog: s.closeDialog, prefill: s.prefill, onCreated: s.onCreated })));
   const isMobile = useIsMobile();
@@ -132,6 +118,7 @@ export function GlobalDefectSubmitDialog() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const attachmentsRef = useRef<AnalyzedAttachment[]>([]);
+  const analysisQueue = useRef(Promise.resolve());
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
   const cancelScheduledClose = useCallback(() => {
@@ -193,7 +180,7 @@ export function GlobalDefectSubmitDialog() {
     return () => window.removeEventListener('keydown', onKey);
   }, [showDialog, polishStream.open, closeIfIdle]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     attachmentsRef.current = attachments;
   }, [attachments]);
 
@@ -341,7 +328,7 @@ export function GlobalDefectSubmitDialog() {
    * 异步后台完成，不阻塞用户
    */
   const addFiles = useCallback((files: File[]) => {
-    const newItems: AnalyzedAttachment[] = files.map((file) => ({
+    const newItems: AnalyzedAttachment[] = validDefectFiles(files).map((file) => ({
       file,
       previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined,
       status: file.type.startsWith('image/') ? 'analyzing' as const : 'idle' as const,
@@ -356,9 +343,10 @@ export function GlobalDefectSubmitDialog() {
     for (const item of newItems) {
       if (item.status !== 'analyzing') continue;
 
-      (async () => {
+      analysisQueue.current = analysisQueue.current.then(async () => {
         try {
-          const base64 = await fileToBase64(item.file);
+          const base64 = (await fileToDataUri(item.file)).split(',')[1];
+          if (!attachmentsRef.current.some(a => a.file === item.file)) return;
           const res = await analyzeDefectImage({
             base64,
             mimeType: item.file.type || 'image/png',
@@ -403,7 +391,7 @@ export function GlobalDefectSubmitDialog() {
             )
           );
         }
-      })();
+      });
     }
   }, []);
 

@@ -10,7 +10,21 @@
 import { createRequire } from 'module';
 import { loadPlaywright } from './playwright-runtime.mjs';
 import { clickWithPointer, installRecordingPointer } from './recording-pointer.mjs';
-export { clickWithPointer };
+import {
+  normalizeMarkBox,
+  normalizeMarks,
+  prepareDesignTask,
+  commitsMatch,
+  classifyDesignCases,
+} from './design-acceptance.mjs';
+export {
+  clickWithPointer,
+  normalizeMarkBox,
+  normalizeMarks,
+  prepareDesignTask,
+  commitsMatch,
+  classifyDesignCases,
+};
 const require = createRequire(import.meta.url);
 let playwrightRuntime;
 function getPlaywrightRuntime() {
@@ -18,6 +32,155 @@ function getPlaywrightRuntime() {
   return playwrightRuntime;
 }
 const pageEnvironments = new WeakMap();
+const pageBoxes = new WeakMap();
+const contextVideoMeta = new WeakMap();
+let lastLaunchVideoDegradedReason = '';
+
+function isOutsideRepoSafe(targetPath) {
+  if (!targetPath) return false;
+  if (process.env.ALLOW_REPO_ACCEPTANCE_ARTIFACTS === '1') return true;
+  const pathMod = require('path');
+  const root = repoRoot();
+  if (!root) return true;
+  const abs = pathMod.resolve(targetPath);
+  const rel = pathMod.relative(pathMod.resolve(root), abs);
+  return !(rel === '' || (!rel.startsWith('..') && !pathMod.isAbsolute(rel)));
+}
+
+async function briskSettle(page, ms = 360) {
+  await page.evaluate(() => new Promise((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(resolve));
+  })).catch(() => {});
+  if (ms > 0) await page.waitForTimeout(ms);
+}
+
+// 显式保留需要静止画面的区间（如验证倒计时、自动消失 Toast、长轮询等待）：
+// 记录进 video-timeline.json，prepare_video.py 去静止裁切时自动豁免该时间窗。
+export async function holdStatic(page, ms, reason = '场景静止观察') {
+  const meta = contextVideoMeta.get(page.context());
+  const startSec = meta ? Math.max(0, (Date.now() - meta.startedAt) / 1000) : 0;
+  await page.waitForTimeout(ms);
+  if (meta) {
+    const endSec = Math.max(startSec, (Date.now() - meta.startedAt) / 1000);
+    meta.preserveRanges.push({
+      startSec: Number(startSec.toFixed(3)),
+      endSec: Number(endSec.toFixed(3)),
+      reason: String(reason || '场景静止观察'),
+    });
+  }
+}
+
+function inferSceneFromUrl(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    const host = u.host.toLowerCase();
+    const seg = (u.pathname.split('/').filter(Boolean)[0] || 'home').toLowerCase();
+    let system = host;
+    if (host.startsWith('cds.') || u.pathname.startsWith('/_cds')) system = 'CDS 控制台';
+    else if (host.includes('llmgw') || host.includes('gateway')) system = '模型网关';
+    else if (host.includes('github.com')) system = 'GitHub';
+    else if (host.endsWith('.miduo.org')) system = 'MAP 平台';
+    const routeNames = {
+      design: '设计工作区',
+      reports: '验收中心',
+      branches: '分支预览',
+      projects: '项目总览',
+      planning: '工程规划',
+      reviews: '代码审查',
+      'code-reviews': '代码审查',
+      library: '知识库',
+      defects: '缺陷管理',
+      login: '登录页',
+      home: '首页',
+    };
+    return {
+      origin: u.origin,
+      topRoute: seg,
+      system,
+      pageTitle: routeNames[seg] || `/${seg}`,
+      url: urlStr,
+    };
+  } catch {
+    return null;
+  }
+}
+
+// 显式登记一次场景或跨系统切换（视频播放到该时刻会在画面顶部弹出约 500ms 的轻量悬浮提示）。
+export async function sceneSwitch(page, pageTitle, { system = '', crossSystem, url = '' } = {}) {
+  const meta = contextVideoMeta.get(page.context());
+  if (!meta) return;
+  const currentUrl = url || (page && page.url ? page.url() : '');
+  const inferred = inferSceneFromUrl(currentUrl);
+  const resolvedSystem = String(system || (inferred && inferred.system) || '').trim();
+  const resolvedTitle = String(pageTitle || (inferred && inferred.pageTitle) || '').trim();
+  if (!resolvedTitle) return;
+  const rawTimeSec = Math.max(0, (Date.now() - meta.startedAt) / 1000);
+  const isCross = crossSystem !== undefined
+    ? Boolean(crossSystem)
+    : Boolean(meta.lastScene && inferred && meta.lastScene.origin !== inferred.origin);
+  meta.sceneSwitches.push({
+    rawTimeSec: Number(rawTimeSec.toFixed(2)),
+    system: resolvedSystem,
+    pageTitle: resolvedTitle,
+    url: currentUrl,
+    crossSystem: isCross,
+    manual: true,
+  });
+  if (inferred) meta.lastScene = inferred;
+}
+
+// 自带录屏的桌面与移动会话共用时钟。只记录操作时刻，不收集按键、输入内容或页面数据。
+async function startRecordingTimeline(ctx, touch) {
+  await installRecordingPointer(ctx, { touch });
+  const meta = {
+    device: touch ? 'mobile' : 'desktop',
+    chapters: [], preserveRanges: [], sceneSwitches: [], subtitles: [], actionTimes: [],
+    activeIntent: null, lastScene: null,
+  };
+  await ctx.exposeBinding('__acceptanceActionTime', (_, atMs) => {
+    if (Number.isSafeInteger(atMs) && atMs >= meta.startedAt) {
+      meta.actionTimes.push((atMs - meta.startedAt) / 1000);
+    }
+  });
+  await ctx.addInitScript(() => {
+    const record = event => {
+      if (event.isTrusted && (event.type === 'pointerdown' || event.key === 'Escape' || event.key === 'Enter')) {
+        // 使用事件发生时间。跨进程回调到达时，驱动可能已开始展示下一条字幕。
+        const atMs = Math.floor(performance.timeOrigin + event.timeStamp);
+        void window.__acceptanceActionTime(atMs).catch(() => {});
+      }
+    };
+    window.addEventListener('pointerdown', record, { capture: true, passive: true });
+    window.addEventListener('keydown', record, { capture: true, passive: true });
+  });
+  meta.startedAt = Date.now();
+  contextVideoMeta.set(ctx, meta);
+}
+
+function attachSceneTracker(page, meta) {
+  page.on('framenavigated', (frame) => {
+    if (frame !== page.mainFrame()) return;
+    const info = inferSceneFromUrl(frame.url());
+    if (!info) return;
+    const prev = meta.lastScene;
+    meta.lastScene = info;
+    if (!prev) return;
+    const crossOrigin = prev.origin !== info.origin;
+    const crossModule = prev.topRoute !== info.topRoute;
+    if (!crossOrigin && !crossModule) return;
+    const nowSec = Math.max(0, (Date.now() - meta.startedAt) / 1000);
+    const recentManual = meta.sceneSwitches.at(-1);
+    if (recentManual && Math.abs(nowSec - recentManual.rawTimeSec) < 1.4) return;
+    meta.sceneSwitches.push({
+      rawTimeSec: Number(nowSec.toFixed(2)),
+      system: info.system,
+      pageTitle: info.pageTitle,
+      url: info.url,
+      crossSystem: crossOrigin,
+    });
+  });
+}
 
 export function loadConfig(path) {
   return JSON.parse(require('fs').readFileSync(path, 'utf8'));
@@ -57,18 +220,47 @@ export async function launch(cfg, opts = {}) {
     ...(opts.storageState ? { storageState: opts.storageState } : {}),
     ...(opts.isMobile ? { isMobile: true, hasTouch: true } : {}),
   };
-  // v1.0（issue #605 二.1）：可选过程视频。比 N 张静态图更能让人 3 秒看懂"它怎么走的"。
-  // 开法：launch(cfg, { recordVideoDir: outDir }) 或 cfg.screenshot.recordVideoDir。归档作可选附件。
-  const videoDir = opts.recordVideoDir || sc.recordVideoDir;
-  if (videoDir) {
-    require('fs').mkdirSync(videoDir, { recursive: true });
-    // 录像尺寸跟随实际视口 vp（含 opts.viewport 覆盖），否则手机端验收用自定义视口却按桌面尺寸录像，
-    // 视频与截图不一致（Cursor Bugbot）。
-    ctxOpts.recordVideo = { dir: videoDir, size: { width: vp.width, height: vp.height } };
+  // 统一视觉验收：默认启用实走录屏与极光渐变指针轨迹，不支持时优雅降级并记下原因。
+  lastLaunchVideoDegradedReason = '';
+  const disableVideo = opts.recordVideo === false || sc.recordVideo === false || process.env.ACC_DISABLE_VIDEO === '1';
+  const candidateVideoDir = opts.recordVideoDir || sc.recordVideoDir || opts.outDir || sc.outDir || '';
+  let activeVideoDir = '';
+  if (disableVideo) {
+    lastLaunchVideoDegradedReason = '当前运行显式关闭了视频录制，已降级为关键帧截图视图';
+  } else if (candidateVideoDir && isOutsideRepoSafe(candidateVideoDir)) {
+    activeVideoDir = opts.recordVideoDir || sc.recordVideoDir || `${candidateVideoDir}/.raw-video`;
   }
-  const ctx = await browser.newContext(ctxOpts);
-  if (videoDir) await installRecordingPointer(ctx, { touch: Boolean(opts.isMobile) });
+  if (activeVideoDir) {
+    try {
+      require('fs').mkdirSync(activeVideoDir, { recursive: true });
+      ctxOpts.recordVideo = { dir: activeVideoDir, size: { width: vp.width, height: vp.height } };
+      // 关键防闪烁：Playwright Page.startScreencast 与 page.screenshot 在 deviceScaleFactor=2 下混跑时，
+      // 每次截图都会触发 1~2 帧 200% 物理缓冲区缩放脉冲（页面字体与布局忽然变大一倍又弹回）。
+      // 录屏开启时固定 1:1 像素比，彻底根除截图瞬间画面缩放闪烁。
+      ctxOpts.deviceScaleFactor = opts.videoDeviceScaleFactor || 1;
+    } catch (err) {
+      activeVideoDir = '';
+      lastLaunchVideoDegradedReason = `当前环境无法创建录屏目录（${err.message}），已自动降级为关键帧截图视图`;
+    }
+  }
+  let ctx;
+  try {
+    ctx = await browser.newContext(ctxOpts);
+  } catch (err) {
+    if (ctxOpts.recordVideo) {
+      delete ctxOpts.recordVideo;
+      activeVideoDir = '';
+      lastLaunchVideoDegradedReason = `当前浏览器环境不支持视频录制（${err.message}），已自动降级为关键帧截图视图`;
+      ctx = await browser.newContext(ctxOpts);
+    } else {
+      throw err;
+    }
+  }
+  if (activeVideoDir) await startRecordingTimeline(ctx, Boolean(opts.isMobile));
   const page = await ctx.newPage();
+  if (activeVideoDir && contextVideoMeta.has(ctx)) {
+    attachSceneTracker(page, contextVideoMeta.get(ctx));
+  }
   pageEnvironments.set(page, {
     configuredMobile: Boolean(opts.isMobile),
     deviceName: opts.isMobile ? (opts.deviceName || 'custom-mobile') : 'desktop',
@@ -101,11 +293,13 @@ export async function createMobileContext(browser, cfg, opts = {}) {
   };
   const videoDir = opts.recordVideoDir;
   if (videoDir) {
+    assertOutsideRepo(videoDir, '移动端录屏输出目录');
+    ctxOpts.deviceScaleFactor = 1; // 与桌面录屏保持一致，防止截图瞬间切换物理像素比例。
     require('fs').mkdirSync(videoDir, { recursive: true });
     ctxOpts.recordVideo = { dir: videoDir, size: { width: viewport.width, height: viewport.height } };
   }
   const ctx = await browser.newContext(ctxOpts);
-  if (videoDir) await installRecordingPointer(ctx, { touch: true });
+  if (videoDir) await startRecordingTimeline(ctx, true);
   const page = await ctx.newPage();
   pageEnvironments.set(page, {
     configuredMobile: true,
@@ -126,66 +320,174 @@ export async function login(page, baseUrl, cfg) {
   // 归一化 baseUrl：cdscli --human preview-url 带结尾 '/'，baseUrl + '/login' 会变成 '//login'
   // 命中 SPA 兜底，登录框永不出现（实测坑：登录 20s 超时 + API 拿到 HTML）。统一去掉结尾斜杠。
   baseUrl = String(baseUrl).replace(/\/+$/, '');
-  await page.goto(baseUrl + b.loginPath, { waitUntil: 'domcontentloaded', timeout: 45000 });
+  const navigation = await page.goto(baseUrl + b.loginPath, { waitUntil: 'domcontentloaded', timeout: 45000 });
+  // goto 收到网关错误页也会正常返回，继续等表单会把真实的 HTTP 故障误报为登录超时。
+  if (navigation && navigation.status() >= 400) {
+    const code = navigation.headers()['x-cds-preview-wait-code'];
+    const reason = ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENOTFOUND'].includes(code)
+      ? ' · ' + code : '';
+    throw new Error(`登录页加载失败（HTTP ${navigation.status()}${reason}），尚未提交登录信息。`);
+  }
   await page.waitForSelector(b.userSelector, { timeout: 20000 });
-  await page.waitForTimeout(1000);
-  await page.fill(b.userSelector, user);
-  await page.fill(b.passSelector, pass);
-  await page.click(b.submitSelector);
+  if (!contextVideoMeta.has(page.context())) await page.waitForTimeout(1000);
+  await withActionCue(page, '填写账号信息并登录', async () => {
+    await page.fill(b.userSelector, user);
+    await page.fill(b.passSelector, pass);
+    await page.click(b.submitSelector);
+  });
   await page.waitForFunction(() => !location.pathname.startsWith('/login'), { timeout: 25000 }).catch(() => {});
   await page.waitForTimeout(2000);
   return page.url();
 }
 
+// 录屏时先让人看见操作提示。预留区间不能被静止帧压缩裁掉。
+export async function announceIntent(page, text, { stepNo = null, badge = '', leadInMs = 1000 } = {}) {
+  const cleanText = String(text || '').trim();
+  if (!cleanText) return null;
+  const meta = page && page.context ? contextVideoMeta.get(page.context()) : null;
+  if (!meta) return null;
+  const nowSec = Math.max(0, (Date.now() - meta.startedAt) / 1000);
+  if (meta.activeIntent && meta.activeIntent.rawEndSec == null) {
+    meta.activeIntent.rawEndSec = Number(nowSec.toFixed(3));
+  }
+  const cue = {
+    phase: 'intent',
+    stepNo: stepNo != null ? stepNo : undefined,
+    badge: String(badge || (stepNo != null ? `步骤 ${stepNo} · 即将操作` : '即将操作')),
+    text: cleanText,
+    rawStartSec: Number(nowSec.toFixed(3)),
+    rawEndSec: null,
+  };
+  meta.subtitles.push(cue);
+  meta.activeIntent = cue;
+  await holdStatic(page, Math.max(1000, Number(leadInMs) || 0), '操作前阅读提示');
+  cue.rawActionSec = Number(((Date.now() - meta.startedAt) / 1000).toFixed(3));
+  return cue;
+}
+
+// 覆盖原生点击、按键、触控和输入。回调执行前再记时，结果仍由断言后的 stepShot 提供。
+export async function withActionCue(page, text, action, options = {}) {
+  if (typeof action !== 'function' || !String(text || '').trim()) throw new Error('请同时填写操作提示和待执行的操作。');
+  const cue = await announceIntent(page, text, options);
+  try {
+    return await action();
+  } finally {
+    if (cue) closeActiveIntent(page);
+  }
+}
+
+function closeActiveIntent(page) {
+  const meta = page && page.context ? contextVideoMeta.get(page.context()) : null;
+  if (!meta || !meta.activeIntent) return;
+  if (meta.activeIntent.rawEndSec == null) {
+    const nowSec = Math.max(0, (Date.now() - meta.startedAt) / 1000);
+    meta.activeIntent.rawEndSec = Number(Math.max(meta.activeIntent.rawStartSec + 0.15, nowSec).toFixed(3));
+  }
+  meta.activeIntent = null;
+}
+
+// 记录圈注和取证锚点。交付视频的字幕阅读时间由 prepare_walkthrough.py 校验。
+export async function announceVerify(page, text, {
+  stepNo = null,
+  badge = '',
+  shotName = '',
+  status = 'pass',
+  marks = [],
+  holdMs = 1500,
+} = {}) {
+  const cleanText = String(text || '').trim();
+  if (!cleanText) return null;
+  const meta = page && page.context ? contextVideoMeta.get(page.context()) : null;
+  if (!meta) return null;
+  closeActiveIntent(page);
+  const startSec = Math.max(0, (Date.now() - meta.startedAt) / 1000);
+  if (holdMs > 0) {
+    await holdStatic(page, holdMs, `重点核验阅读锚点: ${shotName || cleanText.slice(0, 24)}`);
+  }
+  const endSec = Math.max(startSec + 0.25, (Date.now() - meta.startedAt) / 1000);
+  const cue = {
+    phase: 'verify',
+    stepNo: stepNo != null ? stepNo : undefined,
+    badge: String(badge || (stepNo != null ? `重点核验 #${stepNo}` : '重点核验')),
+    text: cleanText,
+    ...(shotName ? { shotName: String(shotName) } : {}),
+    status: String(status || 'pass'),
+    ...(Array.isArray(marks) && marks.length ? { marks } : {}),
+    rawStartSec: Number(startSec.toFixed(3)),
+    rawEndSec: Number(endSec.toFixed(3)),
+  };
+  meta.subtitles.push(cue);
+  return cue;
+}
+
 // 模拟人类导航：点击可见文本进入目标页。禁止 goto 直达。
 // 找不到入口本身就是一条缺陷（P1）——返回 {found:false} 让 driver 记录。
-export async function gotoByClick(page, navText, { timeout = 8000 } = {}) {
+export async function gotoByClick(page, navText, { timeout = 8000, settleMs = 380, holdMs = 0, allowStatic = false, intentText } = {}) {
   const sel = `a:has-text("${navText}"), button:has-text("${navText}"), [role=link]:has-text("${navText}"), [role=button]:has-text("${navText}"), [role=tab]:has-text("${navText}"), nav :text("${navText}")`;
   const loc = page.locator(sel).first();
+  const meta = page && page.context ? contextVideoMeta.get(page.context()) : null;
+  const shouldAutoIntent = intentText !== false && (!meta?.activeIntent || ((Date.now() - meta.startedAt) / 1000 - meta.activeIntent.rawStartSec) > 1.2);
   try {
     await loc.waitFor({ state: 'visible', timeout });
+    if (shouldAutoIntent) await announceIntent(page, intentText || `点击导航「${navText}」进入目标页面`);
     await clickWithPointer(page, loc, { timeout });
-    await page.waitForTimeout(2000);
+    if (allowStatic && holdMs > 0) await holdStatic(page, holdMs, `导航等待 ${navText}`);
+    else await briskSettle(page, settleMs);
+    if (shouldAutoIntent) closeActiveIntent(page);
     return { found: true, navText };
   } catch {
-    // 兜底：很多可点目标是 div/卡片（无 a/button/role 语义），上面的选择器点不到（实测坑：
-    // 知识库空间卡片就是可点 div）。改按可见文本点击——点中文本节点，click 冒泡到卡片 onClick。
-    // 先精确匹配，再退子串匹配。
+    if (shouldAutoIntent) closeActiveIntent(page);
     for (const opt of [{ exact: true }, { exact: false }]) {
       try {
         const byText = page.getByText(navText, opt).first();
         await byText.waitFor({ state: 'visible', timeout: Math.min(timeout, 4000) });
+        if (shouldAutoIntent) await announceIntent(page, intentText || `点击导航「${navText}」进入目标页面`);
         await clickWithPointer(page, byText, { timeout });
-        await page.waitForTimeout(2000);
+        if (allowStatic && holdMs > 0) await holdStatic(page, holdMs, `导航等待 ${navText}`);
+        else await briskSettle(page, settleMs);
+        if (shouldAutoIntent) closeActiveIntent(page);
         return { found: true, navText, via: `getByText(${opt.exact ? 'exact' : 'loose'})` };
-      } catch { /* 试下一种匹配 */ }
+      } catch { if (shouldAutoIntent) closeActiveIntent(page); }
     }
     return { found: false, navText };
   }
 }
 
-export async function click(page, text, { timeout = 8000 } = {}) {
+export async function click(page, text, { timeout = 8000, settleMs = 340, holdMs = 0, allowStatic = false, intentText } = {}) {
   const loc = page.locator(`button:has-text("${text}"), a:has-text("${text}"), [role=button]:has-text("${text}"), [role=tab]:has-text("${text}")`).first();
+  const meta = page && page.context ? contextVideoMeta.get(page.context()) : null;
+  const shouldAutoIntent = intentText !== false && (!meta?.activeIntent || ((Date.now() - meta.startedAt) / 1000 - meta.activeIntent.rawStartSec) > 1.2);
   try {
     await loc.waitFor({ state: 'visible', timeout });
+    if (shouldAutoIntent) await announceIntent(page, intentText || `点击「${text}」`);
     await clickWithPointer(page, loc, { timeout });
-    await page.waitForTimeout(1500);
+    if (allowStatic && holdMs > 0) await holdStatic(page, holdMs, `点击等待 ${text}`);
+    else await briskSettle(page, settleMs);
+    if (shouldAutoIntent) closeActiveIntent(page);
     return { ok: true, text };
   } catch (e) {
+    if (shouldAutoIntent) closeActiveIntent(page);
     return { ok: false, text, error: e.message };
   }
 }
 
-export async function type(page, selector, text, { clear = true } = {}) {
-  if (clear) await page.fill(selector, '');
-  await page.fill(selector, text);
+export async function type(page, selector, text, { clear = true, intentText = '填写输入框' } = {}) {
+  // 不把输入值或选择器写入字幕。
+  const fill = async () => {
+    if (clear) await page.fill(selector, '');
+    await page.fill(selector, text);
+  };
+  if (contextVideoMeta.get(page.context())?.activeIntent || intentText === false) return fill();
+  return withActionCue(page, intentText, fill);
 }
 
 // 切主题（best-effort）：设 data-theme 属性。应用不支持亮色时调用方截单张并注明。
 export async function setTheme(page, mode, cfg) {
   const attr = (cfg.screenshot && cfg.screenshot.themeAttr) || 'data-theme';
-  await page.evaluate(([a, m]) => { try { document.documentElement.setAttribute(a, m); } catch (e) {} }, [attr, mode]);
-  await page.waitForTimeout(800);
+  await withActionCue(page, mode === 'light' ? '切换到浅色主题' : '切换到深色主题', async () => {
+    await page.evaluate(([a, m]) => document.documentElement.setAttribute(a, m), [attr, mode]);
+    await page.waitForTimeout(800);
+  });
 }
 
 export async function assertText(page, text) {
@@ -444,11 +746,35 @@ export async function waitForReady(page, { timeout = 12000, minTextLen = 100, cu
   await page.waitForTimeout(400);
 }
 
+// 网页托管的外层只有工具栏，读者看到的正文在 iframe 里。只检查调用者明确指定的
+// 那一处，要求原句唯一且在截图范围内能命中。找不到时不回退到外层或其它子页面。
+async function visibleFrameText(page, selector, expected) {
+  if (typeof selector !== 'string' || !selector.trim() || typeof expected !== 'string' || !expected.trim()) return '';
+  const frame = page.locator(selector);
+  if (await frame.count() !== 1) return '';
+  const target = page.frameLocator(selector).getByText(expected, { exact: true });
+  if (await target.count() !== 1) return '';
+  const point = await target.boundingBox({ timeout: 1000 });
+  if (!point) return '';
+  const shown = await frame.evaluate((el, box) => {
+    const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    return el instanceof HTMLIFrameElement && hit === el
+      && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+  }, point, { timeout: 1000 });
+  if (!shown) return '';
+  return target.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return el.contains(hit) && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+      ? document.body.innerText : '';
+  }, null, { timeout: 1000 });
+}
+
 /**
  * 截图后内容校验。命中失败词 / 太空 / 文件过小都记录 warning 到返回值。
  * expectText: 字符串或正则，断言截图时页面 body 文本中应包含此内容。
  */
-async function validateShot(page, path, expectText, allowBlockingOverlay = false) {
+async function validateShot(page, path, expectText, allowBlockingOverlay, frameSelector) {
   const warnings = [];
   const fs = require('fs');
   try {
@@ -456,13 +782,18 @@ async function validateShot(page, path, expectText, allowBlockingOverlay = false
     if (size < 8 * 1024) warnings.push(`文件过小 ${size}B（疑似白屏/黑屏）`);
   } catch { warnings.push('截图文件读取失败'); }
 
-  let bodyText = '';
-  try { bodyText = await page.locator('body').innerText(); } catch {}
+  let outerText = '';
+  try { outerText = await page.locator('body').innerText(); } catch {}
+  let bodyText = outerText;
+  if (frameSelector !== undefined) {
+    bodyText = await visibleFrameText(page, frameSelector, expectText).catch(() => '');
+    if (!bodyText) warnings.push('未能在指定的可见 iframe 中唯一命中预期原文');
+  }
   if (!bodyText || bodyText.trim().length < 60) warnings.push('页面文本过少（< 60 字，疑似未渲染）');
 
   const failureKeywords = ['Cannot GET', 'Application Error', 'Internal Server Error', 'NS_ERROR', 'ChunkLoadError', 'preview is not ready', '502 Bad Gateway', '503 Service Unavailable'];
   for (const k of failureKeywords) {
-    if (bodyText.includes(k)) warnings.push(`页面含失败关键字: ${k}`);
+    if (outerText.includes(k) || bodyText.includes(k)) warnings.push(`页面含失败关键字: ${k}`);
   }
 
   if (expectText) {
@@ -563,10 +894,12 @@ async function validateShot(page, path, expectText, allowBlockingOverlay = false
  * @param {object} opts
  *   - fullPage: 整页截图
  *   - expectText: 断言页面含此文本（强烈推荐：让 caption 不只是描述、更是断言）
+ *   - frameSelector: 指定唯一的正文 iframe，此时 expectText 必须是该帧内可见的完整原句
  *   - skipReady: 跳过就绪等待（仅极少数确知场景，如登录页输入框未就绪）
  *   - customLoaderSelectors: 项目特有的 loader 选择器
  *   - module: 全面视觉验收时的主业务模块名称，供模块预算门禁计数
  *   - slotId: 全面视觉验收计划中的唯一验收位，供门禁防重复占位和漏测
+ *   - caseId / caseIds: 指定本图对应的检查项，共用截图时逐项列出。assertionId 限定单条断言。
  *   - evidenceState: 当前截图证明的状态，例如入口、输入、加载、结果或失败恢复
  *   - primaryState: 当前截图唯一负责证明的标准状态；全面视觉门禁按它逐项核销
  *   - coverageStates: 当前截图证明的标准状态数组，供全面视觉覆盖门禁逐项核对
@@ -589,6 +922,7 @@ export async function shot(page, outDir, name, caption, opts = {}) {
   const {
     fullPage = false,
     expectText,
+    frameSelector,
     skipReady = false,
     customLoaderSelectors = [],
     overview = false,
@@ -613,28 +947,45 @@ export async function shot(page, outDir, name, caption, opts = {}) {
     failureReason,
     failureSeverity,
     allowBlockingOverlay = false,
+    boxes: optBoxes,
+    caseId,
+    caseIds,
+    assertionId,
+    evidenceKind,
+    actualText,
+    actualValue,
   } = opts;
+  if (caseIds != null && (!Array.isArray(caseIds) || !caseIds.every(id => typeof id === 'string' && id.trim()))) {
+    throw new Error('caseIds 应为检查项编号数组');
+  }
   assertOutsideRepo(outDir, '截图输出目录');
   require('fs').mkdirSync(outDir, { recursive: true });
   const path = `${outDir}/${name}.png`;
-  const screenshotOpts = { path, fullPage, style: 'canvas[data-recording-pointer]{visibility:hidden!important}' };
+  const captureCleanScreenshot = async () => {
+    await page.evaluate((h) => window.__setRecordingPointerHidden?.(h), true).catch(() => {});
+    try {
+      await page.screenshot({ path, fullPage });
+    } finally {
+      await page.evaluate((h) => window.__setRecordingPointerHidden?.(h), false).catch(() => {});
+    }
+  };
 
   // 1) 等就绪
   if (!skipReady) await waitForReady(page, { customLoaderSelectors });
 
-  // 2) 第一次截图
-  await page.screenshot(screenshotOpts);
+  // 2) 第一次截图（通过 opacity 瞬时隐去录屏指针画布，避免注入临时 <style> 触发整页重排或缩放闪烁）
+  await captureCleanScreenshot();
 
   // 3) 校验
-  let warnings = await validateShot(page, path, expectText, allowBlockingOverlay);
+  let warnings = await validateShot(page, path, expectText, allowBlockingOverlay, frameSelector);
 
   // 4) 有 warning 时再等 2s 重试一次（覆盖"刚好慢一拍"的情况）
   if (warnings.length > 0) {
     console.log(`  ! ${name} 首次截图有问题：${warnings.join(' | ')} —— 等 2.5s 后重试`);
     await page.waitForTimeout(2500);
     if (!skipReady) await waitForReady(page, { timeout: 8000, customLoaderSelectors });
-    await page.screenshot(screenshotOpts);
-    warnings = await validateShot(page, path, expectText, allowBlockingOverlay);
+    await captureCleanScreenshot();
+    warnings = await validateShot(page, path, expectText, allowBlockingOverlay, frameSelector);
   }
 
   // 5) v1.0：把"截这张图之前自动捕获到的 ≥blockSeverity 错误"折叠进本图 warnings。
@@ -653,6 +1004,36 @@ export async function shot(page, outDir, name, caption, opts = {}) {
   }
 
   const viewport = page.viewportSize();
+  let boxViewport = viewport;
+  const rawPixelBoxes = Array.isArray(optBoxes)
+    ? optBoxes
+    : (annotated ? (pageBoxes.get(page) || []) : []);
+  let adjustedBoxes = rawPixelBoxes;
+  if (fullPage && rawPixelBoxes.length) {
+    const scrollInfo = await page.evaluate(() => ({
+      scrollX: window.scrollX || 0,
+      scrollY: window.scrollY || 0,
+      width: Math.max(document.documentElement.scrollWidth || 0, window.innerWidth || 0),
+      height: Math.max(document.documentElement.scrollHeight || 0, window.innerHeight || 0),
+    })).catch(() => null);
+    if (scrollInfo && scrollInfo.width > 0 && scrollInfo.height > 0) {
+      boxViewport = { width: scrollInfo.width, height: scrollInfo.height };
+      adjustedBoxes = rawPixelBoxes.map((b) => ({
+        ...b,
+        x: Number(b.x ?? b.left ?? b.px ?? 0) + scrollInfo.scrollX,
+        y: Number(b.y ?? b.top ?? b.py ?? 0) + scrollInfo.scrollY,
+      }));
+    }
+  }
+  const pixelBoxes = adjustedBoxes
+    .map((b) => ({
+      x: Number(b.x ?? b.left ?? b.px),
+      y: Number(b.y ?? b.top ?? b.py),
+      w: Number(b.w ?? b.width ?? b.pw),
+      h: Number(b.h ?? b.height ?? b.ph),
+    }))
+    .filter((b) => [b.x, b.y, b.w, b.h].every(Number.isFinite) && b.w > 0 && b.h > 0);
+  const marks = normalizeMarks(pixelBoxes, boxViewport);
   const touchPoints = await page.evaluate(() => Number(navigator.maxTouchPoints || 0)).catch(() => 0);
   const pageEnvironment = pageEnvironments.get(page) || {};
   const isMobile = Boolean(
@@ -664,7 +1045,7 @@ export async function shot(page, outDir, name, caption, opts = {}) {
   // 实测，不取脚本意图：这个字段曾经把 20 张暗色图全记成 light（调用方传什么就记什么），
   // 于是「浅色其实没切成功」在账面上看不出来 —— predicate-and-wiring-discipline 形状 6。
   // 现在无论调用方传没传 theme，都以页面当时真实渲染出来的为准。
-  const resolvedTheme = await page.evaluate(() => {
+  const resolvedTheme = await page.evaluate((mark) => {
     const root = document.documentElement;
     // 标记只当**线索**，不当结论。切主题时 data-theme / class 先翻，对应的 CSS 没生效
     // （变量没加载、样式表 404、选择器写错）是完全可能的 —— 而那恰恰是双主题验收要抓的
@@ -686,20 +1067,42 @@ export async function shot(page, outDir, name, caption, opts = {}) {
     // 都不透明不了就退回媒体查询。
     const opaqueTheme = (el) => {
       if (!el) return null;
-      const m = (getComputedStyle(el).backgroundColor || '').match(/rgba?\(([^)]+)\)/);
-      if (!m) return null;
-      const parts = m[1].split(',').map((v) => parseFloat(v));
+      const value = getComputedStyle(el).backgroundColor || '';
+      const rgb = value.match(/^rgba?\(([^)]+)\)$/);
+      // color-mix(in srgb, ...) 在 Chromium 中返回 0 到 1 的 sRGB 通道。
+      const srgb = value.match(/^color\(srgb\s+([^)]+)\)$/);
+      if (!rgb && !srgb) return null;
+      const parts = rgb ? rgb[1].split(',').map(Number)
+        : srgb[1].trim().split(/\s*\/\s*|\s+/).map((v, i) => Number(v) * (i < 3 ? 255 : 1));
       const [r, g, b] = parts;
       const a = parts.length > 3 ? parts[3] : 1;
       if (![r, g, b, a].every((v) => Number.isFinite(v))) return null;
       if (a < 1) return null;
       return (0.2126 * r + 0.7152 * g + 0.0722 * b) < 128 ? 'dark' : 'light';
     };
+    // 应用壳可能一直是深色，前景阅读页或抽屉才是真正看见的主题。
+    // 从实际标注的视口坐标往上找；跳过小控件、半透明遮罩和验收标签。
+    const cx = Number(mark?.x) + Number(mark?.w) / 2;
+    const cy = Number(mark?.y) + Number(mark?.h) / 2;
+    const x = cx >= 0 && cx < innerWidth ? cx : innerWidth / 2;
+    const y = cy >= 0 && cy < innerHeight ? cy : innerHeight / 2;
+    let node = document.elementFromPoint(x, y);
+    while (node && node !== document.body && node !== root) {
+      const rect = node.getBoundingClientRect();
+      const panel = rect.width >= Math.min(innerWidth * 0.6, 320) && rect.height >= innerHeight * 0.55;
+      // 悬浮菜单可以由 portal 直接挂到 body。只认面板自身，不将菜单项、提示气泡当作主题。
+      const popup = rect.width >= 180 && rect.height >= 96 && getComputedStyle(node).position === 'fixed';
+      if (panel || popup) {
+        const surface = opaqueTheme(node);
+        if (surface) return surface;
+      }
+      node = node.parentElement;
+    }
     const measured = opaqueTheme(document.body) || opaqueTheme(root);
     if (measured) return measured;
     if (marker) return marker;
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-  }).catch(() => null);
+  }, rawPixelBoxes[0] || null).catch(() => null);
   const actualPageUrl = page.url();
   let pageOrigin;
   let pagePath;
@@ -747,8 +1150,38 @@ export async function shot(page, outDir, name, caption, opts = {}) {
     failureSeverity: failureSeverity || undefined,
     allowBlockingOverlay: Boolean(allowBlockingOverlay),
     warnings: warnings.length ? warnings : undefined,
+    ...(pixelBoxes.length ? { pixelBoxes } : {}),
+    ...(marks.length ? { marks } : {}),
+    ...(caseId ? { caseId } : {}),
+    ...(caseIds?.length ? { caseIds: [...new Set(caseIds)] } : {}),
+    ...(assertionId ? { assertionId } : {}),
+    ...(evidenceKind ? { evidenceKind } : {}),
+    ...(frameSelector !== undefined ? { frameTextChecked: warnings.length === 0 } : {}),
+    ...(actualText !== undefined ? { actualText } : {}),
+    ...(actualValue !== undefined && Number.isFinite(Number(actualValue)) ? { actualValue: Number(actualValue) } : {}),
   };
   shots.push(rec);
+  const vMeta = contextVideoMeta.get(page.context());
+  if (vMeta) {
+    const rawTimeSec = Math.max(0, (Date.now() - vMeta.startedAt) / 1000);
+    const cleanKey = String(name || '').trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+    vMeta.chapters.push({
+      name,
+      label: caption,
+      rawTimeSec: Number(rawTimeSec.toFixed(2)),
+      anchor: cleanKey ? `#fig-${cleanKey}` : '',
+    });
+    if (!opts._suppressAutoSubtitle && opts.verifyText !== false) {
+      await announceVerify(page, opts.verifyText || caption, {
+        stepNo: opts.stepNo ?? null,
+        badge: opts.verifyBadge || (annotated ? '重点核验' : '画面核验'),
+        shotName: name,
+        status: failureEvidence ? 'fail' : 'pass',
+        marks,
+        holdMs: opts.verifyHoldMs ?? 1500,
+      });
+    }
+  }
   if (warnings.length > 0) {
     console.log(`  [警告] 截图 ${name} | ${caption} | 仍有警告: ${warnings.join(' | ')}`);
   } else {
@@ -793,6 +1226,9 @@ export function writeManifest(outDir, extra = {}) {
     target: extra.target || null,
     branch: extra.branch || null,
     commit: extra.commit || null,
+    taskId: extra.taskId || null,
+    designId: extra.designId || null,
+    runId: extra.runId || null,
     themeSupport: extra.themeSupport || null,
     timing: extra.timing || null,
     shots: shots.map((s) => ({ name: s.name, caption: s.caption, warnings: s.warnings || [] })),
@@ -800,28 +1236,125 @@ export function writeManifest(outDir, extra = {}) {
     autoFindingsSummary: { P0: p0, P1: p1, total: autoFindings.length, unattachedBlockers },
   };
   fs.writeFileSync(`${outDir}/result.json`, JSON.stringify(result, null, 2));
+  const statusFile = `${outDir}/video-status.json`;
+  if (lastLaunchVideoDegradedReason && !fs.existsSync(statusFile)) {
+    fs.writeFileSync(statusFile, JSON.stringify({
+      status: 'degraded',
+      reason: lastLaunchVideoDegradedReason,
+    }, null, 2));
+  }
   if (p0 || p1) {
     console.log(`  [自动捕获] P0=${p0} P1=${p1}（详见 result.json autoFindings；P0 已折叠进截图 warnings → 准入会拒收）`);
   }
   return `${outDir}/manifest.json`;
 }
 
-// v1.0：收尾保存过程视频。必须在 ctx.close() 后取 path（Playwright 关闭上下文才落盘）。
-// 用法：const v = await finalizeVideo(page, ctx, outDir, 'walkthrough'); // 返回 mp4/webm 路径或 null
-export async function finalizeVideo(page, ctx, outDir, name = 'walkthrough') {
-  const video = page.video && page.video();
-  if (!video) return null;
+// 统一视觉验收：收尾保存过程视频并自动调用 prepare_video.py 去静止转码（>0.85s 静止帧自动裁切）。
+// 若当前机器无 ffmpeg/libx264，则记录优雅降级状态至 video-status.json，绝不抛错中断验收。
+export async function finalizeVideo(page, ctx, outDir, name = 'walkthrough', opts = {}) {
+  const fs = require('fs');
+  const pathMod = require('path');
+  const { spawnSync } = require('child_process');
+  const { fileURLToPath } = require('url');
+  assertOutsideRepo(outDir, '录屏输出目录');
+  fs.mkdirSync(outDir, { recursive: true });
+  const statusPath = `${outDir}/video-status.json`;
+  const vMeta = contextVideoMeta.get(ctx) || { chapters: [], preserveRanges: [], sceneSwitches: [], subtitles: [] };
+  if (vMeta.activeIntent && vMeta.activeIntent.rawEndSec == null) {
+    const endSec = Math.max(vMeta.activeIntent.rawStartSec + 0.2, (Date.now() - (vMeta.startedAt || Date.now())) / 1000);
+    vMeta.activeIntent.rawEndSec = Number(endSec.toFixed(3));
+    vMeta.activeIntent = null;
+  }
+  const timelinePath = `${outDir}/video-timeline.json`;
+  const writeTimeline = () => fs.writeFileSync(timelinePath, JSON.stringify({
+    device: vMeta.device,
+    recordedAt: vMeta.startedAt ? new Date(vMeta.startedAt).toISOString() : undefined,
+    chapters: vMeta.chapters,
+    preserveRanges: vMeta.preserveRanges,
+    sceneSwitches: vMeta.sceneSwitches || [],
+    subtitles: vMeta.subtitles || [],
+    actionTimes: (vMeta.actionTimes || []).slice().sort((a, b) => a - b),
+  }, null, 2));
+
+  const video = page && page.video && page.video();
+  if (!video) {
+    writeTimeline();
+    const reason = lastLaunchVideoDegradedReason || '当前会话未启用浏览器视频录制，已自动降级为关键帧截图视图';
+    fs.writeFileSync(statusPath, JSON.stringify({ status: 'degraded', reason }, null, 2));
+    return null;
+  }
   try {
-    await ctx.close(); // 触发落盘
+    // 关闭期间仍可能收到最后一次按键的回调。录屏收尾异常时也保留已采集的时间轴。
+    try { await ctx.close(); } finally { writeTimeline(); }
     const raw = await video.path();
-    const fs = require('fs');
     const ext = raw.split('.').pop();
-    const dest = `${outDir}/${name}.${ext}`;
-    if (raw !== dest) { try { fs.renameSync(raw, dest); } catch { fs.copyFileSync(raw, dest); } }
-    console.log(`  过程视频已保存: ${dest}`);
-    return dest;
+    const rawDest = `${outDir}/${name}.${ext}`;
+    if (raw !== rawDest) {
+      try { fs.renameSync(raw, rawDest); } catch { fs.copyFileSync(raw, rawDest); }
+    }
+    console.log(`  原始过程录屏已保存: ${rawDest}`);
+    if (opts.transcode === false) {
+      fs.writeFileSync(statusPath, JSON.stringify({ status: 'raw', rawPath: rawDest }, null, 2));
+      return rawDest;
+    }
+
+    const prepareScript = pathMod.join(pathMod.dirname(fileURLToPath(import.meta.url)), 'prepare_video.py');
+    const mp4Dest = `${outDir}/${name}.mp4`;
+    const pyCandidates = process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python'];
+    let lastReason = '当前运行环境未找到 Python 或 ffmpeg 转码组件，已自动降级为关键帧截图视图';
+    for (const pyBin of pyCandidates) {
+      const args = [
+        prepareScript,
+        '--input', rawDest,
+        '--output', mp4Dest,
+        '--timeline', timelinePath,
+        '--max-static', String(opts.maxStaticSec ?? 0.85),
+        '--keep-static', String(opts.keepStaticSec ?? 0.42),
+        '--overwrite',
+      ];
+      if (opts.autoCompact === false) args.push('--no-auto-compact');
+      const run = spawnSync(pyBin, args, { encoding: 'utf8' });
+      if (run.error) {
+        if (run.error.code === 'ENOENT') continue;
+        lastReason = `无法调用转码器（${run.error.message}），已自动降级为关键帧截图视图`;
+        break;
+      }
+      if (run.status === 0 && fs.existsSync(mp4Dest)) {
+        let meta = null;
+        const metaPath = `${outDir}/${name}.meta.json`;
+        if (fs.existsSync(metaPath)) {
+          try { meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')); } catch {}
+        }
+        fs.writeFileSync(statusPath, JSON.stringify({
+          status: 'ready',
+          videoPath: mp4Dest,
+          rawPath: rawDest,
+          meta,
+        }, null, 2));
+        console.log(`  快节奏视觉验收视频已就绪: ${mp4Dest}${meta ? ` (${meta.rawDurationSec}s -> ${meta.compactDurationSec}s, maxStatic=${meta.maxStaticRunSec}s)` : ''}`);
+        return mp4Dest;
+      }
+      const stderrText = String(run.stderr || run.stdout || '').trim().split('\n').pop() || '';
+      if (run.status === 3) {
+        fs.writeFileSync(statusPath, JSON.stringify({ status: 'invalid-timing', rawPath: rawDest, reason: stderrText }, null, 2));
+        throw Object.assign(new Error(stderrText), { code: 'INVALID_CUE_TIMING' });
+      }
+      if (stderrText) lastReason = stderrText.replace(/^环境不支持视频转码（可降级）：/, '');
+      break;
+    }
+
+    fs.writeFileSync(statusPath, JSON.stringify({
+      status: 'degraded',
+      rawPath: rawDest,
+      reason: lastReason,
+    }, null, 2));
+    console.log(`  [录屏优雅降级] ${lastReason}`);
+    return rawDest;
   } catch (e) {
-    console.log('  finalizeVideo 失败:', e.message);
+    if (e.code === 'INVALID_CUE_TIMING') throw e;
+    const reason = `录屏收尾异常（${e.message}），已自动降级为关键帧截图视图`;
+    fs.writeFileSync(statusPath, JSON.stringify({ status: 'degraded', reason }, null, 2));
+    console.log('  finalizeVideo 降级:', reason);
     return null;
   }
 }
@@ -836,6 +1369,17 @@ export async function box(page, locator, label, { shape = 'box', color = '#22c55
   if (!el) return false;
   const rect = await el.boundingBox().catch(() => null);
   if (!rect) return false;
+  const recorded = pageBoxes.get(page) || [];
+  recorded.push({
+    x: rect.x,
+    y: rect.y,
+    w: rect.width,
+    h: rect.height,
+    label: String(label ?? ''),
+    shape,
+    color,
+  });
+  pageBoxes.set(page, recorded);
   await page.evaluate(({ r, label, shape, color }) => {
     const isCircle = shape === 'circle' || shape === 'ellipse';
     const pad = isCircle ? 13 : 4;
@@ -859,6 +1403,7 @@ export async function box(page, locator, label, { shape = 'box', color = '#22c55
 }
 
 export async function clearBoxes(page) {
+  pageBoxes.delete(page);
   await page.evaluate(() => document.querySelectorAll('.__acc_box').forEach((e) => e.remove())).catch(() => {});
 }
 
@@ -866,20 +1411,71 @@ export async function clearBoxes(page) {
 // locator 由调用方构造（getByRole/getByText/...），caption 写"点这里去哪"。
 // v2.2: 支持 opts.expectText 透传给 shot()，让"点这里"图也能断言页面已就绪
 // opts.shape='circle' 让"点这里"标记画成圈圈（指向单个按钮更友好）
-export async function stepClick(page, outDir, stepNo, locator, name, caption, { timeout = 10000, expectText, shape = 'circle', color = '#22c55e' } = {}) {
+export async function stepClick(page, outDir, stepNo, locator, name, caption, { timeout = 10000, expectText, shape = 'circle', color = '#22c55e', settleMs = 380, holdMs = 0, allowStatic = false, intentText, intentBadge, ...shotOpts } = {}) {
   await locator.first().waitFor({ state: 'visible', timeout }).catch(() => {});
+  if (!shotOpts.skipReady) await waitForReady(page, { customLoaderSelectors: shotOpts.customLoaderSelectors });
+  const cue = await announceIntent(page, intentText || caption, {
+    stepNo,
+    badge: intentBadge || `步骤 ${stepNo} · 即将操作`,
+  });
   await box(page, locator, stepNo, { shape, color });
-  await shot(page, outDir, name, `步骤 ${stepNo} · ${caption}`, { expectText });
+  const rec = await shot(page, outDir, name, `步骤 ${stepNo} · ${caption}`, {
+    expectText,
+    ...shotOpts,
+    skipReady: true,
+    _suppressAutoSubtitle: true,
+  });
+  // 让目标圈选在点击前稳定呈现约 0.36s（消除 1 帧闪现），随后清框并执行极光指针移动与点击波纹
+  await holdStatic(page, 360, `目标定位: ${name}`);
   await clearBoxes(page);
-  await clickWithPointer(page, locator.first(), { timeout }).catch((e) => console.log('  stepClick 点击失败', name, e.message));
-  await page.waitForTimeout(1800);
+  if (cue) cue.rawActionSec = Number(((Date.now() - contextVideoMeta.get(page.context()).startedAt) / 1000).toFixed(3));
+  try {
+    await clickWithPointer(page, locator.first(), { timeout });
+  } catch (err) {
+    // 保留原驱动继续取证的能力。即使调用方忽略返回值，归档也不能把本次点击计作成功。
+    const error = err?.name === 'TimeoutError' ? '点击超时，请检查目标是否被遮挡。' : '点击未完成，请检查页面上的目标。';
+    // 记录操作结果，保留点击前截图自身的警告和证据属性。失败现场由驱动另拍。
+    rec.automatedStatus = '不通过';
+    rec.failedAction = 'click';
+    rec.failureReason = [rec.failureReason, error].filter(Boolean).join(' ');
+    rec.caption += '（点击前）';
+    console.log('  stepClick 点击失败', name, error);
+    closeActiveIntent(page);
+    return { ok: false, error };
+  }
+  try {
+    if (allowStatic && holdMs > 0) await holdStatic(page, holdMs, caption);
+    else await briskSettle(page, settleMs);
+    return { ok: true };
+  } finally {
+    closeActiveIntent(page);
+  }
 }
 
 // 结果/验证截图：可选框住"变化处"(toast/卡片/激活态)，序号入 caption。
 // v2.2: 支持 expectText 锁定结果断言（强烈推荐：结果图就是要证明 X 文本出现了）
 // opts.shape: 默认方框框住一片变化区域；指向单个元素时传 'circle'
-export async function stepShot(page, outDir, stepNo, name, caption, highlight, { expectText, shape = 'box', color = '#22c55e' } = {}) {
+export async function stepShot(page, outDir, stepNo, name, caption, highlight, { expectText, shape = 'box', color = '#22c55e', holdMs = 0, allowStatic = false, verifyText, verifyBadge, verifyHoldMs = 1500, ...shotOpts } = {}) {
+  if (!shotOpts.skipReady) await waitForReady(page, { customLoaderSelectors: shotOpts.customLoaderSelectors });
+  closeActiveIntent(page);
   if (highlight) await box(page, highlight, stepNo, { shape, color });
-  await shot(page, outDir, name, `步骤 ${stepNo} · ${caption}`, { expectText });
+  const rec = await shot(page, outDir, name, `步骤 ${stepNo} · ${caption}`, {
+    expectText,
+    ...shotOpts,
+    skipReady: true,
+    _suppressAutoSubtitle: true,
+  });
+  if (verifyText !== false) {
+    await announceVerify(page, verifyText || caption, {
+      stepNo,
+      badge: verifyBadge || `重点核验 #${stepNo}`,
+      shotName: name,
+      status: shotOpts.failureEvidence ? 'fail' : 'pass',
+      marks: rec.marks || [],
+      holdMs: verifyHoldMs,
+    });
+  }
   if (highlight) await clearBoxes(page);
+  if (allowStatic && holdMs > 0) await holdStatic(page, holdMs, caption);
+  return rec;
 }

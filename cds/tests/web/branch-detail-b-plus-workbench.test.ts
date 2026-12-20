@@ -726,8 +726,11 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     expect(surfaceCard).toContain('targetInViewportCenter');
     expect(surfaceCard).toContain('applyPairs(true)');
     expect(surfaceMotion).toContain('cds-detail-motion');
-    expect(surfaceMotion).toContain('translate3d(11rem, 0px, 0px)');
-    expect(surfaceMotion).toContain('cubic-bezier(0.32, 0.72, 0, 1)');
+    expect(surfaceMotion).not.toContain('translate3d(11rem, 0px, 0px)');
+    expect(surfaceMotion).toContain('const start = cardWindow(card,');
+    expect(surfaceMotion).toContain('reverse ? frames.reverse() : frames');
+    expect(surfaceMotion).toContain("detail ? 'cds-detail' : 'cds-content'");
+    expect(surfaceMotion).toContain('reverse ? SURFACE_MOTION.cardExit : SURFACE_MOTION.cardEnter');
     expect(styles).toContain('.cds-branch-card::before');
     expect(styles).toContain('.cds-card-selected:not(.cds-card-selected-flash)');
     expect(styles).toContain('cds-card-selected-flash 720ms cubic-bezier(0.16, 1, 0.3, 1) forwards');

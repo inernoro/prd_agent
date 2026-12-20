@@ -122,6 +122,7 @@ export interface ColumnDef {
 // 每次调用
 export const GENERATIONS_COLUMNS: ColumnDef[] = [
   { key: 'date', label: '时间', width: '1.4fr' },
+  { key: 'latency', label: '耗时', width: '0.8fr' },
   { key: 'model', label: '模型', width: '1.6fr' },
   { key: 'provider', label: '平台', width: '1.2fr' },
   { key: 'app', label: '应用', width: '1.8fr' },

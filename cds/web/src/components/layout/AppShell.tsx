@@ -10,7 +10,7 @@ import { createContext, Suspense, useContext, useEffect, useRef, useState } from
 import { createPortal } from 'react-dom';
 import type { ReactNode } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
-import { Activity, Check, CircleAlert, Clock, Contrast, Database, Expand, FileText, Gauge, KeyRound, Layers, LayoutGrid,
+import { Activity, ChartNoAxesCombined, Check, CircleAlert, Clock, Contrast, Database, Expand, FileText, Gauge, KeyRound, Layers, LayoutGrid,
   LogOut, Menu, Monitor, Moon, MoreVertical, Plus, RefreshCw, Rocket, Scaling, Search, SearchCode, Settings, ShieldCheck,
   ChartColumn, ClipboardList, Shrink, SlidersHorizontal, SquareTerminal, Sun, Target, Upload, UserRound, X } from 'lucide-react';
 import { CommandPalette } from '@/components/CommandPalette';
@@ -216,6 +216,7 @@ function activeNavKeyFor(pathname: string): AppNavKey {
   if (pathname.startsWith('/release-center') || pathname.startsWith('/release-console')) return 'release-center';
   if (pathname.startsWith('/task-schedule')) return 'task-schedule';
   if (pathname.startsWith('/reports')) return 'reports';
+  if (pathname === '/improvements') return 'improvements';
   if (pathname.startsWith('/code-reviews')) return 'code-reviews';
   if (pathname.startsWith('/engineering-planning')) return 'engineering-planning';
   if (pathname.startsWith('/design')) return 'design';
@@ -727,6 +728,12 @@ function RailNav({
           <span className="cds-rail-short">监控</span>
         </Link>
         </> : null}
+        {status?.improvementAccess && <Link to="/improvements" className="cds-rail-item" onClick={onNavigate}
+          data-active={active === 'improvements' ? 'true' : 'false'} aria-label="持续优化" title="持续优化（检查标准、证据对照与验收报告）">
+          <ChartNoAxesCombined />
+          <span className="cds-rail-full">持续优化</span>
+          <span className="cds-rail-short">优化</span>
+        </Link>}
         <Link
           to="/code-reviews"
           className="cds-rail-item"

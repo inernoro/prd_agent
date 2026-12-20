@@ -22,6 +22,8 @@ const keys = { design: { id: 'key-design', label: '设计智能体', designAcces
 const agent = (side: string, extra: Partial<DesignActor>): DesignActor => ({ kind: 'agent', id: `project-key:${keys[side].id}`, label: keys[side].label, permissions: ['read'], ...extra });
 const actors: Record<string, DesignActor> = { owner: person,
   design: agent('design', { permissions: ['read', 'write'], designRole: 'design-agent', gitPublishOnly: true }),
+  collaboration: agent('impl', { label: '设计助手', projectCollaborator: true, permissions: ['read', 'write'], designRole: 'impl-agent' }),
+  generic: { kind: 'agent', id: 'general', label: '实现智能体', permissions: ['read', 'write'] },
   impl: agent('impl', { feedback: true, designRole: 'impl-agent' }) };
 const session = (name: string) => `${name}-session-0123456789`;
 
@@ -98,6 +100,55 @@ describe('稿件控制权', () => {
   const accept = (controlId: string | undefined, name = 'i1', expectMinutes = 120) =>
     send('impl', { type: 'control.accept', controlId, doing: '改记录页', expectMinutes }, name);
 
+  it('旧修订中未绑定框架的空值按可选字段返回，已有框架和原始修订均保留', async () => {
+    const system = { id: 'demo', name: '演示', framework: null, modules: [
+      { id: 'draft', name: '初稿', framework: null }, { id: 'review', name: '复验', framework: 'FW-review' },
+    ] };
+    await revisions.append({ projectId, revision: revisions.commits.length + 1, system: JSON.parse(JSON.stringify(system)),
+      request: { key: 'legacy', fingerprint: 'fixture', result: { type: 'scope.register' } } });
+    for (const query of ['/intake', '']) {
+      const { body } = await get('collaboration', query);
+      expect(body.systems).toEqual([{ id: 'demo', name: '演示', modules: [
+        { id: 'draft', name: '初稿' }, system.modules[1],
+      ] }]);
+    }
+    expect(revisions.commits.at(-1)?.system).toStrictEqual(system);
+  });
+
+  it('同样可发布的工作区按实际角色接手，接入清单与控制权一致', async () => {
+    for (const [user, kind, role] of [
+      ['collaboration', 'impl-agent', '实现智能体'], ['design', 'design-agent', '设计智能体'],
+      ['generic', 'agent', '待核对角色'], ['owner', 'person', '成员'],
+    ]) {
+      const intake = (await get(user, '/intake')).body;
+      expect(intake.permissions.write).toBe(true);
+      expect(intake.actor).toEqual({ kind, role });
+      const receipt = (await get(user)).body.continuation;
+      expect(receipt.actor).toMatchObject(intake.actor);
+      expect(receipt.action).toBe('unassigned');
+    }
+    expect((await get('impl', '/intake')).body.permissions.write).toBe(false);
+  });
+
+  it('两种智能体都能按原稿版本回查档案，只读操作不改变接手人，缺版、错画面与跨项目失败', async () => {
+    const path = '?view=archive&designId=' + design;
+    expect((await get('impl')).body.continuation.archiveAvailable).toBe(true);
+    for (const actor of ['impl', 'design']) {
+      const index = await get(actor, path + '&version=1');
+      expect(index.body).toMatchObject({ projectId, designId: design, version: 1, latestVersion: 1,
+        screens: [{ id: 'home', bound: true, status: '待核对' }], readOnly: true, signed: false });
+      expect(index.body).not.toHaveProperty('screen');
+      expect(index.body).not.toHaveProperty('runs');
+      const detail = await get(actor, path + '&version=1&screenId=home');
+      expect(detail.body.screen.checks[0]).toMatchObject({ id: 'A-01', text: '首页打开' });
+    }
+    for (const query of ['', '&version=-1', '&version=1&screenId=wrong', '&version=2']) {
+      expect((await get('impl', path + query)).status).toBeGreaterThanOrEqual(400);
+    }
+    expect((await get('design', path + '&version=1', 'other')).status).toBeGreaterThanOrEqual(400);
+    expect((await get('impl')).body.continuation.action).toBe('unassigned');
+  });
+
   it('接手人目录只标记本项目真实写入动静，智能体可以交给真人', async () => {
     const writeAt = new Date(now).toISOString();
     const author = { id: actors.impl.id, label: '实现智能体', kind: 'impl-agent' as const };
@@ -123,6 +174,12 @@ describe('稿件控制权', () => {
   it('没收到之前一直写等对方收到；收到后对方马上看得到在做什么、预计多久', async () => {
     expect(await status()).toMatchObject({ state: 'idle', text: '现在没人在做' });
     const id = await give();
+    expect((await get('impl')).body.continuation).toMatchObject({ action: 'receive', designId: design,
+      actor: { kind: 'impl-agent', role: '实现智能体' }, holder: { id: actors.impl.id }, controlId: id });
+    expect((await get('design')).body.continuation).toMatchObject({ action: 'wait',
+      actor: { kind: 'design-agent', role: '设计智能体' }, controlId: id });
+    expect((await get('owner')).body.continuation.action).toBe('wait');
+    expect((await get('owner', '?view=control')).body).not.toHaveProperty('continuation');
     now += 30 * minute;
     expect(await status('impl')).toMatchObject({ state: 'waiting', mine: true, needsAttention: false, text: '等 实现智能体 收到。已等 30 分钟' });
     // 设计库列表的卡片要写「等你收到」，同样带状态和是不是在自己手上。

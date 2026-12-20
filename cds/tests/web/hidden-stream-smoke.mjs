@@ -37,8 +37,13 @@ const server = createServer(async (req, res) => {
     if (path === branch + '/stream' && searchParams.get('activity') === '1') {
       merged.add(res);
       res.on('close', () => merged.delete(res));
-      // A stale snapshot cannot possibly show the name from the authoritative GET.
-      res.write(`event: snapshot\ndata: ${JSON.stringify({ ...branches(), activity: true })}\n\n`);
+      // Initial legacy response simulates an old controller. After reconnection the
+      // new controller sends only a hint. Both must restore from authoritative GET.
+      assert.equal(searchParams.get('snapshot'), 'hint');
+      const initial = resuming
+        ? { projectId: searchParams.get('project'), snapshot: 'hint', empty: false }
+        : branches();
+      res.write(`event: snapshot\ndata: ${JSON.stringify({ ...initial, activity: true })}\n\n`);
       if (combined && searchParams.get('consoleEvents') === '1') {
         const status = { type: 'self.status', ts, data: { headSha: 'test', currentBranch: 'main' } };
         res.write(`event: cds.global\ndata: ${JSON.stringify(status)}\n\n`);

@@ -1,4 +1,5 @@
 import os from 'node:os';
+import { DeploymentPhaseTimeout, type QueuedPhase } from './deployment-admission.js';
 import { readFile } from 'node:fs/promises';
 import type { BranchEntry, BuildProfile, IShellExecutor, ServiceRuntimeRef } from '../types.js';
 import { serviceRuntimeRefs } from './service-runtime.js';
@@ -137,20 +138,26 @@ export class DeploymentPhaseBudget {
     private readonly headroomMB = 1024, private readonly availablePids = sampleHostAvailablePids,
     private readonly hostLoad: () => BuildLoadPressure = buildLoadPressure) { this.limits = { pull: 3, start: 3, ready: 3, cleanup: 1, terminal: 1, ...limits }; }
 
+  private describeWait(phase: DeploymentPhase, request: Request): QueuedPhase {
+    const memory = phase === 'start' ? this.startupMemory(request.memoryMB, request.reservationKey) : undefined;
+    const blocked = memory && (memory.availableMB === null || memory.availableMB < memory.requiredMB);
+    return { ...request.owner, enqueuedAt: request.enqueuedAt,
+      ...(blocked ? { memory: { ...memory,
+        deficitMB: memory.availableMB === null ? null : memory.requiredMB - memory.availableMB } } : {}),
+      reason: blocked ? 'memory-headroom'
+        : phase === 'start' && !this.pidsAllow(request) ? 'pid-headroom'
+        : phase === 'start' && !this.cpuAllows(request) ? 'cpu-startup-capacity'
+        : phase === 'start' && request.tryAcquireBuild && (this.active.get(phase)?.size || 0) < this.limits[phase] ? 'build-capacity' : 'phase-capacity' };
+  }
+
+  startQueueSnapshot(): QueuedPhase[] {
+    return (this.waiting.get('start') || []).map(request => this.describeWait('start', request));
+  }
+
   snapshot() {
     return Object.fromEntries((['pull', 'start', 'ready', 'cleanup', 'terminal'] as const).map(phase => [phase, {
       limit: this.limits[phase], active: [...(this.active.get(phase) || [])].map(request => ({ ...request.owner, memoryMB: request.memoryMB })),
-      queued: (this.waiting.get(phase) || []).map(request => {
-        const memory = phase === 'start' ? this.startupMemory(request.memoryMB, request.reservationKey) : undefined;
-        const blocked = memory && (memory.availableMB === null || memory.availableMB < memory.requiredMB);
-        return { ...request.owner, enqueuedAt: request.enqueuedAt,
-          ...(blocked ? { memory: { ...memory,
-            deficitMB: memory.availableMB === null ? null : memory.requiredMB - memory.availableMB } } : {}),
-          reason: blocked ? 'memory-headroom'
-            : phase === 'start' && !this.pidsAllow(request) ? 'pid-headroom'
-            : phase === 'start' && !this.cpuAllows(request) ? 'cpu-startup-capacity'
-            : phase === 'start' && request.tryAcquireBuild && (this.active.get(phase)?.size || 0) < this.limits[phase] ? 'build-capacity' : 'phase-capacity' };
-      }),
+      queued: (this.waiting.get(phase) || []).map(request => this.describeWait(phase, request)),
     }]));
   }
 
@@ -344,7 +351,10 @@ export class DeploymentPhaseBudget {
       for (let index = queue.length - 1; index >= 0; index--) {
         const request = queue[index];
         try { request.check?.(); if (request.signal?.aborted) throw new Error('部署阶段等待已取消');
-          if (Date.now() - request.enqueuedAt > DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS) throw new Error('部署阶段等待超时，旧服务保持可用');
+          const now = Date.now();
+          if (now - request.enqueuedAt > DEPLOYMENT_PHASE_WAIT_TIMEOUT_MS) {
+            throw new DeploymentPhaseTimeout(phase, this.describeWait(phase, request), now);
+          }
         } catch (error) { queue.splice(index, 1); request.signal?.removeEventListener('abort', request.abort!); request.reject(error as Error); }
       }
       const unavailable = new Set<Request>();
@@ -471,32 +481,53 @@ function pendingMemoryReservations(branches: readonly BranchEntry[]) {
   return candidates;
 }
 
+type RecoveryCandidate = ReturnType<typeof pendingMemoryReservations>[number];
+
+function confirmedFinishedContainer({ branch, profileId, runtime }: RecoveryCandidate, receipts: RecoveryContainers) {
+  const receipt = runtime.containerId && receipts.get(runtime.containerId);
+  return receipt === 'missing' || Boolean(receipt && ['exited', 'dead'].includes(receipt.status)
+    && receipt.running === false && receipt.restarting === false
+    && receipt.project === (branch.projectId || '_unknown') && receipt.branch === branch.id && receipt.profile === profileId);
+}
+
+/** 同名有多份责任时不能用其中一份回执释放另一份。 */
+function uniquePending(candidates: RecoveryCandidate[]) {
+  const byName = new Map<string, RecoveryCandidate | undefined>();
+  for (const candidate of candidates) {
+    const key = candidate.runtime.containerName;
+    byName.set(key, byName.has(key) ? undefined : candidate);
+  }
+  return byName;
+}
+
 export async function restoreDeploymentMemoryReservations(
   branches: readonly BranchEntry[], profiles: (branch: BranchEntry) => BuildProfile[],
-  options: { shell?: IShellExecutor; budget?: DeploymentPhaseBudget; restoreStatic?: () => Promise<void> } = {},
-): Promise<{ confirmedFinished: number; retained: number }> {
+  options: { shell?: IShellExecutor; budget?: DeploymentPhaseBudget; restoreStatic?: () => Promise<void>;
+    /** 仅主控启动提供。先恢复全部未决责任，盘点慢时从当前本机分支复核归属。 */
+    currentLocalBranches?: () => readonly BranchEntry[] } = {},
+): Promise<{ confirmedFinished: number; retained: number; inspection?: Promise<number> }> {
   const budget = options.budget || deploymentPhaseBudget;
-  // Starting static sites can change service status. Overlap only the read by
-  // immutable container ID. No memory is committed until both tasks complete.
   const initial = pendingMemoryReservations(branches);
   const ids = [...new Set(initial.map(item => item.runtime.containerId).filter((id): id is string => !!id && CONTAINER_ID.test(id)))];
   const started = performance.now();
-  const [receipts] = await Promise.all([
-    options.shell ? inspectRecoveryContainers(options.shell, ids) : new Map<string, RecoveryContainerReceipt | 'missing'>(),
-    options.restoreStatic?.(),
-  ]);
-  // If static restore took longer than the original observation budget, hold
-  // reservations for the normal background reconciler, even on an early hit.
-  if (options.restoreStatic && performance.now() - started >= RECOVERY_INSPECT_BUDGET_MS) receipts.clear();
+  const fresh = () => performance.now() - started < RECOVERY_INSPECT_BUDGET_MS;
+  const currentLocalBranches = options.currentLocalBranches;
+  let observed: RecoveryContainers | undefined;
+  const read = options.shell && ids.length
+    ? inspectRecoveryContainers(options.shell, ids).then(result => { observed = result; }, () => { observed = new Map(); })
+    : undefined;
+  // 静态恢复可能改变服务状态。它未完成或抛错时既不记账也不注册异步释放。
+  await options.restoreStatic?.();
+  if (!currentLocalBranches) await read;
+  const receipts = observed && fresh() ? observed : new Map();
   const candidates = options.restoreStatic ? pendingMemoryReservations(branches) : initial;
   const hints = new Map<BranchEntry, Map<string, number>>();
+  const deferred = currentLocalBranches && read && !observed ? uniquePending(candidates) : undefined;
+  const holds: Array<(live: ReturnType<typeof uniquePending>, results: RecoveryContainers) => boolean> = [];
   let confirmedFinished = 0;
-  for (const { branch, profileId, runtime } of candidates) {
-    const receipt = runtime.containerId ? receipts.get(runtime.containerId) : undefined;
-    const stopped = receipt && receipt !== 'missing' && ['exited', 'dead'].includes(receipt.status)
-      && receipt.running === false && receipt.restarting === false
-      && receipt.project === (branch.projectId || '_unknown') && receipt.branch === branch.id && receipt.profile === profileId;
-    if (stopped || receipt === 'missing') {
+  for (const candidate of candidates) {
+    const { branch, profileId, runtime } = candidate;
+    if (confirmedFinishedContainer(candidate, receipts)) {
       confirmedFinished += 1;
       continue;
     }
@@ -508,8 +539,28 @@ export async function restoreDeploymentMemoryReservations(
       hints.set(branch, limits);
     }
     const memoryMB = limits.get(profileId) || 512;
-    budget.reserveKnownMemory(runtime.containerName, memoryMB,
-      { projectId: branch.projectId, branchId: branch.id, profileId }, 64, true, runtime.containerId);
+    const { containerName: key, containerId } = runtime;
+    const owner = { projectId: branch.projectId, branchId: branch.id, profileId };
+    budget.reserveKnownMemory(key, memoryMB, owner, 64, true, containerId);
+    if (deferred?.get(key) === candidate && containerId && CONTAINER_ID.test(containerId)) {
+      // 捕获这一份预约。核验期间即使同项目同名、同 ID 的新预约也不能被清掉。
+      const release = budget.captureMemoryRelease(key, owner);
+      holds.push((live, results) => {
+        const now = live.get(key);
+        return now?.branch === branch && now.runtime === runtime && now.profileId === profileId
+          && branch.id === owner.branchId && branch.projectId === owner.projectId && runtime.containerId === containerId
+          && confirmedFinishedContainer(now, results) && fresh() && release();
+      });
+    }
   }
-  return { confirmedFinished, retained: candidates.length - confirmedFinished };
+  const result = { confirmedFinished, retained: candidates.length - confirmedFinished };
+  if (!read || !currentLocalBranches || !deferred) return result;
+  const inspection = read.then(() => {
+    if (!observed?.size || !fresh() || !holds.length) return 0;
+    const live = uniquePending(pendingMemoryReservations(currentLocalBranches()));
+    let released = 0;
+    for (const settle of holds) if (settle(live, observed)) released++;
+    return released;
+  });
+  return { ...result, inspection };
 }

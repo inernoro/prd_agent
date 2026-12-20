@@ -83,31 +83,80 @@ public static class EmergencePrompts
         {{(answering ? AnswerFields : Fields)}}
 
         {{Grounding}}
-        {{Plain}}
+        {{(answering ? string.Empty : Plain)}}
 
         材料：
         {{sources}}
         """;
 
-    public const string AnswerInBranch = """
-        你在回答用户对一张方向卡的本轮追问。先用父卡确认用户指的对象，再直接回答追问。每张新卡的标题和说明都要给出答案的一部分，合起来要覆盖用户问的范围。
-        问「怎么写」时，第一张给完整提纲，列出交付物的全部栏目和每栏怎么写。其余卡给同一交付物的可套用句式、填空模板或短例。提纲里的栏目按父卡每项交付要求的原意写，材料里的细节可以填进对应栏目，不能替换栏目。比如通知要求写时间、地点、报名方式和限制，提纲四项都列，不能只给两种时间写法。
-        问怎么做或先做什么，就按先后给可执行步骤。问证据或风险，就给相应证据或风险。缺的事实用待填项。不要把父卡「还没弄清」的事当成本轮追问。
-        """;
+    public const string AnswerInBranch = "涌现帮助用户沿选中的分支推进自己的目标、想法或点子。结合材料和这条分支已有的结果，回应本轮输入，新结果接在当前卡片下面。";
 
     public const int BranchAnswerTextLimit = 1000;
 
     private static readonly string AnswerFields = $$"""
-        每行一个 JSON 对象，只输出对象：
-        {"title":"这张卡给出的答案，4 到 12 个字","description":"直接给完整提纲、步骤或短例","task":"可照着填或做的具体内容","audience":"给谁用","unknown":"仍缺的事实，可省略","role":"step","refs":["M1-2"],"valueScore":4,"difficultyScore":2,"tags":["关键词"]}
-        - description 必须包含实际答案。写作提纲要在 description 里明列每个栏目和该填的内容，不能只说该达成什么共识。description 和 task 各最多 {{BranchAnswerTextLimit}} 字。
-        - 写作和步骤用 step。回答证据用 evidence，回答反例用 counter。
-        - refs 至少引用一个真实存在的依据。标题、说明和 task 不写材料编号。按要求的条数输出，写完立刻停止。
+        每张卡片一行 JSON，只输出对象：
+        {"title":"标题","description":"正文","task":"任务","audience":"受众","unknown":"待确认信息，可省略","role":"step","refs":["M1-2"],"valueScore":4,"difficultyScore":2,"tags":["关键词"]}
+        title 最多 40 字，description 和 task 各最多 {{BranchAnswerTextLimit}} 字。role 可选 step、evidence、counter。两项评分为 1 到 5 的整数。refs 至少包含一个材料编号。
         """;
 
-    public static string ExploreAnswer(EmergenceNode parent, string question, string? kind, IReadOnlyCollection<EmergenceNote> notes)
+    // nodes 已按落卡时间排序。追问存放在回答卡上，同一轮只还原一次，保留该轮卡片的原始次序。
+    public static List<(string Role, string Content)> BranchHistory(IReadOnlyList<EmergenceNode> nodes,
+        EmergenceNode selected, EmergenceTree tree, EmergenceSources sources)
     {
-        if (kind == null)
+        var history = new List<(string Role, string Content)>();
+        var origin = EmergenceTreeRules.Origin(nodes);
+        var goal = EmergenceTreeRules.CurrentGoal(origin, tree.GenerationFocus);
+        if (!string.IsNullOrWhiteSpace(goal))
+        {
+            var reference = Evidence(origin) is { } line ? $"\n{line}" : "";
+            history.Add(("user", $"{EmergenceDrive.Label(origin?.Drive)}：{goal}{reference}"));
+        }
+
+        var branch = EmergenceTreeRules.BranchIds(nodes, selected);
+        // 只有分支上的方向往下长才回放整轮。「继续探索」有生成轮次，但没有用户原话。
+        var rounds = nodes.Where(x => x.NodeType == EmergenceNodeType.Capability && x.ParentId != null
+                && branch.Contains(x.ParentId) && !string.IsNullOrWhiteSpace(x.RunId))
+            .ToLookup(x => (x.RunId, x.ParentId, x.Wish));
+        var shown = new HashSet<string>();
+        foreach (var node in nodes.Where(x => branch.Contains(x.Id)))
+        {
+            if (shown.Contains(node.Id)) continue;
+            var cards = new StringBuilder();
+            var round = rounds[(node.RunId, node.ParentId, node.Wish)];
+            if (round.Any() || !string.IsNullOrWhiteSpace(node.Wish))
+            {
+                var input = node.NodeType == EmergenceNodeType.Fantasy ? $"放开了想：{node.Wish}"
+                    : origin != null && (node.ParentId == origin.Id || node.ParentIds.Contains(origin.Id)) ? $"新增方向：{node.Wish}"
+                    : Input(node.Wish, node.WishKind);
+                history.Add(("user", input));
+                foreach (var card in round) Append(card);
+            }
+            if (cards.Length == 0) Append(node);
+            history.Add(("assistant", cards.ToString()));
+
+            void Append(EmergenceNode card)
+            {
+                shown.Add(card.Id);
+                var label = card.Id == selected.Id ? "当前选中" : branch.Contains(card.Id) ? "选中方向" : "同轮结果";
+                cards.Append(Describe(card, label, BranchAnswerTextLimit));
+                if (Evidence(card) is { } line) cards.AppendLine(line);
+            }
+        }
+        return history;
+
+        // 首次生成的原点用 Refs，手动选择目标还会有 GoalRef。按本轮可读段落重新编号，在每个节点内去重。
+        string? Evidence(EmergenceNode? node)
+        {
+            if (node == null) return null;
+            var codes = EmergenceTreeRules.Cited(new[] { node }).Select(sources.CodeOf).OfType<string>().Distinct();
+            var refs = string.Join("、", codes);
+            return refs.Length > 0 ? $"依据：{refs}" : null;
+        }
+    }
+
+    public static string BranchQuestion(EmergenceNode selected, string? question, string? kind, IReadOnlyCollection<EmergenceNote> notes)
+    {
+        if (kind == null && !string.IsNullOrWhiteSpace(question))
         {
             // 旧版会把追问误存为要求。本轮已明确提交了同一句，只在这里按追问使用，不改历史记录。
             var normalized = QuestionText(question);
@@ -115,9 +164,12 @@ public static class EmergencePrompts
                 || !QuestionText(note.Text).Equals(normalized, StringComparison.Ordinal)).ToList();
         }
 
-        return $"本轮追问：{question}\n{Describe(parent, "被追问的方向", BranchAnswerTextLimit)}{Carried(notes)}"
-            + (kind == null ? string.Empty : Wish(question, kind));
+        // 同轮卡片保持原顺序，最后一张不一定是用户点的那张。
+        return Carried(notes) + $"针对卡片：{selected.Title}\n本轮{Input(question, kind)}";
     }
+
+    private static string Input(string? text, string? kind) =>
+        string.IsNullOrWhiteSpace(text) ? "操作：继续探索" : $"{(kind == null ? "追问" : EmergenceNoteKind.Label(kind))}：{text}";
 
     private static string QuestionText(string text) => text.Trim().TrimEnd('?', '？').TrimEnd();
 
@@ -148,8 +200,8 @@ public static class EmergencePrompts
     public static string LaunchRequest(EmergenceTree tree, IReadOnlyList<string> picked, IReadOnlyList<string> questions, int count)
     {
         var sb = new StringBuilder();
-        if (!string.IsNullOrWhiteSpace(tree.Focus))
-            sb.AppendLine($"我要做的事：{tree.Focus.Trim()}").AppendLine("原点就写这件事，方向都要为它服务。");
+        if (!string.IsNullOrWhiteSpace(tree.GenerationFocus))
+            sb.AppendLine($"我要做的事：{tree.GenerationFocus}").AppendLine("原点就写这件事，方向都要为它服务。");
         if (questions.Count > 0) sb.AppendLine($"我问过：{string.Join("；", questions)}");
         if (picked.Count > 0) sb.AppendLine($"我挑出来、觉得要紧的段落：{string.Join("、", picked)}。先从它们出发，其余的也要看。");
         sb.Append($"写出 1 个原点和 {count} 个方向。");
@@ -157,10 +209,10 @@ public static class EmergencePrompts
     }
 
     /// <summary>一条方向现在的样子，给模型接着想</summary>
-    public static string Describe(EmergenceNode node, string? name = null, int descriptionLimit = 300)
+    public static string Describe(EmergenceNode node, string? name = null, int descriptionLimit = 300, string? goal = null)
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"{name ?? "方向"}：{node.Title}");
+        sb.AppendLine($"{name ?? "方向"}：{goal ?? node.Title}");
         if (node.NodeType != EmergenceNodeType.Seed && node.Description.Length > 0) sb.AppendLine($"说明：{Clip(node.Description, descriptionLimit)}");
         if (!string.IsNullOrWhiteSpace(node.Task)) sb.AppendLine($"做什么：{node.Task}");
         else if (!string.IsNullOrWhiteSpace(node.TechPlan)) sb.AppendLine($"做法：{Clip(node.TechPlan, 300)}");
@@ -201,14 +253,11 @@ public static class EmergencePrompts
         return sb.ToString();
     }
 
-    /// <summary>用户这次补的一句话。三种话管的事不一样</summary>
-    public static string Wish(string wish, string? kind) => kind switch
+    public static string Clip(string text, int size, string suffix = "…")
     {
-        EmergenceNoteKind.Must => $"我补一条要求：{wish}\n先想怎么做到它。\n",
-        EmergenceNoteKind.Limit => $"我补一条限制：{wish}\n不碰它的前提下怎么做。\n",
-        EmergenceNoteKind.Idea => $"我有个创意：{wish}\n照它换一种做法，只用在这一次。\n",
-        _ => $"我对这条说：{wish}\n往下的每一条都在回答这句话。\n",
-    };
-
-    public static string Clip(string text, int size) => text.Length <= size ? text : text[..size] + "…";
+        if (text.Length <= size) return text;
+        // 仍按 UTF-16 计长度。截在代理对中间时退一位，避免留下 BSON 无法编码的半个字符。
+        if (size > 0 && char.IsSurrogatePair(text, size - 1)) size--;
+        return text[..size] + suffix;
+    }
 }

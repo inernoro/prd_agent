@@ -8,9 +8,13 @@ import type { EmergenceMaterial, EmergenceRef, EmergenceWork } from '@/services/
 import { MaterialReader } from '@/components/emergence/Handoff';
 import { GatherStage } from '../GatherStage';
 import { OriginPanel } from '../OriginPanel';
+import { DirectionPanel } from '../DirectionPanel';
+import type { Direction } from '../model';
 import { WorkThumb } from '../pieces';
 import { ScopePicker } from '../ScopePicker';
 import { useWorkbench } from '../store';
+import { draftKey, forgetTreeDrafts, readDraft } from '../drafts';
+import { useAuthStore } from '@/stores/authStore';
 
 const api = vi.hoisted(() => ({ stores: vi.fn(), entries: vi.fn(), material: vi.fn(), trees: vi.fn(), lenses: vi.fn() }));
 vi.mock('@/services', async (load) => ({ ...await load<object>(), readEmergenceMaterial: api.material, listEmergenceTrees: api.trees, listEmergenceLenses: api.lenses }));
@@ -121,6 +125,140 @@ it('以前引用了标题的，打开时标出那个标题，不说原文改过'
 
 const material: EmergenceMaterial = { id: 'm', kind: 'document', title: '客服问题整理', state: 'ok', paragraphs: 2, readTo: 2, used: [] };
 const session = () => useWorkbench.getState().session;
+
+it.each(['接着写', '改回原文', '未改动'])('离开工作台再回来，旧回执按提交时的版本清稿（%s）', async scenario => {
+  const initial = useWorkbench.getState();
+  let accept!: (ok: boolean) => void;
+  const grow = vi.fn(() => new Promise<boolean>(done => { accept = done; }));
+  const mount = async () => {
+    await show(null);
+    await show(<OriginPanel onClose={vi.fn()} />);
+  };
+  const input = () => $<HTMLInputElement>('root-wish')!;
+  const type = (text: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input(), text);
+    input().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  try {
+    useAuthStore.setState({ user: { userId: 'author', username: 'a', displayName: '甲', role: 'QA' } });
+    useWorkbench.setState({ session: { ...initial.session, id: 't', canEdit: true, origin: { title: '目标', refs: [], notes: [] } }, grow });
+    await mount();
+    await type('怎么写？');
+    await act(async () => { $('root-go')!.click(); });
+    expect(grow).toHaveBeenCalledOnce();
+    await mount();
+    expect(input().value).toBe('怎么写？');
+    if (scenario !== '未改动') await type('先列出四项');
+    if (scenario === '改回原文') await type('怎么写？');
+    await act(async () => accept(true));
+    const expected = scenario === '未改动' ? '' : scenario === '接着写' ? '先列出四项' : '怎么写？';
+    expect(readDraft(draftKey('t', 'origin'))?.text ?? '').toBe(expected);
+    expect(input().value).toBe(expected);
+    await mount();
+    expect(input().value).toBe(expected);
+  } finally {
+    await show(null);
+    useWorkbench.setState(initial);
+    forgetTreeDrafts('t');
+    useAuthStore.setState({ user: null });
+    sessionStorage.clear();
+  }
+});
+
+it('未发的追问跟着账号、画布和卡片，失败不清空，成功只清原稿', async () => {
+  const initial = useWorkbench.getState();
+  const grow = vi.fn().mockResolvedValue(false), keepNote = vi.fn().mockResolvedValue(false);
+  const cards = ['a', 'b'].map<Direction>(id => ({
+    id, parentId: 'origin', title: id, description: '主标题\n\n第一张卡', unknown: '', task: '', audience: '',
+    refs: [], notes: [], inherited: [], status: 'idea', value: 3, difficulty: 2,
+  }));
+  const pick = (card?: Direction, user = 'u') => {
+    useAuthStore.setState({ user: { userId: user, username: user, displayName: user, role: 'QA' } });
+    return show(card && <DirectionPanel key={card.id} direction={card} onClose={vi.fn()} />);
+  };
+  const read = () => $<HTMLInputElement>('note-text')!.value;
+  const type = (text: string) => act(async () => {
+    const input = $('note-text')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const click = (id: string) => act(async () => { $(id)!.click(); });
+  try {
+    useWorkbench.setState({ session: { ...initial.session, id: 't', directions: cards, canEdit: true }, grow, keepNote });
+    await pick(cards[0]);
+    await type('先写四张卡');
+    await click('note-limit');
+    await pick(cards[1]);
+    expect(read()).toBe('');
+    await type('这条单独留着');
+    await pick();
+    await show(null);
+    await pick(cards[0]);
+    expect(grow).not.toHaveBeenCalled();
+    expect(keepNote).not.toHaveBeenCalled();
+    expect(read()).toBe('先写四张卡');
+    expect($('note-limit')!.getAttribute('aria-pressed')).toBe('true');
+    await click('say-go');
+    expect(grow).toHaveBeenCalledWith({ kind: 'explore', nodeId: 'a', prompt: '先写四张卡', promptKind: 'limit' });
+    expect(read()).toBe('先写四张卡');
+    await click('note-keep');
+    await show(null);
+    await pick(cards[0]);
+    expect(read()).toBe('先写四张卡');
+    await act(async () => useWorkbench.setState({ session: { ...session(), id: 'other' } }));
+    expect(read()).toBe('');
+    await act(async () => useWorkbench.setState({ session: { ...session(), id: 't' } }));
+    expect(read()).toBe('先写四张卡');
+    let resolve!: (ok: boolean) => void;
+    grow.mockReturnValueOnce(new Promise<boolean>(done => { resolve = done; }));
+    await click('say-go');
+    await type('发出后接着写');
+    await type('先写四张卡');
+    await pick(cards[1]);
+    await act(async () => resolve(true));
+    await show(null);
+    await pick(cards[0]);
+    expect(read()).toBe('先写四张卡');
+    await type('发出后接着写');
+    grow.mockResolvedValue(true);
+    await click('note-tip');
+    expect(read()).toBe('发出后接着写');
+    await click('say-go');
+    await show(null);
+    await pick(cards[0]);
+    expect(read()).toBe('');
+    expect($('note-limit')!.getAttribute('aria-pressed')).toBe('false');
+    await pick(cards[1]);
+    expect(read()).toBe('这条单独留着');
+    await pick(cards[1], 'other-user');
+    expect(read()).toBe('');
+    await pick(cards[1]);
+    await click('note-must');
+    keepNote.mockResolvedValue(true);
+    await click('note-keep');
+    await show(null);
+    await pick(cards[1]);
+    expect(read()).toBe('');
+    expect($('note-must')!.getAttribute('aria-pressed')).toBe('false');
+    await type('删除画布时一起清理');
+    await show(null);
+    forgetTreeDrafts('t');
+    await pick(cards[1]);
+    expect(read()).toBe('');
+    await type('换号后不应再出现');
+    await show(null);
+    useAuthStore.getState().login({ userId: 'other-user', username: 'b', displayName: '乙', role: 'QA' }, 'test');
+    useWorkbench.setState({ session: { ...initial.session, id: 't', directions: cards, canEdit: true } });
+    await pick(cards[1]);
+    expect(read()).toBe('');
+  } finally {
+    await act(async () => { root.render(null); });
+    useWorkbench.setState(initial);
+    useAuthStore.setState({ user: null });
+    sessionStorage.clear();
+  }
+});
+
 it('原文没读到，给「重新读取」，再读就有', async () => {
   api.material.mockResolvedValueOnce(fail).mockResolvedValue({ success: true, data: text });
   useWorkbench.setState({ session: { ...session(), id: 't', materials: [material], origin: { title: '目标', refs: [], notes: [] }, directions: [] } });

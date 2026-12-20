@@ -110,6 +110,267 @@ it.each(['持续失败后手动重试', '单次文本 503 后自动恢复'] as c
   }
 }, 40_000);
 
+it('点击后详情读取和过渡并行，同次只读一次，权限拒绝后撤回列表带来的数据', async () => {
+  const bundle = await buildBranchApp(`
+    createRoot(document.getElementById('root')).render(
+      <MemoryRouter initialEntries={['/branches/demo']}>
+        <ConsoleAuthContext.Provider value={{status:{enabled:true,user:{isSystemOwner:false}},pending:false}}>
+          <Routes><Route path="/branches/:projectId" element={<BranchListPage />} /></Routes>
+        </ConsoleAuthContext.Provider>
+      </MemoryRouter>);
+  `);
+  const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
+    ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(8000);
+    const errors: string[] = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await page.addInitScript(() => {
+      const trace: string[] = (window as any).trace = [];
+      const fetch = window.fetch.bind(window);
+      window.fetch = (input, options) => {
+        const url = new URL(String(input), location.href);
+        if (url.pathname.endsWith('/api/branches') && url.searchParams.get('branch')) {
+          trace.push('read:' + url.searchParams.get('branch'));
+          options?.signal?.addEventListener('abort', () => trace.push('abort:' + url.searchParams.get('branch')), { once: true });
+        }
+        return fetch(input, options);
+      };
+      const motion = document.startViewTransition.bind(document);
+      document.startViewTransition = (change: any) => {
+        trace.push('transition');
+        return motion(change);
+      };
+      // Control the polling cadence to distinguish the initial read from a poll.
+      const interval = window.setInterval.bind(window);
+      window.setInterval = (fn, ms, ...args) => ms === 2000 ? -1 : interval(fn, ms, ...args);
+    });
+    const branch = { id: 'first', branch: 'private-first', projectId: 'demo', status: 'stopped', services: {} };
+    const another = { ...branch, id: 'other', branch: 'private-other' };
+    await page.route('**/*', route => {
+      const req = route.request(), url = new URL(req.url()), api = url.pathname.replace(/^\/_cds\//, '/');
+      if (req.resourceType() === 'document') return route.fulfill({ contentType: 'text/html', body: '<style>article { padding: 12px }</style><div id="root"></div><script type="module" src="/ui.js"></script>' });
+      if (api === '/ui.js') return route.fulfill({ contentType: 'text/javascript', body: bundle.outputFiles[0].text });
+      if (api === '/api/projects/demo') return route.fulfill({ json: { id: 'demo', name: 'demo', branchPreview: { mode: 'multi', address: {} } } });
+      if (api === '/api/branches' && url.searchParams.get('branch')) {
+        return route.fulfill({ status: 403, json: { error: '项目访问已撤销' } });
+      }
+      if (api === '/api/branches') return route.fulfill({ json: { branches: [branch, another] } });
+      return route.fulfill({ json: { entries: [], services: [], logs: [], profiles: [] } });
+    });
+    await page.goto('https://cds.example.test/branches/demo');
+    const card = page.locator('[data-branch-card-id="first"]');
+    await card.hover();
+    expect(await page.evaluate(() => (window as any).trace)).toEqual([]);
+    // In one task, switch cards and cancel before the first frame. Both
+    // provisional reads must be aborted and neither drawer may mount.
+    const cancelled = await card.evaluate(first => {
+      const second = document.querySelector<HTMLElement>('[data-branch-card-id="other"]')!;
+      const busy = () => [...document.querySelectorAll('[data-branch-opening][aria-busy="true"]')]
+        .map(node => node.getAttribute('data-branch-card-id'));
+      (first as HTMLElement).click();
+      const one = busy();
+      second.click();
+      const two = busy();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      return { one, two, end: busy(), trace: (window as any).trace.splice(0) };
+    });
+    expect(cancelled).toEqual({ one: ['first'], two: ['other'], end: [],
+      trace: ['read:first', 'abort:first', 'read:other', 'abort:other'] });
+    // The browser can advance to another history entry while the previous
+    // route is still mounted (e.g. pending lazy route). Hold that state.
+    for (const path of ['/projects', '/branches/demo']) {
+      await card.evaluate((first, path) => {
+        (first as HTMLElement).click();
+        window.history.pushState({ key: 'new-' + path }, '', path);
+      }, path);
+      await page.locator('[data-branch-opening]').waitFor({ state: 'detached' });
+      await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      expect(await page.evaluate(() => (window as any).trace.splice(0))).toEqual(['read:first', 'abort:first']);
+      expect(await page.getByRole('dialog', { name: '分支详情' }).count()).toBe(0);
+      await page.evaluate(() => window.history.replaceState(null, '', '/branches/demo'));
+    }
+    // The unstyled fixture places the deploy button at the card's center.
+    // Click the card padding so no nested action consumes the click.
+    await card.click({ position: { x: 5, y: 5 } });
+    const dialog = page.getByRole('dialog', { name: '分支详情' });
+    await dialog.getByText('项目访问已撤销', { exact: false }).first().waitFor();
+    expect(await dialog.innerText()).not.toContain('private-first');
+    expect(await dialog.innerText()).not.toContain('private-other');
+    expect(await page.locator('[data-branch-opening]').count()).toBe(0);
+    expect(await page.evaluate(() => (window as any).trace)).toEqual(['read:first', 'transition']);
+    expect(errors).toEqual([]);
+  } finally { await browser.close(); }
+}, 30_000);
+
+it('详情迟到时只为未操作的失败分支引导到容器，保留系统日志、部署与键盘选择', async () => {
+  const bundle = await buildBranchApp(
+    "createRoot(document.getElementById('root')).render(" +
+    '<MemoryRouter initialEntries={["/branches/demo"]}>' +
+    '<ConsoleAuthContext.Provider value={{status:{enabled:true,user:{isSystemOwner:false}},pending:false}}>' +
+    '<Routes><Route path="/branches/:projectId" element={<BranchListPage />} /></Routes>' +
+    '</ConsoleAuthContext.Provider></MemoryRouter>);',
+  );
+  const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
+    ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
+  try {
+    for (const action of ['idle', 'system', 'deployment', 'keyboard']) {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(6000);
+      const errors: string[] = [];
+      page.on('pageerror', e => errors.push(e.message));
+      const branch = { id: 'delayed', branch: 'demo', projectId: 'demo', status: 'running',
+        services: { api: { status: 'running', profileId: 'api', containerName: 'demo-api', hostPort: 8090 } } };
+      const failure = { ...branch, status: 'error', services: { api: { ...branch.services.api, status: 'error' } } };
+      let finish!: () => void;
+      const response = new Promise<void>(resolve => { finish = resolve; });
+      let reads = 0;
+      await page.route('**/*', async route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        const api = url.pathname.replace(/^\/_cds\//, '/');
+        if (request.resourceType() === 'document') return route.fulfill({ contentType: 'text/html', body:
+          '<style>article { padding: 12px }</style><div id="root"></div><script type="module" src="/ui.js"></script>' });
+        if (api === '/ui.js') return route.fulfill({ contentType: 'text/javascript', body: bundle.outputFiles[0].text });
+        if (api === '/api/projects/demo') return route.fulfill({ json: { id: 'demo', name: 'demo', branchPreview: { mode: 'multi', address: {} } } });
+        if (api.endsWith('/service-graph')) return route.fulfill({ json: { graph: { nodes: [], edges: [] } } });
+        if (api.endsWith('/container-logs')) return route.fulfill({ json: { logs: 'fixture' } });
+        if (api === '/api/branches' && url.searchParams.get('branch')) {
+          await response;
+          return route.fulfill({ json: { branches: [failure] } });
+        }
+        if (api === '/api/branches') return route.fulfill({ json: { branches: [branch] } });
+        if (api.endsWith('/activity-logs')) {
+          reads++;
+          return route.fulfill({ json: { logs: [{ id: 'entry', at: '2026-12-18T00:00:00Z', type: 'stop', note: '日志仍可见' }] } });
+        }
+        return route.fulfill({ json: { entries: [], services: [], logs: [], profiles: [], runs: [], versions: [], failedServices: [] } });
+      });
+      try {
+        await page.goto('https://cds.example.test/branches/demo');
+        await page.locator('[data-branch-card-id="delayed"]').click({ position: { x: 3, y: 3 } });
+        const dialog = page.getByRole('dialog', { name: '分支详情', exact: true });
+        const tabs = dialog.locator('.cds-branch-detail-tabs');
+        const system = dialog.getByRole('button', { name: '系统日志', exact: true });
+        const deployments = tabs.getByRole('button', { name: '部署与版本', exact: true });
+        await deployments.waitFor();
+        const diagnosis = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/failure-diagnosis'));
+        if (action === 'system') {
+          await tabs.getByRole('button', { name: '日志', exact: true }).click();
+          await system.click();
+          await dialog.getByText('日志仍可见', { exact: true }).waitFor();
+        }
+        if (action === 'deployment') await deployments.click();
+        if (action === 'keyboard') await deployments.press('Alt+3');
+        finish();
+        await diagnosis;
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        if (action === 'idle') {
+          await system.waitFor();
+          expect(await dialog.getByRole('button', { name: '容器日志', exact: true }).evaluate(el => el.classList.contains('font-semibold'))).toBe(true);
+        } else if (action === 'system') {
+          expect(await dialog.getByText('日志仍可见', { exact: true }).isVisible()).toBe(true);
+          expect(reads).toBe(1);
+        } else {
+          expect(await system.count()).toBe(0);
+          expect(await deployments.evaluate(el => el.classList.contains('font-semibold'))).toBe(true);
+        }
+        expect(errors).toEqual([]);
+      } finally {
+        finish();
+        await page.close();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+}, 45_000);
+
+
+it('同一快照的补读保留在途实时事件，断线与重连重新取全量，不继承摘要', async () => {
+  const bundle = await buildBranchApp(`
+    createRoot(document.getElementById('root')).render(
+      <MemoryRouter initialEntries={['/branches/demo']}>
+        <ConsoleAuthContext.Provider value={{status:{enabled:true,user:{isSystemOwner:true}},pending:false}}>
+          <Routes><Route path="/branches/:projectId" element={<BranchListPage />} /></Routes>
+        </ConsoleAuthContext.Provider>
+      </MemoryRouter>);
+  `);
+  const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
+    ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
+  const token = 'a'.repeat(64);
+  let allowConfirmation!: () => void;
+  const pending = new Promise<void>(resolve => { allowConfirmation = resolve; });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(8_000);
+    const reads: Array<[string | null, string | undefined]> = [], errors: string[] = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await page.addInitScript(() => {
+      sessionStorage.setItem('cds:performance-trace', '1');
+      (window as any).starts = [];
+      navigator.sendBeacon = (_, body) => {
+        if (body instanceof Blob) void body.text().then(raw => {
+          const sample = JSON.parse(raw);
+          if (sample.kind === 'stream' && sample.stream === 'branches-stream' && sample.phase === 'frame') {
+            (window as any).starts.push(sample.startReason);
+          }
+        });
+        return true;
+      };
+      (window as any).EventSource = class extends EventTarget {
+        constructor(url: string) {
+          super();
+          if (url.includes('/branches/stream')) {
+            (window as any).stream = this;
+            setTimeout(() => this.dispatchEvent(new MessageEvent('snapshot', { data: '{"branches":[{"id":"first"}]}' })), 1);
+          }
+        }
+        close() {}
+      };
+    });
+    await page.route('**/*', async route => {
+      const req = route.request(), url = new URL(req.url()), api = url.pathname.replace(/^\/_cds\//, '/');
+      if (req.resourceType() === 'document') return route.fulfill({ contentType: 'text/html', body: '<div id="root"></div><script type="module" src="/ui.js"></script>' });
+      if (api === '/ui.js') return route.fulfill({ contentType: 'text/javascript', body: bundle.outputFiles[0].text });
+      if (api === '/api/projects/demo') return route.fulfill({ json: { id: 'demo', name: 'demo', branchPreview: { mode: 'multi', address: {} } } });
+      if (api === '/api/branches') {
+        const condition = req.headers()['x-cds-if-cards-snapshot'];
+        const fresh = url.searchParams.get('fresh');
+        reads.push([fresh, condition]);
+        if (condition) {
+          await pending;
+          return route.fulfill({ json: { unchanged: true, cardsSnapshot: token } });
+        }
+        const id = fresh === '1' ? 'recovered' : 'first';
+        return route.fulfill({ headers: { 'X-CDS-Cards-Snapshot': token },
+          json: { branches: [{ id, projectId: 'demo', branch: id, status: 'stopped', services: {} }] } });
+      }
+      return route.fulfill({ json: {} });
+    });
+    await page.goto('https://cds.example.test/branches/demo');
+    await page.locator('[data-branch-card-id="first"]').waitFor();
+    await expect.poll(() => reads).toEqual([['0', undefined], [null, token]]);
+    await page.evaluate(() => (window as any).stream.dispatchEvent(new MessageEvent('branch.created', {
+      data: JSON.stringify({ branch: { id: 'new', projectId: 'demo', branch: 'new', status: 'stopped', services: {} } }),
+    })));
+    const added = page.locator('[data-branch-card-id="new"]');
+    await added.waitFor();
+    const replied = page.waitForResponse(r => r.request().headers()['x-cds-if-cards-snapshot'] === token);
+    allowConfirmation();
+    await (await replied).finished();
+    await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    expect(await added.count()).toBe(1);
+    await page.evaluate(() => (window as any).stream.onerror());
+    await page.locator('[data-branch-card-id="recovered"]').waitFor();
+    expect(reads.slice(2)).toEqual([[null, undefined], ['1', undefined]]);
+    await expect.poll(() => page.evaluate(() => (window as any).starts)).toEqual(['initial', 'transport']);
+    expect(await added.count()).toBe(0);
+    expect(errors).toEqual([]);
+  } finally { allowConfirmation(); await browser.close(); }
+}, 30_000);
+
 it('管理权限迟到只补读设施，角色或账号变化、项目切换重新核对，失效的设施响应不再触发通知', async () => {
   const bundle = await buildBranchApp(`
     import { useState } from 'react';

@@ -43,7 +43,7 @@ export type DesignFrameworkCharter = {
   moduleDiffs?: Array<{ module: string; diff: string; reason: string; decision: 'module' | 'framework' | 'pending' }>;
 };
 
-function comparableMaterial(value: unknown) {
+export function comparableMaterial(value: unknown) {
   if (typeof value === 'string') return value.replace(/\r\n/g, '\n').trim();
   return JSON.stringify(value, (_key, item: unknown) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
@@ -107,7 +107,12 @@ export type DesignFeedbackAction = 'take' | 'deliver' | 'confirm' | 'return' | '
 export type DesignFeedbackSeat = 'raiser' | 'handler' | 'confirmer';
 export type DesignFeedbackTurn = { no: number; round: number; seat: DesignFeedbackSeat; at: string; start?: { by: DesignAuthor; at: string } };
 export type DesignFeedbackProof = { runId: string; screenId: string; slot: DesignSlot; imageId: string; commit: string };
-export type DesignFeedbackMessage = { kind: 'answer'; lead: string; items: string[] }
+export type DesignCoedit = {
+  kind: 'coedit'; lead: string; baseVersion: number; screenId: string; region: string;
+  outcome: 'pending' | 'combined' | 'kept' | 'replaced';
+  sources: Array<{ thread: string; at: string }>; attachmentIds: string[];
+};
+export type DesignFeedbackMessage = DesignCoedit | { kind: 'answer'; lead: string; items: string[] }
   | { kind: 'propose'; lead: string; conclusion: string; scope: string }
   | { kind: 'evidence'; lead: string; runId: string; commit: string }
   | { kind: 'confirm'; lead: string };
@@ -251,6 +256,7 @@ export function isDesignRecordDelivery(params: URLSearchParams, hash = ''): bool
 }
 
 export type DesignRun = {
+  openedBy?: string; scope?: 'all' | 'changed';
   taskId?: string;
   id: string; version: number; pullRequest?: number; target?: 'installed'; commit: string; createdAt: string;
   cells: DesignCell[]; verdict: DesignVerdict; previewUrl: string;
@@ -295,8 +301,18 @@ export function designVersionGap(baseline?: number, implemented?: number): Desig
 }
 
 export type DesignEntry = {
+  readOnlyDemo?: true;
+  recordTopics?: import('./design-record.js').RecordTopic[];
+  /** 详情读取时由 CDS 核对。commit 仅指本次查到的实际部署，runId 指被比对的验收轮次。 */
+  recordDeployment?: {
+    version: number; target: 'installed' | 'preview' | 'unbound'; pullRequest?: number; commit?: string; runId?: string;
+    status: 'verified' | 'changed' | 'unverified'; items: import('./design-record.js').RecordTrace['items'];
+  };
+  recordAt?: string;
   id: string; projectId: string; designKey?: string; versions: DesignVersion[]; frozen?: number; pullRequest?: number;
   scope?: DesignScope;
+  /** 人工拖拽或文件夹整理后的文件夹覆写（null 表示移出到外层根目录未分组） */
+  groupOverride?: string | null;
   comments: DesignComment[]; runs: DesignRun[]; feedback?: DesignFeedback[]; reviewRequested?: boolean;
   currentSignoffRunId?: string | null;
   reviewers?: DesignReviewer[];
@@ -336,6 +352,8 @@ export function currentDesignRun(entry: DesignEntry): DesignRun | undefined {
     && (entry.upgrade?.status !== 'active' || run.upgradeId === entry.upgrade.id));
 }
 export type FrameworkRevision = {
+  /** Computed for the library preview only. Full revisions carry the actual rules. */
+  libraryRuleCount?: number;
   version: number; title: string; sourceCommit: string; at: string; by: string;
   sourcePath?: string; sourceVerification?: 'git' | 'declared';
   from?: { designId: string; version: number; projectId?: string }; material: DesignMaterial; note?: string;
@@ -369,6 +387,7 @@ export type DesignRequirement = {
   replies?: Array<{ id: string; author: DesignAuthor; body: string; at: string; planVersion: number }>;
 };
 export type DesignIntake = {
+  actor?: { kind: NonNullable<DesignAuthor['kind']>; role: string };
   acceptancePolicy?: typeof designAcceptancePolicy;
   handoffPolicy?: typeof designHandoffPolicy;
   handoffCaseLimit?: number;
@@ -408,6 +427,7 @@ export function latestDesignFeedbackAt(entry: DesignEntry): string {
 
 export function latestDesignRecordAt(entry: DesignEntry): string {
   let latest = latestDesignFeedbackAt(entry);
+  if (entry.recordAt && entry.recordAt > latest) latest = entry.recordAt;
   for (const item of entry.comments) {
     for (const at of [item.createdAt, item.replies.at(-1)?.createdAt, item.reviews.at(-1)?.at]) {
       if (at && at > latest) latest = at;
@@ -424,16 +444,33 @@ export type DesignThumbnailStatus = {
   renders: NonNullable<DesignVersion['renders']>;
 };
 
+export type DesignTeamGroup = {
+  id: string;
+  label: string;
+  createdBy?: string;
+  createdAt?: string;
+};
+
+export type DesignLibraryOrganization = {
+  /** 人工显式创建或重命名的文件夹目录（智能体不可擅自新增未登记文件夹） */
+  folders?: string[];
+  /** 项目下的团队空间列表（画板可自由移入指定团队） */
+  teams?: DesignTeamGroup[];
+  /** 文件夹重命名或解散移出外层的映射（key 为旧文件夹名，value 为新文件夹名或 null 外层根目录） */
+  folderAliases?: Record<string, string | null>;
+};
+
 export type DesignWorkspace = {
   ways?: DesignQuestionWay[];
   judgeTypes?: AcceptanceJudgeType[];
   projectId: string; designs: DesignEntry[]; frameworks: DesignFramework[];
   boards?: DesignBoardEntry[];
+  libraryOrganization?: DesignLibraryOrganization;
   coverPending?: boolean;
   requirements?: DesignRequirement[];
   systems?: DesignSystem[];
   frameworkGovernance?: DesignFrameworkGovernance;
   viewer?: DesignViewerState;
   permissions: { write: boolean; feedback?: boolean; feedbackSupplement?: boolean; frameworkPublish?: boolean; handoffCheck?: boolean; visual?: boolean; review: boolean; sign?: boolean; human?: boolean;
-    installedAcceptance?: boolean; programRecheck?: boolean; implementation?: boolean; steward: boolean; actorId: string; ownerUserId?: string };
+    installedAcceptance?: boolean; programRecheck?: boolean; implementation?: boolean; steward: boolean; actorId: string; actorLabel?: string; ownerUserId?: string };
 };

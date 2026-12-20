@@ -83,6 +83,11 @@ class SetupCheckTests(unittest.TestCase):
 
             def do_GET(self):
                 test.requests.append((self.path, self.headers.get("X-AI-Access-Key")))
+                if self.path == DESIGN_INTAKE and getattr(test, 'empty_intake', 0):
+                    test.empty_intake -= 1
+                    self.send_response(400)
+                    self.end_headers()
+                    return
                 if self.path in ("/api/export-skill", "/api/skills/cds-pack/download") and test.update_bundle is not None:
                     self.send_response(200)
                     self.send_header("Content-Type", "application/gzip")
@@ -288,18 +293,61 @@ class SetupCheckTests(unittest.TestCase):
         return self.run_cli("setup-check", "--host", self.host, "--project", "proj-a",
                             "--skills", skills, "--design-access", scope)
 
+    def test_blank_reply_during_design_setup_reuses_authorization_and_distinguishes_no_response(self):
+        before = self.credentials.read_bytes()
+        self.empty_intake = 1
+        self.assertEqual(self.run_design_check().returncode, 0)
+        self.assertEqual([path for path, _ in self.requests].count(DESIGN_INTAKE), 2)
+        self.empty_intake = 4
+        failed = self.run_design_check()
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("empty_response", failed.stdout)
+        self.assertEqual(self.credentials.read_bytes(), before)
+        self.assertEqual(self.design_requests, [])
+
     def test_design_setup_check_verifies_the_declared_project_and_live_publish_permission(self):
         before = self.credentials.read_bytes()
         result = self.run_design_check()
         self.assertEqual(result.returncode, 0, result.stderr)
         payload = json.loads(result.stdout)
         self.assertTrue(payload["data"]["connected"])
+        self.assertNotIn("actor", payload["data"])
+        self.assertIn("design control", payload["note"])
         self.assertEqual(payload["data"]["projectId"], "proj-a")
         self.assertEqual([path for path, _ in self.requests], [
             DESIGN_SETUP, "/api/credentials/self-check", DESIGN_INTAKE])
         self.assertTrue(all(key == SECRET for _, key in self.requests[1:]))
         self.assertEqual(self.credentials.read_bytes(), before)
         self.assertEqual(self.design_requests, [])
+
+    def test_design_role_is_separate_from_shared_publish_access(self):
+        before = self.credentials.read_bytes()
+        actor = {"kind": "impl-agent", "role": "实现智能体"}
+        self.design_result["actor"] = {**actor, "label": "设计师", "internal": SECRET}
+        for result in (self.run_design_check(), self.run_design_connect(workspace=True)):
+            self.assertEqual(result.returncode, 0, result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertEqual(payload["data"]["actor"], actor)
+            self.assertIn("实现智能体", payload["note"])
+            self.assertIn("design control", payload["note"])
+            self.assertNotIn(SECRET, result.stdout + result.stderr)
+            if "credential" in payload["data"]:
+                self.assertEqual(payload["data"]["credential"]["designAccess"], "publish")
+            else:
+                self.assertTrue(payload["data"]["reused"])
+        self.assertEqual(self.credentials.read_bytes(), before)
+        self.assertEqual(self.design_requests, [])
+        self.assertEqual([path for path, _ in self.requests], [
+            DESIGN_SETUP, "/api/credentials/self-check", DESIGN_INTAKE, DESIGN_INTAKE])
+
+    def test_unknown_design_actor_never_becomes_a_designer_from_write_permission(self):
+        self.design_result["actor"] = {"kind": [SECRET], "role": SECRET}
+        result = self.run_design_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertNotIn("actor", payload["data"])
+        self.assertIn("design control", payload["note"])
+        self.assertNotIn(SECRET, result.stdout + result.stderr)
 
     def test_workspace_credential_binds_self_check_intake_and_publish_to_the_same_key(self):
         inherited = {"CDS_HOST": self.host, "CDS_PROJECT_ID": "proj-a", "CDS_PROJECT_KEY": "cdsp_other_inherited",
@@ -514,11 +562,14 @@ class SetupCheckTests(unittest.TestCase):
 
     def test_design_connect_requests_scoped_approval_and_saves_only_a_verified_credential(self):
         self.credentials.unlink()
+        actor = {"kind": "design-agent", "role": "设计智能体"}
+        self.design_result["actor"] = actor
         self.build_setup_status = 503
         self.build_manifest.update(cliVersion="0.26.29", error="skill_bundle_incompatible")
         result = self.run_design_connect()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["data"]["projectId"], "proj-a")
+        self.assertEqual(json.loads(result.stdout)["data"]["actor"], actor)
         calls = [path for path, _ in self.requests]
         self.assertEqual(calls[:4], [DESIGN_SETUP, DESIGN_REQUEST, DESIGN_POLL, DESIGN_POLL])
         self.assertEqual(calls[-1], DESIGN_INTAKE)

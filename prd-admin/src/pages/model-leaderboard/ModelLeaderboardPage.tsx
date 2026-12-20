@@ -413,9 +413,9 @@ export default function ModelLeaderboardPage() {
                 {loading ? <MapSpinner size={14} /> : <RefreshCw size={14} />}
               </Button>
               {canSync && (
-                <Button size="sm" onClick={() => void runSync()} disabled={syncing} title="从 arena.ai 重新抓一次当前这个榜">
+                <Button size="sm" onClick={() => void runSync()} disabled={syncing} aria-label={syncing ? '抓取中' : '立即同步'} title="从 arena.ai 重新抓一次当前这个榜">
                   {syncing ? <MapSpinner size={14} /> : <CloudDownload size={14} />}
-                  {syncing ? '抓取中' : '立即同步'}
+                  <span className="max-md:hidden">{syncing ? '抓取中' : '立即同步'}</span>
                 </Button>
               )}
             </>

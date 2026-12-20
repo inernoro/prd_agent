@@ -18,6 +18,7 @@ import os from 'node:os';
 import { StateService } from '../../src/services/state.js';
 import { WorktreeService } from '../../src/services/worktree.js';
 import type { IShellExecutor, CdsConfig, BuildProfile, BranchEntry } from '../../src/types.js';
+import { GitHubAppClient } from '../../src/services/github-app-client.js';
 import { GitHubWebhookDispatcher } from '../../src/services/github-webhook-dispatcher.js';
 import { resolveImageTemplate, slugifyBranchForImage, resolveEffectiveProfile, normalizeFallbackImages } from '../../src/services/container.js';
 import { preparePrebuiltImageClaim } from '../../src/services/prebuilt-image-claim.js';
@@ -48,6 +49,14 @@ function expressApiProfile(): BuildProfile {
         containerPort: 8080,
       },
     },
+  };
+}
+
+function branchWithEnv(activeDeployMode: string): BranchEntry {
+  return {
+    id: 'p1-feature', projectId: 'p1', branch: 'feature', worktreePath: '/tmp/wt/p1-feature',
+    status: 'running', services: {}, createdAt: '2026-12-01T00:00:00Z',
+    profileOverrides: { api: { activeDeployMode, env: { KEEP: 'yes' } } },
   };
 }
 
@@ -116,7 +125,7 @@ describe('极速版 — 纯函数', () => {
   it('applyDefaultDeployModesToBranch 整批先校验，后项失效时前项也不修改', () => {
     const api = expressApiProfile();
     const worker = { ...api, id: 'worker' };
-    const branch = { profileOverrides: { api: { activeDeployMode: 'dev', env: { KEEP: 'yes' } } } } as BranchEntry;
+    const branch = branchWithEnv('dev');
     const before = structuredClone(branch);
     let error: unknown;
     try { applyDefaultDeployModesToBranch(branch, { api: 'express', worker: 'removed-express' }, [api, worker]); }
@@ -133,14 +142,14 @@ describe('极速版 — 纯函数', () => {
   });
 
   it('applyDefaultDeployModesToBranch 允许同名的自有模式对象，删除 Profile 的旧默认不阻断', () => {
-    const profile = { ...expressApiProfile(), deployModes: { constructor: { prebuilt: true } } };
+    const profile = { ...expressApiProfile(), deployModes: { constructor: { label: '同名模式', prebuilt: true } } };
     const branch = {} as BranchEntry;
     applyDefaultDeployModesToBranch(branch, { api: 'constructor', removedProfile: 'old' }, [profile]);
     expect(branch.profileOverrides).toEqual({ api: { activeDeployMode: 'constructor' } });
   });
 
   it.each([undefined, null, ''])('applyDefaultDeployModesToBranch 保留已有空默认语义: %s', mode => {
-    const branch = { profileOverrides: { api: { activeDeployMode: 'express', env: { KEEP: 'yes' } } } } as BranchEntry;
+    const branch = branchWithEnv('express');
     applyDefaultDeployModesToBranch(branch, { api: mode } as Record<string, string>, [expressApiProfile()]);
     expect(branch.profileOverrides?.api).toEqual({ activeDeployMode: '', env: { KEEP: 'yes' } });
   });
@@ -313,6 +322,258 @@ describe('极速版 — dispatcher', () => {
     });
   }
 
+  describe('推送缺失时核对已接入预览分支', () => {
+    const next = 'b'.repeat(40);
+    const makeReceipt = () => ({
+      action: 'completed', repository: { full_name: 'octocat/repo' }, installation: { id: 42 },
+      workflow_run: {
+        id: 156, run_attempt: 1, head_branch: 'feature', head_sha: next, event: 'push',
+        status: 'completed', conclusion: 'success', path: '.github/workflows/branch-image.yml',
+        actor: { login: 'publisher', type: 'User' }, head_repository: { full_name: 'octocat/repo' },
+        created_at: new Date().toISOString(),
+      },
+    });
+    const tip = () => ({
+      sha: next, parents: [{ sha: FULL_SHA }], commit: { message: 'Update cycling page' },
+      files: [{ filename: 'prd-admin/public/map-first-project.html', status: 'modified' }],
+    });
+
+    async function setup(data: unknown = tip(), status = 200, headers?: Headers) {
+      const { branchId } = await pushOnce();
+      const branch = stateService.getBranch(branchId!)!;
+      stateService.updateBranchGithubMeta(branch.id, { ciImageStatus: 'ready', ciWorkflowConclusion: 'success' });
+      const fetchImpl = vi.fn(async () => ({
+        status, ok: status === 200, statusText: '', ...(headers && { headers }), json: async () => data, text: async () => JSON.stringify(data),
+      }));
+      const githubApp = new GitHubAppClient({ appId: '1', privateKey: '', fetchImpl });
+      vi.spyOn(githubApp, 'getInstallationToken').mockResolvedValue('test-only');
+      const shell = new MockShell();
+      const record = vi.fn();
+      const runPushRules = vi.fn(async () => 1);
+      const receiver = new GitHubWebhookDispatcher({
+        stateService, shell, worktreeService: new MockWorktree(shell), config: buildConfig(), githubApp,
+        runPushRules, serverEventLogStore: { record },
+      });
+      return { branch, receiver, fetchImpl, record, runPushRules, githubApp };
+    }
+
+    it('只有构建成功回执也能补认单次续改，重复回执和迟到的 push 都不再部署或退回等待', async () => {
+      const { branch, receiver, fetchImpl, record, runPushRules } = await setup();
+      const receipt = makeReceipt();
+      const result = await receiver.handle('workflow_run', receipt);
+      expect(result.deployRequest).toEqual({ branchId: branch.id, commitSha: next });
+      expect(branch).toMatchObject({ githubCommitSha: next, ciTargetSha: next, ciImageStatus: 'ready',
+        ciRunTiming: { targetSha: next, runId: receipt.workflow_run.id }, githubSenderLogin: 'publisher' });
+      expect(fetchImpl).toHaveBeenCalledWith('https://api.github.com/repos/octocat/repo/commits/refs%2Fheads%2Ffeature?per_page=100',
+        expect.objectContaining({ redirect: 'error', signal: expect.any(AbortSignal) }));
+      expect(record).toHaveBeenCalledWith(expect.objectContaining({
+        branchId: branch.id, details: expect.objectContaining({ decision: 'verified', actualSha: next, status: 200 }),
+      }));
+      expect(runPushRules).not.toHaveBeenCalled();
+      expect((await receiver.handle('workflow_run', receipt)).deployRequest).toBeUndefined();
+      expect((await pushOnce(next)).deployRequest).toBeUndefined();
+      expect(branch.ciImageStatus).toBe('ready');
+      expect(fetchImpl).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ['GitHub 分支已前进', { ...tip(), sha: 'c'.repeat(40) }, 'not-tip'],
+      ['父版本不是本地上次记录', { ...tip(), parents: [{ sha: 'c'.repeat(40) }] }, 'not-direct-child'],
+      ['合并提交', { ...tip(), parents: [{ sha: FULL_SHA }, { sha: next }] }, 'incomplete'],
+      ['文件清单可能被分页截断', { ...tip(), files: Array(100).fill(tip().files[0]) }, 'incomplete'],
+      ['提交信息要求跳过', { ...tip(), commit: { message: 'changes [skip ci]' } }, 'skip-marker'],
+      ['纯文档变更', { ...tip(), files: [{ filename: 'README.md' }] }, 'docs-only'],
+      ['GitHub 没返回改动', { ...tip(), files: [] }, 'incomplete'],
+    ])('%s 时不按构建成功直接部署', async (_, data, decision) => {
+      const { branch, receiver, record } = await setup(data);
+      expect((await receiver.handle('workflow_run', makeReceipt())).deployRequest).toBeUndefined();
+      expect(branch).toMatchObject({ githubCommitSha: FULL_SHA, ciTargetSha: FULL_SHA, ciImageStatus: 'ready' });
+      expect(record).toHaveBeenCalledWith(expect.objectContaining({ details: expect.objectContaining({ decision }) }));
+    });
+
+    it.each([
+      ['来自 fork', { head_repository: { full_name: 'fork/repo' } }],
+      ['来自 PR', { event: 'pull_request' }],
+      ['跨分支', { head_branch: 'another' }],
+      ['机器人推送', { actor: { login: 'ci[bot]', type: 'Bot' } }],
+      ['构建失败', { conclusion: 'failure' }],
+      ['重跑旧任务', { run_attempt: 2 }],
+      ['无明确工作流文件', { path: undefined, name: 'Branch Image' }],
+    ])('%s 时不查询也不改目标版本', async (_, override) => {
+      const { branch, receiver, fetchImpl } = await setup();
+      const receipt = makeReceipt();
+      Object.assign(receipt.workflow_run, override);
+      expect((await receiver.handle('workflow_run', receipt)).deployRequest).toBeUndefined();
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(branch.githubCommitSha).toBe(FULL_SHA);
+    });
+
+    it('试算、不同安装、暂停、关闭推送、固定版本和主干均不主动认领', async () => {
+      const { branch, receiver, fetchImpl } = await setup();
+      const receipt = makeReceipt();
+      await receiver.handle('workflow_run', receipt, { dryRun: true });
+      await receiver.handle('workflow_run', { ...receipt, installation: { id: 43 } });
+      stateService.setProjectPaused('p1', true);
+      await receiver.handle('workflow_run', receipt);
+      stateService.setProjectPaused('p1', false);
+      stateService.getProject('p1')!.githubEventPolicy = { push: false };
+      await receiver.handle('workflow_run', receipt);
+      stateService.getProject('p1')!.githubEventPolicy = {};
+      stateService.updateProject('p1', { githubAutoDeploy: false });
+      await receiver.handle('workflow_run', receipt);
+      stateService.updateProject('p1', { githubAutoDeploy: true });
+      branch.pinnedCommit = FULL_SHA;
+      await receiver.handle('workflow_run', receipt);
+      branch.pinnedCommit = undefined;
+      stateService.updateProject('p1', { gitDefaultBranch: 'feature' });
+      await receiver.handle('workflow_run', receipt);
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(branch.ciTargetSha).toBe(FULL_SHA);
+    });
+
+    it('漏收推送时与正常推送遵循相同策略，显式启用优先于旧开关', async () => {
+      const { branch, receiver } = await setup();
+      stateService.updateProject('p1', { githubAutoDeploy: false });
+      stateService.getProject('p1')!.githubEventPolicy = { push: true };
+      const receipt = await receiver.handle('workflow_run', makeReceipt());
+      expect(receipt.deployRequest).toEqual({ branchId: branch.id, commitSha: next });
+    });
+
+    it('只认本项目的改动范围，移出范围的重命名也要计入原路径', async () => {
+      const { branch, receiver } = await setup();
+      stateService.updateBuildProfile('api', { buildScope: ['prd-api/**'] });
+      expect((await receiver.handle('workflow_run', makeReceipt())).deployRequest).toBeUndefined();
+      const renamed = await setup({ ...tip(), files: [{
+        filename: 'prd-admin/index.html', previous_filename: 'prd-api/index.html', status: 'renamed',
+      }] });
+      expect((await renamed.receiver.handle('workflow_run', makeReceipt())).deployRequest).toEqual({ branchId: branch.id, commitSha: next });
+    });
+
+    it('上游拒绝后记录脱敏响应，原 push 迟到时仍能按原规则认领缓存', async () => {
+      const { receiver, record, branch } = await setup({ message: 'sensitive payload' }, 403);
+      expect((await receiver.handle('workflow_run', makeReceipt())).deployRequest).toBeUndefined();
+      expect(record).toHaveBeenCalledWith(expect.objectContaining({ details: expect.objectContaining({ status: 403, decision: 'http', upstreamError: 'other' }) }));
+      expect(JSON.stringify(record.mock.calls)).not.toMatch(/sensitive payload|test-only/);
+      expect((await receiver.handle('push', { ref: 'refs/heads/feature', after: next,
+        repository: { id: 1, full_name: 'octocat/repo' } })).deployRequest).toEqual({ branchId: branch.id, commitSha: next });
+    });
+
+    it('GitHub 拒绝读取时能定位具体请求，既不回显补丁也不改变部署目标', async () => {
+      const denial = { message: 'Resource not accessible by integration', privateDetails: 'do-not-log' };
+      const headers = new Headers({
+        'x-github-request-id': 'ABCD:1234', 'content-type': 'application/json; charset=utf-8',
+        'set-cookie': 'do-not-log',
+      });
+      const { branch, receiver, record } = await setup(denial, 403, headers);
+      expect((await receiver.handle('workflow_run', makeReceipt())).deployRequest).toBeUndefined();
+      expect(record.mock.calls[0][0]).toMatchObject({
+        projectId: 'p1', branchId: branch.id, requestId: 'workflow-run-156-1',
+        details: { status: 403, decision: 'http', upstreamId: 'ABCD:1234',
+          upstreamError: 'Resource not accessible by integration',
+          audit: { received: true, contentType: 'application/json', parsed: true, durationMs: expect.any(Number) } },
+      });
+      expect(JSON.stringify(record.mock.calls)).not.toContain('do-not-log');
+      expect(branch.ciTargetSha).toBe(FULL_SHA);
+    });
+
+    it('响应缺项与超时能区分，旧预览保持可用', async () => {
+      const { branch, receiver, fetchImpl, record } = await setup({ ...tip(), files: [{ filename: '  ' }] });
+      await receiver.handle('workflow_run', makeReceipt());
+      fetchImpl.mockRejectedValueOnce(new DOMException('do-not-log', 'TimeoutError'));
+      await receiver.handle('workflow_run', makeReceipt());
+      expect(record.mock.calls[0][0].details).toMatchObject({
+        decision: 'incomplete', audit: { received: true, parsed: true, invalidField: 'files.filename', invalidValue: 'blank:2' },
+      });
+      expect(record.mock.calls[1][0].details).toMatchObject({ decision: 'timeout', audit: { received: false } });
+      expect(JSON.stringify(record.mock.calls)).not.toContain('do-not-log');
+      expect(branch).toMatchObject({ ciTargetSha: FULL_SHA, ciImageStatus: 'ready' });
+    });
+
+    it('网络和响应解析失败均保持原版本并留下不同原因', async () => {
+      const { branch, receiver, fetchImpl, record } = await setup();
+      fetchImpl.mockRejectedValueOnce(new Error('private payload'));
+      await receiver.handle('workflow_run', makeReceipt());
+      fetchImpl.mockResolvedValueOnce({ status: 200, ok: true, statusText: '',
+        json: async () => { throw new Error('private payload'); }, text: async () => 'private payload' });
+      await receiver.handle('workflow_run', makeReceipt());
+      expect(record.mock.calls.map(([entry]) => entry.details.decision)).toEqual(['network', 'invalid-json']);
+      expect(JSON.stringify(record.mock.calls)).not.toContain('private payload');
+      expect(branch.ciTargetSha).toBe(FULL_SHA);
+    });
+
+    it('核对中暂停项目，不会派发旧请求', async () => {
+      const { receiver, branch, fetchImpl } = await setup();
+      const pending = receiver.handle('workflow_run', makeReceipt());
+      stateService.setProjectPaused('p1', true);
+      expect((await pending).deployRequest).toBeUndefined();
+      expect(fetchImpl).toHaveBeenCalledOnce();
+      expect(branch.ciTargetSha).toBe(FULL_SHA);
+    });
+
+    it('同仓两项目只读一次分支头，对各自范围分别作决定', async () => {
+      const { branch, receiver, fetchImpl } = await setup();
+      stateService.addProject({ ...stateService.getProject('p1')!, id: 'p2', name: 'Other', slug: 'other' });
+      stateService.addBuildProfile({ ...expressApiProfile(), id: 'other-api', projectId: 'p2', buildScope: ['prd-api/**'] });
+      const other = { ...branch, projectId: 'p2', id: 'p2-feature',
+        profileOverrides: { 'other-api': { activeDeployMode: 'express' } } };
+      stateService.addBranch(other);
+      const result = await receiver.handle('workflow_run', makeReceipt());
+      expect(result.deployRequest).toEqual({ branchId: branch.id, commitSha: next });
+      expect(result.fanout?.[0].deployRequest).toBeUndefined();
+      expect(other.ciTargetSha).toBe(FULL_SHA);
+      expect(fetchImpl).toHaveBeenCalledOnce();
+    });
+
+    it('并发重复通知只派发一次', async () => {
+      const { receiver } = await setup();
+      const results = await Promise.all([receiver.handle('workflow_run', makeReceipt()), receiver.handle('workflow_run', makeReceipt())]);
+      expect(results.filter(result => result.deployRequest)).toHaveLength(1);
+    });
+
+    it('远程查询间收到更新 push，不会覆盖新目标', async () => {
+      const { receiver, branch } = await setup();
+      const pending = receiver.handle('workflow_run', makeReceipt());
+      const newer = 'c'.repeat(40);
+      await pushOnce(newer);
+      expect((await pending).deployRequest).toBeUndefined();
+      expect(branch).toMatchObject({ githubCommitSha: newer, ciTargetSha: newer, ciImageStatus: 'waiting' });
+    });
+
+    it.each([false, true])('工作流核验期间允许文档更新，仅由更新的代码接管部署（新代码 %s）', async hasNewerCode => {
+      const { branch, receiver, githubApp } = await setup();
+      let release!: () => void;
+      const held = new Promise<'exists'>(resolve => { release = () => resolve('exists'); });
+      const check = vi.spyOn(githubApp, 'workflowFileExists').mockReturnValueOnce(held).mockResolvedValue('exists');
+      const push = (after: string, file: string) => receiver.handle('push', {
+        ref: 'refs/heads/feature', after, repository: { id: 1, full_name: 'octocat/repo' },
+        commits: [{ id: after, modified: [file] }],
+      });
+      const pending = push(next, 'prd-admin/page.ts');
+      expect(check).toHaveBeenCalledTimes(1);
+      const target = hasNewerCode ? 'c'.repeat(40) : next;
+      if (hasNewerCode) expect((await push(target, 'prd-admin/page.ts')).action).toBe('ci-image-waiting');
+      const docs = 'd'.repeat(40);
+      expect((await push(docs, 'README.md')).action).toBe('ignored-doc-only');
+      release();
+      expect((await pending).action).toBe(hasNewerCode ? 'ignored-event' : 'ci-image-waiting');
+      const receipt = makeReceipt();
+      receipt.workflow_run.head_sha = target;
+      expect((await receiver.handle('workflow_run', receipt)).deployRequest)
+        .toEqual({ branchId: branch.id, commitSha: target });
+      expect(branch).toMatchObject({ githubCommitSha: docs, ciTargetSha: target, ciImageStatus: 'ready' });
+    });
+
+    it('收到 push 校验工作流期间到达的回执也能被认领', async () => {
+      const { receiver, branch } = await setup();
+      const pending = receiver.handle('push', {
+        ref: 'refs/heads/feature', after: next, repository: { id: 1, full_name: 'octocat/repo' },
+      });
+      const results = await Promise.all([pending, receiver.handle('workflow_run', makeReceipt())]);
+      expect(results.filter(result => result.deployRequest)).toHaveLength(1);
+      expect(branch).toMatchObject({ githubCommitSha: next, ciTargetSha: next, ciImageStatus: 'ready' });
+    });
+  });
+
   it('归档期间新push与迟到CI完成都不自动重新部署', async () => {
     const pushed = await pushOnce();
     const branch = stateService.getBranch(pushed.branchId!)!;
@@ -327,7 +588,7 @@ describe('极速版 — dispatcher', () => {
 
   it.each(['2099-01-01T00:00:00Z', '2000-01-01T00:00:00Z'])('GitHub删除归档分支时保留数据，由生命周期决定到期回收：%s', async retireAt => {
     const pushed = await pushOnce(), branch = stateService.getBranch(pushed.branchId!)!;
-    stateService.updateProject('p1', { githubEventPolicy: { delete: true } });
+    stateService.getProject('p1')!.githubEventPolicy = { delete: true };
     branch.archive = { archivedAt: new Date().toISOString(), retireAt, reason: 'manual', actor: 'user' };
     const deleted = await dispatcher.handle('delete', { ref: 'feature', ref_type: 'branch', repository: { full_name: 'octocat/repo' } });
     expect(deleted.action).toBe('ignored-event'); expect(deleted.branchDeleteRequest).toBeUndefined();
@@ -336,7 +597,7 @@ describe('极速版 — dispatcher', () => {
   });
 
   it.each([false, true])('失效项目默认模式在新 webhook 分支创建前拒绝，dryRun=%s', async dryRun => {
-    stateService.updateProject('p1', { defaultDeployModes: { api: 'removed-express' } });
+    stateService.getProject('p1')!.defaultDeployModes = { api: 'removed-express' };
     const create = vi.spyOn(MockWorktree.prototype, 'create');
     try {
       const result = await dispatcher.handle('push', { ref: 'refs/heads/feature', after: FULL_SHA, repository: { id: 1, full_name: 'octocat/repo' } }, { dryRun });
@@ -350,7 +611,7 @@ describe('极速版 — dispatcher', () => {
   it('新 webhook 分支发布到 State 前已冻结项目默认，建 worktree 中途改默认不产生半分支', async () => {
     stateService.updateBuildProfile('api', {cacheMounts:[{kind:'bind',hostPath:'/owned/fixture-config',containerPath:'/fixture-config',readOnly:true}]});
     const create = vi.spyOn(MockWorktree.prototype, 'create').mockImplementationOnce(async () => {
-      stateService.updateProject('p1', { defaultDeployModes: { api: 'removed-express' } });
+      stateService.getProject('p1')!.defaultDeployModes = { api: 'removed-express' };
     });
     const originalAdd = stateService.addBranch.bind(stateService);
     const add = vi.spyOn(stateService, 'addBranch').mockImplementation(entry => {

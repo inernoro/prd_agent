@@ -1,7 +1,7 @@
 {
-  "display_name": "MAP 智能体接入与托管",
-  "display_name_en": "MAP Agent Connection and Hosting",
-  "description_zh": "连接 MAP、安装更新技能、原样托管网站并管理公开永久分享。",
-  "description_en": "Connect MAP, maintain its skill, publish original website files and manage sharing.",
+  "display_name": "MAP 技能",
+  "display_name_en": "MAP Agent",
+  "description_zh": "一次接入 MAP MCP，管理缺陷、任务、知识库、创作、模型、技能和网站。",
+  "description_en": "Connect to MAP MCP and work with defects, tasks, knowledge, creative tools, models, skills and websites.",
   "author": "MAP"
 }

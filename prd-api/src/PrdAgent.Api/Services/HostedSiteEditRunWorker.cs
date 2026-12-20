@@ -101,6 +101,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
 
     private async Task ReconcileLoopAsync(CancellationToken stoppingToken)
     {
+        var queueWatch = new QuickCreationQueueWatch();
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -114,6 +115,16 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             catch (Exception ex)
             {
                 _logger.LogError(ex, "设计产物 Run 恢复扫描失败");
+            }
+            try
+            {
+                using var scope = _scopeFactory.CreateScope();
+                await queueWatch.CheckAsync(scope.ServiceProvider, _codeFilmSlots, DateTime.UtcNow, _logger, stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "快速创作排队检查失败");
             }
             await Task.Delay(RecoveryInterval, stoppingToken);
         }

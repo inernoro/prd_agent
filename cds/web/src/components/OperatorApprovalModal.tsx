@@ -35,6 +35,30 @@ interface PendingRequest {
   status: string;
 }
 
+function LogRestoreSummary({ args }: { args: Record<string, unknown> }) {
+  // 只显示主控预检产生的核对项。即使接口将来增加字段，也不渲染日志原文。
+  const windows: unknown[] = Array.isArray(args.windows) ? args.windows : [];
+  return (
+    <div className="mt-3 space-y-2 break-all text-xs leading-5">
+      <strong>补回 {windows.length} 笔发布的 {String(args.missingLines)} 行日志</strong>
+      <div className="text-muted-foreground">项目 {String(args.projectId)} · 现有日志和发布状态保持不变</div>
+      {windows.map((entry, index) => {
+        if (!entry || typeof entry !== 'object') return null;
+        const item = entry as Record<string, unknown>;
+        return (
+          <section className="border-t border-border pt-2" key={index}>
+            <div className="font-medium">第 {String(item.first)} 至 {String(item.last)} 行 · 末尾 {String(item.overlap)} 行已核对</div>
+            <div className="select-text font-mono">发布 {String(item.releaseId)} · 目标 {String(item.targetId)}</div>
+            <div className="select-text font-mono">提交 {String(item.commitSha)}</div>
+            <div className="text-muted-foreground">完整日志窗口的 SHA-256</div>
+            <code className="block select-all">{String(item.digest)}</code>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
 const DANGER_META: Record<string, { label: string; tone: string; icon: React.ReactNode }> = {
   safe: { label: '安全/只读', tone: 'text-ok', icon: <ShieldCheck className="h-4 w-4" /> },
   sensitive: { label: '会改运行时', tone: 'text-warn', icon: <AlertTriangle className="h-4 w-4" /> },
@@ -152,6 +176,7 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
   const meta = DANGER_META[pending.opDanger] ?? DANGER_META.safe;
   const target = pending.args?.databaseTarget as { runtime?: string; database?: string; port?: number; containerId?: string } | undefined;
   const createDatabase = pending.opId === 'database.sql' && target?.runtime === 'sqlserver';
+  const restoreLogs = pending.opId === 'release.restore-logs';
   const visibleArgs = pending.args && Object.fromEntries(Object.entries(pending.args).filter(([key]) => key !== 'databaseTarget'));
 
   return (
@@ -196,7 +221,7 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
               <span className="text-sm font-semibold">{pending.opName}</span>
               <span className={`ml-auto inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[0.6875rem] ${meta.tone}`}>
                 {meta.icon}
-                {meta.label}
+                {restoreLogs ? '补写日志' : meta.label}
               </span>
             </div>
             <div className="flex flex-wrap gap-x-3 gap-y-1 break-all text-xs text-muted-foreground">
@@ -206,7 +231,7 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
             {target ? <p className="mt-2 break-words text-xs" role="note">
               {createDatabase ? '仅创建 SQL Server 数据库' : '审批目标 · ' + target.runtime} · {target.database}{target.port ? ' · 端口 ' + target.port : ''} · 实例 {target.containerId?.slice(0, 12)}
             </p> : null}
-            {visibleArgs && Object.keys(visibleArgs).length > 0 ? (
+            {restoreLogs ? <LogRestoreSummary args={pending.args ?? {}} /> : visibleArgs && Object.keys(visibleArgs).length > 0 ? (
               <details className="mt-2" open={pending.opId.startsWith('database.') ? true : undefined}>
                 <summary className="cursor-pointer text-xs text-foreground/70">参数</summary>
                 <pre className="mt-1 max-h-40 whitespace-pre-wrap break-words overflow-auto rounded bg-background/50 p-2 text-[0.625rem]">
@@ -219,7 +244,8 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
           <p className="text-xs leading-5 text-muted-foreground">
             关闭会收起当前这批提醒，不会批准或拒绝。可从信息中心按编号逐笔处理。<br />
             选择「<strong>允许本次</strong>」只放行这一次请求。<br />
-            {createDatabase ? '建库仅限本次。建表、写入数据和开放公网访问均不在本次授权范围内。' :
+            {restoreLogs ? '仅补回缺失的日志前缀。请核对备份来源、发布编号、行号及摘要。主控重启后需要重新提交原文。' :
+              createDatabase ? '建库仅限本次。建表、写入数据和开放公网访问均不在本次授权范围内。' :
               <>选择「<strong>授权 7 天</strong>」仅放行接下来 7 天内同一发起方、同一操作且参数完全相同的请求。更换目标或 SQL 需要重新批准。</>}
           </p>
         </div>
@@ -232,7 +258,7 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
           <Button type="button" variant="outline" onClick={reject} disabled={busy || pendingUnconfirmed}>
             拒绝
           </Button>
-          {!createDatabase && <Button
+          {!createDatabase && !restoreLogs && <Button
             type="button"
             variant={pending.opDanger === 'destructive' ? 'destructive' : 'outline'}
             onClick={() => approve('session')}

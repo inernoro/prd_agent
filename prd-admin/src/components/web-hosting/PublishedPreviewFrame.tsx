@@ -19,12 +19,35 @@ export const PublishedPreviewFrame = forwardRef<HTMLIFrameElement, Props & { fil
   },
 );
 
+function FilmWaitHint() {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setShow(true), 5_000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return show ? (
+    <span role="status" className="absolute bottom-3 flex max-w-full items-center gap-2 rounded-full px-3 py-1.5 text-xs text-token-primary"
+      style={{ backgroundColor: 'var(--scrim-badge-bg)' }}>
+      <MapSpinner size={14} />正在准备影片，就绪后自动打开
+    </span>
+  ) : null;
+}
+
 // 首屏用列表已有的封面，不等包含配音的 HTML。只在用户主动点击时记住一次播放意图。
 // 切换作品、版本、失败重试都会丢弃这次意图，不把上一个视频的点击带给新片。
 const FilmFrame = forwardRef<HTMLIFrameElement, Props & { film: Film }>(
   function FilmFrame({ film, onLoad, onError, ...props }, ref) {
     const [ready, setReady] = useState(false);
     const [requested, setRequested] = useState(false);
+    const startButton = useRef<HTMLButtonElement>(null);
+    const focusRequested = useRef(false);
+    useEffect(() => {
+      if (!requested) return;
+      // Safari 点工具栏可能不会改变 activeElement。后续指针操作取消交接与首帧补焦，不取消播放。
+      const releaseFocus = () => { focusRequested.current = false; };
+      document.addEventListener('pointerdown', releaseFocus, { capture: true, once: true });
+      return () => document.removeEventListener('pointerdown', releaseFocus, true);
+    }, [requested]);
     const { showTitle, onPosterError } = useCodeFilmPoster(true, film.coverImageUrl ?? undefined);
     const { portrait, onPosterLoad } = useHostedVideoAspect(true, film.coverImageUrl ?? undefined);
     return <>
@@ -32,8 +55,19 @@ const FilmFrame = forwardRef<HTMLIFrameElement, Props & { film: Film }>(
         allow={requested ? [props.allow, 'autoplay *'].filter(Boolean).join('; ') : props.allow}
         onLoad={event => {
           if (!ready && requested) {
-            // 仅传播放动作。外层托管页和内层影片都是独立沙箱，不能读取其中的 DOM。
-            event.currentTarget.contentWindow?.frames[0]?.postMessage({ type: 'map-film-play' }, '*');
+            const frame = event.currentTarget;
+            const player = frame.contentWindow?.frames[0];
+            player?.postMessage({ type: 'map-film-play' }, '*');
+            // 封面撤下时把空格键交给内层播放器。用户在等待期间已切到讨论或工具栏时，保留原焦点。
+            const active = document.activeElement;
+            if (player && focusRequested.current && (active === startButton.current || active === document.body || active === frame)) {
+              player.focus();
+              // 跨进程加载的沙箱有时在首帧后又聚焦外框。仅对同一部影片补交一次焦点，不延迟播放。
+              window.setTimeout(() => {
+                if (focusRequested.current && frame.isConnected && document.hasFocus() && document.activeElement === frame &&
+                  frame.contentWindow?.frames[0] === player) player.focus();
+              }, 400);
+            }
           }
           setReady(true);
           onLoad?.(event);
@@ -50,9 +84,16 @@ const FilmFrame = forwardRef<HTMLIFrameElement, Props & { film: Film }>(
                   className="absolute inset-0 h-full w-full object-contain" />}
               <button type="button" className="absolute flex min-h-12 min-w-12 items-center justify-center gap-2 rounded-full px-4 text-sm text-token-primary"
                 style={{ backgroundColor: 'var(--scrim-badge-bg)', border: '1px solid var(--scrim-badge-border)' }}
-                aria-label={requested ? '取消播放' : '播放'} aria-pressed={requested} onClick={() => setRequested(v => !v)}>
+                ref={startButton} aria-label={requested ? '取消播放' : '播放'} aria-pressed={requested}
+                onClick={event => {
+                  // 部分浏览器点击按钮时焦点仍在弹窗。只在点播当下聚焦，等待期间仍可切到讨论。
+                  focusRequested.current = !requested;
+                  if (!requested) event.currentTarget.focus({ preventScroll: true });
+                  setRequested(v => !v);
+                }}>
                 {requested ? <><MapSpinner size={18} />准备好后播放 · 取消</> : <Play size={22} fill="currentColor" />}
               </button>
+              {!requested && <FilmWaitHint />}
             </div>
           </div>
         </div>

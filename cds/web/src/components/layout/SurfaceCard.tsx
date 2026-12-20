@@ -28,6 +28,9 @@ function createViewportCardGlide(targetSurfaceId: string | null) {
   const applyPairs = (requireInViewport: boolean) => {
     const main = requireInViewport ? document.querySelector<HTMLElement>('.cds-main') : null;
     const mainRect = main?.getBoundingClientRect() ?? null;
+    // Read the whole rail before writing styles. Each content-visibility
+    // change can otherwise force another layout for the following card.
+    const updates: Array<[HTMLElement, string]> = [];
     for (const [surfaceId, slotName] of pairs) {
       const el = findSurfaceCard(surfaceId);
       if (!el || !el.hasAttribute('data-branch-card-id')) continue;
@@ -35,13 +38,15 @@ function createViewportCardGlide(targetSurfaceId: string | null) {
         const r = el.getBoundingClientRect();
         const stillInViewport = r.width > 0 && r.height > 0 && r.bottom > mainRect.top + 4 && r.top < mainRect.bottom - 4;
         if (!stillInViewport) {
-          el.style.viewTransitionName = '';
-          el.style.contentVisibility = '';
+          updates.push([el, '']);
           continue;
         }
       }
+      updates.push([el, slotName]);
+    }
+    for (const [el, slotName] of updates) {
       el.style.viewTransitionName = slotName;
-      el.style.contentVisibility = 'visible';
+      el.style.contentVisibility = slotName ? 'visible' : '';
       touched.add(el);
     }
   };

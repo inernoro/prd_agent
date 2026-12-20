@@ -1,7 +1,8 @@
 import { followBranchConsole } from '@/hooks/useCdsEvents';
+import { subscribeActivityStream } from '@/lib/activityStream';
 import { watchStreamDeadline } from '@/lib/streamDeadline';
 import { reconnectDelayMs } from '@/lib/cdsReconnectPolicy';
-import { beginExperience, useExperienceReady, observeExperienceStream } from '@/lib/experience-diagnostics';
+import { beginExperience, useExperienceReady, observeExperienceStream, type StreamStart, type StreamInterrupt } from '@/lib/experience-diagnostics';
 import { listReadError, type ListReadError } from '@/lib/list-read';
 import { ListReadErrorPanel } from '@/components/ListReadErrorPanel';
 import { AnchoredPopover } from '@/components/ui/anchored-popover';
@@ -9,6 +10,7 @@ import { BranchSearchDropdown } from '@/components/branch/BranchSearchDropdown';
 import type { RemoteBranch } from '@/lib/remoteBranches';
 import { useRemoteBranches } from '@/hooks/useRemoteBranches';
 import { MotionLink as Link, useSurfaceNavigate as useNavigate } from '@/components/layout/RouteMotion';
+import { formatDuration } from '@/components/monitoring/metrics';
 import { consoleAccountIdentity } from '@/lib/consoleIdentity';
 import { rememberRelationReturn, relationRestoreForVisit, consumeRelationRestore } from '@/lib/relationReturn';
 import { SurfaceCard, findSurfaceCard, useCardDrawer } from '@/components/layout/SurfaceCard';
@@ -70,7 +72,9 @@ import {
 
 import { AppShell, Crumb, PaletteHint, TopBar, Workspace, ConsoleAuthContext, useCanManageConsole, canUseConsolePreview, MEMBER_PREVIEW_MODE_NOTICE, isPaletteShortcut, openCommandPalette } from '@/components/layout/AppShell';
 import { BranchListSkeleton } from '@/components/skeletons/PageSkeletons';
-import type { BranchDeploymentItem, BranchDrawerNavContext, BranchResourceDetailTab } from '@/components/BranchDetailDrawer';
+import type { BranchDeploymentItem, BranchDetailSnapshot, BranchDrawerNavContext, BranchResourceDetailTab } from '@/components/BranchDetailDrawer';
+import { startDrawerRead, type FirstDrawerRead } from '@/components/useDrawerRead';
+import { showBranchOpenFeedback } from '@/lib/branchOpenFeedback';
 import { DatabaseDirectoryDialog } from '@/components/branch/DatabaseDirectoryDialog';
 import { useNowTick } from '@/hooks/useNowTick';
 import { buildProjectGroups } from '@/lib/replicaGroups';
@@ -93,7 +97,7 @@ import { BranchGroupSuggestions, EMPTY_SUGGESTION_DRAFT, type BranchGroupSuggest
 import { BranchViewGroupHeader } from '@/components/branch-groups/BranchSubmitterHeader';
 import { BranchViewManagerDialog } from '@/components/branch-groups/BranchViewManagerDialog';
 import { BRANCH_VIEW_SOURCES, branchViewGroups, branchViewsStorageKey, defaultBranchViews, groupBranchesByView, readBranchViews, type BranchViewGroup, type BranchViewsSettings } from '@/lib/branchViews';
-import { MonitoringDialog } from '@/components/monitoring/MonitoringDialog';
+import { MonitoringDialog, warmMonitoringDialog } from '@/components/monitoring/DeferredMonitoringDialog';
 import { firstRead } from '@/components/monitoring/firstRead';
 import type { PerfHealth, PerfWarning } from '@/components/monitoring/useMonitoringData';
 import { PreviewActionSplitButton } from '@/components/branch/PreviewActionSplitButton';
@@ -116,11 +120,12 @@ import {
 } from '@/components/ui/dialog';
 import { ConfirmAction } from '@/components/ui/confirm-action';
 import { DropdownDivider, DropdownItem, DropdownLabel, DropdownMenu } from '@/components/ui/dropdown-menu';
-import { apiRequest, ApiError, apiUrl } from '@/lib/api';
+import { apiRequest, ApiError, apiUrl, postSse } from '@/lib/api';
+import { consumeSse } from '@/lib/sse';
 import { canQuickStartBranch } from '@/lib/branch-quick-actions';
 import { branchCardPhase, deployOutcome, deployingServiceIds, isDeployPhase, isDeployStartedPhase, type BranchCardPhase } from '@/lib/branchCardPhase';
 import { profileColor, profileShortName } from '@/lib/replica-colors';
-import { reduceBranchListState, type BranchListAction, type BranchListSlice } from '@/lib/branch-list-state';
+import { branchSnapshotEmpty, reduceBranchListState, type BranchSnapshotFrame, type BranchListAction, type BranchListSlice } from '@/lib/branch-list-state';
 import { releaseCenterHref } from '@/lib/releaseCenter';
 import { branchPreviewUrls } from '@/lib/releaseDialogAddress';
 import { multiPreviewUrl, simplePreviewUrl } from '@/lib/previewUrl';
@@ -446,77 +451,6 @@ interface ActivityEvent {
   userAgent?: string;
 }
 
-interface SlowHttpEndpoint {
-  endpoint: string;
-  method: string;
-  requestKind?: HttpRequestKind;
-  count: number;
-  errorCount: number;
-  errorRate: number;
-  avgMs: number;
-  p50Ms: number;
-  p95Ms: number;
-  maxMs: number;
-  slowest: {
-    ts: string;
-    requestId: string;
-    status: number;
-    durationMs: number;
-    path: string;
-    branchId?: string | null;
-    profileId?: string | null;
-  };
-}
-
-type HttpRequestKind = 'user-traffic' | 'control-plane' | 'deploy' | 'container-op' | 'polling' | 'sse';
-
-interface ActiveHttpRequest {
-  id: string;
-  startedAt: string;
-  ageMs: number;
-  layer: 'master' | 'master-proxy' | 'forwarder';
-  requestKind: HttpRequestKind;
-  requestId: string;
-  method: string;
-  host?: string;
-  path: string;
-  branchId?: string | null;
-  profileId?: string | null;
-  upstream?: string | null;
-}
-
-interface PerfOverviewResponse {
-  ok: boolean;
-  disabled?: boolean;
-  sampleSize: number;
-  durationSampleSize?: number;
-  noiseCount?: number;
-  total?: number;
-  window?: {
-    newest?: string | null;
-    oldest?: string | null;
-  };
-  endpoints?: SlowHttpEndpoint[];
-  slowEndpoints?: SlowHttpEndpoint[];
-  slowByKind?: {
-    userTraffic?: SlowHttpEndpoint[];
-    controlPlane?: SlowHttpEndpoint[];
-    deploy?: SlowHttpEndpoint[];
-    containerOp?: SlowHttpEndpoint[];
-    polling?: SlowHttpEndpoint[];
-    sse?: SlowHttpEndpoint[];
-  };
-  activeRequests?: ActiveHttpRequest[];
-  activeSummary?: {
-    total: number;
-    over10s: number;
-    over30s: number;
-    over60s: number;
-    byKind: Record<HttpRequestKind, number>;
-  };
-  message?: string;
-}
-
 interface FocusBranchEventDetail {
   projectId?: string;
   branchId?: string;
@@ -580,11 +514,6 @@ function parseSseJson<T>(event: Event): T | null {
     return null;
   }
 }
-
-type SlowHttpState =
-  | { status: 'idle' | 'loading' }
-  | { status: 'error'; message: string }
-  | { status: 'ok'; data: PerfOverviewResponse };
 
 type BranchAction = {
   kind: 'preview' | 'open' | 'deploy' | 'restart' | 'pull' | 'stop' | 'create' | 'favorite' | 'reset' | 'delete' | 'rebuild';
@@ -675,44 +604,6 @@ function failureSuggestion(message: string, log: string[], branch?: BranchSummar
     return `先打开详情页查看 ${failedServices.map((service) => service.profileId).join(', ')} 的构建日志和容器日志。`;
   }
   return '打开分支详情查看构建日志；若配置无误，重置异常后重新部署。';
-}
-
-function formatDuration(ms: number): string {
-  const seconds = Math.max(0, Math.round(ms / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds % 60;
-  return rest ? `${minutes}m ${rest}s` : `${minutes}m`;
-}
-
-function formatLatency(ms: number): string {
-  if (!Number.isFinite(ms)) return '0ms';
-  if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
-  return formatDuration(ms);
-}
-
-function requestKindLabel(kind?: HttpRequestKind): string {
-  switch (kind) {
-    case 'user-traffic': return '用户访问';
-    case 'control-plane': return '控制面';
-    case 'deploy': return '部署';
-    case 'container-op': return '容器操作';
-    case 'polling': return '轮询';
-    case 'sse': return '长连接';
-    default: return '未分类';
-  }
-}
-
-function requestKindTone(kind?: HttpRequestKind): string {
-  switch (kind) {
-    case 'user-traffic': return 'border-ok/30 bg-ok-soft text-ok';
-    case 'deploy': return 'border-warn/30 bg-warn-soft text-warn';
-    case 'container-op': return 'border-warn/30 bg-warn-soft text-warn';
-    case 'control-plane': return 'border-info/30 bg-info-soft text-info';
-    case 'polling': return 'border-muted-foreground/20 bg-muted/30 text-muted-foreground';
-    case 'sse': return 'border-violet-500/30 bg-violet-500/10 text-violet-700';
-    default: return 'border-border bg-muted/30 text-muted-foreground';
-  }
 }
 
 function formatShortTime(value: string): string {
@@ -823,6 +714,14 @@ export function createBranchResourceLookup(
     fallback.set(branch, resources);
     return resources;
   };
+}
+
+// 卡片只用构建配置筛选失败服务和错误文案。健康卡片不依赖整套配置，避免
+// 每次配置晚到都重绘全部卡片。额外服务仍交给原来的判定处理。
+export function cardProfileFilter(branch: Pick<BranchSummary, 'services'>, ids: ReadonlySet<string> | null) {
+  return ids && Object.values(branch.services || {}).some(service =>
+    (service.status === 'error' || service.errorMessage) && !ids.has(service.profileId),
+  ) ? ids : null;
 }
 
 function estimatedNewContainers(branch: BranchSummary): number {
@@ -1714,21 +1613,6 @@ function isBusy(branch?: BranchSummary): boolean {
 // 预览地址推导已抽到 @/lib/previewUrl 作为唯一判定源：发布中心的就地发布
 // 也要算同一个地址，两处各留一份必然漂移（判据分裂）。这里只保留调用。
 
-function parseSseBlock(raw: string): { event: string; data: unknown } | null {
-  let event = 'message';
-  let data = '';
-  for (const line of raw.split('\n')) {
-    if (line.startsWith('event: ')) event = line.slice(7).trim();
-    if (line.startsWith('data: ')) data += line.slice(6);
-  }
-  if (!data) return { event, data: null };
-  try {
-    return { event, data: JSON.parse(data) };
-  } catch {
-    return { event, data };
-  }
-}
-
 /**
  * 部署请求被合并（同分支已有在途操作，manual/webhook deploy 转入待部署队列，
  * 当前操作完成后自动执行）时后端 SSE complete 事件带 operationStatus='merged'。
@@ -1749,54 +1633,6 @@ function acceptedDeployMessage(status: 'merged' | 'joined', label = ''): string 
   return status === 'joined'
     ? `同一提交的部署已在进行中${label ? ` ${label}` : ''}，本次请求已并入在途部署`
     : `已合并为最新待部署请求${label ? ` ${label}` : ''}，当前部署完成后自动执行`;
-}
-
-async function postSse(
-  path: string,
-  body: unknown,
-  onEvent: (event: string, data: unknown) => void,
-): Promise<void> {
-  const res = await fetch(path, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json' },
-    body: JSON.stringify(body || {}),
-  });
-
-  if (!res.ok) {
-    const text = await res.text();
-    let parsed: unknown = text;
-    try { parsed = JSON.parse(text); } catch { /* keep text */ }
-    const message =
-      typeof parsed === 'object' && parsed !== null && 'message' in parsed && (parsed as { message: unknown }).message
-        ? String((parsed as { message: unknown }).message)
-        : typeof parsed === 'object' && parsed !== null && 'error' in parsed
-          ? String((parsed as { error: unknown }).error)
-          : `${path} -> ${res.status}`;
-    throw new ApiError(res.status, parsed, message);
-  }
-
-  if (!res.body) return;
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (value) {
-      buffer += decoder.decode(value, { stream: !done });
-      let index = buffer.indexOf('\n\n');
-      while (index >= 0) {
-        const block = buffer.slice(0, index);
-        buffer = buffer.slice(index + 2);
-        if (block.trim() && !block.startsWith(':')) {
-          const parsed = parseSseBlock(block);
-          if (parsed) onEvent(parsed.event, parsed.data);
-        }
-        index = buffer.indexOf('\n\n');
-      }
-    }
-    if (done) break;
-  }
 }
 
 function eventMessage(event: string, data: unknown): string {
@@ -1844,13 +1680,14 @@ function closePreviewTarget(target: PreviewTarget): void {
   }
 }
 
-// 先请求列表，再预热包含日志、数据工作台和配置编辑器的详情抽屉；缓存已解析模块引用以便点击瞬间零异步跳帧同步展开。
+// 列表请求发出后预热抽屉。点击时复用已解析的组件，卡片先给出反馈再展开详情。
 const loadBranchDrawerModule = () => import('@/components/BranchDetailDrawer');
 let cachedBranchDrawerComponent: Awaited<ReturnType<typeof loadBranchDrawerModule>>['BranchDetailDrawer'] | undefined;
 const loadBranchDrawer = () => loadBranchDrawerModule().then((mod) => {
   cachedBranchDrawerComponent = mod.BranchDetailDrawer;
   return mod;
 });
+const RequestOverview = lazy(() => import('@/components/monitoring/RequestOverview'));
 const LazyBranchDetailDrawer = lazy(() => loadBranchDrawer()
   .then(({ BranchDetailDrawer }) => ({ default: BranchDetailDrawer })));
 function warmBranchDrawer() {
@@ -1925,7 +1762,6 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     }).catch(() => { /* best-effort */ }).finally(() => window.clearTimeout(timeout));
     return () => { window.clearTimeout(timeout); clear(); controller.abort(); };
   }, [canManageConsole, healthRead]);
-  const [slowHttpState, setSlowHttpState] = useState<SlowHttpState>({ status: 'idle' });
   const [redeployFailedRunning, setRedeployFailedRunning] = useState(false);
   const [cleanupDamagedRunning, setCleanupDamagedRunning] = useState(false);
   const [showArchived, setShowArchived] = useState(() => restoredRelationTask?.showArchived || false);
@@ -1934,6 +1770,13 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const [allProjects, setAllProjects] = useState<ProjectSummary[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState<string | null>(null);
   const [opsDrawerOpen, setOpsDrawerOpen] = useState(false);
+  const monitoringOpen = state.status === 'ok' && opsDrawerOpen;
+  // Start the live read alongside the dialog chunk, only on open. The page's
+  // warning badge already owns the first five seconds of this account's data.
+  useLayoutEffect(() => {
+    if (!monitoringOpen || !canManageConsole || !relationActor || document.hidden) return;
+    return healthRead.start(signal => apiRequest<PerfHealth>('/api/cds-system/perf-health', { signal }));
+  }, [monitoringOpen, canManageConsole, relationActor, healthRead]);
   const projectNoticesAvailable = state.status === 'ok' && !state.projectWarning;
   const noticeProject = useMemo(() => (
     state.status === 'ok' ? state.project : projectId ? fallbackProjectSummary(projectId) : null
@@ -2266,7 +2109,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     pendingSnapshots.current.add(snapshot);
     try {
       const [projectResult, branchesResult] = await Promise.allSettled([
-        apiRequest<ProjectSummary>(`/api/projects/${encodeURIComponent(projectId)}`),
+        apiRequest<ProjectSummary>(`/api/projects/${encodeURIComponent(projectId)}?view=branch-list&projection=header`),
         apiRequest<BranchesResponse>(`/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=false`),
       ]);
       const unavailable = projectResult.status === 'rejected' ? projectUnavailable(projectResult.reason) : null;
@@ -2330,13 +2173,22 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     }
   }, [projectId]);
 
-  const refreshLiveBranches = useCallback(async (signal?: AbortSignal, fresh = false) => {
+  const refreshLiveBranches = useCallback(async (signal?: AbortSignal, fresh = false, initialSnapshot?: string) => {
     if (!projectId) return;
     const snapshot = trackBranchSnapshot(projectId);
     pendingSnapshots.current.add(snapshot);
     try {
-      const branchesRes = await apiRequest<BranchesResponse>(`/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=false${fresh ? '&fresh=1' : ''}`, { signal });
+      const check = !fresh && typeof initialSnapshot === 'string' && /^[a-f0-9]{64}$/.test(initialSnapshot);
+      const branchesRes = await apiRequest<BranchesResponse | { unchanged: true; cardsSnapshot: string }>(
+        `/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=false${fresh ? '&fresh=1' : ''}`,
+        { signal, headers: check ? { 'X-CDS-If-Cards-Snapshot': initialSnapshot } : undefined });
       if (signal?.aborted) return;
+      // Never replace newer SSE patches with the initial snapshot. Reconnects,
+      // manual reads and servers without this capability still return full lists.
+      if ('unchanged' in branchesRes) {
+        if (!check || !branchesRes.unchanged || branchesRes.cardsSnapshot !== initialSnapshot) throw new Error('分支快照标识不一致');
+        return true;
+      }
       let needsEmptyRecheck = false;
       pendingSnapshots.current.delete(snapshot);
       setState((prev) => {
@@ -2393,9 +2245,12 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       const branchUrl = `/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=${forceLive ? 'true' : 'false'}&fresh=${fresh ? '1' : '0'}`;
       const infraUrl = `/api/infra?project=${encodeURIComponent(projectId)}&live=${forceLive ? 'true' : 'false'}`;
       const profilesUrl = `/api/build-profiles?project=${encodeURIComponent(projectId)}`;
+      let cardsSnapshot: string | undefined;
       const [projectResult, branchesResult] = await Promise.allSettled([
-        apiRequest<ProjectSummary>(`/api/projects/${encodeURIComponent(projectId)}?view=branch-list`),
-        apiRequest<BranchesResponse>(branchUrl),
+        apiRequest<ProjectSummary>(`/api/projects/${encodeURIComponent(projectId)}?view=branch-list&projection=header`),
+        apiRequest<BranchesResponse>(branchUrl, {
+          onSuccessHeaders(headers) { cardsSnapshot = headers.get('x-cds-cards-snapshot') ?? undefined; },
+        }),
       ]);
       if (version !== refreshVersion.current) return;
       if (projectResult.status === 'rejected') {
@@ -2482,7 +2337,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       });
       if (needsEmptyRecheck) void confirmEmptyBranchList('分支列表刷新');
       if (initial) window.setTimeout(() => {
-        if (!initial.signal.aborted) void refreshLiveBranches(initial.signal);
+        if (!initial.signal.aborted) void refreshLiveBranches(initial.signal, false, cardsSnapshot);
       }, 0);
       // Neither diagnostic source controls first paint or completion of a
       // user action. Keep them independent, including on subsequent refreshes.
@@ -2541,36 +2396,14 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   useEffect(() => {
     if (!projectId || (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
     if (typeof window.requestIdleCallback !== 'function') return;
-    const work = window.requestIdleCallback(warmBranchDrawer);
+    // Under sustained work there may be no idle period before the first
+    // click. Start in parallel with the list once the initial reads are away.
+    const work = window.requestIdleCallback(warmBranchDrawer, { timeout: 250 });
     return () => window.cancelIdleCallback(work);
   }, [projectId]);
 
   // 搜索建议独立于主列表。不开选择器就不占 Git 执行槽。
   const remote = useRemoteBranches(projectId, branchSearchOpen && state.status === 'ok');
-
-  const refreshSlowHttp = useCallback(async () => {
-    setSlowHttpState((current) => current.status === 'ok' ? current : { status: 'loading' });
-    try {
-      const data = await apiRequest<PerfOverviewResponse>('/api/perf/overview?sample=1000&top=8', {
-        headers: { 'X-CDS-Poll': 'true' },
-      });
-      setSlowHttpState({ status: 'ok', data });
-    } catch (err) {
-      const message = err instanceof ApiError ? err.message : String(err);
-      setSlowHttpState({ status: 'error', message });
-    }
-  }, []);
-
-  // 运维抽屉打开时刷新「慢接口」数据（cluster/executor/host-stats 已由
-  // MonitoringDialog 内部 useMonitoringData 自取，不在此重复轮询 —— Bugbot Low）。
-  useEffect(() => {
-    if (!opsDrawerOpen) return;
-    void refreshSlowHttp();
-    const timer = window.setInterval(() => {
-      void refreshSlowHttp();
-    }, 30_000);
-    return () => window.clearInterval(timer);
-  }, [opsDrawerOpen, refreshSlowHttp]);
 
   // 一次性拉所有项目列表给 Crumb 上的项目切换 dropdown 用。
   // 失败静默降级到"无 dropdown,但 Crumb 项目名仍能跳 /project-list"。
@@ -2689,6 +2522,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const [streamState, setStreamState] = useState<'online' | 'offline' | 'recovering' | 'resuming'>('online');
   const [streamGeneration, setStreamGeneration] = useState(0);
   const streamFailures = useRef(0);
+  const nextStreamStart = useRef<StreamStart>('initial');
   // HTTP/1.1 的两个分支页开六路 SSE 会耗尽同源连接，连详情 GET 都发不出去。
   // 仅在此协议协商合流。老服务首帧未确认时恢复原有独立活动流。
   const [http1] = useState(() => typeof performance !== 'undefined'
@@ -2750,6 +2584,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   useEffect(() => {
     if (!projectId) return;
     if (pauseStream) {
+      nextStreamStart.current = 'resume';
       // 首屏补读可能尚未发出或仍在等待。旧结果不能覆盖回前台后的新快照。
       startupRead.current?.abort();
       setSeparateActivity(false);
@@ -2757,8 +2592,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       return;
     }
     const query = combineActivity ? '&activity=1&consoleEvents=1' : '';
-    const path = `/api/branches/stream?project=${encodeURIComponent(projectId)}${query}`;
-    const diagnostics = observeExperienceStream(combineActivity ? apiUrl(path) : path);
+    const path = `/api/branches/stream?project=${encodeURIComponent(projectId)}&snapshot=hint${query}`;
+    const diagnostics = observeExperienceStream(combineActivity ? apiUrl(path) : path, nextStreamStart.current);
+    nextStreamStart.current = 'resubscribe';
     const source = new EventSource(diagnostics.url);
     let activityConfirmed = false;
     let releaseConsole: (() => void) | undefined;
@@ -2766,10 +2602,11 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       if (activityConfirmed) acceptActivity(parseSseJson<ActivityEvent>(event));
     });
     let retry: number | undefined;
-    const handleFailure = () => {
+    const handleFailure = (cause: StreamInterrupt) => {
       if (retry !== undefined) return;
       deadline.stop();
-      diagnostics.error();
+      nextStreamStart.current = cause;
+      diagnostics.error(cause);
       setStreamState('offline');
       releaseConsole?.();
       setSeparateActivity(false);
@@ -2778,9 +2615,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       retry = window.setTimeout(() => setStreamGeneration(value => value + 1),
         reconnectDelayMs(++streamFailures.current));
     };
-    const deadline = watchStreamDeadline(handleFailure);
+    const deadline = watchStreamDeadline(() => handleFailure('first-frame-timeout'));
     source.onopen = diagnostics.open;
-    source.onerror = handleFailure;
+    source.onerror = () => handleFailure('transport');
     const applySseAction = (action: BranchListAction<BranchSummary>) => {
       for (const pending of pendingSnapshots.current) pending.accept(action);
       let needsEmptyRecheck = false;
@@ -2793,21 +2630,20 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       if (needsEmptyRecheck) void confirmEmptyBranchList(action.type === 'sseSnapshot' ? action.source : '实时事件');
     };
     source.addEventListener('snapshot', (ev) => {
-      const data = diagnostics.frame((ev as MessageEvent).data, () => parseSseJson<{ branches?: BranchSummary[]; projectId?: string; activity?: boolean }>(ev));
+      const data = diagnostics.frame((ev as MessageEvent).data, () => parseSseJson<BranchSnapshotFrame>(ev));
       if (!data) {
         applySseAction({ type: 'sseMalformed', source: '实时快照' });
         return;
       }
-      if (data.projectId && data.projectId !== projectId) return;
-      if (Array.isArray(data.branches)) {
-        deadline.stop();
-        streamFailures.current = 0;
-        activityConfirmed = combineActivity && data.activity === true;
-        if (activityConfirmed) releaseConsole ??= followBranchConsole(source, handleFailure);
-        setSeparateActivity(combineActivity && !activityConfirmed);
-        setStreamState(current => current === 'offline' || current === 'resuming' ? 'recovering' : current);
-      }
-      applySseAction({ type: 'sseSnapshot', branches: data.branches, source: '实时快照' });
+      const empty = branchSnapshotEmpty(data, projectId);
+      if (empty === undefined) return;
+      deadline.stop();
+      streamFailures.current = 0;
+      activityConfirmed = combineActivity && data.activity === true;
+      if (activityConfirmed) releaseConsole ??= followBranchConsole(source, () => handleFailure('heartbeat-timeout'));
+      setSeparateActivity(combineActivity && !activityConfirmed);
+      setStreamState(current => current === 'offline' || current === 'resuming' ? 'recovering' : current);
+      if (empty) applySseAction({ type: 'sseSnapshot', empty, source: '实时快照' });
     });
     source.addEventListener('branch.created', (ev) => {
       const data = parseSseJson<{ branch?: BranchSummary }>(ev);
@@ -2947,18 +2783,11 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   useEffect(() => {
     if (pauseStream || (combineActivity && !separateActivity)) return;
     if (!canManageConsole) return;
-    const diagnostics = observeExperienceStream(apiUrl('/api/activity-stream'));
-    const source = new EventSource(diagnostics.url);
-    source.onopen = diagnostics.open;
-    source.onmessage = event => acceptActivity(diagnostics.frame(event.data, () => parseSseJson<ActivityEvent>(event)));
-    source.onerror = () => {
-      diagnostics.error();
-      // 2026-05-28 之前注释说 "let browser retry",但 Cloudflare 偶发 400 时
-      // 浏览器每 3s 重试会产生 400 风暴。改为单次 close 阻断,真断了由其他
-      // 拉取路径兜底(host-stats setInterval 还在跑)。
-      try { source.close(); } catch { /* tolerate */ }
-    };
-    return () => { diagnostics.stop(); source.close(); };
+    return subscribeActivityStream(
+      reason => observeExperienceStream(apiUrl('/api/activity-stream'), reason),
+      event => parseSseJson<ActivityEvent>(event),
+      acceptActivity,
+    );
   }, [canManageConsole, combineActivity, separateActivity, pauseStream, acceptActivity]);
 
   const allBranches = state.status === 'ok' ? state.branches : [];
@@ -3388,18 +3217,39 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const [readyDrawer, setReadyDrawer] = useState<LoadedBranchDrawer | undefined>(() => cachedBranchDrawerComponent);
   const BranchDetailDrawer = readyDrawer ?? cachedBranchDrawerComponent ?? LazyBranchDetailDrawer;
   const drawerRequest = useRef(0);
+  const openingRead = useRef<FirstDrawerRead<BranchDetailSnapshot>>();
+  const openingFeedback = useRef<ReturnType<typeof showBranchOpenFeedback>>();
   const { open: expandCard, retarget: retargetCard, close: collapseCard } = useCardDrawer();
   const railAnchorRef = useRef<{ branchId: string; beforeTop: number | null; mode: 'open' | 'switch' | 'close' } | null>(null);
   const prevMasterRailOpenRef = useRef(masterRailOpen);
   const prevDrawerBranchIdRef = useRef<string | null>(detailDrawerBranchId);
-  useEffect(() => () => { drawerRequest.current++; }, [location.key]);
+  useLayoutEffect(() => () => {
+    drawerRequest.current++;
+    openingFeedback.current?.finish();
+    openingFeedback.current = undefined;
+    openingRead.current?.discard();
+    openingRead.current = undefined;
+  }, [location.key]);
   const showDrawer = useCallback(async (branchId: string, show: () => void) => {
-    beginExperience('branch-detail', branchId);
+    const startedAt = performance.now();
     const request = ++drawerRequest.current;
-    const source = findSurfaceCard(`branch:${branchId}`);
-    const beforeTop = source ? source.getBoundingClientRect().top : null;
+    openingFeedback.current?.finish();
+    openingFeedback.current = undefined;
     const wasOpen = Boolean(detailDrawerBranchIdRef.current);
+    if (!wasOpen) {
+      openingRead.current?.discard();
+      // Begin only on explicit open. Never start a read on hover or reuse it
+      // across a session change (the owning ProjectBranchList is keyed).
+      openingRead.current = !authPending && !document.hidden
+        ? startDrawerRead<BranchDetailSnapshot>(
+          `/api/branches?project=${encodeURIComponent(projectId)}&branch=${encodeURIComponent(branchId)}&live=false`, 2_000)
+        : undefined;
+    }
+    let source = findSurfaceCard(`branch:${branchId}`);
+    const beforeTop = source ? source.getBoundingClientRect().top : null;
     const commitShow = () => {
+      // Keep the original click time, but never match a cancelled click to a future deep link.
+      beginExperience('branch-detail', branchId, startedAt);
       if (!wasOpen) {
         setDrawerEffectiveWide(readStoredDrawerWide());
       }
@@ -3421,23 +3271,39 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       return;
     }
     const warmComponent = readyDrawer ?? cachedBranchDrawerComponent;
-    if (warmComponent) {
-      expandCard(source, () => {
-        if (request !== drawerRequest.current) return;
-        if (!readyDrawer) setReadyDrawer(() => warmComponent);
-        commitShow();
-      });
-      return;
+    // A navigation can change browser history before React commits the new
+    // route. A late import or view transition must not reopen the old detail.
+    const href = window.location.href;
+    const historyKey = window.history.state?.key;
+    const leftPage = () => window.location.href !== href || window.history.state?.key !== historyKey;
+    const cancelOpen = () => {
+      if (request !== drawerRequest.current) return;
+      drawerRequest.current++;
+      openingRead.current?.discard();
+      openingRead.current = undefined;
+      openingFeedback.current = undefined;
+    };
+    const feedback = showBranchOpenFeedback(source, cancelOpen);
+    openingFeedback.current = feedback;
+    // 反馈、读请求和组件加载重叠。加载失败交给原有的 lazy 错误边界。
+    const component = warmComponent ?? await loadBranchDrawer().then(m => m.BranchDetailDrawer, () => undefined);
+    if (feedback) await feedback.painted;
+    feedback?.finish();
+    if (request !== drawerRequest.current) return;
+    if (leftPage()) return cancelOpen();
+    openingFeedback.current = undefined;
+    if (source && !source.isConnected) {
+      // Group changes and live updates can remount the same card between frames.
+      source = findSurfaceCard(`branch:${branchId}`);
+      if (!source) return cancelOpen();
     }
-    // 加载失败则交给 lazy 的现有错误边界处理；慢网下不冻结整个视图。
-    const module = await loadBranchDrawer().catch(() => null);
-    if (request !== drawerRequest.current || (source && !source.isConnected)) return;
     expandCard(source, () => {
       if (request !== drawerRequest.current) return;
-      if (module) setReadyDrawer(() => module.BranchDetailDrawer);
+      if (leftPage()) return cancelOpen();
+      if (!readyDrawer && component) setReadyDrawer(() => component);
       commitShow();
     });
-  }, [expandCard, readStoredDrawerWide, retargetCard]);
+  }, [authPending, expandCard, projectId, readStoredDrawerWide, retargetCard]);
 
   useEffect(() => {
     if (!detailDrawerBranchId) return;
@@ -3448,6 +3314,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   }, [detailDrawerBranchId]);
 
   const closeBranchDetail = useCallback(() => {
+    openingRead.current?.discard();
     const closingId = detailDrawerBranchIdRef.current;
     const closingCard = closingId ? findSurfaceCard(`branch:${closingId}`) : null;
     if (closingId) {
@@ -3830,7 +3697,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     const { refreshAfter = true } = options;
     setAction(branch.id, createAction('delete', '正在删除分支'));
     try {
-      const res = await fetch(`/api/branches/${encodeURIComponent(branch.id)}`, {
+      const res = await fetch(apiUrl(`/api/branches/${encodeURIComponent(branch.id)}`), {
         method: 'DELETE',
         credentials: 'include',
         headers: { Accept: 'text/event-stream' },
@@ -3839,26 +3706,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         const text = await res.text();
         throw new Error(text || `DELETE /api/branches/${branch.id} -> ${res.status}`);
       }
-      if (res.body) {
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (value) {
-            buffer += decoder.decode(value, { stream: !done });
-            let index = buffer.indexOf('\n\n');
-            while (index >= 0) {
-              const block = buffer.slice(0, index);
-              buffer = buffer.slice(index + 2);
-              const parsed = parseSseBlock(block);
-              if (parsed) appendActionLog(branch.id, eventMessage(parsed.event, parsed.data));
-              index = buffer.indexOf('\n\n');
-            }
-          }
-          if (done) break;
-        }
-      }
+      await consumeSse(res, (event, data) => appendActionLog(branch.id, eventMessage(event, data)));
       setAction(branch.id, null);
       setToast(`${branch.branch} 已删除`);
       setState((current) => (
@@ -4458,15 +4306,6 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     ? Math.max(0, state.capacity.maxContainers - state.capacity.runningContainers)
     : null;
   const selectedCapacityWarning = state.status === 'ok' ? capacityMessage(state.capacity, selectedBranches) : '';
-  const slowHttpData = slowHttpState.status === 'ok' ? slowHttpState.data : null;
-  const activeHttpRequests = slowHttpData?.activeRequests || [];
-  const slowHttpSections = [
-    { key: 'userTraffic', title: '用户访问慢榜', items: slowHttpData?.slowByKind?.userTraffic || [] },
-    { key: 'controlPlane', title: '控制面慢榜', items: slowHttpData?.slowByKind?.controlPlane || [] },
-    { key: 'deploy', title: '部署慢榜', items: slowHttpData?.slowByKind?.deploy || [] },
-    { key: 'containerOp', title: '容器操作慢榜', items: slowHttpData?.slowByKind?.containerOp || [] },
-  ];
-
   /*
    * Render — Week 4.6 visual rebuild.
    *
@@ -4513,7 +4352,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           activityEvents={aiActivityByBranch.get(branch.id) || EMPTY_ACTIVITY}
           capacityWarning={state.status === 'ok' ? capacityMessage(state.capacity, [branch]) : ''}
           activeTagFilter={activeTagFilter}
-          projectProfileIds={projectProfileIds}
+          projectProfileIds={cardProfileFilter(branch, projectProfileIds)}
           handlers={cardHandlers}
           groupMenu={groupMenu}
           currentGroupId={groupedView ? groupedBranches.assignment.get(branch.id)?.groupId ?? null : null}
@@ -5102,6 +4941,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
               <Button
                 variant="ghost"
                 size="sm"
+                onPointerEnter={warmMonitoringDialog}
+                onFocus={warmMonitoringDialog}
                 onClick={() => setOpsDrawerOpen(true)}
                 title={perfCriticals.length > 0
                   ? `运维健康告警：${perfCriticals[0].message}${perfCriticals.length > 1 ? `（共 ${perfCriticals.length} 条，点击查看）` : ''}`
@@ -5151,15 +4992,19 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
             said wasn't useful. Daily flow: focus the input, see all branches,
             type a few characters, click a row OR press Enter to preview. */}
         <div key={projectId} className={masterRailOpen ? 'cds-branch-master-rail' : undefined}>
-        {state.status === 'ok' && masterRailOpen ? (
-          <div
-            data-testid="master-rail-search-dock"
-            data-keep-drawer-open
-            className="cds-master-rail-search-dock"
-          >
-            {renderBranchSearchBox('rail')}
-          </div>
-        ) : null}
+        {/* 保持列表的前置兄弟节点稳定。直接在网格前插拔搜索栏会使所有后续卡片的
+            兄弟选择器失效。contents 不建立滚动容器，搜索栏仍然吸附到 main。 */}
+        <div className="contents">
+          {state.status === 'ok' && masterRailOpen ? (
+            <div
+              data-testid="master-rail-search-dock"
+              data-keep-drawer-open
+              className="cds-master-rail-search-dock"
+            >
+              {renderBranchSearchBox('rail')}
+            </div>
+          ) : null}
+        </div>
         {state.status === 'loading' ? <BranchListSkeleton /> : null}
         {state.status === 'unavailable' ? (
           <div className="mt-6 rounded-lg border border-border bg-card p-6" role="status">
@@ -5821,6 +5666,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                   type="button"
                   size="sm"
                   variant="outline"
+                  onPointerEnter={warmMonitoringDialog}
+                  onFocus={warmMonitoringDialog}
                   onClick={() => setOpsDrawerOpen(true)}
                 >
                   <Activity />
@@ -5848,6 +5695,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
             <BranchDetailDrawer
               open={!!detailDrawerBranchId}
               branchId={detailDrawerBranchId}
+              firstSnapshot={openingRead.current}
               initialBranch={
                 state.status === 'ok' && detailDrawerBranchId
                   ? (state.branches.find((b) => b.id === detailDrawerBranchId) ?? null)
@@ -5932,7 +5780,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           </Suspense>
         )}
 
-        {state.status === 'ok' ? (
+        {monitoringOpen ? (
           <MonitoringDialog
             open={opsDrawerOpen}
             takeHealth={canManageConsole && relationActor ? healthRead.take : undefined}
@@ -6131,103 +5979,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                 value: 'requests',
                 label: '请求观测',
                 icon: <Activity className="h-4 w-4 shrink-0" />,
-                content: (
-                  <div>
-                    <div className="mb-3 flex items-center justify-between gap-3">
-                      <div>
-                        <h2 className="text-sm font-semibold">请求观测</h2>
-                        <div className="mt-1 text-xs text-muted-foreground">正在运行请求和已完成慢榜分开统计</div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Button type="button" variant="ghost" size="icon" onClick={() => void refreshSlowHttp()} title="刷新请求观测">
-                          <RefreshCw />
-                        </Button>
-                        <Gauge className="h-4 w-4 text-muted-foreground" />
-                      </div>
-                    </div>
-                    {slowHttpState.status === 'idle' || slowHttpState.status === 'loading' ? (
-                      <ContentLoading label="读取 HTTP 耗时样本" variant="table" />
-                    ) : slowHttpState.status === 'error' ? (
-                      <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-3 text-xs text-destructive">
-                        {slowHttpState.message}
-                      </div>
-                    ) : slowHttpData?.disabled ? (
-                      <div className="rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
-                        {slowHttpData.message || 'HTTP 持久化日志未启用'}
-                      </div>
-                    ) : !slowHttpData ? (
-                      <div className="rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
-                        暂无 HTTP 耗时样本。
-                      </div>
-                    ) : (
-                      <div className="space-y-2">
-                        <div className="grid grid-cols-3 gap-2">
-                          <MetricTile label="样本" value={`${slowHttpData.sampleSize}`} />
-                          <MetricTile label="耗时样本" value={`${slowHttpData.durationSampleSize ?? slowHttpData.sampleSize}`} />
-                          <MetricTile label="运行中" value={`${slowHttpData.activeSummary?.total ?? activeHttpRequests.length}`} />
-                        </div>
-                        <div className="rounded-md border border-border bg-muted/15 px-2.5 py-2 text-xs">
-                          <div className="mb-2 flex items-center justify-between gap-2">
-                            <span className="font-medium">正在运行长请求</span>
-                            <span className="text-muted-foreground">
-                              10s+ {slowHttpData.activeSummary?.over10s ?? 0} / 30s+ {slowHttpData.activeSummary?.over30s ?? 0} / 60s+ {slowHttpData.activeSummary?.over60s ?? 0}
-                            </span>
-                          </div>
-                          {activeHttpRequests.length === 0 ? (
-                            <div className="rounded border border-dashed border-border px-2 py-2 text-muted-foreground">当前没有运行中的 HTTP 请求。</div>
-                          ) : (
-                            <div className="max-h-32 space-y-1 overflow-y-auto pr-1">
-                              {activeHttpRequests.slice(0, 8).map((item) => (
-                                <div key={item.id} className="flex items-center gap-2 rounded border border-border bg-background/60 px-2 py-1.5">
-                                  <span className={`rounded border px-1.5 py-0.5 ${requestKindTone(item.requestKind)}`}>{requestKindLabel(item.requestKind)}</span>
-                                  <span className="rounded border border-border px-1.5 py-0.5 font-mono">{item.method}</span>
-                                  <code className="min-w-0 flex-1 truncate font-mono" title={`${item.host || ''}${item.path}`}>{item.path}</code>
-                                  <span className="font-mono text-warn">{formatLatency(item.ageMs)}</span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                        <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
-                          {slowHttpSections.map((section) => (
-                            <div key={section.key} className="rounded-md border border-border bg-muted/10 px-2.5 py-2 text-xs">
-                              <div className="mb-1.5 flex items-center justify-between gap-2">
-                                <span className="font-medium">{section.title}</span>
-                                <span className="text-muted-foreground">{section.items.length} 个端点</span>
-                              </div>
-                              {section.items.length === 0 ? (
-                                <div className="rounded border border-dashed border-border px-2 py-2 text-muted-foreground">暂无样本。</div>
-                              ) : (
-                                <div className="space-y-1.5">
-                                  {section.items.slice(0, 5).map((item, index) => (
-                                    <div key={`${section.key}:${item.method}:${item.endpoint}`} className="rounded border border-border bg-background/60 px-2 py-1.5">
-                                      <div className="flex items-center gap-2">
-                                        <span className="w-5 text-right font-mono text-muted-foreground">#{index + 1}</span>
-                                        <span className={`rounded border px-1.5 py-0.5 ${requestKindTone(item.requestKind)}`}>{requestKindLabel(item.requestKind)}</span>
-                                        <span className="rounded border border-border px-1.5 py-0.5 font-mono">{item.method}</span>
-                                        <code className="min-w-0 flex-1 truncate font-mono" title={`${item.method} ${item.endpoint}`}>
-                                          {item.endpoint}
-                                        </code>
-                                        <span className="font-mono text-warn">{formatLatency(item.p95Ms)}</span>
-                                      </div>
-                                      <div className="mt-1 flex flex-wrap gap-2 text-muted-foreground">
-                                        <span>count {item.count}</span>
-                                        <span>avg {formatLatency(item.avgMs)}</span>
-                                        <span>max {formatLatency(item.maxMs)}</span>
-                                        {item.errorCount > 0 ? <span className="text-destructive">error {item.errorCount}</span> : null}
-                                        <span className="ml-auto font-mono">requestId {item.slowest.requestId}</span>
-                                      </div>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                ),
+                content: <RequestOverview />,
               },
             ]}
           />

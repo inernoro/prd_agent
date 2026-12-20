@@ -6,7 +6,9 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import struct
+import sys
 import subprocess
 import tempfile
 import threading
@@ -30,6 +32,9 @@ GIT_ENV = {'PATH': os.defpath, 'LANG': 'C.UTF-8', 'GIT_CONFIG_NOSYSTEM': '1', 'G
 class PrivatePublishCliTest(unittest.TestCase):
     def setUp(self):
         self.writes = []
+        self.reads = []
+        self.on_read = None
+        self.fail_writes = False
         self.cookies = []
         self.run = {'id': 'RUN-fixture', 'version': 9, 'commit': 'a' * 40, 'pullRequest': 42, 'cells': []}
         self.returned_slot = None
@@ -46,10 +51,13 @@ class PrivatePublishCliTest(unittest.TestCase):
             def log_message(self, *_args):
                 pass
 
-            def respond(self, status, data):
-                response = json.dumps(data).encode()
+            def respond(self, status, data, headers=None):
+                response = b'' if data is None else json.dumps(data).encode()
                 self.send_response(status)
-                self.send_header('Content-Type', 'application/json')
+                for name, value in (headers or {}).items():
+                    self.send_header(name, value)
+                if data is not None:
+                    self.send_header('Content-Type', 'application/json')
                 self.send_header('Content-Length', str(len(response)))
                 self.end_headers()
                 self.wfile.write(response)
@@ -57,6 +65,19 @@ class PrivatePublishCliTest(unittest.TestCase):
             def do_GET(self):
                 if urlsplit(self.path).path != API:
                     self.respond(404, {'error': 'fixture_route_missing'})
+                    return
+                query = parse_qs(urlsplit(self.path).query)
+                fixture.reads.append(query)
+                if fixture.on_read:
+                    reply = fixture.on_read(query)
+                    if reply is None:
+                        self.close_connection = True
+                    else:
+                        self.respond(*reply)
+                    return
+                if query.get('view') == ['records']:
+                    self.respond(200, {'projectId': PROJECT, 'designId': DESIGN, 'topics': [{'count': 1, 'latest': {
+                        'itemIds': ['A-02'], 'trace': {'owner': '实现', 'result': '待验收'}}}]})
                     return
                 self.respond(200, {'projectId': PROJECT, 'permissions': {'write': True, 'visual': fixture.can_record,
                                                                         'programRecheck': fixture.can_recheck},
@@ -69,6 +90,9 @@ class PrivatePublishCliTest(unittest.TestCase):
                 query = {key: values[0] for key, values in parse_qs(target.query).items()}
                 fixture.writes.append((target.path, self.headers['X-AI-Access-Key'],
                                        self.headers['Content-Type'], query, body))
+                if fixture.fail_writes:
+                    self.respond(503, {'error': 'busy'})
+                    return
                 fixture.cookies.append(self.headers['Cookie'])
                 reused = fixture.writes[-1] in fixture.writes[:-1]
                 project = PROJECT
@@ -100,7 +124,10 @@ class PrivatePublishCliTest(unittest.TestCase):
                         result.update(fixture.program_receipt)
                 elif target.path == f'{API}/feedback':
                     payload = json.loads(body)
-                    result = {'type': payload['type'], 'designId': DESIGN, 'id': payload['feedbackId'], 'version': 8}
+                    if payload['type'] == 'record.append':
+                        result = {'type': 'record.append', 'designId': DESIGN, 'id': 'REC-1', 'version': 9}
+                    else:
+                        result = {'type': payload['type'], 'designId': DESIGN, 'id': payload['feedbackId'], 'version': 8}
                 self.respond(200 if reused else 201, {'projectId': project, 'reused': reused, 'result': result})
 
         server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
@@ -276,6 +303,228 @@ class PrivatePublishCliTest(unittest.TestCase):
         code, output, stderr = self.invoke(*flags)
         self.assertNotEqual(code, 0, output or stderr)
         self.assertIn('回执', output or stderr)
+
+    def test_record_reads_one_topic_and_reuses_its_own_request_id(self):
+        code, result, err = self.invoke('records', DESIGN, '--topic', 'first')
+        self.assertEqual(code, 0, err)
+        topic = json.loads(result)['data']['topics'][0]
+        self.assertEqual(topic['count'], 1)
+        self.assertEqual(topic['latest']['trace'], {'owner': '实现', 'result': '待验收'})
+        fact = dict(request='cli-record', version=9, kind='回复', lead='仍缺图证', topic='first', goal='G',
+                    milestone='MS-1', round='RUN-fixture', parents=[], refs=[], itemIds=['A-02'])
+        file = self.repo / 'fact.json'
+        for bad in ({'trace': {'result': '通过'}}, {'owner': '成员'}, {'itemIds': []},
+                    {'itemIds': ['A-02', 'A-02']}, {'itemIds': 'A-02'}, {'kind': '举证'}):
+            file.write_text(json.dumps({**fact, **bad}))
+            code, _, _ = self.invoke('record-append', DESIGN, '--file', str(file))
+            self.assertNotEqual(code, 0)
+            self.assertFalse(self.writes)
+        file.write_text(json.dumps(fact))
+        for reused in (False, True):
+            code, result, err = self.invoke('record-append', DESIGN, '--file', str(file))
+            self.assertEqual(code, 0, err)
+            self.assertEqual(json.loads(result)['data']['reused'], reused)
+            self.assertEqual(json.loads(self.writes[-1][-1]), dict(type='record.append', designId=DESIGN,
+                                                                  requestId=fact['request'], fact=fact))
+
+    def test_feedback_reads_one_design_preserving_old_threads_and_versioned_replies(self):
+        feedback = [{'id': 'old', 'version': 3}, {'id': 'resolved', 'status': 'closed', 'version': 7},
+                    {'id': 'reply', 'version': 5, 'status': 'closed', 'replies': [{'revision': 9}]},
+                    {'id': 'attached', 'version': 6, 'status': 'closed', 'attachments': [{'version': 9}]}]
+        self.on_read = lambda _: (200, {'projectId': PROJECT, 'designs': [
+            {'id': DESIGN, 'versions': [{'version': 9}], 'feedback': feedback}]})
+        code, raw, _ = self.invoke('feedback', DESIGN, '--version', '9')
+        self.assertEqual(code, 0)
+        self.assertEqual([x['id'] for x in json.loads(raw)['data']['items']], ['old', 'reply', 'attached'])
+        self.assertEqual(self.reads, [{'designId': [DESIGN], 'view': ['content']}])
+
+    def test_read_distinguishes_an_empty_gateway_response_from_a_design_refusal(self):
+        for headers, data, count in [({}, None, 4), ({'X-CDS-Request-Id': 'abcdef12'}, None, 1),
+                                     ({'Retry-After': '25'}, None, 1), ({}, {'error': 'bad_project'}, 1),
+                                     ({}, '', 1)]:
+            with self.subTest(headers=headers, data=data):
+                self.reads.clear()
+                self.on_read = lambda _: (400, data, headers)
+                code, output, _ = self.invoke('control', DESIGN)
+                self.assertNotEqual(code, 0)
+                self.assertEqual(len(self.reads), count)
+                if count == 4:
+                    self.assertEqual(json.loads(output)['readFailure'], 'empty_response')
+        for action in [('control', DESIGN), ('delivery', DESIGN, '--version', '9')]:
+            self.reads.clear()
+            self.on_read = lambda _: (400, None) if len(self.reads) < 3 else (200, {
+                'projectId': PROJECT, 'items': [], 'designs': [{'id': DESIGN, 'projectId': PROJECT,
+                'versions': [{'version': 9, 'delivery': {'files': []}}]}]})
+            code, output, _ = self.invoke(*action)
+            self.assertEqual(code, 0, output)
+            self.assertEqual(len(self.reads), 3)
+
+    def test_handoff_only_retries_transient_reads_once(self):
+        for status, expected in [(503, 2), (401, 1), (403, 1), (409, 1), (429, 1)]:
+            with self.subTest(status=status):
+                self.reads.clear()
+                self.on_read = lambda _: (status, {'error': 'fixture'})
+                code, _, _ = self.invoke('control', DESIGN)
+                self.assertNotEqual(code, 0)
+                self.assertEqual(len(self.reads), expected)
+        self.reads.clear()
+        self.on_read = lambda _: (503, {}, {'Retry-After': '10'})
+        self.assertNotEqual(self.invoke('control', DESIGN)[0], 0)
+        self.assertEqual(len(self.reads), 1)
+        self.reads.clear()
+        self.on_read = lambda _: None if len(self.reads) == 1 else (200, {'projectId': PROJECT, 'items': []})
+        self.assertEqual(self.invoke('control', DESIGN)[0], 0)
+        self.assertEqual(len(self.reads), 2)
+        self.fail_writes = True
+        code, _, _ = self.invoke('feedback-reply', DESIGN, '--feedback-id', 'FDB-1', '--body', '核对中')
+        self.assertNotEqual(code, 0)
+        self.assertEqual(len(self.writes), 1)
+
+    def watch(self, command='check', *args):
+        private = self.repo / '.cds'
+        (private / 'watch').mkdir(parents=True, exist_ok=True)
+        (private / 'credentials.json').write_text(json.dumps(
+            dict(host=self.env['CDS_HOST'], projectId=PROJECT, projectKey=KEY)))
+        return subprocess.run([shutil.which('node'), str(CLI.parents[1] / 'scripts/design/watch.mjs'), command,
+                               '--side', 'impl', '--feedback', 'FDB-1', '--design', DESIGN, *args],
+                              cwd=self.repo, env={**GIT_ENV, 'PYTHON': sys.executable}, timeout=15,
+                              capture_output=True, text=True)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required for watch.mjs')
+    def test_watch_restarts_at_assignment_after_blank_feedback_without_replaying_writes(self):
+        file = self.repo / '.cds' / 'watch' / (DESIGN + '.json')
+        claimed = json.dumps(dict(feedback='FDB-2', claim=dict(at='2099-01-01T00:00:00Z', expectMs=60000)))
+        other = dict(id='design', kind='design-agent')
+        thread = dict(id='FDB-1', status='responded')
+        control = dict(id='CTL-new', holder=other, feedbackId=thread['id'])
+
+        def reply(query):
+            if query['view'] != ['control']:
+                file.write_text(claimed)
+                return 400, None
+            row = dict(designId=DESIGN, mine=False, state='idle')
+            actor = dict(id='impl', kind='impl-agent')
+            summary = dict(designId=DESIGN, actor=actor, action='unassigned', threads=[thread])
+            if len(self.reads) > 1:
+                row.update(state='waiting', control=control)
+                summary.update(action='wait', controlId=control['id'], feedbackId=thread['id'], holder=other)
+            return 200, dict(projectId=PROJECT, actorId=actor['id'], items=[row], continuation=summary)
+
+        self.on_read = reply
+        run = self.watch()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        result = json.loads(run.stdout)
+        self.assertEqual((result['action'], result['controlId']), ('wait', 'CTL-new'))
+        self.assertEqual([query['view'][0] for query in self.reads], ['control'] + ['content'] * 4 + ['control'])
+        self.assertEqual(file.read_text(), claimed)
+        self.assertEqual(self.writes, [])
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required for watch.mjs')
+    def test_watch_does_not_mix_two_workspaces_across_a_blank_reply(self):
+        def reply(query):
+            if query['view'] != ['control']:
+                return 400, None
+            actor = dict(id='impl' if len(self.reads) == 1 else 'replaced', kind='impl-agent')
+            return 200, dict(projectId=PROJECT, actorId=actor['id'], items=[dict(designId=DESIGN, state='idle')],
+                             continuation=dict(designId=DESIGN, actor=actor, action='unassigned'))
+
+        self.on_read = reply
+        run = self.watch()
+        self.assertEqual(run.returncode, 4)
+        self.assertIn('身份已变化', run.stderr)
+        self.assertEqual(len(self.reads), 6)
+        self.assertFalse(run.stdout)
+        self.assertEqual(self.writes, [])
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required for watch.mjs')
+    def test_watch_bounds_read_recovery_and_never_discloses_server_text(self):
+        for status, body, headers, expected, safe_reason in [
+                (400, None, {}, 8, '空白 HTTP 400'),
+                (400, None, {'Retry-After': '20'}, 1, '未能核实'),
+                (403, {'message': KEY}, {}, 1, '拒绝读取'),
+                (404, {'message': KEY}, {}, 1, '未找到'),
+                (429, {'message': KEY}, {}, 1, '未能核实')]:
+            with self.subTest(status=status, expected=expected):
+                self.reads.clear()
+                self.on_read = lambda _: (status, body, headers)
+                run = self.watch()
+                self.assertEqual(run.returncode, 4)
+                self.assertEqual(len(self.reads), expected)
+                self.assertFalse(run.stdout)
+                self.assertIn(safe_reason, run.stderr)
+                self.assertIn(f'HTTP {status}', run.stderr)
+                self.assertNotIn(KEY, run.stderr)
+                self.assertEqual(self.writes, [])
+        self.reads.clear()
+        self.on_read = lambda _: (400, None)
+        self.assertEqual(self.watch('pickup', '--expect', '1h').returncode, 4)
+        self.assertEqual(len(self.reads), 4)
+        self.assertEqual(self.writes, [])
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required for watch.mjs')
+    def test_handoff_watch_preserves_concurrent_claim_and_reads_no_unrelated_threads(self):
+        actor = {'id': 'impl', 'kind': 'impl-agent'}
+        other = {'id': 'design', 'kind': 'design-agent'}
+        thread = {'id': 'FDB-1', 'status': 'responded', 'replies': [], 'author': other}
+        ctl = {'id': 'CTL-1', 'holder': other, 'feedbackId': thread['id']}
+        current = {'designId': DESIGN, 'mine': False, 'state': 'waiting', 'control': ctl}
+        continuation = dict(designId=DESIGN, actor=actor, controlId=ctl['id'], feedbackId=thread['id'],
+                            holder=other, action='wait', targetVersion=9, threads=[thread])
+        file = self.repo / '.cds' / 'watch' / (DESIGN + '.json')
+        newer = json.dumps({'feedback': 'FDB-2', 'claim': {'at': '2099-01-01T00:00:00Z', 'expectMs': 60000}})
+
+        def reply(query):
+            if query.get('view') == ['control']:
+                file.write_text(newer)
+                if len(self.reads) == 1:
+                    return 503, {'error': 'service_starting'}
+                return 200, dict(projectId=PROJECT, actorId='impl', items=[current], continuation=continuation)
+            return 200, dict(projectId=PROJECT, designs=[dict(id=DESIGN, feedback=[thread])])
+
+        self.on_read = reply
+        run = self.watch()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout)['action'], 'wait')
+        self.assertEqual(file.read_text(), newer)
+        self.assertEqual(self.reads, [{'designId': [DESIGN], 'view': ['control']}] * 2)
+        self.assertEqual(self.writes, [])
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required for watch.mjs')
+    def test_handoff_legacy_check_rechecks_assignment_and_skip_keeps_newer_progress(self):
+        actor = dict(id='impl', kind='impl-agent')
+        other = dict(id='design', kind='design-agent')
+        thread = dict(id='FDB-1', status='open', replies=[
+            dict(author=other, at='2026-12-01T10:00:00Z', body='下一手：实现方')])
+        file = self.repo / '.cds' / 'watch' / (DESIGN + '.json')
+        newer = json.dumps({'feedback': 'FDB-2', 'claim': {'at': '2099-01-01T00:00:00Z', 'expectMs': 60000}})
+        change = 'assigned'
+
+        def reply(query):
+            if query['view'] == ['control']:
+                row = dict(designId=DESIGN, mine=False, state='idle')
+                summary = dict(designId=DESIGN, actor=actor, action='unassigned', threads=[thread])
+                if change == 'assigned' and len(self.reads) > 1:
+                    row.update(state='waiting', control=dict(id='CTL-new', holder=other, feedbackId='FDB-1'))
+                    summary.update(action='wait', controlId='CTL-new', holder=other, feedbackId='FDB-1')
+                return 200, dict(projectId=PROJECT, actorId='impl', items=[row], continuation=summary)
+            if change == 'claim':
+                file.write_text(newer)
+            return 200, dict(projectId=PROJECT, designs=[dict(id=DESIGN, feedback=[thread])])
+
+        self.on_read = reply
+        self.assertEqual(json.loads(self.watch().stdout)['action'], 'wait')
+        change = 'claim'
+        self.assertEqual(json.loads(self.watch().stdout)['action'], 'busy')
+        self.assertEqual(file.read_text(), newer)
+        file.unlink()
+        change = None
+        self.assertEqual(json.loads(self.watch().stdout)['action'], 'act')
+        self.assertTrue(json.loads(self.watch('release', '--skip').stdout)['skipped'])
+        self.assertEqual(json.loads(self.watch().stdout)['action'], 'wait')
+        change = 'claim'
+        self.assertEqual(self.watch('release', '--skip').returncode, 3)
+        self.assertEqual(file.read_text(), newer)
+        self.assertEqual(self.writes, [])
 
     def test_supplement_uses_the_feedback_reply_endpoint(self):
         body = '## 诉求\n\n回复入口增加补写。\n\n## 怎么算解决\n\n关闭后仍保留往来。'

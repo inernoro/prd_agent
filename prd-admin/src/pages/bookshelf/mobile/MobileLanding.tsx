@@ -102,7 +102,7 @@ export function MobileLanding({
         <Eyebrow color="var(--accent-fg-emerald)">
           公共藏书阁 · {VOLUMES.length} 卷 {ALL_BOOKS.length} 本
         </Eyebrow>
-        <h1 style={{ margin: '8px 0 0', ...asStyle(AS_TYPE.heroTitleStrong) }}>
+        <h1 style={{ margin: '8px 0 0', ...asStyle(AS_TYPE.heroTitleStrong), fontSize: 'min(9.5vw, 34px)', textWrap: 'balance' }}>
           看到我，算你有福了
         </h1>
         <p style={{ margin: '10px 0 0', ...asStyle(AS_TYPE.heroSubtitle), lineHeight: 1.4, color: 'var(--text-secondary)', textWrap: 'pretty' }}>

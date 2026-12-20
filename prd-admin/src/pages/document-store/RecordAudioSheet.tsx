@@ -1,14 +1,16 @@
+import './recording-deck.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import * as Modal from '@radix-ui/react-dialog';
 import {
-  AlertTriangle, BookText, Check, ChevronDown, ChevronUp, Clock3, CloudUpload, FileCheck2, FileUp,
-  HardDrive, Lock, Mic, MoreHorizontal, Pause, Play, ShieldCheck, Square, Upload, WifiOff, X,
+  AlertTriangle, BookOpen, Bookmark, Check, ChevronDown, ChevronRight, CloudUpload, FileCheck2,
+  FileUp, Lock, Mic, MoreHorizontal, Pause, Play, ShieldCheck, Square, X,
 } from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
+import { Dialog } from '@/components/ui/Dialog';
+import { RecordingTranscript, recordingTime as formatElapsed } from './RecordingTranscript';
 import { motion } from 'motion/react';
 import { Button } from '@/components/design/Button';
 import { MapSpinner } from '@/components/ui/VideoLoader';
-import { useIsMobile } from '@/hooks/useBreakpoint';
+import { useBreakpoint } from '@/hooks/useBreakpoint';
 import {
   appendRecordingUploadChunk,
   cancelRecordingUpload,
@@ -27,26 +29,30 @@ import {
   vaultUpdateSessionStore,
 } from './recordingVault';
 import { recordingExtension, selectRecordingMimeType } from './recordingMedia';
+import {
+  flushRecording, keepRecordingScreenAwake, RecordingInputWatch, RecordingUploadBuffer,
+  type RecordingInputIssue,
+} from './recordingContinuity';
+import { createRecordingClock } from './recordingDuration';
 import { describeMicHealth } from './recordingCompletionView';
 import {
   advanceLiveSentenceLog,
   describeCaptureChips,
-  isUploadKeepingUp,
+  matchesRecordingMark,
+  recordingSyncSummary,
+  toggleRecordingMark,
   describeLiveTranscriptTitle,
-  capturedUploadPercent,
   describeRetryCountdown,
   formatCapturedSize,
-  type CaptureChipIcon,
-  type CaptureChipTone,
+  type RecordingMark,
   type LiveSentence,
 } from './recordingCaptureView';
-import '@/styles/recording-design-palette.css';
 import { useAuthStore } from '@/stores/authStore';
 import {
   LiveTranscriptionSocket,
   bufferPendingLivePcm,
   reduceLiveTranscriptionView,
-  startLivePcmCapture,
+  prepareLivePcmCapture,
   type LivePcmCaptureController,
   type LiveTranscriptionState,
 } from './liveTranscription';
@@ -61,7 +67,7 @@ import {
  * 浏览器不支持、或用户手头已有录音文件时，仍保留「上传音频文件」双通道兜底
  * （zero-friction-input：不确定就两个都给）。
  *
- * 移动端为底部弹层，桌面端为右侧抽屉（与 TranscribeFlowDrawer 同一形制）。
+ * 手机全屏，桌面磁带与原文并排。
  */
 export type RecordAudioSheetProps = {
   /** 当前知识库：保险箱会话记录归属库，恢复时只在同库提示（避免笔记落错库） */
@@ -91,7 +97,6 @@ type RecState = 'requesting' | 'recording' | 'paused' | 'finalizing' | 'unavaila
 
 /** 后端单文件上限 20MB；录到接近上限时自动收尾，避免上传被拒 */
 const MAX_BYTES = 19 * 1024 * 1024;
-const TRANSPORT_CHUNK_BYTES = 512 * 1024;
 const MAX_UNCERTAIN_COMPLETION_ATTEMPTS = 32;
 const MAX_SERVER_OWNED_COMPLETION_ATTEMPTS = 24;
 const MAX_FOREGROUND_COMPLETION_WAIT_MS = 45_000;
@@ -100,12 +105,6 @@ function buildFileName(ext: string): string {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, '0');
   return `录音 ${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}-${p(d.getMinutes())}${ext}`;
-}
-
-function formatElapsed(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
 export function canDiscardRecording(finalizationLocked: boolean): boolean {
@@ -210,32 +209,24 @@ export function enqueueRecordingDestinationChange(
   });
 }
 
-/** 凭据胶囊的四档色：全部走 token，浅深两档各自成立（admin-dual-theme 那条棘轮）。 */
-const CAPTURE_CHIP_TONE: Record<CaptureChipTone, { bg: string; fg: string }> = {
-  success: { bg: 'var(--semantic-success-soft)', fg: 'var(--semantic-success-text)' },
-  info: { bg: 'var(--semantic-info-soft)', fg: 'var(--semantic-info-text)' },
-  warning: { bg: 'var(--semantic-warning-soft)', fg: 'var(--semantic-warning-text)' },
-  neutral: { bg: 'var(--bg-elevated)', fg: 'var(--text-muted)' },
-};
+// 固定插画独立于电平与计时，避免每秒重新生成松林。
+const trees = Array.from({ length: 58 }, (_, index) => {
+  const x = index * 6;
+  const height = 37 * (Math.abs(x - 170) / 170) ** 3 + 10 + Math.sin(index * 61) * 9;
+  return <use key={index} href="#recorder-pine" transform={`translate(${x} ${150 - height}) scale(${height / 37})`} />;
+});
 
-const CAPTURE_CHIP_ICON: Record<CaptureChipIcon, LucideIcon> = {
-  shield: ShieldCheck,
-  drive: HardDrive,
-  upload: CloudUpload,
-  check: Check,
-  clock: Clock3,
-};
-
-/** 最新那句话尾巴上的光标：稿面用它表示「这句还在长」。 */
-function LiveCaret() {
+function TapeLandscape() {
   return (
-    <motion.span
-      aria-hidden
-      className="ml-0.5 inline-block h-[0.95em] w-[2px] translate-y-[2px] rounded-[1px]"
-      style={{ background: 'var(--accent-fg-info)' }}
-      animate={{ opacity: [1, 0.1, 1] }}
-      transition={{ duration: 1.1, repeat: Infinity }}
-    />
+    <svg className="scene" viewBox="0 0 340 148" preserveAspectRatio="none" fill="none">
+      <circle cx="247" cy="31" r="10" fill="#eac182" opacity=".86"/>
+      <path d="M0 56L22 65 50 50 65 59 89 50 120 75 174 56 197 62 205 42 210 43 225 29 232 34 239 37 252 33 263 37 277 32 305 60 323 42 340 50V148H0Z" fill="#80947d" opacity=".7"/>
+      <path d="M0 79L26 69 63 89 90 80 180 91 234 83 286 110 311 78 340 73V148H0Z" fill="#536e5c"/>
+      <path d="M0 82Q75 132 157 112T291 104L340 87V148H0Z" fill="#365346"/>
+      <path d="M0 110L30 116 84 131 208 135 285 122 340 108V148H0" fill="#213931"/>
+      <defs><path id="recorder-pine" d="M0 0l-2 9 1-1-3 8 2-1-4 9 4-1-6 11 7-2v5h2v-5l7 2-6-11 4 1-4-9 2 1-3-8 1 1Z"/></defs>
+      <g fill="#1b3028">{trees}</g>
+    </svg>
   );
 }
 
@@ -251,10 +242,12 @@ export function RecordAudioSheet({
   onServerCompletionDeferred,
   onPickFile,
 }: RecordAudioSheetProps) {
-  const isMobile = useIsMobile();
+  const stacked = useBreakpoint().width < 960;
   const [state, setState] = useState<RecState>('requesting');
   const [unavailableReason, setUnavailableReason] = useState('');
-  const [elapsed, setElapsed] = useState(0);
+  const [activeSeconds, setActiveSeconds] = useState(0);
+  const [audioMs, setAudioMs] = useState<number | null>(null);
+  const elapsed = audioMs === null ? activeSeconds : Math.floor(audioMs / 1000);
   const [finalizingSeconds, setFinalizingSeconds] = useState(0);
   const [finalizationStage, setFinalizationStage] = useState<1 | 2 | 3>(1);
   const [targetStoreId, setTargetStoreId] = useState(storeId ?? '');
@@ -266,7 +259,9 @@ export function RecordAudioSheet({
    * 而分片其实只在内存里，刷新或关页就没了（Codex P1）。
    */
   const [vaultPersisted, setVaultPersisted] = useState(true);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const vaultMetadataFailed = useRef(false);
+  const [panel, setPanel] = useState<'more' | 'status' | 'discard' | 'pick' | 'finish' | null>(null);
+  const [marks, setMarks] = useState<RecordingMark[]>([]);
   /** 这次录音将来的名字（录音 YYYY-MM-DD HH-mm）：顶栏归属那一行的第二段 */
   const [recordingName, setRecordingName] = useState('');
   const [liveSentences, setLiveSentences] = useState<LiveSentence[]>([]);
@@ -283,7 +278,6 @@ export function RecordAudioSheet({
   const [liveTranscript, setLiveTranscript] = useState('');
   const [liveTranscriptExpanded, setLiveTranscriptExpanded] = useState(false);
   const liveTranscriptValueRef = useRef('');
-  const liveTranscriptScrollRef = useRef<HTMLParagraphElement | null>(null);
   const [liveTranscriptState, setLiveTranscriptState] = useState<LiveTranscriptionState>('connecting');
   const [liveTranscriptMessage, setLiveTranscriptMessage] = useState('正在连接实时转写');
   const [changingDestination, setChangingDestination] = useState(false);
@@ -294,7 +288,6 @@ export function RecordAudioSheet({
   const targetStoreIdRef = useRef(targetStoreId);
   targetStoreIdRef.current = targetStoreId;
   // 静音守卫：整段峰值电平过低时，完成前先确认（避免上传一段空录音）
-  const [confirmSilent, setConfirmSilent] = useState(false);
   const peakLevelRef = useRef(0);
   // 本机保险箱会话：分片实时落 IndexedDB，云端归档可用前不删（断网/崩溃可恢复）
   const vaultIdRef = useRef(`rec-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
@@ -322,20 +315,10 @@ export function RecordAudioSheet({
   // IndexedDB 写入也必须串行并在完成录音前收口。否则结果页可能先于最后一个
   // 分片落盘读取保险箱，表现为同一条录音偶发没有播放按钮。
   const vaultWriteQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const uploadChunkIndexRef = useRef(0);
+  const uploadBufferRef = useRef(new RecordingUploadBuffer());
   const liveUploadFailedRef = useRef(false);
   const liveTranscriptionRef = useRef<LiveTranscriptionSocket | null>(null);
 
-  useEffect(() => {
-    const container = liveTranscriptScrollRef.current;
-    if (!container) return;
-    // 展开态同样贴底：稿面 cap-A3 里带光标的那句（正在转写的）就在列表最后一条，
-    // 停在顶部的话，用户点开「展开全部」看到的是开头，正在说的那句反而不在视野里。
-    container.scrollTop = container.scrollHeight;
-    // 降级态一翻，卡内多出/收起骨架条与安抚行，可视区高度跟着变——不重新贴底的话
-    // 视窗停在旧位置，最新那句被卷到下面看不见。（这里列的是 liveView 的两个来源，
-    // 而不是 liveView 本身：那个派生值在本文件下方才声明，写进依赖数组会撞 TDZ。）
-  }, [liveSentences, liveTranscriptExpanded, liveTranscriptState, liveRetryAt]);
   const pendingLivePcmRef = useRef<Int16Array[]>([]);
   const livePcmCompleteRef = useRef(true);
   const liveCaptureRef = useRef<LivePcmCaptureController | null>(null);
@@ -345,7 +328,16 @@ export function RecordAudioSheet({
   const finalizationLockedRef = useRef(false);
   // 完成/取消/组件卸载 的意图标记：onstop 回调按它决定产出 File / 删保险箱 / 保留保险箱。
   // abandon = 录音中组件被卸载（如 SPA 路由跳走）：保留保险箱数据，下次进页可恢复。
-  const finishModeRef = useRef<'complete' | 'discard' | 'abandon'>('discard');
+  const finishModeRef = useRef<'recording' | 'complete' | 'discard' | 'abandon'>('recording');
+  // 系统终止轨道也会触发 stop。收齐最后一片再交给用户决定保存或放弃。
+  const stoppedActionRef = useRef<(() => void) | null>(null);
+  const [interrupted, setInterrupted] = useState(false);
+  const [micMuted, setMicMuted] = useState(false);
+  const [returned, setReturned] = useState(false);
+  const [inputIssue, setInputIssue] = useState<RecordingInputIssue | null>(null);
+  const [offline, setOffline] = useState(!navigator.onLine);
+  const [waitingForNetwork, setWaitingForNetwork] = useState(false);
+  const resumeSavingRef = useRef<(() => void) | null>(null);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
   const onUploadedRef = useRef(onUploaded);
@@ -394,9 +386,25 @@ export function RecordAudioSheet({
     for (const pcm of pendingLivePcmRef.current.splice(0)) socket.send(pcm);
   }, []);
 
+  // 隐藏时录音与实时 PCM 可能被系统分别挂起，不能用半段实时原文覆盖完整音频。
+  const deferToFullRecording = useCallback(() => {
+    if (!livePcmCompleteRef.current) return;
+    livePcmCompleteRef.current = false;
+    // 已决定用完整录音转写，停止后台 PCM 消息，保留独立的 MediaRecorder 和电平检测。
+    liveCaptureEnabledRef.current = false;
+    liveCaptureRef.current?.stop();
+    liveCaptureRef.current = null;
+    pendingLivePcmRef.current = [];
+    liveTranscriptionRef.current?.close();
+    liveTranscriptionRef.current = null;
+    setLiveTranscriptState('degraded');
+    setDegradedAtSec(prev => prev ?? elapsedRef.current);
+    setLiveTranscriptMessage('结束后将根据完整录音转写');
+  }, []);
+
   const ensureUploadSession = useCallback(async (): Promise<string | null> => {
     if (uploadSessionIdRef.current) return uploadSessionIdRef.current;
-    if (liveUploadFailedRef.current) return null;
+    if (!navigator.onLine || liveUploadFailedRef.current) return null;
     if (uploadSessionPromiseRef.current) return await uploadSessionPromiseRef.current;
     const destination = targetStoreIdRef.current || storeId;
     if (!destination || !fileNameRef.current) return null;
@@ -424,7 +432,9 @@ export function RecordAudioSheet({
         }
         uploadSessionIdRef.current = res.data.sessionId;
         setLiveProtection('active');
-        connectLiveTranscription(res.data.sessionId);
+        if (finishModeRef.current === 'recording' && livePcmCompleteRef.current) {
+          connectLiveTranscription(res.data.sessionId);
+        }
         return res.data.sessionId;
       })
       .catch(() => {
@@ -438,31 +448,38 @@ export function RecordAudioSheet({
     return await uploadSessionPromiseRef.current;
   }, [connectLiveTranscription, storeId]);
 
-  const uploadLiveChunk = useCallback(async (blob: Blob) => {
-    const sessionId = await ensureUploadSession();
-    if (!sessionId || liveUploadFailedRef.current) return;
-    for (let offset = 0; offset < blob.size; offset += TRANSPORT_CHUNK_BYTES) {
-      const part = blob.slice(offset, Math.min(blob.size, offset + TRANSPORT_CHUNK_BYTES), blob.type);
-      const index = uploadChunkIndexRef.current;
-      const res = await appendRecordingUploadChunk(sessionId, index, part);
-      if (!res.success) {
-        liveUploadFailedRef.current = true;
-        setLiveProtection('local');
-        return;
-      }
-      uploadChunkIndexRef.current = res.data.nextChunkIndex;
-      setProtectedBytes(res.data.uploadedBytes);
+  const flushUpload = useCallback(async (retry = false) => {
+    const buffer = uploadBufferRef.current;
+    if (!buffer.hasPending || finishModeRef.current === 'discard' || finishModeRef.current === 'abandon') return;
+    if (retry && navigator.onLine && liveUploadFailedRef.current) {
+      liveUploadFailedRef.current = false;
+      // 建会话失败的 Promise 不能一直缓存。已建立的会话仍按原序号重试。
+      if (!uploadSessionIdRef.current) uploadSessionPromiseRef.current = null;
     }
+    if (liveUploadFailedRef.current) return;
+    const sessionId = await ensureUploadSession();
+    const confirmed = sessionId && await buffer.drain(async (index, part) => {
+      if (!navigator.onLine) return null;
+      const res = await appendRecordingUploadChunk(sessionId, index, part);
+      return res.success ? res.data : null;
+    }, setProtectedBytes).catch(() => false);
+    liveUploadFailedRef.current = !confirmed;
+    setLiveProtection(confirmed ? 'active' : 'local');
   }, [ensureUploadSession]);
 
-  const queueLiveChunk = useCallback((blob: Blob) => {
+  const uploadLiveChunk = useCallback(async (blob: Blob) => {
+    uploadBufferRef.current.append(blob);
+    await flushUpload();
+  }, [flushUpload]);
+
+  const queueLiveChunk = useCallback((blob?: Blob) => {
     uploadQueueRef.current = uploadQueueRef.current.then(
-      () => uploadLiveChunk(blob),
+      () => blob ? uploadLiveChunk(blob) : flushUpload(true),
     ).catch(() => {
       liveUploadFailedRef.current = true;
       setLiveProtection('local');
     });
-  }, [uploadLiveChunk]);
+  }, [flushUpload, uploadLiveChunk]);
 
   const changeDestination = useCallback(async (nextStoreId: string) => {
     if (changingDestinationRef.current) return;
@@ -480,8 +497,11 @@ export function RecordAudioSheet({
       .then(() => vaultUpdateSessionStore(vaultIdRef.current, nextStoreId))
       // 与另外两个 vault 写一样读返回值：改不动归属库时分片留在旧库下，
       // 「已保护」这句就成了假话，凭据要跟着降级
-      .then((ok) => { if (!ok) setVaultPersisted(false); })
-      .catch(() => { setVaultPersisted(false); });
+      .catch(() => false)
+      .then((ok) => {
+        vaultMetadataFailed.current = !ok;
+        if (!ok) setVaultPersisted(false);
+      });
 
     // 已开始实时保护时，切库会重新建立会话，并把内存中的既有分片顺序补传到新库。
     // 这样用户不必在录音前做选择，也不会出现 UI 显示新库而文件实际留在旧库。
@@ -501,12 +521,9 @@ export function RecordAudioSheet({
            */
           uploadSessionEpochRef.current += 1;
           const previousSessionId = uploadSessionIdRef.current;
-          liveTranscriptionRef.current?.close();
-          liveTranscriptionRef.current = null;
           // 已说出的 PCM 无法重放到新会话。新知识库只保留完整的 MediaRecorder 分片，
           // 并在结束后做全文件校准，禁止把切换后的尾段误标为完整实时原文。
-          livePcmCompleteRef.current = false;
-          pendingLivePcmRef.current = [];
+          deferToFullRecording();
           setLiveTranscript('');
           liveTranscriptValueRef.current = '';
           setLiveTranscriptState('degraded');
@@ -514,7 +531,7 @@ export function RecordAudioSheet({
           if (previousSessionId) await cancelRecordingUpload(previousSessionId).catch(() => null);
           uploadSessionIdRef.current = null;
           uploadSessionPromiseRef.current = null;
-          uploadChunkIndexRef.current = 0;
+          uploadBufferRef.current = new RecordingUploadBuffer();
           liveUploadFailedRef.current = false;
           setProtectedBytes(0);
           setLiveProtection('pending');
@@ -529,7 +546,7 @@ export function RecordAudioSheet({
       changingDestinationRef.current = false;
       setChangingDestination(false);
     }
-  }, [uploadLiveChunk]);
+  }, [deferToFullRecording, uploadLiveChunk]);
 
   useEffect(() => {
     void listDocumentStoresWithPreview(1, 200, { scope: 'mine' }).then((res) => {
@@ -561,9 +578,10 @@ export function RecordAudioSheet({
     liveTranscriptionRef.current = null;
     pendingLivePcmRef.current = [];
     // 录音进行中被卸载（SPA 路由跳走等）：标记 abandon —— 停轨会触发 onstop，
-    // 不能让默认的 discard 把保险箱数据删掉（那是断网/忘关场景唯一的恢复来源）
-    if (finishModeRef.current === 'discard' && recorderRef.current && recorderRef.current.state !== 'inactive') {
+    // 保留保险箱，等待联网时离开也交给下次进库恢复
+    if (finishModeRef.current === 'recording' || resumeSavingRef.current) {
       finishModeRef.current = 'abandon';
+      resumeSavingRef.current?.();
     }
     streamRef.current?.getTracks().forEach(t => t.stop());
     streamRef.current = null;
@@ -572,6 +590,7 @@ export function RecordAudioSheet({
   }, []);
 
   const stopRecorder = useCallback((mode: 'complete' | 'discard') => {
+    if (finishModeRef.current !== 'recording') return;
     if (mode === 'discard' && !canDiscardRecording(finalizationLockedRef.current)) return;
     // 完成意图一旦被接受就同步锁定，不能等异步 onstop 才加锁；否则用户在
     // recorder.stop() 与 onstop 之间点击关闭，仍可能把完整录音改写为 discard。
@@ -600,12 +619,16 @@ export function RecordAudioSheet({
     }
     const rec = recorderRef.current;
     if (rec && rec.state !== 'inactive') rec.stop();
-    else if (mode === 'discard') onClose();
+    else if (stoppedActionRef.current) stoppedActionRef.current();
+    // inactive 到 stop 事件之间仍可能有最后一片，不能提前完成。
+    else if ((!rec || stateRef.current === 'unavailable') && mode === 'discard') onClose();
   }, [onClose]);
 
   // 打开即请求麦克风并开始录音（快启动：不让用户再点一次「开始」）
   useEffect(() => {
     let disposed = false;
+    finishModeRef.current = 'recording';
+    const events = new AbortController();
     (async () => {
       if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
         setUnavailableReason('当前浏览器不支持录音');
@@ -613,7 +636,16 @@ export function RecordAudioSheet({
         return;
       }
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const mic = navigator.mediaDevices.getUserMedia({ audio: true });
+        const AudioCtx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        let attachPcm: ReturnType<typeof prepareLivePcmCapture> | undefined;
+        try {
+          if (AudioCtx) {
+            audioCtxRef.current = new AudioCtx();
+            attachPcm = prepareLivePcmCapture(audioCtxRef.current);
+          }
+        } catch { /* 电平和实时转写不可用时，仍保留独立录音。 */ }
+        const stream = await mic;
         if (disposed) { stream.getTracks().forEach(t => t.stop()); return; }
         streamRef.current = stream;
 
@@ -642,21 +674,55 @@ export function RecordAudioSheet({
           // 用路由那个 storeId 会把分片存到他没选的库下，恢复弹窗按库过滤，
           // 于是在他选的那一档里看不到（与下面切库那处同一个口径）
           targetStoreIdRef.current || storeId,
-        ).then((ok) => { if (!ok) setVaultPersisted(false); }).catch(() => { setVaultPersisted(false); });
+        ).catch(() => false).then((ok) => {
+          vaultMetadataFailed.current = !ok;
+          if (!ok) setVaultPersisted(false);
+        });
+        // 只追加连续的前缀。离线时浏览器可能暂时无法读取 Blob，保留失败位置，
+        // 新分片和联网事件都从这里继续，避免草稿缺了中段却仍可正常打开。
+        let persistedCount = 0;
+        const persistPending = () => {
+          const end = chunksRef.current.length;
+          const captured = bytesRef.current;
+          vaultWriteQueueRef.current = vaultWriteQueueRef.current.then(async () => {
+            while (persistedCount < end) {
+              const ok = await vaultAppendChunk(vaultIdRef.current, chunksRef.current[persistedCount]);
+              if (!ok) setVaultPersisted(false);
+              if (!ok) return;
+              persistedCount++;
+            }
+            if (!vaultMetadataFailed.current) setVaultPersisted(true);
+          }).catch(() => setVaultPersisted(false)).then(() => setLocalBytes(captured));
+        };
         void ensureUploadSession();
+        const track = stream.getAudioTracks()[0];
+        const input = new RecordingInputWatch();
+        let backgrounded = false;
+        // 独立串行读，不阻塞保险箱写入、补传或收尾。只按完整的音频包走秒。
+        let clock = createRecordingClock(rec.mimeType || mime);
+        if (clock) setAudioMs(0);
+        let measurements = Promise.resolve();
         rec.ondataavailable = (e) => {
           if (e.data.size > 0) {
             chunksRef.current.push(e.data);
             bytesRef.current += e.data.size;
-            setLocalBytes(bytesRef.current);
-            // 分片实时落本机保险箱：崩溃/断网/忘关都不丢已录内容
-            vaultWriteQueueRef.current = vaultWriteQueueRef.current
-              .then(() => vaultAppendChunk(vaultIdRef.current, e.data))
-              // 写失败不抛、只返回 false（录制不能因此中断），所以这里**读返回值**：
-              // 凭据要跟着降级，否则界面在替一件没发生的事作保
-              .then((ok) => { if (!ok) setVaultPersisted(false); })
-              .catch(() => { setVaultPersisted(false); });
+            persistPending();
             queueLiveChunk(e.data);
+            const at = performance.now();
+            const usable = !backgrounded && rec.state === 'recording' && track.readyState === 'live' && !track.muted && track.enabled;
+            if (clock) {
+              measurements = measurements.then(async () => {
+                if (disposed) return;
+                const ms = clock ? clock.append(new Uint8Array(await e.data.arrayBuffer())) : null;
+                input.received(at, ms, usable);
+                if (ms === null) clock = null;
+                if (!disposed) setAudioMs(ms);
+              }).catch(() => {
+                clock = null;
+                input.received(at, null, usable);
+                if (!disposed) setAudioMs(null);
+              });
+            } else input.received(at, null, usable);
             // 接近后端 20MB 上限：自动收尾并直接进转录，不让录音白费
             if (bytesRef.current >= MAX_BYTES && rec.state !== 'inactive') {
               // 与用户点击完成共用同一条收尾路径，先 flush 不足一百毫秒的 PCM
@@ -665,12 +731,12 @@ export function RecordAudioSheet({
             }
           }
         };
-        rec.onstop = async () => {
+        const settle = async () => {
           if (finishModeRef.current === 'complete' && chunksRef.current.length > 0) {
             setFinalizationStage(2);
             await liveTranscriptionRef.current?.finish();
             const liveSessionId = uploadSessionIdRef.current;
-            if (liveSessionId) {
+            if (liveSessionId && livePcmCompleteRef.current && navigator.onLine) {
               // upstream final 先到浏览器，MAP 随后才把最终原文写入会话。
               // 完成音频条目前短轮询确认持久化，避免极小竞态让已成功实时转写又跑一遍批处理。
               for (let attempt = 0; attempt < 10; attempt++) {
@@ -681,11 +747,24 @@ export function RecordAudioSheet({
                 await new Promise((resolve) => window.setTimeout(resolve, 200));
               }
             }
-            await uploadQueueRef.current;
+            await vaultWriteQueueRef.current;
+            // 离线结束时先停麦、落盘，留在这里等联网。离开时不再自动提交。
+            do {
+              if (!navigator.onLine) {
+                if (disposed) return;
+                setWaitingForNetwork(true);
+                await new Promise<void>(resolve => { resumeSavingRef.current = resolve; });
+                resumeSavingRef.current = null;
+                if (disposed || finishModeRef.current !== 'complete') return;
+                setWaitingForNetwork(false);
+              }
+              queueLiveChunk();
+              await uploadQueueRef.current;
+            } while (!navigator.onLine);
             await vaultWriteQueueRef.current;
             setFinalizationStage(3);
             const sessionId = uploadSessionIdRef.current;
-            if (sessionId && !liveUploadFailedRef.current) {
+            if (sessionId && !liveUploadFailedRef.current && uploadBufferRef.current.fullyConfirmed(bytesRef.current)) {
               const completionStartedAt = Date.now();
               let serverOwnsCompletion = recordingCompletionOwnershipAfterRequestIssued();
               await vaultMarkServerCompletion(vaultIdRef.current, sessionId);
@@ -809,18 +888,108 @@ export function RecordAudioSheet({
           // abandon（录音中被卸载）：保留保险箱，下次进页提示恢复
           if (finishModeRef.current !== 'abandon') onClose();
         };
-        // 电平波形：AnalyserNode 取 RMS，rAF 滚动绘制
-        const AudioCtx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (AudioCtx) {
-          const ctx = new AudioCtx();
-          audioCtxRef.current = ctx;
-          const source = ctx.createMediaStreamSource(stream);
-          const analyser = ctx.createAnalyser();
-          analyser.fftSize = 512;
-          source.connect(analyser);
-          analyserRef.current = analyser;
+        rec.onstop = () => {
+          stream.getTracks().forEach(track => track.stop());
+          if (finishModeRef.current === 'abandon') return;
+          if (!bytesRef.current && finishModeRef.current === 'complete') {
+            setUnavailableReason('未收到音频，无法保存。请检查麦克风后重新录音。');
+            setState('unavailable');
+            return;
+          }
+          if (finishModeRef.current === 'recording') {
+            deferToFullRecording();
+            setPanel(null);
+            if (!bytesRef.current) {
+              setUnavailableReason('麦克风已停止，未收到音频。请检查权限后重新录音。');
+              setState('unavailable');
+            } else {
+              setInterrupted(true);
+              setState('paused');
+            }
+            stoppedActionRef.current = () => {
+              stoppedActionRef.current = null;
+              void settle();
+            };
+            return;
+          }
+          void settle();
+        };
+        const options = { signal: events.signal };
+        const checkTrack = () => {
+          if (disposed || finishModeRef.current !== 'recording' || rec.state === 'inactive') return;
+          if (track.readyState === 'ended') {
+            deferToFullRecording();
+            rec.stop();
+          } else {
+            const muted = track.muted || !track.enabled;
+            setMicMuted(muted);
+            if (muted && rec.state === 'recording') deferToFullRecording();
+          }
+        };
+        for (const event of ['mute', 'unmute', 'ended']) track.addEventListener(event, checkTrack, options);
+        const checkpoint = () => {
+          if (rec.state !== 'recording') return;
+          flushRecording(rec);
+          deferToFullRecording();
+        };
+        const startChecking = () => {
+          input.restart(performance.now());
+          setInputIssue(null);
+        };
+        const background = () => {
+          backgrounded = true;
+          setInputIssue(null);
+          // 隐藏后可能仍在收音，随后冻结或退出时仍要再冲刷一次。
+          checkpoint();
+        };
+        const foreground = () => {
+          if (document.hidden) return;
+          if (backgrounded) {
+            backgrounded = false;
+            setReturned(true);
+            startChecking();
+          }
+          checkTrack();
+          if (rec.state === 'recording') {
+            void audioCtxRef.current?.resume().catch(() => {});
+          }
+          if (navigator.onLine) retryUploads();
+        };
+        const retryUploads = () => {
+          setOffline(false);
+          if (persistedCount < chunksRef.current.length && finishModeRef.current !== 'discard') persistPending();
+          resumeSavingRef.current?.();
+          if (finishModeRef.current === 'recording' && liveUploadFailedRef.current) queueLiveChunk();
+        };
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden) background();
+          else foreground();
+        }, options);
+        document.addEventListener('freeze', background, options);
+        document.addEventListener('resume', foreground, options);
+        window.addEventListener('pagehide', background, options);
+        window.addEventListener('pageshow', foreground, options);
+        rec.addEventListener('resume', startChecking, options);
+        window.addEventListener('offline', () => {
+          setOffline(true);
+          checkpoint();
+          deferToFullRecording();
+        }, options);
+        window.addEventListener('online', retryUploads, options);
+        // 运营商切网可能不发 online 事件。暂停时也应当补齐已经录下的部分。
+        const retryTimer = window.setInterval(() => {
+          if (navigator.onLine && (liveUploadFailedRef.current || resumeSavingRef.current)) retryUploads();
+        }, 8000);
+        events.signal.addEventListener('abort', () => window.clearInterval(retryTimer));
+        const ctx = audioCtxRef.current;
+        if (ctx && attachPcm) {
           try {
-            liveCaptureRef.current = await startLivePcmCapture(ctx, source, (pcm) => {
+            const source = ctx.createMediaStreamSource(stream);
+            const analyser = ctx.createAnalyser();
+            analyser.fftSize = 512;
+            source.connect(analyser);
+            analyserRef.current = analyser;
+            liveCaptureRef.current = attachPcm(source, (pcm) => {
               // liveCapture.stop 会同步冲刷不足 100ms 的尾帧。用户可能在暂停时
               // 点击完成，此时 recorder.state 仍是 paused，但完成锁已取得，尾帧仍须发送。
               if (!shouldForwardLivePcm(
@@ -836,45 +1005,69 @@ export function RecordAudioSheet({
               // API 会话建立前只短时保留 PCM。超过上限立即整路降级，禁止静默丢掉
               // 中段后继续发送连续序号并把不完整原文误标为 completed。
               if (!bufferPendingLivePcm(pendingLivePcmRef.current, pcm)) {
-                livePcmCompleteRef.current = false;
-                setLiveTranscriptState('degraded');
+                deferToFullRecording();
                 setLiveTranscriptMessage('连接耗时过长，录音结束后将自动完整转写');
               }
             });
           } catch {
-            setLiveTranscriptState('degraded');
+            deferToFullRecording();
             setLiveTranscriptMessage('当前浏览器无法实时取流，录音结束后将自动转写');
           }
         } else {
-          setLiveTranscriptState('degraded');
+          deferToFullRecording();
           setLiveTranscriptMessage('当前浏览器无法实时取流，录音结束后将自动转写');
         }
         // PCM 捕获必须先于 MediaRecorder。只有覆盖录音全生命周期的连续 PCM
         // 才允许实时原文标记 completed；捕获初始化失败时则明确走完整文件校准。
         // 1s 一片：既能实时统计体积，又保证中途异常时已录内容不整段丢失。
-        if (disposed) {
-          liveCaptureRef.current?.stop();
-          stream.getTracks().forEach(track => track.stop());
-          return;
-        }
         rec.start(1000);
+        startChecking();
         setState('recording');
+        checkTrack();
+        if (document.hidden) background();
+        else if (!navigator.onLine) checkpoint();
+        // 系统可能不派发 mute，也可能只停止交出音频。手动暂停和收尾期间不检查、不续录。
+        const inputTimer = window.setInterval(() => {
+          if (backgrounded || document.hidden || stateRef.current !== 'recording' || finishModeRef.current !== 'recording') return;
+          checkTrack();
+          setInputIssue(input.issue(performance.now(), rec.state, track));
+        }, 500);
+        events.signal.addEventListener('abort', () => window.clearInterval(inputTimer));
       } catch {
         if (disposed) return;
-        setUnavailableReason('无法访问麦克风：请检查浏览器地址栏的麦克风权限，或改用上传音频文件');
+        events.abort();
+        cleanup();
+        recorderRef.current = null;
+        setUnavailableReason('无法访问麦克风，请检查浏览器的麦克风权限，或改用上传音频文件');
         setState('unavailable');
       }
     })();
-    return () => { disposed = true; cleanup(); };
+    return () => { disposed = true; events.abort(); cleanup(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 计时：仅 recording 状态走秒
+  // 活动时间只用于提示采集滞后和不支持逐包计时的封装，不能把锁屏等待算成已录音频。
+  const recordedMs = useRef(0);
   useEffect(() => {
-    if (state !== 'recording') return;
-    const id = window.setInterval(() => setElapsed(v => v + 1), 1000);
-    return () => window.clearInterval(id);
-  }, [state]);
+    if (state !== 'recording' || micMuted) return;
+    const start = performance.now();
+    const update = () => setActiveSeconds(Math.floor((recordedMs.current + performance.now() - start) / 1000));
+    const id = window.setInterval(update, 500);
+    const onVisibility = () => {
+      update();
+      release?.();
+      release = keepRecordingScreenAwake();
+    };
+    let release = keepRecordingScreenAwake();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisibility);
+      release?.();
+      recordedMs.current += performance.now() - start;
+      setActiveSeconds(Math.floor(recordedMs.current / 1000));
+    };
+  }, [state, micMuted]);
 
   // 完成阶段单独计时：用户最容易把这段网络确认误判为卡死。
   useEffect(() => {
@@ -886,16 +1079,18 @@ export function RecordAudioSheet({
   // 滚动波形绘制
   useEffect(() => {
     if (state !== 'recording' && state !== 'paused') return;
-    // 每 100ms 收一格峰值：按帧收的话一屏只装得下两秒，看不出录了多久
+    // 按帧采样峰值，仅在波形有新的一格时读取样式、重绘画布。
+    const analyser = analyserRef.current;
+    const data = analyser && new Uint8Array(analyser.fftSize);
     let bucketPeak = 0;
     let bucketStart = performance.now();
+    let painted = false;
     const draw = () => {
-      rafRef.current = requestAnimationFrame(draw);
-      const analyser = analyserRef.current;
+      if (state === 'recording') rafRef.current = requestAnimationFrame(draw);
+      if (document.hidden) return;
       const canvas = canvasRef.current;
       if (!canvas) return;
-      if (analyser && stateRef.current === 'recording') {
-        const data = new Uint8Array(analyser.fftSize);
+      if (analyser && data && state === 'recording') {
         analyser.getByteTimeDomainData(data);
         let sum = 0;
         for (let i = 0; i < data.length; i++) {
@@ -911,8 +1106,9 @@ export function RecordAudioSheet({
           bucketPeak = 0;
           bucketStart = now;
           if (levelsRef.current.length > 600) levelsRef.current.shift();
-        }
-      }
+        } else if (painted) return;
+      } else if (painted) return;
+      painted = true;
       const g = canvas.getContext('2d');
       if (!g) return;
       const { width, height } = canvas;
@@ -924,33 +1120,12 @@ export function RecordAudioSheet({
       const barW = 7;
       const gap = 6;
       const maxBars = Math.floor(width / (barW + gap));
-      /*
-       * 稿面 v2-R3 / cap-A2 的波形是**两段**：左边蓝的是已录到的，右边灰的是还没走到的轨道。
-       * 此前把整条轨道都拿来铺已录数据（`slice(-maxBars)`），录满 8 秒之后右边那截灰的
-       * 就再也不会出现——整条恒定全蓝，读不出「录到哪了」。所以把笔尖钉在约 62% 处：
-       * 蓝的只铺到这里，右边始终留着灰的跑道。灰段不是数据（下面用一条确定的缓起伏画），
-       * 蓝段每一格都是真实峰值。
-       */
-      const headBars = Math.max(1, Math.round(maxBars * 0.66));
-      const slice = levelsRef.current.slice(-headBars);
+      const slice = levelsRef.current.slice(-maxBars);
       const frozen = stateRef.current === 'paused';
       for (let i = 0; i < maxBars; i++) {
         const x = i * (barW + gap);
         const recorded = i < slice.length;
-        /*
-         * 两段必须读成同一条波形，只是换个颜色（判分连着四块都指到这处）：
-         *   已录段给一个下限——安静的那一格也是一根短柱，不是一个点，
-         *   否则整段退化成「稀疏长柱 + 一条虚线基线」，和右边的占位段不像同一件东西；
-         *   未录段是占位，用一条确定的缓起伏（不是数据，纯粹为了保持同一套律动）——
-         *   振幅要与已录段同一量级：压得太低就读成一条灰色纹理，而不是「同一条波形还没走到」
-         *   （R3 判分记的正是这条）。
-         */
-        const level = recorded
-          ? Math.max(0.22, slice[i])
-          // 逐格跳动而不是一条缓起伏：整段同高的话，即使振幅对了，它读起来仍是一片
-          // 均匀纹理，和左边高低起伏的已录段不像同一条波形（R3 判分连着两轮指到这处）。
-          // 值是确定的（同一格永远同一高度），只是形状上与真实峰值同一种律动。
-          : 0.34 + 0.56 * Math.abs((Math.sin(i * 12.9898) * 43758.5453) % 1);
+        const level = recorded ? Math.max(0.08, slice[i]) : 0.06;
         const h = Math.max(4, level * height);
         g.fillStyle = recorded && !frozen ? activeColor : idleColor;
         g.fillRect(x, (height - h) / 2, barW, h);
@@ -960,16 +1135,9 @@ export function RecordAudioSheet({
     return () => cancelAnimationFrame(rafRef.current);
   }, [state]);
 
-  // ESC 取消（丢弃录音）
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') stopRecorder('discard'); };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [stopRecorder]);
-
   // 录音中拦截关闭/刷新：给用户一次反悔机会（即使强关，分片已在保险箱，下次可恢复）
   useEffect(() => {
-    if (state !== 'recording' && state !== 'paused') return;
+    if (state !== 'recording' && state !== 'paused' && state !== 'finalizing') return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = '';
@@ -978,22 +1146,15 @@ export function RecordAudioSheet({
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [state]);
 
-  // 完成录音：整段几乎无声时先确认，避免上传一段空录音（转录必然失败）
-  const requestComplete = () => {
-    if (peakLevelRef.current < 0.02 && !confirmSilent) {
-      setConfirmSilent(true);
-      return;
-    }
-    stopRecorder('complete');
-  };
-
   const togglePause = () => {
     const rec = recorderRef.current;
     if (!rec) return;
+    setInputIssue(null);
     if (rec.state === 'recording') {
       // 先冲刷尾帧再切换 recorder.state；回调门禁仍看到 recording，暂停前的
       // 最后不足一帧样本不会被 shouldForwardLivePcm 当成暂停数据丢弃。
       liveCaptureRef.current?.pause();
+      flushRecording(rec);
       rec.pause();
       setState('paused');
     } else if (rec.state === 'paused') {
@@ -1012,15 +1173,6 @@ export function RecordAudioSheet({
   const liveView = (liveTranscriptState === 'degraded' || liveRetryAt != null)
     ? 'degraded' as const
     : liveTranscriptState;
-  /*
-   * 两张稿把「降级」画成了两件不同的事，判据也得分开，否则两块提示会同时出现、
-   * 互相重复，还把实时原文正文挤下去（R3 判分记的正是这一处）：
-   *   顶部横幅（稿面 R3）＝ 分片上传通道没建起来，音频只在本机
-   *   卡内橙框（稿面 A2）＝ 实时字幕**连上过又断了**，所以说得出中断在第几分钟
-   * 后者只有在 socket 真的报过降级/排过重连时才成立（degradedAtSec 才有值）。
-   */
-  const uploadDegraded = liveProtection === 'local';
-  const liveInterrupted = degradedAtSec != null;
   const captureChips = describeCaptureChips({
     localBytes,
     uploadedBytes: protectedBytes,
@@ -1055,48 +1207,6 @@ export function RecordAudioSheet({
     const id = window.setInterval(() => setRetryNow(Date.now()), 500);
     return () => window.clearInterval(id);
   }, [liveRetryAt]);
-
-  /**
-   * 保存目标（稿面 R1/A1 把它放在标题下面那一行，不是正文里的一个表单项）。
-   * 文字是给眼睛看的，真正接事件的是盖在上面的原生 select——移动端仍然拉起系统选择器。
-   */
-  const destinationPicker = storeOptions.length > 0 ? (
-    <span
-      className="relative inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-1"
-      // 稿面 cap-A1/A2 把这一行画成一枚白色药丸：它是一个可点的整体，
-      // 纯文字行看不出边界，用户不知道这里点得动
-      style={{ background: 'var(--bg-card)', border: '1px solid var(--border-faint)' }}
-    >
-      <BookText size={13} style={{ color: 'var(--accent-fg-success)' }} aria-hidden />
-      {/* 库名不参与收缩：这一行真正要读的是「存到哪」，日期段可以先让 */}
-      <span className="shrink-0 text-[12px] font-semibold" style={{ color: 'var(--accent-fg-success)' }}>
-        保存到「{storeOptions.find(o => o.id === targetStoreId)?.name || storeName || '当前知识库'}」
-      </span>
-      {/*
-        稿面 cap-A1/A2 的归属胶囊是两段：库名 + 这一场叫什么。第二段在我们这里
-        有真实来源——录音一开始就定好了文件名（录音 YYYY-MM-DD HH-mm），
-        它就是这条录音将来在库里的名字。编一个「用户访谈」才是没根的。
-      */}
-      {recordingName && (
-        <span className="min-w-0 truncate text-[11px] text-token-muted">· {recordingName}</span>
-      )}
-      <ChevronDown size={12} style={{ color: 'var(--accent-fg-success)' }} aria-hidden />
-      <span className="shrink-0 text-[11px]" style={{ color: 'var(--text-muted)' }}>切换</span>
-      <select
-        aria-label="选择保存到哪个知识库"
-        value={targetStoreId}
-        onChange={(event) => { void changeDestination(event.target.value); }}
-        disabled={state === 'finalizing' || changingDestination}
-        className="absolute inset-0 cursor-pointer opacity-0"
-      >
-        {storeOptions.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
-      </select>
-    </span>
-  ) : (
-    <span className="text-[12px] font-semibold" style={{ color: 'var(--accent-fg-success)' }}>
-      保存到「{storeName || '当前知识库'}」
-    </span>
-  );
 
   const body = state === 'unavailable' ? (
     /*
@@ -1168,21 +1278,23 @@ export function RecordAudioSheet({
       <motion.div
         className="flex h-20 w-20 items-center justify-center rounded-3xl"
         style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-faint)' }}
-        animate={{ borderColor: ['var(--border-faint)', 'rgba(74,222,128,0.58)', 'var(--border-faint)'] }}
+        animate={{ borderColor: ['var(--border-faint)', 'var(--accent-primary)', 'var(--border-faint)'] }}
         transition={{ duration: 2.2, repeat: Infinity }}>
         <MapSpinner size={28} />
       </motion.div>
       <div>
-        <p className="text-[18px] font-semibold text-token-primary">正在创建录音结果</p>
+        <p className="text-[18px] font-semibold text-token-primary">{waitingForNetwork ? '录音已结束，等待联网' : '正在创建录音结果'}</p>
         <p className="mt-2 text-[12px] leading-relaxed text-token-muted">
-          {finalizationStage === 1
+          {waitingForNetwork
+            ? vaultPersisted ? '录音已暂存本机。保持本页打开，联网后会自动补传。' : '本机未能完整保存，请保持本页打开并恢复网络。'
+            : finalizationStage === 1
             ? '正在锁定最后一段声音，避免结束瞬间漏字。'
             : finalizationStage === 2
               ? '正在核对并补传最后的录音分片。'
               : '录音已经安全保存，正在创建可立即播放的结果页。'}
         </p>
         <p className="mt-2 text-[11px] tabular-nums text-token-muted">
-          已等待 {formatElapsed(finalizingSeconds)} · 通常几秒，弱网时最多前台等待 45 秒
+          已等待 {formatElapsed(finalizingSeconds)}{!waitingForNetwork && ' · 正在确认保存进度'}
         </p>
       </div>
 
@@ -1203,8 +1315,8 @@ export function RecordAudioSheet({
                 <span
                   className="flex h-8 w-8 items-center justify-center rounded-full"
                   style={{
-                    background: done ? 'rgba(34,197,94,0.14)' : 'var(--bg-primary)',
-                    color: done ? 'rgba(74,222,128,0.95)' : active ? 'rgba(96,165,250,0.98)' : 'var(--text-muted)',
+                    background: done ? 'var(--semantic-success-soft)' : 'var(--bg-primary)',
+                    color: done ? 'var(--semantic-success-text)' : active ? 'var(--accent-primary)' : 'var(--text-muted)',
                     border: '1px solid var(--border-faint)',
                   }}>
                   {active && !done ? <MapSpinner size={13} /> : <Icon size={14} />}
@@ -1219,619 +1331,223 @@ export function RecordAudioSheet({
             className="block h-full rounded-full transition-all duration-300 motion-reduce:transition-none"
             style={{
               width: `${finalizationStage === 1 ? 20 : finalizationStage === 2 ? 62 : 92}%`,
-              background: 'linear-gradient(90deg, rgba(34,197,94,0.75), rgba(96,165,250,0.95))',
+              background: 'var(--accent-primary)',
             }}
           />
         </div>
       </div>
 
-      <p className="text-[11px] leading-relaxed text-token-muted">
-        这里不做 AI 总结；结果页打开后，你可以立即播放，再决定是否一键整理。
-      </p>
+      {waitingForNetwork && !vaultPersisted && (
+        <Button variant="secondary" onClick={() => {
+          const url = URL.createObjectURL(new Blob(chunksRef.current, { type: mimeRef.current }));
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = fileNameRef.current;
+          link.click();
+          window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        }}>下载录音备份</Button>
+      )}
+      {waitingForNetwork && vaultPersisted ? (
+        <Button variant="ghost" onClick={() => {
+          finishModeRef.current = 'abandon';
+          onClose();
+        }}>保留草稿，稍后在本库恢复</Button>
+      ) : <p className="text-[11px] leading-relaxed text-token-muted">
+        {waitingForNetwork ? '请勿刷新或关闭页面' : '保存后可直接回放，确认录音内容。'}
+      </p>}
     </div>
-  ) : (
-    <div
-      aria-live="polite"
-      // 稿面这一屏是填满的：实时原文卡一直长到底部操作条上方。
-      // 卡片按内容高度收着的话，中间会空出近三成屏（R1/A1 判分都记了这条空带）。
-      className="mx-auto flex min-h-full w-full max-w-[520px] flex-col gap-4 py-4">
+  ) : null;
 
-      {/*
-        稿面 R3：网络降级时最先要说的不是「转写挂了」，而是「音频一秒都不会丢」。
-        用户在这一刻唯一怕的是白录一场，所以这条横幅压在所有内容之上。
-      */}
-      {uploadDegraded && (
-        <div
-          className="flex items-start gap-2.5 rounded-xl px-3.5 py-3 text-left"
-          style={{ background: 'var(--semantic-warning-soft)' }}>
-          <WifiOff size={16} className="mt-0.5 shrink-0" style={{ color: 'var(--semantic-warning-text)' }} aria-hidden />
-          <div className="min-w-0">
-            <p className="text-[13px] font-semibold" style={{ color: 'var(--semantic-warning-text)' }}>
-              网络较弱，实时字幕已暂停
-            </p>
-            {/* 稿面这段正文是深色的：琥珀只落在图标与标题，刷到正文就是强调色外溢 */}
-            <p className="mt-1 text-[12px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-              完整音频正在本机安全录制与缓存，<strong style={{ color: 'var(--text-primary)' }}>不会丢失任何一秒</strong>。结束录音后会自动上传并校准出完整原文。
-            </p>
-          </div>
-        </div>
-      )}
-
-      {/*
-        稿面 cap-A3 的展开态是「抬头压成一条、原文列表占满」：计时退成中号、
-        胶囊并成一枚、波形压扁。抬头照常摆着的话列表只剩不到半屏，
-        展开这个动作就白点了（A3 判分记的正是这一条）。
-      */}
-      {liveTranscriptExpanded ? (
-        <div className="flex items-center justify-between gap-3">
-          <span
-            className="text-[28px] font-semibold leading-none tabular-nums"
-            style={{ color: paused ? 'var(--text-muted)' : 'var(--text-primary)' }}>
-            {formatElapsed(elapsed)}
-          </span>
-          <span
-            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] font-semibold"
-            style={{ background: CAPTURE_CHIP_TONE.success.bg, color: CAPTURE_CHIP_TONE.success.fg }}>
-            <ShieldCheck size={13} aria-hidden /> 已保护 · {formatCapturedSize(localBytes)}
-          </span>
-        </div>
-      ) : (
-      <>
-      {/* 状态胶囊：稿面把它做成有底色的药丸，而不是一行裸文字——远看就知道现在在录还是停着 */}
-      {/*
-        稿面 cap-S1 的状态条是**一个白底描边容器**，里面「正在录音 12:34」同处一行、
-        下面跟着设备自检那句。此前拆成「裸胶囊 + 裸文本 + 大计时器」三段，
-        状态与时长脱了组（判分记的是「主副顺序反转、失去统一容器」）。
-        大计时器仍然保留——那是稿面 v2-R1/R2 这一屏的主角，两稿各要一样，都给。
-      */}
-      <div
-        className="mx-auto flex w-full max-w-[360px] flex-col items-center gap-1.5 rounded-xl px-4 py-3"
-        style={{ background: 'var(--bg-card)', border: '1px solid var(--border-faint)' }}
-      >
-      {/*
-        状态胶囊的文案是给人看的（「正在录音 00:12」「已暂停 00:12」），会跟稿面一起改；
-        自动化只认 data-state。稳定冒烟 REC-001/002/006 此前按「录音中」的字面匹配，
-        文案一改就全线找不到元素，和权限问题混在一起报成「录制状态未出现」。
-      */}
-      <div className="flex justify-center" data-testid="recording-state" data-state={state}>
-        {state === 'requesting' ? (
-          <span
-            className="inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[13px] font-semibold"
-            style={{ background: 'var(--bg-elevated)', color: 'var(--text-muted)' }}>
-            <MapSpinner size={12} /> 正在请求麦克风权限…
-          </span>
-        ) : state === 'paused' ? (
-          <span
-            className="inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[13px] font-semibold"
-            style={{ background: 'var(--semantic-warning-soft)', color: 'var(--semantic-warning-text)' }}>
-            <Pause size={13} /> 已暂停 {formatElapsed(elapsed)}
-          </span>
-        ) : (
-          <span
-            className="inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[13px] font-semibold"
-            style={{ background: 'var(--semantic-danger-soft)', color: 'var(--semantic-danger)' }}>
-            <motion.span
-              className="h-2 w-2 rounded-full"
-              style={{ background: 'var(--semantic-danger)' }}
-              animate={{ opacity: [1, 0.25, 1] }}
-              transition={{ duration: 1.4, repeat: Infinity }}
-            />
-            正在录音 {formatElapsed(elapsed)}
-          </span>
-        )}
+  const capturing = state === 'recording' || paused;
+  const currentSentence = liveView === 'live' ? liveSentences.at(-1) : undefined;
+  const marked = marks.some(m => currentSentence
+    ? matchesRecordingMark(m, currentSentence)
+    : !m.sentence && m.atSec === elapsed);
+  const title = storeOptions.find(o => o.id === targetStoreId)?.name || storeName || '当前知识库';
+  const summary = recordingSyncSummary({
+    localBytes, uploadedBytes: protectedBytes, protection: liveProtection, paused, vaultPersisted,
+  });
+  const issue = state === 'recording' ? inputIssue : null;
+  const systemPaused = issue === 'paused';
+  const canResume = paused || systemPaused;
+  const deckMode = state === 'recording' && (issue || micMuted) ? 'paused' : state;
+  const showLockHint = !returned && state === 'recording' && !micMuted && !issue && activeSeconds < 6;
+  // 历史时长差只在结束时提醒核对，不能据此认定回到前台后仍没收音。
+  const lagging = audioMs !== null && activeSeconds - elapsed >= 4;
+  const timeLabel = audioMs === null ? '录制用时' : '已录音频';
+  const inputWarning = interrupted ? '系统已停止麦克风，请点「结束录音」保存已录部分'
+    : systemPaused ? '系统暂停了录音，请点「继续」恢复收音'
+    : issue === 'muted' ? '麦克风暂时不可用，请检查是否静音或被其他应用占用'
+    : issue === 'stalled' ? '还没收到新音频，请检查麦克风。若仍未恢复，请先结束录音并保存。'
+    : null;
+  const deferred = returned && liveView === 'degraded' && retryCountdown === null;
+  const warning = inputWarning ?? (offline ? '网络已断开，联网后自动补传'
+    : liveView === 'degraded' && !deferred
+      ? [degradedAtSec == null ? '实时原文暂不可用' : `实时转写在 ${formatElapsed(degradedAtSec)} 中断`,
+          retryCountdown ?? '结束后补转写'].join(' · ')
+      : null);
+  const askClose = () => {
+    if (state === 'finalizing') return;
+    if (state === 'unavailable') { onClose(); return; }
+    if (capturing) setPanel('discard');
+    else stopRecorder('discard');
+  };
+  const discard = (pick: boolean) => {
+    if (!canDiscardRecording(finalizationLockedRef.current)) return;
+    setPanel(null);
+    stopRecorder('discard');
+    if (pick) onPickFile(targetStoreId || storeId);
+  };
+  const keys = (
+    <div className="recording-actions">
+      <div className="keys">
+        <button className="key hold" disabled={!capturing || interrupted} aria-label={interrupted ? '麦克风已停止' : canResume ? '继续录音' : '暂停录音'} onClick={togglePause}>
+          {interrupted ? <><Pause />已停</> : canResume ? <><Play />继续</> : <><Pause />暂停</>}
+        </button>
+        <button className="key mark" disabled={!capturing} aria-pressed={marked}
+          aria-label={marked ? '取消当前标记' : '标记当前录音'}
+          onClick={() => setMarks(prev => toggleRecordingMark(prev, currentSentence, elapsed))}>
+          <Bookmark fill={marked ? 'currentColor' : 'none'} />{marked ? '已标' : '标记'}
+        </button>
+        <button className="key end" disabled={!capturing} aria-label="结束录音并转成文字"
+          onClick={() => setPanel('finish')}><Square />结束录音</button>
       </div>
-
-      {/*
-        设备自检（稿面 cap-S1 的副行）：录音时用户第二怕的事是「我以为在录，其实没收到声」。
-        结论来自这段录音真实的峰值电平，四档各说各的，不一律显示「麦克风正常」。
-      */}
-      {state !== 'requesting' && (
-        <p className="text-center text-[12px] text-token-muted" data-testid="recording-mic-health">
-          {describeMicHealth(peakLevel, elapsed)}
-        </p>
-      )}
-      </div>
-
-      {/* 计时大字：这一屏唯一的主角，稿面给了近 60px */}
-      <p
-        data-testid="recording-elapsed"
-        className="text-center text-[56px] font-semibold leading-none tracking-tight tabular-nums"
-        style={{ color: state === 'paused' ? 'var(--text-muted)' : 'var(--text-primary)' }}>
-        {formatElapsed(elapsed)}
-      </p>
-
-      {/* 三块凭据：已保护 / 本机存了多少 / 传了多少。数字全部来自真实计数，不是占位 */}
-      <div className="flex flex-wrap items-center justify-center gap-2" data-testid="recording-guard-chips">
-        {captureChips.map(chip => {
-          const tone = CAPTURE_CHIP_TONE[chip.tone];
-          const Icon = CAPTURE_CHIP_ICON[chip.icon];
-          return (
-            <span
-              key={chip.key}
-              /*
-               * tabular-nums：这一排里的数字每秒都在涨（本机已存 X、实时上传 Y）。
-               * 比例数字下，同样位数的两个数宽度也不一样，于是这一排的总宽每秒微动；
-               * 一旦贴近换行阈值，位数一变就整排换行、下面的内容跟着跳一格。
-               * 等宽数字让宽度只在**位数**变化时才动，不会每秒微动。
-               */
-              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] font-semibold tabular-nums"
-              style={{ background: tone.bg, color: tone.fg }}>
-              <Icon size={13} aria-hidden /> {chip.label}
-            </span>
-          );
-        })}
-      </div>
-
-      </>
-      )}
-
-      {/*
-        实时上传条（稿面 cap-S2）：两个体积并排 + 一条进度条 + 一句承诺。
-        胶囊只说了「传了多少」，这条回答的是「相对多少」和「断网会不会白录」。
-      */}
-      {/*
-        实时字幕断了那一档不摆这一条：卡内已经压着橙框、占位骨架与末行安抚句，
-        再加这块 60px 的进度条，中断前最后一句就分不到高度、被压成一道缝
-        （cap-A2 判分记的「屏上一个字都没有」正是这么来的）。传了多少字节，
-        上面那排凭据胶囊照常在说，信息不丢。
-      */}
-      {!liveTranscriptExpanded && !liveInterrupted && liveProtection === 'active' && localBytes > 0 && (
-        <div className="w-full" data-testid="recording-upload-progress">
-          <div className="flex items-baseline justify-between gap-2">
-            {/*
-              暂停之后不再产生新分片，队列追平就是真的全部传完了。
-              这一块此前恒写「正在实时上传」，于是同屏出现「已暂停」「采集暂停中」
-              「已全部上传」配一句「录音还在继续」——四句话互相打脸（R2 判分记的这处）。
-            */}
-            <span className="text-[13px] font-semibold text-token-primary">
-              {paused && protectedBytes >= localBytes ? '已全部上传' : '正在实时上传'}
-            </span>
-            <span className="font-mono text-[13px] tabular-nums text-token-secondary">
-              {formatCapturedSize(protectedBytes)} / {formatCapturedSize(localBytes)}
-            </span>
-          </div>
-          <div className="mt-1.5 h-[5px] w-full overflow-hidden rounded-full" style={{ background: 'var(--bg-elevated)' }}>
-            <span
-              className="block h-full rounded-full"
-              style={{
-                /*
-                 * 跟上了就是满条（已录的都传上去了）；真的掉队时才按比例给一段。
-                 * 判据用带迟滞的那一个：瞬时比较每秒翻一次，进度条会每秒从满条退到
-                 * 87% 再弹满（与凭据措辞、下面那句话同频，用户看到的就是一屏三处一起抖）。
-                 */
-                width: isUploadKeepingUp(protectedBytes, localBytes)
-                  ? '100%'
-                  : `${Math.max(2, capturedUploadPercent(protectedBytes, localBytes))}%`,
-                background: 'var(--accent-fg-info)',
-                transition: 'width 300ms linear',
-              }}
-            />
-          </div>
-          <p className="mt-1.5 text-[12px]" style={{ color: 'var(--accent-fg-success)' }}>
-            {/*
-              这半句以前挂在瞬时比较上，每秒进出一次：窄屏上它让这一段在一行与两行之间
-              来回，下面的波形与实时原文卡跟着每秒上下跳一行。换成带迟滞的判据后，
-              录音期间它稳定在，暂停时稳定不在。
-            */}
-            断网也不会丢失，会自动续传
-            {isUploadKeepingUp(protectedBytes, localBytes) && !paused ? '；录音还在继续，新片段会接着传' : ''}
-          </p>
-        </div>
-      )}
-
-      {/* 实时电平波形（产物感：屏幕上有持续变化的内容） */}
-      <div data-testid="recording-waveform" className="w-full">
-        <canvas
-          ref={canvasRef}
-          width={1040}
-          height={128}
-          className="w-full"
-          // 降级那一档卡里多压着占位骨架与末行安抚文案，波形按 64 摆的话它们分不到高度；
-          // 稿面 v2-R3 这一档的波形本来也比正常档矮一档。
-          style={{
-            height: liveTranscriptExpanded ? 26 : liveView === 'degraded' ? 46 : 64,
-            color: 'var(--accent-fg-info)',
-          }}
-        />
-        {state === 'paused' && !liveTranscriptExpanded && (
-          <p className="mt-2 text-center text-[12px] text-token-muted">波形已冻结 · 采集暂停中</p>
-        )}
-      </div>
-
-      {/* 实时原文卡 */}
-      {/*
-        卡片高度永远由这一屏剩下的空间决定，绝不按内容长。降级这一档卡内还压着占位骨架
-        与末尾那句「结束后自动补齐这段空白」——让内容说了算的话，它们加起来比剩余空间高，
-        末行就被底部操作条压掉半截（R3 / A2 两份判分记的都是这处）。
-        再给一个上限：稿面这一档画的是一张矮卡、下面留白到操作条，不吃满整屏。
-      */}
-      <div
-        className={`flex w-full min-h-0 flex-col rounded-xl px-4 py-3.5 text-left ${
-          liveView === 'degraded' && !liveTranscriptExpanded ? 'shrink-0' : 'flex-1'
-        }`}
-        data-testid="recording-live-card"
-        style={{
-          // 正常档吃满剩余高度时也要有个下限：上面那堆固定件在矮屏上可能已经占满一屏，
-          // 此时 `flex-1` 分到的是 0，卡片会整个消失。
-          minHeight: 148,
-          background: 'var(--bg-card)',
-          border: liveView === 'degraded'
-            ? '1px solid var(--semantic-warning-soft)'
-            : '1px solid var(--border-faint)',
-        }}>
-        <div className="flex items-center justify-between gap-3">
-          <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-semibold">
-            {liveView === 'degraded' ? (
-              <>
-                <AlertTriangle size={14} className="shrink-0" style={{ color: 'var(--semantic-warning-text)' }} aria-hidden />
-                <span className="truncate" style={{ color: 'var(--semantic-warning-text)' }}>{liveTranscriptTitle}</span>
-              </>
-            ) : (
-              <>
-                <Mic size={14} className="shrink-0" style={{ color: 'var(--accent-fg-info)' }} aria-hidden />
-                <span className="truncate text-token-primary">{liveTranscriptTitle}</span>
-              </>
-            )}
-          </span>
-          {liveView === 'degraded' ? (
-            retryCountdown && (
-              <span className="shrink-0 text-[12px] tabular-nums" style={{ color: 'var(--semantic-warning-text)' }}>
-                {retryCountdown}
-              </span>
-            )
-          ) : liveSentences.length > 3 ? (
-            <button
-              type="button"
-              onClick={() => setLiveTranscriptExpanded(value => !value)}
-              className="flex shrink-0 cursor-pointer items-center gap-0.5 rounded-md text-[13px] font-semibold"
-              style={{ color: 'var(--accent-fg-info)' }}
-              aria-expanded={liveTranscriptExpanded}
-              aria-controls="recording-live-transcript">
-              {liveTranscriptExpanded ? '收起' : `展开全部 ${liveSentences.length} 句`}
-              {liveTranscriptExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-            </button>
-          ) : null}
-        </div>
-        {/* 连接状态的细节（重连第几次、正在确认最后一句）不占版面，但读屏要听得到 */}
-        <p className="sr-only" aria-live="polite">{liveTranscriptMessage}</p>
-
-        {/*
-          稿面 R3 / cap-A2：断线这段不是「什么都没有」，而是「这一段稍后会补上」。
-          所以先说清中断在第几分钟、录音没受影响，再用骨架条把那段空白**画出来**，
-          让用户看得见它的位置，而不是以为原文到此为止。
-        */}
-        {/*
-          顶部那条横幅已经在说同一件事时，卡内这个橙框就不再重复。
-          稿面分工很清楚：R3（上传通道断了）只有顶部横幅，A2（实时字幕连上又掉）
-          只有卡内橙框。两个都摆出来不只是啰嗦——它会把已识别的那几句和占位骨架
-          一起挤出卡外，而那几句正是这一档要给用户看的东西。
-        */}
-        {liveInterrupted && !uploadDegraded && (
-          <div
-            className="mt-3 rounded-lg px-3 py-2.5 text-[12px] leading-relaxed"
-            style={{ background: 'var(--semantic-warning-soft)', color: 'var(--semantic-warning-text)' }}>
-            网络波动导致实时字幕中断（{formatElapsed(degradedAtSec ?? 0)}）。
-            <strong>录音与上传未受影响</strong>，结束后会自动补齐完整原文。
-          </div>
-        )}
-
-        <div
-          id="recording-live-transcript"
-          data-testid="recording-live-transcript"
-          ref={liveTranscriptScrollRef}
-          className="mt-3 min-h-0 flex-1 pr-1"
-          style={{
-            overflowY: 'auto',
-            overscrollBehavior: 'contain',
-            /*
-              降级档这块不滚：它只留一句（见下面折叠态的注释），而贴底滚动会把这句的
-              第一行从字的腰上切开——判分把那半行读成「字形重叠破碎、不可读」。
-              高度交给内容，超出的部分由下面那句自己的 2 行截断兜住。
-            */
-            ...(liveView === 'degraded' && !liveTranscriptExpanded
-              ? { flex: 'none', overflowY: 'hidden' }
-              : {}),
-            // 折叠态贴底滚动，最上面那句会被卷掉半行。加一道渐隐让这道切口读成
-            // 「上面还有」，而不是「这行字被裁坏了」——稿面那句淡灰的首行就是这个意思。
-            // 只有真的卷上去了才渐隐：内容没超出时挂渐隐，第一行会莫名其妙比第二行浅，
-            // 同一句话读成两个颜色（R3 判分抓到的正是这个）。
-            ...(liveTranscriptExpanded || liveSentences.length <= 2 || liveView === 'degraded' ? {} : {
-              WebkitMaskImage: 'linear-gradient(to bottom, transparent 0, black 46px)',
-              maskImage: 'linear-gradient(to bottom, transparent 0, black 46px)',
-            }),
-          }}>
-          {liveSentences.length === 0 ? (
-            <p className="text-[14px] leading-7 text-token-muted">
-              {liveView === 'degraded'
-                ? '录音仍在本机和服务端持续保存，结束后会自动生成原文。'
-                : '开始说话后，识别文字会显示在这里。'}
-            </p>
-          ) : liveTranscriptExpanded ? (
-            // 展开态（稿面 cap-A3）：逐句带上它第一次出现的录音时刻
-            <ol className="flex flex-col gap-3">
-              {liveSentences.map((sentence, index) => {
-                const last = index === liveSentences.length - 1;
-                return (
-                  <li key={`${index}-${sentence.atSec}`} className="flex items-start gap-3">
-                    <span
-                      className="mt-[3px] shrink-0 font-mono text-[12px] tabular-nums"
-                      style={{ color: last ? 'var(--accent-fg-info)' : 'var(--text-muted)' }}>
-                      {formatElapsed(sentence.atSec)}
-                    </span>
-                    <span
-                      className="min-w-0 text-[14px] leading-7"
-                      style={{ color: last ? 'var(--text-primary)' : 'var(--text-secondary)' }}>
-                      {sentence.text}
-                      {last && state === 'recording' && <LiveCaret />}
-                    </span>
-                  </li>
-                );
-              })}
-            </ol>
-          ) : (
-            // 折叠态（稿面 R1/A1）：只留最后三句，越新越实——最新那句是黑体，还带着光标
-            <div className="flex flex-col gap-2.5">
-              {/*
-                折叠态铺到卡片装得下为止（容器贴底滚动，最新那句永远在下沿）。
-                固定只留三句的话，卡片撑满之后下半截是空白盒——稿面那三句是「它那一屏
-                恰好装得下三句」，不是「只准显示三句」。
-              */}
-              {/*
-                降级这一档只留**中断前最后一句**（稿面 v2-R3 / cap-A2 画的就是一句）：
-                它下面还压着占位骨架与安抚行，多留几句就得靠滚动，而贴底滚动会把最上面
-                那行从字的腰上切开，读成一行坏掉的字。留一句，正好装得下、也说得清
-                「断在这里」。
-              */}
-              {/*
-                正常档把**全部**句子都渲染出来，靠容器自己贴底滚动——看到的仍然是最后几句，
-                但更早的那些还在，用户往上翻得到（发布门禁断言的正是「第 3 段还在」）。
-                只留最后 N 句等于把历史丢掉：屏幕上看不出差别，可它真的没了。
-                降级档例外，只留中断前最后一句（见下）。
-              */}
-              {(liveView === 'degraded' ? liveSentences.slice(-1) : liveSentences).map((sentence, index, arr) => {
-                const last = index === arr.length - 1;
-                const faded = index < arr.length - 2;
-                return (
-                  <p
-                    key={`${index}-${sentence.atSec}`}
-                    // 降级档不加粗：字还在往外冒的时候「最新那句最实」才成立，
-                    // 断线之后这句就是一句普通正文，加粗会把它和上面那行琥珀标题压成同一级
-                    className={`text-[14px] leading-7 ${
-                      last && !paused && liveView !== 'degraded' ? 'font-semibold' : ''
-                    }`}
-                    style={{
-                      color: faded || paused
-                        ? 'var(--text-muted)'
-                        : last ? 'var(--text-primary)' : 'var(--text-secondary)',
-                      // 降级档按整行截断：留半行比留两行还糟，读起来像字坏了而不是话没说完
-                      ...(liveView === 'degraded' && !liveTranscriptExpanded ? {
-                        display: '-webkit-box',
-                        WebkitBoxOrient: 'vertical' as const,
-                        WebkitLineClamp: 2,
-                        overflow: 'hidden',
-                      } : {}),
-                    }}>
-                    {index === 0 && arr.length > 2 ? `…${sentence.text}` : sentence.text}
-                    {/* 断线这一档没有字在往外冒，光标还在闪就是在说谎 */}
-                    {last && state === 'recording' && liveView !== 'degraded' && <LiveCaret />}
-                  </p>
-                );
-              })}
-            </div>
-          )}
-        </div>
-        {liveView === 'degraded' && (
-          /*
-            骨架条画的是「断在这里、这段还没转出来」。稿面 R3 / cap-A2 给的是**两条**，
-            紧跟在最后一句已识别文本之后——那是它的意思所在：让人看得见缺口的位置。
-
-            它必须在滚动区**外面**。放进去的话，容器贴底滚动会把视窗停在这两条上，
-            刚识别出来的那几句被顶到看不见的地方——判分连着两轮都报「屏幕上一个字都没有」，
-            而其实句子一直在，只是被自己的占位条挤出了可视区。
-          */
-          <div className="mt-2.5 flex shrink-0 flex-col gap-2.5" aria-hidden>
-            {[92, 64].map((width, index) => (
-              <span
-                key={index}
-                className="block h-3 rounded-full"
-                style={{ background: 'var(--skeleton-fill)', width: `${width}%` }}
-              />
-            ))}
-          </div>
-        )}
-
-        {liveView === 'degraded' && (
-          <p className="mt-3 text-[12px] leading-relaxed text-token-muted">
-            结束后自动补齐这段空白，无需手动操作。
-          </p>
-        )}
-      </div>
-
-      {/* 静音确认：整段峰值电平过低 → 上传前拦一道 */}
-      {confirmSilent && (
-        <div
-          className="w-full rounded-lg p-3 text-left text-[12px]"
-          style={{ background: 'var(--semantic-warning-soft)', color: 'var(--semantic-warning-text)' }}>
-          <p className="mb-2">整段录音几乎没有检测到声音，转录很可能失败。请确认麦克风没有静音。</p>
-          <div className="flex items-center gap-2">
-            <Button variant="secondary" size="xs" onClick={() => stopRecorder('complete')}>仍要转成文字</Button>
-            <Button variant="ghost" size="xs" onClick={() => stopRecorder('discard')}>放弃本次录音</Button>
-            <Button variant="ghost" size="xs" onClick={() => setConfirmSilent(false)}>继续录</Button>
-          </div>
-        </div>
-      )}
     </div>
   );
+  const more = panel === 'more';
+  const silent = panel === 'finish' && peakLevelRef.current < 0.02;
+  const panelTitle = panel === 'status' ? '录音状态' : more ? '更多操作'
+    : panel === 'finish' ? '结束录音并转成笔记？' : panel === 'pick' ? '放弃录音并上传文件？' : '放弃本次录音？';
 
-  const capturing = state === 'recording' || state === 'paused' || state === 'requesting';
-
-  const overlay = (
-    <motion.div
-      className={`surface-backdrop fixed inset-0 z-[100] flex ${isMobile ? 'items-end' : 'justify-end'}`}
-      initial={{ backgroundColor: 'rgba(0,0,0,0)' }}
-      animate={{ backgroundColor: 'var(--modal-overlay)' }}
-      exit={{ backgroundColor: 'rgba(0,0,0,0)' }}
-      transition={{ duration: 0.2 }}
-      onClick={(e) => { if (e.target === e.currentTarget) stopRecorder('discard'); }}>
-      <motion.div
-        // 采集屏走稿面那套配色（作用域皮肤，不动全站主色）
-        className={`recording-design-palette flex flex-col ${isMobile ? 'w-full' : 'h-full w-[440px] max-w-[92vw]'}`}
-        style={{
-          background: 'var(--bg-primary)',
-          borderLeft: isMobile ? undefined : '1px solid var(--border-faint)',
-          ...(isMobile ? {
-            height: '100dvh',
-            maxHeight: '100dvh',
-            paddingBottom: 'env(safe-area-inset-bottom)',
-          } : {}),
-        }}
-        initial={isMobile ? { y: '100%' } : { x: '100%' }}
-        animate={isMobile ? { y: 0 } : { x: 0 }}
-        exit={isMobile ? { y: '100%' } : { x: '100%' }}
-        transition={{ type: 'spring', stiffness: 320, damping: 32 }}
-        onClick={(e) => e.stopPropagation()}>
-
-        {/* 顶栏（稿面 R1/A1）：左关闭、中间标题 + 保存目标、右更多 */}
-        <div className="relative shrink-0 px-4 py-3">
-          {/*
-            两颗图标绝对定位：它们在流内会各吃掉 44px，中间那行只剩 ~270px，
-            于是库名和录音名双双被省略号吃掉——稿面这一行是完整可读的（判分连记三块）。
-          */}
-          <div className="flex items-start justify-center gap-2">
-            <button
-              onClick={() => stopRecorder('discard')}
-              disabled={state === 'finalizing'}
-              aria-label="取消录音"
-              // 稿面 R1/R2/R3 这两颗是**裸图标**直接压在背景上。加了白色方块底板之后，
-              // 顶栏的视觉重量盖过标题区，主次关系反了（三张稿的判分都指到这一处）。
-              className="absolute left-2 top-2 flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-token-primary hover-bg-soft disabled:cursor-not-allowed disabled:opacity-40">
-              <X size={18} strokeWidth={1.9} />
-            </button>
-            <div className="min-w-0 flex-1 px-12 pt-0.5 text-center">
-              <p className="truncate text-[16px] font-semibold text-token-primary">录音转笔记</p>
-              <div className="mt-0.5 flex justify-center">{destinationPicker}</div>
-            </div>
-            <button
-              onClick={() => setMenuOpen(value => !value)}
-              aria-label="更多操作"
-              aria-expanded={menuOpen}
-              className="absolute right-2 top-2 flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-token-primary hover-bg-soft">
-              <MoreHorizontal size={18} />
-            </button>
-          </div>
-          {menuOpen && (
-            <>
-              <button
-                aria-hidden
-                tabIndex={-1}
-                onClick={() => setMenuOpen(false)}
-                className="fixed inset-0 z-0 cursor-default"
-                style={{ background: 'transparent' }}
-              />
-              <div
-                className="absolute right-4 top-[60px] z-10 w-[188px] overflow-hidden rounded-lg py-1"
-                style={{ background: 'var(--bg-card)', border: '1px solid var(--border-faint)', boxShadow: '0 12px 32px rgba(15,18,22,0.16)' }}>
-                <button
-                  onClick={() => {
-                    setMenuOpen(false);
-                    if (!canDiscardRecording(finalizationLockedRef.current)) return;
-                    stopRecorder('discard');
-                    onPickFile(targetStoreId || storeId);
-                  }}
-                  disabled={state === 'finalizing'}
-                  className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-[13px] text-token-primary hover-bg-soft disabled:opacity-40">
-                  <FileUp size={14} /> 上传已有音频文件
-                </button>
-                <button
-                  onClick={() => { setMenuOpen(false); stopRecorder('discard'); }}
-                  disabled={state === 'finalizing'}
-                  className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-[13px] hover-bg-soft disabled:opacity-40"
-                  style={{ color: 'var(--semantic-danger)' }}>
-                  <X size={14} /> 放弃本次录音
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-
-        <div
-          className="flex flex-1 px-4"
-          style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
-          {body}
-        </div>
-
-        {/*
-          底部操作条（稿面 R1/R2/A1）：录音时是「暂停 + 结束录音」，暂停时主按钮翻成
-          「继续录音」、结束退成右边那颗方钮——主按钮永远是此刻最该点的那一个。
-        */}
-        {capturing && (
-          <div
-            className="shrink-0 px-4 pb-4 pt-3"
-            style={{ borderTop: '1px solid var(--border-faint)' }}>
-            {state === 'paused' ? (
-              <div className="flex items-center gap-3">
-                <button
-                  onClick={togglePause}
-                  data-testid="recording-resume"
-                  aria-label="继续录音"
-                  className="flex h-14 flex-1 cursor-pointer items-center justify-center gap-2 rounded-full text-[16px] font-semibold transition-transform active:scale-[0.99]"
-                  style={{ background: 'var(--accent-fg-info)', color: 'var(--bg-card)' }}>
-                  <Play size={18} fill="currentColor" /> 继续录音
-                </button>
-                <button
-                  onClick={requestComplete}
-                  data-testid="recording-finish"
-                  aria-label="结束录音并转成文字"
-                  className="flex h-14 w-14 shrink-0 cursor-pointer items-center justify-center rounded-2xl transition-transform active:scale-95"
-                  style={{ background: 'var(--bg-card)', border: '1px solid var(--border-faint)' }}>
-                  <Square size={18} fill="var(--semantic-danger)" stroke="none" />
-                </button>
-              </div>
-            ) : (
-              <div className="flex items-center gap-3">
-                <button
-                  onClick={togglePause}
-                  disabled={state === 'requesting'}
-                  aria-label="暂停录音"
-                  className="flex h-14 w-14 shrink-0 cursor-pointer items-center justify-center rounded-2xl transition-transform active:scale-95 disabled:opacity-40"
-                  style={{ background: 'var(--bg-card)', border: '1px solid var(--border-faint)', color: 'var(--text-primary)' }}>
-                  <Pause size={18} />
-                </button>
-                <button
-                  onClick={requestComplete}
-                  data-testid="recording-finish"
-                  disabled={state === 'requesting'}
-                  aria-label="结束录音并转成文字"
-                  className="flex h-14 flex-1 cursor-pointer items-center justify-center gap-2.5 rounded-full text-[16px] font-semibold transition-transform active:scale-[0.99] disabled:opacity-40"
-                  style={{ background: 'var(--button-primary-bg)', color: 'var(--button-primary-fg)' }}>
-                  <span className="h-3.5 w-3.5 rounded" style={{ background: 'var(--semantic-danger)' }} aria-hidden />
-                  结束录音
-                </button>
-              </div>
-            )}
-            <button
-              onClick={() => {
-                if (!canDiscardRecording(finalizationLockedRef.current)) return;
-                stopRecorder('discard');
-                onPickFile(targetStoreId || storeId);
-              }}
-              // 强调色在这套稿里只归主操作与波形；次要入口整条染蓝会把层级抹平，
-              // 稿面画的是中性文字 + 蓝图标。
-              className="mt-3 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg py-2 text-[13px] font-semibold"
-              style={{ color: 'var(--text-secondary)' }}>
-              <Upload size={14} style={{ color: 'var(--accent-fg-info)' }} /> 上传已有音频文件
-            </button>
-          </div>
-        )}
-
-        {state === 'finalizing' && (
-          <div className="shrink-0 px-4 pb-4 pt-3" style={{ borderTop: '1px solid var(--border-faint)' }}>
-            <p className="text-center text-[12px] text-token-muted">录音已锁定，这一步不需要操作</p>
-          </div>
-        )}
-      </motion.div>
-    </motion.div>
+  return (
+    <Modal.Root open onOpenChange={open => { if (!open && !panel) askClose(); }}>
+      <Modal.Portal>
+        <Modal.Overlay className="recorder-backdrop">
+          <Modal.Content className="field-recorder" aria-describedby={undefined}
+            data-mode={deckMode} data-focus={liveTranscriptExpanded && !body}
+            onOpenAutoFocus={event => {
+              // 默认聚焦容器，避免自动选中透明的原生下拉框。
+              event.preventDefault();
+              (event.target as HTMLElement).focus({ preventScroll: true });
+            }}
+            onEscapeKeyDown={event => {
+              if (liveTranscriptExpanded && !panel) {
+                event.preventDefault();
+                setLiveTranscriptExpanded(false);
+              }
+            }}>
+            <header>
+              <Modal.Title>录音转笔记</Modal.Title>
+              <span className="slash" aria-hidden>/</span>
+              <label className="destination">
+                <BookOpen /><span>{title}</span>
+                {storeOptions.length > 0 && <>
+                  <ChevronDown />
+                  <select aria-label="选择保存到哪个知识库" value={targetStoreId}
+                    onChange={event => { void changeDestination(event.target.value); }}
+                    disabled={state === 'finalizing' || changingDestination}>
+                    {storeOptions.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+                  </select>
+                </>}
+              </label>
+              <button className="more" disabled={state === 'finalizing'} aria-label="更多操作"
+                aria-expanded={more} onClick={() => setPanel('more')}><MoreHorizontal /></button>
+              <button className="close" disabled={state === 'finalizing'} aria-label="取消录音"
+                onClick={askClose}><X /></button>
+            </header>
+            {body ? <div className="flex min-h-0 flex-1 overflow-y-auto overscroll-contain px-4">{body}</div> :
+              <div className="workspace">
+                <div className="console">
+                  <div className="hardware">
+                    <div className="machine recording-deck" data-testid="recording-state" data-state={state} data-interrupted={interrupted}>
+                      <div className="face" aria-hidden>
+                        <TapeLandscape />
+                        <div className="label"><i className="lamp" />FIELD NOTES / A <b>60</b></div>
+                        <div className="transport reels" data-testid="recording-waveform">
+                          <div className="spool"><i className="rotor" /></div>
+                          <canvas ref={canvasRef} width={468} height={128} />
+                          <div className="spool"><i className="rotor" /></div>
+                        </div>
+                        <div className="scale" />
+                      </div>
+                      <div className="counter">
+                        <time data-testid="recording-elapsed" title={timeLabel}>{formatElapsed(elapsed)}</time>
+                        <div className="vents" />
+                        <span className="state" role="status">
+                          {state === 'requesting' ? <><MapSpinner size={14} />请求麦克风权限</>
+                            : interrupted ? <><AlertTriangle />录音中断</>
+                            : canResume ? <><Pause />已暂停</>
+                            : issue ? <><AlertTriangle />收音异常</>
+                            : micMuted ? <><Pause />等待收音</> : <><Mic />正在录音</>}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <button className="sync" data-alert={summary.warning} onClick={() => setPanel('status')}
+                    aria-describedby={showLockHint ? 'recording-lock-hint' : undefined}
+                    aria-label="查看录音状态" data-testid="recording-guard-chips">
+                    <span>
+                      {summary.warning ? <AlertTriangle /> : <ShieldCheck />}
+                      {summary.text}<ChevronRight />
+                    </span>
+                    {summary.progress != null && <span role="progressbar" aria-label="上传进度"
+                      aria-valuenow={summary.progress} className="line"><i style={{ width: `${summary.progress}%` }} /></span>}
+                    {showLockHint && <span id="recording-lock-hint" className="text-[12px] leading-4 text-token-muted">
+                      锁屏可能暂停收音，解锁后会自动检查
+                    </span>}
+                  </button>
+                  {!stacked && !liveTranscriptExpanded && keys}
+                </div>
+                <RecordingTranscript sentences={liveSentences} marks={marks} title={liveTranscriptTitle}
+                  message={liveTranscriptMessage} warning={warning} deferred={deferred} expanded={liveTranscriptExpanded}
+                  active={state === 'recording' && liveView === 'live'}
+                  onExpand={() => setLiveTranscriptExpanded(value => !value)} />
+                {(stacked || liveTranscriptExpanded) && keys}
+              </div>}
+            <Dialog open={panel !== null && state !== 'finalizing'}
+              onOpenChange={open => { if (!open) setPanel(null); }}
+              maxWidth={400} zIndex={110} title={panelTitle} contentClassName="recorder-options"
+              content={panel === 'status' ? (
+                <div className="recorder-details">
+                  <p>{recordingName} · {title}</p>
+                  <p>{timeLabel} {formatElapsed(elapsed)} · {audioMs === null ? '实际时长以回放为准' : '按已收到的音频分片计时'}</p>
+                  <p data-testid="recording-mic-health" data-alert={!!inputWarning}>{inputWarning ?? (paused ? '已手动暂停，点「继续」恢复录音。'
+                    : micMuted ? '等待收音' : describeMicHealth(peakLevel, elapsed))}</p>
+                  {captureChips.map(chip => <p key={chip.key} data-alert={chip.tone === 'warning'}>{chip.label}</p>)}
+                  {localBytes > 0 && <p>已上传 {formatCapturedSize(protectedBytes)} / {formatCapturedSize(localBytes)}</p>}
+                  {!paused && !inputWarning && <p>锁屏或切到后台可能暂停收音。返回后会自动检查，未恢复时会提醒你。</p>}
+                  {liveProtection === 'local' && <p>暂时无法上传，网络恢复后会自动补传。</p>}
+                  <p>{liveTranscriptTitle}</p>
+                </div>
+              ) : more ? (
+                <div className="recorder-options-list">
+                  <button onClick={() => capturing ? setPanel('pick') : discard(true)}><FileUp />上传已有音频文件</button>
+                  <button onClick={askClose}><X />放弃本次录音</button>
+                </div>
+              ) : (
+                <div className="recorder-details">
+                  {panel === 'finish' ? <>
+                    <p>{timeLabel} {formatElapsed(elapsed)} · 保存至「{title}」</p>
+                    {lagging && <p data-alert="true">录音时长短于录制用时，保存后请核对回放。</p>}
+                    {marks.length > 0 && <p>本次的 {marks.length} 处标记仅供现场回看。如需保留，请返回标记列表复制。</p>}
+                    {silent && <p data-alert="true">整段录音几乎没有检测到声音，转录可能失败。请检查麦克风。</p>}
+                  </> : <p>放弃后，本次录音和标记将无法恢复。</p>}
+                </div>
+              )}
+              actions={panel && !more && panel !== 'status' ? <>
+                <Button variant="ghost" onClick={() => setPanel(null)}>返回录音</Button>
+                {panel === 'finish'
+                  ? <Button variant="primary" onClick={() => { setPanel(null); stopRecorder('complete'); }}>
+                      {silent ? '仍要转成文字' : '结束并转成笔记'}
+                    </Button>
+                  : <Button variant="danger" onClick={() => discard(panel === 'pick')}>
+                      {panel === 'pick' ? '放弃并选择文件' : '放弃录音'}
+                    </Button>}
+              </> : undefined}
+            />
+          </Modal.Content>
+        </Modal.Overlay>
+      </Modal.Portal>
+    </Modal.Root>
   );
-
-  return createPortal(overlay, document.body);
 }

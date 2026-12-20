@@ -1,13 +1,17 @@
 ---
 name: cds
+description: "CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话>」，按 CDS 左侧菜单路由到对应任务，例如 /cds 建项目、/cds 部署这个分支、/cds 发布到 xx 环境、/cds 回滚、/cds 添加一个任务调度、/cds 加一个 xx 的监控、/cds 审查这次改动、/cds 记下这个决策、/cds 记一笔债、/cds 改 xx 模块的设计、/cds 领一个验收任务、/cds 给智能体授权、/cds 更新 CDS。也用于 CDS 授权接入、cdscli 命令、预览地址、部署记录和版本回滚。页面验收和验收报告的取证仍用 create-visual-test-to-kb；报告上传只是传输，不等于验收执行。"
 metadata:
-  version: 0.27.3
-description: CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话>」，按 CDS 左侧菜单路由到对应任务，例如 /cds 建项目、/cds 部署这个分支、/cds 发布到 xx 环境、/cds 回滚、/cds 添加一个任务调度、/cds 加一个 xx 的监控、/cds 审查这次改动、/cds 记下这个决策、/cds 记一笔债、/cds 改 xx 模块的设计、/cds 领一个验收任务、/cds 给智能体授权、/cds 更新 CDS。也用于 CDS 授权接入、cdscli 命令、预览地址、部署记录和版本回滚。页面验收和验收报告的取证仍用 create-visual-test-to-kb；报告上传只是传输，不等于验收执行。
+  version: 0.27.28
 ---
 
 # CDS — 核心技能：安全接入 / cdscli / 托管交付 / self-update / 分诊器
 
-> **版本**：v0.27.3 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
+只收到 CDS 的 `/design?project=…&design=DSN-…` 稿件链接时，从仓库根目录运行 `node <技能根>/cds/scripts/design/resume.mjs '<完整稿件链接>'`。先读服务端的角色、目标、最近反馈与证据，说明下一步由谁做。链接本身只授权读取。读不到就报告缺口，历史文件不能当成当前交接。
+
+接续设计时，先核对回执里的 `archive`（稿件「记录 → 设计延续档案」）。按画面回读原依据、同页取舍和证据缺口，见[设计接入](reference/design-intake.md#设计延续档案)。实施目标与最新稿可能不同。
+
+> **版本**：v0.27.28 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
 
 > **冷热分离**：
 > - 接入新项目、生成 compose、上传 YAML → **`cds-project-scan`**（冷路径）
@@ -20,9 +24,10 @@ description: CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话
 
 - **`/cds` 是范围技能，精准技能各管一段**。出稿、修订或发布框架用 [cds-design](../cds-design/SKILL.md)。`/cds 帮我实现 DSN-xxx` 或按交接清单实现时，先读 [cds-build](../cds-build/SKILL.md)。
 - **设计验收**。查和复验走 [cds-build](../cds-build/SKILL.md)。用户要求「加验收方式、加一项检查、登记判法」时，先按 [验收检查项](reference/design-intake.md#验收检查项)读取当前稿件和项目方式，再登记到已有稿件或验收中心模板。
-- **开工前先确认技能是最新的**：`node <技能根>/cds/scripts/skill-fresh.mjs`。用户说「获取最新代码」时也要跑：拉代码不会更新已经加载的技能（项目技能从主检出读，主检出可能落后）。返回过期（退出码 1）就按它给的路径改读最新的 SKILL.md 和 reference/，有归档地址时按接入说明下载、验包并更新当前工作区。已有授权可复用后再次自检。
-- 一句话能对上下表就直接做，**不要再问**；对不上时列出菜单名问一次。
-- 单独 `/cds` 或「帮我看看 cds」：先读当前仓库绑定的项目和页面，再按菜单问一句要做什么。
+- **执行接入或远端操作前核对技能版本**。已启用托管包时从 `.cds/managed-skills/skills` 运行，按返回的 `skillDir` 读取当前版本。运行 `node <技能根>/cds/scripts/skill-fresh.mjs`。用户说「获取最新代码」时也要跑。已授权安装的项目自动检查并升级整包，返回 `updated: true` 后重读本次所需的 SKILL.md 和 reference，再复用现有授权自检。只读任务、禁止修改技能或未获安装授权时，整个任务设置 `CDSCLI_NO_AUTO_UPDATE=1`。过期、冲突与首次升级见[完整技能包与版本协作](#完整技能包与版本协作)。
+- 按本次请求区分查询、提案和执行。对象与授权明确时直接完成对应目标。只说 `/cds` 时先查当前项目可用的只读上下文，再澄清缺失的目标。
+- **原项目直接使用 `/cds`**。遇到 0.27.24、0.27.25 旧升级器，或查询返回 `skillMaintenance.kind=cds.bound-project.v1` 时，Agent 按[原项目版本检查](reference/drop-in.md#原项目版本检查)接续。优先使用可信宿主的新版检查器。无需打开接入页，不重放业务请求。收到 `cds.managed-skills.v1` 时优先读取已有托管包，尚无托管目录则继续[首次自动升级](reference/drop-in.md#首次自动升级)。只读、禁用或绑定冲突时跳过。
+- 菜单、命令示例与工具可用性均不授予写权限。只读任务不更新工作区、提交审批、发布、改配置、停服务或删除。涉及账号、数据库、发布和恢复仍须满足各自审批与回读要求。
 - 交接只走 CDS：需求、评论、反馈、验收结果、债务和决策都在 CDS 里流转，不让用户在对话之间转述。
 - 下表由程序从 CDS 的 Agent 任务注册表生成，改说法只改 `reference/menu-intents.json`。
 
@@ -102,6 +107,7 @@ cdscli operator mine --limit 20
 - 从 `capabilities` 取当前实例的动作 ID、风险、`requestable` 和参数清单。仅对已授权目标、明确操作和获准范围发起申请。用不纳入版本控制的私有 UTF-8 JSON 文件传参数对象，无参动作写 `{}`。例如获授权查看主机状态时用 `host.stats`。禁止在终端参数、报告和对话中暴露 SQL、命令、日志、密钥或审批内容。
 - `request` 先查目录，只提交一次。已有符合条件的精确授权可能直接进入执行，其他申请等系统所有者在 CDS 审批。机器不能自批、扩大范围、直接调管理端执行或拿另一项操作绕过拒绝。
 - 提交后读取 `data.id`、`status`、`code`、`nextAction` 和 `retryable`。仅 `completed` 表示已执行成功。收到编号和 `pending` 才能报告已进入待审批，无法证明通知已送达或已读。`approved` 表示已批准且结果待确认。两者均返回 `ok:false`、退出码 3。Agent 必须用原编号主动 `wait`，不要让用户查状态。提交时可用 `--wait 60` 一并等待。`wait` 只读，默认等 60 秒。超时保留原申请和编号，报告当前阶段，稍后按编号继续查。
+- `release.restore-logs` 只补齐终态发布记录的日志前缀。先从 `operator capabilities` 确认当前身份能申请。使用可信原始备份在受限环境提交 `projectId` 与 `windows`，一次至多四笔同项目、同目标记录，合计不超过 512 KiB，每笔含 `releaseId`、`targetId`、`commitSha`、`startedAt` 和原始 `logs`，保留完整窗口与当前尾部。窗口摘要为每行按序取 `[seq, at, level, message, phase ?? null]`，用 `JSON.stringify` 序列化这些数组组成的列表，再对 UTF-8 字节计算 SHA-256。禁止推测、生成或替换日志。只允许系统所有者在站内逐次批准。审批前如主控重启，待批原文失效，先核实原编号再决定是否重新申请。完成后验证 `data.verification` 中的 `runs`、`restored` 和 `checked`，逐笔回读对照原文，下一次重启后再次核对。申请参数和日志不得贴入评论或报告。
 - 读取 `data.verification` 核对执行证据。`shell.run` 的 `exitCode` 是进程退出码，业务效果仍需按实际目标回读。`host.stats` 的 `observed` 是有记录的项目数，`missing` 列出缺失项。`host_stats_incomplete` 时检查对应采集项，不能按零负载继续。`checked=false` 仅表示旧记录中有文本。旧站没有证据字段时也要单独核实，禁止自动重放。
 - `not_accepted` 说明未进入审批，可能有诊断编号。失败时按 `nextAction` 主动处理。`discover` 查目录，`fix_request` 核对参数和资源，`check_access` 或 `use_project_key` 核对站点和凭据范围，`verify_result` 先验证实际影响，`retry_later` 等待准入条件恢复。`rejected` 停止重复提交。`expired` 需重核任务和权限。`failed` 或 `unknown` 先核实实际状态，尤其注意部分生效。上述情况均非零退出。不能将非零退出或 `retryable` 当成自动重发指令。
 - `operator wait`、`operator request --wait` 和 `db wait` 遇到短暂断线、超时或 HTTP 502/503/504，会在原等待期限内退避查询同一编号。查询恢复后，`interruptedReads` 和 `lastReadError` 说明曾经中断的次数和最近原因。鉴权失败、明确的业务失败、编号或操作不符都立即停止。单次 `status` 和写请求不会自动重发。
@@ -118,14 +124,14 @@ cdscli account receipt <服务端申请编号>
 
 MCP 的 `--accounts` 服务提供 `cds_account_propose` 和 `cds_account_receipt`。CLI、MCP 与 HTTP 走同一服务端校验。收到 `pending` 时把原编号和下一步交还给用户，系统所有者可在「待批申请」核对目标、影响及原因。回读 `completed` 后再报告实际执行结果。
 
+下列为独立命令索引，不要顺序执行。`$CLI` 表示当前项目实际安装的 `cds/cli/cdscli.py` 入口，按宿主选择并核对版本。
+
 ```bash
-CLI="python3 $(git rev-parse --show-toplevel)/.claude/skills/cds/cli/cdscli.py"
 
 # 安全接入：默认页面批准，密钥不进入对话或 stdout，不写 shell profile
 $CLI connect --host https://cds.example --project <id> --agent Codex
 $CLI connect --host https://cds.example --new-project --agent Codex
 $CLI init                                # 交互式安全向导
-$CLI init --legacy-env                   # 仅兼容旧用户：写 ~/.cdsrc
 $CLI auth inspect --strict               # 脱敏检查凭据来源；冲突时停止
 $CLI auth check                          # 校验当前项目凭据
 $CLI setup-check --host https://cds.example --project <id> --skills cds  # 支持该接入协议的站点可实测技能与项目
@@ -154,9 +160,7 @@ $CLI deployment-version list --project <id>
 $CLI deployment-version deploy <versionId>
 
 # Env 管理
-$CLI env get --scope _global
-$CLI env get --scope <projectId> --metadata-only  # Agent 默认只读键名和元数据
-$CLI env set DB_PASS=s3cret --scope <projectId>
+$CLI env get --scope <projectId> --metadata-only  # 只核对已授权项目的键和元数据
 
 # 构建配置：就绪超时(探活) / 部署模式 —— AI 用 key 直接设，不依赖 dashboard
 # （这些以前被误以为是 dashboard 专属、API key 设不了，其实和 branch deploy 同一套鉴权）
@@ -319,18 +323,22 @@ python3 <当前项目技能根>/cds/cli/cdscli.py monitor add \
 
 ## 完整技能包与版本协作
 
-CDS 对外技能包固定包含六个目录：
+CDS 对外技能包固定包含以下七个目录。
 
-- `cds-design`：设计接入、框架发布、稿件交付。
+- `cds-design` 用于设计接入、框架发布和稿件交付
+- `cds-build` 用于按设计稿实施
 - `cds`
 - `cds-project-scan`
 - `cds-deploy-pipeline`
 - `cds-release`
 - `preview-url`
 
-Agent 接入时先运行 `cdscli version`。只有六个技能都存在、manifest 可读且版本不是
-`stale` 时才静默复用。`cdscli update` 会统一备份并更新完整技能包（六个技能）；不能只更新
-`skills/cds/` 后让其余技能继续漂移。
+已绑定项目在技能检查和普通 CLI 调用前匿名检查同站版本。仅在版本更高、清单可信且沿用原有权限时升级。正常升级只写 Git 忽略的 `.cds/managed-skills` 与 `.cds/skill-backups`。项目中的原始技能、CLI、定制说明、凭据与 Git 索引保持不变。源码仓库、实例切换、诊断和只读自检不会触发安装。
+
+- 0.27.25 曾原地写入项目。0.27.27 起，托管包生效后自动做[一次性恢复](reference/drop-in.md#一次性恢复)。仅恢复能同时核对自动升级记录、原始备份、官方内容及 Git 状态的未暂存差异。已改动或来源不明的文件保留。不要用 Git 重置、清理或二次覆盖。
+- 旧版缺少 v2 升级器或收到 `stale_cli` 时，Agent 按[首次自动升级](reference/drop-in.md#首次自动升级)处理，复用已有授权。五技能旧清单没有 files 时，用同站已校验任务 CLI 正常查询原项目。已有 `.cds/managed-skills/skills` 时用它作为完整技能根，同时保留并遵循项目定制规则。不要让用户手动升级或重新接入。
+- 有本地修改、缺少可信清单或下载校验失败时保留原版，禁止强行覆盖。升级需要新权限时先解释变化并征得用户同意。自检要求新版时仍须升级后才能继续。
+- 在维护技能的源码检出中，按版本检查返回的路径读取新版，不改写主检出。
 
 仓库内 Web 任务使用能力注册表登记真实接口模块族、认证、风险、首选技能和 CLI 状态。
 任务卡只是面向用户的场景入口，不代表所有 REST 端点都能由 Agent 直接调用。
@@ -455,6 +463,10 @@ $CLI debt stats
 暂缓时分别确认下次回看和偿还计划。通过 `planning submit --as-user <用户名> --file <暂缓命令.json>` 提交 `debt.defer`，带当前 `expectedVersion`、`reviewAt` 和 `reason`。可选 `dueAt` 和 `trigger` 同次提交并保存变更前后。省略可选字段会保留原值，传 `null` 清除。`debt brief` 会回读来源编号，也会标明还缺可追溯来源。链接、原台账定位、实际复核或再次遇到的记录可作为追溯依据。
 
 ## 设计稿件与框架
+
+接入设计框架、更新规范或同步给团队时，必读 [cds-design 的框架发布流程](../cds-design/SKILL.md#发布框架)。交付「采用与绑定」链接前，按[系统默认框架核对流程](reference/design-intake.md#系统默认框架)运行 `design intake --check-default <系统编号> <框架编号>`。**首次采用且目标系统未绑定时，随链接一起询问是否设为系统默认。** 成员确认采用和用户同意绑定分别核实，已有默认不覆盖。回读后分别说明项目采用版、系统默认和新稿实际使用的框架。
+
+记录页交接使用 [结构化记录](reference/design-record.md)。执行 `design records <稿件>` 回读服务端目标、里程碑和最新轮次，再按直接引用提交事实。提议或回复涉及具体检查时，附上本目标的 itemIds，回读 trace 核对责任角色、下一步及逐项结果。不能替别人签收、声称独立复验或把讨论文字当成结论。
 
 收到「请阅读 CDS 设计接入并按规范提交」或 `/cds 改 xx 模块的设计` 时，先读 [CDS 设计接入](reference/design-intake.md)。通过已绑定项目的 MCP 读取接入清单，确认同一稿件的最新版本、稳定标识和来源。首发、同稿续版和新模块按同一协议操作。能回读的先查，仍有歧义时在动笔前一次澄清。
 
@@ -653,8 +665,7 @@ python3 <当前项目技能根>/cds/cli/cdscli.py --human preview-url
 | `_all` | 仅查询用，不能写 | — |
 
 ```bash
-$CLI env get --scope <projectId>         # 看项目级
-$CLI env set MAP_AI_USER=ai-bot --scope <projectId>
+$CLI env get --scope <projectId> --metadata-only
 ```
 
 `cds-compose.yml` 的 `x-cds-env` 段 = 项目级 scope 的声明源。修改后需要重新 deploy 才生效。

@@ -1,3 +1,4 @@
+import { mongoReadMeter } from './mongo-read-meter.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { MongoClient, type Collection } from 'mongodb';
 import { ensureIndexWithReconcile } from './mongo-index-reconcile.js';
@@ -68,6 +69,11 @@ export interface ServerEventLogStoreOptions {
 export interface ServerEventLogSink {
   record(record: Omit<ServerEventRecord, '_id' | 'ts'> & { ts?: Date | string }): void;
   recordImmediate?(record: Omit<ServerEventRecord, '_id' | 'ts'> & { ts?: Date | string }): Promise<void>;
+  previewCopies?: {
+    stage(record: Omit<ServerEventRecord, '_id' | 'ts'>): Promise<ServerEventRecord>;
+    pending(): Promise<ServerEventRecord[]>;
+    confirm(id: string): Promise<void>;
+  };
   flush?(): Promise<void>;
   findRecent?(filter?: {
     limit?: number;
@@ -396,6 +402,36 @@ export class ServerEventLogStore implements ServerEventLogSink {
     if (collection === this.collection) this.schedulePrune();
   }
 
+  // The redacted event is its own outbox entry. Never write the event first
+  // and the delivery intent later. Recovery uses the existing trigger+ts index.
+  get previewCopies(): ServerEventLogSink['previewCopies'] {
+    const collection = this.collection;
+    if (!collection) return;
+    const filter = { operationTrigger: 'preview-login', source: 'preview-login',
+      action: 'preview.binding.response', 'details.copyPending': true };
+    return {
+      stage: async record => {
+        const doc = this.buildDocument({ ...record, operationTrigger: filter.operationTrigger,
+          details: { ...record.details, copyPending: true } });
+        // Bound server selection, journal/majority acknowledgement and socket
+        // wait together. An ambiguous write must never enable the button.
+        await collection.insertOne(doc, { timeoutMS: 1200, writeConcern: { w: 'majority', j: true } });
+        this.schedulePrune();
+        return doc;
+      },
+      pending: async () => {
+        if (!this.indexesReady) throw new Error('预览登录审计等待事件索引就绪');
+        return mongoReadMeter.read('server-history', collection.find(filter, { timeoutMS: 5000 }).sort({ ts: 1 }).limit(16));
+      },
+      confirm: async id => {
+        const result = await collection.updateOne({ _id: id, ...filter }, {
+          $unset: { 'details.copyPending': '' }, $currentDate: { 'details.copyVerifiedAt': true },
+        }, { timeoutMS: 5000 });
+        if (!result.matchedCount) throw new Error('预览登录审计回执未匹配');
+      },
+    };
+  }
+
   private collectionForSource(source?: string): Collection<ServerEventRecord> | null {
     return source === ARTIFACT_VERIFICATION_SOURCE ? this.artifactVerificationCollection : this.collection;
   }
@@ -464,7 +500,7 @@ export class ServerEventLogStore implements ServerEventLogSink {
     if (!collection) return [];
     const query = buildServerEventQuery(filter);
     const limit = Math.max(1, Math.min(filter.limit ?? 200, 1000));
-    return await collection.find(query).sort({ ts: -1 }).limit(limit).toArray();
+    return await mongoReadMeter.read('server-history', collection.find(query).sort({ ts: -1 }).limit(limit));
   }
 
   async flush(): Promise<void> {
@@ -501,11 +537,10 @@ export class ServerEventLogStore implements ServerEventLogSink {
     try {
       const count = await this.collection.countDocuments();
       if (count <= this.maxDocuments) return;
-      const old = await this.collection
+      const old = await mongoReadMeter.read('server-prune', this.collection
         .find({}, { projection: { _id: 1 } })
         .sort({ ts: 1 })
-        .limit(count - this.maxDocuments)
-        .toArray();
+        .limit(count - this.maxDocuments));
       if (old.length > 0) await this.collection.deleteMany({ _id: { $in: old.map((doc) => doc._id) } });
     } catch (err) {
       console.warn(`[server-event-log] prune failed: ${(err as Error).message}`);

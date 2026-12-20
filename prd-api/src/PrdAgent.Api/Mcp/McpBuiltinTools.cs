@@ -68,7 +68,7 @@ public sealed class McpToolDef
 /// 新增内置工具只要在 All 里加一条；自动出现在 tools/list（前提是密钥持有对应 scope）。
 /// 更复杂、按 Agent 暴露的能力走 AgentOpenEndpoint 动态登记，不在这里硬编码。
 /// </summary>
-public static class McpBuiltinTools
+public static partial class McpBuiltinTools
 {
     public const string ScopeMarketplaceRead = "marketplace.skills:read";
     public const string ScopeDocStoreRead = "document-store:read";
@@ -92,7 +92,7 @@ public static class McpBuiltinTools
             if (!string.Equals(t.Method, method, StringComparison.OrdinalIgnoreCase)) continue;
             if (PathTemplateMatches(t.PathTemplate, path)) return t;
         }
-        return MatchFileTransport(method, path, template: false);
+        return MatchAlternateTransport(method, path, template: false);
     }
 
     /// <summary>
@@ -114,20 +114,29 @@ public static class McpBuiltinTools
             if (!string.Equals(t.Method, method, StringComparison.OrdinalIgnoreCase)) continue;
             if (RouteTemplatesEqual(t.PathTemplate, routeTemplate)) return t;
         }
-        return MatchFileTransport(method, routeTemplate, template: true);
+        return MatchAlternateTransport(method, routeTemplate, template: true);
     }
 
-    /// <summary>原文件传输与 JSON 操作共用身份、配额和审计，不能变成直连绕过通道。</summary>
-    private static McpToolDef? MatchFileTransport(string method, string path, bool template)
+    // 模型协议的标准路径与内部业务路由共享同一 MVC action，模型出口只允许经受控网关执行。
+    // 原文件上传和协议别名也必须使用同一份配额和调用记录。
+    private static readonly (string Method, string Path, string Tool)[] AlternateTransports =
+    [
+        ("GET", "/api/defect-agent/defects/{id}/messages", "map_defect_messages"),
+        ("POST", "/api/defect-agent/defects/{id}/messages", "map_defect_send_message"),
+        ("POST", "/api/v1/chat/completions", "map_open_api_chat"),
+        ("POST", "/api/v1/images/generations", "map_open_api_generate_image"),
+        ("POST", "/api/open/marketplace/skills/upload", "map_market_get_upload_info"),
+        ("POST", "/api/open/document-store/publisher/stores/{storeId}/images", "map_kb_get_image_upload_info"),
+        ("POST", "/api/defect-agent/defects/{id}/attachments", "map_defect_get_upload_info"),
+        ("POST", "/api/open/web-pages/upload", "map_web_publish_page"),
+        ("POST", "/api/open/web-pages/pages/{siteId}/reupload", "map_web_update_page"),
+    ];
+
+    private static McpToolDef? MatchAlternateTransport(string method, string path, bool template)
     {
-        if (!string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase)) return null;
-        var routes = new[]
-        {
-            (Path: "/api/open/web-pages/upload", Tool: "map_web_publish_page"),
-            (Path: "/api/open/web-pages/pages/{siteId}/reupload", Tool: "map_web_update_page"),
-        };
-        foreach (var route in routes)
-            if (template ? RouteTemplatesEqual(route.Path, path) : PathTemplateMatches(route.Path, path))
+        foreach (var route in AlternateTransports)
+            if (string.Equals(method, route.Method, StringComparison.OrdinalIgnoreCase)
+                && (template ? RouteTemplatesEqual(route.Path, path) : PathTemplateMatches(route.Path, path)))
                 return All.First(t => t.Name == route.Tool);
         return null;
     }
@@ -171,13 +180,20 @@ public static class McpBuiltinTools
         return true;
     }
 
-    public static readonly IReadOnlyList<McpToolDef> All = new List<McpToolDef>
-    {
+    public static readonly IReadOnlyList<McpToolDef> All =
+    [
+        .. DefectTools(),
+        .. ExternalTools(),
         new()
         {
             Name = "map_speech_capabilities", RequiredScope = McpCapabilityCatalog.ScopeSpeechRead, Method = "GET",
             PathTemplate = "/api/open/speech/capabilities", RejectUnknownArguments = true,
-            Description = "查询当前环境已配置的文生语音能力、音色、试听、默认项、格式与上游专属参数。先查再选择，不猜音色。OpenAI声音指令和豆包情绪参数不能互换。配置为空或不可用时按原因提示用户。",
+            Description = "查询当前环境的语音能力、音色、试听、格式与本人额度。quota 返回每日额度 daily、已用 used、剩余 remaining、恢复时间 resetsAt。无参数返回全部已启用能力。quickCreation 标出快速创作的豆包配音，recommended 标出推荐音色。仅使用 available 为真的能力，生成时传对应的 profileId、profileRevision 和 voiceId。无匹配时不要替换音色。",
+            Params = new List<McpToolParam>()
+            {
+                new() { Name = "voice", In = "query", Description = "按音色名称或 ID 包含匹配，例如「湾湾小何」。同名结果按所属能力分别返回。" },
+                new() { Name = "quickCreationOnly", In = "query", Type = "boolean", Description = "设为 true 仅查快速创作的全部豆包音色，可与 voice 一起使用。" },
+            },
         },
         new()
         {
@@ -186,7 +202,7 @@ public static class McpBuiltinTools
             Description = "将文字逐字合成为语音，不改写原文。先查询能力取得实际音色与支持参数。使用声音预设或指定能力；未指定时使用显式默认项。异步返回runId，使用map_speech_get_run查询。成品保存到MAP我的资产的音频分类。重试保持clientRequestId与参数不变；unknown状态禁止自动重复生成。",
             Params = new List<McpToolParam>()
             {
-                new() { Name = "text", In = "body", Required = true, Description = "需要朗读的原文，最大长度取能力目录maxTextChars。" },
+                new() { Name = "text", In = "body", Required = true, Description = "朗读原文，最多 maxRequestChars 字且不能超过 quota.remaining。超过每段 maxTextChars 时自动分段并合为一份音频，按次计费时每段分别计费。" },
                 new() { Name = "title", In = "body", Description = "资产标题，最长150字。" },
                 new() { Name = "profileId", In = "body", Description = "能力目录中的id，不是供应商模型名。" },
                 new() { Name = "profileRevision", In = "body", Type = "integer", Description = "能力目录中的revision，防止配置变化后误用。" },
@@ -878,5 +894,5 @@ public static class McpBuiltinTools
                 new() { Name = "id", In = "path", Required = true, Description = "技能包 id" },
             },
         },
-    };
+    ];
 }

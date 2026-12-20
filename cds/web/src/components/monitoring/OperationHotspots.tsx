@@ -1,5 +1,5 @@
 import { useContext, useEffect, useState, type ReactNode } from 'react';
-import { Activity, Boxes, Cpu, Globe } from 'lucide-react';
+import { Activity, Boxes, Cpu, Database, Globe } from 'lucide-react';
 import { apiRequest, ApiError } from '@/lib/api';
 import { ConsoleAuthContext } from '@/lib/consoleAuthContext';
 import { browserHotspots } from './browserHotspots';
@@ -7,7 +7,17 @@ import { browserHotspots } from './browserHotspots';
 type Operation = { name: string; count: number; totalMs: number; maxMs: number; errors?: number; aborted?: number };
 type Frame = { startedAt: string; durationMs: number; rows: Operation[] };
 type Windows = { current: Frame; previous: Frame | null };
+type ReadStat = Operation & {
+  documents: number; maxDocuments: number; streamBatches?: number;
+  streamYields?: number; streamYieldMs?: number;
+};
+type ReadFrame = Omit<Frame, 'rows'> & { rows: ReadStat[] };
+type DatabaseReads = {
+  current: ReadFrame; previous: ReadFrame | null; startup: ReadFrame;
+  active: { name: string; count: number }[];
+};
 interface Hotspots {
+  database?: DatabaseReads;
   generatedAt: string;
   requests: Windows & { active: {name: string; count: number}[] };
   thread: Windows & { streams: number; eventLoop: { samples: number; p99Ms: number } };
@@ -84,6 +94,41 @@ function Operations({ frame, requests }: { frame: Frame | null; requests?: boole
   </Block>;
 }
 
+const databaseMetrics = ['累计耗时', '读取行数', '单次最长'] as const;
+function DatabaseUsage({ data, period }: { data: DatabaseReads; period: 'current' | 'previous' }) {
+  const [sort, setSort] = useState<typeof databaseMetrics[number]>('累计耗时');
+  const [startup, setStartup] = useState(false);
+  const [all, setAll] = useState(false);
+  const frame = data[startup ? 'startup' : period];
+  const measure = (row: ReadStat) => sort === '读取行数' ? row.documents : sort === '单次最长' ? row.maxMs : row.totalMs;
+  const rows = [...frame?.rows ?? []].sort((a, b) => measure(b) - measure(a));
+  const top = rows.length ? measure(rows[0]) : 0;
+  return <Block icon={Database} title="MongoDB 批量读取"
+    tools={<Switch options={databaseMetrics} value={sort} onChange={setSort} label="数据库读取排序" />}>
+    <div className="flex flex-wrap items-center gap-2">
+      <button type="button" aria-pressed={startup} onClick={() => setStartup(!startup)}
+        className="rounded border px-2 py-1 text-xs aria-pressed:bg-primary aria-pressed:text-primary-foreground">启动后 2 分钟</button>
+      <span className={hint}>{frame ? frameLabel(frame) : '尚未形成上一窗口'}</span>
+    </div>
+    <p className={hint}>按完成时刻统计主控的部分批量查询，含数据库等待和解码。行数为返回的文档数，并发耗时会重叠。</p>
+    {rows.some(r => r.streamYields && r.streamYieldMs !== undefined) &&
+      <p className={hint}>主控会暂停长查询的处理，让其他请求先执行。恢复等待已计入累计耗时。</p>}
+    {!!data.active.length && <p className={hint}>正在读取 · {data.active.map(a => a.name + ' × ' + a.count).join('　')}</p>}
+    {frame && !rows.length && <p className={hint}>当前时段没有已完成的批量读取。</p>}
+    <ol className={list}>{rows.slice(0, all ? rows.length : 5).map(r =>
+      <Row key={r.name} label={r.name} ratio={top ? measure(r) / top : 0}
+        value={sort === '读取行数' ? r.documents + ' 行' : formatMs(measure(r))}
+        detail={[r.count + ' 次', r.documents + ' 行', '单次最多 ' + r.maxDocuments + ' 行',
+          r.streamBatches && '流式读取 ' + r.streamBatches + ' 批',
+          r.streamYields && r.streamYieldMs !== undefined &&
+            `让出主线程 ${r.streamYields} 次，恢复等待 ${formatMs(r.streamYieldMs)}`,
+          '最长 ' + formatMs(r.maxMs), r.errors && '失败 ' + r.errors + ' 次'].filter(Boolean).join(' · ')} />)}
+    </ol>
+    {rows.length > 5 && <button type="button" aria-expanded={all} onClick={() => setAll(!all)}
+      className="mt-1 text-xs text-primary">{all ? '收起' : '查看全部 ' + rows.length + ' 项'}</button>}
+  </Block>;
+}
+
 function ServiceUsage({ data }: {data: Hotspots}) {
   const [sort, setSort] = useState<typeof serviceMetrics[number]>('CPU');
   const frame = data.services;
@@ -113,7 +158,7 @@ export function HotspotReport({ data, local, hasProject }: {
     {data && <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold">操作耗时与资源占用</h2>
-        <Switch options={windows} value={period} onChange={setPeriod} label="主控请求和主线程的统计时段" />
+        <Switch options={windows} value={period} onChange={setPeriod} label="主控请求、主线程与数据库的统计时段" />
       </div>
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums">
         <span>进行中 <strong>{active.reduce((n, a) => n + a.count, 0)}</strong></span>
@@ -122,12 +167,13 @@ export function HotspotReport({ data, local, hasProject }: {
         <span className={hint}>{time(data.generatedAt)} 更新</span>
       </div>
       {active.length > 0 && <p className={hint}>当前请求 · {active.map(a => a.name + ' × ' + a.count).join('　')}</p>}
-      <p className={hint}>主控请求和主线程各按 60 秒分段。条长按本栏最高值比较。切换时段不影响实时指标、容器与本页采样。</p>
+      <p className={hint}>主控请求、主线程与数据库各按 60 秒分段。条长按本栏最高值比较。切换时段不影响实时指标、容器与本页采样。</p>
     </div>}
     <div className="grid min-w-0 items-start gap-4 lg:grid-cols-2">
       {data && <Operations frame={data.requests[key]} requests />}
       {data && hasProject && <ServiceUsage data={data} />}
       {data && <Operations frame={data.thread[key]} />}
+      {data?.database && <DatabaseUsage key={key} data={data.database} period={key} />}
       <Block icon={Globe} title="本标签页">
         <p className={hint}>浏览器近 60 秒留存的同源请求，每类取最慢一次。发出前包括排队和建连，等首字节包括网络和服务端处理。</p>
         {!local.length && <p className="py-4 text-sm text-muted-foreground">本标签页近一分钟没有可用的请求样本。浏览器缓冲区已满时，刷新页面后重新操作。</p>}

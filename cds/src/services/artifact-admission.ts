@@ -5,7 +5,7 @@ import { DOCKER_NO_BASIC_AUTH_CREDENTIALS, DOCKER_REGISTRY_DENIED } from './imag
 import type { WorktreeService } from './worktree.js';
 import { shellQuoteArg } from './secure-database-cli.js';
 import { configuredImageCacheGovernance, ImageCacheBudgetError, ImageCachePullSlotLimitError, type ObservedImageMetadata } from './image-cache-governance.js';
-import type { ArtifactVerificationStep, ArtifactWaitReason } from '../shared/artifact-verification-metrics.js';
+import type { ArtifactConflict, ArtifactVerificationStep, ArtifactWaitReason } from '../shared/artifact-verification-metrics.js';
 import type { ArtifactVerificationAttempt } from './artifact-verification-probe.js';
 import {
   componentInputComparator, imageRepositoryOf, normalizeBuildScope, normalizeFallbackImages, normalizeImageRevision, proveFallbackImage,
@@ -31,6 +31,8 @@ export interface ArtifactInspectionOptions {
   projectId?: string;
   inspectLocalArtifacts?: boolean;
   retry?: { profileId?: string };
+  /** Check this service before earlier successful pins on conflict retries, including fresh producer wakes. */
+  conflictProfileId?: string;
   /** Local-only hints from successful exact-tag pulls in this project and waiter snapshot. */
   roundPulls?: Map<string, string>;
   /** Server-selected current version of this branch only. Never forwarded to an executor. */
@@ -57,7 +59,7 @@ export function artifactInspectionContext(shell: IShellExecutor, worktree: Pick<
     }
     return remaining;
   };
-  const compare = componentInputComparator(shell, repoRoot, () => { remainingMs(); }, remainingMs);
+  const compare = componentInputComparator(shell, repoRoot, () => { remainingMs(); }, remainingMs, true);
   // Several service roles may use the same immutable build inputs. Keep
   // successful proofs only for this repository, owner and verification round.
   const availableCommits = new Set<string>();
@@ -86,6 +88,9 @@ export interface ArtifactAdmission {
   checkedAt: string;
   executorId?: string;
   reason?: ArtifactWaitReason;
+  conflict?: ArtifactConflict;
+  /** Only the controller populates this clock, bound to the original private intent. */
+  conflictWait?: { since: number; checks: number; nextAt: number; receipt?: string };
   profileIds?: string[];
   artifacts: VerifiedDeploymentArtifact[];
 }
@@ -101,7 +106,7 @@ function readJson(value: string): any {
   try { return JSON.parse(value); } catch { return undefined; }
 }
 
-type PullFailure = { reason: ArtifactWaitReason; signal?: 'registry-no-credentials' };
+type PullFailure = { reason: ArtifactWaitReason; signal?: 'registry-no-credentials'; conflict?: ArtifactConflict };
 
 function classifyPullFailure(stdout: string, stderr: string, image: string): PullFailure {
   if (DOCKER_NO_BASIC_AUTH_CREDENTIALS.test(stderr.trimEnd() || stdout.trimEnd())) {
@@ -139,8 +144,9 @@ export async function inspectDeploymentArtifacts(
     }
     return [...grouped.values()];
   };
-  const waiting = (reason: ArtifactWaitReason, profileIds?: string[]): ArtifactAdmission => ({
+  const waiting = (reason: ArtifactWaitReason, profileIds?: string[], conflict?: ArtifactConflict): ArtifactAdmission => ({
     state: 'waiting', targetCommitSha: target, checkedAt, reason, profileIds,
+    ...(conflict && { conflict }),
     artifacts: options.previousArtifacts ? group(progress.values()) : [],
   });
   if (!/^[0-9a-f]{40}$/.test(target)) return waiting('target-unresolved');
@@ -239,10 +245,10 @@ export async function inspectDeploymentArtifacts(
       }
     }
   }
-  type Inspection = (PullFailure & { absent?: boolean }) | { image: string; revision: string; platform: string };
+  type Inspection = (PullFailure & { absent?: boolean }) | { image: string; revision: string; platform: string; pendingLocal?: boolean };
   const inspections = new Map<string, Promise<Inspection>>();
-  const inspect = (image: string, needsPull: boolean, exactTarget = false, allowPendingFallback = false): Promise<Inspection> => {
-    const key = JSON.stringify([image, needsPull, exactTarget, allowPendingFallback]);
+  const inspect = (image: string, needsPull: boolean, exactTarget = false, allowPendingFallback = false, registryHint = false): Promise<Inspection> => {
+    const key = JSON.stringify([image, needsPull, exactTarget, allowPendingFallback, registryHint]);
     const cached = inspections.get(key); if (cached) return cached;
     const promise = (async (): Promise<Inspection> => {
       let auth: Awaited<ReturnType<typeof grant>>;
@@ -259,6 +265,7 @@ export async function inspectDeploymentArtifacts(
       let confirmedImage = needsPull && (exactTarget || !allowPendingFallback && options.replayImages?.has(image))
         ? reused.get(image) : undefined;
       if (confirmedImage) measurement?.reuseImage();
+      let pendingLocal = false;
       let pulled = false;
       const digestPinned = /^.+@sha256:[0-9a-f]{64}$/.test(image);
       const storagePinned = !needsPull && options.localStorageImageId &&
@@ -281,6 +288,7 @@ export async function inspectDeploymentArtifacts(
           if (prepared.absent) return { reason: 'verification-unavailable', absent: true };
           if (prepared.token) pin = { token: prepared.token };
           confirmedImage = prepared.confirmedImage;
+          pendingLocal = allowPendingFallback && !!confirmedImage;
           if (confirmedImage) measurement?.reuseImage();
         }
         catch (error) {
@@ -361,10 +369,24 @@ export async function inspectDeploymentArtifacts(
         try { await time('receipt', () => cache!.confirm(pin!.token, assertCurrent)); }
         catch { assertCurrent(); measurement?.signal('receipt-unconfirmed'); return { reason: 'verification-unavailable' }; }
       }
+      const digests = Array.isArray(metadata?.RepoDigests) ? metadata.RepoDigests : [];
+      // The descriptor is only a hint. A stale or misattributed pull receipt
+      // must not turn an unrelated image into proof for that repository digest.
+      if (registryHint && !digests.includes(image)) {
+        measurement?.signal('receipt-unconfirmed');
+        return { reason: 'verification-unavailable' };
+      }
       const revision = normalizeImageRevision(metadata?.Config?.Labels?.['org.opencontainers.image.revision']);
-      if (!revision || exactTarget && revision !== target) return { reason: 'revision-mismatch' };
+      const reject = (kind: ArtifactConflict['kind']): PullFailure => ({
+        reason: kind === 'platform-different' ? 'platform-mismatch' : 'revision-mismatch',
+        conflict: { kind, candidate: pendingLocal ? 'pending-local' : allowPendingFallback ? 'fallback' : 'primary', revision: revision || undefined,
+          digest: digests.find(ref => typeof ref === 'string' && imageRepositoryOf(ref) === imageRepositoryOf(image)
+            && /@sha256:[a-f0-9]{64}$/.test(ref))?.split('@')[1] },
+      });
+      if (!revision) return reject('revision-missing');
+      if (exactTarget && revision !== target) return reject('revision-different');
       const imageArch = platformArchitecture(metadata?.Architecture);
-      if (!imageArch || metadata?.Os !== system || imageArch !== arch) return { reason: 'platform-mismatch' };
+      if (!imageArch || metadata?.Os !== system || imageArch !== arch) return reject('platform-different');
       // 核验本地内容ID，并保存OCI固定digest用于运行及版本台账；不保存可变tag。
       const immutable = metadata?.Id;
       if (typeof immutable !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(immutable)) return { reason: 'verification-unavailable' };
@@ -376,20 +398,31 @@ export async function inspectDeploymentArtifacts(
           && imageRepositoryOf(value) === imageRepositoryOf(image)) : undefined;
       if (!digest) return { reason: 'verification-unavailable' };
       if (pulled && exactTarget && image.endsWith(`:sha-${target}`)) options.roundPulls?.set(image, digest);
-      return { image: digest, revision, platform: `${system}/${arch}` };
+      return { image: digest, revision, platform: `${system}/${arch}`, pendingLocal };
     })();
     inspections.set(key, promise); return promise;
   };
-  const prioritize = (profile: BuildProfile) => progress.has(profile.id) ? 0 : profile.id === options.retry?.profileId ? 1 : 2;
+  // Check the blocker before reopening the other pinned digests. All prior
+  // proofs are still rechecked on the path to ready, including platform and Git.
+  const prioritize = (profile: BuildProfile) => profile.id === options.conflictProfileId ? -1
+    : progress.has(profile.id) ? 0 : profile.id === options.retry?.profileId ? 1 : 2;
   for (const profile of [...required].sort((a, b) => prioritize(a) - prioritize(b))) {
     const allowed = candidates.get(profile.id)!;
     const primary = allowed[0], scope = normalizeBuildScope(profile.buildScope);
+    let rejected: ArtifactConflict | undefined;
     const prove = async (result: Exclude<Inspection, { reason: ArtifactWaitReason }>, selectedImage: string) => {
       const proof = await time('compare', () => proveFallbackImage({ revision: result.revision, targetSha: target,
         buildScope: scope, isComponentUnchangedSince: options.isComponentUnchangedSince }));
       checkInspection();
-      if (proof.accepted) progress.set(profile.id, { profileIds: [profile.id], requestedImage: primary, selectedImage, ...result,
+      const { pendingLocal, ...metadata } = result;
+      if (proof.accepted) progress.set(profile.id, { profileIds: [profile.id], requestedImage: primary, selectedImage, ...metadata,
         proof: proof.reason === 'exact-target' ? { kind: 'exact-target' } : { kind: 'component-unchanged', buildScope: scope! } });
+      else rejected = {
+        kind: proof.reason === 'missing-build-scope' ? 'scope-missing'
+          : proof.reason === 'component-changed-or-unverifiable' ? 'inputs-different' : 'comparison-unavailable',
+        candidate: pendingLocal ? 'pending-local' : selectedImage === primary ? 'primary' : 'fallback',
+        revision: result.revision, digest: result.image.split('@')[1],
+      };
       return proof.accepted;
     };
     try {
@@ -401,6 +434,7 @@ export async function inspectDeploymentArtifacts(
         if (!('reason' in local) && local.image === prior.image && local.revision === prior.revision && local.platform === prior.platform
           && await prove(local, prior.selectedImage!)) continue;
         progress.delete(profile.id);
+        rejected = undefined;
       }
       let allowFallback = false, lastReason: ArtifactWaitReason = 'missing';
       for (const [index, selectedImage] of allowed.entries()) {
@@ -413,16 +447,37 @@ export async function inspectDeploymentArtifacts(
           if (index > 0 && result.reason === 'access-denied') continue;
           if (result.reason !== 'missing') {
             if (result.signal) measurement?.signal(result.signal);
-            return waiting(result.reason, [profile.id]);
+            return waiting(result.reason, [profile.id], result.conflict);
           }
           if (!index) allowFallback = true;
           continue;
         }
         if (exactTarget && result.revision !== target) return waiting('revision-mismatch', [profile.id]);
         if (await prove(result, selectedImage)) break;
-        lastReason = 'revision-mismatch';
+        // An overdue tag lookup can only prove the local digest. If it is
+        // stale, resolve the current alias once, never starting a second tag
+        // writer. The new digest goes through normal authorization, reservation,
+        // receipt, platform and input checks before it can replace that hint.
+        if (result.pendingLocal && cache && index > 0 && selectedImage.startsWith('ghcr.io/')) {
+          measurement?.signal('pending-fallback-rejected');
+          const fixed = await time('inspect', () => cache.pendingFallbackDigest(selectedImage, result.platform, options.projectId || '',
+            checkInspection, options.remainingMs?.())).catch(() => undefined);
+          checkInspection();
+          if (fixed && fixed !== result.image && imageRepositoryOf(fixed) === imageRepositoryOf(selectedImage)
+            && /^.+@sha256:[a-f0-9]{64}$/.test(fixed)) {
+            measurement?.signal('registry-digest-rechecked');
+            const live = await inspect(fixed, true, false, false, true);
+            checkInspection();
+            if ('reason' in live) {
+              if (live.reason !== 'missing' && live.reason !== 'access-denied') {
+                return waiting(live.reason, [profile.id], live.conflict && { ...live.conflict, candidate: 'fallback' });
+              }
+            } else if (live.image === fixed && await prove(live, selectedImage)) break;
+          }
+        }
+        lastReason = rejected?.kind === 'comparison-unavailable' ? 'verification-unavailable' : 'revision-mismatch';
       }
-      if (!progress.has(profile.id)) return waiting(lastReason, [profile.id]);
+      if (!progress.has(profile.id)) return waiting(lastReason, [profile.id], rejected);
     } catch {
       assertCurrent();
       return waiting('verification-unavailable', [profile.id]);
