@@ -1,4 +1,6 @@
 import { grantMonitorRead } from '../services/monitor-read-access.js';
+import { perceptionOperator, recordResponse } from '../services/perception-response.js';
+import { perceptionActions } from '../shared/perception.js';
 import { perceptionProjection } from '../services/perception-projection.js';
 import { monitorProjection } from '../services/monitor-projection.js';
 import { identityForAlarm, type AlarmIdentitySettings } from '../services/alarm-identity.js';
@@ -252,20 +254,59 @@ export function createUptimeRouter(deps: {
     };
   };
 
-  router.get('/uptime/summary', (req, res, next) => {
-    const segments = resolveBucketCount(req.query.segments, DEFAULT_BAR_SEGMENTS);
-    const raw = deps.monitor.getSummary(segments);
+  function annotateTargets(raw: ReturnType<typeof deps.monitor.getSummary>) {
     const subscriptions = deps.store?.getMonitorSubscriptions?.() ?? {};
     const subscribed = (target: typeof raw.targets[number]): boolean => subscriptions[target.id]?.subscribed
       ?? !!(target.monitorId && deps.store?.getUptimeMonitor(target.monitorId)?.enabled && !target.excluded && target.status !== 'paused');
     const eligible = (target: typeof raw.targets[number]): boolean => !target.excluded && target.enabled !== false && target.status !== 'paused';
     const byId = new Map(raw.targets.map(target => [target.id, target]));
-    const annotated = raw.targets.map(target => {
+    return raw.targets.map(target => {
       const relation = target.collectionMembers
         ? target.collectionMembers.some(member => { const entry = byId.get(member.id); return entry && eligible(entry) && subscribed(entry); })
         : subscribed(target);
       return { ...target, subscribed: relation, overviewIncluded: relation && eligible(target) };
     });
+  }
+
+  router.get('/uptime/perception', async (req, res) => {
+    const scope = projectScopeOf(req);
+    const viewer = req as Request & { cdsUser?: { isSystemOwner?: boolean }; cdsAccess?: { access: { projects: unknown } } };
+    if (!scope && !(viewer.cdsAccess ? viewer.cdsAccess.access.projects === 'all' : viewer.cdsUser?.isSystemOwner)) {
+      res.status(403).json({ error: '没有读取感知结果的权限' });
+      return;
+    }
+    res.set('Cache-Control', 'no-store');
+    const targets = annotateTargets(deps.monitor.getSummary(1));
+    const view = await perceptionProjection(scope, targets);
+    if (view.perception && await perceptionOperator(req)) view.perception.canRespond = true;
+    res.json(view);
+  });
+
+  router.post('/uptime/perception/respond', async (req, res) => {
+    const site = req.get('sec-fetch-site');
+    const operator = await perceptionOperator(req);
+    if (!operator || projectScopeOf(req) || (site && site !== 'same-origin') || !req.is('application/json')) {
+      res.status(403).json({ error: '仅允许已获授权的值班人员在监控中心登记' });
+      return;
+    }
+    const { id, operation, observedAt } = req.body ?? {};
+    if (typeof id !== 'string' || !/^[a-f0-9]{12}$/.test(id) || !perceptionActions.includes(operation)
+        || !Number.isSafeInteger(observedAt) || Object.keys(req.body).length !== 3) {
+      res.status(400).json({ error: '请核对事件与处置方式' });
+      return;
+    }
+    const view = await perceptionProjection(null, annotateTargets(deps.monitor.getSummary(1)));
+    const item = view.perception?.cases.find(c => c.id === id && c.observedAt === observedAt);
+    const result = item ? await recordResponse(operator, id, operation, observedAt) : 'conflict';
+    if (result === 'recorded') res.json({ recorded: true });
+    else if (result === 'conflict') res.status(409).json({ error: '证据或接手人已变化，请刷新后复核' });
+    else res.status(503).json({ error: '暂时无法确认登记结果，请刷新后检查感知进程' });
+  });
+
+  router.get('/uptime/summary', (req, res, next) => {
+    const segments = resolveBucketCount(req.query.segments, DEFAULT_BAR_SEGMENTS);
+    const raw = deps.monitor.getSummary(segments);
+    const annotated = annotateTargets(raw);
     const selected = req.query.subscribed === 'true' ? annotated.filter(target => target.overviewIncluded) : annotated;
     const scope = projectScopeOf(req);
     // 公开演示实例与限权全局 Key 不得凭摘要读取独立监控的私有数据。
@@ -273,7 +314,10 @@ export function createUptimeRouter(deps: {
     const allowed = scope || (viewer.cdsAccess ? viewer.cdsAccess.access.projects === 'all' : viewer.cdsUser?.isSystemOwner);
     const event = typeof req.query.resultEvent === 'string' ? req.query.resultEvent : undefined;
     const view = allowed && req.query.subscribed !== 'true' ? monitorProjection(scope, undefined, Date.now(), event) : Promise.resolve({});
-    const perception = allowed && req.query.subscribed !== 'true' ? perceptionProjection(scope, selected) : Promise.resolve({});
+    const perception = allowed && req.query.subscribed !== 'true' ? perceptionProjection(scope, selected).then(async view => {
+      if (view.perception && await perceptionOperator(req)) view.perception.canRespond = true;
+      return view;
+    }) : Promise.resolve({});
     const permit = allowed && !scope && req.query.subscribed !== 'true' ? grantMonitorRead(req, res) : undefined;
     void Promise.all([view, permit, perception]).then(([projection, readUntil, insights]) => {
       const summary = { ...raw, targets: selected, overall: tallyTargetSummaries(selected), ...projection, ...insights,

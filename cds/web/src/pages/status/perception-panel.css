@@ -182,3 +182,11 @@
   .pc-pressure text { font-size: 1.0625rem; }
   .pc-pressure .pc-axis { font-size: 0.9375rem; }
 }
+.pc-duty { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem; }
+.pc-duty:empty { display: none; }
+.pc-duty:not(:empty) { margin-top: .7rem; }
+.pc-duty button { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; min-height: 2.375rem; padding: .52rem .9rem; border-radius: .5rem; color: hsl(var(--primary-foreground)); background: hsl(var(--primary)); font-size: .8125rem; font-weight: 600; }
+.pc-duty button + button { color: hsl(var(--foreground)); background: hsl(var(--muted)); }
+.pc-duty button:hover { filter: brightness(1.09); }
+.pc-duty button:disabled { opacity: .65; cursor: wait; }
+.pc-duty span { color: hsl(var(--muted-foreground)); font-size: .8125rem; }

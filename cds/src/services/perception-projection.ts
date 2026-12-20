@@ -1,5 +1,6 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
+import { projectLiterary } from './literary-projection.js';
 import { join } from 'node:path';
 import { perceptionStates, type PerceptionCase, type PerceptionView } from '../shared/perception.js';
 
@@ -80,7 +81,15 @@ export async function perceptionProjection(
     const cases = doc.cases.filter(c => projects.has(c.projectId))
       .map(c => projectCase(c, now))
       .filter(c => c.targetIds.every(id => targetProjects.get(id) === c.projectId));
-    return { perception: { generatedAt: doc.generatedAt, expiresAt: doc.expiresAt, cases } };
+    const perception: PerceptionView = { generatedAt: doc.generatedAt, expiresAt: doc.expiresAt, cases };
+    if (projects.has('prd-agent') && doc.literary !== undefined) {
+      try {
+        perception.literary = projectLiterary(doc.literary, now);
+      } catch {
+        return { perception, perceptionIssue: '文学创作摘要校验失败，请检查感知进程版本。其他事件仍可查看。' };
+      }
+    }
+    return { perception };
   } catch {
     return { perceptionIssue: '暂时读不到感知结果，请检查只读挂载。监控原始读数仍可查看。' };
   }

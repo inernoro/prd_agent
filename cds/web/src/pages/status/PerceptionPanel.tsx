@@ -3,6 +3,7 @@ import { ArrowUpRight, Check, ChevronRight, Radio, UserRoundCheck } from 'lucide
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import type { PerceptionCase, PerceptionState } from '../../../../src/shared/perception';
 import type { UptimeSummary, UptimeTargetSummary } from '@/lib/monitorCenter';
+import { PerceptionDuty, usePerception } from './PerceptionDuty';
 import './perception-panel.css';
 
 const levels: Record<PerceptionState, string> = {
@@ -85,7 +86,7 @@ function DecisionTrail({ item }: { item: PerceptionCase }) {
   </ol>;
 }
 
-function DetectionLead({ item, verification = false }: { item: PerceptionCase; verification?: boolean }) {
+function DetectionLead({ item, verification = false, deployment = false }: { item: PerceptionCase; verification?: boolean; deployment?: boolean }) {
   const crossed = item.trail?.firstFailureAt;
   const blocked = item.trail?.firstBlockedAt;
   const milestone = blocked ?? crossed;
@@ -97,9 +98,9 @@ function DetectionLead({ item, verification = false }: { item: PerceptionCase; v
     seconds % 60 + ' 秒',
   ].filter(Boolean).join(' ');
   return <div className="pc-lead">
-    <span>比{blocked ? '首条部署拦截' : verification ? '核验监控首次报红' : '首次触线采样'}早 <b>{lead}</b></span>
+    <span>比{blocked ? '首条部署拦截' : verification ? '核验监控首次报红' : deployment ? '部署监控首次报红' : '首次触线采样'}早 <b>{lead}</b></span>
     <span>
-      {crossed && <time dateTime={new Date(crossed).toISOString()} title={clock(crossed)}>{verification ? '报红' : '触线'} {time(crossed)}</time>}
+      {crossed && <time dateTime={new Date(crossed).toISOString()} title={clock(crossed)}>{verification || deployment ? '报红' : '触线'} {time(crossed)}</time>}
       {crossed && blocked && '　·　'}
       {blocked && <time dateTime={new Date(blocked).toISOString()} title={clock(blocked)}>拦截 {time(blocked)}</time>}
     </span>
@@ -162,15 +163,19 @@ function DiskHistory({ target, item }: { target: UptimeTargetSummary; item: Perc
 }
 
 export function PerceptionPanel({ summary, targets, now, onOpen }: Props) {
-  const [id, select] = useState<string>();
-  const view = summary.perception;
-  const issue = summary.perceptionIssue ?? (view && now >= view.expiresAt ? '感知结果已过期，请检查感知进程。' : '');
-  const cases = visiblePerceptionCases({ summary, targets, now });
-  const selected = issue ? undefined : cases.find(c => c.id === id);
+  const [id, select] = useState<string | undefined>(() => {
+    const linked = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('perception');
+    if (!linked || summary.perception?.literary?.lanes.some(x => x.last?.id === linked)) return;
+    return summary.perception?.cases.find(c => c.id === linked)?.id;
+  });
+  const { view, reload, issue: connection } = usePerception(Boolean(id && summary.perception?.canRespond), summary.perception);
+  const issue = connection ?? summary.perceptionIssue ?? (view && now >= view.expiresAt ? '感知结果已过期，请检查感知进程。' : '');
+  const cases = visiblePerceptionCases({ summary: { ...summary, perception: view }, targets, now });
+  const selected = cases.find(c => c.id === id);
   // 值班人正在核查的事件消失或过期时结束本次查看，不能自动切换到另一项或恢复后自行弹出。
   useEffect(() => { if (id && !selected) select(undefined); }, [id, selected]);
   if (!targets.some(t => t.environment === 'production')) return null;
-  if (issue) return <div className="pc-strip pc-issue" role="status"><Radio size={16} />{issue}</div>;
+  if (issue && !cases.length) return <div className="pc-strip pc-issue" role="status"><Radio size={16} />{issue}</div>;
   const lead = cases[0];
   if (!lead || !view) return null;
   const target = selected && targets.find(t => selected.targetIds.includes(t.id));
@@ -208,11 +213,13 @@ export function PerceptionPanel({ summary, targets, now, onOpen }: Props) {
             ? <DiskHistory target={target} item={selected} /> : <Evidence item={selected} />}
           {target?.healthCheck?.componentId === 'deploy.artifact-verification-stalled'
             && <DetectionLead item={selected} verification />}
+          {target?.healthCheck?.componentId === 'deploy.stuck' && <DetectionLead item={selected} deployment />}
           <DecisionTrail item={selected} />
           <div className="pc-next">
             <h3>{selected.taken ? <UserRoundCheck size={17} /> : <Radio size={16} />}
               {selected.review ? reviews[selected.review] : selected.trail?.reviewedAt ? '风险有变化，需重新核查' : selected.taken ? '已接手' : '待接手'}{!selected.review && selected.work ? ' · ' + work[selected.work] : ''}</h3>
             <p>{selected.action}</p>
+            <PerceptionDuty item={selected} enabled={view.canRespond} reload={reload} />
           </div>
           <footer>
             <span className="pc-id" title={'首次发现于 ' + clock(selected.openedAt)}>

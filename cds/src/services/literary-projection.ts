@@ -1,0 +1,48 @@
+import { journeyReasons, journeySteps, type LiteraryLane, type LiteraryView } from '../shared/perception.js';
+
+function check(ok: boolean) {
+  if (!ok) throw new Error('invalid literary view');
+}
+const laneKeys: LiteraryLane['signal'][] = ['literary.creation', 'literary.draft', 'literary.probe', 'literary.probe-draft'];
+const count = (n: number) => Number.isSafeInteger(n) && n >= 0 && n <= 12000;
+
+/** Rebuild each field at the boundary. Never forward a log, an account, a task key or a notification target. */
+export function projectLiterary(view: LiteraryView, now: number): LiteraryView {
+  const stamp = (n: number) => Number.isSafeInteger(n) && n >= 0 && n <= now + 5000;
+  const { at, feed, windowMs, lanes } = view;
+  check(stamp(at) && windowMs === 900000 && ['ok', 'off', 'missing', 'partial', 'invalid', 'timeout', 'stale'].includes(feed));
+  check(Array.isArray(lanes) && lanes.length === 4);
+  return { at, feed: feed === 'ok' && now - at > 45000 ? 'stale' : feed, windowMs,
+    lanes: lanes.map(({ origin, flow, signal, tasks, complete, pending, stages, events, last }, index) => {
+      check(signal === laneKeys[index] && origin === (index < 2 ? 'business' : 'probe')
+        && flow === (index % 2 ? 'draft' : 'creation'));
+      const steps = flow === 'creation' ? journeySteps : [journeySteps[0], ...journeySteps.slice(4)];
+      check(count(tasks) && count(complete) && count(pending) && complete + pending <= tasks
+        && Array.isArray(stages) && stages.length === steps.length && Array.isArray(events) && events.length <= 36);
+      if (last !== null) {
+        check(typeof last.id === 'string' && /^[a-f0-9]{12}$/.test(last.id) && stamp(last.opened)
+          && (last.closed === null || stamp(last.closed) && last.closed >= last.opened)
+          && (last.confirmedAt == null || last.closed !== null && stamp(last.confirmedAt) && last.confirmedAt <= last.closed)
+          && typeof last.taken === 'boolean' && Array.isArray(last.deliveries) && last.deliveries.length <= 4);
+      }
+      return { origin, signal, flow, tasks, complete, pending,
+        stages: stages.map(({ stage, ok, fail, unknown }, i) => {
+          check(stage === steps[i] && count(ok) && count(fail) && count(unknown) && ok + fail + unknown <= tasks);
+          return { stage, ok, fail, unknown };
+        }),
+        events: events.map(({ task, stage, at, outcome, reason }) => {
+          check(Number.isSafeInteger(task) && task > 0 && stamp(at) && steps.includes(stage)
+            && ['ok', 'fail', 'unknown'].includes(outcome) && journeyReasons.includes(reason)
+            && (reason === 'ok') === (outcome === 'ok'));
+          return { task, stage, at, outcome, reason };
+        }),
+        last: last && { id: last.id, opened: last.opened, closed: last.closed, taken: last.taken, confirmedAt: last.confirmedAt,
+          deliveries: last.deliveries.map(({ role, kind, status, acceptedAt, receivedAt }) => {
+            check(['primary', 'backup'].includes(role) && ['alert', 'recovery'].includes(kind)
+              && ['pending', 'sending', 'accepted', 'received', 'failed', 'cancelled'].includes(status)
+              && (acceptedAt === null || stamp(acceptedAt)) && (receivedAt === null || stamp(receivedAt)));
+            return { role, kind, status, acceptedAt, receivedAt };
+          }) },
+      };
+    }) };
+}

@@ -20,9 +20,9 @@ it('轮询保留正在看的事件，事件消失或摘要过期后不换单、�
           root.render(<PerceptionPanel summary={summary} targets={targets} now={now}
             onOpen={id => { document.title = id; }} />);
         };
-        window.verify = confirmed => {
+        window.verify = (confirmed, stuck = false) => {
           const target = { ...targets[0], projectId: 'cds-self-monitor',
-            healthCheck: { componentId: 'deploy.artifact-verification-stalled' } };
+            healthCheck: { componentId: stuck ? 'deploy.stuck' : 'deploy.artifact-verification-stalled' } };
           const item = { ...target, title: '部署镜像核验停滞', state: 'failed', targetIds: [target.id],
             facts: [], openedAt: 1000, observedAt: 61000, trail: { firstState: 'warn',
             firstEvidence: '核验未推进', firstFailureAt: confirmed ? 61000 : undefined } };
@@ -76,6 +76,10 @@ it('轮询保留正在看的事件，事件消失或摘要过期后不换单、�
     expect(await page.locator('.pc-lead').count()).toBe(0);
     await verify(true);
     expect(await page.locator('.pc-lead').innerText()).toContain('比核验监控首次报红早 1 分 0 秒');
+    await page.evaluate(() => {
+      (window as unknown as { verify: (confirmed: boolean, stuck: boolean) => void }).verify(true, true);
+    });
+    await page.locator('.pc-lead', { hasText: '比部署监控首次报红早 1 分 0 秒' }).waitFor();
     await verify(false);
     await page.locator('.pc-lead').waitFor({ state: 'detached' });
   } finally {

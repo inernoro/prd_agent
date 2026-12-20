@@ -275,6 +275,7 @@ import { DeploymentVersionService } from './services/deployment-version.js';
 import { ManagedProjectService } from './services/managed-project.js';
 import { ReleaseService } from './services/release-service.js';
 import { setReleaseDriftNotifier, startReleaseRemoteWatcher } from './services/release-remote-watcher.js';
+import { attachProductionChanges } from './services/perception-changes.js';
 import { cdsEventsBus } from './services/cds-events-bus.js';
 import {
   DeploymentDiagnosisService,
@@ -1067,6 +1068,8 @@ function buildApiLabelIndex() {
     // 项目级资源占用排行（系统级运维视图，2026-06-23）
     'GET /cds-system/resource-usage': '查看资源占用',
     // 自建存活监控 / 状态页（2026-07-27）
+    'GET /uptime/perception': '查看感知结果',
+    'POST /uptime/perception/respond': '登记感知处理',
     'GET /uptime/summary': '查看存活总览',
     'GET /uptime/incidents': '列出存活故障',
     'GET /uptime/incidents/:id': '查看故障通知上下文',
@@ -2677,6 +2680,7 @@ export function createServer(deps: ServerDeps): express.Express {
   //
   // 告警出口在这里晚绑定：巡检模块不反向 import 事件总线，「这条要不要叫醒人」的判定
   // 只留在 CDS_EVENT_ALERT_CLASS 一处，不让存活监控一套、发布一套长出两条分发逻辑。
+  attachProductionChanges(id => deps.stateService.getReleaseTarget(id));
   setReleaseDriftNotifier((type, data) => { cdsEventsBus.publish(type, data); });
   startReleaseRemoteWatcher({
     listTargets: () => deps.stateService.getReleaseTargets(),

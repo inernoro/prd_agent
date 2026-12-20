@@ -35,4 +35,41 @@ export interface PerceptionView {
   generatedAt: number;
   expiresAt: number;
   cases: PerceptionCase[];
+  literary?: LiteraryView;
+  canRespond?: boolean;
 }
+
+export const journeySteps = ['request', 'route', 'firstToken', 'stream', 'save', 'verify', 'readback'] as const;
+export type JourneyStep = typeof journeySteps[number];
+export const journeyReasons = ['ok', 'interrupted', 'model_error', 'empty', 'fallback', 'conflict', 'write_error',
+  'read_error', 'superseded', 'missing', 'version_mismatch', 'content_mismatch', 'output_mismatch'] as const;
+export type LiteraryEvent = {
+  task: number; at: number; stage: JourneyStep; outcome: 'ok' | 'fail' | 'unknown'; reason: typeof journeyReasons[number];
+};
+export type Delivery = {
+  role: 'primary' | 'backup'; kind: 'alert' | 'recovery';
+  status: 'pending' | 'sending' | 'accepted' | 'received' | 'failed' | 'cancelled';
+  acceptedAt: number | null; receivedAt: number | null;
+};
+export interface LiteraryLane {
+  signal: 'literary.creation' | 'literary.draft' | 'literary.probe' | 'literary.probe-draft';
+  origin: 'business' | 'probe';
+  flow: 'creation' | 'draft';
+  tasks: number;
+  complete: number;
+  pending: number;
+  stages: { stage: JourneyStep; ok: number; fail: number; unknown: number }[];
+  events: LiteraryEvent[];
+  last: null | {
+    id: string; opened: number; closed: number | null; taken: boolean; confirmedAt?: number | null;
+    deliveries: Delivery[];
+  };
+}
+export interface LiteraryView {
+  feed: 'ok' | 'off' | 'missing' | 'partial' | 'invalid' | 'timeout' | 'stale';
+  at: number;
+  windowMs: number;
+  lanes: LiteraryLane[];
+}
+export const perceptionActions = ['verify', 'business', 'monitor', 'investigated', 'incomplete'] as const;
+export type PerceptionAction = typeof perceptionActions[number];
