@@ -22,65 +22,6 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
-// Only the isolated preview. The official widget owns the entire live check.
-// Never start a credentialed request for a navigation that may not commit.
-if (self.location.origin === 'https://map-login-parallel-codex-prd-agent.miduo.org') {
-  function isLogin(request) {
-    if (request.destination !== 'document' || self.navigator.connection?.saveData ||
-        request.headers.get('save-data') === 'on' || request.headers.has('purpose') ||
-        request.headers.has('sec-purpose') || request.signal.aborted) return false;
-    const page = new URL(request.url);
-    if (page.origin !== self.location.origin || !/^\/login\/?$/.test(page.pathname) ||
-        page.hash || (page.search && !/^\?returnUrl=[^&]*$/.test(page.search))) return false;
-    const back = page.searchParams.get('returnUrl') || '/';
-    if (!back.startsWith('/') || back.startsWith('//') || /\\|%5c|[\x00-\x1f]/i.test(back)) return false;
-    const dest = new URL(back, page);
-    return dest.origin === page.origin && !/^\/(?:_cds|api)\//.test(dest.pathname);
-  }
-
-  function unavailable() {
-    return new Response(
-      '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
-      '<meta name="viewport" content="width=device-width,initial-scale=1">' +
-      '<title>暂时无法打开 MAP</title><style>body{display:grid;place-content:center;' +
-      'min-height:90vh;margin:0;background:#141416;color:#f5f5f6;font:16px system-ui}' +
-      'a{color:#ee967a}</style><main><p>登录页加载失败，请检查网络后重试。</p>' +
-      '<a href="">重新打开</a></main></html>',
-      { status: 503, headers: {
-        'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
-        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
-        'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
-      } },
-    );
-  }
-
-  async function openLogin(request) {
-    const controller = new AbortController();
-    const cancel = () => controller.abort();
-    const timer = setTimeout(cancel, 8000);
-    request.signal.addEventListener('abort', cancel, { once: true });
-    try {
-      // Do not replace redirects, denials or the site's security headers.
-      const response = await fetch(request, { signal: controller.signal });
-      if (response.status === 204 || response.status === 205 ||
-          (response.status === 200 && response.headers.get('Content-Length') === '0')) return unavailable();
-      return response;
-    } catch {
-      return request.signal.aborted ? Response.error() : unavailable();
-    } finally {
-      clearTimeout(timer);
-      request.signal.removeEventListener('abort', cancel);
-    }
-  }
-
-  self.addEventListener('fetch', event => {
-    const { request } = event;
-    if (request.mode === 'navigate' && request.method === 'GET' && isLogin(request)) {
-      event.respondWith(openLogin(request));
-    }
-  });
-}
-
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'POST' || new URL(event.request.url).pathname !== SHARE_PATH) {
     return;

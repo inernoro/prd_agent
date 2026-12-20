@@ -13,7 +13,7 @@ const panel = { mode: 'cors', credentials: 'include', cache: 'no-store', redirec
 
 function harness(site = origin, saveData = false) {
   const handlers: Array<(event: object) => void> = [];
-  const fetch = vi.fn((_request: unknown, _init?: RequestInit) => Promise.resolve(new Response('page')));
+  const fetch = vi.fn();
   const cacheOpen = vi.fn(async () => ({ keys: async () => [], put: vi.fn() }));
   runInNewContext(sw, {
     self: {
@@ -38,28 +38,15 @@ function harness(site = origin, saveData = false) {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('MAP 预览导航', () => {
-  it('慢导航、并发标签和撤权后刷新均不抢跑、拦截或复用浮窗校验', async () => {
+  it('登录页保持原生导航，慢加载、多标签和权限变更后都只由浮窗校验', async () => {
     vi.useFakeTimers();
     const x = harness();
-    let deliver!: (r: Response) => void;
-    x.fetch.mockReturnValueOnce(new Promise(resolve => { deliver = resolve; }));
-    const slow = x.visit('/login?returnUrl=%2Fquick-creation-agent');
-    await vi.advanceTimersByTimeAsync(3100);
-    const page = new Response('real', { headers: { 'Content-Security-Policy': "default-src 'self'" } });
-    const denied = new Response('denied', { status: 403 });
-    x.fetch.mockResolvedValueOnce(denied);
-    expect(await x.visit().response).toBe(denied);
-    expect(x.send(check, panel).response).toBeUndefined();
-    deliver(page);
-    expect(await slow.response).toBe(page);
-    expect(x.send(check, panel).response).toBeUndefined();
-    const redirect = Response.redirect(origin + '/login', 302);
-    x.fetch.mockResolvedValueOnce(redirect);
-    expect(await x.visit().response).toBe(redirect);
-    expect(x.send(check, panel).response).toBeUndefined();
-    expect(x.fetch.mock.calls.map(([req]) => (req as Request).url)).toEqual([
-      slow.request.url, origin + '/login', origin + '/login',
-    ]);
+    for (const page of ['/login', '/login?returnUrl=%2Fquick-creation-agent', '/login']) {
+      expect(x.visit(page).response).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(3100);
+      expect(x.send(check, panel).response).toBeUndefined();
+    }
+    expect(x.fetch).not.toHaveBeenCalled();
     expect(x.cacheOpen).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -78,40 +65,6 @@ describe('MAP 预览导航', () => {
     }
     expect(x.send(origin + '/assets/app.js', { destination: 'script' }).response).toBeUndefined();
     expect(x.fetch).not.toHaveBeenCalled();
-  });
-
-  it.each(['empty', 'offline', 'timeout', 'no-content'])('空文档或网络中断只提供无表单的手动恢复 %s', async kind => {
-    vi.useFakeTimers();
-    const x = harness();
-    if (kind === 'offline') x.fetch.mockRejectedValueOnce(new Error('private'));
-    if (kind === 'empty') x.fetch.mockResolvedValueOnce(new Response('', { headers: { 'Content-Length': '0' } }));
-    if (kind === 'no-content') x.fetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
-    if (kind === 'timeout') x.fetch.mockImplementationOnce((_, init) => new Promise((_, reject) => {
-      init?.signal?.addEventListener('abort', () => reject(new Error('private')));
-    }));
-    const visit = x.visit('/login?returnUrl=%2Fprivate');
-    await vi.advanceTimersByTimeAsync(8100);
-    const res = await visit.response;
-    expect(res?.status).toBe(503);
-    expect(res?.headers.get('cache-control')).toBe('no-store');
-    expect(res?.headers.get('content-security-policy')).toContain("default-src 'none'");
-    const markup = await res?.text();
-    expect(markup).toContain('重新打开');
-    expect(markup).not.toMatch(/private|<input|<script|<form|refresh|一键登录/);
-    expect(x.fetch).toHaveBeenCalledOnce();
-    expect(x.cacheOpen).not.toHaveBeenCalled();
-  });
-
-  it('取消导航中止请求，不以错误页替换', async () => {
-    const x = harness();
-    const controller = new AbortController();
-    x.fetch.mockImplementationOnce((_, init) => new Promise((_, reject) => {
-      init?.signal?.addEventListener('abort', () => reject(new Error()));
-    }));
-    const visit = x.visit('/login', { signal: controller.signal });
-    controller.abort();
-    expect((await visit.response)?.type).toBe('error');
-    expect(x.fetch).toHaveBeenCalledOnce();
   });
 
   it('原有分享收件箱仍单独处理 POST', async () => {
