@@ -817,20 +817,27 @@ export class DesignBoardMapImportService {
         recoveryHint: recoveryHint || null,
         error: networkError,
       };
-      await sink.recordImmediate!({
-        category: 'system',
-        severity: localDecision === 'success' ? 'info' : 'warn',
-        source: AUDIT_SOURCE,
-        action: AUDIT_ACTION,
-        message: 'MAP 网页托管导入远端响应审计',
-        projectId: params.projectId,
-        requestId,
-        operationId,
-        details,
-      });
-      const verified = await sink.findRecent!({ projectId: params.projectId, requestId, limit: 1 });
-      if (!verified.some(row => row.requestId === requestId && row.projectId === params.projectId)) {
-        throw new PlanningError(503, 'map_audit_unavailable', '远端响应审计持久化校验失败，已中止导入操作');
+      try {
+        await sink.recordImmediate!({
+          category: 'system',
+          severity: localDecision === 'success' ? 'info' : 'warn',
+          source: AUDIT_SOURCE,
+          action: AUDIT_ACTION,
+          message: 'MAP 网页托管导入远端响应审计',
+          projectId: params.projectId,
+          requestId,
+          operationId,
+          details,
+        });
+        const verified = await sink.findRecent!({ projectId: params.projectId, requestId, limit: 1 });
+        if (!verified.some(row => row.requestId === requestId && row.projectId === params.projectId)) {
+          throw new PlanningError(503, 'map_audit_unavailable', '远端响应审计持久化校验失败，已中止导入操作');
+        }
+      } catch (sinkErr) {
+        if (sinkErr instanceof PlanningError && sinkErr.code === 'map_audit_unavailable') {
+          throw sinkErr;
+        }
+        throw new PlanningError(503, 'map_audit_unavailable', '远端响应审计持久化写入或回读异常，已中止导入操作');
       }
     }
 
@@ -1054,6 +1061,31 @@ export class DesignBoardMapImportService {
             rejectPlanning(409, 'board_request_conflict', '同一 requestId 不能用于不同的 MAP 导入请求参数');
           }
           return { ...structuredClone(cached.response), reused: true };
+        }
+        const persisted = await boardService.findPersistedRequestReceipt(
+          projectId,
+          actor,
+          explicitReqId,
+          `map-import:${payloadFingerprint}`,
+        );
+        if (persisted) {
+          const requestedCount =
+            Array.isArray(body.siteIds) && body.siteIds.length > 0 ? Math.min(8, body.siteIds.length) : 1;
+          const tailFrames = persisted.board.frames.slice(-requestedCount).map(f => ({
+            code: f.code,
+            title: f.title,
+            file: f.file,
+            width: f.width,
+            height: f.height,
+            html: f.html ?? '',
+          }));
+          return {
+            projectId,
+            reused: true,
+            importedCount: tailFrames.length,
+            frames: tailFrames,
+            board: persisted.board,
+          };
         }
       }
       const targetBoardId = typeof body.boardId === 'string' && body.boardId.trim() ? body.boardId.trim() : '';
@@ -1317,6 +1349,7 @@ export class DesignBoardMapImportService {
 
         const saved = await boardService.update(projectId, actor, currentBoard.id, {
           requestId: businessRequestId,
+          ...(payloadFingerprint ? { __persistedFingerprint: `map-import:${payloadFingerprint}` } : {}),
           expectedRevision: currentBoard.revision ?? 1,
           frames: accumulated,
         });

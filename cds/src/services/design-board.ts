@@ -1037,7 +1037,13 @@ export class DesignBoardService {
         ? rawRequestId.trim().slice(0, 120)
         : randomUUID();
     const requestKey = `${actor.id}:${requestId}`;
-    const fingerprint = fingerprintPayload(payload);
+    const fingerprint =
+      typeof payload === 'object' &&
+      payload !== null &&
+      typeof (payload as Record<string, unknown>).__persistedFingerprint === 'string' &&
+      (payload as Record<string, unknown>).__persistedFingerprint
+        ? String((payload as Record<string, unknown>).__persistedFingerprint)
+        : fingerprintPayload(payload);
 
     for (let attempt = 0; attempt < 8; attempt++) {
       const state = await this.load(projectId);
@@ -1433,6 +1439,28 @@ export class DesignBoardService {
     return { ...receipt, board: receipt.board! };
   }
 
+  async findPersistedRequestReceipt(
+    projectId: string,
+    actor: DesignActor,
+    rawRequestId: string,
+    expectedFingerprint: string,
+  ): Promise<{ board: DesignBoardEntry; result: DesignBoardReceiptResult } | null> {
+    requireRead(actor);
+    const requestId = rawRequestId.trim().slice(0, 120);
+    if (!requestId) return null;
+    const state = await this.load(projectId);
+    const prior = state.requests.get(`${actor.id}:${requestId}`);
+    if (!prior) return null;
+    if (prior.fingerprint !== expectedFingerprint) {
+      rejectPlanning(409, 'board_request_conflict', '同一 requestId 不能用于不同画板写入参数');
+    }
+    const savedBoard = state.boards.get(prior.result.boardId);
+    if (!savedBoard) return null;
+    const knownDesigns = this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : [];
+    const board = attachBoardDesignReferences([sanitizeBoardForClient(savedBoard)], knownDesigns)[0]!;
+    return { board, result: prior.result };
+  }
+
   async update(
     projectId: string,
     actor: DesignActor,
@@ -1628,6 +1656,7 @@ export class DesignBoardService {
             : current.teamLabel;
 
       const ownerReassigned =
+        Boolean(current.ownerId) &&
         canManageOwnership &&
         body.ownerId !== undefined &&
         ownerId !== current.ownerId;

@@ -2966,6 +2966,23 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       expect(retryOpenJson.reused).toBe(true);
       expect(retryOpenJson.board.frames).toHaveLength(5);
 
+      // Even a fresh DesignBoardMapImportService instance (simulating process restart / cache eviction) replays from persisted DesignBoardStore receipt!
+      const freshRestartedImporter = new DesignBoardMapImportService({
+        auditSink: mapAuditSink,
+        allowLocalHttp: true,
+      });
+      const crossInstanceReplay = await freshRestartedImporter.execute(projectId, adminSteward, boardService, {
+        requestId: 'req-map-import-open-1',
+        action: 'import-pages',
+        mapOrigin: mockMapOrigin,
+        apiKey: secretMapKey,
+        siteIds: ['site-proto-01'],
+        titlesById: { 'site-proto-01': 'MAP 托管 · 智能客服工作台原型' },
+        boardId: adminBoard.id,
+      });
+      expect(crossInstanceReplay.reused).toBe(true);
+      expect((crossInstanceReplay.board as DesignBoardEntry).frames).toHaveLength(5);
+
       // 6c. Import via MAP /s/wp/<token> share link with password
       const importShareRes = await fetch(`${api}/boards/map-import`, {
         method: 'POST',
