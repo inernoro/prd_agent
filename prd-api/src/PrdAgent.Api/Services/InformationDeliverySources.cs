@@ -38,6 +38,13 @@ internal static partial class InformationDeliverySources
         return names.Where(n => counts[n.Title] == 1 && counts[n.FileName] == 1).ToArray();
     }
 
+    // 一份原件一个展示名。文件名等于正文首标题时没有别名，仍应能在卡内引用该标题。
+    internal static string[] SourceTitles(DesignArtifactRun run, IReadOnlyDictionary<int, string> titled) =>
+        run.KnowledgeReferences.Select(k => k.Title)
+            .Concat((run.UploadedSources ?? []).Select(u => u.FileName))
+            .Select((name, i) => titled.GetValueOrDefault(i + 1, name)?.Trim() ?? "")
+            .Where(t => t.Length is > 0 and <= 180).ToArray();
+
     [GeneratedRegex(@"《([^《》]{1,180})》[和与、及]《([^《》]{1,180})》(?!(?:是|为|属于|指向|指的?是)同一(?:份|个)?(?:资料|文档|原件|文件))", RegexOptions.CultureInvariant, 500)]
     private static partial Regex PairedNames();
 
@@ -396,6 +403,14 @@ internal static partial class InformationDeliverySources
             yield return answer.GetString()!;
     }
 
+    // 只提示当前补答未提到的比较条件。工作区据此查出处，收稿时仍要从同一轮原件重新计算。
+    private static HashSet<string> SourceOnlyLimits(string source, string answers) =>
+        Limits(source).Except(Limits(answers)).ToHashSet(StringComparer.Ordinal);
+
+    internal static string[] SourceOnlyLimits(DesignArtifactRun run, InformationDeliveryCorrection[] corrections) =>
+        SourceOnlyLimits(Originals(run), Compact(string.Join('。', corrections.Select(c => c.Text))))
+            .Order(StringComparer.Ordinal).Take(64).ToArray();
+
     // 原文和补答可以共同署名。单独署名时，同句的分号并不会切换出处。
     // 在可见正文上取声明范围，内联强调和步骤序号不应改变归属。
     private static bool Misattributed(string text, HashSet<string> sourceOnly)
@@ -459,7 +474,7 @@ internal static partial class InformationDeliverySources
                 return $"第 {i} 章增加了记录时间的步骤。请核对原文和作者补答是否要求该角色登记时间。";
         }
 
-        var sourceOnly = Limits(source).Except(Limits(answers)).ToHashSet(StringComparer.Ordinal);
+        var sourceOnly = SourceOnlyLimits(source, answers);
         if (sourceOnly.Count == 0) return null;
         const string issueText = "单独标为作者裁定的数量条件只在原文中出现。请就近区分原始依据和作者补答。";
         var number = 0;
@@ -476,14 +491,26 @@ internal static partial class InformationDeliverySources
         if (!pageText.Contains("作者裁定", StringComparison.Ordinal)) return null;
         if (Misattributed(pageText, sourceOnly)) return issueText;
         using var document = new HtmlParser(new HtmlParserOptions { IsScripting = false }).ParseDocument(html);
+        // 署名只管当前卡片。标题不算另一条规则，不跨多个规则区块合并归属。
+        const string card = "div,li,p,dd,aside,td,section,article,figure,blockquote";
+        const string hidden = "[hidden],[aria-hidden=true],template,noscript";
+        var titles = SourceTitles(run, SourceNames(run).ToDictionary(n => n.Position, n => n.Title))
+            .Select(title => Compact(title) + "·").ToArray();
+        bool JointCitation(AngleSharp.Dom.IElement item)
+        {
+            if (!item.Matches("span,cite,small,strong,b,em") || item.Matches(hidden)) return false;
+            var text = Compact(HostedSiteRevisionRules.ExtractVisibleText(item.OuterHtml)).Trim('。');
+            if (text.Length == 0 || text.TrimEnd(':') == "作者裁定") return false;
+            return item.LocalName == "cite" || titles.Any(t => text.Length > t.Length && text.StartsWith(t, StringComparison.Ordinal));
+        }
+
         foreach (var label in document.QuerySelectorAll("span,cite,small,strong,b,em"))
         {
             if (label.ChildElementCount != 0 || label.TextContent.Trim().TrimEnd(':', '：').TrimEnd() != "作者裁定"
-                || label.ParentElement is not { } parent || !parent.Matches("div,li,p,dd,aside,td,section")
-                || parent.Children.Count(c => c.Matches("div,li,p,dd,aside,td,section,article,ul,ol,table")) > 1
-                || parent.Children.Any(c => c.LocalName == "cite" && !string.IsNullOrWhiteSpace(c.TextContent)
-                    && c.TextContent.Trim().TrimEnd(':', '：').TrimEnd() != "作者裁定")
-                || label.Closest("[hidden],[aria-hidden=true],template,noscript") != null) continue;
+                || label.ParentElement is not { } parent || !parent.Matches(card)
+                || parent.Children.Count(c => c.Matches(card + ",ul,ol,table") && !c.Matches(hidden)) > 1
+                || parent.Children.Any(JointCitation)
+                || label.Closest(hidden) != null) continue;
             var block = Compact(HostedSiteRevisionRules.ExtractVisibleText(parent.OuterHtml));
             if (!block.Contains("作者裁定") || Regex.IsMatch(block, "《|原文|原始|资料|来源|被替代|不采用|作者裁定:[^。!?]")) continue;
             if (Limits(block).Any(sourceOnly.Contains))

@@ -13,7 +13,7 @@ const answer = '恰好 200 条也要分包，每包必须少于 200 条。少于
 const merged = '提交数量恰好 200 条或超过 200 条时，必须分包。';
 const split = '恰好 200 条也要分包。超过 200 条需分包。';
 
-function check(t, html, { source = policy, sources, correction = answer, previous, ids, link, step = '确认提交条件', questions = [], timeZoneContext, singleTotal, sourceNames, actionChecks, spokenPractice, lesson, pendingBoundaries } = {}) {
+function check(t, html, { source = policy, sources, correction = answer, previous, ids, link, step = '确认提交条件', questions = [], timeZoneContext, singleTotal, sourceNames, sourceTitles, actionChecks, spokenPractice, lesson, pendingBoundaries } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'map-check-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const write = (file, data) => fs.writeFileSync(path.join(root, file), data);
@@ -21,7 +21,7 @@ function check(t, html, { source = policy, sources, correction = answer, previou
   fs.copyFileSync(script, path.join(root, 'brief/check-delivery.cjs'));
   const expected = correction ? ['saved'] : [];
   write('brief/task.json', JSON.stringify({
-    input: { deliveryCourse: { expectedCorrectionIds: expected, timeZoneContext, singleTotal, sourceNames, actionChecks, spokenPractice }, pendingBoundaries },
+    input: { deliveryCourse: { expectedCorrectionIds: expected, timeZoneContext, singleTotal, sourceNames, sourceTitles, actionChecks, spokenPractice }, pendingBoundaries },
     instruction: '补充收到 777 条私信。',
   }));
   write('assets/delivery.json', JSON.stringify({
@@ -424,4 +424,30 @@ test('数量上限可以先看，拆成相邻步骤的验数仍须核对', t => 
     check(t, '<ol><li>' + steps.join('</li><li>') + '</li></ol>', { actionChecks }),
   ];
   assert.deepEqual(values.map(r => r.status), [0, 1, 1]);
+});
+
+test('独立规则卡按卡内署名核对，标题不算第二条规则，邻卡不能补出处', t => {
+  for (const tag of ['article', 'figure', 'blockquote', 'div', 'section']) {
+    const card = '<' + tag + '><h3>数量与每包上限</h3><p>恰好 200 条或超过 200 条必须分包。</p><span>作者裁定</span></' + tag + '>';
+    const source = '<cite>《归档要求》</cite>';
+    assert.match(check(t, card + source).stderr, /作者裁定.*原文/, tag);
+    assert.equal(check(t, card.replace('<span>', source + '<span>')).status, 0);
+    assert.equal(check(t, card.replace('<span>', '<span hidden>')).status, 0);
+    assert.equal(check(t, card.replace('或超过 200 条', '')).status, 0);
+  }
+  const separate = '<article><h3>两个来源</h3><p>超过200条需分包。</p><p>恰好200条需分包。<span>作者裁定</span></p></article>';
+  assert.equal(check(t, separate).status, 0);
+});
+
+test('显式联合署名可用原件标题和小节，不允许用隐藏出处或其他标题', t => {
+  const config = { source: '# 归档要求\n## 提交数量\n' + policy, sourceNames: [{ fileName: '要求.md', title: '归档要求', position: 1 }] };
+  const run = citation => check(t, '<article><h3>数量</h3><p>超过200条需分包。</p>' + citation + '<span>作者裁定</span></article>', config).status;
+  assert.deepEqual(['<span>归档要求 · 提交数量</span>', '<span>归档说明 · 提交数量</span>',
+    '<cite style="display:none">《归档要求》</cite>', '<cite hidden>《归档要求》</cite>', '<cite>《归档要求》</cite>'].map(run), [0, 1, 1, 1, 0]);
+});
+
+test('同名原件没有别名时仍能用标题联合署名', t => {
+  const card = '<article><h3>数量</h3><p>超过200条需分包。</p><span>归档要求 · 提交数量</span><span>作者裁定</span></article>';
+  assert.equal(check(t, card, { sourceNames: [], sourceTitles: ['归档要求'] }).status, 0);
+  assert.equal(check(t, card, { sourceNames: [], sourceTitles: ['其他要求'] }).status, 1);
 });

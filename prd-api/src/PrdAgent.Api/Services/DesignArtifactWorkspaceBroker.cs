@@ -1551,7 +1551,9 @@ public static class DesignArtifactWorkspaceContract
             if (corrections.Length > 0)
                 workspaceInstruction += "\n读取 knowledge/author-corrections.md。按编号应用本轮新增裁定，保留原条文并标出裁定位置。"
                     + "同一事项的明确更正以最新裁定为准，未涉及的条件继续保留。标明被替代的要求和出处，编辑要求不改变业务规则。"
-                    + "若更正范围不清，只追问影响行动的剩余歧义。";
+                    + "若更正范围不清，只追问影响行动的剩余歧义。"
+                    + "input.deliveryCourse.sourceOnlyLimits 提示仅在原件中出现的比较条件。逐张核对首屏、正文、练习和汇总卡，返回原文确认对象、动作和适用性。"
+                    + "一张卡合写原件条件与作者补充时，在卡内并列原件标题、小节和作者裁定。不能只署作者裁定，其他卡的出处不能替代本卡。";
         }
         if (run.DeliveryTemplateId != null)
         {
@@ -1561,7 +1563,7 @@ public static class DesignArtifactWorkspaceContract
                 + "对照原文或补答，先为每种情况写一句完整的生效规则。网页、每章讲解和练习复用同一说法，不在不同位置重新改写比较关系。"
                 + "单独听角色章也能判断恰好到达时限时怎么办。区分记录、取得和提交记录，不能把一人的动作扩成另一人的义务。"
                 + "时间基准不等于登记义务，全部完成的条件也不等于另做一次汇总确认。没有依据的动作直接删掉。"
-                + "摘要卡和文末引文也要区分出处。原文已有的条件标原文标题与小节，作者裁定只标实际补答。混合时逐句分别标明，不能整段都归给作者。"
+                + "在正文和文末引文就近标注原件标题和小节，只有实际补答可以署作者裁定。"
                 + "\n再读两个文件自查。原文明示多种做法都允许，且没有额外限制时，不得追问由谁选择或另设选择标准。只保留影响行动的条件冲突或缺失。"
                 + "对已裁定的冲突，检查读者首次看到各条要求时，能否在同一位置知道按哪条执行和例外怎么办。若不能，先补上裁定，再交付。";
         }
@@ -1613,9 +1615,12 @@ public static class DesignArtifactWorkspaceContract
                 ["path"] = InformationDeliveryTemplates.CoursePath,
                 ["expectedCorrectionIds"] = corrections.Select(item => item.Id).ToArray(),
                 ["sourceNames"] = sourceNames,
+                ["sourceTitles"] = InformationDeliverySources.SourceTitles(run, titled),
                 ["singleTotal"] = InformationDeliverySources.SingleTotal(run, corrections),
                 ["timeZoneContext"] = InformationDeliverySources.HasTimeZoneContext(run, corrections),
             };
+            if (corrections.Length > 0)
+                course["sourceOnlyLimits"] = InformationDeliverySources.SourceOnlyLimits(run, corrections);
             var checks = InformationDeliverySources.ChecksFor(run,
                 corrections.OrderByDescending(c => c.Revision).Select(c => c.Text).ToArray());
             if (checks.HasRules) course["actionChecks"] = checks;

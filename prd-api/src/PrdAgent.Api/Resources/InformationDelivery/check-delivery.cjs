@@ -65,6 +65,8 @@ function visibleText(html, authorBlocks, citations) {
   const block = /^(address|article|aside|blockquote|dd|div|dl|dt|figcaption|figure|footer|h[1-6]|header|li|main|nav|ol|p|section|table|tbody|td|tfoot|th|thead|tr|ul)$/i;
   const markup = /<!--[\s\S]*?-->|<\/?([a-z][\w:-]*)\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/ig;
   const stack = [], parts = [];
+  const titles = (contract.sourceTitles ?? contract.sourceNames?.map(s => s.title) ?? [])
+    .map(title => title.normalize('NFKC').replace(/[\s*_]/g, '') + '·');
   let cursor = 0, hidden = 0;
   for (const tag of html.matchAll(markup)) {
     if (hidden === 0) parts.push(html.slice(cursor, tag.index));
@@ -94,8 +96,12 @@ function visibleText(html, authorBlocks, citations) {
             const label = decode(parts.slice(element.start)).trim();
             if (/^作者裁定\s*[:：]?$/.test(label)) parent.author = true;
             else if (element.name === 'cite' && label) parent.otherCitation = true;
+            else if (label.includes('·')) {
+              const clean = label.normalize('NFKC').replace(/[\s*_]/g, '');
+              if (titles.some(t => clean.length > t.length && clean.startsWith(t))) parent.otherCitation = true;
+            }
           }
-          if (element.author && !element.otherCitation && element.blocks <= 1 && /^(div|li|p|dd|aside|td|section)$/.test(element.name)) {
+          if (element.author && !element.otherCitation && element.rules <= 1 && /^(div|li|p|dd|aside|td|section|article|figure|blockquote)$/.test(element.name)) {
             authorBlocks.push(decode(parts.slice(element.start)));
           }
         }
@@ -115,10 +121,15 @@ function visibleText(html, authorBlocks, citations) {
       parts.push(' ', attrs.get('value') || attrs.get('placeholder') || '', ' ');
     }
     if (!/^(area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/.test(name) && !raw.endsWith('/>')) {
-      if (authorBlocks && !hidden && !skip && block.test(name) && stack.length) stack.at(-1).blocks++;
+      if (authorBlocks && !hidden && !skip && block.test(name) && stack.length) {
+        const parent = stack.at(-1);
+        parent.blocks++;
+        // 同一张卡的标题不算第二条规则，原有结构计数仍用于其他自查。
+        if (!/^h[1-6]$/.test(name)) parent.rules++;
+      }
       const citation = citations && (/^(article|li|tr|aside|blockquote)$/.test(name)
         || (name === 'div' && /\b(?:source|citation|reference)[-_](?:card|item|entry)\b/i.test(attrs.get('class') ?? '')));
-      stack.push({ name, hidden: skip, start: parts.length, blocks: 0, citation });
+      stack.push({ name, hidden: skip, start: parts.length, blocks: 0, rules: 0, citation });
       if (skip) hidden++;
     }
   }

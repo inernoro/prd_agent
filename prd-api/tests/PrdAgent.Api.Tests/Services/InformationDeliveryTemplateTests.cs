@@ -1079,6 +1079,80 @@ public sealed class InformationDeliveryTemplateTests
             ActionCourse("作者裁定：恰好 200 条需要分包；超过 200 条需分包。"), run));
     }
 
+    [Fact]
+    public void IsolatedRuleCardGetsSourceOnlyConditionsForTheActiveReply()
+    {
+        var run = PracticeRun();
+        run.DeliveryCorrections = [
+            new("first", 1, "恰好 200 条也要分包。少于 200 条时可以单包。", DateTime.UtcNow)];
+        var files = DesignArtifactWorkspaceContract.BuildInputPackage(run, null).Files;
+        using var task = JsonDocument.Parse(Convert.FromBase64String(files.Single(f => f.Path == "brief/task.json").ContentBase64));
+        var input = task.RootElement.GetProperty("input");
+        var limits = input.GetProperty("deliveryCourse").GetProperty("sourceOnlyLimits");
+        Assert.Equal("超过200条", Assert.Single(limits.EnumerateArray()).GetString());
+        Assert.Contains("sourceOnlyLimits", input.GetProperty("userSupplied").GetProperty("instruction").GetString());
+
+        // 建包后才收到第二条，不能提前改变第一轮交回时的署名。
+        run.DeliveryCorrections.Add(new("later", 2, "超过 200 条时分包。", DateTime.UtcNow));
+        run.DeliveryCorrectionRevision = 2;
+        var page = ActionCourse("按数量提交") with
+            { IndexHtml = "<article><p>超过200条需分包。</p><span>作者裁定</span></article>" };
+        Assert.Contains("作者裁定", InformationDeliveryTemplates.EditorialProblem(page, run));
+        run.DeliveryTurnRevision = 2;
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(page, run));
+    }
+
+    [Theory]
+    [InlineData("<span>归档要求 · 提交数量</span>", true)]
+    [InlineData("<span>归档说明 · 提交数量</span>", false)]
+    [InlineData("<cite style='display:none'>《归档要求》</cite>", false)]
+    [InlineData("<cite hidden>《归档要求》</cite>", false)]
+    [InlineData("<cite>《归档要求》</cite>", true)]
+    public void IsolatedRuleCardChecksVisibleJointSource(string citation, bool allowed)
+    {
+        var run = PracticeRun();
+        run.KnowledgeReferences[0].Title = "要求.md";
+        run.KnowledgeReferences[0].Content = "# 归档要求\n## 提交数量\n" + run.KnowledgeReferences[0].Content;
+        var result = ActionCourse("核对数量。") with
+            { IndexHtml = $"<article><h3>数量</h3><p>超过200条需分包。</p>{citation}<span>作者裁定</span></article>" };
+        Assert.Equal(allowed, InformationDeliveryTemplates.EditorialProblem(result, run) == null);
+    }
+
+    [Fact]
+    public void IsolatedRuleCardCanCiteAnOriginalTitleWithoutAnAlias()
+    {
+        var run = PracticeRun();
+        run.KnowledgeReferences[0].Content = "# 归档要求\n## 提交数量\n" + run.KnowledgeReferences[0].Content;
+        var result = ActionCourse("核对数量。") with
+            { IndexHtml = "<article><h3>数量</h3><p>超过200条需分包。</p><span>归档要求 · 提交数量</span><span>作者裁定</span></article>" };
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(result, run));
+        var files = DesignArtifactWorkspaceContract.BuildInputPackage(run, null).Files;
+        using var task = JsonDocument.Parse(Convert.FromBase64String(files.Single(f => f.Path == "brief/task.json").ContentBase64));
+        var input = task.RootElement.GetProperty("input").GetProperty("deliveryCourse");
+        Assert.Empty(input.GetProperty("sourceNames").EnumerateArray());
+        Assert.Equal("归档要求", Assert.Single(input.GetProperty("sourceTitles").EnumerateArray()).GetString());
+    }
+
+    [Theory]
+    [InlineData("article")]
+    [InlineData("figure")]
+    [InlineData("blockquote")]
+    [InlineData("section")]
+    [InlineData("div")]
+    public void IsolatedRuleCardChecksItsOwnSourceRegardlessOfItsHeading(string tag)
+    {
+        var run = PracticeRun();
+        string? Issue(string html) => InformationDeliveryTemplates.EditorialProblem(
+            ActionCourse("核对数量。") with { IndexHtml = html }, run);
+        var card = $"<{tag}><h3>数量与每包上限</h3><p>恰好 200 条或超过 200 条必须分包。</p><span>作者裁定</span></{tag}>";
+        const string source = "<cite>《归档要求》</cite>";
+        Assert.Contains("作者裁定", Issue(card + source));
+        Assert.Null(Issue(card.Replace("<span>", source + "<span>")));
+        Assert.Null(Issue(card.Replace("<span>", "<span hidden>")));
+        Assert.Null(Issue(card.Replace("或超过 200 条", "")));
+        Assert.Null(Issue("<article><h3>两个来源</h3><p>超过200条需分包。</p><p>恰好200条需分包。<span>作者裁定</span></p></article>"));
+    }
+
     [Theory]
     [InlineData("<div><b>恰好 200 条必须分包。超过 200 条需分包。每包必须少于 200 条。</b><span>作者裁定</span></div>")]
     [InlineData("<li><cite>作者裁定</cite><br>少于 200 条可以单包，也允许分包。恰好 200 条和超过 200 条都必须分包，每包必须少于 200 条。</li>")]
