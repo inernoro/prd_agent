@@ -444,6 +444,7 @@ export function SiteNoticeInbox({
       {open ? createPortal((
         <div
           ref={panelRef}
+          data-cds-notice-surface=""
           data-testid="cds-information-center-panel"
           className="fixed z-[220] flex flex-col overflow-hidden rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] shadow-2xl"
           style={{ ...panelPosition, overflowY: 'hidden', overflowX: 'hidden' }}
