@@ -13,7 +13,9 @@ import { canHumanAccessProject, supportsHumanProjectGrant } from './human-projec
 import type { StateService } from './state.js';
 import { normalizeReleaseEnvironment } from './release-environment.js';
 import type { BranchEntry, Project } from '../types.js';
-import { previewLogin, readPreviewBinding } from './preview-login-check.js';
+import { bindingTimeoutMs, maxBindingBytes, previewLogin, readPreviewBinding } from './preview-login-check.js';
+import type { ServerEventLogSink } from './server-event-log-store.js';
+import { createExternalResponseAudit } from './standby-response-audit.js';
 import { servingRuntime } from './service-runtime.js';
 import { branchEntrypointDepsFromState, buildPublishedEntrypoints, resolveBranchEntrypointsEnv, resolveBranchPublishedEntrypoints } from './preview-entrypoints.js';
 
@@ -394,9 +396,10 @@ export class HostedSso {
 
   // Eliminate the browser round trip, never the project's redemption of the
   // one-use challenge. No reusable credential or subject leaves this endpoint.
-  async livePanelSession(site: Site, token: string | null, hasSystemSession: () => boolean) {
+  async livePanelSession(site: Site, token: string | null, hasSystemSession: () => boolean,
+    sink?: ServerEventLogSink | null, requestId?: string) {
     const port = this.bindingPort(site);
-    if (!port) return { ready: false, unsupported: true };
+    if (!port || !sink?.recordImmediate || !sink.findRecent) return { ready: false, unsupported: true };
     if (this.liveChecks >= 32) return { ready: false, binding: 'retry' };
     this.liveChecks++;
     const receipt = { verified: false };
@@ -406,10 +409,35 @@ export class HostedSso {
       if (!session.ready) return { ready: false, switchAccount: session.switchAccount === true };
       ticket = session.ticket;
       if (ticket && this.bindingPort(site) === port) {
-        const binding = await readPreviewBinding(port, site.origin, ticket);
-        if (binding && receipt.verified && await this.authorized(site, token)
-          && this.site(site.id)?.origin.origin === site.origin.origin && this.bindingPort(site) === port) {
-          return { ready: true, binding };
+        const profile = this.state.getProject(site.projectId)?.hostedSso?.apiProfileId;
+        const runtime = profile ? servingRuntime(this.state.getBranch(site.id)?.services?.[profile]) : null;
+        const started = Date.now();
+        const result = await readPreviewBinding(port, site.origin, ticket);
+        const current = () => this.site(site.id)?.origin.origin === site.origin.origin && this.bindingPort(site) === port;
+        const accepted = result.state && receipt.verified && current() && await this.authorized(site, token);
+        const scope = {
+          businessRequestId: requestId && /^[a-f0-9-]{8,36}$/i.test(requestId) ? requestId : randomUUID(),
+          projectId: site.projectId, remoteProjectId: site.id, policy: 'preview-login', dryRun: false,
+          revision: site.revision, branchId: site.id, responseLimit: maxBindingBytes, declaredBytes: result.declaredBytes,
+          profileId: profile, commitSha: runtime?.sourceCommitSha, challengeVerified: receipt.verified,
+        };
+        const audit = createExternalResponseAudit(sink, scope, {
+          source: 'preview-login', action: 'preview.binding.response', message: '项目预览登录绑定校验',
+        });
+        try {
+          await audit.record({
+            ...result, peerId: site.id, method: 'POST', url: new URL(previewLogin.binding, site.origin).href,
+            startedAt: new Date(started).toISOString(), durationMs: Date.now() - started, timeoutMs: bindingTimeoutMs,
+            json: { status: result.reason }, secrets: [ticket],
+            localDecision: accepted ? 'success' : 'retry',
+            error: accepted ? undefined : !result.state ? result.reason : !receipt.verified ? 'missing-redemption' :
+              !current() ? 'route-changed' : 'authorization-changed',
+          });
+        } catch {
+          return { ready: false, binding: 'retry' };
+        }
+        if (accepted && this.authorizedIdentity(site, accepted) && current()) {
+          return { ready: true, binding: result.state };
         }
       }
       return { ready: false, binding: 'retry' };

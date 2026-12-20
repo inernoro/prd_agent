@@ -4,6 +4,7 @@ import { GH_SESSION_COOKIE, sessionCookieName } from './auth.js';
 import { isRecentAuthentication, readAuthCookie, trustedAuthOrigin } from './passkeys.js';
 import { PROJECT_SITE_PREFIX, isApplicationPath, preferenceKey, siteReturnPath, type HostedSso, type Site } from '../services/hosted-sso.js';
 import type { AuthService } from '../services/auth-service.js';
+import type { ServerEventLogSink } from '../services/server-event-log-store.js';
 import type { StateService } from '../services/state.js';
 import type { CdsUser } from '../domain/auth.js';
 import type { Collection } from 'mongodb';
@@ -157,6 +158,7 @@ function clientSite(sso: HostedSso, client: unknown): Site | undefined {
 
 export function createHostedSsoRouter(deps: {
   sso: HostedSso;
+  bindingAudit?: ServerEventLogSink | null;
   auth: AuthService;
   state: StateService;
   accepting: () => boolean;
@@ -208,7 +210,7 @@ export function createHostedSsoRouter(deps: {
     const token = readAuthCookie(req.get('cookie'), sessionCookieName(GH_SESSION_COOKIE, true));
     const hasSystemSession = () => deps.hasSystemSession?.(req) === true;
     res.json(req.query.bindingCheck === 'live'
-      ? await sso.livePanelSession(site, token, hasSystemSession)
+      ? await sso.livePanelSession(site, token, hasSystemSession, deps.bindingAudit, res.locals.cdsRequestId)
       : await sso.panelSession(site, token, hasSystemSession, req.query.bindingCheck === '1'));
   })().catch(next); });
 

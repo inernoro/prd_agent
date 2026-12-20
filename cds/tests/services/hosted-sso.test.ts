@@ -52,7 +52,11 @@ describe('CDS hosted SSO', () => {
       return Object.assign(new EventEmitter(), { end });
     }) as typeof http.request);
     try {
-      expect(await live.readPreviewBinding(21000, origin, 'test')).toBe(expected);
+      const result = await live.readPreviewBinding(21000, origin, 'test');
+      expect(result.state).toBe(expected);
+      expect(result.httpStatus).toBe(code);
+      expect(result.reason).toBe(code !== 200 ? 'http-error' : type === 'text/html' ? 'content-type'
+        : body.length > 1024 ? 'size-limit' : body === '{' ? 'invalid-json' : expected ?? 'invalid-state');
       expect(end).toHaveBeenCalledWith('{"ticket":"test"}');
       expect(request).toHaveBeenCalledOnce();
     } finally { request.mockRestore(); }
@@ -75,13 +79,20 @@ describe('CDS hosted SSO', () => {
     const routes = [api];
     const sso = new HostedSso(authority, state, auth, () => routes, undefined, 'shared.test');
     const site = sso.site(branch.id)!;
-    const check = () => sso.livePanelSession(site, session.token, () => false);
+    type Event = import('../../src/services/server-event-log-store.js').ServerEventRecord;
+    const saved: Event[] = [];
+    const sink = { record: vi.fn(), recordImmediate: async (record: Partial<Event>) => { saved.unshift(record as Event); },
+      findRecent: async () => saved };
+    const check = () => sso.livePanelSession(site, session.token, () => false, sink, 'ab123def');
+    const linked = { state: 'linked', reason: 'linked', parseState: 'json', httpStatus: 200, contentType: 'application/json',
+      responseReceived: true, upstreamRequestId: null, text: '{"state":"linked","hidden":"ignored"}' } as const;
     const upstream = vi.spyOn(live, 'readPreviewBinding');
     try {
       vi.stubEnv('CDS_HOSTED_SSO_ENABLED', '1');
       vi.stubEnv('CDS_PUBLIC_BASE_URL', authority.origin);
       expect(previewLoginHint(state.getProject(project.id), branch, host.split('.')[0], 'shared.test')).toEqual({ host, issuer: authority.origin });
-      expect(await sso.livePanelSession(site, null, () => false)).toEqual({ ready: false, switchAccount: false });
+      expect(await sso.livePanelSession(site, session.token, () => false)).toMatchObject({ unsupported: true });
+      expect(await sso.livePanelSession(site, null, () => false, sink)).toEqual({ ready: false, switchAccount: false });
       api.upstreamHost = 'other.test';
       expect(await check()).toMatchObject({ unsupported: true });
       delete api.upstreamHost;
@@ -89,27 +100,39 @@ describe('CDS hosted SSO', () => {
       expect(await check()).toMatchObject({ unsupported: true });
       routes.pop();
       expect(upstream).not.toHaveBeenCalled();
-      upstream.mockResolvedValueOnce('linked');
+      upstream.mockResolvedValueOnce(linked);
       expect(await check()).toEqual({ ready: false, binding: 'retry' });
+      expect(saved[0]).toMatchObject({ projectId: project.id, action: 'preview.binding.response',
+        details: { branchId: branch.id, businessRequestId: 'ab123def', error: 'missing-redemption', localDecision: 'retry' } });
       expect(await sso.consumeBindingCheck(site, upstream.mock.calls[0][2])).toBeUndefined();
+      upstream.mockResolvedValueOnce({ responseReceived: false, httpStatus: null, contentType: null, upstreamRequestId: null,
+        reason: 'timeout', parseState: 'no-response' });
+      expect(await check()).toEqual({ ready: false, binding: 'retry' });
+      expect(saved[0].details).toMatchObject({ responseReceived: false, error: 'timeout', localDecision: 'retry' });
       upstream.mockImplementation(async (port, origin, ticket) => {
         expect([port, origin.host]).toEqual([21000, host]);
         expect(await sso.consumeBindingCheck(site, ticket)).toEqual({ sub: user.id, projectId: project.id });
         expect(await sso.consumeBindingCheck(site, ticket)).toBeUndefined();
-        return 'linked';
+        return linked;
       });
       expect(await check()).toEqual({ ready: true, binding: 'linked' });
+      expect(saved[0].details).toMatchObject({ httpStatus: 200, localDecision: 'success', snapshot: '{"status":"linked"}' });
+      expect(JSON.stringify(saved)).not.toContain(session.token);
+      expect(JSON.stringify(saved)).not.toContain('ignored');
+      for (const [, , ticket] of upstream.mock.calls) expect(JSON.stringify(saved)).not.toContain(ticket);
+      expect(await sso.livePanelSession(site, session.token, () => false, { ...sink, findRecent: async () => [] }))
+        .toEqual({ ready: false, binding: 'retry' });
       upstream.mockImplementationOnce(async (_port, _origin, ticket) => {
         await sso.consumeBindingCheck(site, ticket);
         api.upstreamPort++;
-        return 'linked';
+        return linked;
       });
       expect(await check()).toEqual({ ready: false, binding: 'retry' });
       api.upstreamPort--;
       upstream.mockImplementationOnce(async (_port, _origin, ticket) => {
         await sso.consumeBindingCheck(site, ticket);
         grants.pop();
-        return 'linked';
+        return linked;
       });
       expect(await check()).toEqual({ ready: false, binding: 'retry' });
       expect(await check()).toEqual({ ready: false, switchAccount: true });
