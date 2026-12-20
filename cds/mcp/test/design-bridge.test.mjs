@@ -84,6 +84,100 @@ test('design tools read fixed versions and upload Git-bound bytes only with publ
   assert.equal(writes.length, 2);
 });
 
+test('a large workspace never needs a full download to discover tools and read feedback or a historical run', async t => {
+  const projectId = 'fixture-large', designId = 'DSN-history';
+  const run = { id: 'RUN-first', version: 2, commit: 'b'.repeat(40), cells: [{ actual: 'proof' }] };
+  const feedback = [{ id: 'FDB-first', version: 2, replies: [] }];
+  const queries = [];
+  let changed = false;
+  const bridge = createDesignBridge({ root: process.cwd(), projectId, projectKey: 'cdsp_fixture_large', host: 'https://cds.example.test' }, {
+    fetchImpl: async (url, options) => {
+      assert.equal(options.method, 'GET');
+      const query = new URL(url).searchParams;
+      if (!query.size) return new Response('{}', { headers: { 'content-length': '15000000' } });
+      queries.push(Object.fromEntries(query));
+      const runs = query.get('version') === '2' ? [changed ? { ...run, commit: 'a'.repeat(40) } : run]
+        : [{ ...run, cells: [] }];
+      return Response.json({ projectId, permissions: { write: false }, frameworks: [], designs: [
+        { id: designId, projectId, versions: [{ version: 2 }, { version: 8 }], runs, feedback },
+      ] });
+    },
+  });
+  t.after(() => bridge.close());
+  const read = 'cds_design_read';
+  assert.deepEqual((await bridge.listTools()).map(tool => tool.name), [read]);
+  assert.deepEqual((await bridge.call(read, { view: 'feedback', id: designId, version: 2 })).items, feedback);
+  assert.deepEqual((await bridge.call(read, { view: 'run', id: designId, runId: run.id })).run, run);
+  assert.deepEqual(queries, [{ view: 'summary' }, { designId, version: '2' }, { designId }, { designId, version: '2' }]);
+  changed = true;
+  await assert.rejects(bridge.call(read, { view: 'run', id: designId, runId: run.id }), /运行/);
+});
+
+test('archive pins a single read-only revision and rejects mixed screens or projects', async t => {
+  const projectId = 'fixture-archive';
+  const root = await mkdtemp(path.join(tmpdir(), 'cds-design-archive-'));
+  const designId = 'DSN-fixture';
+  const archive = { projectId, designId, version: 3, screens: [{ id: 'home' }], screen: { id: 'home' }, readOnly: true };
+  let response = archive;
+  const bridge = createDesignBridge({ root, projectId, projectKey: 'cdsp_fixture_archive', host: 'https://cds.example.test' }, {
+    fetchImpl: async (url, options) => {
+      assert.equal(options.method, 'GET');
+      assert.deepEqual(Object.fromEntries(new URL(url).searchParams),
+        { view: 'archive', designId, version: '3', screenId: 'home' });
+      return Response.json(response);
+    },
+  });
+  t.after(async () => { await bridge.close(); await rm(root, { recursive: true, force: true }); });
+  const read = () => bridge.call('cds_design_read', { view: 'archive', id: designId, version: 3, screenId: 'home' });
+  assert.deepEqual(await read(), archive);
+  for (const change of [{ projectId: 'other' }, { designId: 'other' }, { version: 2 }, { screen: { id: 'other' } }, { readOnly: false }]) {
+    response = { ...archive, ...change };
+    await assert.rejects(read(), /档案/);
+  }
+});
+test('control reads just the requested handoff, including an unassigned draft and an actual change of holder', async t => {
+  const projectId = 'fixture-control';
+  const root = await mkdtemp(path.join(tmpdir(), 'cds-design-control-'));
+  const actor = { id: 'project-key:viewer', kind: 'impl-agent', role: '实现智能体' };
+  const designId = 'DSN-fixture';
+  const row = { designId, version: 5, state: 'idle', text: '尚未指派', events: [] };
+  const turn = { designId, actor, latestVersion: 5, targetVersion: 4, action: 'unassigned' };
+  const empty = { projectId, actorId: actor.id, items: [row], continuation: turn, activity: [], agents: [] };
+  let result = empty;
+  const bridge = createDesignBridge({ root, projectId, projectKey: 'cdsp_fixture_control', host: 'https://cds.example.test' }, {
+    fetchImpl: async (url, options) => {
+      assert.equal(options.method, 'GET');
+      assert.equal(new URL(url).pathname, `/api/projects/${projectId}/design`);
+      assert.deepEqual(Object.fromEntries(new URL(url).searchParams), { view: 'control', designId });
+      return Response.json(result);
+    },
+  });
+  t.after(async () => {
+    await bridge.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const read = () => bridge.call('cds_design_read', { view: 'control', id: designId });
+  assert.deepEqual(await read(), { projectId, controlState: 'idle', stateText: row.text, continuation: turn, readOnly: true });
+  const assigned = holder => {
+    const control = { id: 'CTL-1', holder, feedbackId: 'FDB-1' };
+    return { ...empty, items: [{ ...row, state: 'waiting', control }],
+      continuation: { ...turn, holder, controlId: control.id, feedbackId: control.feedbackId,
+        action: holder.id === actor.id ? 'receive' : 'wait' } };
+  };
+  result = assigned(actor);
+  assert.deepEqual((await read()).continuation, result.continuation);
+  const other = assigned({ id: 'project-key:other', kind: 'design-agent' });
+  result = other;
+  assert.equal((await read()).continuation.action, 'wait');
+  for (const conflict of [{ projectId: 'different' }, { items: [] }, { items: [row, row] },
+    ...[{ designId: 'DSN-other' }, { latestVersion: 4 }, { actor: { id: 'different' } },
+      { controlId: 'CTL-2' }, { feedbackId: 'FDB-2' }, { holder: actor }, { action: 'receive' }]
+      .map(change => ({ continuation: { ...other.continuation, ...change } }))]) {
+    result = { ...other, ...conflict };
+    await assert.rejects(read(), /核对项目、当前工作区身份与稿件交接记录/);
+  }
+});
+
 async function intakeFixture(t) {
   const projectId = 'fixture-design-intake';
   const readKey = 'cdsp_fixture_intake_read';
@@ -99,10 +193,14 @@ async function intakeFixture(t) {
   const former = { designId: 'DSN-legacy', latestVersion: 2, sourceCommit: 'b'.repeat(40), sourcePaths: ['design/profile'] };
   let intakeProject = projectId;
   let protocolVersion = 1;
+  let defaultFramework;
   let frameworkPublish;
   const permissions = write => ({ write, ...(frameworkPublish ? { frameworkPublish: write } : {}) });
   const frameworkWrites = [];
   const intake = write => ({ protocolVersion, projectId: intakeProject, permissions: permissions(write),
+    ...(write && { actor: { kind: 'impl-agent', role: '实现智能体' } }),
+    ...(defaultFramework !== undefined && { systems: [{ id: 'demo', name: 'Demo', framework: defaultFramework,
+      modules: [{ id: 'draft', name: 'Draft', framework: null }, { id: 'review', name: 'Review', framework: 'FW-1' }] }] }),
     designs: [{ ...stored, canRevise: write }, { ...former, canRevise: false }] });
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');
@@ -160,8 +258,32 @@ async function intakeFixture(t) {
   const base = { zipPath: 'draft.zip', sourceCommit: 'c'.repeat(40), sourcePath: 'design/accounts', requestId: 'intake-fixture-release' };
   return { host, projectId, route, calls, writes, stored, bytes, writeKey, readKey, intake, reader, publisher, base, frameworkWrites,
     enableFrameworkPublish: () => { frameworkPublish = true; },
+    setFramework: value => { defaultFramework = value; },
     setIntakeProject: value => { intakeProject = value; }, setProtocolVersion: value => { protocolVersion = value; } };
 }
+
+test('an older intake without version history can still list each draft from its own detail', async t => {
+  const { reader, writes } = await intakeFixture(t);
+  const listing = await reader.call('cds_design_read', { view: 'designs' });
+  assert.deepEqual(listing.items, [
+    { id: 'DSN-existing', title: 'DSN-existing', latest: 4, versions: [4] },
+    { id: 'DSN-legacy', title: 'DSN-legacy', latest: 2, versions: [2] },
+  ]);
+  assert.equal(writes.length, 0);
+});
+
+test('optional framework values may be null in older project histories without hiding unrelated drafts', async t => {
+  const { reader, publisher, intake, setFramework, writes } = await intakeFixture(t);
+  const read = bridge => bridge.call('cds_design_read', { view: 'intake' });
+  for (const framework of [null, 'FW-shared']) {
+    setFramework(framework);
+    assert.deepEqual(await read(reader), intake(false));
+    assert.deepEqual(await read(publisher), intake(true));
+  }
+  setFramework('bad/id');
+  await assert.rejects(read(reader), /协议不符/);
+  assert.equal(writes.length, 0);
+});
 
 test('intake reads the authoritative project endpoint and scopes the result to the bound credential', async t => {
   const { projectId, route, calls, writes, readKey, writeKey, reader, publisher, intake, base, setIntakeProject, setProtocolVersion } = await intakeFixture(t);

@@ -430,6 +430,7 @@ public class MongoDbContext
     public IMongoCollection<DocumentRecordingUploadSession> DocumentRecordingUploadSessions => _database.GetCollection<DocumentRecordingUploadSession>("document_recording_upload_sessions");
     public IMongoCollection<DocumentRecordingUploadChunk> DocumentRecordingUploadChunks => _database.GetCollection<DocumentRecordingUploadChunk>("document_recording_upload_chunks");
     public IMongoCollection<DocumentStoreConversation> DocumentStoreConversations => _database.GetCollection<DocumentStoreConversation>("document_store_conversations");
+    public IMongoCollection<DocumentAskProfile> DocumentAskProfiles => _database.GetCollection<DocumentAskProfile>("document_ask_profiles");
     public IMongoCollection<ReprocessAgent> ReprocessAgents => _database.GetCollection<ReprocessAgent>("reprocess_agents");
     public IMongoCollection<DocumentStoreViewEvent> DocumentStoreViewEvents => _database.GetCollection<DocumentStoreViewEvent>("document_store_view_events");
     public IMongoCollection<DocumentInlineComment> DocumentInlineComments => _database.GetCollection<DocumentInlineComment>("document_inline_comments");

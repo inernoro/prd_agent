@@ -8,6 +8,33 @@ import { AskRefusalCard, type AskRefusalKey } from './askRefusal';
 import type { AskMessage } from './askTypes';
 import './askThread.css';
 
+export function AskQuestion({ content, skill }: { content: string; skill?: string }) {
+  return <div className="ask-question">
+    <div>
+      {skill && <div className="text-xs text-token-secondary">@{skill}</div>}
+      {content}
+    </div>
+  </div>;
+}
+
+export function AskAnswer({ message, title, children }: {
+  message: AskMessage;
+  title?: string;
+  children?: React.ReactNode;
+}) {
+  return <div className="ask-answer">
+    {message.thinking && <AskThinking text={message.thinking} streaming={!!message.streaming && !message.content} />}
+    <StreamingText
+      text={message.streaming ? askStreamingText(message.content) : message.content}
+      streaming={!!message.streaming}
+      markdown
+      cursor={false}
+      renderMarkdown={content => <AskMarkdown content={content} sourceTitle={title} streaming={!!message.streaming} />}
+    />
+    {children}
+  </div>;
+}
+
 interface Props {
   renderMessage?: (index: number) => React.ReactNode;
   intro?: React.ReactNode;
@@ -36,6 +63,34 @@ interface Props {
   hideIntro?: boolean;
 }
 
+const THREAD_PADDING = 14;
+
+// 贴底时，若上一问只差半行就能看全，用末尾留白补齐。
+// 只在屏幕上沿穿过文字时调整，不能把回答末尾或操作按钮推到输入区下面。
+function followLatest(view: HTMLDivElement, question: HTMLDivElement | null) {
+  const previous = parseFloat(view.style.paddingBottom) || THREAD_PADDING;
+  const end = view.scrollHeight - view.clientHeight + THREAD_PADDING - previous;
+  let padding = THREAD_PADDING;
+  if (question && end > 0) {
+    const edge = view.getBoundingClientRect().top + end - view.scrollTop;
+    const box = question.getBoundingClientRect();
+    if (box.top < edge && box.bottom > edge) {
+      const range = document.createRange();
+      range.selectNodeContents(question);
+      for (const line of range.getClientRects()) {
+        // 跳过整块气泡和技能标签的容器，只对齐文字行。
+        if (line.height > 2 * THREAD_PADDING || line.top >= edge || line.bottom <= edge) continue;
+        const hidden = edge - line.top;
+        const visible = line.bottom - edge;
+        padding += hidden <= visible ? -Math.ceil(hidden) - 1 : Math.ceil(visible) + 1;
+        break;
+      }
+    }
+  }
+  if (padding !== previous) view.style.paddingBottom = Math.max(2, padding) + 'px';
+  view.scrollTop = view.scrollHeight;
+}
+
 /**
  * 对话流本体：开场白、开场问题、拒绝卡、消息、等待态。
  *
@@ -56,13 +111,17 @@ export default function AskThread({
 
   const followsBottom = useRef(true);
   const hasMessages = messages.length > 0;
+  const lastQuestion = useRef<HTMLDivElement>(null);
+  const latest = messages.at(-1);
+  const turn = latest?.role === 'user' ? latest.id : messages.at(-2)?.id;
+  const previousTurn = useRef(turn);
 
   useLayoutEffect(() => {
     const el = innerRef.current;
     if (!el || !hasMessages || typeof ResizeObserver === 'undefined') return;
     // 换行、收放键盘只改变可读高度，不要把正在看的最后一句推到输入框背后。
     const observer = new ResizeObserver(() => {
-      if (followsBottom.current) el.scrollTop = el.scrollHeight;
+      if (followsBottom.current) followLatest(el, lastQuestion.current);
     });
     observer.observe(el);
     return () => observer.disconnect();
@@ -72,13 +131,14 @@ export default function AskThread({
     const el = innerRef.current;
     if (!el) return;
     // 在 DOM 增长前记录用户是否贴底，避免完成区突然增高后误判为用户正在上翻。
-    if (messages.length > 0 && followsBottom.current) el.scrollTop = el.scrollHeight;
-  }, [messages, openingQuestions, isBusy, innerRef, editing]);
+    if (previousTurn.current !== turn || !hasMessages) followsBottom.current = true;
+    previousTurn.current = turn;
+    if (hasMessages && followsBottom.current) followLatest(el, lastQuestion.current);
+  }, [messages, openingQuestions, isBusy, innerRef, editing, turn, hasMessages]);
 
   const editingEmpty = editing && messages.length === 0;
   const empty = !editing && messages.length === 0;
   const showOpening = empty && openingQuestions.length > 0 && !refusal;
-  const latest = messages.at(-1);
   const completedAnswer = !isBusy && latest?.role === 'assistant'
     && !latest.streaming && !latest.error && latest.content.trim() ? latest : null;
 
@@ -88,9 +148,9 @@ export default function AskThread({
       data-edit-empty={editingEmpty || undefined}
       onScroll={(event) => {
         const el = event.currentTarget;
-        followsBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+        followsBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
       }}
-      style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', padding: 14, display: editingEmpty ? 'none' : 'flex', flexDirection: 'column' }}
+      style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', padding: THREAD_PADDING, display: editingEmpty ? 'none' : 'flex', flexDirection: 'column' }}
     >
       {empty && intro}
       {empty && !intro && !hideIntro && (
@@ -130,44 +190,25 @@ export default function AskThread({
       <div style={{ flexShrink: 0 }}>
       {messages.map((m, index) => (
         // id 给历史面板做锚点：点一条历史要能滚回那一轮，而不是只把面板关掉
-        <div key={m.id} id={`ask-msg-${m.id}`} style={{ marginTop: 16 }}>
+        <div key={m.id} id={`ask-msg-${m.id}`} ref={m.role === 'user' && m.id === turn ? lastQuestion : undefined}
+          style={{ marginTop: 16 }}>
           {renderMessage ? renderMessage(index) : m.role === 'user' ? (
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <div
-                style={{
-                  maxWidth: '85%', padding: '8px 12px', borderRadius: 'var(--radius-control)',
-                  background: 'var(--bg-tertiary)', color: 'var(--text-primary)',
-                  fontSize: 13, lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-                }}
-              >
-                {m.skill && <div className="text-xs text-token-secondary">@{m.skill.label}</div>}
-                {m.content}
-              </div>
-            </div>
+            <AskQuestion content={m.content} skill={m.skill?.label} />
           ) : (
-            <div style={{ fontSize: 14, lineHeight: 1.7, color: 'var(--text-primary)', wordBreak: 'break-word' }}>
-              {m.thinking && <AskThinking text={m.thinking} streaming={!!m.streaming && !m.content} />}
-              <StreamingText
-                text={m.streaming ? askStreamingText(m.content) : m.content}
-                streaming={!!m.streaming}
-                markdown
-                cursor={false}
-                // 错误提示不能覆盖已收到的正文；中断内容仍可读，但不标成回答完成。
-                renderMarkdown={(c) => <AskMarkdown content={c} sourceTitle={title} streaming={!!m.streaming} />}
-              />
+            <AskAnswer message={m} title={title}>
               {m.error && <div className="ask-response-error">
                 <span role="alert">{m.error}</span>
                 {!editing && m === latest && m.retryable && !refusal && !isBusy &&
                   <button type="button" onClick={onRetry}><RotateCcw size={13} aria-hidden="true" />重试回答</button>}
               </div>}
-            </div>
+            </AskAnswer>
           )}
         </div>
       ))}
       </div>
 
       {isBusy && <div role="status" aria-live="polite"
-        style={{ marginTop: 10, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-muted)', fontSize: 11 }}>
+        style={{ marginTop: 10, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-secondary)', fontSize: 12 }}>
         <span>{phaseMessage || '正在思考…'}{elapsedSeconds > 0 ? ` · 已等待 ${elapsedSeconds} 秒` : ''}</span>
         <button type="button" onClick={onCancel} aria-label="停止回答"
           style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minHeight: 28, marginLeft: 'auto' }}>
@@ -195,7 +236,7 @@ export function AskThinking({ text, streaming }: { text: string; streaming: bool
       onScroll={({ currentTarget }) => {
         followsEnd.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 24;
       }}>
-      <StreamingText text={text} streaming={streaming} cursor={false} />
+      <StreamingText text={text} mode="typewriter" streaming={streaming} cursor={false} />
     </div>
   </details>;
 }

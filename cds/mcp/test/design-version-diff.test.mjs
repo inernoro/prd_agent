@@ -52,7 +52,12 @@ test('design reads preserve server-owned implementation and locked target state 
   const state = { baselineVersion: 17, implementedVersion: 11, versionGap: { direction: 'behind', count: 6 },
     upgrade: { id: 'UPG-fixture', fromVersion: 11, targetVersion: 17, status: 'active' } };
   const bridge = createDesignBridge({ root: process.cwd(), projectId, projectKey: 'cdsp_fixture_read_only', host: 'https://cds.example.test' }, {
-    fetchImpl: async () => Response.json({ projectId, permissions: { write: false }, frameworks: [], designs: [{
+    fetchImpl: async url => new URL(url).pathname.endsWith('/intake') ? Response.json({
+      protocolVersion: 1, projectId, permissions: { write: false }, designs: [{
+        designId, latestVersion: 18, title: 'Latest', versionHistory: versions.map(({ version }) => ({ version })),
+        sourceCommit: 'a'.repeat(40), sourcePaths: ['design/fixture'], canRevise: false, ...state,
+      }],
+    }) : Response.json({ projectId, permissions: { write: false }, frameworks: [], designs: [{
       projectId, id: designId, versions, frozen: state.baselineVersion, implementedVersion: state.implementedVersion,
       versionGap: state.versionGap, upgrade: state.upgrade,
     }] }),
