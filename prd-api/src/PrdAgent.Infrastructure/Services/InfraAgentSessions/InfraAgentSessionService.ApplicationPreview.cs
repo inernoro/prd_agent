@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using AngleSharp.Dom;
 using AngleSharp.Html.Parser;
+using Microsoft.Extensions.Logging;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 
@@ -98,7 +99,8 @@ public partial class InfraAgentSessionService
             try
             {
                 using var request = PreviewRequest(uri.AbsoluteUri, limit - 1);
-                if (!asset) request.Headers.Range = null;
+                // HTML 与静态作品共用原始字节读取方式，避免中间节点改写页面。
+                if (kind == "version") request.Headers.Range = null;
                 using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                 status = (int)response.StatusCode;
                 type = response.Content.Headers.ContentType?.MediaType;
@@ -109,9 +111,14 @@ public partial class InfraAgentSessionService
                 count = await body.ReadAtLeastAsync(bytes, bytes.Length, false, timeout.Token);
                 digest = Convert.ToHexString(SHA256.HashData(bytes.AsSpan(0, count)));
                 if (status is not (200 or 206 or 404)) Interlocked.Exchange(ref unavailable, 1);
-                ok = asset ? IsBuiltAsset(uri.AbsolutePath, response, bytes.AsSpan(0, count))
-                    : status == 200 && count > 0 && count <= limit && !response.Content.Headers.Contains("Content-Range")
-                    && string.Equals(type, kind == "version" ? "application/json" : "text/html", StringComparison.OrdinalIgnoreCase);
+                ok = count > 0 && count <= limit && (kind switch
+                {
+                    "asset" => IsBuiltAsset(uri.AbsolutePath, response, bytes.AsSpan(0, count)),
+                    "entry" => CompleteHtml(response, count),
+                    "version" => status == 200 && !response.Content.Headers.Contains("Content-Range")
+                        && string.Equals(type, "application/json", StringComparison.OrdinalIgnoreCase),
+                    _ => false
+                });
                 return ok ? bytes[..count] : null;
             }
             finally
@@ -127,19 +134,19 @@ public partial class InfraAgentSessionService
             if (version == null || !MatchesRunningApplication(version, commit))
             {
                 outcome = "waiting_for_commit";
-                return new(commit, null, unavailable != 0);
+                return new(commit, null, unavailable != 0, "version");
             }
             var html = await Read(new Uri(url), "entry", 327680);
             var assets = html == null ? [] : ApplicationAssets(page.PreviewHtml, Encoding.UTF8.GetString(html));
             if (assets.Length == 0)
             {
                 outcome = "waiting_for_entry";
-                return new(commit, null, unavailable != 0);
+                return new(commit, null, unavailable != 0, "entry");
             }
             var probes = await Task.WhenAll(assets.Select(path => Read(new Uri(origin, path), "asset", AssetProbeBytes, true)));
             var ready = probes.All(bytes => bytes != null);
             outcome = ready ? "matched" : "waiting_for_assets";
-            return new(commit, ready ? url : null, unavailable != 0);
+            return new(commit, ready ? url : null, unavailable != 0, ready ? null : "assets");
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -153,6 +160,9 @@ public partial class InfraAgentSessionService
         }
         finally
         {
+            if (outcome is "waiting_for_entry" or "waiting_for_assets")
+                _logger.LogInformation("Project preview check {Stage} commit={Commit} probes={Probes}",
+                    outcome, commit, JsonSerializer.Serialize(traces.ToArray()));
             await DocumentOperation(s, "cds/application", started, null, "", ct.IsCancellationRequested ? "cancelled" : outcome,
                 dispatch: new { method = "GET", host = origin.Host, commit, approvedHash = Hash(page.PreviewHtml),
                     trace = System.Diagnostics.Activity.Current?.TraceId.ToString(), probes = traces.ToArray() });

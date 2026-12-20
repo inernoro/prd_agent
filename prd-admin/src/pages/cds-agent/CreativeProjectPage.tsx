@@ -249,7 +249,7 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
         </select>}
         {page?.application && <p className="text-xs text-token-secondary">
           {page.text ? '这里展示应用封面。' : '此应用需要构建后运行。'}
-          {draft?.commit ? '点击「打开在线预览」使用完整功能。' : '审批后会自动构建，可在在线预览中使用完整功能。'}
+          {draft?.commit ? '在线预览就绪后，可打开应用使用完整功能。' : '审批后会自动构建，可在在线预览中使用完整功能。'}
         </p>}
         {page?.application && !page.text ? <div className="flex min-h-0 flex-1 items-center justify-center">
           <EmptyState icon={<Layers size={24} />} title={title} description={file.path} />

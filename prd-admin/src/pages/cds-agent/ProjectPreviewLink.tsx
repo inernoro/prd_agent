@@ -21,7 +21,16 @@ function DeploymentLink({ session }: { session: InfraAgentSessionView }) {
   return url ? <a className={linkStyle} href={url} target="_blank" rel="noopener noreferrer">查看部署</a> : null;
 }
 
-type Check = 'checking' | 'waiting' | 'unavailable' | 'paused' | 'stale' | 'denied' | { url: string };
+const notices = {
+  checking: '正在核对预览',
+  waiting: '预览准备中，通常需要几分钟',
+  version: '正在等待新版本部署，完成后自动核对',
+  entry: '新版本已部署，正在核对应用首页',
+  assets: '首页已就绪，正在核对应用资源',
+  unavailable: '暂时无法连接预览，稍后自动重试',
+  paused: '还没核对到新页面，无需再次提交。',
+};
+type Check = keyof typeof notices | 'stale' | 'denied' | { url: string };
 
 export function ProjectPreviewLink({ session, commit, refresh }: {
   session: InfraAgentSessionView;
@@ -55,7 +64,9 @@ export function ProjectPreviewLink({ session, commit, refresh }: {
         setState('paused');
         return;
       }
-      setState(!result?.success || result.data.unavailable ? 'unavailable' : 'waiting');
+      const stage = result?.success ? result.data.stage : null;
+      setState(!result?.success || result.data.unavailable ? 'unavailable'
+        : stage === 'version' || stage === 'entry' || stage === 'assets' ? stage : 'waiting');
       // 首分钟更快反馈，之后降频。仅在本次核对结束后安排下一次，避免请求堆积。
       timer = window.setTimeout(check, checks <= 6 ? 10000 : 30000);
     }
@@ -71,8 +82,7 @@ export function ProjectPreviewLink({ session, commit, refresh }: {
   return <>
     <span role="status" className="inline-flex items-center gap-1 text-xs text-token-secondary">
       {state !== 'paused' && <MapSpinner size={14} />}
-      {state === 'checking' ? '正在核对预览' : state === 'unavailable' ? '暂时无法连接预览，稍后自动重试'
-        : state === 'paused' ? '还没核对到新页面，无需再次提交。' : '预览准备中，通常需要几分钟'}
+      {notices[state]}
     </span>
     {state !== 'checking' && <DeploymentLink session={session} />}
     {state === 'paused' && <Button size="sm" onClick={() => { setState('checking'); setAttempt(n => n + 1); }}>重新核对</Button>}

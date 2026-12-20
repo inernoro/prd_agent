@@ -1129,8 +1129,8 @@ export function checkProjectRecovery(id: string, revision: string, signal?: Abor
 /** 核对原对话审批的提交。只读，不重试提交或部署。 */
 export function checkProjectPreview(id: string, commit: string, signal: AbortSignal) {
   const url = api.infraAgentSessions.projectDraft(encodeURIComponent(id));
-  return apiRequest<{ commit: string; previewUrl?: string | null; unavailable?: boolean }>(
-    url + '/preview?commit=' + encodeURIComponent(commit), { method: 'GET', signal, timeoutMs: 11000 },
+  return apiRequest<{ commit: string; previewUrl?: string | null; unavailable?: boolean; stage?: 'version' | 'entry' | 'assets' | null }>(
+    url + '/preview?commit=' + encodeURIComponent(commit), { method: 'GET', signal, timeoutMs: 17000 },
   );
 }
 

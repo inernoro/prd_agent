@@ -49,19 +49,24 @@ public partial class InfraAgentSessionService
         await using var body = await response.Content.ReadAsStreamAsync(ct);
         var sample = new byte[approved.Length + 1];
         var count = await body.ReadAtLeastAsync(sample, sample.Length, throwOnEndOfStream: false, cancellationToken: ct);
-        // 有些源站忽略 Range 并返回完整的 200。206 必须从 0 覆盖到文件末尾，总长度也要吻合。
-        var range = response.Content.Headers.ContentRange;
-        var complete = response.StatusCode switch
-        {
-            HttpStatusCode.OK => !response.Content.Headers.Contains("Content-Range"),
-            HttpStatusCode.PartialContent => range is { From: 0 } && range.To == approved.Length - 1
-                && range.Length == approved.Length && range.Unit.Equals("bytes", StringComparison.OrdinalIgnoreCase),
-            _ => false
-        };
-        var match = complete
-            && string.Equals(response.Content.Headers.ContentType?.MediaType, "text/html", StringComparison.OrdinalIgnoreCase)
+        var match = CompleteHtml(response, count)
             && sample.AsSpan(0, count).SequenceEqual(approved);
         return new(match, count, Convert.ToHexString(SHA256.HashData(sample.AsSpan(0, count))), count == sample.Length);
+    }
+
+    // 部分源站忽略 Range，另一些即使返回整个入口也用 206。只有覆盖全文件才可解析。
+    internal static bool CompleteHtml(HttpResponseMessage response, int bytesRead)
+    {
+        var headers = response.Content.Headers;
+        if (!string.Equals(headers.ContentType?.MediaType, "text/html", StringComparison.OrdinalIgnoreCase)
+            || headers.ContentLength is long length && length != bytesRead) return false;
+        return response.StatusCode switch
+        {
+            HttpStatusCode.OK => !headers.Contains("Content-Range"),
+            HttpStatusCode.PartialContent => headers.ContentRange is { From: 0 } range && range.To == bytesRead - 1
+                && range.Length == bytesRead && range.Unit.Equals("bytes", StringComparison.OrdinalIgnoreCase),
+            _ => false
+        };
     }
 
     public async Task<ProjectPreviewStatus> CheckProjectPreviewAsync(string userId, string id, string commit, CancellationToken ct)

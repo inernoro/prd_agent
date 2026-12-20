@@ -190,6 +190,23 @@ it('改了提交或撤销授权后立即停止核对，不能显示旧链接', a
   expect(sync).toHaveBeenCalledTimes(2);
 });
 
+it('标明应用部署、首页、资源的核对进度，全部通过后才出现入口', async () => {
+  vi.useFakeTimers();
+  inspect.mockResolvedValue(ok({ item: published }));
+  for (const stage of ['version', 'entry', 'assets']) {
+    sync.mockResolvedValueOnce(ok({ commit: published.commit, previewUrl: null, stage }));
+  }
+  sync.mockResolvedValueOnce(ok({ commit: published.commit, previewUrl: liveUrl }));
+  await render();
+  for (const step of ['等待新版本部署', '正在核对应用首页', '正在核对应用资源']) {
+    expect(host.textContent).toContain(step);
+    expect(host.textContent).not.toContain('打开在线预览');
+    await act(async () => vi.advanceTimersByTimeAsync(10000));
+  }
+  expect(host.querySelector('a')?.href).toBe(liveUrl);
+  expect(sync).toHaveBeenCalledTimes(4);
+});
+
 it('网络超时后核对有上限，手动继续只读原提交', async () => {
   vi.useFakeTimers();
   inspect.mockResolvedValue(ok({ item: published }));

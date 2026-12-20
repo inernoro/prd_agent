@@ -90,6 +90,30 @@ public class InfraAgentApplicationPreviewTests
     }
 
     [Fact]
+    public void RangedEntryNeedsTheEntireHtmlFileBeforeItCanBeParsed()
+    {
+        using var request = Service.PreviewRequest("https://preview.example.org/trip.html", 327679);
+        Assert.Equal("bytes=0-327679", request.Headers.Range?.ToString());
+        Assert.Equal("empty", Assert.Single(request.Headers.GetValues("Sec-Fetch-Dest")));
+        using var result = new HttpResponseMessage(HttpStatusCode.PartialContent)
+            { Content = new StringContent(Built, Encoding.UTF8, "text/html") };
+        var count = Encoding.UTF8.GetByteCount(Built);
+        var headers = result.Content.Headers;
+        Assert.False(Service.CompleteHtml(result, count));
+        headers.ContentRange = new ContentRangeHeaderValue(0, count - 1, count);
+        Assert.True(Service.CompleteHtml(result, count));
+        Assert.False(Service.CompleteHtml(result, count - 1));
+        headers.ContentRange = new ContentRangeHeaderValue(0, count - 1, count + 1);
+        Assert.False(Service.CompleteHtml(result, count));
+        result.StatusCode = HttpStatusCode.OK;
+        Assert.False(Service.CompleteHtml(result, count));
+        headers.ContentRange = null;
+        Assert.True(Service.CompleteHtml(result, count));
+        headers.ContentType = new MediaTypeHeaderValue("application/json");
+        Assert.False(Service.CompleteHtml(result, count));
+    }
+
+    [Fact]
     public void CssNeedsTheRequestedFirstBytes()
     {
         using var result = new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = new StringContent("body", Encoding.UTF8, "text/css") };
