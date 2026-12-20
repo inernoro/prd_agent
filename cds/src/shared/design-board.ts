@@ -213,7 +213,8 @@ export function isBoardOwnedByActor(
   if (assignedOwner) {
     return Boolean(
       (cleanActor && assignedOwner === cleanActor) ||
-        (cleanOwnerUser && assignedOwner === cleanOwnerUser),
+        (cleanOwnerUser && assignedOwner === cleanOwnerUser) ||
+        (cleanActor && board.author.kind === 'agent' && board.author.id === cleanActor),
     );
   }
   return Boolean(
@@ -256,7 +257,6 @@ export function canActorManageBoardOwnership(
   if (isBoardOwnedByActor(board, actor.id, actor.ownerUserId)) return true;
   // 他人的个人画板严格受归属人保护（admin 与 inernoro 即使同为 steward 亦严格隔离，不可直接篡改或强制公开他人个人草稿，仅可通过直达链接复制个人副本）
   if (isHumanIsolatedPersonalBoard(board)) return false;
-  if (effectiveBoardVisibility(board) === 'team' && actor.kind === 'human') return true;
   return Boolean(actor.steward) || isAgentAuthoredBoard(board);
 }
 

@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import dns from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
-import type { DesignBoardEntry, DesignBoardFrame } from '../shared/design-board.js';
+import { computeNextGridFramePosition, type DesignBoardEntry, type DesignBoardFrame } from '../shared/design-board.js';
 import type { DesignBoardService } from './design-board.js';
 import type { DesignActor } from './design-workspace.js';
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
@@ -178,34 +180,97 @@ function redactTargetUrl(rawUrl: string, secrets: readonly string[]): string {
   }
 }
 
+function isPrivateOrReservedIpv4Octets(a: number, b: number, c: number, _d: number): boolean {
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a === 198 && b === 51 && c === 100) return true;
+  if (a === 203 && b === 0 && c === 113) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a >= 224) return true;
+  return false;
+}
+
+function parseIpv6To16Bytes(rawIp: string): Uint8Array | null {
+  const ip = rawIp.split('%')[0]!.trim().toLowerCase();
+  if (!net.isIPv6(ip)) return null;
+  let normalized = ip;
+  const lastColon = normalized.lastIndexOf(':');
+  if (lastColon >= 0 && normalized.slice(lastColon + 1).includes('.')) {
+    const tailV4 = normalized.slice(lastColon + 1);
+    if (!net.isIPv4(tailV4)) return null;
+    const [o0, o1, o2, o3] = tailV4.split('.').map(Number);
+    const hi = ((o0! << 8) | o1!).toString(16);
+    const lo = ((o2! << 8) | o3!).toString(16);
+    normalized = `${normalized.slice(0, lastColon)}:${hi}:${lo}`;
+  }
+  const halves = normalized.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':').filter(Boolean) : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':').filter(Boolean) : [];
+  const fillCount = halves.length === 2 ? 8 - (left.length + right.length) : 0;
+  if (fillCount < 0) return null;
+  const groups = halves.length === 2 ? [...left, ...Array(fillCount).fill('0'), ...right] : left;
+  if (groups.length !== 8) return null;
+  const bytes = new Uint8Array(16);
+  for (let i = 0; i < 8; i++) {
+    const val = Number.parseInt(groups[i]!, 16);
+    if (!Number.isInteger(val) || val < 0 || val > 0xffff) return null;
+    bytes[i * 2] = (val >> 8) & 0xff;
+    bytes[i * 2 + 1] = val & 0xff;
+  }
+  return bytes;
+}
+
 export function isPrivateOrReservedIp(ip: string): boolean {
-  const clean = ip.trim().toLowerCase();
-  if (clean.startsWith('::ffff:')) {
-    const v4 = clean.slice('::ffff:'.length);
-    if (net.isIPv4(v4)) return isPrivateOrReservedIp(v4);
-  }
+  const clean = ip.trim().replace(/^\[|\]$/g, '').toLowerCase();
   if (net.isIPv4(clean)) {
-    const parts = clean.split('.').map(Number);
-    const [a, b] = parts;
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-    if (a >= 224) return true;
-    return false;
+    const [a, b, c, d] = clean.split('.').map(Number);
+    return isPrivateOrReservedIpv4Octets(a!, b!, c!, d!);
   }
-  if (net.isIPv6(clean)) {
-    if (clean === '::' || clean === '::1') return true;
-    if (clean.startsWith('fc') || clean.startsWith('fd')) return true;
-    if (clean.startsWith('fe8') || clean.startsWith('fe9') || clean.startsWith('fea') || clean.startsWith('feb')) return true;
-    if (clean.startsWith('ff')) return true;
+  const v6 = parseIpv6To16Bytes(clean);
+  if (v6) {
+    const isAllZeroPrefix10 = v6.subarray(0, 10).every(b => b === 0);
+    // Unspecified ::/128 and Loopback ::1/128
+    if (isAllZeroPrefix10 && v6[10] === 0 && v6[11] === 0 && v6[12] === 0 && v6[13] === 0 && v6[14] === 0 && (v6[15] === 0 || v6[15] === 1)) {
+      return true;
+    }
+    // IPv4-mapped ::ffff:0:0/96 (both dotted ::ffff:127.0.0.1 and hex ::ffff:7f00:1) & IPv4-compatible ::/96
+    if (isAllZeroPrefix10 && ((v6[10] === 0xff && v6[11] === 0xff) || (v6[10] === 0 && v6[11] === 0))) {
+      return isPrivateOrReservedIpv4Octets(v6[12]!, v6[13]!, v6[14]!, v6[15]!);
+    }
+    // NAT64 64:ff9b::/96 and 64:ff9b:1::/48
+    if (v6[0] === 0x00 && v6[1] === 0x64 && v6[2] === 0xff && v6[3] === 0x9b) {
+      return isPrivateOrReservedIpv4Octets(v6[12]!, v6[13]!, v6[14]!, v6[15]!);
+    }
+    // 6to4 2002::/16 embeds IPv4 in bytes 2..5
+    if (v6[0] === 0x20 && v6[1] === 0x02) {
+      return isPrivateOrReservedIpv4Octets(v6[2]!, v6[3]!, v6[4]!, v6[5]!);
+    }
+    // Discard 100::/64
+    if (v6[0] === 0x01 && v6[1] === 0x00 && v6.subarray(2, 8).every(b => b === 0)) return true;
+    // Documentation 2001:db8::/32
+    if (v6[0] === 0x20 && v6[1] === 0x01 && v6[2] === 0x0d && v6[3] === 0xb8) return true;
+    // Unique-local fc00::/7
+    if ((v6[0]! & 0xfe) === 0xfc) return true;
+    // Link-local fe80::/10
+    if (v6[0] === 0xfe && (v6[1]! & 0xc0) === 0x80) return true;
+    // Multicast ff00::/8
+    if (v6[0] === 0xff) return true;
     return false;
   }
   return true;
 }
 
-async function assertSafeMapOrigin(rawOrigin: string, allowLocalHttp: boolean): Promise<URL> {
+interface PinnedMapTarget {
+  originUrl: URL;
+  pinnedAddress?: { address: string; family: 4 | 6 };
+}
+
+async function assertSafeMapOrigin(rawOrigin: string, allowLocalHttp: boolean): Promise<PinnedMapTarget> {
   let url: URL;
   try {
     url = new URL(rawOrigin.trim());
@@ -221,30 +286,43 @@ async function assertSafeMapOrigin(rawOrigin: string, allowLocalHttp: boolean): 
     if (!allowLocalHttp || !isLocalHost) {
       rejectPlanning(400, 'insecure_map_origin', 'MAP 网页托管导入仅支持 HTTPS 地址');
     }
-    return new URL(url.origin);
+    return {
+      originUrl: new URL(url.origin),
+      pinnedAddress: host.includes(':')
+        ? { address: '::1', family: 6 }
+        : { address: '127.0.0.1', family: 4 },
+    };
   }
   if (url.protocol !== 'https:') {
     rejectPlanning(400, 'invalid_map_origin', 'MAP 网页托管导入仅支持 HTTPS 地址');
   }
+  let pinnedAddress: { address: string; family: 4 | 6 } | undefined;
   if (!allowLocalHttp) {
     const literalIp = host.replace(/^\[|\]$/g, '');
-    if (net.isIP(literalIp)) {
+    const ipVer = net.isIP(literalIp);
+    if (ipVer === 4 || ipVer === 6) {
       if (isPrivateOrReservedIp(literalIp)) {
         rejectPlanning(403, 'blocked_map_origin', '禁止访问内网或保留地址');
       }
+      pinnedAddress = { address: literalIp, family: ipVer };
     } else {
       try {
         const records = await dns.lookup(host, { all: true });
         if (!records.length || records.some(r => isPrivateOrReservedIp(r.address))) {
           rejectPlanning(403, 'blocked_map_origin', '目标地址解析到了受保护的内网或保留网段，已拦截请求');
         }
+        const chosen = records[0]!;
+        pinnedAddress = {
+          address: chosen.address,
+          family: chosen.family === 6 ? 6 : 4,
+        };
       } catch (err) {
         if (err instanceof PlanningError) throw err;
         rejectPlanning(502, 'map_dns_failed', '无法解析目标 MAP 域名，请核对地址是否正确');
       }
     }
   }
-  return new URL(url.origin);
+  return { originUrl: new URL(url.origin), pinnedAddress };
 }
 
 export function resolveDefaultMapOrigin(env: NodeJS.ProcessEnv = process.env): string {
@@ -359,9 +437,110 @@ function slugFileName(title: string, index: number): string {
   return `${ascii || `map-page-${index + 1}`}.html`;
 }
 
-export class DesignBoardMapImportService {
-  private readonly fallbackSink = createInMemoryMapImportAuditSink();
+function requestPinnedGet(params: {
+  url: string;
+  headers: Record<string, string>;
+  pinnedAddress: { address: string; family: 4 | 6 };
+  maxBytes: number;
+  signal: AbortSignal;
+}): Promise<{
+  status: number;
+  contentType: string | null;
+  upstreamRequestId: string | null;
+  text: string;
+  bytes: number;
+}> {
+  const parsed = new URL(params.url);
+  const isHttps = parsed.protocol === 'https:';
+  const rawHost = parsed.hostname.replace(/^\[|\]$/g, '');
+  const servername = isHttps && !net.isIP(rawHost) ? rawHost : undefined;
+  const mod = isHttps ? https : http;
+  const pinned = params.pinnedAddress;
 
+  return new Promise((resolve, reject) => {
+    const req = mod.request(
+      parsed,
+      {
+        method: 'GET',
+        headers: params.headers,
+        ...(servername ? { servername } : {}),
+        lookup: (_hostname, opts, cb) => {
+          if (typeof opts === 'object' && opts !== null && 'all' in opts && opts.all) {
+            (cb as unknown as (err: NodeJS.ErrnoException | null, addrs: Array<{ address: string; family: number }>) => void)(
+              null,
+              [{ address: pinned.address, family: pinned.family }],
+            );
+          } else {
+            (cb as (err: NodeJS.ErrnoException | null, address: string, family: number) => void)(
+              null,
+              pinned.address,
+              pinned.family,
+            );
+          }
+        },
+      },
+      res => {
+        const status = res.statusCode ?? 502;
+        if (status >= 300 && status < 400) {
+          res.resume();
+          reject(new Error('unexpected_redirect'));
+          return;
+        }
+        const ctHeader = res.headers['content-type'];
+        const contentType = (Array.isArray(ctHeader) ? ctHeader[0] : ctHeader)?.split(';')[0]?.trim() || null;
+        const rawReqId = res.headers['x-request-id'] ?? res.headers['x-correlation-id'];
+        const reqHeader = Array.isArray(rawReqId) ? rawReqId[0] : rawReqId;
+        const upstreamRequestId = reqHeader && /^[A-Za-z0-9_.:-]{1,128}$/.test(reqHeader) ? reqHeader : null;
+
+        const chunks: Buffer[] = [];
+        let total = 0;
+        res.on('data', (chunk: Buffer | string) => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          total += buf.byteLength;
+          if (total > params.maxBytes) {
+            req.destroy();
+            reject(
+              new PlanningError(
+                413,
+                'map_html_too_large',
+                `托管网页体积超出画板单画面上限（${Math.round(params.maxBytes / 1024)} KiB），请精简后再导入`,
+              ),
+            );
+            return;
+          }
+          chunks.push(buf);
+        });
+        res.on('end', () => {
+          resolve({
+            status,
+            contentType,
+            upstreamRequestId,
+            text: Buffer.concat(chunks).toString('utf8'),
+            bytes: total,
+          });
+        });
+        res.on('error', reject);
+      },
+    );
+
+    const onAbort = () => {
+      const abortErr = new Error('The operation was aborted');
+      abortErr.name = 'AbortError';
+      req.destroy(abortErr);
+      reject(abortErr);
+    };
+    if (params.signal.aborted) {
+      onAbort();
+      return;
+    }
+    params.signal.addEventListener('abort', onAbort, { once: true });
+    req.on('close', () => params.signal.removeEventListener('abort', onAbort));
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+export class DesignBoardMapImportService {
   constructor(
     private readonly deps: {
       auditSink?: ServerEventLogSink | null;
@@ -372,10 +551,16 @@ export class DesignBoardMapImportService {
     } = {},
   ) {}
 
-  getAuditSink(): ServerEventLogSink {
-    return this.deps.auditSink && this.deps.auditSink.recordImmediate && this.deps.auditSink.findRecent
-      ? this.deps.auditSink
-      : this.fallbackSink;
+  private requirePersistentAuditSink(): ServerEventLogSink {
+    const sink = this.deps.auditSink;
+    if (!sink || typeof sink.recordImmediate !== 'function' || typeof sink.findRecent !== 'function') {
+      throw new PlanningError(
+        503,
+        'map_audit_unavailable',
+        '系统未启用持久化事件审计存储，已按第三方响应审计规范中止 MAP 网页导入调用',
+      );
+    }
+    return sink;
   }
 
   private async callMapJson(params: {
@@ -384,6 +569,7 @@ export class DesignBoardMapImportService {
     operation: string;
     attempt: number;
     url: string;
+    pinnedAddress?: { address: string; family: 4 | 6 };
     headers?: Record<string, string>;
     secrets: string[];
     maxBytes?: number;
@@ -400,8 +586,8 @@ export class DesignBoardMapImportService {
     upstreamCode: string | null;
     upstreamMessage: string | null;
   }> {
-    const sink = this.getAuditSink();
-    const fetchFn = this.deps.fetchImpl ?? globalThis.fetch;
+    const sink = this.requirePersistentAuditSink();
+    const fetchFn = this.deps.fetchImpl;
     const timeoutMs = this.deps.timeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS;
     const startedMs = Date.now();
     const startedAt = new Date(startedMs).toISOString();
@@ -431,25 +617,44 @@ export class DesignBoardMapImportService {
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const maxBytes = params.maxBytes ?? MAX_JSON_RESPONSE_BYTES;
+    const reqHeaders = {
+      Accept: 'application/json',
+      ...(params.headers ?? {}),
+    };
     try {
-      const resp = await fetchFn(params.url, {
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          ...(params.headers ?? {}),
-        },
-        redirect: 'error',
-        signal: controller.signal,
-      });
-      responseReceived = true;
-      httpStatus = resp.status;
-      contentType = resp.headers.get('content-type')?.split(';')[0]?.trim() || null;
-      const reqHeader = resp.headers.get('x-request-id') || resp.headers.get('x-correlation-id');
-      upstreamRequestId = reqHeader && /^[A-Za-z0-9_.:-]{1,128}$/.test(reqHeader) ? reqHeader : null;
+      if (!fetchFn && params.pinnedAddress) {
+        const pinnedResp = await requestPinnedGet({
+          url: params.url,
+          headers: reqHeaders,
+          pinnedAddress: params.pinnedAddress,
+          maxBytes,
+          signal: controller.signal,
+        });
+        responseReceived = true;
+        httpStatus = pinnedResp.status;
+        contentType = pinnedResp.contentType;
+        upstreamRequestId = pinnedResp.upstreamRequestId;
+        rawText = pinnedResp.text;
+        rawBytes = pinnedResp.bytes;
+      } else {
+        const activeFetch = fetchFn ?? globalThis.fetch;
+        const resp = await activeFetch(params.url, {
+          method: 'GET',
+          headers: reqHeaders,
+          redirect: 'error',
+          signal: controller.signal,
+        });
+        responseReceived = true;
+        httpStatus = resp.status;
+        contentType = resp.headers.get('content-type')?.split(';')[0]?.trim() || null;
+        const reqHeader = resp.headers.get('x-request-id') || resp.headers.get('x-correlation-id');
+        upstreamRequestId = reqHeader && /^[A-Za-z0-9_.:-]{1,128}$/.test(reqHeader) ? reqHeader : null;
 
-      const bounded = await readBoundedText(resp, params.maxBytes ?? MAX_JSON_RESPONSE_BYTES);
-      rawText = bounded.text;
-      rawBytes = bounded.bytes;
+        const bounded = await readBoundedText(resp, maxBytes);
+        rawText = bounded.text;
+        rawBytes = bounded.bytes;
+      }
 
       try {
         const parsed = JSON.parse(rawText) as unknown;
@@ -655,11 +860,12 @@ export class DesignBoardMapImportService {
     }
 
     if (action === 'list-pages') {
+      this.requirePersistentAuditSink();
       const rawOrigin = typeof body.mapOrigin === 'string' && body.mapOrigin.trim() ? body.mapOrigin.trim() : defaultOrigin;
       if (!rawOrigin) {
         rejectPlanning(400, 'map_origin_required', '请填写 MAP 平台地址（例如 https://map.miduo.org）');
       }
-      const originUrl = await assertSafeMapOrigin(rawOrigin, allowLocal);
+      const { originUrl, pinnedAddress } = await assertSafeMapOrigin(rawOrigin, allowLocal);
       const rawKey = body.apiKey ?? body.accessKey;
       const apiKey = typeof rawKey === 'string' ? rawKey.trim() : '';
       if (!apiKey || !apiKey.startsWith('sk-ak-')) {
@@ -676,6 +882,7 @@ export class DesignBoardMapImportService {
         operation: 'list-pages',
         attempt: 1,
         url: targetUrl.toString(),
+        pinnedAddress,
         headers: { Authorization: `Bearer ${apiKey}` },
         secrets: [apiKey],
         diagnose: (_env, data) => {
@@ -713,9 +920,10 @@ export class DesignBoardMapImportService {
     }
 
     if (action === 'inspect-share') {
+      this.requirePersistentAuditSink();
       const fallbackOrigin = typeof body.mapOrigin === 'string' && body.mapOrigin.trim() ? body.mapOrigin.trim() : defaultOrigin;
       const { origin, token } = parseMapShareInput(body.shareUrl ?? body.shareToken, fallbackOrigin);
-      const originUrl = await assertSafeMapOrigin(origin, allowLocal);
+      const { originUrl, pinnedAddress } = await assertSafeMapOrigin(origin, allowLocal);
       const password = typeof body.password === 'string' && body.password.trim() ? body.password.trim() : '';
       const viewUrl = new URL(`/api/web-pages/shares/view/${encodeURIComponent(token)}`, originUrl);
       if (password) viewUrl.searchParams.set('password', password);
@@ -726,6 +934,7 @@ export class DesignBoardMapImportService {
         operation: 'inspect-share',
         attempt: 1,
         url: viewUrl.toString(),
+        pinnedAddress,
         secrets: [token, ...(password ? [password] : [])],
         diagnose: (_env, data) => {
           const titleDiag = diagnoseStringField(data, 'title');
@@ -774,15 +983,18 @@ export class DesignBoardMapImportService {
     }
 
     if (action === 'import-pages' || action === 'import-share') {
+      this.requirePersistentAuditSink();
+      const targetBoardId = typeof body.boardId === 'string' && body.boardId.trim() ? body.boardId.trim() : '';
+      const precheckedBoard = targetBoardId ? await boardService.get(projectId, actor, targetBoardId) : undefined;
       const frames: ImportedMapFrameDraft[] = [];
       let attemptSeq = 0;
 
       if (action === 'import-pages') {
         const rawOrigin = typeof body.mapOrigin === 'string' && body.mapOrigin.trim() ? body.mapOrigin.trim() : defaultOrigin;
         if (!rawOrigin) rejectPlanning(400, 'map_origin_required', '请填写 MAP 平台地址');
-        const originUrl = await assertSafeMapOrigin(rawOrigin, allowLocal);
+        const { originUrl, pinnedAddress } = await assertSafeMapOrigin(rawOrigin, allowLocal);
         const rawKey = body.apiKey ?? body.accessKey;
-      const apiKey = typeof rawKey === 'string' ? rawKey.trim() : '';
+        const apiKey = typeof rawKey === 'string' ? rawKey.trim() : '';
         if (!apiKey || !apiKey.startsWith('sk-ak-')) {
           rejectPlanning(400, 'invalid_map_api_key', '请输入以 sk-ak- 开头的 MAP 智能体密钥');
         }
@@ -792,6 +1004,9 @@ export class DesignBoardMapImportService {
           .map(id => id.trim());
         if (!siteIds.length || siteIds.length > 8) {
           rejectPlanning(400, 'invalid_site_ids', '请勾选 1 至 8 个要导入画板的 MAP 托管网页');
+        }
+        if (precheckedBoard && precheckedBoard.frames.length + siteIds.length > 40) {
+          rejectPlanning(422, 'board_too_many_frames', '导入后画面总数超出单张画板 40 帧上限，未写入任何画面');
         }
         const titlesById =
           body.titlesById && typeof body.titlesById === 'object' && !Array.isArray(body.titlesById)
@@ -806,6 +1021,7 @@ export class DesignBoardMapImportService {
             operation: 'import-page-content',
             attempt: ++attemptSeq,
             url: contentUrl.toString(),
+            pinnedAddress,
             headers: { Authorization: `Bearer ${apiKey}` },
             secrets: [apiKey],
             maxBytes: MAX_IMPORT_HTML_BYTES + 64 * 1024,
@@ -844,7 +1060,7 @@ export class DesignBoardMapImportService {
       } else {
         const fallbackOrigin = typeof body.mapOrigin === 'string' && body.mapOrigin.trim() ? body.mapOrigin.trim() : defaultOrigin;
         const { origin, token } = parseMapShareInput(body.shareUrl ?? body.shareToken, fallbackOrigin);
-        const originUrl = await assertSafeMapOrigin(origin, allowLocal);
+        const { originUrl, pinnedAddress } = await assertSafeMapOrigin(origin, allowLocal);
         const password = typeof body.password === 'string' && body.password.trim() ? body.password.trim() : '';
 
         let targets: Array<{ siteId?: string; title?: string }> = [];
@@ -862,6 +1078,7 @@ export class DesignBoardMapImportService {
             operation: 'inspect-share-before-import',
             attempt: ++attemptSeq,
             url: viewUrl.toString(),
+            pinnedAddress,
             secrets: [token, ...(password ? [password] : [])],
             diagnose: (_env, data) => {
               const sitesDiag = diagnoseArrayField(data, 'sites');
@@ -891,6 +1108,10 @@ export class DesignBoardMapImportService {
           }
         }
 
+        if (precheckedBoard && precheckedBoard.frames.length + targets.length > 40) {
+          rejectPlanning(422, 'board_too_many_frames', '导入后画面总数超出单张画板 40 帧上限，未写入任何画面');
+        }
+
         for (const [idx, item] of targets.entries()) {
           const contentUrl = new URL(`/api/web-pages/shares/view/${encodeURIComponent(token)}/content`, originUrl);
           if (item.siteId) contentUrl.searchParams.set('siteId', item.siteId);
@@ -901,6 +1122,7 @@ export class DesignBoardMapImportService {
             operation: 'import-share-content',
             attempt: ++attemptSeq,
             url: contentUrl.toString(),
+            pinnedAddress,
             secrets: [token, ...(password ? [password] : [])],
             maxBytes: MAX_IMPORT_HTML_BYTES + 64 * 1024,
             diagnose: (_env, data) => {
@@ -937,10 +1159,17 @@ export class DesignBoardMapImportService {
       }
 
       let updatedBoard: DesignBoardEntry | undefined;
-      if (typeof body.boardId === 'string' && body.boardId.trim()) {
-        const currentBoard = await boardService.get(projectId, actor, body.boardId);
+      if (targetBoardId) {
+        const currentBoard = await boardService.get(projectId, actor, targetBoardId);
+        if (currentBoard.frames.length + frames.length > 40) {
+          rejectPlanning(422, 'board_too_many_frames', '导入后画面总数超出单张画板 40 帧上限，未写入任何画面');
+        }
         const existingCodes = new Set(currentBoard.frames.map(f => f.code.toLowerCase()));
-        let latest = currentBoard;
+        const existingIds = new Set(currentBoard.frames.map(f => f.id));
+        const hasLinkedNotes = Boolean(currentBoard.notes?.some(n => n.linkedFrameId));
+        const isGrid = (currentBoard.defaultLayout ?? 'grid') === 'grid';
+        const accumulated: DesignBoardFrame[] = [...currentBoard.frames];
+
         for (const frame of frames) {
           let code = frame.code;
           let seq = 1;
@@ -949,17 +1178,39 @@ export class DesignBoardMapImportService {
             code = `M${currentBoard.frames.length + seq}`;
           }
           existingCodes.add(code.toLowerCase());
-          const saved = await boardService.upsertFrame(projectId, actor, latest.id, {
+
+          let id = `frame-${code.toLowerCase().replace(/[^a-z0-9_-]/g, '') || randomUUID().slice(0, 6)}`;
+          while (existingIds.has(id)) {
+            id = `frame-${randomUUID().slice(0, 8)}`;
+          }
+          existingIds.add(id);
+
+          const maxX = accumulated.reduce((acc, f) => Math.max(acc, f.x + f.width), 8);
+          const nextPos = isGrid
+            ? computeNextGridFramePosition(accumulated, { width: frame.width, height: frame.height }, hasLinkedNotes)
+            : {
+                x: accumulated.length ? maxX + 28 : 40,
+                y: accumulated[0]?.y ?? 56,
+              };
+          accumulated.push({
+            id,
             code,
             title: frame.title,
             file: frame.file,
+            x: nextPos.x,
+            y: nextPos.y,
             width: frame.width,
             height: frame.height,
             html: frame.html,
           });
-          latest = saved.board;
         }
-        updatedBoard = latest;
+
+        const saved = await boardService.update(projectId, actor, currentBoard.id, {
+          requestId: businessRequestId,
+          expectedRevision: currentBoard.revision ?? 1,
+          frames: accumulated,
+        });
+        updatedBoard = saved.board;
       }
 
       return {

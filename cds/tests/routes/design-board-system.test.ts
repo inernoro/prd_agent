@@ -19,6 +19,7 @@ import { DesignBoardService, InMemoryBoardRevisionStore, type DesignBoardCommit 
 import {
   DesignBoardMapImportService,
   createInMemoryMapImportAuditSink,
+  isPrivateOrReservedIp,
 } from '../../src/services/design-board-map-import.js';
 import { crc32 } from '../../src/utils/zip.js';
 import { designPngDimensions } from '../../src/services/design-package.js';
@@ -2990,6 +2991,158 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       expect((successAudit!.details as Record<string, any>)?.localDecision).toBe('success');
       expect((successAudit!.details as Record<string, any>)?.fieldDiagnostics?.['data.html']?.state).toBe('valid');
       expect(typeof (successAudit!.details as Record<string, any>)?.responseSha256).toBe('string');
+
+      // 7. Review regression guards:
+      // 7a. Missing persistent auditSink rejects 503 map_audit_unavailable before calling upstream
+      currentActor = adminSteward;
+      const noAuditImporter = new DesignBoardMapImportService({ auditSink: null, allowLocalHttp: true });
+      await expect(
+        noAuditImporter.execute(projectId, adminSteward, boardService, {
+          action: 'list-pages',
+          mapOrigin: mockMapOrigin,
+          apiKey: secretMapKey,
+        }),
+      ).rejects.toMatchObject({ status: 503, code: 'map_audit_unavailable' });
+
+      // 7b. Mapped IPv6 hex (::ffff:7f00:1), NAT64, and 6to4 private addresses are strictly blocked
+      expect(isPrivateOrReservedIp('::ffff:7f00:1')).toBe(true);
+      expect(isPrivateOrReservedIp('[::ffff:0a00:1]')).toBe(true);
+      expect(isPrivateOrReservedIp('64:ff9b::7f00:1')).toBe(true);
+      expect(isPrivateOrReservedIp('2002:7f00:1::')).toBe(true);
+      expect(isPrivateOrReservedIp('93.184.216.34')).toBe(false);
+
+      // 7c. Batch multi-page import onto a 39-frame board fails atomically at 40-frame cap without partial write
+      const nearFullBoard = (
+        await boardService.create(projectId, adminSteward, {
+          title: '39 帧边界原子性测试画板',
+          frames: Array.from({ length: 39 }, (_, idx) => ({
+            code: `F${idx + 1}`,
+            title: `帧 ${idx + 1}`,
+            html: '<main>ok</main>',
+          })),
+        })
+      ).board;
+      const overflowImportRes = await fetch(`${api}/boards/map-import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requestId: 'req-map-atomic-overflow',
+          action: 'import-pages',
+          mapOrigin: mockMapOrigin,
+          apiKey: secretMapKey,
+          siteIds: ['site-proto-01', 'site-proto-01'],
+          boardId: nearFullBoard.id,
+        }),
+      });
+      expect(overflowImportRes.status).toBe(422);
+      const afterOverflowBoard = await boardService.get(projectId, adminSteward, nearFullBoard.id);
+      expect(afterOverflowBoard.frames).toHaveLength(39);
+
+      // 7d. Portable .dc.html put-frame with tagVersion records version snapshot & returns result.version
+      const latestAdminBoard = await boardService.get(projectId, adminSteward, adminBoard.id);
+      const dcBundleContent = toPortableDcHtml(latestAdminBoard);
+      const bundleTagRes = await fetch(`${api}/boards/${adminBoard.id}/frames`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: 'bundle',
+          title: '便携整包快照',
+          file: 'admin.dc.html',
+          html: dcBundleContent,
+          tagVersion: '便携包回归版',
+        }),
+      });
+      expect(bundleTagRes.status).toBe(201);
+      const bundleTagJson = await bundleTagRes.json();
+      expect(typeof bundleTagJson.result.version).toBe('number');
+      expect(bundleTagJson.board.versions.some((v: { label: string }) => v.label === '便携包回归版')).toBe(true);
+
+      // 7e. Bound agent retains write access even without ownerUserId on subsequent call; non-owner member can switch teamId on team board but cannot hijack ownerId or reclaim to personal; folder rename preserves ownerless agent board
+      const boundAgentCreateActor: DesignActor = {
+        id: 'agent:key-bound-99',
+        label: '绑定智能体',
+        kind: 'agent',
+        ownerUserId: inernoroSteward.id,
+        permissions: ['read'],
+      };
+      const boundAgentLaterActor: DesignActor = {
+        id: 'agent:key-bound-99',
+        label: '绑定智能体',
+        kind: 'agent',
+        permissions: ['read'],
+      };
+      const boundBoard = (
+        await boardService.create(projectId, boundAgentCreateActor, {
+          title: '绑定智能体创建的个人画板',
+        })
+      ).board;
+      expect(boundBoard.ownerId).toBe(inernoroSteward.id);
+      expect(canActorMutateBoard(boundBoard, boundAgentLaterActor)).toBe(true);
+
+      const regularMember: DesignActor = {
+        id: 'human:regular-peer',
+        label: '普通协作成员',
+        kind: 'human',
+        steward: false,
+        permissions: ['read', 'write'],
+      };
+      const sharedOwnerBoard = (
+        await boardService.create(projectId, inernoroSteward, {
+          title: '原归属人共享至团队的画板',
+          visibility: 'team',
+        })
+      ).board;
+      expect(canActorManageBoardOwnership(sharedOwnerBoard, regularMember)).toBe(false);
+      // Regular member CAN organize teamId among teams
+      const switchedTeam = (
+        await boardService.update(projectId, regularMember, sharedOwnerBoard.id, {
+          teamId: 'team-ux',
+          teamLabel: '体验设计组',
+        })
+      ).board;
+      expect(switchedTeam.teamId).toBe('team-ux');
+      expect(switchedTeam.ownerId).toBe(inernoroSteward.id);
+      // Regular member CANNOT overwrite ownerId or pull board to personal
+      await expect(
+        boardService.update(projectId, regularMember, sharedOwnerBoard.id, { ownerId: regularMember.id }),
+      ).rejects.toMatchObject({ status: 403, code: 'board_owner_required' });
+      await expect(
+        boardService.update(projectId, regularMember, sharedOwnerBoard.id, { visibility: 'personal' }),
+      ).rejects.toMatchObject({ status: 403, code: 'board_owner_required' });
+
+      // Ownerless agent board inside a renamed folder stays ownerless
+      await workspaceService.command(projectId, inernoroSteward, {
+        type: 'folder.create',
+        requestId: 'req-mk-agent-folder',
+        name: '智能体归档前目录',
+      });
+      const orphanAgentBoard = (
+        await boardService.create(projectId, boundAgentLaterActor, {
+          title: '无归属人智能体草稿',
+          group: '智能体归档前目录',
+        })
+      ).board;
+      expect(orphanAgentBoard.ownerId).toBeUndefined();
+      await workspaceService.command(projectId, inernoroSteward, {
+        type: 'folder.rename',
+        requestId: 'req-mv-agent-folder',
+        fromGroup: '智能体归档前目录',
+        toGroup: '智能体归档后目录',
+      });
+      await boardService.renameGroupAcrossBoards(projectId, inernoroSteward, '智能体归档前目录', '智能体归档后目录');
+      const afterFolderRenameOrphan = await boardService.get(projectId, inernoroSteward, orphanAgentBoard.id);
+      expect(afterFolderRenameOrphan.group).toBe('智能体归档后目录');
+      expect(afterFolderRenameOrphan.ownerId).toBeUndefined();
+
+      // Recreating unreferenced old folder name '智能体归档前目录' clears stale alias so new items stay in it
+      await workspaceService.command(projectId, inernoroSteward, {
+        type: 'folder.create',
+        requestId: 'req-recreate-old-folder',
+        name: '智能体归档前目录',
+      });
+      const wsAfterRecreate = await workspaceService.workspace(projectId, inernoroSteward);
+      expect(wsAfterRecreate.libraryOrganization?.folders).toContain('智能体归档前目录');
+      expect(wsAfterRecreate.libraryOrganization?.folderAliases?.['智能体归档前目录']).toBeUndefined();
     } finally {
       await new Promise<void>(resolve => mockMapServer.close(() => resolve()));
     }

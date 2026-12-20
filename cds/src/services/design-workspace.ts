@@ -4352,18 +4352,39 @@ export class DesignWorkspaceService {
     const folders = [...(current.folders ?? [])];
     const teams: DesignTeamGroup[] = [...(current.teams ?? [])];
     const aliases: Record<string, string | null> = { ...(current.folderAliases ?? {}) };
+    const reclaimFolderAlias = (folderName: string) => {
+      if (!Object.hasOwn(aliases, folderName)) return;
+      const mapped = aliases[folderName];
+      if (mapped === null || mapped === folderName) {
+        delete aliases[folderName];
+        return;
+      }
+      if (typeof mapped === 'string') {
+        const stillReferenced = [...state.designs.values()].some(
+          entry =>
+            !entry.scope &&
+            entry.groupOverride === undefined &&
+            entry.versions.at(-1)?.group?.trim() === folderName,
+        );
+        if (stillReferenced) {
+          conflict(`文件夹名称「${folderName}」已被重命名后的「${mapped}」历史稿件占用，请先使用其他名称`);
+        }
+        delete aliases[folderName];
+      }
+    };
 
     if (type === 'folder.create') {
       const name = planningText(input.name, '文件夹名称', 80).trim();
       if (!name || name === '未分组') invalidDesign('请输入有效的文件夹名称');
       if (folders.length >= 80 && !folders.includes(name)) conflict('单项目自定义文件夹数量已达上限');
+      reclaimFolderAlias(name);
       if (!folders.includes(name)) folders.push(name);
-      if (aliases[name] === null) delete aliases[name];
     } else if (type === 'folder.rename') {
       const fromGroup = planningText(input.fromGroup ?? input.from, '原文件夹名称', 80).trim();
       const toGroup = planningText(input.toGroup ?? input.to, '新文件夹名称', 80).trim();
       if (!fromGroup || !toGroup || toGroup === '未分组') invalidDesign('请输入有效的新文件夹名称');
       if (fromGroup !== toGroup) {
+        reclaimFolderAlias(toGroup);
         const idx = folders.indexOf(fromGroup);
         if (idx >= 0) {
           if (folders.includes(toGroup)) folders.splice(idx, 1);
@@ -4462,9 +4483,25 @@ export class DesignWorkspaceService {
       folders.push(targetGroup);
       orgMutated = true;
     }
-    if (aliases[targetGroup] === null) {
-      delete aliases[targetGroup];
-      orgMutated = true;
+    if (Object.hasOwn(aliases, targetGroup)) {
+      const mapped = aliases[targetGroup];
+      if (mapped === null || mapped === targetGroup) {
+        delete aliases[targetGroup];
+        orgMutated = true;
+      } else if (typeof mapped === 'string') {
+        const stillReferenced = [...state.designs.values()].some(
+          d =>
+            d.id !== id &&
+            !d.scope &&
+            d.groupOverride === undefined &&
+            d.versions.at(-1)?.group?.trim() === targetGroup,
+        );
+        if (stillReferenced) {
+          conflict(`文件夹名称「${targetGroup}」已被重命名后的「${mapped}」历史稿件占用，请移入「${mapped}」或换用其他目录`);
+        }
+        delete aliases[targetGroup];
+        orgMutated = true;
+      }
     }
     return {
       result: { type: 'design.folder.move', designId: id },

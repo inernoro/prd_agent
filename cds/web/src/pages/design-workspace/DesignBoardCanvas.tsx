@@ -3417,6 +3417,7 @@ export function DesignBoardCanvas({
   };
   const boardVisibility = effectiveBoardVisibility(activeBoard);
   const allowOwnershipManage = canManageOwnership ?? canWrite;
+  const allowTeamSpaceSwitch = allowOwnershipManage || (boardVisibility === 'team' && canWrite);
   const allowPromoteToDesign = canPromoteDesign ?? canWrite;
   const isLockedTeamByDesignRef = Boolean(
     activeBoard.referencedByDesignId ||
@@ -3435,7 +3436,8 @@ export function DesignBoardCanvas({
   ) => {
     const details = menuEl?.closest('details');
     if (details) details.open = false;
-    if (!allowOwnershipManage || isLockedTeamByDesignRef) return;
+    if (isLockedTeamByDesignRef) return;
+    if (nextVis === 'personal' ? !allowOwnershipManage : !allowTeamSpaceSwitch) return;
     onUpdateBoard({
       ...activeBoard,
       visibility: nextVis,
@@ -3814,7 +3816,7 @@ export function DesignBoardCanvas({
               ))}
             </select>
 
-            {allowOwnershipManage && !isLockedTeamByDesignRef ? (
+            {allowTeamSpaceSwitch && !isLockedTeamByDesignRef ? (
               <details className="db-studio-menu">
                 <summary
                   className="db-dock-btn db-dock-btn--outline"
@@ -3831,16 +3833,18 @@ export function DesignBoardCanvas({
                   <ChevronDown size={14} />
                 </summary>
                 <div className="db-studio-popover" role="menu" aria-label="移动画板到个人或团队空间">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    data-testid="board-move-space-personal"
-                    data-active={boardVisibility === 'personal' ? 'true' : undefined}
-                    onClick={e => moveBoardToSpace('personal', undefined, e.currentTarget)}
-                  >
-                    <Lock size={15} />
-                    <span>我的个人空间（仅自己可见）</span>
-                  </button>
+                  {allowOwnershipManage && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="board-move-space-personal"
+                      data-active={boardVisibility === 'personal' ? 'true' : undefined}
+                      onClick={e => moveBoardToSpace('personal', undefined, e.currentTarget)}
+                    >
+                      <Lock size={15} />
+                      <span>我的个人空间（仅自己可见）</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     role="menuitem"

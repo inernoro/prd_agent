@@ -749,23 +749,25 @@ function DesignBoardCard({
                 <MoreHorizontal size={15} />
               </summary>
               <div className="db-card-menu-pop">
-                {canManageOwnership && !board.referencedByDesignId && !board.promotedDesignKey && (
+                {(canManageOwnership || (isTeam && canEdit)) && !board.referencedByDesignId && !board.promotedDesignKey && (
                   <>
                     <div className="db-card-menu-group-label">可见性与团队空间</div>
-                    <button
-                      type="button"
-                      className="db-card-menu-item"
-                      data-testid={`board-move-personal-${board.id}`}
-                      aria-current={!isTeam || undefined}
-                      onClick={event => {
-                        const det = event.currentTarget.closest('details');
-                        if (det) det.open = false;
-                        void onPatchBoard(board.id, { visibility: 'personal', teamId: null, teamLabel: null });
-                      }}
-                    >
-                      <Lock size={13} />
-                      我的个人空间（仅自己可见）
-                    </button>
+                    {canManageOwnership && (
+                      <button
+                        type="button"
+                        className="db-card-menu-item"
+                        data-testid={`board-move-personal-${board.id}`}
+                        aria-current={!isTeam || undefined}
+                        onClick={event => {
+                          const det = event.currentTarget.closest('details');
+                          if (det) det.open = false;
+                          void onPatchBoard(board.id, { visibility: 'personal', teamId: null, teamLabel: null });
+                        }}
+                      >
+                        <Lock size={13} />
+                        我的个人空间（仅自己可见）
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="db-card-menu-item"

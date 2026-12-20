@@ -1584,6 +1584,17 @@ export class DesignBoardService {
         canManageOwnership && body.visibility !== undefined
           ? sanitizeBoardVisibility(body.visibility, current.visibility ?? 'personal')
           : current.visibility;
+      if (
+        !canManageOwnership &&
+        body.ownerId !== undefined &&
+        body.ownerId !== current.ownerId
+      ) {
+        rejectPlanning(
+          403,
+          'board_owner_required',
+          '只有画板原归属人或系统管理员可以变更画板归属人',
+        );
+      }
       let ownerId =
         canManageOwnership && body.ownerId !== undefined
           ? (body.ownerId === null ? undefined : sanitizeOptionalIdentity(body.ownerId, 120))
@@ -1592,18 +1603,25 @@ export class DesignBoardService {
         canManageOwnership && body.ownerLabel !== undefined
           ? (body.ownerLabel === null ? undefined : sanitizeOptionalIdentity(body.ownerLabel, 80))
           : current.ownerLabel;
-      if (visibility === 'personal' && !ownerId && actor.kind === 'human') {
+      if (
+        visibility === 'personal' &&
+        !ownerId &&
+        actor.kind === 'human' &&
+        (body.visibility === 'personal' || current.author.id === actor.id)
+      ) {
         ownerId = actor.id;
         ownerLabel = actor.label;
       }
+      const canOrganizeTeamSpace =
+        canManageOwnership || (effectiveBoardVisibility({ ...current, visibility }) === 'team' && actor.kind === 'human');
       const teamId =
-        canManageOwnership && body.teamId !== undefined
+        canOrganizeTeamSpace && body.teamId !== undefined
           ? (body.teamId === null || body.teamId === '' ? undefined : sanitizeOptionalIdentity(body.teamId, 80))
           : visibility === 'personal' && body.visibility === 'personal'
             ? undefined
             : current.teamId;
       const teamLabel =
-        canManageOwnership && body.teamLabel !== undefined
+        canOrganizeTeamSpace && body.teamLabel !== undefined
           ? (body.teamLabel === null || body.teamLabel === '' ? undefined : sanitizeOptionalIdentity(body.teamLabel, 80))
           : visibility === 'personal' && body.visibility === 'personal'
             ? undefined
@@ -2021,8 +2039,22 @@ export class DesignBoardService {
           ...(nextEdges.length ? { edges: nextEdges } : { edges: undefined }),
           frames: nextFrames,
         };
+        const tagged = appendBoardVersionSnapshotTag(
+          updated,
+          state.revision + 1,
+          actor,
+          now,
+          body.tagVersion,
+          body.versionNote,
+        );
         return {
-          result: { type: 'board.frame.upsert', boardId, frameId: lastFrameId, frameCount: nextFrames.length },
+          result: {
+            type: 'board.frame.upsert',
+            boardId,
+            frameId: lastFrameId,
+            frameCount: nextFrames.length,
+            ...(tagged ? { version: tagged.version } : {}),
+          },
           board: updated,
         };
       }
