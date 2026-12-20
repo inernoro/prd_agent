@@ -1086,6 +1086,7 @@ export function DesignWorkspacePage() {
     ? {
         id: permissions.actorId,
         ownerUserId: permissions.ownerUserId,
+        kind: permissions.human !== false ? ('human' as const) : ('agent' as const),
         steward: permissions.steward,
         permissions: ['read', ...(permissions.write ? ['write'] : [])],
       }
