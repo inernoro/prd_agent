@@ -25,6 +25,7 @@ import { BranchOperationCoordinator, BranchOperationSupersededError, pendingDepl
 import { DeploymentRunService } from '../../src/services/deployment-run.js';
 import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
 import { deploymentPhaseBudget, setDeploymentPhaseMemoryProvider } from '../../src/services/deployment-phase-budget.js';
+import { DeploymentPhaseTimeout } from '../../src/services/deployment-admission.js';
 import { commitServiceReplacements } from '../../src/services/service-replacement.js';
 import { ObservationExecutionError } from '../../src/services/isolated-shell-executor.js';
 import { branchAppNetworkName } from '../../src/services/branch-network.js';
@@ -4701,6 +4702,34 @@ describe('Branch Routes', () => {
   });
 
   describe('structured deployment diagnosis', () => {
+    it.each([
+      ['deploy', 'launch'], ['deploy/api', 'launch'], ['deploy', 'source'], ['deploy/api', 'source'],
+    ])('preserves the admission phase and evidence after %s settles (%s)', async (route, phase) => {
+      await request(server, 'POST', '/api/build-profiles', {
+        id: 'api', name: 'API', dockerImage: 'node:22', command: 'pnpm start', workDir: '.', containerPort: 3000,
+      });
+      stateService.addBranch({ id: 'wait-proof', projectId: 'default', branch: 'feature/wait-proof',
+        worktreePath: path.join(tmpDir, 'worktrees', 'wait-proof'), status: 'idle',
+        createdAt: new Date().toISOString(), services: {} });
+      stateService.save();
+      const timeout = new DeploymentPhaseTimeout('start', { profileId: 'api', reason: 'memory-headroom',
+        enqueuedAt: 0, memory: { availableMB: 320, requiredMB: 1536, requestedMB: 512, headroomMB: 1024,
+          reservedMB: 0, deficitMB: 1216 } }, 1200001);
+      const runner = phase === 'source'
+        ? vi.spyOn(deploymentPhaseBudget, 'acquireSourceStart').mockRejectedValueOnce(timeout)
+        : vi.spyOn(containerService, 'runService').mockRejectedValueOnce(timeout);
+      try {
+        const r = await request(server, 'POST', '/api/branches/wait-proof/' + route);
+        const id = String(r.headers['x-cds-deployment-run-id']);
+        const run = deploymentRunService.get(id);
+        expect(runner).toHaveBeenCalledTimes(1);
+        expect(run).toMatchObject({ phase: 'start-admission', status: 'failed',
+          failure: { code: 'cds.start.memory_timeout', phase: 'start-admission', owner: 'cds', serviceId: 'api',
+            retryable: true, summary: expect.stringContaining('可用 320 MB，需要 1536 MB') } });
+        expect(run?.failure?.evidenceRefs).toEqual(expect.arrayContaining([`deployment-run:${id}`, `operation:${run?.operationId}`]));
+      } finally { runner.mockRestore(); }
+    });
+
     it('classifies the first concrete build error and keeps evidence references on the run', async () => {
       await request(server, 'POST', '/api/build-profiles', {
         id: 'api', name: 'API', dockerImage: 'node:22', command: 'pnpm build && pnpm start', workDir: '.', containerPort: 3000,
