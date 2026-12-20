@@ -113,6 +113,28 @@ test('a large workspace never needs a full download to discover tools and read f
   await assert.rejects(bridge.call(read, { view: 'run', id: designId, runId: run.id }), /运行/);
 });
 
+test('archive pins a single read-only revision and rejects mixed screens or projects', async t => {
+  const projectId = 'fixture-archive';
+  const root = await mkdtemp(path.join(tmpdir(), 'cds-design-archive-'));
+  const designId = 'DSN-fixture';
+  const archive = { projectId, designId, version: 3, screens: [{ id: 'home' }], screen: { id: 'home' }, readOnly: true };
+  let response = archive;
+  const bridge = createDesignBridge({ root, projectId, projectKey: 'cdsp_fixture_archive', host: 'https://cds.example.test' }, {
+    fetchImpl: async (url, options) => {
+      assert.equal(options.method, 'GET');
+      assert.deepEqual(Object.fromEntries(new URL(url).searchParams),
+        { view: 'archive', designId, version: '3', screenId: 'home' });
+      return Response.json(response);
+    },
+  });
+  t.after(async () => { await bridge.close(); await rm(root, { recursive: true, force: true }); });
+  const read = () => bridge.call('cds_design_read', { view: 'archive', id: designId, version: 3, screenId: 'home' });
+  assert.deepEqual(await read(), archive);
+  for (const change of [{ projectId: 'other' }, { designId: 'other' }, { version: 2 }, { screen: { id: 'other' } }, { readOnly: false }]) {
+    response = { ...archive, ...change };
+    await assert.rejects(read(), /档案/);
+  }
+});
 test('control reads just the requested handoff, including an unassigned draft and an actual change of holder', async t => {
   const projectId = 'fixture-control';
   const root = await mkdtemp(path.join(tmpdir(), 'cds-design-control-'));

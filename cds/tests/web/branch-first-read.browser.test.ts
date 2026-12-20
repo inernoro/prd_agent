@@ -133,6 +133,7 @@ it('点击后详情读取和过渡并行，同次只读一次，权限拒绝后�
         const url = new URL(String(input), location.href);
         if (url.pathname.endsWith('/api/branches') && url.searchParams.get('branch')) {
           trace.push('read:' + url.searchParams.get('branch'));
+          options?.signal?.addEventListener('abort', () => trace.push('abort:' + url.searchParams.get('branch')), { once: true });
         }
         return fetch(input, options);
       };
@@ -146,6 +147,7 @@ it('点击后详情读取和过渡并行，同次只读一次，权限拒绝后�
       window.setInterval = (fn, ms, ...args) => ms === 2000 ? -1 : interval(fn, ms, ...args);
     });
     const branch = { id: 'first', branch: 'private-first', projectId: 'demo', status: 'stopped', services: {} };
+    const another = { ...branch, id: 'other', branch: 'private-other' };
     await page.route('**/*', route => {
       const req = route.request(), url = new URL(req.url()), api = url.pathname.replace(/^\/_cds\//, '/');
       if (req.resourceType() === 'document') return route.fulfill({ contentType: 'text/html', body: '<style>article { padding: 12px }</style><div id="root"></div><script type="module" src="/ui.js"></script>' });
@@ -154,19 +156,49 @@ it('点击后详情读取和过渡并行，同次只读一次，权限拒绝后�
       if (api === '/api/branches' && url.searchParams.get('branch')) {
         return route.fulfill({ status: 403, json: { error: '项目访问已撤销' } });
       }
-      if (api === '/api/branches') return route.fulfill({ json: { branches: [branch] } });
+      if (api === '/api/branches') return route.fulfill({ json: { branches: [branch, another] } });
       return route.fulfill({ json: { entries: [], services: [], logs: [], profiles: [] } });
     });
     await page.goto('https://cds.example.test/branches/demo');
     const card = page.locator('[data-branch-card-id="first"]');
     await card.hover();
     expect(await page.evaluate(() => (window as any).trace)).toEqual([]);
+    // In one task, switch cards and cancel before the first frame. Both
+    // provisional reads must be aborted and neither drawer may mount.
+    const cancelled = await card.evaluate(first => {
+      const second = document.querySelector<HTMLElement>('[data-branch-card-id="other"]')!;
+      const busy = () => [...document.querySelectorAll('[data-branch-opening][aria-busy="true"]')]
+        .map(node => node.getAttribute('data-branch-card-id'));
+      (first as HTMLElement).click();
+      const one = busy();
+      second.click();
+      const two = busy();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      return { one, two, end: busy(), trace: (window as any).trace.splice(0) };
+    });
+    expect(cancelled).toEqual({ one: ['first'], two: ['other'], end: [],
+      trace: ['read:first', 'abort:first', 'read:other', 'abort:other'] });
+    // The browser can advance to another history entry while the previous
+    // route is still mounted (e.g. pending lazy route). Hold that state.
+    for (const path of ['/projects', '/branches/demo']) {
+      await card.evaluate((first, path) => {
+        (first as HTMLElement).click();
+        window.history.pushState({ key: 'new-' + path }, '', path);
+      }, path);
+      await page.locator('[data-branch-opening]').waitFor({ state: 'detached' });
+      await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      expect(await page.evaluate(() => (window as any).trace.splice(0))).toEqual(['read:first', 'abort:first']);
+      expect(await page.getByRole('dialog', { name: '分支详情' }).count()).toBe(0);
+      await page.evaluate(() => window.history.replaceState(null, '', '/branches/demo'));
+    }
     // The unstyled fixture places the deploy button at the card's center.
     // Click the card padding so no nested action consumes the click.
     await card.click({ position: { x: 5, y: 5 } });
     const dialog = page.getByRole('dialog', { name: '分支详情' });
     await dialog.getByText('项目访问已撤销', { exact: false }).first().waitFor();
     expect(await dialog.innerText()).not.toContain('private-first');
+    expect(await dialog.innerText()).not.toContain('private-other');
+    expect(await page.locator('[data-branch-opening]').count()).toBe(0);
     expect(await page.evaluate(() => (window as any).trace)).toEqual(['read:first', 'transition']);
     expect(errors).toEqual([]);
   } finally { await browser.close(); }
