@@ -3,6 +3,34 @@
 .lg-log-filter-header button { min-height: 36px; padding: 4px 8px; background: transparent; color: var(--accent); border: 0; font: inherit; }
 .lg-log-filter-header button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .lg-log-time-result { display: block; font-size: var(--fs-secondary); line-height: 1.4; }
+.lg-log-purpose-tag {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: var(--fs-micro);
+  font-weight: 400;
+  color: var(--text-muted);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+.lg-log-purpose-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: var(--fs-secondary);
+  white-space: nowrap;
+}
+.lg-log-purpose-clear:hover { color: var(--text-primary); background: var(--bg-hover); }
 
 .lg-logs-title-line { display: flex; align-items: baseline; gap: 12px; }
 .lg-logs-title-line > span { color: var(--text-secondary); font-size: var(--fs-secondary); }

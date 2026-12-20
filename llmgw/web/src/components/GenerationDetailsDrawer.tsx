@@ -12,7 +12,7 @@ import type { LlmLogDetail } from '@/lib/types';
 import { Chip, SectionLoader } from './ui';
 import { AppEntityIcon, ModelEntityIcon, ProviderEntityIcon } from './LogEntityIcon';
 import './GenerationDetailsDrawer.css';
-import { MODEL_FALLBACK_LABEL, MODEL_FALLBACK_SCOPE, formatModelFallback, DASH, appDisplayName, gatewayRejection, computeTokPerSec, costKindBadgeLabel, costKindLabel, fmtCost, fmtMs, deriveLifecycle, getProtocolMeta } from '@/lib/logsHelpers';
+import { MODEL_FALLBACK_LABEL, MODEL_FALLBACK_SCOPE, formatModelFallback, DASH, appDisplayName, gatewayRejection, computeTokPerSec, costKindBadgeLabel, costKindLabel, fmtCost, fmtMs, deriveLifecycle, getProtocolMeta, requestPurposeLabel } from '@/lib/logsHelpers';
 
 function MetricCard({ title, value, note, icon }: { title: string; value: string; note?: ReactNode; icon: ReactNode }) {
   return (
@@ -524,6 +524,25 @@ export function GenerationDetailsDrawer({
                     </span>
                   );
                 })() : null}
+                {requestPurposeLabel(detail.requestPurpose) ? (
+                  <span
+                    data-purpose={detail.requestPurpose || undefined}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      borderRadius: 999,
+                      padding: '0 8px',
+                      height: 22,
+                      fontSize: 'var(--fs-micro)',
+                      fontWeight: 400,
+                      color: 'var(--text-secondary)',
+                      background: 'var(--bg-elevated)',
+                      border: '1px solid var(--border-subtle)',
+                    }}
+                  >
+                    {requestPurposeLabel(detail.requestPurpose)}
+                  </span>
+                ) : null}
                 {fidelityChips(detail).map((c, i) => (
                   <span
                     key={i}
@@ -639,6 +658,7 @@ export function GenerationDetailsDrawer({
                     {detail.logicalModelPublicId && detail.logicalModelPublicId !== detail.model ? <Row k="实际上游模型" v={detail.model} mono copy /> : null}
                     {detail.expectedModel && detail.expectedModel !== detail.model ? <Row k="期望模型" v={detail.expectedModel} mono /> : null}
                     {!detail.appCallerCode ? <Row k="应用" v={generationAppName(detail)} /> : null}
+                    {detail.requestPurpose ? <Row k="请求用途" v={requestPurposeLabel(detail.requestPurpose) ?? detail.requestPurpose} /> : null}
                     <Row k="操作类型" v={operationLabel(detail.operation)} />
                     <Row k="协议" v={detail.protocol || detail.ingressProtocol} />
                     <Row k="结束原因" v={detail.finishReason} />

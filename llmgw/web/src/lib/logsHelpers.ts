@@ -13,6 +13,13 @@ export function formatModelFallback(value?: boolean | null): string {
   return value == null ? '未记录' : value ? '是' : '否';
 }
 
+/** 测试流量用途的人话短标签：密钥验证 / 型号测试 */
+export function requestPurposeLabel(purpose?: string | null): string | null {
+  if (purpose === 'key-verification') return '密钥验证';
+  if (purpose === 'model-test') return '型号测试';
+  return null;
+}
+
 // ── 数值/时间格式化 ──
 export function computeTokPerSec(outputTokens?: number | null, durationMs?: number | null): number | null {
   if (outputTokens == null || durationMs == null || durationMs <= 0) return null;

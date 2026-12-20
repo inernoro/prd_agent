@@ -113,6 +113,7 @@ export type LlmLogListItem = {
   username?: string | null;
   displayName?: string | null;
   requestType?: string | null;
+  requestPurpose?: 'key-verification' | 'model-test' | string | null;
   operation?: string | null;
   appCallerCode?: string | null;
   appCallerCodeDisplayName?: string | null;
@@ -173,6 +174,7 @@ export type LlmLogDetail = {
   environment?: string | null;
   serviceKeyPrefix?: string | null;
   requestType?: string | null;
+  requestPurpose?: 'key-verification' | 'model-test' | string | null;
   operation?: string | null;
   appCallerCode?: string | null;
   appCallerCodeDisplayName?: string | null;
@@ -510,6 +512,7 @@ export type LogsListParams = {
   view?: 'logical' | 'physical';
   /** 按上游平台过滤。provider 是厂商类型会重名，只有 platformId 能精确定位到某一条上游。 */
   platformId?: string;
+  purpose?: string;
 };
 
 export type LogsListData = {
@@ -667,6 +670,8 @@ export type BulkRotateApiKeysResult = {
 };
 export type BulkUpdateModelCapabilitiesRequest = {
   platformId?: string;
+  /** 精确到模型（服务端已支持，按 _id / ModelName / Name 匹配）；A3 详情抽屉与勾选批量条用它 */
+  modelIds?: string[];
   enabledOnly?: boolean;
   onlyMissing?: boolean;
   allGwOwned?: boolean;
@@ -1491,12 +1496,15 @@ export type GatewayAppCallersData = {
   requestTypes: string[];
 };
 
+export type ServiceKeyAttentionState = 'ok' | 'soon' | 'idle' | 'legacy' | 'expired' | 'revoked';
+
 export type ServiceKeyItem = {
   id: string;
   name: string;
   keyPrefix: string;
   enabled: boolean;
   teamId?: string | null;
+  teamName?: string | null;
   createdByUsername?: string | null;
   sourceSystem: string;
   clientCode: string;
@@ -1513,6 +1521,8 @@ export type ServiceKeyItem = {
   rotatesKeyId?: string | null;
   rotatedByKeyId?: string | null;
   rotationState: string;
+  attentionState?: ServiceKeyAttentionState | null;
+  attentionReason?: string | null;
 };
 
 export type CreateServiceKeyRequest = {

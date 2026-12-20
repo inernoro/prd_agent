@@ -1,3 +1,7 @@
+.a3-exchange-body { display: flex; flex-direction: column; gap: 16px; padding: 20px 32px 32px; min-width: 0; }
+@media (max-width: 860px) {
+  .a3-exchange-body { padding: 16px; }
+}
 .lg-exchange-capability { border-top: 1px solid var(--border-subtle); padding-top: 8px; scroll-margin-top: 24px; }
 .lg-exchange-capability > summary { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; color: var(--text-secondary); font-size: var(--fs-body); }
 .lg-exchange-capability > summary::before { content: '›'; font-size: var(--fs-title); }

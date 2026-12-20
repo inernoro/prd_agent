@@ -19,7 +19,8 @@ import { canAccessPage, canUseCapability, type ConsolePage } from '@/lib/access'
 import { useThemePreference } from '@/lib/theme';
 import { canOpenTutorials, resolveMapHomeHref, resolveTutorialHref, usePlatformMapHome } from '@/lib/mapNavigation';
 
-type NavItem = { to: string; label: string; icon: ReactNode; page: ConsolePage; end?: boolean };
+/** also：同属这一入口的其他路由（例如「上游」下的上游模型 /models、转接上游 /exchanges），在这些页面同样高亮该入口 */
+type NavItem = { to: string; label: string; icon: ReactNode; page: ConsolePage; end?: boolean; also?: string[] };
 type NavGroup = { label: string; items: NavItem[] };
 
 const NAV_GROUPS: NavGroup[] = [
@@ -36,7 +37,7 @@ const NAV_GROUPS: NavGroup[] = [
   // 旧地址仍然可达（/pools 重定向到 /logical-models），只是不再占导航。
   { label: '路由', items: [
     { to: '/logical-models', label: '公开模型', icon: <Layers3 size={16} />, page: 'routeConfig' },
-    { to: '/platforms', label: '上游', icon: <Server size={16} />, page: 'routeConfig' },
+    { to: '/platforms', label: '上游', icon: <Server size={16} />, page: 'routeConfig', also: ['/models', '/exchanges'] },
   ] },
   { label: '开发者', items: [
     { to: '/service-keys', label: '接入密钥', icon: <KeyRound size={16} />, page: 'serviceKeys' },
@@ -293,7 +294,7 @@ export function ConsoleLayout() {
               <div className="lg-nav-group" key={group.label}>
                 <div className="lg-nav-group-label">{group.label}</div>
                 {group.items.map((item) => (
-                  <NavLink key={`${group.label}:${item.to}:${item.label}`} to={item.to} end={item.end} aria-label={item.label} title={sidebarCollapsed ? item.label : undefined} onClick={() => setMobileOpen(false)} className={({ isActive }) => isActive ? 'is-active' : undefined}>
+                  <NavLink key={`${group.label}:${item.to}:${item.label}`} to={item.to} end={item.end} aria-label={item.label} title={sidebarCollapsed ? item.label : undefined} onClick={() => setMobileOpen(false)} className={({ isActive }) => isActive || item.also?.some((path) => location.pathname === path || location.pathname.startsWith(`${path}/`)) ? 'is-active' : undefined}>
                     {item.icon}<span>{item.label}</span>
                   </NavLink>
                 ))}

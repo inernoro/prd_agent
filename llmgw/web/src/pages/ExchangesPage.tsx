@@ -1,5 +1,8 @@
-import { EditableProxyBadge, ProxyFields, UpstreamNetworkTest, proxyDraft } from '@/components/UpstreamProxySettings';
+import { EditableProxyBadge, GlobalUpstreamProxyControl, ProxyFields, UpstreamNetworkTest, proxyDraft } from '@/components/UpstreamProxySettings';
 import type { UpstreamProxyDraft, UpstreamProxyView } from '@/lib/types';
+import type { ExchangeKeyOverview, KeyStatus, VerifyState } from '@/lib/keyLoopTypes';
+import { Dot, PageHead, Tag, UpstreamTabs, fmtWhen, useQuery } from '@/components/a3/kit';
+import { KeyTestDrawer, ReplaceKeyDrawer, RotationDrawer, keyPrimaryLabel, type KeyTarget } from '@/components/a3/KeyFlow';
 // Exchange：把非 OpenAI/Claude 标准上游映射为 Gateway 可调度的虚拟平台。
 // tenantId 永远由服务端会话解析；密钥仅写入，不从 API 读回。
 //
@@ -17,7 +20,7 @@ import type { UpstreamProxyDraft, UpstreamProxyView } from '@/lib/types';
 //     不许把创建/编辑改成抽屉或对话框（EntityPreviewDrawer 是只读预览，另论）。
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import './ExchangesPage.css';
-import { ArrowRight, AudioLines, Image, KeyRound, Layers3, Pencil, Plus, Route, Trash2, Video } from 'lucide-react';
+import { ArrowRight, AudioLines, Image, KeyRound, Layers3, Pencil, Plus, Route, Trash2, Video, Zap } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import {
@@ -26,11 +29,13 @@ import {
   createExchange,
   deleteExchange,
   deleteExchangeApiKey,
+  getExchangeKeyOverview,
   getExchangeMeta,
   getExchanges,
   getImageLayeringCapability,
   installImageLayeringCapability,
   rotateExchangeApiKey,
+  rotateExchangeApiKeyWithTest,
   updateExchange,
   updateExchangeProxy,
 } from '@/lib/api';
@@ -44,7 +49,7 @@ import type {
   UpdateExchangeRequest,
 } from '@/lib/types';
 import { Button, Card, Chip, InlineAlert, ReadOnlyNotice, SectionLoader } from '@/components/ui';
-import { DetailsBlock, FormGrid, HelpPopover, PageBody, PageHeader, PageShell, Prose, TutorialLink } from '@/components/PageShell';
+import { DetailsBlock, FormGrid, HelpPopover, Prose, TutorialLink } from '@/components/PageShell';
 import { EntityPreviewDrawer } from '@/components/EntityPreviewDrawer';
 import { boolChip } from '@/components/poolsHelpers';
 import { useDialogs } from '@/components/ConfirmDialog';
@@ -141,7 +146,17 @@ function StatusHelp() {
   );
 }
 
+const EX_VERIFY_TONE: Record<VerifyState, 'ok' | 'err' | 'warn' | 'off'> = { ok: 'ok', err: 'err', unreadable: 'err', missing: 'warn', unknown: 'off' };
+const EXCHANGE_KEY_REJECTED = new Set(['INVALID_INPUT', 'NOT_FOUND', 'FORBIDDEN', 'UNAUTHORIZED', 'NOT_GW_AUTHORITY', 'API_KEY_CRYPTO_NOT_READY', 'KEY_CHECK_FAILED']);
+
+function extractHost(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl) return null;
+  try { return new URL(rawUrl).host; } catch { return rawUrl; }
+}
+
 export function ExchangesPage() {
+  const q = useQuery();
+  const open = q.get('open');
   const { tenant, user } = useAuth();
   const taskScope = JSON.stringify([tenant?.id, tenant?.role, user?.username]);
   const pendingTask = useSyncExternalStore(subscribeExchangeWriteSession, () => readExchangeWriteSession(taskScope), () => null);
@@ -189,12 +204,30 @@ export function ExchangesPage() {
   const [savedItem, setSavedItem] = useState<ExchangeItem | null>(null);
   const [layeringCapability, setLayeringCapability] = useState<ImageLayeringCapabilityStatus | null>(null);
   const [layeringApiKey, setLayeringApiKey] = useState('');
+  const [keyOverviewMap, setKeyOverviewMap] = useState<Map<string, ExchangeKeyOverview>>(() => new Map());
+  const [revealFp, setRevealFp] = useState(false);
 
   useEffect(() => {
     if (dataScope === taskScope) return;
     setDataScope(taskScope); setItems(null); setMeta(null); setLayeringCapability(null); setError(null); setNotice(null); setBusyId(null);
+    setKeyOverviewMap(new Map()); setRevealFp(false);
     setFormMode(null); setEditingId(null); setForm(emptyForm()); setKeyEditId(null); setKeyValue(''); setBulkKeyValue(''); setBulkConfirm(false); setLayeringApiKey(''); setSavedItem(null); pendingTarget.current = null;
   }, [taskScope, dataScope]);
+
+  useEffect(() => {
+    let alive = true;
+    getExchangeKeyOverview().catch(() => null).then((res) => {
+      if (!alive) return;
+      if (res && res.success && res.data && Array.isArray(res.data.items)) {
+        setKeyOverviewMap(new Map(res.data.items.map((entry) => [entry.exchangeId, entry])));
+        setRevealFp(res.data.revealFingerprint !== false);
+      } else {
+        setKeyOverviewMap(new Map());
+        setRevealFp(false);
+      }
+    });
+    return () => { alive = false; };
+  }, [refresh, taskScope]);
 
   useEffect(() => {
     let alive = true;
@@ -573,22 +606,53 @@ export function ExchangesPage() {
 
   if (dataScope !== taskScope) return <SectionLoader text="正在切换组织状态…" />;
 
+  const resolveKeyInfo = (item: ExchangeItem) => {
+    const ov = keyOverviewMap.get(item.id);
+    const keyStatus: KeyStatus = ov?.keyStatus ?? (item.hasKey ? 'ok' : 'missing');
+    const fingerprint = canWrite && revealFp ? (ov?.keyFingerprint ?? null) : null;
+    const verification = ov?.verification ?? null;
+    const target: KeyTarget = {
+      type: 'exchange',
+      id: item.id,
+      name: item.name || item.id,
+      currentFingerprint: fingerprint,
+      keyStatus,
+      recordedAt: ov?.keyRecordedAt ?? null,
+      recordedBy: ov?.keyRecordedBy ?? null,
+      affectedCount: item.models.filter((m) => m.enabled).length,
+      host: extractHost(item.targetUrl),
+    };
+    return { ov, keyStatus, fingerprint, verification, target };
+  };
+  const closeKeyDrawer = () => q.set({ open: null, rt: null });
+  const exchangeById = (id: string) => items?.find((x) => x.id === id) ?? null;
+  const attnCount = items ? items.filter((item) => {
+    const info = resolveKeyInfo(item);
+    return info.keyStatus !== 'ok' || info.verification?.state === 'err' || info.verification?.state === 'unreadable';
+  }).length : 0;
+
   return (
-    <PageShell>
-      <PageHeader
-        title="Exchange 映射"
-        subtitle="非标准上游接口映射到网关。"
-        summary={items ? (
+    <div className="a3-page" data-a3="exchanges-page" data-ready={items && meta ? 'true' : undefined}>
+      <PageHead
+        title="转接上游"
+        meta={items ? (
           <>
-            <span>当前结果 <strong>{items.length}</strong></span>
-            <span>已启用 <strong>{items.filter((item) => item.enabled).length}</strong></span>
-            <span>缺密钥 <strong>{items.filter((item) => !item.hasKey).length}</strong></span>
+            <span><b>{items.length}</b> 个转接映射</span>
+            <span><b>{items.filter((item) => item.enabled).length}</b> 个已启用</span>
+            <span className={attnCount > 0 ? 'a3-warn' : undefined}><b style={attnCount > 0 ? { color: 'inherit' } : undefined}>{attnCount}</b> 个需处理</span>
           </>
         ) : undefined}
-        actions={<><Button size="sm" variant="ghost" disabled={reading || !!busyId} onClick={() => setRefresh(value => value + 1)}>{reading ? '正在读取' : '刷新映射'}</Button>{canWrite ? <Button variant="primary" size="sm" disabled={!meta || blocked} onClick={openCreate}>新建 Exchange</Button> : null}</>}
+        actions={
+          <>
+            <GlobalUpstreamProxyControl />
+            <button type="button" className="a3-btn is-ghost" disabled={reading || !!busyId} onClick={() => setRefresh((value) => value + 1)}>{reading ? '正在读取' : '刷新映射'}</button>
+            {canWrite ? <button type="button" className="a3-btn is-primary" disabled={!meta || blocked} onClick={openCreate}><Plus className="a3-ic-sm" />新建 Exchange</button> : null}
+          </>
+        }
       />
+      <UpstreamTabs active="exchanges" counts={items ? { exchanges: items.length } : undefined} />
 
-      <PageBody>
+      <div className="a3-exchange-body">
         {notice ? <InlineAlert tone={noticeTone}>{notice}</InlineAlert> : null}
         {error ? <InlineAlert tone="error">{error}</InlineAlert> : null}
         {!canWrite ? <ReadOnlyNotice /> : null}
@@ -661,20 +725,30 @@ export function ExchangesPage() {
           <div data-testid="exchange-list" style={listStyle}>
             {items.map((item) => {
               const enabled = boolChip(item.enabled, '已启用', '已停用');
-              const key = boolChip(item.hasKey, '密钥已配置', '密钥缺失');
+              const keyInfo = resolveKeyInfo(item);
+              const key = boolChip(item.hasKey && keyInfo.keyStatus === 'ok', '密钥已配置', keyInfo.keyStatus === 'unreadable' ? '无法解密' : '密钥缺失');
               const AdapterIcon = adapterIcon(item.transformerType);
+              const verify = keyInfo.verification;
               return (
                 /* 左边一条状态色条：一列卡片全是文字时，扫不出哪条停用了、哪条缺密钥。 */
-                <Card key={item.id} style={{ ...CARD_BODY, borderLeft: `3px solid ${statusAccent(item)}` }}>
+                <Card key={item.id} style={{ ...CARD_BODY, borderLeft: `3px solid ${statusAccent({ enabled: item.enabled, hasKey: item.hasKey && keyInfo.keyStatus === 'ok' })}` }}>
                   {/* 标题行：图标锚点 + 名字 + 状态。
                       内部 id 是排障用的，挪到卡片底部——它此前占着标题下最显眼的一行，
                       让每张卡片一上来就是一串没人读的哈希。 */}
                   <div style={rowStyle}>
                     <span style={sectionIconStyle}><AdapterIcon size={16} /></span>
                     <strong id={`exchange-card-${item.id}`} tabIndex={-1} style={{ ...SECTION_TITLE, minWidth: 0 }}>{item.name || item.id}</strong>
-                    <span style={{ display: 'flex', flexWrap: 'wrap', gap: GAP.tight, marginLeft: 'auto' }}>
+                    <span style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: GAP.tight, marginLeft: 'auto' }}>
+                      {keyInfo.fingerprint ? <span className="a3-fp" data-a3="fingerprint">{keyInfo.fingerprint}</span> : null}
+                      {verify && verify.state !== 'unknown' ? (
+                        <span className="a3-st a3-small" data-a3="exchange-verify">
+                          <Dot tone={EX_VERIFY_TONE[verify.state]} />
+                          <span className={verify.state === 'ok' ? 'a3-t2' : verify.state === 'missing' ? 'a3-warn' : 'a3-err'}>{verify.text}</span>
+                          {verify.at ? <span className="a3-t3">{fmtWhen(verify.at)}</span> : null}
+                        </span>
+                      ) : null}
                       <Chip label={enabled.label} color={enabled.color} bg={enabled.bg} />
-                      <Chip label={key.label} color={key.color} bg={key.bg} />
+                      {keyInfo.keyStatus === 'unreadable' ? <Tag tone="err">无法解密</Tag> : !keyInfo.fingerprint ? <Chip label={key.label} color={key.color} bg={key.bg} /> : null}
                     </span>
                   </div>
 
@@ -762,6 +836,8 @@ export function ExchangesPage() {
                     <code style={{ ...MONO_META, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.id}>{item.id}</code>
                     {canWrite ? (
                       <div style={{ ...CARD_ACTIONS, marginLeft: 'auto' }}>
+                        {item.authority === 'llm_gateway' ? <Button size="sm" variant="ghost" data-a3="exchange-test" disabled={blocked} onClick={() => q.set({ open: `test-${item.id}`, rt: null })}><Zap size={13} /> 测试</Button> : null}
+                        {item.authority === 'llm_gateway' ? <Button size="sm" variant="ghost" data-a3="exchange-replace" disabled={blocked} onClick={() => q.set({ open: `replace-${item.id}`, rt: null })}><KeyRound size={13} /> {keyPrimaryLabel(keyInfo.keyStatus)}</Button> : null}
                         {item.authority === 'llm_gateway' ? <Button size="sm" variant="ghost" disabled={blocked} onClick={() => openEdit(item)}><Pencil size={13} /> 编辑映射</Button> : <Button size="sm" variant="ghost" disabled={blocked} onClick={() => void claimExchange(item)}>导入旧配置</Button>}
                         {item.authority === 'llm_gateway' && keyEditId !== item.id ? <Button size="sm" variant="ghost" disabled={blocked} onClick={() => { setSavedItem(null); setKeyEditId(item.id); setKeyValue(''); }}><KeyRound size={13} /> 更新密钥</Button> : null}
                         {item.authority === 'llm_gateway' && item.hasKey ? <Button size="sm" variant="ghost" disabled={blocked} onClick={() => void clearApiKey(item)}>清除密钥</Button> : null}
@@ -834,7 +910,7 @@ export function ExchangesPage() {
                   />
                 </label>
                 <Button
-                  variant="primary"
+                  variant="secondary"
                   size="sm"
                   disabled={blocked}
                   onClick={() => void installLayeringCapability()}
@@ -861,8 +937,64 @@ export function ExchangesPage() {
           <TutorialLink chapter="chapter-19">查看教程：第 19 章 Exchange 映射</TutorialLink>
         </DetailsBlock>
         </fieldset>
-      </PageBody>
-    </PageShell>
+      </div>
+
+      {open?.startsWith('test-') && exchangeById(open.slice(5)) ? (() => {
+        const targetItem = exchangeById(open.slice(5))!;
+        return (
+          <KeyTestDrawer
+            target={resolveKeyInfo(targetItem).target}
+            onClose={closeKeyDrawer}
+            onReplace={() => q.set({ open: `replace-${targetItem.id}`, rt: null })}
+            onStartFullTest={(rt) => q.set({ open: 'rotation', rt })}
+          />
+        );
+      })() : null}
+
+      {open?.startsWith('replace-') && canWrite && exchangeById(open.slice(8))?.authority === 'llm_gateway' ? (() => {
+        const targetItem = exchangeById(open.slice(8))!;
+        return (
+          <ReplaceKeyDrawer
+            target={resolveKeyInfo(targetItem).target}
+            onClose={closeKeyDrawer}
+            save={async (body) => {
+              pendingTarget.current = null;
+              if (!beginOperation('替换通讯密钥', true, targetItem.id, targetItem.name)) {
+                return { success: false, data: null, error: { code: 'FORBIDDEN', message: '当前有未完成的转接配置写入，请先完成核对。' } };
+              }
+              const res = await observedExchangeWrite(rotateExchangeApiKeyWithTest(targetItem.id, body));
+              if (!isScopeCurrent()) return res;
+              if (res.success) {
+                finishOperation();
+                setItems((current) => current?.map((c) => (c.id === res.data.id ? res.data : c)) ?? current);
+                setRefresh((v) => v + 1);
+                setNoticeTone('ok');
+                setNotice(`已替换「${res.data.name}」的通讯密钥`);
+              } else if (res.error?.code && EXCHANGE_KEY_REJECTED.has(res.error.code)) {
+                finishOperation();
+              } else {
+                markExchangeWriteUncertain(taskScope, writeToken.current);
+                setNoticeTone('error');
+                setNotice('替换通讯密钥结果未确认，服务端可能已变更。请核对审计与当前指纹，暂不重复提交。');
+              }
+              return res;
+            }}
+            onSaved={({ rotationTestId }) => {
+              if (rotationTestId) q.set({ open: 'rotation', rt: rotationTestId });
+              else closeKeyDrawer();
+            }}
+          />
+        );
+      })() : null}
+
+      {open === 'rotation' && q.get('rt') ? (
+        <RotationDrawer
+          testId={q.get('rt')!}
+          onClose={() => { setRefresh((v) => v + 1); closeKeyDrawer(); }}
+          onRetest={(rt) => q.set({ open: 'rotation', rt })}
+        />
+      ) : null}
+    </div>
   );
 }
 

@@ -1,146 +1,505 @@
-import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
-import { Activity, ArrowRight, BookOpen, HeartPulse, Rocket } from 'lucide-react';
-import { getHealth, getTenantOverview } from '@/lib/api';
-import type { OverviewRankItem, TenantOverviewData } from '@/lib/types';
-import { Card, Chip, SectionLoader } from '@/components/ui';
+import { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Activity, ArrowRight, BookOpen, KeyRound, MessageSquare } from 'lucide-react';
+import { getHealth, getOverviewConsole, getTenantOverview } from '@/lib/api';
+import type { OverviewConsoleRange, OverviewConsoleResponse, OverviewDistDimension, OverviewDistItem, OverviewRecentItem } from '@/lib/overviewConsoleTypes';
+import type { OverviewRankItem, TenantOverviewData, TenantSession } from '@/lib/types';
+import { Dot, HelpLink, LoadState, PageHead, Seg, Spark, fmtCalls, fmtMs, useLoad, useQuery } from '@/components/a3/kit';
 import { DetailsBlock } from '@/components/PageShell';
-import './HomePage.css';
 import { OnboardingChecklist } from '@/components/OnboardingChecklist';
-import { appDisplayName, fmtCost, fmtMs, fmtShortTime, statusBadgeStyle } from '@/lib/logsHelpers';
 import { useAuth } from '@/lib/auth';
-import { buildLogDetailHref, buildLogListHref } from '@/lib/logNavigation';
 import { canAccessPage, canUseCapability } from '@/lib/access';
+import { buildLogDetailHref, buildLogRequestHref } from '@/lib/logNavigation';
+import { appDisplayName, fmtShortTime } from '@/lib/logsHelpers';
+import './HomePage.css';
 
-const RANGE_OPTIONS = [
-  { days: 1, label: '24 小时' },
-  { days: 7, label: '7 天' },
-  { days: 30, label: '30 天' },
-];
-
-const compactNumber = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 });
-
-function formatNumber(value: number) {
-  return Number.isFinite(value) ? compactNumber.format(value) : '—';
+function normalizeRange(raw: string | null): OverviewConsoleRange {
+  if (raw === '7d') return '7d';
+  if (raw === '30d') return '30d';
+  return '24h';
 }
 
-function compactIdentity(value: string) {
-  if (value.length <= 22) return value;
-  return `${value.slice(0, 10)}…${value.slice(-6)}`;
+function formatRangeMeta(fromIso: string, toIso: string, isFixedWindow: boolean): string {
+  const fromMs = Date.parse(fromIso);
+  if (!Number.isFinite(fromMs)) return '最近统计区间';
+  const from = new Date(fromMs);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const startText = `${from.getMonth() + 1} 月 ${from.getDate()} 日 ${pad(from.getHours())}:${pad(from.getMinutes())}`;
+  if (!isFixedWindow) return `${startText} 至现在`;
+  const toMs = Date.parse(toIso);
+  if (!Number.isFinite(toMs)) return `${startText} 至现在`;
+  const to = new Date(toMs);
+  return `${startText} 至 ${to.getMonth() + 1} 月 ${to.getDate()} 日 ${pad(to.getHours())}:${pad(to.getMinutes())}`;
 }
 
-function RankList({ items, emptyText }: { items: OverviewRankItem[]; emptyText: string }) {
-  if (items.length === 0) return <div className="lg-overview-empty">{emptyText}</div>;
-  const max = Math.max(...items.map((item) => item.count), 1);
-  return (
-    <div className="lg-rank-list">
-      {items.map((item) => (
-        <div key={item.key} className="lg-rank-row" title={item.key}>
-          <div><strong>{compactIdentity(item.label)}</strong><span>{formatNumber(item.count)} 次</span></div>
-          <div className="lg-rank-track"><span style={{ width: `${Math.max(8, item.count * 100 / max)}%` }} /></div>
-        </div>
-      ))}
-    </div>
-  );
+function canOpenTodoTarget(tenant: TenantSession | null | undefined, to: string): boolean {
+  if (to.startsWith('/platforms') || to.startsWith('/models')) return canAccessPage(tenant, 'routeConfig');
+  if (to.startsWith('/logs')) return canAccessPage(tenant, 'logs');
+  if (to.startsWith('/service-keys')) return canAccessPage(tenant, 'serviceKeys');
+  return true;
+}
+
+function rankToDistribution(items: OverviewRankItem[], total: number): OverviewDistItem[] {
+  if (!items.length || total <= 0) return [];
+  const top = items.slice(0, 3);
+  const mapped = top.map(item => ({
+    name: item.label || item.key,
+    pct: Math.max(0, Math.round((item.count * 100) / total)),
+  }));
+  const topSum = top.reduce((sum, item) => sum + item.count, 0);
+  if (total > topSum && items.length > 3) {
+    mapped.push({ name: `其他 ${items.length - 3} 个`, pct: Math.max(0, 100 - mapped.reduce((s, x) => s + x.pct, 0)) });
+  }
+  return mapped;
+}
+
+/** 自定义 ?from=&to= 回跳窗口兼容：复用租户聚合端点并投影为同一套 A3 视图。 */
+function adaptCustomWindowOverview(
+  overview: TenantOverviewData,
+  health: { status: string; commit?: string | null } | null,
+  range: OverviewConsoleRange,
+  tenantName: string,
+): OverviewConsoleResponse {
+  const usdBucket = overview.estimatedCosts.find(c => c.currency === 'USD');
+  const succValue = !overview.totalRequests ? '—' : overview.successRatePercent == null ? '—' : overview.successRatePercent.toFixed(1);
+  const succDelta = !overview.totalRequests ? '暂无请求' : '自定义时间窗';
+  const coverage = overview.priceCoveragePercent == null ? 0 : Math.round(overview.priceCoveragePercent);
+  const flatSeries = [overview.totalRequests, overview.totalRequests];
+  const recent: OverviewRecentItem[] = (overview.recentRequests ?? []).map(item => {
+    const ok = item.status === 'succeeded';
+    return {
+      id: item.id,
+      requestId: item.requestId,
+      startedAt: item.startedAt ?? '',
+      time: fmtShortTime(item.startedAt),
+      caller: appDisplayName(item),
+      model: item.model || '未知型号',
+      ok,
+      result: ok ? String(item.statusCode ?? 200) : `${item.statusCode ?? ''} 调用失败`.trim(),
+      ms: fmtMs(item.durationMs),
+      cost: item.estimatedCostUsd != null ? `$${item.estimatedCostUsd.toFixed(3)}` : ok ? '未知' : '—',
+    };
+  });
+
+  return {
+    range,
+    tenantName,
+    from: overview.from,
+    to: overview.to,
+    axisLabels: ['起点', '', '', '', '终点'],
+    canReadRecentRequests: overview.canReadRecentRequests,
+    kpis: [
+      { key: 'req', label: '请求量', value: overview.totalRequests.toLocaleString('en-US'), delta: '自定义时间窗', series: flatSeries },
+      { key: 'succ', label: '成功率', value: succValue, unit: overview.totalRequests && overview.successRatePercent != null ? '%' : null, delta: succDelta, series: [100, 100] },
+      { key: 'p95', label: 'P95 耗时', value: overview.p95DurationMs == null ? '—' : fmtMs(overview.p95DurationMs), delta: '自定义时间窗', series: [0, 0] },
+      { key: 'ids', label: '活跃调用身份', value: String(overview.activeUsers), delta: `${overview.topAppCallers.length} 个调用方`, series: [overview.activeUsers, overview.activeUsers] },
+      { key: 'tok', label: 'Token', value: fmtCalls(overview.totalTokens), delta: '输入 + 输出', series: [overview.totalTokens, overview.totalTokens] },
+      {
+        key: 'cost',
+        label: '估算费用',
+        value: !overview.totalRequests ? '$0.00' : usdBucket ? `$${usdBucket.amount.toFixed(2)}` : '未知',
+        delta: !overview.totalRequests ? '暂无请求' : `${coverage}% 调用可计价`,
+        tone: overview.totalRequests > 0 && coverage < 100 ? 'warn' : null,
+        series: [0, 0],
+      },
+    ],
+    traffic: [{ label: '区间', ok: Math.round((overview.totalRequests * (overview.successRatePercent ?? 100)) / 100), err: Math.max(0, overview.totalRequests - Math.round((overview.totalRequests * (overview.successRatePercent ?? 100)) / 100)) }],
+    todos: [],
+    recent,
+    distribution: {
+      caller: rankToDistribution(overview.topAppCallers, overview.totalRequests),
+      model: rankToDistribution(overview.topModels, overview.totalRequests),
+      identity: [],
+      key: [],
+    },
+    trust: {
+      priced: overview.pricedRequests,
+      unpriced: overview.unknownCostRequests,
+      unreconciled: overview.totalRequests,
+    },
+    health: {
+      statusText: health?.status === 'ok' ? '网关运行正常' : '状态待确认',
+      ok: health?.status === 'ok',
+      latencyMs: 1,
+      version: health?.commit ? health.commit.slice(0, 7) : 'dev',
+      upstreams: [],
+    },
+  };
 }
 
 export function OverviewPage() {
   const { tenant } = useAuth();
-  const [params, setParams] = useSearchParams();
-  const rangeDays = params.get('range') === '1d' ? 1 : params.get('range') === '30d' ? 30 : 7;
-  const setRangeDays = (days: number) => setParams({ range: `${days}d` });
-  const fixedFrom = params.get('from');
-  const fixedTo = params.get('to');
-  const [refresh, setRefresh] = useState(0);
-  const [health, setHealth] = useState<{ status: string; commit?: string | null } | null>(null);
-  const [overview, setOverview] = useState<TenantOverviewData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const navigate = useNavigate();
+  const q = useQuery();
+  const range = normalizeRange(q.get('range'));
+  const fixedFrom = q.get('from');
+  const fixedTo = q.get('to');
+  const hasCustomWindow = Boolean(
+    fixedFrom && fixedTo && Number.isFinite(Date.parse(fixedFrom)) && Number.isFinite(Date.parse(fixedTo)),
+  );
 
-  useEffect(() => {
-    let cancelled = false;
-    const to = fixedTo && Number.isFinite(Date.parse(fixedTo)) ? new Date(fixedTo) : new Date();
-    const from = fixedFrom && Number.isFinite(Date.parse(fixedFrom)) ? new Date(fixedFrom) : new Date(to.getTime() - rangeDays * 24 * 60 * 60 * 1000);
-    setLoading(true);
-    setOverview(null);
-    setHealth(null);
-    setError(null);
-    Promise.all([
-      getHealth(),
-      getTenantOverview({ from: from.toISOString(), to: to.toISOString() }),
-    ]).then(([healthRes, overviewRes]) => {
-      if (cancelled) return;
-      if (healthRes.success) setHealth(healthRes.data);
-      if (overviewRes.success) setOverview(overviewRes.data);
-      else setOverview(null);
-      const firstError = [healthRes, overviewRes].find((res) => !res.success);
-      if (firstError && !firstError.success) setError(firstError.error.message);
-    }).catch((reason) => {
-      if (!cancelled) {
-        setOverview(null);
-        setError(reason instanceof Error ? reason.message : '首页数据加载失败');
-      }
-    }).finally(() => {
-      if (!cancelled) setLoading(false);
-    });
-    return () => { cancelled = true; };
-  }, [rangeDays, fixedFrom, fixedTo, refresh]);
+  const { data, error, reload } = useLoad<OverviewConsoleResponse>(async () => {
+    if (hasCustomWindow && fixedFrom && fixedTo) {
+      const from = new Date(fixedFrom);
+      const to = new Date(fixedTo);
+      const [healthRes, overviewRes] = await Promise.all([
+        getHealth(),
+        getTenantOverview({ from: from.toISOString(), to: to.toISOString() }),
+      ]);
+      if (!overviewRes.success) throw new Error(overviewRes.error.message);
+      return adaptCustomWindowOverview(
+        overviewRes.data,
+        healthRes.success ? healthRes.data : null,
+        range,
+        tenant?.name ?? '当前租户',
+      );
+    }
+    const res = await getOverviewConsole(range);
+    if (!res.success) throw new Error(res.error.message);
+    return res.data;
+  }, [range, fixedFrom, fixedTo, tenant?.id]);
 
-  if (!health && !overview && loading && !error) return <SectionLoader text="正在加载当前租户工作区…" />;
+  const [recent, setRecent] = useState<'all' | 'fail'>('all');
+  const [dim, setDim] = useState<OverviewDistDimension>('caller');
 
-  const hasRequests = (overview?.totalRequests ?? 0) > 0;
-  const taskContext = { source: 'overview' as const, range: `${rangeDays}d`, from: overview?.from, to: overview?.to };
-  const coverageLabel = !overview ? '—' : hasRequests ? (overview.priceCoveragePercent == null ? '未知' : `${overview.priceCoveragePercent}%`) : '暂无请求';
-  const costs = overview?.estimatedCosts ?? [];
-  const recent = overview?.recentRequests ?? [];
-  const keys = overview?.serviceKeys;
   const canReadLogs = canAccessPage(tenant, 'logs');
   const canUseQuickstart = canAccessPage(tenant, 'quickstart');
   const canManageKeys = canUseCapability(tenant?.role, 'serviceKeyWrite');
   const canOpenGovernance = canAccessPage(tenant, 'governance');
 
-  const metricFacts = [
-    { label: '请求量', value: overview ? formatNumber(overview.totalRequests) : '—' },
-    { label: '成功率', value: !overview ? '未知' : !overview.totalRequests ? '暂无请求' : overview.successRatePercent == null ? '未知' : `${overview.successRatePercent}%` },
-    { label: 'P95 耗时', value: overview?.p95DurationMs == null ? '—' : fmtMs(overview.p95DurationMs) },
-    { label: `速率（末 ${overview?.rateWindowMinutes ?? 15} 分钟）`, value: overview ? `${overview.requestRatePerMinute} / 分` : '—' },
-    { label: 'Token（输入 + 输出）', value: overview ? formatNumber(overview.totalTokens) : '—' },
-    { label: '调用身份（UserID）', value: overview ? formatNumber(overview.activeUsers) : '—' },
-  ];
+  if (!data) {
+    return (
+      <div className="a3-page" data-a3="overview-page">
+        <LoadState error={error} onRetry={reload} />
+      </div>
+    );
+  }
+
+  const maxTraffic = Math.max(1, ...data.traffic.map(t => t.ok + t.err));
+  const totalTrust = data.trust.priced + data.trust.unpriced + data.trust.unreconciled;
+  const pricedWidth = totalTrust > 0 ? (data.trust.priced / totalTrust) * 100 : 0;
+  const unpricedWidth = totalTrust > 0 ? (data.trust.unpriced / totalTrust) * 100 : 0;
+  const todos = data.todos.slice(0, 3);
+  const filteredRecent = data.recent.filter(r => recent === 'all' || !r.ok);
+  const distItems = data.distribution[dim] ?? [];
+  const axisLabels = data.axisLabels?.length ? data.axisLabels : ['00:00', '06:00', '12:00', '18:00', '现在'];
+
+  const openRecentDetail = (item: OverviewRecentItem) => {
+    if (!canReadLogs) return;
+    const logRange = range === '24h' ? '1d' : range;
+    if (item.id) {
+      navigate(buildLogDetailHref(item.id, { source: 'overview', range: logRange, selectedLogId: item.id }));
+    } else if (item.requestId) {
+      navigate(buildLogRequestHref(item.requestId, { context: { source: 'overview', range: logRange } }));
+    }
+  };
 
   return (
-    <div className="lg-home-page lg-home-operations">
-      <header className="lg-page-heading lg-home-heading">
-        <div><h1>概览</h1></div>
-        <div className="lg-range-switch" aria-label="统计时间范围">
-          {RANGE_OPTIONS.map(option => <button type="button" key={option.days} className={rangeDays === option.days ? 'is-active' : undefined} aria-pressed={rangeDays === option.days} onClick={() => setRangeDays(option.days)}>{option.label}</button>)}
-        </div>
-      </header>
-      {error ? <div className="lg-inline-alert" role="alert">部分概览数据不可用：{error} <button type="button" onClick={() => setRefresh(value => value + 1)}>重新读取</button></div> : null}
-      <section className="lg-home-pulse" aria-label="调用概况">
-        <dl>{metricFacts.map(fact => <div key={fact.label}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}</dl>
-        <div className="lg-home-pulse-footer">
-          <span>{overview ? `更新于 ${new Date(overview.generatedAt).toLocaleString('zh-CN', { hourCycle: 'h23' })} · 不含健康探针` : loading ? '正在读取当前范围…' : '调用概况暂不可用'}</span>
-          {canReadLogs && overview?.successRatePercent != null && overview.successRatePercent < 100 ? <Link className="lg-primary-link" to={buildLogListHref({ ...taskContext, status: 'failed' })}>排查失败请求 <ArrowRight size={14} /></Link> : null}
-        </div>
+    <div className="a3-page" data-a3="overview-page" data-ready="true">
+      <PageHead
+        title="概览"
+        meta={
+          <>
+            <span>{tenant?.name || data.tenantName || '当前租户'}</span>
+            <span>{formatRangeMeta(data.from, data.to, hasCustomWindow)}</span>
+            <span className={data.health.ok ? 'a3-ok' : 'a3-warn'}>{data.health.statusText}</span>
+          </>
+        }
+        actions={
+          <>
+            <Seg
+              label="统计时间范围"
+              value={range}
+              onChange={v => q.set({ range: v === '24h' ? null : v, from: null, to: null })}
+              items={[
+                { key: '24h', label: '24 小时' },
+                { key: '7d', label: '7 天' },
+                { key: '30d', label: '30 天' },
+              ]}
+            />
+            {canReadLogs ? (
+              <Link className="a3-btn" to="/logs?status=failed">
+                <Activity className="a3-ic-sm" />排查失败请求
+              </Link>
+            ) : null}
+          </>
+        }
+      />
+
+      <section className="a3-kpis" aria-label="调用概况">
+        {data.kpis.map(k => (
+          <div className="a3-kpi" key={k.key}>
+            <div className="a3-label">{k.label}</div>
+            <div className="a3-val">
+              <strong>{k.value}</strong>
+              {k.unit ? <span>{k.unit}</span> : null}
+            </div>
+            <div className={`a3-delta${k.tone === 'err' ? ' a3-err' : k.tone === 'ok' ? ' a3-ok' : k.tone === 'warn' ? ' a3-warn' : ''}`}>
+              {k.delta}
+            </div>
+            <Spark values={k.series} />
+          </div>
+        ))}
       </section>
-      <Card className="lg-recent-card">
-        <div className="lg-section-heading"><h2><Activity size={16} aria-hidden="true" /> 最近请求</h2>{canReadLogs ? <Link className="lg-text-link" to={buildLogListHref(taskContext)}>查看全部 <ArrowRight size={14} /></Link> : null}</div>
-        {!overview ? <div className="lg-empty-guidance" role="status"><strong>{loading ? '正在读取最近请求…' : '最近请求暂不可用'}</strong><span>无法据此判断当前范围是否有请求。</span></div> : !overview.canReadRecentRequests ? <div className="lg-empty-guidance"><strong>当前角色只显示聚合用量</strong><span>最近请求需要请求记录读取权限。</span><Link to="/learn#request-log">了解权限与请求记录</Link></div> : recent.length ? <div className="lg-recent-list">
-          {recent.map(item => { const badge = statusBadgeStyle(item.status, item.statusCode); return <Link key={item.id} to={buildLogDetailHref(item.id, { ...taskContext, selectedLogId: item.id })} className="lg-recent-row"><span className="lg-recent-time">{fmtShortTime(item.startedAt)}</span><span className="lg-recent-model"><strong>{item.model || '未知模型'}</strong><small>{appDisplayName(item)}</small></span><span className="lg-recent-meta">{fmtMs(item.durationMs)}</span><Chip label={badge.label} color={badge.color} bg={badge.bg} /></Link>; })}
-        </div> : <div className="lg-empty-guidance"><strong>当前时间范围暂无业务请求</strong><span>{canReadLogs ? '请选择其他时间范围，或在请求记录中继续查询。' : '请选择其他时间范围继续查看聚合用量。'}</span>{rangeDays !== 30 ? <button type="button" className="lg-secondary-action" onClick={() => setRangeDays(30)}>查看近 30 天</button> : canReadLogs ? <Link to={buildLogListHref(taskContext)}>打开请求记录</Link> : null}{canManageKeys && keys?.total === 0 ? <><span>当前可见范围没有外部接入密钥。</span><Link to="/service-keys">创建接入密钥</Link></> : null}</div>}
-      </Card>
-      <section className="lg-home-evidence" aria-label="费用与连通状态">
-        <div><h2>费用可信度</h2><div className="lg-home-cost-facts"><span>价格覆盖 <strong>{coverageLabel}</strong></span><span>缺价格 <strong>{overview ? overview.unknownCostRequests : '—'}</strong> 个请求</span>{costs.map(cost => <span key={cost.currency}>{cost.currency} 估算 <strong>{fmtCost(cost.amount, cost.currency)}</strong></span>)}</div><p>{!overview ? '费用数据暂不可用。' : !hasRequests ? '当前范围没有费用样本。' : !costs.length ? '费用未知，未将缺价格请求显示为 0。' : '估算按请求时价格快照计算；CNY 与 USD 不做无汇率相加。'} <Link to="/learn#cost">了解口径</Link></p></div>
-        <div><h2><HeartPulse size={15} aria-hidden="true" /> 网关健康状态</h2><div className="lg-home-connectivity"><span className={health?.status === 'ok' ? 'lg-status-dot is-ok' : 'lg-status-dot is-warn'} />{health?.status === 'ok' ? '网关服务可连接' : '状态未知'}{canOpenGovernance ? <Link className="lg-text-link" to="/governance">系统运维 <ArrowRight size={13} /></Link> : null}</div><p>服务连通不代表所有上游可用，请结合请求结果判断。</p></div>
-      </section>
-      <section className="lg-home-distributions" aria-label="调用分布与接入密钥">
-        <div><h2>活跃调用身份</h2><RankList items={overview?.topUsers ?? []} emptyText={overview ? '还没有可识别的用户调用' : '统计暂不可用'} /></div>
-        <div><h2>调用方</h2><RankList items={overview?.topAppCallers ?? []} emptyText={overview ? '还没有调用方请求' : '统计暂不可用'} /></div>
-        <div><h2>模型</h2><RankList items={overview?.topModels ?? []} emptyText={overview ? '还没有模型调用' : '统计暂不可用'} /></div>
-        <div><h2>接入密钥</h2>{keys ? <div className="lg-home-key-facts"><span>可用 {keys.active} / 共 {keys.total}</span><span>已停用 {keys.disabled} · 已过期 {keys.expired}</span><span>7 天内到期 {keys.expiringSoon} · 从未使用 {keys.neverUsed}</span></div> : <p>接入密钥统计暂不可用</p>}{canManageKeys ? <Link className="lg-text-link" to="/service-keys">管理接入密钥 <ArrowRight size={13} /></Link> : null}</div>
-      </section>
-      <DetailsBlock title="接入与使用帮助">{overview && overview.totalRequests > 0 ? <OnboardingChecklist /> : null}<div className="lg-home-help"><span>接口协议：GW Native、OpenAI、Claude、Gemini</span>{canUseQuickstart ? <Link className="lg-secondary-link" to="/quickstart"><Rocket size={14} />快速接入</Link> : null}<Link className="lg-secondary-link" to="/learn"><BookOpen size={14} />学习中心</Link></div></DetailsBlock>
+
+      <div className="a3-ov">
+        <section>
+          <div className="a3-blk-h">
+            <h2>请求量</h2>
+            <span className="a3-legend">
+              <span><i style={{ background: 'color-mix(in srgb, var(--text-primary) 14%, transparent)' }} />成功</span>
+              <span><i style={{ background: 'var(--err)' }} />失败</span>
+            </span>
+          </div>
+          <div className="a3-chart" aria-hidden="true">
+            {data.traffic.map((t, i) => (
+              <div key={i} title={`${t.label} · 成功 ${t.ok} / 失败 ${t.err}`}>
+                <span className="is-ok" style={{ height: `${(t.ok / maxTraffic) * 100}%` }} />
+                {t.err ? <span className="is-err" style={{ height: `${Math.min(100, Math.max(1, (t.err / maxTraffic) * 220))}%` }} /> : null}
+              </div>
+            ))}
+          </div>
+          <div className="a3-axis">
+            {axisLabels.map((lbl, idx) => <span key={idx}>{lbl}</span>)}
+          </div>
+        </section>
+
+        <section>
+          <div className="a3-blk-h">
+            <h2>需要处理</h2>
+            <span className="a3-t3 a3-num">{todos.length}</span>
+          </div>
+          {todos.length > 0 ? (
+            <div className="a3-todo">
+              {todos.map(t =>
+                canOpenTodoTarget(tenant, t.to) ? (
+                  <Link key={t.title} to={t.to}>
+                    <Dot tone={t.tone} />
+                    <span className="a3-body">
+                      <span className="a3-ttl">{t.title}</span>
+                      <span className="a3-desc">{t.desc}</span>
+                    </span>
+                    <span className="a3-when">{t.when}</span>
+                  </Link>
+                ) : (
+                  <div key={t.title} className="a3-todo-ro">
+                    <Dot tone={t.tone} />
+                    <span className="a3-body">
+                      <span className="a3-ttl">{t.title}</span>
+                      <span className="a3-desc">{t.desc}</span>
+                    </span>
+                    <span className="a3-when">{t.when}</span>
+                  </div>
+                ),
+              )}
+            </div>
+          ) : (
+            <p className="a3-ov-empty">当前没有待处理的密钥、定价或调用告警。</p>
+          )}
+        </section>
+      </div>
+
+      <div className="a3-ov">
+        <section>
+          <div className="a3-blk-h">
+            <h2>最近请求</h2>
+            <Seg
+              label="筛选"
+              testid="recent-seg"
+              value={recent}
+              onChange={setRecent}
+              items={[
+                { key: 'all', label: '全部' },
+                { key: 'fail', label: '失败' },
+              ]}
+            />
+            {canReadLogs ? (
+              <Link className="a3-link is-sub" to="/logs">
+                打开请求记录<ArrowRight className="a3-ic-sm" />
+              </Link>
+            ) : null}
+          </div>
+
+          {!data.canReadRecentRequests ? (
+            <div className="a3-notice is-neutral" style={{ margin: '8px 0 0' }}>
+              <span className="a3-grow">当前角色仅显示聚合用量，查看单笔记录需请求记录权限。</span>
+              <Link className="a3-link is-sub" to="/learn#request-log">了解权限</Link>
+            </div>
+          ) : filteredRecent.length === 0 ? (
+            <p className="a3-ov-empty">
+              {recent === 'fail' ? '最近请求中没有失败记录。' : '当前时间范围暂无业务请求。'}
+            </p>
+          ) : (
+            <div className="a3-table-wrap">
+              <table className="a3-table a3-mini">
+                <colgroup>
+                  <col style={{ width: '12%' }} />
+                  <col style={{ width: '24%' }} />
+                  <col style={{ width: '24%' }} />
+                  <col style={{ width: '21%' }} />
+                  <col style={{ width: '9%' }} />
+                  <col style={{ width: '10%' }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th>时间</th>
+                    <th>调用方</th>
+                    <th>型号</th>
+                    <th>结果</th>
+                    <th className="a3-r">耗时</th>
+                    <th className="a3-r">费用</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredRecent.map((r, idx) => (
+                    <tr
+                      className="a3-row"
+                      key={r.id || `${r.requestId}-${r.time}-${idx}`}
+                      data-a3="recent-row"
+                      data-ok={r.ok}
+                      data-request-id={r.requestId || undefined}
+                      title={r.requestId ? `请求 ID: ${r.requestId}` : undefined}
+                      tabIndex={canReadLogs ? 0 : undefined}
+                      onClick={() => openRecentDetail(r)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          openRecentDetail(r);
+                        }
+                      }}
+                    >
+                      <td className="a3-num a3-t2">{r.time}</td>
+                      <td className="a3-mono-main">{r.caller}</td>
+                      <td className="a3-mono-main a3-t2">{r.model}</td>
+                      <td>
+                        <span className="a3-st">
+                          <Dot tone={r.ok ? 'ok' : 'err'} />
+                          <span className={r.ok ? '' : 'a3-err'}>{r.result}</span>
+                        </span>
+                      </td>
+                      <td className="a3-r a3-num a3-t2">{r.ms}</td>
+                      <td className={`a3-r a3-num ${r.cost === '未知' ? 'a3-warn' : 'a3-t2'}`}>{r.cost}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        <section>
+          <div className="a3-blk-h">
+            <h2>调用分布</h2>
+            <Seg
+              label="维度"
+              value={dim}
+              onChange={setDim}
+              items={[
+                { key: 'caller', label: '调用方' },
+                { key: 'model', label: '模型' },
+                { key: 'identity', label: '身份' },
+                { key: 'key', label: '密钥' },
+              ]}
+            />
+          </div>
+          {distItems.length === 0 ? (
+            <p className="a3-ov-empty">当前范围暂无分布数据。</p>
+          ) : (
+            distItems.map(d => (
+              <div className="a3-dist" key={d.name}>
+                <span className={/个|把/.test(d.name) || dim === 'key' ? 'a3-t2' : 'a3-mono-main'}>{d.name}</span>
+                <span className="a3-bar">
+                  <i style={{ width: `${Math.min(100, d.pct * 2.4)}%` }} />
+                </span>
+                <span className="a3-t2 a3-num" style={{ textAlign: 'right' }}>{d.pct}%</span>
+              </div>
+            ))
+          )}
+        </section>
+      </div>
+
+      <div className="a3-ov">
+        <section>
+          <div className="a3-blk-h">
+            <h2>费用可信度</h2>
+            <Link className="a3-link is-sub" to="/learn#cost">
+              了解口径<ArrowRight className="a3-ic-sm" />
+            </Link>
+          </div>
+          <div className="a3-meter" aria-hidden="true">
+            <i style={{ width: `${pricedWidth}%`, background: 'var(--ok)' }} />
+            <i style={{ width: `${unpricedWidth}%`, background: 'var(--warn)' }} />
+          </div>
+          <dl className="a3-kv" style={{ gridTemplateColumns: 'auto minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr)', columnGap: 10 }}>
+            <dt><span className="a3-st"><Dot tone="ok" />可计价</span></dt>
+            <dd className="a3-num">{fmtCalls(data.trust.priced)} 次</dd>
+            <dt><span className="a3-st"><Dot tone="warn" />型号未定价</span></dt>
+            <dd className="a3-num">{fmtCalls(data.trust.unpriced)} 次</dd>
+            <dt><span className="a3-st"><Dot />未对账</span></dt>
+            <dd className="a3-num">{fmtCalls(data.trust.unreconciled)} 条</dd>
+          </dl>
+        </section>
+
+        <section>
+          <div className="a3-blk-h">
+            <h2>网关健康状态</h2>
+            {canOpenGovernance ? (
+              <Link className="a3-link is-sub" to="/governance">
+                系统运维<ArrowRight className="a3-ic-sm" />
+              </Link>
+            ) : null}
+          </div>
+          <dl className="a3-kv">
+            <dt>服务连通</dt>
+            <dd><span className="a3-st"><Dot tone="ok" />可连接 · 延迟 {data.health.latencyMs} ms</span></dd>
+            <dt>运行版本</dt>
+            <dd className="a3-mono a3-t2">{data.health.version}</dd>
+            <dt>上游</dt>
+            <dd>
+              {data.health.upstreams.length > 0 ? (
+                data.health.upstreams.map(u => (
+                  <span key={u.id} className="a3-st" style={{ marginRight: 12 }}>
+                    <Dot tone={u.ok ? 'ok' : 'err'} />{u.name}
+                  </span>
+                ))
+              ) : (
+                <span className="a3-t3">暂无启用供应方</span>
+              )}
+            </dd>
+          </dl>
+        </section>
+      </div>
+
+      <div className="a3-help">
+        <HelpLink
+          to={canUseQuickstart ? '/quickstart' : '/learn'}
+          icon={<MessageSquare className="a3-ic a3-t2" />}
+          title="快速接入"
+          desc="三步拿到 Base URL 与密钥"
+        />
+        <HelpLink
+          to={canManageKeys ? '/service-keys?open=create' : '/learn'}
+          icon={<KeyRound className="a3-ic a3-t2" />}
+          title="创建接入密钥"
+          desc="给新系统发一把限定范围的密钥"
+        />
+        <HelpLink
+          to="/learn"
+          icon={<BookOpen className="a3-ic a3-t2" />}
+          title="学习中心"
+          desc="路由、计价与排障的完整说明"
+        />
+      </div>
+
+      <div className="a3-ov-details">
+        <DetailsBlock title="接入与使用帮助">
+          <OnboardingChecklist />
+          <div className="a3-ov-help-foot">
+            <span>接口协议：GW Native、OpenAI、Claude、Gemini · 估算按请求时价格快照计算；CNY 与 USD 不做无汇率相加。</span>
+            {canUseQuickstart ? <Link className="a3-link is-sub" to="/quickstart">前往快速接入</Link> : null}
+          </div>
+        </DetailsBlock>
+      </div>
     </div>
   );
 }

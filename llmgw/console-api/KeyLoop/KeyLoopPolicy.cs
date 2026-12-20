@@ -1,0 +1,611 @@
+using System.Text.RegularExpressions;
+using MongoDB.Bson;
+using PrdAgent.LlmGw.Mongo;
+using PrdAgent.LlmGw.Provisioning;
+using PrdAgent.LlmGw.Security;
+
+namespace PrdAgent.LlmGw.KeyLoop;
+
+public sealed record UpstreamFailureClassification(
+    string FailureKind,
+    string ShortText,
+    string Reason,
+    string Next);
+
+public sealed record AffectedModelCandidate(
+    string ModelId,
+    string ModelName,
+    string? DisplayName,
+    int Priority,
+    long Calls7d,
+    decimal? InputPricePerMillion,
+    decimal? OutputPricePerMillion,
+    decimal? PricePerCall,
+    string? PriceCurrency,
+    bool IsImageGen = false,
+    bool IsEmbedding = false);
+
+/// <summary>
+/// 上游密钥闭环纯逻辑策略：失败分类、Top-10 选取与覆盖率计算、费用估算、预设能力校验、指纹可见性与审计摘要。
+/// 无外部 I/O，供服务端编排与单测直接调用。
+/// </summary>
+public static class KeyLoopPolicy
+{
+    public static readonly string[] ExcludedRequestPurposes =
+    [
+        KeyLoopConstants.PurposeKeyVerification,
+        KeyLoopConstants.PurposeModelTest,
+    ];
+
+    private static readonly Regex QuotaKeywordRegex = new(
+        @"(?i)(insufficient_quota|insufficient_balance|quota_exceeded|credit balance is too low|billing_hard_limit|account_deactivated|out of credits|balance is insufficient)",
+        RegexOptions.Compiled);
+
+    private static readonly Regex AuthKeywordRegex = new(
+        @"(?i)(invalid_api_key|authentication_error|invalid api key|incorrect api key|unauthori[sz]ed|invalid_authentication)",
+        RegexOptions.Compiled);
+
+    public static string? ComputeSafeFingerprint(string? plainKey)
+    {
+        if (string.IsNullOrWhiteSpace(plainKey)) return null;
+        var fp = GwApiKeyCrypto.Fingerprint(plainKey);
+        return string.IsNullOrEmpty(fp) ? null : fp;
+    }
+
+    public static string? MaskFingerprint(string? fingerprint, bool revealFingerprint)
+    {
+        if (!revealFingerprint || string.IsNullOrWhiteSpace(fingerprint)) return null;
+        return fingerprint;
+    }
+
+    public static (string KeyStatus, string? Fingerprint) InspectEncryptedKey(
+        string? encrypted,
+        IConfiguration config,
+        bool revealFingerprint)
+    {
+        if (string.IsNullOrWhiteSpace(encrypted))
+            return ("missing", null);
+
+        var res = GwApiKeyCrypto.Decrypt(encrypted, config);
+        if (!res.Success)
+            return ("unreadable", null);
+
+        var fp = revealFingerprint ? ComputeSafeFingerprint(res.PlainText) : null;
+        return ("ok", fp);
+    }
+
+    public static UpstreamFailureClassification ClassifyUpstreamFailure(
+        int? httpStatus,
+        string? upstreamErrorCode,
+        string? upstreamErrorType,
+        string? upstreamMessage,
+        string? failureStage,
+        bool forModelInvoke = false)
+    {
+        if (string.Equals(failureStage, "timeout", StringComparison.OrdinalIgnoreCase))
+        {
+            return new UpstreamFailureClassification(
+                "TIMEOUT",
+                "请求超时",
+                "在规定时间内未收到上游响应。",
+                "请检查上游地址、出口代理配置或网络连通性后重试。");
+        }
+
+        if (string.Equals(failureStage, "cancelled", StringComparison.OrdinalIgnoreCase))
+        {
+            return new UpstreamFailureClassification(
+                "CANCELLED",
+                "已取消",
+                "验证请求被中断，未收到完整响应。",
+                "请重新发起验证。");
+        }
+
+        if (string.Equals(failureStage, "connection", StringComparison.OrdinalIgnoreCase))
+        {
+            return new UpstreamFailureClassification(
+                "NETWORK",
+                "连接失败",
+                "无法与上游建立网络连接。",
+                "请确认上游域名可解析、端口可达，或到出口线路设置核对代理。");
+        }
+
+        if (string.Equals(failureStage, "bad-shape", StringComparison.OrdinalIgnoreCase))
+        {
+            return new UpstreamFailureClassification(
+                "BAD_PAYLOAD_SHAPE",
+                "响应格式异常",
+                "上游返回了响应，但内容不是预期的接口 JSON 数据。",
+                "请检查供应方 API 地址是否误填为网站首页或登录网关。");
+        }
+
+        var combinedHint = $"{upstreamErrorCode} {upstreamErrorType} {upstreamMessage}";
+        var isQuota = httpStatus == 402 || QuotaKeywordRegex.IsMatch(combinedHint);
+        if (isQuota)
+        {
+            var codeLabel = httpStatus.HasValue ? $"额度不足（{httpStatus}）" : "额度不足";
+            return new UpstreamFailureClassification(
+                "QUOTA_EXHAUSTED",
+                codeLabel,
+                "上游账户余额不足或计费配额已耗尽。",
+                "请到上游后台检查账户余额或账单状态，充值后再验证。");
+        }
+
+        if (httpStatus == 407)
+        {
+            return new UpstreamFailureClassification(
+                "PROXY_AUTH_REQUIRED",
+                "代理拒绝（407）",
+                "出口代理要求认证或代理凭据不正确。",
+                "请到出口线路设置核对代理账号与密码。");
+        }
+
+        if (httpStatus == 401 || AuthKeywordRegex.IsMatch(combinedHint))
+        {
+            return new UpstreamFailureClassification(
+                "UNAUTHORIZED",
+                httpStatus.HasValue ? $"上游拒绝（{httpStatus.Value}）" : "鉴权未通过",
+                "上游拒绝了这把密钥：密钥不存在、格式不匹配或已被撤销。",
+                "请到上游后台确认密钥是否复制完整、是否属于当前账号，再重新粘贴。");
+        }
+
+        if (httpStatus == 403)
+        {
+            return forModelInvoke
+                ? new UpstreamFailureClassification(
+                    "FORBIDDEN",
+                    "上游拒绝（403）",
+                    "这把密钥没有调用该型号的权限，或当前出口 IP 受限。",
+                    "可为该型号改用专属密钥、停用该型号，或到上游后台开通权限。")
+                : new UpstreamFailureClassification(
+                    "FORBIDDEN",
+                    "上游拒绝（403）",
+                    "上游拒绝访问：密钥缺少接口调用权限或来源 IP 不在白名单中。",
+                    "请到上游后台核对密钥权限范围与 IP 白名单设置。");
+        }
+
+        if (httpStatus == 404)
+        {
+            return forModelInvoke
+                ? new UpstreamFailureClassification(
+                    "MODEL_NOT_FOUND",
+                    "型号未开通（404）",
+                    "新密钥所属的项目没有开通这个型号，或上游已下线该型号标识。",
+                    "可为该型号改用专属密钥、停用该型号，或到上游后台开通。")
+                : new UpstreamFailureClassification(
+                    "NOT_FOUND",
+                    "接口不存在（404）",
+                    "上游未提供此接口路径（404），API 地址可能填写有误。",
+                    "请在连接设置中核对 API 地址是否指向正确的接口根路径。");
+        }
+
+        if (httpStatus == 429)
+        {
+            return new UpstreamFailureClassification(
+                "RATE_LIMITED",
+                "触发限流（429）",
+                "触发上游速率或并发限制（429）。",
+                "密钥本身通常有效，请稍后重新测试，或检查上游账号速率配额。");
+        }
+
+        if (httpStatus is >= 500)
+        {
+            return new UpstreamFailureClassification(
+                "UPSTREAM_ERROR",
+                $"上游异常（{httpStatus.Value}）",
+                $"上游服务端返回异常（HTTP {httpStatus.Value}）。",
+                "这是上游服务故障，请稍后重试。");
+        }
+
+        if (httpStatus is >= 400 and < 500)
+        {
+            return new UpstreamFailureClassification(
+                "BAD_REQUEST",
+                $"请求被拒（{httpStatus.Value}）",
+                forModelInvoke
+                    ? $"上游拒绝了该型号的测试请求参数或协议格式（HTTP {httpStatus.Value}）。"
+                    : $"上游拒绝了本次请求（HTTP {httpStatus.Value}）。",
+                forModelInvoke
+                    ? "请核对该型号配置的调用协议与能力类型是否与上游一致。"
+                    : "请核对上游连接地址与协议类型。");
+        }
+
+        return new UpstreamFailureClassification(
+            "UPSTREAM_REJECTED",
+            httpStatus.HasValue ? $"异常状态（{httpStatus.Value}）" : "调用未通过",
+            "上游返回了未通过的业务响应，详情已记入脱敏响应证据。",
+            "请稍后重新测试或到请求记录查看诊断信息。");
+    }
+
+    public static IReadOnlyList<AffectedModelCandidate> OrderCandidatesByUsage(
+        IEnumerable<AffectedModelCandidate> candidates)
+    {
+        return candidates
+            .OrderByDescending(x => Math.Max(0L, x.Calls7d))
+            .ThenBy(x => x.Priority)
+            .ThenBy(x => x.ModelName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(x => x.ModelId, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    public static RotationPlanDto BuildRotationPlan(IReadOnlyList<AffectedModelCandidate> enabledCandidates)
+    {
+        var ordered = OrderCandidatesByUsage(enabledCandidates);
+        var totalCalls = ordered.Sum(x => Math.Max(0L, x.Calls7d));
+        var topList = ordered.Take(KeyLoopConstants.TopScopeLimit).ToList();
+
+        return new RotationPlanDto
+        {
+            Top = BuildScopeEstimate(topList, totalCalls, isAll: false),
+            All = BuildScopeEstimate(ordered, totalCalls, isAll: true),
+        };
+    }
+
+    private static ScopeEstimateDto BuildScopeEstimate(
+        IReadOnlyList<AffectedModelCandidate> selected,
+        long totalAffectedCalls7d,
+        bool isAll)
+    {
+        if (selected.Count == 0)
+        {
+            return new ScopeEstimateDto
+            {
+                Count = 0,
+                CoveragePct = null,
+                EstSeconds = 0,
+                EstCostUsd = 0m,
+                ModelNames = new List<string>(),
+            };
+        }
+
+        double? coveragePct = null;
+        if (totalAffectedCalls7d > 0)
+        {
+            if (isAll)
+            {
+                coveragePct = 100.0;
+            }
+            else
+            {
+                var topCalls = selected.Sum(x => Math.Max(0L, x.Calls7d));
+                coveragePct = Math.Round(topCalls * 100.0 / totalAffectedCalls7d, 1, MidpointRounding.AwayFromZero);
+            }
+        }
+
+        var batches = Math.Ceiling(selected.Count / (double)KeyLoopConstants.RotationConcurrency);
+        var estSeconds = Math.Max(2, (int)Math.Ceiling(batches * 2.2));
+
+        decimal? totalCost = 0m;
+        foreach (var item in selected)
+        {
+            // 生图型号走零推理费用的模型权限探测，不触发高价出图；其余型号按最小探测计价
+            if (item.IsImageGen)
+            {
+                continue;
+            }
+            var single = EstimateSingleCallCostUsd(
+                item.InputPricePerMillion,
+                item.OutputPricePerMillion,
+                item.PricePerCall,
+                item.PriceCurrency,
+                estInputTokens: 16,
+                estOutputTokens: item.IsEmbedding ? 0 : 8);
+            if (single is null)
+            {
+                // 对于 embedding 型号可能只配了输入单价而没有输出单价
+                if (item.IsEmbedding
+                    && item.InputPricePerMillion is >= 0
+                    && string.Equals(PricingPolicy.NormalizeCurrency(item.PriceCurrency), PricingPolicy.BillingCurrency, StringComparison.Ordinal))
+                {
+                    single = Math.Round(16 * item.InputPricePerMillion.Value / 1_000_000m, 6);
+                }
+                else
+                {
+                    totalCost = null;
+                    break;
+                }
+            }
+            totalCost += single.Value;
+        }
+
+        if (totalCost is not null)
+        {
+            totalCost = Math.Round(totalCost.Value, 6, MidpointRounding.AwayFromZero);
+        }
+
+        return new ScopeEstimateDto
+        {
+            Count = selected.Count,
+            CoveragePct = coveragePct,
+            EstSeconds = estSeconds,
+            EstCostUsd = totalCost,
+            ModelNames = selected.Select(x => x.ModelName).ToList(),
+        };
+    }
+
+    public static string FormatCoverageSummary(string scope, int selectedCount, double? coveragePct)
+    {
+        if (selectedCount <= 0) return "当前无启用型号";
+        return scope switch
+        {
+            "top" when coveragePct.HasValue => $"近 7 天调用量前 {selectedCount} 的型号，占调用的 {Math.Round(coveragePct.Value)}%",
+            "top" => $"前 {selectedCount} 个启用型号（近 7 天暂无调用记录）",
+            "models" => $"指定的 {selectedCount} 个型号",
+            _ => $"全部 {selectedCount} 个启用型号",
+        };
+    }
+
+    public static decimal? EstimateSingleCallCostUsd(
+        decimal? inputPricePerMillion,
+        decimal? outputPricePerMillion,
+        decimal? pricePerCall,
+        string? currency,
+        int estInputTokens,
+        int estOutputTokens)
+    {
+        if (!PricingPolicy.IsBillable(inputPricePerMillion, outputPricePerMillion, pricePerCall, currency))
+            return null;
+
+        if (pricePerCall is not null)
+            return Math.Round(Math.Max(0m, pricePerCall.Value), 6, MidpointRounding.AwayFromZero);
+
+        var inTokens = Math.Max(0, estInputTokens);
+        var outTokens = Math.Max(0, estOutputTokens);
+        var usd = (inTokens * inputPricePerMillion!.Value + outTokens * outputPricePerMillion!.Value) / 1_000_000m;
+        return Math.Round(Math.Max(0m, usd), 6, MidpointRounding.AwayFromZero);
+    }
+
+    public static Dictionary<string, ModelPresetEstimateDto> BuildPresetEstimates(
+        decimal? inputPricePerMillion,
+        decimal? outputPricePerMillion,
+        decimal? pricePerCall,
+        string? currency)
+    {
+        var specs = new (string Key, int InTok, int OutTok)[]
+        {
+            ("minimal", 24, 16),
+            ("stream", 24, 120),
+            ("tools", 120, 60),
+            ("vision", 300, 80),
+            ("custom", 60, 160),
+        };
+
+        var dict = new Dictionary<string, ModelPresetEstimateDto>(StringComparer.Ordinal);
+        foreach (var (key, inTok, outTok) in specs)
+        {
+            dict[key] = new ModelPresetEstimateDto
+            {
+                Calls = 1,
+                CostUsd = EstimateSingleCallCostUsd(inputPricePerMillion, outputPricePerMillion, pricePerCall, currency, inTok, outTok),
+            };
+        }
+        return dict;
+    }
+
+    public static decimal? EstimateMonthlyProbeCostUsd(
+        decimal? inputPricePerMillion,
+        decimal? outputPricePerMillion,
+        decimal? pricePerCall,
+        string? currency,
+        int intervalMinutes = KeyLoopConstants.DefaultVerifyIntervalMinutes)
+    {
+        var single = EstimateSingleCallCostUsd(inputPricePerMillion, outputPricePerMillion, pricePerCall, currency, 16, 8);
+        if (single is null) return null;
+        var runsPerMonth = Math.Max(1, (30 * 24 * 60) / Math.Max(1, intervalMinutes));
+        return Math.Round(single.Value * runsPerMonth, 4, MidpointRounding.AwayFromZero);
+    }
+
+    public static (bool Supported, string? ErrorCode, string? ErrorMessage) ValidateModelPreset(
+        BsonDocument modelDoc,
+        string preset)
+    {
+        var normalizedPreset = (preset ?? "minimal").Trim().ToLowerInvariant();
+        if (normalizedPreset is not ("minimal" or "stream" or "tools" or "vision" or "custom"))
+        {
+            return (false, "INVALID_PRESET", "未知的测试预设，请选择最小探测、流式对话、工具调用、图像输入或自定义。");
+        }
+
+        var modelName = modelDoc.GetStringOrEmpty("ModelName");
+        var caps = ReadEnabledCapabilities(modelDoc);
+        var inferred = ProviderPresets.InferCapabilities(modelName);
+        var isImageGen = modelDoc.AsNullableBool("IsImageGen") == true
+            || caps.Contains("image_generation") || caps.Contains("generation") || caps.Contains("text_to_image")
+            || (caps.Count == 0 && inferred.Contains("image_generation"));
+        var isEmbedding = caps.Contains("embedding") || (caps.Count == 0 && inferred.Contains("embedding"));
+        var isRerank = caps.Contains("rerank") || (caps.Count == 0 && inferred.Contains("rerank"));
+        var isAsr = caps.Contains("asr") || (caps.Count == 0 && inferred.Contains("asr"));
+        var isTts = caps.Contains("tts") || (caps.Count == 0 && inferred.Contains("tts"));
+        var isVideoGen = caps.Contains("video_generation") || caps.Contains("video-gen") || (caps.Count == 0 && inferred.Contains("video_generation"));
+        var hasChatLike = caps.Contains("chat") || caps.Contains("code") || caps.Contains("intent") || caps.Contains("long-context") || caps.Contains("vision")
+            || modelDoc.AsNullableBool("IsMain") == true || modelDoc.AsNullableBool("IsIntent") == true || modelDoc.AsNullableBool("IsVision") == true;
+
+        if (isAsr || isTts || isVideoGen || isRerank)
+        {
+            return (false, "MODEL_TYPE_UNSUPPORTED", "该型号属于语音/视频/重排专用接口，不支持文本对话测试；请通过对应业务能力或供应方连通测试核验。");
+        }
+
+        if (isImageGen && !hasChatLike)
+        {
+            if (normalizedPreset is "tools" or "vision" or "stream")
+            {
+                return (false, "PRESET_UNSUPPORTED", "该型号为纯图片生成型号，不支持流式对话、工具调用或图像输入预设；请改选「最小探测」核验型号可用性。");
+            }
+            return (true, null, null);
+        }
+
+        if (isEmbedding && !hasChatLike)
+        {
+            if (normalizedPreset is "stream" or "tools" or "vision")
+            {
+                return (false, "PRESET_UNSUPPORTED", "向量嵌入型号不支持流式对话、工具调用或图像输入预设；请改选「最小探测」或「自定义」生成测试向量。");
+            }
+            return (true, null, null);
+        }
+
+        if (normalizedPreset == "vision")
+        {
+            var supportsVision = SupportsVisionInput(modelDoc, modelName, caps, inferred);
+            if (!supportsVision)
+            {
+                return (false, "VISION_UNSUPPORTED", "该型号未声明图片理解（视觉）能力，无法运行图像输入测试；请改选「最小探测」或先在模型能力中开启图片理解。");
+            }
+        }
+
+        return (true, null, null);
+    }
+
+    public static bool SupportsVisionInput(
+        BsonDocument modelDoc,
+        string modelName,
+        HashSet<string>? enabledCaps = null,
+        IReadOnlyList<string>? inferredCaps = null)
+    {
+        if (modelDoc.AsNullableBool("IsVision") == true) return true;
+        var caps = enabledCaps ?? ReadEnabledCapabilities(modelDoc);
+        if (caps.Contains("vision") || caps.Contains("multimodal") || caps.Contains("image_input"))
+            return true;
+
+        var inferred = inferredCaps ?? ProviderPresets.InferCapabilities(modelName);
+        if (inferred.Contains("vision"))
+            return true;
+
+        var lower = modelName.ToLowerInvariant();
+        if (lower.Contains("embed") || lower.Contains("whisper") || lower.Contains("tts") || lower.Contains("dall-e") || lower.Contains("rerank"))
+            return false;
+
+        // 主流原生多模态家族兜底
+        return lower.Contains("gpt-4o") || lower.Contains("gpt-4.1") || lower.Contains("gpt-5")
+            || lower.Contains("claude-3") || lower.Contains("claude-sonnet") || lower.Contains("claude-opus")
+            || lower.Contains("gemini-1.5") || lower.Contains("gemini-2") || lower.Contains("gemini-3")
+            || lower.Contains("-vl") || lower.Contains("vision") || lower.Contains("pixtral");
+    }
+
+    public static HashSet<string> ReadEnabledCapabilities(BsonDocument modelDoc)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!modelDoc.TryGetValue("Capabilities", out var cv) || !cv.IsBsonArray) return set;
+        foreach (var item in cv.AsBsonArray)
+        {
+            if (item.IsBsonDocument)
+            {
+                var d = item.AsBsonDocument;
+                if ((d.AsNullableBool("Value") ?? false) && d.AsNullableString("Type") is { Length: > 0 } t)
+                    set.Add(t.Trim());
+            }
+            else if (item.IsString && !string.IsNullOrWhiteSpace(item.AsString))
+            {
+                set.Add(item.AsString.Trim());
+            }
+        }
+        return set;
+    }
+
+    public static string? FormatRecentFailureAlert(long recentFailed1h, int? topStatusCode)
+    {
+        if (recentFailed1h < 3) return null;
+        return topStatusCode.HasValue
+            ? $"近 1 小时 {recentFailed1h} 次失败（{topStatusCode.Value}）"
+            : $"近 1 小时 {recentFailed1h} 次失败";
+    }
+
+    public static string SummarizeModelAudit(BsonDocument auditDoc, bool revealFingerprint)
+    {
+        var action = auditDoc.GetStringOrEmpty("Action");
+        var changes = auditDoc.TryGetValue("Changes", out var cv) && cv.IsBsonDocument ? cv.AsBsonDocument : new BsonDocument();
+
+        switch (action)
+        {
+            case "model.create":
+                return "创建并登记型号";
+            case "model.claim_to_gateway":
+                return "从 MAP 导入型号到网关配置";
+            case "model.set_enabled":
+            {
+                var toEnabled = TryReadToBool(changes, "enabled");
+                return toEnabled == false ? "停用型号" : toEnabled == true ? "启用型号" : "变更启用状态";
+            }
+            case "model.rotate_api_key":
+            case "model.bulk_rotate_api_key":
+            {
+                if (revealFingerprint)
+                {
+                    var (fromFp, toFp) = ReadFingerprintTransition(changes);
+                    if (!string.IsNullOrWhiteSpace(fromFp) && !string.IsNullOrWhiteSpace(toFp))
+                        return $"替换模型专属密钥（{fromFp} → {toFp}）";
+                    if (!string.IsNullOrWhiteSpace(toFp))
+                        return $"设置模型专属密钥（{toFp}）";
+                }
+                return "更新模型专属密钥";
+            }
+            case "model.delete_api_key":
+            {
+                if (revealFingerprint)
+                {
+                    var (fromFp, _) = ReadFingerprintTransition(changes);
+                    if (!string.IsNullOrWhiteSpace(fromFp))
+                        return $"清除模型专属密钥（{fromFp}），恢复继承供应方密钥";
+                }
+                return "清除模型专属密钥，恢复继承供应方密钥";
+            }
+            case "model.check_api_key":
+            {
+                var success = auditDoc.AsNullableBool("Success") ?? false;
+                if (revealFingerprint && changes.AsNullableString("candidateFingerprint") is { Length: > 0 } cfp)
+                    return success ? $"验证密钥通过（{cfp}）" : $"验证密钥未通过（{cfp}）";
+                return success ? "验证密钥通过" : "验证密钥未通过";
+            }
+            case "model.update_image_size_control":
+                return "更新生图尺寸控制方式";
+            case "model.capabilities.bulk_update":
+                return "批量更新型号能力";
+            case "model.probe.update":
+            {
+                var enabled = TryReadToBool(changes, "probeEnabled") ?? changes.AsNullableBool("enabled");
+                return enabled == true ? "开启定时健康探测" : "关闭定时健康探测";
+            }
+            case "model.update":
+            {
+                var parts = new List<string>();
+                if (changes.Contains("clearPricing") && changes.AsNullableBool("clearPricing") == true)
+                    parts.Add("清空价格");
+                else if (changes.Contains("inputPricePerMillion") || changes.Contains("outputPricePerMillion") || changes.Contains("pricePerCall") || changes.Contains("priceCurrency"))
+                    parts.Add("更新价格");
+                if (changes.Contains("name")) parts.Add("修改显示名");
+                if (changes.Contains("protocol")) parts.Add("修改调用协议");
+                if (changes.Contains("maxTokens") || changes.Contains("clearMaxTokens")) parts.Add("调整最大输出限制");
+                if (changes.Contains("remark")) parts.Add("更新备注");
+                return parts.Count > 0 ? string.Join("、", parts) : "更新型号配置";
+            }
+            case "model.delete":
+                return "删除型号";
+            default:
+                return action.StartsWith("model.", StringComparison.OrdinalIgnoreCase)
+                    ? $"执行型号操作（{action["model.".Length..]}）"
+                    : $"配置变更（{action}）";
+        }
+    }
+
+    public static (string? From, string? To) ReadFingerprintTransition(BsonDocument changes)
+    {
+        if (changes.TryGetValue("keyFingerprint", out var kfp))
+        {
+            if (kfp.IsBsonDocument)
+            {
+                var d = kfp.AsBsonDocument;
+                return (d.AsNullableString("from"), d.AsNullableString("to"));
+            }
+            if (kfp.IsString)
+            {
+                return (null, kfp.AsString);
+            }
+        }
+        return (changes.AsNullableString("previousFingerprint"), changes.AsNullableString("fingerprint"));
+    }
+
+    private static bool? TryReadToBool(BsonDocument changes, string field)
+    {
+        if (!changes.TryGetValue(field, out var val)) return null;
+        if (val.IsBoolean) return val.AsBoolean;
+        if (val.IsBsonDocument) return val.AsBsonDocument.AsNullableBool("to");
+        return null;
+    }
+}

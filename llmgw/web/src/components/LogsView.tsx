@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { History, RefreshCw, ChartNoAxesCombined, Search, SlidersHorizontal, ScanSearch } from 'lucide-react';
+import { History, RefreshCw, ChartNoAxesCombined, Search, SlidersHorizontal, ScanSearch, X } from 'lucide-react';
 import { getLogs, getLogsMeta, getLogsSessions, getLogsSummary, getLogsTimeseries } from '@/lib/api';
 import type { LlmLogListItem, LogsSummaryData, SessionItem, TimeseriesPoint } from '@/lib/types';
 import { Button, Card, Chip, SectionLoader, Spinner, TabBar } from './ui';
@@ -47,6 +47,7 @@ import {
   userLabel,
   deriveLifecycle,
   getProtocolMeta,
+  requestPurposeLabel,
 } from '@/lib/logsHelpers';
 
 const PAGE_SIZE = 30;
@@ -488,6 +489,8 @@ export function LogsView() {
   const setFilterEnvironment = (value: string) => updateQuery('environment', value);
   const filterPlatformId = query.get('platformId') || '';
   const setFilterPlatformId = (value: string) => updateQuery('platformId', value);
+  const filterPurpose = query.get('purpose') || '';
+  const setFilterPurpose = (value: string) => updateQuery('purpose', value);
   const [requestIdDraft, setRequestIdDraft] = useState(filterRequestId);
   useEffect(() => setRequestIdDraft(filterRequestId), [filterRequestId]);
   const groupTasks = query.get('group') !== 'none';
@@ -612,8 +615,9 @@ export function LogsView() {
       clientCode: filterClientCode || undefined,
       environment: filterEnvironment || undefined,
       platformId: filterPlatformId.trim() || undefined,
+      purpose: filterPurpose.trim() || undefined,
     }),
-    [range.from, range.to, subtab, filterModel, filterStatus, filterProvider, filterAppCaller, filterTransport, filterRequestType, filterOperation, filterSourceSystem, filterIngressProtocol, filterModelPolicy, filterReleaseCommit, filterRunId, filterRequestId, filterSessionId, filterModelPoolId, filterServiceKeyId, filterClientCode, filterEnvironment, filterPlatformId],
+    [range.from, range.to, subtab, filterModel, filterStatus, filterProvider, filterAppCaller, filterTransport, filterRequestType, filterOperation, filterSourceSystem, filterIngressProtocol, filterModelPolicy, filterReleaseCommit, filterRunId, filterRequestId, filterSessionId, filterModelPoolId, filterServiceKeyId, filterClientCode, filterEnvironment, filterPlatformId, filterPurpose],
   );
   const listContext: LogTaskContext = {
     source: 'logs',
@@ -934,9 +938,11 @@ export function LogsView() {
       case 'app': {
         const code = it.appCallerCode?.trim();
         const name = appDisplayName(it);
-        const title = [name, name !== code && code, it.clientCode && `调用身份：${it.clientCode}`, it.environment].filter(Boolean).join(' · ');
+        const purposeText = requestPurposeLabel(it.requestPurpose);
+        const purposeNode = purposeText ? <span className="lg-log-purpose-tag" data-purpose={it.requestPurpose || undefined}>{purposeText}</span> : null;
+        const title = [name, purposeText, name !== code && code, it.clientCode && `调用身份：${it.clientCode}`, it.environment].filter(Boolean).join(' · ');
         if (!code) {
-          return <span className="lg-log-entity" title={title}><AppEntityIcon app={name} sourceSystem={it.sourceSystem} /><span className="lg-truncate">{name}</span></span>;
+          return <span className="lg-log-entity" title={title}><AppEntityIcon app={name} sourceSystem={it.sourceSystem} /><span className="lg-truncate">{name}</span>{purposeNode}</span>;
         }
         return (
           <LogEntityHoverCard
@@ -952,6 +958,7 @@ export function LogsView() {
             <span className="lg-log-entity" title={title}>
               <AppEntityIcon app={name} sourceSystem={it.sourceSystem} />
               <span className="lg-truncate">{name}</span>
+              {purposeNode}
             </span>
           </LogEntityHoverCard>
         );
@@ -1017,7 +1024,13 @@ export function LogsView() {
         return <LogRowTime item={it} withResult={isNarrowViewport} />;
       case 'operation': {
         const operation = getOperationMeta(it.operation);
-        return <Chip label={operation.label} color={operation.color} bg={operation.bg} />;
+        const purposeText = requestPurposeLabel(it.requestPurpose);
+        return (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+            <Chip label={operation.label} color={operation.color} bg={operation.bg} />
+            {purposeText ? <span className="lg-log-purpose-tag" data-purpose={it.requestPurpose || undefined}>{purposeText}</span> : null}
+          </span>
+        );
       }
       case 'model':
         return (
@@ -1186,6 +1199,7 @@ export function LogsView() {
     filterClientCode,
     filterEnvironment,
     filterPlatformId.trim(),
+    filterPurpose.trim(),
   ].filter(Boolean).length;
   const closeFilters = (panel: HTMLDetailsElement | null) => {
     setRequestIdDraft(filterRequestId);
@@ -1266,6 +1280,17 @@ export function LogsView() {
             ))}
           </div>
         )}
+        {filterPurpose ? (
+          <button
+            type="button"
+            className="lg-log-purpose-clear"
+            aria-label={`清除用途筛选：${requestPurposeLabel(filterPurpose) ?? filterPurpose}`}
+            onClick={() => setFilterPurpose('')}
+          >
+            <span>用途：{requestPurposeLabel(filterPurpose) ?? filterPurpose}</span>
+            <X size={13} aria-hidden="true" />
+          </button>
+        ) : null}
         <div className="lg-log-page-actions">
           <Button variant="ghost" size="sm" aria-label="刷新日志" title="刷新日志" onClick={refresh} disabled={loading || sessLoading}>
             {loading || sessLoading ? <Spinner size={15} /> : <RefreshCw size={15} />}
@@ -1354,6 +1379,11 @@ export function LogsView() {
               <select aria-label="请求类型" value={filterRequestType} onChange={(event) => setFilterRequestType(event.target.value)}>
                 <option value="">全部请求类型</option>
                 {meta.requestTypes.map((value) => <option key={value} value={value}>{value}</option>)}
+              </select>
+              <select aria-label="请求用途" value={filterPurpose} onChange={(event) => setFilterPurpose(event.target.value)}>
+                {[['', '全部用途'], ['key-verification', '密钥验证'], ['model-test', '型号测试']].map(([val, label]) => (
+                  <option key={val} value={val}>{label}</option>
+                ))}
               </select>
               {subtab === 'upstream' ? (
                 <select aria-label="操作类型" value={filterOperation} onChange={(event) => setFilterOperation(event.target.value)}>

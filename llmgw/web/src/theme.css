@@ -4,7 +4,9 @@
 :root {
   --font-sans: 'Plus Jakarta Sans Variable', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei',
     -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* 等宽字体给出 Windows 上真实存在的字体：只写 ui-monospace 时 Chrome 会退到系统默认等宽（中文 Windows 上是新宋体），
+     型号标识、密钥指纹和 requestId 会变成衬线宋体，和正文混排显得「脏」。 */
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, 'Cascadia Mono', Consolas, 'Liberation Mono', monospace;
 
   /* ── 字体阶梯（SSOT）────────────────────────────────────────────────
      基准 = 「请求记录」页：那一屏的字号是精心排过的，其余页面一律对齐它，

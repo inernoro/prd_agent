@@ -3424,7 +3424,7 @@ public class GatewayDataDomainGuardTests
         Assert.Contains("canWrite && p.authority === 'llm_gateway'", platforms);
         Assert.DoesNotContain("Provider 接口预览", platforms);
         Assert.DoesNotContain("查看接口", platforms);
-        Assert.Contains("查看 Provider", models);
+        Assert.Contains("查看供应方", models);
         // appCaller 页那个「预览模型池」抽屉随模型池路由一起退役了（2026-09-16）。
         // 它展示的池健康、成员顺位、选择策略都已不再决定这个 appCaller 走哪个上游，
         // 留着就是指着一条走不到的路（degradation-must-alarm 的反面：不是不响铃，是响错铃）。

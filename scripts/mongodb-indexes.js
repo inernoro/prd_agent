@@ -2111,6 +2111,58 @@ if (gatewayCollectionInfos.length === 0 && !gatewayDbDeclared) {
     { name: "ttl_llmgw_consumption_retry", expireAfterSeconds: 0 }
   )
   // end collection: llmgw_consumption_retries
+
+  // collection: llmgw_key_rotation_tests
+  // 上游密钥替换后自动测试任务（30 天 TTL + 租户查询与多实例租约领取）。启动期不建索引。
+  ensureCatalogIndex("llmgw_key_rotation_tests",
+    { "ExpiresAt": 1 },
+    { name: "ttl_llmgw_key_rotation_tests", expireAfterSeconds: 0 }
+  )
+  ensureCatalogIndex("llmgw_key_rotation_tests",
+    { "TenantId": 1, "TargetType": 1, "TargetId": 1, "StartedAt": -1 },
+    { name: "idx_llmgw_key_rotation_tests_target_started" }
+  )
+  ensureCatalogIndex("llmgw_key_rotation_tests",
+    { "Status": 1, "LeaseUntil": 1, "StartedAt": 1 },
+    { name: "idx_llmgw_key_rotation_tests_worker" }
+  )
+  // end collection: llmgw_key_rotation_tests
+
+  // collection: llmgw_upstream_call_evidence
+  // 第三方上游调用脱敏响应证据（30 天 TTL + correlationId / requestId 追溯查询）。
+  ensureCatalogIndex("llmgw_upstream_call_evidence",
+    { "ExpiresAt": 1 },
+    { name: "ttl_llmgw_upstream_call_evidence", expireAfterSeconds: 0 }
+  )
+  ensureCatalogIndex("llmgw_upstream_call_evidence",
+    { "TenantId": 1, "CorrelationId": 1, "CreatedAt": -1 },
+    { name: "idx_llmgw_upstream_evidence_tenant_corr" }
+  )
+  ensureCatalogIndex("llmgw_upstream_call_evidence",
+    { "TenantId": 1, "RequestId": 1, "CreatedAt": -1 },
+    { name: "idx_llmgw_upstream_evidence_tenant_req" }
+  )
+  // end collection: llmgw_upstream_call_evidence
+
+  // collection: llmgw_model_tests
+  // 型号测试与定时探测记录（30 天 TTL + 按型号查询最新 30 条历史）。
+  ensureCatalogIndex("llmgw_model_tests",
+    { "ExpiresAt": 1 },
+    { name: "ttl_llmgw_model_tests", expireAfterSeconds: 0 }
+  )
+  ensureCatalogIndex("llmgw_model_tests",
+    { "TenantId": 1, "ModelId": 1, "CreatedAt": -1 },
+    { name: "idx_llmgw_model_tests_tenant_model_created" }
+  )
+  // end collection: llmgw_model_tests
+
+  // collection: llmgw_key_loop_alerts
+  // 定时鉴权与型号探测连续失败告警记录。
+  ensureCatalogIndex("llmgw_key_loop_alerts",
+    { "TenantId": 1, "TargetType": 1, "TargetId": 1, "Status": 1, "CreatedAt": -1 },
+    { name: "idx_llmgw_key_loop_alerts_target_status" }
+  )
+  // end collection: llmgw_key_loop_alerts
 }
 
 

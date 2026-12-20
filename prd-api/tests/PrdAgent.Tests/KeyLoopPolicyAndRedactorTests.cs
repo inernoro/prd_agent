@@ -1,0 +1,325 @@
+using System.Text;
+using Microsoft.Extensions.Configuration;
+using MongoDB.Bson;
+using PrdAgent.LlmGw.KeyLoop;
+using PrdAgent.LlmGw.Security;
+using Xunit;
+
+namespace PrdAgent.Tests;
+
+public sealed class KeyLoopPolicyAndRedactorTests
+{
+    [Fact]
+    public void Redactor_RedactsUrlQuerySecretsAndKeepsSafeParameters()
+    {
+        const string candidateKey = "AIzaSyD9TestCandidateSecretKey123456789";
+        var rawUrl = $"https://generativelanguage.googleapis.com/v1beta/models?key={candidateKey}&pageSize=100&customParam={candidateKey}&alt=sse";
+
+        var redacted = UpstreamEvidenceRedactor.RedactUrl(rawUrl, candidateKey);
+
+        Assert.DoesNotContain(candidateKey, redacted, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("key=[REDACTED]", redacted, StringComparison.Ordinal);
+        Assert.Contains("customParam=[REDACTED]", redacted, StringComparison.Ordinal);
+        Assert.Contains("pageSize=100", redacted, StringComparison.Ordinal);
+        Assert.Contains("alt=sse", redacted, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Redactor_FiltersHeadersByAllowlistAndScrubsLeakedSecrets()
+    {
+        const string secret = "sk-proj-SuperSecretKeyValue9876543210";
+        var responseHeaders = new Dictionary<string, IEnumerable<string>>
+        {
+            ["x-request-id"] = ["req_abc123"],
+            ["Set-Cookie"] = [$"session={secret}; HttpOnly"],
+            ["Authorization"] = [$"Bearer {secret}"],
+            ["x-custom-token"] = [secret],
+            ["retry-after"] = ["15"],
+            ["server"] = [$"gw-edge ({secret})"],
+        };
+        var contentHeaders = new Dictionary<string, IEnumerable<string>>
+        {
+            ["Content-Type"] = ["application/json; charset=utf-8"],
+        };
+
+        var safeHeaders = UpstreamEvidenceRedactor.RedactHeaders(responseHeaders, contentHeaders, secret);
+
+        Assert.Equal("req_abc123", safeHeaders["x-request-id"]);
+        Assert.Equal("15", safeHeaders["retry-after"]);
+        Assert.Equal("application/json; charset=utf-8", safeHeaders["content-type"]);
+        Assert.False(safeHeaders.ContainsKey("set-cookie"));
+        Assert.False(safeHeaders.ContainsKey("authorization"));
+        Assert.False(safeHeaders.ContainsKey("x-custom-token"));
+        Assert.DoesNotContain(secret, safeHeaders["server"], StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Redactor_ScrubsNestedJsonSecretsAndDistinguishesFieldStates()
+    {
+        const string activeKey = "sk-live-0123456789abcdefSECRETKEY9988";
+        var payload = $$"""
+        {
+          "error": {
+            "message": "Incorrect API key provided: {{activeKey}}. Contact ops@example.com or Bearer sk-othersecret99999999.",
+            "type": "invalid_request_error",
+            "code": "   ",
+            "api_key": "{{activeKey}}",
+            "nested": [
+              {
+                "accessToken": "tok_nested_secret_value",
+                "x-goog-api-key": "AIzaSyNestedGoogleKey1234567890",
+                "detail": "safe-diagnostic"
+              }
+            ]
+          },
+          "choices": "not-an-array",
+          "usage": null,
+          "id": ""
+        }
+        """;
+
+        var snap = UpstreamEvidenceRedactor.BuildResponseSnapshot(
+            Encoding.UTF8.GetBytes(payload),
+            "application/json",
+            activeKey,
+            expectedOperation: "invoke");
+
+        Assert.True(snap.ParseSucceeded);
+        Assert.NotNull(snap.BodySnapshot);
+        Assert.DoesNotContain(activeKey, snap.BodySnapshot!, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("sk-othersecret99999999", snap.BodySnapshot!, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("tok_nested_secret_value", snap.BodySnapshot!, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("AIzaSyNestedGoogleKey1234567890", snap.BodySnapshot!, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("ops@example.com", snap.BodySnapshot!, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("safe-diagnostic", snap.BodySnapshot!, StringComparison.Ordinal);
+
+        Assert.NotNull(snap.RedactedUpstreamReason);
+        Assert.DoesNotContain(activeKey, snap.RedactedUpstreamReason!, StringComparison.OrdinalIgnoreCase);
+
+        // 验证关键字段状态严格区分 missing / null / empty / whitespace / wrong-type / present
+        Assert.Equal("present:string(len=21)", snap.FieldStates["error.type"]);
+        Assert.Equal("whitespace", snap.FieldStates["error.code"]);
+        Assert.Equal("wrong-type:string(len=12)", snap.FieldStates["choices"]);
+        Assert.Equal("null", snap.FieldStates["usage"]);
+        Assert.Equal("empty", snap.FieldStates["id"]);
+        Assert.Equal("missing", snap.FieldStates["candidates"]);
+    }
+
+    [Fact]
+    public void Redactor_HandlesNonJsonHtmlGatewayResponseSafely()
+    {
+        const string activeKey = "sk-html-leaked-secret-1234567890";
+        var html = $"<html><body><h1>502 Bad Gateway</h1><p>Key={activeKey}</p></body></html>";
+
+        var snap = UpstreamEvidenceRedactor.BuildResponseSnapshot(
+            Encoding.UTF8.GetBytes(html),
+            "text/html",
+            activeKey,
+            expectedOperation: "models");
+
+        Assert.False(snap.ParseSucceeded);
+        Assert.Equal("non-json-text", snap.FieldStates["$root"]);
+        Assert.Equal("missing", snap.FieldStates["data"]);
+        Assert.DoesNotContain(activeKey, snap.BodySnapshot ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData(null, null, null, null, "timeout", false, "TIMEOUT")]
+    [InlineData(null, null, null, null, "connection", false, "NETWORK")]
+    [InlineData(200, null, null, null, "bad-shape", false, "BAD_PAYLOAD_SHAPE")]
+    [InlineData(407, null, null, "Proxy Authentication Required", null, false, "PROXY_AUTH_REQUIRED")]
+    [InlineData(401, "invalid_api_key", "authentication_error", "Incorrect API key", null, false, "UNAUTHORIZED")]
+    [InlineData(402, null, null, "Payment Required", null, false, "QUOTA_EXHAUSTED")]
+    [InlineData(429, "insufficient_quota", "insufficient_quota", "You exceeded your current quota", null, true, "QUOTA_EXHAUSTED")]
+    [InlineData(429, "rate_limit_exceeded", "requests", "Too many requests", null, true, "RATE_LIMITED")]
+    [InlineData(403, "permission_denied", null, "Forbidden", null, false, "FORBIDDEN")]
+    [InlineData(404, null, null, "Not Found", null, false, "NOT_FOUND")]
+    [InlineData(404, "model_not_found", null, "The model does not exist", null, true, "MODEL_NOT_FOUND")]
+    [InlineData(503, null, null, "Service Unavailable", null, true, "UPSTREAM_ERROR")]
+    public void ClassifyUpstreamFailure_MapsEachFailureScenarioAccurately(
+        int? status,
+        string? code,
+        string? type,
+        string? message,
+        string? stage,
+        bool forModelInvoke,
+        string expectedKind)
+    {
+        var classified = KeyLoopPolicy.ClassifyUpstreamFailure(status, code, type, message, stage, forModelInvoke);
+
+        Assert.Equal(expectedKind, classified.FailureKind);
+        Assert.False(string.IsNullOrWhiteSpace(classified.ShortText));
+        Assert.False(string.IsNullOrWhiteSpace(classified.Reason));
+        Assert.False(string.IsNullOrWhiteSpace(classified.Next));
+    }
+
+    [Fact]
+    public void BuildRotationPlan_SelectsTop10By7dCallsAndComputesCoveragePct()
+    {
+        // 构造 12 个启用型号：前 10 个各 90 次调用（共 900），后 2 个各 50 次调用（共 100），总计 1000 次
+        var candidates = new List<AffectedModelCandidate>();
+        for (var i = 1; i <= 10; i++)
+        {
+            candidates.Add(new AffectedModelCandidate(
+                ModelId: $"m-{i:D2}",
+                ModelName: $"gpt-model-{i:D2}",
+                DisplayName: $"Model {i}",
+                Priority: i,
+                Calls7d: 100 - i, // 99..90，均值 94.5，合计 945
+                InputPricePerMillion: 1.0m,
+                OutputPricePerMillion: 2.0m,
+                PricePerCall: null,
+                PriceCurrency: "USD"));
+        }
+        candidates.Add(new AffectedModelCandidate("m-11", "gpt-model-11", "Model 11", 11, 30, 1.0m, 2.0m, null, "USD"));
+        candidates.Add(new AffectedModelCandidate("m-12", "gpt-model-12", "Model 12", 12, 25, 1.0m, 2.0m, null, "USD"));
+
+        // 打乱输入顺序，验证排序确定性
+        candidates.Reverse();
+
+        var plan = KeyLoopPolicy.BuildRotationPlan(candidates);
+
+        Assert.Equal(10, plan.Top.Count);
+        Assert.Equal(12, plan.All.Count);
+        Assert.Equal("gpt-model-01", plan.Top.ModelNames[0]);
+        Assert.Equal("gpt-model-10", plan.Top.ModelNames[9]);
+        Assert.DoesNotContain("gpt-model-11", plan.Top.ModelNames);
+        Assert.DoesNotContain("gpt-model-12", plan.Top.ModelNames);
+
+        // 945 / (945 + 30 + 25) = 94.5%
+        Assert.Equal(94.5, plan.Top.CoveragePct);
+        Assert.Equal(100.0, plan.All.CoveragePct);
+        Assert.NotNull(plan.Top.EstCostUsd);
+        Assert.NotNull(plan.All.EstCostUsd);
+        Assert.True(plan.All.EstCostUsd >= plan.Top.EstCostUsd);
+        Assert.Equal("近 7 天调用量前 10 的型号，占调用的 94%",
+            KeyLoopPolicy.FormatCoverageSummary("top", plan.Top.Count, plan.Top.CoveragePct));
+    }
+
+    [Fact]
+    public void BuildRotationPlan_ReturnsNullCoverageWhenZeroCallsInLast7Days()
+    {
+        var candidates = new List<AffectedModelCandidate>
+        {
+            new("m-b", "claude-sonnet", null, Priority: 2, Calls7d: 0, 3m, 15m, null, "USD"),
+            new("m-a", "claude-haiku", null, Priority: 1, Calls7d: 0, 0.8m, 4m, null, "USD"),
+        };
+
+        var plan = KeyLoopPolicy.BuildRotationPlan(candidates);
+
+        Assert.Equal(2, plan.Top.Count);
+        Assert.Null(plan.Top.CoveragePct);
+        Assert.Null(plan.All.CoveragePct);
+        // 0 调用量时按 Priority 升序破平
+        Assert.Equal("claude-haiku", plan.Top.ModelNames[0]);
+        Assert.Equal("前 2 个启用型号（近 7 天暂无调用记录）",
+            KeyLoopPolicy.FormatCoverageSummary("top", plan.Top.Count, plan.Top.CoveragePct));
+    }
+
+    [Fact]
+    public void CostEstimation_NeverFakesZeroCostWhenPricingMissingOrNonUsd()
+    {
+        // USD 输入输出单价齐全：24 in * $2.5/1M + 16 out * $10/1M = 0.00006 + 0.00016 = 0.000220
+        var tokenCost = KeyLoopPolicy.EstimateSingleCallCostUsd(2.5m, 10m, null, "USD", 24, 16);
+        Assert.Equal(0.00022m, tokenCost);
+
+        // 按次计费 USD
+        var perCallCost = KeyLoopPolicy.EstimateSingleCallCostUsd(null, null, 0.04m, "usd", 24, 16);
+        Assert.Equal(0.04m, perCallCost);
+
+        // 缺输出单价 -> null
+        Assert.Null(KeyLoopPolicy.EstimateSingleCallCostUsd(2.5m, null, null, "USD", 24, 16));
+
+        // 非 USD 币种 -> null（不冒充 0 美元）
+        Assert.Null(KeyLoopPolicy.EstimateSingleCallCostUsd(2.5m, 10m, null, "CNY", 24, 16));
+        Assert.Null(KeyLoopPolicy.EstimateMonthlyProbeCostUsd(2.5m, 10m, null, "CNY", 30));
+
+        // 5 档预设齐全 + 30 分钟月度探测费用（每月 1440 次）
+        var presets = KeyLoopPolicy.BuildPresetEstimates(2.5m, 10m, null, "USD");
+        Assert.Equal(new[] { "custom", "minimal", "stream", "tools", "vision" }, presets.Keys.OrderBy(x => x).ToArray());
+        Assert.All(presets.Values, p => Assert.NotNull(p.CostUsd));
+
+        var monthly = KeyLoopPolicy.EstimateMonthlyProbeCostUsd(2.5m, 10m, null, "USD", 30);
+        // 单次 16*2.5/1M + 8*10/1M = 0.00012 USD * 1440 = 0.1728 USD
+        Assert.Equal(0.1728m, monthly);
+    }
+
+    [Fact]
+    public void FingerprintVisibility_NeverLeaksPlaintextOrExposesToReadOnlyRole()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ApiKeyCrypto:Secret"] = "unit-test-crypto-secret-key-32bytes!",
+            })
+            .Build();
+
+        foreach (var rawKey in new[] { "abcd", "shortkey", "sk-proj-1234567890abcdefghijklmnop" })
+        {
+            var fp = KeyLoopPolicy.ComputeSafeFingerprint(rawKey);
+            Assert.NotNull(fp);
+            Assert.NotEqual(rawKey, fp);
+            Assert.True(fp!.Contains('…') || fp.Contains('·'), $"指纹应当经过掩码打码，实际返回：{fp}");
+
+            var encrypted = GwApiKeyCrypto.Encrypt(rawKey, config);
+            var (statusHidden, fpHidden) = KeyLoopPolicy.InspectEncryptedKey(encrypted, config, revealFingerprint: false);
+            Assert.Equal("ok", statusHidden);
+            Assert.Null(fpHidden);
+
+            var (statusShown, fpShown) = KeyLoopPolicy.InspectEncryptedKey(encrypted, config, revealFingerprint: true);
+            Assert.Equal("ok", statusShown);
+            Assert.Equal(fp, fpShown);
+        }
+
+        var auditDoc = new BsonDocument
+        {
+            { "Action", "model.rotate_api_key" },
+            { "Success", true },
+            { "Changes", new BsonDocument
+                {
+                    { "keyFingerprint", new BsonDocument { { "from", "sk-old…1111" }, { "to", "sk-new…2222" } } },
+                }
+            },
+        };
+
+        var summaryReadOnly = KeyLoopPolicy.SummarizeModelAudit(auditDoc, revealFingerprint: false);
+        Assert.DoesNotContain("sk-old", summaryReadOnly, StringComparison.Ordinal);
+        Assert.DoesNotContain("sk-new", summaryReadOnly, StringComparison.Ordinal);
+
+        var summaryWriter = KeyLoopPolicy.SummarizeModelAudit(auditDoc, revealFingerprint: true);
+        Assert.Contains("sk-old…1111", summaryWriter, StringComparison.Ordinal);
+        Assert.Contains("sk-new…2222", summaryWriter, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ValidateModelPreset_RejectsVisionWhenModelHasNoVisionCapability()
+    {
+        var textOnlyModel = new BsonDocument
+        {
+            { "ModelName", "deepseek-chat" },
+            { "IsVision", false },
+            { "Capabilities", new BsonArray
+                {
+                    new BsonDocument { { "Type", "chat" }, { "Value", true } },
+                }
+            },
+        };
+
+        var (supportedVision, codeVision, msgVision) = KeyLoopPolicy.ValidateModelPreset(textOnlyModel, "vision");
+        Assert.False(supportedVision);
+        Assert.Equal("VISION_UNSUPPORTED", codeVision);
+        Assert.False(string.IsNullOrWhiteSpace(msgVision));
+
+        var (supportedMinimal, codeMinimal, _) = KeyLoopPolicy.ValidateModelPreset(textOnlyModel, "minimal");
+        Assert.True(supportedMinimal);
+        Assert.Null(codeMinimal);
+
+        var visionModel = new BsonDocument
+        {
+            { "ModelName", "custom-multimodal-v1" },
+            { "IsVision", true },
+        };
+        var (supportedOnVisionModel, _, _) = KeyLoopPolicy.ValidateModelPreset(visionModel, "vision");
+        Assert.True(supportedOnVisionModel);
+    }
+}
