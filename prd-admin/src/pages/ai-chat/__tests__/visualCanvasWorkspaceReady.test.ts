@@ -470,6 +470,45 @@ describe('提交、草稿与既有上传保护', () => {
     expect(sendText).toHaveBeenCalledWith('按原图编辑', expect.objectContaining({ inlineImage, selectedKeysOverride: ['card'] }));
     expect(consume).toHaveBeenCalledTimes(1);
   });
+  it('首页提示词引用失效时只回填草稿，切换视图不能再自动发起生成', async () => {
+    const h = setup();
+    run(boot, h.context);
+    await h.restore();
+    const focus = vi.fn();
+    const insertText = vi.fn();
+    const consume = vi.fn();
+    Object.assign(h.context, {
+      initialPrompt: { text: '请参考 @img999' }, initialPromptHandledRef: { current: false },
+      transfer: { consume }, modelsLoading: false, uploadingReference: false, pendingUploads: { current: 0 },
+      richComposerRef: { current: { focus, insertText } }, setInitialPrompt: vi.fn(),
+      requestAnimationFrame: (frame: () => void) => frame(),
+      resolveImageRefs: () => ({ ok: false, errors: ['参考图已移除'] }),
+      sendText: (text: string) => run(callback('sendText'), h.context, text),
+    });
+    run(effect('sendText(initialPrompt.text'), h.context);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(h.context.pendingJobsRef.current).toHaveLength(0);
+    expect(insertText).toHaveBeenCalledWith('请参考 @img999');
+    expect(focus.mock.invocationCallOrder[0]).toBeLessThan(insertText.mock.invocationCallOrder[0]);
+    expect(consume).toHaveBeenCalledTimes(1);
+    expect(insertText.mock.invocationCallOrder[0]).toBeLessThan(consume.mock.invocationCallOrder[0]);
+  });
+  it('首次自动保存前主动删除已上传图片，仅清除被删原件的恢复记录', async () => {
+    const h = setup();
+    run(boot, h.context);
+    await h.restore();
+    const id = h.context.workspaceId;
+    const image = { key: 'just-added', assetId: 'delete-me', src: '/one.png' };
+    h.context.setCanvas([image]);
+    persistence.recordCanvasUpload(id, image.assetId);
+    persistence.recordCanvasUpload(id, 'still-uploading');
+    h.context.deleteVisualAgentWorkspaceAsset = vi.fn(async () => ({ success: true }));
+    await run(callback('confirmAndDeleteSelectedKeys'), h.context, [image.key]);
+    expect(h.context.deleteVisualAgentWorkspaceAsset).toHaveBeenCalledWith({ id, assetId: image.assetId });
+    expect(h.saves[0].elements).toEqual([]);
+    expect(persistence.pendingCanvasUploadIds(id)).toEqual(['still-uploading']);
+    persistence.confirmCanvasUploads(id, [{ assetId: 'still-uploading' }]);
+  });
   it('两次连续选图只同时上传一个原件，失败不打乱顺序，相同文件仍可重复添加', async () => {
     const h = setup();
     run(boot, h.context);

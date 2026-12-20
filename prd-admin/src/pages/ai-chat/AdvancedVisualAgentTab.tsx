@@ -3282,6 +3282,8 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
           await reloadWorkspace();
           return;
         }
+        // 刚上传就删除时，后续快照不会再含有这些 ID。只清除本次已确认删除的记录。
+        confirmCanvasUploads(workspaceId, snapshot);
       }
 
       // 资产删除成功后立即持久化同一份删除后快照，不依赖 debounce 的时序。这样接口成功、
@@ -5759,10 +5761,11 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
       }).then(accepted => {
         if (!accepted) {
           setInitialPrompt(null);
+          richComposerRef.current?.focus();
           richComposerRef.current?.insertText(initialPrompt.text);
           if (initialPrompt.size) setComposerSize(initialPrompt.size);
-          return;
         }
+        // 入队或退回草稿都结束本次自动提交，切换编辑器不能绕过引用校验再发一次。
         initialPromptHandledRef.current = true;
         transfer?.consume();
       });
