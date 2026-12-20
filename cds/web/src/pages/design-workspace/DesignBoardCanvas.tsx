@@ -482,7 +482,7 @@ function resolveBoardNoteById(board: DesignBoardEntry, noteId?: string): DesignB
 }
 
 const BOARD_HINT = '可直接点击画面内部按钮交互 · 支持键盘方向键切帧 · Esc 退出回 2D 画板';
-const MIN_CANVAS_ZOOM = 0.12;
+const MIN_CANVAS_ZOOM = 0.05;
 const MAX_CANVAS_ZOOM = 2;
 
 function computeAdaptiveGridStep(z: number): number {
@@ -1432,10 +1432,11 @@ export function DesignBoardCanvas({
       let maxY = -Infinity;
       const frameFooterH = embedMode ? 40 : 74;
       for (const f of frames) {
+        const headerOffset = f.width >= 720 ? 236 : 168;
         minX = Math.min(minX, f.x);
         minY = Math.min(minY, f.y);
         maxX = Math.max(maxX, f.x + f.width);
-        maxY = Math.max(maxY, f.y + f.height + frameFooterH);
+        maxY = Math.max(maxY, f.y + headerOffset + f.height + frameFooterH);
       }
       if (notesVisibleRef.current) {
         for (const n of notes ?? []) {
@@ -4563,7 +4564,7 @@ export function DesignBoardCanvas({
                 marquee === null);
             const cleanTitle = cleanFrameDisplayTitle(frame.code, frame.title);
             const frameTweaks = tweaksByFrame[frame.id] ?? [];
-            const maxHs = Math.max(3.4, Math.min(9.2, Number((frame.width / 120).toFixed(2))));
+            const maxHs = Math.max(4.6, Math.min(9.2, Number((frame.width / 120).toFixed(2))));
             const maxHbs = frame.width >= 720 ? 3.8 : 2.2;
 
             return (
