@@ -15,10 +15,10 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
     stdin: { resolveDir: path.resolve('web'), loader: 'tsx', contents: `
       import { createRoot } from 'react-dom/client';
       import { MemoryRouter } from 'react-router-dom';
-      import { AccessRequestInbox } from './src/components/AccessRequestInbox';
+      import { SiteNoticeInbox } from './src/components/SiteNoticeInbox';
       import { OperatorApprovalModal } from './src/components/OperatorApprovalModal';
       createRoot(document.getElementById('root')).render(<MemoryRouter>
-        <AccessRequestInbox placement="floating" />
+        <SiteNoticeInbox canReadAccessRequests includeOperations={false} />
         <OperatorApprovalModal onInboxChange={() => {}} />
       </MemoryRouter>);
     ` },
@@ -28,12 +28,12 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
   });
   const { css } = await web('postcss')([web('tailwindcss')({
     ...web('tailwindcss/loadConfig')(path.resolve('web/tailwind.config.js')),
-    content: ['web/src/components/{AccessRequestInbox,OperatorApprovalModal,ui/dialog,ui/button}.tsx'],
+    content: ['web/src/components/{SiteNoticeInbox,AccessRequestInbox,OperatorApprovalModal,ui/dialog,ui/button}.tsx'],
   })]).process(await readFile('web/src/index.css', 'utf8'), { from: path.resolve('web/src/index.css') });
   const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
     ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
   try {
-    for (const first of ['project', 'operator']) {
+    for (const first of ['project', 'operator', 'center']) {
       const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
       page.setDefaultTimeout(6_000);
       const writes: string[] = [], errors: string[] = [];
@@ -49,10 +49,11 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
         }
         if (r.resourceType() === 'document') return route.fulfill({ contentType: 'text/html', body:
           '<!doctype html><html><head><meta charset="utf-8"><style>' + css + '</style></head>' +
-          '<body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>' });
+          '<body><div id="cds-information-center-host"></div><div id="root"></div>' +
+          '<script type="module" src="/fixture.js"></script></body></html>' });
         if (url.pathname === '/fixture.js') return route.fulfill({ contentType: 'text/javascript', body: bundle.outputFiles[0].text });
         if (url.pathname.endsWith('/access-requests')) {
-          if (first !== 'project') await second;
+          if (first === 'operator') await second;
           return route.fulfill({ json: { requests: [{ id: 'project', status: 'pending', agentName: 'fixture',
             projectId: 'demo', purpose: '测试', createdAt: new Date().toISOString() }] } });
         }
@@ -68,15 +69,27 @@ it('通知先到或后到均不挡住运维决定，稍后处理不代批且保�
         const notice = page.getByTestId('cds-access-request-floating').locator('section');
         const modal = page.getByRole('dialog', { name: '需要你的明确授权', exact: true });
         const later = modal.getByRole('button', { name: '稍后处理', exact: true });
-        await (first === 'project' ? notice : later).waitFor();
+        await (first === 'operator' ? later : notice).waitFor();
+        const center = page.getByTestId('cds-information-center-panel');
+        if (first === 'center') {
+          // The positioned portal is still mounted if a request arrives while the panel is open.
+          await page.getByRole('button', { name: /^信息中心/ }).tap();
+          await center.waitFor();
+          expect(await center.evaluate(panel => panel.style.visibility)).toBe('visible');
+        }
         release();
         await notice.waitFor({ state: 'attached' });
         await later.waitFor();
         expect(await notice.isVisible()).toBe(false);
+        if (first === 'center') {
+          await center.waitFor({ state: 'attached' });
+          expect(await center.isVisible()).toBe(false);
+        }
         await later.tap();
         await modal.waitFor({ state: 'hidden' });
         await notice.waitFor();
         expect(await notice.innerText()).toContain('fixture');
+        if (first === 'center') await center.waitFor();
         expect(writes).toEqual([]);
         expect(errors).toEqual([]);
       } finally {
