@@ -794,7 +794,7 @@ main.cds-main {
   font-size: calc(1.09375rem * var(--hs, 1));
   line-height: 1.35;
   cursor: grab;
-  overflow: visible;
+  overflow: hidden;
 }
 
 .db-frame-handle > .dw-row {
@@ -802,6 +802,8 @@ main.cds-main {
 }
 
 .db-frame-handle > .dw-row:first-child {
+  flex: 1 1 0%;
+  min-width: 0;
   overflow: hidden;
   max-width: 100%;
 }
@@ -840,44 +842,37 @@ main.cds-main {
   transform: scale(1.18);
 }
 
-.db-frame-handle-actions {
+.db-frame-handle > .db-frame-handle-actions {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 64%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   font-size: calc(0.96875rem * var(--hbs, 1));
-  transition: opacity 0.15s ease, transform 0.15s ease;
+  transition: opacity 0.14s ease;
+}
+
+.db-frame-handle > .db-frame-handle-actions::-webkit-scrollbar {
+  display: none;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .db-frame-handle-actions {
-    position: absolute;
-    right: 0;
-    bottom: calc(100% + 0.24em);
-    top: auto;
-    z-index: 6;
-    max-width: 100%;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    box-sizing: border-box;
+  .db-frame-handle > .db-frame-handle-actions {
+    flex: 0 0 0px;
+    max-width: 0;
+    margin-left: calc(-0.5625rem * var(--hs, 1));
     opacity: 0;
     pointer-events: none;
-    padding: 0.2em 0.44em;
-    border-radius: 0.52em;
-    border: 1px solid var(--db-line-strong);
-    background: var(--db-glass-float);
-    box-shadow: var(--db-float-shadow);
   }
 
-  .db-frame-handle-actions::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: 100%;
-    height: 0.26em;
-  }
-
-  .db-frame-node:hover .db-frame-handle-actions,
-  .db-frame-node:focus-within .db-frame-handle-actions,
-  .db-frame-node[data-selected='true'] .db-frame-handle-actions,
-  .db-frame-node[data-interactive='true'] .db-frame-handle-actions {
+  .db-frame-node:hover .db-frame-handle > .db-frame-handle-actions,
+  .db-frame-node:focus-within .db-frame-handle > .db-frame-handle-actions,
+  .db-frame-node[data-selected='true'] .db-frame-handle > .db-frame-handle-actions,
+  .db-frame-node[data-interactive='true'] .db-frame-handle > .db-frame-handle-actions {
+    flex: 0 1 auto;
+    max-width: 64%;
+    margin-left: 0;
     opacity: 1;
     pointer-events: auto;
   }
@@ -928,7 +923,13 @@ main.cds-main {
   color: var(--db-tradeoff-ink);
 }
 
+.db-frame-handle > .db-frame-handle-actions > code {
+  flex: none;
+  white-space: nowrap;
+}
+
 .db-frame-mini-btn {
+  flex: none;
   min-height: 1.9em;
   padding: 0.22em 0.74em;
   border-radius: 999px;

@@ -4536,8 +4536,8 @@ export function DesignBoardCanvas({
                 marquee === null);
             const cleanTitle = cleanFrameDisplayTitle(frame.code, frame.title);
             const frameTweaks = tweaksByFrame[frame.id] ?? [];
-            const maxHs = Math.max(5.8, Math.min(9.2, Number((frame.width / 120).toFixed(2))));
-            const maxHbs = frame.width >= 720 ? 6.4 : 5.2;
+            const maxHs = Math.max(3.4, Math.min(9.2, Number((frame.width / 120).toFixed(2))));
+            const maxHbs = Math.max(1.8, Math.min(3.3, Number((frame.width / 380).toFixed(2))));
 
             return (
               <article
