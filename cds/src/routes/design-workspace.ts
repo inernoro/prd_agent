@@ -186,10 +186,33 @@ export function createDesignWorkspaceRouter(deps: {
       const fromGrp = req.body?.fromGroup ?? req.body?.from;
       const toGrp = req.body?.toGroup ?? req.body?.to;
       const dissGrp = req.body?.group ?? req.body?.name;
-      if (req.body?.type === 'folder.rename' && typeof fromGrp === 'string' && typeof toGrp === 'string') {
-        await boardService.renameGroupAcrossBoards(projectId, actor, fromGrp, toGrp);
-      } else if (req.body?.type === 'folder.dissolve' && typeof dissGrp === 'string') {
-        await boardService.renameGroupAcrossBoards(projectId, actor, dissGrp, null);
+      const srcFolder =
+        req.body?.type === 'folder.rename'
+          ? (typeof fromGrp === 'string' ? fromGrp.trim() : '')
+          : req.body?.type === 'folder.dissolve'
+            ? (typeof dissGrp === 'string' ? dissGrp.trim() : '')
+            : '';
+      if (srcFolder) {
+        const authoritativeWs = await deps.service.workspace(projectId, actor);
+        const aliases = authoritativeWs.libraryOrganization?.folderAliases ?? {};
+        const authoritativeTarget = Object.hasOwn(aliases, srcFolder) ? aliases[srcFolder] : srcFolder;
+        if (authoritativeTarget !== srcFolder) {
+          await boardService.renameGroupAcrossBoards(projectId, actor, srcFolder, authoritativeTarget);
+        }
+      } else if (
+        (req.body?.type === 'team.rename' || req.body?.type === 'team.delete') &&
+        typeof req.body?.teamId === 'string' &&
+        req.body.teamId.trim()
+      ) {
+        const cleanTeamId = req.body.teamId.trim();
+        const authoritativeWs = await deps.service.workspace(projectId, actor);
+        const liveTeam = authoritativeWs.libraryOrganization?.teams?.find(t => t.id === cleanTeamId);
+        await boardService.renameOrClearTeamAcrossBoards(
+          projectId,
+          actor,
+          cleanTeamId,
+          liveTeam ? liveTeam.label : null,
+        );
       }
       res.status(info.reused ? 200 : 201).json(info);
     }));

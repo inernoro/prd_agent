@@ -69,6 +69,8 @@ function BoardDialog({
 function BoardDialogContent({
   className,
   children,
+  frame,
+  overlayClassName,
   ...props
 }: ComponentPropsWithoutRef<typeof DialogContent>) {
   if (typeof document === 'undefined') {
@@ -79,7 +81,7 @@ function BoardDialogContent({
     );
   }
   return (
-    <DialogContent className={className} {...props}>
+    <DialogContent className={className} frame={frame} overlayClassName={overlayClassName} {...props}>
       {children}
     </DialogContent>
   );
@@ -123,6 +125,7 @@ import {
   parsePortableDcHtml,
   resolveBoardFrameSrcDoc,
   resolveBoardSiblingFrameTarget,
+  sanitizeBoardTags,
   summarizeBoardDeviceHint,
   toJsonCanvasDocument,
   toPortableDcHtml,
@@ -856,13 +859,11 @@ export function DesignBoardCanvas({
       );
       if (hit) return hit.id;
     }
-    return (
-      activeBoard.winnerFrameId ??
-      activeBoard.frames[1]?.id ??
-      activeBoard.frames[0]?.id ??
-      ''
-    );
-  }, [activeBoard, initialFrameCode]);
+    if (presentMode) {
+      return activeBoard.winnerFrameId ?? activeBoard.frames[0]?.id ?? '';
+    }
+    return activeBoard.winnerFrameId ?? '';
+  }, [activeBoard.frames, activeBoard.winnerFrameId, initialFrameCode, presentMode]);
 
   const [selectedFrameId, setSelectedFrameId] = useState(initialSelected);
   useEffect(() => {
@@ -890,8 +891,13 @@ export function DesignBoardCanvas({
   }, [projectId, activeBoard.id]);
 
   const selectedFrame = useMemo(
-    () => activeBoard.frames.find(f => f.id === selectedFrameId) ?? activeBoard.frames[0],
-    [activeBoard.frames, selectedFrameId],
+    () =>
+      activeBoard.frames.find(f => f.id === selectedFrameId) ??
+      (activeBoard.winnerFrameId
+        ? activeBoard.frames.find(f => f.id === activeBoard.winnerFrameId)
+        : undefined) ??
+      activeBoard.frames[0],
+    [activeBoard.frames, activeBoard.winnerFrameId, selectedFrameId],
   );
 
   const reviewingFrame = useMemo(
@@ -4537,7 +4543,7 @@ export function DesignBoardCanvas({
             const cleanTitle = cleanFrameDisplayTitle(frame.code, frame.title);
             const frameTweaks = tweaksByFrame[frame.id] ?? [];
             const maxHs = Math.max(3.4, Math.min(9.2, Number((frame.width / 120).toFixed(2))));
-            const maxHbs = frame.width >= 720 ? 6.4 : 3.6;
+            const maxHbs = frame.width >= 720 ? 3.8 : 2.2;
 
             return (
               <article
@@ -4546,7 +4552,7 @@ export function DesignBoardCanvas({
                 data-frame-id={frame.id}
                 data-testid={`board-frame-${frame.code}`}
                 data-selected={
-                  frame.id === selectedFrame?.id || isConnectSource ? 'true' : undefined
+                  frame.id === selectedFrameId || isConnectSource ? 'true' : undefined
                 }
                 data-interactive={interactiveFrameId === frame.id ? 'true' : undefined}
                 data-tweaking={tweakFrameId === frame.id ? 'true' : undefined}
@@ -5400,54 +5406,56 @@ export function DesignBoardCanvas({
       {panel === 'spec' && (
         <BoardDialog open onOpenChange={open => !open && onOpenPanel('')}>
           <BoardDialogContent
+            frame
             className="ep-dialog dw-board-dialog db-mini-spec-dialog"
             data-testid="board-spec-dialog"
           >
-            <BoardDialogTitle>迷你设计规范 · 色彩体系、字阶纪律与开放拓扑</BoardDialogTitle>
-            <BoardDialogDescription>
-              直接引入项目权威框架（CDS / MAP / LLMGW / 移动现场），点击色卡即复制变量，一键复制给智能体的框架约束提示词。
-            </BoardDialogDescription>
+            <div className="db-dialog-frame-head">
+              <BoardDialogTitle>迷你设计规范 · 色彩体系、字阶纪律与开放拓扑</BoardDialogTitle>
+              <BoardDialogDescription>
+                直接引入项目权威框架（CDS / MAP / LLMGW / 移动现场），点击色卡即复制变量，一键复制给智能体的框架约束提示词。
+              </BoardDialogDescription>
 
-            <div className="db-mini-spec-bar">
-              <div className="db-mini-spec-tabs" role="tablist" aria-label="切换设计框架">
-                {availableSpecFrameworkIds.map(fwId => {
-                  const prof = resolveFrameworkProfileById(fwId, frameworks);
-                  return (
-                    <button
-                      key={fwId}
-                      type="button"
-                      role="tab"
-                      className="db-dock-btn"
-                      data-testid={`mini-spec-fw-${fwId}`}
-                      aria-selected={specFrameworkId === fwId}
-                      aria-pressed={specFrameworkId === fwId}
-                      onClick={() => setSpecFrameworkId(fwId)}
-                    >
-                      <span>{prof.systemName || fwId}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="dw-row gap-1.5">
-                <span className="db-topbar-tag" data-testid="mini-spec-tier-badge">
-                  约束：{activeSpecTier.name}
-                </span>
-                <button
-                  type="button"
-                  className="ep-button ep-button--primary"
-                  data-testid="mini-spec-copy-prompt-btn"
-                  onClick={() => {
-                    const colorsText = [
-                      ...activeSpecProfile.primaryColors,
-                      ...activeSpecProfile.neutralColors.slice(0, 4),
-                    ]
-                      .map(c => `${c.name}(${c.cssVar}: 浅色 ${c.lightHex} / 深色 ${c.darkHex})`)
-                      .join('；');
-                    const rulesText = activeSpecProfile.principles
-                      .slice(0, 4)
-                      .map(p => `${p.title}：${p.body}`)
-                      .join('；');
-                    const prompt = [
+              <div className="db-mini-spec-bar">
+                <div className="db-mini-spec-tabs" role="tablist" aria-label="切换设计框架">
+                  {availableSpecFrameworkIds.map(fwId => {
+                    const prof = resolveFrameworkProfileById(fwId, frameworks);
+                    return (
+                      <button
+                        key={fwId}
+                        type="button"
+                        role="tab"
+                        className="db-dock-btn"
+                        data-testid={`mini-spec-fw-${fwId}`}
+                        aria-selected={specFrameworkId === fwId}
+                        aria-pressed={specFrameworkId === fwId}
+                        onClick={() => setSpecFrameworkId(fwId)}
+                      >
+                        <span>{prof.systemName || fwId}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="dw-row gap-1.5">
+                  <span className="db-topbar-tag" data-testid="mini-spec-tier-badge">
+                    约束：{activeSpecTier.name}
+                  </span>
+                  <button
+                    type="button"
+                    className="ep-button ep-button--primary"
+                    data-testid="mini-spec-copy-prompt-btn"
+                    onClick={() => {
+                      const colorsText = [
+                        ...activeSpecProfile.primaryColors,
+                        ...activeSpecProfile.neutralColors.slice(0, 4),
+                      ]
+                        .map(c => `${c.name}(${c.cssVar}: 浅色 ${c.lightHex} / 深色 ${c.darkHex})`)
+                        .join('；');
+                      const rulesText = activeSpecProfile.principles
+                        .slice(0, 4)
+                        .map(p => `${p.title}：${p.body}`)
+                        .join('；');
+                      const prompt = [
                       `请遵循 ${activeSpecProfile.id} (${activeSpecProfile.displayTitle}) [${activeSpecTier.name}约束] 设计此画板画面：`,
                       `定位：${activeSpecProfile.humanRecognitionOneLiner}`,
                       `核心色彩：${colorsText}`,
@@ -5463,7 +5471,9 @@ export function DesignBoardCanvas({
                 </button>
               </div>
             </div>
+            </div>
 
+            <div className="db-dialog-frame-body">
             <div className="db-mini-spec-soul">
               <div>
                 <strong>{activeSpecProfile.displayTitle}</strong>
@@ -5579,8 +5589,9 @@ export function DesignBoardCanvas({
                 </div>
               </div>
             </details>
+            </div>
 
-            <footer className="dw-row justify-between">
+            <footer className="db-dialog-frame-foot dw-row justify-between">
               <small className="dw-muted">{statusMessage}</small>
               <button
                 type="button"
@@ -6354,6 +6365,7 @@ export function DesignBoardCreateDialog({
     : '';
   const [scopePair, setScopePair] = useState(firstScope);
   const [spaceTarget, setSpaceTarget] = useState<string>('personal');
+  const [tagsInput, setTagsInput] = useState('');
   const [sourceMode, setSourceMode] = useState<'local' | 'map'>('local');
   const [mapShareUrl, setMapShareUrl] = useState('');
   const [mapSharePassword, setMapSharePassword] = useState('');
@@ -6492,6 +6504,7 @@ export function DesignBoardCreateDialog({
             preferredLayout,
             false,
           );
+      const cleanTags = sanitizeBoardTags(tagsInput);
       const created: DesignBoardEntry = {
         id: nextId,
         projectId,
@@ -6505,6 +6518,7 @@ export function DesignBoardCreateDialog({
         ownerId: actorId,
         ownerLabel: actorLabel,
         ...(pickedTeam ? { teamId: pickedTeam.id, teamLabel: pickedTeam.label } : {}),
+        ...(cleanTags.length ? { tags: cleanTags } : {}),
         defaultLayout: preferredLayout,
         deviceHint: summarizeBoardDeviceHint(frames),
         ...(uploadedNotes?.length ? { notes: uploadedNotes } : {}),
@@ -6573,6 +6587,17 @@ export function DesignBoardCreateDialog({
               </select>
             </label>
           </div>
+          <label className="block space-y-1">
+            <span className="font-semibold">专题标签（可选，对齐网页托管 #标签 筛选）</span>
+            <input
+              type="text"
+              data-testid="new-board-tags-input"
+              className="w-full"
+              placeholder="逗号分隔，例如：#移动端, #双排探索, #首屏改版"
+              value={tagsInput}
+              onChange={event => setTagsInput(event.target.value)}
+            />
+          </label>
 
           <div className="dw-segments" role="tablist" aria-label="初始画面来源">
             <button

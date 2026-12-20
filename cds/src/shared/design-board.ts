@@ -153,6 +153,8 @@ export interface DesignBoardEntry {
   /** 多团队工作空间隔离标识（支持将画板自由移入指定团队） */
   teamId?: string;
   teamLabel?: string;
+  /** 业务与专题标签（对齐 MAP 网页托管 #标签 筛选体系，支持与设计稿跨类型统一过滤） */
+  tags?: string[];
   defaultLayout: DesignBoardLayoutMode;
   deviceHint: string;
   referencedByDesignId?: string;
@@ -192,6 +194,36 @@ export function effectiveBoardVisibility(
     return 'team';
   }
   return 'personal';
+}
+
+export const MAX_BOARD_TAGS = 16;
+
+export function normalizeBoardTagToken(raw: string): string {
+  return raw.trim().replace(/^#+/, '').trim();
+}
+
+/**
+ * 规范化画板标签数组：按中英文逗号或换行切分，先去除空白再剥离前导 #、截断单标签长度至 32 字符、剔除系统内部 board:* 引用标签、忽略大小写去重，最多保留 16 个标签。
+ */
+export function sanitizeBoardTags(raw: unknown): string[] {
+  if (raw === null || raw === undefined) return [];
+  const pieces: string[] = Array.isArray(raw)
+    ? raw.filter((item): item is string => typeof item === 'string')
+    : typeof raw === 'string'
+      ? raw.split(/[,，\r\n]+/)
+      : [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const piece of pieces) {
+    const cleaned = normalizeBoardTagToken(piece).slice(0, 32);
+    if (!cleaned || /^board:/i.test(cleaned)) continue;
+    const lower = cleaned.toLowerCase();
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+    out.push(cleaned);
+    if (out.length >= MAX_BOARD_TAGS) break;
+  }
+  return out;
 }
 
 export function isAgentAuthoredBoard(
