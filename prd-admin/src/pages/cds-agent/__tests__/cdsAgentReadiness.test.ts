@@ -121,6 +121,14 @@ describe('CDS Agent execution runway', () => {
 });
 
 describe('CDS Agent simple session runtime state', () => {
+  it('续改时不拿上次的结束时间计算当前耗时，终态仍冻结在停止时刻', () => {
+    const turn = { status: 'running', activeTurnStartedAt: '2026-12-21T01:00:00Z',
+      stoppedAt: '2026-12-21T00:58:00Z', timeoutSeconds: 240 };
+    const now = Date.parse('2026-12-21T01:01:32Z');
+    expect(resolveSessionRuntimeState(turn, now).elapsedSeconds).toBe(92);
+    expect(resolveSessionRuntimeState({ ...turn, status: 'stopped', stoppedAt: '2026-12-21T01:00:10Z' }, now).elapsedSeconds).toBe(10);
+  });
+
   it('按本轮领取时间判断续聊超时，长时间归档不占用新一轮的时间', () => {
     const turn = { status: 'running', startedAt: '2026-12-15T00:00:00Z',
       activeTurnStartedAt: '2026-12-15T01:00:00Z', timeoutSeconds: 240 };

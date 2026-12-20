@@ -23,7 +23,8 @@ public partial class InfraAgentSessionService
             || s.ProjectApprovedPages is not { Length: > 0 } pages
             || ProjectPagePath(pages.Select(p => p.Path)) is not { } path || path != s.ProjectPreviewPath)
             throw DraftConflict("提交或预览页面已变化，请刷新原对话查看最新版本。");
-        var page = pages.Single(p => p.Path == "prd-admin/public/" + path);
+        var page = pages.Single(p => p.Path == "prd-admin/public/" + path
+            || IsApplicationPage(p.Path) && p.Path == "prd-admin/" + path);
         if (string.IsNullOrWhiteSpace(page.PreviewHtml) || Encoding.UTF8.GetByteCount(page.PreviewHtml) > 262144)
             throw DraftConflict("没有可核对的页面，请在分支预览中查看这次提交。");
         return page;
@@ -71,6 +72,8 @@ public partial class InfraAgentSessionService
         var origin = SecureOrigin(_configuration![ProjectConfig(s) + "PreviewUrl"]);
         var url = ProjectPreview(origin, s.ProjectPreviewPath);
         if (url == origin.AbsoluteUri || _previewHandlers == null) throw ProjectAccessDenied();
+        if (IsApplicationPage(page.Path))
+            return await CheckApplicationPreviewAsync(s, origin, url, page, commit, ct);
 
         var approved = Encoding.UTF8.GetBytes(page.PreviewHtml);
         const int timeoutSeconds = 7;

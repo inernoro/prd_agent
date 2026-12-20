@@ -20,12 +20,18 @@ public partial class InfraAgentSessionService
         public override string ToString() => $"Project run {Executor} {Model}";
     }
 
+    // public 下的作品原样复制。Vite 多页应用使用独立根入口，不能把原站首页当作本次作品。
+    internal static bool IsApplicationPage(string path) =>
+        Regex.IsMatch(path, @"\Aprd-admin/[a-zA-Z0-9_-][a-zA-Z0-9_-]{0,79}\.html\z")
+        && !path.Equals("prd-admin/index.html", StringComparison.OrdinalIgnoreCase);
+
     internal static string? ProjectPagePath(IEnumerable<string> files)
     {
         const string root = "prd-admin/public/";
-        var pages = files.Where(x => x.StartsWith(root, StringComparison.Ordinal) &&
-            IsReviewableProjectFile(x) && x.EndsWith(".html", StringComparison.Ordinal)).Take(2).ToArray();
-        return pages.Length == 1 ? pages[0][root.Length..] : null;
+        var pages = files.Where(x => IsApplicationPage(x) || x.StartsWith(root, StringComparison.Ordinal)
+            && IsReviewableProjectFile(x) && x.EndsWith(".html", StringComparison.Ordinal)).Take(2).ToArray();
+        if (pages.Length != 1) return null;
+        return IsApplicationPage(pages[0]) ? pages[0]["prd-admin/".Length..] : pages[0][root.Length..];
     }
 
     internal static string ProjectPreview(Uri origin, string? path) =>

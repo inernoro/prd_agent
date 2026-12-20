@@ -247,7 +247,13 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
         {pages.length > 1 && <select aria-label="草稿页面" className="toolbar-fill w-full" value={file.path} onChange={e => setPath(e.target.value)}>
           {pages.map(f => <option key={f.path} value={f.path}>{f.path}</option>)}
         </select>}
-        {page ? <iframe className="mx-auto block min-h-0 w-full flex-1 rounded-xl border-0 bg-white" title="项目页面草稿"
+        {page?.application && <p className="text-xs text-token-secondary">
+          {page.text ? '这里展示应用封面。' : '此应用需要构建后运行。'}
+          {draft?.commit ? '点击「打开在线预览」使用完整功能。' : '审批后会自动构建，可在在线预览中使用完整功能。'}
+        </p>}
+        {page?.application && !page.text ? <div className="flex min-h-0 flex-1 items-center justify-center">
+          <EmptyState icon={<Layers size={24} />} title={title} description={file.path} />
+        </div> : page ? <iframe className="mx-auto block min-h-0 w-full flex-1 rounded-xl border-0 bg-white" title="项目页面草稿"
           sandbox="" referrerPolicy="no-referrer" srcDoc={page.documentHtml} style={{ maxWidth: phone ? 390 : undefined }} />
           : <div className="flex min-h-0 flex-1 flex-col overflow-auto">
             <EmptyState icon={pending || chat.busy ? <MapSpinner size={20} /> : <Layers size={24} />}

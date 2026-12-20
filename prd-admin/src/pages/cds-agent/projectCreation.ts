@@ -50,6 +50,7 @@ export function readDraftPage(html: string) {
   const template = document.createElement('template');
   template.innerHTML = html;
   const fragment = template.content;
+  const application = !!fragment.querySelector('script[type="module"][src]');
   const title = fragment.querySelector('title')?.textContent?.trim() || fragment.querySelector('h1')?.textContent?.trim();
   fragment.querySelectorAll('base,meta,title,link,script,noscript,template,iframe,frame,object,embed,audio,video,portal').forEach(el => el.remove());
   fragment.querySelectorAll('*').forEach(el => {
@@ -78,7 +79,7 @@ export function readDraftPage(html: string) {
   });
   fragment.querySelectorAll('h1,h2,h3,h4,h5,h6,br,li,section,p,article,div,header,footer').forEach(el => el.after('\n'));
   const text = fragment.textContent?.split('\n').map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n') || '';
-  return { title, text, documentHtml };
+  return { title, text, documentHtml, application };
 }
 
 // A reference is data. Only the author's request decides whether to modify or create a file.

@@ -4,6 +4,14 @@ import type { QcRun, QcWork } from '../../quick-creation-agent/types';
 import { creativeId, projectPages, projectWorkRows, projectMessage, developmentPrompt, readDraftPage, workBrief } from '../projectCreation';
 
 describe('项目创作交接', () => {
+  it('多文件应用能识别为封面，保留取稿内容且不在工作台执行模块', () => {
+    const page = readDraftPage('<title>骑行</title><div id="root"><p>湖心补水</p></div><script type="module" src="/src/RideApp.tsx"></script>');
+    expect(page.application).toBe(true);
+    expect(page.text).toBe('湖心补水');
+    expect(page.documentHtml).not.toContain('RideApp.tsx');
+    expect(readDraftPage('<main>普通网页</main>').application).toBe(false);
+  });
+
   it('同一页面的两版视频可按风格和更新时间区分，缺少风格目录时仍能按标题查找', () => {
     const first = { runId: '1', title: '风从河面来', kind: 'video', templateId: 'note', updatedAt: '2026-12-19T11:10:00Z', project: { commit: '0cbfd15a4a' } } as QcWork;
     const works = [first, { ...first, runId: '2', templateId: 'paint', updatedAt: '2026-12-19T11:25:00Z' }];

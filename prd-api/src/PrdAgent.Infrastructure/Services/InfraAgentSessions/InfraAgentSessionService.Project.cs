@@ -229,7 +229,16 @@ public partial class InfraAgentSessionService
 
     internal static bool CanApproveExecution(string? status) => status is null or "completed";
 
-    private static ProjectApprovedPage[] ApprovedPages(WorkerDraft draft) =>
+    // 续改组件或样式时，GitHub 的同基线增量提交不会再次包含入口。
+    // 仅沿用本次会话、同一基线、唯一且未被改写的应用入口。分支同步后不推断入口。
+    internal static bool CanReuseApplicationPage(InfraAgentSession s, string revisionBase, IEnumerable<string> changed)
+        => !string.IsNullOrEmpty(revisionBase) && s.ProjectCommit == revisionBase && s.ProjectApprovedPages is [var page]
+            && IsApplicationPage(page.Path) && ProjectPagePath([page.Path]) == s.ProjectPreviewPath
+            && changed.All(path => path.StartsWith("prd-admin/src/", StringComparison.Ordinal)
+                && IsReviewableProjectFile(path) && Path.GetExtension(path) is ".tsx" or ".ts" or ".jsx" or ".js" or ".css" or ".vue");
+
+    private static ProjectApprovedPage[] ApprovedPages(InfraAgentSession s, WorkerDraft draft) =>
+        CanReuseApplicationPage(s, draft.Base, draft.Files.Select(f => f.Path)) ? s.ProjectApprovedPages! :
         draft.Files.Select(f => ForReview(f.Path, string.Empty, f.Text))
             .Where(f => !string.IsNullOrWhiteSpace(f.PreviewHtml))
             .Select(f => new ProjectApprovedPage(f.Path, f.PreviewHtml!)).ToArray();
@@ -248,7 +257,7 @@ public partial class InfraAgentSessionService
             && (binding.HasPoolAccess || !string.IsNullOrEmpty(_configuration[prefix + "PoolDeployKey"]));
         var restored = commit != null && draft.Files.Length == 0 && commit == s.ProjectCommit && draft.Base == commit;
         var revision = restored && s.ProjectRevision != null ? s.ProjectRevision : ReviewId(binding, draft);
-        var pages = !dedicated || commit == null ? null : restored ? s.ProjectApprovedPages : ApprovedPages(draft);
+        var pages = !dedicated || commit == null ? null : restored ? s.ProjectApprovedPages : ApprovedPages(s, draft);
         // GitHub 确认提交时，CDS 可能仍在提供上一版。单页作品等线上内容核对成功后再给直达链接。
         var verifyPreview = pages != null && ProjectPagePath(pages.Select(f => f.Path)) != null;
         return new(binding.Branch, draft.Base, revision,
@@ -274,7 +283,7 @@ public partial class InfraAgentSessionService
             return new(binding.Branch, "", recovering.Revision, [], null, null, null, CanRecycle: true, Recovering: true);
         var draft = await ReadProjectDraft(s, binding, ct);
         var revision = ReviewId(binding, draft);
-        var previewPath = draft.Files.Length == 0 ? s.ProjectPreviewPath : ProjectPagePath(draft.Files.Select(x => x.Path));
+        var previewPath = draft.Files.Length == 0 ? s.ProjectPreviewPath : ProjectPagePath(ApprovedPages(s, draft).Select(x => x.Path));
         var preview = ProjectPreview(origin, previewPath);
         ProjectDraftView View(string? commit, string? warning = null) => DraftView(s, binding, draft, commit, preview, warning);
         if (approval == null)
@@ -305,7 +314,7 @@ public partial class InfraAgentSessionService
             await _db.InfraAgentSessions.UpdateOneAsync(x => x.Id == id && x.UserId == userId && x.ProjectReviewUntil == until,
                 Builders<InfraAgentSession>.Update.Set(x => x.ProjectCommit, commit).Set(x => x.ProjectRevision, revision)
                     .Set(x => x.ProjectPreviewPath, previewPath)
-                    .Set(x => x.ProjectApprovedPages, ProjectScope.IsProject(s.ConnectionId) ? ApprovedPages(draft) : null),
+                    .Set(x => x.ProjectApprovedPages, ProjectScope.IsProject(s.ConnectionId) ? ApprovedPages(s, draft) : null),
                 cancellationToken: CancellationToken.None);
             try
             {
