@@ -9,7 +9,7 @@ export type LiveSend = (command: LiveCommand) => Promise<string>;
 export function projectRoom(room: LiveRoom): LiveRoom {
   const ideas = room.ideas.filter(i => i.isPublic).map(idea => ({
     ...idea, mine: false, echoed: false,
-    takes: idea.takes.map(t => ({ mine: false, state: t.state, phase: t.phase, directions: t.directions })),
+    takes: idea.takes.map(t => ({ mine: false, state: t.state, phase: t.phase, directions: room.audience ? [] : t.directions })),
   }));
   const allowed = new Set(ideas.map(i => i.id));
   const groups = room.groups.map(g => ({ ...g, ideaIds: g.ideaIds.filter(id => allowed.has(id)) }))
@@ -38,13 +38,18 @@ export function useLiveSession(id: string, stage: boolean, guest = false) {
   const [check, refresh] = useState(0);
   const lock = useRef(false);
   const retry = useRef<LiveWrite>();
-  // 私存不会改变投屏版本号，同一版本只接收增加了本人想法的快照。
-  const accept = (next: LiveRoom) => setRoom(previous => previous && (next.revision < previous.revision ||
-    (next.revision === previous.revision && next.ideas.length <= previous.ideas.length)) ? previous : next);
+  // 大会场会批量提交，回执和读取可能同版同长度，不能据此丢掉本人的回执。
+  const accept = (next: LiveRoom, receipt = false) => setRoom(previous => previous && (next.revision < previous.revision ||
+    (next.revision === previous.revision && next.ideas.length <= previous.ideas.length && !(next.audience && receipt))) ? previous : next);
+  const [resume] = useState(() => {
+    if (stage || guest) return;
+    try { return sessionStorage.getItem('live-take-' + id) || undefined; } catch { return; }
+  });
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let reading = false;
+    let since: number | undefined;
     const poll = async () => {
       if (controller.signal.aborted || reading || document.visibilityState === 'hidden') return;
       clearTimeout(timer);
@@ -52,11 +57,17 @@ export function useLiveSession(id: string, stage: boolean, guest = false) {
       let wait = stage ? 650 : 1500;
       try {
         const start = performance.now();
-        const response = await readLiveRoom(id, stage, controller.signal, guest);
+        const response = await readLiveRoom(id, stage, controller.signal, guest, { ideaId: resume }, since);
         if (controller.signal.aborted) return;
         if (!response.success) throw response.error;
         const next = response.data;
+        if ('unchanged' in next) {
+          if (since == null) throw new Error();
+          fail('');
+          return;
+        }
         if (next.id !== id || (stage && !next.owner && !(guest && next.preview))) throw new Error();
+        if (next.audience) since = next.revision;
         // 以同一服务器时钟计时，手机系统时间不影响两端动作。
         accept(stage && next.serverTime ? { ...next, serverTime: next.serverTime + (performance.now() - start) / 2 } : next);
         fail('');
@@ -66,7 +77,8 @@ export function useLiveSession(id: string, stage: boolean, guest = false) {
         wait = 5000;
       } finally {
         reading = false;
-        if (!controller.signal.aborted) timer = setTimeout(poll, wait);
+        // 错开扫码后同一批手机再次读取的时间，投影保留稳定节奏。
+        if (!controller.signal.aborted) timer = setTimeout(poll, wait + (since != null && !stage ? Math.random() * 800 : 0));
       }
     };
     void poll();
@@ -76,7 +88,7 @@ export function useLiveSession(id: string, stage: boolean, guest = false) {
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', poll);
     };
-  }, [id, stage, guest, check]);
+  }, [id, stage, guest, check, resume]);
 
   const write = async (command?: LiveCommand) => {
     if (lock.current || !room || room.closed) return '现场状态已变化，请刷新后重试。';
@@ -93,7 +105,7 @@ export function useLiveSession(id: string, stage: boolean, guest = false) {
       if (!result.success) throw result.error;
       if (result.data.id !== id) throw new Error();
       retry.current = undefined;
-      accept(result.data);
+      accept(result.data, true);
       fail('');
       return '';
     } catch (e) { return explain(e); }

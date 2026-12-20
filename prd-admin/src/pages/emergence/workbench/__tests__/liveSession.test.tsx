@@ -208,3 +208,65 @@ it('共鸣、公开补充、接手各发一次。排队时等待真实方向，�
   await click('open-tree');
   expect(route()).toBe('?tree=mytree');
 });
+
+it('全员会场同版本提交保留本人回执，未变化轮询不重置选读', async () => {
+  const id = 'p' + '6'.repeat(32);
+  const url = '/api/live-preview/' + id;
+  const shared = { ...idea('别人'), number:1 };
+  room = { ...initial(), id, preview:true, audience:true, revision:8, ideas:[shared], pageNumbers:[1], publicCount:1 };
+  request.mockImplementation(async (target:string) => {
+    if (target === url) return ok(room);
+    if (target === url + '?since=8') return ok({ unchanged:true });
+    if (target === url + '/ideas') return ok({ ...room, ideas:[{...idea('我的发言',true),number:2}], pageNumbers:[2],publicCount:2,
+      groups:[{ title:'带教',ideaIds:['我的发言'] }] });
+    throw new Error('意外的请求');
+  });
+  await act(async () => root.render(<MemoryRouter><LiveDesk id={id} stage={false} guest /></MemoryRouter>));
+  await type('text','我的发言');
+  await click('submit');
+  expect(find('receipt')?.textContent).toContain('#002');
+  expect(find('receipt')?.textContent).toContain('带教');
+  await tick(3000);
+  expect(request.mock.calls.some(([target]) => target === url + '?since=8')).toBe(true);
+  expect(find('receipt')?.textContent).toContain('#002');
+  expect(posts()).toHaveLength(1);
+  expect(posts()[0][1].headers['Idempotency-Key']).toBe(posts()[0][1].body.clientId);
+});
+
+it('全员会场按主题翻页和按编号查找，登录接手回到指定原话', async () => {
+  const id = 'p' + '8'.repeat(32);
+  const url = '/api/live-preview/' + id;
+  const subject = { ...idea('早期想法'), number:1 };
+  const last = { ...idea('最新'), number:51 };
+  room = { ...initial(), id, preview:true, audience:true, revision:2, ideas:[last], pageNumbers:[51], publicCount:51,
+    groups:[{title:'活动', ideaIds:[subject.id]}] };
+  request.mockImplementation(async (target:string) => {
+    if (target === url) return ok(room);
+    if (target === url + '?topic=&page=1') return ok({ ...room, pageNumbers:[26], ideas:[{ ...idea('另一页'), number:26 }] });
+    if (target === url + '?number=1' || target === url + '?topic=' + encodeURIComponent('活动') + '&page=0') {
+      return ok({ ...room, ideas:[subject,last], pageNumbers:[1] });
+    }
+    if (target === base + '/preview/' + id + '?ideaId=' + encodeURIComponent(subject.id)) return ok({ ...room, ideas:[subject,last] });
+    throw new Error('意外的请求');
+  });
+  await act(async () => root.render(<MemoryRouter><Current /><LiveDesk key="phone" id={id} stage={false} guest /></MemoryRouter>));
+  const next = Array.from(host.querySelectorAll('button')).find(b => b.textContent === '下一页');
+  await act(async () => next!.click());
+  expect(find('idea')?.textContent).toContain('另一页');
+  const topic = host.querySelector('select')!;
+  await act(async () => { topic.value = '活动'; topic.dispatchEvent(new Event('change',{ bubbles:true })); });
+  expect(find('idea')?.textContent).toContain('早期想法');
+  const number = host.querySelector('input[inputmode=numeric]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(number, '001');
+    number.dispatchEvent(new Event('input', { bubbles:true }));
+  });
+  await act(async () => host.querySelector<HTMLButtonElement>('button[type=submit]')!.click());
+  expect(request.mock.calls.some(([target]) => target === url + '?number=1')).toBe(true);
+  expect(find('idea')?.textContent).toContain('早期想法');
+  await click('take');
+  expect(route()).toBe('?join=' + id);
+  await act(async () => root.render(<MemoryRouter><LiveDesk key="member" id={id} stage={false} /></MemoryRouter>));
+  expect(find('idea')?.textContent).toContain('早期想法');
+  expect(find('extra')).toBeTruthy();
+});

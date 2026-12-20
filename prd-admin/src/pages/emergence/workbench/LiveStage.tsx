@@ -4,6 +4,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { Button } from '@/components/design/Button';
 import type { LiveIdea, LiveRoom } from '@/services/real/emergenceLive';
 import { LiveGirl } from './LiveGirl';
+import { LiveAudienceStage } from './LiveAudienceStage';
 import { grownFrom, leafHeight, leafPosition, leafWidth, perPage, publicBoughs, type Bough } from './LiveTree';
 import { LiveTreeArt, Stem } from './LiveTreeArt';
 import { allowMotion, useStill } from './hero/motion';
@@ -65,7 +66,11 @@ function Detail({ bough, first, close }: {bough:Bough; first:string; close:()=>v
 }
 
 /** 只投映真实的公开内容。主持节奏是本屏的本地状态，与是否继续接收投稿分开。 */
-export function LiveStage({room, joinUrl, onClose, onExit}: Props) {
+export function LiveStage(props: Props) {
+  return props.room.audience ? <LiveAudienceStage room={props.room} joinUrl={props.joinUrl} /> : <ClassicStage {...props} />;
+}
+
+function ClassicStage({room, joinUrl, onClose, onExit}: Props) {
   const still = useStill(true);
   const [mode, setMode] = useState<Mode>('idle');
   const [flight, setFlight] = useState(0);

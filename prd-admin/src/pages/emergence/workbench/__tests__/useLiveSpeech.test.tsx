@@ -87,6 +87,8 @@ it('访客预检不触发录音，Safari 容器只提交同源 20 秒小端 PCM�
   expect(request.headers.Authorization).toBeUndefined();
   const body = JSON.parse(request.body);
   expect(body.mode).toBe('map');
+  expect(body.clientId).toBeTruthy();
+  expect(body.clientId).toBe(request.headers['Idempotency-Key']);
   expect(atob(body.pcm)).toHaveLength(640000);
   expect(atob(body.pcm).slice(0, 2)).toBe('\x00\x40');
   expect(apiRequest).not.toHaveBeenCalled();

@@ -33,6 +33,25 @@ html:has(.live-join), body:has(.live-join) { overflow: hidden; overscroll-behavi
 .live-intro h1, .live-stream h2 { font-family: var(--lj-book); font-weight: 700; line-height: 1.22; }
 .live-intro h1 { font-size: clamp(28px, 8.6vw, 48px); }
 .live-intro details { font-size: 13px; color: var(--lj-mute); }
+.live-intro .live-question { font-size: 14px; color: var(--lj-mute); margin-top: 8px; }
+.live-browse, .live-browse form, .live-turn { display: flex; gap: 8px; align-items: center; }
+.live-browse { margin-top: 14px; }
+.live-browse form, .live-browse select { flex: 1; min-width: 0; background: var(--lj-sheet); border-radius: var(--radius-item); }
+.live-browse select, .live-browse input {
+  min-height: 44px; font-size: 16px; color: var(--lj-ink); padding-inline: 8px;
+}
+.live-browse input { flex: 1; min-width: 0; width: 5em; }
+.live-browse input::placeholder { color: var(--lj-mute); }
+.live-turn { justify-content: space-between; }
+.live-browse button { flex: none; min-width: 44px; }
+.live-join[data-audience] .live-thought header { flex-wrap: wrap; }
+.live-join [data-testid=live-receipt] { background: var(--lj-sheet); padding: 12px; border-radius: var(--radius-item); }
+.live-join .live-mic-row .map-btn { flex-shrink: 0; }
+[data-theme="dark"] .live-join[data-audience] {
+  --lj-ink: hsl(39 96% 92%); --lj-rust: hsl(27 95% 78%); --lj-mute: hsl(30 55% 76%);
+  --lj-sheet: hsl(23 26% 20%); --lj-oat: hsl(25 29% 13%); color-scheme:dark;
+}
+.live-join[data-audience] .live-mic-row small { text-wrap: balance; }
 .live-join summary { cursor: pointer; padding-block: 11px; min-height: 44px; }
 .live-intro details:not([open]) summary { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live-girl { width: 118%; margin: 0 -9%; pointer-events: none; position: relative; }

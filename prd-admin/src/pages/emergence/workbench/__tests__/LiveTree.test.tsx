@@ -96,3 +96,57 @@ it('女孩的节奏不代替关场，关闭后隐藏报名入口并保留方向'
   expect(query('qr')).toBeNull();
   expect(query('branch')).toBeTruthy();
 });
+
+it('全员场 500 条等待归类时只显示花苞，原话须点选，六枝固定且不自动翻页', () => {
+  const ideas = Array.from({length:500}, (_,n) => ({ ...idea(String(n + 1)), number:n + 1 }));
+  const data = { ...room(ideas), audience:true, preview:true, arrivals:500, publicCount:500 };
+  paint(data);
+  expect(query('progress')?.textContent).toContain('500 条待归类');
+  expect(query('quote')).toBeNull();
+  expect(query('branch')).toBeNull();
+  expect(container.querySelectorAll('.ga-bud')).toHaveLength(36);
+  const groups = ['培训','更多灵感','反馈','协作','库存','活动'].map((title,k) => ({
+    title, ideaIds: ideas.filter(i => i.number % 6 === k).map(i => i.id),
+  }));
+  paint({ ...data, groups });
+  expect(container.querySelectorAll('[data-testid="live-branch"]')).toHaveLength(6);
+  expect(container.querySelector<HTMLElement>('[data-group="更多灵感"]')?.dataset.slot).toBe('5');
+  expect(query('next')).toBeNull();
+  click('branch');
+  expect(query('quote')?.textContent).toBe('“投稿6”');
+  click('next-quote');
+  expect(query('quote')?.textContent).toBe('“投稿12”');
+  const more = Array.from({length:1000}, (_,n) => ({ ...idea(String(n + 501)), number:n + 501 }));
+  const large = { ...data, ideas:[...ideas, ...more], publicCount:1500 };
+  paint({ ...large, groups });
+  expect(query('quote')?.textContent).toBe('“投稿12”');
+  expect(query('progress')?.textContent).toContain('1000 条待归类');
+  const code = query('qr');
+  click('return');
+  expect(query('stage')?.dataset.mode).toBe('return');
+  expect(query('qr')).toBe(code);
+  expect(close).not.toHaveBeenCalled();
+  const fullGroups = groups.map((g,k) => ({ ...g, ideaIds: [...g.ideaIds, ...more.filter(i => i.number % 6 === k).map(i => i.id)] }));
+  paint({ ...large, groups:fullGroups });
+  click('restart');
+  expect(query('quote')?.textContent).toBe('“投稿12”');
+  expect(query('progress')?.textContent).toContain('全部已归类');
+  expect(container.querySelectorAll('.ga-blade')).toHaveLength(600);
+});
+
+it('全员收尾只点亮已成功的接手，个人方向与私存不上屏', () => {
+  const first = idea('第一句');
+  const other = idea('被接手');
+  other.takes.push({state:'done',mine:false, treeId:'secret',phase:'',directions:[{title:'方向属于本人',detail:'练习'}]});
+  const data = { ...room([first, other, idea('私存',false)]), audience:true, groups:[
+    { title:'培训', ideaIds:[first.id, other.id] }, { title:'不公开', ideaIds:['私存'] },
+  ] };
+  paint(data);
+  expect(container.querySelectorAll('.ga-fruit')).toHaveLength(1);
+  click('return');
+  expect(query('quote')?.textContent).toBe('“投稿被接手”');
+  expect(container.innerHTML).not.toContain('方向属于本人');
+  expect(container.innerHTML).not.toContain('secret');
+  expect(container.textContent).not.toContain('私存');
+  expect(container.textContent).not.toContain('不公开');
+});

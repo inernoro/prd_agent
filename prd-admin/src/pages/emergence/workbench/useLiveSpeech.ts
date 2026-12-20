@@ -10,14 +10,15 @@ type Options = {
   onError?: (message: string) => void;
 };
 type Method = 'map' | 'local';
-type Session = { stream?: MediaStream; recorder?: MediaRecorder; timer?: number; abort: AbortController };
+type Session = { stream?: MediaStream; recorder?: MediaRecorder; timer?: number; abort: AbortController; clientId?: string };
 type Phase = 'idle' | 'opening' | 'listening' | 'transcribing';
 const sampleRate = 16000;
 const seconds = 20;
 const keyboard = '可以用键盘上的语音输入。';
 
 // 访客只向当前页面的同源接口发送会场 Cookie，不能带上 MAP 登录信息，也不能跟随跳转。
-async function request<T>(roomId: string | undefined, guest: boolean, signal: AbortSignal, body?: object): Promise<ApiResponse<T>> {
+async function request<T>(roomId: string | undefined, guest: boolean, signal: AbortSignal,
+  body?: { pcm: string; mode: Method; clientId?: string; roomId?: string }): Promise<ApiResponse<T>> {
   const method = body ? 'POST' : 'GET';
   const timeoutMs = body ? 40000 : 6000;
   if (!guest) return apiRequest<T>(api.emergence.live.dictation(), { method, ...(body ? { body } : {}), signal, timeoutMs });
@@ -29,7 +30,7 @@ async function request<T>(roomId: string | undefined, guest: boolean, signal: Ab
   try {
     const response = await fetch(api.emergence.live.guestDictation(roomId), {
       method, mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
-      headers: { 'X-Live-Intent': 'join', ...(body ? { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() } : {}) },
+      headers: { 'X-Live-Intent': 'join', ...(body?.clientId ? { 'Content-Type': 'application/json', 'Idempotency-Key': body.clientId } : {}) },
       body: body ? JSON.stringify(body) : undefined,
       signal: timeout.signal,
     });
@@ -129,6 +130,7 @@ export function useLiveSpeech(opts: Options) {
     };
     try {
       setPhase('opening');
+      if (guest) s.clientId = crypto.randomUUID();
       s.timer = window.setTimeout(() => fail('麦克风还没开启，请允许录音。' + keyboard), 20000);
       s.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } });
       if (!active()) { release(s); return; }
@@ -147,7 +149,7 @@ export function useLiveSpeech(opts: Options) {
           if (!active()) return;
           if (!pcm) return fail('没有录到完整的话，请重说。' + keyboard);
           const reply = await request<{ text: string }>(roomId, guest, s.abort.signal,
-            guest ? { pcm, mode } : { pcm, mode, roomId });
+            guest ? { pcm, mode, clientId: s.clientId } : { pcm, mode, roomId });
           if (!active()) return;
           if (!reply.success || !reply.data?.text) return fail(reply.error?.message || '没有听清，请再说一次。' + keyboard);
           callbacks.current.onResult(reply.data.text, '');

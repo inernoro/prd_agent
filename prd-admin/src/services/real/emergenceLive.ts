@@ -13,6 +13,7 @@ export type LiveTake = {
 export type LiveRole = 'build' | 'teach';
 export type LiveIdea = {
   id: string;
+  number?: number | null;
   text: string;
   role: LiveRole;
   mine: boolean;
@@ -38,6 +39,12 @@ export type LiveRoom = {
   error?: string | null;
   revision: number;
   preview?: boolean;
+  audience?: boolean;
+  arrivals?: number;
+  publicCount?: number;
+  classifiedCount?: number;
+  completedTakes?: number;
+  pageNumbers?: number[];
   flightAt?: number;
   serverTime?: number;
   expiresAt?: string;
@@ -56,10 +63,21 @@ export function startLiveRoom(treeId: string, nodeId: string) {
 }
 const intent = { 'X-Live-Intent': 'join' };
 export const isPreviewRoom = (id: string) => /^p[0-9a-f]{32}$/.test(id);
-export function readLiveRoom(id: string, stage: boolean, signal: AbortSignal, guest = false) {
-  if (isPreviewRoom(id)) return apiRequest<LiveRoom>(
-    guest ? routes.preview(id) + (stage ? '?stage=true' : '') : routes.resume(id),
-    { auth: !guest, headers: intent, signal, timeoutMs: 12000 });
+export type LiveQuery = { topic?: string; page?: number; number?: number; ideaId?: string };
+type Unchanged = { unchanged: true; serverTime: number; flightAt: number };
+
+export function readLiveRoom(id: string, stage: boolean, signal: AbortSignal, guest = false, query: LiveQuery = {}, since?: number) {
+  if (isPreviewRoom(id)) {
+    const params = new URLSearchParams();
+    if (stage) params.set('stage', 'true');
+    if (since != null) params.set('since', String(since));
+    for (const [key, value] of Object.entries(query)) {
+      if (value != null) params.set(key, String(value));
+    }
+    const search = params.toString();
+    const url = (guest ? routes.preview(id) : routes.resume(id)) + (search ? '?' + search : '');
+    return apiRequest<LiveRoom | Unchanged>(url, { auth: !guest, headers: intent, signal, timeoutMs: 12000 });
+  }
   return apiRequest<LiveRoom>(routes.room(id) + (stage ? '?stage=true' : ''), { signal, timeoutMs: 12000 });
 }
 export function arriveInRoom(id: string, signal: AbortSignal) {
@@ -72,7 +90,7 @@ export function sendLiveWrite(id: string, body: LiveWrite) {
   if (isPreviewRoom(id)) {
     const take = 'ideaId' in body && body.action === 'take';
     return apiRequest<LiveRoom>(take ? routes.resume(id) + '/take' : routes.preview(id) + ('ideaId' in body ? '/react' : '/ideas'),
-      { auth: take, headers: intent, method: 'POST', body, timeoutMs: 20000 });
+      { auth: take, headers: { ...intent, 'Idempotency-Key': body.clientId }, method: 'POST', body, timeoutMs: 20000 });
   }
   return apiRequest<LiveRoom>('ideaId' in body ? routes.react(id) : routes.ideas(id), {
     method: 'POST', body, timeoutMs: 20000,
