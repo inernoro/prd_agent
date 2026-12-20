@@ -96,11 +96,20 @@ describe('连续追问', () => {
     const question = { ...first, content: '航班遇到大雾怎么办？' };
     const reply = { ...answer, content: '航班已暂停，天气好转后恢复运行。可申请改签，另有 VIP 服务。', followUps: [
       '若恢复供电后机器仍然异常，该怎么申请维修？',
+      '恢复供电后机器仍有异常，应该怎么申请维修？',
       '如果航班再次取消，如何退票？',
       '如果VIP名额用完了，怎样排队？',
       '怎么联系改签柜台？',
     ] };
-    expect(contextualQuestions(reply, [question, reply])).toEqual(reply.followUps.slice(1));
+    expect(contextualQuestions(reply, [question, reply])).toEqual(reply.followUps.slice(2));
+  });
+
+  it('恢复投放是本轮内容时，允许追问投放中从未提过的新风险', () => {
+    const question = { ...first, content: '暂停后什么时候能恢复投放？' };
+    const reply = { ...answer, content: '财务确认余额一致后，恢复投放。', followUps: [
+      '恢复投放后发现余额仍有差额，应该怎么处理？',
+    ] };
+    expect(contextualQuestions(reply, [question, reply])).toEqual(reply.followUps);
   });
 
   it('相同的恢复条件换个问法不再推荐，其他阈值和恢复后的处置仍可追问', () => {

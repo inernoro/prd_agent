@@ -77,7 +77,7 @@ function refersToAnswer(question: string, topics: string, latestQuestion: string
   // “若……，该怎么处理？”的主题在前提里，后半句的泛用动词不能给前提作证。
   // 长前提至少命中两个不同字对，或一个本轮双方都提过的对象。保留独立的型号、数字等。
   const normalized = question.normalize('NFKC').toLowerCase().trim();
-  const premise = normalized.match(/^(?:如果|若)([^,]{6,}),\s*(?:应当|应该|应|该|要)?(?:如何|怎么|怎样)/u)?.[1];
+  const premise = normalized.match(/^(?:如果|若)?([^,]{6,}),\s*(?:应当|应该|应|该|要)?(?:如何|怎么|怎样)/u)?.[1];
   const tokens = (premise ?? normalized).match(/[a-z0-9]+|[\p{Script=Han}]{2,}/gu) ?? [];
   const matched = new Set<string>();
   return tokens.some(token => {
