@@ -56,6 +56,8 @@ it('公开分发包、旧项目接入脚本和技能清单使用同一版本，�
       expect(guide).toContain('project show');
       expect(guide).toContain('cds-skill-update.v2');
       expect(guide).toContain('不改写 .agents 和 .claude');
+      expect(guide).toContain('0.27.25 遗留改动');
+      expect(guide).toContain('保留个人改动与暂存区');
     }
 
     const base = path.join(cwd, '.agents/skills');

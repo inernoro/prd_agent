@@ -61,7 +61,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.26"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.27"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -15458,7 +15458,8 @@ def _bind_workspace_credential(args: argparse.Namespace) -> dict[str, Any]:
 
 def _refresh_installed_skills(args: argparse.Namespace) -> None:
     """Run before any business request. Never retry an operation after it was sent."""
-    if (os.environ.pop("_CDSCLI_REFRESHED", None) or os.environ.get("CDSCLI_NO_AUTO_UPDATE")
+    refreshed = os.environ.pop("_CDSCLI_REFRESHED", None)
+    if (refreshed not in (None, "1") or os.environ.get("CDSCLI_NO_AUTO_UPDATE")
             or args.instance or args.cmd in {"instance", "version", "update", "connect", "init",
                                              "auth", "setup-check", "scan"}
             or args.func is cmd_design_preview):
@@ -15466,6 +15467,10 @@ def _refresh_installed_skills(args: argparse.Namespace) -> None:
     root = Path(_workspace_root()).resolve()
     helper = Path(__file__).resolve().with_name("skill_update.py")
     managed = helper == root / ".cds/managed-skills/skills/cds/cli/skill_update.py"
+    # 0.27.26 re-executes the new CLI with "1" after installing it. Let the
+    # new managed updater inspect its predecessor's receipts before the request.
+    if refreshed and not managed:
+        return
     if (not (managed or (root / ".cds/credentials.json").is_file()) or not helper.is_file()
             or helper not in (root / host / "skills/cds/cli/skill_update.py"
                               for host in (".agents", ".claude", ".cds/managed-skills"))
@@ -15494,7 +15499,7 @@ def _refresh_installed_skills(args: argparse.Namespace) -> None:
     # A peer may have finished while this process was waiting for the lock.
     if status == "updated" or (status == "current" and not re.search(
             rf'^VERSION\s*=\s*"{re.escape(VERSION)}"', Path(__file__).read_text(encoding="utf-8"), re.M)):
-        os.environ["_CDSCLI_REFRESHED"] = "1"
+        os.environ["_CDSCLI_REFRESHED"] = "2"
         original = sys.orig_argv[1:] if hasattr(sys, "orig_argv") else sys.argv
         os.execv(sys.executable, [sys.executable, *original])
 

@@ -52,8 +52,25 @@ jobs:
           python-version: "3.12"
       - name: Install test dependency
         run: python -m pip install pytest pyyaml
+      - name: Read pinned historical CDS files for the 0.27.25 recovery regression
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dest="$RUNNER_TEMP/cds-skill-history"
+          mkdir -p "$dest"
+          read_release_file() {
+            gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/$GITHUB_REPOSITORY/contents/.claude/skills/cds/cli/$2?ref=$1" > "$dest/$3"
+          }
+          read_release_file 2973003876685a22001286780ee84d6697f1f24c cdscli.py early
+          read_release_file 6f6c79bc500ef742772576e72a9ee60e3ab4ec85 cdscli.py before
+          read_release_file 6f6c79bc500ef742772576e72a9ee60e3ab4ec85 cds-skill-manifest.json old-receipt
+          read_release_file 767f6e974325d54d3e6b3c042ca6a829296cdb40 cdscli.py launcher
+          read_release_file 767f6e974325d54d3e6b3c042ca6a829296cdb40 cds-skill-manifest.json new-receipt
       - name: Verify CLI including real HTTP host isolation
         env:
+          CDS_RECOVERY_FIXTURES: ${{ runner.temp }}/cds-skill-history
           CDS_HOST: cds.test.example
           AI_ACCESS_KEY: fixture-key-not-real
         run: python -m pytest .claude/skills/cds/tests -q -p no:cacheprovider
