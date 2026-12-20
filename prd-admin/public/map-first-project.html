@@ -7,14 +7,14 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#fffaf0;color:#104638;font:16px/1.75 system-ui,sans-serif}main{width:min(1080px,92%);margin:4vw auto}header{display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap}small,b,footer{font:bold 13px/1.6 system-ui;letter-spacing:.12em;color:#ab420e}h1{font-size:clamp(36px,6vw,76px);line-height:1.15;letter-spacing:-.045em;margin:12px 0}p{margin:8px 0 16px}details{background:#104638;color:#fffaf0;border-radius:14px;padding:15px 22px;width:min(100%,330px)}summary,label{cursor:pointer}summary{font-weight:bold}label{display:flex;align-items:baseline;gap:9px;font-size:15px;padding-top:10px}input{width:17px;height:17px;accent-color:#da571b;flex:none;margin:0;transform:translateY(3px)}input:checked+span{text-decoration:line-through}nav{margin:24px 0 0;background:#f6ebd4;border-radius:24px 24px 0 0;overflow:hidden}svg{display:block;width:100%;max-height:370px}svg a{fill:#104638;cursor:pointer}svg a:hover,svg a:focus{fill:#b7450a}text{font:bold 18px system-ui;text-anchor:middle}.num{fill:white;font-size:15px}article{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid #d3d7bf;border-top:none;border-radius:0 0 24px 24px;overflow:hidden}section{padding:clamp(18px,2.5vw,32px);display:flex;flex-direction:column;border-top:4px solid #104638}section+section{border-left:1px dashed #bfbea5}section:target{background:#fff0d9;border-top-color:#ee6926}h2{font-size:23px;margin:6px 0}aside{background:#ebefdf;border-radius:12px;padding:14px;margin:auto 0 10px;font-size:15px}strong{display:block;font-size:13px;margin-bottom:4px}footer{display:flex;justify-content:space-between;padding:20px 0}footer a{color:inherit}@media(max-width:760px){article{display:block}section+section{border-left:none}details{width:100%}header{gap:0}svg{max-height:none}text{font-size:23px}.num{font-size:19px}nav{margin-top:16px}}
 header a{color:#ab420e;font-weight:bold;display:inline-block;margin-bottom:12px}section{min-width:0}#try{font-size:15px;overflow-wrap:anywhere;scroll-margin-top:12px}#try h3{margin:0;color:#ab420e}#try details{width:100%;padding:8px 10px;margin:6px 0;background:#f6ebd4;color:inherit;border-radius:9px}#try details[open]{border-left:3px solid #ee6926}
-#judge{font-size:15px;scroll-margin-top:24px;overflow-wrap:anywhere}#judge h3{margin:0;color:#ab420e}#judge div{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:8px 0 16px}#judge details{width:100%;padding:0 12px;border-radius:9px}#judge details[open]{padding-bottom:10px}#judge summary{min-height:44px;margin:0 -12px;padding:8px 12px;line-height:28px;border-radius:9px}#judge summary:focus-visible{outline:3px solid #ff9b47;outline-offset:-4px}
+:is(#judge,#water){font-size:15px;scroll-margin-top:24px;overflow-wrap:anywhere}:is(#judge,#water) h3{margin:0;color:#ab420e}:is(#judge,#water) div{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:8px 0 16px}:is(#judge,#water) details{width:100%;padding:0 12px;border-radius:9px}:is(#judge,#water) details[open]{padding-bottom:10px}:is(#judge,#water) summary{min-height:44px;margin:0 -12px;padding:8px 12px;line-height:28px;border-radius:9px}:is(#judge,#water) summary:focus-visible{outline:3px solid #ff9b47;outline-offset:-4px}
 </style>
 </head>
 <body>
 <main id="top">
 <header><div><small>MAP　/　新人骑行手册　·　VOL. 01</small>
 <h1>第一次用 MAP</h1>
-<p>做一款周末骑行应用，让新手找到一条骑得完的路线。<br>点选沿途三站，从一句需求走到可试用的分支预览。</p><a href="#try">试选路线</a>　<a href="#judge">判一判</a></div>
+<p>做一款周末骑行应用，让新手找到一条骑得完的路线。<br>点选沿途三站，从一句需求走到可试用的分支预览。</p><a href="#water">找补水点</a>　<a href="#try">试选路线</a>　<a href="#judge">判一判</a></div>
 <details><summary>出发清单</summary>
 <label><input type="checkbox"><span>登录 MAP，选好处理需求的智能体</span></label>
 <label><input type="checkbox"><span>备好一条路线的里程、坡度和补水点</span></label>
@@ -47,6 +47,12 @@ header a{color:#ab420e;font-weight:bold;display:inline-block;margin-bottom:12px}
 <section id="know"><b>01　/　产品知识</b><h2>把「轻松」说清楚</h2>
 <p>在 MAP 知识阅读器打开需求文档，选中「推荐轻松路线」，请智能体改写成可验证的条件。对照路线资料检查建议，再确认改写。</p>
 <aside><strong>需求摘录</strong>周末新手只看 15 公里以内、最大坡度不超过 5% 的路线。卡片须标出补水点。</aside>
+<div id="water"><h3>找补水点</h3>
+环湖绿道全长 12 公里。第几公里可以补水？
+<div>
+<details name="water"><summary>第 6 公里</summary>答对了！这里是湖心驿站，距终点还有 6 公里。</details>
+<details name="water"><summary>第 12 公里</summary>第 12 公里已经到终点了。补水点在途中，再选一次吧！</details>
+</div></div>
 <label><input type="checkbox"><span>已确认里程和坡度的上限</span></label></section>
 <section id="team"><b>02　/　协作</b><h2>一起定下路线卡</h2>
 <p>选中刚确认的需求添加评论，请骑行同事核对补水点。把核实后的资料交给写作智能体，请它写一张路线卡，再把文案和筛选条件交给开发同事。</p>
