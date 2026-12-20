@@ -5,11 +5,13 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import InformationDeliveryPage from '../InformationDeliveryPage';
-import { generateSpeech } from '@/services/real/mcpSpeech';
-import { addInformationDeliveryCorrection, createDesignArtifactRun, restartDesignArtifactRun, archiveInformationDelivery, findInformationDeliveryRequest } from '@/services/real/webPages';
+import { generateSpeech, getSpeechRun } from '@/services/real/mcpSpeech';
+import type { SpeechRun } from '@/services/contracts/mcpSpeech';
+import { assembleInformationDeliveryMedia, addInformationDeliveryCorrection, createDesignArtifactRun, restartDesignArtifactRun, archiveInformationDelivery, findInformationDeliveryRequest } from '@/services/real/webPages';
 
-const session = vi.hoisted(() => ({ noDraft: false, fileError: false, staleFiles: false, uploads: false, reserved: false, deliveryWorkspaceRestartedAt: '', failureCode: '', boundaries: [] as string[], questions: [] as string[], hasVideo: true, retryInstruction: '原任务要求' as string | null, status: 'Queued', phase: '等待作者补答', deliveryWaitingSince: '2026-12-17T00:01:00Z' }));
+const session = vi.hoisted(() => ({ speechRevision: 1, shortCourse: false, noDraft: false, fileError: false, staleFiles: false, uploads: false, reserved: false, deliveryWorkspaceRestartedAt: '', failureCode: '', boundaries: [] as string[], questions: [] as string[], hasVideo: true, retryInstruction: '原任务要求' as string | null, status: 'Queued', phase: '等待作者补答', deliveryWaitingSince: '2026-12-17T00:01:00Z' }));
 vi.mock('@/services/real/webPages', () => ({
+  assembleInformationDeliveryMedia: vi.fn(),
   addInformationDeliveryCorrection: vi.fn(),
   restartDesignArtifactRun: vi.fn(),
   archiveInformationDelivery: vi.fn(),
@@ -34,7 +36,9 @@ vi.mock('@/services/real/webPages', () => ({
     : ({ success: true, data: {
     files: session.noDraft ? [] : [{ path: 'index.html', draft: session.status !== 'Done' || session.staleFiles }, { path: 'assets/delivery.json', draft: session.status !== 'Done' || session.staleFiles }],
     content: session.noDraft ? undefined : path === 'index.html' ? '<p>提交规则</p>' : JSON.stringify(session.status === 'Done' ? {
-      chapters: [{ title: '限制', narration: '首次提交当天关闭。'.repeat(165), steps: [], basis: [] }], openQuestions: [],
+      chapters: session.shortCourse
+        ? [1, 2, 3, 4, 5].map(i => ({ title: '章节' + i, narration: '讲解' + i, steps: [], basis: [] }))
+        : [{ title: '限制', narration: '首次提交当天关闭。'.repeat(165), steps: [], basis: [] }], openQuestions: [],
     } : { chapters: [{ title: '执行人操作', narration: '逐包确认', steps: [],
       basis: ['归档审核规则（knowledge/01-0123456789abcdef/source.md）“分工”段', 'knowledge/author-corrections.md 第三条'] }],
       openQuestions: session.questions }),
@@ -46,9 +50,10 @@ vi.mock('@/components/web-hosting/designAttachments', () => ({
 }));
 vi.mock('@/services/real/mcpSpeech', () => ({
   getSpeechCapabilities: async () => ({ success: true, data: { profiles: [
-    { id: 'small', name: '短句', revision: 1, formats: ['mp3'], isDefault: true, available: true, maxTextChars: 5, dailyCharacterQuota: 5000 },
+    { id: 'small', name: '短句', revision: session.speechRevision, formats: ['mp3'], isDefault: true, available: true, maxTextChars: 5, dailyCharacterQuota: 5000 },
     { id: 'long', name: '长文', revision: 3, formats: ['mp3'], available: true, maxTextChars: 88, dailyCharacterQuota: 5000 },
   ] } }),
+  getSpeechRun: vi.fn(),
   generateSpeech: vi.fn(async () => ({ success: false, error: { code: 'UNAVAILABLE', message: '语音暂停' } })),
 }));
 vi.mock('@/hooks/useApplyDocumentTheme', () => ({ useApplyDocumentTheme: vi.fn() }));
@@ -72,6 +77,8 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   session.deliveryWorkspaceRestartedAt = '';
+  session.shortCourse = false;
+  session.speechRevision = 1;
   session.noDraft = false;
   session.fileError = session.staleFiles = session.uploads = session.reserved = false;
   session.phase = '等待作者补答';
@@ -641,4 +648,142 @@ it('主 CDS 草稿提问带数量主语时只列两问并将补答定位到数�
   expect(rows[0].querySelector('button')).toBeNull();
   await act(async () => rows[1].querySelector('button')!.click());
   expect(container.querySelector('textarea')?.value).toBe('恰好 200 条 时，');
+});
+
+const voice = (id: string, status = 'completed') => ({ success: true, error: null, data: { id, status, stage: '配音处理中' } as SpeechRun } as const);
+const noProgress = (code: string) => ({ success: false, data: null, error: { code, message: '无法查询当前配音' } } as const);
+const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+async function fourthVoicePending() {
+  vi.useFakeTimers();
+  session.shortCourse = true;
+  let i = 0;
+  vi.mocked(generateSpeech).mockImplementation(async () => voice(String(++i), i === 4 ? 'queued' : 'completed'));
+  vi.mocked(assembleInformationDeliveryMedia).mockResolvedValue({ success: false, data: null, error: { code: 'UNAVAILABLE', message: '尚未合成' } });
+  await renderTask('Done');
+  expect(generateSpeech).toHaveBeenCalledTimes(4);
+}
+
+afterEach(() => { vi.useRealTimers(); });
+
+it('配音进度短时 503 时提示原章节并查询同一段，已完成的三段不重做', async () => {
+  vi.mocked(getSpeechRun).mockResolvedValueOnce(noProgress('SERVER_UNAVAILABLE')).mockResolvedValueOnce(voice('4'));
+  await fourthVoicePending();
+  await tick(2500);
+  expect(container.textContent).toContain('第 4 / 5 章');
+  expect(container.textContent).toContain('自动重试');
+  expect(container.textContent).not.toContain('确认并归档');
+  expect(assembleInformationDeliveryMedia).not.toHaveBeenCalled();
+  await tick(20_000);
+  expect(vi.mocked(getSpeechRun).mock.calls.map(([id]) => id)).toEqual(['4', '4']);
+  expect(generateSpeech).toHaveBeenCalledTimes(5);
+  expect(assembleInformationDeliveryMedia).toHaveBeenCalledTimes(1);
+  expect(assembleInformationDeliveryMedia).toHaveBeenCalledWith('a', 'original', ['1', '2', '3', '4', '5']);
+});
+
+it('连续读失败达到上限才提示手动继续，继续只查原配音任务', async () => {
+  vi.mocked(getSpeechRun).mockResolvedValue(noProgress('NETWORK_ERROR'));
+  await fourthVoicePending();
+  await tick(60_000);
+  expect(getSpeechRun).toHaveBeenCalledTimes(4);
+  expect(generateSpeech).toHaveBeenCalledTimes(4);
+  expect(assembleInformationDeliveryMedia).not.toHaveBeenCalled();
+  vi.mocked(getSpeechRun).mockResolvedValue(voice('4'));
+  const resume = Array.from(container.querySelectorAll('button')).find(b => b.textContent === '继续查看讲解进度');
+  expect(resume).toBeTruthy();
+  await act(async () => resume!.click());
+  await tick(3000);
+  expect(vi.mocked(getSpeechRun).mock.calls.map(([id]) => id)).toEqual(['4', '4', '4', '4', '4']);
+  expect(generateSpeech).toHaveBeenCalledTimes(5);
+  expect(assembleInformationDeliveryMedia).toHaveBeenCalledTimes(1);
+  expect(assembleInformationDeliveryMedia).toHaveBeenCalledWith('a', 'original', ['1', '2', '3', '4', '5']);
+});
+
+it.each(['PERMISSION_DENIED', 'RUN_NOT_FOUND', 'unknown', 'failed', 'cancelled', 'other-id'])(
+  '状态为 %s 时不自动再配音、合成或放开归档', async mode => {
+    const result = mode === 'other-id' ? voice('not-mine') : mode === mode.toUpperCase() ? noProgress(mode) : voice('4', mode);
+    vi.mocked(getSpeechRun).mockResolvedValue(result);
+    await fourthVoicePending();
+    await tick(30_000);
+    expect(getSpeechRun).toHaveBeenCalledTimes(1);
+    expect(generateSpeech).toHaveBeenCalledTimes(4);
+    expect(assembleInformationDeliveryMedia).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    expect(container.textContent).not.toContain('确认并归档');
+    if (mode === 'failed' || mode === 'cancelled') {
+      expect(container.textContent).toContain('重新配音');
+      expect(container.textContent).not.toContain('继续查看讲解进度');
+      expect(sessionStorage.getItem('map-delivery-original-fixed-small-1-3-0')).toBeNull();
+    }
+  });
+
+it('等待重查期间离开页面，中止原请求并取消后续查询', async () => {
+  vi.mocked(getSpeechRun).mockResolvedValue(noProgress('TIMEOUT'));
+  await fourthVoicePending();
+  await tick(2500);
+  const options = vi.mocked(getSpeechRun).mock.calls[0][1];
+  expect(options?.timeoutMs).toBeGreaterThan(0);
+  await act(async () => root.render(null));
+  expect(options?.signal?.aborted).toBe(true);
+  await tick(45_000);
+  expect(getSpeechRun).toHaveBeenCalledTimes(1);
+  expect(generateSpeech).toHaveBeenCalledTimes(4);
+  expect(assembleInformationDeliveryMedia).not.toHaveBeenCalled();
+});
+
+it('读取遇到短时故障后刷新，仍查原配音，配置版本变化时不自动改配', async () => {
+  vi.mocked(getSpeechRun).mockResolvedValue(noProgress('SERVER_UNAVAILABLE'));
+  await fourthVoicePending();
+  await tick(2500);
+  await act(async () => root.render(null));
+  session.speechRevision = 2;
+  vi.mocked(getSpeechRun).mockImplementation(async id => voice(id));
+  await renderTask('Done');
+  await tick(30_000);
+  expect(generateSpeech).toHaveBeenCalledTimes(4);
+  expect(vi.mocked(getSpeechRun).mock.calls.at(-1)?.[0]).toBe('4');
+  expect(container.textContent).toContain('配置已变化');
+  expect(assembleInformationDeliveryMedia).not.toHaveBeenCalled();
+});
+
+it('明确选择重配才提交新的失败段，之前完成的配音继续沿用', async () => {
+  vi.mocked(getSpeechRun).mockResolvedValue(voice('4', 'failed'));
+  await fourthVoicePending();
+  await tick(3500);
+  const retry = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('重新配音当前段'));
+  expect(retry?.textContent).toContain('可能计费');
+  await act(async () => retry!.click());
+  expect(vi.mocked(generateSpeech).mock.calls.map(([v]) => v.text)).toEqual(['讲解1', '讲解2', '讲解3', '讲解4', '讲解4', '讲解5']);
+  expect(vi.mocked(generateSpeech).mock.calls[4][0].clientRequestId).toMatch(/-3-0-1$/);
+  expect(assembleInformationDeliveryMedia).toHaveBeenCalledWith('a', 'original', ['1', '2', '3', '5', '6']);
+});
+
+it('升级后旧版自动写下的重试序号不代表作者确认重新配音', async () => {
+  session.shortCourse = true;
+  sessionStorage.setItem('map-delivery-original-fixed-small-1-0-0', '1');
+  await renderTask('Done');
+  expect(generateSpeech).not.toHaveBeenCalled();
+  expect(container.textContent).toContain('可能计费');
+});
+
+it('首次提交未获确认时需要明示再次提交的影响，原请求编号不变', async () => {
+  session.shortCourse = true;
+  vi.mocked(generateSpeech).mockResolvedValue(noProgress('SERVER_UNAVAILABLE'));
+  await renderTask('Done');
+  expect(container.textContent).not.toContain('继续查看讲解进度');
+  const resend = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('重试提交'));
+  expect(resend?.textContent).toContain('可能计费');
+  await act(async () => resend!.click());
+  expect(generateSpeech).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(generateSpeech).mock.calls[1][0].clientRequestId).toEqual(vi.mocked(generateSpeech).mock.calls[0][0].clientRequestId);
+});
+
+it('提交回执丢失后刷新也需要主动重试，避免自动提交未确认的请求', async () => {
+  session.shortCourse = true;
+  vi.mocked(generateSpeech).mockResolvedValue(noProgress('SERVER_UNAVAILABLE'));
+  await renderTask('Done');
+  await act(async () => root.render(null));
+  await renderTask('Done');
+  expect(generateSpeech).toHaveBeenCalledTimes(1);
+  expect(container.textContent).toContain('重试提交');
+  expect(assembleInformationDeliveryMedia).not.toHaveBeenCalled();
 });

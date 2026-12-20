@@ -16,11 +16,12 @@ import {
   type DesignArtifactRunSummary, type InformationDeliveryArchive, type InformationDeliveryFile, type InformationDeliverySource,
   type InformationDeliveryFormat, type InformationDeliveryMedia, type InformationDeliveryTarget, type InformationDeliveryTemplate,
 } from '@/services/real/webPages';
-import { generateSpeech, getSpeechCapabilities, getSpeechRun } from '@/services/real/mcpSpeech';
+import { generateSpeech, getSpeechCapabilities } from '@/services/real/mcpSpeech';
 import { listRecentDocumentEntries } from '@/services/real/documentStore';
 import type { RecentDocumentEntry } from '@/services/contracts/documentStore';
 import { useApplyDocumentTheme } from '@/hooks/useApplyDocumentTheme';
 import { useAuthStore } from '@/stores/authStore';
+import { deliveryVoiceProgress, waitForDeliveryVoice } from './deliverySpeech';
 import { deliveryNarrationParts } from './deliveryNarration';
 import { deliveryQuestions, draftCitation, draftPageCitations } from './deliveryQuestions';
 import { writingKnowledgeHref, writingMediaTimeReached } from './writingView';
@@ -682,7 +683,7 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
             {restartError && <p role="alert">{restartError}</p>}
           </details>
         )}
-        {done && waitingForMedia && run?.deliveryResultHash && <PrepareDeliveryMedia storeId={storeId} runId={runId}
+        {done && waitingForMedia && run?.deliveryResultHash && <PrepareDeliveryMedia key={JSON.stringify([author, storeId, runId, run.deliveryResultHash])} storeId={storeId} runId={runId}
           resultHash={run.deliveryResultHash} onReady={setMediaUpdate} />}
         {done && run?.deliveryResultHash && !waitingForMedia && !revisionNote.trim() && (
           <DeliveryArchiveForm key={run.deliveryResultHash} storeId={storeId} run={run}
@@ -712,8 +713,12 @@ function PrepareDeliveryMedia({ storeId, runId, resultHash, onReady }: {
   const [attempt, setAttempt] = useState(0);
   const [phase, setPhase] = useState('正在读取讲解脚本');
   const [error, setError] = useState('');
+  const [retryPart, setRetryPart] = useState<{ key: string; retry: number; label: string }>();
+  const actor = useAuthStore(state => state.user?.userId);
+  const [progress] = useState(() => deliveryVoiceProgress(JSON.stringify([actor, storeId, runId, resultHash])));
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     const prepare = async () => {
       try {
         const courseFile = await readInformationDeliveryFiles(runId, 'assets/delivery.json');
@@ -724,8 +729,12 @@ function PrepareDeliveryMedia({ storeId, runId, resultHash, onReady }: {
         if (!active) return;
         if (!capabilities.success) throw new Error('暂时无法检查可用语音配置，请重试');
         const options = capabilities.data.profiles.filter(item => item.available && item.formats.includes('mp3'));
-        const profile = options.find(item => profileId ? item.id === profileId : item.isDefault);
-        const plan = (item: typeof options[number]) => {
+        const pinned = progress.profile();
+        const matching = options.find(item => pinned
+          ? item.id === pinned.id && item.revision === pinned.revision
+          : profileId ? item.id === profileId : item.isDefault);
+        const profile = pinned ?? matching;
+        const plan = (item: Pick<typeof options[number], 'maxTextChars' | 'dailyCharacterQuota'>) => {
           try {
             const parts = course.chapters.map(chapter => deliveryNarrationParts(chapter.narration, item.maxTextChars));
             if (parts.flat().length <= 240 && parts.flat().reduce((n, text) => n + Array.from(text).length, 0) <= item.dailyCharacterQuota)
@@ -746,35 +755,62 @@ function PrepareDeliveryMedia({ storeId, runId, resultHash, onReady }: {
         for (const [index, chapter] of course.chapters.entries()) {
           for (const [part, text] of parts[index].entries()) {
             if (!active) return;
-            setPhase(`正在配音 · 第 ${index + 1} / ${course.chapters.length} 章 · 第 ${part + 1} / ${parts[index].length} 段`);
+            const position = `第 ${index + 1} / ${course.chapters.length} 章 · 第 ${part + 1} / ${parts[index].length} 段`;
+            setPhase(`正在配音 · ${position}`);
             const key = `map-delivery-${runId}-${resultHash}-${profile.id}-${profile.revision}-${index}-${part}`;
-            let retry = 0;
-            try {
-              const stored = Number(sessionStorage.getItem(key));
-              if (Number.isSafeInteger(stored) && stored >= 0) retry = stored;
-            } catch { /* The initial request key remains deterministic. */ }
-            const started = await generateSpeech({
-              text, title: chapter.title, format: 'mp3', profileId: profile.id, profileRevision: profile.revision,
-              clientRequestId: `${key}-${retry}`,
-            });
-            if (!started.success) throw new Error(started.error?.message || '语音能力暂时不可用');
-            let voice = started.data;
-            const deadline = Date.now() + 180_000;
-            while (active && voice.status !== 'completed') {
-              if (['failed', 'unknown', 'cancelled'].includes(voice.status)) {
-                if (voice.status !== 'unknown') {
-                  try { sessionStorage.setItem(key, String(retry + 1)); } catch { /* Keep the recorded provider result. */ }
-                }
-                throw new Error(voice.errorMessage || voice.stage);
+            const confirmed = progress.read(key);
+            let retry = Number(confirmed || 0);
+            if (!confirmed) {
+              // 旧版在失败时就写入下一序号，升级后不能视作已批准重配。
+              try { retry = Number(sessionStorage.getItem(key)); } catch { /* 初次提交沿用固定编号。 */ }
+              if (retry > 0) {
+                setRetryPart({ key, retry, label: '确认重试配音（可能计费）' });
+                throw new Error(`${position} · 上次配音未确认完成，请先核对是否需要重试`);
               }
-              if (Date.now() >= deadline) throw new Error('配音仍在进行，继续查看可恢复');
-              await new Promise((resolve) => window.setTimeout(resolve, 2500));
-              if (!active) return;
-              const response = await getSpeechRun(voice.id);
-              if (!response.success) throw new Error(response.error?.message || '无法读取配音进度');
-              voice = response.data;
             }
-            ids.push(voice.id);
+            if (!Number.isSafeInteger(retry) || retry < 0) throw new Error('无法核对上次配音的请求序号');
+            const clientRequestId = `${key}-${retry}`;
+            const resume = { key, retry, label: '重试提交当前段（可能计费）' };
+            let id = progress.read(clientRequestId);
+            if (id === 'awaiting-receipt') {
+              setRetryPart(resume);
+              throw new Error(`${position} · 尚未收到配音任务编号。重试将使用上次的请求编号。`);
+            }
+            if (id && progress.completed.has(id)) {
+              ids.push(id);
+              continue;
+            }
+            let initial;
+            if (!id) {
+              if (!matching) {
+                setAlternatives(options.filter(item => plan(item)).map(({ id, name }) => ({ id, name })));
+                throw new Error('语音配置已变化。已配音的部分会保留，选用新配置将从头配音，可能计费。');
+              }
+              progress.pin(profile);
+              progress.write(clientRequestId, 'awaiting-receipt');
+              setRetryPart(resume);
+              const started = await generateSpeech({
+                text, title: chapter.title, format: 'mp3', profileId: profile.id, profileRevision: profile.revision, clientRequestId,
+              });
+              if (!active) return;
+              if (!started.success || !started.data?.id) {
+                throw new Error(`${position} · ${started.error?.message || '未能确认配音任务编号'}`);
+              }
+              setRetryPart(undefined);
+              id = started.data.id;
+              initial = started.data;
+              progress.write(clientRequestId, id);
+            }
+            const voice = await waitForDeliveryVoice(id, initial, position, controller.signal, setPhase);
+            if (!active || !voice) return;
+            if (voice.status !== 'completed') {
+              if (voice.status === 'failed' || voice.status === 'cancelled') {
+                setRetryPart({ key, retry: retry + 1, label: '重新配音当前段（可能计费）' });
+              }
+              throw new Error(`${position} · ${voice.errorMessage || voice.stage || '配音未完成'}`);
+            }
+            progress.completed.add(id);
+            ids.push(id);
           }
         }
         if (!active) return;
@@ -788,17 +824,29 @@ function PrepareDeliveryMedia({ storeId, runId, resultHash, onReady }: {
       }
     };
     void prepare();
-    return () => { active = false; };
-  }, [attempt, onReady, resultHash, runId, storeId, profileId]);
+    return () => { active = false; controller.abort(); };
+  }, [attempt, onReady, resultHash, runId, storeId, profileId, progress]);
   return <div className="mt-4 rounded-lg bg-token-nested p-3 text-sm">
     {error ? <div className="grid gap-2">
       <p role="alert">{error}</p>
       {alternatives.map(item => <Button key={item.id} variant="secondary" onClick={() => {
         try { sessionStorage.setItem(voiceKey, item.id); } catch { /* Memory still preserves this choice. */ }
+        progress.write('profile', '');
+        setAlternatives([]);
+        setAttempt(value => value + 1);
         setError('');
         setProfileId(item.id);
       }}>用「{item.name}」配音</Button>)}
-      <Button variant="secondary" onClick={() => { setError(''); setAttempt((value) => value + 1); }}>继续查看讲解进度</Button>
+      <Button variant="secondary" onClick={() => {
+        if (retryPart) {
+          progress.write(retryPart.key, String(retryPart.retry));
+          const request = `${retryPart.key}-${retryPart.retry}`;
+          if (progress.read(request) === 'awaiting-receipt') progress.write(request, '');
+          setRetryPart(undefined);
+        }
+        setError('');
+        setAttempt(value => value + 1);
+      }}>{retryPart?.label ?? '继续查看讲解进度'}</Button>
     </div>
       : <p role="status">{phase}</p>}
   </div>;

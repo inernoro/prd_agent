@@ -6,7 +6,8 @@ export const setSpeechTodayBoost = (body: { revision: number; profileId: string;
   apiRequest<{ revision: number }>(`${base}/settings/today-boost`, { method: 'PUT', body });
 export const getSpeechCapabilities = () => apiRequest<SpeechCapabilities>(`${base}/capabilities`);
 export const listSpeechRuns = () => apiRequest<{ items: SpeechRun[] }>(`${base}/runs?limit=30`);
-export const getSpeechRun = (id: string) => apiRequest<SpeechRun>(`${base}/runs/${encodeURIComponent(id)}`);
+export const getSpeechRun = (id: string, options?: { signal?: AbortSignal; timeoutMs?: number }) =>
+  apiRequest<SpeechRun>(`${base}/runs/${encodeURIComponent(id)}`, options);
 export const generateSpeech = (body: SpeechRunInput) => apiRequest<SpeechRun>(`${base}/runs`, { method: 'POST', body });
 export const listSpeechPresets = () => apiRequest<{ items: SpeechPreset[] }>(`${base}/presets`);
 export const saveSpeechPreset = (body: SpeechPresetInput) => apiRequest<SpeechPreset>(`${base}/presets`, { method: 'POST', body });
