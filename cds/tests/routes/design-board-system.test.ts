@@ -3552,22 +3552,22 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       expect(taggedBoard.teamId).toBe('team-rail-ux');
       expect(taggedBoard.teamLabel).toBe('体验精修组');
 
-      // Update board tags and verify workspace summary retains tags
+      // Update board tags (including comma+space+# string format "#移动端, #双排探索" and mixed casing) and verify workspace summary retains tags
       const updatedTagsRes = await fetch(`${api}/boards/${taggedBoard.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           expectedRevision: taggedBoard.revision,
-          tags: ['#网页托管风格', '深色主题', '#网页托管风格'],
+          tags: '#网页托管风格, #深色主题, #Mobile, #网页托管风格',
         }),
       });
       expect(updatedTagsRes.status).toBe(200);
       const updatedTaggedBoard = (await updatedTagsRes.json()).board as DesignBoardEntry;
-      expect(updatedTaggedBoard.tags).toEqual(['网页托管风格', '深色主题']);
+      expect(updatedTaggedBoard.tags).toEqual(['网页托管风格', '深色主题', 'Mobile']);
 
       const wsWithTags = await (await fetch(api)).json();
       const listedTaggedBoard = (wsWithTags.boards as DesignBoardEntry[]).find(b => b.id === taggedBoard.id);
-      expect(listedTaggedBoard?.tags).toEqual(['网页托管风格', '深色主题']);
+      expect(listedTaggedBoard?.tags).toEqual(['网页托管风格', '深色主题', 'Mobile']);
 
       // Renaming team updates teamLabel across boards in that team
       const renameTeamRes = await fetch(`${api}/commands`, {
@@ -3611,7 +3611,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
             workspace: wsForRail,
             boards: [boardAfterTeamDelete!],
             kindFilter: 'all',
-            query: { search: '', group: '', status: '', tag: '网页托管风格', framework: '', system: '', module: '', view: '', team: '' },
+            query: { search: '', group: '', status: '', tag: 'mobile', framework: '', system: '', module: '', view: '', team: '' },
             onChange: () => {},
             mode: 'cards',
             viewer: { designs: {}, briefs: {} },

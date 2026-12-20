@@ -20,6 +20,7 @@ import {
   extractBoardFramePreviewMeta,
   isAgentAuthoredBoard,
   isBoardOwnedByActor,
+  MAX_BOARD_TAGS,
   sourceBoardIdOfVersion,
   type DesignBoardEntry,
 } from '../../../../src/shared/design-board';
@@ -694,18 +695,21 @@ function DesignCard({
       </div>
       {(showKindBadge || Boolean(activeTag)) && visibleTags.length > 0 && onSelectTag && (
         <div className="db-card-tags-row">
-          {visibleTags.slice(0, 3).map(t => (
-            <button
-              type="button"
-              key={t}
-              className="db-tag-chip"
-              data-active={activeTag === t || undefined}
-              onClick={() => onSelectTag(activeTag === t ? '' : t)}
-              title={`按标签 #${t} 筛选`}
-            >
-              #{t}
-            </button>
-          ))}
+          {visibleTags.slice(0, 3).map(t => {
+            const isTagActive = Boolean(activeTag && activeTag.toLowerCase() === t.toLowerCase());
+            return (
+              <button
+                type="button"
+                key={t}
+                className="db-tag-chip"
+                data-active={isTagActive || undefined}
+                onClick={() => onSelectTag(isTagActive ? '' : t)}
+                title={`按标签 #${t} 筛选`}
+              >
+                #{t}
+              </button>
+            );
+          })}
           {visibleTags.length > 3 && <span className="db-tag-more">+{visibleTags.length - 3}</span>}
         </div>
       )}
@@ -748,42 +752,86 @@ function DesignBoardCard({
   canManageOwnership?: boolean;
   teams?: DesignTeamGroup[];
   folderOptions?: Array<{ key: string; name: string; scope?: DesignModuleRef }>;
-  onPatchBoard?: (boardId: string, patch: BoardMetaPatch) => void | Promise<void>;
+  onPatchBoard?: (boardId: string, patch: BoardMetaPatch) => void | boolean | Promise<void | boolean>;
   onDragStartItem?: (item: DraggedDesignItem, event: ReactDragEvent<HTMLElement>) => void;
   onDragEndItem?: () => void;
 }) {
   const [tagDraft, setTagDraft] = useState('');
+  const [optimisticTags, setOptimisticTags] = useState<string[] | null>(null);
+  const latestTagsRef = useRef<string[]>(board.tags ?? []);
+  const tagPatchQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const serverTagsKey = (board.tags ?? []).join('\u0000');
+
+  useEffect(() => {
+    const incoming = board.tags ?? [];
+    latestTagsRef.current = incoming;
+    setOptimisticTags(null);
+  }, [board.id, board.revision, serverTagsKey]);
+
   const boardHref = '/design?' + new URLSearchParams({ project: projectId, board: board.id });
   const isTeam = effectiveBoardVisibility(board) === 'team';
   const isAgentDraft = !isTeam && isAgentAuthoredBoard(board);
   const latestVer = board.versions?.at(-1);
-  const boardTags = board.tags ?? [];
+  const boardTags = optimisticTags ?? (board.tags ?? []);
+  const atTagLimit = boardTags.length >= MAX_BOARD_TAGS;
   const visLabel = isTeam
     ? (board.teamLabel ? `团队 · ${board.teamLabel}` : '团队共享')
     : isAgentDraft
       ? '智能体草稿'
       : '个人画板';
   const allowDrag = Boolean(canEdit && onPatchBoard);
-  const candidateTags = [...new Set([...boardTags, ...availableTags.slice(0, 8)])];
+  const candidateTags = (() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const t of [...boardTags, ...availableTags.slice(0, 8)]) {
+      const k = t.toLowerCase();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(t);
+    }
+    return out;
+  })();
+
+  const enqueueTagsPatch = (next: string[]) => {
+    if (!onPatchBoard) return;
+    latestTagsRef.current = next;
+    setOptimisticTags(next);
+    tagPatchQueueRef.current = tagPatchQueueRef.current
+      .then(async () => {
+        const res = await onPatchBoard(board.id, { tags: next });
+        if (res === false) {
+          latestTagsRef.current = board.tags ?? [];
+          setOptimisticTags(null);
+        }
+      })
+      .catch(() => {
+        latestTagsRef.current = board.tags ?? [];
+        setOptimisticTags(null);
+      });
+  };
 
   const toggleTag = (tag: string) => {
     if (!onPatchBoard) return;
-    const exists = boardTags.some(t => t.toLowerCase() === tag.toLowerCase());
+    const current = latestTagsRef.current;
+    const exists = current.some(t => t.toLowerCase() === tag.toLowerCase());
+    if (!exists && current.length >= MAX_BOARD_TAGS) return;
     const next = exists
-      ? boardTags.filter(t => t.toLowerCase() !== tag.toLowerCase())
-      : [...boardTags, tag];
-    void onPatchBoard(board.id, { tags: next });
+      ? current.filter(t => t.toLowerCase() !== tag.toLowerCase())
+      : [...current, tag];
+    enqueueTagsPatch(next);
   };
 
   const commitNewTag = () => {
     if (!onPatchBoard) return;
-    const clean = tagDraft.replace(/^#+/, '').trim().slice(0, 32);
+    const clean = tagDraft.trim().replace(/^#+/, '').trim().slice(0, 32);
     if (!clean || /^board:/i.test(clean)) {
       setTagDraft('');
       return;
     }
-    if (!boardTags.some(t => t.toLowerCase() === clean.toLowerCase())) {
-      void onPatchBoard(board.id, { tags: [...boardTags, clean] });
+    const current = latestTagsRef.current;
+    if (current.length >= MAX_BOARD_TAGS) return;
+    if (!current.some(t => t.toLowerCase() === clean.toLowerCase())) {
+      enqueueTagsPatch([...current, clean]);
     }
     setTagDraft('');
   };
@@ -906,17 +954,22 @@ function DesignBoardCard({
                         {opt.name}
                       </button>
                     ))}
-                    <div className="db-card-menu-group-label">标签（#）</div>
+                    <div className="db-card-menu-group-label">
+                      标签（#）{atTagLimit ? ` · 已满 ${MAX_BOARD_TAGS} 个` : ''}
+                    </div>
                     {candidateTags.length > 0 && (
                       <div className="db-card-menu-tags" role="group" aria-label="快捷切换标签">
                         {candidateTags.map(t => {
                           const selected = boardTags.some(cur => cur.toLowerCase() === t.toLowerCase());
+                          const blockedByCap = !selected && atTagLimit;
                           return (
                             <button
                               type="button"
                               key={t}
                               className="db-tag-chip"
                               data-active={selected || undefined}
+                              disabled={blockedByCap}
+                              title={blockedByCap ? `单张画板最多关联 ${MAX_BOARD_TAGS} 个标签` : undefined}
                               onClick={() => toggleTag(t)}
                             >
                               #{t}
@@ -929,7 +982,8 @@ function DesignBoardCard({
                       <input
                         type="text"
                         data-testid={`board-tag-input-${board.id}`}
-                        placeholder="添加 #标签 回车"
+                        placeholder={atTagLimit ? `已达 ${MAX_BOARD_TAGS} 个标签上限` : '添加 #标签 回车'}
+                        disabled={atTagLimit}
                         value={tagDraft}
                         onChange={e => setTagDraft(e.target.value)}
                         onKeyDown={e => {
@@ -945,6 +999,7 @@ function DesignBoardCard({
                         className="db-rail-head-action"
                         data-testid={`board-tag-add-${board.id}`}
                         aria-label="添加画板标签"
+                        disabled={atTagLimit}
                         onClick={commitNewTag}
                       >
                         <Plus size={12} />
@@ -983,18 +1038,21 @@ function DesignBoardCard({
         </div>
         {boardTags.length > 0 && (
           <div className="db-card-tags-row" data-testid={`board-tags-${board.id}`}>
-            {boardTags.slice(0, 3).map(t => (
-              <button
-                type="button"
-                key={t}
-                className="db-tag-chip"
-                data-active={activeTag === t || undefined}
-                onClick={() => onSelectTag?.(activeTag === t ? '' : t)}
-                title={`按标签 #${t} 筛选`}
-              >
-                #{t}
-              </button>
-            ))}
+            {boardTags.slice(0, 3).map(t => {
+              const isTagActive = Boolean(activeTag && activeTag.toLowerCase() === t.toLowerCase());
+              return (
+                <button
+                  type="button"
+                  key={t}
+                  className="db-tag-chip"
+                  data-active={isTagActive || undefined}
+                  onClick={() => onSelectTag?.(isTagActive ? '' : t)}
+                  title={`按标签 #${t} 筛选`}
+                >
+                  #{t}
+                </button>
+              );
+            })}
             {boardTags.length > 3 && <span className="db-tag-more">+{boardTags.length - 3}</span>}
           </div>
         )}
@@ -1021,7 +1079,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   onReview: (entry: DesignEntry, comment: DesignComment, version: DesignVersion) => void; onLarge: CardProps['onLarge'];
   headerActions?: ReactNode;
   command?: DesignCommand;
-  onPatchBoard?: (boardId: string, patch: BoardMetaPatch) => void | Promise<void>;
+  onPatchBoard?: (boardId: string, patch: BoardMetaPatch) => void | boolean | Promise<void | boolean>;
   onOpenTutorial?: () => void;
 }) {
   const theme = usePageTheme();
@@ -1098,23 +1156,34 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const inScope = (entry: DesignEntry) => scopeMatches(entry.scope) || entry.scope?.related?.some(scopeMatches);
   const boardInScope = (board: DesignBoardEntry) => scopeMatches(board.scope) || board.scope?.related?.some(scopeMatches);
   const scopedBoards = boards.filter(boardInScope);
-  const tagFreq = new Map<string, number>();
-  for (const row of drafts.filter(inScope)) {
-    for (const rawTag of new Set(latestDesign(row).tags)) {
-      if (!rawTag || /^board:/i.test(rawTag)) continue;
-      tagFreq.set(rawTag, (tagFreq.get(rawTag) ?? 0) + 1);
+  const tagFreq = new Map<string, { tag: string; count: number }>();
+  const accumulateItemTags = (rawTags: readonly string[]) => {
+    const seenOnItem = new Set<string>();
+    for (const raw of rawTags) {
+      const cleaned = raw.trim().replace(/^#+/, '').trim();
+      if (!cleaned || /^board:/i.test(cleaned)) continue;
+      const lower = cleaned.toLowerCase();
+      if (seenOnItem.has(lower)) continue;
+      seenOnItem.add(lower);
+      const prev = tagFreq.get(lower);
+      if (prev) prev.count += 1;
+      else tagFreq.set(lower, { tag: cleaned, count: 1 });
     }
+  };
+  for (const row of drafts.filter(inScope)) {
+    accumulateItemTags(latestDesign(row).tags);
   }
   for (const board of scopedBoards) {
-    for (const rawTag of new Set(board.tags ?? [])) {
-      if (!rawTag || /^board:/i.test(rawTag)) continue;
-      tagFreq.set(rawTag, (tagFreq.get(rawTag) ?? 0) + 1);
-    }
+    accumulateItemTags(board.tags ?? []);
   }
-  const tagStats = [...tagFreq.entries()]
-    .map(([tag, count]) => ({ tag, count }))
-    .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'zh-CN'));
+  const tagStats = [...tagFreq.values()].sort(
+    (a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'zh-CN'),
+  );
   const tags = tagStats.map(item => item.tag);
+  const activeTagLower = query.tag.trim().replace(/^#+/, '').trim().toLowerCase();
+  const itemMatchesActiveTag = (rawTags: readonly string[]) =>
+    !activeTagLower ||
+    rawTags.some(t => t.trim().replace(/^#+/, '').trim().toLowerCase() === activeTagLower);
   const tasks = new Map<string, CardTask>();
   for (const entry of drafts) {
     const head = latestDesign(entry);
@@ -1196,14 +1265,14 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
       : query.status === 'signed' ? state === 'passed'
       : !query.status || query.status === 'all' || state === query.status;
     return matchesStatus && (!query.group || groupOf(row) === query.group || folderOf(row) === query.group)
-      && (!query.tag || head.tags.includes(query.tag)) && (!query.framework || head.framework === query.framework)
+      && itemMatchesActiveTag(head.tags) && (!query.framework || head.framework === query.framework)
       && normalize([head.title, row.id, groupOf(row), folders.get(folderOf(row))?.name, ...head.tags,
         row.pullRequest ? 'PR #' + row.pullRequest : ''].join(' ')).includes(normalize(query.search.trim()));
   });
   const selectedBoards = scopedBoards.filter(board => {
     if (query.status && query.status !== 'all') return false;
     if (query.framework) return false;
-    if (query.tag && !(board.tags ?? []).includes(query.tag)) return false;
+    if (!itemMatchesActiveTag(board.tags ?? [])) return false;
     if (activeTeamFilter === 'personal') {
       if (!(effectiveBoardVisibility(board) === 'personal' && isBoardOwnedByActor(board, permissions.actorId, permissions.ownerUserId))) {
         return false;
@@ -1546,8 +1615,9 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const visibleTagStats = (() => {
     if (showAllTags || tagStats.length <= VISIBLE_RAIL_TAGS) return tagStats;
     const head = tagStats.slice(0, VISIBLE_RAIL_TAGS);
-    if (query.tag && !head.some(t => t.tag === query.tag)) {
-      const activeItem = tagStats.find(t => t.tag === query.tag) ?? { tag: query.tag, count: 0 };
+    if (activeTagLower && !head.some(t => t.tag.toLowerCase() === activeTagLower)) {
+      const activeItem =
+        tagStats.find(t => t.tag.toLowerCase() === activeTagLower) ?? { tag: query.tag, count: 0 };
       return [...head.slice(0, VISIBLE_RAIL_TAGS - 1), activeItem];
     }
     return head;
@@ -2106,21 +2176,24 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 )}
               </div>
               <div className="db-rail-list">
-                {visibleTagStats.map(item => (
-                  <button
-                    type="button"
-                    key={item.tag}
-                    className="db-rail-item"
-                    data-testid={`rail-tag-${item.tag}`}
-                    aria-pressed={query.tag === item.tag}
-                    onClick={() => onChange({ tag: query.tag === item.tag ? '' : item.tag })}
-                    title={`#${item.tag}（${item.count} 项）`}
-                  >
-                    <Hash size={12} className="db-rail-icon" />
-                    <span className="db-rail-item-name">{item.tag}</span>
-                    <span className="db-rail-count">{item.count}</span>
-                  </button>
-                ))}
+                {visibleTagStats.map(item => {
+                  const isActiveRailTag = Boolean(activeTagLower && item.tag.toLowerCase() === activeTagLower);
+                  return (
+                    <button
+                      type="button"
+                      key={item.tag}
+                      className="db-rail-item"
+                      data-testid={`rail-tag-${item.tag}`}
+                      aria-pressed={isActiveRailTag}
+                      onClick={() => onChange({ tag: isActiveRailTag ? '' : item.tag })}
+                      title={`#${item.tag}（${item.count} 项）`}
+                    >
+                      <Hash size={12} className="db-rail-icon" />
+                      <span className="db-rail-item-name">{item.tag}</span>
+                      <span className="db-rail-count">{item.count}</span>
+                    </button>
+                  );
+                })}
                 {tagStats.length > VISIBLE_RAIL_TAGS && (
                   <button
                     type="button"
