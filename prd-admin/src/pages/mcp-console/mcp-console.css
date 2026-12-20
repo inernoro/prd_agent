@@ -1,12 +1,19 @@
 /* Compact layout follows the original MCP console and system control density. */
+.mcp-header { flex: none; min-width: 0; }
+.mcp-header .mcp-tabs { margin-inline-start: 6px; }
+@media(max-width: 1023px) {
+  .mcp-header { overflow-x: auto; }
+  .mcp-header > header { flex-wrap: nowrap; gap: 6px; }
+  .mcp-header > header > div:first-child { flex: 1; min-width: 0; }
+  .mcp-header h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .mcp-header .mcp-tabs { margin: 0; }
+}
+@media(max-width: 767px) {
+  .mcp-header > header > .contents { display: flex; }
+  .mcp-header .mcp-tabs { flex: 1; }
+  .mcp-header .mcp-tabs .surface-segment { flex: 1; font-size: 13px; padding-inline: 6px; }
+}
 .mcp-console { gap: 14px; padding: 24px; color: var(--text-primary); }
-.mcp-header { display: flex; align-items: center; gap: 14px; flex-shrink: 0; }
-.mcp-header h1 { display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 650; }
-.mcp-header-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-shrink: 0; }
-.mcp-tabs { display: flex; gap: 2px; flex-shrink: 0; padding: 3px; border-radius: var(--radius-control); background: var(--bg-secondary); }
-.mcp-tabs button { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: var(--radius-item); font-size: 13px; font-weight: 550; white-space: nowrap; color: var(--text-secondary); }
-.mcp-tabs button[aria-selected=true] { background: var(--panel-solid); color: var(--text-primary); box-shadow: var(--shadow-card-active); }
-.mcp-tabs button > span { font-size: 10px; color: var(--text-muted); }
 .mcp-alert { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding: 9px 12px; border-radius: var(--radius-item); background: var(--semantic-warning-soft); color: var(--semantic-warning-text); font-size: 12px; }
 .mcp-alert > span { flex: 1; }
 .mcp-alert button { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; white-space: nowrap; }
@@ -79,14 +86,10 @@
 }
 @media(max-width:1023px) {
   .mcp-console { padding: 12px 0; gap: 11px; }
-  .mcp-header { overflow-x: auto; padding: 1px; gap: 10px; }
-  .mcp-header h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .mcp-header-actions { margin-left: 0; }
   .mcp-settings { grid-template-columns: minmax(0,1fr); }
   .mcp-settings-section:nth-child(2) { grid-column: auto; grid-row: auto; }
 }
 @media(max-width:639px) {
-  .mcp-tabs button { padding: 0 8px; }
   .mcp-search { flex: 1; max-width: none; width: auto; }
   .mcp-list-actions { width: 100%; margin-left: 0; }
   .mcp-list-toolbar select { width: 115px; font-size: 11px; }
@@ -159,8 +162,6 @@
   .mcp-client-heading { flex-direction: row; align-items: center; }
 }
 @media(max-width:639px) {
-  .mcp-tabs button { gap: 4px; padding: 0 6px; font-size: 11px; }
-  .mcp-tabs button > svg { display: none; }
   .mcp-client-identity { flex-wrap: nowrap; gap: 8px; }
   .mcp-client-heading { align-items: start; flex-direction: column; gap: 3px; }
   .mcp-client-avatar { width: 29px; height: 29px; border-radius: var(--radius-item); }
@@ -265,13 +266,6 @@
 /* 手机单列阅读，顶部只保留四个视图。 */
 @media (max-width: 767px) {
   .mcp-console { padding: 0 6px 20px; gap: 10px; }
-  .mcp-header { overflow: visible; padding: 0; }
-  .mcp-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; gap: 0; padding: 0; background: transparent; }
-  .mcp-tabs button { position: relative; justify-content: center; height: 44px; font-size: 14px; padding: 0; font-weight: 500; }
-  .mcp-tabs button > svg, .mcp-tabs button > span { display: none; }
-  .mcp-tabs button[aria-selected=true] { background: transparent; box-shadow: none; color: var(--accent-primary); font-weight: 650; }
-  .mcp-tabs button[aria-selected=true]::after { content: ''; position: absolute; bottom: 0; width: 22px; height: 3px; border-radius: 3px; background: currentColor; }
-  .mcp-tabs button:active { opacity: .6; }
   .mcp-client-content, .mcp-client-list { gap: 0; }
   .mcp-list-toolbar { gap: 8px; }
   .mcp-search { min-width: 0; width: auto; max-width: none; flex: 1; border-radius: var(--radius-control); }
