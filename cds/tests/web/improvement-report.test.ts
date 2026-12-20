@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   assessImprovement, improvementMetrics, improvementScenarios, improvementScopes, isTotalMetric, readImprovement,
   type ImprovementRecord, type ImprovementSample, type ImprovementScenario,
@@ -55,6 +55,83 @@ function detail(row: ImprovementRecord) {
   expect(html).toContain(new Date(publishedAt).toISOString());
   return html;
 }
+
+describe('本页版本与发布观测的边界', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  function screens(row: ImprovementRecord) {
+    const acceptance = renderToStaticMarkup(createElement(ReportAcceptance, {
+      summary: summarize([row]), go, revision: row.revision, refreshedAt: time + 8000,
+    }));
+    return [report(props([row])), detail(row), acceptance];
+  }
+
+  it('同版也只代表本次观测，明确显示观测截止时间而非汇总发布或刷新时间', () => {
+    vi.stubGlobal('window', { __CDS_EVIDENCE_BUILD__: 'c'.repeat(40) });
+    const row = record('design');
+    for (const html of screens(row)) {
+      expect(html).toContain('与本页同版');
+      expect(html).toContain('观测至');
+      expect(html).toContain('2025-11-01 00:00:03 UTC');
+      expect(html).toContain('不能判断主站当前状态');
+    }
+    expect(detail(row)).toContain('优化前耗时为优化后的');
+  });
+
+  it('比对完整版本号，显示前缀相同的异版失败也不丢弃记录', () => {
+    vi.stubGlobal('window', { __CDS_EVIDENCE_BUILD__: 'c'.repeat(39) + 'd' });
+    const row = record('design');
+    row.after.failed = 1;
+    for (const html of screens(row)) {
+      expect(html).toContain('与本页版本不同');
+      expect(html).not.toContain('与本页同版');
+      expect(html).toContain(`>${row.after.release}</code>`);
+      expect(html).toContain('失败或超时');
+    }
+    expect(report(props([row]))).toContain('历史观测 · 设计直达');
+  });
+
+  it('缺失或无效页面标识不猜版本，证据未确认单一版本时单独说明', () => {
+    const row = record('design');
+    for (const build of [undefined, 'c'.repeat(10), 'invalid-build-value']) {
+      vi.stubGlobal('window', { __CDS_EVIDENCE_BUILD__: build });
+      const html = report(props([row]));
+      expect(html).toContain('本页版本未确认');
+      expect(html).not.toContain('invalid-build-value');
+      expect(html).not.toContain('与本页版本不同');
+    }
+    vi.stubGlobal('window', { __CDS_EVIDENCE_BUILD__: row.before!.release });
+    row.after.release = null;
+    for (const html of screens(row)) expect(html).toContain('证据版本未确认');
+    expect(report(props([row]))).not.toContain('同版观测');
+  });
+
+  it('同一构建的隔离回放始终单列，主站与回放不共用结论', () => {
+    const row = record('verdict');
+    vi.stubGlobal('window', { __CDS_EVIDENCE_BUILD__: row.after.release });
+    for (const html of screens(row)) {
+      expect(html).toContain('隔离回放');
+      expect(html).not.toContain('与本页同版');
+    }
+    expect(report(props([row]))).toContain('回放结果 · 冲突提示等待');
+  });
+
+  it('同版浏览器退化优先，异版早停和已复测的退化仍可追溯', () => {
+    const stopped = record('design', 1);
+    stopped.after.stopped = true;
+    stopped.after.release = 'f'.repeat(40);
+    const slower = record('branch', 2);
+    slower.after.measures.find(row => row.metric === 'chain')!.p95 = 480;
+    vi.stubGlobal('window', { __CDS_EVIDENCE_BUILD__: slower.after.release });
+    const overview = report(props([stopped, slower]));
+    expect(overview).toContain('同版观测 · 分支点击');
+    expect(overview).toContain('提前停止');
+    expect(overview).toContain('与本页版本不同');
+    const repeated = record('branch', 3);
+    expect(report(props([repeated], [repeated, slower]))).toContain('回看退化记录 #2');
+    expect(report({ ...props([repeated], [repeated, slower]), initialRevision: 2 })).toContain('历史观测');
+  });
+});
 
 describe('持续优化报表', () => {
   it('历史趋势按观测时间排列，同一基线只出现一次，分离不同条件且不混入失败观测', () => {
@@ -129,6 +206,25 @@ describe('持续优化报表', () => {
     expect(report(props([record('design'), row]))).toContain('20 次操作中有 5 次失败或超时');
   });
 
+  it('总览分别计数耗时的升降和持平，显示可核对的倍数，失败批次不入对照', () => {
+    const fast = record('design', 1);
+    const slow = record('release', 2);
+    const stable = record('recovery', 3);
+    slow.after.measures[0].p95 = 425;
+    stable.after.measures[0].p95 = 340;
+    const view = report(props([fast, slow, stable]));
+    expect(view).toContain('按 P95 耗时变化筛选');
+    expect(view).toContain('缩短 1');
+    expect(view).toContain('增加 1');
+    expect(view).toContain('持平 1');
+    expect(view).toContain('优化前耗时为优化后的 2.27 倍');
+    expect(view).toContain('耗时增加 25.0%');
+    fast.after.failed++;
+    const excluded = report(props([fast, slow, stable]));
+    expect(excluded).toContain('缩短 0');
+    expect(excluded).not.toContain('2.27 倍');
+  });
+
   it('单次冷开与上批超时分别显示，未采集的请求数和计时不会显示为零', () => {
     const row = record('designCold');
     Object.assign(row.before!, { timedOut: 1, completed: 0, measures: [{ metric: 'design', n: 0, over5s: 0 }] });
@@ -161,7 +257,7 @@ describe('持续优化报表', () => {
     row.after.profile = '9'.repeat(64);
     const html = detail(row);
     expect(html).toContain('采集脚本或测试条件不同');
-    expect(html).not.toContain('原耗时为当前');
+    expect(html).not.toContain('优化前耗时为优化后的');
     delete row.before;
     expect(detail(row)).toContain('缺少对照');
   });
@@ -173,7 +269,7 @@ describe('持续优化报表', () => {
     const html = detail(row);
     expect(html).toContain('操作已完成，仍有 HTTP 请求错误');
     expect(html).toContain('5 个 HTTP 错误响应');
-    expect(html).not.toContain('原耗时为当前');
+    expect(html).not.toContain('优化前耗时为优化后的');
     expect(html).toContain('失败或超时　0 / 110');
     expect(html).not.toContain('阶段达标');
     expect(proportion(99999, 100000)).toBe('>99.9%');
@@ -192,7 +288,7 @@ describe('持续优化报表', () => {
     expect(html).toContain('小样本观察');
     expect(html).toContain('样本不足');
     expect(html).not.toContain('阶段达标');
-    expect(html).not.toContain('原耗时为当前');
+    expect(html).not.toContain('优化前耗时为优化后的');
   });
 
   it('验收汇总独立于管理操作和日常观测，不把未发布面板放进导出', () => {
