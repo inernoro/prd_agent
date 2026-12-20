@@ -160,6 +160,8 @@ public class InfraAgentSession
 /// <summary>回收前先写入核验依据。Current 为空时只复核原请求，绝不重复部署。</summary>
 public sealed class InfraProjectRecovery
 {
+    // 仅持有专用池这次回收的部署编号，不保存回包、密钥或地址。
+    public string? DeploymentRunId { get; set; }
     public string Previous { get; set; } = string.Empty;
     public string Worker { get; set; } = string.Empty;
     public string Revision { get; set; } = string.Empty;

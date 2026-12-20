@@ -267,6 +267,9 @@ public partial class InfraAgentSessionService
             throw DraftConflict("请等待这一轮修改完成，再核对草稿。");
         var prefix = ProjectConfig(s);
         var origin = SecureOrigin(_configuration![prefix + "PreviewUrl"]);
+        // 换容器时工作区可能短暂离线。保留核对入口，不依赖尚未就绪的实例返回草稿。
+        if (approval == null && s.ProjectRecovery is { Current: null } recovering && ProjectScope.IsProject(s.ConnectionId))
+            return new(binding.Branch, "", recovering.Revision, [], null, null, null, CanRecycle: true, Recovering: true);
         var draft = await ReadProjectDraft(s, binding, ct);
         var revision = ReviewId(binding, draft);
         var previewPath = draft.Files.Length == 0 ? s.ProjectPreviewPath : ProjectPagePath(draft.Files.Select(x => x.Path));

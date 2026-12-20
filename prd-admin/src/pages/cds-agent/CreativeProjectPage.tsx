@@ -178,8 +178,8 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
       {!checkingDraft && <Button size="sm" disabled={locked} onClick={reload}>刷新对话</Button>}</div>}
     {checkingDraft && actions}
   </>;
-  // CDS 的预览浮条停在底部导航上方。只在注入浮条时给操作区留出触控空间。
-  return <div className="flex h-full min-h-0 w-full min-w-0 flex-col gap-2 overflow-hidden [body:has(#cds-v13-widget)_&]:pb-12 max-lg:[&_.map-btn]:min-h-11 max-lg:[&_.surface-segment]:min-h-11 px-2 pb-2 pt-1 text-token-primary lg:flex-row lg:gap-6 lg:px-5 lg:pb-5 lg:pt-3" data-project-desk="">
+  // 外壳已处理底边和安全区。仅手机预览的浮条位于操作区内，宽屏浮球在左侧导航。
+  return <div className="flex h-full min-h-0 w-full min-w-0 flex-col gap-2 overflow-hidden max-md:[body:has(>#cds-v13-widget)_&]:pb-12 max-lg:[&_.map-btn]:min-h-11 max-lg:[&_.surface-segment]:min-h-11 px-2 pt-1 text-token-primary lg:flex-row lg:gap-6 lg:px-5 lg:pt-3" data-project-desk="">
     {!isDesktop && <div className="flex shrink-0 items-center justify-between gap-1">
       {chooseProject}
       <SegmentPills<Panel | 'chat'> className="min-w-0" ariaLabel="工作区" options={[

@@ -1267,12 +1267,24 @@ public class InfraAgentSessionsController : ControllerBase
     }
 
     [HttpPost("{id}/project-draft/recycle")]
-    public async Task<IActionResult> RecycleProject(string id, [FromBody] ProjectApproval request, CancellationToken ct)
+    public Task<IActionResult> RecycleProject(string id, [FromBody] ProjectApproval request, CancellationToken ct)
+        => RecoverDraft(id, request, ct, checkOnly: false);
+
+    // 单独的核对路由，旧版本即使收到轮询也不会误触发部署。
+    [HttpPost("{id}/project-draft/recycle/check")]
+    public Task<IActionResult> CheckProjectRecovery(string id, [FromBody] ProjectApproval request, CancellationToken ct)
+        => RecoverDraft(id, request, ct, checkOnly: true);
+
+    private async Task<IActionResult> RecoverDraft(string id, ProjectApproval request, CancellationToken ct, bool checkOnly)
     {
         try
         {
-            var item = await _service.RecycleProjectAsync(this.GetRequiredUserId(), id, request, ct);
+            var item = await _service.RecycleProjectAsync(this.GetRequiredUserId(), id, request, ct, checkOnly);
             return Ok(ApiResponse<object>.Ok(new { item }));
+        }
+        catch (InfraAgentSessionException ex) when (ex.ErrorCode == "project_recycle_pending")
+        {
+            return Accepted(ApiResponse<object>.Ok(new { pending = true }));
         }
         catch (InfraAgentSessionException ex)
         {

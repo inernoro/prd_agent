@@ -14,6 +14,33 @@ public class QuickCreationProjectTests
         [new("ride.html", "diff", "<main>骑行</main>"), new("theme.css", "diff")], null, null, null);
 
     [Fact]
+    public void WebCoverUsesOwnedHostedPageAndNeverSubstitutesUnsharedDraftForTeam()
+    {
+        var run = new DesignArtifactRun { UserId = "author", ArtifactType = DesignArtifactTypes.WebPage,
+            Status = RunStatuses.Done, ArtifactSiteId = "draft", QuickCreationPublishedSiteId = "shared" };
+        var url = "https://site.example.org/home.html";
+        DesignArtifactsController.WebCoverSite? Cover(string viewer, string id, string owner = "author", string? source = null)
+            => DesignArtifactsController.WebCover(run, viewer, id, owner, source, url, "home.html", "self-contained-html");
+
+        Assert.Equal("draft", Cover("author", "draft")?.Id);
+        Assert.Equal("shared", Cover("team", "shared")?.Id);
+        Assert.Null(Cover("team", "draft"));
+        Assert.Null(Cover("author", "draft", "different"));
+        Assert.Null(Cover("author", "draft", source: "code-film:123"));
+        run.QuickCreationPublishedSiteId = null;
+        Assert.Null(DesignArtifactsController.CoverSiteId(run, "team"));
+        Assert.Null(Cover("team", "draft"));
+        run.Status = RunStatuses.Running;
+        Assert.Null(Cover("author", "draft"));
+        run.Status = RunStatuses.Done;
+        url = "javascript:alert(1)";
+        Assert.Null(Cover("author", "draft"));
+        url = "https://site.example.org/home.html";
+        run.ArtifactType = DesignArtifactTypes.CodeFilm;
+        Assert.Null(Cover("author", "draft"));
+    }
+
+    [Fact]
     public void OnlyMatchOwnedCurrentPage()
     {
         Assert.Equal(Origin, DesignArtifactsController.ResolveQuickProject(Origin, Draft));

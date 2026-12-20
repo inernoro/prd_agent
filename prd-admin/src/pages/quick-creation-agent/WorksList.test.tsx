@@ -3,7 +3,14 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { WorksList } from './WorksList';
-import type { QcWork } from './types';
+import type { QcTemplate, QcWork } from './types';
+import { WorkCover } from './WorkCover';
+
+import { getSiteContent } from '@/services/real/webPages';
+import { __resetSitePreviewHtmlCache } from '@/components/web-hosting/useSitePreviewHtml';
+import { fail, ok } from '@/types/api';
+
+vi.mock('@/services/real/webPages', () => ({ getSiteContent: vi.fn(), getShareSiteContent: vi.fn() }));
 
 let host: HTMLDivElement;
 let root: Root;
@@ -24,12 +31,57 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   open.mockClear();
+  __resetSitePreviewHtmlCache();
+  vi.mocked(getSiteContent).mockReset().mockResolvedValue(ok({ siteId: 'guide', title: '入门', contentType: 'text/html',
+    html: '<html><head></head><body>骑行入门</body></html>' }));
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe() { this.callback([{ isIntersecting: true }]); }
+    disconnect() {}
+  });
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
 });
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
 });
+const sample = { id: 'book', posterUrl: '/bee.webp', name: '示例视频' } as QcTemplate;
+const page = { id: 'guide', siteUrl: 'https://site.example/guide.html', entryFile: 'guide.html', contentShape: 'self-contained-html' as const };
+
+it('网页使用对应站点的静态首屏，不误用旧接口返回的风格样片，点击仍打开原作', async () => {
+  await act(async () => root.render(<WorksList works={[{ ...web, webPreview: page, posterUrl: sample.posterUrl }]}
+    total={1} templates={[sample]} onOpen={open} />));
+  expect(getSiteContent).toHaveBeenCalledWith('guide', { preview: true });
+  const preview = host.querySelector('iframe')!;
+  expect(preview.srcdoc).toContain('骑行入门');
+  expect(preview.getAttribute('sandbox')).toBe('');
+  expect(preview.tabIndex).toBe(-1);
+  expect(preview.hasAttribute('src')).toBe(false);
+  expect(host.querySelector('img')).toBeNull();
+  act(() => preview.click());
+  expect(open).toHaveBeenCalledWith('web');
+});
+
+it('优先采用已保存封面，失效时显示本页首屏，站点缺失也不借用视频样片', async () => {
+  act(() => root.render(<WorkCover work={{ ...web, webPreview: page, posterUrl: '/poster.png' }} template={sample} />));
+  const image = host.querySelector('img')!;
+  expect(image.getAttribute('src')).toBe('/poster.png');
+  expect(getSiteContent).not.toHaveBeenCalled();
+  await act(async () => { image.dispatchEvent(new Event('error')); });
+  expect(host.querySelector('iframe')?.srcdoc).toContain('骑行入门');
+  act(() => root.render(<WorkCover work={web} template={sample} />));
+  expect(host.querySelector('img, iframe')).toBeNull();
+  expect(host.textContent).toContain(web.title);
+});
+
+it('读取托管正文被拒绝时封面不会自行打开原网页', async () => {
+  vi.mocked(getSiteContent).mockResolvedValue(fail('FORBIDDEN', '无权访问'));
+  await act(async () => root.render(<WorkCover work={{ ...web, webPreview: page }} template={sample} />));
+  expect(getSiteContent).toHaveBeenCalledTimes(1);
+  expect(host.querySelector('iframe')).toBeNull();
+});
+
 const ids = () => Array.from(host.querySelectorAll<HTMLElement>('[data-run-id]'), row => row.dataset.runId);
 const choose = (label: string) => {
   const target = Array.from(host.querySelectorAll('button')).find(button => button.textContent?.startsWith(label));

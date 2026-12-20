@@ -1109,10 +1109,20 @@ export interface ProjectDraft {
   warning?: string | null;
 }
 
+export interface ProjectRecovery {
+  pending?: boolean;
+  item?: { previous: string; current: string; revision: string } | null;
+}
+
 export function recycleProject(id: string, revision: string) {
   const url = api.infraAgentSessions.projectDraft(encodeURIComponent(id));
-  return apiRequest<{ item: { previous: string; current: string; revision: string } | null }>(
-    url + '/recycle', { method: 'POST', body: { revision }, timeoutMs: 105000 });
+  return apiRequest<ProjectRecovery>(url + '/recycle', { method: 'POST', body: { revision }, timeoutMs: 105000 });
+}
+
+/** 只核对已发起的回收，绝不在超时后重发部署请求。 */
+export function checkProjectRecovery(id: string, revision: string, signal?: AbortSignal) {
+  const url = api.infraAgentSessions.projectDraft(encodeURIComponent(id));
+  return apiRequest<ProjectRecovery>(url + '/recycle/check', { method: 'POST', body: { revision }, timeoutMs: 25000, signal });
 }
 
 export function syncProjectDraftBase(id: string, revision: string) {

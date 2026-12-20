@@ -50,6 +50,7 @@ export function SitePreview({
   className,
   style,
   decorative = false,
+  staticCover = false,
   paused = false,
 }: {
   url: string;
@@ -61,6 +62,8 @@ export function SitePreview({
   className?: string;
   style?: React.CSSProperties;
   decorative?: boolean;
+  /** 作品卡只展示首屏。禁用脚本、弹窗和表单，避免批量运行网页或抢走编辑器焦点。 */
+  staticCover?: boolean;
   /** 搜索框聚焦时保留占位，避免托管页面脚本抢走输入焦点。 */
   paused?: boolean;
 }) {
@@ -80,7 +83,7 @@ export function SitePreview({
   const active = inView && !paused;
 
   // 只有进入视口才去取正文，和 iframe 懒挂同一个开关，列表不会一次性打几十个接口
-  const { srcDoc, error: htmlError, loading: htmlLoading } = useSitePreviewHtml(site ?? null, active);
+  const { srcDoc, error: htmlError, loading: htmlLoading, settled } = useSitePreviewHtml(site ?? null, active);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -193,14 +196,14 @@ export function SitePreview({
           <span className="site-preview-shimmer pointer-events-none absolute inset-0" aria-hidden />
         )}
       </div>
-      {active && (
+      {active && (!staticCover || (settled && !htmlError)) && (
         <iframe
           key={srcDoc ? 'srcdoc' : `direct-${attempt}`}
           src={srcDoc ? undefined : src}
           srcDoc={srcDoc || undefined}
           title="preview"
           tabIndex={decorative ? -1 : undefined}
-          sandbox={srcDoc ? SRCDOC_PREVIEW_SANDBOX : directPreviewSandbox(src)}
+          sandbox={staticCover ? '' : srcDoc ? SRCDOC_PREVIEW_SANDBOX : directPreviewSandbox(src)}
           loading="lazy"
           onLoad={() => setLoaded(true)}
           onError={() => setAttempt((a) => (a < MAX_RETRIES ? a + 1 : a))}

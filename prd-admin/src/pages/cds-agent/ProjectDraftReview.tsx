@@ -4,7 +4,7 @@ import { Button } from '@/components/design/Button';
 import { ResponsiveDialog as Dialog } from '@/components/ui/ResponsiveDialog';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { toUserReadableErrorMessage } from '@/lib/userReadableError';
-import { recycleProject, reviewProjectDraft, syncProjectDraftBase, type ProjectDraft, type InfraAgentSessionView } from '@/services/real/infraAgentSessions';
+import { checkProjectRecovery, recycleProject, reviewProjectDraft, syncProjectDraftBase, type ProjectDraft, type InfraAgentSessionView } from '@/services/real/infraAgentSessions';
 import { canInspectFailedDraft } from './cloudProject';
 
 export function ProjectDraftReview({ session, onInsert, busy, children }: {
@@ -20,6 +20,7 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
   const [recycling, setRecycling] = useState('');
   const [restored, setRestored] = useState<{ revision: string; previous: string; current: string }>();
   const [recycleError, setRecycleError] = useState('');
+  const [waiting, setWaiting] = useState(false);
   const [syncResult, setSyncResult] = useState('');
   const reviewGeneration = useRef(0);
   const submitting = useRef(false);
@@ -56,7 +57,8 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
       if (ignore) return;
       if (result.success) {
         const item = result.data?.item ?? null;
-        setDraft(prev => item?.commit && prev?.commit === item.commit && prev.revision === item.revision && !item.files.length
+        setDraft(prev => item && prev && prev.revision === item.revision && !item.files.length
+          && (item.recovering || (item.commit && prev.commit === item.commit))
           ? { ...item, files: prev.files } : item);
         setError('');
         if (inspectFailed && item?.executionStatus === 'running') {
@@ -78,16 +80,60 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
     return () => { ignore = true; window.clearTimeout(timer); };
   }, [session.id, version, ready, inspectFailed]);
 
+  // 长时间排队不等于回收失败。恢复页面后也只核对同一份草稿，不重发回收或审批。
+  const recoveryRevision = ready && !pending && !posting && !readOnly && !error && draft?.recovering && draft.canRecycle
+    ? draft.revision : null;
+  useEffect(() => {
+    if (!recoveryRevision) { setWaiting(false); return; }
+    const controller = new AbortController();
+    const deadline = Date.now() + 22 * 60_000;
+    let timer: number | undefined;
+    let attempt = 0;
+    setWaiting(true);
+    const check = async () => {
+      const result = await checkProjectRecovery(session.id, recoveryRevision, controller.signal).catch(() => null);
+      if (controller.signal.aborted) return;
+      const item = result?.data?.item;
+      if (item?.revision === recoveryRevision && item.current && item.previous && item.previous !== item.current) {
+        setRestored(item);
+        setRecycleError('');
+        setRefresh(n => n + 1);
+        return;
+      }
+      const code = result?.error?.code?.toLowerCase();
+      if (code === 'project_recycle_not_replaced' || code === 'project_recycle_queue_timeout' || code === 'project_recycle_absent') {
+        setRecycleError(toUserReadableErrorMessage(result?.error, { fallbackMessage: '回收未完成', recoveryMessage: '请刷新原对话查看草稿。' }));
+        setRefresh(n => n + 1);
+        return;
+      }
+      if ((result?.data?.pending || !result || code === 'project_recycle_unconfirmed' || code === 'network_error' || code === 'timeout')
+        && Date.now() < deadline) {
+        timer = window.setTimeout(check, ++attempt < 5 ? 5000 : 15000);
+        return;
+      }
+      setWaiting(false);
+      setRecycleError('尚未确认原草稿已恢复，修改与提交已暂停。请稍后核对恢复结果。');
+    };
+    timer = window.setTimeout(check, 4000);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [session.id, recoveryRevision]);
+
   async function recycle() {
     if (readOnly || !ready || !draft || draft.revision !== recycling || pending || error || submitting.current || !draft.canRecycle) return;
     submitting.current = true;
     setOperation('recycle');
     setRecycleError('');
     try {
-      const result = await recycleProject(session.id, draft.revision);
+      const result = draft.recovering
+        ? await checkProjectRecovery(session.id, draft.revision)
+        : await recycleProject(session.id, draft.revision);
+      if (result.data?.pending) return;
       const item = result.success && result.data?.item;
       if (!item || item.revision !== draft.revision || !item.current || !item.previous || item.previous === item.current) {
-        setRecycleError(toUserReadableErrorMessage(result.error, { fallbackMessage: '尚未确认回收结果', recoveryMessage: '请刷新后核对原草稿。' }));
+        setRecycleError(!result.success && result.error.code.toLowerCase().startsWith('project_')
+          && result.error.code !== 'project_draft_conflict'
+          ? toUserReadableErrorMessage(result.error, { fallbackMessage: '尚未确认回收结果', recoveryMessage: '请刷新后核对原草稿。' })
+          : '尚未确认回收结果。请稍后核对原草稿，确认前暂停修改和提交。');
         return;
       }
       setRestored(item);
@@ -192,24 +238,26 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
     {draft.previewUrl && <a className="text-sm underline" target="_blank" rel="noopener noreferrer" href={draft.previewUrl}>打开在线预览</a>}
     {draft.warning && reload}
   </>);
-  if ((error && !open) || !draft?.files.length) return render(<>{studio}{error && <div className="text-xs" role="alert">{error} {reload}</div>}</>);
+  if ((error && !open) || !draft || (!draft.files.length && !draft.recovering)) return render(<>{studio}{error && <div className="text-xs" role="alert">{error} {reload}</div>}</>);
   return render(<>
     {studio}
     {syncResult && !open && <span className="w-full text-xs" role="status">{syncResult}</span>}
-    {recycleError && <span className="w-full text-xs" role="alert">{recycleError}</span>}
-    {draft.recovering && !recycleError && <span className="text-xs">正在等待原草稿恢复，已暂停修改与提交</span>}
+    {recycleError && !waiting && <span className="w-full text-xs" role="alert">{recycleError}</span>}
+    {draft.recovering && waiting && <span className="inline-flex items-center gap-2 text-xs" role="status">
+      <MapSpinner size={14} />正在等待专用工作区并自动核对草稿，可能需要几分钟。可以离开，稍后回到原对话。
+    </span>}
     {!readOnly && restored?.revision === draft.revision && !draft.recovering && <span role="status" title={restored.previous + ' → ' + restored.current}>
       容器已更换，未提交的草稿一致
     </span>}
-    {!readOnly && draft.canRecycle && <Button variant="ghost" size="sm" disabled={posting} onClick={() => setRecycling(draft.revision)}>
+    {!readOnly && draft.canRecycle && !waiting && <Button variant="ghost" size="sm" disabled={posting} onClick={() => setRecycling(draft.revision)}>
       {draft.recovering ? '核对恢复结果' : '回收容器'}
     </Button>}
-    {draft.recovering && (readOnly || !draft.canRecycle) && reload}
+    {draft.recovering && (readOnly || !draft.canRecycle) && <><span className="text-xs">正在等待原草稿恢复，已暂停修改与提交</span>{reload}</>}
     <Dialog open={!readOnly && !!recycling && recycling === draft.revision} maxWidth={440} onOpenChange={value => { if (!value && !posting) setRecycling(''); }}
       title={draft.recovering ? '核对原草稿' : '回收项目专用容器？'}
       description={draft.recovering ? '只核对上一次的回收结果，不会再次回收。' : '未提交的改动会保留在项目工作卷上。新容器启动后，将在这条对话核对草稿。期间暂时无法修改或提交。'}
       content={<p role="status" className="flex items-center gap-2 text-sm text-token-secondary">
-        {posting ? <><MapSpinner size={16} />正在等待工作区并核对草稿，可能需要几分钟</> : <>{draft.files.length} 个文件 · 草稿 {draft.revision.slice(0, 8)}</>}
+        {posting ? <><MapSpinner size={16} />正在等待工作区并核对草稿，可能需要几分钟</> : <>{draft.files.length > 0 && draft.files.length + ' 个文件 · '}草稿 {draft.revision.slice(0, 8)}</>}
       </p>}
       actions={<div className="flex w-full justify-end gap-2">
         <Button disabled={posting} onClick={() => setRecycling('')}>取消</Button>

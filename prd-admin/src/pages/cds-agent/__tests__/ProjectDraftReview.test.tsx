@@ -8,12 +8,13 @@ import { fail, ok } from '@/types/api';
 
 const inspect = vi.hoisted(() => vi.fn());
 const recycle = vi.hoisted(() => vi.fn());
+const checkRecovery = vi.hoisted(() => vi.fn());
 const sync = vi.hoisted(() => vi.fn());
 vi.mock('@/services/real/apiClient', () => ({ apiRequest: sync }));
 vi.mock('@/stores/authStore', () => ({ useAuthStore: {} }));
 vi.mock('@/services/real/infraAgentSessions', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/real/infraAgentSessions')>(),
-  reviewProjectDraft: inspect, recycleProject: recycle,
+  reviewProjectDraft: inspect, recycleProject: recycle, checkProjectRecovery: checkRecovery,
 }));
 vi.mock('../ProjectStudio', () => ({ ProjectStudio: () => null }));
 vi.mock('@/components/ui/VideoLoader', () => ({ MapSpinner: () => null }));
@@ -38,6 +39,7 @@ const click = (name: string) => act(async () => { find(name)!.click(); });
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   recycle.mockReset();
+  checkRecovery.mockReset();
   sync.mockReset();
   inspect.mockReset().mockResolvedValue(ok({ item: draft }));
   host = document.createElement('div');
@@ -57,13 +59,68 @@ it('回收和核验草稿不会批准提交，成功后读取同一对话', asyn
 
 it('核对未完成时不允许批准，容器未变不能宣称已恢复', async () => {
   inspect.mockResolvedValue(ok({ item: { ...draft, canRecycle: true, recovering: true } }));
-  recycle.mockResolvedValue(ok({ item: { revision: draft.revision, previous: 'one', current: 'one' } }));
+  vi.useFakeTimers();
+  checkRecovery.mockResolvedValue(ok({ item: { revision: draft.revision, previous: 'one', current: 'one' } }));
   await render();
   expect(find('查看改动')).toBeUndefined();
-  await click('核对恢复结果');
-  await click('确认核对');
+  expect(find('核对恢复结果')).toBeUndefined();
+  await act(async () => vi.advanceTimersByTimeAsync(4000));
+  expect(checkRecovery).toHaveBeenCalledTimes(1);
+  expect(recycle).not.toHaveBeenCalled();
   expect(host.textContent).toContain('尚未确认');
   expect(host.textContent).not.toContain('容器已更换');
+});
+
+it('收到排队回执后只复核原草稿，恢复前不能审批，恢复后不重复回收', async () => {
+  vi.useFakeTimers();
+  const active = { ...draft, canRecycle: true };
+  inspect.mockResolvedValueOnce(ok({ item: active })).mockResolvedValueOnce(ok({ item: { ...active, recovering: true } }));
+  recycle.mockResolvedValue(ok({ pending: true }));
+  checkRecovery.mockResolvedValueOnce(ok({ pending: true })).mockResolvedValueOnce(ok({
+    item: { previous: 'one', current: 'two', revision: draft.revision },
+  }));
+  await render();
+  await click('回收容器');
+  await click('保留草稿并回收');
+  expect(host.textContent).toContain('自动核对草稿');
+  expect(find('查看改动')).toBeUndefined();
+  await act(async () => vi.advanceTimersByTimeAsync(4000));
+  expect(find('查看改动')).toBeUndefined();
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(find('查看改动')).toBeDefined();
+  expect(host.textContent).toContain('容器已更换');
+  expect(recycle).toHaveBeenCalledTimes(1);
+  expect(checkRecovery).toHaveBeenCalledTimes(2);
+  expect(inspect.mock.calls.every(call => call.length === 1)).toBe(true);
+});
+
+it.each([
+  ['project_recycle_not_replaced', '专用容器未能更换'],
+  ['project_recycle_queue_timeout', '启动排队超时'],
+])('容器切换时只有核对记录仍可恢复，确认失败且旧卷完整后必须由用户重新发起 %s', async (code, message) => {
+  vi.useFakeTimers();
+  inspect.mockResolvedValueOnce(ok({ item: { ...draft, files: [], canRecycle: true, recovering: true } }))
+    .mockResolvedValueOnce(ok({ item: { ...draft, canRecycle: true } }));
+  checkRecovery.mockResolvedValue(fail(code, '错误原文'));
+  await render();
+  expect(host.textContent).toContain('自动核对草稿');
+  expect(find('批准并提交')).toBeUndefined();
+  await act(async () => vi.advanceTimersByTimeAsync(4000));
+  expect(host.textContent).toContain(message);
+  expect(host.textContent).not.toContain('错误原文');
+  expect(host.textContent).not.toContain('容器已更换');
+  expect(find('回收容器')).toBeDefined();
+  expect(recycle).not.toHaveBeenCalled();
+});
+
+it('离开原对话时停止核对，过期响应不得写入新对话', async () => {
+  vi.useFakeTimers();
+  inspect.mockResolvedValueOnce(ok({ item: { ...draft, canRecycle: true, recovering: true } }));
+  await render();
+  await render(false, { ...session, id: 'other' });
+  await act(async () => vi.advanceTimersByTimeAsync(25_000));
+  expect(checkRecovery).not.toHaveBeenCalled();
+  expect(recycle).not.toHaveBeenCalled();
 });
 
 afterEach(() => {

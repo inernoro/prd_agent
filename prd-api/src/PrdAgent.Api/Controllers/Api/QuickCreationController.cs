@@ -647,7 +647,22 @@ public sealed partial class DesignArtifactsController
         return Ok(ApiResponse<object>.Ok(new { html = QuickCreationBrowserPlayback.RenderScenePreview(source, run.QuickCreation?.Aspect) }));
     }
 
-    private sealed record QuickSite(string Id, string? Cover);
+    internal sealed record WebCoverSite(string Id, string SiteUrl, string EntryFile, string ContentShape);
+    private sealed record QuickSite(string Id, string? Cover, WebCoverSite? WebPreview);
+
+    // 站点成品和分享状态分开。仅作者能用尚未分享的网页，团队封面必须是可见的那份站点。
+    internal static string? CoverSiteId(DesignArtifactRun run, string? viewer)
+        => run.ArtifactType == DesignArtifactTypes.WebPage && run.UserId == viewer
+            ? run.ArtifactSiteId ?? run.QuickCreationPublishedSiteId : run.QuickCreationPublishedSiteId;
+
+    internal static WebCoverSite? WebCover(DesignArtifactRun run, string viewer, string siteId,
+        string owner, string? source, string url, string entryFile, string shape)
+        => run.ArtifactType == DesignArtifactTypes.WebPage && run.Status == RunStatuses.Done
+            && owner == run.UserId && siteId == CoverSiteId(run, viewer)
+            && source?.StartsWith("code-film:", StringComparison.Ordinal) != true
+            && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http"
+            && string.IsNullOrEmpty(uri.UserInfo)
+            ? new(siteId, url, entryFile, shape) : null;
 
     private static bool MatchesQuickSite(DesignArtifactRun run, string owner, string? source)
         => owner == run.UserId && (run.ArtifactType != DesignArtifactTypes.CodeFilm || source == "code-film:" + run.Id);
@@ -658,21 +673,26 @@ public sealed partial class DesignArtifactsController
 
     // 托管页可以单独删除。历史发布记录继续保留，不能把旧编号当成可分享的站点，或触发自动重发。
     private async Task<Dictionary<string, QuickSite>> ExistingQuickSitesAsync(
-        IEnumerable<DesignArtifactRun> runs, CancellationToken ct, bool withCovers = false)
+        IEnumerable<DesignArtifactRun> runs, CancellationToken ct, string? viewer = null)
     {
-        var published = runs.Where(row => row.QuickCreationPublishedSiteId != null).ToArray();
+        var published = runs.Where(row => CoverSiteId(row, viewer) != null).ToArray();
         if (published.Length == 0) return [];
-        var ids = published.Select(row => row.QuickCreationPublishedSiteId!).Distinct().ToArray();
+        var ids = published.Select(row => CoverSiteId(row, viewer)!).Distinct().ToArray();
         var owners = published.Select(row => row.UserId).Distinct().ToArray();
         var sites = await _db.HostedSites.Find(site => ids.Contains(site.Id) && owners.Contains(site.OwnerUserId))
-            .Project(site => new { site.Id, site.OwnerUserId, site.SourceRef, Cover = withCovers ? site.CoverImageUrl : null })
+            .Project(site => new { site.Id, site.OwnerUserId, site.SourceRef, CoverImageUrl = viewer != null ? site.CoverImageUrl : null,
+                site.SiteUrl, site.EntryFile, site.ContentShape })
             .ToListAsync(ct);
         var byId = sites.ToDictionary(site => site.Id, StringComparer.Ordinal);
         var matched = new Dictionary<string, QuickSite>(StringComparer.Ordinal);
         foreach (var run in published)
-            if (byId.TryGetValue(run.QuickCreationPublishedSiteId!, out var site)
+            if (byId.TryGetValue(CoverSiteId(run, viewer)!, out var site)
                 && MatchesQuickSite(run, site.OwnerUserId, site.SourceRef))
-                matched[run.Id] = new QuickSite(site.Id, site.Cover);
+            {
+                var web = viewer == null ? null : WebCover(run, viewer, site.Id, site.OwnerUserId, site.SourceRef, site.SiteUrl, site.EntryFile, site.ContentShape);
+                if (viewer != null && run.ArtifactType == DesignArtifactTypes.WebPage && web == null) continue;
+                matched[run.Id] = new QuickSite(site.Id, site.CoverImageUrl, web);
+            }
         return matched;
     }
 
@@ -695,7 +715,7 @@ public sealed partial class DesignArtifactsController
         }
         var runs = await _db.DesignArtifactRuns.Find(owned)
             .SortByDescending(row => row.CreatedAt).Limit(60).ToListAsync(ct);
-        var sites = await ExistingQuickSitesAsync(runs, ct, withCovers: true);
+        var sites = await ExistingQuickSitesAsync(runs, ct, userId);
         var direct = HttpContext.RequestServices?.GetService<IAssetStorage>()?.DirectFilms;
         return Ok(ApiResponse<object>.Ok(new
         {
@@ -705,6 +725,7 @@ public sealed partial class DesignArtifactsController
                 project = run.QuickCreation.Project,
                 status = QuickStatus(run), publishStatus = HasQuickPublication(run, sites) ? "done" : "none",
                 posterUrl = sites.TryGetValue(run.Id, out var site) ? direct.Resolve(site.Id, site.Cover) : null,
+                webPreview = site?.WebPreview,
                 summary = QuickStatus(run) is "failed" or "paused" ? "原稿和要求已保存" : run.Phase,
                 run.UpdatedAt,
             }),
@@ -762,7 +783,7 @@ public sealed partial class DesignArtifactsController
                     .Project(site => site.Id).ToListAsync(ct);
                 candidateIds.UnionWith(siteIds);
             }
-            var filmSites = await ExistingQuickSitesAsync(runs.Where(row => row.ArtifactType == DesignArtifactTypes.CodeFilm), ct, withCovers: true);
+            var sites = await ExistingQuickSitesAsync(runs, ct, userId);
             var direct = HttpContext.RequestServices?.GetService<IAssetStorage>()?.DirectFilms;
 
             foreach (var run in runs)
@@ -771,7 +792,8 @@ public sealed partial class DesignArtifactsController
                 var ownerName = "我";
                 if (!mine)
                 {
-                    if (run.QuickCreationVideoHomeTeamId is not { } homeTeamId || !teamIds.Contains(homeTeamId))
+                    if (run.ArtifactType == DesignArtifactTypes.WebPage
+                        || run.QuickCreationVideoHomeTeamId is not { } homeTeamId || !teamIds.Contains(homeTeamId))
                     {
                         // 历史网页式发布继续遵循站点分组可见性。
                         var siteId = run.QuickCreationPublishedSiteId;
@@ -785,16 +807,17 @@ public sealed partial class DesignArtifactsController
                 }
                 var input = run.QuickCreation!;
                 var template = QuickCreationCatalog.Find(input.TemplateId);
-                var filmSite = filmSites.GetValueOrDefault(run.Id);
-                var cover = filmSite?.Cover is { } poster ? direct.Resolve(filmSite.Id, poster) : null;
+                var hosted = sites.GetValueOrDefault(run.Id);
+                var cover = hosted?.Cover is { } poster ? direct.Resolve(hosted.Id, poster) : null;
                 result.Add(new
                 {
                     id = run.Id, runId = run.Id, run.Title, kind = QuickKind(run), templateId = input.TemplateId, aspect = input.Aspect,
                     ownerName, mine, durationSec = run.QuickCreationNarrationMix?.DurationSec ?? run.QuickCreationMedia?.DurationSec,
                     templateName = template?.Name,
-                    posterUrl = cover ?? template?.PosterUrl, homeAt = run.QuickCreationVideoHomeAt,
-                    publishStatus = HasQuickPublication(run, filmSites) ? "done" : "none",
-                    siteId = input.BrowserFilm ? filmSite?.Id : run.QuickCreationPublishedSiteId, run.UpdatedAt,
+                    posterUrl = run.ArtifactType == DesignArtifactTypes.WebPage ? cover : cover ?? template?.PosterUrl,
+                    webPreview = hosted?.WebPreview, homeAt = run.QuickCreationVideoHomeAt,
+                    publishStatus = HasQuickPublication(run, sites) ? "done" : "none",
+                    siteId = input.BrowserFilm ? hosted?.Id : run.QuickCreationPublishedSiteId, run.UpdatedAt,
                 });
                 if (result.Count == pageSize) break;
             }

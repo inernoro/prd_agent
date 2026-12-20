@@ -19,7 +19,7 @@ public interface IInfraAgentSessionService
 {
     Task SetProjectPoolAccessAsync(string userId, string id, string? key, CancellationToken ct);
     Task<ProjectDraftView> SyncProjectBaseAsync(string userId, string id, ProjectBaseSync request, CancellationToken ct);
-    Task<ProjectRecycleResult?> RecycleProjectAsync(string userId, string id, ProjectApproval request, CancellationToken ct);
+    Task<ProjectRecycleResult?> RecycleProjectAsync(string userId, string id, ProjectApproval request, CancellationToken ct, bool checkOnly = false);
     Task<ProjectDraftView?> ProjectDraftAsync(string userId, string id, ProjectApproval? approval, CancellationToken ct);
 
     Task<List<InfraAgentSessionView>> ListAsync(string userId, int limit, CancellationToken ct);

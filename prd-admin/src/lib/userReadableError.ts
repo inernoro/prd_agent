@@ -69,6 +69,10 @@ const USER_MESSAGE_ALLOWLIST = new Map<string, ReadonlySet<string>>([
 ]);
 
 const USER_FACING_CODE_MESSAGES = new Map<string, string>([
+  ['PROJECT_RECYCLE_UNCONFIRMED', '还未确认容器更换和原草稿恢复。请在原对话核对恢复结果，确认前暂停修改和提交。'],
+  ['PROJECT_RECYCLE_ABSENT', '没有待核对的回收。请刷新原对话查看草稿。'],
+  ['PROJECT_RECYCLE_QUEUE_TIMEOUT', 'CDS 启动排队超时，容器未更换。原草稿已核对，可以继续编辑或稍后重试回收。'],
+  ['PROJECT_RECYCLE_NOT_REPLACED', '专用容器未能更换，已核对原容器和草稿。可以继续编辑，或稍后重新发起回收。'],
   ['PROJECT_GITHUB_AUTH', 'GitHub 授权失效，未提交。草稿已保留，请重新连接 GitHub 后再批准。'],
   ['PROJECT_GITHUB_ACCESS', 'GitHub 拒绝了提交，草稿已保留。请检查仓库写入权限和分支保护规则。'],
   ['PROJECT_GITHUB_LIMIT', 'GitHub 请求过于频繁，草稿已保留。请稍后再批准。'],

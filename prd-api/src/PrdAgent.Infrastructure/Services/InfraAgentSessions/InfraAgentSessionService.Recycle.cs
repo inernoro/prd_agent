@@ -36,8 +36,26 @@ public partial class InfraAgentSessionService
     private static InfraAgentSessionException RecycleUnconfirmed() =>
         new("project_recycle_unconfirmed", "尚未确认旧容器已回收、原草稿已恢复。已暂停写入，请稍后在原对话再次点回收核对，不会重复回收。", 409);
 
+    private static InfraAgentSessionException RecoveryPending() =>
+        new("project_recycle_pending", "正在等待专用工作区并核对草稿，确认前已暂停修改与提交。", 409);
+
+    // 首帧只证明已受理。成功仍须回读同一专用池、旧实例退役、工作卷与草稿。
+    internal static string? AcceptedDeployment(string frame)
+    {
+        const string prefix = "event: deployment-run\ndata: ";
+        if (!frame.StartsWith(prefix, StringComparison.Ordinal)) return null;
+        using var doc = JsonDocument.Parse(frame[prefix.Length..]);
+        var id = doc.RootElement.ValueKind == JsonValueKind.Object ? GetString(doc.RootElement, "runId") : null;
+        return id != null && Regex.IsMatch(id, @"\Adr_[0-9a-f]{24}\z") ? id : null;
+    }
+
     // 部署就绪不代表旧实例已删除。CDS 会在旧实例退役未完成时保留 retainedRuntimes。
     internal static string PoolContainer(string raw, string project, string branch, string profile)
+        => ReadPool(raw, project, branch, profile, null).Container;
+
+    internal sealed record PoolState(string Container, string? RunId = null, bool StoppedBeforeReplacement = false, bool QueueTimedOut = false);
+
+    internal static PoolState ReadPool(string raw, string project, string branch, string profile, InfraProjectRecovery? recovery)
     {
         using var doc = JsonDocument.Parse(raw);
         var root = doc.RootElement;
@@ -49,17 +67,29 @@ public partial class InfraAgentSessionService
             || service.ValueKind != JsonValueKind.Object || GetString(service, "profileId") != profile)
             throw DraftConflict("未能确认这是该项目独享的单服务编程池。请管理员核对原连接与服务。");
         var container = GetString(service, "containerId");
-        if (GetBool(b, "deleting") || GetString(b, "status") != "running" || GetString(service, "status") != "running"
+        var hasDeployment = b.TryGetProperty("previewDeployment", out var deployment) && deployment.ValueKind == JsonValueKind.Object;
+        var state = hasDeployment ? GetString(deployment, "status") : null;
+        var runId = hasDeployment ? GetString(deployment, "id") : null;
+        if (GetBool(b, "deleting") || recovery?.DeploymentRunId != null && recovery.DeploymentRunId != runId)
+            throw RecycleUnconfirmed();
+        if (recovery != null && state is "pending" or "queued" or "preparing" or "building" or "starting" or "verifying")
+            throw RecoveryPending();
+        var stopped = state is "failed" or "cancelled" && runId != null && Regex.IsMatch(runId, @"\Adr_[0-9a-f]{24}\z")
+            && GetString(b, "lastDeploymentRunId") == runId;
+        // CDS 启动超时时可以保留旧实例。只有后面实际读回同一工作卷和草稿，才能解除保护。
+        if ((GetString(b, "status") != "running" && !(stopped && GetString(b, "status") == "error"))
+            || (GetString(service, "status") != "running" && !(stopped && GetString(service, "status") == "error"))
             || !Regex.IsMatch(container ?? "", @"\A[a-f0-9]{64}\z")
             || service.TryGetProperty("pendingRuntime", out var pending) && pending.ValueKind != JsonValueKind.Null
             || service.TryGetProperty("servingRuntime", out var serving) && serving.ValueKind != JsonValueKind.Null
                 && (serving.ValueKind != JsonValueKind.Object || GetString(serving, "containerId") != container)
             || service.TryGetProperty("retainedRuntimes", out var retained)
                 && (retained.ValueKind != JsonValueKind.Array || retained.GetArrayLength() != 0)
-            || b.TryGetProperty("previewDeployment", out var deployment) && deployment.ValueKind == JsonValueKind.Object
-                && GetString(deployment, "status") != "running")
-            throw DraftConflict("编程池尚未就绪或旧实例仍在清理，请稍后在原对话重新核对。");
-        return container![..12];
+            || hasDeployment && state != "running" && !stopped)
+            throw recovery == null ? DraftConflict("编程池尚未就绪或旧实例仍在清理，请稍后在原对话重新核对。") : RecoveryPending();
+        // 当前 CDS 对等待超时只提供 deploy.unknown，明确匹配已知原因，不向用户透出原始错误。
+        var timedOut = stopped && GetString(service, "errorMessage") == "部署阶段等待超时，旧服务保持可用";
+        return new(container![..12], runId, stopped, timedOut);
     }
 
     internal static void CheckPoolDraft(string container, string? worker, bool mounted, bool? poolBusy, string? execution,
@@ -87,8 +117,8 @@ public partial class InfraAgentSessionService
         return doc.RootElement.ValueKind == JsonValueKind.Object && GetBool(doc.RootElement, "ok");
     }
 
-    private async Task<string> PoolRequest(InfraAgentSession s, (Uri Branch, string Profile, string Key) target,
-        bool deploy, CancellationToken ct)
+    private async Task<PoolState> PoolRequest(InfraAgentSession s, (Uri Branch, string Profile, string Key) target,
+        bool deploy, CancellationToken ct, InfraProjectRecovery? recovery = null)
     {
         var url = deploy ? new Uri(target.Branch.AbsoluteUri + "/deploy/" + target.Profile + "?force=1") : target.Branch;
         using var req = new HttpRequestMessage(deploy ? HttpMethod.Post : HttpMethod.Get, url);
@@ -100,9 +130,28 @@ public partial class InfraAgentSessionService
         var result = "unconfirmed";
         try
         {
-            using var response = await _http.SendAsync(req, ct);
+            using var response = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
             status = (int)response.StatusCode;
-            raw = await response.Content.ReadAsStringAsync(ct);
+            if (deploy && response.IsSuccessStatusCode && response.Content.Headers.ContentType?.MediaType == "text/event-stream")
+            {
+                using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
+                // 部署由 CDS 持有。拿到回执即可结束浏览器请求，排队期间不占用长连接。
+                var lines = new List<string>();
+                while (await reader.ReadLineAsync(ct) is { } line)
+                {
+                    if (line.Length > 65536 || lines.Count > 64) throw RecycleUnconfirmed();
+                    if (line.Length > 0) { lines.Add(line); continue; }
+                    raw = string.Join('\n', lines);
+                    lines.Clear();
+                    if (AcceptedDeployment(raw) is { } accepted)
+                    {
+                        result = "accepted/" + accepted;
+                        return new("", accepted);
+                    }
+                    if (raw.StartsWith("event: complete\n", StringComparison.Ordinal)) break;
+                }
+            }
+            else raw = await response.Content.ReadAsStringAsync(ct);
             if (status is 400 or 401 or 403 or 404 or 409 or 422 or 429)
             {
                 result = "rejected";
@@ -115,10 +164,15 @@ public partial class InfraAgentSessionService
                 }, status == 429 ? 429 : 409, status);
             }
             if (!response.IsSuccessStatusCode || deploy && !RecycleCompleted(raw)) throw RecycleUnconfirmed();
-            if (deploy) return result = "deployed";
-            var id = PoolContainer(raw, s.CdsProjectId, target.Branch.Segments.Last(), target.Profile);
-            result = "running/" + id;
-            return id;
+            if (deploy) { result = "deployed"; return new(""); }
+            var pool = ReadPool(raw, s.CdsProjectId, target.Branch.Segments.Last(), target.Profile, recovery);
+            result = (pool.StoppedBeforeReplacement ? "failed/" : "running/") + pool.Container;
+            return pool;
+        }
+        catch (InfraAgentSessionException ex)
+        {
+            result = ex.ErrorCode;
+            throw;
         }
         catch (Exception ex) when (ex is JsonException or HttpRequestException or OperationCanceledException)
         {
@@ -163,7 +217,7 @@ public partial class InfraAgentSessionService
     }
 
     public async Task<ProjectRecycleResult?> RecycleProjectAsync(
-        string userId, string id, ProjectApproval request, CancellationToken ct)
+        string userId, string id, ProjectApproval request, CancellationToken ct, bool checkOnly = false)
     {
         var snapshot = await FindOwnedSessionAsync(userId, id, ct);
         if (snapshot == null || snapshot.ClientApp != "map-cloud-app" || snapshot.IsArchived || snapshot.CdsSessionId == null)
@@ -182,7 +236,7 @@ public partial class InfraAgentSessionService
         var s = await _db.InfraAgentSessions.FindOneAndUpdateAsync(available,
             updates.Set(x => x.ProjectReviewUntil, until),
             new FindOneAndUpdateOptions<InfraAgentSession> { ReturnDocument = ReturnDocument.After }, ct);
-        if (s == null) throw DraftConflict("对话正在处理其他操作。请等本轮结束，刷新草稿后再回收。");
+        if (s == null) throw checkOnly ? RecoveryPending() : DraftConflict("对话正在处理其他操作。请等本轮结束，刷新草稿后再回收。");
         var lease = Builders<InfraAgentSession>.Filter.Where(x => x.Id == id && x.UserId == userId
             && x.ProjectReviewUntil == until && x.CdsSessionId == s.CdsSessionId);
         async Task Save(InfraProjectRecovery? record)
@@ -203,9 +257,11 @@ public partial class InfraAgentSessionService
                 throw DraftConflict("这不是当前未提交的草稿，请刷新原对话后核对版本。");
             await CheckExclusivePoolAsync(s, initial.Token);
             var record = s.ProjectRecovery;
+            if (record == null && checkOnly)
+                throw new InfraAgentSessionException("project_recycle_absent", "没有待核对的回收，请刷新原对话查看草稿。", 409);
             if (record == null)
             {
-                var before = await PoolRequest(s, target, false, initial.Token);
+                var before = (await PoolRequest(s, target, false, initial.Token)).Container;
                 var draft = await ReadProjectDraft(s, binding, initial.Token);
                 CheckPoolDraft(before, draft.Container, draft.VolumeMounted, draft.PoolBusy, draft.ExecutionStatus,
                     request.Revision, ReviewId(binding, draft), draft.Files.Length, null);
@@ -214,7 +270,16 @@ public partial class InfraAgentSessionService
                     RevisionSessionId = binding.Session };
                 await Save(record);
                 // 请求一旦发出，浏览器断开不代表 CDS 停止。只在 CDS 明确拒绝受理时允许再次发起。
-                try { await PoolRequest(s, target, true, timeout.Token); }
+                try
+                {
+                    var accepted = await PoolRequest(s, target, true, timeout.Token);
+                    if (accepted.RunId != null)
+                    {
+                        record.DeploymentRunId = accepted.RunId;
+                        await Save(record);
+                        throw RecoveryPending();
+                    }
+                }
                 catch (InfraAgentSessionException ex) when (ex.ErrorCode == "project_pool_rejected")
                 {
                     await Save(null);
@@ -222,7 +287,22 @@ public partial class InfraAgentSessionService
                 }
             }
 
-            var current = await PoolRequest(s, target, false, timeout.Token);
+            var pool = await PoolRequest(s, target, false, timeout.Token, record);
+            var current = pool.Container;
+            if (pool.StoppedBeforeReplacement)
+            {
+                if (record.Current != null || current != record.Previous) throw RecycleUnconfirmed();
+                var original = await ReadProjectDraft(s, binding, timeout.Token);
+                if (original.Container != record.Worker) throw RecycleUnconfirmed();
+                CheckPoolDraft(current, original.Container, original.VolumeMounted, original.PoolBusy, original.ExecutionStatus,
+                    request.Revision, ReviewId(binding, original), original.Files.Length, null);
+                await Save(null);
+                if (pool.QueueTimedOut)
+                    throw new InfraAgentSessionException("project_recycle_queue_timeout",
+                        "CDS 启动排队超时，容器未更换。原草稿已核对，可以继续编辑或稍后重试回收。", 409);
+                throw new InfraAgentSessionException("project_recycle_not_replaced",
+                    "专用容器未能更换，已核对原容器和草稿。可以继续编辑，或稍后重新发起回收。", 409);
+            }
             if (current == record.Previous) throw RecycleUnconfirmed();
             var restored = await ReadProjectDraft(s, binding, timeout.Token);
             CheckPoolDraft(current, restored.Container, restored.VolumeMounted, restored.PoolBusy, restored.ExecutionStatus,

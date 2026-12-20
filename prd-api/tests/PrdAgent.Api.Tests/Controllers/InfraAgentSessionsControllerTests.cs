@@ -135,6 +135,19 @@ public class InfraAgentSessionsControllerTests
     }
 
     [Fact]
+    public async Task CheckExistingRecoveryCannotTriggerANewDeploymentOrApproval()
+    {
+        var service = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        var request = new ProjectApproval("draft");
+        service.Setup(x => x.RecycleProjectAsync("owner", "session", request, CancellationToken.None, true))
+            .ThrowsAsync(new InfraAgentSessionException("project_recycle_pending", "等待", 409));
+        var result = await BuildController(service.Object, "owner").CheckProjectRecovery("session", request, CancellationToken.None);
+        result.ShouldBeOfType<AcceptedResult>();
+        service.Verify(x => x.RecycleProjectAsync("owner", "session", request, CancellationToken.None, true), Times.Once);
+        service.VerifyNoOtherCalls();
+    }
+
+    [Fact]
     public async Task ReadingDraftDoesNotAuthorizeSubmissionAndStaleApprovalIsRejected()
     {
         var service = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);

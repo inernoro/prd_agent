@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { EmptyState, ListRow } from '@/components/design/ListPage';
 import { Badge } from '@/components/design/Badge';
 import { SegmentPills } from '@/components/design/SegmentPills';
-import { StyleFrame } from './TemplateFrames';
+import { WorkCover } from './WorkCover';
 import type { QcTemplate, QcWork } from './types';
 
 type Filter = 'all' | 'active' | 'attention' | 'published';
@@ -70,8 +70,7 @@ export function WorksList({ works, total, templates, onOpen, feedback }: {
                   title={<span data-run-id={w.runId} className="flex items-center gap-3" title={w.title}>
                     <span className="site-thumb flex aspect-video w-16 shrink-0 items-center justify-center md:w-24"
                       data-card-aspect={portrait ? 'portrait' : undefined}>
-                      {w.posterUrl ? <img src={w.posterUrl} alt="" loading="lazy" className="block size-full object-contain" />
-                        : t && <StyleFrame template={t} scene={1} />}
+                      <WorkCover work={w} template={t} />
                     </span>
                     <span className="min-w-0">
                       <span className="block truncate">{w.title}</span>

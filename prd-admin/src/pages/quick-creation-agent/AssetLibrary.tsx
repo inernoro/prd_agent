@@ -12,6 +12,7 @@ import { Button } from '@/components/design/Button';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { Segmented } from '@/components/web-hosting/workbench/WorkbenchParts';
 import { StyleFrame } from './TemplateFrames';
+import { WorkCover } from './WorkCover';
 import type { AssetScope, OutputKind, QcAsset, QcTemplate } from './types';
 import { formatClock } from './format';
 
@@ -44,8 +45,8 @@ export function AssetLibrary({ assets, loading, scope, onScopeChange, templates,
     <div className="h-full overflow-y-auto" style={{ overscrollBehavior: 'contain' }} data-qc="asset-library" data-scope={scope}>
       {selected && selectedStyle ? (
         <section className="grid gap-4 p-2.5 sm:p-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:p-5" aria-label="选中的产物" data-qc="asset-detail" data-asset-id={selected.id}>
-          <div key={selected.id} className="qc-rise relative self-start overflow-hidden rounded-lg border border-token-subtle shadow-[var(--shadow-card-sm)]">
-            <StyleFrame template={selectedStyle} scene={2} />
+          <div key={selected.id} className="qc-rise relative aspect-video self-start overflow-hidden rounded-lg border border-token-subtle shadow-[var(--shadow-card-sm)]">
+            <WorkCover work={selected} template={selectedStyle} />
           </div>
           <div className="flex min-w-0 flex-col">
             <div className="flex items-center gap-2 text-[12px] text-token-muted">
@@ -106,8 +107,8 @@ export function AssetLibrary({ assets, loading, scope, onScopeChange, templates,
             <button key={a.id} type="button" role="radio" aria-checked={on} onClick={() => setSelectedId(a.id)} data-asset={a.id}
               className={cn('flex flex-col overflow-hidden rounded-lg border bg-[var(--bg-input)] text-left transition-colors',
                 on ? 'border-[color:var(--accent-primary)] focus-visible:outline-offset-2 outline outline-1 outline-[color:var(--accent-primary)]' : 'border-token-subtle hover:border-[var(--border-default)]')}>
-              <span className="block">
-                {st ? <StyleFrame template={st} scene={2} /> : <span className="block aspect-video bg-[var(--bg-secondary)]" />}
+              <span className="relative block aspect-video w-full overflow-hidden">
+                <WorkCover work={a} template={st} />
               </span>
               <span className="block px-2.5 py-2">
                 <span className="block truncate text-[13px] font-medium text-token-primary">{a.title}</span>

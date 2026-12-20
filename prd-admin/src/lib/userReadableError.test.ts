@@ -8,6 +8,16 @@ const options = {
 
 describe('toUserReadableErrorMessage', () => {
   it.each([
+    ['project_recycle_unconfirmed', '核对恢复结果'],
+    ['project_recycle_absent', '刷新原对话'],
+    ['project_recycle_queue_timeout', '启动排队超时'],
+    ['project_recycle_not_replaced', '重新发起回收'],
+  ])('回收核对结果不误报为输入错误 %s', (code, recovery) => {
+    const text = toUserReadableErrorMessage({ code, message: 'upstream detail' }, options);
+    expect(text).toContain(recovery);
+    expect(text).not.toMatch(/检查输入|upstream detail/);
+  });
+  it.each([
     ['PROJECT_GITHUB_AUTH', '重新连接 GitHub'],
     ['PROJECT_GITHUB_ACCESS', '写入权限'],
     ['PROJECT_GITHUB_LIMIT', '稍后再批准'],

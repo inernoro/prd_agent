@@ -14,6 +14,7 @@ import { MapSpinner } from '@/components/ui/VideoLoader';
 import { RelativeTime } from '@/components/ui/RelativeTime';
 import { listQuickCreationAssets } from '@/services/real/quickCreation';
 import { StyleFrame } from './TemplateFrames';
+import { WorkCover } from './WorkCover';
 import { formatClock } from './format';
 import type { QcAsset, QcTemplate, QcWork } from './types';
 
@@ -106,10 +107,6 @@ function workStatus(w: QcWork): { text: string; tone: 'live' | 'warn' | 'muted' 
   return null;
 }
 
-function Poster({ template }: { template?: QcTemplate }) {
-  return template ? <StyleFrame template={{ ...template, frame: undefined }} /> : <span className="block aspect-video bg-[var(--bg-tertiary)]" />;
-}
-
 /** 最近作品：历史就在新建页上。我的 = 全部任务；团队 = 同事做好的成品（点开可以把风格带回来） */
 export function RecentWorks({ feedback, works, total, templates, onOpenWork, onAllWorks, onUseStyle, onOpenAsset, onOpenHosting, currentStyleId, sectionRef, tab, onTabChange }: {
   sectionRef: Ref<HTMLElement>;
@@ -161,9 +158,8 @@ export function RecentWorks({ feedback, works, total, templates, onOpenWork, onA
                   <span data-card-aspect={portrait ? 'portrait' : undefined} data-web-generating={w.kind === 'web' && w.status === 'running' ? '' : undefined}
                     className={cn('site-thumb block',
                       portrait ? 'mx-auto w-3/5 max-w-36 aspect-[9/16]' : 'aspect-video')}>
-                    {w.posterUrl ? <img src={w.posterUrl} alt="" loading="lazy" className="block h-full w-full object-contain" />
-                      : <span className="absolute inset-0 flex items-center"><span className="block w-full"><Poster template={style(w.templateId)} /></span></span>}
-                    {w.aspect === 'portrait' && <span className="qc-menu-surface absolute bottom-2 right-2 rounded-full px-2 py-0.5 text-[11px]">竖屏</span>}
+                    <WorkCover work={w} template={style(w.templateId)} />
+                    {portrait && <span className="qc-menu-surface absolute bottom-2 right-2 rounded-full px-2 py-0.5 text-[11px]">竖屏</span>}
                     {st && (
                       <span className={cn('qc-menu-surface absolute left-2 top-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium',
                         st.tone === 'live' ? 'text-[color:var(--accent-primary)]' : st.tone === 'warn' ? 'text-[color:var(--semantic-warning-text)]' : 'text-token-secondary')}>
@@ -193,11 +189,10 @@ export function RecentWorks({ feedback, works, total, templates, onOpenWork, onA
         <div className="grid grid-cols-2 items-start gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-4" data-qc="team-assets">
           {team.slice(0, 8).map(a => (
             <button key={a.id} type="button" data-asset={a.id} onClick={() => setDetail(a)} className="group min-w-0 text-left">
-              <span data-card-aspect={a.aspect === 'portrait' ? 'portrait' : undefined}
+              <span data-card-aspect={a.kind === 'video' && a.aspect === 'portrait' ? 'portrait' : undefined}
                 className={cn('site-thumb block',
-                  a.aspect === 'portrait' ? 'mx-auto w-3/5 max-w-36 aspect-[9/16]' : 'aspect-video')}>
-                {a.posterUrl ? <img src={a.posterUrl} alt="" loading="lazy" className="block h-full w-full object-contain" />
-                  : <span className="absolute inset-0 grid content-center"><Poster template={style(a.templateId)} /></span>}
+                  a.kind === 'video' && a.aspect === 'portrait' ? 'mx-auto w-3/5 max-w-36 aspect-[9/16]' : 'aspect-video')}>
+                <WorkCover work={a} template={style(a.templateId)} />
               </span>
               <span className="mt-2.5 block truncate text-[13px] font-medium text-token-primary">{a.title}</span>
               <span className="block truncate text-[12px] text-token-muted">{a.ownerName} · {style(a.templateId)?.name ?? ''}</span>
@@ -208,7 +203,7 @@ export function RecentWorks({ feedback, works, total, templates, onOpenWork, onA
       <Sheet open={!!detail} onOpenChange={v => { if (!v) setDetail(null); }} title={detail?.title ?? ''} qc="asset-detail" attrs={{ 'data-asset-id': detail?.id }}>
         {detail && detailStyle && (
           <div className="px-5 pb-5">
-            <div className="overflow-hidden rounded-xl"><StyleFrame template={detailStyle} scene={2} /></div>
+            <div className="relative aspect-video overflow-hidden rounded-xl"><WorkCover work={detail} template={detailStyle} /></div>
             <div className="mt-3 text-[13px] text-token-secondary">
               {detail.ownerName} 做的 · {detail.kind === 'video' ? `视频 ${formatClock(detail.durationSec ?? 0)}` : `网页 ${detail.sections ?? 0} 节`} · 风格 {detailStyle.name} · {detail.updatedAt}
             </div>

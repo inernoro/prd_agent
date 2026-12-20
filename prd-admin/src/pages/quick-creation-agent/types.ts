@@ -311,7 +311,15 @@ export interface QcRun {
   updatedAt: string;
 }
 
+export type QcWebPreview = {
+  id: string;
+  siteUrl: string;
+  entryFile: string;
+  contentShape: 'self-contained-html' | 'multi-file';
+};
+
 export interface QcWork {
+  webPreview?: QcWebPreview | null;
   project?: QcProjectSource | null;
   aspect?: QcAspect;
   posterUrl?: string | null;
@@ -331,6 +339,7 @@ export interface QcWork {
  * 只列已生成的成品；进行中、失败的任务在「我的作品」里管理。
  */
 export interface QcAsset {
+  webPreview?: QcWebPreview | null;
   aspect?: QcAspect;
   id: string;
   /** 打开这个产物对应的任务 */

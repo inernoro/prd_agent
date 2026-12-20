@@ -141,6 +141,54 @@ public class InfraAgentSessionServiceRecycleTests
     }
 
     [Fact]
+    public void ReceiptIsNotEvidenceOfRunningOrRestoredDraft()
+    {
+        const string id = "dr_abcdef012345abcdef012345";
+        var receipt = "event: deployment-run\ndata: {\"runId\":\"" + id + "\"}";
+        Assert.Equal(id, InfraAgentSessionService.AcceptedDeployment(receipt));
+        Assert.False(InfraAgentSessionService.RecycleCompleted(receipt));
+        Assert.Null(InfraAgentSessionService.AcceptedDeployment(receipt.Replace("deployment-run", "log")));
+        Assert.Null(InfraAgentSessionService.AcceptedDeployment(receipt.Replace(id, "wrong")));
+        var worker = new JsonObject { ["profileId"] = "worker", ["status"] = "running", ["containerId"] = new string('a', 64) };
+        var deployment = new JsonObject { ["id"] = id, ["status"] = "building" };
+        var branch = new JsonObject { ["projectId"] = "pool", ["id"] = "test", ["branch"] = "cds-managed-runtime",
+            ["githubCommitSha"] = "cds-managed-runtime", ["status"] = "running", ["previewDeployment"] = deployment,
+            ["lastDeploymentRunId"] = id, ["services"] = new JsonObject { ["worker"] = worker } };
+        var root = new JsonObject { ["branch"] = branch };
+        var record = new InfraProjectRecovery { Previous = "aaaaaaaaaaaa", DeploymentRunId = id };
+        InfraAgentSessionService.PoolState Read() => InfraAgentSessionService.ReadPool(root.ToJsonString(), "pool", "test", "worker", record);
+        Assert.Equal("project_recycle_pending", Assert.Throws<InfraAgentSessionException>(() => Read()).ErrorCode);
+        deployment["status"] = "failed";
+        Assert.True(Read().StoppedBeforeReplacement);
+        Assert.False(Read().QueueTimedOut);
+        branch["status"] = "error";
+        worker["status"] = "error";
+        worker["errorMessage"] = "部署阶段等待超时，旧服务保持可用";
+        worker["servingRuntime"] = new JsonObject { ["containerId"] = new string('a', 64) };
+        Assert.True(Read().QueueTimedOut);
+        // 旧版创建的记录没有回执，也要核对当前服务和最后一笔部署。
+        record.DeploymentRunId = null;
+        Assert.True(Read().StoppedBeforeReplacement);
+        branch["lastDeploymentRunId"] = "dr_111111111111111111111111";
+        Assert.Throws<InfraAgentSessionException>(() => Read());
+        branch["lastDeploymentRunId"] = id;
+        record.DeploymentRunId = id;
+        branch["status"] = "running";
+        worker["status"] = "running";
+        worker.Remove("servingRuntime");
+        worker.Remove("errorMessage");
+        worker["pendingRuntime"] = new JsonObject();
+        Assert.Throws<InfraAgentSessionException>(() => Read());
+        worker.Remove("pendingRuntime");
+        deployment["id"] = "unrelated";
+        Assert.Throws<InfraAgentSessionException>(() => Read());
+        deployment["id"] = id;
+        deployment["status"] = "running";
+        worker["containerId"] = new string('b', 64);
+        Assert.Equal("bbbbbbbbbbbb", Read().Container);
+    }
+
+    [Fact]
     public void NewWorkerMustProveOriginalUncommittedDraftAndMountedVolume()
     {
         const string old = "aaaaaaaaaaaa", next = "bbbbbbbbbbbb";
