@@ -662,7 +662,13 @@
       if (typeof data.previewsHidden === 'boolean') { previewsHidden = data.previewsHidden; revealedPreviews = new Set(Array.isArray(data.revealedPreviewIds) ? data.revealedPreviewIds.slice(0, 500) : []); }
       if (Array.isArray(data.dismissedPreviewIds)) dismissedPreviews = new Set(data.dismissedPreviewIds.slice(0, 500).filter(function (id) { return typeof id === 'string'; }));
       var pendingChanged = !!context?.pending !== !!data.pending;
-      threadsKey = nextKey; context = data; activeId = data.activeId || null; if (!data.pending) pending = null;
+      threadsKey = nextKey; context = data; activeId = data.activeId || null;
+      if (!data.pending) {
+        // 手机提问面板会隐藏预览，浏览器此时可能暂停动画帧。切回正文前先移除本次临时标记。
+        pending = null;
+        pendingViewportPositioned = false;
+        while (pendingBoxes.length) pendingBoxes.pop().remove();
+      }
       markerStateDirty = true;
       if (!context.suggestSelection || context.enabled || context.pending) clearSelectionCandidate();
       mount(); observe(); post('map-annotation-ready'); schedule(structureDirty || pendingChanged); return;

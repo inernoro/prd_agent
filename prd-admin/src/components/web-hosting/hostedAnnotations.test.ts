@@ -272,8 +272,10 @@ describe('hosted page annotation runtime', () => {
     init(false, true);
     await tick();
     expect(mark()).toBeTruthy();
+    // 手机提问遮住网页时，隐藏的 iframe 可能暂停绘制。回正文前就要清理掉选区。
+    t.win.requestAnimationFrame = vi.fn(() => 1);
     init(false, false);
-    await expect.poll(mark).toBeNull();
+    expect(!!mark()).toBe(false);
   });
   it('binds the clicked element without triggering its original action', async () => {
     const t = await setup(); t.init();
