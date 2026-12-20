@@ -192,9 +192,11 @@ function buildRequestInit(
 
 async function fetchAndParse(
   url: string,
-  init: RequestInit
+  init: RequestInit,
+  headersReceived?: () => void,
 ): Promise<{ res: Response; parsed: unknown; requestId?: string }> {
   const res = await fetch(url, init);
+  headersReceived?.();
   const text = await res.text();
   let parsed: unknown = text;
   if (text) {
@@ -207,6 +209,55 @@ async function fetchAndParse(
   if (isConfirmedChange(init.method ?? 'GET', res.status, parsed)) acknowledgeChange();
   const requestId = res.headers.get('x-cds-request-id') || undefined;
   return { res, parsed, requestId };
+}
+
+/** One foreground retry at most. Both attempts share the drawer's 15 s deadline.
+ * Any response headers stop the short timer, even when a body arrives late. */
+export async function readActivitySnapshot<T>(path: string, signal: AbortSignal,
+  onRetry?: (reason: 'timeout' | 'gateway') => void): Promise<T> {
+  if (!/^\/api\/branches\/[^/?#]+\/activity-logs\?limit=100$/.test(path)) throw new Error('无效的活动日志地址');
+  signal.throwIfAborted();
+  const once = () => apiRequest<T>(path, { signal, retryTransient: false });
+  if (!onRetry) return once();
+  const first = new AbortController();
+  const cancel = () => first.abort();
+  signal.addEventListener('abort', cancel, { once: true });
+  let deadline = false;
+  // Allow several times the measured upper end of successful reads before giving up the connection.
+  const timer = window.setTimeout(() => { deadline = true; first.abort(); }, 2500);
+  const url = apiUrl(path);
+  try {
+    const { res, parsed, requestId } = await fetchAndParse(url, buildRequestInit('GET', undefined, first.signal, undefined),
+      () => window.clearTimeout(timer));
+    if (res.ok) return parsed as T;
+    if (res.headers.has('retry-after') || !looksTransient(res, parsed, requestId)) {
+      throwApiError('GET', url, res, parsed, requestId);
+    }
+  } catch (error) {
+    if (!deadline || error instanceof ApiError) throw error;
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    window.clearTimeout(timer);
+  }
+  signal.throwIfAborted();
+  if (!deadline) await new Promise(resolve => window.setTimeout(resolve, 500));
+  while (document.hidden) {
+    // An abort also resolves the wait. Never register again on an aborted signal.
+    signal.throwIfAborted();
+    await new Promise<void>(resolve => {
+      const resume = () => {
+        if (document.hidden && !signal.aborted) return;
+        signal.removeEventListener('abort', resume);
+        document.removeEventListener('visibilitychange', resume);
+        resolve();
+      };
+      document.addEventListener('visibilitychange', resume);
+      signal.addEventListener('abort', resume, { once: true });
+    });
+  }
+  signal.throwIfAborted();
+  onRetry(deadline ? 'timeout' : 'gateway');
+  return once();
 }
 
 function hasNoReadableError(parsed: unknown): boolean {

@@ -1,6 +1,6 @@
 import type { BoardProjectState, DesignBoardCommit, DesignBoardStore } from './design-board.js';
 import { mongoReadMeter } from './mongo-read-meter.js';
-import { MongoProjectRevisionStore, PROJECT_REVISION_BATCH_SIZE } from './project-revision-store.js';
+import { MongoProjectRevisionStore, PROJECT_REVISION_BATCH_SIZE, REVISION_STREAM_BATCH_SIZE } from './project-revision-store.js';
 
 type IndexRow = Omit<DesignBoardCommit, 'board'> & { board?: { id: string } };
 type Body = Pick<DesignBoardCommit, 'revision' | 'projectId' | 'board'>;
@@ -15,7 +15,7 @@ export class MongoDesignBoardStore extends MongoProjectRevisionStore<DesignBoard
     const collection = await this.collection();
     const index = collection.find<IndexRow>({ projectId, revision: { $gt: 0 } }, {
       projection: { _id: 0, projectId: 1, revision: 1, request: 1, deletedBoardId: 1, 'board.id': 1 },
-    }).sort({ revision: 1 }).batchSize(PROJECT_REVISION_BATCH_SIZE);
+    }).sort({ revision: 1 }).batchSize(REVISION_STREAM_BATCH_SIZE);
     const latest = new Map<string, number>();
     const requests: BoardProjectState['requests'] = new Map();
     let revision = 0;

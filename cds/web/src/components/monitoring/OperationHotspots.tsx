@@ -7,7 +7,7 @@ import { browserHotspots } from './browserHotspots';
 type Operation = { name: string; count: number; totalMs: number; maxMs: number; errors?: number; aborted?: number };
 type Frame = { startedAt: string; durationMs: number; rows: Operation[] };
 type Windows = { current: Frame; previous: Frame | null };
-type ReadStat = Operation & { documents: number; maxDocuments: number };
+type ReadStat = Operation & { documents: number; maxDocuments: number; streamBatches?: number };
 type ReadFrame = Omit<Frame, 'rows'> & { rows: ReadStat[] };
 type DatabaseReads = {
   current: ReadFrame; previous: ReadFrame | null; startup: ReadFrame;
@@ -114,6 +114,7 @@ function DatabaseUsage({ data, period }: { data: DatabaseReads; period: 'current
       <Row key={r.name} label={r.name} ratio={top ? measure(r) / top : 0}
         value={sort === '读取行数' ? r.documents + ' 行' : formatMs(measure(r))}
         detail={[r.count + ' 次', r.documents + ' 行', '单次最多 ' + r.maxDocuments + ' 行',
+          r.streamBatches && '流式读取 ' + r.streamBatches + ' 批',
           '最长 ' + formatMs(r.maxMs), r.errors && '失败 ' + r.errors + ' 次'].filter(Boolean).join(' · ')} />)}
     </ol>
     {rows.length > 5 && <button type="button" aria-expanded={all} onClick={() => setAll(!all)}

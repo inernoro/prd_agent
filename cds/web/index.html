@@ -54,7 +54,7 @@
           if (project && /^[a-z0-9][a-z0-9-]{0,62}$/.test(project) && query.getAll('project').length === 1 &&
               !['design', 'board', 'brief', 'framework', 'full'].some(function (key) { return query.has(key); }) &&
               query.get('mode') !== 'canvas' && (!query.get('view') || query.get('view') === 'library')) {
-            endpoints.push('/api/projects/' + project + '/design?view=summary&projection=library');
+            endpoints.push('/api/projects/' + project + '/design?view=summary&projection=library&acceptance=detail');
           }
         }
         // 旧项目也要等项目和卡片两项读取结束才能展示。仅接收原始路径中

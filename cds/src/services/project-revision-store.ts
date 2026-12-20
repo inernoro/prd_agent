@@ -21,6 +21,10 @@ export interface ProjectRevisionStore<T extends ProjectRevision> {
 const directoryKey = (projectId: string) => createHash('sha256').update(projectId).digest('hex');
 const revisionName = (revision: number) => String(revision).padStart(16, '0') + '.json';
 export const PROJECT_REVISION_BATCH_SIZE = 32;
+// Network fetch size for ordered, non-materializing scans. The MongoDB driver
+// decodes one document per cursor.next(). The server also caps reply bytes.
+// MongoReadMeter.scan yields independently every 32 rows or earlier.
+export const REVISION_STREAM_BATCH_SIZE = 2048;
 
 export class FileProjectRevisionStore<T extends ProjectRevision> implements ProjectRevisionStore<T> {
   constructor(private readonly directory: string) {}
@@ -126,22 +130,21 @@ export class MongoProjectRevisionStore<T extends ProjectRevision> implements Pro
     return groups;
   }
 
-  private async revisions(projectId: string, after: number, through?: number) {
+  private async revisions(projectId: string, after: number, batchSize: number, through?: number) {
     const collection = await this.collection();
     const revision = through === undefined ? { $gt: after } : { $gt: after, $lte: through };
-    // Bound synchronous BSON decode work even for projects with long histories.
     return collection.find({ projectId, revision }, { projection: { 'assets.base64': 0 } })
       .sort({ revision: 1 })
-      .batchSize(PROJECT_REVISION_BATCH_SIZE);
+      .batchSize(batchSize);
   }
 
   async read(projectId: string, after: number) {
-    const cursor = await this.revisions(projectId, after);
+    const cursor = await this.revisions(projectId, after, PROJECT_REVISION_BATCH_SIZE);
     return await mongoReadMeter.read(this.collectionName, cursor) as unknown as T[];
   }
 
   async forEachRevision(projectId: string, after: number, through: number | undefined, visit: (commit: T) => void) {
-    const cursor = await this.revisions(projectId, after, through);
+    const cursor = await this.revisions(projectId, after, REVISION_STREAM_BATCH_SIZE, through);
     await mongoReadMeter.scan(this.collectionName, cursor, commit => visit(commit as unknown as T));
   }
 

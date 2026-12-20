@@ -519,6 +519,19 @@ describe('private CDS design workspace', () => {
       const firstFeedbackAt = clock;
       expect((await sendFeedback('first-feedback-for-read', 'Check the V2 card')).status).toBe(201);
       const cards = await (await get('?view=summary&projection=library', reader)).json();
+      const fast = await get('?view=summary&projection=library&acceptance=detail', reader);
+      expect(fast.status).toBe(200);
+      const metrics = fast.headers.get('server-timing') ?? '';
+      expect(metrics.split(',').map(metric => metric.trim().split(';')[0]).sort())
+        .toEqual(['dw-activity', 'dw-signoffs', 'dw-state']);
+      expect(metrics).not.toMatch(/reading-member|design\//);
+      expect(fast.headers.get('cache-control')).toContain('no-store');
+      const deferred = await fast.json();
+      expect(deferred.designs).toEqual(cards.designs);
+      expect(deferred.permissions.installedAcceptance).toBeUndefined();
+      const denied = await get('?view=summary&projection=library&acceptance=detail', 'outside');
+      expect(denied.status).toBe(404);
+      expect(denied.headers.get('server-timing')).toBeNull();
       expect(cards.designs.find((row: { id: string }) => row.id === designId)).not.toHaveProperty('feedback');
       expect(cards.viewer.designs[designId]).toEqual({ version: 1 });
       expect((await get('?view=summary&projection=library', 'outside')).status).toBe(404);
