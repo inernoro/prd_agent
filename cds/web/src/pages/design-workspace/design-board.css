@@ -776,28 +776,19 @@ main.cds-main {
   --hbs: min(var(--inv-z, 1), var(--max-hbs, 5));
 }
 
-.db-frame-node:hover,
-.db-frame-node:focus-within,
-.db-frame-node[data-selected='true'],
-.db-frame-node[data-interactive='true'] {
-  z-index: 12;
-}
-
 /* Enlarged Human-Comfortable Artboard Header (counter-scaled for crisp ~14.5-15.5px readability at any zoom level) */
 .db-frame-handle {
   position: relative;
-  width: 100%;
-  max-width: 100%;
   min-height: calc(2.125rem * var(--hs, 1));
   padding: 0 calc(0.25rem * var(--hs, 1));
   border-radius: 0.5625rem;
   background: transparent;
   border: 0;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: calc(0.35rem * var(--hs, 1)) calc(0.5625rem * var(--hs, 1));
+  gap: calc(0.5625rem * var(--hs, 1));
   font-size: calc(1.09375rem * var(--hs, 1));
   line-height: 1.35;
   cursor: grab;
@@ -806,13 +797,6 @@ main.cds-main {
 
 .db-frame-handle > .dw-row {
   flex-wrap: nowrap;
-}
-
-.db-frame-handle > .dw-row:first-child {
-  flex: 1 1 6.5em;
-  min-width: 0;
-  overflow: hidden;
-  max-width: 100%;
 }
 
 .db-frame-dot {
@@ -849,24 +833,31 @@ main.cds-main {
   transform: scale(1.18);
 }
 
-.db-frame-handle > .dw-row.db-frame-handle-actions {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
-  box-sizing: border-box;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  row-gap: 0.24em;
+.db-frame-handle-actions {
   font-size: calc(0.96875rem * var(--hbs, 1));
-  opacity: 0.76;
-  transition: opacity 0.14s ease;
+  transition: opacity 0.15s ease, transform 0.15s ease;
 }
 
-.db-frame-node:hover .db-frame-handle > .dw-row.db-frame-handle-actions,
-.db-frame-node:focus-within .db-frame-handle > .dw-row.db-frame-handle-actions,
-.db-frame-node[data-selected='true'] .db-frame-handle > .dw-row.db-frame-handle-actions,
-.db-frame-node[data-interactive='true'] .db-frame-handle > .dw-row.db-frame-handle-actions {
-  opacity: 1;
+@media (hover: hover) and (pointer: fine) {
+  .db-frame-handle-actions {
+    position: absolute;
+    right: 0;
+    top: 50%;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-46%);
+    padding-left: 1.15em;
+    background: linear-gradient(90deg, transparent 0%, var(--db-canvas-bg) 18%, var(--db-canvas-bg) 100%);
+  }
+
+  .db-frame-node:hover .db-frame-handle-actions,
+  .db-frame-node:focus-within .db-frame-handle-actions,
+  .db-frame-node[data-selected='true'] .db-frame-handle-actions,
+  .db-frame-node[data-interactive='true'] .db-frame-handle-actions {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(-50%);
+  }
 }
 
 .db-frame-code {
@@ -914,13 +905,7 @@ main.cds-main {
   color: var(--db-tradeoff-ink);
 }
 
-.db-frame-handle > .db-frame-handle-actions > code {
-  flex: none;
-  white-space: nowrap;
-}
-
 .db-frame-mini-btn {
-  flex: none;
   min-height: 1.9em;
   padding: 0.22em 0.74em;
   border-radius: 999px;
