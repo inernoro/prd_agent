@@ -1130,6 +1130,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const [newTeamLabel, setNewTeamLabel] = useState('');
   const [renamingTeamId, setRenamingTeamId] = useState<string | null>(null);
   const [renameTeamDraft, setRenameTeamDraft] = useState('');
+  const [showAllFolders, setShowAllFolders] = useState(false);
   const [showAllTags, setShowAllTags] = useState(false);
   const [mobileRailExpanded, setMobileRailExpanded] = useState(false);
   const [draggingItem, setDraggingItem] = useState<DraggedDesignItem | null>(null);
@@ -1638,6 +1639,22 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     });
     return tBoards.length + linkedDesigns.length;
   };
+  const VISIBLE_RAIL_FOLDERS = 8;
+  const visibleRailFolders = (() => {
+    if (showAllFolders || Boolean(draggingItem) || populatedFolders.length <= VISIBLE_RAIL_FOLDERS) {
+      return populatedFolders;
+    }
+    const head = populatedFolders.slice(0, VISIBLE_RAIL_FOLDERS);
+    const activeHit = populatedFolders.find(([key, folder]) =>
+      folder.scope
+        ? query.system === folder.scope.systemId && query.module === folder.scope.moduleId
+        : query.group === key,
+    );
+    if (activeHit && !head.some(([k]) => k === activeHit[0])) {
+      return [...head.slice(0, VISIBLE_RAIL_FOLDERS - 1), activeHit];
+    }
+    return head;
+  })();
   const VISIBLE_RAIL_TAGS = 8;
   const visibleTagStats = (() => {
     if (showAllTags || tagStats.length <= VISIBLE_RAIL_TAGS) return tagStats;
@@ -2138,7 +2155,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                   <span className="db-rail-count">{populatedFolders.length}</span>
                 )}
               </button>
-              {populatedFolders.map(([key, folder]) => {
+              {visibleRailFolders.map(([key, folder]) => {
                 const totalCount = folder.entries.length + folder.boards.length;
                 const isFolderActive = folder.scope
                   ? query.system === folder.scope.systemId && query.module === folder.scope.moduleId
@@ -2174,6 +2191,16 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                   </button>
                 );
               })}
+              {populatedFolders.length > VISIBLE_RAIL_FOLDERS && !draggingItem && (
+                <button
+                  type="button"
+                  className="db-rail-more"
+                  data-testid="rail-folders-more-btn"
+                  onClick={() => setShowAllFolders(v => !v)}
+                >
+                  {showAllFolders ? '收起目录' : `更多目录 · ${populatedFolders.length - VISIBLE_RAIL_FOLDERS}`}
+                </button>
+              )}
             </div>
           </div>
 
