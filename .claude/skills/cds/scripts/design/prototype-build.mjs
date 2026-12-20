@@ -93,8 +93,8 @@ if (tailwindV3) {
       return Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).some(name => name === 'tailwindcss' || name.startsWith('@tailwindcss/'));
     } catch { return true; }
   })();
-  if (!existsSync(entry) && usesTailwind) fail(`${web} 依赖了 Tailwind，但既没有 tailwind.config.js，也没有装好 @tailwindcss/vite，无法按正式前端处理样式`);
-  if (existsSync(entry)) {
+  if (usesTailwind && !existsSync(entry)) fail(`${web} 依赖了 Tailwind，但既没有 tailwind.config.js，也没有装好 @tailwindcss/vite，无法按正式前端处理样式`);
+  if (usesTailwind && existsSync(entry)) {
     /* v4 只扫描正式前端目录，稿件在外面：稿件里新写的类要登记成来源，否则不报错也不生成，布局会静默塌掉 */
     const sources = `
 @source ${JSON.stringify(posix(path.join(draft, 'src')) + '/**/*.{ts,tsx}')};
