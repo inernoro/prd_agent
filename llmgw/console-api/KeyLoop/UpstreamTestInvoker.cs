@@ -510,8 +510,8 @@ public sealed class UpstreamTestInvoker
                 cls.FailureKind, cls.ShortText, cls.Reason, cls.Next, null, true, requestId);
         }
 
-        // Claude 兼容上游：发送不带 x-api-key 的空请求对照探测，确认该上游在校验请求体前已执行鉴权
-        if (second.HttpStatus is 400 or 422)
+        // Claude 兼容上游：发送不带 x-api-key 的空请求对照探测，确认该上游在校验请求体前已执行鉴权（同时覆盖 2xx 与 400/422）
+        if (second.HttpStatus is (>= 200 and < 300) or 400 or 422)
         {
             var errType = second.Snapshot.UpstreamErrorType ?? string.Empty;
             var reasonText = second.Snapshot.RedactedUpstreamReason ?? string.Empty;
@@ -853,7 +853,15 @@ public sealed class UpstreamTestInvoker
             var totalMs = res.ElapsedMs + listRes.ElapsedMs;
             if (listRes.ReceivedResponse && listRes.HttpStatus is >= 200 and < 300)
             {
-                var ids = TryParseModelIds(listRes.BodyBytes, out _);
+                var ids = TryParseModelIds(listRes.BodyBytes, out var listBizErr);
+                if (listBizErr)
+                {
+                    var listBizCls = KeyLoopPolicy.ClassifyUpstreamFailure(
+                        listRes.HttpStatus, listRes.Snapshot.UpstreamErrorCode,
+                        listRes.Snapshot.UpstreamErrorType, listRes.Snapshot.RedactedUpstreamReason, null, forModelInvoke: true);
+                    return new ModelInvokeOutcome(false, listRes.HttpStatus, null, totalMs, null, null, null, string.Empty,
+                        listBizCls.FailureKind, listBizCls.Reason, listBizCls.Next, requestId);
+                }
                 if (ids is not null && ids.Contains(target.UpstreamModelId))
                 {
                     var summary = $"上游型号清单包含生图型号 {target.UpstreamModelId}，密钥鉴权通过。";
@@ -865,6 +873,15 @@ public sealed class UpstreamTestInvoker
                     return new ModelInvokeOutcome(false, 404, null, totalMs, null, null, null, string.Empty,
                         missingCls.FailureKind, missingCls.Reason, missingCls.Next, requestId);
                 }
+            }
+            else if (!listRes.ReceivedResponse || listRes.HttpStatus is not (404 or 405 or 501))
+            {
+                // 回退 GET /models 遇到明确的鉴权、额度、限流、5xx 或网络故障时，优先报告真实上游拒绝原因
+                var listFailCls = KeyLoopPolicy.ClassifyUpstreamFailure(
+                    listRes.HttpStatus, listRes.Snapshot.UpstreamErrorCode,
+                    listRes.Snapshot.UpstreamErrorType, listRes.Snapshot.RedactedUpstreamReason, listRes.FailureStage, forModelInvoke: true);
+                return new ModelInvokeOutcome(false, listRes.HttpStatus, null, totalMs, null, null, null, string.Empty,
+                    listFailCls.FailureKind, listFailCls.Reason, listFailCls.Next, requestId);
             }
 
             if (singleGotInvalid2xx)

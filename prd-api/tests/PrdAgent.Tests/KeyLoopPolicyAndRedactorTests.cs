@@ -472,10 +472,16 @@ public sealed class KeyLoopPolicyAndRedactorTests
     [Fact]
     public void ShouldFlipOpenAiTokenParameterName_DoesNotFlipOnValueRangeErrors()
     {
-        // max_tokens 数值范围报错（而非参数名不支持）：绝不能翻转为 max_completion_tokens
+        // max_tokens / max_completion_tokens 数值范围报错（而非参数名不支持）：绝不能翻转参数名
         Assert.False(KeyLoopPolicy.ShouldFlipOpenAiTokenParameterName(
             currentlyUsingCompletionTokens: false,
             upstreamReason: "Invalid 'max_tokens': integer below minimum value. Expected a value >= 16."));
+        Assert.False(KeyLoopPolicy.ShouldFlipOpenAiTokenParameterName(
+            currentlyUsingCompletionTokens: true,
+            upstreamReason: "Invalid 'max_completion_tokens': integer below minimum value. Expected a value >= 16."));
+        Assert.False(KeyLoopPolicy.ShouldFlipOpenAiTokenParameterName(
+            currentlyUsingCompletionTokens: true,
+            upstreamReason: "custom_max_tokens_limit exceeded for request."));
 
         // 明确指出当前参数名 unsupported 或提示使用对侧参数名：允许翻转
         Assert.True(KeyLoopPolicy.ShouldFlipOpenAiTokenParameterName(

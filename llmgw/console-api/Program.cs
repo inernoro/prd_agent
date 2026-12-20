@@ -14912,6 +14912,7 @@ app.MapDelete("/gw/platforms/{id}/api-key", async (HttpContext http, string id, 
     await gwPlatforms.UpdateOneAsync(filter, Builders<BsonDocument>.Update
         .Unset("ApiKeyEncrypted")
         .Unset("KeyVerification")
+        .Unset("KeyVerificationLastAttemptAt")
         .Set("UpdatedAt", DateTime.UtcNow));
     var resetOfferingCount = await ResetOfferingsAfterCredentialChangeAsync(
         http, "platform", [id], gwModels, gwModelOfferings);
@@ -16047,6 +16048,7 @@ app.MapDelete("/gw/exchanges/{id}/api-key", async (HttpContext http, string id, 
     await gwModelExchanges.UpdateOneAsync(filter, Builders<BsonDocument>.Update
         .Unset("TargetApiKeyEncrypted")
         .Unset("KeyVerification")
+        .Unset("KeyVerificationLastAttemptAt")
         .Set("UpdatedAt", DateTime.UtcNow));
     var resetOfferingCount = await ResetOfferingsAfterCredentialChangeAsync(
         http, "exchange", [id], gwModels, gwModelOfferings);
@@ -20778,6 +20780,7 @@ static async Task<long> ResetOfferingsAfterCredentialChangeAsync(
     var tenantId = TenantAccess.GetRequired(http).TenantId;
     var targetKind = objectType;
     var targetIds = ids;
+    var newProbeEpoch = Guid.NewGuid().ToString("N");
     if (string.Equals(objectType, "platform", StringComparison.Ordinal))
     {
         targetKind = "model";
@@ -20787,6 +20790,30 @@ static async Task<long> ResetOfferingsAfterCredentialChangeAsync(
             .Project(Builders<BsonDocument>.Projection.Include("_id"))
             .ToListAsync();
         targetIds = modelDocs.Select(item => item.GetStringOrEmpty("_id")).ToList();
+
+        // 原子推进继承该平台密钥的型号探测纪元，避免平台轮换/删密钥前发起的定时探测用旧密钥结果回写
+        var inheritedModelFilter = Builders<BsonDocument>.Filter.And(
+            Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
+            Builders<BsonDocument>.Filter.In("PlatformId", ids),
+            Builders<BsonDocument>.Filter.Or(
+                Builders<BsonDocument>.Filter.Exists("ApiKeyEncrypted", false),
+                Builders<BsonDocument>.Filter.Eq("ApiKeyEncrypted", BsonNull.Value),
+                Builders<BsonDocument>.Filter.Eq("ApiKeyEncrypted", string.Empty)));
+        await gatewayModels.UpdateManyAsync(
+            inheritedModelFilter,
+            Builders<BsonDocument>.Update
+                .Set("ProbeCredentialEpoch", newProbeEpoch)
+                .Set("ProbeConsecutiveFailures", 0));
+    }
+    else if (string.Equals(objectType, "model", StringComparison.Ordinal))
+    {
+        await gatewayModels.UpdateManyAsync(
+            Builders<BsonDocument>.Filter.And(
+                Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
+                Builders<BsonDocument>.Filter.In("_id", ids)),
+            Builders<BsonDocument>.Update
+                .Set("ProbeCredentialEpoch", newProbeEpoch)
+                .Set("ProbeConsecutiveFailures", 0));
     }
     if (targetIds.Count == 0) return 0;
 

@@ -976,9 +976,10 @@ public sealed class KeyLoopService
         {
             Id = "auth",
             Label = "鉴权与额度",
-            State = "ok",
-            Result = deferredAuthToInvoke ? "经试调用确认鉴权通过" : "鉴权通过",
+            State = deferredAuthToInvoke ? "warn" : "ok",
+            Result = deferredAuthToInvoke ? "待试调用确认" : "鉴权通过",
             HttpStatus = probe.HttpStatus,
+            Reason = deferredAuthToInvoke ? probe.Reason : null,
         };
         steps.Add(authStepDto);
 
@@ -1112,11 +1113,14 @@ public sealed class KeyLoopService
 
         if (!invokeOutcome.Passed)
         {
-            if (deferredAuthToInvoke)
+            var failedAuthByInvoke = deferredAuthToInvoke
+                && (invokeOutcome.HttpStatus is 401 or 402 or 403
+                    || invokeOutcome.FailureKind is "AUTH_INVALID" or "AUTH_FORBIDDEN" or "QUOTA_EXCEEDED" or "INSUFFICIENT_BALANCE");
+            if (failedAuthByInvoke)
             {
-                // 空请求未能证明鉴权、靠试调用裁定时：试调用失败即证明密钥或权限未能通过核验，同步将鉴权步回退为失败
+                // 仅当试调用明确返回鉴权或额度拒绝时才把鉴权步骤标红，避免将超时/限流/404/5xx 误标为密钥无效
                 authStepDto.State = "err";
-                authStepDto.Result = invokeOutcome.HttpStatus?.ToString(CultureInfo.InvariantCulture) ?? "未通过";
+                authStepDto.Result = invokeOutcome.HttpStatus?.ToString(CultureInfo.InvariantCulture) ?? "鉴权或额度未通过";
                 authStepDto.HttpStatus = invokeOutcome.HttpStatus;
                 authStepDto.Reason = invokeOutcome.Reason;
                 authStepDto.Next = invokeOutcome.Next;
@@ -1136,7 +1140,7 @@ public sealed class KeyLoopService
 
             swTotal.Stop();
             await PostCheckSideEffectsAsync(http, access, targetType, targetId, targetName, targetDoc, useStored,
-                passed: false, candidateFp, failedStep: "invoke", invokeOutcome.HttpStatus,
+                passed: false, candidateFp, failedStep: failedAuthByInvoke ? "auth" : "invoke", invokeOutcome.HttpStatus,
                 invokeOutcome.FailureKind, invokeOutcome.Reason ?? "试调用未通过", swTotal.ElapsedMilliseconds);
 
             return new KeyCheckResultDto
@@ -1148,6 +1152,13 @@ public sealed class KeyLoopService
                 Steps = steps,
                 Plan = plan,
             };
+        }
+
+        if (deferredAuthToInvoke)
+        {
+            authStepDto.State = "ok";
+            authStepDto.Result = "经试调用确认鉴权通过";
+            authStepDto.Reason = null;
         }
 
         var costHint = invokeOutcome.CostUsd is > 0 ? $" · ${invokeOutcome.CostUsd.Value:0.#####}" : string.Empty;
@@ -1305,10 +1316,40 @@ public sealed class KeyLoopService
             Builders<BsonDocument>.Filter.And(
                 Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
                 Builders<BsonDocument>.Filter.Eq("_id", targetId)),
-            Builders<BsonDocument>.Update.Set("KeyVerification", verifyDoc));
+            Builders<BsonDocument>.Update
+                .Set("KeyVerification", verifyDoc)
+                .Set("KeyVerificationLastAttemptAt", now));
 
         await FallbackVerifications.DeleteOneAsync(
             Builders<BsonDocument>.Filter.Eq("_id", $"{tenantId}:{targetType}:{targetId}"));
+
+        if (targetType == "platform")
+        {
+            var mfb = Builders<BsonDocument>.Filter;
+            var inheritedFilter = mfb.And(
+                mfb.Eq("TenantId", tenantId),
+                mfb.Eq("PlatformId", targetId),
+                mfb.Or(
+                    mfb.Exists("ApiKeyEncrypted", false),
+                    mfb.Eq("ApiKeyEncrypted", BsonNull.Value),
+                    mfb.Eq("ApiKeyEncrypted", string.Empty)));
+            var inheritedIds = await GwModels.Find(inheritedFilter)
+                .Project(Builders<BsonDocument>.Projection.Include("_id"))
+                .ToListAsync();
+            await GwModels.UpdateManyAsync(
+                inheritedFilter,
+                Builders<BsonDocument>.Update
+                    .Set("ProbeCredentialEpoch", Guid.NewGuid().ToString("N"))
+                    .Set("ProbeConsecutiveFailures", 0));
+            foreach (var m in inheritedIds)
+            {
+                var mid = m.GetStringOrEmpty("_id");
+                if (mid.Length > 0)
+                {
+                    await ResolveOpenAlertsAsync(tenantId, "model", mid, now);
+                }
+            }
+        }
 
         await ResolveOpenAlertsAsync(tenantId, targetType, targetId, now);
     }
@@ -2386,6 +2427,10 @@ public sealed class KeyLoopService
                 fb.Exists("KeyVerification.At", false),
                 fb.Lt("KeyVerification.At", dueBefore)),
             fb.Or(
+                fb.Exists("KeyVerificationLastAttemptAt", false),
+                fb.Eq("KeyVerificationLastAttemptAt", BsonNull.Value),
+                fb.Lt("KeyVerificationLastAttemptAt", dueBefore)),
+            fb.Or(
                 fb.Exists("KeyVerificationLeaseUntil", false),
                 fb.Eq("KeyVerificationLeaseUntil", BsonNull.Value),
                 fb.Lt("KeyVerificationLeaseUntil", now)));
@@ -2470,7 +2515,9 @@ public sealed class KeyLoopService
 
         if (outcome.AuthOrderIndeterminate)
         {
-            // 上游不提供 GET /models 且先校验请求体：零费用空请求无法确认或否定密钥有效性，不谎报验证通过也不误增连续失败告警
+            // 上游不提供 GET /models 且先校验请求体：独立推进最近尝试时间以免每分钟重复巡检饥饿其他目标，同时不谎报通过也不误增连续失败告警
+            await RecordIndeterminateKeyVerificationAttemptAsync(
+                tenantId, targetType, id, doc, outcome, trigger);
             return;
         }
 
@@ -2484,6 +2531,99 @@ public sealed class KeyLoopService
             elapsedMs: outcome.ElapsedMs,
             trigger: trigger,
             keyFingerprint: fp);
+    }
+
+    private async Task RecordIndeterminateKeyVerificationAttemptAsync(
+        string tenantId,
+        string targetType,
+        string targetId,
+        BsonDocument currentDoc,
+        AuthProbeOutcome outcome,
+        string trigger)
+    {
+        var encryptedField = targetType == "exchange" ? "TargetApiKeyEncrypted" : "ApiKeyEncrypted";
+        var testedCiphertext = currentDoc.AsNullableString(encryptedField) ?? string.Empty;
+
+        var latestDoc = targetType == "exchange"
+            ? await FindVisibleExchangeAsync(tenantId, targetId, CancellationToken.None)
+            : await FindVisiblePlatformAsync(tenantId, targetId, CancellationToken.None);
+        if (latestDoc is null)
+        {
+            return;
+        }
+        var currentCiphertext = latestDoc.AsNullableString(encryptedField) ?? string.Empty;
+        if (!string.Equals(currentCiphertext, testedCiphertext, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        var prevSub = ReadVerificationSubDoc(latestDoc);
+        var prevState = prevSub?.AsNullableString("State");
+        var prevFailures = prevSub?.AsNullableInt("ConsecutiveFailures") ?? 0;
+
+        // 尚未验证过、之前也是 unknown，或用户手动点击「立即验证」且当前不处于连续失败告警态时，
+        // 更新可见状态为 unknown（说明需结合型号试调用确认），但不增加连续失败次数、不谎报通过、也不误消告警
+        BsonDocument? nextSubDoc = null;
+        if (prevSub is null || prevState == "unknown" || (trigger == "manual" && prevState is not ("err" or "unreadable")))
+        {
+            nextSubDoc = new BsonDocument
+            {
+                { "State", "unknown" },
+                { "Text", outcome.ShortText },
+                { "FailureKind", (BsonValue?)outcome.FailureKind ?? BsonNull.Value },
+                { "HttpStatus", (BsonValue?)outcome.HttpStatus ?? BsonNull.Value },
+                { "At", now },
+                { "ElapsedMs", (BsonValue?)outcome.ElapsedMs ?? BsonNull.Value },
+                { "ConsecutiveFailures", prevFailures },
+                { "Trigger", trigger },
+            };
+        }
+
+        var gwCollection = targetType == "exchange" ? GwExchanges : GwPlatforms;
+        var fb = Builders<BsonDocument>.Filter;
+        var cipherFilter = testedCiphertext.Length > 0
+            ? fb.Eq(encryptedField, testedCiphertext)
+            : fb.Or(fb.Exists(encryptedField, false), fb.Eq(encryptedField, BsonNull.Value), fb.Eq(encryptedField, string.Empty));
+
+        var updateDef = Builders<BsonDocument>.Update.Set("KeyVerificationLastAttemptAt", now);
+        if (nextSubDoc is not null)
+        {
+            updateDef = updateDef.Set("KeyVerification", nextSubDoc);
+        }
+
+        var updateRes = await gwCollection.UpdateOneAsync(
+            fb.And(
+                fb.Eq("TenantId", tenantId),
+                fb.Eq("_id", targetId),
+                cipherFilter),
+            updateDef,
+            cancellationToken: CancellationToken.None);
+
+        if (updateRes.MatchedCount == 0 && nextSubDoc is not null)
+        {
+            var existsInGw = await gwCollection.Find(fb.And(fb.Eq("TenantId", tenantId), fb.Eq("_id", targetId)))
+                .Limit(1)
+                .AnyAsync(CancellationToken.None);
+            if (!existsInGw)
+            {
+                var fbId = $"{tenantId}:{targetType}:{targetId}";
+                await FallbackVerifications.ReplaceOneAsync(
+                    Builders<BsonDocument>.Filter.Eq("_id", fbId),
+                    new BsonDocument
+                    {
+                        { "_id", fbId },
+                        { "TenantId", tenantId },
+                        { "TargetType", targetType },
+                        { "TargetId", targetId },
+                        { "KeyVerification", nextSubDoc },
+                        { "KeyVerificationLastAttemptAt", now },
+                        { "UpdatedAt", now },
+                    },
+                    new ReplaceOptions { IsUpsert = true },
+                    cancellationToken: CancellationToken.None);
+            }
+        }
     }
 
     private async Task PersistKeyVerificationStateAsync(
@@ -2544,7 +2684,9 @@ public sealed class KeyLoopService
                 fb.Eq("TenantId", tenantId),
                 fb.Eq("_id", targetId),
                 cipherFilter),
-            Builders<BsonDocument>.Update.Set("KeyVerification", subDoc),
+            Builders<BsonDocument>.Update
+                .Set("KeyVerification", subDoc)
+                .Set("KeyVerificationLastAttemptAt", now),
             cancellationToken: CancellationToken.None);
 
         // 若 GW 集合存在该文档但因并发轮换密文不匹配而未命中，立即中止后续兜底与告警副作用
@@ -2569,6 +2711,7 @@ public sealed class KeyLoopService
                     { "TargetType", targetType },
                     { "TargetId", targetId },
                     { "KeyVerification", subDoc },
+                    { "KeyVerificationLastAttemptAt", now },
                     { "UpdatedAt", now },
                 },
                 new ReplaceOptions { IsUpsert = true },
@@ -2655,6 +2798,7 @@ public sealed class KeyLoopService
         string? keyFp = null;
 
         var testedModelCiphertext = modelDoc.AsNullableString("ApiKeyEncrypted") ?? string.Empty;
+        var initialProbeEpoch = modelDoc.AsNullableString("ProbeCredentialEpoch") ?? string.Empty;
         var testedPlatformId = modelDoc.GetStringOrEmpty("PlatformId");
         var initialPlatformDoc = testedPlatformId.Length > 0 ? await FindVisiblePlatformAsync(tenantId, testedPlatformId, ct) : null;
         var testedPlatformCiphertext = initialPlatformDoc?.AsNullableString("ApiKeyEncrypted") ?? string.Empty;
@@ -2694,7 +2838,9 @@ public sealed class KeyLoopService
             return;
         }
         var currentModelCiphertext = latestModelDoc.AsNullableString("ApiKeyEncrypted") ?? string.Empty;
-        if (!string.Equals(currentModelCiphertext, testedModelCiphertext, StringComparison.Ordinal))
+        var currentProbeEpoch = latestModelDoc.AsNullableString("ProbeCredentialEpoch") ?? string.Empty;
+        if (!string.Equals(currentModelCiphertext, testedModelCiphertext, StringComparison.Ordinal)
+            || !string.Equals(currentProbeEpoch, initialProbeEpoch, StringComparison.Ordinal))
         {
             return;
         }
@@ -2716,13 +2862,17 @@ public sealed class KeyLoopService
         var modelCipherFilter = testedModelCiphertext.Length > 0
             ? mfb.Eq("ApiKeyEncrypted", testedModelCiphertext)
             : mfb.Or(mfb.Exists("ApiKeyEncrypted", false), mfb.Eq("ApiKeyEncrypted", BsonNull.Value), mfb.Eq("ApiKeyEncrypted", string.Empty));
+        var epochFilter = initialProbeEpoch.Length > 0
+            ? mfb.Eq("ProbeCredentialEpoch", initialProbeEpoch)
+            : mfb.Or(mfb.Exists("ProbeCredentialEpoch", false), mfb.Eq("ProbeCredentialEpoch", BsonNull.Value), mfb.Eq("ProbeCredentialEpoch", string.Empty));
         var modelUpdateRes = await GwModels.UpdateOneAsync(
             mfb.And(
                 mfb.Eq("TenantId", tenantId),
                 mfb.Eq("_id", modelId),
                 mfb.Eq("ProbeEnabled", true),
                 mfb.Ne("Enabled", false),
-                modelCipherFilter),
+                modelCipherFilter,
+                epochFilter),
             Builders<BsonDocument>.Update
                 .Set("ProbeLastRunAt", now)
                 .Set("ProbeLastState", state)
@@ -2736,6 +2886,21 @@ public sealed class KeyLoopService
                 .AnyAsync(CancellationToken.None);
             if (existsInGwModels)
             {
+                return;
+            }
+        }
+
+        // 若平台刚更新密文而尚未推进型号纪元，二次校验继承平台密文并在不一致时回滚本次旧探测计数且跳过历史与告警副作用
+        if (testedModelCiphertext.Length == 0 && testedPlatformId.Length > 0)
+        {
+            var postPlatformDoc = await FindVisiblePlatformAsync(tenantId, testedPlatformId, CancellationToken.None);
+            var postPlatformCiphertext = postPlatformDoc?.AsNullableString("ApiKeyEncrypted") ?? string.Empty;
+            if (!string.Equals(postPlatformCiphertext, testedPlatformCiphertext, StringComparison.Ordinal))
+            {
+                await GwModels.UpdateOneAsync(
+                    mfb.And(mfb.Eq("TenantId", tenantId), mfb.Eq("_id", modelId), epochFilter),
+                    Builders<BsonDocument>.Update.Set("ProbeConsecutiveFailures", 0),
+                    cancellationToken: CancellationToken.None);
                 return;
             }
         }

@@ -30,6 +30,7 @@ import {
 import { useDialogs } from '@/components/ConfirmDialog';
 import { useAuth } from '@/lib/auth';
 import { invalidateOnboardingCache } from '@/lib/onboarding';
+import { buildServiceKeysCsv } from '@/lib/serviceKeyValidity';
 import type {
   CreateServiceKeyRequest,
   CreatedServiceKey,
@@ -1453,30 +1454,7 @@ export function ServiceKeysPage() {
     } else {
       mime = 'text/csv;charset=utf-8';
       ext = 'csv';
-      const headers = [
-        'id',
-        'name',
-        'keyPrefix',
-        'clientCode',
-        'environment',
-        'sourceSystem',
-        'purpose',
-        'teamName',
-        'appCallerCodes',
-        'status',
-        'rotationState',
-        'lastUsedAt',
-        'expiresAt',
-        'createdByUsername',
-      ];
-      const csvCell = (val: unknown) => {
-        const s = Array.isArray(val) ? val.join(';') : val == null ? '' : String(val);
-        return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-      };
-      content = [
-        headers.join(','),
-        ...safeRows.map((row) => headers.map((h) => csvCell((row as Record<string, unknown>)[h])).join(',')),
-      ].join('\n');
+      content = buildServiceKeysCsv(safeRows as Array<Record<string, unknown>>);
     }
     const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);

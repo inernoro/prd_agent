@@ -638,13 +638,21 @@ public static class KeyLoopPolicy
         return url;
     }
 
+    private static readonly Regex MaxTokensIdentifierRegex = new(
+        @"\bmax_tokens\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex MaxCompletionTokensIdentifierRegex = new(
+        @"\bmax_completion_tokens\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     private static readonly Regex UnsupportedParamReasonRegex = new(
         @"\b(unsupported|unknown|unrecognized|unexpected|unpermitted|not\s+supported|not\s+allowed|not\s+permitted|extra_forbidden|additionalProperties)\b",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     /// <summary>
     /// 判断 OpenAI 兼容接口返回的 400 错误是否确实属于「当前 token 上限参数名不被该模型支持」（而非参数数值越界）：
-    /// 仅当报错提到了对侧参数名，或明确指出当前参数名 unsupported / unknown / unrecognized 时才翻转参数名。
+    /// 使用词边界精确匹配参数标识符，仅当报错明确提及对侧参数名，或指出当前参数名 unsupported / unknown / unrecognized 时才翻转参数名。
     /// </summary>
     public static bool ShouldFlipOpenAiTokenParameterName(bool currentlyUsingCompletionTokens, string? upstreamReason)
     {
@@ -653,15 +661,15 @@ public static class KeyLoopPolicy
             return false;
         }
 
-        var currentParam = currentlyUsingCompletionTokens ? "max_completion_tokens" : "max_tokens";
-        var oppositeParam = currentlyUsingCompletionTokens ? "max_tokens" : "max_completion_tokens";
+        var currentRegex = currentlyUsingCompletionTokens ? MaxCompletionTokensIdentifierRegex : MaxTokensIdentifierRegex;
+        var oppositeRegex = currentlyUsingCompletionTokens ? MaxTokensIdentifierRegex : MaxCompletionTokensIdentifierRegex;
 
-        if (upstreamReason.Contains(oppositeParam, StringComparison.OrdinalIgnoreCase))
+        if (oppositeRegex.IsMatch(upstreamReason))
         {
             return true;
         }
 
-        return upstreamReason.Contains(currentParam, StringComparison.OrdinalIgnoreCase)
+        return currentRegex.IsMatch(upstreamReason)
             && UnsupportedParamReasonRegex.IsMatch(upstreamReason);
     }
 
