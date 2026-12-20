@@ -338,6 +338,8 @@ export type DesignEntry = {
     publisherIds: string[];
     reviewVersions: Record<string, number>;
     baselineFramework?: Pick<DesignVersion, 'framework' | 'frameworkVersion'>;
+    latestFeedbackAt?: string;
+    feedbackAwaitingByActor?: Record<string, string>;
   };
 };
 

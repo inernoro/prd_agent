@@ -1,10 +1,10 @@
-import { Activity, AlertCircle, ArrowUpLeft, Bell, Check, Clock, Edit3, Folder, FolderPlus, Grid2X2, Hash, Layers, LayoutGrid, Link2, List, Lock, Maximize, MessageSquare, MoreHorizontal, Plus, Search, Sparkles, Trash2, Users, X } from 'lucide-react';
+import { Activity, AlertCircle, ArrowUpLeft, Bell, Check, Clock, Edit3, Folder, FolderPlus, Grid2X2, Hash, Layers, LayoutGrid, Link2, List, Maximize, MessageSquare, MoreHorizontal, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
 import { MotionLink as Link } from '@/components/layout/RouteMotion';
 import { cardSnapshot } from '@/components/layout/CardVisit';
 import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
 import { cdsHoleImage } from '../../../../src/shared/cds-hole';
-import type { DesignComment, DesignEntry, DesignModuleRef, DesignTeamGroup, DesignTheme, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../../src/shared/design-workspace';
+import type { DesignComment, DesignEntry, DesignModuleRef, DesignTheme, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../../src/shared/design-workspace';
 import { charterOf, FrameworkBadge, FrameworkPreview, FrameworkStatus, frameworkTabs, frameworkUses } from './DesignFrameworkCards';
 import { FolderCover } from './FolderCover';
 import { DesignFrameworkHub } from './DesignPanels';
@@ -14,12 +14,8 @@ import { controlShort } from './DesignControl';
 import { adoptedFrameworkVersion, latestDesignRecordAt } from '../../../../src/shared/design-workspace';
 import { designArtifact, designDate, designFeedbackAwaitsViewer, designPublisherLabel, designStatus, failedBaseline, isNewDesignRequirement, latestDesign, legacyRequirementGroup, newDesignLabel, openReviews, scopeKey, statusNames, type DesignCommand } from './design-ui';
 import {
-  canActorManageBoardOwnership,
   canActorMutateBoard,
-  effectiveBoardVisibility,
   extractBoardFramePreviewMeta,
-  isAgentAuthoredBoard,
-  isBoardOwnedByActor,
   MAX_BOARD_TAGS,
   normalizeBoardTagToken,
   sourceBoardIdOfVersion,
@@ -186,6 +182,7 @@ export function designEntryUpdatedAt(entry: DesignEntry): string {
   };
   for (const v of entry.versions) consider(v.createdAt);
   consider(latestDesignRecordAt(entry));
+  consider(entry.librarySummary?.latestFeedbackAt);
   for (const run of entry.runs) {
     consider(run.createdAt);
     consider(run.signed?.at);
@@ -327,7 +324,11 @@ function summarizeDesignStatusChange(entry: DesignEntry, viewer: DesignViewerSta
       isUnread: true,
     };
   }
-  if (parseTimestampMs(latestRec) > parseTimestampMs(version.createdAt)) {
+  const latestRecMs = Math.max(
+    parseTimestampMs(latestRec),
+    parseTimestampMs(entry.librarySummary?.latestFeedbackAt),
+  );
+  if (latestRecMs > parseTimestampMs(version.createdAt)) {
     return {
       badge: '新讨论',
       detail: '发布后新增了评审或反馈跟进记录',
@@ -1049,8 +1050,6 @@ function DesignBoardCard({
   availableTags = [],
   onSelectTag,
   canEdit,
-  canManageOwnership,
-  teams = [],
   folderOptions = [],
   onPatchBoard,
   onDragStartItem,
@@ -1065,8 +1064,6 @@ function DesignBoardCard({
   availableTags?: string[];
   onSelectTag?: (tag: string) => void;
   canEdit?: boolean;
-  canManageOwnership?: boolean;
-  teams?: DesignTeamGroup[];
   folderOptions?: Array<{ key: string; name: string; scope?: DesignModuleRef }>;
   onPatchBoard?: (boardId: string, patch: BoardMetaPatch) => void | boolean | Promise<void | boolean>;
   onDragStartItem?: (item: DraggedDesignItem, event: ReactDragEvent<HTMLElement>) => void;
@@ -1090,18 +1087,11 @@ function DesignBoardCard({
   }, [board.id, board.revision, serverTagsKey]);
 
   const boardHref = '/design?' + new URLSearchParams({ project: projectId, board: board.id });
-  const isTeam = effectiveBoardVisibility(board) === 'team';
-  const isAgentDraft = !isTeam && isAgentAuthoredBoard(board);
   const latestVer = board.versions?.at(-1);
   const boardChangeSummary = summarizeBoardStatusChange(board);
   const boardTags = optimisticTags ?? (board.tags ?? []);
   const normalizedActiveTag = activeTag ? normalizeBoardTagToken(activeTag).toLowerCase() : '';
   const atTagLimit = boardTags.length >= MAX_BOARD_TAGS;
-  const visLabel = isTeam
-    ? (board.teamLabel ? `团队 · ${board.teamLabel}` : '团队共享')
-    : isAgentDraft
-      ? '智能体草稿'
-      : '个人画板';
   const allowDrag = Boolean(canEdit && onPatchBoard);
   const candidateTags = (() => {
     const out: string[] = [];
@@ -1171,7 +1161,7 @@ function DesignBoardCard({
       detailHref={boardHref}
       className="dw-design-card"
       data-kind="board"
-      data-vis={isTeam ? 'team' : 'personal'}
+      data-vis="team"
       data-testid={`board-card-${board.id}`}
       draggable={allowDrag || undefined}
       onDragStart={allowDrag ? event => onDragStartItem?.({ kind: 'board', id: board.id, title: board.title, currentFolder: folderName }, event) : undefined}
@@ -1188,67 +1178,12 @@ function DesignBoardCard({
       <footer>
         <div className="dw-card-heading">
           <Link className="dw-card-title" to={boardHref} title={board.title}>{board.title}</Link>
-          {(canEdit || canManageOwnership) && onPatchBoard && (
+          {canEdit && onPatchBoard && (
             <details className="db-card-menu" data-testid={`board-organize-menu-${board.id}`}>
-              <summary className="db-card-menu-btn" aria-label={`整理画板 ${board.title}`} title="管理团队空间、文件夹与 #标签">
+              <summary className="db-card-menu-btn" aria-label={`整理画板 ${board.title}`} title="管理文件夹与 #标签">
                 <MoreHorizontal size={15} />
               </summary>
               <div className="db-card-menu-pop">
-                {(canManageOwnership || (isTeam && canEdit)) && !board.referencedByDesignId && !board.promotedDesignKey && (
-                  <>
-                    <div className="db-card-menu-group-label">可见性与团队空间</div>
-                    {canManageOwnership && (
-                      <button
-                        type="button"
-                        className="db-card-menu-item"
-                        data-testid={`board-move-personal-${board.id}`}
-                        data-active={!isTeam || undefined}
-                        aria-current={!isTeam || undefined}
-                        onClick={event => {
-                          const det = event.currentTarget.closest('details');
-                          if (det) det.open = false;
-                          void onPatchBoard(board.id, { visibility: 'personal', teamId: null, teamLabel: null });
-                        }}
-                      >
-                        <Lock size={13} />
-                        我的个人空间（仅自己可见）
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="db-card-menu-item"
-                      data-testid={`board-move-public-team-${board.id}`}
-                      data-active={(isTeam && !board.teamId) || undefined}
-                      aria-current={(isTeam && !board.teamId) || undefined}
-                      onClick={event => {
-                        const det = event.currentTarget.closest('details');
-                        if (det) det.open = false;
-                        void onPatchBoard(board.id, { visibility: 'team', teamId: null, teamLabel: null });
-                      }}
-                    >
-                      <Users size={13} />
-                      移入项目公共团队
-                    </button>
-                    {teams.map(team => (
-                      <button
-                        type="button"
-                        key={team.id}
-                        className="db-card-menu-item"
-                        data-testid={`board-move-team-${board.id}-${team.id}`}
-                        data-active={(isTeam && board.teamId === team.id) || undefined}
-                        aria-current={(isTeam && board.teamId === team.id) || undefined}
-                        onClick={event => {
-                          const det = event.currentTarget.closest('details');
-                          if (det) det.open = false;
-                          void onPatchBoard(board.id, { visibility: 'team', teamId: team.id, teamLabel: team.label });
-                        }}
-                      >
-                        <Users size={13} />
-                        移入团队 · {team.label}
-                      </button>
-                    ))}
-                  </>
-                )}
                 {canEdit && (
                   <>
                     <div className="db-card-menu-group-label">移动到文件夹</div>
@@ -1342,10 +1277,7 @@ function DesignBoardCard({
         </div>
         <div className="dw-card-meta">
           <span className="db-card-meta-lead">
-            <span className="db-vis-pill" data-vis={isTeam ? 'team' : 'personal'} data-testid={`board-vis-pill-${board.id}`}>
-              {isTeam ? <Users size={11} /> : <Lock size={11} />}
-              {visLabel}
-            </span>
+            <span className="dw-status" title={boardChangeSummary.detail}>自由画板</span>
             {boardChangeSummary.badge && (
               <span className="db-change-chip" data-testid={`board-change-chip-${board.id}`} title={boardChangeSummary.detail}>
                 {boardChangeSummary.badge}
@@ -1474,10 +1406,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const [newFolderName, setNewFolderName] = useState('');
   const [renamingFolderKey, setRenamingFolderKey] = useState<string | null>(null);
   const [renameFolderDraft, setRenameFolderDraft] = useState('');
-  const [creatingTeam, setCreatingTeam] = useState(false);
-  const [newTeamLabel, setNewTeamLabel] = useState('');
-  const [renamingTeamId, setRenamingTeamId] = useState<string | null>(null);
-  const [renameTeamDraft, setRenameTeamDraft] = useState('');
   const [showAllFolders, setShowAllFolders] = useState(false);
   const [showAllTags, setShowAllTags] = useState(false);
   const [mobileRailExpanded, setMobileRailExpanded] = useState(false);
@@ -1491,20 +1419,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     steward: permissions.steward,
     permissions: ['read', ...(permissions.write ? ['write'] : [])],
   };
-
-  // 合并已登记团队与画板上已使用的团队标签，让用户可以一键切换或拖入任一团队
-  const allTeams: DesignTeamGroup[] = (() => {
-    const map = new Map<string, DesignTeamGroup>();
-    for (const t of org?.teams ?? []) {
-      map.set(t.id, t);
-    }
-    for (const b of boards) {
-      if (b.teamId && !map.has(b.teamId)) {
-        map.set(b.teamId, { id: b.teamId, label: b.teamLabel || b.teamId });
-      }
-    }
-    return [...map.values()];
-  })();
 
   const resolveMappedGroupName = (rawGroup: string | undefined | null): string => {
     if (rawGroup === null || rawGroup === undefined) return '未分组';
@@ -1736,7 +1650,9 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     const review = permissions.review ? openReviews(entry).find(row => row.comment.author.id === permissions.actorId) : undefined;
     const canReview = entry.reviewRequested && permissions.review && entry.reviewers?.some(row => row.id === permissions.actorId);
     const failed = canManage ? failedBaseline(entry) : undefined;
-    const awaitingFeedback = (entry.feedback ?? []).find(fb => designFeedbackAwaitsViewer(entry, fb, permissions.actorId));
+    const awaitingFeedbackAuthor =
+      (entry.feedback ?? []).find(fb => designFeedbackAwaitsViewer(entry, fb, permissions.actorId))?.author.label ??
+      entry.librarySummary?.feedbackAwaitingByActor?.[permissions.actorId];
     if (entry.control?.mine && entry.control.state === 'waiting' && entry.control.control?.holder.id === permissions.actorId) {
       tasks.set(entry.id, { label: '收到，开始做', href });
       whoNeedsMeMap.set(entry.id, {
@@ -1761,10 +1677,10 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
         short: '待你处理',
         detail: `实施基线 V${failed} 验收未通过，请查看验收项`,
       });
-    } else if (awaitingFeedback) {
+    } else if (awaitingFeedbackAuthor) {
       whoNeedsMeMap.set(entry.id, {
         short: '反馈待回',
-        detail: `有反馈交接指向你（${awaitingFeedback.author.label}），等待跟进处理`,
+        detail: `有反馈交接指向你（${awaitingFeedbackAuthor}），等待跟进处理`,
       });
     }
   }
@@ -1793,9 +1709,8 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     if (folder) folder.entries.push(row);
     else if (!row.scope) folders.set(key, { name: key, entries: [row], boards: [] });
   }
-  // 个人画板隔离：共享文件夹仅汇总已共享到团队（或已被正式设计稿引用）的画板，个人草稿画板归属个人空间与全部时间流，不污染团队公共文件夹
+  // 画板随项目走：项目下全部自由画板统一按其所属目录归入对应文件夹与全部时间流，不再做个人账号或自建团队隔离
   for (const board of boards.filter(boardInScope)) {
-    if (effectiveBoardVisibility(board) !== 'team') continue;
     const key = boardFolderOf(board);
     if (key === '未分组') continue;
     const folder = folders.get(key);
@@ -1810,14 +1725,12 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     if (key !== '未分组' && !folders.has(key)) folders.set(key, { name: key, entries: [], boards: [] });
   }
   const scoped = drafts.filter(inScope);
-  const activeTeamFilter = (query.team ?? '').trim();
   const activeFocusFilter: '' | 'mine' | 'changes' | 'today' =
     query.focus === 'mine' || query.focus === 'changes' || query.focus === 'today' ? query.focus : '';
   const isUnfiledRootFilter = query.group === '__root__';
   const isInsideNamedFolder = Boolean(module || (query.group && !isUnfiledRootFilter));
   const hasActiveContentFilter = Boolean(
     activeFocusFilter ||
-      activeTeamFilter ||
       query.tag.trim() ||
       query.search.trim() ||
       query.framework ||
@@ -1826,22 +1739,9 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const isFoldersWallView =
     query.view === 'folders' && !isInsideNamedFolder && !isUnfiledRootFilter && !hasActiveContentFilter;
   const isFlatChronologicalMode = !isFoldersWallView && !isInsideNamedFolder;
-  const teamBoardIdSet =
-    activeTeamFilter && activeTeamFilter !== 'personal' && activeTeamFilter !== 'public-team'
-      ? new Set(
-          scopedBoards
-            .filter(b => effectiveBoardVisibility(b) === 'team' && b.teamId === activeTeamFilter)
-            .map(b => b.id.toUpperCase()),
-        )
-      : null;
 
   const matchesDesignWithoutFolder = (row: DesignEntry) => {
-    if (activeTeamFilter === 'personal') return false;
     const head = latestDesign(row);
-    if (teamBoardIdSet) {
-      const refId = sourceBoardIdOfVersion(head.note, head.tags);
-      if (!refId || !teamBoardIdSet.has(refId.toUpperCase())) return false;
-    }
     const state = designStatus(row);
     const matchesStatus = query.status === 'attention' ? attention(row)
       : query.status === 'active' ? Boolean(row.pullRequest && state !== 'review' && state !== 'passed')
@@ -1858,16 +1758,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     if (query.status && query.status !== 'all') return false;
     if (query.framework) return false;
     if (!itemMatchesActiveTag(board.tags ?? [])) return false;
-    if (activeTeamFilter === 'personal') {
-      if (!(effectiveBoardVisibility(board) === 'personal' && isBoardOwnedByActor(board, permissions.actorId, permissions.ownerUserId))) {
-        return false;
-      }
-    } else if (activeTeamFilter === 'public-team') {
-      if (effectiveBoardVisibility(board) !== 'team') return false;
-    } else if (activeTeamFilter) {
-      if (effectiveBoardVisibility(board) !== 'team' || board.teamId !== activeTeamFilter) return false;
-    }
-    return normalize([board.title, board.id, boardGroupOf(board), board.teamLabel, board.deviceHint, ...(board.tags ?? []), ...board.frames.map(f => f.title)].join(' '))
+    return normalize([board.title, board.id, boardGroupOf(board), board.deviceHint, ...(board.tags ?? []), ...board.frames.map(f => f.title)].join(' '))
       .includes(normalize(query.search.trim()));
   };
 
@@ -1885,7 +1776,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     return boardGroupOf(board) === query.group || boardFolderOf(board) === query.group;
   });
 
-  const [boardScope, setBoardScope] = useState<'all' | 'mine' | 'team' | 'agent'>('all');
   const hasAnyBoards = boards.length > 0 || kindFilter !== 'all';
   const showDesigns = kindFilter !== 'board';
   const showBoards = kindFilter !== 'design';
@@ -1896,7 +1786,8 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const matchesBrief = (row: typeof requirements[number]) => !query.tag && !query.framework
     && normalize([row.title, row.designKey, requirementFolder(row)].join(' ')).includes(normalize(query.search.trim()));
   const myBriefs = permissions.write ? openBriefs.filter(row => row.assignee && row.assignee.id === permissions.actorId) : [];
-  const pendingBriefs = myBriefs.filter(matchesBrief);
+  const briefsAllowedByStatus = !query.status || query.status === 'all' || query.status === 'attention';
+  const pendingBriefs = briefsAllowedByStatus ? myBriefs.filter(matchesBrief) : [];
   const unassigned = openBriefs.filter(row => !row.assignee);
   const teamBriefs = unassigned.filter(matchesBrief);
   const attentionOnly = showDesigns && query.status === 'attention';
@@ -1949,17 +1840,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     (showDesigns ? designsWithoutFolderFilter.filter(row => !row.scope && groupOf(row) === '未分组').length : 0) +
     (showBoards ? boardsWithoutFolderFilter.filter(b => !b.scope && boardGroupOf(b) === '未分组').length : 0);
 
-  const mineBoards = selectedBoards.filter(b => isBoardOwnedByActor(b, permissions.actorId, permissions.ownerUserId));
-  const teamBoards = selectedBoards.filter(b => effectiveBoardVisibility(b) === 'team');
-  const agentDraftBoards = selectedBoards.filter(b => effectiveBoardVisibility(b) === 'personal' && isAgentAuthoredBoard(b));
-  const filteredTabBoards =
-    boardScope === 'mine'
-      ? visibleBoards.filter(b => isBoardOwnedByActor(b, permissions.actorId, permissions.ownerUserId))
-      : boardScope === 'team'
-        ? visibleBoards.filter(b => effectiveBoardVisibility(b) === 'team')
-        : boardScope === 'agent'
-          ? visibleBoards.filter(b => effectiveBoardVisibility(b) === 'personal' && isAgentAuthoredBoard(b))
-          : visibleBoards;
+  const filteredTabBoards = visibleBoards;
 
   const pending = showDesigns ? selected.filter(attention) : [];
   const pendingTotal = pending.length + pendingBriefs.length;
@@ -1968,7 +1849,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     isFlatChronologicalMode &&
     query.view !== 'all' &&
     !activeFocusFilter &&
-    !activeTeamFilter &&
     !isUnfiledRootFilter &&
     kindFilter !== 'board' &&
     !query.search.trim() &&
@@ -2041,6 +1921,17 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const folderRequirements = (key: string) => requirements.filter(row => requirementFolder(row) === key);
   const folderBriefs = isInsideNamedFolder && showDesigns
     ? folderRequirements(module && system ? scopeKey({ systemId: system.id, moduleId: module.id }) : query.group)
+        .filter(row => {
+          if (!matchesBrief(row)) return false;
+          if (!activeFocusFilter) return true;
+          if (activeFocusFilter === 'mine') {
+            return briefsAllowedByStatus && awaitingDraft(row) && Boolean(permissions.write && row.assignee?.id === permissions.actorId);
+          }
+          if (activeFocusFilter === 'today') {
+            return isTimestampTodayInShanghai(row.sharedAt, nowRenderMs);
+          }
+          return isNewDesignRequirement(row, viewer) || awaitingDraft(row);
+        })
     : [];
   const folderLatestUpdatedMs = (row: { entries: DesignEntry[]; boards: DesignBoardEntry[] }): number => {
     let maxMs = 0;
@@ -2126,21 +2017,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     }
   };
 
-  const handleDropOnSpace = (targetSpace: 'personal' | 'public-team' | DesignTeamGroup) => (event: ReactDragEvent<HTMLElement>) => {
-    event.preventDefault();
-    setDropTargetId(null);
-    const item = readDroppedItem(event);
-    setDraggingItem(null);
-    if (!item || item.kind !== 'board' || !onPatchBoard) return;
-    if (targetSpace === 'personal') {
-      void onPatchBoard(item.id, { visibility: 'personal', teamId: null, teamLabel: null });
-    } else if (targetSpace === 'public-team') {
-      void onPatchBoard(item.id, { visibility: 'team', teamId: null, teamLabel: null });
-    } else {
-      void onPatchBoard(item.id, { visibility: 'team', teamId: targetSpace.id, teamLabel: targetSpace.label });
-    }
-  };
-
   const submitCreateFolder = async () => {
     const trimmed = newFolderName.trim();
     if (!trimmed || !command) return;
@@ -2172,37 +2048,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     const ok = await command('folder.dissolve', { group: folderName });
     if (ok && query.group === folderName) {
       onChange({ group: '' });
-    }
-  };
-
-  const submitCreateTeam = async () => {
-    const trimmed = newTeamLabel.trim();
-    if (!trimmed || !command) return;
-    const ok = await command('team.create', { label: trimmed });
-    if (ok) {
-      setNewTeamLabel('');
-      setCreatingTeam(false);
-    }
-  };
-
-  const submitRenameTeam = async (teamId: string, currentLabel: string) => {
-    const trimmed = renameTeamDraft.trim();
-    if (!trimmed || trimmed === currentLabel || !command) {
-      setRenamingTeamId(null);
-      return;
-    }
-    const ok = await command('team.rename', { teamId, label: trimmed });
-    if (ok) {
-      setRenamingTeamId(null);
-      setRenameTeamDraft('');
-    }
-  };
-
-  const submitDeleteTeam = async (teamId: string) => {
-    if (!command) return;
-    const ok = await command('team.delete', { teamId });
-    if (ok && activeTeamFilter === teamId) {
-      onChange({ team: '' });
     }
   };
 
@@ -2253,8 +2098,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
         availableTags={tags}
         onSelectTag={nextTag => onChange({ tag: nextTag, ...(query.view === 'folders' ? { view: '' } : {}) })}
         canEdit={canActorMutateBoard(board, actorForBoard)}
-        canManageOwnership={canActorManageBoardOwnership(board, actorForBoard)}
-        teams={allTeams}
         folderOptions={folderOptions}
         onPatchBoard={onPatchBoard}
         onDragStartItem={handleDragStartItem}
@@ -2294,7 +2137,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     ['status', query.status && query.status !== 'all' ? libraryStatuses.find(([id]) => id === query.status)?.[1] ?? legacyStatuses[query.status] : ''],
     ['tag', query.tag && '#' + query.tag],
     ['framework', query.framework && (frameworks.find(row => row.id === query.framework)?.versions.at(-1)?.title ?? query.framework)],
-    ['team', activeTeamFilter ? (activeTeamFilter === 'personal' ? '我的个人空间' : activeTeamFilter === 'public-team' ? '团队共享' : `团队 · ${allTeams.find(t => t.id === activeTeamFilter)?.label ?? activeTeamFilter}`) : ''],
     ['group', isUnfiledRootFilter ? '未归档（外层根）' : ''],
   ].filter(([, label]) => label);
   const visibleFrameworkIds = new Set(system ? [system.framework, ...system.modules.filter(row => !module || row.id === module.id).map(row => row.framework),
@@ -2327,20 +2169,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
 
   const totalDesignCount = selectedDesigns.length;
   const totalBoardCount = selectedBoards.length;
-  const allSpaceCount = scoped.length + scopedBoards.length;
-  const personalSpaceCount = scopedBoards.filter(
-    b => effectiveBoardVisibility(b) === 'personal' && isBoardOwnedByActor(b, permissions.actorId, permissions.ownerUserId),
-  ).length;
-  const publicTeamSpaceCount = scoped.length + scopedBoards.filter(b => effectiveBoardVisibility(b) === 'team').length;
-  const countForTeam = (teamId: string) => {
-    const tBoards = scopedBoards.filter(b => effectiveBoardVisibility(b) === 'team' && b.teamId === teamId);
-    const tIds = new Set(tBoards.map(b => b.id.toUpperCase()));
-    const linkedDesigns = scoped.filter(row => {
-      const refId = sourceBoardIdOfVersion(latestDesign(row).note, latestDesign(row).tags);
-      return Boolean(refId && tIds.has(refId.toUpperCase()));
-    });
-    return tBoards.length + linkedDesigns.length;
-  };
   const countForSystem = (sysId: string, modId?: string) => {
     const matchRef = (ref?: DesignModuleRef) =>
       ref?.systemId === sysId && (!modId || ref?.moduleId === modId);
@@ -2388,7 +2216,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   })();
   const hasActiveRailFilter = Boolean(
     activeFocusFilter ||
-      activeTeamFilter ||
       query.system ||
       query.group ||
       query.module ||
@@ -2403,14 +2230,9 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
       (selected.length + visibleBoards.length > 0 ||
         populatedFolders.length > 0 ||
         hasAnyBoards ||
-        allTeams.length > 0 ||
         isFoldersWallView ||
         hasActiveRailFilter),
   );
-  const activeCustomTeam =
-    activeTeamFilter && activeTeamFilter !== 'personal' && activeTeamFilter !== 'public-team'
-      ? allTeams.find(t => t.id === activeTeamFilter) ?? { id: activeTeamFilter, label: activeTeamFilter }
-      : undefined;
   const sevenDaysAgoMs = Date.now() - 7 * 24 * 3600 * 1000;
   const recent7dCount =
     selectedDesigns.filter(d => parseTimestampMs(designEntryUpdatedAt(d)) >= sevenDaysAgoMs).length +
@@ -2429,52 +2251,9 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
       .filter(row => !row.scope && entryWasMovedToRoot(row, folderAliases))
       .map(entry => ({ kind: 'design' as const, at: designEntryUpdatedAt(entry), id: entry.id, entry })),
     ...visibleBoards
-      .filter(b => effectiveBoardVisibility(b) === 'team' && !b.scope && boardGroupOf(b) === '未分组')
+      .filter(b => !b.scope && boardGroupOf(b) === '未分组')
       .map(board => ({ kind: 'board' as const, at: board.updatedAt, id: board.id, board })),
   ].sort((a, b) => compareTimestampsDesc(a.at, b.at) || a.id.localeCompare(b.id));
-
-  const renderBoardScopeToolbar = () =>
-    kindFilter === 'board' && visibleBoards.length > 0 ? (
-      <div className="db-board-scope-bar" role="toolbar" aria-label="画板归属筛选" data-testid="board-scope-toolbar">
-        <div className="dw-segments">
-          <button
-            type="button"
-            data-testid="board-scope-all"
-            aria-pressed={boardScope === 'all'}
-            onClick={() => setBoardScope('all')}
-          >
-            全部可见 {selectedBoards.length}
-          </button>
-          <button
-            type="button"
-            data-testid="board-scope-mine"
-            aria-pressed={boardScope === 'mine'}
-            onClick={() => setBoardScope('mine')}
-          >
-            我的画板 {mineBoards.length}
-          </button>
-          <button
-            type="button"
-            data-testid="board-scope-team"
-            aria-pressed={boardScope === 'team'}
-            onClick={() => setBoardScope('team')}
-          >
-            团队共享 {teamBoards.length}
-          </button>
-          {agentDraftBoards.length > 0 && (
-            <button
-              type="button"
-              data-testid="board-scope-agent"
-              aria-pressed={boardScope === 'agent'}
-              onClick={() => setBoardScope('agent')}
-            >
-              智能体草稿 {agentDraftBoards.length}
-            </button>
-          )}
-        </div>
-        <span className="db-personal-sec-hint">新建画板免申请权限，默认归属个人不干扰他人；可随时拖拽或一键移入任一团队</span>
-      </div>
-    ) : null;
 
   return <>
     <div className="dw-library-bar dw-row">
@@ -2758,226 +2537,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
               </div>
             </div>
           )}
-
-          {/* 空间与团队（借鉴 MAP 网页托管 SpaceBar / TeamSwitcher：行内即建、双击重命名、拖拽即移入） */}
-          <div className="db-rail-section" data-testid="section-teams-bar">
-            <div className="db-rail-heading">
-              <span>空间与团队</span>
-              {canHumanOrganize && command && (
-                <button
-                  type="button"
-                  className="db-rail-head-action"
-                  data-testid="create-team-btn"
-                  aria-label="新建团队空间"
-                  title="新建团队空间"
-                  onClick={() => setCreatingTeam(v => !v)}
-                >
-                  <Plus size={13} />
-                </button>
-              )}
-            </div>
-            {creatingTeam && (
-              <div className="db-rail-inline-form" data-testid="create-team-form">
-                <input
-                  type="text"
-                  data-testid="create-team-input"
-                  placeholder="团队名称（回车创建）"
-                  value={newTeamLabel}
-                  onChange={e => setNewTeamLabel(e.target.value)}
-                  onKeyDown={e => {
-                    e.stopPropagation();
-                    if (e.key === 'Enter') void submitCreateTeam();
-                    if (e.key === 'Escape') {
-                      setCreatingTeam(false);
-                      setNewTeamLabel('');
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  className="db-rail-form-btn db-rail-form-btn--primary"
-                  data-testid="confirm-create-team-btn"
-                  aria-label="保存新团队"
-                  onClick={() => void submitCreateTeam()}
-                >
-                  <Check size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="db-rail-form-btn"
-                  aria-label="取消新建团队"
-                  onClick={() => {
-                    setCreatingTeam(false);
-                    setNewTeamLabel('');
-                  }}
-                >
-                  <X size={13} />
-                </button>
-              </div>
-            )}
-            <div className="db-rail-list">
-              <button
-                type="button"
-                className="db-rail-item"
-                data-testid="space-pill-all"
-                aria-pressed={!activeTeamFilter}
-                onClick={() => onChange({ team: '', ...(isFoldersWallView ? { view: '' } : {}) })}
-              >
-                <Layers size={13} className="db-rail-icon" />
-                <span className="db-rail-item-name">全部空间</span>
-                <span className="db-rail-count">{allSpaceCount}</span>
-              </button>
-              <button
-                type="button"
-                className="db-rail-item"
-                data-testid="space-pill-personal"
-                data-drop-active={dropTargetId === 'space:personal' || undefined}
-                aria-pressed={activeTeamFilter === 'personal'}
-                onClick={() => onChange({ team: activeTeamFilter === 'personal' ? '' : 'personal', ...(isFoldersWallView ? { view: '' } : {}) })}
-                onDragOver={event => {
-                  if (draggingItem?.kind === 'board' || event.dataTransfer?.types?.includes('application/x-cds-design-item')) {
-                    event.preventDefault();
-                    setDropTargetId('space:personal');
-                  }
-                }}
-                onDragLeave={() => {
-                  if (dropTargetId === 'space:personal') setDropTargetId(null);
-                }}
-                onDrop={handleDropOnSpace('personal')}
-                title="点击筛选仅本人可见的个人画板（各账号严格隔离）；将画板拖到此处可收回个人空间"
-              >
-                <Lock size={13} className="db-rail-icon" />
-                <span className="db-rail-item-name">我的个人空间</span>
-                {dropTargetId === 'space:personal' ? (
-                  <span className="db-rail-drop-hint">松开收回</span>
-                ) : (
-                  <span className="db-rail-count">{personalSpaceCount}</span>
-                )}
-              </button>
-              <button
-                type="button"
-                className="db-rail-item"
-                data-testid="space-pill-public-team"
-                data-drop-active={dropTargetId === 'space:public-team' || undefined}
-                aria-pressed={activeTeamFilter === 'public-team'}
-                onClick={() => onChange({ team: activeTeamFilter === 'public-team' ? '' : 'public-team', ...(isFoldersWallView ? { view: '' } : {}) })}
-                onDragOver={event => {
-                  if (draggingItem?.kind === 'board' || event.dataTransfer?.types?.includes('application/x-cds-design-item')) {
-                    event.preventDefault();
-                    setDropTargetId('space:public-team');
-                  }
-                }}
-                onDragLeave={() => {
-                  if (dropTargetId === 'space:public-team') setDropTargetId(null);
-                }}
-                onDrop={handleDropOnSpace('public-team')}
-                title="点击查看项目公共共享资产；将个人画板拖到此处即可共享到团队"
-              >
-                <Users size={13} className="db-rail-icon" />
-                <span className="db-rail-item-name">项目公共团队</span>
-                {dropTargetId === 'space:public-team' ? (
-                  <span className="db-rail-drop-hint">松开共享</span>
-                ) : (
-                  <span className="db-rail-count">{publicTeamSpaceCount}</span>
-                )}
-              </button>
-              {allTeams.map(team => {
-                const isRenamingThisTeam = renamingTeamId === team.id;
-                const teamCount = countForTeam(team.id);
-                if (isRenamingThisTeam) {
-                  return (
-                    <div key={team.id} className="db-rail-inline-form" data-testid={`rename-team-form-${team.id}`}>
-                      <input
-                        type="text"
-                        data-testid={`rename-team-input-${team.id}`}
-                        value={renameTeamDraft}
-                        onChange={e => setRenameTeamDraft(e.target.value)}
-                        onKeyDown={e => {
-                          e.stopPropagation();
-                          if (e.key === 'Enter') void submitRenameTeam(team.id, team.label);
-                          if (e.key === 'Escape') setRenamingTeamId(null);
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="db-rail-form-btn db-rail-form-btn--primary"
-                        aria-label="确认重命名团队"
-                        onClick={() => void submitRenameTeam(team.id, team.label)}
-                      >
-                        <Check size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="db-rail-form-btn"
-                        aria-label="取消重命名团队"
-                        onClick={() => setRenamingTeamId(null)}
-                      >
-                        <X size={13} />
-                      </button>
-                    </div>
-                  );
-                }
-                return (
-                  <div key={team.id} className="db-rail-row">
-                    <button
-                      type="button"
-                      className="db-rail-item"
-                      data-testid={`space-pill-team-${team.id}`}
-                      data-drop-active={dropTargetId === `space:${team.id}` || undefined}
-                      aria-pressed={activeTeamFilter === team.id}
-                      onClick={() => onChange({ team: activeTeamFilter === team.id ? '' : team.id, ...(isFoldersWallView ? { view: '' } : {}) })}
-                      onDragOver={event => {
-                        if (draggingItem?.kind === 'board' || event.dataTransfer?.types?.includes('application/x-cds-design-item')) {
-                          event.preventDefault();
-                          setDropTargetId(`space:${team.id}`);
-                        }
-                      }}
-                      onDragLeave={() => {
-                        if (dropTargetId === `space:${team.id}`) setDropTargetId(null);
-                      }}
-                      onDrop={handleDropOnSpace(team)}
-                      title={`点击查看「${team.label}」团队空间，或直接将画板拖入该团队`}
-                    >
-                      <Users size={13} className="db-rail-icon" />
-                      <span className="db-rail-item-name">{team.label}</span>
-                      {dropTargetId === `space:${team.id}` ? (
-                        <span className="db-rail-drop-hint">松开移入</span>
-                      ) : (
-                        <span className="db-rail-count">{teamCount}</span>
-                      )}
-                    </button>
-                    {canHumanOrganize && command && (
-                      <span className="db-rail-row-actions">
-                        <button
-                          type="button"
-                          className="db-rail-micro-btn"
-                          data-testid={`rename-team-btn-${team.id}`}
-                          aria-label={`重命名团队 ${team.label}`}
-                          title="重命名团队"
-                          onClick={() => {
-                            setRenamingTeamId(team.id);
-                            setRenameTeamDraft(team.label);
-                          }}
-                        >
-                          <Edit3 size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          className="db-rail-micro-btn"
-                          data-testid={`delete-team-btn-${team.id}`}
-                          aria-label={`移出并删除团队 ${team.label}`}
-                          title="解散团队（内部画板自动保留在项目公共团队）"
-                          onClick={() => void submitDeleteTeam(team.id)}
-                        >
-                          <Trash2 size={12} />
-                        </button>
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
 
           {/* 文件夹目录树（常驻左轨，无需滚到底部即可随时将卡片拖入任意文件夹或外层根目录） */}
           <div className="db-rail-section db-rail-collapsible" data-testid="rail-folders-section">
@@ -3277,12 +2836,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                     <><Sparkles size={13} />状态变更 · 新动态</>
                   ) : activeFocusFilter === 'today' ? (
                     <><Activity size={13} />今天更新</>
-                  ) : activeTeamFilter === 'personal' ? (
-                    <><Lock size={13} />我的个人空间</>
-                  ) : activeTeamFilter === 'public-team' ? (
-                    <><Users size={13} />项目公共团队</>
-                  ) : activeCustomTeam ? (
-                    <><Users size={13} />团队 · {activeCustomTeam.label}</>
                   ) : isInsideNamedFolder ? (
                     <><Folder size={13} />{system && module ? `${system.name} · ${module.name}` : (module?.name ?? folderTitle(query.group))}</>
                   ) : isUnfiledRootFilter ? (
@@ -3312,7 +2865,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                     </>
                   )}
                 </span>
-                {activeTeamFilter === 'personal' && onOpenTutorial && (
+                {kindFilter === 'board' && onOpenTutorial && (
                   <button
                     type="button"
                     className="db-inline-guide-link"
@@ -3360,7 +2913,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 )}
                 {draggingItem && canHumanOrganize && (
                   <span className="db-headline-drag-tip">
-                    正在拖拽「{draggingItem.title}」— 拖至左侧团队空间、文件夹或外层根即可归档
+                    正在拖拽「{draggingItem.title}」— 拖至左侧文件夹或外层根即可归档
                   </span>
                 )}
               </div>
@@ -3382,7 +2935,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           {/* 分支 A（全局默认）：非文件夹 · 全部最新更新时间结构流（一次性看全部，按真实最新更新时间倒序与时间轴分段，绝不把最近更新藏进文件夹） */}
           {isFlatChronologicalMode && !attentionOnly && !teamOnly && (
             <>
-              {renderBoardScopeToolbar()}
               {!pendingTotal && !selected.length && !visibleBoards.length && !hasActiveRailFilter && !query.framework ? (
                 <p className="dw-placeholder">{system ? '此系统还没有稿件。' : '此项目还没有稿件。'}可以发布第一版设计，或从需求开始。</p>
               ) : flatStreamItems.length === 0 ? (
@@ -3444,7 +2996,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
             <>
               {module?.note && <p className="dw-muted">{module.note}</p>}
               {folderBriefs.length > 0 && <DesignRequirementList workspace={workspace} viewer={viewer} requirements={folderBriefs} />}
-              {renderBoardScopeToolbar()}
               {!selected.length && !filteredTabBoards.length && !folderBriefs.length && (
                 <p className="dw-placeholder">{hasAnyBoards ? '这个文件夹还没有匹配的设计稿或画板。' : '这个范围没有匹配的稿件。'}</p>
               )}

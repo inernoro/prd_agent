@@ -123,6 +123,7 @@ export type BoardProjectState = {
   revision: number;
   boards: Map<string, DesignBoardEntry>;
   requests: Map<string, RequestReceipt>;
+  deletedBoardIds?: Set<string>;
 };
 
 export interface DesignBoardStore extends ProjectRevisionStore<DesignBoardCommit> {
@@ -290,7 +291,7 @@ function requireBoardSharePermission(
 
 function sanitizeBoardVisibility(
   value: unknown,
-  fallback: DesignBoardVisibility = 'personal',
+  fallback: DesignBoardVisibility = 'team',
 ): DesignBoardVisibility {
   return value === 'team' ? 'team' : value === 'personal' ? 'personal' : fallback;
 }
@@ -468,6 +469,12 @@ function sanitizeFrame(
     html = previous?.html;
   }
 
+  const order =
+    item.order === null
+      ? undefined
+      : Number.isFinite(Number(item.order)) && Number(item.order) >= 1
+        ? Math.min(9999, Math.max(1, Math.round(Number(item.order))))
+        : previous?.order;
   const votes = sanitizeVotes(item.votes, previous?.votes);
   const comments = sanitizeComments(item.comments, previous?.comments);
 
@@ -476,8 +483,9 @@ function sanitizeFrame(
     code,
     title,
     file,
-    x: Math.max(-8000, Math.min(16000, x)),
-    y: Math.max(-8000, Math.min(16000, y)),
+    ...(order !== undefined ? { order } : {}),
+    x: Math.max(-32000, Math.min(120000, x)),
+    y: Math.max(-32000, Math.min(120000, y)),
     width,
     height,
     ...(template ? { template } : {}),
@@ -539,8 +547,8 @@ function sanitizeNote(raw: unknown, index: number, previous?: DesignBoardNote): 
     ...(approach ? { approach } : {}),
     ...(tradeoff ? { tradeoff } : {}),
     ...(text ? { text } : {}),
-    x: Math.max(-8000, Math.min(16000, x)),
-    y: Math.max(-8000, Math.min(16000, y)),
+    x: Math.max(-32000, Math.min(120000, x)),
+    y: Math.max(-32000, Math.min(120000, y)),
     width,
     height,
     color,
@@ -639,6 +647,7 @@ function sanitizeBoardForPublicShare(board: DesignBoardEntry): DesignBoardEntry 
       code: f.code,
       title: f.title,
       file: f.file,
+      ...(f.order !== undefined ? { order: f.order } : {}),
       x: f.x,
       y: f.y,
       width: f.width,
@@ -948,6 +957,8 @@ export class DesignBoardService {
       readDesigns?: (projectId: string, actor: DesignActor) => Promise<DesignEntry[]>;
       allowedAgentFolders?: (projectId: string, actor: DesignActor) => Promise<Set<string>>;
       knownProjects?: () => string[];
+      /** 解析同仓联合项目组（返回 [canonicalProjectId, ...siblingProjectIds]，画板仅占主槽位存储且全组共享） */
+      resolveJointProjectIds?: (projectId: string) => string[];
       promoteBrief?: (
         projectId: string,
         actor: DesignActor,
@@ -972,22 +983,52 @@ export class DesignBoardService {
     return (this.deps.now ?? (() => new Date()))().toISOString();
   }
 
-  private async load(projectId: string): Promise<BoardProjectState> {
-    const base = this.cache.get(projectId);
-    if (base) return this.readHistory(projectId, base);
-    const pending = this.coldLoads.get(projectId);
+  private jointGroupOf(projectId: string): { canonicalId: string; siblingIds: string[] } {
+    const raw = (this.deps.resolveJointProjectIds?.(projectId) ?? [projectId]).filter(Boolean);
+    const unique = raw.length ? [...new Set(raw)] : [projectId];
+    return { canonicalId: unique[0]!, siblingIds: unique.slice(1) };
+  }
+
+  private async loadSingleStore(storeProjectId: string): Promise<BoardProjectState> {
+    const base = this.cache.get(storeProjectId);
+    if (base) return this.readHistory(storeProjectId, base);
+    const pending = this.coldLoads.get(storeProjectId);
     if (pending) {
       // The first caller may already have passed the last row of its cursor.
       const snapshot = await pending;
-      return this.readHistory(projectId, this.cache.get(projectId) ?? snapshot);
+      return this.readHistory(storeProjectId, this.cache.get(storeProjectId) ?? snapshot);
     }
-    const load = this.readHistory(projectId);
-    this.coldLoads.set(projectId, load);
+    const load = this.readHistory(storeProjectId);
+    this.coldLoads.set(storeProjectId, load);
     try {
       return await load;
     } finally {
-      this.coldLoads.delete(projectId);
+      this.coldLoads.delete(storeProjectId);
     }
+  }
+
+  private async load(projectId: string): Promise<BoardProjectState> {
+    const { canonicalId, siblingIds } = this.jointGroupOf(projectId);
+    const primary = await this.loadSingleStore(canonicalId);
+    if (!siblingIds.length) return primary;
+    const mergedBoards = new Map(primary.boards);
+    const deleted = primary.deletedBoardIds ?? new Set<string>();
+    for (const sibId of siblingIds) {
+      const sibState = await this.loadSingleStore(sibId);
+      for (const [bid, sibBoard] of sibState.boards) {
+        if (deleted.has(bid)) continue;
+        const cur = mergedBoards.get(bid);
+        if (!cur || sibBoard.updatedAt > cur.updatedAt) {
+          mergedBoards.set(bid, sibBoard);
+        }
+      }
+    }
+    return {
+      revision: primary.revision,
+      boards: mergedBoards,
+      requests: primary.requests,
+      deletedBoardIds: deleted,
+    };
   }
 
   private async readHistory(projectId: string, base?: BoardProjectState): Promise<BoardProjectState> {
@@ -998,15 +1039,25 @@ export class DesignBoardService {
       const commits = await this.store.read(projectId, base?.revision ?? 0);
       if (base && !commits.length) return this.cache.get(projectId) ?? base;
       // Never edit the snapshot an in-flight writer used to choose its revision.
-      next = { revision: base?.revision ?? 0, boards: new Map(base?.boards), requests: new Map(base?.requests) };
+      next = {
+        revision: base?.revision ?? 0,
+        boards: new Map(base?.boards),
+        requests: new Map(base?.requests),
+        deletedBoardIds: new Set(base?.deletedBoardIds),
+      };
       for (const commit of commits) {
         if (commit.projectId !== projectId || commit.revision !== next.revision + 1) {
           throw new Error('Board revision history is inconsistent');
         }
         next.revision = commit.revision;
         if (commit.request?.key) next.requests.set(commit.request.key, commit.request);
-        if (commit.deletedBoardId) next.boards.delete(commit.deletedBoardId);
-        else if (commit.board) next.boards.set(commit.board.id, commit.board);
+        if (commit.deletedBoardId) {
+          next.boards.delete(commit.deletedBoardId);
+          next.deletedBoardIds!.add(commit.deletedBoardId);
+        } else if (commit.board) {
+          next.boards.set(commit.board.id, commit.board);
+          next.deletedBoardIds!.delete(commit.board.id);
+        }
       }
       // Only copy surviving new boards. Unchanged boards are immutable between revisions.
       for (const [id, board] of next.boards) {
@@ -1054,6 +1105,7 @@ export class DesignBoardService {
     const requestKey = `${namespacePrefix}${actor.id}:${requestId}`;
     const fingerprint = options?.fingerprintOverride ?? fingerprintPayload(payload);
 
+    const { canonicalId: storeProjectId } = this.jointGroupOf(projectId);
     for (let attempt = 0; attempt < 8; attempt++) {
       const state = await this.load(projectId);
       const prior = state.requests.get(requestKey);
@@ -1073,8 +1125,9 @@ export class DesignBoardService {
 
       const now = this.nowIso();
       const next = await apply(state, now);
-      if (next.board) {
-        const boardJsonBytes = Buffer.byteLength(JSON.stringify(next.board), 'utf8');
+      const boardToPersist = next.board ? { ...next.board, projectId: storeProjectId } : undefined;
+      if (boardToPersist) {
+        const boardJsonBytes = Buffer.byteLength(JSON.stringify(boardToPersist), 'utf8');
         if (boardJsonBytes > MAX_BOARD_TOTAL_BYTES) {
           rejectPlanning(
             413,
@@ -1084,7 +1137,7 @@ export class DesignBoardService {
         }
       }
       const commit: DesignBoardCommit = {
-        projectId,
+        projectId: storeProjectId,
         revision: state.revision + 1,
         request: {
           key: requestKey,
@@ -1092,15 +1145,15 @@ export class DesignBoardService {
           result: next.result,
           ...(next.pendingBriefPromotion ? { pendingBriefPromotion: next.pendingBriefPromotion } : {}),
         },
-        ...(next.board ? { board: next.board } : {}),
+        ...(boardToPersist ? { board: boardToPersist } : {}),
         ...(next.deletedBoardId ? { deletedBoardId: next.deletedBoardId } : {}),
       };
       if (await this.store.append(commit)) {
-        await this.load(projectId);
+        await this.loadSingleStore(storeProjectId);
         return {
           projectId,
           reused: false,
-          ...(next.board ? { board: sanitizeBoardForClient(next.board) } : {}),
+          ...(boardToPersist ? { board: sanitizeBoardForClient(boardToPersist) } : {}),
           result: next.result,
           ...(next.pendingBriefPromotion ? { pendingBriefPromotion: next.pendingBriefPromotion } : {}),
         };
@@ -1383,10 +1436,7 @@ export class DesignBoardService {
           : undefined;
       const actorKind: 'human' | 'agent' | undefined =
         actor.kind === 'human' || actor.kind === 'agent' ? actor.kind : undefined;
-      const visibility = sanitizeBoardVisibility(
-        body.visibility,
-        referencedByDesignId ? 'team' : 'personal',
-      );
+      const visibility = sanitizeBoardVisibility(body.visibility, 'team');
       const explicitOwnerId = sanitizeOptionalIdentity(body.ownerId, 120);
       const explicitOwnerLabel = sanitizeOptionalIdentity(body.ownerLabel, 80);
       const inferredKeyOwnerId = sanitizeOptionalIdentity(actor.ownerUserId, 120);
@@ -2443,17 +2493,281 @@ export class DesignBoardService {
         body.tagVersion,
         body.versionNote,
       );
-      return {
-        result: {
-          type: 'board.frame.upsert',
-          boardId,
-          frameId: targetFrame.id,
-          frameCount: nextFrames.length,
-          ...(tagged ? { version: tagged.version } : {}),
-        },
-        board: updated,
-      };
-    });
+        return {
+          result: {
+            type: 'board.frame.upsert',
+            boardId,
+            frameId: targetFrame.id,
+            frameCount: nextFrames.length,
+            ...(tagged ? { version: tagged.version } : {}),
+          },
+          board: updated,
+        };
+      });
+    return { ...receipt, board: receipt.board! };
+  }
+
+  /**
+   * 整版替换当前画布上的画框集合（用于 V1 -> V2 全屏结构迭代）：
+   * 若替换前当前修订尚未打过版本快照，自动先打一版历史留档以防旧版丢失；
+   * 随后以新版本画框集干净替换当前画布、按顺序横平竖直排布并标记新版本，避免把 V1 与 V2 画框同时平铺在同一画布上。
+   */
+  async replaceFrames(
+    projectId: string,
+    actor: DesignActor,
+    rawBoardId: unknown,
+    input: unknown,
+  ): Promise<{ projectId: string; reused: boolean; board: DesignBoardEntry; result: DesignBoardReceiptResult }> {
+    requireRead(actor);
+    const boardId = normalizeBoardId(rawBoardId);
+    const body = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+    if (!Array.isArray(body.frames) || body.frames.length < 1) {
+      rejectPlanning(400, 'invalid_board_frames', '整版替换须提供至少 1 张新版本的 HTML 画框');
+    }
+    if (body.frames.length > MAX_BOARD_FRAMES) {
+      rejectPlanning(422, 'board_too_many_frames', `单张画板最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
+    }
+    const knownDesigns = this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : [];
+    const preBoard = await this.get(projectId, actor, boardId, knownDesigns);
+    requireBoardMutation(preBoard, actor, knownDesigns);
+    checkBoardRevision(preBoard, body, false);
+    const latestTaggedBoardRev = (preBoard.versions ?? []).at(-1)?.boardRevision;
+    let effectiveExpectedRev = body.expectedRevision;
+    if (
+      preBoard.frames.length > 0 &&
+      latestTaggedBoardRev !== (preBoard.revision ?? 1)
+    ) {
+      const nextAutoVer = ((preBoard.versions ?? []).reduce((m, v) => Math.max(m, v.version), 0)) + 1;
+      const autoSaved = await this.createVersion(projectId, actor, boardId, {
+        label: `V${nextAutoVer} 迭代前留档`,
+        ...(body.expectedRevision !== undefined ? { expectedRevision: body.expectedRevision } : {}),
+      });
+      if (effectiveExpectedRev !== undefined) {
+        effectiveExpectedRev = autoSaved.board.revision ?? 1;
+      }
+    }
+
+    const receipt = await this.mutate(
+      projectId,
+      actor,
+      body.requestId,
+      { boardId, op: 'frames.replace', ...body },
+      (state, now) => {
+        const existing = state.boards.get(boardId);
+        if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
+        const current = existing!;
+        requireBoardMutation(current, actor, knownDesigns);
+        if (effectiveExpectedRev !== undefined) {
+          checkBoardRevision(current, { expectedRevision: effectiveExpectedRev }, true);
+        }
+        const prevByCode = new Map(current.frames.map(f => [f.code.toLowerCase(), f]));
+        const usedCodes = new Set<string>();
+        const usedIds = new Set<string>();
+        let nextFrames = (body.frames as unknown[]).map((raw, idx) => {
+          const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+          const codeLower = typeof obj.code === 'string' ? obj.code.trim().toLowerCase() : '';
+          const prev = codeLower ? prevByCode.get(codeLower) : undefined;
+          const sanitized = sanitizeFrame(raw, idx, prev);
+          if (usedCodes.has(sanitized.code.toLowerCase())) {
+            rejectPlanning(409, 'board_frame_conflict', `新版本画框代号重复：${sanitized.code}`);
+          }
+          usedCodes.add(sanitized.code.toLowerCase());
+          let finalId = sanitized.id;
+          let seq = 2;
+          while (usedIds.has(finalId)) {
+            finalId = `${sanitized.id}-${seq}`;
+            seq += 1;
+          }
+          usedIds.add(finalId);
+          return finalId === sanitized.id ? sanitized : { ...sanitized, id: finalId };
+        });
+
+        let nextNotes: DesignBoardNote[] = [];
+        const nextEdges: DesignBoardEdge[] = [];
+        for (let idx = 0; idx < (body.frames as unknown[]).length; idx += 1) {
+          const rawItem = (body.frames as unknown[])[idx];
+          if (!rawItem || typeof rawItem !== 'object') continue;
+          const itemObj = rawItem as Record<string, unknown>;
+          const targetFrame = nextFrames[idx]!;
+          if (itemObj.note && typeof itemObj.note === 'object' && nextNotes.length < MAX_BOARD_NOTES) {
+            const noteObj = itemObj.note as Record<string, unknown>;
+            const noteHeight = Number.isFinite(Number(noteObj.height)) ? Math.round(Number(noteObj.height)) : 156;
+            nextNotes.push(
+              sanitizeNote(
+                {
+                  ...noteObj,
+                  title:
+                    typeof noteObj.title === 'string' && noteObj.title.trim()
+                      ? noteObj.title
+                      : `${targetFrame.code} · ${targetFrame.title}`,
+                  x: targetFrame.x,
+                  y: targetFrame.y - noteHeight - 16,
+                  width: targetFrame.width,
+                  height: noteHeight,
+                  linkedFrameId: targetFrame.id,
+                },
+                nextNotes.length,
+              ),
+            );
+          }
+          if (typeof itemObj.connectFrom === 'string' && itemObj.connectFrom.trim()) {
+            const fromSel = itemObj.connectFrom.trim().toLowerCase();
+            const sourceFrame = nextFrames.find(
+              f => f.id.toLowerCase() === fromSel || f.code.toLowerCase() === fromSel,
+            );
+            if (sourceFrame && sourceFrame.id !== targetFrame.id && nextEdges.length < MAX_BOARD_EDGES) {
+              nextEdges.push({
+                id: `edge-${sourceFrame.code}-${targetFrame.code}`.replace(/[^a-zA-Z0-9_-]/g, '-'),
+                fromNode: sourceFrame.id,
+                toNode: targetFrame.id,
+                ...(typeof itemObj.edgeLabel === 'string' && itemObj.edgeLabel.trim()
+                  ? { label: itemObj.edgeLabel.trim().slice(0, 48) }
+                  : {}),
+              });
+            }
+          }
+        }
+
+        const nextLayout = sanitizeLayoutMode(body.defaultLayout, current.defaultLayout);
+        const allUnpositioned = (body.frames as unknown[]).every(
+          r =>
+            !r ||
+            typeof r !== 'object' ||
+            ((r as Record<string, unknown>).x === undefined && (r as Record<string, unknown>).y === undefined),
+        );
+        if (allUnpositioned || body.arrangeLayout !== false) {
+          const hasLinked = nextNotes.some(n => n.linkedFrameId);
+          nextFrames = arrangeBoardFrames(nextFrames, nextLayout, hasLinked, nextNotes);
+          if (nextNotes.length) {
+            nextNotes = alignNotesToFrames(nextFrames, nextNotes) ?? nextNotes;
+          }
+        }
+
+        const nextWinner =
+          current.winnerFrameId && nextFrames.some(f => f.id === current.winnerFrameId)
+            ? current.winnerFrameId
+            : undefined;
+        const nextTitle =
+          typeof body.title === 'string' && body.title.trim()
+            ? planningText(body.title, '画板标题', 180)
+            : current.title;
+
+        const updated: DesignBoardEntry = {
+          ...current,
+          title: nextTitle,
+          defaultLayout: nextLayout,
+          updatedAt: now,
+          revision: (current.revision ?? 1) + 1,
+          deviceHint: summarizeBoardDeviceHint(nextFrames),
+          ...(nextWinner ? { winnerFrameId: nextWinner } : { winnerFrameId: undefined }),
+          ...(nextNotes.length ? { notes: nextNotes } : { notes: undefined }),
+          ...(nextEdges.length ? { edges: nextEdges } : { edges: undefined }),
+          frames: nextFrames,
+        };
+        const tagArg = body.tagVersion === undefined ? true : body.tagVersion;
+        const tagged = appendBoardVersionSnapshotTag(
+          updated,
+          state.revision + 1,
+          actor,
+          now,
+          tagArg,
+          body.versionNote,
+        );
+        return {
+          result: {
+            type: 'board.frames.replace',
+            boardId,
+            frameCount: nextFrames.length,
+            ...(tagged ? { version: tagged.version } : {}),
+          },
+          board: updated,
+        };
+      },
+    );
+    return { ...receipt, board: receipt.board! };
+  }
+
+  async deleteFrame(
+    projectId: string,
+    actor: DesignActor,
+    rawBoardId: unknown,
+    rawFrameSelector: unknown,
+    input?: unknown,
+  ): Promise<{ projectId: string; reused: boolean; board: DesignBoardEntry; result: DesignBoardReceiptResult }> {
+    requireRead(actor);
+    const boardId = normalizeBoardId(rawBoardId);
+    const selector = typeof rawFrameSelector === 'string' ? rawFrameSelector.trim().toLowerCase() : '';
+    if (!selector) {
+      rejectPlanning(400, 'invalid_board_frame', '请提供要移除的画框代号或 ID');
+    }
+    const body = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+    const knownDesigns = this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : [];
+    const receipt = await this.mutate(
+      projectId,
+      actor,
+      body.requestId,
+      { boardId, op: 'frame.delete', selector, ...body },
+      (state, now) => {
+        const existing = state.boards.get(boardId);
+        if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
+        const current = existing!;
+        requireBoardMutation(current, actor, knownDesigns);
+        checkBoardRevision(current, body, false);
+        const target = current.frames.find(
+          f => f.id.toLowerCase() === selector || f.code.toLowerCase() === selector,
+        );
+        if (!target) {
+          rejectPlanning(404, 'board_frame_not_found', `画板 ${boardId} 中未找到画框 ${String(rawFrameSelector)}`);
+        }
+        let nextFrames = current.frames.filter(f => f.id !== target!.id).map(f => structuredClone(f));
+        let nextNotes = (current.notes ?? [])
+          .filter(n => n.linkedFrameId !== target!.id)
+          .map(n => structuredClone(n));
+        const removedNodeIds = new Set<string>([
+          target!.id,
+          ...(current.notes ?? []).filter(n => n.linkedFrameId === target!.id).map(n => n.id),
+        ]);
+        const nextEdges = (current.edges ?? [])
+          .filter(e => !removedNodeIds.has(e.fromNode) && !removedNodeIds.has(e.toNode))
+          .map(e => structuredClone(e));
+        if (body.arrangeLayout === true && nextFrames.length > 0) {
+          const hasLinked = nextNotes.some(n => n.linkedFrameId);
+          nextFrames = arrangeBoardFrames(nextFrames, current.defaultLayout, hasLinked, nextNotes);
+          if (nextNotes.length) {
+            nextNotes = alignNotesToFrames(nextFrames, nextNotes) ?? nextNotes;
+          }
+        }
+        const nextWinner = current.winnerFrameId === target!.id ? undefined : current.winnerFrameId;
+        const updated: DesignBoardEntry = {
+          ...current,
+          updatedAt: now,
+          revision: (current.revision ?? 1) + 1,
+          deviceHint: summarizeBoardDeviceHint(nextFrames),
+          ...(nextWinner ? { winnerFrameId: nextWinner } : { winnerFrameId: undefined }),
+          ...(nextNotes.length ? { notes: nextNotes } : { notes: undefined }),
+          ...(nextEdges.length ? { edges: nextEdges } : { edges: undefined }),
+          frames: nextFrames,
+        };
+        const tagged = appendBoardVersionSnapshotTag(
+          updated,
+          state.revision + 1,
+          actor,
+          now,
+          body.tagVersion,
+          body.versionNote,
+        );
+        return {
+          result: {
+            type: 'board.frame.delete',
+            boardId,
+            frameId: target!.id,
+            frameCount: nextFrames.length,
+            ...(tagged ? { version: tagged.version } : {}),
+          },
+          board: updated,
+        };
+      },
+    );
     return { ...receipt, board: receipt.board! };
   }
 
@@ -2812,15 +3126,7 @@ export class DesignBoardService {
     const receipt = await this.mutate(projectId, actor, rawRequestId, { op: 'delete', boardId }, state => {
       const existing = state.boards.get(boardId);
       if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
-      const effectiveExisting = knownDesigns.length
-        ? attachBoardDesignReferences([existing!], knownDesigns)[0]
-        : existing!;
-      const isOwner = isBoardOwnedByActor(effectiveExisting, actor.id, actor.ownerUserId);
-      const canStewardDelete =
-        Boolean(actor.steward) && !isHumanIsolatedPersonalBoard(effectiveExisting);
-      if (!isOwner && !canStewardDelete) {
-        rejectPlanning(403, 'board_owner_required', '只有画板创建者、归属人（或团队共享画板的管理员）可以删除该画板');
-      }
+      requireBoardMutation(existing!, actor, knownDesigns);
       return {
         result: { type: 'board.delete', boardId },
         deletedBoardId: boardId,
@@ -2985,15 +3291,20 @@ export class DesignBoardService {
     if (!tag) {
       rejectPlanning(404, 'board_version_not_found', `画板 ${boardId} 中未找到版本 V${versionNum}`);
     }
+    const { canonicalId, siblingIds } = this.jointGroupOf(projectId);
     let commit: DesignBoardCommit | undefined;
-    if (this.store.forEachRevision) {
-      await this.store.forEachRevision(projectId, tag!.commitRevision - 1, tag!.commitRevision, row => {
-        commit = row;
-      });
-    } else {
-      commit = (await this.store.read(projectId, tag!.commitRevision - 1)).find(
-        row => row.revision === tag!.commitRevision,
-      );
+    for (const storePid of [canonicalId, ...siblingIds]) {
+      if (this.store.forEachRevision) {
+        await this.store.forEachRevision(storePid, tag!.commitRevision - 1, tag!.commitRevision, row => {
+          commit = row;
+        });
+      } else {
+        commit = (await this.store.read(storePid, tag!.commitRevision - 1)).find(
+          row => row.revision === tag!.commitRevision,
+        );
+      }
+      if (commit?.board?.id === boardId && commit.board.createdAt === current!.createdAt) break;
+      commit = undefined;
     }
     const historical = commit?.board;
     if (!historical || historical.id !== boardId || historical.createdAt !== current!.createdAt) {
@@ -3168,15 +3479,25 @@ export class DesignBoardService {
     const state = await this.load(projectId);
     const current = state.boards.get(boardId);
     if (!current || revision > state.revision) return missing();
+    const { canonicalId, siblingIds } = this.jointGroupOf(projectId);
     let commit: DesignBoardCommit | undefined;
-    if (this.store.forEachRevision) {
-      await this.store.forEachRevision(projectId, revision - 1, revision, row => { commit = row; });
-    } else {
-      commit = (await this.store.read(projectId, revision - 1))[0];
+    let matchedStorePid = canonicalId;
+    for (const storePid of [canonicalId, ...siblingIds]) {
+      let candidate: DesignBoardCommit | undefined;
+      if (this.store.forEachRevision) {
+        await this.store.forEachRevision(storePid, revision - 1, revision, row => { candidate = row; });
+      } else {
+        candidate = (await this.store.read(storePid, revision - 1))[0];
+      }
+      if (candidate?.board?.id === boardId && candidate.board.createdAt === current.createdAt) {
+        commit = candidate;
+        matchedStorePid = storePid;
+        break;
+      }
     }
     const board = commit?.board;
     if (!board || board.id !== boardId || board.createdAt !== current.createdAt ||
-        commit?.projectId !== projectId || commit.revision !== revision ||
+        commit?.projectId !== matchedStorePid || commit.revision !== revision ||
         commit.request.result.type !== 'board.frame.promote-requirement' || !commit.request.pendingBriefPromotion) return missing();
     const frame = board.frames.find(row => row.id === commit!.request.result.frameId);
     if (!frame || frame.id !== board.winnerFrameId) return missing();

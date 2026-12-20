@@ -34,7 +34,7 @@ export const DESIGN_BOARD_MCP_TOOLS = [
   {
     name: 'cds_board_list',
     description:
-      '列出当前调用方可见的 2D 自由探索画板（BRD-*，含自己的个人画板、智能体草稿与团队共享画板；不会列出其他成员未共享的个人画板）。自由画板免申请 design-publish 权限。',
+      '列出当前项目（含同仓联合项目共享池）的全部 2D 自由探索画板（BRD-*）。画板权限默认随 CDS 项目走，免申请 design-publish 权限，拥有项目权限的成员与项目凭据均共享访问与编辑。',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -57,13 +57,17 @@ export const DESIGN_BOARD_MCP_TOOLS = [
   {
     name: 'cds_board_create',
     description:
-      '创建一张新的 2D 自由探索画板（免申请 design-publish 权限；默认 visibility="personal" 归属个人工作区、不干扰团队共享主页，默认双排矩阵排布；严禁智能体擅自制造未登记的 group 文件夹）。',
+      '创建一张新的 2D 自由探索画板（免申请 design-publish 权限，权限默认随 CDS 项目走，同仓联合项目共享同一存储槽位；默认双排矩阵排布；严禁智能体擅自制造未登记的 group 文件夹）。【重要存取规范】同一张画布只承载「当前版本的多个业务页面（如 01-overview、02-detail）」或「同一轮并行对比方案（如 plan-a、plan-b）」，纵向版本演进（V1 -> V2）必须存入画板 versions 快照历史，严禁把 V1/V2 新旧版本平铺在同一画布上。',
     inputSchema: {
       type: 'object',
       properties: {
         title: { type: 'string', description: '画板标题' },
         group: { type: 'string', description: '可选：仅限填入项目中已存在的文件夹名称；未明确指定时请留空归入根目录' },
-        defaultLayout: { type: 'string', enum: ['row', 'grid', 'freeform'] },
+        defaultLayout: {
+          type: 'string',
+          enum: ['row', 'grid', 'freeform'],
+          description: '可选：排布预设（grid 双排矩阵 / row 一行并排 / freeform 适屏顺序铺满）',
+        },
         tagVersion: {
           oneOf: [{ type: 'boolean' }, { type: 'string' }],
           description: '可选：创建完成时同步标记初始版本（true 或自定义版本标题，如 "V1 初稿"）',
@@ -72,23 +76,23 @@ export const DESIGN_BOARD_MCP_TOOLS = [
         visibility: {
           type: 'string',
           enum: ['personal', 'team'],
-          description: '可选：画板可见性，默认 personal（个人画板，不打扰其他成员列表），设为 team 则共享至团队《设计》主页',
+          description: '可选：兼容保留字段（画板默认随项目权限共享，传 team 即可）',
         },
         ownerId: {
           type: 'string',
-          description: '可选：指定归属的成员 ID（智能体代成员生成个人画板时传入，仅该成员列表可见）',
+          description: '可选：记录发起成员 ID（仅作溯源展示，不限制项目成员共享编辑）',
         },
         ownerLabel: {
           type: 'string',
-          description: '可选：归属成员展示名称',
+          description: '可选：记录发起成员展示名称',
         },
         teamId: {
           type: 'string',
-          description: '可选：预留团队空间编号（后续按团队归组共享）',
+          description: '可选：兼容保留字段',
         },
         teamLabel: {
           type: 'string',
-          description: '可选：预留团队空间展示名称',
+          description: '可选：兼容保留字段',
         },
         empty: {
           type: 'boolean',
@@ -97,11 +101,12 @@ export const DESIGN_BOARD_MCP_TOOLS = [
         dcHtml: { type: 'string', description: '可选：单文件便携 .dc.html 全文' },
         frames: {
           type: 'array',
-          description: '可选：初始独立 HTML 画框数组（支持直接附带 note 与 connectFrom 连线）',
+          description: '可选：初始独立 HTML 画框数组（支持 order 规定顺序、note 便签与 connectFrom 连线；桌面推荐 1280x800/1440x900，移动 9:16 推荐 390x844/375x812）',
           items: {
             type: 'object',
             properties: {
-              code: { type: 'string' },
+              code: { type: 'string', description: '屏幕或方案稳定代号，如 01-overview、02-detail 或 plan-a（禁止使用 1a/2a 把版本号编进代号）' },
+              order: { type: 'integer', minimum: 1, description: '可选：显式规定阅读与排布顺序（1, 2, 3...）' },
               title: { type: 'string' },
               file: { type: 'string' },
               width: { type: 'number' },
@@ -131,7 +136,7 @@ export const DESIGN_BOARD_MCP_TOOLS = [
   {
     name: 'cds_board_put_frame',
     description:
-      '新增 HTML 画框可附带便签和连线。修改已有画框前先用 cds_board_get 读原稿，带上原修订号。发生冲突时重新读取并合并改动。',
+      '新增或按相同 code 原地更新单张 HTML 画框（可附带便签、连线与 order 顺序）。【严禁同场堆叠多版本】code 代表「屏幕槽位或同轮对比方案」（如 01-overview、02-detail、plan-a），不代表版本号！单屏升级 V2 时必须复用同一个 code 原地覆盖并传 tagVersion；若 V2 整体重构了多张屏幕清单，请改用 cds_board_replace_frames 整版替换当前画布，严禁在已有 01..06 旁边再追加 v2-01..v2-08 或 2a..2h！修改已有画框前先用 cds_board_get 读原稿并带上 expectedRevision。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -140,15 +145,16 @@ export const DESIGN_BOARD_MCP_TOOLS = [
         baseVersion: { type: 'integer', minimum: 1, description: '可选：基于已标记的某个画板版本号（如 1 表示 V1）校验并提交改动' },
         tagVersion: {
           oneOf: [{ type: 'boolean' }, { type: 'string' }],
-          description: '可选：本次画框提交后同步将画板标记为一个新版本（true 或自定义版本标题）',
+          description: '可选：本次画框提交后同步将画板标记为一个新版本（true 或自定义版本标题，如 "V2 优化局部交互"）',
         },
         versionNote: { type: 'string', description: '可选：新标记版本的说明' },
         requestId: { type: 'string', description: '请求编号，网络重试时沿用' },
-        code: { type: 'string', description: '画框短代号，如 1a、1b、方案A' },
-        title: { type: 'string', description: '画框标题' },
-        file: { type: 'string', description: '文件名，如 1b-queue.html' },
-        width: { type: 'number', description: '视口宽度（如 375 或 760）' },
-        height: { type: 'number', description: '视口高度（如 660 或 520）' },
+        code: { type: 'string', description: '屏幕槽位稳定代号，如 01-overview、02-detail、plan-a（同屏迭代必须复用原 code 原地覆盖，严禁拼入版本号造新框）' },
+        order: { type: 'integer', minimum: 1, description: '可选：显式规定阅读与适屏排布顺序（1, 2, 3...；手机 9:16 画框建议排在桌面主流程之后成组编号）' },
+        title: { type: 'string', description: '画框标题（写业务页面名，勿堆砌 V1/V2 前缀）' },
+        file: { type: 'string', description: '文件名，如 02-detail.html' },
+        width: { type: 'number', description: '视口宽度（桌面推荐 1280 或 1440，移动 9:16 推荐 390 或 375）' },
+        height: { type: 'number', description: '视口高度（桌面推荐 800 或 900，移动 9:16 推荐 844 或 812）' },
         html: { type: 'string', description: '完整自包含 HTML5 源码（不含任何密钥）' },
         connectFrom: { type: 'string', description: '可选：从哪张画框代号拉出一条流程箭头连向本画框' },
         edgeLabel: { type: 'string', description: '可选：流程连线标签文字' },
@@ -165,6 +171,82 @@ export const DESIGN_BOARD_MCP_TOOLS = [
         },
       },
       required: ['boardId', 'code', 'title', 'html'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'cds_board_replace_frames',
+    description:
+      '【V1 -> V2 整版迭代专用】用新版本的完整屏幕清单一次性替换当前画布上的画框集：若替换前上一版尚未打快照，系统自动先留存上一版快照到顶栏「版本」历史，随后以新版画框干净替换画布、按 order 顺序横平竖直排布并自动标记新版本（如 V2）。整套重做或屏幕数量变化时必须调用本工具，严禁把新旧两版画框同时留在画布上！',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        boardId: { type: 'string', description: '目标画板编号，如 BRD-9F2A' },
+        title: { type: 'string', description: '可选：同步更新画板标题' },
+        defaultLayout: {
+          type: 'string',
+          enum: ['row', 'grid', 'freeform'],
+          description: '可选：排布预设（grid 双排矩阵 / row 一行并排 / freeform 适屏顺序铺满）',
+        },
+        expectedRevision: { type: 'integer', minimum: 1, description: '可选：编辑前读取的画板 revision' },
+        tagVersion: {
+          oneOf: [{ type: 'boolean' }, { type: 'string' }],
+          description: '可选：新版本标题（默认 true 自动递增，推荐传入如 "V2 围绕速度标准重新设计"）',
+        },
+        versionNote: { type: 'string', description: '可选：本版迭代改动摘要' },
+        requestId: { type: 'string', description: '可选：幂等请求编号' },
+        frames: {
+          type: 'array',
+          minItems: 1,
+          description: '新版本的完整画框列表（按 order 或数组顺序横平竖直排布）',
+          items: {
+            type: 'object',
+            properties: {
+              code: { type: 'string', description: '屏幕代号，如 01-overview、02-detail' },
+              order: { type: 'integer', minimum: 1, description: '可选：阅读与排布顺序（1, 2, 3...）' },
+              title: { type: 'string' },
+              file: { type: 'string' },
+              width: { type: 'number' },
+              height: { type: 'number' },
+              html: { type: 'string' },
+              connectFrom: { type: 'string' },
+              edgeLabel: { type: 'string' },
+              note: {
+                type: 'object',
+                properties: {
+                  title: { type: 'string' },
+                  definition: { type: 'string' },
+                  approach: { type: 'string' },
+                  tradeoff: { type: 'string' },
+                  color: { type: 'string', enum: ['neutral', 'violet', 'amber', 'emerald'] },
+                },
+              },
+            },
+            required: ['code', 'title', 'html'],
+          },
+        },
+      },
+      required: ['boardId', 'frames'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'cds_board_delete_frame',
+    description: '从自由画板当前版本移除指定的废弃画框（按 code 或 frameId），并同步清理关联它的便签与连线（历史版本快照不受影响）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        boardId: { type: 'string', description: '画板编号，如 BRD-9F2A' },
+        frameCode: { type: 'string', description: '要移除的画框代号或 ID' },
+        arrangeLayout: { type: 'boolean', description: '可选：移除后是否自动重排剩余画框，默认 true' },
+        expectedRevision: { type: 'integer', minimum: 1, description: '可选：乐观锁修订号' },
+        tagVersion: {
+          oneOf: [{ type: 'boolean' }, { type: 'string' }],
+          description: '可选：移除后同步标记新版本',
+        },
+        versionNote: { type: 'string', description: '可选：版本说明' },
+      },
+      required: ['boardId', 'frameCode'],
       additionalProperties: false,
     },
   },
@@ -383,7 +465,7 @@ async function handleSingleRpc(
           version: '1.0.0',
         },
         instructions:
-          'CDS 设计框架与自由画板 MCP 服务：Demo 与前端界面探索优先创建自由画板（免申请 design-publish 权限，默认 visibility="personal" 不打扰他人；正式设计稿 DSN-* 才需 design-publish 权限）。先调用 cds_framework_list / cds_framework_get_template 拉取权威代码框架模板，完成后调用 cds_framework_validate 执行合规自检，再通过 cds_board_create / cds_board_put_frame 推入自由画板。',
+          'CDS 设计框架与自由画板 MCP 服务：Demo 与前端界面探索优先创建自由画板（免申请 design-publish 权限，权限默认随 CDS 项目走，同仓联合项目共享同一存储槽位；正式设计稿 DSN-* 才需 design-publish 权限）。先调用 cds_framework_list / cds_framework_get_template 拉取权威代码框架模板，完成后调用 cds_framework_validate 执行合规自检，再通过 cds_board_create / cds_board_put_frame 推入自由画板。版本演进（V1 -> V2）必须通过复用相同 code 原地覆盖或调用 cds_board_replace_frames 整版替换并打 tagVersion 存入版本历史，严禁把 V1 与 V2 新旧画框同时堆在同一张画布上。',
       },
     };
   }
@@ -589,6 +671,45 @@ async function executeBoardMcpTool(
         noteCount: upserted.board.notes?.length ?? 0,
         edgeCount: upserted.board.edges?.length ?? 0,
         latestVersion: upserted.board.versions?.at(-1)?.version ?? null,
+      },
+      null,
+      2,
+    );
+  }
+
+  if (toolName === 'cds_board_replace_frames') {
+    const { boardId, ...replacePayload } = args;
+    const replaced = await boardService.replaceFrames(projectId, actor, boardId, replacePayload);
+    return JSON.stringify(
+      {
+        boardId: replaced.board.id,
+        reused: replaced.reused,
+        revision: replaced.board.revision ?? 1,
+        frameCount: replaced.board.frames.length,
+        frameCodes: replaced.board.frames.map(f => f.code),
+        noteCount: replaced.board.notes?.length ?? 0,
+        edgeCount: replaced.board.edges?.length ?? 0,
+        latestVersion: replaced.board.versions?.at(-1)?.version ?? null,
+      },
+      null,
+      2,
+    );
+  }
+
+  if (toolName === 'cds_board_delete_frame') {
+    const { boardId, frameCode, ...delPayload } = args;
+    const deleted = await boardService.deleteFrame(projectId, actor, boardId, frameCode, {
+      arrangeLayout: delPayload.arrangeLayout ?? true,
+      ...delPayload,
+    });
+    return JSON.stringify(
+      {
+        boardId: deleted.board.id,
+        removedFrameId: deleted.result.frameId ?? null,
+        reused: deleted.reused,
+        revision: deleted.board.revision ?? 1,
+        frameCount: deleted.board.frames.length,
+        latestVersion: deleted.board.versions?.at(-1)?.version ?? null,
       },
       null,
       2,

@@ -1,4 +1,4 @@
-import { designContinuation, designRoleName, assignedFeedback } from '../shared/design-continuation.js';
+import { designContinuation, designRoleName, assignedFeedback, feedbackRecipient } from '../shared/design-continuation.js';
 import { appendRecord, attachRecordTraces, deploymentItems, milestones, prepareCoedit, prepareRecord, proofRows, readTopics, type RecordIndex } from './design-record.js';
 import { pendingMilestone, recordStage, type RecordFact } from '../shared/design-record.js';
 import { designHandoffCaseLimit, designHandoffFailureMessages, designHandoffPolicy, designHandoffRetryDelays, designHandoffQuestionExpectation, type DesignHandoffCase, type DesignHandoffCaseResult, type DesignHandoffReceipt, type DesignHandoffState } from '../shared/design-handoff.js';
@@ -570,12 +570,21 @@ function libraryFramework(framework: DesignFramework): DesignFramework {
   }) };
 }
 
-function libraryEntry(entry: DesignEntry, cardsOnly = false): DesignEntry {
+function libraryEntry(entry: DesignEntry, cardsOnly = false, control?: DesignEntry['control']): DesignEntry {
   const head = entry.versions.at(-1)!;
   const baseline = entry.versions.find(version => version.version === entry.frozen);
   const current = currentDesignRun(entry);
   const reviewVersions: Record<string, number> = Object.fromEntries(entry.versions.flatMap(version =>
     Object.keys(version.resolves).map(comment => [comment, version.version] as const)));
+  const latestFeedbackAt = latestDesignFeedbackAt(entry) || undefined;
+  const feedbackAwaitingByActor: Record<string, string> = {};
+  const entryForRecipient = control ? { ...entry, control } : entry;
+  for (const fb of entry.feedback ?? []) {
+    const holder = feedbackRecipient(entryForRecipient, fb);
+    if (holder?.id && !feedbackAwaitingByActor[holder.id]) {
+      feedbackAwaitingByActor[holder.id] = fb.author.label;
+    }
+  }
   return { ...entry, versions: [designVersionSummary(implementationVersion(entry, head), true)], runs: current ? [designRunSummary(current, false)] : [],
     ...(cardsOnly && { feedback: undefined }),
     implementations: undefined, generatedRenders: undefined,
@@ -583,7 +592,9 @@ function libraryEntry(entry: DesignEntry, cardsOnly = false): DesignEntry {
     methodSettings: entry.methodSettings?.[head.version] ? { [head.version]: entry.methodSettings[head.version] } : undefined,
     versionQuestions: undefined, knownIssues: undefined, sharePreparations: undefined,
     librarySummary: { publisherIds: [...new Set(entry.versions.map(version => version.publisher.id))], reviewVersions,
-      ...(baseline ? { baselineFramework: { framework: baseline.framework, frameworkVersion: baseline.frameworkVersion } } : {}) } };
+      ...(baseline ? { baselineFramework: { framework: baseline.framework, frameworkVersion: baseline.frameworkVersion } } : {}),
+      ...(latestFeedbackAt ? { latestFeedbackAt } : {}),
+      ...(Object.keys(feedbackAwaitingByActor).length ? { feedbackAwaitingByActor } : {}) } };
 }
 
 function runOf(design: DesignEntry, value: unknown): DesignRun {
@@ -1180,7 +1191,7 @@ export class DesignWorkspaceService {
       })) : undefined,
     ]);
     const visible = await Promise.all(entries.map(async entry => {
-      if (projection && 'summary' in projection) return libraryEntry(entry, cardsOnly);
+      if (projection && 'summary' in projection) return libraryEntry(entry, cardsOnly, this.controlOf(state, entry.id, activity));
       const expanded = detail ? new Set([
         detail.version === undefined ? entry.versions.at(-1)!.version : versionOf(entry, detail.version).version,
         ...(detail.fromVersion === undefined ? [] : [versionOf(entry, detail.fromVersion).version]),

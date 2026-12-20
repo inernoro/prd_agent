@@ -18,11 +18,11 @@
     "cds/cli/acceptance/design-browser.mjs": "1d2e474d5d4a6f93e34f78b52bae070b174a5cbb793871bf4be6e475dc997c97",
     "cds/cli/acceptance/driver.template.mjs": "8da890248268ecb8a578cb37bc3e8c645b916487690f7706d59f9965c38e8dd3",
     "cds/cli/acceptance/proxyroute.mjs": "9800de2267fa8c02aa34350c5c1fbc5652caaa77c65d4b789ec865c40022f8fb",
-    "cds/cli/cdscli.py": "eda08f09b45bb05981704c9e00c32ca04109fd00e5100bfb642b37b2c7214f98",
+    "cds/cli/cdscli.py": "9325182aa1cdecad518e5847e70ff3fa9dbaa4cc85c952b4a4f9f133d1781eb1",
     "cds/cli/design_preview.py": "64bff0257bb9fa1bacaacc13460341671b621e09cc0b6a9758ff8b603a31207e",
     "cds/cli/design-acceptance-policy.json": "b69c9a397a679b7738d8a3addef4fbd1571ed6bbfd0957eee359be9040eb899c",
     "cds/cli/design-acceptance-standard.mjs": "8d9bd9ff954afeac44c0ddfd548cdd8935c8bb389cb163450c535e6121a69ba2",
-    "cds/cli/design-preview-contract.json": "ad2001c40666678216f45c6c9b6fab496a87f34a77f946ac3596ae42aa853a2e",
+    "cds/cli/design-preview-contract.json": "135e409717d5458f2e80f23d752db7cf694dcc362acc59ad0bed105b55dbf4f4",
     "cds/cli/design-publication-rules.mjs": "606aa2703fa17454d5f28ec9ae429a67a45f0a863ae8afe2347426937ecc8bf2",
     "cds/cli/preview_apollo.cjs": "147f1af2d378ecc7b4198380b06d3dfec10caaa9db8e9ffc1b8f532a1cec298c",
     "cds/cli/preview_apollo.py": "9ad774045818744796aa524c069bb0a68978a1d5d619c64b806ac152a063d7cc",
@@ -110,7 +110,7 @@
     "cds/tests/test_verify_score.py": "5f71af819eba0d7c007501f51b170c3919962241f99de8526b438898c46b5666",
     "cds/tests/test_verify_selfheal.py": "c7ea5a0ac11a2d6bbf35fc435029475fc778b31fb4e844dcc2cdc714140c3acc",
     "cds/tests/test_web_entry_contract.py": "f08f361478b6e3232d73090c1edc7616bd34df0823b88958852741374c203636",
-    "cds-design/SKILL.md": "4f8d26966093b9eaf27b65ed69ba948d07ca2956dde14f6f21997f2c28a98a2c",
+    "cds-design/SKILL.md": "cccb937bf7bfba07431ab54f63b75942a35f7ecf4adeaeccea921b6e728971cb",
     "cds-build/SKILL.md": "dd8e2c209fbca77436054d90c6d3f73aa86c7ce9ae502fb83b0aed223d9e514a",
     "cds-project-scan/reference/cds-pending-import.md": "edc8381abd3897793d9620e79897972786832b602bb79ef46220046fe1d85531",
     "cds-project-scan/reference/infra-init.md": "367af0506e5f8418d37cc9483602f6bc34747ed84cba4e6d11f49be1b7b31015",
@@ -123,5 +123,5 @@
   },
   "updatePolicy": "reuse-existing",
   "updateProtocol": "cds-skill-update.v2",
-  "generatedAt": "2026-12-20T16:14:55.185Z"
+  "generatedAt": "2026-12-20T17:04:16.501Z"
 }

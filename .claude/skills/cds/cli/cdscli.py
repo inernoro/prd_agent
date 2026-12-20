@@ -6304,14 +6304,15 @@ def cmd_design_board(args: argparse.Namespace) -> None:
             frames = []
             for idx, item_path in enumerate(args.html):
                 fname, content = read_text_file(item_path)
-                code = f"1{chr(97 + (idx % 26))}"
-                stem = re.sub(r"\.(?:dc\.)?html?$", "", fname, flags=re.I) or code
+                stem = re.sub(r"\.(?:dc\.)?html?$", "", fname, flags=re.I)
+                code = f"{idx + 1:02d}"
                 frames.append({
                     "code": code,
-                    "title": stem,
+                    "order": idx + 1,
+                    "title": stem or code,
                     "file": fname,
-                    "width": args.width or 480,
-                    "height": args.height or 520,
+                    "width": args.width or 1280,
+                    "height": args.height or 800,
                     "html": content,
                 })
             payload["frames"] = frames
@@ -6345,6 +6346,7 @@ def cmd_design_board(args: argparse.Namespace) -> None:
                     "file": fname,
                     "html": content,
                     **({"code": args.code.strip()} if args.code else {}),
+                    **({"order": args.order} if getattr(args, "order", None) is not None else {}),
                     **({"title": args.title.strip()} if args.title else {"title": stem}),
                     **({"width": args.width} if args.width else {}),
                     **({"height": args.height} if args.height else {}),
@@ -6366,6 +6368,47 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         if getattr(args, "version_note", None):
             payload["versionNote"] = args.version_note
         ok(board_request("POST", f"/{board_id}/frames", payload))
+
+    if sub_action == "replace-frames":
+        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
+        if not getattr(args, "html", None):
+            die("请通过一个或多个 --html <文件路径> 指定新版本的完整画框列表")
+        frames = []
+        for idx, item_path in enumerate(args.html):
+            fname, content = read_text_file(item_path)
+            stem = re.sub(r"\.(?:dc\.)?html?$", "", fname, flags=re.I)
+            code = re.sub(r"[^A-Za-z0-9_-]", "-", stem)[:32] if re.match(r"^\d", stem) else f"{idx + 1:02d}-{re.sub(r'[^A-Za-z0-9_-]', '-', stem)[:24]}".rstrip("-")
+            frames.append({
+                "code": code,
+                "order": idx + 1,
+                "title": stem or code,
+                "file": fname,
+                "width": args.width or 1280,
+                "height": args.height or 800,
+                "html": content,
+            })
+        payload = {
+            "requestId": req_id,
+            "frames": frames,
+            **({"defaultLayout": args.layout} if getattr(args, "layout", None) else {}),
+            **({"expectedRevision": args.expected_revision} if getattr(args, "expected_revision", None) is not None else {}),
+            **({"tagVersion": args.tag_version} if getattr(args, "tag_version", None) else {"tagVersion": True}),
+            **({"versionNote": args.version_note} if getattr(args, "version_note", None) else {}),
+        }
+        ok(board_request("PUT", f"/{board_id}/frames", payload))
+
+    if sub_action == "delete-frame":
+        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        frame_sel = urllib.parse.quote(args.frame.strip(), safe="")
+        req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
+        payload = {
+            "requestId": req_id,
+            "arrangeLayout": not getattr(args, "keep_positions", False),
+            **({"expectedRevision": args.expected_revision} if getattr(args, "expected_revision", None) is not None else {}),
+            **({"tagVersion": args.tag_version} if getattr(args, "tag_version", None) else {}),
+        }
+        ok(board_request("DELETE", f"/{board_id}/frames/{frame_sel}", payload))
 
     if sub_action == "decide":
         board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
@@ -6521,7 +6564,7 @@ def _register_design_parser(sub: Any) -> None:
 
     board = design.add_parser("board", help="自由画板（多 HTML 2D 画布、框架模板、合规校验、.dc.html / .zip / PNG / PDF / JSON Canvas 1.0 / MCP）")
     board_sub = board.add_subparsers(dest="board_action", required=True)
-    for b_action in ("list", "show", "create", "put-frame", "versions", "tag-version", "rollback", "decide", "share", "visibility", "pull", "export", "delete", "frameworks", "template", "validate", "mcp-stdio"):
+    for b_action in ("list", "show", "create", "put-frame", "replace-frames", "delete-frame", "versions", "tag-version", "rollback", "decide", "share", "visibility", "pull", "export", "delete", "frameworks", "template", "validate", "mcp-stdio"):
         b_parser = board_sub.add_parser(b_action)
         b_parser.set_defaults(func=cmd_design_board)
         b_parser.add_argument("--project", help="默认使用当前仓库绑定的项目")
@@ -6533,7 +6576,7 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--version", type=int, help="可选：读取已标记的指定版本号快照（如 1 表示 V1）")
         if b_action == "list":
             b_parser.add_argument("--summary", action="store_true", help="仅读取摘要元数据，省去画框内联 HTML")
-        if b_action in ("create", "put-frame", "tag-version", "rollback", "decide", "share", "visibility", "delete"):
+        if b_action in ("create", "put-frame", "replace-frames", "delete-frame", "tag-version", "rollback", "decide", "share", "visibility", "delete"):
             b_parser.add_argument("--request-id")
         if b_action == "template":
             b_parser.add_argument("--framework", default="FW-CDS-UI", help="框架编号（FW-CDS-UI / FW-MAP-ADMIN / FW-LLMGW / FW-FIELD-MOBILE）")
@@ -6577,7 +6620,8 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--team-label", help="可选团队空间展示名")
         if b_action == "put-frame":
             b_parser.add_argument("--file", required=True, help="要推入画板的 .html / .dc.html / .zip 文件路径")
-            b_parser.add_argument("--code", help="画框代号（如 1b 或 方案A），同名更新需提供编辑前的修订号或基准版本")
+            b_parser.add_argument("--code", help="屏幕稳定代号（如 01-overview、02-detail 或 plan-a），同屏迭代请复用同一 code 原地覆盖")
+            b_parser.add_argument("--order", type=int, help="显式规定阅读与适屏排布顺序（正整数 1, 2, 3...）")
             b_parser.add_argument("--expected-revision", type=int, help="编辑前 design board show 读到的 board.revision，冲突时先合并最新改动")
             b_parser.add_argument("--base-version", type=int, help="基于已标记的画板版本号（如 1 表示 V1）核对并提交修改")
             b_parser.add_argument("--tag-version", nargs="?", const="true", help="本次提交后同步将画板标记为新版本（可附版本标题）")
@@ -6591,6 +6635,19 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--approach", help="画框上方方案便签：做法")
             b_parser.add_argument("--tradeoff", help="画框上方方案便签：代价")
             b_parser.add_argument("--connect-from", help="从哪张画框代号拉出一条流程箭头连线")
+        if b_action == "replace-frames":
+            b_parser.add_argument("--html", action="append", required=True, help="按顺序传入新版本的全部 .html 文件（可重复指定，自动先把上一版留档并整版替换当前画布）")
+            b_parser.add_argument("--layout", choices=("row", "grid", "freeform"), help="可选：排布预设（grid 双排矩阵 / row 一行并排 / freeform 适屏顺序铺满）")
+            b_parser.add_argument("--width", type=int, help="画框宽度（桌面默认 1280，移动 9:16 推荐 390）")
+            b_parser.add_argument("--height", type=int, help="画框高度（桌面默认 800，移动 9:16 推荐 844）")
+            b_parser.add_argument("--expected-revision", type=int, help="可选乐观锁修订号")
+            b_parser.add_argument("--tag-version", nargs="?", const="true", help="新版本标题（默认自动打版，推荐传如 'V2 围绕速度标准重新设计'）")
+            b_parser.add_argument("--version-note", help="版本说明")
+        if b_action == "delete-frame":
+            b_parser.add_argument("--frame", required=True, help="要移除的画框代号或 ID")
+            b_parser.add_argument("--keep-positions", action="store_true", help="移除后保持其余画框原坐标不重排")
+            b_parser.add_argument("--expected-revision", type=int, help="可选乐观锁修订号")
+            b_parser.add_argument("--tag-version", nargs="?", const="true", help="可选：移除后同步标记新版本")
         if b_action == "tag-version":
             b_parser.add_argument("--label", help="版本标签（如 'V1 初稿'，省略则自动生成 V1/V2）")
             b_parser.add_argument("--note", help="版本备注说明")

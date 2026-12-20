@@ -69,7 +69,7 @@ import { createCodeReviewsRouter } from './routes/code-reviews.js';
 import { createImprovementAccess, createImprovementsRouter } from './routes/improvements.js';
 import { ImprovementsService, type ImprovementCommit } from './services/improvements.js';
 import { createEngineeringPlanningRouter, normalizedPlanningPath } from './routes/engineering-planning.js';
-import { designProjectKeyAuthor, designProjectKeyOwnerUserId, resolveEngineeringPlanningAccess } from './services/engineering-planning-access.js';
+import { designProjectKeyAuthor, designProjectKeyOwnerUserId, resolveEngineeringPlanningAccess, resolveJointBoardProjectIds } from './services/engineering-planning-access.js';
 import { createPullRequestMerges } from './services/pull-request-merges.js';
 import { createCommitContainment } from './services/commit-containment.js';
 import { createDesignGitHubAncestry, createDesignPullRequestPaths, createDesignShippingLookup, readDesignProductionRelease } from './services/design-shipping.js';
@@ -6468,6 +6468,7 @@ export function createServer(deps: ServerDeps): express.Express {
     readDesigns: (projectId, actor) => designWorkspace.designEntries(projectId, actor),
     allowedAgentFolders: (projectId, actor) => designWorkspace.allowedFoldersForAgent(projectId, actor),
     knownProjects: () => deps.stateService.getProjects().map(project => project.id),
+    resolveJointProjectIds: projectId => resolveJointBoardProjectIds(deps.stateService, projectId),
     promoteBrief: (projectId, actor, input) => designWorkspace.promoteBoardFrameBrief(projectId, actor, input),
     ...(isolatedDesignBrowser ? { renderSnapshot: createDesignBoardSnapshotContainer(deps.shell, resolveDesignBrowserImage) } : {}),
   });
@@ -6635,30 +6636,47 @@ export function createServer(deps: ServerDeps): express.Express {
         return { ...actor, steward: actor.kind === 'human' && isHumanSystemOwner(req),
           feedbackSupplement: actor.kind === 'human' && user?.isAdministrator === true };
       }
-      // 自由画板免申请 design-publish 权限：未配置 designAccess 的常规项目级凭据在 /boards* 与 /boards-mcp 上自动获得 read 身份（足够创建与维护自有画板，无法发布正式设计稿或转正式需求）。
+      // 画板随项目走、同仓联合项目共享且免申请 design-publish 权限：
+      // 拥有本项目或任一同仓联合项目权限的人类成员与常规项目凭据，在 /boards* 与 /boards-mcp 上均自动获得画板访问与编辑权限（转为正式设计稿需求仍须目标项目 write 权限）。
       const normPath = normalizedDesignPath(req.originalUrl);
       const isBoardEndpoint = Boolean(
         normPath && (normPath === '/api/projects/:projectId/design/boards-mcp'
           || normPath.startsWith('/api/projects/:projectId/design/boards')),
       );
-      const projKey = (req as express.Request & { cdsProjectKey?: { projectId: string; keyId: string } }).cdsProjectKey;
-      const project = deps.stateService.getProject(projectId);
-      if (isBoardEndpoint && projKey && projKey.projectId === projectId && project && !project.mirror) {
-        const keyAllowed =
-          dtsCredentialAllowed(deps.stateService, { kind: 'project-key', id: projKey.keyId }, projectId, 'project')
-          || dtsCredentialAllowed(deps.stateService, { kind: 'project-key', id: projKey.keyId }, projectId, 'planning');
-        if (keyAllowed) {
-          const credential = deps.stateService.getAgentKeys(projectId).find(item => item.id === projKey.keyId);
-          if (credential) {
-            const author = designProjectKeyAuthor(credential);
-            const ownerUserId = designProjectKeyOwnerUserId(credential);
-            return {
-              kind: 'agent',
-              id: author.id,
-              label: author.label,
-              ...(ownerUserId ? { ownerUserId } : {}),
-              permissions: ['read'],
-            };
+      if (isBoardEndpoint) {
+        const jointIds = resolveJointBoardProjectIds(deps.stateService, projectId);
+        for (const candidateProjectId of jointIds) {
+          if (candidateProjectId !== projectId) {
+            const jointActor = resolveEngineeringPlanningAccess(req, deps.stateService, candidateProjectId, 'design');
+            if (jointActor) {
+              return {
+                ...jointActor,
+                permissions: ['read'],
+                steward: jointActor.kind === 'human' && isHumanSystemOwner(req),
+                feedbackSupplement: jointActor.kind === 'human' && user?.isAdministrator === true,
+              };
+            }
+          }
+          const projKey = (req as express.Request & { cdsProjectKey?: { projectId: string; keyId: string } }).cdsProjectKey;
+          const candidateProject = deps.stateService.getProject(candidateProjectId);
+          if (projKey && projKey.projectId === candidateProjectId && candidateProject && !candidateProject.mirror) {
+            const keyAllowed =
+              dtsCredentialAllowed(deps.stateService, { kind: 'project-key', id: projKey.keyId }, candidateProjectId, 'project')
+              || dtsCredentialAllowed(deps.stateService, { kind: 'project-key', id: projKey.keyId }, candidateProjectId, 'planning');
+            if (keyAllowed) {
+              const credential = deps.stateService.getAgentKeys(candidateProjectId).find(item => item.id === projKey.keyId);
+              if (credential) {
+                const author = designProjectKeyAuthor(credential);
+                const ownerUserId = designProjectKeyOwnerUserId(credential);
+                return {
+                  kind: 'agent',
+                  id: author.id,
+                  label: author.label,
+                  ...(ownerUserId ? { ownerUserId } : {}),
+                  permissions: ['read'],
+                };
+              }
+            }
           }
         }
       }
