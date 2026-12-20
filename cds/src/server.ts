@@ -1479,6 +1479,10 @@ function buildApiLabelIndex() {
     [/^POST \/projects\/[^/]+\/design\/shares\/[^/]+\/handoff$/, '交接稿件分享'],
     [/^GET \/projects\/[^/]+\/design\/boards$/, '列出自由画板'],
     [/^POST \/projects\/[^/]+\/design\/boards$/, '创建自由画板'],
+    [/^POST \/projects\/[^/]+\/design\/boards\/map-import$/, '导入托管网页'],
+    [/^GET \/projects\/[^/]+\/design\/boards\/[^/]+\/versions$/, '读取画板版本'],
+    [/^POST \/projects\/[^/]+\/design\/boards\/[^/]+\/versions$/, '标记画板版本'],
+    [/^POST \/projects\/[^/]+\/design\/boards\/[^/]+\/versions\/[^/]+\/rollback$/, '回滚画板版本'],
     [/^GET \/projects\/[^/]+\/design\/boards\/[^/]+$/, '读取自由画板'],
     [/^PUT \/projects\/[^/]+\/design\/boards\/[^/]+$/, '更新自由画板'],
     [/^DELETE \/projects\/[^/]+\/design\/boards\/[^/]+$/, '删除自由画板'],
@@ -6429,6 +6433,7 @@ export function createServer(deps: ServerDeps): express.Express {
   };
   const designBoards = new DesignBoardService(designBoardStore, {
     readDesigns: (projectId, actor) => designWorkspace.designEntries(projectId, actor),
+    allowedAgentFolders: (projectId, actor) => designWorkspace.allowedFoldersForAgent(projectId, actor),
     knownProjects: () => deps.stateService.getProjects().map(project => project.id),
     promoteBrief: (projectId, actor, input) => designWorkspace.promoteBoardFrameBrief(projectId, actor, input),
     ...(isolatedDesignBrowser ? { renderSnapshot: createDesignBoardSnapshotContainer(deps.shell, resolveDesignBrowserImage) } : {}),
@@ -6580,6 +6585,7 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use('/api', createDesignWorkspaceRouter({
     service: designWorkspace,
     boards: designBoards,
+    serverEventLogStore: deps.serverEventLogStore,
     knownProjects: () => deps.stateService.getProjects().map(project => project.id),
     resolveProjectId: selector => deps.stateService.getProject(selector)?.id,
     mapShareHandoff: () => designShareHandoff,
