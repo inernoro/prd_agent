@@ -1701,7 +1701,7 @@ export function DesignBoardCanvas({
         !handActive &&
         ctx.toolMode !== 'connect' &&
         event.button === 0 &&
-        !target.closest('button')
+        !target.closest('button, .db-frame-handle-actions')
       ) {
         event.preventDefault();
         clearNativeSelection();
@@ -4536,8 +4536,11 @@ export function DesignBoardCanvas({
                 marquee === null);
             const cleanTitle = cleanFrameDisplayTitle(frame.code, frame.title);
             const frameTweaks = tweaksByFrame[frame.id] ?? [];
-            const maxHs = Math.max(2.4, Math.min(9.2, Number((frame.width / 120).toFixed(2))));
-            const maxHbs = Math.max(0.55, Math.min(2.75, Number((frame.width / 465).toFixed(2))));
+            const maxHs = Math.max(3.4, Math.min(9.2, Number((frame.width / 120).toFixed(2))));
+            const maxHbs =
+              frame.width >= 720
+                ? 6.4
+                : Math.max(1, Math.min(3.6, Number((frame.width / 110).toFixed(2))));
 
             return (
               <article

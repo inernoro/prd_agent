@@ -776,6 +776,13 @@ main.cds-main {
   --hbs: min(var(--inv-z, 1), var(--max-hbs, 5));
 }
 
+.db-frame-node:hover,
+.db-frame-node:focus-within,
+.db-frame-node[data-selected='true'],
+.db-frame-node[data-interactive='true'] {
+  z-index: 12;
+}
+
 /* Enlarged Human-Comfortable Artboard Header (counter-scaled for crisp ~14.5-15.5px readability at any zoom level) */
 .db-frame-handle {
   position: relative;
@@ -787,10 +794,10 @@ main.cds-main {
   background: transparent;
   border: 0;
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: calc(0.5625rem * var(--hs, 1));
+  gap: calc(0.35rem * var(--hs, 1)) calc(0.5625rem * var(--hs, 1));
   font-size: calc(1.09375rem * var(--hs, 1));
   line-height: 1.35;
   cursor: grab;
@@ -802,7 +809,7 @@ main.cds-main {
 }
 
 .db-frame-handle > .dw-row:first-child {
-  flex: 1 1 0%;
+  flex: 1 1 7.5em;
   min-width: 0;
   overflow: hidden;
   max-width: 100%;
@@ -845,22 +852,31 @@ main.cds-main {
 .db-frame-handle > .dw-row.db-frame-handle-actions {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 64%;
+  max-width: 100%;
+  box-sizing: border-box;
   flex-wrap: wrap;
   justify-content: flex-end;
-  row-gap: 0.2em;
+  row-gap: 0.24em;
   font-size: calc(0.96875rem * var(--hbs, 1));
   transition: opacity 0.14s ease;
 }
 
-.db-frame-handle > .dw-row.db-frame-handle-actions .db-frame-mini-btn {
-  min-height: 1.78em;
-  padding: 0.16em 0.52em;
-}
-
 @media (hover: hover) and (pointer: fine) {
+  .db-frame-handle {
+    flex-wrap: nowrap;
+    overflow: visible;
+  }
+
+  .db-frame-handle > .dw-row:first-child {
+    flex: 1 1 0%;
+    width: 100%;
+  }
+
   .db-frame-handle > .dw-row.db-frame-handle-actions {
     position: absolute;
+    top: calc(100% - 1px);
+    right: 0;
+    z-index: 22;
     width: 1px;
     height: 1px;
     padding: 0;
@@ -871,16 +887,21 @@ main.cds-main {
     pointer-events: none;
   }
 
-  .db-frame-node:hover .db-frame-handle > .dw-row.db-frame-handle-actions,
+  .db-frame-node:not([data-interactive='true']):hover .db-frame-handle > .dw-row.db-frame-handle-actions,
+  .db-frame-handle:hover > .dw-row.db-frame-handle-actions,
   .db-frame-node:focus-within .db-frame-handle > .dw-row.db-frame-handle-actions,
-  .db-frame-node[data-selected='true'] .db-frame-handle > .dw-row.db-frame-handle-actions,
-  .db-frame-node[data-interactive='true'] .db-frame-handle > .dw-row.db-frame-handle-actions {
-    position: static;
+  .db-frame-node[data-selected='true']:not([data-interactive='true']) .db-frame-handle > .dw-row.db-frame-handle-actions {
     width: auto;
     height: auto;
+    max-width: 100%;
+    padding: 0.22em 0.42em;
     margin: 0;
     overflow: visible;
     clip: auto;
+    border-radius: 0.56em;
+    border: 1px solid var(--db-line-strong);
+    background: var(--db-glass-float);
+    box-shadow: var(--db-float-shadow);
     opacity: 1;
     pointer-events: auto;
   }
