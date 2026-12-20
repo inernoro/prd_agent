@@ -5833,7 +5833,7 @@ export function DesignBoardCanvas({
                         type="url"
                         className="w-full"
                         data-testid="map-share-url-input"
-                        placeholder="粘贴完整分享链接，例如 https://map.miduo.org/s/wp/abc123xyz"
+                        placeholder="粘贴完整分享链接，例如 https://map.example.com/s/wp/abc123xyz"
                         value={mapShareUrl}
                         onChange={e => {
                           setMapShareUrl(e.target.value);
@@ -5892,7 +5892,7 @@ export function DesignBoardCanvas({
                           type="url"
                           className="w-full"
                           data-testid="map-origin-input"
-                          placeholder="例如 https://map.miduo.org"
+                          placeholder="例如 https://map.example.com"
                           value={mapOrigin}
                           onChange={e => rememberMapOrigin(e.target.value)}
                         />
