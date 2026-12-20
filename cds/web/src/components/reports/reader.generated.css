@@ -294,6 +294,14 @@
   }
 }
 
+/* 放大电脑实录时，竖屏多出的高度用来读同一帧里的正文。原尺寸仍可平移整张画面。 */
+@media screen and (max-width:640px) and (orientation:portrait) and (min-height:426px) {
+  .vw-video-shell[data-narrow-detail].is-expanded > [data-vw-detail] { flex:none }
+  .vw-video-shell[data-narrow-detail].is-expanded > [data-vw-detail] canvas {
+    height:clamp(92px,calc(100dvh - 78vw - 182px),min(40dvh,412px))
+  }
+}
+
 /* 竖屏录像只需完整画面和同步字幕。横竖同片时，进入竖屏章节也给足高度。 */
 @media screen and (max-width:640px) and (orientation:portrait) {
   #report-navigation:has(.reader-verdict) { padding-block:1px }

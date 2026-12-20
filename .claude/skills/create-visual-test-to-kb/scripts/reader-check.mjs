@@ -93,18 +93,40 @@ async function checkSlides(timeout) {
   if (!plates.length || !Number.isInteger(start) || start < 0) throw new Error('找不到大图顺序');
   let minSide = Infinity;
   let portrait = 0;
-  for (let i = 0; i < plates.length; i++) {
-    const n = (start + i) % plates.length;
-    let timer;
+  const recovered = new Set();
+  async function decode(n) {
+    let timer, observer;
     try {
-      await Promise.race([picture.decode(), new Promise((_, reject) => {
+      const deadline = new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error('解码超时')), timeout);
-      })]);
+      });
+      if (picture.getAttribute('aria-busy') === 'true') {
+        await Promise.race([new Promise(resolve => {
+          observer = new MutationObserver(() => {
+            if (!picture.hasAttribute('aria-busy')) resolve();
+          });
+          observer.observe(picture, { attributes: true, attributeFilter: ['aria-busy'] });
+        }), deadline]);
+      }
+      await Promise.race([picture.decode(), deadline]);
+      if (picture.getAttribute('src') !== plates[n]) throw new Error('原图地址不符');
+      if (picture.currentSrc !== picture.src) {
+        if (picture.currentSrc !== picture.src + '?retry=1' || picture.currentSrc !== picture.srcset
+            || !/^https?:\/\/[a-z0-9.:-]+\/api\/reports\/assets\/[a-f0-9]{64}\.(png|webp|jpe?g)$/i.test(picture.src)) {
+          throw new Error('候选图与原图不符');
+        }
+        recovered.add(n + 1);
+      }
     } catch (e) {
       throw new Error('图 ' + (n + 1) + ' 无法显示 ' + e.message);
     } finally {
       clearTimeout(timer);
+      observer?.disconnect();
     }
+  }
+  for (let i = 0; i < plates.length; i++) {
+    const n = (start + i) % plates.length;
+    await decode(n);
     const box = picture.getBoundingClientRect();
     const bar = controls.getBoundingClientRect();
     const available = Math.min(1, (innerWidth - 32) / picture.naturalWidth, (innerHeight * 0.6 - 16) / picture.naturalHeight);
@@ -113,7 +135,7 @@ async function checkSlides(timeout) {
       return r.width > 0 && r.height > 0 && r.left >= -1 && r.right <= innerWidth + 1 && r.top >= 0
         && r.bottom <= innerHeight + 1 && button.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
     });
-    if (!reach || !plates[n] || picture.getAttribute('src') !== plates[n]
+    if (!reach || !plates[n]
         || box.width < 1 || box.height < 1 || box.top < -1 || box.bottom > bar.top + 1
         || box.left < -1 || box.right > innerWidth + 1 || controls.scrollWidth > controls.clientWidth + 1
         || box.width + 1 < picture.naturalWidth * available * 0.9) {
@@ -123,8 +145,8 @@ async function checkSlides(timeout) {
     minSide = Math.min(minSide, box.width, box.height);
     next.click();
   }
-  await picture.decode();
-  return { checked: plates.length, minSide: Math.round(minSide), portrait };
+  await decode(start);
+  return { checked: plates.length, minSide: Math.round(minSide), portrait, recovered: [...recovered] };
 }
 
 export async function auditReader(page, timeout) {
@@ -194,7 +216,7 @@ export async function auditReader(page, timeout) {
       if (size.width < 500 && await frame.locator('.evidence-nav [data-stage-link]').count()) {
         const mode = frame.locator('[data-vw-mode="image"]');
         if (await mode.count()) await mode.click({ timeout });
-        const image = frame.locator('[data-viewer] [data-vw-image]');
+        const image = frame.locator('[data-viewer] [data-vw-image]:not([aria-busy="true"])');
         await image.evaluate(el => el.decode());
         await image.click({ timeout });
         const large = frame.locator('.lb-stage [data-lb-image]');

@@ -1,6 +1,7 @@
 // 使用归档器本身生成一个长图注样本。在带导航的外层窗口内验证初始视角、翻页和放大。
 // 在仓库根目录运行 node scripts/tests/acceptance-reader.test.mjs，需要 Python、FFmpeg 和验收所用的 Chromium。
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { loadPlaywright } from '../../.claude/skills/create-visual-test-to-kb/scripts/playwright-runtime.mjs';
@@ -56,19 +57,39 @@ const browser = await chromium.launch({ executablePath: process.env.ACC_BROWSER_
 try {
   for (const device of ['tall-desktop', 'desktop', 'mobile', 'mixed']) {
     const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+    if (device === 'desktop') {
+      // 模拟只能逐帧读取、不能裁切原生视频的浏览器。下方特写不需要裁切。
+      await page.addInitScript(() => {
+        const supports = CSS.supports.bind(CSS);
+        CSS.supports = (...args) => !args[0].includes('object-view-box') && supports(...args);
+      });
+    }
     await page.setContent(`<style>
       body {margin:0} iframe {width:calc(100vw - 426px);height:calc(100vh - 123px);border:none}
       @media (max-width:700px){iframe {width:calc(100vw - 12px);height:calc(100vh - 214px)}}
       @media (max-width:320px){iframe {width:100vw}}
     </style><iframe sandbox="allow-scripts" allowfullscreen></iframe>`);
-    await page.locator('iframe').evaluate((frame, source) => { frame.srcdoc = source; }, sample(device));
+    let source = sample(device);
+    if (device === 'tall-desktop') {
+      // 本地样例的第一张临时不可读。四次窄屏实测都要等这一张恢复、解码并记下图号。
+      const url = source.match(/data:image\/svg\+xml;base64,[a-zA-Z0-9/+=]+/)[0];
+      const bytes = Buffer.from(url.split(',')[1], 'base64');
+      const asset = 'https://assets.example.test/api/reports/assets/' + createHash('sha256').update(bytes).digest('hex') + '.png';
+      source = source.replaceAll(url, asset);
+      await page.route(asset + '*', route => route.request().url() === asset + '?retry=1'
+        ? route.fulfill({ status: 200, contentType: 'image/svg+xml', body: bytes }) : route.fulfill({ status: 400 }));
+    }
+    await page.locator('iframe').evaluate((frame, html) => { frame.srcdoc = html; }, source);
     const reader = page.frameLocator('iframe');
     await reader.locator('video').waitFor();
+    if (device === 'desktop') assert.equal(await reader.locator('video')
+      .evaluate(() => CSS.supports('object-view-box:inset(0 0 -12%)')), false);
     const rows = await auditReader(page, 12000);
     assert.deepEqual(rows.map(r => r.width), [1366, 1440, 375, 390, 360, 320]);
     for (const row of rows) {
       if (row.width < 500) {
         assert.equal(row.slides.checked, 2);
+        if (device === 'tall-desktop') assert.ok(row.slides.recovered.includes(1));
         assert.equal(row.slides.portrait, device === 'mobile' ? 1 : 2);
         assert.ok(row.slides.minSide > (row.width === 320 ? 110 : 150));
         assert.ok(row.footage.subtitleBottom > row.footage.bottom && row.footage.subtitleBottom <= row.footage.viewport[1] + 1);
@@ -116,6 +137,24 @@ try {
     await video.evaluate(v => { v.pause(); v.currentTime = 1; v.playbackRate = 1.5; });
     await reader.locator('[data-vw-expand]').click();
     if (device === 'desktop') {
+      // 竖屏按放大不能丢失下半屏的特写。和全景、字幕、原尺寸共用同一段视频。
+      for (const [width, height] of [[375, 812], [320, 640]]) {
+        await page.setViewportSize({ width, height });
+        await reader.locator('.is-expanded > [data-vw-detail] canvas').waitFor({ timeout: 5000 });
+        const view = await video.evaluate(el => {
+          const shell = el.closest('[data-vw-video-shell]');
+          const detail = shell.querySelector('canvas').getBoundingClientRect();
+          const sub = shell.querySelector('[data-vw-pinned-sub]').getBoundingClientRect();
+          const whole = el.getBoundingClientRect();
+          return { detail, sub, whole, height: innerHeight, width: innerWidth };
+        });
+        assert.ok(view.detail.width >= width - 16 && view.detail.height >= height * .31
+          && view.detail.bottom <= height + 1 && view.detail.top >= view.sub.bottom
+          && view.whole.bottom <= view.sub.top + 1 && view.whole.height >= width * .68, JSON.stringify(view));
+        await reader.locator('[data-vw-natural]').click();
+        assert.equal(await reader.locator('[data-vw-detail]').isVisible(), false);
+        await reader.locator('[data-vw-natural]').click();
+      }
       // 320px 手机横过来，字幕不能继续占用竖屏的多行高度。
       await page.setViewportSize({ width: 640, height: 320 });
       await reader.locator('video[data-full-page]').waitFor();
@@ -165,6 +204,44 @@ try {
       assert.equal(await image.evaluate(el => el.naturalWidth), 300);
       assert.equal(await count.innerText(), index);
       assert.equal(await reader.locator('.image-retry').count(), 0);
+      // 归档图短时故障时只补取当前图一次。翻页、永久故障和手动恢复均在原位。
+      const base = 'https://assets.example.test/api/reports/assets/';
+      let asset = base + 'e'.repeat(64) + '.png';
+      const calls = [];
+      let permanent = false;
+      await page.route(base + '*', route => {
+        const src = route.request().url();
+        calls.push(src);
+        return permanent || src === asset ? route.fulfill({ status: 400 }) : route.fulfill({
+          status: 200, contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="1220" height="768"/>',
+        });
+      });
+      await image.evaluate((el, src) => { el.src = src; }, asset);
+      const ready = async () => {
+        await reader.locator('[data-lb-image][srcset]').waitFor({ timeout: 5000 });
+        await image.evaluate(el => el.decode());
+        assert.deepEqual(await image.evaluate(el => [el.src, el.currentSrc, el.naturalWidth]), [asset, asset + '?retry=1', 1220]);
+        assert.equal(await count.innerText(), index);
+      };
+      await ready();
+      assert.deepEqual(calls, [asset, asset + '?retry=1']);
+      await reader.locator('.lb-bar [data-lb-next]').click();
+      await image.evaluate(el => el.decode());
+      assert.equal(await image.getAttribute('srcset'), null);
+      assert.equal(await image.evaluate(el => el.naturalWidth), index.trim().startsWith('2') ? 1220 : 375);
+      assert.ok(await image.evaluate(el => el.currentSrc === el.src && el.src.startsWith('data:image/svg+xml')));
+      await reader.locator('.lb-bar [data-lb-prev]').click();
+      await image.evaluate(el => el.decode());
+      // 另一张此前没有成功解码过的图，避免直接复用浏览器中的已解码位图。
+      asset = base + 'd'.repeat(64) + '.png';
+      permanent = true;
+      await image.evaluate((el, src) => { el.src = src; }, asset);
+      await reader.locator('.lb-stage .image-retry').waitFor({ timeout: 5000 });
+      assert.equal(calls.length, 4);
+      permanent = false;
+      await reader.locator('.lb-stage .image-retry').click();
+      await ready();
+      assert.equal(calls.length, 6);
     }
     await page.close();
   }

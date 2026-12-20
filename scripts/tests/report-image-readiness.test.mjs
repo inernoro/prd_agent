@@ -145,6 +145,33 @@ test('坏数据解码失败，不能把原图存在当作通过', async () => {
   assert.equal(image.decodes, 1);
 });
 
+test('仅认可同一张内容寻址原图的恢复，换域、换摘要或恢复仍失败都拒绝', async () => {
+  const asset = 'https://assets.example.test/api/reports/assets/' + 'a'.repeat(64) + '.png';
+  const candidate = asset + '?retry=1';
+  const picture = screenshot({ src: asset, complete: false });
+  const pending = readLoadedEvidenceImage(picture, options);
+  picture.srcset = candidate;
+  picture.dispatchEvent(new Event('error'));
+  assert.equal(picture.decodes, 0);
+  Object.assign(picture, { currentSrc: candidate, complete: true });
+  picture.dispatchEvent(new Event('load'));
+  assert.equal(await pending, asset);
+  assert.equal(picture.decodes, 1);
+  assertClean(picture);
+  for (const currentSrc of [candidate.replace('assets.', 'else.'), candidate.replace('aaa', 'bbb'),
+    candidate + '&other=1', src + '?retry=1']) {
+    const other = screenshot({ src: asset, srcset: currentSrc, currentSrc });
+    await assert.rejects(readLoadedEvidenceImage(other, options), /候选图片/);
+  }
+  const broken = screenshot({ src: asset, complete: false });
+  const failed = readLoadedEvidenceImage(broken, options);
+  broken.srcset = candidate;
+  broken.dispatchEvent(new Event('error'));
+  broken.dispatchEvent(new Event('error'));
+  await assert.rejects(failed, /加载失败/);
+  assertClean(broken);
+});
+
 test('解码途中切换图片或移除节点应失败', async () => {
   for (const change of [{ currentSrc: src + '?other' }, { src: src + '?other' }, { isConnected: false }]) {
     const image = screenshot({ async decode() { Object.assign(this, change); } });

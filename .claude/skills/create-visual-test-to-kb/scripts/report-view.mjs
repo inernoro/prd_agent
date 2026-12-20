@@ -113,6 +113,9 @@ export function reportEntryState({ document, location } = globalThis) {
 export async function readLoadedEvidenceImage(image, { timeoutMs, role }) {
   const source = image.src;
   if (!source) throw new Error(`${role}缺少图片地址`);
+  // 阅读器可能自行恢复同一张不可变原图。校验器本身不发请求，不接受其他链接或图片。
+  const isRetry = () => image.srcset === source + '?retry=1'
+    && /^https?:\/\/[a-z0-9.:-]+\/api\/reports\/assets\/[a-f0-9]{64}\.(png|webp|jpe?g)$/i.test(source);
   const listeners = new AbortController();
   let timer;
   let phase = '加载';
@@ -125,7 +128,11 @@ export async function readLoadedEvidenceImage(image, { timeoutMs, role }) {
       const loaded = new Promise((resolve, reject) => {
         const options = { once: true, signal: listeners.signal };
         image.addEventListener('load', resolve, options);
-        image.addEventListener('error', () => reject(new Error(`${role}加载失败`)), options);
+        let recovering = isRetry();
+        image.addEventListener('error', () => {
+          if (!recovering && isRetry()) { recovering = true; return; }
+          reject(new Error(`${role}加载失败`));
+        }, { signal: listeners.signal });
       });
       await Promise.race([loaded, deadline]);
     }
@@ -139,7 +146,9 @@ export async function readLoadedEvidenceImage(image, { timeoutMs, role }) {
     if (!image.isConnected || image.src !== source || image.currentSrc !== current || !image.complete) {
       throw new Error(`${role}在核对期间发生变化`);
     }
-    return current;
+    if (current === source) return current;
+    if (isRetry() && current === image.srcset) return source;
+    throw new Error(`${role}加载了与原图不符的候选图片`);
   } finally {
     clearTimeout(timer);
     listeners.abort();

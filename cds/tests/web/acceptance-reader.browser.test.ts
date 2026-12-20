@@ -41,8 +41,9 @@ it('报告首次打开时通过、风险和失败标记均不遮住视频，旧�
   try {
     const page = await browser.newPage({ viewport: { width: 940, height: 645 } });
     await page.route('**/*', route => route.abort());
-    const older = versions[2].replace('name="map-acceptance-reader" content="6"', 'name="map-acceptance-reader" content="5"')
+    const older = versions[2].replace(/name="map-acceptance-reader" content="\d+"/, 'name="map-acceptance-reader" content="5"')
       .replace(/^ +aside:.*(?:is-risk|white-space:nowrap).*$/gm, '');
+    expect(prepareReportHtml(older, compat)).toContain('<style data-reader-compat>');
     for (const [index, pageHtml] of [...versions, prepareReportHtml(older, compat)].entries()) {
       await page.setContent(pageHtml);
       const last = page.locator('.evidence-nav a').last();

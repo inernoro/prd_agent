@@ -3740,7 +3740,7 @@ def build_interactive_html(
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <meta name="map-acceptance-template" content="interactive-html-v2"/>
-<meta name="map-acceptance-reader" content="6"/>
+<meta name="map-acceptance-reader" content="7"/>
 <title>{html.escape(title)}</title>
 <style>{_REPORT_CSS}
 {ledger_css}
@@ -4160,7 +4160,18 @@ def build_interactive_html(
     }}
     if(syncVideoPinFn) syncVideoPinFn();
   }}
-  // 失败时原位重试，保持图号和阅读位置。正常路径不加按钮，不把失败当作已读。
+  // 仅对 CDS 按内容寻址的原图自动重试一次，避开短时缓存的错误响应。
+  // 不改签名 URL、外部图片或图号。两次都失败时交由读者原位重试。
+  function retryAsset(img){{
+    // src 保留原始证据地址。只给没有其他候选图的静态资产增加一个同源、同摘要的候选。
+    if(img.hasAttribute('srcset')||!/^https?:[/][/][a-z0-9.:-]+[/]api[/]reports[/]assets[/][a-f0-9]{{64}}[.](png|webp|jpe?g)$/i.test(img.src)) return false;
+    img.srcset=img.src+'?retry=1';
+    return true;
+  }}
+  document.querySelectorAll('.nav-thumb,.evidence-card img,.shot-frame img').forEach(function(img){{
+    img.addEventListener('error',function(){{retryAsset(img);}},{{once:true}});
+    if(img.complete&&!img.naturalWidth) retryAsset(img);
+  }});
   function watchPicture(img){{
     if(!img) return;
     var retry=document.createElement('button');
@@ -4169,15 +4180,16 @@ def build_interactive_html(
     retry.textContent='图片加载失败，点此重试';
     function showError(){{
       if(!img.complete||img.naturalWidth||!img.getAttribute('src')) return;
+      if(retryAsset(img)) return;
+      img.removeAttribute('aria-busy');
       img.hidden=true;
       img.after(retry);
     }}
-    function clearError(){{img.hidden=false;retry.remove();}}
+    function clearError(){{img.hidden=false;img.removeAttribute('aria-busy');retry.remove();}}
     img.addEventListener('error',showError);
     img.addEventListener('load',clearError);
     retry.addEventListener('click',function(){{
-      clearError();
-      img.src=img.src;
+      showPicture(img,img.src,img.alt);
     }});
     showError();
   }}
@@ -4185,6 +4197,8 @@ def build_interactive_html(
     var retry=img.parentElement.querySelector('.image-retry');
     if(retry) retry.remove();
     img.hidden=false;
+    img.removeAttribute('srcset');
+    img.setAttribute('aria-busy','true');
     img.alt=alt;
     img.src=src;
   }}

@@ -1,7 +1,8 @@
 // 保留全景与原生播放条。竖屏录像在侧面放大，手机看横屏录像时在下方放大。
 function createPlaybackDetail(video, shell) {
-  if (!window.ResizeObserver || !video.requestVideoFrameCallback ||
-      !CSS.supports('object-view-box:inset(0 0 -12%)') || !CSS.supports('width:1cqw')) return function() {};
+  if (!window.ResizeObserver || !video.requestVideoFrameCallback) return function() {};
+  // 侧栏需要精确计算竖屏全景的留白。下方的特写独占一行，不依赖视频裁切能力。
+  var canPlaceBeside = CSS.supports('object-view-box:inset(0 0 -12%)') && CSS.supports('width:1cqw');
   var pane = shell.querySelector('[data-vw-detail]');
   if (!pane) return function() {};
   var canvas = pane.querySelector('canvas'), ctx = canvas.getContext('2d', { alpha:false });
@@ -37,7 +38,8 @@ function createPlaybackDetail(video, shell) {
   }
   function layout() {
     region = null;
-    if (focus && narrow.matches && !shell.matches('.is-natural,.is-expanded,.is-pinned')
+    if (focus && narrow.matches && !shell.matches('.is-natural,.is-pinned')
+        && (!shell.matches('.is-expanded') || window.innerHeight >= 426)
         && !video.matches(':fullscreen') && video.videoWidth === 1440 && video.videoHeight === 1080) {
       showBelow(focus);
       return;
@@ -50,7 +52,7 @@ function createPlaybackDetail(video, shell) {
     var scale = detail && Math.min(1.55, Math.max(1, (height-118)/(detail.height*.4)));
     var zoom = detail && Math.min(width - inset - 72, detail.width * scale);
     // 单个视角已足够大、没有空间、正在看原帧或在小窗常驻时保持主画面居中。
-    if (!detail || width < 641 || height < 345 || zoom < Math.max(inset * 1.25,detail.width)
+    if (!canPlaceBeside || !detail || width < 641 || height < 345 || zoom < Math.max(inset * 1.25,detail.width)
         || shell.matches('.is-natural,.is-pinned') || video.matches(':fullscreen')
         || video.videoWidth !== 1440 || video.videoHeight !== 1080) {
       pane.hidden = true;
