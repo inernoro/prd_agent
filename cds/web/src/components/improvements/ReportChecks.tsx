@@ -6,7 +6,7 @@ import {
 import {
   exportReport, formatMeasure, impact, reportTitle, scenarios, scopes, type Group, type Summary,
 } from './report-model';
-import { Caption, ExportButton, GroupStatus, LinkButton, Meter, Pill, Segments, Stamp, type Navigate } from './ReportParts';
+import { Caption, ExportButton, GroupStatus, LinkButton, Meter, ObservationStamp, PageBuildNote, Pill, Segments, type Navigate } from './ReportParts';
 
 function goalText(key: keyof typeof improvementMetrics) {
   const [name, unit, value] = improvementMetrics[key];
@@ -75,7 +75,7 @@ export function ReportChecks({ summary, go, initial, gaps }: {
         </label>
       </div>
       <div className="ir-check ir-column-head" aria-hidden>
-        <span>检查范围</span><span>观察内容</span><span>现有证据</span><span>当前情况</span>
+        <span>检查范围</span><span>观察内容</span><span>现有证据</span><span>批次结论</span>
       </div>
       {filtered.map(group => <Checklist key={group.scope} group={group} go={go} focus={group.scope === initial}
         open={group.scope === initial || kind === 'gap' || query.trim().length > 0} />)}
@@ -96,12 +96,12 @@ export function ReportAcceptance({ summary, go, revision, refreshedAt }: {
   const [filter, setFilter] = useState<'all' | 'pending'>('all');
   const entries = summary.entries.filter(item => filter === 'all' || item.assessment.verdict !== 'target');
   return <>
+    {!!summary.entries.length && <PageBuildNote />}
     <section className="ir-panel ir-lead">
       <div>
         <h3>阶段验收报告</h3>
         <h2>{reportTitle(summary)}</h2>
-        <p>已采集 {summary.entries.length} 个场景，其中 {summary.risks.length} 个有失败、中断或退化，{summary.targets.length} 个阶段达标。
-          另有 {summary.missing.length} 个场景待采集。</p>
+        <p>每个场景取最近一次已发布观测。共 {summary.entries.length} 个场景有记录，其中 {summary.targets.length} 个阶段达标。</p>
         {!!summary.missing.length && <LinkButton onClick={() => go.standards(undefined, true)}>查看 {summary.missing.length} 项采集缺口</LinkButton>}
       </div>
       <ExportButton file={`acceptance-${revision}${filter === 'pending' ? '-pending' : ''}`}
@@ -113,7 +113,7 @@ export function ReportAcceptance({ summary, go, revision, refreshedAt }: {
       </div>
       {entries.map(item => <article className="ir-row ir-conclusion" key={item.record.revision}>
         <div><h3>{item.title}</h3><Pill verdict={item.assessment.verdict} /></div>
-        <div><small>判断依据 · <Stamp value={item.record.after.to} short /></small>
+        <div><ObservationStamp sample={item.record.after} />
           <p>{impact(item)}。{item.assessment.reason !== impact(item) && `${item.assessment.reason}。`}</p></div>
         <div><small>下一步</small><p>{item.next}</p></div>
         <LinkButton onClick={() => go.evidence(item.record.revision)}>核对证据 #{item.record.revision}</LinkButton>

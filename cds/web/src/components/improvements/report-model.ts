@@ -8,6 +8,21 @@ import {
 export type Tone = 'bad' | 'warn' | 'ok' | 'neutral';
 export type TimeUnit = 'ms' | 's';
 
+/** Identifies the loaded document, including an old tab after a rollout. */
+export function pageBuild(): string | null {
+  if (typeof window === 'undefined') return null;
+  const build = (window as { __CDS_EVIDENCE_BUILD__?: unknown }).__CDS_EVIDENCE_BUILD__;
+  return typeof build === 'string' && /^[a-f0-9]{40}$/.test(build) ? build : null;
+}
+
+/** Compare full identifiers, never their display prefixes. A replay is always a separate experiment. */
+export function versionLabel(sample: ImprovementSample, build = pageBuild()) {
+  if (sample.source === 'replay') return '隔离回放';
+  if (!sample.release) return '证据版本未确认';
+  if (!build) return '本页版本未确认';
+  return sample.release === build ? '与本页同版' : '与本页版本不同';
+}
+
 const rank: Record<ImprovementVerdict, number> = {
   stopped: 0, failed: 1, regressed: 2, verify: 3, missing: 4, observed: 5,
   unchanged: 6, improved: 7, target: 8,
@@ -115,7 +130,7 @@ export function proportion(n: number, total: number) {
 export function speedText({ speed }: ImprovementComparison): string | undefined {
   if (speed === undefined || !Number.isFinite(speed) || speed <= 0) return;
   if (speed === 1) return 'P95 持平';
-  if (speed > 1) return speed < 1.005 ? '耗时略有缩短' : `原耗时为当前的 ${speed.toFixed(2)} 倍`;
+  if (speed > 1) return speed < 1.005 ? '耗时略有缩短' : `优化前耗时为优化后的 ${speed.toFixed(2)} 倍`;
   const extra = (1 / speed - 1) * 100;
   if (!Number.isFinite(extra)) return;
   return extra < .1 ? '耗时增加不足 0.1%' : `耗时增加 ${extra.toFixed(1)}%`;
@@ -204,7 +219,7 @@ export function impact({ assessment, record }: Observation, time: TimeUnit = 'ms
 
 export function reportTitle({ entries, risks, missing, targets }: Summary) {
   if (!entries.length) return '尚无已发布证据，暂不能判断优化效果';
-  if (risks.length) return `暂缓整体验收，先核对${risks[0].title}`;
+  if (risks.length) return `${risks.length} 个场景的观测出现失败、中断或退化`;
   if (missing.length) return `还有 ${missing.length} 个场景待采集`;
   if (targets.length !== entries.length) return `还有 ${entries.length - targets.length} 个场景待处理`;
   return '已有记录均达到阶段目标';
