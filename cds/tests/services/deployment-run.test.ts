@@ -336,7 +336,10 @@ describe('DeploymentRunService', () => {
   });
 
   it('reconciles stale non-terminal runs to a structured failure', async () => {
-    const service = createService();
+    const onFailure = vi.fn(() => { throw new Error('collector unavailable'); });
+    const service = new DeploymentRunService(stateService, {
+      now: () => new Date(clock), idFactory: () => 'dr_test', onFailure,
+    });
     await service.begin({ projectId: 'p1', branchId: 'b1', trigger: 'system' });
     service.transition('dr_test', 'preparing', { phase: 'pull', message: '正在准备' });
     clock = new Date('2026-07-10T01:20:01.000Z');
@@ -344,6 +347,8 @@ describe('DeploymentRunService', () => {
     const reconciled = service.reconcileInterrupted(clock, 20 * 60 * 1000);
     expect(reconciled).toHaveLength(1);
     expect(reconciled[0].status).toBe('failed');
+    expect(onFailure).toHaveBeenCalledTimes(1);
+    expect(onFailure).toHaveBeenCalledWith(reconciled[0]);
     expect(reconciled[0].failure).toMatchObject({
       code: 'cds.run.interrupted',
       owner: 'cds',

@@ -9,6 +9,12 @@ import { createInstanceCatalogRouter, previewAlternate } from './routes/instance
 import { internalPendingReplayAuth } from './services/internal-pending-replay-auth.js';
 import express from 'express';
 import { createApiIncidentRecorder } from './services/api-incidents.js';
+import { HealingService } from './services/healing.js';
+import { createHealingPreview } from './services/healing-preview.js';
+import { LocalHealingStore, MongoHealingStore } from './services/healing-store.js';
+import { healingSources } from './services/healing-sources.js';
+import { platformTasks } from './services/platform-tasks.js';
+import { canInspectHealing, createHealingRouter } from './routes/healing.js';
 import { isHostedSitePreviewRequest, omitHostedSitePreviewBody, redactHostedSitePreviewLog, registryCredentialLogPath } from './services/hosted-site-preview-log-policy.js';
 import { describeRestartWait, getRestartWait, resolveRestartStatus } from './services/self-restart-wait.js';
 import crypto from 'node:crypto';
@@ -694,6 +700,7 @@ export interface ServerDeps {
   agentActivityStore?: AgentActivityStore;
   /** Optional persistent diagnostics logger for container/docker/system events. */
   serverEventLogStore?: ServerEventLogSink | null;
+  healing?: HealingService;
   /** Serializes/fences branch container lifecycle writes. */
   branchOperationCoordinator?: BranchOperationCoordinator;
   /**
@@ -792,6 +799,10 @@ function isImprovementPath(path: string): boolean {
 function requestPathForLogs(req: express.Request, res: express.Response): string {
   if (res.locals.cdsOperationHotspots) return req.path;
   const raw = req.originalUrl || req.url || '/';
+  if (/^\/(?:_cds\/)?api\/healing(?:\/|\?|$)/i.test(raw)) {
+    if (/\/healing\/observations(?:\/|\?|$)/i.test(raw)) return '/api/healing/observations';
+    return /\/healing\/issues\/[^/?]/i.test(raw) ? '/api/healing/issues/:id' : '/api/healing/issues';
+  }
   const planning = normalizedPrivateWorkspacePath(raw);
   if (planning) return planning;
   if (/^\/api\/cluster\/identity\//i.test(raw)) return raw.split('?')[0];
@@ -1357,6 +1368,9 @@ function buildApiLabelIndex() {
     'GET /cds-system/diagnostics/ops-visits': '查看浏览器分版本耗时',
     'GET /cds-system/diagnostics/browser-evidence': '浏览器观测记录',
     'POST /client-performance': '页面性能观测',
+    'POST /healing/observations': '上报页面异常',
+    'GET /healing/issues': '查看自愈问题池',
+    'GET /healing/issues/:id': '查看只读诊断记录',
     'POST /cds-system/diagnostics/cpu-profile': '采样主线程CPU',
     'GET /state-stream': '订阅状态流',
     'GET /activity-stream': '订阅活动流',
@@ -1474,6 +1488,7 @@ function buildApiLabelIndex() {
 
   // Dynamic pattern matches (with :id params)
   const patterns: Array<[RegExp, string]> = [
+    [/^GET \/healing\/issues\/[^/]+$/, '查看只读诊断记录'],
     [/^GET \/projects\/[^/]+\/design$/, '查看设计工作区'],
     [/^GET \/projects\/[^/]+\/design\/reviewers$/, '查看可选评审人'],
     [/^GET \/projects\/[^/]+\/design\/artifacts\/[^/]+$/, '读取设计附件'],
@@ -2569,6 +2584,22 @@ function sendClusterIdentityStatus(req: express.Request, res: express.Response, 
 export function createServer(deps: ServerDeps): express.Express {
   const app = express();
   const clusterIdentity = new ClusterIdentityService(deps.config.repoRoot, deps.stateService, deps.serverEventLogStore);
+  const planningMongoUri = process.env.CDS_STORAGE_MODE === 'json' ? undefined : process.env.CDS_MONGO_URI;
+  const workspaceStateDirectory = path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json'));
+  const healingPreview = isPreviewInstance() && process.env.CDS_HEALING !== '0' ? createHealingPreview() : undefined;
+  if (healingPreview) deps.registerResourceShutdown?.(() => healingPreview.close());
+  const healing = isPreviewInstance() ? undefined : deps.healing ?? (deps.registerResourceShutdown && deps.config.mode !== 'executor'
+    && clusterIdentity.getConfig()?.role !== 'member' && process.env.CDS_HEALING !== '0'
+    ? new HealingService(planningMongoUri
+      ? new MongoHealingStore(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db')
+      : new LocalHealingStore(path.join(workspaceStateDirectory, 'healing', 'issues.json')),
+    { paused: process.env.CDS_HEALING_AGENT === '0' }) : undefined);
+  const observations = healing && healingSources(healing, deps.stateService);
+  if (healing && observations) {
+    const unsubscribe = platformTasks.onFailure(observations.platform);
+    healing.start();
+    deps.registerResourceShutdown?.(async () => { unsubscribe(); await healing.close(); });
+  }
   const acceptanceTaskService = new AcceptanceTaskService(deps.stateService);
   const acceptanceLeaseReaper = startAcceptanceLeaseReaper(acceptanceTaskService);
   // 服务启动即收敛，支持测试/宿主关闭时清理定时器；不另造分布式任务队列。
@@ -2613,6 +2644,7 @@ export function createServer(deps: ServerDeps): express.Express {
     ),
   );
   const deploymentRunService = new DeploymentRunService(deps.stateService, {
+    onFailure: observations?.deployment,
     intentKeyDirectory: deps.stateFile ? path.dirname(deps.stateFile) : undefined,
     isExecutionWaiting: (run, now) => Boolean(run.operationId && run.operationGeneration !== undefined
       && (deploymentPhaseBudget.waitingOperation(run.operationId, run.operationGeneration)?.deadlineAt || 0) > now.getTime()),
@@ -2748,6 +2780,7 @@ export function createServer(deps: ServerDeps): express.Express {
   deps.registerResourceShutdown?.(async () => { hostCapacitySampling.stop(); hostCapacityObservation.stop(); });
   // 读写路由挂在下面全局认证网关之后（搜 createNoticesRouter），这里只做事件接线。
   const scheduledJobService = new ScheduledJobService({
+    onFailure: observations?.job,
     stateService: deps.stateService,
     shell: deps.shell,
     config: {
@@ -2802,7 +2835,8 @@ export function createServer(deps: ServerDeps): express.Express {
     if ((req.method === 'GET' || req.method === 'HEAD') && /^\/api\/cds-system\/diagnostics\/(?:operation-hotspots|ops-trend|ops-events|ops-visits)\/?$/i.test(req.path)) {
       res.locals.cdsOperationHotspots = true;
     }
-    if (res.locals.cdsOperationHotspots || /^\/api\/(?:client-performance|cds-system\/diagnostics\/browser-evidence)\/?$/i.test(req.path)) {
+    if (res.locals.cdsOperationHotspots || /^\/api\/healing(?:\/|$)/i.test(req.path)
+      || /^\/api\/(?:client-performance|cds-system\/diagnostics\/browser-evidence)\/?$/i.test(req.path)) {
       res.locals.cdsSuppressRequestBodyLog = true;
       res.locals.cdsSuppressRequestDetails = true;
       res.locals.cdsSkipHttpLog = true;
@@ -3143,7 +3177,7 @@ export function createServer(deps: ServerDeps): express.Express {
     });
   });
 
-  const recordIncident = createApiIncidentRecorder(deps.serverEventLogStore);
+  const recordIncident = createApiIncidentRecorder(deps.serverEventLogStore, Date.now, observations?.http);
   // Assign a request id before auth so 401/403/400 responses are also
   // traceable from browser Network details and systemd logs.
   app.use('/api', (req, res, next) => {
@@ -3477,8 +3511,6 @@ export function createServer(deps: ServerDeps): express.Express {
     const googleSecret = process.env.CDS_GOOGLE_CLIENT_SECRET;
     if (googleId && googleSecret) accountProviders.google = googleAccountOAuth(googleId, googleSecret);
   }
-  const planningMongoUri = process.env.CDS_STORAGE_MODE === 'json' ? undefined : process.env.CDS_MONGO_URI;
-  const workspaceStateDirectory = path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json'));
   const previewAccessStore: ProjectRevisionStore<PreviewAccessCommit> = planningMongoUri
     ? new MongoProjectRevisionStore(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db', 'cds_preview_access_requests')
     : new FileProjectRevisionStore(path.join(workspaceStateDirectory, 'preview-access'));
@@ -4905,6 +4937,9 @@ export function createServer(deps: ServerDeps): express.Express {
         : null;
     res.json({
       improvementAccess: improvementAccess(req),
+      healingAccess: Boolean((healing || healingPreview) && authMode !== 'disabled' && canInspectHealing(req)
+        || healingPreview && publicWorkspacePreview()),
+      healingObservations: Boolean(healing && authMode !== 'disabled' && isAuthenticatedHuman(req)),
       approvalCapabilities: {
         operator: isHumanSystemOwner(req),
         accessRequests: authMode === 'disabled' || isHumanSystemOwner(req),
@@ -6228,6 +6263,10 @@ export function createServer(deps: ServerDeps): express.Express {
     masterPort: deps.config.masterPort,
   });
   app.use('/api', createCdsSystemTopologyRouter({ aggregator: topologyAggregator }));
+  app.use('/api', createHealingRouter(healing, authMode !== 'disabled', (req, candidate) => {
+    const project = deps.stateService.getProject(candidate);
+    return project && clusterHumanProjectAccess(req, deps.stateService, project.id) ? project.id : undefined;
+  }, healingPreview && { sample: healingPreview, publicMode: publicWorkspacePreview }));
   const archive = planningMongoUri && !isPreviewInstance() && process.env.CDS_BROWSER_EVIDENCE !== '0'
     ? new ExperienceArchive(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db') : undefined;
   app.locals.browserEvidence = Boolean(archive);

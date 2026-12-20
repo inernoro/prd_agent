@@ -2,6 +2,8 @@ import { createContext } from 'react';
 import type { ApprovalCapabilities } from '@/hooks/approvalPolling';
 
 export type ShellAuthStatus = {
+  healingAccess?: boolean;
+  healingObservations?: boolean;
   improvementAccess?: 'publish' | 'read';
   approvalCapabilities?: ApprovalCapabilities;
   previewAccessNotices?: boolean;

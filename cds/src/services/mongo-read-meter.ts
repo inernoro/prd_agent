@@ -9,6 +9,7 @@ const labels = new Map([
   ['cds_design_board_commits', '设计画板修订'],
   ['cds_engineering_planning_commits', '工程规划修订'],
   ['cds_improvement_commits', '持续优化报告'],
+  ['cds_healing_issues', '自愈中心问题池'],
   ['cds_preview_access_requests', '预览访问申请'],
   ['cds_projects', '项目状态'], ['cds_branches', '分支状态'],
   ['cds_deployment_runs', '部署记录'], ['cds_deployment_versions', '部署版本'],

@@ -1,0 +1,175 @@
+import { randomUUID } from 'node:crypto';
+import type { HealingOverview } from '../shared/healing.js';
+import { localDiagnosticAgent, type DiagnosticAgent } from './healing-agent.js';
+import { HealingQueue, HEARTBEAT_MS, fingerprint, type HealingSignal } from './healing-queue.js';
+import type { HealingQuery, HealingStore } from './healing-store.js';
+
+const MAX_PENDING = 4096;
+type Batch = { id: string; key: string; events: HealingSignal[]; successAt?: number };
+
+export interface HealingOptions {
+  now?: () => number;
+  agent?: DiagnosticAgent;
+  /** Pause consumption independently of evidence collection. */
+  paused?: boolean;
+}
+
+/** Bounded fire-and-forget ingress. No database call runs on a request's critical path. */
+export class HealingService {
+  private readonly queue: HealingQueue;
+  private readonly agent: DiagnosticAgent;
+  private readonly pending = new Map<string, Batch>();
+  private pendingCount = 0;
+  private dropped = 0;
+  private retry?: Batch;
+  private failures = 0;
+  private workerError = false;
+  private flushing?: Promise<void>;
+  private flushTimer?: NodeJS.Timeout;
+  private workerTimer?: NodeJS.Timeout;
+  private working?: Promise<number>;
+  private active?: AbortController;
+  private closed = false;
+  private started = false;
+
+  constructor(private readonly store: HealingStore, private readonly options: HealingOptions = {}) {
+    this.queue = new HealingQueue(store, options.now);
+    this.agent = options.agent ?? localDiagnosticAgent;
+  }
+
+  capture(signal: HealingSignal): string | undefined {
+    if (this.closed) return;
+    if (this.pendingCount >= MAX_PENDING) { this.dropped++; return; }
+    const key = fingerprint(signal);
+    this.batch(key).events.push(signal);
+    this.pendingCount++;
+    this.scheduleFlush();
+    return key;
+  }
+
+  success(key: string, at: number) {
+    if (this.closed) return;
+    if (this.pendingCount >= MAX_PENDING) { this.dropped++; return; }
+    const batch = this.batch(key);
+    if (!batch.successAt) this.pendingCount++;
+    batch.successAt = at;
+    this.scheduleFlush();
+  }
+
+  private batch(key: string) {
+    let batch = this.pending.get(key);
+    if (!batch) {
+      batch = { key, id: randomUUID(), events: [] };
+      this.pending.set(key, batch);
+    }
+    return batch;
+  }
+
+  private scheduleFlush() {
+    if (this.closed || this.flushTimer || this.flushing) return;
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = undefined;
+      void this.flush().catch(() => { /* pending batch kept for the next bounded retry */ });
+    }, this.failures ? Math.min(30_000, 500 * 2 ** Math.min(this.failures, 6)) : 100);
+    this.flushTimer.unref();
+  }
+
+  flush() {
+    if (!this.flushing) {
+      this.flushing = this.drain().finally(() => {
+        this.flushing = undefined;
+        if (this.pendingCount) this.scheduleFlush();
+      });
+    }
+    return this.flushing;
+  }
+
+  private async drain() {
+    while (this.retry || this.pending.size) {
+      const batch = this.retry ?? this.pending.values().next().value!;
+      if (!this.retry) this.pending.delete(batch.key);
+      try {
+        await this.queue.append(batch.id, batch.events);
+        if (batch.successAt !== undefined) await this.queue.success(batch.key, batch.successAt);
+        this.retry = undefined;
+        this.failures = 0;
+        this.pendingCount -= batch.events.length + Number(batch.successAt !== undefined);
+      } catch (error) {
+        // Preserve the same id if the acknowledgement, rather than the write, was lost.
+        this.retry = batch;
+        this.failures++;
+        throw error;
+      }
+    }
+  }
+
+  async list(query: HealingQuery): Promise<HealingOverview> {
+    const result = await this.store.list(query);
+    return { ...result, collector: { pending: this.pendingCount, dropped: this.dropped,
+      degraded: this.failures > 0 || this.workerError, paused: Boolean(this.options.paused) } };
+  }
+
+  detail(id: string) { return this.queue.detail(id); }
+
+  start() {
+    if (this.started || this.closed || this.options.paused) return;
+    this.started = true;
+    const tick = async () => {
+      let delay = 5000;
+      try {
+        const processed = await this.runAvailable();
+        this.workerError = false;
+        if (processed === 30) delay = 250;
+      } catch {
+        this.workerError = true;
+        delay = 15_000;
+      }
+      if (!this.closed) this.workerTimer = setTimeout(tick, delay).unref();
+    };
+    this.workerTimer = setTimeout(tick, 1000).unref();
+  }
+
+  runAvailable() {
+    if (!this.working) this.working = this.consume().finally(() => { this.working = undefined; });
+    return this.working;
+  }
+
+  private async consume() {
+    let count = 0;
+    while (!this.closed && !this.options.paused && count < 30) {
+      const lease = await this.queue.claim(this.agent.name);
+      if (!lease || this.closed) break;
+      count++;
+      const controller = this.active = new AbortController();
+      const heartbeat = setInterval(() => {
+        void this.queue.heartbeat(lease).then(ok => { if (!ok) controller.abort(); }, () => controller.abort());
+      }, HEARTBEAT_MS).unref();
+      const timeout = setTimeout(() => controller.abort(), 10 * 60_000).unref();
+      try {
+        const result = await Promise.race([
+          this.agent.diagnose(lease.task, controller.signal),
+          new Promise<never>((_, reject) => controller.signal.addEventListener('abort', () => reject(new Error('stopped')), { once: true })),
+        ]);
+        if (!controller.signal.aborted) await this.queue.complete(lease, result);
+      } catch {
+        if (!this.closed) await this.queue.fail(lease);
+      } finally {
+        clearInterval(heartbeat);
+        clearTimeout(timeout);
+        this.active = undefined;
+      }
+    }
+    return count;
+  }
+
+  async close() {
+    this.closed = true;
+    clearTimeout(this.workerTimer);
+    clearTimeout(this.flushTimer);
+    this.active?.abort();
+    try {
+      await Promise.allSettled([this.working, this.flush()]);
+      if (this.pendingCount) console.warn('[healing] 关闭时仍有未写入的观测', this.pendingCount);
+    } finally { await this.store.close(); }
+  }
+}

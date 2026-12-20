@@ -13,6 +13,7 @@ describe('ScheduledJobService', () => {
   let stateService: StateService;
   let shell: MockShellExecutor;
   let service: ScheduledJobService;
+  const onFailure = vi.fn();
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-scheduled-job-'));
@@ -28,7 +29,9 @@ describe('ScheduledJobService', () => {
     };
     stateService.addProject(project);
     shell = new MockShellExecutor();
+    onFailure.mockReset();
     service = new ScheduledJobService({
+      onFailure,
       stateService,
       shell,
       config: { masterPort: 9900, repoRoot: tmpDir },
@@ -174,6 +177,7 @@ describe('ScheduledJobService', () => {
   });
 
   it('stops later actions when an earlier action fails', async () => {
+    onFailure.mockImplementationOnce(() => { throw new Error('collector unavailable'); });
     shell.addResponsePattern(/docker run[\s\S]*exit 7/, () => ({ stdout: '', stderr: 'pull failed\n', exitCode: 7 }));
     const job: ScheduledJob = service.normalizeJob({
       id: 'job_multi_fail',
@@ -197,6 +201,8 @@ describe('ScheduledJobService', () => {
 
     expect(run.status).toBe('failed');
     expect(run.error).toContain('拉取旧后台数据');
+    expect(onFailure).toHaveBeenCalledTimes(1);
+    expect(onFailure).toHaveBeenCalledWith(run);
     expect(shell.commands).toHaveLength(1);
     expect(run.log).not.toContain('清洗入库');
   });

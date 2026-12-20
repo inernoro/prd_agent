@@ -152,6 +152,13 @@ const RULES: FailureRule[] = [
   },
 ];
 
+/** Only the classifier's closed vocabulary can enter long-lived diagnostics. */
+export function deploymentDiagnosticCode(code?: string): string {
+  if (code && (RULES.some(rule => rule.code === code) || reasonsByCode.has(code) ||
+    ['cds.run.interrupted', 'cds.run.interrupted-by-restart', 'cds.intent.unrecoverable'].includes(code))) return code;
+  return 'deploy.unknown';
+}
+
 export function classifyDeploymentFailure(input: {
   message: string;
   phase: string;

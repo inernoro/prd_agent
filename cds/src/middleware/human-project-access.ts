@@ -34,6 +34,7 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
       || (method === 'GET' && path === '/api/access-requests' && req.query.queue === 'mine')
       || (method === 'GET' && path === '/api/cds-events' && req.query.scope === ACCOUNT_NOTIFICATION_SCOPE)
       || (method === 'POST' && path === '/api/client-performance')
+      || (method === 'POST' && !device && !quarantine && req.path === '/api/healing/observations')
       || (method === 'POST' && ['/api/auth/logout', '/api/logout', '/api/auth/change-password', '/api/auth/sso/logout'].includes(path))) {
       next(); return;
     }

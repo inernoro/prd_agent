@@ -1,4 +1,5 @@
 import { apiUrl } from '@/lib/api';
+import { observeBrowserFailure } from './healing-observations';
 
 let lastRenderErrorSignature = '';
 let lastRenderErrorAt = 0;
@@ -18,6 +19,7 @@ export function reportDashboardRenderError(error: unknown, componentStack?: stri
   if (signature === lastRenderErrorSignature && now - lastRenderErrorAt < 30_000) return;
   lastRenderErrorSignature = signature;
   lastRenderErrorAt = now;
+  observeBrowserFailure('render', error);
 
   const payload = {
     type: 'render-error',

@@ -56,6 +56,7 @@ export interface BeginDeploymentRunInput {
 }
 
 export interface DeploymentRunServiceOptions {
+  onFailure?: (run: DeploymentRun) => void;
   now?: () => Date;
   idFactory?: () => string;
   maxEvents?: number;
@@ -71,6 +72,7 @@ export interface DeploymentRunEventsAfter {
 }
 
 export class DeploymentRunService {
+  private readonly onFailure?: (run: DeploymentRun) => void;
   private readonly now: () => Date;
   private readonly idFactory: () => string;
   private readonly maxEvents: number;
@@ -86,6 +88,7 @@ export class DeploymentRunService {
     options: DeploymentRunServiceOptions = {},
   ) {
     this.now = options.now || (() => new Date());
+    this.onFailure = options.onFailure;
     this.idFactory = options.idFactory || (() => `dr_${crypto.randomBytes(12).toString('hex')}`);
     this.maxEvents = Math.max(1, options.maxEvents || 500);
     this.intentKeyDirectory = options.intentKeyDirectory;
@@ -407,6 +410,9 @@ export class DeploymentRunService {
       });
     });
     if (nextStatus === 'running') this.stateService.recordEnvironmentAuditEffect(updated);
+    if (nextStatus === 'failed') {
+      try { this.onFailure?.(updated); } catch { /* keep the original deployment outcome */ }
+    }
     this.emitBranchUpdate(updated);
     return updated;
   }

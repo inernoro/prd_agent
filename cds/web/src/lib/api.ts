@@ -10,6 +10,7 @@
  */
 
 import { consumeSse } from './sse';
+import { observeTransportFailure } from './healing-observations';
 import { acknowledgeChange, isConfirmedChange } from './navigationReceipt';
 
 export class ApiError extends Error {
@@ -228,7 +229,10 @@ async function fetchAndParse(
   init: RequestInit,
   headersReceived?: () => void,
 ): Promise<{ res: Response; parsed: unknown; requestId?: string }> {
-  const res = await fetch(url, init);
+  const res = await fetch(url, init).catch(error => {
+    if (!init.signal?.aborted) observeTransportFailure(url, error);
+    throw error;
+  });
   headersReceived?.();
   const text = await res.text();
   let parsed: unknown = text;
@@ -973,6 +977,7 @@ function throwApiError(
   parsed: unknown,
   requestId: string | undefined
 ): never {
+  if (res.status >= 500 && !requestId) observeTransportFailure(url);
   const details: string[] = [];
   if (typeof parsed === 'object' && parsed !== null) {
     const body = parsed as Record<string, unknown>;

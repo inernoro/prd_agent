@@ -4,8 +4,10 @@ import { App } from './App';
 import './index.css';
 import '../../src/shared/cds-dialog.css';
 import { CdsDialogProvider } from './components/ui/cds-dialog';
+import { installBrowserObservations } from './lib/healing-observations';
 
 const root = document.getElementById('root');
+installBrowserObservations();
 if (!root) throw new Error('CDS v2: #root element missing');
 
 ReactDOM.createRoot(root).render(

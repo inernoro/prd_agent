@@ -1,4 +1,5 @@
 import { ConsoleAuthContext, type ShellAuthStatus, type ShellUser } from '@/lib/consoleAuthContext';
+import { setHealingEndpoint } from '@/lib/healing-observations';
 export { ConsoleAuthContext } from '@/lib/consoleAuthContext';
 export type { ShellAuthStatus } from '@/lib/consoleAuthContext';
 import { AnchoredPopover, useAnchoredPosition } from '@/components/ui/anchored-popover';
@@ -461,11 +462,13 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
       .then((data) => {
         if (cancelled) return;
         if (data?.user || data?.enabled === false) rememberProjectActionsContour(canShowProjectActions(data));
+        setHealingEndpoint(data?.healingObservations ? apiUrl('/api/healing/observations') : null);
         setAuthStatus(data);
         setAuthPending(false);
       })
       .catch(() => {
         if (cancelled) return;
+        setHealingEndpoint(null);
         setAuthStatus(null);
         setAuthPending(false);
       })
