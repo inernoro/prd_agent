@@ -1,7 +1,98 @@
 import crypto from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { OffHostAuditLogSink, offHostAuditConfigFromEnv } from '../../src/services/offhost-audit-log.js';
-import type { ServerEventLogSink } from '../../src/services/server-event-log-store.js';
+import type { ServerEventLogSink, ServerEventRecord } from '../../src/services/server-event-log-store.js';
+import { createExternalResponseAudit } from '../../src/services/standby-response-audit.js';
+
+describe('预览登录按钮的只读检查', () => {
+  const probe = {
+    category: 'system', severity: 'info', source: 'preview-login', action: 'preview.binding.response',
+    projectId: 'app', details: { policy: 'preview-login', httpStatus: 200, localDecision: 'success', challengeVerified: true },
+  } as const;
+  function fixture() {
+    const rows = new Map<string, ServerEventRecord>();
+    const copies = {
+      stage: vi.fn(async (record: Omit<ServerEventRecord, '_id' | 'ts'>) => {
+        const row = { ...record, _id: 'test:01', ts: new Date('2026-01-12T00:00:00Z') };
+        rows.set(row._id, row);
+        return row;
+      }),
+      pending: vi.fn(async () => [...rows.values()]),
+      confirm: vi.fn(async (id: string) => { rows.delete(id); }),
+    };
+    const primary = { record: vi.fn(), recordImmediate: vi.fn(), previewCopies: copies, findRecent: vi.fn(copies.pending) };
+    const config = { endpoint: 'https://storage.invalid', bucket: 'audit', prefix: 'unused',
+      accessKeyId: 'access-id', secretAccessKey: 'secret-key' };
+    let put: Buffer;
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        put = Buffer.from(init.body as Buffer);
+        return new Response(null, { status: 200 });
+      }
+      return new Response(null, { headers: { 'content-length': String(put.length),
+        'x-amz-meta-sha256': crypto.createHash('sha256').update(put).digest('hex') } });
+    });
+    const open = () => new OffHostAuditLogSink({ primary, config, prefix: 'audit/events', fetchImpl });
+    return { open, primary, copies, fetchImpl, rows };
+  }
+
+  it('本地持久化和回读都完成后才可返回，异地上传仍在进行，直到校验成功才签收', async () => {
+    const { open, primary, copies, fetchImpl } = fixture();
+    const sink = open();
+    await sink.flush();
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const transport = fetchImpl.getMockImplementation()!;
+    fetchImpl.mockImplementationOnce(async (input, init) => { await wait; return transport(input, init); });
+    const audit = createExternalResponseAudit(sink, { projectId: 'app', remoteProjectId: 'branch', dryRun: false,
+      policy: 'preview-login', ...{ challengeVerified: true } }, { ...probe, message: '绑定查询' });
+    await audit.record({ peerId: 'branch', method: 'POST', url: 'https://app.invalid/status', durationMs: 40,
+      startedAt: new Date().toISOString(), timeoutMs: 2000, responseReceived: true, httpStatus: 200,
+      contentType: 'application/json', parseState: 'json', text: '{"state":"linked"}', json: { status: 'linked' },
+      secrets: [], localDecision: 'success' });
+    expect(copies.stage).toHaveBeenCalledOnce();
+    expect(primary.findRecent).toHaveBeenCalledOnce();
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(copies.confirm).not.toHaveBeenCalled();
+    release();
+    await sink.flush();
+    expect(fetchImpl.mock.calls.map(([, init]) => init?.method)).toEqual(['PUT', 'HEAD']);
+    expect(copies.confirm).toHaveBeenCalledWith('test:01');
+  });
+
+  it('校验失败留下持久记录，重启只补传同一份副本', async () => {
+    const { open, primary, copies, fetchImpl, rows } = fixture();
+    const sink = open();
+    await sink.flush();
+    fetchImpl.mockImplementationOnce(fetchImpl.getMockImplementation()!).mockResolvedValueOnce(new Response(null));
+    await sink.recordImmediate(probe);
+    await sink.flush();
+    expect(copies.confirm).not.toHaveBeenCalled();
+    expect(rows.size).toBe(1);
+    expect(primary.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'offhost.audit.write.failed' }));
+    await open().flush();
+    expect(fetchImpl.mock.calls[0][0]).toEqual(fetchImpl.mock.calls[2][0]);
+    expect(copies.stage).toHaveBeenCalledOnce();
+    expect(rows.size).toBe(0);
+  });
+
+  it('本地落库出错直接拒绝，错误响应、非预览和未核销请求仍同步校验副本', async () => {
+    const { open, primary, copies, fetchImpl } = fixture();
+    const sink = open();
+    await sink.flush();
+    copies.stage.mockRejectedValueOnce(new Error('unavailable'));
+    await expect(sink.recordImmediate(probe)).rejects.toThrow('unavailable');
+    expect(fetchImpl).not.toHaveBeenCalled();
+    for (const row of [{ ...probe, source: 'other' }, { ...probe, action: 'login.grant' },
+      { ...probe, details: { ...probe.details, challengeVerified: false } },
+      { ...probe, details: { ...probe.details, localDecision: 'retry' } }]) {
+      await sink.recordImmediate(row);
+    }
+    expect(primary.recordImmediate).toHaveBeenCalledTimes(4);
+    expect(fetchImpl).toHaveBeenCalledTimes(8);
+    expect(copies.stage).toHaveBeenCalledOnce();
+  });
+});
 
 describe('离机审计日志', () => {
   it('缺配置时明确禁用', () => {

@@ -10,6 +10,40 @@ import {
 import { runWithAgentOperationContext } from '../../src/services/agent-operation-context.js';
 
 describe('ServerEventLogStore query builder', () => {
+  it('预览登录的待传标记与脱敏记录同写，补传仅核对待确认事件', async () => {
+    const cursor = { sort: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), toArray: vi.fn().mockResolvedValue([]) };
+    const collection = { createIndex: vi.fn(), insertOne: vi.fn(), countDocuments: vi.fn().mockResolvedValue(0),
+      find: vi.fn().mockReturnValue(cursor), updateOne: vi.fn().mockResolvedValue({ matchedCount: 1 }) };
+    const connect = vi.spyOn(MongoClient.prototype, 'connect').mockResolvedValue({} as MongoClient);
+    const db = vi.spyOn(MongoClient.prototype, 'db').mockReturnValue({ collection: () => collection } as unknown as Db);
+    const close = vi.spyOn(MongoClient.prototype, 'close').mockResolvedValue();
+    const store = new ServerEventLogStore({ uri: 'mongodb://127.0.0.1:1' });
+    try {
+      expect(store.previewCopies).toBeUndefined();
+      await store.init();
+      const copies = store.previewCopies!;
+      const doc = await copies.stage({ category: 'system', severity: 'info', source: 'preview-login',
+        action: 'preview.binding.response', requestId: 'request-id', details: { cookie: 'sensitive', challengeVerified: true } });
+      expect(collection.insertOne).toHaveBeenCalledWith(doc, { writeConcern: { w: 'majority', j: true } });
+      expect(doc.details).toEqual({ cookie: '[redacted]', challengeVerified: true, copyPending: true });
+      await copies.pending();
+      const filter = { operationTrigger: 'preview-login', source: 'preview-login',
+        action: 'preview.binding.response', 'details.copyPending': true };
+      expect(collection.find).toHaveBeenCalledWith(filter);
+      expect(cursor.limit).toHaveBeenCalledWith(16);
+      await copies.confirm(doc._id);
+      expect(collection.updateOne).toHaveBeenCalledWith({ ...filter, _id: doc._id },
+        { $unset: { 'details.copyPending': '' }, $currentDate: { 'details.copyVerifiedAt': true } });
+      collection.updateOne.mockResolvedValueOnce({ matchedCount: 0 });
+      await expect(copies.confirm(doc._id)).rejects.toThrow('未匹配');
+    } finally {
+      await store.close();
+      connect.mockRestore();
+      db.mockRestore();
+      close.mockRestore();
+    }
+  });
+
   it('matches operationId in both new top-level field and legacy details.operationId', () => {
     expect(buildServerEventQuery({ operationId: 'op_123' })).toEqual({
       $or: [
