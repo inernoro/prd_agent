@@ -1088,6 +1088,7 @@ export async function testInfraAgentRuntimeProfile(id: string): Promise<ApiRespo
 }
 
 export interface ProjectDraft {
+  verifyPreview?: boolean;
   approvedPages?: { path: string; previewHtml: string }[] | null;
   executors?: ProjectExecutor[];
   executor?: ProjectExecutor | null;
@@ -1123,6 +1124,14 @@ export function recycleProject(id: string, revision: string) {
 export function checkProjectRecovery(id: string, revision: string, signal?: AbortSignal) {
   const url = api.infraAgentSessions.projectDraft(encodeURIComponent(id));
   return apiRequest<ProjectRecovery>(url + '/recycle/check', { method: 'POST', body: { revision }, timeoutMs: 25000, signal });
+}
+
+/** 核对原对话审批的提交。只读，不重试提交或部署。 */
+export function checkProjectPreview(id: string, commit: string, signal: AbortSignal) {
+  const url = api.infraAgentSessions.projectDraft(encodeURIComponent(id));
+  return apiRequest<{ commit: string; previewUrl?: string | null; unavailable?: boolean }>(
+    url + '/preview?commit=' + encodeURIComponent(commit), { method: 'GET', signal, timeoutMs: 11000 },
+  );
 }
 
 export function syncProjectDraftBase(id: string, revision: string) {

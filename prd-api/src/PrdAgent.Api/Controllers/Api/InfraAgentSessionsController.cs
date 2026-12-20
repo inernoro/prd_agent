@@ -1292,6 +1292,21 @@ public class InfraAgentSessionsController : ControllerBase
         }
     }
 
+    [HttpGet("{id}/project-draft/preview")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> CheckProjectPreview(string id, [FromQuery] string commit, CancellationToken ct)
+    {
+        try
+        {
+            var result = await _service.CheckProjectPreviewAsync(this.GetRequiredUserId(), id, commit, ct);
+            return Ok(ApiResponse<ProjectPreviewStatus>.Ok(result));
+        }
+        catch (InfraAgentSessionException ex)
+        {
+            return StatusCode(ex.HttpStatus, ApiResponse<object>.Fail(ex.ErrorCode, ex.Message));
+        }
+    }
+
     [HttpPost("{id}/project-draft/approve")]
     public Task<IActionResult> ApproveProjectDraft(string id, [FromBody] ProjectApproval approval, CancellationToken ct)
         => ReviewProject(id, approval, ct);

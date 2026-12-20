@@ -802,6 +802,13 @@
       },
       "purpose": "既有非模型出站集成/读取与网络工厂调用；新增或改变调用须重新审计，模型协议由统一出口拒绝"
     },
+    "prd-api/src/PrdAgent.Infrastructure/Services/InfraAgentSessions/InfraAgentSessionService.Preview.cs": {
+      "calls": {
+        "call:SendAsync:a3851ba27f5f964ceb55f063": 1,
+        "new:HttpClient:6d718488ac2d0d2ef0d901de": 1
+      },
+      "purpose": "仅对项目所有者已审批的单个静态网页做无凭据 GET 核对。站点取自原项目 HTTPS 配置，路径来自提交快照，禁止重定向，限制响应读取并审计摘要。无模型请求或计费。"
+    },
     "prd-api/src/PrdAgent.Infrastructure/Services/InfraAgentSessions/InfraAgentSessionService.Project.cs": {
       "calls": {
         "new:ProcessStartInfo:7f32383d46e787f70c9395ff": 1,

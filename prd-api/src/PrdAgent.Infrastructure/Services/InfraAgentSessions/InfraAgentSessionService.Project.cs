@@ -249,11 +249,13 @@ public partial class InfraAgentSessionService
         var restored = commit != null && draft.Files.Length == 0 && commit == s.ProjectCommit && draft.Base == commit;
         var revision = restored && s.ProjectRevision != null ? s.ProjectRevision : ReviewId(binding, draft);
         var pages = !dedicated || commit == null ? null : restored ? s.ProjectApprovedPages : ApprovedPages(draft);
+        // GitHub 确认提交时，CDS 可能仍在提供上一版。单页作品等线上内容核对成功后再给直达链接。
+        var verifyPreview = pages != null && ProjectPagePath(pages.Select(f => f.Path)) != null;
         return new(binding.Branch, draft.Base, revision,
             commit == null ? draft.Files.Select(f => ForReview(f.Path, f.Diff, f.Text)).ToArray() : [],
-            commit, commit != null ? preview : null, warning, executors, draft.Executor, draft.Model,
+            commit, commit != null && !verifyPreview ? preview : null, warning, executors, draft.Executor, draft.Model,
             draft.ExecutionId, draft.ExecutionStatus, draft.SdkVersion, draft.Container, draft.VolumeMounted,
-            canRecycle, recovering, commit == null && CanSyncBase(s, draft, revision), pages);
+            canRecycle, recovering, commit == null && CanSyncBase(s, draft, revision), pages, verifyPreview);
     }
 
     public async Task<ProjectDraftView?> ProjectDraftAsync(string userId, string id, ProjectApproval? approval, CancellationToken ct)

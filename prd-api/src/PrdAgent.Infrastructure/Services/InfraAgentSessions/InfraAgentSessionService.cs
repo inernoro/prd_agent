@@ -84,8 +84,10 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
         PrdAgent.Core.Interfaces.ITaskExecutionCoordinator? taskExecutions = null,
         IConfiguration? configuration = null,
         PrdAgent.Infrastructure.GitHub.GitHubUserConnectionService? gitHubConnections = null,
-        ITaskScopedRuntimeGrantIssuer? nativeGrants = null)
+        ITaskScopedRuntimeGrantIssuer? nativeGrants = null,
+        ISafeOutboundHttpHandlerFactory? previewHandlers = null)
     {
+        _previewHandlers = previewHandlers;
         _nativeGrants = nativeGrants;
         _gitHubConnections = gitHubConnections;
         _configuration = configuration;

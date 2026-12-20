@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ProjectStudio } from './ProjectStudio';
+import { ProjectPreviewLink } from './ProjectPreviewLink';
 import { Button } from '@/components/design/Button';
 import { ResponsiveDialog as Dialog } from '@/components/ui/ResponsiveDialog';
 import { MapSpinner } from '@/components/ui/VideoLoader';
@@ -233,9 +234,11 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
   );
   if (draft?.commit && !error) return render(<>
     {studio}
-    <span className="flex-1 whitespace-nowrap text-xs text-token-secondary">已提交 {draft.commit.slice(0, 8)}<span className="sr-only sm:not-sr-only"> · CDS 自动部署</span></span>
+    <span className="flex-1 whitespace-nowrap text-xs text-token-secondary">已提交 {draft.commit.slice(0, 8)}{!draft.verifyPreview && <span className="sr-only sm:not-sr-only"> · CDS 分支</span>}</span>
     {draft.warning && <span role="alert" className="text-xs">{draft.warning}</span>}
-    {draft.previewUrl && <a className="inline-flex min-h-11 items-center whitespace-nowrap text-sm underline md:min-h-0" target="_blank" rel="noopener noreferrer" href={draft.previewUrl}>打开在线预览</a>}
+    {draft.verifyPreview
+      ? <ProjectPreviewLink key={session.id + '/' + draft.commit} session={session} commit={draft.commit} refresh={() => setRefresh(n => n + 1)} />
+      : draft.previewUrl && <a className="inline-flex min-h-11 items-center whitespace-nowrap text-sm underline md:min-h-0" target="_blank" rel="noopener noreferrer" href={draft.previewUrl}>打开在线预览</a>}
     {draft.warning && reload}
   </>);
   if ((error && !open) || !draft || (!draft.files.length && !draft.recovering)) return render(<>{studio}{error && <div className="text-xs" role="alert">{error} {reload}</div>}</>);

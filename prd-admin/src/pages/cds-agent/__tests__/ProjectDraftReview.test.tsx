@@ -10,6 +10,8 @@ const inspect = vi.hoisted(() => vi.fn());
 const recycle = vi.hoisted(() => vi.fn());
 const checkRecovery = vi.hoisted(() => vi.fn());
 const sync = vi.hoisted(() => vi.fn());
+const projects = vi.hoisted(() => vi.fn());
+vi.mock('@/services/real/infraConnections', () => ({ listCodeProjects: projects }));
 vi.mock('@/services/real/apiClient', () => ({ apiRequest: sync }));
 vi.mock('@/stores/authStore', () => ({ useAuthStore: {} }));
 vi.mock('@/services/real/infraAgentSessions', async importOriginal => ({
@@ -41,6 +43,7 @@ beforeEach(() => {
   recycle.mockReset();
   checkRecovery.mockReset();
   sync.mockReset();
+  projects.mockReset().mockResolvedValue(ok({ items: [] }));
   inspect.mockReset().mockResolvedValue(ok({ item: draft }));
   host = document.createElement('div');
   root = createRoot(host);
@@ -144,6 +147,78 @@ it('正在修改时可看上一版，原审批失效，版本读取失败不会�
   expect(inspect.mock.calls.every(args => args.length === 1)).toBe(true);
 });
 
+const published = { ...draft, commit: 'a'.repeat(40), files: [], verifyPreview: true, previewUrl: 'https://old.example.org/' };
+const liveUrl = 'https://preview.example.org/ride.html';
+
+it('审批只提交一次，CDS 仍在显示旧首页时只给部署进度，核对到同一提交才可打开页面', async () => {
+  vi.useFakeTimers();
+  const project = { ...session, cdsProjectId: 'pool', gitRef: 'codex/test' };
+  projects.mockResolvedValue(ok({ items: [{ id: project.connectionId, projectId: 'pool', codeProjectId: 'app',
+    partner: 'cds', status: 'active', partnerBaseUrl: 'https://cds.example.org' }] }));
+  await render(false, project);
+  await click('查看改动');
+  inspect.mockResolvedValueOnce(ok({ item: published }));
+  sync.mockResolvedValueOnce(ok({ commit: published.commit, previewUrl: null }))
+    .mockResolvedValueOnce(ok({ commit: published.commit, previewUrl: liveUrl }));
+  await click('批准并提交');
+  expect(host.textContent).toContain('预览准备中');
+  expect(host.textContent).not.toContain('打开在线预览');
+  expect(host.querySelector('a')?.href).toBe('https://cds.example.org/branches/app?focusRef=codex%2Ftest');
+  expect(sync).toHaveBeenCalledWith(expect.stringContaining('/mine/project-draft/preview?commit=' + published.commit),
+    expect.objectContaining({ method: 'GET' }));
+  await act(async () => vi.advanceTimersByTimeAsync(10000));
+  expect(host.querySelector('a')?.href).toBe(liveUrl);
+  expect(host.textContent).toContain('打开在线预览');
+  expect(host.textContent).not.toContain('查看部署');
+  await act(async () => vi.advanceTimersByTimeAsync(60000));
+  expect(sync).toHaveBeenCalledTimes(2);
+  expect(inspect.mock.calls).toEqual([['mine'], ['mine', 'first']]);
+});
+
+it('改了提交或撤销授权后立即停止核对，不能显示旧链接', async () => {
+  vi.useFakeTimers();
+  inspect.mockResolvedValue(ok({ item: published }));
+  sync.mockResolvedValueOnce(ok({ commit: 'different', previewUrl: liveUrl }))
+    .mockResolvedValueOnce(fail('project_draft_forbidden', '内部诊断'));
+  await render();
+  expect(host.textContent).toContain('提交已变化');
+  await click('刷新草稿');
+  expect(host.textContent).toContain('授权已变更');
+  expect(host.querySelector('a')).toBeNull();
+  expect(projects).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(60000));
+  expect(sync).toHaveBeenCalledTimes(2);
+});
+
+it('网络超时后核对有上限，手动继续只读原提交', async () => {
+  vi.useFakeTimers();
+  inspect.mockResolvedValue(ok({ item: published }));
+  sync.mockRejectedValue(new Error('诊断信息'));
+  await render();
+  expect(host.textContent).toContain('暂时无法连接预览');
+  await act(async () => vi.advanceTimersByTimeAsync(900000));
+  expect(sync).toHaveBeenCalledTimes(29);
+  expect(host.querySelector('a')).toBeNull();
+  sync.mockResolvedValueOnce(ok({ commit: published.commit, previewUrl: liveUrl }));
+  await click('重新核对');
+  expect(host.querySelector('a')?.href).toBe(liveUrl);
+  expect(inspect.mock.calls).toEqual([['mine']]);
+});
+
+it('切换对话时撤销尚未返回的核对，迟到的地址不能覆盖新草稿', async () => {
+  vi.useFakeTimers();
+  inspect.mockResolvedValueOnce(ok({ item: published }));
+  let resolve!: (value: unknown) => void;
+  sync.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  await render();
+  const signal = sync.mock.calls[0][1].signal;
+  await render(false, { ...session, id: 'other' });
+  expect(signal.aborted).toBe(true);
+  await act(async () => { resolve(ok({ commit: published.commit, previewUrl: liveUrl })); });
+  expect(host.querySelector('a')).toBeNull();
+  expect(host.textContent).toContain('查看改动');
+});
+
 it('窄屏收起补充文字时仍可读出改动数量和预览分支，审批前不显示在线入口', async () => {
   await render();
   expect(find('查看改动')?.textContent).toBe('查看改动 · 1 个文件');
@@ -153,7 +228,7 @@ it('窄屏收起补充文字时仍可读出改动数量和预览分支，审批�
   const previewUrl = 'https://branch.example.com/ride.html';
   inspect.mockResolvedValueOnce(ok({ item: { ...draft, commit: '0123456789abcdef', previewUrl, files: [] } }));
   await click('批准并提交');
-  expect(host.textContent).toContain('已提交 01234567 · CDS 自动部署');
+  expect(host.textContent).toContain('已提交 01234567 · CDS 分支');
   expect(host.querySelector('a')?.getAttribute('href')).toBe(previewUrl);
   expect(host.querySelector('a')?.textContent).toBe('打开在线预览');
   expect(find('查看改动')).toBeUndefined();

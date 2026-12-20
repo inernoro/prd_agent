@@ -8,18 +8,20 @@ public sealed record ProjectApproval(string Revision);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ProjectBaseSync([property: JsonRequired] string Revision);
 public sealed record ProjectRecycleResult(string Previous, string Current, string Revision);
+public sealed record ProjectPreviewStatus(string Commit, string? PreviewUrl, bool Unavailable = false);
 public sealed record ProjectDraftView(string Branch, string Base, string Revision, ProjectFileChange[] Files,
     string? Commit, string? PreviewUrl, string? Warning,
     string[]? Executors = null, string? Executor = null, string? Model = null, string? ExecutionId = null,
     string? ExecutionStatus = null, string? SdkVersion = null, string? Container = null,
     bool VolumeMounted = false, bool CanRecycle = false, bool Recovering = false, bool CanSyncBase = false,
-    ProjectApprovedPage[]? ApprovedPages = null);
+    ProjectApprovedPage[]? ApprovedPages = null, bool VerifyPreview = false);
 
 public interface IInfraAgentSessionService
 {
     Task SetProjectPoolAccessAsync(string userId, string id, string? key, CancellationToken ct);
     Task<ProjectDraftView> SyncProjectBaseAsync(string userId, string id, ProjectBaseSync request, CancellationToken ct);
     Task<ProjectRecycleResult?> RecycleProjectAsync(string userId, string id, ProjectApproval request, CancellationToken ct, bool checkOnly = false);
+    Task<ProjectPreviewStatus> CheckProjectPreviewAsync(string userId, string id, string commit, CancellationToken ct);
     Task<ProjectDraftView?> ProjectDraftAsync(string userId, string id, ProjectApproval? approval, CancellationToken ct);
 
     Task<List<InfraAgentSessionView>> ListAsync(string userId, int limit, CancellationToken ct);

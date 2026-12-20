@@ -105,6 +105,59 @@ public class InfraAgentSessionsControllerTests
     }
 
     [Fact]
+    public async Task PreviewCheckOnlyReadsApprovedCommitOfAuthenticatedOwner()
+    {
+        var service = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        var commit = new string('a', 40);
+        service.Setup(x => x.CheckProjectPreviewAsync("owner", "session", commit, CancellationToken.None))
+            .ReturnsAsync(new ProjectPreviewStatus(commit, null));
+        var result = await BuildController(service.Object, "owner").CheckProjectPreview("session", commit, CancellationToken.None);
+        result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<ApiResponse<ProjectPreviewStatus>>().Data!.PreviewUrl.ShouldBeNull();
+        service.Verify(x => x.CheckProjectPreviewAsync("owner", "session", commit, CancellationToken.None), Times.Once);
+        service.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public void PreviewCheckRejectsStaleCommitMismatchedPageAndSharedConnection()
+    {
+        var commit = new string('b', 40);
+        var page = new ProjectApprovedPage("prd-admin/public/ride.html", "<p>沿河线</p>");
+        var s = new InfraAgentSession { ClientApp = "map-cloud-app", ConnectionId = "project-own", CdsSessionId = "cds",
+            ProjectCommit = commit, ProjectPreviewPath = "ride.html", ProjectApprovedPages = [page] };
+        InfraAgentSessionService.CheckedPage(s, commit).ShouldBe(page);
+        Should.Throw<InfraAgentSessionException>(() => InfraAgentSessionService.CheckedPage(s, new string('c', 40))).HttpStatus.ShouldBe(409);
+        s.ProjectPreviewPath = "another.html";
+        Should.Throw<InfraAgentSessionException>(() => InfraAgentSessionService.CheckedPage(s, commit)).HttpStatus.ShouldBe(409);
+        s.ProjectPreviewPath = "ride.html";
+        s.ProjectApprovedPages = [page, new ProjectApprovedPage("prd-admin/public/another.html", "other")];
+        Should.Throw<InfraAgentSessionException>(() => InfraAgentSessionService.CheckedPage(s, commit)).HttpStatus.ShouldBe(409);
+        s.ProjectApprovedPages = [page];
+        s.ConnectionId = "shared";
+        Should.Throw<InfraAgentSessionException>(() => InfraAgentSessionService.CheckedPage(s, commit)).HttpStatus.ShouldBe(403);
+    }
+
+    [Theory]
+    [InlineData(200, "text/html", "骑行练习", true)]
+    [InlineData(200, "text/html", "MAP 首页", false)]
+    [InlineData(200, "text/html", "骑行练习旧版", false)]
+    [InlineData(200, "text/html", "骑行", false)]
+    [InlineData(200, "text/plain", "骑行练习", false)]
+    [InlineData(302, "text/html", "骑行练习", false)]
+    [InlineData(404, "text/html", "骑行练习", false)]
+    public async Task PreviewCheckRequiresExactLiveHtmlAndBoundsTheResponse(int status, string mediaType, string html, bool matched)
+    {
+        var expected = System.Text.Encoding.UTF8.GetBytes("骑行练习");
+        using var response = new HttpResponseMessage((System.Net.HttpStatusCode)status)
+        {
+            Content = new StringContent(html, System.Text.Encoding.UTF8, mediaType)
+        };
+        var evidence = await InfraAgentSessionService.ComparePreviewAsync(response, expected, CancellationToken.None);
+        evidence.Matched.ShouldBe(matched);
+        evidence.Bytes.ShouldBeLessThanOrEqualTo(expected.Length + 1);
+        evidence.Truncated.ShouldBe(System.Text.Encoding.UTF8.GetByteCount(html) > expected.Length);
+    }
+
+    [Fact]
     public async Task SyncBaseReturnsTheCheckedDraftWithoutCallingApproval()
     {
         var service = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
