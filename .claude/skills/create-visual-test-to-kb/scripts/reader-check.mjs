@@ -66,6 +66,7 @@ async function checkSlides(timeout) {
   const start = Number(document.querySelector('.lb-count').textContent.split('/')[0]) - 1;
   if (!plates.length || !Number.isInteger(start) || start < 0) throw new Error('找不到大图顺序');
   let minSide = Infinity;
+  let portrait = 0;
   for (let i = 0; i < plates.length; i++) {
     const n = (start + i) % plates.length;
     let timer;
@@ -92,11 +93,12 @@ async function checkSlides(timeout) {
         || box.width + 1 < picture.naturalWidth * available * 0.9) {
       throw new Error('图 ' + (n + 1) + ' 翻页、大图尺寸或按钮异常 ' + Math.round(box.width) + '×' + Math.round(box.height));
     }
+    if (!portrait && picture.naturalHeight > picture.naturalWidth) portrait = n + 1;
     minSide = Math.min(minSide, box.width, box.height);
     next.click();
   }
   await picture.decode();
-  return { checked: plates.length, minSide: Math.round(minSide) };
+  return { checked: plates.length, minSide: Math.round(minSide), portrait };
 }
 
 export async function auditReader(page, timeout) {
@@ -175,7 +177,23 @@ export async function auditReader(page, timeout) {
           if (await large.getAttribute('aria-pressed') !== 'false') throw new Error('翻页时没有恢复适应窗口');
         }
         await frame.locator('.lb-bar [data-lb-close]').click({ timeout });
-        if (first) await frame.locator('[data-vw-mode="video"]').click({ timeout });
+        if (first) {
+          // 大图与内嵌图是两套布局。即使首张是横图，也要从一张竖图切回实录。
+          if (row.slides.portrait) {
+            const portrait = frame.locator('.evidence-nav [data-stage-link]').nth(row.slides.portrait - 1);
+            await portrait.evaluate(link => link.click());
+          }
+          await image.evaluate(async el => {
+            await el.decode();
+            const box = el.getBoundingClientRect();
+            const stage = el.closest('.vw-stage').getBoundingClientRect();
+            if (box.width < 1 || box.height < 1 || box.top < stage.top - 1 || box.bottom > stage.bottom + 1
+                || box.left < stage.left - 1 || box.right > stage.right + 1) {
+              throw new Error('内嵌截图越界，可能遮挡标签或图注');
+            }
+          });
+          await frame.locator('[data-vw-mode="video"]').click({ timeout });
+        }
         await frame.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
       }
       console.log('  阅读器实测 ' + JSON.stringify(row));

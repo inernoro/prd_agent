@@ -7,6 +7,6 @@ export function prepareReportHtml(raw: string, readerCss: string): string {
   const head = raw.slice(0, end);
   if (!head.includes(template) || head.includes('<style data-reader-compat>')) return raw;
   // 只回补明确识别的旧版本。未知排版可能有不同的控件结构。
-  if (head.includes('name="map-acceptance-reader"') && !head.includes('<meta name="map-acceptance-reader" content="2"/>')) return raw;
+  if (head.includes('name="map-acceptance-reader"') && !/<meta name="map-acceptance-reader" content="[23]"\/>/.test(head)) return raw;
   return head + '<style data-reader-compat>' + readerCss + '</style>' + raw.slice(end);
 }

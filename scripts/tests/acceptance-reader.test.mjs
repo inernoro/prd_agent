@@ -16,7 +16,10 @@ video = subprocess.check_output([
     "-c:v", "libx264", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "-"
 ])
 shots, sources, evidence = [], {}, []
-for n, (w,h) in enumerate(((1220,768), (375,812)), 1):
+sizes = [(1220,768), (375,812)]
+if sys.argv[1] == "mobile":
+    sizes.reverse()
+for n, (w,h) in enumerate(sizes, 1):
     name = f"0{n}-open"
     cap = "查看这条证据，核对修改前后的两处文字。" * 16
     src = f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><rect width="100%" height="100%" fill="green"/></svg>'
@@ -50,6 +53,7 @@ try {
     for (const row of rows) {
       if (row.width < 500) {
         assert.equal(row.slides.checked, 2);
+        assert.equal(row.slides.portrait, device === 'mobile' ? 1 : 2);
         assert.ok(row.slides.minSide > 150);
       }
       if (device === 'desktop') assert.ok(row.footage.paintedWidth >= (row.width < 500 ? 340 : 700));

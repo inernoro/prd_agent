@@ -325,6 +325,64 @@ it('修改时收起开场和追问操作，保留历史及提问草稿，退出�
   } finally { dispose(); }
 });
 
+it.each([
+  { width: 1366, coarse: false, focus: true },
+  { width: 375, coarse: true, focus: false },
+  { width: 1024, coarse: true, focus: false },
+])('宽度 $width 下退出微替换，保留问题选区和滚动，触屏不弹键盘', async ({ width, coarse, focus }) => {
+  const { root, input, button, dispose } = editor();
+  vi.stubGlobal('innerWidth', width);
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: coarse && query === '(pointer: coarse)', addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  }));
+  const draft = '第一个问题先别发。\n'.repeat(12);
+  const load = async () => ({ fragments: [{ offset: 0, text: '原句' }], apply: vi.fn() });
+  try {
+    await act(async () => root.render(<ContextAsk title="示例" draft={draft} onDraft={vi.fn()}
+      edit={{ sourceKey: 'page', canGenerate: true, load }} isBusy={false} onPick={vi.fn()}
+      messages={[]} placeholder="提问" openingQuestions={[]} refusal={null}
+      onLogin={vi.fn()} onRetry={vi.fn()} onCancel={vi.fn()} phaseMessage="" elapsedSeconds={0} />));
+    for (const top of [64, 29]) {
+      const el = input();
+      el.focus();
+      el.setSelectionRange(top, top + 4, 'backward');
+      el.scrollTop = top;
+      await act(async () => button('微替换').click());
+      expect(el.isConnected).toBe(false);
+      act(() => button('退出微替换').click());
+      const restored = input();
+      expect(restored.value).toBe(draft);
+      expect([restored.selectionStart, restored.selectionEnd, restored.selectionDirection, restored.scrollTop])
+        .toEqual([top, top + 4, 'backward', top]);
+      expect(document.activeElement === restored).toBe(focus);
+    }
+  } finally { dispose(); }
+});
+
+it.each(['换文档', '草稿更新'])('微替换中%s，不把旧问题的滚动和选区套过来', async change => {
+  const { root, input, button, dispose } = editor();
+  const load = async () => ({ fragments: [{ offset: 0, text: '原句' }], apply: vi.fn() });
+  const render = (sourceKey: string, draft: string) => act(async () => root.render(<ContextAsk
+    title="示例" draft={draft} onDraft={vi.fn()} placeholder="提问"
+    edit={{ sourceKey, canGenerate: true, load }} isBusy={false} onPick={vi.fn()}
+    messages={[]} openingQuestions={[]} refusal={null} onLogin={vi.fn()} onRetry={vi.fn()} onCancel={vi.fn()}
+    phaseMessage="" elapsedSeconds={0} />));
+  try {
+    await render('a', '换页前的提问');
+    input().setSelectionRange(1, 3);
+    input().scrollTop = 82;
+    await act(async () => button('微替换').click());
+    if (change === '换文档') await render('b', '换页前的提问');
+    else {
+      await render('a', '另一段新草稿');
+      act(() => button('退出微替换').click());
+    }
+    expect(input().value).toBe(change === '换文档' ? '换页前的提问' : '另一段新草稿');
+    expect(input().scrollTop).toBe(0);
+    expect(input().selectionStart).toBe(input().selectionEnd);
+  } finally { dispose(); }
+});
+
 it('隐藏提示保留连续撤回，失败后不丢步骤，下一步只使用刚确认的版本', async () => {
   const { root, el, type, button, dispose } = editor();
   let version = 'v1';

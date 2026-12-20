@@ -15,6 +15,9 @@
   .vw-video-shell.is-pinned .vw-stage-deck,
   .vw-video-shell.is-pinned .vw-vmedia,
   .vw-video-shell.is-pinned .vw-vmedia video { height:clamp(152px,24dvh,238px); max-height:none }
+  /* 竖图按剩余高度适配。图片上的透明区域也接收点击，不能压在视频标签或图注上。 */
+  .vw-image-layer .vw-stage { grid-template:minmax(0,1fr) / minmax(0,1fr); overflow:hidden }
+  .vw-image-layer .vw-stage img { min-width:0; height:100%; max-height:100%; object-fit:contain }
   .viewer.has-video .vw-image-layer .vw-bar { min-width:0; max-height:42%; overflow:auto }
   .viewer.has-video .vw-image-layer .vw-cap { overflow-wrap:anywhere; line-height:1.45 }
   .vw-video-shell.is-pinned .vw-vnote { display:none }

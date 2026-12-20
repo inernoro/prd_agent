@@ -3716,7 +3716,7 @@ def build_interactive_html(
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <meta name="map-acceptance-template" content="interactive-html-v2"/>
-<meta name="map-acceptance-reader" content="3"/>
+<meta name="map-acceptance-reader" content="4"/>
 <title>{html.escape(title)}</title>
 <style>{_REPORT_CSS}
 {ledger_css}
