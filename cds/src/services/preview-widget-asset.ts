@@ -55,7 +55,7 @@ export function servePreviewWidgetAsset(req: IncomingMessage, res: ServerRespons
 }
 
 export function previewLoginDocument(req: IncomingMessage): boolean {
-  return req.method === 'GET' && /^\/login\/?(?:\?returnUrl=[^&#]*)?$/.test(req.url || '')
+  return req.method === 'GET' && req.headers['save-data'] !== 'on' && /^\/login\/?(?:\?returnUrl=[^&#]*)?$/.test(req.url || '')
     && (!req.headers['sec-fetch-dest'] || req.headers['sec-fetch-dest'] === 'document');
 }
 
@@ -75,15 +75,17 @@ export function buildPreviewWidgetTag(
   const name = branchName.replace(/['"<>&]/g, '');
   const safeSha = sha.replace(/[^a-fA-F0-9]/g, '').slice(0, 40);
   const safeMode = mode.replace(/[^一-龥A-Za-z]/g, '').slice(0, 8);
+  const issuer = !hosted && loginIssuer && /^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(loginIssuer) ? loginIssuer : '';
   const attributes = [
     'data-cds-widget', 'data-branch-id="' + id + '"', 'data-branch-name="' + name + '"',
     ...(safeSha ? ['data-sha="' + safeSha + '"'] : []), ...(safeMode ? ['data-mode="' + safeMode + '"'] : []),
     ...(hosted ? ['data-hosted'] : []), ...(process.env.CDS_BRIDGE_ENABLED === '1' ? ['data-bridge'] : []),
-    ...(!hosted && loginIssuer && /^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(loginIssuer)
-      ? ['data-cds-login-issuer="' + loginIssuer + '"'] : []),
+    ...(issuer ? ['data-cds-login-issuer="' + issuer + '"', 'fetchpriority="high"'] : []),
   ];
   // This tag is inserted at the end of the body. The login-only check can
   // start as soon as the widget arrives, without queueing behind app modules.
-  const scheduling = attributes.some(attr => attr.startsWith('data-cds-login-issuer=')) ? 'async' : 'defer';
-  return '<script ' + scheduling + ' ' + attributes.join(' ') + ' src="' + assetPath + '"></script>';
+  // Open the issuer connection while the public script loads. Never preload
+  // the authenticated response, which must remain no-store and redirect:error.
+  const hint = issuer ? '<link rel="preconnect" crossorigin="use-credentials" href="' + issuer + '">' : '';
+  return hint + '<script ' + (issuer ? 'async' : 'defer') + ' ' + attributes.join(' ') + ' src="' + assetPath + '"></script>';
 }

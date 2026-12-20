@@ -77,8 +77,15 @@ describe('CDS hosted SSO', () => {
     const api: RouteRecord = { _id: 'api', host, branchId: branch.id, profileId: 'api',
       upstreamPort: 21000, pathPrefix: '/api/', weight: 100, healthState: 'running' };
     const routes = [api];
-    const sso = new HostedSso(authority, state, auth, () => routes, undefined, 'shared.test');
+    const lookup = vi.fn((requestedHost?: string) => requestedHost === host ? routes : []);
+    const sso = new HostedSso(authority, state, auth, lookup, undefined, 'shared.test');
+    const list = vi.spyOn(state, 'getAllBranches');
+    const profiles = vi.spyOn(state, 'getEffectiveProfilesForBranch');
     const site = sso.site(branch.id)!;
+    expect(site?.id).toBe(branch.id);
+    expect(lookup).toHaveBeenCalledWith(host);
+    expect(list).not.toHaveBeenCalled();
+    expect(profiles).not.toHaveBeenCalled();
     type Event = import('../../src/services/server-event-log-store.js').ServerEventRecord;
     const saved: Event[] = [];
     const sink = { record: vi.fn(), recordImmediate: async (record: Partial<Event>) => { saved.unshift(record as Event); },
@@ -149,10 +156,17 @@ describe('CDS hosted SSO', () => {
     expect(eligible('/login?cdsSso=unbound')).toBe(false);
     expect(eligible('/login?returnUrl=/&code=callback')).toBe(false);
     expect(eligible('/login', 'iframe')).toBe(false);
+    expect(previewLoginDocument({ url: '/login', method: 'GET', headers: { 'save-data': 'on' } } as IncomingMessage)).toBe(false);
     expect(eligible('/profile')).toBe(false);
     const tag = (issuer: string, hosted = false) => buildPreviewWidgetTag('', {}, 'b', 'main', '', '', hosted, issuer);
     expect(tag(authority.origin)).toContain('data-cds-login-issuer="https://cds.shared.test"');
     expect(tag(authority.origin)).toContain('<script async ');
+    expect(tag(authority.origin)).toContain('<link rel="preconnect" crossorigin="use-credentials" href="https://cds.shared.test">');
+    expect(tag(authority.origin)).toContain('fetchpriority="high"');
+    expect(tag(authority.origin)).not.toContain('panel/session');
+    for (const untouched of [tag(''), tag(authority.origin, true), tag('https://host.invalid/" onload="')]) {
+      expect(untouched).not.toMatch(/preconnect|fetchpriority|login-issuer/);
+    }
     expect(tag('')).toContain('<script defer ');
     expect(tag(authority.origin, true)).not.toContain('data-cds-login-issuer');
     expect(tag('https://host.invalid/" onload="')).not.toContain('data-cds-login-issuer');
