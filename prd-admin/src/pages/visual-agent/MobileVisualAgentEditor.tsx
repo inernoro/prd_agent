@@ -630,8 +630,8 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; tr
       if (!file) return;
       const selection = newKey();
       fileSelection.current = selection;
+      // 新文件通过校验且保存成功后才替换当前参考图。
       setUploadingRef(true);
-      setRefImage(null);
       try {
         const prepared = await prepareVisualUpload(file);
         if (selection !== fileSelection.current) return;
@@ -867,7 +867,9 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; tr
         <ImageGenerationCancelActions key={workspaceId} items={cards} />
         {refImage ? (
           <div className="flex items-center gap-2 px-2 py-1.5 rounded-xl" style={{ background: 'rgba(255,255,255,0.06)' }}>
-            <img src={assets.find(a => a.id === refImage.assetId)?.canvasPreviewUrl || refImage.url} alt="参考图" className="h-9 w-9 rounded-lg object-cover" />
+            <img src={assets.find(a => a.id === refImage.assetId)?.canvasPreviewUrl || refImage.url} onError={e => {
+              if (e.currentTarget.getAttribute('src') !== refImage.url) e.currentTarget.src = refImage.url;
+            }} alt="参考图" className="h-9 w-9 rounded-lg object-cover" />
             <div className="flex-1 min-w-0 text-[12px] truncate" style={{ color: 'rgba(255,255,255,0.65)' }}>
               参考图 · {refImage.label}
             </div>
@@ -875,7 +877,11 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; tr
               type="button"
               className="h-7 w-7 inline-flex items-center justify-center rounded-lg active:opacity-70"
               style={{ color: 'rgba(255,255,255,0.6)' }}
-              onClick={() => setRefImage(null)}
+              onClick={() => {
+                fileSelection.current = null;
+                setUploadingRef(false);
+                setRefImage(null);
+              }}
               aria-label="移除参考图"
             >
               <X size={14} />

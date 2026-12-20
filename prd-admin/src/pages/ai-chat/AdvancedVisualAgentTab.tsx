@@ -117,7 +117,10 @@ import { moveUp, moveDown, bringToFront, sendToBack } from '@/lib/canvasLayerUti
 import {
   assignMissingRefIds,
   canvasToPersistedV1,
+  confirmCanvasUploads,
   getMaxRefId,
+  pendingCanvasUploadIds,
+  recordCanvasUpload,
   persistedV1ToCanvas,
   PERSIST_SCHEMA_VERSION,
   type PersistedCanvasStateV1,
@@ -1312,6 +1315,13 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
     canvasRef.current = next;
     setCanvas(prev => prev === before ? next : update(prev));
   }, []);
+  const onCanvasImageError = (item: CanvasImageItem) => {
+    setCanvas(prev => prev.map(x => {
+      if (x.key !== item.key || x.src !== item.src || x.canvasPreviewUrl !== item.canvasPreviewUrl) return x;
+      if (x.canvasPreviewUrl) return { ...x, canvasPreviewUrl: undefined };
+      return { ...x, status: 'error', errorMessage: x.errorMessage || '图片不可用（可能已删除或地址失效）' };
+    }));
+  };
   const semanticLayerFrames = useMemo(() => collectSemanticLayerFrames(canvas), [canvas]);
 
   // 图片选项（用于 @ 下拉菜单）
@@ -3511,11 +3521,47 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
         }
       };
 
+      const fromAsset = (a: ImageAsset): CanvasImageItem => ({
+        key: a.id,
+        assetId: a.id,
+        sha256: a.sha256,
+        createdAt: Number.isFinite(Date.parse(a.createdAt)) ? Date.parse(a.createdAt) : Date.now(),
+        prompt: a.prompt ?? '',
+        src: a.url || '',
+        canvasPreviewUrl: a.canvasPreviewUrl || undefined,
+        status: 'done' as const,
+        kind: 'image' as const,
+        syncStatus: 'synced' as const,
+        syncError: null,
+        w: typeof a.width === 'number' && a.width > 0 ? a.width : undefined,
+        h: typeof a.height === 'number' && a.height > 0 ? a.height : undefined,
+        naturalW: typeof a.width === 'number' && a.width > 0 ? a.width : undefined,
+        naturalH: typeof a.height === 'number' && a.height > 0 ? a.height : undefined,
+      });
+
+      const appendAsset = (items: CanvasImageItem[], asset: ImageAsset) => {
+        const item = fromAsset(asset);
+        const rects = occupiedRects(items);
+        const anchor = rects.at(-1);
+        const aligned = anchor && findAlignedFreeTopLeft(rects, item.w ?? FALLBACK_ITEM_SIZE, item.h ?? FALLBACK_ITEM_SIZE, anchor);
+        const pos = aligned ?? { x: Math.max(0, ...rects.map(r => r.x + r.w + 24)), y: anchor?.y ?? 0 };
+        items.push({ ...item, ...pos });
+      };
+
       const canvasObj: VisualAgentCanvas | null = detail.data.canvas ?? null;
       if (canvasObj && String(canvasObj.payloadJson ?? '').trim()) {
         const parsed = safeJsonParse<PersistedCanvasStateV1>(String(canvasObj.payloadJson ?? ''));
         if (parsed && parsed.schemaVersion === 1 && Array.isArray(parsed.elements)) {
           const restored = persistedV1ToCanvas(parsed, assetsList);
+          confirmCanvasUploads(workspaceId, restored.canvas);
+          // 仅补回上次中断时已经上传、但尚未出现在服务器快照里的原件。
+          const pendingIds = pendingCanvasUploadIds(workspaceId);
+          for (const id of pendingIds) {
+            if (restored.canvas.length >= 60) break;
+            const asset = assetsList.find(a => a.id === id);
+            if (!asset?.url) continue;
+            appendAsset(restored.canvas, asset);
+          }
           // 为没有 refId 的图片分配新的 refId（老数据迁移）
           const refIdChanged = assignMissingRefIds(restored.canvas);
           applyCanvasFocus(restored.canvas);
@@ -3555,34 +3601,14 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
         pushMsg('Assistant', '检测到画布数据格式异常，已回退到资产列表并重新建立画布。');
       }
 
-      const fallbackItems: CanvasImageItem[] = (assetsList ?? [])
-        .map((a) => ({
-          key: a.id,
-          assetId: a.id,
-          sha256: a.sha256,
-          createdAt: Number.isFinite(Date.parse(a.createdAt)) ? Date.parse(a.createdAt) : Date.now(),
-          prompt: a.prompt ?? '',
-          src: a.url || '',
-          canvasPreviewUrl: a.canvasPreviewUrl || undefined,
-          status: 'done' as const,
-          kind: 'image' as const,
-          syncStatus: 'synced' as const,
-          syncError: null,
-          w: typeof a.width === 'number' && a.width > 0 ? a.width : undefined,
-          h: typeof a.height === 'number' && a.height > 0 ? a.height : undefined,
-          naturalW: typeof a.width === 'number' && a.width > 0 ? a.width : undefined,
-          naturalH: typeof a.height === 'number' && a.height > 0 ? a.height : undefined,
-        }))
-        .filter((x) => !!x.src)
-        .slice(0, 60);
-
+      const fallbackItems: CanvasImageItem[] = [];
+      for (const asset of assetsList.filter(a => a.url).slice(0, 60)) appendAsset(fallbackItems, asset);
+      assignMissingRefIds(fallbackItems);
       applyCanvasFocus(fallbackItems);
+      // 资产列表本身可以重建此快照。首次编辑再保存，避免启动时的写入晚于生成占位。
       const built = canvasToPersistedV1(fallbackItems);
       const json = JSON.stringify(built.state);
       lastSavedJsonRef.current = json;
-      // 空白新项目稍后才收到参考图，避免迟到的空快照覆盖它。
-      if (!fallbackItems.length) return;
-      void saveVisualAgentWorkspaceCanvas({ id: workspaceId, schemaVersion: PERSIST_SCHEMA_VERSION, payloadJson: json, idempotencyKey: `boot_${Date.now()}` });
     })()
       .catch((e) => {
         if (cancelled || workspaceIdRef.current !== workspaceId) return;
@@ -3747,7 +3773,8 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
     const runSave = () => {
       canvasSaveTimerRef.current = null;
       if (!canEditCanvas()) return;
-      const built = canvasToPersistedV1(canvasRef.current ?? []);
+      const snapshot = canvasRef.current ?? [];
+      const built = canvasToPersistedV1(snapshot);
       const json = JSON.stringify(built.state);
       if (json === lastSavedJsonRef.current) return;
 
@@ -3781,7 +3808,9 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
         schemaVersion: PERSIST_SCHEMA_VERSION,
         payloadJson: json,
         idempotencyKey: `autosave_${Math.floor(now / 1000)}`,
-      });
+      }).then(result => {
+        if (result.success) confirmCanvasUploads(workspaceId, snapshot);
+      }).catch(() => { /* 下次打开画板时仍可恢复尚未确认的原件 */ });
     };
 
     canvasSaveTimerRef.current = window.setTimeout(runSave, CANVAS_SAVE_DEBOUNCE_MS);
@@ -5625,14 +5654,15 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
     if (!initialPrompt?.text) return;
     if (initialPromptHandledRef.current) return;
     if (!workspace) return;
-    if (modelsLoading) return;
-    if (!canEditCanvas()) return;
+    if (modelsLoading || uploadingReference || !canEditCanvas()) return;
 
-    // 等画布和输入框挂载。只有真正执行时才消费，依赖变化导致的取消不能丢掉这次提交。
-    const frame = requestAnimationFrame(() => {
+    // 正常上传由进度更新取消本帧，队列清空后重试。刚拖入还没渲染进度时也不能抢跑。
+    let frame = requestAnimationFrame(function submitWhenIdle() {
       if (!canEditCanvas() || initialPromptHandledRef.current) return;
-      initialPromptHandledRef.current = true;
-      transfer?.consume();
+      if (pendingUploads.current > 0) {
+        frame = requestAnimationFrame(submitWhenIdle);
+        return;
+      }
       const inline = initialPrompt.inlineImage;
       // 这一拍刚加进画布 / 刚选中的东西。setCanvas 与 setSelectedKeys 都要到下一次渲染
       // 才生效，所以必须原样递给 sendText，否则解析器在旧画布里找不到它。
@@ -5726,10 +5756,19 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
         inlineImage: inline,
         extraCanvas: pendingItem ? [pendingItem] : undefined,
         selectedKeysOverride: pendingKey ? [pendingKey] : undefined,
+      }).then(accepted => {
+        if (!accepted) {
+          setInitialPrompt(null);
+          richComposerRef.current?.insertText(initialPrompt.text);
+          if (initialPrompt.size) setComposerSize(initialPrompt.size);
+          return;
+        }
+        initialPromptHandledRef.current = true;
+        transfer?.consume();
       });
     });
     return () => cancelAnimationFrame(frame);
-  }, [initialPrompt, workspace, modelsLoading, workspaceReady, canEditCanvas, transfer, updateCanvasForSend]);
+  }, [initialPrompt, workspace, modelsLoading, uploadingReference, workspaceReady, canEditCanvas, transfer, updateCanvasForSend]);
 
   const insertAtCursor = (text: string) => {
     const ta = inputRef.current;
@@ -5987,6 +6026,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
           const prepared = await prepareVisualUpload(file);
           if (!canEditCanvas()) return;
           const asset = requireVisualAsset(await uploadVisualAgentWorkspaceAsset({ id: workspaceId, ...prepared }));
+          recordCanvasUpload(workspaceId, asset.id);
           added.push({
             key: `upload_${asset.id}`, assetId: asset.id, sha256: asset.sha256, createdAt: Date.now(),
             prompt: prepared.prompt, src: asset.url, canvasPreviewUrl: asset.canvasPreviewUrl || undefined,
@@ -7187,6 +7227,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
                               alt={cleanDisplayTitle(it.prompt, 300) || '画板图片'}
                               className="w-full h-full block"
                               style={{ objectFit: 'contain', borderRadius: 14 }}
+                              onError={() => onCanvasImageError(it)}
                               onLoad={(e) => {
                                 const img = e.currentTarget;
                                 const nw = (it.canvasPreviewUrl && it.naturalW) || img.naturalWidth || 0;
@@ -7367,19 +7408,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
                                   })
                                 );
                               }}
-                              onError={() => {
-                                if (it.canvasPreviewUrl) {
-                                  setCanvas(prev => prev.map(x => x.key === it.key ? { ...x, canvasPreviewUrl: undefined } : x));
-                                  return;
-                                }
-                                setCanvas((prev) =>
-                                  prev.map((x) =>
-                                    x.key === it.key
-                                      ? { ...x, status: 'error', errorMessage: x.errorMessage || '图片不可用（可能已删除或地址失效）' }
-                                      : x
-                                  )
-                                );
-                              }}
+                              onError={() => onCanvasImageError(it)}
                             />
                           </div>
                         )}

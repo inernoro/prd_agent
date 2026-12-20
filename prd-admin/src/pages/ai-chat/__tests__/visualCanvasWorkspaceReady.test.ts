@@ -7,6 +7,7 @@ import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import * as persistence from '../../../lib/visualAgentCanvasPersist';
 import * as scheduling from '../../../lib/canvasSaveSchedule';
+import * as placement from '../../../lib/canvasPlacement';
 import * as canvasLabels from '../../../lib/canvasElementLabels';
 
 // 执行 TSX 内真正的 boot、放置、提交和自动保存回调；只替换 React/DOM/API 边界。
@@ -69,7 +70,7 @@ function setup() {
   let resolveDetail!: (value: unknown) => void;
   const detail = new Promise(resolve => { resolveDetail = resolve; });
   const context = vm.createContext({
-    ...canvasLabels,
+    ...canvasLabels, ...placement,
     module: { exports: null }, ...persistence, ...scheduling,
     workspaceId: 'stsmk-local-readiness', workspaceIdRef: { current: 'stsmk-local-readiness' },
     workspace: null, booting: true, workspaceReady: false, workspaceReadyRef: { current: false },
@@ -117,7 +118,7 @@ function setup() {
     toast: { info: vi.fn(), error: vi.fn(), warning: vi.fn() }, showUploadToast: vi.fn(),
     requestAnimationFrame: vi.fn(), document: { activeElement: null },
     window: { setTimeout: (fn: () => void) => { timers.set(++timerId, fn); return timerId; }, clearTimeout: (id: number) => timers.delete(id) },
-    stageCenterWorld: () => ({ x: 0, y: 0 }), occupiedRects: () => [],
+    stageCenterWorld: () => ({ x: 0, y: 0 }),
     findNearestFreeTopLeft: () => ({ x: 0, y: 0 }),
     systemDialog: { confirm: vi.fn(async () => true), prompt: vi.fn() },
   });
@@ -165,6 +166,62 @@ describe('当前工作区快照成功应用之后才接受持久化编辑', () =
       cleanup();
     });
   }
+  it('已有资产的空画板不发送启动快照，首次编辑保存包含资产和新元素', async () => {
+    const h = setup();
+    run(boot, h.context);
+    h.resolveDetail({ success: true, data: { workspace: { id: h.context.workspaceId },
+      assets: [{ id: 'home', url: '/home.png', width: 720, height: 540 }], canvas: null } });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(h.context.canvas).toMatchObject([{ assetId: 'home', x: 0, y: 0 }]);
+    expect(h.saves).toHaveLength(0);
+    expect(h.place('shape')).toBe(true);
+    run(save, h.context);
+    for (const fn of h.timers.values()) fn();
+    expect(h.saves).toHaveLength(1);
+    expect(h.saves[0].elements).toHaveLength(2);
+  });
+  it('上传中切走，回到原画板只补回已确认的上传，保存后不重复恢复', async () => {
+    const first = setup();
+    const cleanup = run(boot, first.context);
+    await first.restore();
+    const asset = { id: 'interrupted', url: '/one.png', width: 420, height: 320 };
+    const upload = vi.fn(async () => { cleanup(); return asset; });
+    Object.assign(first.context, {
+      pendingUploads: { current: 0 }, canvasOpLockRef: { current: Promise.resolve() },
+      setBatchProgress: vi.fn(), prepareVisualUpload: async (file: File) => ({ file }),
+      requireVisualAsset: (value: unknown) => value, uploadVisualAgentWorkspaceAsset: upload,
+    });
+    const file = new File(['img'], 'one.png', { type: 'image/png' });
+    await run(callback('onUploadImages'), first.context, [file, file]);
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(first.context.canvas).toHaveLength(0);
+    expect(persistence.pendingCanvasUploadIds('other')).toEqual([]);
+    const h = setup();
+    run(boot, h.context);
+    const id = h.context.workspaceId;
+    expect(persistence.pendingCanvasUploadIds(id)).toEqual([asset.id]);
+    const elements = [{ id: 'old', kind: 'shape', x: 0, y: 0, w: 100, h: 100 }];
+    h.resolveDetail({ success: true, data: { workspace: { id }, assets: [asset, { id: 'historic', url: '/other.png' }],
+      canvas: { payloadJson: JSON.stringify({ schemaVersion: 1, elements }) } } });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(h.context.canvas).toMatchObject([{ key: 'old' }, { assetId: asset.id }]);
+    expect(h.context.canvas[1].x).toBeGreaterThan(100);
+    run(save, h.context);
+    for (const fn of h.timers.values()) fn();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(h.saves[0].elements).toHaveLength(2);
+    expect(persistence.pendingCanvasUploadIds(id)).toEqual([]);
+  });
+  it('预览图失效先回退原图，两个渲染入口共用处理，原图也失效才报错', () => {
+    const h = setup();
+    const item = { key: 'a', src: '/original.png', canvasPreviewUrl: '/bad.webp', status: 'done' };
+    h.context.setCanvas([item]);
+    expect(source.match(/onError=\{\(\) => onCanvasImageError\(it\)\}/g)).toHaveLength(2);
+    run(callback('onCanvasImageError'), h.context, item);
+    expect(h.context.canvas[0]).toEqual({ ...item, canvasPreviewUrl: undefined });
+    run(callback('onCanvasImageError'), h.context, h.context.canvas[0]);
+    expect(h.context.canvas[0].status).toBe('error');
+  });
   it('boot 开始即撤销旧工作区的应用资格，错误详情不能变可写', async () => {
     const h = setup();
     h.context.canvasBootedRef.current = 'stsmk-old-workspace';
@@ -374,6 +431,44 @@ describe('提交、草稿与既有上传保护', () => {
     await run(callback('onUploadImages'), h.context, [{ type: 'image/png' }]);
     expect(h.context.showUploadToast).toHaveBeenCalled();
     expect(h.changes).not.toHaveBeenCalled();
+  });
+  it('首页带图后紧接着拖入另一张，等上传结束只提交一次，并在入队后消费交接', async () => {
+    const h = setup();
+    run(boot, h.context);
+    await h.restore();
+    const frames: (() => void)[] = [];
+    const consume = vi.fn();
+    const inlineImage = { src: '/home.png', name: '参考图' };
+    const sendText = vi.fn(async () => {
+      expect(consume).not.toHaveBeenCalled();
+      return true;
+    });
+    Object.assign(h.context, {
+      initialPrompt: { text: '按原图编辑', inlineImage }, initialPromptHandledRef: { current: false },
+      transfer: { consume }, modelsLoading: false, uploadingReference: true, pendingUploads: { current: 1 },
+      initialAssetIdRef: { current: 'home' }, setSelectedKeys: vi.fn(),
+      richComposerRef: { current: { clearPending: vi.fn(), insertImageChip: vi.fn() } },
+      requestAnimationFrame: (frame: () => void) => frames.push(frame), sendText,
+    });
+    h.context.canvasRef.current = [{ key: 'card', assetId: 'home', src: inlineImage.src, refId: 1 }];
+    const handoff = effect('sendText(initialPrompt.text');
+    run(handoff, h.context);
+    expect(frames).toHaveLength(0);
+    // 进度刚清空又拖入一张，此时 React 还未渲染新的进度。
+    h.context.uploadingReference = false;
+    run(handoff, h.context);
+    frames.shift()!();
+    expect(consume).not.toHaveBeenCalled();
+    expect(sendText).not.toHaveBeenCalled();
+    expect(h.context.initialPromptHandledRef.current).toBe(false);
+    h.context.pendingUploads.current = 0;
+    frames.shift()!();
+    await new Promise(resolve => setImmediate(resolve));
+    run(handoff, h.context);
+    expect(frames).toHaveLength(0);
+    expect(sendText).toHaveBeenCalledTimes(1);
+    expect(sendText).toHaveBeenCalledWith('按原图编辑', expect.objectContaining({ inlineImage, selectedKeysOverride: ['card'] }));
+    expect(consume).toHaveBeenCalledTimes(1);
   });
   it('两次连续选图只同时上传一个原件，失败不打乱顺序，相同文件仍可重复添加', async () => {
     const h = setup();

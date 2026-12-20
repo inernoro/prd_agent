@@ -19,6 +19,44 @@ import { toUserReadableErrorMessage } from './userReadableError';
 import type { LayerContentKind } from './layerContentAnalysis';
 import { CANVAS_GENERATOR_LABEL } from './canvasElementLabels';
 
+// 批量选图时，原件可能已保存，但画板还在等下一张。仅记录本标签页、本工作区的
+// 资产 ID，不存地址或图片。标记只能从服务器再次确认的资产恢复，不能拿历史资产补满画板。
+const inMemoryUploads = new Map<string, string[]>();
+
+export function pendingCanvasUploadIds(workspaceId: string): string[] {
+  const memory = inMemoryUploads.get(workspaceId);
+  if (memory) return memory;
+  try {
+    const ids: unknown = JSON.parse(sessionStorage.getItem(`visual_pending_uploads_${workspaceId}`) || '[]');
+    if (Array.isArray(ids)) return ids.filter((id): id is string => typeof id === 'string');
+  } catch { /* 隐私模式仍可在站内切换画板 */ }
+  return [];
+}
+
+function storeCanvasUploads(workspaceId: string, ids: string[]) {
+  const key = `visual_pending_uploads_${workspaceId}`;
+  try {
+    if (ids.length) sessionStorage.setItem(key, JSON.stringify(ids));
+    else sessionStorage.removeItem(key);
+    inMemoryUploads.delete(workspaceId);
+  } catch {
+    inMemoryUploads.set(workspaceId, ids);
+  }
+}
+
+export function recordCanvasUpload(workspaceId: string, assetId: string) {
+  const ids = pendingCanvasUploadIds(workspaceId);
+  if (!ids.includes(assetId)) storeCanvasUploads(workspaceId, [...ids, assetId].slice(-60));
+}
+
+export function confirmCanvasUploads(workspaceId: string, items: { assetId?: string }[]) {
+  const ids = pendingCanvasUploadIds(workspaceId);
+  if (!ids.length) return;
+  const saved = new Set(items.map(x => x.assetId));
+  const pending = ids.filter(id => !saved.has(id));
+  if (pending.length !== ids.length) storeCanvasUploads(workspaceId, pending);
+}
+
 // ============ 类型定义 ============
 
 export type PersistedCanvasElementV1 =
