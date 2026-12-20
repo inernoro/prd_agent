@@ -671,6 +671,16 @@ public sealed partial class DesignArtifactsController
         => run.QuickCreationVideoHomeAt.HasValue
             || (run.QuickCreationPublishedAt.HasValue && (run.QuickCreation?.BrowserFilm != true || sites.ContainsKey(run.Id)));
 
+    // ContentShape 由入口和文件角色推断，不是 MongoDB 字段。列表只读取路径，不读取对象键或正文。
+    internal static ProjectionDefinition<HostedSite> QuickSiteFields(bool cover, bool web)
+    {
+        var fields = Builders<HostedSite>.Projection.Include(s => s.Id).Include(s => s.OwnerUserId).Include(s => s.SourceRef);
+        if (!cover) return fields;
+        fields = fields.Include(s => s.CoverImageUrl);
+        return web ? fields.Include(s => s.SiteUrl).Include(s => s.EntryFile)
+            .Include($"{nameof(HostedSite.Files)}.{nameof(HostedSiteFile.Path)}") : fields;
+    }
+
     // 托管页可以单独删除。历史发布记录继续保留，不能把旧编号当成可分享的站点，或触发自动重发。
     private async Task<Dictionary<string, QuickSite>> ExistingQuickSitesAsync(
         IEnumerable<DesignArtifactRun> runs, CancellationToken ct, string? viewer = null)
@@ -680,8 +690,7 @@ public sealed partial class DesignArtifactsController
         var ids = published.Select(row => CoverSiteId(row, viewer)!).Distinct().ToArray();
         var owners = published.Select(row => row.UserId).Distinct().ToArray();
         var sites = await _db.HostedSites.Find(site => ids.Contains(site.Id) && owners.Contains(site.OwnerUserId))
-            .Project(site => new { site.Id, site.OwnerUserId, site.SourceRef, CoverImageUrl = viewer != null ? site.CoverImageUrl : null,
-                site.SiteUrl, site.EntryFile, site.ContentShape })
+            .Project<HostedSite>(QuickSiteFields(viewer != null, published.Any(run => run.ArtifactType == DesignArtifactTypes.WebPage)))
             .ToListAsync(ct);
         var byId = sites.ToDictionary(site => site.Id, StringComparer.Ordinal);
         var matched = new Dictionary<string, QuickSite>(StringComparer.Ordinal);
@@ -689,7 +698,9 @@ public sealed partial class DesignArtifactsController
             if (byId.TryGetValue(CoverSiteId(run, viewer)!, out var site)
                 && MatchesQuickSite(run, site.OwnerUserId, site.SourceRef))
             {
-                var web = viewer == null ? null : WebCover(run, viewer, site.Id, site.OwnerUserId, site.SourceRef, site.SiteUrl, site.EntryFile, site.ContentShape);
+                var web = viewer == null || run.ArtifactType != DesignArtifactTypes.WebPage ? null
+                    : WebCover(run, viewer, site.Id, site.OwnerUserId, site.SourceRef, site.SiteUrl, site.EntryFile,
+                        HostedSiteContentShapeRules.Resolve(site));
                 if (viewer != null && run.ArtifactType == DesignArtifactTypes.WebPage && web == null) continue;
                 matched[run.Id] = new QuickSite(site.Id, site.CoverImageUrl, web);
             }

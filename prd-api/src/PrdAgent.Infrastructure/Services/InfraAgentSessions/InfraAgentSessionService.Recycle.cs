@@ -55,6 +55,26 @@ public partial class InfraAgentSessionService
 
     internal sealed record PoolState(string Container, string? RunId = null, bool StoppedBeforeReplacement = false, bool QueueTimedOut = false);
 
+    // CDS 在等待启动额度前已预约名称、端口和网络。只有明确超时、旧实例仍在服务、
+    // 且这份预约明确没有创建容器时，才允许继续读旧草稿；不能据此认定已回收。
+    private static bool IsUnstartedReservation(JsonElement branch, JsonElement service, JsonElement pending)
+    {
+        if (pending.ValueKind != JsonValueKind.Object
+            || !service.TryGetProperty("servingRuntime", out var serving) || serving.ValueKind != JsonValueKind.Object
+            || GetString(serving, "containerId") != GetString(service, "containerId")
+            || GetString(service, "containerName") is not { Length: > 0 } name || GetString(serving, "containerName") != name
+            || GetString(pending, "containerName") is not { } candidate
+            || GetString(branch, "replacementNetwork") is not { Length: > 0 } network || GetString(pending, "networkName") != network
+            || !pending.TryGetProperty("containerId", out var id) || id.ValueKind != JsonValueKind.Null
+            || !pending.TryGetProperty("creationIssued", out var issued) || issued.ValueKind is not (JsonValueKind.Null or JsonValueKind.False)
+            || !pending.TryGetProperty("runtimeKind", out var kind) || kind.ValueKind != JsonValueKind.Null
+            || !pending.TryGetProperty("staticWeb", out var web) || web.ValueKind != JsonValueKind.Null)
+            return false;
+        var prefix = name[..Math.Min(name.Length, 92)] + "-r-";
+        return candidate.StartsWith(prefix, StringComparison.Ordinal)
+            && Regex.IsMatch(candidate[prefix.Length..], @"\A[0-9a-f]{32}\z");
+    }
+
     internal static PoolState ReadPool(string raw, string project, string branch, string profile, InfraProjectRecovery? recovery)
     {
         using var doc = JsonDocument.Parse(raw);
@@ -76,19 +96,19 @@ public partial class InfraAgentSessionService
             throw RecoveryPending();
         var stopped = state is "failed" or "cancelled" && runId != null && Regex.IsMatch(runId, @"\Adr_[0-9a-f]{24}\z")
             && GetString(b, "lastDeploymentRunId") == runId;
+        var timedOut = stopped && state == "failed" && GetString(service, "errorMessage") == "部署阶段等待超时，旧服务保持可用";
+        var hasPending = service.TryGetProperty("pendingRuntime", out var pending) && pending.ValueKind != JsonValueKind.Null;
         // CDS 启动超时时可以保留旧实例。只有后面实际读回同一工作卷和草稿，才能解除保护。
         if ((GetString(b, "status") != "running" && !(stopped && GetString(b, "status") == "error"))
             || (GetString(service, "status") != "running" && !(stopped && GetString(service, "status") == "error"))
             || !Regex.IsMatch(container ?? "", @"\A[a-f0-9]{64}\z")
-            || service.TryGetProperty("pendingRuntime", out var pending) && pending.ValueKind != JsonValueKind.Null
+            || hasPending && !(timedOut && IsUnstartedReservation(b, service, pending))
             || service.TryGetProperty("servingRuntime", out var serving) && serving.ValueKind != JsonValueKind.Null
                 && (serving.ValueKind != JsonValueKind.Object || GetString(serving, "containerId") != container)
             || service.TryGetProperty("retainedRuntimes", out var retained)
                 && (retained.ValueKind != JsonValueKind.Array || retained.GetArrayLength() != 0)
             || hasDeployment && state != "running" && !stopped)
             throw recovery == null ? DraftConflict("编程池尚未就绪或旧实例仍在清理，请稍后在原对话重新核对。") : RecoveryPending();
-        // 当前 CDS 对等待超时只提供 deploy.unknown，明确匹配已知原因，不向用户透出原始错误。
-        var timedOut = stopped && GetString(service, "errorMessage") == "部署阶段等待超时，旧服务保持可用";
         return new(container![..12], runId, stopped, timedOut);
     }
 

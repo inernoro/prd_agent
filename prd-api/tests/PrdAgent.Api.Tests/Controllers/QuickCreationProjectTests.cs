@@ -1,5 +1,6 @@
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
 using PrdAgent.Api.Controllers.Api;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
@@ -12,6 +13,23 @@ public class QuickCreationProjectTests
     private static readonly QuickCreationProject Origin = new(Guid.NewGuid().ToString("N"), "review", "ride.html", null);
     private static readonly ProjectDraftView Draft = new("ride", "base", "review",
         [new("ride.html", "diff", "<main>骑行</main>"), new("theme.css", "diff")], null, null, null);
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void WorksProjectionRendersWithMongoAndDoesNotQueryComputedSiteFields(bool cover, bool web)
+    {
+        var fields = DesignArtifactsController.QuickSiteFields(cover, web).Render(new RenderArgs<HostedSite>(
+            BsonSerializer.SerializerRegistry.GetSerializer<HostedSite>(), BsonSerializer.SerializerRegistry));
+        Assert.True(fields.Contains("_id") && fields.Contains("OwnerUserId") && fields.Contains("SourceRef"));
+        Assert.Equal(cover, fields.Contains("CoverImageUrl"));
+        Assert.Equal(cover && web, fields.Contains("SiteUrl"));
+        Assert.Equal(cover && web, fields.Contains("EntryFile"));
+        Assert.Equal(cover && web, fields.Contains("Files.Path"));
+        Assert.False(fields.Contains("ContentShape") || fields.Contains("Files") || fields.Contains("Files.CosKey"));
+    }
 
     [Fact]
     public void WebCoverUsesOwnedHostedPageAndNeverSubstitutesUnsharedDraftForTeam()

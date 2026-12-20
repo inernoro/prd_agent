@@ -141,6 +141,57 @@ public class InfraAgentSessionServiceRecycleTests
     }
 
     [Fact]
+    public void OnlyAnUnissuedReservationAfterQueueTimeoutMayBeCheckedAgainstTheOriginalWorker()
+    {
+        const string id = "dr_abcdef012345abcdef012345";
+        var container = new string('a', 64);
+        var pending = new JsonObject { ["containerName"] = "worker-r-" + new string('b', 32),
+            ["networkName"] = "next", ["hostPort"] = 30802, ["creationIssued"] = null, ["containerId"] = null,
+            ["runtimeKind"] = null, ["staticWeb"] = null };
+        var service = new JsonObject { ["containerName"] = "worker", ["containerId"] = container, ["profileId"] = "worker",
+            ["status"] = "error", ["errorMessage"] = "部署阶段等待超时，旧服务保持可用", ["pendingRuntime"] = pending,
+            ["servingRuntime"] = new JsonObject { ["containerName"] = "worker", ["containerId"] = container } };
+        var deployment = new JsonObject { ["id"] = id, ["status"] = "failed" };
+        var branch = new JsonObject { ["projectId"] = "pool", ["id"] = "test", ["branch"] = "cds-managed-runtime",
+            ["githubCommitSha"] = "cds-managed-runtime", ["status"] = "error", ["previewDeployment"] = deployment,
+            ["lastDeploymentRunId"] = id, ["replacementNetwork"] = "next", ["services"] = new JsonObject { ["worker"] = service } };
+        var root = new JsonObject { ["branch"] = branch };
+        var record = new InfraProjectRecovery { Previous = container[..12], DeploymentRunId = id };
+        InfraAgentSessionService.PoolState Read() => InfraAgentSessionService.ReadPool(root.ToJsonString(), "pool", "test", "worker", record);
+        void Blocked() => Assert.Throws<InfraAgentSessionException>(() => Read());
+        Assert.True(Read().QueueTimedOut);
+        record.DeploymentRunId = null;
+        Assert.True(Read().StoppedBeforeReplacement);
+        Assert.Equal(container[..12], InfraAgentSessionService.PoolContainer(root.ToJsonString(), "pool", "test", "worker"));
+        foreach (var key in new[] { "containerName", "networkName", "creationIssued", "containerId", "runtimeKind", "staticWeb" })
+        {
+            var saved = pending[key];
+            pending.Remove(key);
+            Blocked();
+            pending[key] = saved;
+        }
+        pending["creationIssued"] = true;
+        Blocked();
+        pending["creationIssued"] = false;
+        pending["containerId"] = new string('c', 64);
+        Blocked();
+        pending["containerId"] = null;
+        Assert.True(Read().QueueTimedOut);
+        branch["replacementNetwork"] = "another";
+        Blocked();
+        branch["replacementNetwork"] = "next";
+        deployment["status"] = "starting";
+        Blocked();
+        deployment["status"] = "running";
+        branch["status"] = "running";
+        service["status"] = "running";
+        Blocked();
+        deployment["status"] = "failed";
+        service.Remove("errorMessage");
+        Blocked();
+    }
+
+    [Fact]
     public void ReceiptIsNotEvidenceOfRunningOrRestoredDraft()
     {
         const string id = "dr_abcdef012345abcdef012345";
