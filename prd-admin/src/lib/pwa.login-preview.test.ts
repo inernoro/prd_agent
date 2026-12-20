@@ -36,7 +36,7 @@ function harness(site = origin, saveData = false) {
   }
 
   return {
-    fetch, current, cacheOpen, redirect, send, advance: (ms: number) => { now += ms; },
+    fetch, current, get, cacheOpen, redirect, send, advance: (ms: number) => { now += ms; },
     visit: (path = '/login', id = 'one', overrides = {}) => send(site + path, { ...navigation, ...overrides }, id),
     read: (id = 'one', overrides = {}) => send(check, { ...panel, ...overrides }, id),
   };
@@ -138,11 +138,55 @@ describe('MAP 登录预览并行校验', () => {
     nav.abort();
     expect(x.read('cancel').response).toBeUndefined();
     x.visit('/login', 'expired');
-    vi.advanceTimersByTime(1000);
+    vi.advanceTimersByTime(1500);
     expect(x.read('expired').response).toBeUndefined();
     x.fetch.mockRejectedValueOnce(new Error('unavailable'));
     await x.visit().work;
     expect(x.read().response).toBeUndefined();
+  });
+
+  it('文档加载较慢时只接管同次导航仍在途的校验，不重复请求', async () => {
+    vi.useFakeTimers();
+    const x = harness();
+    let finish!: (response: Response) => void;
+    x.fetch.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    x.visit();
+    x.advance(880);
+    vi.advanceTimersByTime(880);
+    const accepted = x.read();
+    const live = Response.json({ ready: true, binding: 'linked' });
+    finish(live);
+    expect(await accepted.response).toBe(live);
+    expect(x.read().response).toBeUndefined();
+    expect(x.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('响应一旦返回即缩短交付时限，即使正在核验窗口也不放宽', async () => {
+    vi.useFakeTimers();
+    const x = harness();
+    await x.visit().work;
+    vi.advanceTimersByTime(150);
+    expect(x.read().response).toBeUndefined();
+    const work = x.visit();
+    let finish!: (client: typeof x.current) => void;
+    x.get.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const late = x.read();
+    await work.work;
+    x.advance(151);
+    finish(x.current);
+    await late.response;
+    expect(x.fetch).toHaveBeenLastCalledWith(late.request);
+  });
+
+  it('导航的绝对时限不随响应到达时间延长，后台计时器延迟也不复用', async () => {
+    const x = harness();
+    const work = x.visit();
+    x.advance(1490);
+    await work.work;
+    x.advance(11);
+    const late = x.read();
+    await late.response;
+    expect(x.fetch).toHaveBeenLastCalledWith(late.request);
   });
 
   it('原有分享收件箱仍单独处理 POST，其他资源原样放行', async () => {

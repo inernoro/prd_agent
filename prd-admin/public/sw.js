@@ -27,7 +27,10 @@ self.addEventListener('activate', (event) => {
 if (self.location.origin === 'https://map-login-parallel-codex-prd-agent.miduo.org') {
   const liveCheck = 'https://cds.miduo.org/api/hosted-sso/panel/session?bindingCheck=live';
   const navigations = new Map();
-  const claimWindow = 650;
+  // A slow connection can keep both requests in flight beyond one frame.
+  // Never extend the freshness limit of an already completed response.
+  const pendingLimit = 1500;
+  const responseLimit = 150;
 
   function isLogin(request) {
     if (request.destination !== 'document' || self.navigator.connection?.saveData ||
@@ -51,7 +54,7 @@ if (self.location.origin === 'https://map-login-parallel-codex-prd-agent.miduo.o
       // Let Chrome load the original HTML normally. Start only the widget's
       // read-only CORS request, without forwarding any navigation headers.
       const controller = new AbortController();
-      const work = { page: request.url, start: performance.now(), controller };
+      const work = { page: request.url, deadline: performance.now() + pendingLimit, controller };
       const discard = () => {
         if (navigations.get(id) !== work) return;
         navigations.delete(id);
@@ -59,7 +62,7 @@ if (self.location.origin === 'https://map-login-parallel-codex-prd-agent.miduo.o
         controller.abort();
       };
       navigations.set(id, work);
-      work.timer = setTimeout(discard, claimWindow);
+      work.timer = setTimeout(discard, pendingLimit);
       request.signal.addEventListener('abort', discard, { once: true });
       work.response = fetch(liveCheck, {
         mode: 'cors', credentials: 'include', cache: 'no-store', redirect: 'error',
@@ -68,7 +71,11 @@ if (self.location.origin === 'https://map-login-parallel-codex-prd-agent.miduo.o
       // Only keep the original response stream for this navigation. Never
       // parse, persist, clone or share a result with another document.
       event.waitUntil(work.response.then(() => {
-        work.received = performance.now();
+        const now = performance.now();
+        work.deadline = Math.min(work.deadline, now + responseLimit);
+        if (navigations.get(id) !== work) return;
+        clearTimeout(work.timer);
+        work.timer = setTimeout(discard, Math.max(0, work.deadline - now));
       }, discard));
       return;
     }
@@ -92,8 +99,7 @@ if (self.location.origin === 'https://map-login-parallel-codex-prd-agent.miduo.o
         return Response.error();
       }
       if (client?.type !== 'window' || client.frameType !== 'top-level' ||
-          client.visibilityState !== 'visible' || client.url !== work.page ||
-          now - work.start > claimWindow || (work.received != null && now - work.received > 150)) {
+          client.visibilityState !== 'visible' || client.url !== work.page || now >= work.deadline) {
         abort();
         return fetch(request);
       }
