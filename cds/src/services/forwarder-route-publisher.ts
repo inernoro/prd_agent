@@ -30,6 +30,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { StateService } from './state.js';
 import { servingRuntime } from './service-runtime.js';
+import { previewLoginHint } from './hosted-sso.js';
 import type { BranchEntry, BuildProfile } from '../types.js';
 import { resolveEffectiveProfile } from './container.js';
 import { namedServiceLabel, occupiedHostOwners, publishedServiceLabels, subdomainWithLegacyAliases, projectBranchPreviewSlugs, replicaMemberLabel } from './preview-entrypoints.js';
@@ -206,6 +207,8 @@ export class ForwarderRoutePublisher {
       const project = projectById.get(branch.projectId);
       const previewSlugs = projectBranchPreviewSlugs(branch, project);
       const canonicalPreviewSlug = previewSlugs[0] || '';
+      const login = previewLoginHint(project, branch, canonicalPreviewSlug,
+        process.env.CDS_PREVIEW_DOMAIN || process.env.PREVIEW_DOMAIN || this.opts.rootDomains[0]);
       let idx = 0;
       for (const previewSlug of previewSlugs) {
         if (!previewSlug) continue;
@@ -308,6 +311,8 @@ export class ForwarderRoutePublisher {
         ): void => {
           // 每条路由都带上它把流量交给谁：响应头 X-CDS-Profile 与路由判定查询据此回答「落到了谁」
           base = { ...base, profileId };
+          if (login?.host === base.host && !override && !replicaByProfile.has(profileId)
+            && (!base.pathPrefix || base.pathPrefix === '/')) base.previewLoginIssuer = login.issuer;
           if (override) {
             // 成员直达路由必须带上副本身份（Codex 第二十八轮 P2）：第二十四轮把
             // X-CDS-Replica 改成「以路由为准」后，proxy 对**非副本路由**会显式删掉
