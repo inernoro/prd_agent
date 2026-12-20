@@ -3569,7 +3569,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       const listedTaggedBoard = (wsWithTags.boards as DesignBoardEntry[]).find(b => b.id === taggedBoard.id);
       expect(listedTaggedBoard?.tags).toEqual(['网页托管风格', 'frontend', 'design', 'Mobile']);
 
-      // Renaming team updates teamLabel across boards in that team
+      // Renaming team updates teamLabel across boards in that team, and replaying an older requestId never overwrites newer authoritative team state
       const renameTeamRes = await fetch(`${api}/commands`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -3583,6 +3583,31 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       expect(renameTeamRes.status).toBe(201);
       const afterTeamRename = (await (await fetch(api)).json()).boards as DesignBoardEntry[];
       expect(afterTeamRename.find(b => b.id === taggedBoard.id)?.teamLabel).toBe('核心体验设计组');
+
+      const renameTeamSecondRes = await fetch(`${api}/commands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'team.rename',
+          requestId: 'req-team-rename-rail-2',
+          teamId: 'team-rail-ux',
+          label: '平台设计委员会',
+        }),
+      });
+      expect(renameTeamSecondRes.status).toBe(201);
+      const replayStaleRenameRes = await fetch(`${api}/commands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'team.rename',
+          requestId: 'req-team-rename-rail',
+          teamId: 'team-rail-ux',
+          label: '核心体验设计组',
+        }),
+      });
+      expect(replayStaleRenameRes.status).toBe(200);
+      const afterStaleReplay = (await (await fetch(api)).json()).boards as DesignBoardEntry[];
+      expect(afterStaleReplay.find(b => b.id === taggedBoard.id)?.teamLabel).toBe('平台设计委员会');
 
       // Deleting team clears stale teamId/teamLabel on boards while keeping visibility='team' (no ghost team resurrection)
       const deleteTeamRes = await fetch(`${api}/commands`, {
