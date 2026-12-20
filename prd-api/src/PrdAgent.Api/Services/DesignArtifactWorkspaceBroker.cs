@@ -1518,7 +1518,8 @@ public static class DesignArtifactWorkspaceContract
                 + "未决时只问应查哪处或找谁核实，不虚构答案。"
                 + "定稿前分别只读每一行规则、只听角色讲稿、只看一道题和答案。读者在这一处就应知道适用范围和具体动作。"
                 + "材料按总量决定拆分且给出每份共同上限时，上限另列并带到各拆分分支，不能只写在等号分支。跨原文与补答的摘要要分列出处或共同署名。"
-                + "讲到有明确时限的动作时，同处交代截止时刻、边界和有依据的例外做法。提问只考一个判断，回答全部所问。";
+                + "讲到有明确时限的动作时，同处交代截止时刻、边界和有依据的例外做法。提问只考一个判断，回答全部所问。"
+                + "原件规定某时前完成且另有超时处理时，保留原文的‘前’和‘超时时’。摘要、讲稿、步骤、练习不能把条件缩成超过该时刻才执行。若作者已更正，按最新裁定。";
             if (removedExample)
                 workspaceInstruction += "\n工作副本中已移除没有原文依据的练习。请为缺题的章节重新出题并给出答案，按原文条件表述，勿从旧算例推导规则。";
             workspaceInstruction += "\n这轮生成结束前，把网页与课程实际写入 index.html 和 assets/delivery.json。"
@@ -1613,13 +1614,9 @@ public static class DesignArtifactWorkspaceContract
                 ["singleTotal"] = InformationDeliverySources.SingleTotal(run, corrections),
                 ["timeZoneContext"] = InformationDeliverySources.HasTimeZoneContext(run, corrections),
             };
-            if (corrections.Length > 0)
-            {
-                var checks = InformationDeliverySources.ChecksFor(run,
-                    corrections.OrderByDescending(c => c.Revision).Select(c => c.Text).ToArray());
-                if (checks.Deadlines.Length > 0 || checks.ReasonWriters.Length > 0)
-                    course["actionChecks"] = checks;
-            }
+            var checks = InformationDeliverySources.ChecksFor(run,
+                corrections.OrderByDescending(c => c.Revision).Select(c => c.Text).ToArray());
+            if (checks.HasRules) course["actionChecks"] = checks;
             if (spokenPractice != null) course["spokenPractice"] = spokenPractice;
             input["deliveryCourse"] = course;
         }

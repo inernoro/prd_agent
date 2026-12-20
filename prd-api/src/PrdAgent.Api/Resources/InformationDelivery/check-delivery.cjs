@@ -279,11 +279,27 @@ function checkSources(original, replies, authorBlocks, body, citations) {
   }
 }
 
-// 服务端从当前轮已经冻结的作者补答中提取动作和时限。逐段检查，不能用另一章补救。
+// 服务端从冻结的原件和补答提取动作和时限。逐段检查，不能用另一章补救。
+function delaysException(line, { clock, action }) {
+  const after = /(?:超过|晚于|迟于)(?:首次|初次|最后一次)?(?:提交|申请|发起)?(?:当天|当日)?0?([0-9]|1[0-9]|2[0-3]):([0-5][0-9])(?![0-9:])整?/g;
+  for (const m of line.matchAll(after)) {
+    if (m[1] + ':' + m[2] !== clock) continue;
+    const before = line.slice(0, m.index);
+    if ([clock + '整或', clock + '或', '达到或'].some(s => before.endsWith(s))) continue;
+    const tail = line.slice(m.index + m[0].length);
+    if (action && tail.startsWith(action) && /^[^,。;!?]{2,14}(?:时|后|,)[^。;!?]{0,38}(?:批准|记录原因|超时|逾期)/.test(tail)) return true;
+    if (/(?:核对|确认|检查|判断)是否$/.test(before) && /^[。!,]?$/.test(tail)) return true;
+    if (/^(?:时|后|以后|之后)?[,：:]?(?:审核人|审批人|复核人|主管|则|仍|还|另|须|需|应|必须|要|无须|无需|由|才|算|视为)[^。;!?]{0,38}(?:批准|记录原因|超时|逾期)/.test(tail)) return true;
+  }
+  return false;
+}
+
 function checkActions(body) {
   const rules = contract.actionChecks;
-  if (!rules?.deadlines?.length && !rules?.reasonWriters?.length) return;
+  if (!rules?.deadlines?.length && !rules?.reasonWriters?.length && !rules?.exceptionCutoff) return;
   const statement = (where, line) => {
+    if (rules.exceptionCutoff && delaysException(line, rules.exceptionCutoff))
+      assert.fail(where + '时限漏掉整点。保留原文的时刻前和超时时，不要把审批条件缩成超过该时刻才执行。');
     const strict = /(?<!不)(?:超过|晚于|迟于)(?:首次|初次|最后一次)?(?:提交|申请|发起)?(?:当天|当日)?0?([0-9]|1[0-9]|2[0-3]):([0-5][0-9])整?/g;
     for (const m of line.matchAll(strict)) {
       const clock = m[1] + ':' + m[2];

@@ -341,6 +341,22 @@ test('单独读问答也能得到所问时限，其他讲稿提及时刻不能�
   }
 });
 
+test('原文规定时刻前完成，超时审批不能偷偷改成超过时刻才需要', t => {
+  const actionChecks = { exceptionCutoff: { clock: '9:30', action: '完成' } };
+  const source = '接班人须在 09:30 之前完成交接。逾期后主管须批准并记录原因。';
+  const checkOne = (html, opts) => check(t, html, { source, actionChecks, correction: '', ...opts });
+  const wrong = '超过当天 09:30 时，主管还须批准并记录原因。';
+  for (const opts of [{ step: wrong }, { step: '超过 9:30 完成交接时，主管还须批准。' }, { step: '先核对是否超过 9:30。' }, { lesson: { narration: wrong } },
+    { lesson: { practice: { question: '例外怎么做？', answer: wrong } } }, { page: wrong },
+    { step: '不超过 09:30 时，无需批准。' }]) {
+    assert.match(checkOne('<p>' + source + '</p><div>' + (opts.page || '') + '</div>', opts).stderr, /时限/);
+  }
+  for (const step of [source, '达到或超过 9:30 时，须批准。', '超过9:30后，是否还需要批准？',
+    '超过 9:30 提交其他申请时，另请主管批准。', '超过 10:30 时，须批准。', '超过9:30后可以浏览。']) {
+    assert.equal(checkOne('<p>' + step + '</p>', { step }).status, 0, step);
+  }
+});
+
 test('独立讲稿、步骤、练习和网页不能从整点起超时改成超过才超时', t => {
   const actionChecks = { deadlines: [{ clock: '9:30', action: '提交' }] };
   const wrong = '任务超过首次提交当天 09：30 提交时，审核人仍须明确批准。';

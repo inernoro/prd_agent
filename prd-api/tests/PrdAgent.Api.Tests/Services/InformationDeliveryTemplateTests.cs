@@ -789,6 +789,99 @@ public sealed class InformationDeliveryTemplateTests
          "openQuestions":[],"appliedCorrections":["first"]}
         """);
 
+    private const string OriginalCutoff = "执行人应在首次提交当天 16:00 前关闭归档任务。超时时仍要逐包确认，且须由审核人明确批准并记录原因。";
+
+    private static DesignArtifactRun CutoffRun(string source = OriginalCutoff) => new()
+    {
+        DeliverySessionContainers = true, DeliveryTemplateId = "team-tutorial",
+        UploadedSources = [new() { FileName = "操作说明.md", Content = source }],
+    };
+
+    [Theory]
+    [InlineData("超过首次提交当天 16:00 时，还需审核人明确批准并记录原因。")]
+    [InlineData("若超过首次提交当天 16:00，审核人仍要逐包确认，并且审核人须明确批准超时并记录原因。")]
+    [InlineData("先核对是否超过首次提交当天 16:00。")]
+    [InlineData("迟于16：00后，需要另外批准。")]
+    public void ExclusiveCutoffPreservesTheExceptionInEachInstruction(string wrong)
+    {
+        var run = CutoffRun();
+        var ok = ActionCourse(OriginalCutoff);
+        var spoken = Course($$"""
+            {"chapters":[{"title":"例外","narration":"{{wrong}}","steps":["查时限"],"basis":["操作说明"]}],
+             "openQuestions":[],"appliedCorrections":[]}
+            """);
+        foreach (var result in new[] { ActionCourse(wrong), spoken, ok with { IndexHtml = $"<p>{wrong}</p><p>{OriginalCutoff}</p>" } })
+            Assert.Contains("时限", InformationDeliveryTemplates.EditorialProblem(result, run));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(ok, run));
+    }
+
+    [Fact]
+    public void ExclusiveCutoffComesFromTheCurrentOriginalEvenWithoutAnAuthorReply()
+    {
+        var run = CutoffRun("接班人须在 09:30 之前完成交接。逾期后主管须批准并记录原因。");
+        var files = DesignArtifactWorkspaceContract.BuildInputPackage(run, null).Files;
+        using var task = JsonDocument.Parse(Convert.FromBase64String(files.Single(f => f.Path == "brief/task.json").ContentBase64));
+        var checks = task.RootElement.GetProperty("input").GetProperty("deliveryCourse").GetProperty("actionChecks");
+        Assert.Equal("9:30", checks.GetProperty("exceptionCutoff").GetProperty("clock").GetString());
+        Assert.Contains("时限", InformationDeliveryTemplates.EditorialProblem(ActionCourse("晚于 9:30 时，主管批准并记录原因。"), run));
+    }
+
+    [Theory]
+    [InlineData("超时时须由审核人批准并记录原因。")]
+    [InlineData("超过 16:00 后是否还需要审核人批准？")]
+    [InlineData("达到或超过 16:00 时，须由审核人批准。")]
+    [InlineData("16:00 整或超过 16:00 时，审核人批准并记录原因。")]
+    [InlineData("不超过 16:00 时，无需批准。", false)]
+    [InlineData("超过 16:00 以后可在首页查看其他任务。")]
+    [InlineData("超过 16:00 提交另一类申请时需要审批。")]
+    [InlineData("超过 18:00 时，须由审核人批准。")]
+    public void ExclusiveCutoffOnlyChecksTheExceptionForTheSameTime(string clause, bool preserve = true)
+    {
+        var run = CutoffRun();
+        if (preserve) Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse(clause), run));
+        else Assert.Contains("时限", InformationDeliveryTemplates.EditorialProblem(ActionCourse(clause), run));
+    }
+
+    [Fact]
+    public void ExclusiveCutoffDoesNotOverrideAnOpenConflictOrAChangedDecision()
+    {
+        const string later = "超过 16:00 时，审核人须批准并记录原因。";
+        foreach (var text in new[] { "请在 16:00 前关闭任务。", "可在 16:00 或之前关闭。超时时还须批准。",
+            OriginalCutoff + "更正，16:00 整不算超时。", OriginalCutoff + "另有规定，17:00 前关闭。", "是否应在 16:00 前关闭？超时时须批准。" })
+            Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse(later), CutoffRun(text)));
+        var run = CutoffRun();
+        run.DeliveryCorrections = [new("a", 1, "更正，16:00 整不算超时，以超过 16:00 为准。", DateTime.UtcNow)];
+        run.DeliveryTurnRevision = 1;
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse(later), run));
+        run.DeliveryTurnRevision = 0;
+        Assert.Contains("时限", InformationDeliveryTemplates.EditorialProblem(ActionCourse(later), run));
+    }
+
+    [Fact]
+    public void ExclusiveCutoffKeepsActionsSeparateAndReadsVisibleSourceOnce()
+    {
+        const string other = "采购申请超过 16:00 时，主管另行批准。";
+        const string wrong = "超过 16:00 关闭时，需要审核人批准。";
+        var run = CutoffRun("请先确认是否有遗漏。" + OriginalCutoff.Replace("16:00", "<strong>16:00</strong>"));
+        Assert.Contains("时限", InformationDeliveryTemplates.EditorialProblem(ActionCourse(wrong), run));
+        var distinct = PracticeRun();
+        distinct.DeliveryCorrections = [new("first", 1, FinalDeadline + other, DateTime.UtcNow)];
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse(other), distinct));
+        Assert.Contains("整点", InformationDeliveryTemplates.EditorialProblem(ActionCourse(wrong), distinct));
+    }
+
+    [Theory]
+    [InlineData("16 ： 00 整不算超时，以超过 16 ： 00 为准。")]
+    [InlineData("16 : 00 整不算超时，以超过 16 : 00 为准。")]
+    public void ExclusiveCutoffNormalizesCorrectionsBeforeAuthoringAndOnReturn(string decision)
+    {
+        var run = CutoffRun();
+        run.DeliveryCorrections = [new("first", 1, decision, DateTime.UtcNow)];
+        run.DeliveryTurnRevision = 1;
+        Assert.Null(InformationDeliverySources.ChecksFor(run, [decision]).ExceptionCutoff);
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse("超过 16:00 时，审核人须批准并记录原因。"), run));
+    }
+
     private const string FinalDeadline = "恰好 200 条也要分包，每包必须少于 200 条。少于 200 条可以单包，也允许分包。执行人逐包提交，审核人必须逐包明确确认。必须全部确认后由执行人关闭任务。关闭时限以首次提交当天 16:00 前为准，16:00 整也算超时，不采用第二个工作日的说法。超时仍须逐包确认，还须由审核人明确批准并记录原因。";
 
     [Theory]

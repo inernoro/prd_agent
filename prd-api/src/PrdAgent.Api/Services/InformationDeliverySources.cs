@@ -159,9 +159,14 @@ internal static partial class InformationDeliverySources
 
     // 只从明确的裁定提取动作和时刻。两个动作可以同一时刻截止，不能仅按数字匹配。
     internal sealed record Deadline(string Action, string Clock);
-    internal sealed record ActionChecks(Deadline[] Deadlines, string[] ReasonWriters);
+    internal sealed record ActionChecks(Deadline[] Deadlines, string[] ReasonWriters, Deadline? ExceptionCutoff = null)
+    {
+        internal bool HasRules => Deadlines.Length > 0 || ReasonWriters.Length > 0 || ExceptionCutoff != null;
+    }
     private const string Clock = @"(?<![\d:])0?(?<clock>[0-9]|1[0-9]|2[0-3]):(?<minute>[0-5][0-9])(?![\d:])";
     private const string Action = @"(?<action>关闭|提交|完成|交接|审批|签收|上报|交付|确认)";
+    [GeneratedRegex(Clock, RegexOptions.CultureInvariant, 500)]
+    private static partial Regex ClockValue();
     private static string TimeOf(Match m) => m.Groups["clock"].Value + ":" + m.Groups["minute"].Value;
 
     [GeneratedRegex(Action + @"(?:时限|期限|截止时间)[^。；;,，!?？]{0,18}?" + Clock + @"(?:之)?前", RegexOptions.CultureInvariant, 500)]
@@ -199,13 +204,58 @@ internal static partial class InformationDeliverySources
         .Select(k => k.Content).Concat((run.UploadedSources ?? []).Select(u => u.Content))
         .Select(HostedSiteEditRunWorker.EvidenceOf)));
 
+    // “某时前完成，超时另须批准”不能简写成“超过某时才须批准”。不替原件裁定有争议的整点。
+    [GeneratedRegex(@"(?:^|[。;,])[^。;,!?]{0,12}?(?:应|须|必须|应当|需|需要|请)(?:在|于)[^。;,!?]{0,20}?"
+        + Clock + @"(?:之)?前" + Action + @"[^。;,!?]{0,12}[。;,](?:若|如)?(?:超时|逾期)(?:时|后)?[^。;!?]{0,48}(?:批准|记录原因)",
+        RegexOptions.CultureInvariant, 500)]
+    private static partial Regex BeforeWithException();
+
+    [GeneratedRegex(@"(?:超过|晚于|迟于)(?:首次|初次|最后一次)?(?:提交|申请|发起)?(?:当天|当日)?" + Clock + @"整?",
+        RegexOptions.CultureInvariant, 500)]
+    private static partial Regex AfterClock();
+
+    private static Deadline? SourceExceptionCutoff(DesignArtifactRun run, string[] replies)
+    {
+        // 只在同一原件的唯一时限和紧邻例外可明确绑定时启用。更正、其他时限、设问和旧版引文不自动推定。
+        if (run.KnowledgeReferences.Count + (run.UploadedSources?.Count ?? 0) != 1) return null;
+        var instructions = Compact(run.Instruction ?? "") + string.Join('。', replies);
+        if (Regex.IsMatch(instructions, @"\d{1,2}[:点时]|改为|改成|不采用|作废|更正|撤销")) return null;
+        var raw = run.KnowledgeReferences.FirstOrDefault()?.Content ?? run.UploadedSources?.FirstOrDefault()?.Content;
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var original = Compact(HostedSiteRevisionRules.ExtractVisibleText(raw));
+        if (ClockValue().Matches(original).Count != 1 || Regex.IsMatch(original, "作废|不再采用|不算超时|不视为超时")) return null;
+        var rule = BeforeWithException().Match(original);
+        return rule.Success && !Regex.IsMatch(rule.Value, "是否|无需|无须|不得|不应|不必|不用|不需要")
+            ? new(rule.Groups["action"].Value, TimeOf(rule)) : null;
+    }
+
+    private static bool DelaysException(string text, Deadline cutoff)
+    {
+        var clock = cutoff.Clock;
+        foreach (Match match in AfterClock().Matches(text))
+        {
+            if (TimeOf(match) != clock) continue;
+            var before = text[Math.Max(0, match.Index - 14)..match.Index];
+            if (before.EndsWith(clock + "整或", StringComparison.Ordinal) || before.EndsWith(clock + "或", StringComparison.Ordinal)
+                || before.EndsWith("达到或", StringComparison.Ordinal)) continue;
+            var tail = text[(match.Index + match.Length)..];
+            if (tail.StartsWith(cutoff.Action, StringComparison.Ordinal)
+                && Regex.IsMatch(tail, @"^[^,。;!?]{2,14}(?:时|后|,)[^。;!?]{0,38}(?:批准|记录原因|超时|逾期)")) return true;
+            if (Regex.IsMatch(before, "(?:核对|确认|检查|判断)是否$") && Regex.IsMatch(tail, "^[。!,]?$")) return true;
+            if (Regex.IsMatch(tail, @"^(?:时|后|以后|之后)?[,：:]?(?:审核人|审批人|复核人|主管|则|仍|还|另|须|需|应|必须|要|无须|无需|由|才|算|视为)[^。;!?]{0,38}(?:批准|记录原因|超时|逾期)"))
+                return true;
+        }
+        return false;
+    }
+
     // replies 按新到旧排列。最新更正覆盖同一动作的旧时限。工作区和交回检查使用同一份规则。
     internal static ActionChecks ChecksFor(DesignArtifactRun run, string[] replies)
     {
-        if (replies.Length == 0) return new([], []);
+        var answers = replies.Select(Compact).ToArray();
+        var exception = SourceExceptionCutoff(run, answers);
+        if (answers.Length == 0) return new([], [], exception);
         var deadlines = new List<Deadline>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var answers = replies.Select(Compact).ToArray();
         var withdrawn = new HashSet<string>(StringComparer.Ordinal);
         foreach (var reply in answers)
         {
@@ -227,8 +277,12 @@ internal static partial class InformationDeliverySources
             var latest = answers.FirstOrDefault(Receipt().IsMatch) ?? originals;
             if (RequiresReceipt(latest) || ReassignedRecord().IsMatch(originals)
                 || answers.Any(ReassignedRecord().IsMatch)) writers = [];
+            // 同一时刻的另一动作本来就有“超过”条款时，保留逐动作核对，不做无动作推断。
+            if (deadlines.Count == 1 && writers.Length > 0 &&
+                !answers.Append(originals).Any(a => AfterClock().Matches(a).Any(m => TimeOf(m) == deadlines[0].Clock)))
+                exception = deadlines[0];
         }
-        return new(deadlines.ToArray(), writers);
+        return new(deadlines.ToArray(), writers, exception);
     }
 
     // “确认后”回答了先后顺序，无法回答已裁定的截止时刻。判断单位是一对题答。
@@ -278,6 +332,8 @@ internal static partial class InformationDeliverySources
 
     private static string? StatementProblem(ActionChecks checks, string instruction)
     {
+        if (checks.ExceptionCutoff is { } cutoff && DelaysException(instruction, cutoff))
+            return "时限漏掉整点。请保留原件或裁定中的截止条件和超时后的要求，不把超时审批缩成超过时刻后才执行。";
         foreach (Match m in StrictTimeout().Matches(instruction))
         {
             var time = TimeOf(m);
@@ -336,7 +392,7 @@ internal static partial class InformationDeliverySources
         var source = Originals(run);
         var checks = ChecksFor(run, replies);
         string? pageText = null;
-        if (checks.Deadlines.Length > 0 || checks.ReasonWriters.Length > 0)
+        if (checks.HasRules)
         {
             var index = 0;
             foreach (var chapter in chapters.EnumerateArray())
