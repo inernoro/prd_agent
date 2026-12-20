@@ -22,7 +22,7 @@
 
 默认禁止安装到用户主目录。旧技能备份放在当前项目 `.cds/skill-backups`，禁止把 `.bak` 目录留在技能扫描目录。
 
-完整技能包必须包含 `cds`、`cds-deploy-pipeline`、`cds-project-scan`、`preview-url` 四个技能。缺少 `preview-url` 视为接入未完成。
+完整技能包必须包含 `cds`、`cds-design`、`cds-build`、`cds-deploy-pipeline`、`cds-project-scan`、`cds-release`、`preview-url` 七个技能。缺少 `preview-url` 视为接入未完成。
 
 ## 安全接入
 
@@ -85,14 +85,24 @@ git status --short
 - 对另一个 CDS 项目执行写操作时返回 `project_mismatch` 或权限拒绝。
 - 重启 Agent 后仍可从当前项目配置读取正确授权。
 
-## 升级
+## 首次自动升级
 
-```bash
-python3 <skills-root>/cds/cli/cdscli.py update
-python3 <skills-root>/cds/cli/cdscli.py version
+已接入项目沿用原绑定，无需用户重新接入或手动更新。Agent 在下一次收到 CDS 接入或任务说明时按以下步骤完成首次迁移。仅手动使用旧 CLI 时，旧程序自身只能提示过期。
+
+1. 确认宿主允许维护项目技能，核对工作区绑定的 CDS 地址和项目 ID。只读或禁止安装时设置 `CDSCLI_NO_AUTO_UPDATE=1` 并只检查。不要向用户索取密钥。
+2. 本地已有 `cds/cli/skill_update.py` 时运行 `node <技能根>/cds/scripts/skill-fresh.mjs`。旧版缺少升级器时使用同站接入说明。自检返回 `stale_cli` 不代表凭据失效。
+3. 旧项目从已绑定的 HTTPS 站点匿名读取 `/api/agent/setup.json?target=system&skills=cds`。仅在 `cliVersion` 更高、`skillUpdate.protocol` 为 `cds-skill-update.v1` 且 `policy` 为 `reuse-existing` 时继续。匿名下载同站 `/api/skills/cds-pack/download` 到临时目录，拒绝跳转，核对整包 SHA-256 与 `skillUpdate.sha256` 完全一致。只提取常规文件 `skills/cds/cli/skill_update.py` 到临时目录，并由 Agent 在项目根目录运行以下命令。
+
+```sh
+python3 -I -B <临时升级器> --bootstrap --host <已绑定地址> --project <项目ID> --archive <已校验的归档>
 ```
 
-升级备份位于 `.cds/skill-backups`，不在 Agent 技能扫描范围内，因此不会出现多个可发现的 CDS 版本。
+4. 返回 `updated` 后重新读取所需技能，并按原目标重跑只读自检。不要自动发起授权、创建项目或重复已执行的业务操作。权限变化须先取得同意。
+5. 本地改动、文件冲突、缺少原始清单或校验失败时保留旧版。不要改用首次安装覆盖。网络恢复后下次使用自动重试。若提示回退未完成，停止业务操作，从 `.cds/skill-backups` 的对应备份恢复。
+
+## 后续升级
+
+普通 CLI 命令在业务请求发出前检查，更新成功后使用新版继续本次命令。版本查询、只读自检、切换实例、源码检出不触发升级。旧安装的项目文件发生变化时按团队原有流程审阅提交，升级器不会自动提交或推送。
 
 ## 旧版兼容
 

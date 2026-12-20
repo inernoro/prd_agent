@@ -5802,7 +5802,7 @@ const routeProbeTiming = new RouteProbeTiming();
 const serverDeps: ServerDeps = {
   routeProbeTiming,
   branchLifecycleService,
-  getPublishedRoutes: () => forwarderRoutePublisher?.getPublishedRoutes() ?? [],
+  getPublishedRoutes: host => forwarderRoutePublisher?.getPublishedRoutes(host) ?? [],
   stateService,
   worktreeService,
   containerService,

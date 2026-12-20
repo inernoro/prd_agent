@@ -688,7 +688,7 @@ export interface ServerDeps {
   selfMaintenanceRuntime?: SelfMaintenanceRuntime;
   /** Optional per-request persistent HTTP logger. Writes one Mongo document per request. */
   /** 最近一次发布给 forwarder 的路由表（路由判定查询用） */
-  getPublishedRoutes?: () => import('./forwarder/types.js').RouteRecord[];
+  getPublishedRoutes?: (host?: string) => import('./forwarder/types.js').RouteRecord[];
   httpLogStore?: HttpLogSink | null;
   /** 按 Agent Key 记录的读写；没有传入时只留在内存。 */
   agentActivityStore?: AgentActivityStore;
@@ -3593,10 +3593,11 @@ export function createServer(deps: ServerDeps): express.Express {
 
   if (hostedSiteLogin && hostSessionCookies && passkeyOrigin && authService && authStore?.oidcArtifacts) {
     const sso = new HostedSso(passkeyOrigin, deps.stateService, authService,
-      () => deps.getPublishedRoutes?.() ?? [], authStore.oidcArtifacts, deps.config.previewDomain || deps.config.rootDomains?.[0]);
+      host => deps.getPublishedRoutes?.(host) ?? [], authStore.oidcArtifacts, deps.config.previewDomain || deps.config.rootDomains?.[0]);
     resolvePanelSso = () => acceptingHostSessions() ? sso : undefined;
     app.use('/api', createHostedSsoRouter({
       sso, auth: authService, state: deps.stateService, accepting: acceptingHostSessions, oidcStore: authStore.oidcArtifacts,
+      bindingAudit: deps.serverEventLogStore,
       hasSystemSession: req => authEnabled && verifyHumanSessionToken(
         readBrowserCookie(req.headers.cookie, sessionCookieName(LEGACY_SESSION_COOKIE, hostSessionCookies)),
         cdsUser!, browserPassword(), sessionTtlMs,
