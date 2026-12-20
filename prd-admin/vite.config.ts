@@ -83,6 +83,7 @@ export default defineConfig({
     target: 'es2022',
     chunkSizeWarningLimit: 2000,
     rollupOptions: {
+      input: { index: path.resolve(__dirname, 'index.html'), ride: path.resolve(__dirname, 'ride.html') },
       maxParallelFileOps: isCdsBuild ? 1 : undefined,
       output: {
         entryFileNames: `assets/[name]-[hash]-${buildId}.js`,
