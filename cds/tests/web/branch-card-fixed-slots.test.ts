@@ -464,7 +464,7 @@ describe('构建页脚：阶段条接线', () => {
     expect(source).toContain('if (!Array.isArray(result.profiles)) throw');
     expect(source).toContain('buildProfiles: result.profiles, buildProfilesLoaded: true,');
     expect(source).toContain('...previous, buildProfilesLoaded: false,');
-    expect(source).toContain('projectProfileIds={projectProfileIds}');
+    expect(source).toContain('projectProfileIds={cardProfileFilter(branch, projectProfileIds)}');
     // 卡片里的失败文案也走同一份过滤，不再各自扫全部 services
     expect(source).not.toMatch(/deployFailureMessage\(branch\)/);
   };
@@ -478,6 +478,14 @@ describe('构建页脚：阶段条接线', () => {
       failureIgnoresZombieServices,
       page,
       mutate(page, 'return branch.status === \'error\' || failedLiveServices(branch, projectProfileIds).length > 0;', "return branch.status === 'error' || Object.values(branch.services || {}).some((service) => service.status === 'error');"),
+    );
+  });
+
+  it('红用例：卡片丢弃配置筛选时守卫变红', () => {
+    expectGuardRedOnMutation(
+      failureIgnoresZombieServices,
+      page,
+      mutate(page, 'projectProfileIds={cardProfileFilter(branch, projectProfileIds)}', 'projectProfileIds={null}'),
     );
   });
 

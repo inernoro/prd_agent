@@ -142,6 +142,7 @@ describe('项目和分支列表首次读取遇到非结构化网关响应', () =
 
   it.each([
     [branch, 503], ['/api/projects/team-1?view=branch-list', 502], ['/api/projects?view=cards', 504],
+    ['/api/projects/team-1?view=branch-list&projection=header', 504],
   ] as const)('只在原地址重读一次 %s (%i)', async (path, status) => {
     setLocationHostname('cds.example.com');
     const request = vi.fn().mockResolvedValueOnce(opaque(status)).mockResolvedValueOnce(new Response('{"ok":true}'));
@@ -182,6 +183,8 @@ describe('项目和分支列表首次读取遇到非结构化网关响应', () =
 
   it.each([
     [branch, { retryTransient: false }], [branch, { method: 'POST' }], [branch.replace('fresh=0', 'fresh=1'), {}],
+    ['/api/projects/team-1?view=branch-list&projection=header&live=true', {}],
+    ['/api/projects/team-1?view=branch-list&projection=other', {}],
     [branch.replace('live=false', 'live=true'), {}], [branch + '&force=true', {}], ['/api/remote-branches?project=team-1', {}],
   ] as const)('不扩展到副作用或显式禁用的请求 %s %j', async (path, options) => {
     setLocationHostname('cds.example.com');

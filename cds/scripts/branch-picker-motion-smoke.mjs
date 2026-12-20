@@ -113,6 +113,11 @@ try {
   check(`${theme}: error card stays below dropdown`, hit.overlap && hit.menuOnTop, hit);
   if(out) await page.screenshot({path:`${out}/layer-${theme}.png`});
   await input.press('Escape');
+  const railSlot = await page.evaluateHandle(() => document.querySelector('.cds-workspace > div')?.firstElementChild);
+  const firstCard = page.locator('[data-branch-card-id="tracked-0"]');
+  const visibleCount = await page.locator('[data-branch-card-id]').count();
+  const gridMinimum = () => firstCard.evaluate(card => getComputedStyle(card).getPropertyValue('--cds-branch-card-min').trim());
+  const closedMinimum = await gridMinimum();
   await page.evaluate(() => {
    window.drawerProbe={starts:[],frames:[],begin:performance.now()};
    document.addEventListener('animationstart', e => { if(e.target.classList?.contains('cds-branch-detail-drawer')) window.drawerProbe.starts.push(e.animationName); });
@@ -122,8 +127,29 @@ try {
   await page.locator('.cds-branch-detail-drawer').waitFor();
   await page.waitForTimeout(1800);
   const probe = await page.evaluate(()=>window.drawerProbe);
+  // 同步重排不能再次波及整份卡片列表。检查失效原因，不以 CI 机器快慢作判据。
+  const rail = await page.evaluate(slot => {
+   const dock = document.querySelector('[data-testid="master-rail-search-dock"]');
+   const cards = document.querySelectorAll('[data-branch-card-id]');
+   const panel = document.querySelector('.cds-branch-detail-drawer');
+   if (!slot || !dock || !panel || !cards.length) return null;
+   return {
+    stable: slot.isConnected && slot.contains(dock),
+    sticky: getComputedStyle(dock).position === 'sticky',
+    clear: cards[0].getBoundingClientRect().right <= panel.getBoundingClientRect().left + 1,
+    count: cards.length,
+   };
+  }, railSlot);
+  check(`${theme}: sticky search keeps its slot, cards stay inside the rail`,
+    rail?.stable && rail.sticky && rail.clear && rail.count === visibleCount, rail);
+  check(`${theme}: entering the rail preserves inherited grid sizing`,
+    closedMinimum !== '' && await gridMinimum() === closedMinimum);
   check(`${theme}: no second drawer animation after camera ends`, !probe.starts.includes('cds-drawer-slide-in'), {starts:probe.starts, driftingFrames:probe.frames.filter(f=>f.t>850&&f.transform!=='none')});
   await page.keyboard.press('Escape'); await page.locator('.cds-branch-detail-drawer').waitFor({state:'hidden'});
+  check(`${theme}: closing keeps the slot and returns search to the top bar`,
+    await page.evaluate(slot => slot?.isConnected && !slot.firstElementChild &&
+      Boolean(document.querySelector('.cds-topbar input[aria-controls="branch-search-options"]')), railSlot));
+  await railSlot.dispose();
   // Reopen verifies the marker is per mount and return does not strand a snapshot.
   await page.locator('[data-branch-card-id="tracked-0"]').click({ position: { x: 130, y: 30 } });
   await page.locator('.cds-branch-detail-drawer').waitFor();await page.waitForTimeout(850);
