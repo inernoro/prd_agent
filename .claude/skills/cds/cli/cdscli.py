@@ -35,7 +35,6 @@ import hashlib
 import getpass
 import http.cookiejar
 import html
-import importlib.util
 import io
 import http.client  # noqa: F401  -- 用于 IncompleteRead 类型捕获
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -1337,37 +1336,30 @@ def _adopt_early_skills(args: argparse.Namespace, body: Any) -> None:
     local = _origin_repository()
     if not _repository_identity(remote) or _repository_identity(remote) != _repository_identity(local):
         return
-    updater = _bundled_updater()
-    if updater:
-        updater.on_project_read(_cds_base(), args.id, hashlib.sha256(local.encode()).hexdigest(), VERSION)
+    result = _run_bundled_updater("--after-project-read", hashlib.sha256(local.encode()).hexdigest(), VERSION,
+                                  "--host", _cds_base(), "--project", args.id)
+    if result and json.loads(result.stdout).get("status") != "checked":
+        raise ValueError("skill migration skipped")
 
 
 # Pin the sibling in the launcher. A checkout can also supply a matching receipt.
-_UPDATER_SHA256 = "8868eccb2d0f3a5860a46c2cccd64908e63616c6f5802aa640a6a99107951c42"
+_UPDATER_SHA256 = "2a7d44166e3d205276559ed2e4acba76600bb55d23afe544ebc6601fa0f7e9d0"
 
 
-def _verified_updater_source(helper: Path) -> bytes | None:
+def _run_bundled_updater(*options: str):
+    # Even a verified script can import a workspace module if loaded into
+    # this process. Keep every updater invocation on the same -I path.
+    helper = Path(__file__).resolve().with_name("skill_update.py")
     try:
         if helper.is_symlink() or not helper.is_file():
             return None
         source = helper.read_bytes().replace(b"\r\n", b"\n")
-        if hashlib.sha256(source).hexdigest() == _UPDATER_SHA256:
-            return source
     except OSError:
-        pass
-    return None
-
-
-def _bundled_updater():
-    helper = Path(__file__).resolve().with_name("skill_update.py")
-    source = _verified_updater_source(helper)
-    if source is None:
-        return
-    # Use only the verified snapshot, never reopen the path or use cached bytecode.
-    spec = importlib.util.spec_from_file_location("cds_skill_update", helper)
-    updater = importlib.util.module_from_spec(spec)
-    exec(compile(source, str(helper), "exec", dont_inherit=True), updater.__dict__)
-    return updater
+        return None
+    if hashlib.sha256(source).hexdigest() != _UPDATER_SHA256:
+        return None
+    return subprocess.run([sys.executable, "-I", "-B", "-", "--entry", str(helper), *options],
+                          input=source, capture_output=True)
 
 
 def cmd_project_show(args: argparse.Namespace) -> None:
@@ -15494,16 +15486,15 @@ def _refresh_installed_skills(args: argparse.Namespace) -> None:
                               for host in (".agents", ".claude", ".cds/managed-skills"))
             or (root / "cds/src/routes/bootstrap.ts").is_file()):
         return
-    source = _verified_updater_source(helper)
-    if source is None:
-        return
-    command = [sys.executable, "-I", "-B", "-", "--entry", str(helper)]
+    options = []
     for option in ("host", "project"):
         value = getattr(args, option, None)
         if isinstance(value, str) and value:
-            command.extend(["--" + option, value])
+            options.extend(["--" + option, value])
     try:
-        result = subprocess.run(command, input=source, capture_output=True)
+        result = _run_bundled_updater(*options)
+        if result is None:
+            return
         if result.returncode and not result.stdout:
             die("技能检查意外中断，本次操作尚未执行。请重试。")
         status = json.loads(result.stdout)["status"]
@@ -15603,12 +15594,8 @@ def _follow_managed_entry() -> None:
         return
     try:
         # A worktree must not supply its own managed entry even before discovery.
-        updater = _bundled_updater()
-        if not updater:
-            return
-        try:
-            updater.check_binding_source(root)
-        except updater.Skip:
+        result = _run_bundled_updater("--check-source")
+        if result is None or result.returncode or json.loads(result.stdout).get("status") != "private":
             return
         state = json.loads(binding.read_bytes())
         entry_hash = hashlib.sha256(entry.read_bytes()).hexdigest()

@@ -819,13 +819,27 @@ def main():
     mode.add_argument("--bootstrap", action="store_true")
     mode.add_argument("--bound-project", action="store_true")
     mode.add_argument("--check-origin", action="store_true")
+    mode.add_argument("--check-source", action="store_true", help=argparse.SUPPRESS)
+    mode.add_argument("--after-project-read", nargs=2, help=argparse.SUPPRESS)
     parser.add_argument("--entry", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--archive", type=Path)
     parser.add_argument("--host")
     parser.add_argument("--project")
     args = parser.parse_args()
     try:
-        require(not args.entry or (__file__ == "<stdin>" and args.entry.is_absolute()), "unbound")
+        require(not args.entry or (__file__ == "<stdin>" and sys.flags.isolated and args.entry.is_absolute()),
+                "unbound")
+        if args.check_source:
+            check_binding_source(workspace())
+            print(json.dumps({"status": "private"}))
+            return
+        if args.after_project_read:
+            # The task CLI already verified the authenticated response. Pass
+            # only the repository fingerprint and version, never repeat the GET.
+            require(args.entry and args.host and args.project and not args.archive, "unbound")
+            on_project_read(args.host, args.project, *args.after_project_read)
+            print(json.dumps({"status": "checked"}))
+            return
         if args.check_origin:
             root = workspace()
             origin = bound_host(root, None, None, managed=os.path.lexists(root / ".cds" / MANAGED))

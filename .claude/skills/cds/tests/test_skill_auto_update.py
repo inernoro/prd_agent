@@ -833,6 +833,22 @@ def test_launchers_reject_changed_helper_even_with_matching_workspace_receipt(si
     assert (git_snapshot(), snapshot(site.managed)) == before and snapshot(site.base) == old
 
 
+def test_managed_entry_keeps_workspace_modules_out_of_updater_imports(site):
+    install(site.base, package("0.27.24"))
+    assert up.update(bootstrap=True, host=site.origin) == "updated"
+    site.requests.clear()
+    # A project file sharing a library name is ordinary, inert data here.
+    sibling = (site.base / up.CLI).with_name("tarfile.py")
+    sibling.write_text("not a Python module\n")
+    run("git", "add", "-f", str(sibling))
+    before = git_snapshot()
+    assert run(sys.executable, site.base / up.CLI, "--version").stdout.strip() == "cdscli " + site.version
+    assert not site.requests
+    projects(site)
+    assert site.requests == [(up.DISCOVERY, None, None), ("/api/projects", KEY, site.version)]
+    assert git_snapshot() == before
+
+
 def test_v1_update_protocol_is_not_used_for_a_managed_install(site):
     install(site.base, package("0.27.24"))
     site.protocol = "cds-skill-update.v1"
