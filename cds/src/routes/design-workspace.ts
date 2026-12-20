@@ -15,7 +15,7 @@ import type { DesignReviewer } from '../shared/design-workspace.js';
 
 const route = '/projects/:projectId/design';
 const readVersion = (value: unknown) => typeof value === 'string' && /^[1-9][0-9]*$/.test(value) ? Number(value) : NaN;
-const normalize = /^(?:\/_cds)?\/api\/projects\/[^/]+\/design(?:\/(packages|commands|frameworks\/publish|handoff\/check|acceptance\/recheck|feedback(?:\/attachments)?|reviewers|intake|diff|installed|viewed|artifacts\/[^/]+|shares\/[^/]+\/handoff|boards-mcp|boards\/map-import|boards(?:\/[^/]+(?:\/(?:frames(?:\/[^/]+\/decide)?|versions(?:\/[^/]+\/rollback)?|export|shares(?:\/[^/]+)?))?)?))?\/?$/i;
+const normalize = /^(?:\/_cds)?\/api\/projects\/[^/]+\/design(?:\/(packages|commands|frameworks\/publish|handoff\/check|acceptance\/recheck|feedback(?:\/attachments)?|reviewers|intake|diff|installed|viewed|artifacts\/[^/]+|shares\/[^/]+\/handoff|boards-mcp|boards\/map-import|boards(?:\/[^/]+(?:\/(?:frames(?:\/[^/]+(?:\/decide)?)?|versions(?:\/[^/]+\/rollback)?|export|shares(?:\/[^/]+)?))?)?))?\/?$/i;
 export function normalizedDesignPath(value: unknown): string | undefined {
   const path = String(value ?? '').split('?')[0];
   if (/^(?:\/_cds)?\/api\/auth\/design\/notices\/?$/i.test(path)) return '/api/auth/design/notices';
@@ -29,6 +29,7 @@ export function normalizedDesignPath(value: unknown): string | undefined {
   return '/api/projects/:projectId/design' + (match[1] ? '/' + match[1].toLowerCase().replace(/^artifacts\/.+$/, 'artifacts/:artifactId')
     .replace(/^shares\/[^/]+\/handoff$/, 'shares/:preparationId/handoff')
     .replace(/^boards\/[^/]+\/frames\/[^/]+\/decide$/, 'boards/:boardId/frames/:frameId/decide')
+    .replace(/^boards\/[^/]+\/frames\/[^/]+$/, 'boards/:boardId/frames/:frameId')
     .replace(/^boards\/[^/]+\/frames$/, 'boards/:boardId/frames')
     .replace(/^boards\/[^/]+\/versions\/[^/]+\/rollback$/, 'boards/:boardId/versions/:version/rollback')
     .replace(/^boards\/[^/]+\/versions$/, 'boards/:boardId/versions')
@@ -254,7 +255,18 @@ export function createDesignWorkspaceRouter(deps: {
     }));
   router.get(`${route}/boards/:boardId`, authorized, handle(async (req, res, projectId, actor) => {
     const board = await boardService.get(projectId, actor, req.params.boardId, undefined, req.query.version);
-    res.json({ projectId, board });
+    res.json({
+      projectId,
+      board,
+      actor: {
+        actorId: actor.id,
+        actorLabel: actor.label,
+        ...(actor.ownerUserId ? { ownerUserId: actor.ownerUserId } : {}),
+        human: actor.kind === 'human',
+        steward: Boolean(actor.steward),
+        write: actor.permissions.includes('write'),
+      },
+    });
   }));
   router.get(`${route}/boards/:boardId/versions`, authorized, handle(async (req, res, projectId, actor) => {
     res.json(await boardService.listVersions(projectId, actor, req.params.boardId));
@@ -287,6 +299,15 @@ export function createDesignWorkspaceRouter(deps: {
     handle(async (req, res, projectId, actor) => {
       const info = await boardService.upsertFrame(projectId, actor, req.params.boardId, req.body);
       res.status(info.reused ? 200 : 201).json(info);
+    }));
+  router.put(`${route}/boards/:boardId/frames`, authorized, express.json({ limit: '16mb' }),
+    handle(async (req, res, projectId, actor) => {
+      const info = await boardService.replaceFrames(projectId, actor, req.params.boardId, req.body);
+      res.status(info.reused ? 200 : 201).json(info);
+    }));
+  router.delete(`${route}/boards/:boardId/frames/:frameId`, authorized, express.json({ limit: '4kb' }),
+    handle(async (req, res, projectId, actor) => {
+      res.json(await boardService.deleteFrame(projectId, actor, req.params.boardId, req.params.frameId, req.body));
     }));
   router.post(`${route}/boards/:boardId/frames/:frameId/decide`, authorized, express.json({ limit: '400kb' }),
     handle(async (req, res, projectId, actor) => {

@@ -341,7 +341,7 @@ export function DesignCanvas({ entry, version, comparing, active, full, command,
   useEffect(() => {
     if (!active) return;
     const handler = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || (event.target instanceof Element && event.target.closest('input, select, textarea, [contenteditable]'))) return;
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || (event.target instanceof Element && event.target.closest('input, select, textarea, [contenteditable]'))) return;
       if (['ArrowLeft', 'ArrowRight', 'c', 'C'].includes(event.key)) {
         event.preventDefault();
         key(event.key);
