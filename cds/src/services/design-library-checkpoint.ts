@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { setImmediate, setTimeout } from 'node:timers/promises';
+import { promisify } from 'node:util';
+import { gzip, gunzip } from 'node:zlib';
 import type { Collection } from 'mongodb';
 import { libraryProjection } from './design-library-store.js';
 import { mongoReadMeter } from './mongo-read-meter.js';
@@ -9,16 +11,34 @@ import { REVISION_STREAM_BATCH_SIZE } from './project-revision-store.js';
 // reducer also requires changing the format. The field selection is automatic.
 const digest = (text: string) => createHash('sha256').update(text).digest('hex');
 const format = digest(JSON.stringify([1, libraryProjection]));
+const packedFormat = digest(JSON.stringify([format, 'gzip-base64-v1']));
+const pack = promisify(gzip);
+const unpack = promisify(gunzip);
 const lifetime = 24 * 60 * 60 * 1000;
 const maxBytes = 4 * 1024 * 1024;
+const maxDecoded = 16 * 1024 * 1024;
 const minRows = 1024;
+
+// Process totals only. No project names, exception strings, identifiers or card fields.
+const counters = {
+  miss: 0, invalid: 0, readError: 0, verified: 0, restored: 0, invalidState: 0,
+  small: 0, busy: 0, scheduled: 0, oversized: 0, encodeError: 0, compressionError: 0,
+  collectionError: 0, expiryIndexError: 0, sourceIndexError: 0, proofError: 0, writeError: 0,
+  written: 0, compressed: 0, maxRawBytes: 0, maxStoredBytes: 0,
+};
+export const libraryCheckpointStats = () => ({ ...counters });
+export function recordLibraryRestore(restored: boolean) {
+  counters[restored ? 'restored' : 'invalidState']++;
+}
+class SnapshotTooLarge extends RangeError {}
 /** Stop on an oversized value while traversing; don't stringify an arbitrarily
  * large project only to discard it afterwards. Check actual UTF-8 bytes on write. */
 export function encodeLibrarySnapshot(value: unknown): string {
-  let remaining = maxBytes;
+  let remaining = maxDecoded;
   return JSON.stringify(value, (key, item) => {
-    remaining -= key.length + 1 + (typeof item === 'string' ? item.length : 0);
-    if (remaining < 0) throw new RangeError('Library checkpoint too large');
+    const bytes = typeof item === 'string' ? Buffer.byteLength(item) : 0;
+    remaining -= Buffer.byteLength(key) + 1 + bytes;
+    if (bytes > maxBytes || remaining < 0) throw new SnapshotTooLarge('Library checkpoint too large');
     return item;
   });
 }
@@ -33,8 +53,8 @@ export type LibraryCheckpoint = {
 // The log is immutable. Bind the projection to every request identity in its
 // prefix, not just a high-water mark. A missing index must not cause a second
 // fetch of every media document. Never send these identities to the client.
-async function checksum(source: Source, projectId: string, revision: number, body: string) {
-  const hash = createHash('sha256').update(JSON.stringify([format, projectId, revision, digest(body)]));
+async function checksum(source: Source, projectId: string, revision: number, body: string, encoding: string) {
+  const hash = createHash('sha256').update(JSON.stringify([encoding, projectId, revision, digest(body)]));
   const cursor = source.find<Identity>({ projectId, revision: { $gt: 0, $lte: revision } }, {
     projection: { _id: 0, revision: 1, 'request.fingerprint': 1, 'request.key': 1 }, hint: keys, timeoutMS: 1500,
   }).sort({ revision: 1 }).batchSize(REVISION_STREAM_BATCH_SIZE);
@@ -56,21 +76,39 @@ export class DesignLibraryCheckpoints {
     private readonly cache: () => Promise<Collection<LibraryCheckpoint>>) {}
 
   async restore(projectId: string) {
+    try {
+      return await this.read(projectId);
+    } catch (error) {
+      counters.readError++;
+      throw error;
+    }
+  }
+
+  private async read(projectId: string) {
     const cache = await this.cache();
     const [row] = await mongoReadMeter.read('design-library-checkpoint',
-      cache.find({ _id: projectId, format, expiresAt: { $gt: new Date() } }, { timeoutMS: 350 }).limit(1));
-    if (!row || row._id !== projectId || !Number.isSafeInteger(row.revision) || row.revision < minRows ||
-        typeof row.body !== 'string' || Buffer.byteLength(row.body) > maxBytes) return;
-    const source = await this.source();
-    if (row.checksum === await checksum(source, projectId, row.revision, row.body)) {
-      return { revision: row.revision, body: row.body };
+      cache.find({ _id: projectId, format: { $in: [format, packedFormat] }, expiresAt: { $gt: new Date() } }, { timeoutMS: 350 }).limit(1));
+    if (!row) { counters.miss++; return; }
+    if (row._id !== projectId || !Number.isSafeInteger(row.revision) || row.revision < minRows ||
+        typeof row.body !== 'string' || Buffer.byteLength(row.body) > maxBytes ||
+        row.checksum !== await checksum(await this.source(), projectId, row.revision, row.body, row.format)) {
+      counters.invalid++;
+      return;
     }
+    // Validate the stored bytes before decompressing. Bound the output independently.
+    const body = row.format === packedFormat
+      ? (await unpack(Buffer.from(row.body, 'base64'), { maxOutputLength: maxDecoded })).toString('utf8')
+      : row.body;
+    counters.verified++;
+    return { revision: row.revision, body };
   }
 
   // At most one background build per controller. Never queue entire projects
   // behind a slow database or put index preparation on the request path.
   async schedule(projectId: string, revision: number, encode: () => string) {
-    if (revision < minRows || this.pending || this.stopping) return;
+    if (revision < minRows) { counters.small++; return; }
+    if (this.pending || this.stopping) { counters.busy++; return; }
+    counters.scheduled++;
     this.pending = this.write(projectId, revision, encode).finally(() => { this.pending = undefined; });
     return this.pending;
   }
@@ -78,19 +116,45 @@ export class DesignLibraryCheckpoints {
   private async write(projectId: string, revision: number, encode: () => string) {
     await setImmediate();
     if (this.stopping) return;
-    const body = encode();
-    if (Buffer.byteLength(body) > maxBytes) return;
-    const [source, cache] = await Promise.all([this.source(), this.cache()]);
-    if (this.stopping) return;
-    await cache.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, timeoutMS: 3000 });
-    if (this.stopping) return;
-    await source.createIndex(keys, { timeoutMS: 30_000 });
-    if (this.stopping) return;
-    const proof = await checksum(source, projectId, revision, body);
-    if (this.stopping) return;
-    const expiresAt = new Date(Date.now() + lifetime);
-    await cache.replaceOne({ _id: projectId, $or: [{ revision: { $lte: revision } }, { expiresAt: { $lte: new Date() } }] },
-      { format, revision, body, checksum: proof, expiresAt }, { upsert: true, timeoutMS: 1500 });
+    let stage: keyof typeof counters = 'encodeError';
+    try {
+      let body = encode();
+      const bytes = Buffer.byteLength(body);
+      counters.maxRawBytes = Math.max(counters.maxRawBytes, bytes);
+      if (bytes > maxDecoded) { counters.oversized++; return; }
+      // Retain the original format for small projects and older controllers.
+      const compressed = bytes > maxBytes;
+      const encoding = compressed ? packedFormat : format;
+      if (compressed) {
+        stage = 'compressionError';
+        body = (await pack(body, { level: 1 })).toString('base64');
+        if (Buffer.byteLength(body) > maxBytes) { counters.oversized++; return; }
+      }
+      if (this.stopping) return;
+      stage = 'collectionError';
+      const [source, cache] = await Promise.all([this.source(), this.cache()]);
+      if (this.stopping) return;
+      stage = 'expiryIndexError';
+      await cache.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, timeoutMS: 3000 });
+      if (this.stopping) return;
+      stage = 'sourceIndexError';
+      await source.createIndex(keys, { timeoutMS: 30_000 });
+      if (this.stopping) return;
+      stage = 'proofError';
+      const proof = await checksum(source, projectId, revision, body, encoding);
+      if (this.stopping) return;
+      stage = 'writeError';
+      const expiresAt = new Date(Date.now() + lifetime);
+      await cache.replaceOne({ _id: projectId, $or: [{ revision: { $lte: revision } }, { expiresAt: { $lte: new Date() } }] },
+        { format: encoding, revision, body, checksum: proof, expiresAt }, { upsert: true, timeoutMS: 1500 });
+      counters.written++;
+      if (compressed) counters.compressed++;
+      counters.maxStoredBytes = Math.max(counters.maxStoredBytes, Buffer.byteLength(body));
+    } catch (error) {
+      if (error instanceof SnapshotTooLarge) { counters.oversized++; return; }
+      counters[stage]++;
+      throw error;
+    }
   }
 
   async finish() {
