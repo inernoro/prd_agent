@@ -8,7 +8,7 @@
 import { useEffect, useState, type Ref } from 'react';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import * as Dialog from '@radix-ui/react-dialog';
-import { ArrowRight, BookOpen, FileText, ExternalLink, FolderOpen, Globe, Palette, PlayCircle, X } from 'lucide-react';
+import { ArrowRight, BookOpen, FileText, Github, ExternalLink, FolderOpen, Globe, Palette, PlayCircle, X } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { RelativeTime } from '@/components/ui/RelativeTime';
@@ -37,12 +37,13 @@ export function Sheet({ open, onOpenChange, title, qc, wide, attrs, children }: 
   );
 }
 
-/** 起头：放稿件的两种方式 + 直接开聊的三句话 */
-export function Starters({ onSample, onKnowledge, onSay, showSay }: { onSample: () => void; onKnowledge: React.MouseEventHandler<HTMLButtonElement>; onSay: (t: string) => void; showSay: boolean }) {
+/** 起头：选资料来源，或直接开聊 */
+export function Starters({ onSample, onKnowledge, onGitHub, onSay, showSay }: { onSample: () => void; onKnowledge: React.MouseEventHandler<HTMLButtonElement>; onGitHub?: React.MouseEventHandler<HTMLButtonElement>; onSay: (t: string) => void; showSay: boolean }) {
   const chip = 'qc-face qc-face-quiet relative inline-flex shrink-0 items-center gap-1.5 px-2 text-[13px] text-token-secondary';
   return (
     <div className="mt-3 flex flex-wrap items-center justify-center gap-x-2 md:gap-x-4" aria-label="从这里开始">
       <button type="button" data-qc="pick-knowledge" className={chip} onClick={onKnowledge}><BookOpen size={15} aria-hidden />从知识库选</button>
+      {onGitHub && <button type="button" data-qc="pick-github" className={chip} onClick={onGitHub}><Github size={15} aria-hidden />从 GitHub 开始</button>}
       <button type="button" data-qc="sample-doc" className={chip} onClick={onSample}><FileText size={15} aria-hidden />用示例稿件试一下</button>
       {showSay && <div className="flex max-w-full flex-wrap items-center justify-center gap-1">
         {[

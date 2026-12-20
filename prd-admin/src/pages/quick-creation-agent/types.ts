@@ -24,7 +24,17 @@ export interface LessonEntry {
   entryId: string;
 }
 
+export interface GitHubDocument {
+  owner: string;
+  repo: string;
+  branch: string;
+  path: string;
+  /** 选中文件的 blob，不是分支的提交号。 */
+  sha: string;
+}
+
 export interface QcAttachment {
+  github?: GitHubDocument;
   knowledge?: LessonEntry;
   id: string;
   kind: AttachmentKind;

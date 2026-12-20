@@ -50,5 +50,10 @@ public class Attachment
     public string? QuickCreationKind { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public QuickCreationProject? QuickCreationProject { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public QuickCreationGitHubSource? QuickCreationGitHub { get; set; }
     public string? QuickCreationReadError { get; set; }
 }
+
+/// <summary>用户主动导入的一份只读稿件。版本为 Git 文件对象 ID，和项目的分支提交、写入授权无关。</summary>
+public sealed record QuickCreationGitHubSource(string Owner, string Repo, string Branch, string Path, string Sha);

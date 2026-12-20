@@ -6,7 +6,7 @@
  * 管理放到右栏：左栏装不下一张像样的列表，输入框也不该被它撑高。
  */
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, BookOpen, ChevronRight, FileText, Image as ImageIcon, RotateCcw, X } from 'lucide-react';
+import { AlertTriangle, BookOpen, ChevronRight, FileText, Github, Image as ImageIcon, RotateCcw, X } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { Button } from '@/components/design/Button';
@@ -36,7 +36,7 @@ function KindSquare({ item, size = 28 }: { item: QcAttachment; size?: number }) 
       background: failed ? 'var(--semantic-danger-soft)' : tint.bg,
       color: failed ? 'var(--accent-fg-error)' : tint.fg,
     }}>
-      {item.status === 'reading' ? <MapSpinner size={13} /> : failed ? <AlertTriangle size={14} aria-label="读取失败" /> : <KindIcon kind={item.kind} />}
+      {item.status === 'reading' ? <MapSpinner size={13} /> : failed ? <AlertTriangle size={14} aria-label="读取失败" /> : item.github ? <Github size={14} aria-hidden /> : <KindIcon kind={item.kind} />}
     </span>
   );
 }
@@ -45,6 +45,7 @@ function shortStatus(item: QcAttachment): { text: string; tone: 'muted' | 'error
   if (item.status === 'reading') return { text: `读取中 ${item.progress ?? 0}%`, tone: 'muted' };
   if (item.status === 'failed') return { text: '读取失败', tone: 'error' };
   if (item.kind === 'image') return { text: '画面参考', tone: 'muted' };
+  if (item.github) return { text: item.github.repo + ' · ' + item.github.branch, tone: 'muted' };
   return { text: `${formatChars(item.chars ?? 0)} 字`, tone: 'muted' };
 }
 
@@ -233,6 +234,10 @@ function Excerpt({ item }: { item?: QcAttachment }) {
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap px-5 py-4 text-[13.5px] leading-7 text-token-secondary" style={{ overscrollBehavior: 'contain' }} data-qc="attachment-content">
+        {item.github && <div className="mb-3 break-all border-b border-token-subtle pb-3 text-xs leading-5" data-qc="github-source">
+          GitHub · {item.github.owner}/{item.github.repo} · {item.github.branch}<br />
+          {item.github.path} · 文件版本 {item.github.sha.slice(0, 8)}
+        </div>}
         {item.status === 'reading' ? '正在读取，读完后这里显示正文。'
           : item.status === 'failed' ? '这份资料没有读出正文，不会用于生成。可以重试，或移除后换一个文件。'
             : item.kind === 'image' ? <ReferenceImage key={item.id} item={item} /> : item.excerpt ?? '正文暂时不可读取'}

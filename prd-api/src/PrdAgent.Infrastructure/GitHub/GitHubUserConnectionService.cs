@@ -8,6 +8,7 @@ using MongoDB.Driver;
 using PrdAgent.Core.Helpers;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Database;
+using PrdAgent.Infrastructure.Security;
 
 namespace PrdAgent.Infrastructure.GitHub;
 
@@ -371,33 +372,28 @@ public sealed class GitHubUserConnectionService
 
     /// <summary>列出单层目录内容（自由浏览用）。</summary>
     public async Task<IReadOnlyList<GitHubContentSummary>> ListDirectoryAsync(
-        string token, string owner, string repo, string? path, string? branch, CancellationToken ct)
+        string token, string owner, string repo, string? path, string? branch, CancellationToken ct, bool documentsOnly = false)
     {
         var safePath = (path ?? string.Empty).Trim().Trim('/');
         using var client = CreateApiClient(token);
 
-        var contentsPath = safePath.Length == 0
-            ? $"repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/contents"
-            : $"repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/contents/{EscapePath(safePath)}";
-        if (!string.IsNullOrWhiteSpace(branch))
-        {
-            contentsPath += $"?ref={Uri.EscapeDataString(branch)}";
-        }
-
+        var contentsPath = ContentsPath(owner, repo, safePath, branch);
         using var resp = await client.GetAsync(contentsPath, ct);
         await ThrowIfErrorAsync(resp, $"读取 {owner}/{repo}/{safePath} 失败", ct);
 
         var items = await resp.Content.ReadFromJsonAsync<List<GitHubContentDto>>(cancellationToken: ct) ?? [];
         return items
+            .Where(x => !documentsOnly || x.Type == "dir" || (x.Type == "file" && IsManuscript(x.Name)))
             .OrderByDescending(x => string.Equals(x.Type, "dir", StringComparison.OrdinalIgnoreCase))
             .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
-            .Take(MaxTreeItems)
+            .Take(documentsOnly ? items.Count : MaxTreeItems)
             .Select(x => new GitHubContentSummary
             {
                 Name = x.Name ?? string.Empty,
                 Path = x.Path ?? string.Empty,
                 Type = x.Type ?? string.Empty,
                 Size = x.Size,
+                Sha = x.Sha,
                 HtmlUrl = x.HtmlUrl,
             })
             .ToList();
@@ -469,6 +465,31 @@ public sealed class GitHubUserConnectionService
         }
     }
 
+    public static readonly TimeSpan ManuscriptTimeout = TimeSpan.FromSeconds(25);
+
+    /// <summary>读取已选稿件，限定到当前用户的 GitHub Contents，调用方检查响应并负责释放。</summary>
+    public async Task<HttpResponseMessage> ReadManuscriptAsync(
+        string token, QuickCreationGitHubSource file, int maxEnvelopeBytes, CancellationToken ct)
+    {
+        using var client = CreateApiClient(token);
+        client.MaxResponseContentBufferSize = maxEnvelopeBytes;
+        client.Timeout = ManuscriptTimeout;
+        using var request = new HttpRequestMessage(HttpMethod.Get, ContentsPath(file.Owner, file.Repo, file.Path, file.Branch));
+        request.Options.Set(MapModelEgressHandler.DisableRedirects, true);
+        // 完整接收后再释放客户端，响应正文受上面的缓冲区上限和请求超时约束。
+        return await client.SendAsync(request, HttpCompletionOption.ResponseContentRead, ct);
+    }
+
+    public static bool IsManuscript(string? name) =>
+        Path.GetExtension(name)?.ToLowerInvariant() is ".md" or ".markdown" or ".txt";
+
+    public static string ContentsPath(string owner, string repo, string path, string? branch)
+    {
+        var url = $"repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/contents";
+        if (path.Length > 0) url += "/" + EscapePath(path);
+        return string.IsNullOrWhiteSpace(branch) ? url : url + "?ref=" + Uri.EscapeDataString(branch);
+    }
+
     private static string EscapePath(string path)
         => Uri.EscapeDataString(path).Replace("%2F", "/", StringComparison.Ordinal);
 
@@ -533,6 +554,7 @@ public sealed class GitHubUserConnectionService
         public string Path { get; init; } = string.Empty;
         public string Type { get; init; } = string.Empty;
         public long? Size { get; init; }
+        public string? Sha { get; init; }
         public string? HtmlUrl { get; init; }
     }
 
@@ -569,6 +591,7 @@ public sealed class GitHubUserConnectionService
         [JsonPropertyName("path")] public string? Path { get; set; }
         [JsonPropertyName("type")] public string? Type { get; set; }
         [JsonPropertyName("size")] public long? Size { get; set; }
+        [JsonPropertyName("sha")] public string? Sha { get; set; }
         [JsonPropertyName("html_url")] public string? HtmlUrl { get; set; }
     }
 

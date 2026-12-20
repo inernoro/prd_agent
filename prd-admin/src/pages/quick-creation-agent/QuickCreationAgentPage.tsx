@@ -8,11 +8,11 @@ import { createPortal } from 'react-dom';
 import { PageHeader } from '@/components/design/PageHeader';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { MobileCreateSlot } from '@/components/mobile/createSlot';
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
 import { creativeId } from '../cds-agent/projectCreation';
 import { useAuthStore } from '@/stores/authStore';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowUp, BookOpen, Check, ChevronDown, ChevronLeft, CircleCheck, ExternalLink, FileText, Globe, LayoutList, Paperclip, Plus, Video, X } from 'lucide-react';
+import { ArrowUp, BookOpen, Check, ChevronDown, ChevronLeft, CircleCheck, ExternalLink, FileText, Github, Globe, LayoutList, Paperclip, Plus, Video, X } from 'lucide-react';
 import * as Popover from '@radix-ui/react-popover';
 import { useIsDesktop, useIsMobile } from '@/hooks/useBreakpoint';
 import { Composer, useComposerVoice } from './Composer';
@@ -23,6 +23,7 @@ import { TEAM_ID_PATTERN } from '@/lib/designArtifactLaunch';
 import { Button } from '@/components/design/Button';
 import { Badge } from '@/components/design/Badge';
 import { MapSpinner } from '@/components/ui/VideoLoader';
+import { sameGitHubFile } from './githubSource';
 import { KnowledgePicker } from './KnowledgePicker';
 import { VideoShareCard } from './VideoShareCard';
 import { VideoShelf } from '@/pages/video-library/VideoShelf';
@@ -60,6 +61,7 @@ import type { AssetScope, DurationChoice, OutputKind, QcAspect, QcAsset, QcAttac
 import './quickCreation.css';
 
 const OUTPUT_LABEL: Record<OutputKind, string> = { video: '视频', web: '网页' };
+const GitHubPicker = lazy(() => import('./GitHubPicker'));
 const SAMPLE_KB_ENTRY = 'sample-review-habits';
 const RETRY_RUN_READ_ERRORS = new Set(['DISCONNECTED', 'NETWORK_ERROR', 'SERVER_ERROR', 'SERVER_UNAVAILABLE', 'TIMEOUT']);
 
@@ -188,6 +190,9 @@ export function QuickCreationAgentPage() {
   const [adding, setAdding] = useState(false);
   const addingFiles = useRef(false);
   const failedUploads = useRef(new Map<string, File>());
+  const userId = useAuthStore(s => s.user?.userId);
+  const [githubTrigger, setGitHubTrigger] = useState<HTMLButtonElement | null>(null);
+  const pickedOutput = useRef(false);
   const [knowledgeTrigger, setKnowledgeTrigger] = useState<HTMLButtonElement | null>(null);
   const plusTrigger = useRef<HTMLButtonElement>(null);
   /* 右栏此刻显示什么：资料面板（发送前管理 / 发送后回看）优先，否则按任务状态显示模板、过程或成品 */
@@ -201,8 +206,7 @@ export function QuickCreationAgentPage() {
   const fileInput = useRef<HTMLInputElement>(null);
   const askRef = useRef<HTMLTextAreaElement>(null);
   const landingComposer = useRef<HTMLDivElement>(null);
-  const revealLessonComposer = (focus: boolean) => {
-    if (!lesson) return;
+  const revealComposer = (focus: boolean) => {
     // 选材和模板都会改变输入区高度。等布局更新后展示整个输入区，手机上避免弹出键盘。
     requestAnimationFrame(() => {
       const composer = landingComposer.current;
@@ -399,6 +403,7 @@ export function QuickCreationAgentPage() {
     speech.cancel();
     failedUploads.current.clear();
     showPage({});
+    pickedOutput.current = false;
     setKind((fromHosting || lesson) ? 'web' : 'video');
     setAspectOverride(undefined);
     setDuration('auto');
@@ -453,6 +458,23 @@ export function QuickCreationAgentPage() {
       if (res.success) setAttachments(list => [...list.filter(a => a.id !== res.data.id), res.data]);
       else toast.error('没有添加示例稿件', res.error?.message || '请稍后重试');
     } finally { setAdding(false); }
+  };
+  const allowGitHub = !!userId && !lesson && !runId && !run && !view && !workId && !projectSession && !briefId && !brief
+    && !revisingRunId && !fromHosting && !fromVideos && !filmComparison;
+  const githubLink = params.get('source') === 'github';
+  const openGitHub = (event?: React.MouseEvent<HTMLButtonElement>) => {
+    if (allowGitHub && !adding && !addingFiles.current && !restoringBrief && !submitting) {
+      setGitHubTrigger(event?.currentTarget ?? plusTrigger.current);
+    }
+  };
+  const closeGitHub = () => {
+    setGitHubTrigger(null);
+    if (githubLink) {
+      const next = new URLSearchParams(params);
+      next.delete('source');
+      next.delete('intent');
+      setParams(next, { replace: true });
+    }
   };
   const openKnowledge = (event?: React.MouseEvent<HTMLButtonElement>) => {
     if (!adding && !addingFiles.current && !restoringBrief && !submitting) {
@@ -731,7 +753,7 @@ export function QuickCreationAgentPage() {
   const composerStatus = quickBlockReason ?? (lesson ? '可以生成交互课' : hasScript ? '分镜已就绪，可以确认并继续'
     : briefReady ? `可以${submitLabel}` : `可以生成${OUTPUT_LABEL[kind]}`);
   const outputSwitch = (
-    <SegmentPills<OutputKind> ariaLabel="选择产出" value={kind} onChange={setKind}
+    <SegmentPills<OutputKind> ariaLabel="选择产出" value={kind} onChange={next => { pickedOutput.current = true; setKind(next); }}
         options={[{ value: 'video', label: '视频', title: '能播放的成片：配音、字幕与画面' }, { value: 'web', label: '网页', title: '能浏览的网页：桌面与手机都能读' }]} />
   );
   /* 「做成什么」按钮：产出、时长、先试看都收在这里，输入框上只露一个词 */
@@ -845,6 +867,7 @@ export function QuickCreationAgentPage() {
                 {[
                   { qc: 'plus-upload', icon: Paperclip, label: '上传稿件或图片', on: () => fileInput.current?.click() },
                   { qc: 'plus-knowledge', icon: BookOpen, label: '从知识库选择', on: openKnowledge, afterClose: true },
+                  ...(allowGitHub ? [{ qc: 'plus-github', icon: Github, label: '从 GitHub 开始', on: openGitHub, afterClose: true }] : []),
                   { qc: 'plus-sample', icon: FileText, label: '用示例稿件试一下', on: () => void addSample() },
                 ].map(o => (
                   <button key={o.qc} type="button" data-qc={o.qc} className="flex h-11 items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] text-token-primary hover-bg-soft md:h-10"
@@ -898,9 +921,9 @@ export function QuickCreationAgentPage() {
         <div ref={landingComposer} className="mt-6 scroll-my-2 max-md:mt-4">{composer}</div>
         {lesson && <LessonPatterns current={pattern} onPick={item => {
           setPattern(item);
-          revealLessonComposer(true);
+          revealComposer(true);
         }} />}
-        {!lesson && <Starters onSample={() => void addSample()} onKnowledge={openKnowledge} onSay={t => void sendToBrief(t)} showSay={!attachments.length && !!template} />}
+        {!lesson && <Starters onSample={() => void addSample()} onKnowledge={openKnowledge} onGitHub={allowGitHub ? openGitHub : undefined} onSay={t => void sendToBrief(t)} showSay={!attachments.length && !!template} />}
         {fromHosting && <div className="mt-3 text-center">
           <Button variant="ghost" size="sm" onClick={() => navigate('/web-pages?legacyCreate=1')}>照着一个网页来做</Button>
         </div>}
@@ -1228,12 +1251,23 @@ export function QuickCreationAgentPage() {
   return (
     <div className="qc-scope flex h-full min-h-0 flex-col" data-qc-ready={ready} data-output={run?.kind ?? kind} data-run-id={run?.id ?? ''}>
       {header}
+      {allowGitHub && (githubTrigger || githubLink) && <Suspense fallback={<span role="status">正在打开 GitHub 选择器…</span>}>
+        <GitHubPicker key={userId} userId={userId} trigger={githubTrigger ?? undefined}
+          allowCode={!attachments.length} ask={ask} startCode={githubLink && params.get('intent') === 'code'} onClose={closeGitHub}
+          onPick={item => {
+            if (!attachments.length && !pickedOutput.current) setKind('web');
+            setAttachments(current => [...current.filter(a => a.id !== item.id && !sameGitHubFile(a.github, item.github)), item]);
+            closeGitHub();
+            setPanel(null);
+            revealComposer(true);
+          }} />
+      </Suspense>}
       {knowledgeTrigger && <KnowledgePicker items={attachments} trigger={knowledgeTrigger} onClose={() => setKnowledgeTrigger(null)}
         onPick={added => {
           setAttachments(current => [...current.filter(a => !a.knowledge && !added.some(b => b.id === a.id)), ...added]);
           setKnowledgeTrigger(null);
           setPanel(null);
-          revealLessonComposer(false);
+          if (lesson) revealComposer(false);
         }} />}
       <div className="min-h-0 flex-1">
         {loading ? (

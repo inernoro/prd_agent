@@ -3,7 +3,7 @@ import { ApiDownloadError, apiDownload, apiRequest, resolveApiUrl } from '@/serv
 import { useAuthStore } from '@/stores/authStore';
 import { connectSse } from '@/lib/useSseStream';
 import { fail, type ApiResponse } from '@/types/api';
-import type { AssetScope, CreateRunInput, DurationChoice, QcAspect, QcAsset, QcAttachment, QcBriefContext, QcBriefEvent, QcBriefSession, QcEstimate, QcNarrationChoice, QcNarrationOptions, QcPlayBundle, QcProjectSource, QcRun, QcSourceDefaults, QcSourceIdentity, QcSourceVideoJob, QcTemplate, QcTemplateCategory, QcTemplateSource, QcWork } from '@/pages/quick-creation-agent/types';
+import type { AssetScope, CreateRunInput, DurationChoice, GitHubDocument, QcAspect, QcAsset, QcAttachment, QcBriefContext, QcBriefEvent, QcBriefSession, QcEstimate, QcNarrationChoice, QcNarrationOptions, QcPlayBundle, QcProjectSource, QcRun, QcSourceDefaults, QcSourceIdentity, QcSourceVideoJob, QcTemplate, QcTemplateCategory, QcTemplateSource, QcWork } from '@/pages/quick-creation-agent/types';
 
 /**
  * 快速创作接口。生成在服务端排队与执行（Run/Worker），离开页面不取消；页面按任务编号恢复。
@@ -264,6 +264,10 @@ export function retryQuickCreationRun(runId: string, input: { action: 'retry-uni
 /** 发布到网页托管；重试只上传，不会重新生成 */
 export function publishQuickCreationRun(runId: string) {
   return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/publish`, { method: 'POST', body: {} });
+}
+
+export function addGitHubDocument(file: GitHubDocument) {
+  return apiRequest<QcAttachment>(`${base}/attachments/github`, { method: 'POST', body: file, timeoutMs: 40000 });
 }
 
 export function addKnowledgeAttachment(entryId: string, storeId?: string) {

@@ -1723,7 +1723,11 @@ public sealed partial class DesignArtifactsController
     private static object ToQuickAttachment(Attachment attachment) => new
     {
         id = attachment.AttachmentId, kind = attachment.QuickCreationKind, name = attachment.FileName,
-        meta = $"{attachment.Size / 1024.0:0.#} KB", status = attachment.QuickCreationReadError == null ? "ready" : "failed",
+        github = attachment.QuickCreationGitHub,
+        meta = attachment.QuickCreationGitHub is { } file
+            ? $"GitHub · {file.Owner}/{file.Repo} · {file.Branch} · {file.Sha[..8]}"
+            : $"{attachment.Size / 1024.0:0.#} KB",
+        status = attachment.QuickCreationReadError == null ? "ready" : "failed",
         chars = attachment.ExtractedText?.Length, error = attachment.QuickCreationReadError,
         excerpt = attachment.QuickCreationReadError == null ? attachment.ExtractedText : null,
     };

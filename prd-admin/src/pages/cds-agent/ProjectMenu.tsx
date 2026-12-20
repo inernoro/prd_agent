@@ -39,8 +39,7 @@ type PickerProps = {
   onChoose: (s: InfraAgentSessionView) => void;
 };
 
-export function ProjectPicker({ session, onChoose, list }: PickerProps) {
-  const [query, setQuery] = useState('');
+export function useProjectConfig() {
   const [config, setConfig] = useState<{ connections: InfraConnectionPublicView[]; profiles: InfraAgentRuntimeProfileView[] }>();
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -54,11 +53,17 @@ export function ProjectPicker({ session, onChoose, list }: PickerProps) {
     }).catch(() => { if (current) setError(true); });
     return () => { current = false; };
   }, [attempt]);
+  return { config, error, retry: () => setAttempt(n => n + 1) };
+}
+
+export function ProjectPicker({ session, onChoose, list }: PickerProps) {
+  const [query, setQuery] = useState('');
+  const { config, error, retry } = useProjectConfig();
   const visible = list.items.filter(s => [s.title, s.gitRef, s.gitRepository].some(value => value?.toLowerCase().includes(query.trim().toLowerCase())));
   return <div className="flex min-h-0 flex-col gap-3">
     {config ? <CloudProjectActions connections={config.connections} projectProfiles={config.profiles}
       connectionError="" busy={false} ready={false} profile={null} onSelect={onChoose} />
-      : error ? <Button onClick={() => setAttempt(n => n + 1)}>项目授权读取失败，重新读取</Button>
+      : error ? <Button onClick={retry}>项目授权读取失败，重新读取</Button>
         : <span className="flex items-center gap-2 text-sm"><MapSpinner size={14} />正在核对项目授权</span>}
     {list.items.length > 5 && <SearchField value={query} onChange={setQuery} placeholder="查找项目或分支" />}
     {list.loading ? <div role="status"><MapSpinner size={16} />正在读取对话</div> : list.error

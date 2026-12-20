@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowUp, Check, ChevronDown, ChevronsLeft, ChevronsRight, Clapperboard, History, Layers, Monitor, Paperclip, RefreshCw, Smartphone, X } from 'lucide-react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/design/Button';
 import { EmptyState } from '@/components/design/ListPage';
 import { SegmentPills } from '@/components/design/SegmentPills';
@@ -79,12 +79,17 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
   const { isDesktop } = useBreakpoint();
   const [query, setQuery] = useSearchParams();
   const [projectMenu, setProjectMenu] = useState(false);
-  const [talk, setTalk] = useState(false);
+  const githubStart = useLocation().state?.githubStart;
+  const fromGitHub = githubStart?.id === session.id && githubStart?.user === session.userId && typeof githubStart.ask === 'string';
+  const [talk, setTalk] = useState(fromGitHub);
+  useEffect(() => {
+    if (fromGitHub) setQuery(query, { replace: true, state: null });
+  }, [fromGitHub, query, setQuery]);
   const [phone, setPhone] = useState(false);
   const [wide, setWide] = useState(false);
   const [script, setScript] = useState(false);
   const [path, setPath] = useState('');
-  const [input, setInput] = useState('');
+  const [input, setInput] = useState<string>(() => fromGitHub ? githubStart.ask : '');
   const [selected, setSelected] = useState<ProjectExecutor>();
   const executors = draft?.executors ?? [];
   const executor = [selected, draft?.executor, ...executors].find((x): x is ProjectExecutor => !!x && executors.includes(x));

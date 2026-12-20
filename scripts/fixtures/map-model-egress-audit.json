@@ -571,9 +571,10 @@
         "call:GetAsync:872dddf6b8143162e729b678": 1,
         "call:GetAsync:9b1fb1ce4cd69429d6307cfb": 1,
         "call:GetAsync:a414a9c98e81befcacdcfb8a": 1,
-        "call:GetAsync:bfe9b8712b32e6dcd3e5f57f": 1
+        "call:GetAsync:bfe9b8712b32e6dcd3e5f57f": 1,
+        "call:SendAsync:fecc179b8ffa7d65b79da67f": 1
       },
-      "purpose": "既有非模型出站集成/读取与网络工厂调用；新增或改变调用须重新审计，模型协议由统一出口拒绝"
+      "purpose": "GitHub 用户授权与仓库读取。快速创作仅用 GitHubApi 读取指定版本的仓库文档，固定 api.github.com 的 Contents GET，禁止重定向，限制响应大小并脱敏审计。模型调用仍须经过统一网关。"
     },
     "prd-api/src/PrdAgent.Infrastructure/LLM/ClaudeClient.cs": {
       "calls": {

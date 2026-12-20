@@ -7,6 +7,21 @@ import type { InfraConnectionPublicView } from '@/services/real/infraConnections
 import { createInfraAgentSession, getProjectSource, listArchivedSessions, restoreAgentSession, type InfraAgentSessionView, type InfraAgentRuntimeProfileView } from '@/services/real/infraAgentSessions';
 import { CLOUD_APP, projectLinks, projectOrigin, projectProfile, projectSource } from './cloudProject';
 
+type ProjectSource = NonNullable<ReturnType<typeof projectSource>>;
+
+export async function createCloudProject(connection: InfraConnectionPublicView, profile: InfraAgentRuntimeProfileView, source: ProjectSource) {
+  const result = await createInfraAgentSession({
+    connectionId: connection.id, clientApp: CLOUD_APP, runtimeProfileId: profile.id,
+    runtime: profile.runtime, model: profile.model, toolPolicy: 'code-writable-confirm',
+    title: source.gitRepository + ' · ' + source.gitRef, ...source,
+  });
+  const item = result.data?.item;
+  if (!result.success || !item || item.isArchived || item.clientApp !== CLOUD_APP || item.connectionId !== connection.id
+    || item.cdsProjectId !== connection.projectId || item.gitRepository !== source.gitRepository || item.gitRef !== source.gitRef)
+    throw new Error('project_unconfirmed');
+  return item;
+}
+
 interface Props {
   connections: InfraConnectionPublicView[];
   profile: InfraAgentRuntimeProfileView | null;
@@ -86,22 +101,18 @@ export function CloudProjectActions({ connections, profile: fallback, projectPro
 
   async function select(id?: string) {
     if (pending || busy) return;
-    const input = !unavailable && selected && source && profile ? {
-      connectionId: selected.id, clientApp: CLOUD_APP, runtimeProfileId: profile.id,
-      runtime: profile.runtime, model: profile.model, toolPolicy: 'code-writable-confirm',
-      title: source.gitRepository + ' · ' + source.gitRef, ...source,
-    } : null;
-    const submit = id ? () => restoreAgentSession(id) : input ? () => createInfraAgentSession(input) : null;
-    if (!submit) return;
+    if (!id && (unavailable || !selected || !source || !profile)) return;
     setPending(true);
     setError('');
     try {
-      const result = await submit();
-      const item = result.data?.item;
-      if (!result.success || !item || item.isArchived || (id ? item.id !== id :
-        item.clientApp !== CLOUD_APP || item.connectionId !== selected?.id || item.cdsProjectId !== selected.projectId
-        || item.gitRepository !== input?.gitRepository || item.gitRef !== input?.gitRef)) throw new Error();
-      onSelect(item);
+      if (id) {
+        const result = await restoreAgentSession(id);
+        const item = result.data?.item;
+        if (!result.success || !item || item.isArchived || item.id !== id) throw new Error();
+        onSelect(item);
+      } else if (selected && profile && source) {
+        onSelect(await createCloudProject(selected, profile, source));
+      }
       setPanel(undefined);
     } catch {
       setError(id ? '没有恢复这条对话，请刷新归档列表后重试。' : '未确认项目对话是否创建成功。请先刷新任务列表，避免重复创建。');

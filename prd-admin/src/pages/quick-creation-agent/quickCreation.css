@@ -170,6 +170,11 @@
   padding: 12px 20px;
   background: var(--dialog-surface);
 }
+.qc-github-dialog .prd-dialog-body { min-height: 0; }
+.qc-github-dialog .prd-dialog-body :is(button, input, select):focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}
 .qc-knowledge-dialog [data-knowledge-stores] {
   padding-top: 0;
   max-height: none;
@@ -230,6 +235,7 @@
   .qc-knowledge-dialog [data-knowledge-stores] { margin-top: 8px; }
   .qc-knowledge-dialog [data-knowledge-docs] form { margin: 8px 12px 4px; height: 44px; }
   .qc-knowledge-dialog input { font-size: 16px; }
+  .qc-github-dialog .prd-dialog-body :is(button, input, select) { min-height: 44px; }
   .qc-knowledge-picked {
     flex-direction: column;
     gap: 4px;
