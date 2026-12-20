@@ -31,16 +31,33 @@ public static class EmergenceRunStore
         return await db.EmergenceRuns.Find(x => x.Id == runId).FirstOrDefaultAsync(ct);
     }
 
+    internal static UpdateDefinition<EmergenceTree> WithFocus(UpdateDefinition<EmergenceTree> update, string focus) =>
+        update.Set(x => x.OriginalFocus, focus).Set(x => x.Focus, EmergencePrompts.Clip(focus.Trim(), 200));
+
+    // 占位和写原文必须是同一次更新。争用失败的请求不能改掉正在生成的目标。
+    internal static UpdateDefinition<EmergenceTree> StartUpdate(EmergenceRun run, string? focus, string? clientRequestId)
+    {
+        var update = Builders<EmergenceTree>.Update.Set(x => x.ActiveRunId, run.Id).Set(x => x.UpdatedAt, DateTime.UtcNow);
+        if (run.Kind != EmergenceRunKind.Launch) return update;
+        update = update.Set(x => x.LaunchRequestId, Guid.TryParseExact(clientRequestId, "D", out _) ? clientRequestId : null);
+        return focus == null ? update : WithFocus(update, focus);
+    }
+
     /// <summary>占住这棵树再入队。已经有一次在跑时返回 false</summary>
-    public static async Task<bool> TryStartAsync(MongoDbContext db, string treeId, EmergenceRun run)
+    public static async Task<bool> TryStartAsync(MongoDbContext db, string treeId, EmergenceRun run, string? focus, string? clientRequestId)
     {
         var tree = await db.EmergenceTrees.Find(x => x.Id == treeId).FirstOrDefaultAsync(CancellationToken.None);
         if (tree == null) return false;
-        if (tree.ActiveRunId is { } holder && await ReadAsync(db, holder, CancellationToken.None) is { } active && IsActive(active)) return false;
+        if (tree.ActiveRunId is { } holder)
+        {
+            var active = await ReadAsync(db, holder, CancellationToken.None);
+            // 占位到插入任务之间也算忙。进程中断留下的空占位按排队超时回收。
+            if (active == null ? DateTime.UtcNow - tree.UpdatedAt <= QueuedSilence : IsActive(active)) return false;
+        }
         // 上一步可能刚替没人跑的任务收了尾，占位已经放开；也可能任务记录不在了，占位还留着
         var held = tree.ActiveRunId;
         var taken = await db.EmergenceTrees.UpdateOneAsync(x => x.Id == treeId && (x.ActiveRunId == null || x.ActiveRunId == held),
-            Builders<EmergenceTree>.Update.Set(x => x.ActiveRunId, run.Id).Set(x => x.UpdatedAt, DateTime.UtcNow), cancellationToken: CancellationToken.None);
+            StartUpdate(run, focus, clientRequestId), cancellationToken: CancellationToken.None);
         if (taken.ModifiedCount == 0) return false;
         try { await db.EmergenceRuns.InsertOneAsync(run, cancellationToken: CancellationToken.None); }
         catch { await ReleaseAsync(db, run); throw; }

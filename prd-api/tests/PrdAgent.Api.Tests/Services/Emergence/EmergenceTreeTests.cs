@@ -111,6 +111,90 @@ public class EmergenceTreeTests
         saved.Focus.ShouldBe(prefix + "…");
     }
 
+    private static EmergenceTree StartAndReload(string? input, string kind = EmergenceRunKind.Launch, EmergenceTree? tree = null)
+    {
+        var run = new EmergenceRun { Kind = kind };
+        var requestId = Guid.NewGuid().ToString("D");
+        var update = EmergenceRunStore.StartUpdate(run, input, requestId);
+        var args = new RenderArgs<EmergenceTree>(BsonSerializer.LookupSerializer<EmergenceTree>(), BsonSerializer.SerializerRegistry);
+        var stored = (tree ?? new EmergenceTree()).ToBsonDocument();
+        stored.Merge(update.Render(args)["$set"].AsBsonDocument, overwriteExistingElements: true);
+        var loaded = BsonSerializer.Deserialize<EmergenceTree>(stored);
+        loaded.ActiveRunId.ShouldBe(run.Id);
+        if (kind == EmergenceRunKind.Launch) loaded.LaunchRequestId.ShouldBe(requestId);
+        return loaded;
+    }
+
+    [Fact]
+    public void Same_preview_does_not_merge_two_inputs_or_expose_their_tails()
+    {
+        var prefix = new string('方', 199);
+        var first = StartAndReload(prefix + "𠮷田。");
+        var later = StartAndReload(prefix + "𠮷田。再看一次，统一四项写法。");
+        first.Focus.ShouldBe(prefix + "…");
+        later.Focus.ShouldBe(first.Focus);
+        first.GenerationFocus.ShouldBe(prefix + "𠮷田。");
+        later.GenerationFocus.ShouldBe(prefix + "𠮷田。再看一次，统一四项写法。");
+        EmergencePrompts.LaunchRequest(first, [], [], 3).ShouldNotBe(EmergencePrompts.LaunchRequest(later, [], [], 3));
+        var dto = System.Text.Json.JsonSerializer.SerializeToNode(later)!.AsObject();
+        dto[nameof(EmergenceTree.Focus)]!.GetValue<string>().ShouldBe(first.Focus);
+        dto.ContainsKey(nameof(EmergenceTree.OriginalFocus)).ShouldBeFalse();
+        dto.ContainsKey(nameof(EmergenceTree.GenerationFocus)).ShouldBeFalse();
+        dto.ContainsKey(nameof(EmergenceTree.LaunchRequestId)).ShouldBeFalse();
+        var after = StartAndReload("不能覆盖目标", EmergenceRunKind.Explore, later);
+        after.GenerationFocus.ShouldBe(later.GenerationFocus);
+        after.LaunchRequestId.ShouldBe(later.LaunchRequestId);
+    }
+
+    [Fact]
+    public void Missing_input_preserves_old_goals_and_empty_input_clears_them()
+    {
+        var legacy = BsonSerializer.Deserialize<EmergenceTree>(new BsonDocument("Focus", "旧目标"));
+        StartAndReload(null, tree: legacy).GenerationFocus.ShouldBe("旧目标");
+        var current = StartAndReload("新目标");
+        StartAndReload(null, tree: current).GenerationFocus.ShouldBe("新目标");
+        var blank = StartAndReload("", tree: current);
+        blank.Focus.ShouldBeEmpty();
+        blank.GenerationFocus.ShouldBeEmpty();
+        EmergencePrompts.LaunchRequest(blank, [], [], 3).ShouldNotContain("我要做的事");
+    }
+
+    [Fact]
+    public void Launch_and_every_branch_turn_receive_the_exact_same_original_once()
+    {
+        var goal = "  写四项方案首页，怎么写？\n".PadRight(199, '方') + "𠮷田。\n" + new string('案', 1800) + "结尾𠮷田。\n  ";
+        var saved = StartAndReload(goal);
+        saved.GenerationFocus.ShouldBe(goal);
+        saved.Focus.ShouldNotBe(goal);
+        var root = Node("s", EmergenceNodeType.Seed);
+        root.Title = EmergencePrompts.Clip(goal.Trim(), 60);
+        var first = Node("a", EmergenceNodeType.Capability, "s");
+        var next = Node("b", EmergenceNodeType.Capability, "a");
+        next.RunId = "continue";
+        var answer = Node("c", EmergenceNodeType.Capability, "b");
+        answer.Wish = "怎么写？";
+        answer.RunId = "ask";
+        var nodes = new[] { root, first, next, answer };
+        foreach (var count in new[] { 3, 1 })
+        {
+            var launch = EmergencePrompts.LaunchRequest(saved, Array.Empty<string>(), Array.Empty<string>(), count);
+            launch.ShouldStartWith($"我要做的事：{goal}\n");
+            launch.Split(goal).Length.ShouldBe(2);
+        }
+        foreach (var selected in new[] { first, next, answer })
+        {
+            var history = EmergencePrompts.BranchHistory(nodes, selected, saved, Sources);
+            history.First().ShouldBe(("user", $"目标：{goal}"));
+            history.Count(x => x.Content.Contains(goal)).ShouldBe(1);
+        }
+        EmergencePrompts.BranchHistory(nodes, answer, saved, Sources).Where(x => x.Role == "user")
+            .Select(x => x.Content).ShouldBe(new[] { $"目标：{goal}", "操作：继续探索", "追问：怎么写？" });
+        EmergencePrompts.Describe(root, "要追问的目标", goal: EmergenceTreeRules.CurrentGoal(root, saved.GenerationFocus))
+            .ShouldBe($"要追问的目标：{goal}\n");
+        EmergenceTreeRules.Retarget(root, "换成另一个目标", null);
+        EmergencePrompts.BranchHistory(nodes, answer, saved, Sources).First().Content.ShouldBe("目标：换成另一个目标");
+    }
+
     [Fact]
     public void Clipping_preserves_complete_characters_and_the_existing_utf16_budget()
     {
@@ -200,7 +284,7 @@ public class EmergenceTreeTests
 
         EmergencePrompts.BranchQuestion(draft, null, null, Array.Empty<EmergenceNote>())
             .ShouldBe("针对卡片：简洁版\n本轮操作：继续探索");
-        var history = EmergencePrompts.BranchHistory(new[] { seed, root, draft, first, other, second }, first, goal, Sources);
+        var history = EmergencePrompts.BranchHistory(new[] { seed, root, draft, first, other, second }, first, new EmergenceTree { Focus = goal }, Sources);
         history.Where(x => x.Role == "user").Select(x => x.Content)
             .ShouldBe(new[] { $"目标：{goal}", "追问：怎么写？", "操作：继续探索" });
         history.Last().Content.ReplaceLineEndings("\n").ShouldBe("当前选中：极简首页\n同轮结果：引导式首页\n");
@@ -215,9 +299,9 @@ public class EmergenceTreeTests
         var child = Node("a", EmergenceNodeType.Capability, "s");
         var nodes = new[] { seed, child };
         EmergenceTreeRules.Retarget(seed, "新目标", Sources.Resolve("M1-2"));
-        EmergencePrompts.BranchHistory(nodes, child, "旧目标", Sources).First().Content.ShouldBe("目标：新目标\n依据：M1-2");
+        EmergencePrompts.BranchHistory(nodes, child, new EmergenceTree { Focus = "旧目标" }, Sources).First().Content.ShouldBe("目标：新目标\n依据：M1-2");
         var changed = EmergenceSources.Plan(Array.Empty<LoadedMaterial>());
-        EmergencePrompts.BranchHistory(nodes, child, "旧目标", changed).First().Content.ShouldBe("目标：新目标");
+        EmergencePrompts.BranchHistory(nodes, child, new EmergenceTree { Focus = "旧目标" }, changed).First().Content.ShouldBe("目标：新目标");
     }
 
     [Fact]
@@ -239,7 +323,7 @@ public class EmergenceTreeTests
         var nodes = new[] { seed, root, other, Answer("同题另一次回答", "a", "old"),
             first, Answer("其他分支", "b", "one"), second, Answer("未选路径的下一级", second.Id, "two") };
 
-        var history = EmergencePrompts.BranchHistory(nodes, first, goal, Sources);
+        var history = EmergencePrompts.BranchHistory(nodes, first, new EmergenceTree { Focus = goal }, Sources);
         history.Select(x => x.Role).ShouldBe(new[] { "user", "assistant", "user", "assistant" });
         history[0].Content.ShouldBe($"目标：{goal}");
         history[1].Content.ShouldContain(root.Description);
@@ -252,7 +336,7 @@ public class EmergenceTreeTests
         cards.ShouldNotContain("其他分支");
         cards.ShouldNotContain("同题另一次回答");
         cards.ShouldNotContain("未选路径");
-        var reverseChoice = EmergencePrompts.BranchHistory(nodes, second, goal, Sources).Last().Content;
+        var reverseChoice = EmergencePrompts.BranchHistory(nodes, second, new EmergenceTree { Focus = goal }, Sources).Last().Content;
         reverseChoice.ShouldContain($"同轮结果：{first.Title}");
         reverseChoice.ShouldContain($"当前选中：{second.Title}");
         reverseChoice.IndexOf(first.Title, StringComparison.Ordinal).ShouldBeLessThan(reverseChoice.IndexOf(second.Title, StringComparison.Ordinal));
@@ -285,7 +369,7 @@ public class EmergenceTreeTests
         dream.RunId = other.RunId = "dream";
         other.Title = "未选的设想";
 
-        var history = EmergencePrompts.BranchHistory(new[] { seed, root, dream, other }, dream, null, Sources);
+        var history = EmergencePrompts.BranchHistory(new[] { seed, root, dream, other }, dream, new EmergenceTree(), Sources);
         history.Where(x => x.Role == "user").Select(x => x.Content).ShouldBe(
             new[] { $"{label}：给首页换一种写法", "新增方向：从用户场景出发", "放开了想：试试互动演示" });
         history.Last().Content.ShouldNotContain(other.Title);
@@ -304,7 +388,7 @@ public class EmergenceTreeTests
         var merged = Node("merged", EmergenceNodeType.Combination, "l", "r");
         var nodes = new[] { shared, left, right, other, merged };
         foreach (var n in nodes) n.Title = n.Id;
-        var history = EmergencePrompts.BranchHistory(nodes, merged, null, Sources);
+        var history = EmergencePrompts.BranchHistory(nodes, merged, new EmergenceTree(), Sources);
         history.Where(x => x.Role == "assistant").Select(x => x.Content.Trim()).ShouldBe(
             new[] { "选中方向：s", "选中方向：l", "选中方向：r", "当前选中：merged" });
     }
@@ -322,7 +406,7 @@ public class EmergenceTreeTests
         var answer = EmergenceTreeRules.ReadDirection(item, Sources, answering: true)!;
         answer.Description.ShouldBe(completeAnswer);
         answer.Task.ShouldBe(completeAnswer);
-        EmergencePrompts.BranchHistory(new[] { answer }, answer, null, Sources).Single().Content.ShouldContain(finalSection);
+        EmergencePrompts.BranchHistory(new[] { answer }, answer, new EmergenceTree(), Sources).Single().Content.ShouldContain(finalSection);
         EmergenceTreeRules.ReadDirection(item, Sources)!.Description.ShouldNotContain(finalSection);
 
         item["task"] = completeAnswer + "尾";

@@ -52,14 +52,14 @@ export function writeDraft(key: string | undefined, draft: Draft) {
 }
 
 // 只认这次发送以后出现的任务。同一方向可以多次问「怎么写？」，旧答案不能证明新稿已发送。
-function matchingRuns(s: Session, action: string, node: string, draft: Draft) {
+function matchingRuns(s: Session, action: string, node: string, draft: Draft, requestId?: string) {
   const text = draft.text.trim(), run = s.run;
   const ids = new Set<string>();
   if (action === 'discuss' && !node) {
     for (const m of s.messages) if (m.role === 'user' && m.text === text && m.runId) ids.add(m.runId);
   } else if (action === 'launch' && !node) {
-    // 只在核对 CreateRun 保存的目标时截断，草稿和发送内容都保留全文。
-    if (s.focus !== clip(text, 200, 'stored')) return ids;
+    // 同一摘要后面可能是两份不同的原稿。只有旧画布没有提交编号，才沿用原来的核对方式。
+    if (s.launchRequestId ? s.launchRequestId !== requestId : s.focus !== clip(text, 200, 'stored')) return ids;
     for (const d of s.directions) if (d.parentId === ORIGIN && d.runId) ids.add(d.runId);
   } else if ((action === 'root' && node === ORIGIN) || (action === 'explore' && node && node !== ORIGIN)) {
     for (const d of s.directions) {
@@ -80,13 +80,14 @@ export function markSubmission(s: Session, input: StartEmergenceRunInput) {
   const key = draftKey(s.id, node), stored = readStored(key);
   if (!key || !stored) return;
   const { draft } = stored;
-  if (!draft.text.trim() || draft.text.trim() !== (input.prompt ?? input.focus) || draft.kind !== input.promptKind) return;
+  const submitted = action === 'launch' ? draft.text : draft.text.trim();
+  if (!submitted.trim() || submitted !== (input.prompt ?? input.focus) || draft.kind !== input.promptKind) return;
   // 回执不明时，同稿同操作的主动重试交给服务端按原编号去重。换材料或改选引文即另算一次。
   const scope = JSON.stringify([s.system, s.materials.filter(m => m.kind !== 'system').map(m => m.id).sort(), input.picked]);
   const requestId = stored.action === action && stored.scope === scope && typeof stored.requestId === 'string'
     && /^[a-f0-9-]{36}$/i.test(stored.requestId) ? stored.requestId : crypto.randomUUID();
   // 再涌现会另开画布，不能拿原画布的内容作证。
-  const before = action === 'launch' && s.directions.length ? undefined : [...matchingRuns(s, action, node, draft)];
+  const before = action === 'launch' && s.directions.length ? undefined : [...matchingRuns(s, action, node, draft, requestId)];
   const marked = JSON.stringify({ ...draft, action, before, requestId, scope });
   try { sessionStorage.setItem(key, marked); } catch { return; }
   const unmark = () => {
@@ -106,7 +107,7 @@ export function reconcileSubmissions(s: Session) {
       if (!entry?.action || !Array.isArray(entry.before) || !entry.before.every(id => typeof id === 'string')) continue;
       const { draft, action, before } = entry;
       const node = key.slice(base.length);
-      const accepted = [...matchingRuns(s, action, node, draft)].some(id => !before.includes(id));
+      const accepted = [...matchingRuns(s, action, node, draft, entry.requestId)].some(id => !before.includes(id));
       if (!accepted) { result.pending = true; continue; }
       writeDraft(key, { text: '' });
       if (node) panelDrafts.setState(fields => new Map(fields).set(key, { text: '' }), true);

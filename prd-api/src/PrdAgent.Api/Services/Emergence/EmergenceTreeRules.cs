@@ -13,6 +13,13 @@ public static class EmergenceTreeRules
     public static EmergenceNode? Origin(IEnumerable<EmergenceNode> nodes) =>
         nodes.FirstOrDefault(x => x.NodeType == EmergenceNodeType.Seed);
 
+    public static string OriginTitle(string focus) => EmergencePrompts.Clip(focus.Trim(), 60);
+
+    /// <summary>原点还是提交时的标题就用全文。用户另定目标或改选材料后，沿用新目标。</summary>
+    public static string? CurrentGoal(EmergenceNode? origin, string? focus) =>
+        origin?.GoalRef == null && !string.IsNullOrWhiteSpace(focus) && (origin == null || origin.Title == OriginTitle(focus))
+            ? focus : origin?.Title;
+
     /// <summary>方向和目标一共用到了哪些原文</summary>
     public static List<EmergenceRef> Cited(IEnumerable<EmergenceNode> nodes) =>
         nodes.SelectMany(x => x.GoalRef == null ? x.Refs : x.Refs.Append(x.GoalRef)).ToList();
