@@ -241,8 +241,9 @@ export async function readActivitySnapshot<T>(path: string, signal: AbortSignal,
   }
   signal.throwIfAborted();
   if (!deadline) await new Promise(resolve => window.setTimeout(resolve, 500));
-  signal.throwIfAborted();
   while (document.hidden) {
+    // An abort also resolves the wait. Never register again on an aborted signal.
+    signal.throwIfAborted();
     await new Promise<void>(resolve => {
       const resume = () => {
         if (document.hidden && !signal.aborted) return;

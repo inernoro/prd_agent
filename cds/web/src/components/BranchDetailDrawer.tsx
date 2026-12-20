@@ -4863,12 +4863,14 @@ function systemLogTypeMeta(type: string): { label: string; cls: string } {
 }
 
 function SystemLogsPanel({ state, query }: { state: SystemLogsState; query: string }): JSX.Element {
-  if (state.status === 'loading' && state.retrying) {
-    return <div className={`${DETAIL_LOG_EMPTY_CLASS} text-muted-foreground`} role="status">
-      {state.retrying === 'timeout' ? '首次读取超时，正在重试一次…' : '未收到有效响应，正在重试一次…'}
+  if (state.status === 'loading') {
+    return <div>
+      {state.retrying ? <p className="px-3 pt-3 text-xs text-muted-foreground" role="status">
+        {state.retrying === 'timeout' ? '首次读取超时，正在重试一次…' : '未收到有效响应，正在重试一次…'}
+      </p> : null}
+      <ContentLoading label="加载系统日志" variant="log" />
     </div>;
   }
-  if (state.status === 'loading') return <ContentLoading label="加载系统日志" variant="log" />;
   if (state.status === 'error') {
     return <div className={`${DETAIL_LOG_EMPTY_CLASS} text-destructive`}>加载失败：{state.message}</div>;
   }

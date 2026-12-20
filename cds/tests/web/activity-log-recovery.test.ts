@@ -16,6 +16,17 @@ it('系统日志只补读一次，所有请求共用总时限，换分支、手�
         let seq = 0, hidden = false;
         Object.defineProperty(document, 'hidden', { get: () => hidden });
         window.hide = value => { hidden = value; document.dispatchEvent(new Event('visibilitychange')) };
+        const listeners = new Set();
+        const add = document.addEventListener.bind(document), drop = document.removeEventListener.bind(document);
+        document.addEventListener = (type, fn, ...args) => {
+          if (type === 'visibilitychange') listeners.add(fn);
+          add(type, fn, ...args);
+        };
+        document.removeEventListener = (type, fn, ...args) => {
+          if (type === 'visibilitychange') listeners.delete(fn);
+          drop(type, fn, ...args);
+        };
+        window.visibilityListeners = () => listeners.size;
         window.setTimeout = (fn, ms, ...args) => {
           if (![500,2500,15000].includes(ms)) return set(fn, ms, ...args);
           timers.set(--seq, {fn, ms});
@@ -132,6 +143,22 @@ it('系统日志只补读一次，所有请求共用总时限，换分支、手�
     expect(await run('last().signal.aborted')).toBe(true);
     expect(await fire(2500)).toBe(0);
     expect(await fire(15000)).toBe(0);
+    // Both the shared deadline and cleanup must settle without returning to the tab.
+    const baseline = await run('visibilityListeners()') as number;
+    const requests = await count() as number;
+    for (const reason of ['timeout', 'cleanup']) {
+      await change(reason);
+      await run('hide(true);fire(2500)');
+      await expect.poll(() => run('visibilityListeners()')).toBe(baseline + 1);
+      if (reason === 'timeout') {
+        expect(await fire(15000)).toBe(1);
+        await expect.poll(state).toBe('error');
+      }
+      await change('');
+      await expect.poll(() => run('visibilityListeners()')).toBe(baseline);
+      await run('hide(false)');
+    }
+    expect(await count()).toBe(requests + 2);
     expect(await run("calls.every(x=>x.method==='GET' && x.url.endsWith('/activity-logs?limit=100'))")).toBe(true);
     expect(errors).toEqual([]);
   } finally { await browser.close(); }
