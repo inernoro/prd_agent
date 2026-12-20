@@ -952,7 +952,16 @@ export function ModelsPage() {
                         className={`a3-row${picked.has(m.id) ? ' is-picked' : ''}${open === m.id ? ' is-open' : ''}`}
                         data-a3="model-row"
                         data-id={m.id}
+                        tabIndex={0}
+                        aria-label={m.name || m.modelName}
+                        aria-expanded={open === m.id}
                         onClick={() => openModel(m.id)}
+                        onKeyDown={(e) => {
+                          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                            e.preventDefault();
+                            openModel(m.id);
+                          }
+                        }}
                       >
                         <td className="a3-chk" onClick={(e) => e.stopPropagation()}>
                           <input

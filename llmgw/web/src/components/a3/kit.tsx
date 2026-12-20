@@ -7,7 +7,7 @@
   - 每个画面页头只有一个实心主按钮（.a3-btn.is-primary），其余为描边或文字按钮；
   - 抽屉、页签、筛选都写进地址，关掉再回来还在、能直接分享。
 */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ChevronRight, X } from 'lucide-react';
@@ -126,10 +126,30 @@ export function Drawer({ title, badge, idline, tabs, tab, onTab, onClose, childr
   const ref = useRef<HTMLElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const [trigger] = useState(() =>
+    typeof document !== 'undefined' && document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+      ? document.activeElement
+      : null,
+  );
+  useLayoutEffect(() => {
+    const drawerEl = ref.current;
+    if (!drawerEl?.contains(document.activeElement)) drawerEl?.focus({ preventScroll: true });
+    return () => queueMicrotask(() => {
+      if (drawerEl?.isConnected) return;
+      const active = document.activeElement;
+      if (active && active !== document.body && active.isConnected && !drawerEl?.contains(active)) return;
+      if (trigger?.isConnected && trigger.getClientRects().length > 0 && !trigger.closest('[inert]')) {
+        trigger.focus({ preventScroll: true });
+      }
+    });
+  }, [trigger]);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeRef.current(); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('[data-dialog="confirm"], dialog[open]')) {
+        closeRef.current();
+      }
+    };
     window.addEventListener('keydown', onKey);
-    if (!ref.current?.contains(document.activeElement)) ref.current?.focus();
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   return createPortal(

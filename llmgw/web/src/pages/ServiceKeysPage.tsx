@@ -2110,7 +2110,16 @@ export function ServiceKeysPage() {
                         className={`a3-row${picked.has(k.id) ? ' is-picked' : ''}${isOpen ? ' is-open' : ''}`}
                         data-a3="key-row"
                         data-id={k.id}
+                        tabIndex={0}
+                        aria-label={k.name}
+                        aria-expanded={isOpen}
                         onClick={() => openDetailDrawer(k.id)}
+                        onKeyDown={(e) => {
+                          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                            e.preventDefault();
+                            openDetailDrawer(k.id);
+                          }
+                        }}
                       >
                         <td className="a3-chk" onClick={(e) => e.stopPropagation()}>
                           <input

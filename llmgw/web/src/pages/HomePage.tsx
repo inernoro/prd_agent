@@ -175,14 +175,21 @@ export function OverviewPage() {
     );
   }
 
-  const maxTraffic = Math.max(1, ...data.traffic.map(t => t.ok + t.err));
-  const totalTrust = data.trust.priced + data.trust.unpriced + data.trust.unreconciled;
-  const pricedWidth = totalTrust > 0 ? (data.trust.priced / totalTrust) * 100 : 0;
-  const unpricedWidth = totalTrust > 0 ? (data.trust.unpriced / totalTrust) * 100 : 0;
-  const todos = data.todos.slice(0, 3);
-  const filteredRecent = data.recent.filter(r => recent === 'all' || !r.ok);
-  const distItems = data.distribution[dim] ?? [];
+  const kpis = Array.isArray(data.kpis) ? data.kpis : [];
+  const traffic = Array.isArray(data.traffic) ? data.traffic : [];
+  const trust = data.trust ?? { priced: 0, unpriced: 0, unreconciled: 0 };
+  const health = data.health ?? { statusText: '状态待确认', ok: true, latencyMs: 1, version: 'dev', upstreams: [] };
+  const upstreams = Array.isArray(health.upstreams) ? health.upstreams : [];
+  const maxTraffic = Math.max(1, ...traffic.map(t => t.ok + t.err));
+  const totalTrust = trust.priced + trust.unpriced + trust.unreconciled;
+  const pricedWidth = totalTrust > 0 ? (trust.priced / totalTrust) * 100 : 0;
+  const unpricedWidth = totalTrust > 0 ? (trust.unpriced / totalTrust) * 100 : 0;
+  const todos = (Array.isArray(data.todos) ? data.todos : []).slice(0, 3);
+  const recentList = Array.isArray(data.recent) ? data.recent : [];
+  const filteredRecent = recentList.filter(r => recent === 'all' || !r.ok);
+  const distItems = data.distribution?.[dim] ?? [];
   const axisLabels = data.axisLabels?.length ? data.axisLabels : ['00:00', '06:00', '12:00', '18:00', '现在'];
+  const canReadRecentRequests = data.canReadRecentRequests !== false;
 
   const openRecentDetail = (item: OverviewRecentItem) => {
     if (!canReadLogs) return;
@@ -201,8 +208,8 @@ export function OverviewPage() {
         meta={
           <>
             <span>{tenant?.name || data.tenantName || '当前租户'}</span>
-            <span>{formatRangeMeta(data.from, data.to, hasCustomWindow)}</span>
-            <span className={data.health.ok ? 'a3-ok' : 'a3-warn'}>{data.health.statusText}</span>
+            <span>{formatRangeMeta(data.from ?? '', data.to ?? '', hasCustomWindow)}</span>
+            <span className={health.ok ? 'a3-ok' : 'a3-warn'}>{health.statusText}</span>
           </>
         }
         actions={
@@ -227,7 +234,7 @@ export function OverviewPage() {
       />
 
       <section className="a3-kpis" aria-label="调用概况">
-        {data.kpis.map(k => (
+        {kpis.map(k => (
           <div className="a3-kpi" key={k.key}>
             <div className="a3-label">{k.label}</div>
             <div className="a3-val">
@@ -252,7 +259,7 @@ export function OverviewPage() {
             </span>
           </div>
           <div className="a3-chart" aria-hidden="true">
-            {data.traffic.map((t, i) => (
+            {traffic.map((t, i) => (
               <div key={i} title={`${t.label} · 成功 ${t.ok} / 失败 ${t.err}`}>
                 <span className="is-ok" style={{ height: `${(t.ok / maxTraffic) * 100}%` }} />
                 {t.err ? <span className="is-err" style={{ height: `${Math.min(100, Math.max(1, (t.err / maxTraffic) * 220))}%` }} /> : null}
@@ -320,7 +327,7 @@ export function OverviewPage() {
             ) : null}
           </div>
 
-          {!data.canReadRecentRequests ? (
+          {!canReadRecentRequests ? (
             <div className="a3-notice is-neutral" style={{ margin: '8px 0 0' }}>
               <span className="a3-grow">当前角色仅显示聚合用量，查看单笔记录需请求记录权限。</span>
               <Link className="a3-link is-sub" to="/learn#request-log">了解权限</Link>
@@ -432,11 +439,11 @@ export function OverviewPage() {
           </div>
           <dl className="a3-kv" style={{ gridTemplateColumns: 'auto minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr)', columnGap: 10 }}>
             <dt><span className="a3-st"><Dot tone="ok" />可计价</span></dt>
-            <dd className="a3-num">{fmtCalls(data.trust.priced)} 次</dd>
+            <dd className="a3-num">{fmtCalls(trust.priced)} 次</dd>
             <dt><span className="a3-st"><Dot tone="warn" />型号未定价</span></dt>
-            <dd className="a3-num">{fmtCalls(data.trust.unpriced)} 次</dd>
+            <dd className="a3-num">{fmtCalls(trust.unpriced)} 次</dd>
             <dt><span className="a3-st"><Dot />未对账</span></dt>
-            <dd className="a3-num">{fmtCalls(data.trust.unreconciled)} 条</dd>
+            <dd className="a3-num">{fmtCalls(trust.unreconciled)} 条</dd>
           </dl>
         </section>
 
@@ -451,13 +458,13 @@ export function OverviewPage() {
           </div>
           <dl className="a3-kv">
             <dt>服务连通</dt>
-            <dd><span className="a3-st"><Dot tone="ok" />可连接 · 延迟 {data.health.latencyMs} ms</span></dd>
+            <dd><span className="a3-st"><Dot tone="ok" />可连接 · 延迟 {health.latencyMs} ms</span></dd>
             <dt>运行版本</dt>
-            <dd className="a3-mono a3-t2">{data.health.version}</dd>
+            <dd className="a3-mono a3-t2">{health.version}</dd>
             <dt>上游</dt>
             <dd>
-              {data.health.upstreams.length > 0 ? (
-                data.health.upstreams.map(u => (
+              {upstreams.length > 0 ? (
+                upstreams.map(u => (
                   <span key={u.id} className="a3-st" style={{ marginRight: 12 }}>
                     <Dot tone={u.ok ? 'ok' : 'err'} />{u.name}
                   </span>

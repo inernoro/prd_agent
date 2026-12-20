@@ -854,7 +854,16 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
                       className={`a3-row${expandedModelsFor === p.id ? ' is-open' : ''}`}
                       data-a3="provider-row"
                       data-id={p.id}
+                      tabIndex={0}
+                      aria-label={p.name}
+                      aria-expanded={expandedModelsFor === p.id}
                       onClick={() => q.set({ open: `pv-${p.id}`, tab: null, providerId: null, providerTab: null })}
+                      onKeyDown={(e) => {
+                        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                          e.preventDefault();
+                          q.set({ open: `pv-${p.id}`, tab: null, providerId: null, providerTab: null });
+                        }
+                      }}
                     >
                       <td>
                         <div className="a3-cell2" style={{ alignItems: 'center' }}>

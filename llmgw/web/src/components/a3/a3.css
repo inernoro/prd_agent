@@ -110,7 +110,8 @@
 .a3-table .a3-chk { width: 56px; padding-right: 0; }
 .a3-table .a3-r { text-align: right; }
 .a3-row { cursor: pointer; }
-.a3-row:hover td { background: var(--a3-hover); }
+.a3-row:focus { outline: none; }
+.a3-row:hover td, .a3-row:focus-visible td { background: var(--a3-hover); }
 .a3-row.is-open td, .a3-row.is-picked td { background: var(--a3-sel); }
 .a3-acts { text-align: right; overflow: visible !important; }
 .a3-acts > span { display: inline-flex; align-items: center; gap: 2px; opacity: 0; transition: opacity 0.1s; }
