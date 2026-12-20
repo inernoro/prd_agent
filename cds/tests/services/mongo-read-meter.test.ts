@@ -1,6 +1,44 @@
 import { expect, it, vi } from 'vitest';
 import { MongoReadMeter } from '../../src/services/mongo-read-meter.js';
 
+it.each(['design-library-keys', 'design-library'])('%s 小行不需要每 32 条停一次，仍按耗时让出主线程', async source => {
+  let now = 0, seen = 0;
+  const callbacks: number[] = [];
+  const meter = new MongoReadMeter(() => now);
+  const rows = { async *[Symbol.asyncIterator]() { for (let i = 1; i <= 518; i++) yield i; } };
+  await meter.scan(source, rows, row => {
+    seen = row;
+    if (row === 1 || row === 257 || row === 262) setImmediate(() => {
+      callbacks.push(seen);
+      now += 7;
+    });
+    if (row === 261) now += 1;
+  });
+  expect(callbacks).toEqual([256, 261, 517]);
+  expect(meter.snapshot().current.rows[0]).toMatchObject({
+    documents: 518, totalMs: 22, streamYields: 3, streamYieldMs: 21, count: 1, errors: 0,
+  });
+});
+
+it('在下一分钟失败时保留已让出的次数和等待，连续读不会继承上一次耗时', async () => {
+  let now = 59_999;
+  const meter = new MongoReadMeter(() => now);
+  const rows = { async *[Symbol.asyncIterator]() { for (let i = 1; i <= 34; i++) yield i; } };
+  const stop = new Error('end');
+  await expect(meter.scan('design-reviews', rows, row => {
+    if (row === 1) setImmediate(() => { now += 12.15; });
+    if (row === 33) throw stop;
+  })).rejects.toBe(stop);
+  await meter.read('design-reviews', { toArray: async () => ['ok'] });
+  const result = meter.snapshot();
+  expect(result.previous?.rows).toEqual([]);
+  expect(result.active).toHaveLength(0);
+  for (const frame of [result.startup, result.current]) {
+    expect(frame.rows[0]).toMatchObject({ documents: 34, count: 2, errors: 1,
+      streamYields: 1, streamYieldMs: 12.2, totalMs: 12.2 });
+  }
+});
+
 it('网络批次与 CPU 切片独立，满 32 行或耗时 4 毫秒先响应其他请求', async () => {
   let now = 0;
   const meter = new MongoReadMeter(() => now);
