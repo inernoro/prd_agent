@@ -61,7 +61,7 @@ function attributesOf(tag) {
   return result;
 }
 
-function visibleText(html, authorBlocks) {
+function visibleText(html, authorBlocks, citations) {
   const block = /^(address|article|aside|blockquote|dd|div|dl|dt|figcaption|figure|footer|h[1-6]|header|li|main|nav|ol|p|section|table|tbody|td|tfoot|th|thead|tr|ul)$/i;
   const markup = /<!--[\s\S]*?-->|<\/?([a-z][\w:-]*)\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/ig;
   const stack = [], parts = [];
@@ -80,6 +80,9 @@ function visibleText(html, authorBlocks) {
         // 只看独立的出处标签及其所在的最小区块。不能把相邻卡片的来源混在一起。
         if (authorBlocks && !hidden && parts.length - element.start <= 128) {
           const parent = stack.at(-1);
+          if (citations && element.citation) {
+            citations.push(decode(parts.slice(element.start)));
+          }
           if (parent && /^(span|cite|small|strong|b|em)$/.test(element.name)) {
             const label = decode(parts.slice(element.start)).trim();
             if (/^作者裁定\s*[:：]?$/.test(label)) parent.author = true;
@@ -106,7 +109,9 @@ function visibleText(html, authorBlocks) {
     }
     if (!/^(area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/.test(name) && !raw.endsWith('/>')) {
       if (authorBlocks && !hidden && !skip && block.test(name) && stack.length) stack.at(-1).blocks++;
-      stack.push({ name, hidden: skip, start: parts.length, blocks: 0 });
+      const citation = citations && (/^(article|li|tr|aside|blockquote)$/.test(name)
+        || (name === 'div' && /\b(?:source|citation|reference)[-_](?:card|item|entry)\b/i.test(attrs.get('class') ?? '')));
+      stack.push({ name, hidden: skip, start: parts.length, blocks: 0, citation });
       if (skip) hidden++;
     }
   }
@@ -184,10 +189,53 @@ function limits(text) {
   return new Set(canonical.match(/(?:不超过|不少于|超过|少于|等于)\d+(?:\.\d+)?[条份个项页次件人包天]/g) ?? []);
 }
 
+// 数量决定怎么分包，并不自然推出“准备之前必须计数”。仅检查明确的强制顺序，
+// 不把讲解顺序、提交前核对、反问或否定句当成额外门槛。
+function requiresCountBeforePacking(text) {
+  const action = /(?:判断|统计|核对|确认)(?:归档内容|提交)?(?:总条数|总量|数量|条数)|(?:总条数|总量|数量|条数)(?:判断|统计|核对|确认)/g;
+  const rule = /计数必须(?:发生)?在备包之?前|(?:必须|须)先?计数,?(?:后)?(?:才能|才可|再)备包|(?:在)?备包之?前,?(?:执行人)?(?:必须|须)先?计数|(?:必须|须)在备包之?前先?计数/g;
+  const s = text.replace(action, '计数').replace(/(?:准备|制作|组装)(?:归档|提交)?包/g, '备包');
+  for (const match of s.matchAll(rule)) {
+    const before = s.slice(Math.max(0, match.index - 20), match.index).split(/[,。;!?]/).at(-1);
+    if (/不必|不用|无需|无须|不要求|不是|不应|未要求|不能|不得|禁止|是否|并非/.test(before)) continue;
+    if (/^[^,。;!]*\?/.test(s.slice(match.index + match[0].length, match.index + match[0].length + 64))) continue;
+    return true;
+  }
+  return false;
+}
+
+// 仅当作者明确否定原文中的相对日期时，核对独立出处卡里的同一条旧指令。
+// 要求旁注，不能改写原文、丢掉出处或拿另一张卡片里的说明充数。
+function checkSupersededCitations(sources, answers, citations) {
+  for (const match of answers.matchAll(/(?:不再采用|不采用|废止|停用)(第[一二三四五六七八九十\d]+个?(?:工作日|自然日|交易日|月|季度|星期|周|天))(?:的(?:说法|要求|时限|规则))?(?=[,。;!]|$)/g)) {
+    const term = match[1];
+    if (!sources.includes(term)) continue;
+    for (const card of citations) {
+      if (!card.includes(term) || !/《[^》]+》|原文|来源|出处/.test(card)) continue;
+      const lines = card.split(/[。;!?]/).filter(Boolean);
+      for (const [i, sentence] of lines.entries()) {
+        if (!sentence.includes(term)) continue;
+        const directive = sentence.match(/(?:必须|应当|务必|须)[^,。;!?]{1,90}/)?.[0];
+        if (!directive?.includes(term) || !sources.includes(directive)) continue;
+        const local = lines.slice(Math.max(0, i - 1), i + 2).join('。');
+        assert(/替代|取代|不再(?:采用|生效|执行|适用)|不适用|不采用|作废|失效|已废止|已取消|(?:时限|时间|截止日|日期)(?:已)?改为/.test(local),
+          '网页原文出处单独引用了作者明确不采用的时限。请在同一出处卡保留原句，并紧邻标明已被哪一条作者裁定替代。');
+      }
+    }
+  }
+}
+
 // 计数核对可以参考已保存的页面。新增操作和署名只能使用原始资料及本轮实际补答。
-function checkSources(original, replies, authorBlocks) {
+function checkSources(original, replies, authorBlocks, body, citations) {
   const compact = s => s.normalize('NFKC').replace(/[\s*_]/g, '');
   const sources = compact(original), answers = compact(replies);
+  if (!requiresCountBeforePacking(sources) && !requiresCountBeforePacking(answers)) {
+    const instructions = [body, ...course.chapters.flatMap(chapter =>
+      [chapter.narration, ...chapter.steps, chapter.practice?.answer ?? ''])];
+    assert(!instructions.some(item => typeof item === 'string' && requiresCountBeforePacking(compact(item))),
+      '把教学顺序写成了无依据的强制顺序。按材料说明如何决定是否分包和每包限制，不要求完成某一步才可以开始准备。');
+  }
+  checkSupersededCitations(sources, answers, citations.map(compact));
   const allowed = new Set(timeEntries(sources + '。' + answers));
   for (const [i, chapter] of course.chapters.entries()) {
     for (const event of timeEntries(compact(chapter.steps.join('。')))) {
@@ -238,9 +286,9 @@ function checkPageQuantities() {
   }
   const issues = [];
   let position = 0;
-  const blocks = [];
-  const body = visibleText(fs.readFileSync(page, 'utf8'), blocks);
-  checkSources(originals.join('。'), replies, blocks);
+  const blocks = [], citations = [];
+  const body = visibleText(fs.readFileSync(page, 'utf8'), blocks, citations);
+  checkSources(originals.join('。'), replies, blocks, body, citations);
   for (const claim of quantities(body)) {
     position++;
     if (claim.structural || source.get(claim.key)?.some(item => aligns(item, claim))) continue;

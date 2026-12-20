@@ -188,3 +188,43 @@ test('可见表单的计数不能漏查，脚本字符串和隐藏字段不作�
     + '<script>const note = "</div><p>777 条</p>"</script><p>' + split + '</p>';
   assert.equal(check(t, page).status, 0);
 });
+
+test('允许先判断的讲解顺序，不能擅自规定只有先计数才能开始准备', t => {
+  const rule = '数量判断必须发生在准备归档包之前。';
+  for (const statement of [rule, '在准备归档包之前，执行人必须先统计数量。', '必须先核对总条数才能准备归档包。']) {
+    const result = check(t, '<article><p>' + statement + '</p></article>');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /强制顺序/);
+  }
+  assert.equal(check(t, '<p>少量归档无需强制分包，但' + rule + '</p>').status, 1);
+  assert.equal(check(t, '<p>' + rule + '</p>', { source: '归档包数量不得估计，' + rule }).status, 0);
+  assert.equal(check(t, '<p>必须先核对数量，再准备归档包。</p>').status, 1);
+  assert.equal(check(t, '<p>是否必须先核对数量，再准备归档包？</p>').status, 0);
+  assert.equal(check(t, '<p>先核对数量，再准备归档包。</p>').status, 0);
+  assert.equal(check(t, '<p>提交前核对数量，每包必须少于 200 条。</p>').status, 0);
+  assert.equal(check(t, '<p>无需在准备归档包之前统计数量。</p>').status, 0);
+  assert.equal(check(t, '<p>' + rule + '</p>', { source: '备料要求：准备归档包前，必须先核对总条数。' }).status, 0);
+  assert.equal(check(t, '<p>' + rule + '</p>', { correction: '执行人必须先统计数量才能准备归档包。' }).status, 0);
+  assert.equal(check(t, '<p>' + rule + '</p>', { source: '不要求在准备归档包之前核对数量。', previous: rule }).status, 1);
+  assert.equal(check(t, '<p>提交前核对数量</p>', { lesson: { narration: rule } }).status, 1);
+});
+
+test('可独立阅读的出处卡保留原句并就地注明已被替代，别处和隐藏文字不能代替说明', t => {
+  const old = '归档任务必须在首次提交后的第二个工作日关闭。';
+  const replacement = '作者裁定已替代原时限，改为首次提交当天 16:00 前关闭。';
+  const opts = { source: old, correction: '以首次提交当天 16:00 前为准，不采用第二个工作日的说法。' };
+  const card = note => '<article><strong>《归档审核规则》</strong><p>使用“分工”和“关闭时限”两节：审核人确认；' + old + '</p>' + note + '</article>';
+  const other = '<article>' + replacement + '</article>';
+  const result = check(t, other + card('') + other, opts);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /原文出处/);
+  assert.equal(check(t, card('<small hidden>' + replacement + '</small>'), opts).status, 1);
+  assert.equal(check(t, card('<small>' + replacement + '</small>'), opts).status, 0);
+  assert.equal(check(t, card('<small>本条不适用，按作者裁定应于首次提交当天 16:00 前关闭。</small>'), opts).status, 0);
+  assert.equal(check(t, card('<small>审批已改为审核人明确确认。</small>'), opts).status, 1);
+  assert.equal(check(t, card('').replace('<article>', '<div class="source-item">').replace('</article>', '</div>'), opts).status, 1);
+  assert.equal(check(t, card(''), { source: old, correction: '' }).status, 0);
+  assert.equal(check(t, card(''), { source: old, correction: '不采用第二个工作日以外的时限。' }).status, 0);
+  assert.equal(check(t, card(''), { source: old, correction: '不采用第三个工作日的说法。' }).status, 0);
+  assert.equal(check(t, '<article>《其他规则》新员工必须在第二个工作日签到。</article>', opts).status, 0);
+});
