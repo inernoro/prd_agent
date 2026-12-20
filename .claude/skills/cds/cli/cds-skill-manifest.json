@@ -27,7 +27,7 @@
     "cds/cli/design_preview.py": "64bff0257bb9fa1bacaacc13460341671b621e09cc0b6a9758ff8b603a31207e",
     "cds/cli/preview_apollo.cjs": "147f1af2d378ecc7b4198380b06d3dfec10caaa9db8e9ffc1b8f532a1cec298c",
     "cds/cli/preview_apollo.py": "9ad774045818744796aa524c069bb0a68978a1d5d619c64b806ac152a063d7cc",
-    "cds/cli/skill_update.py": "5b2b1182ee6284e48ea1ab7142ef2c96299edf1354df42c8ba07de9ddaffb597",
+    "cds/cli/skill_update.py": "3d6a151d845cf1976b7b2c88a7edb2e56448f67ec487cfd03d7a9853d6011aea",
     "cds/reference/acceptance-reports.md": "30be1c0e0acb912be38af05870350ef7a5bbba85b985f3772a95d4dbee76e2b9",
     "cds/reference/api.md": "366b9325b3ab3b6ecc69c39f08c0c02891d751c733bfd47a74689d05456c6728",
     "cds/reference/auth.md": "8e90bd75cf5944a07c3559bab945294fea71a378eb4931723d09116858f80306",
@@ -105,7 +105,7 @@
     "cds/tests/test_round13_helpers.py": "7105aa82e137525a4cb68329d40b0e8e498419cd90b0bae4747c20c11f1ea13c",
     "cds/tests/test_scan_phase3.py": "b1d2138b3026731555579a224fc45fb1494db4d91f99845572bb7273a4b2e726",
     "cds/tests/test_scan_startup.py": "f04774bef285ec2803c310abb88882cca0c6161e8337b8b5752d0d74903c678c",
-    "cds/tests/test_skill_auto_update.py": "80e1fc4821205b097261af6c46eb04fe162464b7b4ceb6f3988c79eb01aee406",
+    "cds/tests/test_skill_auto_update.py": "d0617efafee0ec88b0d90b7ffc7baaa37d021aa6011a7334fd95c6fc04d26870",
     "cds/tests/test_topology_phase1.py": "d5dc3d154a87ded129d4e32efd27d4449d332efd1eda2923dd2851ddae221990",
     "cds/tests/test_verify_score.py": "5f71af819eba0d7c007501f51b170c3919962241f99de8526b438898c46b5666",
     "cds/tests/test_verify_selfheal.py": "c7ea5a0ac11a2d6bbf35fc435029475fc778b31fb4e844dcc2cdc714140c3acc",
@@ -122,5 +122,5 @@
     "preview-url/SKILL.md": "cba546b198bc1e0bad384d447078663d0e6906f1d080722dd29db7b14a33f65b"
   },
   "updatePolicy": "reuse-existing",
-  "generatedAt": "2026-12-20T10:45:49.674766+00:00"
+  "generatedAt": "2026-12-20T10:51:32.005923+00:00"
 }

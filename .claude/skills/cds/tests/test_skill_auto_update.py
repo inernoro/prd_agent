@@ -210,6 +210,28 @@ def test_known_clean_entry_follows_current_bundle_and_next_release(early, monkey
     assert snapshot(early.managed / "skills") == package(early.version)
 
 
+@pytest.mark.parametrize("failure", ["entry", "publish"])
+def test_failed_first_switch_leaves_next_query_retryable(early, monkeypatch, failure):
+    monkeypatch.setitem(up.EARLY_CLI, up.digest(early.old), "0.16.0")
+    before = snapshot(early.base)
+    args = early.origin, "project-a", up.repository_fingerprint(early.root)
+    with monkeypatch.context() as tx:
+        def fail(*_):
+            raise OSError("simulated transient write failure")
+
+        if failure == "entry":
+            tx.setattr(os, "replace", fail)
+        else:
+            tx.setattr(Path, "rename", fail)
+        with pytest.raises(OSError, match="transient"):
+            up.on_project_read(*args)
+    assert snapshot(early.base) == before
+    assert not early.managed.exists() and not (early.root / ".cds/skill-backups/pending").exists()
+    assert up.on_project_read(*args) == "updated"
+    assert snapshot(early.managed / "skills") == package(early.version)
+    assert (early.base / up.CLI).read_bytes() == package(early.version)[up.CLI]
+
+
 @pytest.mark.parametrize("changed", ["worktree", "index", "untracked"])
 def test_even_a_known_vendor_hash_cannot_replace_user_work(early, monkeypatch, changed):
     entry = early.base / up.CLI

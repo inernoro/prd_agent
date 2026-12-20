@@ -349,7 +349,7 @@ def install(roots, incoming, remote, backups):
     return "updated"
 
 
-def promote(changes, incoming, backup):
+def promote(changes, incoming, backup, *, publish=None):
     applied = []
     pending = backup.parent / "pending"
     with defer_termination() as checkpoint:
@@ -369,7 +369,8 @@ def promote(changes, incoming, backup):
                     target.unlink()
                 applied.append((target, saved))
                 checkpoint()
-            pending.unlink()
+            if publish is not None:
+                publish()
         except BaseException:
             failed = False
             for target, saved in reversed(applied):
@@ -383,6 +384,8 @@ def promote(changes, incoming, backup):
             if not failed:
                 pending.unlink()
             raise
+        # A committed release must not be rolled back if only marker cleanup fails.
+        pending.unlink()
 
 
 def update(*, host=None, project=None, bootstrap=False, archive=None):
@@ -545,13 +548,17 @@ def on_project_read(host, project, repository):
                 changes.append((base, CLI, sha, target, saved))
                 binding["launchers"].append(key)
             (stage / "binding.json").write_text(json.dumps(binding) + "\n", encoding="utf-8")
-            first_use_binding(root, host, project, repository)
-            require(not os.path.lexists(managed), "local-changes")
-            # The complete vendor tree is usable on its own. Publish it before
-            # switching any known-stock entry, so a crash never leaves a dangling CLI.
-            stage.rename(managed)
+            # The standalone CLI remains usable until this final atomic rename.
+            # No persistent installation is advertised on a rolled-back switch.
+            def publish():
+                first_use_binding(root, host, project, repository)
+                require(not os.path.lexists(managed), "local-changes")
+                stage.rename(managed)
+
             if changes:
-                promote(changes, incoming, backup)
+                promote(changes, incoming, backup, publish=publish)
+            else:
+                publish()
     return "updated"
 
 
