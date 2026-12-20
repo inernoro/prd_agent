@@ -3597,6 +3597,7 @@ export function createServer(deps: ServerDeps): express.Express {
     resolvePanelSso = () => acceptingHostSessions() ? sso : undefined;
     app.use('/api', createHostedSsoRouter({
       sso, auth: authService, state: deps.stateService, accepting: acceptingHostSessions, oidcStore: authStore.oidcArtifacts,
+      bindingAudit: deps.serverEventLogStore,
       hasSystemSession: req => authEnabled && verifyHumanSessionToken(
         readBrowserCookie(req.headers.cookie, sessionCookieName(LEGACY_SESSION_COOKIE, hostSessionCookies)),
         cdsUser!, browserPassword(), sessionTtlMs,
