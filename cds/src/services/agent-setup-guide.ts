@@ -3,6 +3,13 @@ import { getAgentCapabilitiesForMission, getAgentMissionDefinition } from '../sh
 
 const quote = (value: string): string => `'${value.replace(/'/g, `'"'"'`)}'`;
 
+const upgradeExisting = [
+  '已接入的工作区由 Agent 代办升级。核对目标与当前项目绑定一致，沿用项目安装授权。明确只读或 CDSCLI_NO_AUTO_UPDATE=1 时只检查。',
+  '已有 cds/cli/skill_update.py 时先运行 node <技能根>/cds/scripts/skill-fresh.mjs。旧版没有升级器或报告 stale_cli 时，即使达到最低版本也要对照同一 CDS 的 /api/agent/setup.json?target=system&skills=cds。',
+  '如 cliVersion 更高且 skillUpdate 为 cds-skill-update.v1、policy 为 reuse-existing，匿名下载同站 /api/skills/cds-pack/download 到临时目录，核对 skillUpdate.sha256。只取归档里的常规文件 skills/cds/cli/skill_update.py，在项目根运行 python3 -I -B <临时升级器> --bootstrap --host <绑定的CDS地址> --project <绑定的项目ID> --archive <已校验的归档>。',
+  '成功后重读所需技能，用原授权重新自检。失败保留旧版，不覆盖本地修改，不运行首次安装或重新接入。权限变化先征得用户同意。',
+].join('');
+
 /** Connection guide only. Task instructions remain in the canonical installed SKILL.md files. */
 export function buildAgentSetupGuide(origin: string, selection: AgentSetupSelection): string {
   const { target, skills } = selection;
@@ -29,8 +36,9 @@ export function buildAgentSetupGuide(origin: string, selection: AgentSetupSelect
     '',
     '## 1. 安装与按需加载',
     '只在当前仓库操作。Codex 使用 .agents/skills，Claude Code 使用 .claude/skills；已有技能先复用。',
-    `已有 CLI 先运行 python3 <技能根>/cds/cli/cdscli.py --version。最低版本为 ${getAgentSetupMinCliVersion(selection)}，低于最低版本或没有 setup-check 命令时，用下面的归档更新整个技能包。`,
-    `缺少技能或需要更新时，从 ${origin}/api/skills/cds-pack/download 匿名下载完整技能归档到当前工作区的临时目录。用本机工具解压，核对 skills/ 下的 ${CDS_SKILL_KEYS.join('、')} 以及 cds/cli/cds-skill-manifest.json，验证清单摘要后安装到本工作区的技能根。现有项目授权可继续使用。`,
+    `已有 CLI 先运行 python3 <技能根>/cds/cli/cdscli.py --version。最低版本为 ${getAgentSetupMinCliVersion(selection)}，低于最低版本或没有 setup-check 命令时，先完成整包升级。`,
+    upgradeExisting,
+    `首次安装时，从 ${origin}/api/skills/cds-pack/download 匿名下载完整技能归档到当前工作区的临时目录。用本机工具解压，核对 skills/ 下的 ${CDS_SKILL_KEYS.join('、')} 以及 cds/cli/cds-skill-manifest.json，验证清单摘要后安装到本工作区的技能根。现有项目授权可继续使用。`,
     ...(designPublish ? [
       '发布框架和稿件使用同一个设计发布授权。已有授权时，读取 cds-design 技能即可继续发布。',
       '首次接入和后续更新框架都必读 cds-design 的「发布框架」。交付采用链接前核对目标系统。首次采用且系统未绑定时，随链接询问是否一起设为系统默认。只确认采用不改绑定。',
@@ -89,11 +97,12 @@ export function buildAgentSetupGuide(origin: string, selection: AgentSetupSelect
 
 /** Render one registered mission on demand; the dashboard and Agent consume the same source. */
 export function buildAgentTaskGuide(selection: AgentSetupSelection): string {
-  if (!selection.mission) return '# CDS 当前任务\n\n按用户描述的任务执行，只读所选技能；尚未通过 setup-check 时先返回接入自检。\n';
+  if (!selection.mission) return `# CDS 当前任务\n\n${upgradeExisting}\n按用户描述的任务执行，只读所选技能；尚未通过 setup-check 时先返回接入自检。\n`;
   const mission = getAgentMissionDefinition(selection.mission);
   const capabilities = getAgentCapabilitiesForMission(selection.mission);
   return [
     `# ${mission.title}`, `目标：${mission.goal}`, '',
+    upgradeExisting,
     '只有 setup-check 通过后才能开始。此说明不授予额外权限，项目与系统范围仍由实际接口校验。',
     `本次只加载这些技能的 SKILL.md：${selection.skills.join('、')}。需要具体接口时再读该技能引用的单份 reference。`,
     '## 执行顺序', ...mission.steps.map((step, i) => `${i + 1}. ${step}`),

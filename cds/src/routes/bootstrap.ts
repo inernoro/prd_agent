@@ -12,6 +12,7 @@
  */
 import { Router } from 'express';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -272,8 +273,11 @@ export const __upstreamPackLimitsForTest = {
 export { UpstreamSkillPackCache };
 
 // Keep metadata tied to the exact cached archive served to installers, including upstream copies.
-const skillPackVersions = new WeakMap<Buffer, Promise<string | null>>();
-function readSkillPackCliVersion(body: Buffer): Promise<string | null> {
+type PackInfo = { version: string; skillUpdate?: {
+  protocol: string; policy: string; sha256: string; archive: string; installer: string;
+} };
+const skillPackVersions = new WeakMap<Buffer, Promise<PackInfo | null>>();
+function readSkillPackInfo(body: Buffer): Promise<PackInfo | null> {
   const cached = skillPackVersions.get(body);
   if (cached) return cached;
   const version = (async () => {
@@ -285,8 +289,16 @@ function readSkillPackCliVersion(body: Buffer): Promise<string | null> {
       const { stdout } = await execFileAsync('tar', [
         '-xzOf', archive, 'skills/cds/cli/cds-skill-manifest.json',
       ], { timeout: 5_000, maxBuffer: 1024 * 1024 });
-      const value: unknown = JSON.parse(stdout).version;
-      return typeof value === 'string' && /^\d+\.\d+\.\d+$/.test(value) ? value : null;
+      const { version, files, updatePolicy } = JSON.parse(stdout);
+      if (typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)) return null;
+      // Legacy upstreams still support discovery, but cannot advertise an installer they lack.
+      if (!/^[a-f0-9]{64}$/.test(files?.['cds/cli/skill_update.py']) || typeof updatePolicy !== 'string') {
+        return { version };
+      }
+      return { version, skillUpdate: {
+        protocol: 'cds-skill-update.v1', policy: updatePolicy, sha256: createHash('sha256').update(body).digest('hex'),
+        archive: '/api/skills/cds-pack/download', installer: 'skills/cds/cli/skill_update.py',
+      } };
     } catch {
       return null;
     } finally {
@@ -311,7 +323,7 @@ function shq(value: string): string {
  * 硬约束：不含任何密钥；不改 shell profile、PATH 或用户主目录；重复执行幂等
  * （覆盖技能目录，不碰 AGENTS.md 等用户文件 —— 那是 sdd-init 的职责）。
  */
-export function buildBootstrapScript(preset: BootstrapPreset, cdsOrigin: string, cdsUpstream: string): string {
+export function buildBootstrapScript(preset: BootstrapPreset, cdsOrigin: string, cdsUpstream: string, updater?: string): string {
   const origin = cdsOrigin.replace(/\/+$/, '');
   const upstream = cdsUpstream.replace(/\/+$/, '');
   const marketplaceList = preset.marketplaceKeys.join(' ');
@@ -343,6 +355,19 @@ done
 
 say() { echo "[初始化] $1"; }
 fail() { echo "[初始化] 失败: $1" >&2; exit 1; }
+
+# 已接入的项目走同一份安全更新器。失败时不能回落到首次安装的目录替换逻辑。
+if [ "$INCLUDE_CDS_SKILLS" = 1 ] && [ -f .cds/credentials.json ] && {
+  [ -f .agents/skills/cds/cli/cdscli.py ] || [ -f .claude/skills/cds/cli/cdscli.py ]
+}; then
+  [ -z "$SKILLS_DIRS" ] || fail "已接入的项目保留现有技能目录，请按工作区绑定更新。"
+  command -v python3 >/dev/null 2>&1 || fail "升级需要 Python 3，已保留原版。"
+  ${updater ? `python3 -I -B - --bootstrap --host "$CDS_ORIGIN" <<'CDS_SKILL_UPDATE_PY'
+${updater}
+CDS_SKILL_UPDATE_PY` : 'fail "本实例没有升级器，已保留原版。请按接入说明核对技能包。"'}
+  INCLUDE_CDS_SKILLS=0
+  [ -n "$MARKETPLACE_KEYS" ] || exit 0
+fi
 
 # ── 1. 依赖自检（一次扫完，缺什么就给对应平台的安装命令）──────────────
 missing=""
@@ -548,7 +573,8 @@ export function createBootstrapRouter(deps: BootstrapRouterDeps): Router {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     if (req.path.endsWith('.json')) {
       const pack = await resolveSkillPack(req);
-      const cliVersion = pack.body ? await readSkillPackCliVersion(pack.body) : null;
+      const info = pack.body ? await readSkillPackInfo(pack.body) : null;
+      const cliVersion = info?.version ?? null;
       const designAccess = getAgentSetupDesignAccess(selection);
       const minCliVersion = getAgentSetupMinCliVersion(selection);
       const minimum = minCliVersion.split('.').map(Number);
@@ -560,6 +586,7 @@ export function createBootstrapRouter(deps: BootstrapRouterDeps): Router {
         version: AGENT_SETUP_VERSION,
         minCliVersion,
         cliVersion,
+        ...(!outdated && info?.skillUpdate ? { skillUpdate: info.skillUpdate } : {}),
         ...selection,
         ...(designAccess ? { designAccess } : {}),
         installedSkills: CDS_SKILL_KEYS,
@@ -593,7 +620,12 @@ export function createBootstrapRouter(deps: BootstrapRouterDeps): Router {
         .send(`# 未知预设: ${req.params.preset}\n# 可用预设见 ${resolveOrigin(req)}/api/bootstrap/presets\n`);
       return;
     }
-    const script = buildBootstrapScript(preset, resolveOrigin(req), deps.cdsUpstream);
+    // Only embed first-party code from this CDS checkout. Never interpolate upstream archive contents.
+    const root = resolveSkillsRoot(deps.repoRoot);
+    const updater = root && preset.includeCdsSkills
+      ? await fs.promises.readFile(path.join(root, 'cds/cli/skill_update.py'), 'utf8').catch(() => undefined)
+      : undefined;
+    const script = buildBootstrapScript(preset, resolveOrigin(req), deps.cdsUpstream, updater);
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Disposition', `inline; filename="cds-bootstrap-${preset.key}.sh"`);
     res.type('text/x-shellscript; charset=utf-8').send(script);

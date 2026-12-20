@@ -6,7 +6,8 @@
 // 为什么需要：项目技能从主检出读取，在工作树里拉最新代码不会更新已经加载的技能。
 // 2026-11-25 的教训：工作树已是最新，加载的却是主检出里落后 180 个提交的 v0.23.1，「提出设计」被当成了直接改代码。
 //
-// 做法：在技能所在的仓库 fetch origin/main，比较技能目录在 HEAD 和 origin/main 的树。
+// 已绑定的项目安装包先走受保护的整包升级。源码检出、未绑定项目和禁用升级时仍只检查。
+// 在技能所在的仓库 fetch origin/main，比较技能目录在 HEAD 和 origin/main 的树。
 //   一致 → 退出码 0。
 //   不一致且本地落后 → 退出码 1：先看当前工作目录（工作树）里有没有和 origin/main 一致的技能，有就给出路径；
 //     没有就给用户一条 git pull 命令。不自己 pull，不改主检出。
@@ -48,6 +49,27 @@ async function againstCds(why, inGit = false) {
     : `技能过期。本地 ${local}，CDS 提供 ${remote}。`;
   const update = `按接入说明从 ${origin}/api/skills/cds-pack/download 下载公开归档。核对清单后更新当前工作区，并复用已有授权自检。`;
   say(1, status + "\n" + update, { skillDir, local, remote, inGit });
+}
+
+const updater = path.join(skillDir, 'cli', 'skill_update.py');
+if (!process.env.CDSCLI_NO_AUTO_UPDATE && existsSync(updater)) {
+  let status;
+  try {
+    const output = execFileSync(process.platform === 'win32' ? 'python' : 'python3',
+      ['-I', '-B', updater], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    status = JSON.parse(output).status;
+  } catch (error) {
+    if (error.stdout?.includes('restore-required')) {
+      say(1, '技能升级未能完整回退。请从 .cds/skill-backups 恢复原版后重试。', { reason: 'restore-required' });
+    }
+  }
+  if (status === 'updated') say(0, '已升级，请重新读取本次所需的技能，并用已有授权自检。', { skillDir, updated: true });
+  if (status === 'current') say(0, '当前技能包已是最新版本。', { skillDir });
+  if (status === 'permission-required') say(1, '请先确认新版授权范围。保留原版，不自动申请权限。', { reason: status });
+  if (status === 'local-changes') say(0, '保留本地改动，跳过升级。', { reason: status, fresh: false });
+  if (['unavailable', 'busy', 'invalid-package'].includes(status)) {
+    say(0, '本次未升级，继续使用原版，下次自动重试。', { reason: status, fresh: false });
+  }
 }
 
 const root = tryGit(skillDir, 'rev-parse', '--show-toplevel');

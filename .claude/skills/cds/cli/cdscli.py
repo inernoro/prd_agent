@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.23"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.24"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -579,13 +579,13 @@ def _maybe_warn_version_drift(headers: dict[str, str]) -> None:
               or headers.get("x-cds-cli-latest")
               or headers.get("X-CdsCli-Latest")
               or "").strip()
-    if not latest:
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", latest):
         return
     if _version_compare(VERSION, latest) < 0:
         _DRIFT_WARNED = True
         print(
             f"[cdscli] 提示：本地版本 {VERSION} 落后于 CDS 提供的 {latest}。"
-            f"运行 `cdscli update` 升级（或 (zip) Dashboard 重新下载）。"
+            f"请按接入说明检查技能升级状态，保留本地改动和原授权。"
             f"关闭提示: export CDSCLI_NO_DRIFT_CHECK=1",
             file=sys.stderr,
         )
@@ -1018,8 +1018,8 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
     if not selected or any(key not in skill_keys for key in selected):
         fail("skills", "unknown_skill", "从接入页面重新复制当前任务的技能选择。")
     skills_root = Path(__file__).resolve().parents[2]
-    install_bundle = (f"从 {expected_host}/api/skills/cds-pack/download 下载并核对完整技能包，"
-                      "用本机工具解压到当前工作区的技能根，之后复用现有授权重新自检。")
+    install_bundle = (f"请由 Agent 按接入说明核对 {expected_host}/api/skills/cds-pack/download 的完整技能包，"
+                      "保护本地改动，升级后复用现有授权重新自检。")
     missing = [key for key in skill_keys if not (skills_root / key / "SKILL.md").is_file()]
     if missing:
         fail("skills", "incomplete_bundle", "完整技能包缺少 " + "、".join(missing) + "。" + install_bundle)
@@ -13279,7 +13279,7 @@ def cmd_version(args: argparse.Namespace) -> None:
     }
     note = f"local={local} build={build_time[:19]}Z remote={remote or '?'} ({status_label})"
     if status_label == "stale":
-        note += "  → 运行 `cdscli update` 升级"
+        note += "  → 按接入说明检查技能升级状态"
     ok(payload, note=note)
 
 
@@ -13302,7 +13302,7 @@ def cmd_update(args: argparse.Namespace) -> None:
       1. 定位当前技能根（cli/cdscli.py 的父父目录）
       2. 下载 tar.gz 到临时目录
       3. 随包发布的 CDS 技能目录统一备份到当前项目 .cds/skill-backups
-      4. 校验包内六个技能齐全后同步到当前 Agent Skills 根
+      4. 校验包内七个技能齐全后同步到当前 Agent Skills 根
       5. 用户自定义的非 tracked 文件（如用户本地脚本）保留不动
 
     不动：项目凭据 / shell profile / 系统环境变量
@@ -13370,10 +13370,10 @@ def cmd_update(args: argparse.Namespace) -> None:
                 src_skills_dir = root
                 break
         if not src_skills_dir:
-            die("tar.gz 内找不到完整的技能包（六个技能）。升级失败（已保留备份）。",
+            die("tar.gz 内找不到完整的技能包（七个技能）。升级失败（已保留备份）。",
                 code=3, extra={"backupAt": bak_root})
 
-        # 5. 用内容同步：六个技能统一更新，保留用户自定义的额外文件。
+        # 5. 用内容同步：七个技能统一更新，保留用户自定义的额外文件。
         replaced_files: list[str] = []
         for skill_name in bundle_skills:
             src_skill_dir = os.path.join(src_skills_dir, skill_name)
@@ -13394,7 +13394,7 @@ def cmd_update(args: argparse.Namespace) -> None:
                 if os.path.isdir(backup_dir):
                     shutil.copytree(backup_dir, target_dir)
         except Exception as rollback_err:
-            die(f"升级失败且回滚也失败！请从 {bak_root} 恢复六个技能目录 "
+            die(f"升级失败且回滚也失败！请从 {bak_root} 恢复七个技能目录 "
                 f"（原错: {e}; 回滚错: {rollback_err}）", code=3)
         die(f"升级失败，已自动回滚: {e}", code=3)
     finally:
@@ -15410,6 +15410,39 @@ def _bind_workspace_credential(args: argparse.Namespace) -> dict[str, Any]:
     return local
 
 
+def _refresh_installed_skills(args: argparse.Namespace) -> None:
+    """Run before any business request. Never retry an operation after it was sent."""
+    if (os.environ.pop("_CDSCLI_REFRESHED", None) or os.environ.get("CDSCLI_NO_AUTO_UPDATE")
+            or args.instance or args.cmd in {"instance", "version", "update", "connect", "init",
+                                             "auth", "setup-check", "scan"}
+            or args.func is cmd_design_preview):
+        return
+    root = Path(_workspace_root()).resolve()
+    helper = Path(__file__).resolve().with_name("skill_update.py")
+    if (not (root / ".cds/credentials.json").is_file() or not helper.is_file()
+            or helper not in (root / host / "skills/cds/cli/skill_update.py" for host in (".agents", ".claude"))
+            or (root / "cds/src/routes/bootstrap.ts").is_file()):
+        return
+    command = [sys.executable, "-I", "-B", str(helper)]
+    for option in ("host", "project"):
+        value = getattr(args, option, None)
+        if isinstance(value, str) and value:
+            command.extend(["--" + option, value])
+    try:
+        result = subprocess.run(command, capture_output=True, text=True)
+        status = json.loads(result.stdout)["status"]
+    except (OSError, ValueError, KeyError):
+        return
+    if status == "restore-required":
+        die("技能升级未能完整回退，已停止操作。请从 .cds/skill-backups 恢复原版后重试。")
+    if status == "permission-required":
+        print("[cdscli] 新版技能的授权范围有变化，已保留当前版本。请确认权限后再升级。", file=sys.stderr)
+    if status == "updated":
+        os.environ["_CDSCLI_REFRESHED"] = "1"
+        original = sys.orig_argv[1:] if hasattr(sys, "orig_argv") else sys.argv
+        os.execv(sys.executable, [sys.executable, *original])
+
+
 def main(argv: list[str] | None = None) -> None:
     global _TRACE_ID, _HUMAN
     _LOAD_NOTICES.clear()
@@ -15421,6 +15454,8 @@ def main(argv: list[str] | None = None) -> None:
     if func is None:
         parser.print_help()
         sys.exit(1)
+    if argv is None and __name__ == "__main__":
+        _refresh_installed_skills(args)
     workspace_connection = func in (cmd_connect, cmd_init) and not getattr(args, "legacy_env", False)
     # Discovery and connection must work even if the selected host is unavailable or unconfigured.
     if args.cmd in ("instance", "connect") and args.instance:
