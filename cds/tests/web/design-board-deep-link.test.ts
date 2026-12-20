@@ -112,7 +112,7 @@ function renderAtUrl(
 
 describe('自由画板深链与 Present 演示页刷新防闪回列表回归测试', () => {
   it('普通设计库才请求卡片投影，详情、框架和画板保留独立数据', () => {
-    const library = '/api/projects/prd-agent/design?view=summary&projection=library';
+    const library = '/api/projects/prd-agent/design?view=summary&projection=library&acceptance=detail';
     const requested = (query: string) => renderAtUrl('/design?project=prd-agent' + query, () => ({ loading: true })).requestedEndpoints;
     expect(requested('')).toContain(library);
     expect(requested('&view=library&mode=list')).toContain(library);

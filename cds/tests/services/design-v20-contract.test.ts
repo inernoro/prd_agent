@@ -6,6 +6,7 @@ import { deflateSync } from 'node:zlib';
 import express from 'express';
 import { describe, expect, it, vi } from 'vitest';
 import { createDesignWorkspaceRouter } from '../../src/routes/design-workspace.js';
+import { DesignBoardService } from '../../src/services/design-board.js';
 import type { DesignReferenceCapture } from '../../src/services/design-framework-browser.js';
 import { readDesignPackage } from '../../src/services/design-package.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
@@ -587,6 +588,55 @@ describe('V20 自动生成对照图', () => {
     } finally {
       release();
     }
+  });
+});
+
+describe('设计库的首屏依赖', () => {
+  const projection = { summary: true, library: true, deferAcceptance: true } as const;
+  it('读取卡片时跳过详情的可验收环境查询，原入口和详情仍按请求核对', async () => {
+    const resolveInstalled = vi.fn(async () => preview);
+    const service = new DesignWorkspaceService(memoryStore(), { resolveInstalled });
+    const cards = await service.workspace(project, reviewer, projection);
+    expect(resolveInstalled).not.toHaveBeenCalled();
+    expect(cards.permissions.installedAcceptance).toBeUndefined();
+    for (const input of [{ summary: true, library: true }, { summary: true }, undefined] as const) {
+      expect((await service.workspace(project, reviewer, input)).permissions.installedAcceptance).toBe(true);
+    }
+    expect(resolveInstalled).toHaveBeenCalledTimes(3);
+  });
+  it('并行读取画板和活动，只用同一轮的签收事实，版本变更仍使旧签收失效', async () => {
+    const version = published(1);
+    const signed: DesignRun = { ...originalRun, version: 1, verdict: 'passed',
+      signed: { at: enabledAt, by: reviewer.id, verdict: 'passed' } };
+    const store = memoryStore([{ projectId: project, revision: 1,
+      request: { key: 'first', fingerprint: 'x', result: { type: 'fixture' } },
+      design: { id: designId, version, frozen: 1, run: signed } }]);
+    const boards = new DesignBoardService();
+    const list = vi.spyOn(boards, 'list');
+    let done!: () => void;
+    const pending = new Promise<void>(resolve => { done = resolve; });
+    const latest = vi.fn(async () => { await pending; return new Map(); });
+    const resolveInstalled = vi.fn(async () => preview);
+    const service = new DesignWorkspaceService(store, {
+      boards, activity: { latest, forDesign: async () => [] }, resolveInstalled,
+    });
+    const read = service.workspace(project, reviewer, projection);
+    try {
+      await nextTurn();
+      expect(latest).toHaveBeenCalledOnce();
+      expect(list).toHaveBeenCalledOnce();
+    } finally { done(); }
+    const cards = await read;
+    expect(cards.designs[0].currentSignoffRunId).toBe(signed.id);
+    expect(resolveInstalled).toHaveBeenCalledOnce();
+    resolveInstalled.mockResolvedValue({ ...preview, commit: 'c'.repeat(40) });
+    const stale = await service.workspace(project, reviewer, projection);
+    expect(stale.designs[0].currentSignoffRunId).toBeNull();
+    expect(resolveInstalled).toHaveBeenCalledTimes(2);
+    list.mockRejectedValueOnce(new Error('board not readable'));
+    await expect(service.workspace(project, reviewer, projection)).rejects.toThrow('board not readable');
+    await expect(service.workspace(project, { ...reviewer, permissions: [] }, projection)).rejects.toThrow();
+    expect(list).toHaveBeenCalledTimes(3);
   });
 });
 

@@ -1,7 +1,7 @@
 import type { DesignReviewNotice, DesignVersion } from '../shared/design-workspace.js';
 import type { DesignWorkspaceCommit } from './design-workspace.js';
 import { mongoReadMeter } from './mongo-read-meter.js';
-import { MongoProjectRevisionStore, PROJECT_REVISION_BATCH_SIZE, type ProjectRevisionStore } from './project-revision-store.js';
+import { MongoProjectRevisionStore, REVISION_STREAM_BATCH_SIZE, type ProjectRevisionStore } from './project-revision-store.js';
 
 type Reviewer = { id: string };
 type Version = Pick<DesignVersion, 'version' | 'title'>;
@@ -22,7 +22,7 @@ export class MongoDesignWorkspaceStore extends MongoProjectRevisionStore<DesignW
       _id: 0, projectId: 1, revision: 1, 'design.id': 1, 'design.version.version': 1, 'design.version.title': 1,
       'design.frozen': 1, 'design.unfreeze.version': 1, 'design.reviewRequested': 1, 'design.reviewers.id': 1,
       'design.notifyReviewersAt': 1,
-    } }).sort({ revision: 1 }).batchSize(PROJECT_REVISION_BATCH_SIZE);
+    } }).sort({ revision: 1 }).batchSize(REVISION_STREAM_BATCH_SIZE);
     await mongoReadMeter.scan('design-reviews', cursor, visit);
   }
 }

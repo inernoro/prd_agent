@@ -165,7 +165,8 @@ const preparedResult = async (outcome: DesignCaptureOutcome) => {
 };
 type Update = { result: Receipt['result']; changes: Changes };
 type DesignArtifact = { bytes: Buffer; mime: string; file?: DesignDeliveryFile; attachment?: string };
-export type DesignWorkspaceRead = { summary: true; library?: true } | { designId: string; version?: number; fromVersion?: number; contentOnly?: true };
+export type DesignWorkspaceRead = { summary: true; library?: true; deferAcceptance?: true } | { designId: string; version?: number; fromVersion?: number; contentOnly?: true };
+export type DesignLibraryTimings = Partial<Record<'state' | 'signoffs' | 'installed' | 'activity' | 'boards', number>>;
 type DesignPresentation = Pick<DesignVersion, 'demo' | 'videos' | 'goals' | 'demoData' | 'highlights' | 'highlightsHistory' | 'ways' | 'waysOff'>;
 
 function versionPoints(version: DesignVersion, supplemental?: DesignVersion['highlights']) {
@@ -1024,9 +1025,16 @@ export class DesignWorkspaceService {
     };
   }
 
-  async workspace(projectId: string, actor: DesignActor, projection?: DesignWorkspaceRead): Promise<DesignWorkspace> {
+  async workspace(projectId: string, actor: DesignActor, projection?: DesignWorkspaceRead,
+    timing?: DesignLibraryTimings): Promise<DesignWorkspace> {
     requireProjectRead(actor);
-    const state = await this.feedbackState(projectId);
+    const measure = async <T>(name: keyof DesignLibraryTimings, read: () => Promise<T>) => {
+      if (!timing) return read();
+      const start = performance.now();
+      try { return await read(); }
+      finally { timing[name] = Math.max(0, Math.round(performance.now() - start)); }
+    };
+    const state = await measure('state', () => this.feedbackState(projectId));
     const detail = projection && 'designId' in projection ? projection : undefined;
     // 仅在已授权的成员读视图追加示例。真实同名稿件优先，示例不进入存储、封面队列或写入流程。
     const candidate = actor.kind === 'human' && projection ? this.deps.readOnlyExample?.(projectId) : undefined;
@@ -1048,9 +1056,20 @@ export class DesignWorkspaceService {
     }
     const lookup = this.deploymentLookup(projectId);
     const recordTopics = detail ? readTopics(state.records.get(detail.designId)) : undefined;
-    const [signoffs, installed, activity, recordDeployment] = await Promise.all([this.currentSignoffs(projectId, entries, lookup),
-      lookup('installed'), this.recentActivity(projectId),
-      detail && this.recordDeployment({ ...entries[0], recordTopics }, state.recordLinkVersions.get(detail.designId), lookup)]);
+    // The library has no acceptance picker. Signed cards still check their live target.
+    // The board projection only depends on the authorized revision above.
+    const deferAcceptance = projection && 'summary' in projection && projection.library && projection.deferAcceptance;
+    const boardService = this.deps.boards;
+    const [signoffs, installed, activity, recordDeployment, boards] = await Promise.all([
+      measure('signoffs', () => this.currentSignoffs(projectId, entries, lookup)),
+      deferAcceptance ? undefined : measure('installed', () => lookup('installed')),
+      measure('activity', () => this.recentActivity(projectId)),
+      detail && this.recordDeployment({ ...entries[0], recordTopics }, state.recordLinkVersions.get(detail.designId), lookup),
+      !detail && boardService ? measure('boards', () => boardService.list(projectId, actor, {
+        summary: Boolean(projection && 'summary' in projection),
+        designs: [...state.designs.values()],
+      })) : undefined,
+    ]);
     const visible = await Promise.all(entries.map(async entry => {
       if (projection && 'summary' in projection) return libraryEntry(entry, cardsOnly);
       const expanded = detail ? new Set([
@@ -1096,12 +1115,6 @@ export class DesignWorkspaceService {
     const judgeTypes = [...new Map(templates.flatMap(template => template.judgeTypes ?? []).map(type => [type.id, type])).values()];
     const ways = [...designQuestionWays, ...templates.flatMap(template => template.designWay
       ? [{ ...template.designWay, questionCount: template.cases.filter(item => item.environments.includes('cds')).length }] : [])];
-    const boards = !detail && this.deps.boards
-      ? await this.deps.boards.list(projectId, actor, {
-          summary: Boolean(projection && 'summary' in projection),
-          designs: [...state.designs.values()],
-        })
-      : undefined;
     const frameworks = [...state.frameworks.values()];
     return { projectId, designs, frameworks: structuredClone(cardsOnly ? frameworks.map(libraryFramework) : frameworks),
       ...(boards?.length ? { boards } : {}),

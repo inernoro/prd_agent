@@ -174,7 +174,7 @@ export function DesignWorkspacePage() {
   // alongside the picker while waiting for its project scope before rendering.
   const loadPath = !selector || (publicDemo && !option) ? null : draftId
     ? designDetailPath(selector, draftId, Number.isSafeInteger(selectedVersion) && selectedVersion > 0 ? selectedVersion : undefined) + '&view=content'
-    : designPath(selector) + (libraryOnly ? '?view=summary&projection=library' : '?view=summary');
+    : designPath(selector) + (libraryOnly ? '?view=summary&projection=library&acceptance=detail' : '?view=summary');
   const source = usePlanningRead<DesignWorkspace>(loadPath, reload,
     previousList?.path === loadPath ? previousList.summary : undefined);
   const alias = usePlanningRead<PlanningProject>(!publicDemo && !option && options.length && selector && source.error

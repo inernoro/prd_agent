@@ -19,7 +19,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownDivider, DropdownItem, DropdownLabel, DropdownMenu } from '@/components/ui/dropdown-menu';
 import { useCanManageConsole, useFocusTrap, canUseConsolePreview, MEMBER_PREVIEW_MODE_NOTICE } from '@/components/layout/AppShell';
-import { apiRequest, apiUrl, ApiError } from '@/lib/api';
+import { apiRequest, apiUrl, ApiError, readActivitySnapshot } from '@/lib/api';
 import { githubPullRequestUrl } from '@/lib/github-urls';
 import { createLatestWinsGate } from '@/lib/latest-wins';
 import { resolveWebEntryPresentation, type PreviewMode, type WebEntryCollectionLike } from '@/lib/previewUrl';
@@ -375,7 +375,7 @@ interface BranchActivityLog {
 }
 type SystemLogsState =
   | { status: 'idle' }
-  | { status: 'loading' }
+  | { status: 'loading'; retrying?: 'timeout' | 'gateway' }
   | { status: 'ok'; logs: BranchActivityLog[] }
   | { status: 'error'; message: string };
 
@@ -1307,15 +1307,18 @@ export function BranchDetailDrawer({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [logsMode, setLogsMode] = useState<LogsMode>(initialLogProfileId ? 'container' : 'system');
   const activity = useDrawerRead<{ logs: BranchActivityLog[] }>(scope,
-    base && branch && activeTab === 'logs' && logsMode === 'system' ? `${base}/activity-logs?limit=100` : null);
-  const loadSystemLogs = activity.refresh;
+    base && branch && activeTab === 'logs' && logsMode === 'system' ? `${base}/activity-logs?limit=100` : null, readActivitySnapshot);
   const systemLogsState: SystemLogsState = activity.error ? { status: 'error', message: activity.error }
     : activity.data ? { status: 'ok', logs: Array.isArray(activity.data.logs) ? activity.data.logs : [] }
-    : { status: activity.pending ? 'loading' : 'idle' };
+    : activity.pending ? { status: 'loading', retrying: activity.retrying } : { status: 'idle' };
   useExperienceReady('branch-detail', open && branchId ? branchId : null,
     !loading && liveBranch?.id === branchId && Boolean(liveBranch), Boolean(error));
-  useExperienceReady('system-logs', open && branchId && activeTab === 'logs' && logsMode === 'system' ? branchId : null,
-    systemLogsState.status === 'ok', systemLogsState.status === 'error');
+  const markLogRefresh = useExperienceReady('system-logs', open && branchId && activeTab === 'logs' && logsMode === 'system' ? branchId : null,
+    !activity.pending && systemLogsState.status === 'ok', systemLogsState.status === 'error');
+  const loadSystemLogs = () => {
+    markLogRefresh();
+    return activity.refresh();
+  };
   const [selectedBuildLog, setSelectedBuildLog] = useState<BuildLogSelection | null>(null);
   const [selectedServiceId, setSelectedServiceId] = useState<string | null>(initialLogProfileId || null);
   const [selectedResourceId, setSelectedResourceId] = useState<string | null>(initialResourceId || null);
@@ -4860,6 +4863,11 @@ function systemLogTypeMeta(type: string): { label: string; cls: string } {
 }
 
 function SystemLogsPanel({ state, query }: { state: SystemLogsState; query: string }): JSX.Element {
+  if (state.status === 'loading' && state.retrying) {
+    return <div className={`${DETAIL_LOG_EMPTY_CLASS} text-muted-foreground`} role="status">
+      {state.retrying === 'timeout' ? '首次读取超时，正在重试一次…' : '未收到有效响应，正在重试一次…'}
+    </div>;
+  }
   if (state.status === 'loading') return <ContentLoading label="加载系统日志" variant="log" />;
   if (state.status === 'error') {
     return <div className={`${DETAIL_LOG_EMPTY_CLASS} text-destructive`}>加载失败：{state.message}</div>;
