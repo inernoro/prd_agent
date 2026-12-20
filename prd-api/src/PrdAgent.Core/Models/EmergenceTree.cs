@@ -62,6 +62,10 @@ public class EmergenceTree
     /// <summary>正在跑的那次生成。一棵树同时只跑一次</summary>
     public string? ActiveRunId { get; set; }
 
+    /// <summary>开始占位的时间，普通编辑不续期。只在任务记录尚未写入时使用。</summary>
+    [JsonIgnore]
+    public DateTime? ActiveRunReservedAt { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }

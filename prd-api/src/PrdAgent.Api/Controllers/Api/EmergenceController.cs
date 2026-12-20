@@ -263,10 +263,9 @@ public class EmergenceController : ControllerBase
             }
         }
         // 先确认能保存原文，再改原点，避免忙碌时只改了半个请求。
-        var filter = Builders<EmergenceTree>.Filter.Eq(x => x.Id, treeId);
-        if (request.Focus != null) filter &= Builders<EmergenceTree>.Filter.Eq(x => x.ActiveRunId, null);
-        var updated = await _db.EmergenceTrees.UpdateOneAsync(filter, update, cancellationToken: None);
-        if (updated.MatchedCount == 0)
+        var filter = request.Focus == null ? Builders<EmergenceTree>.Filter.Eq(x => x.Id, treeId)
+            : await EmergenceRunStore.AvailableTreeAsync(_db, tree);
+        if (filter == null || (await _db.EmergenceTrees.UpdateOneAsync(filter, update, cancellationToken: None)).MatchedCount == 0)
             return request.Focus == null ? TreeMissing() : Conflict(ApiResponse<object>.Fail("EMERGENCE_BUSY", "目标还没改。等这次写完后再试。"));
         if (drive != null) changeOrigin = changeOrigin?.Set(x => x.Drive, drive) ?? Builders<EmergenceNode>.Update.Set(x => x.Drive, drive);
         if (changeOrigin != null)

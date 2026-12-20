@@ -121,8 +121,27 @@ public class EmergenceTreeTests
         stored.Merge(update.Render(args)["$set"].AsBsonDocument, overwriteExistingElements: true);
         var loaded = BsonSerializer.Deserialize<EmergenceTree>(stored);
         loaded.ActiveRunId.ShouldBe(run.Id);
+        loaded.ActiveRunReservedAt.ShouldBe(loaded.UpdatedAt);
         if (kind == EmergenceRunKind.Launch) loaded.LaunchRequestId.ShouldBe(requestId);
         return loaded;
+    }
+
+    [Fact]
+    public void Editing_a_tree_does_not_extend_an_interrupted_start()
+    {
+        var tree = StartAndReload("写四项方案首页");
+        var reserved = tree.UpdatedAt;
+        EmergenceRunStore.HoldsSlot(tree, null, reserved.AddSeconds(1)).ShouldBeTrue();
+        tree.UpdatedAt = reserved.AddMinutes(4);
+        EmergenceRunStore.HoldsSlot(tree, null, reserved.AddMinutes(5)).ShouldBeTrue();
+        var later = reserved.AddMinutes(5).AddSeconds(1);
+        EmergenceRunStore.HoldsSlot(tree, null, later).ShouldBeFalse();
+        var running = new EmergenceRun { Id = tree.ActiveRunId!, Status = RunStatuses.Running, HeartbeatAt = later };
+        EmergenceRunStore.HoldsSlot(tree, running, later).ShouldBeTrue();
+        running.Status = RunStatuses.Done;
+        EmergenceRunStore.HoldsSlot(tree, running, reserved.AddSeconds(2)).ShouldBeFalse();
+        tree.ActiveRunReservedAt = null;
+        EmergenceRunStore.HoldsSlot(tree, null, later).ShouldBeFalse();
     }
 
     [Fact]
@@ -141,6 +160,7 @@ public class EmergenceTreeTests
         dto.ContainsKey(nameof(EmergenceTree.OriginalFocus)).ShouldBeFalse();
         dto.ContainsKey(nameof(EmergenceTree.GenerationFocus)).ShouldBeFalse();
         dto.ContainsKey(nameof(EmergenceTree.LaunchRequestId)).ShouldBeFalse();
+        dto.ContainsKey(nameof(EmergenceTree.ActiveRunReservedAt)).ShouldBeFalse();
         var after = StartAndReload("不能覆盖目标", EmergenceRunKind.Explore, later);
         after.GenerationFocus.ShouldBe(later.GenerationFocus);
         after.LaunchRequestId.ShouldBe(later.LaunchRequestId);
