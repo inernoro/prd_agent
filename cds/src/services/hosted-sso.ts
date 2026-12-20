@@ -17,7 +17,7 @@ import { bindingTimeoutMs, maxBindingBytes, previewLogin, readPreviewBinding } f
 import type { ServerEventLogSink } from './server-event-log-store.js';
 import { createExternalResponseAudit } from './standby-response-audit.js';
 import { servingRuntime } from './service-runtime.js';
-import { branchEntrypointDepsFromState, buildPublishedEntrypoints, resolveBranchEntrypointsEnv, resolveBranchPublishedEntrypoints } from './preview-entrypoints.js';
+import { branchEntrypointDepsFromState, buildPublishedEntrypoints, resolveBranchEntrypointsEnv, resolvePrimaryPreviewUrl } from './preview-entrypoints.js';
 
 const BROWSER_COOKIE = '__Host-cds-sso-browser';
 const BROWSER_TTL = 30 * 24 * 3_600_000;
@@ -41,8 +41,7 @@ export interface HostedSsoProjectPolicy {
 }
 
 function hostedProjectSiteOrigin(state: StateService, branch: BranchEntry, previewHost: string | undefined, authority: URL): URL | null {
-  const entry = resolveBranchPublishedEntrypoints(branch, branchEntrypointDepsFromState(state, previewHost));
-  const origin = trustedAuthOrigin(entry.previewUrl);
+  const origin = trustedAuthOrigin(resolvePrimaryPreviewUrl(branch, state.getProject(branch.projectId), previewHost));
   return origin && isCommonSite(authority, origin) ? origin : null;
 }
 
@@ -140,7 +139,7 @@ export class HostedSso {
   private nextBrowserCleanup = 0;
 
   constructor(readonly authority: URL, private readonly stateSource: StateService | (() => StateService), private readonly auth: AuthService,
-    private readonly routes: () => RouteRecord[], private readonly persistence?: Collection<OidcArtifact>,
+    private readonly routes: (host?: string) => RouteRecord[], private readonly persistence?: Collection<OidcArtifact>,
     private readonly previewHost?: string) {}
 
   private get state(): StateService {
@@ -148,7 +147,7 @@ export class HostedSso {
   }
 
   private publishedBranch(host: string): string | undefined {
-    const published = this.routes().filter(route => route.host.toLowerCase() === host && route.weight > 0);
+    const published = this.routes(host).filter(route => route.host.toLowerCase() === host && route.weight > 0);
     const branch = published[0]?.branchId;
     return branch && published.every(route => route.branchId === branch) ? branch : undefined;
   }
@@ -287,7 +286,7 @@ export class HostedSso {
   }
 
   private bestRoutes(host: string, path: string) {
-    const matches = this.routes().filter(route => route.host.toLowerCase() === host && route.weight > 0
+    const matches = this.routes(host).filter(route => route.host.toLowerCase() === host && route.weight > 0
       && pathPrefixMatches(route.pathPrefix, path));
     const specificity = Math.max(...matches.map(route => (route.pathPrefix ?? '').length));
     return matches.filter(route => (route.pathPrefix ?? '').length === specificity);
