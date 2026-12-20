@@ -548,6 +548,7 @@ function DeliveryExecution({ runId, storeId, initialDraft, onTransfer }: {
   const courseQuestions = useMemo(() => courseText ? parseCourse(courseText, courseDraft)?.openQuestions ?? [] : [],
     [courseText, courseDraft]);
   const questions = deliveryQuestions(run?.deliveryPendingBoundaries ?? [], courseQuestions);
+  const boundaryActions = questions.filter(item => item.shortcut);
   const canCorrect = running && !run.deliveryCorrectionsClosedAt;
   const localDraft = !canCorrect && !!correction.trim();
   useEffect(() => {
@@ -734,11 +735,19 @@ function DeliveryExecution({ runId, storeId, initialDraft, onTransfer }: {
           {!!questions.length && <section aria-label={run.deliveryWaitingSince ? '待作者裁定' : '草稿核对中'} className="rounded-lg bg-token-nested p-3 text-sm">
             <h3 className="mb-1 font-medium">{run.deliveryWaitingSince ? '请核对后补答' : '正在核对草稿，可随时纠正'}</h3>
             <ol className="ml-5 list-decimal space-y-2">
-              {questions.map(({ text, boundary }, index) => <li key={boundary ?? index}>
+              {questions.filter(item => !item.shortcut).map(({ text, boundary }, index) => <li key={boundary ?? index}>
                 {text}
                 {boundary && <button type="button" className="ml-2 min-h-11 underline md:min-h-6" disabled={sendingCorrection} onClick={() => answerBoundary(boundary)}>补答此项</button>}
               </li>)}
             </ol>
+            {!!boundaryActions.length && <div role="group" aria-label="原文未明确的数量处理" className="mt-3 border-t border-token-subtle pt-2">
+              <p className="text-xs text-token-secondary">以下数量的处理方式仍待确认。点选数量，补充做法后一起发送。</p>
+              <div className="flex flex-wrap gap-2">
+                {boundaryActions.map(({ boundary, text }) => boundary && <button key={boundary} type="button"
+                  className="min-h-11 max-w-full break-words text-left underline md:min-h-7"
+                  disabled={sendingCorrection} onClick={() => answerBoundary(boundary)}>{text}</button>)}
+              </div>
+            </div>}
           </section>}
           <label htmlFor="delivery-correction" className="text-sm font-medium">给这次生成补答或纠正</label>
           {transferred && !!correction && <p className="text-xs text-token-secondary">已带入上次的补答草稿，请核对后再发送。</p>}
@@ -1310,7 +1319,7 @@ function parseCourse(content: string, draft = false): DeliveryCourse | null {
     const strings = (value: unknown): string[] => Array.isArray(value)
       ? value.filter((item): item is string => typeof item === 'string').map(visible) : [];
     return {
-      openQuestions: strings(course.openQuestions),
+      openQuestions: strings(course.openQuestions).filter(text => text.trim()),
       chapters: course.chapters.flatMap((chapter: { title?: unknown; narration?: unknown; steps?: unknown; basis?: unknown;
         practice?: { question?: unknown; answer?: unknown } } | null) => chapter && typeof chapter.title === 'string' && typeof chapter.narration === 'string'
         ? [{

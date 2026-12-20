@@ -112,7 +112,7 @@ it('模型只问了一部分时，作者仍能看到从原文发现的等号缺�
   const area = container.querySelector('form')!;
   expect(area.textContent).toContain('恰好 37 人');
   expect(area.textContent).toContain('恰好 200 条怎么提交？');
-  const fill = Array.from(area.querySelectorAll('button')).find(b => b.textContent === '补答此项')!;
+  const fill = Array.from(area.querySelectorAll('button')).find(b => b.textContent === '恰好 37 人')!;
   await act(async () => { fill.click(); fill.click(); });
   expect(area.querySelector('textarea')?.value).toBe('恰好 37 人 时，');
   expect(document.activeElement).toBe(area.querySelector('textarea'));
@@ -180,6 +180,13 @@ it('同一草稿只在表单询问一次，保留双方原句、段落和补答�
   await act(async () => { fill.click(); fill.click(); });
   expect(container.querySelector('textarea')?.value).toBe('恰好 200 条 时，');
 });
+it('停止后单独查看教程时不把空白占位展示成需要确认的问题', async () => {
+  session.questions = [' ', ''];
+  await renderTask('Error');
+  const course = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('教程与依据'))!;
+  await act(async () => { course.click(); });
+  expect(container.textContent).not.toContain('需要作者确认');
+});
 it('没有补答表单时，保存的草稿仍能独立阅读待裁定项目', async () => {
   session.questions = ['确认后由谁关闭归档任务？'];
   await renderTask('Error');
@@ -189,26 +196,74 @@ it('没有补答表单时，保存的草稿仍能独立阅读待裁定项目', a
   expect(container.textContent).toContain('确认后由谁关闭归档任务？');
   expect(container.textContent).not.toContain('knowledge/');
 });
+it('实际稿件的左右两侧都明确待提交记录时，在原问题定位一次补答，保留原引文和关闭时限', async () => {
+  session.boundaries = ['200 条'];
+  session.questions = [
+    '《归档操作说明》的“提交数量”只说明待提交记录少于 200 条时可单包提交、待提交记录超过 200 条时需分包。待提交记录正好 200 条时，执行人应单包提交还是分包？',
+    '《归档审核规则-1219.md》的“关闭时限”要求归档任务在首次提交后的第二个工作日关闭；《归档操作说明》的“关闭时限”要求归档任务在首次提交当天 16:00 前关闭。归档任务应采用哪一条关闭时限，另一条是否有不同适用条件？',
+  ];
+  await renderTask('Queued');
+  const panel = container.querySelector('[aria-label="待作者裁定"]')!;
+  const rows = Array.from(panel.querySelectorAll('li'));
+  expect(rows.map(item => item.textContent?.replace('补答此项', ''))).toEqual(session.questions);
+  expect(panel.querySelectorAll('button')).toHaveLength(1);
+  await act(async () => rows[0].querySelector('button')!.click());
+  expect(container.querySelector('textarea')?.value).toBe('恰好 200 条 时，');
+});
+
+it('没有匹配的措辞时，原问题仍是完整一条，原文边界给可单击的快捷输入，不再多问一遍', async () => {
+  session.boundaries = ['200 条'];
+  session.questions = ['本批记录为两百条，选择整包递交，还是分成小包？请从操作说明核实。'];
+  await renderTask('Queued');
+  const area = container.querySelector('[aria-label="待作者裁定"]')!;
+  expect(Array.from(area.querySelectorAll('li'), el => el.textContent)).toEqual(session.questions);
+  expect(area.textContent?.match(/？/g)).toHaveLength(1);
+  expect(area.textContent).toContain('恰好 200 条');
+  expect(area.textContent).toContain('以下数量的处理方式仍待确认');
+  expect(area.textContent).not.toContain('无需重填');
+  expect(area.querySelectorAll('button')).toHaveLength(1);
+  await act(async () => area.querySelector('button')!.click());
+  expect(container.querySelector('textarea')?.value).toBe('恰好 200 条 时，');
+  expect(addInformationDeliveryCorrection).not.toHaveBeenCalled();
+});
+
+it('空白占位不算问题，原文中两个出处的等号缺口均能明确提问并分别补答', async () => {
+  session.boundaries = ['200 条（资料1第2段）', '200 条（资料2第2段）'];
+  session.questions = ['', '   '];
+  await renderTask('Queued');
+  const rows = container.querySelectorAll('section[aria-label="待作者裁定"] li');
+  expect(rows).toHaveLength(2);
+  for (const [i, row] of Array.from(rows).entries()) {
+    expect(row.textContent).toContain('恰好 ' + session.boundaries[i] + ' 时怎么做？');
+    await act(async () => row.querySelector('button')!.click());
+  }
+  expect(container.querySelector('textarea')?.value).toBe(session.boundaries.map(label => '恰好 ' + label + ' 时，').join('\n'));
+});
+
 it('不同来源、不同单位、题中提到的数字不能吞掉待补边界，同一数量的追问保留原文', async () => {
   session.boundaries = ['200 条（资料 1 第 2 段）', '200 人', '20 条', '200 条'];
   session.questions = ['恰好200条怎么提交？', '恰好 200 条时由谁审核？', '恰好 20 条款的来源是哪里？', '超过 200 人如何处理？'];
   await renderTask('Queued');
   const area = container.querySelector('section[aria-label="待作者裁定"]')!;
-  expect(area.querySelectorAll('li')).toHaveLength(7);
+  expect(area.querySelectorAll('li')).toHaveLength(4);
   for (const q of session.questions) expect(area.textContent).toContain(q);
   expect(area.querySelectorAll('button')).toHaveLength(4);
-  expect(area.textContent).toContain('恰好 200 条（资料 1 第 2 段） 时怎么做？');
-  expect(area.textContent).toContain('恰好 200 人 时怎么做？');
-  expect(area.textContent).toContain('恰好 20 条 时怎么做？');
+  const actions = area.querySelectorAll('[aria-label="原文未明确的数量处理"] button');
+  expect(Array.from(actions, el => el.textContent)).toEqual(['恰好 200 条（资料 1 第 2 段）', '恰好 200 人', '恰好 20 条']);
+  for (const action of Array.from(actions)) await act(async () => (action as HTMLButtonElement).click());
+  expect(container.querySelector('textarea')?.value).toBe(session.boundaries.slice(0, 3).map(label => '恰好 ' + label + ' 时，').join('\n'));
 });
 it.each(['应该由谁审核？', '应在几点前关闭？', '如何记录超时原因？', '如何处理超时申请？', '如何提交审批记录？'])('只有相关追问“%s”时仍保留数量处置问题', async (followUp) => {
   session.boundaries = ['200 条'];
   session.questions = ['恰好 200 条时，' + followUp];
   await renderTask('Queued');
   const rows = container.querySelectorAll('section[aria-label="待作者裁定"] li');
-  expect(rows).toHaveLength(2);
-  expect(rows[0].querySelector('button')?.textContent).toBe('补答此项');
-  expect(rows[1].textContent).toBe(session.questions[0]);
+  expect(rows).toHaveLength(1);
+  expect(rows[0].textContent).toBe(session.questions[0]);
+  const action = container.querySelector<HTMLButtonElement>('[aria-label="原文未明确的数量处理"] button')!;
+  expect(action.textContent).toBe('恰好 200 条');
+  await act(async () => action.click());
+  expect(container.querySelector('textarea')?.value).toBe('恰好 200 条 时，');
 });
 it.each([['200 条', '恰好 200 条时，单包还是分包？'], ['200 小时', '恰好 200 小时怎么处理？']])(
   '按完整边界匹配“%s”，只给实际的处置问题加上补答', async (label, question) => {
@@ -510,7 +565,7 @@ it('补答提交后代理超时，原话重发沿用同一条补答编号', asyn
   await renderTask('Queued');
   const submit = vi.mocked(addInformationDeliveryCorrection);
   submit.mockResolvedValue({ success: false, data: null, error: { code: 'SERVER_UNAVAILABLE', message: '服务异常' } } as never);
-  await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent === '补答此项')!.click());
+  await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent === '恰好 37 人')!.click());
   for (let i = 0; i < 2; i++)
     await act(async () => container.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
   expect(submit).toHaveBeenCalledTimes(2);
