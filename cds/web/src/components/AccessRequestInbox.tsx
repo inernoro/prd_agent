@@ -166,9 +166,18 @@ export function AccessRequestInbox({
   const receipt = receipts.find((item) => !dismissed.includes(item.id)
     && receiptBelongsOnPage(item, pageProjectId, placement));
   if (refreshError) {
-    const errorNotice = <section role="alert" className={placement === 'floating' ? 'fixed bottom-[5.25rem] right-5 z-[80] max-w-sm rounded-lg border border-destructive/30 bg-background p-3 text-sm shadow-lg' : 'rounded-lg border border-destructive/30 p-3 text-sm'}>
-      <p>授权申请读取失败：{refreshError}</p><Button variant="outline" size="sm" className="mt-2" onClick={() => void refresh()}>重试</Button>
-    </section>;
+    const errorNotice = (
+      <section
+        data-cds-notice-surface={placement === 'floating' ? '' : undefined}
+        role="alert"
+        className={placement === 'floating'
+          ? 'fixed bottom-[5.25rem] right-5 z-[80] max-w-sm rounded-lg border border-destructive/30 bg-background p-3 text-sm shadow-lg'
+          : 'rounded-lg border border-destructive/30 p-3 text-sm'}
+      >
+        <p>授权申请读取失败：{refreshError}</p>
+        <Button variant="outline" size="sm" className="mt-2" onClick={() => void refresh()}>重试</Button>
+      </section>
+    );
     return placement === 'floating' ? createPortal(errorNotice, document.body) : errorNotice;
   }
   if (count === 0 && !receipt) return null;
@@ -284,6 +293,7 @@ export function AccessRequestInbox({
   const primarySurface = placement === 'floating' && typeof document !== 'undefined'
     ? createPortal((
       <div
+        data-cds-notice-surface=""
         data-testid="cds-access-request-floating"
         className="pointer-events-auto fixed bottom-[5.25rem] right-5 z-[210] max-h-[calc(100dvh-6.5rem)]
                    w-[min(26.25rem,calc(100vw-2.5rem))] overflow-y-auto"
