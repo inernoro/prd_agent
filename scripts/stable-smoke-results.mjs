@@ -10,6 +10,7 @@ export function collectPlaywrightCases(report, environment) {
         if (matches.length === 0) continue;
         const results = (spec.tests || []).flatMap((item) => item.results || []);
         const finalResult = results.at(-1);
+        const start = Date.parse(finalResult?.startTime);
         const rawStatus = finalResult?.status || 'not-run';
         const priorResults = results.slice(0, -1);
         const attemptErrors = results
@@ -27,6 +28,9 @@ export function collectPlaywrightCases(report, environment) {
             title: spec.title,
             tags: Array.isArray(spec.tags) ? [...spec.tags] : [],
             status,
+            ...(['passed', 'failed', 'timedOut'].includes(rawStatus)
+              && Number.isFinite(start) && Number.isFinite(finalResult.duration) && finalResult.duration >= 0
+              ? { startedAt: start, finishedAt: start + finalResult.duration } : {}),
             durationMs: results.reduce((sum, item) => sum + (item.duration || 0), 0),
             error: finalResult?.error?.message || '',
             retryCount: Math.max(0, results.length - 1),
