@@ -125,7 +125,7 @@ html,body{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;t
   .layout{display:grid;grid-template-columns:minmax(0,1fr) 296px;max-width:1540px;min-height:100vh;margin:0 auto}
   main{padding:0 22px 72px 28px}
   body.video-is-pinned main{padding-bottom:220px}
-  aside#report-navigation{display:block;position:sticky;top:0;height:100vh;overflow-y:auto;padding:16px 18px 24px 12px;border-left:1px solid var(--dw-line);background:color-mix(in srgb,var(--dw-pane) 76%,var(--bg))}
+  aside#report-navigation{display:block;position:sticky;top:0;overflow-y:auto;padding:16px 18px 24px 12px;border-left:1px solid var(--dw-line);background:color-mix(in srgb,var(--dw-pane) 76%,var(--bg))}
 }
 .side-tabs{background:var(--dw-sunken);border:1px solid var(--dw-line);padding:3px;border-radius:9px;margin:0 0 8px}
 .side-tab{font-size:12.5px;font-weight:500;padding:5px 10px;border-radius:6px;color:var(--dw-muted)}
