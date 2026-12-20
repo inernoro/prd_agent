@@ -1,11 +1,5 @@
-/*
- * 前端消费 CDS 的 SSE 型 POST 接口（部署 / 单服务部署等）的最小读取器。
- * 从 BranchDetailPage 抽出（2026-09-02）：引用分区「重新部署受影响服务」需要同一段逻辑，
- * 不再在组件里复制第四份。BranchListPage / MaintenanceTab 各自的变体与此并不相同，暂未合并。
- */
-import { ApiError, apiUrl } from '@/lib/api';
-
-export function parseSseBlock(raw: string): { event: string; data: unknown } | null {
+// 只解析事件流。控制面路径、鉴权和写请求统一由 api.ts 处理。
+function parseSseBlock(raw: string): { event: string; data: unknown } | null {
   let event = 'message';
   let data = '';
   for (const line of raw.split('\n')) {
@@ -20,33 +14,10 @@ export function parseSseBlock(raw: string): { event: string; data: unknown } | n
   }
 }
 
-export async function postSse(
-  path: string,
-  body: unknown,
+export async function consumeSse(
+  res: Response,
   onEvent: (event: string, data: unknown) => void,
 ): Promise<void> {
-  // 与 apiRequest 同一条控制面路径：预览域名上 /api/* 要改写成 /_cds/api/* 送回 CDS，
-  // 直接 fetch(path) 会打到预览应用自己（Codex 四轮 P1）
-  const res = await fetch(apiUrl(path), {
-    method: 'POST',
-    credentials: 'include',
-    headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json' },
-    body: JSON.stringify(body || {}),
-  });
-
-  if (!res.ok) {
-    const text = await res.text();
-    let parsed: unknown = text;
-    try { parsed = JSON.parse(text); } catch { /* keep text */ }
-    const message =
-      typeof parsed === 'object' && parsed !== null && 'message' in parsed && (parsed as { message: unknown }).message
-        ? String((parsed as { message: unknown }).message)
-        : typeof parsed === 'object' && parsed !== null && 'error' in parsed
-          ? String((parsed as { error: unknown }).error)
-          : `${path} -> ${res.status}`;
-    throw new ApiError(res.status, parsed, message);
-  }
-
   if (!res.body) return;
   const reader = res.body.getReader();
   const decoder = new TextDecoder();

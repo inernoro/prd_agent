@@ -13,9 +13,9 @@ import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { useCallback, useEffect, useState } from 'react';
 import { Loader2, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { apiRequest, ApiError } from '@/lib/api';
+import { apiRequest, ApiError, postSse } from '@/lib/api';
 import { useCanManageConsole } from '@/components/layout/AppShell';
-import { postSse, sseEventText } from '@/lib/sse';
+import { sseEventText } from '@/lib/sse';
 
 type RefKind = 'cds-ref' | 'url' | 'name-hint' | 'platform';
 type RefStatus = 'running' | 'stopped' | 'building' | 'error' | 'missing-service' | 'missing-branch' | 'missing-project' | 'restricted' | 'unroutable';
