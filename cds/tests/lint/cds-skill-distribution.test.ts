@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -35,6 +35,11 @@ it('公开分发包、旧项目接入脚本和技能清单使用同一版本，�
     const receipt = 'cds/cli/cds-skill-manifest.json';
     const source = JSON.parse(await readFile(path.join(repoRoot, '.claude/skills', receipt), 'utf8'));
     expect(metadata.cliVersion).toBe(source.version);
+    expect(metadata.existingProjectTask).toBeUndefined();
+    const existing = await (await fetch(origin + '/api/agent/setup.json?target=existing&project=p&skills=cds')).json();
+    expect(existing.existingProjectTask).toEqual({
+      entry: 'skills/cds/cli/cdscli.py', args: ['project', 'show', 'p'], skillsRoot: '.cds/managed-skills/skills',
+    });
     expect(metadata.skillUpdate).toMatchObject({ protocol: 'cds-skill-update.v1', policy: 'reuse-existing',
       installer: 'skills/cds/cli/skill_update.py', archive: '/api/skills/cds-pack/download' });
     const bytes = await (await fetch(origin + metadata.skillUpdate.archive)).arrayBuffer();
@@ -46,6 +51,8 @@ it('公开分发包、旧项目接入脚本和技能清单使用同一版本，�
       expect(guide).toContain('skillUpdate.sha256');
       expect(guide).toContain('--bootstrap');
       expect(guide).toContain('stale_cli');
+      expect(guide).toContain('existingProjectTask');
+      expect(guide).toContain('project show');
     }
 
     const base = path.join(cwd, '.agents/skills');
@@ -82,6 +89,9 @@ it('公开分发包、旧项目接入脚本和技能清单使用同一版本，�
     const result = await run('python3', [path.join(base, cli), '--version'], { cwd, env });
     expect(result.stdout.trim()).toBe('cdscli ' + source.version);
     expect(await readFile(credentials, 'utf8')).toBe(oldAuth);
+    await rename(credentials, credentials + '.original');
+    await expect(launch()).rejects.toMatchObject({ stderr: expect.stringContaining('已保留早期项目安装') });
+    expect(await readFile(credentials + '.original', 'utf8')).toBe(oldAuth);
     expect(await readFile(path.join(base, 'cds/custom.md'), 'utf8')).toBe('keep');
     expect(seen).toEqual([]);
   } finally {
