@@ -66,6 +66,35 @@ it.each(['提问', '涌现'])('%s回执中断后重开不重发，手动重试�
   expect(current().draft).toBe(text + '只改结尾');
 });
 
+it('再涌现断线后重开原画布不重发，带原引文重试后跟到已受理的新画布', async () => {
+  const focus = '方'.repeat(199) + '𠮷田。';
+  const refs = ['甲', '乙'].map((quote, i) => ({ materialId: 'm', paragraph: i + 1, hash: 'h' + i, quote }));
+  api.get.mockImplementation(async (id: string) => ({ success: true, data: {
+    tree: { id, useSystem: false }, canEdit: true, materials: [{ id: 'm' }], works: [],
+    nodes: [{ id: 'seed', nodeType: 'seed' }, {
+      id: id + '-card', parentId: 'seed', parentIds: ['seed'], title: '方向', nodeType: 'capability', runId: id + '-run',
+      description: '', bridgeAssumptions: [], missingCapabilities: [],
+    }],
+    messages: [{ role: 'assistant', refs: [...refs, refs[0]] }],
+  } }));
+  api.start.mockResolvedValueOnce({ success: false, error: { code: 'DISCONNECTED' } })
+    .mockResolvedValueOnce({ success: true, data: { treeId: 'fork', run: { id: 'fork-run', kind: 'launch', status: 'done' } } });
+  await current().open('t');
+  current().patch({ draft: focus, view: 'discussion' });
+  await current().launch();
+  await current().open('t', { discussion: true });
+  expect(current().draft).toBe(focus);
+  expect(api.start).toHaveBeenCalledOnce();
+  await current().launch();
+  expect(api.start).toHaveBeenCalledTimes(2);
+  expect(api.start.mock.calls[0][1]).toEqual({ kind: 'launch', picked: ['m:h0', 'm:h1'], focus });
+  expect(api.start.mock.calls[0][2]).toBeTruthy();
+  expect(api.start.mock.calls[1]).toEqual(api.start.mock.calls[0]);
+  expect(current().session.id).toBe('fork');
+  expect(current().session.directions.map(d => d.id)).toEqual(['fork-card']);
+  expect(readDraft(draftKey('t'))).toBeUndefined();
+});
+
 it('服务端确认已接单但回执还没到时只查原任务，读到已提交的问题才清稿', async () => {
   const text = '方'.repeat(199) + '𠮷田。';
   await current().open('t');

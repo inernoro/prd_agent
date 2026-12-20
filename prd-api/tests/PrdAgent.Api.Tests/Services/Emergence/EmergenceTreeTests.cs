@@ -1,8 +1,23 @@
+using System.Reflection;
+using System.Security.Claims;
+using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
+using Moq;
+using PrdAgent.Api.Controllers.Api;
+using PrdAgent.Api.Middleware;
+using PrdAgent.Api.Services.BackgroundTasks;
 using PrdAgent.Api.Services.Emergence;
+using PrdAgent.Core.Interfaces;
+using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
+using PrdAgent.Infrastructure.Database;
 using Shouldly;
 using Xunit;
 
@@ -12,6 +27,76 @@ public class EmergenceTreeTests
 {
     private static readonly EmergenceSources Sources = EmergenceSources.Plan(new[]
     { new LoadedMaterial(new EmergenceMaterial { Id = "a", Title = "客服问题" }, new[] { "一", "二", "三" }, EmergenceMaterialState.Ok) });
+
+    [Fact]
+    public async Task Replayed_launch_without_response_follows_only_the_accepted_fork()
+    {
+        await using var fixture = await RunMongoFixture.CreateAsync("emergence_fork");
+        var db = fixture.Db;
+        var fork = new EmergenceTree { OwnerId = "owner" };
+        await db.EmergenceTrees.InsertOneAsync(fork);
+        var launch = new EmergenceRun
+        {
+            TreeId = fork.Id, OwnerId = fork.OwnerId, Kind = EmergenceRunKind.Launch,
+            TaskPermitId = Guid.NewGuid().ToString("N"), DeploymentSlug = DeploymentScope.Current,
+        };
+        await db.EmergenceRuns.InsertOneAsync(launch);
+        var result = await ReplayLaunchAsync(db, launch.TaskPermitId, fork.OwnerId);
+        result["data"]!["treeId"]!.GetValue<string>().ShouldBe(fork.Id);
+        result["data"]!["run"]!["id"]!.GetValue<string>().ShouldBe(launch.Id);
+        result["data"]!["run"]!["taskPermitId"].ShouldBeNull();
+        (await ReplayLaunchAsync(db, launch.TaskPermitId, "another"))["success"]!.GetValue<bool>().ShouldBeFalse();
+        (await ReplayLaunchAsync(db, Guid.NewGuid().ToString("N"), fork.OwnerId))["success"]!.GetValue<bool>().ShouldBeFalse();
+        foreach (var unrelated in new[]
+        {
+            new EmergenceRun { DeploymentSlug = "other-preview", Kind = EmergenceRunKind.Launch },
+            new EmergenceRun { DeploymentSlug = DeploymentScope.Current, Kind = EmergenceRunKind.Discuss },
+        })
+        {
+            unrelated.TreeId = fork.Id;
+            unrelated.OwnerId = fork.OwnerId;
+            unrelated.TaskPermitId = Guid.NewGuid().ToString("N");
+            await db.EmergenceRuns.InsertOneAsync(unrelated);
+            (await ReplayLaunchAsync(db, unrelated.TaskPermitId, fork.OwnerId))["success"]!.GetValue<bool>().ShouldBeFalse();
+        }
+        await db.EmergenceTrees.DeleteOneAsync(t => t.Id == fork.Id);
+        (await ReplayLaunchAsync(db, launch.TaskPermitId, fork.OwnerId))["success"]!.GetValue<bool>().ShouldBeFalse();
+    }
+
+    private static async Task<JsonNode> ReplayLaunchAsync(MongoDbContext db, string permitId, string actor)
+    {
+        var config = new ConfigurationBuilder().Build();
+        using var services = new ServiceCollection().AddSingleton<IConfiguration>(config).AddSingleton(db).BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = services };
+        var action = new ControllerActionDescriptor
+        {
+            ControllerTypeInfo = typeof(EmergenceController).GetTypeInfo(), ActionName = nameof(EmergenceController.CreateRun),
+            MethodInfo = typeof(EmergenceController).GetMethod(nameof(EmergenceController.CreateRun))!,
+        };
+        http.SetEndpoint(new Endpoint(_ => Task.CompletedTask, new EndpointMetadataCollection(action), action.ActionName));
+        http.User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, actor) }, "test"));
+        http.Request.Method = "POST";
+        http.Request.Path = "/api/emergence/trees/original/runs";
+        http.Request.ContentType = "application/json";
+        http.Request.Headers["Idempotency-Key"] = "same-draft";
+        http.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes("""{"kind":"launch","focus":"𠮷田。"}"""));
+        http.Response.Body = new MemoryStream();
+        var coordinator = new Mock<ITaskExecutionCoordinator>(MockBehavior.Strict);
+        coordinator.Setup(c => c.RegisterAsync(It.IsAny<GatewayTaskPermitRecord>(), true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((GatewayTaskPermitRecord permit, bool _, CancellationToken _) =>
+            {
+                permit.Id = permitId;
+                return new TaskExecutionAdmission(permit, true, null);
+            });
+        var data = new LlmGatewayDataContext(Environment.GetEnvironmentVariable("MONGODB_TEST_CONNECTION")
+            ?? "mongodb://127.0.0.1:27017", db.Database.DatabaseNamespace.DatabaseName);
+        var admission = new TaskAdmissionService(data, config, executions: coordinator.Object);
+        await new TaskAdmissionMiddleware(_ => throw new InvalidOperationException("重复提交不得进入生成入口")).InvokeAsync(http, admission);
+        http.Response.Headers["Idempotency-Replayed"].ToString().ShouldBe("true");
+        var json = JsonNode.Parse(((MemoryStream)http.Response.Body).ToArray())!;
+        http.Response.StatusCode.ShouldBe(json["success"]!.GetValue<bool>() ? 200 : 409);
+        return json;
+    }
 
     [Theory]
     [InlineData(40)]
