@@ -315,6 +315,14 @@ public sealed class InformationDeliveryTemplateTests
     }
 
     [Fact]
+    public void SpokenPracticeTeachesTheDecisionWithoutReadingEditingNotesAloud()
+    {
+        var text = InformationDeliveryTemplates.Find("team-tutorial", "1")!.BuildInstructions(null);
+        Assert.Contains("先读题，留给学员判断，再说明答案和依据", text);
+        Assert.Contains("不要朗读出题限制、制作说明或自查过程", text);
+    }
+
+    [Fact]
     public void VerifiedCourseRequiresTheStructuredArtifactAndNoUnresolvedQuestions()
     {
         var missing = Assert.Throws<DeliveryCourseRejection>(() => InformationDeliveryTemplates.EnsureReadyCourse(new("", [])));

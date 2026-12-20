@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { BookOpen, FileText, Library, Upload } from 'lucide-react';
 import { SegmentPills } from '@/components/design/SegmentPills';
@@ -905,11 +905,19 @@ function ReaderDecisions({ decisions, onSources }: {
   </details>;
 }
 
+type OpenChapter = (entry: InformationDeliveryMedia, index: number) => void;
+
 function InformationDeliveryReader({ storeId, runId }: { storeId: string; runId: string }) {
   const [result, setResult] = useState<InformationDeliveryArchive>();
   const [error, setError] = useState('');
   const [view, setView] = useState<'course' | 'web' | 'sources'>('course');
   const sourcesHeading = useRef<HTMLHeadingElement>(null);
+  const openChapter = useRef<OpenChapter>(null);
+  const [reading, setReading] = useState<{ index: number }>();
+  const readChapter = (index: number) => {
+    setView('course');
+    setReading({ index });
+  };
   useEffect(() => {
     if (view === 'sources') sourcesHeading.current?.focus();
   }, [view]);
@@ -930,11 +938,13 @@ function InformationDeliveryReader({ storeId, runId }: { storeId: string; runId:
       {result && <div className="mt-4">
         <h1 className="text-2xl font-semibold">{result.title || '信息传递'}</h1>
         {view !== 'sources' && <ReaderDecisions decisions={result.authorDecisions} onSources={() => setView('sources')} />}
-        {!!result.media?.length && <DeliveryMediaPreview storeId={storeId} runId={runId} media={result.media} course={result.course} />}
-        <SegmentPills<'course' | 'web' | 'sources'> className="my-4" ariaLabel="成品阅读方式" value={view} onChange={setView}
+        {!!result.media?.length && <DeliveryMediaPreview storeId={storeId} runId={runId} media={result.media} course={result.course}
+          chapterControl={openChapter} onReadChapter={readChapter} />}
+        <SegmentPills<'course' | 'web' | 'sources'> className="my-4" ariaLabel="成品阅读方式" value={view} onChange={next => { setReading(undefined); setView(next); }}
           options={[{ value: 'course', label: '按教程阅读' }, { value: 'web', label: '浏览网页' }, { value: 'sources', label: '查看原文' }]} />
         <section className={cardClass}>
-          {view === 'course' && <CoursePreview content={result.course} onOpenSources={() => setView('sources')} />}
+          {view === 'course' && <CoursePreview content={result.course} onOpenSources={() => setView('sources')}
+            reading={reading} media={result.media ?? undefined} onOpenChapter={(entry, index) => openChapter.current?.(entry, index)} />}
           {view === 'web' && <DeliveryHtml content={result.html} />}
           {view === 'sources' && <>
             <h2 ref={sourcesHeading} tabIndex={-1} className="text-lg font-semibold">原文与作者裁定</h2>
@@ -963,7 +973,8 @@ function deliverySeekTime(entry: InformationDeliveryMedia, index: number) {
   return chapter.start + Math.min(halfFrame, Math.max(0, end - chapter.start) / 2);
 }
 
-function DeliveryMediaPreview({ storeId, runId, media, course }: {
+function DeliveryMediaPreview({ storeId, runId, media, course, chapterControl, onReadChapter }: {
+  chapterControl?: Ref<OpenChapter>; onReadChapter?: (index: number) => void;
   storeId: string; runId: string; media: InformationDeliveryMedia[]; course?: string;
 }) {
   const [selected, setSelected] = useState<InformationDeliveryMedia>();
@@ -1011,13 +1022,34 @@ function DeliveryMediaPreview({ storeId, runId, media, course }: {
     if (startAt.current > 0) element.currentTime = startAt.current;
     startAt.current = 0;
   };
+  const controls = useRef<HTMLElement>(null);
+  const seek = (entry: InformationDeliveryMedia, index: number) => {
+    if (!player.current || !entry.chapters[index]) return;
+    const target = deliverySeekTime(entry, index);
+    startAt.current = target;
+    player.current.currentTime = target;
+    setTime(target);
+  };
+  useImperativeHandle(chapterControl, () => (entry, index) => {
+    if (!entry.chapters[index]) return;
+    if (selected?.format === entry.format && url) seek(entry, index);
+    else void open(entry, index);
+    controls.current?.focus();
+    controls.current?.scrollIntoView?.({ block: 'start' });
+  });
   const mediaFailed = (element: HTMLMediaElement) => {
     if (player.current !== element) return;
     setUrl('');
     setStatus('无法播放，请重新打开或选择其他形式。');
   };
-  const active = selected?.chapters.reduce((last, chapter, index) =>
-    writingMediaTimeReached(time, chapter.start) ? index : last, -1) ?? -1;
+  const chapterAt = (seconds: number) => selected?.chapters.reduce((last, chapter, index) =>
+    writingMediaTimeReached(seconds, chapter.start) ? index : last, -1) ?? -1;
+  const active = chapterAt(time);
+  // timeupdate can be one chapter behind a playing element at a boundary.
+  const currentChapter = () => {
+    const element = player.current;
+    return element && element.readyState >= 1 && !element.error ? chapterAt(element.currentTime) : active;
+  };
   useEffect(() => {
     if (!selected || !url || active < 0) return;
     try {
@@ -1027,7 +1059,7 @@ function DeliveryMediaPreview({ storeId, runId, media, course }: {
   const transcript = course ? parseCourse(course)?.chapters[active] : undefined;
   const cue = selected?.chapters[active]?.cues?.slice().reverse().find(item => writingMediaTimeReached(time, item.start));
   const subtitle = cue && transcript?.narration.slice(cue.offset, cue.offset + cue.length);
-  return <section className="my-4 grid gap-3" aria-label="听讲解或看视频">
+  return <section ref={controls} tabIndex={-1} className="my-4 grid scroll-mt-4 gap-3" aria-label="听讲解或看视频">
     <div className="flex flex-wrap gap-2">{media.map((entry) => <Button key={entry.format} variant="secondary"
       aria-pressed={selected?.format === entry.format} disabled={loading && selected?.format === entry.format}
       onClick={() => {
@@ -1036,7 +1068,10 @@ function DeliveryMediaPreview({ storeId, runId, media, course }: {
           player.current?.focus();
           return;
         }
-        void open(entry, sameFormat ? Math.max(active, 0) : 0);
+        // Chapter offsets differ between MP3 and MP4. Follow the chapter, never copy seconds.
+        const index = currentChapter();
+        const matching = index >= 0 && entry.chapters[index]?.title === selected?.chapters[index]?.title;
+        void open(entry, matching ? index : 0);
       }}>
       {entry.format === 'video' ? '打开视频教程' : '打开音频讲解'}
     </Button>)}</div>
@@ -1053,14 +1088,18 @@ function DeliveryMediaPreview({ storeId, runId, media, course }: {
     {url && subtitle && <p className="rounded-lg bg-token-nested p-3 leading-relaxed" aria-label="本段字幕">{subtitle}</p>}
     {url && <nav aria-label="讲解章节" className="flex flex-wrap gap-2">
       {selected?.chapters.map((chapter, index) => <Button key={index} variant="secondary" size="sm"
-        aria-current={active === index ? 'step' : undefined} onClick={() => {
-          if (!player.current) return;
-          const target = deliverySeekTime(selected, index);
-          startAt.current = target;
-          player.current.currentTime = target;
-          setTime(target);
-        }}>{chapter.title}</Button>)}
+        aria-current={active === index ? 'step' : undefined}
+        onClick={() => seek(selected, index)}>{chapter.title}</Button>)}
     </nav>}
+    {url && transcript && onReadChapter && selected?.chapters[active]?.title === transcript.title &&
+      <Button variant="secondary" className="justify-self-start" onClick={() => {
+        if (player.current && !player.current.paused) player.current.pause();
+        const index = currentChapter();
+        if (index >= 0) {
+          if (player.current) setTime(player.current.currentTime);
+          onReadChapter(index);
+        }
+      }}>查看本章步骤{transcript.practice ? '与练习' : ''}</Button>}
     {url && transcript && <details className="rounded-lg border border-token-subtle p-3 text-sm">
       <summary className="cursor-pointer py-3 md:py-1">本章讲稿与依据</summary>
       <p className="my-2">{transcript.narration}</p>
@@ -1117,9 +1156,16 @@ function parseCourse(content: string, draft = false): DeliveryCourse | null {
   }
 }
 
-function CoursePreview({ content, onOpenSources, draft, questionsInForm }: {
+function CoursePreview({ content, onOpenSources, draft, questionsInForm, reading, media, onOpenChapter }: {
+  reading?: { index: number }; media?: InformationDeliveryMedia[]; onOpenChapter?: OpenChapter;
   content: string; onOpenSources?: () => void; draft?: boolean; questionsInForm?: boolean;
 }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!reading) return;
+    heading.current?.focus();
+    heading.current?.scrollIntoView?.({ block: 'start' });
+  }, [reading]);
   const course = parseCourse(content, draft);
   if (!course) return <p role="status" className="text-sm text-token-secondary">课程文件还在写入，完整后即可阅读</p>;
   return <article className="space-y-5 break-words">
@@ -1128,11 +1174,18 @@ function CoursePreview({ content, onOpenSources, draft, questionsInForm }: {
       <ul className="ml-5 list-disc space-y-1 text-sm">{course.openQuestions.map((q, index) => <li key={index}>{q}</li>)}</ul>
     </section>}
     {course.chapters.map((chapter, index) => <section key={index}>
-      <h3 className="text-lg font-semibold">{chapter.title}</h3>
+      <h3 tabIndex={-1} ref={reading?.index === index ? heading : undefined}
+        className="scroll-mt-4 text-lg font-semibold">{chapter.title}</h3>
       <p className="my-2 text-sm leading-relaxed">{chapter.narration}</p>
       <ol className="ml-5 list-decimal text-sm">{chapter.steps.map((step, i) => <li key={i}>{step}</li>)}</ol>
       <p className="mt-2 text-xs text-token-secondary">{chapter.basis.join(' · ')}</p>
-      {onOpenSources && <button type="button" className="mt-2 min-h-11 text-sm underline md:min-h-6" onClick={onOpenSources}>查看原文与裁定</button>}
+      {onOpenSources && <div className="mt-2 flex flex-wrap items-center gap-x-4 text-sm">
+        <button type="button" className="min-h-11 underline md:min-h-6" onClick={onOpenSources}>查看原文与裁定</button>
+        {onOpenChapter && media?.map(entry => entry.chapters[index]?.title === chapter.title &&
+          <button key={entry.format} type="button" className="min-h-11 underline md:min-h-6"
+            aria-label={chapter.title + (entry.format === 'audio' ? '，打开本章音频' : '，打开本章视频')}
+            onClick={() => onOpenChapter(entry, index)}>{entry.format === 'audio' ? '本章音频' : '本章视频'}</button>)}
+      </div>}
       {chapter.practice && <section className="mt-3 rounded-lg border border-token-subtle p-3 text-sm">
         <h4 className="font-medium">试一试</h4>
         <p className="my-2">{chapter.practice.question}</p>

@@ -259,3 +259,80 @@ it('下载完成后播放器解码出错时，可以从原章节重新打开', a
   expect(downloadInformationDeliveryMedia).toHaveBeenCalledTimes(2);
   expect(retry.currentTime).toBeGreaterThan(chapters[4].start);
 });
+
+it('音频第五章切视频时按视频的第五章定位，打开步骤后焦点落在同一章', async () => {
+  const lesson = chapters.map((chapter, index) => index === 4
+    ? { ...chapter, practice: { question: '最后一步由谁关闭？', answer: '全部确认后由执行人关闭。' } } : chapter);
+  const video = chapters.map((c, n) => ({ ...c, start: n * 36, duration: 36, cues: [{ start: n * 36, offset: 0, length: 4 }] }));
+  vi.mocked(readInformationDeliveryArchive).mockResolvedValue({
+    success: true, error: null, data: {
+      title: '课程', confirmedAt: '2026-11-20T08:00:00Z', resultHash: 'fixed', sources: [], html: '',
+      course: JSON.stringify({ chapters: lesson, openQuestions: [] }), media: [{ format: 'video', chapters: video }, { format: 'audio', chapters }],
+    },
+  });
+  await renderRun('formats');
+  const click = async (text: string) => {
+    const button = Array.from(container.querySelectorAll('button')).find(b => b.textContent === text)!;
+    await act(async () => button.click());
+  };
+  await click('打开音频讲解');
+  await click('第5章');
+  await click('打开视频教程');
+  const player = container.querySelector('video')!;
+  act(() => player.dispatchEvent(new Event('loadedmetadata')));
+  expect(player.currentTime).toBeGreaterThan(video[4].start);
+  expect(player.currentTime).toBeLessThan(video[4].start + 1 / 12);
+  expect(container.querySelector('[aria-current="step"]')?.textContent).toBe('第5章');
+  await click('浏览网页');
+  await click('查看本章步骤与练习');
+  expect(document.activeElement).toBe(container.querySelectorAll('article h3')[4]);
+  expect(document.activeElement?.textContent).toBe('第5章');
+  const section = document.activeElement!.parentElement!;
+  expect(section.textContent).toContain('最后一步由谁关闭？');
+  await act(async () => section.querySelector('summary')!.click());
+  expect(section.querySelector('details[open] p')?.textContent).toBe('全部确认后由执行人关闭。');
+  expect(downloadInformationDeliveryMedia).toHaveBeenCalledTimes(2);
+});
+
+it('从正文直接打开本章音频或视频，同一播放器跳章时不重复下载', async () => {
+  await renderRun('jump');
+  const click = async (n: number, text: string) => {
+    const chapter = container.querySelectorAll('article h3')[n].parentElement!;
+    const button = Array.from(chapter.querySelectorAll('button')).find(b => b.textContent === text);
+    expect(button).toBeTruthy();
+    await act(async () => button!.click());
+  };
+  await click(4, '本章音频');
+  act(() => container.querySelector('audio')!.dispatchEvent(new Event('loadedmetadata')));
+  expect(container.querySelector('audio')!.currentTime).toBe(chapters[4].start);
+  await click(2, '本章音频');
+  expect(container.querySelector('audio')!.currentTime).toBe(chapters[2].start);
+  expect(downloadInformationDeliveryMedia).toHaveBeenCalledTimes(1);
+  await click(4, '本章视频');
+  act(() => container.querySelector('video')!.dispatchEvent(new Event('loadedmetadata')));
+  expect(container.querySelector('video')!.currentTime).toBeGreaterThan(chapters[4].start);
+  expect(container.querySelector('[aria-label="本段字幕"]')?.textContent).toBe('讲稿 5');
+  expect(downloadInformationDeliveryMedia).toHaveBeenCalledTimes(2);
+});
+
+it.each(['打开视频教程', '查看本章步骤'])('进入新章还没发出 timeupdate 时点%s，仍按播放器当前位置跳转', async action => {
+  await renderRun('boundary');
+  const click = async (title: string) => {
+    const control = Array.from(container.querySelectorAll('button')).find(b => b.textContent === title)!;
+    await act(async () => control.click());
+  };
+  await click('打开音频讲解');
+  await click('第4章');
+  const audio = container.querySelector('audio')!;
+  Object.defineProperty(audio, 'readyState', { value: 2 });
+  audio.currentTime = chapters[4].start + 0.5;
+  expect(container.querySelector('[aria-current="step"]')?.textContent).toBe('第4章');
+  await click(action);
+  if (action === '查看本章步骤') {
+    expect(document.activeElement?.textContent).toBe('第5章');
+  } else {
+    const video = container.querySelector('video')!;
+    act(() => video.dispatchEvent(new Event('loadedmetadata')));
+    expect(video.currentTime).toBeGreaterThan(chapters[4].start);
+  }
+});
