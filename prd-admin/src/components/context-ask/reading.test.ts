@@ -45,6 +45,29 @@ describe('连续追问', () => {
       '暂停发放后怎么验证止损？', '什么情况下要先修报表？', '怎么确认账本可以恢复？',
     ]);
   });
+  it('只在资料缺口里顺带提到旧话题，不能据此跳回此前未点击的操作', () => {
+    const q = { ...first, content: '什么情况下需要重新评估报表问题的优先级？' };
+    const reply = { ...answer, content: [
+      '报表变成唯一账本时，要立即停止相关写入。',
+      '原有的备份与可恢复性保障不再成立，需要重新评估优先级。',
+      '文档未明确说明重新评估后，报表问题的优先级是否一定高于红包问题。',
+    ].join('\n'), followUps: [
+      '恢复5%的红包投放后，需要观察多久？发现异常怎么办？',
+      '红包问题需要谁来处理？',
+      '如何验证账本备份？',
+      '如何检查报表的可恢复性？',
+    ] };
+    expect(contextualQuestions(reply, [q, reply])).toEqual(reply.followUps.slice(2));
+    expect(shownFollowUps([q, reply])).toEqual(reply.followUps.slice(2));
+  });
+  it('保留实际讲到的对象和动作，标点或资料缺口不能拼出另一个主题', () => {
+    const reply = { ...answer, content: '项目延期。资料没有提到机票退款方式。列车会恢复运行。明天提交报表，格外注意复核。', followUps: [
+      '退款多久到账？', '表格在哪里下载？', '恢复后有哪些班次？', '列车在哪里换乘？',
+    ] };
+    expect(contextualQuestions(reply, [first, reply])).toEqual([
+      '恢复后有哪些班次？', '列车在哪里换乘？',
+    ]);
+  });
   it('上一轮已展示但没点击的追问不改写重推，没展示过的仍可用', () => {
     const firstAnswer = { ...answer, content: '上午只开放半天，下午仍可到市集。', followUps: [
       '下午几点收摊？', '市集有几家店？', '需要预约吗？', '上午几点开门？', '市集能带宠物吗？',

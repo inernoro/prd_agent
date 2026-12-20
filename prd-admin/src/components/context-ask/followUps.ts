@@ -63,13 +63,23 @@ function combinesShownTopics(next: Topic, groups: Topic[][]) {
     && group.some(t => t.numbers === next.numbers && !t.periods.length && t.normalized.includes(next.outcome)));
 }
 
-function refersToAnswer(question: string, source: string) {
+// 保留句读边界，避免把“报表，格外……”连成“表格”。资料缺口中顺带点名的对象没有得到解释。
+function answerTopics(body: string) {
+  return body.normalize('NFKC').toLowerCase()
+    .replace(/[*_`]/g, '')
+    .replace(/(?:文档|原文|资料|文中|页面|本页|材料)(?:中|里)?(?:并|尚|也)?(?:没有|未|无法)(?:明确|直接|具体)?(?:说明|提到|提及|给出|提供|判断|确认)[^。！？!?;\n]*/gu, ' ')
+    .replace(/[\s\p{P}\p{S}]+/gu, ' ');
+}
+
+function refersToAnswer(question: string, topics: string) {
+  // “可恢复性”指一种属性，不足以支持“恢复投放”这个动作。仍保留追问该属性的入口。
+  const source = topics.replace(/可\p{Script=Han}{2}性/gu, term => question.includes(term) ? term : ' ');
   const tokens = question.toLowerCase().match(/[a-z0-9]+|[\p{Script=Han}]{2,}/gu) ?? [];
   return tokens.some(token => {
     if (/^[a-z0-9]/.test(token)) return token.length > 1 && source.includes(token);
     for (let i = 0; i < token.length - 1; i++) {
       const pair = token.slice(i, i + 2);
-      if (!/哪些|什么|怎么|如何|为何|这个|这些|原文|页面|本页|可以|是否|还有|没有|提到|回答|内容|文档|说明|需要|如果|因为|所以/.test(pair)
+      if (!/哪些|什么|怎么|如何|为何|这个|这些|原文|页面|本页|可以|是否|还有|没有|提到|回答|内容|文档|说明|需要|问题|情况|相关|如果|因为|所以/.test(pair)
         && source.includes(pair)) return true;
     }
     return false;
@@ -110,7 +120,7 @@ function suggestions(messages: AskMessage[], answer?: AskMessage, allowed?: Set<
   const select = (message: AskMessage) => {
     if (!seen.length || !message.followUps?.length || message.streaming || message.error) return [];
     const body = copyableAskAnswer(message.content).replace(/\[引用:\d+\]/g, '');
-    const source = key(body);
+    const source = answerTopics(body);
     const result: string[] = [];
     const topics: Topic[] = [];
     for (const q of message.followUps) {
