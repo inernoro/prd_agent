@@ -23,6 +23,8 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
     const path = req.path.replace(/\/+$/, '').toLowerCase();
     const method = req.method.toUpperCase();
     const device = memberDeviceScope(req);
+    // Only the exact member read proceeds. The report router verifies the live account and origin.
+    if (!device && !quarantine && req.method === 'GET' && req.path === '/api/improvements') { next(); return; }
     if (device && method === 'GET' && path === '/api/credentials/self-check') { next(); return; }
     const deny = () => res.status(403).json({
       error: 'human_project_forbidden',
