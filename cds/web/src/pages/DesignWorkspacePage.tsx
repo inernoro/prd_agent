@@ -1052,13 +1052,15 @@ export function DesignWorkspacePage() {
     return () => { document.removeEventListener('fullscreenchange', changed); window.clearTimeout(largeTimer.current); setLargeIdle(false); };
   }, [largeOpen, wakeLarge]);
   const onChange = (fields: Record<string, string>, replace = false) => {
-    const next = new URLSearchParams(params);
-    next.delete('recordProof');
-    for (const [key, value] of Object.entries(fields)) {
-      if (value) next.set(key, value);
-      else next.delete(key);
-    }
-    setParams(next, { replace });
+    setParams(current => {
+      const next = new URLSearchParams(current);
+      next.delete('recordProof');
+      for (const [key, value] of Object.entries(fields)) {
+        if (value) next.set(key, value);
+        else next.delete(key);
+      }
+      return next;
+    }, { replace });
     setIssue(''); setNotice('');
   };
   const dismissPanel = (name: string) => {
