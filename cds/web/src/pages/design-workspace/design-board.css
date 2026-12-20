@@ -262,7 +262,7 @@ main.cds-main {
 .db-board-select {
   min-height: 2.375rem;
   max-width: min(22rem, 34vw) !important;
-  padding: 0 0.75rem;
+  padding: 0 2.25rem 0 0.75rem;
   border-radius: 0.5625rem;
   border: 1px solid var(--db-line-strong);
   background: var(--db-card-bg);
@@ -2047,11 +2047,20 @@ main.cds-main {
 }
 
 .db-folder-create-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.625rem;
   margin-bottom: 0.75rem;
   padding: 0.625rem 0.75rem;
   border-radius: 0.75rem;
   background: var(--db-paper-warm);
   border: 1px solid var(--db-line-strong);
+}
+
+.db-folder-create-bar input {
+  flex: 1 1 20rem;
+  min-width: 15rem;
 }
 
 .db-folder-cell {
@@ -2098,7 +2107,7 @@ main.cds-main {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  opacity: 0;
+  opacity: 0.82;
   transition: opacity 0.14s ease, background 0.14s ease;
 }
 
@@ -2334,6 +2343,10 @@ main.cds-main {
   white-space: nowrap;
 }
 
+.db-export-card:has(.db-mini-spec-list) {
+  justify-content: flex-start;
+}
+
 .db-mini-spec-list {
   display: flex;
   flex-direction: column;
@@ -2347,6 +2360,12 @@ main.cds-main {
   gap: 0.5rem;
   padding-bottom: 0.3125rem;
   border-bottom: 1px dashed var(--db-line);
+  color: var(--db-ink);
+}
+
+.db-mini-spec-row code {
+  color: var(--db-sub);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
 }
 
 .db-mini-spec-rule {
