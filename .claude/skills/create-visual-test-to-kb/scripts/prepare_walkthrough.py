@@ -67,6 +67,9 @@ def build_timeline(plan):
     runs = plan["runs"]
     if not runs:
         raise ValueError("缺少实录")
+    coverage = plan.get("coverage", "full")
+    if coverage not in {"full", "excerpt"}:
+        raise ValueError("coverage 只接受 full（连续全景）或 excerpt（节选）")
     clips, cues, chapters = [], [], []
     seen = set()
     last_device, last_start = None, None
@@ -92,6 +95,8 @@ def build_timeline(plan):
         recorded = timeline.get("recordedAt")
         if timeline.get("device", device) != device or (recorded and datetime.fromisoformat(recorded.replace("Z", "+00:00")) != stamp):
             raise ValueError("时间轴与录屏设备或启动时间不符，请按场次使用独立目录")
+        if coverage == "full" and run.get("crop") is not None:
+            raise ValueError("连续全景须保留完整页面，局部特写只能另制 coverage=excerpt 的补充片段")
         label = line(run["label"], 14)
         start = round(run["startSec"] * FPS)
         if start < 0:
@@ -133,6 +138,14 @@ def build_timeline(plan):
                              sourceStartSec=round(previous / FPS, 3), sourceEndSec=round(end / FPS, 3)))
             cursor += frames
             previous = end
+        # 原片起止处允许裁掉空白，但不能只挑结果、从中途起播或删掉最后一次失败。
+        if coverage == "full":
+            times = list(timeline.get("actionTimes", []))
+            for cue in timeline.get("subtitles", []):
+                times.extend(cue[k] for k in ("rawActionSec", "rawStartSec", "rawEndSec")
+                             if isinstance(cue.get(k), (int, float)))
+            if times and (round(min(times) * FPS) < start or round(max(times) * FPS) > previous):
+                raise ValueError(f"第 {number} 场遗漏时间轴中的操作或核验，请保留从入口到最后结果的连续全景")
         clips.append((src, start / FPS, previous / FPS))
     return clips, cues, chapters
 
@@ -166,6 +179,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
     danger, accent, muted = "FF998B", "8BE5CE", "C6D6D7"
     issues = [c["severity"] for c in cues if c["severity"]]
     verdict = f"{min(issues)} {SEVERITY[min(issues)]}警告" if issues else "验收范围"
+    if plan.get("coverage") == "excerpt":
+        verdict = "节选 · " + verdict
     cards = []
     for offset, key in [(0, "opening"), (cues[-1]["endSec"], "closing")]:
         lines = [line(s, limit) for s, limit in zip(plan[key], (24, 32, 32))]
@@ -186,8 +201,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
     for c in cues:
         time = datetime.fromisoformat(c["recordedAt"].replace("Z", "+00:00"))
         context = f"{DEVICE[c['device']]}  /  {c['label']}     第 {c['session']:02} 场"
-        if c.get("crop"):
-            context += " · 局部"
+        if plan.get("coverage") == "excerpt":
+            context += " · 局部" if c.get("crop") else " · 节选"
         clock = f"场次启动 {time:%H:%M:%S}     原片 +{c['sourceStartSec']:g} 秒"
         color = danger if c["severity"] else accent if c["status"] == "pass" else "FAD28A"
         draw(c, 38, 31, 33, context, muted)
@@ -242,18 +257,19 @@ def render(plan, output):
         raise ValueError("请输出到 Git 仓库外的 MP4 文件")
     clips, cues, chapters = build_timeline(plan)
     ass, track = captions(plan, cues)
-    args, filters = [], []
+    args, filters, frames = [], [], []
     for i, (src, start, end) in enumerate(clips):
         clip_spec([str(src), str(start), str(end)])
         args.extend(["-ss", str(start), "-t", str(end - start), "-threads", "1", "-i", str(src)])
         box = plan["runs"][i].get("crop")
-        framing = "scale='min(1440,iw)':'min(900,ih)'"
-        if box is not None:
-            dimensions = subprocess.check_output([
-                "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
-                "-of", "csv=p=0", str(src)], text=True).strip()
-            w, h = map(int, dimensions.split(","))
-            framing = crop_filter(box, w, h) + "scale=1440:900"
+        dimensions = subprocess.check_output([
+            "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+            "-of", "csv=p=0", str(src)], text=True).strip()
+        w, h = map(int, dimensions.split(","))
+        # 保留整页时同样记下长宽。手机观看只去掉制作补边，不把竖屏再次缩进横屏。
+        frames.append([w, h])
+        # 全景只缩小超大的录屏，避免先把小字插值放大再压回浏览器的显示尺寸。
+        framing = "scale='min(1440,iw)':'min(900,ih)'" if box is None else crop_filter(box, w, h) + "scale=1440:900"
         filters.append(f"[{i}:v]setpts=PTS-STARTPTS,fps={FPS},{framing}"
                        ":force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,"
                        "pad=1440:1080:(ow-iw)/2:180+(900-ih)/2:color=0xe7e8e5,setsar=1,format=yuv420p,"
@@ -266,21 +282,26 @@ def render(plan, output):
         Path(tmp, "captions.ass").write_text(ass, encoding="utf-8")
         Path(tmp, "captions.srt").write_text(transcript(track), encoding="utf-8")
         video = Path(tmp, "video.mp4")
-        for crf in (21, 24, 26):
+        # 屏幕有大片平色和少量移动的指针。使用动画参数，逐档检查容量，不抽帧或删等待。
+        for crf in (22, 24, 26):
             subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", *args, "-i", "captions.srt",
                             "-filter_complex_threads", "1", "-filter_complex", ";".join(filters), "-map", "[vout]",
                             "-map", f"{len(clips)}:s:0", "-c:s", "mov_text", "-disposition:s:0", "0",
-                            "-metadata:s:s:0", "language=zho", "-an", "-c:v", "libx264", "-preset", "medium", "-tune", "stillimage", "-crf", str(crf),
-                            "-g", str(FPS * 10), "-threads", "4", "-movflags", "+faststart", str(video)],
+                            "-metadata:s:s:0", "language=zho", "-an", "-c:v", "libx264", "-preset", "medium", "-tune", "animation", "-crf", str(crf),
+                            "-g", str(FPS * 30), "-threads", "4", "-movflags", "+faststart", str(video)],
                            cwd=tmp, check=True)
             if video.stat().st_size <= CDS_VIDEO_MAX_BYTES:
                 break
         else:
-            raise ValueError("成片超过 5 MiB，请按连续流程分卷或将重复场次移入图文报告，保留所有重要失败")
+            raise ValueError("成片超过 5 MiB，请按连续流程分卷，保留所有重要步骤与失败")
         duration = probe_duration(video)
         if abs(duration - track[-1]["endSec"]) > 0.5 / FPS:
             raise ValueError("源片帧率或时长与字幕不符，请逐场核对")
-        meta = dict(sizeBytes=video.stat().st_size, compactDurationSec=duration, crf=crf,
+        for cue in track:
+            if "session" in cue:
+                cue["sourceSize"] = frames[cue["session"] - 1]
+                cue["coverage"] = plan.get("coverage", "full")
+        meta = dict(coverage=plan.get("coverage", "full"), sizeBytes=video.stat().st_size, compactDurationSec=duration, crf=crf,
                     source=plan["source"], subtitles=track, chapters=chapters, burnedIn=True,
                     crops=[run.get("crop") for run in plan["runs"]])
         output.write_bytes(video.read_bytes())

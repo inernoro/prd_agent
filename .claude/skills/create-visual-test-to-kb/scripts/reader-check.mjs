@@ -1,0 +1,144 @@
+// 从读者拿到的首屏开始。站点的展开按钮、报告内的放大和图片原尺寸是三条不同路径。
+async function measureFirstFrame(timeout) {
+  const video = document.querySelector('video[data-acceptance-video]');
+  if (!video) return null;
+  await document.fonts.ready;
+  if (video.readyState < 2) await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('首帧未解码')), timeout);
+    video.addEventListener('loadeddata', () => { clearTimeout(timer); resolve(); }, { once: true });
+  });
+  video.pause();
+  const r = video.getBoundingClientRect();
+  const nav = document.querySelector('#report-navigation')?.getBoundingClientRect();
+  const frame = video.closest('main')?.getBoundingClientRect();
+  // object-fit:contain 的留白和为控件预留的 object-view-box 不能算作视频。
+  const style = getComputedStyle(video);
+  const inset = style.objectViewBox?.match(/^inset\(([-%\d. px]+)\)$/);
+  const [t = 0, x = 0, b = t, l = x] = inset ? inset[1].trim().split(/\s+/).map(n => parseFloat(n) / 100) : [];
+  const w = video.videoWidth * (1 - x - l);
+  const h = video.videoHeight * (1 - t - b);
+  const scale = Math.min(r.width / w, r.height / h);
+  const footage = video.hasAttribute('data-full-page') && inset;
+  const paintedWidth = Math.round(w * scale);
+  // 完整实录为播放控件多留了下沿，原片高度不包含这段空间。
+  const paintedHeight = Math.round((footage ? h - video.videoHeight * 0.11 : video.videoHeight * (1 - t - Math.max(0, b))) * scale);
+  const navBottom = nav && nav.width > innerWidth / 2 ? nav.bottom : 0;
+  const available = Math.min(frame?.width || innerWidth, (innerHeight - navBottom - 48) * w / h);
+  const metrics = { viewport: [innerWidth, innerHeight], paintedWidth, paintedHeight, bottom: Math.round(r.bottom) };
+  if (!(paintedWidth > 0 && paintedHeight > 0) || r.left < -2 || r.right > innerWidth + 2
+      || r.top < navBottom - 2 || r.bottom > innerHeight + 2 || paintedWidth < available * 0.76) {
+    throw new Error('未放大时实录过小、被遮挡或在首屏外 ' + JSON.stringify(metrics));
+  }
+  return metrics;
+}
+
+// 在报告自己的沙箱内逐张走翻页。仅发现 naturalWidth 存在会漏掉长图注挤出 0 × 0 的故障。
+async function checkSlides(timeout) {
+  const picture = document.querySelector('[data-lb-image]');
+  const controls = document.querySelector('.lb-bar');
+  const next = controls.querySelector('[data-lb-next]');
+  const plates = [...document.querySelectorAll('.evidence-nav [data-stage-link]')].map(link =>
+    document.getElementById(decodeURIComponent(link.hash.slice(1)))?.nextElementSibling?.getAttribute('data-lb-src'));
+  const start = Number(document.querySelector('.lb-count').textContent.split('/')[0]) - 1;
+  if (!plates.length || !Number.isInteger(start) || start < 0) throw new Error('找不到大图顺序');
+  let minSide = Infinity;
+  for (let i = 0; i < plates.length; i++) {
+    const n = (start + i) % plates.length;
+    let timer;
+    try {
+      await Promise.race([picture.decode(), new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('解码超时')), timeout);
+      })]);
+    } catch (e) {
+      throw new Error('图 ' + (n + 1) + ' 无法显示 ' + e.message);
+    } finally {
+      clearTimeout(timer);
+    }
+    const box = picture.getBoundingClientRect();
+    const bar = controls.getBoundingClientRect();
+    const available = Math.min(1, (innerWidth - 32) / picture.naturalWidth, (innerHeight * 0.6 - 16) / picture.naturalHeight);
+    const reach = [...controls.querySelectorAll('button')].every(button => {
+      const r = button.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && r.left >= -1 && r.right <= innerWidth + 1 && r.top >= 0
+        && r.bottom <= innerHeight + 1 && button.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+    });
+    if (!reach || !plates[n] || picture.getAttribute('src') !== plates[n]
+        || box.width < 1 || box.height < 1 || box.top < -1 || box.bottom > bar.top + 1
+        || box.left < -1 || box.right > innerWidth + 1 || controls.scrollWidth > controls.clientWidth + 1
+        || box.width + 1 < picture.naturalWidth * available * 0.9) {
+      throw new Error('图 ' + (n + 1) + ' 翻页、大图尺寸或按钮异常 ' + Math.round(box.width) + '×' + Math.round(box.height));
+    }
+    minSide = Math.min(minSide, box.width, box.height);
+    next.click();
+  }
+  await picture.decode();
+  return { checked: plates.length, minSide: Math.round(minSide) };
+}
+
+export async function auditReader(page, timeout) {
+  const original = page.viewportSize();
+  const readings = [];
+  try {
+    // 首次打开时先原样测量，改窗口和点全屏都必须在它之后。窄屏验证排版，不冒充真机触控。
+    for (const size of [original, { width: 1440, height: 900 }, { width: 375, height: 812 }, { width: 390, height: 844 }]) {
+      if (size !== original) await page.setViewportSize(size);
+      let frame;
+      for (const candidate of page.frames()) {
+        if (await candidate.locator('meta[name="map-acceptance-template"][content="interactive-html-v2"]').count()) {
+          frame = candidate;
+          break;
+        }
+      }
+      if (!frame && size === original) return [];
+      if (!frame) throw new Error('切换窗口后丢失报告');
+      await frame.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      const first = await frame.evaluate(measureFirstFrame, timeout);
+      const row = { width: size.width, height: size.height, first };
+      const movie = frame.locator('[data-full-recording] video[data-acceptance-video]');
+      if (first && await movie.count()) {
+        // 片头没有业务页面，测完片头还要读一次实际操作和同步字幕。
+        const before = await movie.evaluate(v => {
+          const originalTime = v.currentTime;
+          v.currentTime = Number(v.closest('[data-frame-at]').dataset.frameAt) + 0.25;
+          return originalTime;
+        });
+        try {
+          await frame.waitForFunction(() => {
+            const v = document.querySelector('video[data-full-page]');
+            const sub = document.querySelector('[data-vw-pinned-sub][data-frame-label]');
+            return v && !v.seeking && sub && sub.clientHeight > 0 && sub.textContent.trim();
+          }, null, { timeout });
+          row.footage = await frame.evaluate(measureFirstFrame, timeout);
+        } finally {
+          await movie.evaluate((v, t) => { v.currentTime = t; }, before);
+          await frame.waitForFunction(() => !document.querySelector('video[data-acceptance-video]')?.seeking, null, { timeout });
+        }
+      }
+      if (size.width < 500 && await frame.locator('.evidence-nav [data-stage-link]').count()) {
+        const mode = frame.locator('[data-vw-mode="image"]');
+        if (await mode.count()) await mode.click({ timeout });
+        const image = frame.locator('[data-viewer] [data-vw-image]');
+        await image.evaluate(el => el.decode());
+        await image.click({ timeout });
+        const large = frame.locator('.lb-stage [data-lb-image]');
+        await large.waitFor({ state: 'visible', timeout });
+        row.slides = await frame.evaluate(checkSlides, timeout);
+        if (await large.getAttribute('role') === 'button') {
+          await large.click({ timeout });
+          if (!await large.evaluate(img => Math.abs(img.width - img.naturalWidth) < 2
+              && Math.abs(img.height - img.naturalHeight) < 2)) throw new Error('大图原尺寸失效');
+          await frame.locator('.lb-bar [data-lb-next]').click({ timeout });
+          if (await large.getAttribute('aria-pressed') !== 'false') throw new Error('翻页时没有恢复适应窗口');
+        }
+        await frame.locator('.lb-bar [data-lb-close]').click({ timeout });
+        if (first) await frame.locator('[data-vw-mode="video"]').click({ timeout });
+        await frame.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      }
+      console.log('  阅读器实测 ' + JSON.stringify(row));
+      readings.push(row);
+    }
+    return readings;
+  } finally {
+    await page.setViewportSize(original);
+  }
+}

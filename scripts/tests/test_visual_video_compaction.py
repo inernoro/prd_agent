@@ -78,6 +78,45 @@ class WalkthroughTests(unittest.TestCase):
         archive_report.check_walkthrough_verdict("fail", track)
         archive_report.check_walkthrough_verdict("pass", [{"status": "fail"}])
 
+    def test_full_walkthrough_includes_all_actions_and_final_result(self):
+        run = self.run_data()
+        with tempfile.TemporaryDirectory() as tmp:
+            run["file"] = str(pathlib.Path(tmp) / "record.webm")
+            sidecar = pathlib.Path(tmp) / "video-timeline.json"
+            for timeline in ({"actionTimes": [3, 13]}, {"actionTimes": [13, 25]},
+                             {"subtitles": [{"phase": "verify", "rawStartSec": 16, "rawEndSec": 19}]}):
+                sidecar.write_text(json.dumps(timeline))
+                with self.subTest(timeline=timeline), self.assertRaisesRegex(ValueError, "遗漏"):
+                    prepare_walkthrough.build_timeline(dict(runs=[run]))
+            sidecar.write_text(json.dumps({"actionTimes": [13], "subtitles": [
+                {"phase": "verify", "rawStartSec": 14, "rawEndSec": 18}]}))
+            prepare_walkthrough.build_timeline(dict(runs=[run]))
+
+    def test_detail_is_explicit_and_cannot_be_mistaken_for_full_page(self):
+        run = dict(self.run_data(), crop=[100, 24, 360, 210])
+        plan = dict(runs=[run], source="自动录屏", opening=["操作", "取景", "观察"], closing=["原因", "结果", "范围"])
+        with self.assertRaisesRegex(ValueError, "全景"):
+            prepare_walkthrough.build_timeline(plan)
+        plan["coverage"] = "excerpt"
+        _, cues, _ = prepare_walkthrough.build_timeline(plan)
+        ass, track = prepare_walkthrough.captions(plan, cues)
+        self.assertIn("局部", ass)
+        self.assertIn("节选", track[0]["badge"])
+        self.assertIn("节选", track[-1]["badge"])
+
+    def test_portrait_source_preserves_full_page_and_excludes_only_padding(self):
+        row = dict(text="打开页面", device="mobile", coverage="full", sourceSize=[374, 812],
+                   sourceStartSec=0, burnedIn=True, startSec=10, endSec=18)
+        cues = archive_report._normalize_video_subtitles([
+            row, dict(row, sourceSize=None), dict(row, sourceSize=["374", 812]),
+            dict(row, coverage="excerpt", crop=[0, 0, 374, 310]),
+        ], [], [])
+        self.assertTrue(cues[0]["fullPage"])
+        self.assertAlmostEqual(37.01, cues[0]["gutterPct"], places=1)
+        self.assertNotIn("gutterPct", cues[1])
+        self.assertNotIn("gutterPct", cues[2])
+        self.assertFalse(cues[3]["fullPage"])
+
     def test_timing_prefers_recorded_actions_and_matches_result_shot(self):
         run = self.run_data()
         run["steps"][0].pop("resultSec")

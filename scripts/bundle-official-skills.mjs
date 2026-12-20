@@ -34,7 +34,7 @@ const MAX_PROSE_BYTES = 96 * 1024;
 // 下发给 QA 用户的是语法坏掉的 Python —— 编译过、测试过，用户跑起来才炸。
 const MAX_CODE_BYTES = 512 * 1024;
 // 截断会毁掉可执行性的扩展名：这些一律不截断
-const CODE_EXT = new Set(['.py', '.sh', '.mjs', '.js', '.ts', '.tsx', '.json', '.yml', '.yaml']);
+const CODE_EXT = new Set(['.py', '.sh', '.mjs', '.js', '.ts', '.tsx', '.css', '.json', '.yml', '.yaml']);
 // 只打包文本文件（其余跳过；技能目前全是文本）
 const TEXT_EXT = new Set(['.md', '.markdown', '.txt', '.py', '.csv', '.json', '.yml', '.yaml', '.sh', '.ts', '.tsx', '.js', '.mjs', '.gitignore']);
 
@@ -226,7 +226,8 @@ function collectFiles(skillDir, skillKey) {
       const dot = name.lastIndexOf('.');
       const ext = dot === -1 ? '' : name.slice(dot).toLowerCase();
       // .gitignore 这种无扩展名特殊处理
-      const isText = TEXT_EXT.has(ext) || name === '.gitignore';
+      const isText = TEXT_EXT.has(ext) || name === '.gitignore'
+        || (skillKey === 'create-visual-test-to-kb' && rel === 'scripts/reader.css');
       if (!isText) continue;
       let content = readFileSync(full, 'utf8');
       let truncated = false;
@@ -425,6 +426,10 @@ function main() {
       firstStep: b.firstStep || null,
     })),
   };
+  // CDS 单独构建。旧档案使用与离线技能相同的样式，不把整个技能包送到浏览器。
+  const reader = readFileSync(join(SKILLS_DIR, 'create-visual-test-to-kb', 'scripts', 'reader.css'), 'utf8');
+  writeFileSync(join(ROOT, 'cds/web/src/components/reports/reader.generated.css'),
+    '/* 由 scripts/bundle-official-skills.mjs 生成，请编辑技能 scripts/reader.css。 */\n' + reader, 'utf8');
   writeFileSync(OUT_FILE, JSON.stringify(out, null, 2) + '\n', 'utf8');
   console.log(`[bundle-official-skills] 写出 ${skills.length} 个官方技能 + ${out.bundles.length} 个角色套装 → ${OUT_FILE}`);
   for (const s of skills) {

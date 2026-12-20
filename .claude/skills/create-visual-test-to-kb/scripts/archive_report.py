@@ -2783,14 +2783,22 @@ def _normalize_video_subtitles(video_subtitles, video_chapters, manifest):
             "status": status or "pass",
         }
         # prepare_walkthrough 将实录等比放入 1440×900，顶部 180 像素是另有文字轨的字幕。
-        # 只为能核对来源取景的硬字幕场次计算留白。片头、片尾、无取景或另有标记的片段保持全画幅。
+        # 旧片取景框与新片的实测全页尺寸都能还原补边。片头、片尾和无记录片段按全帧展示。
         box = raw.get("crop")
+        frame_size = raw.get("sourceSize")
+        if box is None and isinstance(frame_size, list) and len(frame_size) == 2:
+            box = [0, 0, *frame_size]
         device = {"desktop": "电脑", "mobile": "手机"}.get(str(raw.get("device")))
         offset = raw.get("sourceStartSec")
         if (raw.get("burnedIn") is True and device and not raw.get("overlayMarks")
                 and isinstance(box, list) and len(box) == 4 and all(type(n) is int and 0 <= n <= 65536 for n in box)
                 and box[2] > 0 and box[3] > 0 and isinstance(offset, (float, int)) and 0 <= offset < 86400):
-            item["gutterPct"] = max(0, 50 * (1 - (900 * box[2]) / (1440 * box[3])))
+            item["fullPage"] = raw.get("coverage") == "full" and raw.get("crop") is None
+            fit = min(1440 / box[2], 900 / box[3])
+            if raw.get("crop") is None:
+                fit = min(1, fit)
+            item["gutterPct"] = max(0, round(50 * (1 - fit * box[2] / 1440), 8))
+            item["padY"] = max(0, (900 - fit * box[3]) / 2 - 2) if item["fullPage"] else 0
             item["frameLabel"] = f"{device} · {str(raw.get('label') or '局部')[:20]} · 原片 +{offset:g} 秒"
         if raw.get("overlayMarks") and isinstance(raw.get("marks"), list):
             item["marks"] = raw["marks"]
@@ -2998,7 +3006,7 @@ def build_interactive_html(
             '<button type="button" data-vw-zoom>放大</button></div>'
         )
     if video_src:
-        default_vnote = f"{len(video_chapters)} 步连播 · 已跳过空白等待" if video_chapters else "连播 · 已跳过空白等待"
+        default_vnote = f"{len(video_chapters)} 个章节 · 点击时间跳转" if video_chapters else "按操作顺序播放"
         note_text = html.escape(video_note or default_vnote)
         chapter_btns = []
         for idx, ch in enumerate(video_chapters or []):
@@ -3033,6 +3041,12 @@ def build_interactive_html(
         burned_in = bool(video_subtitles) and all(cue.get("burnedIn") for cue in video_subtitles)
         dock_attr = " data-burned-in" if burned_in else ""
         framed_attr = " data-walkthrough" if burned_in and any("gutterPct" in c for c in normalized_subtitles) else ""
+        if framed_attr:
+            recorded = [cue for cue in normalized_subtitles if "gutterPct" in cue]
+            if all(cue.get("fullPage") for cue in recorded):
+                framed_attr += f' data-full-recording data-frame-at="{recorded[0]["startSec"]}"'
+                if all(cue["gutterPct"] > 18.75 for cue in recorded):
+                    framed_attr += " data-portrait-recording"
         cc_button = "" if burned_in else (
             '<button type="button" class="active" data-vw-video-only data-vw-cc aria-pressed="true">字幕：开</button>'
         )
@@ -3059,7 +3073,7 @@ def build_interactive_html(
             '<button type="button" class="active" data-vw-video-only data-vw-rate="1">1x</button>'
             '<button type="button" data-vw-video-only data-vw-rate="1.5">1.5x</button>'
             '<button type="button" data-vw-video-only data-vw-rate="2">2x</button>'
-            '<button type="button" class="active" data-vw-video-only data-vw-pin aria-pressed="true">常驻：开</button>'
+            '<button type="button" data-vw-video-only data-vw-pin aria-pressed="false" title="滚动读正文时在上方继续播放">常驻：关</button>'
             '<button type="button" data-vw-video-only data-vw-natural aria-pressed="false" title="按录制尺寸查看，可滚动看细节">原尺寸</button>'
             '<button type="button" data-vw-video-only data-vw-expand aria-label="放大视频" aria-pressed="false">放大</button>'
             '<button type="button" data-vw-video-only data-vw-top>回首屏</button>'
@@ -3557,6 +3571,18 @@ def build_interactive_html(
         f'<p class="lead">{"<b>" + html.escape(name) + "</b>" if name else ""}{html.escape(text)}</p>'
         for name, text in lead_pairs
     )
+    # 有视频时把结论和非零问题级别留在首屏导航。详情仍由原结论区与台账呈现。
+    reader_summary = ""
+    if video_src:
+        levels = [str(item.get("severity")) for item in problem_items]
+        counts = " · ".join(f"{level} {levels.count(level)}" for level in ("P0", "P1", "P2", "P3") if level in levels)
+        label = verdict_cn + (f" · {counts}" if counts else "")
+        hint = " ".join(text for _, text in lead_pairs) or title
+        reader_summary = (
+            f'<a href="#reader-summary" class="reader-verdict badge {verdict_class}" '
+            f'title="{html.escape(hint, quote=True)}" aria-label="查看验收结论 {html.escape(label, quote=True)}">'
+            f'{html.escape(label)}</a>'
+        )
     brief_sections_json = json.dumps(
         [PLAIN_SUMMARY_SECTION, "操作入口", "验收地址与操作入口", "验收地址", "执行覆盖账本", "昨日工作总结", "缺陷清单"],
         ensure_ascii=False,
@@ -3588,14 +3614,17 @@ def build_interactive_html(
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <meta name="map-acceptance-template" content="interactive-html-v2"/>
+<meta name="map-acceptance-reader" content="2"/>
 <title>{html.escape(title)}</title>
 <style>{_REPORT_CSS}
-{ledger_css}</style>
+{ledger_css}
+{(Path(_SCRIPT_DIR) / "reader.css").read_text(encoding="utf-8")}</style>
 </head>
 <body data-view="{default_view}">
 <div class="layout">
 <aside id="report-navigation">
   <div class="side-controls">
+    {reader_summary}
     <div class="side-tabs" role="tablist" aria-label="报告导航">
       <button class="side-tab active" type="button" role="tab" aria-selected="true" aria-controls="side-panel-evidence" data-side-tab="evidence">截图<small>{evidence_count}</small></button>
       <button class="side-tab" type="button" role="tab" aria-selected="false" aria-controls="side-panel-contents" data-side-tab="contents">目录</button>
@@ -3611,7 +3640,7 @@ def build_interactive_html(
 </aside>
 <main>
   <header class="hero">
-    <div class="hero-top"><span class="badge {verdict_class}">{html.escape(verdict_cn)}</span><span class="hero-kind">{report_kind_name}<small class="edition-version">{html.escape(report_version)}</small></span>{report_time_html}<button class="theme-toggle" type="button" data-theme-toggle>切换深浅色</button>{view_switch_html}</div>
+    <div class="hero-top" id="reader-summary"><span class="badge {verdict_class}">{html.escape(verdict_cn)}</span><span class="hero-kind">{report_kind_name}<small class="edition-version">{html.escape(report_version)}</small></span>{report_time_html}<button class="theme-toggle" type="button" data-theme-toggle>切换深浅色</button>{view_switch_html}</div>
     <h1 class="title">{html.escape(title)}</h1>
     {lead_html}
     <div class="metric-grid">{summary_html}</div>
@@ -3651,7 +3680,7 @@ def build_interactive_html(
       <button type="button" data-lb-next>下一张</button>
       <button type="button" data-lb-close>关闭</button>
     </figcaption>
-    <div class="lb-stage"><img data-lb-image alt=""/></div>
+    <div class="lb-stage"><img data-lb-image role="button" tabindex="0" aria-pressed="false" alt=""/></div>
   </figure>
 </div>
 <script>
@@ -4000,6 +4029,34 @@ def build_interactive_html(
     }}
     if(syncVideoPinFn) syncVideoPinFn();
   }}
+  // 失败时原位重试，保持图号和阅读位置。正常路径不加按钮，不把失败当作已读。
+  function watchPicture(img){{
+    if(!img) return;
+    var retry=document.createElement('button');
+    retry.type='button';
+    retry.className='image-retry';
+    retry.textContent='图片加载失败，点此重试';
+    function showError(){{
+      if(!img.complete||img.naturalWidth||!img.getAttribute('src')) return;
+      img.hidden=true;
+      img.after(retry);
+    }}
+    function clearError(){{img.hidden=false;retry.remove();}}
+    img.addEventListener('error',showError);
+    img.addEventListener('load',clearError);
+    retry.addEventListener('click',function(){{
+      clearError();
+      img.src=img.src;
+    }});
+    showError();
+  }}
+  function showPicture(img,src,alt){{
+    var retry=img.parentElement.querySelector('.image-retry');
+    if(retry) retry.remove();
+    img.hidden=false;
+    img.alt=alt;
+    img.src=src;
+  }}
   function showStage(index,reveal){{
     if(!viewer||!stageLinks.length) return;
     stageIndex=(index+stageLinks.length)%stageLinks.length;
@@ -4009,8 +4066,7 @@ def build_interactive_html(
     var failed=link.classList.contains('is-fail');
     var labelNode=link.querySelector('.nav-copy span');
     var labelText=labelNode&&labelNode.childNodes.length?labelNode.childNodes[0].textContent:labelNode.textContent;
-    part('image').src=link.querySelector('img').src;
-    part('image').alt=caption;
+    showPicture(part('image'),link.querySelector('img').src,caption);
     part('no').textContent=(labelText||'').trim();
     part('cap').textContent=caption;
     part('flag').textContent=failed?'不通过':link.classList.contains('is-risk')?'有问题':'';
@@ -4053,6 +4109,7 @@ def build_interactive_html(
     if(nextTopBtn) nextTopBtn.addEventListener('click',function(ev){{ev.preventDefault();setStageMode('image');showStage(stageIndex+1,true);}});
     if(zoomStageBtn) zoomStageBtn.addEventListener('click',function(){{openLightbox(stageIndex);}});
     if(zoomTopBtn) zoomTopBtn.addEventListener('click',function(){{openLightbox(stageIndex);}});
+    watchPicture(stageImageEl);
     if(stageImageEl) stageImageEl.addEventListener('click',function(){{openLightbox(stageIndex);}});
     Array.prototype.slice.call(viewer.querySelectorAll('[data-vw-mode]')).forEach(function(btn){{
       btn.addEventListener('click',function(){{
@@ -4076,7 +4133,7 @@ def build_interactive_html(
     var videoShell=viewer.querySelector('[data-vw-video-shell]');
     var accVideo=videoShell&&videoShell.querySelector('video');
     if(videoSlot&&videoShell&&accVideo){{
-      var pinEnabled=true;
+      var pinEnabled=false;
       var pinCollapsed=false;
       var ccEnabled=true;
       var mainEl=document.querySelector('main');
@@ -4131,12 +4188,18 @@ def build_interactive_html(
         visibleFrame=cue;
         var active=cue&&cue.frameLabel&&accVideo.videoWidth===1440&&accVideo.videoHeight===1080;
         accVideo.toggleAttribute('data-footage',!!active);
+        accVideo.toggleAttribute('data-full-page',!!(active && cue.fullPage));
         if(active){{
           var edge=Math.max(0,cue.gutterPct-0.15);
+          var y=cue.padY||0;
           accVideo.style.setProperty('--vw-edge',edge+'%');
+          accVideo.style.setProperty('--vw-top',((180+y)/10.8)+'%');
+          accVideo.style.setProperty('--vw-bottom',(y/10.8-11)+'%');
+          accVideo.style.setProperty('--vw-half-height',((900-2*y+1080*0.11)/28.8)+'cqw');
           accVideo.style.setProperty('--vw-visible-width',1-edge/50);
           pinSub.setAttribute('data-frame-label',cue.frameLabel);
-        }}else pinSub.removeAttribute('data-frame-label');
+          pinSub.title=cue.frameLabel;
+        }}else{{pinSub.removeAttribute('data-frame-label');pinSub.removeAttribute('title');}}
       }}
       if((framed||subtitleCues.length)&&accVideo.requestVideoFrameCallback){{
         accVideo.requestVideoFrameCallback(function showFrame(now,frame){{
@@ -4310,8 +4373,8 @@ def build_interactive_html(
         if (!caption.height || deck.top >= window.innerHeight || deck.bottom <= 0) return;
         var nav = document.getElementById('report-navigation');
         var top = Math.max(0,nav ? nav.getBoundingClientRect().bottom : 0);
-        var above = Math.floor(caption.top - top - 6);
-        var below = Math.ceil(deck.bottom - window.innerHeight + 6);
+        var above = Math.floor(Math.min(deck.top,caption.top) - top - 6);
+        var below = Math.ceil(Math.max(deck.bottom,caption.bottom) - window.innerHeight + 6);
         if (above >= 0 && below <= 0) return;
         window.scrollBy({{
           top: Math.min(above,below > 0 ? below : 0),
@@ -4412,7 +4475,7 @@ def build_interactive_html(
         window.scrollTo({{top:0,behavior:'smooth'}});
       }});
       window.addEventListener('scroll',syncVideoPin,{{passive:true}});
-      window.addEventListener('resize',function(){{if(videoShell.classList.contains('is-pinned')) syncPinnedGeometry();}},{{passive:true}});
+      window.addEventListener('resize',syncVideoPin,{{passive:true}});
       syncVideoPin();
     }}
   }}
@@ -4427,13 +4490,33 @@ def build_interactive_html(
     var anchor=targetForHash(link.getAttribute('href'));
     return anchor&&anchor.nextElementSibling;
   }}).filter(function(plate){{return plate&&plate.hasAttribute('data-lb-src');}});
+  // 点图按原像素查看，定位到刚才点中的文字。翻页恢复适应窗口。
+  var lbStage=lbImage.parentElement;
+  watchPicture(lbImage);
+  function setImageZoom(zoom,ev){{
+    var old=lbImage.getBoundingClientRect();
+    var pointer=ev&&ev.detail>0;
+    var x=pointer?(ev.clientX-old.left)/old.width:0.5;
+    var y=pointer?(ev.clientY-old.top)/old.height:0.5;
+    lbStage.classList.toggle('is-zoomed',zoom);
+    lbImage.setAttribute('aria-pressed',String(zoom));
+    lbImage.title=zoom?'适应窗口':'查看原尺寸';
+    lbImage.setAttribute('aria-label',lbImage.title);
+    lbStage.scrollLeft=zoom?x*lbImage.offsetWidth-lbStage.clientWidth/2:0;
+    lbStage.scrollTop=zoom?y*lbImage.offsetHeight-lbStage.clientHeight/2:0;
+  }}
+  lbImage.addEventListener('click',function(ev){{setImageZoom(!lbStage.classList.contains('is-zoomed'),ev);}});
+  lbImage.addEventListener('keydown',function(ev){{
+    if(ev.key==='Enter'||ev.key===' '){{ev.preventDefault();lbImage.click();}}
+  }});
   var lbIndex=-1;
   var lastFocus=null;
   function renderLightbox(){{
     var plate=plates[lbIndex];
     if(!plate) return;
-    lbImage.setAttribute('src',plate.getAttribute('data-lb-src')||'');
-    lbImage.setAttribute('alt',plate.getAttribute('data-lb-cap')||'');
+    setImageZoom(false);
+    lbCap.scrollTop=0;
+    showPicture(lbImage,plate.getAttribute('data-lb-src')||'',plate.getAttribute('data-lb-cap')||'');
     lbNo.textContent=plate.getAttribute('data-lb-no')||'';
     lbCap.textContent=plate.getAttribute('data-lb-cap')||'';
     lbCount.textContent=(lbIndex+1)+' / '+plates.length;
@@ -4450,6 +4533,7 @@ def build_interactive_html(
     if(close&&close.focus) try{{close.focus({{preventScroll:true}});}}catch(e){{close.focus();}}
   }}
   function closeLightbox(){{
+    setImageZoom(false);
     lightbox.hidden=true;
     lightbox.setAttribute('aria-hidden','true');
     document.body.style.overflow='';

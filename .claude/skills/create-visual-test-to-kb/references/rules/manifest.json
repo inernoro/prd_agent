@@ -1,7 +1,7 @@
 {
   "kind": "acceptance-rule-snapshots",
-  "sourceCommit": "1d7d30f09201ceed30a5d26986f43b395c668d88+worktree",
-  "generatedAt": "2026-12-19T00:33:05.392608+00:00",
+  "sourceCommit": "6f73ee95b026ea12fccfeeeb61dc0492a919df4d+worktree",
+  "generatedAt": "2026-12-20T11:56:08.247939+00:00",
   "sources": [
     {
       "sourceId": "acceptance.rule.enterprise",
@@ -25,7 +25,7 @@
       "sourceId": "acceptance.guide.report-evidence",
       "sourcePath": "doc/guide.acceptance.report-evidence.md",
       "snapshotPath": "references/rules/guide.acceptance.report-evidence.md",
-      "contentHash": "sha256:41a4895d951dd78d9ee9192fec72e2f40dc670cb7fd212320424b3304b11997e"
+      "contentHash": "sha256:3580276fd4cdd8d9084ad5e2a31057dad1af7b2c612e8809bd33640d843b11bc"
     },
     {
       "sourceId": "acceptance.design.knowledge-governance",
