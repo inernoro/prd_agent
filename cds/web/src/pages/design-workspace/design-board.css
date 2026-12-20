@@ -259,9 +259,7 @@ main.cds-main {
   max-width: min(22rem, 34vw);
 }
 
-.db-board-select-wrap > select.db-board-select,
-.dw-workspace select.db-board-select,
-select.db-board-select {
+.db-board-select-wrap > select.db-board-select {
   appearance: none !important;
   -webkit-appearance: none !important;
   width: 100%;

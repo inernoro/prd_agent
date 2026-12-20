@@ -3726,19 +3726,22 @@ export function DesignBoardCanvas({
               返回
             </button>
           )}
-          <select
-            aria-label="切换画板"
-            data-testid="board-switcher"
-            className="db-board-select"
-            value={activeBoard.id}
-            onChange={event => onSelectBoard(event.target.value)}
-          >
-            {boards.map(item => (
-              <option key={item.id} value={item.id}>
-                {item.id} · {item.title}
-              </option>
-            ))}
-          </select>
+          <span className="db-board-select-wrap">
+            <select
+              aria-label="切换画板"
+              data-testid="board-switcher"
+              className="db-board-select"
+              value={activeBoard.id}
+              onChange={event => onSelectBoard(event.target.value)}
+            >
+              {boards.map(item => (
+                <option key={item.id} value={item.id}>
+                  {item.id} · {item.title}
+                </option>
+              ))}
+            </select>
+            <ChevronDown size={14} className="db-board-select-arrow" aria-hidden="true" />
+          </span>
           {canWrite && (
             <button
               type="button"
