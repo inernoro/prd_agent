@@ -1583,7 +1583,6 @@ export class DesignWorkspaceService {
           actor.kind === 'agent' &&
           rawLoadedGroup &&
           rawLoadedGroup !== previous?.group &&
-          (knownFolders.size > 0 || state.systems.size > 0) &&
           !knownFolders.has(rawLoadedGroup)
             ? previous?.group
             : rawLoadedGroup;
@@ -2387,12 +2386,20 @@ export class DesignWorkspaceService {
       || type === 'team.create' || type === 'team.rename' || type === 'team.delete') {
       requireProjectRead(actor);
       if (actor.kind !== 'human') forbidden('仅登录成员可创建、重命名或调整文件夹与团队空间，智能体不得擅自新建文件夹');
-      return this.mutate(projectId, actor, requestId, input, context => this.libraryOrganizationCommand(type, input, context), requireProjectRead);
+      if (!actor.steward) write(actor);
+      return this.mutate(projectId, actor, requestId, input, context => this.libraryOrganizationCommand(type, input, context), a => {
+        requireProjectRead(a);
+        if (!a.steward) write(a);
+      });
     }
     if (type === 'design.folder.move') {
       requireProjectRead(actor);
       if (actor.kind !== 'human') forbidden('仅登录成员可拖拽或移动稿件所属文件夹');
-      return this.mutate(projectId, actor, requestId, input, context => this.moveDesignFolderCommand(input, context), requireProjectRead);
+      if (!actor.steward) write(actor);
+      return this.mutate(projectId, actor, requestId, input, context => this.moveDesignFolderCommand(input, context), a => {
+        requireProjectRead(a);
+        if (!a.steward) write(a);
+      });
     }
     if (type.startsWith('framework.')) {
       return this.withFrameworkLocks([projectId], () =>
@@ -4469,17 +4476,21 @@ export class DesignWorkspaceService {
     };
   }
 
-  private moveDesignFolderCommand(input: Record<string, unknown>, { state }: Context): Update {
+  private moveDesignFolderCommand(input: Record<string, unknown>, { actor, state }: Context): Update {
     const id = designId(input.designId, '稿件编号');
     const entry = state.designs.get(id) ?? missing('该稿件不存在');
     if (entry.readOnlyDemo) forbidden('只读演示稿件不可移动');
     if (input.scope !== undefined && input.scope !== null) {
+      if (!actor.steward) forbidden('请由项目管理者调整正式模块归属');
       const scope = parseDesignScope(input.scope);
       validateScope(state, scope);
       return {
         result: { type: 'design.folder.move', designId: id },
         changes: { design: { id, scope, groupOverride: null } },
       };
+    }
+    if (entry.scope && !actor.steward) {
+      forbidden('请由项目管理者调整已绑定正式模块的稿件归属');
     }
     const rawGroup = typeof input.group === 'string' ? input.group.trim() : '';
     if (!rawGroup || rawGroup === '未分组') {

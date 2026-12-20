@@ -896,7 +896,11 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const requirements = workspace.requirements ?? [];
   const org = workspace.libraryOrganization;
   const folderAliases = org?.folderAliases ?? {};
-  const canHumanOrganize = Boolean(permissions.human !== false && (command || onPatchBoard));
+  const canHumanOrganize = Boolean(
+    permissions.human !== false &&
+      (permissions.write || permissions.steward) &&
+      (command || onPatchBoard),
+  );
 
   const [expandAllPersonal, setExpandAllPersonal] = useState(false);
   const [creatingFolder, setCreatingFolder] = useState(false);
@@ -1597,6 +1601,31 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
               )}
             </div>
           )}
+          {creatingFolder && (
+            <div className="db-folder-create-bar" data-testid="create-folder-form">
+              <input
+                type="text"
+                data-testid="create-folder-input"
+                placeholder="输入新文件夹名称（仅人工可建，智能体不可擅自新增文件夹）"
+                value={newFolderName}
+                onChange={e => setNewFolderName(e.target.value)}
+                onKeyDown={e => {
+                  e.stopPropagation();
+                  if (e.key === 'Enter') void submitCreateFolder();
+                  if (e.key === 'Escape') {
+                    setCreatingFolder(false);
+                    setNewFolderName('');
+                  }
+                }}
+              />
+              <button type="button" className="ep-button ep-button--primary" data-testid="confirm-create-folder-btn" onClick={() => void submitCreateFolder()}>
+                创建文件夹
+              </button>
+              <button type="button" className="ep-button" onClick={() => { setCreatingFolder(false); setNewFolderName(''); }}>
+                取消
+              </button>
+            </div>
+          )}
 
           {/* 拖拽进行中或位于文件夹内部时的外层根目录投放条 */}
           {(draggingItem || module || query.group) && (
@@ -1725,33 +1754,8 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
             </section>
           )}
 
-          {home && (populatedFolders.length > 0 || creatingFolder) && <section aria-label="文件夹" data-testid="section-folders">
+          {home && populatedFolders.length > 0 && <section aria-label="文件夹" data-testid="section-folders">
             <h2>文件夹 <small>{populatedFolders.length}</small></h2>
-            {creatingFolder && (
-              <div className="db-folder-create-bar" data-testid="create-folder-form">
-                <input
-                  type="text"
-                  data-testid="create-folder-input"
-                  placeholder="输入新文件夹名称（仅人工可建，智能体不可擅自新增文件夹）"
-                  value={newFolderName}
-                  onChange={e => setNewFolderName(e.target.value)}
-                  onKeyDown={e => {
-                    e.stopPropagation();
-                    if (e.key === 'Enter') void submitCreateFolder();
-                    if (e.key === 'Escape') {
-                      setCreatingFolder(false);
-                      setNewFolderName('');
-                    }
-                  }}
-                />
-                <button type="button" className="ep-button ep-button--primary" data-testid="confirm-create-folder-btn" onClick={() => void submitCreateFolder()}>
-                  创建文件夹
-                </button>
-                <button type="button" className="ep-button" onClick={() => { setCreatingFolder(false); setNewFolderName(''); }}>
-                  取消
-                </button>
-              </div>
-            )}
             {populatedFolders.length > 0 && (
               <div className="dw-card-grid">{populatedFolders.map(([key, folder]) => {
                 const waiting = folder.entries.filter(attention).length;

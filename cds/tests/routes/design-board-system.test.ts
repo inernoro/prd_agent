@@ -165,7 +165,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         boards: boardService,
         mapImport: new DesignBoardMapImportService({
           auditSink: mapAuditSink,
-          allowLocalOriginForTests: true,
+          allowLocalHttp: true,
         }),
         serverEventLogStore: mapAuditSink,
         knownProjects: () => [projectId],
@@ -3487,6 +3487,25 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         shareUrl: `${mockMapOrigin}/s/wp/multi-share-tok`,
       });
       expect(replayEvictedPreview.reused).toBeUndefined();
+
+      // Default DesignBoardMapImportService (without explicit allowLocalHttp) blocks local HTTP origins even when NODE_ENV !== 'production'
+      const defaultSecureImporter = new DesignBoardMapImportService({ auditSink: mapAuditSink });
+      await expect(
+        defaultSecureImporter.execute(projectId, inernoroSteward, boardSvcA, {
+          action: 'list-pages',
+          mapOrigin: mockMapOrigin,
+          apiKey: secretMapKey,
+        }),
+      ).rejects.toMatchObject({ status: 400, code: 'insecure_map_origin' });
+
+      // Read-only human viewer (without 'write' or steward) is rejected with 403 on folder/team organization mutations
+      await expect(
+        workspaceService.command(projectId, readerActor, {
+          type: 'folder.create',
+          requestId: 'req-readonly-folder-blocked',
+          name: '只读成员越权建目录',
+        }),
+      ).rejects.toMatchObject({ status: 403 });
     } finally {
       await new Promise<void>(resolve => mockMapServer.close(() => resolve()));
     }

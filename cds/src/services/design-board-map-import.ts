@@ -348,29 +348,31 @@ async function assertSafeMapOrigin(rawOrigin: string, allowLocalHttp: boolean): 
     rejectPlanning(400, 'invalid_map_origin', 'MAP 网页托管导入仅支持 HTTPS 地址');
   }
   let pinnedAddress: { address: string; family: 4 | 6 } | undefined;
-  if (!allowLocalHttp) {
-    const literalIp = host.replace(/^\[|\]$/g, '');
-    const ipVer = net.isIP(literalIp);
-    if (ipVer === 4 || ipVer === 6) {
-      if (isPrivateOrReservedIp(literalIp)) {
-        rejectPlanning(403, 'blocked_map_origin', '禁止访问内网或保留地址');
+  const literalIp = host.replace(/^\[|\]$/g, '');
+  const ipVer = net.isIP(literalIp);
+  if (allowLocalHttp && isLocalHost) {
+    pinnedAddress = host.includes(':')
+      ? { address: '::1', family: 6 }
+      : { address: '127.0.0.1', family: 4 };
+  } else if (ipVer === 4 || ipVer === 6) {
+    if (isPrivateOrReservedIp(literalIp)) {
+      rejectPlanning(403, 'blocked_map_origin', '禁止访问内网或保留地址');
+    }
+    pinnedAddress = { address: literalIp, family: ipVer };
+  } else {
+    try {
+      const records = await dns.lookup(host, { all: true });
+      if (!records.length || records.some(r => isPrivateOrReservedIp(r.address))) {
+        rejectPlanning(403, 'blocked_map_origin', '目标地址解析到了受保护的内网或保留网段，已拦截请求');
       }
-      pinnedAddress = { address: literalIp, family: ipVer };
-    } else {
-      try {
-        const records = await dns.lookup(host, { all: true });
-        if (!records.length || records.some(r => isPrivateOrReservedIp(r.address))) {
-          rejectPlanning(403, 'blocked_map_origin', '目标地址解析到了受保护的内网或保留网段，已拦截请求');
-        }
-        const chosen = records[0]!;
-        pinnedAddress = {
-          address: chosen.address,
-          family: chosen.family === 6 ? 6 : 4,
-        };
-      } catch (err) {
-        if (err instanceof PlanningError) throw err;
-        rejectPlanning(502, 'map_dns_failed', '无法解析目标 MAP 域名，请核对地址是否正确');
-      }
+      const chosen = records[0]!;
+      pinnedAddress = {
+        address: chosen.address,
+        family: chosen.family === 6 ? 6 : 4,
+      };
+    } catch (err) {
+      if (err instanceof PlanningError) throw err;
+      rejectPlanning(502, 'map_dns_failed', '无法解析目标 MAP 域名，请核对地址是否正确');
     }
   }
   return { originUrl: new URL(url.origin), pinnedAddress };
@@ -972,8 +974,8 @@ export class DesignBoardMapImportService {
           operationId,
           details,
         });
-        const verified = await sink.findRecent!({ projectId: params.projectId, requestId, limit: 1 });
-        if (!verified.some(row => row.requestId === requestId && row.projectId === params.projectId)) {
+        const verified = await sink.findRecent!({ projectId: params.projectId, operationId, limit: 1 });
+        if (!verified.some(row => row.operationId === operationId && row.projectId === params.projectId)) {
           throw new PlanningError(503, 'map_audit_unavailable', '远端响应审计持久化校验失败，已中止导入操作');
         }
       } catch (sinkErr) {
@@ -1043,7 +1045,7 @@ export class DesignBoardMapImportService {
     }
     const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as Record<string, unknown>;
     const action = typeof body.action === 'string' ? body.action.trim() : 'config';
-    const allowLocal = Boolean(this.deps.allowLocalHttp ?? process.env.NODE_ENV !== 'production');
+    const allowLocal = Boolean(this.deps.allowLocalHttp);
     const defaultOrigin = resolveDefaultMapOrigin(this.deps.env);
     const businessRequestId =
       typeof body.requestId === 'string' && body.requestId.trim()
@@ -1263,7 +1265,7 @@ export class DesignBoardMapImportService {
             pinnedAddress,
             headers: { Authorization: `Bearer ${apiKey}` },
             secrets: [apiKey],
-            maxBytes: MAX_IMPORT_HTML_BYTES + 64 * 1024,
+            maxBytes: MAX_IMPORT_HTML_BYTES * 2 + 128 * 1024,
             diagnose: (_env, data) => {
               const htmlDiag = diagnoseStringField(data, 'html');
               const ok = htmlDiag.state === 'valid';
@@ -1394,7 +1396,7 @@ export class DesignBoardMapImportService {
             url: contentUrl.toString(),
             pinnedAddress,
             secrets: [token, ...(password ? [password] : [])],
-            maxBytes: MAX_IMPORT_HTML_BYTES + 64 * 1024,
+            maxBytes: MAX_IMPORT_HTML_BYTES * 2 + 128 * 1024,
             diagnose: (_env, data) => {
               const htmlDiag = diagnoseStringField(data, 'html');
               const titleDiag = diagnoseStringField(data, 'title');
