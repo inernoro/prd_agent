@@ -198,20 +198,24 @@ export function effectiveBoardVisibility(
 
 export const MAX_BOARD_TAGS = 16;
 
+export function normalizeBoardTagToken(raw: string): string {
+  return raw.trim().replace(/^#+/, '').trim();
+}
+
 /**
- * 规范化画板标签数组：先去除空白再剥离前导 #、截断单标签长度至 32 字符、剔除系统内部 board:* 引用标签、忽略大小写去重，最多保留 16 个标签。
+ * 规范化画板标签数组：按中英文逗号或换行切分，先去除空白再剥离前导 #、截断单标签长度至 32 字符、剔除系统内部 board:* 引用标签、忽略大小写去重，最多保留 16 个标签。
  */
 export function sanitizeBoardTags(raw: unknown): string[] {
   if (raw === null || raw === undefined) return [];
   const pieces: string[] = Array.isArray(raw)
     ? raw.filter((item): item is string => typeof item === 'string')
     : typeof raw === 'string'
-      ? raw.split(/[,，\n]+/)
+      ? raw.split(/[,，\r\n]+/)
       : [];
   const out: string[] = [];
   const seen = new Set<string>();
   for (const piece of pieces) {
-    const cleaned = piece.trim().replace(/^#+/, '').trim().slice(0, 32);
+    const cleaned = normalizeBoardTagToken(piece).slice(0, 32);
     if (!cleaned || /^board:/i.test(cleaned)) continue;
     const lower = cleaned.toLowerCase();
     if (seen.has(lower)) continue;

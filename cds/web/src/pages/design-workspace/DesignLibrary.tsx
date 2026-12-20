@@ -21,6 +21,7 @@ import {
   isAgentAuthoredBoard,
   isBoardOwnedByActor,
   MAX_BOARD_TAGS,
+  normalizeBoardTagToken,
   sourceBoardIdOfVersion,
   type DesignBoardEntry,
 } from '../../../../src/shared/design-board';
@@ -610,7 +611,20 @@ function DesignCard({
   const held = controlShort(entry.control);
   const framework = workspace.frameworks.find(row => row.id === version.framework);
   const refBoardId = sourceBoardIdOfVersion(version.note, version.tags);
-  const visibleTags = version.tags.filter(t => !/^board:/i.test(t));
+  const visibleTags = (() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of version.tags) {
+      const cleaned = normalizeBoardTagToken(raw);
+      if (!cleaned || /^board:/i.test(cleaned)) continue;
+      const lower = cleaned.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      out.push(cleaned);
+    }
+    return out;
+  })();
+  const normalizedActiveTag = activeTag ? normalizeBoardTagToken(activeTag).toLowerCase() : '';
   const allowDrag = Boolean(canOrganize && !entry.readOnlyDemo && onMoveDesignFolder);
   return <SurfaceCard
     surfaceId={`design:${entry.id}`}
@@ -696,7 +710,7 @@ function DesignCard({
       {(showKindBadge || Boolean(activeTag)) && visibleTags.length > 0 && onSelectTag && (
         <div className="db-card-tags-row">
           {visibleTags.slice(0, 3).map(t => {
-            const isTagActive = Boolean(activeTag && activeTag.toLowerCase() === t.toLowerCase());
+            const isTagActive = Boolean(normalizedActiveTag && normalizedActiveTag === t.toLowerCase());
             return (
               <button
                 type="button"
@@ -758,14 +772,19 @@ function DesignBoardCard({
 }) {
   const [tagDraft, setTagDraft] = useState('');
   const [optimisticTags, setOptimisticTags] = useState<string[] | null>(null);
+  const serverTagsRef = useRef<string[]>(board.tags ?? []);
   const latestTagsRef = useRef<string[]>(board.tags ?? []);
+  const inFlightTagPatchesRef = useRef(0);
   const tagPatchQueueRef = useRef<Promise<void>>(Promise.resolve());
   const serverTagsKey = (board.tags ?? []).join('\u0000');
 
   useEffect(() => {
     const incoming = board.tags ?? [];
-    latestTagsRef.current = incoming;
-    setOptimisticTags(null);
+    serverTagsRef.current = incoming;
+    if (inFlightTagPatchesRef.current === 0) {
+      latestTagsRef.current = incoming;
+      setOptimisticTags(null);
+    }
   }, [board.id, board.revision, serverTagsKey]);
 
   const boardHref = '/design?' + new URLSearchParams({ project: projectId, board: board.id });
@@ -773,6 +792,7 @@ function DesignBoardCard({
   const isAgentDraft = !isTeam && isAgentAuthoredBoard(board);
   const latestVer = board.versions?.at(-1);
   const boardTags = optimisticTags ?? (board.tags ?? []);
+  const normalizedActiveTag = activeTag ? normalizeBoardTagToken(activeTag).toLowerCase() : '';
   const atTagLimit = boardTags.length >= MAX_BOARD_TAGS;
   const visLabel = isTeam
     ? (board.teamLabel ? `团队 · ${board.teamLabel}` : '团队共享')
@@ -796,17 +816,23 @@ function DesignBoardCard({
     if (!onPatchBoard) return;
     latestTagsRef.current = next;
     setOptimisticTags(next);
+    inFlightTagPatchesRef.current += 1;
     tagPatchQueueRef.current = tagPatchQueueRef.current
       .then(async () => {
         const res = await onPatchBoard(board.id, { tags: next });
-        if (res === false) {
-          latestTagsRef.current = board.tags ?? [];
+        if (res === false && inFlightTagPatchesRef.current === 1) {
+          latestTagsRef.current = serverTagsRef.current;
           setOptimisticTags(null);
         }
       })
       .catch(() => {
-        latestTagsRef.current = board.tags ?? [];
-        setOptimisticTags(null);
+        if (inFlightTagPatchesRef.current === 1) {
+          latestTagsRef.current = serverTagsRef.current;
+          setOptimisticTags(null);
+        }
+      })
+      .finally(() => {
+        inFlightTagPatchesRef.current = Math.max(0, inFlightTagPatchesRef.current - 1);
       });
   };
 
@@ -1039,17 +1065,18 @@ function DesignBoardCard({
         {boardTags.length > 0 && (
           <div className="db-card-tags-row" data-testid={`board-tags-${board.id}`}>
             {boardTags.slice(0, 3).map(t => {
-              const isTagActive = Boolean(activeTag && activeTag.toLowerCase() === t.toLowerCase());
+              const cleanT = normalizeBoardTagToken(t);
+              const isTagActive = Boolean(normalizedActiveTag && normalizedActiveTag === cleanT.toLowerCase());
               return (
                 <button
                   type="button"
                   key={t}
                   className="db-tag-chip"
                   data-active={isTagActive || undefined}
-                  onClick={() => onSelectTag?.(isTagActive ? '' : t)}
-                  title={`按标签 #${t} 筛选`}
+                  onClick={() => onSelectTag?.(isTagActive ? '' : cleanT)}
+                  title={`按标签 #${cleanT} 筛选`}
                 >
-                  #{t}
+                  #{cleanT}
                 </button>
               );
             })}
@@ -1962,14 +1989,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                       data-drop-active={dropTargetId === `space:${team.id}` || undefined}
                       aria-pressed={activeTeamFilter === team.id}
                       onClick={() => onChange({ team: activeTeamFilter === team.id ? '' : team.id })}
-                      onDoubleClick={
-                        canHumanOrganize && command
-                          ? () => {
-                              setRenamingTeamId(team.id);
-                              setRenameTeamDraft(team.label);
-                            }
-                          : undefined
-                      }
                       onDragOver={event => {
                         if (draggingItem?.kind === 'board' || event.dataTransfer?.types?.includes('application/x-cds-design-item')) {
                           event.preventDefault();
@@ -1980,7 +1999,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                         if (dropTargetId === `space:${team.id}`) setDropTargetId(null);
                       }}
                       onDrop={handleDropOnSpace(team)}
-                      title={`点击查看「${team.label}」团队空间（双击可重命名），或直接将画板拖入该团队`}
+                      title={`点击查看「${team.label}」团队空间，或直接将画板拖入该团队`}
                     >
                       <Users size={13} className="db-rail-icon" />
                       <span className="db-rail-item-name">{team.label}</span>
