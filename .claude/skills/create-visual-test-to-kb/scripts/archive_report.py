@@ -2425,7 +2425,8 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(-
 /* 布局：左边看内容，右边切截图和目录 */
 .layout{display:grid;grid-template-columns:minmax(0,1fr) 272px;max-width:1560px;min-height:100vh;margin:0 auto}
 main{display:flex;flex-direction:column;grid-column:1;grid-row:1;min-width:0;padding:0 20px 0 32px}
-aside{position:sticky;top:0;grid-column:2;grid-row:1;height:100vh;overflow:auto;overscroll-behavior:contain;padding:24px 20px 24px 8px}
+/* 桌面侧栏底部预留回顶按钮的高度和上下边距，末张缩略图和目录项都能完整点到。 */
+aside{position:sticky;top:0;grid-column:2;grid-row:1;height:calc(100vh - 72px);overflow:auto;overscroll-behavior:contain;padding:24px 20px 24px 8px}
 .side-drawer-toggle,.side-panel{display:none}
 .side-panel.active{display:block}
 .side-tabs{position:sticky;top:0;z-index:1;display:flex;gap:2px;margin:0 0 10px;padding:3px;border-radius:10px;background:color-mix(in srgb,var(--ink) 7%,var(--bg))}
