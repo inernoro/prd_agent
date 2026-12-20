@@ -100,6 +100,8 @@ public sealed class BackgroundTaskAdmissionRegistry
             typeof(PrdAgent.Api.Middleware.TranscriptRunWatchdog),
             typeof(PlatformKeyIntegrityWorker), typeof(MongoIndexAdvisoryStartupCheck),
             typeof(LogArchiveWorker),
+            // 只消费当前进程收到的创作请求，异步核对写入并发布脱敏日志。不开启共享调度。
+            typeof(LiterarySignals),
             typeof(EscalationNotificationCleanupService), typeof(ReprocessAgentSeeder),
             typeof(PermissionMigrationService), typeof(AppCallerRegistrySyncService),
             typeof(PrdAgent.Infrastructure.Services.ClaudeSidecar.ClaudeSidecarHealthChecker),

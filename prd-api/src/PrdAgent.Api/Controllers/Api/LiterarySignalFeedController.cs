@@ -26,7 +26,13 @@ public sealed class LiterarySignalFeedController(LiterarySignals? signals = null
         if (!string.Equals(this.GetRequiredUserId(), feed.Reader, StringComparison.Ordinal)) return Forbid();
         if (wait is < 0 or > 8 || after < 0 || (generation == null ? after != 0 : !Guid.TryParseExact(generation, "N", out _)))
             return BadRequest(ApiResponse<object>.Fail("INVALID_CURSOR", "请核对采集位置和等待时间。"));
+        // 宿主可能已构造单例，却因后台任务未获准而没有启动。空的健康页会掩盖整条链路漏采。
+        var publisher = signals?.ExecuteTask;
+        if (publisher == null || publisher.IsCompleted) return Unavailable();
         var page = await feed.ReadAsync(generation, after, TimeSpan.FromSeconds(wait), ct);
-        return Ok(ApiResponse<object>.Ok(page));
+        return publisher.IsCompleted ? Unavailable() : Ok(ApiResponse<object>.Ok(page));
     }
+
+    private ObjectResult Unavailable() => StatusCode(StatusCodes.Status503ServiceUnavailable,
+        ApiResponse<object>.Fail("LITERARY_SIGNALS_UNAVAILABLE", "文学创作采集服务未运行，请检查后台任务准入和启动状态。"));
 }

@@ -6,10 +6,13 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using PrdAgent.Api.Controllers.Api;
 using PrdAgent.Api.Middleware;
 using PrdAgent.Api.Services;
+using PrdAgent.Api.Services.BackgroundTasks;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Security;
 using PrdAgent.Infrastructure.Services;
@@ -75,7 +78,61 @@ public sealed class LiterarySignalFeedTests
         Assert.IsType<BadRequestObjectResult>(await Controller(service).Read(generation: "invalid"));
         Assert.IsType<BadRequestObjectResult>(await Controller(service).Read(wait: 9));
         Assert.IsType<BadRequestObjectResult>(await Controller(service).Read(after: -1));
+        await service.StartAsync(default);
         Assert.IsType<OkObjectResult>(await Controller(service).Read());
+        await service.StopAsync(default);
+    }
+
+    [Fact]
+    public async Task InactivePublisherNeverLooksLikeAHealthyEmptyFeed()
+    {
+        using var service = Service();
+        var controller = Controller(service);
+        var before = Assert.IsType<ObjectResult>(await controller.Read());
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, before.StatusCode);
+        Assert.Equal("LITERARY_SIGNALS_UNAVAILABLE", Assert.IsType<ApiResponse<object>>(before.Value).Error?.Code);
+        await service.StartAsync(default);
+        Assert.IsType<OkObjectResult>(await controller.Read());
+        await service.StopAsync(default);
+        var after = Assert.IsType<ObjectResult>(await controller.Read());
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, after.StatusCode);
+        Assert.IsType<ForbidResult>(await Controller(service, "another").Read());
+    }
+
+    [Fact]
+    public async Task PreviewHostAdmitsPublisherAndWakesReaderOnUserDraft()
+    {
+        using var host = new HostBuilder().ConfigureServices(services =>
+        {
+            services.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(
+                new Dictionary<string, string?> { ["CDS_PROJECT_ID"] = "test-preview" }).Build());
+            services.AddSingleton(_ => Service());
+            services.AddHostedService(sp => sp.GetRequiredService<LiterarySignals>());
+            services.EnforceBackgroundTaskAdmission();
+        }).Build();
+        await host.StartAsync();
+        var registry = host.Services.GetRequiredService<BackgroundTaskAdmissionRegistry>();
+        var state = Assert.Single(registry.Snapshot(), x => x.Service == typeof(LiterarySignals).FullName);
+        Assert.False(registry.SharedAutomaticEnabled);
+        Assert.True(state.Allowed, state.Reason);
+        Assert.Equal(BackgroundTaskKind.Maintenance, state.Kind);
+        var service = host.Services.GetRequiredService<LiterarySignals>();
+        var feed = Assert.IsType<LiterarySignalFeed>(service.Feed);
+        var initial = await feed.ReadAsync(null, 0, default, default);
+        var reading = Controller(service).Read(initial.Generation, initial.Head, 3);
+        {
+            using var attempt = service.Begin(new ClaimsPrincipal(), "writer",
+                new ImageMasterWorkspace { Id = "work", ScenarioType = "article-illustration" }, false);
+            Assert.NotNull(attempt);
+            var payload = Assert.IsType<OkObjectResult>(await reading).Value;
+            var data = JsonSerializer.SerializeToElement(payload, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+                .GetProperty("data");
+            var signal = Assert.Single(data.GetProperty("events").EnumerateArray());
+            Assert.Equal("draft", signal.GetProperty("flow").GetString());
+            Assert.Equal("business", signal.GetProperty("source").GetString());
+            Assert.Equal("request", signal.GetProperty("stage").GetString());
+        }
+        await host.StopAsync();
     }
 
     [Fact]
@@ -83,14 +140,16 @@ public sealed class LiterarySignalFeedTests
     {
         using var service = Service();
         await service.StartAsync(default);
+        var first = await service.Feed!.ReadAsync(null, 0, default, default);
         using (var attempt = service.Begin(new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim("authType", "synthetic-test") }, "test")),
             "private-user", new ImageMasterWorkspace { Id = "private-work", ScenarioType = "article-illustration",
                  ArticleContent = "private-text" }, true))
         {
             Assert.NotNull(attempt);
         }
-        await service.StopAsync(default);
+        await service.Feed.ReadAsync(first.Generation, first.Head, TimeSpan.FromSeconds(3), default);
         var payload = Assert.IsType<OkObjectResult>(await Controller(service).Read()).Value;
+        await service.StopAsync(default);
         var text = JsonSerializer.Serialize(payload, new JsonSerializerOptions(JsonSerializerDefaults.Web));
         Assert.DoesNotContain("private-", text);
         using var json = JsonDocument.Parse(text);
