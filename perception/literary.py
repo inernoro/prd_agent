@@ -217,6 +217,29 @@ def steps_started(steps):
     return steps["request"]["at"]
 
 
+def _visible_events(events, waiting):
+    """Keep evidence together within CDS's 36-row limit, even with interleaved streams."""
+    events.sort(key=lambda e: e["at"])
+    if len(events) <= 36:
+        return events
+    sizes = defaultdict(int)
+    for event in events:
+        sizes[event["task"]] += 1
+    newest = events[-1]["task"]
+    last_failure = next((e["task"] for e in reversed(events) if e["outcome"] == "fail"), None)
+    priority = [newest, waiting, last_failure]
+    priority.extend(e["task"] for e in reversed(events))
+    keep = set()
+    remaining = 36
+    for key in priority:
+        if key is not None and key not in keep and sizes[key] <= remaining:
+            keep.add(key)
+            remaining -= sizes[key]
+            if not remaining:
+                break
+    return [e for e in events if e["task"] in keep]
+
+
 def project(db, now, record, transition=None):
     """Return only fixed vocabulary, counts and local ordinals. No source task keys leave the ledger."""
     status = "off" if not record else record["outcome"]
@@ -241,21 +264,23 @@ def project(db, now, record, transition=None):
                 interrupt(db, lane, now, transition)
             else:
                 _observe(db, lane, tasks, status, now, transition)
-        events = []
+        events, waiting = [], []
         stages = STAGES if flow == "creation" else ("request", "save", "verify", "readback")
         totals = {s: dict(stage=s, ok=0, fail=0, unknown=0) for s in stages}
         for steps in tasks.values():
             task = min(e["seq"] for e in steps.values())
+            if _missing(steps, now):
+                waiting.append((steps["save"]["at"], task))
             for row in steps.values():
                 events.append(dict(task=task, **{k: row[k] for k in ("at", "stage", "outcome", "reason")}))
                 totals[row["stage"]][row["outcome"]] += 1
-        events.sort(key=lambda e:e["at"])
+        events = _visible_events(events, min(waiting)[1] if waiting else None)
         last = db.execute("""SELECT id,opened,closed,owner,seen FROM cases WHERE project=? AND signal=?
                           ORDER BY rowid DESC LIMIT 1""", (MAP,lane)).fetchone()
         lanes.append(dict(signal=lane, origin=origin, flow=flow, stages=list(totals.values()),
-                          tasks=len(tasks), events=events[-36:],
+                          tasks=len(tasks), events=events,
                           complete=sum(_complete(s,flow == "draft") for s in tasks.values()),
-                          pending=sum(_missing(s,now) for s in tasks.values()),
+                          pending=len(waiting),
                           last=dict(id=last["id"], opened=last["opened"], closed=last["closed"],
                                     taken=bool(last["owner"]), confirmedAt=last["seen"] if last["closed"] else None) if last else None))
     return dict(feed=status, at=record["at"] if record else 0, windowMs=WINDOW, lanes=lanes)

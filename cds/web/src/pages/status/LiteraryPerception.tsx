@@ -20,7 +20,8 @@ function deliveryText(row: Delivery) {
 }
 
 function preferred(data: LiteraryView) {
-  return data.lanes.find(x => x.last && !x.last.closed) ?? data.lanes.find(x => x.tasks > 0) ?? data.lanes[0];
+  return data.lanes.find(x => x.last && !x.last.closed) ?? data.lanes.find(x => x.pending > 0)
+    ?? data.lanes.find(x => x.tasks > 0) ?? data.lanes[0];
 }
 
 function Journey({ view, data, reload, initial }: { view: PerceptionView; data: LiteraryView; reload(): void; initial: LiteraryLane }) {
@@ -44,24 +45,32 @@ function Journey({ view, data, reload, initial }: { view: PerceptionView; data: 
   const pending = !fail && samples.some(x => x.stage === 'save' && x.outcome === 'ok') && !samples.some(x => x.stage === 'readback');
   const closed = !!last?.closed && !current;
   const ready = data.feed === 'ok';
+  const overdue = ready && lane.pending > 0 ? events.find(e => e.stage === 'save' && e.outcome === 'ok'
+    && view.generatedAt - e.at >= 30_000 && !events.some(v => v.task === e.task && v.stage === 'verify')) : undefined;
+  const showingGap = overdue && active === overdue.task;
   const historical = pinned !== undefined && pinned !== latest?.task;
   const complete = samples.length === lane.stages.length && samples.every(x => x.outcome === 'ok');
   const recovered = closed && !historical && !!latest && last?.confirmedAt === latest.at
     && lane.stages.every(s => s.stage === 'route' || samples.some(e => e.stage === s.stage && e.outcome === 'ok'));
   const verifying = current?.state === 'verifying';
   const mismatch = read?.reason === 'content_mismatch' && check?.reason === 'content_mismatch' && lead > 0;
-  const snapshot = fail ? steps[fail.stage] + ' · ' + reasons[fail.reason] : complete ? '保存结果与回读一致' : '本次证据不完整';
+  const snapshot = fail ? steps[fail.stage] + ' · ' + reasons[fail.reason] : showingGap ? '写后核验迟迟未到'
+    : complete ? '保存结果与回读一致' : '本次证据不完整';
   const heading = historical ? snapshot : !ready ? feedStatus[data.feed] : verifying ? '第一次复测通过' : current?.state === 'failed' && mismatch ? '写入成功，正文却不一致' : current ? current.title.split(' · ').pop()
-    : fail ? steps[fail.stage] + '出现异常' : lane.pending ? '写后核验迟迟未到' : recovered ? '两次独立复测均通过'
-      : !active ? '等待第一条创作信号' : pending ? '已保存，等待刷新回读' : complete
+    : fail ? steps[fail.stage] + '出现异常' : showingGap ? '写后核验迟迟未到' : recovered ? '两次独立复测均通过'
+      : !active ? '等待第一条创作信号' : pending ? '已保存，等待刷新回读'
+      : samples.some(e => e.stage === 'readback' && e.outcome === 'ok') && !samples.some(e => e.stage === 'verify')
+        ? '刷新回读通过，等待写后核验' : complete
         ? '保存结果与回读一致' : '正在关联同一任务的信号';
-  const summary = historical ? '正在回看所选任务。值班处置和静态盘查始终指向当前链路。' : !ready ? '无法确认当前健康状态。请核对 MAP 日志与感知进程的只读挂载。'
+  const summary = showingGap && !fail && (historical || !current) ? '保存成功已超过 30 秒，仍缺少服务端复核结果。请检查核验任务。'
+    : historical ? '正在回看所选任务。值班处置和静态盘查始终指向当前链路。' : !ready ? '无法确认当前健康状态。请核对 MAP 日志与感知进程的只读挂载。'
     : current?.state === 'failed' && mismatch ? '后台核验先发现正文变化，' + (lane.origin === 'probe' ? '探针' : '') + '刷新后读到的同一版本也与写入内容不符。'
     : current ? current.evidence : fail ? '记录这次弱信号，等待另一个独立任务交叉确认。'
-      : lane.pending ? '保存成功已超过 30 秒，仍缺少服务端复核结果。请检查核验任务。'
+      : overdue ? '另有任务 #' + overdue.task + ' 缺少写后核验。可从静态盘查查看那次保存。'
       : recovered ? '保存、独立核验和回读均已通过，原事件已自动关闭。'
       : active ? '保存后由服务端主动核验，再与同一任务的首次回读对照。' : '生成完整、保存成功、刷新后读到同一版本和内容，才算完成。';
-  const tone = historical ? (fail ? 'failed' : complete ? 'ok' : 'none') : !ready ? 'none' : current?.state ?? (fail || lane.pending ? 'warn' : 'ok');
+  const tone = historical ? (fail ? 'failed' : showingGap ? 'warn' : complete ? 'ok' : 'none')
+    : !ready ? 'none' : current?.state ?? (fail || showingGap ? 'warn' : 'ok');
   const currentStage = step && (step === 'request' && lane.flow === 'draft' ? '提交草稿' : steps[step]);
   return <>
     <div className="lf-toolbar">
@@ -89,7 +98,8 @@ function Journey({ view, data, reload, initial }: { view: PerceptionView; data: 
         </div>
         <div className="lf-metric">{lead > 0 ? <>
           <strong>{lead.toFixed(3)} <small>秒</small></strong><span>写后核验早于异常回读</span><span>{lane.origin === 'probe' ? '探针间隔' : '日志间隔'} · 客户提前量未知</span>
-        </> : <><strong>{coverage(lane)} <small>/ {lane.stages.length}</small></strong><span>近 15 分钟有样本的触手</span></>}</div>
+        </> : showingGap ? <><strong>{samples.length} <small>/ {lane.stages.length}</small></strong><span>本次任务有记录的触手</span></>
+          : <><strong>{coverage(lane)} <small>/ {lane.stages.length}</small></strong><span>近 15 分钟有样本的触手</span></>}</div>
       </div>
       <div className="lf-stage">
         <LiteraryField lane={lane} events={samples} selected={step} inspect={s => inspect(step === s ? undefined : s)} />
@@ -118,6 +128,10 @@ function Journey({ view, data, reload, initial }: { view: PerceptionView; data: 
             <p>写后核验异常 {lane.stages.find(s => s.stage === 'verify')?.fail} 次，刷新回读异常 {lane.stages.find(s => s.stage === 'readback')?.fail} 次。</p>
             <p>{!ready ? '采集不完整，无法确认当前健康。' : lane.pending ? lane.pending + ' 次保存超 30 秒仍缺核验。' : '暂无核验超时。'}
               {lane.origin === 'probe' ? '探针回读不代表客户察觉。' : '客户首次察觉时间未关联。'}</p>
+            {overdue && <button type="button" className="lf-return" onClick={() => {
+              if (!showingGap) pin(overdue.task);
+              inspect('verify');
+            }}>查看任务 #{overdue.task} 的核验缺口</button>}
           </section>
           <section>
             <h3><Check size={16} />值班处置{last && <span>{closed ? '上次事件已结案' : last.taken ? '已接手' : '待接手'}</span>}</h3>
@@ -150,7 +164,8 @@ export function LiteraryPerception({ source }: { source?: PerceptionView }) {
   const { view, issue, reload } = usePerception(open && !!data, source);
   if (!data || !source || Date.now() >= source.expiresAt) return null;
   const lane = target ?? preferred(data);
-  const label = data.feed === 'ok' ? channel(lane) + ' · ' + coverage(lane) + '/' + lane.stages.length + ' 个触手有样本' : feedStatus[data.feed];
+  const label = data.feed === 'ok' ? channel(lane) + ' · ' + (lane.pending
+    ? lane.pending + ' 次保存缺少核验' : coverage(lane) + '/' + lane.stages.length + ' 个触手有样本') : feedStatus[data.feed];
   return <Dialog open={open} onOpenChange={value => { warn(false); show(value); }}>
     <DialogTrigger asChild>
       <button type="button" className="lf-launch" aria-label="打开感知系统文学创作关系图">

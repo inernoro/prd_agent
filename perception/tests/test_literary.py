@@ -90,6 +90,23 @@ class Literary(LedgerFixture):
         self.feed(32_000, *task(1, 0, end="verify"))
         self.assertEqual(self.view()["literary"]["lanes"][0]["pending"], 0)
 
+    def test_a_busy_lane_preserves_whole_tasks_for_the_oldest_gap_failure_and_latest(self):
+        rows = list(task(1, 0, end="save"))
+        rows += list(task(2, 16, fail="stream", end="stream", reason="interrupted"))
+        for n in range(3, 16):
+            rows.extend(task(n, n*12))
+        self.feed(31_000, *rows)
+        lane = self.view()["literary"]["lanes"][0]
+        self.assertEqual((lane["tasks"],lane["pending"],lane["complete"]), (15,1,13))
+        events = lane["events"]
+        self.assertLessEqual(len(events), 36)
+        self.assertEqual(events[0]["at"], NOW)
+        self.assertEqual(events[-1]["at"], rows[-1]["at"])
+        self.assertTrue(any(e["outcome"] == "fail" for e in events))
+        for key in {e["task"] for e in events}:
+            stages = [e["stage"] for e in events if e["task"] == key]
+            self.assertEqual(stages, list(literary.STAGES[:len(stages)]))
+
     def test_no_secrets_partial_input_and_no_symlink(self):
         sample = next(task(1,0))
         for data in (dict(sample, content="private"), dict(sample, reason="private"),
