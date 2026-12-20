@@ -6,6 +6,7 @@ import { Button } from '@/components/design/Button';
 import type { KnowledgeEntrySelection } from '@/components/knowledge/KnowledgeEntryPicker';
 import KnowledgeInlineBrowser from '@/components/web-hosting/KnowledgeInlineBrowser';
 import { runtimeFailureRecoveryMessage } from '@/components/web-hosting/siteGenerateProgress';
+import { useOpenDesignAdmission } from '@/components/web-hosting/useOpenDesignAdmission';
 import { DESIGN_ATTACHMENT_ACCEPT, MAX_GENERATE_ATTACHMENTS, useDesignAttachmentUploads } from '@/components/web-hosting/designAttachments';
 import { useWorkbenchModelPicker } from '@/components/web-hosting/workbench/useWorkbenchModelPicker';
 import { ComposerSheet, WorkbenchComposer, type ComposerChip } from '@/components/web-hosting/workbench/WorkbenchParts';
@@ -39,11 +40,35 @@ const admissionRejected = (code?: string) => code === 'RUNTIME_NOT_READY' || cod
 const terminal = (status: string) => ['done', 'error', 'cancelled'].includes(status.toLowerCase());
 const fileLabels: Record<string, string> = { 'index.html': '网页预览', 'assets/delivery.json': '教程与依据' };
 type DeliveryProgress = { code: string; message: string };
+type LocalDraft = { owner?: string; store: string; destination: string; text: string };
+type CorrectionRequest = { text: string; id: string; revision: number };
+
+function hasReceipt(run: DesignArtifactRunSummary | null | undefined, runId: string, request: CorrectionRequest) {
+  return run?.runId === runId && run.deliveryCorrections?.some(item => item.id === request.id && item.text === request.text);
+}
+
+// Polling, the terminal event and the correction response can arrive in any order.
+// An earlier response can prove receipt, never reopen a closed task or prove application.
+function updateDelivery(current: DesignArtifactRunSummary | undefined, next: DesignArtifactRunSummary) {
+  if (!current) return next;
+  if (current.runId !== next.runId) return current;
+  if (terminal(current.status) && !terminal(next.status)) {
+    if ((current.deliveryCorrectionRevision ?? 0) >= (next.deliveryCorrectionRevision ?? 0)) return current;
+    return { ...current, deliveryCorrections: next.deliveryCorrections, deliveryCorrectionRevision: next.deliveryCorrectionRevision };
+  }
+  if (!terminal(next.status) && (current.deliveryCorrectionsClosedAt && !next.deliveryCorrectionsClosedAt
+    || (current.deliveryCorrectionRevision ?? 0) > (next.deliveryCorrectionRevision ?? 0))) return current;
+  return next;
+}
 
 function clearPendingDelivery(key: string, id: string) {
   try {
     if (sessionStorage.getItem(key) === id) sessionStorage.removeItem(key);
   } catch { /* Storage is optional. A confirmed task also has its own URL. */ }
+}
+
+function pendingRetry(key: string) {
+  try { return !!sessionStorage.getItem(key); } catch { return false; }
 }
 
 export default function InformationDeliveryPage() {
@@ -69,6 +94,14 @@ export default function InformationDeliveryPage() {
   const [showKnowledge, setShowKnowledge] = useState(false);
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
+  const [notReady, setNotReady] = useState(false);
+  const admissionStatus = useOpenDesignAdmission(notReady && !runId && !starting);
+  // Transfer a draft only on the explicit retry that received this new task ID.
+  // No author text in history, the URL, web storage, or the retry request.
+  const [carry, setCarry] = useState<LocalDraft>();
+  const initialDraft = carry && actorId && carry.owner === actorId && carry.store === storeId && carry.destination === runId
+    ? carry.text : '';
+  useEffect(() => { setCarry(undefined); }, [actorId, storeId, runId]);
   const [recovering, setRecovering] = useState(false);
   const [recoveryFailed, setRecoveryFailed] = useState(false);
   const [recoveryAttempt, setRecoveryAttempt] = useState(0);
@@ -171,7 +204,7 @@ export default function InformationDeliveryPage() {
       onRemove: () => uploads.remove(item.key),
     })),
   ];
-  const canStart = !!template && !starting && !recovering && !uploads.busy && !modelPicker.selectionUnavailable
+  const canStart = !!template && !starting && !recovering && !admissionStatus.blocked && !uploads.busy && !modelPicker.selectionUnavailable
     && (knowledge.length + uploads.readyIds.length > 0)
     && uploads.items.every((item) => item.status === 'ready');
 
@@ -181,6 +214,7 @@ export default function InformationDeliveryPage() {
     const controller = new AbortController();
     admission.current = controller;
     setStarting(true);
+    setNotReady(false);
     setError('');
     const fingerprint = JSON.stringify([template.id, template.version, prompt, modelPicker.value, knowledge.map(({ entryId, storeId }) => [entryId, storeId]), uploads.readyIds, mediaFormats]);
     if (previousRequest.current?.fingerprint !== fingerprint)
@@ -211,8 +245,9 @@ export default function InformationDeliveryPage() {
       const code = result.error?.code;
       if (admissionRejected(code)) {
         clearPendingDelivery(pendingKey, previousRequest.current.id);
+        setNotReady(code === 'RUNTIME_NOT_READY');
         setError(code === 'RUNTIME_NOT_READY'
-          ? 'OpenDesign 尚未就绪，未创建任务。资料已保留，请在“OpenDesign 运行”查看状态后重试。'
+          ? '上次未创建任务，资料已保留在本页。恢复接单后请手动开始。'
           : result.error?.message || '无法开始生成');
         return;
       }
@@ -235,11 +270,14 @@ export default function InformationDeliveryPage() {
         <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
           <h1 className="text-2xl font-semibold">信息传递</h1>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-token-secondary">
-            <Link className="inline-flex min-h-11 items-center underline md:min-h-6" to={`/web-pages/opendesign${runId ? `?${new URLSearchParams({ run: runId, store: storeId })}` : ''}`}>OpenDesign 运行</Link>
+            <Link className="inline-flex min-h-11 items-center underline md:min-h-6" target="_blank" rel="noopener noreferrer"
+              title="在新标签页查看运行状态，当前页面保持打开"
+              to={`/web-pages/opendesign${runId ? `?${new URLSearchParams({ run: runId, store: storeId })}` : ''}`}>OpenDesign 运行</Link>
             <Link className="inline-flex min-h-11 items-center underline md:min-h-6" to={writingKnowledgeHref(storeId)}>返回知识库</Link>
           </div>
         </header>
-        {runId ? <DeliveryExecution key={runId} runId={runId} storeId={storeId} /> : recovering
+        {runId ? <DeliveryExecution key={JSON.stringify([actorId, storeId, runId])} runId={runId} storeId={storeId}
+          initialDraft={initialDraft} onTransfer={setCarry} /> : recovering
           ? <p role="status">正在恢复上次开始的任务，请勿重复提交。核对工作区可能需要约半分钟。</p>
           : recoveryFailed
             ? <div role="alert">暂时无法确认上次生成是否已接单。<Button onClick={() => setRecoveryAttempt((n) => n + 1)}>重新查询原任务</Button></div>
@@ -307,8 +345,10 @@ export default function InformationDeliveryPage() {
                   { id: 'knowledge', title: '引用知识库', description: '选择你有权读取的文档', icon: Library, onPick: addKnowledge },
                 ]}
                 chips={chips} modelPicker={modelPicker} sendLabel="开始生成" sendDisabled={!canStart} onSend={() => void start()}
-                sendDisabledReason={starting ? '正在核对资料和工作区' : uploads.busy ? '等待资料上传并读取完成' : modelPicker.selectionUnavailable ? '请重新选择可用模型' : '请添加可用资料'} />
+                sendDisabledReason={starting ? '正在核对资料和工作区' : admissionStatus.blocked ? admissionStatus.message
+                  : uploads.busy ? '等待资料上传并读取完成' : modelPicker.selectionUnavailable ? '请重新选择可用模型' : '请添加可用资料'} />
             </fieldset>
+            {admissionStatus.message && <p role="status" className="mt-3 text-sm">{admissionStatus.message}</p>}
             <p className="mt-2 text-xs text-token-secondary">开始后可查看进度和生成中的文件，随时补充要求。</p>
             {starting && <p role="status" className="mt-3 text-sm text-token-secondary">正在开始生成，先核对资料和 OpenDesign 工作区，接单后自动进入进度页。</p>}
             {showKnowledge && <ComposerSheet title="引用知识库" onClose={() => setShowKnowledge(false)}>
@@ -322,7 +362,9 @@ export default function InformationDeliveryPage() {
   );
 }
 
-function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string }) {
+function DeliveryExecution({ runId, storeId, initialDraft, onTransfer }: {
+  runId: string; storeId: string; initialDraft: string; onTransfer: (draft: LocalDraft) => void;
+}) {
   const navigate = useNavigate();
   const [run, setRun] = useState<DesignArtifactRunSummary>();
   const [phase, setPhase] = useState('');
@@ -338,14 +380,21 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
   const [preview, setPreview] = useState<{ path: string; snapshot: string; text: string }>();
   const [fileError, setFileError] = useState('');
   const [fileRevision, setFileRevision] = useState(-1);
-  const [correction, setCorrection] = useState('');
+  const [correction, setCorrection] = useState(initialDraft);
+  const [transferred, setTransferred] = useState(!!initialDraft);
+  const [retryRejected, setRetryRejected] = useState(false);
   const [correctionError, setCorrectionError] = useState('');
   const [sendingCorrection, setSendingCorrection] = useState(false);
   const [sources, setSources] = useState<InformationDeliverySource[]>();
   const [sourceStatus, setSourceStatus] = useState('');
   const afterSeq = useRef(0);
   const previewVersion = useRef(-1);
-  const correctionRequest = useRef<{ text: string; id: string; revision: number }>();
+  const correctionRequest = useRef<CorrectionRequest>();
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const restartKey = useRef<string>();
   const author = useAuthStore(state => state.user?.userId);
   const retrySlot = `map-information-delivery-retry:${author}:${storeId}:${runId}`;
@@ -357,11 +406,11 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
     const fetchState = async () => {
       const result = await getDesignArtifactRun(runId);
       if (controller.signal.aborted) return null;
-      if (!result.success || !result.data.deliveryTemplateId) {
+      if (!result.success || result.data.runId !== runId || !result.data.deliveryTemplateId) {
         setError(result.success ? '这不是信息传递任务' : result.error?.message || '任务不可读');
         return null;
       }
-      setRun(result.data);
+      setRun(current => updateDelivery(current, result.data));
       // A read may restore the retry action. It must never create or bill a new run.
       if (result.data.runId === runId && result.data.retryInstruction && !result.data.deliveryArchive) {
         setRestartBlocked(false);
@@ -423,6 +472,9 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
   const content = preview?.path === selectedFile && preview.snapshot === snapshot ? preview.text : undefined;
   const courseText = course?.snapshot === snapshot ? course.text : undefined;
   const failed = run?.status.toLowerCase() === 'error';
+  const failureCode = run?.runtimeFailure?.code ?? run?.failureCode;
+  const admission = useOpenDesignAdmission(failed && (retryRejected || failureCode === 'workspace_restart_unverified'
+    || failureCode === 'cds_session_lost' || failureCode === 'agent_session_interrupted_by_cds_restart'));
   const cancelled = run?.status.toLowerCase() === 'cancelled';
   const stopped = failed || cancelled;
   const running = !!run && !terminal(run.status);
@@ -434,15 +486,14 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
     if (!running) return;
     let active = true;
     const sync = () => void getDesignArtifactRun(runId).then((result) => {
-      if (!active || !result.success || !result.data.deliveryTemplateId) return;
+      if (!active || !result.success || result.data.runId !== runId || !result.data.deliveryTemplateId) return;
       const latestRevision = result.data.previewRevision ?? -1;
       if (latestRevision > previewVersion.current) {
         previewVersion.current = latestRevision;
         setFileRevision(latestRevision);
       }
       setPhase(result.data.phase);
-      setRun((current) => (current?.deliveryCorrectionRevision ?? 0) > (result.data.deliveryCorrectionRevision ?? 0)
-        ? current : result.data);
+      setRun(current => updateDelivery(current, result.data));
     });
     const timer = window.setInterval(sync, 5000);
     return () => { active = false; window.clearInterval(timer); };
@@ -498,6 +549,16 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
     [courseText, courseDraft]);
   const questions = deliveryQuestions(run?.deliveryPendingBoundaries ?? [], courseQuestions);
   const canCorrect = running && !run.deliveryCorrectionsClosedAt;
+  const localDraft = !canCorrect && !!correction.trim();
+  useEffect(() => {
+    // A timed-out submission may only show up in a later readback.
+    const submitted = correctionRequest.current;
+    if (sendingCorrection || !submitted || !hasReceipt(run, runId, submitted)) return;
+    correctionRequest.current = undefined;
+    setCorrection(value => value.trim() === submitted.text ? '' : value);
+    setCorrectionError('');
+    setTransferred(false);
+  }, [run, runId, sendingCorrection]);
   const questionError = canCorrect && run.deliveryWaitingSince && course?.snapshot === snapshot && course.unavailable
     ? '本轮待答问题读取失败，请重连后核对' : '';
   const answerBoundary = (label: string) => {
@@ -507,21 +568,22 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
   };
   const sendCorrection = async () => {
     const text = correction.trim();
-    if (!text || !run || sendingCorrection) return;
+    if (!text || !run || !canCorrect || sendingCorrection) return;
     if (correctionRequest.current?.text !== text) correctionRequest.current = { text, id: crypto.randomUUID(), revision: run.deliveryCorrectionRevision ?? 0 };
     setSendingCorrection(true);
     setCorrectionError('');
     try {
       const submitted = correctionRequest.current;
       const result = await addInformationDeliveryCorrection(runId, { ...submitted });
-      const acknowledged = (data?: DesignArtifactRunSummary | null) =>
-        data?.runId === runId && data.deliveryCorrections?.some(item => item.id === submitted.id && item.text === text);
-      if (result.success && acknowledged(result.data)) {
-        setRun(result.data);
+      if (!mounted.current) return;
+      if (result.success && hasReceipt(result.data, runId, submitted)) {
+        setRun(current => updateDelivery(current, result.data));
       } else {
         const current = await getDesignArtifactRun(runId);
-        if (current.success && current.data?.runId === runId && current.data.deliveryTemplateId) setRun(current.data);
-        if (!current.success || !acknowledged(current.data)) {
+        if (!mounted.current) return;
+        if (current.success && current.data?.runId === runId && current.data.deliveryTemplateId)
+          setRun(previous => updateDelivery(previous, current.data));
+        if (!current.success || !hasReceipt(current.data, runId, submitted)) {
           if (['DELIVERY_CORRECTION_CONFLICT', 'DELIVERY_CORRECTION_CLOSED', 'DELIVERY_CORRECTION_PENDING']
             .includes(result.error?.code ?? '')) correctionRequest.current = undefined;
           setCorrectionError(result.error?.message || '暂时未收到补答确认，请保留内容并核对。');
@@ -529,7 +591,10 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
         }
       }
       setCorrection(value => value.trim() === text ? '' : value);
+      setTransferred(false);
       correctionRequest.current = undefined;
+    } catch {
+      setCorrectionError('暂时未收到补答确认，请保留内容并核对。');
     } finally {
       setSendingCorrection(false);
     }
@@ -545,11 +610,14 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
         : done || stopped ? '选择文件后预览' : '工作区写出首个文件后即可预览';
   const fileList = files.length ? files : content ? [{ path: 'index.html', mediaType: 'text/html', draft: !done }] : [];
   const [revisionNote, setRevisionNote] = useState('');
+  const revisionPanel = useRef<HTMLDetailsElement>(null);
   const [archived, setArchived] = useState(false);
   const restartingNow = useRef(false);
   const [archiving, setArchiving] = useState(false);
+  // A lost acknowledgement must still be retrievable with the original request ID.
+  const retryUnavailable = admission.blocked && !restartKey.current && !pendingRetry(retrySlot);
   const restart = async (revise = false) => {
-    if (restartingNow.current || archiving || (!revise && restartBlocked)) return;
+    if (restartingNow.current || archiving || sendingCorrection || (!revise && (restartBlocked || retryUnavailable))) return;
     const note = revisionNote.trim();
     const review = revise && note && done && run?.deliveryResultHash && !archived && !run.deliveryArchive
       ? { resultHash: run.deliveryResultHash, correction: note }
@@ -573,18 +641,23 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
       const response = review
         ? await restartDesignArtifactRun(runId, reviewKey, review)
         : await restartDesignArtifactRun(runId, restartKey.current!);
-      const nextId = response.success && confirmedRunId(response.data);
+      if (!mounted.current) return;
+      const nextId = response.success && (!response.data?.restartedFromRunId || response.data.restartedFromRunId === runId)
+        && confirmedRunId(response.data);
       const accepted = nextId && nextId !== runId;
       const code = response.error?.code;
       if (!review && restartKey.current && (accepted || admissionRejected(code))) {
         clearPendingDelivery(retrySlot, restartKey.current);
         restartKey.current = undefined;
       }
-      if (accepted) navigate({ search: `?run=${encodeURIComponent(nextId)}` });
-      else if (!review && code === 'DESIGN_ARTIFACT_NOT_RESTARTABLE') {
+      if (accepted) {
+        if (!review && correction.trim()) onTransfer({ owner: author, store: storeId, destination: nextId, text: correction });
+        navigate({ search: `?run=${encodeURIComponent(nextId)}` });
+      } else if (!review && code === 'DESIGN_ARTIFACT_NOT_RESTARTABLE') {
         setRestartBlocked(true);
       } else if (admissionRejected(code) || code === 'DESIGN_ARTIFACT_RESTART_INPUT_MISSING'
         || code === 'PERMISSION_DENIED' || code === 'DESIGN_ARTIFACT_RESTART_CONFLICT') {
+        if (!review && code === 'RUNTIME_NOT_READY') setRetryRejected(true);
         setRestartError(response.error?.message || '暂时无法开始，请核对任务');
       } else setRestartError('暂时未收到确认。请保留本次内容，重试会沿用同一个请求编号。');
     } catch {
@@ -607,15 +680,33 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
         {run?.resolvedModel && <p className="mb-4 text-xs text-token-secondary">
           {run.resolvedModel}{run.resolvedPlatform ? ` · ${run.resolvedPlatform}` : ''}
         </p>}
+        {localDraft && <section aria-label="待处理的补答" className="mb-4 grid gap-2 rounded-lg bg-token-nested p-3 text-sm">
+          <h3 className="font-medium">{sendingCorrection ? '正在核对补答回执' : '补答草稿 · 未提交或尚未确认'}</h3>
+          <textarea aria-label="补答草稿" readOnly rows={3} value={correction} onFocus={event => event.currentTarget.select()}
+            className="w-full rounded-lg border border-token-subtle bg-transparent p-2" />
+          {correctionError && <p role="alert">{correctionError}</p>}
+          <p className="text-xs text-token-secondary">仅保留在本页，离开或刷新前请复制。请对照已收到的纠正，避免重复提交。</p>
+          {done && !sendingCorrection && !archived && !run?.deliveryArchive && run?.deliveryResultHash && <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" disabled={!!revisionNote.trim() || restarting} onClick={() => {
+              setRevisionNote(correction);
+              setCorrection('');
+              if (revisionPanel.current) revisionPanel.current.open = true;
+              document.getElementById('revise-delivery')?.focus();
+            }}>填入修订意见</Button>
+            <Button variant="secondary" disabled={restarting} onClick={() => setCorrection('')}>舍弃这条草稿</Button>
+          </div>}
+        </section>}
         {failed && run && <div className="mb-4 grid gap-2 text-sm">
           <p role="alert">{runtimeFailureRecoveryMessage(legacySessionLost ? { failureCode: 'cds_session_lost' } : run, 'generate')}</p>
+          {admission.message && <p role="status">当前接单状态 · {admission.message}</p>}
           {!!files.length && <p>已写出的草稿仅供核对，不能作为成品归档。</p>}
           {restartBlocked || !run.retryInstruction?.trim() || run.deliveryArchive ? <>
             <p>当前不能用原资料重试。可先核对任务状态，或返回知识库重新选择资料。</p>
             <Button variant="secondary" onClick={() => setReconnect(v => v + 1)}>重新核对任务</Button>
           </> : <>
-            <p>重试会保留当前记录，使用原资料和作者纠正创建新任务。</p>
-            <Button variant="secondary" disabled={restarting} onClick={() => void restart()}>
+            <p>本次已结束，不会自动重发。重试会用原资料和已收到的纠正创建新任务，可能计费。</p>
+            {localDraft && !sendingCorrection && <p>重试时，草稿会带到新任务，仍需你核对后发送。</p>}
+            <Button variant="secondary" disabled={restarting || sendingCorrection || retryUnavailable} onClick={() => void restart()}>
               {restarting ? '正在重试' : '用原资料和作者纠正重试'}
             </Button>
           </>}
@@ -650,9 +741,13 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
             </ol>
           </section>}
           <label htmlFor="delivery-correction" className="text-sm font-medium">给这次生成补答或纠正</label>
+          {transferred && !!correction && <p className="text-xs text-token-secondary">已带入上次的补答草稿，请核对后再发送。</p>}
           <p className="text-xs text-token-secondary">归档后有权读者能查看补答和纠正全文，请勿填写敏感信息或内部路径。</p>
           <textarea id="delivery-correction" className="rounded-lg border border-token-subtle bg-transparent p-2"
-            value={correction} onChange={(event) => setCorrection(event.currentTarget.value)} maxLength={1000} rows={3} />
+            readOnly={sendingCorrection} value={correction} onChange={(event) => {
+              setTransferred(false);
+              setCorrection(event.currentTarget.value);
+            }} maxLength={1000} rows={3} />
           <Button type="submit" disabled={sendingCorrection || !correction.trim()}>{sendingCorrection ? '正在提交' : '发送纠正'}</Button>
           {correctionError && <p role="alert" className="text-sm">{correctionError}</p>}
         </form>}
@@ -678,14 +773,14 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
           {sources && <DeliverySources sources={sources} />}
         </section>}
         {done && run?.deliveryResultHash && !run.deliveryArchive && !archived && (
-          <details className="mt-4 rounded-lg border border-token-subtle p-3 text-sm">
+          <details ref={revisionPanel} className="mt-4 rounded-lg border border-token-subtle p-3 text-sm">
             <summary className="cursor-pointer py-3 md:py-1 font-medium">有内容需要纠正</summary>
             <label htmlFor="revise-delivery" className="mt-3 block">哪里和原文或你的裁定不一致？</label>
             <textarea id="revise-delivery" className="mt-2 w-full rounded-lg border border-token-subtle bg-transparent p-2"
               disabled={restarting || archiving} rows={3} maxLength={1000} value={revisionNote}
               onChange={event => setRevisionNote(event.currentTarget.value)} />
             <p className="my-2 text-xs text-token-secondary">用原资料、之前的裁定和这条纠正重新生成。原版保留，新版需重新核对后才能归档。归档后有权读者能看到纠正全文。</p>
-            <Button disabled={restarting || archiving || !revisionNote.trim()} variant="secondary" onClick={() => void restart(true)}>
+            <Button disabled={restarting || archiving || localDraft || !revisionNote.trim()} variant="secondary" onClick={() => void restart(true)}>
               {restarting ? '正在创建修订版' : '保留原版并修订'}
             </Button>
             {restartError && <p role="alert">{restartError}</p>}
@@ -693,7 +788,7 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
         )}
         {done && waitingForMedia && run?.deliveryResultHash && <PrepareDeliveryMedia key={JSON.stringify([author, storeId, runId, run.deliveryResultHash])} storeId={storeId} runId={runId}
           resultHash={run.deliveryResultHash} onReady={setMediaUpdate} />}
-        {done && run?.deliveryResultHash && !waitingForMedia && !revisionNote.trim() && (
+        {done && run?.deliveryResultHash && !waitingForMedia && !sendingCorrection && !localDraft && !revisionNote.trim() && (
           <DeliveryArchiveForm key={run.deliveryResultHash} storeId={storeId} run={run}
             fileReady={fileState === 'ready' && Boolean(content)} onArchiving={setArchiving}
             onArchived={() => { setArchived(true); setRevisionNote(''); }} />

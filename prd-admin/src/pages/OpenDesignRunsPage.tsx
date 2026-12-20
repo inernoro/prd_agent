@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUpRight } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/design/Button';
+import { useOpenDesignAdmission } from '@/components/web-hosting/useOpenDesignAdmission';
 import { DESIGN_PHASE_LABELS } from '@/components/web-hosting/siteGenerateProgress';
 import { InformationDeliveryWorkFile } from '@/pages/document-store/writing/InformationDeliveryPage';
 import { useAuthStore } from '@/stores/authStore';
 import {
-  cancelDesignArtifactRun, getDesignRuntimeCapabilities, listOpenDesignRuns, readInformationDeliveryFiles, readOpenDesignRunEvents,
+  cancelDesignArtifactRun, listOpenDesignRuns, readInformationDeliveryFiles, readOpenDesignRunEvents,
   type InformationDeliveryFile, type OpenDesignRun, type OpenDesignRunEvent,
 } from '@/services/real/webPages';
 
@@ -35,7 +36,7 @@ function OpenDesignRuns() {
   const [runs, setRuns] = useState<OpenDesignRun[]>();
   const [selectedRun, setSelectedRun] = useState<OpenDesignRun | null>();
   const [loadError, setLoadError] = useState('');
-  const [service, setService] = useState('正在检查能否接收新任务');
+  const admission = useOpenDesignAdmission(true);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -56,29 +57,6 @@ function OpenDesignRuns() {
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [selectedId, refreshAttempt]);
 
-  useEffect(() => {
-    let active = true;
-    let timer: number;
-    const refresh = async () => {
-      // A probe only covers workspace admission. Keep the selected task's last progress independent.
-      const result = await getDesignRuntimeCapabilities().catch(() => undefined);
-      if (!active) return;
-      const capability = result?.success ? result.data.runtimes.find((runtime) => runtime.id === 'open-design') : undefined;
-      if (!capability) {
-        setService('暂时无法确认能否接收新任务，稍后会自动复查。已有任务请看下方进度。');
-      } else if (capability.configured && capability.healthy && capability.enabled) {
-        setService('可以接收新任务');
-      } else if (capability.reasonCode === 'workspace_startup_busy') {
-        setService('CDS 启动时的工作区清理尚未完成，暂时无法接收新任务或续跑。30 秒后自动复查，已有任务请看下方进度。');
-      } else {
-        setService('工作区检查未通过，暂时无法接收新任务或续跑。已有任务请看下方进度。');
-      }
-      timer = window.setTimeout(() => void refresh(), 30_000);
-    };
-    void refresh();
-    return () => { active = false; window.clearTimeout(timer); };
-  }, []);
-
   const selected = selectedId
     ? runs?.find((run) => run.runId === selectedId) ?? (selectedRun?.runId === selectedId ? selectedRun : undefined)
     : runs?.[0];
@@ -90,7 +68,9 @@ function OpenDesignRuns() {
           <Link to="/web-pages" className="inline-flex items-center gap-1.5 text-sm text-token-secondary hover:underline"><ArrowLeft size={15} />网页托管</Link>
           <h1 className="mt-2 text-2xl font-semibold">OpenDesign 运行</h1>
         </div>
-        <p className="max-w-md text-sm text-token-secondary" role="status">{service}</p>
+        <p className="max-w-md text-sm text-token-secondary" role="status">
+          {admission.message}{(admission.blocked || admission.state === 'unknown') && '已有任务请看下方进度。'}
+        </p>
       </header>
       {loadError && <p role="alert" className="text-sm text-token-secondary">{loadError}{runs && '，下方是上一次读到的状态。'}</p>}
       {!runs && !loadError && <p role="status" className="text-sm text-token-secondary">正在读取任务</p>}

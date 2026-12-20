@@ -5,12 +5,15 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import InformationDeliveryPage from '../InformationDeliveryPage';
+import { getDesignRuntimeCapabilities } from '@/services/real/webPages';
 import { generateSpeech, getSpeechRun } from '@/services/real/mcpSpeech';
 import type { SpeechRun } from '@/services/contracts/mcpSpeech';
 import { assembleInformationDeliveryMedia, addInformationDeliveryCorrection, createDesignArtifactRun, restartDesignArtifactRun, archiveInformationDelivery, findInformationDeliveryRequest } from '@/services/real/webPages';
 
-const session = vi.hoisted(() => ({ speechRevision: 1, shortCourse: false, noDraft: false, fileError: false, courseError: false, staleFiles: false, uploads: false, reserved: false, deliveryWorkspaceRestartedAt: '', failureCode: '', boundaries: [] as string[], questions: [] as string[], hasVideo: true, retryInstruction: '原任务要求' as string | null, status: 'Queued', phase: '等待作者补答', deliveryWaitingSince: '2026-12-17T00:01:00Z' }));
+const session = vi.hoisted(() => ({ deliveryCorrections: [] as { id: string; text: string; revision: number }[],
+  speechRevision: 1, shortCourse: false, noDraft: false, fileError: false, courseError: false, staleFiles: false, uploads: false, reserved: false, deliveryWorkspaceRestartedAt: '', failureCode: '', boundaries: [] as string[], questions: [] as string[], hasVideo: true, retryInstruction: '原任务要求' as string | null, status: 'Queued', phase: '等待作者补答', deliveryWaitingSince: '2026-12-17T00:01:00Z' }));
 vi.mock('@/services/real/webPages', () => ({
+  getDesignRuntimeCapabilities: vi.fn(),
   assembleInformationDeliveryMedia: vi.fn(),
   addInformationDeliveryCorrection: vi.fn(),
   restartDesignArtifactRun: vi.fn(),
@@ -21,10 +24,10 @@ vi.mock('@/services/real/webPages', () => ({
   listInformationDeliveryTemplates: async () => ({ success: true, data: { templates: [{
     id: 'guide', version: 'v1', title: '说明', useWhen: '培训', exampleTitle: '归档', sections: [],
   }] } }),
-  getDesignArtifactRun: async () => session.status === 'Denied'
+  getDesignArtifactRun: async (runId: string) => session.status === 'Denied'
     ? { success: false, error: { code: 'NOT_FOUND', message: '该任务不可读' } }
     : ({ success: true, data: {
-    runId: 'original', deliveryTemplateId: 'team-tutorial', ...session,
+    runId, deliveryTemplateId: 'team-tutorial', ...session,
     deliveryArchive: session.reserved ? { target: 'web-hosting', storeId: 'a', canShareUploads: true } : null,
     uploadedSources: session.uploads ? [{ attachmentId: 'one', fileName: '原文.md', contentHash: 'source' }] : [],
     deliveryPendingBoundaries: session.status === 'Queued' ? session.boundaries : [],
@@ -64,6 +67,7 @@ vi.mock('@/stores/authStore', () => ({ useAuthStore: (pick: (state: object) => u
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 beforeEach(() => {
+  session.deliveryCorrections = [];
   session.boundaries = ['37 人'];
   session.questions = ['恰好 200 条怎么提交？'];
   session.hasVideo = true;
@@ -221,6 +225,143 @@ it('等待补答时直接展示待裁定的问题，作者不必切换文件查�
   expect(container.querySelector('form')?.textContent).toContain('恰好 200 条怎么提交？');
   expect(container.querySelector('iframe')).toBeTruthy();
 });
+const correctionDraft = '恰好 200 条也要分包，每包少于 200 条。';
+async function startCorrection() {
+  await renderTask('Running');
+  const field = container.querySelector<HTMLTextAreaElement>('#delivery-correction')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, correctionDraft);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+const byCaption = (value: string) => Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes(value));
+const capability = (enabled: boolean) => ({ success: true, data: { runtimes: [
+  { id: 'open-design', enabled, configured: enabled, healthy: enabled, reasonCode: enabled ? null : 'workspace_startup_busy' },
+] } }) as never;
+
+it('已中断任务旁显示当前接单状态，状态恢复不能自动重发', async () => {
+  vi.useFakeTimers();
+  try {
+    session.failureCode = 'workspace_restart_unverified';
+    session.deliveryWorkspaceRestartedAt = '2026-12-20T13:07:00Z';
+    const probe = vi.mocked(getDesignRuntimeCapabilities);
+    probe.mockResolvedValueOnce(capability(false)).mockResolvedValueOnce(capability(true));
+    await renderTask('Error');
+    expect(container.textContent).toContain('工作区清理');
+    expect(container.textContent).toContain('不会自动重发');
+    expect(byCaption('用原资料')?.disabled).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_100); });
+    expect(container.textContent).toContain('可以接收新任务');
+    expect(container.textContent).toContain('可能计费');
+    expect(byCaption('用原资料')?.disabled).toBe(false);
+    expect(restartDesignArtifactRun).not.toHaveBeenCalled();
+    expect(createDesignArtifactRun).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
+
+it('任务中断保留正在写的文字，作者主动重试后仍为本地草稿，不擅自代发', async () => {
+  vi.useFakeTimers();
+  try {
+    await startCorrection();
+    session.status = 'Error';
+    await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+    expect(container.querySelector<HTMLTextAreaElement>('[aria-label="补答草稿"]')?.value).toBe(correctionDraft);
+    expect(container.textContent).toContain('未提交');
+    const retry = vi.mocked(restartDesignArtifactRun);
+    retry.mockResolvedValueOnce({ success: true, data: { runId: 'new-task' } } as never);
+    session.status = 'Running';
+    await act(async () => byCaption('用原资料')!.click());
+    expect(retry).toHaveBeenCalledWith('original', expect.any(String));
+    expect(container.querySelector<HTMLTextAreaElement>('#delivery-correction')?.value).toBe(correctionDraft);
+    expect(container.querySelector('a[href*="run=new-task"]')).not.toBeNull();
+    expect(addInformationDeliveryCorrection).not.toHaveBeenCalled();
+    expect(JSON.stringify(sessionStorage)).not.toContain(correctionDraft);
+    expect(JSON.stringify(localStorage)).not.toContain(correctionDraft);
+  } finally { vi.useRealTimers(); }
+});
+
+it.each(['Error', 'Done'])('在途补答不能被清空，晚到的接收回执不能把 %s 变回可补答', async status => {
+  vi.useFakeTimers();
+  try {
+    await startCorrection();
+    let finish!: () => void;
+    vi.mocked(addInformationDeliveryCorrection).mockImplementationOnce((runId, request) => new Promise(resolve => {
+      finish = () => resolve({ success: true, data: { runId, deliveryTemplateId: 'team-tutorial', status: 'Running',
+        deliveryCorrectionRevision: 1, deliveryCorrections: [{ ...request, revision: 1 }] } } as never);
+    }));
+    await act(async () => byCaption('发送纠正')!.click());
+    expect.soft(container.querySelector<HTMLTextAreaElement>('#delivery-correction')?.readOnly).toBe(true);
+    session.hasVideo = false;
+    session.status = status;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+    expect(container.textContent).toContain('正在核对补答回执');
+    expect(byCaption('发送纠正')).toBeUndefined();
+    expect(byCaption('确认归档')).toBeUndefined();
+    if (status === 'Error') expect(byCaption('用原资料')?.disabled).toBe(true);
+    await act(async () => finish());
+    expect(container.textContent).toContain(status === 'Done' ? '生成结果' : '生成未完成');
+    expect(byCaption('发送纠正')).toBeUndefined();
+    expect(container.querySelector('[aria-label="补答草稿"]')).toBeNull();
+    expect(container.querySelector('[aria-label="作者纠正"]')?.textContent).toContain(correctionDraft);
+  } finally { vi.useRealTimers(); }
+});
+
+it.each(['same', 'different-id', 'different-text', 'edited'])('补答超时后的定时读取按编号和原话核销，保留后续编辑 %s', async variant => {
+  vi.useFakeTimers();
+  try {
+    await startCorrection();
+    const send = vi.mocked(addInformationDeliveryCorrection);
+    send.mockResolvedValueOnce({ success: false, error: { code: 'TIMEOUT', message: '提交超时' } } as never);
+    await act(async () => byCaption('发送纠正')!.click());
+    const { id, text } = send.mock.calls[0][1];
+    session.deliveryCorrections = [{ id: variant === 'different-id' ? 'other' : id, revision: 1,
+      text: variant === 'different-text' ? '别的内容' : text }];
+    if (variant === 'edited') {
+      const field = container.querySelector<HTMLTextAreaElement>('#delivery-correction')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, '审核人逐包确认。');
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    }
+    session.status = 'Error';
+    await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+    const draft = container.querySelector<HTMLTextAreaElement>('[aria-label="补答草稿"]');
+    if (variant === 'same') expect(draft).toBeNull();
+    else expect(draft?.value).toBe(variant === 'edited' ? '审核人逐包确认。' : correctionDraft);
+    expect(send).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
+});
+
+it('发送时转入终态，先核对服务回执。未接收的补答不能隐藏或被当成已应用', async () => {
+  await startCorrection();
+  vi.mocked(addInformationDeliveryCorrection).mockResolvedValueOnce({
+    success: false, error: { code: 'DELIVERY_CORRECTION_CLOSED', message: '本轮补答已截止' },
+  } as never);
+  session.status = 'Error';
+  await act(async () => byCaption('发送纠正')!.click());
+  expect(container.textContent).toContain('本轮补答已截止');
+  expect(container.querySelector<HTMLTextAreaElement>('[aria-label="补答草稿"]')?.value).toBe(correctionDraft);
+  expect(container.textContent).not.toContain('已应用，查看修订文件');
+  expect(restartDesignArtifactRun).not.toHaveBeenCalled();
+});
+
+it('正在补答时成品先到，保留文字给作者决定是否用于修订，不能直接归档', async () => {
+  vi.useFakeTimers();
+  try {
+    await startCorrection();
+    session.hasVideo = false;
+    session.status = 'Done';
+    await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+    expect(byCaption('确认归档')).toBeUndefined();
+    expect(container.querySelector<HTMLTextAreaElement>('[aria-label="补答草稿"]')?.value).toBe(correctionDraft);
+    await act(async () => byCaption('填入修订意见')!.click());
+    expect(container.querySelector<HTMLTextAreaElement>('#revise-delivery')?.value).toBe(correctionDraft);
+    expect(container.querySelector('[aria-label="补答草稿"]')).toBeNull();
+    expect(restartDesignArtifactRun).not.toHaveBeenCalled();
+    expect(archiveInformationDelivery).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
+
 it('刷新后仍能看出同一任务发生过恢复，不需重发', async () => {
   session.deliveryWorkspaceRestartedAt = '2026-12-19T00:36:12Z';
   await renderTask('Queued');
@@ -296,6 +437,37 @@ it('原资料重试暂时被拒后只核对状态，不自动发起新任务', a
   expect(find('用原资料')).toBeTruthy();
   expect(retry).toHaveBeenCalledTimes(1);
   expect(container.textContent).toContain('新任务');
+});
+
+it('重试回执指向另一份原稿时不跳转，不带出本页草稿，不丢原请求编号', async () => {
+  await renderTask('Error');
+  const retry = vi.mocked(restartDesignArtifactRun);
+  retry.mockResolvedValueOnce({ success: true, data: { runId: 'wrong', restartedFromRunId: 'elsewhere' } } as never);
+  await act(async () => byCaption('用原资料')!.click());
+  expect(container.querySelector('a[href*="run=original"]')).not.toBeNull();
+  expect(sessionStorage.getItem('map-information-delivery-retry:author:a:original')).toBe(retry.mock.calls[0][1]);
+  expect(container.textContent).toContain('未收到确认');
+});
+
+it('已经回知识库后旧任务的重试回执不抢走当前页面，原请求编号可回查', async () => {
+  session.status = 'Error';
+  await act(async () => root.render(<MemoryRouter initialEntries={['/store/a?run=original']}>
+    <Routes>
+      <Route path="/store/:storeId" element={<InformationDeliveryPage />} />
+      <Route path="*" element={<div>已回到知识库</div>} />
+    </Routes>
+  </MemoryRouter>));
+  let finish!: () => void;
+  const retry = vi.mocked(restartDesignArtifactRun);
+  retry.mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ success: true, data: { runId: 'retry', restartedFromRunId: 'original' } } as never);
+  }));
+  await act(async () => byCaption('用原资料')!.click());
+  await act(async () => Array.from(container.querySelectorAll('a')).find(a => a.textContent === '返回知识库')!.click());
+  expect(container.textContent).toBe('已回到知识库');
+  await act(async () => finish());
+  expect(container.textContent).toBe('已回到知识库');
+  expect(sessionStorage.getItem('map-information-delivery-retry:author:a:original')).toBe(retry.mock.calls[0][1]);
 });
 
 it('节点明确拒绝后重试使用新请求，网络结果未知时保持原编号', async () => {
@@ -481,6 +653,10 @@ it('核对工作区时不重复提交，未接单时明确说明未创建任务�
   expect(container.textContent).toContain('未创建任务');
   expect(container.textContent).toContain('资料已保留');
   expect(container.textContent).toContain('OpenDesign 运行');
+  const statusLink = container.querySelector<HTMLAnchorElement>('a[href="/web-pages/opendesign"]')!;
+  expect(statusLink.target).toBe('_blank');
+  expect(statusLink.rel).toContain('noopener');
+  expect(getDesignRuntimeCapabilities).toHaveBeenCalledTimes(1);
   expect(start.disabled).toBe(false);
   expect(prompt.value).toBe('保留处理时限与例外。');
   expect(prompt.matches(':disabled')).toBe(false);
