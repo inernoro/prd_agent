@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.21"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.22"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -5132,7 +5132,7 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
         request_headers = {**control_headers, **identity_headers, **(headers or {})}
         # 不自动重发写请求，包括发起交接检查和领取控制权。
         if method == "GET" and body is None:
-            handoff = args.design_action in ("control", "feedback", "feedback-assignees", "inbox")
+            handoff = args.design_action in ("archive", "control", "feedback", "feedback-assignees", "inbox")
             status, result, response_headers = _design_read(base + endpoint, 60, request_headers, handoff=handoff)
             if _missing_design_response(status, result, response_headers):
                 die("读取时连续收到空白 HTTP 400，未收到 CDS 回执。请稍后用原授权重试。", code=3,
@@ -5291,6 +5291,18 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
                         or any(reply.get("revision") == args.version for reply in row.get("replies", []))
                         or any(attachment.get("version") == args.version for attachment in row.get("attachments", []))]
         ok({"projectId": project, "designId": args.id, "items": feedback})
+
+    if action == "archive":
+        query = {"view": "archive", "designId": args.id, "version": args.version}
+        if args.screen_id:
+            query["screenId"] = args.screen_id
+        result = request("GET", "?" + urllib.parse.urlencode(query))
+        if (result.get("projectId") != project or result.get("designId") != args.id
+                or result.get("version") != args.version or result.get("readOnly") is not True
+                or not isinstance(result.get("screens"), list)
+                or (args.screen_id and (result.get("screen") or {}).get("id") != args.screen_id)):
+            die("设计延续档案与指定项目、稿件、版本或画面不一致，请重新回读")
+        ok(result)
 
     if action == "control":
         result = request("GET", "?" + urllib.parse.urlencode({"view": "control", **({"designId": args.id} if args.id else {})}))
@@ -6466,7 +6478,7 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--bg", choices=("dots", "solid"), default="dots", help="PNG 导出背景")
 
     framework = sub.add_parser("framework", help="项目设计框架").add_subparsers(dest="design_action", required=True)
-    for routes, actions in ((design, ("records", "record-append", "intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method", "answer", "judge", "return-question", "reask", "versus", "question", "turn-start", "turn-finish", "turn-assign", "control", "control-accept", "control-beat", "control-extend", "control-give", "control-finish", "control-reclaim")),
+    for routes, actions in ((design, ("archive", "records", "record-append", "intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method", "answer", "judge", "return-question", "reask", "versus", "question", "turn-start", "turn-finish", "turn-assign", "control", "control-accept", "control-beat", "control-extend", "control-give", "control-finish", "control-reclaim")),
                             (framework, ("show", "list", "publish", "import"))):
         for action in actions:
             parser = routes.add_parser(action, help="发布项目框架版本" if action == "publish" and routes is framework else None)
@@ -6496,7 +6508,9 @@ def _register_design_parser(sub: Any) -> None:
                 parser.add_argument("--topic", help="只读指定事件及其直接关联")
             if action == "record-append":
                 parser.add_argument("--file", required=True, help="事实与直接引用的 JSON 文件。提议和回复可用 itemIds 关联本目标的验收项，责任与结果由 CDS 回读")
-            if action in ("handoff", "delivery"):
+            if action == "archive":
+                parser.add_argument("--screen-id", help="查看单个画面的保留项、同页取舍、问题和证据")
+            if action in ("handoff", "delivery", "archive"):
                 parser.add_argument("--version", required=True, type=int, help="已发布的稿件版本")
             if action == "delivery":
                 parser.add_argument("--file", help="按固定交付索引回读当版的包内文本路径")

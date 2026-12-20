@@ -130,6 +130,25 @@ describe('稿件控制权', () => {
     expect((await get('impl', '/intake')).body.permissions.write).toBe(false);
   });
 
+  it('两种智能体都能按原稿版本回查档案，只读操作不改变接手人，缺版、错画面与跨项目失败', async () => {
+    const path = '?view=archive&designId=' + design;
+    expect((await get('impl')).body.continuation.archiveAvailable).toBe(true);
+    for (const actor of ['impl', 'design']) {
+      const index = await get(actor, path + '&version=1');
+      expect(index.body).toMatchObject({ projectId, designId: design, version: 1, latestVersion: 1,
+        screens: [{ id: 'home', bound: true, status: '待核对' }], readOnly: true, signed: false });
+      expect(index.body).not.toHaveProperty('screen');
+      expect(index.body).not.toHaveProperty('runs');
+      const detail = await get(actor, path + '&version=1&screenId=home');
+      expect(detail.body.screen.checks[0]).toMatchObject({ id: 'A-01', text: '首页打开' });
+    }
+    for (const query of ['', '&version=-1', '&version=1&screenId=wrong', '&version=2']) {
+      expect((await get('impl', path + query)).status).toBeGreaterThanOrEqual(400);
+    }
+    expect((await get('design', path + '&version=1', 'other')).status).toBeGreaterThanOrEqual(400);
+    expect((await get('impl')).body.continuation.action).toBe('unassigned');
+  });
+
   it('接手人目录只标记本项目真实写入动静，智能体可以交给真人', async () => {
     const writeAt = new Date(now).toISOString();
     const author = { id: actors.impl.id, label: '实现智能体', kind: 'impl-agent' as const };
