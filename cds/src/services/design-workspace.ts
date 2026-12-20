@@ -4363,8 +4363,8 @@ export class DesignWorkspaceService {
         const stillReferenced = [...state.designs.values()].some(
           entry =>
             !entry.scope &&
-            entry.groupOverride === undefined &&
-            entry.versions.at(-1)?.group?.trim() === folderName,
+            entry.groupOverride !== null &&
+            (entry.groupOverride ?? entry.versions.at(-1)?.group)?.trim() === folderName,
         );
         if (stillReferenced) {
           conflict(`文件夹名称「${folderName}」已被重命名后的「${mapped}」历史稿件占用，请先使用其他名称`);
@@ -4493,8 +4493,8 @@ export class DesignWorkspaceService {
           d =>
             d.id !== id &&
             !d.scope &&
-            d.groupOverride === undefined &&
-            d.versions.at(-1)?.group?.trim() === targetGroup,
+            d.groupOverride !== null &&
+            (d.groupOverride ?? d.versions.at(-1)?.group)?.trim() === targetGroup,
         );
         if (stillReferenced) {
           conflict(`文件夹名称「${targetGroup}」已被重命名后的「${mapped}」历史稿件占用，请移入「${mapped}」或换用其他目录`);

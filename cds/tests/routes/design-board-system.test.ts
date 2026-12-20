@@ -2849,6 +2849,16 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         },
       });
     });
+    mockMapApp.get('/api/open/web-pages/pages/:siteId', (req, res) => {
+      res.json({
+        success: true,
+        data: {
+          siteId: req.params.siteId,
+          title: 'MAP 托管 · 智能客服工作台原型',
+          url: '/local-assets/sites/site-proto-01/index.html',
+        },
+      });
+    });
     mockMapApp.get('/api/open/web-pages/pages/:siteId/content', (req, res) => {
       if (req.params.siteId === 'site-empty-broken') {
         res.json({ success: true, data: { siteId: 'site-empty-broken', html: '   ' } });
@@ -2884,6 +2894,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
           siteId: 'share-site-a',
           title: '扫码入库首屏',
           contentType: 'text/html',
+          siteUrl: '/local-assets/sites/share-site-a/index.html',
           html: '<!doctype html><html><head><meta name="viewport" content="width=390"></head><body><main>MAP_SHARE_LINK_IMPORTED_HTML</main></body></html>',
         },
       });
@@ -2932,6 +2943,28 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       expect(importedOpenJson.board.frames).toHaveLength(5);
       expect(importedOpenJson.board.frames[0].x).toBe(188);
       expect(importedOpenJson.board.frames[4].html).toContain('MAP_HOSTED_OPEN_API_HTML');
+      expect(importedOpenJson.board.frames[4].html).toContain(
+        `<base href="${mockMapOrigin}/local-assets/sites/site-proto-01/index.html">`,
+      );
+
+      // Retrying the exact same requestId replays idempotently without adding duplicate frames
+      const retryOpenRes = await fetch(`${api}/boards/map-import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requestId: 'req-map-import-open-1',
+          action: 'import-pages',
+          mapOrigin: mockMapOrigin,
+          apiKey: secretMapKey,
+          siteIds: ['site-proto-01'],
+          titlesById: { 'site-proto-01': 'MAP 托管 · 智能客服工作台原型' },
+          boardId: adminBoard.id,
+        }),
+      });
+      expect(retryOpenRes.status).toBe(200);
+      const retryOpenJson = await retryOpenRes.json();
+      expect(retryOpenJson.reused).toBe(true);
+      expect(retryOpenJson.board.frames).toHaveLength(5);
 
       // 6c. Import via MAP /s/wp/<token> share link with password
       const importShareRes = await fetch(`${api}/boards/map-import`, {
@@ -2949,6 +2982,9 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       const importedShareJson = await importShareRes.json();
       expect(importedShareJson.board.frames).toHaveLength(6);
       expect(importedShareJson.board.frames[5].html).toContain('MAP_SHARE_LINK_IMPORTED_HTML');
+      expect(importedShareJson.board.frames[5].html).toContain(
+        `<base href="${mockMapOrigin}/local-assets/sites/share-site-a/index.html">`,
+      );
 
       // 6d. Failure & field-level whitespace diagnostic case (site-empty-broken returns whitespace-only html)
       const brokenRes = await fetch(`${api}/boards/map-import`, {
@@ -2984,9 +3020,9 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       expect((brokenAudit!.details as Record<string, any>)?.localDecision).toBe('missing_html_content');
       expect((brokenAudit!.details as Record<string, any>)?.fieldDiagnostics?.['data.html']?.state).toBe('whitespace');
 
-      const successAudit = auditRecords.find(r => r.operationId === 'req-map-import-open-1');
+      const successAudit = auditRecords.find(r => r.requestId === 'req-map-import-open-1:1');
       expect(successAudit).toBeDefined();
-      expect(successAudit!.requestId).toBe('req-map-import-open-1:1');
+      expect(successAudit!.operationId).toBe('req-map-import-open-1');
       expect(successAudit!.severity).toBe('info');
       expect((successAudit!.details as Record<string, any>)?.localDecision).toBe('success');
       expect((successAudit!.details as Record<string, any>)?.fieldDiagnostics?.['data.html']?.state).toBe('valid');
@@ -3004,10 +3040,12 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         }),
       ).rejects.toMatchObject({ status: 503, code: 'map_audit_unavailable' });
 
-      // 7b. Mapped IPv6 hex (::ffff:7f00:1), NAT64, and 6to4 private addresses are strictly blocked
+      // 7b. Mapped IPv6 hex (::ffff:7f00:1), NAT64 well-known & RFC 8215 local-use 64:ff9b:1::/48, and 6to4 private addresses are strictly blocked
       expect(isPrivateOrReservedIp('::ffff:7f00:1')).toBe(true);
       expect(isPrivateOrReservedIp('[::ffff:0a00:1]')).toBe(true);
       expect(isPrivateOrReservedIp('64:ff9b::7f00:1')).toBe(true);
+      expect(isPrivateOrReservedIp('64:ff9b:1::5db8:d822')).toBe(true);
+      expect(isPrivateOrReservedIp('64:ff9b::5db8:d822')).toBe(false);
       expect(isPrivateOrReservedIp('2002:7f00:1::')).toBe(true);
       expect(isPrivateOrReservedIp('93.184.216.34')).toBe(false);
 
@@ -3078,6 +3116,17 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       ).board;
       expect(boundBoard.ownerId).toBe(inernoroSteward.id);
       expect(canActorMutateBoard(boundBoard, boundAgentLaterActor)).toBe(true);
+      expect(canActorManageBoardOwnership(boundBoard, boundAgentLaterActor)).toBe(false);
+      await expect(
+        boardService.remove(projectId, boundAgentLaterActor, boundBoard.id),
+      ).rejects.toMatchObject({ status: 403, code: 'board_owner_required' });
+      const transferredBoundBoard = (
+        await boardService.update(projectId, inernoroSteward, boundBoard.id, {
+          ownerId: adminSteward.id,
+          ownerLabel: adminSteward.label,
+        })
+      ).board;
+      expect(canActorMutateBoard(transferredBoundBoard, boundAgentLaterActor)).toBe(false);
 
       const regularMember: DesignActor = {
         id: 'human:regular-peer',

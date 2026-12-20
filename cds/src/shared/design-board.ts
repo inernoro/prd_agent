@@ -213,8 +213,7 @@ export function isBoardOwnedByActor(
   if (assignedOwner) {
     return Boolean(
       (cleanActor && assignedOwner === cleanActor) ||
-        (cleanOwnerUser && assignedOwner === cleanOwnerUser) ||
-        (cleanActor && board.author.kind === 'agent' && board.author.id === cleanActor),
+        (cleanOwnerUser && assignedOwner === cleanOwnerUser),
     );
   }
   return Boolean(
@@ -265,10 +264,18 @@ export function canActorMutateBoard(
     DesignBoardEntry,
     'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
-  actor: { id?: string; ownerUserId?: string; steward?: boolean; permissions?: readonly string[] },
+  actor: { id?: string; ownerUserId?: string; kind?: 'human' | 'agent'; steward?: boolean; permissions?: readonly string[] },
 ): boolean {
   if (!actor?.permissions?.includes('read')) return false;
   if (isBoardOwnedByActor(board, actor.id, actor.ownerUserId)) return true;
+  if (
+    actor.id &&
+    board.author.kind === 'agent' &&
+    board.author.id === actor.id.trim() &&
+    (!actor.ownerUserId || !board.ownerId || board.ownerId === actor.ownerUserId.trim())
+  ) {
+    return true;
+  }
   if (isHumanIsolatedPersonalBoard(board)) return false;
   return (
     effectiveBoardVisibility(board) === 'team' ||

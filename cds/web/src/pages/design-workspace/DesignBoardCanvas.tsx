@@ -3618,10 +3618,10 @@ export function DesignBoardCanvas({
     setMapBusy(true);
     setMapIssue('');
     try {
-      const titlesById = Object.fromEntries(
-        mapPages
-          .filter(p => mapSelectedIds.includes(p.siteId))
-          .map(p => [p.siteId, p.title]),
+      const selectedPages = mapPages.filter(p => mapSelectedIds.includes(p.siteId));
+      const titlesById = Object.fromEntries(selectedPages.map(p => [p.siteId, p.title]));
+      const urlsById = Object.fromEntries(
+        selectedPages.filter(p => typeof p.url === 'string' && p.url.trim()).map(p => [p.siteId, p.url!]),
       );
       const res = await onImportFromMap({
         action: 'import-pages',
@@ -3629,6 +3629,7 @@ export function DesignBoardCanvas({
         apiKey: mapAccessKey.trim(),
         siteIds: mapSelectedIds,
         titlesById,
+        ...(Object.keys(urlsById).length ? { urlsById } : {}),
         boardId: activeBoard.id,
       });
       const updated = res?.board as DesignBoardEntry | undefined;

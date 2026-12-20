@@ -1627,8 +1627,19 @@ export class DesignBoardService {
             ? undefined
             : current.teamLabel;
 
+      const ownerReassignedByHuman =
+        canManageOwnership &&
+        actor.kind === 'human' &&
+        body.ownerId !== undefined &&
+        ownerId !== current.ownerId;
+      const nextAuthor =
+        ownerReassignedByHuman && current.author.kind === 'agent' && ownerId
+          ? { id: ownerId, label: ownerLabel ?? ownerId, kind: 'human' as const }
+          : current.author;
+
       const updated: DesignBoardEntry = {
         ...current,
+        author: nextAuthor,
         title,
         ...(scope ? { scope } : { scope: undefined }),
         ...(group ? { group } : { group: undefined }),
@@ -2567,20 +2578,36 @@ export class DesignBoardService {
     const cleanFrom = fromGroup.trim();
     const cleanTo = toGroup && toGroup.trim() && toGroup.trim() !== '未分组' ? toGroup.trim() : null;
     if (!cleanFrom || cleanFrom === cleanTo) return 0;
-    const knownDesigns = this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : [];
     const state = await this.load(projectId);
-    const targets = [...state.boards.values()].filter(board => {
-      if ((board.group ?? '') !== cleanFrom) return false;
-      const eff = knownDesigns.length ? attachBoardDesignReferences([board], knownDesigns)[0] : board;
-      return canActorMutateBoard(eff, actor);
-    });
+    const targetIds = [...state.boards.values()]
+      .filter(board => (board.group ?? '') === cleanFrom)
+      .map(board => board.id);
     let moved = 0;
-    for (const target of targets) {
-      await this.update(projectId, actor, target.id, {
-        group: cleanTo,
-        ...(cleanTo ? { scope: null } : {}),
-      });
-      moved += 1;
+    for (const targetId of targetIds) {
+      const receipt = await this.mutate(
+        projectId,
+        actor,
+        undefined,
+        { boardId: targetId, fromGroup: cleanFrom, toGroup: cleanTo },
+        (curState, now) => {
+          const cur = curState.boards.get(targetId);
+          if (!cur || (cur.group ?? '') !== cleanFrom) {
+            return { result: { type: 'board.update' as const, boardId: targetId, frameCount: 0 } };
+          }
+          const updated: DesignBoardEntry = {
+            ...cur,
+            ...(cleanTo ? { group: cleanTo, scope: undefined } : { group: undefined }),
+            updatedAt: now,
+            revision: (cur.revision ?? 1) + 1,
+          };
+          curState.boards.set(targetId, updated);
+          return {
+            result: { type: 'board.update' as const, boardId: updated.id, frameCount: 1 },
+            board: updated,
+          };
+        },
+      );
+      moved += receipt.result.frameCount ?? 0;
     }
     return moved;
   }

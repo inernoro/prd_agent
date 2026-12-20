@@ -242,8 +242,18 @@ export function isPrivateOrReservedIp(ip: string): boolean {
     if (isAllZeroPrefix10 && ((v6[10] === 0xff && v6[11] === 0xff) || (v6[10] === 0 && v6[11] === 0))) {
       return isPrivateOrReservedIpv4Octets(v6[12]!, v6[13]!, v6[14]!, v6[15]!);
     }
-    // NAT64 64:ff9b::/96 and 64:ff9b:1::/48
-    if (v6[0] === 0x00 && v6[1] === 0x64 && v6[2] === 0xff && v6[3] === 0x9b) {
+    // NAT64 local-use translation prefix 64:ff9b:1::/48 (RFC 8215) is always private/local
+    if (v6[0] === 0x00 && v6[1] === 0x64 && v6[2] === 0xff && v6[3] === 0x9b && v6[4] === 0x00 && v6[5] === 0x01) {
+      return true;
+    }
+    // NAT64 well-known prefix 64:ff9b::/96 (RFC 6052) embeds IPv4 in the final 32 bits
+    if (
+      v6[0] === 0x00 &&
+      v6[1] === 0x64 &&
+      v6[2] === 0xff &&
+      v6[3] === 0x9b &&
+      v6.subarray(4, 12).every(b => b === 0)
+    ) {
       return isPrivateOrReservedIpv4Octets(v6[12]!, v6[13]!, v6[14]!, v6[15]!);
     }
     // 6to4 2002::/16 embeds IPv4 in bytes 2..5
@@ -540,7 +550,45 @@ function requestPinnedGet(params: {
   });
 }
 
+function injectBaseHrefForHtml(html: string, rawSiteUrl: unknown, originUrl: URL): string {
+  if (/<base\b/i.test(html)) return html;
+  const candidate = typeof rawSiteUrl === 'string' ? rawSiteUrl.trim() : '';
+  if (!candidate) return html;
+  let resolved: URL;
+  try {
+    resolved = new URL(candidate, originUrl);
+  } catch {
+    return html;
+  }
+  if (resolved.protocol !== 'https:' && !(resolved.protocol === 'http:' && originUrl.protocol === 'http:')) {
+    return html;
+  }
+  resolved.username = '';
+  resolved.password = '';
+  resolved.search = '';
+  resolved.hash = '';
+  const safeHref = resolved.href
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  const baseTag = `<base href="${safeHref}">`;
+  const headMatch = html.match(/<head\b[^>]*>/i);
+  if (headMatch && headMatch.index !== undefined) {
+    const insertAt = headMatch.index + headMatch[0].length;
+    return `${html.slice(0, insertAt)}${baseTag}${html.slice(insertAt)}`;
+  }
+  const htmlMatch = html.match(/<html\b[^>]*>/i);
+  if (htmlMatch && htmlMatch.index !== undefined) {
+    const insertAt = htmlMatch.index + htmlMatch[0].length;
+    return `${html.slice(0, insertAt)}<head>${baseTag}</head>${html.slice(insertAt)}`;
+  }
+  return `<head>${baseTag}</head>${html}`;
+}
+
 export class DesignBoardMapImportService {
+  private readonly recentReceipts = new Map<string, { fingerprint: string; response: Record<string, unknown> }>();
+
   constructor(
     private readonly deps: {
       auditSink?: ServerEventLogSink | null;
@@ -984,6 +1032,30 @@ export class DesignBoardMapImportService {
 
     if (action === 'import-pages' || action === 'import-share') {
       this.requirePersistentAuditSink();
+      const explicitReqId = typeof body.requestId === 'string' && body.requestId.trim() ? body.requestId.trim().slice(0, 80) : '';
+      const idempotencyKey = explicitReqId ? `${projectId}:${actor.id}:${explicitReqId}` : '';
+      const payloadFingerprint = explicitReqId
+        ? createHash('sha256')
+            .update(
+              JSON.stringify({
+                action,
+                boardId: body.boardId ?? null,
+                mapOrigin: body.mapOrigin ?? null,
+                shareUrl: body.shareUrl ?? body.shareToken ?? null,
+                siteIds: body.siteIds ?? null,
+              }),
+            )
+            .digest('hex')
+        : '';
+      if (idempotencyKey) {
+        const cached = this.recentReceipts.get(idempotencyKey);
+        if (cached) {
+          if (cached.fingerprint !== payloadFingerprint) {
+            rejectPlanning(409, 'board_request_conflict', '同一 requestId 不能用于不同的 MAP 导入请求参数');
+          }
+          return { ...structuredClone(cached.response), reused: true };
+        }
+      }
       const targetBoardId = typeof body.boardId === 'string' && body.boardId.trim() ? body.boardId.trim() : '';
       const precheckedBoard = targetBoardId ? await boardService.get(projectId, actor, targetBoardId) : undefined;
       const frames: ImportedMapFrameDraft[] = [];
@@ -1012,6 +1084,10 @@ export class DesignBoardMapImportService {
           body.titlesById && typeof body.titlesById === 'object' && !Array.isArray(body.titlesById)
             ? (body.titlesById as Record<string, unknown>)
             : {};
+        const urlsById =
+          body.urlsById && typeof body.urlsById === 'object' && !Array.isArray(body.urlsById)
+            ? (body.urlsById as Record<string, unknown>)
+            : {};
 
         for (const [idx, siteId] of siteIds.entries()) {
           const contentUrl = new URL(`/api/open/web-pages/pages/${encodeURIComponent(siteId)}/content`, originUrl);
@@ -1035,12 +1111,42 @@ export class DesignBoardMapImportService {
               };
             },
           });
-          const html = String(res.dataObj!.html);
+          let resolvedSiteUrl: unknown = res.dataObj?.siteUrl ?? res.dataObj?.url ?? urlsById[siteId];
+          if (!resolvedSiteUrl) {
+            const detailUrl = new URL(`/api/open/web-pages/pages/${encodeURIComponent(siteId)}`, originUrl);
+            detailUrl.searchParams.set('limit', '1');
+            try {
+              const metaRes = await this.callMapJson({
+                projectId,
+                businessRequestId,
+                operation: 'inspect-page-url',
+                attempt: ++attemptSeq,
+                url: detailUrl.toString(),
+                pinnedAddress,
+                headers: { Authorization: `Bearer ${apiKey}` },
+                secrets: [apiKey],
+                diagnose: (_env, data) => {
+                  const urlDiag = diagnoseStringField(data, 'url');
+                  const siteUrlDiag = diagnoseStringField(data, 'siteUrl');
+                  const ok = urlDiag.state === 'valid' || siteUrlDiag.state === 'valid';
+                  return {
+                    fields: { 'data.url': urlDiag, 'data.siteUrl': siteUrlDiag },
+                    localDecision: ok ? 'success' : 'missing_site_url',
+                  };
+                },
+              });
+              resolvedSiteUrl = metaRes.dataObj?.siteUrl ?? metaRes.dataObj?.url;
+            } catch {
+              /* optional siteUrl enrichment — proceed with raw html if detail endpoint is unimplemented */
+            }
+          }
+          const rawHtml = String(res.dataObj!.html);
+          if (SECRET_LEAK_PATTERN.test(rawHtml)) {
+            rejectPlanning(422, 'board_secret_detected', '托管网页源码中检测到疑似敏感密钥，已阻止写入画板');
+          }
+          const html = injectBaseHrefForHtml(rawHtml, resolvedSiteUrl, originUrl);
           if (Buffer.byteLength(html, 'utf8') > MAX_IMPORT_HTML_BYTES) {
             rejectPlanning(413, 'map_html_too_large', `站点 ${siteId} 的 HTML 体积超过 512 KiB 上限，请精简后再导入`);
-          }
-          if (SECRET_LEAK_PATTERN.test(html)) {
-            rejectPlanning(422, 'board_secret_detected', '托管网页源码中检测到疑似敏感密钥，已阻止写入画板');
           }
           const inferred = inferViewportFromHtml(html);
           const preferredTitle =
@@ -1136,12 +1242,13 @@ export class DesignBoardMapImportService {
               };
             },
           });
-          const html = String(res.dataObj!.html);
+          const rawHtml = String(res.dataObj!.html);
+          if (SECRET_LEAK_PATTERN.test(rawHtml)) {
+            rejectPlanning(422, 'board_secret_detected', '分享网页源码中检测到疑似敏感密钥，已阻止写入画板');
+          }
+          const html = injectBaseHrefForHtml(rawHtml, res.dataObj?.siteUrl ?? res.dataObj?.url, originUrl);
           if (Buffer.byteLength(html, 'utf8') > MAX_IMPORT_HTML_BYTES) {
             rejectPlanning(413, 'map_html_too_large', '分享网页 HTML 体积超过 512 KiB 上限，请精简后再导入');
-          }
-          if (SECRET_LEAK_PATTERN.test(html)) {
-            rejectPlanning(422, 'board_secret_detected', '分享网页源码中检测到疑似敏感密钥，已阻止写入画板');
           }
           const inferred = inferViewportFromHtml(html);
           const serverTitle = typeof res.dataObj?.title === 'string' ? res.dataObj.title.trim() : '';
@@ -1213,12 +1320,23 @@ export class DesignBoardMapImportService {
         updatedBoard = saved.board;
       }
 
-      return {
+      const responsePayload: Record<string, unknown> = {
         projectId,
         importedCount: frames.length,
         frames,
         ...(updatedBoard ? { board: updatedBoard } : {}),
       };
+      if (idempotencyKey) {
+        if (this.recentReceipts.size >= 200) {
+          const oldest = this.recentReceipts.keys().next().value;
+          if (oldest) this.recentReceipts.delete(oldest);
+        }
+        this.recentReceipts.set(idempotencyKey, {
+          fingerprint: payloadFingerprint,
+          response: structuredClone(responsePayload),
+        });
+      }
+      return responsePayload;
     }
 
     return rejectPlanning(400, 'invalid_map_import_action', '未知的 MAP 网页托管导入操作');
