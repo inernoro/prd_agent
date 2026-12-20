@@ -50,9 +50,8 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
         finally { await Task.WhenAll(running); }
     }
 
-    private async Task<bool> TryStartAsync(string scope, List<Task> running, CancellationToken ct)
+    internal static FilterDefinition<EmergenceLiveRoom> Ready(string scope, DateTime now)
     {
-        var now = DateTime.UtcNow;
         var stale = now - EmergenceLiveRoom.Lease;
         var interrupted = F.Lt(r => r.Execution!.Heartbeat, stale) |
             (F.Eq(r => r.Execution!.Saving, true) & F.Lt(r => r.Execution!.Heartbeat, now - SaveRetry));
@@ -61,8 +60,14 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
         var audience = F.Eq(r => r.Audience, true) & (interrupted | F.Eq(r => r.TakeFirst, true) |
             (F.Ne(r => r.GroupReadyAt, null) & F.Lte(r => r.GroupReadyAt, now)) |
             F.ElemMatch(r => r.GroupRuns, run => run.Heartbeat < stale));
-        var room = await LivePreviewAccess.Rooms(db).Find(LivePreviewAccess.Active(scope) &
-                F.Eq(r => r.HasWork, true) & (legacy | audience))
+        return LivePreviewAccess.Active(scope) & F.Eq(r => r.HasWork, true) & (legacy | audience);
+    }
+
+    private async Task<bool> TryStartAsync(string scope, List<Task> running, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        var stale = now - EmergenceLiveRoom.Lease;
+        var room = await LivePreviewAccess.Rooms(db).Find(Ready(scope, now))
             .SortByDescending(r => r.TakeFirst).ThenBy(r => r.UpdatedAt).FirstOrDefaultAsync(ct);
         if (room == null) return false;
         var version = room.Version;
@@ -125,7 +130,12 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
             var answer = await ReadAnswerAsync(gateway.StreamAsync(request, timeout.Token), job, async phase =>
             {
                 if (room.Audience && job.Step == "classify")
-                    return await GroupProgressAsync(scope, job, phase, timeout.Token);
+                {
+                    if (scope != LivePreviewAccess.Scope) return false;
+                    var (filter, update) = GroupProgress(scope, job, phase, DateTime.UtcNow);
+                    return (await LivePreviewAccess.Rooms(db).UpdateOneAsync(filter, update,
+                        cancellationToken: timeout.Token)).MatchedCount == 1;
+                }
                 var refreshed = await UpdateAsync(scope, job, latest =>
                 {
                     var run = latest.Execution!;
@@ -153,10 +163,9 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
     }
 
     // 批次进度只更新自己的租约和阶段，避免并发流反复读取、重写数百条发言。
-    private async Task<bool> GroupProgressAsync(string scope, LiveWork job, string phase, CancellationToken ct)
+    internal static (FilterDefinition<EmergenceLiveRoom> Filter, UpdateDefinition<EmergenceLiveRoom> Update)
+        GroupProgress(string scope, LiveWork job, string phase, DateTime now)
     {
-        if (scope != LivePreviewAccess.Scope) return false;
-        var now = DateTime.UtcNow;
         var stale = now - EmergenceLiveRoom.Lease;
         var filter = LivePreviewAccess.Active(scope) & F.Eq(r => r.Id, job.Id) & F.Eq(r => r.Audience, true) &
             F.ElemMatch(r => r.GroupRuns, run => run.RequestId == job.RequestId && run.Heartbeat >= stale);
@@ -164,7 +173,7 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
             .Set(r => r.GroupRuns.FirstMatchingElement().Heartbeat, now)
             .Set(r => r.GroupRuns.FirstMatchingElement().Phase, phase)
             .Inc(r => r.Version, 1L).Inc(r => r.Revision, 1L);
-        return (await LivePreviewAccess.Rooms(db).UpdateOneAsync(filter, update, cancellationToken: ct)).MatchedCount == 1;
+        return (filter, update);
     }
 
     private async Task<bool> StoreAsync(string scope, EmergenceLiveRoom room, long version, CancellationToken ct) =>

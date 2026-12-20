@@ -1,6 +1,7 @@
 using System.Text.Json;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
 using PrdAgent.Api.Services.Emergence;
 using PrdAgent.Core.Models;
 using Xunit;
@@ -83,6 +84,46 @@ public sealed class AudienceLiveTests
     {
         groups = new[] { new { title = topic, indices = Enumerable.Range(1, job.Ideas.Count) } }
     });
+
+    [Fact]
+    public void MongoPollKeepsTheOldRoomLimitOffTheAudienceBranchAndRenewsOnlyItsOwnBatch()
+    {
+        var now = DateTime.UtcNow;
+        var args = new RenderArgs<EmergenceLiveRoom>(
+            BsonSerializer.LookupSerializer<EmergenceLiveRoom>(), BsonSerializer.SerializerRegistry);
+        var query = EmergenceLiveWorker.Ready("rehearsal", now).Render(args);
+        Assert.Equal("rehearsal", query["ProjectId"].AsString);
+        Assert.False(query["Closed"].AsBoolean);
+        Assert.True(query["HasWork"].AsBoolean);
+        Assert.True(query.Contains("ExpiresAt"));
+        Assert.False(query.Contains("PublicCount"));
+        var cases = query["$or"].AsBsonArray.Select(v => v.AsBsonDocument).ToArray();
+        Assert.Equal(2, cases.Length);
+        var audience = Assert.Single(cases, branch => branch["Audience"] == true);
+        var legacy = Assert.Single(cases, branch => branch["Audience"] != true);
+        Assert.Equal(60, legacy["PublicCount"]["$lte"].AsInt32);
+        Assert.False(audience.Contains("PublicCount"));
+        var triggers = audience["$or"].AsBsonArray;
+        Assert.Contains(triggers, t => t.AsBsonDocument.Contains("GroupReadyAt"));
+        Assert.Contains(triggers, t => t.AsBsonDocument.Contains("GroupRuns"));
+        Assert.Contains(triggers, t => t.AsBsonDocument.Contains("TakeFirst"));
+
+        var room = Room(1);
+        Assert.True(room.GroupReadyAt > now);
+        var job = room.Claim(now)!;
+        var (filter, update) = EmergenceLiveWorker.GroupProgress("rehearsal", job, "整理中", now);
+        var owned = filter.Render(args);
+        Assert.Equal("rehearsal", owned["ProjectId"].AsString);
+        Assert.Equal(room.Id, owned["_id"].AsString);
+        var batch = owned["GroupRuns"]["$elemMatch"].AsBsonDocument;
+        Assert.Equal(job.RequestId, batch["RequestId"].AsString);
+        Assert.Equal(new BsonDateTime(now - EmergenceLiveRoom.Lease), batch["Heartbeat"]["$gte"]);
+        var fields = update.Render(args).AsBsonDocument;
+        Assert.Equal("整理中", fields["$set"]["GroupRuns.$.Phase"].AsString);
+        Assert.Equal(new BsonDateTime(now), fields["$set"]["GroupRuns.$.Heartbeat"]);
+        Assert.Equal(1, fields["$inc"]["Version"].AsInt64);
+        Assert.Equal(1, fields["$inc"]["Revision"].AsInt64);
+    }
 
     [Theory]
     [InlineData(300)]
