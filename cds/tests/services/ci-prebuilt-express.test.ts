@@ -52,6 +52,14 @@ function expressApiProfile(): BuildProfile {
   };
 }
 
+function branchWithEnv(activeDeployMode: string): BranchEntry {
+  return {
+    id: 'p1-feature', projectId: 'p1', branch: 'feature', worktreePath: '/tmp/wt/p1-feature',
+    status: 'running', services: {}, createdAt: '2026-12-01T00:00:00Z',
+    profileOverrides: { api: { activeDeployMode, env: { KEEP: 'yes' } } },
+  };
+}
+
 describe('极速版 — 纯函数', () => {
   it('resolveImageTemplate 替换 CDS_COMMIT_SHA / CDS_BRANCH_SLUG', () => {
     const branch = { githubCommitSha: FULL_SHA, branch: 'feat/Cool Thing' } as BranchEntry;
@@ -117,7 +125,7 @@ describe('极速版 — 纯函数', () => {
   it('applyDefaultDeployModesToBranch 整批先校验，后项失效时前项也不修改', () => {
     const api = expressApiProfile();
     const worker = { ...api, id: 'worker' };
-    const branch = { profileOverrides: { api: { activeDeployMode: 'dev', env: { KEEP: 'yes' } } } } as BranchEntry;
+    const branch = branchWithEnv('dev');
     const before = structuredClone(branch);
     let error: unknown;
     try { applyDefaultDeployModesToBranch(branch, { api: 'express', worker: 'removed-express' }, [api, worker]); }
@@ -134,14 +142,14 @@ describe('极速版 — 纯函数', () => {
   });
 
   it('applyDefaultDeployModesToBranch 允许同名的自有模式对象，删除 Profile 的旧默认不阻断', () => {
-    const profile = { ...expressApiProfile(), deployModes: { constructor: { prebuilt: true } } };
+    const profile = { ...expressApiProfile(), deployModes: { constructor: { label: '同名模式', prebuilt: true } } };
     const branch = {} as BranchEntry;
     applyDefaultDeployModesToBranch(branch, { api: 'constructor', removedProfile: 'old' }, [profile]);
     expect(branch.profileOverrides).toEqual({ api: { activeDeployMode: 'constructor' } });
   });
 
   it.each([undefined, null, ''])('applyDefaultDeployModesToBranch 保留已有空默认语义: %s', mode => {
-    const branch = { profileOverrides: { api: { activeDeployMode: 'express', env: { KEEP: 'yes' } } } } as BranchEntry;
+    const branch = branchWithEnv('express');
     applyDefaultDeployModesToBranch(branch, { api: mode } as Record<string, string>, [expressApiProfile()]);
     expect(branch.profileOverrides?.api).toEqual({ activeDeployMode: '', env: { KEEP: 'yes' } });
   });
@@ -405,11 +413,13 @@ describe('极速版 — dispatcher', () => {
       const receipt = makeReceipt();
       await receiver.handle('workflow_run', receipt, { dryRun: true });
       await receiver.handle('workflow_run', { ...receipt, installation: { id: 43 } });
-      stateService.updateProject('p1', { paused: true });
+      stateService.setProjectPaused('p1', true);
       await receiver.handle('workflow_run', receipt);
-      stateService.updateProject('p1', { paused: false, githubEventPolicy: { push: false } });
+      stateService.setProjectPaused('p1', false);
+      stateService.getProject('p1')!.githubEventPolicy = { push: false };
       await receiver.handle('workflow_run', receipt);
-      stateService.updateProject('p1', { githubEventPolicy: { push: true }, githubAutoDeploy: false });
+      stateService.getProject('p1')!.githubEventPolicy = { push: true };
+      stateService.updateProject('p1', { githubAutoDeploy: false });
       await receiver.handle('workflow_run', receipt);
       stateService.updateProject('p1', { githubAutoDeploy: true });
       branch.pinnedCommit = FULL_SHA;
@@ -486,7 +496,7 @@ describe('极速版 — dispatcher', () => {
     it('核对中暂停项目，不会派发旧请求', async () => {
       const { receiver, branch, fetchImpl } = await setup();
       const pending = receiver.handle('workflow_run', makeReceipt());
-      stateService.updateProject('p1', { paused: true });
+      stateService.setProjectPaused('p1', true);
       expect((await pending).deployRequest).toBeUndefined();
       expect(fetchImpl).toHaveBeenCalledOnce();
       expect(branch.ciTargetSha).toBe(FULL_SHA);
@@ -546,7 +556,7 @@ describe('极速版 — dispatcher', () => {
 
   it.each(['2099-01-01T00:00:00Z', '2000-01-01T00:00:00Z'])('GitHub删除归档分支时保留数据，由生命周期决定到期回收：%s', async retireAt => {
     const pushed = await pushOnce(), branch = stateService.getBranch(pushed.branchId!)!;
-    stateService.updateProject('p1', { githubEventPolicy: { delete: true } });
+    stateService.getProject('p1')!.githubEventPolicy = { delete: true };
     branch.archive = { archivedAt: new Date().toISOString(), retireAt, reason: 'manual', actor: 'user' };
     const deleted = await dispatcher.handle('delete', { ref: 'feature', ref_type: 'branch', repository: { full_name: 'octocat/repo' } });
     expect(deleted.action).toBe('ignored-event'); expect(deleted.branchDeleteRequest).toBeUndefined();
@@ -555,7 +565,7 @@ describe('极速版 — dispatcher', () => {
   });
 
   it.each([false, true])('失效项目默认模式在新 webhook 分支创建前拒绝，dryRun=%s', async dryRun => {
-    stateService.updateProject('p1', { defaultDeployModes: { api: 'removed-express' } });
+    stateService.getProject('p1')!.defaultDeployModes = { api: 'removed-express' };
     const create = vi.spyOn(MockWorktree.prototype, 'create');
     try {
       const result = await dispatcher.handle('push', { ref: 'refs/heads/feature', after: FULL_SHA, repository: { id: 1, full_name: 'octocat/repo' } }, { dryRun });
@@ -569,7 +579,7 @@ describe('极速版 — dispatcher', () => {
   it('新 webhook 分支发布到 State 前已冻结项目默认，建 worktree 中途改默认不产生半分支', async () => {
     stateService.updateBuildProfile('api', {cacheMounts:[{kind:'bind',hostPath:'/owned/fixture-config',containerPath:'/fixture-config',readOnly:true}]});
     const create = vi.spyOn(MockWorktree.prototype, 'create').mockImplementationOnce(async () => {
-      stateService.updateProject('p1', { defaultDeployModes: { api: 'removed-express' } });
+      stateService.getProject('p1')!.defaultDeployModes = { api: 'removed-express' };
     });
     const originalAdd = stateService.addBranch.bind(stateService);
     const add = vi.spyOn(stateService, 'addBranch').mockImplementation(entry => {
