@@ -111,6 +111,7 @@ export interface CanvasImageItem {
   createdAt: number;
   prompt: string;
   src: string;
+  canvasPreviewUrl?: string;
   status: 'done' | 'error' | 'running';
   kind?: 'image' | 'generator' | 'shape' | 'text';
   assetId?: string;
@@ -184,6 +185,7 @@ export interface CanvasImageItem {
 }
 
 export interface ImageAsset {
+  canvasPreviewUrl?: string | null;
   id: string;
   url?: string;
   sha256?: string;
@@ -415,11 +417,13 @@ export function persistedV1ToCanvas(
         createdAt: Date.now(),
         prompt,
         src,
+        canvasPreviewUrl: a?.canvasPreviewUrl || undefined,
         // 恢复占位状态：running 表示后端仍在生成中
         status: isPlaceholder ? el.status! : 'done',
         errorMessage: el.status === 'error' ? safePersistedError(el.errorMessage) : undefined,
         kind: 'image',
-        syncStatus: src.startsWith('/api/visual-agent/image-master/assets/file/') || /^https?:\/\//i.test(src) ? 'synced' : 'pending',
+        // 已从本工作区的资产列表查到文件，部署也可能返回站内相对地址。
+        syncStatus: (a?.url && a.sha256) || src.startsWith('/api/visual-agent/image-master/assets/file/') || /^https?:\/\//i.test(src) ? 'synced' : 'pending',
         syncError: null,
         x: el.x,
         y: el.y,

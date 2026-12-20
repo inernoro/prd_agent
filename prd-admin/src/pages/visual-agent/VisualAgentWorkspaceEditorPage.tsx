@@ -29,7 +29,7 @@ export default function VisualAgentWorkspaceEditorPage() {
   if (isMobile && !mobileCanvasMode) {
     return (
       <div ref={wrapRef} className="h-full min-h-0 flex flex-col">
-        <MobileVisualAgentEditor workspaceId={workspaceId} onOpenCanvas={() => setMobileCanvasMode(true)} />
+        <MobileVisualAgentEditor key={workspaceId} workspaceId={workspaceId} onOpenCanvas={() => setMobileCanvasMode(true)} />
       </div>
     );
   }
@@ -38,7 +38,7 @@ export default function VisualAgentWorkspaceEditorPage() {
   // initialPrompt 现在在移动生成流 / AdvancedVisualAgentTab 内部从 sessionStorage 读取
   return (
     <div ref={wrapRef} className="h-full min-h-0 flex flex-col relative">
-      <AdvancedVisualAgentTab workspaceId={workspaceId} />
+      <AdvancedVisualAgentTab key={workspaceId} workspaceId={workspaceId} />
       {isMobile && mobileCanvasMode ? (
         <button
           type="button"

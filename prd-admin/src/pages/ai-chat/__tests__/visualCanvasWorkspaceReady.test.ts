@@ -375,6 +375,41 @@ describe('提交、草稿与既有上传保护', () => {
     expect(h.context.showUploadToast).toHaveBeenCalled();
     expect(h.changes).not.toHaveBeenCalled();
   });
+  it('两次连续选图只同时上传一个原件，失败不打乱顺序，相同文件仍可重复添加', async () => {
+    const h = setup();
+    run(boot, h.context);
+    await h.restore();
+    const calls: string[] = [];
+    let active = 0;
+    let peak = 0;
+    Object.assign(h.context, {
+      pendingUploads: { current: 0 }, canvasOpLockRef: { current: Promise.resolve() },
+      setBatchProgress: vi.fn(), setSelectedKeys: vi.fn(), nextRefId: 1, visualUploadNotice: vi.fn(),
+      findAlignedFreeTopLeft: () => null,
+      richComposerRef: { current: { clearPending: vi.fn(), insertImageChip: vi.fn() } },
+      prepareVisualUpload: async (file: File) => ({ file, prompt: file.name, width: 800, height: 600 }),
+      requireVisualAsset: (upload: unknown) => upload,
+      uploadVisualAgentWorkspaceAsset: async ({ file }: { file: File }) => {
+        peak = Math.max(peak, ++active);
+        calls.push(file.name);
+        await new Promise(resolve => setImmediate(resolve));
+        active--;
+        if (file.name === 'bad.png') throw new Error('上传失败');
+        return { id: String(calls.length), url: '/' + file.name, canvasPreviewUrl: '/small-' + file.name };
+      },
+    });
+    const files = ['A.png', 'bad.png', 'B.png'].map(name => new File(['img'], name, { type: 'image/png' }));
+    const first = run(callback('onUploadImages'), h.context, files);
+    const second = run(callback('onUploadImages'), h.context, [files[0]]);
+    await Promise.all([first, second]);
+    expect(peak).toBe(1);
+    expect(calls).toEqual(['A.png', 'bad.png', 'B.png', 'A.png']);
+    expect(h.context.canvas.map((item: { src: string }) => item.src)).toEqual(['/A.png', '/B.png', '/A.png']);
+    expect(h.context.canvas[0].canvasPreviewUrl).toBe('/small-A.png');
+    expect(h.context.toast.error).toHaveBeenCalledTimes(1);
+    expect(h.context.pendingUploads.current).toBe(0);
+  });
+
   it('删除确认期间切换 owner，不删除新画板或清空选区', async () => {
     const h = setup();
     h.context.workspaceReadyRef.current = true;

@@ -11,7 +11,7 @@ import { GenDevelopLoader } from '@/components/ui/GenDevelopLoader'; // 生图�
 import { anchorRectOf, FALLBACK_ITEM_SIZE, findAlignedFreeTopLeft, occupiedRects, type PlacementRect } from '@/lib/canvasPlacement';
 import { mergeSendCanvas } from '@/lib/sendCanvasMerge'; // 发送时把「刚加、还没刷」的元素并进画布 // 新图贴着锚点共边落位
 import { PosterHandoff, portraitSize } from '@/components/emergence/PosterHandoff';
-import { parseVisualAgentHandoff } from '@/lib/visualAgentHandoff';
+import { useVisualAgentHandoff } from '@/hooks/useVisualAgentHandoff';
 import { recordGenDurationMs } from '@/lib/genTiming';
 import { TwoPhaseRichComposer, type TwoPhaseRichComposerRef, type ImageOption } from '@/components/RichComposer';
 import { WatermarkSettingsPanel, type WatermarkSettingsPanelHandle } from '@/components/watermark/WatermarkSettingsPanel';
@@ -59,16 +59,15 @@ import {
 } from '@/components/visual-agent';
 import { streamImageGenRunWithRetry } from '@/services';
 import { systemDialog } from '@/lib/systemDialog';
+import { MapSpinner } from '@/components/ui/VideoLoader';
 import { toast } from '@/lib/toast';
 import { ASPECT_OPTIONS, getSizeForTier } from '@/lib/imageAspectOptions';
-import { compressImageForCanvas } from '@/lib/imageCompress';
+import { prepareVisualUpload, requireVisualAsset } from '@/lib/visualUpload';
 import {
   cleanDisplayTitle,
   computeRequestedSizeByRefRatio,
   extractSizeToken,
   parseInlinePrompt,
-  readImageSizeFromFile,
-  readImageSizeFromSrc,
   tryParseWxH,
 } from '@/lib/visualAgentPromptUtils';
 import { resolveImageRefs, buildRequestText } from '@/lib/imageRefResolver';
@@ -192,6 +191,7 @@ type CanvasImageItem = {
   createdAt: number;
   prompt: string;
   src: string;
+  canvasPreviewUrl?: string;
   status: 'done' | 'error' | 'running';
   kind?: 'image' | 'generator' | 'shape' | 'text';
   /** 关联的生图任务 ID，用于刷新页面后同步状态 */
@@ -1304,6 +1304,14 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
 
   const [canvas, setCanvas] = useState<CanvasImageItem[]>([]);
   const canvasRef = useRef<CanvasImageItem[]>([]);
+  // 已上传的参考图会直接进入生成，不再有网络等待让 React 提交画布。
+  // 同步更新供生成前保存的快照。若还有排队中的编辑，在最新状态上重放本次增量。
+  const updateCanvasForSend = useCallback((update: (items: CanvasImageItem[]) => CanvasImageItem[]) => {
+    const before = canvasRef.current;
+    const next = update(before);
+    canvasRef.current = next;
+    setCanvas(prev => prev === before ? next : update(prev));
+  }, []);
   const semanticLayerFrames = useMemo(() => collectSemanticLayerFrames(canvas), [canvas]);
 
   // 图片选项（用于 @ 下拉菜单）
@@ -1315,7 +1323,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
         return {
           key: it.key,
           refId: id,
-          src: it.src || '',
+          src: it.canvasPreviewUrl || it.src || '',
           label: guessRefName(it) || `img${id}`,
         };
       })
@@ -1906,7 +1914,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
         const refId = item.refId ?? ensureRefIdForKey(key);
         if (refId) {
           richComposerRef.current?.insertImageChip(
-            { key, refId, src: item.src, label: item.prompt || `img${refId}` },
+            { key, refId, src: item.canvasPreviewUrl || item.src, label: item.prompt || `img${refId}` },
             { preserveFocus: true }
           );
         }
@@ -3555,6 +3563,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
           createdAt: Number.isFinite(Date.parse(a.createdAt)) ? Date.parse(a.createdAt) : Date.now(),
           prompt: a.prompt ?? '',
           src: a.url || '',
+          canvasPreviewUrl: a.canvasPreviewUrl || undefined,
           status: 'done' as const,
           kind: 'image' as const,
           syncStatus: 'synced' as const,
@@ -3571,6 +3580,8 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
       const built = canvasToPersistedV1(fallbackItems);
       const json = JSON.stringify(built.state);
       lastSavedJsonRef.current = json;
+      // 空白新项目稍后才收到参考图，避免迟到的空快照覆盖它。
+      if (!fallbackItems.length) return;
       void saveVisualAgentWorkspaceCanvas({ id: workspaceId, schemaVersion: PERSIST_SCHEMA_VERSION, payloadJson: json, idempotencyKey: `boot_${Date.now()}` });
     })()
       .catch((e) => {
@@ -4775,7 +4786,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
     const refImageKey = refItem?.key;
     const refImageSha256 = refItem?.originalSha256 ?? refItem?.sha256;
 
-    setCanvas((prev) => {
+    updateCanvasForSend((prev) => {
       const existingRects = occupiedRects(prev);
       // 占位尺寸随 requested size（保持比例），避免"永远 1K 方形"的观感
       const parsedSize = tryParseWxH(resolvedSizeForGen);
@@ -5565,63 +5576,48 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
     [selected, executeQuickAction],
   );
 
-  // 处理初始 prompt（从首页快捷输入跳转过来，或从 sessionStorage 读取）
+  const transfer = useVisualAgentHandoff(initialPromptFromProps ? '' : workspaceId);
+  const [batchProgress, setBatchProgress] = useState('');
+  const pendingUploads = useRef(0);
+  const uploadingReference = transfer?.status === 'uploading' || !!batchProgress;
   const initialPromptHandledRef = useRef(false);
-  /**
-   * 首页带进来的那张参考图，在这个 workspace 里的 assetId。
-   *
-   * 首页交接包（sessionStorage）一直带着它，但画板这边从来没读过——链路只建了一半，
-   * 而少的这一半正是「这张图是不是已经在画布上了」的唯一可靠判据。
-   */
   const initialAssetIdRef = useRef<string | null>(null);
-  /**
-   * 首页量好的参考图像素尺寸。
-   *
-   * 没有它，这张卡在落位那一刻是「尺寸未知」，碰撞表只能给兜底档；
-   * 有它，第一帧就是真实体积，新生成的图才能真的贴着它的边排。
-   */
   const initialImageSizeRef = useRef<{ w: number; h: number } | null>(null);
-  /** 首页交接包里带来的模型。非空 = 用户刚显式选过，服务端偏好不得覆盖它。 */
-  const handedModelIdRef = useRef<string>('');
-  const [initialPrompt, setInitialPrompt] = useState<{
-    text: string;
-    size: string | null;
-    inlineImage?: { src: string; name?: string };
-  } | null>(initialPromptFromProps ? parseInlinePrompt(initialPromptFromProps) : null);
+  const handedModelIdRef = useRef('');
+  const [initialPrompt, setInitialPrompt] = useState<ReturnType<typeof parseInlinePrompt> | null>(null);
 
-  // 从 sessionStorage 读取初始消息（如果 props 中没有提供）
   useEffect(() => {
     if (initialPromptFromProps) {
       setInitialPrompt(parseInlinePrompt(initialPromptFromProps));
       return;
     }
-    if (!workspaceId) return;
-    const sessionKey = `visual_agent_init_${workspaceId}`;
-    try {
-      const stored = sessionStorage.getItem(sessionKey);
-      if (!stored) return;
-      const handoff = parseVisualAgentHandoff(stored);
-      // 读取后立即删除，避免重复执行
-      sessionStorage.removeItem(sessionKey);
-      if (!handoff) return;
-      // assetId 是首页那张参考图在本 workspace 里的身份。首页一直在传，这里第一次读。
-      initialAssetIdRef.current = handoff.assetId;
-      // 首页明确选过的模型：优先级高于服务端偏好。
-      // 偏好写失败时只返回 { success:false }（不 reject），此时服务端存的还是上一次的值；
-      // 若编辑器照读，用户在首页选了 A、这里却用 B 跑了一次要花钱的生成（Codex PR #1476 P1）。
-      // 这个 effect 在挂载时同步跑完，而偏好 effect 的赋值在 await 之后，所以标记一定先立起来。
-      const handedModelId = normalizeVisualModelOptionId(handoff.modelId);
-      if (handedModelId) {
-        handedModelIdRef.current = handedModelId;
-        setModelPrefAuto(false);
-        setModelPrefModelId(handedModelId);
-      }
-      initialImageSizeRef.current = handoff.imageSize;
-      if (handoff.prompt.text) setInitialPrompt(handoff.prompt);
-    } catch {
-      // ignore
+    if (!transfer) return;
+    const { handoff } = transfer;
+    // 首页明确选过的模型优先于异步返回的账号偏好。
+    const handedModelId = normalizeVisualModelOptionId(handoff.modelId);
+    if (handedModelId) {
+      handedModelIdRef.current = handedModelId;
+      setModelPrefAuto(false);
+      setModelPrefModelId(handedModelId);
     }
-  }, [workspaceId, initialPromptFromProps]);
+    if (transfer.status !== 'ready') return;
+    initialAssetIdRef.current = handoff.assetId;
+    initialImageSizeRef.current = handoff.imageSize;
+    setInitialPrompt(handoff.prompt);
+  }, [transfer, initialPromptFromProps]);
+
+  useEffect(() => {
+    if (transfer?.status !== 'failed' || !workspaceReady || initialPromptHandledRef.current) return;
+    const frame = requestAnimationFrame(() => {
+      if (!canEditCanvas()) return;
+      initialPromptHandledRef.current = true;
+      toast.error('参考图没能带进来，这次没有发送', '请重新选择参考图后再试。');
+      richComposerRef.current?.focus();
+      richComposerRef.current?.insertText(transfer.handoff.prompt.text);
+      if (transfer.handoff.prompt.size) setComposerSize(transfer.handoff.prompt.size);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [transfer, workspaceReady, canEditCanvas]);
 
   // 首页带入处理（入口3）
   useEffect(() => {
@@ -5631,12 +5627,10 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
     if (modelsLoading) return;
     if (!canEditCanvas()) return;
 
-    // 标记已处理，避免重复执行
-    initialPromptHandledRef.current = true;
-
-    // 延迟执行，确保 UI 已渲染完成
-    const timer = window.setTimeout(() => {
-      if (!canEditCanvas()) return;
+    // 等画布和输入框挂载。只有真正执行时才消费，依赖变化导致的取消不能丢掉这次提交。
+    const frame = requestAnimationFrame(() => {
+      if (!canEditCanvas() || initialPromptHandledRef.current) return;
+      initialPromptHandledRef.current = true;
       const inline = initialPrompt.inlineImage;
       // 这一拍刚加进画布 / 刚选中的东西。setCanvas 与 setSelectedKeys 都要到下一次渲染
       // 才生效，所以必须原样递给 sendText，否则解析器在旧画布里找不到它。
@@ -5645,22 +5639,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
 
       // 如果有内联图片，先添加到 canvas
       if (inline?.src) {
-        /*
-         * 先认领，再新增。
-         *
-         * 用户在首页传一张图 + 一句话跳进来，画布上出现了**两张一样的参考图**。
-         * 根因是同一张图走了两条路，各落地一次：
-         *   1. 首页跳转前已经 uploadVisualAgentWorkspaceAsset 把它传进这个 workspace；
-         *      新 workspace 没有画布快照，boot 走「回退到资产列表重建画布」，
-         *      把 workspace 的全部 asset 铺上画布 —— 这是第一张。
-         *   2. 这里再把交接包的 inlineImage 当成新图加一遍 —— 第二张。
-         *
-         * 注意这**不违反**「同图允许上传、传几次就几张」：那条说的是用户按几次就有几张。
-         * 这里用户只按了一次，是系统落了两次，属于系统重复，不是用户重复。
-         *
-         * 判据用 assetId（首页交接包一直在传，之前没人读），它是这张图在本 workspace 里的
-         * 身份，比 URL 稳（URL 可能带签名或走变体）。assetId 缺失（老数据）时退回 src 比对。
-         */
+        // 图片上传和画板初始化并行。资产列表若已包含它，复用同一张卡。
         const wantAssetId = initialAssetIdRef.current;
         const already = canvasRef.current.find((x) => {
           if ((x.kind ?? 'image') !== 'image') return false;
@@ -5677,7 +5656,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
           pendingKey = already.key;
           richComposerRef.current?.clearPending();
           richComposerRef.current?.insertImageChip(
-            { key: already.key, refId: reuseRefId, src: already.src, label: inline.name || `img${reuseRefId}` },
+            { key: already.key, refId: reuseRefId, src: already.canvasPreviewUrl || already.src, label: inline.name || `img${reuseRefId}` },
             { preserveFocus: true }
           );
         } else {
@@ -5706,6 +5685,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
           createdAt: Date.now(),
           prompt: inline.name || '参考图',
           src: inline.src,
+          canvasPreviewUrl: transfer?.asset?.canvasPreviewUrl || undefined,
           status: 'done',
           kind: 'image',
           refId: newRefId,
@@ -5714,22 +5694,19 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
           w: inlineW,
           h: inlineH,
           ...(handedSize ? { naturalW: handedSize.w, naturalH: handedSize.h } : {}),
-          // assetId 已知就带上：它已经在后端了，不带会被当成「本地未持久化」，
-          // 刷新后按 localOnlyImages 跳过（形状 1：判据少一个字段就漏一类输入）。
-          // 首页现在不再预先上传（跳转不等这个往返），所以这里通常没有 assetId：
-          // 这张图是 dataURL，标 pending，由生成前的 needEnsure 分支落盘。
+          // 旧交接包中的 data URL 仍由生成前的落盘逻辑处理。
           ...(initialAssetIdRef.current
-            ? { assetId: initialAssetIdRef.current, syncStatus: 'synced' as const }
+            ? { assetId: initialAssetIdRef.current, sha256: transfer?.asset?.sha256, syncStatus: 'synced' as const }
             : { syncStatus: 'pending' as const }),
         };
-        setCanvas((prev) => [...prev, inlineCanvasItem]);
+        updateCanvasForSend((prev) => [...prev, inlineCanvasItem]);
         // 手动同步选中和 chip（因为 setCanvas 是异步的）
         setSelectedKeys([inlineKey]);
         pendingItem = inlineCanvasItem;
         pendingKey = inlineKey;
         richComposerRef.current?.clearPending();
         richComposerRef.current?.insertImageChip(
-          { key: inlineKey, refId: newRefId, src: inline.src, label: inline.name || `img${newRefId}` },
+          { key: inlineKey, refId: newRefId, src: transfer?.asset?.canvasPreviewUrl || inline.src, label: inline.name || `img${newRefId}` },
           { preserveFocus: true }
         );
         }
@@ -5743,14 +5720,14 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
       // 旧代码能侥幸工作是因为当时首页会先上传，图经由资产列表重建先进了画布；
       // 现在跳转不再等上传，这条侥幸没了。
       void sendText(initialPrompt.text, {
+        sizeOverride: initialPrompt.size,
         inlineImage: inline,
         extraCanvas: pendingItem ? [pendingItem] : undefined,
         selectedKeysOverride: pendingKey ? [pendingKey] : undefined,
       });
-    }, 500);
-
-    return () => window.clearTimeout(timer);
-  }, [initialPrompt, workspace, modelsLoading, workspaceReady, canEditCanvas]);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [initialPrompt, workspace, modelsLoading, workspaceReady, canEditCanvas, transfer, updateCanvasForSend]);
 
   const insertAtCursor = (text: string) => {
     const ta = inputRef.current;
@@ -5796,6 +5773,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
    * @param opts.inlineImage 首页带入的内联图片
    */
   const sendText = async (rawText: string, opts?: {
+    sizeOverride?: string | null;
     chipRefs?: ChipRef[];
     inlineImage?: { src: string; name?: string };
     /**
@@ -5813,7 +5791,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
     /** 同上：刚设置、还没刷出来的选中键。 */
     selectedKeysOverride?: string[];
   }) => {
-    if (!canEditCanvas()) return;
+    if (!canEditCanvas() || uploadingReference || pendingUploads.current > 0) return;
     const raw = String(rawText ?? '').trim();
     if (!raw) return;
     const now = Date.now();
@@ -5864,8 +5842,12 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
       .map((ref) => sendCanvas.find((c) => c.key === ref.canvasKey))
       .filter((c): c is CanvasImageItem => !!c);
 
+    if (opts?.inlineImage && !imageRefs.length) {
+      toast.error('未找到参考图，这次没有发送');
+      return false;
+    }
     const seedSelectedKey = String(sendSelectedKeys[0] ?? selectedKeysRef.current?.[0] ?? '').trim();
-    const sizeOverride = sized.size ?? composerSize ?? autoSizeForSelectedImage ?? null;
+    const sizeOverride = sized.size ?? opts?.sizeOverride ?? composerSize ?? autoSizeForSelectedImage ?? null;
     const job: GenJob = {
       id: `job_${Date.now()}_${Math.random().toString(16).slice(2)}`,
       displayText: resolveResult.cleanText,
@@ -5983,202 +5965,119 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
       return;
     }
     const imageFiles = (files ?? []).filter((f) => f && f.type && f.type.startsWith('image/'));
-    if (imageFiles.length > 20) {
-      showUploadToast('一次最多上传 20 张，已保留前 20 张；其余图片未上传，请分批添加', 'warning');
-    }
-    // 先按「新增路径」的上限（下方 list.slice(0, 20)）截断，再压缩——否则一次拖入 50 张时
-    // 会把 30 张注定被丢弃的图也解码 + 画到 canvas，反而在上传前先卡死/爆内存。
-    const rawList = imageFiles.slice(0, 20);
-    if (rawList.length === 0) return;
-
-    // 关键：上传/放置必须串行化，否则两次快速上传会并发读文件，导致“空位算法看不到对方”=> 100% 覆盖
-    // 压缩（解码 + canvas 重编码）也必须放在锁内：否则并发上传会同时解码多张大图，
-    // 重新引发 20 张封顶本想避免的内存峰值 / 标签页冻结。
+    if (!imageFiles.length) return;
     const run = async () => {
-    if (!canEditCanvas()) return;
-    // 上传前压缩：超大图（最长边 > 2560px 或 体积 > 8MB）会把画布拖卡，先在源头缩到阈值内。
-    // 已达标的图原样放行（幂等，不重复劣化）；解码失败放行原图由后端兜底。详见 lib/imageCompress.ts。
-    // 串行（非 Promise.all）逐张压缩：并发解码 + canvas 重编码多达 20 张大图会瞬时爆内存，
-    // 同一时刻只解码一张，峰值内存恒定。
-    let anyCompressed = false;
-    const list: File[] = [];
-    for (const f of rawList) {
-      try {
-        const { file, compressed } = await compressImageForCanvas(f);
-        if (compressed) anyCompressed = true;
-        list.push(file);
-      } catch {
-        list.push(f);
+      if (!canEditCanvas()) return;
+      // 文件、尺寸读取和原图上传共用一个队列。只保留已落盘的 URL，慢文件不会改变顺序。
+      const remaining = Math.max(0, 60 - canvasRef.current.length);
+      const batch = imageFiles.slice(0, Math.min(20, remaining));
+      const skipped = imageFiles.length - batch.length;
+      if (skipped) {
+        const reason = remaining < 20 ? '画板空间不足' : '一次最多上传 20 张';
+        showUploadToast(`${reason}，有 ${skipped} 张未上传，请分批添加或新建画板`, 'warning');
       }
-    }
-    if (anyCompressed) showUploadToast('已自动压缩大图以提升画布流畅度');
-    if (!canEditCanvas()) return;
-    const added: CanvasImageItem[] = [];
-    const now = Date.now();
-
-    await Promise.all(
-      list.slice(0, 20).map(
-        (file, idx) =>
-          new Promise<void>((resolve) => {
-            const reader = new FileReader();
-            const key = `upload_${now}_${idx}`;
-            reader.onload = async () => {
-              const src = String(reader.result || '');
-              if (src) {
-                const dim = (await readImageSizeFromFile(file)) ?? (await readImageSizeFromSrc(src));
-                added.push({
-                  key,
-                  createdAt: Date.now(),
-                  prompt: file.name || 'uploaded',
-                  src,
-                  status: 'done',
-                  syncStatus: 'pending',
-                  syncError: null,
-                  w: dim?.w,
-                  h: dim?.h,
-                  naturalW: dim?.w,
-                  naturalH: dim?.h,
-                });
-              }
-              resolve();
-            };
-            reader.onerror = () => resolve();
-            reader.readAsDataURL(file);
-          })
-      )
-    );
-
-    if (added.length === 0 || !canEditCanvas()) return;
-    // 保持顺序：用户选中的文件顺序
-    added.sort((a, b) => a.createdAt - b.createdAt);
-    // 首张是否真的贴着选中图落位（不是「有没有选中」——四个方向被占满时会退回最近空位，
-    // 那时说「已贴着选中图」就是假话）。收尾文案按这个说，不按选中状态说。
-    let placedAlongsideSelection = false;
-    {
-      const prev = canvasRef.current;
-      // 兜底仍是“最近空位”：只在四个方向的对齐车道全被占满时才用（见 lib/canvasPlacement.ts）
-      const near = stageCenterWorld();
-      const existingRects = occupiedRects(prev);
-      const placed: CanvasImageItem[] = [];
-      let focus: { key: string; cx: number; cy: number; w?: number; h?: number } | null = null;
-      // 锚点：选中的那张图。上传时选中一张，新图就贴着它摆，而不是丢到视口中心附近
-      // 找到的第一个空格里——那样每张的边都差几十像素，画布很快就乱了。
-      // 只认「已经有坐标和尺寸」的选中项；选了多张或选中的是没落位的对象就没有锚点。
-      let anchor: PlacementRect | null = (() => {
-        if (selectedKeys.length !== 1) return null;
-        return anchorRectOf(prev.find((x) => x.key === selectedKeys[0]));
-      })();
-      for (const it of added) {
-        const w = it.w ?? 1;
-        const h = it.h ?? 1;
-        const aligned = anchor ? findAlignedFreeTopLeft(existingRects, w, h, anchor) : null;
-        if (aligned && placed.length === 0 && selectedKeys.length === 1) placedAlongsideSelection = true;
-        const pos = aligned ?? findNearestFreeTopLeft(existingRects, w, h, near);
-        const nextIt: CanvasImageItem = { ...it, w, h, x: pos.x, y: pos.y };
-        placed.push(nextIt);
-        existingRects.push({ x: pos.x, y: pos.y, w, h });
-        // 链式：下一张贴着这一张，多张一次上传会排成等距的一行/一列，而不是各找各的空格。
-        anchor = { x: pos.x, y: pos.y, w, h };
-        focus = { key: it.key, cx: pos.x + w / 2, cy: pos.y + h / 2, w, h };
-      }
-      // 重要：新元素要在最上层 => 放到数组末尾（后渲染覆盖先渲染）
-      const merged = [...prev, ...placed].slice(-60);
-      if (focus) focusKeyRef.current = focus;
-      canvasRef.current = merged;
-      setCanvas(merged);
-    }
-    // 默认选中最新一张（放在最上层的那张）并同步 chip
-    // 注意：setCanvas 是异步的，所以我们直接从 added 数组获取图片信息
-    const lastAdded = added[added.length - 1]!;
-    const lastAddedKey = lastAdded.key;
-    // 为新图片分配 refId（这会更新 canvas，但我们直接使用返回值）
-    const maxExisting = canvasRef.current.reduce((acc, x) => (typeof x.refId === 'number' && x.refId > acc ? x.refId : acc), 0);
-    const newRefId = Math.max(nextRefId, maxExisting + 1);
-    setNextRefId(newRefId + 1);
-    // 更新 canvas 中的 refId（使用 canvasRef 避免闭包问题）
-    setCanvas((prev) => prev.map((x) => (x.key === lastAddedKey ? { ...x, refId: newRefId } : x)));
-    // 同步选中和 chip
-    setSelectedKeys([lastAddedKey]);
-    richComposerRef.current?.clearPending();
-    if ((lastAdded.kind ?? 'image') === 'image' && lastAdded.src) {
-      richComposerRef.current?.insertImageChip(
-        { key: lastAddedKey, refId: newRefId, src: lastAdded.src, label: lastAdded.prompt || `img${newRefId}` },
-        { preserveFocus: true }
-      );
-    }
-    requestAnimationFrame(() => {
-      const f = focusKeyRef.current;
-      if (!f) return;
-      // 新图：只缩小适应或平移，不放大
-      if (f.w && f.h) {
-        animateCameraToFitRect({ x: f.cx - f.w / 2, y: f.cy - f.h / 2, w: f.w, h: f.h }, { maxZoom: zoomRef.current });
-      } else {
-        animateCameraToWorldCenter(f.cx, f.cy);
-      }
-    });
-    // 「新增而不是替换」这件事必须说在**画布上**。
-    //
-    // 上一版只写进了 pushMsg（聊天面板）。在全画布视图里那个面板根本不在视野内，
-    // 于是用户看到的是：选中一张图、传了一张，画布上无声地多出一张一模一样的——
-    // 原话「怎么变成两个参考图了」。改成替换前是「原图无声消失」，改完成了
-    // 「副本无声出现」，两头都是同一个毛病：动作发生了，说明去了用户看不见的地方。
-    if (placedAlongsideSelection) showUploadToast(`已在选中图旁新增 ${added.length} 张，原图保留`);
-    pushMsg(
-      'Assistant',
-      visualUploadNotice(added.length, placedAlongsideSelection)
-    );
-
-    // 持久化：上传到后端并替换为自托管 URL（避免 dataURL 过大、也方便跨设备恢复）
-    void (async () => {
-      let okCount = 0;
-      let failedCount = 0;
-      for (const it of added) {
-        if (!it.src || !it.src.startsWith('data:')) continue;
-        const up = await uploadVisualAgentWorkspaceAsset({ id: workspaceId, data: it.src, prompt: it.prompt });
-        if (!up.success) {
-          failedCount += 1;
-          const msg = up.error?.message || '图片持久化失败';
-          setCanvas((prev) =>
-            prev.map((x) =>
-              x.key === it.key
-                ? {
-                    ...x,
-                    syncStatus: 'failed',
-                    syncError: msg,
-                  }
-                : x
-            )
-          );
-          continue;
+      const added: CanvasImageItem[] = [];
+      const failures: string[] = [];
+      for (const [index, file] of batch.entries()) {
+        if (!canEditCanvas()) return;
+        setBatchProgress(`正在保存原图 ${index + 1} / ${batch.length}`);
+        try {
+          const prepared = await prepareVisualUpload(file);
+          if (!canEditCanvas()) return;
+          const asset = requireVisualAsset(await uploadVisualAgentWorkspaceAsset({ id: workspaceId, ...prepared }));
+          added.push({
+            key: `upload_${asset.id}`, assetId: asset.id, sha256: asset.sha256, createdAt: Date.now(),
+            prompt: prepared.prompt, src: asset.url, canvasPreviewUrl: asset.canvasPreviewUrl || undefined,
+            status: 'done', syncStatus: 'synced', syncError: null,
+            w: prepared.width, h: prepared.height, naturalW: prepared.width, naturalH: prepared.height,
+          });
+        } catch (err) {
+          failures.push(`${file.name} · ${err instanceof Error ? err.message : '请重新上传'}`);
         }
-        okCount += 1;
-        const a = up.data.asset;
-        setCanvas((prev) =>
-          prev.map((x) =>
-            x.key === it.key
-              ? {
-                  ...x,
-                  assetId: a.id,
-                  sha256: a.sha256,
-                  src: a.url || x.src,
-                  syncStatus: 'synced',
-                  syncError: null,
-                }
-              : x
-          )
+      }
+      if (!canEditCanvas()) return;
+      if (failures.length) {
+        toast.error(`${failures.length} 张上传失败`, failures[0]);
+        pushMsg('Assistant', `以下图片未添加，请重试。\n${failures.join('\n')}`);
+      }
+      if (!added.length) return;
+      // 首张是否真的贴着选中图落位（不是「有没有选中」——四个方向被占满时会退回最近空位，
+      // 那时说「已贴着选中图」就是假话）。收尾文案按这个说，不按选中状态说。
+      let placedAlongsideSelection = false;
+      {
+        const prev = canvasRef.current;
+        // 兜底仍是“最近空位”：只在四个方向的对齐车道全被占满时才用（见 lib/canvasPlacement.ts）
+        const near = stageCenterWorld();
+        const existingRects = occupiedRects(prev);
+        const placed: CanvasImageItem[] = [];
+        let focus: { key: string; cx: number; cy: number; w?: number; h?: number } | null = null;
+        // 锚点：选中的那张图。上传时选中一张，新图就贴着它摆，而不是丢到视口中心附近
+        // 找到的第一个空格里——那样每张的边都差几十像素，画布很快就乱了。
+        // 只认「已经有坐标和尺寸」的选中项；选了多张或选中的是没落位的对象就没有锚点。
+        let anchor: PlacementRect | null = (() => {
+          if (selectedKeys.length !== 1) return null;
+          return anchorRectOf(prev.find((x) => x.key === selectedKeys[0]));
+        })();
+        for (const it of added) {
+          const w = it.w ?? 1;
+          const h = it.h ?? 1;
+          const aligned = anchor ? findAlignedFreeTopLeft(existingRects, w, h, anchor) : null;
+          if (aligned && placed.length === 0 && selectedKeys.length === 1) placedAlongsideSelection = true;
+          const pos = aligned ?? findNearestFreeTopLeft(existingRects, w, h, near);
+          const nextIt: CanvasImageItem = { ...it, w, h, x: pos.x, y: pos.y };
+          placed.push(nextIt);
+          existingRects.push({ x: pos.x, y: pos.y, w, h });
+          // 链式：下一张贴着这一张，多张一次上传会排成等距的一行/一列，而不是各找各的空格。
+          anchor = { x: pos.x, y: pos.y, w, h };
+          focus = { key: it.key, cx: pos.x + w / 2, cy: pos.y + h / 2, w, h };
+        }
+        // 重要：新元素要在最上层 => 放到数组末尾（后渲染覆盖先渲染）
+        const merged = [...prev, ...placed];
+        if (focus) focusKeyRef.current = focus;
+        canvasRef.current = merged;
+        setCanvas(merged);
+      }
+      // 默认选中最新一张（放在最上层的那张）并同步 chip
+      // 注意：setCanvas 是异步的，所以我们直接从 added 数组获取图片信息
+      const lastAdded = added[added.length - 1]!;
+      const lastAddedKey = lastAdded.key;
+      // 为新图片分配 refId（这会更新 canvas，但我们直接使用返回值）
+      const maxExisting = canvasRef.current.reduce((acc, x) => (typeof x.refId === 'number' && x.refId > acc ? x.refId : acc), 0);
+      const newRefId = Math.max(nextRefId, maxExisting + 1);
+      setNextRefId(newRefId + 1);
+      // 更新 canvas 中的 refId（使用 canvasRef 避免闭包问题）
+      setCanvas((prev) => prev.map((x) => (x.key === lastAddedKey ? { ...x, refId: newRefId } : x)));
+      // 同步选中和 chip
+      setSelectedKeys([lastAddedKey]);
+      richComposerRef.current?.clearPending();
+      if ((lastAdded.kind ?? 'image') === 'image' && lastAdded.src) {
+        richComposerRef.current?.insertImageChip(
+          { key: lastAddedKey, refId: newRefId, src: lastAdded.canvasPreviewUrl || lastAdded.src, label: lastAdded.prompt || `img${newRefId}` },
+          { preserveFocus: true }
         );
       }
-      if (okCount > 0) {
-        showUploadToast(`上传成功：${okCount} 张`);
-      }
-      if (failedCount > 0) {
-        pushMsg('Assistant', `有 ${failedCount} 张图片未能持久化到后端资产（刷新可能丢失）。请检查网络/权限/后端存储配置后重试上传。`);
-      }
-    })();
+      requestAnimationFrame(() => {
+        const f = focusKeyRef.current;
+        if (!f) return;
+        // 新图：只缩小适应或平移，不放大
+        if (f.w && f.h) {
+          animateCameraToFitRect({ x: f.cx - f.w / 2, y: f.cy - f.h / 2, w: f.w, h: f.h }, { maxZoom: zoomRef.current });
+        } else {
+          animateCameraToWorldCenter(f.cx, f.cy);
+        }
+      });
+      if (placedAlongsideSelection) showUploadToast(`已在选中图旁新增 ${added.length} 张，原图保留`);
+      else showUploadToast(`已保存 ${added.length} 张原图`);
+      pushMsg('Assistant', visualUploadNotice(added.length, placedAlongsideSelection));
     };
 
+    pendingUploads.current++;
     canvasOpLockRef.current = canvasOpLockRef.current.then(run, run);
-    await canvasOpLockRef.current;
+    try {
+      await canvasOpLockRef.current;
+    } finally {
+      if (--pendingUploads.current === 0) setBatchProgress('');
+    }
   };
 
   const stageHoverRef = useRef(false);
@@ -6616,7 +6515,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
 
   return (
     <div ref={containerRef} data-tour-id="visual-editor-root" className="h-full min-h-0 bg-token-nested">
-      {uploadToast ? (
+      {uploadToast || uploadingReference ? (
         <div
           className="fixed left-1/2 z-9999 w-max max-w-[calc(100vw-24px)]"
           style={{
@@ -6628,8 +6527,9 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
           aria-atomic="true"
         >
           <div className="surface-popover text-token-primary inline-flex min-h-10 max-w-full items-center gap-2 rounded-2xl px-4 py-2 text-[13px] font-semibold">
-            <Check size={16} className="shrink-0" />
-            <span className="min-w-0 max-w-[520px] whitespace-normal break-words">{uploadToast.text}</span>
+            {uploadingReference ? <MapSpinner size={16} /> : <Check size={16} className="shrink-0" />}
+            <span className="min-w-0 max-w-[520px] whitespace-normal break-words">{uploadingReference ? batchProgress || '正在上传参考图…' : uploadToast?.text}
+              {uploadingReference && uploadToast && <span className="block">{uploadToast.text}</span>}</span>
           </div>
         </div>
       ) : null}
@@ -7281,14 +7181,14 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
                           <div className="absolute inset-0 flex items-center justify-center">
                             <img
                               data-testid="canvas-image"
-                              src={it.src}
+                              src={it.canvasPreviewUrl || it.src}
                               alt={cleanDisplayTitle(it.prompt, 300) || '画板图片'}
                               className="w-full h-full block"
                               style={{ objectFit: 'contain', borderRadius: 14 }}
                               onLoad={(e) => {
                                 const img = e.currentTarget;
-                                const nw = img.naturalWidth || 0;
-                                const nh = img.naturalHeight || 0;
+                                const nw = (it.canvasPreviewUrl && it.naturalW) || img.naturalWidth || 0;
+                                const nh = (it.canvasPreviewUrl && it.naturalH) || img.naturalHeight || 0;
                                 if (!nw || !nh) return;
                                 setCanvas((prev) =>
                                   prev.map((x) => (x.key === it.key ? { ...x, naturalW: nw, naturalH: nh } : x))
@@ -7430,7 +7330,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
                             ) : null}
                             <img
                               data-testid="canvas-image"
-                              src={it.src}
+                              src={it.canvasPreviewUrl || it.src}
                               alt={cleanDisplayTitle(it.prompt, 300) || '画板图片'}
                               className="w-full h-full block"
                               style={{
@@ -7453,8 +7353,8 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
                               }}
                               onLoad={(e) => {
                                 const img = e.currentTarget;
-                                const nw = img.naturalWidth || 0;
-                                const nh = img.naturalHeight || 0;
+                                const nw = (it.canvasPreviewUrl && it.naturalW) || img.naturalWidth || 0;
+                                const nh = (it.canvasPreviewUrl && it.naturalH) || img.naturalHeight || 0;
                                 if (!nw || !nh) return;
                                 setCanvas((prev) =>
                                   prev.map((x) => {
@@ -7466,6 +7366,10 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
                                 );
                               }}
                               onError={() => {
+                                if (it.canvasPreviewUrl) {
+                                  setCanvas(prev => prev.map(x => x.key === it.key ? { ...x, canvasPreviewUrl: undefined } : x));
+                                  return;
+                                }
                                 setCanvas((prev) =>
                                   prev.map((x) =>
                                     x.key === it.key
@@ -8850,7 +8754,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
               <button
                 type="button"
                 className="h-11 w-11 rounded-[14px] inline-flex items-center justify-center bg-transparent text-token-secondary transition-colors hover-bg-soft disabled:cursor-wait disabled:opacity-50"
-                title={workspaceReady ? '上传图片' : booting ? '画板正在恢复' : '恢复失败，请重新打开画板'}
+                title={workspaceReady ? '上传图片（保存原图及其元数据，每张最多 15 MB）' : booting ? '画板正在恢复' : '恢复失败，请重新打开画板'}
                 aria-label="上传图片"
                 disabled={!workspaceReady}
                 onClick={() => openImageFilePicker()}
