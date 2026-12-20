@@ -326,7 +326,7 @@ async function assertSafeMapOrigin(rawOrigin: string, allowLocalHttp: boolean): 
   try {
     url = new URL(rawOrigin.trim());
   } catch {
-    return rejectPlanning(400, 'invalid_map_origin', '请输入有效的 MAP 平台地址（如 https://map.example.com）');
+    return rejectPlanning(400, 'invalid_map_origin', '请输入有效的 MAP 平台地址（如 https://map.miduo.org）');
   }
   if (url.username || url.password) {
     rejectPlanning(400, 'invalid_map_origin', 'MAP 平台地址中不得包含账号密码');
@@ -1063,7 +1063,7 @@ export class DesignBoardMapImportService {
       this.requirePersistentAuditSink();
       const rawOrigin = typeof body.mapOrigin === 'string' && body.mapOrigin.trim() ? body.mapOrigin.trim() : defaultOrigin;
       if (!rawOrigin) {
-        rejectPlanning(400, 'map_origin_required', '请填写 MAP 平台地址（例如 https://map.example.com）');
+        rejectPlanning(400, 'map_origin_required', '请填写 MAP 平台地址（例如 https://map.miduo.org）');
       }
       const { originUrl, pinnedAddress } = await assertSafeMapOrigin(rawOrigin, allowLocal);
       const rawKey = body.apiKey ?? body.accessKey;

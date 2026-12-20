@@ -231,18 +231,6 @@ export function isHumanIsolatedPersonalBoard(
   return effectiveBoardVisibility(board) === 'personal' && !isAgentAuthoredBoard(board);
 }
 
-// The creating agent can continue a member-assigned draft even when a later
-// request has no owner binding. Reassignment replaces the original author.
-// This never confers ownership or applies to a different bound member.
-function isContinuingBoardAgent(
-  board: Pick<DesignBoardEntry, 'author' | 'ownerId'>,
-  actor: { id?: string; kind?: 'human' | 'agent'; ownerUserId?: string },
-): boolean {
-  return actor.kind === 'agent' && board.author.kind === 'agent' &&
-    Boolean(actor.id?.trim()) && board.author.id === actor.id?.trim() &&
-    (!actor.ownerUserId || !board.ownerId || board.ownerId === actor.ownerUserId.trim());
-}
-
 export function isBoardVisibleInActorList(
   board: Pick<
     DesignBoardEntry,
@@ -252,7 +240,6 @@ export function isBoardVisibleInActorList(
 ): boolean {
   if (effectiveBoardVisibility(board) === 'team') return true;
   if (isBoardOwnedByActor(board, actor.id, actor.ownerUserId)) return true;
-  if (isContinuingBoardAgent(board, actor)) return true;
   // 严格个人空间隔离：已绑定具体成员账号（如 admin 与 inernoro）的个人画板绝不因 steward 身份互相泄漏；仅无归属人的历史孤儿智能体草稿对 steward 可见以供认领
   if (Boolean(actor.steward) && isAgentAuthoredBoard(board)) return true;
   return false;
@@ -281,7 +268,14 @@ export function canActorMutateBoard(
 ): boolean {
   if (!actor?.permissions?.includes('read')) return false;
   if (isBoardOwnedByActor(board, actor.id, actor.ownerUserId)) return true;
-  if (isContinuingBoardAgent(board, actor)) return true;
+  if (
+    actor.id &&
+    board.author.kind === 'agent' &&
+    board.author.id === actor.id.trim() &&
+    (!actor.ownerUserId || !board.ownerId || board.ownerId === actor.ownerUserId.trim())
+  ) {
+    return true;
+  }
   if (isHumanIsolatedPersonalBoard(board)) return false;
   return (
     effectiveBoardVisibility(board) === 'team' ||
@@ -295,7 +289,7 @@ export function canActorShareBoard(
     DesignBoardEntry,
     'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
-  actor: { id?: string; ownerUserId?: string; kind?: 'human' | 'agent'; steward?: boolean; permissions?: readonly string[] },
+  actor: { id?: string; ownerUserId?: string; steward?: boolean; permissions?: readonly string[] },
 ): boolean {
   if (!canActorMutateBoard(board, actor)) return false;
   return (
