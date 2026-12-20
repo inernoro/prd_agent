@@ -268,6 +268,14 @@ def _iso(at):
 
 
 def _payload(row, target, board):
+    if "change" in row:
+        name = "MAP" if row["project"] == MAP else "CDS"
+        label = row["change"]
+        return dict(source="system-alert", section="admin", targetUserId=target, title="正式 " + name + " · " + label,
+                    message=f"{name} 正式环境{label}，记录 {row['delivery'][:12]}。请核对发布记录或进程启动时间。",
+                    incidentId="change-" + row["delivery"], incidentState="unknown", requestOutcome="unknown",
+                    evidenceRequestId=row["delivery"], occurrenceCount=1, firstOccurredAt=_iso(row["decided"]),
+                    lastOccurredAt=_iso(row["decided"]), level="error" if row["failed"] else "info")
     recovered = row["kind"] == "recovery"
     card = row["snapshot"]
     feature = "MAP" if row["project"] == MAP else "CDS"

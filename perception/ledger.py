@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager, nullcontext
 import fcntl
+import hashlib
 import json
 import os
 import secrets
@@ -9,7 +10,7 @@ import sqlite3
 import tempfile
 from pathlib import Path
 
-from . import receipts
+from . import changes, duty, literary, receipts
 from .analysis import DIRECT, HOUR, MINUTE, analyze, signal_key
 from .sources import INSPECTION, MAP
 
@@ -59,10 +60,30 @@ def writer(path):
         yield
 
 
+def _deliveries(db, journey):
+    for lane in journey.get("lanes", []):
+        if lane["last"]:
+            delivery = duty.status(db, lane["last"]["id"])
+            lane["last"]["deliveries"] = [{k: d[k] for k in ("role", "kind", "status", "acceptedAt", "receivedAt")}
+                                            for d in delivery]
+
+
+def refresh_delivery(db, path):
+    """Publish the receipt immediately. Never extend the lifetime of a business observation."""
+    with writer(path):
+        current = path / "view/perception.json"
+        if current.is_file():
+            view = json.loads(current.read_text(encoding="utf-8"))
+            _deliveries(db, view.get("literary", {}))
+            publish(path, view)
+
+
 def publish(path, report):
     """Only the view directory is mounted in CDS. It needs no database or write permission."""
     view = private_directory(path / "view")
     data = {k: report[k] for k in ("generatedAt", "expiresAt", "sourceAt", "cases")}
+    if "literary" in report:
+        data["literary"] = report["literary"]
     data["version"] = 1
     with tempfile.NamedTemporaryFile(dir=view, delete=False, mode="w", encoding="utf-8") as f:
         try:
@@ -78,7 +99,7 @@ def open_db(path, projects):
     db = sqlite3.connect(private_directory(path) / "state.sqlite3", timeout=10)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
-    db.executescript(SCHEMA + receipts.SCHEMA)
+    db.executescript(SCHEMA + receipts.SCHEMA + literary.SCHEMA + duty.SCHEMA + changes.SCHEMA)
     with db:
         db.execute("BEGIN IMMEDIATE")
         scope = ",".join(sorted(projects))
@@ -154,6 +175,9 @@ def save(db, record):
         remember_streams(db, record)
     if source == "inspections" and record["outcome"] == "ok":
         receipts.remember(db, record)
+    if source == "literary":
+        literary.ingest(db, record)
+        record = {k: v for k, v in record.items() if k != "events"}
     db.execute("INSERT INTO samples VALUES (?,?,?)", (source, begin, encode(record)))
     db.execute("""DELETE FROM samples WHERE source=? AND started IN
                (SELECT started FROM samples WHERE source=? ORDER BY started DESC LIMIT -1 OFFSET 48)""",
@@ -184,9 +208,17 @@ def review(db, case, owner, result, digest, now):
     _receipt(db, case, owner, now, result=result, digest=digest)
 
 
-def _receipt(db, case, owner, now, work=None, result=None, digest=None):
+def _receipt(db, case, owner, now, work=None, result=None, digest=None, expected=None):
     path = Path(db.execute("PRAGMA database_list").fetchone()[2]).parent
     with writer(path):
+        current = path / "view/perception.json"
+        if expected is not None:
+            view = json.loads(current.read_text(encoding="utf-8"))
+            row = db.execute("SELECT card FROM cases WHERE id=? AND closed IS NULL", (case,)).fetchone()
+            if not row or view["expiresAt"] <= now or json.loads(row["card"])["observedAt"] != expected:
+                raise ValueError("证据已更新，重新查看后再操作。")
+            # The operator records exactly the inspected facts. This is not a successful retest.
+            digest = hashlib.sha256(row["card"].encode()).hexdigest()
         if work:
             _take(db, case, owner, work, now)
         else:
@@ -201,7 +233,6 @@ def _receipt(db, case, owner, now, work=None, result=None, digest=None):
                 if changed.rowcount:
                     event(db, case, now, "reviewed", dict(owner=owner, result=result, digest=digest))
         # A receipt must be visible at once, without extending any sample's lifetime.
-        current = path / "view/perception.json"
         if current.is_file():
             view = json.loads(current.read_text(encoding="utf-8"))
             for card in view["cases"]:
@@ -211,6 +242,9 @@ def _receipt(db, case, owner, now, work=None, result=None, digest=None):
                     else:
                         card.update(review=result)
                     card["trail"] = milestones(db, case)
+                    for lane in view.get("literary", {}).get("lanes", []):
+                        if (lane.get("last") or {}).get("id") == case:
+                            lane["last"]["taken"] = True
                     publish(path, view)
                     break
 
@@ -524,6 +558,8 @@ def expire_confirmations(db, projects, now):
     for row in pending:
         samples = valid.get((row["project"], row["signal"]))
         needed = db.execute("SELECT target,at FROM confirmations WHERE id=?", (row["id"],))
+        if row["signal"] in literary.LANES:
+            continue  # Literary verification uses complete task identities, not monitor samples.
         if samples is None or any(samples.get(t, -1) < at for t, at in needed):
             missing = dict(json.loads(row["card"]), state="gap", facts=[],
                            evidence="前一次恢复读数已失效，无法确认连续恢复。",
@@ -547,6 +583,11 @@ def _report(db, projects, now, records, path, required):
             if records:
                 expire_confirmations(db, projects, now)
             for record in records:
+                if record["source"] == "literary":
+                    previous = latest(db).get("literary")
+                    if previous and now - previous["at"] > 45_000:
+                        for lane in literary.LANES:
+                            literary.interrupt(db, lane, now, transition)
                 save(db, record)
             receipts.apply_due(db, now)
             db.execute("DELETE FROM stream_evidence WHERE at < ?", (now - 6 * HOUR,))
@@ -557,11 +598,15 @@ def _report(db, projects, now, records, path, required):
         for name in required:
             snapshots.setdefault(name, dict(outcome="missing", at=0, data=None))
         data = analyze(snapshots, projects, now, TTL, receipts.summary(db, now))
+        if MAP in projects:
+            journey = literary.project(db, now, snapshots.get("literary"), transition if path else None)
+            _deliveries(db, journey)
+            data["literary"] = journey
         cards = data.pop("cards")
         current = {(c["projectId"], c["key"]): c for c in cards}
         for row in db.execute("SELECT * FROM cases WHERE closed IS NULL"):
             key = (row["project"], row["signal"])
-            if key not in current:
+            if row["signal"] not in literary.LANES and key not in current:
                 card = dict(json.loads(row["card"]), facts=[], state="gap",
                             evidence="本轮没有取得该目标的有效证据，原问题保留。",
                             action="核对订阅和数据源，等待有效样本。")
@@ -571,7 +616,7 @@ def _report(db, projects, now, records, path, required):
             for card in cards:
                 transition(db, card, now)
             db.execute("DELETE FROM cases WHERE id IN (SELECT id FROM cases WHERE closed IS NOT NULL "
-                       "ORDER BY closed DESC LIMIT -1 OFFSET 512)")
+                       f"AND ({duty.PRUNE_GUARD}) ORDER BY closed DESC LIMIT -1 OFFSET 512)")
         for card in cards:
             card.pop("_samples", None)
             card.pop("_rejections", None)

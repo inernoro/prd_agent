@@ -1,4 +1,4 @@
-"""Independent, read-only observation and a local hand-off. Run from the repository root."""
+"""Independent observation, operator hand-off and optional targeted delivery."""
 
 import argparse
 from contextlib import closing
@@ -14,13 +14,13 @@ import sqlite3
 import sys
 import time
 
-from . import receipts
+from . import acceptance, changes, control, duty, literary, receipts
 from .analysis import DIRECT_PERIOD, LEVELS, stamp
-from .ledger import TTL, history, open_db, report, review, take
+from .ledger import TTL, history, open_db, refresh_delivery, report, review, take
 from .sources import CDS, MAP, WEBHOOK, clock, collect, identifier
 
 PERIOD = {"overview": 60, "map": DIRECT_PERIOD, "inspections": 300, "board": 3600, "boardReference": 3600,
-          "janitor": 300, "blocks": 60, "dispatch": 300, "verifier": 60}
+          "janitor": 300, "blocks": 60, "dispatch": 300, "verifier": 60, "builds": 300}
 STATIC_SECONDS = 30
 REVIEWS = {"tested": "本地验证通过，待线上复核", "investigated": "已核查，持续观察", "incomplete": "已核查，待补证据"}
 EVENTS = {"opened": "立项", "taken": "接手", "reviewed": "核查", "changed": "变化",
@@ -57,7 +57,7 @@ def channels(projects, diagnose=False, compare_board=False):
     if CDS in projects and diagnose:
         result.extend(["streams", "handoffs", "janitor", "blocks"])
         if MAP in projects:
-            result.extend(["dispatch", "verifier"])
+            result.extend(["dispatch", "verifier", "builds"])
     return result
 
 
@@ -77,10 +77,17 @@ def show(data, structured=False):
                     WORK.get(detail.get("work")), REVIEWS.get(detail.get("result")), detail.get("evidence")]))
             print(stamp(row["at"]), row["id"], EVENTS.get(row["kind"], row["kind"]), description)
         return
+    if data.get("literary"):
+        journey = data["literary"]
+        if journey["feed"] != "off":
+            print("MAP 文学创作 · 最近 15 分钟 ·", journey["feed"])
+            for lane in journey["lanes"]:
+                if lane["tasks"]:
+                    print(f"  {lane['signal']}  {lane['tasks']} 个任务，完整回读 {lane['complete']}，核验超时 {lane['pending']}")
     if data["sourceAt"]:
         print(f"CDS 正式环境 · {stamp(data['sourceAt'])} · {data['total']} 个订阅目标 · "
               f"{data['red']} 红 · {data['unknown']} 未知")
-    else:
+    elif "overview" in data["sources"]:
         print("CDS 当前读数不可用，不能确认监控状态。")
     for card in data["cases"]:
         progress = REVIEWS.get(card.get("review"), "已接手" if card["taken"] else "待接手")
@@ -122,7 +129,15 @@ def readings(projects, options, once=False, receipt_key=None):
     """Keep at most one reader per source. A stuck socket cannot delay the clock or process exit."""
     inbox = Queue()
     selected = channels(projects, options.diagnose, getattr(options, "compare_board", False))
+    folder = os.getenv("PERCEPTION_LITERARY_DIR") if MAP in projects else None
+    if getattr(options, "literary_only", False):
+        selected = []
+    if folder:
+        selected.append("literary")
     periods = {name: PERIOD.get(name, 600) for name in selected}
+    if folder:
+        periods["literary"] = 1
+    literary_version, next_scan = None, 0
     due = dict.fromkeys(periods, 0)
     last_dispatch = 0
     active, deadlines = set(), {}
@@ -132,7 +147,10 @@ def readings(projects, options, once=False, receipt_key=None):
             signal.signal(sig, lambda *_: inbox.put(stopped))
 
     def reader(name):
-        result = collect(name, projects, options.timeout, receipt_key=receipt_key if name == "inspections" else None)
+        if name == "literary":
+            result = literary.read(folder)
+        else:
+            result = collect(name, projects, options.timeout, receipt_key=receipt_key if name == "inspections" else None)
         inbox.put((result, time.monotonic()))
 
     def timed_out(name):
@@ -143,6 +161,12 @@ def readings(projects, options, once=False, receipt_key=None):
     while True:
         for name in list(due):
             if name not in active and time.monotonic() >= due[name]:
+                if name == "literary" and not once:
+                    version = literary.fingerprint(folder)
+                    if version == literary_version and time.monotonic() < next_scan:
+                        due[name] = time.monotonic()+periods[name]
+                        continue
+                    literary_version, next_scan = version, time.monotonic()+15
                 due.pop(name)
                 active.add(name)
                 deadlines[name] = (clock(), time.monotonic()+options.timeout)
@@ -195,17 +219,22 @@ def signature_of(card):
             card.get("noticeAcceptedAt"), card.get("inspectionStage"))
 
 
-def poll(db, path, projects, options):
-    previous = None
+def poll(db, path, projects, options, workers=()):
+    previous = last_lane = None
     for record in readings(projects, options, receipt_key=receipts.key_for(db)):
+        if any(not worker.is_alive() for worker in workers):
+            raise ValueError("值班服务异常退出，请核查进程并恢复。")
         data = report(db, projects, clock(), records=[record] if record else [], path=path,
-                      required=() if record else channels(projects))
+                      required=() if record or options.literary_only else channels(projects))
         signature = {c["id"]: signature_of(c) for c in data["cases"]}
-        if previous != signature and (signature or data["sourceAt"]):
+        journey = data.get("literary", {})
+        lane = (journey.get("feed"), [(x["tasks"], x["pending"], x["complete"], x["events"][-1:],
+                                      x["last"]) for x in journey.get("lanes", [])])
+        if (previous != signature or lane != last_lane) and (signature or data["sourceAt"] or journey):
             changed = [c for c in data["cases"] if (previous or {}).get(c["id"]) != signature[c["id"]]]
             closed = sorted((previous or {}).keys() - signature.keys())
             show(dict(data, cases=changed, closed=closed), options.json)
-            previous = signature
+            previous, last_lane = signature, lane
 
 
 
@@ -224,7 +253,7 @@ def parser():
 需要榜单对照时，核对 MAP_CDS_MAIN_HOST 为 CDS main 的业务根地址，
 使用 --diagnose --compare-board。对照读数不能确认正式环境恢复。
 check 和 status 返回 2 表示采集缺口或执行失败。风险以事件状态为准。
-接手和复核只写入本地账本。此进程不对外发送通知。""")
+接手和复核只写入本地账本。默认不外发，watch --duty 才会启用获准的定向投递。""")
     root.add_argument("--state-dir", type=Path, default=Path(os.getenv("PERCEPTION_STATE_DIR", "perception/.state")),
                       help="独占状态目录，默认使用 PERCEPTION_STATE_DIR 或 perception/.state")
     root.add_argument("--project", action="append", choices=(CDS, MAP), help="限制目标，可重复。默认同时观测 MAP 和 CDS。")
@@ -234,9 +263,22 @@ check 和 status 返回 2 表示采集缺口或执行失败。风险以事件状
     subs = root.add_subparsers(dest="command", required=True)
     for name, description in (("check", "立即采样、判断和复核"), ("watch", "独立常驻，按源采集并定期盘查")):
         cmd = subs.add_parser(name, help=description)
+        if name == "watch":
+            cmd.add_argument("--duty", action="store_true", help="按显式授权的信号范围定向通知主备值班人")
+            cmd.add_argument("--control-socket", type=Path, help="通过独立的本地 Unix 套接字接受 CDS 值班接手与复核")
         cmd.add_argument("--diagnose", action="store_true", help="另查状态流、磁盘、部署拦截、镜像核验、归档和公开榜单时效")
         cmd.add_argument("--compare-board", action="store_true", help="诊断时附上 CDS main 的公开榜单对照")
     subs.add_parser("status", help="只读最近结论，离线检查时效")
+    scoring = subs.add_parser("acceptance", help="用独立事故清单核算提前量、漏报和无效实收")
+    scoring.add_argument("manifest", type=Path)
+    subs.add_parser("changes", help="核对已订阅的正式变更、启动与定向受理状态")
+    delivery = subs.add_parser("duty-status", help="查看定向通知受理、实收和升级状态")
+    delivery.add_argument("case", nargs="?")
+    confirm = subs.add_parser("duty-receipt", help="凭独立证据登记设备实收，不代替人工接手")
+    confirm.add_argument("delivery")
+    confirm.add_argument("--sha256", required=True)
+    audit = subs.add_parser("duty-audit", help="查看单次投递的脱敏尝试记录")
+    audit.add_argument("delivery")
     subs.add_parser("heartbeat", help="仅核对常驻进程和摘要时效，数据源故障不影响进程心跳")
     trail = subs.add_parser("history", help="最近 100 条处置记录")
     trail.add_argument("case", nargs="?")
@@ -249,6 +291,7 @@ check 和 status 返回 2 表示采集缺口或执行失败。风险以事件状
     verify.add_argument("--owner", required=True)
     verify.add_argument("--result", choices=REVIEWS, required=True)
     verify.add_argument("--sha256", required=True)
+    root.add_argument("--literary-only", action="store_true", help="仅消费 MAP 文学创作挂载，使用独立的状态目录")
     return root
 
 
@@ -256,6 +299,12 @@ def main():
     args = parser().parse_args()
     os.umask(0o077)
     projects = tuple(sorted(set(args.project or [CDS, MAP])))
+    if args.literary_only:
+        if args.project or getattr(args, "diagnose", False):
+            raise ValueError("仅文学创作模式不能同时指定项目或 CDS 诊断。")
+        if args.command in ("watch", "check") and not os.getenv("PERCEPTION_LITERARY_DIR"):
+            raise ValueError("请设置 PERCEPTION_LITERARY_DIR 为 MAP 文学创作日志的只读目录。")
+        projects = (MAP, "literary-only")
     if getattr(args, "compare_board", False) and (not args.diagnose or MAP not in projects):
         raise ValueError("榜单对照需包含 MAP 项目并开启 --diagnose。")
     path = args.state_dir
@@ -263,7 +312,7 @@ def main():
         ok = heartbeat(path, clock())
         print(json.dumps({"alive": ok}) if args.json else "感知进程运行中，摘要有效。" if ok else "未确认常驻进程或摘要已失效。")
         return 0 if ok else 2
-    if args.command in ("history", "take", "review", "status") and not (path / "state.sqlite3").is_file():
+    if args.command not in ("check", "watch") and not (path / "state.sqlite3").is_file():
         raise ValueError("尚无观测记录，请先运行 check 或 watch。")
     with closing(open_db(path, projects)) as db:
         if args.command == "watch":
@@ -272,7 +321,32 @@ def main():
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     raise ValueError("同一状态目录已有感知进程。") from None
-                poll(db, path, projects, args)
+                if args.duty:
+                    # Replay the mounted journal first: a case may have recovered while we were offline.
+                    folder = os.getenv("PERCEPTION_LITERARY_DIR")
+                    startup = [literary.read(folder)] if folder and MAP in projects else []
+                    report(db, projects, clock(), records=startup, path=path,
+                           required=() if args.literary_only else channels(projects))
+                with control.workers(path, projects, args) as workers:
+                    poll(db, path, projects, args, workers)
+            return
+        if args.command == "acceptance":
+            result = acceptance.evaluate(db, args.manifest, clock())
+            print(json.dumps(result, ensure_ascii=False, indent=None if args.json else 2))
+            return 0
+        if args.command == "changes":
+            result = changes.status(db)
+            print(json.dumps(result, ensure_ascii=False, indent=None if args.json else 2))
+            source = result["source"]
+            return 0 if source and source["state"] == "ok" and clock()-source["at"] < 45_000 else 2
+        if args.command.startswith("duty-"):
+            if args.command == "duty-receipt":
+                duty.receive(db, args.delivery, args.sha256, clock())
+                refresh_delivery(db, path)
+                print('{"recorded": true}' if args.json else "已登记本次实收凭据。")
+            else:
+                rows = duty.status(db, args.case) if args.command == "duty-status" else duty.audit(db, args.delivery)
+                print(json.dumps(rows, ensure_ascii=False, indent=None if args.json else 2))
             return
         if args.command == "history":
             show(history(db, args.case), args.json)
@@ -292,9 +366,10 @@ def main():
         if args.command == "check":
             records = list(readings(projects, args, once=True, receipt_key=receipts.key_for(db)))
         data = report(db, projects, clock(), records=records, path=path if records else None,
-                      required=channels(projects))
+                      required=() if args.literary_only else channels(projects))
         show(data, args.json)
-        if not data["sourceAt"] or data["gaps"]:
+        if (not data["sourceAt"] and not args.literary_only) or data["gaps"] or (
+                os.getenv("PERCEPTION_LITERARY_DIR") and MAP in projects and data["literary"]["feed"] != "ok"):
             return 2
 
 

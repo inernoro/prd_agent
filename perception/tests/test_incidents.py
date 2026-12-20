@@ -56,6 +56,34 @@ class LedgerFixture(unittest.TestCase):
 
 
 class Cases(LedgerFixture):
+    def test_stale_build_heartbeats_are_a_subset_not_a_root_cause(self):
+        from perception.sources import STUCK, build_progress
+        rows = [dict(id="dr_a", projectId=MAP, status="building", startedAt=NOW-46*MINUTE, heartbeatAt=NOW-11*MINUTE),
+                dict(id="dr_b", projectId=MAP, status="building", startedAt=NOW-45*MINUTE, updatedAt=NOW-10*MINUTE)]
+        builds = build_progress(dict(runs=[*rows,rows[0]]), NOW)
+        self.assertEqual(builds,dict(total=2, old=1, silent=1, stalled=1, partial=False,
+                                     recentEvent=0, staleEvent=0, lastEnv=0))
+        self.assertRaises(ValueError,build_progress,dict(runs=[dict(rows[0],projectId="other")]),NOW)
+        case = self.only(self.run_at(0, summary(point(key=STUCK,value=4,up=False)),record("builds",builds)))
+        self.assertEqual(case["state"], "warn")
+        self.assertIn("去重后 1 个",case["evidence"])
+        self.assertIn("心跳",case["action"])
+        self.assertNotIn("去重后",self.only(self.run_at(7*MINUTE))["evidence"])
+
+    def test_heartbeat_and_last_run_event_are_checked_separately(self):
+        from perception.sources import STUCK, build_progress
+        def run(index, delta):
+            return dict(id=f"dr_{index}", projectId=MAP, status="building", startedAt=NOW-26*MINUTE,
+                        heartbeatAt=NOW-13*MINUTE, latestEvent=dict(at=NOW-delta*MINUTE,
+                        phase="env-private-name", message="private output"))
+        data = build_progress(dict(runs=[run(i, d) for i,d in enumerate([10,11,27,-1])]), NOW)
+        self.assertEqual((data["recentEvent"],data["staleEvent"],data["lastEnv"]),(1,1,1))
+        self.assertNotIn("private", str(data))
+        case = self.only(self.run_at(0, summary(point(key=STUCK,value=4,up=False)),record("builds",data)))
+        self.assertIn("1 个近 10 分钟有新事件",case["evidence"])
+        self.assertIn("1 个最后记录为环境配置",case["evidence"])
+        self.assertIn("2 个缺少可比",case["evidence"])
+
     def test_warn_before_red_ack_and_restart(self):
         d = self.disk(0)
         self.assertEqual(d["red"], 0)

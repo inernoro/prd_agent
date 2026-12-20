@@ -1,0 +1,162 @@
+import json
+import os
+import socket
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from perception import control, ledger, literary
+from perception.tests.test_incidents import LedgerFixture, NOW, PROJECTS
+
+
+def task(n, t, *, origin="business", draft=False, fail=None, end="readback", reason="content_mismatch"):
+    for index, stage in enumerate(literary.STAGES):
+        if draft and stage in ("route", "firstToken", "stream"):
+            continue
+        yield dict(v=1, taskKey="%032x" % n, source=origin, flow="draft" if draft else "creation",
+                   at=NOW+t+index, stage=stage, outcome="fail" if stage == fail else "ok",
+                   reason=reason if stage == fail else "ok")
+        if stage == end:
+            break
+
+
+class Literary(LedgerFixture):
+    def setUp(self):
+        super().setUp()
+        self.folder = self.path/"input"
+        self.folder.mkdir()
+        self.log = self.folder/"literary.jsonl"
+
+    def feed(self, t, *events):
+        with self.log.open("a") as out:
+            for e in events:
+                print(json.dumps(e), file=out)
+        with patch("perception.literary.clock", return_value=NOW+t):
+            result = literary.read(self.folder)
+        return self.run_at(t, result)
+
+    def test_weak_signal_becomes_one_incident_after_another_task(self):
+        first = list(task(1, 0, fail="stream", end="stream", reason="model_error"))
+        self.assertEqual(self.feed(10, *first)["cases"], [])
+        self.log.rename(self.folder/"literary.jsonl.1")
+        self.assertEqual(self.feed(20, *first)["cases"], [])
+        probe = list(task(2, 21, origin="probe", fail="stream", end="stream", reason="empty"))
+        self.assertEqual(self.feed(30, *probe)["cases"], [])
+        case = self.only(self.feed(40, *task(3, 31, fail="stream", end="stream", reason="interrupted")))
+        self.assertEqual((case["state"], case["lane"]), ("failed", "business"))
+        self.assertEqual(case["facts"][1]["value"], "2")
+        self.assertEqual(self.only(self.feed(41))["id"], case["id"])
+        self.assertNotIn(first[0]["taskKey"], json.dumps(self.view()))
+
+    def test_warning_before_readback_escalates_and_same_task_cannot_confirm_twice(self):
+        inputs = list(task(1, 0, fail="verify"))
+        c = self.only(self.feed(10, *inputs[:-1]))
+        self.assertEqual(c["state"], "warn")
+        ledger.take(self.db, c["id"], "test", "verify", NOW+11)
+        ledger.review(self.db, c["id"], "test", "incomplete", "0"*64, NOW+12)
+        bad = dict(inputs[-1], at=NOW+18, outcome="fail", reason="version_mismatch")
+        worse = self.only(self.feed(20, bad))
+        self.assertEqual((worse["id"], worse["state"], worse["taken"], worse["review"]),
+                         (c["id"], "failed", True, None))
+        self.assertEqual(worse["trail"]["firstFailureAt"], NOW+18)
+        self.assertEqual(self.only(self.feed(30, *task(2, 21, draft=True)))["state"], "failed")
+        self.assertEqual(self.only(self.feed(40, *task(3, 31, origin="probe")))["state"], "failed")
+        self.assertEqual(self.only(self.feed(50, *task(4, 41)))["state"], "verifying")
+        self.db.close()
+        self.db = ledger.open_db(self.path, PROJECTS)
+        self.addCleanup(self.db.close)
+        self.assertEqual(self.only(self.feed(60, *task(4, 41)))["state"], "verifying")
+        self.assertFalse(self.feed(70, *task(5, 61))["cases"])
+        last = self.view()["literary"]["lanes"][0]["last"]
+        self.assertEqual((last["id"],last["closed"],last["taken"]), (c["id"],NOW+70,True))
+
+    def test_unconfirmed_no_refresh_and_newer_version_are_not_successes(self):
+        self.feed(10, *task(1, 0, fail="readback"))
+        self.feed(20, *task(2, 11, end="verify"))
+        version = list(task(3, 21))
+        version[-1].update(outcome="unknown", reason="superseded")
+        c = self.only(self.feed(30, *version))
+        self.assertEqual(c["state"], "failed")
+        self.assertEqual(self.view()["literary"]["lanes"][0]["complete"], 0)
+        self.assertEqual(self.only(self.run_at(46_000))["state"], "gap")
+        self.assertEqual(self.view()["literary"]["feed"], "stale")
+
+    def test_check_for_a_missing_verify_runs_on_a_quiet_tick(self):
+        self.feed(10, *task(1, 0, end="save"))
+        self.assertEqual(self.view()["literary"]["lanes"][0]["pending"], 0)
+        self.assertFalse(self.run_at(31_000)["cases"])
+        self.assertEqual(self.view()["literary"]["lanes"][0]["pending"], 1)
+        self.feed(32_000, *task(1, 0, end="verify"))
+        self.assertEqual(self.view()["literary"]["lanes"][0]["pending"], 0)
+
+    def test_no_secrets_partial_input_and_no_symlink(self):
+        sample = next(task(1,0))
+        for data in (dict(sample, content="private"), dict(sample, reason="private"),
+                     dict(sample, v=True), dict(sample, at=NOW+60_000), dict(sample, stage="private")):
+            self.assertRaises(ValueError, literary.parse, json.dumps(data), NOW)
+        result = self.feed(9, sample, dict(sample, content="private"))
+        self.assertEqual(result["literary"]["feed"], "partial")
+        self.assertNotIn("private", str(result))
+        self.assertNotIn("private", str(ledger.latest(self.db)))
+        self.log.unlink()
+        self.log.symlink_to(self.path/"state.sqlite3")
+        self.assertEqual(literary.read(self.folder)["outcome"], "invalid")
+        self.log.unlink()
+        os.mkfifo(self.log)
+        self.assertEqual(literary.read(self.folder)["outcome"], "invalid")
+
+    def test_no_recovery_across_ingestion_gaps(self):
+        self.feed(10, *task(1,0,fail="verify"))
+        self.assertEqual(self.only(self.feed(20, *task(2,11)))["state"],"verifying")
+        self.assertEqual(self.only(self.run_at(50_000))["state"], "gap")
+        self.assertEqual(self.only(self.feed(50_020, *task(3,50_010)))["state"], "verifying")
+        self.assertFalse(self.feed(50_040, *task(4,50_030))["cases"])
+
+    def test_append_during_poll_preserves_first_pass_but_replacement_requires_stability(self):
+        self.feed(10, *task(1,0,fail="verify"))
+        self.assertEqual(self.only(self.feed(20, *task(2,11)))["state"], "verifying")
+        before = (None,(3,1,100))
+        after = (None,(3,2,210))
+        with patch("perception.literary.fingerprint", side_effect=[before,after]):
+            self.assertFalse(self.feed(30,*task(3,21))["cases"])
+        swapped = (None,(4,3,210))
+        with patch("perception.literary.fingerprint", side_effect=[after,swapped,swapped,swapped]):
+            self.assertEqual(literary.read(self.folder)["outcome"], "ok")
+        with patch("perception.literary.fingerprint", side_effect=[after,swapped]*3):
+            self.assertEqual(literary.read(self.folder)["outcome"], "partial")
+
+    def test_resume_does_not_reuse_a_pass_from_before_a_gap(self):
+        self.feed(10, *task(1,0,fail="verify"))
+        self.feed(20, *task(2,11))
+        self.assertEqual(self.only(self.feed(50_020, *task(3,50_010)))["state"], "verifying")
+        self.assertFalse(self.feed(50_040, *task(4,50_030))["cases"])
+
+    def test_operator_receives_the_exact_evidence_and_has_no_close_command(self):
+        case = self.only(self.feed(10, *task(1,0,fail="readback")))
+        req = dict(case=case["id"],actor="cds."+"a"*32,operation="verify",observedAt=case["observedAt"])
+        with patch("perception.control.clock", return_value=NOW+11):
+            self.assertEqual(control.operate(self.db, dict(req,operation="close")), "invalid")
+            self.assertEqual(control.operate(self.db, dict(req,observedAt=NOW)), "conflict")
+            self.assertEqual(control.operate(self.db, req), "recorded")
+            self.assertEqual(control.operate(self.db, dict(req,actor="cds."+"b"*32)), "conflict")
+            self.assertEqual(control.operate(self.db, dict(req,operation="investigated")), "recorded")
+        view = self.view()
+        self.assertEqual(self.only(view)["review"], "investigated")
+        self.assertTrue(view["literary"]["lanes"][0]["last"]["taken"])
+        self.assertNotIn(req["actor"], json.dumps(view))
+        with patch("perception.control.clock", return_value=NOW+500_000):
+            self.assertEqual(control.operate(self.db,req),"conflict")
+
+    def test_same_host_socket_is_private_and_cleaned_up(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            addr = Path(tmp)/"op.sock"
+            opts = SimpleNamespace(control_socket=addr)
+            with control.workers(self.path, PROJECTS, opts):
+                with socket.socket(socket.AF_UNIX) as client:
+                    client.settimeout(3)
+                    client.connect(str(addr))
+                    client.sendall(b'{"operation":"close"}\n')
+                    self.assertEqual(client.recv(64),b'invalid\n')
+                self.assertEqual(addr.stat().st_mode & 0o777, 0o600)
+            self.assertFalse(addr.exists())

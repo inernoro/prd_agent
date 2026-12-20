@@ -19,6 +19,7 @@ DISK = "host.disk-used-percent"
 WEBHOOK = "webhook.dispatch-unresolved"
 WIDGET = "api.widget-stream-failures-6h"
 VERIFIER = "deploy.artifact-verification-stalled"
+STUCK = "deploy.stuck"
 CATALOG = "model-catalog.selector-runtime-contract"
 BOARD = "model-leaderboard.staleness"
 INSPECTION = "inspection.freshness."
@@ -350,6 +351,47 @@ def pull_progress(run, now):
                        done=key[0], total=key[1], design=key[2] == {"design-opendesign-prd-agent"})
 
 
+def build_progress(doc, now):
+    """Only the visible MAP build subset. Mirror CDS self-check thresholds without inferring a cause."""
+    rows = doc["runs"]
+    if not isinstance(rows, list) or len(rows) > 50:
+        raise ValueError
+    old = silent = stalled = unknown = 0
+    recent_event = stale_event = after_environment = 0
+    seen = set()
+    for row in rows:
+        if row["projectId"] != MAP or row["status"] != "building" or not identifier(row["id"]):
+            raise ValueError
+        if row["id"] in seen:
+            continue
+        seen.add(row["id"])
+        start = timestamp(row.get("startedAt"))
+        beat = timestamp(row.get("heartbeatAt") or row.get("updatedAt"))
+        if not start or start > now or not beat or beat > now:
+            unknown += 1
+        too_old = bool(start and now - start > 45 * 60000)
+        no_progress = bool(beat and now - beat > 10 * 60000)
+        old += too_old
+        silent += no_progress
+        stalled += too_old or no_progress
+        if no_progress:
+            # A run event and a heartbeat are independent. Never retain the payload or profile.
+            event = row.get("latestEvent")
+            if not isinstance(event, dict):
+                continue
+            at = timestamp(event.get("at"))
+            if not start or not start <= at <= now:
+                continue
+            if now - at <= 10 * 60000:
+                recent_event += 1
+            else:
+                stale_event += 1
+                phase = event.get("phase")
+                after_environment += isinstance(phase, str) and phase.startswith("env-")
+    return dict(old=old, silent=silent, stalled=stalled, total=len(seen), partial=bool(unknown or len(rows) == 50),
+                recentEvent=recent_event, staleEvent=stale_event, lastEnv=after_environment)
+
+
 def verifier_queue(host, key, timeout):
     """One scoped list per round. Fetch only plausible waiters and share the request deadline."""
     deadline = time.monotonic() + timeout - 0.1
@@ -601,6 +643,8 @@ def collect(source, projects, timeout=10, *, receipt_key=None):
                 project = None
             elif source == "inspections":
                 path, project = "/api/projects/prd-agent/inspection-checks", MAP
+            elif source == "builds":
+                path, project = "/api/deployment-runs?project=prd-agent&status=building&limit=50", MAP
             elif source == "dispatch":
                 path, project = "/api/branches?fresh=1", CDS
             elif source == "janitor":
@@ -624,7 +668,8 @@ def collect(source, projects, timeout=10, *, receipt_key=None):
             raise ValueError
         response = catalog(host, started, timeout) if source == "board" else get_json(host + path, key, timeout)
         convert = {"overview": lambda d: overview(d, projects), "map": map_health,
-                   "inspections": lambda d: inspections(d, receipt_key), "dispatch": lambda d: dispatch(d, projects, started),
+                   "inspections": lambda d: inspections(d, receipt_key), "builds": lambda d: build_progress(d, started),
+                   "dispatch": lambda d: dispatch(d, projects, started),
                    "blocks": lambda d: rejections(d, cutoff, started), "streams": streams,
                    "board": lambda data: data, "janitor": janitor,
                    "handoffs": lambda d: handoffs(d, clock())}

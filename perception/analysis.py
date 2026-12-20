@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from .sources import BOARD, CATALOG, CDS, DISK, EXTRA, IMAGE, INSPECTION, LIVE, MAP, VERIFIER, WEBHOOK, WIDGET
+from .sources import BOARD, CATALOG, CDS, DISK, EXTRA, IMAGE, INSPECTION, LIVE, MAP, STUCK, VERIFIER, WEBHOOK, WIDGET
 
 MINUTE = 60_000
 HOUR = 60 * MINUTE
@@ -10,7 +10,7 @@ LEVELS = {"warn": "预告", "failed": "异常", "check": "待核查", "gap": "�
           "quiet": "无样本", "verifying": "恢复待确认", "ok": "正常", "closed": "已复核"}
 NAMES = {
     DISK: "CDS 磁盘容量", WEBHOOK: "代码推送派发", WIDGET: "预览状态连接",
-    "self.bundle-stale": "CDS 前端版本", VERIFIER: "部署镜像核验",
+    "self.bundle-stale": "CDS 前端版本", VERIFIER: "部署镜像核验", STUCK: "在途部署进度",
     BOARD: "模型榜快照", CATALOG: "模型选择目录",
     INSPECTION + "active-models-48h": "在用模型巡检",
     INSPECTION + "core-business-48h": "核心业务巡检",
@@ -280,6 +280,28 @@ def classify(row, now, extra):
         if global_count:
             return finding(level, original + "包含核验无进展满 5 分钟的部署和近 15 分钟因核验停滞结束的部署。",
                            "查看 CDS 系统事件，区分仍在等待和已经超时结束的任务。", "部署镜像核验异常")
+
+    if project == CDS and name == STUCK and level in ("warn", "failed") and value is not None and value > 0:
+        text = f"CDS 采样有 {value} 个在途部署超过 45 分钟或心跳已停超过 10 分钟。"
+        subset = extra.get("builds")
+        if subset and recent(subset["checked"], now, 6 * MINUTE):
+            text += (f"另查 MAP 构建子集，{subset['total']} 个中有 {subset['silent']} 个心跳超时、"
+                     f"{subset['old']} 个在途超时，去重后 {subset['stalled']} 个。")
+            if subset["silent"] and "staleEvent" in subset:
+                missing = subset["silent"] - subset["recentEvent"] - subset["staleEvent"]
+                text += (f"心跳超时的构建中，{subset['recentEvent']} 个近 10 分钟有新事件，"
+                         f"{subset['staleEvent']} 个事件也已超时。")
+                if subset["lastEnv"]:
+                    text += f"其中 {subset['lastEnv']} 个最后记录为环境配置。"
+                if missing:
+                    text += f"另有 {missing} 个缺少可比的事件时间。"
+            if subset["partial"]:
+                text += "部分构建记录或时间缺失。"
+        card = finding(level, text, "先核对构建输出和最近心跳，再查进程交接与任务终态。无心跳不能证明已停止。",
+                       "在途部署长时间未更新")
+        card["facts"] = [dict(label="原监控", value=f"{value} 个"), dict(label="心跳超时线", value="10 分钟"),
+                         dict(label="在途超时线", value="45 分钟")]
+        return card
 
     if project == MAP and name == IMAGE + "requests" and value is None and row["code"] == 200 and not row["empty"]:
         return finding("gap", "生图调用日志没有有效读数，无法判断实际调用量。", "核对网关日志读取与采样权限。",
@@ -593,7 +615,7 @@ def analyze(sources, projects, now, ttl, receipts=None):
                 overview = data
         elif outcome == "ok":
             extra[source] = (dict(response["data"], checked=response["at"])
-                             if source in ("streams", "dispatch", "verifier") else response["data"])
+                             if source in ("streams", "dispatch", "verifier", "builds") else response["data"])
         if source in SOURCE_NAMES:
             scope = projects if source == "overview" else (MAP,)
             for project in scope:
