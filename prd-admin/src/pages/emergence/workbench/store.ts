@@ -358,6 +358,8 @@ const workbench = create<Workbench>((set, get, api) => {
     ask: async (question) => {
       const prompt = question.trim();
       if (!prompt) return;
+      // 与 CreateRun 的 Prompt 上限一致。只约束「问一句」，不截断草稿或「开始涌现」的目标。
+      if (prompt.length > 2000) return fail('提问未发送。请缩短到 2000 字以内，或分段提问。');
       set({ reading: undefined });
       /* 话先留在输入框里，真的开始了再清，没发出去不用重打 */
       await start({ kind: 'discuss', prompt });

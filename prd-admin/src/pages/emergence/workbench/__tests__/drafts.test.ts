@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { toast } from '@/lib/toast';
 import { useAuthStore } from '@/stores/authStore';
 import { draftKey, readDraft, rememberEditor, resumeEditor, writeDraft } from '../drafts';
 import { useWorkbench } from '../store';
@@ -40,6 +41,41 @@ afterEach(() => {
   sessionStorage.clear();
   useAuthStore.setState({ user: null });
   current().startNew();
+});
+
+it('「问一句」按去除首尾空白后的长度校验，超限不建画布，缩短到边界只发一次', async () => {
+  const full = '方'.repeat(1998) + '𠮷';
+  const draft = '  ' + full + '田\n';
+  api.start.mockResolvedValue(rejected);
+  current().patch({ draft });
+  await current().ask(draft);
+  expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/未发送.*2000.*分段/));
+  expect(api.create).not.toHaveBeenCalled();
+  expect(api.start).not.toHaveBeenCalled();
+  expect(current().draft).toBe(draft);
+  expect(readDraft(draftKey(''))?.text).toBe(draft);
+
+  const edited = '  ' + full + '\n';
+  current().patch({ draft: edited });
+  api.start.mockResolvedValueOnce(accepted);
+  await current().ask(edited);
+  expect(api.create).toHaveBeenCalledOnce();
+  expect(api.start).toHaveBeenCalledOnce();
+  expect(api.start.mock.calls[0][1]).toEqual({ kind: 'discuss', prompt: full });
+  expect(current().draft).toBe('');
+});
+
+it('「问一句」超限的同一份长稿仍可完整提交给「开始涌现」', async () => {
+  const draft = '方'.repeat(199) + '𠮷' + '案'.repeat(1800);
+  api.start.mockResolvedValue(rejected);
+  current().patch({ draft });
+  await current().ask(draft);
+  api.start.mockResolvedValueOnce(accepted);
+  await current().launch();
+  expect(api.create).toHaveBeenCalledOnce();
+  expect(api.start).toHaveBeenCalledOnce();
+  expect(api.start.mock.calls[0][1]).toMatchObject({ kind: 'launch', focus: draft });
+  expect(current().draft).toBe('');
 });
 
 it('第一次创建失败留在首页，已建画布但未受理时跟着画布走，成功再清', async () => {
@@ -193,14 +229,14 @@ it.each(['稍后落卡', '未受理', '已离开'])('首次读取还没有结果
 });
 
 const boundary = '方'.repeat(198) + 'A，';
-const surname = '方'.repeat(197) + 'A，';
+const prefix199 = '方'.repeat(197) + 'A，';
 it.each([
   ['怎么写？', '怎么写？', true, true], ['怎么写？', '怎么写？', false, false],
   [boundary, boundary, true, true], [boundary + '怎么写？', boundary + '…', true, true],
   [boundary + '未受理', boundary + '…', false, false], [boundary + '另一题', '内容不同', true, false],
-  [surname + '𠮷田。', surname + '…', true, true],
-  [surname + '𠮷田。', surname + '…', false, false],
-  [surname + '𠮷田。', surname.slice(0, -2) + '…', true, false],
+  [prefix199 + '𠮷田。', prefix199 + '…', true, true],
+  [prefix199 + '𠮷田。', prefix199 + '…', false, false],
+  [prefix199 + '𠮷田。', prefix199.slice(0, -2) + '…', true, false],
   ['方'.repeat(198) + '𠮷田', '方'.repeat(198) + '𠮷…', true, true],
   ['方'.repeat(198) + '𠮷', '方'.repeat(198) + '𠮷', true, true],
 ] as const)('新建画布后按保存的目标和新任务核对，保留未发全文（第 %# 组）', async (text, focus, landed, clear) => {
@@ -219,15 +255,15 @@ it.each([
 });
 
 it('长问题断线后按运行编号核对，改写相同前缀的新稿不被旧任务清掉', async () => {
-  const text = surname + '𠮷田。';
+  const text = prefix199 + '𠮷田。';
   const reply = await sendAndWaitForReceipt(true, text);
   await reply({ success: false, error: { code: 'NETWORK_ERROR', message: '连接中断' } });
   await current().open('t');
   expect(current().draft).toBe(text);
-  const edited = surname + '𠮷川。';
+  const edited = prefix199 + '𠮷川。';
   current().patch({ draft: edited });
   api.get.mockResolvedValue({ success: true, data: {
-    tree: { id: 't', focus: surname + '…' }, canEdit: true, materials: [], messages: [], works: [], nodes: [],
+    tree: { id: 't', focus: prefix199 + '…' }, canEdit: true, materials: [], messages: [], works: [], nodes: [],
     run: { id: 'accepted', kind: 'launch', status: 'Running' },
   } });
   await current().open('t');

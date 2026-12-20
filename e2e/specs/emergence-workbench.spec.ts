@@ -618,6 +618,25 @@ test.describe('刷新恢复涌现草稿', () => {
     await expect(question).toHaveValue('');
   });
 
+  test('回车提问超过上限时解释原因，刷新后仍可继续编辑，不产生空画布或提交', async ({ page }) => {
+    const writes: string[] = [];
+    page.on('request', req => {
+      if (req.method() === 'POST' && req.url().includes('/api/emergence/')) writes.push(req.url());
+    });
+    await home(page);
+    const question = page.getByTestId('question');
+    const text = '方'.repeat(1999) + '𠮷田。';
+    await question.fill(text);
+    await question.press('Enter');
+    await expect(page.getByText(/未发送.*2000.*分段/)).toBeVisible();
+    await expect(question).toHaveValue(text);
+    await page.reload();
+    await expect(question).toHaveValue(text);
+    await question.fill('改短一些，保留𠮷田。');
+    await expect(page.getByTestId('ask')).toBeEnabled();
+    expect(writes).toEqual([]);
+  });
+
   test('生僻字跨过目标上限时，被拒后刷新保留全文，重试已受理但回执丢失时只读回结果', async ({ page }) => {
     const detail = '**/api/emergence/trees/t-talk';
     const first = page.waitForResponse(detail);
