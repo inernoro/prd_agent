@@ -789,6 +789,66 @@ public sealed class InformationDeliveryTemplateTests
          "openQuestions":[],"appliedCorrections":["first"]}
         """);
 
+    private const string TotalAndCap = "少于 60 份可单包提交。达到 60 份时需分包。每包必须少于 60 份。";
+    private const string Inverted = "先检查每包都少于 60 份，再按提交总数选择单包或分包。";
+
+    [Theory]
+    [InlineData(Inverted)]
+    [InlineData("先检查每包都少于 60 份。提交总量少于 60 份时，可以单包，也允许分包。")]
+    [InlineData("请先核对每一包的数量，再判断是否要分包。")]
+    public void GroupDecisionCannotRequireInspectingTheResultFirst(string invalid)
+    {
+        var run = CutoffRun(TotalAndCap);
+        var lesson = Course($$"""
+            {"chapters":[{"title":"准备","narration":"{{invalid}}","steps":["按总量选择"],"basis":["操作说明"]}],
+             "openQuestions":[],"appliedCorrections":[]}
+            """);
+        var page = ActionCourse("按总量选择") with { IndexHtml = $"<p>{invalid}</p>" };
+        foreach (var result in new[] { lesson, page, ActionCourse(invalid) })
+            Assert.Contains("分组", InformationDeliveryTemplates.EditorialProblem(result, run));
+    }
+
+    [Theory]
+    [InlineData("每包都要少于 60 份。根据提交总数选择单包或分包。")]
+    [InlineData("先核对每包的上限，再按总数决定是否分包。")]
+    [InlineData("先核对每包的数量上限，再按总数决定是否分包。")]
+    [InlineData("分包后，先检查每包都少于 60 份，再决定是否重新分包。")]
+    [InlineData("先按总数选择单包或分包，准备好后检查每包都少于 60 份。")]
+    [InlineData("完成分包后，先检查每包都少于 60 份。")]
+    [InlineData("不要" + Inverted)]
+    [InlineData("是否先检查每包都少于 60 份，再按总数决定是否分包？")]
+    public void GroupDecisionPreservesLimitsQuestionsAndChecksOnExistingGroups(string valid)
+    {
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse(valid), CutoffRun(TotalAndCap)));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse(Inverted), CutoffRun(TotalAndCap + Inverted)));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse(Inverted), CutoffRun("每包少于 60 份。")));
+    }
+
+    [Fact]
+    public void GroupDecisionChecksConsecutiveStepsInOneChapter()
+    {
+        var result = Course("""
+            {"chapters":[{"title":"分组","narration":"看总量","steps":["先检查每包都少于60份。","再按提交总数选择单包或分包。"],"basis":["操作说明"]}],
+             "openQuestions":[],"appliedCorrections":[]}
+            """);
+        Assert.Contains("分组步骤", InformationDeliveryTemplates.EditorialProblem(result, CutoffRun(TotalAndCap)));
+        var page = "<ol><li>先检查每包都少于60份。</li><li>再按提交总数选择单包或分包。</li></ol>";
+        Assert.Contains("分组步骤", InformationDeliveryTemplates.EditorialProblem(ActionCourse("看总量") with { IndexHtml = page }, CutoffRun(TotalAndCap)));
+    }
+
+    [Fact]
+    public void GroupDecisionUsesTheReplyAndCarriesTheSameUnitToPreflight()
+    {
+        var run = CutoffRun("少于 80 件可以单批，超过 80 件需要分批。");
+        run.DeliveryCorrectionRevision = run.DeliveryTurnRevision = 1;
+        run.DeliveryCorrections = [new("first", 1, "恰好 80 件也分批。每批必须少于 80 件。", DateTime.UtcNow)];
+        var files = DesignArtifactWorkspaceContract.BuildInputPackage(run, null).Files;
+        using var task = JsonDocument.Parse(Convert.FromBase64String(files.Single(f => f.Path == "brief/task.json").ContentBase64));
+        var checks = task.RootElement.GetProperty("input").GetProperty("deliveryCourse").GetProperty("actionChecks");
+        Assert.Equal("批", checks.GetProperty("groupUnit").GetString());
+        Assert.Contains("分组", InformationDeliveryTemplates.EditorialProblem(ActionCourse("先检查每批都少于80件，再决定是否分批。"), run));
+    }
+
     private const string OriginalCutoff = "执行人应在首次提交当天 16:00 前关闭归档任务。超时时仍要逐包确认，且须由审核人明确批准并记录原因。";
 
     private static DesignArtifactRun CutoffRun(string source = OriginalCutoff) => new()

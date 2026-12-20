@@ -294,9 +294,24 @@ function delaysException(line, { clock, action }) {
   return false;
 }
 
+// 与收稿核对同一分组单位。先讲上限不等于要求核验尚未形成的各份。
+function checkGroupOrder(where, text, unit) {
+  if (!['包', '批', '组'].includes(unit)) return;
+  const inspect = /先(?:逐一)?(?:检查|核对|核验|确认|清点|统计)每一?(包|批|组)(?:的?(?:数量|条数|份数|件数|人数)(?!上限|限制|要求|标准|规定|规则|约束)|(?:是否)?(?:都|均|必须|应|须)?(?:少于|低于|小于|不超过|至多)\d)/g;
+  for (const m of text.matchAll(inspect)) {
+    if (m[1] !== unit) continue;
+    const prefix = text.slice(Math.max(0, m.index - 22), m.index);
+    if (/(?:无需|不必|不要|不用|不应|不能|不可|不得|不要求|是否|并非|禁止|勿|不需要|不宜|不建议)(?:再|必须)?$|(?:已分|分好|分完|形成|分组后|分包后|分批后)[^。!?;]{0,12}$/.test(prefix)) continue;
+    const next = text.slice(m.index, m.index + 100);
+    if (/^[^。!?;]*\?/.test(next)) continue;
+    const decision = new RegExp('^[^。!?;]{1,35}[,。;]+(?:[^。!?;]{0,20}(?:选择|决定|判断|确定)|[^。!?;]{0,35}单' + unit + ')[^。!?;]{0,16}分' + unit);
+    assert(!decision.test(next), where + '分组步骤倒置。先说明共同上限，按总量选择如何拆分，再核验实际各份，勿把验数当作选择方式的前提。');
+  }
+}
+
 function checkActions(body) {
   const rules = contract.actionChecks;
-  if (!rules?.deadlines?.length && !rules?.reasonWriters?.length && !rules?.exceptionCutoff) return;
+  if (!rules?.deadlines?.length && !rules?.reasonWriters?.length && !rules?.exceptionCutoff && !rules?.groupUnit) return;
   const statement = (where, line) => {
     if (rules.exceptionCutoff && delaysException(line, rules.exceptionCutoff))
       assert.fail(where + '时限漏掉整点。保留原文的时刻前和超时时，不要把审批条件缩成超过该时刻才执行。');
@@ -321,7 +336,9 @@ function checkActions(body) {
   };
   const check = (where, value) => {
     if (typeof value !== 'string') return;
-    for (const [line] of value.normalize('NFKC').replace(/[\s*_]/g, '').matchAll(/[^。!?;]+[。!?;]?/g)) {
+    const instruction = value.normalize('NFKC').replace(/[\s*_]/g, '');
+    checkGroupOrder(where, instruction, rules.groupUnit);
+    for (const [line] of instruction.matchAll(/[^。!?;]+[。!?;]?/g)) {
       if (!line.endsWith('?') && !line.includes('已被作者裁定替代')) statement(where, line);
     }
   };
@@ -345,6 +362,7 @@ function checkActions(body) {
   };
   for (const [i, ch] of course.chapters.entries()) {
     localTime('第 ' + (i + 1) + ' 章', ch.practice);
+    checkGroupOrder('第 ' + (i + 1) + ' 章', ch.steps.join('。').normalize('NFKC').replace(/[\s*_]/g, ''), rules.groupUnit);
     for (const entry of [ch.title, ch.narration, ...ch.steps, ch.practice?.answer]) check('第 ' + (i + 1) + ' 章', entry);
   }
   check('网页', body);

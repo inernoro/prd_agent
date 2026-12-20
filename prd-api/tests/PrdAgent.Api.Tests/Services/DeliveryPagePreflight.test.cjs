@@ -396,3 +396,32 @@ test('比较同一动作的有效陈述，保留设问、否定和已作废的�
     assert.equal(check(t, '<p>核对时限</p>', { actionChecks, step }).status, 1, step);
   }
 });
+
+test('按总量选择分组时，不能要求先检查尚未形成的各组', t => {
+  const bad = '先检查每包都少于 200 条，再按提交总数选择单包或分包。';
+  const actionChecks = { groupUnit: '包' };
+  for (const [html, lesson] of [[bad, {}], ['查总量', { narration: '先检查每包都少于 200 条。提交数量少于 200 条时，可以单包，也允许分包。' }],
+    ['查总量', { steps: ['请先核对每一包的数量，再判断是否要分包。'] }],
+    ['查总量', { practice: { question: '如何提交？', answer: bad } }]]) {
+    const result = check(t, '<p>' + html + '</p>', { actionChecks, lesson });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /分组/);
+  }
+  for (const value of ['先核对每包的上限，再按总数决定是否分包。', '不要' + bad,
+    '先按总数选择单包或分包，分包后先检查每包都少于 200 条。', '是否先检查每包都少于200条，再按总数决定是否分包？']) {
+    assert.equal(check(t, '<p>' + value + '</p>', { actionChecks }).status, 0);
+  }
+  assert.equal(check(t, '<p>' + bad + '</p>').status, 0);
+  assert.equal(check(t, '<p>' + bad + '</p>', { actionChecks: { groupUnit: '批' } }).status, 0);
+});
+
+test('数量上限可以先看，拆成相邻步骤的验数仍须核对', t => {
+  const actionChecks = { groupUnit: '包' };
+  const steps = ['先检查每包都少于 200 条。', '再按提交总数选择单包或分包。'];
+  const values = [
+    check(t, '<p>先核对每包的数量上限，再按总数决定是否分包。</p>', { actionChecks }),
+    check(t, '<p>核对规则</p>', { actionChecks, lesson: { steps } }),
+    check(t, '<ol><li>' + steps.join('</li><li>') + '</li></ol>', { actionChecks }),
+  ];
+  assert.deepEqual(values.map(r => r.status), [0, 1, 1]);
+});

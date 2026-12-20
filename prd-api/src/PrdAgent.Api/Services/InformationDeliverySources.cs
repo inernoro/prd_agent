@@ -157,11 +157,42 @@ internal static partial class InformationDeliverySources
             .Any(s => limits.Contains("少于" + s[2..]) && limits.Contains("超过" + s[2..]));
     }
 
+    // 共同上限可先讲，逐份验数却需要已有分组。只对资料明确按数量拆分且有逐份上限的场景启用。
+    [GeneratedRegex(@"每一?(?<unit>包|批|组)(?:必须|须|应|都|均)?(?:少于|低于|小于|不超过|至多)\d", RegexOptions.CultureInvariant, 500)]
+    private static partial Regex GroupCap();
+
+    [GeneratedRegex(@"先(?:逐一)?(?:检查|核对|核验|确认|清点|统计)每一?(?<unit>包|批|组)(?:的?(?:数量|条数|份数|件数|人数)(?!上限|限制|要求|标准|规定|规则|约束)|(?:是否)?(?:都|均|必须|应|须)?(?:少于|低于|小于|不超过|至多)\d)", RegexOptions.CultureInvariant, 500)]
+    private static partial Regex GroupInspection();
+
+    private static bool BeforeGrouping(string text, string unit)
+    {
+        foreach (Match m in GroupInspection().Matches(text))
+        {
+            if (m.Groups["unit"].Value != unit) continue;
+            var prefix = text[Math.Max(0, m.Index - 22)..m.Index];
+            if (Regex.IsMatch(prefix, @"(?:无需|不必|不要|不用|不应|不能|不可|不得|不要求|是否|并非|禁止|勿|不需要|不宜|不建议)(?:再|必须)?$|(?:已分|分好|分完|形成|分组后|分包后|分批后)[^。!?;]{0,12}$")) continue;
+            var next = text[m.Index..Math.Min(text.Length, m.Index + 100)];
+            if (Regex.IsMatch(next, @"^[^。!?;]*\?")) continue;
+            if (Regex.IsMatch(next, @"^[^。!?;]{1,35}[,。;]+(?:[^。!?;]{0,20}(?:选择|决定|判断|确定)|[^。!?;]{0,35}单" + unit + ")[^。!?;]{0,16}分" + unit)) return true;
+        }
+        return false;
+    }
+
+    private static string? GroupDecision(string evidence)
+    {
+        var units = GroupCap().Matches(evidence).Select(m => m.Groups["unit"].Value).Distinct().ToArray();
+        if (units.Length != 1) return null;
+        var unit = units[0];
+        if (!Regex.IsMatch(evidence, @"(?:少于|超过|等于|达到|恰好|小于|大于|低于)\d+[^。!?;]{0,16}分" + unit)
+            || BeforeGrouping(evidence, unit) || Regex.IsMatch(evidence, @"(?:已分|预分|分好|现有|原有|已有|重新分)" + unit)) return null;
+        return unit;
+    }
+
     // 只从明确的裁定提取动作和时刻。两个动作可以同一时刻截止，不能仅按数字匹配。
     internal sealed record Deadline(string Action, string Clock);
-    internal sealed record ActionChecks(Deadline[] Deadlines, string[] ReasonWriters, Deadline? ExceptionCutoff = null)
+    internal sealed record ActionChecks(Deadline[] Deadlines, string[] ReasonWriters, Deadline? ExceptionCutoff = null, string? GroupUnit = null)
     {
-        internal bool HasRules => Deadlines.Length > 0 || ReasonWriters.Length > 0 || ExceptionCutoff != null;
+        internal bool HasRules => Deadlines.Length > 0 || ReasonWriters.Length > 0 || ExceptionCutoff != null || GroupUnit != null;
     }
     private const string Clock = @"(?<![\d:])0?(?<clock>[0-9]|1[0-9]|2[0-3]):(?<minute>[0-5][0-9])(?![\d:])";
     private const string Action = @"(?<action>关闭|提交|完成|交接|审批|签收|上报|交付|确认)";
@@ -253,7 +284,8 @@ internal static partial class InformationDeliverySources
     {
         var answers = replies.Select(Compact).ToArray();
         var exception = SourceExceptionCutoff(run, answers);
-        if (answers.Length == 0) return new([], [], exception);
+        var group = GroupDecision(string.Join('。', answers.Prepend(Originals(run))));
+        if (answers.Length == 0) return new([], [], exception, group);
         var deadlines = new List<Deadline>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var withdrawn = new HashSet<string>(StringComparer.Ordinal);
@@ -282,7 +314,7 @@ internal static partial class InformationDeliverySources
                 !answers.Append(originals).Any(a => AfterClock().Matches(a).Any(m => TimeOf(m) == deadlines[0].Clock)))
                 exception = deadlines[0];
         }
-        return new(deadlines.ToArray(), writers, exception);
+        return new(deadlines.ToArray(), writers, exception, group);
     }
 
     // “确认后”回答了先后顺序，无法回答已裁定的截止时刻。判断单位是一对题答。
@@ -320,6 +352,8 @@ internal static partial class InformationDeliverySources
 
     private static string? ActionProblem(ActionChecks checks, string instruction)
     {
+        if (checks.GroupUnit is { } unit && BeforeGrouping(instruction, unit))
+            return "分组步骤倒置。可以先说明上限，按总量选择如何拆分后，才有实际各份可检查。请核对原文和补答。";
         // 设问和明确作废的引文不构成当前指令。只在当前句内判断，其他章节的正确答案不能代替本章。
         foreach (Match part in Regex.Matches(instruction, @"[^。!?;]+[。!?;]?", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(500)))
         {
@@ -418,6 +452,8 @@ internal static partial class InformationDeliverySources
                 || list.ValueKind != JsonValueKind.Array) continue;
             var steps = list.EnumerateArray().Where(s => s.ValueKind == JsonValueKind.String)
                 .Select(s => Compact(s.GetString()!));
+            if (checks.GroupUnit is { } unit && BeforeGrouping(string.Join('。', steps), unit))
+                return $"第 {i} 章分组步骤倒置。按总量选择拆分方式后才能实际逐份检查。";
             if (steps.SelectMany(TimeEntries).Any(t => !allowed.Contains(t) && !allowed.Contains("")
                 && (t.Length != 0 || allowed.Count == 0)))
                 return $"第 {i} 章增加了记录时间的步骤。请核对原文和作者补答是否要求该角色登记时间。";
