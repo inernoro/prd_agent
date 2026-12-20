@@ -1,4 +1,5 @@
 import { mongoReadMeter } from '../services/mongo-read-meter.js';
+import { libraryCheckpointStats } from '../services/design-library-checkpoint.js';
 /**
  * CDS 主线程诊断路由（系统级，2026-10-08 卡顿复盘药方第 1 步）。
  *
@@ -133,6 +134,7 @@ export function createCdsSystemDiagnosticsRouter(archive?: BrowserArchive,
       generatedAt: new Date(now).toISOString(),
       requests: getOperationHotspots(),
       database: mongoReadMeter.snapshot(),
+      libraryCheckpoints: libraryCheckpointStats(),
       thread: {
         current: threadWindow(thread.current),
         previous: thread.previous && threadWindow(thread.previous),
