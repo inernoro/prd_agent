@@ -386,7 +386,7 @@ export function DesignWorkspacePage() {
     ).map(item => {
       const bKey = effectiveBoardProject ? boardStateKey(effectiveBoardProject, item.id) : '';
       const edited = bKey ? boardEdits[bKey] : undefined;
-      if (!edited || edited.projectId !== effectiveBoardProject) return item;
+      if (!edited) return item;
       const isDirty = Boolean(dirtyBoardRef.current[bKey] || pendingBoardDraftRef.current[bKey]);
       if (!isDirty && (item.revision ?? 0) > (edited.revision ?? 0) && !item.frames.some(f => f.htmlOmitted)) {
         return item;

@@ -91,6 +91,7 @@ export type DesignBoardReceiptResult = {
   version?: number;
   rolledBackToVersion?: number;
   commitRevision?: number;
+  commitStoreProjectId?: string;
   importedFrames?: DesignBoardImportedFrameReceiptMeta[];
 };
 
@@ -1027,7 +1028,14 @@ export class DesignBoardService {
     for (const sibId of siblingIds) {
       const sibState = await this.loadSingleStore(sibId);
       for (const [reqKey, reqVal] of sibState.requests) {
-        if (!mergedRequests.has(reqKey)) mergedRequests.set(reqKey, reqVal);
+        if (!mergedRequests.has(reqKey)) {
+          mergedRequests.set(
+            reqKey,
+            reqVal.result.commitRevision && !reqVal.result.commitStoreProjectId
+              ? { ...reqVal, result: { ...reqVal.result, commitStoreProjectId: sibId } }
+              : reqVal,
+          );
+        }
       }
       for (const [bid, sibBoard] of sibState.boards) {
         if (deleted.has(bid)) continue;
@@ -1586,12 +1594,16 @@ export class DesignBoardService {
     projectId: string,
     commitRevision: number | undefined,
     expectedBoardId?: string,
+    preferredStoreProjectId?: string,
   ): Promise<DesignBoardEntry | undefined> {
     if (!commitRevision || !Number.isSafeInteger(commitRevision) || commitRevision < 1) {
       return undefined;
     }
     const { canonicalId, siblingIds } = this.jointGroupOf(projectId);
-    for (const storePid of [canonicalId, ...siblingIds]) {
+    const candidateStores = preferredStoreProjectId
+      ? [preferredStoreProjectId]
+      : [canonicalId, ...siblingIds];
+    for (const storePid of candidateStores) {
       let commit: DesignBoardCommit | undefined;
       if (this.store.forEachRevision) {
         await this.store.forEachRevision(storePid, commitRevision - 1, commitRevision, row => {
@@ -1631,7 +1643,12 @@ export class DesignBoardService {
     if (!liveBoard) {
       rejectPlanning(404, 'board_not_found', `未找到自由画板 ${result.boardId}`);
     }
-    const historicalBoard = await this.readHistoricalCommitSnapshot(projectId, result.commitRevision, result.boardId);
+    const historicalBoard = await this.readHistoricalCommitSnapshot(
+      projectId,
+      result.commitRevision,
+      result.boardId,
+      result.commitStoreProjectId,
+    );
     if (historicalBoard && historicalBoard.createdAt !== liveBoard!.createdAt) {
       rejectPlanning(409, 'board_request_conflict', '原导入目标画板已被删除重建，请使用新的 requestId 重新导入');
     }
@@ -1726,7 +1743,7 @@ export class DesignBoardService {
       actor,
       params.requestId,
       { op: 'map.import', boardId, drafts: params.drafts },
-      (state, now) => {
+      (state, now, storeProjectId) => {
         const existing = state.boards.get(boardId);
         if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
         const current = existing!;
@@ -1799,6 +1816,7 @@ export class DesignBoardService {
             boardId,
             frameCount: accumulated.length,
             commitRevision: commitRev,
+            commitStoreProjectId: storeProjectId,
             importedFrames: importedMeta,
           },
           board: updated,
@@ -3585,7 +3603,7 @@ export class DesignBoardService {
     const current = state.boards.get(boardId);
     if (!current) return missing();
     const { canonicalId, siblingIds } = this.jointGroupOf(projectId);
-    const handoffStores = [...new Set([current.projectId, canonicalId, ...siblingIds].filter(Boolean))];
+    const handoffStores = [...new Set([canonicalId, ...siblingIds, current.projectId].filter(Boolean))];
     let commit: DesignBoardCommit | undefined;
     let matchedStorePid = canonicalId;
     for (const storePid of handoffStores) {
