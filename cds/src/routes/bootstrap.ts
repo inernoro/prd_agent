@@ -357,10 +357,11 @@ say() { echo "[初始化] $1"; }
 fail() { echo "[初始化] 失败: $1" >&2; exit 1; }
 
 # 已接入的项目走同一份安全更新器。失败时不能回落到首次安装的目录替换逻辑。
-if [ "$INCLUDE_CDS_SKILLS" = 1 ] && [ -f .cds/credentials.json ] && {
-  [ -f .agents/skills/cds/cli/cdscli.py ] || [ -f .claude/skills/cds/cli/cdscli.py ]
+if [ "$INCLUDE_CDS_SKILLS" = 1 ] && {
+  [ -f .agents/skills/cds/cli/cdscli.py ] || [ -f .claude/skills/cds/cli/cdscli.py ] || [ -d .cds/managed-skills ]
 }; then
   [ -z "$SKILLS_DIRS" ] || fail "已接入的项目保留现有技能目录，请按工作区绑定更新。"
+  [ -f .cds/credentials.json ] || [ -f .cds/managed-skills/binding.json ] || fail "已保留早期项目安装。请从原 CDS 项目继续任务，由 Agent 核对仓库后自动迁移。"
   command -v python3 >/dev/null 2>&1 || fail "升级需要 Python 3，已保留原版。"
   ${updater ? `python3 -I -B - --bootstrap --host "$CDS_ORIGIN" <<'CDS_SKILL_UPDATE_PY'
 ${updater}
@@ -441,6 +442,14 @@ if [ "$INCLUDE_CDS_SKILLS" = "1" ]; then
     got="$base"; break
   done
   if [ -n "$got" ]; then
+    # 先检查全部目标，不能先覆盖一个宿主才发现另一个宿主有自定义文件。
+    for d in "$TMP_DIR/skills"/*/; do
+      [ -d "$d" ] || continue
+      for dest in $SKILLS_DIRS; do
+        target="$dest/$(basename "$d")"
+        [ ! -e "$target" ] && [ ! -L "$target" ] || fail "发现已有技能目录，已停止安装并保留原文件。"
+      done
+    done
     for d in "$TMP_DIR/skills"/*/; do
       [ -d "$d" ] || continue
       install_skill "$d" "$(basename "$d")"
@@ -577,9 +586,12 @@ export function createBootstrapRouter(deps: BootstrapRouterDeps): Router {
       const cliVersion = info?.version ?? null;
       const designAccess = getAgentSetupDesignAccess(selection);
       const minCliVersion = getAgentSetupMinCliVersion(selection);
-      const minimum = minCliVersion.split('.').map(Number);
-      const outdated = cliVersion !== null && cliVersion.split('.').map(Number)
-        .reduce((comparison, part, index) => comparison || part - minimum[index], 0) < 0;
+      const below = (required: string) => {
+        const minimum = required.split('.').map(Number);
+        return cliVersion !== null && cliVersion.split('.').map(Number)
+          .reduce((comparison, part, index) => comparison || part - minimum[index], 0) < 0;
+      };
+      const outdated = below(minCliVersion);
       // Older clients only compare cliVersion: fail discovery itself when a fallback
       // archive is below the server minimum, without misreporting its actual version.
       res.status(outdated ? 503 : 200).json({
@@ -587,6 +599,10 @@ export function createBootstrapRouter(deps: BootstrapRouterDeps): Router {
         minCliVersion,
         cliVersion,
         ...(!outdated && info?.skillUpdate ? { skillUpdate: info.skillUpdate } : {}),
+        ...(!outdated && info?.skillUpdate?.policy === 'reuse-existing' && selection.target.kind === 'existing'
+          && !below('0.27.25')
+          ? { existingProjectTask: { entry: 'skills/cds/cli/cdscli.py',
+              args: ['project', 'show', selection.target.projectId], skillsRoot: '.cds/managed-skills/skills' } } : {}),
         ...selection,
         ...(designAccess ? { designAccess } : {}),
         installedSkills: CDS_SKILL_KEYS,

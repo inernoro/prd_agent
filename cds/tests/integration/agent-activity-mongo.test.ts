@@ -32,6 +32,48 @@ describe.skipIf(!uri)('读写记录存进真实 MongoDB', () => {
     await client?.close();
   });
 
+  it('validates every request from a covering index before reusing a project card checkpoint', async () => {
+    const db = client.db(database);
+    const name = 'cds_library_fixture';
+    const projectId = 'library';
+    const journal = db.collection(name);
+    const cache = db.collection<{ _id: string; body: string; revision: number; expiresAt: Date }>(name + '_library_cache');
+    const revisions = Array.from({ length: 2050 }, (_, i) => ({ projectId, revision: i + 1,
+      request: { key: 'k' + i, fingerprint: 'r' + i }, assets: [{ id: 'ignored', base64: 'do not cache' }] }));
+    await journal.insertMany([...revisions, { ...revisions[0], projectId: 'other' }]);
+    const store = new MongoDesignWorkspaceStore(uri!, database, name);
+    try {
+      await store.saveLibrary('other', 1, () => { throw new Error('small history'); });
+      await store.saveLibrary(projectId, revisions.length, () => 'summary');
+      expect(await cache.countDocuments()).toBe(1);
+      expect(await cache.findOne()).not.toHaveProperty('assets');
+      expect((await cache.indexes()).some(index => index.expireAfterSeconds === 0)).toBe(true);
+    } finally { await store.close(); }
+    const restart = new MongoDesignWorkspaceStore(uri!, database, name);
+    try {
+      const revision = revisions.length;
+      expect(await restart.loadLibrary('other')).toBeUndefined();
+      expect(await restart.loadLibrary(projectId)).toEqual({ revision, body: 'summary' });
+      const index = { projectId: 1, revision: 1, 'request.fingerprint': 1, 'request.key': 1 };
+      const plan = await journal.find({ projectId, revision: { $gt: 0, $lte: revision } },
+        { projection: { _id: 0, revision: 1, 'request.fingerprint': 1, 'request.key': 1 }, hint: index })
+        .sort({ revision: 1 }).explain('executionStats');
+      expect(plan.executionStats).toMatchObject({ nReturned: revision, totalDocsExamined: 0 });
+      await journal.insertOne({ projectId, revision: revision + 1, request: { key: 'tail', fingerprint: 'tail' } });
+      expect(await restart.loadLibrary(projectId)).toEqual({ revision, body: 'summary' });
+      await journal.updateOne({ projectId, revision: 11 }, { $set: { 'request.fingerprint': 'changed' } });
+      expect(await restart.loadLibrary(projectId)).toBeUndefined();
+      await journal.updateOne({ projectId, revision: 11 }, { $set: { 'request.fingerprint': 'r10' } });
+      await cache.updateOne({ _id: projectId }, { $set: { body: 'invalid' } });
+      expect(await restart.loadLibrary(projectId)).toBeUndefined();
+      await restart.saveLibrary(projectId, revision, () => 'summary');
+      await journal.deleteOne({ projectId, revision: 1000 });
+      await expect(restart.loadLibrary(projectId)).rejects.toThrow('Invalid library revision');
+      await cache.updateOne({ _id: projectId }, { $set: { expiresAt: new Date(0) } });
+      expect(await restart.loadLibrary(projectId)).toBeUndefined();
+    } finally { await restart.close(); }
+  });
+
   it('restores only live board bodies across batches and retains earlier handoffs and replay receipts', async () => {
     const name = 'cds_design_board_commits';
     const store = new MongoDesignBoardStore(uri!, database, name);

@@ -3520,6 +3520,141 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
           name: '只读成员越权建目录',
         }),
       ).rejects.toMatchObject({ status: 403 });
+
+      // 7. Board #tags persistence + team.rename / team.delete synchronization across boards
+      currentActor = inernoroSteward;
+      const createTeamRes = await fetch(`${api}/commands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'team.create',
+          requestId: 'req-team-create-rail',
+          teamId: 'team-rail-ux',
+          label: '体验精修组',
+        }),
+      });
+      expect(createTeamRes.status).toBe(201);
+
+      const taggedBoardRes = await fetch(`${api}/boards`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: '带标签与团队归属的画板',
+          visibility: 'team',
+          teamId: 'team-rail-ux',
+          teamLabel: '体验精修组',
+          tags: ['#移动端', '  双排布局 ', '移动端', 'board:BRD-INTERNAL'],
+        }),
+      });
+      expect(taggedBoardRes.status).toBe(201);
+      const taggedBoard = (await taggedBoardRes.json()).board as DesignBoardEntry;
+      expect(taggedBoard.tags).toEqual(['移动端', '双排布局']);
+      expect(taggedBoard.teamId).toBe('team-rail-ux');
+      expect(taggedBoard.teamLabel).toBe('体验精修组');
+
+      // Update board tags (including comma+space+#, lowercase 'n' English tags, newline delimiter, and mixed casing) and verify workspace summary retains tags
+      const updatedTagsRes = await fetch(`${api}/boards/${taggedBoard.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          expectedRevision: taggedBoard.revision,
+          tags: '#网页托管风格, #frontend, #design\n#Mobile, #网页托管风格',
+        }),
+      });
+      expect(updatedTagsRes.status).toBe(200);
+      const updatedTaggedBoard = (await updatedTagsRes.json()).board as DesignBoardEntry;
+      expect(updatedTaggedBoard.tags).toEqual(['网页托管风格', 'frontend', 'design', 'Mobile']);
+
+      const wsWithTags = await (await fetch(api)).json();
+      const listedTaggedBoard = (wsWithTags.boards as DesignBoardEntry[]).find(b => b.id === taggedBoard.id);
+      expect(listedTaggedBoard?.tags).toEqual(['网页托管风格', 'frontend', 'design', 'Mobile']);
+
+      // Renaming team updates teamLabel across boards in that team, and replaying an older requestId never overwrites newer authoritative team state
+      const renameTeamRes = await fetch(`${api}/commands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'team.rename',
+          requestId: 'req-team-rename-rail',
+          teamId: 'team-rail-ux',
+          label: '核心体验设计组',
+        }),
+      });
+      expect(renameTeamRes.status).toBe(201);
+      const afterTeamRename = (await (await fetch(api)).json()).boards as DesignBoardEntry[];
+      expect(afterTeamRename.find(b => b.id === taggedBoard.id)?.teamLabel).toBe('核心体验设计组');
+
+      const renameTeamSecondRes = await fetch(`${api}/commands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'team.rename',
+          requestId: 'req-team-rename-rail-2',
+          teamId: 'team-rail-ux',
+          label: '平台设计委员会',
+        }),
+      });
+      expect(renameTeamSecondRes.status).toBe(201);
+      const replayStaleRenameRes = await fetch(`${api}/commands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'team.rename',
+          requestId: 'req-team-rename-rail',
+          teamId: 'team-rail-ux',
+          label: '核心体验设计组',
+        }),
+      });
+      expect(replayStaleRenameRes.status).toBe(200);
+      const afterStaleReplay = (await (await fetch(api)).json()).boards as DesignBoardEntry[];
+      expect(afterStaleReplay.find(b => b.id === taggedBoard.id)?.teamLabel).toBe('平台设计委员会');
+
+      // Deleting team clears stale teamId/teamLabel on boards while keeping visibility='team' (no ghost team resurrection)
+      const deleteTeamRes = await fetch(`${api}/commands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'team.delete',
+          requestId: 'req-team-delete-rail',
+          teamId: 'team-rail-ux',
+        }),
+      });
+      expect(deleteTeamRes.status).toBe(201);
+      const afterTeamDeleteWs = await (await fetch(api)).json();
+      const boardAfterTeamDelete = (afterTeamDeleteWs.boards as DesignBoardEntry[]).find(b => b.id === taggedBoard.id);
+      expect(boardAfterTeamDelete?.visibility).toBe('team');
+      expect(boardAfterTeamDelete?.teamId).toBeUndefined();
+      expect(boardAfterTeamDelete?.teamLabel).toBeUndefined();
+
+      // SSR verification for MAP Web-Hosting-inspired Left Rail, Conclusion Headline & unified #Tag filtering on boards
+      const wsForRail = await workspaceService.workspace(projectId, inernoroSteward);
+      const railHtml = renderToStaticMarkup(
+        createElement(
+          MemoryRouter,
+          null,
+          createElement(DesignLibrary, {
+            workspace: wsForRail,
+            boards: [boardAfterTeamDelete!],
+            kindFilter: 'all',
+            query: { search: '', group: '', status: '', tag: '#mobile', framework: '', system: '', module: '', view: '', team: '' },
+            onChange: () => {},
+            mode: 'cards',
+            viewer: { designs: {}, briefs: {} },
+            frameworkList: false,
+            onFramework: () => {},
+            onReview: () => {},
+            onLarge: () => {},
+            onPatchBoard: () => {},
+            command: async () => true,
+          }),
+        ),
+      );
+      expect(railHtml).toContain('data-testid="design-library-rail"');
+      expect(railHtml).toContain('data-testid="design-library-headline"');
+      expect(railHtml).toContain('data-testid="rail-tag-网页托管风格"');
+      expect(railHtml).toContain(`data-testid="board-card-${taggedBoard.id}"`);
+      expect(railHtml).toContain(`data-testid="board-tag-input-${taggedBoard.id}"`);
+      expect(EMOJI_OR_CIRCLED_RE.test(railHtml)).toBe(false);
     } finally {
       await new Promise<void>(resolve => mockMapServer.close(() => resolve()));
     }

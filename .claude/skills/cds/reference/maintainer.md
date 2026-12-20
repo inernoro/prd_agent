@@ -11,6 +11,8 @@
 
 ## AI 辅助同步（推荐工作流）
 
+早期五技能安装使用 `project show` 的已认证回执和 Git 来源核对归属。旧清单缺少文件摘要，独立保留所有项目定制文件。可自动切换的原始 CLI 摘要取自主线首次提供五技能导出至引入逐文件清单前的各次提交，使用对应的 `.claude/skills/cds/cli/cdscli.py` 原始字节计算 SHA-256。不要将客户工作区、测试样本或版本号单独作为可覆盖依据。回归必须检查正常项目查询、原入口续用、已修改和未跟踪的文件、冲突与断网，不得靠执行显式升级命令取证。
+
 ### 修改随仓库分发的技能包
 
 修改 `cds`、`cds-design`、`cds-build`、`cds-project-scan`、`cds-deploy-pipeline`、`cds-release` 或 `preview-url`

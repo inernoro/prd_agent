@@ -4,9 +4,10 @@ import { getAgentCapabilitiesForMission, getAgentMissionDefinition } from '../sh
 const quote = (value: string): string => `'${value.replace(/'/g, `'"'"'`)}'`;
 
 const upgradeExisting = [
-  '已接入的工作区由 Agent 代办升级。核对目标与当前项目绑定一致，沿用项目安装授权。明确只读或 CDSCLI_NO_AUTO_UPDATE=1 时只检查。',
+  '已接入的工作区由 Agent 代办升级。先核对原主机、项目、Git 来源和安装授权。明确只读或 CDSCLI_NO_AUTO_UPDATE=1 时只检查。已有 .cds/managed-skills/skills 时优先使用这份完整包，保留项目定制说明。',
+  '若旧清单只有版本、没有 files，先读同一接入链接的 setup.json。仅限已有项目、已有授权且 existingProjectTask 与目标相符。按下述同站规则校验归档和 skillUpdate.sha256，只取两个常规文件 cdscli.py 和 skill_update.py 放在同一临时目录。由 Agent 在项目根用这份 CLI 正常执行 project show <目标项目ID>，禁止传新凭据。成功后从 existingProjectTask.skillsRoot 自检。没有生成托管包时保留旧版并停止，不走首次安装或 connect。',
   '已有 cds/cli/skill_update.py 时先运行 node <技能根>/cds/scripts/skill-fresh.mjs。旧版没有升级器或报告 stale_cli 时，即使达到最低版本也要对照同一 CDS 的 /api/agent/setup.json?target=system&skills=cds。',
-  '如 cliVersion 更高且 skillUpdate 为 cds-skill-update.v1、policy 为 reuse-existing，匿名下载同站 /api/skills/cds-pack/download 到临时目录，核对 skillUpdate.sha256。只取归档里的常规文件 skills/cds/cli/skill_update.py，在项目根运行 python3 -I -B <临时升级器> --bootstrap --host <绑定的CDS地址> --project <绑定的项目ID> --archive <已校验的归档>。',
+  '如 cliVersion 更高且 skillUpdate.protocol 为 cds-skill-update.v1、policy 为 reuse-existing，匿名下载同站 /api/skills/cds-pack/download 到临时目录，拒绝跳转，核对 skillUpdate.sha256。仅对已有 files 的旧清单取归档常规文件 skills/cds/cli/skill_update.py，在项目根运行 python3 -I -B <临时升级器> --bootstrap --host <绑定的CDS地址> --project <绑定的项目ID> --archive <已校验的归档>。',
   '成功后重读所需技能，用原授权重新自检。失败保留旧版，不覆盖本地修改，不运行首次安装或重新接入。权限变化先征得用户同意。',
 ].join('');
 

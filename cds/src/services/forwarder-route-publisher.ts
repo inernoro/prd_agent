@@ -82,6 +82,7 @@ export { dnsSafeProfile } from './preview-entrypoints.js';
 export class ForwarderRoutePublisher {
   private timer: ReturnType<typeof setInterval> | null = null;
   private lastPublishedJson: string = '';
+  private publishedByHost?: Map<string, RouteRecord[]>;
   private pendingJson: string = '';
   private pendingStableSamples: number = 0;
   private publishCount: number = 0;
@@ -143,6 +144,7 @@ export class ForwarderRoutePublisher {
       }
       this.writeAtomic(this.opts.outputPath, json);
       this.lastPublishedJson = json;
+      this.publishedByHost = undefined;
       this.pendingJson = '';
       this.pendingStableSamples = 0;
       this.publishCount += 1;
@@ -158,12 +160,29 @@ export class ForwarderRoutePublisher {
     }
   }
 
+  private readPublishedRoutes(): RouteRecord[] {
+    const parsed = JSON.parse(this.lastPublishedJson) as { routes?: RouteRecord[] } | RouteRecord[];
+    return Array.isArray(parsed) ? parsed : (parsed.routes ?? []);
+  }
+
   /** 最近一次写盘的路由表（路由判定查询用；未发布过返回空）。 */
-  getPublishedRoutes(): RouteRecord[] {
+  getPublishedRoutes(host?: string): RouteRecord[] {
     if (!this.lastPublishedJson) return [];
     try {
-      const parsed = JSON.parse(this.lastPublishedJson) as { routes?: RouteRecord[] } | RouteRecord[];
-      return Array.isArray(parsed) ? parsed : (parsed.routes ?? []);
+      // Index exactly the successfully published bytes, never candidate routes
+      // or an authorization decision. Keep all prefixes, collisions and replicas.
+      if (host === undefined) return this.readPublishedRoutes();
+      if (!this.publishedByHost) {
+        const index = new Map<string, RouteRecord[]>();
+        for (const route of this.readPublishedRoutes()) {
+          const key = route.host.toLowerCase();
+          const bucket = index.get(key);
+          if (bucket) bucket.push(route);
+          else index.set(key, [route]);
+        }
+        this.publishedByHost = index;
+      }
+      return (this.publishedByHost.get(host.toLowerCase()) ?? []).map(route => ({ ...route }));
     } catch {
       return [];
     }
