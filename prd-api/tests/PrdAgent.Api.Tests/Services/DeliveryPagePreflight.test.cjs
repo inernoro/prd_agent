@@ -13,7 +13,7 @@ const answer = '恰好 200 条也要分包，每包必须少于 200 条。少于
 const merged = '提交数量恰好 200 条或超过 200 条时，必须分包。';
 const split = '恰好 200 条也要分包。超过 200 条需分包。';
 
-function check(t, html, { source = policy, correction = answer, previous, ids, link, step = '确认提交条件', questions = [], timeZoneContext, singleTotal, actionChecks, spokenPractice, lesson, pendingBoundaries } = {}) {
+function check(t, html, { source = policy, sources, correction = answer, previous, ids, link, step = '确认提交条件', questions = [], timeZoneContext, singleTotal, sourceNames, actionChecks, spokenPractice, lesson, pendingBoundaries } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'map-check-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const write = (file, data) => fs.writeFileSync(path.join(root, file), data);
@@ -21,11 +21,11 @@ function check(t, html, { source = policy, correction = answer, previous, ids, l
   fs.copyFileSync(script, path.join(root, 'brief/check-delivery.cjs'));
   const expected = correction ? ['saved'] : [];
   write('brief/task.json', JSON.stringify({
-    input: { deliveryCourse: { expectedCorrectionIds: expected, timeZoneContext, singleTotal, actionChecks, spokenPractice }, pendingBoundaries },
+    input: { deliveryCourse: { expectedCorrectionIds: expected, timeZoneContext, singleTotal, sourceNames, actionChecks, spokenPractice }, pendingBoundaries },
     instruction: '补充收到 777 条私信。',
   }));
   write('assets/delivery.json', JSON.stringify({
-    openQuestions: questions, appliedCorrections: ids ?? expected,
+    sources, openQuestions: questions, appliedCorrections: ids ?? expected,
     chapters: [{ title: '条件', narration: '核对原文', steps: [step], basis: ['操作说明'],
       practice: { question: '先看什么？', answer: '提交条件' }, ...lesson }],
   }));
@@ -58,6 +58,33 @@ test('练习章讲稿依次读出题目、思考提示与完整答案，不能�
   assert.equal(trial('漏题', { lesson: { title: '练习 和　依据', narration: '漏题' } }).status, 1);
   assert.equal(trial('等候补答。', { questions: ['等于时如何做？'] }).status, 0);
   assert.equal(trial('原稿保留。', { spokenPractice: undefined }).status, 0);
+});
+
+test('同一原件不能把文档名和首标题当成两份证据，单独的文件定位保留', t => {
+  const sourceNames = [{ position: 1, fileName: '值班版.md', title: '轮班规则' }];
+  const duplicate = '《值班版.md》和《轮班规则》';
+  const names = ['《轮班规则》｜分工', '《值班版.md》｜分工'];
+  const trial = (options, body = '核对交接') => check(t, body, { sourceNames, ...options });
+  for (const output of [
+    trial({ sources: names }), trial({ questions: [duplicate + '怎样交接？'] }),
+    trial({ lesson: { narration: '按' + duplicate + '交接。' } }),
+    trial({ lesson: { basis: ['《轮班规则》、 《值班版.md》'] } }),
+    trial({}, '<p>《值班版.md》与<b>《轮班规则》</b></p>'),
+    trial({}, '<article>《值班版.md》｜分工</article><article>《轮班规则》｜分工</article>'),
+  ]) {
+    assert.equal(output.status, 1);
+    assert.match(output.stderr, /同一份资料/);
+    assert.doesNotMatch(output.stderr, /轮班规则|值班版/);
+  }
+  assert.equal(trial({ sources: ['《轮班规则》（文件名《值班版.md》）'] }).status, 0);
+  assert.equal(trial({ sources: ['《轮班规则》｜时限', '《轮班规则》｜分工'] }).status, 0);
+  assert.equal(trial({}, duplicate + '是同一份资料。').status, 0);
+  assert.equal(trial({}, duplicate + '是同一份资料。' + duplicate + '均要求交接。').status, 1);
+  assert.equal(trial({}, '<article><p><strong>《轮班规则》</strong><br>分工</p></article>'
+    + '<article><p><strong>《值班版.md》</strong><br>分工</p></article>').status, 1);
+  assert.equal(trial({ sources: names, sourceNames: [] }, duplicate).status, 0);
+  assert.equal(trial({ sources: names, sourceNames: undefined }).status, 0);
+  assert.equal(trial({}, '<p>《轮班规则》与《其他规则》</p>').status, 0);
 });
 
 const totalQuestion = '《归档交接说明》“何时分包”未说明“总条数”的统计口径。执行人应按什么口径统计总条数，以判断是否必须分包？';

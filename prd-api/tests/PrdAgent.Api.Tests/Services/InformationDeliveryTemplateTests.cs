@@ -314,6 +314,74 @@ public sealed class InformationDeliveryTemplateTests
     }
 
     [Fact]
+    public void SourceNamesBindAFileAndItsFirstHeadingWithoutChangingTheOriginal()
+    {
+        const string content = "# 轮班规则\n\n## 分工\n\n由接班人确认。";
+        var run = new DesignArtifactRun
+        {
+            DeliverySessionContainers = true, DeliveryTemplateId = "team-tutorial",
+            KnowledgeReferences = [new() { Title = "值班版.md", Content = content }],
+            UploadedSources = [new() { FileName = "ops.md", Content = "# 操作说明\n\n少于 200 条可单包提交。超过 200 条需分包。" }],
+        };
+        JsonElement Names()
+        {
+            var files = DesignArtifactWorkspaceContract.BuildInputPackage(run, null).Files;
+            string Read(string prefix) => Encoding.UTF8.GetString(Convert.FromBase64String(
+                files.Single(f => f.Path.StartsWith(prefix, StringComparison.Ordinal)).ContentBase64));
+            using var task = JsonDocument.Parse(Read("brief/task.json"));
+            var input = task.RootElement.GetProperty("input");
+            if (run.UploadedSources!.Count == 1)
+                Assert.Equal("操作说明", Assert.Single(input.GetProperty("pendingBoundaries").EnumerateArray()).GetProperty("sourceTitle").GetString());
+            return input.GetProperty("deliveryCourse").GetProperty("sourceNames").Clone();
+        }
+        var names = Names();
+        Assert.Equal(2, names.GetArrayLength());
+        Assert.Equal("轮班规则", names[0].GetProperty("title").GetString());
+        Assert.Equal("值班版.md", names[0].GetProperty("fileName").GetString());
+        Assert.Equal(2, names[1].GetProperty("position").GetInt32());
+        Assert.Equal("操作说明", names[1].GetProperty("title").GetString());
+        var parts = DesignArtifactWorkspaceContract.BuildInputPackage(run, null).Files
+            .Where(f => f.Path.StartsWith("knowledge/")).Select(f => Encoding.UTF8.GetString(Convert.FromBase64String(f.ContentBase64)));
+        Assert.Equal(new[] { content, run.UploadedSources[0].Content }, parts);
+        Assert.Equal(content, run.KnowledgeReferences[0].Content);
+        run.KnowledgeReferences.Add(new() { Title = "另一份", Content = "# 轮班规则\n\n另一版。" });
+        Assert.Single(Names().EnumerateArray());
+        run.UploadedSources.Add(new() { FileName = "操作说明", Content = "说明\n# 内部小节" });
+        Assert.Empty(Names().EnumerateArray());
+        run.DeliverySessionContainers = false;
+        Assert.Contains(DesignArtifactWorkspaceContract.BuildInputPackage(run, null).Files, f =>
+            f.Path.StartsWith("knowledge/") && Encoding.UTF8.GetString(Convert.FromBase64String(f.ContentBase64)) == "# 值班版.md\n\n" + content);
+    }
+
+    [Fact]
+    public void SourceNamesRejectDuplicateCitationsNotDistinctFilesOrExplicitAliases()
+    {
+        var run = new DesignArtifactRun
+        {
+            DeliverySessionContainers = true, DeliveryTemplateId = "team-tutorial",
+            KnowledgeReferences = [new() { Title = "值班版.md", Content = "# 轮班规则\n\n由接班人确认。" }],
+        };
+        string? Check(string[] sources, string speech = "逐项确认", string body = "查看分工") =>
+            InformationDeliveryTemplates.EditorialProblem(Course(JsonSerializer.Serialize(new
+            {
+                sources, openQuestions = Array.Empty<string>(),
+                chapters = new[] { new { title = "分工", narration = speech, steps = new[] { "确认" }, basis = new[] { "分工" } } }
+            })) with { IndexHtml = "<p>" + body + "</p>" }, run);
+        string[] duplicate = ["《轮班规则》｜分工", "《值班版.md》｜分工"];
+        Assert.Contains("同一份资料", Check(duplicate) ?? "");
+        Assert.Contains("同一份资料", Check([], "《轮班规则》和《值班版.md》要求确认。") ?? "");
+        Assert.Contains("同一份资料", Check([], body: "《值班版.md》与<b>《轮班规则》</b>") ?? "");
+        Assert.Null(Check(["《轮班规则》（文件名《值班版.md》）"]));
+        Assert.Null(Check([], "《值班版.md》 和 《轮班规则》 是同一份资料。"));
+        Assert.Contains("同一份资料", Check([], "《轮班规则》 和 《值班版.md》 都需要确认。") ?? "");
+        Assert.Contains("同一份资料", Check([], body: "<article><p><strong>《值班版.md》</strong><br>分工</p></article>"
+            + "<article><p><strong>《轮班规则》</strong><br>分工</p></article>") ?? "");
+        Assert.Null(Check(["《轮班规则》｜分工", "《轮班规则》｜时限"]));
+        run.UploadedSources = [new() { FileName = "other.md", Content = "# 轮班规则\n\n另一原文。" }];
+        Assert.Null(Check(duplicate));
+    }
+
+    [Fact]
     public void SessionBoundaryQuestionCarriesItsOriginalClauseUntilTheAuthorDecides()
     {
         const string clause = "少于 200 条可单包提交。超过 200 条需分包。";

@@ -361,6 +361,29 @@ function checkCountQuestions(body) {
   });
 }
 
+// 只核对由服务器按原件位置确认的别名。标题冲突时不能据此合并不同原件。
+function checkSourceNames(body, citations) {
+  if (!contract.sourceNames?.length) return;
+  const labels = rows => new Set(rows.filter(row => typeof row === 'string')
+    .map(row => row.trim().replace(/^。+/, '').split(/[|｜：:·。]/, 1)[0].trim().replace(/^《|》$/g, '')));
+  const sources = labels(Array.isArray(course.sources) ? course.sources : []);
+  const cards = labels(citations);
+  const content = [body, JSON.stringify([course.summary, course.openQuestions, course.chapters])]
+    .join('。').replace(/\s+/g, '');
+  for (const { fileName, title } of contract.sourceNames) {
+    const a = '《' + fileName.replace(/\s+/g, '') + '》', b = '《' + title.replace(/\s+/g, '') + '》';
+    const separate = pair => {
+      for (let at = content.indexOf(pair); at >= 0; at = content.indexOf(pair, at + 1)) {
+        if (!/^(?:是|为|属于|指向|指的?是)同一(?:份|个)?(?:资料|文档|原件|文件)/.test(content.slice(at + pair.length, at + pair.length + 16))) return true;
+      }
+      return false;
+    };
+    if ([sources, cards].some(rows => rows.has(fileName) && rows.has(title))
+      || ['与', '和', '、', '及'].some(join => separate(a + join + b) || separate(b + join + a)))
+      assert.fail('文件名和正文标题是同一份资料。请按 input.deliveryCourse.sourceNames 的 title 署名，核对课程、问题和网页。保留每个相关小节以及不同资料间的真实差异。');
+  }
+}
+
 function checkPageQuantities() {
   const page = path.join(root, 'index.html');
   assert(fs.existsSync(page) && fs.lstatSync(page).isFile() && fs.statSync(page).size <= 6291456,
@@ -398,6 +421,7 @@ function checkPageQuantities() {
   checkSources(originals.join('。'), replies, blocks, body, citations);
   checkActions(body);
   checkCountQuestions(body);
+  checkSourceNames(body, citations);
   for (const claim of quantities(body)) {
     position++;
     if (claim.structural || source.get(claim.key)?.some(item => aligns(item, claim))) continue;

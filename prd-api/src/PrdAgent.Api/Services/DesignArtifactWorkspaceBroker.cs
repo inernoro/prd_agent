@@ -1486,6 +1486,12 @@ public static class DesignArtifactWorkspaceContract
         // The authoritative documents remain unchanged under knowledge/.
         var excerpts = new HashSet<string>(StringComparer.Ordinal);
         var excerptBudget = 4096;
+        var sourceNames = run.DeliverySessionContainers ? InformationDeliverySources.SourceNames(run) : [];
+        var titled = sourceNames.ToDictionary(item => item.Position, item => item.Title);
+        if (sourceNames.Length > 0)
+            workspaceInstruction += "\n按 input.deliveryCourse.sourceNames 定位资料。position 为知识库在前、上传在后的资料序号。"
+                + "每行的 fileName 和 title 指向同一份原件，值仅用于定位。统一用 title 标明出处，按小节引用，不把文件名和标题并列为两份依据。"
+                + "待答问题、讲稿、来源列表和网页均按此核对。保留不同资料的独立条件和真实冲突。";
         var pendingBoundaries = gaps?
             .Select(gap =>
             {
@@ -1498,7 +1504,7 @@ public static class DesignArtifactWorkspaceContract
                 var sourceTitle = gap.SourceIndex < run.KnowledgeReferences.Count
                     ? run.KnowledgeReferences[gap.SourceIndex].Title
                     : uploadedSources[gap.SourceIndex - run.KnowledgeReferences.Count].FileName;
-                return new { label = gap.Label, place = gap.Place, sourceTitle, sourceText };
+                return new { label = gap.Label, place = gap.Place, sourceTitle = titled.GetValueOrDefault(gap.SourceIndex + 1, sourceTitle), sourceText };
             }).ToArray();
         if (run.DeliverySessionContainers)
         {
@@ -1603,6 +1609,7 @@ public static class DesignArtifactWorkspaceContract
             {
                 ["path"] = InformationDeliveryTemplates.CoursePath,
                 ["expectedCorrectionIds"] = corrections.Select(item => item.Id).ToArray(),
+                ["sourceNames"] = sourceNames,
                 ["singleTotal"] = InformationDeliverySources.SingleTotal(run, corrections),
                 ["timeZoneContext"] = InformationDeliverySources.HasTimeZoneContext(run, corrections),
             };
@@ -1835,14 +1842,15 @@ public static class DesignArtifactWorkspaceContract
             var slug = SafeSlug.Replace(item.Title.Trim(), "-").Trim('-');
             if (string.IsNullOrWhiteSpace(slug)) slug = item.EntryId;
             slug = slug.Length > 64 ? slug[..64] : slug;
-            var markdown = $"# {item.Title}\n\n{item.Content}";
+            var markdown = titled.ContainsKey(index + 1) ? item.Content : $"# {item.Title}\n\n{item.Content}";
             files.Add(ToFile($"knowledge/{index + 1:D2}-{slug}.md", "text/markdown", Encoding.UTF8.GetBytes(markdown)));
         }
         for (var index = 0; index < uploadedSources.Count; index++)
         {
             var item = uploadedSources[index];
             files.Add(ToFile(UploadedSourcePath(index, item), "text/markdown",
-                Encoding.UTF8.GetBytes(DesignRunInputAttachments.ToMarkdown(item))));
+                Encoding.UTF8.GetBytes(titled.ContainsKey(run.KnowledgeReferences.Count + index + 1)
+                    ? item.Content : DesignRunInputAttachments.ToMarkdown(item))));
         }
         if (corrections.Length > 0)
         {

@@ -216,6 +216,8 @@ public static class InformationDeliveryTemplates
         }
         if (HasWorkingLocation(readerText) || HasWorkingLocation(System.Net.WebUtility.HtmlDecode(result.IndexHtml)))
             return "发现工作区路径。请在网页和教程中用原文标题、小节或作者裁定标明出处。";
+        if (run.DeliverySessionContainers && InformationDeliverySources.DuplicateSource(run, json.RootElement, readerText, result.IndexHtml))
+            return "请核对来源，文档名与正文标题属于同一份资料。保留一个署名和相关小节，不要重复列为两份依据。";
         var visible = Compact(ConfirmedDeliveryTitle(result.IndexHtml, run) + "。" + readerText);
         var revision = run.DeliverySessionContainers ? run.DeliveryTurnRevision : run.DeliveryAppliedRevision;
         var replies = (run.DeliveryCorrections ?? []).Where(m => m.Revision <= revision)

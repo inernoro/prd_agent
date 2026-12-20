@@ -9,6 +9,70 @@ namespace PrdAgent.Api.Services;
 // 工作区预检可以指导修订，但不能代替交回时对冻结原件和当轮补答的核对。
 internal static partial class InformationDeliverySources
 {
+    internal sealed record SourceName(int Position, string FileName, string Title);
+
+    // 顺序与边界问题的资料位置一致。仅绑定同一原件自带的首标题，不能用同名或相似内容合并两份资料。
+    internal static SourceName[] SourceNames(DesignArtifactRun run)
+    {
+        var items = run.KnowledgeReferences.Select(k => (Name: k.Title, k.Content))
+            .Concat((run.UploadedSources ?? []).Select(s => (Name: s.FileName, s.Content)));
+        var names = new List<SourceName>();
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        void Count(string name) => counts[name] = counts.GetValueOrDefault(name) + 1;
+        var position = 0;
+        foreach (var (name, content) in items)
+        {
+            position++;
+            var label = (name ?? string.Empty).Trim();
+            Count(label);
+            using var text = new StringReader((content ?? string.Empty).TrimStart('\uFEFF', '\r', '\n'));
+            var first = text.ReadLine()?.TrimStart();
+            if (first?.StartsWith("# ", StringComparison.Ordinal) != true) continue;
+            var title = first[2..].Trim();
+            if (title.Equals(label, StringComparison.OrdinalIgnoreCase)) continue;
+            Count(title);
+            if (label.Length is > 0 and <= 180 && title.Length is > 0 and <= 180
+                && title.IndexOfAny(['<', '>', '《', '》']) < 0)
+                names.Add(new(position, label, title));
+        }
+        return names.Where(n => counts[n.Title] == 1 && counts[n.FileName] == 1).ToArray();
+    }
+
+    [GeneratedRegex(@"《([^《》]{1,180})》[和与、及]《([^《》]{1,180})》(?!(?:是|为|属于|指向|指的?是)同一(?:份|个)?(?:资料|文档|原件|文件))", RegexOptions.CultureInvariant, 500)]
+    private static partial Regex PairedNames();
+
+    internal static bool DuplicateSource(DesignArtifactRun run, JsonElement course, string readerText, string html)
+    {
+        var names = SourceNames(run);
+        if (names.Length == 0) return false;
+        // 同一原文的不同小节、括号内的文件定位信息都可以保留。只检查并列的两份依据。
+        var labels = new HashSet<string>(StringComparer.Ordinal);
+        if (course.TryGetProperty("sources", out var list) && list.ValueKind == JsonValueKind.Array)
+            foreach (var row in list.EnumerateArray())
+                if (row.ValueKind == JsonValueKind.String)
+                    labels.Add(row.GetString()!.Split(new[] { '|', '｜', '：', ':', '·' }, 2)[0].Trim().Trim('《', '》'));
+        if (names.Any(n => labels.Contains(n.FileName) && labels.Contains(n.Title))) return true;
+        static string Join(string text) => string.Concat(text.Where(c => !char.IsWhiteSpace(c)));
+        var compact = Join(readerText);
+        var candidates = names.Select(n => (File: Join(n.FileName), Title: Join(n.Title)))
+            .Where(n => compact.Contains($"《{n.File}》", StringComparison.Ordinal)
+                && compact.Contains($"《{n.Title}》", StringComparison.Ordinal)).ToArray();
+        if (candidates.Length == 0) return false;
+        foreach (Match m in PairedNames().Matches(compact))
+            if (candidates.Contains((m.Groups[1].Value, m.Groups[2].Value))
+                || candidates.Contains((m.Groups[2].Value, m.Groups[1].Value))) return true;
+
+        // 网页卡片可能是唯一漏改的位置。只核对独立署名，不把正文提到的全名当作另一条来源。
+        using var document = new HtmlParser(new HtmlParserOptions { IsScripting = false }).ParseDocument(html);
+        var cards = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var card in document.QuerySelectorAll("article,li,tr,aside,blockquote,.source-card,.source-item,.source-entry"))
+        {
+            var first = card.QuerySelector("strong,cite,b,th,h3,h4")?.TextContent ?? card.TextContent.Split(new[] { '|', '｜' }, 2)[0];
+            cards.Add(Join(first));
+        }
+        return candidates.Any(n => cards.Contains($"《{n.File}》") && cards.Contains($"《{n.Title}》"));
+    }
+
     // 有跨地区线索就留给作者判断。这里只限定追问的范围，不能据此补写时区或换算时刻。
     [GeneratedRegex(@"时\s*区|時區|时差|夏令时|标准时间|当地|本地时间|所在地|北京时间|跨(?:国|境|区|地区)|海外|境外|国际|全球|(?:多|各|两|异)地"
         + @"|(?<![a-z])(?:utc|gmt|[ecmp][ds]t|jst|bst|time[\s-]*zones?|local time)(?![a-z])|\d{1,2}:\d{2}(?::\d{2})?\s*(?:[+-]\d\d:?\d\d|Z\b)"
