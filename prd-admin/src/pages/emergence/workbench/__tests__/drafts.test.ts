@@ -10,7 +10,7 @@ vi.mock('@/services', () => ({
   createEmergenceTree: api.create, getEmergenceTree: api.get,
   startEmergenceRun: api.start, deleteEmergenceTree: api.remove, watchEmergenceRun: () => new Promise(() => {}),
 }));
-vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn() } }));
+vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn(), info: vi.fn() } }));
 
 const current = useWorkbench.getState;
 const user = { userId: 'alice', username: 'a', displayName: '甲', role: 'QA' as const };
@@ -41,6 +41,63 @@ afterEach(() => {
   sessionStorage.clear();
   useAuthStore.setState({ user: null });
   current().startNew();
+});
+
+it.each(['提问', '涌现'])('%s回执中断后重开不重发，手动重试复用编号，明确拒绝或改稿才换编号', async action => {
+  const text = '方'.repeat(199) + '𠮷田。';
+  const send = () => action === '提问' ? current().ask(current().draft) : current().launch();
+  const lost = { success: false, error: { code: 'DISCONNECTED', message: '连接断开' } };
+  await current().open('t');
+  current().patch({ draft: text });
+  api.start.mockResolvedValueOnce(lost).mockResolvedValueOnce(rejected).mockResolvedValue(lost);
+  await send();
+  await current().open('t');
+  expect(api.start).toHaveBeenCalledOnce();
+  expect(current().draft).toBe(text);
+  await send();
+  await send();
+  current().patch({ draft: text + '只改结尾' });
+  await send();
+  const [first, retry, fresh, edited] = api.start.mock.calls.map(call => call[2]);
+  expect(first).toBeTruthy();
+  expect(retry).toBe(first);
+  expect(fresh).not.toBe(first);
+  expect(edited).not.toBe(fresh);
+  expect(current().draft).toBe(text + '只改结尾');
+});
+
+it('服务端确认已接单但回执还没到时只查原任务，读到已提交的问题才清稿', async () => {
+  const text = '方'.repeat(199) + '𠮷田。';
+  await current().open('t');
+  current().patch({ draft: text });
+  api.start.mockResolvedValueOnce({ success: false, error: { code: 'TIMEOUT' } })
+    .mockResolvedValueOnce({ success: false, error: { code: 'TASK_ALREADY_ACCEPTED' } });
+  await current().ask(text);
+  expect(current().draft).toBe(text);
+  api.get.mockResolvedValueOnce({ success: true, data: {
+    tree: { id: 't' }, canEdit: true, nodes: [], messages: [{ role: 'user', text, runId: 'existing' }], works: [], materials: [],
+  } });
+  await current().ask(text);
+  expect(api.start).toHaveBeenCalledTimes(2);
+  expect(api.start.mock.calls[1][2]).toBe(api.start.mock.calls[0][2]);
+  expect(toast.info).toHaveBeenCalledOnce();
+  expect(current().draft).toBe('');
+  expect(readDraft(draftKey('t'))).toBeUndefined();
+});
+
+it('同一份长稿改用其他操作或换了材料时不复用旧请求', async () => {
+  const text = '方'.repeat(199) + '𠮷田。';
+  api.start.mockResolvedValue({ success: false, error: { code: 'TIMEOUT' } });
+  await current().open('t');
+  current().patch({ draft: text });
+  await current().ask(text);
+  await current().launch();
+  api.get.mockResolvedValueOnce({ success: true, data: {
+    tree: { id: 't' }, canEdit: true, nodes: [], messages: [], works: [], materials: [{ id: '加上的材料' }],
+  } });
+  await current().open('t');
+  await current().launch();
+  expect(new Set(api.start.mock.calls.map(call => call[2])).size).toBe(3);
 });
 
 it('「问一句」按去除首尾空白后的长度校验，超限不建画布，缩短到边界只发一次', async () => {

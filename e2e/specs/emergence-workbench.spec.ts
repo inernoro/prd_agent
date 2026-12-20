@@ -637,6 +637,63 @@ test.describe('刷新恢复涌现草稿', () => {
     expect(writes).toEqual([]);
   });
 
+  test('快速拒绝时双击和长按回车各只发一次，松开后仍能主动重试', async ({ page }) => {
+    const writes: string[] = [];
+    await page.route('**/api/emergence/trees/*/runs', async route => {
+      const { focus, prompt } = route.request().postDataJSON();
+      writes.push(prompt || focus);
+      await route.fulfill({ status: 503, json: { success: false, data: null, error: { code: 'TEMPORARY_UNAVAILABLE', message: '未受理' } } });
+    });
+    await page.goto('/emergence?tree=t-talk');
+    const question = page.getByTestId('question'), text = '方'.repeat(199) + '𠮷田。';
+    await question.fill(text);
+    for (const name of ['compose-launch', 'ask']) {
+      const button = page.getByTestId(name), count = writes.length;
+      await button.dblclick({ delay: 45 });
+      await expect(button).toBeEnabled();
+      expect(writes).toHaveLength(count + 1);
+    }
+    await question.focus();
+    await page.keyboard.down('Enter');
+    await expect.poll(() => writes.length).toBe(3);
+    await expect(page.getByTestId('ask')).toBeEnabled();
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await question.press('Enter');
+    await expect.poll(() => writes.length).toBe(4);
+    await expect(page.getByTestId('ask')).toBeEnabled();
+    await page.reload();
+    await expect(question).toHaveValue(text);
+    expect(writes).toEqual([text, text, text, text]);
+  });
+
+  test('回执断开时刷新不自动重发，同稿主动重试沿用请求编号，改动末尾才换编号', async ({ page }) => {
+    const requests: { id: string; header: string; focus: string }[] = [];
+    await page.route('**/api/emergence/trees/*/runs', async route => {
+      const req = route.request(), { clientRequestId, focus } = req.postDataJSON();
+      requests.push({ id: clientRequestId, header: req.headers()['idempotency-key'], focus });
+      await route.abort('connectionreset');
+    });
+    await page.goto('/emergence?tree=t-talk');
+    const question = page.getByTestId('question'), send = page.getByTestId('compose-launch');
+    const text = '方'.repeat(199) + '𠮷田。';
+    await question.fill(text);
+    await send.click();
+    await expect(send).toBeEnabled();
+    await page.reload();
+    await expect(question).toHaveValue(text);
+    expect(requests).toHaveLength(1);
+    await send.click();
+    await expect(send).toBeEnabled();
+    await question.fill(text + '改结尾');
+    await send.click();
+    await expect(send).toBeEnabled();
+    expect(requests.map(r => r.focus)).toEqual([text, text, text + '改结尾']);
+    expect(requests.every(r => r.id && r.id === r.header)).toBe(true);
+    expect(requests[1].id).toBe(requests[0].id);
+    expect(requests[2].id).not.toBe(requests[0].id);
+  });
+
   test('生僻字跨过目标上限时，被拒后刷新保留全文，重试已受理但回执丢失时只读回结果', async ({ page }) => {
     const detail = '**/api/emergence/trees/t-talk';
     const first = page.waitForResponse(detail);
@@ -720,8 +777,42 @@ test.describe('刷新恢复涌现草稿', () => {
   });
 });
 
-for (const [width, height] of [[320, 568], [390, 844], [430, 932]]) test.describe(`手机涌现首屏 ${width}`, () => {
+for (const [width, height, shortHeight] of [[320, 568, 356], [390, 844, 526], [430, 932, 590]]) test.describe(`手机涌现首屏 ${width}`, () => {
   test.use({ viewport: { width, height }, hasTouch: true, isMobile: true, contextOptions: { reducedMotion: 'reduce' } });
+  test('长稿恢复后可视区域变矮，首页和带材料的讨论都能直接点发送', async ({ page }) => {
+    await installEmergenceFixture(page);
+    const question = page.getByTestId('question'), send = page.getByTestId('compose-launch');
+    const text = '方'.repeat(199) + '𠮷田。\n' + '正文'.repeat(5000);
+    const writes: string[] = [];
+    await page.route('**/api/emergence/trees/*/runs', async route => {
+      writes.push(route.request().postDataJSON().focus);
+      await route.fulfill({ status: 400, json: { success: false, data: null, error: { code: 'INVALID_FORMAT', message: '未受理' } } });
+    });
+    for (const path of ['/emergence', '/emergence?tree=t-talk']) {
+      await page.setViewportSize({ width, height });
+      await page.goto(path);
+      await question.fill(text);
+      await page.reload();
+      await expect(question).toHaveValue(text);
+      await question.tap();
+      await page.setViewportSize({ width, height: shortHeight });
+      // 点击前检查实际命中，避免 Playwright 自动滚动掩盖遮挡。
+      await expect.poll(() => send.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return document.documentElement.scrollWidth <= innerWidth && [1, r.height - 1].every(
+          y => el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + y)),
+        );
+      })).toBe(true);
+      expect(writes).toEqual([]);
+    }
+    await send.tap();
+    await expect.poll(() => writes).toEqual([text]);
+    await expect(send).toBeEnabled();
+    await page.reload();
+    await expect(question).toHaveValue(text);
+    expect(writes).toEqual([text]);
+  });
+
   test('第十条收起后仍在原位，往返和提交被拒都保留草稿', async ({ page }) => {
     await installEmergenceFixture(page);
     await page.goto('/emergence?tree=t-deep');

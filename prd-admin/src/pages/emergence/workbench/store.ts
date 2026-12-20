@@ -222,11 +222,11 @@ const workbench = create<Workbench>((set, get, api) => {
       const treeId = await ensureTree();
       if (!treeId || submitting !== sent) return false;
       sent.tree = treeId;
-      const unmark = !sent.edited && get().session.id === treeId ? markSubmission(get().session, input) : undefined;
-      const result = await startEmergenceRun(treeId, input, crypto.randomUUID());
+      const submission = !sent.edited && get().session.id === treeId ? markSubmission(get().session, input) : undefined;
+      const result = await startEmergenceRun(treeId, input, submission?.requestId ?? crypto.randomUUID());
       if (submitting !== sent) return false;
       // 刷新会中断旧页面的请求。连接断开时服务端可能已接单，留给重开画布时核对。
-      if (!result.success && !['NETWORK_ERROR', 'DISCONNECTED', 'TIMEOUT', 'EMPTY'].includes(result.error?.code)) unmark?.();
+      if (!result.success && !['NETWORK_ERROR', 'DISCONNECTED', 'TIMEOUT', 'EMPTY', 'TASK_ALREADY_ACCEPTED'].includes(result.error?.code)) submission?.unmark();
       if (result.success && !sent.edited && (input.kind === 'launch' || input.kind === 'discuss')) {
         writeDraft(draftKey(treeId), { text: '' });
         if (get().session.id === treeId) set({ draft: '' });
@@ -235,7 +235,16 @@ const workbench = create<Workbench>((set, get, api) => {
         if (result.success && result.data.treeId === treeId && get().session.id === treeId) await refresh();
         return result.success;
       }
-      if (!result.success) { fail(result.error?.message); if (result.error?.code === 'EMERGENCE_BUSY') await refresh(); return false; }
+      if (!result.success) {
+        if (result.error?.code === 'TASK_ALREADY_ACCEPTED') {
+          toast.info('这次提交已经收到，正在读取原任务。');
+          await refresh();
+        } else {
+          fail(result.error?.message);
+          if (result.error?.code === 'EMERGENCE_BUSY') await refresh();
+        }
+        return false;
+      }
       /* 已经有方向的再涌现一次，服务端另开了一棵，跟过去 */
       const run = result.data.run;
       /* 问过的：服务端没有再跑，直接打开上次的结果 */
