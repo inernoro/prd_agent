@@ -1625,11 +1625,11 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                 && r.DeliveryOutlineRepair!.SessionId == row.DeliveryOutlineRepair.SessionId
                 && r.DeliveryCheckpoint!.PackageSha256 == row.DeliveryCheckpoint.PackageSha256
                 && r.DeliveryNextPermitId == row.DeliveryNextPermitId && r.DeliveryCorrectionRevision == row.DeliveryCorrectionRevision);
-            var next = Builders<DesignArtifactRun>.Update.Set(r => r.Status, RunStatuses.Queued)
+            var next = MoveToDeployment(row, DeploymentScope.Current).Set(r => r.Status, RunStatuses.Queued)
                 .Set(r => r.CompletedAt, null).Set(r => r.Error, null)
                 .Set(r => r.RuntimeFailure, null).Set(r => r.LifecycleFailureCode, null)
                 .Set(r => r.PhaseCode, DesignArtifactPhaseCodes.Queued).Set(r => r.Phase, "作者裁定已保存，等待空闲工作区")
-                .Set(r => r.DeploymentSlug, DeploymentScope.Current).Set(r => r.TaskPermitId, row.DeliveryNextPermitId)
+                .Set(r => r.TaskPermitId, row.DeliveryNextPermitId)
                 .Set(r => r.DeliveryNextPermitId, null).Set(r => r.LeaseOwnerId, null).Set(r => r.LeaseExpiresAt, null)
                 .Set(r => r.RuntimeTicketExpiresAt, null).Set(r => r.UpdatedAt, now);
             if ((await db.DesignArtifactRuns.UpdateOneAsync(eligible & fence, next, cancellationToken: ct)).MatchedCount == 0) continue;
@@ -1671,8 +1671,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                 && item.LeaseOwnerId == candidate.LeaseOwnerId && item.LeaseExpiresAt == candidate.LeaseExpiresAt
                 && item.WorkspaceResultAssetKey == candidate.WorkspaceResultAssetKey
                 && item.WorkspaceResultSha256 == candidate.WorkspaceResultSha256);
-            var recovery = Builders<DesignArtifactRun>.Update
-                .Set(item => item.DeploymentSlug, current)
+            var recovery = MoveToDeployment(candidate, current)
                 .Set(item => item.Status, RunStatuses.Queued)
                 .Set(item => item.PhaseCode, DesignArtifactPhaseCodes.Queued)
                 .Set(item => item.Phase, "已保留修订文件，等待确认工作区停止与保存结果")
@@ -1691,6 +1690,16 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             var write = await db.DesignArtifactRuns.UpdateOneAsync(recoverable & fence, recovery, cancellationToken: stoppingToken);
             if (write.MatchedCount != 0) await queue.EnqueueAsync(RunKinds.DesignArtifact, candidate.Id, CancellationToken.None);
         }
+    }
+
+    // The claim fence follows the worker. A pending HTTP receipt must still
+    // resolve against the scope in which its request id was first accepted.
+    internal static UpdateDefinition<DesignArtifactRun> MoveToDeployment(DesignArtifactRun run, string? scope)
+    {
+        var move = Builders<DesignArtifactRun>.Update.Set(item => item.DeploymentSlug, scope);
+        if (run.DeliveryTemplateId != null && run.DeliveryRequestScope == null && run.DeploymentSlug != null)
+            move = move.Set(item => item.DeliveryRequestScope, run.DeploymentSlug);
+        return move;
     }
 
     internal static FilterDefinition<DesignArtifactRun> ParkedDeliveryInThisBranch()
@@ -2777,7 +2786,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             {
                 var write = await db.DesignArtifactRuns.UpdateOneAsync(earlier & f.Eq(row => row.Id, candidate.Id)
                     & f.Eq(row => row.DeploymentSlug, candidate.DeploymentSlug),
-                    Builders<DesignArtifactRun>.Update.Set(row => row.DeploymentSlug, currentScope)
+                    MoveToDeployment(candidate, currentScope)
                         .Set(row => row.RecoveryEnqueuedAt, now), cancellationToken: ct);
                 if (write.ModifiedCount == 1)
                     await queue.EnqueueAsync(OpenDesignTransportResolver.QueueForRun(candidate, codeFilmSlots, separateDelivery), candidate.Id, CancellationToken.None);
@@ -2878,8 +2887,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         if (filter == null) return null;
         if (await HasLandedRevisionAsync(db, candidate.Id, ct)) return null;
         var f = Builders<DesignArtifactRun>.Filter;
-        var update = Builders<DesignArtifactRun>.Update
-            .Set(x => x.DeploymentSlug, currentScope)
+        var update = MoveToDeployment(candidate, currentScope)
             .Set(x => x.RetiredRevisionAdoptedAt, now);
         // 没有租约的旧任务（判据里 LeaseExpiresAt 为空的那一支）接管时补一份「已到期」的租约：
         // 执行方已确认不在，而停止收敛、恢复终结、公共生命周期都以租约为围栏，缺了它就只能干等下一轮。

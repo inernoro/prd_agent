@@ -160,6 +160,10 @@ public class DesignArtifactRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
     public string? DeliveryRequestFingerprint { get; set; }
 
+    /// <summary>受理编号使用的原始范围。旧版按提交，新版按分支。任务迁移不改变该值。</summary>
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public string? DeliveryRequestScope { get; set; }
+
     [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
     public List<InformationDeliveryCorrection>? DeliveryCorrections { get; set; }
 

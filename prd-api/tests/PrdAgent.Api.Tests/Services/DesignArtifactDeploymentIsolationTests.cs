@@ -1439,6 +1439,72 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
         Assert.Empty(await _db.DesignArtifactRuns.Find(FilterDefinition<DesignArtifactRun>.Empty).ToListAsync());
     }
 
+    [DesignScopeMongoFact]
+    public async Task DeliveryRequest_RecoversAfterBranchUpgradeWithoutCrossingBranchesOrOwners()
+    {
+        var request = Guid.NewGuid();
+        var key = DesignArtifactsController.DeliveryRunId("owner", request);
+        var run = Run(key, RunStatuses.Queued);
+        run.DeliveryTemplateId = "team-tutorial";
+        await InsertAsync(run, CurrentScope);
+        var controller = GenerationController();
+        async Task<string> Lookup() => JsonSerializer.Serialize(Assert.IsType<OkObjectResult>(
+            await controller.FindInformationDeliveryRequest(request, CancellationToken.None)).Value);
+        Assert.Contains(key, await Lookup());
+
+        Environment.SetEnvironmentVariable("GIT_COMMIT", "revision-b");
+        Assert.Equal(key, DesignArtifactsController.DeliveryRunId("owner", request));
+        Assert.Contains(key, await Lookup());
+        Assert.Equal(CurrentScope, (await Read(key)).DeploymentSlug);
+        Assert.NotEqual(key, DesignArtifactsController.DeliveryRunId("other", request));
+        Environment.SetEnvironmentVariable("VITE_GIT_BRANCH", "branch-b");
+        Assert.NotEqual(key, DesignArtifactsController.DeliveryRunId("owner", request));
+        Assert.DoesNotContain(key, await Lookup());
+    }
+
+    [DesignScopeMongoFact]
+    public async Task DeliveryRequest_FindsAlreadyAcceptedLegacyRevisionOnlyOnItsOriginalBranch()
+    {
+        var request = Guid.NewGuid();
+        var legacy = JsonSerializer.SerializeToUtf8Bytes(new { Scope = CurrentScope, User = "owner", Request = request });
+        var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(legacy)).ToLowerInvariant()[..32];
+        var run = Run(key, RunStatuses.Done);
+        run.DeliveryTemplateId = "team-tutorial";
+        await InsertAsync(run, CurrentScope);
+        Environment.SetEnvironmentVariable("GIT_COMMIT", "revision-b");
+        var controller = GenerationController();
+        async Task<string> Lookup() => JsonSerializer.Serialize(Assert.IsType<OkObjectResult>(
+            await controller.FindInformationDeliveryRequest(request, CancellationToken.None)).Value);
+        Assert.Contains(key, await Lookup());
+        Environment.SetEnvironmentVariable("CDS_PROJECT_ID", "project-b");
+        Assert.DoesNotContain(key, await Lookup());
+    }
+
+    [DesignScopeMongoFact]
+    public async Task DeliveryRequest_QueuedLegacyReceiptSurvivesWorkerAdoptionTwice()
+    {
+        var request = Guid.NewGuid();
+        var legacy = JsonSerializer.SerializeToUtf8Bytes(new { Scope = CurrentScope, User = "owner", Request = request });
+        var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(legacy)).ToLowerInvariant()[..32];
+        var run = Run(key, RunStatuses.Queued);
+        run.DeliveryTemplateId = "team-tutorial";
+        run.DeliverySessionContainers = true;
+        run.TaskPermitId = "original-permit";
+        await InsertAsync(run, CurrentScope);
+
+        foreach (var revision in new[] { "revision-b", "revision-c" })
+        {
+            Environment.SetEnvironmentVariable("GIT_COMMIT", revision);
+            await HostedSiteEditRunWorker.RecoverInterruptedRunsAsync(_db, _queue, _events, Now, default);
+            Assert.Equal(DeploymentScope.Current, (await Read(key)).DeploymentSlug);
+            Assert.Equal("original-permit", (await Read(key)).TaskPermitId);
+            var receipt = await GenerationController().FindInformationDeliveryRequest(request, CancellationToken.None);
+            Assert.Contains(key, JsonSerializer.Serialize(Assert.IsType<OkObjectResult>(receipt).Value));
+            Assert.Equal(key, await _queue.DequeueAsync(RunKinds.DesignArtifact, TimeSpan.Zero));
+            Assert.Null(await _queue.DequeueAsync(RunKinds.DesignArtifact, TimeSpan.Zero));
+        }
+    }
+
     private DesignArtifactLifecycleService Lifecycle() => new(_db, _events);
     private DesignArtifactsController GenerationController() => WithUser(new DesignArtifactsController(
         _db, _events, _queue, Mock.Of<IDesignArtifactProviderCatalog>(), Mock.Of<IDesignKnowledgeSnapshotResolver>(),

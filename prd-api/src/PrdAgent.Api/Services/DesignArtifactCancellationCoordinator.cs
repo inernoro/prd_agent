@@ -82,7 +82,7 @@ public sealed class DesignArtifactCancellationCoordinator : IDesignArtifactCance
             HostedSiteEditRunWorker.ParkedDeliveryInThisBranch()
             & Builders<DesignArtifactRun>.Filter.Where(item => item.Id == runId && item.UserId == userId
                 && item.DeploymentSlug == elsewhere.DeploymentSlug),
-            Builders<DesignArtifactRun>.Update.Set(item => item.DeploymentSlug, DeploymentScope.Current),
+            HostedSiteEditRunWorker.MoveToDeployment(elsewhere, DeploymentScope.Current),
             new FindOneAndUpdateOptions<DesignArtifactRun> { ReturnDocument = ReturnDocument.After }, ct);
         if (parked != null) return parked;
 

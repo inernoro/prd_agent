@@ -334,7 +334,8 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
   const [fileState, setFileState] = useState<'reading' | 'ready' | 'unavailable'>('reading');
   const [files, setFiles] = useState<InformationDeliveryFile[]>([]);
   const [selectedFile, setSelectedFile] = useState('index.html');
-  const [content, setContent] = useState<string>();
+  const [preview, setPreview] = useState<{ path: string; resultHash?: string | null; text: string }>();
+  const [fileError, setFileError] = useState('');
   const [fileRevision, setFileRevision] = useState(-1);
   const [correction, setCorrection] = useState('');
   const [correctionError, setCorrectionError] = useState('');
@@ -414,6 +415,9 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
   }, [runId, reconnect]);
 
   const done = run?.status.toLowerCase() === 'done';
+  // A Done notification can arrive before the bytes of the final file.
+  const resultHash = done ? run?.deliveryResultHash : undefined;
+  const content = preview?.path === selectedFile && preview.resultHash === resultHash ? preview.text : undefined;
   const failed = run?.status.toLowerCase() === 'error';
   const cancelled = run?.status.toLowerCase() === 'cancelled';
   const stopped = failed || cancelled;
@@ -444,22 +448,33 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
     if (!hasRun) return;
     let active = true;
     setFileState('reading');
+    setFileError('');
+    const unavailable = (message: string) => {
+      setFileState('unavailable');
+      setFileError(message);
+      setPreview(undefined);
+      if (done) setFiles([]);
+    };
     void readInformationDeliveryFiles(runId, selectedFile).then((result) => {
       if (!active) return;
       if (!result.success) {
-        setFileState('unavailable');
-        setError(result.error?.message || '文件读取失败');
+        unavailable(result.error?.message || '文件读取失败');
+        return;
+      }
+      const { files: available, content: text } = result.data;
+      const file = available.find(item => item.path === selectedFile);
+      if (done && (!text?.trim() || file?.draft !== false)) {
+        unavailable('还没读到当前成品，请重连后再核对。');
         return;
       }
       setFileState('ready');
-      setFiles(result.data.files);
-      if (selectedFile === 'assets/delivery.json') setCourseText(result.data.content ?? undefined);
-      setContent(result.data.content ?? undefined);
-      if (result.data.files.length && !result.data.files.some((file) => file.path === selectedFile))
-        setSelectedFile(result.data.files[0].path);
+      setFiles(available);
+      if (selectedFile === 'assets/delivery.json') setCourseText(text ?? undefined);
+      setPreview(text ? { path: selectedFile, resultHash, text } : undefined);
+      if (available.length && !file) setSelectedFile(available[0].path);
     });
     return () => { active = false; };
-  }, [runId, selectedFile, done, stopped, reconnect, fileRevision, hasRun, run?.deliveryWaitingSince]);
+  }, [runId, selectedFile, done, resultHash, stopped, reconnect, fileRevision, hasRun, run?.deliveryWaitingSince]);
 
   const hasCourse = files.some(file => file.path === 'assets/delivery.json');
   useEffect(() => {
@@ -603,7 +618,7 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
             {progressLog.map((entry, index) => <li key={`${index}-${entry.code}`}>{entry.message}</li>)}
           </ol>
         </details>}
-        {error && <div role="alert" className="mb-4 text-sm">{error} <Button variant="secondary" onClick={() => setReconnect((v) => v + 1)}>重连</Button></div>}
+        {(error || fileError) && <div role="alert" className="mb-4 text-sm">{error || fileError} <Button variant="secondary" onClick={() => setReconnect((v) => v + 1)}>重连</Button></div>}
         {!!run?.deliveryCorrections?.length && <ol aria-label="作者纠正" className="mb-4 grid gap-2">
           {run.deliveryCorrections.map((message) => <li key={message.id} className="rounded-lg border border-token-subtle p-3 text-sm">
             <span className="block text-xs text-token-secondary">
@@ -634,7 +649,7 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
         </form>}
         <nav aria-label="生成文件" className="grid gap-2">
           {fileList.map((file) => <Button key={file.path} variant="secondary" aria-pressed={selectedFile === file.path}
-            onClick={() => { if (file.path !== selectedFile) { setContent(undefined); setSelectedFile(file.path); } }}>
+            onClick={() => setSelectedFile(file.path)}>
             <FileText size={15} /> {fileLabels[file.path] || file.path} {file.draft ? ' · 草稿' : ' · 已就绪'}
           </Button>)}
         </nav>
@@ -669,7 +684,11 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
         )}
         {done && waitingForMedia && run?.deliveryResultHash && <PrepareDeliveryMedia storeId={storeId} runId={runId}
           resultHash={run.deliveryResultHash} onReady={setMediaUpdate} />}
-        {done && run?.deliveryResultHash && !waitingForMedia && !revisionNote.trim() && <DeliveryArchiveForm storeId={storeId} run={run} onArchiving={setArchiving} onArchived={() => { setArchived(true); setRevisionNote(''); }} />}
+        {done && run?.deliveryResultHash && !waitingForMedia && !revisionNote.trim() && (
+          <DeliveryArchiveForm key={run.deliveryResultHash} storeId={storeId} run={run}
+            fileReady={fileState === 'ready' && Boolean(content)} onArchiving={setArchiving}
+            onArchived={() => { setArchived(true); setRevisionNote(''); }} />
+        )}
       </section>
       <section className={cardClass} aria-label="文件预览">
         {readyMedia.length > 0 && <DeliveryMediaPreview storeId={storeId} runId={runId} media={readyMedia} course={courseText} />}
@@ -785,18 +804,26 @@ function PrepareDeliveryMedia({ storeId, runId, resultHash, onReady }: {
   </div>;
 }
 
-function DeliveryArchiveForm({ storeId, run, onArchiving, onArchived }: { storeId: string; run: DesignArtifactRunSummary; onArchiving: (busy: boolean) => void; onArchived: () => void }) {
-  const [target, setTarget] = useState<InformationDeliveryTarget>(run.deliveryArchive?.target ?? 'knowledge-base');
+function DeliveryArchiveForm({ storeId, run, fileReady, onArchiving, onArchived }: {
+  storeId: string; run: DesignArtifactRunSummary; fileReady: boolean;
+  onArchiving: (busy: boolean) => void; onArchived: () => void;
+}) {
+  const [choice, setChoice] = useState<InformationDeliveryTarget>('knowledge-base');
+  const reserved = run.deliveryArchive;
+  const target = reserved?.target ?? choice;
   const [confirmed, setConfirmed] = useState(false);
-  const [sharing, setSharing] = useState(run.deliveryArchive?.canShareUploads ?? false);
+  const [shareUploads, setShareUploads] = useState(false);
+  const sharing = reserved?.canShareUploads ?? shareUploads;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [path, setPath] = useState(run.deliveryArchive?.artifactId
     ? `/document-store/${encodeURIComponent(run.deliveryArchive.storeId)}/delivery/${encodeURIComponent(run.runId)}/read`
     : '');
   const [artifactId, setArtifactId] = useState(run.deliveryArchive?.artifactId);
+  // Keep destination and permissions when switching tabs in the same version.
+  if (!fileReady && !path && !busy) return null;
   const submit = async () => {
-    if (!confirmed || !run.deliveryResultHash || busy) return;
+    if (!fileReady || !confirmed || !run.deliveryResultHash || busy) return;
     setBusy(true);
     onArchiving(true);
     setError('');
@@ -806,12 +833,14 @@ function DeliveryArchiveForm({ storeId, run, onArchiving, onArchived }: { storeI
       });
       if (result.success) {
         onArchived();
+        setChoice(result.data.target);
         setPath(result.data.readerPath);
         setArtifactId(result.data.artifactId);
       }
       else setError(result.error?.message || '归档未完成');
     } finally {
       setBusy(false);
+      onArchiving(false);
     }
   };
   return <section className="mt-6 grid gap-3 border-t border-t-token-subtle pt-4">
@@ -820,8 +849,9 @@ function DeliveryArchiveForm({ storeId, run, onArchiving, onArchived }: { storeI
       <Link className="inline-flex min-h-11 items-center underline md:min-h-6" to={path}>打开已归档成品</Link>
       {target === 'web-hosting' && artifactId && <Link className="inline-flex min-h-11 items-center underline md:min-h-6" to={`/web-pages?openSite=${encodeURIComponent(artifactId)}`}>在网页托管查看归档入口</Link>}
     </div> : <>
+      {reserved && <p role="status" className="text-sm">上次已确认交付去向和原件权限，核对后可继续归档。</p>}
       <label className="grid gap-1 text-sm">交付去向
-        <select className="rounded-lg border border-token-subtle bg-[var(--bg-base)] px-3 py-2" value={target} onChange={(event) => setTarget(event.currentTarget.value as InformationDeliveryTarget)}>
+        <select className="rounded-lg border border-token-subtle bg-[var(--bg-base)] px-3 py-2" disabled={busy || !!reserved} value={target} onChange={(event) => setChoice(event.currentTarget.value as InformationDeliveryTarget)}>
           <option value="knowledge-base">知识库</option>
           <option value="web-hosting">网页托管</option>
         </select>
@@ -829,12 +859,12 @@ function DeliveryArchiveForm({ storeId, run, onArchiving, onArchived }: { storeI
       <p className="text-xs text-token-secondary">{run.uploadedSources?.length && !sharing
         ? '本次有上传资料。当前设置下只有你能打开成品。'
         : '接收者需有当前知识库和引用来源的访问权限。'}</p>
-      {!!run.uploadedSources?.length && <label className="flex items-start gap-2 text-sm"><input className="mt-1" type="checkbox" checked={sharing}
-        onChange={(event) => setSharing(event.currentTarget.checked)} />允许有权读本库和引用来源的人查阅成品及我上传的原文快照</label>}
+      {!!run.uploadedSources?.length && <label className="flex items-start gap-2 text-sm"><input className="mt-1" type="checkbox" disabled={busy || !!reserved} checked={sharing}
+        onChange={(event) => setShareUploads(event.currentTarget.checked)} />允许有权读本库和引用来源的人查阅成品及我上传的原文快照</label>}
       {Boolean(run.deliveryAppliedRevision) && <p className="text-xs text-token-secondary">接收者会先看到已应用的补答。请核对开头的行动和例外，确认旧要求已标明。</p>}
-      <label className="flex items-start gap-2 text-sm"><input className="mt-1" type="checkbox" checked={confirmed}
+      <label className="flex items-start gap-2 text-sm"><input className="mt-1" type="checkbox" disabled={busy} checked={confirmed}
         onChange={(event) => setConfirmed(event.currentTarget.checked)} />我已核对这版成品和来源</label>
-      <Button variant="primary" onClick={() => void submit()} disabled={!confirmed || busy}>{busy ? '正在归档' : '归档'}</Button>
+      <Button variant="primary" onClick={() => void submit()} disabled={!confirmed || busy}>{busy ? '正在归档' : reserved ? '继续归档' : '归档'}</Button>
       {error && <p role="alert" className="text-sm">{error}</p>}
     </>}
   </section>;

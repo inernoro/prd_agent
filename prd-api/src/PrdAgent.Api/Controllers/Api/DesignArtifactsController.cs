@@ -154,9 +154,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
     public async Task<IActionResult> FindInformationDeliveryRequest(Guid requestId, CancellationToken ct)
     {
         var userId = this.GetRequiredUserId();
-        var runId = DeliveryRunId(userId, requestId);
-        var run = await _db.FindDesignArtifactRunHistoryAsync(
-            item => item.Id == runId && item.UserId == userId && item.DeliveryTemplateId != null, ct);
+        var run = await FindDeliveryRequestAsync(userId, requestId, ct);
         return Ok(ApiResponse<object?>.Ok(run == null ? null : new { runId = run.Id }));
     }
 
@@ -337,7 +335,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             : null;
         if (isDelivery)
         {
-            var existing = await FindDeliveryRequestAsync(deliveryId!);
+            var existing = await FindDeliveryRequestAsync(userId, deliveryRequestId, HttpContext.RequestAborted);
             if (existing != null) return ReplayedDelivery(existing, userId, deliveryFingerprint);
         }
 
@@ -502,6 +500,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             DeliverySessionContainers = deliverySessions,
             DeliveryOriginStoreId = isDelivery ? TrimOptional(request.DeliveryOriginStoreId, 128) : null,
             DeliveryRequestFingerprint = deliveryFingerprint,
+            DeliveryRequestScope = isDelivery ? DeploymentScope.CurrentDurable : null,
             DeliveryMediaFormats = deliveryFormats,
             DestinationTeamId = destinationTeamId,
             Runtime = runtime,
@@ -552,7 +551,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
         { return Accepted(ApiResponse<object>.Ok(ToDto(await _db.DesignArtifactRuns.Find(x => x.Id == runId).SingleAsync(CancellationToken.None)))); }
         catch (MongoWriteException ex) when (isDelivery && ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
         {
-            var existing = await FindDeliveryRequestAsync(runId);
+            var existing = await FindDeliveryRequestAsync(userId, deliveryRequestId, CancellationToken.None);
             if (existing == null) throw;
             return ReplayedDelivery(existing, userId, deliveryFingerprint);
         }
@@ -598,14 +597,45 @@ public sealed partial class DesignArtifactsController : ControllerBase
     private static string DeliveryHash<T>(T input) =>
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(input))).ToLowerInvariant();
 
-    private static string DeliveryRunId(string userId, Guid requestId) =>
-        DeliveryHash(new { Scope = DeploymentScope.Current, User = userId, Request = requestId })[..32];
+    // An HTTP receipt belongs to the author and branch. Worker claims still use
+    // the exact revision recorded in DeploymentSlug when the run was admitted.
+    internal static string DeliveryRunId(string userId, Guid requestId) =>
+        ScopedDeliveryRunId(DeploymentScope.CurrentDurable, userId, requestId);
 
-    private async Task<DesignArtifactRun?> FindDeliveryRequestAsync(string runId) =>
-        await _db.DesignArtifactRuns.Find(item => item.Id == runId).FirstOrDefaultAsync(CancellationToken.None);
+    private static string ScopedDeliveryRunId(string? scope, string userId, Guid requestId) =>
+        DeliveryHash(new { Scope = scope, User = userId, Request = requestId })[..32];
+
+    private async Task<DesignArtifactRun?> FindDeliveryRequestAsync(string userId, Guid requestId, CancellationToken ct)
+    {
+        var id = DeliveryRunId(userId, requestId);
+        var branch = DeploymentScope.CurrentDurable;
+        var run = await _db.FindDesignArtifactRunHistoryAsync(
+            item => item.Id == id && item.UserId == userId && item.DeliveryTemplateId != null, ct);
+        if (run != null)
+            return IsWebGenerationRetryScope(run.DeploymentSlug, DeploymentScope.Current, branch) ? run : null;
+        if (branch == null) return null;
+
+        // Older submissions stored only a revision-derived id, not the request GUID.
+        // Recompute it for this author's revisions without loading their files or
+        // transferring ownership of any old task to the new worker.
+        var prefix = branch + "::revision::";
+        var scopes = await _db.DesignArtifactRuns.Aggregate()
+            .Match(item => item.UserId == userId && item.DeliveryTemplateId != null && item.DeliveryRequestScope != branch
+                && item.DeploymentSlug != null && item.DeploymentSlug.StartsWith(prefix))
+            .Group(item => item.DeliveryRequestScope ?? item.DeploymentSlug, group => new { Scope = group.Key })
+            .ToListAsync(ct);
+        var keys = scopes.Where(row => row.Scope?.StartsWith(prefix, StringComparison.Ordinal) == true)
+            .Select(row => ScopedDeliveryRunId(row.Scope, userId, requestId)).ToArray();
+        if (keys.Length == 0) return null;
+        var legacy = await _db.DesignArtifactRuns.Find(item => item.UserId == userId && item.DeliveryTemplateId != null
+            && keys.Contains(item.Id) && item.DeploymentSlug != null && item.DeploymentSlug.StartsWith(prefix)).FirstOrDefaultAsync(ct);
+        return legacy != null && legacy.Id == ScopedDeliveryRunId(legacy.DeliveryRequestScope ?? legacy.DeploymentSlug, userId, requestId)
+            ? legacy : null;
+    }
 
     private IActionResult ReplayedDelivery(DesignArtifactRun existing, string userId, string? fingerprint) =>
-        existing.DeploymentSlug == DeploymentScope.Current && existing.UserId == userId
+        IsWebGenerationRetryScope(existing.DeploymentSlug, DeploymentScope.Current, DeploymentScope.CurrentDurable)
+            && existing.UserId == userId
             && existing.DeliveryTemplateId != null && existing.DeliveryRequestFingerprint == fingerprint
             ? Accepted(ApiResponse<object>.Ok(ToDto(existing)))
             : Conflict(ApiResponse<object>.Fail("DELIVERY_REQUEST_CONFLICT", "这次请求的资料或模板已变更，请重新开始任务"));
@@ -1211,7 +1241,8 @@ public sealed partial class DesignArtifactsController : ControllerBase
             if (resumesWorkspace)
             {
                 active &= filters.Eq(item => item.LeaseOwnerId, null) & filters.Ne(item => item.DeliveryCheckpoint, null);
-                update = update.Set(item => item.DeploymentSlug, DeploymentScope.Current)
+                update = Builders<DesignArtifactRun>.Update.Combine(update,
+                        HostedSiteEditRunWorker.MoveToDeployment(current, DeploymentScope.Current))
                     .Set(item => item.TaskPermitId, execution.PermitId)
                     .Set(item => item.DeliveryWaitingSince, null)
                     .Set(item => item.PhaseCode, DesignArtifactPhaseCodes.Queued)

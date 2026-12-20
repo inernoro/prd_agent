@@ -8,7 +8,7 @@ import InformationDeliveryPage from '../InformationDeliveryPage';
 import { generateSpeech } from '@/services/real/mcpSpeech';
 import { addInformationDeliveryCorrection, createDesignArtifactRun, restartDesignArtifactRun, archiveInformationDelivery, findInformationDeliveryRequest } from '@/services/real/webPages';
 
-const session = vi.hoisted(() => ({ noDraft: false, deliveryWorkspaceRestartedAt: '', failureCode: '', boundaries: [] as string[], questions: [] as string[], hasVideo: true, retryInstruction: '原任务要求' as string | null, status: 'Queued', phase: '等待作者补答', deliveryWaitingSince: '2026-12-17T00:01:00Z' }));
+const session = vi.hoisted(() => ({ noDraft: false, fileError: false, staleFiles: false, uploads: false, reserved: false, deliveryWorkspaceRestartedAt: '', failureCode: '', boundaries: [] as string[], questions: [] as string[], hasVideo: true, retryInstruction: '原任务要求' as string | null, status: 'Queued', phase: '等待作者补答', deliveryWaitingSince: '2026-12-17T00:01:00Z' }));
 vi.mock('@/services/real/webPages', () => ({
   addInformationDeliveryCorrection: vi.fn(),
   restartDesignArtifactRun: vi.fn(),
@@ -23,12 +23,16 @@ vi.mock('@/services/real/webPages', () => ({
     ? { success: false, error: { code: 'NOT_FOUND', message: '该任务不可读' } }
     : ({ success: true, data: {
     runId: 'original', deliveryTemplateId: 'team-tutorial', ...session,
+    deliveryArchive: session.reserved ? { target: 'web-hosting', storeId: 'a', canShareUploads: true } : null,
+    uploadedSources: session.uploads ? [{ attachmentId: 'one', fileName: '原文.md', contentHash: 'source' }] : [],
     deliveryPendingBoundaries: session.status === 'Queued' ? session.boundaries : [],
     ...(session.status === 'Done' ? { deliveryResultHash: 'fixed', deliveryMediaFormats: session.hasVideo ? ['video'] : [] } : {}),
   } }),
   streamDesignArtifactRun: () => new Promise(() => {}),
-  readInformationDeliveryFiles: async (_runId: string, path: string) => ({ success: true, data: {
-    files: session.noDraft ? [] : [{ path: 'index.html', draft: true }, { path: 'assets/delivery.json', draft: true }],
+  readInformationDeliveryFiles: async (_runId: string, path: string) => session.fileError
+    ? { success: false, error: { message: '成品文件读取失败' } }
+    : ({ success: true, data: {
+    files: session.noDraft ? [] : [{ path: 'index.html', draft: session.status !== 'Done' || session.staleFiles }, { path: 'assets/delivery.json', draft: session.status !== 'Done' || session.staleFiles }],
     content: session.noDraft ? undefined : path === 'index.html' ? '<p>提交规则</p>' : JSON.stringify(session.status === 'Done' ? {
       chapters: [{ title: '限制', narration: '首次提交当天关闭。'.repeat(165), steps: [], basis: [] }], openQuestions: [],
     } : { chapters: [{ title: '执行人操作', narration: '逐包确认', steps: [],
@@ -69,6 +73,7 @@ afterEach(() => {
   container.remove();
   session.deliveryWorkspaceRestartedAt = '';
   session.noDraft = false;
+  session.fileError = session.staleFiles = session.uploads = session.reserved = false;
   session.phase = '等待作者补答';
   session.failureCode = '';
   sessionStorage.clear();
@@ -513,6 +518,98 @@ it('未确认成品能带原文与裁定另开修订，保留原结果且同一�
   });
   expect(retry).toHaveBeenCalledTimes(2);
   expect(retry.mock.calls[0][1]).toEqual(retry.mock.calls[1][1]);
+});
+
+it('等待补答转成完成，文件读取失败时撤下草稿，重连拿到成品才能确认', async () => {
+  vi.useFakeTimers();
+  try {
+    session.hasVideo = false;
+    await renderTask('Queued');
+    expect(container.textContent).toContain('草稿');
+    session.fileError = true;
+    session.status = 'Done';
+    session.deliveryWaitingSince = '';
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(container.textContent).toContain('成品文件读取失败');
+    expect(container.textContent).not.toContain('确认并归档');
+    expect(container.querySelector('iframe')).toBeNull();
+    session.fileError = false;
+    await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent === '重连')!.click());
+    expect(container.textContent).toContain('确认并归档');
+    expect(container.querySelector('iframe')).not.toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('完成状态仍只读到草稿时，不能将它当成成品确认', async () => {
+  session.hasVideo = false;
+  session.staleFiles = true;
+  await renderTask('Done');
+  expect(container.textContent).not.toContain('确认并归档');
+  expect(container.textContent).toContain('重连');
+});
+
+it('核对同版的另一份文件时保留作者选择的归档去向与原件权限', async () => {
+  session.hasVideo = false;
+  session.uploads = true;
+  await renderTask('Done');
+  const target = container.querySelector('select')!;
+  await act(async () => {
+    target.value = 'web-hosting';
+    target.dispatchEvent(new Event('change', { bubbles: true }));
+    container.querySelector<HTMLInputElement>('input[type=checkbox]')!.click();
+  });
+  await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('nav button')).find(b => b.textContent?.includes('教程与依据'))!.click());
+  expect(container.textContent).toContain('首次提交当天关闭');
+  expect(container.querySelector('select')?.value).toBe('web-hosting');
+  expect(container.querySelector<HTMLInputElement>('input[type=checkbox]')?.checked).toBe(true);
+});
+
+it('提交后锁定去向和原件权限，归档入口以回执为准', async () => {
+  session.hasVideo = false;
+  session.uploads = true;
+  await renderTask('Done');
+  const archive = vi.mocked(archiveInformationDelivery);
+  let finish!: () => void;
+  archive.mockImplementation(() => new Promise(resolve => {
+    finish = () => resolve({ success: true, error: null, data: { readerPath: '/receipt', artifactId: 'site', target: 'web-hosting' } });
+  }));
+  const target = container.querySelector('select')!;
+  const [sharing, confirm] = Array.from(container.querySelectorAll<HTMLInputElement>('input[type=checkbox]'));
+  await act(async () => confirm.click());
+  await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent === '归档')!.click());
+  expect(archive).toHaveBeenCalledWith('a', 'original', expect.objectContaining({ target: 'knowledge-base', canShareUploads: false }));
+  expect(target.disabled && sharing.disabled && confirm.disabled).toBe(true);
+  await act(async () => finish());
+  expect(container.querySelector('a[href="/web-pages?openSite=site"]')).not.toBeNull();
+});
+
+it('归档失败后作者可重新核对或修订', async () => {
+  session.hasVideo = false;
+  await renderTask('Done');
+  vi.mocked(archiveInformationDelivery).mockResolvedValue({ success: false, data: null, error: { code: 'UNAVAILABLE', message: '稍后重试' } });
+  await act(async () => container.querySelector<HTMLInputElement>('input[type=checkbox]')!.click());
+  await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent === '归档')!.click());
+  expect(container.textContent).toContain('稍后重试');
+  expect(container.querySelector<HTMLTextAreaElement>('#revise-delivery')?.disabled).toBe(false);
+});
+
+it('已确认但未写完的归档只允许按原去向和共享范围继续', async () => {
+  session.hasVideo = false;
+  session.uploads = session.reserved = true;
+  await renderTask('Done');
+  const target = container.querySelector('select')!;
+  const [sharing, confirm] = Array.from(container.querySelectorAll<HTMLInputElement>('input[type=checkbox]'));
+  expect(target.value).toBe('web-hosting');
+  expect(target.disabled && sharing.disabled && sharing.checked).toBe(true);
+  expect(container.textContent).toContain('继续归档');
+  await act(async () => confirm.click());
+  const archive = vi.mocked(archiveInformationDelivery);
+  archive.mockResolvedValue({ success: true, error: null, data: { readerPath: '/receipt', artifactId: 'site', target: 'web-hosting' } });
+  await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent === '继续归档')!.click());
+  expect(archive).toHaveBeenCalledWith('a', 'original', expect.objectContaining({ target: 'web-hosting', canShareUploads: true }));
+  expect(container.textContent).toContain('打开已归档成品');
 });
 
 it('归档期间锁定修订，完成后只能打开原来的确认版', async () => {
