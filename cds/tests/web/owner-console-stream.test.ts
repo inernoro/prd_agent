@@ -3,13 +3,14 @@ import { _resetForTests, followBranchConsole, useCdsEvents } from '../../web/src
 
 // Exercise the real store and timers without mounting React.
 vi.mock('react', () => ({
-  useEffect: () => {},
+  useEffect: (effect: () => unknown) => effect(),
   useSyncExternalStore: (subscribe: (cb: () => void) => unknown, read: () => unknown) => {
-    subscribe(() => {});
+    subscribed.push(subscribe(() => {}) as () => void);
     return read();
   },
 }));
 const opened: Feed[] = [];
+const subscribed: Array<() => void> = [];
 class Feed extends EventTarget {
   close = vi.fn();
   onerror?: () => void;
@@ -36,8 +37,76 @@ beforeEach(() => {
 afterEach(() => {
   _resetForTests();
   opened.length = 0;
+  subscribed.length = 0;
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it('keeps one retry deadline across route changes, remounts and new listeners', () => {
+  opened[0].onerror?.();
+  const delay = vi.getTimerCount();
+  expect(delay).toBe(1);
+  const firstRetry = useCdsEvents().nextReconnectAt;
+  expect(firstRetry).toBeTruthy();
+  expect(opened).toHaveLength(1);
+  for (const remove of subscribed.splice(0)) remove();
+  expect(useCdsEvents().nextReconnectAt).toBe(firstRetry);
+  expect(opened).toHaveLength(1);
+  vi.advanceTimersByTime(4000);
+  expect(opened).toHaveLength(1);
+  vi.advanceTimersByTime(2000);
+  expect(opened).toHaveLength(2);
+  opened[1].onerror?.();
+  for (const remove of subscribed.splice(0)) remove();
+  useCdsEvents();
+  vi.advanceTimersByTime(8000);
+  expect(opened).toHaveLength(2);
+  vi.advanceTimersByTime(4000);
+  expect(opened).toHaveLength(3);
+});
+
+it('closes a live feed on pagehide and resumes exactly once on a cached page return', () => {
+  opened[0].send('self.status', snapshot, 'self.status');
+  window.dispatchEvent(new Event('pagehide'));
+  expect(opened[0].close).toHaveBeenCalledTimes(1);
+  opened[0].onerror?.();
+  window.dispatchEvent(new Event('online'));
+  document.dispatchEvent(new Event('visibilitychange'));
+  vi.advanceTimersByTime(120_000);
+  expect(opened).toHaveLength(1);
+  window.dispatchEvent(new Event('pageshow'));
+  window.dispatchEvent(new Event('pageshow'));
+  expect(opened).toHaveLength(2);
+  opened[0].send('self.status', { ...snapshot, headSha: 'stale' }, 'self.status');
+  expect(useCdsEvents().snapshot).toEqual(snapshot);
+  opened[1].send('self.status', { ...snapshot, headSha: 'new' }, 'self.status');
+  expect(useCdsEvents().snapshot?.headSha).toBe('new');
+});
+
+it('cancels retries when leaving, without turning a real online event into a second timer', () => {
+  opened[0].onerror?.();
+  window.dispatchEvent(new Event('pagehide'));
+  vi.advanceTimersByTime(100_000);
+  expect(opened).toHaveLength(1);
+  window.dispatchEvent(new Event('pageshow'));
+  opened[1].onerror?.();
+  window.dispatchEvent(new Event('online'));
+  expect(opened).toHaveLength(3);
+  opened[2].send('self.status', snapshot, 'self.status');
+  vi.advanceTimersByTime(10_000);
+  expect(opened).toHaveLength(3);
+});
+
+it('leaves branch sockets to their owner and waits for pageshow when they return the console', () => {
+  const branch = new Feed();
+  const release = followBranchConsole(branch as unknown as EventSource, vi.fn());
+  branch.send('self.status', snapshot);
+  window.dispatchEvent(new Event('pagehide'));
+  release();
+  expect(branch.close).not.toHaveBeenCalled();
+  expect(opened).toHaveLength(1);
+  window.dispatchEvent(new Event('pageshow'));
+  expect(opened).toHaveLength(2);
 });
 
 it('keeps the dedicated feed for old servers, malformed frames and unconfirmed handoffs', () => {

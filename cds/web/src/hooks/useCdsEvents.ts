@@ -17,7 +17,7 @@
  *   - 不再 setInterval 轮询。心跳由后端 25s 一条 heartbeat 决定健康。
  */
 
-import { useEffect, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 import { apiUrl } from '@/lib/api';
 import { observeExperienceStream, type StreamStart, type StreamInterrupt } from '@/lib/experience-diagnostics';
 import { watchStreamDeadline } from '@/lib/streamDeadline';
@@ -196,6 +196,7 @@ let reconnectTimer: number | null = null;
 let connectAttempt = 0;
 let stopped = false; // 用户调用 stop() 后置 true,不再自动重连
 let recoveryListenersAttached = false;
+let pageAway = false;
 
 function emit(): void {
   for (const l of listeners) l();
@@ -276,7 +277,7 @@ export function followBranchConsole(source: EventSource, onSilent: () => void): 
     if (!envelope || typeof envelope.ts !== 'string' || !types.includes(envelope.type)) return;
     if (!deadline) {
       const snapshot = envelope.data as Partial<SelfStatusSnapshot> | null;
-      if (stopped || envelope.type !== 'self.status' || typeof snapshot?.headSha !== 'string'
+      if (stopped || pageAway || envelope.type !== 'self.status' || typeof snapshot?.headSha !== 'string'
           || typeof snapshot.currentBranch !== 'string') return;
       closeConnection();
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
@@ -306,8 +307,7 @@ export function followBranchConsole(source: EventSource, onSilent: () => void): 
 
 function openConnection(reason: StreamStart = 'initial'): void {
   if (typeof window === 'undefined') return;
-  if (eventSource) return;
-  if (stopped) return;
+  if (eventSource || stopped || pageAway || reconnectTimer !== null) return;
 
   setState({ connection: 'connecting', lastError: null });
 
@@ -556,8 +556,7 @@ function maybeFlagDisconnected(): void {
 }
 
 function scheduleReconnect(cause: StreamInterrupt): void {
-  if (stopped) return;
-  if (reconnectTimer != null) return;
+  if (stopped || pageAway || reconnectTimer != null) return;
   connectAttempt += 1;
   // 前三次 5s/10s/20s 快速恢复，之后每分钟持续探测。过去三次后永久停止，
   // 导致后端恢复了页面仍卡几个小时，只能靠用户点击；这里改为真正的自动恢复。
@@ -570,7 +569,7 @@ function scheduleReconnect(cause: StreamInterrupt): void {
 }
 
 function reconnectNow(trigger?: Event | 'resume'): void {
-  if (stopped || eventSource) return;
+  if (stopped || pageAway || eventSource) return;
   if (reconnectTimer != null) {
     window.clearTimeout(reconnectTimer);
     reconnectTimer = null;
@@ -584,30 +583,41 @@ function reconnectWhenVisible(): void {
   if (document.visibilityState === 'visible') reconnectNow('resume');
 }
 
+function leavePage(): void {
+  pageAway = true;
+  if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  // Only the branch page may stop a shared HTTP/1.1 socket. A hand-off
+  // during navigation must not reopen a dedicated feed on the old page.
+  if (!borrowed) closeConnection();
+}
+
+function returnToPage(): void {
+  if (!pageAway) return;
+  pageAway = false;
+  if (listeners.size) reconnectNow('resume');
+}
+
 function attachRecoveryListeners(): void {
   if (recoveryListenersAttached || typeof window === 'undefined') return;
   recoveryListenersAttached = true;
   window.addEventListener('online', reconnectNow);
+  window.addEventListener('pagehide', leavePage);
+  window.addEventListener('pageshow', returnToPage);
   document.addEventListener('visibilitychange', reconnectWhenVisible);
 }
 
 // ── 公开 API ────────────────────────────────────────────────────────
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  // 首个订阅者出现时打开连接
   if (listeners.size === 1) {
     stopped = false;
-    connectAttempt = 0;
     attachRecoveryListeners();
-    openConnection();
   }
-  return () => {
-    listeners.delete(listener);
-    // 最后一个订阅者离开时不立即关闭;留给 page unload 清理。
-    // 主因:React Strict Mode dev 期间会瞬间 unsub→sub,关再开成本高 + 触发后端
-    // 重复 startup refresh。生产环境 SPA 内组件挂载/卸载也不应频繁重启 SSE。
-    // 真正的关闭由 stop() 显式调用(目前没人调,SPA tab 关闭时浏览器自动 GC)。
-  };
+  // Route mounts share the same connection and pending retry. Strict Mode
+  // may temporarily remove the last listener without leaving the document.
+  openConnection();
+  return () => { listeners.delete(listener); };
 }
 
 function getSnapshot(): StoreState {
@@ -654,12 +664,6 @@ export interface UseCdsEventsResult extends StoreState {
 
 export function useCdsEvents(): UseCdsEventsResult {
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  // 当组件卸载/挂载时确保连接存在
-  useEffect(() => {
-    if (!eventSource && !stopped && listeners.size > 0) {
-      openConnection();
-    }
-  }, []);
   return {
     ...snapshot,
     effectiveConnection: derivedConnection(),
@@ -676,8 +680,11 @@ export function _resetForTests(): void {
   }
   connectAttempt = 0;
   stopped = false;
+  pageAway = false;
   if (recoveryListenersAttached && typeof window !== 'undefined') {
     window.removeEventListener('online', reconnectNow);
+    window.removeEventListener('pagehide', leavePage);
+    window.removeEventListener('pageshow', returnToPage);
     document.removeEventListener('visibilitychange', reconnectWhenVisible);
     recoveryListenersAttached = false;
   }
