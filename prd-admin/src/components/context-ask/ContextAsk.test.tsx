@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
+import { previewGutter } from './AskViewport';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { ContextAsk } from './ContextAsk';
+import { ContextAsk, agentSkillOptions } from './ContextAsk';
 import { MicroReplace } from './MicroReplace';
 import { publishTextChange } from './SiteMicroReplace';
 import { streamDirectChat } from '@/services/real/aiToolbox';
@@ -108,6 +109,35 @@ it.each(['55', '55个名额'])('原句内核对模型返回的 %s，确认后只
   } finally { dispose(); }
 });
 
+it('替换提示自动收起后仍可直接撤回，冲突保留重试入口和原提问草稿', async () => {
+  const { root, el, input, type, button, dispose } = editor();
+  const item = { offset: 0, text: '37' };
+  const undo = vi.fn().mockRejectedValueOnce(new Error('保存超时')).mockResolvedValueOnce('v3');
+  const apply = vi.fn().mockResolvedValue({ version: 'v2', undo });
+  vi.useFakeTimers();
+  try {
+    await act(async () => root.render(<ContextAsk title="示例" draft="怎么去？" onDraft={vi.fn()}
+      edit={{ sourceKey: 'one', startOpen: true, canGenerate: false,
+        load: async () => ({ fragments: [item], initial: item, apply }) }}
+      messages={[]} placeholder="提问" isBusy={false} onPick={vi.fn()}
+      openingQuestions={[]} refusal={null} onLogin={vi.fn()} onRetry={vi.fn()} onCancel={vi.fn()}
+      phaseMessage="" elapsedSeconds={0} />));
+    type('55');
+    await act(async () => button('替换原文').click());
+    const trigger = button('一键撤回');
+    expect(trigger.closest('.context-ask-tools')).toBeTruthy();
+    act(() => vi.advanceTimersByTime(9000));
+    expect(el.querySelector('.micro-result')).toBeNull();
+    expect(button('一键撤回')).toBe(trigger);
+    await act(async () => trigger.click());
+    expect(el.querySelector('[role=alert]')).toBeTruthy();
+    await act(async () => button('一键撤回').click());
+    expect(undo.mock.calls).toEqual([['v2'], ['v2']]);
+    expect(button('一键撤回')).toBeUndefined();
+    expect(input().value).toBe('怎么去？');
+  } finally { vi.useRealTimers(); dispose(); }
+});
+
 it('显式开启前只会提问，退出后不把迟到的改写写到正文或下一次编辑', async () => {
   const { root, input, type, enter, button, dispose } = editor();
   const item = { offset: 0, text: '首批名额' };
@@ -169,6 +199,35 @@ it('无模型权限可以直接改字，保存失败时保留原句和改稿', a
     expect(el.querySelector('del')?.textContent).toBe('37');
     expect(button('一键撤回')).toBeUndefined();
   } finally { dispose(); }
+});
+
+it('同一内置技能重复入库时只显示一个，名称相同的自建技能可单独选择', async () => {
+  const seed = { id: 'first', key: 'review', label: '评审员', description: '逐项评分', visibility: 'system' as const };
+  const local = agentSkillOptions([
+    seed, { ...seed, id: 'duplicate' }, { ...seed, id: 'mine', visibility: 'personal' },
+    { ...seed, id: 'another', key: 'other', label: '检查清单' },
+  ]);
+  expect(local.map(item => item.id)).toEqual(['first', 'mine', 'another']);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const select = vi.fn();
+  try {
+    await act(async () => root.render(<ContextAsk draft="" onDraft={vi.fn()} onSkill={select}
+      localSkills={local} allowMarket={false} skill={{ kind: 'toolbox', id: 'mine', label: '其他工具' }}
+      messages={[]} title="文档" welcome="提问" placeholder="提问" isBusy={false} onPick={vi.fn()}
+      openingQuestions={[]} refusal={null} onLogin={vi.fn()} onRetry={vi.fn()} onCancel={vi.fn()}
+      phaseMessage="" elapsedSeconds={0} />));
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="选择问答技能"]')!.click());
+    const choices = [...container.querySelectorAll<HTMLButtonElement>('.context-skill-results button')];
+    expect(choices).toHaveLength(3);
+    expect(choices[0].textContent).toContain('内置');
+    expect(choices[1].textContent).toContain('自建');
+    expect(choices[1].querySelector('svg')).toBeNull();
+    expect(choices[2].textContent).not.toContain('内置');
+    await act(async () => choices[1].click());
+    expect(select).toHaveBeenCalledWith({ kind: 'quick', id: 'mine', label: '评审员' });
+  } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
 
 it.each(['@', '/'])('%s 可以在已有问题中选用个人技能或临时使用市场技能，均不自动发送', async (trigger) => {
@@ -360,4 +419,63 @@ it('网页和文档的短数字选区直接选中原值，输入和回车都不�
     expect(apply).not.toHaveBeenCalled();
     expect(streamDirectChat).not.toHaveBeenCalled();
   } finally { dispose(); }
+});
+
+it('手机预览按实际位置避开左右悬浮徽章，键盘已避开或未注入时不占位', () => {
+  const viewport = new DOMRect(0, 110, 375, 702);
+  const left = new DOMRect(16, 713, 34, 34);
+  expect(previewGutter(viewport, left)).toEqual({ left: 58 });
+  expect(previewGutter(viewport, new DOMRect(325, 713, 34, 34))).toEqual({ right: 58 });
+  expect(previewGutter(viewport, new DOMRect(150, 713, 34, 34))).toEqual({ bottom: 107 });
+  expect(previewGutter(new DOMRect(0, 110, 375, 383), left)).toEqual({});
+  expect(previewGutter(viewport)).toEqual({});
+});
+
+it('手机问答从右侧滑入时，按落位后的全宽面板为预览浮标留空，首帧不盖字', () => {
+  const badge = new DOMRect(16, 712.8125, 35.1875, 35.1875);
+  for (const x of [375, 124, 0.25, 0]) {
+    expect(previewGutter(new DOMRect(x, 110, 375, 702), badge, 375)).toEqual({ left: 60 });
+  }
+  expect(previewGutter(new DOMRect(323, 110, 375.00003, 702), badge, 375)).toEqual({ left: 60 });
+  expect(previewGutter(new DOMRect(375, 110, 375, 360), badge, 375)).toEqual({});
+  const right = new DOMRect(768.8125, 712.8125, 35.1875, 35.1875);
+  expect(previewGutter(new DOMRect(379.55, 110, 440, 702), right, 820)).toEqual({ right: 60 });
+  expect(previewGutter(new DOMRect(450, 110, 375, 702), badge, 825)).toEqual({});
+});
+
+it('正文与提问切回时在首次布局避开新位置，不等待下一次尺寸通知，也不占用已移除浮标的空间', async () => {
+  const { el, root, input, dispose } = editor();
+  const host = document.createElement('div');
+  host.id = 'cds-v13-widget';
+  const badge = document.createElement('div');
+  badge.className = 'cds';
+  host.attachShadow({ mode: 'open' }).appendChild(badge);
+  document.body.append(host);
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  let x = 16;
+  const geometry = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this === badge) return new DOMRect(x, 713, 36, 36);
+    return this.classList.contains('context-ask-viewport') ? new DOMRect(0, 110, 375, 702) : new DOMRect();
+  });
+  const render = (visible: boolean) => act(async () => root.render(
+    <div style={{ display: visible ? 'flex' : 'none' }}>
+      <ContextAsk visible={visible} title="报名" placeholder="提问" messages={[]} draft="未发送" onDraft={vi.fn()}
+        isBusy={false} onPick={vi.fn()} openingQuestions={[]} refusal={null} onLogin={vi.fn()}
+        onRetry={vi.fn()} onCancel={vi.fn()} phaseMessage="" elapsedSeconds={0} />
+    </div>,
+  ));
+  const inset = (side: string) => el.querySelector<HTMLElement>('.context-ask-viewport')!.style.getPropertyValue('--ask-preview-' + side);
+  try {
+    await render(true);
+    expect(inset('left')).toBe('60px');
+    await render(false);
+    x = 323;
+    await render(true);
+    expect([inset('left'), inset('right')]).toEqual(['', '60px']);
+    await render(false);
+    host.remove();
+    await render(true);
+    expect([inset('left'), inset('right')]).toEqual(['', '']);
+    expect(input().value).toBe('未发送');
+  } finally { geometry.mockRestore(); host.remove(); dispose(); }
 });
