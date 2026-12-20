@@ -380,6 +380,34 @@ it.each([
   } finally { dispose(); }
 });
 
+it.each([
+  { top: 10, height: 132, restored: 32 },
+  { top: 10, height: 198, restored: 10 },
+])('提问框变窄时保留末行位置，已向上翻阅时不强制到底部（原高度 $height）', async ({ top, height, restored }) => {
+  const { root, input, button, dispose } = editor();
+  let scrollHeight = height;
+  const size = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    return this instanceof HTMLTextAreaElement ? scrollHeight : 0;
+  });
+  const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(110);
+  const style = document.createElement('style');
+  style.textContent = 'textarea { line-height:22px }';
+  document.head.append(style);
+  const draft = '志愿者要在哪里签到？'.repeat(8);
+  try {
+    await act(async () => root.render(<ContextAsk title="示例" draft={draft} onDraft={vi.fn()}
+      edit={{ sourceKey: 'page', canGenerate: true, load: async () => ({ fragments: [{ offset: 0, text: '原句' }], apply: vi.fn() }) }}
+      isBusy={false} onPick={vi.fn()} messages={[]} placeholder="提问" openingQuestions={[]} refusal={null}
+      onLogin={vi.fn()} onRetry={vi.fn()} onCancel={vi.fn()} phaseMessage="" elapsedSeconds={0} />));
+    input().setSelectionRange(draft.length, draft.length);
+    input().scrollTop = top;
+    await act(async () => button('微替换').click());
+    scrollHeight += 22;
+    act(() => button('退出微替换').click());
+    expect(input().scrollTop).toBe(restored);
+  } finally { style.remove(); size.mockRestore(); client.mockRestore(); dispose(); }
+});
+
 it.each(['换文档', '草稿更新'])('微替换中%s，不把旧问题的滚动和选区套过来', async change => {
   const { root, input, button, dispose } = editor();
   const load = async () => ({ fragments: [{ offset: 0, text: '原句' }], apply: vi.fn() });
@@ -547,6 +575,11 @@ it('正文与提问切回时在首次布局避开新位置，不等待下一次�
   try {
     await render(true);
     expect(inset('left')).toBe('60px');
+    expect(el.querySelector('.context-ask-input')?.hasAttribute('data-cds-dock')).toBe(true);
+    await act(async () => { badge.setAttribute('data-cds-docked', ''); });
+    expect([inset('left'), inset('right'), inset('bottom'), inset('gap')]).toEqual(['', '', '', '52px']);
+    await act(async () => { badge.removeAttribute('data-cds-docked'); });
+    expect([inset('left'), inset('gap')]).toEqual(['60px', '']);
     await render(false);
     x = 323;
     await render(true);

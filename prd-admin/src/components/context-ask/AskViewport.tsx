@@ -22,7 +22,11 @@ function observePreview(area: HTMLDivElement) {
   // undefined 表示本次刚打开。即使悬浮标在面板隐藏时已移除，也先清除上一次的留白。
   let badge: HTMLElement | null | undefined;
   const fit = () => {
-    const inset = previewGutter(area.getBoundingClientRect(), badge?.getBoundingClientRect(), document.documentElement.clientWidth);
+    // 支持避让的浮标始终在输入区上方。只给消息列表底部留空，展开告警时不推走光标。
+    // 老版本预览仍按真实边界避让，不改动浮标本身。
+    const rect = badge?.getBoundingClientRect();
+    const gap = badge?.hasAttribute('data-cds-docked') && rect?.height ? Math.ceil(rect.height + 16) : 0;
+    const inset = previewGutter(area.getBoundingClientRect(), gap ? undefined : rect, document.documentElement.clientWidth);
     const set = (side: string, value?: number) => {
       const prop = '--ask-preview-' + side;
       if (value) area.style.setProperty(prop, value + 'px');
@@ -31,6 +35,7 @@ function observePreview(area: HTMLDivElement) {
     set('left', inset.left);
     set('right', inset.right);
     set('bottom', inset.bottom);
+    set('gap', gap);
   };
   const size = new ResizeObserver(fit);
   const position = new MutationObserver(fit);
@@ -47,7 +52,7 @@ function observePreview(area: HTMLDivElement) {
     if (badge) {
       visibility?.observe(area);
       size.observe(badge);
-      position.observe(badge, { attributes: true, attributeFilter: ['style', 'class'] });
+      position.observe(badge, { attributes: true, attributeFilter: ['style', 'class', 'data-cds-docked'] });
     }
     fit();
   };

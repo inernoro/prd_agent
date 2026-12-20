@@ -1,0 +1,16 @@
+.doc-backlinks-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 48px;
+  padding-top: 24px;
+  border-top: 2px solid var(--border-faint);
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+@media (max-width: 640px) {
+  .doc-backlinks-hint { margin-top: 16px; padding-top: 12px; }
+  /* 仅预览站的左下角有悬浮入口。普通阅读仍与正文对齐。 */
+  body:has(> #cds-v13-widget) .doc-backlinks-hint { padding-inline-start: 44px; }
+}

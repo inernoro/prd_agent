@@ -60,6 +60,36 @@ async function mountWidget(page: Page, requests: string[] = [],
 }
 
 describe('预览浮窗的登录接入引导', () => {
+  it('手机浮窗在输入区上方展开，跟随多行输入和技能菜单，退出后恢复原位置', async () => {
+    const page = await browser.newPage({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
+    try {
+      const host = await mountWidget(page);
+      const badge = host.locator('.cds');
+      await page.evaluate(() => {
+        document.head.insertAdjacentHTML('beforeend', '<meta name="viewport" content="width=device-width,initial-scale=1">');
+        document.body.insertAdjacentHTML('beforeend', `
+          <nav style="position:fixed;inset:auto 0 0;height:70px"></nav>
+          <div data-cds-dock id="writer" style="position:fixed;inset:auto 0 0;height:115px">
+            <section data-cds-dock hidden style="position:absolute;inset:auto 10px 100%;height:200px"></section>
+          </div>`);
+      });
+      const bottom = () => badge.evaluate(el => el.getBoundingClientRect().bottom);
+      await expect.poll(bottom).toBeCloseTo(689, 0);
+      // ResizeObserver 也要覆盖没有 DOM 属性变动的内在尺寸变化。
+      await page.locator('#writer').evaluate(el => el.animate([{ height: '181px' }], { duration: 1, fill: 'forwards' }).finished.then(() => {}));
+      await expect.poll(bottom).toBeCloseTo(623, 0);
+      await host.locator('[data-cds-recovery]').evaluate(el => { el.removeAttribute('hidden'); });
+      await badge.evaluate(el => el.classList.add('x'));
+      await expect.poll(bottom).toBeCloseTo(623, 0);
+      await page.locator('#writer section').evaluate(el => el.removeAttribute('hidden'));
+      await expect.poll(bottom).toBeCloseTo(423, 0);
+      await page.locator('#writer').evaluate(el => el.remove());
+      await expect.poll(bottom).toBeCloseTo(734, 0);
+      expect(await badge.getAttribute('data-cds-docked')).toBeNull();
+      await page.locator('body > nav').evaluate(el => el.remove());
+      await expect.poll(bottom).toBeCloseTo(796, 0);
+    } finally { await page.close(); }
+  });
   it('登录页预读暂时失败后，当前接入引导仍按原策略读取，不等下一轮刷新', async () => {
     const page = await browser.newPage();
     try {

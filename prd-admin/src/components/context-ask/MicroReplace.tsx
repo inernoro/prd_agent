@@ -405,7 +405,7 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
       setGenerated(''); setManualDraft(undefined); setError(''); setRewriteError(''); sel.removeAllRanges();
     }
   };
-  const editor = <section className="context-ask-input micro-edit" aria-label="微替换" onKeyDown={e => {
+  const editor = <section className="context-ask-input micro-edit" data-cds-dock="" aria-label="微替换" onKeyDown={e => {
     if (e.key === 'Escape' && !e.nativeEvent.isComposing) { e.stopPropagation(); close(); }
   }}>
     <div className="micro-toolbar">

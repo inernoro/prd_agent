@@ -1,5 +1,5 @@
 /* 由 scripts/bundle-official-skills.mjs 生成，请编辑技能 scripts/reader.css。 */
-/* 交互报告的读者视图。CDS 只向旧版 v2 的沙箱副本补入同一份样式。 */
+/* 交互报告的读者视图。CDS 只向已知旧版的沙箱副本补入同一份样式。 */
 @media screen {
   /* 先看实走。外层已有标题和结论，统计、目录与书面分析紧跟播放器。 */
   .viewer.has-video { order:-1; margin-block:6px 0 }
@@ -90,6 +90,14 @@
   }
   .viewer[data-stage-mode="image"] .vw-stage-deck { height:clamp(220px,calc(100dvh - 176px),640px) }
 }
+/* 小手机横屏放大时，不要让竖屏预留的字幕空行把画面挤到进度条下面。 */
+@media screen and (max-width:640px) and (orientation:landscape) and (max-height:440px) {
+  .viewer[data-stage-mode="video"] .vw-video-shell[data-walkthrough].is-expanded .vw-pinned-sub[data-burned-in]:not([hidden]) {
+    display:flex; gap:4px; align-items:center; padding:1px 8px; height:44px; line-height:1.3
+  }
+  .is-expanded .vw-pinned-sub[data-burned-in] [data-vw-pin-text] { max-height:2.6em; overflow:auto }
+  .is-expanded .vw-pinned-sub[data-frame-label]::after { display:none }
+}
 /* 图注、序号和操作分行。文字再长也只在自己的范围内滚动，图片有独立空间。 */
 @media screen and (max-width:760px), screen and (max-height:440px) {
   .lb-frame { max-height:100dvh!important }
@@ -101,11 +109,18 @@
   }
   .lb-cap { grid-area:text; max-height:min(5.6em,20dvh); line-height:1.4; font-size:14px }
   .lb-no { grid-area:no; align-self:start; white-space:nowrap }
-  .lb-count { grid-area:count; white-space:nowrap }
+  .lb-count { grid-area:count; white-space:nowrap; container:lb-count / inline-size }
   .lb-bar [data-lb-prev] { grid-area:back }
   .lb-bar [data-lb-next] { grid-area:next }
   .lb-bar [data-lb-close] { grid-area:close }
   .lb-bar button { min-width:44px; min-height:44px; white-space:nowrap; padding:5px 9px }
+}
+/* 触屏没有悬停提示。只在页码旁有足够空间、且原图可以点按时显示操作说明。 */
+@container lb-count (min-width:112px) {
+  .lb-frame:has(.lb-stage img[role="button"]:not([hidden])) .lb-count::after {
+    content:"点图放大"; margin-inline-start:6px; font-size:12px; color:#f2f1ef
+  }
+  .lb-frame:has(.lb-stage.is-zoomed img[role="button"]:not([hidden])) .lb-count::after { content:"点图还原" }
 }
 @media screen and (max-width:303px) {
   .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-expanded) .vw-vhead { display:grid }
@@ -263,13 +278,17 @@
     object-view-box:inset(0)
   }
   .viewer[data-stage-mode="video"] .vw-video-shell[data-narrow-detail]:not(.is-expanded):not(.is-pinned) .vw-stage-deck {
-    min-height:0; height:clamp(155px,calc(50dvh - 29px),min(82vw,520px))
+    min-height:0; height:clamp(174px,calc(50dvh - 10px),min(82vw,520px))
   }
   .viewer[data-stage-mode="video"] .vw-video-shell[data-narrow-detail]:not(.is-expanded):not(.is-pinned) .vw-pinned-sub[data-frame-label]:not([hidden]) {
     height:43px; line-height:1.24; padding:1px 7px
   }
   [data-narrow-detail]:not(.is-pinned):not(.is-expanded) .vw-pinned-sub[data-frame-label]::after { display:none }
-  .vw-video-shell[data-narrow-detail] > [data-vw-detail] { padding-bottom:2px; line-height:17px }
+  /* 矮屏的局部放大说明放在侧边，省下的一行给完整录像，保留字幕和原生控件。 */
+  .viewer[data-stage-mode="video"] .vw-video-shell[data-narrow-detail] > [data-vw-detail]:not([hidden]) {
+    display:grid; grid-template-columns:28px minmax(0,1fr); align-items:center;
+    gap:4px; padding:0 4px 2px; line-height:1.4; text-align:center
+  }
   .vw-video-shell[data-narrow-detail] > [data-vw-detail] canvas {
     height:clamp(72px,calc(50dvh - 141px),116px)
   }

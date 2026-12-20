@@ -16,7 +16,7 @@ video = subprocess.check_output([
     "-c:v", "libx264", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "-"
 ])
 shots, sources, evidence = [], {}, []
-sizes = [(1220,768), (375,812)]
+sizes = [(1220,900 if sys.argv[1] == 'tall-desktop' else 768), (375,812)]
 if sys.argv[1] == "mobile":
     sizes.reverse()
 for n, (w,h) in enumerate(sizes, 1):
@@ -29,7 +29,7 @@ for n, (w,h) in enumerate(sizes, 1):
     evidence.append(ar._with_figure_anchor(name, f"![{cap}]({url})"))
 desktop = sys.argv[1] != 'mobile'
 cues = [dict(text='找到两个库的三份资料，能看出同名文件所属库', phase='intent', shotName='01-open', startSec=.5, endSec=3, burnedIn=True,
-             coverage='full', sourceStartSec=0, device='desktop' if desktop else 'mobile', sourceSize=[1220,768] if desktop else [375,812])]
+             coverage='full', sourceStartSec=0, device='desktop' if desktop else 'mobile', sourceSize=list(sizes[0]))]
 if sys.argv[1] == "mixed":
     cues[0]["endSec"] = 1.5
     cues.append(dict(cues[0], startSec=1.5, endSec=3, device="mobile", sourceSize=[375,812], shotName="02-open"))
@@ -42,7 +42,7 @@ print(ar.build_interactive_html(
 const { chromium } = loadPlaywright();
 const browser = await chromium.launch({ executablePath: process.env.ACC_BROWSER_EXECUTABLE, args: ['--no-sandbox'] });
 try {
-  for (const device of ['desktop', 'mobile', 'mixed']) {
+  for (const device of ['tall-desktop', 'desktop', 'mobile', 'mixed']) {
     const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
     await page.setContent(`<style>
       body {margin:0} iframe {width:calc(100vw - 426px);height:calc(100vh - 123px);border:none}
@@ -62,10 +62,13 @@ try {
         assert.ok(row.footage.subtitleBottom > row.footage.bottom && row.footage.subtitleBottom <= row.footage.viewport[1] + 1);
       }
       if (device !== 'mobile') {
-        const minWidth = { 320: 230, 360: 325, 375: 340, 390: 340 };
+        // 1220×900 的电脑录像会额外受控件留白与首屏高度约束。
+        const minWidth = device === 'tall-desktop'
+          ? { 320: 243, 360: 300, 375: 315, 390: 350, 1366: 620 }
+          : { 320: 230, 360: 325, 375: 340, 390: 340 };
         assert.ok(row.footage.paintedWidth >= (minWidth[row.width] ?? 700), JSON.stringify(row));
       }
-      if (device !== 'desktop') {
+      if (device === 'mobile' || device === 'mixed') {
         const shot = device === 'mixed' ? row.afterSwitch : row.footage;
         const minHeight = { 320: 220, 360: 360 };
         assert.ok(shot.paintedHeight > (minHeight[row.width] ?? 380), JSON.stringify(row));
@@ -90,8 +93,23 @@ try {
     }
     await video.evaluate(v => { v.pause(); v.currentTime = 1; v.playbackRate = 1.5; });
     await reader.locator('[data-vw-expand]').click();
+    if (device === 'desktop') {
+      // 320px 手机横过来，字幕不能继续占用竖屏的多行高度。
+      await page.setViewportSize({ width: 640, height: 320 });
+      await reader.locator('video[data-full-page]').waitFor();
+      const size = await video.evaluate(el => {
+        const caption = el.closest('[data-vw-video-shell]').querySelector('[data-vw-pinned-sub]');
+        return [window.innerWidth, el.clientHeight, caption.clientHeight, caption.scrollHeight];
+      });
+      assert.ok(size[0] === 640 && size[1] >= 219 && size[2] >= 34 && size[2] >= size[3], JSON.stringify(size));
+    }
     await reader.locator('[data-vw-natural]').click();
     assert.equal(await video.evaluate(v => v.offsetWidth), 1440);
+    if (device === 'desktop') {
+      const area = reader.locator('.vw-stage-deck');
+      assert.ok(await area.evaluate(el => el.clientHeight >= 219 && el.scrollHeight >= 1080));
+      await page.setViewportSize({ width: 1366, height: 768 });
+    }
     await reader.locator('[data-vw-expand]').click();
     assert.ok(await video.evaluate(v => v.paused && v.playbackRate === 1.5 && Math.abs(v.currentTime - 1) < .1));
     if (device === 'desktop') {
@@ -105,8 +123,21 @@ try {
       await reader.locator('[data-vw-image]').click();
       const image = reader.locator('[data-lb-image]');
       const count = reader.locator('[data-lb-count]');
+      await page.setViewportSize({ width: 320, height: 640 });
+      const cue = () => count.evaluate(el => getComputedStyle(el, '::after').content);
+      await image.evaluate(el => el.decode());
+      const initial = await count.textContent();
+      await count.evaluate(el => { el.textContent = '168 / 168'; });
+      assert.equal(await cue(), '"点图放大"');
+      assert.ok(await count.evaluate(el => el.scrollWidth <= el.clientWidth));
+      await image.click();
+      assert.equal(await cue(), '"点图还原"');
+      await image.click();
+      await count.evaluate((el, text) => { el.textContent = text; }, initial);
       const index = await count.innerText();
       await image.evaluate((el, src) => { el.src = src; }, url);
+      await reader.locator('.lb-stage .image-retry').waitFor({ timeout: 5000 });
+      assert.equal(await cue(), 'none');
       await reader.locator('.lb-stage .image-retry').click({ timeout: 5000 });
       await image.evaluate(el => el.decode());
       assert.equal(await image.evaluate(el => el.naturalWidth), 300);
