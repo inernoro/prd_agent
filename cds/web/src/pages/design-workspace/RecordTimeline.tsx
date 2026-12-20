@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { ArrowRight, ArrowUp, BookOpen, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Clock3, Code2, CornerUpLeft, Diamond,
+import { Archive, ArrowRight, ArrowUp, BookOpen, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Clock3, Code2, CornerUpLeft, Diamond,
   GitBranch, GitFork, History, Images, Layers, List, Map as MapIcon, MessagesSquare, Network, PenTool, ScanEye, Search, ShieldCheck, Target, User, X } from 'lucide-react';
 import type { DesignEntry, DesignRequirement, DesignRun, DesignVersion } from '../../../../src/shared/design-workspace';
 import type { RecordProgress, RecordTrace } from '../../../../src/shared/design-record';
@@ -8,6 +8,7 @@ import { coeditOutcomes } from '../../../../src/shared/design-feedback';
 import { designArtifact } from './design-ui';
 import { ReadableNotes } from './DesignMarkdown';
 import { coeditsByRegion, type CoeditNote, deploymentFor, mentionedRuns, missingChecks, nextStep, recordGroups, roundFacts, roundQuotes, slotNames, type Group, type Line, type TraceLink } from './record-model';
+import { DesignArchive } from './DesignArchive';
 import './record-timeline.css';
 
 const stamp = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
@@ -183,11 +184,12 @@ function RoundQuote({ lines, topics, run }: { lines: Line[]; topics: Map<string,
 type Props = {
   renderHeader?: (tools: ReactNode) => ReactNode;
   entry: DesignEntry; version: DesignVersion; requirement?: DesignRequirement;
+  onScreen?: (id: string) => void;
   initialProof?: string; onProofVersion?: (run: DesignRun) => void;
   onView?: (view: string) => void; onAccept?: () => void; onOriginal?: (key: string, version: number) => void;
 };
 
-export function RecordTimeline({ renderHeader, entry, version, requirement, onView, onAccept, onOriginal, initialProof, onProofVersion }: Props) {
+export function RecordTimeline({ renderHeader, entry, version, requirement, onView, onAccept, onOriginal, onScreen, initialProof, onProofVersion }: Props) {
   const scroll = useRef<HTMLDivElement>(null);
   const bottomJump = useRef<{ index: number; previous: number }>();
   const [active, setActive] = useState(-1);
@@ -495,7 +497,7 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
           <Role who={plan.first} />{plan.action}<ChevronRight />
         </button> : <>
           {deploymentLink}
-          {plan.reason !== deployment?.detail && <p>{plan.reason}</p>}
+          {plan.reason !== deployment?.detail && <p className="rt-explanation">{plan.reason}</p>}
           {replacement && original && <div className="rt-decision">
             <button className="rt-diff rt-compare" onClick={() => showChange(topics.get(replacement.topic)!)}>
               <span><small>原方案</small>{brief(original.before)}</span>
@@ -531,6 +533,7 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
           {regions.size > 0 && <button data-coedits onClick={() => setPanel('同页改动')}><GitBranch />同页改动 {regions.size} 处</button>}
           <button data-graph onClick={() => graph()}><Network />事件关系</button>
           <button data-proposal onClick={() => setPanel('目标与计划')}><BookOpen />{requirement ? '工程提案' : '目标与计划'}</button>
+          <button data-archive onClick={() => setPanel('设计延续档案')}><Archive />设计延续档案</button>
         </div>
       </article>
       {pager}
@@ -595,6 +598,9 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
       {graphButton}
     </aside>
     {panel && <Modal key={panel} title={panel} close={() => setPanel('')}>
+      {panel === '设计延续档案' && <DesignArchive entry={entry} version={version} onOriginal={onOriginal} onScreen={onScreen}
+        materials={onView && (() => { setPanel(''); onView('delivery'); })} coedits={() => setPanel('同页改动')}
+        evidence={current && (() => openRun(current, '同轮图证'))} />}
       {panel === '时间导航' && <nav>{jumps}{graphButton}</nav>}
       {panel === '同页改动' && <>
         <small>V{version.version} · 按画面和区域查看各方改动，正式结论见验收。</small>

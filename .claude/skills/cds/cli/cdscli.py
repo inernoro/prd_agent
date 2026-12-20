@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.21"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.23"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -899,6 +899,19 @@ def _design_scope_available(body: dict[str, Any], scope: str) -> bool:
     return scope == "read" or body["permissions"].get("write" if scope == "publish" else "feedback") is True
 
 
+def _design_role_receipt(intake: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """只回显服务端的角色。旧实例没有角色时，不从发布权限或凭据名称推断。"""
+    actor = intake.get("actor")
+    check = "用 design control <稿件编号> 核对当前指派和下一步。"
+    if isinstance(actor, dict):
+        for kind, role in (("design-agent", "设计智能体"), ("impl-agent", "实现智能体"),
+                           ("person", "成员"), ("agent", "待核对角色")):
+            if actor.get("kind") == kind and actor.get("role") == role:
+                note = "当前角色待核对。" if kind == "agent" else f"当前角色为{role}。"
+                return {"actor": {"kind": kind, "role": role}}, note + check
+    return {}, "接入清单未确认角色。" + check
+
+
 def _fail_setup_check(checks: list[dict[str, Any]], stage: str, reason: str, action: str, **diagnostics: Any) -> None:
     checks.append({"stage": stage, "passed": False, "reason": reason, "nextStep": action, **diagnostics})
     if _HUMAN:
@@ -1152,10 +1165,11 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
         if not isinstance(resolved, dict) or resolved.get("id") != project:
             fail("access", "target_mismatch", "服务端返回的项目与目标不一致，停止当前操作。")
     checks.append({"stage": "access", "passed": True, "status": status})
+    actor, guidance = _design_role_receipt(body) if design_access else ({}, "")
     ok({"connected": True, "host": expected_host, "projectId": project or None,
         "scope": f"design-{design_access}" if design_access else "project" if project else "system-read", "checks": checks,
-        **({"credential": credential} if design_access else {})},
-       note="接入自检通过。设计稿是否发布以实际提交回执为准。" if design_access
+        **({"credential": credential, **actor} if design_access else {})},
+       note="接入自检通过。" + guidance + "设计稿是否发布以实际提交回执为准。" if design_access
        else "接入自检通过；只证明当前目标的只读访问，业务执行仍需独立验收。")
 
 
@@ -5148,7 +5162,7 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
         request_headers = {**control_headers, **identity_headers, **(headers or {})}
         # 不自动重发写请求，包括发起交接检查和领取控制权。
         if method == "GET" and body is None:
-            handoff = args.design_action in ("control", "feedback", "feedback-assignees", "inbox")
+            handoff = args.design_action in ("archive", "control", "feedback", "feedback-assignees", "inbox")
             status, result, response_headers = _design_read(base + endpoint, 60, request_headers, handoff=handoff)
             if _missing_design_response(status, result, response_headers):
                 die("读取时连续收到空白 HTTP 400，未收到 CDS 回执。请稍后用原授权重试。", code=3,
@@ -5309,6 +5323,18 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
                         or any(reply.get("revision") == args.version for reply in row.get("replies", []))
                         or any(attachment.get("version") == args.version for attachment in row.get("attachments", []))]
         ok({"projectId": project, "designId": args.id, "items": feedback})
+
+    if action == "archive":
+        query = {"view": "archive", "designId": args.id, "version": args.version}
+        if args.screen_id:
+            query["screenId"] = args.screen_id
+        result = request("GET", "?" + urllib.parse.urlencode(query))
+        if (result.get("projectId") != project or result.get("designId") != args.id
+                or result.get("version") != args.version or result.get("readOnly") is not True
+                or not isinstance(result.get("screens"), list)
+                or (args.screen_id and (result.get("screen") or {}).get("id") != args.screen_id)):
+            die("设计延续档案与指定项目、稿件、版本或画面不一致，请重新回读")
+        ok(result)
 
     if action == "control":
         result = request("GET", "?" + urllib.parse.urlencode({"view": "control", **({"designId": args.id} if args.id else {})}))
@@ -6484,7 +6510,7 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--bg", choices=("dots", "solid"), default="dots", help="PNG 导出背景")
 
     framework = sub.add_parser("framework", help="项目设计框架").add_subparsers(dest="design_action", required=True)
-    for routes, actions in ((design, ("records", "record-append", "intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method", "answer", "judge", "return-question", "reask", "versus", "question", "turn-start", "turn-finish", "turn-assign", "control", "control-accept", "control-beat", "control-extend", "control-give", "control-finish", "control-reclaim")),
+    for routes, actions in ((design, ("archive", "records", "record-append", "intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method", "answer", "judge", "return-question", "reask", "versus", "question", "turn-start", "turn-finish", "turn-assign", "control", "control-accept", "control-beat", "control-extend", "control-give", "control-finish", "control-reclaim")),
                             (framework, ("show", "list", "publish", "import"))):
         for action in actions:
             parser = routes.add_parser(action, help="发布项目框架版本" if action == "publish" and routes is framework else None)
@@ -6517,7 +6543,9 @@ def _register_design_parser(sub: Any) -> None:
                 parser.add_argument("--topic", help="只读指定事件及其直接关联")
             if action == "record-append":
                 parser.add_argument("--file", required=True, help="事实与直接引用的 JSON 文件。提议和回复可用 itemIds 关联本目标的验收项，责任与结果由 CDS 回读")
-            if action in ("handoff", "delivery"):
+            if action == "archive":
+                parser.add_argument("--screen-id", help="查看单个画面的保留项、同页取舍、问题和证据")
+            if action in ("handoff", "delivery", "archive"):
                 parser.add_argument("--version", required=True, type=int, help="已发布的稿件版本")
             if action == "delivery":
                 parser.add_argument("--file", help="按固定交付索引回读当版的包内文本路径")
@@ -8189,8 +8217,9 @@ def cmd_connect(args: argparse.Namespace) -> None:
             if check_status == 200 and _design_intake_matches(intake, project_id):
                 if _design_scope_available(intake, design_access):
                     _restore_auth_env(previous)
-                    ok({"projectId": project_id, "scope": design_scope, "reused": True},
-                       note="已复用当前项目的设计权限。")
+                    actor, guidance = _design_role_receipt(intake)
+                    ok({"projectId": project_id, "scope": design_scope, "reused": True, **actor},
+                       note="已复用当前项目的设计权限。" + guidance)
                     return
             elif check_status not in (401, 403, 404):
                 _restore_auth_env(previous)
@@ -8465,13 +8494,15 @@ def cmd_connect(args: argparse.Namespace) -> None:
                 + ("，一次性授权已换成项目级授权" if outcome["adopted"] else ""))
         return
 
+    actor, guidance = _design_role_receipt(_verify_body) if design_access else ({}, "")
     ok({
         "host": host,
         "projectId": resolved_project_id or None,
         "scope": auth_scope,
         "credentialsPath": credentials_path,
         "approvalUrl": approval_url,
-    }, note="CDS 接入完成；未修改 shell 配置或系统环境变量")
+        **actor,
+    }, note="CDS 接入完成；未修改 shell 配置或系统环境变量" + ("。" + guidance if guidance else ""))
 
 
 def cmd_init(args: argparse.Namespace) -> None:
