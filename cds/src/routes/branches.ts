@@ -1,4 +1,4 @@
-import { ObservationExecutionError } from '../services/isolated-shell-executor.js';
+import { ObservationExecutionError, OperationExecutionError } from '../services/isolated-shell-executor.js';
 import { canFinishWebhookDelete } from '../services/webhook-branch-cleanup.js';
 import { startupTimingSnapshot } from '../services/startup-timing.js';
 import {assertConfigOnlyInfraStorage,planFreshCatalogInfra,assertFreshLegacyVolumesAbsent,type FreshInfraPlan} from '../services/fresh-catalog-storage-plan.js';
@@ -2296,6 +2296,8 @@ export function validateWebDistCandidate(candidatePath: string): WebDistValidati
   return { ok: true, entryFiles: files };
 }
 
+class PrebuiltMaintenanceStopped extends Error {}
+
 interface MaintenanceArtifactCleanup {
   assertActive(): void;
   remove(directory: string): Promise<boolean>;
@@ -2329,10 +2331,25 @@ async function tryApplyCdsPrebuiltForSelfUpdate(input: {
   const cleanup = input.createCleanup(stagingRoot);
   const cleanStaging = () => timePrebuilt(phases, 'cleanupMs', () => cleanup.remove(stagingRoot));
   send('prebuilt', 'running', `正在拉取 CI 预构建产物 ${decision.imageRef}`);
+  // A CLI exit permits fallback. An owner cancellation or unconfirmed writer never does.
+  // Remember the first such failure even if the extraction helper next tries to remove a container.
+  let interrupted: PrebuiltMaintenanceStopped | undefined;
   const fetched = await fetchCdsPrebuilt(
     {
-      exec: (cmd, opts) => shell.exec(cmd, { cwd: repoRoot, timeout: opts?.timeout }),
-      webContainerName: (create) => ownedPrebuiltWebContainer(path.join(cdsDir, '.cds', 'prebuilt-web-container-id'), create),
+      exec: async (cmd, opts) => {
+        if (interrupted) throw interrupted;
+        try { return await shell.exec(cmd, { cwd: repoRoot, timeout: opts.timeout }); }
+        catch (error) {
+          if (error instanceof OperationExecutionError && ['deadline', 'cancelled', 'cleanup', 'callback'].includes(error.code)) {
+            const action = { pull: '镜像拉取', create: '临时容器创建', copy: '产物复制', remove: '临时容器清理' }[opts.step];
+            const reason = error.code === 'cleanup' ? '维护写者停止尚未确认'
+              : error.code === 'deadline' ? '维护任务超时' : '维护任务已取消';
+            interrupted = new PrebuiltMaintenanceStopped(`预构建${action}期间，${reason}，已停止本次更新。`);
+          }
+          throw error;
+        }
+      },
+      containerName: () => ownedPrebuiltWebContainer(path.join(cdsDir, '.cds', 'prebuilt-web-container-id'), true),
       readManifest: async (manifestPath) => {
         try {
           return fs.existsSync(manifestPath) ? fs.readFileSync(manifestPath, 'utf8') : null;
@@ -2350,6 +2367,7 @@ async function tryApplyCdsPrebuiltForSelfUpdate(input: {
     stagingRoot,
     { pullTimeoutMs: 45_000, webOnly: input.webOnly, timings: phases },
   );
+  if (interrupted) throw interrupted;
   if (!fetched.ok || !fetched.webDistDir || (!input.webOnly && !fetched.distDir)) {
     await cleanStaging();
     return { applied: false, reason: fetched.reason || 'prebuilt fetch failed' };
@@ -26221,6 +26239,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     let requestedTargetSha = '';
     let requestedBaseSha: string | undefined;
     const targetUnconfirmed = new Error('无法核对等待开始时的远端版本。');
+    let prebuiltStop: PrebuiltMaintenanceStopped | undefined;
     let checkpoint: Awaited<ReturnType<typeof createSelfUpdateCheckpoint>> | undefined, keepUpdate = false;
     let confirmRetained: (() => void) | undefined;
     const rollbackCheckpoint = async (): Promise<void> => {
@@ -26801,6 +26820,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
             timingRecorder.merge(await runInProcessWebBuild(newHead, send, res, shell, maintenanceOwner, ensureDependenciesSaved));
           }
         } catch (webBuildErr) {
+          if (webBuildErr instanceof PrebuiltMaintenanceStopped) throw webBuildErr;
           recordFailure(`web-only build 失败: ${(webBuildErr as Error).message}`);
           return;
         }
@@ -27109,6 +27129,12 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
         failWith('gate', { code: 'self_update_target_unconfirmed', message: targetUnconfirmed.message });
         return;
       }
+      if (err instanceof PrebuiltMaintenanceStopped) {
+        // Publish one receipt after rollback. A second generic rollback failure used to
+        // hide the failing stage in the dashboard and double-count the same update.
+        prebuiltStop = err;
+        return;
+      }
       if (err instanceof SelfUpdateHandoffError) {
         if (!res.writableEnded) failWith('restart', { code: err.code, raw: err.message });
         else recordFailure(err.diagnosis.cause, err.diagnosis);
@@ -27141,7 +27167,15 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
           }
         } else await rollbackCheckpoint();
       }
-      catch (error) { recordFailure((error as Error).message); console.error('[self-update] rollback failed', error); }
+      catch (error) {
+        if (!prebuiltStop) recordFailure((error as Error).message);
+        console.error('[self-update] rollback failed', error);
+      }
+      if (prebuiltStop) {
+        const message = prebuiltStop.message + (maintenanceComplete ? '' : '恢复点回滚未完成，请先核对维护状态。');
+        if (!res.writableEnded) failWith('prebuilt', { message });
+        else recordFailure(message, diagnoseSelfUpdateFailure({ stage: 'prebuilt', message }));
+      }
       // Bugbot 31da8d97 (HIGH):兜底清 in-progress 标记。
       // recordSelfUpdate 已经在 success/aborted/failed 三种正常路径上清掉,
       // 但若 catch handler 自身抛(send / sendSSE / res.end 在异常态下),
