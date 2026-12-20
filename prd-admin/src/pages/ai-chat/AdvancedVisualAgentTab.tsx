@@ -119,7 +119,7 @@ import {
   canvasToPersistedV1,
   confirmCanvasUploads,
   getMaxRefId,
-  pendingCanvasUploadIds,
+  restoreCanvasAssets,
   recordCanvasUpload,
   persistedV1ToCanvas,
   PERSIST_SCHEMA_VERSION,
@@ -3189,7 +3189,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
   const reloadWorkspace = useCallback(async () => {
     if (!workspaceId) return;
     const detail = await getVisualAgentWorkspaceDetail({ id: workspaceId, messageLimit: INITIAL_MSG_LIMIT, assetLimit: 200 });
-    if (!detail.success) return;
+    if (!detail.success || workspaceIdRef.current !== workspaceId) return;
     setWorkspace(detail.data.workspace);
     setHasMoreMessages(!!detail.data.hasMoreMessages);
 
@@ -3215,28 +3215,16 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
 
     const assets = Array.isArray(detail.data.assets) ? detail.data.assets : [];
     const assetsList = assets as ImageAsset[];
-    const canvasObj = detail.data.canvas;
-    if (canvasObj?.payloadJson) {
-      const parsed = safeJsonParse<PersistedCanvasStateV1>(canvasObj.payloadJson);
-      if (parsed && parsed.schemaVersion === 1 && Array.isArray(parsed.elements)) {
-        const restored = persistedV1ToCanvas(parsed, assetsList);
-        // 为没有 refId 的图片分配新的 refId（老数据迁移）
-        const refIdChanged = assignMissingRefIds(restored.canvas);
-        setCanvas(restored.canvas);
-        // 更新 nextRefId 为当前最大值 + 1
-        const maxRef = getMaxRefId(restored.canvas);
-        if (maxRef > 0) {
-          setNextRefId(maxRef + 1);
-        }
-        // 如果有 refId 变更，标记需要保存
-        if (refIdChanged) {
-          canvasDirtyRef.current = true;
-        }
-        clearSelectionWithChips();
-        return;
-      }
-    }
-    setCanvas([]);
+    const payload = detail.data.canvas?.payloadJson;
+    const parsed = payload ? safeJsonParse<PersistedCanvasStateV1>(payload) : null;
+    const saved = parsed?.schemaVersion === 1 && Array.isArray(parsed.elements)
+      ? persistedV1ToCanvas(parsed, assetsList).canvas
+      : undefined;
+    const items = restoreCanvasAssets(workspaceId, assetsList, saved);
+    if (assignMissingRefIds(items)) canvasDirtyRef.current = true;
+    canvasRef.current = items;
+    setCanvas(items);
+    setNextRefId(getMaxRefId(items) + 1);
     clearSelectionWithChips();
   }, [setViewport, workspaceId, clearSelectionWithChips]);
 
@@ -3273,17 +3261,22 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
       setCanvas(nextCanvas);
       clearSelectionWithChips();
 
+      // 重载也排在同一上传队列里，避免回放半批资产后，上传收尾又插入一次。
+      const reloadAfterFailure = () => {
+        canvasOpLockRef.current = canvasOpLockRef.current.then(reloadWorkspace, reloadWorkspace);
+        return canvasOpLockRef.current;
+      };
       if (assetIds.length > 0) {
         const results = await Promise.all(assetIds.map((id) => deleteVisualAgentWorkspaceAsset({ id: workspaceId, assetId: id })));
-        // 只关注真正的失败，忽略"资产不存在"（ASSET_NOT_FOUND）因为目标已达成
-        const realFailed = results.find((r) => !r.success && r.error?.code !== 'ASSET_NOT_FOUND') ?? null;
+        // 批量删除可能部分成功。重载前只清除已删除或已不存在的原件标记。
+        const failed = (result: typeof results[number]) => !result.success && result.error?.code !== 'ASSET_NOT_FOUND';
+        confirmCanvasUploads(workspaceId, results.flatMap((result, i) => failed(result) ? [] : [{ assetId: assetIds[i] }]));
+        const realFailed = results.find(failed);
         if (realFailed) {
           toast.error(realFailed.error?.message || '删除失败');
-          await reloadWorkspace();
+          await reloadAfterFailure();
           return;
         }
-        // 刚上传就删除时，后续快照不会再含有这些 ID。只清除本次已确认删除的记录。
-        confirmCanvasUploads(workspaceId, snapshot);
       }
 
       // 资产删除成功后立即持久化同一份删除后快照，不依赖 debounce 的时序。这样接口成功、
@@ -3302,9 +3295,10 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
       });
       if (!saved.success) {
         toast.error(saved.error?.message || '图片已删除，但画布同步失败，正在重新加载');
-        await reloadWorkspace();
+        await reloadAfterFailure();
         return;
       }
+      confirmCanvasUploads(workspaceId, nextCanvas);
       lastSavedJsonRef.current = json;
       lastSaveAtRef.current = Date.now();
     },
@@ -3523,47 +3517,12 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
         }
       };
 
-      const fromAsset = (a: ImageAsset): CanvasImageItem => ({
-        key: a.id,
-        assetId: a.id,
-        sha256: a.sha256,
-        createdAt: Number.isFinite(Date.parse(a.createdAt)) ? Date.parse(a.createdAt) : Date.now(),
-        prompt: a.prompt ?? '',
-        src: a.url || '',
-        canvasPreviewUrl: a.canvasPreviewUrl || undefined,
-        status: 'done' as const,
-        kind: 'image' as const,
-        syncStatus: 'synced' as const,
-        syncError: null,
-        w: typeof a.width === 'number' && a.width > 0 ? a.width : undefined,
-        h: typeof a.height === 'number' && a.height > 0 ? a.height : undefined,
-        naturalW: typeof a.width === 'number' && a.width > 0 ? a.width : undefined,
-        naturalH: typeof a.height === 'number' && a.height > 0 ? a.height : undefined,
-      });
-
-      const appendAsset = (items: CanvasImageItem[], asset: ImageAsset) => {
-        const item = fromAsset(asset);
-        const rects = occupiedRects(items);
-        const anchor = rects.at(-1);
-        const aligned = anchor && findAlignedFreeTopLeft(rects, item.w ?? FALLBACK_ITEM_SIZE, item.h ?? FALLBACK_ITEM_SIZE, anchor);
-        const pos = aligned ?? { x: Math.max(0, ...rects.map(r => r.x + r.w + 24)), y: anchor?.y ?? 0 };
-        items.push({ ...item, ...pos });
-      };
-
       const canvasObj: VisualAgentCanvas | null = detail.data.canvas ?? null;
       if (canvasObj && String(canvasObj.payloadJson ?? '').trim()) {
         const parsed = safeJsonParse<PersistedCanvasStateV1>(String(canvasObj.payloadJson ?? ''));
         if (parsed && parsed.schemaVersion === 1 && Array.isArray(parsed.elements)) {
           const restored = persistedV1ToCanvas(parsed, assetsList);
-          confirmCanvasUploads(workspaceId, restored.canvas);
-          // 仅补回上次中断时已经上传、但尚未出现在服务器快照里的原件。
-          const pendingIds = pendingCanvasUploadIds(workspaceId);
-          for (const id of pendingIds) {
-            if (restored.canvas.length >= 60) break;
-            const asset = assetsList.find(a => a.id === id);
-            if (!asset?.url) continue;
-            appendAsset(restored.canvas, asset);
-          }
+          restoreCanvasAssets(workspaceId, assetsList, restored.canvas);
           // 为没有 refId 的图片分配新的 refId（老数据迁移）
           const refIdChanged = assignMissingRefIds(restored.canvas);
           applyCanvasFocus(restored.canvas);
@@ -3603,8 +3562,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
         pushMsg('Assistant', '检测到画布数据格式异常，已回退到资产列表并重新建立画布。');
       }
 
-      const fallbackItems: CanvasImageItem[] = [];
-      for (const asset of assetsList.filter(a => a.url).slice(0, 60)) appendAsset(fallbackItems, asset);
+      const fallbackItems = restoreCanvasAssets(workspaceId, assetsList);
       assignMissingRefIds(fallbackItems);
       applyCanvasFocus(fallbackItems);
       // 资产列表本身可以重建此快照。首次编辑再保存，避免启动时的写入晚于生成占位。
@@ -5736,7 +5694,9 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
         extraCanvas: pendingItem ? [pendingItem] : undefined,
         selectedKeysOverride: pendingKey ? [pendingKey] : undefined,
       }).then(accepted => {
-        if (!accepted) {
+        // 暂时无法发送时保留交接。仅引用校验失败才回填，已入队的重复请求不再发送。
+        if (accepted === undefined) return;
+        if (accepted === false) {
           setInitialPrompt(null);
           richComposerRef.current?.focus();
           richComposerRef.current?.insertText(initialPrompt.text);
@@ -5817,8 +5777,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
     if (!raw) return;
     const now = Date.now();
     const last = sendGuardRef.current;
-    if (last && last.text === raw && now - last.at < 500) return;
-    sendGuardRef.current = { text: raw, at: now };
+    if (last && last.text === raw && now - last.at < 500) return 'duplicate' as const;
     const sized = extractSizeToken(raw);
     const cleanDisplay = String(sized.cleanText ?? '').trim();
     if (!cleanDisplay) return;
@@ -5879,6 +5838,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
       sizeOverride,
     };
     pendingJobsRef.current.push(job);
+    sendGuardRef.current = { text: raw, at: now };
     setPendingCount(pendingJobsRef.current.length);
     drainGenQueue();
 
@@ -5958,7 +5918,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
     if (!clean) return;
 
     // 引用校验通过后再清空，失效图片的恢复操作需要保留原输入。
-    if (!await sendText(text, { chipRefs: imageRefs })) return;
+    if (await sendText(text, { chipRefs: imageRefs }) !== true) return;
     composer.clear();
     setInput('');
     composerSizeAutoRef.current = true;
@@ -5972,7 +5932,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
     if (!raw) return;
     const clean = String(extractSizeToken(raw).cleanText ?? '').trim();
     if (!clean) return;
-    if (!await sendText(raw)) return;
+    if (await sendText(raw) !== true) return;
     setQuickInput('');
     composerSizeAutoRef.current = true;
     if (selectedSingleImageForComposer) setComposerSize(autoSizeForSelectedImage ?? '1024x1024');

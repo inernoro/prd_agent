@@ -521,6 +521,82 @@ describe('提交、草稿与既有上传保护', () => {
     expect(consume).toHaveBeenCalledTimes(1);
     expect(insertText.mock.invocationCallOrder[0]).toBeLessThan(consume.mock.invocationCallOrder[0]);
   });
+  it('发送暂时受阻时不回填草稿，不消费首页交接', async () => {
+    const h = setup();
+    run(boot, h.context);
+    await h.restore();
+    const insertText = vi.fn();
+    const consume = vi.fn();
+    Object.assign(h.context, {
+      initialPrompt: { text: '画一条河' }, initialPromptHandledRef: { current: false },
+      transfer: { consume }, modelsLoading: false, uploadingReference: false, pendingUploads: { current: 0 },
+      richComposerRef: { current: { focus: vi.fn(), insertText } }, setInitialPrompt: vi.fn(),
+      requestAnimationFrame: (frame: () => void) => frame(),
+      sendText: vi.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce(true),
+    });
+    const handoff = effect('sendText(initialPrompt.text');
+    run(handoff, h.context);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(insertText).not.toHaveBeenCalled();
+    expect(consume).not.toHaveBeenCalled();
+    run(handoff, h.context);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(consume).toHaveBeenCalledTimes(1);
+  });
+  it('已入队的同一提示词在防重期间不重复生成，不作为无效引用回填', async () => {
+    const h = setup();
+    run(boot, h.context);
+    await h.restore();
+    const insertText = vi.fn();
+    const consume = vi.fn();
+    Object.assign(h.context, {
+      initialPrompt: { text: '画一条河' }, initialPromptHandledRef: { current: false },
+      transfer: { consume }, modelsLoading: false, uploadingReference: false, pendingUploads: { current: 0 },
+      richComposerRef: { current: { focus: vi.fn(), insertText } }, setInitialPrompt: vi.fn(),
+      requestAnimationFrame: (frame: () => void) => frame(),
+      sendGuardRef: { current: { text: '画一条河', at: Date.now() } },
+      sendText: (text: string) => run(callback('sendText'), h.context, text),
+    });
+    run(effect('sendText(initialPrompt.text'), h.context);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(insertText).not.toHaveBeenCalled();
+    expect(h.context.pendingJobsRef.current).toHaveLength(0);
+    expect(consume).toHaveBeenCalledTimes(1);
+  });
+  it.each(['delete', 'save', 'empty'])('删除后重载保留未保存的原件，失败点为 %s', async (failure) => {
+    const h = setup();
+    run(boot, h.context);
+    await h.restore();
+    const id = h.context.workspaceId;
+    const keep = { id: 'pending-' + failure, url: '/one.png', canvasPreviewUrl: '/small.png', width: 200, height: 320 };
+    const old = { id: 'remove', url: '/two.png' };
+    const snapshot = { payloadJson: JSON.stringify({ schemaVersion: 1, elements: [] }) };
+    const removed = { id: 'also-remove', url: '/three.png' };
+    h.context.setCanvas([keep, old, removed].map(asset => ({ key: asset.id, assetId: asset.id, src: asset.url })));
+    persistence.recordCanvasUpload(id, keep.id);
+    persistence.recordCanvasUpload(id, removed.id);
+    Object.assign(h.context, {
+      canvasOpLockRef: { current: Promise.resolve() },
+      deleteVisualAgentWorkspaceAsset: async ({ assetId }: { assetId: string }) => ({
+        success: failure !== 'delete' || assetId === removed.id,
+      }),
+      saveVisualAgentWorkspaceCanvas: async () => ({ success: false }),
+      getVisualAgentWorkspaceDetail: async () => ({ success: true, data: {
+        workspace: { id }, canvas: failure === 'empty' ? null : snapshot,
+        assets: failure === 'delete' ? [keep, old] : [keep],
+      } }),
+      reloadWorkspace: () => run(callback('reloadWorkspace'), h.context),
+    });
+    try {
+      await run(callback('confirmAndDeleteSelectedKeys'), h.context, [old.id, removed.id]);
+      expect(h.context.canvas).toMatchObject([{ assetId: keep.id, canvasPreviewUrl: keep.canvasPreviewUrl, refId: 1 }]);
+      expect(persistence.pendingCanvasUploadIds(id)).toEqual([keep.id]);
+      await h.context.reloadWorkspace();
+      expect(h.context.canvas).toHaveLength(1);
+    } finally {
+      persistence.confirmCanvasUploads(id, [{ assetId: keep.id }, { assetId: removed.id }]);
+    }
+  });
   it('首次自动保存前主动删除已上传图片，仅清除被删原件的恢复记录', async () => {
     const h = setup();
     run(boot, h.context);

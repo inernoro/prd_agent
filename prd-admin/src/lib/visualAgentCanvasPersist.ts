@@ -17,6 +17,7 @@
 
 import { toUserReadableErrorMessage } from './userReadableError';
 import type { LayerContentKind } from './layerContentAnalysis';
+import { FALLBACK_ITEM_SIZE, findAlignedFreeTopLeft, occupiedRects } from './canvasPlacement';
 import { CANVAS_GENERATOR_LABEL } from './canvasElementLabels';
 
 // 批量选图时，原件可能已保存，但画板还在等下一张。仅记录本标签页、本工作区的
@@ -223,6 +224,7 @@ export interface CanvasImageItem {
 }
 
 export interface ImageAsset {
+  createdAt?: string;
   canvasPreviewUrl?: string | null;
   id: string;
   url?: string;
@@ -231,6 +233,37 @@ export interface ImageAsset {
   prompt?: string | null;
   width?: number;
   height?: number;
+}
+
+/**
+ * 初次载入与删除失败后的重载共用。已有快照时只补本标签页待保存的原件，
+ * 没有快照时按资产列表重建。只有出现在已保存快照里的 ID 才能清除恢复标记。
+ */
+export function restoreCanvasAssets(workspaceId: string, assets: ImageAsset[], saved?: CanvasImageItem[]) {
+  if (saved) confirmCanvasUploads(workspaceId, saved);
+  const items = saved ?? [];
+  const candidates = saved
+    ? pendingCanvasUploadIds(workspaceId).map(id => assets.find(a => a.id === id))
+    : assets;
+  for (const asset of candidates) {
+    if (items.length >= 60) break;
+    if (!asset?.url) continue;
+    const w = asset.width && asset.width > 0 ? asset.width : undefined;
+    const h = asset.height && asset.height > 0 ? asset.height : undefined;
+    const rects = occupiedRects(items);
+    const anchor = rects.at(-1);
+    const aligned = anchor && findAlignedFreeTopLeft(rects, w ?? FALLBACK_ITEM_SIZE, h ?? FALLBACK_ITEM_SIZE, anchor);
+    const pos = aligned ?? { x: Math.max(0, ...rects.map(r => r.x + r.w + 24)), y: anchor?.y ?? 0 };
+    const createdAt = Date.parse(asset.createdAt ?? '');
+    items.push({
+      key: asset.id, assetId: asset.id, sha256: asset.sha256,
+      createdAt: Number.isFinite(createdAt) ? createdAt : Date.now(),
+      prompt: asset.prompt ?? '', src: asset.url, canvasPreviewUrl: asset.canvasPreviewUrl || undefined,
+      status: 'done', kind: 'image', syncStatus: 'synced', syncError: null,
+      w, h, naturalW: w, naturalH: h, ...pos,
+    });
+  }
+  return items;
 }
 
 // ============ 常量 ============
