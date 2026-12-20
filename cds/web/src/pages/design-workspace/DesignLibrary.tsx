@@ -129,8 +129,13 @@ function CompositionSearchInput({
           className="db-search-clear"
           data-testid="design-library-search-clear"
           aria-label="清空搜索词"
+          onMouseDown={event => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
           onClick={event => {
             event.preventDefault();
+            event.stopPropagation();
             composingRef.current = false;
             setDraft('');
             onCommit('');
@@ -885,7 +890,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   workspace: DesignWorkspace;
   boards?: DesignBoardEntry[];
   kindFilter?: LibraryKindFilter;
-  query: LibraryQuery; onChange: (fields: Record<string, string>) => void;
+  query: LibraryQuery; onChange: (fields: Record<string, string>, replace?: boolean) => void;
   mode: 'cards' | 'list'; viewer: DesignViewerState; frameworkList: boolean;
   onFramework: (id: string, tab?: (typeof frameworkTabs)[number]) => void;
   onReview: (entry: DesignEntry, comment: DesignComment, version: DesignVersion) => void; onLarge: CardProps['onLarge'];
@@ -1407,7 +1412,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           ariaLabel={hasAnyBoards ? '搜索稿件与画板' : '搜索稿件'}
           placeholder={hasAnyBoards ? '搜稿件、画板或 PR' : '搜名称、文件夹、编号或 PR'}
           value={query.search}
-          onCommit={next => onChange({ q: next })}
+          onCommit={next => onChange({ q: next }, true)}
         />
         <select value={query.status || 'all'} aria-label="状态" onChange={event => onChange({ status: event.target.value === 'all' ? '' : event.target.value, filter: '' })}>
           {libraryStatuses.map(([value, label]) => {
