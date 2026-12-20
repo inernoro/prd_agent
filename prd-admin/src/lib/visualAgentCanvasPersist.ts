@@ -17,7 +17,46 @@
 
 import { toUserReadableErrorMessage } from './userReadableError';
 import type { LayerContentKind } from './layerContentAnalysis';
+import { FALLBACK_ITEM_SIZE, findAlignedFreeTopLeft, occupiedRects } from './canvasPlacement';
 import { CANVAS_GENERATOR_LABEL } from './canvasElementLabels';
+
+// 批量选图时，原件可能已保存，但画板还在等下一张。仅记录本标签页、本工作区的
+// 资产 ID，不存地址或图片。标记只能从服务器再次确认的资产恢复，不能拿历史资产补满画板。
+const inMemoryUploads = new Map<string, string[]>();
+
+export function pendingCanvasUploadIds(workspaceId: string): string[] {
+  const memory = inMemoryUploads.get(workspaceId);
+  if (memory) return memory;
+  try {
+    const ids: unknown = JSON.parse(sessionStorage.getItem(`visual_pending_uploads_${workspaceId}`) || '[]');
+    if (Array.isArray(ids)) return ids.filter((id): id is string => typeof id === 'string');
+  } catch { /* 隐私模式仍可在站内切换画板 */ }
+  return [];
+}
+
+function storeCanvasUploads(workspaceId: string, ids: string[]) {
+  const key = `visual_pending_uploads_${workspaceId}`;
+  try {
+    if (ids.length) sessionStorage.setItem(key, JSON.stringify(ids));
+    else sessionStorage.removeItem(key);
+    inMemoryUploads.delete(workspaceId);
+  } catch {
+    inMemoryUploads.set(workspaceId, ids);
+  }
+}
+
+export function recordCanvasUpload(workspaceId: string, assetId: string) {
+  const ids = pendingCanvasUploadIds(workspaceId);
+  if (!ids.includes(assetId)) storeCanvasUploads(workspaceId, [...ids, assetId].slice(-60));
+}
+
+export function confirmCanvasUploads(workspaceId: string, items: { assetId?: string }[]) {
+  const ids = pendingCanvasUploadIds(workspaceId);
+  if (!ids.length) return;
+  const saved = new Set(items.map(x => x.assetId));
+  const pending = ids.filter(id => !saved.has(id));
+  if (pending.length !== ids.length) storeCanvasUploads(workspaceId, pending);
+}
 
 // ============ 类型定义 ============
 
@@ -111,6 +150,7 @@ export interface CanvasImageItem {
   createdAt: number;
   prompt: string;
   src: string;
+  canvasPreviewUrl?: string;
   status: 'done' | 'error' | 'running';
   kind?: 'image' | 'generator' | 'shape' | 'text';
   assetId?: string;
@@ -184,6 +224,8 @@ export interface CanvasImageItem {
 }
 
 export interface ImageAsset {
+  createdAt?: string;
+  canvasPreviewUrl?: string | null;
   id: string;
   url?: string;
   sha256?: string;
@@ -191,6 +233,37 @@ export interface ImageAsset {
   prompt?: string | null;
   width?: number;
   height?: number;
+}
+
+/**
+ * 初次载入与删除失败后的重载共用。已有快照时只补本标签页待保存的原件，
+ * 没有快照时按资产列表重建。只有出现在已保存快照里的 ID 才能清除恢复标记。
+ */
+export function restoreCanvasAssets(workspaceId: string, assets: ImageAsset[], saved?: CanvasImageItem[]) {
+  if (saved) confirmCanvasUploads(workspaceId, saved);
+  const items = saved ?? [];
+  const candidates = saved
+    ? pendingCanvasUploadIds(workspaceId).map(id => assets.find(a => a.id === id))
+    : assets;
+  for (const asset of candidates) {
+    if (items.length >= 60) break;
+    if (!asset?.url) continue;
+    const w = asset.width && asset.width > 0 ? asset.width : undefined;
+    const h = asset.height && asset.height > 0 ? asset.height : undefined;
+    const rects = occupiedRects(items);
+    const anchor = rects.at(-1);
+    const aligned = anchor && findAlignedFreeTopLeft(rects, w ?? FALLBACK_ITEM_SIZE, h ?? FALLBACK_ITEM_SIZE, anchor);
+    const pos = aligned ?? { x: Math.max(0, ...rects.map(r => r.x + r.w + 24)), y: anchor?.y ?? 0 };
+    const createdAt = Date.parse(asset.createdAt ?? '');
+    items.push({
+      key: asset.id, assetId: asset.id, sha256: asset.sha256,
+      createdAt: Number.isFinite(createdAt) ? createdAt : Date.now(),
+      prompt: asset.prompt ?? '', src: asset.url, canvasPreviewUrl: asset.canvasPreviewUrl || undefined,
+      status: 'done', kind: 'image', syncStatus: 'synced', syncError: null,
+      w, h, naturalW: w, naturalH: h, ...pos,
+    });
+  }
+  return items;
 }
 
 // ============ 常量 ============
@@ -415,11 +488,13 @@ export function persistedV1ToCanvas(
         createdAt: Date.now(),
         prompt,
         src,
+        canvasPreviewUrl: a?.canvasPreviewUrl || undefined,
         // 恢复占位状态：running 表示后端仍在生成中
         status: isPlaceholder ? el.status! : 'done',
         errorMessage: el.status === 'error' ? safePersistedError(el.errorMessage) : undefined,
         kind: 'image',
-        syncStatus: src.startsWith('/api/visual-agent/image-master/assets/file/') || /^https?:\/\//i.test(src) ? 'synced' : 'pending',
+        // 已从本工作区的资产列表查到文件，部署也可能返回站内相对地址。
+        syncStatus: (a?.url && a.sha256) || src.startsWith('/api/visual-agent/image-master/assets/file/') || /^https?:\/\//i.test(src) ? 'synced' : 'pending',
         syncError: null,
         x: el.x,
         y: el.y,

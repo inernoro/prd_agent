@@ -359,6 +359,7 @@ export const api = {
         canvas: (id: string) => `/api/visual-agent/image-master/workspaces/${id}/canvas`,
         canvasReconcile: (id: string) => `/api/visual-agent/image-master/workspaces/${id}/canvas/reconcile`,
         assets: (id: string) => `/api/visual-agent/image-master/workspaces/${id}/assets`,
+        assetFile: (id: string) => `/api/visual-agent/image-master/workspaces/${id}/assets/file`,
         asset: (id: string, assetId: string) => `/api/visual-agent/image-master/workspaces/${id}/assets/${assetId}`,
         imageGenRuns: (id: string) => `/api/visual-agent/image-master/workspaces/${id}/image-gen/runs`,
         coverRefresh: (id: string) => `/api/visual-agent/image-master/workspaces/${id}/cover/refresh`,
