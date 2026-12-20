@@ -6175,8 +6175,44 @@ def cmd_design_board(args: argparse.Namespace) -> None:
 
     if sub_action == "show":
         board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
-        res = board_request("GET", f"/{board_id}")
+        ver_q = f"?version={int(args.version)}" if getattr(args, "version", None) else ""
+        res = board_request("GET", f"/{board_id}{ver_q}")
         ok(res)
+
+    if sub_action == "versions":
+        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        res = board_request("GET", f"/{board_id}/versions")
+        if _HUMAN:
+            rows = res.get("versions") or []
+            if not rows:
+                print(f"画板 {args.id.strip().upper()} 尚未标记任何版本。")
+            for v in rows:
+                print(f"V{v.get('version')}\tR{v.get('boardRevision')}\t{v.get('frameCount')}屏\t{v.get('createdAt', '')[:19]}\t{v.get('label')}\t{v.get('note') or ''}")
+            return
+        ok(res)
+
+    if sub_action == "tag-version":
+        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
+        payload = {
+            "requestId": req_id,
+            **({"label": args.label.strip()} if getattr(args, "label", None) else {}),
+            **({"note": args.note.strip()} if getattr(args, "note", None) else {}),
+            **({"expectedRevision": args.expected_revision} if getattr(args, "expected_revision", None) else {}),
+        }
+        ok(board_request("POST", f"/{board_id}/versions", payload))
+
+    if sub_action == "rollback":
+        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        if not getattr(args, "version", None) or args.version < 1:
+            die("请通过 --version <正整数> 指定要回滚的目标版本号")
+        req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
+        payload = {
+            "requestId": req_id,
+            **({"tagVersion": args.tag_version} if getattr(args, "tag_version", None) else {}),
+            **({"note": args.note.strip()} if getattr(args, "note", None) else {}),
+        }
+        ok(board_request("POST", f"/{board_id}/versions/{int(args.version)}/rollback", payload))
 
     if sub_action == "create":
         req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
@@ -6205,6 +6241,10 @@ def cmd_design_board(args: argparse.Namespace) -> None:
             payload["teamLabel"] = args.team_label.strip()
         if getattr(args, "empty", False):
             payload["empty"] = True
+        if getattr(args, "tag_version", None):
+            payload["tagVersion"] = args.tag_version
+        if getattr(args, "version_note", None):
+            payload["versionNote"] = args.version_note
         if args.dc_html:
             fname, content = read_text_file(args.dc_html)
             payload["dcHtml"] = content
@@ -6271,6 +6311,14 @@ def cmd_design_board(args: argparse.Namespace) -> None:
             if args.expected_revision < 1:
                 die("--expected-revision 必须是正整数")
             payload["expectedRevision"] = args.expected_revision
+        if getattr(args, "base_version", None) is not None:
+            if args.base_version < 1:
+                die("--base-version 必须是正整数")
+            payload["baseVersion"] = args.base_version
+        if getattr(args, "tag_version", None):
+            payload["tagVersion"] = args.tag_version
+        if getattr(args, "version_note", None):
+            payload["versionNote"] = args.version_note
         ok(board_request("POST", f"/{board_id}/frames", payload))
 
     if sub_action == "decide":
@@ -6427,7 +6475,7 @@ def _register_design_parser(sub: Any) -> None:
 
     board = design.add_parser("board", help="自由画板（多 HTML 2D 画布、框架模板、合规校验、.dc.html / .zip / PNG / PDF / JSON Canvas 1.0 / MCP）")
     board_sub = board.add_subparsers(dest="board_action", required=True)
-    for b_action in ("list", "show", "create", "put-frame", "decide", "share", "visibility", "pull", "export", "delete", "frameworks", "template", "validate", "mcp-stdio"):
+    for b_action in ("list", "show", "create", "put-frame", "versions", "tag-version", "rollback", "decide", "share", "visibility", "pull", "export", "delete", "frameworks", "template", "validate", "mcp-stdio"):
         b_parser = board_sub.add_parser(b_action)
         b_parser.set_defaults(func=cmd_design_board)
         b_parser.add_argument("--project", help="默认使用当前仓库绑定的项目")
@@ -6435,9 +6483,11 @@ def _register_design_parser(sub: Any) -> None:
         b_parser.add_argument("--as-user", help="由 CDS 成员在交互终端登录后执行")
         if b_action not in ("list", "create", "frameworks", "template", "validate", "mcp-stdio"):
             b_parser.add_argument("id", help="画板编号（如 BRD-9F2A）")
+        if b_action == "show":
+            b_parser.add_argument("--version", type=int, help="可选：读取已标记的指定版本号快照（如 1 表示 V1）")
         if b_action == "list":
             b_parser.add_argument("--summary", action="store_true", help="仅读取摘要元数据，省去画框内联 HTML")
-        if b_action in ("create", "put-frame", "decide", "share", "visibility", "delete"):
+        if b_action in ("create", "put-frame", "tag-version", "rollback", "decide", "share", "visibility", "delete"):
             b_parser.add_argument("--request-id")
         if b_action == "template":
             b_parser.add_argument("--framework", default="FW-CDS-UI", help="框架编号（FW-CDS-UI / FW-MAP-ADMIN / FW-LLMGW / FW-FIELD-MOBILE）")
@@ -6458,14 +6508,16 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--title", required=True, help="自由画板标题")
             b_parser.add_argument("--system", help="归属系统编号")
             b_parser.add_argument("--module", help="归属模块编号")
-            b_parser.add_argument("--group", help="归属文件夹名")
+            b_parser.add_argument("--group", help="归属文件夹名（仅限填入项目已有文件夹；禁止智能体擅自制造新文件夹）")
             b_parser.add_argument("--visibility", choices=("personal", "team"), help="可见性：默认 personal（仅本人可见不打扰团队），team 为团队共享")
             b_parser.add_argument("--owner-id", help="可选归属成员编号")
             b_parser.add_argument("--owner-label", help="可选归属成员展示名")
             b_parser.add_argument("--team-id", help="可选团队空间编号")
             b_parser.add_argument("--team-label", help="可选团队空间展示名")
             b_parser.add_argument("--empty", action="store_true", help="创建 0 占位画框的纯净空画板，随后用 put-frame 推入")
-            b_parser.add_argument("--layout", choices=("row", "grid", "freeform"), default="row")
+            b_parser.add_argument("--layout", choices=("row", "grid", "freeform"), default="grid", help="默认 grid 双排矩阵适配屏幕")
+            b_parser.add_argument("--tag-version", nargs="?", const="true", help="可选：创建完成时同步标记初始版本（可传自定义版本名称）")
+            b_parser.add_argument("--version-note", help="可选：初始版本备注说明")
             b_parser.add_argument("--dc-html", help="从便携多画框 .dc.html 创建整张画板")
             b_parser.add_argument("--zip", dest="zip_file", help="从标准多文件画板 .zip 包创建整张画板")
             b_parser.add_argument("--html", action="append", help="挂载一个或多个独立 .html 文件（可重复指定）")
@@ -6479,8 +6531,11 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--team-label", help="可选团队空间展示名")
         if b_action == "put-frame":
             b_parser.add_argument("--file", required=True, help="要推入画板的 .html / .dc.html / .zip 文件路径")
-            b_parser.add_argument("--code", help="画框代号（如 1b 或 方案A），同名更新需提供编辑前的修订号")
+            b_parser.add_argument("--code", help="画框代号（如 1b 或 方案A），同名更新需提供编辑前的修订号或基准版本")
             b_parser.add_argument("--expected-revision", type=int, help="编辑前 design board show 读到的 board.revision，冲突时先合并最新改动")
+            b_parser.add_argument("--base-version", type=int, help="基于已标记的画板版本号（如 1 表示 V1）核对并提交修改")
+            b_parser.add_argument("--tag-version", nargs="?", const="true", help="本次提交后同步将画板标记为新版本（可附版本标题）")
+            b_parser.add_argument("--version-note", help="新标记版本的改动说明")
             b_parser.add_argument("--title", help="画框标题")
             b_parser.add_argument("--width", type=int)
             b_parser.add_argument("--height", type=int)
@@ -6490,6 +6545,14 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--approach", help="画框上方方案便签：做法")
             b_parser.add_argument("--tradeoff", help="画框上方方案便签：代价")
             b_parser.add_argument("--connect-from", help="从哪张画框代号拉出一条流程箭头连线")
+        if b_action == "tag-version":
+            b_parser.add_argument("--label", help="版本标签（如 'V1 初稿'，省略则自动生成 V1/V2）")
+            b_parser.add_argument("--note", help="版本备注说明")
+            b_parser.add_argument("--expected-revision", type=int, help="可选乐观锁修订号")
+        if b_action == "rollback":
+            b_parser.add_argument("--version", type=int, required=True, help="要回滚到的目标版本号（如 1 表示回滚到 V1）")
+            b_parser.add_argument("--tag-version", nargs="?", const="true", help="可选：回滚后同步打一个新版本标签")
+            b_parser.add_argument("--note", help="可选：回滚说明")
         if b_action == "decide":
             b_parser.add_argument("--frame", required=True, help="目标画框代号或 ID（如 1b）")
             b_parser.add_argument("--action", choices=("vote", "comment", "select-winner", "promote-requirement"), default="vote")

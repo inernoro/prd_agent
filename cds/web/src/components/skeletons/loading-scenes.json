@@ -98,6 +98,13 @@
     "workspace": "fluid"
   },
   {
+    "route": "/improvements",
+    "name": "持续优化",
+    "page": "pages/ImprovementsPage.tsx",
+    "kind": "rows",
+    "workspace": "fluid"
+  },
+  {
     "route": "/status",
     "name": "监控中心",
     "page": "pages/StatusPage.tsx",

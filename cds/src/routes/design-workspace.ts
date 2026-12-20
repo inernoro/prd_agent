@@ -5,15 +5,17 @@ import { DesignAcceptanceGateError } from '../services/design-publication-gate.j
 import { decorateDesignPrototype, designPrototypeCsp } from '../services/design-prototype.js';
 import type { DesignShareHandoffConfig } from '../services/design-share-handoff.js';
 import { DesignBoardService, type DesignBoardExportFormat } from '../services/design-board.js';
+import { DesignBoardMapImportService } from '../services/design-board-map-import.js';
 import { handleDesignBoardMcpRpc } from '../services/design-board-mcp.js';
 import type { DesignActor, DesignLibraryTimings, DesignWorkspaceRead, DesignWorkspaceService } from '../services/design-workspace.js';
 import { PlanningError, planningId, rejectPlanning } from '../services/engineering-planning-input.js';
+import type { ServerEventLogSink } from '../services/server-event-log-store.js';
 import { archiveReceipt } from '../shared/design-archive.js';
 import type { DesignReviewer } from '../shared/design-workspace.js';
 
 const route = '/projects/:projectId/design';
 const readVersion = (value: unknown) => typeof value === 'string' && /^[1-9][0-9]*$/.test(value) ? Number(value) : NaN;
-const normalize = /^(?:\/_cds)?\/api\/projects\/[^/]+\/design(?:\/(packages|commands|frameworks\/publish|handoff\/check|acceptance\/recheck|feedback(?:\/attachments)?|reviewers|intake|diff|installed|viewed|artifacts\/[^/]+|shares\/[^/]+\/handoff|boards-mcp|boards(?:\/[^/]+(?:\/(?:frames(?:\/[^/]+\/decide)?|export|shares(?:\/[^/]+)?))?)?))?\/?$/i;
+const normalize = /^(?:\/_cds)?\/api\/projects\/[^/]+\/design(?:\/(packages|commands|frameworks\/publish|handoff\/check|acceptance\/recheck|feedback(?:\/attachments)?|reviewers|intake|diff|installed|viewed|artifacts\/[^/]+|shares\/[^/]+\/handoff|boards-mcp|boards\/map-import|boards(?:\/[^/]+(?:\/(?:frames(?:\/[^/]+\/decide)?|versions(?:\/[^/]+\/rollback)?|export|shares(?:\/[^/]+)?))?)?))?\/?$/i;
 export function normalizedDesignPath(value: unknown): string | undefined {
   const path = String(value ?? '').split('?')[0];
   if (/^(?:\/_cds)?\/api\/auth\/design\/notices\/?$/i.test(path)) return '/api/auth/design/notices';
@@ -21,10 +23,15 @@ export function normalizedDesignPath(value: unknown): string | undefined {
   if (/^(?:\/_cds)?\/b\/[^/]+\/?$/i.test(path)) return '/b/:token';
   const match = path.match(normalize);
   if (!match) return undefined;
+  if (/^boards\/map-import$/i.test(match[1] ?? '')) {
+    return '/api/projects/:projectId/design/boards/map-import';
+  }
   return '/api/projects/:projectId/design' + (match[1] ? '/' + match[1].toLowerCase().replace(/^artifacts\/.+$/, 'artifacts/:artifactId')
     .replace(/^shares\/[^/]+\/handoff$/, 'shares/:preparationId/handoff')
     .replace(/^boards\/[^/]+\/frames\/[^/]+\/decide$/, 'boards/:boardId/frames/:frameId/decide')
     .replace(/^boards\/[^/]+\/frames$/, 'boards/:boardId/frames')
+    .replace(/^boards\/[^/]+\/versions\/[^/]+\/rollback$/, 'boards/:boardId/versions/:version/rollback')
+    .replace(/^boards\/[^/]+\/versions$/, 'boards/:boardId/versions')
     .replace(/^boards\/[^/]+\/shares\/[^/]+$/, 'boards/:boardId/shares/:shareId')
     .replace(/^boards\/[^/]+\/shares$/, 'boards/:boardId/shares')
     .replace(/^boards\/[^/]+\/export$/, 'boards/:boardId/export')
@@ -34,6 +41,8 @@ export function normalizedDesignPath(value: unknown): string | undefined {
 export function createDesignWorkspaceRouter(deps: {
   service: DesignWorkspaceService;
   boards?: DesignBoardService;
+  mapImport?: DesignBoardMapImportService;
+  serverEventLogStore?: ServerEventLogSink | null;
   knownProjects?: () => string[];
   resolveProjectId?: (selector: string) => string | undefined;
   resolveAccess: (req: Request, projectId: string) => DesignActor | null | Promise<DesignActor | null>;
@@ -43,8 +52,12 @@ export function createDesignWorkspaceRouter(deps: {
   const router = express.Router();
   const boardService = deps.boards ?? new DesignBoardService(undefined, {
     readDesigns: (projectId, actor) => deps.service.designEntries(projectId, actor),
+    allowedAgentFolders: (projectId, actor) => deps.service.allowedFoldersForAgent(projectId, actor),
     knownProjects: deps.knownProjects,
     promoteBrief: (projectId, actor, input) => deps.service.promoteBoardFrameBrief(projectId, actor, input),
+  });
+  const mapImportService = deps.mapImport ?? new DesignBoardMapImportService({
+    auditSink: deps.serverEventLogStore,
   });
   function failure(error: unknown, res: Response) {
     if (error instanceof PlanningError || error instanceof AcceptanceError) {
@@ -170,6 +183,14 @@ export function createDesignWorkspaceRouter(deps: {
         return;
       }
       const info = await deps.service.command(projectId, actor, req.body);
+      const fromGrp = req.body?.fromGroup ?? req.body?.from;
+      const toGrp = req.body?.toGroup ?? req.body?.to;
+      const dissGrp = req.body?.group ?? req.body?.name;
+      if (req.body?.type === 'folder.rename' && typeof fromGrp === 'string' && typeof toGrp === 'string') {
+        await boardService.renameGroupAcrossBoards(projectId, actor, fromGrp, toGrp);
+      } else if (req.body?.type === 'folder.dissolve' && typeof dissGrp === 'string') {
+        await boardService.renameGroupAcrossBoards(projectId, actor, dissGrp, null);
+      }
       res.status(info.reused ? 200 : 201).json(info);
     }));
   router.post(`${route}/frameworks/publish`, authorized, express.json({ limit: '8mb', inflate: false }),
@@ -204,10 +225,33 @@ export function createDesignWorkspaceRouter(deps: {
       const info = await boardService.create(projectId, actor, req.body);
       res.status(info.reused ? 200 : 201).json(info);
     }));
+  router.post(`${route}/boards/map-import`, authorized, express.json({ limit: '256kb' }),
+    handle(async (req, res, projectId, actor) => {
+      res.json(await mapImportService.execute(projectId, actor, boardService, req.body));
+    }));
   router.get(`${route}/boards/:boardId`, authorized, handle(async (req, res, projectId, actor) => {
-    const board = await boardService.get(projectId, actor, req.params.boardId);
+    const board = await boardService.get(projectId, actor, req.params.boardId, undefined, req.query.version);
     res.json({ projectId, board });
   }));
+  router.get(`${route}/boards/:boardId/versions`, authorized, handle(async (req, res, projectId, actor) => {
+    res.json(await boardService.listVersions(projectId, actor, req.params.boardId));
+  }));
+  router.post(`${route}/boards/:boardId/versions`, authorized, express.json({ limit: '32kb' }),
+    handle(async (req, res, projectId, actor) => {
+      const info = await boardService.createVersion(projectId, actor, req.params.boardId, req.body);
+      res.status(info.reused ? 200 : 201).json(info);
+    }));
+  router.post(`${route}/boards/:boardId/versions/:version/rollback`, authorized, express.json({ limit: '32kb' }),
+    handle(async (req, res, projectId, actor) => {
+      const info = await boardService.rollbackVersion(
+        projectId,
+        actor,
+        req.params.boardId,
+        req.params.version,
+        req.body,
+      );
+      res.status(info.reused ? 200 : 201).json(info);
+    }));
   router.put(`${route}/boards/:boardId`, authorized, express.json({ limit: '24mb' }),
     handle(async (req, res, projectId, actor) => {
       res.json(await boardService.update(projectId, actor, req.params.boardId, req.body));
