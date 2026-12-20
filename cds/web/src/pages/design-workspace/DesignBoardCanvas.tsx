@@ -2201,7 +2201,12 @@ export function DesignBoardCanvas({
     setLayoutMode(mode);
     savePreferredBoardLayout(mode);
     const hasLinkedNotes = Boolean(activeBoard.notes?.some(n => n.linkedFrameId));
-    const arrangedFrames = arrangeBoardFrames(activeBoard.frames, mode, hasLinkedNotes);
+    const arrangedFrames = arrangeBoardFrames(
+      activeBoard.frames,
+      mode,
+      hasLinkedNotes,
+      activeBoard.notes,
+    );
     const arrangedNotes = alignNotesToFrames(arrangedFrames, activeBoard.notes);
     onUpdateBoard({
       ...activeBoard,
@@ -3727,6 +3732,12 @@ export function DesignBoardCanvas({
             </button>
           )}
           <span className="db-board-select-wrap">
+            <span className="db-board-select-display" aria-hidden="true">
+              <code className="db-board-select-id">{activeBoard.id}</code>
+              <span className="db-board-select-sep">·</span>
+              <span className="db-board-select-title">{activeBoard.title}</span>
+              <ChevronDown size={14} className="db-board-select-arrow" />
+            </span>
             <select
               aria-label="切换画板"
               data-testid="board-switcher"
@@ -3740,7 +3751,6 @@ export function DesignBoardCanvas({
                 </option>
               ))}
             </select>
-            <ChevronDown size={14} className="db-board-select-arrow" aria-hidden="true" />
           </span>
           {canWrite && (
             <button
@@ -3812,7 +3822,13 @@ export function DesignBoardCanvas({
               </button>
             )}
 
-            <span className="db-board-select-wrap">
+            <span className="db-board-select-wrap" title={`${activeBoard.id} · ${activeBoard.title}`}>
+              <span className="db-board-select-display" aria-hidden="true">
+                <code className="db-board-select-id">{activeBoard.id}</code>
+                <span className="db-board-select-sep">·</span>
+                <span className="db-board-select-title">{activeBoard.title}</span>
+                <ChevronDown size={14} className="db-board-select-arrow" />
+              </span>
               <select
                 aria-label="切换画板"
                 data-testid="board-switcher"
@@ -3826,7 +3842,6 @@ export function DesignBoardCanvas({
                   </option>
                 ))}
               </select>
-              <ChevronDown size={14} className="db-board-select-arrow" aria-hidden="true" />
             </span>
 
             {allowTeamSpaceSwitch && !isLockedTeamByDesignRef ? (
@@ -6413,7 +6428,12 @@ export function DesignBoardCreateDialog({
       if (parsed.edges?.length) collectedEdges.push(...parsed.edges);
     }
     if (collected.length) {
-      const arranged = arrangeBoardFrames(collected, preferredLayout, collectedNotes.length > 0);
+      const arranged = arrangeBoardFrames(
+        collected,
+        preferredLayout,
+        collectedNotes.length > 0,
+        collectedNotes,
+      );
       setUploadedFrames(arranged);
       if (collectedNotes.length) setUploadedNotes(alignNotesToFrames(arranged, collectedNotes));
       if (collectedEdges.length) setUploadedEdges(collectedEdges);
