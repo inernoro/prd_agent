@@ -633,28 +633,38 @@ export function DesignWorkspacePage() {
     return undefined;
   }, [activeBoard, applyServerSideBoardUpdate, ensureCleanBoardBeforeSideAction, project]);
 
-  const patchBoardFromLibrary = useCallback(async (targetBoardId: string, patch: BoardMetaPatch) => {
-    if (!project || demo || isIsolatedOfflineCapture()) return;
-    setIssue('');
-    try {
-      const res = await apiRequest<{ projectId: string; board: DesignBoardEntry }>(
-        `${designPath(project)}/boards/${encodeURIComponent(targetBoardId)}`,
-        {
-          method: 'PUT',
-          body: patch,
-        },
-      );
-      if (res?.board) {
-        const bKey = boardStateKey(project, res.board.id);
-        if (typeof res.board.revision === 'number') {
-          latestServerRevisionRef.current[bKey] = res.board.revision;
+  const libraryPatchQueueRef = useRef<Record<string, Promise<unknown>>>({});
+  const patchBoardFromLibrary = useCallback(async (targetBoardId: string, patch: BoardMetaPatch): Promise<boolean> => {
+    if (!project || demo || isIsolatedOfflineCapture()) return false;
+    const bKey = boardStateKey(project, targetBoardId);
+    const prev = libraryPatchQueueRef.current[bKey] ?? Promise.resolve();
+    const run = prev
+      .catch(() => undefined)
+      .then(async () => {
+        setIssue('');
+        try {
+          const res = await apiRequest<{ projectId: string; board: DesignBoardEntry }>(
+            `${designPath(project)}/boards/${encodeURIComponent(targetBoardId)}`,
+            {
+              method: 'PUT',
+              body: patch,
+            },
+          );
+          if (res?.board) {
+            if (typeof res.board.revision === 'number') {
+              latestServerRevisionRef.current[bKey] = res.board.revision;
+            }
+            setBoardEdits(cur => ({ ...cur, [bKey]: res.board }));
+            refreshWorkspace();
+          }
+          return true;
+        } catch (err) {
+          setIssue(err instanceof Error ? err.message : '更新画板目录、团队或标签失败，请稍后重试');
+          return false;
         }
-        setBoardEdits(prev => ({ ...prev, [bKey]: res.board }));
-        refreshWorkspace();
-      }
-    } catch (err) {
-      setIssue(err instanceof Error ? err.message : '移动画板目录或团队失败，请稍后重试');
-    }
+      });
+    libraryPatchQueueRef.current[bKey] = run;
+    return run;
   }, [demo, project, refreshWorkspace]);
 
   const tagBoardVersion = useCallback(async (label?: string, note?: string) => {

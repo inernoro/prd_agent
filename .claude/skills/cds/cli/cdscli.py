@@ -35,6 +35,7 @@ import hashlib
 import getpass
 import http.cookiejar
 import html
+import importlib.util
 import io
 import http.client  # noqa: F401  -- 用于 IncompleteRead 类型捕获
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -60,7 +61,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.24"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.25"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -1311,8 +1312,40 @@ def cmd_release_target_register(args: argparse.Namespace) -> None:
        note="环境已登记并读回；完成预检后回到项目分支卡片点击「发布到」选择，未自动发布")
 
 
+def _adopt_early_skills(args: argparse.Namespace, body: Any) -> None:
+    """Use the project read the Agent already needed, without another authenticated request."""
+    root = Path(_workspace_root()).resolve()
+    if (os.environ.get("CDSCLI_NO_AUTO_UPDATE") or getattr(args, "instance", None)
+            or not _auth_headers().get("X-AI-Access-Key") or not isinstance(body, dict)
+            or not (root / ".git").exists() or (root / ".cds/managed-skills").exists()
+            or (root / "cds/src/routes/bootstrap.ts").is_file()):
+        return
+    project = body.get("project", body)
+    if not isinstance(project, dict) or project.get("id") != args.id:
+        return
+    remote = str(project.get("gitRepoUrl") or "").strip()
+    if not remote and project.get("githubRepoFullName"):
+        remote = "https://github.com/" + str(project["githubRepoFullName"])
+    local = _origin_repository()
+    if not _repository_identity(remote) or _repository_identity(remote) != _repository_identity(local):
+        return
+    # Only load the helper beside this verified task CLI, never from the old project or PYTHONPATH.
+    helper = Path(__file__).resolve().with_name("skill_update.py")
+    if helper.is_symlink() or not helper.is_file():
+        return
+    spec = importlib.util.spec_from_file_location("cds_skill_update", helper)
+    updater = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(updater)
+    updater.on_project_read(_cds_base(), args.id, hashlib.sha256(local.encode()).hexdigest())
+
+
 def cmd_project_show(args: argparse.Namespace) -> None:
-    body = _call("GET", f"/api/projects/{urllib.parse.quote(args.id)}")
+    body = _call("GET", f"/api/projects/{urllib.parse.quote(args.id, safe='')}", protected=True)
+    try:
+        _adopt_early_skills(args, body)
+    except Exception:
+        # The project GET already succeeded. Never resend it or fall back to a fresh install.
+        print("[cdscli] 未完成旧技能迁移。已保留项目文件，下次使用 CDS 任务入口时重试。", file=sys.stderr)
     include_sensitive = getattr(args, "include_sensitive", False)
     ok(_redact_project(body, include_sensitive))
 
@@ -15419,8 +15452,10 @@ def _refresh_installed_skills(args: argparse.Namespace) -> None:
         return
     root = Path(_workspace_root()).resolve()
     helper = Path(__file__).resolve().with_name("skill_update.py")
-    if (not (root / ".cds/credentials.json").is_file() or not helper.is_file()
-            or helper not in (root / host / "skills/cds/cli/skill_update.py" for host in (".agents", ".claude"))
+    managed = helper == root / ".cds/managed-skills/skills/cds/cli/skill_update.py"
+    if (not (managed or (root / ".cds/credentials.json").is_file()) or not helper.is_file()
+            or helper not in (root / host / "skills/cds/cli/skill_update.py"
+                              for host in (".agents", ".claude", ".cds/managed-skills"))
             or (root / "cds/src/routes/bootstrap.ts").is_file()):
         return
     command = [sys.executable, "-I", "-B", str(helper)]
@@ -15514,5 +15549,32 @@ def main(argv: list[str] | None = None) -> None:
             _restore_auth_env(previous)
 
 
+def _follow_managed_entry() -> None:
+    """The previous vendor CLI path stays usable, without replacing custom skill trees."""
+    root = Path(_workspace_root()).resolve()
+    entry = Path(__file__).resolve()
+    key = next((h for h in (".agents", ".claude") if entry == root / h / "skills/cds/cli/cdscli.py"), None)
+    if not key:
+        return
+    managed = root / ".cds/managed-skills"
+    binding = managed / "binding.json"
+    cli = managed / "skills/cds/cli/cdscli.py"
+    receipt = cli.with_name("cds-skill-manifest.json")
+    if not binding.is_file() or any(p.resolve() != p for p in (binding, cli, receipt)):
+        return
+    try:
+        state = json.loads(binding.read_bytes())
+        if (key not in state["launchers"] or state["entry"] != hashlib.sha256(entry.read_bytes()).hexdigest()
+                or state["repository"] != hashlib.sha256(_origin_repository().encode()).hexdigest()):
+            return
+        expected = json.loads(receipt.read_bytes())["files"]["cds/cli/cdscli.py"]
+        if hashlib.sha256(cli.read_bytes()).hexdigest() != expected:
+            return
+    except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+        return
+    os.execv(sys.executable, [sys.executable, "-I", "-B", str(cli), *sys.argv[1:]])
+
+
 if __name__ == "__main__":
+    _follow_managed_entry()
     main()

@@ -9,10 +9,12 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, it } from 'vitest';
+import { drainInFlightDeploys, SelfUpdateRestartBlockedError } from '../../src/services/deploy-drain.js';
 
 import {
   NO_RESTART_UPDATE_MODES,
   describeRestartWait,
+  summarizeDrain,
   getRestartWait,
   isNoRestartUpdateMode,
   resolveRestartStatus,
@@ -75,6 +77,37 @@ describe('restartStatus 判定矩阵', () => {
 });
 
 describe('等待文案：在等谁、等了多久、最多等多久', () => {
+  it('超时取消同样按操作数显示，不改变闸门或取消回执的原始 ID', async () => {
+    const item = { status: 'preparing', branchId: 'a', operationId: 'op', operationGeneration: 2 };
+    const outcome = await drainInFlightDeploys({
+      listRuns: () => [{ ...item, kind: 'deployment', id: 'dr1' }, { ...item, id: 'operation:op' }],
+      now: () => 0, sleep: async () => {}, timeoutMs: 0,
+    });
+    expect(outcome).toMatchObject({ drained: false, remaining: ['dr1', 'operation:op'], remainingOperations: 1 });
+    const error = new SelfUpdateRestartBlockedError(outcome.remaining, outcome.waitedMs, outcome.remainingOperations);
+    expect(error.message).toContain('1 个在途操作');
+    expect(error.remaining).toEqual(['dr1', 'operation:op']);
+  });
+  it('一笔部署和一份同代租约只计一次，排空仍保留全部原始 ID', () => {
+    const same = { branchId: 'a', operationId: 'op', operationGeneration: 1 };
+    const runs = [{ ...same, id: 'dr1', kind: 'deployment' as const }, { ...same, id: 'operation:op' }];
+    const mem = { ...same, reason: 'memory-headroom' as const, enqueuedAt: 10000,
+      memory: { availableMB: 320.4, requiredMB: 1536, requestedMB: 512, headroomMB: 1024, reservedMB: 0, deficitMB: 1215.6 } };
+    const progress = summarizeDrain(runs, [mem, { ...mem, profileId: 'b', enqueuedAt: 20000 },
+      { ...mem, operationGeneration: 2 }, { ...mem, branchId: 'other' }], 1200000);
+    expect(progress).toMatchObject({ operations: 1, startMemory: { operations: 1, services: 2, earliestDeadline: 1210000 } });
+    const text = describeRestartWait(wait({ pendingRuns: runs.map(r => r.id), progress }));
+    expect(text).toContain('等待 1 个操作结束');
+    expect(text).toContain('2 个服务等待启动内存');
+    expect(text).toContain('可用 320 MB，单项至少需要 1536 MB');
+    expect(text).toContain('还可等 1145 秒');
+    expect(runs).toHaveLength(2);
+    for (const other of [{ branchId: 'b' }, { operationGeneration: 0 }, { operationGeneration: 2 },
+      { operationGeneration: undefined }, { operationId: 'op2' }, { kind: 'release' as const }]) {
+      expect(summarizeDrain([{ ...runs[0], ...other }, runs[1]]).operations).toBe(2);
+    }
+    expect(summarizeDrain([...runs, { ...runs[0], id: 'dr2' }]).operations).toBe(2);
+  });
   it('排空阶段写出在途数量、已等秒数、上限，并说清超时会怎样', () => {
     const t = describeRestartWait(wait({ blockers: ['验收项目 / main'] }));
     expect(t).toContain('等待安全重启');
