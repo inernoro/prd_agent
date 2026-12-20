@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.22"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.23"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -5112,6 +5112,36 @@ def _design_control_state() -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def _design_default_binding(intake: dict, system_id: str, framework_id: str) -> dict:
+    """只读核对目标系统。项目采用过旧版也不代表该系统已有默认框架。"""
+    def target(key: str, identifier: str, label: str) -> dict:
+        rows = intake.get(key)
+        matches = [row for row in (rows if isinstance(rows, list) else [])
+                   if isinstance(row, dict) and row.get("id") == identifier]
+        if len(matches) != 1:
+            die(f"无法在当前项目唯一确定{label}，请核对 design intake 中的{label}编号")
+        return matches[0]
+
+    system = target("systems", system_id, "系统")
+    frame = target("frameworks", framework_id, "框架")
+    current, modules = system.get("framework"), system.get("modules")
+    latest, adopted = frame.get("latestVersion"), frame.get("adoptedVersion")
+    if (not isinstance(modules, list) or not system.get("name")
+            or any(not isinstance(row, dict) or not row.get("id") for row in modules)
+            or (current is not None and (not isinstance(current, str) or not current.strip()))
+            or type(latest) is not int or latest < 1
+            or (adopted is not None and (type(adopted) is not int or not 1 <= adopted <= latest))):
+        die("设计接入清单中的系统或版本信息不完整，请重新读取后再核对默认框架")
+    overrides = [{"id": row["id"], "framework": row["framework"]} for row in modules if row.get("framework")]
+    result = {"systemId": system_id, "frameworkId": framework_id, "currentFramework": current,
+              "latestVersion": latest, "adoptedVersion": adopted, "moduleOverrides": overrides}
+    if current is None and adopted != latest:
+        result["prompt"] = (
+            f"确认采用 v{latest} 后，要一起把 {framework_id} 设为「{system['name']}」的默认框架吗？"
+            "未单独选框架的新稿会跟随项目今后确认采用的版本，已有稿件和模块设置不变。")
+    return result
+
+
 def cmd_design_workspace(args: argparse.Namespace) -> None:
     bound = os.environ.get("CDS_PROJECT_ID", "").strip()
     project = (args.project or bound).strip()
@@ -5198,6 +5228,8 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
         intake = request("GET", "/intake")
         if intake.get("protocolVersion") != 1:
             die("CDS 设计接入协议版本不符，请检查当前安装的技能与 CDS 版本")
+        if args.check_default:
+            intake = {**intake, "defaultBinding": _design_default_binding(intake, *args.check_default)}
         ok(intake)
 
     if action in ("handoff", "delivery"):
@@ -6488,6 +6520,9 @@ def _register_design_parser(sub: Any) -> None:
             parser.add_argument("--as-user", help="由 CDS 成员在交互终端登录后执行")
             if action not in ("intake", "list", "publish", "reviewers", "scaffold", "inbox", "feedback-assignees", "control") or (routes is framework and action == "publish"):
                 parser.add_argument("id")
+            if action == "intake":
+                parser.add_argument("--check-default", nargs=2, metavar=("SYSTEM_ID", "FRAMEWORK_ID"),
+                                    help="只读核对系统默认框架，首次采用且系统未绑定时给出确认提示")
             if action == "control":
                 parser.add_argument("id", nargs="?", help="稿件编号；不填列出全部交接和各智能体最近动静")
             if action.startswith("control-"):

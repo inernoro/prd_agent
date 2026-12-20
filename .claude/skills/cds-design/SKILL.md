@@ -1,6 +1,6 @@
 ---
 name: cds-design
-description: "用于 /cds-design、个人画板、交互 Demo、前端方案探索、CDS 私有设计稿、同稿续版和框架发布。优先用个人自由画板 BRD-* 做探索，锁定实施与验收基线时使用需 design-publish 权限的 DSN-*。只收稿件链接时先只读核实，实施交给 cds-build。"
+description: "用于 /cds-design、个人画板、交互 Demo、前端方案探索、CDS 私有设计稿、同稿续版、框架发布、首次采用与系统默认绑定。优先用个人自由画板 BRD-* 做探索，锁定实施与验收基线时使用需 design-publish 权限的 DSN-*。只收稿件链接时先只读核实，实施交给 cds-build。"
 ---
 
 # CDS 设计（`/cds-design`）
@@ -59,8 +59,9 @@ description: "用于 /cds-design、个人画板、交互 Demo、前端方案探�
 
 1. 读 `design intake`，核对项目、框架编号、已采用版 `adoptedVersion` 和最新发布版 `latestVersion`。首发用稳定编号和 `expectedVersion=0`，续版沿用原编号和刚读到的最新版本。已发布同一材料时直接交接原版。
 2. 对比已采用版，写清新增、调整、移除和对使用者的影响。仅在授权范围内用 `cdscli --workspace-credential framework publish --note` 或 MCP `cds_design_framework_publish` 的 `note` 发布，按固定版回读材料、来源提交及项目。
-3. 将回执中的 `adoptionUrl`、变更摘要和影响交给用户。引导有审批权限的项目成员在「采用与绑定」点击「确认采用 vN」。待确认时可指定 `frameworkVersion` 试用，保留当前默认版。不得代点或借用成员身份。
-4. 成员确认后再次读取 `design intake`。只有目标编号的 `adoptedVersion` 与目标版一致才报告项目已采用。使用该默认框架的新稿选用新版本，旧稿保留绑定。向协作者交接项目、编号、已采用版本与固定链接，接手方出稿前重新核对。未经授权不代发消息。
+3. 交付 `adoptionUrl` 前，按[系统默认框架](../cds/reference/design-intake.md#系统默认框架)运行 `design intake --check-default <系统编号> <框架编号>`。首次采用且该系统未绑定时，把是否一起设为默认、对新旧稿的影响、变更摘要和链接放在同一条消息里。已有默认不覆盖，模块单独设置优先。
+4. 引导有审批权限的项目成员在「采用与绑定」点击「确认采用 vN」。不得代点或借用成员身份。待确认时可指定 `frameworkVersion` 试用。回读同项目、同框架的 `adoptedVersion` 匹配后，才按用户对该系统的明确授权设置默认。只确认采用不改绑定。
+5. 再读接入清单，分别交代项目采用版、系统默认、目标模块的新稿使用版本和固定链接。旧稿保留绑定。接手方出稿前重新核对。未经授权不代发消息。
 
 ## 三、设计（设计方）
 
