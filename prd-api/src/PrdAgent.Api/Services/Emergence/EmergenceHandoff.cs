@@ -154,8 +154,9 @@ public static partial class EmergenceHandoff
         void Take(string text)
         {
             if (text.Length == 0 || room <= 0) return;
-            parts.Add(text.Length > room ? text[..room] : text);
-            room -= text.Length + 2;
+            var part = EmergencePrompts.Clip(text, room, suffix: "");
+            if (part.Length > 0) parts.Add(part);
+            room -= part.Length + 2;
         }
     }
 
