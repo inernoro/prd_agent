@@ -22,7 +22,8 @@ public sealed class SpeechGenerationService(
     IHostEnvironment host,
     ILogger<SpeechGenerationService> logger,
     ITaskExecutionCoordinator? taskExecutions = null,
-    LlmGatewayDataContext? gatewayData = null)
+    LlmGatewayDataContext? gatewayData = null,
+    TimeProvider? timeProvider = null)
 {
     public const string AppKey = "mcp-speech";
     private static readonly DateTime ProcessStartedAt = DateTime.UtcNow;
@@ -265,6 +266,7 @@ public sealed class SpeechGenerationService(
 
     internal static bool WasNotSent(GatewayRawResponse response) => !response.Success && response.ErrorCode is
         "PROVIDER_RATE_LIMIT_EXHAUSTED" or "PROVIDER_CONCURRENCY_EXHAUSTED"
+        or "TASK_EXECUTION_LEASE_INVALID" or "TASK_ADMISSION_UNAVAILABLE" or "TASK_PERMIT_INVALID"
         or "TASK_CALL_BUDGET_EXHAUSTED" or "TASK_EXECUTION_NOT_ADMITTED"
         or "SPEECH_USER_REQUIRED" or "OFFERING_RESOLUTION_MISMATCH" or "LOGICAL_MODEL_RESOLUTION_MISMATCH";
 
@@ -493,6 +495,7 @@ public sealed class SpeechGenerationService(
         var metadata = await gateway.ResolveModelMetadataAsync(AppCallerRegistry.McpSpeech.Synthesize, ModelTypes.Tts, profile.ModelPoolId, ct: CancellationToken.None);
         ValidateResolution(profile, metadata);
         var run = new SpeechRun { Id = idem ?? Guid.NewGuid().ToString("N"), OwnerUserId = owner, AgentApiKeyId = keyId,
+            WaitForProviderWindow = request.WaitForProviderWindow && keyId == null && !viaMcp,
             UsageSource = viaMcp ? SpeechUsageSources.Mcp : keyId == null ? SpeechUsageSources.Console : SpeechUsageSources.OpenApi,
             TaskPermitId = TaskExecutionContext.Current?.PermitId,
             Environment = EnvironmentId, DeploymentSlug = DeploymentScope.Current, RequestFingerprint = fingerprint,
@@ -620,7 +623,7 @@ public sealed class SpeechGenerationService(
             run.ActualModel = resolution.ActualModel;
             run.ActualPlatformName = resolution.ActualPlatformName;
             run.OfferingId = resolution.OfferingId;
-            var audio = await GeneratePartsAsync(run, workerId, resolution);
+            var audio = await GeneratePartsAsync(run, workerId, resolution, taskExecutionAttempt.Lease?.LostToken ?? CancellationToken.None);
             if (audio == null) return true;
             run.Mime = SpeechCapabilityPolicy.MimeFor(run.Format);
             run.SizeBytes = audio.Length;
@@ -661,7 +664,7 @@ public sealed class SpeechGenerationService(
         return true;
     }
 
-    private async Task<byte[]?> GeneratePartsAsync(SpeechRun run, string workerId, GatewayModelResolution resolution)
+    private async Task<byte[]?> GeneratePartsAsync(SpeechRun run, string workerId, GatewayModelResolution resolution, CancellationToken leaseLost)
     {
         var parts = SpeechCapabilityPolicy.SplitText(run.Text, run.ProfileSnapshot.MaxTextChars);
         if (parts.Length is 0 or > SpeechCapabilityPolicy.MaxSegments)
@@ -687,14 +690,48 @@ public sealed class SpeechGenerationService(
             if (claim.MatchedCount != 1) return null;
             run.UpstreamStartedAt = started;
             run.SubmittedCharacters = pending;
-            var response = await gateway.SendRawWithResolutionAsync(new GatewayRawRequest
+            Task<GatewayRawResponse> SendAsync(string id) => gateway.SendRawWithResolutionAsync(new GatewayRawRequest
             {
                 AppCallerCode = AppCallerRegistry.McpSpeech.Synthesize, ModelType = ModelTypes.Tts,
                 ExpectedModel = run.ProfileSnapshot.ModelPoolId, RequiredLogicalModelPublicId = run.ProfileSnapshot.ModelPoolId,
                 RequiredOfferingId = resolution.OfferingId, RequestBody = SpeechCapabilityPolicy.BuildRequestBody(run, part), TimeoutSeconds = 180,
-                Context = SpeechContext(run, requestId, run.Id, chars, SpeechCapabilityPolicy.Hash(part)),
+                Context = SpeechContext(run, id, run.Id, chars, SpeechCapabilityPolicy.Hash(part)),
             }, resolution, CancellationToken.None);
-            if (WasNotSent(response)) run.SubmittedCharacters -= chars;
+            var response = await SendAsync(requestId);
+            // 只处理固定线路首次准入被拒的结构化回执。上游 429、未决结果和部分已发送的任务不重发。
+            if (run.WaitForProviderWindow && parts.Length == 1 && !string.IsNullOrWhiteSpace(resolution.OfferingId)
+                && response is { Success: false, StatusCode: 429, ErrorCode: "PROVIDER_RATE_LIMIT_EXHAUSTED" }
+                && !string.IsNullOrWhiteSpace(response.LogId))
+            {
+                run.UpstreamStartedAt = null;
+                run.SubmittedCharacters = 0;
+                var owned = Builders<SpeechRun>.Filter.Where(x => x.Id == run.Id && x.WorkerId == workerId
+                    && x.Status == SpeechRunStatus.Generating && x.LeaseUntil > DateTime.UtcNow);
+                var waiting = await db.SpeechRuns.UpdateOneAsync(owned, Builders<SpeechRun>.Update
+                    .Set(x => x.Stage, "正在等待下一分钟的配音额度").Set(x => x.SubmittedCharacters, 0)
+                    .Set(x => x.RateLimitLogId, response.LogId).Set(x => x.UpstreamStartedAt, null)
+                    .Set(x => x.UpdatedAt, DateTime.UtcNow));
+                if (waiting.MatchedCount != 1) return null;
+                var now = (timeProvider ?? TimeProvider.System).GetUtcNow();
+                var delay = 60_000 - now.Second * 1000 - now.Millisecond + Random.Shared.Next(500, 1_501);
+                await Task.Delay(delay, leaseLost);
+                leaseLost.ThrowIfCancellationRequested();
+                var resumedAt = DateTime.UtcNow;
+                var resumed = await db.SpeechRuns.UpdateOneAsync(owned, Builders<SpeechRun>.Update
+                    .Set(x => x.Stage, stage).Set(x => x.SubmittedCharacters, pending)
+                    .Set(x => x.UpstreamStartedAt, resumedAt).Set(x => x.UpdatedAt, resumedAt));
+                if (resumed.MatchedCount != 1) return null;
+                leaseLost.ThrowIfCancellationRequested();
+                run.UpstreamStartedAt = resumedAt;
+                run.SubmittedCharacters = pending;
+                // 网关已经记录首次拒绝；保留业务 RunId，以独立的幂等请求号再走一次准入。
+                response = await SendAsync(SpeechCapabilityPolicy.Hash($"{run.Id}:speech:next-window")[..32]);
+            }
+            if (WasNotSent(response))
+            {
+                run.SubmittedCharacters -= chars;
+                if (run.SubmittedCharacters == 0) run.UpstreamStartedAt = null;
+            }
             var mode = GatewayCostCalculator.BillingMode(response.Resolution ?? resolution);
             run.Segments.Add(new(chars, response.LogId, mode, ReadUsage(response.Content)));
             run.LogId ??= response.LogId;
@@ -708,14 +745,19 @@ public sealed class SpeechGenerationService(
             var saved = await db.SpeechRuns.UpdateOneAsync(x => x.Id == run.Id && x.WorkerId == workerId,
                 Builders<SpeechRun>.Update.Set(x => x.LogId, run.LogId).Set(x => x.BillingMode, run.BillingMode)
                     .Set(x => x.ProviderUsage, run.ProviderUsage).Set(x => x.Segments, run.Segments)
-                    .Set(x => x.SubmittedCharacters, run.SubmittedCharacters));
+                    .Set(x => x.SubmittedCharacters, run.SubmittedCharacters)
+                    .Set(x => x.UpstreamStartedAt, run.UpstreamStartedAt));
             if (saved.MatchedCount != 1) return null;
             if (!response.Success)
             {
-                var uncertain = !WasNotSent(response) && response.StatusCode is 0 or 408 or 499 or 502 or 503 or 504;
+                var uncertain = !WasNotSent(response) && (response.StatusCode is 0 or 408 or 499 or 502 or 503 or 504
+                    || response.ErrorCode is "GATEWAY_HTTP_ERROR" or "UPSTREAM_OUTCOME_UNKNOWN"
+                        or "GATEWAY_REQUEST_CANCELLED" or "GATEWAY_OUTCOME_UNKNOWN" or "GATEWAY_REQUEST_IN_PROGRESS");
                 await FinishAsync(run, uncertain ? SpeechRunStatus.Unknown : SpeechRunStatus.Failed,
                     uncertain ? "UPSTREAM_RESULT_UNKNOWN" : response.ErrorCode ?? "SPEECH_GENERATION_FAILED",
                     uncertain ? "上游结果尚不能确认，系统未自动重复生成。请凭任务标识联系管理员核查。"
+                        : response.ErrorCode == "PROVIDER_RATE_LIMIT_EXHAUSTED"
+                            ? "已达到每分钟的配音额度。已完成的分段会保留，请稍后再试当前段。"
                         : response.ErrorCode == "TTS_RESOURCE_NOT_GRANTED"
                             ? "语音服务账户未获授权，暂时无法生成。请联系管理员在模型网关检查音色与资源授权，恢复后重试。"
                         : "上游未完成语音生成，请联系管理员按任务标识检查网关日志。", refund: false);

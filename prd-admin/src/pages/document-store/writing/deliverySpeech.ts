@@ -50,10 +50,16 @@ function waitForPoll(ms: number, signal: AbortSignal) {
 // 只重查已经受理的编号。任何查询错误都不能在此创建新的计费请求。
 export async function waitForDeliveryVoice(id: string, voice: SpeechRun | undefined, position: string,
   signal: AbortSignal, show: (text: string) => void) {
-  const deadline = Date.now() + 180_000;
+  let deadline = Date.now() + 180_000;
+  let windowObserved = false;
   let failures = 0;
   while (!signal.aborted) {
     if (voice && ['completed', 'failed', 'unknown', 'cancelled'].includes(voice.status)) return voice;
+    if (!windowObserved && voice?.status === 'generating' && voice.stage === '正在等待下一分钟的配音额度') {
+      // 原有合成时间之外只多留一个分钟窗口及轮询余量，反复查询不能无限延长。
+      deadline += 65_000;
+      windowObserved = true;
+    }
     const delay = failures ? retryDelays[failures - 1] : voice ? 2500 : 0;
     if (delay) await waitForPoll(Math.min(delay, Math.max(0, deadline - Date.now())), signal);
     if (signal.aborted) return;
@@ -71,7 +77,7 @@ export async function waitForDeliveryVoice(id: string, voice: SpeechRun | undefi
     }
     if (response.data?.id !== id) throw new Error(`${position} · 配音任务编号不一致，已暂停合成`);
     failures = 0;
-    show(`正在配音 · ${position}`);
     voice = response.data;
+    show(`${voice.status === 'generating' && voice.stage ? voice.stage : '正在配音'} · ${position}`);
   }
 }

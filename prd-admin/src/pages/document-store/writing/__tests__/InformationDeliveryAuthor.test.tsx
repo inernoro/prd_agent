@@ -732,6 +732,30 @@ async function fourthVoicePending() {
 
 afterEach(() => { vi.useRealTimers(); });
 
+it('分钟限额等待仍显示正在处理的同一段，刷新不重发，恢复后合成一次', async () => {
+  const waiting = voice('4', 'generating');
+  waiting.data.stage = '正在等待下一分钟的配音额度';
+  vi.mocked(getSpeechRun).mockImplementation(async id => id === '4' ? waiting : voice(id));
+  await fourthVoicePending();
+  await tick(2500);
+  expect(container.textContent).toContain('第 4 / 5 章');
+  expect(container.textContent).toContain(waiting.data.stage);
+  expect(container.textContent).not.toContain('重新配音');
+  expect(generateSpeech).toHaveBeenCalledTimes(4);
+  expect(vi.mocked(generateSpeech).mock.calls[3][0]).toMatchObject({ waitForProviderWindow: true });
+  await act(async () => root.render(null));
+  await renderTask('Done');
+  await tick(190_000);
+  expect(generateSpeech).toHaveBeenCalledTimes(4);
+  expect(container.textContent).toContain(waiting.data.stage);
+  expect(assembleInformationDeliveryMedia).not.toHaveBeenCalled();
+  vi.mocked(getSpeechRun).mockResolvedValue(voice('4'));
+  await tick(2500);
+  expect(generateSpeech).toHaveBeenCalledTimes(5);
+  expect(assembleInformationDeliveryMedia).toHaveBeenCalledTimes(1);
+  expect(assembleInformationDeliveryMedia).toHaveBeenCalledWith('a', 'original', ['1', '2', '3', '4', '5']);
+});
+
 it('配音进度短时 503 时提示原章节并查询同一段，已完成的三段不重做', async () => {
   vi.mocked(getSpeechRun).mockResolvedValueOnce(noProgress('SERVER_UNAVAILABLE')).mockResolvedValueOnce(voice('4'));
   await fourthVoicePending();

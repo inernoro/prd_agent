@@ -798,6 +798,7 @@ function PrepareDeliveryMedia({ storeId, runId, resultHash, onReady }: {
               progress.write(clientRequestId, 'awaiting-receipt');
               setRetryPart(resume);
               const started = await generateSpeech({
+                waitForProviderWindow: true,
                 text, title: chapter.title, format: 'mp3', profileId: profile.id, profileRevision: profile.revision, clientRequestId,
               });
               if (!active) return;

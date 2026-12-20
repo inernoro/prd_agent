@@ -96,6 +96,7 @@ export interface SpeechPreset extends SpeechPresetInput {
 
 export interface SpeechRunInput {
   text: string;
+  waitForProviderWindow?: boolean;
   title?: string;
   profileId?: string;
   profileRevision?: number;

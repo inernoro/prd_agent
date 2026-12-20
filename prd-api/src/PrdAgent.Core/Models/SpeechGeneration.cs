@@ -87,6 +87,7 @@ public class SpeechOptions
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed class SpeechCreateRequest : SpeechOptions
 {
+    public bool WaitForProviderWindow { get; set; }
     public string Text { get; set; } = string.Empty;
     public string? Title { get; set; }
     public string? PresetId { get; set; }
@@ -140,6 +141,8 @@ public static class SpeechUsageSources
 [AppOwnership("mcp-speech", "基础语音", IsPrimary = true)]
 public sealed class SpeechRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
 {
+    [JsonIgnore] public bool WaitForProviderWindow { get; set; }
+    [JsonIgnore] public string? RateLimitLogId { get; set; }
     [JsonIgnore] public string? TaskPermitId { get; set; }
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     [JsonIgnore] public string OwnerUserId { get; set; } = string.Empty;

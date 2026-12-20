@@ -83,9 +83,9 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
         Environment.SetEnvironmentVariable("CDS_PROJECT_ID", previousProject);
     }
 
-    private SpeechGenerationService Service(IHostEnvironment environment, IAssetStorage? assetStorage = null) => new(db, gateway.Object,
+    private SpeechGenerationService Service(IHostEnvironment environment, IAssetStorage? assetStorage = null, TimeProvider? time = null) => new(db, gateway.Object,
         new LLMRequestContextAccessor(), protection, assetStorage ?? storage, new SpeechQuotaService(db), environment,
-        NullLogger<SpeechGenerationService>.Instance);
+        NullLogger<SpeechGenerationService>.Instance, timeProvider: time);
 
     private static GatewayModelResolution Resolution(string protocol, string offering = "pinned-offering", string model = "future-supplier-model",
         decimal? pricePerCall = null, decimal? inputPrice = null) => new()
@@ -268,6 +268,81 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
         var joined = await SpeechAudioMedia.JoinAsync([clip, clip, clip], "flac");
         var samples = System.Buffers.Binary.BinaryPrimitives.ReadUInt64BigEndian(joined.AsSpan(18, 8)) & 0xFFFFFFFFFUL;
         Assert.Equal(7200UL, samples);
+    }
+
+    private sealed class NearNextMinute : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(2026, 7, 24, 8, 30, 59, 900, TimeSpan.Zero);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task DeliveryWaitKeepsOneRunAndRechecksOnlyTheRefusedWindow(bool allowWaiting, bool stillBusy)
+    {
+        var profile = await ConfigureAsync();
+        var settings = await service.GetSettingsAsync();
+        var input = new SpeechCreateRequest { Text = "两份原文", WaitForProviderWindow = allowWaiting, ClientRequestId = "lesson-segment" };
+        var (run, _) = await service.CreateAsync("owner", null, input);
+        gateway.Setup(x => x.SendRawWithResolutionAsync(It.IsAny<GatewayRawRequest>(), It.IsAny<GatewayModelResolution>(), It.IsAny<CancellationToken>()))
+            .Callback<GatewayRawRequest, GatewayModelResolution, CancellationToken>((request, _, _) => sent.Add(request))
+            .ReturnsAsync(() => sent.Count == 1 || stillBusy
+                ? new GatewayRawResponse { Success = false, StatusCode = 429, ErrorCode = "PROVIDER_RATE_LIMIT_EXHAUSTED", LogId = $"window-{sent.Count}" }
+                : upstream);
+        var running = Service(host, time: new NearNextMinute()).ProcessNextAsync("worker");
+        if (allowWaiting)
+        {
+            var saved = await service.GetRunAsync("owner", run.Id);
+            for (var n = 0; n < 120 && !saved!.Stage.Contains("下一分钟") && !running.IsCompleted; n++)
+            {
+                await Task.Delay(10);
+                saved = await service.GetRunAsync("owner", run.Id);
+            }
+            Assert.Contains("下一分钟", saved!.Stage);
+            Assert.Null(saved.UpstreamStartedAt);
+            Assert.Equal(0, saved.SubmittedCharacters);
+            Assert.False(await service.ProcessNextAsync("other-worker"));
+        }
+        Assert.True(await running);
+        var (replay, duplicate) = await service.CreateAsync("owner", null, input);
+        Assert.True(duplicate);
+        Assert.Equal(run.Id, replay.Id);
+        var success = allowWaiting && !stillBusy;
+        Assert.Equal(success ? SpeechRunStatus.Completed : SpeechRunStatus.Failed, replay.Status);
+        Assert.Equal(allowWaiting ? 2 : 1, sent.Count);
+        Assert.Equal(sent.Count, sent.Select(s => s.Context!.RequestId).Distinct().Count());
+        Assert.All(sent, s => { Assert.Equal(run.Id, s.Context!.RunId); Assert.Equal(run.OfferingId, s.RequiredOfferingId); });
+        Assert.Equal(allowWaiting ? "window-1" : null, replay.RateLimitLogId);
+        Assert.Single(replay.Segments);
+        Assert.Equal(success ? run.CharacterCount : 0, (await service.GetQuotasAsync(settings, "owner"))[profile.Id].Used);
+    }
+
+    [Theory]
+    [InlineData("TASK_EXECUTION_LEASE_INVALID", 403, SpeechRunStatus.Failed, 0)]
+    [InlineData("TASK_PERMIT_INVALID", 403, SpeechRunStatus.Failed, 0)]
+    [InlineData("TASK_ADMISSION_UNAVAILABLE", 503, SpeechRunStatus.Failed, 0)]
+    [InlineData("GATEWAY_HTTP_ERROR", 500, SpeechRunStatus.Unknown, 4)]
+    [InlineData("UPSTREAM_OUTCOME_UNKNOWN", 500, SpeechRunStatus.Unknown, 4)]
+    [InlineData("GATEWAY_OUTCOME_UNKNOWN", 409, SpeechRunStatus.Unknown, 4)]
+    [InlineData("GATEWAY_REQUEST_CANCELLED", 409, SpeechRunStatus.Unknown, 4)]
+    [InlineData("GATEWAY_REQUEST_IN_PROGRESS", 409, SpeechRunStatus.Unknown, 4)]
+    [InlineData("PROVIDER_RATE_LIMIT_EXHAUSTED", 429, SpeechRunStatus.Failed, 0)]
+    [InlineData("LLM_ERROR", 429, SpeechRunStatus.Failed, 4)]
+    [InlineData("GATEWAY_ERROR", 503, SpeechRunStatus.Unknown, 4)]
+    public async Task UnsentWaitAndUncertainTransportHaveDifferentCharges(string code, int statusCode, string status, int used)
+    {
+        var profile = await ConfigureAsync();
+        var settings = await service.GetSettingsAsync();
+        upstream = new GatewayRawResponse { Success = false, StatusCode = statusCode, ErrorCode = code };
+        var (run, _) = await service.CreateAsync("owner", null, new() { Text = "两份原文", WaitForProviderWindow = true });
+        Assert.True(await service.ProcessNextAsync("worker"));
+        var result = await service.GetRunAsync("owner", run.Id);
+        Assert.Equal(status, result!.Status);
+        Assert.Single(sent);
+        Assert.Equal(used, result.SubmittedCharacters);
+        Assert.Equal(used == 0, result.UpstreamStartedAt == null);
+        Assert.Equal(used, (await service.GetQuotasAsync(settings, "owner"))[profile.Id].Used);
     }
 
     [Theory]
