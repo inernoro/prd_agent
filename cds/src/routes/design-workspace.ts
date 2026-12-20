@@ -190,6 +190,14 @@ export function createDesignWorkspaceRouter(deps: {
         await boardService.renameGroupAcrossBoards(projectId, actor, fromGrp, toGrp);
       } else if (req.body?.type === 'folder.dissolve' && typeof dissGrp === 'string') {
         await boardService.renameGroupAcrossBoards(projectId, actor, dissGrp, null);
+      } else if (
+        req.body?.type === 'team.rename' &&
+        typeof req.body?.teamId === 'string' &&
+        typeof req.body?.label === 'string'
+      ) {
+        await boardService.renameOrClearTeamAcrossBoards(projectId, actor, req.body.teamId, req.body.label);
+      } else if (req.body?.type === 'team.delete' && typeof req.body?.teamId === 'string') {
+        await boardService.renameOrClearTeamAcrossBoards(projectId, actor, req.body.teamId, null);
       }
       res.status(info.reused ? 200 : 201).json(info);
     }));
