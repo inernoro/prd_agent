@@ -255,7 +255,18 @@ export function createDesignWorkspaceRouter(deps: {
     }));
   router.get(`${route}/boards/:boardId`, authorized, handle(async (req, res, projectId, actor) => {
     const board = await boardService.get(projectId, actor, req.params.boardId, undefined, req.query.version);
-    res.json({ projectId, board });
+    res.json({
+      projectId,
+      board,
+      actor: {
+        actorId: actor.id,
+        actorLabel: actor.label,
+        ...(actor.ownerUserId ? { ownerUserId: actor.ownerUserId } : {}),
+        human: actor.kind === 'human',
+        steward: Boolean(actor.steward),
+        write: actor.permissions.includes('write'),
+      },
+    });
   }));
   router.get(`${route}/boards/:boardId/versions`, authorized, handle(async (req, res, projectId, actor) => {
     res.json(await boardService.listVersions(projectId, actor, req.params.boardId));

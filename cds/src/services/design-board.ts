@@ -1017,12 +1017,13 @@ export class DesignBoardService {
 
   private async load(projectId: string): Promise<BoardProjectState> {
     const { canonicalId, siblingIds } = this.jointGroupOf(projectId);
-    const primary = await this.loadSingleStore(canonicalId);
+    let primary = await this.loadSingleStore(canonicalId);
     if (!siblingIds.length) return primary;
     const mergedBoards = new Map(primary.boards);
     const mergedLocations = new Map(primary.boardCommitLocations);
     const mergedRequests = new Map(primary.requests);
     const deleted = primary.deletedBoardIds ?? new Set<string>();
+    const pendingCanonicalBackfills: Array<{ sibId: string; board: DesignBoardEntry }> = [];
     for (const sibId of siblingIds) {
       const sibState = await this.loadSingleStore(sibId);
       for (const [reqKey, reqVal] of sibState.requests) {
@@ -1032,9 +1033,59 @@ export class DesignBoardService {
         if (deleted.has(bid)) continue;
         const cur = mergedBoards.get(bid);
         if (!cur || sibBoard.updatedAt > cur.updatedAt) {
-          mergedBoards.set(bid, sibBoard);
+          const hydratedSibBoard: DesignBoardEntry = sibBoard.versions?.some(v => !v.storeProjectId)
+            ? {
+                ...sibBoard,
+                versions: sibBoard.versions.map(v =>
+                  v.storeProjectId ? v : { ...v, storeProjectId: sibId },
+                ),
+              }
+            : sibBoard;
+          mergedBoards.set(bid, hydratedSibBoard);
           const sibLoc = sibState.boardCommitLocations?.get(bid);
           if (sibLoc) mergedLocations.set(bid, sibLoc);
+          const primaryBoard = primary.boards.get(bid);
+          if (!primaryBoard || sibBoard.updatedAt > primaryBoard.updatedAt) {
+            pendingCanonicalBackfills.push({ sibId, board: hydratedSibBoard });
+          }
+        }
+      }
+    }
+    if (pendingCanonicalBackfills.length > 0 && canonicalId.startsWith('repo:')) {
+      let nextRev = primary.revision;
+      let appendedAny = false;
+      for (const item of pendingCanonicalBackfills) {
+        const migKey = `slot-migrate:${item.sibId}:${item.board.id}:${item.board.revision ?? 1}:${item.board.updatedAt}`;
+        if (primary.requests.has(migKey)) continue;
+        const migCommit: DesignBoardCommit = {
+          projectId: canonicalId,
+          revision: nextRev + 1,
+          request: {
+            key: migKey,
+            fingerprint: fingerprintPayload({ sibId: item.sibId, boardId: item.board.id, rev: item.board.revision ?? 1 }),
+            result: {
+              type: 'board.slot-migrate',
+              boardId: item.board.id,
+              frameCount: item.board.frames.length,
+            },
+          },
+          board: structuredClone(item.board),
+        };
+        if (await this.store.append(migCommit)) {
+          nextRev += 1;
+          appendedAny = true;
+        } else {
+          primary = await this.loadSingleStore(canonicalId);
+          nextRev = primary.revision;
+        }
+      }
+      if (appendedAny) {
+        primary = await this.loadSingleStore(canonicalId);
+        for (const [bid, pLoc] of primary.boardCommitLocations ?? []) {
+          mergedLocations.set(bid, pLoc);
+        }
+        for (const [rk, rv] of primary.requests) {
+          mergedRequests.set(rk, rv);
         }
       }
     }
@@ -3534,9 +3585,10 @@ export class DesignBoardService {
     const current = state.boards.get(boardId);
     if (!current) return missing();
     const { canonicalId, siblingIds } = this.jointGroupOf(projectId);
+    const handoffStores = [...new Set([current.projectId, canonicalId, ...siblingIds].filter(Boolean))];
     let commit: DesignBoardCommit | undefined;
     let matchedStorePid = canonicalId;
-    for (const storePid of [canonicalId, ...siblingIds]) {
+    for (const storePid of handoffStores) {
       let candidate: DesignBoardCommit | undefined;
       if (this.store.forEachRevision) {
         await this.store.forEachRevision(storePid, revision - 1, revision, row => { candidate = row; });

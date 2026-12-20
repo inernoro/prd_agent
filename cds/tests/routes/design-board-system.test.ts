@@ -13,6 +13,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDesignWorkspaceRouter, normalizedDesignPath } from '../../src/routes/design-workspace.js';
+import { createHumanProjectAccessMiddleware } from '../../src/middleware/human-project-access.js';
 import {
   designProjectKeyOwnerUserId,
   resolveJointBoardProjectIds,
@@ -1254,6 +1255,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     for (const [method, reqPath] of [
       ['GET', `/api/projects/${projectId}/design/boards`],
       ['POST', `/api/projects/${projectId}/design/boards`],
+      ['POST', `/api/projects/${projectId}/design/boards/map-import`],
       ['PUT', `/api/projects/${projectId}/design/boards/${boardId}`],
       ['POST', `/api/projects/${projectId}/design/boards/${boardId}/frames`],
       ['PUT', `/api/projects/${projectId}/design/boards/${boardId}/frames`],
@@ -1290,6 +1292,64 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         mockState,
       ),
     ).toBe(false);
+
+    // Scoped human members (granted either target project OR same-repo joint project) pass createHumanProjectAccessMiddleware on /design/boards* & /boards-mcp, while cross-project formal /design/packages and unrelated projects are blocked
+    const scopedHumanState = {
+      getProject: (id: string) =>
+        [
+          { id: projectId, kind: 'git', githubRepoFullName: 'inernoro/prd_agent' },
+          { id: jointSiblingId, kind: 'git', gitRepoUrl: 'https://github.com/inernoro/prd_agent.git' },
+          { id: 'other-unrelated-repo', kind: 'git', githubRepoFullName: 'other/unrelated' },
+        ].find(p => p.id === id),
+      getProjects: () => [
+        { id: projectId, kind: 'git', githubRepoFullName: 'inernoro/prd_agent' },
+        { id: jointSiblingId, kind: 'git', gitRepoUrl: 'https://github.com/inernoro/prd_agent.git' },
+        { id: 'other-unrelated-repo', kind: 'git', githubRepoFullName: 'other/unrelated' },
+      ],
+      getHumanAccessRecoveries: () => ({}),
+      getPrincipal: () => ({ id: 'human:u-joint', status: 'active' }),
+      getProjectGrants: () => [{ principalId: 'human:u-joint', projectId: jointSiblingId }],
+    } as never;
+    const humanAccessMw = createHumanProjectAccessMiddleware(scopedHumanState);
+    const runScopedMw = (method: string, reqPath: string, reqBody: Record<string, unknown> = {}) => {
+      let calledNext = false;
+      let statusSent = 200;
+      humanAccessMw(
+        {
+          method,
+          path: reqPath,
+          query: {},
+          body: reqBody,
+          cdsSession: { id: 'sess-joint' },
+          cdsUser: { id: 'u-joint', username: 'joint_member', status: 'active', isSystemOwner: false },
+        } as never,
+        {
+          locals: {},
+          status(c: number) {
+            statusSent = c;
+            return this;
+          },
+          json() {
+            return this;
+          },
+          write() {
+            return true;
+          },
+          end() {},
+        } as never,
+        () => {
+          calledNext = true;
+        },
+      );
+      return { calledNext, statusSent };
+    };
+    expect(runScopedMw('GET', `/api/projects/${projectId}/design/boards`).calledNext).toBe(true);
+    expect(runScopedMw('PUT', `/api/projects/${projectId}/design/boards/${boardId}`, { projectId }).calledNext).toBe(true);
+    expect(runScopedMw('PUT', `/api/projects/${projectId}/design/boards/${boardId}/frames`).calledNext).toBe(true);
+    expect(runScopedMw('DELETE', `/api/projects/${projectId}/design/boards/${boardId}/frames/1a`).calledNext).toBe(true);
+    expect(runScopedMw('POST', `/api/projects/${projectId}/design/boards-mcp`).calledNext).toBe(true);
+    expect(runScopedMw('POST', `/api/projects/${projectId}/design/packages`).calledNext).toBe(false);
+    expect(runScopedMw('GET', `/api/projects/other-unrelated-repo/design/boards`).calledNext).toBe(false);
     expect(
       projectKeyAllowsRequest(
         { method: 'POST', path: `/api/projects/${projectId}/design/packages`, query: {} } as never,
@@ -3400,6 +3460,12 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         designKey: 'design-board/legacy-v1',
         title: '遗留拍板转需求',
       });
+      const legacyUneditedBoard = await legacyPrePoolSvc.create('map-joint-proj', regularMember, {
+        id: 'BRD-UNEDIT01',
+        title: '从未二次编辑的历史兄弟槽位画板',
+        tagVersion: 'V1 原封未动',
+        frames: [{ code: '01-unedit', title: '未编辑首屏', html: '<main>UNEDITED_V1</main>' }],
+      });
       const legacyDeleteTarget = await legacyPrePoolSvc.create('cds-joint-proj', regularMember, {
         id: 'BRD-TOMBST01',
         title: '待跨槽位删除且冷启动不复活画板',
@@ -3441,32 +3507,36 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         title: '联合项目共享画板（只占一份存储）',
         frames: [{ code: '01-home', order: 1, title: '联合首页', html: '<main>JOINT</main>' }],
       });
-      // Storage deduplication: new commits write ONLY to canonical 'repo:inernoro/prd_agent'
-      expect((await jointMemStore.read('repo:inernoro/prd_agent', 0)).length).toBe(1);
+      // Storage deduplication + lazy canonical backfill: legacy boards are backfilled into canonical 'repo:inernoro/prd_agent', zero duplicate commits under 'prd-agent-main'!
+      expect((await jointMemStore.read('repo:inernoro/prd_agent', 0)).length).toBeGreaterThanOrEqual(4);
       expect((await jointMemStore.read('prd-agent-main', 0)).length).toBe(0);
 
-      // Edit legacySiblingCreated via 'prd-agent-main' (writes commit #2 in 'repo:inernoro/prd_agent' with board.revision = 3)
+      // Edit legacySiblingCreated via 'prd-agent-main'
       await jointBoardService.upsertFrame('prd-agent-main', adminSteward, legacySiblingCreated.board.id, {
         code: '02-canonical-added',
         title: '主槽位新增屏',
         html: '<main>CANONICAL_NEW</main>',
       });
-      // Reading V1 of BRD-LEGACY01 still finds the exact 1-frame V1 snapshot from 'map-joint-proj', and handoff revision 2 still resolves even though canonical revision is also 2!
+      // Reading V1 of BRD-LEGACY01 still finds the exact 1-frame V1 snapshot from 'map-joint-proj', and handoff revision 2 still resolves!
       const legacyV1Snap = await jointBoardService.get('cds-joint-proj', inernoroSteward, 'BRD-LEGACY01', undefined, 1);
       expect(legacyV1Snap.frames.map(f => f.code)).toEqual(['01-legacy']);
       const legacyHandoff = await jointBoardService.handoffSnapshot('prd-agent-main', adminSteward, 'BRD-LEGACY01', 2);
       expect(legacyHandoff.frame.code).toBe('01-legacy');
 
-      // Delete legacy sibling board BRD-TOMBST01, then simulate cold server restart AND removal of 'prd-agent-main':
+      // Delete legacy sibling board BRD-TOMBST01, then simulate cold server restart AND removal of BOTH 'prd-agent-main' AND 'map-joint-proj' (where BRD-UNEDIT01 lived without ever being manually edited!):
       // 1) deleted board stays deleted (no resurrection from 'cds-joint-proj'!)
-      // 2) canonical 'repo:inernoro/prd_agent' boards remain 100% intact even after 'prd-agent-main' is removed!
+      // 2) even unedited BRD-UNEDIT01 + its V1 snapshot + BRD-LEGACY01 handoff remain 100% intact after 'map-joint-proj' is deleted!
       await jointBoardService.remove('prd-agent-main', adminSteward, legacyDeleteTarget.board.id);
-      activeJointProjects = activeJointProjects.filter(p => p.id !== 'prd-agent-main');
+      activeJointProjects = activeJointProjects.filter(p => p.id !== 'prd-agent-main' && p.id !== 'map-joint-proj');
       const coldRestartedJointService = new DesignBoardService(coldReadCurrentStore, {
         resolveJointProjectIds: pid => resolveJointBoardStorageSlots(dynamicJointState, pid),
       });
       const survivingIds = (await coldRestartedJointService.list('cds-joint-proj', inernoroSteward)).map(b => b.id).sort();
-      expect(survivingIds).toEqual(['BRD-LEGACY01', createdFromMapJoint.board.id].sort());
+      expect(survivingIds).toEqual(['BRD-LEGACY01', legacyUneditedBoard.board.id, createdFromMapJoint.board.id].sort());
+      const survivingUneditedV1 = await coldRestartedJointService.get('cds-joint-proj', inernoroSteward, legacyUneditedBoard.board.id, undefined, 1);
+      expect(survivingUneditedV1.frames.map(f => f.code)).toEqual(['01-unedit']);
+      const survivingHandoffAfterProjectDelete = await coldRestartedJointService.handoffSnapshot('cds-joint-proj', adminSteward, 'BRD-LEGACY01', 2);
+      expect(survivingHandoffAfterProjectDelete.frame.code).toBe('01-legacy');
       expect(await coldRestartedJointService.list('isolated-other-repo', adminSteward)).toEqual([]);
 
       // Ownerless agent board inside a renamed folder stays ownerless

@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.30"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.31"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -6071,11 +6071,15 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
 def _infer_board_frame_dimensions(
     fname: str, content: str, explicit_w: int | None, explicit_h: int | None
 ) -> tuple[int, int]:
+    stripped_no_media = re.sub(r"@media[^{]*\{(?:[^{}]|\{[^{}]*\})*\}", "", content, flags=re.I | re.S)
     is_mobile = bool(
-        re.search(r"(?:^|[-_. ])(mobile|phone|ios|android|miniapp|h5|375x|390x)(?:$|[-_. ])", fname, flags=re.I)
-        or (
-            re.search(r"(?:max-width|width)\s*:\s*(?:375|390|414|430)px", content, flags=re.I)
-            and not re.search(r"min-width\s*:\s*(?:1024|1200|1280)px", content, flags=re.I)
+        re.search(r"(?:^|[-_. ])(mobile|phone|ios|android|miniapp|h5|375x812|390x844)(?:$|[-_. ])", fname, flags=re.I)
+        or re.search(r'data-viewport\s*=\s*["\']mobile["\']|<meta[^>]+name=["\']cds-viewport["\'][^>]+content=["\']mobile["\']', content, flags=re.I)
+        or re.search(r"<body[^>]*style=[\"'][^\"']*\b(?:max-)?width\s*:\s*(?:375|390|414|430)px\b", content, flags=re.I)
+        or re.search(
+            r"(?:^|[}\s])(?:html|body|\.mobile[-_a-z0-9]*|\.phone[-_a-z0-9]*)\s*\{[^}]*\b(?:max-)?width\s*:\s*(?:375|390|414|430)px\b",
+            stripped_no_media,
+            flags=re.I,
         )
     )
     default_w, default_h = (390, 844) if is_mobile else (1280, 800)

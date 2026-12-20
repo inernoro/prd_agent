@@ -2100,6 +2100,7 @@ export function projectKeyAllowsRequest(
     normDesignPath && (
       normDesignPath === `${designRouteBase}/boards-mcp`
       || normDesignPath === `${designRouteBase}/boards`
+      || normDesignPath === `${designRouteBase}/boards/map-import`
       || normDesignPath === `${designRouteBase}/boards/:boardId`
       || normDesignPath === `${designRouteBase}/boards/:boardId/export`
       || normDesignPath === `${designRouteBase}/boards/:boardId/frames`
@@ -2192,7 +2193,7 @@ export function projectKeyAllowsRequest(
     if (isBoardRoute && (Boolean(key.designAccess) || Boolean(key.planningAccess) || hasProjectAccess || legacy)) {
       return (read && (path === `${route}/boards` || path === `${route}/boards/:boardId`
           || path === `${route}/boards/:boardId/export` || path === `${route}/boards/:boardId/versions`))
-        || (method === 'POST' && (path === `${route}/boards-mcp` || path === `${route}/boards`
+        || (method === 'POST' && (path === `${route}/boards-mcp` || path === `${route}/boards` || path === `${route}/boards/map-import`
           || path === `${route}/boards/:boardId/frames` || path === `${route}/boards/:boardId/frames/:frameId/decide`
           || path === `${route}/boards/:boardId/versions` || path === `${route}/boards/:boardId/versions/:version/rollback`
           || path === `${route}/boards/:boardId/shares`))

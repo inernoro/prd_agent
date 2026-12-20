@@ -2,6 +2,7 @@ import type { Request, Response, NextFunction } from 'express';
 import type { StateService } from '../services/state.js';
 import { ACCOUNT_NOTIFICATION_SCOPE } from '../services/key-notification-routing.js';
 import { canHumanAccessProject, isScopedHuman, humanPrincipalId, isHumanProjectGrantUpdatePending, logPayloadForHumanView, memberDeviceScope } from '../services/human-project-access.js';
+import { resolveJointBoardProjectIds } from '../services/engineering-planning-access.js';
 import { trustedClusterIdentity } from '../services/cluster-identity-context.js';
 
 /** Members enter only project-scoped product routes. Unknown/system routes fail closed. */
@@ -74,9 +75,24 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
         return write(chunk as string, encoding as BufferEncoding, callback as (error: Error | null | undefined) => void);
       }) as Response['write'];
     };
+    const isDesignBoardSubpath =
+      kind?.toLowerCase() === 'projects' &&
+      Boolean(id) &&
+      action?.toLowerCase() === 'design' &&
+      /^(boards|boards-mcp)$/i.test(segments[3] ?? '');
+    const checkBoardOrJointProject = (value: unknown): boolean => {
+      if (checkProject(value)) return true;
+      if (quarantine || device || typeof value !== 'string' || !value) return false;
+      const target = state.getProject(value);
+      if (!target || target.mirror) return false;
+      return resolveJointBoardProjectIds(state, target.id).some(pid => checkProject(pid));
+    };
     // Every explicit source/destination must be authorized, including body/query overrides.
     for (const value of [req.query.project, req.query.projectId, req.body?.projectId, req.body?.sourceProjectId, req.body?.targetProjectId]) {
-      if (value !== undefined && !checkProject(value)) { deny(); return; }
+      if (value !== undefined && !(isDesignBoardSubpath ? checkBoardOrJointProject(value) : checkProject(value))) {
+        deny();
+        return;
+      }
     }
     for (const value of [req.body?.sourceBranchId, req.body?.targetBranchId]) {
       if (value === undefined) continue;
@@ -130,6 +146,21 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
       }
       if (action?.toLowerCase() === 'design') {
         const tail = segments.slice(3);
+        const isBoardTail =
+          (method === 'POST' && tail.length === 1 && /^boards-mcp$/i.test(tail[0]))
+          || (tail.length >= 1 && /^boards$/i.test(tail[0]) && (
+            (tail.length === 1 && (method === 'GET' || method === 'HEAD' || method === 'POST'))
+            || (tail.length === 2 && /^map-import$/i.test(tail[1]) && method === 'POST')
+            || (tail.length === 2 && !/^map-import$/i.test(tail[1]) && (method === 'GET' || method === 'HEAD' || method === 'PUT' || method === 'DELETE'))
+            || (tail.length === 3 && /^export$/i.test(tail[2]) && (method === 'GET' || method === 'HEAD'))
+            || (tail.length === 3 && /^versions$/i.test(tail[2]) && (method === 'GET' || method === 'HEAD' || method === 'POST'))
+            || (tail.length === 3 && /^frames$/i.test(tail[2]) && (method === 'POST' || method === 'PUT'))
+            || (tail.length === 3 && /^shares$/i.test(tail[2]) && method === 'POST')
+            || (tail.length === 4 && /^(frames|shares)$/i.test(tail[2]) && method === 'DELETE')
+            || (tail.length === 5 && /^frames$/i.test(tail[2]) && /^decide$/i.test(tail[4]) && method === 'POST')
+            || (tail.length === 5 && /^versions$/i.test(tail[2]) && /^rollback$/i.test(tail[4]) && method === 'POST')
+          ));
+        if (isBoardTail && checkBoardOrJointProject(id)) { next(); return; }
         const read = (method === 'GET' || method === 'HEAD') && (tail.length === 0
           || (tail.length === 1 && /^(reviewers|intake|installed)$/i.test(tail[0]))
           || (tail.length === 2 && /^artifacts$/i.test(tail[0])));
