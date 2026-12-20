@@ -3,6 +3,8 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { CDS_SKILL_KEYS } from '../shared/agent-setup.js';
 
+export const CDS_SKILL_UPDATE_PROTOCOL = 'cds-skill-update.v2';
+
 /** Copy only distributable source, excluding machine-generated caches. */
 export async function copyCdsSkillSource(source: string, target: string): Promise<void> {
   await fs.cp(source, target, {
@@ -37,5 +39,5 @@ export async function buildCdsSkillManifest(skillsRoot: string) {
     if (!files[`${skill}/SKILL.md`]) throw new Error(`CDS skill bundle is missing ${skill}/SKILL.md`);
   }
   return { format: 'agent-skills', version, skills: [...CDS_SKILL_KEYS], files,
-    updatePolicy: 'reuse-existing', generatedAt: new Date().toISOString() };
+    updatePolicy: 'reuse-existing', updateProtocol: CDS_SKILL_UPDATE_PROTOCOL, generatedAt: new Date().toISOString() };
 }

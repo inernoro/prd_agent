@@ -1238,6 +1238,14 @@ export class DesignBoardService {
         rejectPlanning(422, 'board_too_many_frames', `单张画板最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
       }
       let frames = rawFrames.map((item, idx) => sanitizeFrame(item, idx));
+      let notes: DesignBoardNote[] | undefined;
+      const rawNotes = Array.isArray(body.notes) ? body.notes : importedNotes;
+      if (rawNotes) {
+        if (rawNotes.length > MAX_BOARD_NOTES) {
+          rejectPlanning(422, 'board_too_many_notes', `单张画板最多容纳 ${MAX_BOARD_NOTES} 张方案便签`);
+        }
+        notes = rawNotes.map((n, idx) => sanitizeNote(n, idx));
+      }
       if (Array.isArray(body.frames) && frames.length > 1) {
         const allUnpositioned = body.frames.every(
           r =>
@@ -1246,17 +1254,12 @@ export class DesignBoardService {
             ((r as Record<string, unknown>).x === undefined && (r as Record<string, unknown>).y === undefined),
         );
         if (allUnpositioned) {
-          frames = arrangeBoardFrames(frames, defaultLayout, false);
+          const hasInitialLinked = Boolean(notes?.some(n => n.linkedFrameId));
+          frames = arrangeBoardFrames(frames, defaultLayout, hasInitialLinked, notes);
+          if (hasInitialLinked) {
+            notes = alignNotesToFrames(frames, notes);
+          }
         }
-      }
-
-      let notes: DesignBoardNote[] | undefined;
-      const rawNotes = Array.isArray(body.notes) ? body.notes : importedNotes;
-      if (rawNotes) {
-        if (rawNotes.length > MAX_BOARD_NOTES) {
-          rejectPlanning(422, 'board_too_many_notes', `单张画板最多容纳 ${MAX_BOARD_NOTES} 张方案便签`);
-        }
-        notes = rawNotes.map((n, idx) => sanitizeNote(n, idx));
       }
       let edges = sanitizeEdges(body.edges !== undefined ? body.edges : importedEdges);
 
@@ -1325,7 +1328,7 @@ export class DesignBoardService {
             r => !r || typeof r !== 'object' || ((r as Record<string, unknown>).x === undefined && (r as Record<string, unknown>).y === undefined),
           );
           if (allUnpositioned) {
-            frames = arrangeBoardFrames(frames, defaultLayout, true);
+            frames = arrangeBoardFrames(frames, defaultLayout, true, inlineNotes);
           }
           notes = alignNotesToFrames(frames, inlineNotes);
         } else if (inlineNotes.length > 0) {
@@ -1359,7 +1362,7 @@ export class DesignBoardService {
       }
       if (body.arrangeLayout === true) {
         const hasLinked = Boolean(notes?.some(n => n.linkedFrameId));
-        frames = arrangeBoardFrames(frames, defaultLayout, hasLinked);
+        frames = arrangeBoardFrames(frames, defaultLayout, hasLinked, notes);
         notes = alignNotesToFrames(frames, notes);
       }
 

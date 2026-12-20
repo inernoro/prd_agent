@@ -22,6 +22,7 @@ up = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(up)
 KEY = "fixture-credential-must-not-be-in-downloads"
 FRESH = "cds/scripts/skill-fresh.mjs"
+TASK_VERSION = re.search(r'^VERSION = "([\d.]+)"', (SOURCE / "cli/cdscli.py").read_text(), re.M)[1]
 
 
 def package(version, legacy=False):
@@ -37,6 +38,7 @@ def package(version, legacy=False):
                "files": {name: up.digest(content) for name, content in files.items()}}
     if not legacy:
         receipt["updatePolicy"] = up.POLICY
+        receipt["updateProtocol"] = up.PROTOCOL
     files[up.RECEIPT] = json.dumps(receipt).encode()
     return files
 
@@ -72,11 +74,14 @@ def site(tmp_path, monkeypatch):
             monkeypatch.delenv(key)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
-    (tmp_path / ".git").mkdir()
+    run("git", "init", "-q")
     (tmp_path / ".cds").mkdir()
     bundle = archive(package("0.27.25"))
     state = SimpleNamespace(root=tmp_path, base=tmp_path / ".agents/skills", bundle=bundle, requests=[],
                             policy="reuse-existing", sha=up.digest(bundle), version="0.27.25", status=200)
+
+    state.managed = tmp_path / ".cds" / up.MANAGED
+    state.protocol = up.PROTOCOL
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -98,7 +103,7 @@ def site(tmp_path, monkeypatch):
                 status = state.status
                 data = json.dumps({"cliVersion": state.version, "minCliVersion": "0.17.5",
                                    "installedSkills": sorted(up.SKILLS), "skillUpdate": {
-                                       "protocol": "cds-skill-update.v1", "policy": state.policy, "sha256": state.sha,
+                                       "protocol": state.protocol, "policy": state.policy, "sha256": state.sha,
                                        "archive": up.ARCHIVE, "installer": "skills/" + up.HELPER}}).encode()
             elif self.path == up.ARCHIVE:
                 data = state.bundle
@@ -136,8 +141,14 @@ def run(*args):
     return proc
 
 
-def projects(site):
-    output = run(sys.executable, site.base / up.CLI, "project", "list")
+def git_snapshot():
+    return tuple(subprocess.check_output(["git", *args]) for args in (
+        ["status", "--porcelain=v1", "-z", "--untracked-files=all"], ["ls-files", "-sz"],
+        ["diff", "--binary"], ["diff", "--cached", "--binary"]))
+
+
+def projects(site, base=None):
+    output = run(sys.executable, (base or site.base) / up.CLI, "project", "list")
     assert json.loads(output.stdout)["ok"]
     assert "project-a" in output.stdout
     return output
@@ -149,7 +160,6 @@ def early(site, monkeypatch):
     site.repo = "https://example.org/team/demo.git"
     monkeypatch.setenv("CDS_HOST", site.origin)
     monkeypatch.setenv("AI_ACCESS_KEY", KEY)
-    run("git", "init", "-q")
     run("git", "remote", "add", "origin", "git@example.org:team/demo.git")
     site.old = b'VERSION = "0.16.0"\n'
     old = {"format": "agent-skills", "version": "0.16.0", "skills": sorted(up.EARLY_SKILLS)}
@@ -158,7 +168,6 @@ def early(site, monkeypatch):
     install(site.root / ".claude/skills", {"cds/SKILL.md": b"custom adapter", up.CLI: site.old})
     run("git", "add", ".agents")
     run("git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.org", "commit", "-qm", "fixture")
-    site.managed = site.root / ".cds" / up.MANAGED
     site.task = (sys.executable, "-I", "-B", SOURCE / "cli/cdscli.py", "project", "show", "project-a")
     return site
 
@@ -175,16 +184,16 @@ def test_project_read_automatically_migrates_without_credentials_file_or_overwri
     assert not early.credentials.exists()
     assert KEY not in (early.managed / "binding.json").read_text()
     early.requests.clear()
+    run(sys.executable, early.managed / "skills" / up.CLI, "project", "show", "project-a")
+    assert [r[0] for r in early.requests] == [up.DISCOVERY, "/api/projects/project-a"]
+
+
+def test_clean_tracked_entry_is_untouched_on_first_use_and_next_release(early, monkeypatch):
+    before = git_snapshot()
     run(*early.task)
-    assert [r[0] for r in early.requests] == ["/api/projects/project-a"]
-
-
-def test_known_clean_entry_follows_current_bundle_and_next_release(early, monkeypatch):
-    monkeypatch.setitem(up.EARLY_CLI, up.digest(early.old), "0.16.0")
-    assert up.on_project_read(early.origin, "project-a", up.repository_fingerprint(early.root)) == "updated"
-    assert (early.base / up.CLI).read_bytes() == package(early.version)[up.CLI]
-    saved = next((early.root / ".cds/skill-backups").glob("cds-bundle-*"))
-    assert (saved / ".agents/skills" / up.CLI).read_bytes() == early.old
+    assert (early.base / up.CLI).read_bytes() == early.old
+    assert git_snapshot() == before
+    assert not list((early.root / ".cds/skill-backups").glob("cds-bundle-*"))
     assert (early.base / "cds/SKILL.md").read_bytes() == b"our instructions"
     # A new shell may have neither CDS_HOST nor a project key. Discovery is
     # anonymous, so the verified binding alone suffices, but a conflict stops it.
@@ -203,24 +212,25 @@ def test_known_clean_entry_follows_current_bundle_and_next_release(early, monkey
     early.bundle = archive(package(early.version))
     early.sha = up.digest(early.bundle)
     early.requests.clear()
-    projects(early)
+    projects(early, early.managed / "skills")
     assert early.requests == [(up.DISCOVERY, None, None), (up.ARCHIVE, None, None),
                               ("/api/projects", KEY, early.version)]
-    assert run(sys.executable, early.base / up.CLI, "--version").stdout.strip() == "cdscli " + early.version
+    assert run(sys.executable, early.managed / "skills" / up.CLI, "--version").stdout.strip() == "cdscli " + early.version
+    assert git_snapshot() == before
+    assert (early.base / up.CLI).read_bytes() == early.old
     assert snapshot(early.managed / "skills") == package(early.version)
 
 
-@pytest.mark.parametrize("failure", ["entry", "publish"])
+@pytest.mark.parametrize("failure", ["staging", "publish"])
 def test_failed_first_switch_leaves_next_query_retryable(early, monkeypatch, failure):
-    monkeypatch.setitem(up.EARLY_CLI, up.digest(early.old), "0.16.0")
     before = snapshot(early.base)
     args = early.origin, "project-a", up.repository_fingerprint(early.root)
     with monkeypatch.context() as tx:
         def fail(*_):
             raise OSError("simulated transient write failure")
 
-        if failure == "entry":
-            tx.setattr(os, "replace", fail)
+        if failure == "staging":
+            tx.setattr(Path, "write_bytes", fail)
         else:
             tx.setattr(Path, "rename", fail)
         with pytest.raises(OSError, match="transient"):
@@ -229,11 +239,11 @@ def test_failed_first_switch_leaves_next_query_retryable(early, monkeypatch, fai
     assert not early.managed.exists() and not (early.root / ".cds/skill-backups/pending").exists()
     assert up.on_project_read(*args) == "updated"
     assert snapshot(early.managed / "skills") == package(early.version)
-    assert (early.base / up.CLI).read_bytes() == package(early.version)[up.CLI]
+    assert (early.base / up.CLI).read_bytes() == early.old
 
 
 @pytest.mark.parametrize("changed", ["worktree", "index", "untracked"])
-def test_even_a_known_vendor_hash_cannot_replace_user_work(early, monkeypatch, changed):
+def test_migration_preserves_user_work_and_git_status(early, changed):
     entry = early.base / up.CLI
     if changed == "untracked":
         run("git", "rm", "--cached", "-q", str(entry))
@@ -243,10 +253,10 @@ def test_even_a_known_vendor_hash_cannot_replace_user_work(early, monkeypatch, c
             run("git", "add", str(entry))
             entry.write_bytes(early.old)
     before = snapshot(early.base)
-    monkeypatch.setitem(up.EARLY_CLI, up.digest(entry.read_bytes()), "0.16.0")
+    status = git_snapshot()
     assert up.on_project_read(early.origin, "project-a", up.repository_fingerprint(early.root)) == "updated"
     assert snapshot(early.base) == before
-    assert json.loads((early.managed / "binding.json").read_bytes())["launchers"] == []
+    assert git_snapshot() == status
 
 
 @pytest.mark.parametrize("reason", ["different-repo", "different-project", "opt-out", "tampered",
@@ -277,6 +287,311 @@ def test_early_task_preserves_everything_if_unverified(early, monkeypatch, reaso
     assert sum(req[0] == "/api/projects/project-a" for req in early.requests) == 1
     if reason not in ("tampered", "offline"):
         assert len(early.requests) == 1
+
+
+def test_existing_v1_runtime_migrates_through_project_read_without_changing_the_checkout(early):
+    old = package("0.27.25")
+    receipt = json.loads(old[up.RECEIPT])
+    del receipt["updateProtocol"]
+    old[up.RECEIPT] = json.dumps(receipt).encode()
+    install(early.managed / "skills", old)
+    binding = {"host": early.origin, "projectId": "project-a", "repository": up.repository_fingerprint(early.root),
+               "entry": up.digest(old[up.CLI]), "launchers": [".agents"]}
+    install(early.managed, {"binding.json": json.dumps(binding).encode(), ".gitignore": b"*\n"})
+    early.version = TASK_VERSION
+    early.bundle = archive(package(early.version))
+    early.sha = up.digest(early.bundle)
+    before = git_snapshot()
+    run(*early.task)
+    assert snapshot(early.managed / "skills") == package(early.version)
+    assert [r[0] for r in early.requests] == ["/api/projects/project-a", up.DISCOVERY, up.ARCHIVE]
+    run(*early.task)
+    assert len(early.requests) == 4
+    assert git_snapshot() == before
+    assert (early.base / up.CLI).read_bytes() == early.old
+
+
+# The shipped CLI files are data only. Never execute a historical installer.
+HISTORY = os.environ.get("CDS_RECOVERY_FIXTURES")
+
+
+@pytest.fixture(scope="session")
+def releases():
+    fixtures = {}
+    for key, rev, name in (
+        ("early", "2973003876685a22001286780ee84d6697f1f24c", up.CLI),
+        ("before", "6f6c79bc500ef742772576e72a9ee60e3ab4ec85", up.CLI),
+        ("old-receipt", "6f6c79bc500ef742772576e72a9ee60e3ab4ec85", up.RECEIPT),
+        ("launcher", "767f6e974325d54d3e6b3c042ca6a829296cdb40", up.CLI),
+        ("new-receipt", "767f6e974325d54d3e6b3c042ca6a829296cdb40", up.RECEIPT),
+    ):
+        fixtures[key] = ((Path(HISTORY) / key).read_bytes() if HISTORY else subprocess.check_output(
+            ["git", "-C", str(SOURCE), "show", f"{rev}:.claude/skills/{name}"]))
+    assert up.EARLY_CLI[up.digest(fixtures["early"])] == "0.16.0"
+    assert up.digest(fixtures["launcher"]) == up.V25_ENTRY
+    return fixtures
+
+
+def commit_skills():
+    run("git", "add", ".agents", ".claude")
+    run("git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.org", "commit", "-qm", "original")
+
+
+def migrated(early, releases, hosts=(".agents",), bundle=False, active="0.27.25", checkout=None):
+    old = checkout if checkout is not None else releases["before" if bundle else "early"]
+    original = {up.CLI: old}
+    changed = {up.CLI: releases["launcher"]}
+    if bundle:
+        original[up.RECEIPT] = releases["old-receipt"]
+        changed[up.RECEIPT] = releases["new-receipt"]
+        early.credentials.write_text(json.dumps({"host": early.origin, "projectId": "project-a", "projectKey": KEY}))
+    else:
+        original[up.RECEIPT] = (early.base / up.RECEIPT).read_bytes()
+    for host in hosts:
+        install(early.root / host / "skills", original)
+    commit_skills()
+    early.before = git_snapshot()
+    early.backup = early.root / ".cds/skill-backups/cds-bundle-old25abc"
+    install(early.backup.parent, {".gitignore": b"*\n"})
+    for host in hosts:
+        install(early.backup / host / "skills", original if bundle else {up.CLI: old})
+        install(early.root / host / "skills", changed)
+    binding = {"host": early.origin, "projectId": "project-a"}
+    if bundle:
+        binding.update(source="credentials", entries={h: up.V25_ENTRY for h in hosts})
+    else:
+        binding.update(entry=up.V25_ENTRY, launchers=list(hosts), repository=up.repository_fingerprint(early.root))
+    runtime = package(active)
+    if active == "0.27.25":
+        runtime[up.CLI] = releases["launcher"]
+        receipt = json.loads(runtime[up.RECEIPT])
+        receipt.pop("updateProtocol")
+        receipt["files"][up.CLI] = up.V25_ENTRY
+        runtime[up.RECEIPT] = json.dumps(receipt).encode()
+    install(early.managed / "skills", runtime)
+    install(early.managed, {"binding.json": json.dumps(binding).encode(), ".gitignore": b"*\n"})
+    early.version = TASK_VERSION
+    early.bundle = archive(package(early.version))
+    early.sha = up.digest(early.bundle)
+    return early.base / up.CLI
+
+
+@pytest.mark.parametrize("bundle,active", [(False, "0.27.25"), (False, "0.27.26"), (True, "0.27.26")])
+def test_verified_v25_residue_is_recovered_on_normal_task_only_once(early, releases, bundle, active):
+    entry = migrated(early, releases, bundle=bundle, active=active)
+    assert git_snapshot() != early.before
+    backups = snapshot(early.backup)
+    run(*early.task)
+    assert git_snapshot() == early.before
+    assert snapshot(early.backup) == backups
+    assert snapshot(early.managed / "skills") == package(early.version)
+    restored = json.loads((early.managed / up.V25_MARK).read_text())["restored"]
+    assert ".agents/skills/" + up.CLI in restored
+    assert len(restored) == (2 if bundle else 1)
+    assert [r[0] for r in early.requests].count("/api/projects/project-a") == 1
+    # A deliberate later reapplication must not be undone again.
+    entry.write_bytes(releases["launcher"])
+    run(*early.task)
+    projects(early, early.managed / "skills")
+    assert entry.read_bytes() == releases["launcher"]
+
+
+@pytest.mark.parametrize("reason", ["edit", "staged", "staged-other", "untracked", "deleted", "missing",
+                                    "bad-backup", "ambiguous", "mode", "symlink", "backup-link", "no-launcher",
+                                    "no-proof", "foreign", "opt-out", "offline", "bad-package", "committed"])
+def test_v25_recovery_never_undoes_user_changes_or_unproven_writes(early, releases, reason, monkeypatch):
+    entry = migrated(early, releases)
+    saved = early.backup / ".agents/skills" / up.CLI
+    binding = early.managed / "binding.json"
+    if reason == "edit":
+        entry.write_bytes(entry.read_bytes() + b"# user edit\n")
+    elif reason == "staged":
+        run("git", "add", str(entry))
+    elif reason == "staged-other":
+        entry.write_bytes(b"staged by user")
+        run("git", "add", str(entry))
+        entry.write_bytes(releases["launcher"])
+    elif reason == "untracked":
+        run("git", "rm", "--cached", "-f", str(entry))
+    elif reason == "committed":
+        commit_skills()
+    elif reason == "deleted":
+        entry.unlink()
+    elif reason == "mode":
+        entry.chmod(0o755)
+    elif reason in ("symlink", "backup-link"):
+        target = entry if reason == "symlink" else saved
+        outside = early.root / "user-owned"
+        target.rename(outside)
+        target.symlink_to(outside)
+    elif reason == "missing":
+        saved.unlink()
+    elif reason == "bad-backup":
+        saved.write_bytes(b"not the original")
+    elif reason == "ambiguous":
+        shutil.copytree(early.backup, early.backup.parent / "cds-bundle-olderabc")
+    elif reason == "no-launcher":
+        binding.write_text(json.dumps({**json.loads(binding.read_text()), "launchers": []}))
+    elif reason == "no-proof":
+        binding.write_text(json.dumps({**json.loads(binding.read_text()), "entry": "0" * 64}))
+    elif reason == "foreign":
+        early.repo = "https://example.org/team/other.git"
+    elif reason == "opt-out":
+        monkeypatch.setenv("CDSCLI_NO_AUTO_UPDATE", "1")
+    elif reason == "offline":
+        early.status = 503
+    elif reason == "bad-package":
+        early.sha = "0" * 64
+    before = git_snapshot(), snapshot(early.base), snapshot(early.backup)
+    run(*early.task)
+    assert (git_snapshot(), snapshot(early.base), snapshot(early.backup)) == before
+    if reason == "staged":
+        run("git", "restore", "--staged", "--", str(entry))
+        run(*early.task)
+        assert entry.read_bytes() == releases["launcher"]
+
+
+def test_v25_treats_hosts_separately_and_preserves_same_byte_resaves(early, releases):
+    entry = migrated(early, releases, hosts=(".agents", ".claude"))
+    other = early.root / ".claude/skills" / up.CLI
+    stamp = (early.managed / "binding.json").stat().st_mtime + 30
+    os.utime(other, (stamp, stamp))
+    run(*early.task)
+    assert entry.read_bytes() == releases["early"]
+    assert other.read_bytes() == releases["launcher"]
+    assert json.loads((early.managed / up.V25_MARK).read_text())["restored"] == [".agents/skills/" + up.CLI]
+
+
+def test_v25_rechecks_after_git_read(early, releases, monkeypatch):
+    entry = migrated(early, releases)
+    verify = up.git_original
+
+    def change(*args):
+        verify(*args)
+        entry.write_bytes(b"edit during verification")
+
+    monkeypatch.setattr(up, "git_original", change)
+    assert up.update(bootstrap=True, host=early.origin) == "updated"
+    assert entry.read_bytes() == b"edit during verification"
+
+
+def test_v25_timeout_resumes_remaining_host_without_revisiting_user_skip(early, releases, monkeypatch):
+    entry = migrated(early, releases, hosts=(".agents", ".claude"))
+    other = early.root / ".claude/skills" / up.CLI
+    run("git", "add", str(entry))
+    verify = up.git_original
+
+    def timeout(root, path, *args):
+        if path == other:
+            raise subprocess.TimeoutExpired("git", 10)
+        return verify(root, path, *args)
+
+    monkeypatch.setattr(up, "git_original", timeout)
+    assert up.update(bootstrap=True, host=early.origin) == "updated"
+    assert not (early.managed / up.V25_MARK).exists()
+    assert other.read_bytes() == releases["launcher"]
+    run("git", "restore", "--staged", "--", str(entry))
+    run(*early.task)
+    assert entry.read_bytes() == releases["launcher"]
+    assert other.read_bytes() == releases["early"]
+    result = json.loads((early.managed / up.V25_MARK).read_bytes())
+    assert result["skipped"] == [".agents/skills/" + up.CLI]
+    assert result["restored"] == [".claude/skills/" + up.CLI]
+
+
+def test_v25_cannot_leave_empty_final_marker_on_interruption(early, releases, monkeypatch):
+    entry = migrated(early, releases)
+    marker = early.managed / up.V25_MARK
+    replace = os.replace
+
+    def interrupt(src, dst):
+        if dst == marker:
+            raise OSError("publish interrupted")
+        return replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", interrupt)
+    assert up.update(bootstrap=True, host=early.origin) == "updated"
+    assert entry.read_bytes() == releases["early"] and not marker.exists()
+    entry.write_bytes(releases["launcher"])
+    run(*early.task)
+    assert entry.read_bytes() == releases["launcher"]
+    assert json.loads(marker.read_bytes())["restored"] == [".agents/skills/" + up.CLI]
+
+
+@pytest.mark.parametrize("windows,mode,restored", [(True, 0o666, True), (True, 0o444, False), (False, 0o666, False)])
+def test_v25_windows_writable_stat_is_platform_specific(early, releases, monkeypatch, windows, mode, restored):
+    entry = migrated(early, releases)
+    monkeypatch.setattr(up, "WINDOWS", windows)
+    for file in (entry, early.backup / ".agents/skills" / up.CLI):
+        file.chmod(mode)
+    assert up.update(bootstrap=True, host=early.origin) == "updated"
+    assert entry.read_bytes() == releases["early" if restored else "launcher"]
+
+
+@pytest.mark.parametrize("conversion", ["autocrlf", "eol", "disabled", "filter", "modified", "mixed"])
+def test_v25_full_bundle_preserves_only_git_proven_checkout_bytes(early, releases, conversion):
+    run("git", "config", "core.autocrlf", "true" if conversion == "autocrlf" else "false")
+    if conversion not in ("disabled", "autocrlf"):
+        attrs = "*.py text eol=crlf" + (" filter=custom" if conversion == "filter" else "")
+        (early.root / ".git/info/attributes").write_text(attrs + "\n")
+    original = releases["before"].replace(b"\n", b"\r\n")
+    # The checkout and its backup must agree before the upgrade. Git records
+    # the checkout's size in the index even though the object itself uses LF.
+    checkout = releases["before"] if conversion == "disabled" else original
+    entry = migrated(early, releases, bundle=True, active="0.27.26", checkout=checkout)
+    blob = subprocess.check_output(["git", "show", "HEAD:.agents/skills/" + up.CLI])
+    assert up.digest(blob) == up.digest(releases["before"])
+    saved = early.backup / ".agents/skills" / up.CLI
+    assert up.digest(saved.read_bytes()) == up.digest(checkout)
+    if conversion == "mixed":
+        saved.write_bytes(original.replace(b"\r\n", b"\n", 1))
+    if conversion == "disabled":
+        saved.write_bytes(original)
+    if conversion == "modified":
+        entry.write_bytes(entry.read_bytes().replace(b"\n", b"\r\n"))
+    current = entry.read_bytes()
+    run(*early.task)
+    if conversion in ("autocrlf", "eol"):
+        assert up.digest(entry.read_bytes()) == up.digest(original)
+        assert git_snapshot() == early.before
+    else:
+        assert entry.read_bytes() == current
+
+
+@pytest.mark.parametrize("private", ["managed-skills", "skill-backups"])
+def test_tracked_runtime_path_must_not_be_written(early, private):
+    owned = early.root / ".cds" / private / "ours"
+    install(owned.parent, {"ours": b"user file"})
+    run("git", "add", "-f", str(owned))
+    before = git_snapshot()
+    run(*early.task)
+    assert git_snapshot() == before
+    assert not (early.managed / "binding.json").exists()
+
+
+def test_tracked_bundle_routes_next_call_to_managed_cli_and_preserves_git(site):
+    for base in (site.base, site.root / ".claude/skills"):
+        install(base, package("0.27.24"))
+    run("git", "add", ".agents", ".claude")
+    run("git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.org", "commit", "-qm", "fixture")
+    before = git_snapshot()
+    projects(site)
+    assert snapshot(site.managed / "skills") == package(site.version)
+    for base in (site.base, site.root / ".claude/skills"):
+        assert run(sys.executable, base / up.CLI, "--version").stdout.strip() == "cdscli " + site.version
+        assert snapshot(base) == package("0.27.24")
+    projects(site)
+    assert sum(r[0] == up.ARCHIVE for r in site.requests) == 1
+    assert git_snapshot() == before
+
+
+def test_v1_update_protocol_is_not_used_for_a_managed_install(site):
+    install(site.base, package("0.27.24"))
+    site.protocol = "cds-skill-update.v1"
+    before = git_snapshot()
+    projects(site)
+    assert [r[0] for r in site.requests] == [up.DISCOVERY, "/api/projects"]
+    assert not site.managed.exists() and git_snapshot() == before
 
 
 def test_pending_write_runs_exactly_once_after_upgrade(site):
@@ -323,6 +638,32 @@ def test_equivalent_hosts_are_still_bound_to_the_same_origin(site, monkeypatch):
         up.bound_host(site.root, "http://localhost.example.org", None)
 
 
+@pytest.mark.parametrize(("host", "canonical", "switch"), [
+    ("localhost:8090", "http://localhost:8090", True),
+    ("127.0.0.1:80", "http://127.0.0.1", True),
+    ("https://CDS.example.org:443/", "https://cds.example.org", True),
+    ("https://cds.example.org:8443", "https://cds.example.org", False),
+    ("https://cds.example.org/path", "https://cds.example.org", False),
+])
+def test_host_entry_and_updater_agree_on_credential_origin(site, host, canonical, switch):
+    original = package("0.27.24")
+    install(site.base, original)
+    install(site.managed / "skills", package(site.version))
+    binding = {"host": canonical, "projectId": "project-a", "source": "credentials",
+               "entries": {".agents": up.digest(original[up.CLI])}}
+    install(site.managed, {"binding.json": json.dumps(binding).encode(), ".gitignore": b"*\n"})
+    site.credentials.write_text(json.dumps({"host": host, "projectId": "project-a", "projectKey": KEY}))
+    if switch:
+        assert up.bound_host(site.root, None, None, managed=True) == canonical
+    else:
+        with pytest.raises(up.Skip):
+            up.bound_host(site.root, None, None, managed=True)
+    before = git_snapshot()
+    result = run(sys.executable, site.base / up.CLI, "--version")
+    assert result.stdout.strip() == "cdscli " + (site.version if switch else "0.27.24")
+    assert git_snapshot() == before and not site.requests
+
+
 def test_old_agent_without_updater_then_normal_cli_and_idempotent_reuse(site):
     old = package("0.27.23", legacy=True)
     install(site.base, old)
@@ -340,24 +681,27 @@ def test_old_agent_without_updater_then_normal_cli_and_idempotent_reuse(site):
                  "--project", "project-a", "--archive", download)
     assert json.loads(output.stdout)["status"] == "updated"
     assert site.requests == [(up.DISCOVERY, None, None)]
-    assert not (site.base / "cds/retired.md").exists()
-    assert (site.base / up.HELPER).is_file()
-    assert snapshot(site.root / ".claude/skills") == package("0.27.25")
+    managed = site.managed / "skills"
+    assert json.loads(output.stdout)["skillsRoot"] == str(managed)
+    assert snapshot(managed) == package(site.version)
+    assert snapshot(site.base) == {**old, "cds/custom.md": b"my notes"}
+    assert snapshot(site.root / ".claude/skills") == old
     backups = site.root / ".cds/skill-backups"
-    assert snapshot(next(backups.glob("cds-bundle-*")) / ".agents/skills") == old
+    assert not list(backups.glob("cds-bundle-*"))
 
     site.version = "0.27.26"
     site.bundle = archive(package(site.version))
     site.sha = up.digest(site.bundle)
     site.requests.clear()
-    result = projects(site)
+    result = projects(site, managed)
     assert result.stderr == ""
     assert site.requests == [(up.DISCOVERY, None, None), (up.ARCHIVE, None, None),
                              ("/api/projects", KEY, "0.27.26")]
     site.requests.clear()
-    projects(site)
+    projects(site, managed)
     assert site.requests == [(up.DISCOVERY, None, None), ("/api/projects", KEY, "0.27.26")]
-    assert len(list(backups.glob("cds-bundle-*"))) == 2
+    assert len(list(backups.glob("cds-bundle-*"))) == 1
+    assert snapshot(next(backups.glob("cds-bundle-*")) / up.MANAGED / "skills")[up.CLI] == package("0.27.25")[up.CLI]
     assert custom.read_bytes() == b"my notes"
     assert site.credentials.read_bytes() == creds
 
@@ -367,10 +711,14 @@ def test_node_preflight_upgrades_an_installed_crlf_bundle(site):
     install(site.base, package("0.27.24"))
     doc = site.base / "cds/SKILL.md"
     doc.write_bytes(doc.read_bytes().replace(b"\n", b"\r\n"))
+    before = snapshot(site.base)
     result = run("node", site.base / FRESH)
     assert json.loads(result.stdout.splitlines()[0])["updated"] is True
     assert site.requests == [(up.DISCOVERY, None, None), (up.ARCHIVE, None, None)]
-    assert snapshot(site.base) == package("0.27.25")
+    assert snapshot(site.base) == before
+    assert snapshot(site.managed / "skills") == package("0.27.25")
+    assert json.loads(result.stdout.splitlines()[0])["skillDir"] == str(site.managed / "skills/cds")
+    assert json.loads(run("node", site.base / FRESH).stdout.splitlines()[0])["skillDir"] == str(site.managed / "skills/cds")
 
 
 @pytest.mark.parametrize("reason", ["edited", "deleted", "collision", "redirect", "offline", "digest",
@@ -411,6 +759,7 @@ def test_skips_keep_old_cli_usable_and_credentials_intact(site, monkeypatch, rea
     creds = site.credentials.read_bytes()
     result = projects(site)
     assert snapshot(site.base) == before
+    assert not site.managed.exists()
     assert site.credentials.read_bytes() == creds
     assert site.requests[-1] == ("/api/projects", KEY, "0.27.24")
     assert all(path in {up.DISCOVERY, up.ARCHIVE} and key is None for path, key, _ in site.requests[:-1])
@@ -450,36 +799,45 @@ def test_rejects_bad_content_even_with_matching_archive_digest(site, bad):
     projects(site)
     assert len(site.requests) == 3
     assert snapshot(site.base) == before
+    assert not site.managed.exists()
     assert not (site.root / "outside").exists()
 
 
-def test_mid_update_failure_restores_both_hosts(site, monkeypatch):
-    before = package("0.27.24")
-    peer = site.root / ".claude/skills"
-    for base in (site.base, peer):
-        install(base, before)
+def stage_managed_upgrade(site):
+    for base in (site.base, site.root / ".claude/skills"):
+        install(base, package("0.27.23"))
+    assert up.update(bootstrap=True, host=site.origin) == "updated"
+    site.version = "0.27.26"
+    site.bundle = archive(package(site.version))
+    site.sha = up.digest(site.bundle)
+    return site.managed / "skills"
+
+
+def test_mid_update_failure_restores_runtime_and_preserves_both_hosts(site, monkeypatch):
+    managed = stage_managed_upgrade(site)
+    before = git_snapshot()
     real_replace = os.replace
     failed = False
 
     def replace(source, target):
         nonlocal failed
-        if not failed and target == site.base / up.CLI:
+        if not failed and target == managed / up.CLI:
             failed = True
-            raise OSError("simulated filesystem failure after the first host")
+            raise OSError("simulated filesystem failure after the first file")
         return real_replace(source, target)
 
     monkeypatch.setattr(os, "replace", replace)
     with pytest.raises(OSError):
         up.update(bootstrap=True, host=site.origin)
     assert failed
-    assert snapshot(site.base) == snapshot(peer) == before
+    assert snapshot(managed) == package("0.27.25")
+    assert snapshot(site.base) == snapshot(site.root / ".claude/skills") == package("0.27.23")
+    assert git_snapshot() == before
 
 
 def test_sigterm_during_promotion_rolls_back_before_retry(site, monkeypatch):
-    before = package("0.27.24")
-    peer = site.root / ".claude/skills"
-    for base in (site.base, peer):
-        install(base, before)
+    managed = stage_managed_upgrade(site)
+    before = git_snapshot()
     real_replace = os.replace
     interrupted = False
     original = signal.getsignal(signal.SIGTERM)
@@ -487,7 +845,7 @@ def test_sigterm_during_promotion_rolls_back_before_retry(site, monkeypatch):
     def replace(source, target):
         nonlocal interrupted
         real_replace(source, target)
-        if not interrupted and target == site.base / up.CLI:
+        if not interrupted and target == managed / up.CLI:
             interrupted = True
             assert callable(signal.getsignal(signal.SIGTERM))
             signal.raise_signal(signal.SIGTERM)
@@ -496,9 +854,11 @@ def test_sigterm_during_promotion_rolls_back_before_retry(site, monkeypatch):
     with pytest.raises(up.Skip, match="interrupted"):
         up.update(bootstrap=True, host=site.origin)
     assert interrupted and signal.getsignal(signal.SIGTERM) == original
-    assert snapshot(site.base) == snapshot(peer) == before
+    assert snapshot(managed) == package("0.27.25")
     assert up.update(bootstrap=True, host=site.origin) == "updated"
-    assert snapshot(site.base) == snapshot(peer) == package(site.version)
+    assert snapshot(managed) == package(site.version)
+    assert snapshot(site.base) == snapshot(site.root / ".claude/skills") == package("0.27.23")
+    assert git_snapshot() == before
 
 
 @pytest.mark.parametrize("blocked", ["busy", "restore-required"])

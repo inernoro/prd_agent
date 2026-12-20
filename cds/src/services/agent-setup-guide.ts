@@ -4,11 +4,12 @@ import { getAgentCapabilitiesForMission, getAgentMissionDefinition } from '../sh
 const quote = (value: string): string => `'${value.replace(/'/g, `'"'"'`)}'`;
 
 const upgradeExisting = [
-  '已接入的工作区由 Agent 代办升级。先核对原主机、项目、Git 来源和安装授权。明确只读或 CDSCLI_NO_AUTO_UPDATE=1 时只检查。已有 .cds/managed-skills/skills 时优先使用这份完整包，保留项目定制说明。',
-  '若旧清单只有版本、没有 files，先读同一接入链接的 setup.json。仅限已有项目、已有授权且 existingProjectTask 与目标相符。按下述同站规则校验归档和 skillUpdate.sha256，只取两个常规文件 cdscli.py 和 skill_update.py 放在同一临时目录。由 Agent 在项目根用这份 CLI 正常执行 project show <目标项目ID>，禁止传新凭据。成功后从 existingProjectTask.skillsRoot 自检。没有生成托管包时保留旧版并停止，不走首次安装或 connect。',
-  '已有 cds/cli/skill_update.py 时先运行 node <技能根>/cds/scripts/skill-fresh.mjs。旧版没有升级器或报告 stale_cli 时，即使达到最低版本也要对照同一 CDS 的 /api/agent/setup.json?target=system&skills=cds。',
-  '如 cliVersion 更高且 skillUpdate.protocol 为 cds-skill-update.v1、policy 为 reuse-existing，匿名下载同站 /api/skills/cds-pack/download 到临时目录，拒绝跳转，核对 skillUpdate.sha256。仅对已有 files 的旧清单取归档常规文件 skills/cds/cli/skill_update.py，在项目根运行 python3 -I -B <临时升级器> --bootstrap --host <绑定的CDS地址> --project <绑定的项目ID> --archive <已校验的归档>。',
-  '成功后重读所需技能，用原授权重新自检。失败保留旧版，不覆盖本地修改，不运行首次安装或重新接入。权限变化先征得用户同意。',
+  '已接入的工作区由 Agent 代办升级。先核对原主机、项目、Git 来源和安装授权。明确只读或 CDSCLI_NO_AUTO_UPDATE=1 时只检查。保留项目定制说明，不改写 .agents 和 .claude，不修改 Git 索引。已有 .cds/managed-skills/skills 时优先用它作为技能根。',
+  '0.27.25 遗留改动由 0.27.27 起的托管升级器一次性核对原始备份、官方内容和 Git 状态。仅恢复可确认的自动写入，保留个人改动与暂存区。不要手动重置文件。',
+  '先读同一接入链接的 setup.json。仅在 cliVersion 更高、skillUpdate.protocol 为 cds-skill-update.v2 且 policy 为 reuse-existing 时，匿名下载同站 /api/skills/cds-pack/download 到临时目录，拒绝跳转，核对 skillUpdate.sha256。旧版升级器会原地写入，接入旧项目时不要调用它。',
+  '已有项目且 existingProjectTask 与原绑定相符时，仅取归档中的常规文件 skills/cds/cli/cdscli.py 和 skills/cds/cli/skill_update.py 放在同一临时目录。由 Agent 在项目根用这份 CLI 正常执行 project show <目标项目ID>，禁止传新凭据。五技能旧清单没有 files 和已托管的旧版本都走这条路径。成功后从 existingProjectTask.skillsRoot 自检。',
+  '没有项目任务且清单已有 files 时，从同站已校验的归档取常规文件 skills/cds/cli/skill_update.py，在项目根运行 python3 -I -B <临时升级器> --bootstrap --host <绑定的CDS地址> --project <绑定的项目ID> --archive <已校验的归档>。',
+  '后续使用托管包中的 node <技能根>/cds/scripts/skill-fresh.mjs，按返回的 skillDir 重读说明，用原授权自检。收到 stale_cli 或未生成托管包时保留旧版，不覆盖本地修改，不运行首次安装或重新接入。权限变化先征得用户同意。',
 ].join('');
 
 /** Connection guide only. Task instructions remain in the canonical installed SKILL.md files. */

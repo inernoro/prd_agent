@@ -25,7 +25,7 @@ for skill in skills:
             files[file.relative_to(root).as_posix()] = hashlib.sha256(file.read_bytes()).hexdigest()
     assert skill + '/SKILL.md' in files
 receipt.write_text(json.dumps({'format': 'agent-skills', 'version': version, 'skills': skills,
-                              'files': files, 'updatePolicy': 'reuse-existing',
+                              'files': files, 'updatePolicy': 'reuse-existing', 'updateProtocol': 'cds-skill-update.v2',
                               'generatedAt': datetime.datetime.now(datetime.timezone.utc).isoformat()},
                              ensure_ascii=False, indent=2) + '\n')
 print(f'Updated public skill receipt: {version}, {len(files)} files')

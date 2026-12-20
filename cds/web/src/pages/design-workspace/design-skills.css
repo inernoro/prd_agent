@@ -163,7 +163,7 @@
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-all;
-  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-family: var(--cds-font-mono), var(--cds-font-cjk);
 }
 .dw-dt-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 .dw-dt-prompt-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }

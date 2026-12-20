@@ -236,7 +236,7 @@ function DesignMicroCoverSvg({ entry, version, theme }: { entry?: DesignEntry; v
           ))}
         </>
       )}
-      <text x="228" y="135" textAnchor="end" fill={inkMuted} fontSize="7.5" fontFamily="JetBrains Mono, monospace">
+      <text x="228" y="135" textAnchor="end" fill={inkMuted} fontSize="7.5" fontFamily="var(--cds-font-mono)">
         V{version.version}
       </text>
     </svg>
@@ -467,7 +467,7 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
             {latestVer && (
               <g transform={`translate(${extraCount > 0 ? 0 : 28}, 0)`}>
                 <rect width="26" height="14" rx="7" fill={cardBg} stroke={border} strokeWidth="0.9" />
-                <text x="13" y="9.8" textAnchor="middle" fill={ink} fontSize="7.2" fontWeight="700" fontFamily="JetBrains Mono, monospace">
+                <text x="13" y="9.8" textAnchor="middle" fill={ink} fontSize="7.2" fontWeight="700" fontFamily="var(--cds-font-mono)">
                   V{latestVer.version}
                 </text>
               </g>
@@ -475,7 +475,7 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
             {extraCount > 0 && (
               <g transform="translate(30, 0)">
                 <rect width="26" height="14" rx="7" fill={cardBg} stroke={border} strokeWidth="0.9" />
-                <text x="13" y="9.8" textAnchor="middle" fill={sub} fontSize="7.2" fontWeight="600" fontFamily="JetBrains Mono, monospace">
+                <text x="13" y="9.8" textAnchor="middle" fill={sub} fontSize="7.2" fontWeight="600" fontFamily="var(--cds-font-mono)">
                   +{extraCount}
                 </text>
               </g>
@@ -514,7 +514,7 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
                 <rect width={cardW} height={cardH} rx="5.5" fill={surface} stroke={isSelected ? borderFocus : border} strokeWidth={isSelected ? '1.25' : '0.9'} />
                 <rect x="0.8" y="0.8" width={cardW - 1.6} height="10.5" rx="4.5" fill={topStrip} />
                 <circle cx="6.5" cy="6" r="2.1" fill={accent} />
-                <text x="11.5" y="8.4" fill={labelFill} fontSize="6.5" fontWeight="700" fontFamily="JetBrains Mono, monospace">
+                <text x="11.5" y="8.4" fill={labelFill} fontSize="6.5" fontWeight="650" fontFamily="var(--cds-font-mono)">
                   {f.code.slice(0, 5)}
                 </text>
                 <text x={cardW - 5} y="8.2" textAnchor="end" fill={labelFill} fillOpacity="0.58" fontSize="5.6" fontFamily="Inter, system-ui, sans-serif">
@@ -550,7 +550,7 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
                 <rect width={cardW} height={frameH} rx="6" fill={surface} stroke={isSelected ? borderFocus : border} strokeWidth={isSelected ? '1.3' : '0.95'} />
                 <rect x="0.8" y="0.8" width={cardW - 1.6} height="11.5" rx="5" fill={topStrip} />
                 <circle cx="6.8" cy="6.5" r="2.2" fill={accent} />
-                <text x="12" y="9" fill={labelFill} fontSize="6.8" fontWeight="700" fontFamily="JetBrains Mono, monospace">
+                <text x="12" y="9" fill={labelFill} fontSize="6.8" fontWeight="650" fontFamily="var(--cds-font-mono)">
                   {f.code.slice(0, 5)}
                 </text>
                 {cardW >= 82 && (
@@ -1028,7 +1028,7 @@ function DesignBoardCard({
                         disabled={atTagLimit}
                         onClick={commitNewTag}
                       >
-                        <Plus size={12} />
+                        <Plus size={13} />
                       </button>
                     </div>
                   </>
@@ -1852,7 +1852,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                   title="新建团队空间"
                   onClick={() => setCreatingTeam(v => !v)}
                 >
-                  <Plus size={12} />
+                  <Plus size={13} />
                 </button>
               )}
             </div>
@@ -1880,7 +1880,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                   aria-label="保存新团队"
                   onClick={() => void submitCreateTeam()}
                 >
-                  <Check size={12} />
+                  <Check size={13} />
                 </button>
                 <button
                   type="button"
@@ -1891,7 +1891,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                     setNewTeamLabel('');
                   }}
                 >
-                  <X size={12} />
+                  <X size={13} />
                 </button>
               </div>
             )}
@@ -1984,7 +1984,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                         aria-label="确认重命名团队"
                         onClick={() => void submitRenameTeam(team.id, team.label)}
                       >
-                        <Check size={12} />
+                        <Check size={13} />
                       </button>
                       <button
                         type="button"
@@ -1992,7 +1992,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                         aria-label="取消重命名团队"
                         onClick={() => setRenamingTeamId(null)}
                       >
-                        <X size={12} />
+                        <X size={13} />
                       </button>
                     </div>
                   );
@@ -2039,7 +2039,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                             setRenameTeamDraft(team.label);
                           }}
                         >
-                          <Edit3 size={11} />
+                          <Edit3 size={12} />
                         </button>
                         <button
                           type="button"
@@ -2049,7 +2049,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                           title="解散团队（内部画板自动保留在项目公共团队）"
                           onClick={() => void submitDeleteTeam(team.id)}
                         >
-                          <Trash2 size={11} />
+                          <Trash2 size={12} />
                         </button>
                       </span>
                     )}
@@ -2084,7 +2084,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                     title="新建文件夹（仅人工可建，智能体不可擅自新增文件夹）"
                     onClick={() => setCreatingFolder(v => !v)}
                   >
-                    <FolderPlus size={12} />
+                    <FolderPlus size={13} />
                   </button>
                 )}
               </span>
@@ -2113,7 +2113,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                   aria-label="创建文件夹"
                   onClick={() => void submitCreateFolder()}
                 >
-                  <Check size={12} />
+                  <Check size={13} />
                 </button>
                 <button
                   type="button"
@@ -2124,7 +2124,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                     setNewFolderName('');
                   }}
                 >
-                  <X size={12} />
+                  <X size={13} />
                 </button>
               </div>
             )}
@@ -2261,19 +2261,23 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
         : <>
           {/* 空间结论横条（借鉴 MAP 网页托管 libraryHeadline + TeamSpaceHeader：结论先行 + 团队协作成员标识 + 目录返回） */}
           {showLibraryRail && (hasAnyBoards || isAllFlatView || hasActiveRailFilter) && (
-            <div className="db-library-headline" data-testid="design-library-headline">
+            <div
+              className="db-library-headline"
+              data-testid="design-library-headline"
+              data-filtered={(hasActiveRailFilter || isAllFlatView || Boolean(draggingItem)) ? 'true' : undefined}
+            >
               <div className="db-headline-main">
                 <strong className="db-headline-lead">
                   {activeTeamFilter === 'personal' ? (
-                    <><Lock size={14} />我的个人空间</>
+                    <><Lock size={13} />我的个人空间</>
                   ) : activeTeamFilter === 'public-team' ? (
-                    <><Users size={14} />项目公共团队</>
+                    <><Users size={13} />项目公共团队</>
                   ) : activeCustomTeam ? (
-                    <><Users size={14} />团队 · {activeCustomTeam.label}</>
+                    <><Users size={13} />团队 · {activeCustomTeam.label}</>
                   ) : query.tag ? (
-                    <><Hash size={14} />#{query.tag}</>
+                    <><Hash size={13} />{normalizeBoardTagToken(query.tag)}</>
                   ) : module || query.group ? (
-                    <><Folder size={14} />{module?.name ?? folderTitle(query.group)}</>
+                    <><Folder size={13} />{module?.name ?? folderTitle(query.group)}</>
                   ) : isAllFlatView ? (
                     '全部面板与稿件平铺'
                   ) : (
