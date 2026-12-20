@@ -679,6 +679,82 @@ public sealed class InformationDeliveryTemplateTests
          "openQuestions":[],"appliedCorrections":["first"]}
         """);
 
+    private const string FinalDeadline = "恰好 200 条也要分包，每包必须少于 200 条。少于 200 条可以单包，也允许分包。执行人逐包提交，审核人必须逐包明确确认。必须全部确认后由执行人关闭任务。关闭时限以首次提交当天 16:00 前为准，16:00 整也算超时，不采用第二个工作日的说法。超时仍须逐包确认，还须由审核人明确批准并记录原因。";
+
+    [Theory]
+    [InlineData("任务超过首次提交当天 16:00 关闭时，审核人还须明确批准并记录原因。", "整点")]
+    [InlineData("执行人仍须等待审核人逐包明确确认，并取得审核人的明确批准与原因记录。", "取得")]
+    public void EachInstructionMustStandAloneAfterTheAuthorDecides(string text, string issue)
+    {
+        var run = PracticeRun();
+        run.DeliveryCorrections = [new("first", 1, FinalDeadline, DateTime.UtcNow)];
+        var checks = InformationDeliverySources.ChecksFor(run, [FinalDeadline]);
+        Assert.Equal(new InformationDeliverySources.Deadline("关闭", "16:00"), Assert.Single(checks.Deadlines));
+        Assert.Equal("审核人", Assert.Single(checks.ReasonWriters));
+        var valid = ActionCourse("执行人在 16:00 整或之后关闭任务时，审核人还须明确批准并记录原因。");
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(valid, run));
+        var spoken = Course($$"""
+            {"chapters":[{"title":"审核","narration":"{{text}}","steps":["核对"],"basis":["分工"]},
+                         {"title":"时限","narration":"{{FinalDeadline}}","steps":["核对"],"basis":["作者裁定"]}],
+             "openQuestions":[],"appliedCorrections":["first"]}
+            """);
+        foreach (var result in new[] { ActionCourse(text), spoken, valid with { IndexHtml = $"<p>{text}</p>" } })
+            Assert.Contains(issue, InformationDeliveryTemplates.EditorialProblem(result, run));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(valid with { IndexHtml = $"<p hidden>{text}</p>" }, run));
+    }
+
+    [Fact]
+    public void ActionBoundariesApplyOnlyToTheDecidedTimeAndRole()
+    {
+        var run = PracticeRun();
+        const string rule = "提交时限为 9:30 前，9:30 整算超时。超时由审核人明确批准并记录原因。";
+        const string wrong = "超过当天 09：30 提交时，审核人需批准。";
+        const string obtain = "执行人还须取得原因记录。";
+        run.DeliveryCorrections = [new("first", 1, rule, DateTime.UtcNow), new("future", 2, obtain, DateTime.UtcNow)];
+        Assert.Contains("整点", InformationDeliveryTemplates.EditorialProblem(ActionCourse(wrong), run));
+        Assert.Contains("取得", InformationDeliveryTemplates.EditorialProblem(ActionCourse(obtain), run));
+        foreach (var ok in new[] { "9:30 整或超过 9:30 提交时，审核人仍须批准。", "超过 9:30 关闭时，审核人需批准。", "超过 10:30 提交时，需批准。",
+                     "不超过 9:30 提交的人数。", "执行人无需取得原因记录。", "执行人取得批准，审核人记录原因。" })
+            Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse(ok), run));
+        run.DeliveryTurnRevision = 2;
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse(obtain), run));
+        run.DeliveryCorrections = [new("first", 1, "只有超过 9:30 提交时才算超时。", DateTime.UtcNow)];
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse(wrong), run));
+    }
+
+    [Fact]
+    public void ANewDecisionCanWithdrawAnEarlierBoundaryOrReceipt()
+    {
+        var run = PracticeRun();
+        var wrong = ActionCourse("超过 16:00 关闭时，审核人还须批准。");
+        run.DeliveryCorrections = [new("first", 1, FinalDeadline + "执行人应取得原因记录。", DateTime.UtcNow)];
+        Assert.Contains("整点", InformationDeliveryTemplates.EditorialProblem(wrong, run));
+        run.DeliveryCorrections.Add(new("later", 2, "16:00 整不算超时，只有超过 16:00 关闭才算超时。执行人无需另行取得原因记录。", DateTime.UtcNow));
+        run.DeliveryTurnRevision = 2;
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(wrong, run));
+        Assert.Contains("取得", InformationDeliveryTemplates.EditorialProblem(ActionCourse("执行人还须取得原因记录。"), run));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse("执行人无需向审核人取得原因记录。"), run));
+        run.DeliveryTurnRevision = 1;
+        Assert.Contains("整点", InformationDeliveryTemplates.EditorialProblem(wrong, run));
+        run.DeliveryCorrections = [new("first", 1, FinalDeadline, DateTime.UtcNow)];
+        Assert.Contains("记录人", InformationDeliveryTemplates.EditorialProblem(ActionCourse("任务超时由执行人记录原因。"), run));
+        run.KnowledgeReferences[0].Content += "执行人还须取得原因记录。";
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse("执行人还须取得原因记录。"), run));
+    }
+
+    [Theory]
+    [InlineData("执行人无需另行取得原因记录。")]
+    [InlineData("执行人不需要取得原因记录。")]
+    [InlineData("16:00 整或超过 16:00 关闭时，审核人仍须批准。")]
+    [InlineData("已被作者裁定替代的原文：超过 16:00 关闭时需批准。")]
+    [InlineData("是否只有超过 16:00 关闭才算超时？请先想一想。参考答案是，不是，16:00 整也算超时。")]
+    public void QuestionOrNegativeIsNotAnInstruction(string text)
+    {
+        var run = PracticeRun();
+        run.DeliveryCorrections = [new("first", 1, FinalDeadline, DateTime.UtcNow)];
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse(text), run));
+    }
+
     [Fact]
     public void ADeadlineAndAnObligationToRecordReasonsDoNotCreateATimeLog()
     {

@@ -1544,6 +1544,8 @@ public static class DesignArtifactWorkspaceContract
             workspaceInstruction += "\n核对操作顺序，先判断前提再执行，不要在提交后才判断是否满足条件。"
                 + "同一引用文档的文件名和正文标题是同一份资料，只列一项，按实际来源和段落定位。"
                 + "\n逐条检查网页、讲稿、步骤和答案。每条要求的触发条件、责任人、动作和对象都要能指回原句。"
+                + "对照原文或补答，先为每种情况写一句完整的生效规则。网页、每章讲解和练习复用同一说法，不在不同位置重新改写比较关系。"
+                + "单独听角色章也能判断恰好到达时限时怎么办。区分记录、取得和提交记录，不能把一人的动作扩成另一人的义务。"
                 + "时间基准不等于登记义务，全部完成的条件也不等于另做一次汇总确认。没有依据的动作直接删掉。"
                 + "摘要卡和文末引文也要区分出处。原文已有的条件标原文标题与小节，作者裁定只标实际补答。混合时逐句分别标明，不能整段都归给作者。"
                 + "\n再读两个文件自查。原文明示多种做法都允许，且没有额外限制时，不得追问由谁选择或另设选择标准。只保留影响行动的条件冲突或缺失。"
@@ -1598,6 +1600,13 @@ public static class DesignArtifactWorkspaceContract
                 ["expectedCorrectionIds"] = corrections.Select(item => item.Id).ToArray(),
                 ["timeZoneContext"] = InformationDeliverySources.HasTimeZoneContext(run, corrections),
             };
+            if (corrections.Length > 0)
+            {
+                var checks = InformationDeliverySources.ChecksFor(run,
+                    corrections.OrderByDescending(c => c.Revision).Select(c => c.Text).ToArray());
+                if (checks.Deadlines.Length > 0 || checks.ReasonWriters.Length > 0)
+                    course["actionChecks"] = checks;
+            }
             if (spokenPractice != null) course["spokenPractice"] = spokenPractice;
             input["deliveryCourse"] = course;
         }

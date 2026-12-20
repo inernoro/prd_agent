@@ -254,6 +254,42 @@ function checkSources(original, replies, authorBlocks, body, citations) {
   }
 }
 
+// 服务端从当前轮已经冻结的作者补答中提取动作和时限。逐段检查，不能用另一章补救。
+function checkActions(body) {
+  const rules = contract.actionChecks;
+  if (!rules?.deadlines?.length && !rules?.reasonWriters?.length) return;
+  const statement = (where, line) => {
+    const strict = /(?<!不)(?:超过|晚于|迟于)(?:首次|初次|最后一次)?(?:提交|申请|发起)?(?:当天|当日)?0?([0-9]|1[0-9]|2[0-3]):([0-5][0-9])整?/g;
+    for (const m of line.matchAll(strict)) {
+      const clock = m[1] + ':' + m[2];
+      const before = line.slice(0, m.index);
+      if ([clock + '整或', clock + '或', '达到或'].some(s => before.endsWith(s))) continue;
+      assert(!rules.deadlines?.some(d => d.clock === clock && line.startsWith(d.action, m.index + m[0].length)),
+        where + '时限漏掉整点。请在本处写清到达该时刻即算超时，保留例外和责任人。');
+    }
+    if (!rules.reasonWriters?.length) return;
+    assert(!/(?:任务)?超时(?:时)?(?:由|,由)(执行人|提交人|申请人|经办人)(?:须|应|负责)?记录原因/.test(line),
+      where + '改变了超时原因的记录人，请保留作者指定的记录角色。');
+    const receipt = /(?:取得|获取|拿到|收取)(?:[\u4e00-\u9fff]{1,5}的)?(?:明确)?(?:批准[与和及])?(?:超时)?原因记录/g;
+    for (const m of line.matchAll(receipt)) {
+      if (/(?:无需|无须|不用|不再|禁止|不必|不得|不可|不允许|不要|免于|勿|已|查看|查阅|查询|检查|核对|历史|系统|自动|是否|可以不)$/.test(line.slice(0, m.index))
+          || /(?:无需|无须|不用|不再|禁止|不必|不得|不可|不允许|不要|免于|不需要|不要求|是否|不须)(?:另行|再|另|向[\u4e00-\u9fff]{1,5})?$/.test(line.slice(0, m.index))
+          || line[m.index + m[0].length] === '?') continue;
+      assert.fail(where + '增加了取得原因记录的要求。保留原责任人记录原因的动作，不让其他人另行取得记录。');
+    }
+  };
+  const check = (where, value) => {
+    if (typeof value !== 'string') return;
+    for (const [line] of value.normalize('NFKC').replace(/[\s*_]/g, '').matchAll(/[^。!?;]+[。!?;]?/g)) {
+      if (!line.endsWith('?') && !line.includes('已被作者裁定替代')) statement(where, line);
+    }
+  };
+  for (const [i, ch] of course.chapters.entries()) {
+    for (const entry of [ch.title, ch.narration, ...ch.steps, ch.practice?.answer]) check('第 ' + (i + 1) + ' 章', entry);
+  }
+  check('网页', body);
+}
+
 function checkPageQuantities() {
   const page = path.join(root, 'index.html');
   assert(fs.existsSync(page) && fs.lstatSync(page).isFile() && fs.statSync(page).size <= 6291456,
@@ -289,6 +325,7 @@ function checkPageQuantities() {
   const blocks = [], citations = [];
   const body = visibleText(fs.readFileSync(page, 'utf8'), blocks, citations);
   checkSources(originals.join('。'), replies, blocks, body, citations);
+  checkActions(body);
   for (const claim of quantities(body)) {
     position++;
     if (claim.structural || source.get(claim.key)?.some(item => aligns(item, claim))) continue;

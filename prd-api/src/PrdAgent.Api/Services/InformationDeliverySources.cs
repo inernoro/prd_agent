@@ -63,12 +63,139 @@ internal static partial class InformationDeliverySources
     private static string Compact(string text) => string.Concat(text.Normalize(NormalizationForm.FormKC)
         .Where(c => !char.IsWhiteSpace(c) && c is not ('*' or '_')));
 
+    // 只从明确的裁定提取动作和时刻。两个动作可以同一时刻截止，不能仅按数字匹配。
+    internal sealed record Deadline(string Action, string Clock);
+    internal sealed record ActionChecks(Deadline[] Deadlines, string[] ReasonWriters);
+    private const string Clock = @"(?<![\d:])0?(?<clock>[0-9]|1[0-9]|2[0-3]):(?<minute>[0-5][0-9])(?![\d:])";
+    private const string Action = @"(?<action>关闭|提交|完成|交接|审批|签收|上报|交付|确认)";
+    private static string TimeOf(Match m) => m.Groups["clock"].Value + ":" + m.Groups["minute"].Value;
+
+    [GeneratedRegex(Action + @"(?:时限|期限|截止时间)[^。；;,，!?？]{0,18}?" + Clock + @"(?:之)?前", RegexOptions.CultureInvariant, 500)]
+    private static partial Regex DueAction();
+
+    [GeneratedRegex(Clock + @"整?(?:也|即|就|已)?(?:算|视为|属于|按|为)(?:超时|逾期)", RegexOptions.CultureInvariant, 500)]
+    private static partial Regex InclusiveTimeout();
+
+    [GeneratedRegex(@"(?<!不)(?:超过|晚于|迟于)(?:首次|初次|最后一次)?(?:提交|申请|发起)?(?:当天|当日)?" + Clock + @"整?" + Action, RegexOptions.CultureInvariant, 500)]
+    private static partial Regex StrictTimeout();
+
+    [GeneratedRegex(@"(?<role>审核人|审批人|复核人|主管)(?:必须|需|还须|应|须)?(?:明确)?(?:批准并|批准且)?记录原因", RegexOptions.CultureInvariant, 500)]
+    private static partial Regex ReasonWriter();
+
+    [GeneratedRegex(@"(?:取得|获取|拿到|收取)(?:[\u4e00-\u9fff]{1,5}的)?(?:明确)?(?:批准[与和及])?(?:超时)?原因记录", RegexOptions.CultureInvariant, 500)]
+    private static partial Regex Receipt();
+
+    [GeneratedRegex(@"(?:无需|无须|不用|不再|禁止|不必|不得|不可|不允许|不要|免于|不需要|不要求|是否|不须)(?:另行|再|另|向[\u4e00-\u9fff]{1,5})?$", RegexOptions.CultureInvariant, 500)]
+    private static partial Regex NoReceipt();
+
+    private static bool RequiresReceipt(string text) => Receipt().Matches(text).Any(m =>
+    {
+        var prefix = text[Math.Max(0, m.Index - 12)..m.Index];
+        return !NotAnOrder().IsMatch(prefix) && !NoReceipt().IsMatch(prefix)
+            && !text.AsSpan(m.Index + m.Length).StartsWith("?");
+    });
+
+    [GeneratedRegex(@"(?<![\d:])0?(?<time>(?:[0-9]|1[0-9]|2[0-3]):[0-5][0-9])整?(?:也)?不(?:再)?(?:算|视为|属于|按|为)(?:超时|逾期)", RegexOptions.CultureInvariant, 500)]
+    private static partial Regex WithdrawnTimeout();
+
+    [GeneratedRegex(@"(?:任务)?超时(?:时)?(?:由|,由)(执行人|提交人|申请人|经办人)(?:须|应|负责)?记录原因", RegexOptions.CultureInvariant, 500)]
+    private static partial Regex ReassignedRecord();
+
+    private static string Originals(DesignArtifactRun run) => Compact(string.Join('。', run.KnowledgeReferences
+        .Select(k => k.Content).Concat((run.UploadedSources ?? []).Select(u => u.Content))
+        .Select(HostedSiteEditRunWorker.EvidenceOf)));
+
+    // replies 按新到旧排列。最新更正覆盖同一动作的旧时限。工作区和交回检查使用同一份规则。
+    internal static ActionChecks ChecksFor(DesignArtifactRun run, string[] replies)
+    {
+        if (replies.Length == 0) return new([], []);
+        var deadlines = new List<Deadline>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var answers = replies.Select(Compact).ToArray();
+        var withdrawn = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var reply in answers)
+        {
+            foreach (Match m in WithdrawnTimeout().Matches(reply)) withdrawn.Add(m.Groups["time"].Value);
+            foreach (Match m in DueAction().Matches(reply))
+            {
+                var action = m.Groups["action"].Value;
+                if (!seen.Add(action)) continue;
+                var rest = reply[(m.Index + m.Length)..Math.Min(reply.Length, m.Index + m.Length + 32)];
+                var timeout = InclusiveTimeout().Match(rest);
+                if (!withdrawn.Contains(TimeOf(m)) && timeout.Success && TimeOf(timeout) == TimeOf(m)) deadlines.Add(new(action, TimeOf(m)));
+            }
+        }
+        var writers = answers.SelectMany(a => ReasonWriter().Matches(a).Select(m => m.Groups["role"].Value))
+            .Distinct(StringComparer.Ordinal).ToArray();
+        if (writers.Length != 0)
+        {
+            var originals = Originals(run);
+            var latest = answers.FirstOrDefault(Receipt().IsMatch) ?? originals;
+            if (RequiresReceipt(latest) || ReassignedRecord().IsMatch(originals)
+                || answers.Any(ReassignedRecord().IsMatch)) writers = [];
+        }
+        return new(deadlines.ToArray(), writers);
+    }
+
+    private static string? ActionProblem(ActionChecks checks, string instruction)
+    {
+        // 设问和明确作废的引文不构成当前指令。只在当前句内判断，其他章节的正确答案不能代替本章。
+        foreach (Match part in Regex.Matches(instruction, @"[^。!?;]+[。!?;]?", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(500)))
+        {
+            var line = part.Value;
+            if (line.EndsWith('?') || line.Contains("已被作者裁定替代", StringComparison.Ordinal)) continue;
+            if (StatementProblem(checks, line) is { } error) return error;
+        }
+        return null;
+    }
+
+    private static string? StatementProblem(ActionChecks checks, string instruction)
+    {
+        foreach (Match m in StrictTimeout().Matches(instruction))
+        {
+            var time = TimeOf(m);
+            if (!checks.Deadlines.Contains(new Deadline(m.Groups["action"].Value, time))) continue;
+            var before = instruction[Math.Max(0, m.Index - 10)..m.Index];
+            if (before.EndsWith(time + "整或", StringComparison.Ordinal)
+                || before.EndsWith(time + "或", StringComparison.Ordinal) || before.EndsWith("达到或", StringComparison.Ordinal)) continue;
+            return "时限漏掉整点。请在本处按裁定写清到达该时刻即算超时，不要等到超过该时刻才处理。";
+        }
+        if (checks.ReasonWriters.Length > 0 && ReassignedRecord().IsMatch(instruction))
+            return "改变了超时原因的记录人。请按原文或作者裁定保留记录责任。";
+        if (checks.ReasonWriters.Length > 0 && RequiresReceipt(instruction))
+            return "增加了取得原因记录的要求。请保留原责任人记录原因的动作，不要让其他人另行取得记录。";
+        return null;
+    }
+
+    private static IEnumerable<string> Instructions(JsonElement chapter)
+    {
+        foreach (var key in new[] { "title", "narration" })
+            if (chapter.TryGetProperty(key, out var field) && field.ValueKind == JsonValueKind.String) yield return field.GetString()!;
+        if (chapter.TryGetProperty("steps", out var list) && list.ValueKind == JsonValueKind.Array)
+            foreach (var step in list.EnumerateArray())
+                if (step.ValueKind == JsonValueKind.String) yield return step.GetString()!;
+        if (chapter.TryGetProperty("practice", out var practice) && practice.ValueKind == JsonValueKind.Object
+            && practice.TryGetProperty("answer", out var answer) && answer.ValueKind == JsonValueKind.String)
+            yield return answer.GetString()!;
+    }
+
     internal static string? Problem(DesignArtifactRun run, string[] replies, JsonElement chapters, string html)
     {
-        var originals = run.KnowledgeReferences.Select(k => k.Content)
-            .Concat((run.UploadedSources ?? []).Select(u => u.Content))
-            .Select(HostedSiteEditRunWorker.EvidenceOf);
-        var source = Compact(string.Join('。', originals));
+        var source = Originals(run);
+        var checks = ChecksFor(run, replies);
+        if (checks.Deadlines.Length > 0 || checks.ReasonWriters.Length > 0)
+        {
+            var index = 0;
+            foreach (var chapter in chapters.EnumerateArray())
+            {
+                index++;
+                if (chapter.ValueKind != JsonValueKind.Object) continue;
+                foreach (var part in Instructions(chapter))
+                    if (ActionProblem(checks, Compact(part)) is { } issue) return $"第 {index} 章{issue}";
+            }
+            if (ActionProblem(checks, Compact(HostedSiteRevisionRules.ExtractVisibleText(html))) is { } page)
+                return "网页" + page;
+        }
         var answers = Compact(string.Join('。', replies));
         var allowed = TimeEntries(source).Concat(TimeEntries(answers)).ToHashSet(StringComparer.Ordinal);
         var i = 0;

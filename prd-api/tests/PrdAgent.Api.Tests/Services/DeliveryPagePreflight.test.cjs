@@ -13,7 +13,7 @@ const answer = '恰好 200 条也要分包，每包必须少于 200 条。少于
 const merged = '提交数量恰好 200 条或超过 200 条时，必须分包。';
 const split = '恰好 200 条也要分包。超过 200 条需分包。';
 
-function check(t, html, { source = policy, correction = answer, previous, ids, link, step = '确认提交条件', questions = [], timeZoneContext, spokenPractice, lesson, pendingBoundaries } = {}) {
+function check(t, html, { source = policy, correction = answer, previous, ids, link, step = '确认提交条件', questions = [], timeZoneContext, actionChecks, spokenPractice, lesson, pendingBoundaries } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'map-check-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const write = (file, data) => fs.writeFileSync(path.join(root, file), data);
@@ -21,7 +21,7 @@ function check(t, html, { source = policy, correction = answer, previous, ids, l
   fs.copyFileSync(script, path.join(root, 'brief/check-delivery.cjs'));
   const expected = correction ? ['saved'] : [];
   write('brief/task.json', JSON.stringify({
-    input: { deliveryCourse: { expectedCorrectionIds: expected, timeZoneContext, spokenPractice }, pendingBoundaries },
+    input: { deliveryCourse: { expectedCorrectionIds: expected, timeZoneContext, actionChecks, spokenPractice }, pendingBoundaries },
     instruction: '补充收到 777 条私信。',
   }));
   write('assets/delivery.json', JSON.stringify({
@@ -227,4 +227,44 @@ test('可独立阅读的出处卡保留原句并就地注明已被替代，别�
   assert.equal(check(t, card(''), { source: old, correction: '不采用第二个工作日以外的时限。' }).status, 0);
   assert.equal(check(t, card(''), { source: old, correction: '不采用第三个工作日的说法。' }).status, 0);
   assert.equal(check(t, '<article>《其他规则》新员工必须在第二个工作日签到。</article>', opts).status, 0);
+});
+
+test('独立讲稿、步骤、练习和网页不能从整点起超时改成超过才超时', t => {
+  const actionChecks = { deadlines: [{ clock: '9:30', action: '提交' }] };
+  const wrong = '任务超过首次提交当天 09：30 提交时，审核人仍须明确批准。';
+  const ok = '09:30 整或之后提交时，审核人仍须明确批准。';
+  for (const opts of [{ step: wrong }, { lesson: { narration: wrong } },
+    { lesson: { practice: { question: '如何处理？', answer: wrong } } }, { page: wrong }]) {
+    const r = check(t, '<p>' + ok + '</p><div>' + (opts.page || '') + '</div>', { actionChecks, ...opts });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /整点/);
+  }
+  for (const step of [ok, '超过 9:30 关闭时须批准。', '超过 11:30 提交时须批准。', '不超过 9:30 提交的人数。']) {
+    assert.equal(check(t, '<p hidden>' + wrong + '</p>', { actionChecks, step }).status, 0);
+  }
+  assert.equal(check(t, '<p>' + wrong + '</p>').status, 0);
+});
+
+test('审核人记录不等于执行人取得记录，允许原文明确授权与否定句', t => {
+  const step = '执行人仍须等待审核人逐包明确确认，并取得审核人的明确批准与原因记录。';
+  const actionChecks = { reasonWriters: ['审核人'] };
+  const result = check(t, '<p>审核人记录原因。</p>', { step, actionChecks });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /取得/);
+  assert.equal(check(t, '<p>按原文处理</p>', { step }).status, 0);
+  for (const good of ['执行人取得批准，审核人记录原因。', '执行人无需取得原因记录。', '执行人取得批准后关闭。']) {
+    assert.equal(check(t, '<p>' + good + '</p>', { actionChecks }).status, 0);
+  }
+});
+
+test('比较同一动作的有效陈述，保留设问、否定和已作废的原句', t => {
+  const actionChecks = { deadlines: [{ clock: '16:00', action: '关闭' }], reasonWriters: ['审核人'] };
+  for (const example of ['执行人无需另行取得原因记录。', '执行人不需要取得原因记录。', '执行人无需向审核人取得原因记录。',
+    '16:00 整或超过 16:00 关闭时，审核人仍须批准。','已被作者裁定替代的原文：超过 16:00 关闭时需批准。',
+    '是否只有超过 16:00 关闭才算超时？请先想一想。参考答案是，不是，16:00 整也算超时。']) {
+    assert.equal(check(t, '<p>' + example + '</p>', { actionChecks, lesson: { narration: example } }).status, 0, example);
+  }
+  for (const step of ['任务超时由执行人记录原因。','超过 16:00 关闭时须批准；16:00 整也算超时。']) {
+    assert.equal(check(t, '<p>核对时限</p>', { actionChecks, step }).status, 1, step);
+  }
 });
