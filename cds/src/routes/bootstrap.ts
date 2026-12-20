@@ -19,7 +19,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { SkillProxy, SkillProxyError, isSafeSkillKey, readCappedBody } from '../services/skill-proxy.js';
 import { buildAgentSetupGuide, buildAgentTaskGuide } from '../services/agent-setup-guide.js';
-import { buildCdsSkillManifest, copyCdsSkillSource } from '../services/cds-skill-manifest.js';
+import { buildCdsSkillManifest, copyCdsSkillSource, CDS_SKILL_UPDATE_PROTOCOL } from '../services/cds-skill-manifest.js';
 import { AGENT_SETUP_VERSION, CDS_SKILL_KEYS, getAgentSetupDesignAccess, getAgentSetupMinCliVersion, parseAgentSetupSelection } from '../shared/agent-setup.js';
 
 const execFileAsync = promisify(execFile);
@@ -289,14 +289,16 @@ function readSkillPackInfo(body: Buffer): Promise<PackInfo | null> {
       const { stdout } = await execFileAsync('tar', [
         '-xzOf', archive, 'skills/cds/cli/cds-skill-manifest.json',
       ], { timeout: 5_000, maxBuffer: 1024 * 1024 });
-      const { version, files, updatePolicy } = JSON.parse(stdout);
+      const { version, files, updatePolicy, updateProtocol } = JSON.parse(stdout);
       if (typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)) return null;
-      // Legacy upstreams still support discovery, but cannot advertise an installer they lack.
-      if (!/^[a-f0-9]{64}$/.test(files?.['cds/cli/skill_update.py']) || typeof updatePolicy !== 'string') {
+      // v1 clients replace tracked host files. They must reject even the first v2 update.
+      // An older upstream may still supply version discovery, never a v2 installer.
+      if (updateProtocol !== CDS_SKILL_UPDATE_PROTOCOL
+          || !/^[a-f0-9]{64}$/.test(files?.['cds/cli/skill_update.py']) || typeof updatePolicy !== 'string') {
         return { version };
       }
       return { version, skillUpdate: {
-        protocol: 'cds-skill-update.v1', policy: updatePolicy, sha256: createHash('sha256').update(body).digest('hex'),
+        protocol: updateProtocol, policy: updatePolicy, sha256: createHash('sha256').update(body).digest('hex'),
         archive: '/api/skills/cds-pack/download', installer: 'skills/cds/cli/skill_update.py',
       } };
     } catch {
@@ -600,7 +602,7 @@ export function createBootstrapRouter(deps: BootstrapRouterDeps): Router {
         cliVersion,
         ...(!outdated && info?.skillUpdate ? { skillUpdate: info.skillUpdate } : {}),
         ...(!outdated && info?.skillUpdate?.policy === 'reuse-existing' && selection.target.kind === 'existing'
-          && !below('0.27.25')
+          && !below('0.27.26')
           ? { existingProjectTask: { entry: 'skills/cds/cli/cdscli.py',
               args: ['project', 'show', selection.target.projectId], skillsRoot: '.cds/managed-skills/skills' } } : {}),
         ...selection,
