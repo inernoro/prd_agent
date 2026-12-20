@@ -13,6 +13,7 @@ export type ProjectChoice = {
   profile: InfraAgentRuntimeProfileView;
   source: NonNullable<ReturnType<typeof projectSource>>;
   session?: InfraAgentSessionView;
+  canCreate: boolean;
 };
 
 type Props = { userId: string; choice?: ProjectChoice; pick: (choice?: ProjectChoice) => void };
@@ -58,10 +59,9 @@ function ProjectBranch({ connection, profile, userId, choice, pick }: Props & Pi
       const source = projectSource(gitRepository ?? '', gitRef ?? '');
       if (!source || !source.gitRef.startsWith('codex/')) {
         setFailure('请先在 CDS 为这个项目绑定 GitHub 仓库和独立的 codex/ 开发分支。');
-      } else if (!available) {
-        setFailure('项目的编程服务暂不可用，请稍后重试。');
       } else {
-        const next = { connection, profile, source };
+        // 编程池更换容器时可能暂不可用，历史对话仍是查看回收结果的入口。
+        const next = { connection, profile, source, canCreate: available === true };
         setTarget(next);
         pick(next);
       }
@@ -83,8 +83,14 @@ function ProjectBranch({ connection, profile, userId, choice, pick }: Props & Pi
       <span className="flex items-start gap-1.5 break-all"><GitBranch className="mt-0.5 shrink-0" size={15} />{gitRef}</span>
     </div>
     <div aria-label="项目对话">
-      <ListRow title={<span className="flex items-center gap-2"><Plus size={16} />新建开发对话</span>}
+      {target.canCreate ? <ListRow title={<span className="flex items-center gap-2"><Plus size={16} />新建开发对话</span>}
         selected={!choice?.session} trailing={!choice?.session && <Check size={16} />} onClick={() => pick(target)} />
+        : <div className="flex flex-wrap items-center gap-2 py-2 text-token-secondary" role="status">
+          <span>编程服务暂不可用，暂时不能新建。可打开原对话查看草稿和恢复进度。</span>
+          <Button size="sm" onClick={() => { pick(); setTarget(undefined); setAttempt(n => n + 1); }}>
+            <RefreshCw size={14} />重新检查
+          </Button>
+        </div>}
       {list.error ? <Button onClick={list.reload}>重新读取历史对话</Button> : list.loading
         ? <span className="p-2 text-token-secondary" role="status">正在读取历史对话</span>
         : sessions.map(session => <ListRow key={session.id} title={session.title}

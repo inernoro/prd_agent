@@ -1,3 +1,4 @@
+import { preserveSrcDocFragmentLinks } from '@/components/web-hosting/previewHtml';
 import type { QcRun, QcWork } from '../quick-creation-agent/types';
 import type { ProjectDraft } from '@/services/real/infraAgentSessions';
 
@@ -59,8 +60,10 @@ export function readDraftPage(html: string) {
     if (el.matches('input[type=file],input[type=password]')) el.remove();
   });
   const policy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'";
+  // srcdoc 默认按外层 MAP 地址解析 #锚点。与网页托管共用页内跳转，只处理已经清理过的预览副本。
+  const body = preserveSrcDocFragmentLinks(template.innerHTML);
   const documentHtml = '<!doctype html><html lang="zh-CN"><head><meta http-equiv="Content-Security-Policy" content="' + policy
-    + '"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>' + template.innerHTML + '</body></html>';
+    + '"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>' + body + '</body></html>';
   fragment.querySelectorAll('style,[hidden],[aria-hidden=true],button,select,textarea').forEach(el => el.remove());
   // 海报中的文字也是视频文稿。按版面顺序保留文字，排除图形定义、说明与隐藏图层。
   fragment.querySelectorAll('svg').forEach(svg => {

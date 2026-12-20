@@ -70,6 +70,18 @@ describe('项目创作交接', () => {
     expect(page.text).toBe('出发\n纪念卡\n北岸完骑\n把这段晨光，留给下一次出发。\n终点\n下次见');
     expect(page.documentHtml).toContain('<text>北岸<tspan>完骑</tspan></text>');
   });
+  it('在草稿内部跳转到路线和 SVG 章节，保留图形引用并移除外部跳转', () => {
+    const page = readDraftPage('<a href="#try" target="_top">试选路线</a><section id="try">路线</section>'
+      + '<svg><a href="#two"><text>第二站</text></a><use href="#bike"></use></svg>'
+      + '<a href="https://example.org/#try">外部链接</a><a href="#top">返回起点</a>');
+    expect(page.documentHtml).toContain('href="about:srcdoc#try"');
+    expect(page.documentHtml).toContain('href="about:srcdoc#two"');
+    expect(page.documentHtml).toContain('href="about:srcdoc#top"');
+    expect(page.documentHtml).toContain('<use href="#bike"');
+    expect(page.documentHtml).not.toMatch(/target=|example\.org|<script/);
+    expect(page.text).toContain('试选路线');
+    expect(page.text).not.toContain('about:srcdoc');
+  });
   it('不接受草稿声明的跳转、外链和内嵌应用', () => {
     const page = readDraftPage('<meta http-equiv="refresh" content="0;url=/x"><base href="/test"><a href="https://example.org" onclick="x()">链接</a><iframe></iframe><form action="/submit"><input type="file"></form>');
     expect(page.documentHtml).not.toMatch(/refresh|href=|onclick|example\.org|iframe|action=|type="file"/);

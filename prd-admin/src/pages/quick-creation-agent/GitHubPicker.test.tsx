@@ -128,6 +128,29 @@ it('只展示本人的专用连接和同一分支的对话，续改时不创建�
     githubStart: { user: 'me', id: 'abc', ask: '在地图上画出线路' },
   } });
 });
+it('编程池暂不可用时仍能打开同一项目原对话核对恢复，不能创建', async () => {
+  api.source.mockResolvedValue(ok({ ...source, available: false }));
+  await open(true);
+  expect(confirm().disabled).toBe(true);
+  expect(document.body.textContent).toContain('恢复进度');
+  expect(document.body.textContent).not.toMatch(/他人|其他仓库|新建开发对话/);
+  await click('现有项目');
+  await click('继续对话');
+  expect(api.create).not.toHaveBeenCalled();
+  expect(api.navigate).toHaveBeenCalledWith('/cds-agent?sessionId=abc', expect.anything());
+});
+it('重新检查失败时清空此前选择，不使用旧项目继续操作', async () => {
+  api.source.mockResolvedValueOnce(ok({ ...source, available: false }));
+  await open(true);
+  await click('现有项目');
+  expect(confirm().disabled).toBe(false);
+  api.source.mockResolvedValueOnce({ success: false });
+  await click('重新检查');
+  expect(confirm().disabled).toBe(true);
+  expect(document.body.textContent).not.toContain('现有项目');
+  expect(api.create).not.toHaveBeenCalled();
+  expect(api.navigate).not.toHaveBeenCalled();
+});
 it('文档读取授权无法指定代码分支，创建时使用已配对项目并要求提交确认', async () => {
   await open();
   await click('org/other');

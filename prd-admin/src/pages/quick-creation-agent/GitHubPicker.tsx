@@ -35,6 +35,7 @@ export default function GitHubPicker({ trigger, userId, allowCode, startCode, as
   const saving = useRef(false);
   const mounted = useRef(true);
   const code = intent === 'code' && allowCode;
+  const canConfirm = code ? !!project && (!!project.session || project.canCreate) : !!file;
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
@@ -45,7 +46,7 @@ export default function GitHubPicker({ trigger, userId, allowCode, startCode, as
   const close = () => { if (!saving.current) onClose(); };
 
   async function confirm() {
-    if (!current() || saving.current || !(code ? project : file)) return;
+    if (!current() || saving.current || !canConfirm) return;
     saving.current = true;
     setBusy(true);
     setMessage('');
@@ -97,8 +98,8 @@ export default function GitHubPicker({ trigger, userId, allowCode, startCode, as
     actions={<>
       <span className="qc-knowledge-status" data-error={!!message} role="status">{message || summary}</span>
       <Button variant="secondary" disabled={busy} onClick={close}>取消</Button>
-      <Button variant="primary" data-qc="github-confirm" disabled={busy || !(code ? project : file)} onClick={() => void confirm()}>
-        {code ? busy ? '正在打开…' : project?.session ? '继续对话' : '新建对话' : busy ? '正在放入…' : '放入稿件'}
+      <Button variant="primary" data-qc="github-confirm" disabled={busy || !canConfirm} onClick={() => void confirm()}>
+        {code ? busy ? '正在打开…' : project?.session ? '继续对话' : project && !project.canCreate ? '选择原对话' : '新建对话' : busy ? '正在放入…' : '放入稿件'}
       </Button>
     </>} />;
 }
