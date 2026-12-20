@@ -126,11 +126,40 @@ def repository_fingerprint(root):
     return digest(origin)
 
 
+def check_binding_source(root):
+    """An installation receipt identifies a version. It cannot authorize its own download site."""
+    private = root / ".cds"
+    require(private.resolve() == private and not os.path.lexists(private / ".git"), "untrusted-binding")
+    for path in (private / "credentials.json", private / "connection.json", private / MANAGED / "binding.json"):
+        if os.path.lexists(path):
+            regular_snapshot(path)
+    if not os.path.lexists(root / ".git"):
+        return
+    # The index covers new files. Include HEAD paths removed from the index
+    # (including renames) even when the worktree copy is now ignored. Both
+    # queries also work before the first commit. Never interpret a Git error as clean.
+    try:
+        top = git(root, "rev-parse", "--show-toplevel").rstrip(b"\r\n")
+        require(Path(os.fsdecode(top)).resolve() == root, "untrusted-binding")
+        paths = ("--", ":(top,icase).cds")
+        tracked = git(root, "ls-files", "--cached", "-z", *paths)
+        removed = git(root, "diff", "--cached", "--no-renames", "--diff-filter=D",
+                      "--name-only", "-z", *paths)
+    except (OSError, subprocess.SubprocessError):
+        raise Skip("untrusted-binding") from None
+    for name in (tracked + removed).lower().split(b"\0"):
+        require(name not in (b".cds", b".cds/credentials.json", b".cds/connection.json")
+                and name.split(b"/", 2)[:2] != [b".cds", b"managed-skills"], "untrusted-binding")
+
+
 def bound_host(root, host, project, *, managed=False):
     private = root / ".cds"
     file = private / "credentials.json"
     require(root != Path.home().resolve() and not private.is_symlink() and not file.is_symlink()
             and not os.path.lexists(private / "active-instance.json"), "unbound")
+    check_binding_source(root)
+    # Outside Git only an independently selected site can authorize a download.
+    require((root / ".git").exists() or host or os.environ.get("CDS_HOST"), "unbound")
     if managed:
         state = private / MANAGED / "binding.json"
         require(state.resolve() == state and state.is_file(), "unbound")
@@ -621,6 +650,8 @@ def update(*, host=None, project=None, bootstrap=False, archive=None):
 
 
 def update_locked(root, roots, origin, host, project, bootstrap, archive, info, backups):
+    managed = roots == [root / ".cds" / MANAGED / "skills"]
+    require(bound_host(root, host, project, managed=managed) == origin, "binding-conflict")
     remote = info.get("cliVersion")
     local = []
     for base in roots:
@@ -631,7 +662,6 @@ def update_locked(root, roots, origin, host, project, bootstrap, archive, info, 
     if min(local) >= version(remote):
         return "current"
     incoming = verified_package(origin, info, archive, bootstrap)
-    managed = roots == [root / ".cds" / MANAGED / "skills"]
     require(bound_host(root, host, project, managed=managed) == origin, "binding-conflict")
     if managed:
         return install(roots, incoming, remote, backups)
@@ -721,6 +751,7 @@ def first_use_binding(root, host, project, repository):
     require(root != Path.home().resolve() and not private.is_symlink()
             and not (root / "cds/src/routes/bootstrap.ts").is_file()
             and not os.path.lexists(private / "active-instance.json"), "unbound")
+    check_binding_source(root)
     origin = canonical_origin(host)
     require(canonical_origin(os.environ.get("CDS_HOST")) == origin
             and os.environ.get("CDS_PROJECT_ID", project) == project
@@ -766,6 +797,7 @@ def on_project_read(host, project, repository, task_version=None):
     origin = first_use_binding(root, host, project, repository)
     info = json.loads(download(origin + DISCOVERY, 128 * 1024, 10))
     require(version(info["cliVersion"]) > max(version(v) for _, v in installs))
+    first_use_binding(root, host, project, repository)
     incoming = verified_package(origin, info)
     private.mkdir(mode=0o700, exist_ok=True)
     with update_lock(private) as backups:
@@ -781,14 +813,25 @@ def on_project_read(host, project, repository, task_version=None):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--bootstrap", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--bootstrap", action="store_true")
+    mode.add_argument("--bound-project", action="store_true")
+    mode.add_argument("--check-origin", action="store_true")
     parser.add_argument("--archive", type=Path)
     parser.add_argument("--host")
     parser.add_argument("--project")
     args = parser.parse_args()
     try:
+        if args.check_origin:
+            root = workspace()
+            origin = bound_host(root, None, None, managed=os.path.lexists(root / ".cds" / MANAGED))
+            print(json.dumps({"origin": origin}))
+            return
+        if args.bound_project:
+            require((workspace() / ".git").exists() and not args.archive, "unbound")
         require(not args.bootstrap or args.host, "unbound")
-        status = update(**vars(args))
+        status = update(host=args.host, project=args.project, bootstrap=args.bootstrap or args.bound_project,
+                        archive=args.archive)
     except Skip as exc:
         status = str(exc)
     except Exception:

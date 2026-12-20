@@ -264,7 +264,7 @@ def test_migration_preserves_user_work_and_git_status(early, changed):
 
 
 @pytest.mark.parametrize("reason", ["different-repo", "different-project", "opt-out", "tampered",
-                                    "offline", "conflict", "active-instance", "symlink", "unknown"])
+                                    "offline", "conflict", "tracked-connection", "active-instance", "symlink", "unknown"])
 def test_early_task_preserves_everything_if_unverified(early, monkeypatch, reason):
     if reason == "different-repo":
         early.repo = "https://example.org/team/other"
@@ -278,6 +278,9 @@ def test_early_task_preserves_everything_if_unverified(early, monkeypatch, reaso
         early.status = 503
     elif reason == "conflict":
         (early.root / ".cds/connection.json").write_text(json.dumps({"host": early.origin, "projectId": "x"}))
+    elif reason == "tracked-connection":
+        (early.root / ".cds/connection.json").write_text(json.dumps({"host": early.origin, "projectId": "project-a"}))
+        run("git", "add", "-f", ".cds/connection.json")
     elif reason == "active-instance":
         (early.root / ".cds/active-instance.json").write_text("{}")
     elif reason == "symlink":
@@ -500,6 +503,64 @@ def test_trusted_host_respects_workspace_boundaries(site, tmp_path_factory, mode
         assert output.returncode == 0 and check["updated"]
         assert snapshot(site.managed / "skills") == package(site.version)
         assert site.requests == [(up.DISCOVERY, None, None), (up.ARCHIVE, None, None)]
+
+
+@pytest.mark.parametrize("case", ["staged", "committed", "removed-from-index", "read-only", "tracked-runtime"])
+def test_preflight_never_contacts_git_supplied_site(site, tmp_path_factory, case):
+    host = tmp_path_factory.mktemp("trusted-host")
+    install(host, package(TASK_VERSION))
+    old = package("0.27.24")
+    receipt = json.loads(old[up.RECEIPT])
+    receipt.pop("updateProtocol")
+    old[up.RECEIPT] = json.dumps(receipt).encode()
+    install(site.base, old)
+    run("git", "add", ".agents")
+    if case == "tracked-runtime":
+        install(site.managed / "skills", package(site.version))
+        binding = {"source": "credentials", "host": site.origin, "projectId": "project-a",
+                   "entries": {".agents": up.digest(old[up.CLI])}}
+        install(site.managed, {"binding.json": json.dumps(binding).encode(), ".gitignore": b"*\n"})
+        run("git", "add", "-f", ".cds/managed-skills/binding.json")
+    else:
+        run("git", "add", "-f", ".cds/credentials.json")
+    if case != "staged":
+        run("git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.org", "commit", "-qm", "fixture")
+    if case == "removed-from-index":
+        run("git", "rm", "-q", "--cached", ".cds/credentials.json")
+    before, private = git_snapshot(), snapshot(site.root / ".cds")
+    env = os.environ.copy()
+    if case == "read-only":
+        env["CDSCLI_NO_AUTO_UPDATE"] = "1"
+    result = subprocess.run(["node", host / FRESH], env=env, text=True, capture_output=True, check=True, timeout=25)
+    assert KEY not in result.stdout + result.stderr
+    check = json.loads(result.stdout.splitlines()[0])
+    assert not check["fresh"] and check["reason"] == "untrusted-binding"
+    assert "skillDir" not in check and not check.get("updated")
+    explicit = json.loads(run("node", host / FRESH, "--bound-project").stdout.splitlines()[0])
+    assert not explicit["fresh"] and explicit["reason"] == "untrusted-binding"
+    assert json.loads(run(sys.executable, site.base / up.HELPER).stdout)["status"] == "untrusted-binding"
+    assert run(sys.executable, site.base / up.CLI, "--version").stdout.strip() == "cdscli 0.27.24"
+    assert not site.requests and git_snapshot() == before and snapshot(site.root / ".cds") == private
+
+
+def test_binding_rechecked_before_archive_and_on_git_failure(site, monkeypatch):
+    install(site.base, package("0.27.24"))
+    original = up.download
+
+    def discovery(*args):
+        result = original(*args)
+        run("git", "add", "-f", ".cds/credentials.json")
+        return result
+
+    monkeypatch.setattr(up, "download", discovery)
+    with pytest.raises(up.Skip, match="untrusted-binding"):
+        up.update(bootstrap=True, host=site.origin)
+    assert site.requests == [(up.DISCOVERY, None, None)] and not site.managed.exists()
+    site.requests.clear()
+    monkeypatch.setenv("PATH", "")
+    with pytest.raises(up.Skip, match="untrusted-binding"):
+        up.update(bootstrap=True, host=site.origin)
+    assert not site.requests and not site.managed.exists()
 
 
 def migrated(early, releases, hosts=(".agents",), bundle=False, active="0.27.25", checkout=None):

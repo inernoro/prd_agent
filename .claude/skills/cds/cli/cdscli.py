@@ -61,7 +61,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.28"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.29"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -1337,7 +1337,13 @@ def _adopt_early_skills(args: argparse.Namespace, body: Any) -> None:
     local = _origin_repository()
     if not _repository_identity(remote) or _repository_identity(remote) != _repository_identity(local):
         return
-    # Only load the helper beside this verified task CLI, never from the old project or PYTHONPATH.
+    updater = _bundled_updater()
+    if updater:
+        updater.on_project_read(_cds_base(), args.id, hashlib.sha256(local.encode()).hexdigest(), VERSION)
+
+
+def _bundled_updater():
+    # Only load the helper beside the running CLI, never from a binding or PYTHONPATH.
     helper = Path(__file__).resolve().with_name("skill_update.py")
     if helper.is_symlink() or not helper.is_file():
         return
@@ -1349,7 +1355,7 @@ def _adopt_early_skills(args: argparse.Namespace, body: Any) -> None:
         spec.loader.exec_module(updater)
     finally:
         sys.dont_write_bytecode = previous
-    updater.on_project_read(_cds_base(), args.id, hashlib.sha256(local.encode()).hexdigest(), VERSION)
+    return updater
 
 
 def cmd_project_show(args: argparse.Namespace) -> None:
@@ -15581,6 +15587,14 @@ def _follow_managed_entry() -> None:
     if not binding.is_file() or any(p.resolve() != p for p in (binding, cli, receipt)):
         return
     try:
+        # A worktree must not supply its own managed entry even before discovery.
+        updater = _bundled_updater()
+        if not updater:
+            return
+        try:
+            updater.check_binding_source(root)
+        except updater.Skip:
+            return
         state = json.loads(binding.read_bytes())
         entry_hash = hashlib.sha256(entry.read_bytes()).hexdigest()
         if state.get("source") == "credentials":
