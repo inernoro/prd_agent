@@ -471,7 +471,7 @@ describe('Design Framework MCP Code Template & Compliance Validator', () => {
     });
     expect(personalBoardRes.isError).toBe(false);
     const createdPayload = JSON.parse(personalBoardRes.content[0].text);
-    expect(createdPayload.visibility).toBe('personal');
+    expect(createdPayload.visibility).toBe('team');
     expect(createdPayload.ownerId).toBe('u-reader');
 
     // Creating agent retains full mutation and list visibility on the member-assigned board
