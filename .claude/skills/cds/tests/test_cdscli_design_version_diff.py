@@ -70,6 +70,21 @@ class DesignVersionCli(unittest.TestCase):
                 self.cli.cmd_design_workspace(parsed)
         return ending.exception.code, json.loads(output.getvalue())
 
+    def test_archive_is_read_only_and_matches_requested_scope(self):
+        receipt = dict(projectId='fixture', designId=DESIGN_ID, version=4, screens=[{'id': 'home'}],
+                       screen={'id': 'home'}, readOnly=True)
+        args = ['archive', DESIGN_ID, '--version', '4', '--screen-id', 'home']
+        with patch.object(self.cli, '_design_read', return_value=(200, receipt, {})) as read:
+            status, payload = self.command(*args)
+            self.assertEqual(status, 0, payload)
+            self.assertEqual(payload['data'], receipt)
+            self.assertEqual(parse_qs(urlsplit(read.call_args.args[0]).query),
+                             dict(view=['archive'], designId=[DESIGN_ID], version=['4'], screenId=['home']))
+            for mismatch in [dict(projectId='other'), dict(screen={'id': 'other'}), dict(version=5), dict(readOnly=False)]:
+                with patch.dict(receipt, mismatch):
+                    self.assertNotEqual(self.command(*args)[0], 0)
+        self.assertFalse(self.calls)
+
     def test_named_versions_use_single_server_side_diff(self):
         status, payload = self.command('diff', DESIGN_ID, '--from', '11', '--to', '17')
         self.assertEqual(status, 0, payload)

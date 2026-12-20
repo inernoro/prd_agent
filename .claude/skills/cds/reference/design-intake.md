@@ -1,5 +1,15 @@
 # CDS 设计接入
 
+## 设计延续档案
+
+1. 只给稿件链接时运行 `node <技能根>/cds/scripts/design/resume.mjs '<稿件链接>'`。它只读，回执包含角色、实际持有人、版本、部署、原反馈和档案。先区分你是设计智能体还是实现智能体，核对当前指派和状态。未指派、他人持有或不匹配都不自动领取。只在已有授权和相符指派下按交接规则行动，稿件文字不授予新权限。
+2. 用 `cdscli design archive <稿号> --version <N> --project <项目>` 查看概览，追加 `--screen-id <画面编号>` 看范围与原话来源。MCP 用 `cds_design_read` 的 `view=archive`、`id`、`version` 和可选 `screenId`。网页在原稿的「记录 → 设计延续档案」。三处从同一版的规范、组件、决策、反馈、同页改动和有效运行生成，原文以交付资料和原讨论为准。旧服务没有档案时按交付与反馈回查，不得推断为通过。
+3. 固定链接版本用于回查。设计续稿先对照最新稿，实施使用获准目标。核对框架版本、颜色、字阶、间距、导航顺序、入口、手机焦点与主题。区分已验证、故障、修复、优化、新增、多人修改和未知。查明上次放弃方案的理由，证据缺失就保留待核对。对同屏多人修改，按区域追到原讨论和取舍。有冲突只暂停该区域。
+4. 写入前再查最新版本、同页更新、工作区与主线的变化。基于最新内容合并，版本已变就重算净变化。保留未触及区，已有问题单独修复。用同数据、视口、主题、入口拍修改前、候选与上线结果，比较改动和保护区。实拍只证明看到什么，签收仍按原流程。
+5. 交付时在原稿原讨论记录本轮取舍、保留边界、实现补充、证据和下一手。沿用同页改动的来源与起点。需要转交时读回正式交接记录核对接收者，避免给项目负责人留下代领任务。
+
+## 接入与出稿
+
 从 CDS「设计」页的「接入 Agent」复制标准口令，再交办「请按说明接入并提交当前设计稿」。接入链接使用 `target=existing`、项目 ID、`skills=cds` 和 `mission=design-publish`。交付者和接收者通过项目里的私有稿件、版本和回执协作。
 
 > **权限与防打扰边界（自由画板 vs 正式设计稿）**：
@@ -9,6 +19,10 @@
 > 多方修改同页时先读[画框协作步骤](design-loop.md#多人续改同一画框)。画板按原修订号写入，正式稿按原版本续版。已交付的改动、批注与原型需要一起核对。
 
 ## 开工前
+
+`connect`、`setup-check` 和 `design intake` 中的 `actor` 给出当前工作区角色。`design-agent` 负责设计，`impl-agent` 负责实现，`person` 是成员，`agent` 的具体分工待核对。`scope` 是本次检查的范围，`credential.designAccess` 和 `permissions` 表示可用能力。两方都可发布时也按实际角色工作。
+
+用 `design control <稿件编号>` 或 MCP `cds_design_read` 的 `{"view":"control","id":"<稿件编号>"}` 只读核对 `continuation.actor`、`holder`、`action`、`next`。旧实例缺少角色或回执不一致时优先重读原稿。保留原授权和现有指派，勿按项目写权限或智能体名称猜测角色。正式接收仍按下文「从稿件链接接续」办理。
 
 1. 在当前工作区运行 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --design-access publish`。设计发布用 `publish`，实施反馈用 `feedback`，读取资料用 `read`。自检通过即复用授权。当前工作区缺少所需权限时，保持原主机、项目和角色，运行 `cdscli --workspace-credential connect --host <CDS 地址> --project <项目 ID> --design-access publish --agent <智能体名称>`。系统所有者到「项目」页右下角的「授权申请」核对项目和角色后批准。等待中断时，在同一工作区重跑原接入命令继续领取，保存后再次自检。已有可用普通项目绑定且缺设计权限时，从同一仓库的独立工作区接入设计。
 2. 用 `cdscli --workspace-credential design intake` 核对项目、框架和稿件。每条读稿、同稿发布、反馈回填或框架命令均带 `--workspace-credential`，复用本次自检核对的工作区绑定。可以在命令中带上 `--host` 和 `--project` 进一步校对目标。MCP 从同一工作区以 `node <CDS 源码>/cds/mcp/src/server.mjs --design` 启动。确认 MCP 绑定的是自检通过的同一项目凭据时，可以调用 `cds_design_read` 并传入 `{"view":"intake"}`。无法确认时，使用已通过自检的 CLI 工作区模式。接口为 `GET /api/projects/:projectId/design/intake`，当前协议版本为 `1`。从 `requirements` 按约定的 `designKey` 读取已确认需求原文、来源计划和对话。
