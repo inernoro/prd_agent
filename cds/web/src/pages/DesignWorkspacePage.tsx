@@ -79,7 +79,7 @@ export function mergeServerMetaIntoPendingDraft(
   const serverFramesById = new Map(serverBoard.frames.map(f => [f.id, f]));
   const serverFramesByCode = new Map(serverBoard.frames.map(f => [f.code.toLowerCase(), f]));
   const pendingIds = new Set(pending.frames.map(f => f.id));
-  const pendingCodes = new Set(pending.frames.map(f => f.code.toLowerCase()));
+  const usedCodes = new Set(pending.frames.map(f => f.code.toLowerCase()));
   const baseFrames = pending.frames.map(f => {
     const sf = serverFramesById.get(f.id) ?? serverFramesByCode.get(f.code.toLowerCase());
     if (!sf) return f;
@@ -89,7 +89,18 @@ export function mergeServerMetaIntoPendingDraft(
   });
   const appendedFrames =
     mode === 'import'
-      ? serverBoard.frames.filter(sf => !pendingIds.has(sf.id) && !pendingCodes.has(sf.code.toLowerCase()))
+      ? serverBoard.frames
+          .filter(sf => !pendingIds.has(sf.id))
+          .map(sf => {
+            let uniqueCode = sf.code;
+            let seq = 2;
+            while (usedCodes.has(uniqueCode.toLowerCase())) {
+              uniqueCode = `${sf.code}-${seq}`;
+              seq += 1;
+            }
+            usedCodes.add(uniqueCode.toLowerCase());
+            return uniqueCode === sf.code ? sf : { ...sf, code: uniqueCode };
+          })
       : [];
   const frames = appendedFrames.length ? [...baseFrames, ...appendedFrames] : baseFrames;
   const mergedVisibility =
@@ -220,7 +231,18 @@ export function DesignWorkspacePage() {
   const pendingBoardDraftRef = useRef<Record<string, DesignBoardEntry>>({});
   const dirtyBoardRef = useRef<Record<string, DesignBoardEntry>>({});
   const latestServerRevisionRef = useRef<Record<string, number>>({});
-  const rollbackInFlightRef = useRef<Record<string, number>>({});
+  const sideMutationInFlightRef = useRef<Record<string, number>>({});
+  const acquireSideMutationLock = useCallback((lockKey: string) => {
+    sideMutationInFlightRef.current[lockKey] = (sideMutationInFlightRef.current[lockKey] ?? 0) + 1;
+  }, []);
+  const releaseSideMutationLock = useCallback((lockKey: string) => {
+    const nextCount = (sideMutationInFlightRef.current[lockKey] ?? 1) - 1;
+    if (nextCount <= 0) {
+      delete sideMutationInFlightRef.current[lockKey];
+    } else {
+      sideMutationInFlightRef.current[lockKey] = nextCount;
+    }
+  }, []);
   const flushBoardSaveRef = useRef<(targetProject: string, targetBoardId: string) => Promise<boolean>>(async () => true);
   useEffect(() => () => {
     for (const [bKey, timer] of Object.entries(boardSaveTimersRef.current)) {
@@ -534,7 +556,7 @@ export function DesignWorkspacePage() {
     const targetProject = updated.projectId || project;
     if (!targetProject) return;
     const bKey = boardStateKey(targetProject, updated.id);
-    if ((rollbackInFlightRef.current[bKey] ?? 0) > 0) return;
+    if ((sideMutationInFlightRef.current[bKey] ?? 0) > 0) return;
     if (typeof updated.revision === 'number' && latestServerRevisionRef.current[bKey] === undefined) {
       latestServerRevisionRef.current[bKey] = updated.revision;
     }
@@ -638,32 +660,44 @@ export function DesignWorkspacePage() {
   const tagBoardVersion = useCallback(async (label?: string, note?: string) => {
     if (!activeBoard || !project || isIsolatedOfflineCapture()) return undefined;
     const targetProject = project;
-    const prevCleanRev = await ensureCleanBoardBeforeSideAction(targetProject, activeBoard.id);
-    const res = await apiRequest<{ projectId: string; board: DesignBoardEntry }>(
-      `${designPath(targetProject)}/boards/${encodeURIComponent(activeBoard.id)}/versions`,
-      {
-        method: 'POST',
-        body: {
-          ...(label ? { label } : {}),
-          ...(note ? { note } : {}),
+    const lockKey = boardStateKey(targetProject, activeBoard.id);
+    acquireSideMutationLock(lockKey);
+    try {
+      await ensureCleanBoardBeforeSideAction(targetProject, activeBoard.id);
+      const res = await apiRequest<{ projectId: string; board: DesignBoardEntry }>(
+        `${designPath(targetProject)}/boards/${encodeURIComponent(activeBoard.id)}/versions`,
+        {
+          method: 'POST',
+          body: {
+            ...(label ? { label } : {}),
+            ...(note ? { note } : {}),
+          },
         },
-      },
-    );
-    if (res?.board) {
-      const merged = applyServerSideBoardUpdate(targetProject, res.board, 'share', prevCleanRev);
-      refreshWorkspace();
-      return merged;
+      );
+      if (res?.board) {
+        const bKey = boardStateKey(targetProject, res.board.id);
+        if (typeof res.board.revision === 'number') {
+          latestServerRevisionRef.current[bKey] = res.board.revision;
+        }
+        delete pendingBoardDraftRef.current[bKey];
+        delete dirtyBoardRef.current[bKey];
+        setBoardEdits(prev => ({ ...prev, [bKey]: res.board }));
+        refreshWorkspace();
+        return res.board;
+      }
+      return undefined;
+    } finally {
+      releaseSideMutationLock(lockKey);
     }
-    return undefined;
-  }, [activeBoard, applyServerSideBoardUpdate, ensureCleanBoardBeforeSideAction, project, refreshWorkspace]);
+  }, [acquireSideMutationLock, activeBoard, ensureCleanBoardBeforeSideAction, project, refreshWorkspace, releaseSideMutationLock]);
 
   const rollbackBoardVersion = useCallback(async (targetVersion: number, note?: string) => {
     if (!activeBoard || !project || isIsolatedOfflineCapture()) return undefined;
     const targetProject = project;
     const lockKey = boardStateKey(targetProject, activeBoard.id);
-    await ensureCleanBoardBeforeSideAction(targetProject, activeBoard.id);
-    rollbackInFlightRef.current[lockKey] = (rollbackInFlightRef.current[lockKey] ?? 0) + 1;
+    acquireSideMutationLock(lockKey);
     try {
+      await ensureCleanBoardBeforeSideAction(targetProject, activeBoard.id);
       const res = await apiRequest<{ projectId: string; board: DesignBoardEntry }>(
         `${designPath(targetProject)}/boards/${encodeURIComponent(activeBoard.id)}/versions/${encodeURIComponent(String(targetVersion))}/rollback`,
         {
@@ -686,43 +720,43 @@ export function DesignWorkspacePage() {
       }
       return undefined;
     } finally {
-      const nextCount = (rollbackInFlightRef.current[lockKey] ?? 1) - 1;
-      if (nextCount <= 0) {
-        delete rollbackInFlightRef.current[lockKey];
-      } else {
-        rollbackInFlightRef.current[lockKey] = nextCount;
-      }
+      releaseSideMutationLock(lockKey);
     }
-  }, [activeBoard, ensureCleanBoardBeforeSideAction, project, refreshWorkspace]);
+  }, [acquireSideMutationLock, activeBoard, ensureCleanBoardBeforeSideAction, project, refreshWorkspace, releaseSideMutationLock]);
 
   const importBoardFromMap = useCallback(async (payload: Record<string, unknown>) => {
     if (!project) throw new Error('尚未选定目标项目');
-    let prevCleanRev: number | undefined;
-    if (typeof payload.boardId === 'string' && payload.boardId) {
-      prevCleanRev = await ensureCleanBoardBeforeSideAction(project, payload.boardId);
-    }
-    const res = await apiRequest<Record<string, unknown>>(
-      `${designPath(project)}/boards/map-import`,
-      {
-        method: 'POST',
-        body: payload,
-      },
-    );
-    const updatedBoard = res?.board as DesignBoardEntry | undefined;
-    if (updatedBoard && updatedBoard.id) {
-      const bKey = boardStateKey(project, updatedBoard.id);
-      const hadConcurrentLocalDraft = Boolean(
-        pendingBoardDraftRef.current[bKey] || dirtyBoardRef.current[bKey],
-      );
-      const merged = applyServerSideBoardUpdate(project, updatedBoard, 'import', prevCleanRev);
-      if (hadConcurrentLocalDraft && !boardSaveTimersRef.current[bKey]) {
-        void flushBoardSave(project, updatedBoard.id);
+    const targetBoardId = typeof payload.boardId === 'string' && payload.boardId ? payload.boardId : '';
+    const lockKey = targetBoardId ? boardStateKey(project, targetBoardId) : '';
+    if (lockKey) acquireSideMutationLock(lockKey);
+    try {
+      if (targetBoardId) {
+        await ensureCleanBoardBeforeSideAction(project, targetBoardId);
       }
-      refreshWorkspace();
-      return { ...(res ?? {}), board: merged };
+      const res = await apiRequest<Record<string, unknown>>(
+        `${designPath(project)}/boards/map-import`,
+        {
+          method: 'POST',
+          body: payload,
+        },
+      );
+      const updatedBoard = res?.board as DesignBoardEntry | undefined;
+      if (updatedBoard && updatedBoard.id) {
+        const bKey = boardStateKey(project, updatedBoard.id);
+        if (typeof updatedBoard.revision === 'number') {
+          latestServerRevisionRef.current[bKey] = updatedBoard.revision;
+        }
+        delete pendingBoardDraftRef.current[bKey];
+        delete dirtyBoardRef.current[bKey];
+        setBoardEdits(prev => ({ ...prev, [bKey]: updatedBoard }));
+        refreshWorkspace();
+        return { ...(res ?? {}), board: updatedBoard };
+      }
+      return res ?? {};
+    } finally {
+      if (lockKey) releaseSideMutationLock(lockKey);
     }
-    return res ?? {};
-  }, [applyServerSideBoardUpdate, ensureCleanBoardBeforeSideAction, flushBoardSave, project, refreshWorkspace]);
+  }, [acquireSideMutationLock, ensureCleanBoardBeforeSideAction, project, refreshWorkspace, releaseSideMutationLock]);
 
   // Silent incremental board revision sync (replaces heavy WebSocket when external Agent pushes frames)
   useEffect(() => {

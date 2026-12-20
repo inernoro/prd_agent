@@ -91,11 +91,12 @@ export type DesignWorkspaceCommit = {
   frameworkRemoved?: string;
   frameworkGovernance?: DesignFrameworkGovernance;
   libraryOrganization?: DesignLibraryOrganization;
+  designGroupOverrides?: Record<string, string | null>;
   system?: DesignSystem;
   viewing?: { actorId: string; state: DesignViewerState };
   brief?: { designKey: string; value: DesignRequirement | null };
 };
-type Changes = Pick<DesignWorkspaceCommit, 'assets' | 'design' | 'framework' | 'frameworkRemoved' | 'frameworkGovernance' | 'libraryOrganization' | 'system' | 'brief' | 'viewing'>;
+type Changes = Pick<DesignWorkspaceCommit, 'assets' | 'design' | 'framework' | 'frameworkRemoved' | 'frameworkGovernance' | 'libraryOrganization' | 'designGroupOverrides' | 'system' | 'brief' | 'viewing'>;
 type Preview = { commit: string; url: string };
 type WorkspaceState = {
   records: Map<string, RecordIndex>;
@@ -376,6 +377,14 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit | DesignLibr
     if (update.sharePreparation) design.sharePreparations = [...(design.sharePreparations ?? []), update.sharePreparation];
     if (update.notifyReviewersAt && design.reviewRequested) {
       addReviewNotices(state.reviewNotices, commit, design.reviewers ?? [], design.versions.at(-1)!);
+    }
+  }
+  if (commit.designGroupOverrides) {
+    for (const [did, overrideVal] of Object.entries(commit.designGroupOverrides)) {
+      const existing = state.designs.get(did);
+      if (existing) {
+        state.designs.set(did, { ...existing, groupOverride: overrideVal });
+      }
     }
   }
 }
@@ -4352,25 +4361,20 @@ export class DesignWorkspaceService {
     const folders = [...(current.folders ?? [])];
     const teams: DesignTeamGroup[] = [...(current.teams ?? [])];
     const aliases: Record<string, string | null> = { ...(current.folderAliases ?? {}) };
-    const reclaimFolderAlias = (folderName: string) => {
+    const pinnedDesignOverrides: Record<string, string | null> = {};
+    const reclaimFolderAlias = (folderName: string, skipIfMappedTo?: string) => {
       if (!Object.hasOwn(aliases, folderName)) return;
       const mapped = aliases[folderName];
-      if (mapped === null || mapped === folderName) {
-        delete aliases[folderName];
-        return;
-      }
-      if (typeof mapped === 'string') {
-        const stillReferenced = [...state.designs.values()].some(
-          entry =>
-            !entry.scope &&
-            entry.groupOverride !== null &&
-            (entry.groupOverride ?? entry.versions.at(-1)?.group)?.trim() === folderName,
-        );
-        if (stillReferenced) {
-          conflict(`文件夹名称「${folderName}」已被重命名后的「${mapped}」历史稿件占用，请先使用其他名称`);
+      if (mapped !== folderName && (skipIfMappedTo === undefined || mapped !== skipIfMappedTo)) {
+        for (const entry of state.designs.values()) {
+          if (entry.scope || entry.groupOverride === null) continue;
+          const rawGroup = (entry.groupOverride ?? entry.versions.at(-1)?.group)?.trim();
+          if (rawGroup === folderName) {
+            pinnedDesignOverrides[entry.id] = mapped ?? null;
+          }
         }
-        delete aliases[folderName];
       }
+      delete aliases[folderName];
     };
 
     if (type === 'folder.create') {
@@ -4384,7 +4388,7 @@ export class DesignWorkspaceService {
       const toGroup = planningText(input.toGroup ?? input.to, '新文件夹名称', 80).trim();
       if (!fromGroup || !toGroup || toGroup === '未分组') invalidDesign('请输入有效的新文件夹名称');
       if (fromGroup !== toGroup) {
-        reclaimFolderAlias(toGroup);
+        reclaimFolderAlias(toGroup, fromGroup);
         const idx = folders.indexOf(fromGroup);
         if (idx >= 0) {
           if (folders.includes(toGroup)) folders.splice(idx, 1);
@@ -4406,6 +4410,15 @@ export class DesignWorkspaceService {
       const nextFolders = folders.filter(item => item !== group);
       folders.length = 0;
       folders.push(...nextFolders);
+      for (const entry of state.designs.values()) {
+        if (entry.scope || entry.groupOverride === null) continue;
+        const rawGroup = (entry.groupOverride ?? entry.versions.at(-1)?.group)?.trim();
+        if (!rawGroup) continue;
+        const effectiveGroup = Object.hasOwn(aliases, rawGroup) ? aliases[rawGroup] : rawGroup;
+        if (effectiveGroup === group) {
+          pinnedDesignOverrides[entry.id] = null;
+        }
+      }
       aliases[group] = null;
       for (const [k, v] of Object.entries(aliases)) {
         if (v === group) aliases[k] = null;
@@ -4451,6 +4464,7 @@ export class DesignWorkspaceService {
           ...(teams.length ? { teams } : {}),
           ...(Object.keys(aliases).length ? { folderAliases: aliases } : {}),
         },
+        ...(Object.keys(pinnedDesignOverrides).length ? { designGroupOverrides: pinnedDesignOverrides } : {}),
       },
     };
   }
@@ -4478,6 +4492,7 @@ export class DesignWorkspaceService {
     const currentOrg = state.libraryOrganization ? structuredClone(state.libraryOrganization) : {};
     const folders = [...(currentOrg.folders ?? [])];
     const aliases: Record<string, string | null> = { ...(currentOrg.folderAliases ?? {}) };
+    const pinnedDesignOverrides: Record<string, string | null> = {};
     let orgMutated = false;
     if (!folders.includes(targetGroup)) {
       folders.push(targetGroup);
@@ -4485,28 +4500,23 @@ export class DesignWorkspaceService {
     }
     if (Object.hasOwn(aliases, targetGroup)) {
       const mapped = aliases[targetGroup];
-      if (mapped === null || mapped === targetGroup) {
-        delete aliases[targetGroup];
-        orgMutated = true;
-      } else if (typeof mapped === 'string') {
-        const stillReferenced = [...state.designs.values()].some(
-          d =>
-            d.id !== id &&
-            !d.scope &&
-            d.groupOverride !== null &&
-            (d.groupOverride ?? d.versions.at(-1)?.group)?.trim() === targetGroup,
-        );
-        if (stillReferenced) {
-          conflict(`文件夹名称「${targetGroup}」已被重命名后的「${mapped}」历史稿件占用，请移入「${mapped}」或换用其他目录`);
+      if (mapped !== targetGroup) {
+        for (const d of state.designs.values()) {
+          if (d.id === id || d.scope || d.groupOverride === null) continue;
+          const dRawGroup = (d.groupOverride ?? d.versions.at(-1)?.group)?.trim();
+          if (dRawGroup === targetGroup) {
+            pinnedDesignOverrides[d.id] = mapped ?? null;
+          }
         }
-        delete aliases[targetGroup];
-        orgMutated = true;
       }
+      delete aliases[targetGroup];
+      orgMutated = true;
     }
     return {
       result: { type: 'design.folder.move', designId: id },
       changes: {
         design: { id, scopeCleared: true, groupOverride: targetGroup },
+        ...(Object.keys(pinnedDesignOverrides).length ? { designGroupOverrides: pinnedDesignOverrides } : {}),
         ...(orgMutated
           ? {
               libraryOrganization: {

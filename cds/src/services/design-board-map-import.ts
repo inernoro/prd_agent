@@ -17,6 +17,10 @@ const AUDIT_SOURCE = 'map-webpage-import-audit';
 const AUDIT_ACTION = 'design.board.map.response';
 const SNAPSHOT_MAX_BYTES = 3072;
 const RAW_BODY_PREVIEW_MAX_BYTES = 512;
+const RECEIPT_CACHE_TTL_MS = 5 * 60_000;
+const RECEIPT_CACHE_MAX_TOTAL_BYTES = 16 * 1024 * 1024;
+const RECEIPT_CACHE_MAX_PER_ACTOR = 4;
+const RECEIPT_CACHE_MAX_ENTRIES = 32;
 const SECRET_LEAK_PATTERN =
   /(?:\bAI_ACCESS_KEY\s*=\s*\S+|\bcds[pu]_[A-Za-z0-9_-]{12,}|\bghp_[A-Za-z0-9]{20,}|\bsk-(?:ant|proj|ak)-[A-Za-z0-9_-]{12,})/i;
 
@@ -624,7 +628,84 @@ function injectBaseHrefForHtml(html: string, rawSiteUrl: unknown, originUrl: URL
 }
 
 export class DesignBoardMapImportService {
-  private readonly recentReceipts = new Map<string, { fingerprint: string; response: Record<string, unknown> }>();
+  private readonly recentReceipts = new Map<
+    string,
+    {
+      actorKey: string;
+      createdAt: number;
+      bytes: number;
+      fingerprint: string;
+      response: Record<string, unknown>;
+    }
+  >();
+  private recentReceiptsBytes = 0;
+
+  private pruneRecentReceipts(nowMs: number): void {
+    for (const [k, entry] of this.recentReceipts.entries()) {
+      if (nowMs - entry.createdAt > RECEIPT_CACHE_TTL_MS) {
+        this.recentReceipts.delete(k);
+        this.recentReceiptsBytes = Math.max(0, this.recentReceiptsBytes - entry.bytes);
+      }
+    }
+  }
+
+  private storeRecentReceipt(
+    idempotencyKey: string,
+    actorKey: string,
+    fingerprint: string,
+    responsePayload: Record<string, unknown>,
+  ): void {
+    const nowMs = Date.now();
+    this.pruneRecentReceipts(nowMs);
+    const prev = this.recentReceipts.get(idempotencyKey);
+    if (prev) {
+      this.recentReceipts.delete(idempotencyKey);
+      this.recentReceiptsBytes = Math.max(0, this.recentReceiptsBytes - prev.bytes);
+    }
+    const entryBytes = Buffer.byteLength(JSON.stringify(responsePayload), 'utf8');
+    if (entryBytes > RECEIPT_CACHE_MAX_TOTAL_BYTES) return;
+
+    let actorCount = 0;
+    for (const entry of this.recentReceipts.values()) {
+      if (entry.actorKey === actorKey) actorCount += 1;
+    }
+    while (actorCount >= RECEIPT_CACHE_MAX_PER_ACTOR) {
+      let evicted = false;
+      for (const [k, entry] of this.recentReceipts.entries()) {
+        if (entry.actorKey === actorKey) {
+          this.recentReceipts.delete(k);
+          this.recentReceiptsBytes = Math.max(0, this.recentReceiptsBytes - entry.bytes);
+          actorCount -= 1;
+          evicted = true;
+          break;
+        }
+      }
+      if (!evicted) break;
+    }
+
+    while (
+      this.recentReceipts.size > 0 &&
+      (this.recentReceipts.size >= RECEIPT_CACHE_MAX_ENTRIES ||
+        this.recentReceiptsBytes + entryBytes > RECEIPT_CACHE_MAX_TOTAL_BYTES)
+    ) {
+      const oldestKey = this.recentReceipts.keys().next().value;
+      if (!oldestKey) break;
+      const oldest = this.recentReceipts.get(oldestKey);
+      this.recentReceipts.delete(oldestKey);
+      if (oldest) {
+        this.recentReceiptsBytes = Math.max(0, this.recentReceiptsBytes - oldest.bytes);
+      }
+    }
+
+    this.recentReceipts.set(idempotencyKey, {
+      actorKey,
+      createdAt: nowMs,
+      bytes: entryBytes,
+      fingerprint,
+      response: structuredClone(responsePayload),
+    });
+    this.recentReceiptsBytes += entryBytes;
+  }
 
   constructor(
     private readonly deps: {
@@ -1136,6 +1217,7 @@ export class DesignBoardMapImportService {
           };
         }
       } else if (idempotencyKey) {
+        this.pruneRecentReceipts(Date.now());
         const cached = this.recentReceipts.get(idempotencyKey);
         if (cached) {
           if (cached.fingerprint !== payloadFingerprint) {
@@ -1368,14 +1450,12 @@ export class DesignBoardMapImportService {
         ...(updatedBoard ? { board: updatedBoard } : {}),
       };
       if (idempotencyKey) {
-        if (this.recentReceipts.size >= 200) {
-          const oldest = this.recentReceipts.keys().next().value;
-          if (oldest) this.recentReceipts.delete(oldest);
-        }
-        this.recentReceipts.set(idempotencyKey, {
-          fingerprint: payloadFingerprint,
-          response: structuredClone(responsePayload),
-        });
+        this.storeRecentReceipt(
+          idempotencyKey,
+          `${projectId}:${actor.id}`,
+          payloadFingerprint,
+          responsePayload,
+        );
       }
       return responsePayload;
     }

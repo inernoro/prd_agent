@@ -3400,6 +3400,93 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       expect(mergedConcurrent.revision).toBe(5);
       expect(mergedConcurrent.frames[0]!.x).toBe(777);
       expect(mergedConcurrent.frames.some(f => f.id === 'frame-m99')).toBe(true);
+
+      // Even when a local frame collides on code ('M99') with a newly imported frame, mergeServerMetaIntoPendingDraft keeps both frames
+      const localCodeCollisionDraft: DesignBoardEntry = {
+        ...localEditedDraft,
+        frames: [
+          ...localEditedDraft.frames,
+          {
+            id: 'frame-local-user',
+            code: 'M99',
+            title: '用户本地新建同名编码画面',
+            file: 'local-m99.html',
+            x: 320,
+            y: 80,
+            width: 390,
+            height: 760,
+            html: '<main>LOCAL_M99</main>',
+          },
+        ],
+      };
+      const mergedCodeCollision = mergeServerMetaIntoPendingDraft(
+        localCodeCollisionDraft,
+        serverImportedSnapshot,
+        'import',
+        true,
+      );
+      expect(mergedCodeCollision.frames.some(f => f.id === 'frame-local-user' && f.code === 'M99')).toBe(true);
+      expect(mergedCodeCollision.frames.some(f => f.id === 'frame-m99' && f.code === 'M99-2')).toBe(true);
+
+      // Dissolving a folder that contained a design and later recreating a folder with the same name keeps the old design pinned to outer root
+      const dissolveWsStore = new FileProjectRevisionStore<DesignWorkspaceCommit>(path.join(directory, 'ws-dissolve'));
+      await dissolveWsStore.append({
+        projectId,
+        revision: 1,
+        request: { key: 'seed:1', fingerprint: 'seed:1', result: { type: 'design.publish', designId: 'DSN-DISSOLVE01', version: 1 } },
+        design: {
+          id: 'DSN-DISSOLVE01',
+          version: {
+            version: 1,
+            title: '曾归属解散目录的历史稿件',
+            group: '解散复用专栏',
+            createdAt: '2026-12-18T10:00:00.000Z',
+            sourceCommit: '0123456789abcdef0123456789abcdef01234567',
+            sha256: 'a'.repeat(64),
+            publisher: { id: inernoroSteward.id, label: inernoroSteward.label, kind: 'person' },
+            rationale: '测试解散目录后重建同名目录',
+            screens: [{ id: 'home', name: '首屏', viewport: 'desktop' }],
+            spec: {},
+            acceptance: [],
+          },
+        },
+        libraryOrganization: { folders: ['解散复用专栏'] },
+      });
+      const dissolveWsSvc = new DesignWorkspaceService(dissolveWsStore);
+      await dissolveWsSvc.command(projectId, inernoroSteward, {
+        type: 'folder.dissolve',
+        requestId: 'req-dissolve-reuse-1',
+        group: '解散复用专栏',
+      });
+      await dissolveWsSvc.command(projectId, inernoroSteward, {
+        type: 'folder.create',
+        requestId: 'req-dissolve-reuse-2',
+        name: '解散复用专栏',
+      });
+      const wsAfterDissolveRecreate = await dissolveWsSvc.workspace(projectId, inernoroSteward);
+      const pinnedOldDesign = wsAfterDissolveRecreate.designs.find(d => d.id === 'DSN-DISSOLVE01');
+      expect(pinnedOldDesign?.groupOverride).toBeNull();
+
+      // Preview-only recentReceipts cache enforces per-actor cap (4 entries) so repeated unique requestIds cannot accumulate unbounded memory
+      for (let i = 1; i <= 6; i++) {
+        await importerA.execute(projectId, inernoroSteward, boardSvcA, {
+          requestId: `req-preview-cap-${i}`,
+          action: 'import-share',
+          shareUrl: `${mockMapOrigin}/s/wp/multi-share-tok`,
+        });
+      }
+      const replayLatestPreview = await importerA.execute(projectId, inernoroSteward, boardSvcA, {
+        requestId: 'req-preview-cap-6',
+        action: 'import-share',
+        shareUrl: `${mockMapOrigin}/s/wp/multi-share-tok`,
+      });
+      expect(replayLatestPreview.reused).toBe(true);
+      const replayEvictedPreview = await importerA.execute(projectId, inernoroSteward, boardSvcA, {
+        requestId: 'req-preview-cap-1',
+        action: 'import-share',
+        shareUrl: `${mockMapOrigin}/s/wp/multi-share-tok`,
+      });
+      expect(replayEvictedPreview.reused).toBeUndefined();
     } finally {
       await new Promise<void>(resolve => mockMapServer.close(() => resolve()));
     }

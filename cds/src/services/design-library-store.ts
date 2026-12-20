@@ -20,7 +20,7 @@ const include = (prefix: string, fields: readonly string[]) =>
   Object.fromEntries(fields.map(field => [prefix + field, 1]));
 export const libraryProjection = {
   _id: 0, projectId: 1, revision: 1, framework: 1, frameworkRemoved: 1, frameworkGovernance: 1, libraryOrganization: 1,
-  system: 1, viewing: 1, brief: 1, 'design.record.at': 1,
+  designGroupOverrides: 1, system: 1, viewing: 1, brief: 1, 'design.record.at': 1,
   ...include('design.', changes), ...include('design.version.', version), ...include('design.run.', run),
 };
 
