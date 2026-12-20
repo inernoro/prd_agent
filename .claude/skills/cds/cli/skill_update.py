@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tarfile
@@ -30,6 +31,45 @@ MAX_PACK = 10 * 1024 * 1024
 MANAGED = "managed-skills"
 EARLY_SKILLS = SKILLS - {"cds-build", "cds-design"}
 PROTOCOL = "cds-skill-update.v2"
+
+
+# Release 767f6e9743 was the only version that switched tracked launchers.
+# Pin its actual bytes, never the version string or a workspace-provided hash.
+V25_ENTRY = "66ae8bb105e1685211b7528a499b9f273302ce66b7255c61637ba13c991586c6"
+V25_FILES = "72844dafaa53c795220868bde1db9de8678007f4575a30caf1477ca8ffc3a681"
+# The receipt contains a build timestamp. Only receipts known byte for byte
+# (release source and the verified public archive) are themselves recoverable.
+V25_RECEIPTS = {
+    "b050994c351a9d324c257098e81c30dcf35328c6cb90cf5c4b757b1994bc2de1",
+    "636a8f14287061c52a93c5d6552a937c834429ae009e4591c85037d2043abd0a",
+}
+V25_MARK = "recovery-0.27.25.json"
+WINDOWS = os.name == "nt"
+# Exact original launcher allowlist from 767f6e9743, for reading old backups only.
+EARLY_CLI = {
+    "5bf2a89c23a88bb6818bfe9aee64296cb2e78502c17f5321bd7eab72c6700779": "0.16.10",  # 38a158d64a
+    "378ad9410bfc198d0c8e67a1c565eefb0684880f8ab9d39217c060dcad6d381b": "0.16.9",  # f42255b11e
+    "d7ec309e1c8201c686d26a1b15c2fdfbd6fb5a5e4cdcd5aecb64de8f58b47efe": "0.16.9",  # 4e2ed3cd6d
+    "4ec83d8716b18eca0eb1dc5cb0e6a1988c21af122deb293264b55366c70c4879": "0.16.6",  # e1a87480ad
+    "0b10874dc019c3b6301bad2eac0b1fec3982ca010b40e7341ce7fb63f227d725": "0.16.6",  # 727cdfb2b0
+    "3b5ae10079133279dc45376f7d80d70d6906536691f6b0c4810497a0d9465d3f": "0.16.6",  # 502c2b96f6
+    "5ce2a1364fac97dc2c57e3269e229b8f17fa0a9161e583a9e826f5c6cd81dc0b": "0.16.5",  # e2d18c38d8
+    "faf149e26134b9f54180be8cbfb5d98a8b85fcee2a7821b2d75166e1cd5166e3": "0.16.5",  # a038859af0
+    "5c2e10ef45181bd3b22533569cd2ce802594c79a72937fe36546d7f409bd0a38": "0.16.5",  # ff5c97dbc7
+    "1d43c219bc78fd9d9bac948d56d5bcceccb10783eabf3b87cbd1ed6be10489d4": "0.16.5",  # 6d1b6fca53
+    "053f7d7ce63771f4c2496325965b3edc1d6405f4a2f982ceef129418cfece91b": "0.16.0",  # e77e31f9b2
+    "0cbfeb54ad0c69eee82ce637647094510b23ce1bf6d0ab89bc8f4610f150ae08": "0.16.0",  # 2973003876
+    "eda0202b02119ddd07aa45c383df7611a4b46a83b5cd26a50d4289aab06a3cd8": "0.16.0",  # 05ab62b953
+    "a54a4cc98265b7780b54a763de365081d3b503743fb9780ebdff1107dcfcc877": "0.14.0",  # 390c309224
+    "08df3290aeb2fdada4f7babb0731521fce0814de3abdb1c1594351db0f7feb06": "0.14.0",  # 0b3b0310c8
+    "520e0cf7be478330d5d08c09007214e466d34af9a0448054c01df1b7264bb1e4": "0.13.2",  # 162da57c08
+    "231ffb3adb0b39930d1b436d16cd7f0efb635575f7a61f47797a3a55bfb63d59": "0.13.2",  # 6307f33220
+    "ed3d29131ea2959a25a5268ce0041b7f9dbe12bad3d15c2a33c8afc92fc87940": "0.13.2",  # 5e8f8b0315
+    "30d223b4b101f40e9290abba28f1db07eec0f8d11c71bd53332fe6a8a60a4ebe": "0.13.0",  # f55912732c
+    "42746eaf06e7937c307652cbfaea5b1f57613a61e231bef0f2ef6ec32ee3f8df": "0.12.1",  # 19d76e8791
+    "34d1e00eb98a3056daca540fbf5fc00cca3c935cd2bcc674045f8921f68066ff": "0.12.1",  # cea4c6145d
+    "105d083e849d3a52ca7f1b256c96c629c50680ce3f403f86e65471d89bb4dfec": "0.12.0",  # 6aec8efa8a
+}
 
 
 class Skip(Exception):
@@ -388,6 +428,168 @@ def promote(changes, incoming, backup):
         pending.unlink()
 
 
+def regular_snapshot(path):
+    require(path.resolve() == path, "local-changes")
+    meta = path.lstat()
+    require(stat.S_ISREG(meta.st_mode) and meta.st_nlink == 1, "local-changes")
+    return (meta.st_dev, meta.st_ino, meta.st_size, meta.st_mtime_ns, meta.st_ctime_ns,
+            stat.S_IMODE(meta.st_mode))
+
+
+def git_original(root, path, original, mode, old_digest):
+    """Only a tracked file with an unchanged stage-0 entry and a plain worktree edit."""
+    relative = path.relative_to(root).as_posix()
+    args = ("--no-optional-locks",)
+    tree = git(root, *args, "ls-tree", "-z", "HEAD", "--", relative)
+    parts = tree.split(b"\t", 1)
+    require(len(parts) == 2 and parts[1] == relative.encode() + b"\0", "local-changes")
+    kind, obj, oid = parts[0].split()
+    require(kind in (b"100644", b"100755") and obj == b"blob", "local-changes")
+    require(WINDOWS or (kind == b"100755") == bool(mode & 0o100), "local-changes")
+    index = git(root, *args, "ls-files", "-v", "--stage", "-z", "--", relative)
+    require(index == b"H " + kind + b" " + oid + b" 0\t" + parts[1], "local-changes")
+    raw = git(root, *args, "cat-file", "blob", oid.decode())
+    if raw != original:
+        # The old full-bundle updater accepted CRLF checkouts. Require the
+        # exact checkout bytes from Git, never a custom filter or a loose match.
+        require(b"\0" not in raw and b"\r" not in raw
+                and raw.replace(b"\n", b"\r\n") == original, "local-changes")
+        attrs = git(root, *args, "check-attr", "-z", "filter", "working-tree-encoding", "ident", "--", relative)
+        values = attrs.split(b"\0")[2::3]
+        require(len(values) == 3 and all(v in (b"unspecified", b"unset") for v in values), "local-changes")
+        require(git(root, *args, "cat-file", "--filters", "--path=" + relative, oid.decode()) == original,
+                "local-changes")
+    require(old_digest in (digest(original), digest(raw)), "local-changes")
+    status = git(root, *args, "status", "--porcelain=v1", "-z", "--", relative)
+    require(status == b" M " + parts[1], "local-changes")
+
+
+def v25_candidates(base, backups, host, standalone):
+    # Explicit updates use a timestamp and a different directory layout.
+    # The automatic updater used mkdtemp and stored a separate tree per host.
+    candidates = []
+    for folder in backups.glob("cds-bundle-*"):
+        saved = folder / host / "skills"
+        if (re.fullmatch(r"cds-bundle-[a-z0-9_]{8}", folder.name)
+                and os.path.lexists(saved / CLI)
+                and os.path.lexists(saved / RECEIPT) != standalone):
+            candidates.append(saved)
+    require(len(candidates) == 1, "ambiguous-backup")
+    saved = candidates[0]
+    regular_snapshot(base / RECEIPT)
+    if standalone:
+        receipt = json.loads((base / RECEIPT).read_bytes())
+        require(receipt["format"] == "agent-skills" and "files" not in receipt
+                and "updatePolicy" not in receipt and set(receipt["skills"]) == EARLY_SKILLS)
+        regular_snapshot(saved / CLI)
+        original = digest((saved / CLI).read_bytes())
+        require(original in EARLY_CLI and EARLY_CLI[original] == receipt["version"])
+        return saved, [(CLI, original, V25_ENTRY)]
+
+    # A full in-place upgrade has a pre-upgrade receipt. The pinned release
+    # file map, not editable JSON, identifies each generated file independently.
+    regular_snapshot(saved / RECEIPT)
+    before = (saved / RECEIPT).read_bytes()
+    after = (base / RECEIPT).read_bytes()
+    old = manifest(before, legacy=True)
+    new = manifest(after, legacy=True)
+    require(version(old["version"]) < (0, 27, 25) and new["version"] == "0.27.25")
+    require(digest(json.dumps(new["files"], sort_keys=True, separators=(",", ":")).encode()) == V25_FILES)
+    items = [(name, old["files"][name], sha) for name, sha in new["files"].items()
+             if name in old["files"] and old["files"][name] != sha]
+    if digest(after) in V25_RECEIPTS:
+        items.append((RECEIPT, digest(before), digest(after)))
+    return saved, items
+
+
+def restore_v25_file(root, path, saved, old_digest, generated_digest, binding, proof, backups):
+    original_stat = regular_snapshot(saved)
+    target_stat = regular_snapshot(path)
+    mode = target_stat[-1]
+    # Win32 stat exposes writable regular files as 0666, without Git's execute bit.
+    require(mode in ((0o666,) if WINDOWS else (0o644, 0o755)) and original_stat[-1] == mode, "local-changes")
+    require(target_stat[3] <= proof[3], "local-changes")
+    original = saved.read_bytes()
+    require(digest(path.read_bytes()) == generated_digest, "local-changes")
+    with tempfile.TemporaryDirectory(dir=backups) as tmp:
+        staged = Path(tmp) / "original"
+        staged.write_bytes(original)
+        staged.chmod(mode)
+        git_original(root, path, original, mode, old_digest)
+        # A concurrent edit or replacement while Git was reading cancels this file only.
+        require(regular_snapshot(binding) == proof and regular_snapshot(saved) == original_stat
+                and regular_snapshot(path) == target_stat and digest(path.read_bytes()) == generated_digest
+                and regular_snapshot(path) == target_stat, "local-changes")
+        os.replace(staged, path)
+
+
+def recover_v25(root, backups, origin, project):
+    """One pass under the updater lock, only after the managed replacement is usable."""
+    managed = root / ".cds" / MANAGED
+    binding = managed / "binding.json"
+    marker = managed / V25_MARK
+    if os.path.lexists(marker) or not binding.is_file() or not (root / ".git").exists():
+        return
+    proof = regular_snapshot(binding)
+    state = json.loads(binding.read_bytes())
+    standalone = state.get("entry") == V25_ENTRY and "source" not in state
+    entries = state.get("entries", {}) if state.get("source") == "credentials" else {}
+    hosts = [h for h in (".agents", ".claude") if (
+        (standalone and isinstance(state.get("launchers"), list) and h in state["launchers"])
+        or entries.get(h) == V25_ENTRY)]
+    if not hosts:
+        return
+    require(bound_host(root, origin, project, managed=True) == origin, "binding-conflict")
+    check_storage(root / ".cds")
+    runtime = managed / "skills"
+    receipt = manifest((runtime / RECEIPT).read_bytes())
+    require(version(receipt["version"]) >= (0, 27, 27) and receipt.get("updateProtocol") == PROTOCOL)
+    for name in (CLI, HELPER):
+        unchanged(runtime, name, receipt["files"][name])
+    # Keep completed decisions across interruptions, including deliberate skips.
+    # Only an atomic rename after the last candidate declares the pass finished.
+    pending = managed / (V25_MARK + ".partial")
+    decisions = {"version": "0.27.25", "restored": [], "skipped": []}
+    if os.path.lexists(pending):
+        regular_snapshot(pending)
+        decisions = json.loads(pending.read_bytes())
+        require(decisions["version"] == "0.27.25" and all(
+            isinstance(decisions[k], list) and all(isinstance(p, str) for p in decisions[k])
+            for k in ("restored", "skipped")), "local-changes")
+    done = set(decisions["restored"] + decisions["skipped"])
+    with tempfile.TemporaryDirectory(dir=backups) as tmp:
+        def checkpoint():
+            staged = Path(tmp) / "decisions.json"
+            staged.write_text(json.dumps(decisions), encoding="utf-8")
+            require(regular_snapshot(binding) == proof, "binding-conflict")
+            os.replace(staged, pending)
+
+        checkpoint()
+        for host in hosts:
+            base = root / host / "skills"
+            if host in done:
+                continue
+            try:
+                saved, changes = v25_candidates(base, backups, host, standalone)
+            except (Skip, OSError, ValueError, TypeError, KeyError):
+                decisions["skipped"].append(host)
+                checkpoint()
+                continue
+            for name, before, after in changes:
+                relative = f"{host}/skills/{name}"
+                if relative in done:
+                    continue
+                try:
+                    restore_v25_file(root, base / name, saved / name, before, after, binding, proof, backups)
+                except (Skip, OSError, ValueError, subprocess.CalledProcessError):
+                    decisions["skipped"].append(relative)
+                else:
+                    decisions["restored"].append(relative)
+                checkpoint()
+        require(not os.path.lexists(marker), "local-changes")
+        os.replace(pending, marker)
+
+
 def update(*, host=None, project=None, bootstrap=False, archive=None):
     if os.environ.get("CDSCLI_NO_AUTO_UPDATE"):
         return "disabled"
@@ -404,7 +606,16 @@ def update(*, host=None, project=None, bootstrap=False, archive=None):
     with update_lock(root / ".cds") as backups:
         try:
             require(info is not None, "unavailable")
-            return update_locked(root, roots, origin, host, project, bootstrap, archive, info, backups)
+            status = update_locked(root, roots, origin, host, project, bootstrap, archive, info, backups)
+            policy = info.get("skillUpdate")
+            if (status in ("current", "updated") and isinstance(policy, dict)
+                    and policy.get("policy") == POLICY and policy.get("protocol") == PROTOCOL):
+                try:
+                    recover_v25(root, backups, origin, project)
+                except (Skip, OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+                    # Missing evidence cannot invalidate an otherwise successful upgrade.
+                    pass
+            return status
         finally:
             require(not os.path.lexists(backups / "pending"), "restore-required")
 
@@ -537,7 +748,12 @@ def on_project_read(host, project, repository, task_version=None):
         receipt = managed / "skills" / RECEIPT
         require(receipt.resolve() == receipt and receipt.is_file(), "local-changes")
         active = json.loads(receipt.read_bytes())
-        if task_version and version(active["version"]) < version(task_version):
+        binding = managed / "binding.json"
+        needs_recovery = (task_version and version(task_version) >= (0, 27, 27)
+                          and not os.path.lexists(managed / V25_MARK)
+                          and binding.is_file() and binding.resolve() == binding
+                          and V25_ENTRY.encode() in binding.read_bytes())
+        if task_version and (version(active["version"]) < version(task_version) or needs_recovery):
             require(repository_fingerprint(root) == repository, "binding-conflict")
             return update(host=host, project=project, bootstrap=True)
         return
