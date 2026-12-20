@@ -9,6 +9,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.IdentityModel.Tokens;
+using MongoDB.Bson;
+using MongoDB.Driver;
 using Moq;
 using PrdAgent.Api.Authentication;
 using PrdAgent.Api.Controllers;
@@ -18,7 +20,9 @@ using PrdAgent.Api.Tests.Services;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Security;
+using PrdAgent.GatewayTransport;
 using PrdAgent.Infrastructure.Security;
+using PrdAgent.LlmGw.Auth;
 using Xunit;
 
 namespace PrdAgent.Api.Tests.Controllers;
@@ -133,6 +137,42 @@ public sealed class CdsSsoTests
     [InlineData("/login", "/")]
     public void GatewayReturnStaysInsideTheConsole(string path, string expected) =>
         Assert.Equal(expected, CdsSsoController.GatewayDestination(path));
+
+    [Fact]
+    public async Task DirectTicketIsReadableOnlyInTheIssuingPreviewAndRequiresALiveSource()
+    {
+        var database = new Mock<IMongoDatabase>();
+        var tickets = new Mock<IMongoCollection<BsonDocument>>();
+        database.Setup(d => d.GetCollection<BsonDocument>("llmgw_map_sso_tickets", null)).Returns(tickets.Object);
+        BsonDocument? saved = null;
+        tickets.Setup(t => t.InsertOneAsync(It.IsAny<BsonDocument>(), null, It.IsAny<CancellationToken>()))
+            .Callback<BsonDocument, InsertOneOptions, CancellationToken>((doc, _, _) => saved = doc)
+            .Returns(Task.CompletedTask);
+        var user = new User { UserId = "map-id", Username = "person", DisplayName = "Person" };
+        var now = DateTime.UtcNow;
+        var scope = MapPreviewGrant.Scope("map", "https://one.shared.test")!;
+        var grant = new MapPreviewGrant(Guid.NewGuid().ToString("N"), scope, now.AddSeconds(35));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            LlmGatewaySsoController.IssueAsync(database.Object, user, false, grant, null, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            LlmGatewaySsoController.IssueAsync(database.Object, user, true, grant, "check", default));
+        Assert.Null(saved);
+
+        var (code, expires) = await LlmGatewaySsoController.IssueAsync(database.Object, user, false, grant, "check", default);
+        Assert.NotNull(saved);
+        Assert.Equal(43, code.Length);
+        Assert.Equal(MapSsoTicketStore.HashCode(code), saved["CodeHash"].AsString);
+        Assert.DoesNotContain(code, saved.ToString());
+        Assert.Equal(MapSsoTicketStore.Audience, saved["Audience"].AsString);
+        Assert.Equal("map-id", saved["MapUserId"].AsString);
+        Assert.Equal("check", saved[MapPreviewGrant.CheckField].AsString);
+        Assert.True(expires <= grant.ExpiresAt);
+        Assert.True(MapSsoTicketStore.TryReadGrant(saved, scope, now, out var read));
+        Assert.Equal(grant.SessionId, read!.SessionId);
+        Assert.False(MapSsoTicketStore.TryReadGrant(saved, null, now, out _));
+        Assert.False(MapSsoTicketStore.TryReadGrant(saved, MapPreviewGrant.Scope("map", "https://two.shared.test"), now, out _));
+        Assert.False(MapSsoTicketStore.TryReadGrant(saved, scope, now.AddMinutes(1), out _));
+    }
 
     [Fact]
     public void PreviewSharesOnlyBindingScopeWithinProjectIssuerAndDatabase()

@@ -29,12 +29,18 @@ test('only the exact published HTTPS pair can display the CDS sign-in', () => {
 
 test('gateway login posts only the local destination after a live linked response, with immediate duplicate protection', async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: consoleUrl + '/login', pretendToBeVisual: true });
-  const keys = ['window', 'document', 'localStorage', 'fetch', 'IS_REACT_ACT_ENVIRONMENT'];
+  const keys = ['window', 'document', 'localStorage', 'fetch', 'IS_REACT_ACT_ENVIRONMENT', '__cdsLoginFixture'];
   const before = Object.fromEntries(keys.map(k => [k, globalThis[k]]));
   const checks = [];
+  const destinations = [];
+  const exchanges = [];
   Object.assign(globalThis, {
     window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, IS_REACT_ACT_ENVIRONMENT: true,
     fetch: async (url, options) => { checks.push([url, options.credentials]); return Response.json(proxy); },
+    __cdsLoginFixture: {
+      navigate: (...args) => destinations.push(args),
+      loginWithMapCode: async code => { exchanges.push(code); return { success: true, data: { tenant: { role: 'admin' } } }; },
+    },
   });
   const server = await createServer({
     root: fileURLToPath(new URL('../', import.meta.url)), cacheDir: 'node_modules/.vite-gateway-cds-test',
@@ -43,9 +49,9 @@ test('gateway login posts only the local destination after a live linked respons
     plugins: [{ name: 'cds-login-fixture', enforce: 'pre',
       resolveId(id) { if (id === 'react-router-dom') return '\0fixture'; },
       load(id) {
-        if (id === '\0fixture') return 'export const useNavigate=()=>()=>{}, useLocation=()=>({state:{from:"/usage?range=day"}, search:""})';
+        if (id === '\0fixture') return 'export const useNavigate=()=>globalThis.__cdsLoginFixture.navigate, useLocation=()=>({state:{from:"/usage?range=day"}, search:""})';
         if (id.endsWith('/src/lib/mapNavigation.ts')) return 'export const resolveMapHomeHref=()=>"/", usePlatformMapHome=()=>"https://map.shared.test/"';
-        if (id.endsWith('/src/lib/auth.tsx')) return 'export const useAuth=()=>({})';
+        if (id.endsWith('/src/lib/auth.tsx')) return 'export const useAuth=()=>globalThis.__cdsLoginFixture';
         if (id.endsWith('/src/lib/api.ts')) return 'export async function getHealth() {}';
         if (id.endsWith('/entry/ConsciousnessScene.tsx')) return 'export const ConsciousnessScene=()=>null';
         if (id.endsWith('/entry/entryAudio.ts')) return 'export class EntryAudio { setEnabled(){} dispose(){} stop(){} }';
@@ -86,6 +92,17 @@ test('gateway login posts only the local destination after a live linked respons
     assert.match(form.textContent, /正在连接 CDS/);
     assert.equal(form.querySelector('button').disabled, true);
     assert.equal(document.querySelector('#llmgw-password').readOnly, true);
+    const { MapSsoPage } = await server.ssrLoadModule('/src/pages/MapSsoPage.tsx');
+    const fixtureCode = 'f'.repeat(43);
+    dom.reconfigure({ url: consoleUrl + '/auth/map?via=cds&returnTo=%2Fusage%3Frange%3Dday#code=' + fixtureCode });
+    await act(async () => root.render(React.createElement(React.StrictMode, null, React.createElement(MapSsoPage))));
+    assert.equal(window.location.hash, '');
+    assert.deepEqual(exchanges, [fixtureCode]);
+    assert.deepEqual(destinations, [['/usage?range=day', { replace: true }]]);
+    dom.reconfigure({ url: consoleUrl + '/auth/map?via=cds' });
+    await act(async () => root.render(React.createElement(MapSsoPage, { key: 'expired' })));
+    assert.equal(document.querySelector('a').getAttribute('href'), '/login');
+    assert.equal(exchanges.length, 1);
   } finally {
     if (root) await act(async () => root.unmount());
     await server.close();

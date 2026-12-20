@@ -104,7 +104,7 @@ public sealed class LlmGatewaySsoController : ControllerBase
             sourceCheck = HttpContext.RequestServices.GetRequiredService<CdsSsoSessions>()
                 .ProtectGatewayCheck(verified, role, version);
         }
-        var (code, expiresAt) = await IssueAsync(_gatewayData, user, isRoot, grant, sourceCheck, ct);
+        var (code, expiresAt) = await IssueAsync(_gatewayData.Database, user, isRoot, grant, sourceCheck, ct);
 
         // 前端只会把 code 放进受控 Gateway 地址的 fragment，静态服务器和 Referer 都不会收到明文。
         return Ok(ApiResponse<object>.Ok(new
@@ -117,7 +117,7 @@ public sealed class LlmGatewaySsoController : ControllerBase
 
     // Both entry points use the same short-lived, single-use console ticket. A
     // preview grant must always carry a server-only live session check.
-    internal static async Task<(string Code, DateTime ExpiresAt)> IssueAsync(LlmGatewayDataContext gatewayData,
+    internal static async Task<(string Code, DateTime ExpiresAt)> IssueAsync(IMongoDatabase gatewayDatabase,
         User? user, bool isRoot, MapPreviewGrant? grant, string? sourceCheck, CancellationToken ct)
     {
         if ((grant is not null && (isRoot || string.IsNullOrWhiteSpace(sourceCheck)))
@@ -131,7 +131,7 @@ public sealed class LlmGatewaySsoController : ControllerBase
         var code = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var codeHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(code))).ToLowerInvariant();
 
-        var tickets = gatewayData.Database.GetCollection<BsonDocument>(TicketCollectionName);
+        var tickets = gatewayDatabase.GetCollection<BsonDocument>(TicketCollectionName);
         var ticket = new BsonDocument
         {
             { "_id", Guid.NewGuid().ToString("N") },

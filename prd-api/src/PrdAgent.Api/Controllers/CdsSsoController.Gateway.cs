@@ -124,7 +124,7 @@ public sealed partial class CdsSsoController
         if (verified is null) return GatewayError(origin, "denied");
         var grant = new MapPreviewGrant(verified.Id, scope, verified.ExpiresAt);
         var data = HttpContext.RequestServices.GetRequiredService<LlmGatewayDataContext>();
-        var (code, _) = await LlmGatewaySsoController.IssueAsync(data, user, false, grant,
+        var (code, _) = await LlmGatewaySsoController.IssueAsync(data.Database, user, false, grant,
             sessions.ProtectGatewayCheck(verified, role, version), ct);
         var target = QueryHelpers.AddQueryString(origin + "/auth/map?via=cds", "returnTo", flow.ReturnUrl);
         return Redirect(target + "#code=" + code);
