@@ -2,7 +2,7 @@ import { useExperienceReady } from '@/lib/experience-diagnostics';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
-import { ChevronLeft, Layers, Link2, Maximize, MoreHorizontal, PanelRightOpen, Upload, X } from 'lucide-react';
+import { ChevronDown, ChevronLeft, Layers, Link2, Maximize, MoreHorizontal, PanelRightOpen, Upload, X } from 'lucide-react';
 import { AppShell, TopBar, Workspace } from '@/components/layout/AppShell';
 import { CdsGem } from '@/components/brand/CdsGem';
 import { MotionLink, rememberRouteFocus, useCardOrigin, useCardGroupOrigin, useSurfaceNavigate } from '@/components/layout/RouteMotion';
@@ -1266,19 +1266,22 @@ export function DesignWorkspacePage() {
         <MotionLink className="db-topbar-back" to={libraryPath}><ChevronLeft size={14} />返回主页</MotionLink>
         <span className="db-topbar-tag"><BoardCanvasGlyph size={12} />画板</span>
         {!isMobileViewport && (
-          <select
-            aria-label="切换画板"
-            data-testid="board-switcher"
-            className="db-board-select"
-            value={activeBoard.id}
-            onChange={event => onChange({ board: event.target.value, frame: '', mode: '', panel: '' })}
-          >
-            {boards.map(item => (
-              <option key={item.id} value={item.id}>
-                {item.id} · {item.title}
-              </option>
-            ))}
-          </select>
+          <span className="db-board-select-wrap">
+            <select
+              aria-label="切换画板"
+              data-testid="board-switcher"
+              className="db-board-select"
+              value={activeBoard.id}
+              onChange={event => onChange({ board: event.target.value, frame: '', mode: '', panel: '' })}
+            >
+              {boards.map(item => (
+                <option key={item.id} value={item.id}>
+                  {item.id} · {item.title}
+                </option>
+              ))}
+            </select>
+            <ChevronDown size={14} className="db-board-select-arrow" aria-hidden="true" />
+          </span>
         )}
         {!isMobileViewport && activeBoard.referencedByDesignId && (
           <button
