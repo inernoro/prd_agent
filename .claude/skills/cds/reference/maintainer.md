@@ -21,6 +21,8 @@
 
 ### 修改随仓库分发的技能包
 
+修改 `skill_update.py` 后，评审升级器内容并按 LF 换行核对 SHA-256，同步更新可信入口 `cdscli.py` 与 `skill-fresh.mjs` 内固定的摘要，再生成分发清单。两个入口只运行已校验的同一份内容。工作区清单不能替代入口中的摘要。回归需覆盖版本查询、普通业务查询、旧版接续和 Windows 换行。
+
 修改 `cds`、`cds-design`、`cds-build`、`cds-project-scan`、`cds-deploy-pipeline`、`cds-release` 或 `preview-url`
 后，同步递增 CLI 的 VERSION 和 cds/SKILL.md 的版本。升级涉及新权限时必须在两种清单生成器中将 updatePolicy 改为需要确认的策略，不能沿用 reuse-existing。然后在仓库根运行 `pnpm -C cds run sync:skill-manifest`，将生成的
 `cds/cli/cds-skill-manifest.json` 与改动一同提交。它记录完整包的版本与文件 SHA-256，

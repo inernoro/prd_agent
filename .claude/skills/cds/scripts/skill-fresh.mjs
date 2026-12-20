@@ -16,6 +16,7 @@
 //   和 origin/main 一致时也问 CDS：仓库里的 CLI 比线上旧时退出码 1，提示从同一 CDS 的公开归档更新。
 //   本地有未提交改动 → 退出码 0 并说明原因（不拦）。
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,8 +34,7 @@ async function againstCds(why, inGit = false) {
   // A read-only version check must not recommend a site supplied by Git either.
   if (!host && rootDir && existsSync(updater)) {
     try {
-      const check = JSON.parse(execFileSync(python, ['-I', '-B', updater, '--check-origin'],
-        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
+      const check = JSON.parse(runUpdater(['--check-origin']));
       if (check.status) say(0, '无法确认原 CDS 站点，跳过版本检查。', { reason: check.status, fresh: false });
       host = check.origin;
     } catch { /* No verified binding. */ }
@@ -57,6 +57,23 @@ async function againstCds(why, inGit = false) {
 
 const python = process.platform === 'win32' ? 'python' : 'python3';
 const updater = path.join(skillDir, 'cli', 'skill_update.py');
+const updaterSha256 = '8868eccb2d0f3a5860a46c2cccd64908e63616c6f5802aa640a6a99107951c42';
+function runUpdater(options) {
+  // The workspace receipt cannot authenticate its own helper. Check the
+  // launcher's pin and pass exactly those bytes, with no second file read.
+  let source;
+  try {
+    if (realpathSync(updater) === updater && statSync(updater).isFile()) {
+      source = readFileSync(updater, 'utf8').replace(/\r\n/g, '\n');
+    }
+  } catch { /* Missing or unreadable helper. */ }
+  if (!source || createHash('sha256').update(source).digest('hex') !== updaterSha256) {
+    say(0, '无法确认升级脚本，已保留原版。', { reason: 'untrusted-helper', fresh: false });
+  }
+  return execFileSync(python, ['-I', '-B', '-', '--entry', updater, ...options],
+    { input: source, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] });
+}
+
 // A trusted Agent may be using the current preflight outside the old checkout.
 // Never select another project from a list or infer a host from an API payload.
 // Use the same updater and the same lock, binding, recovery and opt-out checks.
@@ -89,7 +106,7 @@ function boundWorkspace() {
 const requested = process.argv.length === 3 && process.argv[2] === '--bound-project';
 // An ordinary read-only check must still check freshness of the loaded host.
 const bound = requested || (!process.env.CDSCLI_NO_AUTO_UPDATE && boundWorkspace());
-const args = ['-I', '-B', updater];
+const args = [];
 if (bound) {
   if (process.env.CDSCLI_NO_AUTO_UPDATE) say(0, '已关闭自动更新。', { reason: 'disabled', fresh: false });
   // Never promote worktree data to an explicit host. The same trusted
@@ -102,7 +119,7 @@ if (bound) {
 if (!process.env.CDSCLI_NO_AUTO_UPDATE && existsSync(updater)) {
   let status, skillsRoot;
   try {
-    const output = execFileSync(python, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const output = runUpdater(args);
     ({ status, skillsRoot } = JSON.parse(output));
   } catch (error) {
     if (error.stdout?.includes('restore-required')) {

@@ -811,6 +811,28 @@ def test_tracked_bundle_routes_next_call_to_managed_cli_and_preserves_git(site):
     assert git_snapshot() == before
 
 
+def test_launchers_reject_changed_helper_even_with_matching_workspace_receipt(site):
+    old = package("0.27.24")
+    install(site.base, old)
+    assert up.update(bootstrap=True, host=site.origin) == "updated"
+    site.requests.clear()
+    # Inert invalid text must never be loaded, even for version queries.
+    old[up.HELPER] = b"invalid updater fixture\n"
+    receipt = json.loads(old[up.RECEIPT])
+    receipt["files"][up.HELPER] = up.digest(old[up.HELPER])
+    old[up.RECEIPT] = json.dumps(receipt).encode()
+    install(site.base, old)
+    before = git_snapshot(), snapshot(site.managed)
+    assert run(sys.executable, site.base / up.CLI, "--version").stdout.strip() == "cdscli 0.27.24"
+    for args in ([], ["--bound-project"]):
+        check = json.loads(run("node", site.base / FRESH, *args).stdout.splitlines()[0])
+        assert check == {"fresh": False, "reason": "untrusted-helper"}
+    assert not site.requests
+    projects(site)
+    assert site.requests == [("/api/projects", KEY, "0.27.24")]
+    assert (git_snapshot(), snapshot(site.managed)) == before and snapshot(site.base) == old
+
+
 def test_v1_update_protocol_is_not_used_for_a_managed_install(site):
     install(site.base, package("0.27.24"))
     site.protocol = "cds-skill-update.v1"
@@ -935,8 +957,8 @@ def test_old_agent_without_updater_then_normal_cli_and_idempotent_reuse(site):
 @pytest.mark.skipif(not shutil.which("node"), reason="needs Node")
 def test_node_preflight_upgrades_an_installed_crlf_bundle(site):
     install(site.base, package("0.27.24"))
-    doc = site.base / "cds/SKILL.md"
-    doc.write_bytes(doc.read_bytes().replace(b"\n", b"\r\n"))
+    for doc in (site.base / "cds/SKILL.md", site.base / up.HELPER):
+        doc.write_bytes(doc.read_bytes().replace(b"\n", b"\r\n"))
     before = snapshot(site.base)
     result = run("node", site.base / FRESH)
     assert json.loads(result.stdout.splitlines()[0])["updated"] is True

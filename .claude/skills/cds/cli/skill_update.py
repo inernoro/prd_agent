@@ -261,10 +261,12 @@ def unpack(data, expected):
     return files
 
 
-def installed_roots(root, bootstrap):
+def installed_roots(root, bootstrap, entry=None):
     require(not (root / "cds/src/routes/bootstrap.ts").is_file(), "source")
     managed = root / ".cds" / MANAGED / "skills"
-    helper = Path(__file__).resolve()
+    # A launcher passes its verified bytes on stdin. The path only identifies
+    # which installation invoked us. Never load code from it.
+    helper = (entry or Path(__file__)).resolve()
     if helper == managed / HELPER or (os.path.lexists(managed.parent) and (
             bootstrap or any(helper == root / host / "skills" / HELPER for host in (".agents", ".claude")))):
         require((managed / RECEIPT).is_file(), "local-changes")
@@ -282,7 +284,7 @@ def installed_roots(root, bootstrap):
         require((base / RECEIPT).resolve() == base / RECEIPT and (base / CLI).resolve() == base / CLI,
                 "local-changes")
         roots.append(base)
-    require(roots and (bootstrap or any((base / HELPER) == Path(__file__).resolve() for base in roots)),
+    require(roots and (bootstrap or any((base / HELPER) == helper for base in roots)),
             "unmanaged")
     return roots
 
@@ -619,11 +621,11 @@ def recover_v25(root, backups, origin, project):
         os.replace(pending, marker)
 
 
-def update(*, host=None, project=None, bootstrap=False, archive=None):
+def update(*, host=None, project=None, bootstrap=False, archive=None, entry=None):
     if os.environ.get("CDSCLI_NO_AUTO_UPDATE"):
         return "disabled"
     root = workspace()
-    roots = installed_roots(root, bootstrap)
+    roots = installed_roots(root, bootstrap, entry)
     managed = roots == [root / ".cds" / MANAGED / "skills"]
     origin = bound_host(root, host, project, managed=managed)
     # Discovery is anonymous and can run concurrently. Check the workspace
@@ -817,11 +819,13 @@ def main():
     mode.add_argument("--bootstrap", action="store_true")
     mode.add_argument("--bound-project", action="store_true")
     mode.add_argument("--check-origin", action="store_true")
+    parser.add_argument("--entry", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--archive", type=Path)
     parser.add_argument("--host")
     parser.add_argument("--project")
     args = parser.parse_args()
     try:
+        require(not args.entry or (__file__ == "<stdin>" and args.entry.is_absolute()), "unbound")
         if args.check_origin:
             root = workspace()
             origin = bound_host(root, None, None, managed=os.path.lexists(root / ".cds" / MANAGED))
@@ -831,7 +835,7 @@ def main():
             require((workspace() / ".git").exists() and not args.archive, "unbound")
         require(not args.bootstrap or args.host, "unbound")
         status = update(host=args.host, project=args.project, bootstrap=args.bootstrap or args.bound_project,
-                        archive=args.archive)
+                        archive=args.archive, entry=args.entry)
     except Skip as exc:
         status = str(exc)
     except Exception:

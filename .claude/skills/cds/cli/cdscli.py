@@ -1342,19 +1342,31 @@ def _adopt_early_skills(args: argparse.Namespace, body: Any) -> None:
         updater.on_project_read(_cds_base(), args.id, hashlib.sha256(local.encode()).hexdigest(), VERSION)
 
 
+# Pin the sibling in the launcher. A checkout can also supply a matching receipt.
+_UPDATER_SHA256 = "8868eccb2d0f3a5860a46c2cccd64908e63616c6f5802aa640a6a99107951c42"
+
+
+def _verified_updater_source(helper: Path) -> bytes | None:
+    try:
+        if helper.is_symlink() or not helper.is_file():
+            return None
+        source = helper.read_bytes().replace(b"\r\n", b"\n")
+        if hashlib.sha256(source).hexdigest() == _UPDATER_SHA256:
+            return source
+    except OSError:
+        pass
+    return None
+
+
 def _bundled_updater():
-    # Only load the helper beside the running CLI, never from a binding or PYTHONPATH.
     helper = Path(__file__).resolve().with_name("skill_update.py")
-    if helper.is_symlink() or not helper.is_file():
+    source = _verified_updater_source(helper)
+    if source is None:
         return
+    # Use only the verified snapshot, never reopen the path or use cached bytecode.
     spec = importlib.util.spec_from_file_location("cds_skill_update", helper)
     updater = importlib.util.module_from_spec(spec)
-    previous = sys.dont_write_bytecode
-    try:
-        sys.dont_write_bytecode = True
-        spec.loader.exec_module(updater)
-    finally:
-        sys.dont_write_bytecode = previous
+    exec(compile(source, str(helper), "exec", dont_inherit=True), updater.__dict__)
     return updater
 
 
@@ -15482,13 +15494,16 @@ def _refresh_installed_skills(args: argparse.Namespace) -> None:
                               for host in (".agents", ".claude", ".cds/managed-skills"))
             or (root / "cds/src/routes/bootstrap.ts").is_file()):
         return
-    command = [sys.executable, "-I", "-B", str(helper)]
+    source = _verified_updater_source(helper)
+    if source is None:
+        return
+    command = [sys.executable, "-I", "-B", "-", "--entry", str(helper)]
     for option in ("host", "project"):
         value = getattr(args, option, None)
         if isinstance(value, str) and value:
             command.extend(["--" + option, value])
     try:
-        result = subprocess.run(command, capture_output=True, text=True)
+        result = subprocess.run(command, input=source, capture_output=True)
         if result.returncode and not result.stdout:
             die("技能检查意外中断，本次操作尚未执行。请重试。")
         status = json.loads(result.stdout)["status"]
