@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>第一次用 MAP</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#fffaf0;color:#104638;font:16px/1.75 system-ui,sans-serif}main{width:min(1080px,92%);margin:4vw auto}header{display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap}small,b,footer{font:bold 13px/1.6 system-ui;letter-spacing:.12em;color:#ab420e}h1{font-size:clamp(36px,6vw,76px);line-height:1.15;letter-spacing:-.045em;margin:12px 0}p{margin:8px 0 16px}details{background:#104638;color:#fffaf0;border-radius:14px;padding:15px 22px;width:min(100%,330px)}summary,label{cursor:pointer}summary{font-weight:bold}label{display:flex;align-items:baseline;gap:9px;font-size:15px;padding-top:10px}input{width:17px;height:17px;accent-color:#da571b;flex:none;margin:0;transform:translateY(3px)}input:checked+span{text-decoration:line-through}nav{margin:24px 0 0;background:#f6ebd4;border-radius:24px 24px 0 0;overflow:hidden}svg{display:block;width:100%;max-height:370px}svg a{fill:#104638;cursor:pointer}svg a:hover,svg a:focus{fill:#b7450a}text{font:bold 18px system-ui;text-anchor:middle}.num{fill:white;font-size:15px}article{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid #d3d7bf;border-top:none;border-radius:0 0 24px 24px;overflow:hidden}section{padding:clamp(18px,2.5vw,32px);display:flex;flex-direction:column;border-top:4px solid #104638}section+section{border-left:1px dashed #bfbea5}section:target{background:#fff0d9;border-top-color:#ee6926}h2{font-size:23px;margin:6px 0}aside{background:#ebefdf;border-radius:12px;padding:14px;margin:auto 0 10px;font-size:15px}strong{display:block;font-size:13px;margin-bottom:4px}footer{display:flex;justify-content:space-between;padding:20px 0}footer a{color:inherit}@media(max-width:760px){article{display:block}section+section{border-left:none}details{width:100%}header{gap:0}svg{max-height:none}text{font-size:23px}.num{font-size:19px}nav{margin-top:16px}}
+header a{color:#ab420e;font-weight:bold;display:inline-block;margin-bottom:12px}section{min-width:0}#try{font-size:15px;overflow-wrap:anywhere;scroll-margin-top:12px}#try h3{margin:0;color:#ab420e}#try details{width:100%;padding:8px 10px;margin:6px 0;background:#f6ebd4;color:inherit;border-radius:9px}#try details[open]{border-left:3px solid #ee6926}
+</style>
+</head>
+<body>
+<main id="top">
+<header><div><small>MAP　/　新人骑行手册　·　VOL. 01</small>
+<h1>第一次用 MAP</h1>
+<p>做一款周末骑行应用，让新手找到一条骑得完的路线。<br>点选沿途三站，从一句需求走到可试用的分支预览。</p><a href="#try">试选路线</a></div>
+<details><summary>出发清单</summary>
+<label><input type="checkbox"><span>登录 MAP，选好处理需求的智能体</span></label>
+<label><input type="checkbox"><span>备好一条路线的里程、坡度和补水点</span></label>
+<label><input type="checkbox"><span>约好开发同事，确认谁提供分支预览</span></label>
+</details></header>
+<nav aria-label="骑行线路章节导航">
+<svg viewBox="0 0 600 234" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<path id="road" d="M-10 188Q37 215 93 143C162 55 208 200 266 141Q281 125 300 80C345 -10 371 146 425 132S472 87 510 133Q553 191 610 97"/>
+<g id="pine" fill="#28624b"><path d="M0 0l-9 19h5l-9 16h26L4 19h5Z"/><path stroke="#28624b" stroke-width="3" d="M0 32v10"/></g>
+<circle id="stop" r="19" stroke="#fffaf0" stroke-width="4"/>
+</defs>
+<g aria-hidden="true">
+<circle cx="449" cy="48" r="31" fill="#ff9b47"/>
+<path fill="#ced9bb" d="M0 92L86 20l46 45 23-20 75 75 79 10L402 49l57 49 73-77 68 63V234H0Z"/>
+<path fill="#fffaf0" d="M57 44l29-24 27 27-25-10-9 7-6-6ZM504 50l28-29 31 29-31-12-9 9-5-5Z"/>
+<path fill="#a9c4a2" d="M0 71Q73 81 170 152T355 122T600 70V234H0Z"/>
+<path fill="#e6e8cb" d="M0 146Q113 71 219 107T422 161T600 95V234H0Z"/>
+<path fill="#96c7b9" d="M194 234Q186 199 262 191T356 164Q472 139 446 170T600 202V234Z"/>
+<path stroke="#fffaf0" stroke-width="2" d="M305 205h48m10 0h12m-43 10h29m43-28h16"/>
+<use href="#pine" x="25" y="100"/><use href="#pine" x="48" y="115"/><use href="#pine" x="552" y="72"/><use href="#pine" x="577" y="61"/>
+<use href="#road" fill="none" stroke="#fffaf0" stroke-width="14"/><use href="#road" fill="none" stroke="#ef6924" stroke-width="8"/><use href="#road" fill="none" stroke="white" stroke-dasharray="6 7" stroke-width="1.6"/>
+<g transform="translate(170 75) rotate(10)" fill="none" stroke="#104638" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><circle r="12"/><circle cx="40" r="12"/><path d="M0 0l12-18h21L19 0H0m19 0L9-25H4m6 0h5M40 0L30-28h9"/></g>
+</g>
+<a href="#know" aria-label="第一站 产品知识"><g transform="translate(93 143)"><use href="#stop"/><text class="num" y="6">1</text><text y="51">产品知识</text></g></a>
+<a href="#team" aria-label="第二站 协作"><g transform="translate(300 80)"><use href="#stop"/><text class="num" y="6">2</text><text y="-31">协作</text></g></a>
+<a href="#preview" aria-label="第三站 交付预览"><g transform="translate(510 133)"><use href="#stop"/><text class="num" y="6">3</text><text y="52">交付预览</text></g></a>
+</svg></nav>
+<article>
+<section id="know"><b>01　/　产品知识</b><h2>把「轻松」说清楚</h2>
+<p>在 MAP 知识阅读器打开需求文档，选中「推荐轻松路线」，请智能体改写成可验证的条件。对照路线资料检查建议，再确认改写。</p>
+<aside><strong>需求摘录</strong>周末新手只看 15 公里以内、最大坡度不超过 5% 的路线。卡片须标出补水点。</aside>
+<label><input type="checkbox"><span>已确认里程和坡度的上限</span></label></section>
+<section id="team"><b>02　/　协作</b><h2>一起定下路线卡</h2>
+<p>选中刚确认的需求添加评论，请骑行同事核对补水点。把核实后的资料交给写作智能体，请它写一张路线卡，再把文案和筛选条件交给开发同事。</p>
+<aside><strong>路线卡文案</strong>环湖绿道 · 12 公里<br>最大坡度 3%。骑到第 6 公里，可在湖心驿站补水。</aside>
+<div id="try"><h3>新手路线试一试</h3>
+里程不超过 15 公里，最大坡度不超过 5%。哪条能入选？先判断，再点开核对。
+<details><summary>环湖绿道 · 12 公里 · 坡度 3%</summary>入选。里程和坡度都在上限内，第 6 公里可在湖心驿站补水。</details>
+<details><summary>沿河线 · 16 公里 · 坡度 2%</summary>未入选。坡度合格，但里程超过上限 1 公里。</details>
+<details><summary>山坡线 · 8 公里 · 坡度 6%</summary>未入选。里程合格，但坡度超过上限 1 个百分点。</details></div>
+<label><input type="checkbox"><span>开发同事已收到规则和样例</span></label></section>
+<section id="preview"><b>03　/　交付预览</b><h2>在手机上试一圈</h2>
+<p>开发同事完成代码后，打开 CDS 为该分支生成的预览地址。用手机进入新手列表，核对环湖绿道卡片，再检查一条 16 公里的测试路线是否被排除。</p>
+<aside><strong>试用记录示例</strong>环湖绿道正常显示，16 公里路线未出现。窄屏下补水点被截断，附截图请开发调整。</aside>
+<label><input type="checkbox"><span>已复测筛选结果和窄屏排版</span></label></section>
+</article>
+<footer>终点　/　分支预览 ≠ 正式发布<a href="#top">返回起点 ↑</a></footer>
+</main>
+</body>
+</html>
