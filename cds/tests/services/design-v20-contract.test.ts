@@ -7,6 +7,7 @@ import express from 'express';
 import { describe, expect, it, vi } from 'vitest';
 import { createDesignWorkspaceRouter } from '../../src/routes/design-workspace.js';
 import { DesignBoardService } from '../../src/services/design-board.js';
+import { MongoDesignWorkspaceStore } from '../../src/services/design-review-notices.js';
 import type { DesignReferenceCapture } from '../../src/services/design-framework-browser.js';
 import { readDesignPackage } from '../../src/services/design-package.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
@@ -588,6 +589,173 @@ describe('V20 自动生成对照图', () => {
     } finally {
       release();
     }
+  });
+});
+
+describe('设计库卡片冷读', () => {
+  const projection = { summary: true, library: true, deferAcceptance: true } as const;
+  const change = (revision: number): DesignWorkspaceCommit => ({
+    projectId: project, revision, request: { key: 'k' + revision, fingerprint: 'f', result: { type: 'fixture' } },
+    design: { id: designId, version: published(revision), frozen: revision },
+  });
+  type Visit = (row: Omit<DesignWorkspaceCommit, 'request' | 'assets'>) => void;
+
+  it('保留原有卡片、版本比较和签收，按人核对权限与已读状态，详情仍从头读取完整历史', async () => {
+    const rows = [change(1), change(2)];
+    rows[1].design!.run = { ...originalRun, version: 2, verdict: 'passed', signed: { by: reviewer.id, at: enabledAt, verdict: 'passed' } };
+    rows[1].viewing = { actorId: reviewer.id, state: { designs: {}, briefs: {}, lastVisitAt: publishedAt } };
+    const origin = memoryStore(rows);
+    const read = vi.fn(origin.read);
+    const readLibrary = vi.fn(async (id: string, after: number, visit: Visit) => {
+      for (const { projectId, revision, design, viewing } of await origin.read(id, after)) {
+        visit({ projectId, revision, design: { ...design!, version: { ...design!.version!, spec: {}, rationale: '', delivery: undefined } }, viewing });
+      }
+    });
+    let current = commit;
+    const deps = { resolveInstalled: async () => ({ ...preview, commit: current }) };
+    const service = new DesignWorkspaceService({ ...origin, read, readLibrary }, deps);
+    const reference = new DesignWorkspaceService(origin, deps);
+    const compare = async (actor: DesignActor) => {
+      const actual = await service.workspace(project, actor, projection);
+      expect(actual).toEqual(await reference.workspace(project, actor, projection));
+      return actual.designs[0];
+    };
+    await expect(service.workspace(project, { ...reviewer, permissions: [] }, projection)).rejects.toMatchObject({ status: 404 });
+    expect(readLibrary).not.toHaveBeenCalled();
+    expect((await compare(reviewer)).currentSignoffRunId).toBe(originalRun.id);
+    current = 'f'.repeat(40);
+    expect((await compare({ ...reviewer, id: 'other', permissions: ['read'] })).currentSignoffRunId).toBeNull();
+    rows.push(change(3));
+    expect((await compare(reviewer)).versions[0].version).toBe(3);
+    expect(readLibrary.mock.calls.map(([, after]) => after)).toEqual([0, 2, 2]);
+    expect(read).not.toHaveBeenCalled();
+    const full = await service.workspace(project, reviewer);
+    expect(read).toHaveBeenCalledWith(project, 0);
+    expect(full).toEqual(await reference.workspace(project, reviewer));
+    expect(full.designs[0].versions[0].spec.rules).toContain('完整组件规范');
+    rows.push(change(4));
+    expect((await compare(reviewer)).versions[0].version).toBe(4);
+    expect(readLibrary).toHaveBeenCalledTimes(3);
+  });
+
+  it('列表不排在耗时的详情之后，同项目共用首次卡片查询，等待者仍检查尾部', async () => {
+    let releaseFull!: () => void;
+    const full = new Promise<void>(resolve => { releaseFull = resolve; });
+    let releaseCards!: () => void;
+    const cards = new Promise<void>(resolve => { releaseCards = resolve; });
+    const read = vi.fn(async () => { await full; return [change(1)]; });
+    const readLibrary = vi.fn(async (id: string, after: number, visit: Visit) => {
+      if (id !== project) return;
+      if (after === 0) await cards;
+      visit(change(after + 1));
+    });
+    const service = new DesignWorkspaceService({ read, readLibrary, append: async () => false });
+    const detail = service.workspace(project, reviewer);
+    const first = service.workspace(project, reviewer, projection);
+    const second = service.workspace(project, reviewer, projection);
+    try {
+      expect(readLibrary).toHaveBeenCalledTimes(1);
+      expect((await service.workspace('other', reviewer, projection)).designs).toEqual([]);
+      releaseCards();
+      expect((await first).designs[0].versions[0].version).toBe(1);
+      expect((await second).designs[0].versions[0].version).toBe(2);
+      expect(readLibrary.mock.calls.map(([id, after]) => [id, after])).toEqual([[project, 0], ['other', 0], [project, 1]]);
+    } finally {
+      releaseCards(); releaseFull();
+      await Promise.allSettled([detail, first, second]);
+    }
+  });
+
+  it.each(['gap', 'project', 'abort'])('列表遇到 %s 不发布已处理的半份数据，重试从最近有效位置继续', async failure => {
+    let interrupted = true;
+    const readLibrary = vi.fn(async (_id: string, after: number, visit: Visit) => {
+      if (after === 0) return visit(change(1));
+      visit(change(2));
+      if (interrupted) {
+        if (failure === 'abort') throw new Error('cursor closed');
+        visit(failure === 'project' ? { ...change(3), projectId: 'other' } : change(4));
+      }
+    });
+    const service = new DesignWorkspaceService({ ...memoryStore(), readLibrary });
+    const load = () => service.workspace(project, reviewer, projection);
+    await load();
+    await expect(load()).rejects.toThrow(/inconsistent|cursor closed/);
+    interrupted = false;
+    expect((await load()).designs[0].versions[0].version).toBe(2);
+    expect(readLibrary.mock.calls.map(([, after]) => after)).toEqual([0, 1, 1]);
+  });
+
+  it('列表发现到期反馈也从完整历史发起变更，不把卡片状态用于写入或重复转交', async () => {
+    const first = change(1);
+    first.design!.feedback = {
+      id: 'feedback', version: 1, category: 'implementation', title: '对齐', body: '保留完整正文', evidence: [],
+      author: { id: 'person', label: '确认人', kind: 'person' }, handler: { id: 'bot', label: '实施', kind: 'impl-agent' },
+      createdAt: publishedAt, status: 'open', stage: 'working', replies: [], decisions: [],
+      turn: { no: 1, round: 1, seat: 'handler', at: publishedAt },
+    };
+    const rows = [first];
+    const store = memoryStore(rows);
+    const read = vi.fn(store.read);
+    const readLibrary = vi.fn(async (_id: string, _after: number, visit: Visit) => {
+      const { projectId, revision, design } = structuredClone(first);
+      design!.feedback!.body = '不能作为写入来源';
+      visit({ projectId, revision, design });
+    });
+    const service = new DesignWorkspaceService({ ...store, read, readLibrary }, { now: () => new Date('2026-11-26T00:00:00Z') });
+    await service.workspace(project, reviewer, projection);
+    await service.workspace(project, reviewer, projection);
+    expect(readLibrary).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledWith(project, 0);
+    expect(rows).toHaveLength(2);
+    expect(rows[1].request.result.type).toBe('turn.timeout');
+    expect(rows[1].design?.feedback).toMatchObject({ body: '保留完整正文', turn: { no: 2, seat: 'confirmer' } });
+  });
+
+  it('已完成的详情读取不会被随后返回的旧列表覆盖', async () => {
+    const rows = [change(1), change(2)];
+    const store = memoryStore(rows);
+    let release!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    const readLibrary = vi.fn(async (_id: string, _after: number, visit: Visit) => {
+      visit(change(1));
+      await hold;
+    });
+    const service = new DesignWorkspaceService({ ...store, readLibrary });
+    const first = service.workspace(project, reviewer, projection);
+    try {
+      expect((await service.workspace(project, reviewer)).designs[0].versions).toHaveLength(2);
+    } finally { release(); }
+    expect((await first).designs[0].versions[0].version).toBe(2);
+    expect((await service.workspace(project, reviewer, projection)).designs[0].versions[0].version).toBe(2);
+    expect(readLibrary).toHaveBeenCalledTimes(1);
+  });
+
+  it('Mongo 只取卡片需要的字段，保留每个修订、封面、画板来源、最近记录时间与验收身份', async () => {
+    const source = new MongoDesignWorkspaceStore('mongodb://invalid', 'fixture', 'cds_design_workspace_commits');
+    const cursor = {
+      sort: vi.fn().mockReturnThis(), batchSize: vi.fn().mockReturnThis(),
+      async *[Symbol.asyncIterator]() {
+        yield { projectId: project, revision: 2 };
+        yield { projectId: project, revision: 3, design: { id: designId, record: { at: publishedAt }, version: published(1), run: originalRun } };
+      },
+    };
+    const find = vi.fn(() => cursor);
+    vi.spyOn(source as unknown as { collection: () => Promise<{ find: typeof find }> }, 'collection').mockResolvedValue({ find });
+    const visit = vi.fn();
+    await source.readLibrary(project, 1, visit);
+    const [query, options] = find.mock.calls[0] as unknown as [unknown, { projection: Record<string, number> }];
+    expect(query).toEqual({ projectId: project, revision: { $gt: 1 } });
+    expect(cursor.sort).toHaveBeenCalledWith({ revision: 1 });
+    expect(cursor.batchSize).toHaveBeenCalledWith(2048);
+    expect(options.projection).toMatchObject({ _id: 0, projectId: 1, revision: 1, 'design.id': 1, 'design.record.at': 1,
+      'design.run.id': 1, 'design.run.signed': 1, 'design.run.commit': 1, 'design.run.upgradeId': 1,
+      'design.version.note': 1, 'design.version.coverDark': 1, 'design.version.tags': 1, 'design.version.screens': 1 });
+    for (const field of ['request', 'assets', 'assets.id', 'design', 'design.record', 'design.run', 'design.run.programEvidence',
+      'design.version', 'design.version.delivery', 'design.version.spec', 'design.version.rationale', 'design.version.acceptance']) {
+      expect(options.projection).not.toHaveProperty([field]);
+    }
+    expect(visit.mock.calls.map(([row]) => row.revision)).toEqual([2, 3]);
+    expect(visit.mock.calls[1][0].recordAt).toBe(publishedAt);
   });
 });
 

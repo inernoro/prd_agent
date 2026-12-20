@@ -41,6 +41,7 @@ import {
 } from './design-package.js';
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
 import { addReviewNotices, DesignReviewIndex, type DesignWorkspaceStore } from './design-review-notices.js';
+import type { DesignLibraryDelta } from './design-library-store.js';
 import type { ProjectRevisionAsset } from './project-revision-store.js';
 import type { DesignBoardService } from './design-board.js';
 import {
@@ -241,10 +242,12 @@ function visibleRequirements(state: WorkspaceState) {
     !row.scope && scopes.has(row.designKey) ? { ...row, scope: scopes.get(row.designKey) } : row));
 }
 
-function apply(state: WorkspaceState, commit: DesignWorkspaceCommit) {
+function apply(state: WorkspaceState, commit: DesignWorkspaceCommit | DesignLibraryDelta) {
   state.revision = commit.revision;
-  state.requests.set(commit.request.key, commit.request);
-  for (const asset of commit.assets ?? []) state.assets.set(asset.id, commit.revision);
+  if ('request' in commit) {
+    state.requests.set(commit.request.key, commit.request);
+    for (const asset of commit.assets ?? []) state.assets.set(asset.id, commit.revision);
+  }
   if (commit.framework) state.frameworks.set(commit.framework.id, commit.framework);
   if (commit.frameworkRemoved) state.frameworks.delete(commit.frameworkRemoved);
   if (commit.frameworkGovernance) state.frameworkGovernance = structuredClone(commit.frameworkGovernance);
@@ -280,6 +283,8 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit) {
     if (update.record) {
       design.recordAt = update.record.at;
       state.records.set(update.id, appendRecord(state.records.get(update.id), update.record));
+    } else if ('recordAt' in commit && commit.recordAt) {
+      design.recordAt = commit.recordAt;
     }
     if (update.designKey !== undefined) design.designKey = update.designKey;
     if (update.scope) design.scope = update.scope;
@@ -713,6 +718,8 @@ export class DesignWorkspaceService {
   private readonly reviewIndex = new DesignReviewIndex();
   private readonly latest = new Map<string, WorkspaceState>();
   private readonly coldLoads = new Map<string, Promise<WorkspaceState>>();
+  private readonly libraries = new Map<string, WorkspaceState>();
+  private readonly coldLibraries = new Map<string, Promise<WorkspaceState>>();
   private readonly presentations = new Map<string, Promise<DesignPresentation>>();
   private readonly referenceJobs = new Set<string>();
   private readonly completedReferenceJobs = new Set<string>();
@@ -880,44 +887,56 @@ export class DesignWorkspaceService {
     return receipt;
   }
 
-  private async load(projectId: string): Promise<WorkspaceState> {
-    if (this.latest.has(projectId)) return this.readHistory(projectId);
-    const pending = this.coldLoads.get(projectId);
+  private async load(projectId: string, cardsOnly = false): Promise<WorkspaceState> {
+    // Never promote card data to the authoritative history. A detail scan in
+    // progress must not hold up cards. Once complete, one full cache suffices.
+    const cards = cardsOnly && !!this.store.readLibrary && !this.latest.has(projectId);
+    const loads = cards ? this.coldLibraries : this.coldLoads;
+    if ((cards ? this.libraries : this.latest).has(projectId)) return this.readHistory(projectId, cards);
+    const pending = loads.get(projectId);
     if (pending) {
       await pending;
       // Read from the established revision so this request sees any newer commits.
-      return this.readHistory(projectId);
+      return this.readHistory(projectId, cards && !this.latest.has(projectId));
     }
-    const load = this.readHistory(projectId);
-    this.coldLoads.set(projectId, load);
+    const load = this.readHistory(projectId, cards);
+    loads.set(projectId, load);
     try {
       return await load;
     } finally {
-      this.coldLoads.delete(projectId);
+      loads.delete(projectId);
     }
   }
 
-  private async readHistory(projectId: string): Promise<WorkspaceState> {
-    const base = this.latest.get(projectId);
-    const stream = !base && this.store.forEachRevision;
-    const commits = stream ? [] : await this.store.read(projectId, base?.revision ?? 0);
-    if (base && !commits.length) return base;
-    const state: WorkspaceState = { revision: base?.revision ?? 0, requests: new Map(base?.requests),
+  private async readHistory(projectId: string, cards: boolean): Promise<WorkspaceState> {
+    const cache = cards ? this.libraries : this.latest;
+    const base = cache.get(projectId);
+    const after = base?.revision ?? 0;
+    const draft = (): WorkspaceState => ({ revision: after, requests: new Map(base?.requests),
       acceptanceActors: new Map(base?.acceptanceActors),
       recordLinkVersions: new Map(base?.recordLinkVersions),
       records: new Map(base?.records), designs: new Map(base?.designs), frameworks: new Map(base?.frameworks),
       frameworkGovernance: base?.frameworkGovernance ? structuredClone(base.frameworkGovernance) : undefined,
       assets: new Map(base?.assets), reviewNotices: new Map(base?.reviewNotices),
-      requirements: new Map(base?.requirements), systems: new Map(base?.systems), viewers: new Map(base?.viewers), controls: new Map(base?.controls), deliveryFiles: new Map(base?.deliveryFiles) };
-    const visit = (commit: DesignWorkspaceCommit) => {
-      if (commit.projectId !== projectId || commit.revision !== state.revision + 1) throw new Error('Design revision history is inconsistent');
-      apply(state, commit);
+      requirements: new Map(base?.requirements), systems: new Map(base?.systems), viewers: new Map(base?.viewers), controls: new Map(base?.controls), deliveryFiles: new Map(base?.deliveryFiles) });
+    let next: WorkspaceState | undefined;
+    const visit = (commit: DesignWorkspaceCommit | DesignLibraryDelta) => {
+      if (commit.projectId !== projectId || commit.revision !== (next?.revision ?? after) + 1
+        || (!cards && !('request' in commit))) throw new Error('Design revision history is inconsistent');
+      apply(next ??= draft(), commit);
     };
-    if (stream) await stream.call(this.store, projectId, 0, undefined, visit);
-    else for (const commit of commits) visit(commit);
-    const cached = this.latest.get(projectId);
+    if (cards) await this.store.readLibrary!(projectId, after, visit);
+    else if (!base && this.store.forEachRevision) await this.store.forEachRevision(projectId, after, undefined, visit);
+    else for (const commit of await this.store.read(projectId, after)) visit(commit);
+    const state = next ?? base ?? draft();
+    if (cards) {
+      const full = this.latest.get(projectId);
+      if (full) return full.revision >= state.revision ? full : state;
+    }
+    const cached = cache.get(projectId);
     if (cached && cached.revision > state.revision) return cached;
-    this.latest.set(projectId, state);
+    cache.set(projectId, state);
+    if (!cards) this.libraries.delete(projectId);
     return state;
   }
 
@@ -1034,7 +1053,8 @@ export class DesignWorkspaceService {
       try { return await read(); }
       finally { timing[name] = Math.max(0, Math.round(performance.now() - start)); }
     };
-    const state = await measure('state', () => this.feedbackState(projectId));
+    const cardsOnly = !!(projection && 'summary' in projection && projection.library);
+    const state = await measure('state', () => this.feedbackState(projectId, cardsOnly));
     const detail = projection && 'designId' in projection ? projection : undefined;
     // 仅在已授权的成员读视图追加示例。真实同名稿件优先，示例不进入存储、封面队列或写入流程。
     const candidate = actor.kind === 'human' && projection ? this.deps.readOnlyExample?.(projectId) : undefined;
@@ -1047,7 +1067,6 @@ export class DesignWorkspaceService {
     }
     const entries = detail ? [state.designs.get(detail.designId) ?? missing('该稿件不存在')]
       : [...state.designs.values()].sort((a, b) => b.versions.at(-1)!.createdAt.localeCompare(a.versions.at(-1)!.createdAt));
-    const cardsOnly = !!(projection && 'summary' in projection && projection.library);
     let coverPending = false;
     if (projection && 'summary' in projection) {
       for (const entry of entries) {
@@ -1825,8 +1844,8 @@ export class DesignWorkspaceService {
 
   private clockNow() { return (this.deps.now ?? (() => new Date()))().getTime(); }
 
-  private async feedbackState(projectId: string) {
-    let state = await this.load(projectId);
+  private async feedbackState(projectId: string, cardsOnly = false) {
+    let state = await this.load(projectId, cardsOnly);
     const now = this.clockNow();
     const due = [...state.designs.values()].flatMap(entry => (entry.feedback ?? []).flatMap(thread => {
       const clock = feedbackTurnClock(thread, now);
