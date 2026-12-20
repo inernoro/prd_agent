@@ -318,7 +318,7 @@ export default function WeeklyPosterWizardPage() {
         actions={(
           <>
             {poster && <Button size="sm" onClick={resetDraft}>新建空白</Button>}
-            <Link to="/weekly-poster/advanced" className="button-secondary map-btn map-btn-size-sm inline-flex h-[28px] items-center gap-2 rounded-[9px] px-3 text-[12px] font-semibold">
+            <Link to="/weekly-poster/advanced" className="button-secondary map-btn map-btn-size-sm inline-flex h-[28px] max-md:min-h-10 whitespace-nowrap items-center gap-2 rounded-[9px] px-3 text-[12px] font-semibold">
               <SlidersHorizontal size={14} /> 高级编辑
             </Link>
             {poster && (

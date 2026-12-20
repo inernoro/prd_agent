@@ -164,7 +164,8 @@ export function AnchoredMenu({
         if (!(target instanceof HTMLIFrameElement) || menuRef.current?.contains(target)
           || anchor?.contains(target) || !shouldCloseOnOutsidePointer(target, anchor) || closing) return;
         // A hosted page may acquire focus during startup while the pointer is still on the toolbar.
-        if (ignoreAutomaticFrameFocus && !target.matches(':hover')) {
+        // 触屏上 iframe 自动聚焦也可能匹配 :hover。外部点按由遮罩和 onFrameDown 处理。
+        if (ignoreAutomaticFrameFocus && (window.matchMedia?.('(hover: none)').matches || !target.matches(':hover'))) {
           anchor?.focus({ preventScroll: true });
           return;
         }
@@ -210,6 +211,9 @@ export function AnchoredMenu({
   return createPortal(<>
     {portalTarget !== document.body && <span ref={originRef} aria-hidden="true"
       style={{ position: 'fixed', inset: '0 auto auto 0', width: 1, height: 1, visibility: 'hidden', pointerEvents: 'none' }} />}
+    {ignoreAutomaticFrameFocus && window.matchMedia?.('(hover: none)').matches && (
+      <div aria-hidden="true" className="fixed inset-0 z-[9998]" onClick={event => event.stopPropagation()} />
+    )}
     <div
       ref={menuRef}
       data-theme={theme}

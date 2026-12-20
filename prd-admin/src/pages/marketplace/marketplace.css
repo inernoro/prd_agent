@@ -127,7 +127,6 @@
 .mkt-tile-projects { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 4px; min-width: 28px; min-height: 28px; margin-left: auto; padding: 0 6px; border-radius: var(--radius-item); background: var(--bg-card-hover); color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
 .mkt-tile-projects:hover { color: var(--text-primary); }
 .mkt-project-row { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 0; }
-.mkt-project-icon { display: grid; place-items: center; flex: 0 0 32px; height: 32px; border-radius: var(--radius-item); background: var(--semantic-info-soft); color: var(--accent-fg-blue); }
 .mkt-project-name { color: var(--text-primary); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .mkt-project-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; color: var(--text-secondary); font-size: 12px; overflow-wrap: anywhere; }
 .mkt-activity-status { margin: 6px 0; color: var(--text-secondary); font-size: 13px; }

@@ -32,7 +32,8 @@ export function speechDraftIssue(draft: SpeechDraft, profile?: SpeechProfile): s
   if (!profile.available) return profile.unavailableReason || '此语音能力暂不可用，请联系管理员检查配置。';
   if (draft.profileRevision !== undefined && draft.profileRevision !== profile.revision) return '此声音配置已更新，请重新选择语音能力并确认音色后生成。';
   if (!draft.text.trim()) return '请输入需要朗读的文字。';
-  if (Array.from(draft.text).length > profile.maxTextChars) return `文字超过此能力的 ${profile.maxTextChars} 字上限，请缩短后生成。`;
+  const limit = profile.maxRequestChars ?? profile.maxTextChars;
+  if (Array.from(draft.text).length > limit) return `文字超过此能力的 ${limit} 字上限，请缩短后生成。`;
   if (!profile.voices.some(voice => voice.id === draft.voiceId)) return '原音色已不可用，请重新选择音色。';
   if (!profile.formats.includes(draft.format)) return '原输出格式已不可用，请重新选择格式。';
   if (!Number.isFinite(draft.speed) || draft.speed < profile.minSpeed || draft.speed > profile.maxSpeed) return '语速超出此能力支持的范围，请调整后生成。';

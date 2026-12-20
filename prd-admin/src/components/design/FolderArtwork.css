@@ -1,0 +1,131 @@
+/* 山野插画的纸张、夹背和磨砂前片。颜色只用于插画，不接管列表的外观。 */
+.folder-artwork {
+  --folder-ink: var(--folder-sage-ink);
+  --folder-glass: #cfdfd6a1;
+  --folder-back: #456555;
+  --folder-tint: #edf9efc7;
+  --folder-paper: #f4ecc9;
+  position: relative;
+  display: block;
+  isolation: isolate;
+  flex: none;
+  width: 45px;
+  aspect-ratio: 1.24;
+  perspective: 135px;
+  pointer-events: none;
+}
+
+.folder-artwork[data-tone="sand"] {
+  --folder-ink: #3e281c;
+  --folder-glass: #f6dbc5aa;
+  --folder-back: #d3966b;
+  --folder-tint: #fff1dddc;
+  --folder-paper: #ffe6cb;
+}
+
+.folder-artwork[data-tone="ink"] {
+  --folder-ink: #f6f6fb;
+  --folder-glass: #252938a0;
+  --folder-back: var(--folder-slate);
+  --folder-tint: #181e2ce8;
+  --folder-paper: #b6cee6;
+}
+
+.folder-artwork[data-size="regular"] { pointer-events: auto; }
+.folder-artwork > * { pointer-events: none; }
+.folder-artwork[data-size="compact"] { width: 32px; }
+.folder-artwork[data-size="empty"] { width: 54px; }
+@media (max-width: 375px) {
+  .folder-artwork[data-size="regular"] { width: 38px; }
+}
+
+.folder-artwork::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 2%;
+  background: linear-gradient(120deg, #fff7, transparent 40%), var(--folder-back);
+  clip-path: polygon(0 0, 31% 0, 39% 8%, 100% 8%, 100% 100%, 0 100%);
+  border-radius: 3px 7px 3px 3px;
+}
+
+.folder-note, .folder-page, .folder-print {
+  position: absolute;
+  width: 85%;
+  left: 7.5%;
+  height: 78%;
+  top: 12%;
+  border-radius: 2px;
+  box-shadow: 0 1px 3px #142a2738, inset 0 0 0 .5px #ffffffcf;
+  transform-origin: 50% 92%;
+  transition: transform .36s cubic-bezier(.16, 1, .25, 1.12);
+}
+
+.folder-note { background: var(--folder-paper); transform: rotate(-3deg); }
+.folder-page {
+  top: 16%;
+  background: linear-gradient(white 24%, transparent 24%), repeating-linear-gradient(#fff 0 3px, #e1e0da 3px 4px);
+}
+.folder-print { top: 22%; background: var(--folder-back) url('../../assets/shanye/mountain.jpg') center / cover; }
+.folder-artwork[data-tone="sand"] .folder-print {
+  background: repeating-linear-gradient(90deg, #e49b68 0 5%, #ffebd2 5% 14%) center 64% / 84% 44% no-repeat #fffcf7;
+}
+.folder-artwork[data-tone="ink"] .folder-print {
+  background: radial-gradient(circle at 78% 29%, #f8c07f 0 8%, transparent 9%),
+    linear-gradient(160deg, var(--folder-back), #546589 52%, #c19d83 53%, #735451 63%, var(--folder-back) 64%);
+}
+
+.folder-pocket {
+  position: absolute;
+  inset: 31% 0 0;
+  display: grid;
+  place-items: center;
+  color: var(--folder-ink);
+  border-radius: 3px;
+  background: linear-gradient(145deg, #fff3, transparent 44%), linear-gradient(var(--folder-glass), var(--folder-tint) 95%);
+  -webkit-backdrop-filter: blur(1.6px) saturate(1.25);
+  backdrop-filter: blur(1.6px) saturate(1.25);
+  box-shadow: inset 0 1px 1px #fffd, inset 0 -1px 2px #22332421, 0 1px 2px #413e2726, 0 2px 4px -1px #1c1b2336;
+  transform-origin: 50% 100%;
+  transition: transform .28s ease-out;
+}
+/* 实底材质禁用背景模糊，前片增加一层同色纸，避免图案穿过分类标记。 */
+[data-material="solid"] .folder-pocket {
+  background-color: var(--folder-glass);
+}
+.folder-pocket::after {
+  content: '';
+  position: absolute;
+  top: -8%;
+  right: 0;
+  height: 11%;
+  width: 39%;
+  border-radius: 3px 3px 0 0;
+  background: var(--folder-glass);
+  box-shadow: inset 0 1px 1px #fffa;
+  transform: skewX(-24deg);
+  transform-origin: 100% 0;
+}
+.folder-pocket svg { width: 39%; height: auto; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .kb-store-card:focus-visible .folder-artwork,
+  .kb-store-card .folder-artwork[data-pressed] {
+    --folder-fan: 1;
+  }
+  @media (hover: hover) {
+    .kb-store-card:hover .folder-artwork { --folder-fan: 1; }
+  }
+  .kb-store-card .folder-artwork {
+    --lift: var(--folder-fan, 0);
+  }
+  .kb-store-card .folder-note {
+    transform: translate(calc(-10% * var(--lift)), calc(-34% * var(--lift))) rotate(calc(-3deg - 12deg * var(--lift)));
+  }
+  .kb-store-card .folder-page {
+    transform: translateY(calc(-42% * var(--lift))) rotate(calc(-3deg * var(--lift)));
+  }
+  .kb-store-card .folder-print {
+    transform: translate(calc(10% * var(--lift)), calc(-37% * var(--lift))) rotate(calc(14deg * var(--lift)));
+  }
+  .kb-store-card .folder-pocket { transform: rotateX(calc(-21deg * var(--lift))); }
+}

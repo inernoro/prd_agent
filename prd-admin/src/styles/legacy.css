@@ -100,21 +100,6 @@ html[data-material="solid"]:not([data-theme="light"]) .map-btn-danger {
   box-shadow: none !important;
 }
 
-/* 卡片 hover 全站统一为「安静反馈」：零位移，描边提亮 + 轻投影。
-   压过 surface.css 里默认的 translateY(-3px) + 强光晕（那是玻璃材质的手势） */
-html[data-material="solid"] .glass-card-interactive:hover {
-  transform: none;
-  border-color: var(--border-hover, rgba(255, 255, 255, 0.20)) !important;
-  box-shadow: 0 4px 16px -10px rgba(0, 0, 0, 0.45) !important;
-}
-html[data-material="solid"] .glass-card-interactive:active {
-  transform: none;
-}
-[data-theme="light"][data-material="solid"] .glass-card-interactive:hover {
-  border-color: var(--border-hover, rgba(26, 26, 31, 0.24)) !important;
-  box-shadow: var(--shadow-card) !important;
-}
-
 /* 减少过渡持续时间，让操作更干脆 */
 html[data-perf-mode="performance"] .transition-all {
   transition-duration: 120ms !important;

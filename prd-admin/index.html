@@ -19,9 +19,9 @@
     />
     <title>MAP Admin</title>
     <style>
-      /* 防止加载时闪白屏 - 关键：必须在所有其他样式之前生效 */
+      /* 主题就绪前防止闪白，浅色就绪后根画布跟随当前页面。 */
       html, body, #root {
-        background-color: #0a0a0c !important;
+        background-color: var(--app-backdrop, #0a0a0c) !important;
         margin: 0;
         padding: 0;
         height: 100%;

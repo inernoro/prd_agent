@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { FolderKanban, Plus, Trash2, TrendingUp, Lightbulb, ChevronUp, ChevronDown, ShieldCheck, Home, BarChart3, ArrowLeft, Library, Globe } from 'lucide-react';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { Button } from '@/components/design/Button';
 import { SegmentPills, type SegmentOption } from '@/components/design/SegmentPills';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
@@ -80,7 +81,12 @@ export function PmAgentPage() {
   // 便捷操作：立项弹窗（页面级宿主）+ AI 助手输入预填（nonce 保证同模板可重复触发）
   const [showCreate, setShowCreate] = useState(false);
   const [prefill, setPrefill] = useState<{ text: string; nonce: number } | null>(null);
-  const fillAssistant = (text: string) => setPrefill({ text, nonce: Date.now() });
+  const mobile = useIsMobile();
+  const [pane, setPane] = useState<'assistant' | 'work'>('assistant');
+  const fillAssistant = (text: string) => {
+    setPane('assistant');
+    setPrefill({ text, nonce: Date.now() });
+  };
 
   const NAV: NavItem<WorkspaceNav>[] = [
     { key: 'home', label: '首页', icon: Home },
@@ -110,12 +116,21 @@ export function PmAgentPage() {
       onSelect={setActive}
     >
       {active === 'home' ? (
-        // 首页：AI 助手主区（70%）+ 右栏待办/便捷操作（30%），撑满高度各自滚动
-        <div className="flex-1 min-h-0 flex">
-          <div className="h-full min-h-0 min-w-0 flex flex-col" style={{ width: '70%' }}>
+        // 手机端只展示一个面板，切换时保留对话草稿和待办滚动位置。
+        <div className="flex-1 min-h-0 min-w-0 flex max-md:flex-col">
+          {mobile && (
+            <SegmentPills
+              className="mx-3 mt-3 self-start shrink-0"
+              ariaLabel="项目工作台"
+              options={[{ value: 'assistant', label: 'AI 助手' }, { value: 'work', label: '我的工作' }]}
+              value={pane}
+              onChange={setPane}
+            />
+          )}
+          <div className={mobile && pane !== 'assistant' ? 'hidden' : 'flex min-h-0 min-w-0 flex-col max-md:flex-1 md:w-[70%]'}>
             <PmAssistantPanel prefill={prefill} />
           </div>
-          <aside className="h-full min-h-0 min-w-0 flex flex-col gap-4 p-4" style={{ width: '30%' }}>
+          <aside className={mobile && pane !== 'work' ? 'hidden' : 'flex min-h-0 min-w-0 flex-col gap-4 p-4 max-md:flex-1 max-md:overflow-y-auto md:w-[30%]'}>
             <PmTodosCard />
             <PmQuickActionsCard ctx={{ openCreateProject: () => setShowCreate(true), fillAssistant, gotoNav: (n) => setActive(n as WorkspaceNav) }} />
           </aside>

@@ -52,9 +52,12 @@ description: "用于 /cds-design、个人画板、交互 Demo、前端方案探�
 
 ## 发布框架
 
-1. 回读接入清单，确认项目中的框架编号和最新版。首发的 `expectedVersion` 为 0，续版沿用原框架编号。
-2. 用现有设计发布授权调用 `cdscli --workspace-credential framework publish` 或 MCP `cds_design_framework_publish`。回读框架版本、材料和来源。
-3. 试用时在稿件中指定框架版本。项目默认版本按[框架采用流程](../cds/reference/design-intake.md#发布框架)切换。
+**首次接入和每次更新都执行[发布与采用核对](../cds/reference/design-intake.md#发布框架)。** 适用于所有项目。仓库规范变更、CDS 发布和项目采用分别记录。
+
+1. 读 `design intake`，核对项目、框架编号、已采用版 `adoptedVersion` 和最新发布版 `latestVersion`。首发用稳定编号和 `expectedVersion=0`，续版沿用原编号和刚读到的最新版本。已发布同一材料时直接交接原版。
+2. 对比已采用版，写清新增、调整、移除和对使用者的影响。仅在授权范围内用 `cdscli --workspace-credential framework publish --note` 或 MCP `cds_design_framework_publish` 的 `note` 发布，按固定版回读材料、来源提交及项目。
+3. 将回执中的 `adoptionUrl`、变更摘要和影响交给用户。引导有审批权限的项目成员在「采用与绑定」点击「确认采用 vN」。待确认时可指定 `frameworkVersion` 试用，保留当前默认版。不得代点或借用成员身份。
+4. 成员确认后再次读取 `design intake`。只有目标编号的 `adoptedVersion` 与目标版一致才报告项目已采用。使用该默认框架的新稿选用新版本，旧稿保留绑定。向协作者交接项目、编号、已采用版本与固定链接，接手方出稿前重新核对。未经授权不代发消息。
 
 ## 三、设计（设计方）
 

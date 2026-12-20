@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.20"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.21"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -5454,6 +5454,9 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
         if (result.get("type") != kind or result.get("frameworkId") != args.id or type(result.get("version")) is not int
                 or result["version"] != args.expected_version + 1 or type(receipt.get("reused")) is not bool):
             die("CDS 框架发布回执与所选框架或版本不符", code=2)
+        # 固定到本次发布的版本。重复请求也不能指向后来发布的另一版。
+        query = urllib.parse.urlencode({"project": project, "framework": args.id, "version": result["version"], "tab": "adoption"})
+        receipt["adoptionUrl"] = _cds_base().rstrip("/") + "/design?" + query
         ok(receipt)
 
     if action == "publish":

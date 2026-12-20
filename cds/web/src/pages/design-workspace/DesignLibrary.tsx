@@ -5,7 +5,8 @@ import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { useEffect, useState, type ReactNode } from 'react';
 import { cdsHoleImage } from '../../../../src/shared/cds-hole';
 import type { DesignComment, DesignEntry, DesignModuleRef, DesignTheme, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../../src/shared/design-workspace';
-import { charterOf, DesignFrameworkHub, FrameworkBadge, FrameworkPreview, FrameworkStatus, frameworkTabs, frameworkUses } from './DesignFramework';
+import { charterOf, FrameworkBadge, FrameworkPreview, FrameworkStatus, frameworkTabs, frameworkUses } from './DesignFrameworkCards';
+import { DesignFrameworkHub } from './DesignPanels';
 import { DesignRequirementList } from './DesignRequirements';
 import { designWayLibraryPath } from './DesignQuestionView';
 import { controlShort } from './DesignControl';
@@ -641,7 +642,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     const outdated = adopted === undefined ? 0 : used.filter(({ binding }) => binding.frameworkVersion !== undefined && binding.frameworkVersion < adopted).length;
     if (surface !== 'tile') return <SurfaceCard asChild key={row.id} surfaceId={`framework:${row.id}:${surface}`}><button type="button" className="dw-surface dw-framework-card dw-fwc" data-framework={row.id}
       title={charter?.intent} onClick={() => onFramework(row.id)}>
-      <span className="dw-fwc-preview"><FrameworkPreview material={latest.material} /></span>
+      <span className="dw-fwc-preview"><FrameworkPreview material={latest.material} ruleCount={latest.libraryRuleCount} /></span>
       <span className="dw-fwc-info">
         <strong>{latest.title}</strong>
         <span className="dw-fwc-meta"><FrameworkStatus revision={latest} /><code>{row.id} v{latest.version}</code>

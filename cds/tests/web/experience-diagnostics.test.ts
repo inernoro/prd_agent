@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { observeExperienceStream } from '../../web/src/lib/experience-diagnostics.js';
+import { observeExperienceStream, resourceTimings } from '../../web/src/lib/experience-diagnostics.js';
+import { parseBrowserExperience } from '../../src/shared/experience-diagnostics.js';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -35,6 +36,46 @@ it('reports a 5-second wait and still correlates the first parsed event without 
   expect(first).toMatchObject({ phase: 'frame', trace, view: waiting.view, chars: payload.length });
   expect(first).not.toHaveProperty('payload');
   expect(JSON.stringify(first)).not.toContain('private');
+  const reconnect = observeExperienceStream('/api/branches/stream?project=private', 'resume');
+  reconnect.error('first-frame-timeout');
+  const sample = JSON.parse(await sendBeacon.mock.calls[2][1].text());
+  expect(parseBrowserExperience(sample)).toMatchObject({
+    phase: 'error', startReason: 'resume', interrupt: 'first-frame-timeout', startedHidden: false,
+  });
+  const unsafe = parseBrowserExperience({ ...sample, startReason: 'private', interrupt: '/private', startedHidden: 'private' });
+  expect(JSON.stringify(unsafe)).not.toContain('private');
+  expect(unsafe).not.toHaveProperty('startReason');
+  expect(unsafe).not.toHaveProperty('interrupt');
+  expect(unsafe).not.toHaveProperty('startedHidden');
+});
+
+it('区分请求前等待、DNS、建连、首字节和服务端处理，不记录路径，不把缺值记为零', () => {
+  const origin = 'https://cds.example.test';
+  vi.stubGlobal('location', { origin });
+  const entry = {
+    name: origin + '/_cds/api/branches?project=private', startTime: 100, responseEnd: 7500, requestStart: 6900,
+    domainLookupStart: 105, domainLookupEnd: 110, connectStart: 110, connectEnd: 125,
+    responseStart: 7200, serverTiming: [{ name: 'app', duration: 146 }], nextHopProtocol: 'http/1.1',
+    decodedBodySize: 3, responseStatus: 200,
+  };
+  vi.stubGlobal('performance', { getEntriesByType: () => [entry,
+    { ...entry, name: 'https://outside.test/api/branches' },
+    { ...entry, responseEnd: 7499, nextHopProtocol: 'private', requestStart: 0 },
+  ] });
+  const resources = resourceTimings(40);
+  expect(resources).toHaveLength(2);
+  expect(JSON.stringify(resources)).not.toContain('private');
+  expect(resources[1]).not.toHaveProperty('beforeRequestMs');
+  const parsed = parseBrowserExperience({ kind: 'page', route: 'branches', phase: 'ready', from: 'action',
+    view: 'a'.repeat(32), browserAt: 1, elapsedMs: 7600, resources: [resources[0], {
+      ...resources[1], protocol: 'private', beforeRequestMs: -3, connectMs: 10, dnsMs: -1, url: 'private',
+    }] });
+  if (parsed?.kind !== 'page') throw new Error('missing page evidence');
+  expect(parsed.resources[0]).toMatchObject({ resource: 'branches', beforeRequestMs: 6800, protocol: 'http/1.1',
+    connectMs: 15, dnsMs: 5, firstByteMs: 7100, appMs: 146 });
+  expect(parsed.resources[1]).not.toHaveProperty('beforeRequestMs');
+  expect(parsed.resources[1]).not.toHaveProperty('connectMs');
+  expect(JSON.stringify(parsed)).not.toContain('private');
 });
 
 it('opens normal streams without observation when the tab has not opted in', () => {

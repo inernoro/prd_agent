@@ -8,7 +8,8 @@ import { ENTRY_SKINS, useEntrySkinStore } from '@/stores/entrySkinStore';
  */
 
 import { useThemeStore } from '@/stores/themeStore';
-import { useMobileThemeStore } from '@/stores/mobileThemeStore';
+import { DaylightSwitch } from '@/components/ui/DaylightSwitch';
+import { useMobileThemeStore, useResolvedThemeMode } from '@/stores/mobileThemeStore';
 import { transitionThemeMode } from '@/lib/themeTransition';
 import { THEME_MODE_OPTIONS } from '@/lib/themeModeRegistry';
 import { MATERIAL_OPTIONS, DEFAULT_THEME_CONFIG, type MaterialMode } from '@/types/theme';
@@ -21,6 +22,7 @@ export function ThemeSkinEditor() {
   const { config, setConfig, saving } = useThemeStore(useShallow((s) => ({ config: s.config, setConfig: s.setConfig, saving: s.saving })));
   const skin = useEntrySkinStore(s => s.skin);
   const setSkin = useEntrySkinStore(s => s.setSkin);
+  const dark = useResolvedThemeMode() === 'dark';
   const appearance = useMobileThemeStore((s) => s.mode);
   const setAppearance = useMobileThemeStore((s) => s.setMode);
   const material = config.material ?? DEFAULT_THEME_CONFIG.material;
@@ -62,41 +64,22 @@ export function ThemeSkinEditor() {
           title="外观"
           description="白天、黑夜，或跟随系统，全站生效"
         >
-          <div className="grid grid-cols-3 gap-2">
-            {APPEARANCE_OPTIONS.map((option) => {
-              const isActive = appearance === option.value;
-              const OptionIcon = option.icon;
-              return (
-                <button
-                  type="button"
-                  key={option.value}
-                  onClick={(event) => {
-                    if (isActive) return;
-                    transitionThemeMode({
-                      mode: option.value,
-                      pathname: window.location.pathname,
-                      origin: event,
-                      commit: setAppearance,
+          <div className="flex flex-wrap items-center gap-x-9 gap-y-5 px-1 py-2 max-md:justify-center">
+            <DaylightSwitch dark={dark} onSelectMode={(mode, event) =>
+              transitionThemeMode({ mode, pathname: window.location.pathname, origin: event, commit: setAppearance })} />
+            <div className="flex max-w-full gap-1 rounded-full bg-token-nested p-1">
+              {APPEARANCE_OPTIONS.map(({ value, label, icon: Icon, description }) => (
+                <button key={value} type="button" title={description} aria-pressed={appearance === value}
+                  className="flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-4 text-[13px] text-token-secondary aria-pressed:bg-[var(--bg-card)] aria-pressed:font-semibold aria-pressed:text-token-primary aria-pressed:shadow-sm max-md:px-2"
+                  onClick={event => {
+                    if (appearance !== value) transitionThemeMode({
+                      mode: value, pathname: window.location.pathname, origin: event, commit: setAppearance,
                     });
-                  }}
-                  className="p-3 rounded-lg transition-all text-left"
-                  style={{
-                    background: isActive
-                      ? 'rgba(99, 102, 241, 0.15)'
-                      : 'var(--nested-block-bg)',
-                    border: `1px solid ${isActive ? 'rgba(99, 102, 241, 0.4)' : 'var(--nested-block-border)'}`,
-                  }}
-                >
-                  <div className={`flex items-center gap-1.5 text-xs font-medium ${isActive ? 'text-token-accent' : 'text-token-primary'}`}>
-                    <OptionIcon size={14} />
-                    {option.label}
-                  </div>
-                  <div className="mt-0.5 text-xs text-token-muted">
-                    {option.description}
-                  </div>
+                  }}>
+                  <Icon size={15} aria-hidden />{label}
                 </button>
-              );
-            })}
+              ))}
+            </div>
           </div>
         </SettingSection>
 
@@ -112,6 +95,7 @@ export function ThemeSkinEditor() {
               return (
                 <button
                   key={option.value}
+                  aria-pressed={isActive}
                   // 选玻璃 = 明确要完整华丽效果：顺手清掉隐藏的 performanceMode='performance'
                   // 存量值（后端旧默认，会静音 aurora/压动画让玻璃发闷，且已无 UI 可改——Codex P2）
                   onClick={() => setConfig(option.value === 'glass'
@@ -119,10 +103,8 @@ export function ThemeSkinEditor() {
                     : { material: option.value as MaterialMode })}
                   className="p-3 rounded-lg transition-all text-left"
                   style={{
-                    background: isActive
-                      ? 'rgba(99, 102, 241, 0.15)'
-                      : 'var(--nested-block-bg)',
-                    border: `1px solid ${isActive ? 'rgba(99, 102, 241, 0.4)' : 'var(--nested-block-border)'}`,
+                    background: isActive ? 'var(--bg-card-hover)' : 'var(--nested-block-bg)',
+                    border: `1px solid ${isActive ? 'var(--accent-primary)' : 'var(--nested-block-border)'}`,
                   }}
                 >
                   <div className={`text-xs font-medium ${isActive ? 'text-token-accent' : 'text-token-primary'}`}>

@@ -1,3 +1,4 @@
+import { mobileTitles } from '@/components/mobile/pageTitle';
 import { useNavigate } from 'react-router-dom';
 import {
   Palette,
@@ -93,8 +94,8 @@ export default function MobileProfilePage() {
                 <button key={it.id} type="button" className="mh-row" onClick={() => it.routePath && navigate(it.routePath)}>
                   <InfraIcon size={18} className="shrink-0 text-token-secondary" />
                   <span className="min-w-0 flex-1">
-                    <span className="mh-row-title">{it.name}</span>
-                    <span className="mh-row-meta">{it.description}</span>
+                    <span className="mh-row-title">{mobileTitles[it.routePath ?? ''] ?? it.name}</span>
+                    <span className="mh-row-meta">{it.routePath === '/team-activity' ? '查看团队使用情况和动态' : it.description}</span>
                   </span>
                   <ChevronRight size={16} className="shrink-0 text-token-muted" />
                 </button>

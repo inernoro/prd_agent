@@ -234,7 +234,7 @@ async function intakeFixture(t) {
     await rm(root, { recursive: true, force: true });
   });
   const base = { zipPath: 'draft.zip', sourceCommit: 'c'.repeat(40), sourcePath: 'design/accounts', requestId: 'intake-fixture-release' };
-  return { projectId, route, calls, writes, stored, bytes, writeKey, readKey, intake, reader, publisher, base, frameworkWrites,
+  return { host, projectId, route, calls, writes, stored, bytes, writeKey, readKey, intake, reader, publisher, base, frameworkWrites,
     enableFrameworkPublish: () => { frameworkPublish = true; },
     setFramework: value => { defaultFramework = value; },
     setIntakeProject: value => { intakeProject = value; }, setProtocolVersion: value => { protocolVersion = value; } };
@@ -286,7 +286,7 @@ test('intake reads the authoritative project endpoint and scopes the result to t
 });
 
 test('framework publication is discoverable with project write access and validates the returned version', async t => {
-  const { projectId, reader, publisher, frameworkWrites, enableFrameworkPublish } = await intakeFixture(t);
+  const { host, projectId, reader, publisher, frameworkWrites, enableFrameworkPublish } = await intakeFixture(t);
   const tool = 'cds_design_framework_publish';
   assert.equal((await publisher.listTools()).some(row => row.name === tool), false);
   enableFrameworkPublish();
@@ -298,6 +298,7 @@ test('framework publication is discoverable with project write access and valida
   await assert.rejects(publisher.call(tool, { ...args, expectedVersion: -1 }), /expectedVersion/);
   assert.equal(frameworkWrites.length, 0);
   assert.deepEqual(await publisher.call(tool, args), { projectId, reused: false,
+    adoptionUrl: `${host}/design?project=${projectId}&framework=FW-shared&version=1&tab=adoption`,
     result: { type: 'framework.publish', frameworkId: 'FW-shared', version: 1 } });
   assert.deepEqual(frameworkWrites, [{ type: 'framework.publish', ...args }]);
   await assert.rejects(publisher.call(tool, { ...args, requestId: 'mismatched-receipt' }), /回执/);

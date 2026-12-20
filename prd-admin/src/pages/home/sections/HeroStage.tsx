@@ -226,6 +226,7 @@ export function HeroStage({ t: controlledT, onGetStarted, skin = HERO_SKIN_DEFAU
               fontSize: compact ? 'clamp(2.3rem, 11vw, 2.9rem)' : short ? `${shortTitle}px` : 'clamp(3.4rem, 5.6vw, 6.6rem)',
               fontWeight: 700,
               lineHeight: 1.04,
+              textWrap: compact ? 'balance' : undefined,
               letterSpacing: '-0.04em',
               background: skin.title,
               WebkitBackgroundClip: 'text',
@@ -385,7 +386,7 @@ export function HeroStage({ t: controlledT, onGetStarted, skin = HERO_SKIN_DEFAU
       <button
         type="button"
         onClick={requestFilmPlay}
-        className="absolute inline-flex items-center transition-transform duration-200 hover:scale-[1.03]"
+        className="absolute inline-flex items-center whitespace-nowrap transition-transform duration-200 hover:scale-[1.03]"
         style={{
           // 手机上居中（底部已经有输入框，右下角再挂一颗会显得歪）
           ...(compact ? { left: '50%', translate: '-50% 0' } : { right: short ? 24 : 36 }),

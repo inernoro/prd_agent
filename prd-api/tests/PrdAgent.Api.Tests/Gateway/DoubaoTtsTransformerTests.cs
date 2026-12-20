@@ -173,6 +173,21 @@ public class DoubaoTtsTransformerTests
     }
 
     [Fact]
+    public async Task MapSpeechCannotReachDoubaoWithoutASubject()
+    {
+        var factory = new TestHttpFactory("{}");
+        var gateway = new LlmGateway(new Mock<IModelResolver>().Object, factory, NullLogger<LlmGateway>.Instance);
+        var response = await gateway.SendRawWithResolutionAsync(new GatewayRawRequest
+        {
+            AppCallerCode = AppCallerRegistry.McpSpeech.Synthesize,
+            ModelType = ModelTypes.Tts, RequestBody = Request,
+            Context = new GatewayRequestContext { UserId = " ", TriggerActorUserId = "actor", SourceSystem = "map" },
+        }, Resolution());
+        response.ErrorCode.ShouldBe("SPEECH_USER_REQUIRED");
+        factory.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task NativeOpenAiSpeechKeepsItsOwnWireContractAndBinaryResponse()
     {
         var factory = new TestHttpFactory("ID3", "audio/mpeg");

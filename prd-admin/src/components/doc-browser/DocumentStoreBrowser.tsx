@@ -1,7 +1,8 @@
+import { FolderArtwork } from '@/components/design/FolderArtwork';
 import { loadDocumentEntries } from '@/services/real/documentStore';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FolderOpen, FileText, Upload, FolderPlus, Tags, Layers, Plus, Pencil, Trash2, X } from 'lucide-react';
+import { FileText, Upload, FolderPlus, Tags, Layers, Plus, Pencil, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { toast } from '@/lib/toast';
 import { systemDialog } from '@/lib/systemDialog';
@@ -395,7 +396,7 @@ export function DocumentStoreBrowser({ storeId, canWrite, enableCategories, cate
         {...writeProps}
         emptyState={
           <div className="flex-1 flex flex-col items-center justify-center py-16">
-            <FolderOpen size={40} className="mb-4 opacity-30" style={{ color: 'var(--text-muted)' }} />
+            <div className="mb-4"><FolderArtwork empty /></div>
             <p className="mb-1 text-[14px] font-semibold" style={{ color: 'var(--text-primary)' }}>还没有文档</p>
             <p className="mb-5 text-[12px]" style={{ color: 'var(--text-muted)' }}>
               {canWrite ? '新建一篇空白文档，或上传 / 拖拽文件（md / html / pdf / Office 等）' : '该项目知识库暂无内容'}

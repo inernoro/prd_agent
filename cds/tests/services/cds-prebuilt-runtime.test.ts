@@ -37,6 +37,9 @@ describe('parseDockerCreateId', () => {
   });
 });
 
+const OWNED = 'cds-prebuilt-web-ce541514-b5c7-48bf-bc02-9ffbaef812d7';
+const unwrap = (raw: string) => raw.replace(/^timeout --foreground -k 2s [\d.]+s /, '');
+
 /** 用脚本化 exec 结果驱动 fetch；记录跑过的命令。 */
 function makeDeps(
   execMap: (cmd: string) => PrebuiltExecResult,
@@ -44,7 +47,8 @@ function makeDeps(
 ): { deps: PrebuiltFetchDeps; cmds: string[] } {
   const cmds: string[] = [];
   const deps: PrebuiltFetchDeps = {
-    exec: async (cmd) => { cmds.push(cmd); return execMap(cmd); },
+    containerName: async () => OWNED,
+    exec: async raw => { const cmd = unwrap(raw); cmds.push(cmd); return execMap(cmd); },
     readManifest: async () => manifestText,
     rmrf: () => undefined,
     mkdirp: () => undefined,
@@ -54,6 +58,41 @@ function makeDeps(
 const ok: PrebuiltExecResult = { stdout: '', stderr: '', exitCode: 0 };
 
 describe('fetchCdsPrebuilt', () => {
+  it.each([true, false])('拉取先于维护超时，保留阶段和原因，不创建容器 (webOnly=%s)', async webOnly => {
+    const { deps } = makeDeps(() => ok, null);
+    const commands: Array<[string, number | undefined]> = [];
+    deps.exec = async (raw, opts) => {
+      commands.push([raw, opts?.timeout]);
+      return raw.includes('docker pull ') ? { ...ok, exitCode: 124 } : ok;
+    };
+    const seconds = webOnly ? 5 : 45;
+    const result = await fetchCdsPrebuilt(deps, REF, FULL, '/tmp/stage', { webOnly, pullTimeoutMs: 45_000 });
+    expect(result.ok).toBe(false);
+    expect(commands).toEqual([
+      ['timeout --foreground -k 2s 3s docker rm ' + OWNED, 13_000],
+      ['timeout --foreground -k 2s ' + seconds + 's docker pull ' + REF, (seconds + 10) * 1000],
+    ]);
+    expect(result.reason).toContain('预构建镜像拉取超时');
+    expect(result.reason).toContain(seconds + ' 秒');
+  });
+
+  it('完整更新的后端拷贝失败后直接收尾，不再等前端和清单', async () => {
+    const { deps, cmds } = makeDeps(cmd => cmd.startsWith('docker create') ? { ...ok, stdout: 'cafe1234beef' }
+      : cmd.includes(':/dist/.') ? { ...ok, exitCode: 124 } : ok, null);
+    const r = await fetchCdsPrebuilt(deps, REF, FULL, '/tmp/stage');
+    expect(r.ok).toBe(false);
+    expect(r.reason).toContain('后端');
+    expect(cmds.filter(cmd => cmd.startsWith('docker cp'))).toEqual(['docker cp cafe1234beef:/dist/. /tmp/stage/dist']);
+    expect(cmds.at(-1)).toBe('docker rm ' + OWNED);
+  });
+
+  it('没有持久化身份时不执行 Docker，不能误清理其他容器', async () => {
+    const { deps, cmds } = makeDeps(() => ok, null);
+    deps.containerName = async () => undefined;
+    expect((await fetchCdsPrebuilt(deps, REF, FULL, '/tmp/stage')).ok).toBe(false);
+    expect(cmds).toEqual([]);
+  });
+
   it('异步清理真实终态前不建目录或拉取，迟到删除不会清掉新产物目录', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-prebuilt-cleanup-await-'));
     const staging = path.join(root, 'staging');
@@ -93,7 +132,7 @@ describe('fetchCdsPrebuilt', () => {
         expect.soft(fs.existsSync(stale)).toBe(false);
         expect.soft(fs.statSync(path.join(staging, 'dist'), { throwIfNoEntry: false })?.isDirectory() ?? false).toBe(true);
         expect.soft(fs.statSync(path.join(staging, 'web-dist'), { throwIfNoEntry: false })?.isDirectory() ?? false).toBe(true);
-        expect(cmds).toContain(`docker create --log-driver json-file --log-opt max-size=50m --log-opt max-file=3 ${REF} ${DOCKER_CREATE_PLACEHOLDER_CMD}`);
+        expect(cmds).toContain(`docker create --log-driver json-file --log-opt max-size=50m --log-opt max-file=3 --name ${OWNED} --pull=never ${REF} ${DOCKER_CREATE_PLACEHOLDER_CMD}`);
       } finally { fs.rmSync(root, { recursive: true, force: true }); }
     }
   });
@@ -123,14 +162,14 @@ describe('fetchCdsPrebuilt', () => {
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 
-  it.each(['create', 'cp', 'rm'] as const)('可选 web %s 超时在 owner watchdog 前结束并按持久化身份清理', async step => {
-    const name = 'cds-prebuilt-web-ce541514-b5c7-48bf-bc02-9ffbaef812d7';
+  it.each([true, false].flatMap(webOnly => ['create', 'cp', 'rm'].map(step => ({ webOnly, step }))))(
+    '预构建 $step 超时在维护截止前结束并按持久化身份清理 (webOnly=$webOnly)', async ({ webOnly, step }) => {
+    const name = OWNED;
     const attempts: string[] = [];
     const { deps } = makeDeps(() => ok, JSON.stringify({ sha: FULL, schema: 1 }));
-    deps.webContainerName = async () => name;
     let created = false, available = true;
     deps.exec = async (raw, options) => {
-      const match = /^timeout -k 2s (\d+)s (docker .+)$/.exec(raw);
+      const match = /^timeout --foreground -k 2s (\d+)s (docker .+)$/.exec(raw);
       if (!match) throw new Error('missing recoverable deadline: ' + raw);
       expect(options?.timeout).toBeGreaterThan((Number(match[1]) + 2) * 1000);
       const cmd = match[2]; attempts.push(cmd);
@@ -141,7 +180,7 @@ describe('fetchCdsPrebuilt', () => {
         return { ...ok, stdout: 'cafe1234beef' };
       }
       if (cmd.startsWith('docker rm ')) {
-        expect(cmd).toBe('docker rm -f ' + name);
+        expect(cmd).toBe('docker rm ' + name);
         if (created && !available) return { ...ok, exitCode: 124 };
         created = false; return ok;
       }
@@ -150,18 +189,18 @@ describe('fetchCdsPrebuilt', () => {
       return ok;
     };
     const timings: Record<string, number> = {};
-    const result = await fetchCdsPrebuilt(deps, REF, FULL, '/tmp/controlled-stage', { webOnly: true, timings });
+    const result = await fetchCdsPrebuilt(deps, REF, FULL, '/tmp/controlled-stage', { webOnly, timings });
     expect(result.ok).toBe(false);
     expect(timings.removePreviousMs).toBeGreaterThanOrEqual(0);
     expect(timings.removeMs).toBeGreaterThanOrEqual(0);
-    expect(timings).not.toHaveProperty('distCopyMs');
+    expect('distCopyMs' in timings).toBe(!webOnly && step !== 'create');
     expect('webCopyMs' in timings).toBe(step !== 'create');
     expect('manifestCopyMs' in timings).toBe(step === 'rm');
-    expect(attempts.at(-1)).toBe('docker rm -f ' + name);
+    expect(attempts.at(-1)).toBe('docker rm ' + name);
     expect(created).toBe(step === 'rm');
     if (step === 'rm') {
       expect(result.reason).toContain('已保留标识');
-      expect(attempts.slice(-2)).toEqual(Array(2).fill('docker rm -f ' + name));
+      expect(attempts.slice(-2)).toEqual(Array(2).fill('docker rm ' + name));
       const next: string[] = [];
       deps.exec = async cmd => {
         next.push(cmd);
@@ -169,7 +208,7 @@ describe('fetchCdsPrebuilt', () => {
         return { ...ok, exitCode: 1 };
       };
       await fetchCdsPrebuilt(deps, REF, FULL, '/tmp/next-stage');
-      expect(next[0]).toContain('docker rm -f ' + name);
+      expect(next[0]).toContain('docker rm ' + name);
       expect(created).toBe(false);
     }
   });
@@ -185,9 +224,9 @@ describe('fetchCdsPrebuilt', () => {
     expect(r.webDistDir).toBe('/tmp/stage/web-dist');
     expect(r.manifest?.sha).toBe(FULL);
     expect(cmds.some((c) => c.startsWith(`docker pull ${REF}`))).toBe(true);
-    expect(cmds.some((c) => c.startsWith('docker rm -f cafe1234beef'))).toBe(true); // 清理容器
+    expect(cmds.at(-1)).toBe('docker rm ' + OWNED);
     // create 必须带显式命令，否则 FROM scratch 镜像无 CMD → "No command specified" 创建失败
-    expect(cmds.some((c) => c === `docker create --log-driver json-file --log-opt max-size=50m --log-opt max-file=3 ${REF} ${DOCKER_CREATE_PLACEHOLDER_CMD}`)).toBe(true);
+    expect(cmds).toContain(`docker create --log-driver json-file --log-opt max-size=50m --log-opt max-file=3 --name ${OWNED} --pull=never ${REF} ${DOCKER_CREATE_PLACEHOLDER_CMD}`);
   });
 
   it('docker pull 失败 → ok:false（调用方回退现编）', async () => {
@@ -202,7 +241,8 @@ describe('fetchCdsPrebuilt', () => {
   it('解出产物中断仍记录等待与清理，只写入实际执行的阶段', async () => {
     const timings: Record<string, number> = {};
     const { deps } = makeDeps(() => ok, null);
-    deps.exec = async cmd => {
+    deps.exec = async raw => {
+      const cmd = unwrap(raw);
       if (cmd.startsWith('docker create')) return { ...ok, stdout: 'cafe1234beef' };
       if (cmd.startsWith('docker cp')) {
         await new Promise(resolve => setTimeout(resolve, 25));
@@ -213,7 +253,7 @@ describe('fetchCdsPrebuilt', () => {
     const outcome = await fetchCdsPrebuilt(deps, REF, FULL, '/tmp/stage', { timings });
     expect(outcome.ok).toBe(false);
     expect(timings.distCopyMs).toBeGreaterThanOrEqual(15);
-    expect(Object.keys(timings).sort()).toEqual(['createMs', 'distCopyMs', 'pullMs', 'removeMs', 'stageMs']);
+    expect(Object.keys(timings).sort()).toEqual(['createMs', 'distCopyMs', 'pullMs', 'removeMs', 'removePreviousMs', 'stageMs']);
   });
 
   it('manifest SHA 不符 → ok:false', async () => {
@@ -242,6 +282,6 @@ describe('fetchCdsPrebuilt', () => {
     }, JSON.stringify({ sha: FULL, schema: 1 }));
     const r = await fetchCdsPrebuilt(deps, REF, FULL, '/tmp/stage');
     expect(r.ok).toBe(false);
-    expect(cmds.some((c) => c.startsWith('docker rm -f'))).toBe(true);
+    expect(cmds.some((c) => c.startsWith('docker rm '))).toBe(true);
   });
 });

@@ -1,3 +1,5 @@
+import { MobilePrHeader } from './MobilePrHeader';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { PageHeader } from '@/components/design/PageHeader';
 import { useSmartBack } from '@/hooks/useSmartBack';
 import { useEffect, useRef, useState } from 'react';
@@ -23,6 +25,7 @@ import { usePrReviewStore } from './usePrReviewStore';
  */
 export function PrReviewPage() {
   // 智能返回：弹栈回真正的上一页；深链直达无历史时兜底回首页（原 /admin 并非有效路由）
+  const isMobile = useIsMobile();
   const goBack = useSmartBack('/');
   const [searchParams, setSearchParams] = useSearchParams();
   const errorMessage = usePrReviewStore((s) => s.errorMessage);
@@ -116,9 +119,9 @@ export function PrReviewPage() {
   }, [authStatus?.connected, itemsLoadedOnce, searchParams, setSearchParams, items, addItem]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4">
+    <div className="flex h-full min-h-0 flex-col gap-4 max-md:gap-0">
       <div data-tour-id="pr-review-page-title" className="shrink-0">
-        <PageHeader title="PR 审查" onBack={goBack} description="用你自己的 GitHub 账号，审查任意你有权访问的 PR" />
+        {isMobile ? <MobilePrHeader goBack={goBack} /> : <PageHeader title="PR 审查" onBack={goBack} description="用你自己的 GitHub 账号，审查任意你有权访问的 PR" />}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
         {/* 深链自动发起审查提示 */}
@@ -154,13 +157,13 @@ export function PrReviewPage() {
 
         {/* Body */}
         <div className="grid grid-cols-1 gap-x-10 gap-y-6 lg:grid-cols-[340px_minmax(0,1fr)]">
-          <div data-tour-id="pr-review-sidebar" className="flex flex-col gap-6">
+          {(!isMobile || !authStatus?.connected) && <div data-tour-id="pr-review-sidebar" className="flex flex-col gap-6">
             <GitHubConnectCard />
             <AddPrForm />
-          </div>
-          <div data-tour-id="pr-review-list-container">
+          </div>}
+          {(!isMobile || authStatus?.connected) && <div data-tour-id="pr-review-list-container" className="min-w-0">
             <PrItemList />
-          </div>
+          </div>}
         </div>
       </div>
     </div>

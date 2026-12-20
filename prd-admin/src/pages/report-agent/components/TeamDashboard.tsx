@@ -645,7 +645,7 @@ export function TeamDashboard() {
         onSelectMember={handleSelectMember}
       />
       <div
-        className="flex-1 min-w-0 min-h-0 flex flex-col gap-4 overflow-y-auto lg:pr-1"
+        className="flex-1 min-w-0 min-h-0 flex flex-col gap-4 max-md:gap-2 overflow-y-auto lg:pr-1"
         style={{ overscrollBehavior: 'contain' }}
       >
       {memberDrawerVisible && selectedTeam && createPortal(
@@ -810,11 +810,11 @@ export function TeamDashboard() {
         />
       ) : (
       <>
-      <GlassCard variant="subtle" className="px-5 py-3">
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="surface-inset rounded-xl p-1 flex items-center gap-1">
+      <GlassCard variant="subtle" className="px-5 py-3 max-md:!px-1 max-md:!py-0 max-md:shrink-0">
+        <div className="flex items-center justify-between gap-3 flex-wrap max-md:gap-2">
+          <div className="surface-inset rounded-xl p-1 flex items-center gap-1 max-md:w-full">
             <button
-              className="px-3 py-1.5 rounded-lg text-[12px] font-medium transition-all duration-200"
+              className="px-3 py-1.5 rounded-lg text-[12px] font-medium transition-all duration-200 max-md:flex-1 max-md:px-1"
               style={{
                 background: teamScope === 'managed' ? (isLight ? 'rgba(59,130,246,.18)' : 'rgba(59,130,246,.15)') : 'transparent',
                 color: teamScope === 'managed' ? (isLight ? 'rgba(29,78,216,1)' : 'rgba(59,130,246,.95)') : 'var(--text-secondary)',
@@ -824,7 +824,7 @@ export function TeamDashboard() {
               我管理的团队 ({managedTeams.length})
             </button>
             <button
-              className="px-3 py-1.5 rounded-lg text-[12px] font-medium transition-all duration-200"
+              className="px-3 py-1.5 rounded-lg text-[12px] font-medium transition-all duration-200 max-md:flex-1 max-md:px-1"
               style={{
                 background: teamScope === 'joined' ? (isLight ? 'rgba(34,197,94,.18)' : 'rgba(34,197,94,.15)') : 'transparent',
                 color: teamScope === 'joined' ? (isLight ? 'rgba(22,101,52,1)' : 'rgba(34,197,94,.95)') : 'var(--text-secondary)',
@@ -835,9 +835,10 @@ export function TeamDashboard() {
             </button>
           </div>
 
-          <div className="flex items-center gap-2.5 flex-wrap justify-end">
+          <div className="flex items-center gap-2.5 flex-wrap justify-end max-md:gap-1 max-md:w-full">
             <select
-              className="surface-inset px-3 py-2 rounded-xl text-[13px] min-w-[220px]"
+              className="surface-inset px-3 py-2 rounded-xl text-[13px] min-w-[220px] max-md:min-w-0 max-md:w-full"
+              aria-label="选择团队"
               value={selectedTeamId}
               onChange={(e) => setSelectedTeamId(e.target.value)}
               disabled={!hasScopedTeams}
@@ -846,7 +847,7 @@ export function TeamDashboard() {
                 ? scopedTeams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)
                 : <option value="">暂无团队</option>}
             </select>
-            <span className="text-[13px] font-semibold whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+            <span className="text-[13px] font-semibold whitespace-nowrap max-md:mr-auto max-md:text-xs" style={{ color: 'var(--text-secondary)' }}>
               {formatWeekDateRange({ weekYear, weekNumber })} · W{String(weekNumber).padStart(2, '0')}
             </span>
             {selectedTeamId && (
@@ -910,8 +911,8 @@ export function TeamDashboard() {
       )}
 
       {hasScopedTeams && selectedTeamId && (viewMode === 'report_list' || viewMode === 'issues') && (
-        <GlassCard variant="subtle" className="p-0 overflow-hidden flex-1 min-h-0 flex flex-col">
-          <div className="px-5 py-4 flex items-center justify-between gap-3 flex-wrap" style={{ borderBottom: '1px solid var(--border-primary)' }}>
+        <GlassCard variant="subtle" className="p-0 overflow-hidden flex-1 min-h-0 flex flex-col max-md:flex-none">
+          <div className="px-5 py-4 flex items-center justify-between gap-3 flex-wrap max-md:px-1 max-md:py-2" style={{ borderBottom: '1px solid var(--border-primary)' }}>
             <div className="min-w-0">
               <div className="flex items-center gap-2.5">
                 {viewMode === 'issues' ? <AlertCircle size={16} /> : <FileText size={16} />}
@@ -1004,7 +1005,7 @@ export function TeamDashboard() {
             </div>
           </div>
           <div
-            className="px-5 py-4 flex-1 min-h-0 overflow-y-auto"
+            className="px-5 py-4 flex-1 min-h-0 overflow-y-auto max-md:flex-none max-md:px-1 max-md:py-2"
             style={{ overscrollBehavior: 'contain' }}
           >
             {viewMode === 'issues' ? (

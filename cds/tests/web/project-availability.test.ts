@@ -222,7 +222,7 @@ describe('真实分支页项目读取回调', () => {
     for (const status of [401, 403, 404]) {
       it(`${name} 对权威${status}撤销可操作项目状态`, async () => {
         const { state, requests } = await runLoad(name, new ApiError(status, {}, 'unavailable'), [], true);
-        expect(requests).toContain(name === 'refresh' ? '/api/projects/current-project?view=branch-list' : '/api/projects/current-project');
+        expect(requests).toContain('/api/projects/current-project?view=branch-list&projection=header');
         expect(state.status).toBe('unavailable');
         expect(state).not.toHaveProperty('project');
         expect(state).not.toHaveProperty('branches');

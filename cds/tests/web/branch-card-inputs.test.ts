@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createBranchResourceLookup, indexBranchActivity, reuseBranchSnapshot, trackBranchSnapshot } from '../../web/src/pages/BranchListPage';
+import { cardProfileFilter, createBranchResourceLookup, indexBranchActivity, reuseBranchSnapshot, trackBranchSnapshot } from '../../web/src/pages/BranchListPage';
 import { reduceBranchListState } from '../../web/src/lib/branch-list-state';
 
 type Branch = Parameters<ReturnType<typeof createBranchResourceLookup>>[0];
@@ -17,6 +17,25 @@ function branch(index: number): Branch {
 }
 
 describe('分支卡片事件增量更新', () => {
+  it('项目构建配置晚到，只有包含配置外服务的卡片需要新的筛选条件', () => {
+    const cards = Array.from({ length: 48 }, (_, i) => branch(i));
+    const before = cards.map(b => cardProfileFilter(b, null));
+    const allowed = new Set(['api']);
+    cards[1].services.api.status = 'error'; // 在用服务仍需显示异常
+    cards[17].services.retired = { ...cards[1].services.api, profileId: 'removed' };
+    const after = cards.map(b => cardProfileFilter(b, allowed));
+    expect(after.filter((value, index) => value !== before[index])).toEqual([allowed]);
+    expect(after[17]).toBe(allowed);
+    // 构建配置真的为空时保留空集合，让服务失败判定照常排除已删条目。
+    const empty = new Set<string>();
+    expect(cardProfileFilter(cards[1], empty)).toBe(empty);
+    expect(cardProfileFilter(cards[2], empty)).toBeNull();
+    cards[2].services.api.errorMessage = '已删除的服务留下的旧故障';
+    expect(cardProfileFilter(cards[2], empty)).toBe(empty);
+    expect(cardProfileFilter(cards[17], new Set(['api', 'removed']))).toBeNull();
+    expect(cardProfileFilter({ services: {} }, empty)).toBeNull();
+  });
+
   it('补读只复用全部字段一致的卡片，尊重新增、删除、顺序与项目变化', () => {
     const previous = [branch(0), branch(1), branch(2), branch(3)];
     expect(reuseBranchSnapshot(previous, structuredClone(previous))).toBe(previous);

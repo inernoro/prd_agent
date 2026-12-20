@@ -200,7 +200,7 @@ const descriptions = {
   [feedbackTool]: '稿件发布前用 brief.claim 认领需求，brief.reply 在原需求下澄清，brief.release 交回未出稿需求。在原稿登记实施反馈并回复。同页改动在原反馈用 coedit 引用各方原话和本屏附图，不代替签收。可以用 feedback.attach 提交当前工作区的私有 PNG。原反馈者或项目管理者核对处理结果。重试沿用 requestId。',
   [acceptanceTool]: '用 handoff.check 检查固定版原型。接入清单允许 implementation 时，implementation.start 开始实施，明确改版用 implementation.switch 并传入当前轮次的 expectedUpgradeId，单独结束用 implementation.cancel。design.freeze 和 design.unfreeze 管理实施基线，implementation.bind 登记该版实际页面。验收先回读运行和提交。程序证据稿件用 acceptance.capture 同条件取证，稿件作者用 acceptance.recheck 独立重跑。旧稿沿用 visual、flow、smoke 和 regress 回填。coverage 关联维度风险与验收项，known.create 登记历史易错。重试沿用 requestId。',
   [publishTool]: '先查询 intake。新稿或新模块用 intent=create、独立的 module/draft 标识和 Git 目录。同稿用 intent=revise、原 designId 和读到的 expectedVersion。续版权限或基线不清楚时先澄清。本地稿件用 sourceMode=private 进入项目私有归档。已获授权且已同步的稿件可以核验项目 Git。重试沿用 requestId 和相同内容。',
-  [frameworkPublishTool]: '用当前项目的设计发布授权提交框架材料。先读 intake。同一框架沿用 frameworkId，首发 expectedVersion 为 0，续版填写 latestVersion。回执可回读固定版。新版本可预览与试用，项目采用版本由成员在框架页切换。重试沿用 requestId。',
+  [frameworkPublishTool]: '先读 intake，沿用 frameworkId，首发 expectedVersion 为 0，续版填 latestVersion。note 说明相对 adoptedVersion 的变化。回读材料，把回执的 adoptionUrl 和新旧稿影响交给项目成员。成员确认后再查 adoptedVersion。重试沿用 requestId。',
 };
 const tools = Object.entries(schemas).map(([name, schema]) => ({
   name, description: descriptions[name], inputSchema: { ...z.toJSONSchema(schema), type: 'object' },
@@ -477,7 +477,9 @@ export function createDesignBridge(credentials, options = {}) {
           || receipt.result.frameworkId !== args.frameworkId || receipt.result.version !== args.expectedVersion + 1) {
           throw new Error('CDS 框架发布回执与当前项目、框架或版本不符');
         }
-        return receipt;
+        const query = new URLSearchParams({ project: projectId, framework: args.frameworkId,
+          version: String(receipt.result.version), tab: 'adoption' });
+        return { ...receipt, adoptionUrl: `${credentials.host}/design?${query}` };
       }
       const { zipPath, ...fields } = args;
       const data = fields.intent ? await intake() : await workspace();

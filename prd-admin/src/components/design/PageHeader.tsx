@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { useContext, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { MobilePageTitle } from '@/components/mobile/pageTitle';
 import { ArrowLeft } from 'lucide-react';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
@@ -25,17 +26,28 @@ type PageHeaderProps = {
  */
 export function PageHeader({ title, description, onBack, backLabel = '返回', tabs, activeTab, onTabChange, meta, actions }: PageHeaderProps) {
   const hasTabs = !!tabs?.length;
+  const setHeader = useContext(MobilePageTitle);
+  const inShell = !!setHeader;
+  // 页面常用内联函数返回上一级。回调变更时只更新引用，避免重复设置顶栏。
+  const backRef = useRef(onBack);
+  const hasBack = !!onBack;
+  useLayoutEffect(() => { backRef.current = onBack; }, [onBack]);
+  useLayoutEffect(() => {
+    if (!setHeader) return;
+    setHeader({ title, back: hasBack ? { label: backLabel, run: () => backRef.current?.() } : undefined });
+    return () => setHeader(null);
+  }, [setHeader, title, hasBack, backLabel]);
   return (
-    <header className="flex min-h-[40px] shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-      <div className="flex min-w-0 flex-1 basis-60 flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="flex min-w-0 items-center gap-2">
-          {onBack && (
+    <header className="flex md:min-h-[40px] shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <div className={inShell ? 'contents' : 'flex min-w-0 flex-1 basis-60 flex-wrap items-center gap-x-4 gap-y-2'}>
+        <div className={inShell && !meta ? 'sr-only' : 'flex min-w-0 items-center gap-2'}>
+          {onBack && !inShell && (
             <button type="button" onClick={onBack} aria-label={backLabel} title={backLabel}
-              className="-ml-1 inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-token-secondary hover-bg-soft">
+              className="-ml-1 inline-flex h-8 w-8 max-md:h-11 max-md:w-11 shrink-0 cursor-pointer items-center justify-center rounded-md text-token-secondary hover-bg-soft">
               <ArrowLeft size={16} />
             </button>
           )}
-          <h1 className="truncate text-[18px] font-semibold leading-7 text-token-primary">{title}</h1>
+          <h1 className={inShell ? 'sr-only' : 'truncate text-[18px] font-semibold leading-7 text-token-primary'}>{title}</h1>
           {meta}
         </div>
         {hasTabs ? (
@@ -50,8 +62,8 @@ export function PageHeader({ title, description, onBack, backLabel = '返回', t
           <p className="hidden min-w-0 truncate text-[13px] text-token-muted md:block">{description}</p>
         ) : null}
       </div>
-      <div className="toolbar-actions flex shrink-0 flex-wrap items-center gap-2">
-        <TipsEntryButton compact />
+      <div className="toolbar-actions flex empty:hidden max-md:max-w-full shrink-0 flex-wrap items-center gap-2 max-md:[&>button]:min-h-11 max-md:[&>button]:whitespace-nowrap">
+        <TipsEntryButton compact iconOnly={inShell} />
         {actions}
       </div>
     </header>

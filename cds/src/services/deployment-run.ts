@@ -217,15 +217,18 @@ export class DeploymentRunService {
 
   /** Persist only changed waiting progress. A restarted worker must still verify every pinned digest. */
   async checkpointArtifactWait(run: DeploymentRun, admission: ArtifactAdmission): Promise<void> {
-    if (this.get(run.id) !== run || run.status !== 'queued' || admission.state !== 'waiting' || admission.executorId !== 'local'
+    if (this.get(run.id) !== run || run.status !== 'queued' || admission.state !== 'waiting' || !admission.executorId
+      || (admission.executorId !== 'local' && admission.artifacts.length > 0)
       || !this.hasLocalOwner(run) || run.commitSha?.toLowerCase() !== admission.targetCommitSha) return;
     const intent = this.stateService.getDeploymentIntents().find(item => item.runId === run.id);
     if (!intent) return;
     const input = readDeploymentIntent(run, intent, 'image-protection', this.intentKeyDirectory);
     const previous = input.artifactAdmission;
     if (previous?.state !== 'waiting' || previous.targetCommitSha !== admission.targetCommitSha) return;
-    if (previous.executorId === admission.executorId && JSON.stringify(previous.artifacts) === JSON.stringify(admission.artifacts)) return;
-    if (!previous.artifacts.length && !admission.artifacts.length) return;
+    const clockChanged = JSON.stringify(previous.conflictWait) !== JSON.stringify(admission.conflictWait)
+      || !!admission.conflictWait && previous.executorId !== admission.executorId;
+    if (!clockChanged && (previous.executorId === admission.executorId && JSON.stringify(previous.artifacts) === JSON.stringify(admission.artifacts)
+      || !previous.artifacts.length && !admission.artifacts.length)) return;
     const next = captureArtifactCheckpoint(intent, admission, this.intentKeyDirectory);
     this.stateService.replaceQueuedDeploymentIntent(intent, next);
     await this.stateService.flushDeploymentRun(run.id);

@@ -52,7 +52,15 @@
 4. MCP 使用 `cds_design_framework_publish`，提交 `frameworkId`、`title`、`material`、`sourceCommit`、`expectedVersion` 和 `requestId`，可另附 `sourcePath`、`charter` 和 `note`。接口为 `POST /api/projects/:projectId/design/frameworks/publish`，额外传 `type: "framework.publish"`。
 5. 用 `cdscli --workspace-credential framework show <框架编号>` 或 `cds_design_read` 的 `framework` 固定版回读，核对项目、版本和来源提交。网络中断时复用同一请求编号和内容。版本冲突时回读最新框架再提交。
 
-新版本发布后可在「设计 › 框架」预览。试用时在稿件里明确填写 `frameworkVersion`。项目成员在框架页「采用」中确认切换，已配置该默认框架的模块会为新稿选用新版本。
+### 同步给使用框架的人
+
+首次发布、规范更新和接手现有项目时都要核对采用情况。
+
+- 发布前用 `adoptedVersion` 对照候选材料，查看两版间的全部变化。用 `--note` 或 `note` 简述用户最关心的变化，例如「增加手机底栏和返回规则，明确知识库从列表进入，保留原有桌面路径」。首发说明适用范围。若已有相同版本，复用该版本的交接链接。
+- CLI 和 MCP 回执里的 `adoptionUrl` 指向这次发布的固定版本。向用户说明当前默认版、待采用版、主要变化和新旧稿影响，附上这个链接。直接使用 API 或复用旧回执时，从已核对的 CDS 入口进入「设计 › 框架 › 采用与绑定」，用「复制版本链接」取得地址。不要转发凭据。
+- 发布只生成候选。默认框架的新稿在项目成员点击「确认采用 vN」后才使用新版本。试用时明确指定 `frameworkVersion`，已有稿件仍用各自绑定版本。首次采用后还要核对目标系统或模块确实选择了这套默认框架。
+- 无审批权限时把链接交给有权限的成员。只有最新版可确认，旧链接若被新版本替代，先重读材料、说明新变化，不能沿用旧版确认。版本冲突不自动重发。
+- 成员确认后用 `cdscli --workspace-credential design intake` 或 `cds_design_intake` 重查同项目同一编号的 `adoptedVersion`。没变时报告「已发布，待采用」。已采用后向接手方提供固定版本链接，要求下一次出稿重新取已采用版。旧稿单独决定是否升级。
 
 ## 出稿与发布前自查
 
