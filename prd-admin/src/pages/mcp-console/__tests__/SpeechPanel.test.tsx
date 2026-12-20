@@ -320,6 +320,40 @@ it('历史筛选隐藏不匹配的音频详情，清空后恢复深链任务', a
   expect(host.textContent).toContain('音频：产品介绍');
 });
 
+it.each([
+  { width: 375, status: 'completed', expected: '音频：产品介绍' },
+  { width: 820, status: 'failed', expected: '合成失败，请重试' },
+])('窄屏 $width 下筛选生成中任务，状态变成 $status 后仍显示详情，返回时保留筛选', async ({ width, status, expected }) => {
+  vi.useFakeTimers();
+  const originalWidth = window.innerWidth;
+  const generating = { ...completed, stage: '合成中', status: 'generating', audioUrl: undefined, assetId: undefined };
+  const result = status === 'completed' ? completed : { ...generating, status, errorMessage: expected };
+  services.listSpeechRuns.mockResolvedValue(ok({ items: [generating] }));
+  services.getSpeechRun.mockResolvedValue(ok(generating));
+  try {
+    window.innerWidth = width;
+    window.dispatchEvent(new Event('resize'));
+    await render('/mcp-console?tab=speech&view=history');
+    const filter = host.querySelector<HTMLSelectElement>('select[aria-label="任务状态"]')!;
+    await act(async () => {
+      filter.value = 'generating';
+      filter.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await clickStudioButton('产品介绍');
+    expect(host.querySelector('.speech-library')).toBeNull();
+    expect(host.querySelector('.speech-detail')?.textContent).toContain('合成中');
+    services.listSpeechRuns.mockResolvedValue(ok({ items: [result] }));
+    services.getSpeechRun.mockResolvedValue(ok(result));
+    await act(async () => vi.advanceTimersByTime(4000));
+    expect(host.querySelector('.speech-detail')?.textContent).toContain(expected);
+    await clickStudioButton('历史记录');
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="任务状态"]')?.value).toBe('generating');
+    expect(host.textContent).toContain('没有匹配的语音任务');
+  } finally {
+    await act(async () => { window.innerWidth = originalWidth; window.dispatchEvent(new Event('resize')); });
+  }
+});
+
 it('普通用户从环境配置深链进入时仍可创作且看不到管理操作', async () => {
   await render('/mcp-console?tab=speech&view=settings');
   expect(host.querySelector('textarea[aria-label="需要朗读的文字"]')).toBeTruthy();

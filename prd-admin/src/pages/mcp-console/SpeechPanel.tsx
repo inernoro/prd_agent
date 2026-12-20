@@ -7,6 +7,7 @@ import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
 import { RelativeTime } from '@/components/ui/RelativeTime';
 import { EmptyState, ListRow, SearchField } from '@/components/design/ListPage';
 import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
+import type { MobileHeader } from '@/components/mobile/pageTitle';
 import { useIsDesktop, useIsMobile } from '@/hooks/useBreakpoint';
 import { AudioAssetPlayer } from '@/components/assets/AudioAssetPlayer';
 import { generateSpeech, getSpeechCapabilities, getSpeechRun, getSpeechSettings, listSpeechPresets, listSpeechRuns, saveSpeechPreset } from '@/services/real/mcpSpeech';
@@ -29,7 +30,13 @@ const RUN_STATUS: Record<string, { label: string; icon: typeof Check; color: str
   unknown: { label: '结果待核查', icon: AlertTriangle, color: 'var(--semantic-warning-text)' },
 };
 
-export function SpeechPanel({ refreshToken, toolsHost }: { refreshToken: number; toolsHost?: HTMLElement | null }) {
+interface SpeechPanelProps {
+  refreshToken: number;
+  toolsHost?: HTMLElement | null;
+  onMobileBackChange?: (back: MobileHeader['back']) => void;
+}
+
+export function SpeechPanel({ refreshToken, toolsHost, onMobileBackChange }: SpeechPanelProps) {
   const mobile = useIsMobile();
   const desktop = useIsDesktop();
   const [voiceOpen, setVoiceOpen] = useState(false);
@@ -173,7 +180,7 @@ export function SpeechPanel({ refreshToken, toolsHost }: { refreshToken: number;
     finally { setSavingPreset(false); }
   };
 
-  const navigateWorkspace = (view: 'compose' | 'history' | 'settings', runId?: string) => {
+  const navigateWorkspace = useCallback((view: 'compose' | 'history' | 'settings', runId?: string) => {
     setManualSetup(false);
     if (view === 'history' && !historyView) {
       setQuery('');
@@ -186,7 +193,15 @@ export function SpeechPanel({ refreshToken, toolsHost }: { refreshToken: number;
       if (runId) next.set('run', runId); else next.delete('run');
       return next;
     }, { replace: true });
-  };
+  }, [historyView, setSearchParams]);
+  // 手机顶栏与面板共用已校验权限的视图和返回路径。
+  useLayoutEffect(() => {
+    if (!mobile || loading || !onMobileBackChange || !(historyView || showSettings)) return;
+    onMobileBackChange(focusedRunId
+      ? { label: '返回历史记录', run: () => navigateWorkspace('history') }
+      : { label: '返回创作工作台', run: () => navigateWorkspace('compose') });
+    return () => onMobileBackChange(undefined);
+  }, [mobile, loading, onMobileBackChange, historyView, showSettings, focusedRunId, navigateWorkspace]);
   const selectPreset = (id: string) => {
     const preset = presets.find(item => item.id === id);
     setPresetId(preset?.id || '');
@@ -209,8 +224,10 @@ export function SpeechPanel({ refreshToken, toolsHost }: { refreshToken: number;
   }, [desktop, toolsHost, historyView, focusedRunId, showSettings, showStarter]);
   const matchingRuns = visibleRuns.filter(run => (!statusFilter || run.status === statusFilter) &&
     (!query.trim() || `${run.title} ${run.text}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
-  const selectedRun = focusedRunId ? matchingRuns.find(run => run.id === focusedRunId) : matchingRuns[0];
   const historyDetail = !desktop && !!focusedRunId;
+  // 窄屏独立显示详情，任务完成或失败后仍要显示结果，筛选仅在返回列表时生效。
+  const detailRuns = historyDetail ? visibleRuns : matchingRuns;
+  const selectedRun = focusedRunId ? detailRuns.find(run => run.id === focusedRunId) : matchingRuns[0];
   const characterCount = Array.from(draft.text).length;
   const partCount = profile && characterCount <= (profile.maxRequestChars ?? profile.maxTextChars)
     ? Math.ceil(characterCount / profile.maxTextChars) : 0;

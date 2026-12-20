@@ -4,6 +4,7 @@ import { useIsMobile } from '@/hooks/useBreakpoint';
 import { MobileCreateSlot } from '@/components/mobile/createSlot';
 import { MobileCreateSheet } from '@/components/mobile/MobileCreateSheet';
 import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
+import type { MobileHeader } from '@/components/mobile/pageTitle';
 import { CredentialDialog } from './CredentialDialog';
 import { isDefectShareUrl } from '@/lib/agentAccessPrompts';
 import { useLocation, useSearchParams } from 'react-router-dom';
@@ -74,16 +75,7 @@ export default function McpConsolePage() {
     if (value === 'clients') next.delete('tab'); else next.set('tab', value);
     return next;
   }, { replace: true });
-  const speechDetail = !!searchParams.get('run');
-  const speechView = searchParams.get('view');
-  const backFromSpeech = mobile && tab === 'speech' && (speechDetail || speechView === 'history' || speechView === 'settings')
-    ? () => setSearchParams(current => {
-      const next = new URLSearchParams(current);
-      next.delete('run');
-      if (speechDetail) next.set('view', 'history'); else next.delete('view');
-      return next;
-    }, { replace: true })
-    : undefined;
+  const [speechBack, setSpeechBack] = useState<MobileHeader['back']>();
   const [quotaTarget, setQuotaTarget] = useState<McpClientDto | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<McpClientDto | null>(null);
   const [speechTools, setSpeechTools] = useState<HTMLDivElement | null>(null);
@@ -172,8 +164,7 @@ export default function McpConsolePage() {
       { key: 'settings', label: '接入配置', icon: <Settings2 size={17} />, onClick: () => setTab('settings') },
     ]} />}
     <div className="mcp-header">
-      <PageHeader title="智能体接入台" onBack={backFromSpeech}
-        backLabel={speechDetail ? '返回历史记录' : '返回创作工作台'} meta={
+      <PageHeader title="智能体接入台" onBack={speechBack?.run} backLabel={speechBack?.label} meta={
         <SegmentPills<Tab> semantics="tabs" ariaLabel="接入管理视图" className="mcp-tabs min-w-0"
           options={TABS.map(item => ({
             value: item.key, label: item.label, icon: !mobile && <item.icon size={14} className="hidden xl:block" aria-hidden />,
@@ -188,7 +179,7 @@ export default function McpConsolePage() {
     </div>
     {loadError && <div className="mcp-alert" role="alert"><AlertTriangle size={16} aria-hidden /><span>刷新失败：{loadError} 当前保留上次加载的数据。</span><button onClick={() => void refresh()} disabled={refreshing}>重试</button></div>}
     {tab === 'calls' && (today.failed > 0 || today.denied > 0) && <div className="mcp-alert"><AlertTriangle size={17} aria-hidden /><span>{today.failed > 0 && <>今日有 <b>{today.failed} 次</b>调用失败</>}{today.failed > 0 && today.denied > 0 && '；'}{today.denied > 0 && <>{today.denied} 次被权限或额度限制拦截</>}</span>{today.failed > 0 && <button onClick={() => viewCalls('error')}>查看失败记录<ArrowRight size={14} aria-hidden /></button>}{today.denied > 0 && <button onClick={() => viewCalls('denied')}>查看被拦截记录<ChevronRight size={14} aria-hidden /></button>}</div>}
-    {tab === 'speech' ? <SpeechPanel refreshToken={refreshToken} toolsHost={speechTools} /> : tab === 'calls' ? <div className="mcp-tab-content lg:min-h-0 lg:flex-1">
+    {tab === 'speech' ? <SpeechPanel refreshToken={refreshToken} toolsHost={speechTools} onMobileBackChange={setSpeechBack} /> : tab === 'calls' ? <div className="mcp-tab-content lg:min-h-0 lg:flex-1">
       <details className="mcp-trend-disclosure" open={trendOpen} onToggle={event => setTrendOpen(event.currentTarget.open)}>
         <summary>查看调用趋势</summary>
         {trendOpen && <Suspense fallback={<p className="mcp-trend-loading">正在加载趋势图…</p>}><McpCallTrendChart trend={overview.callTrend} /></Suspense>}
