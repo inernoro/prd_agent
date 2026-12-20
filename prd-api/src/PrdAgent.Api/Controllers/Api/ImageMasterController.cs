@@ -40,6 +40,7 @@ public class ImageMasterController : ControllerBase
     private const string AppKey = "visual-agent";
 
     private readonly MongoDbContext _db;
+    private readonly Services.LiterarySignals? _signals;
     private readonly IAssetStorage _assetStorage;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ICacheManager _cache;
@@ -78,9 +79,11 @@ public class ImageMasterController : ControllerBase
         ILlmGateway gateway,
         ILLMRequestContextAccessor llmRequestContext,
         IImageDescriptionService imageDescriptionService,
-        PrdAgent.Api.Services.IVisualModelPolicyService visualModels)
+        PrdAgent.Api.Services.IVisualModelPolicyService visualModels,
+        Services.LiterarySignals? signals = null)
     {
         _db = db;
+        _signals = signals;
         _assetStorage = assetStorage;
         _httpClientFactory = httpClientFactory;
         _cache = cache;
@@ -2460,6 +2463,7 @@ public class ImageMasterController : ControllerBase
             await Response.WriteAsync($"data: {preparingData}\n\n", ct);
             await Response.Body.FlushAsync(ct);
 
+            using var observation = _signals?.Begin(User, adminId, ws, creation: true);
             var appCallerCode = AppCallerRegistry.LiteraryAgent.Content.Chat;
             // 用户指定的模型作为 expectedModel 提示 Gateway 调度
             var userModelId = (request?.ModelId ?? string.Empty).Trim();
@@ -2539,6 +2543,7 @@ public class ImageMasterController : ControllerBase
 
             await foreach (var chunk in client.StreamGenerateAsync(systemPrompt, messages, false, CancellationToken.None))
             {
+                observation?.Observe(chunk);
                 // 思考过程：实时推送给前端展示
                 if (chunk.Type == "thinking" && !string.IsNullOrEmpty(chunk.Content))
                 {
@@ -2634,6 +2639,7 @@ public class ImageMasterController : ControllerBase
                             chunk.ErrorCode, wid, requestId);
                         break;
                     }
+                    observation?.StreamFailed();
                     if (!clientDisconnected)
                     {
                         try
@@ -2682,6 +2688,7 @@ public class ImageMasterController : ControllerBase
                 extractedMarkers = PrdAgent.Core.Services.ArticleMarkerExtractor.Extract(generatedContent);
                 if (extractedMarkers.Count != userAnchors.Count)
                 {
+                    observation?.StreamFailed(empty: true);
                     _logger.LogError("GenerateArticleMarkers: rendered {MarkerCount} markers for {AnchorCount} user anchors, workspace {WorkspaceId}, request {RequestId}",
                         extractedMarkers.Count, userAnchors.Count, wid, requestId);
                     if (!clientDisconnected)
@@ -2721,6 +2728,9 @@ public class ImageMasterController : ControllerBase
                 generatedContent = fullResponse.ToString();
                 extractedMarkers = PrdAgent.Core.Services.ArticleMarkerExtractor.Extract(generatedContent);
             }
+
+            observation?.StreamEnded(modelCompleted, fallbackCount > 0, clientDisconnected,
+                string.IsNullOrWhiteSpace(generatedContent) || (isAnchorMode && extractedMarkers.Count == 0));
 
             // 保存生成的内容到 workspace，并触发"提交型修改"逻辑（version++、清后续、清旧配图）
             var now = DateTime.UtcNow;
@@ -2762,6 +2772,7 @@ public class ImageMasterController : ControllerBase
                 cancellationToken: CancellationToken.None);
             if (replanResult.MatchedCount == 0)
             {
+                observation?.NotSaved(conflict: true);
                 _logger.LogWarning("GenerateArticleMarkers discarded for workspace {WorkspaceId}: workflow changed from version {Version} during generation",
                     wid, ws.ArticleWorkflow?.Version ?? 0);
                 if (!clientDisconnected)
@@ -2776,6 +2787,7 @@ public class ImageMasterController : ControllerBase
                 }
                 return;
             }
+            observation?.Saved(newWorkflow.Version, articleContent, generatedContent);
             // 重置 images 进度。旧配图不再删除：落库成功后盖上旧版本号归入「历史配图」。
             await PrdAgent.Api.Services.LiteraryIllustrationArchive.StampUnversionedAsync(_db, wid, ws.ArticleWorkflow?.Version ?? 0);
 

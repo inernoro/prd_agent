@@ -160,6 +160,11 @@ builder.Services.AddSingleton(new MongoDbContext(
     llmRequestLogDatabaseName: llmGatewayDatabaseName,
     llmRequestLogConnectionString: llmGatewayMongoConnectionString,
     llmRequestLogTenantId: llmGatewayInternalTenantId));
+if (!string.IsNullOrWhiteSpace(builder.Configuration["MAP_PERCEPTION_DIR"]))
+{
+    builder.Services.AddSingleton<PrdAgent.Api.Services.LiterarySignals>();
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<PrdAgent.Api.Services.LiterarySignals>());
+}
 builder.Services.AddSingleton(new LlmGatewayDataContext(llmGatewayMongoConnectionString, llmGatewayDatabaseName, llmGatewayInternalTenantId));
 builder.Services.AddSingleton<IWatermarkFontAssetSource, MongoWatermarkFontAssetSource>();
 builder.Services.AddSingleton<ISystemRoleCacheService, PrdAgent.Infrastructure.Services.SystemRoleCacheService>();

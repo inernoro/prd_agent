@@ -26,15 +26,18 @@ namespace PrdAgent.Api.Controllers.Api;
 public class LiteraryAgentWorkspaceController : ControllerBase
 {
     private readonly MongoDbContext _db;
+    private readonly LiterarySignals? _signals;
     private readonly IAssetStorage _assetStorage;
     private readonly ILogger<LiteraryAgentWorkspaceController> _logger;
     private readonly Services.ImageMasterWorkspaceDeletionService _workspaceDeletion;
 
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
-    public LiteraryAgentWorkspaceController(MongoDbContext db, IAssetStorage assetStorage, ILogger<LiteraryAgentWorkspaceController> logger)
+    public LiteraryAgentWorkspaceController(MongoDbContext db, IAssetStorage assetStorage, ILogger<LiteraryAgentWorkspaceController> logger,
+        LiterarySignals? signals = null)
     {
         _db = db;
+        _signals = signals;
         _assetStorage = assetStorage;
         _logger = logger;
         _workspaceDeletion = new Services.ImageMasterWorkspaceDeletionService(db, assetStorage, logger);
@@ -233,13 +236,18 @@ public class LiteraryAgentWorkspaceController : ControllerBase
             update = update.Set(x => x.SelectedPromptId, string.IsNullOrEmpty(pid) ? null : pid);
         }
 
+        using var observation = request?.ArticleContent == null ? null : _signals?.Begin(User, adminId, ws, creation: false);
+        var writtenVersion = ws.ArticleWorkflow?.Version ?? 0;
         // 正文真的换了 = 提交型修改：配图方案升一版、旧标记失效（旧图保留进历史）。
         // 页面一直按这个语义调用它（上传文章处的注释写着「会触发 version++，清空后续阶段」），
         // 但这个入口此前只改了正文——旧标记与带标记正文原样挂在新正文上。
         if (LiteraryIllustrationArchive.IsContentChange(ws, request?.ArticleContent))
         {
             var outcome = await LiteraryIllustrationArchive.WriteContentResetAsync(
-                _db, ws, request!.ArticleContent!, update, LiteraryArchiveReason.WebContent, ct);
+                _db, ws, request!.ArticleContent!, update, LiteraryArchiveReason.WebContent, ct,
+                observation == null ? null : version => writtenVersion = version);
+            if (outcome != LiteraryIllustrationArchive.ContentResetOutcome.Written)
+                observation?.NotSaved(outcome == LiteraryIllustrationArchive.ContentResetOutcome.KeptChanging);
             if (outcome == LiteraryIllustrationArchive.ContentResetOutcome.WorkspaceGone)
                 return NotFound(ApiResponse<object>.Fail("WORKSPACE_NOT_FOUND", "Workspace 在保存过程中被删除了"));
             if (outcome == LiteraryIllustrationArchive.ContentResetOutcome.KeptChanging)
@@ -248,9 +256,13 @@ public class LiteraryAgentWorkspaceController : ControllerBase
         else
         {
             if (request?.ArticleContent != null) update = update.Set(x => x.ArticleContent, request.ArticleContent);
-            await _db.ImageMasterWorkspaces.UpdateOneAsync(x => x.Id == ws.Id, update, cancellationToken: CancellationToken.None);
+            var result = await _db.ImageMasterWorkspaces.UpdateOneAsync(x => x.Id == ws.Id, update, cancellationToken: CancellationToken.None);
+            if (observation != null && (!result.IsAcknowledged || result.MatchedCount == 0))
+                observation.NotSaved(false);
         }
+        observation?.Saved(writtenVersion, request!.ArticleContent!);
         var updated = await _db.ImageMasterWorkspaces.Find(x => x.Id == ws.Id).FirstOrDefaultAsync(ct);
+        observation?.VerifiedDraft(updated);
         return Ok(ApiResponse<object>.Ok(new { workspace = updated }));
     }
 
@@ -442,7 +454,9 @@ public class LiteraryAgentWorkspaceController : ControllerBase
         CancellationToken ct = default)
     {
         var adminId = GetAdminId();
-        var ws = await GetWorkspaceIfAllowedAsync(id, adminId, ct);
+        var workspaceId = (id ?? string.Empty).Trim();
+        var expected = _signals?.BeforeRead(User, adminId, workspaceId);
+        var ws = await GetWorkspaceIfAllowedAsync(workspaceId, adminId, ct);
         if (ws == null) return NotFound(ApiResponse<object>.Fail("WORKSPACE_NOT_FOUND", "Workspace 不存在"));
         if (ws.OwnerUserId == "__FORBIDDEN__") return StatusCode(403, ApiResponse<object>.Fail(ErrorCodes.PERMISSION_DENIED, "无权限"));
 
@@ -502,6 +516,7 @@ public class LiteraryAgentWorkspaceController : ControllerBase
             illustrationChoice = ArticleChoiceView(ws.IllustrationPrefs, effective);
         }
 
+        _signals?.ReadBack(expected, ws);
         return Ok(ApiResponse<object>.Ok(new
         {
             workspace = ws,
