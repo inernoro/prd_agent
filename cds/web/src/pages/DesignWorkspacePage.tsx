@@ -1511,6 +1511,7 @@ export function DesignWorkspacePage() {
           {timeline && <RecordTimeline key={entry.id + '/' + version.version}
             renderHeader={tools => <><div className="rt-bar">{draftHeader}{tools}</div>{messages}</>}
             entry={entry} version={version} requirement={draftRequirement} onView={recordTabs}
+            onScreen={screen => onChange({ ...deliveryQuery, tab: 'delivery', screen, log: '', thread: '', comment: '', recordProof: '' })}
             initialProof={entry.runs.find(r => r.version === version.version && r.id === params.get('recordProof'))?.id}
             onProofVersion={r => onChange({ ...deliveryQuery, tab: 'log', version: String(r.version),
               recordProof: r.id, thread: '', screen: '', log: '' })}
