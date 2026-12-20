@@ -1,4 +1,4 @@
-import { Activity, AlertCircle, ArrowUpLeft, Check, Clock, Edit3, Folder, FolderPlus, Grid2X2, Hash, Layers, LayoutGrid, Link2, List, Lock, Maximize, MessageSquare, MoreHorizontal, Plus, Search, Trash2, Users, X } from 'lucide-react';
+import { Activity, AlertCircle, ArrowUpLeft, Bell, Check, Clock, Edit3, Folder, FolderPlus, Grid2X2, Hash, Layers, LayoutGrid, Link2, List, Lock, Maximize, MessageSquare, MoreHorizontal, Plus, Search, Sparkles, Trash2, Users, X } from 'lucide-react';
 import { MotionLink as Link } from '@/components/layout/RouteMotion';
 import { cardSnapshot } from '@/components/layout/CardVisit';
 import { SurfaceCard } from '@/components/layout/SurfaceCard';
@@ -12,7 +12,7 @@ import { DesignRequirementList } from './DesignRequirements';
 import { designWayLibraryPath } from './DesignQuestionView';
 import { controlShort } from './DesignControl';
 import { adoptedFrameworkVersion, latestDesignRecordAt } from '../../../../src/shared/design-workspace';
-import { designArtifact, designDate, designPublisherLabel, designStatus, failedBaseline, isNewDesignRequirement, latestDesign, legacyRequirementGroup, newDesignLabel, openReviews, scopeKey, statusNames, type DesignCommand } from './design-ui';
+import { designArtifact, designDate, designFeedbackAwaitsViewer, designPublisherLabel, designStatus, failedBaseline, isNewDesignRequirement, latestDesign, legacyRequirementGroup, newDesignLabel, openReviews, scopeKey, statusNames, type DesignCommand } from './design-ui';
 import {
   canActorManageBoardOwnership,
   canActorMutateBoard,
@@ -39,7 +39,7 @@ export type LibraryKindFilter = 'all' | 'design' | 'board';
 
 type LibraryQuery = {
   search: string; group: string; status: string; tag: string; framework: string; system: string; module: string;
-  view?: string; team?: string;
+  view?: string; team?: string; focus?: string;
 };
 
 export interface BoardMetaPatch {
@@ -229,10 +229,157 @@ function designUpdatedTimeLabel(value?: string): string {
   return designDate(value);
 }
 
-function designUpdatedFullTitle(value?: string): string | undefined {
+function designUpdatedFullTitle(value?: string, extraDetail?: string): string | undefined {
   const ms = parseTimestampMs(value);
-  if (!ms) return undefined;
-  return `最近更新：${shanghaiFullFmt.format(new Date(ms))}`;
+  if (!ms) return extraDetail;
+  const base = `最近更新：${shanghaiFullFmt.format(new Date(ms))}`;
+  return extraDetail ? `${base} · ${extraDetail}` : base;
+}
+
+const shanghaiIsoDateFmt = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+function shanghaiCalendarDayMs(ms: number): number {
+  const parts = shanghaiIsoDateFmt.format(new Date(ms)).split('-');
+  const y = Number(parts[0]);
+  const m = Number(parts[1]);
+  const d = Number(parts[2]);
+  return Date.UTC(y, (m || 1) - 1, d || 1);
+}
+
+export function isTimestampTodayInShanghai(value?: string, nowMs = Date.now()): boolean {
+  const ms = parseTimestampMs(value);
+  if (!ms) return false;
+  return shanghaiDayFmt.format(new Date(ms)) === shanghaiDayFmt.format(new Date(nowMs));
+}
+
+export function toChronologicalTimeBucket(
+  value?: string,
+  nowMs = Date.now(),
+): { key: string; label: string; isToday: boolean } {
+  const ms = parseTimestampMs(value);
+  if (!ms) return { key: 'unknown', label: '时间未记录', isToday: false };
+  const todayDayMs = shanghaiCalendarDayMs(nowMs);
+  const itemDayMs = shanghaiCalendarDayMs(ms);
+  const dayDiff = Math.round((todayDayMs - itemDayMs) / 86_400_000);
+  if (dayDiff <= 0) return { key: 'today', label: '今天', isToday: true };
+  if (dayDiff < 7) return { key: '7d', label: '近 7 天', isToday: false };
+  if (dayDiff < 30) return { key: '30d', label: '近 30 天', isToday: false };
+  const [itemY, itemM] = shanghaiIsoDateFmt.format(new Date(ms)).split('-');
+  const [nowY] = shanghaiIsoDateFmt.format(new Date(nowMs)).split('-');
+  if (itemY === nowY) {
+    return { key: `m-${itemY}-${itemM}`, label: `${Number(itemM)} 月`, isToday: false };
+  }
+  return { key: `m-${itemY}-${itemM}`, label: `${itemY} 年 ${Number(itemM)} 月`, isToday: false };
+}
+
+type WhoNeedsMeCue = {
+  short: string;
+  detail: string;
+};
+
+type StatusChangeSummary = {
+  /** 仅在补充静态状态之外的关键变更时展示（例如 升至 V5 / 新增讨论 / 定稿 V3 / 定版 V2 / 已转需求） */
+  badge?: string;
+  detail: string;
+  hasTransition: boolean;
+  isUnread: boolean;
+};
+
+function summarizeDesignStatusChange(entry: DesignEntry, viewer: DesignViewerState): StatusChangeSummary {
+  const version = latestDesign(entry);
+  const unread = newDesignLabel(entry, viewer);
+  const held = controlShort(entry.control);
+  const status = designStatus(entry);
+  const failed = failedBaseline(entry);
+  const latestRec = latestDesignRecordAt(entry);
+  const publisher = designPublisherLabel(version.publisher.label);
+
+  if (held?.state === 'stalled') {
+    return { detail: `${held.text} · ${held.title}`, hasTransition: true, isUnread: Boolean(unread) };
+  }
+  if (held?.state === 'waiting') {
+    return { detail: `${held.text} · ${held.title}`, hasTransition: true, isUnread: Boolean(unread) };
+  }
+  if (held?.state === 'working') {
+    return { badge: '实施中', detail: `${held.text} · ${held.title}`, hasTransition: true, isUnread: Boolean(unread) };
+  }
+  if (status === 'review') {
+    return {
+      badge: unread ? `新 V${version.version}` : undefined,
+      detail: `${publisher}提请评审 V${version.version}`,
+      hasTransition: true,
+      isUnread: Boolean(unread),
+    };
+  }
+  if (status === 'failed' && failed !== undefined) {
+    return { detail: `实施基线 V${failed} 验收未通过`, hasTransition: true, isUnread: Boolean(unread) };
+  }
+  if (unread) {
+    return {
+      badge: version.version > 1 ? `升至 V${version.version}` : '新发初稿',
+      detail: `${publisher}发布了 V${version.version}`,
+      hasTransition: true,
+      isUnread: true,
+    };
+  }
+  if (parseTimestampMs(latestRec) > parseTimestampMs(version.createdAt)) {
+    return {
+      badge: '新讨论',
+      detail: '发布后新增了评审或反馈跟进记录',
+      hasTransition: true,
+      isUnread: false,
+    };
+  }
+  if (status === 'passed') {
+    return { detail: `V${version.version} 已签收通过`, hasTransition: true, isUnread: false };
+  }
+  if (entry.frozen !== undefined) {
+    return {
+      badge: `基线 V${entry.frozen}`,
+      detail: `已锁定实施基线 V${entry.frozen}`,
+      hasTransition: true,
+      isUnread: false,
+    };
+  }
+  return { detail: `当前状态：${statusNames[status]}`, hasTransition: false, isUnread: false };
+}
+
+function summarizeBoardStatusChange(board: DesignBoardEntry, nowMs = Date.now()): StatusChangeSummary {
+  const latestVer = board.versions?.at(-1);
+  if (board.promotedDesignKey) {
+    return {
+      badge: '已转需求',
+      detail: `已从画板升级为正式需求 ${board.promotedDesignKey}`,
+      hasTransition: true,
+      isUnread: false,
+    };
+  }
+  if (board.referencedByDesignId) {
+    return {
+      detail: `已被正式设计稿 ${board.referencedByDesignId} 引用`,
+      hasTransition: true,
+      isUnread: false,
+    };
+  }
+  if (latestVer) {
+    return {
+      badge: `定版 V${latestVer.version}`,
+      detail: `已标记画板版本 V${latestVer.version}（${latestVer.label}）`,
+      hasTransition: true,
+      isUnread: isTimestampTodayInShanghai(latestVer.createdAt, nowMs),
+    };
+  }
+  const updatedToday = isTimestampTodayInShanghai(board.updatedAt, nowMs);
+  return {
+    detail: updatedToday ? `${board.ownerLabel ?? board.author.label}今天更新了画板` : `自由画板 · ${board.frames.length} 屏`,
+    hasTransition: updatedToday,
+    isUnread: updatedToday,
+  };
 }
 
 const pageTheme = (): DesignTheme =>
@@ -646,6 +793,7 @@ type CardProps = {
   entry: DesignEntry; workspace: DesignWorkspace; viewer: DesignViewerState; theme: DesignTheme; href: string;
   onLarge: (entry: DesignEntry, version: DesignVersion) => void;
   task?: CardTask;
+  whoNeedsMe?: WhoNeedsMeCue;
   showKindBadge?: boolean;
   folderName?: string;
   onOpenFolder?: () => void;
@@ -667,6 +815,7 @@ function DesignCard({
   href,
   onLarge,
   task,
+  whoNeedsMe,
   showKindBadge,
   folderName,
   onOpenFolder,
@@ -686,6 +835,7 @@ function DesignCard({
   const target = action && 'href' in action ? action.href : href;
   const unread = newDesignLabel(entry, viewer);
   const held = controlShort(entry.control);
+  const changeSummary = summarizeDesignStatusChange(entry, viewer);
   const framework = workspace.frameworks.find(row => row.id === version.framework);
   const refBoardId = sourceBoardIdOfVersion(version.note, version.tags);
   const visibleTags = (() => {
@@ -719,6 +869,12 @@ function DesignCard({
         : <Link className="dw-card-cover" to={target}
           aria-label={'打开稿件 ' + version.title} aria-description={action?.label} />}
       {unread && <span className="dw-card-new">{unread}</span>}
+      {whoNeedsMe && whoNeedsMe.short !== '待你处理' && (
+        <span className="db-thumb-mention-pill" data-testid={`mention-pill-${entry.id}`} title={whoNeedsMe.detail}>
+          <Bell size={10} />
+          {whoNeedsMe.short}
+        </span>
+      )}
       {!entry.readOnlyDemo && <button className="ep-button dw-card-screen" type="button" aria-label={'大屏查看 ' + version.title}
         onClick={() => onLarge(entry, version)}><Maximize />大屏</button>}
     </div>
@@ -789,7 +945,12 @@ function DesignCard({
       </div>
       <div className="dw-card-meta">
         <span className="db-card-meta-lead">
-          <span className="dw-status" data-state={status}>{entry.readOnlyDemo ? '只读演示' : status === 'failed' && failed !== undefined ? `V${failed} 未通过` : statusNames[status]}</span>
+          <span className="dw-status" data-state={status} title={changeSummary.detail}>{entry.readOnlyDemo ? '只读演示' : status === 'failed' && failed !== undefined ? `V${failed} 未通过` : statusNames[status]}</span>
+          {changeSummary.badge && (
+            <span className="db-change-chip" data-testid={`design-change-chip-${entry.id}`} title={changeSummary.detail}>
+              {changeSummary.badge}
+            </span>
+          )}
           {folderName && folderName !== '未分组' && (
             onOpenFolder ? (
               <button
@@ -842,7 +1003,7 @@ function DesignCard({
             );
           })()}
         </span>
-        <time className="db-card-time" dateTime={updatedAt} title={designUpdatedFullTitle(updatedAt)}>
+        <time className="db-card-time" dateTime={updatedAt} title={designUpdatedFullTitle(updatedAt, whoNeedsMe?.detail ?? changeSummary.detail)}>
           {designUpdatedTimeLabel(updatedAt)}
         </time>
       </div>
@@ -932,6 +1093,7 @@ function DesignBoardCard({
   const isTeam = effectiveBoardVisibility(board) === 'team';
   const isAgentDraft = !isTeam && isAgentAuthoredBoard(board);
   const latestVer = board.versions?.at(-1);
+  const boardChangeSummary = summarizeBoardStatusChange(board);
   const boardTags = optimisticTags ?? (board.tags ?? []);
   const normalizedActiveTag = activeTag ? normalizeBoardTagToken(activeTag).toLowerCase() : '';
   const atTagLimit = boardTags.length >= MAX_BOARD_TAGS;
@@ -1184,6 +1346,11 @@ function DesignBoardCard({
               {isTeam ? <Users size={11} /> : <Lock size={11} />}
               {visLabel}
             </span>
+            {boardChangeSummary.badge && (
+              <span className="db-change-chip" data-testid={`board-change-chip-${board.id}`} title={boardChangeSummary.detail}>
+                {boardChangeSummary.badge}
+              </span>
+            )}
             {folderName && folderName !== '未分组' && (
               onOpenFolder ? (
                 <button
@@ -1238,7 +1405,7 @@ function DesignBoardCard({
               );
             })()}
           </span>
-          <time className="db-board-meta-time" dateTime={board.updatedAt} title={designUpdatedFullTitle(board.updatedAt)}>
+          <time className="db-board-meta-time" dateTime={board.updatedAt} title={designUpdatedFullTitle(board.updatedAt, boardChangeSummary.detail)}>
             {designUpdatedTimeLabel(board.updatedAt)}
           </time>
         </div>
@@ -1267,7 +1434,7 @@ function DesignBoardCard({
           <span className="dw-card-person" title={board.ownerLabel ?? board.author.label}>{(board.ownerLabel ?? board.author.label).slice(0, 1)}</span>
           <code>{board.id}</code>
           <small className="dw-card-framework">{board.deviceHint}</small>
-          <time className="db-board-meta-time" dateTime={board.updatedAt} title={designUpdatedFullTitle(board.updatedAt)}>
+          <time className="db-board-meta-time" dateTime={board.updatedAt} title={designUpdatedFullTitle(board.updatedAt, boardChangeSummary.detail)}>
             {designUpdatedTimeLabel(board.updatedAt)}
           </time>
         </div>
@@ -1357,13 +1524,179 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const drafts = workspace.designs.filter(row => !exampleVersions.has(row.id + '/' + latestDesign(row).version)
     || row.reviewRequested || row.pullRequest || row.frozen !== undefined || designBriefs.has(row.designKey ?? '')).sort((a, b) =>
     compareTimestampsDesc(designEntryUpdatedAt(a), designEntryUpdatedAt(b)) || a.id.localeCompare(b.id));
-  const system = systems.find(row => row.id === query.system);
+  const stripSystemPrefix = (raw: string): string =>
+    raw
+      .replace(/^(?:MAP|CDS|LLMGW|LLM\s*Gateway|模型网关)(?:平台|系统|管理台|控制台)?\s*(?:[·\-/|]\s*|\s+)/i, '')
+      .trim();
+
+  const { effectiveSystems, resolvedEntryScopes, resolvedBoardScopes } = (() => {
+    const entryMap = new Map<string, DesignModuleRef & { related?: DesignModuleRef[] }>();
+    const boardMap = new Map<string, DesignModuleRef & { related?: DesignModuleRef[] }>();
+    if (systems.length === 0) {
+      for (const d of drafts) {
+        if (d.scope) entryMap.set(d.id, d.scope);
+      }
+      for (const b of boards) {
+        if (b.scope) boardMap.set(b.id, b.scope);
+      }
+      return { effectiveSystems: systems, resolvedEntryScopes: entryMap, resolvedBoardScopes: boardMap };
+    }
+
+    const sysMap = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        framework?: string;
+        modules: Array<{ id: string; name: string; framework?: string; note?: string }>;
+      }
+    >();
+    for (const sys of systems) {
+      sysMap.set(sys.id, {
+        id: sys.id,
+        name: sys.name,
+        ...(sys.framework ? { framework: sys.framework } : {}),
+        modules: sys.modules.map(m => ({ ...m })),
+      });
+    }
+    const hasLlmgwArtifacts =
+      frameworks.some(f => f.id === 'FW-LLMGW') ||
+      drafts.some(
+        d =>
+          (d.designKey ?? '').toLowerCase().startsWith('llmgw/') ||
+          latestDesign(d).framework === 'FW-LLMGW',
+      ) ||
+      boards.some(b => resolveBoardBrandKind(b) === 'llmgw');
+    if (!sysMap.has('llmgw') && (sysMap.has('cds') || sysMap.has('map')) && hasLlmgwArtifacts) {
+      sysMap.set('llmgw', {
+        id: 'llmgw',
+        name: 'LLMGW',
+        ...(frameworks.some(f => f.id === 'FW-LLMGW') ? { framework: 'FW-LLMGW' } : {}),
+        modules: [],
+      });
+    }
+
+    for (const entry of drafts) {
+      if (entry.scope) {
+        entryMap.set(entry.id, entry.scope);
+        continue;
+      }
+      const head = latestDesign(entry);
+      const [rawPrefix, rawSlug] = (entry.designKey ?? '').split('/');
+      const keyPrefix = (rawPrefix ?? '').trim().toLowerCase();
+      const keySlug = (rawSlug ?? '').trim().toLowerCase();
+      const fwSys = head.framework
+        ? [...sysMap.values()].find(
+            s => s.framework === head.framework || s.modules.some(m => m.framework === head.framework),
+          )
+        : undefined;
+      const rawGroup = (entry.groupOverride === null ? '' : (entry.groupOverride ?? head.group ?? '')).trim();
+
+      let sysId: string | undefined;
+      if (keyPrefix && sysMap.has(keyPrefix)) sysId = keyPrefix;
+      else if (fwSys) sysId = fwSys.id;
+      else if ((/^map(?:\b|[\s·])/i.test(rawGroup) || /^map(?:\b|[\s·])/i.test(head.title)) && sysMap.has('map')) sysId = 'map';
+      else if ((/^(?:llmgw|llm\s*gateway|模型网关)/i.test(rawGroup) || /^(?:llmgw|llm\s*gateway|模型网关)/i.test(head.title)) && sysMap.has('llmgw')) sysId = 'llmgw';
+      else if ((/^cds(?:\b|[\s·])/i.test(rawGroup) || /^cds(?:\b|[\s·])/i.test(head.title)) && sysMap.has('cds')) sysId = 'cds';
+
+      if (!sysId) continue;
+      const targetSys = sysMap.get(sysId)!;
+      const cleanGroup = rawGroup && rawGroup !== '未分组' ? stripSystemPrefix(rawGroup) : '';
+      let matchedMod = targetSys.modules.find(
+        m =>
+          (keySlug && (m.id === keySlug || keySlug.startsWith(m.id + '-') || m.id.startsWith(keySlug + '-'))) ||
+          (cleanGroup && (m.name === cleanGroup || cleanGroup.includes(m.name) || m.name.includes(cleanGroup))),
+      );
+      if (!matchedMod) {
+        const titleParts = head.title.split('·').map(s => s.trim()).filter(Boolean);
+        const cleanTitle0 = titleParts[0] ? stripSystemPrefix(titleParts[0]) : '';
+        const derivedName =
+          cleanGroup ||
+          cleanTitle0 ||
+          (titleParts[1] ? stripSystemPrefix(titleParts[1]) || titleParts[1] : '') ||
+          head.title;
+        const derivedId =
+          keySlug ||
+          'inferred-' +
+            normalize(derivedName)
+              .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, '-')
+              .replace(/^-+|-+$/g, '');
+        matchedMod =
+          targetSys.modules.find(m => m.id === derivedId) ?? {
+            id: derivedId,
+            name: derivedName,
+            ...(head.framework ? { framework: head.framework } : {}),
+          };
+        if (!targetSys.modules.some(m => m.id === matchedMod!.id)) {
+          targetSys.modules.push(matchedMod);
+        }
+      }
+
+      const related: DesignModuleRef[] = [];
+      if (fwSys && fwSys.id !== sysId) {
+        related.push({ systemId: fwSys.id, moduleId: fwSys.modules[0]?.id ?? 'general' });
+      }
+      for (const otherSys of sysMap.values()) {
+        if (otherSys.id === sysId || related.some(r => r.systemId === otherSys.id)) continue;
+        const mentionRe = new RegExp(`(?:^|[\\s·/|])${otherSys.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|[\\s·/|])`, 'i');
+        if (mentionRe.test(head.title)) {
+          related.push({ systemId: otherSys.id, moduleId: otherSys.modules[0]?.id ?? 'general' });
+        }
+      }
+
+      entryMap.set(entry.id, {
+        systemId: sysId,
+        moduleId: matchedMod.id,
+        ...(related.length > 0 ? { related } : {}),
+      });
+    }
+
+    for (const board of boards) {
+      if (board.scope) {
+        boardMap.set(board.id, board.scope);
+        continue;
+      }
+      const linkedDraft = board.referencedByDesignId
+        ? drafts.find(d => d.id.toUpperCase() === board.referencedByDesignId!.toUpperCase())
+        : undefined;
+      if (linkedDraft && entryMap.has(linkedDraft.id)) {
+        boardMap.set(board.id, entryMap.get(linkedDraft.id)!);
+        continue;
+      }
+      const brand = resolveBoardBrandKind(board);
+      const bSys = sysMap.get(brand);
+      if (bSys) {
+        const rawBGroup = (board.group ?? '').trim();
+        const cleanBGroup = rawBGroup && rawBGroup !== '未分组' ? stripSystemPrefix(rawBGroup) : '';
+        const bMod = cleanBGroup
+          ? bSys.modules.find(
+              m => m.name === cleanBGroup || cleanBGroup.includes(m.name) || m.name.includes(cleanBGroup),
+            )
+          : undefined;
+        boardMap.set(board.id, { systemId: brand, moduleId: bMod?.id ?? '__board__' });
+      }
+    }
+
+    return {
+      effectiveSystems: [...sysMap.values()],
+      resolvedEntryScopes: entryMap,
+      resolvedBoardScopes: boardMap,
+    };
+  })();
+
+  const system = effectiveSystems.find(row => row.id === query.system);
   const module = system?.modules.find(row => row.id === query.module);
   const systemModules = systems.flatMap(owner => owner.modules.map(row => ({ owner, module: row })));
   const scopeMatches = (ref?: DesignModuleRef) => (!query.system || ref?.systemId === query.system)
     && (!query.module || ref?.moduleId === query.module);
-  const inScope = (entry: DesignEntry) => scopeMatches(entry.scope) || entry.scope?.related?.some(scopeMatches);
-  const boardInScope = (board: DesignBoardEntry) => scopeMatches(board.scope) || board.scope?.related?.some(scopeMatches);
+  const inScope = (entry: DesignEntry) => {
+    const resolved = resolvedEntryScopes.get(entry.id);
+    return scopeMatches(resolved) || Boolean(resolved?.related?.some(scopeMatches));
+  };
+  const boardInScope = (board: DesignBoardEntry) => {
+    const resolved = resolvedBoardScopes.get(board.id);
+    return scopeMatches(resolved) || Boolean(resolved?.related?.some(scopeMatches));
+  };
   const scopedBoards = boards.filter(boardInScope);
   const tagFreq = new Map<string, { tag: string; count: number }>();
   const accumulateItemTags = (rawTags: readonly string[]) => {
@@ -1394,6 +1727,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     !activeTagLower ||
     rawTags.some(t => t.trim().replace(/^#+/, '').trim().toLowerCase() === activeTagLower);
   const tasks = new Map<string, CardTask>();
+  const whoNeedsMeMap = new Map<string, WhoNeedsMeCue>();
   for (const entry of drafts) {
     const head = latestDesign(entry);
     const href = draftHref(entry);
@@ -1402,10 +1736,37 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     const review = permissions.review ? openReviews(entry).find(row => row.comment.author.id === permissions.actorId) : undefined;
     const canReview = entry.reviewRequested && permissions.review && entry.reviewers?.some(row => row.id === permissions.actorId);
     const failed = canManage ? failedBaseline(entry) : undefined;
-    if (entry.control?.mine && entry.control.state === 'waiting' && entry.control.control?.holder.id === permissions.actorId) tasks.set(entry.id, { label: '收到，开始做', href });
-    else if (review) tasks.set(entry.id, { label: '核对评审回复', open: () => onReview(entry, review.comment, review.version) });
-    else if (canReview) tasks.set(entry.id, { label: '评审 V' + head.version, href });
-    else if (failed !== undefined) tasks.set(entry.id, { label: `V${failed} 未通过`, href: href + '&tab=accept&version=' + failed });
+    const awaitingFeedback = (entry.feedback ?? []).find(fb => designFeedbackAwaitsViewer(entry, fb, permissions.actorId));
+    if (entry.control?.mine && entry.control.state === 'waiting' && entry.control.control?.holder.id === permissions.actorId) {
+      tasks.set(entry.id, { label: '收到，开始做', href });
+      whoNeedsMeMap.set(entry.id, {
+        short: '待你接手',
+        detail: `${entry.control.control.from.label}已交接给你，等待确认收到开始实施`,
+      });
+    } else if (review) {
+      tasks.set(entry.id, { label: '核对评审回复', open: () => onReview(entry, review.comment, review.version) });
+      whoNeedsMeMap.set(entry.id, {
+        short: '待你复核',
+        detail: `作者已回复你的评审意见，请核对 V${review.version.version}`,
+      });
+    } else if (canReview) {
+      tasks.set(entry.id, { label: '评审 V' + head.version, href });
+      whoNeedsMeMap.set(entry.id, {
+        short: '待你评审',
+        detail: `${designPublisherLabel(head.publisher.label)}提请了 V${head.version} 评审并指定了你`,
+      });
+    } else if (failed !== undefined) {
+      tasks.set(entry.id, { label: `V${failed} 未通过`, href: href + '&tab=accept&version=' + failed });
+      whoNeedsMeMap.set(entry.id, {
+        short: '待你处理',
+        detail: `实施基线 V${failed} 验收未通过，请查看验收项`,
+      });
+    } else if (awaitingFeedback) {
+      whoNeedsMeMap.set(entry.id, {
+        short: '反馈待回',
+        detail: `有反馈交接指向你（${awaitingFeedback.author.label}），等待跟进处理`,
+      });
+    }
   }
   const attention = (entry: DesignEntry) => tasks.has(entry.id);
   const groupOf = (entry: DesignEntry) =>
@@ -1450,9 +1811,20 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   }
   const scoped = drafts.filter(inScope);
   const activeTeamFilter = (query.team ?? '').trim();
-  const isFoldersWallView = query.view === 'folders';
+  const activeFocusFilter: '' | 'mine' | 'changes' | 'today' =
+    query.focus === 'mine' || query.focus === 'changes' || query.focus === 'today' ? query.focus : '';
   const isUnfiledRootFilter = query.group === '__root__';
   const isInsideNamedFolder = Boolean(module || (query.group && !isUnfiledRootFilter));
+  const hasActiveContentFilter = Boolean(
+    activeFocusFilter ||
+      activeTeamFilter ||
+      query.tag.trim() ||
+      query.search.trim() ||
+      query.framework ||
+      (query.status && query.status !== 'all'),
+  );
+  const isFoldersWallView =
+    query.view === 'folders' && !isInsideNamedFolder && !isUnfiledRootFilter && !hasActiveContentFilter;
   const isFlatChronologicalMode = !isFoldersWallView && !isInsideNamedFolder;
   const teamBoardIdSet =
     activeTeamFilter && activeTeamFilter !== 'personal' && activeTeamFilter !== 'public-team'
@@ -1502,12 +1874,12 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const designsWithoutFolderFilter = scoped.filter(matchesDesignWithoutFolder);
   const boardsWithoutFolderFilter = scopedBoards.filter(matchesBoardWithoutFolder);
 
-  const selectedDesigns = designsWithoutFolderFilter.filter(row => {
+  const designsInGroupScope = designsWithoutFolderFilter.filter(row => {
     if (!query.group) return true;
     if (isUnfiledRootFilter) return !row.scope && groupOf(row) === '未分组';
     return groupOf(row) === query.group || folderOf(row) === query.group;
   });
-  const selectedBoards = boardsWithoutFolderFilter.filter(board => {
+  const boardsInGroupScope = boardsWithoutFolderFilter.filter(board => {
     if (!query.group) return true;
     if (isUnfiledRootFilter) return !board.scope && boardGroupOf(board) === '未分组';
     return boardGroupOf(board) === query.group || boardFolderOf(board) === query.group;
@@ -1517,6 +1889,56 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const hasAnyBoards = boards.length > 0 || kindFilter !== 'all';
   const showDesigns = kindFilter !== 'board';
   const showBoards = kindFilter !== 'design';
+
+  const awaitingDraft = (row: typeof requirements[number]) => !drafts.some(entry => entry.designKey === row.designKey);
+  const openBriefs = showDesigns ? requirements.filter(row => scopeMatches(row.scope) && awaitingDraft(row)
+    && (!query.group || (isUnfiledRootFilter ? requirementFolder(row) === '未分组' : requirementFolder(row) === query.group))) : [];
+  const matchesBrief = (row: typeof requirements[number]) => !query.tag && !query.framework
+    && normalize([row.title, row.designKey, requirementFolder(row)].join(' ')).includes(normalize(query.search.trim()));
+  const myBriefs = permissions.write ? openBriefs.filter(row => row.assignee && row.assignee.id === permissions.actorId) : [];
+  const pendingBriefs = myBriefs.filter(matchesBrief);
+  const unassigned = openBriefs.filter(row => !row.assignee);
+  const teamBriefs = unassigned.filter(matchesBrief);
+  const attentionOnly = showDesigns && query.status === 'attention';
+  const teamOnly = showDesigns && query.status === 'unassigned';
+
+  const nowRenderMs = Date.now();
+  const designMatchesFocus = (entry: DesignEntry, focusMode: 'mine' | 'changes' | 'today'): boolean => {
+    if (focusMode === 'mine') return whoNeedsMeMap.has(entry.id);
+    if (focusMode === 'changes') {
+      return summarizeDesignStatusChange(entry, viewer).hasTransition || whoNeedsMeMap.has(entry.id);
+    }
+    return isTimestampTodayInShanghai(designEntryUpdatedAt(entry), nowRenderMs);
+  };
+  const boardMatchesFocus = (board: DesignBoardEntry, focusMode: 'mine' | 'changes' | 'today'): boolean => {
+    if (focusMode === 'mine') return false;
+    if (focusMode === 'changes') return summarizeBoardStatusChange(board, nowRenderMs).hasTransition;
+    return isTimestampTodayInShanghai(board.updatedAt, nowRenderMs);
+  };
+
+  const focusBaseDesigns = showDesigns ? designsInGroupScope : [];
+  const focusBaseBoards = showBoards ? boardsInGroupScope : [];
+  const focusAllTotal = focusBaseDesigns.length + focusBaseBoards.length;
+  const whoNeedsMeTotal =
+    focusBaseDesigns.filter(d => designMatchesFocus(d, 'mine')).length +
+    (showDesigns ? pendingBriefs.length : 0);
+  const statusChangesTotal =
+    focusBaseDesigns.filter(d => designMatchesFocus(d, 'changes')).length +
+    focusBaseBoards.filter(b => boardMatchesFocus(b, 'changes')).length;
+  const unreadChangesCount =
+    focusBaseDesigns.filter(d => summarizeDesignStatusChange(d, viewer).isUnread || whoNeedsMeMap.has(d.id)).length +
+    focusBaseBoards.filter(b => summarizeBoardStatusChange(b, nowRenderMs).isUnread).length;
+  const todayTotalCount =
+    focusBaseDesigns.filter(d => designMatchesFocus(d, 'today')).length +
+    focusBaseBoards.filter(b => boardMatchesFocus(b, 'today')).length;
+
+  const selectedDesigns = activeFocusFilter
+    ? designsInGroupScope.filter(d => designMatchesFocus(d, activeFocusFilter))
+    : designsInGroupScope;
+  const selectedBoards = activeFocusFilter
+    ? boardsInGroupScope.filter(b => boardMatchesFocus(b, activeFocusFilter))
+    : boardsInGroupScope;
+
   const selected = showDesigns ? selectedDesigns : [];
   const visibleBoards = showBoards ? selectedBoards : [];
 
@@ -1540,23 +1962,12 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           : visibleBoards;
 
   const pending = showDesigns ? selected.filter(attention) : [];
-
-  const awaitingDraft = (row: typeof requirements[number]) => !drafts.some(entry => entry.designKey === row.designKey);
-  const openBriefs = showDesigns ? requirements.filter(row => scopeMatches(row.scope) && awaitingDraft(row)
-    && (!query.group || (isUnfiledRootFilter ? requirementFolder(row) === '未分组' : requirementFolder(row) === query.group))) : [];
-  const matchesBrief = (row: typeof requirements[number]) => !query.tag && !query.framework
-    && normalize([row.title, row.designKey, requirementFolder(row)].join(' ')).includes(normalize(query.search.trim()));
-  const myBriefs = permissions.write ? openBriefs.filter(row => row.assignee && row.assignee.id === permissions.actorId) : [];
-  const pendingBriefs = myBriefs.filter(matchesBrief);
-  const unassigned = openBriefs.filter(row => !row.assignee);
-  const teamBriefs = unassigned.filter(matchesBrief);
-  const attentionOnly = showDesigns && query.status === 'attention';
-  const teamOnly = showDesigns && query.status === 'unassigned';
   const pendingTotal = pending.length + pendingBriefs.length;
 
   const showAttentionOnOverview =
     isFlatChronologicalMode &&
     query.view !== 'all' &&
+    !activeFocusFilter &&
     !activeTeamFilter &&
     !isUnfiledRootFilter &&
     kindFilter !== 'board' &&
@@ -1566,18 +1977,51 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     !query.framework &&
     pendingTotal > 0;
 
-  // 默认「非文件夹 · 全部最新更新」统一时间流：一次性展示全部匹配的设计稿与自由画板，严格按真实最新更新时间倒序排列，无需逐个点进文件夹查找
+  // 默认「非文件夹 · 全部最新更新」统一时间流：一次性展示全部匹配的设计稿与自由画板，严格按真实最新更新时间倒序排列并按时间结构分段，无需逐个点进文件夹查找
   const flatBoardsSource = kindFilter === 'board' ? filteredTabBoards : visibleBoards;
   const shownPendingIds = showAttentionOnOverview ? new Set(pending.map(row => row.id)) : null;
   const flatStreamItems: Array<
     | { kind: 'design'; at: string; id: string; entry: DesignEntry }
     | { kind: 'board'; at: string; id: string; board: DesignBoardEntry }
+    | { kind: 'brief'; at: string; id: string; brief: typeof requirements[number] }
   > = [
     ...selected
       .filter(entry => !shownPendingIds?.has(entry.id))
       .map(entry => ({ kind: 'design' as const, at: designEntryUpdatedAt(entry), id: entry.id, entry })),
     ...flatBoardsSource.map(board => ({ kind: 'board' as const, at: board.updatedAt, id: board.id, board })),
+    ...(activeFocusFilter === 'mine'
+      ? pendingBriefs.map(brief => ({ kind: 'brief' as const, at: brief.sharedAt, id: brief.designKey, brief }))
+      : []),
   ].sort((a, b) => compareTimestampsDesc(a.at, b.at) || a.id.localeCompare(b.id));
+
+  const timeBuckets = (() => {
+    const groups: Array<{
+      key: string;
+      label: string;
+      isToday: boolean;
+      changeCount: number;
+      items: typeof flatStreamItems;
+    }> = [];
+    const byKey = new Map<string, (typeof groups)[number]>();
+    for (const item of flatStreamItems) {
+      const bucketMeta = toChronologicalTimeBucket(item.at, nowRenderMs);
+      let bucket = byKey.get(bucketMeta.key);
+      if (!bucket) {
+        bucket = { ...bucketMeta, changeCount: 0, items: [] };
+        byKey.set(bucketMeta.key, bucket);
+        groups.push(bucket);
+      }
+      bucket.items.push(item);
+      const hasItemChange =
+        item.kind === 'design'
+          ? summarizeDesignStatusChange(item.entry, viewer).hasTransition || whoNeedsMeMap.has(item.entry.id)
+          : item.kind === 'board'
+            ? summarizeBoardStatusChange(item.board, nowRenderMs).hasTransition
+            : true;
+      if (hasItemChange) bucket.changeCount += 1;
+    }
+    return groups;
+  })();
 
   const sections = new Map<string, DesignEntry[]>();
   for (const row of selected) {
@@ -1598,10 +2042,27 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const folderBriefs = isInsideNamedFolder && showDesigns
     ? folderRequirements(module && system ? scopeKey({ systemId: system.id, moduleId: module.id }) : query.group)
     : [];
-  const populatedFolders = [...folders].filter(
-    ([key, row]) =>
-      row.isCustom || row.entries.length || row.boards.length || folderRequirements(key).length,
-  );
+  const folderLatestUpdatedMs = (row: { entries: DesignEntry[]; boards: DesignBoardEntry[] }): number => {
+    let maxMs = 0;
+    for (const d of row.entries) {
+      const ms = parseTimestampMs(designEntryUpdatedAt(d));
+      if (ms > maxMs) maxMs = ms;
+    }
+    for (const b of row.boards) {
+      const ms = parseTimestampMs(b.updatedAt);
+      if (ms > maxMs) maxMs = ms;
+    }
+    return maxMs;
+  };
+  const populatedFolders = [...folders]
+    .filter(
+      ([key, row]) =>
+        row.isCustom || row.entries.length || row.boards.length || folderRequirements(key).length,
+    )
+    .sort((a, b) => {
+      const diff = folderLatestUpdatedMs(b[1]) - folderLatestUpdatedMs(a[1]);
+      return diff !== 0 ? diff : a[1].name.localeCompare(b[1].name, 'zh-CN');
+    });
   const folderOptions = populatedFolders.map(([key, row]) => ({ key, name: row.name, scope: row.scope }));
   const layout = mode === 'cards' ? 'dw-card-grid' : 'dw-list';
 
@@ -1759,11 +2220,12 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
         href={draftHref(entry)}
         onLarge={onLarge}
         task={tasks.get(entry.id)}
+        whoNeedsMe={whoNeedsMeMap.get(entry.id)}
         showKindBadge={hasAnyBoards}
         folderName={showFolderChip ? fName : undefined}
         onOpenFolder={showFolderChip ? () => openFolder(fKey, folders.get(fKey)?.scope) : undefined}
         activeTag={query.tag}
-        onSelectTag={nextTag => onChange({ tag: nextTag })}
+        onSelectTag={nextTag => onChange({ tag: nextTag, ...(query.view === 'folders' ? { view: '' } : {}) })}
         canOrganize={canHumanOrganize}
         folderOptions={folderOptions}
         onMoveDesignFolder={handleMoveDesignFolder}
@@ -1789,7 +2251,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
         onOpenFolder={showFolderChip ? () => openFolder(fKey, folders.get(fKey)?.scope ?? board.scope) : undefined}
         activeTag={query.tag}
         availableTags={tags}
-        onSelectTag={nextTag => onChange({ tag: nextTag })}
+        onSelectTag={nextTag => onChange({ tag: nextTag, ...(query.view === 'folders' ? { view: '' } : {}) })}
         canEdit={canActorMutateBoard(board, actorForBoard)}
         canManageOwnership={canActorManageBoardOwnership(board, actorForBoard)}
         teams={allTeams}
@@ -1803,8 +2265,32 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
       />
     );
   };
+  const renderBriefCard = (brief: typeof requirements[number]) => (
+    <SurfaceCard asChild key={brief.designKey} surfaceId={`brief:${brief.designKey}`}>
+      <Link
+        className="dw-design-card dw-brief-card"
+        to={'/design?' + new URLSearchParams({ project: projectId, brief: brief.designKey })}
+      >
+        <span className="dw-thumb">
+          {isNewDesignRequirement(brief, viewer) && <small className="dw-card-new">新需求</small>}
+          <Folder size={24} aria-hidden />
+        </span>
+        <footer>
+          <div className="dw-card-heading"><strong className="dw-card-title">{brief.title}</strong></div>
+          <div className="dw-card-meta"><span className="dw-status">待出稿</span><time dateTime={brief.sharedAt}>{designUpdatedTimeLabel(brief.sharedAt)}</time></div>
+          <div className="dw-card-provenance"><small>{brief.assignee?.label ?? '等设计方认领'}</small></div>
+        </footer>
+      </Link>
+    </SurfaceCard>
+  );
   const cardGrid = (rows: DesignEntry[]) => <div className={layout}>{rows.map(renderCard)}</div>;
+  const focusLabels: Record<'mine' | 'changes' | 'today', string> = {
+    mine: '谁找我 · 待处理',
+    changes: '状态变更 · 新动态',
+    today: '今天更新',
+  };
   const filters = [
+    ['focus', activeFocusFilter ? focusLabels[activeFocusFilter] : ''],
     ['status', query.status && query.status !== 'all' ? libraryStatuses.find(([id]) => id === query.status)?.[1] ?? legacyStatuses[query.status] : ''],
     ['tag', query.tag && '#' + query.tag],
     ['framework', query.framework && (frameworks.find(row => row.id === query.framework)?.versions.at(-1)?.title ?? query.framework)],
@@ -1855,8 +2341,25 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     });
     return tBoards.length + linkedDesigns.length;
   };
+  const countForSystem = (sysId: string, modId?: string) => {
+    const matchRef = (ref?: DesignModuleRef) =>
+      ref?.systemId === sysId && (!modId || ref?.moduleId === modId);
+    const dCount = showDesigns
+      ? drafts.filter(d => {
+          const s = resolvedEntryScopes.get(d.id);
+          return matchRef(s) || Boolean(s?.related?.some(matchRef));
+        }).length
+      : 0;
+    const bCount = showBoards
+      ? boards.filter(b => {
+          const s = resolvedBoardScopes.get(b.id);
+          return matchRef(s) || Boolean(s?.related?.some(matchRef));
+        }).length
+      : 0;
+    return dCount + bCount;
+  };
   const namedRailFolders = populatedFolders.filter(([key]) => key !== '未分组');
-  const VISIBLE_RAIL_FOLDERS = 8;
+  const VISIBLE_RAIL_FOLDERS = 10;
   const visibleRailFolders = (() => {
     if (showAllFolders || Boolean(draggingItem) || namedRailFolders.length <= VISIBLE_RAIL_FOLDERS) {
       return namedRailFolders;
@@ -1884,7 +2387,9 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     return head;
   })();
   const hasActiveRailFilter = Boolean(
-    activeTeamFilter ||
+    activeFocusFilter ||
+      activeTeamFilter ||
+      query.system ||
       query.group ||
       query.module ||
       query.tag ||
@@ -1924,7 +2429,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
       .filter(row => !row.scope && entryWasMovedToRoot(row, folderAliases))
       .map(entry => ({ kind: 'design' as const, at: designEntryUpdatedAt(entry), id: entry.id, entry })),
     ...visibleBoards
-      .filter(b => !b.scope && boardGroupOf(b) === '未分组')
+      .filter(b => effectiveBoardVisibility(b) === 'team' && !b.scope && boardGroupOf(b) === '未分组')
       .map(board => ({ kind: 'board' as const, at: board.updatedAt, id: board.id, board })),
   ].sort((a, b) => compareTimestampsDesc(a.at, b.at) || a.id.localeCompare(b.id));
 
@@ -1975,10 +2480,10 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     <div className="dw-library-bar dw-row">
       <div className="dw-row dw-library-scope">
         <h1>{frameworkList ? '框架' : isInsideNamedFolder ? (module?.name ?? folderTitle(query.group)) : isUnfiledRootFilter ? '未归档（外层根）' : '设计'}</h1>
-        {systems.length > 0 && <select value={query.system} aria-label="所属系统" onChange={event => onChange({ system: event.target.value, module: '', group: '' })}>
-          <option value="">全部系统</option>{systems.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+        {effectiveSystems.length > 0 && <select value={query.system} aria-label="所属系统" onChange={event => onChange({ system: event.target.value, module: '', group: '' })}>
+          <option value="">全部系统</option>{effectiveSystems.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
         </select>}
-        {system && <select value={query.module} aria-label="所属模块" onChange={event => onChange({ module: event.target.value, group: '' })}>
+        {system && <select value={query.module} aria-label="所属模块" onChange={event => onChange({ module: event.target.value, group: '', ...(event.target.value && query.view === 'folders' ? { view: '' } : {}) })}>
           <option value="">全部模块</option>{system.modules.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
         </select>}
         {!frameworkList && hasAnyBoards && (
@@ -2021,9 +2526,9 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           ariaLabel={hasAnyBoards ? '搜索稿件与画板' : '搜索稿件'}
           placeholder={hasAnyBoards ? '搜稿件、画板或 PR' : '搜名称、文件夹、编号或 PR'}
           value={query.search}
-          onCommit={next => onChange({ q: next }, true)}
+          onCommit={next => onChange({ q: next, ...(next.trim() && query.view === 'folders' ? { view: '' } : {}) }, true)}
         />
-        <select value={query.status || 'all'} aria-label="状态" onChange={event => onChange({ status: event.target.value === 'all' ? '' : event.target.value, filter: '' })}>
+        <select value={query.status || 'all'} aria-label="状态" onChange={event => onChange({ status: event.target.value === 'all' ? '' : event.target.value, filter: '', ...(event.target.value !== 'all' && query.view === 'folders' ? { view: '' } : {}) })}>
           {libraryStatuses.map(([value, label]) => {
             if (value === 'unassigned' && !unassigned.length && !teamOnly) return null;
             const count = value === 'attention' ? scoped.filter(attention).length + myBriefs.length
@@ -2032,7 +2537,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           })}
           {Object.hasOwn(legacyStatuses, query.status) && <option value={query.status}>{legacyStatuses[query.status]}</option>}
         </select>
-        {!showLibraryRail && tags.length > 0 && <select value={query.tag} aria-label="标签" onChange={event => onChange({ tag: event.target.value })}>
+        {!showLibraryRail && tags.length > 0 && <select value={query.tag} aria-label="标签" onChange={event => onChange({ tag: event.target.value, ...(event.target.value && query.view === 'folders' ? { view: '' } : {}) })}>
           <option value="">标签</option>{tags.map(value => <option key={value}>{value}</option>)}</select>}
         <div className="dw-segments" aria-label="稿件布局">
           <button aria-pressed={mode === 'cards'} type="button" onClick={() => onChange({ mode: '' })} aria-label="卡片墙"><Grid2X2 /></button>
@@ -2069,8 +2574,8 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
               <button
                 type="button"
                 data-testid="view-mode-all"
-                aria-pressed={!isFoldersWallView && !isInsideNamedFolder}
-                onClick={() => onChange({ view: '', group: '', module: '' })}
+                aria-pressed={!isFoldersWallView && !isInsideNamedFolder && !isUnfiledRootFilter}
+                onClick={() => onChange({ view: '', group: '', module: '', focus: '' })}
                 title="一次性看全部稿件与画板，不按文件夹折叠，严格按最新更新时间倒序排列"
               >
                 全部 · 按更新 {unfoldedAllCount}
@@ -2079,7 +2584,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 type="button"
                 data-testid="view-mode-folders"
                 aria-pressed={isFoldersWallView}
-                onClick={() => onChange({ view: 'folders', group: '', module: '' })}
+                onClick={() => onChange({ view: 'folders', group: '', module: '', focus: '', q: '', tag: '', status: '', filter: '', team: '', framework: '', frameworkFilter: '' })}
                 title="切换到文件夹卡片墙视图管理目录"
               >
                 文件夹视图 {populatedFolders.length}
@@ -2094,6 +2599,165 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
               目录与标签{tags.length > 0 ? ` · ${tags.length}` : ''}
             </button>
           </div>
+
+          {/* 关注与提醒（置顶注意力中心：谁找我、状态变更了什么、今天更新、全部时间流） */}
+          <div className="db-rail-section" data-testid="rail-attention-section">
+            <div className="db-rail-heading">
+              <span>关注与提醒</span>
+              {activeFocusFilter && (
+                <button
+                  type="button"
+                  className="db-rail-clear-link"
+                  data-testid="rail-clear-focus-btn"
+                  onClick={() => onChange({ focus: '' })}
+                  title="返回全部时间流"
+                >
+                  <X size={11} /> 全部
+                </button>
+              )}
+            </div>
+            <div className="db-rail-list">
+              <button
+                type="button"
+                className="db-rail-item"
+                data-testid="rail-focus-all"
+                aria-pressed={!isFoldersWallView && !isInsideNamedFolder && !isUnfiledRootFilter && !activeFocusFilter}
+                onClick={() => onChange({ focus: '', view: '', group: '', module: '' })}
+                title="按时间结构（今天 / 近 7 天 / 近 30 天 / 月份）一次性看全部稿件与画板"
+              >
+                <Clock size={13} className="db-rail-icon" />
+                <span className="db-rail-item-name">全部时间流</span>
+                <span className="db-rail-count">{focusAllTotal}</span>
+              </button>
+              <button
+                type="button"
+                className="db-rail-item"
+                data-testid="rail-focus-mine"
+                aria-pressed={activeFocusFilter === 'mine'}
+                onClick={() => onChange({ focus: activeFocusFilter === 'mine' ? '' : 'mine', ...(query.view === 'folders' ? { view: '' } : {}) })}
+                title="查看指派给我评审、待我接手实施、反馈待我回复或分配给我的需求"
+              >
+                <Bell size={13} className="db-rail-icon" />
+                <span className="db-rail-item-name">谁找我 · 待处理</span>
+                <span className={`db-rail-count${whoNeedsMeTotal > 0 ? ' db-rail-count--alert' : ''}`}>{whoNeedsMeTotal}</span>
+              </button>
+              <button
+                type="button"
+                className="db-rail-item"
+                data-testid="rail-focus-changes"
+                aria-pressed={activeFocusFilter === 'changes'}
+                onClick={() => onChange({ focus: activeFocusFilter === 'changes' ? '' : 'changes', ...(query.view === 'folders' ? { view: '' } : {}) })}
+                title="查看版本升级、提请评审、验收结论、交接状态变更、新讨论及定版画板"
+              >
+                <Sparkles size={13} className="db-rail-icon" />
+                <span className="db-rail-item-name">状态变更 · 新动态</span>
+                <span className={`db-rail-count${unreadChangesCount > 0 ? ' db-rail-count--change' : ''}`}>{statusChangesTotal}</span>
+              </button>
+              <button
+                type="button"
+                className="db-rail-item"
+                data-testid="rail-focus-today"
+                aria-pressed={activeFocusFilter === 'today'}
+                onClick={() => onChange({ focus: activeFocusFilter === 'today' ? '' : 'today', ...(query.view === 'folders' ? { view: '' } : {}) })}
+                title="仅看今天（北京时间）有新推进或新发布的稿件与画板"
+              >
+                <Activity size={13} className="db-rail-icon" />
+                <span className="db-rail-item-name">今天更新</span>
+                <span className={`db-rail-count${todayTotalCount > 0 ? ' db-rail-count--today' : ''}`}>{todayTotalCount}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* 系统归类（自动识别显式归属与框架 / designKey / 分组前缀，完整呈现 MAP / CDS / LLMGW 及其子模块类型） */}
+          {effectiveSystems.length >= 2 && (
+            <div className="db-rail-section" data-testid="rail-systems-section">
+              <div className="db-rail-heading">
+                <span>系统归类</span>
+                {query.system && (
+                  <button
+                    type="button"
+                    className="db-rail-clear-link"
+                    data-testid="rail-clear-system-btn"
+                    onClick={() => onChange({ system: '', module: '' })}
+                    title="返回全部系统"
+                  >
+                    <X size={11} /> 全部
+                  </button>
+                )}
+              </div>
+              <div className="db-rail-list">
+                <button
+                  type="button"
+                  className="db-rail-item"
+                  data-testid="rail-system-all"
+                  aria-pressed={!query.system}
+                  onClick={() => onChange({ system: '', module: '', group: '' })}
+                  title="查看全部系统的设计稿与自由画板"
+                >
+                  <Layers size={13} className="db-rail-icon" />
+                  <span className="db-rail-item-name">全部系统</span>
+                  <span className="db-rail-count">{(showDesigns ? drafts.length : 0) + (showBoards ? boards.length : 0)}</span>
+                </button>
+                {effectiveSystems.map(sysRow => {
+                  const sysTotal = countForSystem(sysRow.id);
+                  const isSysActive = query.system === sysRow.id;
+                  return (
+                    <div key={sysRow.id} className="db-rail-sys-group">
+                      <button
+                        type="button"
+                        className="db-rail-item"
+                        data-testid={`rail-system-${sysRow.id}`}
+                        aria-pressed={isSysActive && !query.module}
+                        onClick={() =>
+                          onChange({
+                            system: isSysActive && !query.module ? '' : sysRow.id,
+                            module: '',
+                            group: '',
+                            ...(query.view === 'folders' ? { view: '' } : {}),
+                          })
+                        }
+                        title={`查看 ${sysRow.name} 系统下的全部类型与稿件（${sysTotal} 项）`}
+                      >
+                        <Layers size={13} className="db-rail-icon" />
+                        <span className="db-rail-item-name">{sysRow.name}</span>
+                        <span className="db-rail-count">{sysTotal}</span>
+                      </button>
+                      {isSysActive && sysRow.modules.length > 0 && (
+                        <div className="db-rail-submodules" data-testid={`rail-submodules-${sysRow.id}`}>
+                          {sysRow.modules.map(modRow => {
+                            const modCount = countForSystem(sysRow.id, modRow.id);
+                            if (modCount === 0 && query.module !== modRow.id) return null;
+                            const isModActive = query.module === modRow.id;
+                            return (
+                              <button
+                                type="button"
+                                key={modRow.id}
+                                className="db-rail-subitem"
+                                data-testid={`rail-module-${sysRow.id}-${modRow.id}`}
+                                aria-pressed={isModActive}
+                                onClick={() =>
+                                  onChange({
+                                    system: sysRow.id,
+                                    module: isModActive ? '' : modRow.id,
+                                    group: '',
+                                    ...(query.view === 'folders' ? { view: '' } : {}),
+                                  })
+                                }
+                                title={`${sysRow.name} · ${modRow.name}（${modCount} 项）`}
+                              >
+                                <span className="db-rail-item-name">{modRow.name}</span>
+                                <span className="db-rail-count">{modCount}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* 空间与团队（借鉴 MAP 网页托管 SpaceBar / TeamSwitcher：行内即建、双击重命名、拖拽即移入） */}
           <div className="db-rail-section" data-testid="section-teams-bar">
@@ -2325,8 +2989,8 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                     type="button"
                     className="db-rail-clear-link"
                     data-testid="rail-clear-filters-btn"
-                    onClick={() => onChange({ group: '', module: '', tag: '', team: '', status: '', filter: '', q: '' })}
-                    title="清空当前空间、目录、标签与搜索筛选"
+                    onClick={() => onChange({ focus: '', system: '', group: '', module: '', tag: '', team: '', status: '', filter: '', q: '' })}
+                    title="清空当前关注、系统、空间、目录、标签与搜索筛选"
                   >
                     清空筛选
                   </button>
@@ -2568,7 +3232,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                       className="db-rail-item"
                       data-testid={`rail-tag-${item.tag}`}
                       aria-pressed={isActiveRailTag}
-                      onClick={() => onChange({ tag: isActiveRailTag ? '' : item.tag })}
+                      onClick={() => onChange({ tag: isActiveRailTag ? '' : item.tag, ...(query.view === 'folders' ? { view: '' } : {}) })}
                       title={`#${item.tag}（${item.count} 项）`}
                     >
                       <Hash size={12} className="db-rail-icon" />
@@ -2607,6 +3271,12 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 <strong className="db-headline-lead">
                   {isFoldersWallView ? (
                     <><Folder size={13} />文件夹视图</>
+                  ) : activeFocusFilter === 'mine' ? (
+                    <><Bell size={13} />谁找我 · 待处理</>
+                  ) : activeFocusFilter === 'changes' ? (
+                    <><Sparkles size={13} />状态变更 · 新动态</>
+                  ) : activeFocusFilter === 'today' ? (
+                    <><Activity size={13} />今天更新</>
                   ) : activeTeamFilter === 'personal' ? (
                     <><Lock size={13} />我的个人空间</>
                   ) : activeTeamFilter === 'public-team' ? (
@@ -2614,15 +3284,17 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                   ) : activeCustomTeam ? (
                     <><Users size={13} />团队 · {activeCustomTeam.label}</>
                   ) : isInsideNamedFolder ? (
-                    <><Folder size={13} />{module?.name ?? folderTitle(query.group)}</>
+                    <><Folder size={13} />{system && module ? `${system.name} · ${module.name}` : (module?.name ?? folderTitle(query.group))}</>
                   ) : isUnfiledRootFilter ? (
                     <><ArrowUpLeft size={13} />未归档（外层根）</>
                   ) : query.tag ? (
                     <><Hash size={13} />{normalizeBoardTagToken(query.tag)}</>
                   ) : query.search.trim() ? (
                     <>搜索「{query.search.trim()}」</>
+                  ) : system ? (
+                    <><Layers size={13} />{system.name} · 全部最新更新</>
                   ) : (
-                    '全部最新更新'
+                    <><Clock size={13} />全部最新更新</>
                   )}
                 </strong>
                 <span className="db-headline-stats">
@@ -2633,10 +3305,10 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                     </>
                   ) : (
                     <>
-                      共 {totalDesignCount + totalBoardCount} 项
-                      {hasAnyBoards ? `（${totalDesignCount} 份设计稿 · ${totalBoardCount} 张画板）` : ''}
-                      {isFlatChronologicalMode ? ' · 按最新更新时间倒序平铺' : ''}
-                      {recent7dCount > 0 ? ` · 近 7 天活跃 ${recent7dCount} 项` : ''}
+                      共 {flatStreamItems.length + (showAttentionOnOverview ? pendingTotal : 0)} 项
+                      {hasAnyBoards && !activeFocusFilter ? `（${totalDesignCount} 份设计稿 · ${totalBoardCount} 张画板）` : hasAnyBoards ? `（${totalDesignCount} 份设计稿 · ${totalBoardCount} 张画板${activeFocusFilter === 'mine' && pendingBriefs.length > 0 ? ` · ${pendingBriefs.length} 份需求` : ''}）` : ''}
+                      {isFlatChronologicalMode ? ' · 按时间结构分段平铺' : ''}
+                      {recent7dCount > 0 && !activeFocusFilter ? ` · 近 7 天活跃 ${recent7dCount} 项` : ''}
                     </>
                   )}
                 </span>
@@ -2699,20 +3371,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
             <h2>等你处理 <small>{pendingTotal}</small></h2>
             <div className={layout}>
               {pending.map(renderCard)}
-              {pendingBriefs.map(brief => <SurfaceCard asChild key={brief.designKey} surfaceId={`brief:${brief.designKey}`}>
-                <Link className="dw-design-card dw-brief-card"
-                to={'/design?' + new URLSearchParams({ project: projectId, brief: brief.designKey })}>
-                <span className="dw-thumb">
-                  {isNewDesignRequirement(brief, viewer) && <small className="dw-card-new">新需求</small>}
-                  <Folder size={24} aria-hidden />
-                </span>
-                <footer>
-                  <div className="dw-card-heading"><strong className="dw-card-title">{brief.title}</strong></div>
-                  <div className="dw-card-meta"><span className="dw-status">待出稿</span><time dateTime={brief.sharedAt}>{designUpdatedTimeLabel(brief.sharedAt)}</time></div>
-                  <div className="dw-card-provenance"><small>{brief.assignee?.label ?? '等设计方认领'}</small></div>
-                </footer>
-                </Link>
-              </SurfaceCard>)}
+              {pendingBriefs.map(renderBriefCard)}
             </div>
           </section>}
           {attentionOnly && !pendingTotal && <p className="dw-placeholder">当前范围没有等你处理的事项。</p>}
@@ -2720,7 +3379,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
             ? <DesignRequirementList workspace={workspace} viewer={viewer} requirements={teamBriefs} />
             : <p className="dw-placeholder">当前范围没有待认领的需求。</p>)}
 
-          {/* 分支 A（全局默认）：非文件夹 · 全部最新更新平铺流（一次性看全部，按真实最新更新时间倒序排列，绝不把最近更新藏进文件夹） */}
+          {/* 分支 A（全局默认）：非文件夹 · 全部最新更新时间结构流（一次性看全部，按真实最新更新时间倒序与时间轴分段，绝不把最近更新藏进文件夹） */}
           {isFlatChronologicalMode && !attentionOnly && !teamOnly && (
             <>
               {renderBoardScopeToolbar()}
@@ -2729,7 +3388,13 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
               ) : flatStreamItems.length === 0 ? (
                 !pendingTotal && (
                   <p className="dw-placeholder">
-                    {hasAnyBoards ? '没有找到匹配的设计稿或自由画板。' : '这个范围没有匹配的稿件。'}
+                    {activeFocusFilter === 'mine'
+                      ? '当前没有指派给你处理的设计稿、评审、反馈或待出稿需求。'
+                      : activeFocusFilter === 'today'
+                        ? '今天还没有新更新的设计稿或自由画板。'
+                        : hasAnyBoards
+                          ? '没有找到匹配的设计稿或自由画板。'
+                          : '这个范围没有匹配的稿件。'}
                   </p>
                 )
               ) : (
@@ -2739,10 +3404,35 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                       <h2>全部最新更新 <small>{flatStreamItems.length}</small></h2>
                     </div>
                   )}
-                  <div className={layout} data-testid="all-flat-grid">
-                    {flatStreamItems.map(item =>
-                      item.kind === 'design' ? renderCard(item.entry) : renderBoardCard(item.board),
-                    )}
+                  <div className="db-time-stream" data-testid="all-flat-grid">
+                    {timeBuckets.map(bucket => (
+                      <div
+                        key={bucket.key}
+                        className="db-time-bucket"
+                        data-testid={`time-bucket-${bucket.key}`}
+                        data-today={bucket.isToday || undefined}
+                      >
+                        <div className="db-time-bucket-head">
+                          <span className="db-time-bucket-dot" aria-hidden="true" />
+                          <h3 className="db-time-bucket-title">{bucket.label}</h3>
+                          <span className="db-time-bucket-count">{bucket.items.length} 项</span>
+                          {bucket.changeCount > 0 && (
+                            <span className="db-time-bucket-summary">
+                              含动态变更 {bucket.changeCount} 项
+                            </span>
+                          )}
+                        </div>
+                        <div className={layout}>
+                          {bucket.items.map(item =>
+                            item.kind === 'design'
+                              ? renderCard(item.entry)
+                              : item.kind === 'board'
+                                ? renderBoardCard(item.board)
+                                : renderBriefCard(item.brief),
+                          )}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </section>
               )}

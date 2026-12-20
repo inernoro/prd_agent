@@ -79,4 +79,25 @@ describe('设计页技能指南与新人全链路教程', () => {
     expect(isBoardVisibleInActorList(personalBoard, { id: 'project-key:second-key', ownerUserId: 'basic:admin', kind: 'agent' })).toBe(true);
     expect(isBoardVisibleInActorList(personalBoard, { id: 'project-key:other-key', ownerUserId: 'basic:other', kind: 'agent' })).toBe(false);
   });
+
+  it('提供指向性个人画板绘制技能 /cds-demo（含 /cds-draw、/cds-board、「画一下」别名）并吸顶固定设计主工具栏', () => {
+    const skillMd = readFileSync(resolve(__dirname, '../../../.claude/skills/cds-demo/SKILL.md'), 'utf8');
+    expect(skillMd).toMatch(/^name:\s*cds-demo\r?$/m);
+    expect(skillMd).toContain('/cds-demo');
+    expect(skillMd).toContain('/cds-draw');
+    expect(skillMd).toContain('/cds-board');
+    expect(skillMd).toContain('画一下');
+    expect(skillMd).toContain('visibility: "personal"');
+    expect(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(skillMd)).toBe(false);
+
+    const examples = new Set(menuIntents.menus.flatMap(menu => menu.intents.flatMap(intent => intent.say)));
+    expect(examples.has('画一下 xx')).toBe(true);
+    expect(examples.has('用 cds-demo 画 xx')).toBe(true);
+
+    const layoutCss = readFileSync(
+      resolve(__dirname, '../../web/src/pages/design-workspace/design-library-layout.css'),
+      'utf8',
+    );
+    expect(layoutCss).toMatch(/\.dw-library-bar\s*\{[^}]*position:\s*sticky;/s);
+  });
 });

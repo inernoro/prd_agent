@@ -3867,13 +3867,13 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         ...wsForRail,
         designs: [designUnfiledOldest, designMidCreated, designOldCreatedButJustUpdated],
       };
-      const renderLibraryView = (queryPatch: Partial<{ view: string; group: string; team: string; tag: string; search: string }>) =>
+      const renderLibraryView = (queryPatch: Partial<{ view: string; group: string; team: string; tag: string; search: string; focus: string; system: string; module: string }>, customWs?: DesignWorkspace) =>
         renderToStaticMarkup(
           createElement(
             MemoryRouter,
             null,
             createElement(DesignLibrary, {
-              workspace: multiFolderWs,
+              workspace: customWs ?? multiFolderWs,
               boards: [boardSecondNewest],
               kindFilter: 'all',
               query: {
@@ -3882,10 +3882,11 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
                 status: '',
                 tag: queryPatch.tag ?? '',
                 framework: '',
-                system: '',
-                module: '',
+                system: queryPatch.system ?? '',
+                module: queryPatch.module ?? '',
                 view: queryPatch.view ?? '',
                 team: queryPatch.team ?? '',
+                focus: queryPatch.focus ?? '',
               },
               onChange: () => {},
               mode: 'cards',
@@ -3925,19 +3926,153 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         '外层根目录未归档稿件',
       ]);
 
-      // Unfiled root filter (__root__) returns only outer-root unfiled items
+      // Unfiled root filter (__root__) returns only outer-root unfiled items and unpresses view-mode-all
       const rootOnlyHtml = renderLibraryView({ group: '__root__' });
       const rootTitles = Array.from(rootOnlyHtml.matchAll(/class="dw-card-title"[^>]*>([^<]+)</g), m => m[1]);
       expect(rootTitles).toEqual(['外层根目录未归档稿件']);
+      expect(rootOnlyHtml).toContain('data-testid="view-mode-all" aria-pressed="false"');
 
-      // Explicit view='folders' switches to visual folder cards wall
-      const foldersWallHtml = renderLibraryView({ view: 'folders' });
+      // Explicit view='folders' switches to visual folder cards wall, excludes personal unfiled boards from shared outer root, and falls back to flat filtered results when search/filters are active
+      const personalUnfiledBoard: DesignBoardEntry = {
+        ...boardSecondNewest,
+        id: 'BRD-PERS-UNFILED',
+        title: '仅本人可见未归档私密画板',
+        visibility: 'personal',
+        ownerId: inernoroSteward.id,
+        group: undefined,
+      };
+      const foldersWallHtml = renderToStaticMarkup(
+        createElement(
+          MemoryRouter,
+          null,
+          createElement(DesignLibrary, {
+            workspace: multiFolderWs,
+            boards: [boardSecondNewest, personalUnfiledBoard],
+            kindFilter: 'all',
+            query: { search: '', group: '', status: '', tag: '', framework: '', system: '', module: '', view: 'folders', team: '' },
+            onChange: () => {},
+            mode: 'cards',
+            viewer: { designs: {}, briefs: {} },
+            frameworkList: false,
+            onFramework: () => {},
+            onReview: () => {},
+            onLarge: () => {},
+          }),
+        ),
+      );
       expect(foldersWallHtml).toContain('data-testid="section-folders"');
       expect(foldersWallHtml).toContain('data-testid="folder-card-深层目录甲"');
       expect(foldersWallHtml).toContain('data-testid="folder-card-深层目录乙"');
       expect(foldersWallHtml).toContain('data-testid="folder-card-深层目录丙"');
+      expect(foldersWallHtml).not.toContain('仅本人可见未归档私密画板');
+
+      const foldersWithSearchMissHtml = renderLibraryView({ view: 'folders', search: '完全不存在的关键词999' });
+      expect(foldersWithSearchMissHtml).not.toContain('data-testid="section-folders"');
+      expect(foldersWithSearchMissHtml).toContain('没有找到匹配的设计稿或自由画板');
+
+      // Left-rail Attention Reminders (关注与提醒) + Chronological Time Buckets + Multi-Signal MAP/CDS/LLMGW System Categorization
+      expect(defaultAllHtml).toContain('data-testid="rail-attention-section"');
+      expect(defaultAllHtml).toContain('data-testid="rail-focus-all"');
+      expect(defaultAllHtml).toContain('data-testid="rail-focus-mine"');
+      expect(defaultAllHtml).toContain('data-testid="rail-focus-changes"');
+      expect(defaultAllHtml).toContain('data-testid="rail-focus-today"');
+      expect(defaultAllHtml).toContain('class="db-time-bucket"');
+
+      const reviewForMeDesign: DesignEntry = {
+        ...designMidCreated,
+        id: 'DSN-MAP-CREATE-01',
+        designKey: 'map/quick-creation',
+        scope: undefined,
+        reviewRequested: true,
+        reviewers: [{ id: inernoroSteward.id, label: inernoroSteward.label, kind: 'person' }],
+        versions: [
+          {
+            ...baseVer,
+            version: 2,
+            title: 'MAP 快速创作交互定稿',
+            framework: 'FW-MAP-ADMIN',
+            group: 'MAP · 创作',
+            createdAt: new Date().toISOString(),
+          },
+        ],
+      };
+      const mapWebHostingUnscoped: DesignEntry = {
+        ...designUnfiledOldest,
+        id: 'DSN-MAP-HOSTING-02',
+        designKey: 'map/web-hosting-list',
+        scope: undefined,
+        groupOverride: undefined,
+        versions: [
+          {
+            ...baseVer,
+            version: 1,
+            title: '网页托管 · 资产库列表重排',
+            framework: 'FW-MAP-ADMIN',
+            group: 'MAP · 网页托管',
+            createdAt: '2026-12-15T10:00:00.000Z',
+          },
+        ],
+      };
+      const llmgwUnscoped: DesignEntry = {
+        ...designUnfiledOldest,
+        id: 'DSN-LLMGW-03',
+        designKey: 'llmgw/console-a3',
+        scope: undefined,
+        groupOverride: undefined,
+        versions: [
+          {
+            ...baseVer,
+            version: 1,
+            title: 'LLMGW 控制台调性定稿',
+            framework: 'FW-LLMGW',
+            group: 'LLMGW 控制台',
+            createdAt: '2026-12-14T10:00:00.000Z',
+          },
+        ],
+      };
+      const categorizedWs: DesignWorkspace = {
+        ...multiFolderWs,
+        systems: [
+          { id: 'cds', name: 'CDS', framework: 'FW-CDS-UI', modules: [{ id: 'design', name: '设计', framework: 'FW-CDS-UI' }] },
+          { id: 'map', name: 'MAP', framework: 'FW-MAP-ADMIN', modules: [{ id: 'web-hosting', name: '网页托管', framework: 'FW-MAP-ADMIN' }] },
+        ],
+        designs: [designOldCreatedButJustUpdated, reviewForMeDesign, mapWebHostingUnscoped, llmgwUnscoped],
+      };
+
+      // 1) focus='mine' surfaces items waiting on the current user with mention overlay pill
+      const focusMineHtml = renderLibraryView({ focus: 'mine' }, categorizedWs);
+      expect(focusMineHtml).toContain('data-testid="mention-pill-DSN-MAP-CREATE-01"');
+      expect(focusMineHtml).toContain('待你评审');
+      const focusMineTitles = Array.from(focusMineHtml.matchAll(/class="dw-card-title"[^>]*>([^<]+)</g), m => m[1]);
+      expect(focusMineTitles).toEqual(['MAP 快速创作交互定稿']);
+
+      // 2) focus='changes' surfaces items with version/review/discussion transitions
+      const focusChangesHtml = renderLibraryView({ focus: 'changes' }, categorizedWs);
+      expect(focusChangesHtml).toContain('MAP 快速创作交互定稿');
+      expect(focusChangesHtml).toContain('早期创建但刚刚有评审活动的稿件');
+
+      // 3) System categorization resolves unscoped MAP designs into MAP (and derived/matched MAP modules) + auto-supplements LLMGW
+      const mapSystemHtml = renderLibraryView({ system: 'map' }, categorizedWs);
+      expect(mapSystemHtml).toContain('data-testid="rail-systems-section"');
+      expect(mapSystemHtml).toContain('data-testid="rail-system-map"');
+      expect(mapSystemHtml).toContain('data-testid="rail-system-llmgw"');
+      expect(mapSystemHtml).toContain('data-testid="rail-submodules-map"');
+      expect(mapSystemHtml).toContain('data-testid="rail-module-map-web-hosting"');
+      expect(mapSystemHtml).toContain('data-testid="rail-module-map-quick-creation"');
+      const mapTitles = Array.from(mapSystemHtml.matchAll(/class="dw-card-title"[^>]*>([^<]+)</g), m => m[1]);
+      expect(mapTitles).toEqual(['MAP 快速创作交互定稿', '网页托管 · 资产库列表重排']);
+
+      const mapCreationModuleHtml = renderLibraryView({ system: 'map', module: 'quick-creation' }, categorizedWs);
+      const mapCreationTitles = Array.from(mapCreationModuleHtml.matchAll(/class="dw-card-title"[^>]*>([^<]+)</g), m => m[1]);
+      expect(mapCreationTitles).toEqual(['MAP 快速创作交互定稿']);
+
+      const llmgwSystemHtml = renderLibraryView({ system: 'llmgw' }, categorizedWs);
+      const llmgwTitles = Array.from(llmgwSystemHtml.matchAll(/class="dw-card-title"[^>]*>([^<]+)</g), m => m[1]);
+      expect(llmgwTitles).toEqual(['LLMGW 控制台调性定稿']);
+
       expect(EMOJI_OR_CIRCLED_RE.test(defaultAllHtml)).toBe(false);
       expect(EMOJI_OR_CIRCLED_RE.test(foldersWallHtml)).toBe(false);
+      expect(EMOJI_OR_CIRCLED_RE.test(mapSystemHtml)).toBe(false);
     } finally {
       await new Promise<void>(resolve => mockMapServer.close(() => resolve()));
     }

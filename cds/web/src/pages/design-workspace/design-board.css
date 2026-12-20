@@ -2936,6 +2936,67 @@ button.db-folder-chip:hover {
   font-weight: 600;
 }
 
+.db-rail-count--alert {
+  padding: 0.0625rem 0.4375rem;
+  background: hsl(var(--primary-soft));
+  border: 1px solid color-mix(in srgb, hsl(var(--primary)) 34%, var(--dw-line));
+  color: hsl(var(--primary-ink));
+  font-weight: 650;
+}
+
+.db-rail-count--change {
+  padding: 0.0625rem 0.4375rem;
+  background: hsl(var(--info-soft));
+  border: 1px solid color-mix(in srgb, hsl(var(--info)) 30%, var(--dw-line));
+  color: var(--dw-info-ink);
+  font-weight: 650;
+}
+
+.db-rail-count--today {
+  padding: 0.0625rem 0.4375rem;
+  background: hsl(var(--ok-soft));
+  border: 1px solid color-mix(in srgb, hsl(var(--ok)) 28%, var(--dw-line));
+  color: var(--dw-ok-ink);
+  font-weight: 650;
+}
+
+.db-rail-submodules {
+  border-inline-start: 1px solid var(--dw-line);
+  margin-inline-start: 0.75rem;
+  padding-inline-start: 0.4375rem;
+  margin-block: 0.125rem 0.25rem;
+}
+
+.db-rail-subitem {
+  width: 100%;
+  min-height: 1.5625rem;
+  padding: 0.125rem 0.4375rem;
+  border-radius: 0.375rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dw-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.db-rail-subitem:hover {
+  background: var(--dw-sunken);
+  color: var(--dw-ink);
+}
+
+.db-rail-subitem[aria-pressed='true'] {
+  background: var(--dw-pane);
+  border-color: var(--dw-line);
+  color: var(--dw-ink);
+  font-weight: 600;
+}
+
+[data-theme='dark'] .db-rail-subitem[aria-pressed='true'] {
+  background: hsl(var(--secondary));
+}
+
 .db-rail-drop-hint {
   flex: none;
   font-size: 0.6875rem;
@@ -3221,4 +3282,65 @@ button.db-folder-chip:hover {
   height: 1.6875rem;
   font-size: 0.78125rem !important;
   padding: 0 0.4375rem;
+}
+
+/* Mention Overlay Pill, Status Change Micro-Chip & Chronological Time Buckets */
+.db-thumb-mention-pill {
+  padding: 0.125rem 0.4375rem;
+  border-radius: 999px;
+  background: hsl(var(--primary-soft));
+  border: 1px solid color-mix(in srgb, hsl(var(--primary)) 36%, var(--dw-line));
+  color: hsl(var(--primary-ink));
+  font-size: 0.6875rem;
+  font-weight: 650;
+  box-shadow: var(--shadow-chip);
+}
+
+.db-change-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 1.1875rem;
+  padding: 0 0.375rem;
+  border-radius: 0.25rem;
+  border: 1px solid color-mix(in srgb, hsl(var(--info)) 28%, var(--dw-line));
+  background: hsl(var(--info-soft));
+  color: var(--dw-info-ink);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.db-time-bucket-dot {
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border-radius: 999px;
+  flex: none;
+  background: var(--dw-control-line);
+}
+
+.db-time-bucket[data-today] .db-time-bucket-dot {
+  background: hsl(var(--primary));
+  box-shadow: 0 0 0 3px hsl(var(--primary-soft));
+}
+
+.db-time-bucket-title {
+  color: var(--dw-ink);
+  letter-spacing: -0.01em;
+}
+
+.db-time-bucket[data-today] .db-time-bucket-title {
+  color: hsl(var(--primary-ink));
+}
+
+.db-time-bucket-count {
+  padding: 0.0625rem 0.375rem;
+  border-radius: 999px;
+  background: var(--dw-sunken);
+  border: 1px solid var(--dw-line);
+}
+
+@media (max-width: 520px) {
+  .db-time-bucket-summary {
+    display: none;
+  }
 }

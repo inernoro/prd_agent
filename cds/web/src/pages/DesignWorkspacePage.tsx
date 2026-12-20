@@ -170,13 +170,14 @@ export function DesignWorkspacePage() {
   const system = params.get('system') ?? '';
   const module = params.get('module') ?? '';
   const team = params.get('team') ?? '';
+  const focus = params.get('focus') ?? '';
   const search = params.get('q') ?? '';
   const status = libraryStatus(params.get('status') ?? params.get('filter'));
   const frameworkId = params.get('framework');
-  const libraryFilter = viewParam === 'library' || viewParam === 'all' || viewParam === 'folders' || Boolean((group || tag || status || search || team) && !params.has('tab') && !params.has('version'));
+  const libraryFilter = viewParam === 'library' || viewParam === 'all' || viewParam === 'folders' || Boolean((group || tag || status || search || team || focus) && !params.has('tab') && !params.has('version'));
   const frameworkFilter = params.get('frameworkFilter') || (libraryFilter ? frameworkId : null) || '';
   const panels = useDesignPanelStatus(params, libraryFilter);
-  const query = { search, group, tag, status, system, module, framework: frameworkFilter, view: viewParam, team };
+  const query = { search, group, tag, status, system, module, framework: frameworkFilter, view: viewParam, team, focus };
 
   const surfaceNavigate = useSurfaceNavigate();
   const previousList = designList.usePrevious();

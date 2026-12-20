@@ -76,6 +76,10 @@ function DesignLibrarySkeleton({ search }: { search: URLSearchParams }): JSX.Ele
           <DesignCardPlaceholders list={list} />
         </section>
       </> : <>
+        <section aria-label="等你处理">
+          <h2>等你处理 <span className="cds-loading-skeleton-line inline-block size-3" /></h2>
+          <div className="dw-skeleton-attention"><span className="cds-loading-skeleton-line h-3 w-32" /></div>
+        </section>
         <section aria-label="全部最新更新">
           <h2><span className="cds-loading-skeleton-line inline-block h-3.5 w-28" /></h2>
           <DesignCardPlaceholders list={list} />

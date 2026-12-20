@@ -1,6 +1,6 @@
 ---
 name: cds-design
-description: "用于 /cds-design、个人画板、交互 Demo、前端方案探索、CDS 私有设计稿、同稿续版、框架发布、首次采用与系统默认绑定。优先用个人自由画板 BRD-* 做探索，锁定实施与验收基线时使用需 design-publish 权限的 DSN-*。只收稿件链接时先只读核实，实施交给 cds-build。"
+description: "用于 /cds-design、个人画板（亦可直接用指向性快捷技能 /cds-demo、/cds-draw、/cds-board、「画一下」）、交互 Demo、前端方案探索、CDS 私有设计稿、同稿续版、框架发布、首次采用与系统默认绑定。优先用个人自由画板 BRD-* 做探索，锁定实施与验收基线时使用需 design-publish 权限的 DSN-*。只收稿件链接时先只读核实，实施交给 cds-build。"
 ---
 
 # CDS 设计（`/cds-design`）
@@ -24,7 +24,7 @@ description: "用于 /cds-design、个人画板、交互 Demo、前端方案探�
 
 | 轨道 | 适用场景 | 权限要求 | 归属与防打扰规则 | 交付方式 |
 | --- | --- | --- | --- | --- |
-| **自由画板（`画板` / `BRD-*`，类 FigJam，前端与 Demo 默认首选）** | 凡与 **Demo 演示、前端新页面/组件探索、多方案对比（如基准 + 2–4 个方向）、视觉样张预演** 有关的任务（**即使用户完全没提「画板」二字**），**一律优先做自由画板** | **免申请 `design-publish` 权限** —— 任何已登录项目成员或持常规项目级凭据（`cdsp_`）的智能体均可直接通过 `cdscli design board` 或 MCP `/api/projects/<项目 ID>/design/boards-mcp` 创建和更新自有画板 | **默认属于个人（`visibility: "personal"`，各账号如 `admin` 与 `inernoro` 严格隔离）** —— 仅归属人自己的「我的个人空间」可见，**绝不混入团队空间或他人列表，且严禁智能体擅自新增 `group` 文件夹**（未指定已有文件夹时一律留空归入外层根目录）；用户可在页面上自由将画板移入指定团队（`visibility: "team"` + `teamId`）或拖拽整理文件夹 | CLI：`cdscli design board frameworks` → `template --framework <FW-ID> --out ...` → `validate --file ... --strict` → `create --layout grid --empty` + `put-frame --tag-version`（支持 `versions` / `tag-version` / `rollback`、`put-frame --base-version <N>` 按版本提交，以及本地 `.html` / `.dc.html` / `.zip` 与 MAP 网页托管直通导入）；MCP：`cds_framework_list` → `cds_framework_get_template` → `cds_framework_validate` → `cds_board_create` / `cds_board_put_frame` / `cds_board_tag_version` / `cds_board_rollback_version` |
+| **自由画板（`画板` / `BRD-*`，类 FigJam，前端与 Demo 默认首选；可直接用指向性技能 [`/cds-demo`](../cds-demo/SKILL.md) 或别名 `/cds-draw`、`/cds-board`、「画一下」触发）** | 凡与 **Demo 演示、前端新页面/组件探索、多方案对比（如基准 + 2–4 个方向）、视觉样张预演** 有关的任务（**即使用户完全没提「画板」二字**），**一律优先做自由画板** | **免申请 `design-publish` 权限** —— 任何已登录项目成员或持常规项目级凭据（`cdsp_`）的智能体均可直接通过 `cdscli design board` 或 MCP `/api/projects/<项目 ID>/design/boards-mcp` 创建和更新自有画板 | **默认属于个人（`visibility: "personal"`，各账号如 `admin` 与 `inernoro` 严格隔离）** —— 仅归属人自己的「我的个人空间」可见，**绝不混入团队空间或他人列表，且严禁智能体擅自新增 `group` 文件夹**（未指定已有文件夹时一律留空归入外层根目录）；用户可在页面上自由将画板移入指定团队（`visibility: "team"` + `teamId`）或拖拽整理文件夹 | CLI：`cdscli design board frameworks` → `template --framework <FW-ID> --out ...` → `validate --file ... --strict` → `create --layout grid --empty` + `put-frame --tag-version`（支持 `versions` / `tag-version` / `rollback`、`put-frame --base-version <N>` 按版本提交，以及本地 `.html` / `.dc.html` / `.zip` 与 MAP 网页托管直通导入）；MCP：`cds_framework_list` → `cds_framework_get_template` → `cds_framework_validate` → `cds_board_create` / `cds_board_put_frame` / `cds_board_tag_version` / `cds_board_rollback_version` |
 | **正式设计稿（`设计稿` / `DSN-*`，类 Figma，基线与验收专用）** | 方案方向已拍板、需要锁定实施基线、生成正式 `交接清单.md` 并走 14 道门禁与 7 种客观验收闭环（或从画板胜出帧「转需求」） | **必须具备 `design-publish` 权限**（缺权限时先发起 `design-publish` 审批） | 纳入项目共享《设计》主页、模块文件夹、版本记录与评审流转 | `prototype-build.mjs` + `release.mjs check` + `cdscli design publish --private` + `release.mjs register` |
 
 多人接力或阶段迭代时先按[同一画框的续改流程](../cds/reference/design-loop.md#多人续改同一画框)读原稿、版本（`cdscli design board versions <BRD-XXXX>` 或 `show <BRD-XXXX> --version <N>`）与最新改动。更新已有画框带上编辑前的 `--expected-revision`（或按已标记版本传 `--base-version <N>`，阶段定稿时附 `--tag-version "<版本说明>"` 方便用户一键回滚），有冲突就重新合并并回读。**严禁重排用户已摆放好的画框坐标，严禁智能体擅自创建新文件夹（未明确指定已有文件夹时 `--group` 一律留空）。**
