@@ -600,6 +600,146 @@ describe('设计库卡片冷读', () => {
   });
   type Visit = (row: Omit<DesignWorkspaceCommit, 'request' | 'assets'>) => void;
 
+  function libraryWithArt() {
+    const bytes = referencePng(96, 64);
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const file = { id: 'fixture-file', path: 'images/main.png', sha256, kind: 'render' as const, size: bytes.length, text: false };
+    const rows = [change(1), change(2), change(3)];
+    const version = rows[0].design!.version!;
+    version.renders = { main: { light: { id: file.id, sha256 } } };
+    version.delivery = { ...version.delivery!, archiveRoot: 'dist/', files: [file] };
+    const archive = buildZip([{ name: 'dist/' + file.path, data: bytes }]);
+    rows[0].assets = [{ id: version.delivery.archiveId, mime: 'application/zip', base64: archive.toString('base64') }];
+    const cover = { id: 'fixture-cover', screenId: 'main', theme: 'light' as const, sha256 };
+    const render = { id: 'fixture-render', screenId: 'main', theme: 'dark' as const, sha256 };
+    rows[1].design = { id: designId, generatedCover: { version: 1, cover } };
+    rows[1].assets = [{ id: cover.id, mime: 'image/png', base64: bytes.toString('base64') }];
+    rows[2].design = { id: designId, generatedRender: { version: 1, ...render } };
+    rows[2].assets = [{ id: render.id, mime: 'image/png', base64: bytes.toString('base64') }];
+    const origin = memoryStore(rows);
+    const readLibrary = vi.fn(async (id: string, after: number, visit: Visit) => {
+      for (const { projectId, revision, design, viewing } of await origin.read(id, after)) {
+        const v = design?.version;
+        visit({ projectId, revision, viewing, design: { ...design!, version: v && { ...v, spec: {}, rationale: '', delivery: undefined } } });
+      }
+    });
+    const scan = vi.fn(async (id: string, after: number, through: number | undefined, visit: (row: DesignWorkspaceCommit) => void) => {
+      for (const row of await origin.read(id, after)) {
+        if (through !== undefined && row.revision > through) break;
+        visit({ ...row, assets: row.assets?.map(({ id, mime }) => ({ id, mime })) });
+      }
+    });
+    const readAsset = vi.fn(origin.readAsset!);
+    const read = vi.fn(origin.read);
+    const service = new DesignWorkspaceService({ ...origin, read, readAsset, readLibrary, forEachRevision: scan });
+    return { service, origin, rows, bytes, file, cover, render, read, scan, readAsset, readLibrary };
+  }
+
+  it('卡片后的封面、生成图与打包图各只读对应修订，详情随后仍从完整历史开始', async () => {
+    const { service, origin, bytes, file, cover, render, read, scan, readAsset } = libraryWithArt();
+    const reference = new DesignWorkspaceService(origin);
+    await service.workspace(project, reviewer, projection);
+    const ids = [file.id, cover.id, render.id];
+    const art = await Promise.all(ids.map(id => service.artifact(project, reviewer, id)));
+    for (const [index, image] of art.entries()) {
+      expect(image).toEqual(await reference.artifact(project, reviewer, ids[index]));
+      expect(image).toMatchObject({ mime: 'image/png', bytes });
+    }
+    expect(scan.mock.calls.map(([id, from, to]) => [id, from, to])).toEqual([[project, 0, 1], [project, 1, 2], [project, 2, 3]]);
+    expect(readAsset).toHaveBeenCalledTimes(3);
+    expect(read).not.toHaveBeenCalled();
+    expect(await service.workspace(project, reviewer)).toEqual(await reference.workspace(project, reviewer));
+    expect(scan.mock.calls.at(-1)?.slice(0, 3)).toEqual([project, 0, undefined]);
+    // Entry IDs belong to immutable append-only commits. A warm preview
+    // should not check the revision tail again for each separate image.
+    for (const id of ids) await service.artifact(project, reviewer, id);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('无权访问时不读附件，其他项目同名附件仍按项目隔离', async () => {
+    const { service, cover, scan, readAsset } = libraryWithArt();
+    await service.workspace(project, reviewer, projection);
+    await expect(service.artifact(project, { ...reviewer, permissions: [] }, cover.id)).rejects.toMatchObject({ status: 404 });
+    expect(scan).not.toHaveBeenCalled();
+    await expect(service.artifact('other', reviewer, cover.id)).rejects.toMatchObject({ status: 404 });
+    expect(scan.mock.calls[0].slice(0, 3)).toEqual(['other', 0, undefined]);
+    expect(readAsset).not.toHaveBeenCalled();
+  });
+
+  it('单条读取失败或历史不一致时不读字节、不发布半成品，重试可恢复', async () => {
+    const { service, cover, scan, rows, readAsset, bytes } = libraryWithArt();
+    await service.workspace(project, reviewer, projection);
+    for (const faulty of [{ ...rows[1], projectId: 'other' }, { ...rows[1], revision: 3 }]) {
+      scan.mockImplementationOnce(async (_, _from, _to, visit) => visit(faulty));
+      await expect(service.artifact(project, reviewer, cover.id)).rejects.toThrow('inconsistent');
+    }
+    scan.mockImplementationOnce(async (_, _from, _to, visit) => { visit(rows[1]); throw new Error('cursor lost'); });
+    await expect(service.artifact(project, reviewer, cover.id)).rejects.toThrow('cursor lost');
+    expect(readAsset).not.toHaveBeenCalled();
+    expect((await service.artifact(project, reviewer, cover.id)).bytes).toEqual(bytes);
+    expect(scan.mock.calls).toHaveLength(4);
+  });
+
+  it('投影只提供查找范围，当前修订没有附件时不拿投影充当授权或资产索引', async () => {
+    const { service, cover, scan, rows, readAsset } = libraryWithArt();
+    await service.workspace(project, reviewer, projection);
+    rows[1].assets = [];
+    await expect(service.artifact(project, reviewer, cover.id)).rejects.toMatchObject({ status: 404 });
+    expect(scan.mock.calls.map(([, from, to]) => [from, to])).toEqual([[1, 2], [0, undefined]]);
+    expect(readAsset).not.toHaveBeenCalled();
+  });
+
+  it('冷读与完整历史都拒绝内容被替换的生成图，重新读取正确附件可以恢复', async () => {
+    const { service, render, bytes, readAsset } = libraryWithArt();
+    for (const options of [projection, undefined]) {
+      await service.workspace(project, reviewer, options);
+      readAsset.mockResolvedValueOnce({ id: render.id, mime: 'image/png', base64: Buffer.from('changed').toString('base64') });
+      await expect(service.artifact(project, reviewer, render.id)).rejects.toMatchObject({ status: 404 });
+      expect((await service.artifact(project, reviewer, render.id)).bytes).toEqual(bytes);
+    }
+  });
+
+  it('新增附件与冷读前未知的附件沿用完整查询，打包文件仍校验摘要', async () => {
+    const { service, rows, file, scan } = libraryWithArt();
+    await service.workspace(project, reviewer, projection);
+    file.sha256 = '0'.repeat(64);
+    await expect(service.artifact(project, reviewer, file.id)).rejects.toMatchObject({ status: 404 });
+    const added = change(4);
+    added.assets = [{ id: 'new-item', mime: 'text/plain', base64: Buffer.from('ok').toString('base64') }];
+    rows.push(added);
+    expect((await service.artifact(project, reviewer, 'new-item')).bytes.toString()).toBe('ok');
+    expect(scan.mock.calls.at(-1)?.slice(0, 3)).toEqual([project, 0, undefined]);
+  });
+
+  it('一小时内已记录本人的设计库访问，按卡片增量确认，无需读全历史或写入', async () => {
+    const { service, rows, readLibrary, scan, read } = libraryWithArt();
+    const viewer = { lastVisitAt: new Date(Date.now() - 5 * 60_000).toISOString(), designs: {}, briefs: {} };
+    rows[2].viewing = { actorId: reviewer.id, state: viewer };
+    await service.workspace(project, reviewer, projection);
+    const later = change(4);
+    later.viewing = { actorId: reviewer.id, state: { ...viewer, lastVisitAt: new Date().toISOString() } };
+    rows.push(later);
+    const result = await service.viewed(project, reviewer, { kind: 'library' });
+    expect(result.viewer).toEqual(later.viewing.state);
+    expect(readLibrary.mock.calls.map(([, after]) => after)).toEqual([0, 3]);
+    expect(scan).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    expect(rows).toHaveLength(4);
+    await expect(service.viewed(project, { ...reviewer, permissions: [] }, { kind: 'library' })).rejects.toMatchObject({ status: 404 });
+    expect(readLibrary).toHaveBeenCalledTimes(2);
+  });
+
+  it('其他人的近期访问不替代本人首次写入，写入前仍读完整请求记录', async () => {
+    const { service, rows, scan } = libraryWithArt();
+    rows[2].viewing = { actorId: 'other', state: { lastVisitAt: new Date().toISOString(), designs: {}, briefs: {} } };
+    await service.workspace(project, reviewer, projection);
+    const result = await service.viewed(project, reviewer, { kind: 'library' });
+    expect(result.viewer.firstVisitAt).toBeTruthy();
+    expect(scan.mock.calls.map(([, from, to]) => [from, to])).toEqual([[0, undefined]]);
+    expect(rows[3].viewing?.actorId).toBe(reviewer.id);
+    expect(rows[3].request.result).toMatchObject({ type: 'viewed' });
+  });
+
   it('保留原有卡片、版本比较和签收，按人核对权限与已读状态，详情仍从头读取完整历史', async () => {
     const rows = [change(1), change(2)];
     rows[1].design!.run = { ...originalRun, version: 2, verdict: 'passed', signed: { by: reviewer.id, at: enabledAt, verdict: 'passed' } };
