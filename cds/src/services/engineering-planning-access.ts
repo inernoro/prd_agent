@@ -34,7 +34,7 @@ export function normalizeJointRepoKey(
 }
 
 /**
- * 解析同仓联合项目组（一个仓库绑定多个 CDS 项目时共享同一份画板池，仅占首个主项目存储槽位，所有联合项目成员均享有访问与编辑权限）。
+ * 解析同仓联合项目组（一个仓库绑定多个 CDS 项目时，所有联合项目成员均享有画板访问与编辑权限）。
  */
 export function resolveJointBoardProjectIds(state: StateService, projectId: string): string[] {
   const target = state.getProject(projectId);
@@ -44,9 +44,23 @@ export function resolveJointBoardProjectIds(state: StateService, projectId: stri
   const matched = state
     .getProjects()
     .filter(candidate => normalizeJointRepoKey(candidate) === repoKey)
+    .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || '') || a.id.localeCompare(b.id))
     .map(candidate => candidate.id);
   if (!matched.includes(target.id)) matched.push(target.id);
   return matched.length ? matched : [target.id];
+}
+
+/**
+ * 解析同仓联合项目的画板存储槽位列表：
+ * 同仓项目统一写入稳定的仓库级主槽位 `repo:<normalizedRepoKey>`（仅占一份存储且不受项目顺序或单个项目删除影响），
+ * 同时在读取时兼容合并各联合项目下的历史遗留槽位，确保已有画板与版本快照零丢失。
+ */
+export function resolveJointBoardStorageSlots(state: StateService, projectId: string): string[] {
+  const target = state.getProject(projectId);
+  if (!target) return [projectId];
+  const repoKey = normalizeJointRepoKey(target);
+  if (!repoKey) return [target.id];
+  return [`repo:${repoKey}`, ...resolveJointBoardProjectIds(state, projectId)];
 }
 
 export function designProjectKeyAuthor(credential: AgentKey): DesignAuthor {

@@ -1650,9 +1650,11 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     const review = permissions.review ? openReviews(entry).find(row => row.comment.author.id === permissions.actorId) : undefined;
     const canReview = entry.reviewRequested && permissions.review && entry.reviewers?.some(row => row.id === permissions.actorId);
     const failed = canManage ? failedBaseline(entry) : undefined;
-    const awaitingFeedbackAuthor =
-      (entry.feedback ?? []).find(fb => designFeedbackAwaitsViewer(entry, fb, permissions.actorId))?.author.label ??
-      entry.librarySummary?.feedbackAwaitingByActor?.[permissions.actorId];
+    const canRespondToFeedback = Boolean(permissions.feedback || permissions.write || permissions.steward);
+    const awaitingFeedbackAuthor = canRespondToFeedback
+      ? ((entry.feedback ?? []).find(fb => designFeedbackAwaitsViewer(entry, fb, permissions.actorId))?.author.label ??
+        entry.librarySummary?.feedbackAwaitingByActor?.[permissions.actorId])
+      : undefined;
     if (entry.control?.mine && entry.control.state === 'waiting' && entry.control.control?.holder.id === permissions.actorId) {
       tasks.set(entry.id, { label: '收到，开始做', href });
       whoNeedsMeMap.set(entry.id, {

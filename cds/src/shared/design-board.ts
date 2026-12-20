@@ -129,6 +129,8 @@ export interface DesignBoardVersionTag {
   author: { id: string; label: string; kind?: 'human' | 'agent' };
   /** 指向修订存储中的精确不可变提交序号，支持 O(1) 无损回读与手动/智能体回滚 */
   commitRevision: number;
+  /** 可选：该版本快照写入的物理修订槽位标识，用于同仓联合项目跨历史槽位精准定位 */
+  storeProjectId?: string;
   boardRevision: number;
   frameCount: number;
   frameCodes: string[];

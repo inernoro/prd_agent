@@ -119,11 +119,17 @@ export type DesignBoardCommit = {
   deletedBoardId?: string;
 };
 
+export type BoardCommitLocation = {
+  storeProjectId: string;
+  commitRevision: number;
+};
+
 export type BoardProjectState = {
   revision: number;
   boards: Map<string, DesignBoardEntry>;
   requests: Map<string, RequestReceipt>;
   deletedBoardIds?: Set<string>;
+  boardCommitLocations?: Map<string, BoardCommitLocation>;
 };
 
 export interface DesignBoardStore extends ProjectRevisionStore<DesignBoardCommit> {
@@ -211,6 +217,7 @@ export function appendBoardVersionSnapshotTag(
   now: string,
   rawTagVersion: unknown,
   rawVersionNote?: unknown,
+  storeProjectId?: string,
 ): DesignBoardVersionTag | undefined {
   if (
     rawTagVersion === undefined ||
@@ -243,6 +250,7 @@ export function appendBoardVersionSnapshotTag(
       ...(actorKind ? { kind: actorKind } : {}),
     },
     commitRevision,
+    ...(storeProjectId ? { storeProjectId } : {}),
     boardRevision: board.revision ?? 1,
     frameCount: board.frames.length,
     frameCodes: board.frames.map(f => f.code).slice(0, MAX_BOARD_FRAMES),
@@ -1012,22 +1020,30 @@ export class DesignBoardService {
     const primary = await this.loadSingleStore(canonicalId);
     if (!siblingIds.length) return primary;
     const mergedBoards = new Map(primary.boards);
+    const mergedLocations = new Map(primary.boardCommitLocations);
+    const mergedRequests = new Map(primary.requests);
     const deleted = primary.deletedBoardIds ?? new Set<string>();
     for (const sibId of siblingIds) {
       const sibState = await this.loadSingleStore(sibId);
+      for (const [reqKey, reqVal] of sibState.requests) {
+        if (!mergedRequests.has(reqKey)) mergedRequests.set(reqKey, reqVal);
+      }
       for (const [bid, sibBoard] of sibState.boards) {
         if (deleted.has(bid)) continue;
         const cur = mergedBoards.get(bid);
         if (!cur || sibBoard.updatedAt > cur.updatedAt) {
           mergedBoards.set(bid, sibBoard);
+          const sibLoc = sibState.boardCommitLocations?.get(bid);
+          if (sibLoc) mergedLocations.set(bid, sibLoc);
         }
       }
     }
     return {
       revision: primary.revision,
       boards: mergedBoards,
-      requests: primary.requests,
+      requests: mergedRequests,
       deletedBoardIds: deleted,
+      boardCommitLocations: mergedLocations,
     };
   }
 
@@ -1044,6 +1060,7 @@ export class DesignBoardService {
         boards: new Map(base?.boards),
         requests: new Map(base?.requests),
         deletedBoardIds: new Set(base?.deletedBoardIds),
+        boardCommitLocations: new Map(base?.boardCommitLocations),
       };
       for (const commit of commits) {
         if (commit.projectId !== projectId || commit.revision !== next.revision + 1) {
@@ -1053,9 +1070,14 @@ export class DesignBoardService {
         if (commit.request?.key) next.requests.set(commit.request.key, commit.request);
         if (commit.deletedBoardId) {
           next.boards.delete(commit.deletedBoardId);
+          next.boardCommitLocations!.delete(commit.deletedBoardId);
           next.deletedBoardIds!.add(commit.deletedBoardId);
         } else if (commit.board) {
           next.boards.set(commit.board.id, commit.board);
+          next.boardCommitLocations!.set(commit.board.id, {
+            storeProjectId: projectId,
+            commitRevision: commit.revision,
+          });
           next.deletedBoardIds!.delete(commit.board.id);
         }
       }
@@ -1075,7 +1097,7 @@ export class DesignBoardService {
     actor: DesignActor,
     rawRequestId: unknown,
     payload: unknown,
-    apply: (state: BoardProjectState, now: string) => Promise<{
+    apply: (state: BoardProjectState, now: string, storeProjectId: string) => Promise<{
       result: DesignBoardReceiptResult;
       board?: DesignBoardEntry;
       deletedBoardId?: string;
@@ -1124,8 +1146,13 @@ export class DesignBoardService {
       }
 
       const now = this.nowIso();
-      const next = await apply(state, now);
-      const boardToPersist = next.board ? { ...next.board, projectId: storeProjectId } : undefined;
+      const next = await apply(state, now, storeProjectId);
+      const boardToPersist = next.board
+        ? {
+            ...next.board,
+            projectId: next.board.projectId.startsWith('repo:') ? projectId : next.board.projectId,
+          }
+        : undefined;
       if (boardToPersist) {
         const boardJsonBytes = Buffer.byteLength(JSON.stringify(boardToPersist), 'utf8');
         if (boardJsonBytes > MAX_BOARD_TOTAL_BYTES) {
@@ -1232,7 +1259,7 @@ export class DesignBoardService {
         ? await this.deps.allowedAgentFolders(projectId, actor).catch(() => new Set<string>())
         : undefined;
 
-    const receipt = await this.mutate(projectId, actor, body.requestId, body, (state, now) => {
+    const receipt = await this.mutate(projectId, actor, body.requestId, body, (state, now, storeProjectId) => {
       const requestedId = typeof body.id === 'string' && body.id.trim() ? normalizeBoardId(body.id) : undefined;
       if (requestedId && state.boards.has(requestedId)) {
         rejectPlanning(409, 'board_already_exists', `自由画板 ${requestedId} 已存在`);
@@ -1489,6 +1516,7 @@ export class DesignBoardService {
         now,
         body.tagVersion,
         body.versionNote,
+        storeProjectId,
       );
       return {
         result: {
@@ -1506,21 +1534,28 @@ export class DesignBoardService {
   private async readHistoricalCommitSnapshot(
     projectId: string,
     commitRevision: number | undefined,
+    expectedBoardId?: string,
   ): Promise<DesignBoardEntry | undefined> {
     if (!commitRevision || !Number.isSafeInteger(commitRevision) || commitRevision < 1) {
       return undefined;
     }
-    let commit: DesignBoardCommit | undefined;
-    if (this.store.forEachRevision) {
-      await this.store.forEachRevision(projectId, commitRevision - 1, commitRevision, row => {
-        commit = row;
-      });
-    } else {
-      commit = (await this.store.read(projectId, commitRevision - 1)).find(
-        row => row.revision === commitRevision,
-      );
+    const { canonicalId, siblingIds } = this.jointGroupOf(projectId);
+    for (const storePid of [canonicalId, ...siblingIds]) {
+      let commit: DesignBoardCommit | undefined;
+      if (this.store.forEachRevision) {
+        await this.store.forEachRevision(storePid, commitRevision - 1, commitRevision, row => {
+          commit = row;
+        });
+      } else {
+        commit = (await this.store.read(storePid, commitRevision - 1)).find(
+          row => row.revision === commitRevision,
+        );
+      }
+      if (commit?.board && (!expectedBoardId || commit.board.id === expectedBoardId)) {
+        return commit.board;
+      }
     }
-    return commit?.board;
+    return undefined;
   }
 
   private async reconstructMapImportReceipt(
@@ -1545,7 +1580,7 @@ export class DesignBoardService {
     if (!liveBoard) {
       rejectPlanning(404, 'board_not_found', `未找到自由画板 ${result.boardId}`);
     }
-    const historicalBoard = await this.readHistoricalCommitSnapshot(projectId, result.commitRevision);
+    const historicalBoard = await this.readHistoricalCommitSnapshot(projectId, result.commitRevision, result.boardId);
     if (historicalBoard && historicalBoard.createdAt !== liveBoard!.createdAt) {
       rejectPlanning(409, 'board_request_conflict', '原导入目标画板已被删除重建，请使用新的 requestId 重新导入');
     }
@@ -1752,7 +1787,7 @@ export class DesignBoardService {
       actor.kind === 'agent' && typeof body.group === 'string' && body.group.trim() && this.deps.allowedAgentFolders
         ? await this.deps.allowedAgentFolders(projectId, actor).catch(() => new Set<string>())
         : undefined;
-    const receipt = await this.mutate(projectId, actor, body.requestId, { boardId, ...body }, (state, now) => {
+    const receipt = await this.mutate(projectId, actor, body.requestId, { boardId, ...body }, (state, now, storeProjectId) => {
       const existing = state.boards.get(boardId);
       if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
       const current = existing!;
@@ -1977,6 +2012,7 @@ export class DesignBoardService {
         now,
         body.tagVersion,
         body.versionNote,
+        storeProjectId,
       );
       return {
         result: {
@@ -2022,7 +2058,7 @@ export class DesignBoardService {
     }
 
     const knownDesigns = this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : [];
-    const receipt = await this.mutate(projectId, actor, body.requestId, { boardId, op: 'frame', ...body }, (state, now) => {
+    const receipt = await this.mutate(projectId, actor, body.requestId, { boardId, op: 'frame', ...body }, (state, now, storeProjectId) => {
       const existing = state.boards.get(boardId);
       if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
       const current = existing!;
@@ -2369,6 +2405,7 @@ export class DesignBoardService {
           now,
           body.tagVersion,
           body.versionNote,
+          storeProjectId,
         );
         return {
           result: {
@@ -2492,6 +2529,7 @@ export class DesignBoardService {
         now,
         body.tagVersion,
         body.versionNote,
+        storeProjectId,
       );
         return {
           result: {
@@ -2528,38 +2566,38 @@ export class DesignBoardService {
       rejectPlanning(422, 'board_too_many_frames', `单张画板最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
     }
     const knownDesigns = this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : [];
-    const preBoard = await this.get(projectId, actor, boardId, knownDesigns);
-    requireBoardMutation(preBoard, actor, knownDesigns);
-    checkBoardRevision(preBoard, body, false);
-    const latestTaggedBoardRev = (preBoard.versions ?? []).at(-1)?.boardRevision;
-    let effectiveExpectedRev = body.expectedRevision;
-    if (
-      preBoard.frames.length > 0 &&
-      latestTaggedBoardRev !== (preBoard.revision ?? 1)
-    ) {
-      const nextAutoVer = ((preBoard.versions ?? []).reduce((m, v) => Math.max(m, v.version), 0)) + 1;
-      const autoSaved = await this.createVersion(projectId, actor, boardId, {
-        label: `V${nextAutoVer} 迭代前留档`,
-        ...(body.expectedRevision !== undefined ? { expectedRevision: body.expectedRevision } : {}),
-      });
-      if (effectiveExpectedRev !== undefined) {
-        effectiveExpectedRev = autoSaved.board.revision ?? 1;
-      }
-    }
-
     const receipt = await this.mutate(
       projectId,
       actor,
       body.requestId,
       { boardId, op: 'frames.replace', ...body },
-      (state, now) => {
+      (state, now, storeProjectId) => {
         const existing = state.boards.get(boardId);
         if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
         const current = existing!;
         requireBoardMutation(current, actor, knownDesigns);
-        if (effectiveExpectedRev !== undefined) {
-          checkBoardRevision(current, { expectedRevision: effectiveExpectedRev }, true);
+        checkBoardRevision(current, body, false);
+
+        const baseForReplace = structuredClone(current);
+        const latestTaggedBoardRev = (baseForReplace.versions ?? []).at(-1)?.boardRevision;
+        const prevLoc = state.boardCommitLocations?.get(boardId);
+        if (
+          baseForReplace.frames.length > 0 &&
+          prevLoc &&
+          latestTaggedBoardRev !== (baseForReplace.revision ?? 1)
+        ) {
+          const nextAutoVer = (baseForReplace.versions ?? []).reduce((m, v) => Math.max(m, v.version), 0) + 1;
+          appendBoardVersionSnapshotTag(
+            baseForReplace,
+            prevLoc.commitRevision,
+            actor,
+            now,
+            `V${nextAutoVer} 迭代前留档`,
+            undefined,
+            prevLoc.storeProjectId,
+          );
         }
+
         const prevByCode = new Map(current.frames.map(f => [f.code.toLowerCase(), f]));
         const usedCodes = new Set<string>();
         const usedIds = new Set<string>();
@@ -2653,7 +2691,7 @@ export class DesignBoardService {
             : current.title;
 
         const updated: DesignBoardEntry = {
-          ...current,
+          ...baseForReplace,
           title: nextTitle,
           defaultLayout: nextLayout,
           updatedAt: now,
@@ -2672,6 +2710,7 @@ export class DesignBoardService {
           now,
           tagArg,
           body.versionNote,
+          storeProjectId,
         );
         return {
           result: {
@@ -2707,7 +2746,7 @@ export class DesignBoardService {
       actor,
       body.requestId,
       { boardId, op: 'frame.delete', selector, ...body },
-      (state, now) => {
+      (state, now, storeProjectId) => {
         const existing = state.boards.get(boardId);
         if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
         const current = existing!;
@@ -2755,6 +2794,7 @@ export class DesignBoardService {
           now,
           body.tagVersion,
           body.versionNote,
+          storeProjectId,
         );
         return {
           result: {
@@ -2942,7 +2982,8 @@ export class DesignBoardService {
       typeof body.requestId === 'string' && body.requestId.trim()
         ? body.requestId.trim().slice(0, 120)
         : undefined;
-    const replayKey = trimmedRequestId ? `${projectId}:${actor.id}:${trimmedRequestId}` : undefined;
+    const { canonicalId: shareStorePid } = this.jointGroupOf(projectId);
+    const replayKey = trimmedRequestId ? `${shareStorePid}:${actor.id}:${trimmedRequestId}` : undefined;
     const deterministicToken = replayKey
       ? createHmac('sha256', this.ephemeralShareSecret).update(replayKey).digest('hex').slice(0, 32)
       : undefined;
@@ -2995,7 +3036,7 @@ export class DesignBoardService {
     );
 
     const rawStoredShare = this.cache
-      .get(projectId)
+      .get(shareStorePid)
       ?.boards.get(boardId)
       ?.shares?.find(s => s.id === receipt.result.shareId);
     const candidateToken = receipt.reused ? deterministicToken : committedAttemptToken;
@@ -3086,10 +3127,11 @@ export class DesignBoardService {
     const targetHash = hashShareToken(token);
     const now = this.nowIso();
 
+    const knownRealProjects = [...(this.deps.knownProjects?.() ?? []), ...extraProjectIds];
     const candidateProjects = new Set<string>([
+      ...knownRealProjects,
+      ...[...this.cache.keys()].filter(k => !k.startsWith('repo:')),
       ...this.cache.keys(),
-      ...(this.deps.knownProjects?.() ?? []),
-      ...extraProjectIds,
     ]);
 
     for (const pid of candidateProjects) {
@@ -3100,8 +3142,9 @@ export class DesignBoardService {
         if (hit.revokedAt || hit.expiresAt <= now) {
           rejectPlanning(410, 'board_share_expired', '此画板分享链接已过期或已被创建者吊销');
         }
+        const resolvedPid = pid.startsWith('repo:') && !board.projectId.startsWith('repo:') ? board.projectId : pid;
         return {
-          projectId: pid,
+          projectId: resolvedPid,
           board: sanitizeBoardForPublicShare(board),
           share: {
             id: hit.id,
@@ -3292,8 +3335,11 @@ export class DesignBoardService {
       rejectPlanning(404, 'board_version_not_found', `画板 ${boardId} 中未找到版本 V${versionNum}`);
     }
     const { canonicalId, siblingIds } = this.jointGroupOf(projectId);
+    const candidateStores = tag!.storeProjectId
+      ? [tag!.storeProjectId]
+      : [...new Set([current!.projectId, canonicalId, ...siblingIds].filter(Boolean))];
     let commit: DesignBoardCommit | undefined;
-    for (const storePid of [canonicalId, ...siblingIds]) {
+    for (const storePid of candidateStores) {
       if (this.store.forEachRevision) {
         await this.store.forEachRevision(storePid, tag!.commitRevision - 1, tag!.commitRevision, row => {
           commit = row;
@@ -3303,7 +3349,13 @@ export class DesignBoardService {
           row => row.revision === tag!.commitRevision,
         );
       }
-      if (commit?.board?.id === boardId && commit.board.createdAt === current!.createdAt) break;
+      if (
+        commit?.board?.id === boardId &&
+        commit.board.createdAt === current!.createdAt &&
+        (commit.board.revision ?? 1) === tag!.boardRevision
+      ) {
+        break;
+      }
       commit = undefined;
     }
     const historical = commit?.board;
@@ -3345,7 +3397,7 @@ export class DesignBoardService {
       actor,
       body.requestId,
       { op: 'version.create', boardId, label: body.label, note: body.note, expectedRevision: body.expectedRevision },
-      (state, now) => {
+      (state, now, storeProjectId) => {
         const existing = state.boards.get(boardId);
         if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
         const current = structuredClone(existing!);
@@ -3362,6 +3414,7 @@ export class DesignBoardService {
           now,
           labelArg,
           body.note,
+          storeProjectId,
         )!;
         return {
           result: {
@@ -3419,7 +3472,7 @@ export class DesignBoardService {
         tagVersion: body.tagVersion,
         note: body.note,
       },
-      (state, now) => {
+      (state, now, storeProjectId) => {
         const existing = state.boards.get(boardId);
         if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
         const current = structuredClone(existing!);
@@ -3448,6 +3501,7 @@ export class DesignBoardService {
           now,
           body.tagVersion,
           body.note ?? `回滚至 V${targetTag.version}（${targetTag.label}）`,
+          storeProjectId,
         );
         return {
           result: {
@@ -3478,7 +3532,7 @@ export class DesignBoardService {
     if (!Number.isSafeInteger(revision) || revision < 1) return missing();
     const state = await this.load(projectId);
     const current = state.boards.get(boardId);
-    if (!current || revision > state.revision) return missing();
+    if (!current) return missing();
     const { canonicalId, siblingIds } = this.jointGroupOf(projectId);
     let commit: DesignBoardCommit | undefined;
     let matchedStorePid = canonicalId;
@@ -3487,9 +3541,16 @@ export class DesignBoardService {
       if (this.store.forEachRevision) {
         await this.store.forEachRevision(storePid, revision - 1, revision, row => { candidate = row; });
       } else {
-        candidate = (await this.store.read(storePid, revision - 1))[0];
+        candidate = (await this.store.read(storePid, revision - 1)).find(row => row.revision === revision);
       }
-      if (candidate?.board?.id === boardId && candidate.board.createdAt === current.createdAt) {
+      if (
+        candidate?.projectId === storePid &&
+        candidate.revision === revision &&
+        candidate.board?.id === boardId &&
+        candidate.board.createdAt === current.createdAt &&
+        candidate.request.result.type === 'board.frame.promote-requirement' &&
+        Boolean(candidate.request.pendingBriefPromotion)
+      ) {
         commit = candidate;
         matchedStorePid = storePid;
         break;

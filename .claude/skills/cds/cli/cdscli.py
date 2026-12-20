@@ -35,7 +35,6 @@ import hashlib
 import getpass
 import http.cookiejar
 import html
-import importlib.util
 import io
 import http.client  # noqa: F401  -- 用于 IncompleteRead 类型捕获
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -61,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.28"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.30"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -1337,19 +1336,30 @@ def _adopt_early_skills(args: argparse.Namespace, body: Any) -> None:
     local = _origin_repository()
     if not _repository_identity(remote) or _repository_identity(remote) != _repository_identity(local):
         return
-    # Only load the helper beside this verified task CLI, never from the old project or PYTHONPATH.
+    result = _run_bundled_updater("--after-project-read", hashlib.sha256(local.encode()).hexdigest(), VERSION,
+                                  "--host", _cds_base(), "--project", args.id)
+    if result and json.loads(result.stdout).get("status") != "checked":
+        raise ValueError("skill migration skipped")
+
+
+# Pin the sibling in the launcher. A checkout can also supply a matching receipt.
+_UPDATER_SHA256 = "2a7d44166e3d205276559ed2e4acba76600bb55d23afe544ebc6601fa0f7e9d0"
+
+
+def _run_bundled_updater(*options: str):
+    # Even a verified script can import a workspace module if loaded into
+    # this process. Keep every updater invocation on the same -I path.
     helper = Path(__file__).resolve().with_name("skill_update.py")
-    if helper.is_symlink() or not helper.is_file():
-        return
-    spec = importlib.util.spec_from_file_location("cds_skill_update", helper)
-    updater = importlib.util.module_from_spec(spec)
-    previous = sys.dont_write_bytecode
     try:
-        sys.dont_write_bytecode = True
-        spec.loader.exec_module(updater)
-    finally:
-        sys.dont_write_bytecode = previous
-    updater.on_project_read(_cds_base(), args.id, hashlib.sha256(local.encode()).hexdigest(), VERSION)
+        if helper.is_symlink() or not helper.is_file():
+            return None
+        source = helper.read_bytes().replace(b"\r\n", b"\n")
+    except OSError:
+        return None
+    if hashlib.sha256(source).hexdigest() != _UPDATER_SHA256:
+        return None
+    return subprocess.run([sys.executable, "-I", "-B", "-", "--entry", str(helper), *options],
+                          input=source, capture_output=True)
 
 
 def cmd_project_show(args: argparse.Namespace) -> None:
@@ -6058,11 +6068,25 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
     ok(send(command))
 
 
+def _infer_board_frame_dimensions(
+    fname: str, content: str, explicit_w: int | None, explicit_h: int | None
+) -> tuple[int, int]:
+    is_mobile = bool(
+        re.search(r"(?:^|[-_. ])(mobile|phone|ios|android|miniapp|h5|375x|390x)(?:$|[-_. ])", fname, flags=re.I)
+        or (
+            re.search(r"(?:max-width|width)\s*:\s*(?:375|390|414|430)px", content, flags=re.I)
+            and not re.search(r"min-width\s*:\s*(?:1024|1200|1280)px", content, flags=re.I)
+        )
+    )
+    default_w, default_h = (390, 844) if is_mobile else (1280, 800)
+    return (explicit_w or default_w, explicit_h or default_h)
+
+
 def cmd_design_board(args: argparse.Namespace) -> None:
     bound = os.environ.get("CDS_PROJECT_ID", "").strip()
     project = (getattr(args, "project", None) or bound).strip()
-    if not project or (not getattr(args, "as_user", None) and os.environ.get("CDS_PROJECT_KEY", "").strip() and bound and project != bound):
-        die("请使用当前绑定的 CDS 项目或有权限的成员账号")
+    if not project:
+        die("请使用当前绑定的 CDS 项目或通过 --project 指定项目编号")
     base = "/api/projects/" + urllib.parse.quote(project, safe="") + "/design/boards"
     identity_headers = _human_session_headers(args.as_user) if getattr(args, "as_user", None) else {}
 
@@ -6306,13 +6330,14 @@ def cmd_design_board(args: argparse.Namespace) -> None:
                 fname, content = read_text_file(item_path)
                 stem = re.sub(r"\.(?:dc\.)?html?$", "", fname, flags=re.I)
                 code = f"{idx + 1:02d}"
+                fw, fh = _infer_board_frame_dimensions(fname, content, args.width, args.height)
                 frames.append({
                     "code": code,
                     "order": idx + 1,
                     "title": stem or code,
                     "file": fname,
-                    "width": args.width or 1280,
-                    "height": args.height or 800,
+                    "width": fw,
+                    "height": fh,
                     "html": content,
                 })
             payload["frames"] = frames
@@ -6379,13 +6404,14 @@ def cmd_design_board(args: argparse.Namespace) -> None:
             fname, content = read_text_file(item_path)
             stem = re.sub(r"\.(?:dc\.)?html?$", "", fname, flags=re.I)
             code = re.sub(r"[^A-Za-z0-9_-]", "-", stem)[:32] if re.match(r"^\d", stem) else f"{idx + 1:02d}-{re.sub(r'[^A-Za-z0-9_-]', '-', stem)[:24]}".rstrip("-")
+            fw, fh = _infer_board_frame_dimensions(fname, content, args.width, args.height)
             frames.append({
                 "code": code,
                 "order": idx + 1,
                 "title": stem or code,
                 "file": fname,
-                "width": args.width or 1280,
-                "height": args.height or 800,
+                "width": fw,
+                "height": fh,
                 "html": content,
             })
         payload = {
@@ -15533,13 +15559,15 @@ def _refresh_installed_skills(args: argparse.Namespace) -> None:
                               for host in (".agents", ".claude", ".cds/managed-skills"))
             or (root / "cds/src/routes/bootstrap.ts").is_file()):
         return
-    command = [sys.executable, "-I", "-B", str(helper)]
+    options = []
     for option in ("host", "project"):
         value = getattr(args, option, None)
         if isinstance(value, str) and value:
-            command.extend(["--" + option, value])
+            options.extend(["--" + option, value])
     try:
-        result = subprocess.run(command, capture_output=True, text=True)
+        result = _run_bundled_updater(*options)
+        if result is None:
+            return
         if result.returncode and not result.stdout:
             die("技能检查意外中断，本次操作尚未执行。请重试。")
         status = json.loads(result.stdout)["status"]
@@ -15638,6 +15666,10 @@ def _follow_managed_entry() -> None:
     if not binding.is_file() or any(p.resolve() != p for p in (binding, cli, receipt)):
         return
     try:
+        # A worktree must not supply its own managed entry even before discovery.
+        result = _run_bundled_updater("--check-source")
+        if result is None or result.returncode or json.loads(result.stdout).get("status") != "private":
+            return
         state = json.loads(binding.read_bytes())
         entry_hash = hashlib.sha256(entry.read_bytes()).hexdigest()
         if state.get("source") == "credentials":

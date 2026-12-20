@@ -699,8 +699,8 @@ async function executeBoardMcpTool(
   if (toolName === 'cds_board_delete_frame') {
     const { boardId, frameCode, ...delPayload } = args;
     const deleted = await boardService.deleteFrame(projectId, actor, boardId, frameCode, {
-      arrangeLayout: delPayload.arrangeLayout ?? true,
       ...delPayload,
+      arrangeLayout: delPayload.arrangeLayout ?? true,
     });
     return JSON.stringify(
       {

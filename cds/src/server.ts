@@ -69,7 +69,7 @@ import { createCodeReviewsRouter } from './routes/code-reviews.js';
 import { createImprovementAccess, createImprovementsRouter } from './routes/improvements.js';
 import { ImprovementsService, type ImprovementCommit } from './services/improvements.js';
 import { createEngineeringPlanningRouter, normalizedPlanningPath } from './routes/engineering-planning.js';
-import { designProjectKeyAuthor, designProjectKeyOwnerUserId, resolveEngineeringPlanningAccess, resolveJointBoardProjectIds } from './services/engineering-planning-access.js';
+import { designProjectKeyAuthor, designProjectKeyOwnerUserId, resolveEngineeringPlanningAccess, resolveJointBoardProjectIds, resolveJointBoardStorageSlots } from './services/engineering-planning-access.js';
 import { createPullRequestMerges } from './services/pull-request-merges.js';
 import { createCommitContainment } from './services/commit-containment.js';
 import { createDesignGitHubAncestry, createDesignPullRequestPaths, createDesignShippingLookup, readDesignProductionRelease } from './services/design-shipping.js';
@@ -2094,10 +2094,34 @@ export function projectKeyAllowsRequest(
   const hasProjectAccess = key.projectAccess === 'rw' || key.projectAccess === 'admin';
   const url = req.path.replace(/^\/_cds\/api\//i, '/api/').replace(/\/+$/, '');
   const projectPath = /^\/api\/projects\/([^/]+)(\/.*)?$/i.exec(url);
+  const designRouteBase = '/api/projects/:projectId/design';
+  const normDesignPath = projectPath && /^\/design(?:\/|$)/i.test(projectPath[2] ?? '') ? normalizedDesignPath(url) : undefined;
+  const isBoardRoute = Boolean(
+    normDesignPath && (
+      normDesignPath === `${designRouteBase}/boards-mcp`
+      || normDesignPath === `${designRouteBase}/boards`
+      || normDesignPath === `${designRouteBase}/boards/:boardId`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/export`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/frames`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/frames/:frameId`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/frames/:frameId/decide`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/versions`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/versions/:version/rollback`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/shares`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/shares/:shareId`
+    ),
+  );
+  const matchesTargetOrJointBoard = (rawTarget: string): boolean => {
+    if (member) return member.projects[key.projectId] === rawTarget;
+    const resolved = state.getProject(rawTarget);
+    if (!resolved) return false;
+    if (resolved.id === key.projectId) return true;
+    return Boolean(isBoardRoute && !resolved.mirror && resolveJointBoardProjectIds(state, resolved.id).includes(key.projectId));
+  };
   if (collaboration) {
     if (!dtsCredentialAllowed(state, { kind: 'project-key', id: key.keyId }, key.projectId)) return false;
     if ([req.query.project, req.query.projectId].some(target => target !== undefined
-      && (typeof target !== 'string' || (member ? member.projects[key.projectId] !== target : state.getProject(target)?.id !== key.projectId)))) return false;
+      && (typeof target !== 'string' || !matchesTargetOrJointBoard(target)))) return false;
     if (!projectPath) {
       if (req.method === 'GET' && req.path === '/api/cluster/identity/status') return hasProjectAccess || legacy;
       if (!/^\/api(?:\/|$)/i.test(url) || isPublicAccessRequestRoute(req.method, url)) return true;
@@ -2144,43 +2168,39 @@ export function projectKeyAllowsRequest(
     }
   }
   if (!projectPath) return hasProjectAccess;
+  let isSameBoundProject = false;
   try {
     const target = decodeURIComponent(projectPath[1]);
-    if (member ? member.projects[key.projectId] !== target : state.getProject(target)?.id !== key.projectId) return false;
+    if (!matchesTargetOrJointBoard(target)) return false;
+    isSameBoundProject = member
+      ? member.projects[key.projectId] === target
+      : state.getProject(target)?.id === key.projectId;
   } catch { return false; }
   const suffix = projectPath[2]?.toLowerCase() ?? '';
   const method = req.method;
   const read = method === 'GET' || method === 'HEAD';
-  if (collaboration) {
+  if (collaboration && isSameBoundProject) {
     if (suffix === '' && method === 'DELETE') return legacy || key.projectAccess === 'admin';
     if (/^\/migrat(?:e|ion)(?:\/|$)/.test(suffix) || !read && /^\/github\/(?:link|unlink)$/.test(suffix)) return false;
     if (!hasProjectAccess && !legacy && /^\/clone(?:\/|$)/.test(suffix)) return false;
     if (!/^\/agent-keys(?:\/|$)/.test(suffix)) return true;
   }
   if (/^\/design(?:\/|$)/.test(suffix)) {
-    const route = '/api/projects/:projectId/design';
-    const path = normalizedDesignPath(url);
-    const isBoardRoute = Boolean(
-      path && (
-        path === `${route}/boards-mcp`
-        || path === `${route}/boards`
-        || path === `${route}/boards/:boardId`
-        || path === `${route}/boards/:boardId/export`
-        || path === `${route}/boards/:boardId/frames`
-        || path === `${route}/boards/:boardId/frames/:frameId/decide`
-        || path === `${route}/boards/:boardId/shares`
-        || path === `${route}/boards/:boardId/shares/:shareId`
-      ),
-    );
-    // 自由画板（BRD-*）免申请 design-publish 权限：任何有效的项目级凭据（含普通项目 rw/admin、规划或任意设计权限）均可直接访问与管理自有画板；正式设计稿（DSN-*）仍严格要求 designAccess。
+    const route = designRouteBase;
+    const path = normDesignPath;
+    // 自由画板（BRD-*）随项目走、同仓联合项目共享且免申请 design-publish 权限：任何有效的项目级凭据均可直接管理画板；正式设计稿（DSN-*）仍严格要求目标项目 designAccess。
     if (isBoardRoute && (Boolean(key.designAccess) || Boolean(key.planningAccess) || hasProjectAccess || legacy)) {
-      return (read && (path === `${route}/boards` || path === `${route}/boards/:boardId` || path === `${route}/boards/:boardId/export`))
+      return (read && (path === `${route}/boards` || path === `${route}/boards/:boardId`
+          || path === `${route}/boards/:boardId/export` || path === `${route}/boards/:boardId/versions`))
         || (method === 'POST' && (path === `${route}/boards-mcp` || path === `${route}/boards`
           || path === `${route}/boards/:boardId/frames` || path === `${route}/boards/:boardId/frames/:frameId/decide`
+          || path === `${route}/boards/:boardId/versions` || path === `${route}/boards/:boardId/versions/:version/rollback`
           || path === `${route}/boards/:boardId/shares`))
-        || ((method === 'PUT' || method === 'DELETE') && path === `${route}/boards/:boardId`)
-        || (method === 'DELETE' && path === `${route}/boards/:boardId/shares/:shareId`);
+        || (method === 'PUT' && (path === `${route}/boards/:boardId` || path === `${route}/boards/:boardId/frames`))
+        || (method === 'DELETE' && (path === `${route}/boards/:boardId`
+          || path === `${route}/boards/:boardId/frames/:frameId` || path === `${route}/boards/:boardId/shares/:shareId`));
     }
+    if (!isSameBoundProject) return false;
     if (!key.designAccess) return false;
     return read && (path === route || path === `${route}/intake` || path === `${route}/diff` || path === `${route}/installed`
       || path === `${route}/artifacts/:artifactId`)
@@ -6468,7 +6488,7 @@ export function createServer(deps: ServerDeps): express.Express {
     readDesigns: (projectId, actor) => designWorkspace.designEntries(projectId, actor),
     allowedAgentFolders: (projectId, actor) => designWorkspace.allowedFoldersForAgent(projectId, actor),
     knownProjects: () => deps.stateService.getProjects().map(project => project.id),
-    resolveJointProjectIds: projectId => resolveJointBoardProjectIds(deps.stateService, projectId),
+    resolveJointProjectIds: projectId => resolveJointBoardStorageSlots(deps.stateService, projectId),
     promoteBrief: (projectId, actor, input) => designWorkspace.promoteBoardFrameBrief(projectId, actor, input),
     ...(isolatedDesignBrowser ? { renderSnapshot: createDesignBoardSnapshotContainer(deps.shell, resolveDesignBrowserImage) } : {}),
   });
@@ -6643,7 +6663,8 @@ export function createServer(deps: ServerDeps): express.Express {
         normPath && (normPath === '/api/projects/:projectId/design/boards-mcp'
           || normPath.startsWith('/api/projects/:projectId/design/boards')),
       );
-      if (isBoardEndpoint) {
+      const targetProject = deps.stateService.getProject(projectId);
+      if (isBoardEndpoint && targetProject && targetProject.id === projectId && !targetProject.mirror) {
         const jointIds = resolveJointBoardProjectIds(deps.stateService, projectId);
         for (const candidateProjectId of jointIds) {
           if (candidateProjectId !== projectId) {

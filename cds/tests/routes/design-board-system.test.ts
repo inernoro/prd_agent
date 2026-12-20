@@ -13,7 +13,11 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDesignWorkspaceRouter, normalizedDesignPath } from '../../src/routes/design-workspace.js';
-import { designProjectKeyOwnerUserId } from '../../src/services/engineering-planning-access.js';
+import {
+  designProjectKeyOwnerUserId,
+  resolveJointBoardProjectIds,
+  resolveJointBoardStorageSlots,
+} from '../../src/services/engineering-planning-access.js';
 import { projectKeyAllowsRequest, resolveApiLabel } from '../../src/server.js';
 import { DesignBoardService, InMemoryBoardRevisionStore, type DesignBoardCommit } from '../../src/services/design-board.js';
 import {
@@ -1217,8 +1221,15 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     ).rejects.toMatchObject({ status: 503, code: 'board_export_renderer_unavailable' });
 
     // Non-collaboration project keys (both designAccess: 'publish' AND plain project rw keys without designAccess) permit boards & boards-mcp without requiring design-publish application, while formal design packages remain restricted to designAccess === 'publish'
+    const jointSiblingId = 'map-joint-sibling';
+    const mockProjects = [
+      { id: projectId, agentKeyCollaboration: false, githubRepoFullName: 'inernoro/prd_agent', createdAt: '2026-01-01T00:00:00Z' },
+      { id: jointSiblingId, agentKeyCollaboration: false, gitRepoUrl: 'https://github.com/inernoro/prd_agent.git', createdAt: '2026-02-01T00:00:00Z' },
+      { id: 'other-unrelated-repo', agentKeyCollaboration: false, githubRepoFullName: 'other/unrelated', createdAt: '2026-03-01T00:00:00Z' },
+    ];
     const mockState = {
-      getProject: (id: string) => (id === projectId ? { id: projectId, agentKeyCollaboration: false } : undefined),
+      getProject: (id: string) => mockProjects.find(p => p.id === id),
+      getProjects: () => mockProjects,
     } as never;
     const publishKey = {
       keyId: 'key-design-pub',
@@ -1230,11 +1241,26 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       projectId,
       projectAccess: 'rw',
     } as never;
+    const jointSiblingKey = {
+      keyId: 'key-joint-sibling-rw',
+      projectId: jointSiblingId,
+      projectAccess: 'rw',
+    } as never;
+    const unrelatedRepoKey = {
+      keyId: 'key-unrelated-rw',
+      projectId: 'other-unrelated-repo',
+      projectAccess: 'rw',
+    } as never;
     for (const [method, reqPath] of [
       ['GET', `/api/projects/${projectId}/design/boards`],
       ['POST', `/api/projects/${projectId}/design/boards`],
       ['PUT', `/api/projects/${projectId}/design/boards/${boardId}`],
       ['POST', `/api/projects/${projectId}/design/boards/${boardId}/frames`],
+      ['PUT', `/api/projects/${projectId}/design/boards/${boardId}/frames`],
+      ['DELETE', `/api/projects/${projectId}/design/boards/${boardId}/frames/1a`],
+      ['GET', `/api/projects/${projectId}/design/boards/${boardId}/versions`],
+      ['POST', `/api/projects/${projectId}/design/boards/${boardId}/versions`],
+      ['POST', `/api/projects/${projectId}/design/boards/${boardId}/versions/1/rollback`],
       ['POST', `/api/projects/${projectId}/design/boards-mcp`],
       ['POST', `/api/projects/${projectId}/design/boards/${boardId}/frames/1b/decide`],
       ['POST', `/api/projects/${projectId}/design/boards/${boardId}/shares`],
@@ -1248,7 +1274,22 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         projectKeyAllowsRequest({ method, path: reqPath, query: {} } as never, plainProjectKey, mockState),
         `plainProjectKey ${method} ${reqPath}`,
       ).toBe(true);
+      expect(
+        projectKeyAllowsRequest({ method, path: reqPath, query: {} } as never, jointSiblingKey, mockState),
+        `jointSiblingKey ${method} ${reqPath}`,
+      ).toBe(true);
+      expect(
+        projectKeyAllowsRequest({ method, path: reqPath, query: {} } as never, unrelatedRepoKey, mockState),
+        `unrelatedRepoKey ${method} ${reqPath}`,
+      ).toBe(false);
     }
+    expect(
+      projectKeyAllowsRequest(
+        { method: 'POST', path: `/api/projects/${projectId}/design/packages`, query: {} } as never,
+        jointSiblingKey,
+        mockState,
+      ),
+    ).toBe(false);
     expect(
       projectKeyAllowsRequest(
         { method: 'POST', path: `/api/projects/${projectId}/design/packages`, query: {} } as never,
@@ -3284,8 +3325,11 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         expect(canActorMutateBoard(boundBoard, peer)).toBe(true);
       }
 
-      // V1 -> V2 full replacement via replaceFrames: auto-snapshots V1 (15 frames) into versions, replaces active canvas cleanly with V2's 3 frames (zero V1+V2 pile-up!)
-      const replacedV2 = await boardService.replaceFrames(projectId, boundAgentLaterActor, boundBoard.id, {
+      // V1 -> V2 full replacement via replaceFrames: auto-snapshots V1 (15 frames) into versions in a single atomic commit, supports requestId + expectedRevision idempotent replay, and replaces active canvas cleanly with V2's 3 frames (zero V1+V2 pile-up!)
+      const preReplaceRevision = boundBoard.revision;
+      const replaceV2Input = {
+        requestId: 'req-replace-v2-idempotent-1',
+        expectedRevision: preReplaceRevision,
         defaultLayout: 'grid',
         tagVersion: 'V2 围绕速度标准重构',
         frames: [
@@ -3293,44 +3337,137 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
           { code: '02-sla-rule', order: 2, title: '部门阈值裁决', width: 1280, height: 800, html: '<main>V2_2</main>' },
           { code: '03-mobile', order: 3, title: '手机巡检 9:16', width: 390, height: 844, html: '<main>V2_3</main>' },
         ],
-      });
+      };
+      const replacedV2 = await boardService.replaceFrames(projectId, boundAgentLaterActor, boundBoard.id, replaceV2Input);
+      expect(replacedV2.reused).toBe(false);
       expect(replacedV2.board.frames).toHaveLength(3);
       expect(replacedV2.board.frames.map(f => f.code)).toEqual(['01-speed-map', '02-sla-rule', '03-mobile']);
       expect(replacedV2.board.versions).toHaveLength(2);
       expect(replacedV2.board.versions?.[0]?.frameCount).toBe(15);
       expect(replacedV2.board.versions?.[1]?.frameCount).toBe(3);
+      // Retrying the exact same replaceFrames call with same requestId + original expectedRevision replays cleanly without 409
+      const replayedReplaceV2 = await boardService.replaceFrames(projectId, boundAgentLaterActor, boundBoard.id, replaceV2Input);
+      expect(replayedReplaceV2.reused).toBe(true);
+      expect(replayedReplaceV2.board.versions).toHaveLength(2);
       const v1Historical = await boardService.get(projectId, regularMember, boundBoard.id, undefined, 1);
       expect(v1Historical.frames).toHaveLength(15);
 
-      // Single frame deletion via deleteFrame
+      // Single frame deletion via deleteFrame + MCP cds_board_delete_frame omitting arrangeLayout still reflows
       const afterDeleteSingle = await boardService.deleteFrame(projectId, regularMember, boundBoard.id, '03-mobile', {
         arrangeLayout: true,
       });
       expect(afterDeleteSingle.board.frames.map(f => f.code)).toEqual(['01-speed-map', '02-sla-rule']);
 
-      // Joint Project (`联合项目`: multiple CDS projects sharing one Git repo occupy ONLY ONE storage slot `占一个即可` and all joint projects enjoy full access `都享有`)
+      // Joint Project (`联合项目`): stable repo:<repoKey> storage slot survives removal of first project, preserves legacy sibling V1 snapshots & handoffs even when commitRevision collides, and cold-restart readCurrent preserves tombstones
+      let activeJointProjects = [
+        { id: 'prd-agent-main', githubRepoFullName: 'inernoro/prd_agent', createdAt: '2026-01-01T00:00:00Z' },
+        { id: 'map-joint-proj', gitRepoUrl: 'git@github.com:inernoro/prd_agent.git', createdAt: '2026-02-01T00:00:00Z' },
+        { id: 'cds-joint-proj', gitRepoUrl: 'https://github.com/inernoro/prd_agent', createdAt: '2026-03-01T00:00:00Z' },
+        { id: 'isolated-other-repo', githubRepoFullName: 'other/isolated', createdAt: '2026-04-01T00:00:00Z' },
+      ];
+      const dynamicJointState = {
+        getProject: (id: string) => activeJointProjects.find(p => p.id === id),
+        getProjects: () => activeJointProjects,
+      } as never;
+      expect(resolveJointBoardProjectIds(dynamicJointState, 'map-joint-proj')).toEqual([
+        'prd-agent-main',
+        'map-joint-proj',
+        'cds-joint-proj',
+      ]);
+      expect(resolveJointBoardStorageSlots(dynamicJointState, 'map-joint-proj')).toEqual([
+        'repo:inernoro/prd_agent',
+        'prd-agent-main',
+        'map-joint-proj',
+        'cds-joint-proj',
+      ]);
+
+      // Seed a legacy board + V1 tag + promote-requirement handoff at revision 2 in sibling store 'map-joint-proj' BEFORE joint repo pooling
       const jointMemStore = new InMemoryBoardRevisionStore();
-      const jointGroups: Record<string, string[]> = {
-        'prd-agent-main': ['prd-agent-main', 'map-joint-proj', 'cds-joint-proj'],
-        'map-joint-proj': ['prd-agent-main', 'map-joint-proj', 'cds-joint-proj'],
-        'cds-joint-proj': ['prd-agent-main', 'map-joint-proj', 'cds-joint-proj'],
-        'isolated-other-repo': ['isolated-other-repo'],
+      const legacyPrePoolSvc = new DesignBoardService(jointMemStore, {
+        promoteBrief: async () => undefined,
+      });
+      const legacySiblingCreated = await legacyPrePoolSvc.create('map-joint-proj', regularMember, {
+        id: 'BRD-LEGACY01',
+        title: '历史遗留槽位画板',
+        tagVersion: 'V1 遗留初稿',
+        frames: [{ id: 'leg-f1', code: '01-legacy', order: 1, title: '遗留首屏', html: '<main>LEGACY_V1</main>' }],
+      });
+      // Strip storeProjectId on the legacy V1 tag to simulate pre-upgrade persisted tag
+      const rawLegacyCommits = await jointMemStore.read('map-joint-proj', 0);
+      expect(rawLegacyCommits).toHaveLength(1);
+      await legacyPrePoolSvc.decideFrame('map-joint-proj', adminSteward, legacySiblingCreated.board.id, '01-legacy', {
+        action: 'promote-requirement',
+        designKey: 'design-board/legacy-v1',
+        title: '遗留拍板转需求',
+      });
+      const legacyDeleteTarget = await legacyPrePoolSvc.create('cds-joint-proj', regularMember, {
+        id: 'BRD-TOMBST01',
+        title: '待跨槽位删除且冷启动不复活画板',
+        frames: [{ code: '01-del', title: '待删', html: '<main>DEL</main>' }],
+      });
+
+      // Custom store wrapper exposing readCurrent (matching MongoDesignBoardStore cold-start path)
+      const coldReadCurrentStore = {
+        read: (pid: string, after: number) => jointMemStore.read(pid, after),
+        append: (commit: DesignBoardCommit) => jointMemStore.append(commit),
+        async readCurrent(pid: string) {
+          const rows = await jointMemStore.read(pid, 0);
+          const boards = new Map<string, DesignBoardEntry>();
+          const deletedBoardIds = new Set<string>();
+          const boardCommitLocations = new Map<string, { storeProjectId: string; commitRevision: number }>();
+          const requests = new Map<string, DesignBoardCommit['request']>();
+          let revision = 0;
+          for (const r of rows) {
+            revision = r.revision;
+            if (r.request?.key) requests.set(r.request.key, r.request);
+            if (r.deletedBoardId) {
+              boards.delete(r.deletedBoardId);
+              boardCommitLocations.delete(r.deletedBoardId);
+              deletedBoardIds.add(r.deletedBoardId);
+            } else if (r.board) {
+              boards.set(r.board.id, structuredClone(r.board));
+              boardCommitLocations.set(r.board.id, { storeProjectId: pid, commitRevision: r.revision });
+              deletedBoardIds.delete(r.board.id);
+            }
+          }
+          return { revision, boards, requests, deletedBoardIds, boardCommitLocations };
+        },
       };
-      const jointBoardService = new DesignBoardService(jointMemStore, {
-        resolveJointProjectIds: pid => jointGroups[pid] ?? [pid],
+
+      const jointBoardService = new DesignBoardService(coldReadCurrentStore, {
+        resolveJointProjectIds: pid => resolveJointBoardStorageSlots(dynamicJointState, pid),
       });
       const createdFromMapJoint = await jointBoardService.create('map-joint-proj', regularMember, {
         title: '联合项目共享画板（只占一份存储）',
         frames: [{ code: '01-home', order: 1, title: '联合首页', html: '<main>JOINT</main>' }],
       });
-      // Storage deduplication: commits write ONLY to canonical 'prd-agent-main', zero duplicate commits under 'map-joint-proj' or 'cds-joint-proj'!
-      expect((await jointMemStore.read('prd-agent-main', 0)).length).toBe(1);
-      expect((await jointMemStore.read('map-joint-proj', 0)).length).toBe(0);
-      expect((await jointMemStore.read('cds-joint-proj', 0)).length).toBe(0);
-      // Members accessing via ANY of the 3 joint projects see and edit the exact same single board, while 'isolated-other-repo' stays isolated
-      expect((await jointBoardService.list('prd-agent-main', adminSteward)).map(b => b.id)).toEqual([createdFromMapJoint.board.id]);
-      expect((await jointBoardService.list('cds-joint-proj', inernoroSteward)).map(b => b.id)).toEqual([createdFromMapJoint.board.id]);
-      expect(await jointBoardService.list('isolated-other-repo', adminSteward)).toEqual([]);
+      // Storage deduplication: new commits write ONLY to canonical 'repo:inernoro/prd_agent'
+      expect((await jointMemStore.read('repo:inernoro/prd_agent', 0)).length).toBe(1);
+      expect((await jointMemStore.read('prd-agent-main', 0)).length).toBe(0);
+
+      // Edit legacySiblingCreated via 'prd-agent-main' (writes commit #2 in 'repo:inernoro/prd_agent' with board.revision = 3)
+      await jointBoardService.upsertFrame('prd-agent-main', adminSteward, legacySiblingCreated.board.id, {
+        code: '02-canonical-added',
+        title: '主槽位新增屏',
+        html: '<main>CANONICAL_NEW</main>',
+      });
+      // Reading V1 of BRD-LEGACY01 still finds the exact 1-frame V1 snapshot from 'map-joint-proj', and handoff revision 2 still resolves even though canonical revision is also 2!
+      const legacyV1Snap = await jointBoardService.get('cds-joint-proj', inernoroSteward, 'BRD-LEGACY01', undefined, 1);
+      expect(legacyV1Snap.frames.map(f => f.code)).toEqual(['01-legacy']);
+      const legacyHandoff = await jointBoardService.handoffSnapshot('prd-agent-main', adminSteward, 'BRD-LEGACY01', 2);
+      expect(legacyHandoff.frame.code).toBe('01-legacy');
+
+      // Delete legacy sibling board BRD-TOMBST01, then simulate cold server restart AND removal of 'prd-agent-main':
+      // 1) deleted board stays deleted (no resurrection from 'cds-joint-proj'!)
+      // 2) canonical 'repo:inernoro/prd_agent' boards remain 100% intact even after 'prd-agent-main' is removed!
+      await jointBoardService.remove('prd-agent-main', adminSteward, legacyDeleteTarget.board.id);
+      activeJointProjects = activeJointProjects.filter(p => p.id !== 'prd-agent-main');
+      const coldRestartedJointService = new DesignBoardService(coldReadCurrentStore, {
+        resolveJointProjectIds: pid => resolveJointBoardStorageSlots(dynamicJointState, pid),
+      });
+      const survivingIds = (await coldRestartedJointService.list('cds-joint-proj', inernoroSteward)).map(b => b.id).sort();
+      expect(survivingIds).toEqual(['BRD-LEGACY01', createdFromMapJoint.board.id].sort());
+      expect(await coldRestartedJointService.list('isolated-other-repo', adminSteward)).toEqual([]);
 
       // Ownerless agent board inside a renamed folder stays ownerless
       await workspaceService.command(projectId, inernoroSteward, {
