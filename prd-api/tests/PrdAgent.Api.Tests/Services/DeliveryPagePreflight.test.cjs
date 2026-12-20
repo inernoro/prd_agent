@@ -116,6 +116,34 @@ test('相同的严格比较可换说法，不能与带等号的条件串用', t 
   }
 });
 
+test('清单行内的作者署名也要区分原文和补答，不跨段取出处', t => {
+  const line = '作者裁定：恰好 200 条需要分包；超过 200 条需分包。';
+  for (const lesson of [{ steps: [line] }, { basis: [line] }]) {
+    assert.match(check(t, '<p>检查条件。</p>', { lesson }).stderr, /作者裁定.*原文/);
+  }
+  for (const html of [
+    '<p>《操作说明》：少于 200 条可单包；作者裁定：恰好 200 条也要分包；超过 200 条需分包。</p>',
+    '<p>作者<strong>裁定</strong>：超过 200 条需分包。</p>',
+    '<li><span class="step-number">02</span><span>作者裁定：恰好 200 条也要分包；超过 200 条需分包。</span></li>',
+    '<li>作者裁定：恰好 200 条也要分包；<em>超过</em> 200 条需分包。</li>',
+    '<p>作者裁定: 大于 200 条需分包。</p>',
+    '<section><p>原文有明确规定。</p><p><strong>作者裁定：超过 200 条需分包。</strong></p></section>',
+  ]) {
+    assert.match(check(t, html).stderr, /作者裁定.*原文/, html);
+    assert.equal(check(t, html, { correction: answer + '超过 200 条时分包。' }).status, 0, html);
+  }
+  for (const html of [
+    '<li>作者裁定：恰好 200 条也要分包；超过 200 条需分包（《操作说明》提交数量）。</li>',
+    '<p>作者裁定：恰好 200 条也要分包。原文：超过 200 条需分包。</p>',
+    '<p>《操作说明》及作者裁定：恰好 200 条也要分包；超过 200 条需分包。</p>',
+    '<p>作者裁定：恰好 200 条也要分包；《操作说明》提交数量：超过 200 条需分包。</p>',
+    '<li>作者裁定：恰好 200 条也要分包。<span hidden>超过 200 条需分包。</span></li>',
+    '<p>超过 200 条需分包。<strong>作者裁定：</strong>恰好 200 条也要分包。</p>',
+    '<p>超过 200 条需分包。作者裁定：恰好 200 条也要分包。</p>',
+    '<p>作者裁定：恰好 200 条也要分包。</p><p>超过 200 条需分包。</p>',
+  ]) assert.equal(check(t, html).status, 0, html);
+});
+
 test('摘要卡和文末的单独作者标签不能覆盖只在原文出现的比较条件', t => {
   const blocks = [
     '<div><b>恰好 200 条必须分包。超过 200 条需分包。每包必须少于 200 条。</b><span>作者裁定</span></div>',

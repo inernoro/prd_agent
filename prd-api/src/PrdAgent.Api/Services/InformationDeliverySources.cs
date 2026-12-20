@@ -179,10 +179,36 @@ internal static partial class InformationDeliverySources
             yield return answer.GetString()!;
     }
 
+    // 原文和补答可以共同署名。单独署名时，同句的分号并不会切换出处。
+    // 在可见正文上取声明范围，内联强调和步骤序号不应改变归属。
+    private static bool Misattributed(string text, HashSet<string> sourceOnly)
+    {
+        const string marker = "作者裁定:";
+        if (!text.Contains(marker, StringComparison.Ordinal)) return false;
+        foreach (var line in text.Split('。', '!', '?'))
+        {
+            var author = false;
+            foreach (var clause in line.Split(';'))
+            {
+                if (clause.Contains(marker, StringComparison.Ordinal)) author = true;
+                if (!author) continue;
+                if (Regex.IsMatch(clause, @"《|原文|原始|资料|来源|被替代|不采用"))
+                {
+                    author = false;
+                    continue;
+                }
+                var at = clause.IndexOf(marker, StringComparison.Ordinal);
+                if (Limits(at < 0 ? clause : clause[(at + marker.Length)..]).Any(sourceOnly.Contains)) return true;
+            }
+        }
+        return false;
+    }
+
     internal static string? Problem(DesignArtifactRun run, string[] replies, JsonElement chapters, string html)
     {
         var source = Originals(run);
         var checks = ChecksFor(run, replies);
+        string? pageText = null;
         if (checks.Deadlines.Length > 0 || checks.ReasonWriters.Length > 0)
         {
             var index = 0;
@@ -193,7 +219,8 @@ internal static partial class InformationDeliverySources
                 foreach (var part in Instructions(chapter))
                     if (ActionProblem(checks, Compact(part)) is { } issue) return $"第 {index} 章{issue}";
             }
-            if (ActionProblem(checks, Compact(HostedSiteRevisionRules.ExtractVisibleText(html))) is { } page)
+            pageText = Compact(HostedSiteRevisionRules.ExtractVisibleText(html));
+            if (ActionProblem(checks, pageText) is { } page)
                 return "网页" + page;
         }
         var answers = Compact(string.Join('。', replies));
@@ -212,9 +239,22 @@ internal static partial class InformationDeliverySources
                 return $"第 {i} 章增加了记录时间的步骤。请核对原文和作者补答是否要求该角色登记时间。";
         }
 
-        if (!html.Contains("作者裁定", StringComparison.Ordinal)) return null;
         var sourceOnly = Limits(source).Except(Limits(answers)).ToHashSet(StringComparer.Ordinal);
         if (sourceOnly.Count == 0) return null;
+        const string issueText = "单独标为作者裁定的数量条件只在原文中出现。请就近区分原始依据和作者补答。";
+        var number = 0;
+        foreach (var chapter in chapters.EnumerateArray())
+        {
+            number++;
+            if (chapter.ValueKind != JsonValueKind.Object) continue;
+            if (Instructions(chapter).Any(part => Misattributed(Compact(part), sourceOnly))
+                || (chapter.TryGetProperty("basis", out var basis) && basis.ValueKind == JsonValueKind.Array
+                    && basis.EnumerateArray().Any(b => b.ValueKind == JsonValueKind.String && Misattributed(Compact(b.GetString()!), sourceOnly))))
+                return $"第 {number} 章{issueText}";
+        }
+        pageText ??= Compact(HostedSiteRevisionRules.ExtractVisibleText(html));
+        if (!pageText.Contains("作者裁定", StringComparison.Ordinal)) return null;
+        if (Misattributed(pageText, sourceOnly)) return issueText;
         using var document = new HtmlParser(new HtmlParserOptions { IsScripting = false }).ParseDocument(html);
         foreach (var label in document.QuerySelectorAll("span,cite,small,strong,b,em"))
         {
@@ -225,9 +265,9 @@ internal static partial class InformationDeliverySources
                     && c.TextContent.Trim().TrimEnd(':', '：').TrimEnd() != "作者裁定")
                 || label.Closest("[hidden],[aria-hidden=true],template,noscript") != null) continue;
             var block = Compact(HostedSiteRevisionRules.ExtractVisibleText(parent.OuterHtml));
-            if (!block.Contains("作者裁定") || Regex.IsMatch(block, "《|原文|原始|资料|来源|被替代|不采用")) continue;
+            if (!block.Contains("作者裁定") || Regex.IsMatch(block, "《|原文|原始|资料|来源|被替代|不采用|作者裁定:[^。!?]")) continue;
             if (Limits(block).Any(sourceOnly.Contains))
-                return "单独标为作者裁定的数量条件只在原文中出现。请就近区分原始依据和作者补答。";
+                return issueText;
         }
         return null;
     }

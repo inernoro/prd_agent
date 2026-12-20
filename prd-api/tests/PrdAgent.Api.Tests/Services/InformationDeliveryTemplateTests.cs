@@ -776,8 +776,29 @@ public sealed class InformationDeliveryTemplateTests
     }
 
     [Theory]
+    [InlineData("<p>《操作说明》：少于 200 条可单包；作者裁定：恰好 200 条也要分包；超过 200 条需分包。</p>")]
+    [InlineData("<p>作者<strong>裁定</strong>：超过 200 条需分包。</p>")]
+    public void AttributeTheSpecificClauseInVisibleText(string html)
+    {
+        var run = PracticeRun();
+        Assert.Contains("作者裁定", InformationDeliveryTemplates.EditorialProblem(ActionCourse("核对数量。") with { IndexHtml = html }, run));
+    }
+
+    [Fact]
+    public void InlineAttributionInALessonDoesNotRequireAnHtmlLabel()
+    {
+        var run = PracticeRun();
+        Assert.Contains("作者裁定", InformationDeliveryTemplates.EditorialProblem(
+            ActionCourse("作者裁定：恰好 200 条需要分包；超过 200 条需分包。"), run));
+    }
+
+    [Theory]
     [InlineData("<div><b>恰好 200 条必须分包。超过 200 条需分包。每包必须少于 200 条。</b><span>作者裁定</span></div>")]
     [InlineData("<li><cite>作者裁定</cite><br>少于 200 条可以单包，也允许分包。恰好 200 条和超过 200 条都必须分包，每包必须少于 200 条。</li>")]
+    [InlineData("<li><span class=\"step-number\">02</span><span>作者裁定：恰好 200 条也要分包；超过 200 条需分包。</span></li>")]
+    [InlineData("<li>作者裁定：恰好 200 条也要分包；<em>超过</em> 200 条需分包。</li>")]
+    [InlineData("<p>作者裁定: 大于 200 条需分包。</p>")]
+    [InlineData("<section><p>原文有明确规定。</p><p><strong>作者裁定：超过 200 条需分包。</strong></p></section>")]
     public void ASourceOnlyConditionCannotBeAttributedSolelyToAnAuthorReply(string block)
     {
         var run = PracticeRun();
@@ -790,6 +811,18 @@ public sealed class InformationDeliveryTemplateTests
             { IndexHtml = "<p>超过 200 条需分包。</p><p><cite>作者裁定</cite>恰好 200 条也要分包。</p>" }, run));
         Assert.Null(InformationDeliveryTemplates.EditorialProblem(result with
             { IndexHtml = "<p><cite>归档操作说明·提交数量</cite>超过 200 条需分包。<strong>作者裁定</strong>恰好 200 条也要分包。</p>" }, run));
+        foreach (var permitted in new[]
+        {
+            "<li>作者裁定：恰好 200 条也要分包；超过 200 条需分包（《操作说明》提交数量）。</li>",
+            "<p>作者裁定：恰好 200 条也要分包。原文：超过 200 条需分包。</p>",
+            "<p>《操作说明》及作者裁定：恰好 200 条也要分包；超过 200 条需分包。</p>",
+            "<p>作者裁定：恰好 200 条也要分包；《操作说明》提交数量：超过 200 条需分包。</p>",
+            "<li>作者裁定：恰好 200 条也要分包。<span hidden>超过 200 条需分包。</span></li>",
+            "<p>超过 200 条需分包。<strong>作者裁定：</strong>恰好 200 条也要分包。</p>",
+            "<p>超过 200 条需分包。作者裁定：恰好 200 条也要分包。</p>",
+            "<p>作者裁定：恰好 200 条也要分包。</p><p>超过 200 条需分包。</p>",
+        })
+            Assert.Null(InformationDeliveryTemplates.EditorialProblem(result with { IndexHtml = permitted }, run));
         run.DeliveryCorrections.Add(new("latest", 2, "超过 200 条时分包。", DateTime.UtcNow));
         Assert.NotNull(InformationDeliveryTemplates.EditorialProblem(result, run));
         run.DeliveryTurnRevision = 2;

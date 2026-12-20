@@ -245,12 +245,30 @@ function checkSources(original, replies, authorBlocks, body, citations) {
   }
   // 只检查原文中明确、补答中没有的同向比较。不能因数字相同，把不同边界归给作者。
   const fromSource = limits(sources), fromAnswer = limits(answers);
-  for (const block of authorBlocks.map(compact)) {
-    if (/《|原文|原始|资料|来源|被替代|不采用/.test(block)) continue;
-    for (const key of limits(block)) {
+  const verify = claim => {
+    for (const key of limits(claim)) {
       assert(!fromSource.has(key) || fromAnswer.has(key),
         '单独标为作者裁定的内容含有只见于原文的数量条件。请拆开不同依据，在同一处分别标明原文标题、小节和作者补答。');
     }
+  };
+  // 署名和规则常写在同一行。允许共同署名和同句内明确换源，不让分号或强调标签吞掉比较条件。
+  const parts = [body, ...course.chapters.flatMap(c =>
+    [c.title, c.narration, ...c.steps, c.practice?.answer, ...(Array.isArray(c.basis) ? c.basis : [])])];
+  const marker = '作者裁定:';
+  for (const part of parts) {
+    if (typeof part !== 'string') continue;
+    for (const line of compact(part).split(/[。!?]/)) {
+      let author = false;
+      for (const clause of line.split(';')) {
+        const at = clause.indexOf(marker);
+        if (at >= 0) author = true;
+        if (/《|原文|原始|资料|来源|被替代|不采用/.test(clause)) author = false;
+        if (author) verify(at < 0 ? clause : clause.slice(at + marker.length));
+      }
+    }
+  }
+  for (const block of authorBlocks.map(compact)) {
+    if (!/《|原文|原始|资料|来源|被替代|不采用|作者裁定:[^。!?]/.test(block)) verify(block);
   }
 }
 
