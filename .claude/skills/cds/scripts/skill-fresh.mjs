@@ -16,7 +16,7 @@
 //   和 origin/main 一致时也问 CDS：仓库里的 CLI 比线上旧时退出码 1，提示从同一 CDS 的公开归档更新。
 //   本地有未提交改动 → 退出码 0 并说明原因（不拦）。
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -52,20 +52,63 @@ async function againstCds(why, inGit = false) {
 }
 
 const updater = path.join(skillDir, 'cli', 'skill_update.py');
+// A trusted Agent may be using the current preflight outside the old checkout.
+// Never select another project from a list or infer a host from an API payload.
+// Use the same updater and the same lock, binding, recovery and opt-out checks.
+const host = process.env.CDS_HOST;
+const project = process.env.CDS_PROJECT_ID;
+const rootDir = tryGit(process.cwd(), 'rev-parse', '--show-toplevel');
+function legacyWorkspace() {
+  if (!rootDir || !host || existsSync(path.join(rootDir, 'cds/src/routes/bootstrap.ts'))) return false;
+  // An installed v2 helper already selects its own checkout. Only a trusted
+  // external host needs to take over from a workspace with a v1 receipt.
+  const roots = ['.cds/managed-skills', '.agents', '.claude'].map(dir => path.join(rootDir, dir, 'skills', 'cds'));
+  if (roots.includes(skillDir)) return false;
+  for (const dir of roots) {
+    const receipt = path.join(dir, 'cli', 'cds-skill-manifest.json');
+    if (!existsSync(receipt)) continue;
+    try {
+      if (realpathSync(receipt) !== receipt || !statSync(receipt).isFile()) return false;
+      const installed = JSON.parse(readFileSync(receipt, 'utf8'));
+      return /^0\.27\.2[45]$/.test(installed.version) && !installed.updateProtocol;
+    } catch { return false; }
+  }
+  return false;
+}
+const bound = (process.argv.length === 3 && process.argv[2] === '--bound-project') || legacyWorkspace();
+if (bound) {
+  if (process.env.CDSCLI_NO_AUTO_UPDATE) say(0, '已关闭自动更新。', { reason: 'disabled', fresh: false });
+  if (!host || !rootDir || !existsSync(updater)) {
+    say(0, '未确认当前项目的原有绑定，保留原版。', { reason: 'unbound', fresh: false });
+  }
+}
 if (!process.env.CDSCLI_NO_AUTO_UPDATE && existsSync(updater)) {
   let status, skillsRoot;
   try {
+    const args = ['-I', '-B', updater];
+    if (bound) {
+      args.push('--bootstrap', '--host', host);
+      // Without an explicit ID the helper requires its existing on-disk binding.
+      if (project) args.push('--project', project);
+    }
     const output = execFileSync(process.platform === 'win32' ? 'python' : 'python3',
-      ['-I', '-B', updater], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
     ({ status, skillsRoot } = JSON.parse(output));
   } catch (error) {
     if (error.stdout?.includes('restore-required')) {
       say(1, '技能更新未完成。请按 .cds/skill-backups/pending 指向的备份恢复原版，确认完整后移除 pending 并重试。', { reason: 'restore-required' });
     }
-    if (error.signal || error.status) say(1, '技能检查意外中断，请重试。', { reason: 'interrupted' });
+    // The bootstrap helper also returns 1 for a deliberate skip (e.g. edited files).
+    if (bound && error.status === 1) {
+      try { ({ status } = JSON.parse(error.stdout)); } catch { /* no verified result */ }
+    }
+    if (error.signal || (error.status && !status)) say(1, '技能检查意外中断，请重试。', { reason: 'interrupted' });
   }
   if (status === 'busy') say(1, '另一个命令正在更新技能，请稍后重试。', { reason: status });
   if (status === 'interrupted') say(1, '技能更新已中断并回退，请重试。', { reason: status });
+  if (bound && !skillsRoot && ['current', 'updated'].includes(status)) {
+    say(0, '未找到当前项目的托管技能，保留原版。', { reason: 'unmanaged', fresh: false });
+  }
   const activeDir = skillsRoot ? path.join(skillsRoot, 'cds') : skillDir;
   if (status === 'updated') say(0, '已升级，请重新读取本次所需的技能，并用已有授权自检。', { skillDir: activeDir, updated: true });
   if (status === 'current') say(0, '当前技能包已是最新版本。', { skillDir: activeDir });
@@ -74,6 +117,7 @@ if (!process.env.CDSCLI_NO_AUTO_UPDATE && existsSync(updater)) {
   if (['unavailable', 'invalid-package'].includes(status)) {
     say(0, '本次未升级，继续使用原版，下次自动重试。', { reason: status, fresh: false });
   }
+  if (bound) say(0, '当前项目未满足自动更新条件，保留原版。', { reason: status || 'unavailable', fresh: false });
 }
 
 const root = tryGit(skillDir, 'rev-parse', '--show-toplevel');
@@ -93,7 +137,7 @@ if (tryGit(root, 'merge-base', '--is-ancestor', 'origin/main', 'HEAD') !== null)
 const behind = Number(tryGit(root, 'rev-list', '--count', 'HEAD..origin/main') ?? 0);
 
 /* 当前工作目录（多半是工作树）里有没有最新的技能 */
-const cwdRoot = tryGit(process.cwd(), 'rev-parse', '--show-toplevel');
+const cwdRoot = rootDir;
 const fresher = cwdRoot && cwdRoot !== root && existsSync(path.join(cwdRoot, rel)) && tryGit(cwdRoot, 'rev-parse', `HEAD:${rel}`) === remote
   && !tryGit(cwdRoot, 'status', '--porcelain', '--untracked-files=no', '--', rel) ? path.join(cwdRoot, rel) : null;
 say(1, [

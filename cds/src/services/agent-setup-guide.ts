@@ -4,6 +4,7 @@ import { getAgentCapabilitiesForMission, getAgentMissionDefinition } from '../sh
 const quote = (value: string): string => `'${value.replace(/'/g, `'"'"'`)}'`;
 
 const upgradeExisting = [
+  '原项目使用 /cds 时，0.27.24 和 0.27.25 的项目或分支查询可返回 skillMaintenance。沿用原绑定，由 Agent 按同站 skillPreflight 自动检查一次，无需用户打开接入页。只读或关闭自动更新时跳过，禁止重复业务请求。',
   '已接入的工作区由 Agent 代办升级。先核对原主机、项目、Git 来源和安装授权。明确只读或 CDSCLI_NO_AUTO_UPDATE=1 时只检查。保留项目定制说明，不改写 .agents 和 .claude，不修改 Git 索引。已有 .cds/managed-skills/skills 时优先用它作为技能根。',
   '0.27.25 遗留改动由 0.27.27 起的托管升级器一次性核对原始备份、官方内容和 Git 状态。仅恢复可确认的自动写入，保留个人改动与暂存区。不要手动重置文件。',
   '先读同一接入链接的 setup.json。仅在 cliVersion 更高、skillUpdate.protocol 为 cds-skill-update.v2 且 policy 为 reuse-existing 时，匿名下载同站 /api/skills/cds-pack/download 到临时目录，拒绝跳转，核对 skillUpdate.sha256。旧版升级器会原地写入，接入旧项目时不要调用它。',
