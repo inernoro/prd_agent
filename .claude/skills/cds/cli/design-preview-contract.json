@@ -157,7 +157,7 @@
     "    });",
     "    addEventListener('scroll', () => parent.postMessage({ type: 'cds-design-scroll', left: scrollX, top: scrollY }, '*'), { passive: true });",
     "    addEventListener('keydown', (event) => {",
-    "      if (event.defaultPrevented || (event.key !== 'Escape' && event.target instanceof Element && event.target.closest('input, select, textarea, [contenteditable]'))) return;",
+    "      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || (event.key !== 'Escape' && event.target instanceof Element && event.target.closest('input, select, textarea, [contenteditable]'))) return;",
     "      if (['ArrowLeft', 'ArrowRight', 'c', 'C', 'Escape'].includes(event.key)) {",
     "        parent.postMessage({ type: 'cds-design-key', key: event.key }, '*');",
     "      }",

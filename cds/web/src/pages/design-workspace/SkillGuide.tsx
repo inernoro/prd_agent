@@ -214,6 +214,16 @@ export function SkillGuide(props: SkillGuideProps) {
         <h5><Icon />{stage.stage} · 你说</h5>
         <div className="dw-sg-bubble"><code>{stage.say}</code>{copyButton(stage.say)}</div>
         {message(stage.say)}
+        {stage.key === 'design' && (
+          <div className="dw-sg-demo-shortcut" data-testid="skill-guide-cds-demo-shortcut">
+            <span className="dw-sg-tag">直画个人画板（免申权 · 别名 /cds-draw · /cds-board · 「画一下」）</span>
+            <div className="dw-sg-bubble">
+              <code>/cds-demo 画一个 xx 的双方案对比原型</code>
+              {copyButton('/cds-demo 画一个 xx 的双方案对比原型')}
+            </div>
+            {message('/cds-demo 画一个 xx 的双方案对比原型')}
+          </div>
+        )}
         <h5>会发生什么</h5>
         <ol className="dw-sg-steps">{stage.steps.map((step, i) => <li key={i} style={{ animationDelay: `${i * 160}ms` }}><b>{i + 1}</b>{step}</li>)}</ol>
       </div>
@@ -269,16 +279,16 @@ export function DesignDemoOnboardingTutorial({
 
   const demoPrompts = [
     {
-      tag: '控制台双方向对比',
-      say: '帮我设计一个「服务健康与证书巡检台」的交互 Demo，给现状基准与双栏对比两个方向',
+      tag: '指向性直画 · /cds-demo（别名 /cds-draw · /cds-board · 「画一下」）',
+      say: '/cds-demo 画一个「服务健康与证书巡检台」的交互 Demo，给现状基准与双栏对比两个方向',
     },
     {
-      tag: '后台治理工作台',
-      say: '帮我做一个「团队模型配额与用量告警面板」的前端交互原型，带可切换筛选与空态',
+      tag: '在指定画板上接着画 · /cds-draw',
+      say: '/cds-draw BRD-XXXX 在这张个人画板上再补一屏空状态与 375 移动端视图，保留原画框位置并标记新版本',
     },
     {
-      tag: '移动端现场作业',
-      say: '帮我设计一个「扫码入库异常复核」的手机端 375x812 单手操作 Demo',
+      tag: '自然口语免提命令 · 「画一下」',
+      say: '帮我画一下「团队模型配额与用量告警面板」的前端交互原型，带可切换筛选与空态',
     },
   ];
 

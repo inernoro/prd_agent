@@ -1,6 +1,6 @@
 {
   "format": "agent-skills",
-  "version": "0.27.29",
+  "version": "0.27.31",
   "skills": [
     "cds",
     "cds-design",
@@ -18,12 +18,12 @@
     "cds/cli/acceptance/design-browser.mjs": "1d2e474d5d4a6f93e34f78b52bae070b174a5cbb793871bf4be6e475dc997c97",
     "cds/cli/acceptance/driver.template.mjs": "8da890248268ecb8a578cb37bc3e8c645b916487690f7706d59f9965c38e8dd3",
     "cds/cli/acceptance/proxyroute.mjs": "9800de2267fa8c02aa34350c5c1fbc5652caaa77c65d4b789ec865c40022f8fb",
-    "cds/cli/cdscli.py": "6972825c6e40bce05be0f6801bb19fcfab8f6a2d1cf3838589a8c1e23ae4c1f1",
+    "cds/cli/cdscli.py": "5fac1b3d5507900d4e962c78d5156a4581b1cf829120411dbaf141a7e6e1ff07",
+    "cds/cli/design_preview.py": "64bff0257bb9fa1bacaacc13460341671b621e09cc0b6a9758ff8b603a31207e",
     "cds/cli/design-acceptance-policy.json": "b69c9a397a679b7738d8a3addef4fbd1571ed6bbfd0957eee359be9040eb899c",
     "cds/cli/design-acceptance-standard.mjs": "8d9bd9ff954afeac44c0ddfd548cdd8935c8bb389cb163450c535e6121a69ba2",
-    "cds/cli/design-preview-contract.json": "ad2001c40666678216f45c6c9b6fab496a87f34a77f946ac3596ae42aa853a2e",
+    "cds/cli/design-preview-contract.json": "135e409717d5458f2e80f23d752db7cf694dcc362acc59ad0bed105b55dbf4f4",
     "cds/cli/design-publication-rules.mjs": "606aa2703fa17454d5f28ec9ae429a67a45f0a863ae8afe2347426937ecc8bf2",
-    "cds/cli/design_preview.py": "64bff0257bb9fa1bacaacc13460341671b621e09cc0b6a9758ff8b603a31207e",
     "cds/cli/preview_apollo.cjs": "147f1af2d378ecc7b4198380b06d3dfec10caaa9db8e9ffc1b8f532a1cec298c",
     "cds/cli/preview_apollo.py": "9ad774045818744796aa524c069bb0a68978a1d5d619c64b806ac152a063d7cc",
     "cds/cli/skill_update.py": "2a7d44166e3d205276559ed2e4acba76600bb55d23afe544ebc6601fa0f7e9d0",
@@ -37,8 +37,8 @@
     "cds/reference/drop-in.md": "88b87b364f2ce7aed8a3627901a9a58e9639c15307faef0b37a7ad2c1a2b0156",
     "cds/reference/instance-catalog.json": "ba7e9fe58f72fc6eddd2a016ee15ff4cf09d57b588e017d7e99be2f8272fbb92",
     "cds/reference/maintainer.md": "7c3bb46bc5627c8e2996c074005747fde5fddbfce829c6589eb048187f8f7951",
-    "cds/reference/menu-intents.json": "7b25adc2cfd7101f217b38fcd8a640cef6400d27ba47ef7ed27c18372a72199c",
-    "cds/reference/menu.md": "d3066bad4fea4aed05540b881fedf3ac74c4bab086a3e0f9aaac973e07fcf84a",
+    "cds/reference/menu-intents.json": "3cd90c649b44bd8354abe552105a141f6ed2efb3326b83a7daf1f6bd2fd4a90f",
+    "cds/reference/menu.md": "661a8bfe41ad65a4ccad2db5dca7464cc2b796dcd27762f98e81536fbdf28cc2",
     "cds/reference/preview-apollo.md": "8d5e23815b2b82ddfc4d5133092d8f15f96017c4565a4e02c04f93ec3515f67b",
     "cds/reference/scan.md": "caac675caeb87cfa06dd7767926d87a5ba657a9e4739067c889393c8b293b95d",
     "cds/reference/smoke.md": "c14f824d1f6d27cc37ef99eaef2c5f1c9b18be7328ec9d4adbe22d09e0704995",
@@ -111,7 +111,7 @@
     "cds/tests/test_verify_score.py": "5f71af819eba0d7c007501f51b170c3919962241f99de8526b438898c46b5666",
     "cds/tests/test_verify_selfheal.py": "c7ea5a0ac11a2d6bbf35fc435029475fc778b31fb4e844dcc2cdc714140c3acc",
     "cds/tests/test_web_entry_contract.py": "f08f361478b6e3232d73090c1edc7616bd34df0823b88958852741374c203636",
-    "cds-design/SKILL.md": "9e1f3fdefa84395ae3ed5e2591970474e38cb584f1ecedee46e3ebbc1e562692",
+    "cds-design/SKILL.md": "cccb937bf7bfba07431ab54f63b75942a35f7ecf4adeaeccea921b6e728971cb",
     "cds-build/SKILL.md": "dd8e2c209fbca77436054d90c6d3f73aa86c7ce9ae502fb83b0aed223d9e514a",
     "cds-project-scan/reference/cds-pending-import.md": "edc8381abd3897793d9620e79897972786832b602bb79ef46220046fe1d85531",
     "cds-project-scan/reference/infra-init.md": "367af0506e5f8418d37cc9483602f6bc34747ed84cba4e6d11f49be1b7b31015",
@@ -124,5 +124,5 @@
   },
   "updatePolicy": "reuse-existing",
   "updateProtocol": "cds-skill-update.v2",
-  "generatedAt": "2026-12-20T16:30:05.049274+00:00"
+  "generatedAt": "2026-12-20T17:42:45.187Z"
 }
