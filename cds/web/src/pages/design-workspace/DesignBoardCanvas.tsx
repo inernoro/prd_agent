@@ -2201,7 +2201,12 @@ export function DesignBoardCanvas({
     setLayoutMode(mode);
     savePreferredBoardLayout(mode);
     const hasLinkedNotes = Boolean(activeBoard.notes?.some(n => n.linkedFrameId));
-    const arrangedFrames = arrangeBoardFrames(activeBoard.frames, mode, hasLinkedNotes);
+    const arrangedFrames = arrangeBoardFrames(
+      activeBoard.frames,
+      mode,
+      hasLinkedNotes,
+      activeBoard.notes,
+    );
     const arrangedNotes = alignNotesToFrames(arrangedFrames, activeBoard.notes);
     onUpdateBoard({
       ...activeBoard,
@@ -6423,7 +6428,12 @@ export function DesignBoardCreateDialog({
       if (parsed.edges?.length) collectedEdges.push(...parsed.edges);
     }
     if (collected.length) {
-      const arranged = arrangeBoardFrames(collected, preferredLayout, collectedNotes.length > 0);
+      const arranged = arrangeBoardFrames(
+        collected,
+        preferredLayout,
+        collectedNotes.length > 0,
+        collectedNotes,
+      );
       setUploadedFrames(arranged);
       if (collectedNotes.length) setUploadedNotes(alignNotesToFrames(arranged, collectedNotes));
       if (collectedEdges.length) setUploadedEdges(collectedEdges);

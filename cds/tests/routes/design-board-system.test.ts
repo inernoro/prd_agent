@@ -26,6 +26,7 @@ import { designPngDimensions } from '../../src/services/design-package.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
 import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import {
+  alignNotesToFrames,
   applyJsonCanvasDocument,
   arrangeBoardFrames,
   attachBoardDesignReferences,
@@ -2089,6 +2090,34 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         const separatedX = a.x + a.width + 24 <= b.x || b.x + b.width + 24 <= a.x;
         const separatedY = a.y + a.height + 80 <= b.y || b.y + b.height + 80 <= a.y;
         expect(separatedX || separatedY).toBe(true);
+      }
+    }
+
+    // Tall linked sticky notes (up to 900px) in freeform & grid never collide with upper frames after alignNotesToFrames
+    const sevenSeeds = fourteenDesktopSeeds.slice(0, 7);
+    const tallNotes = [
+      {
+        id: 'tall-note-5',
+        title: '长篇方案评审说明',
+        text: '900px 高度便签',
+        linkedFrameId: sevenSeeds[4].id,
+        x: 0,
+        y: 0,
+        width: 1280,
+        height: 900,
+      },
+    ];
+    for (const mode of ['freeform', 'grid'] as const) {
+      const arrangedWithTall = arrangeBoardFrames(sevenSeeds, mode, true, tallNotes);
+      const alignedTallNotes = alignNotesToFrames(arrangedWithTall, tallNotes)!;
+      for (const note of alignedTallNotes) {
+        expect(note.y).toBeGreaterThanOrEqual(16);
+        for (const frame of arrangedWithTall) {
+          if (frame.id === note.linkedFrameId) continue;
+          const sepX = frame.x + frame.width + 16 <= note.x || note.x + note.width + 16 <= frame.x;
+          const sepY = frame.y + frame.height + 64 <= note.y || note.y + note.height + 16 <= frame.y;
+          expect(sepX || sepY).toBe(true);
+        }
       }
     }
 

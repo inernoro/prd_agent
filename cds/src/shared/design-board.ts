@@ -3296,12 +3296,33 @@ export function arrangeBoardFrames(
   frames: DesignBoardFrame[],
   mode: DesignBoardLayoutMode,
   hasLinkedNotes = false,
+  notes?: readonly DesignBoardNote[],
 ): DesignBoardFrame[] {
   const hasWideDesktop = frames.some(f => f.width >= 800);
   const gapX = hasWideDesktop ? 56 : 32;
-  const topY = hasLinkedNotes ? 256 : 56;
-  const rowNotePad = hasLinkedNotes ? 236 : 0;
-  const gapY = 68 + rowNotePad;
+  const noteReserveByFrameId = new Map<string, number>();
+  let anyActualLinkedNote = false;
+  if (notes?.length) {
+    const frameById = new Map(frames.map(f => [f.id, f]));
+    for (const note of notes) {
+      if (!note.linkedFrameId) continue;
+      const target = frameById.get(note.linkedFrameId);
+      if (!target) continue;
+      anyActualLinkedNote = true;
+      const minReadableH = target.width >= 860 ? 156 : 186;
+      const effectiveH = Math.max(minReadableH, note.height || minReadableH);
+      const prev = noteReserveByFrameId.get(target.id) ?? 0;
+      if (effectiveH + 36 > prev) {
+        noteReserveByFrameId.set(target.id, effectiveH + 36);
+      }
+    }
+  }
+  const fallbackNotePad = hasLinkedNotes && !anyActualLinkedNote ? 236 : 0;
+  const headroomForFrame = (frame: DesignBoardFrame): number =>
+    noteReserveByFrameId.get(frame.id) ?? fallbackNotePad;
+  const maxHeadroom = frames.reduce((acc, f) => Math.max(acc, headroomForFrame(f)), 0);
+  const topY = maxHeadroom > 0 ? Math.max(256, maxHeadroom + 20) : 56;
+  const baseGapY = 68;
   if (mode === 'row') {
     let cursorX = 40;
     return frames.map(frame => {
@@ -3315,19 +3336,22 @@ export function arrangeBoardFrames(
     const rows = Math.ceil(frames.length / cols);
     const colWidths = new Array<number>(cols).fill(0);
     const rowHeights = new Array<number>(rows).fill(0);
+    const rowHeadrooms = new Array<number>(rows).fill(0);
     frames.forEach((frame, index) => {
       const col = index % cols;
       const row = Math.floor(index / cols);
       colWidths[col] = Math.max(colWidths[col], frame.width);
       rowHeights[row] = Math.max(rowHeights[row], frame.height);
+      rowHeadrooms[row] = Math.max(rowHeadrooms[row], headroomForFrame(frame));
     });
     const colOffsets = new Array<number>(cols).fill(40);
     for (let c = 1; c < cols; c += 1) {
       colOffsets[c] = colOffsets[c - 1] + colWidths[c - 1] + gapX;
     }
-    const rowOffsets = new Array<number>(rows).fill(topY);
+    const row0Top = rowHeadrooms[0] > 0 ? Math.max(256, rowHeadrooms[0] + 20) : 56;
+    const rowOffsets = new Array<number>(rows).fill(row0Top);
     for (let r = 1; r < rows; r += 1) {
-      rowOffsets[r] = rowOffsets[r - 1] + rowHeights[r - 1] + 84 + gapY;
+      rowOffsets[r] = rowOffsets[r - 1] + rowHeights[r - 1] + 84 + baseGapY + rowHeadrooms[r];
     }
     return frames.map((frame, index) => {
       const col = index % cols;
@@ -3340,7 +3364,7 @@ export function arrangeBoardFrames(
     });
   }
   // 自由错落灵感墙（Masonry / Staggered Pinboard）：多列错位瀑布流 + 有机水平呼吸偏移，
-  // 彻底区别于「双排矩阵（严格齐行齐列）」与「一行并排（单行横向长卷）」，且保证任意尺寸画框与便签零重叠。
+  // 彻底区别于「双排矩阵（严格齐行齐列）」与「一行并排（单行横向长卷）」，且按每张画框关联便签的真实高度预留列内净空，保证画框与高便签零重叠。
   if (frames.length <= 1) {
     return frames.map(frame => ({ ...frame, x: 40, y: topY }));
   }
@@ -3363,28 +3387,36 @@ export function arrangeBoardFrames(
   const staggerRatios = [0, 0.44, 0.19, 0.62, 0.31];
   const jitterXPattern = [0, 32, -20, 36, -14, 24];
   const extraYPattern = [0, 42, 16, 56, 28];
+  const initialColTop = (col: number, firstFrame: DesignBoardFrame): number => {
+    const head = headroomForFrame(firstFrame);
+    const colBaseTop = head > 0 ? Math.max(256, head + 20) : 56;
+    return colBaseTop + Math.round(minFrameH * staggerRatios[col % staggerRatios.length]);
+  };
 
-  // 第一遍先按最短列瀑布流决定每张画框落入哪一列，从而精确计算混合宽度下的列宽与零碰撞基准 X
-  const simCursorY = Array.from(
-    { length: freeCols },
-    (_, c) => topY + Math.round(minFrameH * staggerRatios[c % staggerRatios.length]),
-  );
+  // 第一遍先按最短列瀑布流决定每张画框落入哪一列，计入各画框关联便签真实高度，精确计算列宽与零碰撞坐标
+  const simCursorY = new Array<number>(freeCols).fill(56);
   const assignedCol = new Array<number>(frames.length).fill(0);
+  const assignedY = new Array<number>(frames.length).fill(topY);
   const colMaxWidths = new Array<number>(freeCols).fill(0);
   frames.forEach((frame, index) => {
     let targetCol = 0;
+    let y: number;
     if (index < freeCols) {
       targetCol = index;
+      y = initialColTop(targetCol, frame);
     } else {
       for (let c = 1; c < freeCols; c += 1) {
         if (simCursorY[c] < simCursorY[targetCol]) {
           targetCol = c;
         }
       }
+      y = simCursorY[targetCol] + headroomForFrame(frame);
     }
     assignedCol[index] = targetCol;
+    assignedY[index] = y;
     colMaxWidths[targetCol] = Math.max(colMaxWidths[targetCol], frame.width);
-    simCursorY[targetCol] += frame.height + 84 + gapY + extraYPattern[index % extraYPattern.length];
+    simCursorY[targetCol] =
+      y + frame.height + 84 + baseGapY + extraYPattern[index % extraYPattern.length];
   });
 
   const colBaseX = new Array<number>(freeCols).fill(64);
@@ -3392,20 +3424,14 @@ export function arrangeBoardFrames(
     colBaseX[c] = colBaseX[c - 1] + colMaxWidths[c - 1] + gapX + 84;
   }
 
-  const liveCursorY = Array.from(
-    { length: freeCols },
-    (_, c) => topY + Math.round(minFrameH * staggerRatios[c % staggerRatios.length]),
-  );
   return frames.map((frame, index) => {
     const col = assignedCol[index];
     const jitterX = col === 0 && index === 0 ? 0 : jitterXPattern[index % jitterXPattern.length];
     const x = Math.max(40, colBaseX[col] + jitterX);
-    const y = liveCursorY[col];
-    liveCursorY[col] += frame.height + 84 + gapY + extraYPattern[index % extraYPattern.length];
     return {
       ...frame,
       x,
-      y,
+      y: assignedY[index],
     };
   });
 }

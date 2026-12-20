@@ -2134,7 +2134,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 className="db-rail-item"
                 data-testid="drop-outer-root"
                 data-drop-active={dropTargetId === 'drop:outer-root' || undefined}
-                aria-pressed={false}
+                aria-pressed={!module && !query.group && !isAllFlatView}
                 onClick={() => onChange({ group: '', module: '', view: '' })}
                 onDragOver={event => {
                   if (!canHumanOrganize) return;
