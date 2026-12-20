@@ -89,6 +89,16 @@ git status --short
 
 已接入项目沿用原绑定，无需用户重新接入或手动更新。Agent 在下一次收到 CDS 接入或任务说明时按以下步骤完成首次迁移。仅手动使用旧 CLI 时，旧程序自身只能提示过期。
 
+### 早期五技能安装
+
+项目已授权维护技能、清单只有版本而没有逐文件摘要时，Agent 从所选项目的同站接入链接读取 JSON。只接受主机、项目、已有授权和 Git 来源一致的任务。只读、禁止安装或关闭自动升级时不迁移。
+
+- 核实 `existingProjectTask` 的入口为 `skills/cds/cli/cdscli.py`、参数为 `project show <当前项目 ID>`，并核实 `skillUpdate.protocol` 为 `cds-skill-update.v1`、策略为 `reuse-existing`。匿名下载同站归档，拒绝跳转并校验 `skillUpdate.sha256`。仅取归档中 `skills/cds/cli/` 下唯一的常规文件 `cdscli.py`、`skill_update.py` 放在同一临时目录。
+- 在项目根用这份受信任的任务 CLI 执行普通项目查询。它复用原授权，在项目身份和仓库地址匹配后启用 `.cds/managed-skills/skills`。随后以该目录为完整技能根，重新读取所需说明并用原授权执行自检。不要重复执行已完成的业务请求。
+- 团队定制说明、原始清单、适配层和额外文件保留。旧 CLI 只有与官方历史字节完全一致、已跟踪且未改动时才会先备份再接到新包。自定义 CLI 仍留在原处，Agent 直接使用托管包。无可信来源、旧清单不完整、目标冲突或校验失败时停止，不能改走首次安装或申请新权限。
+
+### 有文件摘要的安装
+
 1. 确认宿主允许维护项目技能，核对工作区绑定的 CDS 地址和项目 ID。只读或禁止安装时设置 `CDSCLI_NO_AUTO_UPDATE=1` 并只检查。不要向用户索取密钥。
 2. 本地已有 `cds/cli/skill_update.py` 时运行 `node <技能根>/cds/scripts/skill-fresh.mjs`。旧版缺少升级器时使用同站接入说明。自检返回 `stale_cli` 不代表凭据失效。
 3. 旧项目从已绑定的 HTTPS 站点匿名读取 `/api/agent/setup.json?target=system&skills=cds`。仅在 `cliVersion` 更高、`skillUpdate.protocol` 为 `cds-skill-update.v1` 且 `policy` 为 `reuse-existing` 时继续。匿名下载同站 `/api/skills/cds-pack/download` 到临时目录，拒绝跳转，核对整包 SHA-256 与 `skillUpdate.sha256` 完全一致。只提取常规文件 `skills/cds/cli/skill_update.py` 到临时目录，并由 Agent 在项目根目录运行以下命令。
