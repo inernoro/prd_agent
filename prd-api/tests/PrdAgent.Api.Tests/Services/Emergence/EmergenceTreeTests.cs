@@ -198,7 +198,7 @@ public class EmergenceTreeTests
         foreach (var count in new[] { 3, 1 })
         {
             var launch = EmergencePrompts.LaunchRequest(saved, Array.Empty<string>(), Array.Empty<string>(), count);
-            launch.ShouldStartWith($"我要做的事：{goal}\n");
+            launch.ShouldStartWith($"我要做的事：{goal}{Environment.NewLine}");
             launch.Split(goal).Length.ShouldBe(2);
         }
         foreach (var selected in new[] { first, next, answer })
@@ -210,7 +210,7 @@ public class EmergenceTreeTests
         EmergencePrompts.BranchHistory(nodes, answer, saved, Sources).Where(x => x.Role == "user")
             .Select(x => x.Content).ShouldBe(new[] { $"目标：{goal}", "操作：继续探索", "追问：怎么写？" });
         EmergencePrompts.Describe(root, "要追问的目标", goal: EmergenceTreeRules.CurrentGoal(root, saved.GenerationFocus))
-            .ShouldBe($"要追问的目标：{goal}\n");
+            .ShouldBe($"要追问的目标：{goal}{Environment.NewLine}");
         EmergenceTreeRules.Retarget(root, "换成另一个目标", null);
         EmergencePrompts.BranchHistory(nodes, answer, saved, Sources).First().Content.ShouldBe("目标：换成另一个目标");
     }

@@ -8,10 +8,15 @@
 .emw-received :is(strong, small, button > span:last-of-type) { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .emw-received strong { font-size: 15px; }
 .emw-received small { color: var(--text-secondary); font-size: 13px; }
+.emw-teach-origin:not([hidden]) { display: contents; }
+.emw:has(.emw-teach-origin[hidden]) > .emw-top { display: none; }
+.emw-transfer-choice { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding-inline: 4px; gap: 4px; }
+.emw-transfer-choice .map-btn { min-height: 44px; padding-inline: 8px; }
+.emw-transfer-choice [role=alert] { grid-column: 1/-1; max-width: 280px; padding: 4px 10px; color: var(--semantic-danger-text); font-size: 14px; }
 .emw-transfer { display: grid; gap: 14px; font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; }
 .emw-transfer p { font-size: 14px; color: var(--text-secondary); white-space: pre-line; }
 .emw-transfer [role=alert] { color: var(--semantic-danger-text); }
-.emw-transfer :is(input,textarea), .emw-t-password input { display: block; width: 100%; min-height: 40px; padding: 8px 12px; margin-top: 6px; font: inherit; color: var(--text-primary); background: var(--bg-secondary); border: none; border-radius: var(--radius-control); }
+.emw-transfer textarea, .emw-t-password input { display: block; width: 100%; min-height: 40px; padding: 8px 12px; margin-top: 6px; font: inherit; color: var(--text-primary); background: var(--bg-secondary); border: none; border-radius: var(--radius-control); }
 .emw-teach-links { grid-column: 1/-1; display: grid; gap: 6px; min-width: 0; margin-top: 6px; }
 .emw-teach-links > small { display: inline-flex; align-items: center; gap: 5px; }
 .emw-teach-links > .map-btn, .emw-teach-link > button > svg { color: var(--emw-core); }

@@ -15,7 +15,7 @@ import { useLayoutStore } from '@/stores/layoutStore';
 import { systemDialog } from '@/lib/systemDialog';
 import type { EmergenceTreeSummary } from '@/services/contracts/emergence';
 import { DirectionMap, DriveChip, ProbeMark } from './DirectionMap';
-import { PRIMARY_WIDTH } from './treeLayout';
+import { PRIMARY_WIDTH, treeHeading } from './treeLayout';
 import { DirectionPanel } from './DirectionPanel';
 import { rememberEditor, resumeEditor, type Bookmark } from './drafts';
 import { HistoryDialog } from './HistoryDialog';
@@ -228,14 +228,14 @@ function DirectionList({ session, onScroll, onPick }: { session: Session; onScro
     <li key={d.id} data-planet={planetOf(session, d)} data-depth={depth}>
       <button type="button" data-testid="direction-item" data-id={d.id} aria-pressed={selected === d.id} onClick={e => onPick(d.id, e.currentTarget)}>
         <DirectionFace session={session} direction={d} size={depth > 1 ? 30 : 38} />
-        <span>{d.stance && <em className="emw-stance" data-testid="stance" data-stance={d.stance}>{STANCE_REGISTRY[d.stance].label}</em>}<strong>{d.title}</strong><small>{d.description}</small><ProbeMark session={session} id={d.id} /></span><ChevronRight size={16} aria-hidden /></button>
+        <span>{d.stance && <em className="emw-stance" data-testid="stance" data-stance={d.stance}>{STANCE_REGISTRY[d.stance].label}</em>}<strong aria-label={d.title}>{treeHeading(d.title, 'direction')}</strong><small>{d.description}</small><ProbeMark session={session} id={d.id} /></span><ChevronRight size={16} aria-hidden /></button>
       {session.works.filter(w => w.nodeId === d.id).map(w => { const Icon = WORK_REGISTRY[w.kind].icon; return <button type="button" key={w.id} className="emw-list-work" data-testid="list-work" data-kind={w.kind} data-state={w.state} onClick={() => open(w)}><Icon size={15} aria-hidden /><span>{WORK_LABEL[w.kind]}</span><em>{w.stateLabel}</em></button>; })}
       <BuilderListWorks nodeId={d.id} />
     </li>))}</ul>;
   return <div className="emw-list" data-testid="direction-list" onScroll={e => onScroll(e.currentTarget.scrollTop)}>
-    <h2 className="emw-list-origin">{session.origin?.title}</h2>
+    <h2 className="emw-list-origin" aria-label={session.origin?.title}>{treeHeading(session.origin?.title ?? '', 'origin')}</h2>
     <div className="emw-list-meta">
-      <Button variant="ghost" data-testid="open-sources" data-id={ORIGIN} onClick={e => onPick(ORIGIN, e.currentTarget)}><BookOpen size={16} />{session.materials.length} 份材料{session.canEdit && ' · 再长一个方向'}</Button>
+      <Button variant="ghost" data-testid="open-sources" data-id={ORIGIN} onClick={e => onPick(ORIGIN, e.currentTarget)}><BookOpen size={16} />目标与材料</Button>
       <DriveChip own={session.canEdit} />
     </div>
     {rows(rootsOf(session))}
@@ -302,7 +302,7 @@ function Workbench() {
   const { patch, open, startNew, launch, loadHistory, refresh, stop, remove } = useWorkbench.getState();
   const isMobile = useIsMobile();
   const [whole, toggleWhole] = useWholeScreen();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const [allHistory, setAllHistory] = useState(false);
   const [exporting, setExporting] = useState(false), [revising, setRevising] = useState(false);
   const [gatherPhase, setGatherPhase] = useState<GatherPhase>('read');
@@ -374,12 +374,22 @@ function Workbench() {
   const [builder, setBuilder] = useState<{ scope: string; id: string; view?: CanvasView }>();
   const [selectTask, setSelectTask] = useState<{ x: number; y: number }>();
   const agentButton = useRef<HTMLButtonElement>(null);
-  const developing = mode === 'map' && session.canEdit && builder?.scope === builderKey
-    ? session.directions.find(d => d.id === builder.id) : undefined;
+  // 任务进行时刷新，也回到同一个有权限的方向。成果版本始终由当前会话回读。
+  const builderId = builder?.scope === builderKey ? builder.id
+    : params.get('tree') === session.id ? params.get('builder') : null;
+  const developing = mode === 'map' && session.canEdit && builderId
+    ? session.directions.find(d => d.id === builderId) : undefined;
   const jobs = useBuilderJobs(userId, mode === 'map' && session.canEdit ? session.id : '', developing?.id);
+  const markBuilder = (id?: string) => {
+    const next = new URLSearchParams(params);
+    if (id) next.set('builder', id);
+    else next.delete('builder');
+    setParams(next, { replace: true });
+  };
   const openBuilder = (id: string, view?: CanvasView) => {
     setSelectTask(undefined);
     setBuilder({ scope: builderKey, id, view });
+    markBuilder(id);
     patch({ selected: id, reading: undefined });
   };
   const chooseDirection = () => {
@@ -453,8 +463,9 @@ function Workbench() {
         {growing && <span className="emw-top-run" role="status"><MapSpinner size={13} />正在写第 {Math.min(growing.expected, growing.landed + 1)} 条，<RunClock /></span>}
         {probing && <span className="emw-top-run"><MapSpinner size={13} />{probing.asking ? `正在用「${probing.asking}」追问` : '正在追问'}，<RunClock /></span>}
         <span className="emw-top-actions">
-          {inMap && session.canEdit && <Button ref={agentButton} size="sm" variant="secondary" data-testid="builder-entry" onClick={chooseDirection}>
-            <Bot size={16} />开发智能体
+          {inMap && session.canEdit && <Button ref={agentButton} size="sm" variant="secondary" data-testid="builder-entry" onClick={chooseDirection}
+            title={picked ? '仅处理「' + picked.title + '」' : '先选一个方向，再交给开发智能体'}>
+            <Bot size={16} />{picked && jobs.index.get(picked.id)?.board ? '查看页面' : '出页面'}
           </Button>}
           {(growing ?? probing) && <Button variant="ghost" size="sm" data-testid="stop-growing" onClick={() => void stop()}><Square size={13} fill="currentColor" />停下</Button>}
           {inMap && session.canEdit && <Button variant="ghost" size="sm" data-testid="back-to-talk" onClick={() => patch({ view: 'discussion', selected: undefined })}><ArrowLeft size={15} />讨论</Button>}
@@ -502,7 +513,7 @@ function Workbench() {
         <LiveProvider key={builderKey} userId={mode === 'map' && session.canEdit ? userId : undefined} treeId={session.id}>
         <TeachingProvider key={builderKey} userId={mode === 'map' && session.canEdit ? userId : undefined} treeId={session.id}>
         <BuilderShelfProvider index={jobs.index} onOpen={openBuilder}>
-        {developing && <BuilderDesk key={JSON.stringify([builderKey, developing.id])} direction={developing} jobs={jobs} initialView={builder?.view} close={() => { setBuilder(undefined); patch({ selected: undefined }); }} />}
+        {developing && <BuilderDesk key={JSON.stringify([builderKey, developing.id])} direction={developing} jobs={jobs} initialView={builder?.view} close={() => { setBuilder(undefined); markBuilder(); patch({ selected: undefined }); }} />}
         {mode === 'map' && !developing && <div key={userId} className="emw-canvas" data-detail={!isMobile && picked && !reading ? '' : undefined}>
           {!isMobile && session.canEdit && <LensRail />}
           {isMobile ? (!picked && !rooted && <DirectionList session={session} onScroll={slide} onPick={openItem} />) : <DirectionMap session={session} narrow={Boolean(picked || rooted || reading)} />}

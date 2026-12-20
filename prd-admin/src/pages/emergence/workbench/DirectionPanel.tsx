@@ -86,7 +86,7 @@ function NoteComposer({ direction }: { direction: Direction }) {
   </div>;
 }
 
-function BoardTask({ direction, onDevelop }: { direction: Direction; onDevelop?: () => void }) {
+function BoardTask({ direction, hasBuilderWork, onDevelop }: { direction: Direction; hasBuilderWork: boolean; onDevelop?: () => void }) {
   const session = useSession();
   const saving = useWorkbench(s => s.savingNotes > 0);
   const outdated = useWorkbench(s => s.notesOutdated);
@@ -105,8 +105,8 @@ function BoardTask({ direction, onDevelop }: { direction: Direction; onDevelop?:
     if (!copied) setExpanded(true);
   };
   return <section className="flex flex-col gap-2" aria-label="CDS 自由画板">
-    {onDevelop && <Button size="sm" variant="secondary" disabled={saving} onClick={onDevelop} data-testid="builder-direction">
-      <Bot size={15} />和开发智能体一起做
+    {onDevelop && <Button variant="primary" disabled={saving} onClick={onDevelop} data-testid="builder-direction" title={`开发智能体 · ${direction.title}`}>
+      {saving ? <><MapSpinner size={14} />保存条件中</> : <><Bot size={16} aria-hidden />{hasBuilderWork ? '查看当前方向的页面' : '为当前方向出页面'}</>}
     </Button>}
     <details open={!onDevelop || expanded || undefined}>
     {onDevelop && <summary className="emw-b-backup">使用其他智能体</summary>}
@@ -144,6 +144,8 @@ export function DirectionPanel({ direction, onClose, onDevelop }: { direction: D
           {!up && direction.wish && <div className="emw-from">照「{direction.wish}」长出来的</div>}
           {from.length > 0 && <div className="emw-from" data-testid="panel-from">{direction.kind === 'combo' ? '接自' : '想自'}{from.map(go)}</div>}
         </section>
+        {direction.description.trim() && direction.description.trim() !== direction.title.trim() && <p className="emw-lead">{direction.description}</p>}
+        {session.canEdit && <BoardTask direction={direction} hasBuilderWork={hasBuilderWork} onDevelop={onDevelop} />}
         {isMobile && session.canEdit && <Outlets direction={direction} />}
         <ProbeList target={direction.id} />
         <NoteList title="一直带着的话" nodeId={direction.id} own={direction.notes} inherited={direction.inherited} />
@@ -152,8 +154,6 @@ export function DirectionPanel({ direction, onClose, onDevelop }: { direction: D
           <BuilderWorks nodeId={direction.id} place="panel" />
         </ul></section>}
 
-        <p className="emw-lead">{direction.description}</p>
-        {session.canEdit && <BoardTask direction={direction} onDevelop={onDevelop} />}
         {tried && <section data-testid="panel-tried"><h3>试过的结果</h3>{tried.map((r) => <p key={r.id} className="emw-unknown" data-held={Boolean(r.held)}><b>{r.held ? '没问题' : '有问题'}</b>{r.ask}{foundOf(r) && <q>{foundOf(r)}</q>}</p>)}</section>}
         {direction.unknown && !tried?.some((r) => r.ask === direction.unknown) && <section data-testid="panel-unknown"><h3>{direction.kind ? '要先成立' : '要先弄清'}</h3><p className="emw-unknown">{direction.unknown}</p></section>}
         <section><h3>依据</h3><Evidence session={session} direction={direction} /></section>

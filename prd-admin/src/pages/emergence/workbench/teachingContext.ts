@@ -7,5 +7,6 @@ export type HandoffTarget = { nodeId: string; title: string; version: number };
 export const TeachingContext = createContext<{
   lessons: Lesson[];
   open: (id: string, work?: string) => void;
-  handoff: (target: HandoffTarget) => void;
+  anchor?: HTMLElement;
+  handoff: (target: HandoffTarget, anchor: HTMLElement) => void;
 } | null>(null);

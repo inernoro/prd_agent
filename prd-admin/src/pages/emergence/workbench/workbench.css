@@ -19,7 +19,7 @@
 .react-flow .react-flow__node[data-over] > *, [data-armed] .react-flow__node-emergence:hover > * { outline: 4px dashed var(--emw-paper); outline-offset: 5px; border-radius: var(--radius-panel); }
 .emw-probes li[data-focus] { outline: 2px solid var(--emw-core); outline-offset: 2px; }
 .emw-picker-list, .emw-trial ol, .emw-revise ul { padding: var(--emw-room); margin: calc(-1 * var(--emw-room)); }
-.emw-home, .emw-talk-main, .emw-log, .emw-bag ul, .emw-lenses-list, .emw-decks, .emw-panel-body, .emw-picker-list, .emw-trial ol, .emw-lens-dialog ul, .emw-revise ul, .emw-list { scroll-padding: 8px; }
+.emw-home, .emw-talk-main, .emw-log, .emw-bag ul, .emw-lenses-list, .emw-decks, .emw-panel > header h2, .emw-panel-body, .emw-picker-list, .emw-trial ol, .emw-lens-dialog ul, .emw-revise ul, .emw-list { scroll-padding: 8px; }
 
 .emw .map-btn { white-space: nowrap; }
 .emw-sky { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; pointer-events: none; }
@@ -183,7 +183,7 @@
 .emw .emw-chip { display: inline-flex; align-items: center; gap: 7px; min-height: 28px; max-width: 240px; padding: 0 10px; border-radius: 999px; background: color-mix(in srgb, var(--tone, transparent) 15%, transparent); color: var(--text-secondary); }
 .emw span.emw-chip { color: var(--text-primary); }
 .emw-chip > button:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.emw-chip > i, .emw-dots > i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); }
+.emw-chip > i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); }
 .emw-chip > button:last-child { display: grid; place-items: center; width: 22px; height: 26px; margin-right: -6px; color: var(--text-muted); }
 .emw-question textarea { display: block; width: 100%; border: 0; background: transparent; resize: none; padding: 10px 6px; color: var(--text-primary); font-size: 17px; line-height: 1.6; field-sizing: content; max-height: 150px; }
 .emw .emw-question textarea:focus-visible { outline: none; }
@@ -295,7 +295,9 @@
 @keyframes emw-draw { from { stroke-dashoffset: 1 } to { stroke-dashoffset: 0 } }
 .emw-map .emw-handle { opacity: 0; pointer-events: none; }
 .emw-origin { position: relative; display: flex; flex-direction: column; align-items: center; width: 430px; padding-top: 176px; text-align: center; }
-.emw-origin h2 { position: relative; margin: 0; font-size: 25px; line-height: 1.35; font-weight: 680; letter-spacing: -.035em; }
+.emw-origin h2 { position: relative; min-width: 0; margin: 0; font-size: 23px; line-height: 1.4; font-weight: 680; letter-spacing: -.025em; }
+.emw .emw-origin h2 > button { display: -webkit-box; width: 100%; text-align: center; letter-spacing: inherit; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.emw .emw-origin h2 > button:hover { color: var(--emw-core); }
 /* 原点前面那个词：目标、想法还是点子。和标题同一行，左边对着标题的第一行 */
 .emw-origin-title { position: relative; display: flex; align-items: flex-start; justify-content: center; gap: 10px; max-width: 100%; }
 .emw .emw-drive { flex: none; margin-top: 5px; padding: 0 10px; min-height: 26px; display: inline-flex; align-items: center; border-radius: 999px; font-size: 13px; font-weight: 620; color: var(--emw-core); background: color-mix(in srgb, var(--emw-core) 12%, transparent); }
@@ -306,21 +308,27 @@
 .emw-origin > p { position: relative; margin: 4px 0 0; font-size: 13px; color: var(--emw-core); }
 .emw-twig { stroke-width: 2; }
 .emw-dashed { stroke: var(--emw-planet-3); stroke-dasharray: 2 8; stroke-linecap: round; animation: none; }
-/* 卡片是一张深色的纸：中性底、顶上一道细亮边、系统的投影；颜色只留给行星 */
+/* 方向卡用表面色分层，浮起的菜单与工具条沿用画布投影。 */
 .emw { --emw-sheet: var(--bg-elevated); --emw-sheet-hover: color-mix(in srgb, var(--text-primary) 4%, var(--bg-elevated)); --emw-lift: inset 0 1px 0 color-mix(in srgb, var(--text-primary) 8%, transparent), 0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent), var(--paper-lift-2); }
-.emw-dir { position: relative; width: 100%; padding: 14px 17px 10px; border-radius: var(--radius-panel); background: var(--emw-sheet); box-shadow: var(--emw-lift); transition: background .2s; }
+.emw-dir { position: relative; width: 100%; padding: 14px 17px 10px; border-radius: var(--radius-card); background: var(--emw-sheet); transition: background .2s; }
 /* 卡头：一颗小行星说属于哪一支，旁边写它是哪一边或回答哪个问题 */
 .emw-dir-head { display: flex; align-items: center; gap: 8px; min-height: 28px; margin-bottom: 6px; }
 .emw-face { position: relative; flex: none; width: 28px; height: 28px; }
 .emw-face > svg { width: 28px; height: 28px; }
 .emw-face > .emw-cracks { position: absolute; inset: 0; }
-.emw-dir-tag { min-width: 0; }
+.emw-dir-tag { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.emw-current { flex: none; font-size: 12.5px; color: var(--text-secondary); }
+.emw-tested { flex: none; color: var(--emw-planet-0); }
+.emw-tested[data-held=true] { color: var(--emw-planet-2); }
 .emw-dir-tag .emw-stance, .emw-dir-tag .emw-kind { position: static; display: inline; margin: 0; }
 .emw-ghost-run { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
 .emw-dir:hover { background: var(--emw-sheet-hover); }
 .emw-dir[data-selected] { background: var(--emw-sheet-hover); }
-.emw-dir h3 { margin: 0; font-size: 20px; line-height: 1.35; font-weight: 660; letter-spacing: -.03em; }
-.emw-dir > p { margin: 5px 0 0; text-wrap: pretty; font-size: 14px; line-height: 1.55; color: var(--text-secondary); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+/* 两行标题、两行摘要，给同排卡片留出相同高度；追问和成果仍按实测高度排布。 */
+.emw-dir-copy { min-height: 96px; }
+.emw-dir-copy > :is(h3, p) { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.emw-dir-copy > h3 { margin: 0; font-size: 18px; line-height: 1.35; font-weight: 660; letter-spacing: -.02em; }
+.emw-dir-copy > p { margin: 5px 0 0; font-size: 14px; line-height: 1.5; color: var(--text-secondary); }
 /* 组合和设想：脸在正中，字也居中，一眼和方向分开 */
 .emw-kind { font-size: 12px; font-weight: 600; color: var(--planet); }
 /* 直接涌现的方向从哪一边入手：支撑、发散、扩张，写在标题上面 */
@@ -329,17 +337,10 @@
 .emw-dir[data-kind=combo]:hover, .emw-dir[data-kind=combo][data-selected] { background: var(--bg-tertiary); }
 .emw-dir[data-kind=dream], .emw-ghost.emw-ghost { background: var(--bg-base); outline: 2px dashed color-mix(in srgb, var(--planet, var(--emw-planet-3)) 70%, transparent); }
 .emw-dir[data-kind=dream][data-selected] { outline: 3px solid var(--planet); }
-.emw-dir > p.emw-need { display: flex; gap: 7px; margin-top: 9px; font-size: 12.5px; line-height: 1.5; text-align: left; }
-.emw-need svg { flex: none; margin-top: 3px; color: var(--emw-core); }
-.emw-need span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.emw-need b { margin-right: 6px; font-weight: 620; color: var(--emw-core); }
-.emw-scores { display: flex; align-items: center; gap: 12px; margin-top: 10px; font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
 .emw-score { display: inline-flex; align-items: center; gap: 5px; }
 .emw-score > span { display: inline-flex; gap: 2px; }
 .emw-score i { width: 6px; height: 6px; border-radius: 50%; background: var(--border-default); }
 .emw-score i[data-on] { background: var(--text-primary); }
-.emw-dir .emw-dots { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; }
-.emw-dir .emw-dots em { margin-left: 2px; font-style: normal; }
 .emw .emw-status.emw-status { position: absolute; top: 10px; right: 11px; display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 10px; border-radius: 999px; font-size: 12px; color: var(--text-secondary); background: color-mix(in srgb, var(--bg-base) 45%, transparent); }
 .emw-status i { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid currentColor; }
 .emw-status[data-status=planned] i { background: linear-gradient(90deg, currentColor 50%, transparent 50%); }
@@ -516,7 +517,7 @@
 .emw-outlets button > svg:not(.emw-outlet-art) { margin-bottom: 3px; color: var(--emw-core); }
 .emw-outlets button[data-made]::after { content: ''; position: absolute; right: 5px; top: 5px; width: 9px; height: 9px; border-radius: 50%; background: var(--emw-core); outline: 2px solid var(--bg-tertiary); }
 .emw-outlets button[data-made=done]::after { background: var(--emw-planet-2); }
-.emw-unknown b { margin-right: 8px; font-weight: 620; } .emw-unknown + .emw-unknown { margin-top: 4px; } .emw-unknown[data-held=true] b, .emw-need[data-held=true] :is(b, svg) { color: var(--emw-planet-2) !important; } .emw-unknown[data-held=false] b, .emw-need[data-held=false] :is(b, svg) { color: var(--emw-planet-0) !important; }
+.emw-unknown b { margin-right: 8px; font-weight: 620; } .emw-unknown + .emw-unknown { margin-top: 4px; } .emw-unknown[data-held=true] b { color: var(--emw-planet-2) !important; } .emw-unknown[data-held=false] b { color: var(--emw-planet-0) !important; }
 
 /* 参考的原文 */
 /* 试一次 */
@@ -624,6 +625,10 @@
 .emw-panel .emw-notes .emw-note-x:hover { color: var(--text-primary); background: var(--bg-secondary); }
 .emw-panel .emw-say-box > div .emw-say-keep { margin-left: auto; } .emw-panel .emw-say-box > div .emw-say-keep + .emw-say-go { margin-left: 2px; }
 .emw-roots > header .emw-star { width: 18px; margin: 8px 12px 0 12px; }
+.emw-goals { display: grid; gap: 12px; margin: 0; }
+.emw-goals dt { margin-bottom: 3px; font-size: 12.5px; color: var(--text-secondary); }
+.emw-goals dd { margin: 0; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; white-space: pre-wrap; }
+.emw-goals dd > button { display: flex; margin-top: 8px; }
 .emw-roots-sum { display: flex; align-items: center; gap: 8px; } .emw-roots-sum p { flex: 1; margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--text-secondary); } .emw-roots-sum b { color: var(--text-primary); }
 .emw-panel.emw-roots section h3 { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
 .emw-panel.emw-roots h3 button { display: inline-flex; align-items: center; gap: 7px; font-size: 14.5px; font-weight: 640; color: var(--text-primary); } .emw-roots h3 svg { color: var(--tone); flex: none; }
@@ -690,13 +695,13 @@
 .emw-side[hidden] { display: none; }
 .emw-panel { height: 100%; min-height: 0; display: flex; flex-direction: column; }
 .emw-panel > header { flex: none; display: flex; align-items: flex-start; gap: 11px; padding: 16px 10px 12px 20px; }
-.emw-panel > header h2 { flex: 1; margin: 0; padding-top: 2px; font-size: 24px; line-height: 1.4; font-weight: 650; letter-spacing: -.02em; }
+.emw-panel > header h2 { flex: 1; min-width: 0; max-height: min(22dvh, 5lh); overflow: auto; overflow-wrap: anywhere; margin: 0; padding-top: 2px; font-size: 21px; line-height: 1.4; font-weight: 650; letter-spacing: -.02em; }
 .emw-panel-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-top: calc(-1 * var(--emw-room)); padding: var(--emw-room) 20px 30px; scroll-padding-bottom: 34px; display: flex; flex-direction: column; gap: 18px; scrollbar-width: thin; }
 .emw-panel h3 { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--text-muted); }
 .emw-facts { display: grid; gap: 11px; }
 .emw-facts > p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 0; font-size: 12.5px; color: var(--text-secondary); }
 .emw .emw-facts .emw-status.emw-status { position: static; background: var(--bg-tertiary); }
-.emw-from { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; font-size: 12.5px; color: var(--text-muted); }
+.emw-from { overflow-wrap: anywhere; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; font-size: 12.5px; color: var(--text-muted); }
 .emw-panel .emw-from > button { display: flex; align-items: center; gap: 9px; min-height: 30px; margin-inline: -4px; padding: 0 8px 0 4px; border-radius: 999px; font-size: 13.5px; color: var(--text-primary); }
 .emw-panel .emw-from > button:hover { background: var(--bg-secondary); }
 .emw-export { display: flex; flex-direction: column; gap: 14px; min-height: 0; max-height: min(66vh, 640px); }
@@ -710,7 +715,7 @@
 .emw-plain .emw-field :is(textarea, input) { margin: 0 -10px; width: calc(100% + 20px); padding: 4px 10px; border-color: transparent; background: transparent; } .emw-plain .emw-field + .emw-field { margin-top: 8px; } .emw-plain .emw-field > span { margin-bottom: 1px; }
 .emw-plain .emw-field :is(textarea, input):hover { background: var(--bg-secondary); } .emw .emw-plain .emw-field :is(textarea, input):focus-visible { outline: 0; border-color: var(--emw-core); background: var(--bg-secondary); }
 .emw-unknown q { display: block; color: var(--text-primary); } .emw-unknown q::before, .emw-unknown q::after { content: none; }
-.emw-unknown { margin: 0; font-size: 13px; line-height: 1.7; color: var(--text-secondary); }
+.emw-unknown { margin: 0; overflow-wrap: anywhere; font-size: 13px; line-height: 1.7; color: var(--text-secondary); }
 .emw-works { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
 .emw-work-row { display: flex; align-items: center; gap: 4px; margin: 0 -8px; border-radius: var(--radius-control); padding: 5px 2px 5px 8px; } .emw-work-row:hover { background: var(--bg-secondary); }
 .emw-work-row .emw-thumb { width: 64px; height: 42px; } .emw-panel .emw-work-row strong small { margin-left: 8px; display: inline; font-weight: 400; }
@@ -805,7 +810,7 @@
   .emw-gather-origin { top: calc(27% + 140px); font-size: 25px; line-height: 1.32; max-height: 66px; overflow: hidden; }
   .emw-gather-planet { width: 112px; } .emw-gather-planet strong { font-size: 13px; }
   .emw-phases { gap: 6px 12px; font-size: 12px; bottom: 14px; }
-  .emw-list-origin { margin: 0; padding-right: 56px; font-size: clamp(21px, 5.9vw, 25px); font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; text-wrap: balance; }
+  .emw-list-origin { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; margin: 0; padding-right: 56px; font-size: clamp(21px, 5.9vw, 25px); font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; text-wrap: balance; }
   .emw-list-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
   .emw-list-meta .map-btn, .emw .emw-list-meta .emw-drive { padding: 0; gap: 6px; margin: 0; min-height: 44px; font-size: 14px; font-weight: 500; background: transparent; }
   .emw-list-meta .map-btn { color: var(--text-secondary); }
@@ -889,7 +894,7 @@ body[data-emw-motion=still] :is(.emw, .emw-picker, .emw-trial, .emw-past) * { an
   .emw-side > .emw-panel { display: grid; grid-template-columns: minmax(0, 1fr) max(344px, 40%); grid-template-rows: auto minmax(0, 1fr); }
   .emw-side > .emw-panel:not(:has(.emw-say)) { grid-template-columns: minmax(0, 1fr); }
   .emw-panel > header { align-items: center; padding-block: 8px; }
-  .emw-panel > header h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; }
+  .emw-panel > header h2 { font-size: 18px; }
   .emw-panel-body { min-width: 0; padding-bottom: 16px; }
   .emw-panel > .emw-say { grid-column: 2; grid-row: 1 / -1; align-self: end; min-width: 0; }
 }

@@ -14,6 +14,20 @@ const GAP = 22, STACK = 12, TWIG = 30, ORIGIN_W = 430, STEP = 152;
 export const ROW_GAP = 68;
 export const shelfOf = (id: string) => `shelf-${id}`;
 
+/** 口述长标题尽量在一处完整停顿收住。没有合适断点时交给 CSS 按实际宽度折行，保留原文供详情、复述和生成使用。 */
+export function treeHeading(title: string, kind: 'origin' | 'direction') {
+  const limit = kind === 'origin' ? 25 : 20;
+  if (title.length <= limit) return title;
+  // 有多个并列短句时，优先保留足以辨认的主题，避免把中间的操作细节拼成标题。
+  const first = title.indexOf('，');
+  if (kind === 'origin' && first >= 8 && first <= 15 && title.indexOf('，', first + 1) > first) {
+    return title.slice(0, first).trimEnd();
+  }
+  const cut = title.slice(0, limit + 1).search(/[，。！？；\n][^，。！？；\n]*$/);
+  if (cut < limit / 2) return title;
+  return title.slice(0, cut + ('！？'.includes(title[cut]) ? 1 : 0)).trimEnd();
+}
+
 /** 绕行点属于对齐后的行列。端点离开格子时，改用直接连接两个实际端点的曲线。 */
 export function branchTurns(boxes: ReadonlyMap<string, Box>, moved: ReadonlyMap<string, Turn>, parent: string, child: string) {
   if (moved.has(parent) || moved.has(child) || moved.has(shelfOf(parent))) return {};
@@ -163,7 +177,7 @@ export function reveal(view: Viewport, card: Frame, room: ViewRoom): Viewport {
 }
 
 /* 还没量到时的估计值，第一帧以后就换成真实高度 */
-const GUESS = { origin: 236, card: 300, work: 70 };
+const GUESS = { origin: 252, card: 196, work: 70 };
 
 /** 整理只记下拖过的同一排里的左右顺序。别的分支、后来新长的卡以及服务端的顺序都不变。 */
 export function tidyOrder(previous: readonly string[], directions: Direction[], boxes: Map<string, Box>, moved: ReadonlyMap<string, Turn>) {

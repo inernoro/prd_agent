@@ -26,7 +26,7 @@ export type Lesson = {
   nodeTitle: string;
   ownerName: string;
   teacherName: string;
-  role: 'owner' | 'teacher';
+  role: 'owner' | 'teacher' | 'self';
   note: string;
   state: 'idle' | 'queued' | 'running' | 'failed' | 'revoked';
   phase: string;
@@ -38,7 +38,8 @@ export type Lesson = {
   share?: { url: string; active: boolean; views: number } | null;
   updatedAt: string;
 };
-export type Handoff = { treeId: string; nodeId: string; username: string; note: string };
+export type Handoff = { treeId: string; nodeId: string; version: number; note: string } &
+  ({ self: true; teacherId?: never } | { teacherId: string; self?: never });
 
 export function readTeachingList(treeId: string, signal: AbortSignal) {
   const query = treeId ? '?' + new URLSearchParams({ treeId }) : '';

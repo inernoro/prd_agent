@@ -21,7 +21,7 @@ function results({ board, design, confirmed, previewUrl, previewHtml }: Delivery
   const items: Result[] = [];
   const selected = board?.frames.findIndex(f => f.id === design?.frameId) ?? -1;
   if (board) items.push({
-    view: 'board', label: '草稿画板', status: confirmed && selected >= 0
+    view: 'board', label: '画板', status: confirmed && selected >= 0
       ? `${board.frames.length} 版 · 选 ${selected === 0 ? 'A' : 'B'}`
       : `${board.frames.length} 版 · R${board.revision}`, icon: PanelsTopLeft,
     title: `${board.boardId} · 起稿 R${board.revision} · ${board.frames.map(f => f.title).join('、')}`, pages: board.frames,

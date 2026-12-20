@@ -99,6 +99,16 @@ describe('UserSearchSelect 真实模态交互', () => {
     expect(document.body.textContent).not.toContain('人匹配');
   });
 
+  it.each([true, false])('弹窗内按布局宽度对齐，外部浮层按屏幕宽度对齐（弹窗 %s）', async (modal) => {
+    const input = await mount(modal);
+    const trigger = input.parentElement!;
+    Object.defineProperty(trigger, 'offsetWidth', { configurable: true, value: 444 });
+    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(new DOMRect(32, 24, 426, 36));
+    await act(async () => { window.dispatchEvent(new Event('resize')); });
+    const menu = list().closest<HTMLElement>('.fixed')!;
+    expect(menu.style.width).toBe(modal ? '444px' : '426px');
+  });
+
   it('选中后可清除、重新搜索并选择另一人', async () => {
     const input = await mount();
     await click(row());

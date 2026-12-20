@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { EmergenceDetail, EmergenceMaterial, EmergenceNode, EmergenceProbe, EmergenceRef, EmergenceRun } from '@/services/contracts/emergence';
 import { locateParagraph } from '@/components/emergence/paragraph';
 import { clip, cracksOf, gathered, goalRefs, growingAt, kidsOf, openPairs, ORIGIN, toSession, treeMarkdown, unusedCount, usageLine, usesAt } from '../model';
-import { BODY, branchTurns, deferFraming, LANE, latestOpen, layoutTree, openingView, pathTo, READABLE, readingView, revealPrimary, revealResults, ROW_GAP, tidyOrder, wholeView, type Box } from '../treeLayout';
+import { BODY, branchTurns, deferFraming, LANE, latestOpen, layoutTree, openingView, pathTo, READABLE, readingView, revealPrimary, revealResults, ROW_GAP, tidyOrder, treeHeading, wholeView, type Box } from '../treeLayout';
 import { patternOf } from '../Stars';
 
 const ref = (materialId: string, paragraph: number, quote = `${materialId} 的第 ${paragraph} 段`): EmergenceRef => ({ materialId, paragraph, materialTitle: `材料${materialId}`, quote, hash: `${materialId}${paragraph}` });
@@ -148,6 +148,16 @@ describe('原文用量说成一句话', () => {
     expect(goalRefs(toSession(detail([{ ...seed, refs: [ref('a', 1)], goalRef: ref('a', 2) }, node('1')]))).map((r) => r.paragraph)).toEqual([1, 2]);
     expect(goalRefs(toSession(detail([{ ...seed, refs: [ref('a', 1)], goalRef: ref('a', 1) }, node('1')])))).toHaveLength(1);
   });
+});
+
+it('长口述按自然停顿缩成树上标题，短开场不当标题，问句保留语气', () => {
+  expect(treeHeading('从现有的扫码领红包模板继续做。顾客第一次扫码就能打开红包，第二次看记录。', 'origin')).toBe('从现有的扫码领红包模板继续做');
+  expect(treeHeading('河畔店周六要办蓝晒手拍体验课。帮我做一个手机报名页，顾客先看场次，再填昵称。', 'origin')).toBe('河畔店周六要办蓝晒手拍体验课。帮我做一个手机报名页');
+  expect(treeHeading('重复扫码后能看见领取记录吗？我不希望用户误以为奖金会再次发放', 'direction')).toBe('重复扫码后能看见领取记录吗？');
+  const intact = '你好，请帮我做一个保留原始扫码记录的手机页面';
+  expect(treeHeading(intact, 'direction')).toBe(intact);
+  expect(treeHeading('河畔茶社的扫码礼，沿用旧模板，把领券页改成红包，再次扫码能看到原券', 'origin')).toBe('河畔茶社的扫码礼');
+  expect(treeHeading('扫码领红包', 'direction')).toBe('扫码领红包');
 });
 
 describe('树长大以后谁也不压谁', () => {

@@ -49,7 +49,7 @@ const find = (id: string, node = 'a') => host.querySelector<HTMLButtonElement>(`
 const show = (index: Map<string, Delivery>, current = a, capture = false) => act(async () => {
   root.render(<MemoryRouter><BuilderShelfProvider index={index} onOpen={open}>
     <DirectionMap session={session} capture={capture ? { nodes: new Set(['a', shelfOf('a')]), onFramed: vi.fn() } : undefined} />
-    <DirectionPanel key={current.id} direction={current} onClose={vi.fn()} />
+    <DirectionPanel key={current.id} direction={current} onClose={vi.fn()} onDevelop={() => open(current.id)} />
     <BuilderListWorks nodeId={current.id} />
   </BuilderShelfProvider></MemoryRouter>);
 });
@@ -66,6 +66,18 @@ afterEach(async () => {
   useWorkbench.setState(useWorkbench.getInitialState());
   open.mockClear();
   vi.unstubAllGlobals();
+});
+
+it('开发入口只看当前方向，其他方向的页面不能改变按钮的含义', async () => {
+  const index = new Map([['a', delivery]]);
+  const start = () => host.querySelector<HTMLButtonElement>('[data-testid=builder-direction]')!;
+  await show(index, b);
+  expect(start().textContent).toBe('为当前方向出页面');
+  start().click();
+  await show(index, a);
+  expect(start().textContent).toBe('查看当前方向的页面');
+  start().click();
+  expect(open.mock.calls).toEqual([['b'], ['a']]);
 });
 
 it('海报和开发成果只占一个作品架，画板两版、设计和预览使用真实缩略页，点开时携带所属方向', async () => {

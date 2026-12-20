@@ -10,6 +10,8 @@ import {serve} from './verify.mjs';
 
 const load=async p=>(await readFile(p,'utf8')).trim().replace(/^\uFEFF/,'');
 const config=JSON.parse(await load(process.argv[2]));
+const resumeDesign=process.argv[3]==='--resume-design' ? process.argv[4] : undefined;
+if(process.argv.length>3 && !/^[a-f0-9-]{32,36}$/i.test(resumeDesign??''))throw Error('请指定原设计任务编号');
 const cwd=path.dirname(path.resolve(process.argv[2]));
 const resolve=f=>path.resolve(cwd,f);
 const api=new URL(config.map);
@@ -59,7 +61,7 @@ async function processOne(job,host) {
  };
  try {
    trace({event:'claim'});
-   const {result,reply}=await deliver({job,dir,audit:trace,executable,onPhase,cds:source.run,host});
+   const {result,reply}=await deliver({job,dir,audit:trace,executable,onPhase,cds:source.run,host,resumeDesign:!!resumeDesign});
    clearInterval(timer);
    const receipt=await post('progress',{requestId:job.requestId,phase:'',reply,result});
    if(!receipt.accepted)throw Error('result not recorded');
@@ -74,6 +76,7 @@ async function processOne(job,host) {
      ? '原型交互没有通过检查，尚未发布。请回到画板核对选中的方案和原要求，再让开发智能体重试。'
      : '这次没有获得核验通过的结果。请核对当前稿件和工作区记录后再试。';
    await post('progress',{requestId:job.requestId,phase:'',failure});
+   if(resumeDesign)process.exitCode=1;
  }
 }
 
@@ -81,7 +84,11 @@ const host=await serve({store:path.join(work,'views'),port:config.previewPort,pa
 try{
  await login();
  console.log('READY',config.projectId);
- while(!existsSync(stop)||original===await load(stop)){
+ if(resumeDesign){
+   const {job}=await post('claim?resumeDesign='+encodeURIComponent(resumeDesign),{});
+   if(job?.requestId!==resumeDesign)throw Error('未找到原任务');
+   await processOne(job,host);
+ }else while(!existsSync(stop)||original===await load(stop)){
     try{
       const {job}=await post('claim',{});
       if(job)await processOne(job,host);

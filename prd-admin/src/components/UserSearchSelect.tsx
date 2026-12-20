@@ -164,7 +164,8 @@ export function UserSearchSelect({
     const spaceBelow = window.innerHeight - rect.bottom - margin;
     const spaceAbove = rect.top - margin;
     const openUp = spaceBelow < Math.min(desired, 200) && spaceAbove > spaceBelow;
-    const width = Math.max(rect.width, 260);
+    // 弹窗内菜单与输入框一起缩放，取布局宽度避免把入场缩放重复计算。挂到 body 时仍按屏幕宽度对齐。
+    const width = Math.max(triggerRef.current.closest('[role="dialog"]') ? triggerRef.current.offsetWidth : rect.width, 260);
     setPos({ width, maxHeight: Math.max(160, Math.min(desired, openUp ? spaceAbove : spaceBelow)) });
   }, []);
 

@@ -3,13 +3,14 @@ import {writeFile, mkdir} from 'node:fs/promises';
 import {hash, author, artifact} from './author.mjs';
 import {verify} from './verify.mjs';
 
-export async function deliver({job,dir,audit,executable,onPhase,cds,host}) {
+export async function deliver({job,dir,audit,executable,onPhase,cds,host,resumeDesign=false}) {
   const d=job.delivery, turn=job.turns.at(-1);
+  if(resumeDesign && (turn.step!=='design'||turn.id!==job.requestId||!turn.failure))throw Error('not a failed design');
   const {boardId,revision,designId,version,frameId}=d;
   const base={boardId,revision,designId,version,frameId};
   await mkdir(dir,{recursive:true});
   const write=(file,contents)=>writeFile(path.join(dir,file),contents,{flag:'wx'});
-  const generate=repair=>author({job,dir,audit,executable,onPhase,repair});
+  const generate=repair=>author({job,dir,audit,executable,onPhase,repair,resumeDesign});
   const call=async(action,input)=>{
     const start=Date.now();
     try {
@@ -23,7 +24,13 @@ export async function deliver({job,dir,audit,executable,onPhase,cds,host}) {
       throw e;
     }
   };
-  if(turn.step==='board'){
+  if(turn.step==='board'||turn.step==='redraw'){
+    if(turn.step==='redraw'){
+      const prior=await call('read',{boardId});
+      if(prior.revision!==revision || prior.visibility!=='personal' || d.frames.length!==2 ||
+         !d.frames.every(f=>prior.frames.some(p=>p.id===f.id && p.html===f.html)))throw Error('board changed');
+      await Promise.all(d.frames.map((f,i)=>write(i?'previous-B.html':'previous-A.html',f.html)));
+    }
     onPhase('正在准备两种可操作的草稿');
     const {reply,title,titles}=await generate();
     if(!Array.isArray(titles)||titles.length!==2)throw Error('titles');
@@ -55,8 +62,10 @@ export async function deliver({job,dir,audit,executable,onPhase,cds,host}) {
     }else{
       await write('previous.html',d.prototype);
     }
-    await write('selected.html',selected.html);
-    onPhase('正在根据画框和意见出稿');
+    if(resumeDesign){
+      if(await artifact(dir,'selected.html')!==selected.html)throw Error('selected design changed');
+    }else await write('selected.html',selected.html);
+    onPhase(resumeDesign?'正在核对原稿与选版记录':'正在根据画框和意见出稿');
     let repair, reply, prototype, data;
     for(let attempt=0;attempt<2;attempt++){
       if(attempt)onPhase('智能体正在核对未通过的原型行为');
@@ -74,7 +83,7 @@ export async function deliver({job,dir,audit,executable,onPhase,cds,host}) {
         break;
       } catch(e){
         // 只对发布前的本地检查失败进行修复。发布结果未知时禁止自动再发。
-        if(attempt || publishing && !/^handoff-run 未通过/.test(e.message))throw e;
+        if(resumeDesign || attempt || publishing && !/^handoff-run 未通过/.test(e.message))throw e;
         audit({event:'repair.requested',reason:e.message});
         repair=e.message;
       }

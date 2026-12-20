@@ -32,7 +32,7 @@ export function Outlets({ direction: d }: { direction: Direction }) {
     {OUTLETS.map(g => <span key={g.name} role="group" aria-label={g.name}>{g.kinds.map(kind => {
       const work = session.works.find(w => w.nodeId === d.id && w.kind === kind);
       return <button type="button" key={kind} data-testid={`make-${kind}`} data-made={work?.state} disabled={Boolean(making)} title={work ? `打开，${work.stateLabel}` : WORK_REGISTRY[kind].action} onClick={() => void go(kind)}>
-        {making === kind ? <MapSpinner size={20} /> : <OutletArt kind={kind} />}{WORK_LABEL[kind]}</button>;
+        {making === kind ? <MapSpinner size={20} /> : <OutletArt kind={kind} />}{kind === 'web' ? '托管' : WORK_LABEL[kind]}</button>;
     })}</span>)}
   </Slide>;
 }

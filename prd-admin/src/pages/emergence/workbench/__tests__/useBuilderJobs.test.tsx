@@ -110,13 +110,50 @@ it('发送原话，等回读后才能选版、明确共享、二次确认，最�
   await click('send');
   expect(posts()[3]).toMatchObject({ step: 'build', confirmed: false, version: 5, previousId: posts()[2].requestId });
   await respond('preview', { previewUrl: 'https://preview.example.org/test', previewHtml: html('预览') });
-  expect(host.querySelector('iframe[src]')).toBeNull();
-  await click('open-preview');
+  expect(find('open-preview')).toBeNull();
+  expect(host.querySelector('.emw-page-reveal')).not.toBeNull();
+  await tick(1800);
+  expect(host.querySelector('.emw-page-reveal')).toBeNull();
   expect(host.querySelector('iframe[src]')?.getAttribute('src')).toBe('https://preview.example.org/test');
   await show();
   expect(jobs.index.get('a')?.previewHtml).toBe(html('预览'));
   expect(request.mock.calls.at(-1)?.[0]).toBe(path);
   expect(posts()).toHaveLength(4);
+});
+
+it('进入仅预填，点击才发送。调整画板不共享，旧选择不能带入新版本', async () => {
+  await show('a', true);
+  expect(host.textContent).toContain('仅当前方向');
+  expect(find('words').value).toContain('两版');
+  await click('quick-rule');
+  expect(posts()).toHaveLength(0);
+  const words = find('words').value;
+  await click('send');
+  expect(posts()[0]).toMatchObject({ step: 'board', words, nodeId: 'a' });
+  await respond('board', { boardId: 'BRD-3', revision: 3, frames });
+  await click('pick-0');
+  const edit = [...host.querySelectorAll('button')].find(b => b.textContent === '调整画板')!;
+  await act(async () => edit.click());
+  expect(find('share')).toBeNull();
+  await click('send');
+  expect(posts()[1]).toMatchObject({ step: 'redraw', frameId: '', boardId: 'BRD-3', shareConsent: false });
+  await respond('board', { boardId: 'BRD-4', revision: 1, frames });
+  expect(find('pick-0').getAttribute('aria-pressed')).toBe('false');
+  expect(find('share')).toBeNull();
+});
+
+it('设计稿检查通过后仍可主动修订，不能误触定稿', async () => {
+  await show('a', true);
+  await click('send');
+  await respond('board', { boardId: 'BRD-3', revision: 3, frames });
+  await click('pick-1');
+  await click('share');
+  await click('send');
+  await respond('design', { designId: 'DSN-8', frameId: 'right', version: 5, prototype: html('设计'), checks: [{ rule: '已核对', status: 'passed' }] });
+  const edit = [...host.querySelectorAll('button')].find(b => b.textContent === '修改设计稿')!;
+  await act(async () => edit.click());
+  await click('send');
+  expect(posts()[2]).toMatchObject({ step: 'revise', frameId: 'right', version: 5, confirmed: false, shareConsent: false });
 });
 
 it('失败说明给用户，刷新只读，失败回复不能跳到不存在的结果', async () => {

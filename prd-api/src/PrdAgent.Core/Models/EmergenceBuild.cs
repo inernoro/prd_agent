@@ -16,6 +16,13 @@ public sealed class EmergenceBuild
     public List<EmergenceBuildTurn> Turns { get; set; } = new();
     public EmergenceBuildDelivery Delivery { get; set; } = new();
 
+    // 只有同一工作区最后一次选版失败，才能继续提交那一份原稿。绝不代替用户定稿。
+    public bool CanResumeDesign(string requestId) =>
+        State == "failed" && !string.IsNullOrEmpty(requestId) && requestId == RequestId &&
+        Turns.LastOrDefault() is { Step: "design", Failure.Length: > 0, Reply.Length: 0 } turn &&
+        turn.Id == requestId && Delivery.Frozen == 0 && Delivery.DesignId.Length == 0 &&
+        Delivery.Frames.Any(f => f.Id == turn.FrameId);
+
     /// <summary>只把当前步骤产出的字段写回。较早步骤留下的原文不可由后续任务替换。</summary>
     public bool Accept(EmergenceBuildDelivery result)
     {
@@ -24,9 +31,10 @@ public sealed class EmergenceBuild
         var d = Delivery;
         static bool Html(string? html) => html is { Length: > 40 and <= 500000 }
             && html.TrimEnd().EndsWith("</html>", StringComparison.OrdinalIgnoreCase);
-        if (turn.Step == "board")
+        if (turn.Step is "board" or "redraw")
         {
-            if (d.BoardId.Length > 0 || !result.BoardId.StartsWith("BRD-", StringComparison.Ordinal) ||
+            if (!d.Allows(turn.Step, turn.FrameId, false, false) || result.BoardId == d.BoardId ||
+                !result.BoardId.StartsWith("BRD-", StringComparison.Ordinal) ||
                 result.Revision < 1 || result.Frames.Count != 2 || result.Frames[0].Id == result.Frames[1].Id ||
                 result.Frames.Any(f => string.IsNullOrWhiteSpace(f.Id) || string.IsNullOrWhiteSpace(f.Title) || !Html(f.Html))) return false;
             d.BoardId = result.BoardId;
@@ -101,6 +109,7 @@ public sealed class EmergenceBuildDelivery
     public bool Allows(string step, string frameId, bool share, bool confirm) => step switch
     {
         "board" => BoardId.Length == 0,
+        "redraw" => BoardId.Length > 0 && DesignId.Length == 0 && Frozen == 0 && frameId.Length == 0,
         "design" => share && Frames.Any(f => f.Id == frameId) && DesignId.Length == 0,
         "revise" => Frozen == 0 && DesignId.Length > 0 && FrameId == frameId,
         "confirm" => confirm && FrameId == frameId && Frozen == 0 && DesignId.Length > 0 && Version > 0 &&

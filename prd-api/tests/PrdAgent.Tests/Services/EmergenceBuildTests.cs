@@ -45,6 +45,42 @@ public class EmergenceBuildTests
         job.Turns.Add(new() { Id = job.RequestId, Step = step, FrameId = frame });
     }
 
+    [Fact]
+    public void RedrawRequiresUnpublishedBoardAndNewPersonalCopy()
+    {
+        Assert.False(new EmergenceBuildDelivery().Allows("redraw", "", false, false));
+        var job = WithBoard();
+        Assert.True(job.Delivery.Allows("redraw", "", false, false));
+        job.RequestId = Guid.NewGuid().ToString("N");
+        job.Turns.Add(new() { Id = job.RequestId, Step = "redraw" });
+        RejectWithoutChanges(job, Board());
+        var next = Board();
+        next.BoardId = "BRD-19";
+        Assert.True(job.Accept(next));
+        Assert.Equal("BRD-19", job.Delivery.BoardId);
+        Assert.False(Design().Allows("redraw", "", false, false));
+    }
+
+    [Fact]
+    public void ResumeRequiresCurrentFailedDesignAndExactSelection()
+    {
+        var job = WithBoard();
+        Begin(job, "design");
+        job.Turns[^1].Failure = "写入失败";
+        Assert.False(job.CanResumeDesign(job.RequestId));
+        job.State = "failed";
+        Assert.True(job.CanResumeDesign(job.RequestId));
+        Assert.False(job.CanResumeDesign("older"));
+        job.Turns[^1].Step = "confirm";
+        Assert.False(job.CanResumeDesign(job.RequestId));
+        job.Turns[^1].Step = "design";
+        job.Turns[^1].FrameId = "unknown";
+        Assert.False(job.CanResumeDesign(job.RequestId));
+        job.Turns[^1].FrameId = Selected;
+        job.Delivery = Design();
+        Assert.False(job.CanResumeDesign(job.RequestId));
+    }
+
     private static EmergenceBuild WithBoard()
     {
         var job = new EmergenceBuild();

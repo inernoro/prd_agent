@@ -31,7 +31,7 @@ const returns: Record<DeliveryStep, string> = {
 
 /** 把用户看到的指令和程序需要的关联信息一起发给同一开发智能体。 */
 export function composeTask(step: DeliveryStep, text: string, projectId: string, session: Session,
-  direction: Direction, delivery: Delivery, frameId?: string) {
+  direction: Direction, delivery: Delivery, frameId?: string, context = '') {
   const board = delivery.board, design = delivery.design;
   const request: Request = { projectId, requestId: crypto.randomUUID(), step };
   if (step !== 'board') {
@@ -45,6 +45,7 @@ export function composeTask(step: DeliveryStep, text: string, projectId: string,
   if (!validRequest(request, projectId)) throw new Error('缺少画框或版本，请重新读取开发会话。');
   return plain(text.trim()) + TASK + JSON.stringify(request) + '\n' + [
     step === 'board' ? plain(boardTask(session, direction)) : '',
+    context && plain(context),
     '请用本项目已授权的 CDS 能力执行。超出权限、需要人工评审或结果不完整时，只说明当前状态和可继续的办法，不要代签、编造回执或猜测地址。',
     step === 'design' && design
       ? '只在同一稿件修订，不再共享或转需求，不定稿。请核对当前版本 ' + design.designId + ' V' + design.version +

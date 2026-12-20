@@ -1,7 +1,7 @@
 import { api } from '@/services/api';
 import { apiRequest } from './apiClient';
 
-type Step = 'board' | 'design' | 'revise' | 'confirm' | 'build';
+type Step = 'board' | 'redraw' | 'design' | 'revise' | 'confirm' | 'build';
 export type BuilderTask = {
   treeId: string; nodeId: string; requestId: string; previousId: string; projectId: string;
   step: Step; words: string; brief: string; frameId: string; boardId: string; revision: number;

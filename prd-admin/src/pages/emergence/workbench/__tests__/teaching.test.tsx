@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Lesson, TeachingAction, TeachingArtifact } from '@/services/real/emergenceTeaching';
 import { BuilderShelfProvider, BuilderWorks } from '../BuilderShelf';
@@ -10,6 +10,8 @@ import { ReceivedLessons, TeachingLinks, TeachingProvider } from '../TeachingBri
 import { chosenPlan, nextTeachingTask, shareAddress, teachingCards } from '../teachingResults';
 
 const request = vi.hoisted(() => vi.fn());
+const directory = vi.hoisted(() => vi.fn());
+vi.mock('@/services', () => ({ searchDirectoryUsers: directory }));
 vi.mock('@/services/real/apiClient', async load => ({ ...await load<object>(), apiRequest: request }));
 
 const base = '/api/emergence/teaching';
@@ -46,6 +48,11 @@ const desk = () => act(async () => root.render(<MemoryRouter><TeachingDesk userI
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.useFakeTimers();
+  directory.mockReset().mockResolvedValue(success({ items: [
+    { userId: 'usr-alt', displayName: '讲师甲', username: 'alt' },
+    { userId: 'usr-42', displayName: '讲师甲', username: 'alice' },
+    { userId: 'dev', displayName: '开发者', username: 'developer' },
+  ] }));
   data = lesson();
   visible = true;
   host = document.body.appendChild(document.createElement('div'));
@@ -74,13 +81,39 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it('交接只带当前节点和手写说明，核对并确认后才发出', async () => {
-  data = lesson('owner');
-  await act(async () => root.render(<MemoryRouter><TeachingProvider userId="dev" treeId="original">
+function Address() {
+  return <span data-testid="teaching-address">{useLocation().search}</span>;
+}
+
+const source = (user = 'dev') => act(async () => root.render(<MemoryRouter initialEntries={['/?tree=original']}>
+  <Address />
+  <TeachingProvider userId={user} treeId="original">
     <TeachingLinks nodeId="node" title="成品" version={3} place="shelf" />
-  </TeachingProvider></MemoryRouter>));
+    <ReceivedLessons />
+  </TeachingProvider>
+</MemoryRouter>));
+
+async function chooseRecipient(partial: string, account: string) {
+  const field = document.querySelector<HTMLInputElement>('.emw-transfer input')!;
+  await act(async () => {
+    field.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, partial);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await tick(260);
+  expect(directory).toHaveBeenCalledWith(partial, 50);
+  const option = [...document.querySelectorAll('span')].find(item => item.textContent === '@' + account);
+  await act(async () => option!.click());
+}
+
+it('按部分姓名搜索同名讲师，确认后只按所选账号、当前节点和版本发起交接', async () => {
+  data = lesson('owner');
+  await source();
   await click('handoff-shelf');
-  await type('username', '  alice  ');
+  expect(query('self')!.nextElementSibling).toBe(query('other'));
+  await click('other');
+  expect(query('check')!.disabled).toBe(true);
+  await chooseRecipient('讲师', 'alice');
   await type('note', '  讲清楚撤销  ');
   await click('check');
   expect(posts()).toHaveLength(0);
@@ -88,8 +121,48 @@ it('交接只带当前节点和手写说明，核对并确认后才发出', asyn
   await click('confirm');
   expect(posts()).toHaveLength(1);
   expect(posts()[0][0]).toBe(base + '/handoff');
-  expect(posts()[0][1].body).toEqual({ treeId: 'original', nodeId: 'node', username: 'alice', note: '讲清楚撤销' });
+  expect(posts()[0][1].body).toEqual({ treeId: 'original', nodeId: 'node', version: 3, teacherId: 'usr-42', note: '讲清楚撤销' });
   await click('done');
+});
+
+it('本人接手不换路由，保留原成品并显示可编辑的教学分支，回到原节点能直接重开', async () => {
+  data = lesson('self');
+  visible = false;
+  await source();
+  const origin = query('handoff-shelf');
+  await click('handoff-shelf');
+  visible = true;
+  await click('self');
+  expect(posts()).toHaveLength(1);
+  expect(posts()[0][1].body).toEqual({ treeId: 'original', nodeId: 'node', version: 3, self: true, note: '' });
+  expect(directory).not.toHaveBeenCalled();
+  expect(query('address')?.textContent).toBe('?tree=original');
+  expect(query('desk')?.dataset.nodeId).toBe('node');
+  expect(query('plan')?.disabled).toBe(false);
+  expect(query('revoke')).toBeNull();
+  expect(query('received')).toBeNull();
+  expect(query('done')).toBeNull();
+  await click('close');
+  expect(query('desk')).toBeNull();
+  expect(query('handoff-shelf')).toBe(origin);
+  expect(query('branch')?.textContent).toContain('我的教学');
+  await click('branch');
+  expect(query('desk')).not.toBeNull();
+  expect(posts()).toHaveLength(1);
+  await source('other');
+  expect(query('desk')).toBeNull();
+});
+
+it('不能把自己当作其他讲师，切换账号后不沿用已开的交接面板', async () => {
+  visible = false;
+  await source();
+  await click('handoff-shelf');
+  await click('other');
+  await chooseRecipient('开发', 'developer');
+  expect(query('check')!.disabled).toBe(true);
+  await source('other');
+  expect(query('check')).toBeNull();
+  expect(posts()).toHaveLength(0);
 });
 
 it('收件只出现本人获授权的成果，开发者树按原节点显示不同版本，切换账户清空', async () => {

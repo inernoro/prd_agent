@@ -105,7 +105,7 @@ public sealed class EmergenceBuilderController(MongoDbContext db, IConfiguration
             !d.Allows(input.Step, input.FrameId, input.ShareConsent, input.Confirmed))
             return Bad("画框、版本或处理进度有变化，请刷新后核对，尚未再次发送。");
         var turn = new EmergenceBuildTurn { Id = input.RequestId, Step = input.Step, Words = input.Words,
-            Brief = input.Step == "board" ? input.Brief : "", FrameId = input.FrameId };
+            Brief = input.Step == "confirm" ? "" : input.Brief, FrameId = input.FrameId };
         var saved = await Jobs.UpdateOneAsync(filter & F.Eq(x => x.RequestId, job.RequestId) & F.Eq(x => x.State, job.State),
             U.Push(x => x.Turns, turn).Set(x => x.RequestId, turn.Id).Set(x => x.State, "queued")
                 .Set(x => x.Phase, "等待开发智能体领取").Set(x => x.UpdatedAt, DateTime.UtcNow));
@@ -114,10 +114,21 @@ public sealed class EmergenceBuilderController(MongoDbContext db, IConfiguration
     }
 
     [HttpPost("claim")]
-    public async Task<IActionResult> Claim()
+    public async Task<IActionResult> Claim([FromQuery] string? resumeDesign = null)
     {
         if (!IsWorker) return Forbid();
         cache.Set(Pulse, true, TimeSpan.FromSeconds(50));
+        if (resumeDesign != null)
+        {
+            var filter = Scope & F.Eq(x => x.RequestId, resumeDesign) & F.Eq(x => x.State, "failed");
+            var prior = await Jobs.Find(filter).FirstOrDefaultAsync();
+            if (prior == null || !prior.CanResumeDesign(resumeDesign) || !await Own(prior.TreeId, prior.NodeId))
+                return Bad("没有可继续提交的设计稿，请回到当前方向核对。");
+            var resumed = await Jobs.FindOneAndUpdateAsync(filter & F.Eq(x => x.Id, prior.Id),
+                U.Set(x => x.State, "running").Set(x => x.Phase, "正在核对上次的原稿").Set(x => x.UpdatedAt, DateTime.UtcNow),
+                new FindOneAndUpdateOptions<EmergenceBuild> { ReturnDocument = ReturnDocument.After });
+            return Done(new { job = resumed });
+        }
         var expire = DateTime.UtcNow.AddMinutes(-5);
         await Jobs.UpdateManyAsync(Scope & F.Eq(x => x.State, "running") & F.Lt(x => x.UpdatedAt, expire),
             U.Set(x => x.State, "interrupted").Set(x => x.Phase, "开发智能体已断开，请先核对 CDS 是否已有结果。"));
@@ -157,8 +168,9 @@ public sealed class EmergenceBuilderController(MongoDbContext db, IConfiguration
             {
                 if (input.Result == null || !job.Accept(input.Result) || string.IsNullOrWhiteSpace(input.Reply))
                     return Bad("交付内容与当前画板或定稿不一致，请核对该次任务。");
+                turn.Failure = "";
                 turn.Reply = input.Reply;
-                turn.Result = turn.Step switch { "board" => "board", "build" => "preview", _ => "design" };
+                turn.Result = turn.Step switch { "board" or "redraw" => "board", "build" => "preview", _ => "design" };
                 change = change.Set(x => x.Delivery, job.Delivery).Set(x => x.State, "idle");
             }
             change = change.Set(x => x.Turns, job.Turns);

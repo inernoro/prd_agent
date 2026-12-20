@@ -32,7 +32,7 @@ function Overview({ lesson, cards, show }: Branch) {
   const groups = new Map<string, TeachingCard[]>();
   for (const item of cards) groups.set(item.kind, [...(groups.get(item.kind) ?? []), item]);
   return <div className="emw-t-overview" data-testid="teaching-overview">
-    <small>{lesson.ownerName} <ArrowRight size={15} /> {lesson.teacherName}</small>
+    <small>{lesson.role === 'self' ? '我的教学' : <>{lesson.ownerName} <ArrowRight size={15} /> {lesson.teacherName}</>}</small>
     <h2>{lesson.nodeTitle}</h2>
     <ol>{[...groups].map(([kind, group]) => <li key={kind}>
       <b>{group[0].label}</b>

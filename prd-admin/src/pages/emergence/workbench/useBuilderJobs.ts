@@ -25,9 +25,9 @@ function toDelivery(job: BuilderJob): Delivery {
 function dialogue(job?: BuilderJob): ReturnType<typeof readDelivery> {
   const turns: ReturnType<typeof readDelivery>['turns'] = [];
   for (const t of job?.turns ?? []) {
-    turns.push({ id: t.id, role: 'user', content: t.words, step: t.step === 'revise' ? 'design' : t.step });
+    turns.push({ id: t.id, role: 'user', content: t.words, step: t.step === 'revise' ? 'design' : t.step === 'redraw' ? 'board' : t.step });
     if (t.failure) {
-      const step = { board: '创建画板', design: '发布设计稿', revise: '修订设计稿', confirm: '定稿', build: '开发预览' }[t.step];
+      const step = { board: '创建画板', redraw: '调整画板', design: '发布设计稿', revise: '修订设计稿', confirm: '定稿', build: '开发预览' }[t.step];
       turns.push({ id: t.id + '/reply', role: 'assistant', content: toUserReadableErrorMessage(t.failure, {
         code: 'EMERGENCE_BUILDER_FAILED', fallbackMessage: step + '未完成', recoveryMessage: '请先核对项目和已有成果，再重新发送',
       }) });

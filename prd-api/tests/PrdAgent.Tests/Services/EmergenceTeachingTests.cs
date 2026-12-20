@@ -72,7 +72,27 @@ public class EmergenceTeachingTests
         }
         Assert.True(branch.IsOperator("developer", "revoke"));
         Assert.False(branch.IsOperator("teacher", "revoke"));
-        branch.TeacherId = "developer";
+        Assert.Equal("owner", branch.RoleFor("developer"));
+        Assert.Equal("teacher", branch.RoleFor("teacher"));
+        Assert.Null(branch.RoleFor("other"));
+    }
+
+    [Fact]
+    public void TheOwnerCanTeachTheirOwnBranchWithoutGrantingAnyoneElseAccess()
+    {
+        var branch = Branch();
+        branch.TeacherId = branch.OwnerId;
+        Assert.Equal("self", branch.RoleFor("developer"));
+        Assert.Null(branch.RoleFor("teacher"));
+        foreach (var step in new[] { "plan", "host", "video", "tutorial", "share", "unshare", "cancel" })
+        {
+            Assert.True(branch.IsOperator("developer", step));
+            Assert.False(branch.IsOperator("teacher", step));
+            Assert.False(branch.IsOperator("", step));
+        }
+        Assert.False(branch.IsOperator("developer", "revoke"));
+        branch.RevokedAt = DateTime.UtcNow;
+        Assert.Null(branch.RoleFor("developer"));
         Assert.False(branch.IsOperator("developer", "plan"));
     }
 

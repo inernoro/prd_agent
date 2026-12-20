@@ -80,7 +80,7 @@ public sealed class EmergenceTeachingController(MongoDbContext db, IConfiguratio
     private object View(EmergenceTeaching l, bool worker = false) => new
     {
         l.Id, l.TreeId, l.NodeId, l.NodeTitle, l.OwnerName, l.TeacherName, l.Note,
-        role = l.OwnerId == Me ? "owner" : "teacher", teacherId = worker ? l.TeacherId : null,
+        role = l.RoleFor(Me), teacherId = worker ? l.TeacherId : null,
         state = l.State == "saving" ? "running" : l.State, l.Phase, l.Failure, l.RequestId, l.UpdatedAt,
         source = l.Source, l.Turns, l.Directions, l.Artifacts, l.Share
     };
@@ -117,16 +117,22 @@ public sealed class EmergenceTeachingController(MongoDbContext db, IConfiguratio
         return await ReadAsync(id) is { } lesson ? Done(View(lesson)) : Missing();
     }
 
-    public sealed record Transfer(string TreeId, string NodeId, string Username, string? Note);
+    // 旧客户端可按登录名交接。新客户端只能选本人或一个目录账号，不能同时指定两者。
+    public sealed record Transfer(string TreeId, string NodeId, string? Username, string? Note,
+        string? TeacherId = null, bool Self = false, int? Version = null);
 
     [HttpPost("handoff")]
     public async Task<IActionResult> Handoff([FromBody] Transfer input)
     {
         if (!Configured) return Bad("开发工作区暂未接入，请联系管理员检查后再交接。");
-        var username = input.Username.Trim();
-        if (username.Length is 0 or > 128 || input.Note?.Length > 1000)
-            return Bad("请填写讲师登录名，交接说明最多 1000 字。");
         var owner = Me;
+        var username = input.Username?.Trim() ?? "";
+        var teacherId = input.TeacherId?.Trim() ?? "";
+        var choices = (input.Self ? 1 : 0) + (teacherId.Length > 0 ? 1 : 0) + (username.Length > 0 ? 1 : 0);
+        if (choices != 1 || username.Length > 128 || teacherId.Length > 128)
+            return Bad("请选择交给自己，或从列表选择一位讲师。");
+        if (input.Note?.Length > 1000) return Bad("交接说明最多 1000 字，请精简后再试。");
+        if (input.Self) teacherId = owner;
         var project = Project;
         var site = Site;
         if (!await db.EmergenceTrees.Find(x => x.Id == input.TreeId && x.OwnerId == owner).AnyAsync()) return Missing();
@@ -138,11 +144,15 @@ public sealed class EmergenceTeachingController(MongoDbContext db, IConfiguratio
             x.ProjectId == project && x.CdsUrl == site && x.State == "idle").FirstOrDefaultAsync();
         if (build == null || TeachingSource.Capture(build.Delivery, node.Title) is not { } source)
             return Bad("还没有可交接的成品，请先完成开发并核对预览。");
-        var teacher = await db.Users.Find(u => u.Username == username && u.Status == UserStatus.Active &&
-            u.UserType == UserType.Human).Project(x => new { x.UserId, x.DisplayName, x.Username }).FirstOrDefaultAsync();
+        if (input.Version.HasValue && source.Version != input.Version)
+            return Bad("成品已更新，请先核对最新预览再交接。");
+        var users = Builders<User>.Filter;
+        var recipient = teacherId.Length > 0 ? users.Eq(u => u.UserId, teacherId) : users.Eq(u => u.Username, username);
+        var teacher = await db.Users.Find(recipient & users.Eq(u => u.Status, UserStatus.Active) &
+            users.Eq(u => u.UserType, UserType.Human)).Project(x => new { x.UserId, x.DisplayName, x.Username }).FirstOrDefaultAsync();
         if (teacher == null || !await CanTeach(teacher.UserId))
-            return Bad("该账号暂时无法接收，请核对登录名、涌现和网页托管权限。");
-        if (teacher.UserId == owner) return Bad("请填写另一位讲师的登录名。");
+            return Bad("该账号暂时无法接收，请核对涌现和网页托管权限。");
+        if (!input.Self && teacher.UserId == owner) return Bad("这是你的账号，请选择「交给自己」。");
         var sender = await db.Users.Find(x => x.UserId == owner && x.Status == UserStatus.Active &&
             x.UserType == UserType.Human).Project(x => new { x.DisplayName, x.Username }).FirstOrDefaultAsync();
         if (sender == null) return NoPermission();
@@ -165,7 +175,9 @@ public sealed class EmergenceTeachingController(MongoDbContext db, IConfiguratio
         {
             var existing = await Lessons.Find(Accessible & F.Eq(x => x.BuildId, build.Id) & F.Eq(x => x.TeacherId, teacher.UserId))
                 .FirstOrDefaultAsync();
-            if (existing == null) return Changed();
+            if (existing == null || existing.OwnerId != owner || existing.TreeId != input.TreeId ||
+                existing.NodeId != input.NodeId || existing.Source.Version != source.Version ||
+                existing.Source.Hash != source.Hash || existing.Source.DesignId != source.DesignId) return Changed();
             if (existing.Note != lesson.Note)
                 return Bad("这位讲师已经接过该成果。若要更换说明，请先收回原交接再发起。");
             lesson = existing;

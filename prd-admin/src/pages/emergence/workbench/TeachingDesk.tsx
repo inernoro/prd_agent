@@ -37,7 +37,7 @@ function TeachingLog({ lesson, expanded }: { lesson: Lesson; expanded: boolean }
   }, [lesson.turns.length, lastReply, lesson.phase, expanded]);
   return <div role="log" ref={log} className="emw-b-turns" aria-label="教学记录">
     <section className="emw-b-source">
-      <strong>来自{lesson.ownerName} · 成品 V{lesson.source.version}</strong>
+      <strong>{lesson.role === 'self' ? '我的成品' : '来自' + lesson.ownerName} · 版本 V{lesson.source.version}</strong>
       <p>{lesson.note || lesson.nodeTitle}</p>
       {!!lesson.source.checks?.length && <details>
         <summary>随成品交接的 {lesson.source.checks.length} 项检查</summary>
@@ -46,7 +46,7 @@ function TeachingLog({ lesson, expanded }: { lesson: Lesson; expanded: boolean }
     </section>
     {lesson.turns.map(turn => <div key={turn.requestId}>
       {(turn.words || (turn.step === 'host' && turn.choice)) && <article data-who="user">
-        <strong><UserRound size={14} />{lesson.role === 'teacher' ? '我' : lesson.teacherName}</strong>
+        <strong><UserRound size={14} />{lesson.role === 'owner' ? lesson.teacherName : '我'}</strong>
         {turn.step === 'host' && turn.choice && <p>选择「{turn.choice}」</p>}
         {turn.words && <p>{turn.words}</p>}
       </article>}
@@ -86,7 +86,9 @@ function ShareForm({ desk }: { desk: Activity }) {
 function Compose({ desk, step, choice, submitted }: { desk: Activity; step: Write; choice: string; submitted: () => void }) {
   const { lesson, sending, submit, online } = desk;
   const recent = lesson.turns.at(-1);
-  const [words, change] = useState(lesson.state === 'failed' && recent?.step === step ? recent.words : '');
+  const suggested = lesson.role === 'self' && step === 'plan' && !recent
+    ? '用这版网页教新同事独立完成一次操作，结合检查项说明怎样判断是否成功。' : '';
+  const [words, change] = useState(lesson.state === 'failed' && recent?.step === step ? recent.words : suggested);
   const before = useRef('');
   const [warning, warn] = useState('');
   const speech = useSpeechInput({
@@ -184,7 +186,7 @@ function Workspace({ desk, close, initial }: { desk: Activity; close: () => void
   const current = view === 'tree' ? undefined : cards.find(card => card.id === view) ?? last;
   const show = (id: string) => setFocus({ id, after: last.id });
   const follow = () => setFocus(undefined);
-  const editable = lesson.role === 'teacher';
+  const editable = lesson.role === 'teacher' || lesson.role === 'self';
   const content = useRef<HTMLElement>(null);
   const key = current?.id ?? 'tree';
   const expanded = reading?.id === key ? reading.expanded : current?.kind === 'video';
@@ -198,10 +200,10 @@ function Workspace({ desk, close, initial }: { desk: Activity; close: () => void
     data-expanded={expanded || undefined} data-session-id={lesson.treeId} data-node-id={lesson.nodeId}>
     <header>
       <Button variant="ghost" size="sm" onClick={close} data-testid="teaching-close">
-        <ArrowLeft size={16} />{editable ? '涌现' : '方向图'}
+        <ArrowLeft size={16} />{lesson.role === 'self' ? '返回' : editable ? '涌现' : '方向图'}
       </Button>
       <strong title={lesson.nodeTitle}>{lesson.nodeTitle}</strong>
-      <span>{lesson.ownerName} <ArrowRight size={15} /> {lesson.teacherName}</span>
+      <span>{lesson.role === 'self' ? '我的教学' : <>{lesson.ownerName} <ArrowRight size={15} /> {lesson.teacherName}</>}</span>
       <Button size="sm" className="emw-t-expand" data-testid="teaching-expand"
         onClick={() => setReading({ id: key, expanded: !expanded })}>
         {expanded ? <><MessageSquare size={16} />教学对话</> : <><Maximize2 size={15} />展开</>}
@@ -231,16 +233,22 @@ export function TeachingDesk({ userId, id }: { userId?: string; id: string }) {
   const [params, setParams] = useSearchParams();
   const page = useRef<HTMLElement>(null);
   const keyboard = useKeyboardInset(page, useIsMobile());
-  const desk = useTeachingDetail(userId, id);
-  const lesson = desk.lesson;
-  const close = () => setParams(lesson?.role === 'owner' ? { tree: lesson.treeId } : {}, { replace: true });
+  const close = (lesson?: Lesson) => setParams(lesson && lesson.role !== 'teacher' ? { tree: lesson.treeId } : {}, { replace: true });
   return <main className="emw surface-tone-dark" ref={page} data-typing={keyboard || undefined}
     style={keyboard ? { height: `calc(100% - ${keyboard}px)` } : undefined} data-testid="emergence-workbench" data-mode="teaching">
-    {lesson ? <Workspace desk={{ ...desk, lesson }} initial={params.get('work') || undefined} close={close} />
-      : <div className="emw-b-wait">
-        {desk.error ? (desk.revoked ? <p>{desk.error}</p> : <ReadAgain text={desk.error} onRetry={desk.refresh} />)
-          : <MapSectionLoader text="正在打开教学分支" />}
-        <Button onClick={close}>返回涌现</Button>
-      </div>}
+    <TeachingContent userId={userId} id={id} initial={params.get('work') || undefined} close={close} />
   </main>;
+}
+
+export function TeachingContent({ userId, id, initial, close }: {
+  userId?: string; id: string; initial?: string; close: (lesson?: Lesson) => void;
+}) {
+  const desk = useTeachingDetail(userId, id);
+  const lesson = desk.lesson;
+  if (lesson) return <Workspace desk={{ ...desk, lesson }} initial={initial} close={() => close(lesson)} />;
+  return <div className="emw-b-wait">
+    {desk.error ? (desk.revoked ? <p>{desk.error}</p> : <ReadAgain text={desk.error} onRetry={desk.refresh} />)
+      : <MapSectionLoader text="正在打开教学分支" />}
+    <Button onClick={() => close()}>返回涌现</Button>
+  </div>;
 }

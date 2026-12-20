@@ -259,6 +259,31 @@ it('未发的追问跟着账号、画布和卡片，失败不清空，成功只�
   }
 });
 
+it('在目标详情保留完整原话与差异，重复内容及空占位不再重复陈列', async () => {
+  const initial = useWorkbench.getState();
+  const focus = '第一次扫码可以领红包，第二次应该让顾客看见上一次的领取记录。'.repeat(4);
+  const grow = vi.fn().mockResolvedValue(true);
+  const origin = { title: '扫码领红包', asked: '扫码领红包', stated: ' N/A ', gap: '规则还没有说明重复扫码时怎么办', refs: [], notes: [] };
+  try {
+    useWorkbench.setState({ session: { ...useWorkbench.getInitialState().session, focus, origin, canEdit: true }, grow });
+    await show(<OriginPanel onClose={vi.fn()} />);
+    expect($('goal-original')?.textContent).toBe(focus);
+    expect($('goal-asked')).toBeNull();
+    expect($('goal-stated')).toBeNull();
+    expect($('goal-gap')?.textContent).toContain(origin.gap);
+    await act(async () => $('grow-gap')!.click());
+    expect(grow).toHaveBeenCalledWith({ kind: 'root', prompt: origin.gap });
+    const next = { ...origin, asked: '让顾客看见领取记录', stated: '一人仅可领取一次' };
+    await act(async () => useWorkbench.setState({ session: { ...session(), origin: next, canEdit: false } }));
+    expect($('goal-asked')?.textContent).toBe(next.asked);
+    expect($('goal-stated')?.textContent).toBe(next.stated);
+    expect($('grow-gap')).toBeNull();
+  } finally {
+    await show(null);
+    useWorkbench.setState(initial);
+  }
+});
+
 it('原文没读到，给「重新读取」，再读就有', async () => {
   api.material.mockResolvedValueOnce(fail).mockResolvedValue({ success: true, data: text });
   useWorkbench.setState({ session: { ...session(), id: 't', materials: [material], origin: { title: '目标', refs: [], notes: [] }, directions: [] } });

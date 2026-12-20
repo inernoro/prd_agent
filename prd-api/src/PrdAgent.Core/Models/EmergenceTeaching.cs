@@ -53,8 +53,15 @@ public sealed class EmergenceTeaching
         _ => "本次创作没有完成，已保留此前成果。请核对要求和工作区连接后重试。"
     };
 
-    public bool IsOperator(string userId, string step) => RevokedAt == null && userId.Length > 0 &&
-        TeacherId != OwnerId && (step == "revoke" ? OwnerId == userId : TeacherId == userId);
+    public string? RoleFor(string userId)
+    {
+        if (RevokedAt != null || string.IsNullOrEmpty(userId)) return null;
+        if (userId == OwnerId) return TeacherId == OwnerId ? "self" : "owner";
+        return userId == TeacherId ? "teacher" : null;
+    }
+
+    public bool IsOperator(string userId, string step) =>
+        step == "revoke" ? RoleFor(userId) == "owner" : RoleFor(userId) is "teacher" or "self";
 
     /// <summary>所有入口共用同一顺序。旧教程仍可看，录了新版后要再生成匹配的教程才能分享。</summary>
     public string? Validate(string step, string words, string choice, string? password, string? previousId)

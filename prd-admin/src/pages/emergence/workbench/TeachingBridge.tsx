@@ -1,50 +1,76 @@
 import { useContext, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ArrowRight, Check, GraduationCap, UserRoundPlus } from 'lucide-react';
+import { ArrowRight, Check, GraduationCap, UserRound, UserRoundPlus } from 'lucide-react';
 import { Button } from '@/components/design/Button';
+import { UserSearchSelect, type UserSearchSelectProps } from '@/components/UserSearchSelect';
+import { AnchoredMenu } from '@/components/ui/AnchoredMenu';
 import { Dialog } from '@/components/ui/Dialog';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { handoffToTeacher, type Lesson } from '@/services/real/emergenceTeaching';
 import { TeachingContext, type HandoffTarget } from './teachingContext';
+import { TeachingContent } from './TeachingDesk';
 import { teachingCards } from './teachingResults';
 import { teachingBusy, teachingError, useTeachingList } from './useTeaching';
 import './teaching.css';
 
-function HandoffDialog({ target, treeId, close, saved }: {
-  target: HandoffTarget; treeId: string; close: () => void; saved: (item: Lesson) => void;
+type Target = HandoffTarget & { anchor: HTMLElement };
+
+function HandoffMenu({ target, userId, treeId, close, saved }: {
+  target: Target; userId: string; treeId: string; close: () => void; saved: (item: Lesson) => void;
 }) {
-  const [username, setUsername] = useState('');
+  const [stage, setStage] = useState<'choose' | 'search' | 'review'>('choose');
+  const [recipient, select] = useState<UserSearchSelectProps['selectedUser']>();
   const [note, setNote] = useState('');
-  const [review, setReview] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef(false);
+  const self = stage === 'choose';
+  const review = stage === 'review';
+  const ownAccount = recipient?.userId === userId;
 
   const send = async () => {
-    if (!review || !username.trim() || pending.current) return;
+    if (pending.current || (!self && (!review || !recipient || ownAccount))) return;
     pending.current = true;
     setBusy(true);
     setError('');
     try {
-      const result = await handoffToTeacher({ treeId, nodeId: target.nodeId, username: username.trim(), note: note.trim() });
+      const source = { treeId, nodeId: target.nodeId, version: target.version };
+      const result = await handoffToTeacher(self ? { ...source, self: true, note: '' }
+        : { ...source, teacherId: recipient!.userId, note: note.trim() });
       if (!result.success) throw result.error;
-      saved(result.data);
+      const item = result.data;
+      if (item.treeId !== treeId || item.nodeId !== target.nodeId || item.source.version !== target.version ||
+        item.role !== (self ? 'self' : 'owner')) throw new Error('交接结果与当前成品不符，请刷新核对。');
+      saved(item);
     } catch (e) { setError(teachingError(e)); }
     finally { pending.current = false; setBusy(false); }
   };
 
+  if (self) return <AnchoredMenu open anchorEl={target.anchor} onClose={() => { if (!busy) close(); }} minWidth={284}>
+    <div role="group" aria-label="交给讲师" className="emw-transfer-choice">
+      <Button data-testid="teaching-self" variant="ghost" disabled={busy} onClick={() => void send()}>
+        {busy ? <><MapSpinner size={16} />正在接手</> : <><UserRound size={17} />交给自己</>}
+      </Button>
+      <Button data-testid="teaching-other" variant="ghost" disabled={busy}
+        onClick={() => { setError(''); setStage('search'); }}>
+        <UserRoundPlus size={17} />交给别人
+      </Button>
+      {error && <p role="alert">{error}</p>}
+    </div>
+  </AnchoredMenu>;
+
   return <Dialog open onOpenChange={show => { if (!show && !busy) close(); }} maxWidth={486}
-    title={review ? '确认交接' : '交给讲师'} contentClassName="surface-tone-dark"
-    description={target.title + ' · 成品 V' + target.version}
+    title={review ? '确认交接' : '交给别人'} description={target.title + ' · 成品 V' + target.version}
     content={<div className="emw-transfer">
-      {review ? <>
-        <strong>将这版成品交给 @{username.trim()}</strong>
+      {review && recipient ? <>
+        <strong>交给 {recipient.displayName} @{recipient.username}</strong>
         {note.trim() && <p>{note.trim()}</p>}
       </> : <>
-        <label>讲师的 MAP 用户名
-          <input data-testid="teaching-username" autoComplete="off" maxLength={128} value={username}
-            onChange={e => setUsername(e.target.value)} placeholder="输入对方的登录用户名" />
-        </label>
+        <div role="group" aria-label="接手讲师">
+          <UserSearchSelect value={recipient?.userId ?? ''} selectedUser={recipient} placeholder="搜索讲师姓名或用户名"
+            onChange={id => { if (!id) select(undefined); }} onSelectUser={select} />
+          {ownAccount && <p role="alert">这是你的账号。请返回选择「交给自己」。</p>}
+        </div>
         <label>交接说明（选填）
           <textarea data-testid="teaching-note" maxLength={1000} rows={3} value={note}
             onChange={e => setNote(e.target.value)} placeholder="谁来学，希望学会什么？" />
@@ -54,25 +80,45 @@ function HandoffDialog({ target, treeId, close, saved }: {
       {error && <p role="alert">{error}</p>}
     </div>}
     actions={<>
-      <Button disabled={busy} onClick={() => { if (review) { setReview(false); setError(''); } else close(); }}>{review ? '返回修改' : '取消'}</Button>
+      <Button disabled={busy} onClick={() => { setStage(review ? 'search' : 'choose'); setError(''); }}>
+        {review ? '返回修改' : '返回'}
+      </Button>
       {review ? <Button data-testid="teaching-confirm" variant="primary" disabled={busy} onClick={() => void send()}>
         {busy ? <><MapSpinner size={16} />正在交接</> : '确认交接'}
-      </Button> : <Button data-testid="teaching-check" variant="primary" disabled={!username.trim()} onClick={() => setReview(true)}>核对交接</Button>}
+      </Button> : <Button data-testid="teaching-check" variant="primary" disabled={!recipient || ownAccount}
+        onClick={() => setStage('review')}>核对交接</Button>}
     </>} />;
 }
 
-export function TeachingProvider({ userId, treeId, children }: { userId?: string; treeId: string; children: ReactNode }) {
-  const list = useTeachingList(userId, treeId);
+type ProviderProps = { userId?: string; treeId: string; children: ReactNode };
+
+export function TeachingProvider(props: ProviderProps) {
+  return <TeachingSession key={JSON.stringify([props.userId, props.treeId])} {...props} />;
+}
+
+function TeachingSession({ userId, treeId, children }: ProviderProps) {
+  const [inline, setInline] = useState<{ id: string; work?: string }>();
+  const list = useTeachingList(inline ? undefined : userId, treeId);
   const [, setParams] = useSearchParams();
-  const [target, setTarget] = useState<HandoffTarget>();
+  const [target, setTarget] = useState<Target>();
   const [saved, setSaved] = useState<Lesson>();
-  const open = (teaching: string, work?: string) => setParams({ teaching, ...(work ? { work } : {}) });
-  const context = { lessons: list.items, open, handoff: setTarget };
-  return <TeachingContext.Provider value={userId ? context : null}>
-    {children}
-    {target && treeId && <HandoffDialog target={target} treeId={treeId} close={() => setTarget(undefined)}
-      saved={item => { setTarget(undefined); setSaved(item); list.refresh(); }} />}
-    {saved && <Dialog open onOpenChange={() => setSaved(undefined)} title="交接已送达" contentClassName="surface-tone-dark"
+  const open = (teaching: string, work?: string) => {
+    if (list.items.some(item => item.id === teaching && item.role === 'self')) setInline({ id: teaching, work });
+    else setParams({ teaching, ...(work ? { work } : {}) });
+  };
+  const handoff = (item: HandoffTarget, anchor: HTMLElement) =>
+    setTarget(previous => previous?.anchor === anchor ? undefined : { ...item, anchor });
+
+  return <TeachingContext.Provider value={userId ? { lessons: list.items, open, handoff, anchor: target?.anchor } : null}>
+    {treeId ? <div className="emw-teach-origin" hidden={!!inline}>{children}</div> : children}
+    {inline && <TeachingContent userId={userId} id={inline.id} initial={inline.work} close={() => setInline(undefined)} />}
+    {target && treeId && userId && <HandoffMenu target={target} userId={userId} treeId={treeId}
+      close={() => setTarget(undefined)} saved={item => {
+        setTarget(undefined);
+        if (item.role === 'self') setInline({ id: item.id });
+        else { setSaved(item); list.refresh(); }
+      }} />}
+    {saved && <Dialog open onOpenChange={() => setSaved(undefined)} title="交接已送达"
       content={<p>{saved.teacherName} 现在可以在涌现首页打开这份成品。教学成果会挂在「{saved.nodeTitle}」下面。</p>}
       actions={<>
         <Button onClick={() => open(saved.id, 'tree')}>查看教学分支</Button>
@@ -104,14 +150,15 @@ export function ReceivedLessons() {
 
 export function TeachingLinks({ nodeId, title, version, place }: HandoffTarget & { place: 'shelf' | 'panel' | 'preview' | 'list' }) {
   const context = useContext(TeachingContext);
+  const trigger = useRef<HTMLButtonElement>(null);
   if (!context) return null;
-  const items = context.lessons.filter(item => item.role === 'owner' && item.nodeId === nodeId);
+  const items = context.lessons.filter(item => item.role !== 'teacher' && item.nodeId === nodeId);
   const Wrapper = place === 'panel' ? 'li' : 'div';
   return <Wrapper className="emw-teach-links nodrag" data-place={place} onClick={event => event.stopPropagation()}>
     {items.map(item => <div className="emw-teach-link" key={item.id}>
-      <button type="button" data-testid="teaching-branch" aria-label={item.teacherName + '的教学分支 · ' + progress(item)}
-        onClick={() => context.open(item.id, 'tree')}>
-        <GraduationCap size={16} /><span>{item.teacherName}</span><small>{progress(item)}</small>
+      <button type="button" data-testid="teaching-branch" aria-label={(item.role === 'self' ? '我的教学' : item.teacherName + '的教学分支') + ' · ' + progress(item)}
+        onClick={() => context.open(item.id, item.role === 'self' ? undefined : 'tree')}>
+        <GraduationCap size={16} /><span>{item.role === 'self' ? '我的教学' : item.teacherName}</span><small>{progress(item)}</small>
       </button>
       {place !== 'preview' && <div className="emw-teach-results">
         {teachingCards(item).slice(1).map(card =>
@@ -122,9 +169,9 @@ export function TeachingLinks({ nodeId, title, version, place }: HandoffTarget &
       </div>}
     </div>)}
     <Button size="sm" variant={items.length ? 'ghost' : 'secondary'} data-testid={'teaching-handoff-' + place}
-      onClick={() => context.handoff({ nodeId, title, version })}>
-      {items.length ? <UserRoundPlus size={15} /> : <GraduationCap size={16} />}
-      {items.length ? '交给另一位讲师' : '交给讲师'}
+      ref={trigger} aria-expanded={context.anchor === trigger.current}
+      onClick={event => context.handoff({ nodeId, title, version }, event.currentTarget)}>
+      <GraduationCap size={16} />交给讲师
     </Button>
     {place === 'preview' && !!items.length && <small><Check size={14} />交接成果保存在原方向下</small>}
   </Wrapper>;
