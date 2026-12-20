@@ -17,6 +17,21 @@ namespace PrdAgent.Api.Tests.Gateway;
 /// </summary>
 public class HttpLlmGatewayClientFailureTests
 {
+    [Theory]
+    [InlineData("{\"error\":{\"code\":\"AUTOMATIC_CONSUMPTION_LIMITED\"}}", 318, "AUTOMATIC_CONSUMPTION_LIMITED", 318)]
+    [InlineData("<html>429</html>", null, "GATEWAY_RATE_LIMITED", 60)]
+    public async Task StreamKeepsRateLimitWindowBeforeFirstEvent(string body, int? delay, string code, int expected)
+    {
+        var factory = new Mock<IHttpClientFactory>();
+        factory.Setup(x => x.CreateClient(It.IsAny<string>()))
+            .Returns(() => new HttpClient(new StaticResponseHandler(HttpStatusCode.TooManyRequests, body, delay)));
+        var stream = await CollectAsync(BuildClient(factory.Object).StreamAsync(Request()));
+        var error = Assert.Single(stream);
+        Assert.Equal(GatewayChunkType.Error, error.Type);
+        Assert.Equal(code, error.ErrorCode);
+        Assert.Equal(expected, error.RetryAfterSeconds);
+    }
+
     [Fact]
     public async Task ProductionGatewayRoot_AppendsServingPathExactlyOnce()
     {
@@ -412,16 +427,22 @@ public class HttpLlmGatewayClientFailureTests
         private readonly HttpStatusCode _statusCode;
         private readonly string _body;
 
-        public StaticResponseHandler(HttpStatusCode statusCode, string body)
+        private readonly int? _delay;
+        public StaticResponseHandler(HttpStatusCode statusCode, string body, int? delay = null)
         {
             _statusCode = statusCode;
             _body = body;
+            _delay = delay;
         }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            => Task.FromResult(new HttpResponseMessage(_statusCode)
+        {
+            var response = new HttpResponseMessage(_statusCode)
             {
                 Content = new StringContent(_body),
-            });
+            };
+            if (_delay.HasValue) response.Headers.RetryAfter = new(TimeSpan.FromSeconds(_delay.Value));
+            return Task.FromResult(response);
+        }
     }
 }

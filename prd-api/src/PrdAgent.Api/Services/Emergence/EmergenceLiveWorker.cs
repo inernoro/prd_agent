@@ -109,6 +109,7 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
     {
         EmergenceLiveRoom? completed;
         var gatewayBusy = false;
+        int? retryAfterSeconds = null;
         var truncated = false;
         var validatingAnswer = false;
         try
@@ -154,7 +155,7 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
                 gatewayBusy = code is "PROVIDER_CONCURRENCY_EXHAUSTED" or "PROVIDER_RATE_LIMIT_EXHAUSTED";
                 truncated = code == "OUTPUT_LENGTH";
                 logger.LogWarning("Live preview {RequestId} gateway error {Code}", job.RequestId, code);
-            });
+            }, seconds => retryAfterSeconds = seconds);
             if (answer == null) return;
             timeout.Token.ThrowIfCancellationRequested();
             validatingAnswer = true;
@@ -165,7 +166,7 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
             logger.LogWarning("Live preview {RequestId} step {Step} failed ({Category})",
                 job.RequestId, job.Step, ex is TaskExecutionAdmissionException failure ? failure.Code : ex.GetType().Name);
             var incomplete = truncated || (validatingAnswer && ex is (JsonException or InvalidDataException));
-            await UpdateAsync(scope, job, latest => latest.Interrupt(job.RequestId, gatewayBusy, incomplete), ct);
+            await UpdateAsync(scope, job, latest => latest.Interrupt(job.RequestId, gatewayBusy, incomplete, retryAfterSeconds), ct);
             return;
         }
 
@@ -280,7 +281,8 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
 
     // 公共大屏只接收真实阶段和计数，不广播思考原文、未校验的 JSON 或供应商错误。
     internal static async Task<string?> ReadAnswerAsync(IAsyncEnumerable<GatewayStreamChunk> stream,
-        LiveWork job, Func<string, Task<bool>> progress, CancellationToken ct, Action<string>? onError = null)
+        LiveWork job, Func<string, Task<bool>> progress, CancellationToken ct, Action<string>? onError = null,
+        Action<int>? onRateLimit = null)
     {
         var text = new StringBuilder();
         var task = job.Step == "classify" ? $"正在整理 {job.Ideas.Count} 条公开想法" : "正在构思三个方向";
@@ -316,6 +318,8 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
                     throw new InvalidDataException();
                 case GatewayChunkType.Error:
                     var code = chunk.ErrorCode;
+                    if (chunk.RetryAfterSeconds is > 0) onRateLimit?.Invoke(chunk.RetryAfterSeconds.Value);
+                    else if (code is "AUTOMATIC_CONSUMPTION_LIMITED" or "GATEWAY_SAFETY_LIMITED") onRateLimit?.Invoke(60);
                     onError?.Invoke(code is { Length: > 0 and <= 80 } && code.All(c => char.IsAsciiLetterOrDigit(c) || c == '_')
                         ? code : "UNCLASSIFIED");
                     throw new InvalidDataException();

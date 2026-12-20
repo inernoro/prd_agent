@@ -183,12 +183,21 @@ public sealed class EmergenceLiveRoom
 
     public LiveTake? CurrentTake() => Execution?.TakeId is { } id ? Takes().FirstOrDefault(t => t.Id == id) : null;
 
-    public void Interrupt(string? requestId = null, bool gatewayBusy = false, bool incomplete = false)
+    public void Interrupt(string? requestId = null, bool gatewayBusy = false, bool incomplete = false,
+        int? retryAfterSeconds = null)
     {
         if (Audience && requestId != null && GroupRuns.Find(r => r.RequestId == requestId) is { } batch)
         {
             GroupRuns.Remove(batch);
-            if (gatewayBusy) GroupRetryAfter = DateTime.UtcNow.AddSeconds(5);
+            if (gatewayBusy || retryAfterSeconds is > 0)
+            {
+                // 同一时刻可能有几批被退回，后到的短等待不能覆盖已有的长等待。
+                var resume = DateTime.UtcNow.AddSeconds(Math.Max(5, retryAfterSeconds ?? 0));
+                // MongoDB 只保存毫秒，向上取整避免重启后提前于窗口边界出队。
+                var remainder = resume.Ticks % TimeSpan.TicksPerMillisecond;
+                if (remainder != 0) resume = resume.AddTicks(TimeSpan.TicksPerMillisecond - remainder);
+                if (GroupRetryAfter == null || GroupRetryAfter < resume) GroupRetryAfter = resume;
+            }
             if (gatewayBusy || incomplete) UseShortGroups = true;
             if (batch.IsRetry)
             {
@@ -344,7 +353,7 @@ public sealed class EmergenceLiveRoom
         }
         visible.Reverse();
         var phase = GroupRuns.FirstOrDefault()?.Phase ?? (Execution?.Step == "classify" ? Execution.Phase :
-            NeedsGroups() && GroupRetryAfter > DateTime.UtcNow ? "智能体繁忙，稍后自动继续归类" :
+            NeedsGroups() && GroupRetryAfter > DateTime.UtcNow ? "归类暂缓，稍后自动继续。仍可查看原话或接手" :
             GroupRetries.Count > 0 ? "正在重试中断的归类" : NeedsGroups() ? "正在收集公开想法，等待整理" : "");
         return new LiveView(Id, OwnerId == user, stage && OwnerId == user ? TreeId : null, Closed, Seed, SourceTitle,
             HasTeaching, people.Count, Groups, visible, phase, Error, Revision)

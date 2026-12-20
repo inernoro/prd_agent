@@ -504,6 +504,10 @@ public class GatewayTokenUsage
 /// </summary>
 public class GatewayStreamChunk
 {
+    /// <summary>HTTP 429 建议的最早重试间隔，其他流式块不携带该字段。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? RetryAfterSeconds { get; init; }
+
     /// <summary>
     /// 块类型
     /// </summary>

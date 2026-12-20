@@ -183,6 +183,7 @@ public sealed class HttpLlmGatewayClient
         StreamReader? reader = null;
         string? earlyError = null;
         string? earlyErrorCode = null;
+        int? retryAfterSeconds = null;
         try
         {
             using var reqMsg = new HttpRequestMessage(HttpMethod.Post, $"{_baseUrl}/gw/v1/stream");
@@ -197,6 +198,24 @@ public sealed class HttpLlmGatewayClient
             {
                 var body = await resp.Content.ReadAsStringAsync(ct);
                 earlyError = $"serving 返回 {(int)resp.StatusCode}: {Truncate(body)}";
+                if (resp.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+                {
+                    // 流开始前的拒绝没有 SSE 错误块。仅使用标准响应头和结构化错误码。
+                    var retry = resp.Headers.RetryAfter;
+                    var delay = retry?.Delta ?? (retry?.Date - DateTimeOffset.UtcNow) ?? TimeSpan.FromMinutes(1);
+                    retryAfterSeconds = (int)Math.Clamp(Math.Ceiling(delay.TotalSeconds), 1, int.MaxValue);
+                    earlyErrorCode = "GATEWAY_RATE_LIMITED";
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(body);
+                        if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                            doc.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object &&
+                            error.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String &&
+                            code.GetString() is { Length: > 0 and <= 80 } value &&
+                            value.All(c => char.IsAsciiLetterOrDigit(c) || c == '_')) earlyErrorCode = value;
+                    }
+                    catch (JsonException) { /* 代理返回非 JSON 时仍遵守 Retry-After。 */ }
+                }
             }
             else
             {
@@ -228,7 +247,11 @@ public sealed class HttpLlmGatewayClient
             stream?.Dispose();
             resp?.Dispose();
             http.Dispose();
-            yield return GatewayStreamChunk.Fail(earlyError, earlyErrorCode);
+            yield return new GatewayStreamChunk
+            {
+                Type = GatewayChunkType.Error, Error = earlyError,
+                ErrorCode = earlyErrorCode, RetryAfterSeconds = retryAfterSeconds,
+            };
             yield break;
         }
 

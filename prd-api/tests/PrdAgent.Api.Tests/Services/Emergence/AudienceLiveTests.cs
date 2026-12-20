@@ -218,6 +218,29 @@ public sealed class AudienceLiveTests
     }
 
     [Fact]
+    public void LongQuotaWindowHoldsAllGroupsEvenAsNewIdeasArriveOrShorterRejectionsFinish()
+    {
+        var room = Room(100);
+        var first = room.Claim(DateTime.UtcNow)!;
+        EmergenceLiveWorker.Apply(room, first, Answer(first, "日报"));
+        var held = room.Claim(DateTime.UtcNow)!;
+        var late = room.Claim(DateTime.UtcNow)!;
+        var start = DateTime.UtcNow;
+        room.Interrupt(held.RequestId, retryAfterSeconds: 318);
+        var resume = room.GroupRetryAfter!.Value;
+        Assert.True(resume >= start.AddSeconds(318));
+        room.Interrupt(late.RequestId, retryAfterSeconds: 10);
+        room.Post("guest-101", "new", "稍后发的想法", "teach", true);
+        room = BsonSerializer.Deserialize<EmergenceLiveRoom>(room.ToBson());
+        Assert.Equal(resume, room.GroupReadyAt);
+        Assert.Equal(101, room.View("", true).Ideas.Count);
+        Assert.Null(room.Claim(resume.AddMilliseconds(-1)));
+        Assert.Equal(held.Ideas, room.Claim(resume)!.Ideas);
+        Assert.Null(room.Claim(resume));
+        Assert.Empty(room.DeferredIds);
+    }
+
+    [Fact]
     public void BusyGatewayDrainsActiveBatchesAndResumesWithoutConsumingUnstartedIdeas()
     {
         var room = Room(500);

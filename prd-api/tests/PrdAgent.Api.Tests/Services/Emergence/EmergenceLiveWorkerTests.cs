@@ -146,6 +146,11 @@ public sealed class EmergenceLiveWorkerTests
         Assert.Contains("model-A · platform-A", progress.First());
         Assert.Contains("核对", progress.Last());
         Assert.All(progress, s => Assert.DoesNotContain("private-analysis", s));
+        var throttle = new GatewayStreamChunk { Type = GatewayChunkType.Error, ErrorCode = "AUTOMATIC_CONSUMPTION_LIMITED", RetryAfterSeconds = 318 };
+        var delays = new List<int>();
+        await Assert.ThrowsAsync<InvalidDataException>(() => EmergenceLiveWorker.ReadAnswerAsync(
+            Chunks(throttle), job, Show, default, onRateLimit: delays.Add));
+        Assert.Equal(318, Assert.Single(delays));
         foreach (var reason in new[] { "length", "max_tokens" })
         {
             var codes = new List<string>();

@@ -47,6 +47,7 @@ html:has(.live-join), body:has(.live-join) { overflow: hidden; overscroll-behavi
 .live-join[data-audience] .live-thought header { flex-wrap: wrap; }
 .live-join [data-testid=live-receipt] { background: var(--lj-sheet); padding: 12px; border-radius: var(--radius-item); }
 .live-join .live-mic-row .map-btn { flex-shrink: 0; }
+.live-join[data-audience] { --mh-soft: var(--lj-oat); }
 [data-theme="dark"] .live-join[data-audience] {
   --lj-ink: hsl(39 96% 92%); --lj-rust: hsl(27 95% 78%); --lj-mute: hsl(30 55% 76%);
   --lj-sheet: hsl(23 26% 20%); --lj-oat: hsl(25 29% 13%); color-scheme:dark;
