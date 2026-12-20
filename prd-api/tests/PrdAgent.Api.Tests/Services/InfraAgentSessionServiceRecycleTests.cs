@@ -240,21 +240,49 @@ public class InfraAgentSessionServiceRecycleTests
     }
 
     [Fact]
+    public void ProjectReceiptRetainsOnlySafeTraceIdsAndNeverRetriesAnExplicitReply()
+    {
+        using var response = new HttpResponseMessage(System.Net.HttpStatusCode.BadRequest);
+        response.Headers.Add("CF-Ray", "a6cff3433b767588-SEA");
+        var edge = InfraAgentSessionService.ProjectReceipt.Observe(response, "");
+        Assert.True(edge.Missing);
+        Assert.Equal("a6cff3433b767588-SEA", edge.EdgeId);
+        response.Headers.Add("X-CDS-Request-Id", "01d344ad");
+        var received = InfraAgentSessionService.ProjectReceipt.Observe(response, "");
+        Assert.False(received.Missing);
+        Assert.Equal("01d344ad", received.RequestId);
+        response.Headers.Remove("X-CDS-Request-Id");
+        response.Headers.Add("X-CDS-Request-Id", "unexpected-value");
+        var invalid = InfraAgentSessionService.ProjectReceipt.Observe(response, "");
+        Assert.False(invalid.Missing);
+        Assert.Null(invalid.RequestId);
+    }
+
+    [Fact]
     public void EmptyBadRequestOnlyKeepsCheckingAnAcceptedUnfinishedRecycle()
     {
         var record = new InfraProjectRecovery { DeploymentRunId = "dr_0123456789abcdef01234567" };
-        static string Code(int status, string raw, bool deploy, InfraProjectRecovery? recovery)
+        static string Code(int status, string raw, bool deploy, InfraProjectRecovery? recovery, string? marker = null)
         {
+            using var response = new HttpResponseMessage((System.Net.HttpStatusCode)status);
+            if (marker == "Content-Type") response.Content = new StringContent(raw, System.Text.Encoding.UTF8, "application/json");
+            else if (marker != null) response.Headers.TryAddWithoutValidation(marker, "1");
+            var receipt = InfraAgentSessionService.ProjectReceipt.Observe(response, raw);
             var error = Assert.Throws<InfraAgentSessionException>(() =>
-                InfraAgentSessionService.CheckPoolRejection(status, raw, deploy, recovery));
+                InfraAgentSessionService.CheckPoolRejection(status, receipt, deploy, recovery));
             Assert.Equal(status, error.UpstreamStatus);
             return error.ErrorCode;
         }
 
         Assert.Equal("project_recycle_pending", Code(400, "", false, record));
+        Assert.Equal("dr_0123456789abcdef01234567", record.DeploymentRunId);
+        Assert.Null(record.Current);
         Assert.Equal("project_pool_rejected", Code(400, "{}", false, record));
         Assert.Equal("project_pool_rejected", Code(400, "", true, record));
-        Assert.Equal("project_pool_rejected", Code(400, "", false, null));
+        Assert.Equal("project_pool_no_response", Code(400, "", false, null));
+        foreach (var marker in new[] { "Content-Type", "X-CDS-Request-Id", "Retry-After", "WWW-Authenticate", "Location" })
+            Assert.Equal("project_pool_rejected", Code(400, "", false, record, marker));
+        Assert.Equal("project_pool_rejected", Code(400, "", false, new InfraProjectRecovery { DeploymentRunId = "invalid" }));
         Assert.Equal("project_pool_rejected", Code(400, "", false, new InfraProjectRecovery()));
         foreach (var status in new[] { 401, 403, 404, 409, 422, 429 })
             Assert.Equal("project_pool_rejected", Code(status, "", false, record));

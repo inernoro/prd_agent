@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Security;
@@ -59,6 +60,56 @@ public partial class InfraAgentSessionService
         return executor;
     }
 
+    // 只保留可用于跨层核对的短标识。标识格式不合法也算有回执，不能当作连接失败重放。
+    internal sealed record ProjectReceipt(string Protocol, string? RequestId, string? EdgeId, bool Missing)
+    {
+        internal static ProjectReceipt Observe(HttpResponseMessage response, string body)
+        {
+            var headers = response.Headers;
+            string? Id(string key, string pattern) =>
+                headers.TryGetValues(key, out var values) && values.FirstOrDefault() is { Length: <= 48 } id
+                && Regex.IsMatch(id, pattern) ? id : null;
+
+            var missing = (int)response.StatusCode == 400 && body.Length == 0
+                && response.Content.Headers.ContentLength is null or 0
+                && !response.Content.Headers.Contains("Content-Type")
+                && !headers.Contains("X-CDS-Request-Id") && !headers.Contains("Retry-After")
+                && !headers.Contains("WWW-Authenticate") && !headers.Contains("Proxy-Authenticate")
+                && !headers.Contains("Location") && !headers.Contains("CF-Mitigated");
+            return new(response.Version.ToString(), Id("X-CDS-Request-Id", @"\A[a-fA-F0-9-]{8,36}\z"),
+                Id("CF-Ray", @"\A[a-fA-F0-9]{16,32}(-[A-Z]{3})?\z"), missing);
+        }
+    }
+
+    // 入口会连续返回空响应。沿用整轮截止时间，最多再等三次，不给每次申请新时限。
+    private static int ProjectRetryDelayMs(int attempt) => attempt switch { 0 => 400, 1 => 1400, 2 => 4000, _ => 0 };
+
+    private static InfraAgentSessionException ProjectNotDelivered() =>
+        new("project_delivery_rejected",
+            "项目消息未送达(project_delivery_rejected)。草稿已保留，请稍后刷新原对话，核对后再发送。", 502, 400);
+
+    private async Task RecordProjectDeliveryAsync(InfraAgentSession session, NativeDelivery delivery,
+        string? clientMessageId = null, string? executor = null)
+    {
+        var read = clientMessageId == null;
+        try
+        {
+            await DocumentOperation(session, read ? "cds/inspect" : "cds/messages", delivery.Start,
+                delivery.Status, delivery.Body, delivery.Result, dispatch: new
+                {
+                    clientMessageId, projectId = session.CdsProjectId, executor, delivery.Attempt, delivery.Media,
+                    delivery.Receipt, delivery.DelayMs, method = read ? "GET" : "POST",
+                    timeoutMs = CdsCreateRecoveryTimeout.TotalMilliseconds
+                });
+        }
+        catch (Exception ex)
+        {
+            // 记录异常不能改变这次授权的接单状态，更不能因此重发一轮。
+            _logger.LogError("原生项目消息送达审计失败 session={SessionId} attempt={Attempt} reason={Type}",
+                session.Id, delivery.Attempt, ex.GetType().Name);
+        }
+    }
+
     internal static bool NativeSessionMissing(InfraAgentSession session, int status, string body)
     {
         if (status is 401 or 403)
@@ -91,11 +142,14 @@ public partial class InfraAgentSessionService
             throw DraftConflict("原对话正在处理其他操作或已归档。请核对会话状态后再发送。");
         var connection = await GetActiveConnectionAsync(session, ct);
         var read = BuildCdsSessionReadRequest(session.CdsProjectId, remote);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(CdsCreateRecoveryTimeout);
         try
         {
-            using var response = await SendCdsJsonAsync(read.Method, connection, await GetLongTokenAsync(connection, ct),
-                read.Path, null, ct, allowErrorResponse: true, retryTransport: false);
-            if (!NativeSessionMissing(session, (int)response.StatusCode, await response.Content.ReadAsStringAsync(ct))) return;
+            using var response = await SendCdsJsonAsync(read.Method, connection, await GetLongTokenAsync(connection, deadline.Token),
+                read.Path, null, deadline.Token, allowErrorResponse: true,
+                nativeAudit: delivery => RecordProjectDeliveryAsync(session, delivery));
+            if (!NativeSessionMissing(session, (int)response.StatusCode, await response.Content.ReadAsStringAsync(deadline.Token))) return;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or IOException or OperationCanceledException)
         {

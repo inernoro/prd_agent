@@ -270,17 +270,20 @@ public class InfraAgentSessionsControllerTests
     [InlineData(400, null, "", 202, 2)]
     [InlineData(400, "application/json", "", 202, 1)]
     [InlineData(400, null, "Bad request", 202, 1)]
-    [InlineData(400, null, "", 400, 2)]
+    [InlineData(400, null, "", 400, 4)]
+    [InlineData(400, null, "", 202, 3, 2)]
+    [InlineData(400, null, "", 429, 2)]
+    [InlineData(400, null, "", 503, 2)]
     [InlineData(400, "application/json", "{}", 202, 1)]
     [InlineData(400, "text/html", "<html>Bad request</html>", 202, 1)]
     [InlineData(403, null, "", 202, 1)]
     [InlineData(429, null, "", 202, 1)]
     [InlineData(408, null, "", 202, 1)]
     [InlineData(502, null, "", 202, 1)]
-    public async Task NativeDispatch_OnlyRepeatsEmptyRejectionOnceWithOriginalMessage(
-        int status, string? media, string body, int next, int expected)
+    public async Task NativeDispatch_OnlyRepeatsUnacknowledgedRejectionWithOriginalMessage(
+        int status, string? media, string body, int next, int expected, int initialCount = 1)
     {
-        var transport = new TurnTransport(status, media, body, next);
+        var transport = new TurnTransport(status, media, body, next, initialCount);
         using var http = new HttpClient(transport);
         var service = new InfraAgentSessionService(null!,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<InfraAgentSessionService>.Instance,
@@ -295,32 +298,74 @@ public class InfraAgentSessionsControllerTests
                 item => { receipts.Add(item); return Task.CompletedTask; }, CancellationToken.None);
             ((int)response.StatusCode).ShouldBe(202);
         }
-        if (status == 202 || (expected == 2 && next == 202))
+        var finalStatus = expected == 1 ? status : next;
+        if (finalStatus == 202)
             await Send();
         else
         {
             var error = await Should.ThrowAsync<InfraAgentSessionException>(Send);
-            if (expected == 2)
+            if (expected > 1 && finalStatus == 400)
             {
+                error.ErrorCode.ShouldBe("project_delivery_rejected");
                 error.Message.ShouldContain("草稿");
                 error.Message.ShouldNotContain("HTTP");
             }
-            if (status is 408 or 502)
+            if (finalStatus is 408 or >= 500)
                 error.ErrorCode.ShouldBe(InfraAgentSessionErrorCodes.MessageDispatchPending);
         }
         transport.Requests.Count.ShouldBe(expected);
         receipts.Count.ShouldBe(expected);
         receipts[0].Status.ShouldBe(status);
-        receipts[0].Result.ShouldBe(expected == 2 ? "retry_empty_rejection" : status == 202 ? "received" : "rejected");
-        if (expected == 2) receipts[1].Result.ShouldBe(next == 202 ? "received" : "rejected");
+        for (var i = 0; i < expected - 1; i++)
+        {
+            receipts[i].Attempt.ShouldBe(i + 1);
+            receipts[i].Result.ShouldBe("retry_empty_rejection");
+            receipts[i].Receipt!.Missing.ShouldBeTrue();
+            receipts[i].DelayMs.ShouldBeGreaterThan(i == 0 ? 0 : receipts[i - 1].DelayMs);
+        }
+        receipts[^1].Status.ShouldBe(finalStatus);
+        receipts[^1].DelayMs.ShouldBe(0);
+        receipts[^1].Result.ShouldBe(finalStatus == 202 ? "received" : "rejected");
         var sent = transport.Requests[0];
         using var json = System.Text.Json.JsonDocument.Parse(sent.Body);
         json.RootElement.GetProperty("clientMessageId").GetString().ShouldBe(turn.ClientMessageId);
         json.RootElement.GetProperty("content").GetString().ShouldBe(turn.Content);
-        if (expected == 2) transport.Requests[1].ShouldBe((sent.Body, true));
+        foreach (var retry in transport.Requests.Skip(1)) retry.ShouldBe((sent.Body, true));
     }
 
-    private sealed class TurnTransport(int status, string? media, string body, int next) : HttpMessageHandler
+    [Theory]
+    [InlineData("X-CDS-Request-Id")]
+    [InlineData("Retry-After")]
+    [InlineData("WWW-Authenticate")]
+    [InlineData("Location")]
+    [InlineData("CF-Mitigated")]
+    [InlineData(null, "")]
+    [InlineData(null, "invalid id")]
+    [InlineData(null, "message-01", true)]
+    public async Task NativeDispatch_StopsOnReceiptInvalidKeyOrCancellation(string? marker, string id = "message-01",
+        bool cancelDuringWait = false)
+    {
+        var transport = new TurnTransport(400, null, "", 202, marker: marker);
+        using var http = new HttpClient(transport);
+        using var deadline = new CancellationTokenSource();
+        var service = new InfraAgentSessionService(null!,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<InfraAgentSessionService>.Instance,
+            null!, null!, null, null!, null!, http);
+        var connection = new InfraConnection { Partner = "cds", ProjectId = "app", Status = "active",
+            PartnerBaseUrl = "https://cds.example" };
+        var turn = new InfraAgentSessionService.CdsAgentTurn("session", "原稿", id, Native: true);
+        var error = await Should.ThrowAsync<InfraAgentSessionException>(() =>
+            service.SendPreparedCdsTurnAsync(connection, "test", "app", turn, item =>
+            {
+                if (cancelDuringWait) deadline.Cancel();
+                item.Receipt!.Missing.ShouldBe(marker == null);
+                return Task.CompletedTask;
+            }, deadline.Token));
+        if (cancelDuringWait) error.ErrorCode.ShouldBe("project_delivery_rejected");
+        transport.Requests.Count.ShouldBe(1);
+    }
+
+    private sealed class TurnTransport(int status, string? media, string body, int next, int firstResponses = 1, string? marker = null) : HttpMessageHandler
     {
         public List<(string Body, bool Close)> Requests { get; } = [];
 
@@ -329,7 +374,8 @@ public class InfraAgentSessionsControllerTests
             request.Method.ShouldBe(HttpMethod.Post);
             request.RequestUri!.AbsoluteUri.ShouldBe("https://cds.example/api/projects/app/agent-sessions/session/messages");
             Requests.Add((await request.Content!.ReadAsStringAsync(ct), request.Headers.ConnectionClose == true));
-            var result = new HttpResponseMessage((System.Net.HttpStatusCode)(Requests.Count == 1 ? status : next));
+            var result = new HttpResponseMessage((System.Net.HttpStatusCode)(Requests.Count <= firstResponses ? status : next));
+            if (marker != null) result.Headers.TryAddWithoutValidation(marker, "1");
             if (media != null) result.Content = new StringContent(body, System.Text.Encoding.UTF8, media);
             else if (body.Length > 0) result.Content = new ByteArrayContent(System.Text.Encoding.UTF8.GetBytes(body));
             return result;
