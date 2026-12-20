@@ -68,12 +68,35 @@ describe('预览登录按钮的只读检查', () => {
     await sink.recordImmediate(probe);
     await sink.flush();
     expect(copies.confirm).not.toHaveBeenCalled();
+    expect(sink.lastFailure()).toContain('远端长度或摘要不匹配');
     expect(rows.size).toBe(1);
     expect(primary.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'offhost.audit.write.failed' }));
     await open().flush();
     expect(fetchImpl.mock.calls[0][0]).toEqual(fetchImpl.mock.calls[2][0]);
     expect(copies.stage).toHaveBeenCalledOnce();
     expect(rows.size).toBe(0);
+  });
+
+  it.each(['PUT', 'HEAD', '写入本地回执'] as const)('副本失败记录脱敏阶段 %s，数据库失败不触发离机熔断', async stage => {
+    const { open, copies, fetchImpl, primary, rows } = fixture();
+    const sink = open();
+    await sink.flush();
+    if (stage === 'PUT') {
+      fetchImpl.mockResolvedValueOnce(new Response('<Message>private-detail</Message>', { status: 403 }));
+    } else if (stage === 'HEAD') {
+      fetchImpl.mockImplementationOnce(fetchImpl.getMockImplementation()!)
+        .mockRejectedValueOnce(Object.assign(new Error('private-detail'), { name: 'TimeoutError' }));
+    } else {
+      copies.confirm.mockRejectedValueOnce(Object.assign(new Error('private-detail'), { code: 91 }));
+    }
+    await sink.recordImmediate({ ...probe, requestId: 'test-request' });
+    await sink.flush();
+    expect(sink.lastFailure()).toContain(stage === 'PUT' ? 'PUT HTTP 403' :
+      stage === 'HEAD' ? 'HEAD TimeoutError' : '写入本地回执 错误码 91');
+    expect(primary.record.mock.calls[0][0].details).toMatchObject({ stage, auditRequestId: 'test-request' });
+    expect(JSON.stringify(primary.record.mock.calls)).not.toContain('private-detail');
+    expect(sink.consecutiveFailures()).toBe(stage === '写入本地回执' ? 0 : 1);
+    expect(rows.size).toBe(1);
   });
 
   it('本地落库出错直接拒绝，错误响应、非预览和未核销请求仍同步校验副本', async () => {

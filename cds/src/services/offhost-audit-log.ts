@@ -6,6 +6,25 @@ import type { R2BackupConfig } from './infra-backup-r2.js';
 
 type EventInput = Omit<ServerEventRecord, '_id' | 'ts'> & { ts?: Date | string };
 
+type CopyProgress = {
+  stage: '读取待传记录' | '准备副本' | 'PUT' | 'HEAD' | '长度和摘要核验' | '写入本地回执' | '等待熔断恢复';
+  status?: number;
+  requestId?: string | null;
+};
+
+function copyFailure(progress: CopyProgress, error: unknown): string {
+  // Neither R2 error XML nor Mongo errors are safe to include verbatim.
+  const code = (error as { code?: unknown } | null)?.code;
+  const name = error instanceof Error ? error.name : '';
+  const reason = progress.status ? 'HTTP ' + progress.status
+    : progress.stage === '长度和摘要核验' ? '远端长度或摘要不匹配'
+    : name === 'TimeoutError' || name === 'AbortError' ? name
+    : typeof code === 'number' && Number.isInteger(code) ? '错误码 ' + code
+    : /^Mongo(?:Server|Network|NetworkTimeout|ServerSelection|WriteConcern)Error$/.test(name) ? name
+    : '未完成';
+  return '预览登录审计副本 ' + progress.stage + ' ' + reason;
+}
+
 export interface OffHostAuditLogOptions {
   primary?: ServerEventLogSink | null;
   config: R2BackupConfig;
@@ -65,6 +84,7 @@ export class OffHostAuditLogSink implements ServerEventLogSink {
 
   private readonly previewStore: ServerEventLogSink['previewCopies'];
   private previewRecovering = false;
+  private previewError: string | null = null;
   private staging = 0;
   private previewWork?: Promise<void>;
   private previewRetry?: NodeJS.Timeout;
@@ -113,7 +133,7 @@ export class OffHostAuditLogSink implements ServerEventLogSink {
     }
   }
 
-  private onUploadFailure(err: unknown): void {
+  private onUploadFailure(err: unknown, progress?: CopyProgress): void {
     this.failures += 1;
     this.lastError = (err as Error).message;
     const now = this.now();
@@ -135,6 +155,7 @@ export class OffHostAuditLogSink implements ServerEventLogSink {
         : `不可变审计日志外发失败（连续第 ${this.failures} 次）`,
       error: { message: this.lastError },
       details: {
+        ...(progress ? { stage: progress.stage, httpStatus: progress.status, auditRequestId: progress.requestId } : {}),
         consecutiveFailures: this.failures,
         breakerOpen: open,
         nextRetryAt: open ? new Date(this.nextRetryAt).toISOString() : null,
@@ -202,7 +223,7 @@ export class OffHostAuditLogSink implements ServerEventLogSink {
 
   /** 最近一次失败原因，没失败过就是 null。 */
   lastFailure(): string | null {
-    return this.failures > 0 ? this.lastError : null;
+    return this.previewError ?? (this.failures > 0 ? this.lastError : null);
   }
 
   async recordImmediate(record: EventInput): Promise<void> {
@@ -252,32 +273,50 @@ export class OffHostAuditLogSink implements ServerEventLogSink {
     const copies = this.previewStore;
     if (!copies || this.previewWork || this.previewRetry) return;
     this.previewRecovering = recover;
+    let progress: CopyProgress = { stage: '读取待传记录' };
     this.previewWork = (async () => {
       for (;;) {
         if (recover) {
+          progress = { stage: '读取待传记录' };
           const batch = await copies.pending();
           recover = batch.length === 16;
           const queued = new Set(this.previewQueue.map(row => row._id));
           this.previewQueue.push(...batch.filter(row => !queued.has(row._id)));
         }
         while (this.previewQueue.length) {
-          if (!this.claimUploadSlot()) throw new Error('预览登录审计等待离机存储恢复');
+          if (!this.claimUploadSlot()) {
+            progress = { stage: '等待熔断恢复' };
+            throw new Error('预览登录审计等待离机存储恢复');
+          }
           const row = this.previewQueue.shift()!;
+          progress = { stage: '准备副本', requestId: row.requestId };
           try {
-            await this.upload(row, row._id);
-            await copies.confirm(row._id);
+            await this.upload(row, row._id, progress);
             this.onUploadSuccess();
+            progress.stage = '写入本地回执';
+            await copies.confirm(row._id);
           } finally {
             this.halfOpenProbeInFlight = false;
           }
         }
-        if (!recover) return;
+        if (!recover) {
+          this.previewError = null;
+          return;
+        }
       }
-    })().catch(() => {
+    })().catch(error => {
       // Leave the durable marker intact. Do not expose any upstream payload.
       this.previewQueue.length = 0;
-      if (!this.shouldSkipUpload() && !this.halfOpenProbeInFlight) {
-        this.onUploadFailure(new Error('预览登录审计离机副本尚未确认，已保留待传记录'));
+      if (progress.stage !== '等待熔断恢复') {
+        this.previewError = copyFailure(progress, error);
+        if (progress.stage === 'PUT' || progress.stage === 'HEAD' || progress.stage === '长度和摘要核验') {
+          this.onUploadFailure(new Error(this.previewError), progress);
+        } else {
+          // A local storage error must never trip the shared R2 breaker.
+          this.opts.primary?.record({ category: 'system', severity: 'error', source: 'offhost-audit',
+            action: 'preview.copy.local.failed', error: { message: this.previewError },
+            details: { stage: progress.stage, auditRequestId: progress.requestId } });
+        }
       }
       this.previewRetry = setTimeout(() => {
         this.previewRetry = undefined;
@@ -299,7 +338,7 @@ export class OffHostAuditLogSink implements ServerEventLogSink {
     return this.pending;
   }
 
-  private async upload(record: EventInput, stagedId?: string): Promise<void> {
+  private async upload(record: EventInput, stagedId?: string, progress?: CopyProgress): Promise<void> {
     // A recovered copy must never inherit another request's identity or use
     // its historical event time to sign a new storage request.
     const ts = record.ts ? new Date(record.ts) : new Date();
@@ -321,8 +360,14 @@ export class OffHostAuditLogSink implements ServerEventLogSink {
       body: Buffer.from(`${stagedId ? JSON.stringify(doc, (_key, value) => value ?? null) : JSON.stringify(doc)}\n`, 'utf8'),
       contentType: 'application/json',
       now: stagedId ? new Date() : safeTs,
-      fetchImpl: stagedId ? (input, init) => (this.opts.fetchImpl ?? fetch)(input,
-        { ...init, redirect: 'error', signal: AbortSignal.timeout(15_000) }) : this.opts.fetchImpl,
+      fetchImpl: progress ? async (input, init) => {
+        progress.stage = init?.method === 'HEAD' ? 'HEAD' : 'PUT';
+        const response = await (this.opts.fetchImpl ?? fetch)(input,
+          { ...init, redirect: 'error', signal: AbortSignal.timeout(15_000) });
+        if (!response.ok) progress.status = response.status;
+        else if (progress.stage === 'HEAD') progress.stage = '长度和摘要核验';
+        return response;
+      } : this.opts.fetchImpl,
     });
   }
 }
