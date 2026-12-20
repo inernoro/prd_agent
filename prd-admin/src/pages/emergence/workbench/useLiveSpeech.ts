@@ -6,6 +6,7 @@ import type { ApiResponse } from '@/types/api';
 type Options = {
   roomId?: string;
   guest?: boolean;
+  audience?: boolean;
   onResult: (text: string, partial: string) => void;
   onError?: (message: string) => void;
 };
@@ -18,9 +19,10 @@ const keyboard = '可以用键盘上的语音输入。';
 
 // 访客只向当前页面的同源接口发送会场 Cookie，不能带上 MAP 登录信息，也不能跟随跳转。
 async function request<T>(roomId: string | undefined, guest: boolean, signal: AbortSignal,
-  body?: { pcm: string; mode: Method; clientId?: string; roomId?: string }): Promise<ApiResponse<T>> {
+  body?: { pcm: string; mode: Method; clientId?: string; roomId?: string }, audience = false): Promise<ApiResponse<T>> {
   const method = body ? 'POST' : 'GET';
-  const timeoutMs = body ? 40000 : 6000;
+  // 访客全员场允许等待 65 秒，再给识别及回传留出时间。录音只上传一次。
+  const timeoutMs = !body ? 6000 : guest && audience ? 110000 : 40000;
   if (!guest) return apiRequest<T>(api.emergence.live.dictation(), { method, ...(body ? { body } : {}), signal, timeoutMs });
   if (!roomId) throw new Error('未进入会场');
   const timeout = new AbortController();
@@ -81,9 +83,16 @@ function discard(s: Session | null) {
 }
 
 export function useLiveSpeech(opts: Options) {
-  const { roomId, guest = false } = opts;
+  const { roomId, guest = false, audience = false } = opts;
   const [mode, setMode] = useState<Method>();
   const [phase, setPhase] = useState<Phase>('idle');
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!audience || phase !== 'transcribing') return;
+    const since = Date.now();
+    const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - since) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, [audience, phase]);
   const current = useRef<Session | null>(null);
   const callbacks = useRef(opts);
   callbacks.current = opts;
@@ -121,6 +130,7 @@ export function useLiveSpeech(opts: Options) {
   const start = async () => {
     if (!mode || current.current) return;
     const s: Session = { abort: new AbortController() };
+    setElapsed(0);
     current.current = s;
     const active = () => current.current === s && !s.abort.signal.aborted;
     const fail = (info: string) => {
@@ -149,7 +159,7 @@ export function useLiveSpeech(opts: Options) {
           if (!active()) return;
           if (!pcm) return fail('没有录到完整的话，请重说。' + keyboard);
           const reply = await request<{ text: string }>(roomId, guest, s.abort.signal,
-            guest ? { pcm, mode, clientId: s.clientId } : { pcm, mode, roomId });
+            guest ? { pcm, mode, clientId: s.clientId } : { pcm, mode, roomId }, audience);
           if (!active()) return;
           if (!reply.success || !reply.data?.text) return fail(reply.error?.message || '没有听清，请再说一次。' + keyboard);
           callbacks.current.onResult(reply.data.text, '');
@@ -164,7 +174,9 @@ export function useLiveSpeech(opts: Options) {
   return {
     supported: !!mode,
     local: mode === 'local',
-    hint: mode === 'map' ? '录音将发送至 MAP 听写 · 最长 20 秒' : mode === 'local' ? '本地听写 · 最长 20 秒' : keyboard,
+    hint: audience && phase === 'transcribing' && elapsed >= 2
+      ? `已等 ${elapsed} 秒，请勿重复录音`
+      : mode === 'map' ? '录音将发送至 MAP 听写 · 最长 20 秒' : mode === 'local' ? '本地听写 · 最长 20 秒' : keyboard,
     listening: phase === 'listening', requesting: phase === 'opening',
     transcribing: phase === 'opening' || phase === 'transcribing',
     start, stop, cancel, toggle: () => phase === 'listening' ? stop() : start(),

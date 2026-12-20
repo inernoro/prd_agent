@@ -32,7 +32,7 @@ function IdeaInput({ busy, send, roomId, preview, audience, latest, topic }: Pic
   const before = useRef('');
   const edit = (text: string) => { warn(''); confirm(''); write(text); };
   const speech = useLiveSpeech({
-    roomId, guest: preview,
+    roomId, guest: preview, audience,
     onResult: (final, partial) => {
       const value = before.current + final + partial;
       edit(value.slice(0, 500));

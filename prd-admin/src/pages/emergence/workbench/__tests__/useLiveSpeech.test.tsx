@@ -39,8 +39,8 @@ class Decoder {
 }
 
 let root: Root, host: HTMLElement, speech: ReturnType<typeof useLiveSpeech>;
-function Input({ guest }: { guest: boolean }) {
-  speech = useLiveSpeech({ roomId: 'p1', guest, onResult: done, onError: warn });
+function Input({ guest, audience }: { guest: boolean; audience?: boolean }) {
+  speech = useLiveSpeech({ roomId: 'p1', guest, audience, onResult: done, onError: warn });
   return null;
 }
 const mount = (guest = true) => act(async () => root.render(<Input guest={guest} />));
@@ -130,6 +130,22 @@ it('长时间没有确认权限会解锁输入框，迟到的录音授权立即�
   expect(stopTrack).toHaveBeenCalledOnce();
   expect(fetchGuest).toHaveBeenCalledOnce();
   expect(speech.listening).toBe(false);
+});
+
+it('全员场集中听写时只上传一次，显示已等待时间并接收排队后的草稿', async () => {
+  let resolve!: (reply: ReturnType<typeof response>) => void;
+  await act(async () => root.render(<Input guest audience />));
+  fetchGuest.mockReturnValueOnce(new Promise(r => { resolve = r; }));
+  await act(async () => speech.start());
+  await act(async () => speech.stop());
+  await act(async () => { await vi.advanceTimersByTimeAsync(56000); });
+  expect(speech.hint).toContain('已等 56 秒');
+  expect(fetchGuest.mock.calls[1][1].signal.aborted).toBe(false);
+  expect(fetchGuest).toHaveBeenCalledTimes(2);
+  await act(async () => resolve(response({ text: '核对排班' })));
+  expect(done).toHaveBeenCalledWith('核对排班', '');
+  expect(speech.transcribing).toBe(false);
+  expect(speech.hint).not.toContain('已等');
 });
 
 it('访客取消听写后忽略迟到的结果', async () => {

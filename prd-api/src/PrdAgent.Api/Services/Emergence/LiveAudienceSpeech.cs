@@ -19,7 +19,7 @@ public sealed class LiveAudienceSpeech(ConnectionMultiplexer redis, IMemoryCache
         local done = tonumber(redis.call('HGET',KEYS[1],'done') or '0')
         local tries = tonumber(redis.call('HGET',KEYS[1],'tries') or '0')
         if done >= 3 or tries >= 5 then return -2 end
-        if redis.call('SET',KEYS[2],ARGV[1],'NX','EX',65) == false then return -1 end
+        if redis.call('SET',KEYS[2],ARGV[1],'NX','EX',115) == false then return -1 end
         redis.call('HINCRBY',KEYS[1],'tries',1)
         redis.call('HSET',KEYS[1],ARGV[1],'reserved')
         redis.call('EXPIRE',KEYS[1],ARGV[2])
@@ -59,7 +59,9 @@ public sealed class LiveAudienceSpeech(ConnectionMultiplexer redis, IMemoryCache
         try
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            deadline.CancelAfter(TimeSpan.FromSeconds(7));
+            // 500 人同时结束录音时按 48 路分 11 批。预留排队与网关处理时间，
+            // 整段等待都占用同一访客的锁，等待超时返还机会，过期会场不再开始处理。
+            deadline.CancelAfter(TimeSpan.FromSeconds(Math.Min(65, ttl)));
             if (attempt > 0 && _limit > 1)
             {
                 await _repeat.WaitAsync(deadline.Token);
@@ -67,7 +69,8 @@ public sealed class LiveAudienceSpeech(ConnectionMultiplexer redis, IMemoryCache
             }
             await _first.WaitAsync(deadline.Token);
             admitted = true;
-            ct.ThrowIfCancellationRequested();
+            deadline.Token.ThrowIfCancellationRequested();
+            if (expires <= DateTime.UtcNow) return null;
             state = "failed";
             var result = await transcribe();
             if (result is OkObjectResult)
