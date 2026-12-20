@@ -1,5 +1,7 @@
 import { MongoDesignBoardStore } from '../../src/services/design-board-store.js';
 import { MongoDesignWorkspaceStore } from '../../src/services/design-review-notices.js';
+import { mongoReadMeter } from '../../src/services/mongo-read-meter.js';
+import { setTimeout as delay } from 'node:timers/promises';
 import { MongoProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import type { CdsState } from '../../src/types.js';
 import { MongoSplitStateBackingStore } from '../../src/infra/state-store/mongo-split-store.js';
@@ -7,7 +9,7 @@ import { RealMongoSplitHandle } from '../../src/infra/state-store/mongo-split-ha
 import { MongoEngineeringPlanningStore, type EngineeringPlanningCommit } from '../../src/services/engineering-planning-store.js';
 import { randomUUID } from 'node:crypto';
 import { MongoClient } from 'mongodb';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { MongoAgentActivityStore, type AgentActivityInput } from '../../src/services/agent-activity-store.js';
 
 const uri = process.env.CDS_TEST_MONGO_URI;
@@ -73,6 +75,47 @@ describe.skipIf(!uri)('读写记录存进真实 MongoDB', () => {
       expect(await restart.loadLibrary(projectId)).toBeUndefined();
     } finally { await restart.close(); }
   });
+
+  it('completes a progressing multi-batch proof even when consumption crosses the first 1.5 s', async () => {
+    const db = client.db(database);
+    const name = 'cds_library_progress';
+    const projectId = 'multi-batch';
+    const journal = db.collection(name);
+    const revision = 11_971;
+    await journal.insertMany(Array.from({ length: revision }, (_, i) => ({
+      projectId, revision: i + 1, request: { key: 'key' + i, fingerprint: String(i) },
+    })));
+    // Exercise the actual driver deadline on getMore. Each batch arrives in
+    // time. The consumer yields to other work between batches.
+    const scan = mongoReadMeter.scan.bind(mongoReadMeter);
+    const visits: number[] = [];
+    const spy = vi.spyOn(mongoReadMeter, 'scan').mockImplementation(async (source, cursor, visit) => {
+      if (source !== 'design-library-keys') return scan(source, cursor, visit);
+      const index = visits.push(0) - 1;
+      async function* busy() {
+        for await (const item of cursor) {
+          yield item;
+          const seen = ++visits[index];
+          if (index < 2 && seen <= 6144 && seen % 2048 === 0) await delay(520);
+        }
+      }
+      return scan(source, busy(), visit);
+    });
+    const store = new MongoDesignWorkspaceStore(uri!, database, name);
+    const next = new MongoDesignWorkspaceStore(uri!, database, name);
+    try {
+      await store.saveLibrary(projectId, revision, () => 'projection');
+      await store.close();
+      expect(await next.loadLibrary(projectId)).toEqual({ revision, body: 'projection' });
+      expect(visits).toEqual([revision, revision]);
+      await journal.updateOne({ projectId, revision: 6145 }, { $set: { 'request.key': 'different' } });
+      expect(await next.loadLibrary(projectId)).toBeUndefined();
+      expect(visits[2]).toBe(revision);
+    } finally {
+      spy.mockRestore();
+      await Promise.all([store.close(), next.close()]);
+    }
+  }, 20_000);
 
   it('restores large card histories across restarts within the stored limit and rejects changed bytes', async () => {
     const db = client.db(database);
