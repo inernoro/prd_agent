@@ -51,7 +51,7 @@ import {
 import type { DesignEntry, DesignWorkspace } from '../../src/shared/design-workspace.js';
 import { DesignBoardCanvas } from '../../web/src/pages/design-workspace/DesignBoardCanvas.js';
 import { mergeServerMetaIntoPendingDraft } from '../../web/src/pages/DesignWorkspacePage.js';
-import { DesignLibrary } from '../../web/src/pages/design-workspace/DesignLibrary.js';
+import { DesignLibrary, designEntryUpdatedAt } from '../../web/src/pages/design-workspace/DesignLibrary.js';
 
 const fromWeb = createRequire(path.resolve('web/package.json'));
 const { MemoryRouter } = fromWeb('react-router-dom');
@@ -782,10 +782,31 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         }),
       ),
     );
-    expect(withPersonalHtml).toContain('data-testid="section-personal-boards"');
+    expect(withPersonalHtml).toContain('data-testid="section-all-flat"');
+    expect(withPersonalHtml).toContain('data-testid="space-pill-personal"');
+    expect(withPersonalHtml).toContain('data-testid="board-vis-pill-BRD-PERS9"');
     expect(withPersonalHtml).toContain('我的前端个人草稿画板（不打扰团队）');
-    // Folder count stays 1 design + 1 shared board (personalBoardB does not pollute shared folders!)
-    expect(withPersonalHtml).toContain('1 份设计稿 · 1 张画板');
+    // Folder count in folders wall stays 1 design + 1 shared board (personalBoardB does not pollute shared folders!)
+    const withPersonalFoldersHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(DesignLibrary, {
+          workspace: mockWorkspace,
+          boards: [...linkedBoards, personalBoardB],
+          kindFilter: 'all',
+          query: { search: '', group: '', status: '', tag: '', framework: '', system: '', module: '', view: 'folders' },
+          onChange: () => {},
+          mode: 'cards',
+          viewer: { designs: {}, briefs: {} },
+          frameworkList: false,
+          onFramework: () => {},
+          onReview: () => {},
+          onLarge: () => {},
+        }),
+      ),
+    );
+    expect(withPersonalFoldersHtml).toContain('1 份设计稿 · 1 张画板');
 
     // 1c. Pending visibility toggle is preserved when an older in-flight PUT response merges back, while decide (promote-requirement) applies server team promotion
     const pendingWithdrawn: DesignBoardEntry = { ...personalBoardB, visibility: 'personal', revision: 2 };
@@ -3765,6 +3786,158 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       expect(railHtml).toContain(`data-testid="board-card-${taggedBoard.id}"`);
       expect(railHtml).toContain(`data-testid="board-tag-input-${taggedBoard.id}"`);
       expect(EMOJI_OR_CIRCLED_RE.test(railHtml)).toBe(false);
+
+      // 8. Default "非文件夹-全部" chronological stream: view='' renders ALL designs & boards across all folders flat by true latest updatedAt descending with ZERO folder cards
+      const baseVer = {
+        version: 1,
+        title: '模板稿件',
+        sourceCommit: '0123456789abcdef0123456789abcdef01234567',
+        sha256: 'a'.repeat(64),
+        prototypeId: 'proto-flat-01',
+        createdAt: '2026-12-01T08:00:00.000Z',
+        publisher: { id: inernoroSteward.id, label: inernoroSteward.label },
+        screens: [{ id: 'home', name: '首屏', route: '/design', viewport: 'desktop' as const, themes: ['light' as const], impl: null }],
+        acceptance: [],
+        rationale: '验证非文件夹全部最新更新流',
+        spec: {},
+        tags: ['体验'],
+        decisionIds: [],
+        resolves: {},
+      };
+      const designOldCreatedButJustUpdated: DesignEntry = {
+        id: 'DSN-FLAT-TOP-01',
+        projectId,
+        reviewRequested: false,
+        recordAt: '2026-12-20T15:45:00.000Z',
+        versions: [
+          {
+            ...baseVer,
+            version: 1,
+            title: '早期创建但刚刚有评审活动的稿件',
+            group: '深层目录甲',
+            createdAt: '2026-12-01T08:00:00.000Z',
+          },
+        ],
+        comments: [],
+        runs: [],
+      };
+      const designMidCreated: DesignEntry = {
+        id: 'DSN-FLAT-MID-02',
+        projectId,
+        reviewRequested: false,
+        versions: [
+          {
+            ...baseVer,
+            version: 1,
+            title: '昨天发布的另一目录稿件',
+            group: '深层目录乙',
+            createdAt: '2026-12-19T12:00:00.000Z',
+          },
+        ],
+        comments: [],
+        runs: [],
+      };
+      const designUnfiledOldest: DesignEntry = {
+        id: 'DSN-FLAT-ROOT-03',
+        projectId,
+        reviewRequested: false,
+        groupOverride: null,
+        versions: [
+          {
+            ...baseVer,
+            version: 1,
+            title: '外层根目录未归档稿件',
+            group: undefined,
+            createdAt: '2026-12-10T09:00:00.000Z',
+          },
+        ],
+        comments: [],
+        runs: [],
+      };
+      const boardSecondNewest: DesignBoardEntry = {
+        ...boardAfterTeamDelete!,
+        id: 'BRD-FLAT-02',
+        title: '今天下午更新的自由画板',
+        group: '深层目录丙',
+        updatedAt: '2026-12-20T14:20:00.000Z',
+      };
+      expect(designEntryUpdatedAt(designOldCreatedButJustUpdated)).toBe('2026-12-20T15:45:00.000Z');
+
+      const multiFolderWs: DesignWorkspace = {
+        ...wsForRail,
+        designs: [designUnfiledOldest, designMidCreated, designOldCreatedButJustUpdated],
+      };
+      const renderLibraryView = (queryPatch: Partial<{ view: string; group: string; team: string; tag: string; search: string }>) =>
+        renderToStaticMarkup(
+          createElement(
+            MemoryRouter,
+            null,
+            createElement(DesignLibrary, {
+              workspace: multiFolderWs,
+              boards: [boardSecondNewest],
+              kindFilter: 'all',
+              query: {
+                search: queryPatch.search ?? '',
+                group: queryPatch.group ?? '',
+                status: '',
+                tag: queryPatch.tag ?? '',
+                framework: '',
+                system: '',
+                module: '',
+                view: queryPatch.view ?? '',
+                team: queryPatch.team ?? '',
+              },
+              onChange: () => {},
+              mode: 'cards',
+              viewer: { designs: {}, briefs: {} },
+              frameworkList: false,
+              onFramework: () => {},
+              onReview: () => {},
+              onLarge: () => {},
+              onPatchBoard: () => {},
+              command: async () => true,
+            }),
+          ),
+        );
+
+      const defaultAllHtml = renderLibraryView({ view: '' });
+      expect(defaultAllHtml).toContain('data-testid="section-all-flat"');
+      expect(defaultAllHtml).toContain('data-testid="all-flat-grid"');
+      expect(defaultAllHtml).toContain('data-testid="rail-folder-all"');
+      expect(defaultAllHtml).not.toContain('class="dw-folder dw-surface"');
+      expect(defaultAllHtml).not.toContain('data-testid="section-folders"');
+      // Inline folder chips preserve folder context on every filed card without hiding cards in folders
+      expect(defaultAllHtml).toContain('data-testid="design-folder-chip-DSN-FLAT-TOP-01"');
+      expect(defaultAllHtml).toContain('data-testid="board-folder-chip-BRD-FLAT-02"');
+      expect(defaultAllHtml).toContain('data-testid="design-folder-chip-DSN-FLAT-MID-02"');
+      expect(defaultAllHtml).not.toContain('data-testid="design-folder-chip-DSN-FLAT-ROOT-03"');
+
+      // Verify strict descending chronological order across all 4 items from 3 folders + outer root:
+      // 1) DSN-FLAT-TOP-01 (recordAt 12-20 15:45) -> 2) BRD-FLAT-02 (updatedAt 12-20 14:20) -> 3) DSN-FLAT-MID-02 (12-19 12:00) -> 4) DSN-FLAT-ROOT-03 (12-10 09:00)
+      const orderedCardTitles = Array.from(
+        defaultAllHtml.matchAll(/class="dw-card-title"[^>]*>([^<]+)</g),
+        m => m[1],
+      );
+      expect(orderedCardTitles).toEqual([
+        '早期创建但刚刚有评审活动的稿件',
+        '今天下午更新的自由画板',
+        '昨天发布的另一目录稿件',
+        '外层根目录未归档稿件',
+      ]);
+
+      // Unfiled root filter (__root__) returns only outer-root unfiled items
+      const rootOnlyHtml = renderLibraryView({ group: '__root__' });
+      const rootTitles = Array.from(rootOnlyHtml.matchAll(/class="dw-card-title"[^>]*>([^<]+)</g), m => m[1]);
+      expect(rootTitles).toEqual(['外层根目录未归档稿件']);
+
+      // Explicit view='folders' switches to visual folder cards wall
+      const foldersWallHtml = renderLibraryView({ view: 'folders' });
+      expect(foldersWallHtml).toContain('data-testid="section-folders"');
+      expect(foldersWallHtml).toContain('data-testid="folder-card-深层目录甲"');
+      expect(foldersWallHtml).toContain('data-testid="folder-card-深层目录乙"');
+      expect(foldersWallHtml).toContain('data-testid="folder-card-深层目录丙"');
+      expect(EMOJI_OR_CIRCLED_RE.test(defaultAllHtml)).toBe(false);
+      expect(EMOJI_OR_CIRCLED_RE.test(foldersWallHtml)).toBe(false);
     } finally {
       await new Promise<void>(resolve => mockMapServer.close(() => resolve()));
     }

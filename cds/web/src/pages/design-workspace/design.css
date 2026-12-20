@@ -690,7 +690,7 @@
 @media (max-width: 639px) {
   .dw-library-bar .dw-search input { width: 100%; }
   .dw-library-heading .dw-tools { flex-wrap: wrap; width: auto; }
-  .dw-card-grid .dw-card-heading { flex-wrap: wrap; }
+  .dw-card-grid .dw-card-heading { flex-wrap: nowrap; }
   .dw-card-grid .dw-card-title { max-width: 100%; }
 }
 
@@ -935,7 +935,7 @@
 .dw-design-card a.dw-card-new { pointer-events: auto; }
 .dw-card-meta time { color: var(--dw-muted); font-size: 12px; }
 .dw-card-grid .dw-card-title { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dw-card-grid .dw-card-heading { display: block; }
+.dw-card-grid .dw-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 4px; flex-wrap: nowrap; }
 .dw-history-overview { display: flex; flex-wrap: wrap; gap: 8px 36px; padding: 8px 0 16px; }
 .dw-history-overview div { display: grid; gap: 2px; }
 .dw-history-overview dt { color: var(--dw-muted); font-size: 12px; }

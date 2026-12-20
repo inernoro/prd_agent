@@ -173,7 +173,7 @@ export function DesignWorkspacePage() {
   const search = params.get('q') ?? '';
   const status = libraryStatus(params.get('status') ?? params.get('filter'));
   const frameworkId = params.get('framework');
-  const libraryFilter = viewParam === 'library' || viewParam === 'all' || Boolean((group || tag || status || search || team) && !params.has('tab') && !params.has('version'));
+  const libraryFilter = viewParam === 'library' || viewParam === 'all' || viewParam === 'folders' || Boolean((group || tag || status || search || team) && !params.has('tab') && !params.has('version'));
   const frameworkFilter = params.get('frameworkFilter') || (libraryFilter ? frameworkId : null) || '';
   const panels = useDesignPanelStatus(params, libraryFilter);
   const query = { search, group, tag, status, system, module, framework: frameworkFilter, view: viewParam, team };
@@ -191,7 +191,7 @@ export function DesignWorkspacePage() {
   const selectedVersion = Number(versionParam);
   // Never reuse a card projection in a full framework, brief, canvas or board.
   const libraryOnly = !draftId && !boardId && !frameworkId && !params.has('brief') && !params.has('full')
-    && params.get('mode') !== 'canvas' && (!viewParam || viewParam === 'library' || viewParam === 'all');
+    && params.get('mode') !== 'canvas' && (!viewParam || viewParam === 'library' || viewParam === 'all' || viewParam === 'folders');
   // The design endpoint resolves the selector and checks access. Start deep-link reads
   // alongside the picker while waiting for its project scope before rendering.
   const loadPath = !selector || (publicDemo && !option) ? null : draftId
