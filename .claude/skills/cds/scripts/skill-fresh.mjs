@@ -55,43 +55,52 @@ const updater = path.join(skillDir, 'cli', 'skill_update.py');
 // A trusted Agent may be using the current preflight outside the old checkout.
 // Never select another project from a list or infer a host from an API payload.
 // Use the same updater and the same lock, binding, recovery and opt-out checks.
-const host = process.env.CDS_HOST;
-const project = process.env.CDS_PROJECT_ID;
-const rootDir = tryGit(process.cwd(), 'rev-parse', '--show-toplevel');
-function boundWorkspace() {
-  if (!rootDir || !host || existsSync(path.join(rootDir, 'cds/src/routes/bootstrap.ts'))) return false;
-  // Keep using the existing managed package after recovery restores the
-  // original vendor CLI. Never fetch the host checkout's main on its behalf.
-  const roots = ['.cds/managed-skills', '.agents', '.claude'].map(dir => path.join(rootDir, dir, 'skills', 'cds'));
-  if (roots.includes(skillDir)) return false;
-  for (const dir of roots) {
-    const receipt = path.join(dir, 'cli', 'cds-skill-manifest.json');
-    if (!existsSync(receipt)) continue;
-    try {
-      if (realpathSync(receipt) !== receipt || !statSync(receipt).isFile()) return false;
-      const installed = JSON.parse(readFileSync(receipt, 'utf8'));
-      return (dir === roots[0] && installed.updateProtocol === 'cds-skill-update.v2')
-        || (/^0\.27\.2[45]$/.test(installed.version) && !installed.updateProtocol);
-    } catch { return false; }
-  }
-  return false;
+function workspaceRoot() {
+  const top = tryGit(process.cwd(), 'rev-parse', '--show-toplevel');
+  try { return top && realpathSync(top); } catch { return null; }
 }
-const bound = (process.argv.length === 3 && process.argv[2] === '--bound-project') || boundWorkspace();
+const rootDir = workspaceRoot();
+function workspaceJson(relative) {
+  if (!rootDir) return null;
+  const file = path.join(rootDir, relative);
+  try {
+    // Resolve the checkout itself once. Links below it remain untrusted.
+    if (realpathSync(file) !== file || !statSync(file).isFile()) return null;
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch { return null; }
+}
+function boundWorkspace() {
+  if (!rootDir || existsSync(path.join(rootDir, 'cds/src/routes/bootstrap.ts'))) return false;
+  const roots = ['.cds/managed-skills', '.agents', '.claude'];
+  if (roots.some(dir => path.join(rootDir, dir, 'skills', 'cds') === skillDir)) return false;
+  // Both hosts may exist at different versions. The updater validates the
+  // complete installation and binding again, including any managed tree.
+  return roots.some(dir => {
+    const installed = workspaceJson(path.join(dir, 'skills/cds/cli/cds-skill-manifest.json'));
+    return installed && ((dir === roots[0] && installed.updateProtocol === 'cds-skill-update.v2')
+      || (/^0\.27\.2[45]$/.test(installed.version) && !installed.updateProtocol));
+  });
+}
+const requested = process.argv.length === 3 && process.argv[2] === '--bound-project';
+// An ordinary read-only check must still check freshness of the loaded host.
+const bound = requested || (!process.env.CDSCLI_NO_AUTO_UPDATE && boundWorkspace());
+const args = ['-I', '-B', updater];
 if (bound) {
   if (process.env.CDSCLI_NO_AUTO_UPDATE) say(0, '已关闭自动更新。', { reason: 'disabled', fresh: false });
-  if (!host || !rootDir || !existsSync(updater)) {
+  // Resolve only metadata. The updater checks all saved bindings, Git origin,
+  // current instance and any explicit overrides before the anonymous request.
+  const host = process.env.CDS_HOST || workspaceJson('.cds/managed-skills/binding.json')?.host
+    || workspaceJson('.cds/credentials.json')?.host;
+  if (!rootDir || !existsSync(updater) || typeof host !== 'string'
+      || !/^(?:https?:\/\/)?[a-zA-Z0-9.:[\]-]+\/*$/.test(host)) {
     say(0, '未确认当前项目的原有绑定，保留原版。', { reason: 'unbound', fresh: false });
   }
+  args.push('--bootstrap', '--host', host);
+  if (process.env.CDS_PROJECT_ID) args.push('--project', process.env.CDS_PROJECT_ID);
 }
 if (!process.env.CDSCLI_NO_AUTO_UPDATE && existsSync(updater)) {
   let status, skillsRoot;
   try {
-    const args = ['-I', '-B', updater];
-    if (bound) {
-      args.push('--bootstrap', '--host', host);
-      // Without an explicit ID the helper requires its existing on-disk binding.
-      if (project) args.push('--project', project);
-    }
     const output = execFileSync(process.platform === 'win32' ? 'python' : 'python3',
       args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
     ({ status, skillsRoot } = JSON.parse(output));

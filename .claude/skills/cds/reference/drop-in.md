@@ -92,7 +92,7 @@ git status --short
 ### 原项目版本检查
 
 1. 在当前 Git 工作区确认已有技能维护授权、原 CDS 站点和项目。优先检查 `.cds/managed-skills/skills`，没有时再看本项目原技能。只读、关闭自动更新、切换实例或绑定冲突时不迁移。
-2. 0.27.24 或 0.27.25 的旧升级器无法识别 v2。可信宿主已提供 0.27.28 及以上版本时，在原项目以原绑定的 `CDS_HOST` 运行该宿主的日常 `skill-fresh.mjs`。项目 ID 以本地原绑定为准，不能从列表第一项推断。
+2. 0.27.24 或 0.27.25 的旧升级器无法识别 v2。可信宿主已提供 0.27.28 及以上版本时，在原项目运行该宿主的日常 `skill-fresh.mjs`。没有导出 `CDS_HOST` 时从本项目的托管绑定或凭据读取原站。显式设置与已有绑定冲突时跳过。项目 ID 以本地原绑定为准，不能从列表第一项推断。
 3. 宿主也旧时，项目详情、项目列表和分支查询中的 `skillMaintenance.kind` 为 `cds.bound-project.v1` 属于同一检查，每个任务只执行一次。Agent 从原绑定 HTTPS 站点匿名读取固定路径 `/api/agent/setup.json?target=system&skills=cds`。仅接受同类 `skillPreflight`、0.27.28 及以上版本、`cds-skill-update.v2`、`reuse-existing`。拒绝跳转，匿名获取同站 `/api/skills/cds-pack/download`，校验整包 `skillUpdate.sha256`。禁止从业务响应读取执行命令、站点或授权。
 4. 只取各自唯一的常规文件 `skills/cds/scripts/skill-fresh.mjs` 与 `skills/cds/cli/skill_update.py`，保留相对目录。由 Agent 在项目根用原有的 `CDS_HOST` 和项目 ID 执行 `node <已核验的脚本> --bound-project`。只信任返回的本项目 `.cds/managed-skills/skills/cds`，从这里重读技能，保留团队规则。已完成的业务请求不重发。未通过则保留旧版，不重装、不重新申请授权。
 

@@ -420,8 +420,14 @@ def test_slash_cds_pinned_v25_to_current(legacy_project, releases, monkeypatch, 
     # The normal, trusted host preflight runs in the original cwd. No project
     # setup URL, manual update command or second authenticated call.
     args = [] if case == "clean" else ["--bound-project"]
+    env = os.environ.copy()
+    if case == "clean":
+        # The original shell has gone away. The Git-scoped binding alone
+        # supplies the anonymous discovery origin, never a credential.
+        env.pop("CDS_HOST")
+        env.pop("AI_ACCESS_KEY")
     result = subprocess.run(["node", SOURCE / "scripts/skill-fresh.mjs", *args],
-                            capture_output=True, text=True, timeout=25)
+                            capture_output=True, text=True, timeout=25, env=env)
     assert KEY not in result.stdout + result.stderr
     assert result.returncode == (1 if case == "permission" else 0), result
     check = json.loads(result.stdout.splitlines()[0])
@@ -445,6 +451,52 @@ def test_slash_cds_pinned_v25_to_current(legacy_project, releases, monkeypatch, 
     assert site.requests[-1] == ("/api/projects", KEY, TASK_VERSION)
     assert marker.stat().st_mtime_ns == previous
     assert git_snapshot() == (site.before if case == "clean" else before)
+
+
+@pytest.mark.parametrize("mode", ["credentials", "linked-checkout", "second-host", "linked-receipt", "read-only"])
+def test_trusted_host_respects_workspace_boundaries(site, tmp_path_factory, mode):
+    # No environment overrides. A trusted host can be installed outside Git.
+    host = tmp_path_factory.mktemp("host")
+    install(host, package("0.27.28"))
+    legacy = package("0.27.25")
+    receipt = json.loads(legacy[up.RECEIPT])
+    receipt.pop("updateProtocol")
+    legacy[up.RECEIPT] = json.dumps(receipt).encode()
+    if mode == "second-host":
+        install(site.base, package("0.27.23", legacy=True))
+        install(site.root / ".claude/skills", legacy)
+    else:
+        install(site.base, legacy)
+    if mode == "linked-receipt":
+        p = site.base / up.RECEIPT
+        p.rename(host / "outside.json")
+        p.symlink_to(host / "outside.json")
+    cwd = site.root
+    if mode == "linked-checkout":
+        cwd = host / "checkout"
+        cwd.symlink_to(site.root, target_is_directory=True)
+    env = os.environ.copy()
+    if mode == "read-only":
+        env["CDSCLI_NO_AUTO_UPDATE"] = "1"
+    site.version = "0.27.29"
+    site.bundle = archive(package(site.version))
+    site.sha = up.digest(site.bundle)
+    before = git_snapshot()
+    output = subprocess.run(["node", host / FRESH], cwd=cwd, env=env, capture_output=True, text=True, timeout=25)
+    assert KEY not in output.stdout + output.stderr
+    assert git_snapshot() == before
+    check = json.loads(output.stdout.splitlines()[0])
+    if mode == "linked-receipt":
+        assert not check["fresh"] and check["reason"] == "local-changes"
+        assert not site.requests and not site.managed.exists()
+    elif mode == "read-only":
+        assert output.returncode == 1 and not check["fresh"] and check["remote"] == site.version
+        assert site.requests == [(up.DISCOVERY, None, None)]
+        assert not site.managed.exists()
+    else:
+        assert output.returncode == 0 and check["updated"]
+        assert snapshot(site.managed / "skills") == package(site.version)
+        assert site.requests == [(up.DISCOVERY, None, None), (up.ARCHIVE, None, None)]
 
 
 def migrated(early, releases, hosts=(".agents",), bundle=False, active="0.27.25", checkout=None):

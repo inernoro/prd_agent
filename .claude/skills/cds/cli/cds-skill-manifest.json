@@ -35,7 +35,7 @@
     "cds/reference/design-loop.md": "efa350e4f506bdf12a9968139e0bc53d74f9fc97ab65045a95647c705b31acc6",
     "cds/reference/design-record.md": "ad423670dacce1a91d98b2e5c8734af9338ff0ba53e1b68f4c25e121665b531d",
     "cds/reference/diagnose.md": "f947824668ce4c5c493b241ff293cae2bb572fa6b117949aea13c99316ef92c5",
-    "cds/reference/drop-in.md": "7404ad7cd17443dca100bd88e6cc6c2352e5a1f61a8c9266e47f44af17682659",
+    "cds/reference/drop-in.md": "b8f5fb7a545174b2eb383981452c9f7fec8df58411c48c7c1050ecd7021abed3",
     "cds/reference/instance-catalog.json": "ba7e9fe58f72fc6eddd2a016ee15ff4cf09d57b588e017d7e99be2f8272fbb92",
     "cds/reference/maintainer.md": "78a9c05148516b2401daad88765a1461e6c6d30edcdf4f5c70e035a96fe10edd",
     "cds/reference/menu-intents.json": "7b25adc2cfd7101f217b38fcd8a640cef6400d27ba47ef7ed27c18372a72199c",
@@ -66,7 +66,7 @@
     "cds/scripts/design/watch.mjs": "bf2498c100fbbaf5992474c1ee3044d5d78b4ae396d3cfdb1669dd0b31e1de68",
     "cds/scripts/design/watch.test.mjs": "5685cb2201359a2e5186e26ebf287f97865386da664dbd63209dcacc7fc002f8",
     "cds/scripts/refresh_manifest.py": "4559a6994d8ca585034ea1e29c1f52ad4b10a3cafa123e3ac41f34150a4fcb87",
-    "cds/scripts/skill-fresh.mjs": "38dce0ba95a359207267adc53608518defa920ddc0a04001c829f7d123657eab",
+    "cds/scripts/skill-fresh.mjs": "2e556d7b3a4019fff0be8dc58a48935fdbae577a0180232b07eaf8d0b9db1c33",
     "cds/tests/test_cdscli_acceptance_standard.py": "f9ee68a6c51dd8ff2ffd8f1ab093a84ce1978529fdcaef083acc77bf13fe6a3b",
     "cds/tests/test_cdscli_agent_identity.py": "706e9c146eab1fef080a79380cd8c03b2a5e0a90384ded4587754b77be293434",
     "cds/tests/test_cdscli_code_review.py": "9f4b73be9b267351d0588e96d61c90ebe0b9f5fb742739213d4633eee38b53dd",
@@ -105,7 +105,7 @@
     "cds/tests/test_round13_helpers.py": "7105aa82e137525a4cb68329d40b0e8e498419cd90b0bae4747c20c11f1ea13c",
     "cds/tests/test_scan_phase3.py": "b1d2138b3026731555579a224fc45fb1494db4d91f99845572bb7273a4b2e726",
     "cds/tests/test_scan_startup.py": "f04774bef285ec2803c310abb88882cca0c6161e8337b8b5752d0d74903c678c",
-    "cds/tests/test_skill_auto_update.py": "ea9d9a1d540296ad3bf7ae7a8f29e58a5a79aea6f2147fb328bbe1f4999ad2c9",
+    "cds/tests/test_skill_auto_update.py": "7df5bf2f659939cd4479d246784bea2a1ef3863b03b4759b4d31eec5389db68b",
     "cds/tests/test_topology_phase1.py": "d5dc3d154a87ded129d4e32efd27d4449d332efd1eda2923dd2851ddae221990",
     "cds/tests/test_verify_score.py": "5f71af819eba0d7c007501f51b170c3919962241f99de8526b438898c46b5666",
     "cds/tests/test_verify_selfheal.py": "c7ea5a0ac11a2d6bbf35fc435029475fc778b31fb4e844dcc2cdc714140c3acc",
@@ -123,5 +123,5 @@
   },
   "updatePolicy": "reuse-existing",
   "updateProtocol": "cds-skill-update.v2",
-  "generatedAt": "2026-12-20T15:02:49.316659+00:00"
+  "generatedAt": "2026-12-20T15:06:33.460164+00:00"
 }
