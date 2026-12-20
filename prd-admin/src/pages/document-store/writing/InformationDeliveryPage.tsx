@@ -125,9 +125,9 @@ export default function InformationDeliveryPage() {
     let active = true;
     let timer: number | undefined;
     setRecovering(true);
-    // The workspace check can take 24 seconds. Keep the original request locked during
+    // A 24-second workspace check may need one extra 8-second read. Keep the original request locked during
     // admission and distinguish a confirmed miss from a failed lookup.
-    const until = Date.now() + 30_000;
+    const until = Date.now() + 40_000;
     const resume = async () => {
       const result = await findInformationDeliveryRequest(pendingId, until - Date.now());
       if (!active) return;

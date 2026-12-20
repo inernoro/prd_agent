@@ -608,7 +608,7 @@ it('无权读取时终止加载，不再展示生成中和空预览', async () =
   expect(container.querySelector('[aria-label="文件预览"]')).toBeNull();
 });
 
-it('等待冷启动时刷新，持续回查原请求，直接进入迟到的已受理任务', async () => {
+it.each([18_000, 34_000])('等待冷启动时刷新，回查原请求并进入 %d 毫秒后才出现的任务', async (latency) => {
   vi.useFakeTimers();
   try {
     session.status = 'Queued';
@@ -616,17 +616,17 @@ it('等待冷启动时刷新，持续回查原请求，直接进入迟到的已�
     const key = 'map-information-delivery-admission:author:a';
     sessionStorage.setItem(key, requestId);
     const lookup = vi.mocked(findInformationDeliveryRequest);
-    const accepted = Date.now() + 18_000;
+    const accepted = Date.now() + latency;
     lookup.mockImplementation(async () => ({
       success: true, error: null, data: Date.now() < accepted ? null : { runId: 'original' },
     }));
     await act(async () => root.render(<MemoryRouter initialEntries={['/store/a']}>
       <Routes><Route path="/store/:storeId" element={<InformationDeliveryPage />} /></Routes>
     </MemoryRouter>));
-    await act(async () => vi.advanceTimersByTimeAsync(12_000).then(() => {}));
+    await act(async () => vi.advanceTimersByTimeAsync(latency - 2_000).then(() => {}));
     expect(container.textContent).toContain('正在恢复');
     expect(container.textContent).not.toContain('使用模板');
-    await act(async () => vi.advanceTimersByTimeAsync(10_000).then(() => {}));
+    await act(async () => vi.advanceTimersByTimeAsync(4_000).then(() => {}));
     expect(lookup).toHaveBeenLastCalledWith(requestId, expect.any(Number));
     expect(container.querySelector('a[href*="run=original"]')).not.toBeNull();
     expect(createDesignArtifactRun).not.toHaveBeenCalled();
@@ -648,7 +648,7 @@ it('持续断网无法确认接单时保留原编号，手动重查只恢复原�
     await act(async () => root.render(<MemoryRouter initialEntries={['/store/a']}>
       <Routes><Route path="/store/:storeId" element={<InformationDeliveryPage />} /></Routes>
     </MemoryRouter>));
-    await act(async () => vi.advanceTimersByTimeAsync(32_000).then(() => {}));
+    await act(async () => vi.advanceTimersByTimeAsync(42_000).then(() => {}));
     expect(container.textContent).not.toContain('使用模板');
     expect(sessionStorage.getItem(key)).toBe(requestId);
     lookup.mockResolvedValue({ success: true, error: null, data: { runId: 'original' } });

@@ -510,6 +510,7 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
 
     public async Task<DesignArtifactProviderProbeResult> ProbeAsync(string userId, CancellationToken ct)
     {
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
         using var timeout = new CancellationTokenSource(ProviderProbeTimeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
         var selection = await SelectCdsConnectionAsync(linked.Token);
@@ -522,11 +523,21 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
                 Enabled: false,
                 Reason: selection.Reason);
         }
-        return await ProbeConnectionAsync(userId, selection.Connection, linked.Token, recovering: false);
+        // A controller restart can use up one entire read while the workspace is being
+        // verified. Compensate once, measured from before connection selection. Never
+        // reset the caller's deadline or the separate recovery deadline.
+        return await ProbeConnectionAsync(userId, selection.Connection, linked.Token, recovering: false,
+            onReadTimeout: () =>
+            {
+                var remaining = ProviderProbeTimeout + ProviderReadTimeout
+                    - System.Diagnostics.Stopwatch.GetElapsedTime(started);
+                if (remaining > TimeSpan.Zero) timeout.CancelAfter(remaining);
+            });
     }
 
     private async Task<DesignArtifactProviderProbeResult> ProbeConnectionAsync(
-        string userId, InfraConnectionPublicView connection, CancellationToken ct, bool recovering)
+        string userId, InfraConnectionPublicView connection, CancellationToken ct, bool recovering,
+        Action? onReadTimeout = null)
     {
         // CDS verifies a cold workspace asynchronously. Poll only the selected connection,
         // never a cached approval, and retry only a read, never task creation or model dispatch.
@@ -563,6 +574,7 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
             catch (OperationCanceledException) when (read.IsCancellationRequested && !ct.IsCancellationRequested && !retriedTimeout)
             {
                 retriedTimeout = true;
+                onReadTimeout?.Invoke();
                 _logger.LogWarning("OpenDesign 就绪检查读取超时，复查同一工作区。此前待核验次数={PendingReads}", pendingReads);
             }
             await Task.Delay(delayMs, ct);

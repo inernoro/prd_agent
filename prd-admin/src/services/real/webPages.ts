@@ -1902,8 +1902,8 @@ export async function regenerateSiteAskQuestions(
 
 // ─── 帮我修改 / 版本 ───
 
-/** CDS 工作区冷启动允许 24 秒核验，另留 6 秒给请求往返，避免前端先中断。 */
-const RUNTIME_CAPABILITIES_TIMEOUT_MS = 30_000;
+/** 工作区核验 24 秒，首次读取超时最多补 8 秒，另留 8 秒给请求往返。 */
+const RUNTIME_CAPABILITIES_TIMEOUT_MS = 40_000;
 
 export interface InformationDeliveryTemplate {
   id: string;

@@ -455,6 +455,69 @@ public class DesignArtifactProviderCatalogTests
     }
 
     [Fact]
+    public async Task OpenDesignProbeKeepsVerificationTimeAfterOneInterruptedRead()
+    {
+        // 真实更新期间第 4 次目录读取超时，工作区在第 25 秒恢复。只允许复查同一连接。
+        var connection = BuildConnection();
+        var connections = new Mock<IInfraConnectionService>();
+        connections.Setup(s => s.ListAsync(It.IsAny<CancellationToken>())).ReturnsAsync([connection]);
+        var sessions = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var attempts = new List<int>();
+        sessions.Setup(s => s.ListRuntimeProvidersAsync("user-1", connection.Id, It.IsAny<CancellationToken>(), It.IsAny<int>()))
+            .Returns(async (string _, string _, CancellationToken token, int attempt) =>
+            {
+                attempts.Add(attempt);
+                if (attempt == 4) await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return new List<InfraAgentRuntimeProviderView> {
+                    clock.Elapsed < TimeSpan.FromSeconds(25) ? BuildPendingOpenDesignRuntime() : BuildOpenDesignRuntime(true)
+                };
+            });
+        var executor = new OpenDesignRemoteArtifactExecutor(connections.Object, sessions.Object,
+            new Mock<IDesignArtifactWorkspaceBroker>(MockBehavior.Strict).Object, BuildConfiguration(), NullLogger<OpenDesignRemoteArtifactExecutor>.Instance);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+
+        var result = await executor.ProbeAsync("user-1", limit.Token);
+
+        Assert.True(result.Enabled);
+        Assert.Equal(connection.Id, result.ConnectionId);
+        Assert.True(attempts.Count > 4);
+        Assert.Equal(Enumerable.Range(1, attempts.Count), attempts);
+        sessions.Verify(s => s.ListRuntimeProvidersAsync("user-1", connection.Id,
+            It.IsAny<CancellationToken>(), It.IsAny<int>()), Times.Exactly(attempts.Count));
+        sessions.VerifyNoOtherCalls();
+        connections.Verify(s => s.ListAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OpenDesignInterruptedReadCannotOverrideCancellationOrRetryASecondTimeout(bool cancelCaller)
+    {
+        var connection = BuildConnection();
+        var connections = new Mock<IInfraConnectionService>();
+        connections.Setup(s => s.ListAsync(It.IsAny<CancellationToken>())).ReturnsAsync([connection]);
+        using var caller = new CancellationTokenSource();
+        var sessions = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        sessions.Setup(s => s.ListRuntimeProvidersAsync("user-1", connection.Id, It.IsAny<CancellationToken>(), It.IsAny<int>()))
+            .Returns(async (string _, string _, CancellationToken token, int attempt) =>
+            {
+                if (attempt > 2) throw new InvalidOperationException("Unexpected third read");
+                if (attempt == 2 && cancelCaller) caller.Cancel();
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return new List<InfraAgentRuntimeProviderView> { BuildOpenDesignRuntime(true) };
+            });
+        var executor = new OpenDesignRemoteArtifactExecutor(connections.Object, sessions.Object,
+            new Mock<IDesignArtifactWorkspaceBroker>(MockBehavior.Strict).Object, BuildConfiguration(),
+            NullLogger<OpenDesignRemoteArtifactExecutor>.Instance);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => executor.ProbeAsync("user-1", caller.Token));
+
+        Assert.Equal(new[] { 1, 2 }, sessions.Invocations.Select(i => (int)i.Arguments[3]));
+        connections.Verify(s => s.ListAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public async Task OpenDesignProbeRechecksTheSameTargetAfterASlowVerificationRead()
     {
         var connection = BuildConnection();

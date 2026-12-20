@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { apiRequest } from '@/services/real/apiClient';
-import { createDesignArtifactRun, createHostedSiteRevisionPreviewAccess, findInformationDeliveryRequest, viewShare } from './webPages';
+import { createDesignArtifactRun, createHostedSiteRevisionPreviewAccess, findInformationDeliveryRequest, getDesignRuntimeCapabilities, viewShare } from './webPages';
 
 vi.mock('@/services/real/apiClient', () => ({
   apiRequest: vi.fn(),
@@ -11,6 +11,13 @@ const mockedApiRequest = vi.mocked(apiRequest);
 
 describe('delivery admission', () => {
   afterEach(() => { mockedApiRequest.mockReset(); });
+
+  it('allows the workspace check and one interrupted read to finish without resubmitting', async () => {
+    mockedApiRequest.mockResolvedValueOnce({ success: true, data: { runtimes: [] }, error: null });
+    await getDesignRuntimeCapabilities();
+    expect(mockedApiRequest).toHaveBeenCalledTimes(1);
+    expect(mockedApiRequest.mock.calls[0][1]?.timeoutMs).toBe(40_000);
+  });
 
   it('stops before creating a run if navigation interrupts the reference lookup', async () => {
     const controller = new AbortController();
