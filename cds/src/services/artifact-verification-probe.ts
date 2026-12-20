@@ -1,5 +1,5 @@
 import {
-  ARTIFACT_VERIFICATION_SIGNALS, ARTIFACT_VERIFICATION_SOURCE, ARTIFACT_VERIFICATION_STEPS, ARTIFACT_WAIT_REASONS,
+  ARTIFACT_VERIFICATION_SIGNALS, ARTIFACT_VERIFICATION_SOURCE, ARTIFACT_VERIFICATION_STEPS, ARTIFACT_WAIT_REASONS, readArtifactConflict,
   type ArtifactVerificationEventDetails, type ArtifactVerificationProbe, type ArtifactVerificationSignal, type ArtifactVerificationStep,
 } from '../shared/artifact-verification-metrics.js';
 import type { DeploymentRun } from '../types.js';
@@ -84,6 +84,7 @@ export class ArtifactVerificationAttempt {
       signals: [...new Set([...(probe?.signals ?? []), ...(this.local.signals ?? [])])],
       outcome, executionMs, elapsedSinceAcceptedMs: Math.max(0, Date.now() - Date.parse(run.startedAt)),
       reason: result?.reason && ARTIFACT_WAIT_REASONS.includes(result.reason) ? result.reason : undefined,
+      conflict: readArtifactConflict(result?.conflict),
     };
     const level = result?.reason === 'verification-unavailable' || result?.reason === 'access-denied' ? 'warn' : 'info';
     const profileId = result?.profileIds?.[0];

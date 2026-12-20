@@ -59,3 +59,52 @@ it('真实构建产物仅在脚本返回 400 时重试一次，保留正常懒�
     } finally { await browser.close(); }
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 }, 45_000);
+
+it('父页面从空 400 恢复后能打开共享状态的子页面，不再访问失败的地址', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-nested-import-'));
+  const vite = path.join(path.dirname(createRequire(path.resolve('web/package.json')).resolve('vite/package.json')), 'bin/vite.js');
+  try {
+    fs.mkdirSync(path.join(root, 'src/pages'), { recursive: true });
+    const write = (file: string, code: string) => fs.writeFileSync(path.join(root, file), code);
+    write('index.html', '<html><head><script type="module" src="/entry.js"></script></head><body></body></html>');
+    write('entry.js', 'window.loadList = () => import("./src/pages/BranchListPage");');
+    // A real stateful import used by both chunks. Rollup previously exported
+    // it from the route, making the drawer depend on the failed original URL.
+    write('src/store.js', 'export const state = { opened: 0 };');
+    write('src/pages/BranchListPage.tsx', [
+      'import { state } from "../store";',
+      'export const open = async () => { state.opened++; return (await import("../Drawer")).read(); };',
+    ].join('\n'));
+    write('src/Drawer.js', 'import { state } from "./store"; export const read = () => state.opened;');
+    const out = path.join(root, 'out');
+    execFileSync(process.execPath, [vite, 'build', root, '--config', path.resolve('web/vite.config.ts'),
+      '--outDir', out], { stdio: 'pipe', timeout: 20_000 });
+    const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
+      ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
+    try {
+      const page = await browser.newPage();
+      const scripts: string[] = [];
+      await page.route('**/*', route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== 'https://cds.test') return route.abort();
+        if (url.pathname.endsWith('.js')) scripts.push(url.pathname + url.search);
+        if (/^\/assets\/BranchListPage-.*\.js$/.test(url.pathname) && url.search !== '?cds-retry=1') {
+          return route.fulfill({ status: 400, body: '' });
+        }
+        const file = path.join(out, url.pathname === '/' ? 'index.html' : url.pathname);
+        return fs.existsSync(file) ? route.fulfill({ path: file }) : route.abort();
+      });
+      await page.goto('https://cds.test');
+      const list = await page.evaluateHandle(() => (window as unknown as {
+        loadList(): Promise<{ open(): Promise<number> }>;
+      }).loadList());
+      expect(scripts.some(p => p.includes('Drawer-'))).toBe(false);
+      expect(scripts.filter(p => p.endsWith('?cds-retry=1'))).toHaveLength(1);
+      const count = scripts.length;
+      expect(await list.evaluate(m => m.open())).toBe(1);
+      expect(await list.evaluate(m => m.open())).toBe(2);
+      expect(scripts.slice(count).filter(p => p.includes('/BranchListPage-'))).toEqual([]);
+      expect(scripts.filter(p => p.includes('Drawer-'))).toHaveLength(1);
+    } finally { await browser.close(); }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+}, 45_000);

@@ -364,14 +364,20 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
     } finally { lock.current = false; setBusy(null); }
   };
 
-  const canUndo = !!nextUndo && !saved;
-  const toggle = <button type="button" disabled={frozen} onClick={() => void begin()}
-    aria-label="微替换" title={canUndo ? '微替换，打开可撤回上次修改' : undefined}>
-    <Replace size={14} />微替换{canUndo && <span className="micro-undo-hint">可撤回</span>}
-  </button>;
   if (!open) {
-    const notice = saved && <EditNotice saved={saved} next={nextUndo} reveal={reveal} frozen={frozen} busy={!!busy} error={error}
-      undo={() => void write(true)} close={() => { setSaved(undefined); setError(''); onDismiss?.(); }} />;
+    const toggle = <>
+      <button type="button" disabled={frozen} onClick={() => void begin()} aria-label="微替换">
+        <Replace size={14} />微替换
+      </button>
+      {nextUndo && <button type="button" className="micro-undo" disabled={frozen} onClick={() => void write(true)}
+        title={'撤回 ' + describeChange(nextUndo.changes, false)}>
+        <Undo2 size={14}/>{busy ? '撤回中…' : saved?.undone ? '继续撤回' : '一键撤回'}</button>}
+    </>;
+    // 提示可以自动收起，撤回入口跟随版本栈留在输入框旁。无提问工具栏时保留原地撤回。
+    const notice = saved ? <EditNotice saved={saved} next={children ? undefined : nextUndo} reveal={reveal}
+      frozen={frozen} busy={!!busy} error={error} undo={() => void write(true)}
+      close={() => { setSaved(undefined); setError(''); onDismiss?.(); }} />
+      : error && <div className="micro-result"><div role="alert">{error}</div></div>;
     return children ? children(toggle, notice) : notice;
   }
   const needle = search.trim().toLowerCase();

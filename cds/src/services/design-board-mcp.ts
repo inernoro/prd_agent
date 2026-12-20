@@ -43,11 +43,12 @@ export const DESIGN_BOARD_MCP_TOOLS = [
   },
   {
     name: 'cds_board_get',
-    description: '按画板编号直达读取指定自由画板（BRD-XXXX）的完整空间坐标、方案说明便签、流程连线、投票评论与全部 HTML 画框。',
+    description: '按画板编号直达读取指定自由画板（BRD-XXXX）的完整空间坐标、方案说明便签、流程连线、投票评论、已标记版本与全部 HTML 画框；可传 version 读取特定历史版本快照。',
     inputSchema: {
       type: 'object',
       properties: {
         boardId: { type: 'string', description: '画板编号，如 BRD-9F2A' },
+        version: { type: 'integer', minimum: 1, description: '可选：读取已标记的指定版本号（如 1 表示 V1）' },
       },
       required: ['boardId'],
       additionalProperties: false,
@@ -56,13 +57,18 @@ export const DESIGN_BOARD_MCP_TOOLS = [
   {
     name: 'cds_board_create',
     description:
-      '创建一张新的 2D 自由探索画板（免申请 design-publish 权限；默认 visibility="personal" 归属个人工作区、不干扰团队共享主页，后续可一键共享到团队；MCP 调用默认创建 0 占位画框的纯净画板）。',
+      '创建一张新的 2D 自由探索画板（免申请 design-publish 权限；默认 visibility="personal" 归属个人工作区、不干扰团队共享主页，默认双排矩阵排布；严禁智能体擅自制造未登记的 group 文件夹）。',
     inputSchema: {
       type: 'object',
       properties: {
         title: { type: 'string', description: '画板标题' },
-        group: { type: 'string', description: '可选所属文件夹名称' },
+        group: { type: 'string', description: '可选：仅限填入项目中已存在的文件夹名称；未明确指定时请留空归入根目录' },
         defaultLayout: { type: 'string', enum: ['row', 'grid', 'freeform'] },
+        tagVersion: {
+          oneOf: [{ type: 'boolean' }, { type: 'string' }],
+          description: '可选：创建完成时同步标记初始版本（true 或自定义版本标题，如 "V1 初稿"）',
+        },
+        versionNote: { type: 'string', description: '可选：初始版本备注说明' },
         visibility: {
           type: 'string',
           enum: ['personal', 'team'],
@@ -131,6 +137,12 @@ export const DESIGN_BOARD_MCP_TOOLS = [
       properties: {
         boardId: { type: 'string', description: '目标画板编号，如 BRD-9F2A' },
         expectedRevision: { type: 'integer', minimum: 1, description: '修改已有画框时填写开始编辑时的 revision' },
+        baseVersion: { type: 'integer', minimum: 1, description: '可选：基于已标记的某个画板版本号（如 1 表示 V1）校验并提交改动' },
+        tagVersion: {
+          oneOf: [{ type: 'boolean' }, { type: 'string' }],
+          description: '可选：本次画框提交后同步将画板标记为一个新版本（true 或自定义版本标题）',
+        },
+        versionNote: { type: 'string', description: '可选：新标记版本的说明' },
         requestId: { type: 'string', description: '请求编号，网络重试时沿用' },
         code: { type: 'string', description: '画框短代号，如 1a、1b、方案A' },
         title: { type: 'string', description: '画框标题' },
@@ -193,6 +205,51 @@ export const DESIGN_BOARD_MCP_TOOLS = [
         },
       },
       required: ['boardId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'cds_board_list_versions',
+    description: '列出指定自由画板已标记的全部里程碑版本（V1、V2...），便于查看历史快照、按版本续改或回滚。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        boardId: { type: 'string', description: '画板编号，如 BRD-9F2A' },
+      },
+      required: ['boardId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'cds_board_tag_version',
+    description: '将指定自由画板当前状态标记为一个可回滚的里程碑版本（如 V1、V2）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        boardId: { type: 'string', description: '画板编号，如 BRD-9F2A' },
+        label: { type: 'string', description: '可选：版本名称（不填默认 V1、V2...）' },
+        note: { type: 'string', description: '可选：本版改动摘要或回滚锚点说明' },
+        expectedRevision: { type: 'integer', minimum: 1, description: '可选：乐观锁修订号' },
+      },
+      required: ['boardId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'cds_board_rollback_version',
+    description: '将自由画板一键回滚恢复到指定历史版本快照（保留版本记录，回滚后仍可再次前进或回退）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        boardId: { type: 'string', description: '画板编号，如 BRD-9F2A' },
+        version: { type: 'integer', minimum: 1, description: '目标版本号，如 1 表示回滚到 V1' },
+        tagVersion: {
+          oneOf: [{ type: 'boolean' }, { type: 'string' }],
+          description: '可选：回滚后是否同时打一个新版本标记',
+        },
+        note: { type: 'string', description: '可选：回滚原因说明' },
+      },
+      required: ['boardId', 'version'],
       additionalProperties: false,
     },
   },
@@ -452,8 +509,47 @@ async function executeBoardMcpTool(
   }
 
   if (toolName === 'cds_board_get') {
-    const board = await boardService.get(projectId, actor, args.boardId);
+    const board = await boardService.get(projectId, actor, args.boardId, undefined, args.version);
     return JSON.stringify(board, null, 2);
+  }
+
+  if (toolName === 'cds_board_list_versions') {
+    const listed = await boardService.listVersions(projectId, actor, args.boardId);
+    return JSON.stringify(listed, null, 2);
+  }
+
+  if (toolName === 'cds_board_tag_version') {
+    const tagged = await boardService.createVersion(projectId, actor, args.boardId, {
+      label: args.label,
+      note: args.note,
+      expectedRevision: args.expectedRevision,
+    });
+    return JSON.stringify(
+      {
+        boardId: tagged.board.id,
+        revision: tagged.board.revision ?? 1,
+        version: tagged.version,
+      },
+      null,
+      2,
+    );
+  }
+
+  if (toolName === 'cds_board_rollback_version') {
+    const rolled = await boardService.rollbackVersion(projectId, actor, args.boardId, args.version, {
+      tagVersion: args.tagVersion,
+      note: args.note,
+    });
+    return JSON.stringify(
+      {
+        boardId: rolled.board.id,
+        revision: rolled.board.revision ?? 1,
+        rolledBackTo: rolled.rolledBackTo,
+        frameCount: rolled.board.frames.length,
+      },
+      null,
+      2,
+    );
   }
 
   if (toolName === 'cds_board_create') {
@@ -472,6 +568,7 @@ async function executeBoardMcpTool(
         frameCount: created.board.frames.length,
         noteCount: created.board.notes?.length ?? 0,
         edgeCount: created.board.edges?.length ?? 0,
+        latestVersion: created.board.versions?.at(-1)?.version ?? null,
         url: `/design?project=${encodeURIComponent(projectId)}&board=${encodeURIComponent(created.board.id)}`,
       },
       null,
@@ -491,6 +588,7 @@ async function executeBoardMcpTool(
         frameCount: upserted.board.frames.length,
         noteCount: upserted.board.notes?.length ?? 0,
         edgeCount: upserted.board.edges?.length ?? 0,
+        latestVersion: upserted.board.versions?.at(-1)?.version ?? null,
       },
       null,
       2,

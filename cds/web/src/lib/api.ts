@@ -43,6 +43,8 @@ export interface ApiOptions {
   body?: unknown;
   signal?: AbortSignal;
   headers?: Record<string, string>;
+  /** Headers of the response actually returned, including a successful retry. */
+  onSuccessHeaders?: (headers: Headers) => void;
 }
 
 export function apiUrl(path: string, hostname = currentHostname()): string {
@@ -95,7 +97,7 @@ function looksTransient(res: Response, parsed: unknown, requestId?: string): boo
 // 只重读列表的只读快照。不能扩大到 live、fresh 或隐式触发远端同步的 GET。
 function isListSnapshot(path: string): boolean {
   return path === '/api/projects?view=cards'
-    || /^\/api\/projects\/[a-zA-Z0-9_-]+\?view=branch-list$/.test(path)
+    || /^\/api\/projects\/[a-zA-Z0-9_-]+\?view=branch-list(?:&projection=header)?$/.test(path)
     || /^\/api\/branches\?project=[a-zA-Z0-9_-]+&view=cards&live=false&fresh=0$/.test(path);
 }
 
@@ -109,8 +111,12 @@ export async function apiRequest<T = unknown>(
   const init: RequestInit = buildRequestInit(method, body, signal, headers);
   const allowRetry = options.retryTransient ?? (method === 'GET');
 
+  const success = ({ res, parsed }: Awaited<ReturnType<typeof fetchAndParse>>): T => {
+    options.onSuccessHeaders?.(res.headers);
+    return parsed as T;
+  };
   let result = await fetchAndParse(url, init);
-  if (result.res.ok) return result.parsed as T;
+  if (result.res.ok) return success(result);
 
   // ── transient 自动静默重试 ──
   // 网关可能附带一段非空文本。首屏没有可用快照时，沿用一次同地址重试的预算。
@@ -127,7 +133,7 @@ export async function apiRequest<T = unknown>(
     signal?.throwIfAborted();
     // 重试可能明确返回拒绝、诊断或请求号。后续判断与展示都以最终响应为准。
     result = await fetchAndParse(url, init);
-    if (result.res.ok) return result.parsed as T;
+    if (result.res.ok) return success(result);
   }
 
   const retryUrl = alternateApiUrl(rawUrl, url);
@@ -141,7 +147,7 @@ export async function apiRequest<T = unknown>(
 
   if (shouldRetryAlternate && retryUrl) {
     const retry = await fetchAndParse(retryUrl, init);
-    if (retry.res.ok) return retry.parsed as T;
+    if (retry.res.ok) return success(retry);
     throwApiError(method, retryUrl, retry.res, retry.parsed, retry.requestId);
   }
 
@@ -186,9 +192,11 @@ function buildRequestInit(
 
 async function fetchAndParse(
   url: string,
-  init: RequestInit
+  init: RequestInit,
+  headersReceived?: () => void,
 ): Promise<{ res: Response; parsed: unknown; requestId?: string }> {
   const res = await fetch(url, init);
+  headersReceived?.();
   const text = await res.text();
   let parsed: unknown = text;
   if (text) {
@@ -201,6 +209,55 @@ async function fetchAndParse(
   if (isConfirmedChange(init.method ?? 'GET', res.status, parsed)) acknowledgeChange();
   const requestId = res.headers.get('x-cds-request-id') || undefined;
   return { res, parsed, requestId };
+}
+
+/** One foreground retry at most. Both attempts share the drawer's 15 s deadline.
+ * Any response headers stop the short timer, even when a body arrives late. */
+export async function readActivitySnapshot<T>(path: string, signal: AbortSignal,
+  onRetry?: (reason: 'timeout' | 'gateway') => void): Promise<T> {
+  if (!/^\/api\/branches\/[^/?#]+\/activity-logs\?limit=100$/.test(path)) throw new Error('无效的活动日志地址');
+  signal.throwIfAborted();
+  const once = () => apiRequest<T>(path, { signal, retryTransient: false });
+  if (!onRetry) return once();
+  const first = new AbortController();
+  const cancel = () => first.abort();
+  signal.addEventListener('abort', cancel, { once: true });
+  let deadline = false;
+  // Allow several times the measured upper end of successful reads before giving up the connection.
+  const timer = window.setTimeout(() => { deadline = true; first.abort(); }, 2500);
+  const url = apiUrl(path);
+  try {
+    const { res, parsed, requestId } = await fetchAndParse(url, buildRequestInit('GET', undefined, first.signal, undefined),
+      () => window.clearTimeout(timer));
+    if (res.ok) return parsed as T;
+    if (res.headers.has('retry-after') || !looksTransient(res, parsed, requestId)) {
+      throwApiError('GET', url, res, parsed, requestId);
+    }
+  } catch (error) {
+    if (!deadline || error instanceof ApiError) throw error;
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    window.clearTimeout(timer);
+  }
+  signal.throwIfAborted();
+  if (!deadline) await new Promise(resolve => window.setTimeout(resolve, 500));
+  while (document.hidden) {
+    // An abort also resolves the wait. Never register again on an aborted signal.
+    signal.throwIfAborted();
+    await new Promise<void>(resolve => {
+      const resume = () => {
+        if (document.hidden && !signal.aborted) return;
+        signal.removeEventListener('abort', resume);
+        document.removeEventListener('visibilitychange', resume);
+        resolve();
+      };
+      document.addEventListener('visibilitychange', resume);
+      signal.addEventListener('abort', resume, { once: true });
+    });
+  }
+  signal.throwIfAborted();
+  onRetry(deadline ? 'timeout' : 'gateway');
+  return once();
 }
 
 function hasNoReadableError(parsed: unknown): boolean {

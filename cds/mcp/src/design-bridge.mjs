@@ -38,8 +38,8 @@ const intakeResult = z.object({
   frameworks: z.array(z.object({ id, title: z.string(), latestVersion: positiveVersion, adoptedVersion: version })).optional(),
   designs: z.array(z.object({ designId: id, designKey: designKey.optional(), latestVersion: positiveVersion,
     sourceCommit, sourcePaths: z.array(z.string()), canRevise: z.boolean(), scope: scope.optional() })),
-  systems: z.array(z.object({ id: scopeId, name: z.string(), framework: id.optional(),
-    modules: z.array(z.object({ id: scopeId, name: z.string(), framework: id.optional(), note: z.string().optional() })) })).optional(),
+  systems: z.array(z.object({ id: scopeId, name: z.string(), framework: id.nullish(),
+    modules: z.array(z.object({ id: scopeId, name: z.string(), framework: id.nullish(), note: z.string().optional() })) })).optional(),
   requirements: z.array(z.object({ designKey, planId: id, planVersion: positiveVersion, proposalId: id,
     title: z.string().min(1), requirements: z.string().min(1), sharedAt: z.string(), scope: scope.optional() })).optional(),
 });
@@ -71,6 +71,8 @@ const observation = { expected: z.string().trim().min(1).max(800), actual: z.str
 const schemas = {
   [readTool]: z.discriminatedUnion('view', [
     z.object({ view: z.literal('intake') }).strict(),
+    z.object({ view: z.literal('control'), id }).strict(),
+    z.object({ view: z.literal('archive'), id, version: positiveVersion, screenId: id.optional() }).strict(),
     z.object({ view: z.literal('designs') }).strict(),
     z.object({ view: z.literal('frameworks') }).strict(),
     z.object({ view: z.literal('design'), id, version }).strict(),
@@ -195,11 +197,11 @@ const schemas = {
   }),
 };
 const descriptions = {
-  [readTool]: '用 intake 读取系统、模块、框架和已交给设计的原始需求、稿件标识、当前版本和权限。固定稿件或框架后，用 delivery 读交付资料、file 分段读原文、feedback 查处理记录。用 diff 固定两个版号查询 CDS 计算的画面、验收与文件净变化，调换顺序可查回退。稿件发布前可用 brief.reply 在当前需求下澄清。用 handoff 读取固定版本的交接检查。用 run 回读指定或最新验收运行。',
+  [readTool]: '用 intake 读取当前角色、权限、系统、模块、框架、已交给设计的原始需求、稿件标识和当前版本。用 control 和稿件 id 只读核对本人身份、实际持有人、目标、部署和下一步。用 archive 固定稿件 id 和 version 读取设计延续档案，指定 screenId 核对同页取舍、原反馈和证据。固定稿件或框架后，用 delivery 读交付资料、file 分段读原文、feedback 查处理记录。用 diff 固定两个版号查询 CDS 计算的画面、验收与文件净变化，调换顺序可查回退。稿件发布前可用 brief.reply 在当前需求下澄清。用 handoff 读取固定版本的交接检查。用 run 回读指定或最新验收运行。',
   [feedbackTool]: '稿件发布前用 brief.claim 认领需求，brief.reply 在原需求下澄清，brief.release 交回未出稿需求。在原稿登记实施反馈并回复。同页改动在原反馈用 coedit 引用各方原话和本屏附图，不代替签收。可以用 feedback.attach 提交当前工作区的私有 PNG。原反馈者或项目管理者核对处理结果。重试沿用 requestId。',
   [acceptanceTool]: '用 handoff.check 检查固定版原型。接入清单允许 implementation 时，implementation.start 开始实施，明确改版用 implementation.switch 并传入当前轮次的 expectedUpgradeId，单独结束用 implementation.cancel。design.freeze 和 design.unfreeze 管理实施基线，implementation.bind 登记该版实际页面。验收先回读运行和提交。程序证据稿件用 acceptance.capture 同条件取证，稿件作者用 acceptance.recheck 独立重跑。旧稿沿用 visual、flow、smoke 和 regress 回填。coverage 关联维度风险与验收项，known.create 登记历史易错。重试沿用 requestId。',
   [publishTool]: '先查询 intake。新稿或新模块用 intent=create、独立的 module/draft 标识和 Git 目录。同稿用 intent=revise、原 designId 和读到的 expectedVersion。续版权限或基线不清楚时先澄清。本地稿件用 sourceMode=private 进入项目私有归档。已获授权且已同步的稿件可以核验项目 Git。重试沿用 requestId 和相同内容。',
-  [frameworkPublishTool]: '用当前项目的设计发布授权提交框架材料。先读 intake。同一框架沿用 frameworkId，首发 expectedVersion 为 0，续版填写 latestVersion。回执可回读固定版。新版本可预览与试用，项目采用版本由成员在框架页切换。重试沿用 requestId。',
+  [frameworkPublishTool]: '先读 intake，沿用 frameworkId，首发 expectedVersion 为 0，续版填 latestVersion。note 说明相对 adoptedVersion 的变化。回读材料和目标系统的 framework，首次采用且系统未绑定时随 adoptionUrl 询问是否一起设为系统默认，说明新旧稿影响。只确认采用不改绑定。成员确认后分别核对 adoptedVersion、系统默认和模块设置。重试沿用 requestId。',
 };
 const tools = Object.entries(schemas).map(([name, schema]) => ({
   name, description: descriptions[name], inputSchema: { ...z.toJSONSchema(schema), type: 'object' },
@@ -210,8 +212,9 @@ export function createDesignBridge(credentials, options = {}) {
   const client = createProjectApiClient(credentials, options);
   const projectId = credentials.projectId;
   const path = `/api/projects/${encodeURIComponent(projectId)}/design`;
-  async function workspace(query) {
-    const result = await client.request('GET', query ? `${path}?${query}` : path);
+  async function workspace(query = new URLSearchParams({ view: 'summary' })) {
+    // 发现工具、读取框架、核对权限只用摘要。不下载全项目历版稿件和验收证据。
+    const result = await client.request('GET', `${path}?${query}`);
     if (result.projectId !== projectId || typeof result.permissions?.write !== 'boolean'
       || !Array.isArray(result.frameworks) || !Array.isArray(result.designs)
       || [...result.frameworks, ...result.designs].some(row => row?.projectId !== projectId || !Array.isArray(row.versions))) {
@@ -249,6 +252,31 @@ export function createDesignBridge(credentials, options = {}) {
       const args = parsed.data;
       if (name === readTool) {
         if (args.view === 'intake') return intake();
+        if (args.view === 'archive') {
+          const query = new URLSearchParams({ view: 'archive', designId: args.id, version: String(args.version) });
+          if (args.screenId) query.set('screenId', args.screenId);
+          const result = await client.request('GET', path + '?' + query);
+          if (result?.projectId !== projectId || result.designId !== args.id || result.version !== args.version
+            || result.readOnly !== true || !Array.isArray(result.screens)
+            || (args.screenId && result.screen?.id !== args.screenId)) throw new Error('设计延续档案与指定稿件、版本或画面不一致');
+          return result;
+        }
+        if (args.view === 'control') {
+          const result = await client.request('GET', path + '?' + new URLSearchParams({ view: 'control', designId: args.id }));
+          const row = result?.items?.[0];
+          const turn = result?.continuation;
+          if (result?.projectId !== projectId || !Array.isArray(result.items) || result.items.length !== 1
+            || row?.designId !== args.id || turn?.designId !== args.id
+            || !positiveVersion.safeParse(row.version).success || turn.latestVersion !== row.version
+            || !result.actorId || turn.actor?.id !== result.actorId || turn.controlId !== row.control?.id
+            || turn.holder?.id !== row.control?.holder?.id || turn.feedbackId !== row.control?.feedbackId
+            || (turn.action === 'receive' && (!turn.controlId || row.state !== 'waiting' ||
+              turn.holder?.id !== result.actorId || turn.holder.kind !== turn.actor.kind))) {
+            throw new Error('请重新核对项目、当前工作区身份与稿件交接记录');
+          }
+          // 只返回这一稿的接手信息，省去项目活动和其他智能体列表。
+          return { projectId, controlState: row.state, stateText: row.text, continuation: turn, readOnly: true };
+        }
         if (args.view === 'ways') {
           const data = await workspace(new URLSearchParams({ view: 'summary' }));
           return { projectId, ways: data.ways ?? [], judgeTypes: data.judgeTypes ?? [] };
@@ -267,21 +295,47 @@ export function createDesignBridge(credentials, options = {}) {
           }
           return result;
         }
-        const readVersion = ['design', 'delivery', 'file', 'handoff'].includes(args.view);
+        if (args.view === 'designs') {
+          // 项目摘要每稿只有最新版。接入清单保留完整的版本编号和实施目标。
+          const { designs } = await intake();
+          const items = [];
+          for (const draft of designs) {
+            let history = draft.versionHistory;
+            if (!history) {
+              const detail = await workspace(new URLSearchParams({ designId: draft.designId }));
+              history = detail.designs.find(row => row.id === draft.designId)?.versions;
+            }
+            if (!Array.isArray(history) || history.at(-1)?.version !== draft.latestVersion) {
+              throw new Error('稿件版本与接入清单不符，请重新读取');
+            }
+            items.push({ id: draft.designId, latest: draft.latestVersion, title: draft.title ?? history.at(-1).title,
+              versions: history.map(row => row.version), ...implementationState({ ...draft, frozen: draft.baselineVersion }) });
+          }
+          return { projectId, items };
+        }
+        const readVersion = ['design', 'delivery', 'file', 'handoff', 'feedback', 'run'].includes(args.view);
         const query = readVersion ? new URLSearchParams({ designId: args.id,
           ...(args.version === undefined ? {} : { version: args.version }) }) : undefined;
         const data = await workspace(query);
         const isFramework = args.view === 'framework' || args.view === 'frameworks';
         const items = isFramework ? data.frameworks : data.designs;
-        if (args.view === 'designs' || args.view === 'frameworks') {
+        if (args.view === 'frameworks') {
           return { projectId, items: items.map(item => ({ id: item.id, latest: item.versions.at(-1)?.version,
-            title: item.versions.at(-1)?.title, versions: item.versions.map(row => row.version),
-            ...(isFramework ? {} : implementationState(item)) })) };
+            title: item.versions.at(-1)?.title, versions: item.versions.map(row => row.version) })) };
         }
         const item = items.find(row => row.id === args.id);
         if (args.view === 'run') {
-          const run = args.runId ? item?.runs?.find(row => row.id === args.runId) : item?.runs?.at(-1);
+          let run = args.runId ? item?.runs?.find(row => row.id === args.runId) : item?.runs?.at(-1);
           if (!run) throw new Error('当前稿件没有对应验收运行；请核对稿件及运行编号');
+          // 指定稿件时仅展开当前版本。旧轮摘要没有实测内容，按原轮的版本再取一次。
+          if (run.version !== item.versions.at(-1)?.version) {
+            const detail = await workspace(new URLSearchParams({ designId: args.id, version: run.version }));
+            const expanded = detail.designs.find(row => row.id === args.id)?.runs?.find(row => row.id === run.id);
+            if (!expanded || expanded.version !== run.version || expanded.commit !== run.commit || expanded.upgradeId !== run.upgradeId) {
+              throw new Error('历史验收运行与原版本或提交不符，请重新读取');
+            }
+            run = expanded;
+          }
           if (!args.task || !run.taskId) return { projectId, id: item.id, run };
           const taskId = id.parse(run.taskId);
           const { task } = await client.request('GET', '/api/acceptance/tasks/' + encodeURIComponent(taskId));
@@ -433,7 +487,9 @@ export function createDesignBridge(credentials, options = {}) {
           || receipt.result.frameworkId !== args.frameworkId || receipt.result.version !== args.expectedVersion + 1) {
           throw new Error('CDS 框架发布回执与当前项目、框架或版本不符');
         }
-        return receipt;
+        const query = new URLSearchParams({ project: projectId, framework: args.frameworkId,
+          version: String(receipt.result.version), tab: 'adoption' });
+        return { ...receipt, adoptionUrl: `${credentials.host}/design?${query}` };
       }
       const { zipPath, ...fields } = args;
       const data = fields.intent ? await intake() : await workspace();

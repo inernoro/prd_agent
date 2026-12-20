@@ -1,6 +1,6 @@
 ---
 name: cds-design
-description: "用于 /cds-design、个人画板、交互 Demo、前端方案探索、CDS 私有设计稿、同稿续版和框架发布。优先用个人自由画板 BRD-* 做探索，锁定实施与验收基线时使用需 design-publish 权限的 DSN-*。只收稿件链接时先只读核实，实施交给 cds-build。"
+description: "用于 /cds-design、个人画板、交互 Demo、前端方案探索、CDS 私有设计稿、同稿续版、框架发布、首次采用与系统默认绑定。优先用个人自由画板 BRD-* 做探索，锁定实施与验收基线时使用需 design-publish 权限的 DSN-*。只收稿件链接时先只读核实，实施交给 cds-build。"
 ---
 
 # CDS 设计（`/cds-design`）
@@ -9,20 +9,25 @@ description: "用于 /cds-design、个人画板、交互 Demo、前端方案探�
 
 只收到 CDS 的 `/design?project=…&design=DSN-…` 稿件链接时，从仓库根目录运行 `node <技能根>/cds/scripts/design/resume.mjs '<完整稿件链接>'`。先读服务端的角色、目标、最近反馈与证据，说明下一步由谁做。链接本身只授权读取。读不到就报告缺口，历史文件不能当成当前交接。
 
+接入自检和清单的 `actor.kind` 标明身份，`permissions` 说明可用能力。同项目可共享发布权限。接手前用 `design control <稿件编号>` 或 MCP `cds_design_read` 的 `control` 视图核对本次指派。角色不符时沿用原授权，只读核对原反馈和下一步。
+
 涉及设计记录的提议、交图、复验和接手时，先查 [结构化记录](../cds/reference/design-record.md)。沿用同一工作区身份，用 `design records` 核对服务端回执，按当前角色提交事实。对可验收的提议或回复用 itemIds 指定本目标下实际涉及的检查项，按话题回读 trace 中的责任角色和结果。已有讨论由设计方用 source 引用原话，未关联时不推断已纳入。
 
 
 > `/cds` 是范围技能：按 CDS 左侧菜单把一句话分到各个技能。设计相关的话都交到这里，本技能就是设计流程本身，不再跳转。
 > 详细规则在核心技能的 `cds/reference/design-loop.md`（设计闭环）和 `cds/reference/design-intake.md`（接入与出稿）。两个技能装在同一个技能目录下。
 
+### 接续已有设计
+单链接回执会附[设计延续档案](../cds/reference/design-intake.md#设计延续档案)。先说明自己是谁、当前由谁处理、查看哪一版和接下来做什么。按画面读原规则、框架、实现方交付和同页决策。保留同事刚更新的可用交互和已选方案，已否决或存在缺陷的样式不可当作模板。遇到待合并意见，先在原讨论核对同一区域的来源、原因和保留范围，再在原稿续版。交付时写明保留、修改、放弃的内容和理由，附同条件前后证据，留给下一位设计者。链接没有授权写入。
+
 ## 零、先选对轨道：自由画板优先（免申权 · 个人空间） vs 正式设计稿（需申权 · 客观验收）
 
 | 轨道 | 适用场景 | 权限要求 | 归属与防打扰规则 | 交付方式 |
 | --- | --- | --- | --- | --- |
-| **自由画板（`画板` / `BRD-*`，类 FigJam，前端与 Demo 默认首选）** | 凡与 **Demo 演示、前端新页面/组件探索、多方案对比（如基准 + 2–4 个方向）、视觉样张预演** 有关的任务（**即使用户完全没提「画板」二字**），**一律优先做自由画板** | **免申请 `design-publish` 权限** —— 任何已登录项目成员或持常规项目级凭据（`cdsp_`）的智能体均可直接通过 `cdscli design board` 或 MCP `/api/projects/<项目 ID>/design/boards-mcp` 创建和更新自有画板 | **默认属于个人（`visibility: "personal"`）** —— 仅归属人自己的「我的个人画板」可见，**绝不混入团队共享《设计》主页的「最近更新」或他人列表，不干扰任何同事**；发直达链接（`/design?project=<项目>&board=BRD-XXXX` 或免登录 `/b/<token>`）给他人即可只读预览、投票简评或一键「复制为我的画板」；需要团队协同时再一键「共享到团队」（`visibility: "team"`，预留 `teamId` 多团队隔离） | CLI：`cdscli design board frameworks` → `template --framework <FW-ID> --out ...` → `validate --file ... --strict` → `create --empty` + `put-frame`（或导入导出 `.html` / `.dc.html` / `.zip` / `canvas` / `tokens` / `png` / `pdf`）；MCP：`cds_framework_list` → `cds_framework_get_template` → `cds_framework_validate` → `cds_board_create` / `cds_board_put_frame` |
+| **自由画板（`画板` / `BRD-*`，类 FigJam，前端与 Demo 默认首选）** | 凡与 **Demo 演示、前端新页面/组件探索、多方案对比（如基准 + 2–4 个方向）、视觉样张预演** 有关的任务（**即使用户完全没提「画板」二字**），**一律优先做自由画板** | **免申请 `design-publish` 权限** —— 任何已登录项目成员或持常规项目级凭据（`cdsp_`）的智能体均可直接通过 `cdscli design board` 或 MCP `/api/projects/<项目 ID>/design/boards-mcp` 创建和更新自有画板 | **默认属于个人（`visibility: "personal"`，各账号如 `admin` 与 `inernoro` 严格隔离）** —— 仅归属人自己的「我的个人空间」可见，**绝不混入团队空间或他人列表，且严禁智能体擅自新增 `group` 文件夹**（未指定已有文件夹时一律留空归入外层根目录）；用户可在页面上自由将画板移入指定团队（`visibility: "team"` + `teamId`）或拖拽整理文件夹 | CLI：`cdscli design board frameworks` → `template --framework <FW-ID> --out ...` → `validate --file ... --strict` → `create --layout grid --empty` + `put-frame --tag-version`（支持 `versions` / `tag-version` / `rollback`、`put-frame --base-version <N>` 按版本提交，以及本地 `.html` / `.dc.html` / `.zip` 与 MAP 网页托管直通导入）；MCP：`cds_framework_list` → `cds_framework_get_template` → `cds_framework_validate` → `cds_board_create` / `cds_board_put_frame` / `cds_board_tag_version` / `cds_board_rollback_version` |
 | **正式设计稿（`设计稿` / `DSN-*`，类 Figma，基线与验收专用）** | 方案方向已拍板、需要锁定实施基线、生成正式 `交接清单.md` 并走 14 道门禁与 7 种客观验收闭环（或从画板胜出帧「转需求」） | **必须具备 `design-publish` 权限**（缺权限时先发起 `design-publish` 审批） | 纳入项目共享《设计》主页、模块文件夹、版本记录与评审流转 | `prototype-build.mjs` + `release.mjs check` + `cdscli design publish --private` + `release.mjs register` |
 
-多人接力时先按[同一画框的续改流程](../cds/reference/design-loop.md#多人续改同一画框)读原稿、版本与最新改动。更新已有画框带上编辑前的 `--expected-revision` 或 MCP `expectedRevision`，有冲突就重新合并并回读。不要替换他人刚完成的内容。
+多人接力或阶段迭代时先按[同一画框的续改流程](../cds/reference/design-loop.md#多人续改同一画框)读原稿、版本（`cdscli design board versions <BRD-XXXX>` 或 `show <BRD-XXXX> --version <N>`）与最新改动。更新已有画框带上编辑前的 `--expected-revision`（或按已标记版本传 `--base-version <N>`，阶段定稿时附 `--tag-version "<版本说明>"` 方便用户一键回滚），有冲突就重新合并并回读。**严禁重排用户已摆放好的画框坐标，严禁智能体擅自创建新文件夹（未明确指定已有文件夹时 `--group` 一律留空）。**
 
 ## 一、先做两件事（每次都做）
 
@@ -50,9 +55,13 @@ description: "用于 /cds-design、个人画板、交互 Demo、前端方案探�
 
 ## 发布框架
 
-1. 回读接入清单，确认项目中的框架编号和最新版。首发的 `expectedVersion` 为 0，续版沿用原框架编号。
-2. 用现有设计发布授权调用 `cdscli --workspace-credential framework publish` 或 MCP `cds_design_framework_publish`。回读框架版本、材料和来源。
-3. 试用时在稿件中指定框架版本。项目默认版本按[框架采用流程](../cds/reference/design-intake.md#发布框架)切换。
+**首次接入和每次更新都执行[发布与采用核对](../cds/reference/design-intake.md#发布框架)。** 适用于所有项目。仓库规范变更、CDS 发布和项目采用分别记录。
+
+1. 读 `design intake`，核对项目、框架编号、已采用版 `adoptedVersion` 和最新发布版 `latestVersion`。首发用稳定编号和 `expectedVersion=0`，续版沿用原编号和刚读到的最新版本。已发布同一材料时直接交接原版。
+2. 对比已采用版，写清新增、调整、移除和对使用者的影响。仅在授权范围内用 `cdscli --workspace-credential framework publish --note` 或 MCP `cds_design_framework_publish` 的 `note` 发布，按固定版回读材料、来源提交及项目。
+3. 交付 `adoptionUrl` 前，按[系统默认框架](../cds/reference/design-intake.md#系统默认框架)运行 `design intake --check-default <系统编号> <框架编号>`。首次采用且该系统未绑定时，把是否一起设为默认、对新旧稿的影响、变更摘要和链接放在同一条消息里。已有默认不覆盖，模块单独设置优先。
+4. 引导有审批权限的项目成员在「采用与绑定」点击「确认采用 vN」。不得代点或借用成员身份。待确认时可指定 `frameworkVersion` 试用。回读同项目、同框架的 `adoptedVersion` 匹配后，才按用户对该系统的明确授权设置默认。只确认采用不改绑定。
+5. 再读接入清单，分别交代项目采用版、系统默认、目标模块的新稿使用版本和固定链接。旧稿保留绑定。接手方出稿前重新核对。未经授权不代发消息。
 
 ## 三、设计（设计方）
 

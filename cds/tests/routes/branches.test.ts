@@ -481,6 +481,8 @@ describe('Branch Routes', () => {
     delete process.env.CDS_BRANCHES_SLOW_MS;
     delete process.env.CDS_BRANCH_NETWORK_ISOLATION;
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    // 补查定时器属于本次路由实例，不能在后续用例的执行器或 fetch 替身上发起请求。
+    branchOperationCoordinator?.clearForTest();
     if (fs.existsSync(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
@@ -1880,6 +1882,36 @@ describe('Branch Routes', () => {
       return ((res.body as any).webEntries as Array<{ name: string }>).map((e) => e.name);
     }
 
+    it('列表只扫描一次全站域名，跨项目的别名与自定义域名在下一次读取生效', async () => {
+      seedProject('proj-a', 'a');
+      seedProject('proj-b', 'b');
+      seedProfiles('proj-a');
+      const gateway = stateService.getBuildProfile('gateway')!;
+      gateway.subdomain = 'gw';
+      gateway.webEntry = { name: '网关', path: '/' };
+      for (let i = 0; i < 24; i++) seedRunningBranch('row-' + i, 'proj-a', 'feature/' + i, ['web', 'gateway']);
+      seedRunningBranch('outside', 'proj-b', 'main', []);
+      const scan = vi.spyOn(stateService, 'getAllBranches');
+      const read = async () => {
+        scan.mockClear();
+        const res = await request(server, 'GET', '/api/branches?project=proj-a&fresh=1');
+        expect(res.status).toBe(200);
+        expect(scan).toHaveBeenCalledTimes(1);
+        const rows = (res.body as any).branches;
+        expect(rows).toHaveLength(24);
+        return rows.map((row: { previewUrls: string[] }) => row.previewUrls) as string[][];
+      };
+      const first = await read();
+      expect(first.every(urls => urls.length === 2)).toBe(true);
+      stateService.setBranchSubdomainAliases('outside', [new URL(first[0][1]).hostname.split('.')[0]]);
+      stateService.setBranchCustomDomains('outside', [new URL(first[1][1]).hostname]);
+      const blocked = await read();
+      expect(blocked).toEqual(first.map((urls, i) => i < 2 ? urls.slice(0, 1) : urls));
+      stateService.setBranchSubdomainAliases('outside', []);
+      stateService.setBranchCustomDomains('outside', []);
+      expect(await read()).toEqual(first);
+    });
+
     it('卡片和完整分支并发读取时共用计算，详情仍有原始资源，项目密钥仍受限', async () => {
       seedProject('proj-a', 'a');
       seedProfiles('proj-a');
@@ -1894,6 +1926,21 @@ describe('Branch Routes', () => {
       const [cards, full] = await Promise.all([read('&view=cards'), read('')]);
       expect(cards.branches).toHaveLength(2);
       expect(cards.capacity).toEqual(full.capacity);
+      const initial = await request(server, 'GET', list + '&view=cards&fresh=0');
+      const snapshot = String(initial.headers['x-cds-cards-snapshot']);
+      expect(snapshot).toMatch(/^[a-f0-9]{64}$/);
+      expect(initial.headers['cache-control']).toContain('no-store');
+      const check = (query: string, extra = {}) => request(server, 'GET', list + query, undefined,
+        { 'X-CDS-If-Cards-Snapshot': snapshot, ...extra });
+      expect((await check('&view=cards')).body).toEqual({ unchanged: true, cardsSnapshot: snapshot });
+      expect((await check('&view=cards', { 'X-CDS-If-Cards-Snapshot': 'unknown' })).body).toEqual(cards);
+      expect((await check('')).body).toEqual(full);
+      const scoped = await check('&view=cards', { 'X-Test-Key': 'A' });
+      expect((scoped.body as any).branches).toHaveLength(2);
+      expect(scoped.headers['x-cds-cards-snapshot']).toBeUndefined();
+      expect(scoped.body).not.toHaveProperty('capacity');
+      expect(((await check('&view=cards&branch=branch-a')).body as any).branches).toHaveLength(1);
+      expect(((await check('&view=cards&fresh=1')).body as any).branches).toHaveLength(2);
       const raw = full.branches.find((b: BranchEntry) => b.id === 'branch-a').resources;
       const brief = cards.branches.find((b: BranchEntry) => b.id === 'branch-a').resources;
       expect(brief).toHaveLength(2);
@@ -3725,6 +3772,9 @@ describe('Branch Routes', () => {
       expect(res.status).toBe(200);
       expect(String(res.headers['server-timing'])).toContain('getState;dur=');
       expect(String(res.headers['server-timing'])).toContain('liveSkipped;dur=');
+      for (const step of ['previewEntries', 'resources', 'view']) {
+        expect(String(res.headers['server-timing'])).toContain(step + ';dur=');
+      }
       expect(mock.commands.some((cmd) => cmd.includes('docker ps'))).toBe(false);
       expect(mock.commands.some((cmd) => cmd.includes('git log -1'))).toBe(false);
       const slowEvent = operationEvents.find((event) => event.action === 'branches.list.slow');
@@ -6046,6 +6096,51 @@ describe('Branch Routes', () => {
           expect(stateService.getBranch(id)?.services.api.containerName).toBe('old-api');
         } finally { vi.unstubAllGlobals(); }
       });
+
+    it.each(['revision', 'platform'] as const)('同一回执的 %s 冲突至多核验两次，失败后保留旧服务和明确证据', async kind => {
+      const target = 'b'.repeat(40), repository = 'inernoro/prd_agent';
+      const id = 'artifact-conflict', branch = 'feature/conflict';
+      const image = `ghcr.io/${repository}/prdagent-design-opendesign`;
+      stateService.updateProject('default', { githubRepoFullName: repository });
+      await request(server, 'POST', '/api/build-profiles', { id: 'design', name: 'Design',
+        dockerImage: `${image}:sha-${target}`, workDir: '.', command: '', containerPort: 3000, prebuiltImage: true });
+      stateService.addBranch({ id, projectId: 'default', branch, worktreePath: path.join(tmpDir, 'worktrees', id),
+        status: 'running', createdAt: new Date().toISOString(), services: {
+          design: { profileId: 'design', containerName: 'old-design', hostPort: 10031, status: 'running' },
+        } });
+      mock.addResponsePatternFirst(/docker info/, () => ({ stdout: JSON.stringify({ Architecture: 'amd64', OSType: 'linux' }), stderr: '', exitCode: 0 }));
+      mock.addResponsePatternFirst(/docker pull /, () => ({ stdout: 'ok', stderr: '', exitCode: 0 }));
+      mock.addResponsePatternFirst(/docker image inspect /, () => ({ stdout: JSON.stringify([{ Os: 'linux',
+        Architecture: kind === 'platform' ? 'arm64' : 'amd64', Id: 'sha256:' + 'd'.repeat(64),
+        RepoDigests: [image + '@sha256:' + 'd'.repeat(64)], Config: { Labels: {
+          'org.opencontainers.image.revision': kind === 'revision' ? 'a'.repeat(40) : target,
+        } } }]), stderr: '', exitCode: 0 }));
+      const fetchOriginal = globalThis.fetch;
+      const github = vi.spyOn(globalThis, 'fetch').mockImplementation((url, options) => {
+        if (!String(url).startsWith(`https://api.github.com/repos/${repository}/actions/runs?`)) return fetchOriginal(url, options);
+        return Promise.resolve(Response.json({ workflow_runs: [
+          { id: 10, path: '.github/workflows/branch-image.yml', head_sha: target, head_branch: branch, status: 'completed',
+            conclusion: 'success', run_attempt: 1, repository: { full_name: repository }, head_repository: { full_name: repository } },
+        ] }));
+      });
+      try {
+        const response = await request(server, 'POST', `/api/branches/${id}/deploy`, { commitSha: target });
+        expect(response.status).toBe(200);
+        const runId = String(response.headers['x-cds-deployment-run-id']);
+        await vi.waitFor(() => expect(deploymentRunService.get(runId)?.status).toBe('failed'));
+        const run = deploymentRunService.get(runId)!;
+        expect(run.failure).toMatchObject({ code: 'deployment.artifact_conflict', owner: 'unknown', serviceId: 'design',
+          evidenceRefs: [`https://github.com/${repository}/actions/runs/10`] });
+        const attempts = run.events.filter(event => event.phase === 'artifact-check');
+        expect(attempts).toHaveLength(2);
+        expect(attempts[1].detail?.conflict).toMatchObject({ candidate: 'primary', kind: kind === 'revision'
+          ? 'revision-different' : 'platform-different' });
+        expect(branchOperationCoordinator.getArtifactWaiters()).toHaveLength(0);
+        expect(stateService.getBranch(id)?.services.design.containerName).toBe('old-design');
+        expect(mock.commands.filter(command => command.startsWith('docker pull '))).toHaveLength(2);
+        expect(mock.commands.some(command => isAppLaunchCommand(command))).toBe(false);
+      } finally { github.mockRestore(); }
+    });
 
     it.each([false, true])('执行器持续核验失败时结束原等待，保留现有服务，容量证据=%s', async capacity => {
       const target = 'b'.repeat(40);

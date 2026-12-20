@@ -69,7 +69,7 @@ describe('Mongo 项目历史流式读取', () => {
       }, { projection: { 'assets.base64': 0 } });
       expect(seen).toEqual(rows.filter(r => through === undefined || r.revision <= through).map(r => r.revision));
       expect(cursor.sort).toHaveBeenCalledWith({ revision: 1 });
-      expect(cursor.batchSize).toHaveBeenCalledWith(32);
+      expect(cursor.batchSize).toHaveBeenCalledWith(2048);
       expect(cursor.toArray).not.toHaveBeenCalled();
       expect(closed).toBe(true);
       closed = false;
@@ -97,6 +97,28 @@ describe('跨项目通知批读', () => {
       expect(rows.get('p0')?.map(x => x.revision)).toEqual([1, 2]);
       expect(rows.get('p64')).toEqual([{ projectId: 'p64', revision: 1 }]);
       expect(cursor.batchSize).toHaveBeenCalledWith(32);
+    } finally { await db.close(); }
+  });
+});
+
+describe('按不可变版本编号读取独立集合', () => {
+  it('只查指定的主键窗口，不建索引且不影响默认的项目索引模式', async () => {
+    mongo.createIndex.mockClear();
+    const cursor = { sort: vi.fn().mockReturnThis(), toArray: vi.fn().mockResolvedValue([]) };
+    mongo.find.mockClear().mockReturnValue(cursor);
+    const db = new MongoProjectRevisionStore('mongodb://127.0.0.1:27017', 'test', 'cds_improvement_commits', 'id-only');
+    try {
+      await expect(db.readWindow('cds', 0, 33)).rejects.toThrow();
+      expect(mongo.find).not.toHaveBeenCalled();
+      expect(await db.readWindow('cds', 9, 2)).toEqual([]);
+      expect(mongo.createIndex).not.toHaveBeenCalled();
+      expect(mongo.find.mock.calls[0][0]._id.$in).toEqual([expect.stringMatching(/:10$/), expect.stringMatching(/:11$/)]);
+      expect(cursor.sort).toHaveBeenCalledWith({ revision: 1 });
+      const normal = createStore();
+      try {
+        await normal.readWindow('project', 0, 1);
+        expect(mongo.createIndex).toHaveBeenCalledWith({ projectId: 1, revision: 1 }, { unique: true });
+      } finally { await normal.close(); }
     } finally { await db.close(); }
   });
 });

@@ -1,8 +1,77 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
+// 预览工具可能在问答打开后才挂载。只读实际占用，避免改动用户拖动的位置或影响普通站点。
+export function previewGutter(rect: DOMRect, badge?: DOMRect, viewportWidth?: number) {
+  if (!badge?.width || !badge.height || !rect.width || !rect.height) return {};
+  // 手机抽屉平移入场时宽度不变，ResizeObserver 不会在落位时再触发。
+  // 全宽面板从第一帧就用最终横坐标，避免输入中的文字随后跳行。
+  const fullWidth = Math.round(rect.width) === viewportWidth;
+  const area = viewportWidth && (fullWidth || Math.abs(rect.right - viewportWidth) < 1)
+    ? new DOMRect(fullWidth ? 0 : viewportWidth - rect.width, rect.top, rect.width, rect.height) : rect;
+  if (badge.left >= area.right || badge.right <= area.left || badge.bottom <= area.top || badge.top >= area.bottom) return {};
+  const left = Math.ceil(badge.right - area.left + 8);
+  const right = Math.ceil(area.right - badge.left + 8);
+  if (Math.min(left, right) < area.width / 3) return left <= right ? { left } : { right };
+  // 大号的分支条或用户拖至正中的浮标，无法并排时仅让出底部实际占用。
+  const bottom = Math.ceil(area.bottom - badge.top + 8);
+  return bottom < area.height / 2 ? { bottom } : {};
+}
+
+function observePreview(area: HTMLDivElement) {
+  if (typeof ResizeObserver === 'undefined') return;
+  // undefined 表示本次刚打开。即使悬浮标在面板隐藏时已移除，也先清除上一次的留白。
+  let badge: HTMLElement | null | undefined;
+  const fit = () => {
+    const inset = previewGutter(area.getBoundingClientRect(), badge?.getBoundingClientRect(), document.documentElement.clientWidth);
+    const set = (side: string, value?: number) => {
+      const prop = '--ask-preview-' + side;
+      if (value) area.style.setProperty(prop, value + 'px');
+      else area.style.removeProperty(prop);
+    };
+    set('left', inset.left);
+    set('right', inset.right);
+    set('bottom', inset.bottom);
+  };
+  const size = new ResizeObserver(fit);
+  const position = new MutationObserver(fit);
+  // 窄于视口的侧栏也可能由屏外移入，等它进入视口时再核对一次。
+  const visibility = typeof IntersectionObserver === 'undefined' ? null
+    : new IntersectionObserver(fit, { threshold: [0, 0.999, 1] });
+  const bind = () => {
+    const next = document.getElementById('cds-v13-widget')?.shadowRoot?.querySelector<HTMLElement>('.cds') ?? null;
+    if (next === badge) return;
+    if (badge) size.unobserve(badge);
+    position.disconnect();
+    visibility?.disconnect();
+    badge = next;
+    if (badge) {
+      visibility?.observe(area);
+      size.observe(badge);
+      position.observe(badge, { attributes: true, attributeFilter: ['style', 'class'] });
+    }
+    fit();
+  };
+  const mounts = new MutationObserver(bind);
+  mounts.observe(document.body, { childList: true });
+  size.observe(area);
+  bind();
+  window.addEventListener('resize', fit);
+  area.addEventListener('transitionend', fit);
+  return () => {
+    size.disconnect();
+    position.disconnect();
+    visibility?.disconnect();
+    mounts.disconnect();
+    window.removeEventListener('resize', fit);
+    area.removeEventListener('transitionend', fit);
+  };
+}
+
 /** 键盘有时只缩小 visual viewport，有时浏览器已经把整个页面缩小或平移。只补实际被挡住的部分。 */
-export function AskViewport({ children }: { children: ReactNode }) {
+export function AskViewport({ children, visible = true }: { children: ReactNode; visible?: boolean }) {
   const area = useRef<HTMLDivElement>(null);
+  // 网页选区或切回正文时复用隐藏的会话。再次显示时同步测量，避免首帧沿用隐藏时的零尺寸。
+  useLayoutEffect(() => visible && area.current ? observePreview(area.current) : undefined, [visible]);
   useLayoutEffect(() => {
     const view = window.visualViewport;
     const box = area.current;

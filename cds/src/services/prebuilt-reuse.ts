@@ -20,7 +20,7 @@
  */
 
 import type { IShellExecutor } from '../types.js';
-import { createReleaseGitRunner, READ_TIMEOUT_MS } from './release-git-reader.js';
+import { createReleaseGitRunner, READ_TIMEOUT_MS, ReleaseGitExitError } from './release-git-reader.js';
 
 /** CDS/CI 给部署镜像打的 tag 形状：`sha-<40 位十六进制>`。 */
 const SHA_TAG_PATTERN = /:sha-([0-9a-f]{40})$/;
@@ -64,17 +64,24 @@ export function normalizeFallbackImages(fallback: string | string[] | undefined)
 }
 
 /** 只读可信项目仓库，不创建worktree、不fetch；缺提交或读取能力时不能证明等价。 */
-export function componentInputComparator(shell: IShellExecutor, repoRoot: string, assertCurrent: () => void = () => {}, remainingMs?: () => number) {
+export function componentInputComparator(shell: IShellExecutor, repoRoot: string, assertCurrent: () => void = () => {}, remainingMs?: () => number,
+  reportUnavailable = false) {
   const read = createReleaseGitRunner(shell, assertCurrent);
   return async (fromSha: string, toSha: string, scope: readonly string[]): Promise<boolean> => {
     const paths = normalizeBuildScope(scope);
-    if (!repoRoot || !paths || !normalizeImageRevision(fromSha) || !normalizeImageRevision(toSha)) return false;
+    if (!repoRoot || !paths || !normalizeImageRevision(fromSha) || !normalizeImageRevision(toSha)) {
+      if (reportUnavailable) throw new Error('构建输入核验条件不完整');
+      return false;
+    }
     assertCurrent();
     const unchanged = await Promise.resolve().then(() => {
       if (remainingMs && remainingMs() < READ_TIMEOUT_MS) throw new Error('构建输入核验剩余时间不足');
       return read(['-C', repoRoot, 'diff', '--no-ext-diff', '--quiet', fromSha, toSha, '--', ...paths]);
     })
-      .then(() => true, () => false);
+      .then(() => true, error => {
+        if (reportUnavailable && !(error instanceof ReleaseGitExitError && error.exitCode === 1)) throw error;
+        return false;
+      });
     assertCurrent(); remainingMs?.(); return unchanged;
   };
 }
@@ -199,6 +206,7 @@ export type FallbackImageProofReason =
   | 'missing-target'
   | 'missing-build-scope'
   | 'missing-comparator'
+  | 'comparison-unavailable'
   | 'component-changed-or-unverifiable';
 
 export interface ProveFallbackImageInput {
@@ -245,8 +253,9 @@ export async function proveFallbackImage(input: ProveFallbackImageInput): Promis
   if (!input.isComponentUnchangedSince) {
     return { accepted: false, reason: 'missing-comparator', revision, targetSha };
   }
-  const unchanged = await input.isComponentUnchangedSince(revision, targetSha, input.buildScope)
-    .catch(() => false);
+  let unchanged: boolean;
+  try { unchanged = await input.isComponentUnchangedSince(revision, targetSha, input.buildScope); }
+  catch { return { accepted: false, reason: 'comparison-unavailable', revision, targetSha }; }
   return unchanged
     ? { accepted: true, reason: 'component-unchanged', revision, targetSha }
     : { accepted: false, reason: 'component-changed-or-unverifiable', revision, targetSha };

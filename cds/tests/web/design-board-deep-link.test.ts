@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DesignBoardEntry } from '../../src/shared/design-board.js';
 import type { DesignWorkspace } from '../../src/shared/design-workspace.js';
 
@@ -18,6 +18,9 @@ vi.mock('../../web/src/pages/engineering-planning/planning-ui', async () => {
 
 import { usePlanningRead } from '../../web/src/pages/engineering-planning/planning-ui';
 import { DesignWorkspacePage } from '../../web/src/pages/DesignWorkspacePage';
+import { preloadDesignPanels } from '../../web/src/pages/design-workspace/DesignPanels';
+
+beforeAll(async () => { await preloadDesignPanels(); });
 
 const projectId = 'prd-agent';
 
@@ -108,6 +111,16 @@ function renderAtUrl(
 }
 
 describe('自由画板深链与 Present 演示页刷新防闪回列表回归测试', () => {
+  it('普通设计库才请求卡片投影，详情、框架和画板保留独立数据', () => {
+    const library = '/api/projects/prd-agent/design?view=summary&projection=library&acceptance=detail';
+    const requested = (query: string) => renderAtUrl('/design?project=prd-agent' + query, () => ({ loading: true })).requestedEndpoints;
+    expect(requested('')).toContain(library);
+    expect(requested('&view=library&mode=list')).toContain(library);
+    for (const param of ['framework=fw', 'board=board', 'view=ways', 'view=frameworks', 'brief=req', 'mode=canvas', 'full=1']) {
+      expect(requested('&' + param)).toContain('/api/projects/prd-agent/design?view=summary');
+    }
+    expect(requested('&design=design-a')).not.toContain(library);
+  });
   beforeEach(() => {
     vi.clearAllMocks();
   });

@@ -13,7 +13,8 @@ it('详情让出 HTTP/1.1 后台连接，保留显式刷新，前台按源补读
         import { MemoryRouter } from 'react-router-dom';
         import { ConsoleAuthContext } from './src/lib/consoleAuthContext';
         import { BranchDetailDrawer } from './src/components/BranchDetailDrawer';
-        import { useDrawerRead } from './src/components/useDrawerRead';
+        import { startDrawerRead, useDrawerRead } from './src/components/useDrawerRead';
+        window.startDrawerRead = startDrawerRead;
         let hidden = true;
         Object.defineProperty(document, 'hidden', { get: () => hidden });
         const perf = performance.getEntriesByType.bind(performance);
@@ -42,6 +43,9 @@ it('详情让出 HTTP/1.1 后台连接，保留显式刷新，前台按源补读
             row.end = (value,status) => resolve(result({ value, error:'forbidden', services:[] },status));
           });
           if (path === '/api/branches') return result({branches:[{ id:'a',branch:'main',projectId:'p',status:'running',services:{},createdAt:now }]});
+          if (path.endsWith('/profile-overrides')) return result({ profiles:[{ profileId:'web', baseline:{}, effective:{} }] });
+          if (path.endsWith('/extra-services')) return result({extraProfiles:[]});
+          if (path.endsWith('/index-apply-audits')) return result({audits:[]});
           return result({graph:{nodes:[],edges:[]},runs:[],versions:[],logs:[],services:[],entries:[]});
         };
         const scope = {};
@@ -54,7 +58,8 @@ it('详情让出 HTTP/1.1 后台连接，保留显式刷新，前台按源补读
           <MemoryRouter>
             <ConsoleAuthContext.Provider value={{status:{enabled:true,user:{isSystemOwner:true}},pending:false}}>
               <Probe/>
-              <BranchDetailDrawer open projectId="p" branchId="a" previewMode="multi" onClose={()=>{}}/>
+              <BranchDetailDrawer open projectId="p" branchId="a" previewMode="multi" onClose={()=>{}}
+                initialTab={location.search === '?settings' ? 'config' : undefined} initialConfigSection="settings" />
             </ConsoleAuthContext.Provider>
           </MemoryRouter>
         );
@@ -117,6 +122,53 @@ it('详情让出 HTTP/1.1 后台连接，保留显式刷新，前台按源补读
     await run('hide(false); hide(true); tick()');
     expect((await counts()).slice(0, 3)).toEqual([1, 1, 1]);
     expect(await run('calls.filter(c => c.end).every(c => !c.signal.aborted)')).toBe(true);
+    // An early read belongs to one click, one exact URL, one consumer and
+    // one polling window. Cancellation ownership passes to the drawer.
+    expect(await run(`(async () => {
+      const start = (ms = 2000) => {
+        const request = startDrawerRead('/api/probe?branch=a', ms);
+        const row = calls.at(-1);
+        const close = new AbortController();
+        return { row, close, take: (path = '/api/probe?branch=a') => request.take(path, close.signal), discard: request.discard };
+      };
+      const a = start();
+      const rejected = a.take('/api/probe?branch=b') === undefined && a.row.signal.aborted && !a.take();
+      const b = start();
+      b.discard();
+      const discarded = b.row.signal.aborted && !b.take();
+      const c = start();
+      const response = c.take();
+      c.discard();
+      const once = !!response && !c.take() && !c.row.signal.aborted;
+      c.close.abort();
+      const closed = c.row.signal.aborted;
+      for (const {row} of [a,b,c]) row.end('old');
+      await response.catch(() => {});
+      const d = start(1);
+      await new Promise(resolve => setTimeout(resolve, 25));
+      const expired = d.row.signal.aborted && !d.take();
+      d.row.end('late');
+      const e = start();
+      e.row.end('denied', 403);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const status = await e.take().catch(error => error.status);
+      return { rejected, discarded, once, closed, expired, status };
+    })()`)).toEqual({ rejected: true, discarded: true, once: true, closed: true, expired: true, status: 403 });
+    await page.goto('http://127.0.0.1/?settings');
+    const extras = page.locator('summary').filter({ hasText: '临时额外服务' });
+    const db = page.locator('summary').filter({ hasText: '数据库连通实测' });
+    await db.waitFor();
+    const background = () => Promise.all(['/extra-services', '/index-apply-audits', '/index-plan'].map(count));
+    expect(await background()).toEqual([0, 0, 0]);
+    await extras.click();
+    await expect.poll(background).toEqual([1, 0, 0]);
+    await db.click();
+    await expect.poll(background).toEqual([1, 1, 0]);
+    for (const section of [extras, db]) {
+      await section.click();
+      await section.click();
+    }
+    expect(await background()).toEqual([1, 1, 0]);
     expect(errors).toEqual([]);
   } finally {
     await browser.close();

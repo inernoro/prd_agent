@@ -672,7 +672,7 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
         const original = structuredClone(state.getDeploymentRun(run.id));
         let copied = false;
         transport = async (cmd, _opts, result) => {
-          cmd = cmd.replace(/^timeout -k 2s \d+s /, '');
+          cmd = cmd.replace(/^timeout --foreground -k 2s \d+s /, '');
           if (cmd.startsWith('git ls-remote ')) return ok(target + '\trefs/heads/main\n');
           if (cmd.startsWith('docker create ')) return ok('c'.repeat(64));
           const cp = /^docker cp \S+:(\/\S+) (\S+)$/.exec(cmd);
@@ -1199,7 +1199,7 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
     }
     let created = false, resetDone = false;
     transport = async (raw, _options, result) => {
-      const cmd = raw.replace(/^timeout -k 2s \d+s /, '');
+      const cmd = raw.replace(/^timeout --foreground -k 2s \d+s /, '');
       if (cmd.startsWith('git reset --hard ')) resetDone = true;
       if (mode.startsWith('host-') && cmd === 'git rev-parse HEAD' && !resetDone) return ok('b'.repeat(40));
       if (cmd.startsWith('git diff --name-only')) {
@@ -1211,7 +1211,7 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
       }
       if (cmd.includes('docker pull ') && mode === 'unavailable') return { ...ok(), exitCode: 124 };
       if (cmd.startsWith('docker create ')) { created = true; return ok('c'.repeat(64)); }
-      if (created && mode === 'cleanup-unconfirmed' && cmd.startsWith('docker rm -f ')) return { ...ok(), exitCode: 124 };
+      if (created && mode === 'cleanup-unconfirmed' && cmd.startsWith('docker rm ')) return { ...ok(), exitCode: 124 };
       const copy = /^docker cp \S+:(\/\S+) (\S+)$/.exec(cmd);
       if (copy?.[1] === '/manifest.json') fs.writeFileSync(copy[2], JSON.stringify({ schema: 1, sha }));
       if (copy?.[1] === '/web-dist/.') {
@@ -1259,6 +1259,7 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
     const cid = 'c'.repeat(64);
     let staging: string | undefined, partialCopy = false;
     transport = async (cmd, _options, result) => {
+      cmd = cmd.replace(/^timeout --foreground -k 2s \d+s /, '');
       if (cmd.startsWith('docker pull ')) {
         const names = fs.readdirSync(path.join(cds, '.cds')).filter(name => name.startsWith('prebuilt-self-update-'));
         expect(names).toHaveLength(1);
@@ -1308,11 +1309,45 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
       && path.basename(target).startsWith('dist.previous.old.')))).toBe(true);
   });
 
+  it.each(['deadline', 'cleanup'] as const)('镜像拉取触发维护保护 %s 时不得启动本机编译或重启', async code => {
+    fullWorkflow = true;
+    vi.stubEnv('CDS_SELFUPDATE_PREBUILT', '1');
+    vi.stubEnv('CDS_SELFUPDATE_PREBUILT_REPO', 'fixture/owned-cds');
+    transport = async (cmd, _options, result) => {
+      if (cmd.includes('docker pull ')) throw new OperationExecutionError(code);
+      return result;
+    };
+    const previous = state.getSelfUpdateHistory(10).length;
+    const reply = await post('self-update', { branch: 'main', drainTimeoutMs: 0, force: false });
+    expect(ownedCommands.filter(v => v.includes('docker pull '))).toHaveLength(1);
+    expect(reply.raw).toContain('event: error');
+    expect(reply.raw).toContain('预构建镜像拉取');
+    expect(reply.raw).not.toContain('未能归类');
+    expect(ownedCommands.some(v => v.startsWith('pnpm install') || v.includes('docker create '))).toBe(false);
+    expect(restartSpawn).not.toHaveBeenCalled();
+    expect(state.getSelfUpdateHistory(10)).toHaveLength(previous + 1);
+    const failure = state.getSelfUpdateHistory(1)[0].failure!;
+    expect(failure.stage).toBe('prebuilt');
+    expect(failure.cause).toContain('预构建镜像拉取');
+    if (code === 'cleanup') {
+      expect(failure.cause).toContain('恢复点回滚未完成');
+      expect(reply.raw).toContain('恢复点回滚未完成');
+      expect(failure.nextAction).toContain('停止');
+      expect(maintenance.observe()?.state).toBe('cleanup-unconfirmed');
+      busy(await post('self-update-dry-run'), 'self-update-dry-run');
+    } else {
+      expect(failure.cause).toContain('超时');
+      expect(failure.cause).not.toContain('恢复点回滚未完成');
+      await vi.waitFor(() => expect(maintenance.observe()).toBeNull(), { timeout: 15_000 });
+    }
+  });
+
   it.each([
     { name: '依赖没变且现成产物可用：全程不备份依赖', dependenciesChanged: false, prebuilt: true, saved: [true] },
     { name: '依赖变了：更新前连依赖一起备份', dependenciesChanged: true, prebuilt: true, saved: [false] },
     { name: '依赖没变但现成产物拿不到：安装依赖之前先补存', dependenciesChanged: false, prebuilt: false, saved: [true, undefined] },
-  ])('self-update $name', async ({ dependenciesChanged, prebuilt, saved }) => {
+    { name: '完整更新拉取超时后同票回退编译，先补存依赖', dependenciesChanged: false, prebuilt: false, saved: [true, undefined], timeout: true },
+  ])('self-update $name', async ({ dependenciesChanged, prebuilt, saved, timeout = false }) => {
     fullWorkflow = true;
     vi.stubEnv('CDS_SELFUPDATE_PREBUILT', '1');
     vi.stubEnv('CDS_SELFUPDATE_PREBUILT_REPO', 'fixture/owned-cds');
@@ -1330,8 +1365,12 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
       }
       return execute(cmd, options);
     });
-    transport = async (cmd, _options, result) => {
+    let pullLimit: number | undefined;
+    transport = async (cmd, options, result) => {
+      if (cmd.includes('docker pull ')) pullLimit = options?.timeout;
+      cmd = cmd.replace(/^timeout --foreground -k 2s \d+s /, '');
       if (cmd.startsWith('git diff --quiet ')) return { ...ok(), exitCode: dependenciesChanged ? 1 : 0 };
+      if (cmd.startsWith('docker pull ') && timeout) return { ...ok(), exitCode: 124 };
       if (cmd.startsWith('docker pull ') && !prebuilt) return { ...ok(), exitCode: 1, stderr: 'manifest unknown' };
       if (cmd.startsWith('docker create ')) return ok(cid);
       const copied = /^docker cp \S+:(\/\S+) (\S+)$/.exec(cmd);
@@ -1356,7 +1395,14 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
     const timing = state.getSelfUpdateHistory(1)[0].timings!;
     const stages = timing.prebuilt!;
     expect(timing.prebuiltMs).toBeGreaterThanOrEqual(0);
-    const keys = ['resolveMs', 'stageMs', 'pullMs', 'cleanupMs'];
+    const keys = ['resolveMs', 'stageMs', 'removePreviousMs', 'pullMs', 'cleanupMs'];
+    if (timeout) {
+      expect(pullLimit).toBeGreaterThan(47_000);
+      expect(ownedCommands.filter(v => v.includes('docker pull '))).toHaveLength(1);
+      expect(reply.raw).toContain('预构建镜像拉取超时');
+      expect(reply.raw).toContain('回退本机编译');
+      expect(reply.raw).not.toContain('写者停止尚未确认');
+    }
     if (prebuilt) keys.push('createMs', 'distCopyMs', 'webCopyMs', 'manifestCopyMs',
       'removeMs', 'manifestCheckMs', 'webInputMs', 'swapMs');
     expect(Object.keys(stages).sort()).toEqual(keys.sort());

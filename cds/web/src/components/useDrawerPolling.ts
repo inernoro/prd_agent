@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 
-export type DrawerReadTask = (signal: AbortSignal, current: () => boolean) => Promise<void>;
+export type DrawerReadTask = (signal: AbortSignal, current: () => boolean, manual?: boolean) => Promise<void>;
 
 /** 每个数据源各自限一个自动读取。切换分支、权限或页签时取消旧读并隔离迟到响应。 */
 export function useDrawerPolling(read: DrawerReadTask | null, pollMs: number) {
@@ -35,7 +35,7 @@ export function useDrawerPolling(read: DrawerReadTask | null, pollMs: number) {
       request = { controller, manual, timeout };
       const current = () => request?.controller === controller;
       try {
-        await read(controller.signal, current);
+        await read(controller.signal, current, manual);
       } finally {
         window.clearTimeout(timeout);
         if (current()) request = undefined;

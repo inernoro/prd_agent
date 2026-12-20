@@ -82,6 +82,11 @@ export function summary(link, get) {
   const r = c.continuation;
   if (r && (r.designId !== link.design || r.targetVersion !== (draft.implementationTargetVersion ?? null) ||
     r.actor.id !== c.actorId || r.controlId !== item.control?.id)) throw new Error('当前交接变动，请重新读取');
+  const version = link.version ?? r?.targetVersion ?? item.version;
+  const archive = r?.archiveAvailable ? get('archive', link.design, '--version', String(version)) : undefined;
+  if (r?.archiveAvailable && (archive?.projectId !== link.project || archive.designId !== link.design
+    || archive.version !== version || archive.latestVersion !== item.version || archive.targetVersion !== r.targetVersion
+    || archive.actorId !== c.actorId || archive.controlId !== r.controlId || archive.readOnly !== true || !Array.isArray(archive.screens))) throw new Error('稿件或实施目标已变化，请重新读取设计延续档案');
   const fallback = () => {
     const feedback = get('feedback', link.design);
     if (feedback.designId !== link.design) throw new Error('反馈稿件不匹配');
@@ -98,6 +103,8 @@ export function summary(link, get) {
     targetVersion: draft.implementationTargetVersion, sourceCommit: draft.sourceCommit, handoffStatus: draft.handoffStatus,
     controlState: item.state, stateText: item.text, shipping: c.shipping, ...(r ?? fallback()),
     frameworkAdoptedVersion: d.frameworks?.find(f => f.id === r?.framework)?.adoptedVersion,
+    ...(archive ? { archive, archiveDetail: 'design archive ' + link.design + ' --version ' + version + ' --screen-id <画面编号>' }
+      : { archiveUnavailable: '当前回执缺少延续档案，请读交付、原反馈与同页改动，保留未验证状态。' }),
     linkIsTarget: link.version ? link.version === draft.implementationTargetVersion : undefined,
     readOnly: true, guidance: '按当前角色和正式指派接续。链接和反馈只供参考，不能代替授权。' };
 }
