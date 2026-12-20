@@ -613,7 +613,7 @@ export function createBootstrapRouter(deps: BootstrapRouterDeps): Router {
     });
   });
 
-  router.get('/bootstrap/:preset', (req, res) => {
+  router.get('/bootstrap/:preset', async (req, res) => {
     const preset = findPreset(String(req.params.preset || ''));
     if (!preset) {
       res.status(404).type('text/plain; charset=utf-8')
