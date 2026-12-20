@@ -264,7 +264,7 @@ def test_migration_preserves_user_work_and_git_status(early, changed):
 
 
 @pytest.mark.parametrize("reason", ["different-repo", "different-project", "opt-out", "tampered",
-                                    "offline", "conflict", "active-instance", "symlink", "unknown"])
+                                    "offline", "conflict", "tracked-connection", "active-instance", "symlink", "unknown"])
 def test_early_task_preserves_everything_if_unverified(early, monkeypatch, reason):
     if reason == "different-repo":
         early.repo = "https://example.org/team/other"
@@ -278,6 +278,9 @@ def test_early_task_preserves_everything_if_unverified(early, monkeypatch, reaso
         early.status = 503
     elif reason == "conflict":
         (early.root / ".cds/connection.json").write_text(json.dumps({"host": early.origin, "projectId": "x"}))
+    elif reason == "tracked-connection":
+        (early.root / ".cds/connection.json").write_text(json.dumps({"host": early.origin, "projectId": "project-a"}))
+        run("git", "add", "-f", ".cds/connection.json")
     elif reason == "active-instance":
         (early.root / ".cds/active-instance.json").write_text("{}")
     elif reason == "symlink":
@@ -500,6 +503,64 @@ def test_trusted_host_respects_workspace_boundaries(site, tmp_path_factory, mode
         assert output.returncode == 0 and check["updated"]
         assert snapshot(site.managed / "skills") == package(site.version)
         assert site.requests == [(up.DISCOVERY, None, None), (up.ARCHIVE, None, None)]
+
+
+@pytest.mark.parametrize("case", ["staged", "committed", "removed-from-index", "read-only", "tracked-runtime"])
+def test_preflight_never_contacts_git_supplied_site(site, tmp_path_factory, case):
+    host = tmp_path_factory.mktemp("trusted-host")
+    install(host, package(TASK_VERSION))
+    old = package("0.27.24")
+    receipt = json.loads(old[up.RECEIPT])
+    receipt.pop("updateProtocol")
+    old[up.RECEIPT] = json.dumps(receipt).encode()
+    install(site.base, old)
+    run("git", "add", ".agents")
+    if case == "tracked-runtime":
+        install(site.managed / "skills", package(site.version))
+        binding = {"source": "credentials", "host": site.origin, "projectId": "project-a",
+                   "entries": {".agents": up.digest(old[up.CLI])}}
+        install(site.managed, {"binding.json": json.dumps(binding).encode(), ".gitignore": b"*\n"})
+        run("git", "add", "-f", ".cds/managed-skills/binding.json")
+    else:
+        run("git", "add", "-f", ".cds/credentials.json")
+    if case != "staged":
+        run("git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.org", "commit", "-qm", "fixture")
+    if case == "removed-from-index":
+        run("git", "rm", "-q", "--cached", ".cds/credentials.json")
+    before, private = git_snapshot(), snapshot(site.root / ".cds")
+    env = os.environ.copy()
+    if case == "read-only":
+        env["CDSCLI_NO_AUTO_UPDATE"] = "1"
+    result = subprocess.run(["node", host / FRESH], env=env, text=True, capture_output=True, check=True, timeout=25)
+    assert KEY not in result.stdout + result.stderr
+    check = json.loads(result.stdout.splitlines()[0])
+    assert not check["fresh"] and check["reason"] == "untrusted-binding"
+    assert "skillDir" not in check and not check.get("updated")
+    explicit = json.loads(run("node", host / FRESH, "--bound-project").stdout.splitlines()[0])
+    assert not explicit["fresh"] and explicit["reason"] == "untrusted-binding"
+    assert json.loads(run(sys.executable, site.base / up.HELPER).stdout)["status"] == "untrusted-binding"
+    assert run(sys.executable, site.base / up.CLI, "--version").stdout.strip() == "cdscli 0.27.24"
+    assert not site.requests and git_snapshot() == before and snapshot(site.root / ".cds") == private
+
+
+def test_binding_rechecked_before_archive_and_on_git_failure(site, monkeypatch):
+    install(site.base, package("0.27.24"))
+    original = up.download
+
+    def discovery(*args):
+        result = original(*args)
+        run("git", "add", "-f", ".cds/credentials.json")
+        return result
+
+    monkeypatch.setattr(up, "download", discovery)
+    with pytest.raises(up.Skip, match="untrusted-binding"):
+        up.update(bootstrap=True, host=site.origin)
+    assert site.requests == [(up.DISCOVERY, None, None)] and not site.managed.exists()
+    site.requests.clear()
+    monkeypatch.setenv("PATH", "")
+    with pytest.raises(up.Skip, match="untrusted-binding"):
+        up.update(bootstrap=True, host=site.origin)
+    assert not site.requests and not site.managed.exists()
 
 
 def migrated(early, releases, hosts=(".agents",), bundle=False, active="0.27.25", checkout=None):
@@ -750,6 +811,44 @@ def test_tracked_bundle_routes_next_call_to_managed_cli_and_preserves_git(site):
     assert git_snapshot() == before
 
 
+def test_launchers_reject_changed_helper_even_with_matching_workspace_receipt(site):
+    old = package("0.27.24")
+    install(site.base, old)
+    assert up.update(bootstrap=True, host=site.origin) == "updated"
+    site.requests.clear()
+    # Inert invalid text must never be loaded, even for version queries.
+    old[up.HELPER] = b"invalid updater fixture\n"
+    receipt = json.loads(old[up.RECEIPT])
+    receipt["files"][up.HELPER] = up.digest(old[up.HELPER])
+    old[up.RECEIPT] = json.dumps(receipt).encode()
+    install(site.base, old)
+    before = git_snapshot(), snapshot(site.managed)
+    assert run(sys.executable, site.base / up.CLI, "--version").stdout.strip() == "cdscli 0.27.24"
+    for args in ([], ["--bound-project"]):
+        check = json.loads(run("node", site.base / FRESH, *args).stdout.splitlines()[0])
+        assert check == {"fresh": False, "reason": "untrusted-helper"}
+    assert not site.requests
+    projects(site)
+    assert site.requests == [("/api/projects", KEY, "0.27.24")]
+    assert (git_snapshot(), snapshot(site.managed)) == before and snapshot(site.base) == old
+
+
+def test_managed_entry_keeps_workspace_modules_out_of_updater_imports(site):
+    install(site.base, package("0.27.24"))
+    assert up.update(bootstrap=True, host=site.origin) == "updated"
+    site.requests.clear()
+    # A project file sharing a library name is ordinary, inert data here.
+    sibling = (site.base / up.CLI).with_name("tarfile.py")
+    sibling.write_text("not a Python module\n")
+    run("git", "add", "-f", str(sibling))
+    before = git_snapshot()
+    assert run(sys.executable, site.base / up.CLI, "--version").stdout.strip() == "cdscli " + site.version
+    assert not site.requests
+    projects(site)
+    assert site.requests == [(up.DISCOVERY, None, None), ("/api/projects", KEY, site.version)]
+    assert git_snapshot() == before
+
+
 def test_v1_update_protocol_is_not_used_for_a_managed_install(site):
     install(site.base, package("0.27.24"))
     site.protocol = "cds-skill-update.v1"
@@ -874,8 +973,8 @@ def test_old_agent_without_updater_then_normal_cli_and_idempotent_reuse(site):
 @pytest.mark.skipif(not shutil.which("node"), reason="needs Node")
 def test_node_preflight_upgrades_an_installed_crlf_bundle(site):
     install(site.base, package("0.27.24"))
-    doc = site.base / "cds/SKILL.md"
-    doc.write_bytes(doc.read_bytes().replace(b"\n", b"\r\n"))
+    for doc in (site.base / "cds/SKILL.md", site.base / up.HELPER):
+        doc.write_bytes(doc.read_bytes().replace(b"\n", b"\r\n"))
     before = snapshot(site.base)
     result = run("node", site.base / FRESH)
     assert json.loads(result.stdout.splitlines()[0])["updated"] is True
