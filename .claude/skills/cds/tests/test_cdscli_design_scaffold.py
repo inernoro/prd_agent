@@ -32,7 +32,9 @@ def test_framework_publish_reuses_project_authorization_and_validates_receipt(wo
     for action in ('publish', 'import'):
         code, output = run('framework', action, *args)
         assert code == 0, output
-        assert json.loads(output)['data']['result']['version'] == 1
+        receipt = json.loads(output)['data']
+        assert receipt['result']['version'] == 1
+        assert receipt['adoptionUrl'] == 'https://cds.example/design?project=fixture&framework=FW-shared&version=1&tab=adoption'
     assert commands[0] == commands[1]
     assert commands[0] == {'type': 'framework.publish', 'frameworkId': 'FW-shared', 'title': 'Shared',
                            'expectedVersion': 0, 'sourceCommit': 'a' * 40, 'material': {'rules': '# Shared'},

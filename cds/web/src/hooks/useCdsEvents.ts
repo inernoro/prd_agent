@@ -19,7 +19,7 @@
 
 import { useEffect, useSyncExternalStore } from 'react';
 import { apiUrl } from '@/lib/api';
-import { observeExperienceStream } from '@/lib/experience-diagnostics';
+import { observeExperienceStream, type StreamStart, type StreamInterrupt } from '@/lib/experience-diagnostics';
 import { watchStreamDeadline } from '@/lib/streamDeadline';
 import { reconnectDelayMs } from '@/lib/cdsReconnectPolicy';
 
@@ -304,14 +304,14 @@ export function followBranchConsole(source: EventSource, onSilent: () => void): 
   };
 }
 
-function openConnection(): void {
+function openConnection(reason: StreamStart = 'initial'): void {
   if (typeof window === 'undefined') return;
   if (eventSource) return;
   if (stopped) return;
 
   setState({ connection: 'connecting', lastError: null });
 
-  const diagnostics = observeExperienceStream(apiUrl('/api/cds-events'));
+  const diagnostics = observeExperienceStream(apiUrl('/api/cds-events'), reason);
   const url = diagnostics.url;
   let es: EventSource;
   try {
@@ -322,15 +322,15 @@ function openConnection(): void {
     return;
   }
   eventSource = es;
-  const fail = () => {
+  let confirmed = false;
+  const fail = (cause: StreamInterrupt) => {
     if (eventSource !== es) return;
-    diagnostics.error();
-    onError();
+    diagnostics.error(cause);
+    onError(cause);
   };
-  const deadline = watchStreamDeadline(fail);
+  const deadline = watchStreamDeadline(() => fail(confirmed ? 'heartbeat-timeout' : 'first-frame-timeout'));
   stopStreamExperience = () => { deadline.stop(); diagnostics.stop(); };
 
-  let confirmed = false;
   const confirmConnection = (): void => {
     deadline.statusFrame();
     if (confirmed) return;
@@ -352,7 +352,7 @@ function openConnection(): void {
   };
 
   es.onopen = diagnostics.open;
-  es.onerror = fail;
+  es.onerror = () => fail('transport');
 
   for (const type of types) {
     es.addEventListener(type, (evt) => handleEvent(type, evt as MessageEvent));
@@ -510,7 +510,7 @@ function routeEvent(type: CdsEventType, envelope: CdsEventEnvelope): void {
   }
 }
 
-function onError(): void {
+function onError(cause: StreamInterrupt): void {
   // EventSource 的 error 事件不带 HTTP 状态码,只能凭 readyState 区分。
   // 关键:浏览器内置在收到非 2xx(包括 Cloudflare 400)后会**自动**每 ~3s
   // 重连。如果不主动 close,浏览器会无限重试,DevTools 中堆出大量 400 红条。
@@ -524,7 +524,7 @@ function onError(): void {
   // 立刻 close 阻止浏览器内置重试 — 后续是否再连由 scheduleReconnect 决定。
   // CLOSED 表示浏览器已经主动关了,这种情况也跟着清理 + 重连。
   closeConnection();
-  scheduleReconnect();
+  scheduleReconnect(cause);
 }
 
 function handleFatalError(err: Error): void {
@@ -555,7 +555,7 @@ function maybeFlagDisconnected(): void {
   }
 }
 
-function scheduleReconnect(): void {
+function scheduleReconnect(cause: StreamInterrupt): void {
   if (stopped) return;
   if (reconnectTimer != null) return;
   connectAttempt += 1;
@@ -565,11 +565,11 @@ function scheduleReconnect(): void {
   setState({ nextReconnectAt: new Date(Date.now() + delay).toISOString() });
   reconnectTimer = window.setTimeout(() => {
     reconnectTimer = null;
-    openConnection();
+    openConnection(cause);
   }, delay);
 }
 
-function reconnectNow(): void {
+function reconnectNow(trigger?: Event | 'resume'): void {
   if (stopped || eventSource) return;
   if (reconnectTimer != null) {
     window.clearTimeout(reconnectTimer);
@@ -577,11 +577,11 @@ function reconnectNow(): void {
   }
   connectAttempt = 0;
   setState({ nextReconnectAt: null });
-  openConnection();
+  openConnection(trigger === 'resume' ? 'resume' : trigger?.type === 'online' ? 'online' : 'resubscribe');
 }
 
 function reconnectWhenVisible(): void {
-  if (document.visibilityState === 'visible') reconnectNow();
+  if (document.visibilityState === 'visible') reconnectNow('resume');
 }
 
 function attachRecoveryListeners(): void {

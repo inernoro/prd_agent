@@ -1,0 +1,287 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { useAuthStore } from '@/stores/authStore';
+import { draftKey, readDraft, rememberEditor, resumeEditor, writeDraft } from '../drafts';
+import { useWorkbench } from '../store';
+
+const api = vi.hoisted(() => ({ create: vi.fn(), get: vi.fn(), start: vi.fn(), remove: vi.fn() }));
+vi.mock('@/services', () => ({
+  createEmergenceTree: api.create, getEmergenceTree: api.get,
+  startEmergenceRun: api.start, deleteEmergenceTree: api.remove, watchEmergenceRun: () => new Promise(() => {}),
+}));
+vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn() } }));
+
+const current = useWorkbench.getState;
+const user = { userId: 'alice', username: 'a', displayName: '甲', role: 'QA' as const };
+const accepted = { success: true, data: { treeId: 't' } };
+const rejected = { success: false, error: { code: 'INVALID_FORMAT', message: '未受理' } };
+
+async function sendAndWaitForReceipt(launch = false, text = '怎么写？') {
+  await current().open('t');
+  current().patch({ draft: text });
+  let reply!: (result: typeof accepted | typeof rejected) => void;
+  const receipt = new Promise(resolve => { reply = resolve; });
+  api.start.mockReturnValueOnce(receipt);
+  const sending = launch ? current().launch() : current().ask(text);
+  await vi.waitFor(() => expect(api.start).toHaveBeenCalledOnce());
+  return async (result: typeof accepted | typeof rejected) => { reply(result); await sending; };
+}
+
+beforeEach(() => {
+  useAuthStore.setState({ user });
+  api.create.mockResolvedValue({ success: true, data: { tree: { id: 't' } } });
+  api.get.mockImplementation(async (id: string) => ({
+    success: true, data: { tree: { id }, nodes: [], messages: [], materials: [], works: [], canEdit: true },
+  }));
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.resetAllMocks();
+  sessionStorage.clear();
+  useAuthStore.setState({ user: null });
+  current().startNew();
+});
+
+it('第一次创建失败留在首页，已建画布但未受理时跟着画布走，成功再清', async () => {
+  const draft = '  写四项方案首页，怎么写？\n ';
+  current().patch({ draft });
+  api.create.mockResolvedValueOnce(rejected);
+  await current().launch();
+  current().startNew();
+  expect(current().draft).toBe(draft);
+  expect(api.start).not.toHaveBeenCalled();
+  api.start.mockResolvedValueOnce(rejected);
+  await current().launch();
+  expect(api.start.mock.calls[0][1]).toMatchObject({ kind: 'launch', focus: draft.trim() });
+  expect(current().draft).toBe(draft);
+  current().startNew();
+  expect(current().draft).toBe('');
+  await current().open('t');
+  expect(current().draft).toBe(draft);
+  api.start.mockResolvedValueOnce(accepted);
+  await current().launch();
+  await current().open('t');
+  expect(current().draft).toBe('');
+});
+
+it('受理前又写了相同的提问也保留，清空和其他画布互不影响', async () => {
+  await current().open('t');
+  const draft = '怎么写？';
+  current().patch({ draft });
+  api.start.mockResolvedValueOnce(accepted);
+  const pending = current().ask(draft);
+  current().patch({ draft: '换一句' });
+  current().patch({ draft });
+  await pending;
+  await current().open('other');
+  expect(current().draft).toBe('');
+  await current().open('t');
+  expect(current().draft).toBe(draft);
+  current().patch({ draft: '' });
+  expect(readDraft(draftKey('t'))).toBeUndefined();
+});
+
+it('打开历史记录失败回到首页时，仍能从首页原稿接着写，重试不串稿', async () => {
+  current().patch({ draft: '首页问题' });
+  writeDraft(draftKey('t'), { text: '讨论问题' });
+  api.get.mockResolvedValueOnce(rejected);
+  await current().open('t');
+  expect(current().opening).toBe('missing');
+  expect(current().session.id).toBe('');
+  expect(current().draft).toBe('首页问题');
+  current().patch({ draft: current().draft + '接着写' });
+  await current().open('t');
+  expect(current().draft).toBe('讨论问题');
+  current().startNew();
+  expect(current().draft).toBe('首页问题接着写');
+});
+
+it.each([
+  ['方向正在生成', 'explore', true], ['原点已经生成', 'root', true],
+  ['只有同文旧卡', 'explore', false], ['生成在别处', 'explore', false],
+  ['改回同一句', 'explore', false], ['讨论已有新提问', 'discuss', true],
+  ['提交被拒', 'root', false], ['同文但不同类型', 'explore', false],
+  ['刷新中断请求', 'explore', true], ['断线且没有结果', 'explore', false],
+] as const)('刷新时核对这次发送的实际结果，%s', async (scenario, kind, clear) => {
+  const text = '怎么写？', node = kind === 'root' ? 'origin' : kind === 'explore' ? 'a' : '';
+  const key = draftKey('t', node);
+  const child = (id: string, parentId: string) => ({
+    id, parentId, parentIds: [parentId], title: id, description: '', nodeType: 'capability',
+    runId: id, wish: text, bridgeAssumptions: [], missingCapabilities: [],
+  });
+  const nodes = [{ id: 'seed', nodeType: 'seed' }, child('a', 'seed'), child('b', 'seed'), child('old', 'a')];
+  const data = { tree: { id: 't' }, canEdit: true, nodes, works: [], materials: [], messages: [] };
+  api.get.mockResolvedValue({ success: true, data });
+  await current().open('t');
+  if (node) writeDraft(key, { text });
+  else current().patch({ draft: text });
+  let finish!: (result: typeof rejected) => void;
+  api.start.mockReturnValueOnce(new Promise(done => { finish = done; }));
+  const sending = current().grow({ kind, nodeId: kind === 'explore' ? node : undefined, prompt: text });
+  await vi.waitFor(() => expect(api.start).toHaveBeenCalledOnce());
+  if (scenario === '提交被拒') { finish(rejected); await sending; }
+  if (scenario === '刷新中断请求' || scenario === '断线且没有结果') {
+    finish({ success: false, error: { code: 'NETWORK_ERROR', message: '连接已中断' } });
+    await sending;
+  }
+  if (scenario === '刷新中断请求') nodes.push(child('new', 'a'));
+  if (scenario === '改回同一句') { writeDraft(key, { text: '新稿' }); writeDraft(key, { text }); }
+  if (scenario === '原点已经生成' || scenario === '提交被拒') nodes.push(child('new', 'seed'));
+  if (scenario === '改回同一句' || scenario === '生成在别处') nodes.push(child('new', scenario === '生成在别处' ? 'b' : 'a'));
+  if (scenario === '同文但不同类型') nodes.push(Object.assign(child('new', 'a'), { wishKind: 'limit' }));
+  if (scenario === '讨论已有新提问') api.get.mockResolvedValueOnce({ success: true, data: {
+    ...data, messages: [{ role: 'user', text, runId: 'new' }],
+  } });
+  if (scenario === '方向正在生成') api.get.mockResolvedValueOnce({ success: true, data: {
+    ...data, run: { id: 'new', nodeId: node, kind, prompt: text, status: 'Running' },
+  } });
+  try { await current().open('t'); } finally { finish(rejected); await sending; }
+  expect(readDraft(key)?.text).toBe(clear ? undefined : text);
+  expect(api.start).toHaveBeenCalledOnce();
+});
+
+it.each(['未改', '已改', '明确拒绝'] as const)('首次读取早于受理，后续画布更新核对中断的提问（%s）', async state => {
+  const reply = await sendAndWaitForReceipt();
+  await reply(state === '明确拒绝' ? rejected : { success: false, error: { code: 'NETWORK_ERROR', message: '连接中断' } });
+  await current().open('t');
+  expect(current().draft).toBe('怎么写？');
+  if (state === '已改') current().patch({ draft: '重新问' });
+  api.get.mockResolvedValue({ success: true, data: {
+    tree: { id: 't' }, canEdit: true, nodes: [], materials: [], works: [],
+    messages: [{ role: 'user', text: '怎么写？', runId: 'new' }],
+  } });
+  await current().refresh();
+  const expected = state === '未改' ? '' : state === '已改' ? '重新问' : '怎么写？';
+  expect(current().draft).toBe(expected);
+  expect(readDraft(draftKey('t'))?.text ?? '').toBe(expected);
+  expect(api.start).toHaveBeenCalledOnce();
+});
+
+it.each(['已打开', '读取中'] as const)('切回原画布时才受理，主动读回结果（%s）', async state => {
+  const reply = await sendAndWaitForReceipt();
+  current().startNew();
+  const stale = await api.get('t');
+  let release!: () => void;
+  api.get.mockReturnValueOnce(new Promise(resolve => { release = () => resolve(stale); }));
+  const opened = current().open('t');
+  if (state === '已打开') { release(); await opened; }
+  api.get.mockResolvedValue({ success: true, data: { ...stale.data, messages: [{ role: 'user', text: '怎么写？', runId: 'new' }] } });
+  await reply(accepted);
+  release(); await opened;
+  expect(current().session.messages[0]?.runId).toBe('new');
+  expect(current().draft).toBe('');
+  expect(api.start).toHaveBeenCalledOnce();
+});
+
+it.each(['稍后落卡', '未受理', '已离开'])('首次读取还没有结果时仅短暂补读，%s', async state => {
+  const reply = await sendAndWaitForReceipt();
+  await reply({ success: false, error: { code: 'DISCONNECTED', message: '已断开' } });
+  vi.useFakeTimers();
+  try {
+    await current().open('t');
+    api.get.mockClear();
+    if (state === '稍后落卡') api.get.mockResolvedValue({ success: true, data: {
+      tree: { id: 't' }, canEdit: true, nodes: [], materials: [], works: [],
+      messages: [{ role: 'user', text: '怎么写？', runId: 'new' }],
+    } });
+    if (state === '已离开') current().startNew();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(api.get).toHaveBeenCalledTimes(state === '已离开' ? 0 : state === '未受理' ? 3 : 1);
+    expect(readDraft(draftKey('t'))?.text).toBe(state === '稍后落卡' ? undefined : '怎么写？');
+    expect(api.start).toHaveBeenCalledOnce();
+  } finally { vi.useRealTimers(); }
+});
+
+const boundary = '方'.repeat(198) + 'A，';
+it.each([
+  ['怎么写？', '怎么写？', true, true], ['怎么写？', '怎么写？', false, false],
+  [boundary, boundary, true, true], [boundary + '怎么写？', boundary + '…', true, true],
+  [boundary + '未受理', boundary + '…', false, false], [boundary + '另一题', '内容不同', true, false],
+] as const)('新建画布后按保存的目标和新任务核对，保留未发全文（第 %# 组）', async (text, focus, landed, clear) => {
+  const reply = await sendAndWaitForReceipt(true, text);
+  expect(api.start.mock.calls[0][1].focus).toBe(text);
+  api.get.mockResolvedValueOnce({ success: true, data: {
+    tree: { id: 't', focus }, canEdit: true, materials: [], messages: [], works: [],
+    nodes: landed ? [{ id: 'seed', nodeType: 'seed' }, {
+      id: 'a', runId: 'new', parentIds: [], nodeType: 'capability', description: '', bridgeAssumptions: [], missingCapabilities: [],
+    }] : [],
+  } });
+  try { await current().open('t'); } finally { await reply(rejected); }
+  expect(current().draft).toBe(clear ? '' : text);
+});
+
+it.each([true, false])('提问后先离开，迟到的回执只处理原画布的草稿（已受理 %s）', async success => {
+  const reply = await sendAndWaitForReceipt();
+  current().startNew();
+  current().patch({ draft: '第二份草稿' });
+  await reply(success ? accepted : rejected);
+  expect(current().session.id).toBe('');
+  expect(current().draft).toBe('第二份草稿');
+  await current().open('t');
+  expect(current().draft).toBe(success ? '' : '怎么写？');
+  expect(readDraft(draftKey(''))?.text).toBe('第二份草稿');
+});
+
+it('切回原画布又重写相同内容时，迟到的成功回执不能清掉新稿', async () => {
+  const reply = await sendAndWaitForReceipt(true);
+  current().startNew();
+  await current().open('t');
+  current().patch({ draft: '' });
+  current().patch({ draft: '怎么写？' });
+  await reply(accepted);
+  expect(current().draft).toBe('怎么写？');
+  expect(readDraft(draftKey('t'))?.text).toBe('怎么写？');
+});
+
+it('换账号后进入同一画布，上一位用户的回执不能清掉当前草稿', async () => {
+  const reply = await sendAndWaitForReceipt();
+  useAuthStore.getState().login({ ...user, userId: 'bob' }, 'test');
+  await current().open('t');
+  current().patch({ draft: '另一份' });
+  await reply(accepted);
+  expect(current().draft).toBe('另一份');
+  expect(readDraft(draftKey('t'))?.text).toBe('另一份');
+});
+
+it('只接续同一浏览位置的有效草稿，不覆盖显式跳转，删除成功才清掉对应画布', async () => {
+  const mark = { tree: 't', id: 'd', offset: -5, top: 665 };
+  for (const tree of ['t', 'tt']) writeDraft(draftKey(tree, 'd'), { text: '先写一个真实案例', kind: 'limit' });
+  rememberEditor('entry', 't', 'd', mark);
+  expect(resumeEditor('entry', 't')).toEqual({ node: 'd', mark });
+  expect(resumeEditor('link', 't')).toBeUndefined();
+  expect(resumeEditor('entry', 'tt')).toBeUndefined();
+  api.remove.mockResolvedValueOnce(rejected).mockResolvedValueOnce(accepted);
+  await current().remove('t');
+  expect(resumeEditor('entry', 't')?.node).toBe('d');
+  await current().remove('t');
+  expect(resumeEditor('entry', 't')).toBeUndefined();
+  expect(readDraft(draftKey('tt', 'd'))?.text).toBe('先写一个真实案例');
+});
+
+it('换账号同时清理首页和方向草稿，较晚的创建结果不能写到别人名下', async () => {
+  current().patch({ draft: '第一份' });
+  writeDraft(draftKey('t', 'a'), { text: '另一份' });
+  const pending = current().launch();
+  useAuthStore.getState().login({ ...user, userId: 'bob' }, 'test');
+  await pending;
+  expect(current().draft).toBe('');
+  expect(current().session.id).toBe('');
+  expect(api.start).not.toHaveBeenCalled();
+  useAuthStore.setState({ user });
+  expect(readDraft(draftKey(''))).toBeUndefined();
+  expect(readDraft(draftKey('t', 'a'))).toBeUndefined();
+});
+
+it('损坏、写满和禁用存储都不阻碍继续输入，也不读出已过期的旧句', () => {
+  const key = draftKey('')!;
+  sessionStorage.setItem(key, '{');
+  expect(readDraft(key)).toBeUndefined();
+  sessionStorage.setItem(key, JSON.stringify({ text: '旧句', kind: 'constructor' }));
+  expect(readDraft(key)?.kind).toBeUndefined();
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full'); });
+  current().patch({ draft: '新句' });
+  expect(current().draft).toBe('新句');
+  expect(readDraft(key)).toBeUndefined();
+  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('disabled'); });
+  expect(readDraft(key)).toBeUndefined();
+});

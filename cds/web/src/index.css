@@ -550,7 +550,7 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
       padding-right: calc(66.6667vw - var(--cds-main-px, 1.5rem) + 0.75rem) !important;
     }
     .cds-branch-master-rail .cds-branch-card-grid {
-      --cds-branch-card-min: 14rem;
+      /* 单列不读取列宽下限。不要改写继承变量，否则每张卡的整棵子树都要重算样式。 */
       grid-template-columns: minmax(0, 1fr);
     }
   }

@@ -5,6 +5,7 @@ import type { DeploymentInputSnapshot } from './deployment-input.js';
 import { deploymentInputBranch } from './deployment-input.js';
 import { resolveEffectiveProfile, type ContainerService } from './container.js';
 import type { ArtifactAdmission } from './artifact-admission.js';
+import { isArtifactConflict } from './artifact-conflict.js';
 import { isSelfUpdateDraining } from './deploy-drain.js';
 import { mapArtifactProducer } from './ci-image-diagnosis.js';
 import type { GitHubWorkflowRunEvent } from './github-webhook-dispatcher.js';
@@ -72,10 +73,13 @@ export function refreshArtifactWaiters(options: {
       const item = waiters[offset];
       const key = keyOf(item.pending);
       if (isSelfUpdateDraining(Date.now())) return [];
+      // Skip the whole round (Docker, Git, cache reservations and probe logs)
+      // unless a trusted producer event has explicitly targeted this waiter.
+      const fresh = !!targetKeys && !!round.wakes.get(key)?.receipts.size;
+      if (!fresh && (item.input.artifactAdmission?.conflictWait?.nextAt ?? 0) > Date.now()) continue;
       if (!targetKeys && round.lastChecks.has(key) && now() - round.lastChecks.get(key)! < (options.recheckMs ?? 30_000)) continue;
       // 无回执的补查仍用普通重试缓存，也不顺延常规巡检的冷却时间。
       if (!targetKeys) round.lastChecks.set(key, now());
-      const fresh = !!targetKeys && !!round.wakes.get(key)?.receipts.size;
       const assertCurrent = () => {
         const branch = options.getBranch(item.pending.branchId);
         if (!coordinator.isArtifactWaiterCurrent(item.pending) || !branch
@@ -96,6 +100,7 @@ export function refreshArtifactWaiters(options: {
           ? await options.inspect(item.pending, item.input, branch, assertCurrent, fresh, roundPulls)
           : await options.containerService.inspectDeploymentArtifacts(profiles, previous.targetCommitSha, assertCurrent,
             { projectId: project, roundPulls, retry: !fresh && previous.checkedAt ? { profileId: previous.profileIds?.[0] } : undefined,
+              conflictProfileId: isArtifactConflict(previous) ? previous.profileIds?.[0] : undefined,
               previousArtifacts: previous.executorId === 'local' ? previous.artifacts : undefined });
         assertCurrent();
         if (isSelfUpdateDraining(Date.now())) return [];
@@ -190,7 +195,8 @@ export function wakeArtifactWaitersAfterWorkflow(coordinator: BranchOperationCoo
     const projectId = pending.request.projectId || 'default';
     const project = state.getProject(projectId);
     const admission = input.artifactAdmission!;
-    if (admission.checkedAt && admission.reason !== 'missing') continue;
+    if (admission.checkedAt && admission.reason !== 'missing' && !isArtifactConflict(admission)) continue;
+    if (admission.conflictWait?.receipt === receipt) continue;
     if (!branch || (branch.projectId || 'default') !== projectId || branch.branch !== run.head_branch
       || project?.githubRepoFullName?.toLowerCase() !== repository
       || (branch.githubRepoFullName && branch.githubRepoFullName.toLowerCase() !== repository)

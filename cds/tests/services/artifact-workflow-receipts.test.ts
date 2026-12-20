@@ -48,6 +48,22 @@ describe('手工部署无 Webhook 时只读查证构建回执', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { endSelfUpdateDrain(); vi.useRealTimers(); });
 
+  it.each(['platform-mismatch', 'revision-mismatch'] as const)('重启后 %s 不被重复回执唤醒，只有新一次构建可提前复核', async reason => {
+    const f = fixture(), [{ pending, input }] = f.coordinator.getArtifactWaiters();
+    const restored = { ...input.artifactAdmission!, reason, conflictWait: { since: Date.now(), checks: 1,
+      nextAt: Date.now() + 120_000, receipt: 'https://github.com/inernoro/prd_agent/actions/runs/42' } };
+    f.coordinator.updateArtifactWaiter(pending, restored);
+    await refreshArtifactWaiters({ coordinator: f.coordinator, getBranch: f.state.getBranch,
+      containerService: { inspectDeploymentArtifacts: f.inspect } });
+    wakeArtifactWaitersAfterWorkflow(f.coordinator, f.state, { action: 'completed', installation: { id: 9 }, repository: repo, workflow_run: completed });
+    await f.check(); await vi.advanceTimersByTimeAsync(1);
+    expect(f.inspect).not.toHaveBeenCalled();
+    f.runs[0] = { ...completed, run_attempt: 2 };
+    f.inspect.mockResolvedValueOnce({ ...restored, state: 'ready' });
+    await f.check(); await vi.advanceTimersByTimeAsync(1);
+    expect(f.inspect).toHaveBeenCalledTimes(1); expect(f.claimed).toEqual([f.first]);
+  });
+
   it('没有分支 CI 缓存仍按精确目标查询，同一回执与 webhook 去重，只有完整准入通过才可领取', async () => {
     const f = fixture();
     await f.check(); await vi.advanceTimersByTimeAsync(1);

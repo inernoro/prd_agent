@@ -3,6 +3,11 @@ import { shellQuoteArg } from './secure-database-cli.js';
 
 export type ReleaseGitRunner = (args: readonly string[]) => string | Promise<string>;
 export const READ_TIMEOUT_MS = 3000;
+// A quiet diff reports a difference with 1. Keep all other failures distinct
+// without passing command output, paths or credentials through the API.
+export class ReleaseGitExitError extends Error {
+  constructor(readonly exitCode: number) { super('Release Git read failed'); }
+}
 const MAX_QUEUED_READS = 16;
 const MAX_INPUT_BYTES = 1024 * 1024;
 interface ReadJob {
@@ -41,7 +46,7 @@ async function readOutput(shell: IShellExecutor, command: string, timeout: numbe
     },
   });
   assertCurrent?.();
-  if (result.exitCode !== 0) throw new Error('Release Git read failed');
+  if (result.exitCode !== 0) throw new ReleaseGitExitError(result.exitCode);
   return output;
 }
 /** 纯本地Git读取，复用既有非紧急隔离能力；缺能力明确不可用，不从Master创建命令。 */

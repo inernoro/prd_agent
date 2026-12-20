@@ -35,6 +35,69 @@ function lostResponse() {
 }
 
 describe('完整预构建产物准入', () => {
+  it.each(['current', 'old', 'ambiguous', 'other-platform', 'same-digest', 'audit-offline', 'receipt-lost', 'receipt-mismatch'] as const)(
+    '目标缺失且未结拉取只读到旧回退镜像时，从同一仓库的当前清单恢复，证据不足不放行（%s）', async scenario => {
+      const shell = fixture(), measurement = new ArtifactVerificationAttempt();
+      const alias = 'ghcr.io/owned/worker:branch-main';
+      const remote = 'sha256:' + 'e'.repeat(64), fixed = 'ghcr.io/owned/worker@' + remote;
+      const events: any[] = [];
+      const cache = new ImageCacheGovernance({ shell, catalog: '/unused', instanceId: 'match', budgetBytes: 1,
+        protectedReferences: () => [], audit: {
+          record: () => {}, recordImmediate: async row => { events.push(row); },
+          findRecent: async () => scenario === 'audit-offline' ? [] : events,
+        } });
+      configureImageCacheGovernance(cache);
+      const old = 'a'.repeat(40), main = 'f'.repeat(40);
+      const metadata = (revision: string, ref: string) => ({ Id: id, RepoDigests: [ref], Os: 'linux', Architecture: 'amd64',
+        Config: { Labels: { 'org.opencontainers.image.revision': revision } } });
+      const prepare = vi.spyOn(cache, 'prepare').mockResolvedValueOnce({ knownMissing: true })
+        .mockResolvedValueOnce({ confirmedImage: metadata(old, digest) }).mockResolvedValue({ token: 'fixed' });
+      const descriptor = { Descriptor: { digest: scenario === 'same-digest' ? id : remote,
+        platform: { os: 'linux', architecture: scenario === 'other-platform' ? 'arm64' : 'amd64' } } };
+      shell.addResponsePatternFirst(/docker manifest inspect --verbose/, () => ({
+        stdout: JSON.stringify(scenario === 'ambiguous' ? [descriptor, descriptor] : [descriptor]), stderr: '', exitCode: 0 }));
+      const pull = vi.spyOn(cache, 'executePull').mockResolvedValue({ outcome: 'success', recorded: true });
+      vi.spyOn(cache, 'settlePulls').mockResolvedValue(scenario === 'receipt-lost' ? [] : [{ outcome: 'success', identity: 'pull:fixture',
+        source: 'caller', reservedBytesEstimate: 0, freshImage: metadata(scenario === 'old' ? old : main,
+          scenario === 'receipt-mismatch' ? digest : fixed) }]);
+      const compare = vi.fn(async (revision: string) => revision === main);
+      const result = await inspectDeploymentArtifacts(shell, [{ ...profile('design'), fallbackImage: alias, buildScope: ['design/**'] }],
+        target, () => {}, { measurement, previousArtifacts: [], projectId: 'owned', isComponentUnchangedSince: compare });
+      expect(events).toHaveLength(1);
+      expect(measurement.hasSignal('pending-fallback-rejected')).toBe(true);
+      const resolved = ['current', 'old', 'receipt-lost', 'receipt-mismatch'].includes(scenario);
+      expect(prepare.mock.calls.map(row => row[0])).toEqual(resolved ? [image, alias, fixed] : [image, alias]);
+      expect(pull.mock.calls.map(row => row[1])).toEqual(resolved ? [fixed] : []);
+      if (scenario === 'current') {
+        expect(result).toMatchObject({ state: 'ready', artifacts: [{ selectedImage: alias, requestedImage: image, image: fixed,
+          revision: main, proof: { kind: 'component-unchanged', buildScope: ['design/**'] } }] });
+        expect(compare.mock.calls.map(row => row[0])).toEqual([old, main]);
+      } else {
+        expect(result).toMatchObject({ state: 'waiting', artifacts: [],
+          reason: scenario.startsWith('receipt-') ? 'verification-unavailable' : 'revision-mismatch' });
+      }
+    });
+
+  it('六个服务卡在最后一个时只开启阻塞项，收到新产物时仍复核五份旧摘要', async () => {
+    const shell = fixture();
+    const services = Array.from({ length: 6 }, (_, i) => ({ ...profile('s' + i), dockerImage: image.replace('/worker:', '/s' + i + ':') }));
+    const previousArtifacts = services.slice(0, 5).map(p => ({ profileIds: [p.id], requestedImage: p.dockerImage,
+      selectedImage: p.dockerImage, image: digest.replace('worker', p.id), revision: target, platform: 'linux/amd64' }));
+    let pass = false;
+    const seen: string[] = [];
+    shell.addResponsePatternFirst(/docker image inspect .*\/(s[0-5])[:@]/, ([, service]) => {
+      seen.push(service);
+      return { exitCode: 0, stderr: '', stdout: JSON.stringify([{ Id: id, RepoDigests: [digest.replace('worker', service)], Os: 'linux',
+        Architecture: 'amd64', Config: { Labels: { 'org.opencontainers.image.revision': service === 's5' && !pass ? 'a'.repeat(40) : target } } }]) };
+    });
+    const check = () => inspectDeploymentArtifacts(shell, services, target, undefined, { conflictProfileId: 's5', previousArtifacts });
+    expect(await check()).toMatchObject({ state: 'waiting', reason: 'revision-mismatch', artifacts: previousArtifacts,
+      conflict: { kind: 'revision-different', candidate: 'primary' } });
+    expect(seen).toEqual(['s5']);
+    pass = true; seen.length = 0;
+    expect((await check()).state).toBe('ready');
+    expect(seen).toEqual(['s5', 's0', 's1', 's2', 's3', 's4']);
+  });
   it('已存在同一引用的预留时标明等待，不误报本轮首次拉取结果丢失', async () => {
     const { prepare, execute, settle, inspect, measurement } = lostResponse();
     prepare.mockResolvedValue({ awaitingPullResult: true });

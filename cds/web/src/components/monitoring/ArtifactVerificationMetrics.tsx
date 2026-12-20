@@ -17,6 +17,8 @@ const signalNames: Record<ArtifactVerificationSignal, string> = {
   'pull-result-unknown': '本次拉取结果待确认',
   'receipt-unconfirmed': '拉取回执未确认',
   'registry-no-credentials': '执行器缺少镜像仓库凭据',
+  'pending-fallback-rejected': '未结拉取的本地候选未通过核验',
+  'registry-digest-rechecked': '已按仓库当前摘要重新核验',
 };
 
 const waitReasons: Record<ArtifactWaitReason, string> = {
