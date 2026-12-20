@@ -1,7 +1,7 @@
 /**
  * MAP 最小 Service Worker
  *
- * 唯一职责：接收 Web Share Target（manifest.webmanifest 的 share_target）的
+ * 接收 Web Share Target（manifest.webmanifest 的 share_target）的
  * POST /share-defect 请求 —— 把手机系统分享菜单送来的截图暂存进 Cache Storage，
  * 然后 303 重定向到缺陷提交面板（/defect-agent?action=submit&shared=1）。
  *
@@ -22,10 +22,88 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
+// Only the isolated preview returned by CDS for this experiment. Never infer
+// an issuer from the hostname, a query parameter, or a message from a page.
+if (self.location.origin === 'https://map-login-parallel-codex-prd-agent.miduo.org') {
+  const liveCheck = 'https://cds.miduo.org/api/hosted-sso/panel/session?bindingCheck=live';
+  const navigations = new Map();
+  const claimWindow = 650;
+
+  function isLogin(request) {
+    if (request.destination !== 'document' || self.navigator.connection?.saveData ||
+        request.headers.get('save-data') === 'on' || request.headers.has('purpose') ||
+        request.headers.has('sec-purpose') || request.signal.aborted) return false;
+    const page = new URL(request.url);
+    if (page.origin !== self.location.origin || !/^\/login\/?$/.test(page.pathname) ||
+        page.hash || (page.search && !/^\?returnUrl=[^&]*$/.test(page.search))) return false;
+    const back = page.searchParams.get('returnUrl') || '/';
+    if (!back.startsWith('/') || back.startsWith('//') || /\\|%5c|[\x00-\x1f]/i.test(back)) return false;
+    const dest = new URL(back, page);
+    return dest.origin === page.origin && !/^\/(?:_cds|api)\//.test(dest.pathname);
+  }
+
+  self.addEventListener('fetch', (event) => {
+    const { request } = event;
+    if (request.method !== 'GET') return;
+    if (request.mode === 'navigate') {
+      const id = event.resultingClientId;
+      if (!id || navigations.size >= 8 || navigations.has(id) || !isLogin(request)) return;
+      // Let Chrome load the original HTML normally. Start only the widget's
+      // read-only CORS request, without forwarding any navigation headers.
+      const controller = new AbortController();
+      const work = { page: request.url, start: performance.now(), controller };
+      const discard = () => {
+        if (navigations.get(id) !== work) return;
+        navigations.delete(id);
+        clearTimeout(work.timer);
+        controller.abort();
+      };
+      navigations.set(id, work);
+      work.timer = setTimeout(discard, claimWindow);
+      request.signal.addEventListener('abort', discard, { once: true });
+      work.response = fetch(liveCheck, {
+        mode: 'cors', credentials: 'include', cache: 'no-store', redirect: 'error',
+        referrerPolicy: 'no-referrer', priority: 'high', signal: controller.signal,
+      });
+      // Only keep the original response stream for this navigation. Never
+      // parse, persist, clone or share a result with another document.
+      event.waitUntil(work.response.then(() => {
+        work.received = performance.now();
+      }, discard));
+      return;
+    }
+    if (!navigations.size || request.url !== liveCheck || request.destination !== '' ||
+        request.mode !== 'cors' || request.credentials !== 'include' || request.redirect !== 'error' ||
+        request.cache !== 'no-store' || request.integrity || request.headers.has('authorization') ||
+        request.headers.has('range') || request.signal.aborted) return;
+    const work = navigations.get(event.clientId);
+    if (!work) return;
+    // Claim synchronously before awaiting anything. Focus/revocation checks
+    // and all subsequent reads always use the network.
+    navigations.delete(event.clientId);
+    clearTimeout(work.timer);
+    const abort = () => work.controller.abort();
+    request.signal.addEventListener('abort', abort, { once: true });
+    event.respondWith((async () => {
+      const client = await self.clients.get(event.clientId).catch(() => undefined);
+      const now = performance.now();
+      if (request.signal.aborted) {
+        abort();
+        return Response.error();
+      }
+      if (client?.type !== 'window' || client.frameType !== 'top-level' ||
+          client.visibilityState !== 'visible' || client.url !== work.page ||
+          now - work.start > claimWindow || (work.received != null && now - work.received > 150)) {
+        abort();
+        return fetch(request);
+      }
+      return work.response;
+    })());
+  });
+}
+
 self.addEventListener('fetch', (event) => {
-  const url = new URL(event.request.url);
-  if (event.request.method !== 'POST' || url.pathname !== SHARE_PATH) {
-    // 其余请求一律不拦截（无 respondWith 即走网络），SW 只当 share target 的收件箱
+  if (event.request.method !== 'POST' || new URL(event.request.url).pathname !== SHARE_PATH) {
     return;
   }
 

@@ -1,8 +1,8 @@
 /**
  * PWA Service Worker 注册。
  *
- * sw.js 只承担 Web Share Target 收件箱职责（手机截图分享 → 暂存 → 跳转缺陷提交面板），
- * 不做任何静态资源缓存，因此注册对现有页面加载行为零影响。
+ * sw.js 接收 Web Share Target 分享的截图，不缓存静态资源。
+ * 独立试验预览还会在登录页导航时并行发起浮窗的实时校验。
  */
 export function registerPwaServiceWorker(): void {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
