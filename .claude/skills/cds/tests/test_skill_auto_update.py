@@ -453,7 +453,8 @@ def test_slash_cds_pinned_v25_to_current(legacy_project, releases, monkeypatch, 
     assert git_snapshot() == (site.before if case == "clean" else before)
 
 
-@pytest.mark.parametrize("mode", ["credentials", "linked-checkout", "second-host", "linked-receipt", "read-only"])
+@pytest.mark.parametrize("mode", ["credentials", "linked-checkout", "second-host", "linked-receipt", "read-only",
+                                  "equivalent-host"])
 def test_trusted_host_respects_workspace_boundaries(site, tmp_path_factory, mode):
     # No environment overrides. A trusted host can be installed outside Git.
     host = tmp_path_factory.mktemp("host")
@@ -478,6 +479,8 @@ def test_trusted_host_respects_workspace_boundaries(site, tmp_path_factory, mode
     env = os.environ.copy()
     if mode == "read-only":
         env["CDSCLI_NO_AUTO_UPDATE"] = "1"
+    if mode == "equivalent-host":
+        env["CDS_HOST"] = "  " + site.origin.upper() + "/  "
     site.version = "0.27.29"
     site.bundle = archive(package(site.version))
     site.sha = up.digest(site.bundle)

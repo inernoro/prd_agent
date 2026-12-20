@@ -310,7 +310,7 @@ describe('Projects router (P4 Part 2)', () => {
       expect(list.body.projects).toMatchObject([{ id: 'idle', skillMaintenance: hint }]);
       const restored = await request(server, 'GET', url, undefined, { ...key, 'x-cdscli-version': '0.16.0' });
       expect(restored.body.skillMaintenance).toMatchObject({ kind: 'cds.managed-skills.v1',
-        scope: 'existing-managed', skillsRoot: '.cds/managed-skills/skills' });
+        scope: 'existing-managed', skillsRoot: '.cds/managed-skills/skills', ifMissing: 'continue-first-migration' });
       expect(restored.body.skillMaintenance).not.toHaveProperty('discovery');
       for (const headers of [{ 'x-cdscli-version': '0.27.25' }, { ...key, 'x-cdscli-version': '0.27.26' },
         { ...key, 'x-cdscli-version': '0.27.25-custom' }]) {

@@ -48,8 +48,8 @@ export function legacySkillPreflight(req: { headers: Record<string, unknown> }) 
   if (match[1] !== '27' || Number(match[2]) < 24) {
     return {
       kind: 'cds.managed-skills.v1', scope: 'existing-managed',
-      skillsRoot: '.cds/managed-skills/skills',
-      hint: '本项目若已有同站同项目的托管包，/cds 优先用它做日常版本检查并读取技能。保留旧入口，不重复业务操作。只读或关闭更新时跳过维护。',
+      skillsRoot: '.cds/managed-skills/skills', ifMissing: 'continue-first-migration',
+      hint: '本项目若已有同站同项目的托管包，/cds 优先用它做版本检查。尚无托管目录时继续原有首次迁移流程。保留旧入口，不重复业务操作。只读或关闭更新时跳过维护。',
     } as const;
   }
   return {

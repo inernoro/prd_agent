@@ -89,10 +89,10 @@ if (bound) {
   if (process.env.CDSCLI_NO_AUTO_UPDATE) say(0, '已关闭自动更新。', { reason: 'disabled', fresh: false });
   // Resolve only metadata. The updater checks all saved bindings, Git origin,
   // current instance and any explicit overrides before the anonymous request.
-  const host = process.env.CDS_HOST || workspaceJson('.cds/managed-skills/binding.json')?.host
+  const origin = process.env.CDS_HOST || workspaceJson('.cds/managed-skills/binding.json')?.host
     || workspaceJson('.cds/credentials.json')?.host;
-  if (!rootDir || !existsSync(updater) || typeof host !== 'string'
-      || !/^(?:https?:\/\/)?[a-zA-Z0-9.:[\]-]+\/*$/.test(host)) {
+  const host = typeof origin === 'string' ? origin.trim() : '';
+  if (!rootDir || !existsSync(updater) || !/^(?:https?:\/\/)?[a-z0-9.:[\]-]+\/*$/i.test(host)) {
     say(0, '未确认当前项目的原有绑定，保留原版。', { reason: 'unbound', fresh: false });
   }
   args.push('--bootstrap', '--host', host);
