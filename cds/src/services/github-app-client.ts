@@ -33,6 +33,7 @@ export type FetchLike = (url: string, init?: {
   ok: boolean;
   status: number;
   statusText: string;
+  headers?: { get(name: string): string | null };
   json: () => Promise<any>;
   text: () => Promise<string>;
 }>;
@@ -122,6 +123,12 @@ export class GitHubAppError extends Error {
     this.name = 'GitHubAppError';
   }
 }
+
+/** 预览漏收 push 的只读核对。只保留判定所需字段，响应中的补丁和作者信息不进入日志。 */
+export type BranchHeadResult = { upstreamId?: string } & (
+  | { ok: true; status: number; sha: string; parent: string; message: string; paths: string[] }
+  | { ok: false; reason: 'installation' | 'timeout' | 'network' | 'http' | 'invalid-json' | 'incomplete'; status?: number; upstreamError?: string }
+);
 
 export class GitHubAppClient {
   private readonly appId: string;
@@ -417,6 +424,60 @@ export class GitHubAppClient {
    * operator can associate a project with one of the App's install
    * targets (their user or org).
    */
+  /** 用完整的 heads 引用查询，不能以回执给出的 SHA 查询自身，也不能误读同名 tag。 */
+  async readBranchHead(installationId: number, repository: string, branch: string, signal: AbortSignal): Promise<BranchHeadResult> {
+    let status: number | undefined;
+    let upstreamId: string | undefined;
+    let stage: 'installation' | 'network' | 'invalid-json' = 'installation';
+    try {
+      const token = await this.getInstallationToken(installationId, signal);
+      stage = 'network';
+      const ref = encodeURIComponent('refs/heads/' + branch);
+      const response = await this.fetchImpl(
+        `https://api.github.com/repos/${repository}/commits/${ref}?per_page=100`,
+        {
+          method: 'GET', signal, redirect: 'error',
+          headers: {
+            Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json',
+            'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'CDS-GitHubApp/1.0',
+          },
+        },
+      );
+      status = response.status;
+      const requestId = response.headers?.get('x-github-request-id');
+      if (requestId && /^[a-z0-9:-]{1,96}$/i.test(requestId)) upstreamId = requestId;
+      if (!response.ok) {
+        // 不回显任意错误文本、仓库路径或凭据。仅记录 GitHub 的标准原因与请求编号。
+        const body = await response.json().catch(() => null);
+        const upstreamError = ['Not Found', 'Bad credentials', 'Resource not accessible by integration',
+          'Validation Failed'].find(message => message === body?.message) ?? (body ? 'other' : 'non-json');
+        return { ok: false, status, upstreamId, reason: 'http', upstreamError };
+      }
+      stage = 'invalid-json';
+      const head = await response.json();
+      // 只核对增量明确的一步提交。满页可能还有下一页，不能据此决定项目范围。
+      const incomplete = { ok: false, reason: 'incomplete', status, upstreamId } as const;
+      if (typeof head?.sha !== 'string' || !/^[a-f0-9]{40}$/.test(head.sha)
+        || !Array.isArray(head.parents) || head.parents.length !== 1
+        || typeof head.parents[0]?.sha !== 'string' || !/^[a-f0-9]{40}$/.test(head.parents[0].sha)
+        || typeof head.commit?.message !== 'string'
+        || !Array.isArray(head.files) || !head.files.length || head.files.length >= 100) return incomplete;
+      const paths = new Set<string>();
+      for (const file of head.files) {
+        if (typeof file?.filename !== 'string' || !file.filename.trim()) return incomplete;
+        paths.add(file.filename);
+        if (file.status === 'renamed') {
+          if (typeof file.previous_filename !== 'string' || !file.previous_filename.trim()) return incomplete;
+          paths.add(file.previous_filename);
+        }
+      }
+      return { ok: true, status, upstreamId, sha: head.sha, parent: head.parents[0].sha, message: head.commit.message, paths: [...paths] };
+    } catch (error) {
+      if (error instanceof GitHubAppError) status = error.status;
+      return { ok: false, status, upstreamId, reason: signal.aborted ? 'timeout' : stage };
+    }
+  }
+
   async listInstallations(): Promise<InstallationSummary[]> {
     const jwt = this.generateAppJwt();
     const res = await this.fetchImpl('https://api.github.com/app/installations?per_page=100', {
