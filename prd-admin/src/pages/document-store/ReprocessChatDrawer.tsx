@@ -758,7 +758,6 @@ export function ReprocessChatDrawer({
   const [folders, setFolders] = useState<FolderNode[]>([]);
 
   const cancelStreamRef = useRef<(() => void) | null>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const pickerBtnRef = useRef<HTMLButtonElement>(null);
   // 同步发送锁：state 是异步的，React 还没提交 setStreamingId 之前
@@ -784,12 +783,6 @@ export function ReprocessChatDrawer({
   // 塞进 history，让"模型 N 轮后看到的还是 N 轮前那份 doc"。但 doc 可能 40k 字，
   // 多轮放大成 N × 40k token，得不偿失。改为标准 chat-with-doc 模式：history 走
   // 短 bubble text，doc 只放本轮 message。该 ref 已彻底移除（Bugbot 八轮 Medium）。
-
-  const scrollToBottom = useCallback(() => {
-    requestAnimationFrame(() => {
-      if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    });
-  }, []);
 
   const nextShortVideoPollToken = useCallback(() => {
     shortVideoPollTokenRef.current += 1;
@@ -1240,7 +1233,6 @@ export function ReprocessChatDrawer({
     setMessages((prev) => [...prev, userMsg, asstMsg]);
     setStreamingId(asstMsgId);
     setInput(current => current === submittedInput ? '' : current);
-    scrollToBottom();
 
     // 锁定本次 stream 关联的 entry id：异步回调到来时如果用户已经切到别的文档，
     // 不能再写当前 drawer 的 state（错把上一篇的错误/完成态绑到新文档上），也不能
@@ -1263,7 +1255,6 @@ export function ReprocessChatDrawer({
         m.id === asstMsgId
           ? { ...m, content: m.content + chunk, phase: 'streaming' }
           : m));
-      scrollToBottom();
     };
     // 思考过程：运行时给了就展示。长推理阶段除了秒数在跳，屏幕上没有别的真实内容，
     // 而这段文字是「模型此刻在想什么」——比一个计数器有信息量得多（CLAUDE.md 规则 #6）。
@@ -1271,7 +1262,6 @@ export function ReprocessChatDrawer({
       if (!isOwnedByCurrentEntry()) return;
       setMessages((prev) => prev.map((m) =>
         m.id === asstMsgId ? { ...m, thinking: (m.thinking ?? '') + chunk } : m));
-      scrollToBottom();
     };
     const onError = (msg: string) => {
       if (!isOwnedByCurrentEntry()) return; // 来自上一篇文档的 stream，丢弃
@@ -1393,7 +1383,6 @@ export function ReprocessChatDrawer({
             m.id === asstMsgId
               ? { ...m, artifacts: [...(m.artifacts ?? []), art], phase: 'streaming' }
               : m));
-          scrollToBottom();
         },
         // 通用体转派/用工具的过程要看得见：等待期屏幕上有推进，不是一个转圈
         // （CLAUDE.md 规则 #6）。同一次调用按 toolUseId 就地更新，不堆卡片。
@@ -1410,7 +1399,6 @@ export function ReprocessChatDrawer({
               : [...list, card];
             return { ...m, tools: next, phase: 'streaming' };
           }));
-          scrollToBottom();
         },
         onError,
         onDone,
@@ -1454,7 +1442,7 @@ export function ReprocessChatDrawer({
     });
     ownStream(stop);
   }, [entryId, globalAsk, storeId, scope, conversationKey, profile, remember, forQuestion, loadingDoc,
-    docLoadError, messages, docContent, docTruncated, scrollToBottom, capabilityForAgent, selectedParams]);
+    docLoadError, messages, docContent, docTruncated, capabilityForAgent, selectedParams]);
 
   const pollShortVideoRun = useCallback(async (runId: string, messageId: string, ownerKey: string, pollToken: number) => {
     for (let i = 0; i < 240; i += 1) {
@@ -1606,7 +1594,6 @@ export function ReprocessChatDrawer({
     ]);
     setStreamingId(asstMsgId);
     setInput('');
-    scrollToBottom();
 
     const ownerKey = conversationKey;
     try {
@@ -1648,7 +1635,7 @@ export function ReprocessChatDrawer({
         sendLockRef.current = false;
       }
     }
-  }, [conversationKey, nextShortVideoPollToken, pollShortVideoRun, scrollToBottom, storeId]);
+  }, [conversationKey, nextShortVideoPollToken, pollShortVideoRun, storeId]);
 
   const handleSendInput = useCallback((input: string) => {
     if (!input.trim() || loadingAgents) return;
@@ -2316,7 +2303,6 @@ export function ReprocessChatDrawer({
         ) : (
           <ContextAsk
             messages={threadMessages}
-            scrollRef={scrollRef}
             title={entryTitle}
             openingQuestions={[]}
             onPick={handleSendInput}

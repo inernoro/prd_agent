@@ -63,6 +63,34 @@ interface Props {
   hideIntro?: boolean;
 }
 
+const THREAD_PADDING = 14;
+
+// 贴底时，若上一问只差半行就能看全，用末尾留白补齐。
+// 只在屏幕上沿穿过文字时调整，不能把回答末尾或操作按钮推到输入区下面。
+function followLatest(view: HTMLDivElement, question: HTMLDivElement | null) {
+  const previous = parseFloat(view.style.paddingBottom) || THREAD_PADDING;
+  const end = view.scrollHeight - view.clientHeight + THREAD_PADDING - previous;
+  let padding = THREAD_PADDING;
+  if (question && end > 0) {
+    const edge = view.getBoundingClientRect().top + end - view.scrollTop;
+    const box = question.getBoundingClientRect();
+    if (box.top < edge && box.bottom > edge) {
+      const range = document.createRange();
+      range.selectNodeContents(question);
+      for (const line of range.getClientRects()) {
+        // 跳过整块气泡和技能标签的容器，只对齐文字行。
+        if (line.height > 2 * THREAD_PADDING || line.top >= edge || line.bottom <= edge) continue;
+        const hidden = edge - line.top;
+        const visible = line.bottom - edge;
+        padding += hidden <= visible ? -Math.ceil(hidden) - 1 : Math.ceil(visible) + 1;
+        break;
+      }
+    }
+  }
+  if (padding !== previous) view.style.paddingBottom = Math.max(2, padding) + 'px';
+  view.scrollTop = view.scrollHeight;
+}
+
 /**
  * 对话流本体：开场白、开场问题、拒绝卡、消息、等待态。
  *
@@ -83,13 +111,17 @@ export default function AskThread({
 
   const followsBottom = useRef(true);
   const hasMessages = messages.length > 0;
+  const lastQuestion = useRef<HTMLDivElement>(null);
+  const latest = messages.at(-1);
+  const turn = latest?.role === 'user' ? latest.id : messages.at(-2)?.id;
+  const previousTurn = useRef(turn);
 
   useLayoutEffect(() => {
     const el = innerRef.current;
     if (!el || !hasMessages || typeof ResizeObserver === 'undefined') return;
     // 换行、收放键盘只改变可读高度，不要把正在看的最后一句推到输入框背后。
     const observer = new ResizeObserver(() => {
-      if (followsBottom.current) el.scrollTop = el.scrollHeight;
+      if (followsBottom.current) followLatest(el, lastQuestion.current);
     });
     observer.observe(el);
     return () => observer.disconnect();
@@ -99,13 +131,14 @@ export default function AskThread({
     const el = innerRef.current;
     if (!el) return;
     // 在 DOM 增长前记录用户是否贴底，避免完成区突然增高后误判为用户正在上翻。
-    if (messages.length > 0 && followsBottom.current) el.scrollTop = el.scrollHeight;
-  }, [messages, openingQuestions, isBusy, innerRef, editing]);
+    if (previousTurn.current !== turn || !hasMessages) followsBottom.current = true;
+    previousTurn.current = turn;
+    if (hasMessages && followsBottom.current) followLatest(el, lastQuestion.current);
+  }, [messages, openingQuestions, isBusy, innerRef, editing, turn, hasMessages]);
 
   const editingEmpty = editing && messages.length === 0;
   const empty = !editing && messages.length === 0;
   const showOpening = empty && openingQuestions.length > 0 && !refusal;
-  const latest = messages.at(-1);
   const completedAnswer = !isBusy && latest?.role === 'assistant'
     && !latest.streaming && !latest.error && latest.content.trim() ? latest : null;
 
@@ -115,9 +148,9 @@ export default function AskThread({
       data-edit-empty={editingEmpty || undefined}
       onScroll={(event) => {
         const el = event.currentTarget;
-        followsBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+        followsBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
       }}
-      style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', padding: 14, display: editingEmpty ? 'none' : 'flex', flexDirection: 'column' }}
+      style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', padding: THREAD_PADDING, display: editingEmpty ? 'none' : 'flex', flexDirection: 'column' }}
     >
       {empty && intro}
       {empty && !intro && !hideIntro && (
@@ -157,7 +190,8 @@ export default function AskThread({
       <div style={{ flexShrink: 0 }}>
       {messages.map((m, index) => (
         // id 给历史面板做锚点：点一条历史要能滚回那一轮，而不是只把面板关掉
-        <div key={m.id} id={`ask-msg-${m.id}`} style={{ marginTop: 16 }}>
+        <div key={m.id} id={`ask-msg-${m.id}`} ref={m.role === 'user' && m.id === turn ? lastQuestion : undefined}
+          style={{ marginTop: 16 }}>
           {renderMessage ? renderMessage(index) : m.role === 'user' ? (
             <AskQuestion content={m.content} skill={m.skill?.label} />
           ) : (

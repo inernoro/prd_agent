@@ -4229,7 +4229,7 @@ export function DocumentStorePage() {
   // 区分三种空态：1) 筛选有但被过滤掉了；2) 真·空（onboarding 引导）；3) 团队空间未选 team
   // 必须确认原始数据(stores)有内容才算"被筛选掉",否则 mine/team 真空态会被误判为"筛选无结果"
   const askAllButton = canAsk && <Button variant="ghost" size="sm" aria-label="问问全部知识库" title="问问全部知识库"
-    className="shrink-0 max-md:min-h-11 max-md:min-w-11 max-md:px-2" onClick={() => setAskAll(true)}>
+    className="kb-ask-all shrink-0 max-md:min-h-11 max-md:min-w-11 max-md:px-2 max-md:text-[13px]" onClick={() => setAskAll(true)}>
     <Sparkles size={16} className="text-token-primary" />问问
   </Button>;
   const isFilteredOut = isEmpty && isStoreTab
@@ -4480,7 +4480,7 @@ export function DocumentStorePage() {
       {isStoreTab && isMobile && (
         <div data-tour-id="library-toolbar" className="px-5 flex flex-col gap-2 pb-1">
           {/* 搜索 */}
-          <div className="flex items-center gap-2">
+          <div className="kb-mobile-actions flex items-center gap-1.5">
           <div className="kb-mobile-search surface-search-field relative min-w-0 flex-1">
             <Search size={12} className="surface-search-icon absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden />
             <input
@@ -4510,7 +4510,7 @@ export function DocumentStorePage() {
               type="button"
               data-tour-id="library-mobile-filter"
               onClick={() => setShowMobileFilters(true)}
-              className="h-11 px-3 rounded-lg inline-flex items-center gap-1.5 shrink-0"
+              className="kb-mobile-filter h-11 px-3 rounded-lg inline-flex justify-center items-center gap-1.5 shrink-0"
               style={{
                 background: mobileFilterCount > 0 ? 'var(--selection-bg)' : 'var(--bg-input)',
                 border: `1px solid ${mobileFilterCount > 0 ? 'var(--selection-border)' : 'transparent'}`,

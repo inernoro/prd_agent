@@ -2,22 +2,27 @@
   color: var(--text-secondary);
   opacity: 1;
 }
-.kb-mobile-search {
-  container-type: inline-size;
+.kb-mobile-actions {
+  container: kb-tools / inline-size;
 }
 /* 没有清空按钮时把空间留给提示。筛选数也会改变搜索框的实际宽度。 */
 .kb-mobile-search input:placeholder-shown {
   padding-right: 8px;
 }
-@container (width < 118px) {
-  .kb-mobile-search .surface-search-icon { display: none; }
-  .kb-mobile-search input { padding-left: 8px; }
+/* 短屏只收起图标。保留两个文字入口和筛选数，给打字的区域留出 160px。 */
+@container kb-tools (width < 342px) {
+  .kb-mobile-actions :is(.kb-ask-all, .kb-mobile-filter) {
+    width: 44px;
+    padding-inline: 0;
+    gap: 2px;
+  }
+  .kb-mobile-actions :is(.kb-ask-all, .kb-mobile-filter) svg { display: none; }
 }
 @media (max-width: 767px) {
   .kb-library-tabs .surface-nav-tabs > .surface-segment {
     flex-grow: 1;
     min-width: 44px;
-    height: 36px;
+    height: 44px;
     padding-inline: 5px;
   }
 }

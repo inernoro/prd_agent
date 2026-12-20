@@ -109,6 +109,45 @@ describe('回答完成后的操作与本页续问', () => {
     expect(scroll.scrollTop).toBe(0);
   });
 
+  it('贴底后上一问只露半行时，用底部留白保全这行，重复渲染不继续移动', () => {
+    render();
+    const scroll = container.firstElementChild as HTMLDivElement;
+    const question = container.querySelector<HTMLElement>('#ask-msg-u1')!;
+    Object.defineProperties(scroll, {
+      clientHeight: { value: 674 },
+      scrollHeight: { get: () => 760 + parseFloat(scroll.style.paddingBottom) },
+    });
+    scroll.scrollTop = 100;
+    scroll.getBoundingClientRect = () => new DOMRect(0, 99, 420, 674);
+    question.getBoundingClientRect = () => new DOMRect(0, 83, 400, 38);
+    const range = document.createRange();
+    Object.assign(range, { getClientRects: () => [new DOMRect(0, 83, 154, 38), new DOMRect(0, 94, 130, 17)] });
+    const create = vi.spyOn(document, 'createRange').mockReturnValue(range);
+    try {
+      render({ messages: [...messages] });
+      expect(scroll.style.paddingBottom).toBe('8px');
+      scroll.scrollTop = 94;
+      question.getBoundingClientRect = () => new DOMRect(0, 89, 400, 38);
+      range.getClientRects = () => [new DOMRect(0, 100, 130, 17)] as unknown as DOMRectList;
+      render({ messages: [...messages] });
+      expect(scroll.style.paddingBottom).toBe('8px');
+    } finally {
+      create.mockRestore();
+    }
+  });
+
+  it('向上回看一行时不被流式更新拉回，主动再问才回到新回答', () => {
+    render();
+    const scroll = container.firstElementChild as HTMLDivElement;
+    Object.defineProperties(scroll, { clientHeight: { value: 400 }, scrollHeight: { value: 840 } });
+    scroll.scrollTop = 412;
+    act(() => scroll.dispatchEvent(new Event('scroll')));
+    render({ messages: [messages[0], { ...messages[1], content: '继续回答', streaming: true }], isBusy: true });
+    expect(scroll.scrollTop).toBe(412);
+    render({ messages: [...messages, { ...messages[0], id: 'u2' }, { ...messages[1], id: 'a2', streaming: true }], isBusy: true });
+    expect(scroll.scrollTop).toBe(840);
+  });
+
   it('完成区增高时继续跟随底部，用户上翻历史时不抢滚动位置', () => {
     render();
     const scroll = container.firstElementChild as HTMLDivElement;
