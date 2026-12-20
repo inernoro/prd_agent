@@ -366,21 +366,42 @@ export function RotationDrawer({ testId, onClose, onUseOwnKey, onDisableModel, o
   useEffect(() => {
     let alive = true;
     let timer: number | undefined;
+    let currentData: RotationTest | null = null;
+    let transientFailures = 0;
     setPollError(null);
+    const scheduleTransientRetry = (msg: string) => {
+      if (!alive) return;
+      transientFailures += 1;
+      setPollError(msg);
+      if ((currentData === null || isRunning(currentData)) && transientFailures <= 12) {
+        const delayMs = Math.min(3000, 800 * transientFailures);
+        timer = window.setTimeout(() => void poll(), delayMs);
+      }
+    };
     const poll = async () => {
       try {
         const res = await getRotationTest(activeId);
         if (!alive) return;
         if (!res.success) {
-          setPollError(res.error?.code === 'NOT_FOUND' ? '找不到这次测试记录，可能已过期或已被清理。' : res.error?.message || '读取测试进度没有成功。');
+          const code = res.error?.code;
+          if (code === 'NOT_FOUND' || code === 'UNAUTHORIZED' || code === 'FORBIDDEN') {
+            setPollError(code === 'NOT_FOUND' ? '找不到这次测试记录，可能已过期或已被清理。' : res.error?.message || '无权读取这次测试进度。');
+            return;
+          }
+          scheduleTransientRetry(res.error?.message || '读取测试进度遇到瞬时异常，正在自动重试…');
           return;
         }
-        if (!res.data || !Array.isArray(res.data.items)) { setPollError('测试进度数据不完整。'); return; }
+        if (!res.data || !Array.isArray(res.data.items)) {
+          scheduleTransientRetry('测试进度数据暂时不完整，正在自动重试…');
+          return;
+        }
+        currentData = res.data;
+        transientFailures = 0;
         setTest(res.data);
         setPollError(null);
         if (isRunning(res.data)) timer = window.setTimeout(() => void poll(), 700);
       } catch {
-        if (alive) setPollError('读取测试进度时网络中断。');
+        scheduleTransientRetry('读取测试进度时网络瞬断，正在自动重试…');
       }
     };
     void poll();

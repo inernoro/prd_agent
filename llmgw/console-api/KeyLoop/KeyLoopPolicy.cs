@@ -676,6 +676,147 @@ public static class KeyLoopPolicy
         return (changed, nextStreamOpt, nextCompletionTokens, flippedToken);
     }
 
+    /// <summary>
+    /// 校验 GET /models/{id} 返回的 2xx 响应体确实是有效模型元数据 JSON 且标识与目标型号一致，
+    /// 防止门户首页 200 HTML 或不相关 JSON 假阳性通过生图型号探测。
+    /// </summary>
+    public static bool TryValidateSingleModelMetadataJson(
+        ReadOnlySpan<byte> bodyBytes,
+        string expectedModelId,
+        out bool hasBusinessError,
+        out bool modelIdMismatch)
+    {
+        hasBusinessError = false;
+        modelIdMismatch = false;
+        if (bodyBytes.IsEmpty || string.IsNullOrWhiteSpace(expectedModelId))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(bodyBytes.ToArray());
+            var root = doc.RootElement;
+            if (root.ValueKind != System.Text.Json.JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            if (root.TryGetProperty("error", out var errEl)
+                && errEl.ValueKind != System.Text.Json.JsonValueKind.Null
+                && errEl.ValueKind != System.Text.Json.JsonValueKind.False)
+            {
+                hasBusinessError = true;
+                return false;
+            }
+
+            var target = expectedModelId.Trim();
+            var targetShort = target.Contains('/') ? target[(target.LastIndexOf('/') + 1)..] : target;
+
+            static bool MatchesModelId(string? actualRaw, string expectedFull, string expectedShort)
+            {
+                if (string.IsNullOrWhiteSpace(actualRaw)) return false;
+                var actual = actualRaw.Trim();
+                if (string.Equals(actual, expectedFull, StringComparison.OrdinalIgnoreCase)) return true;
+                var actualShort = actual.Contains('/') ? actual[(actual.LastIndexOf('/') + 1)..] : actual;
+                return string.Equals(actualShort, expectedShort, StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (root.TryGetProperty("id", out var idEl) && idEl.ValueKind == System.Text.Json.JsonValueKind.String)
+            {
+                if (MatchesModelId(idEl.GetString(), target, targetShort))
+                {
+                    return true;
+                }
+                modelIdMismatch = true;
+                return false;
+            }
+
+            if (root.TryGetProperty("model", out var modelEl) && modelEl.ValueKind == System.Text.Json.JsonValueKind.String)
+            {
+                if (MatchesModelId(modelEl.GetString(), target, targetShort))
+                {
+                    return true;
+                }
+                modelIdMismatch = true;
+                return false;
+            }
+
+            if (root.TryGetProperty("data", out var dataEl))
+            {
+                if (dataEl.ValueKind == System.Text.Json.JsonValueKind.Object
+                    && dataEl.TryGetProperty("id", out var innerId)
+                    && innerId.ValueKind == System.Text.Json.JsonValueKind.String)
+                {
+                    if (MatchesModelId(innerId.GetString(), target, targetShort))
+                    {
+                        return true;
+                    }
+                    modelIdMismatch = true;
+                    return false;
+                }
+
+                if (dataEl.ValueKind == System.Text.Json.JsonValueKind.Array)
+                {
+                    foreach (var item in dataEl.EnumerateArray())
+                    {
+                        if (item.ValueKind == System.Text.Json.JsonValueKind.Object
+                            && item.TryGetProperty("id", out var arrId)
+                            && arrId.ValueKind == System.Text.Json.JsonValueKind.String
+                            && MatchesModelId(arrId.GetString(), target, targetShort))
+                        {
+                            return true;
+                        }
+                    }
+                    modelIdMismatch = true;
+                    return false;
+                }
+            }
+
+            return false;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 当 OpenAI 兼容网关不支持 GET /models（返回 404/405/501）时，对其发送空结构 POST /chat/completions 做零 token 鉴权探测：
+    /// 仅当返回结构化 JSON 的 400/422 参数校验错误（且不含鉴权/权限/额度拒绝特征）时，判定密钥鉴权已通过。
+    /// </summary>
+    public static bool IsOpenAiZeroTokenAuthValidationPassed(
+        int? httpStatus,
+        bool jsonParseSucceeded,
+        string? upstreamErrorCode,
+        string? upstreamErrorType,
+        string? upstreamMessage)
+    {
+        if (httpStatus is not (400 or 422) || !jsonParseSucceeded)
+        {
+            return false;
+        }
+
+        // 必须提取到了上游结构化错误字段（code/type/message 至少其一），防止空白 400 代理页误放行
+        if (string.IsNullOrWhiteSpace(upstreamErrorCode)
+            && string.IsNullOrWhiteSpace(upstreamErrorType)
+            && string.IsNullOrWhiteSpace(upstreamMessage))
+        {
+            return false;
+        }
+
+        var combined = $"{upstreamErrorCode} {upstreamErrorType} {upstreamMessage}";
+        if (AuthKeywordRegex.IsMatch(combined)
+            || QuotaKeywordRegex.IsMatch(combined)
+            || combined.Contains("permission", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("forbidden", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
     private static bool? TryReadToBool(BsonDocument changes, string field)
     {
         if (!changes.TryGetValue(field, out var val)) return null;

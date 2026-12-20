@@ -2909,6 +2909,7 @@ public sealed class KeyLoopService
                         .Set("ActionLabel", actionLabel)
                         .Set("ActionUrl", actionUrl)
                         .Set("ActionKind", "llm-gateway")
+                        .Set("Section", "personal")
                         .Set("UpdatedAt", now)
                         .Set("ExpiresAt", now.AddDays(7));
                     if (wasHandled)
@@ -2945,7 +2946,7 @@ public sealed class KeyLoopService
                         { "ActionUrl", actionUrl },
                         { "ActionKind", "llm-gateway" },
                         { "Source", "llmgw-key-loop" },
-                        { "Section", "admin" },
+                        { "Section", "personal" },
                         { "CreatedAt", now },
                         { "UpdatedAt", now },
                         { "HandledAt", BsonNull.Value },

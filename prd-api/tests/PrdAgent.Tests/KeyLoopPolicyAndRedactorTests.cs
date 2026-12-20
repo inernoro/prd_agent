@@ -420,4 +420,52 @@ public sealed class KeyLoopPolicyAndRedactorTests
             upstreamReason: "Invalid max_completion_tokens value");
         Assert.False(step3.ShouldRetry);
     }
+
+    [Fact]
+    public void TryValidateSingleModelMetadataJson_RejectsHtmlAndMismatchedModelIds()
+    {
+        var htmlBytes = System.Text.Encoding.UTF8.GetBytes("<html><body>Welcome Portal</body></html>");
+        Assert.False(KeyLoopPolicy.TryValidateSingleModelMetadataJson(htmlBytes, "gpt-image-2", out var htmlBizErr, out var htmlMismatch));
+        Assert.False(htmlBizErr);
+        Assert.False(htmlMismatch);
+
+        var wrongModelBytes = System.Text.Encoding.UTF8.GetBytes("{\"id\":\"gpt-4o-mini\",\"object\":\"model\"}");
+        Assert.False(KeyLoopPolicy.TryValidateSingleModelMetadataJson(wrongModelBytes, "gpt-image-2", out var wrongBizErr, out var wrongMismatch));
+        Assert.False(wrongBizErr);
+        Assert.True(wrongMismatch);
+
+        var bizErrBytes = System.Text.Encoding.UTF8.GetBytes("{\"error\":{\"message\":\"Invalid key\"}}");
+        Assert.False(KeyLoopPolicy.TryValidateSingleModelMetadataJson(bizErrBytes, "gpt-image-2", out var errBiz, out _));
+        Assert.True(errBiz);
+
+        var validBytes = System.Text.Encoding.UTF8.GetBytes("{\"id\":\"openai/gpt-image-2\",\"object\":\"model\"}");
+        Assert.True(KeyLoopPolicy.TryValidateSingleModelMetadataJson(validBytes, "gpt-image-2", out var okBiz, out var okMismatch));
+        Assert.False(okBiz);
+        Assert.False(okMismatch);
+    }
+
+    [Fact]
+    public void IsOpenAiZeroTokenAuthValidationPassed_AcceptsStructuredParamValidationAndRejectsAuthErrors()
+    {
+        Assert.True(KeyLoopPolicy.IsOpenAiZeroTokenAuthValidationPassed(
+            httpStatus: 400,
+            jsonParseSucceeded: true,
+            upstreamErrorCode: "missing_required_parameter",
+            upstreamErrorType: "invalid_request_error",
+            upstreamMessage: "you must provide a model parameter"));
+
+        Assert.False(KeyLoopPolicy.IsOpenAiZeroTokenAuthValidationPassed(
+            httpStatus: 400,
+            jsonParseSucceeded: false,
+            upstreamErrorCode: null,
+            upstreamErrorType: null,
+            upstreamMessage: "<html>400 Bad Request</html>"));
+
+        Assert.False(KeyLoopPolicy.IsOpenAiZeroTokenAuthValidationPassed(
+            httpStatus: 400,
+            jsonParseSucceeded: true,
+            upstreamErrorCode: "invalid_api_key",
+            upstreamErrorType: "authentication_error",
+            upstreamMessage: "Incorrect API key provided"));
+    }
 }

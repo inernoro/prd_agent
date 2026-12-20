@@ -352,6 +352,53 @@ public sealed class UpstreamTestInvoker
                 DiscoveredModelIds: parsedModels, ModelsListUnsupported: false, RequestId: requestId);
         }
 
+        // 部分 OpenAI 兼容网关未实现 GET /models（返回 404/405/501）：退回空结构 POST /chat/completions 做零 token 鉴权校验
+        if (rawResult.HttpStatus is 404 or 405 or 501)
+        {
+            var chatValidateUrl = ResolveOpenAiEndpoint(baseUrl, null, "chat/completions");
+            var second = await SendAndAuditAsync(
+                client, enforcePublic, tenantId, correlationId, requestId, attempt: 2,
+                targetType, targetId, serviceName, operation: "openai.auth.validate",
+                method: HttpMethod.Post, url: chatValidateUrl,
+                configureHeaders: req => req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", plainKey),
+                jsonBody: "{}", plainKey: plainKey, keyFingerprint: fingerprint,
+                maxBytes: 64 * 1024, timeoutSeconds: timeoutSeconds, ct: ct);
+
+            var totalElapsed = rawResult.ElapsedMs + second.ElapsedMs;
+            if (!second.ReceivedResponse)
+            {
+                var cls = KeyLoopPolicy.ClassifyUpstreamFailure(null, null, null, null, second.FailureStage);
+                return new AuthProbeOutcome(
+                    Connected: false, AuthPassed: false, HttpStatus: null, ElapsedMs: totalElapsed,
+                    FailureStage: second.FailureStage, FailureKind: cls.FailureKind,
+                    ShortText: cls.ShortText, Reason: cls.Reason, Next: cls.Next,
+                    DiscoveredModelIds: null, ModelsListUnsupported: true, RequestId: requestId);
+            }
+
+            if (KeyLoopPolicy.IsOpenAiZeroTokenAuthValidationPassed(
+                    second.HttpStatus,
+                    second.Snapshot.ParseSucceeded,
+                    second.Snapshot.UpstreamErrorCode,
+                    second.Snapshot.UpstreamErrorType,
+                    second.Snapshot.RedactedUpstreamReason))
+            {
+                return new AuthProbeOutcome(
+                    Connected: true, AuthPassed: true, HttpStatus: 200, ElapsedMs: totalElapsed,
+                    FailureStage: null, FailureKind: null,
+                    ShortText: "验证通过", Reason: null, Next: null,
+                    DiscoveredModelIds: null, ModelsListUnsupported: true, RequestId: requestId);
+            }
+
+            var errCls2 = KeyLoopPolicy.ClassifyUpstreamFailure(
+                second.HttpStatus, second.Snapshot.UpstreamErrorCode,
+                second.Snapshot.UpstreamErrorType, second.Snapshot.RedactedUpstreamReason, null);
+            return new AuthProbeOutcome(
+                Connected: second.HttpStatus != 407, AuthPassed: false, HttpStatus: second.HttpStatus, ElapsedMs: totalElapsed,
+                FailureStage: second.HttpStatus == 407 ? "proxy" : "auth", FailureKind: errCls2.FailureKind,
+                ShortText: errCls2.ShortText, Reason: errCls2.Reason, Next: errCls2.Next,
+                DiscoveredModelIds: null, ModelsListUnsupported: true, RequestId: requestId);
+        }
+
         var errCls = KeyLoopPolicy.ClassifyUpstreamFailure(
             rawResult.HttpStatus, rawResult.Snapshot.UpstreamErrorCode,
             rawResult.Snapshot.UpstreamErrorType, rawResult.Snapshot.RedactedUpstreamReason, null);
@@ -588,7 +635,7 @@ public sealed class UpstreamTestInvoker
         {
             finalOutcome = await ProbeImageModelMetadataAsync(client, enforcePublic, target, correlationId, requestId, timeoutSeconds, ct);
         }
-        else if (isEmbedding && !hasChatLike && target.TargetType != "exchange")
+        else if (isEmbedding && !hasChatLike)
         {
             finalOutcome = await InvokeEmbeddingProbeAsync(client, enforcePublic, target, correlationId, requestId, "ping", timeoutSeconds, ct);
         }
@@ -650,7 +697,23 @@ public sealed class UpstreamTestInvoker
         ModelInvokeOutcome outcome;
         if (isImageGen && !hasChatLike)
         {
-            outcome = await ProbeImageModelMetadataAsync(client, enforcePublic, target, correlationId, requestId, timeoutSeconds, ct);
+            if (target.TargetType == "exchange")
+            {
+                var exProbe = await VerifyExchangeAuthOnlyAsync(
+                    client, enforcePublic, target.TenantId, correlationId, requestId,
+                    target.TargetId, target.ProviderName, target.ExchangeTransformerType ?? target.Protocol,
+                    target.BaseUrl, target.PlainApiKey, target.KeyFingerprint,
+                    target.ExchangeAuthScheme, target.UpstreamModelId, timeoutSeconds, ct);
+                outcome = exProbe.AuthPassed
+                    ? new ModelInvokeOutcome(true, exProbe.HttpStatus ?? 200, exProbe.ElapsedMs, exProbe.ElapsedMs,
+                        0, 0, 0m, $"转接上游已确认生图线路 {target.UpstreamModelId} 鉴权与连通正常（未触发高成本出图）。", null, null, null, requestId)
+                    : new ModelInvokeOutcome(false, exProbe.HttpStatus, null, exProbe.ElapsedMs,
+                        null, null, null, string.Empty, exProbe.FailureKind, exProbe.Reason, exProbe.Next, requestId);
+            }
+            else
+            {
+                outcome = await ProbeImageModelMetadataAsync(client, enforcePublic, target, correlationId, requestId, timeoutSeconds, ct);
+            }
             if (outcome.Passed && !string.IsNullOrEmpty(outcome.Text))
                 await onDelta(outcome.Text);
         }
@@ -702,8 +765,32 @@ public sealed class UpstreamTestInvoker
 
         if (res.ReceivedResponse && res.HttpStatus is >= 200 and < 300)
         {
-            var summary = $"上游已确认该密钥可访问生图型号 {target.UpstreamModelId}（未触发高成本出图）。";
-            return new ModelInvokeOutcome(true, res.HttpStatus, res.ElapsedMs, res.ElapsedMs, 0, 0, 0m, summary, null, null, null, requestId);
+            if (KeyLoopPolicy.TryValidateSingleModelMetadataJson(
+                    res.BodyBytes, target.UpstreamModelId, out var hasBizErr, out var idMismatch))
+            {
+                var summary = $"上游已确认该密钥可访问生图型号 {target.UpstreamModelId}（未触发高成本出图）。";
+                return new ModelInvokeOutcome(true, res.HttpStatus, res.ElapsedMs, res.ElapsedMs, 0, 0, 0m, summary, null, null, null, requestId);
+            }
+
+            if (hasBizErr)
+            {
+                var bizCls = KeyLoopPolicy.ClassifyUpstreamFailure(
+                    res.HttpStatus, res.Snapshot.UpstreamErrorCode,
+                    res.Snapshot.UpstreamErrorType, res.Snapshot.RedactedUpstreamReason, null, forModelInvoke: true);
+                return new ModelInvokeOutcome(false, res.HttpStatus, null, res.ElapsedMs, null, null, null, string.Empty,
+                    bizCls.FailureKind, bizCls.Reason, bizCls.Next, requestId);
+            }
+
+            if (idMismatch)
+            {
+                var mismatchCls = KeyLoopPolicy.ClassifyUpstreamFailure(404, null, null, null, null, forModelInvoke: true);
+                return new ModelInvokeOutcome(false, 404, null, res.ElapsedMs, null, null, null, string.Empty,
+                    mismatchCls.FailureKind, mismatchCls.Reason, mismatchCls.Next, requestId);
+            }
+
+            var badShapeCls = KeyLoopPolicy.ClassifyUpstreamFailure(res.HttpStatus, null, null, null, "bad-shape", forModelInvoke: true);
+            return new ModelInvokeOutcome(false, res.HttpStatus, null, res.ElapsedMs, null, null, null, string.Empty,
+                badShapeCls.FailureKind, badShapeCls.Reason, badShapeCls.Next, requestId);
         }
 
         // 部分兼容网关不支持 GET /models/{id} 而返回 404/405，退回 GET /models 核对该型号是否在列表中
@@ -749,7 +836,9 @@ public sealed class UpstreamTestInvoker
         int timeoutSeconds,
         CancellationToken ct)
     {
-        var url = ResolveOpenAiEndpoint(target.BaseUrl, target.EndpointPath, "embeddings");
+        var url = target.TargetType == "exchange"
+            ? KeyLoopPolicy.ResolveExchangeInvokeUrl(target.BaseUrl, target.UpstreamModelId)
+            : ResolveOpenAiEndpoint(target.BaseUrl, target.EndpointPath, "embeddings");
         var body = new JsonObject
         {
             ["model"] = target.UpstreamModelId,
@@ -760,7 +849,13 @@ public sealed class UpstreamTestInvoker
             client, enforcePublic, target.TenantId, correlationId, requestId, attempt: 1,
             target.TargetType, target.TargetId, target.ProviderName, operation: "embeddings.invoke",
             method: HttpMethod.Post, url: url,
-            configureHeaders: req => req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", target.PlainApiKey),
+            configureHeaders: req =>
+            {
+                if (target.TargetType == "exchange")
+                    ApplyExchangeAuthHeader(req, target.ExchangeAuthScheme, target.PlainApiKey);
+                else
+                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", target.PlainApiKey);
+            },
             jsonBody: body, plainKey: target.PlainApiKey, keyFingerprint: target.KeyFingerprint,
             maxBytes: MaxInvokeBodyBytes, timeoutSeconds: timeoutSeconds, ct: ct);
 
@@ -950,7 +1045,8 @@ public sealed class UpstreamTestInvoker
                     null, null, null, string.Empty, probe.FailureKind, probe.Reason, probe.Next, requestId);
         }
 
-        var body = BuildOpenAiMinimalBody(target.UpstreamModelId, prompt, maxTokens, useCompletionTokens: false);
+        var preferCompletionTokens = LooksLikeOpenAiReasoningModel(target.UpstreamModelId);
+        var body = BuildOpenAiMinimalBody(target.UpstreamModelId, prompt, maxTokens, useCompletionTokens: preferCompletionTokens);
         var res = await SendAndAuditAsync(
             client, enforcePublic, target.TenantId, correlationId, requestId, attempt: 1,
             "exchange", target.TargetId, target.ProviderName, operation: "exchange.chat.invoke",
@@ -958,6 +1054,22 @@ public sealed class UpstreamTestInvoker
             configureHeaders: req => ApplyExchangeAuthHeader(req, target.ExchangeAuthScheme, target.PlainApiKey),
             jsonBody: body, plainKey: target.PlainApiKey, keyFingerprint: target.KeyFingerprint,
             maxBytes: MaxInvokeBodyBytes, timeoutSeconds: timeoutSeconds, ct: ct);
+
+        if (res.ReceivedResponse && res.HttpStatus == 400
+            && res.Snapshot.RedactedUpstreamReason is { } exReasonText
+            && (exReasonText.Contains("max_completion_tokens", StringComparison.OrdinalIgnoreCase)
+                || exReasonText.Contains("max_tokens", StringComparison.OrdinalIgnoreCase)))
+        {
+            var retryBody = BuildOpenAiMinimalBody(target.UpstreamModelId, prompt, Math.Max(32, maxTokens), !preferCompletionTokens);
+            var secondRes = await SendAndAuditAsync(
+                client, enforcePublic, target.TenantId, correlationId, requestId, attempt: 2,
+                "exchange", target.TargetId, target.ProviderName, operation: "exchange.chat.invoke",
+                method: HttpMethod.Post, url: url,
+                configureHeaders: req => ApplyExchangeAuthHeader(req, target.ExchangeAuthScheme, target.PlainApiKey),
+                jsonBody: retryBody, plainKey: target.PlainApiKey, keyFingerprint: target.KeyFingerprint,
+                maxBytes: MaxInvokeBodyBytes, timeoutSeconds: timeoutSeconds, ct: ct);
+            return ParseNonStreamingChatResult(target, secondRes, requestId, isClaude: false);
+        }
 
         return ParseNonStreamingChatResult(target, res, requestId, isClaude: false);
     }
@@ -1207,6 +1319,7 @@ public sealed class UpstreamTestInvoker
                 await using var stream = await resp.Content.ReadAsStreamAsync(linkedCts.Token);
                 using var reader = new StreamReader(stream, Encoding.UTF8);
                 string? streamErrMsg = null;
+                var sawStreamTermination = false;
 
                 while (!linkedCts.Token.IsCancellationRequested)
                 {
@@ -1214,7 +1327,12 @@ public sealed class UpstreamTestInvoker
                     if (line is null) break;
                     if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
                     var chunk = line[5..].Trim();
-                    if (chunk.Length == 0 || chunk == "[DONE]") continue;
+                    if (chunk.Length == 0) continue;
+                    if (chunk == "[DONE]")
+                    {
+                        sawStreamTermination = true;
+                        break;
+                    }
 
                     try
                     {
@@ -1237,6 +1355,12 @@ public sealed class UpstreamTestInvoker
                         if (root.TryGetProperty("choices", out var choices) && choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0)
                         {
                             var c0 = choices[0];
+                            if (c0.TryGetProperty("finish_reason", out var fr)
+                                && fr.ValueKind == JsonValueKind.String
+                                && !string.IsNullOrEmpty(fr.GetString()))
+                            {
+                                sawStreamTermination = true;
+                            }
                             if (c0.TryGetProperty("delta", out var delta) && delta.ValueKind == JsonValueKind.Object)
                             {
                                 string? piece = null;
@@ -1293,9 +1417,13 @@ public sealed class UpstreamTestInvoker
                 }
 
                 sw.Stop();
+                if (streamErrMsg is null && !sawStreamTermination)
+                {
+                    streamErrMsg = "上游流式响应在收到结束标记前提前中断。";
+                }
                 var summaryJson = Encoding.UTF8.GetBytes(new JsonObject
                 {
-                    ["streamCompleted"] = streamErrMsg is null,
+                    ["streamCompleted"] = streamErrMsg is null && sawStreamTermination,
                     ["outputChars"] = textBuilder.Length,
                     ["inputTokens"] = inTok,
                     ["outputTokens"] = outTok,
@@ -1408,9 +1536,25 @@ public sealed class UpstreamTestInvoker
                     cls.FailureKind, cls.Reason, cls.Next, requestId);
             }
 
+            // 若 Claude 兼容上游收到 stream:true 却返回了普通 JSON 响应，按非流式响应解析，不误判为空流成功
+            if (contentType?.Contains("event-stream", StringComparison.OrdinalIgnoreCase) != true)
+            {
+                var bodyBytes = await ReadBoundedBytesAsync(resp, MaxInvokeBodyBytes, linkedCts.Token);
+                sw.Stop();
+                var nonStreamSnap = UpstreamEvidenceRedactor.BuildResponseSnapshot(bodyBytes, contentType, target.PlainApiKey, expectedOperation: "claude.messages.invoke");
+                await SaveEvidenceDocumentAsync(target.TenantId, correlationId, requestId, 1, target.TargetType, target.TargetId,
+                    target.ProviderName, "claude.messages.stream", "POST", url, target.PlainApiKey, target.KeyFingerprint,
+                    startedAt, sw.ElapsedMilliseconds, true, null, httpStatus, contentType, safeHeaders, nonStreamSnap, null, "成功（非流式返回）", null);
+                var parsed = ParseNonStreamingChatResult(target, new RawHttpAuditOutcome(true, httpStatus, sw.ElapsedMilliseconds, null, bodyBytes, nonStreamSnap), requestId, isClaude: true);
+                if (parsed.Passed && parsed.Text.Length > 0)
+                    await onDelta(parsed.Text);
+                return parsed;
+            }
+
             await using var stream = await resp.Content.ReadAsStreamAsync(linkedCts.Token);
             using var reader = new StreamReader(stream, Encoding.UTF8);
             string? streamErr = null;
+            var sawClaudeTermination = false;
 
             while (!linkedCts.Token.IsCancellationRequested)
             {
@@ -1418,7 +1562,12 @@ public sealed class UpstreamTestInvoker
                 if (line is null) break;
                 if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
                 var chunk = line[5..].Trim();
-                if (chunk.Length == 0 || chunk == "[DONE]") continue;
+                if (chunk.Length == 0) continue;
+                if (chunk == "[DONE]")
+                {
+                    sawClaudeTermination = true;
+                    break;
+                }
 
                 try
                 {
@@ -1432,14 +1581,28 @@ public sealed class UpstreamTestInvoker
                             : "上游流式返回错误";
                         break;
                     }
+                    if (type == "message_stop")
+                    {
+                        sawClaudeTermination = true;
+                    }
                     if (type == "message_start" && root.TryGetProperty("message", out var msgObj) && msgObj.TryGetProperty("usage", out var u1))
                     {
                         if (u1.TryGetProperty("input_tokens", out var it) && it.TryGetInt32(out var iv)) inTok = iv;
                         if (u1.TryGetProperty("output_tokens", out var ot) && ot.TryGetInt32(out var ov)) outTok = ov;
                     }
-                    else if (type == "message_delta" && root.TryGetProperty("usage", out var u2))
+                    else if (type == "message_delta")
                     {
-                        if (u2.TryGetProperty("output_tokens", out var ot) && ot.TryGetInt32(out var ov)) outTok = ov;
+                        if (root.TryGetProperty("usage", out var u2)
+                            && u2.TryGetProperty("output_tokens", out var ot) && ot.TryGetInt32(out var ov))
+                        {
+                            outTok = ov;
+                        }
+                        if (root.TryGetProperty("delta", out var md) && md.ValueKind == JsonValueKind.Object
+                            && md.TryGetProperty("stop_reason", out var sr) && sr.ValueKind == JsonValueKind.String
+                            && !string.IsNullOrEmpty(sr.GetString()))
+                        {
+                            sawClaudeTermination = true;
+                        }
                     }
                     else if (type == "content_block_start" && root.TryGetProperty("content_block", out var cb)
                              && cb.TryGetProperty("type", out var cbt) && cbt.GetString() == "tool_use"
@@ -1470,9 +1633,13 @@ public sealed class UpstreamTestInvoker
             }
 
             sw.Stop();
+            if (streamErr is null && !sawClaudeTermination)
+            {
+                streamErr = "上游流式响应在收到结束标记前提前中断。";
+            }
             var summaryBytes = Encoding.UTF8.GetBytes(new JsonObject
             {
-                ["streamCompleted"] = streamErr is null,
+                ["streamCompleted"] = streamErr is null && sawClaudeTermination,
                 ["outputChars"] = textBuilder.Length,
                 ["inputTokens"] = inTok,
                 ["outputTokens"] = outTok,
@@ -1530,7 +1697,7 @@ public sealed class UpstreamTestInvoker
         int timeoutSeconds,
         CancellationToken ct)
     {
-        var url = target.BaseUrl.Replace("{model}", Uri.EscapeDataString(target.UpstreamModelId), StringComparison.Ordinal);
+        var url = KeyLoopPolicy.ResolveExchangeInvokeUrl(target.BaseUrl, target.UpstreamModelId);
         var parts = new JsonArray { new JsonObject { ["text"] = userMessage } };
         if (preset == "vision")
         {
