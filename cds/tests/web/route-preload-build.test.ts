@@ -19,10 +19,14 @@ function build(withCss: boolean) {
     write('src/entry.css', 'html { color: red }');
     write('src/main.tsx', (withCss ? 'import "./entry.css";' : '') + [
       'window.branches = () => import("./pages/BranchListPage");',
+      'window.design = () => import("./pages/DesignWorkspacePage");',
       'window.login = () => import("./pages/LoginPage");',
     ].join('\n'));
     write('src/pages/BranchListPage.tsx', 'export const openDialog = () => import("./OptionalDialog");');
-    write('src/pages/OptionalDialog.tsx', 'export const value = "on-demand";');
+    write('src/pages/DesignWorkspacePage.tsx', 'import "./library.css"; export const openEditor = () => import("./OptionalDialog");');
+    write('src/pages/OptionalDialog.tsx', 'import "./dialog.css"; export const value = "on-demand";');
+    write('src/pages/library.css', '.library { display: grid }');
+    write('src/pages/dialog.css', '.dialog { display: block }');
     write('src/pages/LoginPage.tsx', 'export const title = "Login";');
     execFileSync(process.execPath, [vite, 'build', root, '--config', path.resolve('web/vite.config.ts'),
       '--outDir', path.join(root, 'out')], { stdio: 'pipe', timeout: 20_000 });
@@ -32,14 +36,16 @@ function build(withCss: boolean) {
   }
 }
 
-function links(html: string, pathname: string) {
-  const hints: { rel?: string; href?: string }[] = [];
+function hintsFor(html: string, pathname: string, saveData = false) {
+  const hints: { rel?: string; as?: string; href?: string; crossOrigin?: string }[] = [];
   const document = { head: { appendChild: (node: object) => hints.push(node) },
     createElement: () => ({}), querySelector: () => null };
   const script = html.match(/<script id="cds-route-preload">([\s\S]*?)<\/script>/)![1];
-  vm.runInNewContext(script, { document, location: { pathname } });
-  return hints.map(h => h.href);
+  vm.runInNewContext(script, { document, location: { pathname }, navigator: { connection: { saveData } } });
+  return hints;
 }
+
+const links = (html: string, pathname: string) => hintsFor(html, pathname).map(h => h.href);
 
 describe('构建产物中的路由提示', () => {
   it.each([true, false])('不等待主样式表，保留入口顺序和按需加载（带样式 %s）', css => {
@@ -57,6 +63,14 @@ describe('构建产物中的路由提示', () => {
     } else expect(style).toBe(-1);
     expect(links(html, '/branches/012345abcdef')).toEqual([expect.stringMatching(/^\/assets\/BranchListPage-[^/]+\.js$/)]);
     expect(links(html, '/login')).toEqual([expect.stringMatching(/^\/assets\/LoginPage-[^/]+\.js$/)]);
+    const designJs = { rel: 'modulepreload', crossOrigin: '', href: expect.stringMatching(/^\/assets\/DesignWorkspacePage-[^/]+\.js$/) };
+    const designCss = { rel: 'preload', as: 'style', crossOrigin: '', href: expect.stringMatching(/^\/assets\/DesignWorkspacePage-[^/]+\.css$/) };
+    // 仅下载，不在 Vite 完成路由切换前应用，也不抢先获取动态编辑器的样式。
+    for (const path of ['/design', '/design/']) {
+      expect(hintsFor(html, path)).toEqual([designJs, designCss]);
+      expect(hintsFor(html, path, true)).toEqual([designJs]);
+    }
+    expect(links(html, '/design/other')).toEqual([]);
     expect(links(html, '/public-test')).toEqual([]);
   }, 30_000);
 });

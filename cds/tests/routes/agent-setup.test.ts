@@ -92,6 +92,8 @@ describe('Agent public bootstrap through the real auth gate', () => {
     expect(guide).toContain('0.26.31');
     expect(guide).toContain('等待中断时，运行同一条命令继续领取原申请');
     expect(guide).toContain('同稿发布或回填反馈');
+    expect(guide).toContain('首次接入和后续更新框架都必读 cds-design');
+    expect(guide).toContain('adoptionUrl');
     expect(guide).toContain(`${origin}/api/skills/cds-pack/download`);
     expect(guide).toContain('用本机工具解压');
     expect(guide).toMatch(/Windows[^\n]*0\.26\.10[^\n]*CRLF/);
@@ -117,6 +119,8 @@ describe('Agent public bootstrap through the real auth gate', () => {
     expect(instructions).toContain('cdscli --workspace-credential design publish --private');
     expect(instructions).toContain('cdscli --workspace-credential framework publish');
     expect(instructions).toContain('cds_design_framework_publish');
+    expect(instructions).toMatch(/adoptedVersion.*latestVersion.*adoptionUrl/);
+    expect(instructions).toContain('已有稿件保留原绑定');
     expect(instructions).not.toMatch(/git push|推送[^。]*稿件/);
   });
 

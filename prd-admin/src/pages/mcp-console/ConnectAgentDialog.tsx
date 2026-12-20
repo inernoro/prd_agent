@@ -4,7 +4,6 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
-  KeyRound,
   RotateCcw,
   Settings2,
   ShieldAlert,
@@ -14,10 +13,10 @@ import { createAgentApiKey, getMcpVisibleTools } from '@/services';
 import type { McpCapabilityDto, McpVisibleToolsDto } from '@/services/contracts/mcpConsole';
 import { toast } from '@/lib/toast';
 import { copyToClipboard } from './clipboard';
+import { accessLabel, hasManagementTier } from './editAuthorization';
 import { capabilityVisual } from './capabilityRegistry';
 import { autoPicks, picksToScopes, samePicks, type CapabilityPicks } from './scopePlan';
 import { buildConnectionPrompt, CLIENT_KINDS, CLIENT_REGISTRY, DEFAULT_CLIENT, type ClientKind } from './clientRegistry';
-import { MapAgentSkillPanel, type MapAgentSkillState } from './MapAgentSkillPanel';
 
 /** 只有两屏：填名字 / 拿配置。中间那道「选能力」被收进高级设置了。 */
 type Step = 'form' | 'connect';
@@ -62,19 +61,21 @@ export function ConnectAgentDialog({
   capabilities,
   endpointUrl,
   onCreated,
-  skillState,
+  shareUrl,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   capabilities: McpCapabilityDto[];
   endpointUrl: string;
   onCreated: () => void;
-  skillState: MapAgentSkillState;
+  shareUrl?: string;
 }) {
   const [step, setStep] = useState<Step>('form');
   const [clientName, setClientName] = useState('我的 Codex');
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [pairingCode, setPairingCode] = useState('');
+  const [ttlDays, setTtlDays] = useState(90);
   const [plaintext, setPlaintext] = useState('');
   const [visible, setVisible] = useState<McpVisibleToolsDto | null>(null);
   const [checking, setChecking] = useState(false);
@@ -120,6 +121,8 @@ export function ConnectAgentDialog({
     setPicks(defaults);
     setDirty(false);
     setPlaintext('');
+    setPairingCode('');
+    setTtlDays(90);
     setVisible(null);
     setChecking(false);
     setCheckTimedOut(false);
@@ -162,16 +165,17 @@ export function ConnectAgentDialog({
 
   const createKey = useCallback(async () => {
     // 自动档不提交清单（服务端不存），所以「一个都没勾」只可能出现在手动档。
-    if (scopeMode === 'manual' && scopes.length === 0) {
+    if (!shareUrl && scopeMode === 'manual' && scopes.length === 0) {
       toast.error('至少留一块能力', '一块都不留的话，它连上来什么也做不了');
       return;
     }
     setCreating(true);
     const res = await createAgentApiKey({
-      name: clientName.trim() || '未命名客户端',
-      scopes,
-      ttlDays: 90,
-      scopeMode,
+      name: (clientName.trim() || '未命名客户端') + (shareUrl ? ' · 缺陷分享' : ''),
+      scopes: shareUrl ? ['defect-agent:share'] : scopeMode === 'auto' ? [] : scopes,
+      ttlDays: shareUrl ? 1 : ttlDays,
+      scopeMode: shareUrl ? 'manual' : scopeMode,
+      includePairingCode: true,
     });
     if (!res.success || !res.data) {
       setCreating(false);
@@ -185,6 +189,7 @@ export function ConnectAgentDialog({
     // 连点的洞用另一种方式堵：跟着切到「接上」那一步，签发按钮随上一步一起卸载，
     // 压根不存在第二次可点 —— 两个性质同时成立，不用二选一。
     setPlaintext(res.data.apiKey);
+    setPairingCode(res.data.pairingCode ?? '');
     setStep('connect');
     setCreating(false);
     onCreated();
@@ -193,23 +198,25 @@ export function ConnectAgentDialog({
     if (!keyId) return;
     setIssuedKeyId(keyId);
     await runSelfCheck(keyId);
-  }, [clientName, scopes, scopeMode, onCreated, runSelfCheck]);
+  }, [clientName, scopes, scopeMode, onCreated, runSelfCheck, shareUrl, ttlDays]);
 
   const configSnippet = useMemo(
     () => CLIENT_REGISTRY[configTab].config(endpointUrl, plaintext || 'sk-ak-你的密钥'),
     [configTab, endpointUrl, plaintext],
   );
-  const connectionPrompt = useMemo(
-    () => buildConnectionPrompt(configTab, endpointUrl, plaintext || 'sk-ak-你的密钥', skillState.manifest),
-    [configTab, endpointUrl, plaintext, skillState.manifest],
-  );
+  const connectionPrompt = useMemo(() => {
+    if (!pairingCode) return '';
+    try { return buildConnectionPrompt(configTab, endpointUrl, pairingCode, shareUrl); }
+    catch { return ''; }
+  }, [configTab, endpointUrl, pairingCode, shareUrl]);
 
   return (
     <Dialog
+      contentClassName="mcp-mobile-dialog"
       open={open}
       onOpenChange={handleClose}
       title="接入你的智能体"
-      description="优先接入 Codex、WorkBuddy，连接配置和配套技能一起拿到"
+      description={shareUrl ? '仅限分享的缺陷，有效期 1 天。' : '复制一条口令，接入 MAP 并自检。'}
       maxWidth={560}
       content={
         <div className="flex flex-col gap-4">
@@ -235,6 +242,7 @@ export function ConnectAgentDialog({
                 </span>
               </label>
 
+              {!shareUrl && <>
               <ScopeDisclosure
                 capabilities={capabilities}
                 picks={picks}
@@ -247,61 +255,38 @@ export function ConnectAgentDialog({
                   setPicks(defaults);
                 }}
               />
+              {advancedOpen && <label className="flex items-center justify-between gap-2 text-xs text-token-secondary">
+                授权有效期
+                <select className="toolbar-fill h-9 rounded-lg px-2" value={ttlDays} onChange={e => setTtlDays(Number(e.target.value))}>
+                  {[1, 90, 180, 365, 1095].map(days => <option key={days} value={days}>{days} 天</option>)}
+                </select>
+              </label>}
+              </>}
             </>
           )}
 
           {step === 'connect' && (
             <div className="flex flex-col gap-3">
-              <div
-                className="flex items-center gap-3 rounded-lg px-3.5 py-3"
-                style={{
-                  background: 'var(--semantic-orange-soft)',
-                  border: '1px solid var(--semantic-orange-border)',
-                }}
-              >
-                <KeyRound size={17} style={{ color: 'var(--accent-primary)' }} aria-hidden />
-                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="text-[12px] font-semibold" style={{ color: 'var(--semantic-warning-text)' }}>
-                    这把钥匙只显示这一次
-                  </span>
-                  <code
-                    className="truncate text-[12px]"
-                    style={{
-                      color: 'var(--text-primary)',
-                      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-                    }}
-                  >
-                    {plaintext}
-                  </code>
-                </div>
-                <CopyButton text={plaintext} label="复制" />
-              </div>
-
               <ClientTabs value={configTab} onChange={selectClient} />
-
-              <div className="flex flex-col gap-2">
-                <span className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
-                  {CLIENT_REGISTRY[configTab].configLocation}
-                </span>
-                <pre
-                  className="overflow-x-auto rounded-lg px-3.5 py-3 text-[11.5px] leading-relaxed"
-                  style={{
-                    background: 'var(--tab-container-bg)',
-                    border: '1px solid var(--border-subtle)',
-                    color: 'var(--text-secondary)',
-                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-                  }}
-                >
-                  {configSnippet}
-                </pre>
-              </div>
-
-              <details className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
-                <summary className="cursor-pointer">查看完整接入提示词</summary>
-                <pre className="mt-2 whitespace-pre-wrap break-words text-[11px] leading-relaxed">{connectionPrompt}</pre>
+              {connectionPrompt ? (
+                <>
+                  <p className="text-sm text-token-primary">把短口令发给受信任的 {CLIENT_REGISTRY[configTab].label}，无需另发密钥。</p>
+                  <pre className="whitespace-pre-wrap break-all rounded-lg bg-token-nested p-3 text-xs text-token-primary">{connectionPrompt}</pre>
+                  <p className="text-xs text-token-secondary">配对码 10 分钟内有效，仅能使用一次。调用记录会归到你的账号和这个客户端，请勿公开。</p>
+                  <CopyPrimaryButton key={configTab} text={connectionPrompt} />
+                </>
+              ) : (
+                <p role="alert" className="text-xs text-token-secondary">短口令暂时不可用。客户端已创建，请保存下方配置并手动接入。</p>
+              )}
+              <details open={!connectionPrompt} className="text-xs text-token-secondary">
+                <summary className="cursor-pointer">手动配置与密钥（仅本次可见）</summary>
+                <p className="my-2">{CLIENT_REGISTRY[configTab].configLocation}</p>
+                <pre className="mb-2 whitespace-pre-wrap break-all rounded-lg bg-token-nested p-3">{configSnippet}</pre>
+                <div className="flex flex-wrap gap-2">
+                  <CopyButton text={configSnippet} label="仅复制配置" />
+                  <CopyButton text={plaintext} label="仅复制密钥" />
+                </div>
               </details>
-
-              <MapAgentSkillPanel state={skillState} endpointUrl={endpointUrl} clientKind={configTab} />
 
               {checking && (
                 <div
@@ -313,7 +298,7 @@ export function ConnectAgentDialog({
                     style={{ background: 'var(--accent-primary)' }}
                   />
                   <span className="text-[12px]" style={{ color: 'var(--text-muted)' }}>
-                    正在核对这把钥匙能看到哪些工具…（钥匙已经生效，先复制上面那串就行）
+                    正在核对这把钥匙能看到哪些工具…（钥匙已经生效，可以先复制口令）
                   </span>
                 </div>
               )}
@@ -372,11 +357,11 @@ export function ConnectAgentDialog({
                       style={{ color: visible.isActive ? 'var(--semantic-warning-text)' : 'var(--semantic-danger-text)' }}
                     >
                       {visible.unusableReason}
-                      {visible.isActive ? '。续期在「海鲜市场 → 开放接口 → 密钥」那一屏。' : '。请另建一把新钥匙。'}
+                      {visible.isActive ? '。可在接入配置中续期。' : '。请另建一把新钥匙。'}
                     </div>
                   )}
                   <span className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                    这一步核的是授权对不对（服务端按 scope 算的），不代表你的客户端已经连通 —— 那要等你把上面的配置粘过去。
+                    已核对服务端授权。请让智能体实际调用一次只读工具，确认连接成功。
                   </span>
                 </div>
               )}
@@ -398,8 +383,6 @@ export function ConnectAgentDialog({
             )}
             {step === 'connect' && (
               <>
-                <CopyPrimaryButton text={connectionPrompt} />
-                <CopyButton text={configSnippet} label="仅复制配置" />
                 <button
                   type="button"
                   onClick={() => handleClose(false)}
@@ -418,8 +401,8 @@ export function ConnectAgentDialog({
 
           <p className="text-center text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
             {step === 'form'
-              ? '有效期 90 天，凭证仅显示一次。接入后可在“管理”中调整权限与额度；续期请前往“海鲜市场 → 开放接口 → 密钥”。'
-              : '把完整提示词交给对应客户端，按指引连接并安装技能；实际调用成功后才算接入完成。'}
+              ? `有效期 ${shareUrl ? 1 : ttlDays} 天，可在接入台管理授权和额度。`
+              : '关闭后将无法再次查看配对码和完整密钥。'}
           </p>
         </div>
       }
@@ -429,14 +412,14 @@ export function ConnectAgentDialog({
 
 function ClientTabs({ value, onChange }: { value: ClientKind; onChange: (kind: ClientKind) => void }) {
   return (
-    <div className="flex flex-wrap gap-1 rounded-lg p-1" style={{ background: 'var(--tab-container-bg)' }} aria-label="接入客户端">
+    <div className="grid grid-cols-2 gap-1 rounded-lg p-1 md:flex md:flex-wrap" style={{ background: 'var(--tab-container-bg)' }} aria-label="接入客户端">
       {CLIENT_KINDS.map((kind) => (
         <button
           key={kind}
           type="button"
           aria-pressed={value === kind}
           onClick={() => onChange(kind)}
-          className="flex-1 whitespace-nowrap rounded-md px-1.5 py-1.5 text-[12px] font-medium"
+          className="flex-1 whitespace-nowrap rounded-md px-1.5 py-1.5 text-[12px] font-medium max-md:min-h-11"
           style={value === kind
             ? { background: 'var(--bg-card)', color: 'var(--text-primary)' }
             : { background: 'transparent', color: 'var(--text-muted)' }}
@@ -479,7 +462,7 @@ function ScopeDisclosure({
     >
       <div className="flex items-center gap-2">
         <span className="flex-1 text-[12px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-          {scopeMode === 'auto' ? '默认授权账号可用的全部操作' : '按你选的这几块给它'}
+          {scopeMode === 'auto' ? '默认授权账号可用的全部操作' : '仅授权已选操作'}
         </span>
         <button
           type="button"
@@ -513,7 +496,9 @@ function ScopeDisclosure({
               >
                 <Icon size={11} aria-hidden />
                 {cap.title}
-                {pick?.write && cap.readScope ? ' · 读写' : ''}
+                {hasManagementTier(cap.key)
+                  ? ` · ${accessLabel(cap, pick?.write ? 'write' : 'read')}`
+                  : pick?.write && cap.readScope ? ' · 读写' : ''}
               </span>
             );
           })}
@@ -588,7 +573,7 @@ function ScopeDisclosure({
                       style={{ background: v.soft, border: `1px solid ${v.border}`, color: v.text }}
                     >
                       <Check size={11} aria-hidden />
-                      能看
+                      {hasManagementTier(cap.key) ? accessLabel(cap, 'read') : '能看'}
                     </span>
                     <label
                       className={`flex h-[22px] items-center gap-1.5 rounded-md px-2 text-[11px] ${cap.writeAvailableToMe ? 'cursor-pointer' : 'cursor-not-allowed'}`}
@@ -611,7 +596,8 @@ function ScopeDisclosure({
                           onChange({ ...picks, [cap.key]: { read: true, write: e.target.checked } })
                         }
                       />
-                      {cap.writeAvailableToMe ? '能写' : '能写（你自己还没这块权限）'}
+                      {hasManagementTier(cap.key) ? accessLabel(cap, 'write') : '能写'}
+                      {!cap.writeAvailableToMe && '（未授权）'}
                     </label>
                   </div>
                 )}
@@ -640,7 +626,7 @@ function ScopeDisclosure({
           <div className="flex items-center gap-2">
             <span className="flex-1 text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
               {scopeMode === 'auto'
-                ? '现在跟着你的权限走：以后平台新上一块能力，它自动就有。'
+                ? '跟随账号权限，自动获得新开放的能力。'
                 : '改过之后就按这份清单钉死：以后平台新上的能力不会自动进来，会在客户端那行提醒你。'}
             </span>
             {scopeMode === 'manual' && (
@@ -689,7 +675,7 @@ function CopyPrimaryButton({ text }: { text: string }) {
       style={{ background: 'var(--accent-primary-solid)', color: 'var(--accent-on-primary)' }}
     >
       {copied ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
-      {copied ? '已复制' : failed ? '复制失败，请手动选中' : '复制完整接入提示词'}
+      {copied ? '已复制' : failed ? '复制失败，请手动选中' : '复制接入短口令'}
     </button>
   );
 }

@@ -17,6 +17,7 @@ class MapModelEgressTests(unittest.TestCase):
         for relative in [
             'Controllers/Api/VideoAgentController.Import.cs',
             'Controllers/Api/VideoAgentController.Narration.cs',
+            'Services/Speech/SpeechAudioMedia.cs',
             'Services/VideoNarrationMedia.cs',
             'Services/VideoSceneMedia.cs',
         ]:
@@ -33,6 +34,14 @@ class MapModelEgressTests(unittest.TestCase):
                 future = root / 'prd-api/src/PrdAgent.Api/FutureBusiness.cs'
                 future.write_text(source + '\nvar unapproved = new HttpClient();\n')
                 self.assertTrue(any('新增或变更' in failure for failure in GUARD.check(root, fixture_ledger)))
+
+    def test_speech_join_uses_only_local_files_without_a_shell(self):
+        source = (ROOT / 'prd-api/src/PrdAgent.Api/Services/Speech/SpeechAudioMedia.cs').read_text()
+        code = GUARD.strip_non_code(source, strip_strings=False)
+        self.assertIn('new ProcessStartInfo("ffmpeg")', code)
+        self.assertIn('UseShellExecute = false', code)
+        self.assertIn('"-protocol_whitelist", "file"', code)
+        self.assertIn('"-safe", "1"', code)
 
     def test_production_notification_and_public_read_audits_reject_added_model_transport(self):
         ledger = json.loads((ROOT / 'scripts/fixtures/map-model-egress-audit.json').read_text())

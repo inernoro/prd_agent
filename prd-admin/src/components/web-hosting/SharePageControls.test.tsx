@@ -54,6 +54,26 @@ describe('更多网页操作', () => {
     expect(action).toHaveBeenCalledOnce();
     expect(document.querySelector('[role="menu"]')).not.toBeNull();
   });
+  it('触屏影片自动聚焦时保留菜单，实际点按影片时收起', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(hover: none)', addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }));
+    act(() => root.render(<><ShareMoreMenu><button>全屏演示</button></ShareMoreMenu><iframe title="影片" /></>));
+    const trigger = container.querySelector<HTMLButtonElement>('[aria-label="更多"]')!;
+    const frame = container.querySelector('iframe')!;
+    act(() => trigger.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })));
+    const matches = frame.matches.bind(frame);
+    vi.spyOn(frame, 'matches').mockImplementation(selector => selector === ':hover' || matches(selector));
+    await act(async () => {
+      frame.focus();
+      window.dispatchEvent(new Event('blur'));
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(trigger);
+    act(() => { window.dispatchEvent(new CustomEvent('map-iframe-pointerdown', { detail: frame })); });
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  });
   it('低频操作默认折叠；可用方向键和 Escape，点击操作后关闭', async () => {
     const action = vi.fn();
     act(() => root.render(<ShareMoreMenu><button role="menuitem" onClick={action}>全屏演示</button><a role="menuitem" href="#new">新窗口打开</a></ShareMoreMenu>));

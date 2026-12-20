@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""按人类操作顺序制作带硬字幕的验收片。输入格式见 reference/standard-v2.md §5.5。"""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+from unicodedata import east_asian_width
+
+from prepare_video import CDS_VIDEO_MAX_BYTES, MIN_CUE_LEAD_SEC, clip_spec, probe_duration
+
+FPS = 25  # Playwright WebM 原始帧率，保留仅出现一帧的闪屏
+CARD_SEC = 10
+DEVICE = {"desktop": "电脑", "mobile": "手机"}
+STATE = {"pass": "通过", "observe": "观察", "unverified": "未验证", "fail": "失败", "blocked": "受阻"}
+SEVERITY = {"P0": "阻断", "P1": "严重", "P2": "一般", "P3": "轻微"}
+
+
+def line(value, limit):
+    """禁止 ASS 指令和强制换行。阅读区固定宽度，长句需按动作拆开。"""
+    if not isinstance(value, str) or not value.strip() or len(value) > limit or any(
+        c in value for c in "\\{}\r\n"
+    ):
+        raise ValueError(f"请填写 1 至 {limit} 字的单行纯文本，当前为 {value!r}")
+    return value.strip()
+
+
+def text_width(text):
+    """按全角字宽估算字幕占用，避免警告与结果相撞。"""
+    return sum(1 if east_asian_width(c) in "WF" else 0.63 for c in text)
+
+
+def step_timing(step, timeline, start, end):
+    """原片的操作发生时刻和结果可见时刻。新录优先用浏览器实测值，旧片由逐帧核对补足。"""
+    def inside(t):
+        return isinstance(t, (int, float)) and start <= round(t * FPS) < end
+
+    events = [t for t in timeline.get("actionTimes", []) if inside(t)]
+    cues = timeline.get("subtitles", [])
+    intents = [c["rawActionSec"] for c in cues if c.get("phase") == "intent" and inside(c.get("rawActionSec"))]
+    # 同一步内的首个操作决定最迟预告时间，手填时间不能覆盖更早的实测动作。
+    actions = events + intents
+    action = min(actions) if actions else step.get("actionSec")
+    result = step.get("resultSec")
+    if result is None and step.get("shotName"):
+        matches = [c["rawStartSec"] for c in cues if c.get("phase") == "verify"
+                   and c.get("shotName") == step["shotName"] and inside(c.get("rawStartSec"))]
+        if len(matches) == 1:
+            result = matches[0]
+    if not inside(action) or not inside(result):
+        raise ValueError("请按原片提供本步骤内的 actionSec 和 resultSec，分别标明操作和结果出现时间")
+    at, visible = round(action * FPS), round(result * FPS)
+    if at - start < MIN_CUE_LEAD_SEC * FPS:
+        raise ValueError("操作提示不足 0.8 秒，请提前开始这一步或重录")
+    if visible < at or any(round(t * FPS) > visible for t in actions):
+        raise ValueError("结果早于操作，请核实结果出现的时刻，多个操作须拆成独立步骤")
+    if end - visible < FPS * max(1.2, len(step["actual"]) / 8):
+        raise ValueError("结果展示时间太短，请延长观察时间或缩短讲解")
+    return at, visible
+
+
+def build_timeline(plan):
+    """不自动重排、猜测结论或补齐空档。每场取原片一个连续区间，字幕按源秒数切分。"""
+    runs = plan["runs"]
+    if not runs:
+        raise ValueError("缺少实录")
+    clips, cues, chapters = [], [], []
+    seen = set()
+    last_device, last_start = None, None
+    cursor = CARD_SEC * FPS
+    offset = None
+    for number, run in enumerate(runs, 1):
+        device = run["device"]
+        if device not in DEVICE or (last_device == "mobile" and device == "desktop"):
+            raise ValueError("按电脑、手机分段，只切换一次设备")
+        stamp = datetime.fromisoformat(run["recordedAt"].replace("Z", "+00:00"))
+        if stamp.utcoffset() is None or (last_device == device and stamp < last_start):
+            raise ValueError("同端场次按原始启动时间递增，时间须带时区")
+        if offset is not None and stamp.utcoffset() != offset:
+            raise ValueError("所有场次须使用片上注明的同一时区")
+        offset = stamp.utcoffset()
+        last_device, last_start = device, stamp
+        src = Path(run["file"]).resolve()
+        if src in seen or not run["steps"]:
+            raise ValueError("每份原片只取一段连续流程，不能切回旧场次或省略步骤")
+        seen.add(src)
+        sidecar = src.with_name("video-timeline.json")
+        timeline = json.loads(sidecar.read_text(encoding="utf-8")) if sidecar.is_file() else {}
+        recorded = timeline.get("recordedAt")
+        if timeline.get("device", device) != device or (recorded and datetime.fromisoformat(recorded.replace("Z", "+00:00")) != stamp):
+            raise ValueError("时间轴与录屏设备或启动时间不符，请按场次使用独立目录")
+        label = line(run["label"], 14)
+        start = round(run["startSec"] * FPS)
+        if start < 0:
+            raise ValueError("起点早于录屏")
+        previous = start
+        for step in run["steps"]:
+            end = round(step["endSec"] * FPS)
+            action = line(step["action"], 30)
+            actual = line(step["actual"], 30)
+            status = step["status"]
+            if status not in STATE:
+                raise ValueError(f"未知结论 {status}")
+            badge = STATE[status]
+            warn = status in ("fail", "blocked")
+            if warn:
+                level = step.get("severity")
+                if level not in SEVERITY:
+                    raise ValueError("问题必须标明 P0 至 P3 严重级")
+                badge = f"{level} {SEVERITY[level]} · {badge} · {line(step.get('impact'), 12)}"
+            elif step.get("severity") or step.get("impact"):
+                raise ValueError("请将有问题的步骤明确标为 fail 或 blocked")
+            if text_width(badge + actual) > 40:
+                raise ValueError("问题描述过长，请将影响和实际结果写成短句")
+            frames = end - previous
+            if frames < FPS * max(5 if warn else 3, (len(action) + len(actual)) / 8):
+                raise ValueError(f"原片时间倒退或字幕过快，请缩短文字或延长观察范围：{action}")
+            t, until = round(cursor / FPS, 3), round((cursor + frames) / FPS, 3)
+            at, visible = step_timing(step, timeline, previous, end)
+            shot = step.get("shotName", "")
+            if shot:
+                chapters.append(dict(name=shot, label=action, timeSec=t, anchor=f"#fig-{shot}"))
+            cues.append(dict(phase="verify", stepNo=len(cues) + 1, badge=badge, text=f"{action} · {actual}",
+                             action=action, actual=actual, status=status, severity=step.get("severity"),
+                             impact=step.get("impact"), shotName=shot, startSec=t, endSec=until,
+                             device=device, session=number, label=label, recordedAt=run["recordedAt"],
+                             actionSec=(cursor + at - previous) / FPS, sourceActionSec=at / FPS,
+                             resultSec=(cursor + visible - previous) / FPS, sourceResultSec=visible / FPS,
+                             crop=run.get("crop"),
+                             sourceStartSec=round(previous / FPS, 3), sourceEndSec=round(end / FPS, 3)))
+            cursor += frames
+            previous = end
+        clips.append((src, start / FPS, previous / FPS))
+    return clips, cues, chapters
+
+
+def ass_time(seconds):
+    cs = round(seconds * 100)
+    return f"{cs // 360000}:{cs // 6000 % 60:02}:{cs // 100 % 60:02}.{cs % 100:02}"
+
+
+def captions(plan, cues):
+    """将结论、来源和字幕写入画面外留出的区域。另保留供报告、读屏及简单模型使用的文字轨。"""
+    events = ["""[Script Info]
+PlayResX: 1440
+PlayResY: 1080
+WrapStyle: 2
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Main,Noto Sans CJK SC,48,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,4,0,0,0,1
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"""]
+
+    def draw(cue, x, y, size, text, rgb="FFFFFF", align=4, bold=0):
+        color = rgb[4:] + rgb[2:4] + rgb[:2]
+        style = f"\\an{align}\\pos({x},{y})\\fs{size}\\b{bold}\\c&H{color}&"
+        events.append(f"Dialogue: 0,{ass_time(cue['startSec'])},{ass_time(cue['endSec'])},Main,,0,0,0,,{{{style}}}{text}")
+
+    def fitted(size, text, width):
+        # ASS 禁止自动换行，回退中文字体的字宽可达 1 em。按纯文本留足整行，短句保留大字号。
+        return min(size, width // len(text))
+
+    danger, accent, muted = "FF998B", "8BE5CE", "C6D6D7"
+    issues = [c["severity"] for c in cues if c["severity"]]
+    verdict = f"{min(issues)} {SEVERITY[min(issues)]}警告" if issues else "验收范围"
+    cards = []
+    for offset, key in [(0, "opening"), (cues[-1]["endSec"], "closing")]:
+        lines = [line(s, limit) for s, limit in zip(plan[key], (24, 32, 32))]
+        if len(lines) != 3 or len(plan[key]) != 3 or sum(map(len, lines)) > CARD_SEC * 8:
+            raise ValueError("首尾各用三行，十秒内需读完")
+        card = dict(startSec=offset, endSec=offset + CARD_SEC, phase="verify", badge=verdict,
+                    text=" · ".join(lines), status="fail" if issues else "observe")
+        cards.append(card)
+        draw(card, 94, 284, 41, verdict, danger if issues else accent, bold=1)
+        width = 1440 - 2 * 94
+        source = line(plan["source"], 46)
+        draw(card, 94, 395, fitted(68, lines[0], width), lines[0], bold=1)
+        draw(card, 94, 537, fitted(49, lines[1], width), lines[1])
+        draw(card, 94, 622, fitted(49, lines[2], width), lines[2])
+        draw(card, 94, 808, fitted(35, source, width), source, muted)
+
+    track = [cards[0]]
+    for c in cues:
+        time = datetime.fromisoformat(c["recordedAt"].replace("Z", "+00:00"))
+        context = f"{DEVICE[c['device']]}  /  {c['label']}     第 {c['session']:02} 场"
+        if c.get("crop"):
+            context += " · 局部"
+        clock = f"场次启动 {time:%H:%M:%S}     原片 +{c['sourceStartSec']:g} 秒"
+        color = danger if c["severity"] else accent if c["status"] == "pass" else "FAD28A"
+        draw(c, 38, 31, 33, context, muted)
+        draw(c, 1400, 31, 32, clock, muted, 6)
+        draw(c, 38, 84, fitted(48, c["action"], 1440 - 2 * 38), c["action"], bold=1)
+        # 同一条 ASS 事件内切换字重和颜色，让渲染器按实际字体排版警告与结果。
+        result = c["badge"] + r"{\b0\c&HFFFFFF&}\h\h" + c["actual"]
+        size = fitted(44, c["badge"] + "  " + c["actual"], 1440 - 2 * 38)
+        # 操作行从本步首帧起可读。结果行、问题级别与证据标记要等结果真正出现。
+        intent = {k: c[k] for k in ("stepNo", "device", "session", "label", "recordedAt", "crop",
+                                    "action", "actionSec", "sourceActionSec", "startSec", "sourceStartSec")}
+        intent.update(phase="intent", status="observe", badge="即将操作", text=c["action"],
+                      endSec=c["resultSec"], sourceEndSec=c["sourceResultSec"])
+        verification = dict(c, startSec=c["resultSec"], sourceStartSec=c["sourceResultSec"], text=c["actual"])
+        draw(verification, 38, 141, size, result, color, bold=1)
+        track.extend([intent, verification])
+    return "\n".join(events) + "\n", [*track, cards[1]]
+
+
+def transcript(track):
+    """视频内另带可提取的中文轨，让没有视觉能力的阅读器也能复述步骤。"""
+    def timestamp(seconds):
+        ms = round(seconds * 1000)
+        return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
+
+    blocks = []
+    for idx, c in enumerate(track, 1):
+        if "device" in c:
+            title = f"{DEVICE[c['device']]} · {c['label']} · 第 {c['session']} 场"
+            text = f"{title}\n{c['action']}"
+            if c["phase"] == "verify":
+                text += f"\n{c['badge']} · {c['actual']}"
+        else:
+            text = f"{c['badge']}\n{c['text']}"
+        blocks.append(f"{idx}\n{timestamp(c['startSec'])} --> {timestamp(c['endSec'])}\n{text}\n")
+    return "\n".join(blocks)
+
+
+def crop_filter(box, width, height):
+    """固定取景只影响空间，不改变帧序。拒绝 FFmpeg 会静默移动或取整的越界选区。"""
+    if not isinstance(box, list) or len(box) != 4 or any(type(x) is not int or x % 2 for x in box):
+        raise ValueError("取景须为四个偶数 [左, 上, 宽, 高]")
+    x, y, w, h = box
+    if x < 0 or y < 0 or w < 2 or h < 2 or x + w > width or y + h > height:
+        raise ValueError("取景超出原片")
+    return f"crop={w}:{h}:{x}:{y},"
+
+
+def render(plan, output):
+    output = output.resolve()
+    if output.suffix.lower() != ".mp4" or any((p / ".git").is_file() or (p / ".git" / "HEAD").is_file() for p in output.parents):
+        raise ValueError("请输出到 Git 仓库外的 MP4 文件")
+    clips, cues, chapters = build_timeline(plan)
+    ass, track = captions(plan, cues)
+    args, filters = [], []
+    for i, (src, start, end) in enumerate(clips):
+        clip_spec([str(src), str(start), str(end)])
+        args.extend(["-ss", str(start), "-t", str(end - start), "-threads", "1", "-i", str(src)])
+        box = plan["runs"][i].get("crop")
+        framing = "scale='min(1440,iw)':'min(900,ih)'"
+        if box is not None:
+            dimensions = subprocess.check_output([
+                "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+                "-of", "csv=p=0", str(src)], text=True).strip()
+            w, h = map(int, dimensions.split(","))
+            framing = crop_filter(box, w, h) + "scale=1440:900"
+        filters.append(f"[{i}:v]setpts=PTS-STARTPTS,fps={FPS},{framing}"
+                       ":force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,"
+                       "pad=1440:1080:(ow-iw)/2:180+(900-ih)/2:color=0xe7e8e5,setsar=1,format=yuv420p,"
+                       f"drawbox=0:0:iw:180:0x15282c:t=fill[v{i}]")
+    labels = "".join(f"[v{i}]" for i in range(len(clips)))
+    filters.append(f"{labels}concat=n={len(clips)}:v=1:a=0,"
+                   f"tpad=start_duration={CARD_SEC}:stop_duration={CARD_SEC}:color=0x15282c,ass=captions.ass[vout]")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="walkthrough-") as tmp:
+        Path(tmp, "captions.ass").write_text(ass, encoding="utf-8")
+        Path(tmp, "captions.srt").write_text(transcript(track), encoding="utf-8")
+        video = Path(tmp, "video.mp4")
+        for crf in (21, 24, 26):
+            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", *args, "-i", "captions.srt",
+                            "-filter_complex_threads", "1", "-filter_complex", ";".join(filters), "-map", "[vout]",
+                            "-map", f"{len(clips)}:s:0", "-c:s", "mov_text", "-disposition:s:0", "0",
+                            "-metadata:s:s:0", "language=zho", "-an", "-c:v", "libx264", "-preset", "medium", "-tune", "stillimage", "-crf", str(crf),
+                            "-g", str(FPS * 10), "-threads", "4", "-movflags", "+faststart", str(video)],
+                           cwd=tmp, check=True)
+            if video.stat().st_size <= CDS_VIDEO_MAX_BYTES:
+                break
+        else:
+            raise ValueError("成片超过 5 MiB，请按连续流程分卷或将重复场次移入图文报告，保留所有重要失败")
+        duration = probe_duration(video)
+        if abs(duration - track[-1]["endSec"]) > 0.5 / FPS:
+            raise ValueError("源片帧率或时长与字幕不符，请逐场核对")
+        meta = dict(sizeBytes=video.stat().st_size, compactDurationSec=duration, crf=crf,
+                    source=plan["source"], subtitles=track, chapters=chapters, burnedIn=True,
+                    crops=[run.get("crop") for run in plan["runs"]])
+        output.write_bytes(video.read_bytes())
+        output.with_suffix(".meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--plan", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        render(json.loads(args.plan.read_text(encoding="utf-8")), args.output)
+    except (KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError) as exc:
+        parser.error(str(exc))

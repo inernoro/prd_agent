@@ -208,7 +208,7 @@ function Story({ entry, thread, version, command, busy, canReply, canAgree, perm
     if (sections.at(-1)?.version !== v) sections.push({ version: v, rows: [] });
     sections.at(-1)!.rows.push(message);
   }
-  async function confirm(event: FormEvent) {
+  async function confirmReply(event: FormEvent) {
     event.preventDefault();
     const body = draft.trim();
     if (!body || !command) return;
@@ -234,7 +234,7 @@ function Story({ entry, thread, version, command, busy, canReply, canAgree, perm
           </li>)}</ol>
       </section>;
     })}
-    {canReply && command && thread.state !== 'closed' ? agreeing ? <form className="dw-cv-reply" data-mode="agree" onSubmit={event => void confirm(event)}>
+    {canReply && command && thread.state !== 'closed' ? agreeing ? <form className="dw-cv-reply" data-mode="agree" onSubmit={event => void confirmReply(event)}>
       <label>约定的结论<textarea value={draft} onChange={event => setDraft(event.target.value)} rows={2} maxLength={40} required /></label>
       <span className="dw-cv-reply-acts">
         <button type="button" className="ep-button" onClick={() => setAgreeing(false)}>取消</button>
@@ -270,7 +270,7 @@ export type Handover = ReturnType<typeof feedbackHandover>;
 export const handoverOf = feedbackHandover;
 export const plainCheck = checkFeedbackLanguage;
 
-type ReplyKind = Exclude<DesignFeedbackMessage['kind'], 'confirm'>;
+type ReplyKind = Exclude<DesignFeedbackMessage['kind'], 'confirm' | 'coedit'>;
 const replyKinds: ReplyKind[] = ['answer', 'propose', 'evidence'];
 const replyHints: Record<ReplyKind, string> = {
   answer: '按验收项说明做法和完成时间。',

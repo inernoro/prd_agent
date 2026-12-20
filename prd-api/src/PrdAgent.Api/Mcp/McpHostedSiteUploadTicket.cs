@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.AspNetCore.Mvc;
+using PrdAgent.Api.Extensions;
 using Microsoft.AspNetCore.DataProtection;
 using PrdAgent.Core.Models;
 
@@ -21,6 +23,29 @@ public static class McpHostedSiteUploadTicket
         if (siteId != null && (siteId.Length == 0 || siteId.IndexOfAny(['/', '\\', '?', '#']) >= 0))
             throw new ArgumentException("站点标识无效");
         var path = siteId == null ? "/api/open/web-pages/upload" : $"/api/open/web-pages/pages/{siteId}/reupload";
+        return IssueForPath(provider, apiKey, path, now);
+    }
+
+    // 控制器只传入固定模板和经校验的单段标识。不能接受客户端提供的上传地址。
+    internal static IActionResult UploadInfo(ControllerBase controller, IDataProtectionProvider provider,
+        string path, long maxBytes, string[] fields, string instruction)
+    {
+        var apiKey = Authentication.ApiKeyCredentialHeaders.Read(controller.Request);
+        if (apiKey?.StartsWith("sk-ak-", StringComparison.Ordinal) != true)
+            return controller.Unauthorized();
+        var (token, expiresAt) = IssueForPath(provider, apiKey, path);
+        controller.Response.Headers.CacheControl = "no-store";
+        return controller.Ok(ApiResponse<object>.Ok(new
+        {
+            uploadUrl = controller.Request.ResolveAbsoluteUrl(path), method = "POST",
+            contentType = "multipart/form-data", fileField = "file", fields, maxBytes,
+            uploadToken = token, expiresAt, authorization = "Authorization: Bearer <uploadToken>", instruction,
+        }));
+    }
+
+    private static (string Token, DateTime ExpiresAt) IssueForPath(
+        IDataProtectionProvider provider, string apiKey, string path, DateTime? now = null)
+    {
         var expiresAt = (now ?? DateTime.UtcNow).Add(Lifetime);
         var grant = new Grant(apiKey, path, DeploymentScope.Current, expiresAt);
         return (Prefix + provider.CreateProtector(Purpose).Protect(JsonSerializer.Serialize(grant)), expiresAt);

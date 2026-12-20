@@ -550,7 +550,7 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
       padding-right: calc(66.6667vw - var(--cds-main-px, 1.5rem) + 0.75rem) !important;
     }
     .cds-branch-master-rail .cds-branch-card-grid {
-      --cds-branch-card-min: 14rem;
+      /* 单列不读取列宽下限。不要改写继承变量，否则每张卡的整棵子树都要重算样式。 */
       grid-template-columns: minmax(0, 1fr);
     }
   }
@@ -4332,6 +4332,35 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
 
   .cds-auth-display > span {
     display: block;
+  }
+
+  /* The login skeleton is part of the initial route graph, including /branches. */
+  .cds-auth-shine {
+    color: rgba(92, 64, 38, 0.55);
+    --auth-shine: rgba(45, 28, 12, 0.98);
+  }
+
+  [data-theme='dark'] .cds-auth-shine {
+    color: rgba(226, 226, 235, 0.58);
+    --auth-shine: rgba(255, 247, 238, 0.98);
+  }
+
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    @supports (background-clip: text) or (-webkit-background-clip: text) {
+      .cds-auth-shine {
+        background-image: linear-gradient(112deg, currentColor 35%, var(--auth-shine) 50%, currentColor 65%);
+        background-size: 200% auto;
+        -webkit-background-clip: text;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+        animation: cds-auth-shine 3.4s linear infinite;
+      }
+    }
+  }
+
+  @keyframes cds-auth-shine {
+    from { background-position: 150% center; }
+    to { background-position: -50% center; }
   }
 
   .cds-auth-story {

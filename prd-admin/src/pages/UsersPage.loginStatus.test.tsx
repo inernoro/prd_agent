@@ -8,7 +8,8 @@ import UsersPage from './UsersPage';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const { getUsers } = vi.hoisted(() => ({ getUsers: vi.fn() }));
 vi.mock('@/services', () => ({ getUsers }));
-vi.mock('@/hooks/useBreakpoint', () => ({ useBreakpoint: () => ({ isMobile: false }), useIsMobile: () => false }));
+const viewport = vi.hoisted(() => ({ isMobile: false }));
+vi.mock('@/hooks/useBreakpoint', () => ({ useBreakpoint: () => viewport, useIsMobile: () => viewport.isMobile }));
 vi.mock('@/components/ui/UserProfilePopover', () => ({ UserProfilePopover: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock('@/components/ui/AvatarEditDialog', () => ({ AvatarEditDialog: () => null }));
 const user = { userId: 'existing-memory-user', username: 'existing_user', displayName: '已有账号', role: 'ADMIN', status: 'Active', createdAt: '2026-01-01', isLocked: false, lockoutRemainingSeconds: 0 };
@@ -19,6 +20,7 @@ async function mount() { await act(async () => { root.render(<MemoryRouter><User
 async function focus() { await act(async () => { window.dispatchEvent(new Event('focus')); }); }
 
 beforeEach(() => {
+  viewport.isMobile = false;
   vi.clearAllMocks();
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} });
   getUsers.mockResolvedValue(response());
@@ -28,6 +30,22 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); });
 
 describe('用户页登录限制快照（无网络、无真实账户）', () => {
+  it('手机把全员操作收进管理面板，创建和搜索留在列表页', async () => {
+    viewport.isMobile = true;
+    await mount();
+    expect(host.querySelector('input[aria-label="搜索用户名或昵称"]')).toBeTruthy();
+    expect(host.textContent).toContain('创建用户');
+    expect(host.textContent).not.toContain('一键过期');
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="筛选与管理"]')!;
+    await act(async () => toggle.click());
+    const panel = document.querySelector('[role="dialog"]')!;
+    expect(panel.textContent).toContain('一键过期');
+    expect(panel.textContent).toContain('刷新状态');
+    expect(panel.querySelectorAll('[role="combobox"]')).toHaveLength(2);
+    await act(async () => [...panel.querySelectorAll('button')].find(b => b.textContent === '查看用户')!.click());
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
   it('账号启用与登录锁定同时呈现，重新聚焦读取新限制，过期须服务端确认', async () => {
     await mount();
     expect(host.textContent).toContain('已有账号');

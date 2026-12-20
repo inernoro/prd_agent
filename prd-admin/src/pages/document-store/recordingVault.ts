@@ -5,7 +5,7 @@
  *
  * 结构：
  *   meta   store：{ id, mime, startedAt }        —— 一次录音一条
- *   chunks store：{ key 自增, sessionId, blob }   —— 分片逐条追加（避免整条记录反复重写）
+ *   chunks store：{ key 自增, sessionId, blob: ArrayBuffer | Blob }   —— 分片逐条追加（避免整条记录反复重写）
  *
  * 所有 API 静默容错：IndexedDB 不可用（隐私模式等）时录音功能照常，只是没有保险。
  */
@@ -27,6 +27,9 @@ export type VaultSessionMeta = {
   bytes: number;
   chunkCount: number;
 };
+
+// v1 的旧录音存的是 Blob。新分片按原始字节存储，旧记录无需升级或重写。
+type StoredVaultChunk = { blob: Blob | ArrayBuffer };
 
 type StoredVaultSessionMeta = Omit<VaultSessionMeta, 'bytes' | 'chunkCount'>;
 
@@ -646,8 +649,12 @@ export async function vaultAppendChunk(sessionId: string, blob: Blob): Promise<b
   const db = await openDb();
   if (!db) return false;
   try {
+    // 部分 WebKit 存储环境允许写元数据，却会在提交 Blob 时中止事务。
+    // 先读取原始字节再开事务，避免异步读取期间事务自动提交。
+    // WebKit 离线时也可能暂时读不出字节。允许持久化 Blob 的环境仍可直接写入。
+    const bytes = await blob.arrayBuffer().catch(() => blob);
     const tx = db.transaction(CHUNK_STORE, 'readwrite');
-    tx.objectStore(CHUNK_STORE).add({ sessionId, blob });
+    tx.objectStore(CHUNK_STORE).add({ sessionId, blob: bytes });
     const ok = await txDone(tx);
     return ok;
   } catch {
@@ -670,14 +677,14 @@ export async function vaultListSessions(): Promise<VaultSessionMeta[]> {
     });
     const result: VaultSessionMeta[] = [];
     for (const m of metas) {
-      const chunks: { blob: Blob }[] = await new Promise((resolve) => {
+      const chunks: StoredVaultChunk[] = await new Promise((resolve) => {
         const req = tx.objectStore(CHUNK_STORE).index('sessionId').getAll(m.id);
         req.onsuccess = () => resolve(req.result ?? []);
         req.onerror = () => resolve([]);
       });
       result.push({
         ...m,
-        bytes: chunks.reduce((acc, c) => acc + (c.blob?.size ?? 0), 0),
+        bytes: chunks.reduce((acc, c) => acc + (c.blob instanceof ArrayBuffer ? c.blob.byteLength : c.blob.size), 0),
         chunkCount: chunks.length,
       });
     }
@@ -701,7 +708,7 @@ export async function vaultLoadSessionFile(id: string): Promise<File | null> {
       req.onerror = () => resolve(undefined);
     });
     // IDB 自增 key 保证 getAll 按插入序返回，分片顺序即录制顺序
-    const chunks: { blob: Blob }[] = await new Promise((resolve) => {
+    const chunks: StoredVaultChunk[] = await new Promise((resolve) => {
       const req = tx.objectStore(CHUNK_STORE).index('sessionId').getAll(id);
       req.onsuccess = () => resolve(req.result ?? []);
       req.onerror = () => resolve([]);

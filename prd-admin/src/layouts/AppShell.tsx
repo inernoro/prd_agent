@@ -1,6 +1,7 @@
 import { useShallow } from 'zustand/react/shallow';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
+  ArrowLeft,
   LayoutDashboard,
   Users,
   Cpu,
@@ -49,7 +50,6 @@ import * as LucideIcons from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
-import { PA_SECRETARY_ICON, PaSecretary } from '@/lib/paSecretaryIconRegistry';
 import { glassPanel, glassMobileHeader } from '@/lib/glassStyles';
 import { useAuthStore } from '@/stores/authStore';
 import { useAgentSwitcherStore } from '@/stores/agentSwitcherStore';
@@ -66,6 +66,10 @@ import { InlinePageLoader, MapSpinner } from '@/components/ui/VideoLoader';
 import { AvatarEditDialog } from '@/components/ui/AvatarEditDialog';
 import { Dialog } from '@/components/ui/Dialog';
 import { MobileDrawer } from '@/components/ui/MobileDrawer';
+import { useEntrySkinStore } from '@/stores/entrySkinStore';
+import { Moon, Sun } from 'lucide-react';
+import { mobileTitles, MobilePageTitle, type MobileHeader } from '@/components/mobile/pageTitle';
+import { MobileCreateSlot, MobileHomeDock, type HomeDockActions } from '@/components/mobile/createSlot';
 import { MobileTabBar } from '@/components/ui/MobileTabBar';
 import { useMobileThemeStore, useResolvedThemeMode, type MobileThemeMode } from '@/stores/mobileThemeStore';
 import { THEME_MODE_OPTIONS } from '@/lib/themeModeRegistry';
@@ -86,7 +90,7 @@ import {
   AccountMenuRowBody,
   AccountMenuSectionLabel,
 } from '@/components/nav/AccountMenuRow';
-import { getAdminNotifications, uploadMyAvatar } from '@/services';
+import { claimNotificationToast, getAdminNotifications, uploadMyAvatar } from '@/services';
 import type { AdminNotificationItem } from '@/services/contracts/notifications';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { NotificationList } from '@/components/notifications/NotificationList';
@@ -165,7 +169,6 @@ const iconMap: Record<string, LucideIcon> = {
   HardDrive,
   Home,
   BarChart3,
-  [PA_SECRETARY_ICON]: PaSecretary,
 };
 
 export default function AppShell() {
@@ -189,6 +192,8 @@ export default function AppShell() {
   const mobileDrawerOpen = useLayoutStore((s) => s.mobileDrawerOpen);
   const setMobileDrawerOpen = useLayoutStore((s) => s.setMobileDrawerOpen);
   const { isMobile } = useBreakpoint();
+  const homeDock = useRef<HomeDockActions>(null);
+  const [createSlot, setCreateSlot] = useState<HTMLDivElement | null>(null);
   const mobileThemeMode = useMobileThemeStore((st) => st.mode);
   const setThemeMode = useMobileThemeStore((st) => st.setMode);
   // 解析后的明暗（'system' 已展开）。订阅系统深浅变化这件事收在 hook 里，
@@ -284,8 +289,10 @@ export default function AppShell() {
   }, [handleUserMenuOpenChange]);
   const [notificationDialogOpen, setNotificationDialogOpen] = useState(false);
   const [notificationDialogTab, setNotificationDialogTab] = useState<'list' | 'subscriptions'>('list');
-  const [notifications, setNotifications] = useState<AdminNotificationItem[]>([]);
-  const [notificationsHaveMore, setNotificationsHaveMore] = useState(false);
+  const viewer = user?.userId ?? '';
+  const [inbox, setInbox] = useState<{ viewer: string; items: AdminNotificationItem[]; more: boolean }>();
+  const notifications = useMemo(() => inbox?.viewer === viewer ? inbox.items : [], [inbox, viewer]);
+  const notificationsHaveMore = inbox?.viewer === viewer && inbox.more;
   const [gatewayOpening, setGatewayOpening] = useState(false);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   useEffect(() => {
@@ -300,15 +307,8 @@ export default function AppShell() {
   useEffect(() => {
     void loadChangelogCurrentWeek({ daysLimit: 8 });
   }, [loadChangelogCurrentWeek]);
-  // 本会话已关闭的 toast id 黑名单：持久化到 sessionStorage，避免 polling/刷新后重复弹出
-  const [dismissedToastIds, setDismissedToastIds] = useState<Set<string>>(() => {
-    try {
-      const raw = sessionStorage.getItem('dismissedToastIds');
-      return raw ? new Set<string>(JSON.parse(raw) as string[]) : new Set<string>();
-    } catch {
-      return new Set<string>();
-    }
-  });
+  // 当前列表立即收起，跨标签页和设备的展示记录由服务端维护。
+  const [dismissedToastIds, setDismissedToastIds] = useState<Set<string>>(() => new Set());
   const [toastCollapsed, setToastCollapsed] = useState(false);
   const [toastHovering, setToastHovering] = useState(false);
 
@@ -530,16 +530,18 @@ export default function AppShell() {
 
   // 首页为 Agent Launcher 沉浸页，不自动跳转，让用户自主选择 Agent
   const isHomePage = location.pathname === '/';
+  const companion = useEntrySkinStore((s) => s.skin === 'companion');
+  const mobileHome = isMobile && isHomePage && !companion;
 
   const activeKey = location.pathname === '/' ? '/' : `/${location.pathname.split('/')[1]}`;
   const activeNavItem = visibleItems.find((it) => it.key === activeKey);
   // 不在导航里的页面也要写自己的名字：先查全部入口的目录，两个只有手机才有的页面单列
+  const [pageHeader, setPageHeader] = useState<MobileHeader | null>(null);
   const mobileAppName = useMemo(() => {
     if (isHomePage) return 'MAP';
-    const own: Record<string, string> = { '/notifications': '通知', '/profile': '我的' };
-    return activeNavItem?.label ?? own[activeKey]
+    return pageHeader?.title ?? mobileTitles[activeKey] ?? activeNavItem?.label
       ?? getLauncherCatalog({ permissions, isRoot }).find((it) => it.route.split(/[?#]/)[0] === activeKey)?.name ?? 'MAP';
-  }, [isHomePage, activeNavItem?.label, activeKey, permissions, isRoot]);
+  }, [isHomePage, pageHeader, activeNavItem?.label, activeKey, permissions, isRoot]);
   // 移动端沉浸阅读：DocBrowser 阅读态接管顶栏（文档标题 + 返回），铃铛/汉堡随之隐藏，
   // 返回一步恢复（stores/readerChromeStore.ts）
   const readerOverride = useReaderChromeStore((s) => s.override);
@@ -587,30 +589,32 @@ export default function AppShell() {
     }
   }, [gatewayOpening, hasLlmGatewayAccess]);
   const dismissToastKey = useCallback((key: string) => {
-    setDismissedToastIds(previous => {
-      const next = new Set(previous).add(key);
-      try { sessionStorage.setItem('dismissedToastIds', JSON.stringify(Array.from(next))); } catch { /* noop */ }
-      return next;
-    });
+    setDismissedToastIds(previous => new Set(previous).add(key));
   }, []);
+  const claimToast = useCallback(async (request: { id: string; version: string }) => {
+    if (useAuthStore.getState().user?.userId !== viewer) return false;
+    const result = await claimNotificationToast(request);
+    return result.success && result.data.granted && useAuthStore.getState().user?.userId === viewer;
+  }, [viewer]);
   const pendingToastNotification = useNotificationToast({ notifications: activeNotifications, dismissed: dismissedToastIds,
-    paused: entryActive || toastHovering || notificationDialogOpen, snoozed: isSnoozed, collapsed: toastCollapsed,
+    viewer, claim: claimToast,
+    paused: entryActive || suppressFloatingDock || isMobile || toastHovering || notificationDialogOpen, snoozed: isSnoozed, collapsed: toastCollapsed,
     onDismiss: dismissToastKey, onCollapsedChange: setToastCollapsed });
 
   const loadNotifications = useCallback(async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) setNotificationsLoading(true);
     try {
       const res = await getAdminNotifications();
+      if (useAuthStore.getState().user?.userId !== viewer) return;
       if (res.success) {
-        setNotifications(res.data.items ?? []);
-        setNotificationsHaveMore(Boolean(res.data.hasMore));
+        setInbox({ viewer, items: res.data.items ?? [], more: Boolean(res.data.hasMore) });
       } else if (!opts?.silent) toast.error('通知读取失败', res.error?.message ?? '请稍后刷新重试。');
     } catch {
       if (!opts?.silent) toast.error('通知读取失败', '请稍后刷新重试，已有列表已保留。');
     } finally {
       if (!opts?.silent) setNotificationsLoading(false);
     }
-  }, []);
+  }, [viewer]);
 
   const refreshNotifications = useCallback(() => loadNotifications(), [loadNotifications]);
   const closeNotificationAfterNavigation = useCallback(() => setNotificationDialogOpen(false), []);
@@ -639,6 +643,7 @@ export default function AppShell() {
   // 关掉弹出的那一张：只收起提醒，通知仍在列表里，故障状态不变
   const dismissToast = useCallback((item: AdminNotificationItem) => {
     setToastCollapsed(true);
+    setToastHovering(false);
     dismissToastKey(notificationToastKey(item));
   }, [dismissToastKey]);
 
@@ -649,6 +654,8 @@ export default function AppShell() {
   }, [activeNotifications.length]);
 
   useEffect(() => {
+    setDismissedToastIds(new Set());
+    setToastHovering(false);
     if (!user?.userId) return;
     void loadNotifications();
     const timer = window.setInterval(() => {
@@ -659,7 +666,12 @@ export default function AppShell() {
 
   return (
     <div
-      className="w-full relative overflow-hidden app-aurora"
+      className={cn(
+        'w-full relative overflow-hidden',
+        isHomePage && 'map-home',
+        activeKey === '/document-store' && 'map-library',
+        mobileHome ? 'mh-shell' : 'app-aurora',
+      )}
       style={{
         // 背景走 .app-aurora 类（中性白光 + var(--bg-base) 底），给液态玻璃可折射的深度
         // 移动端：用 dvh 跟随视口（修 iOS Safari 地址栏收缩导致的高度抖动 / 黑带）
@@ -679,8 +691,12 @@ export default function AppShell() {
           item={pendingToastNotification}
           others={notificationCount - 1}
           busy={handlingAll || Boolean(handlingId)}
-          onOpen={() => { if (pendingToastNotification.actionUrl) void handleNotification(pendingToastNotification.id, pendingToastNotification.actionUrl); else setNotificationDialogOpen(true); }}
-          onShowAll={() => setNotificationDialogOpen(true)}
+          onOpen={() => {
+            dismissToast(pendingToastNotification);
+            if (pendingToastNotification.actionUrl) void handleNotification(pendingToastNotification.id, pendingToastNotification.actionUrl);
+            else setNotificationDialogOpen(true);
+          }}
+          onShowAll={() => { dismissToast(pendingToastNotification); setNotificationDialogOpen(true); }}
           onDismiss={() => dismissToast(pendingToastNotification)}
           onHover={setToastHovering}
         />
@@ -692,42 +708,53 @@ export default function AppShell() {
         <header
           className="entry-shell-chrome fixed top-0 left-0 right-0 z-100 grid items-center px-3"
           style={{
-            ...glassMobileHeader,
-            gridTemplateColumns: '44px minmax(0, 1fr) 92px',
-            columnGap: 8,
+            ...(mobileHome ? {
+              background: 'var(--mh-bg)', paddingInline: 11,
+              gridTemplateColumns: '44px minmax(0, 1fr) 92px', columnGap: 3,
+            } : {
+              ...glassMobileHeader,
+              // 短标题居中，长标题只使用两侧触控区之间的剩余宽度。
+              gridTemplateColumns: 'minmax(44px, 1fr) minmax(0, max-content) minmax(92px, 1fr)', columnGap: 4,
+            }),
             height: 'calc(var(--mobile-header-height, 48px) + env(safe-area-inset-top, 0px))',
             paddingTop: 'env(safe-area-inset-top, 0px)',
           }}
         >
           <button
             type="button"
-            onClick={() => setMobileDrawerOpen(true)}
+            onClick={pageHeader?.back?.run ?? (() => setMobileDrawerOpen(true))}
             className="h-11 w-11 shrink-0 inline-flex items-center justify-center rounded-xl"
             style={{ color: 'var(--text-primary)' }}
-            aria-label="打开导航菜单"
+            aria-label={pageHeader?.back?.label ?? '打开导航菜单'}
           >
-            <Menu size={20} />
+            {pageHeader?.back ? <ArrowLeft size={20} /> : <Menu size={20} />}
           </button>
-          <div className="min-w-0 flex items-center justify-center">
+          <div className={cn('min-w-0 flex items-center', !mobileHome && 'justify-center')}>
             <span
               className="block max-w-full truncate text-[16px] font-semibold leading-6"
-              style={{ color: 'var(--text-primary)', letterSpacing: 0 }}
+              style={mobileHome ? { fontSize: 18, fontWeight: 700, letterSpacing: '-0.7px' } : { color: 'var(--text-primary)', letterSpacing: 0 }}
               title={mobileAppName}
             >
               {mobileAppName}
             </span>
           </div>
-          <div className="flex items-center justify-end gap-1">
-            <ChangelogBell size={18} compact />
+          <div className={cn('flex items-center justify-end', !mobileHome && 'gap-1')}>
+            {mobileHome ? (
+              <button type="button" className="grid size-11 place-items-center" aria-label={resolvedThemeMode === 'dark' ? '切换到浅色' : '切换到暗色'}
+                onClick={(event) => handleThemeModeSelect(resolvedThemeMode === 'dark' ? 'light' : 'dark', event)}>
+                {resolvedThemeMode === 'dark' ? <Sun size={20} /> : <Moon size={20} />}
+              </button>
+            ) : <ChangelogBell size={18} compact />}
             <button
               type="button"
               onClick={() => navigate('/notifications')}
               className="relative h-11 w-11 shrink-0 inline-flex items-center justify-center rounded-xl"
               style={{ color: 'var(--text-secondary)' }}
-              aria-label="通知"
+              aria-label={mobileHome && notificationCount > 0 ? `通知，${notificationCount} 条未读` : '通知'}
             >
-              <Bell size={18} />
-              {notificationCount > 0 && (
+              <Bell size={mobileHome ? 20 : 18} />
+              {mobileHome && notificationCount > 0 && <span className="mh-unread" />}
+              {!mobileHome && notificationCount > 0 && (
                 <span
                   className="absolute top-0.5 right-0.5 h-4 min-w-4 px-1 rounded-full flex items-center justify-center text-[9px] font-bold"
                   style={{ background: 'var(--accent-gold)', color: 'var(--accent-on-gold)' }}
@@ -806,7 +833,7 @@ export default function AppShell() {
                       }}
                     >
                       <span style={{ color: active ? '#818cf8' : undefined }}>{it.icon}</span>
-                      <span className="text-sm">{it.label}</span>
+                      <span className="text-sm">{mobileTitles[it.key] ?? it.label}</span>
                     </button>
                   );
                 })}
@@ -864,7 +891,7 @@ export default function AppShell() {
       )}
 
       {/* ── 移动端: 底部 Tab 栏 (5 固定 Tab: 首页/浏览/+/资产/我的) ── */}
-      {isMobile && <MobileTabBar className="entry-shell-chrome" />}
+      {isMobile && <MobileTabBar homeActions={mobileHome ? homeDock : undefined} createSlotRef={setCreateSlot} className="entry-shell-chrome" />}
 
       {/* 主体容器（背景动画已临时移除以消除渲染卡顿） */}
       <div className="relative h-full w-full">
@@ -1272,9 +1299,9 @@ export default function AppShell() {
             // 半透卡片/玻璃只能折射到平底色)。aurora 自身以 var(--bg-base) 收底,floor 色不变。
             background: 'transparent',
             paddingLeft: mainPadLeft,
-            // 移动端留出顶部 header 和底部 tab 栏空间
-            paddingTop: isMobile ? 'calc(var(--mobile-header-height, 48px) + env(safe-area-inset-top, 0px))' : undefined,
-            paddingBottom: isMobile ? 'calc(var(--mobile-tab-height, 60px) + env(safe-area-inset-bottom, 0px))' : undefined,
+            // 固定导航在滚动视口之外，长列表滚动时也不会透过胶囊边缘或藏在顶栏下。
+            top: isMobile ? 'calc(var(--mobile-header-height) + env(safe-area-inset-top, 0px))' : undefined,
+            height: isMobile ? 'calc(100% - var(--mobile-header-height) - var(--mobile-tab-height) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))' : undefined,
           }}
         >
           {/*
@@ -1294,7 +1321,7 @@ export default function AppShell() {
               isMobile
                 // 沉浸阅读：主区零内边距，正文从顶栏下边缘直接开始、左右满铺
                 //（2026-08-10 用户「还有这么多空间没有利用到」「主页面尽可能的大」）
-                ? (readerOverride ? 'p-0' : 'px-[var(--mobile-padding,16px)] py-3')
+                ? (readerOverride || mobileHome ? 'p-0' : 'px-[var(--mobile-padding,16px)] py-3')
                 : fullBleedMain
                   ? 'p-0'
                   // 自带左右分栏、自己就是一整屏的工作区（知识库库内）
@@ -1316,7 +1343,13 @@ export default function AppShell() {
               {/* ErrorBoundary：渲染异常时显示友好错误 + 重试，避免整棵树卸载成纯黑 */}
               <MobileSafeBoundary resetKey={location.pathname}>
                 <Suspense fallback={<InlinePageLoader />}>
-                  <Outlet />
+                  <MobileCreateSlot.Provider value={createSlot}>
+                    <MobilePageTitle.Provider value={isMobile && !readerOverride ? setPageHeader : null}>
+                      <MobileHomeDock.Provider value={homeDock}>
+                        <Outlet />
+                      </MobileHomeDock.Provider>
+                    </MobilePageTitle.Provider>
+                  </MobileCreateSlot.Provider>
                 </Suspense>
               </MobileSafeBoundary>
               </div>

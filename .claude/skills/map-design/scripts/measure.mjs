@@ -37,7 +37,7 @@ const { chromium } = await import(pathToFileURL(path.join(findPlaywright(), 'ind
 const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' })
   .catch(() => chromium.launch());
 
-/** 在页面里执行，只看主区，不看公共导航 */
+/** 默认只量主区。手机底栏在主区之外，单独按可见触区检查。 */
 function probe() {
   const scope = document.querySelector('main') ?? document.body;
   const shown = (el) => {
@@ -104,7 +104,28 @@ function probe() {
   const typing = innerWidth < 768 ? [...scope.querySelectorAll('textarea, input:not([type]), input[type="text"], input[type="search"]')].filter(shown).filter((el) => el.getBoundingClientRect().width < 160) : [];
   /* 手机上做不了的操作，不该出现在文字里 */
   const mouse = innerWidth < 768 ? [...new Set([scope.innerText, ...[...scope.querySelectorAll('textarea, input')].filter(shown).map((el) => el.placeholder)].join('\n').match(/拖拽|拖到|拖进|右键|悬停|双击|Ctrl|Cmd|⌘|Shift/g) ?? [])] : [];
+  // 页面接管加号时，默认按钮仍在 DOM 中。只量可见按钮，不量圆面、SVG 或装饰镜片。
+  const docks = [...document.querySelectorAll('nav.mobile-dock')].filter(shown);
+  const dockErrors = [];
+  if (docks.length) {
+    if (docks.length > 1) dockErrors.push('底栏重复');
+    const buttons = [...docks[0].querySelectorAll('button')].filter(shown);
+    const slots = ['首页', '浏览', '+', '知识库', '我的'];
+    const labels = buttons.map(el => el.matches('.mobile-create-slot > .mobile-create-trigger') ? '+' : el.innerText.trim());
+    if (labels.length !== slots.length || labels.some((label, i) => label !== slots[i])) {
+      dockErrors.push(`底栏入口或顺序不符（${labels.join('、')}）`);
+    }
+    let right = 0;
+    buttons.forEach((el, i) => {
+      const box = el.getBoundingClientRect();
+      if (box.width < 43.5 || box.height < 43.5) dockErrors.push(`${labels[i]} 触区不足 44px`);
+      if (box.left < 0 || box.top < 0 || box.right > innerWidth || box.bottom > innerHeight) dockErrors.push(`${labels[i]} 超出视口`);
+      if (box.left < right - 0.5) dockErrors.push(`${labels[i]} 与前一项重叠或错行`);
+      right = box.right;
+    });
+  }
   return {
+    dockErrors: docks.length ? dockErrors : null,
     mouse, typing: typing.map((el) => `${name(el)} 只有 ${Math.round(el.getBoundingClientRect().width)}px 宽`),
     corner: corner.map(name),
     borders, nested: [...new Set(nested)], contrast: [...new Set(contrast)], touch: [...new Set(touch)], barHeights: [...new Set(bars)],
@@ -130,6 +151,7 @@ const CHECKS = [
   ['R-12', '页头一行里的控件等高', (m) => m.phone || m.barHeights.length < 2 ? '' : m.barHeights.join(' / ')],
   ['R-21', '右下角最多一颗按钮', (m) => m.corner.length > 1 ? m.corner.join('、') : ''],
   ['R-27', '手机上没有鼠标和键盘的说法', (m) => m.mouse.join('、')],
+  ['R-34', '手机底栏的入口顺序和触区尺寸', (m) => m.dockErrors.join('、'), (m) => m.phone && m.dockErrors !== null],
   ['R-17', '停着不动时不重绘', (m) => m.frames > 6 ? `2 秒画了 ${m.frames} 帧` : ''],
 ];
 const results = [];
@@ -152,7 +174,10 @@ for (const screen of screens) for (const phone of [false, true]) for (const them
   const measured = { ...await tab.evaluate(probe), frames, phone };
   const label = `${screen || 'page'} ${phone ? '手机' : '电脑'} ${theme === 'light' ? '浅色' : '深色'}`;
   if (out) await tab.screenshot({ path: path.join(out, `${(screen || 'page').replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '')}-${phone ? 'phone' : 'desktop'}-${theme}.png`) });
-  const items = CHECKS.map(([ruleId, title, check]) => { const detail = check(measured); return { ruleId, name: `${ruleId} ${title}`, pass: !detail, ...(detail ? { detail } : {}) }; });
+  const items = CHECKS.filter(([, , , applies]) => !applies || applies(measured)).map(([ruleId, title, check]) => {
+    const detail = check(measured);
+    return { ruleId, name: `${ruleId} ${title}`, pass: !detail, ...(detail ? { detail } : {}) };
+  });
   if (errors.length) items.push({ ruleId: 'R-01', name: '页面没有脚本报错', pass: false, detail: errors[0] });
   results.push({ screen: label, borders: measured.borders, items });
   console.log(`${items.every((item) => item.pass) ? '通过' : '没过'}  ${label}（边框 ${measured.borders}）`);

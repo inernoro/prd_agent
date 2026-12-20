@@ -1,9 +1,11 @@
 ---
 name: cds-design
-description: CDS 设计（精准技能）。用户说「/cds-design」、「新建画板」、「做个画板」、「Demo 预览」、「前端探索」、「发布框架」、「帮我设计一个页面」、「为 xx 提出设计」、「改/修复 xx 页面的设计」或「出一版新设计」时使用。凡涉及 Demo 与前端界面探索优先创建自由画板（BRD-*，免申请权限，默认个人空间不干扰他人）；定稿进入实施基线与客观验收时发布正式设计稿（DSN-*，需 design-publish 权限），实现交接使用 cds-build。
+description: "用于 /cds-design、个人画板、交互 Demo、前端方案探索、CDS 私有设计稿、同稿续版和框架发布。优先用个人自由画板 BRD-* 做探索，锁定实施与验收基线时使用需 design-publish 权限的 DSN-*。只收稿件链接时先只读核实，实施交给 cds-build。"
 ---
 
 # CDS 设计（`/cds-design`）
+
+仅查询、仅本地或只读任务不创建或发布画板。普通代码修复不自动扩大为设计委托。涉及对外分享、团队共享或转换为正式稿件时核对实际委托与发布权限。
 
 只收到 CDS 的 `/design?project=…&design=DSN-…` 稿件链接时，从仓库根目录运行 `node <技能根>/cds/scripts/design/resume.mjs '<完整稿件链接>'`。先读服务端的角色、目标、最近反馈与证据，说明下一步由谁做。链接本身只授权读取。读不到就报告缺口，历史文件不能当成当前交接。
 
@@ -48,9 +50,12 @@ description: CDS 设计（精准技能）。用户说「/cds-design」、「新�
 
 ## 发布框架
 
-1. 回读接入清单，确认项目中的框架编号和最新版。首发的 `expectedVersion` 为 0，续版沿用原框架编号。
-2. 用现有设计发布授权调用 `cdscli --workspace-credential framework publish` 或 MCP `cds_design_framework_publish`。回读框架版本、材料和来源。
-3. 试用时在稿件中指定框架版本。项目默认版本按[框架采用流程](../cds/reference/design-intake.md#发布框架)切换。
+**首次接入和每次更新都执行[发布与采用核对](../cds/reference/design-intake.md#发布框架)。** 适用于所有项目。仓库规范变更、CDS 发布和项目采用分别记录。
+
+1. 读 `design intake`，核对项目、框架编号、已采用版 `adoptedVersion` 和最新发布版 `latestVersion`。首发用稳定编号和 `expectedVersion=0`，续版沿用原编号和刚读到的最新版本。已发布同一材料时直接交接原版。
+2. 对比已采用版，写清新增、调整、移除和对使用者的影响。仅在授权范围内用 `cdscli --workspace-credential framework publish --note` 或 MCP `cds_design_framework_publish` 的 `note` 发布，按固定版回读材料、来源提交及项目。
+3. 将回执中的 `adoptionUrl`、变更摘要和影响交给用户。引导有审批权限的项目成员在「采用与绑定」点击「确认采用 vN」。待确认时可指定 `frameworkVersion` 试用，保留当前默认版。不得代点或借用成员身份。
+4. 成员确认后再次读取 `design intake`。只有目标编号的 `adoptedVersion` 与目标版一致才报告项目已采用。使用该默认框架的新稿选用新版本，旧稿保留绑定。向协作者交接项目、编号、已采用版本与固定链接，接手方出稿前重新核对。未经授权不代发消息。
 
 ## 三、设计（设计方）
 
@@ -58,7 +63,7 @@ description: CDS 设计（精准技能）。用户说「/cds-design」、「新�
 
 1. **找到稿件**：读设计接入清单，按 `designKey`（`<模块>/<稿件>`）匹配。匹配到就同稿续版，没有就新建（`cdscli design scaffold`）。
 2. **从 CDS 读上下文**：未关闭的评论、实施反馈、验收结果、实施基线。续版先读原稿「记录 → 反馈和资料」，包括已结案的业务变更。将已确认的实施行为沿用到原型和验收项，交付说明引用原反馈编号。需要改动已确认的行为时，先在原线程澄清并记录结论。
-   - 续版前和提交前都用 `node <技能根>/cds/scripts/design/release.mjs sync --workspace-credential --dir design/<目录>` 预览差异。发现新版本时，先把本地稿提交到独立工作区，再对同一命令加 `--merge` 合入并登记。[同页协作](../cds/reference/design-loop.md#同页协作)要求同时保留其他人已交付的行为和本次变化。
+   - 续版前和提交前都用 `node <技能根>/cds/scripts/design/release.mjs sync --workspace-credential --dir design/<目录>` 预览差异。发现新版本或缺本地历史时，从私有交付核对并恢复快照。按已有授权在独立工作区保存本地提交，再对同一命令加 `--merge` 合入并登记。[同页协作](../cds/reference/design-loop.md#同页协作)要求同时保留其他人已交付的行为和本次变化。
 3. **出稿**：按 [设计闭环](../cds/reference/design-loop.md#三出稿) 先分大小。小改直接改；大改先定下五件事，重大视觉给 2 到 4 套能玩的样张挑一次，再打通一条最短的真实路径，走通了才铺开。`design.json` 将全部已对齐视图与弹窗展开进 `screens` 和 `demo`，写齐目标、验收项、交互交接场景 `handoff`、演示数据和 `modelOutputs`；验收计划按接入清单的 `acceptancePolicy` 填好后，七种验收方式与检查项默认全量开启，无需重复申明 `ways`。
 4. **门禁**：`node <技能根>/cds/scripts/design/release.mjs check --workspace-credential --dir design/<目录> --checkout <检出>`。一条命令查完画面的各种状态和机器、交接场景、真实模型和全部规则，并生成 `交接清单.md`。被驳回就按编号改完重跑，**没过之前不请用户看**。
 5. **私有发布**：`cdscli --workspace-credential design publish --private`，回读核对版本和来源提交。

@@ -1,3 +1,4 @@
+import { createApiIncidentRecorder } from '../../src/services/api-incidents.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -260,6 +261,7 @@ function loadMasterMiddleware(kind: 'early-failure' | 'activity' | 'mutation', o
   let registered: any;
   const code = ts.transpileModule(utilities + source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
   vm.runInNewContext(code, {
+    recordIncident: createApiIncidentRecorder({ record: (value: unknown) => output.push(value) }),
     app: { use: (_path: string, fn: unknown) => { registered = fn; } },
     deps: { config: { repoRoot: '/synthetic-no-read' }, stateService: { getBranch: () => undefined }, serverEventLogStore: { record: (value: unknown) => output.push(value) } },
     console: { warn: (...args: unknown[]) => output.push(args) },

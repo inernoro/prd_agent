@@ -645,8 +645,11 @@ describe('resource database access', () => {
       env: {},
       volumes: [],
     });
-    harness.shell.addResponsePattern(/find .*redis-main-main-branch/, () => ({
-      stdout: 'redis-main-main-branch-instance-redis-manual-20260610T000000Z.rdb\t12\t1710000000\n',
+    harness.shell.addResponsePattern(/python3 .*redis-main-main-branch/s, () => ({
+      stdout: JSON.stringify([
+        { name: 'redis-main-main-branch-instance-redis-manual-20260610T000000Z.rdb', size: 12, mtime: 1710000000, index: 0 },
+        { name: 'redis-main-main-branch-other-instance-redis-manual-20260610T000000Z.rdb', size: 13, mtime: 1710000000, index: 0 },
+      ]),
       stderr: '',
       exitCode: 0,
     }));
@@ -661,6 +664,7 @@ describe('resource database access', () => {
     expect(res.body.runtime).toBe('redis');
     expect(res.body.supported).toBe(true);
     expect(res.body.backups).toHaveLength(1);
+    expect(harness.shell.commands.some(command => command.includes('mkdir -p'))).toBe(false);
     expect(res.body.backups[0].name).toBe('redis-main-main-branch-instance-redis-manual-20260610T000000Z.rdb');
   });
 

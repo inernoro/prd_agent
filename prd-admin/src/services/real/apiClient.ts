@@ -36,7 +36,6 @@ const APP_NAME_ROUTES: readonly [prefix: string, appName: string][] = [
   ['/literary-agent', 'literary-agent'],
   ['/defect-agent', 'defect-agent'],
   ['/tapd-bug-agent', 'tapd-bug-agent'],
-  ['/pa-agent', 'pa-agent'],
   ['/video-agent', 'video-agent'],
   ['/report-agent', 'report-agent'],
   ['/transcript-agent', 'transcript-agent'],

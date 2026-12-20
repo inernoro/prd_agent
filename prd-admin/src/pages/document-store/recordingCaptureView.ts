@@ -122,12 +122,8 @@ export function describeCaptureChips(input: {
 }): CaptureChip[] {
   const persisted = input.vaultPersisted !== false;
   const chips: CaptureChip[] = persisted
-    // 本机保险箱在录音开始那一刻就生效，所以「无丢失」不依赖网络是否可用。
-    ? [{ key: 'guarded', label: '已保护 · 无丢失', tone: 'success', icon: 'shield' }]
-    /*
-      落不住盘就不许说「无丢失」。这一档只承诺「还在录」，并把用户唯一能做的事说清楚：
-      别关这一页。上传那条链路仍然照常展示——它是这一档里真正的活路。
-    */
+    // 只说明已收到的分片。系统挂起麦克风时，未采集的声音无法由本机存储保证。
+    ? [{ key: 'guarded', label: input.localBytes ? '已保护收到的录音分片' : '正在准备保存', tone: 'success', icon: 'shield' }]
     : [{ key: 'guarded', label: '本机存不下 · 请勿关闭本页', tone: 'warning', icon: 'shield' }];
   if (input.localBytes > 0 && persisted) {
     chips.push({
@@ -213,4 +209,38 @@ export function describeRetryCountdown(nextRetryAt: number | null, now: number):
   const seconds = Math.ceil((nextRetryAt - now) / 1000);
   if (seconds <= 0) return '正在重连';
   return `${seconds}s 后重试`;
+}
+
+// 本机保险箱与实时上传独立，不能因其中一路成功就替另一路作保证。
+export function recordingSyncSummary(input: Parameters<typeof describeCaptureChips>[0]) {
+  const { protection, uploadedBytes, localBytes, paused, vaultPersisted } = input;
+  if (vaultPersisted === false) {
+    return { warning: true, text: protection === 'local' ? '本机保存和上传异常，请勿关闭' : '本机保存异常，请勿关闭' };
+  }
+  if (protection === 'local') {
+    return { warning: true, text: localBytes ? '暂存本机 · 联网后补传' : '实时上传不可用，请勿关闭' };
+  }
+  if (!localBytes) return { text: '正在准备保存' };
+  if (protection === 'pending') return { text: '本机已保存 · 正在连接云端' };
+  if (paused && uploadedBytes >= localBytes) return { text: '本机已保存 · 云端已同步' };
+  if (!paused && isUploadKeepingUp(uploadedBytes, localBytes)) {
+    // 分片每秒到达，追平前后保持同一句话，精确字节数留在状态详情。
+    return { text: uploadedBytes ? '本机已保存 · 云端同步正常' : '本机已保存 · 云端同步中' };
+  }
+  const progress = capturedUploadPercent(uploadedBytes, localBytes);
+  return { text: `本机已保存 · 正在上传 ${progress}%`, progress };
+}
+
+// 转写可能校正句子或因切库重连而清空。标记保留当时的原文，不能错指到新句子。
+export type RecordingMark = { atSec: number; sentence?: LiveSentence };
+
+export function matchesRecordingMark(mark: RecordingMark, sentence: LiveSentence | undefined) {
+  const original = mark.sentence;
+  return !!sentence && !!original && sentence.atSec === original.atSec &&
+    (sentence.text.startsWith(original.text) || original.text.startsWith(sentence.text));
+}
+
+export function toggleRecordingMark(marks: RecordingMark[], sentence: LiveSentence | undefined, atSec: number) {
+  const index = marks.findIndex(m => sentence ? matchesRecordingMark(m, sentence) : !m.sentence && m.atSec === atSec);
+  return index === -1 ? [...marks, { atSec, sentence }] : marks.filter((_, i) => i !== index);
 }

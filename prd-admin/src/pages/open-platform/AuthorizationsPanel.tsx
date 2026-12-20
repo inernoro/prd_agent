@@ -56,8 +56,8 @@ interface AuthorizationTableProps {
 
 export function AuthorizationTable({ items, onValidate, onEdit, onRevoke }: AuthorizationTableProps) {
   return (
-    <table className="w-full text-sm">
-      <thead>
+    <table className="w-full text-sm max-md:block">
+      <thead className="max-md:sr-only">
         <tr className="border-b border-token-subtle text-xs text-token-secondary">
           <th className="text-left py-2 px-3 font-medium">类型</th>
           <th className="text-left py-2 px-3 font-medium">名称</th>
@@ -68,28 +68,30 @@ export function AuthorizationTable({ items, onValidate, onEdit, onRevoke }: Auth
           <th className="text-right py-2 px-3 font-medium">操作</th>
         </tr>
       </thead>
-      <tbody>
+      <tbody className="max-md:block">
         {items.map((it) => (
-          <tr key={it.id} className="surface-row border-b border-token-subtle">
+          <tr key={it.id} className="surface-row border-b border-token-subtle max-md:grid max-md:grid-cols-[auto_minmax(0,1fr)_auto] max-md:items-center max-md:gap-2 max-md:py-3 max-md:[&>td]:p-0">
             <td className="py-3 px-3">
               <span className="inline-flex items-center gap-2 text-xs uppercase text-token-secondary">
                 <AuthorizationTypeIcon type={it.type} />
                 <span>{it.type}</span>
               </span>
             </td>
-            <td className="py-3 px-3 text-token-primary">{it.name}</td>
-            <td className="py-3 px-3">{statusBadge(it.status, it.readOnly)}</td>
-            <td className="py-3 px-3 text-xs text-token-secondary">
+            <td className="py-3 px-3 text-token-primary break-words">{it.name}</td>
+            <td className="py-3 px-3 whitespace-nowrap">{statusBadge(it.status, it.readOnly)}</td>
+            <td className="py-3 px-3 text-xs text-token-secondary max-md:col-span-full max-md:break-all">
               {Object.entries(it.metadata || {}).slice(0, 2).map(([k, v]) => (
                 <div key={k}>{k}: {String(v).substring(0, 40)}</div>
               ))}
             </td>
-            <td className="py-3 px-3 text-xs text-token-secondary">{formatTime(it.lastUsedAt)}</td>
-            <td className="py-3 px-3 text-xs text-token-secondary">
-              {it.expiresAt ? formatTime(it.expiresAt) : '-'}
+            <td className="py-3 px-3 text-xs text-token-secondary max-md:col-span-full">
+              <span className="mr-2 md:hidden">最近使用</span>{formatTime(it.lastUsedAt)}
             </td>
-            <td className="py-3 px-3 text-right">
-              <div className="inline-flex items-center gap-1">
+            <td className="py-3 px-3 text-xs text-token-secondary max-md:col-span-full">
+              <span className="mr-2 md:hidden">过期时间</span>{it.expiresAt ? formatTime(it.expiresAt) : '-'}
+            </td>
+            <td className="py-3 px-3 text-right max-md:col-span-full">
+              <div className="inline-flex items-center gap-1 max-md:[&>button]:p-3">
                 {!it.readOnly && (
                   <button
                     onClick={() => onValidate(it.id)}
@@ -179,9 +181,9 @@ export default function AuthorizationsPanel({ onActionsReady }: Props) {
 
   const actions = useMemo(() => (
     <div className="flex items-center gap-2">
-      <Button variant="ghost" size="sm" onClick={load} disabled={loading}>
+      <Button variant="ghost" size="sm" aria-label="刷新" onClick={load} disabled={loading}>
         <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-        刷新
+        <span className="max-md:hidden">刷新</span>
       </Button>
       <Button variant="primary" size="sm" onClick={() => setAddOpen(true)}>
         <Plus size={14} /> 添加授权

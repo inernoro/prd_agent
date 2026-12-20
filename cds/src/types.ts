@@ -962,6 +962,17 @@ export interface BranchPin {
   authorizationRef?: string;
 }
 
+export type PreviewReclaimRecord = {
+  at: string;
+  cause: 'startup' | 'memory' | 'idle' | 'capacity' | 'disk' | 'manual' | 'api';
+  operationId?: string;
+  result: 'cooled' | 'pending' | 'removed' | 'unconfirmed' | 'cancelled';
+  profileId?: string;
+  containerId?: string;
+  usedPercent?: number;
+  reason: string;
+};
+
 export interface BranchEntry {
   /** CDS login required at this branch's registered HTTPS site. */
   hostedSso?: import('./services/hosted-sso.js').HostedSsoConfig;
@@ -1007,6 +1018,8 @@ export interface BranchEntry {
   errorMessage?: string;
   /** 最近一次分支部署事实记录。旧分支无该字段时按现有状态降级。 */
   lastDeploymentRunId?: string;
+  /** 项目历史轮换时保留本分支末次部署的核对字段。新部署和预览退场时失效。 */
+  previewRunReceipt?: Pick<DeploymentRun, 'id' | 'projectId' | 'branchId' | 'versionId' | 'status' | 'phase' | 'finishedAt'>;
   /** 远端原操作资格；取消或较新代次后拒绝旧执行器心跳。 */
   remoteDeployment?: RemoteDeploymentOwner;
   /** 当前运行态对应的不可变部署版本。DeploymentVersion 落地前保持为空。 */
@@ -1307,6 +1320,8 @@ export interface BranchEntry {
    * 状态（那个走 errorMessage）。UI 上配合 lastStopReason / lastStopSource 展示，
    * 解决"分支莫名变灰用户不知道为什么"的问题。
    */
+  /** Bounded history survives restart, archive restoration and new deployments. */
+  previewReclaims?: PreviewReclaimRecord[];
   lastStoppedAt?: string;
   /**
    * 停止原因的人类可读短语，UI 直接展示。例如：

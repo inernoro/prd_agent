@@ -31,6 +31,7 @@ export type SelfUpdateFailureStage =
   | 'reset'
   | 'install'
   | 'typecheck'
+  | 'prebuilt'
   | 'build'
   | 'swap'
   | 'restart'
@@ -234,6 +235,10 @@ const STAGE_FALLBACK: Record<SelfUpdateFailureStage, { cause: string; nextAction
   typecheck: {
     cause: '新代码没通过类型检查，CDS 已中止更新并继续跑旧版本。',
     nextAction: '展开原始输出定位首个报错文件，在开发端修好推送后再更新。',
+  },
+  prebuilt: {
+    cause: '预构建产物准备期间，维护任务中止。',
+    nextAction: '请运维先确认维护任务的写入进程均已停止，再核对当前版本、恢复点和预构建阶段耗时。维护状态正常后重试。',
   },
   build: {
     cause: '新代码编译失败，CDS 已中止更新并继续跑旧版本。',

@@ -835,7 +835,10 @@ select.atb-input { cursor: pointer; }
   .atb-page,
   .atb-shell { padding: 20px 14px 32px; gap: 0; }
   .atb-shell { grid-template-columns: minmax(0, 1fr); }
-  .atb-title { font-size: 1.5rem; }
+  .atb-head { flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+  .atb-headact { max-width: 100%; flex-wrap: wrap; }
+  .atb-headact .atb-link { min-height: 36px; }
+  .atb-title { font-size: 1.375rem; }
   .atb-row { padding: 0 15px; gap: 12px; min-height: 56px; }
   .atb-done-row { padding: 13px 15px; gap: 12px; }
   .atb-list > * + *::before { left: 49px; }

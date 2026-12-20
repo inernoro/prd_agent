@@ -27,7 +27,7 @@
 import argparse, json, os, subprocess, datetime, re, shutil, time, base64, tempfile, html, hashlib, sys
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlencode
 
 _SCRIPT_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPT_DIR not in sys.path:
@@ -1004,6 +1004,8 @@ def _warning_evidence_errors(verdict, shot):
     """Apply the evidence contract even when the browser emitted no warning."""
     warnings = shot.get("warnings") or []
     name = shot.get("name", shot.get("path", "未命名"))
+    if shot.get("failedAction") and verdict != "fail":
+        return [f"[证据] 操作未完成，请保留失败现场并判 fail：{name}"]
     if shot.get("failureEvidence") is True:
         reason = str(shot.get("failureReason") or "").strip()
         severity = shot.get("failureSeverity")
@@ -2500,6 +2502,8 @@ aside{position:sticky;top:0;grid-column:2;grid-row:1;height:100vh;overflow:auto;
 .vw-video-shell.is-pinned.is-collapsed .vw-vhead{grid-column:1;padding:0;border-bottom:0}
 body.video-is-pinned :is(h1,h2,h3,.figure-anchor,#evidence-gallery){scroll-margin-top:192px}
 body.video-is-pinned.video-is-collapsed :is(h1,h2,h3,.figure-anchor,#evidence-gallery){scroll-margin-top:58px}
+/* 画内已有字幕时，保留读屏播报和小窗字幕，主画面不再遮挡底部操作区。 */
+.vw-subtitle-dock[data-burned-in]{width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);pointer-events:none}
 .vw-shot-details{border-radius:12px;background:var(--surface);border:1px solid var(--line);overflow:hidden}
 .vw-shot-details>summary{padding:9px 14px;cursor:pointer;font-size:13px;font-weight:500;color:var(--ink-2);list-style:none;display:flex;align-items:center;justify-content:space-between}
 .vw-shot-details>summary::-webkit-details-marker{display:none}
@@ -2778,6 +2782,16 @@ def _normalize_video_subtitles(video_subtitles, video_chapters, manifest):
             "shotName": shot_name,
             "status": status or "pass",
         }
+        # prepare_walkthrough 将实录等比放入 1440×900，顶部 180 像素是另有文字轨的字幕。
+        # 只为能核对来源取景的硬字幕场次计算留白。片头、片尾、无取景或另有标记的片段保持全画幅。
+        box = raw.get("crop")
+        device = {"desktop": "电脑", "mobile": "手机"}.get(str(raw.get("device")))
+        offset = raw.get("sourceStartSec")
+        if (raw.get("burnedIn") is True and device and not raw.get("overlayMarks")
+                and isinstance(box, list) and len(box) == 4 and all(type(n) is int and 0 <= n <= 65536 for n in box)
+                and box[2] > 0 and box[3] > 0 and isinstance(offset, (float, int)) and 0 <= offset < 86400):
+            item["gutterPct"] = max(0, 50 * (1 - (900 * box[2]) / (1440 * box[3])))
+            item["frameLabel"] = f"{device} · {str(raw.get('label') or '局部')[:20]} · 原片 +{offset:g} 秒"
         if raw.get("overlayMarks") and isinstance(raw.get("marks"), list):
             item["marks"] = raw["marks"]
         cues.append(item)
@@ -2795,18 +2809,7 @@ def _normalize_video_subtitles(video_subtitles, video_chapters, manifest):
             shot = shots_by_name.get(shot_name)
             label = str(ch.get("label") or (shot and shot.get("caption")) or shot_name or f"步骤 {idx + 1}").strip()
             status = "fail" if (shot and (shot.get("failureEvidence") or shot.get("warnings"))) else "pass"
-            if idx > 0 and t_sec >= 0.65:
-                intent_start = round(max(cues[-1]["endSec"] if cues else 0.0, t_sec - 0.65), 2)
-                if t_sec - intent_start >= 0.28:
-                    cues.append({
-                        "phase": "intent",
-                        "badge": f"步骤 {idx + 1} · 即将操作",
-                        "text": f"准备进入并核验：{label}",
-                        "startSec": intent_start,
-                        "endSec": round(t_sec - 0.02, 2),
-                        "shotName": shot_name,
-                        "status": "pass",
-                    })
+            # 旧章节只记录截图时刻，无法从结果倒推出真实操作时间。
             cues.append({
                 "phase": "verify",
                 "badge": f"重点核验 #{idx + 1}",
@@ -3026,7 +3029,13 @@ def build_interactive_html(
         init_status = html.escape(first_sub["status"] if first_sub else "pass", quote=True)
         init_badge = html.escape(first_sub["badge"] if first_sub else "实走讲解")
         init_text = html.escape(first_sub["text"] if first_sub else "实走视频已就绪，点击播放查看完整操作与关键标记核验")
-        sub_hidden = "" if first_sub else " hidden"
+        sub_hidden = "" if first_sub and first_sub["startSec"] == 0 else " hidden"
+        burned_in = bool(video_subtitles) and all(cue.get("burnedIn") for cue in video_subtitles)
+        dock_attr = " data-burned-in" if burned_in else ""
+        framed_attr = " data-walkthrough" if burned_in and any("gutterPct" in c for c in normalized_subtitles) else ""
+        cc_button = "" if burned_in else (
+            '<button type="button" class="active" data-vw-video-only data-vw-cc aria-pressed="true">字幕：开</button>'
+        )
         mode_tabs_html = (
             '<div class="vw-mode-tabs" role="tablist" aria-label="主舞台视图切换">'
             '<button type="button" role="tab" aria-selected="true" class="vw-mode-btn active" data-vw-mode="video" id="acceptance-video-title">实走视频</button>'
@@ -3041,16 +3050,18 @@ def build_interactive_html(
         )
         video_block = (
             '<div class="vw-video-slot" data-vw-video-slot>'
-            '<div class="vw-video-shell" data-vw-video-shell>'
+            f'<div class="vw-video-shell" data-vw-video-shell{framed_attr}>'
             '<div class="vw-vhead">'
             f'{mode_tabs_html}'
             f'<span class="vw-vnote" title="{note_text}">{note_text}</span>'
             '<div class="vw-vtools">'
-            '<button type="button" class="active" data-vw-video-only data-vw-cc aria-pressed="true">字幕：开</button>'
+            f'{cc_button}'
             '<button type="button" class="active" data-vw-video-only data-vw-rate="1">1x</button>'
             '<button type="button" data-vw-video-only data-vw-rate="1.5">1.5x</button>'
             '<button type="button" data-vw-video-only data-vw-rate="2">2x</button>'
             '<button type="button" class="active" data-vw-video-only data-vw-pin aria-pressed="true">常驻：开</button>'
+            '<button type="button" data-vw-video-only data-vw-natural aria-pressed="false" title="按录制尺寸查看，可滚动看细节">原尺寸</button>'
+            '<button type="button" data-vw-video-only data-vw-expand aria-label="放大视频" aria-pressed="false">放大</button>'
             '<button type="button" data-vw-video-only data-vw-top>回首屏</button>'
             '<button type="button" data-vw-video-only data-vw-collapse>收起</button>'
             '<button type="button" data-vw-image-only data-vw-prev-top>上一张</button>'
@@ -3063,13 +3074,13 @@ def build_interactive_html(
             '<div class="vw-marker-layer" data-vw-marker-layer aria-hidden="true"></div>'
             '<div class="vw-scene-toast" data-vw-scene-toast data-cross="true" aria-live="polite">'
             '<span class="vw-scene-kind" data-vw-scene-kind></span><strong data-vw-scene-text></strong></div>'
-            f'<div class="vw-subtitle-dock" data-vw-subtitle-dock data-phase="{init_phase}" data-status="{init_status}"{sub_hidden} aria-live="polite">'
+            f'<div class="vw-subtitle-dock" data-vw-subtitle-dock{dock_attr} data-phase="{init_phase}" data-status="{init_status}"{sub_hidden} aria-live="polite">'
             f'<span class="vw-sub-badge" data-vw-sub-badge>{init_badge}</span>'
             f'<span class="vw-sub-text" data-vw-sub-text>{init_text}</span></div>'
             '</div>'
             f'{image_layer_html}'
             '</div>'
-            f'<div class="vw-pinned-sub" data-vw-pinned-sub{sub_hidden}>'
+            f'<div class="vw-pinned-sub" data-vw-pinned-sub{dock_attr}{sub_hidden}>'
             f'<span class="vw-sub-badge" data-vw-pin-badge>{init_badge}</span>'
             f'<span data-vw-pin-text>{init_text}</span></div>'
             f'{chapters_html}'
@@ -4109,15 +4120,43 @@ def build_interactive_html(
         }}
       }}
       Array.prototype.slice.call(accVideo.textTracks||[]).forEach(function(tr){{try{{tr.mode='hidden';}}catch(e){{}}}});
+      // 窄屏读实录时复用同一字幕与设备信息。只去掉制作时的左右补边，原尺寸和原生全屏保留全帧。
+      var framed=videoShell.hasAttribute('data-walkthrough');
+      var visibleFrame=null;
+      function syncFraming(t){{
+        if(!framed||!pinSub||!accVideo.videoWidth) return;
+        if(visibleFrame&&t>=visibleFrame.startSec&&t<visibleFrame.endSec) return;
+        var cue=subtitleCues.find(function(c){{return t>=c.startSec&&t<c.endSec;}});
+        if(cue===visibleFrame) return;
+        visibleFrame=cue;
+        var active=cue&&cue.frameLabel&&accVideo.videoWidth===1440&&accVideo.videoHeight===1080;
+        accVideo.toggleAttribute('data-footage',!!active);
+        if(active){{
+          var edge=Math.max(0,cue.gutterPct-0.15);
+          accVideo.style.setProperty('--vw-edge',edge+'%');
+          accVideo.style.setProperty('--vw-visible-width',1-edge/50);
+          pinSub.setAttribute('data-frame-label',cue.frameLabel);
+        }}else pinSub.removeAttribute('data-frame-label');
+      }}
+      if((framed||subtitleCues.length)&&accVideo.requestVideoFrameCallback){{
+        accVideo.requestVideoFrameCallback(function showFrame(now,frame){{
+          syncFraming(frame.mediaTime);
+          syncSubtitleAt(frame.mediaTime);
+          accVideo.requestVideoFrameCallback(showFrame);
+        }});
+      }}
+      var renderedCue, renderedCC;
       function syncSubtitleAt(t){{
+        if(!accVideo.requestVideoFrameCallback)syncFraming(t);
         if(!subtitleCues.length||!subDock) return;
-        var exactCue=null,lastPassedCue=null;
+        var activeCue=null;
         for(var cIdx=0;cIdx<subtitleCues.length;cIdx+=1){{
           var cue=subtitleCues[cIdx];
-          if(t+0.06>=cue.startSec&&t<=cue.endSec+0.28) exactCue=cue;
-          if(t>=cue.startSec) lastPassedCue=cue;
+          if(t>=cue.startSec&&t<cue.endSec) activeCue=cue;
         }}
-        var activeCue=exactCue||lastPassedCue||(t<0.5?subtitleCues[0]:null);
+        if(activeCue===renderedCue&&ccEnabled===renderedCC) return;
+        renderedCue=activeCue;
+        renderedCC=ccEnabled;
         if(!activeCue){{
           subDock.hidden=true;
           if(pinSub) pinSub.hidden=true;
@@ -4217,7 +4256,7 @@ def build_interactive_html(
           }}
         }}
         lastVideoTime=t;
-        syncSubtitleAt(t);
+        if(!accVideo.requestVideoFrameCallback) syncSubtitleAt(t);
         if(!chapterBtns.length) return;
         var activeIdx=0;
         for(var i=0;i<chapterBtns.length;i+=1){{
@@ -4244,6 +4283,7 @@ def build_interactive_html(
         }}
       }}
       function syncVideoPin(){{
+        if(videoShell.classList.contains('is-expanded'))return;
         var rect=videoSlot.getBoundingClientRect();
         if(!videoShell.classList.contains('is-pinned')&&rect.height>0&&stageMode==='video'){{
           videoSlot.style.minHeight=Math.round(rect.height)+'px';
@@ -4256,6 +4296,86 @@ def build_interactive_html(
         if(shouldPin) syncPinnedGeometry();
         else videoSlot.style.minHeight='';
       }}
+      // 放大同一个播放器，保留进度、倍速、字幕和暂停状态。旧版宿主禁止全屏时铺满报告可见区。
+      var expandBtn=videoShell.querySelector('[data-vw-expand]');
+      var naturalBtn=videoShell.querySelector('[data-vw-natural]');
+      var videoDeck=videoShell.querySelector('.vw-stage-deck');
+      // 自动播放、拖动进度或翻阅报告时不抢走读者的位置。手动开播才补足屏外的画面。
+      function revealPhoneCaption(){{
+        if (!framed || !pinSub || stageMode !== 'video' || videoShell.classList.contains('is-expanded')
+            || !navigator.userActivation || !navigator.userActivation.isActive
+            || !window.matchMedia('(max-width:640px) and (orientation:portrait)').matches) return;
+        var caption = pinSub.getBoundingClientRect();
+        var deck = videoDeck.getBoundingClientRect();
+        if (!caption.height || deck.top >= window.innerHeight || deck.bottom <= 0) return;
+        var nav = document.getElementById('report-navigation');
+        var top = Math.max(0,nav ? nav.getBoundingClientRect().bottom : 0);
+        var above = Math.floor(caption.top - top - 6);
+        var below = Math.ceil(deck.bottom - window.innerHeight + 6);
+        if (above >= 0 && below <= 0) return;
+        window.scrollBy({{
+          top: Math.min(above,below > 0 ? below : 0),
+          behavior: window.matchMedia('(prefers-reduced-motion:reduce)').matches ? 'instant' : 'smooth'
+        }});
+      }}
+      accVideo.addEventListener('play', revealPhoneCaption);
+      function setNatural(natural){{
+        videoShell.classList.toggle('is-natural',natural);
+        naturalBtn.setAttribute('aria-pressed',String(natural));
+        naturalBtn.textContent=natural?'适应窗口':'原尺寸';
+        videoDeck.tabIndex=natural?0:-1;
+        videoDeck.scrollLeft=natural&&framed?Math.max(0,(videoDeck.scrollWidth-videoDeck.clientWidth)/2):0;
+        videoDeck.scrollTop=0;
+      }}
+      function syncNaturalSize(){{
+        videoShell.style.setProperty('--recording-width',accVideo.videoWidth+'px');
+        if(accVideo.videoWidth&&accVideo.videoHeight){{
+          videoShell.style.setProperty('--recording-ratio',accVideo.videoWidth+'/'+accVideo.videoHeight);
+        }}
+        videoShell.style.setProperty('--recording-height',accVideo.videoHeight+'px');
+        naturalBtn.disabled=!accVideo.videoWidth;
+      }}
+      accVideo.addEventListener('loadedmetadata',syncNaturalSize);
+      syncNaturalSize();
+      naturalBtn.addEventListener('click',function(){{
+        setNatural(!videoShell.classList.contains('is-natural'));
+      }});
+      function setExpanded(expand){{
+        if(videoShell.classList.contains('is-expanded')===expand)return;
+        if(expand){{
+          videoSlot.style.minHeight=videoSlot.getBoundingClientRect().height+'px';
+          videoShell.classList.remove('is-pinned','is-collapsed');
+        }}
+        videoShell.classList.toggle('is-expanded',expand);
+        document.documentElement.classList.toggle('video-expanded',expand);
+        expandBtn.setAttribute('aria-pressed',String(expand));
+        expandBtn.setAttribute('aria-label',expand?'退出视频放大':'放大视频');
+        expandBtn.textContent=expand?'退出放大':'放大';
+        if(!expand){{
+          setNatural(false);
+          syncVideoPin();
+          expandBtn.focus({{preventScroll:true}});
+        }}
+      }}
+      function shrinkVideo(){{
+        if(document.fullscreenElement===videoShell)document.exitFullscreen().catch(function(){{setExpanded(false);}});
+        else setExpanded(false);
+      }}
+      expandBtn.addEventListener('click',function(){{
+        if(videoShell.classList.contains('is-expanded')){{shrinkVideo();return;}}
+        setExpanded(true);
+        if(document.fullscreenEnabled&&videoShell.requestFullscreen){{
+          videoShell.requestFullscreen().catch(function(){{ /* 已使用页内放大。 */ }});
+        }}
+      }});
+      document.addEventListener('fullscreenchange',function(){{
+        if(!document.fullscreenElement)setExpanded(false);
+      }});
+      document.addEventListener('keydown',function(ev){{
+        if(!videoShell.classList.contains('is-expanded'))return;
+        if(ev.key==='Escape'){{ev.preventDefault();ev.stopImmediatePropagation();shrinkVideo();}}
+        if(ev.target!==accVideo&&(ev.key==='ArrowLeft'||ev.key==='ArrowRight'))ev.stopImmediatePropagation();
+      }},true);
       syncVideoPinFn=syncVideoPin;
       window.__revealAndSeekVideo=function(sec){{
         setStageMode('video');
@@ -4470,6 +4590,8 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
             return ""
         raw_d = meta_obj.get("rawDurationSec")
         comp_d = meta_obj.get("compactDurationSec")
+        if meta_obj.get("burnedIn") and comp_d is not None:
+            return f"{comp_d} 秒 · 分场原速实录 · 操作与结果见画内字幕"
         max_s = meta_obj.get("maxStaticRunSec")
         cuts = meta_obj.get("trimmedStaticCount", 0)
         if raw_d and comp_d is not None:
@@ -4493,6 +4615,7 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
         chapters = []
         scene_switches = []
         subtitles = []
+        action_times = []
         if timeline_file.is_file():
             try:
                 tl = json.loads(timeline_file.read_text(encoding="utf-8"))
@@ -4500,8 +4623,9 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
                 chapters = list(tl.get("chapters") or [])
                 scene_switches = list(tl.get("sceneSwitches") or [])
                 subtitles = list(tl.get("subtitles") or [])
-            except Exception:
-                pass
+                action_times = list(tl.get("actionTimes") or [])
+            except (ValueError, TypeError, KeyError, AttributeError) as exc:
+                raise ValueError("录屏时间轴无法读取，请核对原片对应的 video-timeline.json。") from exc
         mp4_target = webm_file.with_suffix(".mp4")
         try:
             meta = _pv.compact_and_transcode(
@@ -4512,9 +4636,12 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
                 chapters=chapters,
                 scene_switches=scene_switches,
                 subtitles=subtitles,
+                action_times=action_times,
                 overwrite=True,
             )
             return mp4_target, meta, ""
+        except _pv.CueTimingError:
+            raise
         except Exception as exc:
             return None, None, f"实走录屏转码失败（{str(exc)[:120]}），已自动降级为关键帧截图视图"
 
@@ -4551,6 +4678,8 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
         except Exception:
             status_obj = {}
 
+    if status_obj.get("status") == "invalid-timing":
+        raise ValueError(status_obj.get("reason") or "录屏操作缺少提前提示，请重新取证。")
     candidate_mp4 = Path(status_obj["videoPath"]) if status_obj.get("videoPath") else (mdir / "walkthrough.mp4")
     if candidate_mp4.is_file() and not is_inside_repo(candidate_mp4) and candidate_mp4.stat().st_size <= CDS_VIDEO_CAP:
         try:
@@ -4587,6 +4716,12 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
 
 
 def _resolve_video_meta_field(a, manifest_path, field_name):
+    def entries(meta):
+        values = meta[field_name]
+        if field_name == "subtitles" and meta.get("burnedIn") is True:
+            return [dict(cue, burnedIn=True) for cue in values]
+        return values
+
     if getattr(a, "no_video", False):
         return []
     candidates = []
@@ -4599,7 +4734,7 @@ def _resolve_video_meta_field(a, manifest_path, field_name):
             try:
                 meta = json.loads(meta_file.read_text(encoding="utf-8"))
                 if isinstance(meta, dict) and isinstance(meta.get(field_name), list):
-                    return meta[field_name]
+                    return entries(meta)
             except Exception:
                 pass
     status_file = mdir / "video-status.json"
@@ -4608,7 +4743,7 @@ def _resolve_video_meta_field(a, manifest_path, field_name):
             st = json.loads(status_file.read_text(encoding="utf-8"))
             meta = st.get("meta")
             if isinstance(meta, dict) and isinstance(meta.get(field_name), list):
-                return meta[field_name]
+                return entries(meta)
         except Exception:
             pass
     return []
@@ -4620,6 +4755,15 @@ def resolve_visual_scene_switches(a, manifest_path):
 
 def resolve_visual_subtitles(a, manifest_path):
     return _resolve_video_meta_field(a, manifest_path, "subtitles")
+
+
+def check_walkthrough_verdict(verdict, cues):
+    """防止把实录中明确记录的关键失败当成通过。兼容早期没有分级的字幕轨。"""
+    for cue in cues:
+        if cue.get("status") not in {"fail", "blocked"} or not cue.get("severity"):
+            continue
+        if cue["severity"] in {"P0", "P1"} and verdict != "fail":
+            raise ValueError(f"录屏有 {cue['severity']} 严重警告，请核对失败证据并将报告判为不通过")
 
 
 def _cds_base():
@@ -4825,6 +4969,7 @@ def run_cds(
     if design_ctx and not getattr(a, "skip_design_bind", False) and not getattr(a, "defer_bind", False):
         if cds_runner is None:
             cds_runner = _cds_task_runner(getattr(a, "cds_cli", ""))
+        design_ctx["archivedReportId"] = rid
         bind_summary = _design_bridge.finalize_and_bind_task(
             cds_runner,
             design_ctx["taskId"],
@@ -4845,16 +4990,16 @@ def run_cds(
     # 同理用返回值兜准。
     link_project = rep.get("projectId") or project_id
     link_folder = rep.get("folderId")
-    qs = []
+    qs = {}
     if link_project:
-        qs.append(f"project={link_project}")
+        qs["project"] = link_project
     if link_folder:
-        qs.append(f"folder={link_folder}")
-    qs.append(f"report={rid}")
-    deeplink = f"{base}/reports?" + "&".join(qs)
+        qs["folder"] = link_folder
+    qs["report"] = rid
+    deeplink = f"{base}/reports?" + urlencode(qs)
     summary_obj = {
         "mode": "cds", "title": title, "report_id": report_id, "cdsReportId": rid,
-        "projectId": project_id, "folderId": link_folder, "folderPath": folder_path or None,
+        "projectId": link_project, "folderId": link_folder, "folderPath": folder_path or None,
         "format": fmt, "verdict": a.verdict, "deeplink": deeplink,
     }
     if design_ctx:
@@ -4870,11 +5015,11 @@ def run_cds(
         summary_obj["designBind"] = {"status": "deferred-until-verify-open", "taskId": design_ctx.get("taskId"), "reportId": rid}
     print(json.dumps(summary_obj, ensure_ascii=False))
     print("\n===== 验收归档完成 · CDS 验收中心 =====")
-    print("直达深链（CDS 登录态可达，按项目+文件夹归类）：" + deeplink)
+    print("还需核验原入口。请把本次输出作为 --receipt 传给 verify-open.mjs，只转发核验成功后输出的完整链接。")
     if bind_summary is not None:
         print(f"设计验收关联：task={bind_summary['taskId']} -> report={bind_summary['reportId']} (lease={bind_summary['leaseAction']})")
     elif design_ctx and getattr(a, "defer_bind", False):
-        print(f"设计验收待绑定：请运行 verify-open.mjs --task-id {design_ctx['taskId']} 完成线上开页核验并自动绑定 {rid}")
+        print(f"设计验收待绑定：请运行 verify-open.mjs --receipt <回执文件> --task-id {design_ctx['taskId']} 完成线上开页核验并自动绑定 {rid}")
     print("说明：报告已入 CDS（验收能力的唯一归属）；MAP 等系统通过知识库开放协议从 CDS 拉取展示，无需另建验收知识库。")
 
 
@@ -5883,6 +6028,8 @@ def main():
         )
         video_scene_switches = resolve_visual_scene_switches(a, a.manifest)
         video_subtitles = resolve_visual_subtitles(a, a.manifest)
+        if video_src:
+            check_walkthrough_verdict(a.verdict, video_subtitles)
     except (OSError, ValueError) as error:
         ap.error(str(error))
     now = datetime.datetime.now().astimezone()
@@ -5945,13 +6092,14 @@ def main():
                 expected_commit=(a.commit or "").strip(),
                 agent=a.design_agent,
                 claim=need_lease,
+                require_unbound=not a.skip_design_bind,
             )
             if not (a.commit or "").strip() and design_ctx.get("commit"):
                 a.commit = design_ctx["commit"]
             existing_report = (design_ctx.get("task") or {}).get("report")
             if existing_report and existing_report.get("id") and not a.skip_design_bind:
-                raise RuntimeError(
-                    f"设计验收任务 {design_ctx['taskId']} 已绑定不可变报告 {existing_report['id']}，不能重复绑定。"
+                raise _design_bridge.DesignAcceptanceError(
+                    "report_conflict", f"设计验收任务 {design_ctx['taskId']} 已绑定不可变报告 {existing_report['id']}，不能重复绑定。"
                 )
         run_cds(
             cfg,
@@ -5973,8 +6121,18 @@ def main():
             observations=observations,
         )
     except Exception as e:
-        _safe_release_lease(cds_runner, design_ctx)
         import sys as _sys
+        if design_ctx and design_ctx.get("archivedReportId"):
+            tid, rid = design_ctx["taskId"], design_ctx["archivedReportId"]
+            print(f"\n[任务状态待核对] 报告 {rid} 已归档。请回读任务 {tid}，保留已绑定的报告。")
+            print("  原因：" + str(e)[:300])
+            print(f"  若确认仍需关联，请用 cdscli report deeplink {rid} 取得回执，交给 verify-open.mjs --receipt <回执文件> --task-id {tid} 核验，勿重复归档。")
+            _sys.exit(3)
+        if design_ctx and not design_ctx.get("leaseReused"):
+            _safe_release_lease(cds_runner, design_ctx)
+        if isinstance(e, _design_bridge.DesignAcceptanceError):
+            print(f"\n[验收任务待核对] {e.message[:300]}")
+            _sys.exit(3)
         print("\n[归档失败] 写库未完成（常见原因：预览环境 524 / 容器重启 / API 不可达）。")
         print("  原因：" + str(e)[:300])
         print("  报告正文与截图已就绪；待预览环境稳定后用同样命令重跑即可（生成新 report_id）。")

@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDesignWorkspaceRouter } from '../../src/routes/design-workspace.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
 import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
-import { feedbackTurnActions } from '../../src/shared/design-feedback.js';
+import { coeditsByRegion, feedbackHandover, feedbackTurnActions } from '../../src/shared/design-feedback.js';
 import { designViewports, type DesignFeedback, type DesignWorkspace } from '../../src/shared/design-workspace.js';
 import { buildZip, crc32 } from '../../src/utils/zip.js';
 import { versionedDesignFixture } from '../helpers/versioned-design-fixture.js';
@@ -361,6 +361,97 @@ describe('CDS V2 feedback contract', () => {
     expect(closed.transitions?.filter(row => row.action === 'confirm')).toMatchObject([
       { author: { id: 'confirmer' }, proof: { ...proof, imageId, commit: programCommit }, turn: 10, round: 3 },
     ]);
+  });
+
+  it('同页改动按原话定位，保留两方意见与本屏附图，不改派、不代替验收', async () => {
+    const designId = await publish(initialFile);
+    const opened = await send('/feedback', handoverReport(designId), 'publisher');
+    const { result: { id: feedbackId } } = await opened.json();
+    const reply = { type: 'feedback.reply', designId, feedbackId, body: '保留移动端的折行和键盘返回。' };
+    await postWithReplay(() => send('/feedback', { ...reply, requestId: 'coedit-original',
+      message: { kind: 'answer', lead: '单独保留返回操作。', items: ['A-01'] } }));
+    const asset = await send('/feedback/attachments', { type: 'feedback.attach', designId, feedbackId,
+      title: '本轮合稿演示', screenId: 'initial-desktop', version: 1, image: dataUrl(screenshotPng({ viewport: 'desktop' })) });
+    const { result: { artifactId } } = await asset.json();
+    const before = await threadFor(designId, feedbackId);
+    const sources = [before.createdAt, before.replies[0].at].map(at => ({ thread: feedbackId, at }));
+    const message = { kind: 'coedit', lead: '把两边的入口都留在页头。', screenId: 'initial-desktop', region: '页头',
+      baseVersion: 1, outcome: 'combined', sources, attachmentIds: [artifactId] };
+    for (const change of [
+      { baseVersion: 0 }, { region: '' }, { screenId: 'missing' }, { outcome: 'approved' }, { matched: true },
+      { sources: [sources[0]] }, { sources: [sources[1], sources[1]] }, { sources: [sources[1], { ...sources[0], thread: 'FDB-absent' }] },
+      { sources: [sources[0], { ...sources[1], at: 'missing' }] }, { attachmentIds: ['missing'] },
+      { attachmentIds: [artifactId, artifactId] }, { status: 'done' },
+    ]) expect([400, 409]).toContain((await send('/feedback', { ...reply, message: { ...message, ...change } })).status);
+    await postWithReplay(() => send('/feedback', { ...reply, message: { ...message, outcome: 'pending', attachmentIds: [] },
+      requestId: 'coedit-open' }, 'publisher'));
+    await postWithReplay(() => send('/feedback', { ...reply, message, requestId: 'coedit-final' }, 'publisher'));
+    const after = await threadFor(designId, feedbackId);
+    expect(after.replies.map(row => row.message?.kind)).toEqual(['answer', 'coedit', 'coedit']);
+    expect(after.replies[0]).toEqual(before.replies[0]);
+    expect(after.replies.at(-1)?.message).toEqual(message);
+    expect(feedbackHandover(after, 0)).toEqual(feedbackHandover(before, 0));
+    expect(after.decisions).toEqual([]);
+    expect(after.status).toBe(before.status);
+    const control = await (await read('?view=control&designId=' + designId, 'implementer')).json();
+    expect(control.continuation).toMatchObject({ action: 'unassigned', coedits: { count: 2 },
+      threads: [{ id: feedbackId, lastReply: reply.body, at: before.replies[0].at }] });
+    expect(control.continuation.coedits.recent[0]).toMatchObject({ feedbackId, region: '页头', outcome: 'combined' });
+    await publish(revisedFile, { prior: designId });
+    expect((await send('/feedback', { ...reply, revision: 2, message: { ...message, screenId: 'revised-phone' } })).status).toBe(400);
+    expect((await send('/feedback', { ...reply, message: { ...message, baseVersion: 2 } })).status).toBe(400);
+  });
+
+  it('同名区域按版本和画面区分，保留每处的全部原话顺序', () => {
+    const note = (screenId: string, at: string, version = 2) => ({ message: { screenId, region: '页头' }, at, version });
+    const older = note('desktop', '01'), newer = note('desktop', '03'), phone = note('phone', '02');
+    const notes = Object.freeze([older, phone, newer, note('desktop', '04', 1)]);
+    expect([...coeditsByRegion(notes, 2).values()]).toEqual([[newer, older], [phone]]);
+    expect([...coeditsByRegion(notes, 1).values()]).toEqual([[notes[3]]]);
+  });
+
+  it('接手按区域保留最新意见，连续改页头和超过五处时都能找回早先待核对的区域', async () => {
+    const designId = await publish(initialFile);
+    const opened = await send('/feedback', handoverReport(designId), 'publisher');
+    const { result: { id: feedbackId } } = await opened.json();
+    const reply = { type: 'feedback.reply', designId, feedbackId, body: '保留原有入口。' };
+    expect((await send('/feedback', { ...reply, message: { kind: 'answer', lead: reply.body, items: ['A-01'] } })).status).toBe(201);
+    const before = await threadFor(designId, feedbackId);
+    const sources = [before.createdAt, before.replies[0].at].map(at => ({ thread: feedbackId, at }));
+    const append = async (region: string, outcome = 'combined') => {
+      const message = { kind: 'coedit', screenId: 'initial-desktop', baseVersion: 1, region, outcome,
+        lead: region + '需要兼容移动端。', sources, attachmentIds: [] };
+      expect((await send('/feedback', { ...reply, message }, 'publisher')).status).toBe(201);
+    };
+    const resume = async () => (await (await read('?view=control&designId=' + designId, 'implementer')).json()).continuation;
+    await append('返回区', 'pending');
+    await append('页头', 'pending');
+    for (let i = 0; i < 5; i++) await append('页头');
+    const first = await resume();
+    expect(first.coedits.recent).toMatchObject([{ region: '页头', outcome: 'combined' }, { region: '返回区', outcome: 'pending' }]);
+    expect(first.coedits).toMatchObject({ count: 7, regionCount: 2, pendingCount: 1 });
+    expect(first.coedits.pendingOutsideRecent).toBeUndefined();
+    for (const area of ['画布', '评论', '详情', '工具栏']) await append(area);
+    const next = await resume();
+    const stored = await threadFor(designId, feedbackId);
+    expect(next.coedits.recent).toHaveLength(5);
+    expect(next.coedits).toMatchObject({ count: 11, regionCount: 6, pendingCount: 1,
+      pendingOutsideRecent: [{ feedbackId, at: stored.replies[1].at, screenId: 'initial-desktop', region: '返回区' }] });
+    expect(next.threads).toEqual(first.threads);
+    expect(stored.replies).toHaveLength(12);
+    expect(feedbackHandover(stored, 0)).toEqual(feedbackHandover(before, 0));
+    await append('返回区', 'kept');
+    const resolved = await resume();
+    expect(resolved.coedits.pendingCount).toBe(0);
+    expect(resolved.coedits.pendingOutsideRecent).toBeUndefined();
+    for (let i = 0; i < 11; i++) await append('区域' + i, 'pending');
+    const full = await resume();
+    expect(full.coedits).toMatchObject({ regionCount: 17, pendingCount: 11 });
+    expect(full.coedits.recent).toHaveLength(5);
+    expect(full.coedits.pendingOutsideRecent).toHaveLength(5);
+    expect(full.coedits.readMore).toContain('design feedback');
+    await publish(revisedFile, { prior: designId });
+    expect((await resume()).coedits).toBeUndefined();
   });
 
   it('A-77 and A-79 validate structured messages and persist the authenticated author role', async () => {

@@ -118,7 +118,7 @@ export default function OpenApiPanel({ onActionsReady }: { onActionsReady?: (a: 
         <GlassCard className="p-10 flex flex-col items-center justify-center text-center gap-3">
           <ShieldAlert size={32} className="text-token-muted" />
           <div className="text-token-secondary text-sm">还没有授予 <code className="px-1 rounded bg-token-nested">open-api:call</code> 的 Key</div>
-          <div className="text-token-muted text-xs max-w-md">在「接入 AI」弹窗创建 sk-ak-* Key 并勾选 open-api:call scope 后即可在此管理。</div>
+          <div className="text-token-muted text-xs max-w-md">在左下角「智能体接入台」接入客户端，授权模型调用后即可在此管理。</div>
         </GlassCard>
       ) : (
         <>

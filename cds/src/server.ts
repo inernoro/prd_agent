@@ -8,6 +8,7 @@ import { CodeReviewUserKeys } from './services/code-review-user-keys.js';
 import { createInstanceCatalogRouter, previewAlternate } from './routes/instance-catalog.js';
 import { internalPendingReplayAuth } from './services/internal-pending-replay-auth.js';
 import express from 'express';
+import { createApiIncidentRecorder } from './services/api-incidents.js';
 import { isHostedSitePreviewRequest, omitHostedSitePreviewBody, redactHostedSitePreviewLog, registryCredentialLogPath } from './services/hosted-site-preview-log-policy.js';
 import { describeRestartWait, getRestartWait, resolveRestartStatus } from './services/self-restart-wait.js';
 import crypto from 'node:crypto';
@@ -3127,6 +3128,7 @@ export function createServer(deps: ServerDeps): express.Express {
     });
   });
 
+  const recordIncident = createApiIncidentRecorder(deps.serverEventLogStore);
   // Assign a request id before auth so 401/403/400 responses are also
   // traceable from browser Network details and systemd logs.
   app.use('/api', (req, res, next) => {
@@ -3149,6 +3151,7 @@ export function createServer(deps: ServerDeps): express.Express {
       }
     }
     res.once('finish', () => {
+      recordIncident(req, res);
       if (res.statusCode < 400) return;
       if ((res.locals as { cdsActivityLogged?: boolean }).cdsActivityLogged) return;
       // eslint-disable-next-line no-console
@@ -5665,11 +5668,11 @@ export function createServer(deps: ServerDeps): express.Express {
     const limit = Math.max(1, Math.min(limitRaw, 1000));
     const source = typeof req.query.source === 'string' ? req.query.source : undefined;
     let projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
-    if (source === ARTIFACT_VERIFICATION_SOURCE) {
+    if (source === ARTIFACT_VERIFICATION_SOURCE || source === 'api-incidents' || source === 'preview-retention') {
       const caller = req as express.Request & Parameters<typeof assertProjectAccess>[0];
       projectId ||= caller.cdsProjectKey?.projectId;
       if (!projectId && Array.isArray(caller.cdsAccess?.access.projects)) {
-        res.status(403).json({ error: 'project_required', message: '请指定授权范围内的项目以读取核验操作日志。' });
+        res.status(403).json({ error: 'project_required', message: '请指定授权范围内的项目以读取操作日志。' });
         return;
       }
       const denied = assertProjectAccess(caller, projectId);

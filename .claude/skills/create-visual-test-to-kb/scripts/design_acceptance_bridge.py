@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
@@ -85,8 +86,10 @@ def run_cds_cli_json(
         err_code = "cdscli_failed"
         if isinstance(parsed, dict):
             err_msg = str(parsed.get("error") or parsed.get("message") or "").strip()
-            if parsed.get("code"):
-                err_code = str(parsed["code"])
+            body = parsed.get("body")
+            code = parsed.get("code") or (body.get("error") if isinstance(body, dict) else None)
+            if isinstance(code, str) and code:
+                err_code = code
         detail = err_msg or stderr or stdout or f"exit {proc.returncode}"
         raise DesignAcceptanceError(err_code, f"cdscli {' '.join(args)} 失败：{detail}")
     if not isinstance(parsed, dict):
@@ -314,7 +317,13 @@ def _extract_entry_marks(entry: dict[str, Any]) -> list[dict[str, float]]:
     return []
 
 
-def match_entries_for_case(case: dict[str, Any], manifest: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _screen_slot(case: dict[str, Any]) -> str:
+    return f"{case['screenId']}/{case['slot']}" if case.get("screenId") and case.get("slot") else ""
+
+
+def match_entries_for_case(
+    case: dict[str, Any], manifest: list[dict[str, Any]], *, shared_slot: bool = False,
+) -> list[dict[str, Any]]:
     """Find manifest entries mapped to the given CDS AcceptanceCase."""
     cid = str(case.get("caseId") or "")
     if not cid:
@@ -326,14 +335,21 @@ def match_entries_for_case(case: dict[str, Any], manifest: list[dict[str, Any]])
     ]
     if direct:
         return direct
-    screen_id = case.get("screenId")
-    slot = case.get("slot")
-    if screen_id and slot:
-        slot_key = f"{screen_id}/{slot}"
-        by_slot = [row for row in manifest if row.get("slotId") in (slot_key, cid)]
-        if by_slot:
-            return by_slot
-    return []
+    # Legacy slot targeting is a fallback only for rows without a case assignment.
+    slot_key = _screen_slot(case)
+    if not slot_key:
+        return []
+    unassigned = [row for row in manifest if not row.get("caseId") and not row.get("caseIds")]
+    exact = [row for row in unassigned if row.get("slotId") == cid]
+    if exact:
+        return exact
+    by_slot = [row for row in unassigned if row.get("slotId") == slot_key]
+    if by_slot and shared_slot:
+        raise DesignAcceptanceError(
+            "ambiguous_slot",
+            f"画面 {slot_key} 对应多项检查。请为 {cid} 指定 caseId，共用截图时用 caseIds 列出适用项。",
+        )
+    return by_slot
 
 
 def build_case_submission(
@@ -375,9 +391,7 @@ def build_case_submission(
             "unexecuted_entry",
             f"检查项 {cid} 对应截图记录为未执行状态（not-run/idle），跳过回填以保留任务覆盖缺口。",
         )
-    matched_entries = executed_entries
-
-    for entry in matched_entries:
+    for entry in executed_entries:
         obs_commit = str(entry.get("commit") or "").strip()
         if obs_commit and not commits_match(obs_commit, locked_commit):
             raise DesignAcceptanceError(
@@ -405,10 +419,20 @@ def build_case_submission(
     for assertion in assertions:
         aid = str(assertion.get("id") or "")
         atype = assertion.get("scoring") or assertion.get("type")
-        explicit_entry = next((e for e in matched_entries if e.get("assertionId") == aid), None)
-        fallback_entry = next((e for e in matched_entries if _is_entry_blocking_failed(e)), matched_entries[0])
-        entry = explicit_entry or fallback_entry
-        can_use_entry_scalar = explicit_entry is not None or len(assertions) == 1
+        explicit = any(e.get("assertionId") == aid for e in matched_entries)
+        if explicit:
+            candidates = [e for e in executed_entries if e.get("assertionId") == aid]
+            if not candidates:
+                raise DesignAcceptanceError("unexecuted_entry", f"检查项 {cid}/{aid} 尚未执行。")
+        else:
+            candidates = [e for e in executed_entries if not e.get("assertionId")]
+            if not candidates:
+                raise DesignAcceptanceError(
+                    "missing_assertion_evidence",
+                    f"检查项 {cid} 缺少断言 {aid} 的证据。请补充对应的实测记录并标明 assertionId。",
+                )
+        entry = next((e for e in candidates if _is_entry_blocking_failed(e)), candidates[0])
+        can_use_entry_scalar = explicit or len(assertions) == 1
 
         entry_name = str(entry.get("name") or "")
         entry_path = str(entry.get("path") or "")
@@ -596,6 +620,7 @@ def resolve_task_context(
     expected_project: str = "",
     agent: str = "create-visual-test-to-kb",
     claim: bool = True,
+    require_unbound: bool = False,
 ) -> dict[str, Any]:
     """Resolve taskId (--task-id or --design + --run), check commit consistency, and claim lease."""
     tid = (task_id or "").strip()
@@ -657,8 +682,14 @@ def resolve_task_context(
 
     lease_claimed = False
     status = str(task.get("status") or "")
+    if require_unbound:
+        if status == "cancelled":
+            raise DesignAcceptanceError("task_cancelled", f"验收任务 {tid} 已取消，请核对当前轮次。")
+        existing = (task.get("report") or {}).get("id")
+        if existing:
+            raise DesignAcceptanceError("report_conflict", f"验收任务 {tid} 已绑定报告 {existing}，请复用这份报告。")
+    reused_existing = False
     if claim and status not in ("completed", "cancelled"):
-        reused_existing = False
         if status == "running":
             try:
                 hb_data = runner(["acceptance", "heartbeat", tid])
@@ -685,6 +716,7 @@ def resolve_task_context(
         "commit": locked_commit,
         "status": str(task.get("status") or ""),
         "leaseClaimed": lease_claimed,
+        "leaseReused": reused_existing,
         "task": task,
     }
 
@@ -711,7 +743,11 @@ def backfill_task_results(
     unmatched_cases: list[str] = []
     errors: list[dict[str, str]] = []
 
-    for case in task.get("cases") or []:
+    cases = task.get("cases") or []
+    # Count even previously submitted cases. A retry must not change which
+    # evidence a screen can stand for just because one result is now locked.
+    slots = Counter(_screen_slot(c) for c in cases if not is_program_managed_case(c))
+    for case in cases:
         cid = str(case.get("caseId") or "")
         if not cid:
             continue
@@ -725,12 +761,11 @@ def backfill_task_results(
             skipped_locked.append(cid)
             continue
 
-        matched = match_entries_for_case(case, manifest)
-        if not matched:
-            unmatched_cases.append(cid)
-            continue
-
         try:
+            matched = match_entries_for_case(case, manifest, shared_slot=slots[_screen_slot(case)] > 1)
+            if not matched:
+                unmatched_cases.append(cid)
+                continue
             payload = build_case_submission(
                 case,
                 matched,
@@ -799,33 +834,64 @@ def finalize_and_bind_task(
     has_lease: bool = True,
     release_on_pending: bool = True,
 ) -> dict[str, Any]:
-    """Complete or release task lease and bind archived CDS reportId to taskId."""
-    lease_action = "skipped"
-    if has_lease:
-        try:
-            runner(["acceptance", "complete", task_id])
-            lease_action = "completed"
-        except DesignAcceptanceError as exc:
-            msg = f"{exc.code} {exc.message}"
-            if release_on_pending and ("questions_pending" in msg or "缺少" in msg or "task_not_running" in msg):
-                try:
-                    runner(["acceptance", "release", task_id])
-                    lease_action = "released"
-                except DesignAcceptanceError as rel_exc:
-                    if "task_not_running" in f"{rel_exc.code} {rel_exc.message}" or "lease_invalid" in f"{rel_exc.code} {rel_exc.message}":
-                        lease_action = "already-released"
-                    else:
-                        raise
-            else:
-                raise
+    """Both archive modes bind the same verified HTML report before touching the lease."""
+    task = resolve_task_context(runner, task_id=task_id, claim=False)["task"]
+    status = task.get("status")
+    if status not in ("pending", "running", "completed"):
+        raise DesignAcceptanceError("task_unavailable", f"任务 {task_id} 已取消或状态不明，请核对当前轮次。")
+    existing = (task.get("report") or {}).get("id")
+    if existing and existing != report_id:
+        raise DesignAcceptanceError("report_conflict", f"任务 {task_id} 已绑定报告 {existing}，请保留原报告。")
 
+    # CDS checks the immutable project/task, commit, durable content and competing bindings.
+    # An incomplete standalone Markdown task is ineligible here and stays untouched.
     bound = runner(["acceptance", "bind-report", task_id, "--report", report_id])
-    task = (bound.get("task") if isinstance(bound, dict) else None) or {}
-    report = (bound.get("report") if isinstance(bound, dict) else None) or task.get("report") or {}
+    receipt = bound.get("task") if isinstance(bound, dict) else None
+    if (not isinstance(receipt, dict) or receipt.get("id") != task_id
+            or (receipt.get("report") or {}).get("id") != report_id
+            or (bound.get("report") or receipt["report"]).get("id") != report_id):
+        raise DesignAcceptanceError("receipt_mismatch", "无法确认任务与报告的绑定回执，请回读原任务后重试。")
+
+    action = "skipped"
+    before = status
+    status = receipt.get("status", status)
+    if has_lease and before == status == "running":
+        try:
+            result = runner(["acceptance", "complete", task_id])
+            action = "completed"
+        except DesignAcceptanceError as exc:
+            if not release_on_pending or exc.code != "questions_pending":
+                raise
+            result = runner(["acceptance", "release", task_id])
+            action = "released"
+        settled = result.get("task") if isinstance(result, dict) else None
+        if (not isinstance(settled, dict) or settled.get("id") != task_id
+                or settled.get("status") not in ("pending", "completed")):
+            raise DesignAcceptanceError("receipt_mismatch", "报告已关联，请回读原任务核对处理状态。")
+        status = settled["status"]
+        if action == "completed" and status == "pending":
+            action = "pending-review"
     return {
         "taskId": task_id,
         "reportId": report_id,
-        "leaseAction": lease_action,
-        "taskStatus": task.get("status"),
-        "report": report,
+        "leaseAction": action,
+        "taskStatus": status,
+        "report": receipt["report"],
     }
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="开页核验后将原报告绑定到本轮设计验收任务")
+    parser.add_argument("--cds-cli", default="")
+    parser.add_argument("--task-id", required=True)
+    parser.add_argument("--report-id", required=True)
+    args = parser.parse_args()
+    try:
+        summary = finalize_and_bind_task(
+            lambda cmd: run_cds_cli_json(cmd, cds_cli=args.cds_cli), args.task_id, args.report_id,
+        )
+    except DesignAcceptanceError as error:
+        sys.exit(f"{error.code} {error.message[:240]}")
+    print(json.dumps(summary, ensure_ascii=False))

@@ -4,9 +4,10 @@ import { ArrowRight, ArrowUp, BookOpen, ChevronDown, ChevronRight, CircleCheck, 
   GitBranch, GitFork, History, Images, Layers, List, Map as MapIcon, MessagesSquare, Network, PenTool, ScanEye, Search, ShieldCheck, Target, User, X } from 'lucide-react';
 import type { DesignEntry, DesignRequirement, DesignRun, DesignVersion } from '../../../../src/shared/design-workspace';
 import type { RecordProgress, RecordTrace } from '../../../../src/shared/design-record';
+import { coeditOutcomes } from '../../../../src/shared/design-feedback';
 import { designArtifact } from './design-ui';
 import { ReadableNotes } from './DesignMarkdown';
-import { deploymentFor, missingChecks, nextStep, recordGroups, roundFacts, slotNames, type Group, type Line, type TraceLink } from './record-model';
+import { coeditsByRegion, type CoeditNote, deploymentFor, mentionedRuns, missingChecks, nextStep, recordGroups, roundFacts, roundQuotes, slotNames, type Group, type Line, type TraceLink } from './record-model';
 import './record-timeline.css';
 
 const stamp = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
@@ -121,6 +122,64 @@ function Modal({ title, close, children }: { title: string; close: () => void; c
   </dialog>;
 }
 
+function CoeditDetail({ note, project, open }: { note: CoeditNote; project: string; open?: Props['onOriginal'] }) {
+  const { message } = note;
+  return <div className="rt-coedit">
+    <div className="rt-links"><b>{coeditOutcomes[message.outcome]}</b><span>起点 V{message.baseVersion}</span>
+      <span>{note.author} · {date(note.at)}</span></div>
+    <h3>{message.lead}</h3>
+    <div className="rt-text"><ReadableNotes source={note.reason} /></div>
+    {note.sources.map((line, i) => line ? <details key={line.id}>
+      <summary>原话 {i + 1} · {line.author} · {date(line.at)}</summary>
+      <div className="rt-links"><Role who={line.who} />发言时 V{line.version} · {line.title}</div>
+      <div className="rt-text"><ReadableNotes source={line.text} /></div>
+    </details> : <p key={i}>原话 {i + 1} 无法唯一定位，请查看原讨论。</p>)}
+    {message.attachmentIds.length > 0 && <details>
+      <summary>查看附图 {note.pictures.length}</summary>
+      {note.pictures.map(shot => <a key={shot.id} className="rt-photo" target="_blank" rel="noreferrer" href={designArtifact(project, shot.id)}>
+        <img loading="lazy" alt={shot.title} src={designArtifact(project, shot.id)} />{shot.title}</a>)}
+      {note.pictures.length < message.attachmentIds.length && <p>部分附图暂不可用，请查看原讨论。</p>}
+    </details>}
+    {open && <button className="rt-report" onClick={() => open('f:' + note.thread, note.raisedIn)}>打开原讨论<ChevronRight /></button>}
+  </div>;
+}
+
+function RoundQuote({ lines, topics, run }: { lines: Line[]; topics: Map<string, Group>; run: DesignRun }) {
+  const [selected, setSelected] = useState('');
+  const line = lines.find(item => item.id === selected) ?? lines[0];
+  if (!line) return <p>这轮已经没有可查看的原话。</p>;
+  const role = line.who === '实现' || line.who === '设计' ? line.who + '智能体' : line.who;
+  // 同一话题内从新到旧排列。一次仅展开原话前后各一条，避免长线程淹没当前发言。
+  const thread = topics.get(line.topic)!.lines;
+  const index = thread.indexOf(line);
+  const adjacent = (item: Line | undefined, position: string) => {
+    if (!item) return null;
+    const different = item.fact ? item.fact.round.startsWith('RUN-') && item.fact.round !== run.id
+      : mentionedRuns(item.text).some(id => id !== run.id);
+    return <section className="rt-item">
+      <small>{position}{different && ' · 涉及其他轮次'} · {item.author} · 发言时 V{item.version} · {date(item.at)}</small>
+      <div className="rt-text"><ReadableNotes source={item.text} /></div>
+    </section>;
+  };
+  return <>
+    <small>验收 V{run.version} · {run.id}</small>
+    {lines.length > 1 && <select aria-label="选择原话" value={line.id} onChange={event => setSelected(event.target.value)}>
+      {lines.map((item, i) => <option key={item.id} value={item.id}>{i + 1}/{lines.length} · {date(item.at)} · {item.author} · {brief(item.text)}</option>)}
+    </select>}
+    <div className="rt-links"><Role who={role} />
+      <span>{line.author !== role && line.author + ' · '}发言时 V{line.version} · {date(line.at)}</span></div>
+    <div className="rt-text"><ReadableNotes source={line.text} /></div>
+    {line.fact?.kind === '复验'
+      ? <p>本轮独立复验 · {line.fact.matched ? '图证一致' : '重拍不符'}</p>
+      : <p>{line.fact ? '本轮回复' : '这条留言提到了本轮编号'}，仅供追溯，不作为复验或签收结论。</p>}
+    {thread.length > 1 && <details className="rt-ids" key={line.id}>
+      <summary>看前后文</summary>
+      {adjacent(thread[index + 1], '上一条')}
+      {adjacent(thread[index - 1], '下一条')}
+    </details>}
+  </>;
+}
+
 type Props = {
   renderHeader?: (tools: ReactNode) => ReactNode;
   entry: DesignEntry; version: DesignVersion; requirement?: DesignRequirement;
@@ -141,12 +200,14 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
   const [term, setTerm] = useState('');
   const [branch, setBranch] = useState('');
   const [chosen, setChosen] = useState(initialProof);
+  const [quoteFrom, setQuoteFrom] = useState('');
   const [proofOrigin, setProofOrigin] = useState<{ line: Line; version: number }>();
   const factRun = !msg?.traces && msg?.fact && entry.runs.find(r => r.version === msg.version && r.id === msg.fact?.round);
   const [proofKey, setProofKey] = useState('');
   const [unavailable, setUnavailable] = useState<string[]>([]);
   const [pic, setPic] = useState(0);
-  const { rows, all } = useMemo(() => recordGroups(entry), [entry]);
+  const { rows, all, coedits } = useMemo(() => recordGroups(entry), [entry]);
+  const regions = useMemo(() => coeditsByRegion(coedits, version.version), [coedits, version.version]);
   const firstIndex = expanded ? Math.min(page, pageOf(all.length - 1)) * pageSize : 0;
   const topics = useMemo(() => new Map(rows.map(row => [row.key, row])), [rows]);
   const source = (row: Group) => row.lines.at(-1)!;
@@ -160,6 +221,21 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
   const deployment = useMemo(() => deploymentFor(entry, version), [entry, version]);
   const current = deployment && (deployment.status !== 'verified' || recent?.id !== deployment.runId) ? undefined : recent;
   const historyOnly = run && (run.version !== version.version || run.id !== current?.id);
+  const readingQuote = panel === '复验原话' || panel === '讨论原话';
+  const withQuotes = readingQuote || panel === '同轮图证' || panel === 'CDS 判定依据';
+  const quotes = useMemo(() => withQuotes && run ? roundQuotes(all, run) : undefined, [all, run, withQuotes]);
+  function readQuote(title: string) {
+    setQuoteFrom(panel);
+    setPanel(title);
+  }
+  function returnFromQuote() {
+    flushSync(() => setPanel(quoteFrom));
+    scroll.current?.closest('.rt')?.querySelector<HTMLButtonElement>('[data-quote="' + panel + '"]')?.focus();
+  }
+  const quoteLinks = quotes && <>
+    {quotes.reviews.length > 0 && <button data-quote="复验原话" onClick={() => readQuote('复验原话')}><ScanEye />查看复验原话</button>}
+    {quotes.discussion.length > 0 && <button data-quote="讨论原话" onClick={() => readQuote('讨论原话')}><MessagesSquare />查看讨论原话</button>}
+  </>;
   const counts = roundFacts(version, current);
   const deploymentLink = deployment && <button className="rt-deploy" data-deployment title="查看部署与证据" onClick={() => setPanel('部署与证据')}>
     <GitBranch /><span><b>{deployment.label}</b>{deployment.summary && <span>{deployment.summary}</span>}</span><small>明细</small><ChevronRight />
@@ -399,8 +475,8 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
     <div className="rt">
     {!renderHeader && <header className="rt-top"><strong>记录</strong><small>V{version.version}</small>{tools}</header>}
     <div className="rt-scroll" ref={scroll} onScroll={locate} data-view={expanded ? 'all' : 'key'}>
-      <div className="rt-future"><div className="rt-wrap"><article data-node="-2"><i><Clock3 /></i><small>后续计划</small>
-        <h2><Role who={plan.first} /> {plan.action}</h2>
+      <div className="rt-future"><div className="rt-wrap"><article data-node="-2"><i><Clock3 /></i>
+        <h2><span className="rt-plan-roles"><small>后续计划</small> <Role who={plan.first} /></span>{plan.action}</h2>
         <p><Role who={plan.next} /> {plan.after}。</p>
         {deploymentLink}
         {deployment && <p>{deployment.detail}</p>}
@@ -452,6 +528,7 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
         <div className="rt-links">
           {(recent || onAccept) && <><button data-proof onClick={() => openRun(recent, '同轮图证')}><Images />{recent && !current ? '上轮设计图与实拍' : '设计图与实拍'}</button>
           <button onClick={() => setPanel('验收历程')}><Layers />{runs.length} 轮验收</button></>}
+          {regions.size > 0 && <button data-coedits onClick={() => setPanel('同页改动')}><GitBranch />同页改动 {regions.size} 处</button>}
           <button data-graph onClick={() => graph()}><Network />事件关系</button>
           <button data-proposal onClick={() => setPanel('目标与计划')}><BookOpen />{requirement ? '工程提案' : '目标与计划'}</button>
         </div>
@@ -519,6 +596,20 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
     </aside>
     {panel && <Modal key={panel} title={panel} close={() => setPanel('')}>
       {panel === '时间导航' && <nav>{jumps}{graphButton}</nav>}
+      {panel === '同页改动' && <>
+        <small>V{version.version} · 按画面和区域查看各方改动，正式结论见验收。</small>
+        {[...regions].map(([key, notes]) => {
+          const { screenId, region } = notes[0].message;
+          const screen = version.screens.find(item => item.id === screenId);
+          return <section key={key} className="rt-coedit-group">
+            <h2>{screen?.name ?? screenId} · {region}</h2>
+            <CoeditDetail note={notes[0]} project={entry.projectId} open={onOriginal} />
+            {notes.length > 1 && <details><summary>此前记录 {notes.length - 1}</summary>
+              {notes.slice(1).map((note, index) => <CoeditDetail key={index} note={note} project={entry.projectId} open={onOriginal} />)}
+            </details>}
+          </section>;
+        })}
+      </>}
       {panel === '搜索原话' && <><input autoFocus type="search" aria-label="关键词" placeholder="搜索各版本的原话或角色" value={term}
         onChange={e => setTerm(e.currentTarget.value)} />{results.map(lineButton)}{!results.length && <p>没有找到匹配的记录。请换一个词。</p>}</>}
       {panel === '记录原文' && msg && <>
@@ -569,8 +660,14 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
           <button onClick={() => openRun(recent, 'CDS 判定依据')}><ShieldCheck />查看本轮判定依据<ChevronRight /></button>
         </div>}
       </>}
-      {historyOnly && (panel === 'CDS 判定依据' || panel === '同轮图证') &&
+      {historyOnly && withQuotes &&
         <p className="rt-warning">历史验收 · 以下结果仅供追溯，不计入当前部署。</p>}
+      {readingQuote && <>
+        {quotes && run ? <RoundQuote lines={panel === '复验原话' ? quotes.reviews : quotes.discussion} topics={topics} run={run} />
+          : <p>未找到原验收运行，请返回核对轮次。</p>}
+        <div className="rt-links"><button onClick={returnFromQuote}><CornerUpLeft />
+          {quoteFrom === '同轮图证' ? '返回同轮图证' : '返回判定依据'}</button></div>
+      </>}
       {panel === 'CDS 判定依据' && <><h2>{basis.result} · {run?.signed ? '已签收' : '未签收'}</h2>
         <p>{proofVersion.framework} {proofVersion.frameworkVersion && '第 ' + proofVersion.frameworkVersion + ' 版'}</p>
         {run && <><p>{run.id} · 构建 {run.commit}</p><h3>逐项判定与独立复验</h3>
@@ -580,7 +677,7 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
           <p>验收按检查项判定，独立复验按画面分组核对同条件的截图。图证一致不代表对应的检查项已通过。首次接手与签收分别记录。</p>
           {entry.recordTopics?.filter(row => row.proof?.round === run.id).map(row => <p key={row.start.id}>{row.start.milestone} ·
             {row.assessment ? row.assessment.misses?.length ? '接手未达标' : '接手达标' : '待核对初读'}</p>)}
-          <div className="rt-links"><button onClick={() => setPanel('同轮图证')}>对照图证</button>
+          <div className="rt-links">{quoteLinks}<button onClick={() => setPanel('同轮图证')}>对照图证</button>
             <button onClick={() => setPanel('验收历程')}>查原轮次</button></div></>}
         <div className="rt-links">{onAccept && <button onClick={onAccept}>前往验收<ChevronRight /></button>}</div></>}
       {panel === '验收历程' && <>{!runs.length && <p>本版还没有验收记录。</p>}{runs.map(row =>
@@ -599,6 +696,7 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
             <p key={i}>缺少{i ? '实拍' : '设计图'}</p>)}</div>
           <p>这里对照设计图与真实页面实拍。独立重拍的结果请查判定依据。</p></> : <p>本轮还没有可打开的图证。</p>}
         <div className="rt-links">{proofOrigin && <button onClick={() => { setMsg(proofOrigin.line); setPanel('记录原文'); }}><CornerUpLeft />返回原话</button>}
+          {quoteLinks}
           {run && run.version !== version.version
             ? <button onClick={() => onProofVersion?.(run)}>前往 V{run.version} 查看本轮记录</button>
             : <><button onClick={() => setPanel('CDS 判定依据')}>判定依据</button>

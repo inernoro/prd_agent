@@ -4,7 +4,7 @@
 
 执行环境：`local`
 
-工作目录：`/Users/inernoro/project/prd_agent`
+工作目录由本地调度配置指定，启动前核对为目标项目实际 Git 根目录与预期分支
 
 调度：`RRULE:FREQ=DAILY;INTERVAL=2;BYHOUR=2;BYMINUTE=17`
 

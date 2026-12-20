@@ -55,7 +55,7 @@ sleep 1 && (setsid node relay.mjs --host host > relay.log 2>&1 &)
 sleep 2 && pgrep -af 'tunnel.mjs|relay.mjs'
 ```
 
-`pkill -f xxx` 在没有匹配进程时返回非零，会让整条 `&&` 链失败——单独一行跑，或跟 `|| true`。
+清理使用本次启动时记录的进程标识，先核对仍属于本任务。进程已退出则无需操作，不按进程名或端口批量停止。
 
 ---
 

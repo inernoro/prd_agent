@@ -17,6 +17,7 @@ import {
   FileDown,
   Bug,
 } from 'lucide-react';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useSseStream } from '@/lib/useSseStream';
 import { MarkdownContent } from '@/components/ui/MarkdownContent';
 import { StreamingText } from '@/components/streaming/StreamingText';
@@ -57,6 +58,7 @@ interface ChatMessage {
 }
 
 export function CasesTab() {
+  const isMobile = useIsMobile();
   const [items, setItems] = useState<ChannelTraceCase[]>([]);
   const [keyword, setKeyword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -312,12 +314,12 @@ export function CasesTab() {
     <div className="flex h-full min-h-0 flex-col gap-8 overflow-y-auto lg:flex-row lg:overflow-hidden">
       {/* 左：对话式诊断 */}
       <div className="flex min-h-[420px] min-w-0 flex-col lg:min-h-0 lg:flex-1">
-        <div className="shrink-0 pb-3 flex items-center gap-2">
+        <div className="shrink-0 pb-3 flex flex-wrap items-center gap-2">
           <div className="text-sm font-medium text-token-primary inline-flex items-center gap-1.5">
             <Stethoscope className="w-4 h-4 text-token-muted" />
             线上问题对话式诊断
           </div>
-          <div className="ml-auto flex items-center gap-1.5">
+          <div className="ml-auto flex flex-wrap items-center gap-1.5 whitespace-nowrap max-sm:[&>button]:px-2">
             <button
               onClick={exportEvidence}
               disabled={!sessionId || exporting || isStreaming}
@@ -349,7 +351,7 @@ export function CasesTab() {
               </button>
               {historyOpen && (
                 <div
-                  className="absolute right-0 top-full mt-1 w-72 max-h-80 overflow-y-auto rounded-lg border border-token-subtle bg-token-card shadow-xl z-20"
+                  className="absolute right-0 top-full mt-1 w-72 max-sm:max-w-[calc(100vw-7rem)] max-h-80 overflow-y-auto rounded-lg border border-token-subtle bg-token-card shadow-xl z-20"
                   style={{ overscrollBehavior: 'contain' }}
                 >
                   {sessions.length === 0 ? (
@@ -406,11 +408,11 @@ export function CasesTab() {
         <div
           ref={scrollRef}
           onScroll={handleScroll}
-          className="flex-1 px-6 py-3 space-y-3"
+          className="flex-1 lg:px-6 py-3 space-y-3"
           style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}
         >
           {messages.length === 0 && !isStreaming && (
-            <div className="text-sm text-token-muted-faint py-10 text-center">
+            <div className="text-sm text-token-muted-faint py-3 lg:py-10 text-center">
               描述线上问题，AI 会召回相似历史案例 + 到内置仓库定位代码，初步分析原因；
               <br />
               信息不足时会主动追问，引导你逐步补齐信息链条直到定位问题。
@@ -467,7 +469,7 @@ export function CasesTab() {
               />
             </div>
           )}
-          <div className="flex items-end gap-2">
+          <div className="flex items-end gap-2 max-sm:flex-wrap">
             <textarea
               value={input}
               onChange={(e) => setInput(e.target.value)}
@@ -475,8 +477,8 @@ export function CasesTab() {
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send();
               }}
               rows={2}
-              placeholder="描述线上问题现象 / 回答 AI 的追问（Ctrl/⌘+Enter 发送）"
-              className="flex-1 resize-none rounded-lg bg-token-nested border border-token-subtle px-3 py-2 text-sm text-token-primary placeholder-token-muted focus:outline-none focus:border-emerald-500/40"
+              placeholder={isMobile ? '描述线上问题，或回答 AI 的追问' : '描述线上问题现象 / 回答 AI 的追问（Ctrl/⌘+Enter 发送）'}
+              className="min-w-0 flex-1 max-sm:flex-none max-sm:w-full resize-none rounded-lg bg-token-nested border border-token-subtle px-3 py-2 text-sm text-token-primary placeholder-token-muted focus:outline-none focus:border-emerald-500/40"
             />
             <button
               onClick={() => setShowPaste((v) => !v)}
@@ -492,7 +494,7 @@ export function CasesTab() {
             <button
               onClick={send}
               disabled={isStreaming || !input.trim()}
-              className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500/15 text-[color:var(--accent-fg-success)] text-sm hover:bg-emerald-500/25 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 max-sm:ml-auto rounded-lg bg-emerald-500/15 text-[color:var(--accent-fg-success)] text-sm hover:bg-emerald-500/25 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {isStreaming ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
               发送
@@ -504,7 +506,7 @@ export function CasesTab() {
       {/* 右：案例库管理 */}
       <div className="flex w-full shrink-0 flex-col lg:w-[360px]">
         <div className="shrink-0 pb-3 flex items-center gap-2">
-          <div className="relative flex-1">
+          <div className="relative min-w-0 flex-1">
             <Search className="w-3.5 h-3.5 text-token-muted-faint absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               value={keyword}

@@ -1,0 +1,227 @@
+.document-chat-markdown {
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--text-primary);
+  word-wrap: break-word;
+}
+
+/* 标题层级 */
+.document-chat-markdown .chat-md-h1 {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.4;
+  margin: 18px 0 10px;
+  color: var(--text-primary);
+  padding-bottom: 6px;
+  border-bottom: 1px solid currentColor;
+  border-bottom-color: var(--border-default);
+}
+.document-chat-markdown .chat-md-h1:first-child { margin-top: 2px; }
+
+.document-chat-markdown .chat-md-h2 {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.005em;
+  line-height: 1.45;
+  margin: 16px 0 8px;
+  color: var(--text-primary);
+}
+.document-chat-markdown .chat-md-h2:first-child { margin-top: 2px; }
+
+.document-chat-markdown .chat-md-h3 {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+  margin: 14px 0 6px;
+  color: var(--text-primary);
+}
+.document-chat-markdown .chat-md-h3:first-child { margin-top: 2px; }
+
+.document-chat-markdown .chat-md-h4 {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+  margin: 12px 0 4px;
+  color: var(--text-secondary);
+}
+
+/* 段落 — 14 / 1.75 / 段距明显 */
+.document-chat-markdown .chat-md-p {
+  margin: 0 0 12px;
+  line-height: 1.75;
+}
+.document-chat-markdown .chat-md-p:last-child { margin-bottom: 0; }
+
+/* 强调 */
+.document-chat-markdown .chat-md-strong {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.document-chat-markdown .chat-md-em {
+  font-style: italic;
+  color: var(--text-secondary);
+}
+
+/* 引用块 — 左竖条琥珀 + 米色背景 */
+.document-chat-markdown .chat-md-blockquote {
+  margin: 12px 0;
+  padding: 8px 12px 8px 14px;
+  border-left: 3px solid var(--border-default);
+  background: var(--bg-secondary);
+  border-radius: 0 var(--radius-item) var(--radius-item) 0;
+  color: var(--text-secondary);
+  font-style: italic;
+}
+.document-chat-markdown .chat-md-blockquote .chat-md-p {
+  margin-bottom: 4px;
+}
+.document-chat-markdown .chat-md-blockquote .chat-md-p:last-child {
+  margin-bottom: 0;
+}
+
+/* 链接 — 紫色下划线 hover */
+.document-chat-markdown .chat-md-a {
+  color: var(--selection-text);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  text-decoration-color: currentColor;
+  transition: color 180ms ease, text-decoration-color 180ms ease;
+}
+.document-chat-markdown .chat-md-a:hover {
+  color: var(--accent-primary);
+  text-decoration-color: currentColor;
+}
+
+/* 列表 — ul 走琥珀小方块 marker；ol 走数字徽章 */
+.document-chat-markdown .chat-md-ul,
+.document-chat-markdown .chat-md-ol {
+  margin: 8px 0 12px;
+  padding-left: 0;
+  list-style: none;
+}
+.document-chat-markdown .chat-md-li {
+  position: relative;
+  padding-left: 22px;
+  margin-bottom: 6px;
+  line-height: 1.7;
+}
+.document-chat-markdown .chat-md-li:last-child { margin-bottom: 0; }
+
+/* ul marker：琥珀小方块 */
+.document-chat-markdown .chat-md-ul > .chat-md-li::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: calc(0.7em - 3px);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-primary);
+  box-shadow: 0 0 0 1px var(--border-subtle);
+}
+
+/* ol marker：数字徽章 */
+.document-chat-markdown .chat-md-ol {
+  counter-reset: chat-md-ol;
+}
+.document-chat-markdown .chat-md-ol > .chat-md-li {
+  counter-increment: chat-md-ol;
+}
+.document-chat-markdown .chat-md-ol > .chat-md-li::before {
+  content: counter(chat-md-ol);
+  position: absolute;
+  left: 0;
+  top: calc(0.7em - 8px);
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-tag);
+  background: var(--selection-bg);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 10px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  tabular-nums: 1;
+}
+
+/* 嵌套列表缩进 + 主色变化 */
+.document-chat-markdown .chat-md-li > .chat-md-ul,
+.document-chat-markdown .chat-md-li > .chat-md-ol {
+  margin: 6px 0;
+}
+.document-chat-markdown .chat-md-li > .chat-md-ul > .chat-md-li::before {
+  background: var(--border-subtle);
+}
+
+/* 代码 — 行内 vs 块 */
+.document-chat-markdown .chat-md-code-inline {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.88em;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-tag);
+  padding: 1px 5px;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+.document-chat-markdown .chat-md-pre {
+  margin: 10px 0;
+  padding: 0;
+  background: transparent;
+  overflow: visible;
+}
+.document-chat-markdown .chat-md-codeblock {
+  display: block;
+  position: relative;
+  margin: 0;
+  padding: 28px 14px 12px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-item);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.85em;
+  line-height: 1.6;
+  color: var(--text-primary);
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: pre;
+}
+.document-chat-markdown .chat-md-codeblock-lang {
+  position: absolute;
+  top: 6px;
+  left: 12px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  opacity: 0.6;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
+.document-chat-markdown .chat-md-codeblock > code {
+  display: block;
+  background: transparent;
+  padding: 0;
+  border: none;
+  color: inherit;
+  white-space: pre;
+}
+
+/* 分隔线 — 渐隐 hairline */
+.document-chat-markdown .chat-md-hr {
+  margin: 18px 0;
+  border: 0;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--border-default) 30%,
+    var(--border-default) 70%,
+    transparent 100%
+  );
+}

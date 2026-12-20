@@ -1,6 +1,6 @@
 ---
 name: update-model-size
-description: 维护生图模型的尺寸配置（ImageGenModelConfigs.cs）。提供向外部工具索取官方文档的结构化提示模板，对比现有配置并应用差异，产出更新后的尺寸/约束/分辨率档位配置。触发词："更新模型尺寸"、"更新 [模型名] 的尺寸"、"更新生图模型尺寸配置"、"update model size"。
+description: "明确请求 /update-model-size、核对或更新特定生图模型的尺寸和分辨率约束时使用。优先比对官方版本资料，查证与配置写入分开，不涉及助手模型选择。"
 ---
 
 # 更新生图模型尺寸配置
@@ -9,7 +9,7 @@ description: 维护生图模型的尺寸配置（ImageGenModelConfigs.cs）。�
 
 ## 用途
 
-This skill helps maintain the image generation model size configurations in `ImageGenModelConfigs.cs`. When triggered, it provides a structured prompt template for requesting official model documentation from external tools (like Manus), then guides through comparing and applying changes.
+核对指定生图模型和版本的官方尺寸约束，与 `ImageGenModelConfigs.cs` 真实配置比较。仅在确认修改后更新。
 
 ## 触发
 
@@ -18,38 +18,13 @@ This skill helps maintain the image generation model size configurations in `Ima
 - "update model size"
 - "更新生图模型尺寸配置"
 
-## Workflow
+## 资料与差异
 
-### Step 1: Generate Request Prompt for Manus
+优先读取模型提供商针对目标版本的官方文档、发布说明或用户提供的可核实资料。记录链接、日期、模型版本和适用端点。没有权威依据的字段明确标为未知，资料冲突时保留现有值。
 
-When triggered, provide the user with this prompt template to send to Manus:
+只有无法取得所需资料时，才请用户提供缺失页或摘录。需要交给外部调研工具时只给公开模型名、版本和要核对的约束，不附项目配置或凭据。
 
-```
-请帮我查询以下生图模型的官方 API 文档，获取最新的尺寸配置信息：
-
-模型名称：[MODEL_NAME]
-需要的信息：
-1. 支持的所有图片尺寸（宽 x 高，如 1024x1024）
-2. 每个尺寸对应的宽高比（如 1:1、16:9）
-3. 尺寸约束类型（固定白名单/范围/仅比例）
-4. 分辨率档位（1K/2K/4K）的划分标准
-5. 官方文档链接
-
-请按以下格式返回：
-- 官方文档 URL：
-- 约束类型：whitelist / range / aspect_ratio
-- 1K 档位尺寸列表：
-  - [尺寸] ([比例])
-- 2K 档位尺寸列表：
-  - [尺寸] ([比例])
-- 4K 档位尺寸列表：
-  - [尺寸] ([比例])
-- 其他限制（最大/最小宽高、像素总量、整除要求等）：
-```
-
-### Step 2: Compare with Existing Configuration
-
-After receiving the response from Manus, compare with the existing configuration:
+### 对照实际配置
 
 1. Read the current configuration from `ImageGenModelConfigs.cs`
 2. Identify the model by pattern matching (e.g., `doubao-seedream-4-5*`)
@@ -60,7 +35,7 @@ After receiving the response from Manus, compare with the existing configuration
    - MaxPixels
    - MustBeDivisibleBy
 
-### Step 3: Report Changes
+### 报告差异
 
 Present the changes in a clear format:
 
@@ -83,13 +58,9 @@ Present the changes in a clear format:
 - LastUpdated: [日期]
 ```
 
-### Step 4: Apply Changes (with user confirmation)
+### 按确认的差异修改
 
-Only after user confirms:
-1. Update the configuration in `ImageGenModelConfigs.cs`
-2. Update the `LastUpdated` field to today's date
-3. Update the `OfficialDocUrl` if provided
-4. Run the unit test to verify: `dotnet test --filter "PrintAllAdapterSizeConfigs"`
+仅在用户已确认变更范围时更新目标条目、`LastUpdated` 与已核实的 `OfficialDocUrl`。保留其他模型配置和匹配优先级，按下方验证要求复核。
 
 ## Configuration File Location
 
@@ -133,11 +104,11 @@ After applying changes, run:
 
 ```bash
 cd prd-api && dotnet test tests/PrdAgent.Tests/PrdAgent.Tests.csproj \
-  --filter "FullyQualifiedName~PrintAllAdapterSizeConfigs" \
+  --filter "FullyQualifiedName=PrdAgent.Tests.ImageGenAdapterConfigTests.PrintAllAdapterSizeConfigs&Category!=Integration&Category!=Manual" \
   --logger "console;verbosity=detailed"
 ```
 
-This will print all configurations for manual verification against official documentation.
+Verify the selected test ran and compare the size and ratio values against current official documentation. Report only relevant discrepancies, without private configuration or credentials.
 
 ## Notes
 

@@ -579,6 +579,9 @@ builder.Services.AddScoped<PrdAgent.Api.Services.AutoLinkProcessor>();
 builder.Services.AddScoped<PrdAgent.Api.Services.EntryContentWriteService>();
 // 接入台（MCP）：用量闸门 + 调用记录
 builder.Services.AddScoped<PrdAgent.Api.Services.Mcp.McpUsageService>();
+builder.Services.AddScoped(sp => new PrdAgent.Api.Services.Mcp.McpPairingService(
+    sp.GetRequiredService<StackExchange.Redis.ConnectionMultiplexer>().GetDatabase(),
+    sp.GetRequiredService<IAgentApiKeyService>()));
 builder.Services.AddScoped<PrdAgent.Api.Services.Mcp.ILiteraryMcpModelSelectionService,
     PrdAgent.Api.Services.Mcp.LiteraryMcpModelSelectionService>();
 // 网关回环续跳的自证令牌：每进程一份，随进程生灭，不落库
@@ -608,7 +611,7 @@ builder.Services.AddHttpClient("ProductAnnouncements")
         sp.GetRequiredService<PrdAgent.Infrastructure.Services.ISafeOutboundHttpHandlerFactory>().CreateHandler());
 builder.Services.AddScoped<PrdAgent.Api.Services.ProductAgent.ProductAnnouncementSyncService>();
 builder.Services.AddHostedService<PrdAgent.Api.Services.ProductAgent.ProductAnnouncementSyncWorker>();
-// 应用调用者同步：启动时增量注册代码中的 AppCaller（含 pa-agent.chat::chat），并自动回填 chat 模型组
+// 应用调用者同步：启动时增量注册代码中的 AppCaller，并自动回填 chat 模型组
 // 管理后台「初始化应用」仍可全量对齐；二者互补，新 Agent 无需人工点初始化
 builder.Services.AddHostedService<PrdAgent.Api.Services.AppCallerRegistrySyncService>();
 

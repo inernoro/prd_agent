@@ -43,7 +43,7 @@ import { isPreviewInstance } from './preview-instance.js';
 import { isSelfCheckEndpoint, SELF_PROJECT_ID } from './self-monitoring-bootstrap.js';
 import http from 'node:http';
 import path from 'node:path';
-import { writeUptimeHistory } from './uptime-history-write.js';
+import { historyFileMatches, writeUptimeHistory } from './uptime-history-write.js';
 import type { BranchEntry, MonitorObservation, Project, ReleaseRun, ReleaseTarget, UptimeCustomMonitor } from '../types.js';
 import { normalizeReleaseEnvironment, type ReleaseEnvironment } from './release-environment.js';
 import {
@@ -1268,13 +1268,46 @@ function restoreSamples(input: UptimeSample[], maxSamples: number): UptimeSample
   return samples;
 }
 
-// 同步构造和主控启动共用一个 v1 解码器。每次只整理一个目标，保留最近 20 条交换证据。
-function* historyRecords(text: string, maxSamples: number): Generator<[string, UptimeTargetRecord]> {
-  const parsed = JSON.parse(text) as UptimeStoreFile;
+// 当前 v1 写入器将目标紧凑地放在数组里。逗号只作为候选切点，完整的 JSON
+// 数组能独立解码才算切分成功。嵌套成员也可能以 id 开头，此时扩大范围再试。
+// 失败后至少把本段跨度翻倍，避免在大量嵌套对象或损坏文件上反复扫描相同前缀。
+const HISTORY_BATCH_BYTES = 128 * 1024;
+function* historyTargets(input: string | Buffer): Generator<UptimeTargetRecord> {
+  if (Buffer.isBuffer(input) && input.length > HISTORY_BATCH_BYTES && input.toString('utf8', input.length - 2) === ']}') {
+    const header = /^\{"version":1,"savedAt":(?:0|[1-9]\d{0,15}),"targets":\[/.exec(input.toString('utf8', 0, 64));
+    if (header) {
+      const end = input.length - 2;
+      let start = header[0].length;
+      let span = HISTORY_BATCH_BYTES;
+      while (start < end) {
+        const next = input.indexOf('},{"id":', start + span);
+        const until = next < 0 ? end : next + 1;
+        let batch: UptimeTargetRecord[];
+        try {
+          batch = JSON.parse('[' + input.toString('utf8', start, until) + ']');
+        } catch (error) {
+          if (next < 0 || !(error instanceof SyntaxError)) throw error;
+          span = (until - start) * 2;
+          continue;
+        }
+        yield* batch;
+        start = until + 1;
+        span = HISTORY_BATCH_BYTES;
+      }
+      return;
+    }
+  }
+  // 旧版、不同键序、带额外字段及小文件仍一次完整解码。
+  const parsed = JSON.parse(typeof input === 'string' ? input : input.toString('utf8')) as UptimeStoreFile;
   if (!Array.isArray(parsed?.targets) || (parsed.version !== undefined && parsed.version !== 1)) {
     throw new Error('存活历史格式无效');
   }
-  for (const record of parsed.targets) {
+  yield* parsed.targets;
+}
+
+// 只在完整读到末段后才发布全部记录。同步构造和主控预读共用同一投影和保留上限。
+function* historyRecords(input: string | Buffer, maxSamples: number): Generator<[string, UptimeTargetRecord]> {
+  for (const record of historyTargets(input)) {
     if (!record || typeof record.id !== 'string') continue;
     record.samples = restoreSamples(record.samples, maxSamples);
     if (record.lastSample) record.lastSample = publicUptimeSample(record.lastSample);
@@ -1295,6 +1328,46 @@ function historyReadFailure(err: unknown): HistoryRestore {
   return { error: new Error(`存活历史读取失败（${err instanceof Error ? err.name : '未知错误'}），保留原文件，本次运行仅在内存记录`) };
 }
 
+/** 只做一次只读预取。Mongo 重试、目录或文件换代时，仍按最终配置正常恢复。 */
+export class UptimeHistoryPrefetch {
+  private pending?: Promise<{
+    config: UptimeMonitorConfig; file: fs.BigIntStats; prepared: PreparedHistory;
+    started: number; ended: number;
+  } | undefined>;
+  private cancelled = false;
+
+  start(repoRoot: string, env: unknown): void {
+    if (this.cancelled || this.pending || !env || typeof env !== 'object') return;
+    // 与 migrateCustomEnv 的嵌套判定一致。旧的扁平形态等正式迁移后再读。
+    if (Object.values(env).some(value => !value || typeof value !== 'object')) return;
+    const global = (env as Record<string, Record<string, unknown>>)._global;
+    const root = global?.CDS_REPO_ROOT;
+    if (root !== undefined && typeof root !== 'string') return;
+    this.pending = (async () => {
+      const config = uptimeConfigFromEnv(repoRoot, root);
+      const started = performance.now();
+      const file = await fs.promises.lstat(config.storePath, { bigint: true });
+      // 限制和 Mongo 大集合同时驻留的文件大小。大文件走正常恢复，保留上限不变。
+      if (!file.isFile() || file.size > 96 * 1024 * 1024 || this.cancelled) return;
+      const prepared = await UptimeMonitorService.prepareHistory(config, true);
+      return { config, file, prepared, started, ended: performance.now() };
+    })().catch(() => undefined);
+  }
+
+  cancel(): void {
+    this.cancelled = true;
+  }
+
+  async take(config: UptimeMonitorConfig) {
+    const pending = this.pending;
+    this.pending = undefined;
+    const result = await pending;
+    if (!result || this.cancelled || result.config.storePath !== config.storePath
+      || result.config.maxSamples !== config.maxSamples || !await historyFileMatches(config.storePath, result.file)) return;
+    return result;
+  }
+}
+
 export class UptimeMonitorService {
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly records: Map<string, UptimeTargetRecord>;
@@ -1312,27 +1385,43 @@ export class UptimeMonitorService {
   private persistDirty = false;
   private persistTask: Promise<void> | null = null;
   private persistError: Error | null = null;
+  // 写链保证 persist() 请求按序落盘。尚未请求保存的变更（如中途抛错的探测）也要单独跟踪。
+  private unscheduledChanges = true;
+  private savedHistory?: fs.BigIntStats;
   private stopping = false;
   private activeProbes = new Set<Promise<unknown>>();
 
-  /** 仅主控在核对本地运行态时预读。JSON.parse 仍是一次同步操作，随后按目标让出事件循环。 */
-  static async prepareHistory({ storePath, maxSamples }: UptimeMonitorConfig): Promise<PreparedHistory> {
+  /** 仅主控在核对本地运行态时预读。每批同步解析，按目标让出事件循环。 */
+  static async prepareHistory({ storePath, maxSamples }: UptimeMonitorConfig, speculative = false): Promise<PreparedHistory> {
     let restored: HistoryRestore | undefined;
     try {
       const records = new Map<string, UptimeTargetRecord>();
       if (storePath) {
-        const text = await fs.promises.readFile(storePath, 'utf8');
-        let tick = performance.now();
-        for (const [id, record] of historyRecords(text, maxSamples)) {
-          records.set(id, record);
-          if (performance.now() - tick >= 8) {
-            await yieldToLoop();
-            tick = performance.now();
+        const bytes = await fs.promises.readFile(storePath);
+        const restore = async (input: Buffer | string) => {
+          let tick = performance.now();
+          for (const [id, record] of historyRecords(input, maxSamples)) {
+            records.set(id, record);
+            if (performance.now() - tick >= 8) {
+              await yieldToLoop();
+              tick = performance.now();
+            }
           }
+        };
+        try {
+          await restore(bytes);
+        } catch (error) {
+          // 前缀和结尾相同的扩展 v1 仍可能在 targets 后追加数组。清掉已读前缀，
+          // 由完整 JSON 决定最终键值。真正损坏的文件仍走只读保护。
+          if (!(error instanceof SyntaxError) || bytes.length <= HISTORY_BATCH_BYTES) throw error;
+          records.clear();
+          await restore(bytes.toString('utf8'));
         }
       }
       restored = { records };
     } catch (err) {
+      // 预取失败不抢先决定只读或空历史，最终配置就绪后重读再决定。
+      if (speculative) throw err;
       restored = historyReadFailure(err);
     }
     // 只转移一次所有权，防止不同实例共享可变样本或错用别的目录、保留上限。
@@ -1430,7 +1519,10 @@ export class UptimeMonitorService {
       this.timer = null;
     }
     await Promise.allSettled([...this.activeProbes]);
-    this.persist();
+    // 同一轮探测已经等待过落盘。先排空在途写，避免在交接的 3 秒内再次复制全部历史。
+    if (this.persistTask) await this.persistTask;
+    if (this.unscheduledChanges || this.persistDirty || !this.savedHistory
+      || !await historyFileMatches(this.deps.config.storePath, this.savedHistory)) this.persist();
     await this.flush();
   }
 
@@ -1549,6 +1641,7 @@ export class UptimeMonitorService {
       const liveIds = new Set(targets.map((t) => t.id));
 
       // 分支删除 / profile 移除后清掉台账，防止 records 无限增长。
+      this.unscheduledChanges = true;
       for (const id of [...this.records.keys()]) {
         if (!liveIds.has(id)) this.records.delete(id);
       }
@@ -1814,6 +1907,7 @@ export class UptimeMonitorService {
   ): Omit<UptimeSample, 't'> {
     const record = this.records.get(target.id);
     if (!record || target.source !== 'branch') return outcome;
+    this.unscheduledChanges = true;
     if (!userView) {
       // 本轮没有用户视角（关掉了 / 没地址）：清掉旧结论，别让上一轮的红一直挂着。
       if (record.userView && !target.userViewUrl) record.userView = undefined;
@@ -1834,6 +1928,7 @@ export class UptimeMonitorService {
 
   /** 把目标定义上会变的展示字段同步进台账（改名、改地址、改间隔都要立刻反映）。 */
   private syncRecordIdentity(record: UptimeTargetRecord, target: ProbeTarget): void {
+    this.unscheduledChanges = true;
     record.collectionTargetId = target.collectionTargetId;
     record.collectionMembers = target.collectionMembers;
     record.collectionEnvironment = target.collectionEnvironment;
@@ -2026,6 +2121,7 @@ export class UptimeMonitorService {
   ): void {
     const record = this.records.get(target.id);
     if (!record) return;
+    this.unscheduledChanges = true;
     const sanitized = publicUptimeSample(rawSample);
     const sample = options.allowDegrade ? this.maybeDegrade(target, record, sanitized) : sanitized;
     // Detailed receipts are retained only for the latest twenty attempts; charts keep their existing window.
@@ -2522,6 +2618,7 @@ export class UptimeMonitorService {
 
   private persist(): void {
     if (!this.deps.config.storePath || this.restoreError) return;
+    this.unscheduledChanges = false;
     this.persistDirty = true;
     this.beginPersist();
   }
@@ -2533,7 +2630,7 @@ export class UptimeMonitorService {
     this.persistTask = Promise.resolve().then(async () => {
       while (this.persistDirty) {
         this.persistDirty = false;
-        await writeUptimeHistory(this.deps.config.storePath, this.now(), [...this.records.values()]);
+        this.savedHistory = await writeUptimeHistory(this.deps.config.storePath, this.now(), [...this.records.values()]);
       }
     }).catch(err => {
       this.persistDirty = true;

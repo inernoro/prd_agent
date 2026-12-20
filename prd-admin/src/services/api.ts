@@ -297,6 +297,7 @@ export const api = {
   // ============ Dashboard 仪表盘 ============
   dashboard: {
     notifications: {
+      claimToast: () => '/api/dashboard/notifications/claim-toast',
       handleBatch: () => '/api/dashboard/notifications/handle-batch',
       list: () => '/api/dashboard/notifications',
       handle: (id: string) => `/api/dashboard/notifications/${id}/handle`,
@@ -659,7 +660,6 @@ export const api = {
     },
     automation: {
       console: () => '/api/defect-agent/agent/automation-console',
-      ensureAuthorization: () => '/api/defect-agent/agent/authorization/ensure',
       runs: () => '/api/defect-agent/agent/runs',
       next: () => '/api/defect-agent/agent/next',
     },

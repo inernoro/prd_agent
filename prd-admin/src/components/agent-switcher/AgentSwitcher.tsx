@@ -25,7 +25,6 @@ import {
   type LauncherItem,
   type LauncherGroup,
 } from '@/lib/launcherCatalog';
-import { isPaSecretaryIcon, renderPaSecretaryIconNode } from '@/lib/paSecretaryIconRegistry';
 import { Surface } from '@/components/design/Surface';
 
 interface Section {
@@ -99,7 +98,6 @@ export function filterAndSortLauncherItems(
 }
 
 function getIcon(name: string, size = 18) {
-  if (isPaSecretaryIcon(name)) return renderPaSecretaryIconNode(size);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const Icon = (LucideIcons as any)[name] ?? LucideIcons.Circle;
   return <Icon size={size} />;

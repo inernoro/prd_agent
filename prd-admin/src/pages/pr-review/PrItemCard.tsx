@@ -9,7 +9,9 @@ import {
   AlertTriangle,
   FileText,
   History,
+  ChevronDown,
 } from 'lucide-react';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { usePrReviewStore } from './usePrReviewStore';
 import { AlignmentPanel } from './AlignmentPanel';
@@ -51,6 +53,7 @@ function formatDateTime(iso?: string | null) {
  * - 笔记失焦自动保存（乐观更新）
  */
 export function PrItemCard({ item }: Props) {
+  const isMobile = useIsMobile();
   const [expanded, setExpanded] = useState(false);
   const [noteDraft, setNoteDraft] = useState(item.note ?? '');
   const [rawOpen, setRawOpen] = useState(false);
@@ -80,9 +83,39 @@ export function PrItemCard({ item }: Props) {
 
   return (
     <div
-      className={`rounded-xl border ${hasError ? 'border-red-500/30 bg-red-500/5' : 'border-token-subtle bg-token-nested'} transition overflow-hidden`}
+      className={isMobile ? "mx-2 min-w-0 border-b border-token-subtle" : `rounded-xl border ${hasError ? 'border-red-500/30 bg-red-500/5' : 'border-token-subtle bg-token-nested'} transition overflow-hidden`}
     >
       {/* Header: 折叠态（点击区域 + 右上角浮动按钮）*/}
+      {isMobile ? (
+        <div className="py-2">
+          <button type="button" onClick={() => setExpanded(v => !v)} aria-expanded={expanded}
+            className="flex w-full flex-col gap-2 pt-2 text-left active:opacity-60 [overflow-wrap:anywhere]">
+            <span className="flex w-full items-center gap-2 text-[13px] text-token-secondary">
+              <span className="min-w-0 flex-1">{item.owner}/{item.repo} <b>#{item.number}</b></span>
+              <span className="inline-flex shrink-0 items-center gap-1 font-medium"
+                style={{ color: snapshot?.state === 'closed' ? 'var(--accent-fg-danger)' : snapshot?.state === 'merged' ? 'var(--accent-fg-violet)' : 'var(--accent-fg-success)' }}>
+                <Icon size={15} />{snapshot ? visual.label : '等待同步'}
+              </span>
+              <ChevronDown size={16} className={expanded ? 'rotate-180' : ''} />
+            </span>
+            <span className={`text-[16px] font-semibold leading-snug text-token-primary ${expanded ? '' : 'line-clamp-2'}`}>
+              {snapshot?.title ?? '尚未拉取到标题'}
+            </span>
+            {hasError && <span className="text-sm text-[color:var(--accent-fg-danger)]">刷新异常，展开查看原因</span>}
+            {snapshot && <span className="flex flex-wrap gap-x-3 gap-y-1 text-[13px] text-token-secondary">
+              {snapshot.authorLogin && <span>{snapshot.authorLogin}</span>}
+              <span>{snapshot.changedFiles} 个文件</span>
+              <span className="tabular-nums"><span className="text-[color:var(--accent-fg-success)]">+{snapshot.additions}</span> −{snapshot.deletions}</span>
+            </span>}
+          </button>
+          <div className="flex items-center justify-between gap-2 text-[13px] text-token-muted">
+            <span>更新 {formatDateTime(item.updatedAt)}</span>
+            <button type="button" className="inline-flex min-h-11 shrink-0 items-center gap-1 text-token-secondary active:opacity-60" onClick={() => setHistoryOpen(true)}>
+              <History size={14} />历史
+            </button>
+          </div>
+        </div>
+      ) : (
       <div className="relative">
         <button
           type="button"
@@ -142,10 +175,11 @@ export function PrItemCard({ item }: Props) {
           历史
         </button>
       </div>
+      )}
 
       {/* Expanded: 详情 + 笔记 */}
       {expanded && (
-        <div className="px-5 pb-5 border-t border-token-subtle">
+        <div className="md:px-5 pb-5 max-md:[overflow-wrap:anywhere] border-t border-token-subtle">
           {/* 元数据网格 */}
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mt-4 text-xs">
             <div>
@@ -178,7 +212,7 @@ export function PrItemCard({ item }: Props) {
           {hasError && (
             <div className="mt-4 rounded-lg bg-red-500/10 p-3 text-xs text-[color:var(--accent-fg-danger)]">
               <div className="font-semibold mb-1">最近刷新错误</div>
-              <div className="text-red-200/80">{item.lastRefreshError}</div>
+              <div className="md:text-red-200/80">{item.lastRefreshError}</div>
             </div>
           )}
 
@@ -197,9 +231,10 @@ export function PrItemCard({ item }: Props) {
               value={noteDraft}
               onChange={(e) => setNoteDraft(e.target.value)}
               onBlur={handleNoteBlur}
+              aria-label="我的笔记"
               placeholder="写下你的审查想法..."
               rows={4}
-              className="w-full px-3 py-2 rounded-lg bg-token-nested border border-token-subtle text-token-primary placeholder-token-muted text-sm focus:border-[var(--border-hover)] focus:outline-none resize-none"
+              className="w-full px-3 py-2 rounded-lg bg-token-nested border border-token-subtle text-token-primary placeholder-token-muted text-base md:text-sm focus:border-[var(--border-hover)] focus:outline-none resize-none"
             />
           </div>
 
@@ -214,7 +249,7 @@ export function PrItemCard({ item }: Props) {
           </div>
 
           {/* 操作 */}
-          <div className="mt-4 flex items-center gap-2">
+          <div className="mt-4 flex items-center gap-2 max-md:grid max-md:grid-cols-2 max-md:[&>*]:min-h-11 max-md:[&>*]:justify-center max-md:[&>*]:px-1">
             <button
               type="button"
               onClick={() => setRawOpen(true)}
@@ -243,7 +278,7 @@ export function PrItemCard({ item }: Props) {
               <ExternalLink size={14} />
               在 GitHub 打开
             </a>
-            <div className="flex-1" />
+            <div className="flex-1 max-md:hidden" />
             <button
               type="button"
               onClick={() => {

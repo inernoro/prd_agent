@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { EmergenceDetail, EmergenceMaterial, EmergenceNode, EmergenceProbe, EmergenceRef, EmergenceRun } from '@/services/contracts/emergence';
 import { locateParagraph } from '@/components/emergence/paragraph';
-import { cracksOf, gathered, goalRefs, growingAt, openPairs, ORIGIN, toSession, treeMarkdown, unusedCount, usageLine, usesAt } from '../model';
-import { BODY, LANE, latestOpen, layoutTree, openingView, pathTo, READABLE, ROW_GAP, wholeView, type Box } from '../treeLayout';
+import { cracksOf, gathered, goalRefs, growingAt, kidsOf, openPairs, ORIGIN, toSession, treeMarkdown, unusedCount, usageLine, usesAt } from '../model';
+import { BODY, branchTurns, deferFraming, LANE, latestOpen, layoutTree, openingView, pathTo, READABLE, readingView, revealPrimary, revealResults, ROW_GAP, tidyOrder, wholeView, type Box } from '../treeLayout';
 import { patternOf } from '../Stars';
 
 const ref = (materialId: string, paragraph: number, quote = `${materialId} 的第 ${paragraph} 段`): EmergenceRef => ({ materialId, paragraph, materialTitle: `材料${materialId}`, quote, hash: `${materialId}${paragraph}` });
@@ -181,6 +181,52 @@ describe('树长大以后谁也不压谁', () => {
     const t = toSession(detail([seed, node('1'), node('11', { parentId: '1' }), node('12', { parentId: '1' }), node('c', { parentIds: ['11', '12'], nodeType: 'combination' })]));
     expect(clash(layoutTree(t, undefined, tall, '11'))).toEqual([]);
   });
+  it('靠边的方向能向两侧展开，相邻两组平分让出的空间，不会把末组一直挤到右边', () => {
+    const tree = toSession(detail([seed, node('a'), node('b'), ...['a', 'b'].flatMap(parentId =>
+      [1, 2, 3].map(i => node(parentId + i, { parentId, runId: parentId })))]));
+    const boxes = layoutTree(tree, undefined, tall, undefined, true);
+    const x = (id: string) => boxes.get(id)!.x;
+    expect(x('a2') - x('a')).toBe(x('b') - x('b2'));
+    expect(x('a1')).toBeLessThan(x('a'));
+    expect(x('a3') + LANE).toBeLessThan(x('b1'));
+    expect(clash(boxes)).toEqual([]);
+    const single = layoutTree(tree, undefined, tall, 'a');
+    expect(single.get('a2')!.x).toBe(single.get('a')!.x);
+  });
+  it('同方向多轮追问分排，作品架和下次生成的占位卡不重叠，第一排仍能继续下钻', () => {
+    const tree = toSession(detail([seed, node('a'), node('b'),
+      ...[1, 2, 3].map(i => node('old' + i, { parentId: 'a', runId: 'first' })),
+      node('new', { parentId: 'a', runId: 'r' }), node('deep', { parentId: 'old2' })],
+    { works: [work('old1')], run: run({ nodeId: 'a', landed: 1 }) }));
+    const ghost = growingAt(tree)!;
+    const boxes = layoutTree(tree, ghost, tall, 'old2', true);
+    const at = (id: string) => boxes.get(id)!;
+    expect(at('new').y).toBe(at(ghost.id).y);
+    expect(at('new').y).toBeGreaterThan(at('shelf-old1').y + tall('shelf-old1'));
+    expect((at('new').x + at(ghost.id).x) / 2).toBe(at('a').x);
+    expect(at('new').into!.x).toBeLessThan(at('old1').x);
+    expect(at('old2').out!.x).toBeGreaterThan(at(ghost.id).x + LANE);
+    const moved = new Map([['old2', { x: -300, y: 400 }], ['new', { x: 900, y: 850 }]]);
+    expect(branchTurns(boxes, moved, 'old2', 'deep')).toEqual({});
+    expect(branchTurns(boxes, moved, 'a', 'new')).toEqual({});
+    expect(branchTurns(boxes, moved, 'a', ghost.id).into).toEqual(at(ghost.id).into);
+    expect(branchTurns(boxes, new Map(), 'old2', 'deep').out).toEqual(at('old2').out);
+    expect(at('deep').y).toBeGreaterThan(at('new').y + tall('new'));
+    expect(clash(boxes)).toEqual([]);
+  });
+  it('整理只换同级左右顺序，保持父子、作品架和生成顺序，再整理不漂移', () => {
+    const before = layoutTree(s, undefined, tall, undefined, true);
+    const dragged = new Map([['333', { x: -200, y: 800 }], ['1up', { x: -400, y: 100 }]]);
+    const order = tidyOrder([], s.directions, before, dragged);
+    const after = layoutTree(s, undefined, tall, undefined, true, order);
+    expect(after.get('333')!.x).toBeLessThan(after.get('1')!.x);
+    expect(after.get('1up')!.x).toBeLessThan(after.get('1ab')!.x);
+    expect(after.get('1up2')!.y).toBeGreaterThan(after.get('1up')!.y);
+    expect(after.get('shelf-1')!.x - after.get('1')!.x).toBe(before.get('shelf-1')!.x - before.get('1')!.x);
+    expect(kidsOf(s, '1a').map(d => d.id)).toEqual(['1ab', '1up']);
+    expect(tidyOrder(order, s.directions, after, new Map())).toEqual(order);
+    expect(clash(after)).toEqual([]);
+  });
 });
 
 describe('一直往下拆：每一层都是整卡，横着铺在上一级下面', () => {
@@ -223,6 +269,124 @@ describe('一直往下拆：每一层都是整卡，横着铺在上一级下面'
     expect(latestOpen(deep)).toBe(open.slice(0, -1));
     expect(latestOpen(toSession(detail([seed, node('1'), node('2')])))).toBeUndefined();
   });
+  it('首次测量后马上完成追问，旧开场与选中定时器不能抢回视野', () => {
+    vi.useFakeTimers();
+    try {
+      const epoch = { current: 0 }, camera = vi.fn();
+      deferFraming(epoch, 120, () => camera('opening'));
+      deferFraming(epoch, 60, () => camera('parent'));
+      epoch.current++;
+      camera('result');
+      vi.advanceTimersByTime(150);
+      expect(camera.mock.calls).toEqual([['result']]);
+      deferFraming(epoch, 60, () => camera('next'));
+      vi.advanceTimersByTime(60);
+      expect(camera).toHaveBeenLastCalledWith('next');
+    } finally { vi.useRealTimers(); }
+  });
+  it('追问、继续探索、再追问：每层新卡都在工具栏和底部操作条之间，能平移就不改缩放', () => {
+    const screen = { width: 1040, height: 664, below: 92, over: [{ l: 870, t: 10, r: 1020, b: 138 }] };
+    let view = { x: 40, y: 22, zoom: 1.1 };
+    for (const [parent, count] of [['1', 2], ['1b', 3], ['1bb', 2]] as const) {
+      const row = ['a', 'b', 'c'].slice(0, count).map(k => ({ ...boxes.get(parent + k)!, height: k === 'b' ? 308 : 252 }));
+      const next = revealResults(view, row, screen);
+      expect(next.zoom).toBe(view.zoom);
+      expect(next.y).toBeLessThan(view.y);
+      for (const c of row) {
+        expect(c.x * next.zoom + next.x).toBeGreaterThanOrEqual(14);
+        expect((c.x + c.w) * next.zoom + next.x).toBeLessThanOrEqual(screen.width - 14);
+        expect((c.y - 34) * next.zoom + next.y).toBeGreaterThanOrEqual(146);
+        expect((c.y + c.height) * next.zoom + next.y).toBeLessThanOrEqual(screen.height - screen.below);
+      }
+      expect(revealResults(next, row, screen)).toBe(next);
+      view = next;
+    }
+  });
+  it('同一张卡追问多轮，只跟随本轮孩子并保持返回次序，旧卡仍在原位', () => {
+    const s = toSession(detail([seed, node('1'), node('2'), node('old', { parentId: '1' }),
+      node('past', { parentId: '1', runId: 'prev' }), node('b', { parentId: '1', runId: 'now' }),
+      node('other', { parentId: '2', runId: 'now' }), node('a', { parentId: '1', runId: 'now' })]));
+    expect(kidsOf(s, '1', 'now').map(d => d.id)).toEqual(['b', 'a']);
+    expect(kidsOf(s, '1', 'cancelled')).toEqual([]);
+    expect(kidsOf(s, '1').map(d => d.id)).toEqual(['old', 'past', 'b', 'a']);
+  });
+  it('新卡已经露全就保持原地，只差高度时只向上移刚好够用的距离', () => {
+    const screen = { width: 960, height: 640, below: 92, over: [] };
+    const row = [{ x: 180, y: 1160, w: LANE, height: 264 }, { x: 450, y: 1160, w: LANE, height: 252 }];
+    const visible = { x: 45, y: -970, zoom: 1 };
+    expect(revealResults(visible, row, screen)).toBe(visible);
+    expect(revealResults({ ...visible, y: -800 }, row, screen)).toEqual({ ...visible, y: 640 - 92 - 1160 - 264 - 10 });
+  });
+  it('窄画布只为本轮结果缩小，重复追问时不把左边已有的方向也算进来', () => {
+    const screen = { width: 700, height: 640, below: 92, over: [{ l: 0, t: 8, r: 680, b: 56 }] };
+    const row = [4, 5, 6].map(i => ({ x: i * 270, y: 1900, w: LANE, height: 252 }));
+    const view = { x: 0, y: 0, zoom: 1 };
+    const next = revealResults(view, row, screen);
+    expect(next.zoom).toBeCloseTo((700 - 28) / (3 * LANE + 2 * 22 + 20));
+    expect(next.zoom * BODY).toBeGreaterThanOrEqual(READABLE);
+    expect(row[0].x * next.zoom + next.x).toBeGreaterThan(14);
+    expect((row[2].x + LANE) * next.zoom + next.x).toBeLessThan(700 - 14);
+    expect(revealResults({ ...view, zoom: .55 }, row, screen).zoom).toBe(.55);
+    expect(revealResults(view, [], screen)).toBe(view);
+    const small = revealResults(view, row, { ...screen, width: 480 });
+    expect(small.zoom * BODY).toBeCloseTo(READABLE);
+    expect(row[0].x * small.zoom + small.x).toBeGreaterThan(14);
+    expect((row[0].x + LANE) * small.zoom + small.x).toBeLessThan(480);
+  });
+  it('历史展开详情时先平移整排，窄窗再缩小到刚好容纳三张卡', () => {
+    const row = [0, 1, 2].map(i => ({ x: i * 270, y: 400, w: LANE, height: 278 }));
+    const old = { zoom: .87, x: 155, y: 13 };
+    for (const width of [744, 836, 612]) {
+      const screen = { width, height: 448, below: 92, over: [{ l: 8, r: 350, t: 8, b: 52 }] };
+      const view = revealPrimary(old, row, screen);
+      expect(view.zoom).toBeCloseTo(Math.min(.87, (width - 28) / 808));
+      expect(view.x).toBeGreaterThanOrEqual(14);
+      expect(view.x + 788 * view.zoom).toBeLessThanOrEqual(width - 14);
+      expect(view.y + 678 * view.zoom).toBeLessThanOrEqual(356);
+      expect(revealPrimary(view, row, screen)).toBe(view);
+    }
+  });
+  it('从深层旧图直达主卡时三张都在，直达下级时读下级', () => {
+    const ids = ['1', '2', '3'], screen = { width: 612, height: 448, below: 92, over: [] };
+    const frame = (id: string) => openingView(boxes, size, room(612, 448), id, { ids, screen });
+    for (const id of ids) {
+      const view = frame(id);
+      expect(view.x + boxes.get('1')!.x * view.zoom).toBeGreaterThanOrEqual(14);
+      expect(view.x + (boxes.get('3')!.x + LANE) * view.zoom).toBeLessThanOrEqual(598);
+    }
+    expect(frame(open)).toEqual(openingView(boxes, size, room(612, 448), open));
+  });
+  it('重开三方向时原问题避开工具条，长摘要只缩到刚好能读，短窗优先主卡', () => {
+    const screen = { width: 1092, height: 632, over: [], below: 14, goal: { y: 176, top: 48 } };
+    const view = { zoom: 1, x: 152, y: -155 };
+    for (const y of [413, 545]) {
+      const row = [0, 1, 2].map(i => ({ x: i * 270, y, w: LANE, height: 272 }));
+      const at = revealPrimary(view, row, screen);
+      expect(at.zoom).toBeCloseTo(y === 413 ? 1 : 570 / 651);
+      expect(at.y + 176 * at.zoom).toBeGreaterThanOrEqual(48);
+      expect(at.y + (y + 282) * at.zoom).toBeLessThanOrEqual(618);
+      const short = revealPrimary(view, row, { ...screen, height: 448, below: 92 });
+      expect(short.zoom).toBe(1);
+      expect(short.y + (y + 282) * short.zoom).toBeLessThanOrEqual(356);
+    }
+  });
+  it('上下分栏看七层全图，首排可点，末层在操作条上方', () => {
+    const tall = new Map<string, Box>([['origin', { x: 166, y: 0, w: 430 }]]);
+    for (let i = 0; i < 7; i++) tall.set(String(i), { x: 270, y: 308 + i * 360, w: LANE });
+    const view = wholeView(tall, id => id === 'origin' ? 240 : 292, {
+      width: 836, height: 448, card: { width: 0, height: 40 }, dense: true,
+    });
+    expect(view.y + 308 * view.zoom).toBeGreaterThan(40);
+    expect(view.y + (2468 + 292) * view.zoom).toBeLessThanOrEqual(448 - 87);
+  });
+  it('全图回到选中卡恢复可读比例，手动缩小或已经能读时不改缩放', () => {
+    const overview = { x: 20, y: 114, zoom: .2517 };
+    expect(readingView(overview)).toBe(overview);
+    expect(readingView(overview, .87).zoom).toBe(.87);
+    expect(readingView(overview, .35).zoom * BODY).toBe(READABLE);
+    const near = { ...overview, zoom: .9 };
+    expect(readingView(near, 1)).toBe(near);
+  });
   it('一排卡的行星各不一样，也和上一级不一样', () => {
     for (const id of pathTo(deep, open)) {
       const kids = deep.directions.filter(d => d.parentId === id), up = deep.directions.find(d => d.id === id)!;
@@ -231,6 +395,21 @@ describe('一直往下拆：每一层都是整卡，横着铺在上一级下面'
       expect(marks, `${id} 的下一层不和它一样`).not.toContain(patternOf(deep, up));
     }
     expect(['1', '2', '3'].map(id => patternOf(deep, deep.directions.find(d => d.id === id)!)), '主方向还是原来那颗').toEqual([0, 1, 2]);
+  });
+  it('首屏优先放全三条主方向，只缩到刚好露出两边的外圈，宽屏沿用全图比例', () => {
+    const ids = ['1', '2', '3'], tree = toSession(detail([seed, ...ids.map(id => node(id))]));
+    const first = layoutTree(tree, undefined, size);
+    const frame = (width: number, focus?: string) => openingView(first, size, room(width, 800, false), focus, {
+      ids, screen: { width, height: 800, below: 14, over: [{ l: 8, r: 350, t: 8, b: 40 }] },
+    });
+    const view = frame(744, '1');
+    expect(view.zoom).toBeCloseTo(716 / 808);
+    expect(view.zoom * BODY).toBeGreaterThan(READABLE);
+    expect(frame(1340, '1')).toEqual(wholeView(first, size, room(1340, 800, false)));
+    for (const [width, at] of [[744, view], [600, frame(600)]] as const) {
+      expect(at.x - 10 * at.zoom).toBeCloseTo(14);
+      expect(at.x + (first.get('3')!.x + LANE + 10) * at.zoom).toBeCloseTo(width - 14);
+    }
   });
   it('整棵放得下就看整棵；放不下按原大停在正看的那一条，不缩小', () => {
     const few = toSession(detail([seed, node('1'), node('2'), node('3')]));

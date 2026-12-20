@@ -795,10 +795,7 @@ export interface DefectAutomationRun {
 
 export interface DefectAutomationCopyTemplate {
   domain: string;
-  key: string;
   requiredScope: string;
-  suggestedKeyName: string;
-  expires: string;
   projectId?: string;
   teamId?: string;
   status: string;
@@ -839,18 +836,3 @@ export type GetDefectAutomationConsoleContract = (input?: {
   teamId?: string;
   status?: string;
 }) => Promise<ApiResponse<DefectAutomationConsole>>;
-
-export type EnsureDefectAutomationAuthorizationContract = (input?: {
-  forceNew?: boolean;
-  projectId?: string;
-  teamId?: string;
-  status?: string;
-}) => Promise<ApiResponse<{
-  created: boolean;
-  item: DefectAutomationAuthorization;
-  apiKey?: string | null;
-  copyTemplate?: DefectAutomationCopyTemplate;
-  dailyPlan?: string;
-  warning?: string;
-  connector?: unknown;
-}>>;

@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { EXPERIENCE_TRACE_QUERY, experienceResource, experienceStream,
-  validHttpStatus, type BrowserExperience, type ExperienceRoute, type ListReadFailure } from '../../../src/shared/experience-diagnostics';
+import { EXPERIENCE_PROTOCOLS, EXPERIENCE_TRACE_QUERY, experienceResource, experienceStream,
+  validHttpStatus, type BrowserExperience, type ExperienceRoute, type ListReadFailure,
+  type StreamStart, type StreamInterrupt } from '../../../src/shared/experience-diagnostics';
 import { enqueueExperience, resumeExperience } from './experience-outbox';
 import { apiUrl } from '@/lib/api';
+
+export type { StreamStart, StreamInterrupt };
 
 const STALL_MS = 5_000;
 const TRACE_SETTING = 'cds:performance-trace';
@@ -77,17 +80,25 @@ function report(sample: BrowserExperience): void {
   } catch { /* Do not interrupt the application if observation is unavailable. */ }
 }
 
-function resourceTimings(start: number) {
+export function resourceTimings(start: number) {
   return (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).flatMap(entry => {
     if (entry.startTime < start || entry.responseEnd < entry.startTime) return [];
     let url: URL;
     try { url = new URL(entry.name); } catch { return []; }
     const resource = url.origin === location.origin ? experienceResource(url.pathname) : null;
-    return resource ? [{ resource, startMs: entry.startTime - start, endMs: entry.responseEnd - start,
+    if (!resource) return [];
+    const protocol = EXPERIENCE_PROTOCOLS.find(p => entry.nextHopProtocol === p);
+    const timed = entry.requestStart > 0 && entry.requestStart >= entry.startTime && entry.requestStart <= entry.responseEnd;
+    const segment = (a: number, b: number) => timed && a > 0 && b >= a && b <= entry.requestStart;
+    return [{ resource, startMs: entry.startTime - start, endMs: entry.responseEnd - start,
+      ...(protocol && { protocol }),
+      ...(timed && { beforeRequestMs: entry.requestStart - entry.startTime }),
+      ...(segment(entry.domainLookupStart, entry.domainLookupEnd) && { dnsMs: entry.domainLookupEnd - entry.domainLookupStart }),
+      ...(segment(entry.connectStart, entry.connectEnd) && { connectMs: entry.connectEnd - entry.connectStart }),
       firstByteMs: entry.responseStart > 0 ? entry.responseStart - entry.startTime : null,
       appMs: entry.serverTiming?.find(item => item.name === 'app')?.duration ?? null,
       ...(validHttpStatus(entry.responseStatus) ? { httpStatus: entry.responseStatus } : {}),
-      bytes: entry.decodedBodySize }] : [];
+      bytes: entry.decodedBodySize }];
   }).sort((a, b) => b.endMs - a.endMs).slice(0, 8);
 }
 
@@ -200,7 +211,7 @@ function reportPage(route: ExperienceRoute, mark: PageMark, phase: PagePhase, ob
     resources: phase === 'start' ? [] : resourceTimings(observedTask === undefined ? mark.start : Math.max(mark.start, now - 10_000)) });
 }
 
-export function observeExperienceStream(path: string) {
+export function observeExperienceStream(path: string, startReason: StreamStart = 'initial') {
   const url = new URL(path, location.origin);
   const stream = url.origin === location.origin ? experienceStream(url.pathname) : null;
   const enabled = stream !== null && (tracingEnabled() || Boolean(evidenceBuild()));
@@ -208,11 +219,14 @@ export function observeExperienceStream(path: string) {
   const trace = enabled && view ? randomId() : undefined;
   if (trace) url.searchParams.set(EXPERIENCE_TRACE_QUERY, trace);
   const started = performance.now();
+  const startedHidden = Boolean(trace && document.visibilityState === 'hidden');
   let openedMs: number | null = null;
   let done = false;
-  const reportStream = (phase: 'frame' | 'waiting' | 'error', firstFrameMs: number | null, parseMs: number | null, chars: number | null) => {
+  const reportStream = (phase: 'frame' | 'waiting' | 'error', firstFrameMs: number | null, parseMs: number | null,
+    chars: number | null, interrupt?: StreamInterrupt) => {
     if (stream && trace && view && document.visibilityState === 'visible') {
-      report({ kind: 'stream', stream, trace, view, phase, openedMs, firstFrameMs, parseMs, chars, browserAt: Date.now() });
+      report({ kind: 'stream', stream, trace, view, phase, startReason, startedHidden, ...(interrupt && { interrupt }),
+        openedMs, firstFrameMs, parseMs, chars, browserAt: Date.now() });
     }
   };
   const watch = trace ? window.setTimeout(() => reportStream('waiting', null, null, null), STALL_MS) : undefined;
@@ -232,8 +246,8 @@ export function observeExperienceStream(path: string) {
         reportStream('frame', readAt - started, performance.now() - readAt, typeof body === 'string' ? body.length : null);
       }
     },
-    error() {
-      if (!done) reportStream('error', null, null, null);
+    error(interrupt: StreamInterrupt = 'transport') {
+      if (!done) reportStream('error', null, null, null, interrupt);
       stop();
     },
     stop,

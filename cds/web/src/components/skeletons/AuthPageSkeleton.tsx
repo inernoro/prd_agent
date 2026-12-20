@@ -3,7 +3,6 @@ import { useEffect, useState, type ReactNode } from 'react';
 
 import { Moon, Sun } from 'lucide-react';
 import ShapeGrid from '@/components/effects/ShapeGrid';
-import { ShinyText } from '@/components/effects/ShinyText';
 import { CdsGem } from '@/components/brand/CdsGem';
 import { useTheme } from '@/lib/theme';
 
@@ -149,14 +148,7 @@ export function AuthPageFrame({ children }: { children: ReactNode }): JSX.Elemen
           <p className="cds-auth-cmd">$ git push origin your-branch</p>
           <h1 className="cds-auth-display">
             <span>Push a branch.</span>
-            <ShinyText
-              text="Watch it come alive."
-              speed={3.4}
-              spread={112}
-              color={theme === 'dark' ? 'rgba(226,226,235,0.58)' : 'rgba(92,64,38,0.55)'}
-              shineColor={theme === 'dark' ? 'rgba(255,247,238,0.98)' : 'rgba(45,28,12,0.98)'}
-              className="block"
-            />
+            <span className="cds-auth-shine">Watch it come alive.</span>
           </h1>
           <p className="cds-auth-story">
             构建、容器、日志、预览域名——大约两分钟，你推送的分支就是一套活的在线环境。登录，领取它。

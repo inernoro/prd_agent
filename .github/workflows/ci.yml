@@ -43,6 +43,7 @@ jobs:
       server: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.server == 'true' }}
       admin: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.admin == 'true' }}
       cds: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.cds == 'true' }}
+      cds_framework: ${{ steps.filter.outputs.cds_framework }}
       docs: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.docs == 'true' }}
       release_scripts: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.release_scripts == 'true' }}
       playwright_checks: ${{ steps.baseline.outputs.full == 'true' || steps.filter.outputs.playwright_checks == 'true' }}
@@ -136,6 +137,12 @@ jobs:
               - 'scripts/fixtures/generated-html-normalization-v1.json'
               - 'scripts/fixtures/opendesign-task-v1.json'
               - 'scripts/fixtures/opendesign-task-v1-direction.json'
+            cds_framework:
+              - 'cds/web/src/pages/design-workspace/*Framework*.tsx'
+              - 'cds/web/src/pages/design-workspace/design-framework*.css'
+              - 'cds/web/src/pages/DesignWorkspacePage.tsx'
+              - 'cds/src/shared/design-workspace.ts'
+              - 'cds/tests/web/design-v2-workspace.test.ts'
             cds:
               - 'cds/**'
               - 'cds-instances.json'
@@ -291,6 +298,7 @@ jobs:
               - '.claude/skills/create-visual-test-to-kb/scripts/design-acceptance.mjs'
               - '.claude/skills/create-visual-test-to-kb/scripts/design_acceptance_bridge.py'
               - '.claude/skills/create-visual-test-to-kb/scripts/verify-open.mjs'
+              - '.claude/skills/create-visual-test-to-kb/scripts/report-view.mjs'
               # 设计复刻工具里被守卫盯着的判据函数（样例数据键、档位导出与比对）
               - '.claude/skills/design-replication/scripts/fixtures.mjs'
               - '.claude/skills/design-replication/scripts/spec-export.mjs'
@@ -336,6 +344,7 @@ jobs:
               - 'scripts/sync-acceptance-rule-snapshots.py'
               - '.claude/skills/create-visual-test-to-kb/scripts/archive_report.py'
               - '.claude/skills/create-visual-test-to-kb/scripts/prepare_video.py'
+              - '.claude/skills/create-visual-test-to-kb/scripts/prepare_walkthrough.py'
               - '.claude/skills/create-visual-test-to-kb/scripts/design-acceptance.mjs'
               - '.claude/skills/create-visual-test-to-kb/scripts/design_acceptance_bridge.py'
               - '.claude/skills/create-visual-test-to-kb/scripts/test_archive_report_verdict_contract.py'
@@ -1105,6 +1114,23 @@ jobs:
             tests/routes/acceptance-task-reports.test.ts tests/services/acceptance-design-task.test.ts \
             tests/web/acceptance-check-item-words.test.ts \
             tests/services/build-scope-ci-parity.test.ts tests/services/open-design-runtime-supply-chain.test.ts
+      - name: Check framework adoption in desktop and mobile Chrome
+        if: needs.changes.outputs.cds_framework == 'true'
+        env:
+          CDS_FRAMEWORK_EVIDENCE_DIR: ${{ runner.temp }}/framework-adoption
+        run: |
+          if [[ -z "$(fc-list :lang=zh)" ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          fi
+          pnpm exec vitest run tests/web/design-v2-workspace.test.ts -t '已发布框架待采用时|框架采用页'
+      - name: Keep framework adoption screenshots
+        if: always() && needs.changes.outputs.cds_framework == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cds-framework-adoption
+          path: ${{ runner.temp }}/framework-adoption/framework-v2-*.png
+          retention-days: 7
 
   cds-build:
     name: CDS Build & Test

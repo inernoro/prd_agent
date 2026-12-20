@@ -1,12 +1,12 @@
 import { designContinuation, assignedFeedback } from '../shared/design-continuation.js';
-import { appendRecord, attachRecordTraces, deploymentItems, milestones, prepareRecord, proofRows, readTopics, type RecordIndex } from './design-record.js';
+import { appendRecord, attachRecordTraces, deploymentItems, milestones, prepareCoedit, prepareRecord, proofRows, readTopics, type RecordIndex } from './design-record.js';
 import { pendingMilestone, recordStage, type RecordFact } from '../shared/design-record.js';
 import { designHandoffCaseLimit, designHandoffFailureMessages, designHandoffPolicy, designHandoffRetryDelays, designHandoffQuestionExpectation, type DesignHandoffCase, type DesignHandoffCaseResult, type DesignHandoffReceipt, type DesignHandoffState } from '../shared/design-handoff.js';
 import type { DesignHandoffExecutor } from './design-handoff-browser.js';
 import { randomUUID } from 'node:crypto';
 import type { AcceptanceCase, AcceptanceTask } from '../acceptance-types.js';
 import { AcceptanceError, type AcceptanceTaskService } from './acceptance-tasks.js';
-import { designActiveQuestionWays, designQuestionArtifactPrefix, designQuestionCases, designQuestionPlanEnabled, designQuestionWays, type DesignQuestion } from '../shared/design-questions.js';
+import { matchesDesignTask, designActiveQuestionWays, designQuestionArtifactPrefix, designQuestionCases, designQuestionPlanEnabled, designQuestionWays, type DesignQuestion } from '../shared/design-questions.js';
 import { designComparisonCases, designProgramAnswer, designSmokeAssertions, reviewOfProgramImage, verifiedDesignProgramRow } from './design-question-evidence.js';
 import type {
   DesignCell, DesignComment, DesignEntry, DesignFramework, DesignFrameworkCheck, DesignMaterial, DesignReviewer, DesignReviewNotice, DesignRun, DesignScreen, DesignSlot, DesignSmokeEnvironment, DesignVersion, DesignWorkspace,
@@ -30,6 +30,7 @@ import { designEvidenceStatus, designKnownIssues, designMethodApplicable, design
   type DesignMethodSetting } from '../shared/design-methods.js';
 import { evaluateDesignAcceptance } from './design-acceptance.js';
 import { checkDesignFramework, type DesignFrameworkProbe } from './design-framework-check.js';
+import { designFrameworkRules } from '../shared/design-framework-rules.js';
 import type { DesignCoverCapture, DesignReferenceCapture, DesignReferenceTarget } from './design-framework-browser.js';
 import type { DesignAcceptanceCapture, DesignCaptureOutcome, ProgramCaptureInput } from './design-acceptance-browser.js';
 import { issueDesignShareHandoff, type DesignShareHandoffConfig } from './design-share-handoff.js';
@@ -40,6 +41,7 @@ import {
 } from './design-package.js';
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
 import { addReviewNotices, DesignReviewIndex, type DesignWorkspaceStore } from './design-review-notices.js';
+import type { DesignLibraryDelta } from './design-library-store.js';
 import type { ProjectRevisionAsset } from './project-revision-store.js';
 import type { DesignBoardService } from './design-board.js';
 import {
@@ -164,7 +166,8 @@ const preparedResult = async (outcome: DesignCaptureOutcome) => {
 };
 type Update = { result: Receipt['result']; changes: Changes };
 type DesignArtifact = { bytes: Buffer; mime: string; file?: DesignDeliveryFile; attachment?: string };
-export type DesignWorkspaceRead = { summary: true } | { designId: string; version?: number; fromVersion?: number; contentOnly?: true };
+export type DesignWorkspaceRead = { summary: true; library?: true; deferAcceptance?: true } | { designId: string; version?: number; fromVersion?: number; contentOnly?: true };
+export type DesignLibraryTimings = Partial<Record<'state' | 'signoffs' | 'installed' | 'activity' | 'boards', number>>;
 type DesignPresentation = Pick<DesignVersion, 'demo' | 'videos' | 'goals' | 'demoData' | 'highlights' | 'highlightsHistory' | 'ways' | 'waysOff'>;
 
 function versionPoints(version: DesignVersion, supplemental?: DesignVersion['highlights']) {
@@ -239,10 +242,12 @@ function visibleRequirements(state: WorkspaceState) {
     !row.scope && scopes.has(row.designKey) ? { ...row, scope: scopes.get(row.designKey) } : row));
 }
 
-function apply(state: WorkspaceState, commit: DesignWorkspaceCommit) {
+function apply(state: WorkspaceState, commit: DesignWorkspaceCommit | DesignLibraryDelta) {
   state.revision = commit.revision;
-  state.requests.set(commit.request.key, commit.request);
-  for (const asset of commit.assets ?? []) state.assets.set(asset.id, commit.revision);
+  if ('request' in commit) {
+    state.requests.set(commit.request.key, commit.request);
+    for (const asset of commit.assets ?? []) state.assets.set(asset.id, commit.revision);
+  }
   if (commit.framework) state.frameworks.set(commit.framework.id, commit.framework);
   if (commit.frameworkRemoved) state.frameworks.delete(commit.frameworkRemoved);
   if (commit.frameworkGovernance) state.frameworkGovernance = structuredClone(commit.frameworkGovernance);
@@ -278,6 +283,8 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit) {
     if (update.record) {
       design.recordAt = update.record.at;
       state.records.set(update.id, appendRecord(state.records.get(update.id), update.record));
+    } else if ('recordAt' in commit && commit.recordAt) {
+      design.recordAt = commit.recordAt;
     }
     if (update.designKey !== undefined) design.designKey = update.designKey;
     if (update.scope) design.scope = update.scope;
@@ -478,13 +485,27 @@ function designRunSummary(run: DesignRun, includeCells: boolean): DesignRun {
     cells: includeCells ? run.cells.map(({ itemId, slot, status }) => ({ itemId, slot, status, actual: '' })) : [] };
 }
 
-function libraryEntry(entry: DesignEntry): DesignEntry {
+/** The picker needs adoption history and examples, but only a sample of the
+ * newest material. Project before structuredClone, not after serialization. */
+function libraryFramework(framework: DesignFramework): DesignFramework {
+  return { ...framework, versions: framework.versions.map((version, index) => {
+    const { version: number, title, sourceCommit, at, by, charter, adoption, material } = version;
+    const identity = { version: number, title, sourceCommit, at, by, charter, adoption };
+    if (index !== framework.versions.length - 1) return { ...identity, material: {} };
+    const tokens = material.tokens;
+    return { ...identity, libraryRuleCount: designFrameworkRules(material.rules ?? '').size,
+      material: tokens ? { tokens: { colors: tokens.colors, type: tokens.type, typography: tokens.typography } } : {} };
+  }) };
+}
+
+function libraryEntry(entry: DesignEntry, cardsOnly = false): DesignEntry {
   const head = entry.versions.at(-1)!;
   const baseline = entry.versions.find(version => version.version === entry.frozen);
   const current = currentDesignRun(entry);
   const reviewVersions: Record<string, number> = Object.fromEntries(entry.versions.flatMap(version =>
     Object.keys(version.resolves).map(comment => [comment, version.version] as const)));
   return { ...entry, versions: [designVersionSummary(implementationVersion(entry, head), true)], runs: current ? [designRunSummary(current, false)] : [],
+    ...(cardsOnly && { feedback: undefined }),
     implementations: undefined, generatedRenders: undefined,
     enabledMethods: entry.enabledMethods?.[head.version] ? { [head.version]: entry.enabledMethods[head.version] } : undefined,
     methodSettings: entry.methodSettings?.[head.version] ? { [head.version]: entry.methodSettings[head.version] } : undefined,
@@ -697,6 +718,8 @@ export class DesignWorkspaceService {
   private readonly reviewIndex = new DesignReviewIndex();
   private readonly latest = new Map<string, WorkspaceState>();
   private readonly coldLoads = new Map<string, Promise<WorkspaceState>>();
+  private readonly libraries = new Map<string, WorkspaceState>();
+  private readonly coldLibraries = new Map<string, Promise<WorkspaceState>>();
   private readonly presentations = new Map<string, Promise<DesignPresentation>>();
   private readonly referenceJobs = new Set<string>();
   private readonly completedReferenceJobs = new Set<string>();
@@ -864,44 +887,56 @@ export class DesignWorkspaceService {
     return receipt;
   }
 
-  private async load(projectId: string): Promise<WorkspaceState> {
-    if (this.latest.has(projectId)) return this.readHistory(projectId);
-    const pending = this.coldLoads.get(projectId);
+  private async load(projectId: string, cardsOnly = false): Promise<WorkspaceState> {
+    // Never promote card data to the authoritative history. A detail scan in
+    // progress must not hold up cards. Once complete, one full cache suffices.
+    const cards = cardsOnly && !!this.store.readLibrary && !this.latest.has(projectId);
+    const loads = cards ? this.coldLibraries : this.coldLoads;
+    if ((cards ? this.libraries : this.latest).has(projectId)) return this.readHistory(projectId, cards);
+    const pending = loads.get(projectId);
     if (pending) {
       await pending;
       // Read from the established revision so this request sees any newer commits.
-      return this.readHistory(projectId);
+      return this.readHistory(projectId, cards && !this.latest.has(projectId));
     }
-    const load = this.readHistory(projectId);
-    this.coldLoads.set(projectId, load);
+    const load = this.readHistory(projectId, cards);
+    loads.set(projectId, load);
     try {
       return await load;
     } finally {
-      this.coldLoads.delete(projectId);
+      loads.delete(projectId);
     }
   }
 
-  private async readHistory(projectId: string): Promise<WorkspaceState> {
-    const base = this.latest.get(projectId);
-    const stream = !base && this.store.forEachRevision;
-    const commits = stream ? [] : await this.store.read(projectId, base?.revision ?? 0);
-    if (base && !commits.length) return base;
-    const state: WorkspaceState = { revision: base?.revision ?? 0, requests: new Map(base?.requests),
+  private async readHistory(projectId: string, cards: boolean): Promise<WorkspaceState> {
+    const cache = cards ? this.libraries : this.latest;
+    const base = cache.get(projectId);
+    const after = base?.revision ?? 0;
+    const draft = (): WorkspaceState => ({ revision: after, requests: new Map(base?.requests),
       acceptanceActors: new Map(base?.acceptanceActors),
       recordLinkVersions: new Map(base?.recordLinkVersions),
       records: new Map(base?.records), designs: new Map(base?.designs), frameworks: new Map(base?.frameworks),
       frameworkGovernance: base?.frameworkGovernance ? structuredClone(base.frameworkGovernance) : undefined,
       assets: new Map(base?.assets), reviewNotices: new Map(base?.reviewNotices),
-      requirements: new Map(base?.requirements), systems: new Map(base?.systems), viewers: new Map(base?.viewers), controls: new Map(base?.controls), deliveryFiles: new Map(base?.deliveryFiles) };
-    const visit = (commit: DesignWorkspaceCommit) => {
-      if (commit.projectId !== projectId || commit.revision !== state.revision + 1) throw new Error('Design revision history is inconsistent');
-      apply(state, commit);
+      requirements: new Map(base?.requirements), systems: new Map(base?.systems), viewers: new Map(base?.viewers), controls: new Map(base?.controls), deliveryFiles: new Map(base?.deliveryFiles) });
+    let next: WorkspaceState | undefined;
+    const visit = (commit: DesignWorkspaceCommit | DesignLibraryDelta) => {
+      if (commit.projectId !== projectId || commit.revision !== (next?.revision ?? after) + 1
+        || (!cards && !('request' in commit))) throw new Error('Design revision history is inconsistent');
+      apply(next ??= draft(), commit);
     };
-    if (stream) await stream.call(this.store, projectId, 0, undefined, visit);
-    else for (const commit of commits) visit(commit);
-    const cached = this.latest.get(projectId);
+    if (cards) await this.store.readLibrary!(projectId, after, visit);
+    else if (!base && this.store.forEachRevision) await this.store.forEachRevision(projectId, after, undefined, visit);
+    else for (const commit of await this.store.read(projectId, after)) visit(commit);
+    const state = next ?? base ?? draft();
+    if (cards) {
+      const full = this.latest.get(projectId);
+      if (full) return full.revision >= state.revision ? full : state;
+    }
+    const cached = cache.get(projectId);
     if (cached && cached.revision > state.revision) return cached;
-    this.latest.set(projectId, state);
+    cache.set(projectId, state);
+    if (!cards) this.libraries.delete(projectId);
     return state;
   }
 
@@ -1009,9 +1044,17 @@ export class DesignWorkspaceService {
     };
   }
 
-  async workspace(projectId: string, actor: DesignActor, projection?: DesignWorkspaceRead): Promise<DesignWorkspace> {
+  async workspace(projectId: string, actor: DesignActor, projection?: DesignWorkspaceRead,
+    timing?: DesignLibraryTimings): Promise<DesignWorkspace> {
     requireProjectRead(actor);
-    const state = await this.feedbackState(projectId);
+    const measure = async <T>(name: keyof DesignLibraryTimings, read: () => Promise<T>) => {
+      if (!timing) return read();
+      const start = performance.now();
+      try { return await read(); }
+      finally { timing[name] = Math.max(0, Math.round(performance.now() - start)); }
+    };
+    const cardsOnly = !!(projection && 'summary' in projection && projection.library);
+    const state = await measure('state', () => this.feedbackState(projectId, cardsOnly));
     const detail = projection && 'designId' in projection ? projection : undefined;
     // 仅在已授权的成员读视图追加示例。真实同名稿件优先，示例不进入存储、封面队列或写入流程。
     const candidate = actor.kind === 'human' && projection ? this.deps.readOnlyExample?.(projectId) : undefined;
@@ -1032,11 +1075,22 @@ export class DesignWorkspaceService {
     }
     const lookup = this.deploymentLookup(projectId);
     const recordTopics = detail ? readTopics(state.records.get(detail.designId)) : undefined;
-    const [signoffs, installed, activity, recordDeployment] = await Promise.all([this.currentSignoffs(projectId, entries, lookup),
-      lookup('installed'), this.recentActivity(projectId),
-      detail && this.recordDeployment({ ...entries[0], recordTopics }, state.recordLinkVersions.get(detail.designId), lookup)]);
+    // The library has no acceptance picker. Signed cards still check their live target.
+    // The board projection only depends on the authorized revision above.
+    const deferAcceptance = projection && 'summary' in projection && projection.library && projection.deferAcceptance;
+    const boardService = this.deps.boards;
+    const [signoffs, installed, activity, recordDeployment, boards] = await Promise.all([
+      measure('signoffs', () => this.currentSignoffs(projectId, entries, lookup)),
+      deferAcceptance ? undefined : measure('installed', () => lookup('installed')),
+      measure('activity', () => this.recentActivity(projectId)),
+      detail && this.recordDeployment({ ...entries[0], recordTopics }, state.recordLinkVersions.get(detail.designId), lookup),
+      !detail && boardService ? measure('boards', () => boardService.list(projectId, actor, {
+        summary: Boolean(projection && 'summary' in projection),
+        designs: [...state.designs.values()],
+      })) : undefined,
+    ]);
     const visible = await Promise.all(entries.map(async entry => {
-      if (projection && 'summary' in projection) return libraryEntry(entry);
+      if (projection && 'summary' in projection) return libraryEntry(entry, cardsOnly);
       const expanded = detail ? new Set([
         detail.version === undefined ? entry.versions.at(-1)!.version : versionOf(entry, detail.version).version,
         ...(detail.fromVersion === undefined ? [] : [versionOf(entry, detail.fromVersion).version]),
@@ -1075,18 +1129,13 @@ export class DesignWorkspaceService {
         control: { ...this.controlOf(state, entry.id, activity), mine: state.controls.get(entry.id)?.current?.holder.id === actor.id }, versionGap: designVersionGap(entry.frozen, entry.implementedVersion),
         ...(run === undefined ? {} : { currentSignoffRunId: run?.id ?? null }) };
     }));
-    if (example && !detail) designs.push(libraryEntry({ ...example, recordTopics: undefined }));
+    if (example && !detail) designs.push(libraryEntry({ ...example, recordTopics: undefined }, cardsOnly));
     const templates = this.deps.acceptanceTasks?.listTemplates(projectId) ?? [];
     const judgeTypes = [...new Map(templates.flatMap(template => template.judgeTypes ?? []).map(type => [type.id, type])).values()];
     const ways = [...designQuestionWays, ...templates.flatMap(template => template.designWay
       ? [{ ...template.designWay, questionCount: template.cases.filter(item => item.environments.includes('cds')).length }] : [])];
-    const boards = !detail && this.deps.boards
-      ? await this.deps.boards.list(projectId, actor, {
-          summary: Boolean(projection && 'summary' in projection),
-          designs: [...state.designs.values()],
-        })
-      : undefined;
-    return { projectId, designs, frameworks: structuredClone([...state.frameworks.values()]),
+    const frameworks = [...state.frameworks.values()];
+    return { projectId, designs, frameworks: structuredClone(cardsOnly ? frameworks.map(libraryFramework) : frameworks),
       ...(boards?.length ? { boards } : {}),
       ...(ways.length ? { ways } : {}), ...(judgeTypes.length ? { judgeTypes } : {}),
       ...(coverPending ? { coverPending: true } : {}),
@@ -1109,7 +1158,7 @@ export class DesignWorkspaceService {
     if (!task.designId) return;
     const entry = (await this.load(task.projectId)).designs.get(task.designId);
     const run = entry?.runs.find(row => row.taskId === task.id);
-    if (!entry || !run || run.version !== task.version || run.upgradeId !== task.upgradeId || run.commit !== task.commit) {
+    if (!entry || !run || !matchesDesignTask(task, entry, run)) {
       return missing('未找到关联的设计验收运行');
     }
     if (!writable) return;
@@ -1718,13 +1767,16 @@ export class DesignWorkspaceService {
     return { projectId, items };
   }
 
-  private feedbackMessage(entry: DesignEntry, actor: DesignActor, value: unknown, version: DesignVersion, body: string): DesignFeedbackMessage {
+  private feedbackMessage(entry: DesignEntry, actor: DesignActor, value: unknown, version: DesignVersion, body: string, thread?: DesignFeedback): DesignFeedbackMessage {
     const message = designRecord(value, '回复类型');
     const lead = planningText(message.lead, '一句话', 80);
     const problem = checkFeedbackLanguage(lead, body).problems[0];
     if (problem) invalidDesign(problem);
     const common = ['kind', 'lead'];
     switch (message.kind) {
+      case 'coedit':
+        if (!thread) return invalidDesign('请在原反馈里补充同页改动');
+        return prepareCoedit(entry, version, thread, message, lead);
       case 'answer': {
         designRecord(message, '答复', [...common, 'items']);
         const items = Array.isArray(message.items) ? [...new Set(message.items)] : [];
@@ -1792,8 +1844,8 @@ export class DesignWorkspaceService {
 
   private clockNow() { return (this.deps.now ?? (() => new Date()))().getTime(); }
 
-  private async feedbackState(projectId: string) {
-    let state = await this.load(projectId);
+  private async feedbackState(projectId: string, cardsOnly = false) {
+    let state = await this.load(projectId, cardsOnly);
     const now = this.clockNow();
     const due = [...state.designs.values()].flatMap(entry => (entry.feedback ?? []).flatMap(thread => {
       const clock = feedbackTurnClock(thread, now);
@@ -2101,13 +2153,13 @@ export class DesignWorkspaceService {
           }
           if (thread.stage && input.message === undefined) invalidDesign('请为此交接反馈填写回复类型和一句话');
           const message = input.message === undefined ? undefined : this.feedbackMessage(entry, actor, input.message,
-            revision ?? versionOf(entry, thread.version), body);
+            revision ?? versionOf(entry, thread.version), body, thread);
           if (message?.kind === 'confirm' && thread.stage && actor.id !== (thread.confirmer?.id ?? thread.author.id)) {
             forbidden('请由反馈提出方或指定确认人确认约定');
           }
           feedback.replies = [...thread.replies, { body, revision: revision?.version, author: authorIdentity(actor), at: now,
             ...(message ? { message } : {}) }];
-          if (!thread.stage && actor.id !== thread.author.id) feedback.status = 'responded';
+          if (message?.kind !== 'coedit' && !thread.stage && actor.id !== thread.author.id) feedback.status = 'responded';
         }
       } else {
         designRecord(input, '确认设计反馈', [...common, 'feedbackId', 'body', 'decision']);

@@ -21,6 +21,7 @@ import { AlertTriangle, AudioLines, BellRing, BookOpen, Check, ChevronRight, Clo
 import { describeFailurePresentation } from '@/pages/document-store/recordingVault';
 import type { FailedTranscriptionNotice } from '@/pages/document-store/recordingVault';
 import { onRecordingDuration } from './recordingPlayBridge';
+import { formatRecordingDuration } from '@/pages/document-store/recordingDuration';
 import '@/styles/recording-design-palette.css';
 import {
   describeCompletionSummary,
@@ -69,16 +70,6 @@ function emphasizeCounters(text: string): React.ReactNode {
       ? <strong key={index} style={{ color: 'var(--text-primary)' }}>{part}</strong>
       : <span key={index}>{part}</span>
   ));
-}
-
-/** mm:ss / h:mm:ss —— 设计稿「保存音频」那一行要的时长写法。 */
-function formatClockLabel(sec: number): string {
-  const total = Math.round(sec);
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
 
 export type TranscribeStatusRun = {
@@ -349,7 +340,7 @@ export function TranscribeStatusCard({
    * （处理页那一处刚修过，这张卡是同一个毛病的另一处，Codex 第二十八轮 P2）。
    */
   useEffect(() => { setDurationSec(0); }, [currentEntryId]);
-  const durationLabel = durationSec > 0 ? formatClockLabel(durationSec) : null;
+  const durationLabel = formatRecordingDuration(durationSec) || null;
   // 原文已经在了还在跑 run，那跑的是「补齐理解」那一层，不是从头转录：
   // 再摆一遍「保存音频 → 生成原文 → 补齐理解」等于把两件事说成同一件。
   const audioStageElapsed = describeAudioStageElapsed(activeRun);

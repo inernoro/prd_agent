@@ -179,9 +179,9 @@ export default function ReportAgentPage() {
   const currentTab = tabItems.find((t) => t.key === activeTab) ? activeTab : 'report';
 
   return (
-    <div className="h-full min-h-0 flex flex-col gap-4">
+    <div className="h-full min-h-0 flex flex-col gap-2 md:gap-4">
       <TabBar
-        items={tabItems}
+        items={isMobile ? tabItems.map(({ key, label }) => ({ key, label })) : tabItems}
         activeKey={currentTab}
         onChange={(key) => {
           setActiveTab(key as typeof activeTab);
