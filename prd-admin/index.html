@@ -29,8 +29,9 @@
                   document.hidden || getComputedStyle(button).visibility !== 'visible') return;
               const nav = performance.getEntriesByType('navigation')[0];
               const live = performance.getEntriesByName('https://cds.miduo.org/api/hosted-sso/panel/session?bindingCheck=live');
+              const paint = performance.getEntriesByName('first-contentful-paint', 'paint')[0];
               const times = [nav?.responseStart, nav?.responseEnd, live[0]?.startTime, live[0]?.responseEnd,
-                performance.now(), live.length].map(ms => Math.round(ms || 0));
+                performance.now(), live.length, paint?.startTime].map(ms => Math.round(ms || 0));
               console.info('[MAP preview ms]', JSON.stringify(times));
             });
           }, { once: true });

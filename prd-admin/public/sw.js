@@ -22,6 +22,116 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
+// Only the isolated preview returned by CDS for this experiment. Never infer
+// an issuer from the hostname, a query parameter, or a message from a page.
+if (self.location.origin === 'https://map-login-parallel-codex-prd-agent.miduo.org') {
+  const liveCheck = 'https://cds.miduo.org/api/hosted-sso/panel/session?bindingCheck=live';
+  const navigations = new Map();
+  // A recent widget request is only a scheduling hint. No identity, result,
+  // page or return URL is saved between navigations.
+  let recentClient = '';
+  let recentAt = 0;
+  let pauseUntil = 0;
+  // A slow connection can keep both requests in flight beyond one frame.
+  // Never extend the freshness limit of an already completed response.
+  const pendingLimit = 1500;
+  const responseLimit = 150;
+
+  function isLogin(request) {
+    if (request.destination !== 'document' || self.navigator.connection?.saveData ||
+        request.headers.get('save-data') === 'on' || request.headers.has('purpose') ||
+        request.headers.has('sec-purpose') || request.signal.aborted) return false;
+    const page = new URL(request.url);
+    if (page.origin !== self.location.origin || !/^\/login\/?$/.test(page.pathname) ||
+        page.hash || (page.search && !/^\?returnUrl=[^&]*$/.test(page.search))) return false;
+    const back = page.searchParams.get('returnUrl') || '/';
+    if (!back.startsWith('/') || back.startsWith('//') || /\\|%5c|[\x00-\x1f]/i.test(back)) return false;
+    const dest = new URL(back, page);
+    return dest.origin === page.origin && !/^\/(?:_cds|api)\//.test(dest.pathname);
+  }
+
+  function visibleLogin(client, page) {
+    return client?.type === 'window' && client.frameType === 'top-level' &&
+      client.visibilityState === 'visible' && client.url === page;
+  }
+
+  async function onReopen(request, id, previous, start) {
+    const client = await self.clients.get(previous).catch(() => undefined);
+    // A cold open, cancelled navigation or a slow worker should not speculate.
+    // Don't take ownership of the navigation. Only the browser can send
+    // the original navigation metadata used by the preview proxy.
+    if (!visibleLogin(client, request.url) || request.signal.aborted || recentClient !== previous ||
+        performance.now() - start > 60 || navigations.size || performance.now() < pauseUntil) return;
+    recentClient = '';
+    const controller = new AbortController();
+    const work = { page: request.url, deadline: start + pendingLimit, controller };
+    function discard() {
+      if (navigations.get(id) !== work) return;
+      navigations.delete(id);
+      clearTimeout(work.timer);
+      controller.abort();
+      // If the document didn't claim the check in time, let the widget
+      // handle subsequent visits directly until the connection recovers.
+      pauseUntil = performance.now() + 15000;
+    }
+    navigations.set(id, work);
+    work.timer = setTimeout(discard, work.deadline - performance.now());
+    request.signal.addEventListener('abort', discard, { once: true });
+    work.response = fetch(liveCheck, {
+      mode: 'cors', credentials: 'include', cache: 'no-store', redirect: 'error',
+      referrerPolicy: 'no-referrer', priority: 'high', signal: controller.signal,
+    });
+    await work.response.then(() => {
+      const now = performance.now();
+      work.deadline = Math.min(work.deadline, now + responseLimit);
+      if (navigations.get(id) !== work) return;
+      clearTimeout(work.timer);
+      work.timer = setTimeout(discard, Math.max(0, work.deadline - now));
+    }, discard);
+  }
+
+  self.addEventListener('fetch', event => {
+    const { request } = event;
+    if (request.method !== 'GET') return;
+    if (request.mode === 'navigate') {
+      const id = event.resultingClientId;
+      if (!id || !recentClient || !isLogin(request)) return;
+      const now = performance.now();
+      if (now >= pauseUntil && now - recentAt <= 15000) {
+        event.waitUntil(onReopen(request, id, recentClient, now));
+      }
+      return;
+    }
+    if (!event.clientId || request.url !== liveCheck || request.destination !== '' ||
+        request.mode !== 'cors' || request.credentials !== 'include' || request.redirect !== 'error' ||
+        request.cache !== 'no-store' || request.integrity || request.headers.has('authorization') ||
+        request.headers.has('range') || request.signal.aborted) return;
+    recentClient = event.clientId;
+    recentAt = performance.now();
+    const work = navigations.get(event.clientId);
+    if (!work) return;
+    // Claim once, only by the new document. Re-focus and revocation checks
+    // still go directly to the authority. Never parse or cache a response.
+    navigations.delete(event.clientId);
+    clearTimeout(work.timer);
+    const abort = () => work.controller.abort();
+    request.signal.addEventListener('abort', abort, { once: true });
+    event.respondWith((async () => {
+      const client = await self.clients.get(event.clientId).catch(() => undefined);
+      if (request.signal.aborted) {
+        abort();
+        return Response.error();
+      }
+      if (!visibleLogin(client, work.page) || performance.now() >= work.deadline) {
+        abort();
+        pauseUntil = performance.now() + 15000;
+        return fetch(request);
+      }
+      return work.response;
+    })());
+  });
+}
+
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'POST' || new URL(event.request.url).pathname !== SHARE_PATH) {
     return;

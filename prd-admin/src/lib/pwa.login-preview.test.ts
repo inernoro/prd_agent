@@ -13,66 +13,196 @@ const panel = { mode: 'cors', credentials: 'include', cache: 'no-store', redirec
 
 function harness(site = origin, saveData = false) {
   const handlers: Array<(event: object) => void> = [];
-  const fetch = vi.fn();
+  const fetch = vi.fn((_request: unknown, _init?: RequestInit) => Promise.resolve(Response.json({ ready: false })));
+  const current = { type: 'window', frameType: 'top-level', visibilityState: 'visible', url: site + '/login' };
+  const get = vi.fn(async () => current);
   const cacheOpen = vi.fn(async () => ({ keys: async () => [], put: vi.fn() }));
+  const redirect = vi.fn();
+  let now = 0;
   runInNewContext(sw, {
     self: {
-      location: { origin: site }, navigator: { connection: { saveData } },
+      location: { origin: site }, navigator: { connection: { saveData } }, clients: { get },
       addEventListener: (name: string, cb: (event: object) => void) => { if (name === 'fetch') handlers.push(cb); },
     },
-    fetch, URL, setTimeout, clearTimeout, AbortController, Response, caches: { open: cacheOpen },
+    performance: { now: () => now }, fetch, URL, setTimeout, clearTimeout, AbortController,
+    Response: { redirect, error: Response.error }, caches: { open: cacheOpen },
   });
 
-  function send(url: string, params: Record<string, unknown>) {
+  function send(url: string, params: Record<string, unknown>, id: string) {
     const request = { url, headers: new Headers(), method: 'GET', signal: new AbortController().signal, ...params };
     const respondWith = vi.fn<(value: Promise<Response>) => void>();
-    for (const handle of handlers) handle({ request, respondWith });
-    return { request, response: respondWith.mock.calls[0]?.[0] };
+    const waitUntil = vi.fn<(work: Promise<void>) => void>();
+    const event = { request, clientId: id, resultingClientId: params.mode === 'navigate' ? id : '', respondWith, waitUntil };
+    for (const handle of handlers) handle(event);
+    return { request, response: respondWith.mock.calls[0]?.[0], work: waitUntil.mock.calls[0]?.[0] };
   }
+
   return {
-    fetch, cacheOpen, send,
-    visit: (path = '/login', overrides = {}) => send(site + path, { ...navigation, ...overrides }),
+    fetch, current, get, cacheOpen, redirect, send, advance: (ms: number) => { now += ms; },
+    visit: (path = '/login', id = 'one', overrides = {}) => send(site + path, { ...navigation, ...overrides }, id),
+    read: (id = 'one', overrides = {}) => send(check, { ...panel, ...overrides }, id),
   };
 }
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
-describe('MAP 预览导航', () => {
-  it('登录页保持原生导航，慢加载、多标签和权限变更后都只由浮窗校验', async () => {
-    vi.useFakeTimers();
+describe('MAP 预览原生导航与实时校验', () => {
+  it('首次打开、跨页、后台、旧导航、慢启动和新标签不抢跑校验', async () => {
     const x = harness();
-    for (const page of ['/login', '/login?returnUrl=%2Fquick-creation-agent', '/login']) {
-      expect(x.visit(page).response).toBeUndefined();
-      await vi.advanceTimersByTimeAsync(3100);
-      expect(x.send(check, panel).response).toBeUndefined();
-    }
+    expect(x.visit().response).toBeUndefined();
+    expect(x.read().response).toBeUndefined();
+    await x.visit('/login?returnUrl=%2Fapp', 'other').work;
+    x.current.visibilityState = 'hidden';
+    await x.visit('/login', 'new').work;
+    x.current.visibilityState = 'visible';
+    const stale = x.visit();
+    x.advance(100);
+    await stale.work;
+    x.advance(16000);
+    await x.visit().work;
     expect(x.fetch).not.toHaveBeenCalled();
     expect(x.cacheOpen).not.toHaveBeenCalled();
-    expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('其他主机、非登录页、回调、框架、预取与节流模式不产生额外请求', () => {
-    expect(harness('https://other.example').visit().response).toBeUndefined();
-    expect(harness(origin, true).visit().response).toBeUndefined();
+  it.each([{ ready: true, binding: 'linked' }, { ready: false }, { ready: true, binding: 'unbound' },
+    { ready: true, binding: 'denied' }])('重开同页只向新文档交付一次原始实时响应 %j', async verdict => {
     const x = harness();
+    const result = Response.json(verdict);
+    x.fetch.mockResolvedValueOnce(result);
+    expect(x.read('previous').response).toBeUndefined();
+    const visit = x.visit();
+    expect(visit.response).toBeUndefined();
+    await visit.work;
+    expect(x.fetch).toHaveBeenCalledWith(check, expect.objectContaining({
+      credentials: 'include', mode: 'cors', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
+    }));
+    expect(x.read('other').response).toBeUndefined();
+    expect(await x.read().response).toBe(result);
+    expect(x.read().response).toBeUndefined();
+    expect(x.fetch).toHaveBeenCalledOnce();
+    expect(x.cacheOpen).not.toHaveBeenCalled();
+  });
+
+  it('只允许原用户窗口中再次打开的完全相同回跳地址，校验不附带导航参数', async () => {
+    const x = harness();
+    const path = '/login?returnUrl=%2Fquick-creation-agent';
+    x.current.url = origin + path;
+    x.read('before');
+    await x.visit().work;
+    expect(x.fetch).not.toHaveBeenCalled();
+    await x.visit(path).work;
+    expect(x.fetch.mock.calls[0][0]).toBe(check);
+    expect((await x.read().response).status).toBe(200);
+  });
+
+  it('只持有当前导航仍在途的请求，同时刷新不会共用结果', async () => {
+    const x = harness();
+    let finish!: (response: Response) => void;
+    x.fetch.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    x.read('before');
+    const nav = x.visit();
+    await x.visit('/login', 'other').work;
+    x.advance(880);
+    const claim = x.read();
+    expect(x.read('other').response).toBeUndefined();
+    const live = Response.json({ ready: true, binding: 'linked' });
+    finish(live);
+    await nav.work;
+    expect(await claim.response).toBe(live);
+    expect(x.fetch).toHaveBeenCalledOnce();
+  });
+
+  it('未及时领取时立即丢弃且暂停预取，不能放宽任何响应时效限制', async () => {
+    vi.useFakeTimers();
+    const x = harness();
+    x.read('before');
+    await x.visit().work;
+    x.advance(150);
+    vi.advanceTimersByTime(150);
+    expect(x.read().response).toBeUndefined();
+    await x.visit().work;
+    expect(x.fetch).toHaveBeenCalledOnce();
+    x.advance(15500);
+    x.read('next');
+    const pending = x.visit();
+    await vi.advanceTimersByTimeAsync(0);
+    await pending.work;
+    const claim = x.read();
+    x.advance(151);
+    await claim.response;
+    expect(x.fetch).toHaveBeenLastCalledWith(claim.request);
+  });
+
+  it('后台计时器延迟也不能超过导航的绝对时限', async () => {
+    const x = harness();
+    x.read('before');
+    await x.visit().work;
+    x.advance(1501);
+    const claim = x.read();
+    await claim.response;
+    expect(x.fetch).toHaveBeenLastCalledWith(claim.request);
+  });
+
+  it.each([{ visibilityState: 'hidden' }, { url: origin + '/other' }, { frameType: 'nested' }])(
+    '目标文档变化时必须重新校验 %j', async change => {
+      const x = harness();
+      x.read('before');
+      await x.visit().work;
+      Object.assign(x.current, change);
+      const request = x.read();
+      await request.response;
+      expect(x.fetch).toHaveBeenLastCalledWith(request.request);
+    });
+
+  it('取消和网络故障不复用，不拦截真实文档', async () => {
+    const x = harness();
+    const ctrl = new AbortController();
+    x.read('before');
+    await x.visit('/login', 'one', { signal: ctrl.signal }).work;
+    ctrl.abort();
+    expect(x.read().response).toBeUndefined();
+    x.advance(16000);
+    x.read();
+    x.fetch.mockRejectedValueOnce(new Error('offline'));
+    await x.visit().work;
+    expect(x.read().response).toBeUndefined();
+    expect(x.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('其他主机、回调、非法回跳、预取与节流模式不产生额外请求', async () => {
+    for (const x of [harness('https://example.invalid'), harness(origin + '.invalid'), harness(origin, true)]) {
+      x.read('prev');
+      await x.visit().work;
+      expect(x.fetch).not.toHaveBeenCalled();
+    }
+    const x = harness();
+    x.read('before');
     for (const url of ['/', '/app', '/login/callback', '/login?code=test', '/login?returnUrl=%2F%2Fother.example',
       '/login?returnUrl=%2Fapi%2Fprivate', '/login?returnUrl=%2F%5Cother', '/login?returnUrl=%2F&state=test']) {
-      expect(x.visit(url).response).toBeUndefined();
+      expect(x.visit(url).work).toBeUndefined();
     }
     for (const overrides of [{ method: 'POST' }, { destination: 'iframe' }, { signal: AbortSignal.abort() },
       { headers: new Headers({ 'sec-purpose': 'prefetch' }) }, { headers: new Headers({ 'save-data': 'on' }) }]) {
-      expect(x.visit('/login', overrides).response).toBeUndefined();
+      expect(x.visit('/login', 'one', overrides).work).toBeUndefined();
     }
-    expect(x.send(origin + '/assets/app.js', { destination: 'script' }).response).toBeUndefined();
+    expect(x.visit('/login', '').work).toBeUndefined();
     expect(x.fetch).not.toHaveBeenCalled();
+    await x.visit().work;
+    for (const override of [{ credentials: 'omit' }, { redirect: 'follow' }, { cache: 'default' },
+      { mode: 'no-cors' }, { method: 'POST' }, { headers: new Headers({ authorization: 'test' }) }]) {
+      expect(x.read('one', override).response).toBeUndefined();
+    }
+    expect(x.send(check + '&other=1', panel, 'one').response).toBeUndefined();
+    expect(x.fetch).toHaveBeenCalledOnce();
+    expect(await x.read().response).toBeDefined();
   });
 
-  it('原有分享收件箱仍单独处理 POST', async () => {
+  it('原有分享收件箱仍单独处理 POST，其他资源原样放行', async () => {
     const x = harness();
-    const redirect = vi.spyOn(Response, 'redirect').mockReturnValue(new Response(null, { status: 303 }));
-    await x.send(origin + '/share-defect', { method: 'POST', formData: async () => new FormData() }).response;
+    expect(x.send(origin + '/assets/app.js', { destination: 'script' }, 'one').response).toBeUndefined();
+    await x.send(origin + '/share-defect', { method: 'POST', formData: async () => new FormData() }, 'one').response;
     expect(x.cacheOpen).toHaveBeenCalledOnce();
-    expect(redirect).toHaveBeenCalledWith('/defect-agent?action=submit&shared=1', 303);
+    expect(x.redirect).toHaveBeenCalledWith('/defect-agent?action=submit&shared=1', 303);
     expect(x.fetch).not.toHaveBeenCalled();
   });
 });

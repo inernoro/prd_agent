@@ -2,7 +2,7 @@
  * PWA Service Worker 注册。
  *
  * sw.js 接收 Web Share Target 分享的截图，不缓存静态资源。
- * 保持浏览器原生导航，页面注入与登录校验交由 CDS 处理。
+ * 保持原生导航。在指定预览重开同一登录页时，仅并行发起当前页面的实时校验。
  */
 export function registerPwaServiceWorker(): void {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
