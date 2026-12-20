@@ -1,6 +1,23 @@
+using System.Reflection;
+using System.Security.Claims;
+using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Bson;
+using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
+using Moq;
+using PrdAgent.Api.Controllers.Api;
+using PrdAgent.Api.Middleware;
+using PrdAgent.Api.Services.BackgroundTasks;
 using PrdAgent.Api.Services.Emergence;
+using PrdAgent.Core.Interfaces;
+using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
+using PrdAgent.Infrastructure.Database;
 using Shouldly;
 using Xunit;
 
@@ -10,6 +27,100 @@ public class EmergenceTreeTests
 {
     private static readonly EmergenceSources Sources = EmergenceSources.Plan(new[]
     { new LoadedMaterial(new EmergenceMaterial { Id = "a", Title = "客服问题" }, new[] { "一", "二", "三" }, EmergenceMaterialState.Ok) });
+
+    [Fact]
+    [Trait("Category", TestCategories.Integration)]
+    public async Task Replayed_launch_without_response_follows_only_the_accepted_fork()
+    {
+        await using var fixture = await RunMongoFixture.CreateAsync("emergence_fork");
+        var db = fixture.Db;
+        var fork = new EmergenceTree { OwnerId = "owner" };
+        await db.EmergenceTrees.InsertOneAsync(fork);
+        var launch = new EmergenceRun
+        {
+            TreeId = fork.Id, OwnerId = fork.OwnerId, Kind = EmergenceRunKind.Launch,
+            TaskPermitId = Guid.NewGuid().ToString("N"), DeploymentSlug = DeploymentScope.Current,
+        };
+        await db.EmergenceRuns.InsertOneAsync(launch);
+        var result = await ReplayLaunchAsync(db, launch.TaskPermitId, fork.OwnerId);
+        result["data"]!["treeId"]!.GetValue<string>().ShouldBe(fork.Id);
+        result["data"]!["run"]!["id"]!.GetValue<string>().ShouldBe(launch.Id);
+        result["data"]!["run"]!["taskPermitId"].ShouldBeNull();
+        (await ReplayLaunchAsync(db, launch.TaskPermitId, "another"))["success"]!.GetValue<bool>().ShouldBeFalse();
+        (await ReplayLaunchAsync(db, Guid.NewGuid().ToString("N"), fork.OwnerId))["success"]!.GetValue<bool>().ShouldBeFalse();
+        foreach (var unrelated in new[]
+        {
+            new EmergenceRun { DeploymentSlug = "other-preview", Kind = EmergenceRunKind.Launch },
+            new EmergenceRun { DeploymentSlug = DeploymentScope.Current, Kind = EmergenceRunKind.Discuss },
+        })
+        {
+            unrelated.TreeId = fork.Id;
+            unrelated.OwnerId = fork.OwnerId;
+            unrelated.TaskPermitId = Guid.NewGuid().ToString("N");
+            await db.EmergenceRuns.InsertOneAsync(unrelated);
+            (await ReplayLaunchAsync(db, unrelated.TaskPermitId, fork.OwnerId))["success"]!.GetValue<bool>().ShouldBeFalse();
+        }
+        await db.EmergenceTrees.DeleteOneAsync(t => t.Id == fork.Id);
+        (await ReplayLaunchAsync(db, launch.TaskPermitId, fork.OwnerId))["success"]!.GetValue<bool>().ShouldBeFalse();
+    }
+
+    private static async Task<JsonNode> ReplayLaunchAsync(MongoDbContext db, string permitId, string actor)
+    {
+        var config = new ConfigurationBuilder().Build();
+        using var services = new ServiceCollection().AddSingleton<IConfiguration>(config).AddSingleton(db).BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = services };
+        var action = new ControllerActionDescriptor
+        {
+            ControllerTypeInfo = typeof(EmergenceController).GetTypeInfo(), ActionName = nameof(EmergenceController.CreateRun),
+            MethodInfo = typeof(EmergenceController).GetMethod(nameof(EmergenceController.CreateRun))!,
+        };
+        http.SetEndpoint(new Endpoint(_ => Task.CompletedTask, new EndpointMetadataCollection(action), action.ActionName));
+        http.User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, actor) }, "test"));
+        http.Request.Method = "POST";
+        http.Request.Path = "/api/emergence/trees/original/runs";
+        http.Request.ContentType = "application/json";
+        http.Request.Headers["Idempotency-Key"] = "same-draft";
+        http.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes("""{"kind":"launch","focus":"𠮷田。"}"""));
+        http.Response.Body = new MemoryStream();
+        var coordinator = new Mock<ITaskExecutionCoordinator>(MockBehavior.Strict);
+        coordinator.Setup(c => c.RegisterAsync(It.IsAny<GatewayTaskPermitRecord>(), true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((GatewayTaskPermitRecord permit, bool _, CancellationToken _) =>
+            {
+                permit.Id = permitId;
+                return new TaskExecutionAdmission(permit, true, null);
+            });
+        var data = new LlmGatewayDataContext(Environment.GetEnvironmentVariable("MONGODB_TEST_CONNECTION")
+            ?? "mongodb://127.0.0.1:27017", db.Database.DatabaseNamespace.DatabaseName);
+        var admission = new TaskAdmissionService(data, config, executions: coordinator.Object);
+        await new TaskAdmissionMiddleware(_ => throw new InvalidOperationException("重复提交不得进入生成入口")).InvokeAsync(http, admission);
+        http.Response.Headers["Idempotency-Replayed"].ToString().ShouldBe("true");
+        var json = JsonNode.Parse(((MemoryStream)http.Response.Body).ToArray())!;
+        http.Response.StatusCode.ShouldBe(json["success"]!.GetValue<bool>() ? 200 : 409);
+        return json;
+    }
+
+    [Theory]
+    [InlineData(40)]
+    [InlineData(60)]
+    [InlineData(200)]
+    public void Clipped_text_can_round_trip_through_bson_when_a_character_straddles_the_limit(int limit)
+    {
+        var prefix = new string('方', limit - 1);
+        var tree = new EmergenceTree { Focus = EmergencePrompts.Clip(prefix + "𠮷田。", limit) };
+        var saved = BsonSerializer.Deserialize<EmergenceTree>(tree.ToBson());
+        saved.Focus.ShouldBe(prefix + "…");
+    }
+
+    [Fact]
+    public void Clipping_preserves_complete_characters_and_the_existing_utf16_budget()
+    {
+        var full = new string('方', 198) + "𠮷";
+        EmergencePrompts.Clip(full, 200).ShouldBe(full);
+        EmergencePrompts.Clip(full + "田", 200).ShouldBe(full + "…");
+        EmergencePrompts.Clip("𠮷田，甲", 4).ShouldBe("𠮷田，…");
+        EmergencePrompts.Clip("𠮷田", 1).ShouldBe("…");
+        EmergencePrompts.Clip("𠮷田", 0).ShouldBe("…");
+    }
 
     // ── 一边写一边落位 ──
 
@@ -297,6 +408,16 @@ public class EmergenceTreeTests
         var two = EmergenceHandoff.Body(new[] { EmergenceSources.ToRef(big, 5), EmergenceSources.ToRef(big, 30) }, new[] { big });
         two.ShouldContain("\n\n……\n\n第27段", customMessage: "中间省掉的地方写省略号");
         two.Length.ShouldBeLessThanOrEqualTo(EmergenceHandoff.MaterialCharacters);
+    }
+
+    [Fact]
+    public void Handed_off_material_stops_before_a_split_character_without_adding_an_ellipsis()
+    {
+        var prefix = new string('文', EmergenceHandoff.MaterialCharacters - 1);
+        var refs = new[] { new EmergenceRef { MaterialId = "m", Quote = prefix + "𠮷田" } };
+        var body = EmergenceHandoff.Body(refs, Array.Empty<LoadedMaterial>());
+        body.Length.ShouldBe(prefix.Length);
+        body.ShouldBe(prefix);
     }
 
     [Fact]

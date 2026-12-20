@@ -692,6 +692,12 @@ jobs:
           dotnet test tests/PrdAgent.Api.Tests/PrdAgent.Api.Tests.csproj -c Release --no-build --no-restore \
             --filter 'FullyQualifiedName~GatewayRuntimeGovernanceTests.Initializer_RestartKeepsExpiredExecutionBodiesAndTemporaryStateTtl|FullyQualifiedName~GatewayRuntimeGovernanceTests.ArchivedDetailFailuresReturnRecoverableError'
 
+      - name: Verify Emergence launch replay in isolated MongoDB
+        run: |
+          dotnet test tests/PrdAgent.Api.Tests/PrdAgent.Api.Tests.csproj -c Release --no-build --no-restore \
+            --filter 'FullyQualifiedName=PrdAgent.Api.Tests.Services.Emergence.EmergenceTreeTests.Replayed_launch_without_response_follows_only_the_accepted_fork' \
+            --logger 'console;verbosity=detailed' -- RunConfiguration.TreatNoTestsAsError=true
+
       - name: LLMGW protocol simulation (production adapters, synthetic provider)
         working-directory: ${{ github.workspace }}
         env:
