@@ -233,9 +233,9 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
   );
   if (draft?.commit && !error) return render(<>
     {studio}
-    <span className="text-xs text-token-secondary">已提交 {draft.commit.slice(0, 8)} · CDS 自动部署</span>
+    <span className="flex-1 whitespace-nowrap text-xs text-token-secondary">已提交 {draft.commit.slice(0, 8)}<span className="sr-only sm:not-sr-only"> · CDS 自动部署</span></span>
     {draft.warning && <span role="alert" className="text-xs">{draft.warning}</span>}
-    {draft.previewUrl && <a className="text-sm underline" target="_blank" rel="noopener noreferrer" href={draft.previewUrl}>打开在线预览</a>}
+    {draft.previewUrl && <a className="inline-flex min-h-11 items-center whitespace-nowrap text-sm underline md:min-h-0" target="_blank" rel="noopener noreferrer" href={draft.previewUrl}>打开在线预览</a>}
     {draft.warning && reload}
   </>);
   if ((error && !open) || !draft || (!draft.files.length && !draft.recovering)) return render(<>{studio}{error && <div className="text-xs" role="alert">{error} {reload}</div>}</>);
@@ -263,7 +263,9 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
         <Button disabled={posting} onClick={() => setRecycling('')}>取消</Button>
         <Button variant="primary" disabled={posting} onClick={() => void recycle()}>{draft.recovering ? '确认核对' : '保留草稿并回收'}</Button>
       </div>} />
-    {!draft.recovering && <Button size="sm" variant="secondary" disabled={posting} onClick={() => { setSyncResult(''); setExamined(draft.revision); }}>查看改动 · {draft.files.length} 个文件</Button>}
+    {!draft.recovering && <Button size="sm" variant="secondary" disabled={posting} onClick={() => { setSyncResult(''); setExamined(draft.revision); }}>
+      <span>查看改动<span className="sr-only sm:not-sr-only"> · {draft.files.length} 个文件</span></span>
+    </Button>}
     {readOnly && !draft.recovering && <span className="text-xs text-token-secondary">草稿只读，修改成功后可提交</span>}
     {!readOnly && !children && <span className="text-xs text-token-secondary">草稿已保存，审批前不会提交</span>}
     <Dialog open={open} mobileHeight="full" maxWidth={860} onOpenChange={value => { if (!value && !posting) setExamined(''); }}

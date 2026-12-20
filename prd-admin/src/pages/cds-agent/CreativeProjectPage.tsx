@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowUp, Check, ChevronDown, ChevronsLeft, ChevronsRight, Clapperboard, History, Layers, Monitor, Paperclip, RefreshCw, Smartphone, X } from 'lucide-react';
+import { ArrowUp, ChevronDown, ChevronsLeft, ChevronsRight, Clapperboard, History, Layers, Monitor, Paperclip, RefreshCw, Smartphone, X } from 'lucide-react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/design/Button';
 import { EmptyState } from '@/components/design/ListPage';
@@ -257,11 +257,11 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
               action={!isDesktop && <Button onClick={focusChat}>去对话</Button>} />
           </div>}
         <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs text-token-secondary">
-          {page && <span className="flex min-w-0 flex-1 items-center gap-1" title={file.path}>
-            <Check size={14} />{failed && !pending && !chat.busy ? '已保留' : !verified ? '上一版' : draft?.commit ? '已审阅' : '未提交'}<span className="hidden truncate md:inline"> · {file.path.split('/').pop()}</span>
+          {page && (isDesktop || !draft?.commit) && <span className="flex min-w-[3em] flex-1 items-center gap-1 whitespace-nowrap" title={file.path}>
+            {failed && !pending && !chat.busy ? '已保留' : !verified ? '上一版' : draft?.commit ? '已审阅' : '未提交'}<span className="hidden truncate md:inline"> · {file.path.split('/').pop()}</span>
           </span>}
           {!checkingDraft && actions}
-          {page && <Button size="sm" disabled={posting || !verified || failed} onClick={() => setScript(true)}><Clapperboard size={15} />做成视频</Button>}
+          {page && <Button size="sm" disabled={posting || !verified || failed} onClick={() => setScript(true)}><Clapperboard size={15} className="hidden sm:block" />做成视频</Button>}
         </div>
       </div>
     </section>

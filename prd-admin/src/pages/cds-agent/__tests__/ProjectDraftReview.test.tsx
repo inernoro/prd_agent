@@ -144,6 +144,21 @@ it('正在修改时可看上一版，原审批失效，版本读取失败不会�
   expect(inspect.mock.calls.every(args => args.length === 1)).toBe(true);
 });
 
+it('窄屏收起补充文字时仍可读出改动数量和预览分支，审批前不显示在线入口', async () => {
+  await render();
+  expect(find('查看改动')?.textContent).toBe('查看改动 · 1 个文件');
+  expect(host.querySelector('a')).toBeNull();
+  await click('查看改动');
+  expect(host.textContent).toContain('1 个文件');
+  const previewUrl = 'https://branch.example.com/ride.html';
+  inspect.mockResolvedValueOnce(ok({ item: { ...draft, commit: '0123456789abcdef', previewUrl, files: [] } }));
+  await click('批准并提交');
+  expect(host.textContent).toContain('已提交 01234567 · CDS 自动部署');
+  expect(host.querySelector('a')?.getAttribute('href')).toBe(previewUrl);
+  expect(host.querySelector('a')?.textContent).toBe('打开在线预览');
+  expect(find('查看改动')).toBeUndefined();
+});
+
 it('查看、取消均不提交，提交只能使用亲自核对的版本，并保留画面', async () => {
   await render();
   await click('查看改动');
