@@ -528,7 +528,7 @@ export function DesignWorkspacePage() {
             /failed to fetch|networkerror|load failed|aborted/i.test(rawMsg);
           setIssue(
             isTransientNet
-              ? '画板自动保存网络中断，本地排版与修改已保留；继续操作将自动重试保存，或可刷新页面核对'
+              ? '画板自动保存网络中断，本地排版与修改已保留在当前页面；请继续操作触发重试保存，或先打开导出面板备份，勿直接刷新页面'
               : rawMsg || '自由画板保存失败，本地修改已保留，请稍后重试',
           );
         }

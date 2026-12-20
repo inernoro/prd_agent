@@ -3298,7 +3298,7 @@ function estimateCounterScaledChromeClearance(frame: Pick<DesignBoardFrame, 'wid
   // 底栏 (.db-frame-decision 2.125rem + 底距 0.5625rem) 位于 iframe 下方。
   // 按全缩放范围 [0.14, 2.0] 预留同列上下画框间距，确保缩小鸟瞰时下一张标题绝不压住上一张画面底部。
   const maxInvZ = 1 / 0.14;
-  const maxHs = Math.max(4.6, Math.min(9.2, Number((frame.width / 120).toFixed(2))));
+  const maxHs = Math.max(3.4, Math.min(9.2, Number((frame.width / 120).toFixed(2))));
   const maxHbs = frame.width >= 720 ? 3.8 : 2.2;
   const hs = Math.min(maxInvZ, maxHs);
   const hbs = Math.min(maxInvZ, maxHbs);

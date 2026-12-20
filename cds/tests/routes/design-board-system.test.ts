@@ -2126,7 +2126,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       for (const zoom of [0.14, 0.25, 0.5, 1]) {
         const invZ = Math.abs(zoom - 1) > 0.01 ? 1 / Math.max(0.14, Math.min(2.2, zoom)) : 1;
         const renderedBoxes = list.map(f => {
-          const maxHs = Math.max(4.6, Math.min(9.2, Number((f.width / 120).toFixed(2))));
+          const maxHs = Math.max(3.4, Math.min(9.2, Number((f.width / 120).toFixed(2))));
           const hs = Math.min(invZ, maxHs);
           const headerAndGap = (1.75 + 0.5625) * 16 * hs;
           return {
