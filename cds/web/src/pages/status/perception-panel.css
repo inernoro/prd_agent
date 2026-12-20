@@ -167,6 +167,14 @@
   color: var(--pc-sub); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
 .pc-lead b { color: hsl(var(--foreground)); font-size: 1.0625rem; font-weight: 600; white-space: nowrap; }
 .pc-lead time { font-size: 0.8125rem; }
+.pc-builds { border-block: 1px solid hsl(var(--border)); padding-block: 0.625rem; flex: none; }
+.pc-builds > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 1rem;
+  font-size: 0.8125rem; line-height: 1.65; color: hsl(var(--muted-foreground)); }
+.pc-builds strong { color: hsl(var(--foreground)); font-size: 0.875rem; font-weight: 550; margin-right: auto; }
+.pc-builds span { white-space: nowrap; }
+.pc-builds b { font-size: 1rem; font-variant-numeric: tabular-nums; font-weight: 550; }
+.pc-builds [data-state=running] b { color: hsl(var(--ok)); }
+.pc-builds [data-state=failed] b { color: hsl(var(--bad)); }
 .pc-pressure .pc-sample { opacity: .65; }
 .pc-pressure .pc-sample:hover { r: 4; opacity: 1; }
 .pc-pressure text { font-size: 0.8125rem; font-weight: 600; fill: hsl(var(--foreground)); }

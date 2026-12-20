@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { ChevronRight, Link2, X } from 'lucide-react';
+import { BuildFollowup } from './BuildFollowup';
 import { apiRequest } from '@/lib/api';
 import { buildMeasurementChart, formatMeasurementValue, incidentNotificationSnapshot, measurementView } from '@/lib/monitorMeasurement';
 import { formatRelative, type HistoryRange, type UptimeBucket, type UptimeHistory, type UptimeIncidentView, type UptimeSummary } from '@/lib/monitorCenter';
@@ -200,6 +201,7 @@ export function ServiceDetail({ service: service, category, summary, incidents, 
       {canAdjustNotifications ? <button className="btn ghost sm" onClick={onNotify}>通知设置</button> : null}
     </div>
     <div className="svm">
+      <BuildFollowup target={target} view={summary.perception} now={now} />
       {service.state === 'bad' && canAdjustNotifications ? <p className="note" role="status">{acknowledged ? '本项已被标记知悉，监控仍异常。' : '已知悉仅更新本项监控的共享确认记录，不代表故障已修复。'}免打扰只暂停本项通知，监控与恢复判定继续更新。</p> : null}
       {probeError || notificationError ? <p role="alert" className="detail-error">{probeError || notificationError}</p> : null}
       <div className="two rv rv2">

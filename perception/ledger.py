@@ -84,6 +84,8 @@ def publish(path, report):
     data = {k: report[k] for k in ("generatedAt", "expiresAt", "sourceAt", "cases")}
     if "literary" in report:
         data["literary"] = report["literary"]
+    if report.get("buildFollowup"):
+        data["buildFollowup"] = report["buildFollowup"]
     data["version"] = 1
     with tempfile.NamedTemporaryFile(dir=view, delete=False, mode="w", encoding="utf-8") as f:
         try:

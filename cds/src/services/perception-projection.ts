@@ -82,6 +82,14 @@ export async function perceptionProjection(
       .map(c => projectCase(c, now))
       .filter(c => c.targetIds.every(id => targetProjects.get(id) === c.projectId));
     const perception: PerceptionView = { generatedAt: doc.generatedAt, expiresAt: doc.expiresAt, cases };
+    if (!scope && projects.has('prd-agent') && projects.has('cds-self-monitor') && doc.buildFollowup) {
+      const { observed, pending, running, cancelled, failed, wait, artifact } = doc.buildFollowup;
+      if ([observed, pending, running, cancelled, failed, wait, artifact].every(
+        n => Number.isSafeInteger(n) && n >= 0 && n <= 2400,
+      ) && observed > 0 && pending + running + cancelled + failed === observed && wait + artifact <= failed) {
+        perception.buildFollowup = { observed, pending, running, cancelled, failed, wait, artifact };
+      }
+    }
     if (projects.has('prd-agent') && doc.literary !== undefined) {
       try {
         perception.literary = projectLiterary(doc.literary, now);

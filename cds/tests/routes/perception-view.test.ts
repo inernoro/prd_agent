@@ -60,6 +60,19 @@ describe('监控中心只读挂载独立感知进程', () => {
   afterEach(() => { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); });
   const owner = { cdsUser: { isSystemOwner: true } };
 
+  it('构建终态只向同时可见两个项目的人提供核对过的计数', async () => {
+    const selected = ['prd-agent','cds-self-monitor'].map((projectId,i) => ({ ...targets[i], projectId }));
+    const counts = { observed: 6, running: 0, pending: 1, cancelled: 0, failed: 5, wait: 4, artifact: 1 };
+    save({ ...view, buildFollowup: { ...counts, privateKeys: ['never-forward'] } });
+    const read = (scope: string | null) => perceptionProjection(scope, selected, dir, now);
+    expect((await read(null)).perception?.buildFollowup).toEqual(counts);
+    expect((await read('cds-self-monitor')).perception?.buildFollowup).toBeUndefined();
+    expect((await read('prd-agent')).perception?.buildFollowup).toBeUndefined();
+    save({ ...view, buildFollowup: { ...counts, artifact: 2 } });
+    expect((await read(null)).perception?.buildFollowup).toBeUndefined();
+    save({ ...view, buildFollowup: { ...counts, observed: 5 } });
+    expect((await read(null)).perception?.buildFollowup).toBeUndefined();
+  });
   it('只向已授权阅读者提供已订阅、项目和环境匹配的结果', async () => {
     expect((await get()).perception).toBeUndefined();
     expect((await get({ cdsAccess: { access: { projects: ['p1'] } } })).perception).toBeUndefined();

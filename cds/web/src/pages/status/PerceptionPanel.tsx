@@ -4,6 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } 
 import type { PerceptionCase, PerceptionState } from '../../../../src/shared/perception';
 import type { UptimeSummary, UptimeTargetSummary } from '@/lib/monitorCenter';
 import { PerceptionDuty, usePerception } from './PerceptionDuty';
+import { BuildFollowup } from './BuildFollowup';
 import './perception-panel.css';
 
 const levels: Record<PerceptionState, string> = {
@@ -214,6 +215,7 @@ export function PerceptionPanel({ summary, targets, now, onOpen }: Props) {
           {target?.healthCheck?.componentId === 'deploy.artifact-verification-stalled'
             && <DetectionLead item={selected} verification />}
           {target?.healthCheck?.componentId === 'deploy.stuck' && <DetectionLead item={selected} deployment />}
+          {target && <BuildFollowup target={target} view={view} now={now} />}
           <DecisionTrail item={selected} />
           <div className="pc-next">
             <h3>{selected.taken ? <UserRoundCheck size={17} /> : <Radio size={16} />}

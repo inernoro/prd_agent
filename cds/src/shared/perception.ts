@@ -35,6 +35,10 @@ export interface PerceptionView {
   generatedAt: number;
   expiresAt: number;
   cases: PerceptionCase[];
+  buildFollowup?: {
+    observed: number; pending: number; running: number; cancelled: number; failed: number;
+    wait: number; artifact: number;
+  };
   literary?: LiteraryView;
   canRespond?: boolean;
 }

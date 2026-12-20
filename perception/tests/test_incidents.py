@@ -111,8 +111,10 @@ class Cases(LedgerFixture):
         self.assertEqual(gone["buildFollowup"]["pending"],5)
         result = self.run_at(100, record("buildOutcomes",done,at=NOW+100))
         self.assertEqual(result["buildFollowup"],dict(observed=5,failed=2,pending=1,cancelled=1,running=1,wait=1,artifact=1))
+        self.assertEqual(self.view()["buildFollowup"], result["buildFollowup"])
         self.assertNotIn("stalledRefs",str(self.view()))
         self.assertIsNone(self.run_at(HOUR+101)["buildFollowup"])
+        self.assertNotIn("buildFollowup", self.view())
 
     def test_warn_before_red_ack_and_restart(self):
         d = self.disk(0)

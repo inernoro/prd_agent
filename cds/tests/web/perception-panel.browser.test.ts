@@ -79,7 +79,8 @@ it('轮询保留正在看的事件，事件消失或摘要过期后不换单、�
           const item = { ...target, title: '部署镜像核验停滞', state: 'failed', targetIds: [target.id],
             facts: [], openedAt: 1000, observedAt: 61000, trail: { firstState: 'warn',
             firstEvidence: '核验未推进', firstFailureAt: confirmed ? 61000 : undefined } };
-          const summary = { perception: { generatedAt: 62000, expiresAt: 180000, cases: [item] } };
+          const summary = { perception: { generatedAt: 62000, expiresAt: 180000, cases: [item],
+            buildFollowup: { observed: 5, failed: 1, running: 1, pending: 3, cancelled: 0, wait: 1, artifact: 0 } } };
           root.render(<PerceptionPanel summary={summary} targets={[target]} now={62000} onOpen={() => {}} />);
         };
         window.refresh(['A','B']);
@@ -133,8 +134,10 @@ it('轮询保留正在看的事件，事件消失或摘要过期后不换单、�
       (window as unknown as { verify: (confirmed: boolean, stuck: boolean) => void }).verify(true, true);
     });
     await page.locator('.pc-lead', { hasText: '比部署监控首次报红早 1 分 0 秒' }).waitFor();
+    expect(await page.locator('.pc-builds').innerText()).toContain('阶段等待超时 1');
     await verify(false);
     await page.locator('.pc-lead').waitFor({ state: 'detached' });
+    expect(await page.locator('.pc-builds').count()).toBe(0);
   } finally {
     await browser.close();
   }
