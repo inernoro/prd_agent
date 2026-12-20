@@ -13,7 +13,7 @@ const answer = '恰好 200 条也要分包，每包必须少于 200 条。少于
 const merged = '提交数量恰好 200 条或超过 200 条时，必须分包。';
 const split = '恰好 200 条也要分包。超过 200 条需分包。';
 
-function check(t, html, { source = policy, correction = answer, previous, ids, link } = {}) {
+function check(t, html, { source = policy, correction = answer, previous, ids, link, step = '确认提交条件' } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'map-check-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const write = (file, data) => fs.writeFileSync(path.join(root, file), data);
@@ -26,7 +26,7 @@ function check(t, html, { source = policy, correction = answer, previous, ids, l
   }));
   write('assets/delivery.json', JSON.stringify({
     openQuestions: [], appliedCorrections: ids ?? expected,
-    chapters: [{ title: '条件', narration: '核对原文', steps: ['确认提交条件'], basis: ['操作说明'],
+    chapters: [{ title: '条件', narration: '核对原文', steps: [step], basis: ['操作说明'],
       practice: { question: '先看什么？', answer: '提交条件' } }],
   }));
   write('knowledge/policy.md', source);
@@ -40,6 +40,55 @@ function check(t, html, { source = policy, correction = answer, previous, ids, l
   assert.ifError(result.error);
   return result;
 }
+
+test('时限和记录原因不授权新增记时动作，不能从上版草稿自证', t => {
+  const step = '执行人与审核人记录首次提交时间。';
+  const source = '归档任务必须在首次提交当天 16:00 前关闭。';
+  const correction = '超时仍须逐包确认，还须由审核人明确批准并记录原因。';
+  const bad = check(t, '<p>确认截止时间</p>', { step, source, correction, previous: '<p>' + step + '</p>' });
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /第 1 章.*记录/);
+  assert.equal(check(t, '<p>时限</p>', { step, source: source + '双方登记首次提交的时刻。', correction }).status, 0);
+  assert.equal(check(t, '<p>时限</p>', { step, source, correction: step }).status, 0);
+  for (const valid of ['审核人批准并记录原因。', '查看已记录的首次提交时间。', '无需记录提交时间。', '执行人核对首次提交时间。']) {
+    assert.equal(check(t, '<p>时限</p>', { step: valid, source, correction }).status, 0);
+  }
+});
+
+test('直接宾语和否定范围与 MAP 交回检查一致', t => {
+  const errors = [];
+  for (const { step, source, allowed } of require('./delivery-time-steps.json')) {
+    const trial = check(t, '<p>时限</p>', {
+      step, source: policy + '首次提交当天关闭。' + source, correction: '超时须审核人批准并记录原因。',
+    });
+    if ((trial.status === 0) !== allowed) errors.push([step, source, trial.status]);
+  }
+  assert.deepEqual(errors, []);
+});
+
+test('相同的严格比较可换说法，不能与带等号的条件串用', t => {
+  for (const html of ['<p><strong>作者裁定：</strong>超过&nbsp;200&nbsp;条需分包。</p>',
+    '<div><p>超过 200 条需分包。</p><span>作者裁定</span></div>']) {
+    assert.match(check(t, html, { correction: '不超过 200 条视为一组。' }).stderr, /作者裁定/);
+    assert.equal(check(t, html, { correction: '大于 200 条需分包。' }).status, 0);
+  }
+});
+
+test('摘要卡和文末的单独作者标签不能覆盖只在原文出现的比较条件', t => {
+  const blocks = [
+    '<div><b>恰好 200 条必须分包。超过 200 条需分包。每包必须少于 200 条。</b><span>作者裁定</span></div>',
+    '<li><cite>作者裁定</cite><br>少于 200 条可以单包，也允许分包。恰好 200 条和超过 200 条都必须分包，每包必须少于 200 条。</li>',
+  ];
+  for (const html of blocks) {
+    const result = check(t, html);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /作者裁定.*原文/);
+    assert.equal(check(t, html.replace('作者裁定', '《操作说明》提交数量及作者裁定')).status, 0);
+    assert.equal(check(t, html, { correction: answer + '超过 200 条时分包。' }).status, 0);
+  }
+  assert.equal(check(t, '<p>超过 200 条需分包。</p><p><cite>作者裁定</cite>恰好 200 条也要分包。</p>').status, 0);
+  assert.equal(check(t, '<p><cite>归档操作说明·提交数量</cite>超过 200 条需分包。<strong>作者裁定</strong>恰好 200 条也要分包。</p>').status, 0);
+});
 
 test('检查相同数量的每一处，指出第十一处跨条件合写，拆回原句允许交付', t => {
   const before = '<p>超过 200 条需分包。</p>'.repeat(10);

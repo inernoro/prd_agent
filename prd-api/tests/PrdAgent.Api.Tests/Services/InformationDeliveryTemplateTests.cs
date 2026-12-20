@@ -475,6 +475,81 @@ public sealed class InformationDeliveryTemplateTests
         DeliveryCorrections = [new("first", 1, "恰好 200 条也要分包。", DateTime.UtcNow)],
     };
 
+    private static ParsedDesignWorkspaceResult ActionCourse(string step) => Course($$"""
+        {"chapters":[{"title":"时限","narration":"先核对适用时限。","steps":["{{step}}"],"basis":["操作说明"]}],
+         "openQuestions":[],"appliedCorrections":["first"]}
+        """);
+
+    [Fact]
+    public void ADeadlineAndAnObligationToRecordReasonsDoNotCreateATimeLog()
+    {
+        var run = PracticeRun();
+        run.KnowledgeReferences[0].Content = "归档任务必须在首次提交当天 16:00 前关闭。";
+        run.DeliveryCorrections = [new("first", 1, "超时仍须逐包确认，还须由审核人明确批准并记录原因。", DateTime.UtcNow)];
+        const string step = "执行人与审核人记录首次提交时间。";
+        var course = ActionCourse(step);
+        run.Instruction = step;
+        run.DeliveryCorrections.Add(new("later", 2, step, DateTime.UtcNow));
+        Assert.Contains("记录", InformationDeliveryTemplates.EditorialProblem(course, run));
+        foreach (var valid in new[] { "审核人批准并记录原因。", "查看已记录的首次提交时间。", "无需记录提交时间。", "执行人核对首次提交时间。" })
+            Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse(valid), run));
+        run.DeliveryTurnRevision = 2;
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(course, run));
+        run.DeliveryTurnRevision = 1;
+        run.KnowledgeReferences[0].Content += "双方登记首次提交的时刻。";
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(course, run));
+    }
+
+    [Theory]
+    [InlineData("<div><b>恰好 200 条必须分包。超过 200 条需分包。每包必须少于 200 条。</b><span>作者裁定</span></div>")]
+    [InlineData("<li><cite>作者裁定</cite><br>少于 200 条可以单包，也允许分包。恰好 200 条和超过 200 条都必须分包，每包必须少于 200 条。</li>")]
+    public void ASourceOnlyConditionCannotBeAttributedSolelyToAnAuthorReply(string block)
+    {
+        var run = PracticeRun();
+        run.DeliveryCorrections = [new("first", 1, "恰好 200 条也要分包，每包必须少于 200 条。少于 200 条可以单包，也允许分包。", DateTime.UtcNow)];
+        var result = ActionCourse("核对提交数量。") with { IndexHtml = block };
+        Assert.Contains("作者裁定", InformationDeliveryTemplates.EditorialProblem(result, run));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(result with
+            { IndexHtml = block.Replace("作者裁定", "《操作说明》提交数量及作者裁定") }, run));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(result with
+            { IndexHtml = "<p>超过 200 条需分包。</p><p><cite>作者裁定</cite>恰好 200 条也要分包。</p>" }, run));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(result with
+            { IndexHtml = "<p><cite>归档操作说明·提交数量</cite>超过 200 条需分包。<strong>作者裁定</strong>恰好 200 条也要分包。</p>" }, run));
+        run.DeliveryCorrections.Add(new("latest", 2, "超过 200 条时分包。", DateTime.UtcNow));
+        Assert.NotNull(InformationDeliveryTemplates.EditorialProblem(result, run));
+        run.DeliveryTurnRevision = 2;
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(result, run));
+    }
+
+    [Fact]
+    public void CheckTheSpecificActionRatherThanThePresenceOfAClockOrRecord()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Services", "delivery-time-steps.json");
+        using var cases = JsonDocument.Parse(File.ReadAllText(path));
+        foreach (var item in cases.RootElement.EnumerateArray())
+        {
+            var run = PracticeRun();
+            run.KnowledgeReferences[0].Content += "首次提交当天关闭。" + item.GetProperty("source").GetString();
+            run.DeliveryCorrections = [new("first", 1, "超时须审核人批准并记录原因。", DateTime.UtcNow)];
+            var step = item.GetProperty("step").GetString()!;
+            var failure = InformationDeliveryTemplates.EditorialProblem(ActionCourse(step), run);
+            Assert.True((failure == null) == item.GetProperty("allowed").GetBoolean(), step);
+        }
+    }
+
+    [Theory]
+    [InlineData("<p><strong>作者裁定：</strong>超过&nbsp;200&nbsp;条需分包。</p>")]
+    [InlineData("<div><p>超过 200 条需分包。</p><span>作者裁定</span></div>")]
+    public void AnEquivalentStrictComparisonIsNotAnInclusiveOne(string block)
+    {
+        var run = PracticeRun();
+        var result = ActionCourse("阅读说明。") with { IndexHtml = block };
+        run.DeliveryCorrections = [new("first", 1, "不超过 200 条视为一组。", DateTime.UtcNow)];
+        Assert.Contains("作者裁定", InformationDeliveryTemplates.EditorialProblem(result, run));
+        run.DeliveryCorrections = [new("first", 1, "大于 200 条需分包。", DateTime.UtcNow)];
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(result, run));
+    }
+
     [Fact]
     public void ResumeDoesNotSeedAnUnverifiedExampleOrDropAnyOriginalMaterial()
     {

@@ -150,6 +150,9 @@ public static class InformationDeliveryTemplates
         var revision = run.DeliverySessionContainers ? run.DeliveryTurnRevision : run.DeliveryAppliedRevision;
         var replies = (run.DeliveryCorrections ?? []).Where(m => m.Revision <= revision)
             .OrderByDescending(m => m.Revision).Select(m => Compact(m.Text)).ToArray();
+        if (run.DeliveryTemplateId != null && InformationDeliverySources.Problem(
+            run, replies, json.RootElement.GetProperty("chapters"), result.IndexHtml) is { } issue)
+            return issue;
         if (run.DeliveryTemplateId != null && UnsupportedExercises(json.RootElement, run,
             (run.DeliveryCorrections ?? []).Where(c => c.Revision <= revision)).Any())
             return "练习题或答案里的数量在原文和本轮作者裁定中找不到。请按原文的条件重新出题，核对后再归档。";

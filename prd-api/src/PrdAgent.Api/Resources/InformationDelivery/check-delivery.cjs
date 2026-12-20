@@ -44,7 +44,7 @@ function attributesOf(tag) {
   return result;
 }
 
-function visibleText(html) {
+function visibleText(html, authorBlocks) {
   const block = /^(address|article|aside|blockquote|dd|div|dl|dt|figcaption|figure|footer|h[1-6]|header|li|main|nav|ol|p|section|table|tbody|td|tfoot|th|thead|tr|ul)$/i;
   const markup = /<!--[\s\S]*?-->|<\/?([a-z][\w:-]*)\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/ig;
   const stack = [], parts = [];
@@ -60,6 +60,18 @@ function visibleText(html) {
     if (raw.startsWith('</')) {
       while (stack.length) {
         const element = stack.pop();
+        // 只看独立的出处标签及其所在的最小区块。不能把相邻卡片的来源混在一起。
+        if (authorBlocks && !hidden && parts.length - element.start <= 128) {
+          const parent = stack.at(-1);
+          if (parent && /^(span|cite|small|strong|b|em)$/.test(element.name)) {
+            const label = decode(parts.slice(element.start)).trim();
+            if (/^作者裁定\s*[:：]?$/.test(label)) parent.author = true;
+            else if (element.name === 'cite' && label) parent.otherCitation = true;
+          }
+          if (element.author && !element.otherCitation && element.blocks <= 1 && /^(div|li|p|dd|aside|td|section)$/.test(element.name)) {
+            authorBlocks.push(decode(parts.slice(element.start)));
+          }
+        }
         if (element.hidden) hidden--;
         if (element.name === name) break;
       }
@@ -76,11 +88,16 @@ function visibleText(html) {
       parts.push(' ', attrs.get('value') || attrs.get('placeholder') || '', ' ');
     }
     if (!/^(area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/.test(name) && !raw.endsWith('/>')) {
-      stack.push({ name, hidden: skip });
+      if (authorBlocks && !hidden && !skip && block.test(name) && stack.length) stack.at(-1).blocks++;
+      stack.push({ name, hidden: skip, start: parts.length, blocks: 0 });
       if (skip) hidden++;
     }
   }
   if (!hidden) parts.push(html.slice(cursor));
+  return decode(parts);
+}
+
+function decode(parts) {
   return parts.join('').replace(/&#(x[0-9a-f]+|\d+);/gi, (_, v) => {
     const code = /^x/i.test(v) ? parseInt(v.slice(1), 16) : Number(v);
     return code <= 0x10ffff ? String.fromCodePoint(code) : ' ';
@@ -131,6 +148,47 @@ function aligns(a, b) {
   return false;
 }
 
+// 仅匹配肯定动作的直接宾语。查看记录、禁止登记、记录原因后按时操作都不是记时指令。
+function* timeEntries(text) {
+  text = text.replace(/(?:并且?|随后|(?<!不)再|以及|同时)(?=记录|登记|记下|填写|填报|记载|注明)/g, '。');
+  const action = /(?:记录|登记|记下|填写|填报|记载|注明)([\u4e00-\u9fff]{0,16}?)(?:时间|时刻|日期)/g;
+  for (const m of text.matchAll(action)) {
+    const before = text.slice(Math.max(0, m.index - 12), m.index);
+    if (/(?:无需|无须|不用|不再|禁止|不必|不得|不可|不允许|不要|免于|勿|已|查看|查阅|查询|检查|核对|历史|系统|自动|是否|可以不)$/.test(before)) continue;
+    if (/^[的中里上]|并在|并于|并按|后在|然后|之后|之前|以便|规定|为准|截至/.test(m[1])) continue;
+    if (/^[?？]/.test(text.slice(m.index + m[0].length))) continue;
+    yield m[1].replace(/的$/, '');
+  }
+}
+
+function limits(text) {
+  const canonical = text.replace(/大于|高于|多于|超出/g, '超过').replace(/小于|低于/g, '少于')
+    .replace(/正好|刚好|恰好/g, '等于');
+  return new Set(canonical.match(/(?:不超过|不少于|超过|少于|等于)\d+(?:\.\d+)?[条份个项页次件人包天]/g) ?? []);
+}
+
+// 计数核对可以参考已保存的页面。新增操作和署名只能使用原始资料及本轮实际补答。
+function checkSources(original, replies, authorBlocks) {
+  const compact = s => s.normalize('NFKC').replace(/[\s*_]/g, '');
+  const sources = compact(original), answers = compact(replies);
+  const allowed = new Set(timeEntries(sources + '。' + answers));
+  for (const [i, chapter] of course.chapters.entries()) {
+    for (const event of timeEntries(compact(chapter.steps.join('。')))) {
+      assert(allowed.has(event) || allowed.has('') || (!event && allowed.size),
+        '第 ' + (i + 1) + ' 章增加了记录时间的步骤。时限本身不能推出登记义务。请核对责任人、动作和对象，删除无依据的步骤。');
+    }
+  }
+  // 只检查原文中明确、补答中没有的同向比较。不能因数字相同，把不同边界归给作者。
+  const fromSource = limits(sources), fromAnswer = limits(answers);
+  for (const block of authorBlocks.map(compact)) {
+    if (/《|原文|原始|资料|来源|被替代|不采用/.test(block)) continue;
+    for (const key of limits(block)) {
+      assert(!fromSource.has(key) || fromAnswer.has(key),
+        '单独标为作者裁定的内容含有只见于原文的数量条件。请拆开不同依据，在同一处分别标明原文标题、小节和作者补答。');
+    }
+  }
+}
+
 function checkPageQuantities() {
   const page = path.join(root, 'index.html');
   assert(fs.existsSync(page) && fs.lstatSync(page).isFile() && fs.statSync(page).size <= 6291456,
@@ -144,11 +202,15 @@ function checkPageQuantities() {
   };
   // 与工作区输入一致。只核对冻结的资料、已提交的作者补答及保存的正文，制作要求不能提供新事实。
   const knowledge = path.join(root, 'knowledge');
+  const originals = [];
+  let replies = '';
   if (fs.existsSync(knowledge)) {
     assert(fs.lstatSync(knowledge).isDirectory());
     for (const entry of fs.readdirSync(knowledge, { withFileTypes: true })) {
       if (!entry.isFile()) continue;
       const raw = fs.readFileSync(path.join(knowledge, entry.name), 'utf8');
+      if (entry.name === 'author-corrections.md') replies = raw;
+      else originals.push(/<\/?[a-z][^>]*>/i.test(raw) ? visibleText(raw) : raw);
       add(raw);
       if (/<\/?[a-z][^>]*>/i.test(raw)) add(visibleText(raw));
     }
@@ -159,7 +221,10 @@ function checkPageQuantities() {
   }
   const issues = [];
   let position = 0;
-  for (const claim of quantities(visibleText(fs.readFileSync(page, 'utf8')))) {
+  const blocks = [];
+  const body = visibleText(fs.readFileSync(page, 'utf8'), blocks);
+  checkSources(originals.join('。'), replies, blocks);
+  for (const claim of quantities(body)) {
     position++;
     if (claim.structural || source.get(claim.key)?.some(item => aligns(item, claim))) continue;
     issues.push('第 ' + position + ' 处计数');
