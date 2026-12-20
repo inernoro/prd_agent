@@ -42,6 +42,9 @@
   aside:has(+ main .viewer.has-video) :is(.evidence-nav,.section-nav) { flex-direction:row }
   aside:has(+ main .viewer.has-video) .section-nav-item { flex:none; align-items:center; min-height:44px }
   aside:has(+ main .viewer.has-video) .evidence-nav a { flex:0 0 188px; grid-template-columns:62px 1fr; padding:2px }
+  /* 时间和风险提示同排。留足三位图号与两位分钟数，避免隐藏项撑高整条导航。 */
+  aside:has(+ main .viewer.has-video) .evidence-nav a:is(.is-fail,.is-risk) { flex-basis:234px }
+  aside:has(+ main .viewer.has-video) .nav-copy span { white-space:nowrap }
   aside:has(+ main .viewer.has-video) .nav-thumb { width:62px; height:40px }
   aside:has(+ main .viewer.has-video) .nav-copy small { -webkit-line-clamp:1 }
 }
@@ -173,3 +176,54 @@
     }
   }
 }
+
+@media screen {
+  .viewer[data-stage-mode="video"] [data-full-recording]:not(.is-pinned):not(.is-natural) .vw-vmedia video[data-detail-visible]:not(:fullscreen) {
+    object-position:var(--detail-left) center; background:#e8e8e6
+  }
+  .vw-vmedia [data-vw-detail] {
+    position:absolute; color:#262623; font-size:14px; line-height:26px; font-weight:600;
+    text-align:left; pointer-events:none
+  }
+  .vw-vmedia [data-vw-detail] canvas {
+    width:100%; display:block; border-radius:6px; box-shadow:0 0 0 1px var(--line)
+  }
+}
+
+@media screen {
+  .reader-index-link {
+    display:inline-flex; align-items:center; justify-content:center; flex:none; padding:4px; min-height:44px; white-space:nowrap;
+    color:var(--ink); font-size:14px; font-weight:600; text-underline-offset:4px
+  }
+  #reader-recordings { margin-block:6px 18px; scroll-margin-top:80px }
+  #reader-video { scroll-margin-top:72px }
+  #reader-recordings a[aria-current] { background:var(--soft) }
+  #reader-recordings h2 { font-size:18px; margin:0 0 6px }
+  #reader-recordings ol { margin:0; padding:0; list-style:none }
+  #reader-recordings a {
+    display:grid; grid-template-columns:minmax(66px,16%) minmax(0,1fr) auto; gap:14px;
+    align-items:center; padding:10px 4px; min-height:48px; border-bottom:1px solid var(--line);
+    font-size:15px; line-height:1.55; color:var(--ink); text-decoration:none; overflow-wrap:anywhere
+  }
+  #reader-recordings a:is(:hover,:focus-visible) { background:var(--soft) }
+  #reader-recordings span { color:var(--dw-muted); font-size:13px; font-variant-numeric:tabular-nums }
+  #reader-recordings strong { font-weight:500 }
+}
+
+@media screen and (min-width:1200px) {
+  .side-controls:has(.reader-index-link) .reader-verdict { flex:1 }
+}
+@media screen and (max-width:640px) {
+  .side-controls:has(.reader-index-link) { gap:3px }
+  .side-controls .reader-index-link { font-size:12px; padding-inline:2px }
+  .side-controls:has(.reader-index-link) .reader-verdict { flex:1; min-width:66px }
+}
+
+@media screen and (max-width:640px) and (orientation:portrait) {
+  .vw-video-shell > [data-vw-detail] { padding:2px 6px 6px; font-size:13px; color:var(--ink); line-height:24px }
+  .vw-video-shell > [data-vw-detail] canvas {
+    display:block; width:100%; height:clamp(128px,calc(100dvh - min(82vw,520px) - 276px),238px);
+    border-radius:6px; box-shadow:0 0 0 1px var(--line)
+  }
+}
+.viewer[data-stage-mode="image"] .vw-video-shell > [data-vw-detail] { display:none }

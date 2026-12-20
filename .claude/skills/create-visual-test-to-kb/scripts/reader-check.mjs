@@ -29,6 +29,29 @@ async function measureFirstFrame(timeout) {
       || r.top < navBottom - 2 || r.bottom > innerHeight + 2 || paintedWidth < available * 0.76) {
     throw new Error('未放大时实录过小、被遮挡或在首屏外 ' + JSON.stringify(metrics));
   }
+  // 验实际位置。旧的居中样式会使可见的局部放大遮住全景。
+  const detail = video.parentElement.querySelector('[data-vw-detail]');
+  if (footage && detail && h > w && r.width >= 680 && r.height >= 345 && video.requestVideoFrameCallback
+      && r.width >= paintedWidth + Math.max(w, paintedWidth * 1.25) + 84) {
+    const pane = detail.getBoundingClientRect();
+    const pos = style.objectPosition.split(' ')[0];
+    const gap = pane.left - r.left - parseFloat(pos) - paintedWidth;
+    metrics.detail = { width: Math.round(pane.width), gap: Math.round(gap) };
+    if (detail.hidden || !pos.endsWith('px') || parseFloat(pos) < 0 || gap < 12 || pane.bottom > r.bottom - 46
+        || pane.top < r.top || pane.right > r.right || pane.width < paintedWidth * 1.2) {
+      throw new Error('同步放大未显示或盖住了全景与控件 ' + JSON.stringify(metrics));
+    }
+  }
+  if (footage && w > h && video.closest('[data-narrow-detail]') && video.requestVideoFrameCallback
+      && matchMedia('(max-width:640px) and (orientation:portrait)').matches) {
+    const closeup = video.closest('[data-vw-video-shell]').querySelector('[data-vw-detail] canvas');
+    const box = closeup?.getBoundingClientRect();
+    if (!box || box.width < r.width * .85 || box.height < 115 || box.top < r.bottom
+        || box.right > innerWidth || !closeup.checkVisibility({ visibilityProperty: true })) {
+      throw new Error('竖屏查看电脑实录时，同步放大缺失或挡住全景');
+    }
+    metrics.detail = { width: Math.round(box.width), height: Math.round(box.height) };
+  }
   return metrics;
 }
 
@@ -94,6 +117,26 @@ export async function auditReader(page, timeout) {
       await frame.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
       const first = await frame.evaluate(measureFirstFrame, timeout);
       const row = { width: size.width, height: size.height, first };
+      const directory = frame.locator('.reader-index-link');
+      if (size === original && await directory.count()) {
+        const start = frame.locator('#reader-recordings a[aria-current]');
+        await directory.click({ timeout });
+        await frame.waitForFunction(() => {
+          const b = document.querySelector('#reader-recordings')?.getBoundingClientRect();
+          return b && b.top >= 0 && b.top < innerHeight - 48 && document.querySelector('video')?.paused;
+        }, null, { timeout });
+        row.entries = await frame.locator('#reader-recordings li a').count();
+        if (await start.count()) {
+          const time = await frame.locator('video[data-acceptance-video]').evaluate(v => v.currentTime);
+          await start.click({ timeout });
+          await frame.waitForFunction(t => {
+            const v = document.querySelector('video[data-acceptance-video]');
+            const box = v.getBoundingClientRect();
+            return v.paused && Math.abs(t - v.currentTime) < .05 && box.top >= 0 && box.bottom < innerHeight + 2;
+          }, time, { timeout });
+        }
+        await frame.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      }
       const movie = frame.locator('[data-full-recording] video[data-acceptance-video]');
       if (first && await movie.count()) {
         // 片头没有业务页面，测完片头还要读一次实际操作和同步字幕。

@@ -155,6 +155,45 @@ def ass_time(seconds):
     return f"{cs // 360000}:{cs // 6000 % 60:02}:{cs // 100 % 60:02}.{cs % 100:02}"
 
 
+def attach_action_regions(runs, track):
+    """放大区按本场真实点击位置移动。只记录原片中的时间和坐标，不改变字幕或画面。"""
+    for number, run in enumerate(runs, 1):
+        if run.get("device") != "desktop" or run.get("crop") is not None:
+            continue
+        src = Path(run["file"]).resolve()
+        timeline, manifest = src.with_name("video-timeline.json"), src.with_name("manifest.json")
+        if not timeline.is_file() or not manifest.is_file():
+            continue
+        shots = json.loads(manifest.read_text(encoding="utf-8"))
+        if not isinstance(shots, list):
+            continue
+        marks = {m.get("name"): m.get("marks") for m in shots if isinstance(m, dict)}
+        cues = json.loads(timeline.read_text(encoding="utf-8")).get("subtitles", [])
+        for entry in track:
+            if entry.get("session") != number or entry.get("phase") != "intent" or entry.get("coverage") != "full":
+                continue
+            start, stop = entry["sourceStartSec"], entry["sourceEndSec"]
+            areas = []
+            for cue in cues:
+                if cue.get("phase") != "intent":
+                    continue
+                point = cue.get("rawActionSec")
+                if type(point) not in (int, float) or not start <= round(point * FPS) / FPS < stop:
+                    continue
+                target = marks.get(f"before-action-{cue.get('stepNo')}")
+                if not isinstance(target, list) or not target or not isinstance(target[0], dict):
+                    continue
+                rect = [target[0].get(k) for k in ("x", "y", "w", "h")]
+                if not all(type(n) in (int, float) and 0 <= n <= 1 for n in rect):
+                    continue
+                before = cue.get("rawStartSec")
+                at = max(start, before) if type(before) in (int, float) and before <= point else point
+                # 指针点击后短暂停留，再让位给本步的结果区域。
+                areas.append([round(at - start, 3), round(min(stop, point + .65) - start, 3), *rect])
+            if areas:
+                entry["actionRegions"] = sorted(areas)
+
+
 def captions(plan, cues):
     """将结论、来源和字幕写入画面外留出的区域。另保留供报告、读屏及简单模型使用的文字轨。"""
     events = ["""[Script Info]
@@ -301,6 +340,7 @@ def render(plan, output):
             if "session" in cue:
                 cue["sourceSize"] = frames[cue["session"] - 1]
                 cue["coverage"] = plan.get("coverage", "full")
+        attach_action_regions(plan["runs"], track)
         meta = dict(coverage=plan.get("coverage", "full"), sizeBytes=video.stat().st_size, compactDurationSec=duration, crf=crf,
                     source=plan["source"], subtitles=track, chapters=chapters, burnedIn=True,
                     crops=[run.get("crop") for run in plan["runs"]])

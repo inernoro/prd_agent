@@ -1071,6 +1071,85 @@ class VideoAttachmentTests(unittest.TestCase):
         card = dict(burnedIn=True, text="开场", startSec=0, endSec=10)
         self.assertNotIn("gutterPct", archive_report._normalize_video_subtitles([card], [], [])[0])
 
+    def test_verified_recording_receipts_are_visible_without_expanding_the_dossier(self):
+        target = "https://example.test/reports?project=maps&folder=aa&report=bb"
+        deep = f"[打开验收报告](<{target}>)"
+        md = ("## 按时间看实录\n\n| 片段 | 重点 | 验收记录 |\n| --- | --- | --- |\n"
+              f"| 18:12 | 问答 <试问> | {deep} |\n| 附录 | 参考 | [说明](#reader-summary) |")
+        self.assertIn('href="https://example.test/reports?project=maps&amp;folder=aa&amp;report=bb"', archive_report._render_inline(deep))
+        report = archive_report.build_interactive_html("合订本", "conditional", md, [],
+                                                       video_src="data:video/mp4;base64,AAAA")
+        self.assertIn('href="#reader-recordings">实录目录', report)
+        current = "| 18:14 | 当前录像 | [当前实录](#reader-video) |"
+        marker, directory = archive_report._recording_index(md + "\n" + current + "\n" + current)
+        self.assertIn("实录目录", marker)
+        self.assertEqual(directory.count('aria-current="true"'), 1)
+        self.assertIn('href="#reader-video"', directory)
+        self.assertEqual(report.count('id="reader-video"'), 1)
+        self.assertIn("<strong>问答 &lt;试问&gt;</strong>", report)
+        self.assertLess(report.index('id="reader-recordings"'), report.index('<details class="dc-rest" data-raw-dossier'))
+        self.assertEqual(("", ""), archive_report._recording_index(md.replace("按时间看实录", "其他材料")))
+
+    def test_portrait_player_uses_same_step_focus_without_leaking_another_session(self):
+        cue = dict(text="等待改稿", startSec=1, endSec=2, burnedIn=True, device="mobile",
+                   sourceSize=[374, 812], coverage="full", sourceStartSec=5, session=1, stepNo=2)
+        plan = [dict(cue, phase="intent"),
+                dict(cue, phase="verify", shotName="preview", startSec=2, endSec=3),
+                dict(cue, phase="verify", shotName="edge", session=2, startSec=3, endSec=4),
+                dict(cue, phase="intent", session=3, startSec=4, endSec=5)]
+        shots = [dict(name="preview", marks=[dict(y=.72, h=.12)]),
+                 dict(name="edge", readerFocusY=.9, marks=[dict(y=.01, h=.05)])]
+        cues = archive_report._normalize_video_subtitles(plan, [], shots)
+        self.assertEqual(cues[0]["phone"], cues[1]["phone"])
+        self.assertAlmostEqual(.78, cues[0]["phone"]["y"])
+        self.assertEqual(.9, cues[2]["phone"]["y"])
+        self.assertEqual(.5, cues[3]["phone"]["y"])
+        for change in [dict(device="desktop"), dict(coverage="excerpt"),
+                       dict(crop=[0, 0, 374, 812]), dict(sourceSize=[812, 374]), dict(burnedIn=False)]:
+            other = archive_report._normalize_video_subtitles([{**cue, **change}], [], shots)
+            self.assertFalse(other[0].get("phone"))
+        self.assertEqual(.5, archive_report._phone_detail(dict(readerFocusY=-1), 375, 812)["y"])
+
+    def test_narrow_viewer_can_read_desktop_marks_on_the_same_frame(self):
+        cue = dict(text="手写追问", startSec=0, endSec=3, burnedIn=True, device="desktop",
+                   sourceSize=[1220, 768], coverage="full", sourceStartSec=0, session=1, stepNo=3)
+        plan = [dict(cue, phase="intent"),
+                dict(cue, phase="verify", shotName="input", startSec=3, endSec=5),
+                dict(cue, phase="intent", session=2, startSec=5, endSec=7)]
+        mark = dict(x=.65, y=.84, w=.29, h=.06)
+        shots = [dict(name="input", marks=[mark])]
+        cues = archive_report._normalize_video_subtitles(plan, [], shots)
+        self.assertEqual(cues[0]["desktop"], dict(mark, width=1220, height=768))
+        self.assertEqual(cues[0]["desktop"], cues[1]["desktop"])
+        self.assertNotIn("desktop", cues[2])
+        for change in [dict(device="mobile"), dict(coverage="excerpt"),
+                       dict(crop=[0, 0, 640, 480]), dict(sourceSize=[375, 812]), dict(burnedIn=False)]:
+            transformed = archive_report._normalize_video_subtitles([dict(plan[1], **change)], [], shots)
+            self.assertNotIn("desktop", transformed[0])
+        for invalid in ({}, dict(mark, w=.7), dict(mark, x=True), dict(mark, y=-.2)):
+            self.assertIsNone(archive_report._desktop_detail(dict(marks=[invalid]), 1280, 800))
+
+    def test_narrow_detail_tracks_original_click_before_the_result(self):
+        import prepare_walkthrough as walk
+        with tempfile.TemporaryDirectory() as path:
+            folder = pathlib.Path(path)
+            action = dict(phase="intent", stepNo=7, rawStartSec=3.18, rawActionSec=4.24)
+            (folder / "video-timeline.json").write_text(json.dumps(dict(subtitles=[action])))
+            button = dict(x=.7, y=.08, w=.06, h=.04)
+            (folder / "manifest.json").write_text(json.dumps([dict(name="before-action-7", marks=[button])]))
+            shot = dict(name="reply", marks=[dict(x=.69, y=.85, w=.26, h=.04)])
+            cue = dict(text="点文档提问", startSec=10, endSec=14, burnedIn=True, device="desktop",
+                       sourceSize=[1220, 768], coverage="full", sourceStartSec=3, sourceEndSec=7, session=1, stepNo=1)
+            track = [dict(cue, phase="intent"), dict(cue, phase="verify", startSec=14, endSec=18, shotName="reply")]
+            walk.attach_action_regions([dict(file=str(folder / "walkthrough.webm"), device="desktop")], track)
+            track[0]["actionRegions"].extend([["broken"], [1, 5, .1, .2, .3, .4], [2, 3, .95, .8, .25, .2]])
+            before, after = archive_report._normalize_video_subtitles(track, [], [shot])
+            self.assertEqual(len(before["regions"]), 1)
+            self.assertAlmostEqual(before["regions"][0]["start"], 10.18)
+            self.assertEqual(before["regions"][0]["area"]["y"], .08)
+            self.assertEqual(after["desktop"]["y"], .85)
+            self.assertNotIn("regions", after)
+
     def test_phone_report_keeps_zoom_next_to_video_switch_within_short_frame(self):
         report = archive_report.build_interactive_html(
             "手机录屏", "pass", "## 步骤", [], video_src="data:video/mp4;base64,AAAA")

@@ -593,7 +593,11 @@ def _render_inline(text):
 
     def link_repl(m):
         label = html.escape(m.group(1).strip())
-        url = html.escape(m.group(2).strip(), quote=True)
+        # 归档核验回执使用 Markdown 尖括号链接，尖括号本身不是目标地址的一部分。
+        url = m.group(2).strip()
+        if re.fullmatch(r"<https?://[^<>\s]+>", url):
+            url = url[1:-1]
+        url = html.escape(url, quote=True)
         target = ' target="_blank" rel="noopener noreferrer"' if re.match(r"https?://", url) else ""
         return stash(f'<a href="{url}"{target}>{label}</a>')
 
@@ -2753,12 +2757,52 @@ def _build_webvtt_data_uri(subtitles):
     return "data:text/vtt;charset=utf-8," + quote("\n".join(lines))
 
 
+def _desktop_detail(shot, width, height):
+    """在窄屏补充当前标注所在的一段，全景与时间轴仍完整保留。"""
+    marks = (shot or {}).get("marks")
+    if not (width > height >= 2 and isinstance(marks, list) and marks and isinstance(marks[0], dict)):
+        return None
+    x, y, w, h = (marks[0].get(k) for k in ("x", "y", "w", "h"))
+    if not all(type(n) in (float, int) and 0 <= n <= 1 for n in (x, y, w, h)):
+        return None
+    if not w or not h or x + w > 1.001 or y + h > 1.001:
+        return None
+    fit = min(1, 1440 / width, 900 / height)
+    return {"width": int(width * fit) // 2 * 2, "height": int(height * fit) // 2 * 2,
+            "x": x, "y": y, "w": w, "h": h}
+
+
+def _phone_detail(shot, width, height):
+    """全景录屏的局部放大只取同一帧。使用归一化纵坐标，不依赖字幕中的业务词。"""
+    if not (0 < width < height):
+        return None
+    shot = shot or {}
+    y = shot.get("readerFocusY")
+    marks = shot.get("marks")
+    if y is None and isinstance(marks, list) and marks and isinstance(marks[0], dict):
+        top, size = marks[0].get("y"), marks[0].get("h")
+        if all(type(n) in (float, int) and 0 <= n <= 1 for n in (top, size)):
+            y = top + size / 2
+    # 与压片使用的偶数像素一致。
+    fit = min(1, 900 / height)
+    w, h = (int(side * fit) // 2 * 2 for side in (width, height))
+    if w < 2 or h < 2:
+        return None
+    return {"width": w, "height": h, "y": y if type(y) in (int, float) and 0 <= y <= 1 else .5}
+
+
 def _normalize_video_subtitles(video_subtitles, video_chapters, manifest):
     """归一化双态讲解字幕（即将操作 + 重点核验），缺失时自动从章节与截图清单补齐。"""
     shots_by_name = {
         str(s.get("name") or "").strip(): s
         for s in (manifest or [])
         if str(s.get("name") or "").strip()
+    }
+    # 同步一个步骤的预告与核验时的观察位置。画面来自当时的原片，不能预播结果。
+    focus_by_step = {
+        (cue["session"], cue["stepNo"]): shots_by_name.get(str(cue.get("shotName") or ""))
+        for cue in video_subtitles or []
+        if cue.get("phase") == "verify" and type(cue.get("session")) is int and type(cue.get("stepNo")) is int
     }
     cues = []
     for raw in video_subtitles or []:
@@ -2799,6 +2843,28 @@ def _normalize_video_subtitles(video_subtitles, video_chapters, manifest):
                 fit = min(1, fit)
             item["gutterPct"] = max(0, round(50 * (1 - fit * box[2] / 1440), 8))
             item["padY"] = max(0, (900 - fit * box[3]) / 2 - 2) if item["fullPage"] else 0
+            if item["fullPage"]:
+                focus = shot
+                if not focus and type(raw.get("session")) is int and type(raw.get("stepNo")) is int:
+                    focus = focus_by_step.get((raw["session"], raw["stepNo"]))
+                if raw.get("device") == "mobile":
+                    item["phone"] = _phone_detail(focus, box[2], box[3])
+                elif detail := _desktop_detail(focus, box[2], box[3]):
+                    item["desktop"] = detail
+                    points = raw.get("actionRegions")
+                    if isinstance(points, list) and raw.get("phase") == "intent":
+                        regions = []
+                        for part in points:
+                            if not isinstance(part, list) or len(part) != 6:
+                                continue
+                            left, right, *rect = part
+                            if not all(type(t) in (float, int) for t in (left, right)) or not 0 <= left < right <= e_sec - s_sec + .001:
+                                continue
+                            area = _desktop_detail({"marks": [dict(zip(("x", "y", "w", "h"), rect))]}, box[2], box[3])
+                            if area:
+                                regions.append({"start": s_sec + left, "end": s_sec + right, "area": area})
+                        if regions:
+                            item["regions"] = regions
             item["frameLabel"] = f"{device} · {str(raw.get('label') or '局部')[:20]} · 原片 +{offset:g} 秒"
         if raw.get("overlayMarks") and isinstance(raw.get("marks"), list):
             item["marks"] = raw["marks"]
@@ -2830,6 +2896,38 @@ def _normalize_video_subtitles(video_subtitles, video_chapters, manifest):
     return cues
 
 
+def _recording_index(markdown):
+    """分卷仍是独立的完整验收。将经过核验的报告链接同时放到播放器后，避免只藏在原始台账中。"""
+    links = []
+    here = False
+    for row in _section_table_rows(markdown, "按时间看实录"):
+        if len(row) != 3:
+            continue
+        stamp, caption, target = [col.strip() for col in row]
+        if not stamp or not caption:
+            continue
+        if not here and re.fullmatch(r"\[[^\]]+\]\(#reader-video\)", target):
+            links.append(f'<li><a href="#reader-video" aria-current="true">'
+                         f'<span>{html.escape(stamp)}</span><strong>{html.escape(caption)}</strong>'
+                         '<span>本片</span></a></li>')
+            here = True
+            continue
+        # 仅识别验收中心的报告深链。允许原样粘贴 verify-open 输出的 Markdown。
+        match = re.fullmatch(r"\[[^\]]+\]\(<?(https://[^/\s<>?#]+/reports\?[^<>\s)]+)>?\)", target)
+        if not match or not re.search(r"[?&]report=[^&]+", match.group(1)):
+            continue
+        links.append(f'<li><a target="_blank" rel="noopener noreferrer" href="{html.escape(match[1], quote=True)}">'
+                     f'<span>{html.escape(stamp)}</span><strong>{html.escape(caption)}</strong>'
+                     '<span aria-hidden="true">↗</span></a></li>')
+    if not links:
+        return "", ""
+    return (
+        '<a class="reader-index-link" href="#reader-recordings">实录目录</a>',
+        '<nav id="reader-recordings" aria-label="按时间看实录"><h2>按时间看实录</h2>'
+        f'<ol>{"".join(links)}</ol></nav>',
+    )
+
+
 def build_interactive_html(
     title,
     verdict,
@@ -2845,7 +2943,7 @@ def build_interactive_html(
     video_scene_switches=None,
     video_subtitles=None,
 ):
-    """交互式验收 HTML（模板契约 interactive-html-v2 不变，首屏是结论加一张大图）。
+    """交互式验收 HTML（模板契约 interactive-html-v2 不变，首屏保留结论与实录或证据大图）。
 
     flavor 只决定报告叫什么：acceptance 是单次验收，daily 是每日巡检。
     结构性 class（layout/hero/evidence-nav/reportBody 等）与模板标记保持兼容，
@@ -2980,6 +3078,7 @@ def build_interactive_html(
 
     # 统一视觉验收首屏：左主舞台支持「带双态讲解字幕的实走视频 <-> 高清圈注大图」原位切换，
     # 右侧保留验收图片列表；无视频时优雅降级为关键帧大图并给出轻量提示。
+    recording_link, recording_index = _recording_index(markdown_content)
     viewer_html = ""
     start = 0
     shot_inner_html = ""
@@ -3047,6 +3146,8 @@ def build_interactive_html(
                 framed_attr += f' data-full-recording data-frame-at="{recorded[0]["startSec"]}"'
                 if all(cue["gutterPct"] > 18.75 for cue in recorded):
                     framed_attr += " data-portrait-recording"
+                if recorded[0].get("desktop"):
+                    framed_attr += " data-narrow-detail"
         cc_button = "" if burned_in else (
             '<button type="button" class="active" data-vw-video-only data-vw-cc aria-pressed="true">字幕：开</button>'
         )
@@ -3063,7 +3164,7 @@ def build_interactive_html(
             if shot_inner_html else ""
         )
         video_block = (
-            '<div class="vw-video-slot" data-vw-video-slot>'
+            '<div class="vw-video-slot" id="reader-video" data-vw-video-slot>'
             f'<div class="vw-video-shell" data-vw-video-shell{framed_attr}>'
             '<div class="vw-vhead">'
             f'{mode_tabs_html}'
@@ -3085,6 +3186,7 @@ def build_interactive_html(
             '<div class="vw-stage-deck">'
             '<div class="vw-vmedia">'
             f'<video data-acceptance-video aria-labelledby="acceptance-video-title" autoplay muted playsinline controls preload="metadata"{poster_attr} src="{html.escape(video_src, quote=True)}">{track_html}</video>'
+            '<div data-vw-detail hidden aria-hidden="true">同步局部放大<canvas></canvas></div>'
             '<div class="vw-marker-layer" data-vw-marker-layer aria-hidden="true"></div>'
             '<div class="vw-scene-toast" data-vw-scene-toast data-cross="true" aria-live="polite">'
             '<span class="vw-scene-kind" data-vw-scene-kind></span><strong data-vw-scene-text></strong></div>'
@@ -3614,7 +3716,7 @@ def build_interactive_html(
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <meta name="map-acceptance-template" content="interactive-html-v2"/>
-<meta name="map-acceptance-reader" content="2"/>
+<meta name="map-acceptance-reader" content="3"/>
 <title>{html.escape(title)}</title>
 <style>{_REPORT_CSS}
 {ledger_css}
@@ -3625,6 +3727,7 @@ def build_interactive_html(
 <aside id="report-navigation">
   <div class="side-controls">
     {reader_summary}
+    {recording_link if video_src else ""}
     <div class="side-tabs" role="tablist" aria-label="报告导航">
       <button class="side-tab active" type="button" role="tab" aria-selected="true" aria-controls="side-panel-evidence" data-side-tab="evidence">截图<small>{evidence_count}</small></button>
       <button class="side-tab" type="button" role="tab" aria-selected="false" aria-controls="side-panel-contents" data-side-tab="contents">目录</button>
@@ -3646,6 +3749,7 @@ def build_interactive_html(
     <div class="metric-grid">{summary_html}</div>
   </header>
   {viewer_html}
+  {recording_index}
   {video_html}
   {design_ledger_html}
   {reviewer_focus_html}
@@ -3960,6 +4064,7 @@ def build_interactive_html(
     var t=targetForHash(hash);
     if(!t) return;
     ev.preventDefault();
+    if(hash==='#reader-video' && viewer) setStageMode('video');
     if(a.hasAttribute('data-stage-link')){{
       setStageMode('image');
       showStage(stageLinks.indexOf(a),true);
@@ -4133,6 +4238,15 @@ def build_interactive_html(
     var videoShell=viewer.querySelector('[data-vw-video-shell]');
     var accVideo=videoShell&&videoShell.querySelector('video');
     if(videoSlot&&videoShell&&accVideo){{
+      var recordings=document.getElementById('reader-recordings');
+      if(recordings){{
+        document.querySelector('.reader-index-link')?.addEventListener('click',function(){{
+          accVideo.pause();
+        }});
+        recordings.addEventListener('click',function(event){{
+          if(event.target.closest('a[target="_blank"]')) accVideo.pause();
+        }});
+      }}
       var pinEnabled=false;
       var pinCollapsed=false;
       var ccEnabled=true;
@@ -4180,6 +4294,9 @@ def build_interactive_html(
       // 窄屏读实录时复用同一字幕与设备信息。只去掉制作时的左右补边，原尺寸和原生全屏保留全帧。
       var framed=videoShell.hasAttribute('data-walkthrough');
       var visibleFrame=null;
+      {(Path(_SCRIPT_DIR) / "reader-detail.js").read_text(encoding="utf-8")}
+      var syncDetail=videoShell.hasAttribute('data-full-recording') && subtitleCues.some(function(c){{return !!(c.phone||c.desktop);}})
+        ? createPlaybackDetail(accVideo,videoShell) : null;
       function syncFraming(t){{
         if(!framed||!pinSub||!accVideo.videoWidth) return;
         if(visibleFrame&&t>=visibleFrame.startSec&&t<visibleFrame.endSec) return;
@@ -4204,6 +4321,7 @@ def build_interactive_html(
       if((framed||subtitleCues.length)&&accVideo.requestVideoFrameCallback){{
         accVideo.requestVideoFrameCallback(function showFrame(now,frame){{
           syncFraming(frame.mediaTime);
+          if(syncDetail)syncDetail(visibleFrame,frame.mediaTime);
           syncSubtitleAt(frame.mediaTime);
           accVideo.requestVideoFrameCallback(showFrame);
         }});
