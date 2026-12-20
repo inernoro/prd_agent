@@ -16,6 +16,17 @@ const pair = (overrides: Partial<ImprovementSample> = {}): ImprovementInput => (
 });
 
 describe('持续优化的证据边界', () => {
+  it('同一访问可以同时遇到遮挡和点击失败，不可按按钮或点击数计算失败率', () => {
+    const after = { ...sample(true), completed: 2, failed: 2,
+      measures: [{ metric: 'covered', n: 4, value: 2 }, { metric: 'cannotDefer', n: 4, value: 2 }] };
+    const item = { schema: 1, scenario: 'approvalFocus', change: 'foreground', after };
+    expect(assessImprovement(readImprovement(item)!)).toMatchObject({ verdict: 'failed', comparable: false });
+    after.measures[0].value = 8;
+    expect(readImprovement(item)).toBeNull();
+    after.measures[0].value = 0;
+    after.measures[1].value = 1;
+    expect(readImprovement(item)).toBeNull();
+  });
   it('明示选择被覆盖时不能算成功，区分日志消失和在途取消', () => {
     const after = { ...sample(true), completed: 1, failed: 2,
       measures: [{ metric: 'overridden', n: 3, value: 2 }, { metric: 'cancelledRead', n: 3, value: 1 },

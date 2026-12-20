@@ -31,6 +31,7 @@ export const improvementMetrics = {
   asset400: ['列表脚本原地址 400', '次', 0], retryScript: ['备用脚本请求', '次'],
   reload: ['发生重载的访问', '次', 0], unread: ['未读到日志', '次', 0],
   overridden: ['手选页签被切走', '次', 0], cancelledRead: ['切走时读取被取消', '次', 0], vanished: ['已显示的日志消失', '次', 0],
+  covered: ['授权按钮被浮窗遮挡的访问', '次', 0], cannotDefer: ['稍后处理无法点击的访问', '次', 0],
   navigationErrors: ['页面导航失败', '次', 0], httpErrors: ['HTTP 错误响应', '次', 0],
   cpu: ['CPU 使用率', '%'], memory: ['内存使用率', '%'], disk: ['磁盘使用率', '%'],
   requestStart: ['发出请求前等待', 'ms'], firstByte: ['发出至首字节', 'ms'],
@@ -115,6 +116,8 @@ export const improvementScenarios = {
     next: '从列表点开分支详情并读取系统日志。检查脚本重试后是否重载页面。隔离回放让原脚本持续返回 400，主站仅记录自然请求。' },
   tabContinuity: { title: '主控更新后继续使用旧页', scope: 'reliability', metrics: ['reload', 'unread', 'chain'], sources: ['release'],
     next: '用更新前已打开的分支列表，在切换后直接点详情和系统日志。核对页面重载、未读到日志和成功操作用时。版本号为更新目标。' },
+  approvalFocus: { title: '授权弹窗可操作性', scope: 'reliability', metrics: ['covered', 'cannotDefer'], sources: ['chromium'],
+    next: '让项目提醒和运维申请同时出现，分别检查手机和桌面。核对每个操作按钮的中心位置，并检测“稍后处理”能否点击。按访问计数，不代替用户做审批决定。' },
   logChoice: { title: '系统日志选中状态', scope: 'reliability', metrics: ['overridden', 'cancelledRead', 'vanished'], sources: ['chromium'],
     next: '在失败分支手选系统日志。按正常顺序、详情晚到且日志在途、日志先显示三种顺序核对。只在测试浏览器控制请求顺序，确认最终页签和内容。' },
   designEntry: { title: '设计入口', scope: 'reliability', metrics: ['navigationErrors', 'httpErrors'], sources: ['chromium'],
@@ -138,6 +141,7 @@ export const improvementChanges = {
   incident: '保留异常批次', recovery: '核对正确制品恢复', rollout: '主控版本切换',
   asset: '隔离页面脚本与子面板的共享依赖',
   selection: '保留手动选择的页签',
+  foreground: '授权浮窗在有模态对话框时暂时收起',
   dialog: '检查授权提示遮挡', label: '校正带角标的按钮定位', request: '核对请求与服务端耗时',
 } as const;
 export type ImprovementChange = keyof typeof improvementChanges;
@@ -297,6 +301,11 @@ function sample(v: unknown, scenario: ImprovementScenario, now: number): Improve
     const [reload, unread, elapsed] = row.measures;
     if (!release || reload.n !== total || reload.value! > total || unread.n !== total ||
       unread.value !== failed + timedOut || elapsed.n !== completed) return null;
+  }
+  if (scenario === 'approvalFocus') {
+    const [covered, cannotDefer] = row.measures;
+    if (!release || row.measures.some(m => m.n !== total || m.value! > failed + timedOut)
+      || covered.value! + cannotDefer.value! < failed) return null;
   }
   if (scenario === 'logChoice') {
     const [override, cancelled, vanished] = row.measures;
