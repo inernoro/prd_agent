@@ -27,6 +27,7 @@ export function isAnnotationAnchor(value: unknown): value is HostedSiteCommentAn
 }
 
 type EditPicker = (anchor: HostedSiteCommentAnchor | null, locate?: () => DOMRect | null) => void;
+type EditMark = { picked: EditPicker };
 export type AnnotationDisplayMode = 'hidden' | 'standard' | 'bubble';
 export type AnnotationRect = { left: number; top: number; width: number; height: number };
 export type AnnotationPreview = { id: string; rect: AnnotationRect; obstacles: AnnotationRect[]; markers?: AnnotationRect[]; viewportPositioned?: boolean };
@@ -54,13 +55,15 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
   onOpen: () => void, contentVersionKey?: string, options?: HostedAnnotationOptions) {
   const siteId = site?.id ?? '', siteUrl = site?.siteUrl ?? '';
   const [enabled, setEnabled] = useState(false);
-  const editPicker = useRef<EditPicker | null>(null);
+  const editPicker = useRef<EditMark | null>(null);
+  const [editMark, setEditMark] = useState<EditMark>();
   const finishEditPick = useCallback((anchor: HostedSiteCommentAnchor | null, locate?: () => DOMRect | null) => {
-    const fn = editPicker.current;
-    if (!fn) return false;
+    const mark = editPicker.current;
+    if (!mark) return false;
     editPicker.current = null;
     setEnabled(false);
-    fn(anchor, locate);
+    if (!anchor) setEditMark(undefined);
+    mark.picked(anchor, locate);
     return true;
   }, []);
   const [displayMode, setDisplayMode] = useState<AnnotationDisplayMode>('bubble');
@@ -126,11 +129,12 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
       previewsHidden: previewsHiddenRef.current, revealedPreviewIds: [...revealedPreviews.current], dismissedPreviewIds: [...dismissedPreviews.current],
       contentVersion: contentVersionKey ?? new URL(siteUrl, window.location.href).searchParams.get('v') ?? '', enabled, displayMode,
       threads: threads.filter(t => !t.parentId && t.anchor).map(t => ({ id: t.id, anchor: t.anchor, isResolved: t.isResolved, penHue: penHues[t.id] })),
-      activeId, pending: !!draftAnchor, dualColumn, suggestSelection,
+      activeId, pending: !!draftAnchor || !!editMark, dualColumn, suggestSelection,
     }, '*');
   };
   useEffect(() => {
     editPicker.current = null;
+    setEditMark(undefined);
     connected.current = false;
     setReady(false); setEnabled(false); setDraftAnchor(null); setActiveId(null); setPreview(null); setPreviews(null);
     setMissingIds([]);
@@ -241,7 +245,7 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
       window.clearInterval(retry);
     };
   }, [frameRef, nonce, siteId, revealPreview, dualColumn, finishEditPick]);
-  useEffect(() => { initRef.current(); }, [enabled, displayMode, threads, activeId, draftAnchor, contentVersionKey, dualColumn, suggestSelection, penHues]);
+  useEffect(() => { initRef.current(); }, [enabled, displayMode, threads, activeId, draftAnchor, editMark, contentVersionKey, dualColumn, suggestSelection, penHues]);
   useEffect(() => () => window.clearTimeout(connectionTimeout.current), []);
   const notifyFrame = useCallback(() => {
     connected.current = false; documentScroll.current = null; lastDocumentScrollTop.current = null; wheelSequence.current = 0;
@@ -318,10 +322,14 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
     frameRef.current?.contentWindow?.postMessage({ type: 'map-annotation-dismiss-selection', siteId, nonce }, '*');
   }, [frameRef, siteId, nonce]);
   const selectForEdit = useCallback((picked: EditPicker) => {
-    editPicker.current = picked;
+    // 让预览页在点选期间保留标记，释放时只清理本次编辑，保留独立的批注草稿。
+    const mark = { picked };
+    setEditMark(mark);
+    editPicker.current = mark;
     select();
     return () => {
-      if (editPicker.current === picked) { editPicker.current = null; setEnabled(false); }
+      setEditMark(current => current === mark ? undefined : current);
+      if (editPicker.current === mark) { editPicker.current = null; setEnabled(false); }
     };
   }, [select]);
   return { revealText, selectForEdit, pickingText: !!editPicker.current, cancelEditPick: () => finishEditPick(null), enabled, ready, connectionChecked, displayMode, setDisplayMode, preview, previews, allPreviewsHidden, hasHiddenPreviews: allPreviewsHidden || dismissedPreviewIds.size > 0, hideAllPreviews, showAllPreviews, dismissPreview, openThread, draftAnchor, activeId, missingIds, threads,

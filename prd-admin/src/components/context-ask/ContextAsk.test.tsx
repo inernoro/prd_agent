@@ -166,15 +166,16 @@ it('显式开启前只会提问，退出后不把迟到的改写写到正文或�
 it('点选网页时收起段落列表，遇到重复选区再由编辑者确认位置', async () => {
   const { root, el, input, button, dispose } = editor();
   const fragments = [{ offset: 0, text: '第一批 37' }, { offset: 10, text: '第二批 37' }];
-  const apply = vi.fn();
+  const apply = vi.fn(), release = vi.fn();
   let pick!: (value: string) => void;
   try {
     await act(async () => root.render(<MicroReplace sourceKey="pick" startOpen web canGenerate
-      pickOnPage={cb => { pick = cb; return vi.fn(); }}
+      pickOnPage={cb => { pick = cb; return release; }}
       load={async () => ({ fragments, apply })}/>));
     expect(el.querySelector('.micro-list')).toBeNull();
     expect(button('搜索原文')).toBeTruthy();
     act(() => pick('37'));
+    expect(release).toHaveBeenCalledTimes(1);
     expect(el.querySelectorAll('.micro-list button')).toHaveLength(2);
     expect(input()).toBeNull();
     act(() => button('2第二批 37').click());
@@ -182,6 +183,26 @@ it('点选网页时收起段落列表，遇到重复选区再由编辑者确认�
     expect(el.querySelectorAll('textarea')).toHaveLength(1);
     expect(apply).not.toHaveBeenCalled();
   } finally { dispose(); }
+});
+
+it.each(['退出微替换', '重选文字', '离开网页'])('网页预览保留点选标记，%s 时释放一次', async action => {
+  const { root, el, type, button, dispose } = editor();
+  const release = vi.fn();
+  let pick!: (value: string) => void;
+  try {
+    await act(async () => root.render(<MicroReplace sourceKey="mark" startOpen web canGenerate={false}
+      pickOnPage={cb => { pick = cb; return release; }}
+      load={async () => ({ fragments: [{ offset: 0, text: '第二批 37' }], apply: vi.fn() })}/>));
+    act(() => pick('第二批 37'));
+    if (action !== '重选文字') type('第二批 42');
+    expect(el.querySelector('.micro-location')).toBeTruthy();
+    expect(release).not.toHaveBeenCalled();
+    if (action !== '离开网页') {
+      act(() => button(action).click());
+      expect(release).toHaveBeenCalledTimes(1);
+    }
+  } finally { dispose(); }
+  expect(release).toHaveBeenCalledTimes(1);
 });
 
 it('无模型权限可以直接改字，保存失败时保留原句和改稿', async () => {

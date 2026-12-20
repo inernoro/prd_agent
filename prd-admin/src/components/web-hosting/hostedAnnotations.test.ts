@@ -259,6 +259,22 @@ describe('hosted page annotation runtime', () => {
     expect(pin.hidden).toBe(false);
     expect(t.win.document.querySelector<HTMLElement>('[data-map-annotation-layer]')!.style.display).toBe('block');
   });
+  it('微替换点选时保留原文蓝线，取消后无需滚动就移除', async () => {
+    const t = await setup();
+    const init = (enabled: boolean, pending: boolean) => t.send({
+      type: 'map-annotation-init', siteUrl: 'https://hosting.example/site/index.html?v=1',
+      dualColumn: true, enabled, pending,
+    });
+    init(true, true);
+    t.win.document.querySelector<HTMLElement>('#intro')!.click();
+    const mark = () => t.layer()!.querySelector('.pending-mark');
+    await expect.poll(mark).toBeTruthy();
+    init(false, true);
+    await tick();
+    expect(mark()).toBeTruthy();
+    init(false, false);
+    await expect.poll(mark).toBeNull();
+  });
   it('binds the clicked element without triggering its original action', async () => {
     const t = await setup(); t.init();
     let clicked = false;

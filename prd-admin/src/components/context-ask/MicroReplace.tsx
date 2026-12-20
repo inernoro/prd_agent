@@ -52,7 +52,7 @@ type Props = EditOptions & {
 type EditRecord = { index: number; changes: ReturnType<typeof editDiff> };
 type EditResult = EditRecord & { undone: boolean };
 type UndoStep = EditRecord & Pick<AppliedEdit, 'undo'>;
-type Selection = { index: number; start: number; end: number; locate?: EditTarget };
+type Selection = { index: number; start: number; end: number; locate?: EditTarget; release?: () => void };
 
 // 只选中数值时，模型偶尔会把选区外已有的单位一起返回。只去掉能与紧随其后的正文核对上的部分。
 function selectedDraft(draft: string, original: string, after: string) {
@@ -160,6 +160,9 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
   const lock = useRef(false);
   const motion = useRef<ReturnType<typeof showEditLocation>>();
   useEffect(() => () => motion.current?.clear(), []);
+  // 点选完成后，原文标记跟随选区，不能被后续的 AI 请求覆盖清理函数。
+  const release = selection?.release;
+  useEffect(() => release, [release]);
   const fragments = snapshot?.fragments ?? [];
   const { index = -1, start = 0, end = 0 } = selection ?? {};
   const item = fragments[index];
@@ -236,14 +239,16 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
     setPicking(true);
     stop.current = pickOnPage((value, locate) => {
       if (epoch.current !== token) return;
+      const releasePick = stop.current;
       stop.current = undefined; setPicking(false);
-      if (!value) return;
+      if (!value) { releasePick?.(); return; }
       const text = value.trim();
       const hits = source.map((f, i) => ({ ...f, i })).filter(f => f.text.includes(text));
       if (text && hits.length === 1 && hits[0].text.indexOf(text) === hits[0].text.lastIndexOf(text)) {
         const hit = hits[0], pos = hit.text.indexOf(text);
-        choose({ index: hit.i, start: pos, end: pos + text.length, locate });
+        choose({ index: hit.i, start: pos, end: pos + text.length, locate, release: releasePick });
       } else {
+        releasePick?.();
         setSearch(hits.length ? text : ''); setLimit(80);
         setError(hits.length ? '有多处相同文字，请按位置选择。' : '未找到对应的正文，请从列表选择。');
       }

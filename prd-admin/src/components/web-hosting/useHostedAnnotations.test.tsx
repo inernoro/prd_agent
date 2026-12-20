@@ -24,6 +24,39 @@ async function mount(dualColumn = false) {
 afterEach(async () => { if (root) await act(async () => root.unmount()); container?.remove(); });
 
 describe('hosted annotation bridge', () => {
+  it('微替换选区随编辑释放，旧清理不会抹掉新选区或普通批注', async () => {
+    await mount(true);
+    const frame = container.querySelector('iframe')!.contentWindow!;
+    const send = vi.spyOn(frame, 'postMessage');
+    const config = () => send.mock.calls.at(-1)![0];
+    const anchor = { kind: 'element', selector: '#intro', tagName: 'p', text: '', elementText: '第 2 批',
+      pagePath: '/', prefix: '', suffix: '', contentVersion: '1' };
+    const clicked = () => window.dispatchEvent(new MessageEvent('message', { source: frame, data: {
+      ...config(), type: 'map-annotation-selected', anchor,
+    } }));
+    const pick = vi.fn();
+    let release!: () => void, next!: () => void;
+    await act(async () => { release = annotations.selectForEdit!(pick); });
+    await act(async () => { clicked(); });
+    expect(pick).toHaveBeenCalledWith(anchor, undefined);
+    expect(annotations.draftAnchor).toBeNull();
+    expect(config()).toMatchObject({ pending: true, enabled: false });
+    await act(async () => { next = annotations.selectForEdit!(pick); });
+    await act(async () => release());
+    expect(annotations.pickingText).toBe(true);
+    await act(async () => { clicked(); });
+    expect(pick).toHaveBeenCalledTimes(2);
+    expect(config().pending).toBe(true);
+    await act(async () => next());
+    expect(config().pending).toBe(false);
+    await act(async () => annotations.select());
+    await act(async () => { clicked(); next(); });
+    expect(annotations.draftAnchor).toEqual(anchor);
+    expect(config().pending).toBe(true);
+    await act(async () => annotations.clearDraft());
+    expect(config().pending).toBe(false);
+  });
+
   it('starts the timeout after the iframe loads and restarts it on navigation', async () => {
     vi.useFakeTimers();
     try {
