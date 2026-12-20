@@ -311,6 +311,8 @@ export type DesignEntry = {
   recordAt?: string;
   id: string; projectId: string; designKey?: string; versions: DesignVersion[]; frozen?: number; pullRequest?: number;
   scope?: DesignScope;
+  /** 人工拖拽或文件夹整理后的文件夹覆写（null 表示移出到外层根目录未分组） */
+  groupOverride?: string | null;
   comments: DesignComment[]; runs: DesignRun[]; feedback?: DesignFeedback[]; reviewRequested?: boolean;
   currentSignoffRunId?: string | null;
   reviewers?: DesignReviewer[];
@@ -441,16 +443,33 @@ export type DesignThumbnailStatus = {
   renders: NonNullable<DesignVersion['renders']>;
 };
 
+export type DesignTeamGroup = {
+  id: string;
+  label: string;
+  createdBy?: string;
+  createdAt?: string;
+};
+
+export type DesignLibraryOrganization = {
+  /** 人工显式创建或重命名的文件夹目录（智能体不可擅自新增未登记文件夹） */
+  folders?: string[];
+  /** 项目下的团队空间列表（画板可自由移入指定团队） */
+  teams?: DesignTeamGroup[];
+  /** 文件夹重命名或解散移出外层的映射（key 为旧文件夹名，value 为新文件夹名或 null 外层根目录） */
+  folderAliases?: Record<string, string | null>;
+};
+
 export type DesignWorkspace = {
   ways?: DesignQuestionWay[];
   judgeTypes?: AcceptanceJudgeType[];
   projectId: string; designs: DesignEntry[]; frameworks: DesignFramework[];
   boards?: DesignBoardEntry[];
+  libraryOrganization?: DesignLibraryOrganization;
   coverPending?: boolean;
   requirements?: DesignRequirement[];
   systems?: DesignSystem[];
   frameworkGovernance?: DesignFrameworkGovernance;
   viewer?: DesignViewerState;
   permissions: { write: boolean; feedback?: boolean; feedbackSupplement?: boolean; frameworkPublish?: boolean; handoffCheck?: boolean; visual?: boolean; review: boolean; sign?: boolean; human?: boolean;
-    installedAcceptance?: boolean; programRecheck?: boolean; implementation?: boolean; steward: boolean; actorId: string; ownerUserId?: string };
+    installedAcceptance?: boolean; programRecheck?: boolean; implementation?: boolean; steward: boolean; actorId: string; actorLabel?: string; ownerUserId?: string };
 };

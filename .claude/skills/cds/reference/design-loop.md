@@ -28,10 +28,18 @@ $CLI design board template --project <项目 ID> --framework FW-CDS-UI --title "
 # 3. 基于模板编写 1 张基准 + 1~3 张对比方向 HTML 后，逐张跑 9 道框架合规门禁（零告警通过）
 $CLI design board validate --project <项目 ID> --framework FW-CDS-UI --file /tmp/demo-1a.html --strict
 
-# 4. 创建个人自由画板（默认 visibility=personal 不打扰团队）并推入多张画框与说明便签
-$CLI design board create --project <项目 ID> --title "<Demo 标题>" --layout row --empty
+# 4. 创建个人自由画板（默认 visibility=personal 账号严格隔离、默认 --layout grid 双排适配屏幕；禁止擅自填写未登记的新 --group 文件夹）并推入画框与版本标记
+$CLI design board create --project <项目 ID> --title "<Demo 标题>" --layout grid --empty
 $CLI design board put-frame <BRD-XXXX> --project <项目 ID> --code 1a --title "基准方案" --file /tmp/demo-1a.html \
-  --width 1280 --height 800 --definition "这块屏幕解决什么" --approach "核心交互做法" --tradeoff "取舍与边界"
+  --width 1280 --height 800 --definition "这块屏幕解决什么" --approach "核心交互做法" --tradeoff "取舍与边界" \
+  --tag-version "V1 基准初稿"
+
+# 5. 查看历史版本、基于指定版本续改提交或手动回滚
+$CLI design board versions <BRD-XXXX> --project <项目 ID>
+$CLI design board show <BRD-XXXX> --project <项目 ID> --version 1
+$CLI design board put-frame <BRD-XXXX> --project <项目 ID> --code 1a --file /tmp/demo-1a-v2.html \
+  --base-version 1 --tag-version "V2 收敛版"
+$CLI design board rollback <BRD-XXXX> --project <项目 ID> --version 1 --note "回退至 V1 基准对照"
 
 # 上传与下载全链路（支持 .html / .dc.html / .zip 导入，以及 dc-html / zip / canvas / tokens / png / pdf 六格式导出）
 $CLI design board put-frame <BRD-XXXX> --project <项目 ID> --file /tmp/bundle.zip

@@ -5,7 +5,7 @@ import type { DesignWorkspaceCommit } from './design-workspace.js';
 // omitted. A card index cannot supply a command receipt or an artifact.
 export type DesignLibraryDelta = Omit<DesignWorkspaceCommit, 'request' | 'assets'> & { recordAt?: string };
 type DesignChange = NonNullable<DesignWorkspaceCommit['design']>;
-const changes = ['id', 'designKey', 'scope', 'comment', 'feedback', 'control', 'frozen', 'freeze', 'unfreeze',
+const changes = ['id', 'designKey', 'scope', 'scopeCleared', 'groupOverride', 'comment', 'feedback', 'control', 'frozen', 'freeze', 'unfreeze',
   'pullRequest', 'reviewRequested', 'reviewers', 'implementation', 'generatedRender', 'generatedCover',
   'upgrade', 'enabledMethods', 'methodSetting'] as const satisfies readonly (keyof DesignChange)[];
 // The queue also needs the source identity and screen selection for missing covers.
@@ -19,7 +19,7 @@ const run = ['id', 'version', 'pullRequest', 'target', 'commit', 'createdAt', 'v
 const include = (prefix: string, fields: readonly string[]) =>
   Object.fromEntries(fields.map(field => [prefix + field, 1]));
 export const libraryProjection = {
-  _id: 0, projectId: 1, revision: 1, framework: 1, frameworkRemoved: 1, frameworkGovernance: 1,
+  _id: 0, projectId: 1, revision: 1, framework: 1, frameworkRemoved: 1, frameworkGovernance: 1, libraryOrganization: 1,
   system: 1, viewing: 1, brief: 1, 'design.record.at': 1,
   ...include('design.', changes), ...include('design.version.', version), ...include('design.run.', run),
 };

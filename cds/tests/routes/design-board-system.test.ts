@@ -16,6 +16,10 @@ import { createDesignWorkspaceRouter, normalizedDesignPath } from '../../src/rou
 import { designProjectKeyOwnerUserId } from '../../src/services/engineering-planning-access.js';
 import { projectKeyAllowsRequest, resolveApiLabel } from '../../src/server.js';
 import { DesignBoardService, InMemoryBoardRevisionStore, type DesignBoardCommit } from '../../src/services/design-board.js';
+import {
+  DesignBoardMapImportService,
+  createInMemoryMapImportAuditSink,
+} from '../../src/services/design-board-map-import.js';
 import { crc32 } from '../../src/utils/zip.js';
 import { designPngDimensions } from '../../src/services/design-package.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
@@ -27,7 +31,12 @@ import {
   buildBoardFrameRuntimeBridge,
   buildBoardZipBytes,
   buildW3cDesignTokensJson,
+  canActorManageBoardOwnership,
+  canActorMutateBoard,
+  computeNextGridFramePosition,
+  extractBoardFramePreviewMeta,
   formatBoardVisualTweakPatch,
+  isBoardVisibleInActorList,
   parseBoardZipBytes,
   parsePortableDcHtml,
   renderBoardReviewDocumentHtml,
@@ -85,16 +94,19 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
   let boardStore: FileProjectRevisionStore<DesignBoardCommit>;
   let workspaceService: DesignWorkspaceService;
   let boardService: DesignBoardService;
+  let mapAuditSink: ReturnType<typeof createInMemoryMapImportAuditSink>;
 
   beforeEach(async () => {
     currentActor = writerActor;
     directory = await mkdtemp(path.join(tmpdir(), 'cds-design-boards-'));
     const wsStore = new FileProjectRevisionStore<DesignWorkspaceCommit>(path.join(directory, 'ws'));
     boardStore = new FileProjectRevisionStore<DesignBoardCommit>(path.join(directory, 'boards'));
+    mapAuditSink = createInMemoryMapImportAuditSink();
     boardService = new DesignBoardService(boardStore, {
       now: () => new Date('2026-12-14T10:00:00.000Z'),
       knownProjects: () => [projectId],
       readDesigns: (pid, actor) => workspaceService.designEntries(pid, actor),
+      allowedAgentFolders: (pid, actor) => workspaceService.allowedFoldersForAgent(pid, actor),
       promoteBrief: (pid, actor, input) => workspaceService.promoteBoardFrameBrief(pid, actor, input),
       renderSnapshot: async (board, options) => {
         const htmlDigest = createHash('sha256')
@@ -150,6 +162,11 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       createDesignWorkspaceRouter({
         service: workspaceService,
         boards: boardService,
+        mapImport: new DesignBoardMapImportService({
+          auditSink: mapAuditSink,
+          allowLocalOriginForTests: true,
+        }),
+        serverEventLogStore: mapAuditSink,
         knownProjects: () => [projectId],
         resolveAccess: (_req, project) => (project === projectId ? currentActor : null),
       }),
@@ -210,6 +227,30 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         '调用画板 MCP',
       ],
       [
+        'POST',
+        '/projects/:projectId/design/boards/map-import',
+        '/projects/prd-agent/design/boards/map-import',
+        '导入托管网页',
+      ],
+      [
+        'GET',
+        '/projects/:projectId/design/boards/:boardId/versions',
+        '/projects/prd-agent/design/boards/BRD-9F2A/versions',
+        '读取画板版本',
+      ],
+      [
+        'POST',
+        '/projects/:projectId/design/boards/:boardId/versions',
+        '/projects/prd-agent/design/boards/BRD-9F2A/versions',
+        '标记画板版本',
+      ],
+      [
+        'POST',
+        '/projects/:projectId/design/boards/:boardId/versions/:version/rollback',
+        '/projects/prd-agent/design/boards/BRD-9F2A/versions/2/rollback',
+        '回滚画板版本',
+      ],
+      [
         'GET',
         '/public/design-boards/:token',
         '/public/design-boards/9f2a4c187e05a1b2c3d4e5f607189900',
@@ -224,6 +265,15 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
 
     expect(normalizedDesignPath('/api/projects/prd-agent/design/boards')).toBe(
       '/api/projects/:projectId/design/boards',
+    );
+    expect(normalizedDesignPath('/api/projects/prd-agent/design/boards/map-import')).toBe(
+      '/api/projects/:projectId/design/boards/map-import',
+    );
+    expect(normalizedDesignPath('/api/projects/prd-agent/design/boards/BRD-9F2A/versions')).toBe(
+      '/api/projects/:projectId/design/boards/:boardId/versions',
+    );
+    expect(normalizedDesignPath('/api/projects/prd-agent/design/boards/BRD-9F2A/versions/2/rollback')).toBe(
+      '/api/projects/:projectId/design/boards/:boardId/versions/:version/rollback',
     );
     expect(normalizedDesignPath('/_cds/api/projects/prd-agent/design/boards/BRD-9F2A')).toBe(
       '/api/projects/:projectId/design/boards/:boardId',
@@ -778,6 +828,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
           onSelectBoard: () => {},
           onOpenPanel: () => {},
           onTogglePresent: () => {},
+          onBackToLibrary: () => {},
           onOpenDesign: () => {},
           onUpdateBoard: () => {},
         }),
@@ -788,9 +839,11 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(canvasHtml).toContain('class="db-canvas-grid-layer"');
     expect(canvasHtml).not.toContain('class="db-board-editorial-head"');
     expect(canvasHtml).not.toContain('class="db-float-top-row"');
-    expect(canvasHtml).toContain('data-testid="board-fullscreen-toggle-btn"');
-    expect(canvasHtml).toContain('画面排布');
-    expect(canvasHtml).toContain('导入 HTML / .dc.html');
+    expect(canvasHtml).toContain('data-testid="board-back-library-btn"');
+    expect(canvasHtml).toContain('data-testid="board-open-versions-btn"');
+    expect(canvasHtml).toContain('data-testid="layout-preset-grid"');
+    expect(canvasHtml).toContain('data-testid="board-import-html-btn"');
+    expect(canvasHtml).toContain('data-testid="board-open-spec-btn"');
     expect(canvasHtml).toContain('交互与摆位');
     expect(canvasHtml).toContain('2 张 HTML');
 
@@ -822,6 +875,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       'src/shared/design-board.ts',
       'src/services/design-board.ts',
       'src/services/design-board-mcp.ts',
+      'src/services/design-board-map-import.ts',
       'web/src/pages/design-workspace/DesignBoardCanvas.tsx',
       'web/src/pages/design-workspace/DesignLibrary.tsx',
       'web/src/pages/design-workspace/design-board.css',
@@ -869,6 +923,9 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       'cds_board_create',
       'cds_board_put_frame',
       'cds_board_put_note',
+      'cds_board_list_versions',
+      'cds_board_tag_version',
+      'cds_board_rollback_version',
       'cds_board_pull_winner',
       'cds_framework_list',
       'cds_framework_get_template',
@@ -2451,5 +2508,490 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         isNav: false,
       }),
     ).toBeNull();
+  });
+
+  it('verifies V2 12-item overhaul: admin vs inernoro personal isolation, team spaces, folder rename/dissolve + agent folder guard, view=all search, 2-row grid coordinate preservation, mini framework spec, board versions/rollback, and MAP Web Hosting import with §12 response audit', async () => {
+    const adminSteward: DesignActor = {
+      kind: 'human',
+      id: 'basic:admin',
+      label: 'admin',
+      steward: true,
+      permissions: ['read', 'write', 'approve'],
+    };
+    const inernoroSteward: DesignActor = {
+      kind: 'human',
+      id: 'github:inernoro',
+      label: 'inernoro',
+      steward: true,
+      permissions: ['read', 'write', 'approve'],
+    };
+
+    // 1. Item 2: Strict personal isolation between admin and inernoro (even though both have steward: true!)
+    currentActor = adminSteward;
+    const adminPersonalRes = await fetch(`${api}/boards`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Admin 专属私密探索画板',
+        frames: [
+          { code: '1a', title: '核心计费面板', html: '<!doctype html><html><body style="background:#111827;color:#f9fafb"><h1>计费总览</h1></body></html>', width: 1280, height: 800 },
+          { code: '1b', title: '账单明细抽屉', html: '<!doctype html><html><body style="background:#faf9f5;color:#1c1917"><h1>账单抽屉</h1></body></html>', width: 1280, height: 800 },
+          { code: '1c', title: '额度告警配置', html: '<!doctype html><html><body style="background:#ffffff;color:#1c1917"><h1>告警阈值</h1></body></html>', width: 1280, height: 800 },
+          { code: '1d', title: '导出审计回执', html: '<!doctype html><html><body style="background:#f4f2ec;color:#1c1917"><h1>审计导出</h1></body></html>', width: 1280, height: 800 },
+        ],
+      }),
+    });
+    expect(adminPersonalRes.status).toBe(201);
+    const adminBoard = ((await adminPersonalRes.json()) as { board: DesignBoardEntry }).board;
+    expect(adminBoard.visibility).toBe('personal');
+    expect(adminBoard.ownerId).toBe('basic:admin');
+    // Item 9: Default layout is now 'grid' (2-row matrix: 4 desktop frames arrange into 2 columns × 2 rows instead of 4-wide horizontal strip!)
+    expect(adminBoard.defaultLayout).toBe('grid');
+    expect(adminBoard.frames[0].y).toBe(adminBoard.frames[1].y);
+    expect(adminBoard.frames[2].y).toBeGreaterThan(adminBoard.frames[0].y + 800);
+    expect(adminBoard.frames[2].x).toBe(adminBoard.frames[0].x);
+
+    // Switch to inernoro (also steward: true): must NOT see admin's personal board in list(), and must be rejected (403) if attempting to mutate or re-share it!
+    expect(isBoardVisibleInActorList(adminBoard, inernoroSteward)).toBe(false);
+    expect(canActorMutateBoard(adminBoard, inernoroSteward)).toBe(false);
+    expect(canActorManageBoardOwnership(adminBoard, inernoroSteward)).toBe(false);
+
+    currentActor = inernoroSteward;
+    const inernoroListBefore = ((await (await fetch(`${api}/boards`)).json()) as { boards: DesignBoardEntry[] }).boards;
+    expect(inernoroListBefore.some(b => b.id === adminBoard.id)).toBe(false);
+
+    const crossMutateAttempt = await fetch(`${api}/boards/${adminBoard.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ visibility: 'team' }),
+    });
+    expect(crossMutateAttempt.status).toBe(403);
+
+    // 2. Item 2 & 5 & 6: Human creates Team + Folder, renames & dissolves Folder, while Agent is blocked from inventing arbitrary new folders
+    const teamCreateRes = await fetch(`${api}/commands`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requestId: randomUUID(),
+        type: 'team.create',
+        label: '平台视觉攻坚组',
+      }),
+    });
+    expect(teamCreateRes.status).toBe(201);
+
+    const folderCreateRes = await fetch(`${api}/commands`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requestId: randomUUID(),
+        type: 'folder.create',
+        name: '计费重构专栏',
+      }),
+    });
+    expect(folderCreateRes.status).toBe(201);
+
+    const wsAfterOrg = (await (await fetch(`${api}?view=summary`)).json()) as DesignWorkspace;
+    const createdTeam = wsAfterOrg.libraryOrganization?.teams[0];
+    expect(createdTeam?.label).toBe('平台视觉攻坚组');
+    expect(wsAfterOrg.libraryOrganization?.folders).toContain('计费重构专栏');
+
+    // Agent attempts to create a board with an unapproved arbitrary folder -> folder is stripped to undefined (outer root)!
+    const rogueAgent: DesignActor = {
+      kind: 'agent',
+      id: 'project-key:rogue-folder-agent',
+      label: 'Builder Agent',
+      ownerUserId: 'github:inernoro',
+      steward: false,
+      permissions: ['read'],
+    };
+    currentActor = rogueAgent;
+    const agentBoardRes = await fetch(`${api}/boards`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: '智能体生成的网关探索画板',
+        group: '智能体私造乱建文件夹_禁止入库',
+        frames: [{ code: '1a', title: '网关列表', html: '<main>AGENT_HTML</main>' }],
+      }),
+    });
+    expect(agentBoardRes.status).toBe(201);
+    const agentBoard = ((await agentBoardRes.json()) as { board: DesignBoardEntry }).board;
+    expect(agentBoard.group).toBeUndefined();
+    expect(agentBoard.ownerId).toBe('github:inernoro');
+
+    // Admin moves their board into the newly created Team and Folder -> now visible to inernoro too!
+    currentActor = adminSteward;
+    const moveTeamRes = await fetch(`${api}/boards/${adminBoard.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        visibility: 'team',
+        teamId: createdTeam!.id,
+        teamLabel: createdTeam!.label,
+        group: '计费重构专栏',
+      }),
+    });
+    expect(moveTeamRes.status).toBe(200);
+    const sharedTeamBoard = ((await moveTeamRes.json()) as { board: DesignBoardEntry }).board;
+    expect(sharedTeamBoard.visibility).toBe('team');
+    expect(sharedTeamBoard.teamId).toBe(createdTeam!.id);
+    expect(sharedTeamBoard.group).toBe('计费重构专栏');
+
+    currentActor = inernoroSteward;
+    const inernoroListAfterShare = ((await (await fetch(`${api}/boards?view=summary`)).json()) as { boards: DesignBoardEntry[] }).boards;
+    const summaryShared = inernoroListAfterShare.find(b => b.id === adminBoard.id);
+    expect(summaryShared).toBeDefined();
+
+    // Item 7: Summary board preserves rich previewMeta extracted from real HTML (dark/light colors, headings) even when htmlOmitted is true!
+    expect(summaryShared!.frames[0].htmlOmitted).toBe(true);
+    expect(summaryShared!.frames[0].previewMeta?.dark).toBe(true);
+    expect(summaryShared!.frames[0].previewMeta?.headings).toContain('计费总览');
+    expect(extractBoardFramePreviewMeta(adminBoard.frames[1]).headings).toContain('账单抽屉');
+
+    // Rename folder -> updates both libraryOrganization.folders and board.group!
+    const renameFolderRes = await fetch(`${api}/commands`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requestId: randomUUID(),
+        type: 'folder.rename',
+        from: '计费重构专栏',
+        to: '商业化计费中心',
+      }),
+    });
+    expect(renameFolderRes.status).toBe(201);
+    expect((await boardService.get(projectId, inernoroSteward, adminBoard.id)).group).toBe('商业化计费中心');
+
+    // Dissolve folder -> moves board back to outer root without deleting board!
+    const dissolveFolderRes = await fetch(`${api}/commands`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requestId: randomUUID(),
+        type: 'folder.dissolve',
+        name: '商业化计费中心',
+      }),
+    });
+    expect(dissolveFolderRes.status).toBe(201);
+    expect((await boardService.get(projectId, inernoroSteward, adminBoard.id)).group).toBeUndefined();
+
+    // 3. Item 9: Preserving custom dragged coordinates when appending new frames
+    currentActor = adminSteward;
+    const customPosBoard = await boardService.update(projectId, adminSteward, adminBoard.id, {
+      expectedRevision: (await boardService.get(projectId, adminSteward, adminBoard.id)).revision,
+      frames: adminBoard.frames.map((f, idx) =>
+        idx === 0 ? { ...f, x: 188, y: 144 } : f,
+      ),
+    });
+    expect(customPosBoard.board.frames[0].x).toBe(188);
+    expect(customPosBoard.board.frames[0].y).toBe(144);
+    const nextSlot = computeNextGridFramePosition(customPosBoard.board.frames, { width: 1280, height: 800 });
+    expect(nextSlot.x).toBeGreaterThanOrEqual(40);
+
+    // 4. Item 11: Board Versions (tag V1 -> mutate & tag V2 -> read ?version=1 -> manual rollback to V1 + MCP version tools)
+    const v1TagRes = await fetch(`${api}/boards/${adminBoard.id}/versions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label: '双排定稿初版', note: '锁定四屏双排坐标' }),
+    });
+    expect(v1TagRes.status).toBe(201);
+    const afterV1 = ((await v1TagRes.json()) as { board: DesignBoardEntry }).board;
+    expect(afterV1.versions).toHaveLength(1);
+    expect(afterV1.versions![0].version).toBe(1);
+    expect(afterV1.versions![0].label).toBe('双排定稿初版');
+
+    // Append frame 1e with --base-version 1 and tagVersion: '五屏扩展版'
+    const put1eRes = await fetch(`${api}/boards/${adminBoard.id}/frames`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        baseVersion: 1,
+        code: '1e',
+        title: '新增发票申领页',
+        html: '<main>INVOICE_V2</main>',
+        tagVersion: '五屏扩展版',
+      }),
+    });
+    expect(put1eRes.status).toBe(201);
+    const afterV2 = ((await put1eRes.json()) as { board: DesignBoardEntry }).board;
+    expect(afterV2.frames).toHaveLength(5);
+    // Custom coordinate (188, 144) on frame 1a was strictly preserved!
+    expect(afterV2.frames[0].x).toBe(188);
+    expect(afterV2.frames[0].y).toBe(144);
+    expect(afterV2.versions).toHaveLength(2);
+    expect(afterV2.versions![1].version).toBe(2);
+
+    // Read historical V1 snapshot via GET /boards/:id?version=1
+    const readV1Snap = ((await (await fetch(`${api}/boards/${adminBoard.id}?version=1`)).json()) as { board: DesignBoardEntry }).board;
+    expect(readV1Snap.frames).toHaveLength(4);
+
+    // Roll back to V1 via REST API -> restores 4 frames & exact coordinates while preserving both V1 & V2 version records!
+    const rollbackRes = await fetch(`${api}/boards/${adminBoard.id}/versions/1/rollback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ note: '回退发票实验页' }),
+    });
+    expect(rollbackRes.status).toBe(201);
+    const afterRollback = ((await rollbackRes.json()) as { board: DesignBoardEntry }).board;
+    expect(afterRollback.frames).toHaveLength(4);
+    expect(afterRollback.frames[0].x).toBe(188);
+    expect(afterRollback.versions).toHaveLength(2);
+
+    // Verify MCP cds_board_list_versions tool
+    const mcpVerRes = await fetch(`${api}/boards-mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 77,
+        method: 'tools/call',
+        params: { name: 'cds_board_list_versions', arguments: { boardId: adminBoard.id } },
+      }),
+    });
+    expect(mcpVerRes.status).toBe(200);
+    const mcpVerJson = await mcpVerRes.json();
+    expect(JSON.stringify(mcpVerJson.result)).toContain('双排定稿初版');
+
+    // 5. Item 1, 4, 10, 11, 12 UI SSR verification (view=all global search, CompositionSearchInput, Mini Framework Spec, Versions & MAP Import dialogs)
+    const wsForSsr = await workspaceService.workspace(projectId, inernoroSteward);
+    const flatAllHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(DesignLibrary, {
+          workspace: wsForSsr,
+          boards: summaryShared ? [summaryShared] : [],
+          kindFilter: 'all',
+          query: { search: '计费', group: '', status: '', tag: '', framework: '', system: '', module: '', view: 'all', team: '' },
+          onChange: () => {},
+          mode: 'cards',
+          viewer: { designs: {}, briefs: {} },
+          frameworkList: false,
+          onFramework: () => {},
+          onReview: () => {},
+          onLarge: () => {},
+        }),
+      ),
+    );
+    expect(flatAllHtml).toContain('data-testid="design-library-search-input"');
+    expect(flatAllHtml).toContain('data-testid="view-mode-all"');
+    expect(flatAllHtml).toContain('data-testid="section-all-flat"');
+    expect(flatAllHtml).toContain('Admin 专属私密探索画板');
+
+    const miniSpecHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(DesignBoardCanvas, {
+          projectId,
+          boards: [afterRollback],
+          activeBoard: afterRollback,
+          presentMode: false,
+          panel: 'spec',
+          onSelectBoard: () => {},
+          onOpenPanel: () => {},
+          onTogglePresent: () => {},
+          onBackToLibrary: () => {},
+          onOpenDesign: () => {},
+          onUpdateBoard: () => {},
+        }),
+      ),
+    );
+    expect(miniSpecHtml).toContain('data-testid="board-spec-dialog"');
+    expect(miniSpecHtml).toContain('data-testid="mini-spec-copy-prompt-btn"');
+    expect(miniSpecHtml).toContain('data-testid="mini-spec-fw-FW-MAP-ADMIN"');
+    expect(miniSpecHtml).toContain('data-testid="live-json-canvas-manifest"');
+
+    const importDialogHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(DesignBoardCanvas, {
+          projectId,
+          boards: [afterRollback],
+          activeBoard: afterRollback,
+          presentMode: false,
+          panel: 'import',
+          onSelectBoard: () => {},
+          onOpenPanel: () => {},
+          onTogglePresent: () => {},
+          onBackToLibrary: () => {},
+          onOpenDesign: () => {},
+          onUpdateBoard: () => {},
+        }),
+      ),
+    );
+    expect(importDialogHtml).toContain('data-testid="board-import-dialog"');
+    expect(importDialogHtml).toContain('data-testid="import-tab-map"');
+
+    // 6. Item 12 & AGENTS.md §12: Real HTTP mock MAP Web Hosting server + sanitized external response audit verification!
+    const mockMapApp = express();
+    const secretMapKey = 'sk-ak-supersecretkey9876543210abcdef';
+    const secretShareToken = 'wp_tok_secret998877665544';
+    mockMapApp.get('/api/open/web-pages/pages', (req, res) => {
+      if (req.header('authorization') !== `Bearer ${secretMapKey}`) {
+        res.status(401).json({ success: false, error: { code: 'UNAUTHORIZED', message: '无效密钥' } });
+        return;
+      }
+      res.json({
+        success: true,
+        data: {
+          total: 1,
+          items: [
+            {
+              id: 'site-proto-01',
+              title: 'MAP 托管 · 智能客服工作台原型',
+              folder: '客服中心',
+              tags: ['prototype'],
+            },
+          ],
+        },
+      });
+    });
+    mockMapApp.get('/api/open/web-pages/pages/:siteId/content', (req, res) => {
+      if (req.params.siteId === 'site-empty-broken') {
+        res.json({ success: true, data: { siteId: 'site-empty-broken', html: '   ' } });
+        return;
+      }
+      res.json({
+        success: true,
+        data: {
+          siteId: req.params.siteId,
+          contentVersion: 3,
+          html: '<!doctype html><html><head><title>智能客服工作台</title></head><body><main>MAP_HOSTED_OPEN_API_HTML</main></body></html>',
+        },
+      });
+    });
+    mockMapApp.get('/api/web-pages/shares/view/:token', (req, res) => {
+      if (req.params.token !== secretShareToken || req.query.password !== 'pass888') {
+        res.status(403).json({ success: false, error: { code: 'INVALID_PASSWORD', message: '提取码错误' } });
+        return;
+      }
+      res.json({
+        success: true,
+        data: {
+          title: 'MAP 分享合集 · 移动端扫码流',
+          shareType: 'collection',
+          sites: [{ id: 'share-site-a', title: '扫码入库首屏' }],
+        },
+      });
+    });
+    mockMapApp.get('/api/web-pages/shares/view/:token/content', (_req, res) => {
+      res.json({
+        success: true,
+        data: {
+          siteId: 'share-site-a',
+          title: '扫码入库首屏',
+          contentType: 'text/html',
+          html: '<!doctype html><html><head><meta name="viewport" content="width=390"></head><body><main>MAP_SHARE_LINK_IMPORTED_HTML</main></body></html>',
+        },
+      });
+    });
+
+    const mockMapServer = mockMapApp.listen(0, '127.0.0.1');
+    await once(mockMapServer, 'listening');
+    const mapAddr = mockMapServer.address();
+    if (!mapAddr || typeof mapAddr === 'string') throw new Error('Missing mock MAP server address');
+    const mockMapOrigin = `http://127.0.0.1:${mapAddr.port}`;
+
+    try {
+      // 6a. List hosted pages via sk-ak-* key
+      const listPagesRes = await fetch(`${api}/boards/map-import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requestId: 'req-map-list-1',
+          action: 'list-pages',
+          mapOrigin: mockMapOrigin,
+          apiKey: secretMapKey,
+        }),
+      });
+      expect(listPagesRes.status).toBe(200);
+      const listedJson = await listPagesRes.json();
+      expect(listedJson.items).toHaveLength(1);
+      expect(listedJson.items[0].siteId).toBe('site-proto-01');
+
+      // 6b. Import hosted page directly onto existing board (preserving existing frame 1a coordinate 188,144!)
+      const importPageRes = await fetch(`${api}/boards/map-import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requestId: 'req-map-import-open-1',
+          action: 'import-pages',
+          mapOrigin: mockMapOrigin,
+          apiKey: secretMapKey,
+          siteIds: ['site-proto-01'],
+          titlesById: { 'site-proto-01': 'MAP 托管 · 智能客服工作台原型' },
+          boardId: adminBoard.id,
+        }),
+      });
+      expect(importPageRes.status).toBe(200);
+      const importedOpenJson = await importPageRes.json();
+      expect(importedOpenJson.importedCount).toBe(1);
+      expect(importedOpenJson.board.frames).toHaveLength(5);
+      expect(importedOpenJson.board.frames[0].x).toBe(188);
+      expect(importedOpenJson.board.frames[4].html).toContain('MAP_HOSTED_OPEN_API_HTML');
+
+      // 6c. Import via MAP /s/wp/<token> share link with password
+      const importShareRes = await fetch(`${api}/boards/map-import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requestId: 'req-map-import-share-1',
+          action: 'import-share',
+          shareUrl: `${mockMapOrigin}/s/wp/${secretShareToken}`,
+          password: 'pass888',
+          boardId: adminBoard.id,
+        }),
+      });
+      expect(importShareRes.status).toBe(200);
+      const importedShareJson = await importShareRes.json();
+      expect(importedShareJson.board.frames).toHaveLength(6);
+      expect(importedShareJson.board.frames[5].html).toContain('MAP_SHARE_LINK_IMPORTED_HTML');
+
+      // 6d. Failure & field-level whitespace diagnostic case (site-empty-broken returns whitespace-only html)
+      const brokenRes = await fetch(`${api}/boards/map-import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requestId: 'req-map-broken-whitespace-1',
+          action: 'import-pages',
+          mapOrigin: mockMapOrigin,
+          apiKey: secretMapKey,
+          siteIds: ['site-empty-broken'],
+        }),
+      });
+      expect(brokenRes.status).toBe(502);
+
+      // 6e. AGENTS.md §12 Verification: Query ServerEventLogSink back to prove sanitized response evidence & local verdict are persisted and zero secrets leaked!
+      const auditRecords = await mapAuditSink.findRecent({
+        projectId,
+        source: 'map-webpage-import-audit',
+        limit: 20,
+      });
+      expect(auditRecords.length).toBeGreaterThanOrEqual(5);
+
+      const serializedAudit = JSON.stringify(auditRecords);
+      expect(serializedAudit).not.toContain(secretMapKey);
+      expect(serializedAudit).not.toContain(secretShareToken);
+      expect(serializedAudit).not.toContain('pass888');
+
+      const brokenAudit = auditRecords.find(r => r.operationId === 'req-map-broken-whitespace-1');
+      expect(brokenAudit).toBeDefined();
+      expect(brokenAudit!.requestId).toBe('req-map-broken-whitespace-1:1');
+      expect(brokenAudit!.severity).toBe('warn');
+      expect((brokenAudit!.details as Record<string, any>)?.localDecision).toBe('missing_html_content');
+      expect((brokenAudit!.details as Record<string, any>)?.fieldDiagnostics?.['data.html']?.state).toBe('whitespace');
+
+      const successAudit = auditRecords.find(r => r.operationId === 'req-map-import-open-1');
+      expect(successAudit).toBeDefined();
+      expect(successAudit!.requestId).toBe('req-map-import-open-1:1');
+      expect(successAudit!.severity).toBe('info');
+      expect((successAudit!.details as Record<string, any>)?.localDecision).toBe('success');
+      expect((successAudit!.details as Record<string, any>)?.fieldDiagnostics?.['data.html']?.state).toBe('valid');
+      expect(typeof (successAudit!.details as Record<string, any>)?.responseSha256).toBe('string');
+    } finally {
+      await new Promise<void>(resolve => mockMapServer.close(() => resolve()));
+    }
   });
 });

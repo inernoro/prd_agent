@@ -37,6 +37,24 @@ export interface DesignBoardFrameComment {
   createdAt: string;
 }
 
+export type DesignBoardFrameArchetype =
+  | 'sidebar-table'
+  | 'split-drawer'
+  | 'mobile-cards'
+  | 'kpi-dashboard'
+  | 'form-flow'
+  | 'editorial';
+
+export interface DesignBoardFramePreviewMeta {
+  bg?: string;
+  surface?: string;
+  accent?: string;
+  ink?: string;
+  dark?: boolean;
+  archetype?: DesignBoardFrameArchetype;
+  headings?: string[];
+}
+
 export interface DesignBoardFrame {
   id: string;
   code: string;
@@ -49,9 +67,10 @@ export interface DesignBoardFrame {
   template?: DesignBoardTemplateKind;
   /** 独立 HTML 源码（在 <iframe sandbox="allow-scripts"> 中硬隔离渲染） */
   html?: string;
-  /** 列表摘要投影省去大体积 HTML 时的字节数与省略标记 */
+  /** 列表摘要投影省去大体积 HTML 时的字节数、省略标记与真实视觉骨架摘要 */
   htmlBytes?: number;
   htmlOmitted?: boolean;
+  previewMeta?: DesignBoardFramePreviewMeta;
   /** 画框级赞同投票（轻量选型拍板） */
   votes?: DesignBoardFrameVote[];
   /** 画框级一句话评审简评 */
@@ -100,6 +119,21 @@ export type DesignBoardLayoutMode = 'row' | 'grid' | 'freeform';
 
 export type DesignBoardVisibility = 'personal' | 'team';
 
+export interface DesignBoardVersionTag {
+  version: number;
+  label: string;
+  note?: string;
+  createdAt: string;
+  author: { id: string; label: string; kind?: 'human' | 'agent' };
+  /** 指向修订存储中的精确不可变提交序号，支持 O(1) 无损回读与手动/智能体回滚 */
+  commitRevision: number;
+  boardRevision: number;
+  frameCount: number;
+  frameCodes: string[];
+  defaultLayout: DesignBoardLayoutMode;
+  winnerFrameId?: string;
+}
+
 export interface DesignBoardEntry {
   id: string;
   projectId: string;
@@ -116,7 +150,7 @@ export interface DesignBoardEntry {
   /** 个人归属成员 ID（默认等于创建者 author.id；智能体创建草稿时也可绑定归属成员） */
   ownerId?: string;
   ownerLabel?: string;
-  /** 预留多团队工作空间隔离标识（后续支持按团队/业务线归组共享而不打扰全局） */
+  /** 多团队工作空间隔离标识（支持将画板自由移入指定团队） */
   teamId?: string;
   teamLabel?: string;
   defaultLayout: DesignBoardLayoutMode;
@@ -133,6 +167,8 @@ export interface DesignBoardEntry {
   edges?: DesignBoardEdge[];
   /** 免登录只读签名分享令牌记录（已脱敏） */
   shares?: DesignBoardShareRecord[];
+  /** 已标记的里程碑版本列表（支持手动回滚与智能体基于指定版本提交） */
+  versions?: DesignBoardVersionTag[];
   frames: DesignBoardFrame[];
 }
 
@@ -174,10 +210,25 @@ export function isBoardOwnedByActor(
   const cleanOwnerUser = ownerUserId?.trim();
   if (!cleanActor && !cleanOwnerUser) return false;
   const assignedOwner = board.ownerId?.trim();
-  if (assignedOwner && (assignedOwner === cleanActor || (cleanOwnerUser && assignedOwner === cleanOwnerUser))) {
-    return true;
+  if (assignedOwner) {
+    return Boolean(
+      (cleanActor && assignedOwner === cleanActor) ||
+        (cleanOwnerUser && assignedOwner === cleanOwnerUser),
+    );
   }
-  return Boolean(cleanActor && board.author.id === cleanActor);
+  return Boolean(
+    (cleanActor && board.author.id === cleanActor) ||
+      (cleanOwnerUser && board.author.id === cleanOwnerUser),
+  );
+}
+
+export function isHumanIsolatedPersonalBoard(
+  board: Pick<
+    DesignBoardEntry,
+    'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
+  >,
+): boolean {
+  return effectiveBoardVisibility(board) === 'personal' && !isAgentAuthoredBoard(board);
 }
 
 export function isBoardVisibleInActorList(
@@ -189,16 +240,24 @@ export function isBoardVisibleInActorList(
 ): boolean {
   if (effectiveBoardVisibility(board) === 'team') return true;
   if (isBoardOwnedByActor(board, actor.id, actor.ownerUserId)) return true;
+  // 严格个人空间隔离：已绑定具体成员账号（如 admin 与 inernoro）的个人画板绝不因 steward 身份互相泄漏；仅无归属人的历史孤儿智能体草稿对 steward 可见以供认领
   if (Boolean(actor.steward) && isAgentAuthoredBoard(board)) return true;
   return false;
 }
 
 export function canActorManageBoardOwnership(
-  board: Pick<DesignBoardEntry, 'author' | 'ownerId'>,
-  actor: { id?: string; ownerUserId?: string; steward?: boolean; permissions?: readonly string[] },
+  board: Pick<
+    DesignBoardEntry,
+    'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
+  >,
+  actor: { id?: string; ownerUserId?: string; kind?: 'human' | 'agent'; steward?: boolean; permissions?: readonly string[] },
 ): boolean {
   if (!actor?.permissions?.includes('read')) return false;
-  return Boolean(actor.steward) || isBoardOwnedByActor(board, actor.id, actor.ownerUserId) || isAgentAuthoredBoard(board);
+  if (isBoardOwnedByActor(board, actor.id, actor.ownerUserId)) return true;
+  // 他人的个人画板严格受归属人保护（admin 与 inernoro 即使同为 steward 亦严格隔离，不可直接篡改或强制公开他人个人草稿，仅可通过直达链接复制个人副本）
+  if (isHumanIsolatedPersonalBoard(board)) return false;
+  if (effectiveBoardVisibility(board) === 'team' && actor.kind === 'human') return true;
+  return Boolean(actor.steward) || isAgentAuthoredBoard(board);
 }
 
 export function canActorMutateBoard(
@@ -209,10 +268,11 @@ export function canActorMutateBoard(
   actor: { id?: string; ownerUserId?: string; steward?: boolean; permissions?: readonly string[] },
 ): boolean {
   if (!actor?.permissions?.includes('read')) return false;
+  if (isBoardOwnedByActor(board, actor.id, actor.ownerUserId)) return true;
+  if (isHumanIsolatedPersonalBoard(board)) return false;
   return (
-    Boolean(actor.steward) ||
-    isBoardOwnedByActor(board, actor.id, actor.ownerUserId) ||
     effectiveBoardVisibility(board) === 'team' ||
+    Boolean(actor.steward) ||
     isAgentAuthoredBoard(board)
   );
 }
@@ -3170,6 +3230,22 @@ export function parsePortableDcHtml(
   };
 }
 
+export function computeOptimalGridColumns(frames: readonly Pick<DesignBoardFrame, 'width' | 'height'>[]): number {
+  const count = frames.length;
+  if (count <= 1) return 1;
+  if (count <= 4) return 2;
+  const avgW = frames.reduce((sum, f) => sum + (f.width || 640), 0) / count;
+  const avgH = frames.reduce((sum, f) => sum + (f.height || 520), 0) / count;
+  if (avgW >= 720) {
+    // 宽屏桌面画框默认双排（5-6 屏采用 3x2 双排，7+ 屏按 16:9 屏幕比例限制 2-3 列，绝不一字排开超出屏幕）
+    if (count <= 6) return Math.min(3, Math.ceil(count / 2));
+    return Math.max(2, Math.min(3, Math.round(Math.sqrt((count * 1.72 * avgH) / Math.max(320, avgW)))));
+  }
+  // 窄屏移动画框按 16:9 屏幕比例采用 3-4 列双排矩阵
+  if (count <= 6) return 3;
+  return Math.max(3, Math.min(4, Math.round(Math.sqrt((count * 1.72 * avgH) / Math.max(240, avgW)))));
+}
+
 export function arrangeBoardFrames(
   frames: DesignBoardFrame[],
   mode: DesignBoardLayoutMode,
@@ -3189,7 +3265,7 @@ export function arrangeBoardFrames(
     });
   }
   if (mode === 'grid') {
-    const cols = Math.max(1, frames.length <= 2 ? 2 : Math.ceil(frames.length / 2));
+    const cols = computeOptimalGridColumns(frames);
     const rows = Math.ceil(frames.length / cols);
     const colWidths = new Array<number>(cols).fill(0);
     const rowHeights = new Array<number>(rows).fill(0);
@@ -3228,6 +3304,167 @@ export function arrangeBoardFrames(
     cursorX += frame.width + 34;
     return next;
   });
+}
+
+/**
+ * 为新追加的未定位画框计算下一个双排网格空位，绝不改动任何已有画框的保存坐标。
+ */
+export function computeNextGridFramePosition(
+  existingFrames: readonly DesignBoardFrame[],
+  newSize: { width: number; height: number },
+  hasLinkedNote = false,
+): { x: number; y: number } {
+  if (!existingFrames.length) {
+    return { x: 40, y: hasLinkedNote ? 256 : 56 };
+  }
+  const allProbe = [...existingFrames, { width: newSize.width, height: newSize.height }];
+  const cols = computeOptimalGridColumns(allProbe);
+  const gapX = allProbe.some(f => f.width >= 800) ? 56 : 32;
+  const gapY = 68 + (hasLinkedNote ? 236 : 0);
+  const baseX = Math.min(...existingFrames.map(f => f.x), 40);
+  const baseY = Math.min(...existingFrames.map(f => f.y), hasLinkedNote ? 256 : 56);
+  const cellW = Math.max(newSize.width, ...existingFrames.map(f => f.width)) + gapX;
+  const cellH = Math.max(newSize.height, ...existingFrames.map(f => f.height)) + 84 + gapY;
+
+  const overlapsExisting = (candX: number, candY: number) =>
+    existingFrames.some(
+      f =>
+        candX < f.x + f.width + 20 &&
+        candX + newSize.width + 20 > f.x &&
+        candY < f.y + f.height + 64 &&
+        candY + newSize.height + 64 > f.y,
+    );
+
+  for (let slot = existingFrames.length; slot < existingFrames.length + 32; slot += 1) {
+    const col = slot % cols;
+    const row = Math.floor(slot / cols);
+    const candX = Math.round(baseX + col * cellW);
+    const candY = Math.round(baseY + row * cellH);
+    if (!overlapsExisting(candX, candY)) {
+      return { x: candX, y: candY };
+    }
+  }
+  const maxX = Math.max(...existingFrames.map(f => f.x + f.width), 40);
+  return { x: maxX + gapX, y: existingFrames[0]?.y ?? 56 };
+}
+
+const SAFE_PREVIEW_COLOR = /^(?:#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/;
+
+function pickSafeCssColor(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim().replace(/!important/gi, '').trim();
+  return SAFE_PREVIEW_COLOR.test(trimmed) ? trimmed : undefined;
+}
+
+function isHexColorDark(color: string | undefined): boolean | undefined {
+  if (!color) return undefined;
+  const hex = color.trim().match(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
+  if (hex) {
+    const h = hex[1].length === 3 ? hex[1].split('').map(c => c + c).join('') : hex[1];
+    const r = parseInt(h.slice(0, 2), 16);
+    const g = parseInt(h.slice(2, 4), 16);
+    const b = parseInt(h.slice(4, 6), 16);
+    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return lum < 0.36;
+  }
+  const rgb = color.trim().match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/);
+  if (rgb) {
+    const lum = (0.299 * Number(rgb[1]) + 0.587 * Number(rgb[2]) + 0.114 * Number(rgb[3])) / 255;
+    return lum < 0.36;
+  }
+  return undefined;
+}
+
+/**
+ * 从画框 HTML 源码或内置模板中提取轻量真实视觉摘要（主背景、表面色、强调色、布局结构与真实标题词），
+ * 供设计库外层缩略图在省略 HTML 正文后依然呈现每张画板真实的配色、版式与文字轮廓。
+ */
+export function extractBoardFramePreviewMeta(
+  frame: Pick<DesignBoardFrame, 'code' | 'title' | 'file' | 'width' | 'height' | 'template' | 'html' | 'previewMeta'>,
+): DesignBoardFramePreviewMeta {
+  if (frame.previewMeta && !frame.html) return frame.previewMeta;
+  const html = frame.html ?? '';
+  if (!html) {
+    const tpl = frame.template ?? '';
+    const isMob = tpl.startsWith('mob-') || frame.width <= 460;
+    const isGw = tpl.startsWith('gw-');
+    const dark = (isMob || isGw) ? frame.code.toLowerCase() !== '1d' : false;
+    return {
+      dark,
+      bg: dark ? '#14161c' : '#faf9f5',
+      surface: dark ? '#1e212b' : '#ffffff',
+      accent: isGw ? '#7c3aed' : isMob ? '#d97757' : '#e05d26',
+      ink: dark ? '#f4f4f5' : '#1c1917',
+      archetype: isMob ? 'mobile-cards' : tpl === 'gw-split' ? 'split-drawer' : tpl === 'cds-lanes' ? 'kpi-dashboard' : 'sidebar-table',
+      headings: [frame.title.slice(0, 18)],
+    };
+  }
+  const headSlice = html.slice(0, 24_000);
+  const bgVar =
+    headSlice.match(/--(?:bg-page|bg-canvas|bg-base|bg-root|page-bg|surface-0|bg)\s*:\s*([^;}\n]+)/i)?.[1] ??
+    headSlice.match(/body\s*\{[^}]*?\bbackground(?:-color)?\s*:\s*([^;}\n]+)/i)?.[1] ??
+    headSlice.match(/<(?:body|html)\b[^>]*?\bstyle=['"][^'"]*?\bbackground(?:-color)?\s*:\s*([^;'"\n]+)/i)?.[1] ??
+    headSlice.match(/<(?:body|html)\b[^>]*?\bclass=['"][^'"]*?\bbg-\[(#[0-9a-fA-F]{3,8})\]/i)?.[1];
+  const surfaceVar =
+    headSlice.match(/--(?:bg-card|bg-surface|card-bg|surface-1|panel-bg)\s*:\s*([^;}\n]+)/i)?.[1];
+  const accentVar =
+    headSlice.match(/--(?:accent|primary|brand|cta|color-primary|theme-accent)\s*:\s*([^;}\n]+)/i)?.[1] ??
+    headSlice.match(/\.(?:btn-primary|primary|cta)[^{]*\{[^}]*?\bbackground(?:-color)?\s*:\s*([^;}\n]+)/i)?.[1];
+  const inkVar =
+    headSlice.match(/--(?:text-primary|ink|fg|text-main)\s*:\s*([^;}\n]+)/i)?.[1] ??
+    headSlice.match(/body\s*\{[^}]*?(?:^|[;\s])color\s*:\s*([^;}\n]+)/i)?.[1] ??
+    headSlice.match(/<(?:body|html)\b[^>]*?\bstyle=['"][^'"]*?(?:^|[;\s'"])color\s*:\s*([^;'"\n]+)/i)?.[1];
+
+  const bg = pickSafeCssColor(bgVar);
+  const surface = pickSafeCssColor(surfaceVar);
+  const accent = pickSafeCssColor(accentVar);
+  const ink = pickSafeCssColor(inkVar);
+  const explicitDark =
+    /<html[^>]*data-theme=['"]dark['"]/i.test(headSlice.slice(0, 1200)) ||
+    /class=['"][^'"]*\b(?:dark|bg-(?:slate|zinc|neutral|stone|gray)-(?:900|950)|bg-black)\b/i.test(headSlice.slice(0, 1500));
+  const dark = explicitDark || (isHexColorDark(bg) ?? (/dark/i.test(frame.file) || /深色|暗色|夜间/.test(frame.title)));
+
+  let archetype: DesignBoardFrameArchetype = 'editorial';
+  if (frame.width <= 460) {
+    archetype = 'mobile-cards';
+  } else if (/<table[\s>]/i.test(headSlice) && /<(?:aside|nav)[\s>]/i.test(headSlice)) {
+    archetype = 'sidebar-table';
+  } else if (/(?:drawer|inspector|detail-pane|split)/i.test(headSlice) && /<aside[\s>]/i.test(headSlice)) {
+    archetype = 'split-drawer';
+  } else if (/(?:kpi|metric|chart|stat-card)/i.test(headSlice) || (headSlice.match(/<svg[\s>]/gi)?.length ?? 0) >= 3) {
+    archetype = 'kpi-dashboard';
+  } else if (/<form[\s>]/i.test(headSlice) || (headSlice.match(/<(?:input|select|textarea)[\s>]/gi)?.length ?? 0) >= 3) {
+    archetype = 'form-flow';
+  } else if (/<(?:aside|nav)[\s>]/i.test(headSlice)) {
+    archetype = 'sidebar-table';
+  }
+
+  const headings: string[] = [];
+  const tagRe = /<(?:h1|h2|h3)\b[^>]*>([\s\S]*?)<\/(?:h1|h2|h3)>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = tagRe.exec(headSlice)) !== null && headings.length < 3) {
+    const plain = match[1]
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&[a-zA-Z0-9#]+;/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (plain.length >= 2 && !headings.includes(plain.slice(0, 18))) {
+      headings.push(plain.slice(0, 18));
+    }
+  }
+  if (!headings.length && frame.title.trim()) {
+    headings.push(frame.title.trim().slice(0, 18));
+  }
+
+  return {
+    dark,
+    ...(bg ? { bg } : {}),
+    ...(surface ? { surface } : {}),
+    ...(accent ? { accent } : {}),
+    ...(ink ? { ink } : {}),
+    archetype,
+    ...(headings.length ? { headings } : {}),
+  };
 }
 
 export function alignNotesToFrames(
