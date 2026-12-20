@@ -18,12 +18,16 @@ const lifetime = 24 * 60 * 60 * 1000;
 const maxBytes = 4 * 1024 * 1024;
 const maxDecoded = 16 * 1024 * 1024;
 const minRows = 1024;
+const proofStepMs = 1500;
+const proofLimitMs = 12_000;
 
 // Process totals only. No project names, exception strings, identifiers or card fields.
 const counters = {
   miss: 0, invalid: 0, readError: 0, verified: 0, restored: 0, invalidState: 0,
   small: 0, busy: 0, scheduled: 0, oversized: 0, encodeError: 0, compressionError: 0,
   collectionError: 0, expiryIndexError: 0, sourceIndexError: 0, proofError: 0, writeError: 0,
+  proofTimeout: 0, proofLimit: 0, proofInvalid: 0, proofIncomplete: 0, proofComplete: 0,
+  maxProofRows: 0, maxProofMs: 0,
   written: 0, compressed: 0, maxRawBytes: 0, maxStoredBytes: 0,
 };
 export const libraryCheckpointStats = () => ({ ...counters });
@@ -55,18 +59,40 @@ export type LibraryCheckpoint = {
 // fetch of every media document. Never send these identities to the client.
 async function checksum(source: Source, projectId: string, revision: number, body: string, encoding: string) {
   const hash = createHash('sha256').update(JSON.stringify([encoding, projectId, revision, digest(body)]));
-  const cursor = source.find<Identity>({ projectId, revision: { $gt: 0, $lte: revision } }, {
-    projection: { _id: 0, revision: 1, 'request.fingerprint': 1, 'request.key': 1 }, hint: keys, timeoutMS: 1500,
-  }).sort({ revision: 1 }).batchSize(REVISION_STREAM_BATCH_SIZE);
+  // The driver's default deadline includes all batches and time spent yielding
+  // between them. Bound each fetch independently and cap the whole scan too.
+  const batches = Math.ceil(revision / REVISION_STREAM_BATCH_SIZE);
+  const limit = AbortSignal.timeout(Math.min(proofLimitMs, (batches + 1) * proofStepMs));
+  const started = performance.now();
   let expected = 0;
-  await mongoReadMeter.scan('design-library-keys', cursor, row => {
-    if (row.revision !== ++expected || typeof row.request?.key !== 'string' || typeof row.request.fingerprint !== 'string') {
-      throw new Error('Invalid library revision');
+  try {
+    const cursor = source.find<Identity>({ projectId, revision: { $gt: 0, $lte: revision } }, {
+      projection: { _id: 0, revision: 1, 'request.fingerprint': 1, 'request.key': 1 }, hint: keys,
+      timeoutMS: proofStepMs, timeoutMode: 'iteration', signal: limit,
+    }).sort({ revision: 1 }).batchSize(REVISION_STREAM_BATCH_SIZE);
+    await mongoReadMeter.scan('design-library-keys', cursor, row => {
+      if (row.revision !== expected + 1 || typeof row.request?.key !== 'string' || typeof row.request.fingerprint !== 'string') {
+        counters.proofInvalid++;
+        throw new Error('Invalid library revision');
+      }
+      expected++;
+      hash.update(JSON.stringify([row.revision, row.request.fingerprint, row.request.key]));
+    });
+    limit.throwIfAborted();
+    if (expected !== revision) {
+      counters.proofIncomplete++;
+      throw new Error('Incomplete library prefix');
     }
-    hash.update(JSON.stringify([row.revision, row.request.fingerprint, row.request.key]));
-  });
-  if (expected !== revision) throw new Error('Incomplete library prefix');
-  return hash.digest('hex');
+    counters.proofComplete++;
+    return hash.digest('hex');
+  } catch (error) {
+    if (limit.aborted) counters.proofLimit++;
+    else if (error instanceof Error && error.name === 'MongoOperationTimeoutError') counters.proofTimeout++;
+    throw error;
+  } finally {
+    counters.maxProofRows = Math.max(counters.maxProofRows, expected);
+    counters.maxProofMs = Math.max(counters.maxProofMs, Math.ceil(performance.now() - started));
+  }
 }
 
 export class DesignLibraryCheckpoints {
