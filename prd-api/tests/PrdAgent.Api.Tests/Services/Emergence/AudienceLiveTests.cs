@@ -196,6 +196,62 @@ public sealed class AudienceLiveTests
     }
 
     [Fact]
+    public void TruncatedAnswersRetryOnlyTheOriginalPublicIdsInSmallerDisjointGroups()
+    {
+        var room = Room(50);
+        var first = room.Claim(DateTime.UtcNow)!;
+        room.Interrupt(first.RequestId, incomplete: true);
+        Assert.Equal(first.Ideas.Select(x => x.Id), room.GroupRetries.SelectMany(ids => ids));
+        Assert.All(room.GroupRetries, ids => Assert.InRange(ids.Count, 1, 9));
+        var seen = new HashSet<string>();
+        while (room.Claim(DateTime.UtcNow) is { } job)
+        {
+            Assert.InRange(job.Ideas.Count, 1, 10);
+            Assert.All(job.Ideas, i => Assert.True(seen.Add(i.Id)));
+            var actor = room.Ideas.Single(i => i.Id == job.Ideas[^1].Id);
+            Assert.Equal((actor.Actor, actor.TaskPermitId), EmergenceLiveWorker.Source(room, job));
+            EmergenceLiveWorker.Apply(room, job, Answer(job, "回访"));
+        }
+        Assert.Equal(50, room.ClassifiedCount);
+        Assert.Empty(room.GroupRetries);
+        Assert.False(room.HasWork);
+    }
+
+    [Fact]
+    public void BusyGatewayDrainsActiveBatchesAndResumesWithoutConsumingUnstartedIdeas()
+    {
+        var room = Room(500);
+        var first = room.Claim(DateTime.UtcNow)!;
+        EmergenceLiveWorker.Apply(room, first, Answer(first, "日报"));
+        var busy = room.Claim(DateTime.UtcNow)!;
+        var active = room.Claim(DateTime.UtcNow)!;
+        room.Interrupt(busy.RequestId, gatewayBusy: true);
+        var ready = room.GroupRetryAfter!.Value;
+        Assert.Null(room.GroupReadyAt);
+        Assert.Null(room.Claim(ready.AddSeconds(5)));
+        EmergenceLiveWorker.Apply(room, active, Answer(active, "日报"));
+        Assert.Equal(ready, room.GroupReadyAt);
+        Assert.Null(room.Claim(ready.AddMilliseconds(-1)));
+        var retry = room.Claim(ready)!;
+        Assert.Equal(busy.Ideas.Take(9), retry.Ideas);
+        Assert.Equal(("guest-34", "permit-34"), EmergenceLiveWorker.Source(room, retry));
+        Assert.Equal(busy.Ideas.Skip(9).Select(i => i.Id), room.GroupRetries.SelectMany(ids => ids));
+        Assert.True(room.UseShortGroups);
+        Assert.Null(room.Claim(ready));
+        EmergenceLiveWorker.Apply(room, retry, Answer(retry, "日报"));
+        while (room.Claim(ready) is { } next)
+        {
+            Assert.Null(room.Claim(ready));
+            Assert.InRange(next.Ideas.Count, 1, 10);
+            EmergenceLiveWorker.Apply(room, next, Answer(next, "日报"));
+        }
+        Assert.Equal(500, room.ClassifiedCount);
+        Assert.Equal(500, room.Groups.SelectMany(group => group.IdeaIds).Distinct().Count());
+        Assert.Empty(room.DeferredIds);
+        Assert.False(room.HasWork);
+    }
+
+    [Fact]
     public void BadGroupCannotConsumeOtherBatchesOrReborrowTheirPermits()
     {
         var room = Room(75);

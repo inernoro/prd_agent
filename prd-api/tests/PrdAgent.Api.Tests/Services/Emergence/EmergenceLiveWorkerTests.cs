@@ -146,6 +146,13 @@ public sealed class EmergenceLiveWorkerTests
         Assert.Contains("model-A · platform-A", progress.First());
         Assert.Contains("核对", progress.Last());
         Assert.All(progress, s => Assert.DoesNotContain("private-analysis", s));
+        foreach (var reason in new[] { "length", "max_tokens" })
+        {
+            var codes = new List<string>();
+            await Assert.ThrowsAsync<InvalidDataException>(() => EmergenceLiveWorker.ReadAnswerAsync(
+                Chunks(text, GatewayStreamChunk.Done(reason, null)), job, Show, default, codes.Add));
+            Assert.Equal("OUTPUT_LENGTH", Assert.Single(codes));
+        }
         foreach (var stream in new[] { Chunks(text), Chunks(text, GatewayStreamChunk.Fail("error")),
                      Chunks(text, GatewayStreamChunk.Done("length", null)) })
             await Assert.ThrowsAsync<InvalidDataException>(() => EmergenceLiveWorker.ReadAnswerAsync(stream, job, Show, default));

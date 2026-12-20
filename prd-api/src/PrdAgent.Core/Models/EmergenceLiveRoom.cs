@@ -34,6 +34,9 @@ public sealed class EmergenceLiveRoom
     public List<List<string>> GroupRetries { get; set; } = [];
     public List<string> DeferredIds { get; set; } = [];
     public DateTime? GroupReadyAt { get; set; }
+    // 供应端拒绝并发后，本场保留原批次和许可，等已领取的批次退出，再逐批恢复。
+    public DateTime? GroupRetryAfter { get; set; }
+    public bool UseShortGroups { get; set; }
     public LiveExecution? Execution { get; set; }
     public bool HasWork { get; set; }
     public bool TakeFirst { get; set; }
@@ -46,7 +49,7 @@ public sealed class EmergenceLiveRoom
     private int WaitingCount() => PublicCount - ClassifiedCount - DeferredIds.Count - GroupRuns.Sum(run => run.Inputs.Count);
     private bool NeedsGroups() => Audience ? WaitingCount() > 0 : PublicCount > ClassifiedCount && FailedAttempts < 2;
     // 首批由智能体提炼主题。后续批次携带已锁定的题名并行处理。
-    private bool GroupSlotAvailable() => GroupRuns.Count < (Groups.Count == 0 ? 1 : GroupSlots);
+    private bool GroupSlotAvailable() => GroupRuns.Count < (Groups.Count == 0 || GroupRetryAfter.HasValue ? 1 : GroupSlots);
     private IEnumerable<LiveTake> Takes() => Ideas.Where(i => i.IsPublic).SelectMany(i => i.Takes);
 
     public void Changed(bool visible = true)
@@ -60,8 +63,9 @@ public sealed class EmergenceLiveRoom
         {
             var count = WaitingCount();
             if (count <= 0 || !GroupSlotAvailable()) GroupReadyAt = null;
-            else if (count >= BatchSize) GroupReadyAt = DateTime.UnixEpoch;
+            else if (GroupRetries.Count > 0 || count >= (UseShortGroups ? 10 : BatchSize)) GroupReadyAt = DateTime.UnixEpoch;
             else GroupReadyAt ??= UpdatedAt.AddSeconds(2);
+            if (GroupReadyAt < GroupRetryAfter) GroupReadyAt = GroupRetryAfter;
         }
     }
 
@@ -140,7 +144,7 @@ public sealed class EmergenceLiveRoom
         var take = idea?.Takes.Find(t => t.State == "queued");
         if (take != null) take.State = "running";
         var batch = Audience && idea == null;
-        if (batch && !GroupSlotAvailable()) return null;
+        if (batch && (!GroupSlotAvailable() || now < GroupRetryAfter)) return null;
         var retry = batch && GroupRetries.Count > 0;
         var selected = idea != null ? [idea] : batch ? ClaimBatch(retry) : Ideas.Where(i => i.IsPublic).ToList();
         if (selected.Count == 0) return null;
@@ -171,7 +175,7 @@ public sealed class EmergenceLiveRoom
         var reserved = Groups.SelectMany(g => g.IdeaIds).ToHashSet();
         reserved.UnionWith(DeferredIds);
         reserved.UnionWith(GroupRuns.SelectMany(r => r.Inputs));
-        return Ideas.Where(i => i.IsPublic && !reserved.Contains(i.Id)).Take(BatchSize).ToList();
+        return Ideas.Where(i => i.IsPublic && !reserved.Contains(i.Id)).Take(UseShortGroups ? 10 : BatchSize).ToList();
     }
 
     public LiveExecution? Run(string requestId) => Execution?.RequestId == requestId
@@ -179,15 +183,23 @@ public sealed class EmergenceLiveRoom
 
     public LiveTake? CurrentTake() => Execution?.TakeId is { } id ? Takes().FirstOrDefault(t => t.Id == id) : null;
 
-    public void Interrupt(string? requestId = null)
+    public void Interrupt(string? requestId = null, bool gatewayBusy = false, bool incomplete = false)
     {
         if (Audience && requestId != null && GroupRuns.Find(r => r.RequestId == requestId) is { } batch)
         {
             GroupRuns.Remove(batch);
+            if (gatewayBusy) GroupRetryAfter = DateTime.UtcNow.AddSeconds(5);
+            if (gatewayBusy || incomplete) UseShortGroups = true;
             if (batch.IsRetry)
             {
                 DeferredIds.AddRange(batch.Inputs);
                 Error = $"有 {DeferredIds.Count} 条想法暂未归类，原话已保留，可以继续查看或接手。";
+            }
+            // 只拆本批原始序号。每条发言仍然最多重试一次，各子批只用本批末位发言人的许可。
+            else if (gatewayBusy || incomplete)
+            {
+                foreach (var ids in batch.Inputs.Chunk(batch.Inputs.Count > 10 ? 9 : 5))
+                    GroupRetries.Add(ids.ToList());
             }
             else GroupRetries.Add(batch.Inputs);
             Changed();
@@ -332,6 +344,7 @@ public sealed class EmergenceLiveRoom
         }
         visible.Reverse();
         var phase = GroupRuns.FirstOrDefault()?.Phase ?? (Execution?.Step == "classify" ? Execution.Phase :
+            NeedsGroups() && GroupRetryAfter > DateTime.UtcNow ? "智能体繁忙，稍后自动继续归类" :
             GroupRetries.Count > 0 ? "正在重试中断的归类" : NeedsGroups() ? "正在收集公开想法，等待整理" : "");
         return new LiveView(Id, OwnerId == user, stage && OwnerId == user ? TreeId : null, Closed, Seed, SourceTitle,
             HasTeaching, people.Count, Groups, visible, phase, Error, Revision)

@@ -108,6 +108,9 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
     private async Task ExecuteJobAsync(string scope, EmergenceLiveRoom room, LiveWork job, CancellationToken ct)
     {
         EmergenceLiveRoom? completed;
+        var gatewayBusy = false;
+        var truncated = false;
+        var validatingAnswer = false;
         try
         {
             using var services = scopes.CreateScope();
@@ -145,16 +148,24 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
                     latest.Changed(changed);
                 }, timeout.Token);
                 return refreshed != null;
-            }, timeout.Token, code => logger.LogWarning("Live preview {RequestId} gateway error {Code}", job.RequestId, code));
+            }, timeout.Token, code =>
+            {
+                // 只在网关明确退回任务时收紧这场的并行量。内容校验失败仍按原批次规则处理。
+                gatewayBusy = code is "PROVIDER_CONCURRENCY_EXHAUSTED" or "PROVIDER_RATE_LIMIT_EXHAUSTED";
+                truncated = code == "OUTPUT_LENGTH";
+                logger.LogWarning("Live preview {RequestId} gateway error {Code}", job.RequestId, code);
+            });
             if (answer == null) return;
             timeout.Token.ThrowIfCancellationRequested();
+            validatingAnswer = true;
             completed = await UpdateAsync(scope, job, latest => Apply(latest, job, answer), ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             logger.LogWarning("Live preview {RequestId} step {Step} failed ({Category})",
                 job.RequestId, job.Step, ex is TaskExecutionAdmissionException failure ? failure.Code : ex.GetType().Name);
-            await UpdateAsync(scope, job, latest => latest.Interrupt(job.RequestId), ct);
+            var incomplete = truncated || (validatingAnswer && ex is (JsonException or InvalidDataException));
+            await UpdateAsync(scope, job, latest => latest.Interrupt(job.RequestId, gatewayBusy, incomplete), ct);
             return;
         }
 
@@ -233,6 +244,7 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
                 若无法归入这五个主题，则归入第六组「更多灵感」。不虚构主题，不列出本批没有发言的组。
                 仅输出 {"groups":[{"title":"组名","indices":[1]}]}。组名互不重复。indices 中仅用本批整数序号 n，
                 每个序号恰好出现一次，不得遗漏、重复或新增，不解释。
+                直接作答。仅按短句主旨分组，保持简洁，无须逐条分析。
                 """,
             "classify" => """
                 合并目标相近的想法，保留不同意见。用简明中文概括每组的共同需求，不超过 20 字。
@@ -299,6 +311,9 @@ public sealed class EmergenceLiveWorker(MongoDbContext db, IServiceScopeFactory 
                     done = true;
                     status = job.Step == "classify" ? "正在核对每条想法的归属" : "正在核对三个方向";
                     break;
+                case GatewayChunkType.Done when chunk.FinishReason is "length" or "max_tokens":
+                    onError?.Invoke("OUTPUT_LENGTH");
+                    throw new InvalidDataException();
                 case GatewayChunkType.Error:
                     var code = chunk.ErrorCode;
                     onError?.Invoke(code is { Length: > 0 and <= 80 } && code.All(c => char.IsAsciiLetterOrDigit(c) || c == '_')
