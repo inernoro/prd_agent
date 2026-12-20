@@ -675,9 +675,9 @@ def _assert_ssot_invariants(ssot: dict) -> None:
     if way_total != total or way_pass != p_cnt:
         raise RuntimeError(f"SSOT 分组求和不一致：按方式合计 {way_pass}/{way_total} != 总计 {p_cnt}/{total}")
     d_tot = ssot["defect_total"]
-    d_sum = ssot["p0_count"] + ssot["p1_count"] + ssot["p2_count"]
+    d_sum = ssot["p0_count"] + ssot["p1_count"] + ssot["p2_count"] + ssot.get("p3_count", 0)
     if d_tot != d_sum:
-        raise RuntimeError(f"SSOT 缺陷分级求和不一致：缺陷总数 {d_tot} != P0({ssot['p0_count']})+P1({ssot['p1_count']})+P2({ssot['p2_count']})")
+        raise RuntimeError(f"SSOT 缺陷分级求和不一致：缺陷总数 {d_tot} != P0({ssot['p0_count']})+P1({ssot['p1_count']})+P2({ssot['p2_count']})+P3({ssot.get('p3_count', 0)})")
     if ssot["verdict"] == "fail" and total > 0 and f_cnt < 1:
         raise RuntimeError("SSOT 结论矛盾：报告总结论为 fail（不通过），但未通过检查项数为 0")
 
@@ -707,8 +707,9 @@ def compute_report_ssot(
     p0_count = len(p0_items)
     p1_count = len(p1_items)
     p2_count = len(p2_items)
-    defect_total = p0_count + p1_count + p2_count
-    gap_count = int(row_gap_count) if (row_gap_count is not None and int(row_gap_count) > 0) else len(p3_items)
+    p3_count = len(p3_items)
+    defect_total = p0_count + p1_count + p2_count + p3_count
+    gap_count = int(row_gap_count or 0) or sum(it.get("severity") == "GAP" for it in problem_items)
 
     step_notes = _extract_step_notes(markdown_content)
     chapters_by_name = {
@@ -777,21 +778,22 @@ def compute_report_ssot(
         else:
             state = "passed"
 
-        risk_badge = "P2 风险" if (state == "passed" and (sev == "P2" or fail_sev == "P2" or (shot.get("warnings") and not has_blocking_warn))) else ""
+        risk_badge = ""
+        if state == "passed":
+            if "P2" in (sev, fail_sev):
+                risk_badge = "P2 风险"
+            elif "P3" in (sev, fail_sev):
+                risk_badge = "P3 记录"
+            elif shot.get("warnings") and not has_blocking_warn:
+                risk_badge = "有提示"
 
         is_mobile = bool(shot.get("isMobile") or shot.get("viewportClass") == "mobile")
         vp_obj = shot.get("viewport") or {}
-        vp_tag = (
-            f"{vp_obj.get('width')}x{vp_obj.get('height')}"
-            if isinstance(vp_obj, dict) and vp_obj.get("width") and vp_obj.get("height")
-            else ("390x844" if is_mobile else "1440x900")
-        )
-        theme_val = str(shot.get("theme") or "light").lower()
-        slot_label = (
-            (f"手机深色 · {vp_tag}" if theme_val == "dark" else f"手机浅色 · {vp_tag}")
-            if is_mobile
-            else (f"桌面深色 · {vp_tag}" if theme_val == "dark" else f"桌面浅色 · {vp_tag}")
-        )
+        vp_tag = ""
+        if isinstance(vp_obj, dict) and vp_obj.get("width") and vp_obj.get("height"):
+            vp_tag = f"{vp_obj['width']}x{vp_obj['height']}"
+        theme_label = {"light": "浅色", "dark": "深色"}.get(str(shot.get("theme")).lower(), "")
+        slot_label = ("手机" if is_mobile else "桌面") + theme_label + (f" · {vp_tag}" if vp_tag else "")
         screen_group = "移动端触控画面" if is_mobile else "桌面端主画面"
         goal_group = str(shot.get("module") or shot.get("evidenceState") or way["name"]).strip() or way["name"]
 
@@ -846,6 +848,7 @@ def compute_report_ssot(
                 "riskBadge": risk_badge,
                 "title": clean_title,
                 "slotLabel": slot_label,
+                "viewportSize": vp_tag,
                 "viewportKind": "phone" if is_mobile else "desktop",
                 "expect": expect_text,
                 "actual": actual_text,
@@ -962,9 +965,9 @@ def compute_report_ssot(
     elif verdict == "conditional":
         if idle_cnt > 0:
             plain_lead = "已测功能正常，还有待测项没跑完，补测后再定。"
-        elif p2_count > 0 and gap_count > 0:
+        elif (p2_count or p3_count) and gap_count > 0:
             plain_lead = "主流程能正常用，有小问题和未测边界待确认。"
-        elif p2_count > 0:
+        elif p2_count or p3_count:
             plain_lead = "主流程能正常用，有非阻断小问题待确认。"
         else:
             plain_lead = "已测功能都能正常用，有未测边界待确认。"
@@ -987,6 +990,7 @@ def compute_report_ssot(
         "p0_count": p0_count,
         "p1_count": p1_count,
         "p2_count": p2_count,
+        "p3_count": p3_count,
         "defect_total": defect_total,
         "gap_count": gap_count,
         "active_ways": active_ways,
@@ -1038,6 +1042,7 @@ def build_design_ledger_html(
     p0_count = ssot["p0_count"]
     p1_count = ssot["p1_count"]
     p2_count = ssot["p2_count"]
+    p3_count = ssot.get("p3_count", 0)
     defect_total = ssot["defect_total"]
     gap_count = ssot["gap_count"]
     target_url, branch_name = _extract_target_links(markdown_content)
@@ -1086,18 +1091,20 @@ def build_design_ledger_html(
         go_class = "is-pass"
         go_title = "可以签收"
 
+    p3_pill = f'<span class="dc-dpill">P3 <b>{p3_count}</b></span>' if p3_count else ""
     defect_pills_html = (
         '<div class="dc-defect-pills" aria-label="问题分级计数">'
         f'<span class="dc-dpill{" is-bad" if p0_count else ""}">P0 <b>{p0_count}</b></span>'
         f'<span class="dc-dpill{" is-bad" if p1_count else ""}">P1 <b>{p1_count}</b></span>'
         f'<span class="dc-dpill{" is-warn" if p2_count else ""}">P2 <b>{p2_count}</b></span>'
+        f'{p3_pill}'
         f'<span class="dc-dpill{" is-gap" if gap_count else ""}">缺口 <b>{gap_count}</b></span>'
         '</div>'
     )
 
     notes_bullets = []
-    non_gap_probs = [p for p in (problem_items or []) if str(p.get("severity") or "").upper() != "P3"]
-    gap_probs = [p for p in (problem_items or []) if str(p.get("severity") or "").upper() == "P3"]
+    non_gap_probs = [p for p in (problem_items or []) if p.get("severity") != "GAP"]
+    gap_probs = [p for p in (problem_items or []) if p.get("severity") == "GAP"]
     picked_probs = non_gap_probs[:3] + gap_probs[:2]
     for p_it in picked_probs:
         t_str = _strip_md(str(p_it.get("title") or "")).rstrip(")）")
@@ -1291,9 +1298,11 @@ def build_design_ledger_html(
         w_items = [it for it in items if it["wayId"] == w["id"]]
         group_cards.append(_render_group_card("way", w["id"], w["name"], w["ask"], w_items, way_id_for_link=w["id"]))
     # 按画面分组
-    for s_name, s_hint in (("桌面端主画面", "1440x900 桌面视口"), ("移动端触控画面", "390x844 独立触控视口")):
+    for s_name in ("桌面端主画面", "移动端触控画面"):
         s_items = [it for it in items if it["screenGroup"] == s_name]
         if s_items:
+            sizes = list(dict.fromkeys(it["viewportSize"] for it in s_items if it.get("viewportSize")))
+            s_hint = "、".join(sizes) if len(sizes) <= 2 else f"{len(sizes)} 种视口，尺寸见各项"
             group_cards.append(_render_group_card("screen", s_name, s_name, s_hint, s_items))
     # 按目标分组（仅当存在独立于验收方式之外的真实模块/目标分组时才展示「按目标」按钮，避免与「按方式」100% 雷同）
     has_distinct_goals = any(it["goalGroup"] != it["wayName"] for it in items)
@@ -1319,6 +1328,7 @@ def build_design_ledger_html(
                 "P0": p0_count,
                 "P1": p1_count,
                 "P2": p2_count,
+                **({"P3": p3_count} if p3_count else {}),
             },
             "scopeGaps": gap_count,
         },

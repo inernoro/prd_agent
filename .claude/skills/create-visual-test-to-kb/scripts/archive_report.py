@@ -1702,11 +1702,15 @@ def _render_table(rows):
         cls = []
         explicit_sev = next((c.strip().upper() for c in row if re.fullmatch(r"P[0-3]", c.strip(), re.I)), "")
         severity = explicit_sev or _severity_from_text(row_text)
-        if severity == "P0":
+        if any(re.fullmatch(r"(?:GAP[-_ ]?\d+|G\d+)", c.strip(), re.I) for c in row):
+            cls.append("row-gap")
+        elif explicit_sev == "P3":
+            cls.append("row-note")
+        elif severity == "P0":
             cls.append("row-fail")
         elif severity in {"P1", "P2"} or re.search(r"\bP[12]\b|有缺陷|conditional|风险", _strip_negated_problem_phrases(row_text), re.I):
             cls.append("row-risk")
-        elif severity == "P3" or re.search(r"\b(?:GAP[-_ ]?\d+|G\d+)\b|未覆盖|not-run|未深测|弱相关|无关", row_text, re.I):
+        elif re.search(r"\b(?:GAP[-_ ]?\d+|G\d+)\b|未覆盖|not-run|未深测|弱相关|无关", row_text, re.I):
             cls.append("row-gap")
         tds = "".join(f"<td>{_render_inline(c)}</td>" for c in row)
         body.append(f'<tr class="{" ".join(cls)}">{tds}</tr>')
@@ -1955,6 +1959,8 @@ def _severity_class(severity):
     if severity in {"P1", "P2"}:
         return "risk"
     if severity == "P3":
+        return "note"
+    if severity == "GAP":
         return "gap"
     return ""
 
@@ -2086,7 +2092,7 @@ def _collect_problem_items(markdown, manifest):
                     add(sev_u, clean_txt[:56] or f"{sev_u} 缺陷", clean_txt, anc_m.group(1) if anc_m else "", sev_u)
 
     # `有条件通过` 的重点不仅是已确认缺陷，也包括明确未覆盖的条件。优先读取
-    # 总缺口账本，缺失时回退覆盖缺口，并以 P3 展示层级渲染但保留 G1/GAP-01 徽标。
+    # 未测范围和已观察到的 P3 分开，避免首屏误报数目或把缺陷指向缺口表。
     gap_headers, gap_rows = section_table_rows("总缺口账本")
     if not gap_rows:
         gap_headers, gap_rows = section_table_rows("覆盖缺口")
@@ -2115,7 +2121,7 @@ def _collect_problem_items(markdown, manifest):
             for cell in cells
             if cell.strip() and cell.strip() not in {gap_id, gap_title} and _plain_cell_text(cell)
         )
-        add("P3", f"{gap_id} · {gap_title}", row_text, badge=gap_id)
+        add("GAP", f"{gap_id} · {gap_title}", row_text, badge=gap_id)
 
     for shot in manifest or []:
         key = _figure_key(shot.get("name"))
@@ -2184,7 +2190,7 @@ def _collect_section_navigation(markdown, problem_items):
             if containing:
                 add_problem(containing[-1], item)
         severity = item.get("severity")
-        fallback_pattern = r"缺口" if severity == "P3" else r"缺陷清单"
+        fallback_pattern = r"缺口" if severity == "GAP" else r"缺陷清单"
         fallback = next(
             (section for section in sections if re.search(fallback_pattern, section["title"])),
             None,
@@ -2539,6 +2545,7 @@ body.video-is-pinned.video-is-collapsed :is(h1,h2,h3,.figure-anchor,#evidence-ga
 .problem-card strong,.executive-item strong,.environment-coverage-card strong,.evidence-meaning strong{display:block;font-size:14.5px;line-height:1.5}
 .problem-card strong span{margin-right:8px;color:var(--fail)}
 .problem-card.is-risk strong span{color:var(--warn)}
+.problem-card.is-note strong span{color:var(--ink-2)}
 .problem-card.is-gap strong span{display:none}
 .problem-card p,.executive-item p,.business-failure-card p{max-width:none;margin:6px 0;font-size:13px;line-height:1.65;color:var(--ink-2)}
 .problem-card a,.executive-item a,.executive-matrix-link,.business-detail-links a,.business-failure-card a{font-size:13px;font-weight:600;text-decoration:none}
@@ -2617,6 +2624,7 @@ img{max-width:100%;height:auto;display:block}
 .evidence-card span{display:block;font-size:13px;line-height:1.5}
 .card-badge{position:absolute;top:8px;left:8px;padding:2px 8px;border-radius:6px;background:var(--fail);color:#fff;font-size:12px;font-style:normal;font-weight:600}
 .card-badge.risk{background:var(--warn)}
+.card-badge.note{background:var(--ink);color:var(--surface)}
 .empty-note{max-width:none;color:var(--fail)}
 .colophon{margin-top:auto;padding:20px 0 32px;color:var(--ink-3);font-size:12px}
 .edition-version{margin-left:6px;font-size:12px;font-weight:400;color:var(--ink-3)}
@@ -3316,7 +3324,7 @@ def build_interactive_html(
     alert_nav_items = []
     for _, clean_title, section in alert_sections:
         status_class, item_class, marker = _render_sec_badge(section)
-        pill_tag = "!" if status_class == "fail" else ("注" if status_class == "risk" else "界")
+        pill_tag = "!" if status_class == "fail" else ("界" if status_class == "gap" else "注")
         alert_nav_items.append(
             f'<a class="{item_class}" href="#{html.escape(section["id"], quote=True)}">'
             f'<span><small>{pill_tag}</small><b class="nav-title-text">{html.escape(clean_title)}</b></span>{marker}</a>'
@@ -3417,8 +3425,11 @@ def build_interactive_html(
         summary_cards.extend([
             ("P0", str(report_ssot["p0_count"]), "阻断问题", "fail" if report_ssot["p0_count"] else "pass", metric_target(defect_section_anchor or "reportBody"), "@mode:fail"),
             ("P1-P2 风险", str(report_ssot["p1_count"] + report_ssot["p2_count"]), "风险定位", "risk" if (report_ssot["p1_count"] + report_ssot["p2_count"]) else "pass", metric_target(defect_section_anchor or "reportBody"), "@mode:risk"),
-            ("缺口", str(report_ssot["gap_count"]), "未覆盖与弱相关", "gap" if report_ssot["gap_count"] else "pass", metric_target(gap_section_anchor or "reportBody"), "@mode:gap"),
         ])
+        if report_ssot["p3_count"]:
+            summary_cards.append(("P3 记录", str(report_ssot["p3_count"]), "轻微问题", "gap", metric_target(defect_section_anchor or "reportBody"), "@mode:note"))
+        summary_cards.append(("缺口", str(report_ssot["gap_count"]), "未覆盖", "gap" if report_ssot["gap_count"] else "pass", metric_target(gap_section_anchor or "reportBody"), "@mode:gap"))
+    note_filter = '<button data-filter="note">P3 记录</button>' if report_ssot["p3_count"] else ""
     summary_fragments = []
     for card in summary_cards:
         label, value, note, tone, href, *report_filter = card
@@ -3594,12 +3605,13 @@ def build_interactive_html(
         verdict == "pass"
         and bool(manifest)
         and bool(problem_items)
-        and all((it.get("severity") or "") == "P3" for it in problem_items)
+        and all(it.get("severity") == "GAP" for it in problem_items)
     )
     if not business_summary and not only_pass_scope_notes and (problem_items or verdict in {"conditional", "fail"}):
         if problem_items:
             cards = []
-            for item in problem_items[:8]:
+            # 结论卡片在完整记录内，按筛选类型与下方表格、证据同步列出。
+            for item in problem_items:
                 sev = html.escape(item.get("badge") or item.get("severity") or "")
                 cls = _severity_class(item.get("severity") or "") or "gap"
                 title_text = html.escape(item.get("title") or "未通过项")
@@ -3607,7 +3619,7 @@ def build_interactive_html(
                 if item.get("anchor"):
                     href = f' href="#{html.escape(item["anchor"], quote=True)}"'
                     link_label = "查看证据图"
-                elif item.get("severity") == "P3" and gap_section_anchor:
+                elif item.get("severity") == "GAP" and gap_section_anchor:
                     href = f' href="#{html.escape(gap_section_anchor, quote=True)}"'
                     link_label = "查看完整缺口账本"
                 elif defect_section_anchor:
@@ -3642,9 +3654,9 @@ def build_interactive_html(
         if verdict == "conditional":
             focus_kicker = "原则性通过重点"
             focus_title = "先看这里：风险证据和未覆盖项"
-        elif verdict == "pass" and problem_items and all((it.get("severity") or "") == "P3" for it in problem_items):
+        elif verdict == "pass" and problem_items and all(it.get("severity") in {"GAP", "P3"} for it in problem_items):
             focus_kicker = "范围说明"
-            focus_title = "本轮边界与覆盖说明"
+            focus_title = "轻微问题与覆盖范围" if report_ssot["p3_count"] else "本轮边界与覆盖说明"
         else:
             focus_kicker = "不通过定位"
             focus_title = "先看这里：失败位置和证据"
@@ -3684,9 +3696,13 @@ def build_interactive_html(
     # 有视频时把结论和非零问题级别留在首屏导航。详情仍由原结论区与台账呈现。
     reader_summary = ""
     if video_src:
-        levels = [str(item.get("severity")) for item in problem_items]
-        counts = " · ".join(f"{level} {levels.count(level)}" for level in ("P0", "P1", "P2", "P3") if level in levels)
-        label = verdict_cn + (f" · {counts}" if counts else "")
+        counts = [
+            f"{level} {report_ssot[key]}" for level, key in (
+                ("P0", "p0_count"), ("P1", "p1_count"), ("P2", "p2_count"),
+                ("P3", "p3_count"), ("缺口", "gap_count"),
+            ) if report_ssot[key]
+        ]
+        label = " · ".join([verdict_cn, *counts])
         hint = " ".join(text for _, text in lead_pairs) or title
         reader_summary = (
             f'<a href="#reader-summary" class="reader-verdict badge {verdict_class}" '
@@ -3770,6 +3786,7 @@ def build_interactive_html(
         <button data-filter="all" class="active">全部</button>
         <button data-filter="fail">未通过/P0</button>
         <button data-filter="risk">风险/P1-P2</button>
+        {note_filter}
         <button data-filter="gap">未覆盖</button>
         <span class="filter-count" id="filterCount"></span>
       </div>
@@ -3923,10 +3940,14 @@ def build_interactive_html(
       if(row.classList.contains('filter-empty-row')) return;
       totalRows+=1;
       var text=row.textContent.toLowerCase();
-      var modeOk=mode==='all'
-        ||(mode==='fail'&&(row.classList.contains('row-fail')||/\\bp0\\b|未通过|\\bfail\\b|阻断/i.test(text)))
-        ||(mode==='risk'&&(row.classList.contains('row-risk')||/\\bp[12]\\b|有缺陷|conditional|风险/i.test(text)))
-        ||(mode==='gap'&&(row.classList.contains('row-gap')||/\\b(?:gap[-_ ]?\\d+|g\\d+)\\b|未覆盖|缺口|not-run|未深测|弱相关|无关/i.test(text)));
+      var isNote=row.classList.contains('row-note');
+      var isGap=row.classList.contains('row-gap');
+      var modeOk=mode==='all'||(mode==='note'&&isNote)||(mode==='gap'&&isGap)
+        ||(!isNote&&!isGap&&(
+          (mode==='fail'&&(row.classList.contains('row-fail')||/\\bp0\\b|未通过|\\bfail\\b|阻断/i.test(text)))
+          ||(mode==='risk'&&(row.classList.contains('row-risk')||/\\bp[12]\\b|有缺陷|conditional|风险/i.test(text)))
+          ||(mode==='gap'&&/\\b(?:gap[-_ ]?\\d+|g\\d+)\\b|未覆盖|缺口|not-run|未深测|弱相关|无关/i.test(text))
+        ));
       var queryOk=!q||text.indexOf(q)>=0;
       var show=modeOk&&queryOk&&matchesMetricFilter(row);
       if(show) visibleRows+=1;
@@ -3951,22 +3972,19 @@ def build_interactive_html(
       table.closest('.table-wrap').classList.toggle('has-filter-empty', !visible);
     }});
     var totalCards=0,visibleCards=0;
+    function matchesLevel(card){{
+      return mode==='all'||card.classList.contains('is-'+mode);
+    }}
     document.querySelectorAll('.evidence-card').forEach(function(card){{
       totalCards+=1;
       var text=card.textContent.toLowerCase();
-      var severityOk=mode==='fail'?card.classList.contains('is-fail')
-        :mode==='risk'?card.classList.contains('is-risk')
-        :mode==='gap'?card.classList.contains('is-gap'):true;
-      var show=severityOk&&(!q||text.indexOf(q)>=0);
+      var show=matchesLevel(card)&&(!q||text.indexOf(q)>=0);
       if(show) visibleCards+=1;
       card.classList.toggle('is-hidden', !show);
     }});
     document.querySelectorAll('.problem-card').forEach(function(card){{
       var text=card.textContent.toLowerCase();
-      var severityOk=mode==='fail'?card.classList.contains('is-fail')
-        :mode==='risk'?card.classList.contains('is-risk')
-        :mode==='gap'?card.classList.contains('is-gap'):true;
-      card.classList.toggle('is-hidden', !(severityOk&&(!q||text.indexOf(q)>=0)));
+      card.classList.toggle('is-hidden', !(matchesLevel(card)&&(!q||text.indexOf(q)>=0)));
     }});
     if(filterCount){{
       filterCount.textContent=(mode==='all'&&!q&&!metricFilter)

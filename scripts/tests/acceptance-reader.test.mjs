@@ -33,6 +33,18 @@ cues = [dict(text='找到两个库的三份资料，能看出同名文件所属�
 if sys.argv[1] == "mixed":
     cues[0]["endSec"] = 1.5
     cues.append(dict(cues[0], startSec=1.5, endSec=3, device="mobile", sourceSize=[375,812], shotName="02-open"))
+    evidence.append("""## 缺陷清单
+
+| 编号 | 严重级 | 现象 | 证据 |
+| --- | --- | --- | --- |
+| D1 | P3 | 提示不清楚 | [图02](#fig-02-open) |
+
+## 覆盖缺口
+
+| 编号 | 未覆盖项 |
+| --- | --- |
+| G1 | 实体键盘 |
+| GAP-02 | 其他浏览器 |""")
 print(ar.build_interactive_html(
     '阅读器测试', 'conditional', "\n\n".join(evidence), shots, figure_srcs=sources,
     video_src="data:video/mp4;base64," + base64.b64encode(video).decode(), video_subtitles=cues))
@@ -75,6 +87,16 @@ try {
       }
     }
     const video = reader.locator('video');
+    if (device === 'mixed') {
+      assert.equal(await reader.locator('.reader-verdict').textContent(), '原则性通过 · P3 1 · 缺口 2');
+      const dossier = reader.locator('[data-raw-dossier]');
+      if (!await dossier.evaluate(el => el.open)) await dossier.locator('summary').first().click();
+      for (const [filter, cards, photos] of [['note', 1, 1], ['gap', 2, 0], ['all', 3, 2]]) {
+        await reader.locator('button[data-filter="' + filter + '"]').click({ timeout: 5000 });
+        assert.equal(await reader.locator('.problem-card:not(.is-hidden)').count(), cards);
+        assert.equal(await reader.locator('.evidence-card:not(.is-hidden)').count(), photos);
+      }
+    }
     if (device === 'mobile') {
       // 同步字幕已经可见，主动播放不应把整个播放器推到导航下面。
       await page.setViewportSize({ width: 375, height: 812 });
