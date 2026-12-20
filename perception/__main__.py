@@ -14,7 +14,7 @@ import sqlite3
 import sys
 import time
 
-from . import acceptance, changes, control, duty, literary, receipts
+from . import acceptance, changes, control, duty, literary, literary_api, receipts
 from .analysis import DIRECT_PERIOD, LEVELS, stamp
 from .ledger import TTL, history, open_db, refresh_delivery, report, review, take
 from .sources import CDS, MAP, WEBHOOK, clock, collect, identifier
@@ -137,10 +137,11 @@ def readings(projects, options, once=False, receipt_key=None):
     folder = os.getenv("PERCEPTION_LITERARY_DIR") if MAP in projects else None
     if getattr(options, "literary_only", False):
         selected = []
-    if folder:
+    remote = getattr(options, "literary_api", None)
+    if folder or remote:
         selected.append("literary")
     periods = {name: PERIOD.get(name, 600) for name in selected}
-    if folder:
+    if folder or remote:
         periods["literary"] = 1
     literary_version, next_scan = None, 0
     due = dict.fromkeys(periods, 0)
@@ -151,9 +152,9 @@ def readings(projects, options, once=False, receipt_key=None):
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: inbox.put(stopped))
 
-    def reader(name):
+    def reader(name, cursor):
         if name == "literary":
-            result = literary.read(folder)
+            result = remote.read(cursor, options.timeout, once) if remote else literary.read(folder)
         else:
             result = collect(name, projects, options.timeout, receipt_key=receipt_key if name == "inspections" else None)
         inbox.put((result, time.monotonic()))
@@ -166,7 +167,7 @@ def readings(projects, options, once=False, receipt_key=None):
     while True:
         for name in list(due):
             if name not in active and time.monotonic() >= due[name]:
-                if name == "literary" and not once:
+                if name == "literary" and folder and not once:
                     version = literary.fingerprint(folder)
                     if version == literary_version and time.monotonic() < next_scan:
                         due[name] = time.monotonic()+periods[name]
@@ -175,8 +176,9 @@ def readings(projects, options, once=False, receipt_key=None):
                 due.pop(name)
                 active.add(name)
                 deadlines[name] = (clock(), time.monotonic()+options.timeout)
-                # Readers never touch SQLite, disk or stdout. Late results are discarded.
-                Thread(target=reader, args=(name,), daemon=True, name="read-"+name).start()
+                # Readers never access SQLite or publish data. Late results are discarded.
+                cursor = remote.cursor() if remote and name == "literary" else None
+                Thread(target=reader, args=(name, cursor), daemon=True, name="read-"+name).start()
         if once and not deadlines:
             return
         wake = min([tick, *due.values(), *(end for _, end in deadlines.values())])
@@ -197,7 +199,11 @@ def readings(projects, options, once=False, receipt_key=None):
         name = record["source"]
         active.remove(name)
         if not once:
-            due[name] = finished + periods[name]
+            delay = periods[name]
+            if name == "literary" and remote:
+                outcome = record["outcome"] if name in deadlines and finished < deadlines[name][1] else "timeout"
+                delay = remote.next_delay(outcome, options.timeout)
+            due[name] = finished + delay
         if name not in deadlines:
             continue
         if finished >= deadlines[name][1]:
@@ -297,7 +303,7 @@ check 和 status 返回 2 表示采集缺口或执行失败。风险以事件状
     verify.add_argument("--owner", required=True)
     verify.add_argument("--result", choices=REVIEWS, required=True)
     verify.add_argument("--sha256", required=True)
-    root.add_argument("--literary-only", action="store_true", help="仅消费 MAP 文学创作挂载，使用独立的状态目录")
+    root.add_argument("--literary-only", action="store_true", help="仅消费 MAP 文学创作信号，使用独立的状态目录")
     return root
 
 
@@ -308,8 +314,8 @@ def main():
     if args.literary_only:
         if args.project or getattr(args, "diagnose", False):
             raise ValueError("仅文学创作模式不能同时指定项目或 CDS 诊断。")
-        if args.command in ("watch", "check") and not os.getenv("PERCEPTION_LITERARY_DIR"):
-            raise ValueError("请设置 PERCEPTION_LITERARY_DIR 为 MAP 文学创作日志的只读目录。")
+        if args.command in ("watch", "check") and not (os.getenv("PERCEPTION_LITERARY_DIR") or os.getenv("PERCEPTION_LITERARY_ORIGIN")):
+            raise ValueError("请设置 PERCEPTION_LITERARY_DIR 只读目录或 PERCEPTION_LITERARY_ORIGIN 接口。")
         projects = (MAP, "literary-only")
     if getattr(args, "compare_board", False) and (not args.diagnose or MAP not in projects):
         raise ValueError("榜单对照需包含 MAP 项目并开启 --diagnose。")
@@ -321,6 +327,8 @@ def main():
     if args.command not in ("check", "watch") and not (path / "state.sqlite3").is_file():
         raise ValueError("尚无观测记录，请先运行 check 或 watch。")
     with closing(open_db(path, projects)) as db:
+        if args.command in ("watch", "check"):
+            args.literary_api = literary_api.bind(db, projects)
         if args.command == "watch":
             with open(path / "watch.lock", "a") as lock:
                 try:
@@ -328,9 +336,11 @@ def main():
                 except BlockingIOError:
                     raise ValueError("同一状态目录已有感知进程。") from None
                 if args.duty:
-                    # Replay the mounted journal first: a case may have recovered while we were offline.
+                    # Replay available signals first: a case may have recovered while we were offline.
                     folder = os.getenv("PERCEPTION_LITERARY_DIR")
                     startup = [literary.read(folder)] if folder and MAP in projects else []
+                    if args.literary_api:
+                        startup = [args.literary_api.read(args.literary_api.cursor(), args.timeout, once=True)]
                     report(db, projects, clock(), records=startup, path=path,
                            required=() if args.literary_only else channels(projects))
                 with control.workers(path, projects, args) as workers:
@@ -375,7 +385,9 @@ def main():
                       required=() if args.literary_only else channels(projects))
         show(data, args.json)
         if (not data["sourceAt"] and not args.literary_only) or data["gaps"] or (
-                os.getenv("PERCEPTION_LITERARY_DIR") and MAP in projects and data["literary"]["feed"] != "ok"):
+                MAP in projects and data["literary"]["feed"] != "ok" and (
+                    args.literary_only or os.getenv("PERCEPTION_LITERARY_DIR")
+                    or db.execute("SELECT 1 FROM literary_cursor").fetchone())):
             return 2
 
 

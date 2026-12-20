@@ -6,6 +6,7 @@
 !receipts.py
 !sources.py
 !literary.py
+!literary_api.py
 !control.py
 !duty.py
 !changes.py

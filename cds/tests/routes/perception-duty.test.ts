@@ -46,6 +46,19 @@ describe('感知接手与任务范围', () => {
     expect((await perceptionProjection(null, [{...target,overviewIncluded:false}])).perception?.literary).toBeUndefined();
     expect((await perceptionProjection(null, [target],dir,now+50000)).perception?.literary?.feed).toBe('stale');
   });
+  it('仅在采集异常时投影已知原因，不转发身份、端点或错误原文', async () => {
+    const doc = fixture();
+    for (const [feed, issue, expected] of [
+      ['invalid', 'access', 'access'], ['invalid', 'endpoint', 'endpoint'], ['partial', 'loss', 'loss'],
+      ['ok', 'access', undefined], ['invalid', 'private-http-error', undefined], ['partial', 'access', undefined],
+    ] as const) {
+      write({ ...doc, literary: { ...doc.literary, feed, issue, origin: 'private-endpoint' } });
+      const result = (await perceptionProjection(null, [target])).perception?.literary;
+      expect(result?.feed).toBe(feed);
+      expect(result?.issue).toBe(expected);
+      expect(JSON.stringify(result)).not.toContain('private-');
+    }
+  });
   it('异常日志只影响关系图，不隐藏其他事件', async () => {
     const doc = fixture();
     doc.literary.lanes[1].events[0].reason = 'invalid';

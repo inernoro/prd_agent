@@ -160,7 +160,8 @@ builder.Services.AddSingleton(new MongoDbContext(
     llmRequestLogDatabaseName: llmGatewayDatabaseName,
     llmRequestLogConnectionString: llmGatewayMongoConnectionString,
     llmRequestLogTenantId: llmGatewayInternalTenantId));
-if (!string.IsNullOrWhiteSpace(builder.Configuration["MAP_PERCEPTION_DIR"]))
+if (!string.IsNullOrWhiteSpace(builder.Configuration["MAP_PERCEPTION_DIR"])
+    || PrdAgent.Api.Services.LiterarySignalFeed.From(builder.Configuration) != null)
 {
     builder.Services.AddSingleton<PrdAgent.Api.Services.LiterarySignals>();
     builder.Services.AddHostedService(sp => sp.GetRequiredService<PrdAgent.Api.Services.LiterarySignals>());

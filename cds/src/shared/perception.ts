@@ -70,6 +70,7 @@ export interface LiteraryLane {
   };
 }
 export interface LiteraryView {
+  issue?: 'access' | 'endpoint' | 'loss';
   feed: 'ok' | 'off' | 'missing' | 'partial' | 'invalid' | 'timeout' | 'stale';
   at: number;
   windowMs: number;

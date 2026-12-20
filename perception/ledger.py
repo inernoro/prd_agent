@@ -10,7 +10,7 @@ import sqlite3
 import tempfile
 from pathlib import Path
 
-from . import changes, duty, literary, receipts
+from . import changes, duty, literary, literary_api, receipts
 from .analysis import DIRECT, HOUR, MINUTE, analyze, signal_key
 from .sources import INSPECTION, MAP
 
@@ -101,7 +101,7 @@ def open_db(path, projects):
     db = sqlite3.connect(private_directory(path) / "state.sqlite3", timeout=10)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
-    db.executescript(SCHEMA + receipts.SCHEMA + literary.SCHEMA + duty.SCHEMA + changes.SCHEMA)
+    db.executescript(SCHEMA + receipts.SCHEMA + literary.SCHEMA + literary_api.SCHEMA + duty.SCHEMA + changes.SCHEMA)
     with db:
         db.execute("BEGIN IMMEDIATE")
         scope = ",".join(sorted(projects))
@@ -178,8 +178,10 @@ def save(db, record):
     if source == "inspections" and record["outcome"] == "ok":
         receipts.remember(db, record)
     if source == "literary":
+        if not literary_api.advance(db, record):
+            return
         literary.ingest(db, record)
-        record = {k: v for k, v in record.items() if k != "events"}
+        record = {k: v for k, v in record.items() if k not in ("events", "cursor", "before")}
     db.execute("INSERT INTO samples VALUES (?,?,?)", (source, begin, encode(record)))
     db.execute("""DELETE FROM samples WHERE source=? AND started IN
                (SELECT started FROM samples WHERE source=? ORDER BY started DESC LIMIT -1 OFFSET 48)""",

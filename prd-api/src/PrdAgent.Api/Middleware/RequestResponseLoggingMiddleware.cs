@@ -86,6 +86,7 @@ public class RequestResponseLoggingMiddleware
         // SSO 入站 body 是交换令牌 / 登录后签发的凭据；只由专用出站审计保存脱敏证据。
         "/api/v1/auth/miduo-planet",
         "/api/instance-sync/",
+        "/api/logs/literary-signals", // 脱敏信号仅供专用读取身份续读，不进入共享的请求体或响应体日志。
         // 智能体开放层与 MCP 网关：请求体里是用户的**私人内容本身** ——
         // 文学正文、知识库文档、要托管的整页 HTML。它们和凭据一样不该进这张
         // 与生产共用的诊断表，更不该出现在日志页里那条可以直接复制去重放的 curl 里。

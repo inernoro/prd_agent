@@ -11,13 +11,19 @@ const coverage = (lane: LiteraryLane) => lane.stages.filter(x => x.ok + x.fail +
 const channel = (lane: LiteraryLane) => (lane.origin === 'business' ? '业务' : '探针') + ' · ' + (lane.flow === 'creation' ? '创作' : '草稿');
 const states = { warn: '风险预告', failed: '已确认异常', gap: '采集缺口', check: '待核查', verifying: '复测 1 / 2' };
 const feedStatus: Record<LiteraryView['feed'], string> = {
-  off: '尚未挂载文学创作日志', ok: '采集中', partial: '部分日志不完整', missing: '未发现日志文件',
+  off: '尚未接入文学创作信号', ok: '采集中', partial: '部分日志不完整', missing: '未发现日志文件',
   stale: '采集已过期', timeout: '采集超时', invalid: '日志不可读',
 };
 const deliveryState = { accepted: '通道已受理', failed: '投递失败', sending: '投递中', received: '设备已实收', pending: '等待投递', cancelled: '已取消' };
 function deliveryText(row: Delivery) {
   return (row.role === 'primary' ? '主班' : '备班') + (row.kind === 'alert' ? '告警' : '恢复') + ' · ' + deliveryState[row.status];
 }
+
+const feedIssues = {
+  access: ['信号读取未获授权', '请核对 MAP 指定的只读身份、日志权限和凭据有效期。当前无法判断创作是否正常。'],
+  endpoint: ['信号接口不可用', '请核对 MAP 站点、接口配置和信号来源。当前无法判断创作是否正常。'],
+  loss: ['部分信号未能接收', 'MAP 实例已切换或信号未完整保留。核对缺口后，用两笔新创作重新验证。'],
+} as const;
 
 function preferred(data: LiteraryView) {
   return data.lanes.find(x => x.last && !x.last.closed) ?? data.lanes.find(x => x.pending > 0)
@@ -56,14 +62,15 @@ function Journey({ view, data, reload, initial }: { view: PerceptionView; data: 
   const mismatch = read?.reason === 'content_mismatch' && check?.reason === 'content_mismatch' && lead > 0;
   const snapshot = fail ? steps[fail.stage] + ' · ' + reasons[fail.reason] : showingGap ? '写后核验迟迟未到'
     : complete ? '保存结果与回读一致' : '本次证据不完整';
-  const heading = historical ? snapshot : !ready ? feedStatus[data.feed] : verifying ? '第一次复测通过' : current?.state === 'failed' && mismatch ? '写入成功，正文却不一致' : current ? current.title.split(' · ').pop()
+  const issue = data.issue && feedIssues[data.issue];
+  const heading = historical ? snapshot : !ready ? issue?.[0] ?? feedStatus[data.feed] : verifying ? '第一次复测通过' : current?.state === 'failed' && mismatch ? '写入成功，正文却不一致' : current ? current.title.split(' · ').pop()
     : fail ? steps[fail.stage] + '出现异常' : showingGap ? '写后核验迟迟未到' : recovered ? '两次独立复测均通过'
       : !active ? '等待第一条创作信号' : pending ? '已保存，等待刷新回读'
       : samples.some(e => e.stage === 'readback' && e.outcome === 'ok') && !samples.some(e => e.stage === 'verify')
         ? '刷新回读通过，等待写后核验' : complete
         ? '保存结果与回读一致' : '正在关联同一任务的信号';
   const summary = showingGap && !fail && (historical || !current) ? '保存成功已超过 30 秒，仍缺少服务端复核结果。请检查核验任务。'
-    : historical ? '正在回看所选任务。值班处置和静态盘查始终指向当前链路。' : !ready ? '无法确认当前健康状态。请核对 MAP 日志与感知进程的只读挂载。'
+    : historical ? '正在回看所选任务。值班处置和静态盘查始终指向当前链路。' : !ready ? issue?.[1] ?? '无法确认创作是否正常。请核对 MAP 的信号来源和感知进程的采集状态。'
     : current?.state === 'failed' && mismatch ? '后台核验先发现正文变化，' + (lane.origin === 'probe' ? '探针' : '') + '刷新后读到的同一版本也与写入内容不符。'
     : current ? current.evidence : fail ? '记录这次弱信号，等待另一个独立任务交叉确认。'
       : overdue ? '另有任务 #' + overdue.task + ' 缺少写后核验。可从静态盘查查看那次保存。'
@@ -113,7 +120,7 @@ function Journey({ view, data, reload, initial }: { view: PerceptionView; data: 
       <div className="lf-base">
         <div className="lf-legend"><span><GitFork size={14} />同一任务</span><span><i />未观测</span><span><i />异常</span>
           <span className="lf-blind">客户端首屏未接入</span>
-          <span className="lf-updated">{data.at ? '采集于 ' + stamp(data.at) : '等待挂载'}</span></div>
+          <span className="lf-updated">{data.at ? '采集于 ' + stamp(data.at) : '等待采集'}</span></div>
         <div className="lf-stories">
           <section>
             <h3><Activity size={16} />动态关联</h3>
@@ -165,7 +172,7 @@ export function LiteraryPerception({ source }: { source?: PerceptionView }) {
   if (!data || !source || Date.now() >= source.expiresAt) return null;
   const lane = target ?? preferred(data);
   const label = data.feed === 'ok' ? channel(lane) + ' · ' + (lane.pending
-    ? lane.pending + ' 次保存缺少核验' : coverage(lane) + '/' + lane.stages.length + ' 个触手有样本') : feedStatus[data.feed];
+    ? lane.pending + ' 次保存缺少核验' : coverage(lane) + '/' + lane.stages.length + ' 个触手有样本') : data.issue ? feedIssues[data.issue][0] : feedStatus[data.feed];
   return <Dialog open={open} onOpenChange={value => { warn(false); show(value); }}>
     <DialogTrigger asChild>
       <button type="button" className="lf-launch" aria-label="打开感知系统文学创作关系图">

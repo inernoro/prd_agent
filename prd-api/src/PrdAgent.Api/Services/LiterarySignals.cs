@@ -24,11 +24,12 @@ public sealed class LiterarySignals : BackgroundService
     private readonly MemoryCache _pending = new(new MemoryCacheOptions { SizeLimit = 4096 });
     private long _lastWarning;
 
-    private sealed record Signal(int v, string taskKey, long at, string flow, string source, string stage, string outcome, string reason);
+    internal LiterarySignalFeed? Feed { get; }
+    internal sealed record Signal(int v, string taskKey, long at, string flow, string source, string stage, string outcome, string reason);
     internal sealed record Expected(Attempt Attempt, int Version, string ContentHash, string? OutputHash);
 
     public LiterarySignals(IConfiguration configuration, MongoDbContext db, ILogger<LiterarySignals> logger)
-        : this(configuration["MAP_PERCEPTION_DIR"]!,
+        : this(configuration["MAP_PERCEPTION_DIR"] ?? "",
             (expected, ct) =>
             {
                 // 排队期间作品可能已移交或成员权限已撤销，核验时重新限定可读范围。
@@ -39,7 +40,7 @@ public sealed class LiterarySignals : BackgroundService
                         .Include(w => w.ArticleContent).Include(w => w.ArticleContentWithMarkers)
                         .Include(w => w.ArticleWorkflow!.Version))
                     .FirstOrDefaultAsync(ct)!;
-            }, logger) { }
+            }, logger) => Feed = LiterarySignalFeed.From(configuration);
 
     internal LiterarySignals(string directory, Func<Expected, CancellationToken, Task<ImageMasterWorkspace?>> load, ILogger<LiterarySignals> logger)
         => (_directory, _load, _logger) = (directory, load, logger);
@@ -71,7 +72,11 @@ public sealed class LiterarySignals : BackgroundService
         {
             var signal = new Signal(1, _key, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), _flow,
                 Subject.Probe ? "probe" : "business", stage, outcome, reason);
-            if (!_signals._events.Writer.TryWrite(signal)) _signals.Warn();
+            if (!_signals._events.Writer.TryWrite(signal))
+            {
+                _signals.Feed?.MarkLoss();
+                _signals.Warn();
+            }
         }
 
         internal void Observe(LLMStreamChunk chunk)
@@ -226,6 +231,8 @@ public sealed class LiterarySignals : BackgroundService
     {
         await foreach (var signal in _events.Reader.ReadAllAsync(ct))
         {
+            Feed?.Append(signal);
+            if (string.IsNullOrWhiteSpace(_directory)) continue;
             try
             {
                 Append(JsonSerializer.SerializeToUtf8Bytes(signal));

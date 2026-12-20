@@ -109,6 +109,18 @@ python3 -m perception status
 3. 生成配图标记与草稿保存分开计数。实际模型未确认则路由保持灰色。核验后若写入新版本，不能把新版判成旧版损坏。首次回读需要同一实例、同一身份和有效读取权限。
 4. 只验证本机挂载时用 `python3 -m perception --state-dir "$LAB_STATE" --literary-only watch`，另开终端用相同前缀执行 `status`。仅文学模式不访问 CDS 或 MAP 网络接口。禁止混用正式状态卷。
 
+### 不共享 MAP 的日志目录时，使用只读接口
+
+适合一个站点固定路由到一个 MAP API 实例的场景。先在测试环境使用独立状态目录验证。多副本轮询会切换进程，导致采集不连续。已有文件方式可继续使用。
+
+1. 在指定的 MAP 实例设置 `MAP_PERCEPTION_FEED_ID`（每个来源使用单独的、非全零的 32 位小写十六进制 UUID）和 `MAP_PERCEPTION_READER_ID`（专用身份的用户 ID）。两者缺任一项时，接口不提供数据。使用 MAP 已有的 Bearer 登录验证、`access` 和 `logs.read` 权限，额外核对用户 ID。日志读取权限还能读取其他日志，请按环境隔离授权。使用独立身份，禁止使用个人管理员凭据、CDS 密钥或共用凭据。
+2. 给独立感知进程提供 `PERCEPTION_LITERARY_ORIGIN`（仅 HTTPS 站点，去掉末尾斜线）、`PERCEPTION_LITERARY_FEED_ID`（与该 MAP 实例一致）、`PERCEPTION_LITERARY_TOKEN_FILE`（绝对路径）。凭据由受控渠道配送，文件为 JSON 对象，字段为 `origin`、`feedId` 和 `accessToken`（短期访问令牌）。前两项和进程配置必须相同。令进程身份拥有文件，权限 0600 或 0400，拒绝符号链接。容器内用户为 10001。用私有目录只读挂入容器，便于外部轮换时原子替换文件。每次请求重读，不自动续签。不要把令牌写进命令行、仓库、CDS 或验收记录。
+3. 不配置 `PERCEPTION_LITERARY_DIR`。以同一进程身份先执行 `python3 -m perception --state-dir /var/lib/perception-map-test --literary-only --json check`。首次使用新的私有状态目录。核对 `literary.feed`，再用相同全局参数将 `check` 换为 `watch`。需要 CDS 值班操作时按第 7 节接入私有控制套接字。测试时保持真实通知关闭。测试数据使用自己的摘要目录和隔离页面。
+4. 受限接口 `GET /api/logs/literary-signals` 只返回最近 15 分钟内至多 4096 条脱敏信号、采集位置及来源信息。每次最多等待 8 秒。进程重启后从 SQLite 记录的位置继续，采集进度与信号一同提交。持续失败时默认按 2、4、8、16、30 秒重试，成功后恢复常规间隔。改接其他站点、来源或文件时使用新的状态目录，保留旧账本备查。
+5. `ok` 表示这次读取成功，零条信号时仍须等待业务样本。`invalid` 下 `issue=access` 提示检查本地身份文件、授权及有效期，`endpoint` 提示核对站点、接口和来源。`partial` 下 `loss` 表示切换了 MAP 进程、队列丢失或续读窗口已被越过。此时复测计数中断，核对独立任务记录以确认遗漏。窗口外的数据无法通过该接口重建。采集故障不等同于创作事故，恢复采集也不会单独结束事故。
+
+回退时，先停止对应的测试消费进程并保留账本，撤回专用身份的访问授权。按正常的变更流程清除 MAP 实例的两项接口设置，文件出口配置与此相互独立。
+
 ## 7. 接手与定向通知
 
 **页面接手**　让 CDS 和感知进程使用同一服务 UID。另设私有目录，权限 0700，不能位于状态目录下。感知进程启动时增加 `--control-socket /run/perception-duty/control.sock`，CDS 配置 `CDS_PERCEPTION_SOCKET` 指向同一套接字。摘要卷仍只读。套接字权限为 0600。未挂载时页面只读，仍可在独立进程侧使用命令。

@@ -283,7 +283,11 @@ def project(db, now, record, transition=None):
                           pending=len(waiting),
                           last=dict(id=last["id"], opened=last["opened"], closed=last["closed"],
                                     taken=bool(last["owner"]), confirmedAt=last["seen"] if last["closed"] else None) if last else None))
-    return dict(feed=status, at=record["at"] if record else 0, windowMs=WINDOW, lanes=lanes)
+    result = dict(feed=status, at=record["at"] if record else 0, windowMs=WINDOW, lanes=lanes)
+    if record and ((status == "invalid" and record.get("issue") in ("access", "endpoint"))
+                   or (status == "partial" and record.get("issue") == "loss")):
+        result["issue"] = record["issue"]
+    return result
 
 
 def interrupt(db, lane, now, transition):
