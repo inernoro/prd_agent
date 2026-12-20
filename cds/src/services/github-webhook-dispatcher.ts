@@ -1134,7 +1134,8 @@ export class GitHubWebhookDispatcher {
   ): BranchEntry | undefined {
     const state = this.deps.stateService;
     const run = event.workflow_run!;
-    const live = this.missingPushCandidate(event, state.getProject(projectId));
+    const project = state.getProject(projectId);
+    const live = this.missingPushCandidate(event, project);
     const decide = (): string => {
       if (!result.ok) return result.reason;
       if (!live || live.id !== branchId || live.githubCommitSha !== previousSha) return 'branch-changed';
@@ -1151,10 +1152,14 @@ export class GitHubWebhookDispatcher {
       this.deps.serverEventLogStore?.record({
         category: 'system', source: 'github-webhook', action: 'github.webhook.verify-branch', projectId, branchId,
         commitSha: run.head_sha, requestId: `workflow-run-${run.id}-${run.run_attempt}`,
-        severity: result.ok ? 'info' : 'warn', message: `核对未匹配的构建回执 #${run.id}：${decision}`,
+        upstream: 'api.github.com', severity: result.ok ? 'info' : 'warn',
+        message: `核对未匹配的构建回执 #${run.id}：${decision}`,
         details: {
-          runId: run.id, expectedSha: run.head_sha, previousSha, decision, status: result.status,
-          upstreamId: result.upstreamId,
+          runId: run.id, attempt: run.run_attempt, expectedSha: run.head_sha, previousSha, decision,
+          operation: 'GET /repos/{owner}/{repo}/commits/{ref}', apiVersion: '2022-11-28',
+          projectUpdatedAt: project?.updatedAt, instance: this.deps.config.storageInstanceId,
+          build: /^[a-f0-9]{40}$/i.test(process.env.CDS_COMMIT_SHA ?? '') ? process.env.CDS_COMMIT_SHA : undefined,
+          upstreamId: result.upstreamId, status: result.status, audit: result.audit,
           ...(result.ok ? { actualSha: result.sha, parentSha: result.parent, pathCount: result.paths.length }
             : { upstreamError: result.upstreamError }),
         },
@@ -1192,7 +1197,7 @@ export class GitHubWebhookDispatcher {
     const app = this.deps.githubApp;
     let lookup: Promise<BranchHeadResult> | undefined;
     const readHead = app && event.installation?.id && run.head_branch
-      ? () => lookup ??= app.readBranchHead(event.installation!.id, event.repository!.full_name, run.head_branch!, AbortSignal.timeout(4000))
+      ? () => lookup ??= app.readBranchHead(event.installation!.id, event.repository!.full_name, run.head_branch!)
       : undefined;
     const wfResults: WebhookDispatchResult[] = [];
     for (const project of projects) {

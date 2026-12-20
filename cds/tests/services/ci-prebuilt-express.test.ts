@@ -330,12 +330,12 @@ describe('极速版 — dispatcher', () => {
       files: [{ filename: 'prd-admin/public/map-first-project.html', status: 'modified' }],
     });
 
-    async function setup(data: unknown = tip(), status = 200) {
+    async function setup(data: unknown = tip(), status = 200, headers?: Headers) {
       const { branchId } = await pushOnce();
       const branch = stateService.getBranch(branchId!)!;
       stateService.updateBranchGithubMeta(branch.id, { ciImageStatus: 'ready', ciWorkflowConclusion: 'success' });
       const fetchImpl = vi.fn(async () => ({
-        status, ok: status === 200, statusText: '', json: async () => data, text: async () => JSON.stringify(data),
+        status, ok: status === 200, statusText: '', ...(headers && { headers }), json: async () => data, text: async () => JSON.stringify(data),
       }));
       const githubApp = new GitHubAppClient({ appId: '1', privateKey: '', fetchImpl });
       vi.spyOn(githubApp, 'getInstallationToken').mockResolvedValue('test-only');
@@ -438,6 +438,37 @@ describe('极速版 — dispatcher', () => {
       expect(JSON.stringify(record.mock.calls)).not.toMatch(/sensitive payload|test-only/);
       expect((await receiver.handle('push', { ref: 'refs/heads/feature', after: next,
         repository: { id: 1, full_name: 'octocat/repo' } })).deployRequest).toEqual({ branchId: branch.id, commitSha: next });
+    });
+
+    it('GitHub 拒绝读取时能定位具体请求，既不回显补丁也不改变部署目标', async () => {
+      const denial = { message: 'Resource not accessible by integration', privateDetails: 'do-not-log' };
+      const headers = new Headers({
+        'x-github-request-id': 'ABCD:1234', 'content-type': 'application/json; charset=utf-8',
+        'set-cookie': 'do-not-log',
+      });
+      const { branch, receiver, record } = await setup(denial, 403, headers);
+      expect((await receiver.handle('workflow_run', makeReceipt())).deployRequest).toBeUndefined();
+      expect(record.mock.calls[0][0]).toMatchObject({
+        projectId: 'p1', branchId: branch.id, requestId: 'workflow-run-156-1',
+        details: { status: 403, decision: 'http', upstreamId: 'ABCD:1234',
+          upstreamError: 'Resource not accessible by integration',
+          audit: { received: true, contentType: 'application/json', parsed: true, durationMs: expect.any(Number) } },
+      });
+      expect(JSON.stringify(record.mock.calls)).not.toContain('do-not-log');
+      expect(branch.ciTargetSha).toBe(FULL_SHA);
+    });
+
+    it('响应缺项与超时能区分，旧预览保持可用', async () => {
+      const { branch, receiver, fetchImpl, record } = await setup({ ...tip(), files: [{ filename: '  ' }] });
+      await receiver.handle('workflow_run', makeReceipt());
+      fetchImpl.mockRejectedValueOnce(new DOMException('do-not-log', 'TimeoutError'));
+      await receiver.handle('workflow_run', makeReceipt());
+      expect(record.mock.calls[0][0].details).toMatchObject({
+        decision: 'incomplete', audit: { received: true, parsed: true, invalidField: 'files.filename', invalidValue: 'blank:2' },
+      });
+      expect(record.mock.calls[1][0].details).toMatchObject({ decision: 'timeout', audit: { received: false } });
+      expect(JSON.stringify(record.mock.calls)).not.toContain('do-not-log');
+      expect(branch).toMatchObject({ ciTargetSha: FULL_SHA, ciImageStatus: 'ready' });
     });
 
     it('网络和响应解析失败均保持原版本并留下不同原因', async () => {

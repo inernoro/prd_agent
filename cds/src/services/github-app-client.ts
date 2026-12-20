@@ -124,8 +124,30 @@ export class GitHubAppError extends Error {
   }
 }
 
-/** 预览漏收 push 的只读核对。只保留判定所需字段，响应中的补丁和作者信息不进入日志。 */
-export type BranchHeadResult = { upstreamId?: string } & (
+/** 只记录响应的有限特征。补丁、提交正文、文件名、作者和认证头不进入日志。 */
+interface BranchHeadAudit {
+  startedAt: string;
+  durationMs: number;
+  timeoutMs: number;
+  received: boolean;
+  parsed: boolean;
+  contentType?: string;
+  contentLength?: number;
+  invalidField?: string;
+  invalidValue?: string;
+  fileCount?: number;
+}
+
+function fieldShape(value: unknown): string {
+  if (value === undefined) return 'missing';
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'array:' + value.length;
+  if (typeof value !== 'string') return typeof value;
+  if (!value) return 'empty';
+  return (value.trim() ? 'string:' : 'blank:') + value.length;
+}
+
+export type BranchHeadResult = { upstreamId?: string; audit: BranchHeadAudit } & (
   | { ok: true; status: number; sha: string; parent: string; message: string; paths: string[] }
   | { ok: false; reason: 'installation' | 'timeout' | 'network' | 'http' | 'invalid-json' | 'incomplete'; status?: number; upstreamError?: string }
 );
@@ -419,13 +441,13 @@ export class GitHubAppClient {
     }
   }
 
-  /**
-   * List every installation of this App. Used by the Settings UI so the
-   * operator can associate a project with one of the App's install
-   * targets (their user or org).
-   */
   /** 用完整的 heads 引用查询，不能以回执给出的 SHA 查询自身，也不能误读同名 tag。 */
-  async readBranchHead(installationId: number, repository: string, branch: string, signal: AbortSignal): Promise<BranchHeadResult> {
+  async readBranchHead(installationId: number, repository: string, branch: string): Promise<BranchHeadResult> {
+    const start = Date.now();
+    const audit: BranchHeadAudit = {
+      startedAt: new Date(start).toISOString(), durationMs: 0, timeoutMs: 4000, received: false, parsed: false,
+    };
+    const signal = AbortSignal.timeout(audit.timeoutMs);
     let status: number | undefined;
     let upstreamId: string | undefined;
     let stage: 'installation' | 'network' | 'invalid-json' = 'installation';
@@ -444,40 +466,61 @@ export class GitHubAppClient {
         },
       );
       status = response.status;
+      audit.received = true;
+      const contentType = response.headers?.get('content-type')?.split(';')[0].toLowerCase();
+      audit.contentType = !contentType ? 'missing' : ['application/json', 'text/plain', 'text/html'].includes(contentType) ? contentType : 'other';
+      const length = response.headers?.get('content-length');
+      if (length && /^\d{1,12}$/.test(length)) audit.contentLength = Number(length);
       const requestId = response.headers?.get('x-github-request-id');
       if (requestId && /^[a-z0-9:-]{1,96}$/i.test(requestId)) upstreamId = requestId;
-      if (!response.ok) {
-        // 不回显任意错误文本、仓库路径或凭据。仅记录 GitHub 的标准原因与请求编号。
-        const body = await response.json().catch(() => null);
-        const upstreamError = ['Not Found', 'Bad credentials', 'Resource not accessible by integration',
-          'Validation Failed'].find(message => message === body?.message) ?? (body ? 'other' : 'non-json');
-        return { ok: false, status, upstreamId, reason: 'http', upstreamError };
-      }
       stage = 'invalid-json';
       const head = await response.json();
+      audit.parsed = true;
+      if (!response.ok) {
+        // 不回显任意错误文本、仓库路径或凭据。仅记录 GitHub 的标准原因与请求编号。
+        const upstreamError = ['Not Found', 'Bad credentials', 'Resource not accessible by integration',
+          'Validation Failed', 'API rate limit exceeded'].find(message => message === head?.message) ?? 'other';
+        return { ok: false, status, upstreamId, audit, reason: 'http', upstreamError };
+      }
       // 只核对增量明确的一步提交。满页可能还有下一页，不能据此决定项目范围。
-      const incomplete = { ok: false, reason: 'incomplete', status, upstreamId } as const;
-      if (typeof head?.sha !== 'string' || !/^[a-f0-9]{40}$/.test(head.sha)
-        || !Array.isArray(head.parents) || head.parents.length !== 1
-        || typeof head.parents[0]?.sha !== 'string' || !/^[a-f0-9]{40}$/.test(head.parents[0].sha)
-        || typeof head.commit?.message !== 'string'
-        || !Array.isArray(head.files) || !head.files.length || head.files.length >= 100) return incomplete;
+      const incomplete = (field: string, value: unknown): BranchHeadResult => {
+        audit.invalidField = field;
+        audit.invalidValue = fieldShape(value);
+        return { ok: false, reason: 'incomplete', status, upstreamId, audit };
+      };
+      const validSha = (s: unknown) => typeof s === 'string' && /^[a-f0-9]{40}$/.test(s);
+      if (!validSha(head?.sha)) return incomplete('sha', head?.sha);
+      if (!Array.isArray(head.parents) || head.parents.length !== 1) return incomplete('parents', head.parents);
+      if (!validSha(head.parents[0]?.sha)) return incomplete('parents.sha', head.parents[0]?.sha);
+      if (typeof head.commit?.message !== 'string') return incomplete('commit.message', head.commit?.message);
+      if (!Array.isArray(head.files) || !head.files.length || head.files.length >= 100) return incomplete('files', head.files);
+      audit.fileCount = head.files.length;
       const paths = new Set<string>();
       for (const file of head.files) {
-        if (typeof file?.filename !== 'string' || !file.filename.trim()) return incomplete;
+        if (typeof file?.filename !== 'string' || !file.filename.trim()) return incomplete('files.filename', file?.filename);
         paths.add(file.filename);
         if (file.status === 'renamed') {
-          if (typeof file.previous_filename !== 'string' || !file.previous_filename.trim()) return incomplete;
+          if (typeof file.previous_filename !== 'string' || !file.previous_filename.trim()) {
+            return incomplete('files.previous_filename', file.previous_filename);
+          }
           paths.add(file.previous_filename);
         }
       }
-      return { ok: true, status, upstreamId, sha: head.sha, parent: head.parents[0].sha, message: head.commit.message, paths: [...paths] };
+      return { ok: true, status, upstreamId, audit, sha: head.sha, parent: head.parents[0].sha, message: head.commit.message, paths: [...paths] };
     } catch (error) {
       if (error instanceof GitHubAppError) status = error.status;
-      return { ok: false, status, upstreamId, reason: signal.aborted ? 'timeout' : stage };
+      const timedOut = signal.aborted || (error instanceof Error && error.name === 'TimeoutError');
+      return { ok: false, status, upstreamId, audit, reason: timedOut ? 'timeout' : stage };
+    } finally {
+      audit.durationMs = Math.max(0, Date.now() - start);
     }
   }
 
+  /**
+   * List every installation of this App. Used by the Settings UI so the
+   * operator can associate a project with one of the App's install
+   * targets (their user or org).
+   */
   async listInstallations(): Promise<InstallationSummary[]> {
     const jwt = this.generateAppJwt();
     const res = await this.fetchImpl('https://api.github.com/app/installations?per_page=100', {
