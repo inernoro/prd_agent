@@ -980,3 +980,43 @@ def test_recovery_ticket_for_other_git_service_port_is_not_reused(workspace):
         'repository': cdscli._repository_identity('ssh://git@git.example:2222/team/original.git'),
         'expires': cdscli.time.time() + 100, 'requestId': 'ic_old-port', 'pollToken': 'fake-ticket'}))
     assert cdscli._pending_identity_request('https://cds.example', 'ssh://git@git.example:2223/team/original.git') == {}
+
+
+def test_connect_from_new_idea_command_tags_request_with_idea_in_plain_folder(tmp_path, monkeypatch):
+    """「新建想法」的命令在一个空文件夹里运行（没有 git）：申请带想法编号，凭据照常落在本目录。"""
+    monkeypatch.chdir(tmp_path)
+    for key in ("CDS_HOST", "CDS_PROJECT_ID", "CDS_PROJECT_KEY", "AI_ACCESS_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    cdscli._TRACE_ID = "testtrace"
+    cdscli._HUMAN = False
+    secret = "cdsp_demo_idea-secret-never-print"
+    bodies: list[dict] = []
+
+    def fake_request(method, path, body=None, timeout=15, extra_headers=None, fatal_network_errors=True, **_kw):
+        if method == "POST":
+            bodies.append(body)
+            return 201, {"requestId": "req9", "pollToken": "poll9", "status": "pending"}, {}
+        if path.endswith("/req9"):
+            return 200, {"status": "approved", "authorizationKey": secret}, {}
+        return 200, {"id": "proj-a"}, {}
+
+    monkeypatch.setattr(cdscli, "_request", fake_request)
+    monkeypatch.setattr(cdscli.time, "sleep", lambda _seconds: None)
+    code, output = run_command(["connect", "--host", "https://cds.example", "--project", "proj-a",
+                                "--idea", "IDEA-005", "--agent", "Codex", "--interval", "1"])
+    assert code == 0, output
+    assert secret not in output
+    assert bodies[0]["ideaId"] == "IDEA-005"
+    assert "IDEA-005" in bodies[0]["purpose"]
+    assert json.loads((tmp_path / ".cds" / "credentials.json").read_text())["projectId"] == "proj-a"
+
+
+@pytest.mark.parametrize("argv", [
+    ["--project", "proj-a", "--idea", "idea-5"],
+    ["--new-project", "--idea", "IDEA-005"],
+    ["--project", "proj-a", "--design-access", "read", "--idea", "IDEA-005"],
+])
+def test_connect_rejects_bad_idea_reference_before_requesting(workspace, monkeypatch, argv):
+    monkeypatch.setattr(cdscli, "_request", lambda *a, **k: pytest.fail("不应发起申请"))
+    code, _ = run_command(["connect", "--host", "https://cds.example", *argv])
+    assert code == 1

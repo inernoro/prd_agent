@@ -4775,6 +4775,8 @@ export interface AccessRequest {
   designAccess?: AgentKey['designAccess'];
   /** Existing design key proved by the applicant and rechecked at approval. */
   designRecoveryKeyId?: string;
+  /** 从「新建想法」的接入命令发起时带上的想法编号；想法页按它显示接入进度，审批面板据此说明来意。 */
+  ideaId?: string;
   /** Agent 申报的建项目目标；新审批按规范化仓库和名称绑定一次建项目权限。 */
   requestedProject?: { name: string; repository?: string };
   /** 服务端已验证并将审批限制到目标；旧记录缺省不作绑定声明。 */

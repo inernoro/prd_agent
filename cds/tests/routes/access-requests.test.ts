@@ -309,6 +309,16 @@ describe('Access Requests (被动授权 · 最短路径)', () => {
     expect(stateService.listAccessRequests()).toHaveLength(1);
   });
 
+  it('新建想法的接入申请带想法编号；格式不对或与设计权限同时申请会被拒绝', async () => {
+    const ok = await request(server, 'POST', '/api/projects/proj-a/access-requests', { agentName: 'Codex', ideaId: 'IDEA-005' });
+    expect(ok.status).toBe(201);
+    expect(stateService.getAccessRequest(ok.body.requestId)).toMatchObject({ ideaId: 'IDEA-005', status: 'pending' });
+    for (const body of [{ ideaId: 'idea-5' }, { ideaId: '' }, { ideaId: 'IDEA-005', designAccess: 'read' }, { ideaId: 7 }]) {
+      const bad = await request(server, 'POST', '/api/projects/proj-a/access-requests', { agentName: 'Codex', ...body });
+      expect(bad.status).toBe(400);
+    }
+  });
+
   it('轮询必须带正确 pollToken:无/错 token → 403', async () => {
     const init = await request(server, 'POST', '/api/projects/proj-a/access-requests', { purpose: 'x' });
     const reqId = init.body.requestId as string;

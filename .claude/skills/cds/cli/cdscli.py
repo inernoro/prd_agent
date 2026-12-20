@@ -8128,6 +8128,9 @@ def cmd_connect(args: argparse.Namespace) -> None:
         die("本人设备确认用于接入已有项目。", code=1)
     if sum((bool(project_id), new_project, recover)) != 1:
         die("请选择项目接入、新建或原身份恢复中的一项", code=1)
+    idea_ref = str(getattr(args, "idea", "") or "").strip()
+    if idea_ref and (not re.fullmatch(r"IDEA-\d{3,6}", idea_ref) or new_project or design_access or not project_id):
+        die("--idea 需要 IDEA-001 这样的编号，且只用于接入已有项目", code=1)
     if design_access:
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", project_id):
             die("设计接入需要已存在项目的真实 ID。", code=1)
@@ -8426,6 +8429,8 @@ def cmd_connect(args: argparse.Namespace) -> None:
         if new_project
         else "申请恢复或连接原项目访问；项目由 CDS 自动核对，批准后自动保存凭据，不会重新建项目。"
     )
+    if idea_ref:
+        purpose = f"在本地 Codex 推进想法 {idea_ref}（从想法开始）；批准后自动保存凭据，不会新建项目。"
     if design_access:
         purpose = {"read": "申请读取当前项目的设计稿件。", "feedback": "申请读取稿件并回传实施反馈。",
                    "publish": "申请在当前项目发布、续版和读取设计稿件，以及回复实施反馈。"}[design_access]
@@ -8458,6 +8463,7 @@ def cmd_connect(args: argparse.Namespace) -> None:
             body={
                 "agentName": agent_name, "purpose": purpose,
                 **({"designAccess": design_access} if design_access else {}),
+                **({"ideaId": idea_ref} if idea_ref else {}),
                 **({"waitSeconds": max(10, int(recovery_deadline - time.monotonic()))} if new_project else {}),
                 **({"requestedProject": {
                     "name": create_name or _repository_identity(git_url).rsplit("/", 1)[-1],
@@ -15174,6 +15180,7 @@ def _build_parser() -> argparse.ArgumentParser:
     con.add_argument("--git-url", help="随 --create-project 一起给新项目绑定的 Git 仓库地址（可选）")
     con.add_argument("--slug", help="随 --create-project 一起指定 slug（可选，默认后端从名称推导）")
     con.add_argument("--agent", default="Agent", help="接入页面显示的 Agent 名称")
+    con.add_argument("--idea", help="从「新建想法」接入命令带来的想法编号（如 IDEA-005）；页面据此显示接入进度")
     con.add_argument("--user-id", help="期望接入的 CDS 用户 ID，仍由本人登录确认")
     con.add_argument("--device-code", action="store_true", help="CLI 与浏览器不在同一台设备时使用确认码")
     con.add_argument("--design-access", choices=("read", "feedback", "publish"), help="申请所选范围的设计权限")

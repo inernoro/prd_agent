@@ -666,9 +666,9 @@ function RailNav({
           <span className="cds-rail-full">项目列表</span>
           <span className="cds-rail-short">项目</span>
         </Link>
-        {/* 从想法开始：三期三门的引导与看板，对所有成员可见，推广靠这一页而不是靠人记。 */}
+        {/* 从想法开始：列出轮到每个人的事，单个想法页只给唯一的下一步；对所有成员可见。 */}
         <Link to="/ideas" className="cds-rail-item" onClick={onNavigate}
-          data-active={active === 'ideas' ? 'true' : 'false'} aria-label="从想法开始" title="从想法开始（三期三门引导 / 想法看板）">
+          data-active={active === 'ideas' ? 'true' : 'false'} aria-label="从想法开始" title="从想法开始：从一句话到上线">
           <Lightbulb />
           <span className="cds-rail-full">从想法开始</span>
           <span className="cds-rail-short">想法</span>

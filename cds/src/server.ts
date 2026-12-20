@@ -1530,6 +1530,7 @@ function buildApiLabelIndex() {
     [/^GET \/projects\/[^/]+\/ideas$/, '查看想法看板'],
     [/^POST \/projects\/[^/]+\/ideas\/commands$/, '提交想法变更'],
     [/^GET \/projects\/[^/]+\/ideas\/[^/]+\/sync$/, '同步想法状态'],
+    [/^GET \/projects\/[^/]+\/ideas\/[^/]+\/connect$/, '查看想法接入进度'],
     [/^POST \/projects\/[^/]+\/ideas\/[^/]+\/drafts$/, '推送想法设计草稿'],
     [/^GET \/projects\/[^/]+\/ideas\/[^/]+$/, '查看想法详情'],
     [/^GET \/bootstrap\/([a-z0-9-]+)$/, '获取初始化脚本'],
@@ -6455,6 +6456,17 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use('/api', createIdeaFlowRouter({
     service: ideaFlow,
     resolveAccess: (req, projectId) => resolveEngineeringPlanningAccess(req, deps.stateService, projectId),
+    connectRequest: (req, projectId, ideaId) => {
+      const item = deps.stateService.listAccessRequests()
+        .filter(row => row.projectId === projectId && row.ideaId === ideaId)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+      const canApprove = authMode === 'disabled' || (isAuthenticatedHuman(req) && isHumanSystemOwner(req));
+      return {
+        canApprove,
+        request: item ? { id: item.id, status: item.status, agentName: item.agentName, createdAt: item.createdAt,
+          ...(item.decidedAt ? { decidedAt: item.decidedAt } : {}), delivered: Boolean(item.deliveredAt) } : null,
+      };
+    },
   }));
   const designStore: ProjectRevisionStore<DesignWorkspaceCommit> = planningMongoUri
     ? new MongoDesignWorkspaceStore(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db', 'cds_design_workspace_commits')

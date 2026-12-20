@@ -386,6 +386,36 @@ function shq(value: string): string {
  * 硬约束：不含任何密钥；不改 shell profile、PATH 或用户主目录；重复执行幂等
  * （覆盖技能目录，不碰 AGENTS.md 等用户文件 —— 那是 sdd-init 的职责）。
  */
+/**
+ * 「新建想法」页面给出的命令形如 \`curl … | CDS_IDEA=项目/IDEA-005 sh\`：装完技能后就地发起一条带想法编号的
+ * 授权申请，流程负责人批准后凭据落在本目录，想法状态写进 idea/idea.json。命令里只有项目和想法编号，没有任何密钥；
+ * 授权仍由人在 CDS 上批准，这里不放宽。
+ */
+const IDEA_CONNECT_STEP = `
+# ── 7. 从「新建想法」接入：只在 CDS_IDEA=项目/IDEA-编号 时执行 ─────────
+if [ -n "\${CDS_IDEA:-}" ]; then
+  IDEA_PROJECT=\${CDS_IDEA%%/*}
+  IDEA_ID=\${CDS_IDEA#*/}
+  case "$IDEA_ID" in IDEA-[0-9]*) ;; *) fail "CDS_IDEA 应为 项目/IDEA-编号，例如 my-project/IDEA-005" ;; esac
+  command -v python3 >/dev/null 2>&1 || fail "接入想法需要 python3（macOS 自带；Ubuntu: sudo apt-get install -y python3）"
+  IDEA_CLI=""
+  for d in $SKILLS_DIRS; do [ -f "$d/cds/cli/cdscli.py" ] && IDEA_CLI="$d/cds/cli/cdscli.py" && break; done
+  [ -n "$IDEA_CLI" ] || fail "没有找到 cdscli，CDS 技能包可能没装上"
+  say "正在连接想法 $IDEA_ID：请在 CDS 页面上批准这次接入（新建想法的窗口里能直接批）"
+  python3 "$IDEA_CLI" connect --host "$CDS_ORIGIN" --project "$IDEA_PROJECT" --idea "$IDEA_ID" --agent "Codex" \\
+    || fail "接入没有完成：批准后重新运行同一条命令即可"
+  python3 "$IDEA_CLI" idea status --project "$IDEA_PROJECT" --idea "$IDEA_ID" --no-session >/dev/null \\
+    || fail "已连上 CDS，但没能写入想法状态，请重新运行同一条命令"
+  say "已连上想法 $IDEA_ID"
+  echo ""
+  echo "下一步: 在当前目录打开 Codex，输入"
+  echo ""
+  echo "    继续想法 $IDEA_ID"
+  echo ""
+  exit 0
+fi
+`;
+
 export function buildBootstrapScript(preset: BootstrapPreset, cdsOrigin: string, cdsUpstream: string): string {
   const origin = cdsOrigin.replace(/\/+$/, '');
   const upstream = cdsUpstream.replace(/\/+$/, '');
@@ -572,7 +602,7 @@ fi
 
 say "安装完成。技能目录:$SKILLS_DIRS"
 [ -n "$installed" ] && echo "  已安装:$installed"
-echo ""
+${preset.localSkills.includes('idea-to-ready') ? IDEA_CONNECT_STEP : ''}echo ""
 echo "下一步: 在当前目录打开你的 AI 编程工具，输入"
 echo ""
 echo "    ${preset.nextStep}"

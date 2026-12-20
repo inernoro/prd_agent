@@ -149,6 +149,28 @@ describe('引导脚本的退出码语义', () => {
   });
 });
 
+describe('从「新建想法」接入', () => {
+  it('只有想法预设带接入步骤；命令里只有项目和想法编号，授权仍走页面批准', () => {
+    const idea = buildBootstrapScript(findPreset('idea-project')!, 'https://cds.test', 'https://up.test');
+    expect(idea).toContain('CDS_IDEA');
+    expect(idea).toMatch(/connect --host "\$CDS_ORIGIN" --project "\$IDEA_PROJECT" --idea "\$IDEA_ID"/);
+    expect(idea).toContain('idea status --project "$IDEA_PROJECT" --idea "$IDEA_ID" --no-session');
+    expect(idea).not.toMatch(/cdsp_|cdsg_|X-AI-Access-Key/);
+    for (const key of ['pm-project', 'cds-only']) {
+      expect(buildBootstrapScript(findPreset(key)!, 'https://cds.test', 'https://up.test')).not.toContain('CDS_IDEA');
+    }
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-bootstrap-idea-'));
+    try {
+      const file = path.join(dir, 'bootstrap.sh');
+      fs.writeFileSync(file, idea);
+      const r = spawnSync('sh', ['-n', file], { encoding: 'utf8' });
+      expect({ status: r.status, stderr: r.stderr }).toEqual({ status: 0, stderr: '' });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('匿名路由白名单两处登记一致', () => {
   // CDS 有两道各自独立的门：github 模式走 middleware/github-auth.ts 的 PUBLIC_PATHS，
   // 其余走 server.ts 的 isPublicAccessRequestRoute。**两边都登记才真的匿名可达**，

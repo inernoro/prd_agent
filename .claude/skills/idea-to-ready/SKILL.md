@@ -1,6 +1,6 @@
 ---
 name: idea-to-ready
-description: 把一个产品想法按 CDS 的三期三门推进：开始期过立项门，迭代期过开工门，上线期交给《上线验收规定》。使用者只负责说、看、选，本技能负责追问、收敛、出原型，并用确定的检查脚本判定离下一道门还差什么。触发词：仓库里有 idea/idea.json、用户说"我有个想法""从想法开始""/idea""立项""清洗项目""接入 CDS 想法流程"，或流程负责人要给某个本地项目做迁移。
+description: 把一个产品想法按 CDS 的三期三门推进：开始期过立项门，迭代期过开工门，上线期交给《上线验收规定》。使用者只负责说、看、选，本技能负责追问、收敛、出原型，并用确定的检查脚本判定离下一道门还差什么。触发词：仓库里有 idea/idea.json、用户说"继续想法 IDEA-xxx""我有个想法""从想法开始""/idea""立项""清洗项目""接入 CDS 想法流程"，或流程负责人要给某个本地项目做迁移。
 ---
 
 # 从想法到上线
@@ -23,7 +23,9 @@ description: 把一个产品想法按 CDS 的三期三门推进：开始期过�
 
 ## 每次会话的第一步（不可跳过）
 
-0. 新想法（仓库里还没有 `idea/`）：先运行 `python3 <技能目录>/scripts/install_skeleton.py --root .` 装骨架；没连过 CDS 就运行 `cdscli connect`，请用户在浏览器里批准；再运行 `cdscli idea register --name "<想法名>"` 登记，把返回的 `boardUrl` 给用户。
+0. 新想法（还没有 `idea/01-brief.md`）先装骨架：`python3 <技能目录>/scripts/install_skeleton.py --root .`，已有的文件会跳过。然后分两种情况：
+   - 用户说「继续想法 IDEA-xxx」：想法是在 CDS 页面上建的，接入命令已经连好 CDS、写好 `idea/idea.json`，不要再登记。直接做第 1 步，第一个问题请用户把在 CDS 上写的那句话告诉你。
+   - 用户在本地说「我有个想法」：没连过 CDS 就运行 `cdscli connect`，请用户在浏览器里批准；再运行 `cdscli idea register --name "<想法名>"` 登记，把返回的 `boardUrl` 给用户。
 1. 读状态：运行 `cdscli idea status`。它记一次会话，并把 CDS 的最新阶段、预算和指令写入 `idea/idea.json`。这个文件只是副本，不要手改。
 2. 有未回报的纠偏指令（`directives` 里 `ackedAt` 为空），先执行指令再做别的，执行完运行 `cdscli idea ack --directive <编号> --note "<一句话说做了什么>"`。
 3. 跑检查：`cdscli idea check`。工作区干净时，它把结果和当前提交上报 CDS 记分；有未提交的改动时只在本地检查，先提交再查。连不上 CDS 时用 `cdscli idea check --offline`。
@@ -48,7 +50,7 @@ description: 把一个产品想法按 CDS 的三期三门推进：开始期过�
 3. 做 2 到 3 个首页方向，每个一份单文件 HTML，放在 `idea/drafts/A.html`、`B.html`……（`<title>` 写「方向 A：一句话」），推到这个想法在 CDS 的设计画板：
    `cdscli idea draft idea/drafts/A.html idea/drafts/B.html`
    画板是登记时 CDS 自动建的，团队可见，编号在 `idea/idea.json` 的 `board`。把返回的 `draftsUrl` 给用户：「三个方向都在 CDS 画板上了，打开看看选哪个。」同一个代号再推一次就是覆盖。不要另建个人画板，门禁只认想法画板。
-4. 用户选定后运行 `cdscli idea pick <代号> --note "<用户的原话>"`，再把画板编号、选了哪个、为什么写进一页纸的「选定方向」，然后跑检查。立项门由 CDS 核对画板上至少两个方向、已选定一个。
+4. 用户可以直接在 CDS 想法页上点选方向（`cdscli idea status` 返回里已有选定方向就不要再问）；在对话里选定的，运行 `cdscli idea pick <代号> --note "<用户的原话>"`。然后把画板编号、选了哪个、为什么写进一页纸的「选定方向」，再跑检查。立项门由 CDS 核对画板上至少两个方向、已选定一个。
 5. 机器检查全过后提交，再运行 `cdscli idea request-gate start`。CDS 会在服务器上对同一个提交复查：没过就按返回的缺项继续补；过了就把返回的 `boardUrl` 给用户：「请登录 CDS 打开这个链接确认立项，之后由流程负责人审查。」
 
 ## 迭代期（phase = iterate）
@@ -76,7 +78,7 @@ description: 把一个产品想法按 CDS 的三期三门推进：开始期过�
 > B. 把范围缩小到 <具体的一件事>，再申请过门
 > C. 暂停这个想法
 
-收口题没有「继续讨论」选项。用户选了以后运行 `cdscli idea decide <A|B|C> --note "<用户的原话>"` 记录。
+收口题没有「继续讨论」选项。用户选了以后运行 `cdscli idea decide <A|B|C> --note "<用户的原话>"` 记录。CDS 会算好推荐项（`advice`，状态里能看到），转述时把推荐项和理由一起告诉用户；用户也可以直接在 CDS 想法页上点选，选过的不用再问。
 
 ## 上线期（phase = launch）
 
@@ -84,7 +86,7 @@ description: 把一个产品想法按 CDS 的三期三门推进：开始期过�
 
 ## 接入与迁移
 
-新项目：在 CDS「从想法开始」页面复制安装命令，在空文件夹执行，它装好本技能和 CDS 技能；然后按「每次会话的第一步」第 0 条装骨架、登记，再按开始期走。
+新项目：在 CDS 想法页点「新建想法」，写一句话，复制给出的接入命令在空文件夹执行。它装好本技能和 CDS 技能，发起一次接入申请，批准后写好 `idea/idea.json`；然后在这个文件夹打开 Codex 说「继续想法 IDEA-xxx」，按「每次会话的第一步」走。
 
 早于设计画板登记的想法，或 `idea.json` 里 `board` 为空时，运行 `cdscli idea link-board` 补一张；老板已经有个人画板的，用 `cdscli idea link-board <BRD-ID>` 改用它（会改为团队可见）。
 

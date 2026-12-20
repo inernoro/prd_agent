@@ -11,7 +11,7 @@ import {
   ideaGateLabels, ideaGateOfPhase, ideaGates, ideaNextPhase, ideaPhaseLabels,
   type Idea, type IdeaActor, type IdeaBoardLink, type IdeaBudget, type IdeaCheckItem, type IdeaCheckReport, type IdeaCommand,
   type IdeaDirective, type IdeaDraftBoard, type IdeaGate, type IdeaPerson, type IdeaPhase, type IdeaStatus, type IdeaSummary,
-  type IdeaSyncState,
+  type IdeaSyncState, type IdeaClosingAdvice,
 } from '../shared/idea-flow.js';
 
 export class IdeaError extends Error {
@@ -238,7 +238,31 @@ function closingRequired(idea: Idea, now: Date): boolean {
   if (openGate(idea)) return false;
   const latestClosing = idea.closings.at(-1)?.at ?? '';
   const ordered = idea.directives.some(row => row.active && row.type === '收口' && row.issuedAt > latestClosing);
-  return ordered || Boolean(budgetUse(idea, now)?.exhausted) || stalled(idea);
+  if (ordered) return true;
+  // 发起人收过口之后，在出现新进度（新一轮或新会话）之前不再追问同一件事。
+  const progressAt = idea.phase === 'iterate' ? idea.rounds.at(-1)?.at ?? '' : idea.sessions.lastAt ?? '';
+  if (latestClosing && latestClosing >= progressAt && idea.closings.at(-1)?.phase === idea.phase) return false;
+  return Boolean(budgetUse(idea, now)?.exhausted) || stalled(idea);
+}
+
+/**
+ * 收口推荐：程序能算的不让人想。差得少就按现在的申请，预算见底且得分很低就先停，其余缩小范围再给余量。
+ * 只是标亮一项，选择仍由发起人做。
+ */
+export function closingAdvice(idea: Idea, now: Date): IdeaClosingAdvice | undefined {
+  if (!closingRequired(idea, now)) return undefined;
+  const gaps = missing(idea).length;
+  const report = idea.lastReport;
+  const rate = report && report.total ? report.passed / report.total : 0;
+  if (gaps <= 2) {
+    return { choice: 'A', reason: gaps ? `只差 ${gaps} 项，交给审查时判断，比再改一轮快` : '机器检查都过了，直接申请过门' };
+  }
+  if (budgetUse(idea, now)?.exhausted && rate < 0.5) {
+    return { choice: 'C', reason: `预算已用完，得分只有 ${Math.round(rate * 100)}%，先停下想清楚再继续` };
+  }
+  return { choice: 'B', reason: idea.phase === 'iterate'
+    ? `还差 ${gaps} 项，收窄到最要紧的一件，再给 3 轮`
+    : `还差 ${gaps} 项，收窄范围，再多 1 次会话和 1 天` };
 }
 
 export function ideaStatus(idea: Idea, now: Date): IdeaStatus {
@@ -271,6 +295,7 @@ export function summarizeIdea(idea: Idea, now: Date): IdeaSummary {
     trend: idea.rounds.slice(-6).map(row => Math.round(ratio(row) * 100) / 100),
     missing: missing(idea), pendingDirectives: pendingDirectives(idea), openGate: openGate(idea),
     closingRequired: closingRequired(idea, now),
+    ...(() => { const advice = closingAdvice(idea, now); return advice ? { advice } : {}; })(),
     ...(idea.board ? { boardId: idea.board.id } : {}), drafts: idea.drafts?.length ?? 0,
     ...(idea.direction ? { direction: { code: idea.direction.code, title: idea.direction.title } } : {}),
     updatedAt: idea.updatedAt, version: idea.version,
@@ -348,6 +373,13 @@ function requireGovernor(idea: Idea, actor: IdeaRequestActor, what: string): voi
     rejectIdea(403, 'governance_forbidden', `${what}只能由流程负责人在 CDS 页面上操作`);
   }
   if (idea.sponsor?.id === actor.id) rejectIdea(403, 'self_review', `发起人不能${what}自己的想法，请由流程负责人或研发处理`);
+}
+
+/** 选方向、收口、申请过门是发起人的决定：Agent 代发起人执行，人在页面上操作时必须是发起人本人。 */
+function requireSponsorIfHuman(idea: Idea, actor: IdeaRequestActor, what: string): void {
+  if (actor.kind === 'human' && idea.sponsor && idea.sponsor.id !== actor.id) {
+    rejectIdea(403, 'not_sponsor', `${what}由发起人 ${idea.sponsor.label} 本人决定；流程负责人可以用纠偏「收口」或「提醒」`);
+  }
 }
 
 function requireCurrentGate(idea: Idea, gate: IdeaGate): void {
@@ -439,6 +471,7 @@ export function applyIdeaCommand(ideas: ReadonlyMap<string, Idea>, projectId: st
       return idea;
     }
     case 'gate.request': {
+      requireSponsorIfHuman(idea, actor, '申请过门');
       requireCurrentGate(idea, command.gate);
       if (openGate(idea)) rejectIdea(409, 'gate_open', `${ideaGateLabels[command.gate]}已在审查中`);
       if (pendingDirectives(idea).length) rejectIdea(409, 'directive_pending', '有未回报的纠偏指令，先执行并回报');
@@ -460,6 +493,7 @@ export function applyIdeaCommand(ideas: ReadonlyMap<string, Idea>, projectId: st
       return idea;
     }
     case 'idea.decide': {
+      requireSponsorIfHuman(idea, actor, '收口');
       if (idea.phase !== 'start' && idea.phase !== 'iterate') rejectIdea(409, 'wrong_phase', '只有开始期和迭代期需要收口');
       idea.closings.push({ choice: command.choice, note: command.note, at, by: who, phase: idea.phase });
       if (command.choice === 'B') {
@@ -500,6 +534,7 @@ export function applyIdeaCommand(ideas: ReadonlyMap<string, Idea>, projectId: st
       return idea;
     }
     case 'idea.pick': {
+      requireSponsorIfHuman(idea, actor, '选方向');
       if (idea.phase !== 'start') rejectIdea(409, 'wrong_phase', '选方向是开始期的事；迭代期改方向请找流程负责人退回开始期');
       if (openGate(idea)) rejectIdea(409, 'gate_open', '立项门审查中，方向已冻结');
       if (!idea.board) rejectIdea(409, 'no_board', '这个想法还没有设计草稿画板，先运行 cdscli idea link-board 建一张');

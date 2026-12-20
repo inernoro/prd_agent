@@ -110,12 +110,24 @@ export type Idea = {
   direction?: IdeaDirection;
 };
 
+/** 需要收口时系统算好的推荐项：页面把它标亮，发起人一眼就能选。只是建议，选哪项仍由发起人定。 */
+export type IdeaClosingAdvice = { choice: IdeaClosingChoice; reason: string };
+/**
+ * 「新建想法」的接入进度：本地执行接入命令后，CDS 收到一条带想法编号的授权申请，
+ * 批准、领取凭据、开出第一个会话依次点亮。canApprove 表示当前查看的人能就地批准。
+ */
+export type IdeaConnectStatus = {
+  request: { id: string; status: 'pending' | 'approved' | 'rejected' | 'expired' | 'cancelled'; agentName: string;
+    createdAt: string; decidedAt?: string; delivered: boolean } | null;
+  sessions: number;
+  canApprove: boolean;
+};
 export type IdeaBudgetUse = { used: number; limit: number; unit: 'session' | 'round'; days: number; dayLimit?: number; exhausted: boolean };
 export type IdeaSummary = {
   id: string; projectId: string; name: string; branch?: string; sponsor?: IdeaPerson;
   phase: IdeaPhase; status: IdeaStatus; daysInPhase: number; budget?: IdeaBudgetUse;
   score?: { passed: number; total: number }; trend: number[]; missing: string[];
-  pendingDirectives: IdeaDirective[]; openGate?: IdeaGateRecord; closingRequired: boolean;
+  pendingDirectives: IdeaDirective[]; openGate?: IdeaGateRecord; closingRequired: boolean; advice?: IdeaClosingAdvice;
   boardId?: string; drafts: number; direction?: Pick<IdeaDirection, 'code' | 'title'>;
   updatedAt: string; version: number;
 };

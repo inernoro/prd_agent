@@ -161,8 +161,14 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
       return;
     }
 
-    const body = (req.body || {}) as { agentName?: string; purpose?: string; designAccess?: unknown };
+    const body = (req.body || {}) as { agentName?: string; purpose?: string; designAccess?: unknown; ideaId?: unknown };
     const { designAccess } = body;
+    // 想法编号只用于显示接入进度，不扩大授权：格式不对就拒绝，免得审批面板上出现伪造的说明。
+    const ideaId = typeof body.ideaId === 'string' ? body.ideaId.trim() : undefined;
+    if (body.ideaId !== undefined && (!ideaId || !/^IDEA-\d{3,6}$/.test(ideaId) || designAccess)) {
+      res.status(400).json({ error: 'invalid_idea', message: '想法编号格式应为 IDEA-001，且不能与设计权限同时申请' });
+      return;
+    }
     if (designAccess !== undefined && designAccess !== 'read' && designAccess !== 'feedback' && designAccess !== 'publish') {
       res.status(400).json({ error: 'invalid_design_access', message: '请选择设计只读、实施反馈或稿件发布权限' });
       return;
@@ -217,10 +223,11 @@ export function createAccessRequestsRouter(deps: AccessRequestsRouterDeps): Rout
       ...(principalId ? { principalId } : {}),
       ...(designAccess ? { designAccess } : {}),
       ...(designAccess && proof?.design ? { designRecoveryKeyId: proof.design.keyId } : {}),
+      ...(ideaId ? { ideaId } : {}),
     };
     stateService.addAccessRequest(item);
     cdsEventsBus.publish('access-request.created', {
-      requestId: item.id, projectId: project.id, agentName, purpose, designAccess,
+      requestId: item.id, projectId: project.id, agentName, purpose, designAccess, ...(ideaId ? { ideaId } : {}),
     });
     // 调用方允许用 slug 发起，但后续项目级操作必须使用真实 project.id。
     // 把解析结果随申请返回，避免 CLI 把别名写进 credentials.json 后 project_mismatch。
