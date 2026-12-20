@@ -3164,6 +3164,17 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       ).board;
       expect(boundBoard.ownerId).toBe(inernoroSteward.id);
       expect(canActorMutateBoard(boundBoard, boundAgentLaterActor)).toBe(true);
+      expect(isBoardVisibleInActorList(boundBoard, boundAgentLaterActor)).toBe(true);
+      expect((await boardService.list(projectId, boundAgentLaterActor, { summary: true })).map(b => b.id))
+        .toContain(boundBoard.id);
+      for (const outsider of [
+        { ...boundAgentLaterActor, id: 'agent:different', steward: true },
+        { ...boundAgentLaterActor, ownerUserId: adminSteward.id },
+        { ...boundAgentLaterActor, kind: 'human' as const, steward: true },
+      ]) {
+        expect(isBoardVisibleInActorList(boundBoard, outsider)).toBe(false);
+        expect(canActorMutateBoard(boundBoard, outsider)).toBe(false);
+      }
       expect(canActorManageBoardOwnership(boundBoard, boundAgentLaterActor)).toBe(false);
       await expect(
         boardService.remove(projectId, boundAgentLaterActor, boundBoard.id),
@@ -3175,6 +3186,9 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         })
       ).board;
       expect(canActorMutateBoard(transferredBoundBoard, boundAgentLaterActor)).toBe(false);
+      expect(isBoardVisibleInActorList(transferredBoundBoard, boundAgentLaterActor)).toBe(false);
+      expect((await boardService.list(projectId, boundAgentLaterActor)).map(b => b.id))
+        .not.toContain(transferredBoundBoard.id);
 
       const regularMember: DesignActor = {
         id: 'human:regular-peer',
