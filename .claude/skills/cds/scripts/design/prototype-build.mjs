@@ -20,7 +20,8 @@
 //     "shellFile": "src/components/layout/AppShell.tsx",
 //     "title": "原型标题"
 //   }
-// 样式按正式前端的 Tailwind 版本处理：有 tailwind.config.js 用 v3（cds/web），依赖里有 @tailwindcss/vite 用 v4（prd-admin）。
+// 样式按正式前端的 Tailwind 版本处理：有 tailwind.config.js 用 v3（cds/web），依赖里有 @tailwindcss/vite 用 v4（prd-admin），
+// 依赖里没有 Tailwind 的按普通 CSS 处理（llmgw/web）。
 // 输出 <稿件目录>/dist/index.html，单文件内联。head 里写构建指纹 <meta name="cds-prototype-build" content='{...}'>，
 // 门禁 G-10 用它判定原型是不是由正式前端构建的。
 import { createHash } from 'node:crypto';
@@ -84,14 +85,24 @@ if (tailwindV3) {
   ] };
 } else {
   const entry = path.join(web, 'node_modules', '@tailwindcss', 'vite', 'dist', 'index.mjs');
-  if (!existsSync(entry)) fail(`${web} 既没有 tailwind.config.js，也没有 @tailwindcss/vite，无法按正式前端处理样式`);
-  /* v4 只扫描正式前端目录，稿件在外面：稿件里新写的类要登记成来源，否则不报错也不生成，布局会静默塌掉 */
-  const sources = `
+  /* 不用 Tailwind 的正式前端（llmgw/web 只有普通 CSS 与主题令牌）：样式原样交给 vite 处理，不加 Tailwind 插件。
+   * 判据是「依赖里没有 tailwindcss」，而不是「缺配置」：用了 Tailwind 却漏装插件的前端仍然报错，免得布局静默塌掉。 */
+  const usesTailwind = (() => {
+    try {
+      const pkg = JSON.parse(readFileSync(path.join(web, 'package.json'), 'utf8'));
+      return Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).some(name => name === 'tailwindcss' || name.startsWith('@tailwindcss/'));
+    } catch { return true; }
+  })();
+  if (usesTailwind && !existsSync(entry)) fail(`${web} 依赖了 Tailwind，但既没有 tailwind.config.js，也没有装好 @tailwindcss/vite，无法按正式前端处理样式`);
+  if (usesTailwind && existsSync(entry)) {
+    /* v4 只扫描正式前端目录，稿件在外面：稿件里新写的类要登记成来源，否则不报错也不生成，布局会静默塌掉 */
+    const sources = `
 @source ${JSON.stringify(posix(path.join(draft, 'src')) + '/**/*.{ts,tsx}')};
 `;
-  tailwindV4 = [{ name: 'cds-design-tailwind-source', enforce: 'pre',
-    transform: (code, id) => id.split('?')[0].endsWith('.css') && /@import\s+['"]tailwindcss['"]/.test(code) ? code + sources : undefined,
-  }, (await import(pathToFileURL(entry).href)).default()];
+    tailwindV4 = [{ name: 'cds-design-tailwind-source', enforce: 'pre',
+      transform: (code, id) => id.split('?')[0].endsWith('.css') && /@import\s+['"]tailwindcss['"]/.test(code) ? code + sources : undefined,
+    }, (await import(pathToFileURL(entry).href)).default()];
+  }
 }
 const lazyPlaceholders = new Set((config.lazyPlaceholders ?? []).map(file => posix(path.join(web, file))));
 const omitAssets = (config.omitAssets ?? []).map(dir => posix(path.join(web, dir)));
