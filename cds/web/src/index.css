@@ -18,6 +18,14 @@
 @tailwind components;
 @tailwind utilities;
 
+/* 模态遮罩存在时，信息中心和授权浮窗保留待办，暂时让出点击与焦点。
+ * 只影响 body 下的独立浮层，弹窗内的提示、非模态抽屉和信息中心入口照常工作。 */
+body:has(> [data-cds-modal-overlay], > dialog:modal) > [data-cds-notice-surface] {
+  /* 定位器用内联 visibility 显示信息中心。保留尺寸供定位，关闭遮罩后恢复原值。 */
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
 /* 父 CDS 注入的诊断浮标层级高于应用弹窗；模态操作期间让出操作区，关闭后恢复。 */
 body:has([role='dialog'][data-state='open'], dialog[open], [aria-modal='true']) #cds-widget[data-cds-widget-root] {
   visibility: hidden !important;
