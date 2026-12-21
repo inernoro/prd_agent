@@ -586,6 +586,36 @@ test('单署原件的时限卡不能混入补答才有的责任，邻卡和隐�
   assert.equal(check(t, card(text), { ...config, replyOnlyDuties: [] }).status, 0);
 });
 
+test('原件时限的署名覆盖标题与段落，超时审批、记录和后续关闭分别追溯补答', t => {
+  const cfg = { sourceTitles: ['归档要求'], source: '归档任务必须在首次提交当天 16:00 前关闭。',
+    correction: '必须全部确认后由执行人关闭任务。超时仍须逐包确认，还须由审核人明确批准并记录原因。',
+    replyOnlyDuties: [{ after: '确认', role: '执行人', action: '关闭' }, { after: '超时', role: '审核人', action: '批准' },
+      { after: '超时', role: '审核人', action: '记录原因' }] };
+  const card = (tag, text, extra = '') => '<article><' + tag + '>《归档要求》· 关闭时限</' + tag
+    + '><h3>首次提交当天 16:00 前</h3><p>' + text + '</p>' + extra + '</article><aside>作者裁定</aside>';
+  const timeout = '发生超时，审核人仍须逐包确认，还须明确批准并记录原因。';
+  const close = '全部归档包确认后仍由执行人关闭任务。';
+  for (const [tag, text] of [['p', '全部确认后由执行人关闭任务。'], ['span', close],
+    ['h4', '全部确认后，仍然由执行人关闭任务。'], ['p', timeout], ['cite', '若逾期，审核人必须记录原因。'],
+    ['strong', '超时仍须由审核人批准。'], ['p', '这是当前采用的原文时限。' + timeout + close]]) {
+    assert.match(check(t, card(tag, text), cfg).stderr, /作者补答/);
+  }
+  for (const text of ['16:00 整尚未关闭即算超时，审核人须明确批准并记录原因。', '超时不免除逐包确认，审核人还须明确批准并记录原因。', '发生超时，审核人须明确批准；记录原因。'])
+    assert.match(check(t, card('p', text), cfg).stderr, /作者补答/);
+  assert.equal(check(t, card('p', '作者裁定：' + timeout + '全部确认后由谁关闭任务？'), cfg).status, 0);
+  for (const extra of ['<p hidden>作者裁定</p>', '<p>作者裁定未涉及此项。</p>', '<p>作者裁定未规定此项。</p>', '<div><p>作者补答</p></div>'])
+    assert.match(check(t, card('p', timeout, extra), cfg).stderr, /作者补答/);
+  for (const credit of ['作者裁定：', '上述分工依据作者补答。', '替代裁定：'])
+    assert.equal(check(t, card('p', timeout, '<p>' + credit + '</p>'), cfg).status, 0);
+  for (const text of ['超时时主管明确批准并记录原因。', '逾期后审核人仍须逐包确认。', '逾期，审核人是否须批准并记录原因？',
+    '超时后审核人无需批准并记录原因。', '审核人对未超时的任务记录原因。', '审核人按时批准并记录原因。', '全部确认后不再由执行人关闭任务。'])
+    assert.equal(check(t, card('p', text), cfg).status, 0, text);
+  assert.equal(check(t, card('p', timeout).replace('关闭时限</p>', '关闭时限是原来的依据，请对照。</p>'), cfg).status, 0);
+  const edition = '<div><p>归档要求 · 操作版</p><h1>先判断，再提交</h1><p>' + close + '</p></div>';
+  assert.equal(check(t, edition, cfg).status, 0);
+  assert.match(check(t, edition.replace('操作版', '关闭时限'), cfg).stderr, /作者补答/);
+});
+
 test('同名原件没有别名时仍能用标题联合署名', t => {
   const card = '<article><h3>数量</h3><p>超过200条需分包。</p><span>归档要求 · 提交数量</span><span>作者裁定</span></article>';
   assert.equal(check(t, card, { sourceNames: [], sourceTitles: ['归档要求'] }).status, 0);

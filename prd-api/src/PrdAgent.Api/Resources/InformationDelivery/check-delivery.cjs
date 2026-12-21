@@ -79,17 +79,32 @@ function checkSection(value) {
 
 // 仅对明确指向本次原件的标签核对补答中的后续职责。与收稿检查一样，只读卡片直属文字。
 function checkDutyCredit(card) {
-  if (!card.original || card.replyCredit || !card.paragraphs || card.paragraphs.some(p => /作者裁定|作者补答/.test(p))) return;
-  for (const text of card.paragraphs) {
+  if (!card.original || card.replyCredit || !card.pieces) return;
+  function check(after, role, action, target) {
+    assert(!contract.replyOnlyDuties.some(d => d.after === after && d.role === role && d.action === action && (!d.target || d.target === target)),
+      '网页卡片只列了原文，却包含作者补答才有的职责。请在同一卡内区分原文和作者裁定，保留前提、责任人和动作。');
+  }
+  for (const text of card.pieces) {
     for (const sentence of text.split(/(?<=[。;!?])/)) {
       if (sentence.endsWith('?')) continue;
-      const duty = /(确认|批准|审批|签收|完成|审核|验收|复核|核验|提交)(?:之)?后,?(?:再)?(?:由)?(主管|经理|[一-龥]{1,6}(?:人|员|主管|经理))(?:必须|须|应|负责|需)?(?:在[^。;,!?]{1,32}(?:前|内))?(关闭|提交|完成|交接|审批|签收|上报|交付|确认)([一-龥]{2,16})?/g;
+      const timeout = /超时|逾期/.exec(sentence);
+      if (timeout && /批准|记录原因/.test(sentence) && !/是否|撤销|取消|(?:并非|不算|未|没有|不属于)(?:超时|逾期)|按时|正常|准时/.test(sentence)) {
+        const roles = [...new Set(sentence.match(/审核人|审批人|复核人|主管|执行人|提交人|申请人|经办人|管理员/g))];
+        if (roles.length === 1) {
+          const start = Math.max(sentence.indexOf(roles[0]), timeout.index);
+          for (const action of sentence.matchAll(/批准(?=$|[。;,!]|并|且|和|及|后|再)|记录原因/g)) {
+            if (action.index < start) continue;
+            const clause = sentence.slice(sentence.lastIndexOf(',', action.index) + 1, action.index);
+            if (!/无须|无需|(?<!不)免|不(?!免除)|未(?!关闭)|别|没有/.test(clause)) check('超时', roles[0], action[0]);
+          }
+        }
+      }
+      const duty = /(确认|批准|审批|签收|完成|审核|验收|复核|核验|提交)(?:之)?后,?(?:再|仍然?|依然|依旧)?(?:由)?(主管|经理|[一-龥]{1,6}(?:人|员|主管|经理))(?:必须|须|应|负责|需)?(?:在[^。;,!?]{1,32}(?:前|内))?(关闭|提交|完成|交接|审批|签收|上报|交付|确认)([一-龥]{2,16})?/g;
       for (const match of sentence.matchAll(duty)) {
         const [, after, role, action, target] = match;
         const lead = sentence.slice(sentence.lastIndexOf(',', match.index) + 1, match.index);
         if (/是否|撤销|取消|不再|不采[用纳]|未$|假如/.test(lead)) continue;
-        assert(!contract.replyOnlyDuties.some(d => d.after === after && d.role === role && d.action === action && (!d.target || d.target === target)),
-          '网页卡片只列了原文，却包含作者补答才有的职责。请在同一卡内区分原文和作者裁定，保留前提、责任人和动作。');
+        check(after, role, action, target);
       }
     }
   }
@@ -139,19 +154,23 @@ function visibleText(html, authorBlocks, citations) {
             citations.push(decode(parts.slice(element.start)));
           }
           if (contract.replyOnlyDuties?.length) {
-            if (parent && element.name === 'p' && /^(article|aside|div|li|figure|blockquote)$/.test(parent.name))
-              (parent.paragraphs ??= []).push(decode(parts.slice(element.start)).normalize('NFKC').replace(/[\s*_]/g, ''));
+            if (parent && /^(span|cite|small|strong|b|em|p|h[1-6])$/.test(element.name) && /^(article|aside|div|li|figure|blockquote)$/.test(parent.name)) {
+              const text = decode(parts.slice(element.start)).normalize('NFKC').replace(/[\s*_]/g, '').replace(/^。+|。+$/g, '');
+              (parent.pieces ??= []).push(text);
+              const clean = text.replace(/:$/, '');
+              const section = prefix => clean.startsWith(prefix) && /^[^。,;!?:]{1,60}$/.test(clean.slice(prefix.length));
+              const edition = /^(?:操作|阅读|教学|培训|简明|简洁|精简|完整|图文|移动|手机|桌面|团队|试行|修订)版$/;
+              if (titles.some(t => clean === '《' + t.slice(0, -1) + '》' || section('《' + t.slice(0, -1) + '》·')
+                || (section(t) && !edition.test(clean.slice(t.length))))) parent.original = true;
+              if (text.split(/(?<=[。;!?])/).some(c => /作者裁定|作者补答|替代裁定/.test(c)
+                && !/(?:未|没有|不)(?:涉及|规定|提及|说明|明确|要求|适用)|没有作者|无作者|并非作者|不是作者|待作者|是否|[?]/.test(c)))
+                parent.replyCredit = true;
+            }
             checkDutyCredit(element);
           }
           if (parent && /^(span|cite|small|strong|b|em|h[1-6])$/.test(element.name)) {
             const label = decode(parts.slice(element.start)).trim();
             const normalized = label.normalize('NFKC').replace(/[\s*_]/g, '');
-            if (contract.replyOnlyDuties?.length && !/^h[1-6]$/.test(element.name)) {
-              const clean = normalized.replace(/:$/, '');
-              if (titles.some(t => clean === '《' + t.slice(0, -1) + '》' ||
-                  clean.startsWith('《' + t.slice(0, -1) + '》·') || clean.startsWith(t))) parent.original = true;
-              if (/作者裁定|作者补答/.test(clean)) parent.replyCredit = true;
-            }
             if (authorHeading.test(normalized)) parent.author = true;
             else if (element.name === 'cite' && label) parent.otherCitation = true;
             else if (label.includes('·')) {

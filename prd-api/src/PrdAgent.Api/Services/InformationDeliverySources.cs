@@ -135,16 +135,35 @@ internal static partial class InformationDeliverySources
     // 中间允许插入时限。不同责任人、不同动作或读者练习题不能按同一句话处理。
     internal sealed record Duty(string After, string Role, string Action, string? Target);
 
-    [GeneratedRegex(@"(?<after>确认|批准|审批|签收|完成|审核|验收|复核|核验|提交)(?:之)?后,?(?:再)?(?:由)?"
+    [GeneratedRegex(@"(?<after>确认|批准|审批|签收|完成|审核|验收|复核|核验|提交)(?:之)?后,?(?:再|仍然?|依然|依旧)?(?:由)?"
         + @"(?<role>主管|经理|[一-龥]{1,6}(?:人|员|主管|经理))(?:必须|须|应|负责|需)?"
         + @"(?:在[^。;,!?]{1,32}(?:前|内))?" + Action + @"(?<target>[一-龥]{2,16})?", RegexOptions.CultureInvariant, 500)]
     private static partial Regex AfterDuty();
+
+    // 仅认领同一超时条件下明确写出的动作。多角色或否定句不猜责任人。
+    private static IEnumerable<Duty> TimeoutDuties(string sentence)
+    {
+        if (!Regex.IsMatch(sentence, "超时|逾期") || !Regex.IsMatch(sentence, "批准|记录原因")
+            || Regex.IsMatch(sentence, "是否|撤销|取消|(?:并非|不算|未|没有|不属于)(?:超时|逾期)|按时|正常|准时")) yield break;
+        var roles = Regex.Matches(sentence, "审核人|审批人|复核人|主管|执行人|提交人|申请人|经办人|管理员")
+            .Select(m => m.Value).Distinct().Take(2).ToArray();
+        if (roles.Length != 1) yield break;
+        var start = Math.Max(sentence.IndexOf(roles[0], StringComparison.Ordinal), Regex.Match(sentence, "超时|逾期").Index);
+        foreach (Match action in Regex.Matches(sentence, @"批准(?=$|[。;,!]|并|且|和|及|后|再)|记录原因"))
+        {
+            if (action.Index < start) continue;
+            var clause = sentence[(sentence.LastIndexOf(',', action.Index) + 1)..action.Index];
+            if (!Regex.IsMatch(clause, "无须|无需|(?<!不)免|不(?!免除)|未(?!关闭)|别|没有"))
+                yield return new("超时", roles[0], action.Value, null);
+        }
+    }
 
     private static IEnumerable<Duty> Duties(string compact)
     {
         foreach (var sentence in Regex.Split(compact, @"(?<=[。;!?])"))
         {
             if (sentence.EndsWith('?')) continue;
+            foreach (var duty in TimeoutDuties(sentence)) yield return duty;
             foreach (Match m in AfterDuty().Matches(sentence))
             {
                 var lead = sentence[(sentence.LastIndexOf(',', m.Index) + 1)..m.Index];
@@ -190,18 +209,23 @@ internal static partial class InformationDeliverySources
         var labels = SourceTitles(run, SourceNames(run).ToDictionary(n => n.Position, n => n.Title))
             .Select(Compact).ToArray();
         using var doc = new HtmlParser(new HtmlParserOptions { IsScripting = false }).ParseDocument(html);
-        const string tag = "span,cite,small,strong,b,em";
+        const string tag = "span,cite,small,strong,b,em,p,h1,h2,h3,h4,h5,h6";
         foreach (var label in doc.QuerySelectorAll(tag))
         {
             if (label.ParentElement is not { } card || !card.Matches("article,aside,div,li,figure,blockquote")
-                || (!label.TextContent.Contains('《') && !label.TextContent.Contains('·')) || Hidden(card)) continue;
+                || (!label.TextContent.Contains('《') && !label.TextContent.Contains('·')) || Hidden(label)) continue;
             var name = Visible(label).TrimEnd(':');
-            if (!labels.Any(t => name == "《" + t + "》" || name.StartsWith("《" + t + "》·", StringComparison.Ordinal)
-                || name.StartsWith(t + "·", StringComparison.Ordinal))) continue;
+            bool Section(string prefix) => name.StartsWith(prefix, StringComparison.Ordinal)
+                && Regex.IsMatch(name[prefix.Length..], @"^[^。,;!?:]{1,60}$");
+            // “文档名 · 操作版”标示当前读物的版本。书名号或实际章节标记仍作为署名。
+            bool Edition(string title) => name.StartsWith(title + "·", StringComparison.Ordinal)
+                && Regex.IsMatch(name[(title.Length + 1)..], @"^(?:操作|阅读|教学|培训|简明|简洁|精简|完整|图文|移动|手机|桌面|团队|试行|修订)版$");
+            if (!labels.Any(t => name == "《" + t + "》" || Section("《" + t + "》·")
+                || (Section(t + "·") && !Edition(t)))) continue;
             // 仅看卡片直属的署名及规则，不能从邻卡或子卡借用依据。
-            var pieces = card.Children.Where(c => c.LocalName == "p").Select(Visible).ToArray();
-            if (pieces.Concat(card.Children.Where(c => c.Matches(tag)).Select(Visible))
-                .Any(c => Regex.IsMatch(c, "作者裁定|作者补答"))) continue;
+            var pieces = card.Children.Where(c => c.Matches(tag) && !Hidden(c)).Select(Visible).ToArray();
+            if (pieces.SelectMany(p => Regex.Split(p, @"(?<=[。;!?])")).Any(c => Regex.IsMatch(c, "作者裁定|作者补答|替代裁定")
+                && !Regex.IsMatch(c, "(?:未|没有|不)(?:涉及|规定|提及|说明|明确|要求|适用)|没有作者|无作者|并非作者|不是作者|待作者|是否|[?]"))) continue;
             if (pieces.SelectMany(Duties).Any(d => claims.Contains(d) || claims.Contains(d with { Target = null }))) return true;
         }
         return false;

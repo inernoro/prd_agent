@@ -1319,6 +1319,47 @@ public sealed class InformationDeliveryTemplateTests
         Assert.Null(Check(claim));
     }
 
+    [Theory]
+    [InlineData("p", "全部确认后由执行人关闭任务。")]
+    [InlineData("span", "全部归档包确认后仍由执行人关闭任务。")]
+    [InlineData("h4", "全部归档包确认后，仍然由执行人关闭任务。")]
+    [InlineData("p", "发生超时，审核人仍须逐包确认，还须明确批准并记录原因。")]
+    [InlineData("cite", "若逾期，审核人必须记录原因。")]
+    [InlineData("strong", "超时仍须由审核人批准。")]
+    [InlineData("p", "16:00 整尚未关闭即算超时，审核人须明确批准并记录原因。")]
+    [InlineData("p", "超时不免除逐包确认，审核人还须明确批准并记录原因。")]
+    [InlineData("p", "发生超时，审核人须明确批准；记录原因。")]
+    [InlineData("p", "这是当前采用的原文时限。发生超时，审核人仍须逐包确认，还须明确批准并记录原因；全部归档包确认后仍由执行人关闭任务。")]
+    public void OriginalOnlyCardChecksEachContributedDuty(string tag, string instruction)
+    {
+        var run = PracticeRun();
+        run.KnowledgeReferences[0].Content = "# 归档要求\n## 关闭时限\n归档任务必须在首次提交当天 16:00 前关闭。";
+        run.DeliveryCorrections = [new("first", 1, FinalDeadline, DateTime.UtcNow)];
+        string? Check(string text, string credit = "", string title = "《归档要求》· 关闭时限") =>
+            InformationDeliveryTemplates.EditorialProblem(ActionCourse("核对时限。") with
+            {
+                IndexHtml = $"<article><{tag}>{title}</{tag}><h3>首次提交当天 16:00 前</h3><p>{text}</p>{credit}</article>"
+                    + "<aside>作者裁定</aside>"
+            }, run);
+        Assert.Contains("作者补答", Check(instruction));
+        Assert.Contains("作者补答", Check(instruction, "<p hidden>作者裁定</p>"));
+        Assert.Contains("作者补答", Check(instruction, "<p>作者裁定未涉及此项。</p>"));
+        Assert.Contains("作者补答", Check(instruction, "<p>作者裁定未规定此项。</p>"));
+        Assert.Null(Check("作者裁定：" + instruction + "全部确认后由谁关闭任务？"));
+        Assert.Null(Check("审核人对未超时的任务记录原因。"));
+        Assert.Null(Check("审核人尚未批准超时的任务。"));
+        Assert.Null(Check(instruction, "<p>作者裁定：本卡的分工来自补答。</p>"));
+        Assert.Null(Check(instruction, "<p>替代裁定：本卡的分工来自补答。</p>"));
+        Assert.Null(Check(instruction, title: "《归档要求》·关闭时限是原来的依据，请对照。"));
+        Assert.Null(Check(instruction, title: "归档要求 · 操作版"));
+        Assert.Contains("作者补答", Check(instruction, title: "归档要求 · 关闭时限"));
+        Assert.Null(Check("逾期时，审核人是否须批准并记录原因？"));
+        Assert.Null(Check("超时时主管明确批准并记录原因。"));
+        Assert.Null(Check("逾期后审核人仍须逐包确认。"));
+        run.KnowledgeReferences[0].Content += FinalDeadline;
+        Assert.Null(Check(instruction));
+    }
+
     [Fact]
     public void StandaloneOriginalCardReceivesOnlyActiveReplyDuties()
     {
