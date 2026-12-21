@@ -1387,7 +1387,7 @@ public static class DesignArtifactWorkspaceContract
         var removedExample = false;
         if (run.DeliverySessionContainers && run.DeliveryTemplateId != null && run.DeliveryCheckpoint != null && currentFiles != null)
         {
-            var originals = currentFiles;
+            var originals = currentFiles.Select(DeliveryCourseContract.ForRevision).ToArray();
             currentFiles = originals.Select(file => InformationDeliveryTemplates.PreparePracticeForRevision(file, run, corrections)).ToArray();
             removedExample = !currentFiles.SequenceEqual(originals);
         }
@@ -1542,7 +1542,8 @@ public static class DesignArtifactWorkspaceContract
                     + "每处在网页中紧邻展示两侧完整原句和待确认问题。完整原句必须是连续可见文字，勿拆成数字卡、比较符号或表头。"
                     + "紧接着问「刚好等于上述界线时该怎么做？」用指代避免脱离原句再写数字。课程 openQuestions 中对应的处置问题先问“恰好〔数值和单位〕时，如何处理？”，再注明来源标题、小节与原句。用实际边界替换〔数值和单位〕。"
                     + "按 sourceTitle 对照 knowledge/ 中对应原文。网页标题、题目、标签及摘要都要使用上述指代式问题，不再重复孤立的边界值。";
-            workspaceInstruction += "\n先逐条核对补答在网页和课程里实际生效，再填写回执。appliedCorrections 是字符串数组，每项只有编号，不是对象。"
+            workspaceInstruction += "\n课程根对象只写 chapters、openQuestions 和 appliedCorrections。每章只写 title、narration、steps、basis 和可选的 practice。练习只写 question 和 answer。把必要的原文依据放入对应章节的 basis，勿在额外字段另写摘要或裁定。"
+                + "\n先逐条核对补答在网页和课程里实际生效，再填写回执。appliedCorrections 是字符串数组，每项只有编号，不是对象。"
                 + "与 input.deliveryCourse.expectedCorrectionIds 逐项相同，包含此前已应用的编号，无补答时写 []。不要填写说明、摘要或状态。"
                 + "网页和教程都写好后、每次修改后都运行 " + DeliveryCourseContract.CheckCommand + "，修正提示指出的实际文件并重查，不得修改检查程序或资料。"
                 + "不同条件分别引用，勿将原文和作者补答合写成同一数量区间。每个数量都与适用对象和动作保留在同一分句，重复引用时也要完整。";

@@ -252,8 +252,9 @@ internal static partial class InformationDeliverySources
         RegexOptions.CultureInvariant, 500)]
     private static partial Regex AfterClock();
 
-    private static Deadline? SourceExceptionCutoff(DesignArtifactRun run, string[] replies)
+    private static Deadline? SourceExceptionCutoff(DesignArtifactRun run, string[] replies, out string? sourceWriter)
     {
+        sourceWriter = null;
         // 只在同一原件的唯一时限和紧邻例外可明确绑定时启用。更正、其他时限、设问和旧版引文不自动推定。
         if (run.KnowledgeReferences.Count + (run.UploadedSources?.Count ?? 0) != 1) return null;
         var instructions = Compact(run.Instruction ?? "") + string.Join('。', replies);
@@ -263,8 +264,11 @@ internal static partial class InformationDeliverySources
         var original = Compact(HostedSiteRevisionRules.ExtractVisibleText(raw));
         if (ClockValue().Matches(original).Count != 1 || Regex.IsMatch(original, "作废|不再采用|不算超时|不视为超时")) return null;
         var rule = BeforeWithException().Match(original);
-        return rule.Success && !Regex.IsMatch(rule.Value, "是否|无需|无须|不得|不应|不必|不用|不需要")
-            ? new(rule.Groups["action"].Value, TimeOf(rule)) : null;
+        if (!rule.Success || Regex.IsMatch(rule.Value, "是否|无需|无须|不得|不应|不必|不用|不需要")) return null;
+        // 没有作者补答时，仅从这条时限所附的例外中取记录责任人，不能跨段推定。
+        if (replies.Length == 0 && ReasonWriter().Match(rule.Value) is { Success: true } writer)
+            sourceWriter = writer.Groups["role"].Value;
+        return new(rule.Groups["action"].Value, TimeOf(rule));
     }
 
     private static bool DelaysException(string text, Deadline cutoff)
@@ -290,9 +294,9 @@ internal static partial class InformationDeliverySources
     internal static ActionChecks ChecksFor(DesignArtifactRun run, string[] replies)
     {
         var answers = replies.Select(Compact).ToArray();
-        var exception = SourceExceptionCutoff(run, answers);
-        var group = GroupDecision(string.Join('。', answers.Prepend(Originals(run))));
-        if (answers.Length == 0) return new([], [], exception, group);
+        var exception = SourceExceptionCutoff(run, answers, out var sourceWriter);
+        var originals = Originals(run);
+        var group = GroupDecision(string.Join('。', answers.Prepend(originals)));
         var deadlines = new List<Deadline>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var withdrawn = new HashSet<string>(StringComparer.Ordinal);
@@ -308,11 +312,10 @@ internal static partial class InformationDeliverySources
                 if (!withdrawn.Contains(TimeOf(m)) && timeout.Success && TimeOf(timeout) == TimeOf(m)) deadlines.Add(new(action, TimeOf(m)));
             }
         }
-        var writers = answers.SelectMany(a => ReasonWriter().Matches(a).Select(m => m.Groups["role"].Value))
+        string[] writers = sourceWriter != null ? [sourceWriter] : answers.SelectMany(a => ReasonWriter().Matches(a).Select(m => m.Groups["role"].Value))
             .Distinct(StringComparer.Ordinal).ToArray();
         if (writers.Length != 0)
         {
-            var originals = Originals(run);
             var latest = answers.FirstOrDefault(Receipt().IsMatch) ?? originals;
             if (RequiresReceipt(latest) || ReassignedRecord().IsMatch(originals)
                 || answers.Any(ReassignedRecord().IsMatch)) writers = [];

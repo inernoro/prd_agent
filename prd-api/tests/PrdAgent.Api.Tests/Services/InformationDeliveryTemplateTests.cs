@@ -849,6 +849,40 @@ public sealed class InformationDeliveryTemplateTests
         Assert.Contains("分组", InformationDeliveryTemplates.EditorialProblem(ActionCourse("先检查每批都少于80件，再决定是否分批。"), run));
     }
 
+    [Fact]
+    public void OriginalExceptionDoesNotRequireTheExecutorToCollectAnotherRecord()
+    {
+        const string spoken = "若超时，继续完成逐包确认，并取得审核人的明确批准和原因记录。";
+        var run = CutoffRun();
+        var result = Course($$"""
+            {"chapters":[{"title":"综合判断关闭条件","narration":"{{spoken}}","steps":["审核人记录原因。"],"basis":["时限与例外"]}],
+             "openQuestions":[],"appliedCorrections":[]}
+            """);
+        Assert.Contains("取得", InformationDeliveryTemplates.EditorialProblem(result, run));
+        Assert.Contains("取得", InformationDeliveryTemplates.EditorialProblem(ActionCourse(OriginalCutoff) with { IndexHtml = $"<p>{spoken}</p>" }, run));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse("审核人明确批准并记录原因，执行人随后关闭。"), run));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(result,
+            CutoffRun(OriginalCutoff + "执行人还应取得审核人的明确批准和原因记录。")));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(result,
+            CutoffRun("执行人应在首次提交当天 16:00 前关闭归档任务。超时须主管批准。")));
+        Assert.Empty(InformationDeliverySources.ChecksFor(run, ["执行人须取得原因记录。"]).ReasonWriters);
+        Assert.Equal(["审核人"], InformationDeliverySources.ChecksFor(run, []).ReasonWriters);
+    }
+
+    [Fact]
+    public void UnusedPracticeMetadataDoesNotEnterTheNextCourse()
+    {
+        const string json = """
+            {"chapters":[{"practice":[{"decisions":["额外决定"]}]},{"practice":{"question":"怎么关闭？","answer":{"notes":"额外决定"}}}],
+            "openQuestions":[],"appliedCorrections":[]}
+            """;
+        var text = DeliveryCourseContract.ReadableText(InformationDeliveryTemplates.CoursePath, json);
+        Assert.NotNull(text);
+        Assert.DoesNotContain("额外决定", text);
+        using var doc = JsonDocument.Parse(text);
+        Assert.Equal("怎么关闭？", doc.RootElement.GetProperty("chapters")[1].GetProperty("practice").GetProperty("question").GetString());
+    }
+
     private const string OriginalCutoff = "执行人应在首次提交当天 16:00 前关闭归档任务。超时时仍要逐包确认，且须由审核人明确批准并记录原因。";
 
     private static DesignArtifactRun CutoffRun(string source = OriginalCutoff) => new()
@@ -1217,6 +1251,68 @@ public sealed class InformationDeliveryTemplateTests
         Assert.Contains("作者裁定", InformationDeliveryTemplates.EditorialProblem(result, run));
         run.DeliveryCorrections = [new("first", 1, "大于 200 条需分包。", DateTime.UtcNow)];
         Assert.Null(InformationDeliveryTemplates.EditorialProblem(result, run));
+    }
+
+    [Fact]
+    public void ReaderAndAuthorShareTheSameCourseWithoutOutOfContractDecisions()
+    {
+        const string extra = """
+            {"decisions":["作者裁定：超过 200 条必须分包。"],"sources":["额外署名"],"chapters":[
+              {"title":"提交","narration":"超过 200 条需分包。","steps":["确认总数"],"basis":["操作说明"],
+               "practice":{"question":"何时分包？","answer":"超过 200 条。","decisions":["无据"]},"summary":"无据"}],
+             "openQuestions":[],"appliedCorrections":["a","b"]}
+            """;
+        var file = DesignArtifactWorkspaceContract.ToFile(InformationDeliveryTemplates.CoursePath,
+            "application/json", Encoding.UTF8.GetBytes(extra));
+        var text = DeliveryCourseContract.ReadableText(file);
+        Assert.NotNull(text);
+        Assert.Equal(text, DeliveryCourseContract.ReadableText(file.Path, extra));
+        Assert.Equal(text, DeliveryCourseContract.ReadableText(file.Path, text));
+        Assert.DoesNotContain("作者裁定", text);
+        Assert.DoesNotContain("无据", text);
+        Assert.DoesNotContain("额外署名", text);
+        using var doc = JsonDocument.Parse(text);
+        Assert.Equal(3, doc.RootElement.EnumerateObject().Count());
+        Assert.Equal("超过 200 条。", doc.RootElement.GetProperty("chapters")[0].GetProperty("practice").GetProperty("answer").GetString());
+        Assert.Equal("[\"a\",\"b\"]", doc.RootElement.GetProperty("appliedCorrections").GetRawText());
+        Assert.Same(PracticeCourse, DeliveryCourseContract.ReadableText(file.Path, PracticeCourse));
+        Assert.Same(extra, DeliveryCourseContract.ReadableText("index.html", extra));
+        Assert.Null(DeliveryCourseContract.ReadableText(file.Path, "{"));
+        Assert.Null(DeliveryCourseContract.ReadableText(file.Path, "null"));
+        Assert.Null(DeliveryCourseContract.ReadableText(null));
+        Assert.Same(file, DeliveryCourseContract.ForRevision(file));
+    }
+
+    [Fact]
+    public void RevisionUsesTheConfirmedCourseAndNotAnExtraModelDecision()
+    {
+        const string json = """
+            {
+              "decisions":["作者裁定 1：恰好为 200 条或超过 200 条时，执行人必须分包。"],
+              "summary":"超时时，逐包确认仍然有效。",
+              "chapters":[{"title":"条件判断","narration":"每包少于 200 条。",
+                "steps":["先确认总数。"],"basis":["原文：超过 200 条需分包。","作者裁定：恰好 200 条也要分包。"],
+                "decisions":["重复归因"],"practice":{"question":"如何分包？","answer":"每包少于 200 条。","notes":"未确认"}}],
+              "openQuestions":["谁负责关闭？"],"appliedCorrections":["first"]
+            }
+            """;
+        var saved = DesignArtifactWorkspaceContract.ToFile("current/assets/delivery.json", "application/json", Encoding.UTF8.GetBytes(json));
+        var run = PracticeRun();
+        var copy = DesignArtifactWorkspaceContract.BuildInputPackage(run, null, [saved]).Files.Single(f => f.Path == saved.Path);
+        using var course = JsonDocument.Parse(Convert.FromBase64String(copy.ContentBase64));
+        var root = course.RootElement;
+        Assert.False(root.TryGetProperty("decisions", out _));
+        Assert.False(root.TryGetProperty("summary", out _));
+        var chapter = root.GetProperty("chapters")[0];
+        Assert.False(chapter.TryGetProperty("decisions", out _));
+        Assert.Equal("原文：超过 200 条需分包。", chapter.GetProperty("basis")[0].GetString());
+        Assert.Equal("作者裁定：恰好 200 条也要分包。", chapter.GetProperty("basis")[1].GetString());
+        Assert.False(chapter.GetProperty("practice").TryGetProperty("notes", out _));
+        Assert.Equal("每包少于 200 条。", chapter.GetProperty("practice").GetProperty("answer").GetString());
+        Assert.Equal("谁负责关闭？", root.GetProperty("openQuestions")[0].GetString());
+        Assert.Equal("first", root.GetProperty("appliedCorrections")[0].GetString());
+        Assert.Equal(json, Encoding.UTF8.GetString(Convert.FromBase64String(saved.ContentBase64)));
+        Assert.Equal("frozen", run.DeliveryCheckpoint!.PackageSha256);
     }
 
     [Fact]

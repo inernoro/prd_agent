@@ -1,3 +1,5 @@
+using System.Text;
+using System.Text.Json;
 using PrdAgent.Core.Models;
 
 namespace PrdAgent.Api.Services;
@@ -24,6 +26,74 @@ internal sealed class DeliveryCourseRejection(string reason)
 
 internal static class DeliveryCourseContract
 {
+    // 课程之外的模型摘要或决定未经作者确认。原始包仍按原哈希保存，
+    // 作者、接收者和下一轮工作区只使用相同的课程字段。
+    internal static string? ReadableText(DesignWorkspaceFile? file) => file == null ? null :
+        ReadableText(file.Path, Encoding.UTF8.GetString(Convert.FromBase64String(file.ContentBase64)));
+
+    internal static string? ReadableText(string? path, string? text)
+    {
+        if (path != InformationDeliveryTemplates.CoursePath || text == null) return text;
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+            using var stream = new MemoryStream();
+            using var writer = new Utf8JsonWriter(stream);
+            var changed = false;
+            WriteFields(doc.RootElement, ["chapters", "openQuestions", "appliedCorrections"]);
+            if (!changed) return text;
+            writer.Flush();
+            return Encoding.UTF8.GetString(stream.GetBuffer(), 0, (int)stream.Length);
+
+            void WriteFields(JsonElement item, string[] fields)
+            {
+                writer.WriteStartObject();
+                var count = 0;
+                foreach (var name in fields)
+                {
+                    if (!item.TryGetProperty(name, out var value)) continue;
+                    // Optional exercises can be unfinished. Use the same text fields as the reader.
+                    if (name == "practice" && value.ValueKind is not (JsonValueKind.Object or JsonValueKind.Null)) continue;
+                    if (name is "question" or "answer" && value.ValueKind != JsonValueKind.String) continue;
+                    count++;
+                    writer.WritePropertyName(name);
+                    if (name == "chapters" && value.ValueKind == JsonValueKind.Array)
+                    {
+                        writer.WriteStartArray();
+                        foreach (var chapter in value.EnumerateArray())
+                        {
+                            if (chapter.ValueKind == JsonValueKind.Object)
+                                WriteFields(chapter, ["title", "narration", "steps", "basis", "practice"]);
+                            else writer.WriteRawValue(chapter.GetRawText());
+                        }
+                        writer.WriteEndArray();
+                    }
+                    else if (name == "practice" && value.ValueKind == JsonValueKind.Object)
+                        WriteFields(value, ["question", "answer"]);
+                    else writer.WriteRawValue(value.GetRawText());
+                }
+                writer.WriteEndObject();
+                changed |= count != item.EnumerateObject().Count();
+            }
+        }
+        catch (JsonException)
+        {
+            // A file observed during a live write may still be incomplete.
+            return null;
+        }
+    }
+
+    internal static DesignWorkspaceFile ForRevision(DesignWorkspaceFile file)
+    {
+        if (file.Path != "current/" + InformationDeliveryTemplates.CoursePath) return file;
+        var original = Encoding.UTF8.GetString(Convert.FromBase64String(file.ContentBase64));
+        var text = ReadableText(InformationDeliveryTemplates.CoursePath, original)
+            ?? throw new DeliveryCourseRejection("delivery_course_json_invalid");
+        return text == original ? file :
+            DesignArtifactWorkspaceContract.ToFile(file.Path, file.MediaType, Encoding.UTF8.GetBytes(text));
+    }
+
     // 新输入包取当前全部裁定。提交和恢复只认当轮，从而不要求旧会话提前确认运行中到达的新补答。
     internal static InformationDeliveryCorrection[] Corrections(DesignArtifactRun run, int? throughTurn = null)
     {

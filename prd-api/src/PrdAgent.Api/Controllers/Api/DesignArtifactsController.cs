@@ -1112,7 +1112,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             return Ok(ApiResponse<object>.Ok(new
             {
                 files = checkpointFiles.Select(file => new { file.Path, file.MediaType, draft = true }),
-                content = checkpointFile == null ? null : Encoding.UTF8.GetString(Convert.FromBase64String(checkpointFile.ContentBase64)),
+                content = DeliveryCourseContract.ReadableText(checkpointFile),
                 checkpointHash = run.DeliveryCheckpoint.PackageSha256,
             }));
         }
@@ -1124,7 +1124,8 @@ public sealed partial class DesignArtifactsController : ControllerBase
             return Ok(ApiResponse<object>.Ok(new
             {
                 files = draftFiles,
-                content = path == "index.html" ? run.LatestPreviewHtml : drafts.SingleOrDefault(file => file.Path == path)?.Content,
+                content = path == "index.html" ? run.LatestPreviewHtml :
+                    DeliveryCourseContract.ReadableText(path, drafts.SingleOrDefault(file => file.Path == path)?.Content),
             }));
         }
 
@@ -1134,7 +1135,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
         return Ok(ApiResponse<object>.Ok(new
         {
             files = files.Select(file => new { file.Path, file.MediaType, draft = false }),
-            content = selected == null ? null : Encoding.UTF8.GetString(Convert.FromBase64String(selected.ContentBase64)),
+            content = DeliveryCourseContract.ReadableText(selected),
         }));
     }
 

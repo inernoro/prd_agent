@@ -203,8 +203,8 @@ public partial class DocumentStoreController
             archive.ResultHash,
             media = run.DeliveryMediaFiles,
             html = package.IndexHtml,
-            course = Encoding.UTF8.GetString(Convert.FromBase64String(
-                package.Files.Single(item => item.Path == InformationDeliveryTemplates.CoursePath).ContentBase64)),
+            course = DeliveryCourseContract.ReadableText(
+                package.Files.Single(item => item.Path == InformationDeliveryTemplates.CoursePath)),
             authorDecisions = (run.DeliveryCorrections ?? []).Where(item => item.Revision <= run.DeliveryAppliedRevision)
                 .OrderBy(item => item.Revision).Select(item => new { item.Id, item.Revision, item.Text }),
             sources = run.KnowledgeReferences.Select(source => new { kind = "knowledge", source.Title, source.Content, source.ContentHash })
