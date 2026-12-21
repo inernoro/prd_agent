@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Captions, Maximize, Monitor, Pause, Play, SkipBack, SkipForward, Smartphone, Volume2, VolumeX } from 'lucide-react';
 import { cn } from '@/lib/cn';
+import { Button } from '@/components/design/Button';
+import { EmptyState } from '@/components/design/ListPage';
 import { readQuickCreationFilm, readQuickCreationPage, readQuickCreationScenePreview } from '@/services/real/quickCreation';
 import { StyleFrame, TemplatePageBody } from './TemplateFrames';
 import type { QcRun, QcScene, QcTemplate } from './types';
@@ -69,7 +71,9 @@ function SceneFrame({ runId, scene, template, portrait, attempt, retry }: {
 }
 
 /** 生成中：视频是「当前这一幕的大画面 + 分镜胶片」，网页是「正在写的页面 + 大纲」 */
-export function ProgressPreview({ run, template }: { run: QcRun; template: QcTemplate }) {
+export function ProgressPreview({ run, template, onReview, onShowFailure }: {
+  run: QcRun; template: QcTemplate; onReview?: () => void; onShowFailure?: () => void;
+}) {
   const [selected, setSelected] = useState<{ runId: string; index: number }>();
   const [attempt, setAttempt] = useState(0);
   const retry = () => setAttempt(n => n + 1);
@@ -113,22 +117,21 @@ export function ProgressPreview({ run, template }: { run: QcRun; template: QcTem
       </div>
     );
   }
-  if (run.status === 'failed' && run.failure?.stageKey === 'scene' && run.failure.unitIndex && run.failure.completedScenes) {
-    const { unitIndex, completedScenes } = run.failure;
+  if (run.status === 'failed') {
+    // 失败时只拿得到检查点摘要，不能从已完成的数量推断总幕数或各幕顺序。
+    const saved = run.failure?.completedScenes ?? 0;
+    const incomplete = run.failure?.stageKey === 'scene' ? run.failure.unitIndex : undefined;
+    const canReview = onReview && run.attachments.some(item => item.status === 'ready');
     return (
-      <div className="h-full overflow-y-auto p-4 lg:p-5" data-qc="storyboard-preview">
-        <p className="text-sm text-token-secondary">分镜 · {completedScenes} / {completedScenes + 1} 幕已完成</p>
-        <ol className="grid grid-cols-3 gap-2.5 xl:grid-cols-6">
-          {Array.from({ length: completedScenes + 1 }, (_, offset) => {
-            const index = offset + 1;
-            const failed = index === unitIndex;
-            return <li key={index} data-scene={index} data-scene-status={failed ? 'failed' : 'ready'}
-              className={cn('rounded-lg border p-2 text-sm', failed ? 'border-[color:var(--accent-fg-error)] bg-[var(--semantic-danger-soft)]' : 'border-token-subtle')}>
-              <div className="font-medium text-token-primary">第 {index} 幕</div>
-              <div className="text-xs text-token-secondary">{failed ? '没有完成' : '已保存'}</div>
-            </li>;
-          })}
-        </ol>
+      <div className="flex h-full flex-col overflow-y-auto" data-qc="failed-film-preview">
+        <EmptyState title="这次没有生成可播放的视频"
+          description={[saved > 0 && `已保留 ${saved} 幕`, incomplete && `第 ${incomplete} 幕未完成`].filter(Boolean).join('，')}
+          action={<div className="flex flex-wrap justify-center gap-2">
+            {canReview && <Button size="sm" variant="secondary" className="max-lg:min-h-11" data-qc="review-failed-film"
+              onClick={onReview}>查看原稿</Button>}
+            {run.failure && onShowFailure && <Button size="sm" variant="primary" className="min-h-11 lg:hidden"
+              data-qc="show-film-failure" onClick={onShowFailure}>查看原因和处理方式</Button>}
+          </div>} />
       </div>
     );
   }

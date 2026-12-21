@@ -181,7 +181,7 @@ export function RunProgress({ run }: { run: QcRun }) {
   }
 
   const name = stageName(run.kind, current?.key);
-  const title = finished ? completionLabel : failed ? (current?.key === 'interrupted' ? '生成中断' : current ? `停在${name}` : '生成暂停') : `正在${name}`;
+  const title = finished ? completionLabel : failed ? (current?.key === 'interrupted' ? '生成中断' : current ? `停在${name}` : '生成未完成') : `正在${name}`;
   const currentScene = run.scenes?.find(scene => scene.status === 'voicing' || scene.status === 'drawing');
   const overdue = run.status === 'running' && run.remainSec === 0;
   const detail = currentScene

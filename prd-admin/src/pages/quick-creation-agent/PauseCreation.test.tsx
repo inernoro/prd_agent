@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { PauseCreation, PausedCreation } from './PauseCreation';
 import { inFilter } from './WorksList';
-import { QueueCard } from './RunProgress';
+import { FailureCard, QueueCard, RunProgress } from './RunProgress';
 import { RunNoteComposer } from './RunNotes';
 import { ProgressPreview } from './ResultPanel';
 import type { QcRun, QcTemplate } from './types';
@@ -52,6 +52,48 @@ afterEach(() => {
   host.remove();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+it('失败后只在对话中给出一次原因，回看原稿和返回处理入口都不会重新排队', async () => {
+  const onReview = vi.fn();
+  const onShowFailure = vi.fn();
+  const onAction = vi.fn();
+  const failure = { stageKey: 'script', saved: ['稿件'], actions: ['requeue'], message: '上游服务余额不足' } satisfies NonNullable<QcRun['failure']>;
+  const failed: QcRun = { ...run, status: 'failed', stages: [], elapsedSec: 21, failure,
+    attachments: [{ id: 'doc', name: '原文', kind: 'doc', status: 'ready', meta: 'Markdown' }] };
+  render(<>
+    <RunProgress run={failed} />
+    <FailureCard failure={failure} onAction={onAction} />
+    <ProgressPreview run={failed} template={{} as QcTemplate} onReview={onReview} onShowFailure={onShowFailure} />
+  </>);
+  expect(host.textContent?.split(failure.message)).toHaveLength(2);
+  expect(host.textContent).toContain('生成未完成');
+  expect(host.querySelector('.qc-skel, .qc-bar-live')).toBeNull();
+  await click('查看原稿');
+  await click('查看原因和处理方式');
+  expect(onReview).toHaveBeenCalledTimes(1);
+  expect(onShowFailure).toHaveBeenCalledTimes(1);
+  expect(onAction).not.toHaveBeenCalled();
+  expect(host.querySelector('[data-qc="recover-primary"]')).not.toBeNull();
+});
+
+it('仅有检查点摘要时不推断幕数、伪造分镜或展示无内容的原稿入口', () => {
+  const failed: QcRun = { ...run, status: 'failed', attachments: [], stages: [], failure: {
+    stageKey: 'scene', unitIndex: 7, completedScenes: 3, saved: [], message: '生成中断', actions: ['resume'],
+  } };
+  render(<ProgressPreview run={failed} template={{} as QcTemplate} onReview={vi.fn()} />);
+  expect(host.textContent).toContain('已保留 3 幕，第 7 幕未完成');
+  expect(host.querySelector('[data-scene], .qc-skel, [data-qc="review-failed-film"]')).toBeNull();
+  expect(api.preview).not.toHaveBeenCalled();
+});
+
+it('生成中和已暂停任务保留原来的预览状态', () => {
+  const current = { ...run, stages: [] };
+  render(<ProgressPreview run={current} template={{} as QcTemplate} />);
+  expect(host.querySelector('.qc-skel')).not.toBeNull();
+  render(<ProgressPreview run={{ ...current, status: 'paused' }} template={{} as QcTemplate} />);
+  expect(host.querySelector('[data-qc="paused-empty"]')).not.toBeNull();
+  expect(host.querySelector('[data-qc="failed-film-preview"], .qc-skel')).toBeNull();
 });
 
 it('只对本人且仍能停下的任务展示暂停，确认前不发请求，收到请求后等待服务确认', async () => {

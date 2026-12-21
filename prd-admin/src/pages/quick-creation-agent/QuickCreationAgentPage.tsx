@@ -1100,10 +1100,12 @@ export function QuickCreationAgentPage() {
       body = run.kind === 'video' ? run.bundleUrl ? <BrowserFilmPlayer run={run} /> : <VideoPlayer run={run} template={runTemplate} /> : <WebPreview run={run} template={runTemplate} />;
     } else {
       previewTitle = run.kind === 'video' ? '画面' : '页面';
-      previewNote = run.status === 'failed' ? run.failure?.message ?? '没有完成' : '';
-      nextHint = run.status === 'failed' ? '可回看原稿与要求，再重试。' : '';
+      const failedPage = run.kind === 'web' && run.status === 'failed';
+      previewNote = failedPage ? run.failure?.message ?? '没有完成' : '';
+      nextHint = failedPage ? '可回看原稿与要求，再重试。' : '';
       body = run.kind === 'web' && run.previewHtml
-        ? <WebPreview run={run} template={runTemplate} /> : <ProgressPreview run={run} template={runTemplate} />;
+        ? <WebPreview run={run} template={runTemplate} />
+        : <ProgressPreview run={run} template={runTemplate} onReview={() => openReview()} onShowFailure={() => setPane('chat')} />;
     }
   }
 
