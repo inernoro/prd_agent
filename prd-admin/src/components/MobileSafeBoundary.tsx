@@ -2,6 +2,7 @@ import React from 'react';
 import { RefreshCw } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { EmptyState } from '@/components/design/ListPage';
+import { InlinePageLoader } from '@/components/ui/VideoLoader';
 import { recordClientError } from '@/lib/clientErrorReporter';
 
 interface Props {
@@ -12,7 +13,7 @@ interface Props {
 
 interface State {
   error: Error | null;
-  errorInfo: React.ErrorInfo | null;
+  diagnosticId: string | null;
   /** 变一次就把整页重新挂载一次 */
   attempt: number;
 }
@@ -54,15 +55,16 @@ export function claimAssetReload(storage: Pick<Storage, 'getItem' | 'setItem'>, 
  * 救不回来才显示出错页。每次错误都进 clientErrorReporter，自动恢复的也会留下记录。
  */
 export class MobileSafeBoundary extends React.Component<Props, State> {
-  state: State = { error: null, errorInfo: null, attempt: 0 };
+  state: State = { error: null, diagnosticId: null, attempt: 0 };
   private retried = false;
+  private reloadTimer?: number;
 
   static getDerivedStateFromError(error: Error): Partial<State> {
     return { error };
   }
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo): void {
-    recordClientError({
+    const diagnosticId = recordClientError({
       kind: 'render',
       message: error.message,
       stack: error.stack,
@@ -73,64 +75,70 @@ export class MobileSafeBoundary extends React.Component<Props, State> {
     });
 
     if (isRecoverableAssetLoadError(error)) {
-      if (claimAssetReload(sessionStorage)) window.location.reload();
-      else this.setState({ errorInfo });
+      try {
+        if (claimAssetReload(window.sessionStorage)) {
+          // 用户取消离开页面或浏览器未开始导航时，仍提供手动恢复入口。
+          this.reloadTimer = window.setTimeout(() => this.setState({ diagnosticId }), 5000);
+          window.location.reload();
+          return;
+        }
+      } catch {
+        // 受限的嵌入页可能不允许读取 sessionStorage 或导航。
+        window.clearTimeout(this.reloadTimer);
+      }
+      this.setState({ diagnosticId });
     } else if (this.retried) {
-      this.setState({ errorInfo });
+      this.setState({ diagnosticId });
     } else {
       this.retried = true;
       this.remount();
     }
   }
 
-  componentDidUpdate(prevProps: Props): void {
+  componentDidUpdate(prevProps: Props, prevState: State): void {
     if (prevProps.resetKey === this.props.resetKey) return;
     this.retried = false;
-    if (this.state.error) this.remount();
+    // 只清理上一页留下的错误。切换时新页面刚抛出的错误由 componentDidCatch
+    // 处理，再挂载一次会触发第二次失败，在自动刷新前闪出手动错误页。
+    if (prevState.error) this.remount();
   }
 
-  remount = () => this.setState(({ attempt }) => ({ error: null, errorInfo: null, attempt: attempt + 1 }));
+  componentWillUnmount(): void {
+    window.clearTimeout(this.reloadTimer);
+  }
+
+  remount = () => {
+    window.clearTimeout(this.reloadTimer);
+    this.setState(({ attempt }) => ({ error: null, diagnosticId: null, attempt: attempt + 1 }));
+  };
 
   retry = () => {
     if (this.state.error && isRecoverableAssetLoadError(this.state.error)) window.location.reload();
     else this.remount();
   };
 
-  details(): string {
-    const { error, errorInfo } = this.state;
-    return [
-      `URL: ${window.location.href}`,
-      `UA: ${navigator.userAgent}`,
-      `Viewport: ${window.innerWidth}x${window.innerHeight}`,
-      `Error: ${error?.message}`,
-      '',
-      error?.stack ?? '(无 stack)',
-      errorInfo?.componentStack ?? '',
-    ].join('\n');
-  }
-
   render() {
-    const { error, errorInfo, attempt } = this.state;
+    const { error, diagnosticId, attempt } = this.state;
     if (!error) return <React.Fragment key={attempt}>{this.props.children}</React.Fragment>;
     // 正在自动恢复：不闪一下出错页
-    if (!errorInfo) return null;
+    if (!diagnosticId) return isRecoverableAssetLoadError(error) ? <InlinePageLoader /> : null;
 
-    const outdated = isRecoverableAssetLoadError(error);
+    const loadFailed = isRecoverableAssetLoadError(error);
     return (
       // 登录页、全屏页外面没有页面外壳，不自带底色就会露出启动时的黑底，浅色下字看不见
       <div className="flex h-full w-full overflow-auto" style={{ background: 'var(--bg-base)' }} role="alert" data-page-error>
         <EmptyState
-          title={outdated ? '页面有新版本' : '这一页没能打开'}
-          description={outdated ? '刷新后就能继续，已保存的内容不受影响。' : '其他页面可以照常使用。重试还不行的话，把技术信息复制给管理员。'}
+          title={loadFailed ? '页面没有加载完整' : '这一页没能打开'}
+          description={loadFailed ? '请刷新页面。如果仍然打不开，可以先回首页。' : '请重试。如果仍然打不开，可以先回首页。'}
           action={(
             <div className="flex flex-col items-center gap-4">
               <div className="flex gap-2">
-                <Button variant="primary" size="sm" onClick={this.retry}><RefreshCw size={14} />{outdated ? '刷新' : '重试'}</Button>
+                <Button variant="primary" size="sm" onClick={this.retry}><RefreshCw size={14} />{loadFailed ? '刷新' : '重试'}</Button>
                 <Button variant="secondary" size="sm" onClick={() => window.location.assign('/')}>回首页</Button>
               </div>
               <details className="max-w-[min(640px,86vw)] text-left text-[12px] text-token-muted">
-                <summary className="cursor-pointer text-center">技术信息</summary>
-                <pre className="mt-2 max-h-[280px] select-all overflow-auto whitespace-pre-wrap break-words rounded-lg bg-token-nested p-3 text-[11px] leading-[1.5]">{this.details()}</pre>
+                <summary className="cursor-pointer text-center">问题编号</summary>
+                <code className="mt-2 block select-all text-center">{diagnosticId}</code>
               </details>
             </div>
           )}

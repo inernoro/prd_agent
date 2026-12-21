@@ -30,15 +30,16 @@ RUN NODE_OPTIONS='--max-old-space-size=4096' pnpm run build
 # ── Stage 2: serve ────────────────────────────────────────────────────────────
 FROM node:20-slim AS runner
 
-# Install `serve` globally — lightweight static file server
-RUN npm install -g serve@14
-
 WORKDIR /app
+
+# Same handlers as serve@14.2.6, with the HTTP keep-alive interval owned by the
+# admin server. Keep these versions aligned with package.json and pnpm-lock.yaml.
+RUN npm install --omit=dev --ignore-scripts --no-save --no-fund --no-audit serve-handler@6.1.7 compression@1.8.1
+COPY scripts/serve-admin.mjs ./
 
 # Copy only the compiled output from the build stage
 COPY --from=builder /app/dist ./dist
 
 EXPOSE 8080
 
-# Serve the dist folder on port 8080 with SPA fallback (-s)
-CMD ["serve", "-s", "dist", "-l", "8080"]
+CMD ["node", "serve-admin.mjs"]

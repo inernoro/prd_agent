@@ -56,7 +56,7 @@ function genId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export function recordClientError(partial: Omit<ClientErrorEntry, 'id' | 'ts'>): void {
+export function recordClientError(partial: Omit<ClientErrorEntry, 'id' | 'ts'>): string {
   const entry: ClientErrorEntry = {
     id: genId(),
     ts: Date.now(),
@@ -69,6 +69,7 @@ export function recordClientError(partial: Omit<ClientErrorEntry, 'id' | 'ts'>):
 
   // 同时 console.error 方便 DevTools 查看
   console.error('[ClientError]', entry.kind, entry.message, entry);
+  return entry.id;
 }
 
 export function getClientErrors(): ClientErrorEntry[] {
