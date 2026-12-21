@@ -19,7 +19,7 @@ import { useAuthStore } from '@/stores/authStore';
 import { useMobileThemeStore, useResolvedThemeMode } from '@/stores/mobileThemeStore';
 import { BUILTIN_TOOLS } from '@/stores/toolboxStore';
 import { VideoShelf } from '@/pages/video-library/VideoShelf';
-import { EditApps, QuickCreate, useHomeApps } from './mobile-home/HomeApps';
+import { BrowseLinks, EditApps, QuickCreate, useHomeApps } from './mobile-home/HomeApps';
 import { homeMetrics, metricText, MiniBars, StatsDetail } from './mobile-home/HomeStats';
 import { formatRelativeTime, recentAgentMetaFor, useMobileHomeData } from './mobile-home/shared';
 import './mobile-home/mobile-home.css';
@@ -168,7 +168,7 @@ function Home({ userId }: { userId: string }) {
         <VideoShelf scope="showcase" compact hideWhenEmpty className="mh-section" />
 
         {agents.length > 0 && (
-          <Section title="试试这些智能体" action={{ label: '全部', onClick: () => openRoute('/ai-toolbox') }}>
+          <Section title="试试这些智能体" action={canOpen('/ai-toolbox') ? { label: '全部', onClick: () => openRoute('/ai-toolbox') } : undefined}>
             <div className="mh-shelf no-scrollbar">
               {agents.map((t) => (
                 <button key={t.id} type="button" onClick={() => openRoute(t.routePath!, { id: t.id, agentKey: t.agentKey, name: t.name, icon: t.icon })}>
@@ -204,7 +204,7 @@ function Home({ userId }: { userId: string }) {
         {sheet === '浏览应用' && <>
           <AppGrid illustrated items={apps.available} onOpen={openApp} unread={data.changelogUnread} />
           <button type="button" className="mh-primary" onClick={edit}>编辑常用应用</button>
-          <button type="button" className="mh-link" onClick={() => openRoute('/ai-toolbox')}>全部工具<ChevronRight size={16} /></button>
+          <BrowseLinks canOpen={canOpen} openRoute={openRoute} />
         </>}
         {sheet === '编辑常用应用' && <EditApps items={apps.available} favorites={apps.favorites} onSave={(keys) => { apps.save(keys); setOpen(false); }} />}
         {sheet === '快速创建' && <>
