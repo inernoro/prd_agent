@@ -320,12 +320,32 @@ function checkGroupOrder(where, text, unit) {
   }
 }
 
+// 同 MAP 收稿，只在原件或当前补答明确要求超时审批时检查。按时关闭和反问另作区分。
+function deniesApproval(line, cutoff) {
+  const denial = /(?:没有要求|没有规定|未要求|未规定|无需|无须|不用|不必|不需要|不要求|可免去?)(?:额外的?|另行|再)?(?:获得|取得|申请|进行|办理)?(?:额外的?|另行)?(?:明确)?(?:审批|批准)(?=$|[,。;!?]|即可|也可|便可|就能|流程)/g;
+  for (const m of line.matchAll(denial)) {
+    const before = line.slice(Math.max(0, m.index - 40), m.index);
+    if (/(?:并非|不是|不能认为|不可认为|不要认为|是否|不能说|不代表|不等于|不表示|并不意味着)$/.test(before)) continue;
+    const scope = [...before.matchAll(/按时|准时|正常|常规|未(?:曾)?(?:超时|逾期)|(?:时限|期限|规定时间)内|\d{1,2}:\d\d(?:之)?前|超时|逾期/g)].at(-1);
+    if (scope && !['超时', '逾期'].includes(scope[0]) && before.length - scope.index <= 18) {
+      const time = /^([01]?\d|2[0-3]):[0-5]\d/.exec(scope[0]);
+      if (!time || !cutoff || time[0].padStart(5, '0') <= cutoff.clock.padStart(5, '0')) continue;
+    }
+    const action = /(关闭|提交|完成|交接|审批|签收|上报|交付|确认)(?:申请|归档包|材料|操作|环节|任务)?(?:时|阶段)?$/.exec(before);
+    if (cutoff && action && action[1] !== cutoff.action) continue;
+    return true;
+  }
+  return false;
+}
+
 function checkActions(body) {
   const rules = contract.actionChecks;
-  if (!rules?.deadlines?.length && !rules?.reasonWriters?.length && !rules?.exceptionCutoff && !rules?.groupUnit) return;
+  if (!rules?.deadlines?.length && !rules?.reasonWriters?.length && !rules?.exceptionCutoff && !rules?.groupUnit && !rules?.timeoutApproval) return;
   const statement = (where, line) => {
     if (rules.exceptionCutoff && delaysException(line, rules.exceptionCutoff))
       assert.fail(where + '时限漏掉整点。保留原文的时刻前和超时时，不要把审批条件缩成超过该时刻才执行。');
+    if (rules.timeoutApproval && deniesApproval(line, rules.exceptionCutoff))
+      assert.fail(where + '否定了超时审批。删去无条件免批的结论，保留生效的例外与责任人。');
     const strict = /(?<!不)(?:超过|晚于|迟于)(?:首次|初次|最后一次)?(?:提交|申请|发起)?(?:当天|当日)?0?([0-9]|1[0-9]|2[0-3]):([0-5][0-9])整?/g;
     for (const m of line.matchAll(strict)) {
       const clock = m[1] + ':' + m[2];

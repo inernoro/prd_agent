@@ -197,9 +197,10 @@ internal static partial class InformationDeliverySources
 
     // 只从明确的裁定提取动作和时刻。两个动作可以同一时刻截止，不能仅按数字匹配。
     internal sealed record Deadline(string Action, string Clock);
-    internal sealed record ActionChecks(Deadline[] Deadlines, string[] ReasonWriters, Deadline? ExceptionCutoff = null, string? GroupUnit = null)
+    internal sealed record ActionChecks(Deadline[] Deadlines, string[] ReasonWriters, Deadline? ExceptionCutoff = null,
+        string? GroupUnit = null, bool TimeoutApproval = false)
     {
-        internal bool HasRules => Deadlines.Length > 0 || ReasonWriters.Length > 0 || ExceptionCutoff != null || GroupUnit != null;
+        internal bool HasRules => Deadlines.Length > 0 || ReasonWriters.Length > 0 || ExceptionCutoff != null || GroupUnit != null || TimeoutApproval;
     }
     private const string Clock = @"(?<![\d:])0?(?<clock>[0-9]|1[0-9]|2[0-3]):(?<minute>[0-5][0-9])(?![\d:])";
     private const string Action = @"(?<action>关闭|提交|完成|交接|审批|签收|上报|交付|确认)";
@@ -252,9 +253,44 @@ internal static partial class InformationDeliverySources
         RegexOptions.CultureInvariant, 500)]
     private static partial Regex AfterClock();
 
-    private static Deadline? SourceExceptionCutoff(DesignArtifactRun run, string[] replies, out string? sourceWriter)
+    // 仅从同一条有效例外提取必须审批。只要求记录原因不能推断还要审批。
+    [GeneratedRegex(@"(?:超时|逾期)(?:时|后)?[^。;!?]{0,44}?(?<![不无])(?:必须|须|需|应当|应|需要)(?:由)?(?:审核人|审批人|复核人|主管)?(?:明确)?(?:批准|审批)", RegexOptions.CultureInvariant, 500)]
+    private static partial Regex TimeoutNeedsApproval();
+
+    [GeneratedRegex(@"(?:没有要求|没有规定|未要求|未规定|无需|无须|不用|不必|不需要|不要求|可免去?)(?:额外的?|另行|再)?(?:获得|取得|申请|进行|办理)?(?:额外的?|另行)?(?:明确)?(?:审批|批准)(?=$|[,。;!?]|即可|也可|便可|就能|流程)", RegexOptions.CultureInvariant, 500)]
+    private static partial Regex DeniedApproval();
+
+    [GeneratedRegex(@"按时|准时|正常|常规|未(?:曾)?(?:超时|逾期)|(?:时限|期限|规定时间)内|\d{1,2}:\d\d(?:之)?前|超时|逾期", RegexOptions.CultureInvariant, 500)]
+    private static partial Regex ApprovalScope();
+
+    [GeneratedRegex(@"(关闭|提交|完成|交接|审批|签收|上报|交付|确认)(?:申请|归档包|材料|操作|环节|任务)?(?:时|阶段)?$", RegexOptions.CultureInvariant, 500)]
+    private static partial Regex ApprovalAction();
+
+    private static bool DeniesApproval(string statement, Deadline? cutoff)
+    {
+        foreach (Match m in DeniedApproval().Matches(statement))
+        {
+            var before = statement[Math.Max(0, m.Index - 40)..m.Index];
+            if (Regex.IsMatch(before, @"(?:并非|不是|不能认为|不可认为|不要认为|是否|不能说|不代表|不等于|不表示|并不意味着)$")) continue;
+            var scope = ApprovalScope().Matches(before).LastOrDefault();
+            if (scope != null && scope.Value is not ("超时" or "逾期") && before.Length - scope.Index <= 18)
+            {
+                var time = ClockValue().Match(scope.Value);
+                if (!time.Success || cutoff == null ||
+                    string.CompareOrdinal(TimeOf(time).PadLeft(5, '0'), cutoff.Clock.PadLeft(5, '0')) <= 0) continue;
+            }
+            // “逐包确认，无需批准即可关闭”的免批并不修饰前一个动作。
+            var action = ApprovalAction().Match(before);
+            if (cutoff != null && action.Success && action.Groups[1].Value != cutoff.Action) continue;
+            return true;
+        }
+        return false;
+    }
+
+    private static Deadline? SourceExceptionCutoff(DesignArtifactRun run, string[] replies, out string? sourceWriter, out bool approval)
     {
         sourceWriter = null;
+        approval = false;
         // 只在同一原件的唯一时限和紧邻例外可明确绑定时启用。更正、其他时限、设问和旧版引文不自动推定。
         if (run.KnowledgeReferences.Count + (run.UploadedSources?.Count ?? 0) != 1) return null;
         var instructions = Compact(run.Instruction ?? "") + string.Join('。', replies);
@@ -268,6 +304,7 @@ internal static partial class InformationDeliverySources
         // 没有作者补答时，仅从这条时限所附的例外中取记录责任人，不能跨段推定。
         if (replies.Length == 0 && ReasonWriter().Match(rule.Value) is { Success: true } writer)
             sourceWriter = writer.Groups["role"].Value;
+        approval = TimeoutNeedsApproval().IsMatch(rule.Value);
         return new(rule.Groups["action"].Value, TimeOf(rule));
     }
 
@@ -294,7 +331,14 @@ internal static partial class InformationDeliverySources
     internal static ActionChecks ChecksFor(DesignArtifactRun run, string[] replies)
     {
         var answers = replies.Select(Compact).ToArray();
-        var exception = SourceExceptionCutoff(run, answers, out var sourceWriter);
+        var exception = SourceExceptionCutoff(run, answers, out var sourceWriter, out var approval);
+        // 只读最新的超时审批裁定。补答里的常规操作、其他问题不能清除原件中的例外。
+        foreach (var line in answers.SelectMany(a => Regex.Matches(a, @"[^。!?;]+[。!?;]?").Reverse()).Select(m => m.Value))
+        {
+            if (line.EndsWith('?') || !Regex.IsMatch(line, "(?<!未)(?:超时|逾期)") || !Regex.IsMatch(line, "批准|审批")) continue;
+            approval = !Regex.IsMatch(line, "取消|撤销|废止|不再|是否") && TimeoutNeedsApproval().IsMatch(line);
+            break;
+        }
         var originals = Originals(run);
         var group = GroupDecision(string.Join('。', answers.Prepend(originals)));
         var deadlines = new List<Deadline>();
@@ -324,7 +368,7 @@ internal static partial class InformationDeliverySources
                 !answers.Append(originals).Any(a => AfterClock().Matches(a).Any(m => TimeOf(m) == deadlines[0].Clock)))
                 exception = deadlines[0];
         }
-        return new(deadlines.ToArray(), writers, exception, group);
+        return new(deadlines.ToArray(), writers, exception, group, approval);
     }
 
     // “确认后”回答了先后顺序，无法回答已裁定的截止时刻。判断单位是一对题答。
@@ -378,6 +422,8 @@ internal static partial class InformationDeliverySources
     {
         if (checks.ExceptionCutoff is { } cutoff && DelaysException(instruction, cutoff))
             return "时限漏掉整点。请保留原件或裁定中的截止条件和超时后的要求，不把超时审批缩成超过时刻后才执行。";
+        if (checks.TimeoutApproval && DeniesApproval(instruction, checks.ExceptionCutoff))
+            return "否定了超时审批。请删去无条件免批的结论，保留原文或裁定中的例外与责任人。";
         foreach (Match m in StrictTimeout().Matches(instruction))
         {
             var time = TimeOf(m);

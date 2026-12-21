@@ -883,6 +883,54 @@ public sealed class InformationDeliveryTemplateTests
         Assert.Equal("怎么关闭？", doc.RootElement.GetProperty("chapters")[1].GetProperty("practice").GetProperty("question").GetString());
     }
 
+    [Theory]
+    [InlineData("资料明确规定了提交顺序与关闭条件，没有要求额外审批。")]
+    [InlineData("超时仍须逐包确认，但无需批准。")]
+    [InlineData("全部确认后即可关闭，不需要另行批准。")]
+    [InlineData("逾期也不必获得批准。")]
+    [InlineData("正常提交后，超时关闭无需审批。")]
+    [InlineData("超时仍须逐包确认，无需批准即可关闭。")]
+    [InlineData("17:00 前关闭无需审批。")]
+    public void TimedApprovalCannotBeDeniedInAnotherChapter(string error)
+    {
+        var run = CutoffRun();
+        var speech = Course($$"""
+            {"chapters":[{"title":"逐包确认","narration":"{{error}}","steps":["核对确认情况"],"basis":["分工与验收"]},
+                        {"title":"时限与例外","narration":"{{OriginalCutoff}}","steps":["核对时限"],"basis":["时限与例外"]}],
+             "openQuestions":[],"appliedCorrections":[]}
+            """);
+        foreach (var product in new[] { speech, ActionCourse(error), ActionCourse(OriginalCutoff) with { IndexHtml = $"<p>{error}</p><p>{OriginalCutoff}</p>" } })
+            Assert.Contains("超时审批", InformationDeliveryTemplates.EditorialProblem(product, run));
+    }
+
+    [Fact]
+    public void TimedApprovalRequiresExplicitApprovalEvidence()
+    {
+        const string denied = "关闭没有要求额外审批。";
+        var run = CutoffRun();
+        foreach (var sentence in new[] { "按时关闭无需批准。", "未超时时，没有要求额外审批。", "首次提交当天 16:00 前关闭不需要批准。",
+            "超时时是否无需批准？", "并非无需批准。", "不能认为无需批准。", "无需批准新设备。", "已获批准后无需再次审批。", "超时仍要批准，无需额外审批材料。", "无需取得原因记录。" })
+            Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse(sentence), run));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse(denied),
+            CutoffRun("执行人应在首次提交当天 16:00 前关闭归档任务。超时时仍须由审核人记录原因。")));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse(denied),
+            CutoffRun("执行人应在首次提交当天 16:00 前关闭归档任务。超时无需批准但须记录原因。")));
+        var files = DesignArtifactWorkspaceContract.BuildInputPackage(run, null).Files;
+        using var task = JsonDocument.Parse(Convert.FromBase64String(files.Single(f => f.Path == "brief/task.json").ContentBase64));
+        Assert.True(task.RootElement.GetProperty("input").GetProperty("deliveryCourse").GetProperty("actionChecks").GetProperty("timeoutApproval").GetBoolean());
+        Assert.True(InformationDeliverySources.ChecksFor(run, [FinalDeadline]).TimeoutApproval);
+        Assert.False(InformationDeliverySources.ChecksFor(run, ["超时无须批准。", FinalDeadline]).TimeoutApproval);
+        Assert.False(InformationDeliverySources.ChecksFor(run, ["取消超时审批。", FinalDeadline]).TimeoutApproval);
+        Assert.True(InformationDeliverySources.ChecksFor(run, ["少于 200 条的两种做法都保留。"]).TimeoutApproval);
+        Assert.True(InformationDeliverySources.ChecksFor(run, ["按时关闭无需审批。超时须由审核人批准。"]).TimeoutApproval);
+        Assert.True(InformationDeliverySources.ChecksFor(run, ["提交归档包无需审批。", FinalDeadline]).TimeoutApproval);
+        Assert.False(InformationDeliverySources.ChecksFor(CutoffRun("只记录原因。"), ["超时须批准吗？"]).TimeoutApproval);
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse("提交归档包无需审批。"),
+            CutoffRun("提交归档包无需审批。" + OriginalCutoff)));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse("未超时关闭无需审批。"), run));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse("9:00 前关闭无需审批。"), run));
+    }
+
     private const string OriginalCutoff = "执行人应在首次提交当天 16:00 前关闭归档任务。超时时仍要逐包确认，且须由审核人明确批准并记录原因。";
 
     private static DesignArtifactRun CutoffRun(string source = OriginalCutoff) => new()

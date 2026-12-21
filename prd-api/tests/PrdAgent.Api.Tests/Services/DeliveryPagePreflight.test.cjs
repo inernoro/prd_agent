@@ -341,6 +341,23 @@ test('单独读问答也能得到所问时限，其他讲稿提及时刻不能�
   }
 });
 
+test('超时须批准时，独立讲稿、步骤、答案与网页不能全局否定审批', t => {
+  const source = '执行人应在当天 09:30 前完成交接。逾期后主管须批准并记录原因。';
+  const actionChecks = { timeoutApproval: true, exceptionCutoff: { action: '完成', clock: '9:30' } };
+  const checkOne = (opts, extra = '') => check(t, '<p>' + extra + '</p><p>' + source + '</p>', { source, actionChecks, correction: '', ...opts });
+  const error = '资料明确规定了提交顺序与关闭条件，没有要求额外审批。';
+  for (const opts of [{ step: '超时仍须逐包确认，但无需批准。' }, { lesson: { narration: error } },
+    { step: '正常提交后，超时完成无需审批。' },
+    { step: '超时仍须逐包确认，无需批准即可完成。' }, { step: '10:00 前完成无需审批。' },
+    { lesson: { practice: { question: '超时怎么办？', answer: '逾期也不必获得批准。' } } }, { page: error }]) {
+    assert.match(checkOne(opts, opts.page).stderr, /超时审批/);
+  }
+  for (const step of ['未超时时，没有要求额外审批。', '按时完成无需批准。', '09:30 前完成不需要批准。', '8:00 前完成无需批准。',
+    '提交归档包无需审批。', '未超时完成无需审批。', '已获批准后无需再次审批。', '是否无需批准？', '不能认为无需批准。', '并非无需批准。', '无需批准新设备。',
+    '超时仍须批准，无需额外审批材料。', '无需取得原因记录。']) assert.equal(checkOne({ step }).status, 0, step);
+  assert.equal(checkOne({ step: error, actionChecks: { reasonWriters: ['主管'] } }).status, 0);
+});
+
 test('原文规定时刻前完成，超时审批不能偷偷改成超过时刻才需要', t => {
   const actionChecks = { exceptionCutoff: { clock: '9:30', action: '完成' } };
   const source = '接班人须在 09:30 之前完成交接。逾期后主管须批准并记录原因。';
