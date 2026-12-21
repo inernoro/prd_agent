@@ -69,7 +69,7 @@ import { MobileDrawer } from '@/components/ui/MobileDrawer';
 import { useEntrySkinStore } from '@/stores/entrySkinStore';
 import { Moon, Sun } from 'lucide-react';
 import { mobileTitles, MobilePageTitle, type MobileHeader } from '@/components/mobile/pageTitle';
-import { MobileCreateSlot, MobileHomeDock, type HomeDockActions } from '@/components/mobile/createSlot';
+import { MobileCreateSlot, MobileHomeDock, useHomeDock } from '@/components/mobile/createSlot';
 import { MobileTabBar } from '@/components/ui/MobileTabBar';
 import { useMobileThemeStore, useResolvedThemeMode, type MobileThemeMode } from '@/stores/mobileThemeStore';
 import { THEME_MODE_OPTIONS } from '@/lib/themeModeRegistry';
@@ -192,7 +192,6 @@ export default function AppShell() {
   const mobileDrawerOpen = useLayoutStore((s) => s.mobileDrawerOpen);
   const setMobileDrawerOpen = useLayoutStore((s) => s.setMobileDrawerOpen);
   const { isMobile } = useBreakpoint();
-  const homeDock = useRef<HomeDockActions>(null);
   const [createSlot, setCreateSlot] = useState<HTMLDivElement | null>(null);
   const mobileThemeMode = useMobileThemeStore((st) => st.mode);
   const setThemeMode = useMobileThemeStore((st) => st.setMode);
@@ -532,6 +531,7 @@ export default function AppShell() {
   const isHomePage = location.pathname === '/';
   const companion = useEntrySkinStore((s) => s.skin === 'companion');
   const mobileHome = isMobile && isHomePage && !companion;
+  const homeDock = useHomeDock(mobileHome ? viewer : null);
 
   const activeKey = location.pathname === '/' ? '/' : `/${location.pathname.split('/')[1]}`;
   const activeNavItem = visibleItems.find((it) => it.key === activeKey);
@@ -891,7 +891,7 @@ export default function AppShell() {
       )}
 
       {/* ── 移动端: 底部 Tab 栏 (5 固定 Tab: 首页/浏览/+/资产/我的) ── */}
-      {isMobile && <MobileTabBar homeActions={mobileHome ? homeDock : undefined} createSlotRef={setCreateSlot} className="entry-shell-chrome" />}
+      {isMobile && <MobileTabBar onHomeAction={homeDock?.request} createSlotRef={setCreateSlot} className="entry-shell-chrome" />}
 
       {/* 主体容器（背景动画已临时移除以消除渲染卡顿） */}
       <div className="relative h-full w-full">
@@ -1345,7 +1345,7 @@ export default function AppShell() {
                 <Suspense fallback={<InlinePageLoader />}>
                   <MobileCreateSlot.Provider value={createSlot}>
                     <MobilePageTitle.Provider value={isMobile && !readerOverride ? setPageHeader : null}>
-                      <MobileHomeDock.Provider value={homeDock}>
+                      <MobileHomeDock.Provider value={homeDock?.connect ?? null}>
                         <Outlet />
                       </MobileHomeDock.Provider>
                     </MobilePageTitle.Provider>

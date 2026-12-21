@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-import { act, useState } from 'react';
+import { act, StrictMode, useContext, useImperativeHandle, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useAuthStore } from '@/stores/authStore';
 import { MobileTabBar } from './MobileTabBar';
-import { MobileCreateSlot } from '@/components/mobile/createSlot';
+import { MobileCreateSlot, MobileHomeDock, useHomeDock, type HomeDockActions } from '@/components/mobile/createSlot';
 import { CreatePaletteFab } from '@/components/doc-browser/CreatePaletteFab';
 
 vi.mock('@/hooks/useBreakpoint', () => ({ useIsMobile: () => true }));
@@ -35,6 +35,74 @@ async function mount() {
   return create;
 }
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
+
+describe('首页先显示底栏，随后挂载内容', () => {
+  function Home({ actions }: { actions: HomeDockActions }) {
+    const dock = useContext(MobileHomeDock);
+    useImperativeHandle(dock, () => actions, [actions]);
+    return null;
+  }
+
+  function Shell({ viewer, actions }: { viewer: string | null; actions?: HomeDockActions }) {
+    const dock = useHomeDock(viewer);
+    return <>
+      <MobileTabBar onHomeAction={dock?.request} />
+      <MobileHomeDock.Provider value={dock?.connect ?? null}>
+        {actions && <Home actions={actions} />}
+      </MobileHomeDock.Provider>
+    </>;
+  }
+
+  async function open() {
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const render = async (viewer: string | null, actions?: HomeDockActions) =>
+      act(async () => root.render(<StrictMode><MemoryRouter>
+        <Shell viewer={viewer} actions={actions} />
+      </MemoryRouter></StrictMode>));
+    await render('first');
+    const press = async (label: string) => {
+      const button = [...container.querySelectorAll<HTMLButtonElement>('nav button')].find(b =>
+        b.textContent === label || b.getAttribute('aria-label') === label);
+      await act(async () => button!.click());
+    };
+    return { render, press, actions: { browse: vi.fn(), create: vi.fn(), scrollTop: vi.fn() } };
+  }
+
+  it.each([['浏览', 'browse'], ['新建', 'create']] as const)('首次轻点%s，在首页挂载时只执行一次', async (label, key) => {
+    const { render, press, actions } = await open();
+    await press(label);
+    await render('first', actions);
+    expect(actions[key]).toHaveBeenCalledOnce();
+    await render('first', { ...actions });
+    expect(actions[key]).toHaveBeenCalledOnce();
+    await press(label);
+    expect(actions[key]).toHaveBeenCalledTimes(2);
+  });
+
+  it('内容加载前连续点不同入口只响应最后一次', async () => {
+    const { render, press, actions } = await open();
+    await press('浏览');
+    await press('新建');
+    await render('first', actions);
+    expect(actions.browse).not.toHaveBeenCalled();
+    expect(actions.create).toHaveBeenCalledOnce();
+  });
+
+  it('离开首页再返回或更换账号，不带入原来的点击', async () => {
+    const { render, press, actions } = await open();
+    await press('浏览');
+    await render(null);
+    await render('first', actions);
+    expect(actions.browse).not.toHaveBeenCalled();
+    await render('first');
+    await press('新建');
+    await render('second', actions);
+    expect(actions.create).not.toHaveBeenCalled();
+    await press('首页');
+    expect(actions.scrollTop).toHaveBeenCalledOnce();
+  });
+});
 
 describe('知识库移动导航', () => {
   it('阅读时再点知识库，清除库和文章参数', async () => {
