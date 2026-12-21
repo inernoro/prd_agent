@@ -1046,7 +1046,7 @@ public sealed class UpstreamTestInvoker
                 jsonBody: body, plainKey: target.PlainApiKey, keyFingerprint: target.KeyFingerprint,
                 maxBytes: MaxInvokeBodyBytes, timeoutSeconds: timeoutSeconds, ct: ct);
 
-            return ParseNonStreamingChatResult(target, res, requestId, isClaude: true);
+            return await FinalizeAndReconcileEvidenceAsync(res, ParseNonStreamingChatResult(target, res, requestId, isClaude: true), target.PlainApiKey);
         }
 
         // OpenAI 兼容协议
@@ -1074,10 +1074,10 @@ public sealed class UpstreamTestInvoker
                 configureHeaders: req => req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", target.PlainApiKey),
                 jsonBody: retryBody, plainKey: target.PlainApiKey, keyFingerprint: target.KeyFingerprint,
                 maxBytes: MaxInvokeBodyBytes, timeoutSeconds: timeoutSeconds, ct: ct);
-            return ParseNonStreamingChatResult(target, secondRes, requestId, isClaude: false);
+            return await FinalizeAndReconcileEvidenceAsync(secondRes, ParseNonStreamingChatResult(target, secondRes, requestId, isClaude: false), target.PlainApiKey);
         }
 
-        return ParseNonStreamingChatResult(target, firstRes, requestId, isClaude: false);
+        return await FinalizeAndReconcileEvidenceAsync(firstRes, ParseNonStreamingChatResult(target, firstRes, requestId, isClaude: false), target.PlainApiKey);
     }
 
     private async Task<ModelInvokeOutcome> InvokeExchangeMinimalProbeAsync(
@@ -1121,7 +1121,7 @@ public sealed class UpstreamTestInvoker
                 jsonBody: geminiBody, plainKey: target.PlainApiKey, keyFingerprint: target.KeyFingerprint,
                 maxBytes: MaxInvokeBodyBytes, timeoutSeconds: timeoutSeconds, ct: ct);
 
-            return ParseGeminiInvokeResult(target, gRes, requestId);
+            return await FinalizeAndReconcileEvidenceAsync(gRes, ParseGeminiInvokeResult(target, gRes, requestId), target.PlainApiKey);
         }
 
         // 其他非对话专用转换器（如 fal 图片分层、火山视频、豆包语音）不盲发图像/视频付费任务，改用鉴权探测
@@ -1161,10 +1161,10 @@ public sealed class UpstreamTestInvoker
                 configureHeaders: req => ApplyExchangeAuthHeader(req, target.ExchangeAuthScheme, target.PlainApiKey),
                 jsonBody: retryBody, plainKey: target.PlainApiKey, keyFingerprint: target.KeyFingerprint,
                 maxBytes: MaxInvokeBodyBytes, timeoutSeconds: timeoutSeconds, ct: ct);
-            return ParseNonStreamingChatResult(target, secondRes, requestId, isClaude: false);
+            return await FinalizeAndReconcileEvidenceAsync(secondRes, ParseNonStreamingChatResult(target, secondRes, requestId, isClaude: false), target.PlainApiKey);
         }
 
-        return ParseNonStreamingChatResult(target, res, requestId, isClaude: false);
+        return await FinalizeAndReconcileEvidenceAsync(res, ParseNonStreamingChatResult(target, res, requestId, isClaude: false), target.PlainApiKey);
     }
 
     private ModelInvokeOutcome ParseNonStreamingChatResult(
@@ -1275,6 +1275,20 @@ public sealed class UpstreamTestInvoker
         {
             using var doc = JsonDocument.Parse(res.BodyBytes);
             var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                var cls = KeyLoopPolicy.ClassifyUpstreamFailure(res.HttpStatus, null, null, null, "bad-shape", forModelInvoke: true);
+                return new ModelInvokeOutcome(false, res.HttpStatus, null, res.ElapsedMs, null, null, null, string.Empty,
+                    cls.FailureKind, cls.Reason, cls.Next, requestId);
+            }
+            if (root.TryGetProperty("error", out var errEl) && errEl.ValueKind != JsonValueKind.Null)
+            {
+                var cls = KeyLoopPolicy.ClassifyUpstreamFailure(
+                    res.HttpStatus, res.Snapshot.UpstreamErrorCode,
+                    res.Snapshot.UpstreamErrorType, res.Snapshot.RedactedUpstreamReason, null, forModelInvoke: true);
+                return new ModelInvokeOutcome(false, res.HttpStatus, null, res.ElapsedMs, null, null, null, string.Empty,
+                    cls.FailureKind, cls.Reason, cls.Next, requestId);
+            }
             int? inTok = null;
             int? outTok = null;
             var sb = new StringBuilder();
@@ -1421,10 +1435,13 @@ public sealed class UpstreamTestInvoker
                     var bodyBytes = await ReadBoundedBytesAsync(resp, MaxInvokeBodyBytes, linkedCts.Token);
                     sw.Stop();
                     var snap = UpstreamEvidenceRedactor.BuildResponseSnapshot(bodyBytes, contentType, target.PlainApiKey, expectedOperation: "openai.chat.invoke");
+                    var parsed = ParseNonStreamingChatResult(target, new RawHttpAuditOutcome(true, httpStatus, sw.ElapsedMilliseconds, null, bodyBytes, snap), requestId, isClaude: false);
                     await SaveEvidenceDocumentAsync(target.TenantId, correlationId, requestId, attempt, target.TargetType, target.TargetId,
                         target.ProviderName, "openai.chat.stream", "POST", url, target.PlainApiKey, target.KeyFingerprint,
-                        startedAt, sw.ElapsedMilliseconds, true, null, httpStatus, contentType, safeHeaders, snap, null, "成功（非流式返回）", null);
-                    var parsed = ParseNonStreamingChatResult(target, new RawHttpAuditOutcome(true, httpStatus, sw.ElapsedMilliseconds, null, bodyBytes, snap), requestId, isClaude: false);
+                        startedAt, sw.ElapsedMilliseconds, true, null, httpStatus, contentType, safeHeaders, snap,
+                        parsed.Passed ? null : parsed.FailureKind,
+                        parsed.Passed ? "成功（非流式返回）" : (parsed.Reason ?? "响应解析未通过"),
+                        parsed.Passed ? null : parsed.Next);
                     if (parsed.Passed && parsed.Text.Length > 0)
                         await onDelta(parsed.Text);
                     return parsed;
@@ -1713,10 +1730,13 @@ public sealed class UpstreamTestInvoker
                 var bodyBytes = await ReadBoundedBytesAsync(resp, MaxInvokeBodyBytes, linkedCts.Token);
                 sw.Stop();
                 var nonStreamSnap = UpstreamEvidenceRedactor.BuildResponseSnapshot(bodyBytes, contentType, target.PlainApiKey, expectedOperation: "claude.messages.invoke");
+                var parsed = ParseNonStreamingChatResult(target, new RawHttpAuditOutcome(true, httpStatus, sw.ElapsedMilliseconds, null, bodyBytes, nonStreamSnap), requestId, isClaude: true);
                 await SaveEvidenceDocumentAsync(target.TenantId, correlationId, requestId, 1, target.TargetType, target.TargetId,
                     target.ProviderName, "claude.messages.stream", "POST", url, target.PlainApiKey, target.KeyFingerprint,
-                    startedAt, sw.ElapsedMilliseconds, true, null, httpStatus, contentType, safeHeaders, nonStreamSnap, null, "成功（非流式返回）", null);
-                var parsed = ParseNonStreamingChatResult(target, new RawHttpAuditOutcome(true, httpStatus, sw.ElapsedMilliseconds, null, bodyBytes, nonStreamSnap), requestId, isClaude: true);
+                    startedAt, sw.ElapsedMilliseconds, true, null, httpStatus, contentType, safeHeaders, nonStreamSnap,
+                    parsed.Passed ? null : parsed.FailureKind,
+                    parsed.Passed ? "成功（非流式返回）" : (parsed.Reason ?? "响应解析未通过"),
+                    parsed.Passed ? null : parsed.Next);
                 if (parsed.Passed && parsed.Text.Length > 0)
                     await onDelta(parsed.Text);
                 return parsed;
@@ -1974,7 +1994,7 @@ public sealed class UpstreamTestInvoker
             jsonBody: geminiObj.ToJsonString(), plainKey: target.PlainApiKey, keyFingerprint: target.KeyFingerprint,
             maxBytes: MaxInvokeBodyBytes, timeoutSeconds: timeoutSeconds, ct: ct);
 
-        var parsed = ParseGeminiInvokeResult(target, res, requestId);
+        var parsed = await FinalizeAndReconcileEvidenceAsync(res, ParseGeminiInvokeResult(target, res, requestId), target.PlainApiKey);
         if (parsed.Passed && parsed.Text.Length > 0)
             await onDelta(parsed.Text);
         return parsed;
@@ -2003,7 +2023,8 @@ public sealed class UpstreamTestInvoker
         long ElapsedMs,
         string? FailureStage,
         byte[] BodyBytes,
-        RedactedSnapshotResult Snapshot);
+        RedactedSnapshotResult Snapshot,
+        string? EvidenceId = null);
 
     private async Task<RawHttpAuditOutcome> SendAndAuditAsync(
         HttpClient client,
@@ -2075,25 +2096,51 @@ public sealed class UpstreamTestInvoker
         string? failureKind = null;
         var conclusion = "上游调用成功";
         string? nextStep = null;
-        if (!httpStatus.HasValue || httpStatus.Value is < 200 or >= 300 || failureStage is not null)
+        var initialFailure = KeyLoopPolicy.EvaluateInitialEvidenceFailure(httpStatus, failureStage, operation, snapshot);
+        if (initialFailure is not null)
         {
-            var cls = KeyLoopPolicy.ClassifyUpstreamFailure(
-                httpStatus, snapshot.UpstreamErrorCode, snapshot.UpstreamErrorType, snapshot.RedactedUpstreamReason, failureStage);
-            failureKind = cls.FailureKind;
-            conclusion = cls.ShortText;
-            nextStep = cls.Next;
+            failureKind = initialFailure.FailureKind;
+            conclusion = initialFailure.ShortText;
+            nextStep = initialFailure.Next;
         }
 
-        await SaveEvidenceDocumentAsync(
+        var evidenceId = await SaveEvidenceDocumentAsync(
             tenantId, correlationId, requestId, attempt, targetType, targetId,
             serviceName, operation, method.Method, url, plainKey, keyFingerprint,
             startedAt, sw.ElapsedMilliseconds, httpStatus.HasValue, failureStage,
             httpStatus, contentType, safeHeaders, snapshot, failureKind, conclusion, nextStep);
 
-        return new RawHttpAuditOutcome(httpStatus.HasValue, httpStatus, sw.ElapsedMilliseconds, failureStage, bodyBytes, snapshot);
+        return new RawHttpAuditOutcome(httpStatus.HasValue, httpStatus, sw.ElapsedMilliseconds, failureStage, bodyBytes, snapshot, evidenceId);
     }
 
-    private async Task SaveEvidenceDocumentAsync(
+    private async Task<ModelInvokeOutcome> FinalizeAndReconcileEvidenceAsync(
+        RawHttpAuditOutcome raw,
+        ModelInvokeOutcome outcome,
+        string? plainKey)
+    {
+        if (!outcome.Passed && !string.IsNullOrEmpty(raw.EvidenceId) && raw.HttpStatus is >= 200 and < 300)
+        {
+            try
+            {
+                var safeConclusion = UpstreamEvidenceRedactor.RedactFreeText(outcome.Reason ?? "上游业务响应未通过校验", plainKey, 240);
+                var safeNext = outcome.Next is null ? BsonNull.Value : (BsonValue)UpstreamEvidenceRedactor.RedactFreeText(outcome.Next, plainKey, 240);
+                await EvidenceCollection.UpdateOneAsync(
+                    Builders<BsonDocument>.Filter.Eq("_id", raw.EvidenceId),
+                    Builders<BsonDocument>.Update
+                        .Set("FailureKind", (BsonValue?)outcome.FailureKind ?? "UPSTREAM_REJECTED")
+                        .Set("LocalConclusion", safeConclusion)
+                        .Set("RecoveryNextStep", safeNext),
+                    cancellationToken: CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "[KeyLoop] 回填 2xx 业务失败证据结论失败 evidenceId={EvidenceId}", raw.EvidenceId);
+            }
+        }
+        return outcome;
+    }
+
+    private async Task<string?> SaveEvidenceDocumentAsync(
         string tenantId,
         string correlationId,
         string requestId,
@@ -2136,9 +2183,10 @@ public sealed class UpstreamTestInvoker
 
             var buildVer = _config["CDS_COMMIT_SHA"] ?? _config["GIT_COMMIT"] ?? typeof(UpstreamTestInvoker).Assembly.GetName().Version?.ToString() ?? "local";
 
+            var evidenceId = Guid.NewGuid().ToString("N");
             var doc = new BsonDocument
             {
-                { "_id", Guid.NewGuid().ToString("N") },
+                { "_id", evidenceId },
                 { "TenantId", tenantId },
                 { "Application", "llmgw" },
                 { "CorrelationId", correlationId },
@@ -2180,10 +2228,12 @@ public sealed class UpstreamTestInvoker
             };
 
             await EvidenceCollection.InsertOneAsync(doc, cancellationToken: CancellationToken.None);
+            return evidenceId;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "[KeyLoop] 写入第三方上游脱敏证据失败 correlationId={CorrelationId} requestId={RequestId}", correlationId, requestId);
+            return null;
         }
     }
 

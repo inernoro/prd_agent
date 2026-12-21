@@ -9,7 +9,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { buildLogDetailHref, buildLogTraceHref, getLogTaskContext, type LogTaskContext } from '@/lib/logNavigation';
 import { getKeyLoopEvidence, getLogDetail, getStoredTenant } from '@/lib/api';
 import { canUseCapability } from '@/lib/access';
-import { useOptionalAuth } from '@/lib/auth';
+import * as AuthModule from '@/lib/auth';
 import type { UpstreamEvidenceItem } from '@/lib/keyLoopTypes';
 import type { LlmLogDetail } from '@/lib/types';
 import { Chip, SectionLoader } from './ui';
@@ -361,7 +361,15 @@ export function GenerationDetailsDrawer({
   const isPage = presentation === 'page';
   const location = useLocation();
   const context = { ...(navigationContext || getLogTaskContext(location.search)), selectedLogId: getLogTaskContext(location.search).selectedLogId || logId };
-  const auth = useOptionalAuth();
+  const auth = typeof AuthModule.useOptionalAuth === 'function'
+    ? AuthModule.useOptionalAuth()
+    : (() => {
+        try {
+          return typeof AuthModule.useAuth === 'function' ? AuthModule.useAuth() : null;
+        } catch {
+          return null;
+        }
+      })();
   const tenant = auth?.tenant ?? getStoredTenant();
   const canReadUpstreamEvidence = canUseCapability(tenant?.role, 'configWrite');
   const [detail, setDetail] = useState<LlmLogDetail | null>(null);

@@ -624,4 +624,30 @@ public sealed class KeyLoopPolicyAndRedactorTests
         Assert.Equal("exceeded-snapshot-byte-limit", middleOmittedSnap.TruncateReason);
         Assert.Contains("...(omitted 40 SSE lines)...", middleOmittedSnap.BodySnapshot ?? string.Empty);
     }
+
+    [Fact]
+    public void FormatCoverageSummary_And_EvaluateInitialEvidenceFailure_ReflectActualOutcome()
+    {
+        // all 范围被 50 项封顶时不得声称覆盖全部启用型号
+        Assert.Equal(
+            "按调用量优先的前 50 / 68 个启用型号，占调用的 94%",
+            KeyLoopPolicy.FormatCoverageSummary("all", selectedCount: 50, coveragePct: 94.2, totalCandidateCount: 68));
+        Assert.Equal(
+            "全部 12 个启用型号",
+            KeyLoopPolicy.FormatCoverageSummary("all", selectedCount: 12, coveragePct: 100.0, totalCandidateCount: 12));
+
+        // HTTP 200 但正文包含业务 error 时，初始证据必须归类为失败而非上游调用成功
+        var err200Bytes = System.Text.Encoding.UTF8.GetBytes("{\"error\":{\"code\":\"invalid_api_key\",\"message\":\"Invalid API key\"}}");
+        var err200Snap = UpstreamEvidenceRedactor.BuildResponseSnapshot(err200Bytes, "application/json", "sk-test-123456", expectedOperation: "openai.chat.invoke");
+        var errCls = KeyLoopPolicy.EvaluateInitialEvidenceFailure(200, null, "openai.chat.invoke", err200Snap);
+        Assert.NotNull(errCls);
+        Assert.Equal("UNAUTHORIZED", errCls!.FailureKind);
+
+        // HTTP 200 HTML 门户页必须归类为 BAD_PAYLOAD_SHAPE
+        var html200Bytes = System.Text.Encoding.UTF8.GetBytes("<html><body>Login</body></html>");
+        var html200Snap = UpstreamEvidenceRedactor.BuildResponseSnapshot(html200Bytes, "text/html", null, expectedOperation: "openai.chat.invoke");
+        var htmlCls = KeyLoopPolicy.EvaluateInitialEvidenceFailure(200, null, "openai.chat.invoke", html200Snap);
+        Assert.NotNull(htmlCls);
+        Assert.Equal("BAD_PAYLOAD_SHAPE", htmlCls!.FailureKind);
+    }
 }

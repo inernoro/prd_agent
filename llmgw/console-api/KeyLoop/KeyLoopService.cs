@@ -27,6 +27,7 @@ public sealed class KeyLoopService
     private readonly string _internalTenantId;
     private readonly UpstreamTestInvoker _invoker;
     private readonly ILogger<KeyLoopService> _logger;
+    private static readonly SemaphoreSlim RotationEnqueueGate = new(1, 1);
     private string? _lastClaimedRotationTenantId;
     private readonly Channel<string> _wakeupChannel = Channel.CreateUnbounded<string>(new UnboundedChannelOptions
     {
@@ -60,6 +61,7 @@ public sealed class KeyLoopService
     private IMongoCollection<BsonDocument> Logs => _gatewayDb.GetCollection<BsonDocument>("llmrequestlogs");
     private IMongoCollection<BsonDocument> Audits => _gatewayDb.GetCollection<BsonDocument>("llmgw_operation_audits");
     private IMongoCollection<BsonDocument> RotationTests => _gatewayDb.GetCollection<BsonDocument>(KeyLoopConstants.RotationTestsCollection);
+    private IMongoCollection<BsonDocument> RotationSlots => _gatewayDb.GetCollection<BsonDocument>(KeyLoopConstants.RotationSlotsCollection);
     private IMongoCollection<BsonDocument> ModelTests => _gatewayDb.GetCollection<BsonDocument>(KeyLoopConstants.ModelTestsCollection);
     private IMongoCollection<BsonDocument> Evidence => _gatewayDb.GetCollection<BsonDocument>(KeyLoopConstants.UpstreamEvidenceCollection);
     private IMongoCollection<BsonDocument> Alerts => _gatewayDb.GetCollection<BsonDocument>(KeyLoopConstants.KeyAlertsCollection);
@@ -1428,7 +1430,8 @@ public sealed class KeyLoopService
         string? newFingerprint,
         CancellationToken ct)
     {
-        var (targetDoc, _, targetName, _, _, _, _, _) = await ResolveTargetContextAsync(tenantId, targetType, targetId, ct);
+        var (targetDoc, _, targetName, _, _, storedEncrypted, _, _) = await ResolveTargetContextAsync(tenantId, targetType, targetId, ct);
+        var currentStoredCiphertext = storedEncrypted ?? string.Empty;
         var allCandidates = await LoadAffectedModelCandidatesAsync(tenantId, targetType, targetId, targetDoc, ct);
         var ordered = KeyLoopPolicy.OrderCandidatesByUsage(allCandidates);
         var plan = KeyLoopPolicy.BuildRotationPlan(allCandidates);
@@ -1443,6 +1446,8 @@ public sealed class KeyLoopService
                 .ToHashSet(StringComparer.Ordinal);
             if (wanted.Count == 0)
                 throw new KeyLoopException("INVALID_INPUT", "指定型号测试必须传入至少一个 modelId", 400);
+            if (wanted.Count > KeyLoopConstants.MaxRotationTestItems)
+                throw new KeyLoopException("INVALID_INPUT", $"单次指定型号测试最多支持 {KeyLoopConstants.MaxRotationTestItems} 个型号，请分批测试。", 400);
 
             // 允许对未启用或任意归属该目标的指定型号重测
             selected = ordered.Where(c => wanted.Contains(c.ModelId) || wanted.Contains(c.ModelName)).ToList();
@@ -1455,6 +1460,8 @@ public sealed class KeyLoopService
                     .Select(m => ToCandidate(m, 0))
                     .ToList();
             }
+            if (selected.Count > KeyLoopConstants.MaxRotationTestItems)
+                throw new KeyLoopException("INVALID_INPUT", $"匹配的型号数超过单次测试上限（{KeyLoopConstants.MaxRotationTestItems} 个），请缩小指定范围后分批测试。", 400);
             coveragePct = null;
         }
         else if (scope == "top")
@@ -1468,10 +1475,10 @@ public sealed class KeyLoopService
             coveragePct = plan.All.CoveragePct;
         }
 
-        if (selected.Count > KeyLoopConstants.MaxRotationTestItems)
+        if (scope == "all" && selected.Count > KeyLoopConstants.MaxRotationTestItems)
         {
             selected = selected.Take(KeyLoopConstants.MaxRotationTestItems).ToList();
-            if (scope == "all" && ordered.Count > selected.Count)
+            if (ordered.Count > selected.Count)
             {
                 var totalCalls7d = ordered.Sum(x => Math.Max(0L, x.Calls7d));
                 coveragePct = totalCalls7d > 0
@@ -1480,72 +1487,13 @@ public sealed class KeyLoopService
             }
         }
 
-        var now = DateTime.UtcNow;
         var selectedModelKey = string.Join(",", selected.Select(x => x.ModelId).OrderBy(x => x, StringComparer.Ordinal));
         var normalizedNewFp = newFingerprint ?? string.Empty;
-
-        // 轮换触发时先收束同一目标尚未开始的旧密钥排队任务，释放配额并避免测过时上下文
-        if (trigger == "rotation")
-        {
-            var rfb = Builders<BsonDocument>.Filter;
-            await RotationTests.UpdateManyAsync(
-                rfb.And(
-                    rfb.Eq("TenantId", tenantId),
-                    rfb.Eq("TargetType", targetType),
-                    rfb.Eq("TargetId", targetId),
-                    rfb.Eq("Status", "queued"),
-                    rfb.Ne("NewFingerprint", normalizedNewFp)),
-                Builders<BsonDocument>.Update
-                    .Set("Status", "finished")
-                    .Set("FinishedAt", now)
-                    .Set("UpdatedAt", now),
-                cancellationToken: ct);
-        }
-
-        // 合并等价活跃任务并实施单租户活跃队列配额限制，防止恶意或高频重复提交占满共享后台队列
-        var afb = Builders<BsonDocument>.Filter;
-        var activeTenantJobs = await RotationTests.Find(
-                afb.And(
-                    afb.Eq("TenantId", tenantId),
-                    afb.In("Status", new[] { "queued", "running" }),
-                    afb.Gt("ExpiresAt", now)))
-            .ToListAsync(ct);
-
-        foreach (var activeJob in activeTenantJobs)
-        {
-            if (!string.Equals(activeJob.GetStringOrEmpty("TargetType"), targetType, StringComparison.Ordinal)
-                || !string.Equals(activeJob.GetStringOrEmpty("TargetId"), targetId, StringComparison.Ordinal)
-                || !string.Equals(activeJob.GetStringOrEmpty("Scope"), scope, StringComparison.Ordinal)
-                || !string.Equals(activeJob.AsNullableString("NewFingerprint") ?? string.Empty, normalizedNewFp, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            var activeItems = activeJob.TryGetValue("Items", out var aiv) && aiv.IsBsonArray ? aiv.AsBsonArray : new BsonArray();
-            var activeModelKey = string.Join(",", activeItems
-                .OfType<BsonDocument>()
-                .Select(x => x.GetStringOrEmpty("ModelId"))
-                .OrderBy(x => x, StringComparer.Ordinal));
-            if (string.Equals(activeModelKey, selectedModelKey, StringComparison.Ordinal))
-            {
-                var existingId = activeJob.GetStringOrEmpty("_id");
-                if (existingId.Length > 0)
-                {
-                    _wakeupChannel.Writer.TryWrite(existingId);
-                    return existingId;
-                }
-            }
-        }
-
-        if (! (selected.Count == 0) && activeTenantJobs.Count >= KeyLoopConstants.MaxActiveRotationTestsPerTenant)
-        {
-            throw new KeyLoopException(
-                "RATE_LIMITED",
-                $"当前租户已有 {activeTenantJobs.Count} 个排队或执行中的批量型号测试任务，请等待完成后再试。",
-                429);
-        }
-
-        var coverage = KeyLoopPolicy.FormatCoverageSummary(scope, selected.Count, coveragePct);
+        var coverage = KeyLoopPolicy.FormatCoverageSummary(
+            scope,
+            selected.Count,
+            coveragePct,
+            scope == "all" ? ordered.Count : null);
         var testId = "rt-" + Guid.NewGuid().ToString("N")[..20];
         var itemDocs = new BsonArray(selected.Select(c => new BsonDocument
         {
@@ -1563,38 +1511,162 @@ public sealed class KeyLoopService
         }));
 
         var isEmpty = selected.Count == 0;
-        var doc = new BsonDocument
-        {
-            { "_id", testId },
-            { "TenantId", tenantId },
-            { "TargetType", targetType },
-            { "TargetId", targetId },
-            { "TargetName", targetName },
-            { "Scope", scope },
-            { "Trigger", trigger },
-            { "Status", isEmpty ? "finished" : "queued" },
-            { "Total", selected.Count },
-            { "Done", 0 },
-            { "Passed", 0 },
-            { "Failed", 0 },
-            { "ElapsedMs", 0L },
-            { "CostUsd", new BsonDecimal128(0m) },
-            { "Coverage", coverage },
-            { "OldFingerprint", (BsonValue?)oldFingerprint ?? BsonNull.Value },
-            { "NewFingerprint", (BsonValue?)newFingerprint ?? BsonNull.Value },
-            { "Actor", actorUsername },
-            { "ActorUserId", actorUserId },
-            { "StartedAt", now },
-            { "FinishedAt", isEmpty ? now : BsonNull.Value },
-            { "CreatedAt", now },
-            { "UpdatedAt", now },
-            { "ExpiresAt", now.AddDays(KeyLoopConstants.RetentionDays) },
-            { "LeaseToken", BsonNull.Value },
-            { "LeaseUntil", BsonNull.Value },
-            { "Items", itemDocs },
-        };
+        var dedupRaw = $"{targetType}|{targetId}|{scope}|{normalizedNewFp}|{currentStoredCiphertext}|{selectedModelKey}";
+        var dedupHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(dedupRaw))).ToLowerInvariant();
+        var dedupDocId = $"{tenantId}:dedup:{dedupHash}";
+        string? reservedSlotId = null;
 
-        await RotationTests.InsertOneAsync(doc, cancellationToken: ct);
+        await RotationEnqueueGate.WaitAsync(ct);
+        try
+        {
+            var now = DateTime.UtcNow;
+
+            // 轮换触发时先中止同一目标下旧密钥的所有未完成任务（含 queued 与分片让出租约的 running 任务），并原子释放其配额槽位与去重锁
+            if (trigger == "rotation")
+            {
+                var rfb = Builders<BsonDocument>.Filter;
+                var supersededFilter = rfb.And(
+                    rfb.Eq("TenantId", tenantId),
+                    rfb.Eq("TargetType", targetType),
+                    rfb.Eq("TargetId", targetId),
+                    rfb.In("Status", new[] { "queued", "running" }),
+                    rfb.Or(
+                        rfb.Ne("TestedCiphertext", currentStoredCiphertext),
+                        rfb.Ne("NewFingerprint", normalizedNewFp)));
+                var supersededIds = (await RotationTests.Find(supersededFilter)
+                        .Project(Builders<BsonDocument>.Projection.Include("_id"))
+                        .ToListAsync(ct))
+                    .Select(d => d.GetStringOrEmpty("_id"))
+                    .Where(id => id.Length > 0)
+                    .ToList();
+
+                if (supersededIds.Count > 0)
+                {
+                    await RotationTests.UpdateManyAsync(
+                        rfb.And(rfb.Eq("TenantId", tenantId), rfb.In("_id", supersededIds)),
+                        Builders<BsonDocument>.Update
+                            .Set("Status", "failed")
+                            .Set("FinishedAt", now)
+                            .Set("FailureKind", "KEY_SUPERSEDED")
+                            .Set("FailureReason", "目标密钥已再次更新，旧密钥轮换测试已中止。")
+                            .Set("Coverage", "密钥已更新，本次旧测试已中止")
+                            .Set("LeaseToken", BsonNull.Value)
+                            .Set("LeaseUntil", BsonNull.Value)
+                            .Set("UpdatedAt", now),
+                        cancellationToken: ct);
+                    await ReleaseRotationReservationAsync(tenantId, supersededIds);
+                }
+            }
+
+            if (!isEmpty)
+            {
+                // 先回收该租户下对应任务已结束/失败/过期的槽位与去重锁（自愈防泄漏）
+                await ReconcileStaleTenantReservationsAsync(tenantId, now, ct);
+
+                // 1) 基于主键 _id 唯一索引的跨副本原子去重锁：相同 (Target, Scope, Key, Models) 并发提交只会有一方抢到 dedupDocId
+                var claimedDedup = await TryAcquireDedupReservationAsync(dedupDocId, tenantId, testId, now, ct);
+                if (!claimedDedup)
+                {
+                    var existingDedupDoc = await RotationSlots.Find(Builders<BsonDocument>.Filter.Eq("_id", dedupDocId)).FirstOrDefaultAsync(ct);
+                    var existingTestId = existingDedupDoc?.AsNullableString("ActiveTestId");
+                    if (!string.IsNullOrWhiteSpace(existingTestId))
+                    {
+                        var existingJob = await RotationTests.Find(
+                                Builders<BsonDocument>.Filter.And(
+                                    Builders<BsonDocument>.Filter.Eq("_id", existingTestId),
+                                    Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
+                                    Builders<BsonDocument>.Filter.In("Status", new[] { "queued", "running" }),
+                                    Builders<BsonDocument>.Filter.Gt("ExpiresAt", now)))
+                            .FirstOrDefaultAsync(ct);
+                        if (existingJob is not null)
+                        {
+                            _wakeupChannel.Writer.TryWrite(existingTestId);
+                            return existingTestId;
+                        }
+                    }
+
+                    // 旧去重锁绑定的任务刚结束：回收后重试一次抢锁
+                    await RotationSlots.DeleteOneAsync(
+                        Builders<BsonDocument>.Filter.And(
+                            Builders<BsonDocument>.Filter.Eq("_id", dedupDocId),
+                            Builders<BsonDocument>.Filter.Eq("ActiveTestId", (BsonValue?)existingTestId ?? BsonNull.Value)),
+                        ct);
+                    if (!await TryAcquireDedupReservationAsync(dedupDocId, tenantId, testId, now, ct))
+                    {
+                        var secondDoc = await RotationSlots.Find(Builders<BsonDocument>.Filter.Eq("_id", dedupDocId)).FirstOrDefaultAsync(ct);
+                        var secondId = secondDoc?.AsNullableString("ActiveTestId");
+                        if (!string.IsNullOrWhiteSpace(secondId))
+                        {
+                            _wakeupChannel.Writer.TryWrite(secondId);
+                            return secondId;
+                        }
+                    }
+                }
+
+                // 2) 基于主键 _id ({tenantId}:slot:0..N-1) 唯一索引的跨副本原子配额槽位预留（插入任务前完成预留，工作线程绝不会看到超配任务）
+                reservedSlotId = await TryAcquireTenantQuotaSlotAsync(tenantId, testId, dedupDocId, now, ct);
+                if (reservedSlotId is null)
+                {
+                    await ReleaseRotationReservationAsync(tenantId, [testId]);
+                    throw new KeyLoopException(
+                        "RATE_LIMITED",
+                        $"当前租户活跃批量型号测试任务已达上限（{KeyLoopConstants.MaxActiveRotationTestsPerTenant} 个），请等待完成后再试。",
+                        429);
+                }
+            }
+
+            var doc = new BsonDocument
+            {
+                { "_id", testId },
+                { "TenantId", tenantId },
+                { "TargetType", targetType },
+                { "TargetId", targetId },
+                { "TargetName", targetName },
+                { "Scope", scope },
+                { "Trigger", trigger },
+                { "Status", isEmpty ? "finished" : "queued" },
+                { "Total", selected.Count },
+                { "Done", 0 },
+                { "Passed", 0 },
+                { "Failed", 0 },
+                { "ElapsedMs", 0L },
+                { "CostUsd", new BsonDecimal128(0m) },
+                { "Coverage", coverage },
+                { "OldFingerprint", (BsonValue?)oldFingerprint ?? BsonNull.Value },
+                { "NewFingerprint", (BsonValue?)newFingerprint ?? BsonNull.Value },
+                { "TestedCiphertext", currentStoredCiphertext },
+                { "DedupDocId", isEmpty ? BsonNull.Value : dedupDocId },
+                { "QuotaSlotId", (BsonValue?)reservedSlotId ?? BsonNull.Value },
+                { "Actor", actorUsername },
+                { "ActorUserId", actorUserId },
+                { "StartedAt", now },
+                { "FinishedAt", isEmpty ? now : BsonNull.Value },
+                { "CreatedAt", now },
+                { "UpdatedAt", now },
+                { "ExpiresAt", now.AddDays(KeyLoopConstants.RetentionDays) },
+                { "LeaseToken", BsonNull.Value },
+                { "LeaseUntil", BsonNull.Value },
+                { "Items", itemDocs },
+            };
+
+            try
+            {
+                await RotationTests.InsertOneAsync(doc, cancellationToken: ct);
+            }
+            catch
+            {
+                if (!isEmpty)
+                {
+                    await ReleaseRotationReservationAsync(tenantId, [testId]);
+                }
+                throw;
+            }
+        }
+        finally
+        {
+            RotationEnqueueGate.Release();
+        }
+
         if (!isEmpty)
         {
             _wakeupChannel.Writer.TryWrite(testId);
@@ -1722,6 +1794,15 @@ public sealed class KeyLoopService
             var (targetDoc, platformDoc, targetName, baseUrl, protocolOrType, storedEncrypted, authScheme, transformerType) =
                 await ResolveTargetContextAsync(tenantId, targetType, targetId, stoppingToken);
 
+            // 每次分片认领时核对任务绑定的目标密文与指纹：若期间密钥已再次轮换或删除，立即将旧任务置为 failed 中止，不拿新密钥替旧任务续跑
+            var expectedCipher = jobDoc.AsNullableString("TestedCiphertext");
+            if (expectedCipher is not null
+                && !string.Equals(expectedCipher, storedEncrypted ?? string.Empty, StringComparison.Ordinal))
+            {
+                await FailWholeRotationJobAsync(testId, tenantId, leaseToken, "KEY_SUPERSEDED", "目标密钥已发生变更，本次旧密钥测试已中止。");
+                return;
+            }
+
             var dec = GwApiKeyCrypto.Decrypt(storedEncrypted, _config);
             if (!dec.Success || string.IsNullOrWhiteSpace(dec.PlainText))
             {
@@ -1731,6 +1812,13 @@ public sealed class KeyLoopService
 
             var plainKey = dec.PlainText;
             var keyFp = KeyLoopPolicy.ComputeSafeFingerprint(plainKey) ?? string.Empty;
+            var expectedFp = jobDoc.AsNullableString("NewFingerprint");
+            if (!string.IsNullOrWhiteSpace(expectedFp)
+                && !string.Equals(expectedFp, keyFp, StringComparison.Ordinal))
+            {
+                await FailWholeRotationJobAsync(testId, tenantId, leaseToken, "KEY_SUPERSEDED", "目标密钥已发生变更，本次旧密钥测试已中止。");
+                return;
+            }
             var proxyOwnerDoc = targetType == "model" ? platformDoc : targetDoc;
 
             var itemsArr = jobDoc.TryGetValue("Items", out var iv) && iv.IsBsonArray ? iv.AsBsonArray : new BsonArray();
@@ -1900,8 +1988,9 @@ public sealed class KeyLoopService
 
             if (hasMoreSlices)
             {
-                // 分片协作让出工作线程：释放当前租约并重新入队唤醒，让其他租户任务可立即插队公平执行
+                // 分片协作让出工作线程：续期配额槽位与去重锁租约，释放执行租约并重新唤醒，让其他租户任务可立即插队公平执行
                 var sliceNow = DateTime.UtcNow;
+                await RenewRotationReservationLeaseAsync(tenantId, testId, sliceNow);
                 await RotationTests.UpdateOneAsync(
                     Builders<BsonDocument>.Filter.And(
                         Builders<BsonDocument>.Filter.Eq("_id", testId),
@@ -1929,6 +2018,7 @@ public sealed class KeyLoopService
                     .Set("LeaseUntil", BsonNull.Value)
                     .Set("UpdatedAt", finishNow),
                 cancellationToken: CancellationToken.None);
+            await ReleaseRotationReservationAsync(tenantId, [testId]);
 
             // 同步更新平台/转接上游的 KeyVerification 并写完成审计（B9）
             if (targetType is ("platform" or "exchange") && itemsArr.Count > 0)
@@ -2004,6 +2094,168 @@ public sealed class KeyLoopService
                 .Set("FailureReason", reason)
                 .Set("LeaseToken", BsonNull.Value)
                 .Set("LeaseUntil", BsonNull.Value)
+                .Set("UpdatedAt", now),
+            cancellationToken: CancellationToken.None);
+        await ReleaseRotationReservationAsync(tenantId, [testId]);
+    }
+
+    private async Task<bool> TryAcquireDedupReservationAsync(
+        string dedupDocId,
+        string tenantId,
+        string testId,
+        DateTime now,
+        CancellationToken ct)
+    {
+        var sfb = Builders<BsonDocument>.Filter;
+        try
+        {
+            var claimed = await RotationSlots.FindOneAndUpdateAsync(
+                sfb.And(
+                    sfb.Eq("_id", dedupDocId),
+                    sfb.Or(
+                        sfb.Exists("ActiveTestId", false),
+                        sfb.Eq("ActiveTestId", BsonNull.Value),
+                        sfb.Eq("ActiveTestId", string.Empty),
+                        sfb.Lte("SlotLeaseUntil", now))),
+                Builders<BsonDocument>.Update
+                    .SetOnInsert("Kind", "dedup")
+                    .Set("TenantId", tenantId)
+                    .Set("ActiveTestId", testId)
+                    .Set("SlotLeaseUntil", now.AddMinutes(15))
+                    .Set("UpdatedAt", now)
+                    .Set("ExpiresAt", now.AddDays(KeyLoopConstants.RetentionDays)),
+                new FindOneAndUpdateOptions<BsonDocument>
+                {
+                    IsUpsert = true,
+                    ReturnDocument = ReturnDocument.After,
+                },
+                ct);
+            return claimed is not null && string.Equals(claimed.AsNullableString("ActiveTestId"), testId, StringComparison.Ordinal);
+        }
+        catch (MongoWriteException mwx) when (mwx.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+        {
+            return false;
+        }
+        catch (MongoCommandException mcx) when (mcx.Code == 11000)
+        {
+            return false;
+        }
+    }
+
+    private async Task<string?> TryAcquireTenantQuotaSlotAsync(
+        string tenantId,
+        string testId,
+        string dedupDocId,
+        DateTime now,
+        CancellationToken ct)
+    {
+        var sfb = Builders<BsonDocument>.Filter;
+        for (var slotIndex = 0; slotIndex < KeyLoopConstants.MaxActiveRotationTestsPerTenant; slotIndex++)
+        {
+            var slotId = $"{tenantId}:slot:{slotIndex}";
+            try
+            {
+                var claimed = await RotationSlots.FindOneAndUpdateAsync(
+                    sfb.And(
+                        sfb.Eq("_id", slotId),
+                        sfb.Or(
+                            sfb.Exists("ActiveTestId", false),
+                            sfb.Eq("ActiveTestId", BsonNull.Value),
+                            sfb.Eq("ActiveTestId", string.Empty),
+                            sfb.Lte("SlotLeaseUntil", now))),
+                    Builders<BsonDocument>.Update
+                        .SetOnInsert("Kind", "slot")
+                        .SetOnInsert("SlotIndex", slotIndex)
+                        .Set("TenantId", tenantId)
+                        .Set("ActiveTestId", testId)
+                        .Set("DedupDocId", dedupDocId)
+                        .Set("SlotLeaseUntil", now.AddMinutes(15))
+                        .Set("UpdatedAt", now)
+                        .Set("ExpiresAt", now.AddDays(KeyLoopConstants.RetentionDays)),
+                    new FindOneAndUpdateOptions<BsonDocument>
+                    {
+                        IsUpsert = true,
+                        ReturnDocument = ReturnDocument.After,
+                    },
+                    ct);
+                if (claimed is not null && string.Equals(claimed.AsNullableString("ActiveTestId"), testId, StringComparison.Ordinal))
+                {
+                    return slotId;
+                }
+            }
+            catch (MongoWriteException mwx) when (mwx.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+            {
+                // 当前槽位被并发请求抢占，继续尝试下一编号槽位
+            }
+            catch (MongoCommandException mcx) when (mcx.Code == 11000)
+            {
+                // 当前槽位被并发请求抢占，继续尝试下一编号槽位
+            }
+        }
+        return null;
+    }
+
+    private async Task ReconcileStaleTenantReservationsAsync(string tenantId, DateTime now, CancellationToken ct)
+    {
+        var sfb = Builders<BsonDocument>.Filter;
+        var heldDocs = await RotationSlots.Find(
+                sfb.And(
+                    sfb.Eq("TenantId", tenantId),
+                    sfb.Exists("ActiveTestId", true),
+                    sfb.Nin("ActiveTestId", new BsonValue[] { BsonNull.Value, string.Empty })))
+            .Project(Builders<BsonDocument>.Projection.Include("_id").Include("ActiveTestId"))
+            .ToListAsync(ct);
+
+        if (heldDocs.Count == 0) return;
+
+        var referencedIds = heldDocs
+            .Select(d => d.AsNullableString("ActiveTestId"))
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Select(id => id!)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (referencedIds.Count == 0) return;
+
+        var rfb = Builders<BsonDocument>.Filter;
+        var stillActiveIds = (await RotationTests.Find(
+                    rfb.And(
+                        rfb.Eq("TenantId", tenantId),
+                        rfb.In("_id", referencedIds),
+                        rfb.In("Status", new[] { "queued", "running" }),
+                        rfb.Gt("ExpiresAt", now)))
+                .Project(Builders<BsonDocument>.Projection.Include("_id"))
+                .ToListAsync(ct))
+            .Select(d => d.GetStringOrEmpty("_id"))
+            .ToHashSet(StringComparer.Ordinal);
+
+        var staleTestIds = referencedIds.Where(id => !stillActiveIds.Contains(id)).ToList();
+        if (staleTestIds.Count > 0)
+        {
+            await ReleaseRotationReservationAsync(tenantId, staleTestIds);
+        }
+    }
+
+    private async Task RenewRotationReservationLeaseAsync(string tenantId, string testId, DateTime now)
+    {
+        var sfb = Builders<BsonDocument>.Filter;
+        await RotationSlots.UpdateManyAsync(
+            sfb.And(sfb.Eq("TenantId", tenantId), sfb.Eq("ActiveTestId", testId)),
+            Builders<BsonDocument>.Update
+                .Set("SlotLeaseUntil", now.AddMinutes(15))
+                .Set("UpdatedAt", now),
+            cancellationToken: CancellationToken.None);
+    }
+
+    private async Task ReleaseRotationReservationAsync(string tenantId, IReadOnlyCollection<string> testIds)
+    {
+        if (testIds.Count == 0) return;
+        var now = DateTime.UtcNow;
+        var sfb = Builders<BsonDocument>.Filter;
+        await RotationSlots.UpdateManyAsync(
+            sfb.And(sfb.Eq("TenantId", tenantId), sfb.In("ActiveTestId", testIds)),
+            Builders<BsonDocument>.Update
+                .Set("ActiveTestId", BsonNull.Value)
+                .Set("SlotLeaseUntil", now)
                 .Set("UpdatedAt", now),
             cancellationToken: CancellationToken.None);
     }

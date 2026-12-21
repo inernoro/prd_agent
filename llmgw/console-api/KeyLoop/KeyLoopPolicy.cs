@@ -324,7 +324,11 @@ public static class KeyLoopPolicy
         };
     }
 
-    public static string FormatCoverageSummary(string scope, int selectedCount, double? coveragePct)
+    public static string FormatCoverageSummary(
+        string scope,
+        int selectedCount,
+        double? coveragePct,
+        int? totalCandidateCount = null)
     {
         if (selectedCount <= 0) return "当前无启用型号";
         return scope switch
@@ -332,6 +336,10 @@ public static class KeyLoopPolicy
             "top" when coveragePct.HasValue => $"近 7 天调用量前 {selectedCount} 的型号，占调用的 {Math.Round(coveragePct.Value)}%",
             "top" => $"前 {selectedCount} 个启用型号（近 7 天暂无调用记录）",
             "models" => $"指定的 {selectedCount} 个型号",
+            _ when totalCandidateCount.HasValue && totalCandidateCount.Value > selectedCount && coveragePct.HasValue
+                => $"按调用量优先的前 {selectedCount} / {totalCandidateCount.Value} 个启用型号，占调用的 {Math.Round(coveragePct.Value)}%",
+            _ when totalCandidateCount.HasValue && totalCandidateCount.Value > selectedCount
+                => $"按优先级前 {selectedCount} / {totalCandidateCount.Value} 个启用型号",
             _ => $"全部 {selectedCount} 个启用型号",
         };
     }
@@ -999,6 +1007,56 @@ public static class KeyLoopPolicy
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// 根据 HTTP 状态码、传输故障阶段及脱敏快照判定证据初始归因，确保 HTTP 200 但正文含业务 error 或非 JSON 异常时不会误记为成功。
+    /// </summary>
+    public static UpstreamFailureClassification? EvaluateInitialEvidenceFailure(
+        int? httpStatus,
+        string? failureStage,
+        string operation,
+        RedactedSnapshotResult snapshot)
+    {
+        var forModelInvoke = operation.Contains(".invoke", StringComparison.OrdinalIgnoreCase)
+            || operation.Contains("generateContent", StringComparison.OrdinalIgnoreCase);
+
+        if (!httpStatus.HasValue || httpStatus.Value is < 200 or >= 300 || failureStage is not null)
+        {
+            return ClassifyUpstreamFailure(
+                httpStatus,
+                snapshot.UpstreamErrorCode,
+                snapshot.UpstreamErrorType,
+                snapshot.RedactedUpstreamReason,
+                failureStage,
+                forModelInvoke);
+        }
+
+        // HTTP 2xx 但响应快照中提取到明确业务 error（如 {"error":{"message":"Invalid key"}}）
+        var hasBusinessError = (snapshot.FieldStates.TryGetValue("error", out var errState) && errState is not ("missing" or "null"))
+            || !string.IsNullOrWhiteSpace(snapshot.UpstreamErrorCode)
+            || !string.IsNullOrWhiteSpace(snapshot.UpstreamErrorType);
+        if (hasBusinessError)
+        {
+            return ClassifyUpstreamFailure(
+                httpStatus,
+                snapshot.UpstreamErrorCode,
+                snapshot.UpstreamErrorType,
+                snapshot.RedactedUpstreamReason,
+                failureStage: null,
+                forModelInvoke);
+        }
+
+        // 非纯连通性探测的接口若返回 2xx HTML 或非 JSON 对象，直接归为响应结构异常
+        var expectsJsonObject = !operation.Contains(".reach", StringComparison.OrdinalIgnoreCase)
+            && !operation.Contains(".control", StringComparison.OrdinalIgnoreCase);
+        if (expectsJsonObject && (!snapshot.ParseSucceeded
+                || (snapshot.FieldStates.TryGetValue("$root", out var rootState) && rootState != "present:object")))
+        {
+            return ClassifyUpstreamFailure(httpStatus, null, null, null, "bad-shape", forModelInvoke);
+        }
+
+        return null;
     }
 
     private static bool? TryReadToBool(BsonDocument changes, string field)

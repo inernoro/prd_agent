@@ -143,7 +143,7 @@ test('A3 供应方密钥闭环、转接上游复用与请求记录 purpose 打�
           return Object.keys(globalThis.__a3TestRouter).filter((n) => n !== 'default').map((n) => `export const ${n}=globalThis.__a3TestRouter.${n};`).join('\n');
         }
         if (id.endsWith('/src/lib/auth.tsx')) {
-          return 'export function useAuth(){return {tenant:{id:"t1",role:globalThis.__a3TestState.role,teamIds:[]},user:{username:"owner"}}}';
+          return 'export function useAuth(){return {tenant:{id:"t1",role:globalThis.__a3TestState.role,teamIds:[]},user:{username:"owner"}}};export const useOptionalAuth=useAuth;';
         }
         if (id.endsWith('/src/components/ConfirmDialog.tsx')) {
           return 'export function useDialogs(){return {confirm:async()=>true,promptText:async()=>null}}';

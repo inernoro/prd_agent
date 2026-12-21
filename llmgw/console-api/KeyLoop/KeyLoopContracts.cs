@@ -10,6 +10,7 @@ public static class KeyLoopConstants
     public const string PurposeModelTest = "model-test";
 
     public const string RotationTestsCollection = "llmgw_key_rotation_tests";
+    public const string RotationSlotsCollection = "llmgw_key_rotation_slots";
     public const string UpstreamEvidenceCollection = "llmgw_upstream_call_evidence";
     public const string ModelTestsCollection = "llmgw_model_tests";
     public const string KeyAlertsCollection = "llmgw_key_loop_alerts";
