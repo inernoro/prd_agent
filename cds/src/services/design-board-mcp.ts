@@ -102,7 +102,7 @@ export const DESIGN_BOARD_MCP_TOOLS = [
           type: 'string',
           description: '推荐必填：本次对话或功能主题的稳定代号（如 perf-monitor）。相同 topicKey 自动归并到同一份草稿的新纸张，杜绝重复草稿',
         },
-        sheetTitle: { type: 'string', description: '可选：首张纸张（或复用草稿时新增纸张）的名称，如 "初稿探索"' },
+        sheetTitle: { type: 'string', description: '可选：首张页面名称，如 "单表基准"（留空默认 "纸张 1"，切勿加 "纸张 1 · " 前缀）' },
         group: { type: 'string', description: '可选：仅限填入项目中已存在的文件夹名称；未明确指定时请留空归入根目录' },
         tags: {
           type: 'array',
@@ -211,7 +211,7 @@ export const DESIGN_BOARD_MCP_TOOLS = [
       properties: {
         boardId: { type: 'string', description: '目标草稿编号，如 BRD-9F2A（同 draftId）' },
         draftId: { type: 'string', description: '目标草稿编号别名' },
-        title: { type: 'string', description: '新纸张名称，如 "第 2 张 · 速度标准改版" 或 "方向 B · 监控式满宽"' },
+        title: { type: 'string', description: '可选：新页面名称，如 "双栏分屏优化" 或 "满宽监控方案"（留空默认 "纸张 N"，切勿冠以 "纸张 2 · " 或 "第 2 张 · " 前缀）' },
         fromSheetId: { type: 'string', description: '可选：基于已有某张纸复制一份副本再微调' },
         defaultLayout: { type: 'string', enum: ['row', 'grid', 'freeform'] },
         activate: { type: 'boolean', description: '可选：创建后是否立即激活展示此纸张，默认 true' },
@@ -314,7 +314,7 @@ export const DESIGN_BOARD_MCP_TOOLS = [
           type: 'boolean',
           description: '可选：设为 true 时保留原纸张不变，直接新增一张新纸张承载这组画面',
         },
-        sheetTitle: { type: 'string', description: '可选：纸张标题' },
+        sheetTitle: { type: 'string', description: '可选：页面名称，如 "双栏分屏优化"（留空默认 "纸张 N"，切勿加 "纸张 N · " 前缀）' },
         title: { type: 'string', description: '可选：同步更新草稿总标题' },
         defaultLayout: {
           type: 'string',

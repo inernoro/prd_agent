@@ -5,7 +5,7 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { ChevronDown, ChevronLeft, Layers, Link2, Maximize, MoreHorizontal, PanelRightOpen, Upload, X } from 'lucide-react';
 import { AppShell, TopBar, Workspace } from '@/components/layout/AppShell';
 import { CdsGem } from '@/components/brand/CdsGem';
-import { MotionLink, rememberRouteFocus, useCardOrigin, useCardGroupOrigin, useSurfaceNavigate } from '@/components/layout/RouteMotion';
+import { MotionLink, RouteMotionCommit, rememberRouteFocus, useCardOrigin, useCardGroupOrigin, useSurfaceNavigate } from '@/components/layout/RouteMotion';
 import { cardSnapshot } from '@/components/layout/CardVisit';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
@@ -238,8 +238,6 @@ export function DesignWorkspacePage() {
   const workspace = source.data?.projectId === project ? source.data : undefined;
   const entry = workspace?.designs.find(row => row.id === draftId);
   const demo = publicDemo || entry?.readOnlyDemo === true;
-  designList.useRemember(!draftId && loadPath && projects.data && workspace
-    ? { path: loadPath, projects: projects.data, summary: workspace } : undefined);
   const offlineCapture = isIsolatedOfflineCapture();
   const boardsFallback = usePlanningRead<DesignBoardListResponse>(
     authorized && !demo && !draftId && !frameworkId && !params.has('brief') && workspace && workspace.boards === undefined
@@ -290,6 +288,11 @@ export function DesignWorkspacePage() {
     ...serverBoards,
     ...createdBoards.filter(item => item.projectId === project && !serverBoardIds.has(item.id)),
   ].filter((item, idx, arr) => arr.findIndex(other => other.id === item.id) === idx);
+  designList.useRemember(
+    libraryOnly && loadPath && projects.data && workspace
+      ? { path: loadPath, projects: projects.data, summary: { ...workspace, boards: rawBoards } }
+      : undefined,
+  );
   const summaryBoard = !draftId && boardId ? rawBoards.find(item => item.id === boardId) : undefined;
   const boardsLoaded = Boolean(workspace && (workspace.boards !== undefined || !boardsFallback.loading));
   const earlyBoardProject = project || (!publicDemo ? selector : '');
@@ -1200,6 +1203,150 @@ export function DesignWorkspacePage() {
   const readKey = permissions?.actorId && project + '/' + permissions.actorId;
   const [read, setRead] = useState<{ key: string; viewer: DesignViewerState }>();
   const viewer = read?.key === readKey && read ? read.viewer : workspace?.viewer ?? emptyDesignViewer;
+  const serverReading = Boolean(workspace?.viewer);
+  const boardReadStorageKey = project ? `cds.design.viewed-boards.${project}.${permissions?.actorId ?? 'anon'}` : '';
+  const [viewedBoardsState, setViewedBoardsState] = useState<{
+    key: string;
+    map: Record<string, { revision?: number; updatedAt: string }>;
+  }>(() => ({ key: '', map: {} }));
+  useEffect(() => {
+    if (!boardReadStorageKey || typeof window === 'undefined') return;
+    try {
+      const raw = window.localStorage.getItem(boardReadStorageKey);
+      const parsed = raw ? (JSON.parse(raw) as Record<string, { revision?: number; updatedAt: string }>) : {};
+      setViewedBoardsState({
+        key: boardReadStorageKey,
+        map: parsed && typeof parsed === 'object' ? parsed : {},
+      });
+    } catch {
+      setViewedBoardsState({ key: boardReadStorageKey, map: {} });
+    }
+  }, [boardReadStorageKey]);
+  const viewedBoards = viewedBoardsState.key === boardReadStorageKey ? viewedBoardsState.map : {};
+  useEffect(() => {
+    if (!boardReadStorageKey || draftId || !activeBoard || !activeBoardReady) return;
+    setViewedBoardsState(prev => {
+      const base = prev.key === boardReadStorageKey ? prev.map : {};
+      const existing = base[activeBoard.id];
+      if (
+        existing &&
+        existing.updatedAt === activeBoard.updatedAt &&
+        existing.revision === activeBoard.revision
+      ) {
+        return prev.key === boardReadStorageKey ? prev : { key: boardReadStorageKey, map: base };
+      }
+      const nextMap = {
+        ...base,
+        [activeBoard.id]: {
+          ...(activeBoard.revision !== undefined ? { revision: activeBoard.revision } : {}),
+          updatedAt: activeBoard.updatedAt,
+        },
+      };
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(boardReadStorageKey, JSON.stringify(nextMap));
+        } catch {
+          /* ignore quota errors */
+        }
+      }
+      return { key: boardReadStorageKey, map: nextMap };
+    });
+  }, [boardReadStorageKey, draftId, activeBoard, activeBoardReady]);
+  const markAllChangesRead = useCallback((scope?: { designIds: readonly string[]; boardIds: readonly string[] }) => {
+    const allowedBoards = scope ? new Set(scope.boardIds) : null;
+    if (boardReadStorageKey && (!allowedBoards || allowedBoards.size > 0)) {
+      const targetBoards = allowedBoards ? boards.filter(b => allowedBoards.has(b.id)) : boards;
+      if (targetBoards.length > 0) {
+        setViewedBoardsState(prev => {
+          const base = prev.key === boardReadStorageKey ? prev.map : {};
+          const nextMap = { ...base };
+          for (const b of targetBoards) {
+            nextMap[b.id] = {
+              ...(b.revision !== undefined ? { revision: b.revision } : {}),
+              updatedAt: b.updatedAt,
+            };
+          }
+          if (typeof window !== 'undefined') {
+            try {
+              window.localStorage.setItem(boardReadStorageKey, JSON.stringify(nextMap));
+            } catch {
+              /* ignore quota errors */
+            }
+          }
+          return { key: boardReadStorageKey, map: nextMap };
+        });
+      }
+    }
+    if (!readKey || !workspace) return;
+    const allowedDesigns = scope ? new Set(scope.designIds) : null;
+    if (allowedDesigns && allowedDesigns.size === 0) return;
+    const baseViewer = read?.key === readKey && read ? read.viewer : workspace.viewer ?? emptyDesignViewer;
+    const unreadEntries: Array<{ id: string; version: number; feedbackAt?: string; recordAt?: string }> = [];
+    const optimisticDesigns = { ...baseViewer.designs };
+    for (const item of workspace.designs) {
+      if (item.readOnlyDemo) continue;
+      if (allowedDesigns && !allowedDesigns.has(item.id)) continue;
+      const latestVer = latestDesign(item).version;
+      const fbAt = latestDesignFeedbackAt(item) || item.librarySummary?.latestFeedbackAt || undefined;
+      const recAt = latestDesignRecordAt(item) || undefined;
+      const old = optimisticDesigns[item.id];
+      if (
+        !old ||
+        old.version < latestVer ||
+        (fbAt && fbAt > (old.feedbackAt ?? '')) ||
+        (recAt && recAt > (old.recordAt ?? ''))
+      ) {
+        unreadEntries.push({ id: item.id, version: latestVer, feedbackAt: fbAt, recordAt: recAt });
+        optimisticDesigns[item.id] = {
+          version: Math.max(old?.version ?? 0, latestVer),
+          ...(fbAt ? { feedbackAt: fbAt } : old?.feedbackAt ? { feedbackAt: old.feedbackAt } : {}),
+          ...(recAt ? { recordAt: recAt } : old?.recordAt ? { recordAt: old.recordAt } : {}),
+        };
+      }
+    }
+    if (unreadEntries.length === 0) return;
+    setRead({
+      key: readKey,
+      viewer: { ...baseViewer, lastVisitAt: new Date().toISOString(), designs: optimisticDesigns },
+    });
+    if (serverReading && project) {
+      void (async () => {
+        for (const u of unreadEntries) {
+          try {
+            const res = await apiRequest<{ projectId: string; viewer: DesignViewerState }>(
+              designPath(project) + '/viewed',
+              {
+                method: 'POST',
+                body: {
+                  kind: 'design',
+                  designId: u.id,
+                  version: u.version,
+                  ...(u.feedbackAt ? { feedbackAt: u.feedbackAt } : {}),
+                  ...(u.recordAt ? { recordAt: u.recordAt } : {}),
+                },
+              },
+            );
+            if (res.projectId === project) {
+              setRead(cur => {
+                if (cur && cur.key === readKey) {
+                  return {
+                    key: readKey,
+                    viewer: {
+                      ...res.viewer,
+                      designs: { ...cur.viewer.designs, ...res.viewer.designs },
+                    },
+                  };
+                }
+                return { key: readKey, viewer: res.viewer };
+              });
+            }
+          } catch {
+            /* ignore transient network error */
+          }
+        }
+      })();
+    }
+  }, [boardReadStorageKey, boards, project, read, readKey, serverReading, workspace]);
   const viewedVersion = draftVisible ? version?.version : undefined;
   const viewedDesign = draftVisible ? entry?.id : undefined;
   const viewedFeedback = recordDelivery && draftVisible && entry
@@ -1208,7 +1355,6 @@ export function DesignWorkspacePage() {
   const viewedBrief = requirement?.designKey;
   const viewedBriefAt = requirement?.sharedAt;
   const viewingLibrary = !requirementKey && !draftId && !boardId && !activeBoard && !framework && !frameworkList && !waysLibrary;
-  const serverReading = Boolean(workspace?.viewer);
   useEffect(() => {
     if (!readKey) return;
     const mark = viewedDesign && viewedVersion ? { kind: 'design', designId: viewedDesign, version: viewedVersion,
@@ -1829,6 +1975,7 @@ export function DesignWorkspacePage() {
         data-testid="board-fullscreen-studio"
         aria-label={`设计草稿全屏工作台 ${activeBoard.title}`}
       >
+        <RouteMotionCommit />
         {(issue || notice) && <div className="db-studio-messages">{messages}</div>}
         <DesignBoardCanvas
           projectId={workspace?.projectId ?? effectiveBoardProject}
@@ -2059,7 +2206,7 @@ export function DesignWorkspacePage() {
       : waysLibrary ? <DesignWays workspace={workspace} way={params.get('way') ?? undefined}
         types={params.get('types') === '1'} canWrite={Boolean(permissions?.write)} onChange={fields => onChange(fields, true)} /> : <>
         <DesignLibrary workspace={workspace} boards={boards} kindFilter={kindFilter} query={query} onChange={changeLibrary} mode={mode}
-          viewer={viewer} frameworkList={frameworkList} onFramework={selectFramework} command={command}
+          viewer={viewer} viewedBoards={viewedBoards} onMarkAllChangesRead={markAllChangesRead} frameworkList={frameworkList} onFramework={selectFramework} command={command}
           onPatchBoard={patchBoardFromLibrary}
           onDeleteBoard={deleteBoardById}
           onOpenTutorial={() => onChange({ panel: 'tutorial' })}
