@@ -241,18 +241,19 @@ export function SiteNoticeInbox({
       setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
       // 与 pointerdown 同一套豁免：焦点在面板内 portal 出去的弹窗里时，这次 Esc 属于
       // 那个弹窗，不能顺手把底下的面板也关了、还把焦点抢回铃铛。
       if (!shouldDismissOnEscape({ target: event.target, activeElement: document.activeElement })) return;
+      event.preventDefault();
       setOpen(false);
       triggerRef.current?.focus();
     };
     document.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keydown', onKeyDown);
     };
   }, [open]);
 

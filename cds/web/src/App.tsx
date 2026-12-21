@@ -8,7 +8,7 @@ import { reportDashboardRenderError } from '@/lib/client-diagnostics';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
 // ConsoleLayout 故意走静态 import:外壳(侧栏/命令面板/全局徽章)进入口 chunk,
 // 首次进控制台立即渲染 chrome,只有页面内容走 lazy —— 这是"切页不卡"的另一半。
-import { ConsoleLayout, ConsoleAuthContext, OwnerConsoleRoute, canManageSystemSettings } from '@/components/layout/AppShell';
+import { ConsoleLayout, ConsoleAuthContext, ConsolePageBoundary, OwnerConsoleRoute, canManageSystemSettings } from '@/components/layout/AppShell';
 import { GlobalAgentAccess } from '@/components/GlobalAgentAccess';
 // 首页首屏与开场帷幕随入口一起就绪，避免先显示通用骨架再播放开场动画。
 // HomePage 内的 3D 叙事场景仍在首次滚动时按需加载。
@@ -21,11 +21,12 @@ function ProjectConsoleRoute({ area }: { area: ProjectArea }): JSX.Element {
   const { search } = useLocation();
   const params = new URLSearchParams(search);
   const owner = canManageSystemSettings(status);
-  if (area === 'improvements' && !params.has('project')
-    && (params.has('platform') || params.has('revision') || (owner && status?.improvementAccess))) return <ImprovementsPage />;
-  if (area === 'improvements' && owner && !status?.user?.id) return <ImprovementsPage />;
+  const platform = !params.has('project') && (params.has('platform') || params.has('revision') || (owner && status?.improvementAccess));
+  if (area === 'improvements' && (platform || (owner && !status?.user?.id))) {
+    return <ConsolePageBoundary><ImprovementsPage /></ConsolePageBoundary>;
+  }
   if ((area !== 'improvements' && owner) || !status?.user?.id) return <OwnerConsoleRoute />;
-  return <ProjectActivityPage key={status.user.id} area={area} />;
+  return <ConsolePageBoundary><ProjectActivityPage key={status.user.id} area={area} /></ConsolePageBoundary>;
 }
 
 const AgentRequestsPage = lazy(() => import('@/pages/AgentRequestsPage').then((m) => ({ default: m.AgentRequestsPage })));

@@ -35,7 +35,7 @@ description: "指向性设计草稿绘制技能（主命令 /cds-demo，好记�
    - **一个对话或同一个功能主题只能使用一份草稿（`BRD-*`）**！创建时必须传入稳定的 `--topic <主题代号>`（或 MCP `topicKey`），开工前先用 `cds_draft_list` / `cdscli design draft list --summary` 核对是否已有同主题草稿；
    - **一张纸就是一个草稿画布**：草稿内支持多张「纸张」（上限 24 张纸 × 每张 40 帧），已彻底去掉旧「版本」机制；
    - **同轮局部微调**：复用原 `code` 原地覆盖当前纸张上的该画框，或用 `delete-frame` 删掉多余画框；
-   - **新一轮改版或新探索方向**：必须调用 MCP `cds_draft_sheet_create`（或 CLI `cdscli design draft sheet-create <BRD-ID> --title "第 2 张 · ..."`）**在同一份草稿内新增一张纸张**，**严禁新建第二份 `BRD-*` 草稿，也严禁把新旧两轮画面混堆在同一张纸上**！若历史误建了两份草稿，用 `cds_draft_merge` / `cdscli design draft merge <主草稿> --from <重复草稿> --delete-source` 一键无损并入为新纸张。
+   - **新一轮改版或新探索方向**：必须调用 MCP `cds_draft_sheet_create`（或 CLI `cdscli design draft sheet-create <BRD-ID> --title "双栏分屏方案"`）**在同一份草稿内新增一张纸张**，**严禁新建第二份 `BRD-*` 草稿，也严禁把新旧两轮画面混堆在同一张纸上**！注意：`纸张 1`、`纸张 2` 只是未命名时的系统默认名，起名时直接写业务方案名（如 `"双栏分屏"`、`"极简监控版"`），**严禁写成 `"纸张 2 · 双栏分屏"` 或 `"第 2 张 · 双栏分屏"`**。若历史误建了两份草稿，用 `cds_draft_merge` / `cdscli design draft merge <主草稿> --from <重复草稿> --delete-source` 一键无损并入为新纸张。
 3. **显式规定顺序与标准画幅比例（横平竖直适屏铺满）**：
    - 每张画框必须用 `--order 1, 2, 3...`（或 `01-`、`02-` 数字前缀代号）明确阅读次序；
    - 桌面端统一采用 `16:10` / `16:9`（推荐 `1280x800` 或 `1440x900`），移动端统一采用 **`9:16`**（推荐 `390x844` 或 `375x812`）；同张纸含桌面与移动屏时，将移动 `9:16` 画框排在桌面主流程之后成组编号。
@@ -66,7 +66,7 @@ description: "指向性设计草稿绘制技能（主命令 /cds-demo，好记�
    ```
 3. **第 2 轮迭代（在同一份草稿里新增第 2 张纸，绝不新建第二份草稿）**：
    ```bash
-   python3 .claude/skills/cds/cli/cdscli.py design draft sheet-create <BRD-ID> --project <项目 ID> --title "第 2 张 · 优化方案" --html /tmp/01-v2.html --html /tmp/02-v2.html
+   python3 .claude/skills/cds/cli/cdscli.py design draft sheet-create <BRD-ID> --project <项目 ID> --title "双栏分屏优化" --html /tmp/01-v2.html --html /tmp/02-v2.html
    ```
 
 ## 交付给用户的固定三行
