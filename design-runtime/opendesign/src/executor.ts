@@ -686,7 +686,8 @@ export class DesignTaskExecutor {
           daemon.freeze();
           try {
             verifyCodeFilmInput(dataDir, workspaceDir, inputs);
-            return this.options.filmProjects.capture(sessionId, model.userId, filmInputHash, workspaceDir);
+            return this.options.filmProjects.capture(sessionId, model.userId, filmInputHash, workspaceDir,
+              task.browserFilm?.trial ? 2 : task.browserFilm?.scenes);
           } finally {
             daemon.thaw();
           }

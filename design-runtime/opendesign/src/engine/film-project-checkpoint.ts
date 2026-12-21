@@ -24,7 +24,18 @@ const EXTENSIONS = new Set(['.md', '.txt', '.json', '.html', '.css', '.js', '.mj
 const OMIT_DIRECTORIES = new Set(['node_modules', 'venv', '__pycache__', 'cache']);
 
 type CheckpointFile = { path: string; sha: string; bytes: string };
-type ProjectCheckpoint = { owner: string; inputHash: string; project: string; files: CheckpointFile[] };
+type ProjectCheckpoint = { owner: string; inputHash: string; project: string; files: CheckpointFile[]; plannedScenes?: number };
+
+// The agent writes browser-film.json last. Until then use only the count supplied by
+// MAP, never filenames, to protect completed pairs. This is NOT a delivery manifest.
+function checkpointScenes(checkpoint: ProjectCheckpoint): number[] | undefined {
+  const manifest = checkpoint.files.find(file => file.path === 'browser-film.json');
+  if (manifest) return parseBrowserFilmSceneIndexes(decode(manifest).toString('utf8'));
+  const n = checkpoint.plannedScenes;
+  if (n !== undefined && Number.isInteger(n) && (n === 2 || (n >= 4 && n <= 40)))
+    return Array.from({ length: n }, (_, offset) => offset + 1);
+  return undefined;
+}
 
 export function filmProjectInputHash(instruction: string, inputs: ReadonlyArray<{path: string; sha256: string}>): string {
   return sha256(JSON.stringify([instruction, inputs.map(input => [input.path, input.sha256])]));
@@ -80,8 +91,7 @@ function auditAssets(checkpoint: ProjectCheckpoint): SceneAudit {
 }
 
 function auditPrograms(checkpoint: ProjectCheckpoint, saved: CheckpointFile[]): SceneAudit {
-  const manifest = checkpoint.files.find(file => file.path === 'browser-film.json');
-  const indexes = manifest ? parseBrowserFilmSceneIndexes(decode(manifest).toString('utf8')) : undefined;
+  const indexes = checkpointScenes(checkpoint);
   if (!indexes) return { completed: saved, rejected: [] };
   const finishedPaths = new Set(saved.map(file => file.path));
   const rejected: SceneAudit['rejected'] = [];
@@ -130,8 +140,7 @@ function summarize(checkpoint: ProjectCheckpoint, saved = completedAssets(checkp
 }
 
 function savedFilmProgress(checkpoint: ProjectCheckpoint, confirmed?: Set<string>) {
-  const manifest = checkpoint.files.find(file => file.path === 'browser-film.json');
-  const indexes = manifest ? parseBrowserFilmSceneIndexes(decode(manifest).toString('utf8')) : undefined;
+  const indexes = checkpointScenes(checkpoint);
   if (!indexes?.length) return;
   // Only show what restore() will actually protect, including gaps in the middle.
   const completed = confirmed ? checkpoint.files.filter(file => confirmed.has(file.path)) : completedAssets(checkpoint);
@@ -191,7 +200,7 @@ export class FilmProjectCheckpointStore {
     }
   }
 
-  capture(runId: string, owner: string, inputHash: string, workspace: string): boolean {
+  capture(runId: string, owner: string, inputHash: string, workspace: string, plannedScenes?: number): boolean {
     const output = this.file(runId);
     if (!output) return false;
     const projects = fs.readdirSync(workspace, { withFileTypes: true }).filter(entry => entry.isDirectory()
@@ -227,10 +236,11 @@ export class FilmProjectCheckpointStore {
     };
     walk(root, '', 1);
     if (!files.some(file => file.path === 'TREATMENT.md') || !files.some(file => isNarration(file.path) || isSceneVideo(file.path))) return false;
-    const checkpoint: ProjectCheckpoint = { owner, inputHash, project, files };
+    const metadata = { owner, inputHash, project, plannedScenes };
+    const checkpoint: ProjectCheckpoint = { ...metadata, files };
     // Keep the original JSON wire format, without building a second full Base64 string
     // and a third full UTF-8 buffer. Only the already encoded Base64 bypasses JSON escaping.
-    const parts = [JSON.stringify({ owner, inputHash, project }).slice(0, -1), ',"files":['];
+    const parts = [JSON.stringify(metadata).slice(0, -1), ',"files":['];
     for (const [i, file] of files.entries()) {
       if (i > 0) parts.push(',');
       parts.push(JSON.stringify({ path: file.path, sha: file.sha }).slice(0, -1), ',"bytes":"', file.bytes, '"}');

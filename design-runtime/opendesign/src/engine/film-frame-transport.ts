@@ -12,7 +12,7 @@ export async function createFrameTransport(fps: number) {
   let encoder: VideoEncoder | undefined;
   let packet: EncodedVideoChunk | undefined;
   const take = () => { const current = packet; packet = undefined; return current; };
-  return async (canvas: HTMLCanvasElement, index: number) => {
+  return async (canvas: HTMLCanvasElement, index: number, independent = false) => {
     const timestamp = Math.round(index * 1_000_000 / fps);
     const frame = new VideoFrame(canvas, { timestamp });
     try {
@@ -27,7 +27,7 @@ export async function createFrameTransport(fps: number) {
         }
         packet = undefined;
         try {
-          encoder.encode(frame, { keyFrame: index === 0 || attempt > 0 });
+          encoder.encode(frame, { keyFrame: independent || index === 0 || attempt > 0 });
           await encoder.flush();
         } catch (error) {
           if (attempt > 0) throw error;
@@ -35,7 +35,8 @@ export async function createFrameTransport(fps: number) {
           continue;
         }
         const chunk = take();
-        if (chunk?.timestamp === timestamp && chunk.byteLength > 0) {
+        const needsKey = independent || index === 0 || attempt > 0;
+        if (chunk?.timestamp === timestamp && chunk.byteLength > 0 && (!needsKey || chunk.type === 'key')) {
           const bytes = new Uint8Array(chunk.byteLength);
           chunk.copyTo(bytes);
           // FileReader avoids an argument for every byte, even on a large opening frame.
