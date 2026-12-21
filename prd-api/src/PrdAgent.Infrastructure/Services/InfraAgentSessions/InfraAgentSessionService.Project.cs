@@ -235,7 +235,8 @@ public partial class InfraAgentSessionService
         => !string.IsNullOrEmpty(revisionBase) && s.ProjectCommit == revisionBase && s.ProjectApprovedPages is [var page]
             && IsApplicationPage(page.Path) && ProjectPagePath([page.Path]) == s.ProjectPreviewPath
             && changed.All(path => IsReviewableProjectFile(path) && (page.Path.StartsWith("public/", StringComparison.Ordinal)
-                ? path.StartsWith("public/", StringComparison.Ordinal) && Path.GetExtension(path) is ".js" or ".css"
+                ? (path.StartsWith("public/", StringComparison.Ordinal) && Path.GetExtension(path) is ".js" or ".css")
+                    || (path.StartsWith("tests/", StringComparison.Ordinal) && path.EndsWith(".test.js", StringComparison.Ordinal))
                 : path.StartsWith("prd-admin/src/", StringComparison.Ordinal)
                     && Path.GetExtension(path) is ".tsx" or ".ts" or ".jsx" or ".js" or ".css" or ".vue"));
 
@@ -272,7 +273,10 @@ public partial class InfraAgentSessionService
     public async Task<ProjectDraftView?> ProjectDraftAsync(string userId, string id, ProjectApproval? approval, CancellationToken ct)
     {
         var s = await FindOwnedSessionAsync(userId, id, ct);
-        if (s is null || s.ClientApp != "map-cloud-app" || s.IsArchived || s.CdsSessionId == null) return null;
+        if (s is null)
+            throw new InfraAgentSessionException(InfraAgentSessionErrorCodes.SessionNotFound,
+                "找不到这条对话，请从自己的项目列表重新打开。", StatusCodes.Status404NotFound);
+        if (s.ClientApp != "map-cloud-app" || s.IsArchived || s.CdsSessionId == null) return null;
         var binding = BindingFor(s, await GetActiveConnectionAsync(s, ct), s.CdsSessionId);
         if (binding == null) return null;
         var failedRead = approval == null && CanReadFailedProject(s);

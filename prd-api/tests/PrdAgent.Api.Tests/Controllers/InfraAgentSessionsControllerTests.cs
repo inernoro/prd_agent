@@ -237,6 +237,22 @@ public class InfraAgentSessionsControllerTests
         service.VerifyNoOtherCalls();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MissingOwnedSessionDoesNotReportSuccessfulDraftOrApproval(bool approve)
+    {
+        var service = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        var request = approve ? new ProjectApproval("revision") : null;
+        service.Setup(x => x.ProjectDraftAsync("reader", "other", request, CancellationToken.None))
+            .ThrowsAsync(new InfraAgentSessionException(InfraAgentSessionErrorCodes.SessionNotFound, "会话不存在", 404));
+        var controller = BuildController(service.Object, "reader");
+        var response = request == null
+            ? await controller.GetProjectDraft("other", CancellationToken.None)
+            : await controller.ApproveProjectDraft("other", request, CancellationToken.None);
+        response.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(404);
+    }
+
     [Fact]
     public async Task ReadingDraftDoesNotAuthorizeSubmissionAndStaleApprovalIsRejected()
     {

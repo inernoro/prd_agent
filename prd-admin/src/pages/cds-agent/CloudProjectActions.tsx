@@ -39,6 +39,7 @@ export function CloudProjectActions({ connections, profile: fallback, projectPro
   const [error, setError] = useState('');
   const [archived, setArchived] = useState<InfraAgentSessionView[]>([]);
   const [connectionId, setConnectionId] = useState('');
+  const [lookup, refreshLookup] = useState(0);
   const [project, setProject] = useState<{ id: string; repo: string; available: boolean }>();
   const [branch, setBranch] = useState('');
   const selected = projects.find(item => item.id === connectionId);
@@ -47,8 +48,10 @@ export function CloudProjectActions({ connections, profile: fallback, projectPro
   const repo = project?.id === connectionId ? project.repo : '';
   const source = projectSource(repo, branch);
   const unavailable = connectionError || (!projects.length ? '还没有已授权的 CDS 项目。请在基础设施服务中连接项目。'
-    : selected?.workspaceOnly ? '此连接仅授权了设计工作区，可以在 CDS 查看设计与预览。'
-    : project && !project.available ? '此项目暂无可用的编程服务，仍可在 CDS 查看设计与预览。'
+    : !selected ? ''
+    : selected.workspaceOnly ? '此连接仅授权了设计工作区，可以在 CDS 查看设计与预览。'
+    : !repo ? ''
+    : !project?.available ? '已找到仓库，项目编程环境暂未就绪。稍后可重新检查。'
     : (!pinned && !ready) || !profile ? '项目的编程模型暂不可用，请管理员检查模型授权。' : '');
 
   useEffect(() => {
@@ -71,16 +74,17 @@ export function CloudProjectActions({ connections, profile: fallback, projectPro
       setProject({ id: connectionId, repo: gitRepository, available });
       setBranch(gitRef ?? '');
     }).catch(() => {
-      if (!cancelled) setError('未能读取仓库，请检查 CDS 授权后重试。');
+      if (!cancelled) setError('暂时无法读取项目仓库，请重试。如果多次失败，请联系管理员检查项目连接。');
     });
     return () => { cancelled = true; };
-  }, [connectionId, panel, selected]);
+  }, [connectionId, panel, selected, lookup]);
 
   function chooseProject(id: string) {
     setError('');
     setBranch('');
     setProject(undefined);
     setConnectionId(id);
+    refreshLookup(attempt => attempt + 1);
   }
 
   async function openArchive() {
@@ -121,7 +125,8 @@ export function CloudProjectActions({ connections, profile: fallback, projectPro
     }
   }
 
-  const field = 'mt-1 block h-9 w-full rounded-md border border-token-subtle bg-token-nested px-2 text-sm text-token-primary';
+  const field = 'prd-field mt-1 block h-10 w-full rounded-xl px-3 text-sm text-token-primary';
+  const canRetry = selected && !selected.workspaceOnly && !connectionError && ((!repo && error) || project?.available === false);
   return <>
     <div className="mb-2 flex flex-wrap gap-2">
       <Button size="sm" disabled={busy} onClick={() => {
@@ -138,7 +143,7 @@ export function CloudProjectActions({ connections, profile: fallback, projectPro
           <label className="block">CDS 项目<select className={field} value={connectionId} disabled={pending}
             onChange={event => chooseProject(event.target.value)}>
             <option value="">选择已授权的项目</option>
-            {projects.map(item => <option key={item.id} value={item.id}>{item.codeProjectId ?? item.projectId} · {item.partnerName}</option>)}
+            {projects.map(item => <option key={item.id} value={item.id}>{item.partnerName} · {item.codeProjectId ?? item.projectId}</option>)}
           </select></label>
           {repo ? <p className="break-words">项目仓库 · {repo}</p> : selected && !selected.workspaceOnly && !error &&
             <div role="status" className="flex items-center gap-2"><MapSpinner size={16} />正在读取项目仓库</div>}
@@ -161,6 +166,10 @@ export function CloudProjectActions({ connections, profile: fallback, projectPro
           </div>)}
         {panel === 'archive' && !pending && !archived.length && !error && <p>还没有归档对话</p>}
         {error && <p role="alert">{error}</p>}
+        {panel === 'create' && canRetry &&
+          <Button variant="ghost" size="sm" disabled={pending} onClick={() => chooseProject(connectionId)}>
+            {repo ? '重新检查编程环境' : '重新读取仓库'}
+          </Button>}
       </div>}
       actions={<>
         <Button disabled={pending} onClick={() => setPanel(undefined)}>{panel === 'create' ? '取消' : '关闭'}</Button>

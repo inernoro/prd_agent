@@ -324,6 +324,20 @@ public class InfraAgentSessionServiceRuntimeAdapterTests
         status.NextActions.ShouldContain("查看 usage/done content.sdkResult 中的官方 SDK subtype/session 信息");
     }
 
+    [Theory]
+    [InlineData("""{"sdkResult":{"subtype":"error_max_turns"}}""", "project_turn_limit")]
+    [InlineData("""{"sdkResult":{"subtype":"error_during_execution"}}""", "project_execution_failed")]
+    [InlineData("""{"sdkResult":null}""", "project_execution_failed")]
+    [InlineData("[]", "project_execution_failed")]
+    public void ProjectDraft_ShouldExplainTurnLimitOnlyWithStructuredEvidence(string content, string expected)
+    {
+        var status = InfraAgentSessionService.BuildRuntimeErrorStatus(
+            "claude_agent_sdk_result_error", "private error_max_turns", content, isProjectDraft: true);
+
+        status.SessionError.ShouldBe(expected);
+        status.Retryable.ShouldBe(expected != "project_turn_limit");
+    }
+
     [Fact]
     public void BuildRuntimeErrorStatus_ShouldClassifyMaxTurnsAsTerminalSdkTurnLimit()
     {

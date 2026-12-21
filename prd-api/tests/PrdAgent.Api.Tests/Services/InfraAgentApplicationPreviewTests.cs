@@ -62,6 +62,9 @@ public class InfraAgentApplicationPreviewTests
             "public/nested/lesson.html", "public/a.html?url", "public//a.html", "public/.a.html" })
             Assert.Null(Service.ProjectPagePath([other]));
         Assert.True(Service.CanReuseApplicationPage(session, Commit, ["public/app.js", "public/ui/style.css"]));
+        Assert.True(Service.CanReuseApplicationPage(session, Commit, ["public/cases.js", "tests/lesson.test.js"]));
+        Assert.False(Service.CanReuseApplicationPage(session, Commit, ["public/cases.js", "tests/other.html"]));
+        Assert.False(Service.CanReuseApplicationPage(session, Commit, ["public/cases.js", "tests/../lesson.test.js"]));
         Assert.False(Service.CanReuseApplicationPage(session, new string('b', 40), ["public/app.js"]));
         foreach (var other in new[] { "public/new.html", "public/../bad.js", "public/code.ts", "prd-admin/src/app.js", "tests/test.js" })
             Assert.False(Service.CanReuseApplicationPage(session, Commit, [other]));

@@ -44,6 +44,8 @@ const turnErrors = new Map([
   ['project_turn_not_authorized', '本轮修改未获授权。请核对项目连接，在原对话中重新发送。'],
   ['gateway_runtime_grant_exhausted', '本轮授权次数已用完。请核对草稿后发送新要求，获取新一轮授权。'],
   ['project_execution_failed', '项目修改中断。请核对草稿后再发送新的修改要求。'],
+  ['project_turn_limit', '本轮修改已用完执行步数，已有改动保留在草稿中。请先查看改动，再在这里发送剩余要求。'],
+  ['claude_agent_sdk_result_error', '本轮修改中断。请先核对已保留的草稿，再发送剩余要求。'],
   ['codex_turn_failed', '所选编程工具未完成本轮修改。请核对草稿，切换工具或稍后重新发送。'],
   ['codex_workspace_unavailable', '工作区还没准备好。请稍后刷新，仍无法连接时请联系管理员。'],
   ['codex_timeout', '本轮修改超时。请先核对草稿，再发送剩余的修改要求。'],

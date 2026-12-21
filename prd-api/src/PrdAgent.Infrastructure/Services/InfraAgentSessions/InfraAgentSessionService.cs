@@ -4091,7 +4091,8 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
                 var errorStatus = BuildRuntimeErrorStatus(
                     GetString(payload, "code"),
                     errorMessage,
-                    ExtractRuntimeErrorContentJson(payload));
+                    ExtractRuntimeErrorContentJson(payload),
+                    isProjectDraft: InfraConnectionService.ProjectScope.IsProject(session.ConnectionId));
                 var applied = await ApplyCdsFailedTurnProjectionAsync(
                     session.Id,
                     cdsSourceSessionId,
@@ -4468,7 +4469,8 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
                     return true;
                 case InfraAgentRuntimeEventType.Error:
                     var errorMessage = ev.Message ?? ev.ErrorCode ?? "unknown";
-                    var errorStatus = BuildRuntimeErrorStatus(ev.ErrorCode, errorMessage, ev.Content);
+                    var errorStatus = BuildRuntimeErrorStatus(ev.ErrorCode, errorMessage, ev.Content,
+                        isProjectDraft: InfraConnectionService.ProjectScope.IsProject(session.ConnectionId));
                     await AppendRawEventAsync(session.Id, seq, InfraAgentEventTypes.Error, JsonSerializer.Serialize(new
                     {
                         code = ev.ErrorCode,
@@ -4548,7 +4550,8 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
     public static InfraAgentRuntimeErrorStatus BuildRuntimeErrorStatus(
         string? errorCode,
         string errorMessage,
-        string? contentJson)
+        string? contentJson,
+        bool isProjectDraft = false)
     {
         var code = (errorCode ?? string.Empty).Trim();
         var actions = ExtractRuntimeErrorNextActions(contentJson);
@@ -4618,6 +4621,14 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
                 break;
         }
 
+        // 原因取自本轮结构化结果。保留事件诊断，避免将笼统的网关提示带到项目页。
+        if (isProjectDraft && code == "claude_agent_sdk_result_error")
+        {
+            return new InfraAgentRuntimeErrorStatus(
+                retryable ? "project_execution_failed" : "project_turn_limit",
+                retryable, recoveryKind, actions);
+        }
+
         var suffix = string.IsNullOrWhiteSpace(code) ? string.Empty : $"({code})";
         return new InfraAgentRuntimeErrorStatus(
             $"Claude SDK sidecar 执行失败{suffix}：{errorMessage}",
@@ -4636,7 +4647,8 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
         try
         {
             using var doc = JsonDocument.Parse(contentJson);
-            if (!doc.RootElement.TryGetProperty("nextActions", out var nextActions)
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("nextActions", out var nextActions)
                 || nextActions.ValueKind != JsonValueKind.Array)
             {
                 return new List<string>();
@@ -4679,7 +4691,9 @@ public partial class InfraAgentSessionService : IInfraAgentSessionService
         try
         {
             using var doc = JsonDocument.Parse(contentJson);
-            if (!doc.RootElement.TryGetProperty("sdkResult", out var sdkResult)
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("sdkResult", out var sdkResult)
+                || sdkResult.ValueKind != JsonValueKind.Object
                 || !sdkResult.TryGetProperty("subtype", out var subtype)
                 || subtype.ValueKind != JsonValueKind.String)
             {

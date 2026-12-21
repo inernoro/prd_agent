@@ -129,6 +129,8 @@ it.each([
   ['project_delivery_rejected', '未能送达本轮消息'],
   ['project_turn_not_authorized', '本轮修改未获授权'],
   ['gateway_runtime_grant_exhausted', '授权次数已用完'],
+  ['project_turn_limit', '本轮修改已用完执行步数'],
+  ['claude_agent_sdk_result_error', '核对已保留的草稿'],
   ['codex_turn_failed', '编程工具'],
   ['project_execution_failed', '项目修改中断'],
   ['unrecognized_project_upstream_unauthorized', '原因尚未确认'],
