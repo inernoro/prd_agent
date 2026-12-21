@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.32"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.33"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -6087,7 +6087,7 @@ def _infer_board_frame_dimensions(
 
 
 def _active_draft_file() -> Path:
-    return Path(".cds") / "active-draft.json"
+    return Path(_workspace_root()) / ".cds" / "active-draft.json"
 
 
 def _read_active_draft_id(project_id: str) -> str | None:
@@ -6125,8 +6125,10 @@ def _save_active_draft_id(project_id: str, board_id: str, topic_key: str | None 
     }
     existing["projects"] = projects_map
     try:
+        root_dir = _workspace_root()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(existing, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        _exclude_local_path(root_dir, ".cds/")
     except OSError:
         pass
 
@@ -6217,6 +6219,31 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         return parsed if isinstance(parsed, dict) else {"result": parsed}
 
     sub_action = args.board_action
+    if sub_action == "sheet":
+        sub_action = f"sheet-{args.sheet_action}"
+
+    def compact_board_payload(res_obj: dict[str, Any], *, keep_active_html: bool = False) -> dict[str, Any]:
+        if getattr(args, "full", False) or getattr(args, "all_sheets", False):
+            return res_obj
+        board_obj = res_obj.get("board")
+        if not isinstance(board_obj, dict):
+            return res_obj
+        slim_board = dict(board_obj)
+        slim_board.pop("sheets", None)
+        if not keep_active_html and isinstance(slim_board.get("frames"), list):
+            slim_frames = []
+            for f in slim_board["frames"]:
+                if isinstance(f, dict) and "html" in f:
+                    fc = dict(f)
+                    raw_html = fc.pop("html", "")
+                    fc["htmlLength"] = len(raw_html) if isinstance(raw_html, str) else 0
+                    slim_frames.append(fc)
+                else:
+                    slim_frames.append(f)
+            slim_board["frames"] = slim_frames
+        out = dict(res_obj)
+        out["board"] = slim_board
+        return out
     if sub_action == "frameworks":
         res = board_mcp_call("cds_framework_list")
         if _HUMAN:
@@ -6312,7 +6339,7 @@ def cmd_design_board(args: argparse.Namespace) -> None:
             q_params["sheet"] = args.sheet.strip()
         qs = ("?" + urllib.parse.urlencode(q_params)) if q_params else ""
         res = board_request("GET", f"/{board_id}{qs}")
-        ok(res)
+        ok(compact_board_payload(res, keep_active_html=True))
 
     if sub_action in ("sheets", "sheet-list"):
         board_id = resolve_board_id(args.id)
@@ -6353,7 +6380,7 @@ def cmd_design_board(args: argparse.Namespace) -> None:
                     "html": content,
                 })
             payload["frames"] = frames
-        ok(board_request("POST", f"/{board_id}/sheets", payload))
+        ok(compact_board_payload(board_request("POST", f"/{board_id}/sheets", payload)))
 
     if sub_action == "sheet-update":
         board_id = resolve_board_id(args.id)
@@ -6368,7 +6395,7 @@ def cmd_design_board(args: argparse.Namespace) -> None:
             **({"arrangeLayout": True} if getattr(args, "arrange", False) else {}),
             **({"expectedRevision": args.expected_revision} if getattr(args, "expected_revision", None) is not None else {}),
         }
-        ok(board_request("PUT", f"/{board_id}/sheets/{sheet_sel}", payload))
+        ok(compact_board_payload(board_request("PUT", f"/{board_id}/sheets/{sheet_sel}", payload)))
 
     if sub_action == "sheet-delete":
         board_id = resolve_board_id(args.id)
@@ -6378,7 +6405,7 @@ def cmd_design_board(args: argparse.Namespace) -> None:
             "requestId": req_id,
             **({"expectedRevision": args.expected_revision} if getattr(args, "expected_revision", None) is not None else {}),
         }
-        ok(board_request("DELETE", f"/{board_id}/sheets/{sheet_sel}", payload))
+        ok(compact_board_payload(board_request("DELETE", f"/{board_id}/sheets/{sheet_sel}", payload)))
 
     if sub_action == "update":
         board_id = resolve_board_id(args.id)
@@ -6393,7 +6420,7 @@ def cmd_design_board(args: argparse.Namespace) -> None:
             **({"defaultLayout": args.layout} if getattr(args, "layout", None) else {}),
             **({"expectedRevision": args.expected_revision} if getattr(args, "expected_revision", None) is not None else {}),
         }
-        ok(board_request("PUT", f"/{board_id}", payload))
+        ok(compact_board_payload(board_request("PUT", f"/{board_id}", payload)))
 
     if sub_action == "merge":
         board_id = resolve_board_id(args.id)
@@ -6405,7 +6432,7 @@ def cmd_design_board(args: argparse.Namespace) -> None:
             "deleteSource": bool(getattr(args, "delete_source", False)),
             "activate": not getattr(args, "no_activate", False),
         }
-        ok(board_request("POST", f"/{board_id}/merge", payload))
+        ok(compact_board_payload(board_request("POST", f"/{board_id}/merge", payload)))
 
     if sub_action == "versions":
         board_id = resolve_board_id(args.id)
@@ -6496,7 +6523,12 @@ def cmd_design_board(args: argparse.Namespace) -> None:
             for idx, item_path in enumerate(args.html):
                 fname, content = read_text_file(item_path)
                 stem = re.sub(r"\.(?:dc\.)?html?$", "", fname, flags=re.I)
-                code = f"{idx + 1:02d}"
+                cleaned_stem = re.sub(r"[^A-Za-z0-9_-]", "-", stem).strip("-")
+                code = (
+                    cleaned_stem[:32]
+                    if cleaned_stem and re.match(r"^[A-Za-z0-9]", cleaned_stem)
+                    else f"{idx + 1:02d}"
+                )
                 fw, fh = _infer_board_frame_dimensions(fname, content, args.width, args.height)
                 frames.append({
                     "code": code,
@@ -6513,7 +6545,7 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         created_board = created_res.get("board") if isinstance(created_res.get("board"), dict) else {}
         if created_board.get("id"):
             _save_active_draft_id(project, str(created_board["id"]), getattr(args, "topic", None))
-        ok(created_res)
+        ok(compact_board_payload(created_res))
 
     if sub_action == "put-frame":
         board_id = resolve_board_id(args.id)
@@ -6565,7 +6597,7 @@ def cmd_design_board(args: argparse.Namespace) -> None:
             payload["tagVersion"] = args.tag_version
         if getattr(args, "version_note", None):
             payload["versionNote"] = args.version_note
-        ok(board_request("POST", f"/{board_id}/frames", payload))
+        ok(compact_board_payload(board_request("POST", f"/{board_id}/frames", payload)))
 
     if sub_action == "replace-frames":
         board_id = resolve_board_id(args.id)
@@ -6598,7 +6630,7 @@ def cmd_design_board(args: argparse.Namespace) -> None:
             **({"tagVersion": args.tag_version} if getattr(args, "tag_version", None) else {}),
             **({"versionNote": args.version_note} if getattr(args, "version_note", None) else {}),
         }
-        ok(board_request("PUT", f"/{board_id}/frames", payload))
+        ok(compact_board_payload(board_request("PUT", f"/{board_id}/frames", payload)))
 
     if sub_action == "delete-frame":
         board_id = resolve_board_id(args.id)
@@ -6611,7 +6643,7 @@ def cmd_design_board(args: argparse.Namespace) -> None:
             **({"expectedRevision": args.expected_revision} if getattr(args, "expected_revision", None) is not None else {}),
             **({"tagVersion": args.tag_version} if getattr(args, "tag_version", None) else {}),
         }
-        ok(board_request("DELETE", f"/{board_id}/frames/{frame_sel}", payload))
+        ok(compact_board_payload(board_request("DELETE", f"/{board_id}/frames/{frame_sel}", payload)))
 
     if sub_action == "put-note":
         board_id = resolve_board_id(args.id)
@@ -6638,7 +6670,7 @@ def cmd_design_board(args: argparse.Namespace) -> None:
                 "toFrameCode": args.to_frame.strip(),
                 **({"label": args.edge_label.strip()} if getattr(args, "edge_label", None) else {}),
             }
-        ok(board_request("POST", f"/{board_id}/notes", payload))
+        ok(compact_board_payload(board_request("POST", f"/{board_id}/notes", payload)))
 
     if sub_action == "delete-note":
         board_id = resolve_board_id(args.id)
@@ -6669,7 +6701,7 @@ def cmd_design_board(args: argparse.Namespace) -> None:
                 **({"expectedRevision": next_expected_rev} if next_expected_rev is not None else {}),
             }
             last_res = board_request("DELETE", f"/{board_id}/notes/{note_sel}", note_payload)
-        ok(last_res)
+        ok(compact_board_payload(last_res))
         return
 
     if sub_action == "decide":
@@ -6691,14 +6723,14 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
         if getattr(args, "revoke", None):
             share_id = urllib.parse.quote(args.revoke.strip().upper(), safe="")
-            ok(board_request("DELETE", f"/{board_id}/shares/{share_id}?requestId=" + urllib.parse.quote(req_id, safe="")))
+            ok(compact_board_payload(board_request("DELETE", f"/{board_id}/shares/{share_id}?requestId=" + urllib.parse.quote(req_id, safe=""))))
             return
         payload = {
             "requestId": req_id,
             "expiresInHours": args.expires_hours,
             **({"label": args.label.strip()} if getattr(args, "label", None) else {}),
         }
-        ok(board_request("POST", f"/{board_id}/shares", payload))
+        ok(compact_board_payload(board_request("POST", f"/{board_id}/shares", payload)))
         return
 
     if sub_action == "mcp-stdio":
@@ -6846,8 +6878,76 @@ def _register_design_parser(sub: Any) -> None:
 
     board = design.add_parser("draft", aliases=["board"], help="设计草稿（一份草稿含多张纸张、多 HTML 2D 画布、框架模板、合规校验、.dc.html / .zip / PNG / PDF / JSON Canvas 1.0 / MCP）")
     board_sub = board.add_subparsers(dest="board_action", required=True)
+    draft_action_helps = {
+        "list": "列出项目内的设计草稿目录",
+        "show": "查看草稿指定纸张的画面、便签与纸张目录摘要",
+        "create": "创建设计草稿（传入相同 --topic 自动复用原草稿并新建纸张）",
+        "update": "更新草稿标题、主题代号、文件夹、标签或激活纸张",
+        "merge": "将另一份重复草稿的全部画面无损并入当前草稿为新纸张",
+        "sheets": "列出草稿内的全部纸张目录（同 sheet-list）",
+        "sheet-list": "列出草稿内的全部纸张目录",
+        "sheet-create": "在同一份草稿内新增一张纸张承载新一轮演进",
+        "sheet-update": "重命名、排序、重排或切换激活指定纸张",
+        "sheet-delete": "删除指定纸张（草稿至少保留 1 张纸）",
+        "put-frame": "向目标纸张新增或按 code 原地覆盖单张 HTML 画框",
+        "replace-frames": "整张替换目标纸张画面，或 --as-new-sheet 新建纸张",
+        "delete-frame": "从目标纸张删除指定画框及关联便签连线",
+        "put-note": "新增或更新方案说明便签与流程箭头连线",
+        "delete-note": "删除指定便签或流程连线",
+        "decide": "对画框投票、评论、拍板胜出方案或转正式设计需求",
+        "share": "签发或吊销免登录只读分享链接",
+        "visibility": "兼容保留：设置草稿可见性元数据",
+        "pull": "拉取拍板胜出或指定画框 HTML 源码与设计令牌",
+        "export": "导出便携 .dc.html / JSON Canvas / W3C DTCG / ZIP / PNG / PDF",
+        "delete": "彻底删除整份设计草稿",
+        "frameworks": "查询项目设计框架与约束档位",
+        "template": "生成符合项目设计框架的 HTML 或 TSX 起步脚手架",
+        "validate": "离线校验 HTML/TSX/CSS 是否符合项目设计框架规范",
+        "mcp-stdio": "启动草稿本地 stdio MCP 桥接进程",
+        "versions": "兼容旧版快照列表（新草稿请统一使用纸张 sheet-*）",
+        "tag-version": "兼容旧版标记快照（新草稿请统一使用 sheet-create）",
+        "rollback": "兼容旧版回滚快照（新草稿请统一使用纸张切换）",
+    }
+    sheet_nested = board_sub.add_parser("sheet", help="管理草稿内的纸张（list / create / update / delete）")
+    sheet_nested_sub = sheet_nested.add_subparsers(dest="sheet_action", required=True)
+    for s_action, s_help in (
+        ("list", "列出草稿内的全部纸张目录"),
+        ("create", "在同一份草稿内新增一张纸张"),
+        ("update", "重命名、排序或切换激活指定纸张"),
+        ("delete", "删除指定纸张"),
+    ):
+        s_parser = sheet_nested_sub.add_parser(s_action, help=s_help)
+        s_parser.set_defaults(func=cmd_design_board)
+        s_parser.add_argument("--project", help="默认使用当前仓库绑定的项目")
+        s_parser.add_argument("--host", help="使用 --workspace-credential 时核对已绑定的 CDS 主机")
+        s_parser.add_argument("--as-user", help="由 CDS 成员在交互终端登录后执行")
+        s_parser.add_argument("id", help="草稿编号（如 BRD-9F2A，或传 active 自动引用当前工作区最近创建的草稿）")
+        if s_action in ("create", "update", "delete"):
+            s_parser.add_argument("--request-id")
+            s_parser.add_argument("--full", action="store_true", help="回包保留所有画框完整内联 HTML")
+        if s_action == "create":
+            s_parser.add_argument("--title", help="新纸张名称（如 '第 2 张 · 改版方案'）")
+            s_parser.add_argument("--from-sheet", help="可选：从已有纸张复制副本")
+            s_parser.add_argument("--html", action="append", help="可选：直接推入新纸张的 .html 文件（可重复指定）")
+            s_parser.add_argument("--layout", choices=("row", "grid", "freeform"), help="排布预设")
+            s_parser.add_argument("--width", type=int)
+            s_parser.add_argument("--height", type=int)
+            s_parser.add_argument("--no-activate", action="store_true", help="创建后不自动切换到新纸张")
+            s_parser.add_argument("--expected-revision", type=int)
+        if s_action == "update":
+            s_parser.add_argument("--sheet", required=True, help="目标纸张 ID、序号或名称")
+            s_parser.add_argument("--title", help="新纸张名称")
+            s_parser.add_argument("--order", type=int, help="调整纸张顺序（1, 2, 3...）")
+            s_parser.add_argument("--activate", action="store_true", help="将该纸张切换为当前激活纸张")
+            s_parser.add_argument("--layout", choices=("row", "grid", "freeform"))
+            s_parser.add_argument("--arrange", action="store_true", help="按排布预设重新对齐该纸张画面")
+            s_parser.add_argument("--expected-revision", type=int)
+        if s_action == "delete":
+            s_parser.add_argument("--sheet", required=True, help="要删除的纸张 ID、序号或名称")
+            s_parser.add_argument("--expected-revision", type=int)
+
     for b_action in ("list", "show", "create", "update", "merge", "sheets", "sheet-list", "sheet-create", "sheet-update", "sheet-delete", "put-frame", "replace-frames", "delete-frame", "put-note", "delete-note", "versions", "tag-version", "rollback", "decide", "share", "visibility", "pull", "export", "delete", "frameworks", "template", "validate", "mcp-stdio"):
-        b_parser = board_sub.add_parser(b_action)
+        b_parser = board_sub.add_parser(b_action, help=draft_action_helps.get(b_action))
         b_parser.set_defaults(func=cmd_design_board)
         b_parser.add_argument("--project", help="默认使用当前仓库绑定的项目")
         b_parser.add_argument("--host", help="使用 --workspace-credential 时核对已绑定的 CDS 主机")
@@ -6856,11 +6956,13 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("id", help="草稿编号（如 BRD-9F2A，或传 active 自动引用当前工作区最近创建的草稿）")
         if b_action == "show":
             b_parser.add_argument("--sheet", help="可选：指定读取的纸张 ID、序号或标题")
+            b_parser.add_argument("--all-sheets", action="store_true", help="同时内联全部纸张的完整 HTML")
             b_parser.add_argument("--version", type=int, help="可选：读取历史兼容版本号快照")
         if b_action == "list":
             b_parser.add_argument("--summary", action="store_true", help="仅读取摘要元数据，省去画框内联 HTML")
         if b_action in ("create", "update", "merge", "sheet-create", "sheet-update", "sheet-delete", "put-frame", "replace-frames", "delete-frame", "put-note", "delete-note", "tag-version", "rollback", "decide", "share", "visibility", "delete"):
             b_parser.add_argument("--request-id")
+            b_parser.add_argument("--full", action="store_true", help="回包保留所有画框完整内联 HTML")
         if b_action == "update":
             b_parser.add_argument("--title", help="新草稿标题")
             b_parser.add_argument("--topic", help="设置功能主题归并标识 topicKey")
@@ -7002,7 +7104,7 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--note", help="可选：回滚说明")
         if b_action == "decide":
             b_parser.add_argument("--sheet", help="可选：目标纸张 ID")
-            b_parser.add_argument("--frame", required=True, help="目标画框代号或 ID（如 1b）")
+            b_parser.add_argument("--frame", required=True, help="目标画框代号或 ID（如 01-overview）")
             b_parser.add_argument("--action", choices=("vote", "comment", "select-winner", "promote-requirement"), default="vote")
             b_parser.add_argument("--comment", help="评审一句话简评")
             b_parser.add_argument("--design-key", help="转正式设计稿需求时的 designKey（格式 module/draft）")
@@ -7015,7 +7117,7 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--handoff", type=int, help="按正式需求中的快照序号拉取当时的源码、便签和完整微调 JSON")
         if b_action in ("pull", "export"):
             b_parser.add_argument("--sheet", help="可选：指定导出哪张纸张")
-            b_parser.add_argument("--frame", help="可选指定拉取单张画框的代号或 ID（如 1b）")
+            b_parser.add_argument("--frame", help="可选指定拉取单张画框的代号或 ID（如 01-overview）")
             b_parser.add_argument("--out", help="输出文件路径或目录")
         if b_action == "export":
             b_parser.add_argument("--format", choices=("dc-html", "canvas", "tokens", "zip", "png", "pdf"), default="dc-html")

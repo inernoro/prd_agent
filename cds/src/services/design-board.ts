@@ -543,13 +543,22 @@ function sanitizeNote(raw: unknown, index: number, previous?: DesignBoardNote): 
   const approach = optText(item.approach, previous?.approach, 400);
   const tradeoff = optText(item.tradeoff, previous?.tradeoff, 400);
   const text = optText(item.text, previous?.text, 1000);
-  const x = Number.isFinite(Number(item.x)) ? Math.round(Number(item.x)) : previous?.x ?? 40 + index * 400;
-  const y = Number.isFinite(Number(item.y)) ? Math.round(Number(item.y)) : previous?.y ?? -160;
-  const width = Number.isFinite(Number(item.width))
-    ? Math.min(1200, Math.max(180, Math.round(Number(item.width))))
+  const finiteNum = (val: unknown): number | undefined => {
+    if (typeof val === 'number' && Number.isFinite(val)) return val;
+    if (typeof val === 'string' && val.trim() !== '' && Number.isFinite(Number(val))) return Number(val);
+    return undefined;
+  };
+  const explicitX = finiteNum(item.x);
+  const explicitY = finiteNum(item.y);
+  const explicitW = finiteNum(item.width);
+  const explicitH = finiteNum(item.height);
+  const x = explicitX !== undefined ? Math.round(explicitX) : previous?.x ?? 40 + index * 400;
+  const y = explicitY !== undefined ? Math.round(explicitY) : previous?.y ?? -160;
+  const width = explicitW !== undefined
+    ? Math.min(1600, Math.max(180, Math.round(explicitW)))
     : previous?.width ?? 375;
-  const height = Number.isFinite(Number(item.height))
-    ? Math.min(900, Math.max(88, Math.round(Number(item.height))))
+  const height = explicitH !== undefined
+    ? Math.min(900, Math.max(88, Math.round(explicitH)))
     : previous?.height ?? 156;
   const color =
     typeof item.color === 'string' && VALID_NOTE_COLORS.has(item.color as DesignBoardNoteColor)
@@ -1801,7 +1810,7 @@ export class DesignBoardService {
         actorKind === 'human'
           ? actor.label
           : ownerId
-            ? (explicitOwnerLabel ?? ownerId)
+            ? (explicitOwnerLabel ?? actor.label ?? ownerId)
             : undefined;
       const teamId = sanitizeOptionalIdentity(body.teamId, 80);
       const teamLabel = sanitizeOptionalIdentity(body.teamLabel, 80);
@@ -4142,9 +4151,14 @@ export class DesignBoardService {
 
         if (body.note && typeof body.note === 'object') {
           const n = body.note as Record<string, unknown>;
-          const linkedSel = typeof n.linkedFrameId === 'string' ? n.linkedFrameId.trim().toLowerCase() : '';
-          const linkedFrame = linkedSel
-            ? targetSheet.frames.find(f => f.id.toLowerCase() === linkedSel || f.code.toLowerCase() === linkedSel)
+          const optFinite = (val: unknown): number | undefined => {
+            if (typeof val === 'number' && Number.isFinite(val)) return Math.round(val);
+            if (typeof val === 'string' && val.trim() !== '' && Number.isFinite(Number(val))) return Math.round(Number(val));
+            return undefined;
+          };
+          const explicitLinkedSel = typeof n.linkedFrameId === 'string' ? n.linkedFrameId.trim().toLowerCase() : '';
+          let linkedFrame = explicitLinkedSel
+            ? targetSheet.frames.find(f => f.id.toLowerCase() === explicitLinkedSel || f.code.toLowerCase() === explicitLinkedSel)
             : undefined;
           const explicitId = typeof n.id === 'string' && n.id.trim() ? n.id.trim() : '';
           let noteId = explicitId;
@@ -4159,26 +4173,36 @@ export class DesignBoardService {
           }
           const existingIdx = nextNotes.findIndex(item => item.id === noteId);
           const prior = existingIdx >= 0 ? nextNotes[existingIdx] : undefined;
+          if (!linkedFrame && n.linkedFrameId === undefined && prior?.linkedFrameId) {
+            const priorSel = prior.linkedFrameId.trim().toLowerCase();
+            linkedFrame = targetSheet.frames.find(f => f.id.toLowerCase() === priorSel || f.code.toLowerCase() === priorSel);
+          }
           editsExisting = existingIdx >= 0;
           if (!editsExisting && nextNotes.length >= MAX_BOARD_NOTES) {
             rejectPlanning(422, 'board_too_many_notes', `单张纸张最多容纳 ${MAX_BOARD_NOTES} 张方案便签`);
           }
-          const height = Number.isFinite(Number(n.height)) ? Math.round(Number(n.height)) : prior?.height ?? 156;
+          const explicitX = optFinite(n.x);
+          const explicitY = optFinite(n.y);
+          const explicitW = optFinite(n.width);
+          const explicitH = optFinite(n.height);
+          const height = explicitH ?? prior?.height ?? 156;
+          if (linkedFrame && explicitY === undefined && !prior && linkedFrame.y - height - 20 < 40) {
+            const shiftY = height + 20 + 48 - linkedFrame.y;
+            targetSheet.frames = targetSheet.frames.map(f => ({ ...f, y: f.y + shiftY }));
+            for (let ni = 0; ni < nextNotes.length; ni += 1) {
+              nextNotes[ni] = { ...nextNotes[ni]!, y: nextNotes[ni]!.y + shiftY };
+            }
+            linkedFrame = targetSheet.frames.find(f => f.id === linkedFrame!.id) ?? linkedFrame;
+          }
           const sanitized = sanitizeNote(
             {
               ...(prior ?? {}),
               ...n,
               id: noteId,
               title: typeof n.title === 'string' && n.title.trim() ? n.title : (prior?.title ?? '方案说明便签'),
-              x: Number.isFinite(Number(n.x))
-                ? Math.round(Number(n.x))
-                : (prior?.x ?? (linkedFrame ? linkedFrame.x : 40 + nextNotes.length * 400)),
-              y: Number.isFinite(Number(n.y))
-                ? Math.round(Number(n.y))
-                : (prior?.y ?? (linkedFrame ? linkedFrame.y - height - 16 : -160)),
-              width: Number.isFinite(Number(n.width))
-                ? Math.round(Number(n.width))
-                : (prior?.width ?? (linkedFrame ? linkedFrame.width : 375)),
+              x: explicitX ?? prior?.x ?? (linkedFrame ? linkedFrame.x : 40 + nextNotes.length * 400),
+              y: explicitY ?? prior?.y ?? (linkedFrame ? linkedFrame.y - height - 20 : 48),
+              width: explicitW ?? prior?.width ?? (linkedFrame ? linkedFrame.width : 375),
               height,
               ...(linkedFrame ? { linkedFrameId: linkedFrame.id } : {}),
             },
@@ -4216,6 +4240,8 @@ export class DesignBoardService {
             touchedEdgeId = prevEdge.id;
             nextEdges[existingEdgeIdx] = {
               ...prevEdge,
+              fromNode: fromF!.id,
+              toNode: toF!.id,
               ...(nextLabel !== undefined ? { label: nextLabel } : {}),
             };
           } else {

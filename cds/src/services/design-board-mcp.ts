@@ -37,7 +37,7 @@ const FRAME_ITEM_SCHEMA = {
   properties: {
     code: {
       type: 'string',
-      description: '屏幕或方案稳定代号，如 01-overview、02-detail 或 plan-a（禁止使用 1a/2a 把轮次编进代号）',
+      description: '屏幕或方案稳定代号，如 01-overview、02-detail 或 plan-a（推荐使用稳定功能代号，无需把纸张轮次编进代号）',
     },
     order: { type: 'integer', minimum: 1, description: '可选：显式规定阅读与排布顺序（1, 2, 3...）' },
     title: { type: 'string' },
@@ -75,13 +75,17 @@ export const DESIGN_BOARD_MCP_TOOLS = [
   {
     name: 'cds_draft_get',
     description:
-      '按草稿编号直达读取指定设计草稿（BRD-XXXX）的完整纸张列表（sheets）、当前激活纸张、空间坐标、方案说明便签、流程连线、投票评论与全部 HTML 画框；可传 sheetId 读取指定纸张。',
+      '按草稿编号直达读取指定设计草稿（BRD-XXXX）的当前查看纸张全部 HTML 画框、方案说明便签、流程连线、投票评论以及全部纸张目录摘要（sheetSummaries）；可传 sheetId 读取指定纸张，默认不重复内联其他纸张 HTML 以保护上下文窗口（需全量纸张 HTML 可传 includeAllSheets: true）。',
     inputSchema: {
       type: 'object',
       properties: {
         boardId: { type: 'string', description: '草稿编号，如 BRD-9F2A（同 draftId）' },
         draftId: { type: 'string', description: '草稿编号别名，如 BRD-9F2A' },
         sheetId: { type: 'string', description: '可选：指定要查看的纸张 ID、序号或标题' },
+        includeAllSheets: {
+          type: 'boolean',
+          description: '可选：默认 false（仅返回目标纸张完整画框 HTML 与全部纸张目录摘要 sheetSummaries）；设为 true 时额外返回所有纸张完整 HTML',
+        },
       },
       additionalProperties: false,
     },
@@ -727,7 +731,19 @@ async function executeBoardMcpTool(
 
   if (toolName === 'cds_draft_get') {
     const board = await boardService.get(projectId, actor, targetBoardId, undefined, args.version, args.sheetId);
-    return JSON.stringify(board, null, 2);
+    if (args.includeAllSheets === true) {
+      return JSON.stringify(board, null, 2);
+    }
+    const sheetSummaries = board.sheetSummaries ?? buildBoardSheetSummaries(ensureBoardSheets(board));
+    const { sheets: _omittedFullSheets, ...compactBoard } = board;
+    return JSON.stringify(
+      {
+        ...compactBoard,
+        sheetSummaries,
+      },
+      null,
+      2,
+    );
   }
 
   // Hidden legacy version compat handlers so historical tests calling cds_board_*_version keep passing

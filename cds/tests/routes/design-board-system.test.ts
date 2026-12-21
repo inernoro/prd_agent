@@ -21,6 +21,7 @@ import {
 } from '../../src/services/engineering-planning-access.js';
 import { buildDesignReviewCandidatesList, projectKeyAllowsRequest, resolveApiLabel } from '../../src/server.js';
 import { DesignBoardService, InMemoryBoardRevisionStore, type DesignBoardCommit } from '../../src/services/design-board.js';
+import { handleDesignBoardMcpRpc } from '../../src/services/design-board-mcp.js';
 import {
   DesignBoardMapImportService,
   createInMemoryMapImportAuditSink,
@@ -4824,5 +4825,101 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     const portableMarkup = toPortableDcHtml(finalDraft);
     expect(portableMarkup).toContain('gesturechange');
     expect(portableMarkup).toContain('safari-pinch');
+
+    // 8. Subagent trial ergonomics polish:
+    // 8a. /api/design/mcp and /api/projects/:projectId/design/mcp normalize to boards-mcp and serve MCP tools via HTTP
+    expect(normalizedDesignPath('/api/design/mcp')).toBe('/api/projects/:projectId/design/boards-mcp');
+    expect(normalizedDesignPath('/api/projects/prd-agent/design/mcp')).toBe('/api/projects/:projectId/design/boards-mcp');
+    const serverOrigin = new URL(api).origin;
+    const projMcpAliasRes = await fetch(`${api}/mcp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 801, method: 'tools/list' }),
+    });
+    expect(projMcpAliasRes.status).toBe(200);
+    const globalMcpAliasRes = await fetch(`${serverOrigin}/api/design/mcp?projectId=${encodeURIComponent(projectId)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 802, method: 'tools/list' }),
+    });
+    expect(globalMcpAliasRes.status).toBe(200);
+
+    // 8b. cds_draft_get defaults to single-sheet compact payload (no duplicate sheets[] raw HTML bloat), with includeAllSheets opt-in
+    const testHumanActor: DesignActor = {
+      id: 'human:inernoro',
+      label: 'inernoro',
+      kind: 'human',
+      permissions: ['read', 'write'],
+    };
+    const compactGetRpc = await handleDesignBoardMcpRpc(projectId, testHumanActor, boardService, {
+      jsonrpc: '2.0',
+      id: 81,
+      method: 'tools/call',
+      params: { name: 'cds_draft_get', arguments: { draftId: primaryDraftId, sheetId: firstSheetId } },
+    });
+    const compactGetObj = JSON.parse((compactGetRpc.body as { result: { content: Array<{ text: string }> } }).result.content[0]!.text);
+    expect(compactGetObj.sheets).toBeUndefined();
+    expect(Array.isArray(compactGetObj.sheetSummaries)).toBe(true);
+    expect(compactGetObj.frames.length).toBeGreaterThan(0);
+
+    const fullGetRpc = await handleDesignBoardMcpRpc(projectId, testHumanActor, boardService, {
+      jsonrpc: '2.0',
+      id: 82,
+      method: 'tools/call',
+      params: { name: 'cds_draft_get', arguments: { draftId: primaryDraftId, includeAllSheets: true } },
+    });
+    const fullGetObj = JSON.parse((fullGetRpc.body as { result: { content: Array<{ text: string }> } }).result.content[0]!.text);
+    expect(Array.isArray(fullGetObj.sheets)).toBe(true);
+
+    // 8c. upsertNote on a 1280x800 desktop frame at y=60 shifts frame down to keep note y >= 48 and aligns width=1280, plus edge endpoint rebinding
+    const noteAlignDraft = await boardService.create(projectId, {
+      id: 'agent:key-1',
+      label: 'MAP Trial Key',
+      kind: 'impl-agent',
+      permissions: ['read'],
+      ownerUserId: '887766554433221100ffeeddccbbaa99',
+    }, {
+      title: '便签正坐标与宽度对齐验证',
+      empty: true,
+    });
+    expect(noteAlignDraft.board.ownerLabel).toBe('MAP Trial Key');
+    await boardService.upsertFrame(projectId, testHumanActor, noteAlignDraft.board.id, {
+      code: 'desk-1',
+      title: '桌面一',
+      width: 1280,
+      height: 800,
+      html: '<!doctype html><html><body>Desk 1</body></html>',
+    });
+    await boardService.upsertFrame(projectId, testHumanActor, noteAlignDraft.board.id, {
+      code: 'desk-2',
+      title: '桌面二',
+      width: 1280,
+      height: 800,
+      html: '<!doctype html><html><body>Desk 2</body></html>',
+    });
+    await boardService.upsertFrame(projectId, testHumanActor, noteAlignDraft.board.id, {
+      code: 'desk-3',
+      title: '桌面三',
+      width: 1280,
+      height: 800,
+      html: '<!doctype html><html><body>Desk 3</body></html>',
+    });
+    const afterNoteAttach = await boardService.upsertNote(projectId, testHumanActor, noteAlignDraft.board.id, {
+      note: { title: '桌面方案说明', definition: '主从双栏', linkedFrameId: 'desk-1' },
+      edge: { id: 'flow-main', fromFrameCode: 'desk-1', toFrameCode: 'desk-2', label: '初版指向二' },
+    });
+    const attachedNote = afterNoteAttach.board.notes?.[0]!;
+    expect(attachedNote.y).toBeGreaterThanOrEqual(40);
+    expect(attachedNote.width).toBe(1280);
+    // Partial update by noteId without repeating linkedFrameId preserves width=1280 & positive y, and edge update by id rebinds endpoints
+    const afterNoteUpdate = await boardService.upsertNote(projectId, testHumanActor, noteAlignDraft.board.id, {
+      expectedRevision: afterNoteAttach.board.revision,
+      note: { id: attachedNote.id, color: 'violet' },
+      edge: { id: 'flow-main', fromFrameCode: 'desk-1', toFrameCode: 'desk-3', label: '改绑指向三' },
+    });
+    expect(afterNoteUpdate.board.notes?.[0]?.width).toBe(1280);
+    expect(afterNoteUpdate.board.notes?.[0]?.y).toBeGreaterThanOrEqual(40);
+    const desk3Frame = afterNoteUpdate.board.frames.find(f => f.code === 'desk-3')!;
+    expect(afterNoteUpdate.board.edges?.[0]?.toNode).toBe(desk3Frame.id);
   });
 });
