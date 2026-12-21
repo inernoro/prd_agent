@@ -1,3 +1,21 @@
+function desktopFocus(cue, time) {
+  var action = cue && cue.regions && cue.regions.find(function(a){ return time >= a.start && time < a.end; });
+  return action ? action.area : cue && cue.desktop;
+}
+
+// 只在点「原尺寸」的这一刻定位。读者手动滚动后，播放、跳转都不要再抢走位置。
+function revealRecordingFocus(deck, video, cue) {
+  if (!cue || !cue.fullPage || video.videoWidth !== 1440 || video.videoHeight !== 1080) return;
+  var area = cue.phone || desktopFocus(cue, video.currentTime);
+  if (!area) return;
+  // 左右补边对称，正文在 180px 字幕下的 1440×900 区域居中。长段落先读开头。
+  var x = cue.phone ? .5 : area.x + area.w / 2;
+  var y = area.y * area.height;
+  if (!cue.phone) y += Math.min(area.h * area.height / 2, Math.max(0, deck.clientHeight / 2 - 12));
+  deck.scrollLeft = (video.videoWidth - deck.clientWidth) / 2 + (x - .5) * area.width;
+  deck.scrollTop = 180 + (900 - area.height) / 2 + y - deck.clientHeight / 2;
+}
+
 // 保留全景与原生播放条。竖屏录像在侧面放大，手机看横屏录像时在下方放大。
 function createPlaybackDetail(video, shell) {
   if (!window.ResizeObserver || !video.requestVideoFrameCallback) return function() {};
@@ -86,8 +104,7 @@ function createPlaybackDetail(video, shell) {
   video.addEventListener('seeking',function(){ pane.style.visibility = 'hidden'; });
   video.addEventListener('seeked',function(){ refresh(); pane.style.visibility = ''; });
   return function(cue, time) {
-    var action = cue && cue.regions && cue.regions.find(function(a){ return time >= a.start && time < a.end; });
-    var next = action ? action.area : cue && cue.desktop;
+    var next = desktopFocus(cue, time);
     if (current !== cue || focus !== next) { current = cue; focus = next; layout(); }
     draw();
   };

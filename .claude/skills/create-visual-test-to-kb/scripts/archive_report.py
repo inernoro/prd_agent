@@ -4575,6 +4575,7 @@ def build_interactive_html(
         videoDeck.tabIndex=natural?0:-1;
         videoDeck.scrollLeft=natural&&framed?Math.max(0,(videoDeck.scrollWidth-videoDeck.clientWidth)/2):0;
         videoDeck.scrollTop=0;
+        if(natural && framed)revealRecordingFocus(videoDeck,accVideo,visibleFrame);
       }}
       function syncNaturalSize(){{
         videoShell.style.setProperty('--recording-width',accVideo.videoWidth+'px');

@@ -136,6 +136,28 @@ try {
     }
     await video.evaluate(v => { v.pause(); v.currentTime = 1; v.playbackRate = 1.5; });
     await reader.locator('[data-vw-expand]').click();
+    if (device === 'mobile' || device === 'desktop') {
+      // 暂停查看底部的操作，原尺寸应留在这一处，之后由人自由滚动。
+      await page.setViewportSize({ width: 375, height: 812 });
+      await reader.locator('video[data-full-page]').waitFor();
+      await reader.locator('[data-vw-natural]').click();
+      const deck = reader.locator('.vw-stage-deck');
+      const pos = await deck.evaluate((el, phone) => {
+        const x = phone ? 720 : 720 + (.61 + .27 / 2 - .5) * 1220;
+        const y = 630 + (.7 + .2 / 2 - .5) * (phone ? 812 : 768);
+        return [x - el.scrollLeft, y - el.scrollTop, el.clientWidth, el.clientHeight];
+      }, device === 'mobile');
+      assert.ok(pos[0] > 0 && pos[0] < pos[2] && pos[1] > 0 && pos[1] < pos[3], JSON.stringify(pos));
+      await deck.evaluate(el => { el.scrollTop = 67; el.scrollLeft = 80; });
+      await video.evaluate(async v => {
+        await new Promise(resolve => { v.addEventListener('seeked', resolve, { once: true }); v.currentTime = 1.2; });
+      });
+      assert.deepEqual(await deck.evaluate(el => [el.scrollLeft, el.scrollTop]), [80, 67]);
+      await video.evaluate(v => { v.currentTime = 1; });
+      await reader.locator('[data-vw-natural]').click();
+      assert.deepEqual(await deck.evaluate(el => [el.scrollLeft, el.scrollTop]), [0, 0]);
+      await page.setViewportSize({ width: 1366, height: 768 });
+    }
     if (device === 'desktop') {
       // 竖屏按放大不能丢失下半屏的特写。和全景、字幕、原尺寸共用同一段视频。
       for (const [width, height] of [[375, 812], [320, 640]]) {
