@@ -741,6 +741,52 @@ internal static partial class InformationDeliverySources
     [GeneratedRegex(@"^作者(?:裁定|补答)(?:已?(?:明确|规定|确认)了?(?:以下|下列|如下|当前|生效的?)?(?:执行规则|操作规则|处理方式|提交方式|规则|要求|做法|条件))?[:。]?$", RegexOptions.CultureInvariant, 500)]
     private static partial Regex AuthorHeading();
 
+    // 与工作区的 sectionCredit 一致。分区可有独立的标题栏，每个下属规则卡仍要单独说明依据。
+    private static bool SectionCreditProblem(AngleSharp.Dom.IDocument document, HashSet<string> sourceOnly,
+        string[] titles, Func<AngleSharp.Dom.IElement, bool> jointCitation)
+    {
+        const string cards = "article,aside,li,figure";
+        const string lines = "p,span,cite,small,b,strong,em,blockquote,h1,h2,h3,h4,h5,h6";
+        const string headings = "h1,h2,h3,h4,h5,h6";
+        var active = new Dictionary<AngleSharp.Dom.IElement, char>();
+        var wrappers = new HashSet<AngleSharp.Dom.IElement>();
+        foreach (var node in document.QuerySelectorAll(headings + "," + cards + ",div"))
+        {
+            if (node.Closest("section") is not { } section || Hidden(node)) continue;
+            if (node.Matches(headings))
+            {
+                if (node.Closest(cards) is { } container && container.Closest("section") == section) continue;
+                var previous = node.PreviousElementSibling;
+                while (previous != null && Hidden(previous)) previous = previous.PreviousElementSibling;
+                if (AuthorHeading().IsMatch(Visible(node)) ||
+                    previous != null && previous.Matches("p,span,small,strong") && AuthorHeading().IsMatch(Visible(previous)))
+                    active[section] = node.LocalName[1];
+                else if (active.TryGetValue(section, out var level) && node.LocalName[1] <= level) active.Remove(section);
+                continue;
+            }
+
+            if (!active.ContainsKey(section) || wrappers.Contains(node)) continue;
+            var direct = node.Children.Where(c => c.Matches(lines) && !Hidden(c)).ToList();
+            // 单行 div 只是同一卡片的排版层，并列 div 仍须分别核对。
+            if (node.Matches(cards))
+            {
+                var layers = node.Children.Where(c => c.LocalName == "div" && !Hidden(c)).Take(2).ToArray();
+                if (layers.Length == 1 && layers[0].Children.Where(c => !Hidden(c)).Take(2).ToArray() is [var line]
+                    && line.Matches(lines))
+                {
+                    wrappers.Add(layers[0]);
+                    direct.Add(line);
+                }
+            }
+            if (direct.Any(jointCitation)) continue;
+            var parts = direct.Select(Visible).ToArray();
+            if (parts.Any(s => Regex.IsMatch(s, "《[^》]+》|(?:原文|原始资料|出处|来源)[:“]")
+                || titles.Any(t => s.Length > t.Length && s.StartsWith(t, StringComparison.Ordinal)))) continue;
+            if (parts.SelectMany(Limits).Any(sourceOnly.Contains)) return true;
+        }
+        return false;
+    }
+
     internal static string? Problem(DesignArtifactRun run, string[] replies, JsonElement chapters, string html)
     {
         var source = Originals(run);
@@ -822,6 +868,7 @@ internal static partial class InformationDeliverySources
             return item.LocalName == "cite" || titles.Any(t => text.Length > t.Length && text.StartsWith(t, StringComparison.Ordinal));
         }
 
+        if (SectionCreditProblem(document, sourceOnly, titles, JointCitation)) return issueText;
         foreach (var label in document.QuerySelectorAll(credit))
         {
             if (label.ParentElement is not { } parent || !parent.Matches(card)

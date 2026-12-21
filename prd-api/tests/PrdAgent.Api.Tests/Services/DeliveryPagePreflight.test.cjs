@@ -230,6 +230,33 @@ test('明确署给作者的标题覆盖本卡，限定描述、邻卡与同卡�
     assert.equal(check(t, '<aside><strong>' + note + '</strong>' + claim + '</aside>').status, 0);
 });
 
+test('作者裁定分区的原件条件须在各自摘要卡内合引', t => {
+  const header = '<div><p>作者裁定</p><h2>两项执行缺口均已解决</h2></div>';
+  const cite = '<cite>《归档要求》提交数量</cite>';
+  const claim = '<p>每包必须少于 200 条。提交总数正好为 200 条或超过 200 条时必须分包。</p>';
+  const card = '<article><strong>每包上限与等量边界</strong>' + claim + '</article>';
+  const html = '<section><div>' + header + '<div><article>' + cite + '</article>' + card + '</div></div></section>';
+  const asDiv = html.replaceAll('article', 'div');
+  for (const bad of [html, asDiv, asDiv.replace(cite, '<h3>处理时限</h3>' + cite),
+    html.replace(claim, '<div>' + claim + '</div><div>' + cite + '</div>'),
+    html.replace(claim, claim + '<div hidden>' + cite + '</div>'),
+    html.replace(claim, claim + '<ul><li>逐包提交。</li></ul>'),
+    html.replace('每包上限与等量边界', '资料提交'),
+    html.replace(claim, claim + '<cite hidden>《归档要求》</cite>'),
+    '<section><h2>作者补答</h2>' + card + '</section>'])
+    assert.match(check(t, bad).stderr, /作者裁定.*原文/);
+  for (const good of [html.replace(claim, claim + cite), html.replace('作者裁定', '执行摘要'),
+    html.replace(claim, '<div>' + claim + '</div>' + cite),
+    html.replace(claim, claim + '<div>' + cite + '</div>'),
+    html.replace('作者裁定', '作者裁定仅补充等号边界'), html.replace('<p>作者', '<p hidden>作者'),
+    html.replace(claim, '<blockquote>超过 200 条需分包。</blockquote>' + cite),
+    html.replace(card, '<h2>另一个主题</h2>' + card),
+    html.replace(claim, '<p>恰好 200 条也要分包。</p>'), '<section>' + header + '</section>' + card,
+    '<section>' + card + header + '</section>', '<section>' + header + '<section><h2>资料摘录</h2>' + card + '</section></section>'])
+    assert.equal(check(t, good).status, 0, good);
+  assert.equal(check(t, html, { correction: answer + '超过 200 条必须分包。' }).status, 0);
+});
+
 test('摘要卡和文末的单独作者标签不能覆盖只在原文出现的比较条件', t => {
   const blocks = [
     '<div><b>恰好 200 条必须分包。超过 200 条需分包。每包必须少于 200 条。</b><span>作者裁定</span></div>',

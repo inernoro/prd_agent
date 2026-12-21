@@ -113,6 +113,51 @@ function checkDutyCredit(card) {
 // 限定说明、否定或疑问不代表整张卡的出处。与收稿时的 AuthorHeading 保持一致。
 const authorHeading = /^作者(?:裁定|补答)(?:已?(?:明确|规定|确认)了?(?:以下|下列|如下|当前|生效的?)?(?:执行规则|操作规则|处理方式|提交方式|规则|要求|做法|条件))?[:。]?$/;
 
+// 标题可以和正文分列。只把明确的分区标题传给后续卡片，不能把一张卡的出处借给另一张。
+const ruleCard = /^(article|aside|li|figure)$/;
+const cardLine = /^(p|span|cite|small|b|strong|em|blockquote|h[1-6])$/;
+function sectionCredit(element, parent, parts, titles, authorBlocks) {
+  const section = element.section;
+  if (!section || !parent) return;
+  if (cardLine.test(element.name)) {
+    const line = decode(parts.slice(element.start)).normalize('NFKC').replace(/[\s*_]/g, '').replace(/^。+|。+$/g, '');
+    if (!element.inCard) {
+      if (/^h[1-6]$/.test(element.name)) {
+        const level = Number(element.name[1]);
+        if (authorHeading.test(line) || parent.authorCaption === element.position - 1) section.authorLevel = level;
+        else if (level <= section.authorLevel) section.authorLevel = 0;
+      } else if (/^(p|span|small|strong)$/.test(element.name) && authorHeading.test(line)) {
+        parent.authorCaption = element.position;
+      }
+    }
+    if (line && (ruleCard.test(parent.name) || parent.name === 'div')) (parent.creditLines ??= []).push(line);
+  }
+  if (!element.underAuthor) return;
+  // 一张卡内只有一个单行排版层时，和卡的直属文字一起核对。并列 div 仍各自负责出处。
+  if (element.name === 'div' && ruleCard.test(parent.name) && element.children === 1 && element.creditLines?.length === 1) {
+    (parent.wrappedLines ??= []).push(element);
+    return;
+  }
+  if (element.wrappedLines) {
+    for (const line of element.wrappedLines) {
+      if (element.divCount === 1) {
+        (element.creditLines ??= []).push(line.creditLines[0]);
+        element.otherCitation ||= line.otherCitation;
+      } else if (!line.otherCitation) {
+        checkSectionLines(line.creditLines, titles, authorBlocks);
+      }
+    }
+  }
+  if (!element.otherCitation && element.creditLines) checkSectionLines(element.creditLines, titles, authorBlocks);
+}
+
+function checkSectionLines(lines, titles, authorBlocks) {
+  if (lines.some(s => /《[^》]+》|(?:原文|原始资料|出处|来源)[:“]/.test(s)
+    || titles.some(t => s.startsWith(t) && s.length > t.length))) return;
+  // 普通业务词（如“资料提交”）不构成署名。卡内引文跟随本卡，子列表另查。
+  authorBlocks.push({ sectionClaim: lines.join('。') });
+}
+
 function visibleText(html, authorBlocks, citations) {
   const block = /^(address|article|aside|blockquote|dd|div|dl|dt|figcaption|figure|footer|h[1-6]|header|li|main|nav|ol|p|section|table|tbody|td|tfoot|th|thead|tr|ul)$/i;
   const markup = /<!--[\s\S]*?-->|<\/?([a-z][\w:-]*)\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/ig;
@@ -143,6 +188,7 @@ function visibleText(html, authorBlocks, citations) {
     if (closing || endItem) {
       while (stack.length) {
         const element = stack.pop();
+        if (authorBlocks && !hidden) sectionCredit(element, stack.at(-1), parts, titles, authorBlocks);
         if (groupUnit && !hidden) {
           const parent = stack.at(-1);
           if (element.name === 'li' && parent?.name === 'ol') {
@@ -233,7 +279,20 @@ function visibleText(html, authorBlocks, citations) {
       }
       const citation = citations && (/^(article|li|tr|aside|blockquote)$/.test(name)
         || (name === 'div' && /\b(?:source|citation|reference)[-_](?:card|item|entry)\b/i.test(attrs.get('class') ?? '')));
-      stack.push({ name, hidden: skip, start: parts.length, blocks: 0, rules: 0, citation });
+      const node = { name, hidden: skip, start: parts.length, blocks: 0, rules: 0, citation, children: 0 };
+      if (authorBlocks && !hidden && !skip && stack.length) {
+        const parent = stack.at(-1);
+        node.position = ++parent.children;
+        if (name !== 'section') {
+          node.section = parent.name === 'section' ? parent : parent.section;
+          if (node.section) {
+            node.underAuthor = !!node.section.authorLevel;
+            if (name === 'div' && ruleCard.test(parent.name)) parent.divCount = (parent.divCount ?? 0) + 1;
+            node.inCard = ruleCard.test(parent.name) || parent.inCard;
+          }
+        }
+      }
+      stack.push(node);
       if (skip) hidden++;
     }
   }
@@ -390,7 +449,9 @@ function checkSources(original, replies, authorBlocks, body, citations) {
       }
     }
   }
-  for (const block of authorBlocks.map(compact)) {
+  for (const item of authorBlocks) {
+    if (item.sectionClaim) { verify(item.sectionClaim); continue; }
+    const block = compact(item);
     if (!/《|原文|原始|资料|来源|被替代|不采用|作者裁定:[^。!?]/.test(block)) verify(block);
   }
 }

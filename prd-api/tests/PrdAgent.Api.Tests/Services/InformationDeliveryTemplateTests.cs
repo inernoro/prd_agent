@@ -1473,6 +1473,44 @@ public sealed class InformationDeliveryTemplateTests
     }
 
     [Fact]
+    public void SectionCreditAppliesSeparatelyToEachSummaryCard()
+    {
+        var run = PracticeRun();
+        run.DeliveryCorrections = [new("first", 1, "恰好 200 条也要分包，每包必须少于 200 条。", DateTime.UtcNow)];
+        string? Check(string html) => InformationDeliveryTemplates.EditorialProblem(
+            ActionCourse("判断数量。") with { IndexHtml = html }, run);
+        const string header = "<div><p>作者裁定</p><h2>两项执行缺口均已解决</h2></div>";
+        const string cite = "<cite>《归档要求》提交数量</cite>";
+        const string claim = "<p>每包必须少于 200 条。提交总数正好为 200 条或超过 200 条时必须分包。</p>";
+        const string card = "<article><strong>每包上限与等量边界</strong>" + claim + "</article>";
+        const string html = "<section><div>" + header + "<div><article>" + cite + "</article>" + card + "</div></div></section>";
+        Assert.Contains("作者裁定", Check(html));
+        var asDiv = html.Replace("article", "div");
+        Assert.Contains("作者裁定", Check(asDiv));
+        Assert.Contains("作者裁定", Check(asDiv.Replace(cite, "<h3>处理时限</h3>" + cite)));
+        Assert.Contains("作者裁定", Check(html.Replace(claim, claim + "<ul><li>逐包提交。</li></ul>")));
+        Assert.Contains("作者裁定", Check(html.Replace("每包上限与等量边界", "资料提交")));
+        Assert.Contains("作者裁定", Check(html.Replace(claim, "<div>" + claim + "</div><div>" + cite + "</div>")));
+        Assert.Contains("作者裁定", Check(html.Replace(claim, claim + "<div hidden>" + cite + "</div>")));
+        Assert.Null(Check(html.Replace(claim, "<div>" + claim + "</div>" + cite)));
+        Assert.Null(Check(html.Replace(claim, claim + "<div>" + cite + "</div>")));
+        Assert.Null(Check(html.Replace(claim, "<blockquote>超过 200 条需分包。</blockquote>" + cite)));
+        Assert.Null(Check(html.Replace(card, "<h2>另一个主题</h2>" + card)));
+        Assert.Contains("作者裁定", Check(html.Replace(claim, claim + "<cite hidden>《归档要求》</cite>")));
+        Assert.Contains("作者裁定", Check("<section><h2>作者补答</h2>" + card + "</section>"));
+        Assert.Null(Check(html.Replace(claim, claim + cite)));
+        Assert.Null(Check(html.Replace("作者裁定", "执行摘要")));
+        Assert.Null(Check(html.Replace("作者裁定", "作者裁定仅补充等号边界")));
+        Assert.Null(Check(html.Replace("<p>作者", "<p hidden>作者")));
+        Assert.Null(Check(html.Replace("或超过 200 条", "")));
+        Assert.Null(Check("<section>" + header + "</section>" + card));
+        Assert.Null(Check("<section>" + card + header + "</section>"));
+        Assert.Null(Check("<section>" + header + "<section><h2>资料摘录</h2>" + card + "</section></section>"));
+        run.DeliveryCorrections = [new("first", 1, "超过 200 条必须分包，每包少于 200 条。", DateTime.UtcNow)];
+        Assert.Null(Check(html));
+    }
+
+    [Fact]
     public void IsolatedRuleCardCanCiteAnOriginalTitleWithoutAnAlias()
     {
         var run = PracticeRun();
