@@ -6,7 +6,7 @@ import { documentChanges, type SaveTextChange } from '@/components/context-ask/d
 import { getFileTypeConfig } from '@/lib/fileTypeRegistry';
 import { ReaderCheckTool, ReaderLibrary } from '@/components/context-ask/ReaderChecks';
 import { ContextAsk, agentSkillOptions } from '@/components/context-ask/ContextAsk';
-import type { ReadingSkill } from '@/components/web-hosting/ask/askTypes';
+import { ASK_NETWORK_ERROR, type ReadingSkill } from '@/components/web-hosting/ask/askTypes';
 import { AskExportMenu } from '@/components/web-hosting/ask/AskExportMenu';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -169,6 +169,8 @@ function savePersistedChat(entryId: string, state: PersistedChatState) {
 }
 
 type ChatMessage = RetrievalInfo & {
+  /** 首字前断网，允许在原范围、原技能中重发。 */
+  interrupted?: boolean;
   followUps?: string[];
   id: string;
   role: 'user' | 'assistant';
@@ -1230,7 +1232,14 @@ export function ReprocessChatDrawer({
       outboundActions: cap?.outboundActions,
     };
 
-    setMessages((prev) => [...prev, userMsg, asstMsg]);
+    setMessages(prev => {
+      const last = prev.at(-1), question = prev.at(-2);
+      const retry = last?.interrupted && last.scope === scope && question?.role === 'user'
+        && question.content === userMsg.content && question.invoker?.kind === invoker?.kind
+        && question.invoker?.ref === invoker?.ref;
+      // 只替换没有产出内容的错误气泡，保留实际收到过的回答和新问题。
+      return retry ? [...prev.slice(0, -1), asstMsg] : [...prev, userMsg, asstMsg];
+    });
     setStreamingId(asstMsgId);
     setInput(current => current === submittedInput ? '' : current);
 
@@ -1270,7 +1279,8 @@ export function ReprocessChatDrawer({
       const rawMsg = msg || '调用失败';
       const isPermError = /\b403\b|权限|forbidden/i.test(rawMsg);
       // 文档问答的流有时直接返回模型路由诊断，面向读者沿用网页问答的配置提示。
-      let friendlyMsg = rawMsg;
+      const networkFailure = /failed to fetch|networkerror|load failed|network request failed/i.test(rawMsg);
+      let friendlyMsg = networkFailure ? ASK_NETWORK_ERROR : rawMsg;
       if (isPermError) {
         friendlyMsg = 'AI 写作链路需要「百宝箱使用」权限（ai-toolbox.use）。当前账号没有这个权限，请联系管理员开通后再试。';
       } else if (/\bAppCallerCode\s*=[^,，\n]+[,，]\s*ModelType\s*=/i.test(rawMsg)) {
@@ -1282,7 +1292,8 @@ export function ReprocessChatDrawer({
       setMessages((prev) => prev.map((m) =>
         m.id === asstMsgId
           ? { ...m, streaming: false, phase: 'error',
-              content: m.content || `（调用失败：${friendlyMsg}）` }
+              interrupted: friendlyMsg === ASK_NETWORK_ERROR && !isGeneration && !hasAnswerText && !m.artifacts?.length && !m.tools?.length,
+              content: m.content.trim() ? m.content : networkFailure ? friendlyMsg : `（调用失败：${friendlyMsg}）` }
           : m));
       setStreamingId(null);
       sendLockRef.current = false;
@@ -2032,9 +2043,18 @@ export function ReprocessChatDrawer({
     return () => window.removeEventListener('keydown', onKey);
   }, [dispatchLayer, docked, pickerOpen, showCreateAgent]);
 
-  const threadMessages = useMemo(() => messages.map(m => ({
-    ...m, error: m.phase === 'error' ? '回答未完成' : undefined,
-  })), [messages]);
+  const last = messages.at(-1);
+  const priorQuestion = messages.at(-2);
+  const canRetry = last?.interrupted && last.scope === scope && priorQuestion?.role === 'user'
+    && active && active.kind === priorQuestion.invoker?.kind && !loadingAgents && !loadingDoc
+    && (active.kind === 'general'
+      || (active.kind === 'document' && (active.skill?.id ?? 'document') === priorQuestion.invoker.ref)
+      || (active.kind === 'kbAgent' && active.agent.key === priorQuestion.invoker.ref)
+      || (active.kind === 'toolbox' && active.item.id === priorQuestion.invoker.ref));
+  const threadMessages = useMemo(() => messages.map(m => m === last && canRetry
+    ? { ...m, content: '', error: m.content, retryable: true }
+    : { ...m, error: m.phase === 'error' ? '回答未完成' : undefined }
+  ), [messages, last, canRetry]);
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
     setElapsed(0);
@@ -2314,7 +2334,11 @@ export function ReprocessChatDrawer({
             onPick={handleSendInput}
             refusal={null}
             onLogin={() => {}}
-            onRetry={() => {}}
+            onRetry={() => {
+              if (!canRetry) return;
+              const { content, invoker } = priorQuestion;
+              void sendMessage(content, input.trim() === content ? input : content, invoker, active);
+            }}
             isBusy={isBusy}
             phaseMessage={searching ? '正在检索' + knowledgeScopes[scope] + '…' : isShortVideoMode ? '解析中…' : '正在回答…'}
             elapsedSeconds={elapsed}

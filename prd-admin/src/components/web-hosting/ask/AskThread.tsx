@@ -192,7 +192,8 @@ export default function AskThread({
         // id 给历史面板做锚点：点一条历史要能滚回那一轮，而不是只把面板关掉
         <div key={m.id} id={`ask-msg-${m.id}`} ref={m.role === 'user' && m.id === turn ? lastQuestion : undefined}
           style={{ marginTop: 16 }}>
-          {renderMessage ? renderMessage(index) : m.role === 'user' ? (
+          {/* 网络在首字之前中断时，两处阅读面板都使用同一个错误提示及重试入口。 */}
+          {renderMessage && !m.retryable ? renderMessage(index) : m.role === 'user' ? (
             <AskQuestion content={m.content} skill={m.skill?.label} />
           ) : (
             <AskAnswer message={m} title={title}>

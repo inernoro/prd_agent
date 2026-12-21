@@ -91,6 +91,52 @@ describe('问问 AI', () => {
     expect(document.body.textContent?.match(/当前服务额度不足/g)).toHaveLength(1);
     if (partial) expect(document.body.textContent).toContain(partial);
   });
+  it.each(['直接重发', '重试回答'])('网络在回答前断开，%s 复用这一轮并保留另写的草稿', async action => {
+    const input = await mount();
+    await act(async () => button('核心结论').click());
+    const question = input.value;
+    await act(async () => button('发送').click());
+    await act(async () => api.chat.mock.calls[0][0].onError('Failed to fetch'));
+    expect(input.value).toBe(question);
+    expect(document.body.textContent).not.toContain('Failed to fetch');
+    expect(document.querySelector('.ask-response-error [role=alert]')?.textContent).toContain('网络连接失败');
+    const retry = button('重试回答');
+    expect(retry).toBeTruthy();
+    const newDraft = '再整理一份清单';
+    if (action === '重试回答') {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, newDraft);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => { retry.click(); retry.click(); });
+    } else await act(async () => button('发送').click());
+    expect(api.chat).toHaveBeenCalledTimes(2);
+    const second = api.chat.mock.calls[1][0];
+    expect(second.message).toBe(api.chat.mock.calls[0][0].message);
+    expect(second.history).toBeUndefined();
+    await act(async () => { second.onText('下周五提交'); second.onDone(); });
+    expect(input.value).toBe(action === '重试回答' ? newDraft : '');
+    expect(document.querySelectorAll('[id^="ask-msg-"]')).toHaveLength(2);
+    expect(button('重试回答')).toBeUndefined();
+  });
+
+  it('网络中断后不能跨知识范围重发，已收到的回答不会被新提问覆盖', async () => {
+    await mount();
+    await act(async () => button('核心结论').click());
+    await act(async () => button('发送').click());
+    const first = api.chat.mock.calls[0][0];
+    await act(async () => { first.onText('保留这段内容'); first.onError('Load failed'); });
+    expect(document.body.textContent).toContain('保留这段内容');
+    expect(document.body.textContent).not.toContain('Load failed');
+    expect(button('重试回答')).toBeUndefined();
+    await act(async () => button('发送').click());
+    expect(document.querySelectorAll('[id^="ask-msg-"]')).toHaveLength(4);
+    await act(async () => api.chat.mock.calls[1][0].onError('NetworkError when attempting to fetch resource.'));
+    expect(button('重试回答')).toBeTruthy();
+    await chooseScope('当前知识库');
+    expect(button('重试回答')).toBeUndefined();
+  });
+
   it('模型未配置时只给读者展示处理办法，保留可重发的问题', async () => {
     const input = await mount();
     await act(async () => button('核心结论').click());

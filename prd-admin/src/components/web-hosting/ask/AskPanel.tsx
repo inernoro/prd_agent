@@ -101,6 +101,16 @@ export default function AskPanel({
     [ask, isBusy, blocked, skill, draft],
   );
 
+  const retryAnswer = () => {
+    const question = messages.at(-2);
+    // 只移走刚才恢复的那份草稿，另写的新问题原样保留。
+    if (question?.role === 'user' && draft.trim() === question.content) {
+      pendingDraft.current = draft;
+      setDraft('');
+    }
+    void retry();
+  };
+
   const author = source.mode === 'site' && canEditSite && canWrite && isAuthenticated;
   return (
     <ReaderLibrary source={author ? { kind: 'web', id: source.siteId } : undefined}>
@@ -195,7 +205,7 @@ export default function AskPanel({
           // 访客本来是冲着「登录完接着在这一页问」来的，落到首页等于让他自己找回来。
           window.location.href = `/login?returnUrl=${back}`;
         }}
-        onRetry={retry}
+        onRetry={retryAnswer}
         isBusy={isBusy}
         phaseMessage={phaseMessage}
         elapsedSeconds={elapsedSeconds}
