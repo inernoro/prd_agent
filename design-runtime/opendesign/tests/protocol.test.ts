@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DesignTaskExecutor } from '../src/executor.js';
 
 import { codeFilmDefaultAnswers, parseFilmCaptions, readFilmCaptionSidecar } from '../src/engine/code-film.js';
+import { findBrowserFilm } from '../src/engine/browser-film.js';
 import { MAX_BROWSER_FILM_EXPORT_REQUEST_BYTES, parseBrowserFilmCover, parseBrowserFilmExport } from '../src/engine/browser-film-export.js';
 import { FilmRecoveryStore } from '../src/engine/film-recovery.js';
 import { FilmProjectCheckpointStore, filmProjectInputHash } from '../src/engine/film-project-checkpoint.js';
@@ -417,7 +418,7 @@ describe('POST /v1/tasks', () => {
     }
   });
 
-  it('keeps verified pairs across a cold pause before the final manifest, without declaring a completed film', () => {
+  it.each(['absent', 'partial'])('keeps verified pairs across a cold pause when the manifest is %s, without declaring a completed film', state => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'film-before-manifest-'));
     try {
       const work = path.join(directory, 'work');
@@ -442,6 +443,10 @@ describe('POST /v1/tasks', () => {
       const store = new FilmProjectCheckpointStore(path.join(directory, 'store'));
       const hash = filmProjectInputHash('test movie', []);
       const owner = sha256(Buffer.from('alice'));
+      if (state === 'partial') {
+        fs.writeFileSync(path.join(root, 'browser-film.json'), '{"scenes":[1,');
+        expect(() => findBrowserFilm(work)).toThrow(/scene order/);
+      }
       expect(store.capture('run', 'alice', hash, work, 4)).toBe(true);
       expect(store.inspect('run')).toEqual({ completedScenes: 2, narrationClips: 3 });
       const cold = new FilmProjectCheckpointStore(path.join(directory, 'cold'));
@@ -452,6 +457,8 @@ describe('POST /v1/tasks', () => {
       fs.mkdirSync(next);
       const restored = cold.restore('run', 'alice', hash, next)!;
       expect(restored.completedScenes).toBe(2);
+      expect(restored.protectedMedia).toHaveLength(5);
+      expect(findBrowserFilm(next)).toBeUndefined();
       expect(restored.protectedMedia.filter(f => f.absolute.endsWith('.mjs')).map(f => path.basename(f.absolute)).sort())
         .toEqual(['1.mjs', '3.mjs']);
       expect(fs.existsSync(path.join(restored.root, 'browser-film.json'))).toBe(false);
@@ -460,9 +467,18 @@ describe('POST /v1/tasks', () => {
       expect(store.preview('trial', owner)?.snapshot().map(s => s.status)).toEqual(['ready', 'waiting']);
       expect(store.capture('native', 'alice', hash, work)).toBe(true);
       expect(store.inspect('native')?.completedScenes).toBe(0);
+      expect(store.preview('native', owner)).toBeUndefined();
       fs.writeFileSync(path.join(root, 'browser-film.json'), '{"scenes":[1,3]}');
       expect(store.capture('invalid', 'alice', hash, work, 4)).toBe(true);
       expect(store.preview('invalid', owner)).toBeUndefined();
+      if (state === 'partial') {
+        const corrupt = JSON.parse(store.exportSnapshot('run')!.toString('utf8'));
+        corrupt.files.find((file: { path: string }) => file.path === 'browser-film.json').sha = 'invalid';
+        expect(() => store.inspectSnapshot(Buffer.from(JSON.stringify(corrupt)))).toThrow('digest mismatch');
+        fs.writeFileSync(path.join(root, 'browser-film.json'), ' '.repeat(8192) + '{"scenes":[1,');
+        expect(store.capture('oversized', 'alice', hash, work, 4)).toBe(true);
+        expect(store.preview('oversized', owner)).toBeUndefined();
+      }
     } finally {
       fs.rmSync(directory, { recursive: true, force: true });
     }

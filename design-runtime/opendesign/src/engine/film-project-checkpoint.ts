@@ -5,7 +5,9 @@ import path from 'node:path';
 import { readRegularFileNoFollow } from '../workspace/output-preflight.js';
 import { sha256 } from '../workspace/primitives.js';
 import { hasCompletedMovie } from './film-recovery.js';
-import { describeBrowserSceneProblem, inspectBrowserSceneProgram, parseBrowserFilmSceneIndexes } from './browser-film.js';
+import {
+  BROWSER_FILM_MANIFEST_MAX_BYTES, describeBrowserSceneProblem, inspectBrowserSceneProgram, parseBrowserFilmSceneIndexes,
+} from './browser-film.js';
 
 const MIB = 1024 * 1024;
 // A project retains separate scene encodes and uncompressed narration. Its
@@ -26,15 +28,33 @@ const OMIT_DIRECTORIES = new Set(['node_modules', 'venv', '__pycache__', 'cache'
 type CheckpointFile = { path: string; sha: string; bytes: string };
 type ProjectCheckpoint = { owner: string; inputHash: string; project: string; files: CheckpointFile[]; plannedScenes?: number };
 
+function plannedSceneCount({ plannedScenes: n }: ProjectCheckpoint) {
+  return n !== undefined && Number.isInteger(n) && (n === 2 || (n >= 4 && n <= 40)) ? n : undefined;
+}
+
+// A pause can freeze the writer in the middle of the last file. For recovery only,
+// omit that fragment when MAP has a plan. A complete JSON document with an invalid
+// scene order must still fail validation. Never swallow a file digest mismatch.
+function checkpointManifest(checkpoint: ProjectCheckpoint): { indexes?: number[]; partial?: boolean } | undefined {
+  const file = checkpoint.files.find(item => item.path === 'browser-film.json');
+  if (!file) return;
+  const bytes = decode(file);
+  if (bytes.length > BROWSER_FILM_MANIFEST_MAX_BYTES) return {};
+  const text = bytes.toString('utf8');
+  const indexes = parseBrowserFilmSceneIndexes(text);
+  if (!indexes && plannedSceneCount(checkpoint)) {
+    try { JSON.parse(text); } catch { return { partial: true }; }
+  }
+  return { indexes };
+}
+
 // The agent writes browser-film.json last. Until then use only the count supplied by
 // MAP, never filenames, to protect completed pairs. This is NOT a delivery manifest.
 function checkpointScenes(checkpoint: ProjectCheckpoint): number[] | undefined {
-  const manifest = checkpoint.files.find(file => file.path === 'browser-film.json');
-  if (manifest) return parseBrowserFilmSceneIndexes(decode(manifest).toString('utf8'));
-  const n = checkpoint.plannedScenes;
-  if (n !== undefined && Number.isInteger(n) && (n === 2 || (n >= 4 && n <= 40)))
-    return Array.from({ length: n }, (_, offset) => offset + 1);
-  return undefined;
+  const manifest = checkpointManifest(checkpoint);
+  if (manifest && !manifest.partial) return manifest.indexes;
+  const n = plannedSceneCount(checkpoint);
+  return n ? Array.from({ length: n }, (_, offset) => offset + 1) : undefined;
 }
 
 export function filmProjectInputHash(instruction: string, inputs: ReadonlyArray<{path: string; sha256: string}>): string {
@@ -113,9 +133,8 @@ function completedAssets(checkpoint: ProjectCheckpoint): CheckpointFile[] {
 function summarize(checkpoint: ProjectCheckpoint, saved = completedAssets(checkpoint)) {
   const plan = checkpoint.files.find(file => file.path === 'scenes/plan.json');
   const indexes = new Set(saved.filter(file => isSceneVideo(file.path)).map(file => Number(path.parse(file.path).name)));
-  const browserPlan = checkpoint.files.find(file => file.path === 'browser-film.json');
   const browserIndexes = new Set(saved.filter(file => isSceneProgram(file.path)).map(file => Number(path.parse(file.path).name)));
-  const browserOrder = browserPlan ? parseBrowserFilmSceneIndexes(decode(browserPlan).toString('utf8')) : undefined;
+  const browserOrder = checkpointManifest(checkpoint)?.indexes;
   let incompleteScene: number | undefined;
   if (browserOrder && browserIndexes.size > 0 && browserOrder.length === browserIndexes.size + 1) {
     incompleteScene = browserOrder.find(index => !browserIndexes.has(index));
@@ -342,11 +361,13 @@ export class FilmProjectCheckpointStore {
     const root = path.join(workspace, checkpoint.project);
     const protectedMedia: Array<{ absolute: string; sha: string; size: number }> = [];
     const { completed, rejected } = auditAssets(checkpoint);
+    const manifest = checkpointManifest(checkpoint);
     const completedPaths = new Set(completed.map(file => file.path));
     const rejectedPaths = new Set(rejected.map(scene => scene.path));
     if (revisionScene !== undefined && !completedPaths.has(`scenes/${revisionScene}.mjs`)) return undefined;
     fs.mkdirSync(root, { mode: 0o755 });
     for (const file of checkpoint.files) {
+      if (file.path === 'browser-film.json' && manifest?.partial) continue;
       if (file.path === `scenes/${revisionScene}.mjs` || file.path === `voice/out/${revisionScene}.wav`) continue;
       if (rejectedPaths.has(file.path)) continue;
       if (file.path.split('/').some(segment => !FILE_SEGMENT.test(segment))) throw new Error('Invalid film checkpoint path');

@@ -11,6 +11,7 @@ import { parseFilmCaptions } from './code-film.js';
 
 const exec = promisify(execFile);
 const MiB = 1024 * 1024;
+export const BROWSER_FILM_MANIFEST_MAX_BYTES = 8 * 1024;
 
 /**
  * The single source of the scene module limits. The delivery contract tells the agent exactly
@@ -214,7 +215,7 @@ export function findBrowserFilm(workspace: string): BrowserFilmProject | undefin
   if (!roots.length) return undefined;
   if (roots.length !== 1) invalid('Provide one browser film project');
   const root = roots[0];
-  const manifest = parseBrowserFilmManifest(regular(path.join(root, 'browser-film.json'), 8 * 1024).toString('utf8'));
+  const manifest = parseBrowserFilmManifest(regular(path.join(root, 'browser-film.json'), BROWSER_FILM_MANIFEST_MAX_BYTES).toString('utf8'));
   if (!manifest) invalid('Browser film scene order is invalid');
   return { root, ...manifest };
 }
