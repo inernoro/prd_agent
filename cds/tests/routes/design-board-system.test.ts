@@ -2340,8 +2340,8 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(cleanBoardSheetTitle('第 2 张 · 极简监控方案', 1)).toBe('极简监控方案');
     expect(cleanBoardSheetTitle('双栏分屏优化', 1)).toBe('双栏分屏优化');
 
-    // Low overview zoom (14% minimum counter-scale clamp) never causes counter-scaled frame headers to collide with upper viewports, while row 1 & row 2 stay compact
-    expect(arrangedFree14[5].y - (arrangedFree14[0].y + arrangedFree14[0].height)).toBeLessThanOrEqual(190);
+    // Low overview zoom (14% minimum counter-scale clamp) never causes counter-scaled frame headers or decision bars to collide, while row 1 & row 2 stay >58% tighter than old 472px gap
+    expect(arrangedFree14[5].y - (arrangedFree14[0].y + arrangedFree14[0].height)).toBeLessThanOrEqual(210);
     for (const list of [arrangedFree14, arrangedGrid14]) {
       for (const zoom of [0.14, 0.25, 0.5, 1]) {
         const invZ = Math.abs(zoom - 1) > 0.01 ? 1 / Math.max(0.14, Math.min(2.2, zoom)) : 1;

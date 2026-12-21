@@ -3762,7 +3762,7 @@ export function arrangeBoardFrames(
     noteReserveByFrameId.get(frame.id) ?? fallbackNotePad;
   const maxHeadroom = orderedFrames.reduce((acc, f) => Math.max(acc, headroomForFrame(f)), 0);
   const topY = maxHeadroom > 0 ? Math.max(256, maxHeadroom + 20) : 56;
-  const baseGapY = 26;
+  const baseGapY = 58;
   if (mode === 'row') {
     let cursorX = 40;
     return orderedFrames.map(frame => {

@@ -5100,7 +5100,7 @@ export function DesignBoardCanvas({
             const cleanTitle = cleanFrameDisplayTitle(frame.code, frame.title);
             const frameTweaks = tweaksByFrame[frame.id] ?? [];
             const maxHs = computeFrameMaxHeaderScale(frame.width);
-            const maxHbs = frame.width >= 720 ? 3.2 : 2.1;
+            const maxHbs = frame.width >= 720 ? 1.9 : 1.6;
 
             return (
               <article
