@@ -1658,14 +1658,17 @@ main.cds-main {
 .db-edge-pill {
   position: absolute;
   transform: translate(-50%, -50%);
-  padding: 0.22em 0.72em;
-  border-radius: 999px;
+  padding: 0.28em 0.72em;
+  border-radius: 14px;
   background: var(--db-card-bg);
   border: 1px solid var(--db-line-strong);
   color: var(--db-sub);
   font-size: calc(0.9375rem * min(var(--inv-z, 1), 5.5));
   font-weight: 600;
-  white-space: nowrap;
+  max-width: calc(10.5rem * min(var(--inv-z, 1), 5.5));
+  white-space: normal;
+  text-align: center;
+  line-height: 1.32;
   z-index: 7;
   box-shadow: var(--db-float-shadow);
 }

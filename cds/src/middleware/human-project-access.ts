@@ -75,11 +75,14 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
         return write(chunk as string, encoding as BufferEncoding, callback as (error: Error | null | undefined) => void);
       }) as Response['write'];
     };
+    const isGlobalDraftMcp = kind?.toLowerCase() === 'design' && id?.toLowerCase() === 'mcp' && method === 'POST';
     const isDesignBoardSubpath =
-      kind?.toLowerCase() === 'projects' &&
-      Boolean(id) &&
-      action?.toLowerCase() === 'design' &&
-      /^(boards|boards-mcp|drafts|drafts-mcp)$/i.test(segments[3] ?? '');
+      isGlobalDraftMcp || (
+        kind?.toLowerCase() === 'projects' &&
+        Boolean(id) &&
+        action?.toLowerCase() === 'design' &&
+        /^(boards|boards-mcp|drafts|drafts-mcp|mcp)$/i.test(segments[3] ?? '')
+      );
     const checkBoardOrJointProject = (value: unknown): boolean => {
       if (checkProject(value)) return true;
       if (quarantine || device || typeof value !== 'string' || !value) return false;
@@ -89,6 +92,7 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
     };
     // Every explicit source/destination must be authorized, including body/query overrides.
     for (const value of [req.query.project, req.query.projectId, req.body?.projectId, req.body?.sourceProjectId, req.body?.targetProjectId]) {
+      if (isGlobalDraftMcp && typeof value === 'string' && value.trim() === '') continue;
       if (value !== undefined && !(isDesignBoardSubpath ? checkBoardOrJointProject(value) : checkProject(value))) {
         deny();
         return;
@@ -143,6 +147,14 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
       if (!record || !checkProject(record.projectId)) { deny(); return; }
       next(); return;
     }
+    if (kind?.toLowerCase() === 'design' && id?.toLowerCase() === 'mcp' && method === 'POST') {
+      const targetProj =
+        (typeof req.query.projectId === 'string' && req.query.projectId.trim())
+        || (typeof req.query.project === 'string' && req.query.project.trim())
+        || (req.get('x-cds-project-id') ?? '').trim();
+      if (!targetProj || checkBoardOrJointProject(targetProj)) { next(); return; }
+      deny(); return;
+    }
     if (kind?.toLowerCase() === 'projects') {
       if (action?.toLowerCase() === 'planning') {
         // The planning router checks command permissions as well as project membership.
@@ -158,7 +170,7 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
       if (action?.toLowerCase() === 'design') {
         const tail = segments.slice(3);
         const isBoardTail =
-          (method === 'POST' && tail.length === 1 && /^(boards|drafts)-mcp$/i.test(tail[0]))
+          (method === 'POST' && tail.length === 1 && /^((?:boards|drafts)-mcp|mcp)$/i.test(tail[0]))
           || (tail.length >= 1 && /^(boards|drafts)$/i.test(tail[0]) && (
             (tail.length === 1 && (method === 'GET' || method === 'HEAD' || method === 'POST'))
             || (tail.length === 2 && /^map-import$/i.test(tail[1]) && method === 'POST')
