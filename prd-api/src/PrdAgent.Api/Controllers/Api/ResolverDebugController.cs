@@ -78,12 +78,12 @@ public class ResolverDebugController : ControllerBase
         var steps = new List<object>();
         SimulateMatch(groups, expected, steps);
 
-        // 4. 再通过真实 IModelResolver 调用，拿到实际返回
+        // 调试不发送请求。只读恢复候选，避免占用真实提问用于恢复线路的半开租约。
         ModelResolutionResult? actual = null;
         string? actualError = null;
         try
         {
-            actual = await _resolver.ResolveAsync(code, type, expected, ct: ct);
+            actual = await _resolver.ResolveMetadataAsync(code, type, expected, ct: ct);
         }
         catch (Exception ex)
         {
