@@ -1393,11 +1393,39 @@ public sealed class InformationDeliveryTemplateTests
         var result = ActionCourse("核对数量。") with
             { IndexHtml = "<article><h3>数量</h3><p>超过200条需分包。</p><span>归档要求 · 提交数量</span><span>作者裁定</span></article>" };
         Assert.Null(InformationDeliveryTemplates.EditorialProblem(result, run));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(result with
+            { IndexHtml = "<article><h3>归档要求 · 提交数量</h3><p>超过200条需分包。</p><cite>作者裁定</cite></article>" }, run));
         var files = DesignArtifactWorkspaceContract.BuildInputPackage(run, null).Files;
         using var task = JsonDocument.Parse(Convert.FromBase64String(files.Single(f => f.Path == "brief/task.json").ContentBase64));
         var input = task.RootElement.GetProperty("input").GetProperty("deliveryCourse");
         Assert.Empty(input.GetProperty("sourceNames").EnumerateArray());
         Assert.Equal("归档要求", Assert.Single(input.GetProperty("sourceTitles").EnumerateArray()).GetString());
+    }
+
+    [Theory]
+    [InlineData("strong", "作者裁定已明确执行规则")]
+    [InlineData("cite", "作者补答规定了以下要求")]
+    [InlineData("h3", "作者裁定已确认处理方式")]
+    [InlineData("span", "作者裁定：")]
+    public void RuleCreditIncludesAffirmativeHeadingsButNotAdjacentOrQualifiedText(string tag, string heading)
+    {
+        var run = PracticeRun();
+        run.DeliveryCorrections = [new("first", 1, "恰好 200 条也要分包。", DateTime.UtcNow)];
+        string? Check(string html) => InformationDeliveryTemplates.EditorialProblem(
+            ActionCourse("核对数量。") with { IndexHtml = html }, run);
+        const string claim = "<p>恰好 200 条必须分包。归档条目总数超过 200 条时必须分包。</p>";
+        const string original = "<cite>《操作说明》提交数量</cite>";
+        var card = $"<aside><{tag}>{heading}</{tag}>{claim}</aside>";
+        Assert.Contains("作者裁定", Check(card + original));
+        Assert.Contains("作者裁定", Check(card.Replace(heading, heading + "<span aria-hidden='true'>›</span>")));
+        Assert.Contains("作者裁定", Check(card.Replace(claim, claim + "<p style='display:none'>《归档要求》</p>")));
+        Assert.Null(Check(card.Replace("<aside>", "<aside style='display:none'>") + "<span>作者裁定</span>"));
+        Assert.Null(Check(card.Replace(claim, claim + original)));
+        Assert.Null(Check(card.Replace(claim, "<p>恰好 200 条必须分包。</p>") + claim));
+        Assert.Null(Check(card.Replace(heading, "作者裁定仅补充等号边界")));
+        Assert.Null(Check(card.Replace(heading, "作者裁定未涉及以下规则")));
+        Assert.Null(Check(card.Replace(heading, "作者裁定明确的每包上限。")));
+        Assert.Null(Check(card.Replace($"<{tag}>", $"<{tag} hidden>")));
     }
 
     [Theory]

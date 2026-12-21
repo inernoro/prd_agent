@@ -24,14 +24,16 @@ function withoutSource(text: string, label: string) {
 function asksDisposition(question: string, boundary: string): boolean {
   const text = compact(question);
   const label = compact(boundary);
-  const direct = afterQuantityRule(text, label);
+  // 同一条完整引文也可能在问句后。仅在匹配副本中调序，沿用两侧数值、单位与对象的检查。
+  const suffix = /^([^?。]+\?)(《[^?。]+。)$/u.exec(text);
+  const direct = afterQuantityRule(suffix ? suffix[2] + suffix[1] : text, label);
   // 只在匹配副本中略过无附加条件的影响说明。问号后还有适用范围时保留独立提醒。
   const sentence = direct?.replace(/([?。])(?:这|该决定)会改变执行人的(?:准备|提交)(?:动作|方式)。?$/, '$1')
     ?? withoutSource(text, label);
   if (/[?。]./.test(sentence)) return false;
   // 只跳过无条件的数量主语。保留角色、资料范围和加急等限定，不能仅凭数字相同合并。
   const quantity = sentence.replace(/^(?:当|若|如果|在)/, '')
-    .replace(/^(?:提交|归档)?(?:数量|总条数|条数|总量|总数)/, '');
+    .replace(/^(?:提交|归档条目|归档)?(?:数量|总条数|条数|总量|总数)/, '');
   const equality = /^(?:(?:恰好|刚好|正好)(?:等于|为|是)?|等于|为|是)/.exec(quantity);
   if (!equality) return false;
   const subject = quantity.slice(equality[0].length);

@@ -7,6 +7,20 @@ const sides = '《归档操作说明》“提交数量”只规定少于 200 条
 const counted = '《归档操作说明》“提交数量”仅规定归档条目少于 200 条时可单包提交、归档条目超过 200 条时需分包。';
 const choice = '归档条目恰好为 200 条时，是可单包提交还是需分包？';
 const totalQuestion = '《source-A》“提交数量”只说明少于 200 条可单包提交、超过 200 条需分包。提交总量恰好为 200 条时，应单包提交还是分包？';
+const totalWithCitation = '归档条目总数恰好为 200 条时，应单包提交还是分包？' + sides;
+it.each([totalWithCitation, '归档条目总数恰好为 200 条时，应单包提交还是分包？' + counted,
+  '归档条目总数恰好为 200 条时，应单包提交还是分包？'])('等值问题后置出处时快捷项留在原问旁 %s', q => {
+  const deadline = '两份原文应采用哪个关闭时限？';
+  expect(deliveryQuestions(['200 条'], [q, deadline])).toEqual([{ text: q, boundary: '200 条' }, { text: deadline }]);
+});
+it.each([totalWithCitation.replace('超过 200 条', '超过 200 份'), totalWithCitation.replace('超过 200', '超过 300'),
+  totalWithCitation.replace('归档条目', '退件条目'), totalWithCitation.replace('应单包', '审核人应单包'),
+  totalWithCitation + '仅限夜班。', totalWithCitation + '另外还应做什么？', totalWithCitation.replace('？', '？仅限夜班。'),
+  '待提交记录总数恰好为 200 条时，应单包提交还是分包？' + counted,
+])('后置引文的条件或对象不一致时保留独立快捷项 %s', q => {
+  expect(deliveryQuestions(['200 条'], [q]).map(row => row.boundary)).toEqual(['200 条', undefined]);
+});
+
 it('带可选与必须的完整处置问句后附行动影响，仍沿用原句', () => {
   const question = counted + choice + '这会改变执行人的准备方式。';
   expect(deliveryQuestions(['200 条'], [question])).toEqual([{ text: question, boundary: '200 条' }]);

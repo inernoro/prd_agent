@@ -172,23 +172,25 @@ internal static partial class InformationDeliverySources
         return result.ToArray();
     }
 
+    private static string Visible(AngleSharp.Dom.IElement el) =>
+        Compact(HostedSiteRevisionRules.ExtractVisibleText(el.OuterHtml)).Trim('。');
+
+    private static bool Hidden(AngleSharp.Dom.IElement el)
+    {
+        for (var node = el; node != null; node = node.ParentElement)
+            if (node.Matches("[hidden],[aria-hidden=true],template,noscript") ||
+                node.GetAttribute("style") is { } style &&
+                Regex.IsMatch(style, @"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\s*(?:!important\s*)?(?:;|$)", RegexOptions.IgnoreCase))
+                return true;
+        return false;
+    }
+
     private static bool MissingReplyCredit(DesignArtifactRun run, Duty[] claims, string html)
     {
         var labels = SourceTitles(run, SourceNames(run).ToDictionary(n => n.Position, n => n.Title))
             .Select(Compact).ToArray();
         using var doc = new HtmlParser(new HtmlParserOptions { IsScripting = false }).ParseDocument(html);
         const string tag = "span,cite,small,strong,b,em";
-        static string Visible(AngleSharp.Dom.IElement el) =>
-            Compact(HostedSiteRevisionRules.ExtractVisibleText(el.OuterHtml)).Trim('。');
-        static bool Hidden(AngleSharp.Dom.IElement el)
-        {
-            for (var node = el; node != null; node = node.ParentElement)
-                if (node.Matches("[hidden],[aria-hidden=true],template,noscript") ||
-                    node.GetAttribute("style") is { } style &&
-                    Regex.IsMatch(style, @"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\s*(?:!important\s*)?(?:;|$)", RegexOptions.IgnoreCase))
-                    return true;
-            return false;
-        }
         foreach (var label in doc.QuerySelectorAll(tag))
         {
             if (label.ParentElement is not { } card || !card.Matches("article,aside,div,li,figure,blockquote")
@@ -668,6 +670,10 @@ internal static partial class InformationDeliverySources
         return false;
     }
 
+    // 肯定式标题会把它下面的规则署给作者。不能把限定说明、否定句或提问当成全卡署名。
+    [GeneratedRegex(@"^作者(?:裁定|补答)(?:已?(?:明确|规定|确认)了?(?:以下|下列|如下|当前|生效的?)?(?:执行规则|操作规则|处理方式|提交方式|规则|要求|做法|条件))?[:。]?$", RegexOptions.CultureInvariant, 500)]
+    private static partial Regex AuthorHeading();
+
     internal static string? Problem(DesignArtifactRun run, string[] replies, JsonElement chapters, string html)
     {
         var source = Originals(run);
@@ -722,31 +728,30 @@ internal static partial class InformationDeliverySources
                 return $"第 {number} 章{issueText}";
         }
         pageText ??= Compact(HostedSiteRevisionRules.ExtractVisibleText(html));
-        if (!pageText.Contains("作者裁定", StringComparison.Ordinal)) return null;
+        if (!pageText.Contains("作者裁定", StringComparison.Ordinal) && !pageText.Contains("作者补答", StringComparison.Ordinal)) return null;
         if (Misattributed(pageText, sourceOnly)) return issueText;
         using var document = new HtmlParser(new HtmlParserOptions { IsScripting = false }).ParseDocument(html);
         // 署名只管当前卡片。标题不算另一条规则，不跨多个规则区块合并归属。
         const string card = "div,li,p,dd,aside,td,section,article,figure,blockquote";
-        const string hidden = "[hidden],[aria-hidden=true],template,noscript";
+        const string credit = "span,cite,small,strong,b,em,h1,h2,h3,h4,h5,h6";
         var titles = SourceTitles(run, SourceNames(run).ToDictionary(n => n.Position, n => n.Title))
             .Select(title => Compact(title) + "·").ToArray();
         bool JointCitation(AngleSharp.Dom.IElement item)
         {
-            if (!item.Matches("span,cite,small,strong,b,em") || item.Matches(hidden)) return false;
-            var text = Compact(HostedSiteRevisionRules.ExtractVisibleText(item.OuterHtml)).Trim('。');
-            if (text.Length == 0 || text.TrimEnd(':') == "作者裁定") return false;
+            if (!item.Matches(credit) || Hidden(item)) return false;
+            var text = Visible(item);
+            if (text.Length == 0 || AuthorHeading().IsMatch(text)) return false;
             return item.LocalName == "cite" || titles.Any(t => text.Length > t.Length && text.StartsWith(t, StringComparison.Ordinal));
         }
 
-        foreach (var label in document.QuerySelectorAll("span,cite,small,strong,b,em"))
+        foreach (var label in document.QuerySelectorAll(credit))
         {
-            if (label.ChildElementCount != 0 || label.TextContent.Trim().TrimEnd(':', '：').TrimEnd() != "作者裁定"
-                || label.ParentElement is not { } parent || !parent.Matches(card)
-                || parent.Children.Count(c => c.Matches(card + ",ul,ol,table") && !c.Matches(hidden)) > 1
-                || parent.Children.Any(JointCitation)
-                || label.Closest(hidden) != null) continue;
-            var block = Compact(HostedSiteRevisionRules.ExtractVisibleText(parent.OuterHtml));
-            if (!block.Contains("作者裁定") || Regex.IsMatch(block, "《|原文|原始|资料|来源|被替代|不采用|作者裁定:[^。!?]")) continue;
+            if (label.ParentElement is not { } parent || !parent.Matches(card)
+                || !label.TextContent.Contains('作') || Hidden(label) || !AuthorHeading().IsMatch(Visible(label))
+                || parent.Children.Count(c => c.Matches(card + ",ul,ol,table") && !Hidden(c)) > 1
+                || parent.Children.Any(JointCitation)) continue;
+            var block = Visible(parent);
+            if (Regex.IsMatch(block, "《|原文|原始|资料|来源|被替代|不采用|作者裁定:[^。!?]")) continue;
             if (Limits(block).Any(sourceOnly.Contains))
                 return issueText;
         }

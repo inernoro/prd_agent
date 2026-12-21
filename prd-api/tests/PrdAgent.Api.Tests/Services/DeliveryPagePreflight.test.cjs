@@ -211,6 +211,25 @@ test('清单行内的作者署名也要区分原文和补答，不跨段取出�
   ]) assert.equal(check(t, html).status, 0, html);
 });
 
+test('明确署给作者的标题覆盖本卡，限定描述、邻卡与同卡联合署名分开处理', t => {
+  const claim = '<p>恰好 200 条必须分包。归档条目总数超过 200 条时必须分包。</p>';
+  const original = '<cite>《操作说明》提交数量</cite>';
+  for (const heading of ['<strong>作者裁定已明确执行规则</strong>', '<cite>作者补答规定了以下要求</cite>',
+    '<h3>作者裁定已确认处理方式</h3>', '<span>作者裁定：</span>']) {
+    const html = '<aside>' + heading + claim + '</aside>';
+    assert.match(check(t, html + original).stderr, /作者裁定.*原文/);
+    assert.match(check(t, html.replace('</', '<span aria-hidden="true">›</span></')).stderr, /作者裁定.*原文/);
+    assert.match(check(t, html.replace(claim, claim + '<p style="display:none">《归档要求》</p>')).stderr, /作者裁定.*原文/);
+    assert.equal(check(t, html.replace('<aside>', '<aside style="display:none">') + '<span>作者裁定</span>').status, 0);
+    assert.equal(check(t, html.replace(claim, '<h3>归档要求 · 提交数量</h3>' + claim), { sourceTitles: ['归档要求'] }).status, 0);
+    assert.equal(check(t, html.replace(claim, claim + original)).status, 0);
+    assert.equal(check(t, html.replace(claim, '<p>恰好 200 条必须分包。</p>') + claim).status, 0);
+    assert.equal(check(t, html, { correction: answer + '超过 200 条必须分包。' }).status, 0);
+  }
+  for (const note of ['作者裁定仅补充等号边界', '作者裁定未涉及以下规则', '作者裁定明确的每包上限。'])
+    assert.equal(check(t, '<aside><strong>' + note + '</strong>' + claim + '</aside>').status, 0);
+});
+
 test('摘要卡和文末的单独作者标签不能覆盖只在原文出现的比较条件', t => {
   const blocks = [
     '<div><b>恰好 200 条必须分包。超过 200 条需分包。每包必须少于 200 条。</b><span>作者裁定</span></div>',

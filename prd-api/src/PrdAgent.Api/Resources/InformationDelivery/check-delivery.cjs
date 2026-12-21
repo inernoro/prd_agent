@@ -95,6 +95,9 @@ function checkDutyCredit(card) {
   }
 }
 
+// 限定说明、否定或疑问不代表整张卡的出处。与收稿时的 AuthorHeading 保持一致。
+const authorHeading = /^作者(?:裁定|补答)(?:已?(?:明确|规定|确认)了?(?:以下|下列|如下|当前|生效的?)?(?:执行规则|操作规则|处理方式|提交方式|规则|要求|做法|条件))?[:。]?$/;
+
 function visibleText(html, authorBlocks, citations) {
   const block = /^(address|article|aside|blockquote|dd|div|dl|dt|figcaption|figure|footer|h[1-6]|header|li|main|nav|ol|p|section|table|tbody|td|tfoot|th|thead|tr|ul)$/i;
   const markup = /<!--[\s\S]*?-->|<\/?([a-z][\w:-]*)\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/ig;
@@ -140,15 +143,16 @@ function visibleText(html, authorBlocks, citations) {
               (parent.paragraphs ??= []).push(decode(parts.slice(element.start)).normalize('NFKC').replace(/[\s*_]/g, ''));
             checkDutyCredit(element);
           }
-          if (parent && /^(span|cite|small|strong|b|em)$/.test(element.name)) {
+          if (parent && /^(span|cite|small|strong|b|em|h[1-6])$/.test(element.name)) {
             const label = decode(parts.slice(element.start)).trim();
-            if (contract.replyOnlyDuties?.length) {
-              const clean = label.normalize('NFKC').replace(/[\s*_]/g, '').replace(/:$/, '');
+            const normalized = label.normalize('NFKC').replace(/[\s*_]/g, '');
+            if (contract.replyOnlyDuties?.length && !/^h[1-6]$/.test(element.name)) {
+              const clean = normalized.replace(/:$/, '');
               if (titles.some(t => clean === '《' + t.slice(0, -1) + '》' ||
                   clean.startsWith('《' + t.slice(0, -1) + '》·') || clean.startsWith(t))) parent.original = true;
               if (/作者裁定|作者补答/.test(clean)) parent.replyCredit = true;
             }
-            if (/^作者裁定\s*[:：]?$/.test(label)) parent.author = true;
+            if (authorHeading.test(normalized)) parent.author = true;
             else if (element.name === 'cite' && label) parent.otherCitation = true;
             else if (label.includes('·')) {
               const clean = label.normalize('NFKC').replace(/[\s*_]/g, '');
