@@ -3,7 +3,6 @@ import { MotionLink as Link } from '@/components/layout/RouteMotion';
 import { cardSnapshot } from '@/components/layout/CardVisit';
 import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
-import { cdsHoleImage } from '../../../../src/shared/cds-hole';
 import type { DesignComment, DesignEntry, DesignModuleRef, DesignTheme, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../../src/shared/design-workspace';
 import { charterOf, FrameworkBadge, FrameworkPreview, FrameworkStatus, frameworkTabs, frameworkUses } from './DesignFrameworkCards';
 import { FolderCover } from './FolderCover';
@@ -39,12 +38,15 @@ type LibraryQuery = {
 };
 
 export interface BoardMetaPatch {
+  title?: string;
   group?: string | null;
   scope?: DesignModuleRef | null;
   visibility?: 'personal' | 'team';
   teamId?: string | null;
   teamLabel?: string | null;
   tags?: string[] | null;
+  activeSheetId?: string;
+  topicKey?: string | null;
 }
 
 type DraggedDesignItem = {
@@ -351,11 +353,12 @@ function summarizeDesignStatusChange(entry: DesignEntry, viewer: DesignViewerSta
 }
 
 function summarizeBoardStatusChange(board: DesignBoardEntry, nowMs = Date.now()): StatusChangeSummary {
-  const latestVer = board.versions?.at(-1);
+  const sheetCount = Math.max(1, board.sheetCount ?? board.sheets?.length ?? 1);
+  const frameTotal = board.totalFrameCount ?? board.frames.length;
   if (board.promotedDesignKey) {
     return {
       badge: '已转需求',
-      detail: `已从画板升级为正式需求 ${board.promotedDesignKey}`,
+      detail: `已从草稿升级为正式需求 ${board.promotedDesignKey}`,
       hasTransition: true,
       isUnread: false,
     };
@@ -367,17 +370,11 @@ function summarizeBoardStatusChange(board: DesignBoardEntry, nowMs = Date.now())
       isUnread: false,
     };
   }
-  if (latestVer) {
-    return {
-      badge: `定版 V${latestVer.version}`,
-      detail: `已标记画板版本 V${latestVer.version}（${latestVer.label}）`,
-      hasTransition: true,
-      isUnread: isTimestampTodayInShanghai(latestVer.createdAt, nowMs),
-    };
-  }
   const updatedToday = isTimestampTodayInShanghai(board.updatedAt, nowMs);
   return {
-    detail: updatedToday ? `${board.ownerLabel ?? board.author.label}今天更新了画板` : `自由画板 · ${board.frames.length} 屏`,
+    detail: updatedToday
+      ? `${board.ownerLabel ?? board.author.label}今天更新了草稿`
+      : `设计草稿 · ${sheetCount > 1 ? `${sheetCount} 张纸 · ` : ''}${frameTotal} 屏`,
     hasTransition: updatedToday,
     isUnread: updatedToday,
   };
@@ -507,7 +504,7 @@ export function BoardCanvasGlyph({ size = 13 }: { size?: number }) {
   );
 }
 
-function resolveBoardBrandKind(board: DesignBoardEntry): 'cds' | 'map' | 'llmgw' {
+function detectExplicitBoardBrandKind(board: DesignBoardEntry): 'cds' | 'map' | 'llmgw' | null {
   const sys = (board.scope?.systemId ?? '').trim().toLowerCase();
   if (sys === 'llmgw' || sys === 'llm-gateway') return 'llmgw';
   if (sys === 'map' || sys === 'prd-admin' || sys === 'prd-api' || sys === 'prd-agent') return 'map';
@@ -520,8 +517,12 @@ function resolveBoardBrandKind(board: DesignBoardEntry): 'cds' | 'map' | 'llmgw'
   const hay = `${board.group ?? ''} ${board.title}`.toLowerCase();
   if (hay.includes('fw-llmgw') || /\bllmgw\b|llm\s*gateway|模型网关/.test(hay)) return 'llmgw';
   if (hay.includes('fw-map-admin') || /\bprd-admin\b|(?:^|[\s·\-_/])map(?:$|[\s·\-_/]|平台|管理台|移动端)/.test(hay)) return 'map';
-  if (hay.includes('fw-cds-ui')) return 'cds';
-  return 'cds';
+  if (hay.includes('fw-cds-ui') || /(?:^|[\s·\-_/])cds(?:$|[\s·\-_/]|控制台|设计|部署|发布)/.test(hay)) return 'cds';
+  return null;
+}
+
+function resolveBoardBrandKind(board: DesignBoardEntry): 'cds' | 'map' | 'llmgw' {
+  return detectExplicitBoardBrandKind(board) ?? 'cds';
 }
 
 function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: DesignTheme }) {
@@ -530,23 +531,20 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
   const patternId = `dots-${board.id.replace(/[^a-zA-Z0-9_-]/g, '')}-${theme}`;
   const dark = theme === 'dark';
   const brandKind = resolveBoardBrandKind(board);
-  const latestVer = board.versions?.at(-1);
 
-  const cardBg = dark ? '#1f2229' : '#ffffff';
-  const cardAlt = dark ? '#262932' : '#f8f6f2';
-  const border = dark ? '#383c48' : '#d8d3c9';
-  const borderFocus = dark ? '#e4e4e7' : '#292524';
-  const ink = dark ? '#e4e4e7' : '#292524';
-  const sub = dark ? '#9ca3af' : '#78716c';
-  const defaultBlock = dark ? '#2c303b' : '#ece8e1';
+  // 低对比度、轻线框缩略图（弱化草稿视觉权重，不与正式设计稿封面或下方卡片主标题争夺注意力）
+  const cardBg = dark ? '#1c1f26' : '#fcfbf9';
+  const cardAlt = dark ? '#22262f' : '#f5f3ee';
+  const border = dark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(28, 25, 23, 0.085)';
+  const ink = dark ? '#d4d4d8' : '#57534e';
+  const sub = dark ? '#71717a' : '#a8a29e';
+  const defaultBlock = dark ? '#282c36' : '#ece8e1';
   const brandAccent =
-    brandKind === 'cds' ? '#e05d26' : brandKind === 'llmgw' ? '#7c3aed' : '#d97757';
+    brandKind === 'cds' ? '#d97757' : brandKind === 'llmgw' ? '#8b5cf6' : '#c97a5e';
 
   const useTwoRowMatrix =
     count >= 3 && (board.defaultLayout === 'grid' || frames.some(f => f.y > (frames[0]?.y ?? 0) + 180));
   const previewFrames = frames.slice(0, useTwoRowMatrix ? 4 : frames.some(f => f.width >= 720) ? 3 : 4);
-  const extraCount = Math.max(0, count - previewFrames.length);
-  const boardHeadline = board.title.replace(/^[^·]+·\s*/, '').slice(0, 18);
 
   const renderArchetypeBody = (
     meta: ReturnType<typeof extractBoardFramePreviewMeta>,
@@ -558,23 +556,23 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
     compactRow: boolean,
   ) => {
     const pad = w <= 56 ? 4.5 : 6.5;
-    const topY = compactRow ? 13 : 15;
+    const topY = compactRow ? 12 : 14;
     const availW = Math.max(14, w - pad * 2);
     const availH = Math.max(12, h - topY - 4);
-    const heading = meta.headings?.[0]?.slice(0, Math.max(4, Math.floor(availW / 6.2))) ?? '';
+    const heading = meta.headings?.[0]?.slice(0, Math.max(4, Math.floor(availW / 6.5))) ?? '';
 
     if (meta.archetype === 'mobile-cards') {
       return (
         <g transform={`translate(${pad}, ${topY})`}>
           {heading && availH >= 34 && (
-            <text x="0" y="6.2" fill={labelFill} fillOpacity="0.78" fontSize="5.8" fontWeight="600" fontFamily="Inter, system-ui, sans-serif">
+            <text x="0" y="5.8" fill={labelFill} fillOpacity="0.46" fontSize="5.4" fontWeight="500" fontFamily="Inter, system-ui, sans-serif">
               {heading}
             </text>
           )}
-          <rect x="0" y={heading ? 9 : 2} width={availW} height={Math.min(18, availH * 0.34)} rx="3" fill={accent} fillOpacity="0.18" />
-          <rect x="0" y={(heading ? 12 : 5) + Math.min(18, availH * 0.34)} width={availW} height={Math.min(14, availH * 0.25)} rx="2.5" fill={innerBlock} />
+          <rect x="0" y={heading ? 8.5 : 2} width={availW} height={Math.min(18, availH * 0.34)} rx="2.5" fill={accent} fillOpacity="0.11" />
+          <rect x="0" y={(heading ? 11.5 : 5) + Math.min(18, availH * 0.34)} width={availW} height={Math.min(14, availH * 0.25)} rx="2" fill={innerBlock} fillOpacity="0.62" />
           {availH >= 48 && (
-            <rect x="0" y={availH - 9} width={availW} height="6.5" rx="3" fill={accent} fillOpacity="0.78" />
+            <rect x="0" y={availH - 9} width={availW} height="5.5" rx="2.5" fill={accent} fillOpacity="0.34" />
           )}
         </g>
       );
@@ -590,18 +588,19 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
               x={k * (kpiW + 3)}
               y="0"
               width={kpiW}
-              height={Math.min(14, availH * 0.32)}
-              rx="2.4"
+              height={Math.min(13, availH * 0.3)}
+              rx="2"
               fill={k === 0 ? accent : innerBlock}
-              fillOpacity={k === 0 ? 0.24 : 0.92}
+              fillOpacity={k === 0 ? 0.13 : 0.62}
             />
           ))}
-          <rect x="0" y={Math.min(17, availH * 0.38)} width={availW} height={Math.max(10, availH - Math.min(19, availH * 0.4))} rx="3" fill={innerBlock} fillOpacity="0.72" />
+          <rect x="0" y={Math.min(16, availH * 0.37)} width={availW} height={Math.max(10, availH - Math.min(18, availH * 0.4))} rx="2.5" fill={innerBlock} fillOpacity="0.52" />
           <polyline
-            points={`3,${availH - 6} ${availW * 0.3},${availH - 12} ${availW * 0.58},${availH - 9} ${availW - 3},${availH - 16}`}
+            points={`3,${availH - 6} ${availW * 0.3},${availH - 11} ${availW * 0.58},${availH - 8.5} ${availW - 3},${availH - 14}`}
             fill="none"
             stroke={accent}
-            strokeWidth="1.35"
+            strokeOpacity="0.45"
+            strokeWidth="1"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
@@ -614,36 +613,35 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
       const sideW = Math.max(8, availW - mainW - 3);
       return (
         <g transform={`translate(${pad}, ${topY})`}>
-          <rect x="0" y="0" width={mainW} height={availH} rx="2.5" fill={innerBlock} fillOpacity="0.65" />
-          <rect x="3" y="4" width={Math.max(6, mainW * 0.6)} height="3.2" rx="1.4" fill={labelFill} fillOpacity="0.55" />
-          <rect x="3" y="10" width={Math.max(6, mainW - 6)} height={Math.max(6, availH * 0.34)} rx="2" fill={accent} fillOpacity="0.16" />
-          <rect x={mainW + 3} y="0" width={sideW} height={availH} rx="2.5" fill={accent} fillOpacity="0.14" stroke={accent} strokeOpacity="0.32" strokeWidth="0.6" />
+          <rect x="0" y="0" width={mainW} height={availH} rx="2" fill={innerBlock} fillOpacity="0.5" />
+          <rect x="3" y="4" width={Math.max(6, mainW * 0.55)} height="2.8" rx="1.2" fill={labelFill} fillOpacity="0.34" />
+          <rect x="3" y="9.5" width={Math.max(6, mainW - 6)} height={Math.max(6, availH * 0.32)} rx="1.8" fill={accent} fillOpacity="0.1" />
+          <rect x={mainW + 3} y="0" width={sideW} height={availH} rx="2" fill={accent} fillOpacity="0.08" stroke={accent} strokeOpacity="0.18" strokeWidth="0.55" />
         </g>
       );
     }
 
-    // sidebar-table / form-flow / editorial
-    const railW = availW >= 54 ? 7 : 0;
+    const railW = availW >= 54 ? 6.5 : 0;
     const bodyX = railW ? railW + 3.5 : 0;
     const bodyW = Math.max(10, availW - bodyX);
     const rowCount = compactRow ? 2 : 3;
     return (
       <g transform={`translate(${pad}, ${topY})`}>
-        {railW > 0 && <rect x="0" y="0" width={railW} height={availH} rx="2" fill={innerBlock} fillOpacity="0.82" />}
+        {railW > 0 && <rect x="0" y="0" width={railW} height={availH} rx="1.8" fill={innerBlock} fillOpacity="0.55" />}
         {heading ? (
-          <text x={bodyX} y="5.8" fill={labelFill} fillOpacity="0.78" fontSize="5.6" fontWeight="600" fontFamily="Inter, system-ui, sans-serif">
+          <text x={bodyX} y="5.4" fill={labelFill} fillOpacity="0.46" fontSize="5.2" fontWeight="500" fontFamily="Inter, system-ui, sans-serif">
             {heading}
           </text>
         ) : (
-          <rect x={bodyX} y="1" width={bodyW * 0.54} height="3.6" rx="1.5" fill={labelFill} fillOpacity="0.58" />
+          <rect x={bodyX} y="1" width={bodyW * 0.5} height="3" rx="1.3" fill={labelFill} fillOpacity="0.32" />
         )}
         {Array.from({ length: rowCount }).map((_, rIdx) => {
-          const ry = 9 + rIdx * (compactRow ? 8.5 : 11);
+          const ry = 8.5 + rIdx * (compactRow ? 8.5 : 11);
           if (ry + 6 > availH) return null;
           return (
             <g key={rIdx}>
-              <rect x={bodyX} y={ry} width={bodyW} height={compactRow ? 6.2 : 8} rx="2" fill={rIdx === 0 ? accent : innerBlock} fillOpacity={rIdx === 0 ? 0.16 : 0.8} />
-              <rect x={bodyX + 3} y={ry + 2} width={bodyW * (rIdx % 2 === 0 ? 0.46 : 0.36)} height="2.4" rx="1" fill={labelFill} fillOpacity="0.5" />
+              <rect x={bodyX} y={ry} width={bodyW} height={compactRow ? 5.8 : 7.5} rx="1.8" fill={rIdx === 0 ? accent : innerBlock} fillOpacity={rIdx === 0 ? 0.1 : 0.56} />
+              <rect x={bodyX + 3} y={ry + 1.8} width={bodyW * (rIdx % 2 === 0 ? 0.44 : 0.34)} height="2" rx="1" fill={labelFill} fillOpacity="0.28" />
             </g>
           );
         })}
@@ -660,87 +658,46 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
     >
       <defs>
         <pattern id={patternId} width="14" height="14" patternUnits="userSpaceOnUse">
-          <circle cx="3" cy="3" r="0.95" fill="var(--db-canvas-dot)" />
+          <circle cx="3" cy="3" r="0.8" fill="var(--db-canvas-dot)" />
         </pattern>
       </defs>
       <rect width="260" height="150" fill="var(--db-canvas-bg)" />
-      <rect width="260" height="150" fill={`url(#${patternId})`} />
-
-      {/* 左上角真实企业品牌标识、画板简题与版本徽章 */}
-      <g transform="translate(11, 9)">
-        {brandKind === 'cds' ? (
-          <image x="0" y="1" width="13" height="13" href={cdsHoleImage} />
-        ) : brandKind === 'map' ? (
-          <g transform="translate(0,1) scale(0.42)" fill="#d97757">
-            <path d="m10 12.6 6 6.2v6.6l-6-6.2ZM22 12.6l-6 6.2v6.6l6-6.2Z" opacity="0.5" />
-            <path d="M5 7.4 10 12.8v12.8H5ZM27 7.4 22 12.8v12.8h5Z" stroke="#d97757" strokeWidth="1.8" strokeLinejoin="round" />
-          </g>
-        ) : (
-          <g transform="translate(0,1)">
-            <rect x="0" y="0" width="13" height="13" rx="3.2" fill="#7c3aed" />
-            <path d="M2.2 6.5h1.5l1.2 3.3 2.1-6.6 1.4 3.3h2.1" fill="none" stroke="#ffffff" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
-          </g>
-        )}
-        <text x="18" y="10.5" fill={ink} fillOpacity="0.82" fontSize="7.4" fontWeight="600" fontFamily="Inter, system-ui, sans-serif">
-          {boardHeadline}
-        </text>
-        {(latestVer || extraCount > 0) && (
-          <g transform="translate(184, 0)">
-            {latestVer && (
-              <g transform={`translate(${extraCount > 0 ? 0 : 28}, 0)`}>
-                <rect width="26" height="14" rx="7" fill={cardBg} stroke={border} strokeWidth="0.9" />
-                <text x="13" y="9.8" textAnchor="middle" fill={ink} fontSize="7.2" fontWeight="700" fontFamily="var(--cds-font-mono)">
-                  V{latestVer.version}
-                </text>
-              </g>
-            )}
-            {extraCount > 0 && (
-              <g transform="translate(30, 0)">
-                <rect width="26" height="14" rx="7" fill={cardBg} stroke={border} strokeWidth="0.9" />
-                <text x="13" y="9.8" textAnchor="middle" fill={sub} fontSize="7.2" fontWeight="600" fontFamily="var(--cds-font-mono)">
-                  +{extraCount}
-                </text>
-              </g>
-            )}
-          </g>
-        )}
-      </g>
+      <rect width="260" height="150" fill={`url(#${patternId})`} opacity="0.45" />
 
       {previewFrames.length === 0 ? (
-        <g transform="translate(74, 48)">
-          <rect width="112" height="68" rx="8" fill={cardAlt} stroke={border} strokeWidth="1" strokeDasharray="3 2" />
-          <text x="56" y="38" textAnchor="middle" fill={sub} fontSize="8.5" fontFamily="Inter, system-ui, sans-serif">空白自由画板</text>
+        <g transform="translate(74, 42)">
+          <rect width="112" height="66" rx="7" fill={cardAlt} fillOpacity="0.65" stroke={border} strokeWidth="0.85" strokeDasharray="3 2.5" />
+          <text x="56" y="36" textAnchor="middle" fill={sub} fontSize="8" fontWeight="450" fontFamily="Inter, system-ui, sans-serif">空白草稿</text>
         </g>
       ) : useTwoRowMatrix ? (
         (() => {
           const cols = 2;
-          const gapX = 8;
-          const gapY = 7;
-          const cardW = Math.floor((260 - 22 - gapX) / cols);
-          const cardH = 51;
+          const gapX = 9;
+          const gapY = 8;
+          const cardW = Math.floor((260 - 28 - gapX) / cols);
+          const cardH = 54;
           return previewFrames.map((f, idx) => {
             const col = idx % cols;
             const row = Math.floor(idx / cols);
-            const x = 11 + col * (cardW + gapX);
-            const y = 29 + row * (cardH + gapY);
+            const x = 14 + col * (cardW + gapX);
+            const y = 17 + row * (cardH + gapY);
             const meta = extractBoardFramePreviewMeta(f);
             const fDark = Boolean(meta.dark);
-            const surface = meta.bg ?? (fDark ? '#14161c' : cardBg);
-            const topStrip = meta.surface ?? (fDark ? '#1e212b' : cardAlt);
-            const innerBlock = fDark ? '#262a36' : defaultBlock;
-            const labelFill = meta.ink ?? (fDark ? '#f4f4f5' : ink);
+            const surface = fDark ? '#181a21' : cardBg;
+            const topStrip = fDark ? '#20232c' : cardAlt;
+            const innerBlock = fDark ? '#262a35' : defaultBlock;
+            const labelFill = fDark ? '#d4d4d8' : ink;
             const accent = meta.accent ?? brandAccent;
-            const isSelected = board.winnerFrameId ? board.winnerFrameId === f.id : idx === 0;
             return (
               <g key={f.id} transform={`translate(${x}, ${y})`}>
-                <rect width={cardW} height={cardH} rx="5.5" fill={surface} stroke={isSelected ? borderFocus : border} strokeWidth={isSelected ? '1.25' : '0.9'} />
-                <rect x="0.8" y="0.8" width={cardW - 1.6} height="10.5" rx="4.5" fill={topStrip} />
-                <circle cx="6.5" cy="6" r="2.1" fill={accent} />
-                <text x="11.5" y="8.4" fill={labelFill} fontSize="6.5" fontWeight="650" fontFamily="var(--cds-font-mono)">
+                <rect width={cardW} height={cardH} rx="5" fill={surface} stroke={border} strokeWidth="0.75" />
+                <rect x="0.6" y="0.6" width={cardW - 1.2} height="9.5" rx="4.2" fill={topStrip} fillOpacity="0.78" />
+                <circle cx="6" cy="5.4" r="1.6" fill={accent} fillOpacity="0.52" />
+                <text x="10.2" y="7.5" fill={labelFill} fillOpacity="0.48" fontSize="5.8" fontWeight="500" fontFamily="var(--cds-font-mono)">
                   {f.code.slice(0, 5)}
                 </text>
-                <text x={cardW - 5} y="8.2" textAnchor="end" fill={labelFill} fillOpacity="0.58" fontSize="5.6" fontFamily="Inter, system-ui, sans-serif">
-                  {f.title.slice(0, 9)}
+                <text x={cardW - 5} y="7.4" textAnchor="end" fill={labelFill} fillOpacity="0.38" fontSize="5.2" fontFamily="Inter, system-ui, sans-serif">
+                  {f.title.slice(0, 8)}
                 </text>
                 {renderArchetypeBody(meta, cardW, cardH, accent, labelFill, innerBlock, true)}
               </g>
@@ -750,33 +707,33 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
       ) : (
         (() => {
           const cols = previewFrames.length;
-          const gap = cols === 1 ? 0 : 8;
+          const gap = cols === 1 ? 0 : 9;
           const hasWide = previewFrames.some(f => f.width >= 720);
           const cardW = hasWide
-            ? Math.floor((260 - 22 - gap * (cols - 1)) / cols)
-            : Math.min(56, Math.floor((236 - gap * (cols - 1)) / cols));
-          const startX = hasWide ? 11 : Math.round((260 - (cardW * cols + gap * (cols - 1))) / 2);
-          const frameH = 104;
-          return previewFrames.map((f, idx) => {
+            ? Math.floor((260 - 28 - gap * (cols - 1)) / cols)
+            : Math.min(56, Math.floor((232 - gap * (cols - 1)) / cols));
+          const startX = hasWide ? 14 : Math.round((260 - (cardW * cols + gap * (cols - 1))) / 2);
+          const frameH = 108;
+          return previewFrames.map(f => {
+            const idx = previewFrames.indexOf(f);
             const x = startX + idx * (cardW + gap);
             const meta = extractBoardFramePreviewMeta(f);
             const fDark = Boolean(meta.dark);
-            const surface = meta.bg ?? (fDark ? '#14161c' : cardBg);
-            const topStrip = meta.surface ?? (fDark ? '#1e212b' : cardAlt);
-            const innerBlock = fDark ? '#262a36' : defaultBlock;
-            const labelFill = meta.ink ?? (fDark ? '#f4f4f5' : ink);
+            const surface = fDark ? '#181a21' : cardBg;
+            const topStrip = fDark ? '#20232c' : cardAlt;
+            const innerBlock = fDark ? '#262a35' : defaultBlock;
+            const labelFill = fDark ? '#d4d4d8' : ink;
             const accent = meta.accent ?? brandAccent;
-            const isSelected = board.winnerFrameId ? board.winnerFrameId === f.id : idx === 0;
             return (
-              <g key={f.id} transform={`translate(${x}, 31)`}>
-                <rect width={cardW} height={frameH} rx="6" fill={surface} stroke={isSelected ? borderFocus : border} strokeWidth={isSelected ? '1.3' : '0.95'} />
-                <rect x="0.8" y="0.8" width={cardW - 1.6} height="11.5" rx="5" fill={topStrip} />
-                <circle cx="6.8" cy="6.5" r="2.2" fill={accent} />
-                <text x="12" y="9" fill={labelFill} fontSize="6.8" fontWeight="650" fontFamily="var(--cds-font-mono)">
+              <g key={f.id} transform={`translate(${x}, 21)`}>
+                <rect width={cardW} height={frameH} rx="5.5" fill={surface} stroke={border} strokeWidth="0.75" />
+                <rect x="0.6" y="0.6" width={cardW - 1.2} height="10.2" rx="4.6" fill={topStrip} fillOpacity="0.78" />
+                <circle cx="6.2" cy="5.7" r="1.7" fill={accent} fillOpacity="0.52" />
+                <text x="10.6" y="7.9" fill={labelFill} fillOpacity="0.48" fontSize="6" fontWeight="500" fontFamily="var(--cds-font-mono)">
                   {f.code.slice(0, 5)}
                 </text>
                 {cardW >= 82 && (
-                  <text x={cardW - 5} y="8.8" textAnchor="end" fill={labelFill} fillOpacity="0.6" fontSize="5.8" fontFamily="Inter, system-ui, sans-serif">
+                  <text x={cardW - 5} y="7.8" textAnchor="end" fill={labelFill} fillOpacity="0.38" fontSize="5.4" fontFamily="Inter, system-ui, sans-serif">
                     {f.title.slice(0, 10)}
                   </text>
                 )}
@@ -946,12 +903,15 @@ function DesignCard({
       </div>
       <div className="dw-card-meta">
         <span className="db-card-meta-lead">
-          <span className="dw-status" data-state={status} title={changeSummary.detail}>{entry.readOnlyDemo ? '只读演示' : status === 'failed' && failed !== undefined ? `V${failed} 未通过` : statusNames[status]}</span>
-          {changeSummary.badge && (
-            <span className="db-change-chip" data-testid={`design-change-chip-${entry.id}`} title={changeSummary.detail}>
-              {changeSummary.badge}
-            </span>
-          )}
+          <span className="dw-status" data-state={status} title={changeSummary.detail}>
+            {entry.readOnlyDemo
+              ? '只读演示'
+              : status === 'failed' && failed !== undefined
+                ? `V${failed} 未通过`
+                : status === 'draft' && entry.frozen !== undefined
+                  ? `${statusNames[status]} · 基线 V${entry.frozen}`
+                  : statusNames[status]}
+          </span>
           {folderName && folderName !== '未分组' && (
             onOpenFolder ? (
               <button
@@ -975,12 +935,12 @@ function DesignCard({
             <Link
               className="db-ref-inline"
               data-testid={`ref-board-chip-${entry.id}`}
-              title={`引自画板 ${refBoardId}`}
-              aria-label={`引自画板 ${refBoardId}`}
+              title={`引自草稿 ${refBoardId}`}
+              aria-label={`引自草稿 ${refBoardId}`}
               to={'/design?' + new URLSearchParams({ project: workspace.projectId, board: refBoardId })}
             >
               <Link2 size={11} />
-              <span className="db-list-only-text">引自画板 {refBoardId}</span>
+              <span className="db-list-only-text">引自草稿 {refBoardId}</span>
             </Link>
           )}
           {visibleTags.length > 0 && onSelectTag && (() => {
@@ -1008,7 +968,7 @@ function DesignCard({
           {designUpdatedTimeLabel(updatedAt)}
         </time>
       </div>
-      {(showKindBadge || Boolean(activeTag)) && visibleTags.length > 0 && onSelectTag && (
+      {Boolean(activeTag) && visibleTags.length > 0 && onSelectTag && (
         <div className="db-card-tags-row">
           {visibleTags.slice(0, 3).map(t => {
             const isTagActive = Boolean(normalizedActiveTag && normalizedActiveTag === t.toLowerCase());
@@ -1052,6 +1012,7 @@ function DesignBoardCard({
   canEdit,
   folderOptions = [],
   onPatchBoard,
+  onDeleteBoard,
   onDragStartItem,
   onDragEndItem,
 }: {
@@ -1066,16 +1027,25 @@ function DesignBoardCard({
   canEdit?: boolean;
   folderOptions?: Array<{ key: string; name: string; scope?: DesignModuleRef }>;
   onPatchBoard?: (boardId: string, patch: BoardMetaPatch) => void | boolean | Promise<void | boolean>;
+  onDeleteBoard?: (boardId: string) => void | boolean | Promise<void | boolean>;
   onDragStartItem?: (item: DraggedDesignItem, event: ReactDragEvent<HTMLElement>) => void;
   onDragEndItem?: () => void;
 }) {
   const [tagDraft, setTagDraft] = useState('');
+  const [renamingTitle, setRenamingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState(board.title);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [optimisticTags, setOptimisticTags] = useState<string[] | null>(null);
   const serverTagsRef = useRef<string[]>(board.tags ?? []);
   const latestTagsRef = useRef<string[]>(board.tags ?? []);
   const inFlightTagPatchesRef = useRef(0);
   const tagPatchQueueRef = useRef<Promise<void>>(Promise.resolve());
   const serverTagsKey = (board.tags ?? []).join('\u0000');
+
+  useEffect(() => {
+    setTitleDraft(board.title);
+    setConfirmingDelete(false);
+  }, [board.id, board.title]);
 
   useEffect(() => {
     const incoming = board.tags ?? [];
@@ -1087,7 +1057,13 @@ function DesignBoardCard({
   }, [board.id, board.revision, serverTagsKey]);
 
   const boardHref = '/design?' + new URLSearchParams({ project: projectId, board: board.id });
-  const latestVer = board.versions?.at(-1);
+  const sheetCount = Math.max(1, board.sheetCount ?? board.sheets?.length ?? 1);
+  const frameTotal = board.totalFrameCount ?? board.frames.length;
+  const specSummary = board.promotedDesignKey
+    ? '已转需求'
+    : sheetCount > 1
+      ? `${sheetCount} 张纸 · ${frameTotal} 屏`
+      : `${frameTotal} 屏`;
   const boardChangeSummary = summarizeBoardStatusChange(board);
   const boardTags = optimisticTags ?? (board.tags ?? []);
   const normalizedActiveTag = activeTag ? normalizeBoardTagToken(activeTag).toLowerCase() : '';
@@ -1169,23 +1145,83 @@ function DesignBoardCard({
     >
       <div className="dw-thumb">
         <BoardMiniThumbnail board={board} theme={theme} />
-        <Link className="dw-card-cover" to={boardHref} aria-label={'打开画板 ' + board.title} />
-        <span className="dw-card-new db-board-tag">
-          <BoardCanvasGlyph size={11} />
-          画板 · {board.frames.length} 屏{latestVer ? ` · V${latestVer.version}` : ''}
-        </span>
+        <Link className="dw-card-cover" to={boardHref} aria-label={'打开草稿 ' + board.title} />
       </div>
       <footer>
         <div className="dw-card-heading">
-          <Link className="dw-card-title" to={boardHref} title={board.title}>{board.title}</Link>
-          {canEdit && onPatchBoard && (
+          {renamingTitle && canEdit && onPatchBoard ? (
+            <div className="db-rail-inline-form flex-1" data-testid={`board-rename-form-${board.id}`}>
+              <input
+                type="text"
+                data-testid={`board-rename-input-${board.id}`}
+                value={titleDraft}
+                onChange={e => setTitleDraft(e.target.value)}
+                onKeyDown={e => {
+                  e.stopPropagation();
+                  if (e.key === 'Enter') {
+                    const clean = titleDraft.trim();
+                    if (clean && clean !== board.title) {
+                      void onPatchBoard(board.id, { title: clean });
+                    }
+                    setRenamingTitle(false);
+                  }
+                  if (e.key === 'Escape') {
+                    setTitleDraft(board.title);
+                    setRenamingTitle(false);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="db-rail-form-btn db-rail-form-btn--primary"
+                aria-label="保存草稿标题"
+                onClick={() => {
+                  const clean = titleDraft.trim();
+                  if (clean && clean !== board.title) {
+                    void onPatchBoard(board.id, { title: clean });
+                  }
+                  setRenamingTitle(false);
+                }}
+              >
+                <Check size={12} />
+              </button>
+              <button
+                type="button"
+                className="db-rail-form-btn"
+                aria-label="取消重命名草稿"
+                onClick={() => {
+                  setTitleDraft(board.title);
+                  setRenamingTitle(false);
+                }}
+              >
+                <X size={12} />
+              </button>
+            </div>
+          ) : (
+            <Link className="dw-card-title" to={boardHref} title={board.title}>{board.title}</Link>
+          )}
+          {canEdit && onPatchBoard && !renamingTitle && (
             <details className="db-card-menu" data-testid={`board-organize-menu-${board.id}`}>
-              <summary className="db-card-menu-btn" aria-label={`整理画板 ${board.title}`} title="管理文件夹与 #标签">
+              <summary className="db-card-menu-btn" aria-label={`整理草稿 ${board.title}`} title="重命名、移动文件夹、#标签或删除草稿">
                 <MoreHorizontal size={15} />
               </summary>
               <div className="db-card-menu-pop">
                 {canEdit && (
                   <>
+                    <button
+                      type="button"
+                      className="db-card-menu-item"
+                      data-testid={`board-rename-btn-${board.id}`}
+                      onClick={event => {
+                        const det = event.currentTarget.closest('details');
+                        if (det) det.open = false;
+                        setTitleDraft(board.title);
+                        setRenamingTitle(true);
+                      }}
+                    >
+                      <Edit3 size={13} />
+                      重命名草稿
+                    </button>
                     <div className="db-card-menu-group-label">移动到文件夹</div>
                     <button
                       type="button"
@@ -1233,7 +1269,7 @@ function DesignBoardCard({
                               className="db-tag-chip"
                               data-active={selected || undefined}
                               disabled={blockedByCap}
-                              title={blockedByCap ? `单张画板最多关联 ${MAX_BOARD_TAGS} 个标签` : undefined}
+                              title={blockedByCap ? `单份草稿最多关联 ${MAX_BOARD_TAGS} 个标签` : undefined}
                               onClick={() => toggleTag(t)}
                             >
                               #{t}
@@ -1262,13 +1298,52 @@ function DesignBoardCard({
                         type="button"
                         className="db-rail-head-action"
                         data-testid={`board-tag-add-${board.id}`}
-                        aria-label="添加画板标签"
+                        aria-label="添加草稿标签"
                         disabled={atTagLimit}
                         onClick={commitNewTag}
                       >
                         <Plus size={13} />
                       </button>
                     </div>
+                    {onDeleteBoard && (
+                      <>
+                        <div className="db-card-menu-group-label">管理</div>
+                        {!confirmingDelete ? (
+                          <button
+                            type="button"
+                            className="db-card-menu-item"
+                            data-testid={`board-delete-btn-${board.id}`}
+                            onClick={() => setConfirmingDelete(true)}
+                          >
+                            <Trash2 size={13} />
+                            删除草稿
+                          </button>
+                        ) : (
+                          <div className="dw-row gap-1 px-2 py-1">
+                            <button
+                              type="button"
+                              className="ep-button ep-button--primary"
+                              data-testid={`board-delete-confirm-${board.id}`}
+                              onClick={event => {
+                                const det = event.currentTarget.closest('details');
+                                if (det) det.open = false;
+                                setConfirmingDelete(false);
+                                void onDeleteBoard(board.id);
+                              }}
+                            >
+                              确认删除
+                            </button>
+                            <button
+                              type="button"
+                              className="ep-button"
+                              onClick={() => setConfirmingDelete(false)}
+                            >
+                              取消
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    )}
                   </>
                 )}
               </div>
@@ -1277,30 +1352,33 @@ function DesignBoardCard({
         </div>
         <div className="dw-card-meta">
           <span className="db-card-meta-lead">
-            <span className="dw-status" title={boardChangeSummary.detail}>自由画板</span>
-            {boardChangeSummary.badge && (
-              <span className="db-change-chip" data-testid={`board-change-chip-${board.id}`} title={boardChangeSummary.detail}>
-                {boardChangeSummary.badge}
-              </span>
-            )}
-            {folderName && folderName !== '未分组' && (
-              onOpenFolder ? (
-                <button
-                  type="button"
-                  className="db-folder-chip"
-                  data-testid={`board-folder-chip-${board.id}`}
-                  title={`所属文件夹：${folderName}（点击仅看该文件夹）`}
-                  onClick={onOpenFolder}
-                >
-                  <Folder size={11} />
-                  <span>{folderName}</span>
-                </button>
-              ) : (
-                <span className="db-folder-chip" title={`所属文件夹：${folderName}`}>
-                  <Folder size={11} />
-                  <span>{folderName}</span>
+            {folderName && folderName !== '未分组' ? (
+              <>
+                {onOpenFolder ? (
+                  <button
+                    type="button"
+                    className="db-folder-chip"
+                    data-testid={`board-folder-chip-${board.id}`}
+                    title={`所属文件夹：${folderName}（点击仅看该文件夹）`}
+                    onClick={onOpenFolder}
+                  >
+                    <Folder size={11} />
+                    <span>{folderName}</span>
+                  </button>
+                ) : (
+                  <span className="db-folder-chip" title={`所属文件夹：${folderName}`}>
+                    <Folder size={11} />
+                    <span>{folderName}</span>
+                  </span>
+                )}
+                <span className="db-figma-meta-sub" title={boardChangeSummary.detail}>
+                  · {specSummary}
                 </span>
-              )
+              </>
+            ) : (
+              <span className="db-figma-meta-sub" title={boardChangeSummary.detail}>
+                草稿 · {specSummary}
+              </span>
             )}
             {board.referencedByDesignId && (
               <Link
@@ -1314,34 +1392,12 @@ function DesignBoardCard({
                 <span className="db-list-only-text">被 {board.referencedByDesignId} 引用</span>
               </Link>
             )}
-            {boardTags.length > 0 && onSelectTag && (() => {
-              const cleanTags = boardTags.map(normalizeBoardTagToken).filter(Boolean);
-              if (!cleanTags.length) return null;
-              const matchedTag = normalizedActiveTag
-                ? cleanTags.find(t => t.toLowerCase() === normalizedActiveTag)
-                : undefined;
-              const filterTarget = matchedTag ?? cleanTags[0]!;
-              return (
-                <button
-                  type="button"
-                  className="db-tag-cue"
-                  data-testid={`board-tag-cue-${board.id}`}
-                  data-active={Boolean(matchedTag) || undefined}
-                  title={`标签：#${cleanTags.join(' #')}（点击${matchedTag ? '取消筛选' : `按 #${filterTarget} 筛选`}）`}
-                  aria-label={`标签 ${cleanTags.map(t => '#' + t).join(' ')}`}
-                  onClick={() => onSelectTag(matchedTag ? '' : filterTarget)}
-                >
-                  <Hash size={10} />
-                  <span>{cleanTags.length}</span>
-                </button>
-              );
-            })()}
           </span>
           <time className="db-board-meta-time" dateTime={board.updatedAt} title={designUpdatedFullTitle(board.updatedAt, boardChangeSummary.detail)}>
             {designUpdatedTimeLabel(board.updatedAt)}
           </time>
         </div>
-        {boardTags.length > 0 && (
+        {Boolean(activeTag) && boardTags.length > 0 && (
           <div className="db-card-tags-row" data-testid={`board-tags-${board.id}`}>
             {boardTags.slice(0, 3).map(t => {
               const cleanT = normalizeBoardTagToken(t);
@@ -1377,7 +1433,7 @@ function DesignBoardCard({
 
 const frameworkDrawer = cardSnapshot<string>();
 
-export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', query, onChange, mode, viewer, frameworkList, onFramework, onReview, onLarge, headerActions, command, onPatchBoard, onOpenTutorial }: {
+export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', query, onChange, mode, viewer, frameworkList, onFramework, onReview, onLarge, headerActions, command, onPatchBoard, onDeleteBoard, onOpenTutorial }: {
   workspace: DesignWorkspace;
   boards?: DesignBoardEntry[];
   kindFilter?: LibraryKindFilter;
@@ -1388,6 +1444,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   headerActions?: ReactNode;
   command?: DesignCommand;
   onPatchBoard?: (boardId: string, patch: BoardMetaPatch) => void | boolean | Promise<void | boolean>;
+  onDeleteBoard?: (boardId: string) => void | boolean | Promise<void | boolean>;
   onOpenTutorial?: () => void;
 }) {
   const theme = usePageTheme();
@@ -1480,7 +1537,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           (d.designKey ?? '').toLowerCase().startsWith('llmgw/') ||
           latestDesign(d).framework === 'FW-LLMGW',
       ) ||
-      boards.some(b => resolveBoardBrandKind(b) === 'llmgw');
+      boards.some(b => detectExplicitBoardBrandKind(b) === 'llmgw');
     if (!sysMap.has('llmgw') && (sysMap.has('cds') || sysMap.has('map')) && hasLlmgwArtifacts) {
       sysMap.set('llmgw', {
         id: 'llmgw',
@@ -1577,17 +1634,28 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
         boardMap.set(board.id, entryMap.get(linkedDraft.id)!);
         continue;
       }
-      const brand = resolveBoardBrandKind(board);
-      const bSys = sysMap.get(brand);
+      const brand = detectExplicitBoardBrandKind(board);
+      const bSys = brand ? sysMap.get(brand) : undefined;
       if (bSys) {
         const rawBGroup = (board.group ?? '').trim();
         const cleanBGroup = rawBGroup && rawBGroup !== '未分组' ? stripSystemPrefix(rawBGroup) : '';
-        const bMod = cleanBGroup
+        let bMod = cleanBGroup
           ? bSys.modules.find(
               m => m.name === cleanBGroup || cleanBGroup.includes(m.name) || m.name.includes(cleanBGroup),
             )
           : undefined;
-        boardMap.set(board.id, { systemId: brand, moduleId: bMod?.id ?? '__board__' });
+        if (cleanBGroup && !bMod) {
+          const derivedModId =
+            'inferred-' +
+            normalize(cleanBGroup)
+              .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, '-')
+              .replace(/^-+|-+$/g, '');
+          bMod = bSys.modules.find(m => m.id === derivedModId) ?? { id: derivedModId, name: cleanBGroup };
+          if (!bSys.modules.some(m => m.id === bMod!.id)) {
+            bSys.modules.push(bMod);
+          }
+        }
+        boardMap.set(board.id, { systemId: bSys.id, moduleId: bMod?.id ?? '__board__' });
       }
     }
 
@@ -1950,7 +2018,10 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const populatedFolders = [...folders]
     .filter(
       ([key, row]) =>
-        row.isCustom || row.entries.length || row.boards.length || folderRequirements(key).length,
+        row.isCustom ||
+        (showDesigns && row.entries.length > 0) ||
+        (showBoards && row.boards.length > 0) ||
+        (showDesigns && folderRequirements(key).length > 0),
     )
     .sort((a, b) => {
       const diff = folderLatestUpdatedMs(b[1]) - folderLatestUpdatedMs(a[1]);
@@ -2102,6 +2173,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
         canEdit={canActorMutateBoard(board, actorForBoard)}
         folderOptions={folderOptions}
         onPatchBoard={onPatchBoard}
+        onDeleteBoard={onDeleteBoard}
         onDragStartItem={handleDragStartItem}
         onDragEndItem={() => {
           setDraggingItem(null);
@@ -2227,13 +2299,13 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   );
   const showLibraryRail = Boolean(
     !frameworkList &&
-      !attentionOnly &&
-      !teamOnly &&
       (selected.length + visibleBoards.length > 0 ||
         populatedFolders.length > 0 ||
         hasAnyBoards ||
         isFoldersWallView ||
-        hasActiveRailFilter),
+        hasActiveRailFilter ||
+        attentionOnly ||
+        teamOnly),
   );
   const sevenDaysAgoMs = Date.now() - 7 * 24 * 3600 * 1000;
   const recent7dCount =
@@ -2261,7 +2333,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     <div className="dw-library-bar dw-row">
       <div className="dw-row dw-library-scope">
         <h1>{frameworkList ? '框架' : isInsideNamedFolder ? (module?.name ?? folderTitle(query.group)) : isUnfiledRootFilter ? '未归档（外层根）' : '设计'}</h1>
-        {effectiveSystems.length > 0 && <select value={query.system} aria-label="所属系统" onChange={event => onChange({ system: event.target.value, module: '', group: '' })}>
+        {effectiveSystems.length > 0 && <select value={query.system} aria-label="所属系统" onChange={event => onChange({ system: event.target.value, module: '', group: '', ...(event.target.value && query.view === 'folders' ? { view: '' } : {}) })}>
           <option value="">全部系统</option>{effectiveSystems.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
         </select>}
         {system && <select value={query.module} aria-label="所属模块" onChange={event => onChange({ module: event.target.value, group: '', ...(event.target.value && query.view === 'folders' ? { view: '' } : {}) })}>
@@ -2292,7 +2364,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
               onClick={() => onChange({ kind: 'board', ...(isFoldersWallView ? { view: '' } : {}) })}
             >
               <BoardCanvasGlyph size={12} />
-              画板 {totalBoardCount}
+              草稿 {totalBoardCount}
             </button>
           </div>
         )}
@@ -2304,8 +2376,8 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
       </div>
       {!frameworkList && <div className="dw-tools dw-right">
         <CompositionSearchInput
-          ariaLabel={hasAnyBoards ? '搜索稿件与画板' : '搜索稿件'}
-          placeholder={hasAnyBoards ? '搜稿件、画板或 PR' : '搜名称、文件夹、编号或 PR'}
+          ariaLabel={hasAnyBoards ? '搜索稿件与草稿' : '搜索稿件'}
+          placeholder={hasAnyBoards ? '搜稿件、草稿或 PR' : '搜名称、文件夹、编号或 PR'}
           value={query.search}
           onCommit={next => onChange({ q: next, ...(next.trim() && query.view === 'folders' ? { view: '' } : {}) }, true)}
         />
@@ -2357,7 +2429,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 data-testid="view-mode-all"
                 aria-pressed={!isFoldersWallView && !isInsideNamedFolder && !isUnfiledRootFilter}
                 onClick={() => onChange({ view: '', group: '', module: '', focus: '' })}
-                title="一次性看全部稿件与画板，不按文件夹折叠，严格按最新更新时间倒序排列"
+                title="一次性看全部稿件与草稿，不按文件夹折叠，严格按最新更新时间倒序排列"
               >
                 全部 · 按更新 {unfoldedAllCount}
               </button>
@@ -2404,7 +2476,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 data-testid="rail-focus-all"
                 aria-pressed={!isFoldersWallView && !isInsideNamedFolder && !isUnfiledRootFilter && !activeFocusFilter}
                 onClick={() => onChange({ focus: '', view: '', group: '', module: '' })}
-                title="按时间结构（今天 / 近 7 天 / 近 30 天 / 月份）一次性看全部稿件与画板"
+                title="按时间结构（今天 / 近 7 天 / 近 30 天 / 月份）一次性看全部稿件与草稿"
               >
                 <Clock size={13} className="db-rail-icon" />
                 <span className="db-rail-item-name">全部时间流</span>
@@ -2428,7 +2500,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 data-testid="rail-focus-changes"
                 aria-pressed={activeFocusFilter === 'changes'}
                 onClick={() => onChange({ focus: activeFocusFilter === 'changes' ? '' : 'changes', ...(query.view === 'folders' ? { view: '' } : {}) })}
-                title="查看版本升级、提请评审、验收结论、交接状态变更、新讨论及定版画板"
+                title="查看版本升级、提请评审、验收结论、交接状态变更、新讨论及草稿更新"
               >
                 <Sparkles size={13} className="db-rail-icon" />
                 <span className="db-rail-item-name">状态变更 · 新动态</span>
@@ -2440,7 +2512,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 data-testid="rail-focus-today"
                 aria-pressed={activeFocusFilter === 'today'}
                 onClick={() => onChange({ focus: activeFocusFilter === 'today' ? '' : 'today', ...(query.view === 'folders' ? { view: '' } : {}) })}
-                title="仅看今天（北京时间）有新推进或新发布的稿件与画板"
+                title="仅看今天（北京时间）有新推进或新发布的稿件与草稿"
               >
                 <Activity size={13} className="db-rail-icon" />
                 <span className="db-rail-item-name">今天更新</span>
@@ -2473,7 +2545,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                   data-testid="rail-system-all"
                   aria-pressed={!query.system}
                   onClick={() => onChange({ system: '', module: '', group: '' })}
-                  title="查看全部系统的设计稿与自由画板"
+                  title="查看全部系统的设计稿与草稿"
                 >
                   <Layers size={13} className="db-rail-icon" />
                   <span className="db-rail-item-name">全部系统</span>
@@ -2651,7 +2723,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 </button>
               )}
               {visibleRailFolders.map(([key, folder]) => {
-                const totalCount = folder.entries.length + folder.boards.length;
+                const totalCount = (showDesigns ? folder.entries.length : 0) + (showBoards ? folder.boards.length : 0);
                 const isFolderActive = folder.scope
                   ? query.system === folder.scope.systemId && query.module === folder.scope.moduleId
                   : query.group === key;
@@ -2743,7 +2815,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                           className="db-rail-micro-btn"
                           data-testid={`rail-dissolve-folder-btn-${folder.name}`}
                           aria-label={`解散文件夹 ${folder.name}`}
-                          title="解散文件夹（内部稿件与画板自动保留在外层根目录）"
+                          title="解散文件夹（内部稿件与草稿自动保留在外层根目录）"
                           onClick={() => void submitDissolveFolder(folder.name)}
                         >
                           <Trash2 size={12} />
@@ -2861,7 +2933,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                   ) : (
                     <>
                       共 {flatStreamItems.length + (showAttentionOnOverview ? pendingTotal : 0)} 项
-                      {hasAnyBoards && !activeFocusFilter ? `（${totalDesignCount} 份设计稿 · ${totalBoardCount} 张画板）` : hasAnyBoards ? `（${totalDesignCount} 份设计稿 · ${totalBoardCount} 张画板${activeFocusFilter === 'mine' && pendingBriefs.length > 0 ? ` · ${pendingBriefs.length} 份需求` : ''}）` : ''}
+                      {hasAnyBoards && !activeFocusFilter ? `（${totalDesignCount} 份设计稿 · ${totalBoardCount} 份草稿）` : hasAnyBoards ? `（${totalDesignCount} 份设计稿 · ${totalBoardCount} 份草稿${activeFocusFilter === 'mine' && pendingBriefs.length > 0 ? ` · ${pendingBriefs.length} 份需求` : ''}）` : ''}
                       {isFlatChronologicalMode ? ' · 按时间结构分段平铺' : ''}
                       {recent7dCount > 0 && !activeFocusFilter ? ` · 近 7 天活跃 ${recent7dCount} 项` : ''}
                     </>
@@ -2945,9 +3017,9 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                     {activeFocusFilter === 'mine'
                       ? '当前没有指派给你处理的设计稿、评审、反馈或待出稿需求。'
                       : activeFocusFilter === 'today'
-                        ? '今天还没有新更新的设计稿或自由画板。'
+                        ? '今天还没有新更新的设计稿或草稿。'
                         : hasAnyBoards
-                          ? '没有找到匹配的设计稿或自由画板。'
+                          ? '没有找到匹配的设计稿或草稿。'
                           : '这个范围没有匹配的稿件。'}
                   </p>
                 )
@@ -2999,11 +3071,11 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
               {module?.note && <p className="dw-muted">{module.note}</p>}
               {folderBriefs.length > 0 && <DesignRequirementList workspace={workspace} viewer={viewer} requirements={folderBriefs} />}
               {!selected.length && !filteredTabBoards.length && !folderBriefs.length && (
-                <p className="dw-placeholder">{hasAnyBoards ? '这个文件夹还没有匹配的设计稿或画板。' : '这个范围没有匹配的稿件。'}</p>
+                <p className="dw-placeholder">{hasAnyBoards ? '这个文件夹还没有匹配的设计稿或草稿。' : '这个范围没有匹配的稿件。'}</p>
               )}
               {filteredTabBoards.length > 0 && (
-                <section aria-label="自由画板">
-                  <h2>自由画板 <small>{filteredTabBoards.length}</small></h2>
+                <section aria-label="草稿">
+                  <h2>草稿 <small>{filteredTabBoards.length}</small></h2>
                   <div className={layout}>
                     {filteredTabBoards.map(renderBoardCard)}
                   </div>
@@ -3044,13 +3116,13 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                     const waiting = folder.entries.filter(attention).length;
                     const waitingDraft = folderRequirements(key).filter(awaitingDraft).length;
                     const newVersions = folder.entries.filter(row => newDesignLabel(row, viewer)).length;
-                    const totalCount = folder.entries.length + folder.boards.length;
+                    const totalCount = (showDesigns ? folder.entries.length : 0) + (showBoards ? folder.boards.length : 0);
                     const counts = [
-                      folder.entries.length > 0 && `${folder.entries.length} 份${hasAnyBoards ? '设计稿' : '稿件'}`,
-                      folder.boards.length > 0 && `${folder.boards.length} 张画板`,
+                      showDesigns && folder.entries.length > 0 && `${folder.entries.length} 份${hasAnyBoards ? '设计稿' : '稿件'}`,
+                      showBoards && folder.boards.length > 0 && `${folder.boards.length} 份草稿`,
                     ].filter(Boolean).join(' · ') || '空文件夹 · 可拖入文件';
-                    const previews = folder.entries.slice(0, 2);
-                    const folderBoards = folder.boards.slice(0, 2);
+                    const previews = showDesigns ? folder.entries.slice(0, 2) : [];
+                    const folderBoards = showBoards ? folder.boards.slice(0, 2) : [];
                     const tone = ['sage', 'sand', 'slate'][Math.abs([...key].reduce((n, c) => (31 * n + c.charCodeAt(0)) | 0, 0)) % 3];
                     const isRenaming = renamingFolderKey === key;
                     const canRenameOrDissolve = canHumanOrganize && Boolean(command) && !folder.scope;

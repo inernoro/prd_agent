@@ -79,7 +79,7 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
       kind?.toLowerCase() === 'projects' &&
       Boolean(id) &&
       action?.toLowerCase() === 'design' &&
-      /^(boards|boards-mcp)$/i.test(segments[3] ?? '');
+      /^(boards|boards-mcp|drafts|drafts-mcp)$/i.test(segments[3] ?? '');
     const checkBoardOrJointProject = (value: unknown): boolean => {
       if (checkProject(value)) return true;
       if (quarantine || device || typeof value !== 'string' || !value) return false;
@@ -147,16 +147,18 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
       if (action?.toLowerCase() === 'design') {
         const tail = segments.slice(3);
         const isBoardTail =
-          (method === 'POST' && tail.length === 1 && /^boards-mcp$/i.test(tail[0]))
-          || (tail.length >= 1 && /^boards$/i.test(tail[0]) && (
+          (method === 'POST' && tail.length === 1 && /^(boards|drafts)-mcp$/i.test(tail[0]))
+          || (tail.length >= 1 && /^(boards|drafts)$/i.test(tail[0]) && (
             (tail.length === 1 && (method === 'GET' || method === 'HEAD' || method === 'POST'))
             || (tail.length === 2 && /^map-import$/i.test(tail[1]) && method === 'POST')
             || (tail.length === 2 && !/^map-import$/i.test(tail[1]) && (method === 'GET' || method === 'HEAD' || method === 'PUT' || method === 'DELETE'))
             || (tail.length === 3 && /^export$/i.test(tail[2]) && (method === 'GET' || method === 'HEAD'))
-            || (tail.length === 3 && /^versions$/i.test(tail[2]) && (method === 'GET' || method === 'HEAD' || method === 'POST'))
+            || (tail.length === 3 && /^merge$/i.test(tail[2]) && method === 'POST')
+            || (tail.length === 3 && /^(versions|sheets)$/i.test(tail[2]) && (method === 'GET' || method === 'HEAD' || method === 'POST'))
             || (tail.length === 3 && /^frames$/i.test(tail[2]) && (method === 'POST' || method === 'PUT'))
-            || (tail.length === 3 && /^shares$/i.test(tail[2]) && method === 'POST')
-            || (tail.length === 4 && /^(frames|shares)$/i.test(tail[2]) && method === 'DELETE')
+            || (tail.length === 3 && /^(shares|notes)$/i.test(tail[2]) && method === 'POST')
+            || (tail.length === 4 && /^sheets$/i.test(tail[2]) && (method === 'PUT' || method === 'DELETE'))
+            || (tail.length === 4 && /^(frames|shares|notes|edges)$/i.test(tail[2]) && method === 'DELETE')
             || (tail.length === 5 && /^frames$/i.test(tail[2]) && /^decide$/i.test(tail[4]) && method === 'POST')
             || (tail.length === 5 && /^versions$/i.test(tail[2]) && /^rollback$/i.test(tail[4]) && method === 'POST')
           ));

@@ -127,7 +127,7 @@
 .dw-card-comments svg { width: 13px; height: 13px; }
 .dw-info-body footer > .ep-button { display: inline-flex; justify-content: center; width: auto; text-align: center; white-space: nowrap; }
 .dw-info-body dd > .ep-button { display: flex; justify-content: center; width: fit-content; max-width: 100%; text-align: center; margin-top: 5px; }
-.dw-info-body dd .dw-fw-badge { flex-wrap: wrap; white-space: normal; overflow-wrap: anywhere; }
+.dw-info-body dd .dw-fw-badge { flex-wrap: wrap; white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 1.5rem; padding-block: .1875rem; row-gap: .1875rem; line-height: 1.35; }
 .dw-brief-card { border-style: dashed; }
 .dw-brief-card:hover, .dw-brief-card:focus-visible { border-color: var(--dw-accent); }
 .dw-brief-card .dw-thumb { place-items: center; color: var(--dw-muted); }
@@ -590,7 +590,7 @@
 /* 工程规划与设计 V2 新增元素的样式。只用 CDS 主题令牌（index.css），不新增颜色。 */
 
 /* 框架标识：描边 + 图标 + 「框架」字样 + 编号 + 版本；落后于最新版时提示可升级 */
-.dw-fw-badge { display: inline-flex; align-items: center; gap: .3rem; min-width: 0; height: 1.5rem; padding: 0 .5rem; border: 1px solid hsl(var(--primary) / .45);
+.dw-fw-badge { display: inline-flex; align-items: center; gap: .3rem; min-width: 0; min-height: 1.5rem; height: auto; padding: .125rem .5rem; line-height: 1.35; border: 1px solid hsl(var(--primary) / .45);
   border-radius: .375rem; color: hsl(var(--foreground)); font-size: max(12px, .75rem); white-space: nowrap; background: hsl(var(--primary) / .06); }
 .dw-fw-badge svg { width: .875rem; height: .875rem; color: var(--dw-link-ink); flex: none; }
 .dw-fw-badge-kind { color: var(--dw-link-ink); font-weight: 600; }
