@@ -943,6 +943,26 @@ function DesignCard({
               <span className="db-list-only-text">引自草稿 {refBoardId}</span>
             </Link>
           )}
+          {visibleTags.length > 0 && onSelectTag && (() => {
+            const matchedTag = normalizedActiveTag
+              ? visibleTags.find(t => t.toLowerCase() === normalizedActiveTag)
+              : undefined;
+            const filterTarget = matchedTag ?? visibleTags[0]!;
+            return (
+              <button
+                type="button"
+                className="db-tag-cue"
+                data-testid={`design-tag-cue-${entry.id}`}
+                data-active={Boolean(matchedTag) || undefined}
+                title={`标签：#${visibleTags.join(' #')}（点击${matchedTag ? '取消筛选' : `按 #${filterTarget} 筛选`}）`}
+                aria-label={`标签 ${visibleTags.map(t => '#' + t).join(' ')}`}
+                onClick={() => onSelectTag(matchedTag ? '' : filterTarget)}
+              >
+                <Hash size={10} />
+                <span>{visibleTags.length}</span>
+              </button>
+            );
+          })()}
         </span>
         <time className="db-card-time" dateTime={updatedAt} title={designUpdatedFullTitle(updatedAt, whoNeedsMe?.detail ?? changeSummary.detail)}>
           {designUpdatedTimeLabel(updatedAt)}
