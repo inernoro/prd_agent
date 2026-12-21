@@ -1430,7 +1430,15 @@ public class AiToolboxController : ControllerBase
                 }
                 else if (chunk.Type == GatewayChunkType.Error)
                 {
-                    await WriteSseEventAsync("error", new { message = chunk.Error ?? "LLM 调用失败" });
+                    // 阅读问答只在网关明确标记账单问题时允许恢复后手动重发，不能据 429 猜测。
+                    if (request.ReadingSource != null && GatewayBillingFailure.FromCode(chunk.ErrorCode) is { } billing)
+                    {
+                        await WriteSseEventAsync("error", new { message = billing.UserMessage, retryAfterRecovery = true });
+                    }
+                    else
+                    {
+                        await WriteSseEventAsync("error", new { message = chunk.Error ?? "LLM 调用失败" });
+                    }
                     return;
                 }
             }

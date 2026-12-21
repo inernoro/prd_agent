@@ -711,7 +711,7 @@ export function streamDirectChat(
     onText: (content: string) => void;
     onThinking?: (content: string) => void;
     onStart?: (info: { model?: string; platform?: string }) => void;
-    onError?: (error: string) => void;
+    onError?: (error: string, retryAfterRecovery?: boolean) => void;
     onDone?: (tokenInfo?: TokenInfo) => void;
   }
 ): () => void {
@@ -784,7 +784,7 @@ export function streamDirectChat(
               } else if (currentEvent === 'text' && data.content) {
                 options.onText(data.content);
               } else if (currentEvent === 'error') {
-                options.onError?.(data.message || '调用失败');
+                options.onError?.(data.message || '调用失败', data.retryAfterRecovery === true);
                 return;
               } else if (currentEvent === 'done') {
                 if (Array.isArray(data.followUps)) options.onFollowUps?.(data.followUps);

@@ -169,7 +169,7 @@ function savePersistedChat(entryId: string, state: PersistedChatState) {
 }
 
 type ChatMessage = RetrievalInfo & {
-  /** 首字前断网，允许在原范围、原技能中重发。 */
+  /** 首字前中断，允许恢复后在原范围、原技能中手动重发。 */
   interrupted?: boolean;
   followUps?: string[];
   id: string;
@@ -1272,7 +1272,7 @@ export function ReprocessChatDrawer({
       setMessages((prev) => prev.map((m) =>
         m.id === asstMsgId ? { ...m, thinking: (m.thinking ?? '') + chunk } : m));
     };
-    const onError = (msg: string) => {
+    const onError = (msg: string, retryAfterRecovery = false) => {
       if (!isOwnedByCurrentEntry()) return; // 来自上一篇文档的 stream，丢弃
       failed = true;
       // 把权限相关错误（403）特别标注，提示用户去申请 ai-toolbox.use（Codex P2 十轮）
@@ -1286,14 +1286,16 @@ export function ReprocessChatDrawer({
       } else if (/\bAppCallerCode\s*=[^,，\n]+[,，]\s*ModelType\s*=/i.test(rawMsg)) {
         friendlyMsg = '该功能的模型配置尚未就绪，重试无法解决，请联系管理员处理。';
       }
+      // 只复用没有收到回答的这一轮。不能让后台自动重试或覆盖已产出的内容。
+      const retryable = !isGeneration && !hasAnswerText && (friendlyMsg === ASK_NETWORK_ERROR || retryAfterRecovery);
       // 空回答已在原气泡显示失败原因。仅有部分回答需要保留时另行提示。
       setError(hasAnswerText ? friendlyMsg : null);
       if (submittedInput) setInput(current => current || submittedInput);
       setMessages((prev) => prev.map((m) =>
         m.id === asstMsgId
           ? { ...m, streaming: false, phase: 'error',
-              interrupted: friendlyMsg === ASK_NETWORK_ERROR && !isGeneration && !hasAnswerText && !m.artifacts?.length && !m.tools?.length,
-              content: m.content.trim() ? m.content : networkFailure ? friendlyMsg : `（调用失败：${friendlyMsg}）` }
+              interrupted: retryable && !m.artifacts?.length && !m.tools?.length,
+              content: m.content.trim() ? m.content : networkFailure || retryable ? friendlyMsg : `（调用失败：${friendlyMsg}）` }
           : m));
       setStreamingId(null);
       sendLockRef.current = false;

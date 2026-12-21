@@ -1,6 +1,13 @@
 using System.IO.Compression;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using PrdAgent.Core.LlmGateway;
 using PrdAgent.Api.Controllers.Api;
 using PrdAgent.Core.Models;
 using Xunit;
@@ -9,6 +16,52 @@ namespace PrdAgent.Api.Tests.Controllers;
 
 public sealed class ReadingConversationTests
 {
+    [Theory]
+    [InlineData(GatewayBillingFailure.AccountOverdue, true, true)]
+    [InlineData(GatewayBillingFailure.InsufficientBalance, true, true)]
+    [InlineData(GatewayBillingFailure.QuotaExceeded, true, true)]
+    [InlineData(GatewayBillingFailure.PaymentRequired, true, true)]
+    [InlineData(GatewayBillingFailure.InsufficientBalance, false, false)]
+    [InlineData(GatewayRouteFailure.ModelPoolEmpty, true, false)]
+    [InlineData("HTTP_429", true, false)]
+    [InlineData("RATE_LIMITED", true, false)]
+    [InlineData(null, true, false)]
+    public async Task ReadingRetryRequiresClassifiedBillingFailure(string? code, bool reading, bool retry)
+    {
+        var gateway = new Mock<ILlmGateway>();
+        gateway.Setup(g => g.StreamAsync(It.IsAny<GatewayRequest>(), CancellationToken.None))
+            .Returns(Failure());
+        var http = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "reader")], "test"))
+        };
+        using var body = new MemoryStream();
+        http.Response.Body = body;
+        var controller = new AiToolboxController(null!, null!, null!, null!, null!, gateway.Object,
+            new ConfigurationBuilder().Build(), NullLogger<AiToolboxController>.Instance)
+        {
+            ControllerContext = new ControllerContext { HttpContext = http }
+        };
+        await controller.DirectChat(new DirectChatRequest
+        {
+            Message = "参考文档", IncludeFollowUps = reading, ReadingSource = reading ? new ReadingSourceSpan(0, 4) : null
+        });
+        var events = Encoding.UTF8.GetString(body.ToArray()).Split("\n\n", StringSplitOptions.RemoveEmptyEntries);
+        var frame = Assert.Single(events);
+        Assert.StartsWith("event: error\ndata: ", frame);
+        using var data = JsonDocument.Parse(frame.Split("data: ")[1]);
+        Assert.Equal(retry, data.RootElement.TryGetProperty("retryAfterRecovery", out var value) && value.GetBoolean());
+        if (retry)
+            Assert.Equal(GatewayBillingFailure.FromCode(code)!.UserMessage, data.RootElement.GetProperty("message").GetString());
+        gateway.Verify(g => g.StreamAsync(It.IsAny<GatewayRequest>(), CancellationToken.None), Times.Once);
+
+        async IAsyncEnumerable<GatewayStreamChunk> Failure()
+        {
+            await Task.Yield();
+            yield return GatewayStreamChunk.Fail("测试用诊断，不用这段话判断原因", code);
+        }
+    }
+
     [Fact]
     public void StreamSeparatesQuestionsAtEverySplitWithoutLosingMarkdown()
     {

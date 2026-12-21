@@ -120,6 +120,61 @@ describe('问问 AI', () => {
     expect(button('重试回答')).toBeUndefined();
   });
 
+  it('上游恢复前只显示重试，不自动重发。恢复后在原轮重试并保留新草稿', async () => {
+    const input = await mount();
+    const service = await vi.importActual<typeof import('@/services/real/aiToolbox')>('@/services/real/aiToolbox');
+    const message = '上游账户需要处理，恢复后再重试。';
+    const frame = JSON.stringify({ message, retryAfterRecovery: true });
+    const fetchCall = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(`event: error\ndata: ${frame}\n\n`, { headers: { 'Content-Type': 'text/event-stream' } }),
+    );
+    try {
+      api.chat.mockImplementationOnce(service.streamDirectChat);
+      await act(async () => button('核心结论').click());
+      const question = input.value;
+      await act(async () => button('发送').click());
+      expect(fetchCall).toHaveBeenCalledOnce();
+      expect(document.querySelector('.ask-response-error [role=alert]')?.textContent).toBe(message);
+      expect(input.value).toBe(question);
+      const retry = button('重试回答');
+      expect(retry).toBeTruthy();
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '我的第二个问题');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => { retry.click(); retry.click(); });
+      expect(api.chat).toHaveBeenCalledTimes(2);
+      const next = api.chat.mock.calls[1][0];
+      expect(next.message).toBe(api.chat.mock.calls[0][0].message);
+      expect(next.history).toBeUndefined();
+      await act(async () => { next.onText('新的回答'); next.onDone(); });
+      expect(input.value).toBe('我的第二个问题');
+      expect(document.querySelectorAll('[id^="ask-msg-"]')).toHaveLength(2);
+      expect(document.body.textContent).not.toContain(message);
+    } finally {
+      fetchCall.mockRestore();
+    }
+  });
+
+  it('服务恢复后再试也不跨范围或覆盖部分回答，不能凭文案猜测允许重试', async () => {
+    await mount();
+    await act(async () => button('核心结论').click());
+    await act(async () => button('发送').click());
+    const message = '上游 AI 服务账户余额不足，本次操作未完成。';
+    await act(async () => api.chat.mock.calls[0][0].onError(message));
+    expect(button('重试回答')).toBeUndefined();
+    await act(async () => button('发送').click());
+    const partial = api.chat.mock.calls[1][0];
+    await act(async () => { partial.onText('保留已收内容'); partial.onError(message, true); });
+    expect(document.body.textContent).toContain('保留已收内容');
+    expect(button('重试回答')).toBeUndefined();
+    await act(async () => button('发送').click());
+    await act(async () => api.chat.mock.calls[2][0].onError(message, true));
+    expect(button('重试回答')).toBeTruthy();
+    await chooseScope('当前知识库');
+    expect(button('重试回答')).toBeUndefined();
+  });
+
   it('网络中断后不能跨知识范围重发，已收到的回答不会被新提问覆盖', async () => {
     await mount();
     await act(async () => button('核心结论').click());
@@ -158,6 +213,25 @@ describe('问问 AI', () => {
     await act(async () => button('发送').click());
     expect(api.chat.mock.calls[0][0].message).toMatch(/指出潜在风险[\s\S]*下周五提交方案/);
   });
+  it('重发保留临时市场技能，移除技能后不再沿用上轮重试', async () => {
+    await mount();
+    await act(async () => button('引用技能').click());
+    await act(async () => button('海鲜市场').click());
+    await act(async () => button('交付核对').click());
+    await act(async () => button('核心结论').click());
+    await act(async () => button('发送').click());
+    await act(async () => api.chat.mock.calls[0][0].onError('恢复后可重试', true));
+    await act(async () => button('重试回答').click());
+    const second = api.chat.mock.calls[1][0];
+    expect(second.readingSkill).toEqual({ id: 'market-review', kind: 'market' });
+    expect(second.history).toBeUndefined();
+    await act(async () => second.onError('恢复后可重试', true));
+    expect(button('重试回答')).toBeTruthy();
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="移除技能"]')!.click());
+    expect(button('重试回答')).toBeUndefined();
+    expect(api.chat).toHaveBeenCalledTimes(2);
+  });
+
   it('重开文档继续使用临时技能，移除后不再恢复', async () => {
     await mount();
     await act(async () => button('引用技能').click());
