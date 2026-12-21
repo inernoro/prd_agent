@@ -2863,10 +2863,10 @@ export function DocBrowser({
   // 直接用阅读器当前选中的条目。与目录右键共用正文判定，分享阅读器不传 onReprocess。
   const askAction = !editMode && onReprocess && selectedEntryData && canReprocess(selectedEntryData) ? (
     isMobile ? (
-      <button type="button" aria-label="问问 AI" aria-haspopup="dialog" title="向当前文档提问"
+      <button type="button" aria-haspopup="dialog" title="问问 AI，向当前文档提问"
         className="reader-ask inline-grid h-11 min-w-11 shrink-0 place-items-center"
         onClick={() => onReprocess(selectedEntryData.id)}>
-        <span><MessageCircleQuestion size={16} aria-hidden />AI</span>
+        <span>提问</span>
       </button>
     ) : <Button variant="primary" size="xs" className="shrink-0 whitespace-nowrap gap-1.5 min-h-[34px] max-md:h-11 max-md:w-11 max-md:px-0"
       title="问问 AI，可引用技能向当前文档提问" aria-haspopup="dialog"
@@ -3005,7 +3005,7 @@ export function DocBrowser({
             <ChevronLeft size={22} />
           </button>
           <span
-            className="min-w-0 flex-1 line-clamp-2 break-words text-balance pl-0.5 pr-1 text-[15px] font-semibold leading-[18px]"
+            className="min-w-0 flex-1 truncate pl-0.5 pr-1 text-[15px] font-semibold leading-[18px]"
             style={{ color: 'var(--text-primary)' }}
             title={selectedEntryData ? getDisplayTitle(selectedEntryData, useContentTitle, contentFirstLines) : undefined}
           >
@@ -3708,7 +3708,10 @@ export function DocBrowser({
             }}>
               {/* 内容列包裹：让进度条 absolute 限定在本列宽度内，不跨到右侧 TOC 列（Bugbot Low） */}
               <div
-                className={`flex-1 min-w-0 relative flex flex-col ${unified && !recordingReader ? 'doc-reading-column' : ''}`}
+                className={['flex-1 min-w-0 relative flex flex-col',
+                  unified && !recordingReader && 'doc-reading-column',
+                  mobileImmersiveReading && !editMode && !recordingReader && 'mobile-reading-content',
+                ].filter(Boolean).join(' ')}
                 style={{ minHeight: 0 }}
               >
               {/* 阅读进度条（仅正文预览态）；切文档时按 key 重挂归零 */}
