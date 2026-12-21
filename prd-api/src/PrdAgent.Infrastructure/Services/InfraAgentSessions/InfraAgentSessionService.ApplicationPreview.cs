@@ -61,6 +61,40 @@ public partial class InfraAgentSessionService
         return expected.Length > 0 && expected == Cover(live.Body) ? assets.Distinct().ToArray() : [];
     }
 
+    // 静态站的 CI 把 public 目录原样发布，版本由镜像构建时写入。返回的版本不能用短哈希。
+    internal static bool MatchesPublishedCommit(ReadOnlyMemory<byte> version, string commit)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(version);
+            return doc.RootElement.ValueKind == JsonValueKind.Object && GetString(doc.RootElement, "commit") == commit
+                && Regex.IsMatch(commit, @"\A[a-f0-9]{40}\z");
+        }
+        catch (JsonException) { return false; }
+    }
+
+    // 入口必须与已审批原文完全一致。只探测入口声明的同源静态资源，不解析脚本、不跟随外站。
+    internal static string[]? PublicPageAssets(string approved, ReadOnlySpan<byte> live)
+    {
+        if (!live.SequenceEqual(Encoding.UTF8.GetBytes(approved))) return null;
+        using var doc = new HtmlParser().ParseDocument(approved);
+        if (string.IsNullOrWhiteSpace(doc.Title) || doc.Body == null || !doc.Body.HasChildNodes
+            || doc.QuerySelector("base,meta[http-equiv=refresh i]") != null) return null;
+        var refs = doc.QuerySelectorAll("script[src],link[rel~=stylesheet i],link[rel~=modulepreload i]");
+        if (refs.Length > 8) return null;
+        var assets = new List<string>();
+        foreach (var el in refs)
+        {
+            var script = el.LocalName == "script";
+            var src = el.GetAttribute(script ? "src" : "href") ?? "";
+            if (src.Length > 240 || !Regex.IsMatch(src, @"\A(?:\./|/)?(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.(js|css)\z")) return null;
+            var css = !script && el.Matches("link[rel~=stylesheet i]");
+            if (css != src.EndsWith(".css", StringComparison.Ordinal)) return null;
+            assets.Add("/" + src.TrimStart('.', '/'));
+        }
+        return assets.Distinct().ToArray();
+    }
+
     private const int AssetProbeBytes = 256;
 
     internal static bool IsBuiltAsset(string path, HttpResponseMessage response, ReadOnlySpan<byte> prefix)
@@ -130,15 +164,18 @@ public partial class InfraAgentSessionService
 
         try
         {
-            var version = await Read(new Uri(origin, "/api/version"), "version", 8192);
-            if (version == null || !MatchesRunningApplication(version, commit))
+            var isStatic = page.Path.StartsWith("public/", StringComparison.Ordinal);
+            var version = await Read(new Uri(origin, isStatic ? "/version.json" : "/api/version"), "version", 8192);
+            if (version == null || !(isStatic ? MatchesPublishedCommit(version, commit) : MatchesRunningApplication(version, commit)))
             {
                 outcome = "waiting_for_commit";
                 return new(commit, null, unavailable != 0, "version");
             }
             var html = await Read(new Uri(url), "entry", 327680);
-            var assets = html == null ? [] : ApplicationAssets(page.PreviewHtml, Encoding.UTF8.GetString(html));
-            if (assets.Length == 0)
+            var assets = html == null ? null : isStatic
+                ? PublicPageAssets(page.PreviewHtml, html)
+                : ApplicationAssets(page.PreviewHtml, Encoding.UTF8.GetString(html));
+            if (assets == null || (!isStatic && assets.Length == 0))
             {
                 outcome = "waiting_for_entry";
                 return new(commit, null, unavailable != 0, "entry");

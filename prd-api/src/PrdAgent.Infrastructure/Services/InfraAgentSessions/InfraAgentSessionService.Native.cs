@@ -20,18 +20,23 @@ public partial class InfraAgentSessionService
         public override string ToString() => $"Project run {Executor} {Model}";
     }
 
-    // public 下的作品原样复制。Vite 多页应用使用独立根入口，不能把原站首页当作本次作品。
+    // Vite 多页应用和通用静态站都只认独立入口。原站首页不能成为本轮作品。
     internal static bool IsApplicationPage(string path) =>
-        Regex.IsMatch(path, @"\Aprd-admin/[a-zA-Z0-9_-][a-zA-Z0-9_-]{0,79}\.html\z")
-        && !path.Equals("prd-admin/index.html", StringComparison.OrdinalIgnoreCase);
+        Regex.IsMatch(path, @"\A(?:prd-admin|public)/[a-zA-Z0-9_-]{1,80}\.html\z")
+        && !path.EndsWith("/index.html", StringComparison.OrdinalIgnoreCase);
+
+    private static string? PageRelativePath(string file)
+    {
+        if (IsApplicationPage(file)) return file[(file.IndexOf('/') + 1)..];
+        const string legacy = "prd-admin/public/";
+        return file.StartsWith(legacy, StringComparison.Ordinal) && IsReviewableProjectFile(file)
+            && file.EndsWith(".html", StringComparison.Ordinal) ? file[legacy.Length..] : null;
+    }
 
     internal static string? ProjectPagePath(IEnumerable<string> files)
     {
-        const string root = "prd-admin/public/";
-        var pages = files.Where(x => IsApplicationPage(x) || x.StartsWith(root, StringComparison.Ordinal)
-            && IsReviewableProjectFile(x) && x.EndsWith(".html", StringComparison.Ordinal)).Take(2).ToArray();
-        if (pages.Length != 1) return null;
-        return IsApplicationPage(pages[0]) ? pages[0]["prd-admin/".Length..] : pages[0][root.Length..];
+        var paths = files.Select(PageRelativePath).Where(x => x != null).Take(2).ToArray();
+        return paths.Length == 1 ? paths[0] : null;
     }
 
     internal static string ProjectPreview(Uri origin, string? path) =>

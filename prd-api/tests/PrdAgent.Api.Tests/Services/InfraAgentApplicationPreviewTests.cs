@@ -49,6 +49,50 @@ public class InfraAgentApplicationPreviewTests
     }
 
     [Fact]
+    public void IndependentRepositoryMapsOnlyOneReviewedPublicPageAndKeepsItsBase()
+    {
+        const string page = "public/lesson.html";
+        var session = new InfraAgentSession { ClientApp = "map-cloud-app", ConnectionId = "project-course", CdsSessionId = "cds",
+            ProjectCommit = Commit, ProjectPreviewPath = "lesson.html", ProjectApprovedPages = [new(page, Source)] };
+        Assert.Equal("lesson.html", Service.ProjectPagePath([page, "public/app.js", "tests/lesson.test.js"]));
+        Assert.Equal(page, Service.CheckedPage(session, Commit).Path);
+        Assert.Null(Service.ProjectPagePath([page, "prd-admin/lesson.html"]));
+        Assert.Null(Service.ProjectPagePath([page, "public/other.html"]));
+        foreach (var other in new[] { "public/index.html", "public/INDEX.html", "public/../lesson.html",
+            "public/nested/lesson.html", "public/a.html?url", "public//a.html", "public/.a.html" })
+            Assert.Null(Service.ProjectPagePath([other]));
+        Assert.True(Service.CanReuseApplicationPage(session, Commit, ["public/app.js", "public/ui/style.css"]));
+        Assert.False(Service.CanReuseApplicationPage(session, new string('b', 40), ["public/app.js"]));
+        foreach (var other in new[] { "public/new.html", "public/../bad.js", "public/code.ts", "prd-admin/src/app.js", "tests/test.js" })
+            Assert.False(Service.CanReuseApplicationPage(session, Commit, [other]));
+        session.ProjectPreviewPath = "trip.html";
+        Assert.Throws<InfraAgentSessionException>(() => Service.CheckedPage(session, Commit));
+    }
+
+    [Fact]
+    public void IndependentAppChecksFullVersionAndUnmodifiedPageBeforeReadingLocalResources()
+    {
+        var version = $$"""{"commit":"{{Commit}}"}""";
+        Assert.True(Service.MatchesPublishedCommit(Encoding.UTF8.GetBytes(version), Commit));
+        foreach (var bad in new[] { version.Replace(Commit, Commit[..7]), version.Replace('a', 'b'), "[]", "<html>", "{\"commit\":1}" })
+            Assert.False(Service.MatchesPublishedCommit(Encoding.UTF8.GetBytes(bad), Commit));
+        Assert.False(Service.MatchesRunningApplication(Encoding.UTF8.GetBytes(version), Commit));
+        var page = """
+            <title>选一条交付路径</title><link rel="stylesheet" href="./base.css">
+            <link rel="modulepreload" href="/lib/cases.js">
+            <h1>交付判断课</h1><script type="module" src="lesson.js"></script>
+            """;
+        Assert.Equal(new[] { "/base.css", "/lib/cases.js", "/lesson.js" }, Service.PublicPageAssets(page, Encoding.UTF8.GetBytes(page)));
+        Assert.Null(Service.PublicPageAssets(page, Encoding.UTF8.GetBytes(page + " ")));
+        foreach (var bad in new[] { "<base href='/old/'>", "<meta http-equiv=refresh content='0'>",
+            "<link rel=stylesheet href='main.js'>", "<script src='//other/a.js'></script>",
+            "<script src='https://example.org/test.js'></script>", "<script src='../lib/test.js'></script>",
+            "<script src='a.js?v=1'></script>", "<script src='/test%2f.js'></script>",
+            string.Concat(Enumerable.Repeat("<script src='a.js'></script>", 6)) })
+            Assert.Null(Service.PublicPageAssets(bad + page, Encoding.UTF8.GetBytes(bad + page)));
+    }
+
+    [Fact]
     public void NeedsBothRuntimeIdentifiersOnTheApprovedCommit()
     {
         var json = $$"""{"actualCommit":"{{Commit}}","expectedCommit":"{{Commit}}","commitMatch":"match"}""";

@@ -234,8 +234,10 @@ public partial class InfraAgentSessionService
     internal static bool CanReuseApplicationPage(InfraAgentSession s, string revisionBase, IEnumerable<string> changed)
         => !string.IsNullOrEmpty(revisionBase) && s.ProjectCommit == revisionBase && s.ProjectApprovedPages is [var page]
             && IsApplicationPage(page.Path) && ProjectPagePath([page.Path]) == s.ProjectPreviewPath
-            && changed.All(path => path.StartsWith("prd-admin/src/", StringComparison.Ordinal)
-                && IsReviewableProjectFile(path) && Path.GetExtension(path) is ".tsx" or ".ts" or ".jsx" or ".js" or ".css" or ".vue");
+            && changed.All(path => IsReviewableProjectFile(path) && (page.Path.StartsWith("public/", StringComparison.Ordinal)
+                ? path.StartsWith("public/", StringComparison.Ordinal) && Path.GetExtension(path) is ".js" or ".css"
+                : path.StartsWith("prd-admin/src/", StringComparison.Ordinal)
+                    && Path.GetExtension(path) is ".tsx" or ".ts" or ".jsx" or ".js" or ".css" or ".vue"));
 
     private static ProjectApprovedPage[] ApprovedPages(InfraAgentSession s, WorkerDraft draft) =>
         CanReuseApplicationPage(s, draft.Base, draft.Files.Select(f => f.Path)) ? s.ProjectApprovedPages! :
