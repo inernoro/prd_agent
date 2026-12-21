@@ -477,6 +477,11 @@ async function checkInstanceOutage(browser, mobile, pinned) {
     const link = root.getByRole('link', { name: '合成备用实例 · 打开控制台' });
     await link.waitFor({ timeout: 5000 });
     const download = root.getByRole('button', { name: '下载备用入口' });
+    // 展开目录后，左下角的信息中心需等 ResizeObserver 按新高度重新定位。测量前不主动滚动。
+    await page.waitForFunction(() => {
+      const rect = document.querySelector('[data-testid="cds-information-center-panel"] button[aria-label="下载备用入口"]')?.getBoundingClientRect();
+      return rect && rect.height > 0 && rect.top >= 0 && rect.bottom <= innerHeight;
+    }, null, { timeout: 5000 });
     for (const target of [link, download]) {
       const measured = await target.evaluate(el => {
         const r = el.getBoundingClientRect(); const x = r.left + r.width / 2; const y = r.top + r.height / 2;
