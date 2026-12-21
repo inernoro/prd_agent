@@ -435,7 +435,7 @@ export function createDesignWorkspaceRouter(deps: {
       }
       res.status(rpc.status).json(rpc.body);
     } catch (err) {
-      next(err);
+      failure(err, res);
     }
   });
   router.get(`${route}/boards/:boardId/export`, authorized, handle(async (req, res, projectId, actor) => {

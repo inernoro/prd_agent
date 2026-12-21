@@ -555,7 +555,7 @@ function sanitizeNote(raw: unknown, index: number, previous?: DesignBoardNote): 
   const x = explicitX !== undefined ? Math.round(explicitX) : previous?.x ?? 40 + index * 400;
   const y = explicitY !== undefined ? Math.round(explicitY) : previous?.y ?? -160;
   const width = explicitW !== undefined
-    ? Math.min(1600, Math.max(180, Math.round(explicitW)))
+    ? Math.min(2560, Math.max(180, Math.round(explicitW)))
     : previous?.width ?? 375;
   const height = explicitH !== undefined
     ? Math.min(900, Math.max(88, Math.round(explicitH)))
@@ -4185,7 +4185,7 @@ export class DesignBoardService {
           const explicitY = optFinite(n.y);
           const explicitW = optFinite(n.width);
           const explicitH = optFinite(n.height);
-          const height = explicitH ?? prior?.height ?? 156;
+          const height = Math.min(900, Math.max(88, explicitH ?? prior?.height ?? 156));
           if (linkedFrame && explicitY === undefined && !prior && linkedFrame.y - height - 20 < 40) {
             const shiftY = height + 20 + 48 - linkedFrame.y;
             targetSheet.frames = targetSheet.frames.map(f => ({ ...f, y: f.y + shiftY }));
@@ -4226,13 +4226,13 @@ export class DesignBoardService {
           if (fromF!.id === toF!.id) {
             rejectPlanning(400, 'board_edge_self_loop', '画框不能连线指向自身');
           }
-          const edgeId =
-            typeof e.id === 'string' && e.id.trim()
-              ? e.id.trim().replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64)
-              : `edge-${fromF!.code}-${toF!.code}`.replace(/[^a-zA-Z0-9_-]/g, '-');
-          const existingEdgeIdx = nextEdges.findIndex(
-            item => item.id === edgeId || (item.fromNode === fromF!.id && item.toNode === toF!.id),
-          );
+          const hasExplicitEdgeId = typeof e.id === 'string' && Boolean(e.id.trim());
+          const edgeId = hasExplicitEdgeId
+            ? String(e.id).trim().replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64)
+            : `edge-${fromF!.code}-${toF!.code}`.replace(/[^a-zA-Z0-9_-]/g, '-');
+          const existingEdgeIdx = hasExplicitEdgeId
+            ? nextEdges.findIndex(item => item.id === edgeId)
+            : nextEdges.findIndex(item => item.id === edgeId || (item.fromNode === fromF!.id && item.toNode === toF!.id));
           const nextLabel = typeof e.label === 'string' && e.label.trim() ? e.label.trim().slice(0, 64) : undefined;
           if (existingEdgeIdx >= 0) {
             editsExisting = true;
@@ -4244,6 +4244,11 @@ export class DesignBoardService {
               toNode: toF!.id,
               ...(nextLabel !== undefined ? { label: nextLabel } : {}),
             };
+            for (let ei = nextEdges.length - 1; ei >= 0; ei -= 1) {
+              if (ei !== existingEdgeIdx && nextEdges[ei]!.fromNode === fromF!.id && nextEdges[ei]!.toNode === toF!.id) {
+                nextEdges.splice(ei, 1);
+              }
+            }
           } else {
             if (nextEdges.length >= MAX_BOARD_EDGES) {
               rejectPlanning(422, 'board_too_many_edges', `单张纸张最多支持 ${MAX_BOARD_EDGES} 条流程连线`);

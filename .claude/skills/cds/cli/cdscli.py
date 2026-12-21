@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.33"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.34"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -6091,20 +6091,20 @@ def _active_draft_file() -> Path:
 
 
 def _read_active_draft_id(project_id: str) -> str | None:
-    path = _active_draft_file()
-    if not path.is_file():
-        return None
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    by_proj = data.get("projects")
-    if isinstance(by_proj, dict) and isinstance(by_proj.get(project_id), dict):
-        bid = str(by_proj[project_id].get("boardId") or "").strip().upper()
-        if bid.startswith("BRD-"):
-            return bid
+    for candidate in (_active_draft_file(), Path(".cds") / "active-draft.json"):
+        if not candidate.is_file():
+            continue
+        try:
+            data = json.loads(candidate.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        by_proj = data.get("projects")
+        if isinstance(by_proj, dict) and isinstance(by_proj.get(project_id), dict):
+            bid = str(by_proj[project_id].get("boardId") or "").strip().upper()
+            if bid.startswith("BRD-"):
+                return bid
     return None
 
 
@@ -6221,6 +6221,22 @@ def cmd_design_board(args: argparse.Namespace) -> None:
     sub_action = args.board_action
     if sub_action == "sheet":
         sub_action = f"sheet-{args.sheet_action}"
+
+    def unique_frame_code(stem: str, idx: int, used_codes: set[str]) -> str:
+        cleaned_stem = re.sub(r"[^A-Za-z0-9_-]", "-", stem).strip("-")
+        base_code = (
+            cleaned_stem[:32]
+            if cleaned_stem and re.match(r"^[A-Za-z0-9]", cleaned_stem)
+            else f"{idx + 1:02d}"
+        )
+        candidate = base_code
+        suffix = 2
+        while candidate.lower() in used_codes:
+            tail = f"-{suffix}"
+            candidate = f"{base_code[: max(1, 32 - len(tail))].rstrip('-')}{tail}"
+            suffix += 1
+        used_codes.add(candidate.lower())
+        return candidate
 
     def compact_board_payload(res_obj: dict[str, Any], *, keep_active_html: bool = False) -> dict[str, Any]:
         if getattr(args, "full", False) or getattr(args, "all_sheets", False):
@@ -6365,10 +6381,11 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         }
         if getattr(args, "html", None):
             frames = []
+            used_codes: set[str] = set()
             for idx, item_path in enumerate(args.html):
                 fname, content = read_text_file(item_path)
                 stem = re.sub(r"\.(?:dc\.)?html?$", "", fname, flags=re.I)
-                code = re.sub(r"[^A-Za-z0-9_-]", "-", stem)[:32] if re.match(r"^\d", stem) else f"{idx + 1:02d}-{re.sub(r'[^A-Za-z0-9_-]', '-', stem)[:24]}".rstrip("-")
+                code = unique_frame_code(stem, idx, used_codes)
                 fw, fh = _infer_board_frame_dimensions(fname, content, args.width, args.height)
                 frames.append({
                     "code": code,
@@ -6520,15 +6537,11 @@ def cmd_design_board(args: argparse.Namespace) -> None:
             payload["zipBase64"] = base64.b64encode(raw_zip).decode("ascii")
         elif args.html:
             frames = []
+            used_codes = set()
             for idx, item_path in enumerate(args.html):
                 fname, content = read_text_file(item_path)
                 stem = re.sub(r"\.(?:dc\.)?html?$", "", fname, flags=re.I)
-                cleaned_stem = re.sub(r"[^A-Za-z0-9_-]", "-", stem).strip("-")
-                code = (
-                    cleaned_stem[:32]
-                    if cleaned_stem and re.match(r"^[A-Za-z0-9]", cleaned_stem)
-                    else f"{idx + 1:02d}"
-                )
+                code = unique_frame_code(stem, idx, used_codes)
                 fw, fh = _infer_board_frame_dimensions(fname, content, args.width, args.height)
                 frames.append({
                     "code": code,
@@ -6605,10 +6618,11 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         if not getattr(args, "html", None):
             die("请通过一个或多个 --html <文件路径> 指定完整画框列表")
         frames = []
+        used_codes = set()
         for idx, item_path in enumerate(args.html):
             fname, content = read_text_file(item_path)
             stem = re.sub(r"\.(?:dc\.)?html?$", "", fname, flags=re.I)
-            code = re.sub(r"[^A-Za-z0-9_-]", "-", stem)[:32] if re.match(r"^\d", stem) else f"{idx + 1:02d}-{re.sub(r'[^A-Za-z0-9_-]', '-', stem)[:24]}".rstrip("-")
+            code = unique_frame_code(stem, idx, used_codes)
             fw, fh = _infer_board_frame_dimensions(fname, content, args.width, args.height)
             frames.append({
                 "code": code,

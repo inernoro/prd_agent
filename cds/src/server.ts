@@ -1535,7 +1535,8 @@ function buildApiLabelIndex() {
     [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/shares$/, '创建草稿分享'],
     [/^DELETE \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/shares\/[^/]+$/, '吊销草稿分享'],
     [/^GET \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/export$/, '导出设计草稿'],
-    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)-mcp$/, '调用草稿 MCP'],
+    [/^POST \/projects\/[^/]+\/design\/(?:(?:boards|drafts)-mcp|mcp)$/, '调用草稿 MCP'],
+    [/^POST \/design\/mcp$/, '调用草稿 MCP'],
     [/^GET \/public\/design-boards\/[^/]+$/, '访问公开草稿'],
     [/^GET \/projects\/[^/]+\/planning\/changes$/, '读取配置变更'],
     [/^GET \/projects\/[^/]+\/planning\/preview\/[^/]+$/, '核对预览访问'],
@@ -2169,7 +2170,7 @@ export function projectKeyAllowsRequest(
   }
   if (collaboration) {
     if (!dtsCredentialAllowed(state, { kind: 'project-key', id: key.keyId }, key.projectId)) return false;
-    if ([req.query.project, req.query.projectId].some(target => target !== undefined
+    if (!isGlobalDraftMcp && [req.query.project, req.query.projectId].some(target => target !== undefined
       && (typeof target !== 'string' || !matchesTargetOrJointBoard(target)))) return false;
     if (!projectPath) {
       if (isGlobalDraftMcp) {

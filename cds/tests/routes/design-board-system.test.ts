@@ -4830,6 +4830,8 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     // 8a. /api/design/mcp and /api/projects/:projectId/design/mcp normalize to boards-mcp and serve MCP tools via HTTP
     expect(normalizedDesignPath('/api/design/mcp')).toBe('/api/projects/:projectId/design/boards-mcp');
     expect(normalizedDesignPath('/api/projects/prd-agent/design/mcp')).toBe('/api/projects/:projectId/design/boards-mcp');
+    expect(resolveApiLabel('POST', '/api/design/mcp')).toBe('调用草稿 MCP');
+    expect(resolveApiLabel('POST', '/api/projects/prd-agent/design/mcp')).toBe('调用草稿 MCP');
     const serverOrigin = new URL(api).origin;
     const projMcpAliasRes = await fetch(`${api}/mcp`, {
       method: 'POST',

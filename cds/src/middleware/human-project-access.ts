@@ -75,11 +75,14 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
         return write(chunk as string, encoding as BufferEncoding, callback as (error: Error | null | undefined) => void);
       }) as Response['write'];
     };
+    const isGlobalDraftMcp = kind?.toLowerCase() === 'design' && id?.toLowerCase() === 'mcp' && method === 'POST';
     const isDesignBoardSubpath =
-      kind?.toLowerCase() === 'projects' &&
-      Boolean(id) &&
-      action?.toLowerCase() === 'design' &&
-      /^(boards|boards-mcp|drafts|drafts-mcp|mcp)$/i.test(segments[3] ?? '');
+      isGlobalDraftMcp || (
+        kind?.toLowerCase() === 'projects' &&
+        Boolean(id) &&
+        action?.toLowerCase() === 'design' &&
+        /^(boards|boards-mcp|drafts|drafts-mcp|mcp)$/i.test(segments[3] ?? '')
+      );
     const checkBoardOrJointProject = (value: unknown): boolean => {
       if (checkProject(value)) return true;
       if (quarantine || device || typeof value !== 'string' || !value) return false;
@@ -89,6 +92,7 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
     };
     // Every explicit source/destination must be authorized, including body/query overrides.
     for (const value of [req.query.project, req.query.projectId, req.body?.projectId, req.body?.sourceProjectId, req.body?.targetProjectId]) {
+      if (isGlobalDraftMcp && typeof value === 'string' && value.trim() === '') continue;
       if (value !== undefined && !(isDesignBoardSubpath ? checkBoardOrJointProject(value) : checkProject(value))) {
         deny();
         return;
