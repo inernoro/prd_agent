@@ -21,13 +21,13 @@ public sealed class QuickCreationNarrationService(
     {
         var settings = await speech.GetSettingsAsync();
         var quotas = await speech.GetQuotasAsync(settings, owner);
-        var profiles = SpeechVoiceCatalog.Read(settings.Profiles, quickCreationOnly: true).Select(entry => new
+        var profiles = (await speech.GetQuickCreationProfilesAsync(settings)).Select(entry => new
         {
             profileId = entry.Profile.Id, profileRevision = entry.Profile.Revision, profileName = entry.Profile.Name,
             quota = quotas[entry.Profile.Id],
             DefaultVoiceId = entry.PreferredVoiceId,
             entry.Profile.MinSpeed, entry.Profile.MaxSpeed,
-            voices = entry.Voices.Select(voice => new { voice.Id, voice.Name, voice.Recommended }).ToArray(),
+            voices = entry.Voices.Select(voice => new { voice.Id, voice.Name, voice.Recommended, voice.Description, voice.Tags, voice.Styles }).ToArray(),
         }).ToArray();
         if (profiles.FirstOrDefault() is not { } selected) return null;
         return new
@@ -46,13 +46,10 @@ public sealed class QuickCreationNarrationService(
             return null;
         }
         var profile = entry.Profile;
-        var options = SpeechCapabilityPolicy.ResolveOptions(profile, new SpeechOptions
-        {
-            ProfileRevision = request?.ProfileRevision, VoiceId = request?.VoiceId ?? entry.PreferredVoiceId, Speed = request?.Speed,
-            Format = profile.Formats.Contains("pcm") ? "pcm" : "mp3",
-        });
+        var options = SpeechVoiceCatalog.NarrationOptions(profile, request?.ProfileRevision,
+            request?.VoiceId ?? entry.PreferredVoiceId, request?.Speed, request?.StyleId);
         var voice = profile.Voices.Single(item => item.Id == options.VoiceId);
-        return new(profile.Id, profile.Revision, voice.Id, voice.Name, options.Speed!.Value);
+        return new(profile.Id, profile.Revision, voice.Id, voice.Name, options.Speed!.Value) { StyleId = request?.StyleId };
     }
 
     internal async Task<(byte[] Audio, string Mime)> PreviewAsync(string owner, QuickCreationNarrationChoice choice, CancellationToken ct)
@@ -253,4 +250,4 @@ public sealed class QuickCreationNarrationService(
     private sealed record NarrationOverlay(List<SceneTiming> Timings, byte[] Aac, byte[] Opus);
 }
 
-public sealed record QuickCreationVoiceRequest(string? ProfileId = null, long? ProfileRevision = null, string? VoiceId = null, double? Speed = null);
+public sealed record QuickCreationVoiceRequest(string? ProfileId = null, long? ProfileRevision = null, string? VoiceId = null, double? Speed = null, string? StyleId = null);

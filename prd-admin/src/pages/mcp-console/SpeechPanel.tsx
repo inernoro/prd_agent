@@ -315,7 +315,9 @@ export function SpeechPanel({ refreshToken, toolsHost, onMobileBackChange }: Spe
             <select aria-label="情绪（可选）" className="speech-input toolbar-fill" value={draft.emotion}
               onChange={event => setDraft(current => ({ ...current, emotion: event.target.value }))}>
               <option value="">上游默认</option>
-              {profile.emotions.map(emotion => <option key={emotion}>{emotion}</option>)}
+              {profile.emotions.map(emotion => <option key={emotion} value={emotion}>
+                {profile.voices.find(v => v.id === draft.voiceId)?.styles?.find(style => style.id === emotion)?.name ?? emotion}
+              </option>)}
             </select>
           </Field>}
         </>}

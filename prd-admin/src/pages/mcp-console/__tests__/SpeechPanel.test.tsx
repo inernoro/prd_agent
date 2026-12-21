@@ -511,3 +511,19 @@ it('目标深链404时不以另一任务冒充详情', async () => {
   expect(details.textContent).not.toContain(completed.text);
   expect(details.querySelector('audio')).toBeNull();
 });
+
+it('现有环境可以添加已核对的小何线路，保留旧默认且不会自动生成', async () => {
+  const next = { ...profile, id: 'v3', name: '小何3.0', protocol: 'doubao-tts', modelPoolId: 'pool3', revision: 0,
+    isDefault: false, defaultVoiceId: 'x3', voices: [{ id: 'x3', name: '小何3.0', languages: ['zh'] }] };
+  services.getSpeechSettings.mockResolvedValue(ok({ environment: 'preview', revision: 7, profiles: [profile],
+    canManage: true, additionalStarters: [next], modelPools: [{ id: 'pool3', name: '高音质配音' }] }));
+  services.saveSpeechSettings.mockResolvedValue(ok({}));
+  await render();
+  await clickStudioButton('环境配置');
+  await clickStudioButton('添加小何3.0');
+  expect(host.textContent).not.toContain('添加小何3.0');
+  expect(services.saveSpeechSettings).not.toHaveBeenCalled();
+  await clickStudioButton('保存当前环境配置');
+  expect(services.saveSpeechSettings).toHaveBeenCalledWith({ revision: 7, profiles: [profile, next], quotaRules: [] });
+  expect(services.generateSpeech).not.toHaveBeenCalled();
+});

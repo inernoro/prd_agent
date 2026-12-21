@@ -57,7 +57,15 @@ public sealed class SpeechGenerationService(
 
     // 仅查看本环境授权给语音合成的线路。不按模型名字猜协议，也不触发试听或保存。
     internal async Task<SpeechProfile?> GetDoubaoStarterAsync(IEnumerable<AvailableModelPool> pools, CancellationToken ct)
+        => (await GetDoubaoStartersAsync(pools, ct)).FirstOrDefault();
+
+    private static string? Resource(GatewayModelResolution route)
+        => route.SpeechRouteContract ?? DoubaoSpeech.RouteContract(route.ExchangeTransformerType,
+            route.ExchangeTransformerConfig, route.ExchangeAuthScheme, route.ApiUrl);
+
+    internal async Task<List<SpeechProfile>> GetDoubaoStartersAsync(IEnumerable<AvailableModelPool> pools, CancellationToken ct)
     {
+        var starters = new List<SpeechProfile>();
         Exception? unavailable = null;
         foreach (var pool in pools.OrderByDescending(p => p.IsDedicated).ThenByDescending(p => p.IsDefaultForType || p.IsDefault)
             .Where(p => !string.IsNullOrWhiteSpace(p.Code)).DistinctBy(p => p.Code))
@@ -76,20 +84,38 @@ public sealed class SpeechGenerationService(
                 continue;
             }
             ct.ThrowIfCancellationRequested();
-            var starter = SpeechVoiceCatalog.DoubaoStarter(pool.Code);
+            var starter = SpeechVoiceCatalog.StarterForResource(pool.Code, Resource(metadata));
             try { ValidateResolution(starter, metadata); }
             catch (SpeechException) { continue; }
             starter.Model = metadata.ActualModel;
             starter.OfferingId = metadata.OfferingId;
-            return starter;
+            starters.Add(starter);
         }
         // 仅在没有可用线路时提示重试，避免把暂时不可达误报为未授权。
-        if (unavailable != null) throw unavailable;
-        return null;
+        if (starters.Count == 0 && unavailable != null) throw unavailable;
+        return starters;
     }
 
-    internal async Task<IEnumerable<SpeechVoiceCatalog.Entry>> GetQuickCreationProfilesAsync()
-        => SpeechVoiceCatalog.Read((await GetSettingsAsync()).Profiles, quickCreationOnly: true);
+    internal async Task<IEnumerable<SpeechVoiceCatalog.Entry>> GetQuickCreationProfilesAsync(SpeechSettings? settings = null)
+    {
+        settings ??= await GetSettingsAsync();
+        var available = new List<SpeechVoiceCatalog.Entry>();
+        foreach (var entry in SpeechVoiceCatalog.Read(settings.Profiles, quickCreationOnly: true))
+        {
+            try
+            {
+                var route = await gateway.ResolveModelMetadataAsync(AppCallerRegistry.McpSpeech.Synthesize,
+                    ModelTypes.Tts, entry.Profile.ModelPoolId, ct: CancellationToken.None);
+                ValidateResolution(entry.Profile, route);
+                available.Add(entry);
+            }
+            catch (Exception ex) when (ex is SpeechException or HttpRequestException or TimeoutException or TaskCanceledException)
+            {
+                logger.LogWarning("配音目录暂不显示未通过线路校验的能力 {ProfileId} {Reason}", entry.Profile.Id, ex.GetType().Name);
+            }
+        }
+        return available;
+    }
 
     private static void RequireOwner(string owner)
     {
@@ -113,11 +139,7 @@ public sealed class SpeechGenerationService(
         var settings = await GetSettingsAsync();
         var profile = SpeechVoiceCatalog.Read(settings.Profiles, quickCreationOnly: true).FirstOrDefault(e => e.Profile.Id == choice.ProfileId)?.Profile
             ?? throw new SpeechException("VOICE_UNAVAILABLE", "当前环境的豆包配音暂不可用。", 503);
-        var options = SpeechCapabilityPolicy.ResolveOptions(profile, new SpeechOptions
-        {
-            ProfileRevision = choice.ProfileRevision, VoiceId = choice.VoiceId, Speed = choice.Speed,
-            Format = profile.Formats.Contains("pcm") ? "pcm" : "mp3",
-        });
+        var options = SpeechVoiceCatalog.NarrationOptions(profile, choice.ProfileRevision, choice.VoiceId, choice.Speed, choice.StyleId);
         if (lines.Count == 0 || lines.Any(string.IsNullOrWhiteSpace))
             throw new SpeechException("NARRATION_TEXT_UNAVAILABLE", "没有读到可配音的字幕，请检查稿件与字幕后再试。", 409);
         var prepared = lines.Select(line => SplitNarrationLine(line, profile.MaxTextChars, previewOnly)).ToArray();
@@ -139,7 +161,7 @@ public sealed class SpeechGenerationService(
         var quotaRun = new SpeechRun { OwnerUserId = owner, Environment = EnvironmentId, ProfileId = profile.Id,
             UsageSource = previewOnly ? SpeechUsageSources.Preview : SpeechUsageSources.Narration,
             CharacterCount = prepared.SelectMany(line => line).Sum(SpeechCapabilityPolicy.CountCharacters), SubmittedCharacters = 0,
-            ProfileSnapshot = profile,
+            ProfileSnapshot = profile, Instructions = options.Instructions, Emotion = options.Emotion,
             VoiceId = options.VoiceId!, Speed = options.Speed!.Value, Format = options.Format! };
         var originalToken = ct;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -163,7 +185,8 @@ public sealed class SpeechGenerationService(
                 {
                     quotaRun.Text = part;
                     // 网关分钟限流发生在发送前，成片只等待被拒的这一段。
-                    var result = await SendNarrationLineAsync(quotaRun, businessId, resolution, !previewOnly, ct);
+                    var result = await SendNarrationLineAsync(quotaRun, businessId, resolution, !previewOnly,
+                        clips.Count > 0 || lineClips.Count > 0, ct);
                     if (!result.Success || result.BinaryContent is not { Length: > 0 and <= SpeechCapabilityPolicy.MaxAudioBytes } audio)
                     {
                         var failure = NarrationFailure(result);
@@ -232,11 +255,11 @@ public sealed class SpeechGenerationService(
     }
 
     private async Task<GatewayRawResponse> SendNarrationLineAsync(SpeechRun run, string businessId,
-        GatewayModelResolution resolution, bool waitForProviderWindow, CancellationToken ct)
+        GatewayModelResolution resolution, bool waitForProviderWindow, bool continuation, CancellationToken ct)
     {
         var chars = SpeechCapabilityPolicy.CountCharacters(run.Text);
         var hash = SpeechCapabilityPolicy.Hash(run.Text);
-        var body = SpeechCapabilityPolicy.BuildRequestBody(run);
+        var body = SpeechCapabilityPolicy.BuildRequestBody(run, continuation: continuation);
         for (var attempt = 0; ; attempt++)
         {
             ct.ThrowIfCancellationRequested();
@@ -563,6 +586,14 @@ public sealed class SpeechGenerationService(
         var protocol = resolution.IsExchange ? resolution.ExchangeTransformerType : resolution.Protocol ?? resolution.PlatformType;
         if (profile.Protocol == "doubao-tts" ? protocol != "doubao-tts" : resolution.IsExchange || protocol != "openai")
             throw new SpeechException("PROTOCOL_MISMATCH", "当前模型路由的协议与语音能力配置不一致，请检查网关配置。", 409);
+        if (profile.Protocol == "doubao-tts")
+        {
+            var resource = Resource(resolution);
+            if (resource != "unavailable" && profile.Voices.Any(v => !DoubaoSpeech.Matches(v.Id, resource)))
+                throw new SpeechException("VOICE_RESOURCE_MISMATCH", "所选音色与配音线路版本不一致，请管理员重新核对该能力。", 409);
+            if (resource == "unavailable")
+                throw new SpeechException("VOICE_ROUTE_MISMATCH", "小何3.0 的连接方式未就绪，请管理员检查服务地址与授权。", 409);
+        }
         if (string.IsNullOrWhiteSpace(resolution.OfferingId))
             throw new SpeechException("ROUTE_NOT_PINNABLE", "当前路由缺少稳定的上游标识，无法保证声音配置，请检查网关。", 503);
         if (!allowRebind && profile.OfferingId != null && profile.OfferingId != resolution.OfferingId)
@@ -691,7 +722,7 @@ public sealed class SpeechGenerationService(
             {
                 AppCallerCode = AppCallerRegistry.McpSpeech.Synthesize, ModelType = ModelTypes.Tts,
                 ExpectedModel = run.ProfileSnapshot.ModelPoolId, RequiredLogicalModelPublicId = run.ProfileSnapshot.ModelPoolId,
-                RequiredOfferingId = resolution.OfferingId, RequestBody = SpeechCapabilityPolicy.BuildRequestBody(run, part), TimeoutSeconds = 180,
+                RequiredOfferingId = resolution.OfferingId, RequestBody = SpeechCapabilityPolicy.BuildRequestBody(run, part, continuation: index > 0), TimeoutSeconds = 180,
                 Context = SpeechContext(run, requestId, run.Id, chars, SpeechCapabilityPolicy.Hash(part)),
             }, resolution, CancellationToken.None);
             if (WasNotSent(response)) run.SubmittedCharacters -= chars;

@@ -34,6 +34,15 @@ export function NarrationSettings({ options, value, onChange, disabled }: {
   const quota = (snapshot?.source === options ? snapshot.profiles.find(p => p.profileId === value.profileId)?.quota : null)
     ?? activeProfile?.quota;
   const currentVoice = activeProfile?.voices.find(voice => voice.id === value.voiceId);
+  const styles = currentVoice?.styles ?? [];
+  const selectedStyle = styles.find(style => style.id === value.styleId);
+  const styleGroups = [
+    { label: '说话方式', once: false, lowLatency: false },
+    { label: '仅在开头加入一次', once: true, lowLatency: false },
+    { label: '更多读法 · 低延迟', once: false, lowLatency: true },
+    { label: '开头音效 · 低延迟', once: true, lowLatency: true },
+  ];
+  const staleStyle = !!value.styleId && !selectedStyle;
   const voiceKey = (profileId: string, voiceId: string) => JSON.stringify([profileId, voiceId]);
   const selectedKey = voiceKey(value.profileId, value.voiceId);
   const selectVoice = (key: string) => {
@@ -59,7 +68,12 @@ export function NarrationSettings({ options, value, onChange, disabled }: {
     setSample(undefined);
     setError(undefined);
     setBusy(true);
-    const result = await sampleQuickCreationNarration(refreshNarrationChoice(options, value)).finally(() => setBusy(false));
+    const result = await sampleQuickCreationNarration(refreshNarrationChoice(options, value))
+      .catch(() => null).finally(() => setBusy(false));
+    if (!result) {
+      setError('暂时无法确认试听结果，请检查网络后查看用量。');
+      return;
+    }
     if (result.success && (result.data.mime === 'audio/wav' || result.data.mime === 'audio/mpeg')) {
       setSample(`data:${result.data.mime};base64,${result.data.audio}`);
     } else {
@@ -88,11 +102,33 @@ export function NarrationSettings({ options, value, onChange, disabled }: {
           ))}
         </select>
       </label>
-      <Button type="button" size="sm" variant="secondary" disabled={!currentVoice}
+      <Button type="button" size="sm" variant="secondary" disabled={!currentVoice || staleStyle}
         onClick={() => void preview()}>
         {busy ? <MapSpinner size={14} /> : <Volume2 size={14} />}试听
       </Button>
     </div>
+    {currentVoice?.description && <div className="space-y-1 text-xs leading-5 text-token-secondary">
+      <p>{currentVoice.description}</p>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-token-muted">
+        {currentVoice.tags?.map(tag => <span key={tag}>#{tag}</span>)}
+      </div>
+    </div>}
+    {currentVoice && (styles.length > 0 || staleStyle) && <label className="block text-xs text-token-secondary">
+      读法
+      <select aria-label="配音读法" className="toolbar-fill mt-1 block h-9 w-full rounded-md px-2 text-token-primary"
+        value={value.styleId ?? ''} onChange={event => change({ ...value, styleId: event.target.value || undefined })}>
+        <option value="">自然原声</option>
+        {staleStyle && <option disabled value={value.styleId}>读法已变更，请重新选择</option>}
+        {styleGroups.map(group => {
+          const choices = styles.filter(style => !!style.once === group.once && !!style.lowLatency === group.lowLatency);
+          return choices.length ? <optgroup key={group.label} label={group.label}>
+            {choices.map(style => <option value={style.id} key={style.id}>{style.name}</option>)}
+          </optgroup> : null;
+        })}
+      </select>
+      {selectedStyle?.lowLatency && <span className="mt-1 block leading-5 text-token-muted">这项读法使用低延迟模式，音质可能略有变化。</span>}
+      {selectedStyle?.once && <span className="mt-1 block leading-5 text-token-muted">只在开头加入一次{selectedStyle.name}，后面的字幕照常朗读。</span>}
+    </label>}
     {quota && <p className="text-xs leading-5 text-token-muted">
       {quota.includeQuickCreation
         ? '配音和试听共用每日额度。' + speechQuotaSummary(quota)

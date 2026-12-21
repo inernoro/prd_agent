@@ -174,3 +174,50 @@ it('网页是从涌现做出来的，去带着交代的那一页；别的网页�
     vi.unstubAllGlobals();
   }
 });
+
+it('新版小何显示标签，试听与提交沿用同一读法，跨版本不携带旧标签', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const make = (id: string, name: string, style: { id: string; name: string; once?: boolean; lowLatency?: boolean }) => ({
+    profileId: id, profileRevision: 8, profileName: name, defaultVoiceId: id, minSpeed: 0.5, maxSpeed: 2,
+    voices: [{ id, name, description: name + '的读法', tags: [style.name], styles: [style] }],
+  });
+  const two = make('v2', '小何2.0', { id: 'guide', name: '清晰带练' });
+  const three = make('v3', '小何3.0', { id: 'chuckles', name: '轻笑', once: true });
+  three.voices[0].styles.push({ id: 'curious', name: '好奇', lowLatency: true });
+  vi.mocked(getQuickCreationNarration).mockResolvedValueOnce({ success: true, error: null,
+    data: { options: { ...two, profiles: [two, three] } } });
+  const select = async (node: HTMLSelectElement, value: string) => {
+    await act(async () => { node.value = value; node.dispatchEvent(new Event('change', { bubbles: true })); });
+  };
+  try {
+    await act(async () => root.render(<QuickVideoLauncher source={{ kind: 'site', id: 'test' }} onClose={vi.fn()} onStarted={vi.fn()} />));
+    const voice = document.querySelector<HTMLSelectElement>('[data-qc="narration-settings"] select')!;
+    const styles = () => document.querySelector<HTMLSelectElement>('[aria-label="配音读法"]')!;
+    expect(document.body.textContent).toContain('#清晰带练');
+    await select(styles(), 'guide');
+    await select(voice, JSON.stringify(['v3', 'v3']));
+    expect(styles().value).toBe('');
+    expect(document.body.textContent).toContain('小何3.0的读法');
+    await select(styles(), 'curious');
+    expect(document.body.textContent).toContain('这项读法使用低延迟模式');
+    await select(styles(), 'chuckles');
+    expect(document.body.textContent).not.toContain('这项读法使用低延迟模式');
+    expect(document.body.textContent).toContain('只在开头加入一次轻笑');
+    const click = (text: string) => act(async () => { [...document.querySelectorAll('button')].find(b => b.textContent === text)!.click(); });
+    const choice = { profileId: 'v3', profileRevision: 8, voiceId: 'v3', speed: 1, styleId: 'chuckles' };
+    await click('试听');
+    expect(sampleQuickCreationNarration).toHaveBeenLastCalledWith(choice);
+    await click('开始生成');
+    expect(createQuickCreationRun).toHaveBeenLastCalledWith(expect.objectContaining({ narration: choice }), undefined, expect.any(String));
+    await select(voice, JSON.stringify(['v2', 'v2']));
+    expect(styles().value).toBe('');
+    expect(document.querySelector('audio[aria-label="配音试听"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

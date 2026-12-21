@@ -335,6 +335,7 @@ export interface QcNarrationChoice {
   profileRevision: number;
   voiceId: string;
   speed: number;
+  styleId?: string;
 }
 
 export interface QcNarrationProfile {
@@ -345,7 +346,11 @@ export interface QcNarrationProfile {
   defaultVoiceId: string;
   minSpeed: number;
   maxSpeed: number;
-  voices: Array<{ id: string; name: string; recommended?: boolean }>;
+  voices: Array<{
+    id: string; name: string; recommended?: boolean;
+    description?: string; tags?: string[];
+    styles?: Array<{ id: string; name: string; once?: boolean; lowLatency?: boolean }>;
+  }>;
 }
 
 export interface QcNarrationOptions extends QcNarrationProfile {
