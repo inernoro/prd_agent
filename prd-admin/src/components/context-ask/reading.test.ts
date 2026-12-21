@@ -82,14 +82,36 @@ describe('连续追问', () => {
   });
   it('不能把恢复时间和处理顺序拼成恢复投放的前提，但允许对损失扩散提出新做法', () => {
     const current = { ...first, id: '3', content: '如果发出去的钱可以马上全部追回，还能照原来的顺序处理吗？' };
+    const relevant = ['如果红包损失仍在持续扩散，应采取哪些具体措施控制损失？', '重建演练只有余额对上，足以证明报表能恢复吗？'];
     const reply = { ...answer, id: '4', content: '需要对照重建演练、影响范围和恢复时间重新判断。损失持续扩散时也要复评，不能直接决定先处理红包还是报表。', followUps: [
       '如果恢复投放后余额仍有差额，应如何核对和处理？',
-      '如果红包损失仍在持续扩散，应采取哪些具体措施控制损失？',
+      relevant[0],
       '报表重建演练的记录由谁保管？',
+      '重建演练记录由谁保管，需要保留多久？',
+      '恢复红包投放后，如果余额仍有差额，应该如何处理？',
+      '报表副本的重建演练在什么时间、什么环境下进行？',
+      relevant[1],
     ] };
     const messages = [{ ...first, content: '什么时候恢复投放？' }, answer, current, reply];
-    expect(contextualQuestions(reply, messages)).toEqual(reply.followUps.slice(1));
-    expect(shownFollowUps(messages)).toEqual(reply.followUps.slice(1));
+    expect(contextualQuestions(reply, messages)).toEqual(relevant);
+    expect(shownFollowUps(messages)).toEqual(relevant);
+  });
+
+  it('读者确实在问记录管理时，保留有关保管和期限的建议', () => {
+    const question = { ...first, content: '重建演练后如何管理记录？' };
+    const reply = { ...answer, content: '重建演练必须记录核对结果。', followUps: [
+      '重建演练记录由谁保管，需要保留多久？',
+    ] };
+    expect(contextualQuestions(reply, [question, reply])).toEqual(reply.followUps);
+  });
+
+  it('选择乘车方案时，末班时间本身就是判断条件，不能把这类问题当作会务细节', () => {
+    const question = { ...first, content: '带着折叠车，直达和环线应该怎么选？' };
+    const reply = { ...answer, content: '直达车和环线都可以带装袋的折叠车，晚些出发要留意末班。', followUps: [
+      '直达车和环线分别什么时间停止检票？',
+      '折叠车没有装袋，还能坐环线吗？',
+    ] };
+    expect(contextualQuestions(reply, [question, reply])).toEqual(reply.followUps);
   });
 
   it('长假设不能只碰上一个普通动词，保留本轮明确的短主题、相邻新角度和独立术语', () => {

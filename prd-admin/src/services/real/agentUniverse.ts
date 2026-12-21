@@ -173,6 +173,7 @@ export function invokeAgent(options: {
   history?: AgentInvokeHistoryItem[];
   onFollowUps?: (questions: string[]) => void;
   seenFollowUps?: string[];
+  readingSource?: { start: number; length: number };
   onStart?: (info: { agentKey?: string; invokeMode?: string; model?: string; platform?: string }) => void;
   onText: (content: string) => void;
   onThinking?: (content: string) => void;
@@ -207,6 +208,7 @@ export function invokeAgent(options: {
           history: options.history,
           includeFollowUps: options.onFollowUps ? true : undefined,
           seenFollowUps: options.onFollowUps ? options.seenFollowUps : undefined,
+          readingSource: options.onFollowUps ? options.readingSource : undefined,
         }),
         signal: abortController.signal,
       });

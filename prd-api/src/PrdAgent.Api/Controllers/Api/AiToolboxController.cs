@@ -1439,7 +1439,7 @@ public class AiToolboxController : ControllerBase
                 await WriteSseEventAsync("text", new { content = followUps.Remaining });
             await WriteSseEventAsync("done", new
             {
-                followUps = followUps.Questions(),
+                followUps = followUps.Questions(request.ReadingSource?.Read(request.Message)),
                 timestamp = DateTime.UtcNow,
                 promptTokens = tokenUsage?.InputTokens,
                 completionTokens = tokenUsage?.OutputTokens,
@@ -1863,6 +1863,7 @@ public class DirectChatRequest
     public ReadingSkillRef? ReadingSkill { get; set; }
     public bool IncludeFollowUps { get; set; }
     public string?[]? SeenFollowUps { get; set; }
+    public ReadingSourceSpan? ReadingSource { get; set; }
     /// <summary>用户消息</summary>
     public string? Message { get; set; }
 

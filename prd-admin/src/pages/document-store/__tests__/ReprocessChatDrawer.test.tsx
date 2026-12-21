@@ -136,7 +136,7 @@ describe('问问 AI', () => {
     await mount({ general: true });
     await act(async () => button('核心结论').click());
     await act(async () => button('发送').click());
-    expect(api.invoke).toHaveBeenCalledWith(expect.objectContaining({ agentKey: 'chat-agent', documentContent: '下周五提交方案' }));
+    expect(api.invoke).toHaveBeenCalledWith(expect.objectContaining({ agentKey: 'chat-agent', documentContent: '下周五提交方案', readingSource: { start: 0, length: '下周五提交方案'.length } }));
     expect(api.chat).not.toHaveBeenCalled();
   });
   it('无百宝箱权限时不启用普通文档问答', async () => {
@@ -222,6 +222,12 @@ describe('知识库提问范围', () => {
     const first = api.chat.mock.calls[0][0];
     expect(first.message).toMatch(/指出潜在风险[\s\S]*37 个名额[\s\S]*12 点发餐/);
     expect(first.message).not.toContain('下周五提交方案');
+    const { start, length } = first.readingSource;
+    const source = first.message.slice(start, start + length);
+    expect(JSON.parse(source)).toHaveLength(2);
+    expect(source).toContain('12 点发餐');
+    expect(source).not.toContain('指出潜在风险');
+    expect(source).not.toContain('几点发餐？');
     await finishAnswer('现场 37 人 [1]，12 点发餐 [2]。', ['发餐地点在哪？', '如何清洗电脑？']);
     const links = [...document.querySelectorAll<HTMLAnchorElement>('.kb-answer-sources a')];
     expect(links).toHaveLength(2);
@@ -238,7 +244,8 @@ describe('知识库提问范围', () => {
     expect(api.chat.mock.calls[2][0].seenFollowUps).toBeUndefined();
     expect(api.search).toHaveBeenCalledTimes(2);
     expect(api.chat.mock.calls[2][0].history).toBeUndefined();
-    expect(api.chat.mock.calls[2][0].message).toContain('下周五提交方案');
+    const single = api.chat.mock.calls[2][0];
+    expect(single.message.slice(single.readingSource.start, single.readingSource.start + single.readingSource.length)).toBe('下周五提交方案');
   });
 
   it('本库没搜到时不发送模型请求，保留草稿；停止检索后迟到结果不触发回答', async () => {

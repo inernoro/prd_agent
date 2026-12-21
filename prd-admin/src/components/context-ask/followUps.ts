@@ -71,12 +71,28 @@ function answerTopics(body: string) {
     .replace(/[\s\p{P}\p{S}]+/gu, ' ');
 }
 
+// 正在权衡取舍时，回答里顺带出现的凭证不能把话题引向归档或排期。
+// 如果本轮已经在处理这些细节，仍允许沿用它们。只比较当前问答，不借用历史主题。
+function skipsDecision(question: string, topics: string, current: string) {
+  const decision = /优先|顺序|先后|取舍|先处理|先做|怎么选|如何选|哪个更|重新判断|重新评估/;
+  if (!decision.test(current) || decision.test(question)) return false;
+  const context = current + ' ' + topics;
+  // 仅排除新引入的保管、会务细节。“几点停止检票”一类实际影响决策的时间仍可问。
+  const custody = /保管|保留多久|保存多久|留存|归档|存档/;
+  const logistics = /(?:何时|什么时间|什么时候|什么环境|什么地点|哪里|哪儿|何地).{0,14}(?:进行|举行|举办|组织|开展)/;
+  if ((custody.test(question) && !custody.test(context)) || (logistics.test(question) && !logistics.test(context))) return true;
+  // “恢复时间”和“投放”分别出现，不意味着回答已经进入“恢复投放后”这个阶段。
+  const phase = question.match(/^(?:如果|若|当)?([\p{Script=Han}]{4,12})[前后],/u)?.[1];
+  return !!phase && !context.includes(phase) && /^(恢复|重启|结束|完成|提交|启动|发布|上线)/.test(phase);
+}
+
 function refersToAnswer(question: string, topics: string, latestQuestion: string) {
   // “可恢复性”指一种属性，不足以支持“恢复投放”这个动作。仍保留追问该属性的入口。
   const source = topics.replace(/可\p{Script=Han}{2}性/gu, term => question.includes(term) ? term : ' ');
   // “若……，该怎么处理？”的主题在前提里，后半句的泛用动词不能给前提作证。
   // 长前提至少命中两个不同字对，或一个本轮双方都提过的对象。保留独立的型号、数字等。
   const normalized = question.normalize('NFKC').toLowerCase().trim();
+  if (skipsDecision(normalized, topics, latestQuestion)) return false;
   const premise = normalized.match(/^(?:如果|若)?([^,]{6,}),\s*(?:应当|应该|应|该|要)?(?:如何|怎么|怎样)/u)?.[1];
   const tokens = (premise ?? normalized).match(/[a-z0-9]+|[\p{Script=Han}]{2,}/gu) ?? [];
   const matched = new Set<string>();

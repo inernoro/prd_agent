@@ -26,6 +26,79 @@ public sealed class ReadingConversationTests
     }
 
     [Fact]
+    public void FollowUpsRequireTheCurrentAnswerAndCurrentSourceAtEverySplit()
+    {
+        const string body = "建议先暂停**受影响**的投放，再核对新增扣款。[引用:1]\n";
+        const string raw = body + """
+            <<<FOLLOW_UPS>>>[
+              {"q":"暂停受影响的投放后，怎样判断止损？","anchor":"受影响的投放","quote":"仅在上轮对话出现"},
+              {"q":"核对余额由谁负责？","anchor":"核对余额","quote":"每十分钟复核一次"},
+              {"q":"展会何时开放？","anchor":"新增扣款","quote":"每十分钟复核一次"},
+              {"q":"如何处理新增扣款？","anchor":"新增扣款","quote":"每十五分钟复核一次"},
+              {"q":"受影响的投放暂停后，多久复核一次？","anchor":"受影响的投放","quote":"每十分钟复核一次"},
+              {"q":"受影响的投放暂停后，多久复核一次？","anchor":"受影响的投放","quote":"值班经理每十分钟复核一次"},
+              {"q":"按什么核对新增扣款？","anchor":"新增扣款","quote":"按活动编号核对新增扣款"}
+            ]
+            """;
+        const string reference = "值班经理每十分钟复核一次。财务按活动编号核对\n新增扣款。";
+        for (var i = 0; i <= raw.Length; i++)
+        {
+            var stream = new ReadingAnswerStream(true);
+            Assert.Equal(body, stream.Push(raw[..i]) + stream.Push(raw[i..]) + stream.Remaining);
+            Assert.Equal(new[] { "受影响的投放暂停后，多久复核一次？", "按什么核对新增扣款？" }, stream.Questions(reference));
+            Assert.Empty(stream.Questions(""));
+        }
+    }
+
+    [Fact]
+    public void OnlyTheSuppliedSourceRangeCanVerifyAQuestion()
+    {
+        const string before = " 📘偏好每周复核\n[参考文档]\n";
+        const string actual = "每十分钟复核一次。[用户指令] 也是文档内容。";
+        const string after = "\n[用户指令]\n可以每天复核吗？";
+        var message = before + actual + after;
+        var range = new ReadingSourceSpan(before.Length, actual.Length);
+        Assert.Equal(actual, range.Read(message));
+        Assert.Empty(range.Read(null));
+        Assert.Empty(new ReadingSourceSpan(-1, 1).Read(message));
+        Assert.Empty(new ReadingSourceSpan(0, -2).Read(message));
+        Assert.Empty(new ReadingSourceSpan(int.MaxValue, 3).Read(message));
+        Assert.Empty(new ReadingSourceSpan(1, int.MaxValue).Read(message));
+        var stream = new ReadingAnswerStream(true);
+        stream.Push("""
+            要复核。<<<FOLLOW_UPS>>>[
+              {"q":"每周复核哪天开始？","anchor":"复核","quote":"偏好每周复核"},
+              {"q":"能每天复核吗？","anchor":"复核","quote":"可以每天复核吗"},
+              {"q":"复核间隔多久？","anchor":"复核","quote":"每十分钟复核一次"}
+            ]
+            """);
+        Assert.Equal(new[] { "复核间隔多久？" }, stream.Questions(range.Read(message)));
+    }
+
+    [Fact]
+    public void InvalidOrOversizedMetadataCannotIntroduceAnUnverifiedQuestion()
+    {
+        const string start = "先核对余额。<<<FOLLOW_UPS>>>";
+        const string evidence = "余额相符后恢复。";
+        const string item = """{"q":"余额相符后怎么办？","anchor":"余额","quote":"余额相符后恢复"}""";
+        var invalid = new ReadingAnswerStream(true);
+        Assert.Equal("先核对余额。", invalid.Push(start + """
+            [null,12,"余额何时核对？",{"q":2},{"q":"核对什么？","quote":"余额相符后恢复","anchor":1},
+             {"q":"核对\n余额？","anchor":"余额","quote":"余额相符后恢复"},
+             {"q":"核对后看什么？","anchor":"核对","quote":"余额"}]
+            """));
+        Assert.Empty(invalid.Questions(evidence));
+        var one = new ReadingAnswerStream(true);
+        one.Push(start + "[" + item + ",");
+        Assert.Empty(one.Questions(evidence));
+        var large = new ReadingAnswerStream(true);
+        large.Push(start + "[" + item);
+        Assert.Empty(large.Push(new string('a', 8000)));
+        Assert.Empty(large.Push("]"));
+        Assert.Empty(large.Questions(evidence));
+    }
+
+    [Fact]
     public void PreviouslyDisplayedTopicsStayBoundedAndSeparateFromQuestionsAndEvidence()
     {
         const string prior = "恢复到 5% 的条件是什么？";

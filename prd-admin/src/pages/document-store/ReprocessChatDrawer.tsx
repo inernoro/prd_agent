@@ -1320,6 +1320,7 @@ export function ReprocessChatDrawer({
       if (isOwnedByCurrentEntry()) setMessages(prev => prev.map(m => m.id === asstMsgId ? { ...m, followUps } : m));
     };
     let reference = docContent;
+    let guide = '';
     let sources: KnowledgeSource[] = [];
     if (scope !== 'document' && !isGeneration) {
       const previous = [...messages].reverse().find(m =>
@@ -1340,7 +1341,7 @@ export function ReprocessChatDrawer({
           onError('上一轮的参考资料已变化，请用文档名重新提问。');
           return;
         }
-        reference = referenceText(found.data.items, previous?.sources);
+        ({ guide, body: reference } = referenceText(found.data.items, previous?.sources));
         sources = found.data.items.map(({ entryId, title, storeName, storeId }) => ({ entryId, title, storeName, storeId }));
         setMessages(prev => prev.map(m => m.id === asstMsgId ? { ...m, sources, matched: found.data.total } : m));
       } catch {
@@ -1370,7 +1371,8 @@ export function ReprocessChatDrawer({
         onFollowUps: !cap || cap.invokeMode === 'chat' ? onFollowUps : undefined,
         seenFollowUps: isGeneration ? undefined : seenFollowUps,
         text: userText.trim(),
-        documentContent: isGeneration ? undefined : preferences + reference,
+        documentContent: isGeneration ? undefined : preferences + guide + reference,
+        readingSource: isGeneration ? undefined : { start: preferences.length + guide.length, length: reference.length },
         // 面板选择的尺寸/模型透传给真实适配器（仅生成型、且确有选择时）
         parameters: isGeneration && Object.keys(selectedParams).length > 0 ? selectedParams : undefined,
         history: isGeneration ? undefined : (history.length > 0 ? history : undefined),
@@ -1424,10 +1426,14 @@ export function ReprocessChatDrawer({
     }
     if (kbSystemPrompt) composed += `[智能体角色设定]\n${kbSystemPrompt}\n\n`;
     composed += preferences + '[参考文档' + (scope === 'document' && docTruncated ? '（已截取前 4 万字）' : '')
-      + ']\n' + reference + '\n\n[用户指令]\n' + userText.trim();
+      + ']\n' + guide;
+    // 只核对本轮原文，避免用户偏好、技能指令或提问本身充当下一问的原文依据。
+    const readingSource = { start: composed.length, length: reference.length };
+    composed += reference + '\n\n[用户指令]\n' + userText.trim();
 
     const stop = streamDirectChat({
       message: composed,
+      readingSource,
       readingSkill: agent?.kind === 'document' && agent.skill ? { id: agent.skill.id, kind: agent.skill.kind } : undefined,
       onFollowUps,
       seenFollowUps,
