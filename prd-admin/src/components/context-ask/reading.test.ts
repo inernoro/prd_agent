@@ -110,6 +110,36 @@ describe('连续追问', () => {
     expect(shownFollowUps(messages)).toEqual(relevant);
   });
 
+  it('沿用本轮假设也不能跳到尚未发生的后续步骤，保留仍会改变当前决定的一问', () => {
+    const current = { ...first, content: '如果红包资金可以全部追回，应该如何重新判断优先级？' };
+    const reply = { ...answer, content: '资金可以全部追回时，对照数据是否可重建、影响范围和恢复时间重新判断。损失仍在持续扩散时需要立即复评。', followUps: [
+      '如果资金可以全部追回，但恢复投放后余额仍有差额，应该怎么处理？',
+      '资金可以全部追回的情况下，恢复投放以后还要核对哪些数据？',
+      '如果资金可以全部追回，还需要暂停受影响的投放吗？',
+    ] };
+    expect(contextualQuestions(reply, [current, reply])).toEqual(reply.followUps.slice(2));
+    expect(shownFollowUps([current, reply])).toEqual(reply.followUps.slice(2));
+  });
+
+  it('判断顺序时可以询问已经提到的阶段，或用新条件检验判断本身', () => {
+    const current = { ...first, content: '退款和补发应该先处理哪一项？' };
+    const reply = { ...answer, content: '先核实能否退款。提交申请不等于退款成功，还要核实是否已经补发。', followUps: [
+      '退款时，提交申请之后还需要提供凭证吗？',
+      '如果退款未到账，提交复核后应该先处理哪一项？',
+    ] };
+    expect(contextualQuestions(reply, [current, reply])).toEqual(reply.followUps);
+  });
+
+  it('检查完整前提而非只检索第一句，也不能跨过标点把分开的词当成同一步', () => {
+    const current = { ...first, content: '如何选择直达车和环线？' };
+    const reply = { ...answer, content: '直达车会恢复。运行时间与环线不同，需要比较步行距离。', followUps: [
+      '直达车更快，但恢复运行后如何报销？',
+      '直达车恢复运行之后，遗失物品去哪里领？',
+      '直达车和环线，哪趟步行距离更短？',
+    ] };
+    expect(contextualQuestions(reply, [current, reply])).toEqual(reply.followUps.slice(2));
+  });
+
   it('读者确实在问记录管理时，保留有关保管和期限的建议', () => {
     const question = { ...first, content: '重建演练后如何管理记录？' };
     const reply = { ...answer, content: '重建演练必须记录核对结果。', followUps: [

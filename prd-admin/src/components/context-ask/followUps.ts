@@ -81,9 +81,13 @@ function skipsDecision(question: string, topics: string, current: string) {
   const custody = /保管|保留多久|保存多久|留存|归档|存档/;
   const logistics = /(?:何时|什么时间|什么时候|什么环境|什么地点|哪里|哪儿|何地).{0,14}(?:进行|举行|举办|组织|开展)/;
   if ((custody.test(question) && !custody.test(context)) || (logistics.test(question) && !logistics.test(context))) return true;
-  // “恢复时间”和“投放”分别出现，不意味着回答已经进入“恢复投放后”这个阶段。
-  const phase = question.match(/^(?:如果|若|当)?([\p{Script=Han}]{4,12})[前后],/u)?.[1];
-  return !!phase && !context.includes(phase) && /^(恢复|重启|结束|完成|提交|启动|发布|上线)/.test(phase);
+  // 前半句复述原问题时，也要检查后面的条件。比如只谈到“恢复时间”，
+  // 不能据此假设已“恢复投放”。逐个看动作，不能跨过标点拼出一个新阶段。
+  const phases = question.matchAll(/((?:恢复|重启|结束|完成|提交|启动|发布|上线)\p{Script=Han}{2,10}?)(?:之|以)?[前后]/gu);
+  for (const [, phase] of phases) {
+    if (!context.includes(phase)) return true;
+  }
+  return false;
 }
 
 function refersToAnswer(question: string, topics: string, latestQuestion: string) {
