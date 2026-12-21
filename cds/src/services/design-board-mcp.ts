@@ -1032,23 +1032,34 @@ async function executeBoardMcpTool(
     if (!noteId && !edgeId) {
       rejectPlanning(400, 'invalid_board_note', '请提供要删除的 noteId 或 edgeId');
     }
-    let latest = noteId
-      ? await boardService.deleteNote(projectId, actor, targetBoardId, noteId, delPayload)
+    const rawReqId =
+      typeof delPayload.requestId === 'string' && delPayload.requestId.trim()
+        ? delPayload.requestId.trim()
+        : undefined;
+    const noteRes = noteId
+      ? await boardService.deleteNote(projectId, actor, targetBoardId, noteId, {
+          ...delPayload,
+          ...(rawReqId && edgeId ? { requestId: `${rawReqId}:note` } : {}),
+        })
       : undefined;
-    if (edgeId) {
-      latest = await boardService.deleteEdge(projectId, actor, targetBoardId, edgeId, {
-        ...delPayload,
-        expectedRevision: undefined,
-      });
-    }
-    const finalBoard = latest!.board;
+    const edgeRes = edgeId
+      ? await boardService.deleteEdge(projectId, actor, targetBoardId, edgeId, {
+          ...delPayload,
+          ...(rawReqId && noteId ? { requestId: `${rawReqId}:edge` } : {}),
+          expectedRevision: noteRes
+            ? (delPayload.expectedRevision !== undefined ? noteRes.board.revision : undefined)
+            : delPayload.expectedRevision,
+        })
+      : undefined;
+    const latest = (edgeRes ?? noteRes)!;
+    const finalBoard = latest.board;
     return JSON.stringify(
       {
         boardId: finalBoard.id,
         draftId: finalBoard.id,
-        sheetId: latest!.result.sheetId ?? finalBoard.activeSheetId,
-        removedNoteId: noteId ? (latest!.result.noteId ?? noteId) : null,
-        removedEdgeId: edgeId ? (latest!.result.edgeId ?? edgeId) : null,
+        sheetId: latest.result.sheetId ?? finalBoard.viewedSheetId ?? finalBoard.sheetId ?? finalBoard.activeSheetId,
+        removedNoteId: noteId ? (noteRes?.result.noteId ?? noteId) : null,
+        removedEdgeId: edgeId ? (edgeRes?.result.edgeId ?? edgeId) : null,
         revision: finalBoard.revision ?? 1,
         noteCount: finalBoard.notes?.length ?? 0,
         edgeCount: finalBoard.edges?.length ?? 0,
@@ -1079,7 +1090,7 @@ async function executeBoardMcpTool(
         boardId: board.id,
         draftId: board.id,
         boardTitle: board.title,
-        sheetId: board.activeSheetId ?? 'sheet-1',
+        sheetId: board.viewedSheetId ?? board.sheetId ?? board.activeSheetId ?? 'sheet-1',
         isWinner: board.winnerFrameId === target.id,
         promotedDesignKey: board.promotedDesignKey ?? null,
         frame: {

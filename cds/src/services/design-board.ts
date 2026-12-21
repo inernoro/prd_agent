@@ -3614,10 +3614,11 @@ export class DesignBoardService {
           defaultLayout = sanitizeLayoutMode(body.defaultLayout, srcSheet.defaultLayout);
           fallbackTitle = `${srcSheet.title} 副本`.slice(0, 80);
           const idRemap = new Map<string, string>();
+          const shortNewSheet = newSheetId.slice(0, 28);
           frames = srcSheet.frames.map((f, fIdx) => {
             const cloned = structuredClone(f);
-            const cleanCode = cloned.code.toLowerCase().replace(/[^a-z0-9_-]/g, '-') || String(fIdx + 1);
-            const freshId = `${newSheetId}-frame-${fIdx + 1}-${cleanCode}`;
+            const cleanCode = (cloned.code.toLowerCase().replace(/[^a-z0-9_-]/g, '-') || String(fIdx + 1)).slice(0, 16);
+            const freshId = `${shortNewSheet}-f${fIdx + 1}-${cleanCode}`;
             idRemap.set(cloned.id, freshId);
             cloned.id = freshId;
             return cloned;
@@ -3625,7 +3626,7 @@ export class DesignBoardService {
           notes = srcSheet.notes?.length
             ? srcSheet.notes.map((n, nIdx) => {
                 const cn = structuredClone(n);
-                const freshNoteId = `${newSheetId}-note-${nIdx + 1}`;
+                const freshNoteId = `${shortNewSheet}-n${nIdx + 1}`;
                 idRemap.set(cn.id, freshNoteId);
                 cn.id = freshNoteId;
                 if (cn.linkedFrameId && idRemap.has(cn.linkedFrameId)) {
@@ -3637,7 +3638,7 @@ export class DesignBoardService {
           edges = srcSheet.edges?.length
             ? srcSheet.edges.map((e, eIdx) => {
                 const ce = structuredClone(e);
-                ce.id = `${newSheetId}-edge-${eIdx + 1}`;
+                ce.id = `${shortNewSheet}-e${eIdx + 1}`;
                 if (idRemap.has(ce.fromNode)) ce.fromNode = idRemap.get(ce.fromNode)!;
                 if (idRemap.has(ce.toNode)) ce.toNode = idRemap.get(ce.toNode)!;
                 return ce;
@@ -3674,7 +3675,8 @@ export class DesignBoardService {
                   { width: incoming.width, height: incoming.height },
                   Boolean(notes?.length || cleanExtra.notes?.length),
                 );
-                const mintedId = `${newSheetId}-frame-${frames.length + 1}-${incoming.code.toLowerCase().replace(/[^a-z0-9_-]/g, '-') || 'item'}`;
+                const extraCode = (incoming.code.toLowerCase().replace(/[^a-z0-9_-]/g, '-') || 'item').slice(0, 16);
+                const mintedId = `${shortNewSheet}-f${frames.length + 1}-${extraCode}`;
                 extraIdRemap.set(incoming.id, mintedId);
                 frames.push({
                   ...incoming,
@@ -3692,7 +3694,7 @@ export class DesignBoardService {
             if (cleanExtra.notes?.length) {
               const remappedNotes = cleanExtra.notes.map((n, nIdx) => ({
                 ...n,
-                id: `${newSheetId}-extra-note-${nIdx + 1}`,
+                id: `${shortNewSheet}-xn${nIdx + 1}`,
                 ...(n.linkedFrameId
                   ? { linkedFrameId: resolveRemappedNodeId(n.linkedFrameId) }
                   : {}),
@@ -3702,7 +3704,7 @@ export class DesignBoardService {
             if (cleanExtra.edges?.length) {
               const remappedEdges = cleanExtra.edges.map((e, eIdx) => ({
                 ...e,
-                id: `${newSheetId}-extra-edge-${eIdx + 1}`,
+                id: `${shortNewSheet}-xe${eIdx + 1}`,
                 fromNode: resolveRemappedNodeId(e.fromNode),
                 toNode: resolveRemappedNodeId(e.toNode),
               }));
@@ -4006,15 +4008,16 @@ export class DesignBoardService {
               : `${sourceExisting!.title} · ${srcSheet.title}`.slice(0, 80);
           const idRemap = new Map<string, string>();
           const clonedSrc = structuredClone(srcSheet);
+          const shortNewId = newId.slice(0, 28);
           const remappedFrames = clonedSrc.frames.map((f, fIdx) => {
-            const cleanCode = f.code.toLowerCase().replace(/[^a-z0-9_-]/g, '-') || String(fIdx + 1);
-            const freshId = `${newId}-frame-${fIdx + 1}-${cleanCode}`;
+            const cleanCode = (f.code.toLowerCase().replace(/[^a-z0-9_-]/g, '-') || String(fIdx + 1)).slice(0, 16);
+            const freshId = `${shortNewId}-f${fIdx + 1}-${cleanCode}`;
             idRemap.set(f.id, freshId);
             return { ...f, id: freshId };
           });
           const remappedNotes = clonedSrc.notes?.length
             ? clonedSrc.notes.map((n, nIdx) => {
-                const freshNoteId = `${newId}-note-${nIdx + 1}`;
+                const freshNoteId = `${shortNewId}-n${nIdx + 1}`;
                 idRemap.set(n.id, freshNoteId);
                 return {
                   ...n,
@@ -4028,7 +4031,7 @@ export class DesignBoardService {
           const remappedEdges = clonedSrc.edges?.length
             ? clonedSrc.edges.map((e, eIdx) => ({
                 ...e,
-                id: `${newId}-edge-${eIdx + 1}`,
+                id: `${shortNewId}-e${eIdx + 1}`,
                 fromNode: idRemap.get(e.fromNode) ?? e.fromNode,
                 toNode: idRemap.get(e.toNode) ?? e.toNode,
               }))
