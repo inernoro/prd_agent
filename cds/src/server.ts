@@ -1535,7 +1535,8 @@ function buildApiLabelIndex() {
     [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/shares$/, '创建草稿分享'],
     [/^DELETE \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/shares\/[^/]+$/, '吊销草稿分享'],
     [/^GET \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/export$/, '导出设计草稿'],
-    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)-mcp$/, '调用草稿 MCP'],
+    [/^POST \/projects\/[^/]+\/design\/(?:(?:boards|drafts)-mcp|mcp)$/, '调用草稿 MCP'],
+    [/^POST \/design\/mcp$/, '调用草稿 MCP'],
     [/^GET \/public\/design-boards\/[^/]+$/, '访问公开草稿'],
     [/^GET \/projects\/[^/]+\/planning\/changes$/, '读取配置变更'],
     [/^GET \/projects\/[^/]+\/planning\/preview\/[^/]+$/, '核对预览访问'],
@@ -2130,9 +2131,10 @@ export function projectKeyAllowsRequest(
   const url = req.path.replace(/^\/_cds\/api\//i, '/api/').replace(/\/+$/, '');
   const projectPath = /^\/api\/projects\/([^/]+)(\/.*)?$/i.exec(url);
   const designRouteBase = '/api/projects/:projectId/design';
+  const isGlobalDraftMcp = req.method === 'POST' && /^\/api\/design\/mcp$/i.test(url);
   const normDesignPath = projectPath && /^\/design(?:\/|$)/i.test(projectPath[2] ?? '') ? normalizedDesignPath(url) : undefined;
   const isBoardRoute = Boolean(
-    normDesignPath && (
+    isGlobalDraftMcp || (normDesignPath && (
       normDesignPath === `${designRouteBase}/boards-mcp`
       || normDesignPath === `${designRouteBase}/boards`
       || normDesignPath === `${designRouteBase}/boards/map-import`
@@ -2151,7 +2153,7 @@ export function projectKeyAllowsRequest(
       || normDesignPath === `${designRouteBase}/boards/:boardId/versions/:version/rollback`
       || normDesignPath === `${designRouteBase}/boards/:boardId/shares`
       || normDesignPath === `${designRouteBase}/boards/:boardId/shares/:shareId`
-    ),
+    )),
   );
   const matchesTargetOrJointBoard = (rawTarget: string): boolean => {
     if (member) return member.projects[key.projectId] === rawTarget;
@@ -2160,11 +2162,20 @@ export function projectKeyAllowsRequest(
     if (resolved.id === key.projectId) return true;
     return Boolean(isBoardRoute && !resolved.mirror && resolveJointBoardProjectIds(state, resolved.id).includes(key.projectId));
   };
+  if (isGlobalDraftMcp) {
+    const headerTarget = req.get('x-cds-project-id')?.trim();
+    if (headerTarget && !matchesTargetOrJointBoard(headerTarget)) return false;
+    if ([req.query.project, req.query.projectId].some(target => target !== undefined
+      && (typeof target !== 'string' || (target.trim() !== '' && !matchesTargetOrJointBoard(target.trim()))))) return false;
+  }
   if (collaboration) {
     if (!dtsCredentialAllowed(state, { kind: 'project-key', id: key.keyId }, key.projectId)) return false;
-    if ([req.query.project, req.query.projectId].some(target => target !== undefined
+    if (!isGlobalDraftMcp && [req.query.project, req.query.projectId].some(target => target !== undefined
       && (typeof target !== 'string' || !matchesTargetOrJointBoard(target)))) return false;
     if (!projectPath) {
+      if (isGlobalDraftMcp) {
+        return Boolean(key.designAccess) || Boolean(key.planningAccess) || hasProjectAccess || legacy;
+      }
       if (req.method === 'GET' && req.path === '/api/cluster/identity/status') return hasProjectAccess || legacy;
       if (!/^\/api(?:\/|$)/i.test(url) || isPublicAccessRequestRoute(req.method, url)) return true;
       if (/^\/api\/projects$/i.test(url)) return req.method === 'GET' || req.method === 'HEAD';
@@ -2209,7 +2220,12 @@ export function projectKeyAllowsRequest(
         || /^\/api\/overview\/topology$/i.test(url);
     }
   }
-  if (!projectPath) return hasProjectAccess;
+  if (!projectPath) {
+    if (isGlobalDraftMcp) {
+      return Boolean(key.designAccess) || Boolean(key.planningAccess) || hasProjectAccess || legacy;
+    }
+    return hasProjectAccess;
+  }
   let isSameBoundProject = false;
   try {
     const target = decodeURIComponent(projectPath[1]);
