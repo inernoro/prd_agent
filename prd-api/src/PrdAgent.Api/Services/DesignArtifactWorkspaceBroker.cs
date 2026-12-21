@@ -1555,7 +1555,9 @@ public static class DesignArtifactWorkspaceContract
                     + "同一事项的明确更正以最新裁定为准，未涉及的条件继续保留。标明被替代的要求和出处，编辑要求不改变业务规则。"
                     + "若更正范围不清，只追问影响行动的剩余歧义。"
                     + "input.deliveryCourse.sourceOnlyLimits 提示仅在原件中出现的比较条件。逐张核对首屏、正文、练习和汇总卡，返回原文确认对象、动作和适用性。"
-                    + "一张卡合写原件条件与作者补充时，在卡内并列原件标题、小节和作者裁定。不能只署作者裁定，其他卡的出处不能替代本卡。";
+                    + "首屏只保留读者判断下一步所需的内容。每张卡只说一件事，单署原件时只摘录该处原话。"
+                    + "同时采用补答和原件时，在同一卡内分句标明原件标题、小节和作者裁定。即使时限来自原件，也要核对行动前提和责任人。"
+                    + "不能只署作者裁定或只列原件，其他卡的出处不能替代本卡。";
         }
         if (run.DeliveryTemplateId != null)
         {
@@ -1624,7 +1626,11 @@ public static class DesignArtifactWorkspaceContract
                 ["timeZoneContext"] = InformationDeliverySources.HasTimeZoneContext(run, corrections),
             };
             if (corrections.Length > 0)
+            {
                 course["sourceOnlyLimits"] = InformationDeliverySources.SourceOnlyLimits(run, corrections);
+                var duties = InformationDeliverySources.ReplyOnlyDuties(run, corrections.Select(c => c.Text).ToArray());
+                if (duties.Length > 0) course["replyOnlyDuties"] = duties;
+            }
             var checks = InformationDeliverySources.ChecksFor(run,
                 corrections.OrderByDescending(c => c.Revision).Select(c => c.Text).ToArray());
             if (checks.HasRules) course["actionChecks"] = checks;

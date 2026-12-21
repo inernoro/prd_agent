@@ -13,7 +13,7 @@ const answer = '恰好 200 条也要分包，每包必须少于 200 条。少于
 const merged = '提交数量恰好 200 条或超过 200 条时，必须分包。';
 const split = '恰好 200 条也要分包。超过 200 条需分包。';
 
-function check(t, html, { source = policy, sources, correction = answer, previous, ids, link, step = '确认提交条件', questions = [], timeZoneContext, singleTotal, sourceNames, sourceTitles, sectionEvidence, actionChecks, spokenPractice, lesson, pendingBoundaries } = {}) {
+function check(t, html, { source = policy, sources, correction = answer, previous, ids, link, step = '确认提交条件', questions = [], timeZoneContext, singleTotal, sourceNames, sourceTitles, replyOnlyDuties, sectionEvidence, actionChecks, spokenPractice, lesson, pendingBoundaries } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'map-check-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const write = (file, data) => fs.writeFileSync(path.join(root, file), data);
@@ -21,7 +21,7 @@ function check(t, html, { source = policy, sources, correction = answer, previou
   fs.copyFileSync(script, path.join(root, 'brief/check-delivery.cjs'));
   const expected = correction ? ['saved'] : [];
   write('brief/task.json', JSON.stringify({
-    input: { deliveryCourse: { expectedCorrectionIds: expected, timeZoneContext, singleTotal, sourceNames, sourceTitles, sectionEvidence, actionChecks, spokenPractice }, pendingBoundaries },
+    input: { deliveryCourse: { expectedCorrectionIds: expected, timeZoneContext, singleTotal, sourceNames, sourceTitles, replyOnlyDuties, sectionEvidence, actionChecks, spokenPractice }, pendingBoundaries },
     instruction: '补充收到 777 条私信。',
   }));
   write('assets/delivery.json', JSON.stringify({
@@ -513,6 +513,32 @@ test('显式联合署名可用原件标题和小节，不允许用隐藏出处�
   const run = citation => check(t, '<article><h3>数量</h3><p>超过200条需分包。</p>' + citation + '<span>作者裁定</span></article>', config).status;
   assert.deepEqual(['<span>归档要求 · 提交数量</span>', '<span>归档说明 · 提交数量</span>',
     '<cite style="display:none">《归档要求》</cite>', '<cite hidden>《归档要求》</cite>', '<cite>《归档要求》</cite>'].map(run), [0, 1, 1, 1, 0]);
+});
+
+test('单署原件的时限卡不能混入补答才有的责任，邻卡和隐藏说明不能补署', t => {
+  const config = { sourceTitles: ['归档要求'], source: '在首次提交当天 16:00 前关闭。',
+    correction: '必须全部确认后由执行人关闭任务。', replyOnlyDuties: [{ after: '确认', role: '执行人', action: '关闭' }] };
+  const text = '全部归档包确认后，执行人必须在首次提交当天 16:00 前关闭归档任务。';
+  const card = (body, extra = '') => '<article><div>当天 16:00 前</div><span>《归档要求》</span><p>'
+    + body + '</p>' + extra + '</article><article><span>作者裁定</span><p>另一张卡</p></article>';
+  for (const extra of ['', '<span hidden>作者裁定</span>', '<span style="display:none">作者裁定</span>']) {
+    const result = check(t, card(text, extra), config);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /作者补答/);
+  }
+  assert.equal(check(t, card(text, '<span>作者裁定</span>'), config).status, 0);
+  assert.equal(check(t, card(text, '<p>上述关闭职责依据作者裁定。</p>'), config).status, 0);
+  assert.equal(check(t, '<div style="display:none">' + card(text) + '</div><p>核对归档</p>', config).status, 0);
+  for (const label of ['《归档要求》·关闭时限', '归档要求 · 关闭时限', '《归档要求》<i hidden>作者裁定</i>'])
+    assert.equal(check(t, card(text).replace('《归档要求》', label), config).status, 1);
+  assert.equal(check(t, card('全部确认后由执行人关闭任务，未确认则继续等待。'), config).status, 1);
+  const specific = { ...config, replyOnlyDuties: [{ after: '复核', role: '值班员', action: '提交', target: '事故报告' }] };
+  assert.equal(check(t, card('复核后由值班员提交交接单。'), specific).status, 0);
+  assert.equal(check(t, card('复核后由值班员提交事故报告。'), specific).status, 1);
+  for (const body of ['首次提交当天 16:00 前关闭。', '全部确认后，执行人提交说明。',
+    '全部确认后，管理员关闭任务。', '全部确认后，执行人关闭任务吗？'])
+    assert.equal(check(t, card(body), config).status, 0);
+  assert.equal(check(t, card(text), { ...config, replyOnlyDuties: [] }).status, 0);
 });
 
 test('同名原件没有别名时仍能用标题联合署名', t => {

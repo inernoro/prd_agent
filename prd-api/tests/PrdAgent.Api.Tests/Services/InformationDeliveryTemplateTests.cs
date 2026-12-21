@@ -1262,6 +1262,68 @@ public sealed class InformationDeliveryTemplateTests
     }
 
     [Fact]
+    public void StandaloneOriginalCardSeparatesAuthorOnlyDutyFromOriginalDeadline()
+    {
+        var run = PracticeRun();
+        run.KnowledgeReferences[0].Content = "# 归档要求\n归档任务必须在首次提交当天 16:00 前关闭。";
+        const string answer = "必须全部确认后由执行人关闭任务。";
+        run.DeliveryCorrections = [new("first", 1, answer, DateTime.UtcNow)];
+        const string claim = "全部归档包确认后，执行人必须在首次提交当天 16:00 前关闭归档任务。";
+        string? Check(string body, string extra = "", string label = "《归档要求》") =>
+            InformationDeliveryTemplates.EditorialProblem(ActionCourse("核对时限。") with
+            {
+                IndexHtml = $"<article><div>当天 16:00 前</div><span>{label}</span><p>{body}</p>{extra}</article>"
+                    + "<article><span>作者裁定</span><p>这是另一张卡。</p></article>"
+            }, run);
+        Assert.Contains("作者补答", Check(claim));
+        Assert.Contains("作者补答", Check(claim, "<span hidden>作者裁定</span>"));
+        Assert.Contains("作者补答", Check(claim, label: "《归档要求》·关闭时限"));
+        Assert.Contains("作者补答", Check(claim, label: "归档要求 · 关闭时限"));
+        Assert.Contains("作者补答", Check(claim, label: "《归档要求》<i hidden>作者裁定</i>"));
+        Assert.Contains("作者补答", Check("全部确认后由执行人关闭任务，未确认则继续等待。"));
+        Assert.Null(Check(claim, "<p>上述关闭职责依据作者裁定。</p>"));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse("核对时限。") with
+        {
+            IndexHtml = $"<div style='display:none'><article><span>《归档要求》</span><p>{claim}</p></article></div><p>核对时限</p>"
+        }, run));
+        Assert.Null(Check(claim, "<span>作者裁定</span>"));
+        Assert.Null(Check(claim, label: "《归档要求》与作者裁定"));
+        Assert.Null(Check("归档任务在首次提交当天 16:00 前关闭。"));
+        Assert.Null(Check("全部确认后，执行人提交说明。"));
+        Assert.Null(Check("审核人全部确认后，管理员关闭任务。"));
+        Assert.Null(Check("全部确认后，执行人关闭任务吗？"));
+        run.KnowledgeReferences[0].Content += answer;
+        Assert.Null(Check(claim));
+    }
+
+    [Fact]
+    public void StandaloneOriginalCardReceivesOnlyActiveReplyDuties()
+    {
+        var run = PracticeRun();
+        run.DeliveryCorrections = [new("first", 1, "复核后由值班员提交材料。", DateTime.UtcNow)];
+        var files = DesignArtifactWorkspaceContract.BuildInputPackage(run, null).Files;
+        using var task = JsonDocument.Parse(Convert.FromBase64String(files.Single(f => f.Path == "brief/task.json").ContentBase64));
+        var input = task.RootElement.GetProperty("input");
+        var duty = Assert.Single(input.GetProperty("deliveryCourse").GetProperty("replyOnlyDuties").EnumerateArray());
+        Assert.Equal("复核", duty.GetProperty("after").GetString());
+        Assert.Equal("值班员", duty.GetProperty("role").GetString());
+        Assert.Equal("提交", duty.GetProperty("action").GetString());
+        run.KnowledgeReferences[0].Content = "复核后由值班员提交交接单。";
+        run.DeliveryCorrections = [new("first", 1, "复核后由值班员提交事故报告。", DateTime.UtcNow)];
+        string? Check(string target) => InformationDeliveryTemplates.EditorialProblem(ActionCourse("按要求提交。") with
+            { IndexHtml = $"<article><span>《归档要求》</span><p>复核后由值班员提交{target}。</p></article>" }, run);
+        Assert.Null(Check("交接单"));
+        Assert.Contains("作者补答", Check("事故报告"));
+        run.DeliveryCorrections.Add(new("later", 2, "批准后由主管交付。", DateTime.UtcNow));
+        run.DeliveryCorrectionRevision = 2;
+        var page = ActionCourse("核对分工。") with
+            { IndexHtml = "<article><span>《归档要求》</span><p>批准后由主管交付。</p></article>" };
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(page, run));
+        run.DeliveryTurnRevision = 2;
+        Assert.Contains("作者补答", InformationDeliveryTemplates.EditorialProblem(page, run));
+    }
+
+    [Fact]
     public void IsolatedRuleCardGetsSourceOnlyConditionsForTheActiveReply()
     {
         var run = PracticeRun();

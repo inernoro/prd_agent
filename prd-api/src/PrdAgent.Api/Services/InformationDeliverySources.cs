@@ -131,6 +131,80 @@ internal static partial class InformationDeliverySources
         return Limit().Matches(canonical).Select(m => m.Value);
     }
 
+    // 只取能在本轮补答中定位、全部原件中都没有的“前置动作后由谁做什么”。
+    // 中间允许插入时限。不同责任人、不同动作或读者练习题不能按同一句话处理。
+    internal sealed record Duty(string After, string Role, string Action, string? Target);
+
+    [GeneratedRegex(@"(?<after>确认|批准|审批|签收|完成|审核|验收|复核|核验|提交)(?:之)?后,?(?:再)?(?:由)?"
+        + @"(?<role>主管|经理|[一-龥]{1,6}(?:人|员|主管|经理))(?:必须|须|应|负责|需)?"
+        + @"(?:在[^。;,!?]{1,32}(?:前|内))?" + Action + @"(?<target>[一-龥]{2,16})?", RegexOptions.CultureInvariant, 500)]
+    private static partial Regex AfterDuty();
+
+    private static IEnumerable<Duty> Duties(string compact)
+    {
+        foreach (var sentence in Regex.Split(compact, @"(?<=[。;!?])"))
+        {
+            if (sentence.EndsWith('?')) continue;
+            foreach (Match m in AfterDuty().Matches(sentence))
+            {
+                var lead = sentence[(sentence.LastIndexOf(',', m.Index) + 1)..m.Index];
+                if (Regex.IsMatch(lead, "是否|撤销|取消|不再|不采[用纳]|未$|假如")) continue;
+                yield return new(m.Groups["after"].Value, m.Groups["role"].Value, m.Groups["action"].Value, m.Groups["target"].Value);
+            }
+        }
+    }
+
+    internal static Duty[] ReplyOnlyDuties(DesignArtifactRun run, string[] replies)
+    {
+        var claims = replies.SelectMany(r => Duties(Compact(r))).Distinct().ToArray();
+        if (claims.Length == 0) return [];
+        // 原件已规定同一角色在同一条件下做相同动作时，仅核对补答明确换过的对象。
+        var known = Duties(Originals(run)).ToLookup(d => d with { Target = null }, d => d.Target);
+        var result = new HashSet<Duty>();
+        foreach (var claim in claims)
+        {
+            var key = claim with { Target = null };
+            if (!known.Contains(key)) result.Add(key);
+            else if (!string.IsNullOrEmpty(claim.Target) && known[key].All(t =>
+                         !string.IsNullOrEmpty(t) && !t.EndsWith(claim.Target, StringComparison.Ordinal)
+                         && !claim.Target.EndsWith(t, StringComparison.Ordinal))) result.Add(claim);
+        }
+        return result.ToArray();
+    }
+
+    private static bool MissingReplyCredit(DesignArtifactRun run, Duty[] claims, string html)
+    {
+        var labels = SourceTitles(run, SourceNames(run).ToDictionary(n => n.Position, n => n.Title))
+            .Select(Compact).ToArray();
+        using var doc = new HtmlParser(new HtmlParserOptions { IsScripting = false }).ParseDocument(html);
+        const string tag = "span,cite,small,strong,b,em";
+        static string Visible(AngleSharp.Dom.IElement el) =>
+            Compact(HostedSiteRevisionRules.ExtractVisibleText(el.OuterHtml)).Trim('。');
+        static bool Hidden(AngleSharp.Dom.IElement el)
+        {
+            for (var node = el; node != null; node = node.ParentElement)
+                if (node.Matches("[hidden],[aria-hidden=true],template,noscript") ||
+                    node.GetAttribute("style") is { } style &&
+                    Regex.IsMatch(style, @"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\s*(?:!important\s*)?(?:;|$)", RegexOptions.IgnoreCase))
+                    return true;
+            return false;
+        }
+        foreach (var label in doc.QuerySelectorAll(tag))
+        {
+            if (label.ParentElement is not { } card || !card.Matches("article,aside,div,li,figure,blockquote")
+                || (!label.TextContent.Contains('《') && !label.TextContent.Contains('·')) || Hidden(card)) continue;
+            var name = Visible(label).TrimEnd(':');
+            if (!labels.Any(t => name == "《" + t + "》" || name.StartsWith("《" + t + "》·", StringComparison.Ordinal)
+                || name.StartsWith(t + "·", StringComparison.Ordinal))) continue;
+            // 仅看卡片直属的署名及规则，不能从邻卡或子卡借用依据。
+            var pieces = card.Children.Where(c => c.LocalName == "p").Select(Visible).ToArray();
+            if (pieces.Concat(card.Children.Where(c => c.Matches(tag)).Select(Visible))
+                .Any(c => Regex.IsMatch(c, "作者裁定|作者补答"))) continue;
+            if (pieces.SelectMany(Duties).Any(d => claims.Contains(d) || claims.Contains(d with { Target = null }))) return true;
+        }
+        return false;
+    }
+
     internal sealed record SectionEvidence(string Title, SectionRule[] Sections);
     internal sealed record SectionRule(string Heading, string[] Anchors);
 
@@ -610,6 +684,8 @@ internal static partial class InformationDeliverySources
 
         if (replies.Length == 0 && SectionsFor(run) is { } evidence && SectionProblem(evidence, html) is { } gap)
             return gap;
+        if (ReplyOnlyDuties(run, replies) is { Length: > 0 } duties && MissingReplyCredit(run, duties, html))
+            return "网页卡片只列了原文，却包含作者补答才有的职责。请在同一卡内区分原文和作者裁定，保留前提、责任人和动作。";
         var sourceOnly = SourceOnlyLimits(source, answers);
         if (sourceOnly.Count == 0) return null;
         const string issueText = "单独标为作者裁定的数量条件只在原文中出现。请就近区分原始依据和作者补答。";
