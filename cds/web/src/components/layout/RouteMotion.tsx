@@ -51,6 +51,7 @@ export function setLastReturnedSurfaceCard(cardId: string | null): void {
   if (typeof window !== 'undefined') {
     returnedClearTimer = window.setTimeout(() => {
       if (lastReturnedState?.cardId === cardId) {
+        lastReturnedState = { cardId, pulseUntil: 0 };
         emitReturnedChange();
       }
     }, 950);

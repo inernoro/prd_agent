@@ -329,6 +329,7 @@ function summarizeDesignStatusChange(
         parseTimestampMs(version.createdAt),
         parseTimestampMs(viewed?.recordAt || baselineVisitAt),
       );
+  const actualIsUnread = Boolean(unread) || hasUnreadFeedback || hasUnreadRecord;
 
   if (whoNeedsMe) {
     return {
@@ -336,7 +337,7 @@ function summarizeDesignStatusChange(
       tone: 'action',
       detail: whoNeedsMe.detail,
       hasTransition: true,
-      isUnread: true,
+      isUnread: actualIsUnread,
     };
   }
   if (status === 'failed' && failed !== undefined) {
@@ -345,7 +346,7 @@ function summarizeDesignStatusChange(
       tone: 'warn',
       detail: `实施基线 V${failed} 验收未通过`,
       hasTransition: true,
-      isUnread: Boolean(unread),
+      isUnread: actualIsUnread,
     };
   }
   if (held?.state === 'stalled' || held?.state === 'waiting') {
@@ -354,7 +355,7 @@ function summarizeDesignStatusChange(
       tone: 'warn',
       detail: `${held.text} · ${held.title}`,
       hasTransition: true,
-      isUnread: Boolean(unread),
+      isUnread: actualIsUnread,
     };
   }
   if (status === 'review') {
@@ -363,7 +364,7 @@ function summarizeDesignStatusChange(
       tone: unread ? 'unread' : 'active',
       detail: `${publisher}提请评审 V${version.version}`,
       hasTransition: true,
-      isUnread: Boolean(unread),
+      isUnread: actualIsUnread,
     };
   }
   if (unread) {
@@ -2645,7 +2646,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
               >
                 <Sparkles size={13} className="db-rail-icon" />
                 <span className="db-rail-item-name">状态变更 · 新动态</span>
-                <span className={`db-rail-count${unreadChangesCount > 0 ? ' db-rail-count--change' : ''}`}>{statusChangesTotal}</span>
+                <span className={`db-rail-count${statusChangesTotal > 0 ? ' db-rail-count--change' : ''}`}>{statusChangesTotal}</span>
               </button>
               <button
                 type="button"

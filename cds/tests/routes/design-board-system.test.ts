@@ -4394,6 +4394,49 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       expect(scopedMarkHtml).toContain('未读动态标为已读 (1)');
       expect(scopedMarkHtml).not.toContain('BRD-CDS-TODAY');
 
+      // Once DSN-MAP-CREATE-01 V2 is read, it stays in focus='changes' as an active review item ('待你评审'), while the batch-unread button disappears
+      const alreadyReadActionableHtml = renderToStaticMarkup(
+        createElement(
+          MemoryRouter,
+          null,
+          createElement(DesignLibrary, {
+            workspace: categorizedWs,
+            boards: [],
+            kindFilter: 'all',
+            query: {
+              search: '',
+              group: '',
+              status: '',
+              tag: '',
+              framework: '',
+              system: 'map',
+              module: '',
+              view: '',
+              team: '',
+              focus: 'changes',
+            },
+            onChange: () => {},
+            mode: 'cards',
+            viewer: {
+              firstVisitAt: '2026-12-01T00:00:00.000Z',
+              designs: {
+                'DSN-MAP-CREATE-01': { version: 2 },
+                'DSN-MAP-HOSTING-02': { version: 1 },
+              },
+              briefs: {},
+            },
+            viewedBoards: {},
+            onMarkAllChangesRead: () => {},
+            frameworkList: false,
+            onFramework: () => {},
+            onReview: () => {},
+            onLarge: () => {},
+          }),
+        ),
+      );
+      expect(alreadyReadActionableHtml).toContain('MAP 快速创作交互定稿');
+      expect(alreadyReadActionableHtml).not.toContain('data-testid="mark-all-changes-read-btn"');
+
       // 3) System categorization resolves unscoped MAP designs into MAP (and derived/matched MAP modules) + auto-supplements LLMGW
       const mapSystemHtml = renderLibraryView({ system: 'map' }, categorizedWs);
       expect(mapSystemHtml).toContain('data-testid="rail-systems-section"');

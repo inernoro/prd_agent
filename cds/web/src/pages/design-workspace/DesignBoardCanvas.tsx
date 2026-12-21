@@ -3569,7 +3569,7 @@ export function DesignBoardCanvas({
               >
                 {presentSheets.map((sheet, idx) => (
                   <option key={sheet.id} value={sheet.id}>
-                    {cleanBoardSheetTitle(sheet.title, idx)}（{sheet.frames.length} 屏）
+                    {cleanBoardSheetTitle(sheet.title, idx)}（{idx + 1}/{presentSheets.length} · {sheet.frames.length} 屏）
                   </option>
                 ))}
               </select>
@@ -4347,7 +4347,7 @@ export function DesignBoardCanvas({
                 >
                   {boardSheets.map((sheet, idx) => (
                     <option key={sheet.id} value={sheet.id}>
-                      {cleanBoardSheetTitle(sheet.title, idx)}（{sheet.frames.length} 屏）
+                      {cleanBoardSheetTitle(sheet.title, idx)}（{idx + 1}/{boardSheets.length} · {sheet.frames.length} 屏）
                     </option>
                   ))}
                 </select>
@@ -4428,7 +4428,7 @@ export function DesignBoardCanvas({
                 >
                   {boardSheets.map((sheet, idx) => (
                     <option key={sheet.id} value={sheet.id}>
-                      {cleanBoardSheetTitle(sheet.title, idx)}（{sheet.frames.length} 屏）
+                      {cleanBoardSheetTitle(sheet.title, idx)}（{idx + 1}/{boardSheets.length} · {sheet.frames.length} 屏）
                     </option>
                   ))}
                 </select>
