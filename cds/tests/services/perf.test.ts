@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import express from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPerfRouter, type PerfAccess } from '../../src/routes/perf.js';
-import { PerfService, parsePerfProbeHeader, type PerfCommit, type PerfFetch } from '../../src/services/perf.js';
+import { PerfService, parsePerfProbeHeader, perfDefaultBranchName, type PerfCommit, type PerfFetch, type PerfPageProbe } from '../../src/services/perf.js';
+import { isPrivatePerfHost } from '../../src/services/perf-page-probe.js';
 import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import { resolveApiLabel } from '../../src/server.js';
 import { buildPerfOverview, classifyPerf, readPerfSnapshotInput, summarizePerf } from '../../src/shared/perf.js';
@@ -96,7 +97,7 @@ describe('PerfService', () => {
     ] }, agent);
     const started = await service.remeasure('p', target, human);
     expect(started).toMatchObject({ state: 'running', total: 2 });
-    expect(started.skipped.map(s => s.reason)).toEqual(expect.arrayContaining(['缺少带真实参数的 samplePath', '有副作用的请求不自动复测', '页面需浏览器实测']));
+    expect(started.skipped.map(s => s.reason)).toEqual(expect.arrayContaining(['缺少带真实参数的 samplePath', '有副作用的请求不自动复测', '页面需浏览器实测，这台 CDS 没有可用的浏览器']));
     await expect(service.remeasure('p', target, human)).rejects.toMatchObject({ status: 409 });
     const job = await settle(service, 'p');
     expect(job.state).toBe('done');
@@ -128,11 +129,114 @@ describe('PerfService', () => {
     expect((await fast.overview('p')).snapshots.at(-1)).toMatchObject({ level: 3, label: '发布后验证 · main' });
   });
 
+  it('页面用浏览器实测：预热一次不计，失败写明原因', async () => {
+    const opened: Record<string, string>[] = [];
+    const seen: string[] = [];
+    const probe: PerfPageProbe = { async open({ headers }) {
+      opened.push(headers);
+      return { async measure(url) { seen.push(url); return url.endsWith('/broken') ? { reason: '页面返回 HTTP 500' } : { ms: 1800 }; }, async close() {} };
+    } };
+    const service = new PerfService(store(), async () => ({ status: 200 }), Date.now, probe);
+    await service.upload('p', { measurements: [{ method: 'PAGE', path: '/items', p75: 900 }, { method: 'PAGE', path: '/broken', p75: 900 },
+      { method: 'GET', path: '/api/a', traits: ['single'], p75: 10 }] }, agent);
+    expect(await service.remeasure('p', { ...target, headers: { 'X-Probe': '1' } }, human)).toMatchObject({ total: 3, skipped: [] });
+    const job = await settle(service, 'p');
+    expect(opened).toEqual([{ 'X-Probe': '1' }]);
+    expect(seen.filter(u => u.endsWith('/items'))).toHaveLength(6);
+    expect(job.skipped).toEqual([{ key: 'PAGE /broken', reason: '页面返回 HTTP 500' }]);
+    const view = await service.overview('p');
+    expect(view.endpoints.find(e => e.key === 'PAGE /items')).toMatchObject({ category: 'page', current: { level: 2, p75: 1800, n: 5 }, status: 'ok' });
+  });
+
+  it('页面里的私网与本机地址不放行', () => {
+    for (const h of ['localhost', 'a.localhost', '127.0.0.1', '10.2.3.4', '172.20.1.1', '192.168.1.1', '169.254.169.254', '[::1]', 'fd12:3456::1', 'metadata.internal'])
+      expect(isPrivatePerfHost(h)).toBe(true);
+    for (const h of ['cdn.example.com', '8.8.8.8', '172.32.0.1']) expect(isPrivatePerfHost(h)).toBe(false);
+  });
+
+  it('默认分支按分支 ID 解析成分支名，兼容早期存名字的数据', () => {
+    const branches = [{ id: 'map-main', branch: 'main', projectId: 'map' }, { id: 'other-main', branch: 'trunk', projectId: 'other' }];
+    const state = (value: string | null) => ({
+      getDefaultBranchFor: () => value,
+      getBranch: (id: string) => branches.find(b => b.id === id),
+      findBranchByProjectAndName: (p: string, name: string) => branches.find(b => b.projectId === p && b.branch === name),
+    });
+    expect(perfDefaultBranchName(state('map-main'), 'map')).toBe('main');
+    expect(perfDefaultBranchName(state('main'), 'map')).toBe('main');
+    expect(perfDefaultBranchName(state('other-main'), 'map')).toBeUndefined();
+    expect(perfDefaultBranchName(state(null), 'map')).toBeUndefined();
+  });
+
   it('只接受单个合法的复测请求头', () => {
     expect(parsePerfProbeHeader('Authorization: Bearer x')).toEqual({ Authorization: 'Bearer x' });
     expect(parsePerfProbeHeader('Host: evil')).toEqual({});
     expect(parsePerfProbeHeader('X-A: b\r\nX-B: c')).toEqual({});
     expect(parsePerfProbeHeader(undefined)).toEqual({});
+  });
+});
+
+describe('优化轮次', () => {
+  const m = (key: string, p75: number) => ({ key, method: 'GET' as const, path: key.slice(4), traits: ['single' as const], p50: p75, p75, p95: p75, n: 12 });
+  const snap = (at: number, level: 1 | 2 | 3 | 4, rows: ReturnType<typeof m>[]) => ({ type: 'snapshot' as const, snapshot: {
+    id: `s${at}`, at, label: 'x', level, source: level === 1 ? 'agent' as const : 'cds' as const, actor: agent, measurements: rows } });
+  const round = (at: number, keys: string[]) => ({ type: 'round' as const, round: { id: `r${at}`, at, title: '加索引', change: '', keys, actor: agent } });
+
+  it('按登记前后第一次计入的测量判定效果，自报不算', () => {
+    const pending = buildPerfOverview('p', [snap(1, 2, [m('GET /a', 500)]), round(2, ['GET /a']), snap(3, 1, [m('GET /a', 100)])]);
+    expect(pending.rounds[0]).toMatchObject({ verdict: 'pending', measured: 0, effects: [{ key: 'GET /a', before: 500 }] });
+    const done = buildPerfOverview('p', [snap(1, 2, [m('GET /a', 500), m('GET /b', 100)]), round(2, ['GET /a', 'GET /b']),
+      snap(3, 2, [m('GET /a', 250), m('GET /b', 104)]), snap(4, 2, [m('GET /a', 900)])]);
+    const r = done.rounds[0];
+    expect(r).toMatchObject({ verdict: 'effective', measured: 2, improved: 1, worse: 0 });
+    expect(r.effects[0]).toMatchObject({ before: 500, after: 250, afterAt: 3, crossed: 'in' });
+    expect(r.effects[0].delta).toBeCloseTo(-0.5);
+    const mixed = buildPerfOverview('p', [snap(1, 2, [m('GET /a', 500), m('GET /b', 100)]), round(2, ['GET /a', 'GET /b']),
+      snap(3, 2, [m('GET /a', 250), m('GET /b', 400)])]);
+    expect(mixed.rounds[0]).toMatchObject({ verdict: 'mixed', effects: [{}, { crossed: 'out' }] });
+  });
+
+  it('登记只接受本项目已有接口', async () => {
+    const service = new PerfService(store());
+    await service.upload('p', { measurements: [{ method: 'GET', path: '/a', traits: ['single'], p75: 10 }] }, agent);
+    await expect(service.addRound('p', { title: '加索引', keys: ['GET /nope'] }, agent)).rejects.toMatchObject({ status: 400 });
+    await expect(service.addRound('p', { title: 'x', keys: ['GET /a'] }, agent)).rejects.toMatchObject({ status: 400 });
+    const saved = await service.addRound('p', { title: '加索引', change: '给 a 加覆盖索引', keys: ['GET /a', 'GET /a'], branch: 'feat', commitSha: 'ABCDEF1' }, agent);
+    expect(saved).toMatchObject({ keys: ['GET /a'], commitSha: 'abcdef1', actor: { label: '采集智能体' } });
+    expect((await service.overview('p')).rounds).toHaveLength(1);
+  });
+});
+
+describe('持续监控', () => {
+  it('到期才复测默认分支，记为 L4；没有预览时记下原因一小时后再试', async () => {
+    let now = 1_000_000;
+    const service = new PerfService(store(), async () => ({ status: 200 }), () => now);
+    await service.upload('p', { measurements: [{ method: 'GET', path: '/a', traits: ['single'], p75: 10 }] }, agent);
+    await expect(service.setMonitor('p', { enabled: true, intervalHours: 5 }, human)).rejects.toMatchObject({ status: 400 });
+    const deps = { projects: () => ['p', 'q'], target: (): ReturnType<Parameters<PerfService['monitorTick']>[0]['target']> => ({ ...target, branch: 'main', isDefault: true }) };
+    expect(await service.monitorTick(deps)).toBeUndefined();
+    await service.setMonitor('p', { enabled: true, intervalHours: 6 }, human);
+    expect(await service.monitorTick(deps)).toBe('p');
+    await settle(service, 'p');
+    const view = await service.overview('p');
+    expect(view.snapshots.at(-1)).toMatchObject({ level: 4, label: '持续监控 · main', actor: 'CDS 定时监控' });
+    expect(view.monitor).toMatchObject({ enabled: true, intervalHours: 6 });
+    now += 3_600_000;
+    expect(await service.monitorTick(deps)).toBeUndefined();
+    expect(await service.monitorStatus('p')).toMatchObject({ nextAt: now - 3_600_000 + 6 * 3_600_000 });
+    now += 6 * 3_600_000;
+    const broken = { ...deps, target: () => ({ error: '分支 main 当前未运行，部署完成后再复测' }) };
+    expect(await service.monitorTick(broken)).toBe('p');
+    expect(await service.monitorStatus('p')).toMatchObject({ skipped: { at: now, reason: '分支 main 当前未运行，部署完成后再复测' } });
+    expect(await service.monitorTick(broken)).toBeUndefined();
+    now += 3_600_001;
+    expect(await service.monitorTick(deps)).toBe('p');
+    await settle(service, 'p');
+    expect(await service.monitorStatus('p')).not.toHaveProperty('skipped');
+    const ranAt = (await service.monitorStatus('p'))!.lastRunAt!;
+    await service.setMonitor('p', { enabled: true, intervalHours: 12 }, human);
+    expect(await service.monitorStatus('p')).toMatchObject({ lastRunAt: ranAt, nextAt: ranAt + 12 * 3_600_000 });
+    await service.setMonitor('p', { enabled: false }, human);
+    expect(await service.monitorStatus('p')).toBeUndefined();
   });
 });
 
@@ -156,9 +260,11 @@ describe('路由', () => {
     try {
       expect((await post(`${s.base}/projects/p/perf/snapshots`, { measurements: [{ method: 'GET', path: '/a', traits: ['single'], p75: 10 }] })).status).toBe(201);
       const view = await (await fetch(`${s.base}/projects/p/perf`)).json();
-      expect(view).toMatchObject({ permissions: ['read', 'write'], targets: [{ branch: 'feat' }], job: null });
+      expect(view).toMatchObject({ permissions: ['read', 'write'], targets: [{ branch: 'feat' }], job: null, monitorStatus: null, rounds: [] });
       const ruling = await post(`${s.base}/projects/p/perf/rulings`, { key: 'GET /a', category: 'list', reason: '数组' });
       expect(ruling.status).toBe(403);
+      expect((await fetch(`${s.base}/projects/p/perf/monitor`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: '{"enabled":true}' })).status).toBe(403);
+      expect((await post(`${s.base}/projects/p/perf/rounds`, { title: '加索引', keys: ['GET /a'] })).status).toBe(201);
       expect((await post(`${s.base}/projects/p/perf/remeasure`, { branch: 'nope' })).status).toBe(400);
       expect((await post(`${s.base}/projects/p/perf/remeasure`, { branch: 'feat' })).status).toBe(202);
       expect((await (await fetch(`${s.base}/perf/platform`)).json()).projects[0]).toMatchObject({ name: '项目 P', endpoints: 1 });
@@ -186,8 +292,12 @@ describe('接线', () => {
     expect(source).toMatch(/app\.use\('\/api', createPerfRouter\(/);
     expect(source).toContain("'cds_perf_events'");
     for (const [m, p] of [['GET', '/projects/x/perf'], ['POST', '/projects/x/perf/snapshots'], ['POST', '/projects/x/perf/rulings'],
-      ['GET', '/projects/x/perf/remeasure'], ['POST', '/projects/x/perf/remeasure'], ['POST', '/projects/x/perf/remeasure/cancel'], ['GET', '/perf/platform']]) {
+      ['GET', '/projects/x/perf/remeasure'], ['POST', '/projects/x/perf/remeasure'], ['POST', '/projects/x/perf/remeasure/cancel'], ['GET', '/perf/platform'],
+      ['POST', '/projects/x/perf/rounds'], ['PUT', '/projects/x/perf/monitor']]) {
       expect(resolveApiLabel(m, p)).not.toMatch(/perf/);
     }
+    // 监控定时器与页面实测必须真的接进服务，删掉其一这里会红。
+    expect(source).toMatch(/perfService\.startMonitor\(/);
+    expect(source).toMatch(/createPerfPageProbe\(process\.env\.CDS_DESIGN_BROWSER_EXECUTABLE\)/);
   });
 });

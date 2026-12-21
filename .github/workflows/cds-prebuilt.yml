@@ -30,6 +30,7 @@ on:
       - ".claude/skills/cds-project-scan/**"
       - ".claude/skills/cds-deploy-pipeline/**"
       - ".claude/skills/cds-release/**"
+      - ".claude/skills/cds-perf/**"
       - ".claude/skills/preview-url/**"
   workflow_dispatch:
     inputs:
@@ -89,6 +90,7 @@ jobs:
             .claude/skills/cds-project-scan \
             .claude/skills/cds-deploy-pipeline \
             .claude/skills/cds-release \
+            .claude/skills/cds-perf \
             .claude/skills/preview-url | sha256sum | cut -c1-40)"
           reuse=false
           if [ "$FULL" != true ]; then
@@ -361,7 +363,7 @@ jobs:
       - name: Stage canonical CDS onboarding skills
         run: |
           mkdir -p cds/agent-skills
-          for skill in cds cds-design cds-build cds-project-scan cds-deploy-pipeline cds-release preview-url; do
+          for skill in cds cds-design cds-build cds-project-scan cds-deploy-pipeline cds-release cds-perf preview-url; do
             cp -R ".claude/skills/$skill" "cds/agent-skills/$skill"
           done
 

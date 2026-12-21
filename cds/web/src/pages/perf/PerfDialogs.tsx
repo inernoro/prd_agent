@@ -4,6 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { apiRequest } from '@/lib/api';
 import { classifyPerf, perfCategories, perfCategory, readPerfSnapshotInput, type PerfCategoryKey, type PerfEndpointView, type PerfOverview } from '../../../../src/shared/perf';
 import { HistoryChart } from './PerfCharts';
+import { EndpointRounds } from './PerfRounds';
 import { fx, levelName, ms, perfRow, when } from './perf-model';
 
 export function agentPrompt(projectId: string, projectName: string, branch: string | undefined, first: boolean) {
@@ -119,6 +120,7 @@ export function EndpointDossier({ endpoint, view, onClose, canApprove, onRuled }
         <div><small>分布</small><b className="pf-num">{endpoint.current ? `${endpoint.current.n}` : '-'}</b><span>{endpoint.current ? `P50 ${ms(endpoint.current.p50)} · P95 ${ms(endpoint.current.p95)}` : '样本数'}</span></div>
       </div>
       <HistoryChart e={endpoint} threshold={cat.thresholdMs} snapshots={view.snapshots} />
+      <EndpointRounds endpointKey={endpoint.key} rounds={view.rounds} />
       {endpoint.claim && <Ruling endpoint={endpoint} projectId={view.projectId} canApprove={canApprove} onRuled={message => { onRuled(message); onClose(); }} />}
       {endpoint.code && <dl className="pf-code">{Object.entries({ 路由: endpoint.code.route, 后端: endpoint.code.backend, 数据: endpoint.code.data, 前端: endpoint.code.frontend, 页面: endpoint.code.page })
         .filter(([, v]) => v).map(([k, v]) => <div key={k}><dt>{k}</dt><dd className="pf-mono">{v}</dd></div>)}</dl>}

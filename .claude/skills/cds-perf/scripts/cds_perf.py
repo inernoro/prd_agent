@@ -227,6 +227,38 @@ def cmd_remeasure(args: argparse.Namespace) -> None:
         sys.exit(1)
 
 
+def cmd_round(args: argparse.Namespace) -> None:
+    project = project_of(args)
+    keys = [k.strip() for k in args.key if k.strip()]
+    if not keys:
+        fail("请用 --key 至少指定一个目标接口，例如 --key 'GET /api/orders'")
+    body: dict[str, Any] = {"title": args.title, "change": args.change or "", "keys": keys}
+    if args.branch:
+        body["branch"] = args.branch
+    if args.commit:
+        body["commitSha"] = args.commit
+    saved = api("POST", f"/api/projects/{project}/perf/rounds", body)
+    print(f"已登记优化「{saved.get('title')}」，针对 {len(saved.get('keys', []))} 个接口。")
+    print("效果由之后第一次 CDS 复测自动判定：运行 remeasure 后，用 rounds 查看结论。")
+
+
+def cmd_rounds(args: argparse.Namespace) -> None:
+    project = project_of(args)
+    view = api("GET", f"/api/projects/{project}/perf")
+    names = {"pending": "待验证", "effective": "有效", "mixed": "有快有慢", "flat": "无明显变化", "regressed": "变慢了"}
+    rounds = list(reversed(view.get("rounds", [])))[: args.top]
+    if not rounds:
+        print("还没有登记过优化。改完代码后用 round 登记，再 remeasure。")
+    for r in rounds:
+        print(f"[{names.get(r.get('verdict'), r.get('verdict'))}] {r.get('title')}  ({r.get('actor', {}).get('label', '')})")
+        for e in r.get("effects", []):
+            if e.get("after") is None:
+                print(f"    {e['key']}  等待复测" + (f"（之前 {e['before']} ms）" if e.get("before") is not None else ""))
+            else:
+                print(f"    {e['key']}  {e.get('before')} ms -> {e['after']} ms  {e.get('delta', 0) * 100:+.0f}%"
+                      + ({"in": "  进入标准线", "out": "  跌出标准线"}.get(e.get("crossed"), "")))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="cds_perf", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -255,6 +287,18 @@ def main() -> None:
     r.add_argument("--branch", help="默认是项目的默认分支（记为发布后验证）")
     r.add_argument("--wait", action="store_true")
     r.set_defaults(run=cmd_remeasure)
+    o = sub.add_parser("round", help="登记一次优化（做了什么、针对哪些接口）")
+    o.add_argument("--project")
+    o.add_argument("--title", required=True, help="一句话写明做了什么")
+    o.add_argument("--change", help="改动说明，可选")
+    o.add_argument("--key", action="append", default=[], help="目标接口，形如 'GET /api/orders'，可多次")
+    o.add_argument("--branch")
+    o.add_argument("--commit")
+    o.set_defaults(run=cmd_round)
+    v = sub.add_parser("rounds", help="查看优化轮次与自动判定")
+    v.add_argument("--project")
+    v.add_argument("--top", type=int, default=10)
+    v.set_defaults(run=cmd_rounds)
     args = parser.parse_args()
     args.run(args)
 

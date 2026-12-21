@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
-  buildPerfOverview, endpointKey, isPerfCategory, isSafePerfPath, perfCategory, readPerfSnapshotInput, summarizeSamples, toMeasurement,
-  type PerfEvent, type PerfLevel, type PerfMeasurement, type PerfOverview, type PerfRuling, type PerfSnapshot,
+  buildPerfOverview, endpointKey, isPerfCategory, isSafePerfPath, perfCategory, perfMonitorIntervals, readPerfRoundInput, readPerfSnapshotInput,
+  summarizeSamples, toMeasurement,
+  type PerfEvent, type PerfLevel, type PerfMeasurement, type PerfMonitorConfig, type PerfOverview, type PerfRound, type PerfRuling, type PerfSnapshot,
 } from '../shared/perf.js';
 import type { ProjectRevisionStore } from './project-revision-store.js';
 
@@ -30,6 +31,24 @@ export interface PerfTarget {
 
 export type PerfFetch = (url: string, init: { headers: Record<string, string>; signal: AbortSignal }) => Promise<{ status: number }>;
 
+/**
+ * 页面实测：打开一次页面，返回主内容可见的毫秒数（最大内容绘制，取不到时退回 DOMContentLoaded）。
+ * 拿不到时用 reason 说清楚为什么，复测把它原样写给用户。
+ */
+export type PerfPageProbe = {
+  open(init: { headers: Record<string, string>; signal: AbortSignal }): Promise<{
+    measure(url: string): Promise<{ ms?: number; reason?: string }>;
+    close(): Promise<void>;
+  }>;
+};
+
+/** 持续监控每轮的结果，只在内存里供页面展示；真正的测量写进事件流。 */
+export interface PerfMonitorStatus {
+  lastRunAt?: number;
+  nextAt?: number;
+  skipped?: { at: number; reason: string };
+}
+
 export interface PerfJob {
   id: string;
   projectId: string;
@@ -48,6 +67,12 @@ export interface PerfJob {
 
 const SAMPLE_COUNT = 12;
 const MIN_OK_SAMPLES = 5;
+/** 页面比接口重得多：预热 1 次、采样 5 次，至少 3 次成功才计入。 */
+const PAGE_SAMPLE_COUNT = 5;
+const PAGE_MIN_OK = 3;
+const MONITOR_TICK_MS = 5 * 60_000;
+const MONITOR_RETRY_MS = 60 * 60_000;
+const HOUR = 3_600_000;
 const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_ENDPOINTS = 80;
 const JOB_KEEP_MS = 30 * 60_000;
@@ -57,11 +82,13 @@ export class PerfService {
   private readonly loading = new Map<string, Promise<PerfCommit[]>>();
   private readonly jobs = new Map<string, PerfJob>();
   private readonly controllers = new Map<string, AbortController>();
+  private readonly monitorAttempts = new Map<string, PerfMonitorStatus['skipped']>();
 
   constructor(
     private readonly store: ProjectRevisionStore<PerfCommit>,
     private readonly fetcher: PerfFetch = defaultFetch,
     private readonly now: () => number = Date.now,
+    private readonly pageProbe?: PerfPageProbe,
   ) {}
 
   private async commits(projectId: string): Promise<PerfCommit[]> {
@@ -126,6 +153,80 @@ export class PerfService {
     return ruling;
   }
 
+  /** 登记一次优化。效果不由登记人填写，由之后第一次计入的测量自动判定。 */
+  async addRound(projectId: string, raw: unknown, actor: PerfActor): Promise<PerfRound> {
+    const view = await this.overview(projectId);
+    const read = readPerfRoundInput(raw, new Set(view.endpoints.map(e => e.key)));
+    if ('error' in read) throw new PerfInputError(400, 'invalid', read.error);
+    const round: PerfRound = { id: randomUUID().replace(/-/g, '').slice(0, 12), at: this.now(), ...read.input, actor };
+    await this.append(projectId, { type: 'round', round });
+    return round;
+  }
+
+  async setMonitor(projectId: string, raw: unknown, actor: PerfActor): Promise<PerfMonitorConfig> {
+    const body = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+    if (typeof body.enabled !== 'boolean') throw new PerfInputError(400, 'invalid', '请说明开启还是关闭持续监控');
+    const interval = Number(body.intervalHours ?? 24);
+    if (!(perfMonitorIntervals as readonly number[]).includes(interval)) {
+      throw new PerfInputError(400, 'invalid', `监控间隔可选 ${perfMonitorIntervals.join(' / ')} 小时`);
+    }
+    const monitor: PerfMonitorConfig = { at: this.now(), enabled: body.enabled, intervalHours: interval, actor };
+    await this.append(projectId, { type: 'monitor', monitor });
+    this.monitorAttempts.delete(projectId);
+    return monitor;
+  }
+
+  /** 页面展示用：上次监控、下次预计、最近一次跳过的原因。 */
+  async monitorStatus(projectId: string, view?: PerfOverview): Promise<PerfMonitorStatus | undefined> {
+    const overview = view ?? await this.overview(projectId);
+    const config = overview.monitor;
+    if (!config?.enabled) return undefined;
+    // 上次监控按最近一次 L4 算，不因改了间隔就当作没跑过；从没跑过时开启即到期。
+    const lastRunAt = overview.snapshots.filter(s => s.level === 4).at(-1)?.at;
+    const skipped = this.monitorAttempts.get(projectId);
+    // 到期时间：首次开启立即测、之后按间隔；最近一次没能启动时，至少等一小时再试。
+    const due = lastRunAt ? lastRunAt + config.intervalHours * HOUR : config.at;
+    const nextAt = Math.max(due, skipped ? skipped.at + MONITOR_RETRY_MS : 0);
+    return { ...(lastRunAt ? { lastRunAt } : {}), nextAt, ...(skipped ? { skipped } : {}) };
+  }
+
+  /**
+   * 持续监控的定时器。每轮最多发起一个项目的复测，避免同时压多个预览；
+   * 默认分支没有可用预览时记下原因，一小时后再试，不在每轮反复撞同一个错误。
+   */
+  startMonitor(deps: { projects: () => string[]; target: (projectId: string) => PerfTarget | { error: string } }, tickMs = MONITOR_TICK_MS): () => void {
+    let busy = false;
+    const tick = async () => {
+      if (busy) return;
+      busy = true;
+      try { await this.monitorTick(deps); } catch (error) { console.error('[perf] 持续监控轮次失败', error instanceof Error ? error.message : error); }
+      finally { busy = false; }
+    };
+    const timer = setInterval(() => { void tick(); }, tickMs);
+    timer.unref?.();
+    return () => clearInterval(timer);
+  }
+
+  async monitorTick(deps: { projects: () => string[]; target: (projectId: string) => PerfTarget | { error: string } }): Promise<string | undefined> {
+    for (const projectId of deps.projects()) {
+      const view = await this.overview(projectId);
+      if (!view.monitor?.enabled || this.jobs.get(projectId)?.state === 'running') continue;
+      const status = await this.monitorStatus(projectId, view);
+      if (!status?.nextAt || status.nextAt > this.now()) continue;
+      const target = deps.target(projectId);
+      const actor: PerfActor = { kind: 'cds', id: 'monitor', label: '定时监控' };
+      try {
+        if ('error' in target) throw new PerfInputError(400, 'no_target', target.error);
+        await this.remeasure(projectId, { ...target, isDefault: true }, actor, { level: 4 });
+        this.monitorAttempts.delete(projectId);
+      } catch (error) {
+        this.monitorAttempts.set(projectId, { at: this.now(), reason: error instanceof Error ? error.message : '复测没有启动' });
+      }
+      return projectId;
+    }
+    return undefined;
+  }
+
   job(projectId: string): PerfJob | undefined {
     const job = this.jobs.get(projectId);
     if (job && job.state !== 'running' && this.now() - (job.finishedAt ?? 0) > JOB_KEEP_MS) {
@@ -141,68 +242,88 @@ export class PerfService {
   }
 
   /** 由 CDS 自己向分支预览请求可直接访问的 GET 接口，得到独立复测（L2）或发布后验证（L3）。 */
-  async remeasure(projectId: string, target: PerfTarget, actor: PerfActor): Promise<PerfJob> {
+  async remeasure(projectId: string, target: PerfTarget, actor: PerfActor, options: { level?: PerfLevel } = {}): Promise<PerfJob> {
     const running = this.jobs.get(projectId);
     if (running?.state === 'running') throw new PerfInputError(409, 'busy', `已有一次复测在进行（${running.branch}，${running.done}/${running.total}）`);
     const view = await this.overview(projectId);
     const skipped: PerfJob['skipped'] = [];
-    const plan: { key: string; method: 'GET'; path: string; url: string }[] = [];
+    const plan: PlanItem[] = [];
     for (const e of view.endpoints) {
-      if (e.method === 'PAGE') { skipped.push({ key: e.key, reason: '页面需浏览器实测' }); continue; }
-      if (e.method !== 'GET') { skipped.push({ key: e.key, reason: '有副作用的请求不自动复测' }); continue; }
+      if (e.method === 'PAGE' && !this.pageProbe) { skipped.push({ key: e.key, reason: '页面需浏览器实测，这台 CDS 没有可用的浏览器' }); continue; }
+      if (e.method !== 'GET' && e.method !== 'PAGE') { skipped.push({ key: e.key, reason: '有副作用的请求不自动复测' }); continue; }
       const path = e.samplePath ?? e.path;
       if (/[{}:]/.test(path.split('?')[0].replace(/^\//, '')) && !e.samplePath) { skipped.push({ key: e.key, reason: '缺少带真实参数的 samplePath' }); continue; }
       if (!isSafePerfPath(path)) { skipped.push({ key: e.key, reason: '路径格式不符' }); continue; }
       if (plan.length >= MAX_ENDPOINTS) { skipped.push({ key: e.key, reason: `单次最多复测 ${MAX_ENDPOINTS} 个` }); continue; }
-      plan.push({ key: e.key, method: 'GET', path: e.path, url: new URL(path, target.baseUrl).toString() });
+      plan.push({ key: e.key, method: e.method, path: e.path, url: new URL(path, target.baseUrl).toString() });
     }
-    if (!plan.length) throw new PerfInputError(400, 'nothing', '没有可由 CDS 直接请求的 GET 接口。请在快照里补 samplePath，或先上传接口清单');
+    if (!plan.length) throw new PerfInputError(400, 'nothing', '没有可由 CDS 直接请求的接口。请在快照里补 samplePath，或先上传接口清单');
+    const level: PerfLevel = options.level ?? (target.isDefault ? 3 : 2);
     const job: PerfJob = { id: randomUUID().replace(/-/g, '').slice(0, 12), projectId, branch: target.branch, startedAt: this.now(),
       state: 'running', total: plan.length, done: 0, skipped, actor };
     const controller = new AbortController();
     this.jobs.set(projectId, job);
     this.controllers.set(projectId, controller);
-    void this.runJob(job, plan, target, controller.signal).finally(() => this.controllers.delete(projectId));
+    void this.runJob(job, plan, target, level, controller.signal).finally(() => this.controllers.delete(projectId));
     return structuredClone(job);
   }
 
-  private async runJob(job: PerfJob, plan: { key: string; method: 'GET'; path: string; url: string }[], target: PerfTarget, signal: AbortSignal) {
+  private async runJob(job: PerfJob, plan: PlanItem[], target: PerfTarget, level: PerfLevel, signal: AbortSignal) {
     const measurements: PerfMeasurement[] = [];
+    // 接口先测、页面后测，页面共用一个浏览器上下文（缓存已热，接近站内路由切换）。
+    const ordered = [...plan.filter(p => p.method === 'GET'), ...plan.filter(p => p.method === 'PAGE')];
+    let browser: Awaited<ReturnType<PerfPageProbe['open']>> | undefined;
     try {
-      for (const item of plan) {
+      for (const item of ordered) {
         if (signal.aborted) break;
         job.current = item.key;
         const durations: number[] = [];
-        const statuses = new Map<number, number>();
-        // 第一次请求预热连接与缓存，不计入。
-        for (let i = 0; i <= SAMPLE_COUNT && !signal.aborted; i++) {
-          const timeout = AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
-          const started = performance.now();
-          let status = 0;
-          try { status = (await this.fetcher(item.url, { headers: target.headers, signal: timeout })).status; } catch { status = 0; }
-          const elapsed = performance.now() - started;
-          if (i === 0) continue;
-          statuses.set(status, (statuses.get(status) ?? 0) + 1);
-          if (status >= 200 && status < 400) durations.push(Math.round(elapsed));
-        }
-        const failed = SAMPLE_COUNT - durations.length;
-        if (durations.length >= MIN_OK_SAMPLES) {
-          measurements.push({ key: item.key, method: 'GET', path: item.path, traits: [], ...summarizeSamples(durations), ...(failed ? { failed } : {}) });
+        let reason: string | undefined;
+        if (item.method === 'PAGE') {
+          try {
+            browser ??= await this.pageProbe!.open({ headers: target.headers, signal });
+            for (let i = 0; i <= PAGE_SAMPLE_COUNT && !signal.aborted; i++) {
+              const result = await browser.measure(item.url);
+              if (i === 0) continue;
+              if (result.ms !== undefined) durations.push(Math.round(result.ms));
+              else reason = result.reason ?? '页面没有完成加载';
+            }
+          } catch (error) {
+            reason = error instanceof Error && error.message ? `浏览器未能打开页面：${error.message.slice(0, 120)}` : '浏览器未能打开页面';
+          }
         } else {
+          const statuses = new Map<number, number>();
+          // 第一次请求预热连接与缓存，不计入。
+          for (let i = 0; i <= SAMPLE_COUNT && !signal.aborted; i++) {
+            const timeout = AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
+            const started = performance.now();
+            let status = 0;
+            try { status = (await this.fetcher(item.url, { headers: target.headers, signal: timeout })).status; } catch { status = 0; }
+            const elapsed = performance.now() - started;
+            if (i === 0) continue;
+            statuses.set(status, (statuses.get(status) ?? 0) + 1);
+            if (status >= 200 && status < 400) durations.push(Math.round(elapsed));
+          }
           const top = [...statuses.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
-          const reason = top === 401 || top === 403 ? `需要登录（HTTP ${top}），请在项目环境变量配置 CDS_PERF_PROBE_HEADER`
+          reason = top === 401 || top === 403 ? `需要登录（HTTP ${top}），请在项目环境变量配置 CDS_PERF_PROBE_HEADER`
             : top === 0 ? '请求超时或无法连接' : `多数请求返回 HTTP ${top}`;
-          job.skipped.push({ key: item.key, reason });
-          measurements.push({ key: item.key, method: 'GET', path: item.path, traits: [], p50: 0, p75: 0, p95: 0, n: 0, failed: SAMPLE_COUNT, note: reason });
+        }
+        const total = item.method === 'PAGE' ? PAGE_SAMPLE_COUNT : SAMPLE_COUNT;
+        const failed = total - durations.length;
+        if (durations.length >= (item.method === 'PAGE' ? PAGE_MIN_OK : MIN_OK_SAMPLES)) {
+          measurements.push({ key: item.key, method: item.method, path: item.path, traits: [], ...summarizeSamples(durations), ...(failed ? { failed } : {}) });
+        } else {
+          const note = reason ?? '有效样本不足';
+          job.skipped.push({ key: item.key, reason: note });
+          measurements.push({ key: item.key, method: item.method, path: item.path, traits: [], p50: 0, p75: 0, p95: 0, n: 0, failed: total, note });
         }
         job.done++;
       }
       if (signal.aborted) { job.state = 'cancelled'; job.message = '已停止，本次结果未写入'; return; }
-      const level: PerfLevel = target.isDefault ? 3 : 2;
       const snapshot: PerfSnapshot = {
         id: randomUUID().replace(/-/g, '').slice(0, 12), at: this.now(),
-        label: target.isDefault ? `发布后验证 · ${target.branch}` : `CDS 复测 · ${target.branch}`,
-        level, source: 'cds', actor: { kind: 'cds', id: 'cds', label: `CDS（${job.actor.label} 发起）` },
+        label: level === 4 ? `持续监控 · ${target.branch}` : level === 3 ? `发布后验证 · ${target.branch}` : `CDS 复测 · ${target.branch}`,
+        level, source: 'cds', actor: { kind: 'cds', id: 'cds', label: job.actor.kind === 'cds' ? `CDS ${job.actor.label}` : `CDS（${job.actor.label} 发起）` },
         branch: target.branch, ...(target.commitSha ? { commitSha: target.commitSha } : {}), measurements,
       };
       await this.append(job.projectId, { type: 'snapshot', snapshot });
@@ -214,11 +335,14 @@ export class PerfService {
       job.state = 'failed';
       job.message = error instanceof Error ? `复测结果未能保存：${error.message}` : '复测结果未能保存';
     } finally {
+      await browser?.close().catch(() => {});
       job.current = undefined;
       job.finishedAt = this.now();
     }
   }
 }
+
+type PlanItem = { key: string; method: 'GET' | 'PAGE'; path: string; url: string };
 
 async function defaultFetch(url: string, init: { headers: Record<string, string>; signal: AbortSignal }) {
   const res = await fetch(url, { method: 'GET', headers: { 'user-agent': 'cds-perf/1', ...init.headers }, redirect: 'manual', signal: init.signal, cache: 'no-store' });
@@ -240,3 +364,19 @@ export function parsePerfProbeHeader(value: string | undefined): Record<string, 
 
 export const perfKey = endpointKey;
 export const perfThreshold = (key: Parameters<typeof perfCategory>[0]) => perfCategory(key).thresholdMs;
+
+/**
+ * 项目默认分支的分支名。项目上存的是分支 ID（set-default 写入），早期数据可能存的是分支名，两种都认；
+ * 只认属于本项目的分支，找不到返回 undefined。
+ */
+export function perfDefaultBranchName(state: {
+  getDefaultBranchFor(projectId: string): string | null;
+  getBranch(id: string): { branch: string; projectId?: string } | undefined;
+  findBranchByProjectAndName(projectId: string, name: string): { branch: string } | undefined;
+}, projectId: string): string | undefined {
+  const value = state.getDefaultBranchFor(projectId);
+  if (!value) return undefined;
+  const byId = state.getBranch(value);
+  if (byId && (byId.projectId || 'default') === projectId) return byId.branch;
+  return state.findBranchByProjectAndName(projectId, value)?.branch;
+}

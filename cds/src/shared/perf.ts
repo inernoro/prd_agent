@@ -149,7 +149,29 @@ export interface PerfRuling {
   actor: { kind: 'human' | 'agent' | 'cds'; id: string; label: string };
 }
 
-export type PerfEvent = { type: 'snapshot'; snapshot: PerfSnapshot } | { type: 'ruling'; ruling: PerfRuling };
+/** 一次优化：做了什么、针对哪些接口。效果由之后第一次计入的测量自动判定，不由登记人填写。 */
+export interface PerfRound {
+  id: string;
+  at: number;
+  title: string;
+  change: string;
+  keys: string[];
+  branch?: string;
+  commitSha?: string;
+  actor: { kind: 'human' | 'agent' | 'cds'; id: string; label: string };
+}
+
+/** 持续监控（L4）：按项目开关，定时复测默认分支。 */
+export interface PerfMonitorConfig {
+  at: number;
+  enabled: boolean;
+  intervalHours: number;
+  actor: { kind: 'human' | 'agent' | 'cds'; id: string; label: string };
+}
+export const perfMonitorIntervals = [6, 12, 24, 72] as const;
+
+export type PerfEvent = { type: 'snapshot'; snapshot: PerfSnapshot } | { type: 'ruling'; ruling: PerfRuling }
+  | { type: 'round'; round: PerfRound } | { type: 'monitor'; monitor: PerfMonitorConfig };
 
 export const endpointKey = (method: string, path: string) => `${method} ${path}`;
 
@@ -273,6 +295,22 @@ export interface PerfSnapshotSummary {
   actor: string; commitSha?: string; branch?: string; count: number; failed: number;
 }
 
+export type PerfRoundVerdict = 'pending' | 'effective' | 'mixed' | 'flat' | 'regressed';
+export const perfRoundVerdictNames: Record<PerfRoundVerdict, string> = {
+  pending: '待验证', effective: '有效', mixed: '有快有慢', flat: '无明显变化', regressed: '变慢了',
+};
+/** 相对变化达到这个幅度才算变快或变慢，低于它视为测量波动。 */
+export const PERF_CHANGE_THRESHOLD = 0.1;
+
+export interface PerfRoundView extends PerfRound {
+  verdict: PerfRoundVerdict;
+  /** 每个目标接口：登记前最后一次计入的 P75、登记后第一次计入的 P75。 */
+  effects: { key: string; before?: number; after?: number; afterAt?: number; delta?: number; crossed?: 'in' | 'out'; missing?: boolean }[];
+  improved: number;
+  worse: number;
+  measured: number;
+}
+
 export interface PerfOverview {
   projectId: string;
   standardVersion: string;
@@ -281,6 +319,8 @@ export interface PerfOverview {
   snapshots: PerfSnapshotSummary[];
   endpoints: PerfEndpointView[];
   rulings: PerfRuling[];
+  rounds: PerfRoundView[];
+  monitor?: PerfMonitorConfig;
   revision: number;
 }
 
@@ -330,13 +370,59 @@ export function buildPerfOverview(projectId: string, events: readonly PerfEvent[
     });
   }
   endpoints.sort((a, b) => (b.ratio ?? 0) - (a.ratio ?? 0));
+  const monitors = events.flatMap(e => e.type === 'monitor' ? [e.monitor] : []);
+  const rounds = events.flatMap(e => e.type === 'round' ? [roundView(e.round, snapshots, endpoints)] : []);
   return {
     projectId, standardVersion: PERF_STANDARD_VERSION, categories: perfCategories, rules: perfRules,
     snapshots: snapshots.map(s => ({ id: s.id, at: s.at, label: s.label, level: s.level, source: s.source, actor: s.actor.label,
       ...(s.commitSha ? { commitSha: s.commitSha } : {}), ...(s.branch ? { branch: s.branch } : {}),
       count: s.measurements.length, failed: s.measurements.filter(m => m.failed && m.n === 0).length })),
-    endpoints, rulings, revision,
+    endpoints, rulings, rounds, ...(monitors.length ? { monitor: monitors.at(-1) } : {}), revision,
   };
+}
+
+/** 计入的测量里，登记之前最后一次与登记之后第一次的对比。 */
+function roundView(round: PerfRound, snapshots: readonly PerfSnapshot[], endpoints: readonly PerfEndpointView[]): PerfRoundView {
+  const counted = (key: string) => snapshots.flatMap(s => {
+    if (s.level < PERF_COUNTED_LEVEL) return [];
+    const m = s.measurements.find(x => x.key === key && !(x.failed && x.n === 0));
+    return m ? [{ at: s.at, p75: m.p75 }] : [];
+  });
+  const effects = round.keys.map((key): PerfRoundView['effects'][number] => {
+    const endpoint = endpoints.find(e => e.key === key);
+    if (!endpoint) return { key, missing: true };
+    const rows = counted(key);
+    const before = rows.filter(r => r.at <= round.at).at(-1);
+    const after = rows.find(r => r.at > round.at);
+    const threshold = perfCategory(endpoint.category).thresholdMs;
+    const delta = before && after && before.p75 > 0 ? after.p75 / before.p75 - 1 : undefined;
+    const crossed: 'in' | 'out' | undefined = before && after ? (before.p75 > threshold && after.p75 <= threshold ? 'in' : before.p75 <= threshold && after.p75 > threshold ? 'out' : undefined) : undefined;
+    return { key, ...(before ? { before: before.p75 } : {}), ...(after ? { after: after.p75, afterAt: after.at } : {}),
+      ...(delta !== undefined ? { delta } : {}), ...(crossed ? { crossed } : {}) };
+  });
+  const measured = effects.filter(e => e.delta !== undefined).length;
+  const improved = effects.filter(e => (e.delta ?? 0) <= -PERF_CHANGE_THRESHOLD).length;
+  const worse = effects.filter(e => (e.delta ?? 0) >= PERF_CHANGE_THRESHOLD).length;
+  const verdict: PerfRoundVerdict = !measured ? 'pending' : improved && worse ? 'mixed' : improved ? 'effective' : worse ? 'regressed' : 'flat';
+  return { ...round, verdict, effects, improved, worse, measured };
+}
+
+/** 校验一次优化登记。 */
+export function readPerfRoundInput(raw: unknown, knownKeys: ReadonlySet<string>): { input: Pick<PerfRound, 'title' | 'change' | 'keys' | 'branch' | 'commitSha'> } | { error: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: '请提交 JSON 对象' };
+  const body = raw as Record<string, unknown>;
+  const title = text(body.title, 80);
+  if (!title || title.length < 2) return { error: '请用一句话写明这次优化做了什么' };
+  const keys = Array.isArray(body.keys) ? [...new Set(body.keys.filter((k): k is string => typeof k === 'string'))] : [];
+  if (!keys.length) return { error: '请至少选择一个目标接口' };
+  if (keys.length > 100) return { error: '一次优化最多关联 100 个接口' };
+  const unknown = keys.find(k => !knownKeys.has(k));
+  if (unknown) return { error: `${unknown} 不在本项目的接口清单里` };
+  return { input: {
+    title, change: text(body.change, 600) ?? '', keys,
+    ...(text(body.branch, 200) ? { branch: text(body.branch, 200) } : {}),
+    ...(typeof body.commitSha === 'string' && /^[0-9a-f]{7,40}$/i.test(body.commitSha) ? { commitSha: body.commitSha.toLowerCase() } : {}),
+  } };
 }
 
 /** 平台总面板用的单项目摘要。 */

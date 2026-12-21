@@ -95,7 +95,8 @@ import { createDesignAcceptanceBrowser } from './services/design-acceptance-brow
 import { createDesignCaptureCache } from './services/design-capture-cache.js';
 import { createDesignPreviewBuild } from './services/design-preview-build.js';
 import { computePublishedBranchWebEntries, publicPreviewHost } from './services/branch-web-entrypoints.js';
-import { PerfService, parsePerfProbeHeader, type PerfCommit, type PerfFetch } from './services/perf.js';
+import { PerfService, parsePerfProbeHeader, perfDefaultBranchName, type PerfCommit, type PerfFetch, type PerfPageProbe } from './services/perf.js';
+import { createPerfPageProbe } from './services/perf-page-probe.js';
 import { createPerfRouter, type PerfAccess } from './routes/perf.js';
 import { servingRuntime } from './services/service-runtime.js';
 import { designShareHandoffConfig } from './services/design-share-handoff.js';
@@ -675,6 +676,10 @@ export interface ServerDeps {
   engineeringPlanningStore?: EngineeringPlanningStore;
   /** 性能复测的请求函数；默认用 fetch 请求分支预览，测试与本地演示可替换。 */
   perfFetch?: PerfFetch;
+  /** 页面实测；null 表示这台 CDS 不做页面实测（测试用）。缺省时探测本机浏览器。 */
+  perfPageProbe?: PerfPageProbe | null;
+  /** 持续监控定时器；测试传 false 不启动。 */
+  perfMonitor?: boolean;
   /**
    * FU-02: Optional pre-initialised AuthStore backend. When provided (by
    * index.ts after calling initAuthStore()), it is used instead of the
@@ -1538,6 +1543,8 @@ function buildApiLabelIndex() {
     [/^GET \/projects\/[^/]+\/perf\/remeasure$/, '查看复测进度'],
     [/^POST \/projects\/[^/]+\/perf\/remeasure$/, '发起性能复测'],
     [/^POST \/projects\/[^/]+\/perf\/remeasure\/cancel$/, '停止性能复测'],
+    [/^POST \/projects\/[^/]+\/perf\/rounds$/, '登记优化轮次'],
+    [/^PUT \/projects\/[^/]+\/perf\/monitor$/, '设置性能监控'],
     [/^GET \/projects\/[^/]+\/planning\/capabilities$/, '查看规划权限'],
     [/^GET \/projects\/[^/]+\/planning\/decisions$/, '检索决策'],
     [/^GET \/projects\/[^/]+\/planning\/debts$/, '查询债务'],
@@ -6403,7 +6410,8 @@ export function createServer(deps: ServerDeps): express.Express {
   const perfStore: ProjectRevisionStore<PerfCommit> = planningMongoUri
     ? new MongoProjectRevisionStore<PerfCommit>(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db', 'cds_perf_events')
     : new FileProjectRevisionStore<PerfCommit>(path.join(workspaceStateDirectory, 'perf'));
-  const perfService = new PerfService(perfStore, deps.perfFetch);
+  const perfService = new PerfService(perfStore, deps.perfFetch, undefined,
+    deps.perfPageProbe === null ? undefined : deps.perfPageProbe ?? createPerfPageProbe(process.env.CDS_DESIGN_BROWSER_EXECUTABLE));
   const perfAccess = (req: express.Request, projectId: string): PerfAccess | null => {
     const actor = resolveEngineeringPlanningAccess(req, deps.stateService, projectId);
     if (!actor?.permissions.includes('read')) return null;
@@ -6411,9 +6419,10 @@ export function createServer(deps: ServerDeps): express.Express {
     return { kind: actor.kind, id: actor.id, label: actor.label,
       permissions: actor.kind === 'human' ? ['read', 'write', 'approve'] : ['read', 'write'] };
   };
+  const perfDefaultBranch = (projectId: string) => perfDefaultBranchName(deps.stateService, projectId);
   const perfTargets = (projectId: string) => {
     const host = publicPreviewHost(deps.config);
-    const defaultBranch = deps.stateService.getDefaultBranchFor(projectId);
+    const defaultBranch = perfDefaultBranch(projectId);
     if (!host) return [];
     return deps.stateService.getAllBranches()
       .filter(b => (b.projectId || 'default') === projectId && !b.deleting && !b.archive && !b.mirror && !b.executorId && b.status === 'running'
@@ -6421,29 +6430,40 @@ export function createServer(deps: ServerDeps): express.Express {
       .map(b => ({ branch: b.branch, isDefault: b.branch === defaultBranch }))
       .sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.branch.localeCompare(b.branch));
   };
+  const resolvePerfTarget = (projectId: string, requested: string | undefined) => {
+    const host = publicPreviewHost(deps.config);
+    if (!host) return { error: '这台 CDS 没有配置预览域名，无法访问分支预览' };
+    const defaultBranch = perfDefaultBranch(projectId);
+    const branchName = requested ?? defaultBranch;
+    if (!branchName) return { error: '项目还没有设置默认分支，请选择要复测的分支' };
+    const branch = deps.stateService.findBranchByProjectAndName(projectId, branchName);
+    if (!branch || branch.deleting || branch.archive || branch.mirror) return { error: `没有找到分支 ${branchName}` };
+    if (branch.executorId) return { error: '该分支运行在远端执行器上，暂不支持复测' };
+    if (branch.status !== 'running') return { error: `分支 ${branchName} 当前未运行，部署完成后再复测` };
+    const entry = computePublishedBranchWebEntries(deps.stateService, branch, host)[0];
+    if (!entry?.url) return { error: `分支 ${branchName} 没有公开预览入口` };
+    return {
+      baseUrl: entry.url, branch: branch.branch, isDefault: branch.branch === defaultBranch,
+      ...(branch.githubCommitSha ? { commitSha: branch.githubCommitSha } : {}),
+      headers: parsePerfProbeHeader(deps.stateService.getCustomEnv(projectId).CDS_PERF_PROBE_HEADER),
+    };
+  };
+  // 持续监控：项目成员开启后，CDS 按间隔复测默认分支，结果记为 L4。集群成员节点不跑，避免重复测量。
+  if (deps.perfMonitor !== false && clusterIdentity.getConfig()?.role !== 'member') {
+    const stopPerfMonitor = perfService.startMonitor({
+      projects: () => deps.stateService.getProjects().filter(p => !p.mirror).map(p => p.id),
+      target: projectId => resolvePerfTarget(projectId, undefined),
+    });
+    app.once('close', stopPerfMonitor);
+    deps.registerResourceShutdown?.(async () => stopPerfMonitor());
+  }
   app.use('/api', createPerfRouter({
     service: perfService,
     resolveAccess: perfAccess,
     listProjects: req => deps.stateService.getProjects().filter(p => !p.mirror && perfAccess(req, p.id))
       .map(p => ({ id: p.id, name: p.aliasName || p.name })),
     listTargets: perfTargets,
-    resolveTarget: (projectId, requested) => {
-      const host = publicPreviewHost(deps.config);
-      if (!host) return { error: '这台 CDS 没有配置预览域名，无法访问分支预览' };
-      const branchName = requested ?? deps.stateService.getDefaultBranchFor(projectId) ?? undefined;
-      if (!branchName) return { error: '请选择要复测的分支' };
-      const branch = deps.stateService.findBranchByProjectAndName(projectId, branchName);
-      if (!branch || branch.deleting || branch.archive || branch.mirror) return { error: `没有找到分支 ${branchName}` };
-      if (branch.executorId) return { error: '该分支运行在远端执行器上，暂不支持复测' };
-      if (branch.status !== 'running') return { error: `分支 ${branchName} 当前未运行，部署完成后再复测` };
-      const entry = computePublishedBranchWebEntries(deps.stateService, branch, host)[0];
-      if (!entry?.url) return { error: `分支 ${branchName} 没有公开预览入口` };
-      return {
-        baseUrl: entry.url, branch: branch.branch, isDefault: branch.branch === deps.stateService.getDefaultBranchFor(projectId),
-        ...(branch.githubCommitSha ? { commitSha: branch.githubCommitSha } : {}),
-        headers: parsePerfProbeHeader(deps.stateService.getCustomEnv(projectId).CDS_PERF_PROBE_HEADER),
-      };
-    },
+    resolveTarget: (projectId, requested) => resolvePerfTarget(projectId, requested),
   }));
 
   const planningStore: EngineeringPlanningStore = deps.engineeringPlanningStore ?? (planningMongoUri

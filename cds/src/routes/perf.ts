@@ -27,7 +27,7 @@ export function createPerfRouter(deps: {
         const actor = deps.resolveAccess(req, projectId);
         if (!actor) throw new PerfInputError(404, 'not_found', '没有可访问的项目');
         if (!actor.permissions.includes(permission)) {
-          throw new PerfInputError(403, 'forbidden', permission === 'approve' ? '分类裁决需要项目成员本人确认，智能体不能代裁' : '当前凭据没有写入权限');
+          throw new PerfInputError(403, 'forbidden', permission === 'approve' ? '这项操作需要项目成员本人确认，智能体不能代办' : '当前凭据没有写入权限');
         }
         await run(req, res, projectId, actor);
       } catch (error) {
@@ -53,13 +53,19 @@ export function createPerfRouter(deps: {
   router.get(route, handler('read', async (_req, res, projectId, actor) => {
     const overview = await deps.service.overview(projectId);
     res.json({ ...overview, job: deps.service.job(projectId) ?? null, targets: deps.listTargets(projectId),
-      permissions: actor.permissions });
+      monitorStatus: await deps.service.monitorStatus(projectId, overview) ?? null, permissions: actor.permissions });
   }));
   router.post(`${route}/snapshots`, express.json({ limit: '2mb' }), handler('write', async (req, res, projectId, actor) => {
     res.status(201).json(await deps.service.upload(projectId, req.body, actorOf(actor)));
   }));
   router.post(`${route}/rulings`, express.json({ limit: '8kb' }), handler('approve', async (req, res, projectId, actor) => {
     res.status(201).json(await deps.service.rule(projectId, req.body, actorOf(actor)));
+  }));
+  router.post(`${route}/rounds`, express.json({ limit: '32kb' }), handler('write', async (req, res, projectId, actor) => {
+    res.status(201).json(await deps.service.addRound(projectId, req.body, actorOf(actor)));
+  }));
+  router.put(`${route}/monitor`, express.json({ limit: '2kb' }), handler('approve', async (req, res, projectId, actor) => {
+    res.json(await deps.service.setMonitor(projectId, req.body, actorOf(actor)));
   }));
   router.get(`${route}/remeasure`, handler('read', (_req, res, projectId) => {
     res.json({ job: deps.service.job(projectId) ?? null });

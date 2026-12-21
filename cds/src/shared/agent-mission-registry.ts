@@ -98,7 +98,7 @@ export type CdsCapabilityAccess = 'public' | 'project' | 'system' | 'human-only'
 export type CdsMcpExposure = 'read-only-candidate' | 'approval-required' | 'not-exposed' | 'available';
 
 export interface CdsAgentSkillDefinition {
-  id: 'cds' | 'cds-design' | 'cds-build' | 'cds-project-scan' | 'cds-deploy-pipeline' | 'cds-release' | 'preview-url';
+  id: 'cds' | 'cds-design' | 'cds-build' | 'cds-project-scan' | 'cds-deploy-pipeline' | 'cds-release' | 'cds-perf' | 'preview-url';
   label: string;
   role: string;
   required: boolean;
@@ -144,6 +144,7 @@ export const CDS_AGENT_SKILL_DEFINITIONS: readonly CdsAgentSkillDefinition[] = [
   { id: 'cds-project-scan', label: '项目扫描技能', role: '扫描仓库、生成和校验 Compose、提交项目接入', required: true },
   { id: 'cds-deploy-pipeline', label: '部署排障技能', role: '部署、日志、诊断、冒烟和灰度状态', required: true },
   { id: 'cds-release', label: '正式发布技能', role: '生产目标发现、预检、发布、回滚和证据归档', required: true },
+  { id: 'cds-perf', label: '性能技能', role: '整理接口清单、本地采样上传自报，请 CDS 独立复测并登记优化轮次', required: true },
   { id: 'preview-url', label: '真实预览地址技能', role: '只读取 CDS API 已发布的公开入口', required: true },
 ] as const;
 
@@ -163,7 +164,7 @@ type CapabilitySeed = readonly [
 const CDS_AGENT_CAPABILITY_SEEDS = [
   ['dts', '数据传输与账号资料同步', 'dts.ts', 'project', 'project', 'write', 'direct', 'cds', 'dts', '项目内批准连接的版本与容量比较、只追加和选定账号字段校准；SeaTunnel 原生传输后独立对账；MCP 与 CLI 共用项目权限，连接与引擎仅系统所有者配置；暂停取消须确认终态，未知结果保留写入保护，不支持未经验证的连接器写入'],
   ['host-capacity-sampling', '只读容量采样', 'host-capacity-sampling.ts', 'system', 'human-only', 'write', 'guided', 'cds', '', '仅正常系统所有者可显式启用/暂停或立即采样；固定已知CDS目录，历史有界，不接受任意路径或命令，不执行清理，机器与项目凭据均不可配置'],
-  ['perf', '项目性能与独立复测', 'perf.ts', 'project', 'project', 'write', 'direct', 'cds', '', '项目成员与带项目权限的 Agent Key 可上传自报快照、发起 CDS 对分支预览的复测；分类裁决仅限项目成员本人；复测只请求 CDS 解析出的预览地址。'],
+  ['perf', '项目性能与独立复测', 'perf.ts', 'project', 'project', 'write', 'direct', 'cds-perf', '', '项目成员与带项目权限的 Agent Key 可上传自报快照、登记优化轮次、发起 CDS 对分支预览的复测；分类裁决与持续监控开关仅限项目成员本人；复测只请求 CDS 解析出的预览地址。'],
   ['improvements', '持续优化报告', 'improvements.ts', 'system', 'human-only', 'write', 'guided', 'cds', '', '主站活跃成员可查看已发布的脱敏汇总，系统所有者可在原站发布。机器凭据和预览身份不可用。'],
   ['host-capacity-observation', '宿主容量来源与增长', 'host-capacity-observation.ts', 'system', 'human-only', 'read-only', 'guided', 'cds', '', '仅正常系统所有者可查看宿主报告；项目凭据、普通成员、SSO及机器身份不能读取。只读缓存，不执行采集、清理或变更保留策略'],
   ['janitor-observation', '部署源码回收候选与保护原因', 'janitor-observation.ts', 'mixed', 'project', 'read-only', 'direct', 'cds', 'disk', '只读预览，不签发删除许可；项目 Key 只能盘点本项目，完整宿主盘点由系统所有者或既有全局只读授权执行；未知引用保持保护，分配块估计不代表实际释放'],

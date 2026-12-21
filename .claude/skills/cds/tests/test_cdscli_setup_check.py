@@ -26,7 +26,7 @@ DESIGN_INTAKE = "/api/projects/proj-a/design/intake"
 DESIGN_PACKAGES = "/api/projects/proj-a/design/packages"
 DESIGN_REQUEST = "/api/projects/proj-a/access-requests"
 DESIGN_POLL = DESIGN_REQUEST + "/design-request-fixture"
-SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
+SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "cds-perf", "preview-url")
 
 
 class SetupCheckTests(unittest.TestCase):

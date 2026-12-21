@@ -15,6 +15,7 @@ on:
       - '.claude/skills/cds-build/**'
       - '.claude/skills/cds-project-scan/**'
       - '.claude/skills/cds-deploy-pipeline/**'
+      - '.claude/skills/cds-perf/**'
       - '.claude/skills/cds-release/**'
       - '.claude/skills/preview-url/**'
   workflow_dispatch:
@@ -60,6 +61,7 @@ jobs:
               - '.claude/skills/cds-build/**'
               - '.claude/skills/cds-project-scan/**'
               - '.claude/skills/cds-deploy-pipeline/**'
+              - '.claude/skills/cds-perf/**'
               - '.claude/skills/cds-release/**'
               - '.claude/skills/preview-url/**'
             # 浏览器布局检查的全部输入。前端与检查脚本会引用后端目录里的文件，

@@ -203,7 +203,7 @@ cli.main()
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-version-manifest-'));
     const copiedCli = path.join(tempDir, 'skills', 'cds', 'cli', 'cdscli.py');
     const manifestPath = path.join(tempDir, 'skills', 'cds', 'cli', 'cds-skill-manifest.json');
-    const skills = ['cds', 'cds-design', 'cds-build', 'cds-project-scan', 'cds-deploy-pipeline', 'cds-release', 'preview-url'];
+    const skills = ['cds', 'cds-design', 'cds-build', 'cds-project-scan', 'cds-deploy-pipeline', 'cds-release', 'cds-perf', 'preview-url'];
     try {
       fs.mkdirSync(path.dirname(copiedCli), { recursive: true });
       fs.copyFileSync(cliPath, copiedCli);

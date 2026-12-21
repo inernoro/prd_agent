@@ -8,15 +8,16 @@ import { perfCategories, perfCategory, perfLevels, PERF_COUNTED_LEVEL, PERF_STAN
 import { usePlanningRead, workspaceProjects, type WorkspaceProjectList } from './engineering-planning/planning-ui';
 import { CategoryBars, CategoryDots, PassGauge, Spark, StandardStrip } from './perf/PerfCharts';
 import { EndpointDossier, Ruling, SnapshotDialog } from './perf/PerfDialogs';
+import { ReleasesView, RoundDialog, RoundsView } from './perf/PerfRounds';
 import {
   categoryViews, fx, levelName, ms, pct, perfRow, shortPath, signedPct, summarize, when,
   type PerfCategoryView, type PerfJobView, type PerfProjectView, type PerfRow,
 } from './perf/perf-model';
 import './perf/perf.css';
 
-type View = 'overview' | 'endpoints' | 'standard' | 'disputes';
+type View = 'overview' | 'endpoints' | 'rounds' | 'releases' | 'standard' | 'disputes';
 type Filter = 'all' | 'over' | 'faster' | 'slower' | 'in' | 'out' | 'dispute' | 'uncounted';
-const viewLabels: Record<View, string> = { overview: '概览', endpoints: '接口', standard: '速度标准', disputes: '分类裁决' };
+const viewLabels: Record<View, string> = { overview: '概览', endpoints: '接口', rounds: '优化轮次', releases: '发布验证', standard: '速度标准', disputes: '分类裁决' };
 const filterLabels: Record<Filter, string> = {
   all: '全部', over: '超标', faster: '变快', slower: '变慢', in: '新达标', out: '新超标', dispute: '争议', uncounted: '未计入',
 };
@@ -167,6 +168,7 @@ export function PerfPage() {
   const [reload, setReload] = useState(0);
   const [picked, setPicked] = useState<string>();
   const [dialog, setDialog] = useState(false);
+  const [roundDialog, setRoundDialog] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [branch, setBranch] = useState('');
@@ -205,6 +207,7 @@ export function PerfPage() {
   const canWrite = data?.permissions.includes('write') ?? false;
   const canApprove = data?.permissions.includes('approve') ?? false;
   const disputes = rows.filter(r => r.tone === 'warn');
+  const pendingRounds = data?.rounds.filter(r => r.verdict === 'pending').length ?? 0;
   const last = data?.snapshots.at(-1);
   const lastCounted = data?.snapshots.slice().reverse().find(s => s.level >= PERF_COUNTED_LEVEL);
 
@@ -251,6 +254,8 @@ export function PerfPage() {
           {(Object.keys(viewLabels) as View[]).map(v => <button type="button" key={v} aria-current={view === v} onClick={() => go({ view: v })}>
             {viewLabels[v]}{v === 'disputes' && disputes.length > 0 && <span className="pf-count" data-tone="warn">{disputes.length}</span>}
             {v === 'endpoints' && rows.length > 0 && <span className="pf-count">{rows.length}</span>}
+            {v === 'rounds' && pendingRounds > 0 && <span className="pf-count" title="等待复测判定">{pendingRounds}</span>}
+            {v === 'releases' && data?.monitor?.enabled && <span className="pf-count" data-tone="ok" title="持续监控已开启">L4</span>}
           </button>)}
         </nav>
         <div className="pf-tools">
@@ -341,6 +346,7 @@ export function PerfPage() {
               <button type="button" className="pf-todo" onClick={() => go({ view: 'disputes' })} disabled={!disputes.length}><i data-tone="warn" />分类争议<b>{disputes.length}</b></button>
               <button type="button" className="pf-todo" onClick={() => { setFilter('over'); }} disabled={!summary.over}><i data-tone="bad" />超标接口<b>{summary.over}</b></button>
               <button type="button" className="pf-todo" onClick={() => { setFilter('uncounted'); }} disabled={!summary.uncounted}><i data-tone="none" />等待复测<b>{summary.uncounted}</b></button>
+              <button type="button" className="pf-todo" onClick={() => go({ view: 'rounds' })} disabled={!pendingRounds}><i data-tone="ok" />优化待验证<b>{pendingRounds}</b></button>
             </section>
           </aside>
         </div>
@@ -363,6 +369,8 @@ export function PerfPage() {
           </tr>)}</tbody>
         </table></div>
       </section>}
+      {data && rows.length > 0 && view === 'rounds' && <RoundsView view={data} canWrite={canWrite} onNew={() => setRoundDialog(true)} onPick={setPicked} />}
+      {data && rows.length > 0 && view === 'releases' && <ReleasesView view={data} canApprove={canApprove} onSaved={done} onPick={setPicked} />}
       {data && view === 'standard' && <div className="pf-standard">
         <section className="pf-card">
           <header className="pf-rail-head"><b>部门速度标准 {data.standardVersion}</b><span className="pf-muted">按 P75 衡量，每个接口只归一类</span></header>
@@ -378,7 +386,7 @@ export function PerfPage() {
           <header className="pf-rail-head"><b>证据等级</b><span className="pf-muted">L{PERF_COUNTED_LEVEL} 起计入达标率</span></header>
           <ol className="pf-ladder">{perfLevels.map(l => <li key={l.level} data-counted={l.level >= PERF_COUNTED_LEVEL}>
             <span className="pf-level" data-level={l.level}>L{l.level}</span><b>{l.name}</b>
-            <small>{['没有任何测量', '智能体在自己的环境采样后上传，只作参考', 'CDS 向功能分支预览请求 12 次（另有 1 次预热）', 'CDS 在默认分支上复测，代表发布后的真实表现', '常设监控周期采样（规划中）'][l.level]}</small>
+            <small>{['没有任何测量', '智能体在自己的环境采样后上传，只作参考', 'CDS 向功能分支预览请求 12 次（另有 1 次预热）', 'CDS 在默认分支上复测，代表发布后的真实表现', '开启持续监控后，CDS 按间隔自动复测默认分支'][l.level]}</small>
           </li>)}</ol>
         </section>
         <section className="pf-card">
@@ -403,6 +411,7 @@ export function PerfPage() {
         </section>}
       </div>}
       {data && <EndpointDossier endpoint={endpoint} view={data} onClose={() => setPicked(undefined)} canApprove={canApprove} onRuled={done} />}
+      {data && <RoundDialog open={roundDialog} onOpenChange={setRoundDialog} view={data} rows={rows} branch={branch || undefined} onSaved={done} />}
       <SnapshotDialog open={dialog} onOpenChange={setDialog} projectId={projectId} projectName={projectName} branch={branch || undefined}
         first={!count} canWrite={canWrite} onUploaded={done} />
       {data && count > 0 && <p className="pf-foot pf-muted">共 {count} 次快照 · 最近一次 {last ? `${levelName(last.level)}（${last.actor}）` : ''}</p>}

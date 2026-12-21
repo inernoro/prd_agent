@@ -6,7 +6,10 @@ export type PerfJobView = {
   current?: string; skipped: { key: string; reason: string }[]; message?: string; startedAt: number; finishedAt?: number;
   actor: { label: string };
 };
-export type PerfProjectView = PerfOverview & { job: PerfJobView | null; targets: PerfTarget[]; permissions: ('read' | 'write' | 'approve')[] };
+export type PerfMonitorStatusView = { lastRunAt?: number; nextAt?: number; skipped?: { at: number; reason: string } };
+export type PerfProjectView = PerfOverview & {
+  job: PerfJobView | null; targets: PerfTarget[]; permissions: ('read' | 'write' | 'approve')[]; monitorStatus: PerfMonitorStatusView | null;
+};
 
 /** 一行接口在「以前 → 现在」视角下的数值，全部是相对本类标准的倍数。 */
 export interface PerfRow {
@@ -97,3 +100,53 @@ export const when = (at?: number) => {
 };
 export const shortPath = (path: string) => path.length > 40 ? `${path.slice(0, 38)}…` : path;
 export const levelName = (level: number) => ['未测', '智能体自报', '独立复测', '发布后验证', '持续监控'][level] ?? '未测';
+
+/** 一次发布后验证或持续监控：这一刻默认分支达标多少、比上一次计入的测量变了什么。 */
+export interface PerfReleaseView {
+  index: number;
+  snapshot: PerfOverview['snapshots'][number];
+  measured: number;
+  passing: number;
+  rate?: number;
+  /** 同一批接口在上一次计入测量时的达标率。 */
+  ratePrev?: number;
+  slower: { key: string; path: string; delta: number }[];
+  newlyOver: { key: string; path: string; before: number; after: number; threshold: number }[];
+  newlyIn: number;
+}
+
+export function releaseViews(view: PerfOverview): PerfReleaseView[] {
+  const eps = view.endpoints.filter(e => e.status !== 'dispute');
+  return view.snapshots.flatMap((snapshot, index) => {
+    if (snapshot.level < 3) return [];
+    let measured = 0, passing = 0, compared = 0, passingPrev = 0, newlyIn = 0;
+    const slower: PerfReleaseView['slower'] = [];
+    const newlyOver: PerfReleaseView['newlyOver'] = [];
+    for (const e of eps) {
+      const now = e.history[index];
+      if (now == null) continue;
+      const threshold = perfCategory(e.category).thresholdMs;
+      measured++;
+      if (now <= threshold) passing++;
+      const prev = e.history.slice(0, index).reverse().find(v => v != null);
+      if (prev == null) continue;
+      compared++;
+      if (prev <= threshold) passingPrev++;
+      const delta = prev > 0 ? now / prev - 1 : 0;
+      if (delta >= 0.1) slower.push({ key: e.key, path: e.path, delta });
+      if (prev <= threshold && now > threshold) newlyOver.push({ key: e.key, path: e.path, before: prev, after: now, threshold });
+      if (prev > threshold && now <= threshold) newlyIn++;
+    }
+    return [{ index, snapshot, measured, passing, ...(measured ? { rate: passing / measured } : {}),
+      ...(compared ? { ratePrev: passingPrev / compared } : {}),
+      slower: slower.sort((a, b) => b.delta - a.delta), newlyOver, newlyIn }];
+  }).reverse();
+}
+
+export const hours = (at: number | undefined, now = Date.now()) => {
+  if (!at) return '-';
+  const diff = at - now;
+  const h = Math.abs(diff) / 3_600_000;
+  const text = h < 1 ? `${Math.max(1, Math.round(h * 60))} 分钟` : h < 48 ? `${Math.round(h)} 小时` : `${Math.round(h / 24)} 天`;
+  return diff >= 0 ? `${text}后` : `${text}前`;
+};

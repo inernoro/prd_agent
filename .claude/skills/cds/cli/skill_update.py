@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 from contextlib import contextmanager
 
-SKILLS = {"cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url"}
+SKILLS = {"cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "cds-perf", "preview-url"}
 RECEIPT = "cds/cli/cds-skill-manifest.json"
 CLI = "cds/cli/cdscli.py"
 HELPER = "cds/cli/skill_update.py"
