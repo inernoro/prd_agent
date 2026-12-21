@@ -325,6 +325,10 @@ jobs:
               - 'scripts/**'
               - '.github/workflows/ci.yml'
             playwright_checks:
+              - 'scripts/tests/acceptance-reader.test.mjs'
+              - '.claude/skills/create-visual-test-to-kb/scripts/reader*'
+              - '.claude/skills/create-visual-test-to-kb/scripts/archive_report.py'
+              - '.claude/skills/create-visual-test-to-kb/scripts/design_ledger_view.py'
               - 'scripts/tests/recording-pointer.test.mjs'
               - 'scripts/tests/stable-smoke-diagnostics.test.mjs'
               - 'scripts/stable-smoke*.mjs'
@@ -529,7 +533,7 @@ jobs:
       - name: Prototype export audit tests
         run: python3 .agents/skills/prototype-export/tests/test_audit_prototype_package.py
 
-      # 依赖 Playwright 的录制指针和诊断报告测试在主干浏览器任务验证。
+      # 录制指针、回看播放器和诊断报告共用下方的 Playwright 浏览器任务。
       - name: Script guards (node --test)
         shell: bash
         run: |
@@ -537,7 +541,7 @@ jobs:
           shopt -s nullglob
           files=()
           for test in scripts/tests/*.test.mjs; do
-            case "${test##*/}" in recording-pointer.test.mjs|stable-smoke-diagnostics.test.mjs) continue ;; esac
+            case "${test##*/}" in acceptance-reader.test.mjs|recording-pointer.test.mjs|stable-smoke-diagnostics.test.mjs) continue ;; esac
             files+=("$test")
           done
           if [ ${#files[@]} -eq 0 ]; then
@@ -566,6 +570,10 @@ jobs:
           pnpm --dir cds install --frozen-lockfile
           sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical
           pnpm --dir cds exec playwright install --with-deps chromium
+          # 回看测试用系统 FFmpeg 生成视频，Playwright 的内置程序不提供这个命令。
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
       - name: Prepare the pinned Nginx test image
         if: needs.changes.outputs.release_scripts == 'true'
         shell: bash
@@ -582,9 +590,9 @@ jobs:
         env:
           STATIC_RELEASE_BROWSER_TEST: "1"
         run: sh scripts/tests/static-release-nginx.test.sh
-      - name: Verify the recording pointer and diagnostic reporters
+      - name: Verify the recording pointer, acceptance reader and diagnostic reporters
         if: needs.changes.outputs.playwright_checks == 'true'
-        run: node --test scripts/tests/recording-pointer.test.mjs scripts/tests/stable-smoke-diagnostics.test.mjs
+        run: node --test scripts/tests/acceptance-reader.test.mjs scripts/tests/recording-pointer.test.mjs scripts/tests/stable-smoke-diagnostics.test.mjs
 
   acceptance-report-gate:
     name: Acceptance Report Gate
