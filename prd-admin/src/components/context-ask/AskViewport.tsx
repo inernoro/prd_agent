@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
-// 预览工具可能在问答打开后才挂载。只读实际占用，避免改动用户拖动的位置或影响普通站点。
+// 没有浮标停靠能力时，按实际覆盖位置预留空间。
 export function previewGutter(rect: DOMRect, badge?: DOMRect, viewportWidth?: number) {
   if (!badge?.width || !badge.height || !rect.width || !rect.height) return {};
   // 手机抽屉平移入场时宽度不变，ResizeObserver 不会在落位时再触发。
@@ -21,11 +21,35 @@ function observePreview(area: HTMLDivElement) {
   if (typeof ResizeObserver === 'undefined') return;
   // undefined 表示本次刚打开。即使悬浮标在面板隐藏时已移除，也先清除上一次的留白。
   let badge: HTMLElement | null | undefined;
+  const controls = new Set<HTMLElement>();
+  // 旧版 CDS 只避开固定导航。手机上状态条会由圆钮展开为整行，不能让输入框跟着改宽、换行或上移。
+  // 仅临时平移旧版浮标。锚点、拖动、导航边距和视口修正仍由浮标管理，新版自行停靠时立即交还。
+  let shift = 0;
+  const translation = (dy: number) => dy ? `translateY(${dy}px)` : '';
+  const move = (dy: number) => {
+    if (!badge) return;
+    if (badge.style.transform === translation(shift) && dy !== shift) badge.style.transform = translation(dy);
+    shift = badge.style.transform === translation(dy) ? dy : 0;
+  };
   const fit = () => {
-    // 支持避让的浮标始终在输入区上方。只给消息列表底部留空，展开告警时不推走光标。
-    // 老版本预览仍按真实边界避让，不改动浮标本身。
     const rect = badge?.getBoundingClientRect();
-    const gap = badge?.hasAttribute('data-cds-docked') && rect?.height ? Math.ceil(rect.height + 16) : 0;
+    const docked = badge?.hasAttribute('data-cds-docked');
+    let dy = 0;
+    let canDock = false;
+    if (!docked && rect?.height && badge && badge.dataset.v !== 'top' && window.innerWidth <= 640
+        && getComputedStyle(badge).position === 'fixed') {
+      // 先还原上次的偏移量，否则连续的尺寸通知会在两处位置间来回切换。
+      if (badge.style.transform !== translation(shift)) shift = 0;
+      const bottom = rect.bottom - shift;
+      for (const control of controls) {
+        const box = control.getBoundingClientRect();
+        if (!box.width || !box.height || box.top <= 0) continue;
+        canDock = badge.style.transform === translation(shift);
+        dy = Math.min(dy, Math.floor(box.top - 8 - bottom));
+      }
+    }
+    move(dy);
+    const gap = (docked || canDock) && rect?.height ? Math.ceil(rect.height + 16) : 0;
     const inset = previewGutter(area.getBoundingClientRect(), gap ? undefined : rect, document.documentElement.clientWidth);
     const set = (side: string, value?: number) => {
       const prop = '--ask-preview-' + side;
@@ -39,20 +63,41 @@ function observePreview(area: HTMLDivElement) {
   };
   const size = new ResizeObserver(fit);
   const position = new MutationObserver(fit);
+  const watchControls = () => {
+    // 只跟踪输入区和技能菜单的挂载，流式回答的逐字更新无需重测浮标。
+    editor.disconnect();
+    editor.observe(area, { childList: true });
+    const next = new Set(area.querySelectorAll<HTMLElement>('[data-cds-dock]'));
+    for (const node of controls) {
+      if (!next.has(node)) { size.unobserve(node); controls.delete(node); }
+    }
+    for (const node of next) {
+      if (node.parentElement === area) editor.observe(node, { childList: true });
+      if (!controls.has(node)) { size.observe(node); controls.add(node); }
+    }
+    fit();
+  };
+  const editor = new MutationObserver(watchControls);
   // 窄于视口的侧栏也可能由屏外移入，等它进入视口时再核对一次。
   const visibility = typeof IntersectionObserver === 'undefined' ? null
     : new IntersectionObserver(fit, { threshold: [0, 0.999, 1] });
   const bind = () => {
     const next = document.getElementById('cds-v13-widget')?.shadowRoot?.querySelector<HTMLElement>('.cds') ?? null;
     if (next === badge) return;
+    move(0);
     if (badge) size.unobserve(badge);
+    editor.disconnect();
+    for (const node of controls) size.unobserve(node);
+    controls.clear();
     position.disconnect();
     visibility?.disconnect();
     badge = next;
     if (badge) {
       visibility?.observe(area);
       size.observe(badge);
-      position.observe(badge, { attributes: true, attributeFilter: ['style', 'class', 'data-cds-docked'] });
+      position.observe(badge, { attributes: true, attributeFilter: ['style', 'class', 'data-v', 'data-cds-docked'] });
+      watchControls();
+      return;
     }
     fit();
   };
@@ -63,6 +108,8 @@ function observePreview(area: HTMLDivElement) {
   window.addEventListener('resize', fit);
   area.addEventListener('transitionend', fit);
   return () => {
+    move(0);
+    editor.disconnect();
     size.disconnect();
     position.disconnect();
     visibility?.disconnect();
