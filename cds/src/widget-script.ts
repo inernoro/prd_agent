@@ -1487,7 +1487,7 @@ ${previewSetupScript}
       previewSetup?.schedule();
     }
   });
-  avoidanceObserver.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['style','class','hidden','role','aria-label','aria-live','aria-haspopup','href','data-cds-login-entry','data-cds-authenticated']});
+  avoidanceObserver.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['style','class','hidden','role','aria-label','aria-live','aria-haspopup','href','data-cds-login-entry','data-cds-authenticated','data-cds-dock']});
   document.addEventListener('scroll',scheduleWidgetAvoidance,true);
   document.addEventListener('cds:account-link-client-ready',probeProjectAccount);
   document.addEventListener('cds:account-link-state',projectAccountChanged);
@@ -1808,6 +1808,30 @@ ${previewSetupScript}
     var panel=root.querySelector('.cds-panel');
     var viewport=window.visualViewport;
     var dx=0,dy=0;
+    // The host can mark bottom controls (including menus) that must stay put while the bar expands.
+    var docks=new Set();
+    var visibility=typeof IntersectionObserver==='function'?new IntersectionObserver(fit,{threshold:[0,1]}):null;
+    function dockLimit(bottom){
+      var active=isMobileViewport()&&root.dataset.v!=='top';
+      docks.forEach(function(el){
+        if(active&&el.isConnected&&el.hasAttribute('data-cds-dock'))return;
+        resize.unobserve(el);
+        visibility?.unobserve(el);
+        docks.delete(el);
+      });
+      var limit=bottom;
+      if(active)document.querySelectorAll('[data-cds-dock]').forEach(function(el){
+        if(!docks.has(el)){
+          docks.add(el);
+          resize.observe(el);
+          visibility?.observe(el);
+        }
+        var rect=visibleObstacle(el);
+        if(rect)limit=Math.min(limit,rect.top);
+      });
+      root.toggleAttribute('data-cds-docked',limit<bottom);
+      return limit;
+    }
     function avoidAccountControls(bounds,top,bottom){
       // Keep the saved anchor intact when avoiding sign-in and account menus.
       var left=(viewport?.offsetLeft||0)+8,right=left+(viewport?.width||window.innerWidth)-16;
@@ -1834,6 +1858,12 @@ ${previewSetupScript}
           if(r.right+12+w<=right)positions.push([r.right+12,ny]);
           if(r.left-12-w>=left)positions.push([r.left-12-w,ny]);
         });
+        // A wide status bar should clear the menu directly above the editor before trying the page header.
+        if(root.hasAttribute('data-cds-docked')){
+          obstacles.filter(function(r){return r.top-h-8>=top+8&&r.top<ny+h+6;})
+            .sort(function(a,b){return b.top-a.top;})
+            .forEach(function(r){positions.push([nx,r.top-h-8]);});
+        }
         positions.push([left,bottom-h-8],[right-w,bottom-h-8],[left,top+8],[right-w,top+8]);
         var pos=positions.find(function(point){
           return obstacles.every(function(r){
@@ -1853,7 +1883,8 @@ ${previewSetupScript}
       var previous=parseFloat(root.style.marginBottom)||0;
       var clearance=0;
       if(isMobileViewport()&&root.dataset.v!=='top'){
-        var naturalBottom=bounds.bottom+previous;
+        // The transient translation above a dock must not change the navigation clearance.
+        var naturalBottom=bounds.bottom+previous-dy;
         // Respect the host's fixed bottom navigation without changing the V13 template or its saved drag position.
         document.querySelectorAll('nav,[role="navigation"]').forEach(function(nav){
           if(getComputedStyle(nav).position!=='fixed')return;
@@ -1868,7 +1899,7 @@ ${previewSetupScript}
       }
       var top=viewport?.offsetTop||0;
       var bottom=top+(viewport?.height||window.innerHeight);
-      bounds=avoidAccountControls(bounds,top,bottom);
+      bounds=avoidAccountControls(bounds,top,dockLimit(bottom));
       // On narrow screens the bar can move beside an avatar while the wider panel stays on screen.
       if(root.classList.contains('open')){
         var left=(viewport?.offsetLeft||0)+8,right=left+(viewport?.width||window.innerWidth)-16;
@@ -1901,7 +1932,7 @@ ${previewSetupScript}
     viewport?.addEventListener('resize',fit,{signal:cleanup.signal});
     viewport?.addEventListener('scroll',fit,{signal:cleanup.signal});
     fit();
-    return {fit:fit,dispose:function(){cleanup.abort();resize.disconnect();move.disconnect();}};
+    return {fit:fit,dispose:function(){cleanup.abort();resize.disconnect();visibility?.disconnect();move.disconnect();}};
   }
 
   function v13PhaseTiming(facts,visible){

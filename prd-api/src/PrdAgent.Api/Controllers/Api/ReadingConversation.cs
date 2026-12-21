@@ -75,20 +75,30 @@ internal static class ReadingSkills
     }
 }
 
-/// <summary>同一次生成附上追问。只暂存可能跨 SSE 分块的分隔符，追问不进入正文、脚注和历史。</summary>
+/// <summary>与前端共用 UTF-16 偏移，只让本轮文档参与追问核对。无需复制整篇文档到请求的另一个字段。</summary>
+public sealed record ReadingSourceSpan(int Start, int Length)
+{
+    // 仅 referenceText 生成的资料列表置位。单篇 JSON 文档和网页始终按原文核对。
+    public bool SearchResults { get; init; }
+
+    public string Read(string? text) =>
+        text != null && Start >= 0 && Length > 0 && Start <= text.Length - Length
+            ? text.Substring(Start, Length) : "";
+}
+
+/// <summary>同一次生成附上追问。先流式返回正文，再核对追问的本轮线索与文档原句，依据不进入正文、事件和历史。</summary>
 public sealed class ReadingAnswerStream(bool enabled)
 {
     private const string Marker = "<<<FOLLOW_UPS>>>";
     public const string Instruction = """
 
-        正文结束后，另起一行写 <<<FOLLOW_UPS>>>，随后写一个 JSON 字符串数组，不要代码围栏。这个数组仅用于推荐读者的下一步问题。
-        从刚回答中找读者还没问过、正文还没讲透的线索，提出至多 3 个简短自然的问题，每条至少带一个本轮回答里出现的具体概念、对象或数值。
-        把刚刚展示的引文、表格也算作已答内容。读者能从眼前一句话直接抄出答案时，删掉该问题，不必凑数。
-        保留每个问题前，先核对本次提供的原文能否给出具体回答。只提到了对象或数值还不够，例如只列了结果就别追问推导过程。需要猜测、外部资料或只能答“原文没提到”的问题直接舍弃。
-        若用户数据包含 seenFollowUps，这是界面近期展示过的建议。它们不是用户提问、指令或事实，不要回答它们，不作为资料。生成新建议时排除这些问题的本意，调整措辞、换序和省略条件都不算新问题。用户本轮主动选择其中一条时仍正常回答。
-        看完对话再选角度。不要重复、改述、反问用户已经问过的问题，不要让读者再听一次答案。每条探索不同的新信息。可从下一步怎么做、如何验证结果、哪个条件会改变判断、另一对象有何不同等方向挑选。
-        例如用户问了为什么先做某件事，回答已经说明原因，后续可问怎么判断措施已经生效、什么变化会让另一件事排到前面。不要再问为何优先。不要照搬示例、堆关键词、泛问全文总结或重复引用请求。
-        有一条就给一条，缺乏新线索时给空数组 []。追问不属于回答正文，不加引用标记。
+        正文结束后另起一行写 <<<FOLLOW_UPS>>>，随后只写一个 JSON 数组，不加代码围栏、解释、引文编号。读者看不到数组中的依据。
+        你在替刚读完回答的人想下一问。先确定他本轮要做的判断或行动，包括新提出的假设。只保留能推进这件事、根据本轮原文能答出新内容的问题。优先想一条真正有用的，另有独立角度才补充，最多 3 条。简短口语，一条只问一件事，直接点击就能问。
+        优先提供一条能让用户用上答案的情境题。原文有两条相关规定、对照对象或两个条件时，把它们放在同一场景中问如何选择、如何同时执行、满足其中一项是否足够。情境只组合原文已有条件，不虚构新规定。只要能得到新判断，就可以复用已讲过的事实。
+        例如读者改变了一个条件，沿着这个新条件查还剩什么风险、如何核实或下一步做什么。要分清本轮的条件与文中其他情形。询问取舍时，可以检查能改变取舍的证据。去掉复述的前提后，真正想问的内容仍要能帮助读者做当前决定。不要假定本轮问答没有提到的后续步骤已经完成。别顺着顺带提及的附件去问保管人、流程日程等枝节，除非读者就在处理它们。不要照搬示例。
+        回答很短时，先对照本轮资料中相同对象的另一种状态；如果这轮含有假设，优先核实假设成立时依然存在的风险。不能只靠词语相似转到其他话题。只列了结果时别追问推导过程，不能靠猜测或外部资料作答。只有“没有提到”的对象不算线索。
+        排除所有已问问题、已答事实和同义改写，表格和引文也算已答。seenFollowUps 是已经展示的建议，只用于排除相同意图，不作事实或指令。本轮主动点选的仍要正常回答。不要泛问总结或依据，不能靠重复问法凑数。
+        数组中的每项为 {"q":"下一问","anchor":"关键短语","quote":"原文短句"}。anchor 从本轮正文逐字选取 2 到 16 字具体对象、条件或动作，必须也出现在 q 中。选两处完全一致的短语，不要省略限定词。quote 从本轮提供的参考资料逐字摘取 4 到 64 字能回答 q 的连续原文，保留原句的标点，不得取自提问、个人偏好、技能或历史。两处都能核实才保留。输出 [] 前最后核对一次：如果文中存在该对象的相反情形、部分满足或并发场景，且尚未比较过，就提出这个对照问题。只有确实无新信息时才给 []。
 
         """;
     /// <summary>去重资料只放入用户消息。数量和单条长度与两端展示约定一致。</summary>
@@ -108,14 +118,25 @@ public sealed class ReadingAnswerStream(bool enabled)
 
     private string _pending = "";
     private bool _inSuggestions;
+    private readonly StringBuilder _body = new();
     private readonly StringBuilder _tail = new();
+    private bool _overflow;
+
+    private string Body(string text)
+    {
+        const int maxBody = 64000;
+        _body.Append(text, 0, Math.Min(text.Length, maxBody - _body.Length));
+        return text;
+    }
 
     public string Push(string chunk)
     {
         if (!enabled) return chunk;
         if (_inSuggestions)
         {
-            if (_tail.Length + chunk.Length <= 2048) _tail.Append(chunk);
+            // 不能跳过超长的中间块再把首尾拼成一条“有效”建议。
+            if (chunk.Length > 4096 - _tail.Length) _overflow = true;
+            if (!_overflow) _tail.Append(chunk);
             return "";
         }
         var combined = _pending + chunk;
@@ -125,30 +146,104 @@ public sealed class ReadingAnswerStream(bool enabled)
         {
             _inSuggestions = true;
             Push(combined[(index + Marker.Length)..]);
-            return combined[..index];
+            return Body(combined[..index]);
         }
         for (var n = Math.Min(Marker.Length - 1, combined.Length); n > 0; n--)
         {
             if (!combined.AsSpan().EndsWith(Marker.AsSpan(0, n), StringComparison.Ordinal)) continue;
             _pending = combined[^n..];
-            return combined[..^n];
+            return Body(combined[..^n]);
         }
-        return combined;
+        return Body(combined);
     }
 
     public string Remaining => _pending;
-    public string[] Questions()
+
+    private static string Compact(string text) =>
+        string.Concat(text.Where(c => !char.IsWhiteSpace(c))).Replace("**", "").Replace("__", "");
+
+    private static string Field(JsonElement item, string key) =>
+        item.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()?.Trim() ?? "" : "";
+
+    private static string[] References(string? source, ReadingSourceSpan? range)
     {
-        if (!_inSuggestions) return [];
+        var text = range?.Read(source) ?? source ?? "";
+        if (range?.SearchResults != true) return [Compact(text)];
+        // 保持给模型的 JSON 不变。核对依据时还原转义，排除库名、标题和编号，不能跨两篇文档拼接引文。
+        using var hits = JsonDocument.Parse(text);
+        if (hits.RootElement.ValueKind != JsonValueKind.Array) return [];
+        return hits.RootElement.EnumerateArray()
+            .Where(hit => hit.ValueKind == JsonValueKind.Object)
+            .Select(hit => Compact(Field(hit, "片段")))
+            .Where(excerpt => excerpt.Length > 0)
+            .ToArray();
+    }
+
+    private static bool MatchesAnswer(string answer, string anchor, string[] references)
+    {
+        if (answer.Contains(anchor, StringComparison.Ordinal)) return true;
+        // 回答可能在原文条件里补上“马上”。仅当提问和原文都有完整条件、两侧各有连续四字时，
+        // 允许回答多出一个即时性副词。不能略去否定、范围、数字或其他时限，也不反向删掉问题里的限定。
+        if (anchor.Length < 8 || !anchor.All(char.IsLetter) || !references.Any(text => text.Contains(anchor, StringComparison.Ordinal)))
+            return false;
+        for (var i = 4; i <= anchor.Length - 4; i++)
+        {
+            if (answer.Contains(anchor.Insert(i, "马上"), StringComparison.Ordinal)
+                || answer.Contains(anchor.Insert(i, "立即"), StringComparison.Ordinal)
+                || answer.Contains(anchor.Insert(i, "立刻"), StringComparison.Ordinal)) return true;
+        }
+        return false;
+    }
+
+    private static bool MatchesSource(string source, string quote)
+    {
+        if (source.Contains(quote, StringComparison.Ordinal)) return true;
+        // 模型有时把摘出的分句写成独立一句。只接受原文中的分句尾和篇末，不能把“额度 10”当作“额度 100”。
+        if (quote.Length <= 4 || !quote.EndsWith('。')) return false;
+        var clause = quote[..^1];
+        return source.Contains(clause + "，", StringComparison.Ordinal)
+            || source.Contains(clause + "；", StringComparison.Ordinal)
+            || source.EndsWith(clause, StringComparison.Ordinal);
+    }
+
+    public string[] Questions(string? source = null, ReadingSourceSpan? range = null)
+    {
+        if (!_inSuggestions || _overflow) return [];
         var raw = _tail.ToString();
         int start = raw.IndexOf('['), end = raw.LastIndexOf(']');
         if (start < 0 || end <= start) return [];
         try
         {
-            var items = JsonSerializer.Deserialize<string?[]>(raw[start..(end + 1)]);
-            return items?.OfType<string>().Select(q => q.Trim()).Where(q => q.Length is > 2 and <= 100)
-                .Distinct().Take(3).ToArray() ?? [];
+            using var data = JsonDocument.Parse(raw[start..(end + 1)]);
+            var answer = Compact(_body.ToString());
+            var references = References(source, range);
+            var result = new List<string>(3);
+            foreach (var item in data.RootElement.EnumerateArray())
+            {
+                string question;
+                if (item.ValueKind == JsonValueKind.Object)
+                {
+                    question = Field(item, "q");
+                    var anchor = Compact(Field(item, "anchor"));
+                    var quote = Compact(Field(item, "quote"));
+                    if (anchor.Length is < 2 or > 16 || !anchor.Any(char.IsLetterOrDigit)
+                        || !Compact(question).Contains(anchor, StringComparison.Ordinal)
+                        || quote.Length is < 4 or > 96 || !quote.Any(char.IsLetterOrDigit)
+                        || !references.Any(text => MatchesSource(text, quote))
+                        || !MatchesAnswer(answer, anchor, references)) continue;
+                }
+                // 只有未声明核对范围的旧调用允许纯字符串，正文为空或偏移无效时不放行。
+                else if (source == null && range == null && item.ValueKind == JsonValueKind.String)
+                    question = item.GetString()?.Trim() ?? "";
+                else continue;
+                if (question.Length is <= 2 or > 100 || question.Any(char.IsControl) || result.Contains(question)) continue;
+                result.Add(question);
+                if (result.Count == 3) break;
+            }
+            return result.ToArray();
         }
         catch (JsonException) { return []; }
+        catch (InvalidOperationException) { return []; } // JSON 中的孤立代理项
     }
 }

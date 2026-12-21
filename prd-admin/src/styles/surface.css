@@ -2632,16 +2632,17 @@ button.list-row:focus-visible {
   color: var(--button-primary-fg);
   background: var(--button-primary-bg);
 }
+/* 与网页托管的提问按钮同为 44px 热区，色块内收 7px。 */
 .reader-ask > span {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 30px;
-  padding-inline: 9px;
-  border-radius: 100px;
+  justify-content: center;
+  min-width: 30px;
+  min-height: 30px;
+  border-radius: calc(var(--radius-card) - 7px);
   color: var(--selection-text);
   background: var(--selection-bg);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   white-space: nowrap;
 }

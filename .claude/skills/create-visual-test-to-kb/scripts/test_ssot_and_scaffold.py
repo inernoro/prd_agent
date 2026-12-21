@@ -44,6 +44,81 @@ def _compile_md(body: str, manifest: list[dict]) -> str:
 
 
 class ReportSsotAndParityTests(unittest.TestCase):
+    def test_screen_group_headings_use_only_measured_viewports(self):
+        shots = [
+            dict(name="01-web", caption="网页", viewport=dict(width=1220, height=736)),
+            dict(name="02-web", caption="知识库", viewport=dict(width=1220, height=900)),
+            dict(name="03-phone", caption="手机", viewport=dict(width=375, height=812), isMobile=True, theme="dark"),
+            dict(name="04-phone", caption="手机第二问", viewport=dict(width=375, height=812), isMobile=True),
+            dict(name="05-other", caption="旧图"),
+        ]
+        md = _compile_md("\n\n".join("{{IMG:" + s["name"] + "}}" for s in shots), shots)
+        output = archive_report.build_interactive_html("问答", "pass", md, shots)
+        self.assertIn("桌面端主画面<small>1220x736、1220x900</small>", output)
+        self.assertIn("移动端触控画面<small>375x812</small>", output)
+        self.assertIn('class="dc-slot">手机深色 · 375x812</span>', output)
+        self.assertNotIn("390x844", output)
+        self.assertNotIn("1440x900", output)
+
+    def test_video_header_separates_p3_observations_from_untested_scope(self):
+        defects = """
+## 缺陷清单
+
+| 编号 | 严重级 | 现象 |
+| --- | --- | --- |
+| D1 | P3 | 提示语被挡住 |
+"""
+        gaps = """
+## 覆盖缺口
+
+| 编号 | 未覆盖项 |
+| --- | --- |
+| G1 | 真机键盘 |
+| GAP-02 | Safari |
+"""
+        for md, p3, untested, label in (
+            (defects + gaps, 1, 2, "P3 1 · 缺口 2"),
+            (gaps, 0, 2, "缺口 2"),
+            (defects, 1, 0, "P3 1"),
+        ):
+            with self.subTest(label=label):
+                shots = [dict(name="01-entry", caption="入口状态", annotated=True,
+                              viewport=dict(width=375, height=812))]
+                content = _compile_md("## 步骤 1\n\n{{IMG:01-entry}}\n\n" + md, shots)
+                html_out = archive_report.build_interactive_html(
+                    "问答复核", "conditional", content, shots, video_src="data:video/mp4;base64,AAAA")
+                label_match = re.search(r'class="reader-verdict [^"]+"[^>]*>([^<]*)</a>', html_out)
+                self.assertEqual("原则性通过 · " + label, label_match.group(1))
+                summary = json.loads(re.search(r'id="report-ssot-summary">([^<]+)</script>', html_out).group(1))
+                self.assertEqual(p3, summary["defects"]["total"])
+                self.assertEqual(p3, summary["defects"].get("P3", 0))
+                self.assertEqual(untested, summary["scopeGaps"])
+                if p3:
+                    self.assertIn(">P3 <b>1</b></span>", html_out)
+                    self.assertIn('href="#缺陷清单">查看正文缺陷清单</a>', html_out)
+                if untested:
+                    self.assertIn('href="#覆盖缺口">查看完整缺口账本</a>', html_out)
+
+    def test_p3_screenshot_is_not_shown_as_p2_or_untested(self):
+        shots = [dict(name="01-entry", caption="手机页脚", annotated=True, failureEvidence=True,
+                      failureSeverity="P3", warnings=["P3 提示压住了第一行"], viewport=dict(width=375, height=812))]
+        md = _compile_md("## 步骤 1\n\n{{IMG:01-entry}}", shots)
+        output = archive_report.build_interactive_html("提示语", "conditional", md, shots)
+        self.assertIn('<em class="dc-risk-pill">P3 记录</em>', output)
+        self.assertNotIn('<em class="dc-risk-pill">P2 风险</em>', output)
+        self.assertIn('class="evidence-card is-note"', output)
+        self.assertIn('data-filter="note"', output)
+        self.assertIn('<span>缺口</span><strong>0</strong>', output)
+        self.assertIn('<span>P3 记录</span><strong>1</strong>', output)
+
+    def test_every_uncovered_item_remains_reachable_past_eight_cards(self):
+        md = "## 覆盖缺口\n\n| 编号 | 未覆盖项 | 风险等级 |\n| --- | --- | --- |\n"
+        md += "\n".join(f"| G{n} | 设备 {n} | P3 |" for n in range(1, 10))
+        output = archive_report.build_interactive_html("验收范围", "conditional", md, [])
+        self.assertEqual(9, output.count('class="problem-card is-gap"'))
+        self.assertIn('<tr class="row-gap"><td>G9</td>', output)
+        self.assertNotIn('<tr class="row-note">', output)
+
     def _make_dummy_pngs(self, tmp_dir: Path, names: list[str]) -> dict[str, Path]:
         out = {}
         # 大于 1KB 的合法 PNG 头 + 填充字节，满足 validate_inputs >= 1024B 要求
@@ -240,9 +315,11 @@ class ReportSsotAndParityTests(unittest.TestCase):
             "| 编号 | 严重级 | 说明 |",
             "|---|---|---|",
             "| D01 | P2 | 辅助说明对比度偏弱（非 HTTP 500 阻断） |",
+            "| D02 | P3 | 可读性风险，注释文字过短 |",
             "| GAP-01 | 范围边界 | 沙箱禁用运营商真实发信 |",
         ])
         self.assertIn('<tr class="row-risk"><td>D01</td>', tbl_html)
+        self.assertIn('<tr class="row-note"><td>D02</td>', tbl_html)
         self.assertIn('<tr class="row-gap"><td>GAP-01</td>', tbl_html)
 
 

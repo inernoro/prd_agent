@@ -6,7 +6,7 @@ import { documentChanges, type SaveTextChange } from '@/components/context-ask/d
 import { getFileTypeConfig } from '@/lib/fileTypeRegistry';
 import { ReaderCheckTool, ReaderLibrary } from '@/components/context-ask/ReaderChecks';
 import { ContextAsk, agentSkillOptions } from '@/components/context-ask/ContextAsk';
-import type { ReadingSkill } from '@/components/web-hosting/ask/askTypes';
+import { ASK_NETWORK_ERROR, type ReadingSkill } from '@/components/web-hosting/ask/askTypes';
 import { AskExportMenu } from '@/components/web-hosting/ask/AskExportMenu';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -169,6 +169,8 @@ function savePersistedChat(entryId: string, state: PersistedChatState) {
 }
 
 type ChatMessage = RetrievalInfo & {
+  /** 首字前中断，允许恢复后在原范围、原技能中手动重发。 */
+  interrupted?: boolean;
   followUps?: string[];
   id: string;
   role: 'user' | 'assistant';
@@ -1230,7 +1232,14 @@ export function ReprocessChatDrawer({
       outboundActions: cap?.outboundActions,
     };
 
-    setMessages((prev) => [...prev, userMsg, asstMsg]);
+    setMessages(prev => {
+      const last = prev.at(-1), question = prev.at(-2);
+      const retry = last?.interrupted && last.scope === scope && question?.role === 'user'
+        && question.content === userMsg.content && question.invoker?.kind === invoker?.kind
+        && question.invoker?.ref === invoker?.ref;
+      // 只替换没有产出内容的错误气泡，保留实际收到过的回答和新问题。
+      return retry ? [...prev.slice(0, -1), asstMsg] : [...prev, userMsg, asstMsg];
+    });
     setStreamingId(asstMsgId);
     setInput(current => current === submittedInput ? '' : current);
 
@@ -1263,26 +1272,30 @@ export function ReprocessChatDrawer({
       setMessages((prev) => prev.map((m) =>
         m.id === asstMsgId ? { ...m, thinking: (m.thinking ?? '') + chunk } : m));
     };
-    const onError = (msg: string) => {
+    const onError = (msg: string, retryAfterRecovery = false) => {
       if (!isOwnedByCurrentEntry()) return; // 来自上一篇文档的 stream，丢弃
       failed = true;
       // 把权限相关错误（403）特别标注，提示用户去申请 ai-toolbox.use（Codex P2 十轮）
       const rawMsg = msg || '调用失败';
       const isPermError = /\b403\b|权限|forbidden/i.test(rawMsg);
       // 文档问答的流有时直接返回模型路由诊断，面向读者沿用网页问答的配置提示。
-      let friendlyMsg = rawMsg;
+      const networkFailure = /failed to fetch|networkerror|load failed|network request failed/i.test(rawMsg);
+      let friendlyMsg = networkFailure ? ASK_NETWORK_ERROR : rawMsg;
       if (isPermError) {
         friendlyMsg = 'AI 写作链路需要「百宝箱使用」权限（ai-toolbox.use）。当前账号没有这个权限，请联系管理员开通后再试。';
       } else if (/\bAppCallerCode\s*=[^,，\n]+[,，]\s*ModelType\s*=/i.test(rawMsg)) {
         friendlyMsg = '该功能的模型配置尚未就绪，重试无法解决，请联系管理员处理。';
       }
+      // 只复用没有收到回答的这一轮。不能让后台自动重试或覆盖已产出的内容。
+      const retryable = !isGeneration && !hasAnswerText && (friendlyMsg === ASK_NETWORK_ERROR || retryAfterRecovery);
       // 空回答已在原气泡显示失败原因。仅有部分回答需要保留时另行提示。
       setError(hasAnswerText ? friendlyMsg : null);
       if (submittedInput) setInput(current => current || submittedInput);
       setMessages((prev) => prev.map((m) =>
         m.id === asstMsgId
           ? { ...m, streaming: false, phase: 'error',
-              content: m.content || `（调用失败：${friendlyMsg}）` }
+              interrupted: retryable && !m.artifacts?.length && !m.tools?.length,
+              content: m.content.trim() ? m.content : networkFailure || retryable ? friendlyMsg : `（调用失败：${friendlyMsg}）` }
           : m));
       setStreamingId(null);
       sendLockRef.current = false;
@@ -1320,6 +1333,7 @@ export function ReprocessChatDrawer({
       if (isOwnedByCurrentEntry()) setMessages(prev => prev.map(m => m.id === asstMsgId ? { ...m, followUps } : m));
     };
     let reference = docContent;
+    let guide = '';
     let sources: KnowledgeSource[] = [];
     if (scope !== 'document' && !isGeneration) {
       const previous = [...messages].reverse().find(m =>
@@ -1340,7 +1354,7 @@ export function ReprocessChatDrawer({
           onError('上一轮的参考资料已变化，请用文档名重新提问。');
           return;
         }
-        reference = referenceText(found.data.items, previous?.sources);
+        ({ guide, body: reference } = referenceText(found.data.items, previous?.sources));
         sources = found.data.items.map(({ entryId, title, storeName, storeId }) => ({ entryId, title, storeName, storeId }));
         setMessages(prev => prev.map(m => m.id === asstMsgId ? { ...m, sources, matched: found.data.total } : m));
       } catch {
@@ -1350,6 +1364,10 @@ export function ReprocessChatDrawer({
         if (isOwnedByCurrentEntry()) setSearching(false);
       }
     }
+    // 只标注检索结果。保持模型收到的 JSON 和来源顺序，核对追问时由服务端逐篇取原文。
+    const sourceAt = (start: number) => ({
+      start, length: reference.length, ...(sources.length ? { searchResults: true } : {}),
+    });
     const { history, seenFollowUps } = readingHistory(messages, scope, sources);
     const preferences = isGeneration ? '' : preferenceText(
       profile && !profile.items.length ? profile : await forQuestion(controller.signal),
@@ -1370,7 +1388,8 @@ export function ReprocessChatDrawer({
         onFollowUps: !cap || cap.invokeMode === 'chat' ? onFollowUps : undefined,
         seenFollowUps: isGeneration ? undefined : seenFollowUps,
         text: userText.trim(),
-        documentContent: isGeneration ? undefined : preferences + reference,
+        documentContent: isGeneration ? undefined : preferences + guide + reference,
+        readingSource: isGeneration ? undefined : sourceAt(preferences.length + guide.length),
         // 面板选择的尺寸/模型透传给真实适配器（仅生成型、且确有选择时）
         parameters: isGeneration && Object.keys(selectedParams).length > 0 ? selectedParams : undefined,
         history: isGeneration ? undefined : (history.length > 0 ? history : undefined),
@@ -1424,10 +1443,14 @@ export function ReprocessChatDrawer({
     }
     if (kbSystemPrompt) composed += `[智能体角色设定]\n${kbSystemPrompt}\n\n`;
     composed += preferences + '[参考文档' + (scope === 'document' && docTruncated ? '（已截取前 4 万字）' : '')
-      + ']\n' + reference + '\n\n[用户指令]\n' + userText.trim();
+      + ']\n' + guide;
+    // 只核对本轮原文，避免用户偏好、技能指令或提问本身充当下一问的原文依据。
+    const readingSource = sourceAt(composed.length);
+    composed += reference + '\n\n[用户指令]\n' + userText.trim();
 
     const stop = streamDirectChat({
       message: composed,
+      readingSource,
       readingSkill: agent?.kind === 'document' && agent.skill ? { id: agent.skill.id, kind: agent.skill.kind } : undefined,
       onFollowUps,
       seenFollowUps,
@@ -2026,9 +2049,18 @@ export function ReprocessChatDrawer({
     return () => window.removeEventListener('keydown', onKey);
   }, [dispatchLayer, docked, pickerOpen, showCreateAgent]);
 
-  const threadMessages = useMemo(() => messages.map(m => ({
-    ...m, error: m.phase === 'error' ? '回答未完成' : undefined,
-  })), [messages]);
+  const last = messages.at(-1);
+  const priorQuestion = messages.at(-2);
+  const canRetry = last?.interrupted && last.scope === scope && priorQuestion?.role === 'user'
+    && active && active.kind === priorQuestion.invoker?.kind && !loadingAgents && !loadingDoc
+    && (active.kind === 'general'
+      || (active.kind === 'document' && (active.skill?.id ?? 'document') === priorQuestion.invoker.ref)
+      || (active.kind === 'kbAgent' && active.agent.key === priorQuestion.invoker.ref)
+      || (active.kind === 'toolbox' && active.item.id === priorQuestion.invoker.ref));
+  const threadMessages = useMemo(() => messages.map(m => m === last && canRetry
+    ? { ...m, content: '', error: m.content, retryable: true }
+    : { ...m, error: m.phase === 'error' ? '回答未完成' : undefined }
+  ), [messages, last, canRetry]);
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
     setElapsed(0);
@@ -2308,7 +2340,11 @@ export function ReprocessChatDrawer({
             onPick={handleSendInput}
             refusal={null}
             onLogin={() => {}}
-            onRetry={() => {}}
+            onRetry={() => {
+              if (!canRetry) return;
+              const { content, invoker } = priorQuestion;
+              void sendMessage(content, input.trim() === content ? input : content, invoker, active);
+            }}
             isBusy={isBusy}
             phaseMessage={searching ? '正在检索' + knowledgeScopes[scope] + '…' : isShortVideoMode ? '解析中…' : '正在回答…'}
             elapsedSeconds={elapsed}

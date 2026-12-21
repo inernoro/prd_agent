@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { AtSign, Check, Search, X } from 'lucide-react';
 import { AskField } from './AskField';
 import { AskViewport } from './AskViewport';
@@ -57,6 +57,10 @@ type Props = ComponentProps<typeof AskThread> & {
   allowMarket?: boolean;
 };
 
+function canFocusDraft() {
+  return window.innerWidth >= 768 && !window.matchMedia?.('(pointer: coarse)').matches;
+}
+
 /** 阅读问答的公共交互。宿主负责数据源、权限与流式传输，特殊成果物可自行渲染。 */
 export function ContextAsk({
   visible = true, cursor, draft, onDraft, placeholder, hint, beforeInput, actions, edit, inputId, inputLabel, sendLabel,
@@ -66,7 +70,45 @@ export function ContextAsk({
   const field = inputRef ?? internal;
   const [trigger, setTrigger] = useState<{ start: number; end: number } | null>(null);
   const [filter, setFilter] = useState('');
-  const tools = useRef<HTMLDivElement>(null);
+  const tools = useRef<HTMLDivElement | null>(null);
+  const source = edit?.sourceKey;
+  const position = useRef<{
+    source?: string;
+    text: string;
+    start: number;
+    end: number;
+    direction: HTMLTextAreaElement['selectionDirection'];
+    top: number;
+    bottom?: number;
+  }>();
+  const beginEdit = () => {
+    setTrigger(null);
+    const el = field.current;
+    if (!el?.value) return;
+    // 光标位于可见的末行时按距底部的距离还原。退出时如果可用宽度变窄，同一句可能多折一行。
+    const remaining = el.scrollHeight - el.clientHeight - el.scrollTop;
+    const atEnd = el.clientHeight > 0 && el.selectionStart === el.value.length
+      && remaining <= parseFloat(getComputedStyle(el).lineHeight);
+    position.current = {
+      source, text: el.value, start: el.selectionStart, end: el.selectionEnd,
+      direction: el.selectionDirection, top: el.scrollTop,
+      bottom: atEnd ? Math.max(0, remaining) : undefined,
+    };
+  };
+  // 微替换会卸载提问框。等它重新挂载且子输入框完成布局，再恢复同一份草稿的位置。
+  const attachInput = useCallback((node: HTMLDivElement | null) => {
+    tools.current = node;
+    if (!node) return;
+    const saved = position.current;
+    position.current = undefined;
+    const el = field.current;
+    if (!saved || !visible || !el || el.disabled || saved.source !== source || saved.text !== el.value) return;
+    el.setSelectionRange(saved.start, saved.end, saved.direction);
+    if (canFocusDraft() && document.activeElement === document.body) el.focus({ preventScroll: true });
+    el.scrollTop = saved.bottom === undefined
+      ? saved.top
+      : Math.max(0, el.scrollHeight - el.clientHeight - saved.bottom);
+  }, [field, source, visible]);
   const disabled = blocked || disableSend || thread.isBusy || !draft.trim();
   const dismissed = useRef<string>();
   const canEdit = !!edit;
@@ -76,7 +118,7 @@ export function ContextAsk({
     const opener = document.activeElement;
     const panel = el.closest('[data-drawer], [role="dialog"]');
     if (cursor) el.setSelectionRange(cursor.start, cursor.end);
-    if (window.innerWidth < 768 || window.matchMedia?.('(pointer: coarse)').matches) return;
+    if (!canFocusDraft()) return;
     el.focus({ preventScroll: true });
     return () => {
       if (opener instanceof HTMLElement && opener.isConnected && panel?.contains(document.activeElement)) {
@@ -117,7 +159,7 @@ export function ContextAsk({
   };
 
   const input = (toggle?: ReactNode, notice?: ReactNode) => (
-    <div ref={tools} className="context-ask-input" onSelect={e => {
+    <div ref={attachInput} className="context-ask-input" data-cds-dock="" onSelect={e => {
       const el = field.current;
       if (cursor && el && e.target === el) { cursor.start = el.selectionStart; cursor.end = el.selectionEnd; }
     }} onKeyDown={e => {
@@ -164,7 +206,7 @@ export function ContextAsk({
     {editor ?? input(toggle, notice)}
   </>;
   return <AskViewport visible={visible}>{edit ? <MicroReplace key={edit.sourceKey} {...edit} disabled={edit.disabled || thread.isBusy}
-    skill={skill} onBegin={() => setTrigger(null)}>{conversation}</MicroReplace> : conversation()}</AskViewport>;
+    skill={skill} onBegin={beginEdit}>{conversation}</MicroReplace> : conversation()}</AskViewport>;
 }
 
 function SkillMenu({ local, query, search, selected, onSelect, close, autoFocus, allowMarket }: {
@@ -223,7 +265,7 @@ function SkillMenu({ local, query, search, selected, onSelect, close, autoFocus,
   const items = market ? remote : [...mine, ...remote];
   const counts = new Map<string, number>();
   for (const t of items) counts.set(t.label.trim(), (counts.get(t.label.trim()) ?? 0) + 1);
-  return <section className="context-skills surface-popover" aria-label="引用问答技能">
+  return <section className="context-skills surface-popover" data-cds-dock="" aria-label="引用问答技能">
     <div className="context-ask-tools">
       <button type="button" aria-pressed={!market} onClick={() => setMarket(false)}>我的技能</button>
       {allowMarket && <button type="button" aria-pressed={market} onClick={() => setMarket(true)}>海鲜市场</button>}

@@ -506,6 +506,13 @@ describe('主题系统契约', () => {
     expect(base).toContain('.text-token-muted-faint { color: var(--text-muted); }');
   });
 
+  it('首页作品卡样式随入口加载，避免单独预加载失败导致整页刷新', () => {
+    const base = fs.readFileSync(path.resolve(TEST_DIR, '../../styles/globals.css'), 'utf8');
+    const gallery = fs.readFileSync(path.resolve(TEST_DIR, '../../components/showcase/ShowcaseGallery.tsx'), 'utf8');
+    expect(base).toMatch(/@import\s+['"]\.\.\/components\/showcase\/showcase\.css['"]/);
+    expect(gallery).not.toMatch(/import\s+['"].*showcase\.css['"]/);
+  });
+
   it('首页工位：密度优先、靠面分区、在办工作诚实', () => {
     const launcher = fs.readFileSync(AGENT_LAUNCHER_PATH, 'utf8');
     const styles = fs.readFileSync(HOME_LAUNCHER_STYLES_PATH, 'utf8');

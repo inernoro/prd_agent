@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve, relative, sep } from 'node:path';
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 
 /** 纸张皮肤（.design/map-admin/rules.md R-11、R-29、R-30）。 */
@@ -50,6 +51,34 @@ describe('纸张皮肤', () => {
     expect(html).toContain('background-color: var(--app-backdrop, #0a0a0c)');
     expect(css).toContain('--app-backdrop: var(--bg-base)');
     expect(css).toContain('--app-backdrop: var(--bg-paper)');
+  });
+
+  it('首屏在样式表前读取已有偏好，背景不再单独盖一层黑色', () => {
+    const html = readFileSync(resolve(SRC, '../index.html'), 'utf8');
+    const script = html.match(/<script id="boot-appearance">([\s\S]*?)<\/script>/)?.[1];
+    expect(script).toBeTruthy();
+    expect(html.indexOf(script!)).toBeLessThan(html.indexOf('rel="stylesheet"'));
+    expect(html).toMatch(/#root:empty::before\s*\{[^}]*background: inherit/);
+    const saved = (mode: string) => JSON.stringify({ state: { mode }, version: 0 });
+    function boot(value: string | null, systemDark = false, pathname = '/login') {
+      const dataset: { theme?: string } = {};
+      runInNewContext(script!, {
+        document: { documentElement: { dataset } },
+        location: { pathname },
+        localStorage: { getItem: (key: string) => {
+          if (value === null) throw new Error('存储不可用');
+          return key === 'map-mobile-theme-v2' ? value : null;
+        } },
+        window: { matchMedia: (query: string) => ({ matches: query === '(prefers-color-scheme: dark)' && systemDark }) },
+      });
+      return dataset.theme;
+    }
+    expect(boot(saved('light'), true)).toBe('light');
+    expect(boot(saved('dark'))).toBeUndefined();
+    expect(boot(saved('system'))).toBe('light');
+    expect(boot(saved('system'), true)).toBeUndefined();
+    for (const pref of [null, '', '{', saved('other')]) expect(boot(pref)).toBeUndefined();
+    for (const path of ['/home', '/daily-post', '/daily-post/123']) expect(boot(saved('light'), false, path)).toBeUndefined();
   });
 
   it('桌面浅色复用 9% 原纹，手机和平板保留浅纹，暗色保留原有衰减', () => {

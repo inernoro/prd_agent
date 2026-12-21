@@ -203,3 +203,23 @@ it('技能跟随重试，切换站点清空会话及上一站点的追问', asyn
     expect(hook!.messages).toEqual([]);
   } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
+
+it.each([true, false])('网页问答断网后直接发送原问题，只在相同技能时复用空回答 %s', async same => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const fetcher = vi.fn().mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    .mockResolvedValueOnce(new Response('event: done\ndata: {"text":"答案"}\n\n'));
+  vi.stubGlobal('fetch', fetcher);
+  let hook: ReturnType<typeof useAskStream>;
+  function Harness() { hook = useAskStream({ mode: 'site', siteId: 'page' }); return null; }
+  const root = createRoot(document.createElement('div'));
+  const skill = { kind: 'market' as const, id: 'review', label: '评审' };
+  try {
+    act(() => root.render(<Harness />));
+    await act(async () => { await hook.ask('怎么查？', undefined, skill); });
+    expect(hook!.messages.at(-1)?.error).toContain('网络连接失败');
+    await act(async () => { await hook.ask('怎么查？', undefined, same ? skill : undefined); });
+    expect(hook!.messages).toHaveLength(same ? 2 : 4);
+    expect(hook!.messages.at(-1)?.content).toBe('答案');
+    expect(JSON.parse(fetcher.mock.calls[1][1].body).history).toEqual([]);
+  } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
+});

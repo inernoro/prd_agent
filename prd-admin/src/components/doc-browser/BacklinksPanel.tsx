@@ -12,6 +12,7 @@
 import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, Link2, Sparkles } from 'lucide-react';
 import { getDocumentLinks, type BacklinkCard, type ForwardLinkCard } from '@/services/real/mentions';
+import './backlinksPanel.css';
 
 interface Props {
   entryId: string;
@@ -142,18 +143,7 @@ export function BacklinksPanel({ entryId, onLoaded, onJumpToEntry }: Props) {
   const total = backlinks.length + forwardLinks.length;
   if (total === 0) {
     return (
-      <div
-        style={{
-          marginTop: 48,
-          paddingTop: 24,
-          borderTop: '2px solid var(--border-faint)',
-          color: 'var(--text-muted)',
-          fontSize: 13,
-          display: 'flex',
-          alignItems: 'flex-start',
-          gap: 8,
-        }}
-      >
+      <div className="doc-backlinks-hint">
         <Link2 size={14} style={{ flexShrink: 0, marginTop: 3 }} />
         {/*
           这句话必须整段包在一个普通块里，不能直接摊在 flex 容器下。
@@ -164,9 +154,9 @@ export function BacklinksPanel({ entryId, onLoaded, onJumpToEntry }: Props) {
           nowrap 是第二道闸：无论外面怎么排版，这个 chip 都不许从中间断开。
         */}
         <span style={{ lineHeight: 1.7 }}>
-          还没有文档引用这篇，也没有指向其他文档的链接。在正文里输入{' '}
+          还没有关联文档。在正文输入{' '}
           <code style={{ background: 'var(--bg-nested)', border: '1px solid transparent', color: 'var(--text-secondary)', padding: '1px 6px', borderRadius: 3, whiteSpace: 'nowrap' }}>[[标题]]</code>{' '}
-          试试。
+          即可添加链接。
         </span>
       </div>
     );

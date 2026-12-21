@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useDeferNotificationToasts } from '../notifications/toastDeferral';
 
-// 预览工具可能在问答打开后才挂载。只读实际占用，避免改动用户拖动的位置或影响普通站点。
+// 没有浮标停靠能力时，按实际覆盖位置预留空间。
 export function previewGutter(rect: DOMRect, badge?: DOMRect, viewportWidth?: number) {
   if (!badge?.width || !badge.height || !rect.width || !rect.height) return {};
   // 手机抽屉平移入场时宽度不变，ResizeObserver 不会在落位时再触发。
@@ -17,12 +18,58 @@ export function previewGutter(rect: DOMRect, badge?: DOMRect, viewportWidth?: nu
   return bottom < area.height / 2 ? { bottom } : {};
 }
 
+// 旧版预览条遇到菜单会自行跳到屏底，连被抽屉盖住的菜单也会参与。
+// 按整行预留一个空位，展开过程中不随宽度来回移动。
+function legacyDockBottom(bottom: number, height: number) {
+  const menus = Array.from(document.querySelectorAll('[role="menu"],[aria-haspopup="menu"],button[type="submit"],input[type="submit"]'))
+    .map(node => node.getBoundingClientRect())
+    .filter(r => r.width && r.height && r.left < window.innerWidth && r.right > 0 && r.top < bottom + 6)
+    .sort((a, b) => b.top - a.top);
+  for (const r of menus) {
+    if (r.top >= height + 16 && bottom - height < r.bottom + 6 && bottom > r.top - 6) {
+      bottom = Math.floor(r.top - 8);
+    }
+  }
+  return bottom;
+}
+
 function observePreview(area: HTMLDivElement) {
   if (typeof ResizeObserver === 'undefined') return;
   // undefined 表示本次刚打开。即使悬浮标在面板隐藏时已移除，也先清除上一次的留白。
   let badge: HTMLElement | null | undefined;
+  const controls = new Set<HTMLElement>();
+  // 旧版 CDS 不识别输入区。手机上状态条会由圆钮展开为整行，不能让输入框跟着改宽、换行或上移。
+  // 仅临时平移旧版浮标。锚点、拖动、导航边距和视口修正仍由浮标管理，新版自行停靠时立即交还。
+  let shift = 0;
+  const translation = (dy: number) => dy ? `translateY(${dy}px)` : '';
+  const move = (dy: number) => {
+    if (!badge) return;
+    if (badge.style.transform === translation(shift) && dy !== shift) badge.style.transform = translation(dy);
+    shift = badge.style.transform === translation(dy) ? dy : 0;
+  };
   const fit = () => {
-    const inset = previewGutter(area.getBoundingClientRect(), badge?.getBoundingClientRect(), document.documentElement.clientWidth);
+    const rect = badge?.getBoundingClientRect();
+    const docked = badge?.hasAttribute('data-cds-docked');
+    let dy = 0;
+    let canDock = false;
+    if (!docked && rect?.height && badge && badge.dataset.v !== 'top' && window.innerWidth <= 640
+        && getComputedStyle(badge).position === 'fixed') {
+      // 只读布局锚点。屏幕坐标同时含有本组件的 transform 和旧浮标自己的 translate，
+      // 把任一临时位移算进下一次避让，两个 MutationObserver 可能在同一帧内无限互推。
+      if (badge.style.transform !== translation(shift)) shift = 0;
+      const bottom = badge.offsetTop + badge.offsetHeight;
+      let limit = bottom;
+      for (const control of controls) {
+        const box = control.getBoundingClientRect();
+        if (!box.width || !box.height || box.top <= 0) continue;
+        canDock = badge.style.transform === translation(shift);
+        limit = Math.min(limit, Math.floor(box.top - 8));
+      }
+      if (canDock && limit < bottom) dy = legacyDockBottom(limit, rect.height) - bottom;
+    }
+    move(dy);
+    const gap = (docked || canDock) && rect?.height ? Math.ceil(rect.height + 16) : 0;
+    const inset = previewGutter(area.getBoundingClientRect(), gap ? undefined : rect, document.documentElement.clientWidth);
     const set = (side: string, value?: number) => {
       const prop = '--ask-preview-' + side;
       if (value) area.style.setProperty(prop, value + 'px');
@@ -31,23 +78,45 @@ function observePreview(area: HTMLDivElement) {
     set('left', inset.left);
     set('right', inset.right);
     set('bottom', inset.bottom);
+    set('gap', gap);
   };
   const size = new ResizeObserver(fit);
   const position = new MutationObserver(fit);
+  const watchControls = () => {
+    // 只跟踪输入区和技能菜单的挂载，流式回答的逐字更新无需重测浮标。
+    editor.disconnect();
+    editor.observe(area, { childList: true });
+    const next = new Set(area.querySelectorAll<HTMLElement>('[data-cds-dock]'));
+    for (const node of controls) {
+      if (!next.has(node)) { size.unobserve(node); controls.delete(node); }
+    }
+    for (const node of next) {
+      if (node.parentElement === area) editor.observe(node, { childList: true });
+      if (!controls.has(node)) { size.observe(node); controls.add(node); }
+    }
+    fit();
+  };
+  const editor = new MutationObserver(watchControls);
   // 窄于视口的侧栏也可能由屏外移入，等它进入视口时再核对一次。
   const visibility = typeof IntersectionObserver === 'undefined' ? null
     : new IntersectionObserver(fit, { threshold: [0, 0.999, 1] });
   const bind = () => {
     const next = document.getElementById('cds-v13-widget')?.shadowRoot?.querySelector<HTMLElement>('.cds') ?? null;
     if (next === badge) return;
+    move(0);
     if (badge) size.unobserve(badge);
+    editor.disconnect();
+    for (const node of controls) size.unobserve(node);
+    controls.clear();
     position.disconnect();
     visibility?.disconnect();
     badge = next;
     if (badge) {
       visibility?.observe(area);
       size.observe(badge);
-      position.observe(badge, { attributes: true, attributeFilter: ['style', 'class'] });
+      position.observe(badge, { attributes: true, attributeFilter: ['style', 'class', 'data-v', 'data-cds-docked'] });
+      watchControls();
+      return;
     }
     fit();
   };
@@ -58,6 +127,8 @@ function observePreview(area: HTMLDivElement) {
   window.addEventListener('resize', fit);
   area.addEventListener('transitionend', fit);
   return () => {
+    move(0);
+    editor.disconnect();
     size.disconnect();
     position.disconnect();
     visibility?.disconnect();
@@ -69,6 +140,7 @@ function observePreview(area: HTMLDivElement) {
 
 /** 键盘有时只缩小 visual viewport，有时浏览器已经把整个页面缩小或平移。只补实际被挡住的部分。 */
 export function AskViewport({ children, visible = true }: { children: ReactNode; visible?: boolean }) {
+  useDeferNotificationToasts(visible);
   const area = useRef<HTMLDivElement>(null);
   // 网页选区或切回正文时复用隐藏的会话。再次显示时同步测量，避免首帧沿用隐藏时的零尺寸。
   useLayoutEffect(() => visible && area.current ? observePreview(area.current) : undefined, [visible]);

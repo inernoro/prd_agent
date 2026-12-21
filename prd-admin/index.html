@@ -4,6 +4,39 @@
     <meta charset="UTF-8" />
     <meta name="theme-color" content="#0a0a0c" />
     <meta name="color-scheme" content="dark" />
+    <script id="boot-appearance">
+      // 首次绘制早于应用脚本，仅读取 mobileThemeStore 已保存的偏好。
+      // 后续切换仍由应用处理。品牌页和自管纸面页自行决定外观。
+      try {
+        if (!/^\/(home|daily-post)(\/|$)/.test(location.pathname)) {
+          const mode = JSON.parse(localStorage.getItem('map-mobile-theme-v2') || 'null')?.state?.mode;
+          if (mode === 'light' || (mode === 'system' && !window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+            document.documentElement.dataset.theme = 'light';
+          }
+        }
+      } catch { /* 存储不可用、旧数据无法读取时保留深色默认。 */ }
+    </script>
+    <style>
+      /* 仅用于主样式就绪前。加载后由 tokens.css 的实际页面底色接管。 */
+      :where(html[data-theme="light"]) {
+        --app-backdrop: #f1f0ec;
+      }
+      html, body, #root {
+        background-color: var(--app-backdrop, #0a0a0c) !important;
+        margin: 0;
+        padding: 0;
+        height: 100%;
+      }
+      /* 隐藏初始内容直到 React 渲染完成 */
+      #root:empty::before {
+        content: '';
+        display: block;
+        position: fixed;
+        inset: 0;
+        background: inherit;
+        z-index: 99999;
+      }
+    </style>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="alternate icon" type="image/png" href="/favicon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -18,24 +51,6 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,500;8..60,600&family=VT323&display=swap"
     />
     <title>MAP Admin</title>
-    <style>
-      /* 主题就绪前防止闪白，浅色就绪后根画布跟随当前页面。 */
-      html, body, #root {
-        background-color: var(--app-backdrop, #0a0a0c) !important;
-        margin: 0;
-        padding: 0;
-        height: 100%;
-      }
-      /* 隐藏初始内容直到 React 渲染完成 */
-      #root:empty::before {
-        content: '';
-        display: block;
-        position: fixed;
-        inset: 0;
-        background: #0a0a0c;
-        z-index: 99999;
-      }
-    </style>
   </head>
   <body style="background:#0a0a0c;margin:0">
     <div id="root"></div>

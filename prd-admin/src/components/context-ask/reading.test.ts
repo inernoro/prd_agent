@@ -45,6 +45,58 @@ describe('连续追问', () => {
       '暂停发放后怎么验证止损？', '什么情况下要先修报表？', '怎么确认账本可以恢复？',
     ]);
   });
+  it('结论、引用和条件不能单独撑起套话，具体对象仍可沿原文追问', () => {
+    const question = { ...first, content: '为什么红包的优先级那么高？' };
+    const reply = { ...answer, content: '结论和依据：根据原文，红包仍在扣款。引用原文中的关键点是先暂停投放，再核对恢复条件和例外。', followUps: [
+      '请总结本页最重要的结论，并给出原文依据。',
+      '请展开解释刚才回答中的关键点，并引用相关原文。',
+      '本页有哪些限制条件、例外或尚未说明的地方？',
+      '本文的主要结论是什么？',
+      '根据原文，为什么红包优先级这么高？',
+      '根据原文，机票退款有什么限制条件？',
+      '根据原文，恢复投放需满足哪些条件？',
+      '如果红包出现重复扣款，原文建议谁负责核对？',
+    ] };
+    const messages = [question, reply];
+    expect(contextualQuestions(reply, messages)).toEqual(reply.followUps.slice(6));
+    expect(shownFollowUps(messages)).toEqual(reply.followUps.slice(6));
+  });
+  it('只在资料缺口里顺带提到旧话题，不能据此跳回此前未点击的操作', () => {
+    const q = { ...first, content: '什么情况下需要重新评估报表问题的优先级？' };
+    const reply = { ...answer, content: [
+      '报表变成唯一账本时，要立即停止相关写入。',
+      '原有的备份与可恢复性保障不再成立，需要重新评估优先级。',
+      '文档未明确说明重新评估后，报表问题的优先级是否一定高于红包问题。',
+    ].join('\n'), followUps: [
+      '恢复5%的红包投放后，需要观察多久？发现异常怎么办？',
+      '红包问题需要谁来处理？',
+      '如何验证账本备份？',
+      '如何检查报表的可恢复性？',
+    ] };
+    expect(contextualQuestions(reply, [q, reply])).toEqual(reply.followUps.slice(2));
+    expect(shownFollowUps([q, reply])).toEqual(reply.followUps.slice(2));
+  });
+  it('保留实际讲到的对象和动作，标点或资料缺口不能拼出另一个主题', () => {
+    const reply = { ...answer, content: '项目延期。资料没有提到机票退款方式。列车会恢复运行。明天提交报表，格外注意复核。', followUps: [
+      '退款多久到账？', '表格在哪里下载？', '恢复后有哪些班次？', '列车在哪里换乘？',
+    ] };
+    expect(contextualQuestions(reply, [first, reply])).toEqual([
+      '恢复后有哪些班次？', '列车在哪里换乘？',
+    ]);
+  });
+  it('上一轮问复评条件，这轮仍可把演练未通过作为新的判断条件', () => {
+    const before = { ...first, content: '如果红包资金可以全部追回，应该如何重新判断优先级？' };
+    const prior = { ...answer, content: '应看数据能否重建，并附最近一次重建演练结果。', followUps: [
+      '重建演练需要满足哪些条件才能算成功？',
+    ] };
+    const question = { ...first, id: '3', content: '如果发出去的钱可以马上全部追回，还能照原来的顺序处理吗？' };
+    const next = { ...answer, id: '4', content: '如果资金可以马上全部追回，需要重新评估数据是否可重建，并附最近一次重建演练结果。', followUps: [
+      '如果资金可以全部追回，但报表重建演练未通过，还能认定数据可重建吗？',
+      '最近一次重建演练结果交给谁保管？',
+      '重建演练需要满足哪些条件才能算成功？',
+    ] };
+    expect(contextualQuestions(next, [before, prior, question, next])).toEqual([next.followUps[0]]);
+  });
   it('上一轮已展示但没点击的追问不改写重推，没展示过的仍可用', () => {
     const firstAnswer = { ...answer, content: '上午只开放半天，下午仍可到市集。', followUps: [
       '下午几点收摊？', '市集有几家店？', '需要预约吗？', '上午几点开门？', '市集能带宠物吗？',
@@ -57,6 +109,90 @@ describe('连续追问', () => {
     expect(contextualQuestions(next, [first, { ...firstAnswer, error: '失败' }, next])).toContain('周六下午几点收摊？');
     expect(contextualQuestions({ ...next, streaming: true }, messages)).toEqual([]);
   });
+  it('不能把恢复时间和处理顺序拼成恢复投放的前提，但允许对损失扩散提出新做法', () => {
+    const current = { ...first, id: '3', content: '如果发出去的钱可以马上全部追回，还能照原来的顺序处理吗？' };
+    const relevant = ['如果红包损失仍在持续扩散，应采取哪些具体措施控制损失？', '重建演练只有余额对上，足以证明报表能恢复吗？'];
+    const reply = { ...answer, id: '4', content: '需要对照重建演练、影响范围和恢复时间重新判断。损失持续扩散时也要复评，不能直接决定先处理红包还是报表。', followUps: [
+      '如果恢复投放后余额仍有差额，应如何核对和处理？',
+      relevant[0],
+      '报表重建演练的记录由谁保管？',
+      '重建演练记录由谁保管，需要保留多久？',
+      '恢复红包投放后，如果余额仍有差额，应该如何处理？',
+      '报表副本的重建演练在什么时间、什么环境下进行？',
+      relevant[1],
+    ] };
+    const messages = [{ ...first, content: '什么时候恢复投放？' }, answer, current, reply];
+    expect(contextualQuestions(reply, messages)).toEqual(relevant);
+    expect(shownFollowUps(messages)).toEqual(relevant);
+  });
+
+  it('沿用本轮假设也不能跳到尚未发生的后续步骤，保留仍会改变当前决定的一问', () => {
+    const current = { ...first, content: '如果红包资金可以全部追回，应该如何重新判断优先级？' };
+    const reply = { ...answer, content: '资金可以全部追回时，对照数据是否可重建、影响范围和恢复时间重新判断。损失仍在持续扩散时需要立即复评。', followUps: [
+      '如果资金可以全部追回，但恢复投放后余额仍有差额，应该怎么处理？',
+      '资金可以全部追回的情况下，恢复投放以后还要核对哪些数据？',
+      '如果资金可以全部追回，还需要暂停受影响的投放吗？',
+    ] };
+    expect(contextualQuestions(reply, [current, reply])).toEqual(reply.followUps.slice(2));
+    expect(shownFollowUps([current, reply])).toEqual(reply.followUps.slice(2));
+  });
+
+  it('判断顺序时可以询问已经提到的阶段，或用新条件检验判断本身', () => {
+    const current = { ...first, content: '退款和补发应该先处理哪一项？' };
+    const reply = { ...answer, content: '先核实能否退款。提交申请不等于退款成功，还要核实是否已经补发。', followUps: [
+      '退款时，提交申请之后还需要提供凭证吗？',
+      '如果退款未到账，提交复核后应该先处理哪一项？',
+    ] };
+    expect(contextualQuestions(reply, [current, reply])).toEqual(reply.followUps);
+  });
+
+  it('检查完整前提而非只检索第一句，也不能跨过标点把分开的词当成同一步', () => {
+    const current = { ...first, content: '如何选择直达车和环线？' };
+    const reply = { ...answer, content: '直达车会恢复。运行时间与环线不同，需要比较步行距离。', followUps: [
+      '直达车更快，但恢复运行后如何报销？',
+      '直达车恢复运行之后，遗失物品去哪里领？',
+      '直达车和环线，哪趟步行距离更短？',
+    ] };
+    expect(contextualQuestions(reply, [current, reply])).toEqual(reply.followUps.slice(2));
+  });
+
+  it('读者确实在问记录管理时，保留有关保管和期限的建议', () => {
+    const question = { ...first, content: '重建演练后如何管理记录？' };
+    const reply = { ...answer, content: '重建演练必须记录核对结果。', followUps: [
+      '重建演练记录由谁保管，需要保留多久？',
+    ] };
+    expect(contextualQuestions(reply, [question, reply])).toEqual(reply.followUps);
+  });
+
+  it('选择乘车方案时，末班时间本身就是判断条件，不能把这类问题当作会务细节', () => {
+    const question = { ...first, content: '带着折叠车，直达和环线应该怎么选？' };
+    const reply = { ...answer, content: '直达车和环线都可以带装袋的折叠车，晚些出发要留意末班。', followUps: [
+      '直达车和环线分别什么时间停止检票？',
+      '折叠车没有装袋，还能坐环线吗？',
+    ] };
+    expect(contextualQuestions(reply, [question, reply])).toEqual(reply.followUps);
+  });
+
+  it('长假设不能只碰上一个普通动词，保留本轮明确的短主题、相邻新角度和独立术语', () => {
+    const question = { ...first, content: '航班遇到大雾怎么办？' };
+    const reply = { ...answer, content: '航班已暂停，天气好转后恢复运行。可申请改签，另有 VIP 服务。', followUps: [
+      '若恢复供电后机器仍然异常，该怎么申请维修？',
+      '恢复供电后机器仍有异常，应该怎么申请维修？',
+      '如果航班再次取消，如何退票？',
+      '如果VIP名额用完了，怎样排队？',
+      '怎么联系改签柜台？',
+    ] };
+    expect(contextualQuestions(reply, [question, reply])).toEqual(reply.followUps.slice(2));
+  });
+
+  it('恢复投放是本轮内容时，允许追问投放中从未提过的新风险', () => {
+    const question = { ...first, content: '暂停后什么时候能恢复投放？' };
+    const reply = { ...answer, content: '财务确认余额一致后，恢复投放。', followUps: [
+      '恢复投放后发现余额仍有差额，应该怎么处理？',
+    ] };
+    expect(contextualQuestions(reply, [question, reply])).toEqual(reply.followUps);
+  });
+
   it('相同的恢复条件换个问法不再推荐，其他阈值和恢复后的处置仍可追问', () => {
     const firstReply = { ...answer, content: '红包投放可以先恢复到 5%。',
       followUps: ['红包投放满足什么条件后可以恢复到5%？'] };

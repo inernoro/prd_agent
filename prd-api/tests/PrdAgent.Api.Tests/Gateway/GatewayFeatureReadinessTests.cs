@@ -2,11 +2,13 @@ using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Mvc;
 using Moq;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using PrdAgent.Api.Controllers.Api;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Database;
@@ -47,7 +49,8 @@ public sealed class GatewayFeatureReadinessTests
             ["LlmGateway:InternalTenantId"] = Tenant,
             ["ApiKeyCrypto:Secret"] = "isolated-feature-readiness-test-secret",
         }).Build();
-        var resolver = new ModelResolver(new MongoDbContext(connection, mapName), config,
+        var map = new MongoDbContext(connection, mapName);
+        var resolver = new ModelResolver(map, config,
             NullLogger<ModelResolver>.Instance, gateway);
         var image = fault == "capability";
         var caller = image ? "visual-agent.image.text2img::generation" : Polish;
@@ -118,6 +121,28 @@ public sealed class GatewayFeatureReadinessTests
             await Save("llmgw_logical_models", logical);
             await Save("llmgw_model_offerings", offering);
             await AssertSame(false);
+
+            if (fault == "unavailable-offering")
+            {
+                // 冷却结束后，诊断能看见可恢复的线路，但不能抢走用户的第一问。
+                offering.LastFailedAt = DateTime.UtcNow.AddHours(-2);
+                await Save("llmgw_model_offerings", offering);
+                var debug = new ResolverDebugController(map, resolver, NullLogger<ResolverDebugController>.Instance);
+                var before = await RoutingDocuments();
+                foreach (var code in new[] { "prd-agent-web.web-hosting.ask::chat", caller })
+                {
+                    var response = await debug.Test(new ResolverDebugController.ResolverTestRequest
+                    {
+                        AppCallerCode = code, ModelType = type,
+                    }, CancellationToken.None);
+                    var result = Assert.IsType<OkObjectResult>(response);
+                    var output = JsonSerializer.SerializeToElement(result.Value).GetProperty("liveResolverOutput");
+                    Assert.True(output.GetProperty("success").GetBoolean());
+                    (await RoutingDocuments()).ShouldBe(before, "诊断不占用半开租约");
+                }
+                (await resolver.ResolveAsync(caller, type)).Success.ShouldBeTrue();
+                (await resolver.ResolveAsync(caller, type)).Success.ShouldBeFalse("仅实际调用能认领恢复机会");
+            }
             if (fault == "authorization")
             {
                 (await resolver.ResolveMetadataAsync(Stream, type)).Success.ShouldBeFalse();

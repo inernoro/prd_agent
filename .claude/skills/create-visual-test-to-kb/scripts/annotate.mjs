@@ -19,6 +19,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { normalizeMarks } from './design-acceptance.mjs';
 import { loadPlaywright } from './playwright-runtime.mjs';
+import { loadConfig, login } from './harness.mjs';
 const require = createRequire(import.meta.url);
 const { chromium, devices } = loadPlaywright();
 
@@ -51,12 +52,7 @@ const page = await (await browser.newContext(ctxOpt)).newPage();
 try {
   const origin = new URL(url).origin;
   if (doLogin) {
-    await page.goto(origin + '/login', { waitUntil: 'domcontentloaded', timeout: 45000 });
-    await page.waitForSelector('input[type=text]', { timeout: 20000 });
-    await page.fill('input[type=text]', process.env.MAP_AI_USER || '');
-    await page.fill('input[type=password]', process.env.MAP_ACCEPT_PASS || '');
-    await page.click('button:has-text("进入控制台")');
-    await page.waitForTimeout(3500);
+    await login(page, origin, loadConfig(new URL('../acceptance.config.json', import.meta.url)));
   }
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
   await page.waitForTimeout(waitMs);

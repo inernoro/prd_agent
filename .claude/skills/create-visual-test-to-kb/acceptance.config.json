@@ -9,7 +9,7 @@
       "loginPath": "/login",
       "userSelector": "input[type=text]",
       "passSelector": "input[type=password]",
-      "submitSelector": "button:has-text(\"进入控制台\")",
+      "submitSelector": "button:has-text(\"开始身份确认\"):visible, button:has-text(\"进入控制台\"):visible",
       "userEnv": "MAP_AI_USER",
       "passEnv": "MAP_ACCEPT_PASS",
       "loggedInWhen": "leave-login-path"

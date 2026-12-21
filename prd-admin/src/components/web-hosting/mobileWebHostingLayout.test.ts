@@ -13,6 +13,7 @@ const cardSource = readFileSync(path.resolve(__dirname, 'SiteCard.tsx'), 'utf8')
 const cardActionsSource = readFileSync(path.resolve(__dirname, 'SiteCardActions.tsx'), 'utf8');
 const appShellSource = readFileSync(path.resolve(__dirname, '../../layouts/AppShell.tsx'), 'utf8');
 const changelogBellSource = readFileSync(path.resolve(__dirname, '../changelog/ChangelogBell.tsx'), 'utf8');
+const readerSource = readFileSync(new URL('../doc-browser/DocBrowser.tsx', import.meta.url), 'utf8');
 const dialogSource = readFileSync(path.resolve(__dirname, '../ui/Dialog.tsx'), 'utf8');
 
 describe('mobile web hosting layout', () => {
@@ -95,6 +96,23 @@ describe('mobile web hosting layout', () => {
     expect(previewSource).not.toContain('sm:w-[440px]');
     expect(previewSource).toContain("background: 'var(--ask-edit-background, var(--dialog-surface))'");
     expect(previewSource).not.toContain("background: 'var(--panel-solid, var(--bg-elevated))'");
+  });
+
+  it('keeps both mobile readers on one header line with the same visible ask action', () => {
+    const askButton = readFileSync(new URL('./ask/AskHeaderButton.tsx', import.meta.url), 'utf8');
+    const header = readerSource.split('className="mobile-reader-bar')[1]?.split('</header>')[0];
+    expect(header).toContain('min-w-0 flex-1 truncate ');
+    expect(header).toContain('{askAction}');
+    expect(readerSource).toContain('reader-ask inline-grid h-11 min-w-11');
+    expect(readerSource).toContain('<span>提问</span>');
+    expect(askButton).toContain("aria-label={on ? '提问'");
+  });
+
+  it('reserves room below both articles only in mobile previews with a CDS control', () => {
+    const globals = readFileSync(new URL('../../styles/globals.css', import.meta.url), 'utf8');
+    expect(readerSource).toContain('mobile-reading-content');
+    expect(globals).toMatch(/body:has\(> #cds-v13-widget\) \.mobile-reading-content,\s*body:has\(> #cds-v13-widget\) \.review-workbench\[data-review-layout="mobile"\] \.review-document-stage\s*\{[^}]*margin-block-end: calc\(58px \+ env\(safe-area-inset-bottom/);
+    expect(globals).toMatch(/:has\(\.review-workbench\[role="dialog"\]\[data-review-layout="mobile"\]\) \.mobile-dock \{[^}]*visibility: hidden/);
   });
 
   it('only shows the article behind an empty mobile edit thread, keeping the composer opaque', () => {

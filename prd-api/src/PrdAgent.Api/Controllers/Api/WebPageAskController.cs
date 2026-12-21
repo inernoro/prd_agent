@@ -766,7 +766,7 @@ public class WebPageAskController : ControllerBase
                     truncated = snapshot.Truncated,
                     // 流结束时以服务端核对编号并附原文后的版本替换临时文本。
                     text = finalText,
-                    followUps = followUps.Questions(),
+                    followUps = followUps.Questions(snapshot.Text),
                     // 消息落库失败时仍返回答案，但不签发无法保存的评分控件。
                     messageId = savedAnswer?.Id,
                     ratingToken = savedAnswer == null ? null : ratingToken,

@@ -230,6 +230,7 @@ import { listInlineComments, createInlineComment, deleteInlineComment } from '@/
 import { listTranscribeStyles } from '@/services/real/documentStore';
 import { toast } from '@/lib/toast';
 import { DocToc } from './DocToc';
+import { useDocRightPanel } from './useDocRightPanel';
 import { DocEmptyState } from './DocEmptyState';
 import { InlineCommentOverlay } from './InlineCommentOverlay';
 import { InlineCommentMargin } from './InlineCommentMargin';
@@ -516,6 +517,8 @@ export type DocBrowserProps = {
    * 在 900px 高的屏上要到 63% 处才出现。移动端不受影响（那边已有沉浸单行顶栏）。
    */
   unifiedHeader?: {
+    /** 问答面板与正文并排显示时，按实际可用宽度让出章节栏。 */
+    besideAsk?: boolean;
     /** 标题右侧的安静元信息（来源、索引状态…），宽度不够时先让它们收缩 */
     meta?: React.ReactNode;
     /** 行尾动作（分享、智能生成…）；没有选中文档时这一行仍在，只剩这些动作 */
@@ -1485,13 +1488,6 @@ export function DocBrowser({
   useEffect(() => {
     try { localStorage.setItem(HTML_ZOOM_STORAGE_KEY, String(htmlZoom)); } catch { /* ignore */ }
   }, [htmlZoom]);
-  // 右侧栏（本页章节 TOC / 批注栏）可收起，给正文让出宽度。纯 UI 偏好，sessionStorage 持久化
-  const [rightPanelCollapsed, setRightPanelCollapsed] = useState(() => sessionStorage.getItem('doc-browser-right-collapsed') === '1');
-  const toggleRightPanel = useCallback(() => setRightPanelCollapsed((v) => {
-    const next = !v;
-    sessionStorage.setItem('doc-browser-right-collapsed', next ? '1' : '0');
-    return next;
-  }), []);
   // ESC 退出全屏
   useEffect(() => {
     if (!readerFullscreen) return;
@@ -1705,6 +1701,9 @@ export function DocBrowser({
   // 解耦的原因：右侧批注卡点击也会 onActivate，若直接用 activeKey 控制可见性，
   // 点正在读的那张卡会把 key toggle 成 null → 整个面板被卸载（Codex P2）。
   const [commentPanelOpen, setCommentPanelOpen] = useState(false);
+  const dockedEntry = unifiedHeader?.besideAsk && !isMobile && !readerFullscreen ? selectedEntryId : undefined;
+  const { columnsRef, collapsed: rightPanelCollapsed, setCollapsed: setRightPanelCollapsed } =
+    useDocRightPanel(dockedEntry, commentPanelOpen);
   // 激活态（点正文气泡或点批注卡）：高亮加亮 + 批注卡升起 + 画连线，一次只激活一条
   const [activeCommentKey, setActiveCommentKey] = useState<string | null>(null);
   // 划词后就地输入浮层（取代甩到右侧抽屉）
@@ -2187,7 +2186,6 @@ export function DocBrowser({
           // 新建即展开批注栏并激活该线程 → 自动画连线，用户不用再手动点气泡。
           // 右侧栏曾收起时同样要展开，否则新评论的连线/卡片无处可挂（同 Codex P2）。
           setRightPanelCollapsed(false);
-          sessionStorage.setItem('doc-browser-right-collapsed', '0');
           setCommentPanelOpen(true);
           setActiveCommentKey(groupKey(input.selectedText));
         }
@@ -2197,7 +2195,7 @@ export function DocBrowser({
     }
     toast.error('添加失败', res.error?.message);
     return false;
-  }, [trackedEntryForComments, refreshComments]);
+  }, [trackedEntryForComments, refreshComments, setRightPanelCollapsed]);
 
   const handleDeleteComment = useCallback(async (comment: DocumentInlineComment) => {
     // 删除前确认：margin/inline 的「删除」按钮小、易误点，与抽屉路径保持同样的二次确认（Codex P2）
@@ -2233,11 +2231,10 @@ export function DocBrowser({
     // 移动端批注走底部面板，不写入桌面右栏偏好，避免手机操作污染桌面布局。
     if (!isMobile) {
       setRightPanelCollapsed(false);
-      sessionStorage.setItem('doc-browser-right-collapsed', '0');
     }
     setCommentPanelOpen(true);
     setActiveCommentKey(key);
-  }, [isMobile]);
+  }, [isMobile, setRightPanelCollapsed]);
 
   // 激活后把正文锚点滚到眼前：用 overlay 已按 findTextRange（去空白 + contextBefore 消歧）放置的
   // data-active-hl 元素，而非 raw indexOf（会被空白归一化/重复短语坑，Bugbot Medium）。
@@ -2866,10 +2863,10 @@ export function DocBrowser({
   // 直接用阅读器当前选中的条目。与目录右键共用正文判定，分享阅读器不传 onReprocess。
   const askAction = !editMode && onReprocess && selectedEntryData && canReprocess(selectedEntryData) ? (
     isMobile ? (
-      <button type="button" aria-label="问问 AI" aria-haspopup="dialog" title="向当前文档提问"
+      <button type="button" aria-haspopup="dialog" title="问问 AI，向当前文档提问"
         className="reader-ask inline-grid h-11 min-w-11 shrink-0 place-items-center"
         onClick={() => onReprocess(selectedEntryData.id)}>
-        <span><MessageCircleQuestion size={16} aria-hidden />AI</span>
+        <span>提问</span>
       </button>
     ) : <Button variant="primary" size="xs" className="shrink-0 whitespace-nowrap gap-1.5 min-h-[34px] max-md:h-11 max-md:w-11 max-md:px-0"
       title="问问 AI，可引用技能向当前文档提问" aria-haspopup="dialog"
@@ -3008,7 +3005,7 @@ export function DocBrowser({
             <ChevronLeft size={22} />
           </button>
           <span
-            className="min-w-0 flex-1 line-clamp-2 break-words text-balance pl-0.5 pr-1 text-[15px] font-semibold leading-[18px]"
+            className="min-w-0 flex-1 truncate pl-0.5 pr-1 text-[15px] font-semibold leading-[18px]"
             style={{ color: 'var(--text-primary)' }}
             title={selectedEntryData ? getDisplayTitle(selectedEntryData, useContentTitle, contentFirstLines) : undefined}
           >
@@ -3582,7 +3579,7 @@ export function DocBrowser({
               {/* 收起/展开右侧栏（本页章节 / 批注栏），给正文让宽 */}
               {selectedEntryId && !entries.find(e => e.id === selectedEntryId)?.isFolder && tocContent && !isMobile && (
                 <button
-                  onClick={toggleRightPanel}
+                  onClick={() => setRightPanelCollapsed(!rightPanelCollapsed)}
                   className={unified ? `${TOOLBAR_ICON_BTN} hover-bg-soft` : TOOLBAR_BTN}
                   aria-pressed={!rightPanelCollapsed}
                   aria-label={rightPanelCollapsed ? '显示本页章节' : '收起本页章节'}
@@ -3704,14 +3701,17 @@ export function DocBrowser({
               </button>
             )}
             {/* 内容区 + 右侧本页章节导航（F1）。 */}
-            <div className="flex-1 flex min-w-0 relative" style={{
+            <div ref={columnsRef} className="flex-1 flex min-w-0 relative" style={{
               minHeight: 0,
               // 录音自带一套配色（recording-design-palette），底下再垫一层半透明灰，两套灰叠在一起就脏了
               background: unified || recordingReader ? 'transparent' : 'var(--bg-card)',
             }}>
               {/* 内容列包裹：让进度条 absolute 限定在本列宽度内，不跨到右侧 TOC 列（Bugbot Low） */}
               <div
-                className={`flex-1 min-w-0 relative flex flex-col ${unified && !recordingReader ? 'doc-reading-column' : ''}`}
+                className={['flex-1 min-w-0 relative flex flex-col',
+                  unified && !recordingReader && 'doc-reading-column',
+                  mobileImmersiveReading && !editMode && !recordingReader && 'mobile-reading-content',
+                ].filter(Boolean).join(' ')}
                 style={{ minHeight: 0 }}
               >
               {/* 阅读进度条（仅正文预览态）；切文档时按 key 重挂归零 */}
@@ -4214,7 +4214,7 @@ export function DocBrowser({
                   );
                 }
                 return (!contentLoading && !editMode && tocContent && !isMobile) ? (
-                  <DocToc content={tocContent} scrollContainerRef={contentAreaRef} />
+                  <DocToc besideAsk={!!dockedEntry} content={tocContent} scrollContainerRef={contentAreaRef} />
                 ) : null;
               })()}
               {/* 激活批注的牵引连线（active-only，业界 Word/Figma 做法）：批注栏展开且有激活项才出现 */}

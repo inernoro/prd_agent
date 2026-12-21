@@ -5,6 +5,8 @@
 @import './media-card.css';
 @import './doc-diff.css';
 @import './home-launcher.css';
+/* 作品卡随首页首屏展示，合入入口样式，避免额外的 CSS 请求失败触发整页刷新。 */
+@import '../components/showcase/showcase.css';
 @import './share-topbar.css';
 @import './hosted-review.css';
 
@@ -241,5 +243,18 @@ body:has(> #cds-v13-widget) .doc-reader-fullscreen .recording-playback-dock {
 @media (max-width: 767px) {
   body:has(> #cds-v13-widget) .request-log-pager {
     padding-inline-start: 60px;
+  }
+}
+
+/* 仅 CDS 小屏预览留出浮球高度、默认底距和间隙。问答打开时保持原文高度，避免 iframe 重新排版。 */
+@media (max-width: 640px) {
+  body:has(> #cds-v13-widget) .mobile-reading-content,
+  body:has(> #cds-v13-widget) .review-workbench[data-review-layout="mobile"] .review-document-stage {
+    margin-block-end: calc(58px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* 全屏预览已盖住主导航，浮球不需要再向上避让它。关闭预览即恢复。 */
+  body:has(> #cds-v13-widget):has(.review-workbench[role="dialog"][data-review-layout="mobile"]) .mobile-dock {
+    visibility: hidden;
   }
 }

@@ -166,15 +166,16 @@ it('显式开启前只会提问，退出后不把迟到的改写写到正文或�
 it('点选网页时收起段落列表，遇到重复选区再由编辑者确认位置', async () => {
   const { root, el, input, button, dispose } = editor();
   const fragments = [{ offset: 0, text: '第一批 37' }, { offset: 10, text: '第二批 37' }];
-  const apply = vi.fn();
+  const apply = vi.fn(), release = vi.fn();
   let pick!: (value: string) => void;
   try {
     await act(async () => root.render(<MicroReplace sourceKey="pick" startOpen web canGenerate
-      pickOnPage={cb => { pick = cb; return vi.fn(); }}
+      pickOnPage={cb => { pick = cb; return release; }}
       load={async () => ({ fragments, apply })}/>));
     expect(el.querySelector('.micro-list')).toBeNull();
     expect(button('搜索原文')).toBeTruthy();
     act(() => pick('37'));
+    expect(release).toHaveBeenCalledTimes(1);
     expect(el.querySelectorAll('.micro-list button')).toHaveLength(2);
     expect(input()).toBeNull();
     act(() => button('2第二批 37').click());
@@ -182,6 +183,26 @@ it('点选网页时收起段落列表，遇到重复选区再由编辑者确认�
     expect(el.querySelectorAll('textarea')).toHaveLength(1);
     expect(apply).not.toHaveBeenCalled();
   } finally { dispose(); }
+});
+
+it.each(['退出微替换', '重选文字', '离开网页'])('网页预览保留点选标记，%s 时释放一次', async action => {
+  const { root, el, type, button, dispose } = editor();
+  const release = vi.fn();
+  let pick!: (value: string) => void;
+  try {
+    await act(async () => root.render(<MicroReplace sourceKey="mark" startOpen web canGenerate={false}
+      pickOnPage={cb => { pick = cb; return release; }}
+      load={async () => ({ fragments: [{ offset: 0, text: '第二批 37' }], apply: vi.fn() })}/>));
+    act(() => pick('第二批 37'));
+    if (action !== '重选文字') type('第二批 42');
+    expect(el.querySelector('.micro-location')).toBeTruthy();
+    expect(release).not.toHaveBeenCalled();
+    if (action !== '离开网页') {
+      act(() => button(action).click());
+      expect(release).toHaveBeenCalledTimes(1);
+    }
+  } finally { dispose(); }
+  expect(release).toHaveBeenCalledTimes(1);
 });
 
 it('无模型权限可以直接改字，保存失败时保留原句和改稿', async () => {
@@ -322,6 +343,92 @@ it('修改时收起开场和追问操作，保留历史及提问草稿，退出�
     act(() => button('退出微替换').click());
     expect(button('再问一次')).toBeTruthy();
     expect(input().value).toBe('周五晚上会收到邮件吗？');
+  } finally { dispose(); }
+});
+
+it.each([
+  { width: 1366, coarse: false, focus: true },
+  { width: 375, coarse: true, focus: false },
+  { width: 1024, coarse: true, focus: false },
+])('宽度 $width 下退出微替换，保留问题选区和滚动，触屏不弹键盘', async ({ width, coarse, focus }) => {
+  const { root, input, button, dispose } = editor();
+  vi.stubGlobal('innerWidth', width);
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: coarse && query === '(pointer: coarse)', addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  }));
+  const draft = '第一个问题先别发。\n'.repeat(12);
+  const load = async () => ({ fragments: [{ offset: 0, text: '原句' }], apply: vi.fn() });
+  try {
+    await act(async () => root.render(<ContextAsk title="示例" draft={draft} onDraft={vi.fn()}
+      edit={{ sourceKey: 'page', canGenerate: true, load }} isBusy={false} onPick={vi.fn()}
+      messages={[]} placeholder="提问" openingQuestions={[]} refusal={null}
+      onLogin={vi.fn()} onRetry={vi.fn()} onCancel={vi.fn()} phaseMessage="" elapsedSeconds={0} />));
+    for (const top of [64, 29]) {
+      const el = input();
+      el.focus();
+      el.setSelectionRange(top, top + 4, 'backward');
+      el.scrollTop = top;
+      await act(async () => button('微替换').click());
+      expect(el.isConnected).toBe(false);
+      act(() => button('退出微替换').click());
+      const restored = input();
+      expect(restored.value).toBe(draft);
+      expect([restored.selectionStart, restored.selectionEnd, restored.selectionDirection, restored.scrollTop])
+        .toEqual([top, top + 4, 'backward', top]);
+      expect(document.activeElement === restored).toBe(focus);
+    }
+  } finally { dispose(); }
+});
+
+it.each([
+  { top: 10, height: 132, restored: 32 },
+  { top: 10, height: 198, restored: 10 },
+])('提问框变窄时保留末行位置，已向上翻阅时不强制到底部（原高度 $height）', async ({ top, height, restored }) => {
+  const { root, input, button, dispose } = editor();
+  let scrollHeight = height;
+  const size = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    return this instanceof HTMLTextAreaElement ? scrollHeight : 0;
+  });
+  const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(110);
+  const style = document.createElement('style');
+  style.textContent = 'textarea { line-height:22px }';
+  document.head.append(style);
+  const draft = '志愿者要在哪里签到？'.repeat(8);
+  try {
+    await act(async () => root.render(<ContextAsk title="示例" draft={draft} onDraft={vi.fn()}
+      edit={{ sourceKey: 'page', canGenerate: true, load: async () => ({ fragments: [{ offset: 0, text: '原句' }], apply: vi.fn() }) }}
+      isBusy={false} onPick={vi.fn()} messages={[]} placeholder="提问" openingQuestions={[]} refusal={null}
+      onLogin={vi.fn()} onRetry={vi.fn()} onCancel={vi.fn()} phaseMessage="" elapsedSeconds={0} />));
+    input().setSelectionRange(draft.length, draft.length);
+    input().scrollTop = top;
+    await act(async () => button('微替换').click());
+    scrollHeight += 22;
+    act(() => button('退出微替换').click());
+    expect(input().scrollTop).toBe(restored);
+  } finally { style.remove(); size.mockRestore(); client.mockRestore(); dispose(); }
+});
+
+it.each(['换文档', '草稿更新'])('微替换中%s，不把旧问题的滚动和选区套过来', async change => {
+  const { root, input, button, dispose } = editor();
+  const load = async () => ({ fragments: [{ offset: 0, text: '原句' }], apply: vi.fn() });
+  const render = (sourceKey: string, draft: string) => act(async () => root.render(<ContextAsk
+    title="示例" draft={draft} onDraft={vi.fn()} placeholder="提问"
+    edit={{ sourceKey, canGenerate: true, load }} isBusy={false} onPick={vi.fn()}
+    messages={[]} openingQuestions={[]} refusal={null} onLogin={vi.fn()} onRetry={vi.fn()} onCancel={vi.fn()}
+    phaseMessage="" elapsedSeconds={0} />));
+  try {
+    await render('a', '换页前的提问');
+    input().setSelectionRange(1, 3);
+    input().scrollTop = 82;
+    await act(async () => button('微替换').click());
+    if (change === '换文档') await render('b', '换页前的提问');
+    else {
+      await render('a', '另一段新草稿');
+      act(() => button('退出微替换').click());
+    }
+    expect(input().value).toBe(change === '换文档' ? '换页前的提问' : '另一段新草稿');
+    expect(input().scrollTop).toBe(0);
+    expect(input().selectionStart).toBe(input().selectionEnd);
   } finally { dispose(); }
 });
 
@@ -468,6 +575,11 @@ it('正文与提问切回时在首次布局避开新位置，不等待下一次�
   try {
     await render(true);
     expect(inset('left')).toBe('60px');
+    expect(el.querySelector('.context-ask-input')?.hasAttribute('data-cds-dock')).toBe(true);
+    await act(async () => { badge.setAttribute('data-cds-docked', ''); });
+    expect([inset('left'), inset('right'), inset('bottom'), inset('gap')]).toEqual(['', '', '', '52px']);
+    await act(async () => { badge.removeAttribute('data-cds-docked'); });
+    expect([inset('left'), inset('gap')]).toEqual(['60px', '']);
     await render(false);
     x = 323;
     await render(true);

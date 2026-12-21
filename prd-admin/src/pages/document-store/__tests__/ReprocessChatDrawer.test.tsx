@@ -91,6 +91,107 @@ describe('问问 AI', () => {
     expect(document.body.textContent?.match(/当前服务额度不足/g)).toHaveLength(1);
     if (partial) expect(document.body.textContent).toContain(partial);
   });
+  it.each(['直接重发', '重试回答'])('网络在回答前断开，%s 复用这一轮并保留另写的草稿', async action => {
+    const input = await mount();
+    await act(async () => button('核心结论').click());
+    const question = input.value;
+    await act(async () => button('发送').click());
+    await act(async () => api.chat.mock.calls[0][0].onError('Failed to fetch'));
+    expect(input.value).toBe(question);
+    expect(document.body.textContent).not.toContain('Failed to fetch');
+    expect(document.querySelector('.ask-response-error [role=alert]')?.textContent).toContain('网络连接失败');
+    const retry = button('重试回答');
+    expect(retry).toBeTruthy();
+    const newDraft = '再整理一份清单';
+    if (action === '重试回答') {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, newDraft);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => { retry.click(); retry.click(); });
+    } else await act(async () => button('发送').click());
+    expect(api.chat).toHaveBeenCalledTimes(2);
+    const second = api.chat.mock.calls[1][0];
+    expect(second.message).toBe(api.chat.mock.calls[0][0].message);
+    expect(second.history).toBeUndefined();
+    await act(async () => { second.onText('下周五提交'); second.onDone(); });
+    expect(input.value).toBe(action === '重试回答' ? newDraft : '');
+    expect(document.querySelectorAll('[id^="ask-msg-"]')).toHaveLength(2);
+    expect(button('重试回答')).toBeUndefined();
+  });
+
+  it('上游恢复前只显示重试，不自动重发。恢复后在原轮重试并保留新草稿', async () => {
+    const input = await mount();
+    const service = await vi.importActual<typeof import('@/services/real/aiToolbox')>('@/services/real/aiToolbox');
+    const message = '上游账户需要处理，恢复后再重试。';
+    const frame = JSON.stringify({ message, retryAfterRecovery: true });
+    const fetchCall = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(`event: error\ndata: ${frame}\n\n`, { headers: { 'Content-Type': 'text/event-stream' } }),
+    );
+    try {
+      api.chat.mockImplementationOnce(service.streamDirectChat);
+      await act(async () => button('核心结论').click());
+      const question = input.value;
+      await act(async () => button('发送').click());
+      expect(fetchCall).toHaveBeenCalledOnce();
+      expect(document.querySelector('.ask-response-error [role=alert]')?.textContent).toBe(message);
+      expect(input.value).toBe(question);
+      const retry = button('重试回答');
+      expect(retry).toBeTruthy();
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '我的第二个问题');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => { retry.click(); retry.click(); });
+      expect(api.chat).toHaveBeenCalledTimes(2);
+      const next = api.chat.mock.calls[1][0];
+      expect(next.message).toBe(api.chat.mock.calls[0][0].message);
+      expect(next.history).toBeUndefined();
+      await act(async () => { next.onText('新的回答'); next.onDone(); });
+      expect(input.value).toBe('我的第二个问题');
+      expect(document.querySelectorAll('[id^="ask-msg-"]')).toHaveLength(2);
+      expect(document.body.textContent).not.toContain(message);
+    } finally {
+      fetchCall.mockRestore();
+    }
+  });
+
+  it('服务恢复后再试也不跨范围或覆盖部分回答，不能凭文案猜测允许重试', async () => {
+    await mount();
+    await act(async () => button('核心结论').click());
+    await act(async () => button('发送').click());
+    const message = '上游 AI 服务账户余额不足，本次操作未完成。';
+    await act(async () => api.chat.mock.calls[0][0].onError(message));
+    expect(button('重试回答')).toBeUndefined();
+    await act(async () => button('发送').click());
+    const partial = api.chat.mock.calls[1][0];
+    await act(async () => { partial.onText('保留已收内容'); partial.onError(message, true); });
+    expect(document.body.textContent).toContain('保留已收内容');
+    expect(button('重试回答')).toBeUndefined();
+    await act(async () => button('发送').click());
+    await act(async () => api.chat.mock.calls[2][0].onError(message, true));
+    expect(button('重试回答')).toBeTruthy();
+    await chooseScope('当前知识库');
+    expect(button('重试回答')).toBeUndefined();
+  });
+
+  it('网络中断后不能跨知识范围重发，已收到的回答不会被新提问覆盖', async () => {
+    await mount();
+    await act(async () => button('核心结论').click());
+    await act(async () => button('发送').click());
+    const first = api.chat.mock.calls[0][0];
+    await act(async () => { first.onText('保留这段内容'); first.onError('Load failed'); });
+    expect(document.body.textContent).toContain('保留这段内容');
+    expect(document.body.textContent).not.toContain('Load failed');
+    expect(button('重试回答')).toBeUndefined();
+    await act(async () => button('发送').click());
+    expect(document.querySelectorAll('[id^="ask-msg-"]')).toHaveLength(4);
+    await act(async () => api.chat.mock.calls[1][0].onError('NetworkError when attempting to fetch resource.'));
+    expect(button('重试回答')).toBeTruthy();
+    await chooseScope('当前知识库');
+    expect(button('重试回答')).toBeUndefined();
+  });
+
   it('模型未配置时只给读者展示处理办法，保留可重发的问题', async () => {
     const input = await mount();
     await act(async () => button('核心结论').click());
@@ -112,6 +213,25 @@ describe('问问 AI', () => {
     await act(async () => button('发送').click());
     expect(api.chat.mock.calls[0][0].message).toMatch(/指出潜在风险[\s\S]*下周五提交方案/);
   });
+  it('重发保留临时市场技能，移除技能后不再沿用上轮重试', async () => {
+    await mount();
+    await act(async () => button('引用技能').click());
+    await act(async () => button('海鲜市场').click());
+    await act(async () => button('交付核对').click());
+    await act(async () => button('核心结论').click());
+    await act(async () => button('发送').click());
+    await act(async () => api.chat.mock.calls[0][0].onError('恢复后可重试', true));
+    await act(async () => button('重试回答').click());
+    const second = api.chat.mock.calls[1][0];
+    expect(second.readingSkill).toEqual({ id: 'market-review', kind: 'market' });
+    expect(second.history).toBeUndefined();
+    await act(async () => second.onError('恢复后可重试', true));
+    expect(button('重试回答')).toBeTruthy();
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="移除技能"]')!.click());
+    expect(button('重试回答')).toBeUndefined();
+    expect(api.chat).toHaveBeenCalledTimes(2);
+  });
+
   it('重开文档继续使用临时技能，移除后不再恢复', async () => {
     await mount();
     await act(async () => button('引用技能').click());
@@ -136,7 +256,7 @@ describe('问问 AI', () => {
     await mount({ general: true });
     await act(async () => button('核心结论').click());
     await act(async () => button('发送').click());
-    expect(api.invoke).toHaveBeenCalledWith(expect.objectContaining({ agentKey: 'chat-agent', documentContent: '下周五提交方案' }));
+    expect(api.invoke).toHaveBeenCalledWith(expect.objectContaining({ agentKey: 'chat-agent', documentContent: '下周五提交方案', readingSource: { start: 0, length: '下周五提交方案'.length } }));
     expect(api.chat).not.toHaveBeenCalled();
   });
   it('无百宝箱权限时不启用普通文档问答', async () => {
@@ -222,6 +342,13 @@ describe('知识库提问范围', () => {
     const first = api.chat.mock.calls[0][0];
     expect(first.message).toMatch(/指出潜在风险[\s\S]*37 个名额[\s\S]*12 点发餐/);
     expect(first.message).not.toContain('下周五提交方案');
+    expect(first.readingSource.searchResults).toBe(true);
+    const { start, length } = first.readingSource;
+    const source = first.message.slice(start, start + length);
+    expect(JSON.parse(source)).toHaveLength(2);
+    expect(source).toContain('12 点发餐');
+    expect(source).not.toContain('指出潜在风险');
+    expect(source).not.toContain('几点发餐？');
     await finishAnswer('现场 37 人 [1]，12 点发餐 [2]。', ['发餐地点在哪？', '如何清洗电脑？']);
     const links = [...document.querySelectorAll<HTMLAnchorElement>('.kb-answer-sources a')];
     expect(links).toHaveLength(2);
@@ -238,7 +365,9 @@ describe('知识库提问范围', () => {
     expect(api.chat.mock.calls[2][0].seenFollowUps).toBeUndefined();
     expect(api.search).toHaveBeenCalledTimes(2);
     expect(api.chat.mock.calls[2][0].history).toBeUndefined();
-    expect(api.chat.mock.calls[2][0].message).toContain('下周五提交方案');
+    const single = api.chat.mock.calls[2][0];
+    expect(single.readingSource.searchResults).toBeUndefined();
+    expect(single.message.slice(single.readingSource.start, single.readingSource.start + single.readingSource.length)).toBe('下周五提交方案');
   });
 
   it('本库没搜到时不发送模型请求，保留草稿；停止检索后迟到结果不触发回答', async () => {
@@ -278,6 +407,20 @@ describe('知识库提问范围', () => {
     expect(document.querySelector('.kb-answer-sources')).toBeTruthy();
     expect(button('替换全文')).toBeUndefined();
     expect(button('追加到文末')).toBeUndefined();
+  });
+
+  it('当前知识库交给通用智能体的引用范围只包含逐篇编码的片段', async () => {
+    await mount({ general: true });
+    await chooseScope('当前知识库');
+    const excerpt = '配置项 "maxRetries" 为 3。\n等待两秒。';
+    api.search.mockResolvedValueOnce(matches([{ ...librarySources[0], excerpt }]));
+    await sendQuestion('配置项允许重试几次？');
+    const { documentContent, readingSource } = api.invoke.mock.calls[0][0];
+    expect(readingSource.searchResults).toBe(true);
+    const { start, length } = readingSource;
+    expect(JSON.parse(documentContent.slice(start, start + length))).toEqual([
+      { 编号: 1, 知识库: '现场安排', 文档: '当日值班', 片段: excerpt },
+    ]);
   });
 
   it('通用智能体按当前范围收证据，撤权后不再传含旧来源的历史', async () => {

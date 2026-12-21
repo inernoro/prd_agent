@@ -1,0 +1,14 @@
+.doc-backlinks-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 48px;
+  padding-top: 24px;
+  border-top: 2px solid var(--border-faint);
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+@media (max-width: 640px) {
+  .doc-backlinks-hint { margin-top: 16px; padding-top: 12px; }
+}

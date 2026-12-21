@@ -8,6 +8,7 @@ function key(text: string) {
 // 只消去礼貌词、语气词和常见同义问法。保留条件、动作、数字，避免误删同一对象的新问题。
 function focus(text: string) {
   return key(text)
+    .replace(/^(?:请)?(?:根据|依据|结合|按照)(?:刚才的?)?(?:回答|答案|文档|原文|本页|上文|资料|本文)/, '')
     .replace(/请问|请告诉我|能否|能不能|请说明|请解释|一下|这么|那么|到底|具体|的|了|呢|吗/g, '')
     .replace(/为什么|为何|原因是什么|是何原因|出于什么原因/g, '为何')
     .replace(/优先级最?高|高优先级|排在[最前第]+一?|要?优先处理|需要先处理|要先修/g, '优先')
@@ -63,14 +64,61 @@ function combinesShownTopics(next: Topic, groups: Topic[][]) {
     && group.some(t => t.numbers === next.numbers && !t.periods.length && t.normalized.includes(next.outcome)));
 }
 
-function refersToAnswer(question: string, source: string) {
-  const tokens = question.toLowerCase().match(/[a-z0-9]+|[\p{Script=Han}]{2,}/gu) ?? [];
+// 保留句读边界，避免把“报表，格外……”连成“表格”。资料缺口中顺带点名的对象没有得到解释。
+function answerTopics(body: string) {
+  return body.normalize('NFKC').toLowerCase()
+    .replace(/[*_`]/g, '')
+    .replace(/(?:文档|原文|资料|文中|页面|本页|材料)(?:中|里)?(?:并|尚|也)?(?:没有|未|无法)(?:明确|直接|具体)?(?:说明|提到|提及|给出|提供|判断|确认)[^。！？!?;\n]*/gu, ' ')
+    .replace(/[\s\p{P}\p{S}]+/gu, ' ');
+}
+
+// 正在权衡取舍时，回答里顺带出现的凭证不能把话题引向归档或排期。
+// 如果本轮已经在处理这些细节，仍允许沿用它们。只比较当前问答，不借用历史主题。
+function skipsDecision(question: string, topics: string, current: string) {
+  const decision = /优先|顺序|先后|取舍|先处理|先做|怎么选|如何选|哪个更|重新判断|重新评估/;
+  if (!decision.test(current) || decision.test(question)) return false;
+  const context = current + ' ' + topics;
+  // 仅排除新引入的保管、会务细节。“几点停止检票”一类实际影响决策的时间仍可问。
+  const custody = /保管|保留多久|保存多久|留存|归档|存档/;
+  const logistics = /(?:何时|什么时间|什么时候|什么环境|什么地点|哪里|哪儿|何地).{0,14}(?:进行|举行|举办|组织|开展)/;
+  if ((custody.test(question) && !custody.test(context)) || (logistics.test(question) && !logistics.test(context))) return true;
+  // 前半句复述原问题时，也要检查后面的条件。比如只谈到“恢复时间”，
+  // 不能据此假设已“恢复投放”。逐个看动作，不能跨过标点拼出一个新阶段。
+  const phases = question.matchAll(/((?:恢复|重启|结束|完成|提交|启动|发布|上线)\p{Script=Han}{2,10}?)(?:之|以)?[前后]/gu);
+  for (const [, phase] of phases) {
+    if (!context.includes(phase)) return true;
+  }
+  return false;
+}
+
+// 指向资料时，去掉“根据原文”“刚才回答中的”等引导语和标题常用词。
+// 保留原有的字词边界，让“恢复投放”而非“限制条件”决定是否与回答相关。
+function questionTopic(text: string) {
+  const stripped = text.replace(/(?:根据|依据|结合|按照)?(?:本页|这页|本文|上文|原文|文档|资料|回答|刚才的?(?:回答|答案))(?:中|里)?的?/gu, ' ');
+  if (stripped === text) return text;
+  return stripped.replace(/总结|概括|展开|解释|最?重要|主要|结论|关键点?|引用|相关|依据|给出|限制条件|限制|例外|尚未|说明|地方/gu, ' ');
+}
+
+function refersToAnswer(question: string, topics: string, latestQuestion: string) {
+  // “可恢复性”指一种属性，不足以支持“恢复投放”这个动作。仍保留追问该属性的入口。
+  const source = topics.replace(/可\p{Script=Han}{2}性/gu, term => question.includes(term) ? term : ' ');
+  // “若……，该怎么处理？”的主题在前提里，后半句的泛用动词不能给前提作证。
+  // 长前提至少命中两个不同字对，或一个本轮双方都提过的对象。保留独立的型号、数字等。
+  const normalized = question.normalize('NFKC').toLowerCase().trim();
+  if (skipsDecision(normalized, topics, latestQuestion)) return false;
+  const premise = normalized.match(/^(?:如果|若)?([^,]{6,}),\s*(?:应当|应该|应|该|要)?(?:如何|怎么|怎样)/u)?.[1];
+  const tokens = questionTopic(premise ?? normalized).match(/[a-z0-9]+|[\p{Script=Han}]{2,}/gu) ?? [];
+  const matched = new Set<string>();
   return tokens.some(token => {
     if (/^[a-z0-9]/.test(token)) return token.length > 1 && source.includes(token);
     for (let i = 0; i < token.length - 1; i++) {
       const pair = token.slice(i, i + 2);
-      if (!/哪些|什么|怎么|如何|为何|这个|这些|原文|页面|本页|可以|是否|还有|没有|提到|回答|内容|文档|说明|需要|如果|因为|所以/.test(pair)
-        && source.includes(pair)) return true;
+      if (!/哪些|什么|怎么|如何|为何|这个|这些|原文|页面|本页|可以|是否|还有|没有|提到|回答|内容|文档|说明|需要|问题|情况|相关|如果|因为|所以/.test(pair)
+        && source.includes(pair)) {
+        if (!premise || latestQuestion.includes(pair)) return true;
+        matched.add(pair);
+        if (matched.size >= 2) return true;
+      }
     }
     return false;
   });
@@ -107,14 +155,15 @@ function suggestions(messages: AskMessage[], answer?: AskMessage, allowed?: Set<
   const displayed: string[] = [];
   const seen: Topic[] = [];
   const groups: Topic[][] = [];
+  let latestQuestion = '';
   const select = (message: AskMessage) => {
     if (!seen.length || !message.followUps?.length || message.streaming || message.error) return [];
     const body = copyableAskAnswer(message.content).replace(/\[引用:\d+\]/g, '');
-    const source = key(body);
+    const source = answerTopics(body);
     const result: string[] = [];
     const topics: Topic[] = [];
     for (const q of message.followUps) {
-      if (typeof q !== 'string' || q.length > 100 || /[\r\n]/.test(q) || !refersToAnswer(q, source) || alreadyStatesValue(q, body)) continue;
+      if (typeof q !== 'string' || q.length > 100 || /[\r\n]/.test(q) || !refersToAnswer(q, source, latestQuestion) || alreadyStatesValue(q, body)) continue;
       const proposal = subject(q);
       if (seen.some(other => isRewording(proposal, other)) || combinesShownTopics(proposal, groups)) continue;
       result.push(q.trim());
@@ -127,8 +176,10 @@ function suggestions(messages: AskMessage[], answer?: AskMessage, allowed?: Set<
   };
   for (const message of messages) {
     if (message.id === answer?.id) break;
-    if (message.role === 'user') seen.push(subject(message.content));
-    else {
+    if (message.role === 'user') {
+      seen.push(subject(message.content));
+      latestQuestion = message.content.normalize('NFKC').toLowerCase();
+    } else {
       const items = select(message);
       if (!answer && (!allowed || allowed.has(message.id))) displayed.push(...items);
     }

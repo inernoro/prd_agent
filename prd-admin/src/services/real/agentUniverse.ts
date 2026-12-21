@@ -3,6 +3,9 @@ import { api } from '@/services/api';
 import { useAuthStore } from '@/stores/authStore';
 import type { ApiResponse } from '@/types/api';
 
+/** 与服务端共用 UTF-16 范围。只有检索结果需要逐条取“片段”，普通文档也可能是 JSON。 */
+export type ReadingSourceSpan = { start: number; length: number; searchResults?: boolean };
+
 // ============ Agent Universe（智能体宇宙）============
 //
 // 一套标准把所有智能体接到一起：每个智能体声明输入/输出/调用模式/交互形态（能力契约），
@@ -173,6 +176,7 @@ export function invokeAgent(options: {
   history?: AgentInvokeHistoryItem[];
   onFollowUps?: (questions: string[]) => void;
   seenFollowUps?: string[];
+  readingSource?: ReadingSourceSpan;
   onStart?: (info: { agentKey?: string; invokeMode?: string; model?: string; platform?: string }) => void;
   onText: (content: string) => void;
   onThinking?: (content: string) => void;
@@ -207,6 +211,7 @@ export function invokeAgent(options: {
           history: options.history,
           includeFollowUps: options.onFollowUps ? true : undefined,
           seenFollowUps: options.onFollowUps ? options.seenFollowUps : undefined,
+          readingSource: options.onFollowUps ? options.readingSource : undefined,
         }),
         signal: abortController.signal,
       });

@@ -7,7 +7,7 @@ import { api } from '@/services/api';
 import { apiRequest } from '@/services/real/apiClient';
 import { buildApiUrl } from '@/services/real/webPages';
 import { useAuthStore } from '@/stores/authStore';
-import type { AskMessage, AskSource, AskStatus, ReadingSkill } from './askTypes';
+import { ASK_NETWORK_ERROR, type AskMessage, type AskSource, type AskStatus, type ReadingSkill } from './askTypes';
 
 /**
  * 「向我提问」的流式 hook。
@@ -106,7 +106,7 @@ export function useAskStream(source: AskSource) {
   useDeadline(gateError?.retryAfterMs ?? null, () => setGateError(null));
 
   const ask = useCallback(
-    async (question: string, retryId?: string, skill?: ReadingSkill) => {
+    async (question: string, explicitRetry?: string, skill?: ReadingSkill) => {
       const q = question.trim();
       if (!q || abortRef.current) return;
       const ac = new AbortController();
@@ -114,6 +114,12 @@ export function useAskStream(source: AskSource) {
       startedAtRef.current = Date.now();
       setElapsedSeconds(0);
 
+      // 断网后输入框还原了原问题。直接发出与点重试等价，换技能或已有部分正文则各自保留。
+      const last = messages.at(-1), original = messages.at(-2);
+      const sameQuestion = last?.role === 'assistant' && last.retryable && !last.content
+        && original?.role === 'user' && original.content === q
+        && original.skill?.id === skill?.id && original.skill?.kind === skill?.kind;
+      const retryId = explicitRetry ?? (sameQuestion ? last.id : undefined);
       const turn = retryId ? turnSequence.current : ++turnSequence.current;
       const assistantId = retryId ?? `a-${turn}`;
       const assistant: AskMessage = { id: assistantId, role: 'assistant', content: '', streaming: true };
@@ -281,7 +287,7 @@ export function useAskStream(source: AskSource) {
         }
       } catch {
         if (settled || ac.signal.aborted) return;
-        failAssistant('网络连接失败，请稍后重试。');
+        failAssistant(ASK_NETWORK_ERROR);
         setStatus('error');
       } finally {
         if (abortRef.current === ac) abortRef.current = null;

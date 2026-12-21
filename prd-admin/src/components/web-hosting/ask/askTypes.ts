@@ -14,6 +14,8 @@
  * + 真实 HTTP 状态码 —— 这样前端能区分「没资格问」和「问了但答失败」。
  */
 
+export const ASK_NETWORK_ERROR = '网络连接失败，请稍后重试。';
+
 export type AskRole = 'user' | 'assistant';
 
 export type ReadingSkill = { kind: 'market' | 'quick' | 'toolbox'; id: string; label: string };

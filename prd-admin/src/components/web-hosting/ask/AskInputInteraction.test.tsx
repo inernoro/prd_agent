@@ -6,14 +6,15 @@ import AskDock from './AskDock';
 import AskPanel from './AskPanel';
 import { useAuthStore } from '@/stores/authStore';
 import ShareAssistantLauncher from '../ShareAssistantLauncher';
-const state = vi.hoisted(() => ({ ask: vi.fn(), refresh: vi.fn(), cancel: vi.fn() }));
-vi.mock('./useAskStream', () => ({ useAskStream: () => ({ messages: [], isBusy: false, status: 'idle',
+import type { AskMessage } from './askTypes';
+const state = vi.hoisted(() => ({ ask: vi.fn(), retry: vi.fn(), messages: [] as AskMessage[], refresh: vi.fn(), cancel: vi.fn() }));
+vi.mock('./useAskStream', () => ({ useAskStream: () => ({ messages: state.messages, retry: state.retry, isBusy: false, status: state.messages.length ? 'error' : 'idle',
   phaseMessage: '', elapsedSeconds: 0, model: null, gateError: null, ask: state.ask, cancel: state.cancel }) }));
 vi.mock('./useAskQuota', () => ({ useAskQuota: () => ({ quota: null, refresh: state.refresh }) }));
 let container: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
-  vi.restoreAllMocks(); vi.clearAllMocks(); vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  state.messages = []; vi.restoreAllMocks(); vi.clearAllMocks(); vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   sessionStorage.clear(); container = document.createElement('div'); document.body.append(container); root = createRoot(container);
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
@@ -111,4 +112,18 @@ it('点击开场题不占用草稿，实际发送当前输入才清空', async (
   enter(input);
   expect(state.ask).toHaveBeenLastCalledWith('周五晚上会收到邮件吗？');
   expect(input.value).toBe('');
+});
+
+it.each([true, false])('网页从错误提示重试，只清空本题草稿，另写的问题保留 %s', async same => {
+  const question = '第一批几个名额？';
+  state.messages = [{ id: 'u', role: 'user', content: question },
+    { id: 'a', role: 'assistant', content: '', error: '网络连接失败', retryable: true }];
+  await act(async () => root.render(<AskPanel source={source} title="网页" openingQuestions={[]}
+    allowAnonymous isMobile onClose={() => {}} />));
+  const input = container.querySelector('textarea')!;
+  const text = same ? question : '第二批呢？';
+  inputValue(input, text);
+  act(() => container.querySelector<HTMLButtonElement>('.ask-response-error button')!.click());
+  expect(state.retry).toHaveBeenCalledOnce();
+  expect(input.value).toBe(same ? '' : text);
 });

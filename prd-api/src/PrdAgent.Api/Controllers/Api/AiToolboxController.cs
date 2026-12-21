@@ -1430,7 +1430,15 @@ public class AiToolboxController : ControllerBase
                 }
                 else if (chunk.Type == GatewayChunkType.Error)
                 {
-                    await WriteSseEventAsync("error", new { message = chunk.Error ?? "LLM 调用失败" });
+                    // 阅读问答只在网关明确标记账单问题时允许恢复后手动重发，不能据 429 猜测。
+                    if (request.ReadingSource != null && GatewayBillingFailure.FromCode(chunk.ErrorCode) is { } billing)
+                    {
+                        await WriteSseEventAsync("error", new { message = billing.UserMessage, retryAfterRecovery = true });
+                    }
+                    else
+                    {
+                        await WriteSseEventAsync("error", new { message = chunk.Error ?? "LLM 调用失败" });
+                    }
                     return;
                 }
             }
@@ -1439,7 +1447,9 @@ public class AiToolboxController : ControllerBase
                 await WriteSseEventAsync("text", new { content = followUps.Remaining });
             await WriteSseEventAsync("done", new
             {
-                followUps = followUps.Questions(),
+                followUps = request.ReadingSource is { } range
+                    ? followUps.Questions(request.Message, range)
+                    : followUps.Questions(),
                 timestamp = DateTime.UtcNow,
                 promptTokens = tokenUsage?.InputTokens,
                 completionTokens = tokenUsage?.OutputTokens,
@@ -1863,6 +1873,7 @@ public class DirectChatRequest
     public ReadingSkillRef? ReadingSkill { get; set; }
     public bool IncludeFollowUps { get; set; }
     public string?[]? SeenFollowUps { get; set; }
+    public ReadingSourceSpan? ReadingSource { get; set; }
     /// <summary>用户消息</summary>
     public string? Message { get; set; }
 

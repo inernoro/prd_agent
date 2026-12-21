@@ -335,7 +335,14 @@ export async function login(page, baseUrl, cfg) {
     await page.fill(b.passSelector, pass);
     await page.click(b.submitSelector);
   });
-  await page.waitForFunction(() => !location.pathname.startsWith('/login'), { timeout: 25000 }).catch(() => {});
+  const loginPath = new URL(b.loginPath, baseUrl).pathname.replace(/\/$/, '');
+  try {
+    await page.waitForURL(url => url.pathname !== loginPath && !url.pathname.startsWith(loginPath + '/'),
+      { timeout: 25000, waitUntil: 'commit' });
+  } catch (error) {
+    if (error.name !== 'TimeoutError') throw error;
+    throw new Error('提交后仍在登录页，请核对页面提示及登录请求的响应。');
+  }
   await page.waitForTimeout(2000);
   return page.url();
 }

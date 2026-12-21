@@ -64,6 +64,8 @@ import { PipelinePanel } from '@/pages/reports/PipelinePanel';
 import { acceptanceView } from '@/lib/acceptance-api';
 import type { AcceptanceView } from '@/lib/acceptance-api';
 import { AcceptanceWorkspace } from '@/pages/reports/AcceptanceWorkspace';
+import readerCss from '@/components/reports/reader.generated.css?raw';
+import { prepareReportHtml } from '@/components/reports/prepareReportHtml';
 import { ACCEPTANCE_LAYOUT_CLASS } from '@/components/reports/InspectionHeader';
 import { ReportSplitPane } from '@/components/reports/ReportSplitPane';
 
@@ -2391,7 +2393,7 @@ function ReportViewer({
       .then((raw) => {
         if (reqRef.current !== token) return;
         if (report.format === 'html') {
-          setMdHtml(raw);
+          setMdHtml(prepareReportHtml(raw, readerCss));
           return;
         }
         setMdHtml(buildMarkdownReportDocument(raw, theme));

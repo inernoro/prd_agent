@@ -15,9 +15,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { verifiedReportId } from './design-acceptance.mjs';
+import { auditReader } from './reader-check.mjs';
 import { loadPlaywright } from './playwright-runtime.mjs';
 import { interactiveLoginOrigin, isConfiguredCdsTargetHost, readLoadedEvidenceImage, readReportReceipt,
-  reportDelivery, reportEntryState, waitForConsoleLogin } from './report-view.mjs';
+  reportAssetFailure, reportDelivery, reportEntryState, waitForConsoleLogin } from './report-view.mjs';
 
 const rawArgs = process.argv.slice(2);
 function extractFlagValue(flag) {
@@ -99,7 +100,7 @@ const browser = await chromium.launch({
   ...(process.env.ACC_BROWSER_EXECUTABLE ? { executablePath: process.env.ACC_BROWSER_EXECUTABLE } : {}),
   ...(process.env.ACC_BROWSER_PROXY ? { proxy: { server: process.env.ACC_BROWSER_PROXY } } : {}),
 });
-const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 }, ignoreHTTPSErrors: !interactive });
+const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 }, ignoreHTTPSErrors: !interactive });
 // CDS 登录态深链的安全回退：匿名分享不适合内部报告时，允许调用方仅通过环境变量
 // 注入 CDS access key。密钥不写入 URL、日志或报告。
 // 与 archive_report.py 的 _cds_auth_headers 一致：项目级 CDS_PROJECT_KEY 优先，
@@ -125,6 +126,18 @@ if (cdsAccessKey && trustedTargetHost) {
   });
 }
 const page = await ctx.newPage();
+// 保留首次失败与重试各自的回执。没有收到应用编号时，不能仅凭状态码归因图片损坏。
+function noteAssetError(url, reason, headers) {
+  const note = reportAssetFailure(url, reason, headers);
+  if (note) console.warn('  ' + note);
+}
+page.on('response', res => {
+  if (res.status() >= 400) noteAssetError(res.url(), 'HTTP ' + res.status(), res.headers());
+});
+page.on('requestfailed', req => {
+  const code = req.failure()?.errorText.match(/^net::ERR_[A-Z_]+/)?.[0];
+  if (code && code !== 'net::ERR_ABORTED') noteAssetError(req.url(), code);
+});
 const attempts = [];
 
 async function inspectRenderedContent() {
@@ -205,6 +218,8 @@ async function auditEvidenceCards(frame) {
       const figure = frame.locator(`#reportBody .figure-anchor[id=${JSON.stringify(id)}] + figure.shot`);
       if (targets.has(id) || await figure.count() !== 1) throw new Error('图卡和正文锚点无法唯一对应');
       targets.add(id);
+      // 长报告中的缩略图滚动到附近才加载，仍逐张等到解码后再比对正文。
+      await card.scrollIntoViewIfNeeded({ timeout: settleTimeoutMs });
       const thumbnailSource = await readEvidenceImageSource(card.locator('img'), '证据缩略图');
       await clickEvidenceLink(card);
       await waitForEvidenceAnchor(frame, id);
@@ -236,6 +251,7 @@ async function auditStage(frame) {
     const link = links.nth(index);
     const label = (await link.getAttribute('href')) || `第 ${index + 1} 张`;
     try {
+      await link.scrollIntoViewIfNeeded({ timeout: settleTimeoutMs });
       const expected = await readEvidenceImageSource(link.locator('img'), '导航缩略图');
       await clickEvidenceLink(link);
       if (await readEvidenceImageSource(image, '首屏大图') !== expected) throw new Error('首屏大图没有换成这一张');
@@ -404,6 +420,7 @@ async function auditInteractiveReports() {
 async function runAttempt(attempt) {
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
   const entry = new URL(url);
+  let canExpand = false;
   const reportId = entry.pathname === '/reports' && entry.searchParams.get('report')?.trim();
   if (reportId && trustedTargetHost) {
     const state = await page.waitForFunction(reportEntryState, undefined, { timeout: settleTimeoutMs });
@@ -420,17 +437,24 @@ async function runAttempt(attempt) {
       await page.goto(`${entry.origin}/api/reports/${encodeURIComponent(reportId)}/raw`,
         { waitUntil: 'domcontentloaded', timeout: 45000 });
     } else if (entryState === 'report') {
-      // 用阅读器自身的展开入口，让桌面核验覆盖完整的截图导航，保留原报告和沙箱。
-      const expand = page.getByRole('button', { name: '全屏查看报告', exact: true });
-      if (await expand.isVisible()) await expand.click({ timeout: 5000 });
+      canExpand = true;
     }
   }
   // 仅目录页需要点击标题。直达报告已选中目标，不能再次触发加载。
-  if (mustText && !reportId) {
+  // 本地诊断文件本身就是正文。点它的标题会先把播放器滚出首屏。
+  if (mustText && !reportId && !await page.locator('meta[name="map-acceptance-template"]').count()) {
     await page.getByText(new RegExp(mustText)).first().click({ timeout: 8000 }).catch(() => {});
     await page.getByText(new RegExp(mustText)).first().waitFor({ state: 'visible', timeout: settleTimeoutMs }).catch(() => {});
   }
   const rendered = await waitForRenderedContent(mustText, minImg);
+  let readings;
+  try { readings = await auditReader(page, settleTimeoutMs); }
+  catch (error) { throw Object.assign(error, { code: 'REPORT_READER_FAILED' }); }
+  // 读者首开和窄屏都通过后，再用宿主的展开入口走完整桌面路径。
+  if (canExpand) {
+    const expand = page.getByRole('button', { name: '全屏查看报告', exact: true });
+    if (await expand.isVisible()) await expand.click({ timeout: 5000 });
+  }
   // 折叠的正文图只有点击证据卡片后才会加载，在对应的文档里逐张验证。
   await page.waitForFunction(() => Array.from(document.images).every((img) => img.loading === 'lazy' || img.complete),
     null, { timeout: settleTimeoutMs }).catch(() => {});
@@ -446,7 +470,7 @@ async function runAttempt(attempt) {
   // 故仅当 必现文字未命中 或 图片数不达标 时，才用关键词区分"死页"与"内容缺失"。
   const deadKeywordHit = ['暂无可预览', '未对外开放', '页面不存在', '链接已失效', '无权访问', '404'].some((k) => txt.includes(k));
   const dead = (!hasText || !hasRequiredTexts || !okImg) && deadKeywordHit;
-  return { attempt, hasText, hasRequiredTexts, imgCount, minImg, dead, interaction, ok: !dead && hasText && hasRequiredTexts && okImg && interaction.ok };
+  return { attempt, readings, hasText, hasRequiredTexts, imgCount, minImg, dead, interaction, ok: !dead && hasText && hasRequiredTexts && okImg && interaction.ok };
 }
 
 let code = 2;
@@ -494,7 +518,7 @@ try {
       const message = e && e.message ? e.message : String(e);
       attempts.push({ attempt, error: message, ok: false });
       console.log(`  第${attempt}次：加载异常=${message}`);
-      if (e?.code === 'REPORT_ACCESS_REQUIRED') break;
+      if (e?.code === 'REPORT_ACCESS_REQUIRED' || e?.code === 'REPORT_READER_FAILED') break;
       if (attempt < maxAttempts) {
         console.log(`  第${attempt}次异常，${Math.round(retryDelayMs / 1000)}秒后重试一次。`);
         await sleep(retryDelayMs);

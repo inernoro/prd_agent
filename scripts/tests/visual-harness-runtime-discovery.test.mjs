@@ -136,6 +136,41 @@ test('缺失全局安装时发现项目原锁定运行时，不安装软件或�
   assert.deepEqual(seen, ['playwright', '/synthetic/repo/e2e/node_modules/@playwright/test']);
 });
 
+test('验收表单支持现有和旧版提交按钮，停在登录页不能记作成功', async () => {
+  const { loadConfig, login } = await import(harness.href);
+  const cfg = loadConfig(new URL('../acceptance.config.json', harness));
+  const form = cfg.auth.browser;
+  const submit = form.submitSelector;
+  assert.match(submit, /开始身份确认/);
+  assert.match(submit, /进入控制台/);
+  form.userEnv = form.passEnv = 'PATH'; // 只在模拟页面检查调用顺序，不发送表单。
+  const calls = [];
+  let blocked = true;
+  const page = {
+    context: () => ({}),
+    goto: async () => ({ status: () => 200 }),
+    waitForSelector: async () => {},
+    waitForTimeout: async () => {},
+    fill: async sel => { calls.push(sel); },
+    click: async sel => { calls.push(sel); },
+    async waitForURL(matches, options) {
+      assert.equal(options.timeout, 25000);
+      assert.equal(matches(new URL('https://example.test/login?back=/')), false);
+      assert.equal(matches(new URL('https://example.test/')), true);
+      if (blocked) throw Object.assign(new Error('PRIVATE_LOGIN_TRACE'), { name: 'TimeoutError' });
+    },
+    url: () => 'https://example.test/',
+  };
+  await assert.rejects(login(page, 'https://example.test/', cfg), err => {
+    assert.match(err.message, /仍在登录页/);
+    assert.doesNotMatch(err.message, /PRIVATE_LOGIN_TRACE/);
+    return true;
+  });
+  assert.deepEqual(calls, [form.userSelector, form.passSelector, submit]);
+  blocked = false;
+  assert.equal(await login(page, 'https://example.test/', cfg), 'https://example.test/');
+});
+
 test('登录页返回 502 时保留网络原因，不等待表单或提交凭据', async () => {
   const { login } = await import(harness.href);
   const cfg = { auth: { browser: { userEnv: 'PATH', passEnv: 'PATH', loginPath: '/login' } } };

@@ -106,6 +106,9 @@ assert(cvtEntry?.files.some((file) => file.path === 'scripts/prepare_video.py'),
   'create-visual-test-to-kb 内置录屏去静止剪辑与转码脚本 scripts/prepare_video.py');
 assert(cvtEntry?.files.some((file) => file.path === 'scripts/prepare_walkthrough.py'),
   '验收包内置按场次检查真实时序和生成画内字幕的脚本');
+for (const path of ['scripts/reader.css', 'scripts/reader-check.mjs']) {
+  assert(cvtEntry?.files.some((file) => file.path === path), '验收包应分发阅读器依赖 ' + path);
+}
 assert(cvtEntry?.files.some((file) => file.path === 'scripts/recording-pointer.mjs'),
   'create-visual-test-to-kb 内置渐变指针轨迹脚本 scripts/recording-pointer.mjs');
 
