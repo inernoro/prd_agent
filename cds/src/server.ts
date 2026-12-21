@@ -170,7 +170,7 @@ import { buildGateStatus } from './services/build-gate.js';
 import { getEventLoopLag } from './services/event-loop-lag.js';
 import { getWorkloadCgroupStatus } from './services/workload-cgroup.js';
 import { collectControlPlanePressure } from './services/control-plane-pressure.js';
-import type { UptimeCycleHealth } from './services/uptime-monitor.js';
+import type { UptimeCycleHealth, UptimeMonitorService } from './services/uptime-monitor.js';
 import type { OffHostAuditBreakerState } from './services/offhost-audit-log.js';
 import { GitHubAppClient } from './services/github-app-client.js';
 import { verifyProjectReleaseCI } from './services/project-release-ci.js';
@@ -223,6 +223,7 @@ import { WorkspaceService } from './services/workspace-service.js';
 import { createGithubAuthMiddleware } from './middleware/github-auth.js';
 import { createHumanProjectAccessMiddleware } from './middleware/human-project-access.js';
 import { ARTIFACT_VERIFICATION_SOURCE } from './shared/artifact-verification-metrics.js';
+import { createProjectActivityRouter } from './routes/project-activity.js';
 import { createUserProjectAccessRouter } from './routes/user-project-access.js';
 import { resolveActorFromRequest } from './services/actor-resolver.js';
 import { selfUpdateCompletionAt, type StateService } from './services/state.js';
@@ -700,7 +701,7 @@ export interface ServerDeps {
    * 探活监控（晚绑定：它在 createServer 之后才构造，index.ts 建好后回填）。
    * /healthz 据此暴露「探活循环是否停摆」——2026-09-08 前它卡死 24 小时无人知晓。
    */
-  uptimeMonitor?: { getCycleHealth(): UptimeCycleHealth } | null;
+  uptimeMonitor?: { getCycleHealth(): UptimeCycleHealth; getSummary?: UptimeMonitorService['getSummary'] } | null;
   routeProbeTiming?: RouteProbeTiming;
   onLocalDashboardReady?: () => void;
   /** 离机审计熔断状态（healthz 暴露） */
@@ -750,7 +751,7 @@ function isAccountCredentialRequest(req: express.Request): boolean {
   if (/^\/api\/(?:identity-connections(?:\/|$)|identity\/connections\/[^/]+\/self-confirm\/?$)/i.test(path)) return true;
   if (/^\/api\/auth\/(?:recovery-requests|account-action-audit|my-sessions|account-proposals|key-notification-owners|external\/(?:github|google))(?:\/|$)/i.test(path)) return true;
   if (req.method !== 'POST' && req.method !== 'PATCH') return false;
-  return /^\/api\/(?:login|auth\/(?:login|bootstrap|change-password(?:\/approval)?|users(?:\/[^/]+)?|account-actions(?:\/[^/]+\/[^/]+)?|system-password\/.*|invitations\/activate))\/?$/i.test(path);
+  return /^\/api\/(?:login|auth\/(?:login|bootstrap|change-password(?:\/approval)?|users(?:\/[^/]+)?|account-actions(?:\/[^/]+\/[^/]+)?|system-password\/.*|invitations\/(?:preview|activate)))\/?$/i.test(path);
 }
 
 function normalizedSealedStoragePath(value: unknown): string | null {
@@ -1362,6 +1363,7 @@ function buildApiLabelIndex() {
     'GET /auth/sign-in-notice': '查看本人退出原因',
     'GET /auth/system-password': '读取系统账号状态',
     'POST /auth/system-password/prepare': '登记系统账号口令变更',
+    'POST /auth/invitations/preview': '核对账号邀请',
     'POST /auth/invitations/activate': '激活受邀请的账号',
     'POST /auth/recovery-requests': '登记身份恢复申请',
     'GET /auth/recovery-requests': '查看身份恢复申请',
@@ -1942,6 +1944,8 @@ function buildApiLabelIndex() {
     [/^GET \/branches\/[^/]+\/resources$/, '列出分支资源'],
     [/^GET \/branches\/[^/]+\/resources\/[^/]+\/database-passes$/, '列出分支数据库通行证'],
     [/^POST \/branches\/[^/]+\/resources\/[^/]+\/database-passes$/, '申请分支数据库通行证'],
+    [/^GET \/bug-reports\/[^/]+\/attachments\/[^/]+$/, '查看缺陷截图'],
+    [/^GET \/projects\/[^/]+\/activity\/[^/]+$/, '查看项目运行与验收'],
     [/^POST \/branches\/[^/]+\/resources\/[^/]+\/database-passes\/[^/]+\/activate$/, '激活分支数据库通行证'],
     [/^GET \/branches\/[^/]+\/resources\/[^/]+\/database-passes\/[^/]+\/credentials$/, '读取分支数据库通行凭据'],
     [/^GET \/branches\/[^/]+\/resources\/[^/]+\/external-access$/, '查看分支资源外部访问设置'],
@@ -4009,7 +4013,7 @@ export function createServer(deps: ServerDeps): express.Express {
       if (authMode === 'disabled' && !ssoGateEnabled) return next();
       if (req.path === '/') return next();
       if ((req as typeof req & { cdsSsoIdentity?: unknown }).cdsSsoIdentity) return next();
-      if (req.path === '/login' || req.path === '/connect-device' || req.path === '/login.html' || req.path === '/auth/sso' || req.path === '/api/login' || req.path === '/api/logout') return next();
+      if (req.path === '/activate' || req.path === '/login' || req.path === '/connect-device' || req.path === '/login.html' || req.path === '/auth/sso' || req.path === '/api/login' || req.path === '/api/logout') return next();
       // 本地登录和首启状态必须先放行到 auth-local router；旧版服务未挂载
       // 时仍会落到 404，登录页据此回退 /api/login，保住原始单账号部署。
       if (req.path === '/api/auth/login' || req.path === '/api/auth/bootstrap' || req.path === '/api/auth/bootstrap-status') return next();
@@ -6061,6 +6065,7 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use('/api', createRegistryCredentialsRouter({
     state: deps.stateService, store: registryCredentials, shell: deps.shell, authMode,
   }));
+  app.use('/api', createProjectActivityRouter(deps));
   app.use('/api', createProjectsRouter({
     registryCredentials: isPreviewInstance() ? undefined : registryCredentials,
     workspaceDemoProject: () => publicWorkspacePreview() ? PREVIEW_DEMO_PROJECT_ID : undefined,

@@ -5,6 +5,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { AppRail, canManageSystemSettings, canShowProjectActions, canUseConsolePreview, ConsoleAuthContext, OwnerConsoleRoute, PaletteHint, useCanManageConsole, useCanShowProjectActions } from '../../web/src/components/layout/AppShell';
+import { projectDestination, projectDestinations } from '../../web/src/lib/projectNavigation';
 import { readProjectActionsContour, rememberProjectActionsContour } from '../../web/src/lib/projectActionsContour';
 import { settingsTabForViewer } from '../../web/src/pages/CdsSettingsPage';
 import { ExtraServicesPanel } from '../../web/src/components/branch/ExtraServicesPanel';
@@ -30,12 +31,14 @@ describe('human project access UI wiring', () => {
     expect(list).toContain('{canManageProjects ? <DropdownMenu');
     expect(list).toContain('canManageProjects={canManageProjects}');
     expect(list).toContain('还没有获授权的项目');
-    expect(list).toContain('用户管理 → 项目授权');
+    expect(list).toContain('账号与登录 → 成员 → 项目授权');
   });
   it('binds the user selection to the persisted user ID and server-authoritative saved set', () => {
     const dialog = read('pages/cds-settings/components/UserProjectAccessDialog.tsx');
     expect(dialog).toContain('encodeURIComponent(user.id)');
-    expect(dialog).toContain('method: \'PUT\', body: { projectIds: selected }');
+    expect(dialog).toContain('method: \'PUT\', body: {');
+    expect(dialog).toContain('projectIds: selection.projectIds');
+    expect(dialog).toContain('includeFutureProjects: selection.includeFutureProjects');
     expect(dialog).toContain('setData(result)');
     expect(dialog).not.toMatch(/localStorage|sessionStorage/);
   });
@@ -67,6 +70,25 @@ describe('human project access UI wiring', () => {
     expect(owner).toContain('CDS 系统设置');
     expect(owner).toContain('href="/release-center"');
     expect(owner).not.toContain('href="/overview"');
+  });
+  it('keeps each card destination on the same authorized project in the member rail', () => {
+    const id = 'project-a';
+    const member = renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: ['/status/' + id] },
+      createElement(ConsoleAuthContext.Provider, { value: { status: { enabled: true, user: { id: 'viewer' } }, pending: false, retry() {} } },
+        createElement(AppRail, { active: 'status', canManageSettings: false, canLogout: true, logoutState: 'idle',
+          onLogout() {}, onAgentAccess() {}, onBugReport() {} }))));
+    expect(projectDestinations.map(item => item.area)).toEqual([
+      'release-center', 'task-schedule', 'reports', 'status', 'improvements', 'code-reviews', 'engineering-planning', 'design',
+    ]);
+    for (const item of projectDestinations) {
+      const href = projectDestination(item.area, id);
+      expect(href).toContain(id);
+      expect(member).toContain(`href="${href}"`);
+    }
+    expect(member).not.toContain('CDS 系统设置');
+    expect(list).toContain('projectDestination(area, project.id)');
+    expect(list).toContain('只看此项目');
+    expect(list).toMatch(/canManageProjects && <>[\s\S]*onSelect=\{onTogglePause\}[\s\S]*onSelect=\{onDelete\}/);
   });
   it('fails closed before auth resolves and keeps legacy owner/disabled mode compatibility', () => {
     expect(canManageSystemSettings(null)).toBe(false);

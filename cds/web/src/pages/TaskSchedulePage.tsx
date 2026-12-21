@@ -142,6 +142,11 @@ const RUN_FILTERS: { key: RunFilterKey; label: string }[] = [
 
 
 export function TaskSchedulePage(): JSX.Element {
+  const { search } = useLocation();
+  return <TaskScheduleWorkspace key={taskScheduleProjectReference(search)} />;
+}
+
+function TaskScheduleWorkspace(): JSX.Element {
   const location = useLocation();
   const [selectionParams, setSelectionParams] = useSearchParams();
   const selectedId = selectionParams.get('job') || '';
@@ -172,6 +177,7 @@ export function TaskSchedulePage(): JSX.Element {
     params.delete('section');
     return params.toString();
   }, [location.search]);
+  const projectFilter = taskScheduleProjectReference(projectSearch);
   const [projects, setProjects] = useState<ProjectLite[]>([]);
   const [rawJobs, setJobs] = useState<ScheduledJob[]>([]);
   const [runs, setRuns] = useState<ScheduledJobRun[]>([]);
@@ -229,10 +235,16 @@ export function TaskSchedulePage(): JSX.Element {
     const ticket = readGate.current.begin();
     if (!quiet) setLoading(true);
     try {
+      const projectRequest = apiRequest<{ projects?: ProjectLite[] }>('/api/projects');
+      // Resolve slugs before querying the limited run history. A local filter
+      // over the global latest runs can silently hide a quieter project's runs.
+      const filter = projectFilter ? (await projectRequest).projects?.find(p => p.id === projectFilter || p.slug === projectFilter) : undefined;
+      if (projectFilter && !filter) throw new Error('项目不存在或尚未授权，请切换项目。');
+      const scope = filter ? `&project=${encodeURIComponent(filter.id)}` : '';
       const [projectRes, jobRes, runRes] = await Promise.all([
-        apiRequest<{ projects?: ProjectLite[] }>('/api/projects'),
-        apiRequest<{ jobs: ScheduledJob[] }>('/api/scheduled-jobs?nextRuns=64'),
-        apiRequest<{ runs: ScheduledJobRun[] }>('/api/scheduled-jobs/runs?limit=400'),
+        projectRequest,
+        apiRequest<{ jobs: ScheduledJob[] }>(`/api/scheduled-jobs?nextRuns=64${scope}`),
+        apiRequest<{ runs: ScheduledJobRun[] }>(`/api/scheduled-jobs/runs?limit=400${scope}`),
       ]);
       if (!readGate.current.accept(ticket)) return;
       const nextProjects = projectRes.projects || [];
@@ -249,7 +261,7 @@ export function TaskSchedulePage(): JSX.Element {
       setLoadError(userErrorMessage(err));
       setLoading(false);
     }
-  }, [projectSearch]);
+  }, [projectSearch, projectFilter]);
 
   useEffect(() => {
     readGate.current.newSession();
@@ -661,6 +673,20 @@ export function TaskSchedulePage(): JSX.Element {
       <Workspace fluid className="cds-workspace--fill cds-workspace--bleed">
         <div ref={rootRef} className="flex h-full min-h-0 flex-col">
         {loading && !hasSnapshot ? <TaskScheduleSkeleton section={section} detail={Boolean(selectedId)} /> : <>
+        {section !== 'platform' && <div className="flex items-center gap-3 px-4 pt-3 text-sm">
+          <label htmlFor="schedule-project">所属项目</label>
+          <select id="schedule-project" className={`${compactInputClass} max-w-[65%] sm:max-w-xs`}
+            value={projects.find(p => p.id === projectFilter || p.slug === projectFilter)?.id || ''}
+            onChange={event => {
+              const params = new URLSearchParams(selectionParams);
+              if (event.target.value) params.set('project', event.target.value); else params.delete('project');
+              params.delete('job');
+              setSelectionParams(params);
+            }}>
+            <option value="">全部项目</option>
+            {projects.map(p => <option key={p.id} value={p.id}>{projectName(p.id)}</option>)}
+          </select>
+        </div>}
         <TaskCenterNavigation section={selectedJob ? 'tasks' : section} badgeFor={sectionBadge} onSelect={setSection} />
         <div className={TASK_SECTIONS_CLASS}>
         {error ? <ErrorBlock message={error} /> : null}

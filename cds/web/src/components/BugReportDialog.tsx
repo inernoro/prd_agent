@@ -14,6 +14,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Bug, ImagePlus, Loader2, Paperclip, X } from 'lucide-react';
 
+import { BugReportHistory } from './BugReportHistory';
 import { Button } from '@/components/ui/button';
 import { apiRequest } from '@/lib/api';
 import {
@@ -59,6 +60,7 @@ export function BugReportDialog(): JSX.Element | null {
   const [submitting, setSubmitting] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [history, setHistory] = useState(false);
   const [result, setResult] = useState<BugReportSubmitResult | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -95,6 +97,7 @@ export function BugReportDialog(): JSX.Element | null {
 
   const closeDialog = useCallback(() => {
     setOpen(false);
+    setHistory(false);
     resetForm();
   }, [resetForm]);
 
@@ -247,14 +250,17 @@ export function BugReportDialog(): JSX.Element | null {
         onClick={(event) => event.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        aria-label="提交缺陷"
+        aria-label={history ? '提交记录' : '提交缺陷'}
       >
         <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3">
           <div className="flex items-center gap-2 text-sm font-medium">
             <Bug className="size-5 text-primary" />
-            提交缺陷
-            <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] text-muted-foreground">{hint}</span>
+            {history ? '提交记录' : '提交缺陷'}
+            <span className="hidden sm:inline rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] text-muted-foreground">{hint}</span>
           </div>
+          <Button className="ml-auto mr-2" size="sm" variant="outline" disabled={submitting} onClick={() => setHistory(value => !value)}>
+            {history ? '返回提交' : '提交记录'}
+          </Button>
           <button
             type="button"
             onClick={closeDialog}
@@ -265,6 +271,7 @@ export function BugReportDialog(): JSX.Element | null {
           </button>
         </div>
 
+        {history ? <BugReportHistory /> : <>
         <div
           className="flex flex-col gap-3 px-4 py-3"
           style={{ minHeight: 0, flex: 1, overflowY: 'auto', overscrollBehavior: 'contain' }}
@@ -396,6 +403,7 @@ export function BugReportDialog(): JSX.Element | null {
             {submitting ? '提交中…' : result ? '再提交一条' : '提交缺陷'}
           </Button>
         </div>
+        </>}
       </div>
     </div>
   ) : null;

@@ -113,6 +113,8 @@ export function MyAccountTab({ loginMethods, accountProviders }: {
   const bindingProvider = result.get('provider');
   const bindingLabel = providers.find(([provider]) => provider === bindingProvider)?.[1];
   const bindingError = result.get('external') === 'error';
+  const activated = result.get('external') === 'activated'
+    && providers.some(([provider]) => provider === bindingProvider && user.linkedLogins?.[provider]);
   const errorCode = result.get('code');
   async function detach(provider: typeof providers[number][0]): Promise<void> {
     setUnlinkError('');
@@ -124,11 +126,13 @@ export function MyAccountTab({ loginMethods, accountProviders }: {
   return (
     <div className="space-y-6">
       <Section title="我的账号">
+        {activated ? <p role="status" className="mb-3 text-sm text-ok-ink">账号已激活。下次可使用 {bindingLabel} 登录。</p> : null}
         <div className="flex min-w-0 flex-wrap items-start gap-3 rounded-lg border border-border bg-card p-4">
           <span className="grid size-10 shrink-0 place-items-center rounded-full bg-accent text-foreground" aria-hidden="true">{Array.from(user.name || handle)[0]}</span>
           <div className="min-w-0">
-            <p className="break-words text-base font-semibold">{user.name || handle}</p>
-            <p className="break-words text-sm text-muted-foreground">{handle} · {accountRoleLabel(user)}</p>
+            <p className="text-xs text-muted-foreground">登录用户名</p>
+            <p className="break-all text-xl font-semibold">{handle}</p>
+            <p className="break-words text-sm text-muted-foreground">{user.name && user.name !== handle ? `${user.name} · ` : ''}{accountRoleLabel(user)}</p>
             <p className="mt-2 break-all font-mono text-xs text-muted-foreground">{user.id}</p>
           </div>
         </div>
