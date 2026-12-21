@@ -13,6 +13,8 @@ const sync = vi.hoisted(() => vi.fn());
 const projects = vi.hoisted(() => vi.fn());
 vi.mock('@/services/real/infraConnections', () => ({ listCodeProjects: projects }));
 vi.mock('@/services/real/apiClient', () => ({ apiRequest: sync }));
+// 普通项目预览不依赖课程服务。即使独立课程目录读取失败，已核对的链接也须保留。
+vi.mock('@/services/real/projectLessons', () => ({ getProjectLessons: async () => fail('UNAVAILABLE', '课程暂不可用') }));
 vi.mock('@/stores/authStore', () => ({ useAuthStore: {} }));
 vi.mock('@/services/real/infraAgentSessions', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/real/infraAgentSessions')>(),

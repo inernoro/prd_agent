@@ -3,6 +3,7 @@ import { Button } from '@/components/design/Button';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { checkProjectPreview, type InfraAgentSessionView } from '@/services/real/infraAgentSessions';
 import { listCodeProjects } from '@/services/real/infraConnections';
+import { ProjectLessonLinks } from './ProjectLessonLinks';
 import { projectLinks } from './cloudProject';
 
 const linkStyle = 'inline-flex min-h-11 items-center whitespace-nowrap text-sm underline md:min-h-0';
@@ -74,7 +75,10 @@ export function ProjectPreviewLink({ session, commit, refresh }: {
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [session.id, commit, attempt]);
 
-  if (typeof state === 'object') return <a className={linkStyle} href={state.url} target="_blank" rel="noopener noreferrer">打开在线预览</a>;
+  if (typeof state === 'object') return <>
+    <ProjectLessonLinks preview={state.url} />
+    <a className={linkStyle} href={state.url} target="_blank" rel="noopener noreferrer">打开在线预览</a>
+  </>;
   if (state === 'denied' || state === 'stale') return <>
     <span role="status" className="text-xs">{state === 'denied' ? '项目授权已变更，请核对原连接。' : '提交已变化，请刷新查看最新版本。'}</span>
     <Button size="sm" onClick={refresh}>刷新草稿</Button>

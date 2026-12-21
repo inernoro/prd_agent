@@ -8,6 +8,7 @@ import { ResponsiveDialog } from '@/components/ui/ResponsiveDialog';
 import { listCodeProjects, type InfraConnectionPublicView } from '@/services/real/infraConnections';
 import { listInfraAgentRuntimeProfiles, listInfraAgentSessions, type InfraAgentRuntimeProfileView, type InfraAgentSessionView } from '@/services/real/infraAgentSessions';
 import { CloudProjectActions, CloudProjectLinks } from './CloudProjectActions';
+import { ProjectLessonLinks } from './ProjectLessonLinks';
 import { CLOUD_APP } from './cloudProject';
 
 export function dedicated(session: InfraAgentSessionView, userId: string) {
@@ -61,6 +62,7 @@ export function ProjectPicker({ session, onChoose, list }: PickerProps) {
   const { config, error, retry } = useProjectConfig();
   const visible = list.items.filter(s => [s.title, s.gitRef, s.gitRepository].some(value => value?.toLowerCase().includes(query.trim().toLowerCase())));
   return <div className="flex min-h-0 flex-col gap-3">
+    <ProjectLessonLinks />
     {config ? <CloudProjectActions connections={config.connections} projectProfiles={config.profiles}
       connectionError="" busy={false} ready={false} profile={null} onSelect={onChoose} />
       : error ? <Button onClick={retry}>项目授权读取失败，重新读取</Button>

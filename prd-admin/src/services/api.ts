@@ -892,6 +892,11 @@ export const api = {
     visibleTools: (keyId: string) => `/api/mcp-console/keys/${keyId}/visible-tools`,
   },
 
+  projectLessons: {
+    list: () => '/api/project-lessons',
+    progress: (id: string) => '/api/project-lessons/' + encodeURIComponent(id) + '/progress',
+  },
+
   // ============ Infra Connections 基础设施连接（剪贴板配对密钥与 CDS 等部署平台建立信任） ============
   infraConnections: {
     projects: () => '/api/infra-connections/projects',

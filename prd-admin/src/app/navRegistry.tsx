@@ -81,6 +81,7 @@ const WebPagesPage = lazy(() => import('@/pages/WebPagesPage'));
 const VideoLibraryPage = lazy(() => import('@/pages/video-library/VideoLibraryPage'));
 const CdsDesignSharePage = lazy(() => import('@/pages/CdsDesignSharePage'));
 const MyAssetsPage = lazy(() => import('@/pages/MyAssetsPage'));
+const ProjectLessonPage = lazy(() => import('@/pages/cds-agent/ProjectLessonPage'));
 const CdsAgentPage = lazy(() => import('@/pages/cds-agent').then(m => ({ default: m.CdsAgentPage })));
 const InfraServicesPage = lazy(() => import('@/pages/infra-services').then(m => ({ default: m.InfraServicesPage })));
 const OpenPlatformTabsPage = lazy(() => import('@/pages/OpenPlatformTabsPage'));
@@ -999,6 +1000,12 @@ export const NAV_REGISTRY: NavRegistryEntry[] = [
       section: 'infra',
       tags: ['智识', '殿堂', '知识', 'library', '社区'],
     },
+  },
+  {
+    path: '/learn/:lessonId',
+    placement: 'fullscreen',
+    permission: 'access',
+    element: fullscreenGuarded('access', <ProjectLessonPage />),
   },
   {
     path: '/cds-agent',
