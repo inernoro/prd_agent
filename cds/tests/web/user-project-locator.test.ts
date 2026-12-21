@@ -102,6 +102,14 @@ describe('管理员定位原项目', () => {
     expect(render().some(node => node.props.title === '没有匹配的项目')).toBe(true);
   });
 
+  it('一键选中或清空筛选结果时保留结果外的授权', async () => {
+    const tree = search(await mount(), 'org/Original');
+    button(tree, '选中筛选结果').props.onClick();
+    expect(checkboxes(render())[0].props.checked).toBe(true);
+    button(render(), '取消选中筛选结果').props.onClick();
+    expect(checkboxes(search(render(), '')).map(node => node.props.checked)).toEqual([true, false, false]);
+  });
+
   it('定位原项目只筛选当前和历史授权，不自动恢复撤回权限', async () => {
     let tree = await mount();
     button(tree, '定位原项目').props.onClick();

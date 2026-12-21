@@ -413,6 +413,22 @@ function settingsHref(project: ProjectSummary): string {
   return `/settings/${encodeURIComponent(project.id)}`;
 }
 
+// Keep Radix's linear keyboard navigation outside the three-column launcher.
+function moveInProjectGrid(event: React.KeyboardEvent<HTMLDivElement>) {
+  const { key, currentTarget: grid, target } = event;
+  if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(key) || !(target instanceof HTMLElement)) return;
+  const items = Array.from(grid.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+  const index = items.indexOf(target);
+  if (index < 0) return;
+  const step = key === 'ArrowLeft' ? -1 : key === 'ArrowRight' ? 1 : key === 'ArrowUp' ? -3 : 3;
+  const next = items[index + step];
+  if (next) {
+    event.preventDefault();
+    event.stopPropagation();
+    next.focus();
+  }
+}
+
 function displayName(project: ProjectSummary): string {
   return project.aliasName || project.name || project.slug || project.id;
 }
@@ -2076,25 +2092,44 @@ export function ProjectCard({
         ) : null}
       </a>
       <div className="cds-project-actions">
-        <DropdownMenu width={300} trigger={<Button variant="ghost" size="icon" className="h-7 w-7" aria-label={`${title} ${menuLabel}`} title={menuLabel}><MoreHorizontal /></Button>}>
-          <div className="grid grid-cols-2 px-1 py-0.5 [&_svg]:size-4 [&_svg]:shrink-0 [&_[role=menuitem]]:gap-2 [&_[role=menuitem]]:px-2">
-            <DropdownItem asChild href={projectHref(project)}>{project.kind === 'shared-service' ? <><Settings />管理共享服务</> : <><GitBranch />查看分支</>}</DropdownItem>
-            <DropdownItem asChild href={`/project-list?project=${encodeURIComponent(project.id)}`}><Filter />只看此项目</DropdownItem>
-            {project.kind !== 'shared-service' && projectDestinations.map(({ area, label, icon: Icon }) =>
-              <DropdownItem key={area} asChild href={projectDestination(area, project.id)}><Icon />{label}</DropdownItem>)}
+        <DropdownMenu width={320} className="cds-project-menu rounded-xl p-2" trigger={
+          <Button variant="ghost" size="icon" className="h-7 w-7" aria-label={`${title} ${menuLabel}`} title={menuLabel}><MoreHorizontal /></Button>
+        }>
+          <div className="cds-project-menu-tools flex items-center gap-1">
+            <span className="min-w-0 flex-1 truncate pl-2 text-base font-semibold" title={title}>{title}</span>
+            <DropdownItem label="只看此项目" asChild href={`/project-list?project=${encodeURIComponent(project.id)}`}><Filter /></DropdownItem>
+            {onTogglePin && <DropdownItem label={pinned ? '取消置顶' : '置顶项目'} onSelect={onTogglePin}>
+              <Pin className={pinned ? 'fill-current text-primary-ink' : undefined} />
+            </DropdownItem>}
+            {onCopyName && <DropdownItem label="复制项目名称" onSelect={onCopyName}><Copy /></DropdownItem>}
           </div>
           <DropdownDivider />
-          {onTogglePin ? <DropdownItem onSelect={onTogglePin}><Pin />{pinned ? '取消置顶' : '置顶项目'}</DropdownItem> : null}
-          {onCopyName ? <DropdownItem onSelect={onCopyName}><Copy />复制项目名称</DropdownItem> : null}
+          {project.kind === 'shared-service' ? (
+            <DropdownItem asChild href={projectHref(project)}><Settings />管理共享服务</DropdownItem>
+          ) : (
+            <div className="cds-project-menu-grid grid grid-cols-3 gap-1" role="group" aria-label="项目功能" onKeyDownCapture={moveInProjectGrid}>
+              <DropdownItem asChild href={projectHref(project)}>
+                <span className="cds-project-menu-icon" style={{ color: 'hsl(var(--group-orange))' }}><GitBranch /></span>查看分支
+              </DropdownItem>
+              {projectDestinations.map(({ area, label, icon: Icon, tone }) =>
+                <DropdownItem key={area} asChild href={projectDestination(area, project.id)}>
+                  <span className="cds-project-menu-icon" style={{ color: `hsl(var(--group-${tone}))` }}><Icon /></span>{label}
+                </DropdownItem>)}
+            </div>
+          )}
           {canManageProjects && <>
             <DropdownDivider />
-            <DropdownItem onSelect={onTogglePause}>{paused ? <Play /> : <Pause />}{paused ? '恢复项目' : '暂停项目'}</DropdownItem>
             {cloneAction ? <DropdownItem onSelect={onClone}><FolderGit2 />{cloneAction}</DropdownItem> : null}
-            <DropdownItem asChild href={settingsHref(project)}><Settings />项目设置</DropdownItem>
-            <DropdownItem onSelect={onAgentKeys}><KeyRound />Agent Key</DropdownItem>
-            <DropdownItem onSelect={onAgentSessions}><Activity />Agent 请求观测台</DropdownItem>
+            <div className="cds-project-menu-actions grid grid-cols-[2fr_3fr]">
+              <DropdownItem onSelect={onAgentKeys}><KeyRound />Agent Key</DropdownItem>
+              <DropdownItem onSelect={onAgentSessions}><Activity />Agent 请求观测台</DropdownItem>
+            </div>
             <DropdownDivider />
-            <DropdownItem onSelect={onDelete} disabled={project.legacyFlag} destructive><Trash2 />{project.legacyFlag ? '请先迁移 legacy 项目' : '删除项目'}</DropdownItem>
+            <div className="cds-project-menu-actions grid grid-cols-3">
+              <DropdownItem asChild href={settingsHref(project)}><Settings />项目设置</DropdownItem>
+              <DropdownItem onSelect={onTogglePause}>{paused ? <Play /> : <Pause />}{paused ? '恢复项目' : '暂停项目'}</DropdownItem>
+              <DropdownItem onSelect={onDelete} disabled={project.legacyFlag} destructive><Trash2 />{project.legacyFlag ? '请先迁移 legacy 项目' : '删除项目'}</DropdownItem>
+            </div>
           </>}
         </DropdownMenu>
       </div>

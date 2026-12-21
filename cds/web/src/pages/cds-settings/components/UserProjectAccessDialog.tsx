@@ -1,5 +1,6 @@
 import { SettingsLoadingContext } from '@/components/skeletons/SettingsSkeleton';
 import { useEffect, useState } from 'react';
+import { Search } from 'lucide-react';
 import { apiRequest, type CdsPublicUser } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogBody, DialogFooter } from '@/components/ui/dialog';
@@ -113,34 +114,41 @@ export function ProjectGrantPicker({ projects, selection, onChange, busy, owner,
   const originalProjects = projects.filter(project => project.authorized || project.previouslyAuthorized);
   const visibleProjects = (originalOnly ? originalProjects : projects).filter(project =>
     !query || [project.name, project.repository ?? '', project.id].some(value => value.toLocaleLowerCase().includes(query)));
-  const hiddenSelectedCount = selected.filter(id => !visibleProjects.some(project => project.id === id)).length;
+  const visibleIds = new Set(visibleProjects.map(project => project.id));
+  const selectedIds = new Set(selected);
+  const hiddenSelectedCount = selected.filter(id => !visibleIds.has(id)).length;
+  const allVisible = visibleProjects.length > 0 && visibleProjects.every(project => selectedIds.has(project.id));
 
   const all = projects.length > 0 && selected.length === projects.length;
-  const checkClass = 'size-4 shrink-0 accent-primary';
+  const checkClass = 'size-[1.125rem] shrink-0 cursor-pointer accent-primary';
   return (
     <fieldset disabled={busy} className="min-w-0 space-y-2.5">
-      <legend className="w-full text-sm font-semibold">项目授权
-        <span className="ml-2 text-xs font-normal text-muted-foreground">已选择 {selected.length} / {projects.length} 个项目</span>
+      <legend className="w-full text-base font-semibold">项目授权
+        <span className="ml-2 text-sm font-normal tabular-nums text-muted-foreground">已选 {selected.length} / {projects.length}</span>
       </legend>
-      <div className="flex flex-wrap gap-x-5 gap-y-2 rounded-lg bg-muted/60 px-3 py-2.5 text-sm">
-        <label className="flex cursor-pointer items-center gap-2">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm">
+        <label className="flex min-h-9 cursor-pointer items-center gap-2">
           <input className={checkClass} type="checkbox" checked={all} disabled={!projects.length}
             ref={el => { if (el) el.indeterminate = selected.length > 0 && !all; }}
             onChange={e => onChange({ ...selection, projectIds: e.target.checked ? projects.map(p => p.id) : [] })} />
           全选当前项目
         </label>
-        {owner ? <label className="flex cursor-pointer items-center gap-2">
+        {owner ? <label className="flex min-h-9 cursor-pointer items-center gap-2">
           <input className={checkClass} type="checkbox" checked={includeFutureProjects}
             onChange={e => onChange({ ...selection, includeFutureProjects: e.target.checked })} />
           自动授权未来所有项目
         </label> : null}
       </div>
-      {owner ? <p className="text-xs text-muted-foreground">未来项目从保存后开始自动加入，关闭后保留已授权的项目。</p> : null}
+      {owner && <p className="text-xs text-muted-foreground">开启后，新建项目会自动加入。关闭后保留已有授权。</p>}
       {projects.length ? <>
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="项目范围">
-          <input type="search" aria-label="搜索项目" value={search} onChange={e => setSearch(e.target.value)}
-            placeholder="项目名、仓库或项目 ID"
-            className="h-9 min-w-32 flex-1 rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+          <label className="relative min-w-36 flex-1">
+            <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <input type="search" aria-label="搜索项目" value={search} onChange={e => setSearch(e.target.value)}
+              onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }}
+              placeholder="搜索项目名、仓库或项目 ID"
+              className="h-10 w-full rounded-lg border border-input bg-background pl-9 pr-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+          </label>
           {history ? <>
             <Button type="button" variant={originalOnly ? 'outline' : 'secondary'} size="sm"
               aria-pressed={!originalOnly} onClick={() => setOriginalOnly(false)}>全部项目（{projects.length}）</Button>
@@ -151,17 +159,18 @@ export function ProjectGrantPicker({ projects, selection, onChange, busy, owner,
         {query || originalOnly ? <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground" role="status">
           <span>显示 {visibleProjects.length} 个项目{hiddenSelectedCount > 0 ? `，另有 ${hiddenSelectedCount} 个已选项目在当前范围外` : ''}。筛选不会改变勾选。</span>
           {visibleProjects.length ? <Button type="button" size="sm" variant="outline" onClick={() => onChange({
-            ...selection, projectIds: [...new Set([...selected, ...visibleProjects.map(p => p.id)])],
-          })}>选中筛选结果</Button> : null}
+            ...selection, projectIds: allVisible ? selected.filter(id => !visibleIds.has(id)) : [...new Set([...selected, ...visibleIds])],
+          })}>{allVisible ? '取消选中筛选结果' : '选中筛选结果'}</Button> : null}
         </div> : null}
         {visibleProjects.length === 0 ? <EmptyBlock title="没有匹配的项目" description="试试清空搜索或切回全部项目，已有选择仍然保留。" /> : null}
-        <div className="max-h-[28dvh] divide-y divide-border overflow-y-auto rounded-md border border-border">
+        <div className={history ? 'max-h-[28dvh] space-y-2 overflow-y-auto' : 'cds-invite-columns grid max-h-[28dvh] gap-2 overflow-y-auto'}>
           {visibleProjects.map(project => (
-            <label key={project.id} className="flex cursor-pointer items-center gap-3 px-3 py-2 hover:bg-muted/50">
-              <input type="checkbox" name="project" value={project.id} className={checkClass} checked={selected.includes(project.id)}
+            <label key={project.id} className={`flex min-w-0 cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 transition-colors ${selectedIds.has(project.id)
+              ? 'border-primary/60 bg-primary/5' : 'border-border hover:bg-muted/60'}`}>
+              <input type="checkbox" name="project" value={project.id} className={checkClass} checked={selectedIds.has(project.id)}
                 onChange={e => onChange({ ...selection, projectIds: e.target.checked ? [...selected, project.id] : selected.filter(id => id !== project.id) })} />
               <span className="min-w-0 flex-1 text-sm">
-                <span className="block break-words">{project.name}</span>
+                <span className="block break-words font-medium">{project.name}</span>
                 <span className="block truncate text-xs text-muted-foreground">{project.repository ? `${project.repository} · ` : ''}{project.id}</span>
               </span>
               {project.authorized || project.previouslyAuthorized ? <span className="text-xs text-muted-foreground">{project.authorized ? '当前已授权' : '曾授权，当前已撤回'}</span> : null}
@@ -169,7 +178,7 @@ export function ProjectGrantPicker({ projects, selection, onChange, busy, owner,
           ))}
         </div>
       </> : <p className="text-sm text-muted-foreground">当前没有可授权的项目。</p>}
-      <p className="text-xs leading-5 text-muted-foreground">可操作所选项目的分支并访问项目功能。系统管理、项目配置、Agent 凭证及正式发布仍需单独权限。</p>
+      <p className="text-xs leading-5 text-muted-foreground">项目授权包含分支操作。系统管理、项目配置、Agent 凭证和正式发布需另行授权。</p>
     </fieldset>
   );
 }

@@ -1,10 +1,11 @@
 import { AccountMembersSkeleton } from '@/components/skeletons/SettingsCatalogSkeletons';
-import { type FormEvent, useContext, useEffect, useState } from 'react';
-import { ArrowRight, CircleUser, Search, UserPlus } from 'lucide-react';
+import { type FormEvent, useContext, useEffect, useId, useState } from 'react';
+import { ArrowRight, Check, CircleUser, Copy, KeyRound, Link2, Search, Shield, UserPlus, UserRound, type LucideIcon } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { ConfirmAction } from '@/components/ui/confirm-action';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { copyTextToClipboard } from '@/lib/clipboard';
 import { ConsoleAuthContext } from '@/lib/consoleAuthContext';
 import { consoleAccountIdentity } from '@/lib/consoleIdentity';
 import { apiRequest, createLocalUser, inviteLocalUser, listUsers, updateUser, type CdsPublicUser } from '@/lib/api';
@@ -320,6 +321,25 @@ function AccountManagement({ owner, viewerId, onToast, durableUsers, availableLo
   );
 }
 
+function MemberChoice<T extends string>({ label, value, options, onChange, disabled }: {
+  label: string; value: T; options: ReadonlyArray<[T, string, LucideIcon]>; onChange: (next: T) => void; disabled: boolean;
+}) {
+  const name = useId();
+  return <fieldset disabled={disabled} className="min-w-0">
+    <legend className="mb-1.5 text-xs font-semibold text-muted-foreground">{label}</legend>
+    <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
+      {options.map(([key, text, Icon]) => (
+        <label key={key} className="cursor-pointer">
+          <input className="peer sr-only" type="radio" name={name} value={key} checked={key === value} onChange={() => onChange(key)} />
+          <span className="flex min-h-11 items-center justify-center gap-1.5 rounded-md text-sm font-medium text-muted-foreground transition-colors hover:text-foreground peer-checked:bg-card peer-checked:text-primary-ink peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-ring sm:min-h-9">
+            <Icon aria-hidden className="size-4" />{text}
+          </span>
+        </label>
+      ))}
+    </div>
+  </fieldset>;
+}
+
 function CreateMemberDialog({ owner, durable, onClose, onCreated }: {
   owner: boolean; durable: boolean; onClose: () => void; onCreated: (user: CdsPublicUser) => void;
 }): JSX.Element {
@@ -331,7 +351,7 @@ function CreateMemberDialog({ owner, durable, onClose, onCreated }: {
   const [error, setError] = useState('');
   const [method, setMethod] = useState<'invite' | 'password'>('invite');
   const [invitation, setInvitation] = useState<{ url: string; expiresAt: string } | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'manual'>('idle');
 
   const [projects, setProjects] = useState<GrantProject[] | null>(null);
   const [selection, setSelection] = useState(emptySelection);
@@ -348,6 +368,16 @@ function CreateMemberDialog({ owner, durable, onClose, onCreated }: {
     return () => ctrl.abort();
   }, [loadAttempt]);
 
+  async function copyInvitation(url: string) {
+    setCopyState('idle');
+    try {
+      await copyTextToClipboard(url);
+      setCopyState('copied');
+    } catch {
+      setCopyState('manual');
+    }
+  }
+
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
     if (busy || !projects) return;
@@ -355,12 +385,14 @@ function CreateMemberDialog({ owner, durable, onClose, onCreated }: {
     setError('');
     const input = { username, name: name || undefined, role, externalLoginAllowed: true };
     let account = created;
+    let link = invitation;
     try {
       if (!account) {
         if (method === 'invite') {
           const { user, invitation: issued } = await inviteLocalUser(input);
           account = user;
-          setInvitation({ url: new URL(issued.path, window.location.origin).href, expiresAt: issued.expiresAt });
+          link = { url: new URL(issued.path, window.location.origin).href, expiresAt: issued.expiresAt };
+          setInvitation(link);
         } else {
           account = await createLocalUser({ ...input, password, temporaryPassword: true });
           setPassword('');
@@ -372,65 +404,92 @@ function CreateMemberDialog({ owner, durable, onClose, onCreated }: {
         await saveProjectSelection(account, selection, projects, owner);
       }
       setPending(false);
-      if (method === 'password') onClose();
+      if (link) void copyInvitation(link.url);
+      else onClose();
     } catch (reason) {
       setPending(Boolean(account));
       setError((account ? '账号已创建，未能确认项目授权。' : '') + (reason instanceof Error ? reason.message : String(reason)));
     } finally { setBusy(false); }
   }
 
+  const ready = invitation && created && !busy && !pending;
+  const invite = method === 'invite';
   return (
     <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
-      <DialogContent className="max-h-[90dvh] max-w-xl">
-        <DialogHeader><DialogTitle>{created ? `账号已创建 · ${accountName(created)}` : '创建账号'}</DialogTitle>
-          <DialogDescription>{durable ? '成员可以自行选择可用的登录方式。' : '当前实例使用内存存储，重启后新账号会丢失。'}</DialogDescription>
+      <DialogContent frame className={ready ? 'max-w-lg' : 'max-w-2xl'}>
+        <DialogHeader className="shrink-0 border-b border-border px-6 py-4 pr-12 text-left">
+          <DialogTitle className="flex items-center gap-2">
+            {ready ? <Check className="size-5 text-ok-ink" /> : <UserPlus className="size-5 text-primary-ink" />}
+            {ready ? '邀请链接已生成' : pending ? '补充项目授权' : '邀请成员'}
+          </DialogTitle>
+          <DialogDescription>
+            {ready ? `仅将链接私发给 ${accountName(created)}，有效至 ${new Date(invitation.expiresAt).toLocaleString()}。`
+              : pending && created ? `已创建 ${accountName(created)}，重试只会更新项目授权。`
+              : invite ? '成员打开邀请链接后，自行设置登录密码。' : '请私下告知成员初始口令，首次登录时需要更换。'}
+          </DialogDescription>
         </DialogHeader>
-        {created && !busy && !pending ? <p className="text-sm text-muted-foreground" role="status">
-          已授权 {selection.projectIds.length} 个当前项目{selection.includeFutureProjects ? '，并已开启未来项目自动授权' : ''}。
-        </p> : null}
-        {invitation && !busy ? (
-          <div className="grid gap-3">
+        {ready ? <>
+          <DialogBody className="space-y-4 px-6 py-5">
+            <p className="text-sm">已授权 {selection.projectIds.length} 个当前项目{selection.includeFutureProjects ? '，并已开启未来项目自动授权' : ''}。</p>
             <Field label="一次性激活链接">
-              <input aria-label="一次性激活链接" className={accountInputClass} readOnly value={invitation.url}
-                onFocus={event => event.target.select()} />
+              <div className="flex items-center gap-2">
+                <input aria-label="一次性激活链接" className={`${accountInputClass} min-w-0`} readOnly value={invitation.url}
+                  onFocus={event => event.target.select()} onClick={event => event.currentTarget.select()} />
+                <Button variant="outline" onClick={() => void copyInvitation(invitation.url)}>
+                  <Copy />{copyState === 'copied' ? '再次复制' : '复制激活链接'}
+                </Button>
+              </div>
             </Field>
-            <p className="text-sm text-muted-foreground">仅发给此成员。链接有效至 {new Date(invitation.expiresAt).toLocaleString()}。</p>
-            <div className="flex flex-wrap gap-2">
-              <Button onClick={() => { void navigator.clipboard.writeText(invitation.url).then(() => setCopied(true)).catch(() => setError('请选中链接并手动复制')); }}>
-                {copied ? '已复制' : '复制激活链接'}
+            <p role="status" className="text-sm">
+              {copyState === 'copied' ? <span className="text-ok-ink">邀请链接已复制，可以直接粘贴发送。</span>
+                : copyState === 'manual' ? '浏览器未允许自动复制，点击链接可全选后手动复制。' : '正在复制邀请链接…'}
+            </p>
+          </DialogBody>
+          <DialogFooter className="shrink-0 border-t border-border px-6 py-3"><Button onClick={onClose}>完成</Button></DialogFooter>
+        </> : (
+          <form onSubmit={submit} className="flex min-h-0 flex-col">
+            <DialogBody className="space-y-5 px-6 py-5">
+              {!durable && <p className="text-xs text-warn-ink">当前实例使用内存存储，重启后新账号会丢失。</p>}
+              {!pending && <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="cds-invite-columns col-span-full grid gap-4">
+                  <Field label="用户名">
+                    <input aria-label="用户名" className={accountInputClass} placeholder="用于登录 CDS" required minLength={3} maxLength={32}
+                      value={username} onChange={event => setUsername(event.target.value)} disabled={busy} autoComplete="off" />
+                  </Field>
+                  <Field label="显示名">
+                    <input aria-label="显示名" className={accountInputClass} placeholder="选填" maxLength={100}
+                      value={name} onChange={event => setName(event.target.value)} disabled={busy} autoComplete="off" />
+                  </Field>
+                </div>
+                {owner && <MemberChoice label="角色" value={role} onChange={setRole} disabled={busy}
+                  options={[['member', '成员', UserRound], ['admin', '管理员', Shield]]} />}
+                <MemberChoice label="首次登录" value={method} onChange={setMethod} disabled={busy}
+                  options={[['invite', '邀请链接', Link2], ['password', '初始口令', KeyRound]]} />
+                {!invite && <div className={owner ? 'col-span-full' : undefined}>
+                  <Field label="设置初始口令（至少 8 位）">
+                    <input aria-label="设置初始口令" className={accountInputClass} type="password" required minLength={8} maxLength={512}
+                      value={password} onChange={event => setPassword(event.target.value)} disabled={busy} autoComplete="new-password" />
+                  </Field>
+                </div>}
+              </div>}
+              {pending && invitation && <Field label="一次性激活链接（请先确认授权）">
+                <input aria-label="一次性激活链接" className={accountInputClass} readOnly value={invitation.url} onFocus={event => event.target.select()} />
+              </Field>}
+              <div className="border-t border-border pt-4">
+                {projects ? <ProjectGrantPicker projects={projects} selection={selection} onChange={setSelection} busy={busy} owner={owner} />
+                  : loadFailed ? <Button type="button" variant="outline" onClick={() => setLoadAttempt(n => n + 1)}>重新加载授权项目</Button>
+                  : <LoadingBlock label="加载授权项目" />}
+              </div>
+            </DialogBody>
+            {error && <div className="px-6 pb-2"><ErrorBlock message={error} /></div>}
+            <DialogFooter className="shrink-0 flex-row items-center justify-end gap-2 border-t border-border px-6 py-4 sm:space-x-0">
+              <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>取消</Button>
+              <Button type="submit" disabled={busy || !projects}>
+                {busy ? '正在保存…' : pending ? '重试项目授权' : invite ? <><Copy />创建并复制邀请链接</> : '创建账号'}
               </Button>
-              {!pending ? <Button variant="outline" onClick={onClose}>完成</Button> : null}
-            </div>
-          </div>
-        ) : null}
-        {error ? <ErrorBlock message={error} /> : null}
-        {!created || pending || busy ? <form onSubmit={submit} className="grid gap-3">
-          {!created ? <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label="用户名"><input aria-label="用户名" className={accountInputClass} required minLength={3} maxLength={32}
-            value={username} onChange={event => setUsername(event.target.value)} disabled={busy} autoComplete="off" /></Field>
-          <Field label="显示名"><input aria-label="显示名" className={accountInputClass} maxLength={100}
-            value={name} onChange={event => setName(event.target.value)} disabled={busy} autoComplete="off" /></Field>
-          {owner ? <Field label="角色"><select aria-label="角色" className={accountInputClass} value={role} disabled={busy}
-            onChange={event => setRole(event.target.value === 'admin' ? 'admin' : 'member')}>
-            <option value="member">成员</option><option value="admin">管理员</option>
-          </select></Field> : null}
-          <Field label="首次登录">
-            <select aria-label="首次登录" className={accountInputClass} value={method} disabled={busy}
-              onChange={event => setMethod(event.target.value === 'password' ? 'password' : 'invite')}>
-              <option value="invite">一次性邀请，成员自行激活</option>
-              <option value="password">初始口令，首次登录时更换</option>
-            </select>
-          </Field>
-          {method === 'password' ? <Field label="初始口令（至少 8 位）"><input aria-label="初始口令" className={accountInputClass} type="password" required minLength={8} maxLength={512}
-            value={password} onChange={event => setPassword(event.target.value)} disabled={busy} autoComplete="new-password" /></Field> : null}
-          </div> : null}
-          {projects ? <ProjectGrantPicker projects={projects} selection={selection} onChange={setSelection} busy={busy} owner={owner} />
-            : loadFailed ? <Button type="button" variant="outline" onClick={() => setLoadAttempt(n => n + 1)}>重新加载授权项目</Button>
-            : <LoadingBlock label="加载授权项目" />}
-          <Button type="submit" className="justify-self-start" disabled={busy || !projects}>
-            {busy ? '正在保存' : pending ? '重试项目授权' : '创建账号'}
-          </Button>
-        </form> : null}
+            </DialogFooter>
+          </form>
+        )}
       </DialogContent>
     </Dialog>
   );

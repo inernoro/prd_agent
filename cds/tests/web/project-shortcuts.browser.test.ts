@@ -1,0 +1,120 @@
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { build } from 'esbuild';
+import { chromium } from 'playwright';
+import { expect, it } from 'vitest';
+
+const web = createRequire(path.resolve('web/package.json'));
+
+it('卡片九宫格保留项目范围，邀请授权成功后才复制，重试不会重复建号', async () => {
+  const bundle = await build({
+    stdin: { resolveDir: path.resolve('web'), loader: 'tsx', contents: `
+      import { createRoot } from 'react-dom/client';
+      import { MemoryRouter } from 'react-router-dom';
+      import { UsersTab } from './src/pages/cds-settings/tabs/UsersTab';
+      import { ProjectCard } from './src/pages/ProjectListPage';
+      import { ConsoleAuthContext } from './src/lib/consoleAuthContext';
+      const owner = location.search === '?owner';
+      const status = { enabled: true, user: { id: 'viewer', isSystemOwner: owner } };
+      const project = { id: 'demo', name: '示例', slug: 'demo', branchCount: 0, runningServiceCount: 0 };
+      const noop = () => {};
+      createRoot(document.getElementById('root')).render(<MemoryRouter>
+        <ConsoleAuthContext.Provider value={{status}}>
+          <ProjectCard project={project} canManageProjects={owner} onTogglePin={noop} onCopyName={noop} />
+          <UsersTab view="members" availableLogins={{}} durableUsers onToast={noop} changeView={noop} />
+        </ConsoleAuthContext.Provider>
+      </MemoryRouter>);
+    ` },
+    alias: { '@': path.resolve('web/src') }, jsx: 'automatic', format: 'esm', bundle: true, write: false,
+    define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
+    loader: { '.css': 'empty', '.svg': 'dataurl', '.webp': 'dataurl' },
+  });
+  const { css } = await web('postcss')([web('tailwindcss')({
+    ...web('tailwindcss/loadConfig')(path.resolve('web/tailwind.config.js')),
+    content: ['web/src/{components/ui/*,pages/ProjectListPage,pages/cds-settings/tabs/UsersTab,pages/cds-settings/components/UserProjectAccessDialog}.tsx'],
+  })]).process(await readFile('web/src/index.css', 'utf8'), { from: path.resolve('web/src/index.css') });
+  const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
+    ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    page.setDefaultTimeout(6_000);
+    const writes: string[] = [], copies: string[] = [];
+    let allowCopy = true;
+    await page.exposeFunction('recordCopy', (text: string) => {
+      if (!allowCopy) throw new Error('复制受限');
+      copies.push(text);
+    });
+    await page.addInitScript(`
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: text => window.recordCopy(text) } });
+      document.execCommand = () => false;
+    `);
+    const projects = [{ id: 'demo', name: '示例' }, { id: 'other', name: '其他' }];
+    const pathToActivate = '/activate#invite=fixture';
+    let attempts = 0;
+    await page.route('**/*', async route => {
+      const req = route.request(), url = new URL(req.url());
+      if (req.resourceType() === 'document') return route.fulfill({ contentType: 'text/html',
+        body: '<!doctype html><meta charset="utf-8"><style>' + css + '</style><div id="root"></div><script type="module" src="/fixture.js"></script>' });
+      if (url.pathname === '/fixture.js') return route.fulfill({ contentType: 'text/javascript', body: bundle.outputFiles[0].text });
+      if (req.method() === 'GET') return route.fulfill({ json: { users: [], sessions: [], requests: [], projects } });
+      const api = url.pathname.replace(/^\/_cds\//, '/');
+      writes.push(req.method() + ' ' + api);
+      if (req.method() === 'POST' && api === '/api/auth/users') {
+        return route.fulfill({ json: { user: { id: 'new', username: 'example' },
+          invitation: { path: pathToActivate, expiresAt: '2099-01-01T00:00:00Z' } } });
+      }
+      if (req.method() !== 'PUT' || api !== '/api/auth/users/new/projects') return route.fulfill({ status: 404 });
+      if (++attempts === 1) return route.fulfill({ status: 409, json: { error: '暂时无法保存' } });
+      return route.fulfill({ json: { ...req.postDataJSON(), projects } });
+    });
+    for (const owner of [false, true]) {
+      await page.goto('https://cds.example.test/' + (owner ? '?owner' : ''));
+      await page.getByRole('button', { name: owner ? '示例 项目操作' : '示例 项目导航' }).click();
+      const cells = page.getByRole('group', { name: '项目功能' }).getByRole('menuitem');
+      await cells.first().waitFor();
+      const positions = await cells.evaluateAll(items => items.map(el => {
+        const { left, top } = el.getBoundingClientRect();
+        return [left, top];
+      }));
+      expect(positions).toHaveLength(9);
+      for (const axis of [0, 1]) expect(new Set(positions.map(p => p[axis])).size).toBe(3);
+      expect(await cells.evaluateAll(items => items.map(el => el.getAttribute('href')))).toEqual([
+        '/branches/demo', '/release-center?project=demo', '/task-schedule?project=demo', '/reports?project=demo',
+        '/status/demo', '/improvements?project=demo', '/code-reviews?project=demo', '/engineering-planning?project=demo', '/design?project=demo',
+      ]);
+      expect(await page.getByRole('menuitem', { name: '删除项目' }).count()).toBe(owner ? 1 : 0);
+      await cells.first().focus();
+      await page.keyboard.press('ArrowRight');
+      await page.keyboard.press('ArrowDown');
+      expect(await cells.nth(4).evaluate(el => el === document.activeElement)).toBe(true);
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: '邀请成员' }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByLabel('用户名').fill('example');
+      expect(await dialog.locator('select').count()).toBe(0);
+      expect(await dialog.getByRole('radio', { name: '管理员' }).count()).toBe(owner ? 1 : 0);
+      if (!owner) continue;
+      await dialog.getByText('初始口令', { exact: true }).click();
+      await dialog.getByLabel('设置初始口令').waitFor();
+      await dialog.getByText('邀请链接', { exact: true }).click();
+      await dialog.getByText('示例', { exact: true }).click();
+      await dialog.getByText('自动授权未来所有项目').click();
+      await dialog.getByRole('button', { name: '创建并复制邀请链接' }).click();
+      const retry = dialog.getByRole('button', { name: '重试项目授权' });
+      await retry.waitFor();
+      expect(copies).toEqual([]);
+      await retry.click();
+      await dialog.getByText(/邀请链接已复制/).waitFor();
+      expect(copies).toEqual(['https://cds.example.test' + pathToActivate]);
+      expect(writes).toEqual(['POST /api/auth/users', 'PUT /api/auth/users/new/projects', 'PUT /api/auth/users/new/projects']);
+      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      allowCopy = false;
+      await dialog.getByRole('button', { name: '再次复制' }).click();
+      await dialog.getByText(/浏览器未允许自动复制/).waitFor();
+      expect(await dialog.getByLabel('一次性激活链接').inputValue()).toBe(copies[0]);
+      expect(writes).toHaveLength(3);
+      expect(copies).toHaveLength(1);
+    }
+  } finally { await browser.close(); }
+}, 30_000);
