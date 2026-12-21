@@ -216,7 +216,7 @@ function activeNavKeyFor(pathname: string): AppNavKey {
   if (pathname.startsWith('/release-center') || pathname.startsWith('/release-console')) return 'release-center';
   if (pathname.startsWith('/task-schedule')) return 'task-schedule';
   if (pathname.startsWith('/reports')) return 'reports';
-  if (pathname === '/improvements') return 'improvements';
+  if (pathname === '/improvements' || pathname === '/perf') return 'improvements';
   if (pathname.startsWith('/code-reviews')) return 'code-reviews';
   if (pathname.startsWith('/engineering-planning')) return 'engineering-planning';
   if (pathname.startsWith('/design')) return 'design';
@@ -728,8 +728,8 @@ function RailNav({
           <span className="cds-rail-short">监控</span>
         </Link>
         </> : null}
-        {status?.improvementAccess && <Link to="/improvements" className="cds-rail-item" onClick={onNavigate}
-          data-active={active === 'improvements' ? 'true' : 'false'} aria-label="持续优化" title="持续优化（检查标准、证据对照与验收报告）">
+        {status && <Link to="/perf" className="cds-rail-item" onClick={onNavigate}
+          data-active={active === 'improvements' ? 'true' : 'false'} aria-label="持续优化" title="持续优化（项目性能：速度标准、CDS 复测与优化前后对比）">
           <ChartNoAxesCombined />
           <span className="cds-rail-full">持续优化</span>
           <span className="cds-rail-short">优化</span>
