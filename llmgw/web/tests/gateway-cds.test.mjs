@@ -124,6 +124,7 @@ test('gateway login posts only the local destination after a live linked respons
     assert.equal(retry.hash, '');
     globalThis.__cdsLoginFixture.location = { state: null, search: retry.search };
     await act(async () => root.render(React.createElement(LoginPage, { key: 'retry' })));
+    assert.match(document.querySelector('[role="alert"]').textContent, /上次登录未完成/);
     await report('signed-out');
     assert.match(document.body.textContent, /登录个人 CDS 账号/);
     assert.doesNotMatch(document.body.textContent, /重新发起一键登录/);
@@ -140,6 +141,13 @@ test('gateway login posts only the local destination after a live linked respons
     assert.match(document.body.textContent, /绑定账号/);
     assert.ok(document.querySelector('.gateway-cds-hint button'));
     assert.equal(document.querySelector('[role="alert"]'), null);
+    globalThis.__cdsLoginFixture.location = { state: null, search: '?cdsSso=forbidden' };
+    await act(async () => root.render(React.createElement(LoginPage, { key: 'failed-check' })));
+    assert.match(document.querySelector('[role="alert"]').textContent, /没有模型网关权限/);
+    await report('unavailable');
+    assert.match(document.querySelector('[role="alert"]').textContent, /没有模型网关权限/);
+    assert.ok(document.querySelector('.gateway-cds-hint button'));
+    assert.equal(document.querySelector('.gateway-cds-login'), null);
   } finally {
     if (root) await act(async () => root.unmount());
     await server.close();

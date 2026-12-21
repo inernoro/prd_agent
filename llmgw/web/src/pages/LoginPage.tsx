@@ -27,9 +27,10 @@ export function LoginPage() {
   const audioTransferred = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [callbackError, setCallbackError] = useState(() => cdsLoginError(location.search));
-  // The current account can change during a redirect. Its live recovery
-  // action takes precedence over a message from an earlier sign-in attempt.
-  const alert = error ?? (cds?.hint === 'linked' ? callbackError : null);
+  // Only a concrete next step for the current account supersedes a callback
+  // error. A pending or unavailable probe cannot explain the failed attempt.
+  const needsAccountAction = cds?.hint === 'unbound' || cds?.hint === 'switch-account' || cds?.hint === 'signed-out';
+  const alert = error ?? (needsAccountAction ? null : callbackError);
   const [sound, setSound] = useState(() => { try { return localStorage.getItem('llmgw-entry-sound') !== 'off'; } catch { return true; } });
   const audio = useRef<EntryAudio | null>(null);
   const mounted = useRef(true);
