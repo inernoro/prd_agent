@@ -378,7 +378,7 @@ public class AgentUniverseController : ControllerBase
             }
 
             await WriteReadingTextAsync(suggestions.Remaining);
-            await WriteSseEventAsync("done", new { timestamp = DateTime.UtcNow, followUps = suggestions.Questions(request.FollowUpSource()) });
+            await WriteSseEventAsync("done", new { timestamp = DateTime.UtcNow, followUps = suggestions.Questions(request.DocumentContent, request.ReadingSource) });
         }
         catch (Exception ex)
         {
@@ -494,7 +494,7 @@ public class AgentUniverseController : ControllerBase
             }
 
             await WriteReadingTextAsync(suggestions.Remaining);
-            await WriteSseEventAsync("done", new { timestamp = DateTime.UtcNow, followUps = suggestions.Questions(request.FollowUpSource()) });
+            await WriteSseEventAsync("done", new { timestamp = DateTime.UtcNow, followUps = suggestions.Questions(request.DocumentContent, request.ReadingSource) });
         }
         catch (Exception ex)
         {
@@ -679,7 +679,7 @@ public class AgentUniverseController : ControllerBase
                     await WriteReadingTextAsync(suggestions.Push(chunk.Content!));
             }
             await WriteReadingTextAsync(suggestions.Remaining);
-            await WriteSseEventAsync("done", new { timestamp = DateTime.UtcNow, followUps = suggestions.Questions(request.FollowUpSource()) });
+            await WriteSseEventAsync("done", new { timestamp = DateTime.UtcNow, followUps = suggestions.Questions(request.DocumentContent, request.ReadingSource) });
         }
         catch (Exception ex)
         {
@@ -747,7 +747,6 @@ public class AgentInvokeRequest
     public bool IncludeFollowUps { get; set; }
     public string?[]? SeenFollowUps { get; set; }
     public ReadingSourceSpan? ReadingSource { get; set; }
-    internal string? FollowUpSource() => ReadingSource?.Read(DocumentContent) ?? DocumentContent;
     /// <summary>智能体标识（必填，对应 AgentCapability.AgentKey）。</summary>
     public string AgentKey { get; set; } = string.Empty;
 

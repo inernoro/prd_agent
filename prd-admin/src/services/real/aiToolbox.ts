@@ -2,6 +2,7 @@ import { apiRequest } from '@/services/real/apiClient';
 import { api } from '@/services/api';
 import { useAuthStore } from '@/stores/authStore';
 import type { ApiResponse } from '@/types/api';
+import type { ReadingSourceSpan } from './agentUniverse';
 
 // ============ Types ============
 
@@ -702,7 +703,7 @@ export function streamDirectChat(
     readingSkill?: { kind: 'market' | 'quick' | 'toolbox'; id: string };
     onFollowUps?: (questions: string[]) => void;
     seenFollowUps?: string[];
-    readingSource?: { start: number; length: number };
+    readingSource?: ReadingSourceSpan;
     agentKey?: string;
     itemId?: string;
     sessionId?: string;

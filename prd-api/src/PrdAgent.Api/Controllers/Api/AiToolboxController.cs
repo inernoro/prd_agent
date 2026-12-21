@@ -1447,7 +1447,9 @@ public class AiToolboxController : ControllerBase
                 await WriteSseEventAsync("text", new { content = followUps.Remaining });
             await WriteSseEventAsync("done", new
             {
-                followUps = followUps.Questions(request.ReadingSource?.Read(request.Message)),
+                followUps = request.ReadingSource is { } range
+                    ? followUps.Questions(request.Message, range)
+                    : followUps.Questions(),
                 timestamp = DateTime.UtcNow,
                 promptTokens = tokenUsage?.InputTokens,
                 completionTokens = tokenUsage?.OutputTokens,

@@ -1364,6 +1364,10 @@ export function ReprocessChatDrawer({
         if (isOwnedByCurrentEntry()) setSearching(false);
       }
     }
+    // 只标注检索结果。保持模型收到的 JSON 和来源顺序，核对追问时由服务端逐篇取原文。
+    const sourceAt = (start: number) => ({
+      start, length: reference.length, ...(sources.length ? { searchResults: true } : {}),
+    });
     const { history, seenFollowUps } = readingHistory(messages, scope, sources);
     const preferences = isGeneration ? '' : preferenceText(
       profile && !profile.items.length ? profile : await forQuestion(controller.signal),
@@ -1385,7 +1389,7 @@ export function ReprocessChatDrawer({
         seenFollowUps: isGeneration ? undefined : seenFollowUps,
         text: userText.trim(),
         documentContent: isGeneration ? undefined : preferences + guide + reference,
-        readingSource: isGeneration ? undefined : { start: preferences.length + guide.length, length: reference.length },
+        readingSource: isGeneration ? undefined : sourceAt(preferences.length + guide.length),
         // 面板选择的尺寸/模型透传给真实适配器（仅生成型、且确有选择时）
         parameters: isGeneration && Object.keys(selectedParams).length > 0 ? selectedParams : undefined,
         history: isGeneration ? undefined : (history.length > 0 ? history : undefined),
@@ -1441,7 +1445,7 @@ export function ReprocessChatDrawer({
     composed += preferences + '[参考文档' + (scope === 'document' && docTruncated ? '（已截取前 4 万字）' : '')
       + ']\n' + guide;
     // 只核对本轮原文，避免用户偏好、技能指令或提问本身充当下一问的原文依据。
-    const readingSource = { start: composed.length, length: reference.length };
+    const readingSource = sourceAt(composed.length);
     composed += reference + '\n\n[用户指令]\n' + userText.trim();
 
     const stop = streamDirectChat({

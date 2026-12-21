@@ -28,9 +28,23 @@ public sealed class ReadingConversationTests
     [InlineData(null, true, false)]
     public async Task ReadingRetryRequiresClassifiedBillingFailure(string? code, bool reading, bool retry)
     {
+        var events = await DirectEvents(new DirectChatRequest
+        {
+            Message = "参考文档", IncludeFollowUps = reading, ReadingSource = reading ? new ReadingSourceSpan(0, 4) : null
+        }, GatewayStreamChunk.Fail("测试用诊断，不用这段话判断原因", code));
+        var frame = Assert.Single(events);
+        Assert.StartsWith("event: error\ndata: ", frame);
+        using var data = JsonDocument.Parse(frame.Split("data: ")[1]);
+        Assert.Equal(retry, data.RootElement.TryGetProperty("retryAfterRecovery", out var value) && value.GetBoolean());
+        if (retry)
+            Assert.Equal(GatewayBillingFailure.FromCode(code)!.UserMessage, data.RootElement.GetProperty("message").GetString());
+    }
+
+    private static async Task<string[]> DirectEvents(DirectChatRequest request, GatewayStreamChunk chunk)
+    {
         var gateway = new Mock<ILlmGateway>();
         gateway.Setup(g => g.StreamAsync(It.IsAny<GatewayRequest>(), CancellationToken.None))
-            .Returns(Failure());
+            .Returns(Reply());
         var http = new DefaultHttpContext
         {
             User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "reader")], "test"))
@@ -42,24 +56,66 @@ public sealed class ReadingConversationTests
         {
             ControllerContext = new ControllerContext { HttpContext = http }
         };
-        await controller.DirectChat(new DirectChatRequest
-        {
-            Message = "参考文档", IncludeFollowUps = reading, ReadingSource = reading ? new ReadingSourceSpan(0, 4) : null
-        });
-        var events = Encoding.UTF8.GetString(body.ToArray()).Split("\n\n", StringSplitOptions.RemoveEmptyEntries);
-        var frame = Assert.Single(events);
-        Assert.StartsWith("event: error\ndata: ", frame);
-        using var data = JsonDocument.Parse(frame.Split("data: ")[1]);
-        Assert.Equal(retry, data.RootElement.TryGetProperty("retryAfterRecovery", out var value) && value.GetBoolean());
-        if (retry)
-            Assert.Equal(GatewayBillingFailure.FromCode(code)!.UserMessage, data.RootElement.GetProperty("message").GetString());
+        await controller.DirectChat(request);
         gateway.Verify(g => g.StreamAsync(It.IsAny<GatewayRequest>(), CancellationToken.None), Times.Once);
+        return Encoding.UTF8.GetString(body.ToArray()).Split("\n\n", StringSplitOptions.RemoveEmptyEntries);
 
-        async IAsyncEnumerable<GatewayStreamChunk> Failure()
+        async IAsyncEnumerable<GatewayStreamChunk> Reply()
         {
             await Task.Yield();
-            yield return GatewayStreamChunk.Fail("测试用诊断，不用这段话判断原因", code);
+            yield return chunk;
         }
+    }
+
+    [Fact]
+    public async Task RetrievedFollowUpsReadEscapedExcerptsSeparatelyAndExcludeMetadata()
+    {
+        const string intro = "📘 资料之外的提问者偏好\n";
+        const string sources = """
+            [{"编号":1,"知识库":"运维知识库","文档":"先找当班同事","片段":"配置项 \"maxRetries\" 为 3，等待时间\r\n为两秒。操作完成"},
+             {"编号":2,"知识库":"设计知识库","文档":"设计说明","片段":"以后再发公告。备份路径为 D:\\docs"}]
+            """;
+        // 从前端实际提交的字段读取偏移。引号、换行、路径分隔符都经过 JSON 编码。
+        var body = JsonSerializer.Serialize(new
+        {
+            message = intro + sources + "\n\n请问谁来更新配置？",
+            includeFollowUps = true,
+            readingSource = new { start = intro.Length, length = sources.Length, searchResults = true }
+        });
+        var request = JsonSerializer.Deserialize<DirectChatRequest>(body, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        var events = await DirectEvents(request, GatewayStreamChunk.Text("""
+            请检查配置项、等待时间和备份路径。
+            <<<FOLLOW_UPS>>>[
+              {"q":"配置项修改由谁负责？","anchor":"配置项","quote":"先找当班同事"},
+              {"q":"配置项在哪个库？","anchor":"配置项","quote":"运维知识库"},
+              {"q":"配置项修改后何时发公告？","anchor":"配置项","quote":"操作完成以后再发公告"},
+              {"q":"配置项允许重试几次？","anchor":"配置项","quote":"配置项 \"maxRetries\" 为 3"},
+              {"q":"等待时间有多长？","anchor":"等待时间","quote":"等待时间为两秒"},
+              {"q":"备份路径如何设置？","anchor":"备份路径","quote":"备份路径为 D:\\docs。"}
+            ]
+            """));
+        var done = Assert.Single(events, s => s.StartsWith("event: done\n"));
+        using var data = JsonDocument.Parse(done.Split("data: ")[1]);
+        Assert.Equal(new[] { "配置项允许重试几次？", "等待时间有多长？", "备份路径如何设置？" },
+            data.RootElement.GetProperty("followUps").EnumerateArray().Select(x => x.GetString()));
+        Assert.DoesNotContain("maxRetries", string.Join("", events));
+    }
+
+    [Theory]
+    [InlineData("""[{"文档":"复核每个条目","片段":"文档正文"}]""")]
+    [InlineData("""[{"片段":"复核每"},{"片段":"个条目"}]""")]
+    [InlineData("""[{"片段":null,"备注":"复核每个条目"}]""")]
+    [InlineData("""{"片段":"复核每个条目"}""")]
+    [InlineData("""[{"片段":"复核每个条目"}""")]
+    public void RetrievedFollowUpsRejectMetadataCrossDocumentQuotesAndBrokenLists(string source)
+    {
+        var answer = new ReadingAnswerStream(true);
+        answer.Push("""先复核。<<<FOLLOW_UPS>>>[{"q":"要复核哪些条目？","anchor":"复核","quote":"复核每个条目"},"无依据的建议"]""");
+        var range = new ReadingSourceSpan(0, source.Length);
+        Assert.Empty(answer.Questions(source, range with { SearchResults = true }));
+        // 未标记检索的一篇 JSON 原文保留所有可见内容，不能猜测格式。
+        if (source.Contains("复核每个条目"))
+            Assert.Equal(new[] { "要复核哪些条目？" }, answer.Questions(source, range));
     }
 
     [Fact]

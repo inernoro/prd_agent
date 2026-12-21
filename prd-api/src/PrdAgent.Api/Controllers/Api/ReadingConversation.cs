@@ -78,6 +78,9 @@ internal static class ReadingSkills
 /// <summary>与前端共用 UTF-16 偏移，只让本轮文档参与追问核对。无需复制整篇文档到请求的另一个字段。</summary>
 public sealed record ReadingSourceSpan(int Start, int Length)
 {
+    // 仅 referenceText 生成的资料列表置位。单篇 JSON 文档和网页始终按原文核对。
+    public bool SearchResults { get; init; }
+
     public string Read(string? text) =>
         text != null && Start >= 0 && Length > 0 && Start <= text.Length - Length
             ? text.Substring(Start, Length) : "";
@@ -163,12 +166,26 @@ public sealed class ReadingAnswerStream(bool enabled)
         item.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString()?.Trim() ?? "" : "";
 
-    private static bool MatchesAnswer(string answer, string anchor, string source)
+    private static string[] References(string? source, ReadingSourceSpan? range)
+    {
+        var text = range?.Read(source) ?? source ?? "";
+        if (range?.SearchResults != true) return [Compact(text)];
+        // 保持给模型的 JSON 不变。核对依据时还原转义，排除库名、标题和编号，不能跨两篇文档拼接引文。
+        using var hits = JsonDocument.Parse(text);
+        if (hits.RootElement.ValueKind != JsonValueKind.Array) return [];
+        return hits.RootElement.EnumerateArray()
+            .Where(hit => hit.ValueKind == JsonValueKind.Object)
+            .Select(hit => Compact(Field(hit, "片段")))
+            .Where(excerpt => excerpt.Length > 0)
+            .ToArray();
+    }
+
+    private static bool MatchesAnswer(string answer, string anchor, string[] references)
     {
         if (answer.Contains(anchor, StringComparison.Ordinal)) return true;
         // 回答可能在原文条件里补上“马上”。仅当提问和原文都有完整条件、两侧各有连续四字时，
         // 允许回答多出一个即时性副词。不能略去否定、范围、数字或其他时限，也不反向删掉问题里的限定。
-        if (anchor.Length < 8 || !anchor.All(char.IsLetter) || !source.Contains(anchor, StringComparison.Ordinal))
+        if (anchor.Length < 8 || !anchor.All(char.IsLetter) || !references.Any(text => text.Contains(anchor, StringComparison.Ordinal)))
             return false;
         for (var i = 4; i <= anchor.Length - 4; i++)
         {
@@ -190,7 +207,7 @@ public sealed class ReadingAnswerStream(bool enabled)
             || source.EndsWith(clause, StringComparison.Ordinal);
     }
 
-    public string[] Questions(string? source = null)
+    public string[] Questions(string? source = null, ReadingSourceSpan? range = null)
     {
         if (!_inSuggestions || _overflow) return [];
         var raw = _tail.ToString();
@@ -200,7 +217,7 @@ public sealed class ReadingAnswerStream(bool enabled)
         {
             using var data = JsonDocument.Parse(raw[start..(end + 1)]);
             var answer = Compact(_body.ToString());
-            var reference = Compact(source ?? "");
+            var references = References(source, range);
             var result = new List<string>(3);
             foreach (var item in data.RootElement.EnumerateArray())
             {
@@ -213,11 +230,11 @@ public sealed class ReadingAnswerStream(bool enabled)
                     if (anchor.Length is < 2 or > 16 || !anchor.Any(char.IsLetterOrDigit)
                         || !Compact(question).Contains(anchor, StringComparison.Ordinal)
                         || quote.Length is < 4 or > 96 || !quote.Any(char.IsLetterOrDigit)
-                        || !MatchesSource(reference, quote)
-                        || !MatchesAnswer(answer, anchor, reference)) continue;
+                        || !references.Any(text => MatchesSource(text, quote))
+                        || !MatchesAnswer(answer, anchor, references)) continue;
                 }
                 // 只有未声明核对范围的旧调用允许纯字符串，正文为空或偏移无效时不放行。
-                else if (source == null && item.ValueKind == JsonValueKind.String)
+                else if (source == null && range == null && item.ValueKind == JsonValueKind.String)
                     question = item.GetString()?.Trim() ?? "";
                 else continue;
                 if (question.Length is <= 2 or > 100 || question.Any(char.IsControl) || result.Contains(question)) continue;

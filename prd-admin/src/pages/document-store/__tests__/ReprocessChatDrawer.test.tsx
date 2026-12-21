@@ -342,6 +342,7 @@ describe('知识库提问范围', () => {
     const first = api.chat.mock.calls[0][0];
     expect(first.message).toMatch(/指出潜在风险[\s\S]*37 个名额[\s\S]*12 点发餐/);
     expect(first.message).not.toContain('下周五提交方案');
+    expect(first.readingSource.searchResults).toBe(true);
     const { start, length } = first.readingSource;
     const source = first.message.slice(start, start + length);
     expect(JSON.parse(source)).toHaveLength(2);
@@ -365,6 +366,7 @@ describe('知识库提问范围', () => {
     expect(api.search).toHaveBeenCalledTimes(2);
     expect(api.chat.mock.calls[2][0].history).toBeUndefined();
     const single = api.chat.mock.calls[2][0];
+    expect(single.readingSource.searchResults).toBeUndefined();
     expect(single.message.slice(single.readingSource.start, single.readingSource.start + single.readingSource.length)).toBe('下周五提交方案');
   });
 
@@ -405,6 +407,20 @@ describe('知识库提问范围', () => {
     expect(document.querySelector('.kb-answer-sources')).toBeTruthy();
     expect(button('替换全文')).toBeUndefined();
     expect(button('追加到文末')).toBeUndefined();
+  });
+
+  it('当前知识库交给通用智能体的引用范围只包含逐篇编码的片段', async () => {
+    await mount({ general: true });
+    await chooseScope('当前知识库');
+    const excerpt = '配置项 "maxRetries" 为 3。\n等待两秒。';
+    api.search.mockResolvedValueOnce(matches([{ ...librarySources[0], excerpt }]));
+    await sendQuestion('配置项允许重试几次？');
+    const { documentContent, readingSource } = api.invoke.mock.calls[0][0];
+    expect(readingSource.searchResults).toBe(true);
+    const { start, length } = readingSource;
+    expect(JSON.parse(documentContent.slice(start, start + length))).toEqual([
+      { 编号: 1, 知识库: '现场安排', 文档: '当日值班', 片段: excerpt },
+    ]);
   });
 
   it('通用智能体按当前范围收证据，撤权后不再传含旧来源的历史', async () => {
