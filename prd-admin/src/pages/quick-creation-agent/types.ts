@@ -254,6 +254,8 @@ export interface QcRun {
   queue?: QcQueueInfo;
   stages: QcStage[];
   elapsedSec: number;
+  /** 本人首次提交到成片的总秒数，含排队、试看确认、暂停与重试间隔。缺少历史时为空。 */
+  submissionToFilmSec?: number | null;
   /** 预计还需多少秒；给不出时为空 */
   remainSec?: number;
   expectedCompleteAt?: string | null;

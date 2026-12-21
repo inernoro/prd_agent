@@ -1287,6 +1287,61 @@ public sealed partial class DesignArtifactsController
             & (scope == null ? f.Eq(row => row.DeploymentSlug, null) : DesignArtifactTimingStats.ScopeFilter(scope));
     }
 
+    internal sealed record FilmAttempt(DateTime CreatedAt, string? RetryOfRunId, string? ResumeFilmFromRunId,
+        bool Trial, string Status);
+
+    // 仅在本人查看成片时沿实际重试关系回溯。当前轮次的执行时间仍用于计算进度和预计剩余时间。
+    internal static async Task<int?> SubmissionToFilmSecondsAsync(DesignArtifactRun run,
+        Func<string, CancellationToken, Task<FilmAttempt?>> lookup, CancellationToken ct)
+    {
+        if (run.Status != RunStatuses.Done || run.CompletedAt is not { } completed || completed < run.CreatedAt
+            || run.QuickCreation is not { BrowserFilm: true, Trial: false, Revision: null }) return null;
+
+        var first = new FilmAttempt(run.CreatedAt, run.RetryOfRunId, run.ResumeFilmFromRunId, false, run.Status);
+        if (first.RetryOfRunId != null || first.ResumeFilmFromRunId != null)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromMilliseconds(750));
+            var seen = new HashSet<string>(StringComparer.Ordinal) { run.Id };
+            while ((first.RetryOfRunId ?? first.ResumeFilmFromRunId) is { } parentId)
+            {
+                if (string.IsNullOrWhiteSpace(parentId) || !seen.Add(parentId)
+                    || (first.ResumeFilmFromRunId != null && first.ResumeFilmFromRunId != parentId)) return null;
+                var parent = await lookup(parentId, deadline.Token);
+                if (parent == null || parent.CreatedAt > first.CreatedAt) return null;
+                // 完成的试看只有通过「继续制作」才能进入全片，不能串入另一部已完成的作品。
+                if (parent.Trial != first.Trial)
+                {
+                    if (!parent.Trial || parent.Status != RunStatuses.Done || first.ResumeFilmFromRunId != parentId) return null;
+                }
+                else if (parent.Status is not (RunStatuses.Cancelled or RunStatuses.Error)) return null;
+                first = parent;
+            }
+        }
+        var seconds = (completed - first.CreatedAt).TotalSeconds;
+        return seconds is > 0 and <= int.MaxValue ? (int)Math.Ceiling(seconds) : null;
+    }
+
+    private async Task<int?> ReadSubmissionToFilmSecondsAsync(DesignArtifactRun run, CancellationToken ct)
+    {
+        try
+        {
+            return await SubmissionToFilmSecondsAsync(run, async (id, token) =>
+                await _db.DesignArtifactRuns.Find(QuickCreationScope() & Builders<DesignArtifactRun>.Filter.Where(row =>
+                        row.Id == id && row.UserId == run.UserId && row.QuickCreation!.BrowserFilm
+                        && row.QuickCreation.Revision == null && row.QuickCreation.BriefId == run.QuickCreation!.BriefId))
+                    .Project(row => new FilmAttempt(row.CreatedAt, row.RetryOfRunId, row.ResumeFilmFromRunId,
+                        row.QuickCreation!.Trial, row.Status))
+                    .FirstOrDefaultAsync(token), ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested
+            && ex is MongoException or TimeoutException or OperationCanceledException)
+        {
+            _logger?.LogWarning("影片首次提交时间暂不可读 run={RunId}", run.Id);
+            return null;
+        }
+    }
+
     private async Task<bool> ContinuesApprovedTrialAsync(DesignArtifactRun run, CancellationToken ct)
     {
         // 只沿本人的实际续做链回查。重新排队、单幕修改和跨环境记录不能继承确认状态。
@@ -1526,6 +1581,7 @@ public sealed partial class DesignArtifactsController
             briefUserRequests = includePrivate ? input.BriefUserRequests : null,
             attachments = input.AttachmentIds.Where(byId.ContainsKey).Select(id => ToQuickAttachment(byId[id])),
             status, queue, elapsedSec, failure, remainSec, pause,
+            submissionToFilmSec = includePrivate && status == "done" ? await ReadSubmissionToFilmSecondsAsync(run, ct) : null,
             expectedCompleteAt = remainSec is > 0 && run.ExecutionStartedAt.HasValue ? now.AddSeconds(remainSec.Value) : (DateTime?)null,
             estimateBasis = workEstimate?.Basis,
             durationSec = run.QuickCreationNarrationMix?.DurationSec ?? run.QuickCreationMedia?.DurationSec,

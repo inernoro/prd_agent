@@ -54,6 +54,27 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+it('续做成片先展示首次提交到成片的时间，展开再看本轮执行时间', async () => {
+  render(<RunProgress run={{ ...run, status: 'done', stages: [], elapsedSec: 166, submissionToFilmSec: 687 }} />);
+  expect(host.textContent).toContain('共用时 11 分 27 秒');
+  expect(host.textContent).not.toContain('2 分 46 秒');
+  await act(async () => { host.querySelector('button')!.click(); });
+  expect(host.textContent).toContain('共用时 11 分 27 秒');
+  expect(host.textContent).toContain('本轮运行 2 分 46 秒');
+  expect(host.textContent).toContain('首次提交');
+  expect(host.textContent).toContain('等待');
+});
+
+it('缺少完整记录时只说本轮，用时不影响试看和网页', () => {
+  const done = { ...run, status: 'done' as const, stages: [], elapsedSec: 166 };
+  render(<RunProgress run={done} />);
+  expect(host.textContent).toContain('本轮用时 2 分 46 秒');
+  render(<RunProgress run={{ ...done, status: 'trial-ready' }} />);
+  expect(host.textContent).toContain('试看已完成，用时 2 分 46 秒');
+  render(<RunProgress run={{ ...done, kind: 'web' }} />);
+  expect(host.textContent).toContain('全部完成，用时 2 分 46 秒');
+});
+
 it('失败后只在对话中给出一次原因，回看原稿和返回处理入口都不会重新排队', async () => {
   const onReview = vi.fn();
   const onShowFailure = vi.fn();

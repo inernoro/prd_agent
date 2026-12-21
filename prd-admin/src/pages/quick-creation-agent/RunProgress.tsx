@@ -161,7 +161,10 @@ export function stageName(kind: OutputKind, key?: string) {
 export function RunProgress({ run }: { run: QcRun }) {
   const finished = run.status === 'done' || run.status === 'trial-ready';
   const completionLabel = run.status === 'trial-ready' ? '试看已完成' : run.narrationError ? '成片可播放' : '全部完成';
-  const finishedTime = run.elapsedSec > 0 ? `用时 ${formatDuration(run.elapsedSec)}` : undefined;
+  const filmDone = run.status === 'done' && run.kind === 'video' && !run.revision;
+  const total = filmDone ? run.submissionToFilmSec : null;
+  const finishedTime = total != null && total > 0 ? `共用时 ${formatDuration(total)}`
+    : run.elapsedSec > 0 ? `${filmDone ? '本轮用时' : '用时'} ${formatDuration(run.elapsedSec)}` : undefined;
   const failed = run.status === 'failed';
   const [showSteps, setShowSteps] = useState(false);
   const steps = run.stages;
@@ -194,7 +197,7 @@ export function RunProgress({ run }: { run: QcRun }) {
     : undefined;
   return (
     <section className="qc-rise" data-qc="run-progress">
-      <div className="flex items-baseline justify-between gap-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <div className="flex min-w-0 items-center gap-2 text-[20px] font-semibold tracking-tight text-token-primary">
           {failed && <AlertTriangle size={18} className="shrink-0" style={{ color: 'var(--accent-fg-error)' }} aria-hidden />}
           <span className="truncate" data-qc="stage-title">{title}</span>
@@ -238,7 +241,9 @@ export function RunProgress({ run }: { run: QcRun }) {
           );
         })}
       </ol>
-      {showSteps && (run.elapsedSec > 0 || run.estimateBasis) && <div className="pt-1 text-[12px] text-token-muted">
+      {showSteps && total != null && total > 0 ? <div className="pt-1 text-[12px] text-token-muted">
+        从首次提交算到成片，含排队和中途等待。{run.elapsedSec > 0 && `本轮运行 ${formatDuration(run.elapsedSec)}。`}
+      </div> : showSteps && (run.elapsedSec > 0 || run.estimateBasis) && <div className="pt-1 text-[12px] text-token-muted">
         {[run.elapsedSec > 0 ? `已用 ${clock(run.elapsedSec)}` : null, run.estimateBasis ? `预计依据：${run.estimateBasis}` : null].filter(Boolean).join(' · ')}
       </div>}
     </section>
