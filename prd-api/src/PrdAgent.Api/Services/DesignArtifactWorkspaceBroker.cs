@@ -1517,11 +1517,12 @@ public static class DesignArtifactWorkspaceContract
                 + "只用原句中的数量。不得计算相邻值举例，练习题和答案、网页全文、折叠内容、讲稿都要逐项复查。"
                 + "未决时只问应查哪处或找谁核实，不虚构答案。"
                 + "定稿前分别只读每一行规则、只听角色讲稿、只看一道题和答案。读者在这一处就应知道适用范围和具体动作。"
+                + "将动作逐条对回原文小节。一个角色清单综合不同小节时，逐项就近注明，或在清单结尾列齐实际引用的各节。依据要能查到例外和继续负责的条件。"
                 + "材料按总量决定拆分且给出每份共同上限时，上限另列并带到各拆分分支，不能只写在等号分支。跨原文与补答的摘要要分列出处或共同署名。"
                 + "拿一份尚未处理的原始材料，依次试做网页、讲稿和练习中的每一步。上一步尚未产生的结果，不能作为前一步检查的对象。"
                 + "区分说明限制和执行检查。若根据总量选择是否拆分，可以先说明共同上限，再按总量选择做法，有了各份才检查其实际数量。原件明确已有分组时按原件执行。"
                 + "讲到有明确时限的动作时，同处交代截止时刻、边界和有依据的例外做法。提问只考一个判断，回答全部所问。"
-                + "原件规定某时前完成且另有超时处理时，保留原文的‘前’和‘超时时’。摘要、讲稿、步骤、练习不能把条件缩成超过该时刻才执行。若作者已更正，按最新裁定。";
+                + "原件规定某时前完成且另有超时处理时，保留原文的‘前’和‘超时时’。分栏标题用原件的超时条件，讲稿与列表连读到最后一项。把时钟拨到截止那一刻，检查两栏有没有漏掉该时刻。不能把超时处理缩成超过该时刻才执行，也不替作者补写未裁定的规则。若作者已更正，按最新裁定。";
             if (removedExample)
                 workspaceInstruction += "\n工作副本中已移除没有原文依据的练习。请为缺题的章节重新出题并给出答案，按原文条件表述，勿从旧算例推导规则。";
             workspaceInstruction += "\n这轮生成结束前，把网页与课程实际写入 index.html 和 assets/delivery.json。"
@@ -1627,6 +1628,7 @@ public static class DesignArtifactWorkspaceContract
             var checks = InformationDeliverySources.ChecksFor(run,
                 corrections.OrderByDescending(c => c.Revision).Select(c => c.Text).ToArray());
             if (checks.HasRules) course["actionChecks"] = checks;
+            if (corrections.Length == 0 && InformationDeliverySources.SectionsFor(run) is { } evidence) course["sectionEvidence"] = evidence;
             if (spokenPractice != null) course["spokenPractice"] = spokenPractice;
             input["deliveryCourse"] = course;
         }

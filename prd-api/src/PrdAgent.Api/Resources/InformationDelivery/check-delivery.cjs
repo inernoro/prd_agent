@@ -61,6 +61,22 @@ function attributesOf(tag) {
   return result;
 }
 
+function checkSection(value) {
+  const source = contract.sectionEvidence;
+  if (!source?.sections?.length) return;
+  const text = value.normalize('NFKC').replace(/[\s*_]/g, '').replace(/^。+|。+$/g, '')
+    .replace(/&ldquo;/g, '“').replace(/&rdquo;/g, '”');
+  const marker = '。依据:《' + source.title + '》';
+  const start = text.lastIndexOf(marker);
+  const content = text.slice(0, start);
+  if (start < 0 || content.includes('《') || content.includes('作者裁定')) return;
+  const cited = text.slice(start + marker.length).replace(/^[—·-]+/, '').split('、');
+  if (!cited.every(name => source.sections.some(s => name === '“' + s.heading + '”'))) return;
+  const missing = source.sections.filter(s => !cited.includes('“' + s.heading + '”') && s.anchors.some(a => content.includes(a)));
+  if (missing.length) assert.fail('网页引用的小节未覆盖当前条件。请核对《' + source.title + '》的“'
+    + missing.map(s => s.heading).join('”、“') + '”，分别标明依据或合引。');
+}
+
 function visibleText(html, authorBlocks, citations) {
   const block = /^(address|article|aside|blockquote|dd|div|dl|dt|figcaption|figure|footer|h[1-6]|header|li|main|nav|ol|p|section|table|tbody|td|tfoot|th|thead|tr|ul)$/i;
   const markup = /<!--[\s\S]*?-->|<\/?([a-z][\w:-]*)\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/ig;
@@ -79,6 +95,15 @@ function visibleText(html, authorBlocks, citations) {
     if (raw.startsWith('</')) {
       while (stack.length) {
         const element = stack.pop();
+        if (authorBlocks && !hidden && contract.sectionEvidence) {
+          const parent = stack.at(-1);
+          if (element.name === 'p' && parent && (parent.name === 'section'
+              || (parent.name === 'div' && stack.at(-2)?.name === 'section'))) {
+            const label = decode(parts.slice(element.start)).normalize('NFKC').replace(/[\s*_]/g, '');
+            parent.endsWithCitation = label.startsWith('依据:《' + contract.sectionEvidence.title + '》');
+          }
+          if (element.endsWithCitation) checkSection(decode(parts.slice(element.start)));
+        }
         // 只看独立的出处标签及其所在的最小区块。不能把相邻卡片的来源混在一起。
         if (authorBlocks && !hidden && parts.length - element.start <= 128) {
           const parent = stack.at(-1);
@@ -111,6 +136,7 @@ function visibleText(html, authorBlocks, citations) {
       if (hidden === 0 && block.test(name)) parts.push('。');
       continue;
     }
+    if (authorBlocks && contract.sectionEvidence && stack.length) stack.at(-1).endsWithCitation = false;
     const attrs = attributesOf(raw);
     const skip = /^(head|script|style|template|noscript)$/.test(name)
       || attrs.has('hidden') || attrs.get('aria-hidden')?.toLowerCase() === 'true'
@@ -291,13 +317,23 @@ function checkSources(original, replies, authorBlocks, body, citations) {
 }
 
 // 服务端从冻结的原件和补答提取动作和时限。逐段检查，不能用另一章补救。
-function delaysException(line, { clock, action }) {
+// 与收稿检查一致，只在连续的确认与审批两项间继承同一个分栏时限。
+const continuesConfirmation = /^(?:时|后|以后|之后)?[,:]?(?:[0-9]{1,2}[.、:]?)?(?:审核人|审批人|复核人|主管)?(?:仍|还|继续|要|需|须|必须|应|完成|需由){0,4}(?:逐[包项份条笔]|全部|所有|每[包项份条笔])(?:明确|书面)?确认(?:仍然适用|仍适用|仍然有效|不变|不能省略)?[。;,]/;
+const continuesApproval = /^(?:[0-9]{1,2}[.、:]?)?(?:随后|同时|此外|另外|并且|且|并)?[,]?(?:审核人|审批人|复核人|主管)?(?:仍|还|另|须|需|必须|应|要|由){0,4}(?:审核人|审批人|复核人|主管)?(?:明确)?(?:批准|审批)(?:超时|逾期)?(?=$|[。;,!]|并|且|和|同时|另)/;
+function delaysException(line, { clock, action }, next, last) {
   const after = /(?:超过|晚于|迟于)(?:首次|初次|最后一次)?(?:提交|申请|发起)?(?:当天|当日)?0?([0-9]|1[0-9]|2[0-3]):([0-5][0-9])(?![0-9:])整?/g;
   for (const m of line.matchAll(after)) {
     if (m[1] + ':' + m[2] !== clock) continue;
     const before = line.slice(0, m.index);
     if ([clock + '整或', clock + '或', '达到或'].some(s => before.endsWith(s))) continue;
     const tail = line.slice(m.index + m[0].length);
+    if (!/例如|比如|举例|假设|假如|情景|场景|案例|已(?:经)?$/.test(before.slice(-14))) {
+      const heading = /^(?:时|后|以后|之后)?[:。;]?$/.test(tail);
+      const first = heading ? next : tail;
+      if (heading && continuesApproval.test(first)) return true;
+      const confirmation = continuesConfirmation.exec(first);
+      if (confirmation && continuesApproval.test(first.slice(confirmation[0].length) || (heading ? last : next))) return true;
+    }
     if (action && tail.startsWith(action) && /^[^,。;!?]{2,14}(?:时|后|,)[^。;!?]{0,38}(?:批准|记录原因|超时|逾期)/.test(tail)) return true;
     if (/(?:核对|确认|检查|判断)是否$/.test(before) && /^[。!,]?$/.test(tail)) return true;
     if (/^(?:时|后|以后|之后)?[,：:]?(?:审核人|审批人|复核人|主管|则|仍|还|另|须|需|应|必须|要|无须|无需|由|才|算|视为)[^。;!?]{0,38}(?:批准|记录原因|超时|逾期)/.test(tail)) return true;
@@ -341,8 +377,8 @@ function deniesApproval(line, cutoff) {
 function checkActions(body) {
   const rules = contract.actionChecks;
   if (!rules?.deadlines?.length && !rules?.reasonWriters?.length && !rules?.exceptionCutoff && !rules?.groupUnit && !rules?.timeoutApproval) return;
-  const statement = (where, line) => {
-    if (rules.exceptionCutoff && delaysException(line, rules.exceptionCutoff))
+  const statement = (where, line, next, last) => {
+    if (rules.exceptionCutoff && delaysException(line, rules.exceptionCutoff, next, last))
       assert.fail(where + '时限漏掉整点。保留原文的时刻前和超时时，不要把审批条件缩成超过该时刻才执行。');
     if (rules.timeoutApproval && deniesApproval(line, rules.exceptionCutoff))
       assert.fail(where + '否定了超时审批。删去无条件免批的结论，保留生效的例外与责任人。');
@@ -369,8 +405,14 @@ function checkActions(body) {
     if (typeof value !== 'string') return;
     const instruction = value.normalize('NFKC').replace(/[\s*_]/g, '');
     checkGroupOrder(where, instruction, rules.groupUnit);
-    for (const [line] of instruction.matchAll(/[^。!?;]+[。!?;]?/g)) {
-      if (!line.endsWith('?') && !line.includes('已被作者裁定替代')) statement(where, line);
+    const lines = instruction.match(/[^。!?;]+[。!?;]?/g) || [];
+    const instructionAt = i => {
+      const line = lines[i] || '';
+      return line.endsWith('?') || line.includes('已被作者裁定替代') ? '' : line;
+    };
+    for (let i = 0; i < lines.length; i++) {
+      const line = instructionAt(i);
+      if (line) statement(where, line, instructionAt(i + 1), instructionAt(i + 2));
     }
   };
   // 应逐题作答，不能用别处的时钟或另一动作的时限补齐缺失的答案。
@@ -393,8 +435,7 @@ function checkActions(body) {
   };
   for (const [i, ch] of course.chapters.entries()) {
     localTime('第 ' + (i + 1) + ' 章', ch.practice);
-    checkGroupOrder('第 ' + (i + 1) + ' 章', ch.steps.join('。').normalize('NFKC').replace(/[\s*_]/g, ''), rules.groupUnit);
-    for (const entry of [ch.title, ch.narration, ...ch.steps, ch.practice?.answer]) check('第 ' + (i + 1) + ' 章', entry);
+    for (const entry of [ch.title, ch.narration, ch.steps.join('。'), ch.practice?.answer]) check('第 ' + (i + 1) + ' 章', entry);
   }
   check('网页', body);
 }

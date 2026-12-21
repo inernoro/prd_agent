@@ -131,6 +131,67 @@ internal static partial class InformationDeliverySources
         return Limit().Matches(canonical).Select(m => m.Value);
     }
 
+    internal sealed record SectionEvidence(string Title, SectionRule[] Sections);
+    internal sealed record SectionRule(string Heading, string[] Anchors);
+
+    // 只从一份小型、分节明确的原稿提取独有的条件原话。不能按相似词推断改写或混合来源。
+    internal static SectionEvidence? SectionsFor(DesignArtifactRun run)
+    {
+        var inputs = run.KnowledgeReferences.Select(k => k.Content)
+            .Concat((run.UploadedSources ?? []).Select(s => s.Content)).Take(2).ToArray();
+        if (inputs.Length != 1 || inputs[0] is not { Length: > 0 and <= 32768 } text) return null;
+        var raw = HostedSiteEditRunWorker.EvidenceOf(text).ReplaceLineEndings("\n").TrimStart('\uFEFF', '\n');
+        if (!raw.StartsWith("# ", StringComparison.Ordinal) || raw.Contains("```", StringComparison.Ordinal)
+            || raw.Contains("~~~", StringComparison.Ordinal)) return null;
+        var parts = raw.Split("\n## ", StringSplitOptions.None);
+        if (parts.Length is < 3 or > 17 || parts[0].TrimEnd().Contains('\n')) return null;
+        var title = Compact(parts[0][2..]);
+        if (title.Length is 0 or > 180) return null;
+        var rows = parts.Skip(1).Select(p => p.Split('\n', 2))
+            .Select(p => (Heading: Compact(p[0]), Text: p.Length == 1 ? "" : Compact(p[1]))).ToArray();
+        if (rows.Any(r => r.Heading.Length is 0 or > 72 || r.Text.Length == 0 || r.Text.Contains('#'))
+            || rows.Select(r => r.Heading).Distinct(StringComparer.Ordinal).Count() != rows.Length) return null;
+        var sections = rows.Select(row => new SectionRule(row.Heading,
+            row.Text.Split('。', ';', ',', '!', '?').Select(Anchor).Where(a => a.Length != 0)
+                .Distinct(StringComparer.Ordinal).Take(8)
+                .Where(p => !rows.Any(other => other.Heading != row.Heading && other.Text.Contains(p, StringComparison.Ordinal)))
+                .ToArray())).ToArray();
+        return sections.Any(r => r.Anchors.Length > 0) ? new(title, sections) : null;
+
+        static string Anchor(string clause)
+        {
+            if (clause.Length is < 7 or > 48) return "";
+            if (clause.EndsWith('时')) return clause;
+            // 职责清单常把人名或角色放到独立列，保留该角色仍应履行的原动作。
+            var duty = Regex.Match(clause, @"^[一-龥]{1,8}(?:人|员|主管)(?<duty>(?:继续|仍须|仍需)[一-龥]{2,24})$");
+            return duty.Groups["duty"].Value;
+        }
+    }
+
+    private static string? SectionProblem(SectionEvidence source, string html)
+    {
+        // 依据仅管直属容器。子卡片的出处不能套给相邻卡片，已有逐项署名时交给作者判读。
+        using var doc = new HtmlParser(new HtmlParserOptions { IsScripting = false }).ParseDocument(html);
+        foreach (var footer in doc.QuerySelectorAll("section > p:last-child, section > div > p:last-child"))
+        {
+            if (footer.Closest("[hidden],[aria-hidden=true],template") != null || footer.ParentElement is not { } scope) continue;
+            var marker = "。依据:《" + source.Title + "》";
+            if (!Compact(footer.TextContent).StartsWith(marker[1..], StringComparison.Ordinal)) continue;
+            var text = Compact(HostedSiteRevisionRules.ExtractVisibleText(scope.OuterHtml)).Trim('。');
+            var start = text.LastIndexOf(marker, StringComparison.Ordinal);
+            if (start < 0) continue;
+            var content = text[..start];
+            if (content.Contains('《') || content.Contains("作者裁定", StringComparison.Ordinal)) continue;
+            var cited = text[(start + marker.Length)..].TrimStart('—', '·', '-').Split('、');
+            if (!cited.All(name => source.Sections.Any(s => name == "“" + s.Heading + "”"))) continue;
+            var missing = source.Sections.Where(s => !cited.Contains("“" + s.Heading + "”")
+                && s.Anchors.Any(a => content.Contains(a, StringComparison.Ordinal))).Select(s => s.Heading).ToArray();
+            if (missing.Length > 0)
+                return $"网页引用的小节未覆盖当前条件。请核对《{source.Title}》的“{string.Join("”、“", missing)}”，分别标明依据或合引。";
+        }
+        return null;
+    }
+
     private static string Compact(string text) => string.Concat(text.Normalize(NormalizationForm.FormKC)
         .Where(c => !char.IsWhiteSpace(c) && c is not ('*' or '_')));
 
@@ -308,7 +369,14 @@ internal static partial class InformationDeliverySources
         return new(rule.Groups["action"].Value, TimeOf(rule));
     }
 
-    private static bool DelaysException(string text, Deadline cutoff)
+    // 时限分栏可能分成标题、逐项确认、审批。按顺序核对，不能跳过中间的其他内容。
+    [GeneratedRegex(@"^(?:时|后|以后|之后)?[,:]?(?:[0-9]{1,2}[.、:]?)?(?:审核人|审批人|复核人|主管)?(?:仍|还|继续|要|需|须|必须|应|完成|需由){0,4}(?:逐[包项份条笔]|全部|所有|每[包项份条笔])(?:明确|书面)?确认(?:仍然适用|仍适用|仍然有效|不变|不能省略)?[。;,]", RegexOptions.CultureInvariant, 500)]
+    private static partial Regex ContinuesConfirmation();
+
+    [GeneratedRegex(@"^(?:[0-9]{1,2}[.、:]?)?(?:随后|同时|此外|另外|并且|且|并)?[,]?(?:审核人|审批人|复核人|主管)?(?:仍|还|另|须|需|必须|应|要|由){0,4}(?:审核人|审批人|复核人|主管)?(?:明确)?(?:批准|审批)(?:超时|逾期)?(?=$|[。;,!]|并|且|和|同时|另)", RegexOptions.CultureInvariant, 500)]
+    private static partial Regex ContinuesApproval();
+
+    private static bool DelaysException(string text, Deadline cutoff, string next, string last)
     {
         var clock = cutoff.Clock;
         foreach (Match match in AfterClock().Matches(text))
@@ -318,6 +386,19 @@ internal static partial class InformationDeliverySources
             if (before.EndsWith(clock + "整或", StringComparison.Ordinal) || before.EndsWith(clock + "或", StringComparison.Ordinal)
                 || before.EndsWith("达到或", StringComparison.Ordinal)) continue;
             var tail = text[(match.Index + match.Length)..];
+            if (!Regex.IsMatch(before, "例如|比如|举例|假设|假如|情景|场景|案例|已(?:经)?$"))
+            {
+                var heading = Regex.IsMatch(tail, @"^(?:时|后|以后|之后)?[:。;]?$");
+                var first = heading ? next : tail;
+                if (heading && ContinuesApproval().IsMatch(first)) return true;
+                var confirmation = ContinuesConfirmation().Match(first);
+                if (confirmation.Success)
+                {
+                    // “逐项确认，另须批准”和两项列表按同一顺序检查。
+                    var rest = first[confirmation.Length..];
+                    if (ContinuesApproval().IsMatch(rest.Length > 0 ? rest : heading ? last : next)) return true;
+                }
+            }
             if (tail.StartsWith(cutoff.Action, StringComparison.Ordinal)
                 && Regex.IsMatch(tail, @"^[^,。;!?]{2,14}(?:时|后|,)[^。;!?]{0,38}(?:批准|记录原因|超时|逾期)")) return true;
             if (Regex.IsMatch(before, "(?:核对|确认|检查|判断)是否$") && Regex.IsMatch(tail, "^[。!,]?$")) return true;
@@ -408,19 +489,26 @@ internal static partial class InformationDeliverySources
     {
         if (checks.GroupUnit is { } unit && BeforeGrouping(instruction, unit))
             return "分组步骤倒置。可以先说明上限，按总量选择如何拆分后，才有实际各份可检查。请核对原文和补答。";
-        // 设问和明确作废的引文不构成当前指令。只在当前句内判断，其他章节的正确答案不能代替本章。
-        foreach (Match part in Regex.Matches(instruction, @"[^。!?;]+[。!?;]?", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(500)))
+        // 设问、已作废的引文只中断当前语境，不得越过它们借用后面的动作。
+        var parts = Regex.Matches(instruction, @"[^。!?;]+[。!?;]?", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(500));
+        string InstructionAt(int index)
         {
-            var line = part.Value;
-            if (line.EndsWith('?') || line.Contains("已被作者裁定替代", StringComparison.Ordinal)) continue;
-            if (StatementProblem(checks, line) is { } error) return error;
+            if (index >= parts.Count) return "";
+            var line = parts[index].Value;
+            return line.EndsWith('?') || line.Contains("已被作者裁定替代", StringComparison.Ordinal) ? "" : line;
+        }
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var line = InstructionAt(i);
+            if (line.Length == 0) continue;
+            if (StatementProblem(checks, line, InstructionAt(i + 1), InstructionAt(i + 2)) is { } error) return error;
         }
         return null;
     }
 
-    private static string? StatementProblem(ActionChecks checks, string instruction)
+    private static string? StatementProblem(ActionChecks checks, string instruction, string next, string last)
     {
-        if (checks.ExceptionCutoff is { } cutoff && DelaysException(instruction, cutoff))
+        if (checks.ExceptionCutoff is { } cutoff && DelaysException(instruction, cutoff, next, last))
             return "时限漏掉整点。请保留原件或裁定中的截止条件和超时后的要求，不把超时审批缩成超过时刻后才执行。";
         if (checks.TimeoutApproval && DeniesApproval(instruction, checks.ExceptionCutoff))
             return "否定了超时审批。请删去无条件免批的结论，保留原文或裁定中的例外与责任人。";
@@ -445,8 +533,7 @@ internal static partial class InformationDeliverySources
         foreach (var key in new[] { "title", "narration" })
             if (chapter.TryGetProperty(key, out var field) && field.ValueKind == JsonValueKind.String) yield return field.GetString()!;
         if (chapter.TryGetProperty("steps", out var list) && list.ValueKind == JsonValueKind.Array)
-            foreach (var step in list.EnumerateArray())
-                if (step.ValueKind == JsonValueKind.String) yield return step.GetString()!;
+            yield return string.Join('。', list.EnumerateArray().Where(s => s.ValueKind == JsonValueKind.String).Select(s => s.GetString()));
         if (chapter.TryGetProperty("practice", out var practice) && practice.ValueKind == JsonValueKind.Object
             && practice.TryGetProperty("answer", out var answer) && answer.ValueKind == JsonValueKind.String)
             yield return answer.GetString()!;
@@ -516,13 +603,13 @@ internal static partial class InformationDeliverySources
                 || list.ValueKind != JsonValueKind.Array) continue;
             var steps = list.EnumerateArray().Where(s => s.ValueKind == JsonValueKind.String)
                 .Select(s => Compact(s.GetString()!));
-            if (checks.GroupUnit is { } unit && BeforeGrouping(string.Join('。', steps), unit))
-                return $"第 {i} 章分组步骤倒置。按总量选择拆分方式后才能实际逐份检查。";
             if (steps.SelectMany(TimeEntries).Any(t => !allowed.Contains(t) && !allowed.Contains("")
                 && (t.Length != 0 || allowed.Count == 0)))
                 return $"第 {i} 章增加了记录时间的步骤。请核对原文和作者补答是否要求该角色登记时间。";
         }
 
+        if (replies.Length == 0 && SectionsFor(run) is { } evidence && SectionProblem(evidence, html) is { } gap)
+            return gap;
         var sourceOnly = SourceOnlyLimits(source, answers);
         if (sourceOnly.Count == 0) return null;
         const string issueText = "单独标为作者裁定的数量条件只在原文中出现。请就近区分原始依据和作者补答。";

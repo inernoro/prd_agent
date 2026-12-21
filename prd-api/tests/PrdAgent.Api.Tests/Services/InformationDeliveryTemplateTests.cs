@@ -789,6 +789,106 @@ public sealed class InformationDeliveryTemplateTests
          "openQuestions":[],"appliedCorrections":["first"]}
         """);
 
+    [Theory]
+    [InlineData("超过首次提交当天 16:00 时，逐包明确确认仍然适用。审核人还须明确批准超时并记录原因。")]
+    [InlineData("超过 16:00 后，审核人仍须逐包确认。随后还应明确批准并登记原因。")]
+    [InlineData("晚于 16:00 时，仍须完成逐项确认；审核人还须批准。")]
+    public void TimeBranchIncludesItsFollowUpInstructions(string late)
+    {
+        var run = CutoffRun();
+        var speech = Course($$"""
+            {"chapters":[{"title":"处理超时例外","narration":"{{late}}","steps":["逐包确认"],"basis":["时限与例外"]}],
+             "openQuestions":[],"appliedCorrections":[]}
+            """);
+        Assert.Contains("时限", InformationDeliveryTemplates.EditorialProblem(speech, run));
+        Assert.Contains("时限", InformationDeliveryTemplates.EditorialProblem(ActionCourse(late), run));
+    }
+
+    [Theory]
+    [InlineData("超过首次提交当天 16:00 后", true)]
+    [InlineData("晚于 16:00", true)]
+    [InlineData("超时时", false)]
+    [InlineData("达到或超过 16:00 时", false)]
+    [InlineData("超过 16:00 提交其他申请后", false)]
+    [InlineData("超过 18:00 后", false)]
+    public void TimeBranchIncludesTheListUnderItsHeading(string heading, bool reject)
+    {
+        var result = ActionCourse(OriginalCutoff) with
+        {
+            IndexHtml = $"<p>{OriginalCutoff}</p><article><h3>{heading}</h3><ol>" +
+                "<li><span>01</span>审核人仍要逐包明确确认。</li><li><span>02</span>审核人须明确批准超时并记录原因。</li></ol></article>"
+        };
+        var issue = InformationDeliveryTemplates.EditorialProblem(result, CutoffRun());
+        if (reject) Assert.Contains("时限", issue);
+        else Assert.Null(issue);
+    }
+
+    [Theory]
+    [InlineData("超过 16:00 后能否关闭？仍须逐包确认。审核人还需明确批准。")]
+    [InlineData("例如超过 16:00 时已有确认。超时时须由审核人批准。")]
+    [InlineData("超过 16:00 后可以浏览。超时时仍须批准。")]
+    [InlineData("超过 16:00 提交其他申请。主管须明确批准。")]
+    [InlineData("超过 16:00 时，逐包确认仍然适用。审核人随后批准采购申请。")]
+    [InlineData("超过 16:00 时，逐包确认仍然适用。16:00 整也需要审核人批准。")]
+    public void TimeBranchKeepsExamplesAndUnrelatedDecisions(string text) =>
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse(text), CutoffRun()));
+
+    private const string ShiftSource = "# 交接手册\n\n## 交接顺序\n先填交接单，再通知对方。\n\n## 紧急例外\n接班人无法到场时，值班主管指定代班人。";
+    private const string RoleRow = "<div><strong>值班主管</strong><p>接班人无法到场时指定代班人。</p></div>";
+
+    [Theory]
+    [InlineData("依据：《交接手册》—“交接顺序”", true)]
+    [InlineData("依据：《交接手册》—“紧急例外”", false)]
+    [InlineData("依据：《交接手册》—“交接顺序”、“紧急例外”", false)]
+    [InlineData("步骤一依据：《交接手册》—“交接顺序”", false)]
+    public void RoleTableSourceMustCoverItsOwnConditions(string footer, bool problem)
+    {
+        var run = CutoffRun(ShiftSource);
+        var result = ActionCourse("核对交接单。") with
+        {
+            IndexHtml = $"<section>{RoleRow}<p>{footer}</p></section><section>接班人无法到场时，值班主管指定代班人。<p>依据：《交接手册》—“紧急例外”</p></section>"
+        };
+        var actual = InformationDeliveryTemplates.EditorialProblem(result, run);
+        if (problem) Assert.Contains("紧急例外", actual);
+        else Assert.Null(actual);
+        var shared = ShiftSource.Replace("先填交接单", "接班人无法到场时指定代班人。先填交接单");
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(result, CutoffRun(shared)));
+        var separate = result with { IndexHtml = "<section>先填交接单。<p>依据：《交接手册》—“交接顺序”</p></section><section>" + RoleRow + "</section>" };
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(separate, run));
+    }
+
+    [Fact]
+    public void TimeBranchFollowsAdjacentStepsButPreservesSpecificExamples()
+    {
+        var run = CutoffRun();
+        const string late = "超过首次提交当天 16:00 时，逐包明确确认仍然适用";
+        const string approval = "审核人还须明确批准并记录超时原因。";
+        var split = Course($$"""
+            {"chapters":[{"title":"处理例外","narration":"核对关单条件","steps":["{{late}}。","{{approval}}"],"basis":["时限与例外"]}],
+             "openQuestions":[],"appliedCorrections":[]}
+            """);
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(ActionCourse("例如，任务已超过 16:00。审核人仍须逐包明确确认。" + approval), run));
+        Assert.Contains("时限", InformationDeliveryTemplates.EditorialProblem(ActionCourse(late + "，" + approval), run));
+        Assert.Contains("时限", InformationDeliveryTemplates.EditorialProblem(split, run));
+    }
+
+    [Fact]
+    public void SectionSummaryKeepsSharedSourcesAndSeparateRoleCards()
+    {
+        var run = CutoffRun(ShiftSource + "\n\n## 完成条件\n若有一项未确认，交班人继续负责，不能直接离岗。");
+        string? Issue(string html) => InformationDeliveryTemplates.EditorialProblem(ActionCourse("查看交接单。") with { IndexHtml = html }, run);
+        var list = "<section><div><div>交班人：在交接完成前继续负责。</div>" + RoleRow;
+        const string footer = "<p>依据：《交接手册》—&ldquo;交接顺序&rdquo;、“紧急例外”";
+        Assert.Contains("完成条件", Issue(list + footer + "</p></div></section>"));
+        Assert.Null(Issue(list + footer + "、“完成条件”</p></div></section>"));
+        Assert.Null(Issue("<section><article>" + RoleRow + "依据见“紧急例外”。</article>" +
+            "<article>先填交接单。<p>依据：《交接手册》—“交接顺序”</p></article></section>"));
+        var package = DesignArtifactWorkspaceContract.BuildInputPackage(run, null);
+        using var task = JsonDocument.Parse(Convert.FromBase64String(package.Files.Single(f => f.Path == "brief/task.json").ContentBase64));
+        var sections = task.RootElement.GetProperty("input").GetProperty("deliveryCourse").GetProperty("sectionEvidence").GetProperty("sections");
+        Assert.Equal("继续负责", sections[2].GetProperty("anchors")[0].GetString());
+    }
+
     private const string TotalAndCap = "少于 60 份可单包提交。达到 60 份时需分包。每包必须少于 60 份。";
     private const string Inverted = "先检查每包都少于 60 份，再按提交总数选择单包或分包。";
 

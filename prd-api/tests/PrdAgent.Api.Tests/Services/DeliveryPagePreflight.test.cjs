@@ -13,7 +13,7 @@ const answer = '恰好 200 条也要分包，每包必须少于 200 条。少于
 const merged = '提交数量恰好 200 条或超过 200 条时，必须分包。';
 const split = '恰好 200 条也要分包。超过 200 条需分包。';
 
-function check(t, html, { source = policy, sources, correction = answer, previous, ids, link, step = '确认提交条件', questions = [], timeZoneContext, singleTotal, sourceNames, sourceTitles, actionChecks, spokenPractice, lesson, pendingBoundaries } = {}) {
+function check(t, html, { source = policy, sources, correction = answer, previous, ids, link, step = '确认提交条件', questions = [], timeZoneContext, singleTotal, sourceNames, sourceTitles, sectionEvidence, actionChecks, spokenPractice, lesson, pendingBoundaries } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'map-check-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const write = (file, data) => fs.writeFileSync(path.join(root, file), data);
@@ -21,7 +21,7 @@ function check(t, html, { source = policy, sources, correction = answer, previou
   fs.copyFileSync(script, path.join(root, 'brief/check-delivery.cjs'));
   const expected = correction ? ['saved'] : [];
   write('brief/task.json', JSON.stringify({
-    input: { deliveryCourse: { expectedCorrectionIds: expected, timeZoneContext, singleTotal, sourceNames, sourceTitles, actionChecks, spokenPractice }, pendingBoundaries },
+    input: { deliveryCourse: { expectedCorrectionIds: expected, timeZoneContext, singleTotal, sourceNames, sourceTitles, sectionEvidence, actionChecks, spokenPractice }, pendingBoundaries },
     instruction: '补充收到 777 条私信。',
   }));
   write('assets/delivery.json', JSON.stringify({
@@ -356,6 +356,58 @@ test('超时须批准时，独立讲稿、步骤、答案与网页不能全局�
     '提交归档包无需审批。', '未超时完成无需审批。', '已获批准后无需再次审批。', '是否无需批准？', '不能认为无需批准。', '并非无需批准。', '无需批准新设备。',
     '超时仍须批准，无需额外审批材料。', '无需取得原因记录。']) assert.equal(checkOne({ step }).status, 0, step);
   assert.equal(checkOne({ step: error, actionChecks: { reasonWriters: ['主管'] } }).status, 0);
+});
+
+test('角色行动汇总的单节依据不能把其他小节的专属条件归到本节', t => {
+  const source = '# 交接手册\n\n## 交接顺序\n先填交接单，再通知对方。\n\n## 紧急例外\n接班人无法到场时，值班主管指定代班人。';
+  const sectionEvidence = { title: '交接手册', sections: [{ heading: '交接顺序', anchors: [] }, { heading: '紧急例外', anchors: ['接班人无法到场时'] }] };
+  const role = '<div><strong>值班主管</strong><p>接班人无法到场时指定代班人。</p></div>';
+  const verify = (footer, evidence = sectionEvidence) => check(t, '<section>' + role + '<p>' + footer + '</p></section>', { source, correction: '', sectionEvidence: evidence });
+  assert.match(verify('依据：《交接手册》—“交接顺序”').stderr, /紧急例外/);
+  for (const f of ['依据：《交接手册》—“紧急例外”', '步骤一依据：《交接手册》—“交接顺序”', '依据：《交接手册》—“交接顺序”、“紧急例外”'])
+    assert.equal(verify(f).status, 0, f);
+  assert.equal(verify('依据：《交接手册》—“交接顺序”', null).status, 0);
+});
+
+test('审批紧接前句或上一步时要连读，明确的已发生情景仍可出题', t => {
+  const source = '接班人须在 09:30 之前完成交接。逾期后主管须批准并记录原因。';
+  const act = lesson => check(t, '<p>' + source + '</p>', { source, correction: '', actionChecks: { exceptionCutoff: { clock: '9:30', action: '完成' } }, lesson });
+  const confirm = '超过 09:30 时，逐项确认仍然适用';
+  const approve = '主管还须明确批准并记录超时原因。';
+  assert.equal(act({ narration: '例如，任务已超过 9:30。主管仍须逐项确认。' + approve }).status, 0);
+  assert.match(act({ steps: [confirm + '。', approve] }).stderr, /时限/);
+  assert.match(act({ narration: confirm + '，' + approve }).stderr, /时限/);
+});
+
+test('跨小节的责任用合引，避免把末张子卡的依据套给其他角色', t => {
+  const sectionEvidence = { title: '交接手册', sections: [
+    { heading: '交接顺序', anchors: [] }, { heading: '紧急例外', anchors: ['接班人无法到场时'] },
+    { heading: '完成条件', anchors: ['继续负责'] },
+  ] };
+  const verify = s => check(t, '<section>' + s + '</section>', { sectionEvidence, correction: '' });
+  const role = '<div>交班人在交接完成前继续负责。</div><div>接班人无法到场时指定代班人。</div>';
+  const footer = '<p>依据：《交接手册》—&ldquo;交接顺序&rdquo;、“紧急例外”';
+  assert.match(verify('<div>' + role + footer + '</p></div>').stderr, /完成条件/);
+  assert.equal(verify('<div>' + role + footer + '、“完成条件”</p></div>').status, 0);
+  const cards = '<article>' + role + '</article><article>先填交接单。' + footer + '</p></article>';
+  for (const tail of ['', '<p hidden>空白</p>', '<p aria-hidden="true">依据：《交接手册》—“交接顺序”</p>', '<p> </p>'])
+    assert.equal(verify(cards + tail).status, 0, tail);
+});
+
+test('同一时限下的分栏标题、编号列表和跨句讲稿共同决定审批条件', t => {
+  const actionChecks = { exceptionCutoff: { clock: '9:30', action: '完成' } };
+  const source = '接班人须在 09:30 之前完成交接。逾期后主管须批准并记录原因。';
+  const run = (html, opts = {}) => check(t, '<p>' + source + '</p>' + html, { source, actionChecks, correction: '', ...opts });
+  const panel = h => '<h3>' + h + '</h3><ol><li><span>01</span>主管逐项明确确认。</li><li>02 主管须明确批准超时并记录原因。</li></ol>';
+  for (const h of ['超过当天 09:30 后', '晚于 9:30']) assert.match(run(panel(h)).stderr, /时限/);
+  const late = '超过当天 9:30 时，逐项明确确认仍然适用。主管还须明确批准并记录超时原因。';
+  for (const opt of [{ lesson: { narration: late } }, { step: late }, { lesson: { practice: { question: '逾期怎么办？', answer: late } } }])
+    assert.match(run('', opt).stderr, /时限/);
+  for (const h of ['逾期后', '达到或超过 9:30 时', '超过 10:30 后', '超过 9:30 提交其他申请后'])
+    assert.equal(run(panel(h)).status, 0, h);
+  for (const step of ['超过 9:30 后能否完成交接？仍须逐项确认。主管还须批准。', '超过 9:30 时可以浏览。逾期后主管批准。',
+    '超过 9:30 时，逐项确认仍然适用。主管随后批准采购申请。', '超过 09:30 时，逐项确认仍然适用。09:30 整也需要主管批准。'])
+    assert.equal(run('', { step }).status, 0, step);
 });
 
 test('原文规定时刻前完成，超时审批不能偷偷改成超过时刻才需要', t => {
