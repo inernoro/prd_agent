@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act, useState } from 'react';
+import { act, StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { beginEntryArrival, finishEntryArrival, useEntryArrival } from '@/components/effects/entryArrival';
+import { AskViewport } from '@/components/context-ask/AskViewport';
 import { NotificationToast } from './NotificationToast';
 import { useNotificationToast } from './useNotificationToast';
 import { needsAttention, notificationToastKey } from '@/lib/notificationPresentation';
@@ -147,4 +148,47 @@ it('鼠标停在提醒上时刷新移除已展示项，后续新事件仍可提�
     expect(document.querySelector('[role="alert"]')).toBeNull();
     expect(claim).toHaveBeenCalledTimes(2);
   } finally { act(() => root.unmount()); }
+});
+
+it('网页与文档的输入区可见时暂缓右下角提醒，不占用新通知或丢弃正在显示的提醒', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  vi.useFakeTimers();
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const claim = vi.fn(allow), dismiss = vi.fn();
+  const dismissed = new Set<string>();
+  const items = [error];
+  function Notice() {
+    const current = useNotificationToast({ viewer: 'a', notifications: items, dismissed, claim,
+      paused: false, snoozed: false, collapsed: false, onDismiss: dismiss, onCollapsedChange: () => {} });
+    return <div>{current?.title}</div>;
+  }
+  const show = (visible: boolean, second = false) => act(async () => {
+    root.render(<StrictMode>
+      <Notice />
+      <AskViewport visible={visible}><textarea /></AskViewport>
+      {second && <AskViewport><textarea /></AskViewport>}
+    </StrictMode>);
+  });
+  try {
+    await show(true);
+    expect(claim).not.toHaveBeenCalled();
+    await show(false);
+    expect(host.textContent).toBe(error.title);
+    await show(true, true);
+    expect(host.textContent).toBe('');
+    await show(false, true);
+    await act(async () => { vi.advanceTimersByTime(15000); });
+    expect(host.textContent).toBe('');
+    expect(dismiss).not.toHaveBeenCalled();
+    await show(false);
+    expect(host.textContent).toBe(error.title);
+    expect(claim).toHaveBeenCalledTimes(1);
+    await act(async () => { vi.advanceTimersByTime(12000); });
+    expect(dismiss).toHaveBeenCalledWith(notificationToastKey(error));
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+  }
 });

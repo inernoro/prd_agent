@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useDeferNotificationToasts } from '../notifications/toastDeferral';
 
 // 没有浮标停靠能力时，按实际覆盖位置预留空间。
 export function previewGutter(rect: DOMRect, badge?: DOMRect, viewportWidth?: number) {
@@ -121,6 +122,7 @@ function observePreview(area: HTMLDivElement) {
 
 /** 键盘有时只缩小 visual viewport，有时浏览器已经把整个页面缩小或平移。只补实际被挡住的部分。 */
 export function AskViewport({ children, visible = true }: { children: ReactNode; visible?: boolean }) {
+  useDeferNotificationToasts(visible);
   const area = useRef<HTMLDivElement>(null);
   // 网页选区或切回正文时复用隐藏的会话。再次显示时同步测量，避免首帧沿用隐藏时的零尺寸。
   useLayoutEffect(() => visible && area.current ? observePreview(area.current) : undefined, [visible]);

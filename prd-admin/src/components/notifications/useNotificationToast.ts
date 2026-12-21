@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AdminNotificationItem } from '@/services/contracts/notifications';
 import { needsAttention, notificationToastKey } from '@/lib/notificationPresentation';
+import { useToastDeferrals } from './toastDeferral';
 
 type Options = {
   notifications: AdminNotificationItem[];
@@ -15,7 +16,9 @@ type Options = {
 };
 
 /** 自动收起只消费看过的当前项；其余保留在铃铛，避免逐条接力弹窗。 */
-export function useNotificationToast({ notifications, dismissed, paused, snoozed, collapsed, onDismiss, onCollapsedChange, viewer, claim }: Options) {
+export function useNotificationToast({ notifications, dismissed, paused: hostPaused, snoozed, collapsed, onDismiss, onCollapsedChange, viewer, claim }: Options) {
+  const deferred = useToastDeferrals(count => count > 0);
+  const paused = hostPaused || deferred;
   const observed = useRef(new Set<string>());
   const pendingWake = useRef(false);
   const [granted, setGranted] = useState('');
@@ -38,7 +41,7 @@ export function useNotificationToast({ notifications, dismissed, paused, snoozed
   const version = candidate?.toastVersion ?? candidate?.toastClaimedVersion;
   const requestKey = JSON.stringify([viewer, id, version]);
   const attempt = useRef<{ key: string; result: Promise<boolean> }>();
-  const current = visible && granted === requestKey ? candidate : undefined;
+  const current = visible && !deferred && granted === requestKey ? candidate : undefined;
   const currentKey = current ? notificationToastKey(current) : undefined;
 
   useEffect(() => {
@@ -62,6 +65,8 @@ export function useNotificationToast({ notifications, dismissed, paused, snoozed
       return;
     }
     if (granted === requestKey || !candidate?.toastVersion || !visible || paused || snoozed || collapsed) return;
+    // 输入区与外壳一起挂载时，布局阶段已登记，当前渲染的快照仍可能是旧值。
+    if (useToastDeferrals.getState() > 0) return;
     let cancelled = false;
     // 严格模式和重新渲染共享一次请求。权限变化、其他窗口先展示或请求失败都安静保留在铃铛。
     if (attempt.current?.key !== requestKey) {
