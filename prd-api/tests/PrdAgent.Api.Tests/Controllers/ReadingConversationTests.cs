@@ -70,7 +70,7 @@ public sealed class ReadingConversationTests
     [Fact]
     public async Task RetrievedFollowUpsReadEscapedExcerptsSeparatelyAndExcludeMetadata()
     {
-        const string intro = "📘 资料之外的提问者偏好\n";
+        const string intro = "𠮷 资料之外的提问者偏好\n";
         const string sources = """
             [{"编号":1,"知识库":"运维知识库","文档":"先找当班同事","片段":"配置项 \"maxRetries\" 为 3，等待时间\r\n为两秒。操作完成"},
              {"编号":2,"知识库":"设计知识库","文档":"设计说明","片段":"以后再发公告。备份路径为 D:\\docs"}]
@@ -216,7 +216,7 @@ public sealed class ReadingConversationTests
     [Fact]
     public void OnlyTheSuppliedSourceRangeCanVerifyAQuestion()
     {
-        const string before = " 📘偏好每周复核\n[参考文档]\n";
+        const string before = " 𠮷偏好每周复核\n[参考文档]\n";
         const string actual = "每十分钟复核一次。[用户指令] 也是文档内容。";
         const string after = "\n[用户指令]\n可以每天复核吗？";
         var message = before + actual + after;
