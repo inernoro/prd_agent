@@ -70,7 +70,7 @@ export type AppNavKey = 'projects' | 'cds-settings' | string;
  * `topbar` prop, which lives inside AppShell's tree) open the slide-in nav
  * drawer that AppShell owns. Desktop never uses it (rail is always visible).
  */
-const MobileNavContext = createContext<{ openNav: () => void }>({ openNav: () => {} });
+const MobileNavContext = createContext({ openNav: () => {}, closeNav: () => {} });
 
 /*
  * useFocusTrap — keep keyboard focus inside an open overlay (mobile nav drawer /
@@ -161,12 +161,15 @@ export function useCanShowProjectActions(): boolean {
   return pending && !status ? readProjectActionsContour() : canShowProjectActions(status);
 }
 
+/** Resolve lazy pages inside the selected route so React doesn't retain a hidden auth skeleton. */
+export function ConsolePageBoundary({ children }: { children: ReactNode }): JSX.Element {
+  return <Suspense fallback={<ConsoleRouteFallback />}>{children}</Suspense>;
+}
+
 /** Never mount owner pages (and their effects) for members or unresolved authentication. */
 export function OwnerConsoleRoute(): JSX.Element {
   const { status, pending, retry } = useContext(ConsoleAuthContext);
-  // Keep lazy owner pages inside their own boundary. Otherwise resolving auth
-  // suspends the outer tree and leaves a hidden copy of the auth skeleton behind.
-  if (canManageSystemSettings(status)) return <Suspense fallback={<ConsoleRouteFallback />}><Outlet /></Suspense>;
+  if (canManageSystemSettings(status)) return <ConsolePageBoundary><Outlet /></ConsolePageBoundary>;
   if (pending) return <ConsoleRouteFallback />;
   return (
     <AppShell topbar={<TopBar left={<Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '访问范围' }]} />} />}>
@@ -503,7 +506,7 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
 
   return (
     <ConsoleAuthContext.Provider value={{ status: authStatus, pending: authPending, retry: () => setAuthAttempt(value => value + 1) }}>
-    <MobileNavContext.Provider value={{ openNav: () => setNavOpen(true) }}>
+    <MobileNavContext.Provider value={{ openNav: () => setNavOpen(true), closeNav: () => setNavOpen(false) }}>
     <div
       className="cds-app-shell"
       data-nav-open={navOpen ? 'true' : 'false'}
@@ -577,6 +580,7 @@ function ApprovalCenter({ canPollOperatorApprovals, canReadAccessRequests, canMa
   notificationIdentity?: string; previewAccessIdentity?: string; designReviewIdentity?: string; accountApprovalIdentity?: string;
 }) {
   const [operatorInbox, setOperatorInbox] = useState<OperatorInbox>();
+  const { closeNav } = useContext(MobileNavContext);
   const [operatorOpenRequest, setOperatorOpenRequest] = useState<{ id: string }>();
   const operatorPendingCount = operatorInbox?.pending.length ?? 0;
   return <>
@@ -584,7 +588,7 @@ function ApprovalCenter({ canPollOperatorApprovals, canReadAccessRequests, canMa
     {canManageSettings || canReadAccessRequests || canPollOperatorApprovals || notificationIdentity || previewAccessIdentity || designReviewIdentity || accountApprovalIdentity ?
       <SiteNoticeInbox canReadAccessRequests={canReadAccessRequests} operatorPendingCount={operatorPendingCount}
         operatorInbox={operatorInbox} operatorIdentity={canPollOperatorApprovals ? notificationIdentity : undefined}
-        onOpenOperatorRequests={id => setOperatorOpenRequest({ id })}
+        onOpenOperatorRequests={id => { closeNav(); setOperatorOpenRequest({ id }); }}
         includeOperations={canManageSettings} previewAccessIdentity={previewAccessIdentity} designReviewIdentity={designReviewIdentity}
         accountApprovalIdentity={accountApprovalIdentity} /> : null}
   </>;
@@ -1136,7 +1140,7 @@ function MobileNavDrawer({
   const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return undefined;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
