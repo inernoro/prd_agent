@@ -21,6 +21,25 @@ public sealed record GatewayBillingFailure(string Code, string Reason, string Re
         _ => null,
     };
 
+    // 执行器终止重连必须有明确的结构化错误码。不能凭原始消息、HTTP 状态或暂时限流判断。
+    public static GatewayBillingFailure? FromProviderError(JsonElement error)
+    {
+        if (error.ValueKind != JsonValueKind.Object || !error.TryGetProperty("code", out var code)
+            || code.ValueKind != JsonValueKind.String) return null;
+        if (Property(error, "metadata") is { } metadata
+            && string.Equals(Text(metadata, "limit_source"), "openrouter_in_flight_budget", StringComparison.OrdinalIgnoreCase))
+            return null;
+        return FromProviderCode(code.GetString());
+    }
+
+    private static GatewayBillingFailure? FromProviderCode(string? code) => code?.ToLowerInvariant() switch
+    {
+        "accountoverdue" or "accountoverdueerror" or "operationdenied.serviceoverdue" => FromCode(AccountOverdue),
+        "insufficient_balance" or "credit_balance_exhausted" => FromCode(InsufficientBalance),
+        "insufficient_quota" or "insufficient_user_quota" or "organization_usage_limit_exceeded" => FromCode(QuotaExceeded),
+        _ => null,
+    };
+
     public static GatewayBillingFailure? Classify(int? statusCode, string? diagnostic, string? errorCode = null)
     {
         if (FromCode(errorCode) is { } known) return known;
@@ -54,14 +73,7 @@ public sealed record GatewayBillingFailure(string Code, string Reason, string Re
         if (string.Equals(limitSource, "openrouter_in_flight_budget", StringComparison.OrdinalIgnoreCase)) return null;
         if (string.Equals(limitSource, "openrouter_key_limit", StringComparison.OrdinalIgnoreCase)) return FromCode(QuotaExceeded);
         var upstreamCode = (code ?? "").ToLowerInvariant();
-        var specific = upstreamCode switch
-        {
-            "accountoverdue" or "accountoverdueerror" or "operationdenied.serviceoverdue" => AccountOverdue,
-            "insufficient_balance" or "credit_balance_exhausted" => InsufficientBalance,
-            "insufficient_quota" or "insufficient_user_quota" or "organization_usage_limit_exceeded" => QuotaExceeded,
-            _ => null,
-        };
-        if (specific != null) return FromCode(specific);
+        if (FromProviderCode(upstreamCode) is { } specific) return specific;
         if (upstreamCode is "rate_limit_exceeded" or "slow_down" or "accessdenied") return null;
         if (statusCode is not (null or 402 or 403 or 429)) return null;
         var m = message.ToLowerInvariant();

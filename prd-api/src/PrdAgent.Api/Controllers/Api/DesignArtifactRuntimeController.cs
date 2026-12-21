@@ -372,7 +372,12 @@ public sealed class DesignArtifactRuntimeController : ControllerBase
             // 上传、分配与 JSON 解析（Codex P2，PR #1533）。这里只读校验，不计数；
             // 调用次数仍在请求体通过合同校验之后由 ReserveModelCallAsync 记，口径不变。
             var ticket = ReadBearerToken();
-            await _broker.ValidateModelTicketAsync(runId, ticket, ct);
+            var current = await _broker.ValidateModelTicketAsync(runId, ticket, ct);
+            if (responses && BillingRejected(current))
+            {
+                await WriteBillingRejectionAsync(ct);
+                return;
+            }
             var bodyBytes = await ReadBoundedBodyAsync(Request, MaxProxyRequestBytes, ct);
             var body = JsonNode.Parse(bodyBytes) as JsonObject
                        ?? throw new InvalidOperationException("模型请求格式不正确，请重新发起任务");
@@ -444,7 +449,12 @@ public sealed class DesignArtifactRuntimeController : ControllerBase
             {
                 // Gateway authorization may wait. Recheck the lease immediately
                 // before sending without reserving a second model call.
-                await _broker.ValidateModelTicketAsync(runId, ticket, proxyDeadline.Token);
+                var active = await _broker.ValidateModelTicketAsync(runId, ticket, proxyDeadline.Token);
+                if (responses && BillingRejected(active))
+                {
+                    await WriteBillingRejectionAsync(proxyDeadline.Token);
+                    return;
+                }
                 proxyDeadline.Token.ThrowIfCancellationRequested();
             }
             using var response = await client.SendAsync(
@@ -457,6 +467,12 @@ public sealed class DesignArtifactRuntimeController : ControllerBase
                 Response.Headers["X-Request-Id"] = requestId;
             if (!response.IsSuccessStatusCode)
             {
+                if (responses && IsDelivery(run) && await HasBillingErrorAsync(response.Content, proxyDeadline.Token))
+                {
+                    await RememberBillingRejectionAsync(run);
+                    await WriteBillingRejectionAsync(proxyDeadline.Token);
+                    return;
+                }
                 var publicStatus = response.StatusCode == System.Net.HttpStatusCode.TooManyRequests
                     ? StatusCodes.Status429TooManyRequests
                     : StatusCodes.Status502BadGateway;
@@ -482,12 +498,14 @@ public sealed class DesignArtifactRuntimeController : ControllerBase
             }
             Response.StatusCode = (int)response.StatusCode;
             Response.ContentType = response.Content.Headers.ContentType?.ToString() ?? "application/json";
-            if (response.Content.Headers.ContentType?.MediaType == "text/event-stream")
+            var eventStream = string.Equals(response.Content.Headers.ContentType?.MediaType,
+                "text/event-stream", StringComparison.OrdinalIgnoreCase);
+            if (eventStream)
                 Response.Headers["X-Accel-Buffering"] = "no";
             await using var stream = await response.Content.ReadAsStreamAsync(proxyDeadline.Token);
             // 边转发边读网关报的 model：执行器（服务或 CDS 容器）里调的模型，MAP 只有在这里看得见。
-            var servedModel = new DesignRuntimeServedModelSniffer(
-                eventStream: response.Content.Headers.ContentType?.MediaType == "text/event-stream");
+            var servedModel = new DesignRuntimeServedModelSniffer(eventStream);
+            var checkBilling = responses && IsDelivery(run);
             await CopyWithIdleTimeoutAsync(
                 stream,
                 Response.Body,
@@ -496,6 +514,12 @@ public sealed class DesignArtifactRuntimeController : ControllerBase
                 forwarded =>
                 {
                     servedModel.Observe(forwarded.Span);
+                    // 原生响应可能在已发出的 200 流中被拒绝。保留字节和断流语义，只阻止同一工作区再次调用。
+                    if (checkBilling && servedModel.BillingRejected)
+                    {
+                        checkBilling = false;
+                        return RememberBillingRejectionAsync(run);
+                    }
                     return Task.CompletedTask;
                 });
             // 整条响应转发完才记：流里先出现的可能是逻辑别名，终态里的才是网关实际用的模型。
@@ -598,6 +622,84 @@ public sealed class DesignArtifactRuntimeController : ControllerBase
                 return;
             }
             HttpContext.Abort();
+        }
+    }
+
+    private static bool IsDelivery(DesignArtifactRun run) =>
+        run.DeliverySessionContainers && run.DeliveryTemplateId != null && run.Runtime == DesignArtifactRuntimes.OpenDesign
+        && run.ArtifactType == DesignArtifactTypes.WebPage && run.Operation == DesignArtifactOperations.Generate;
+
+    private static bool BillingRejected(DesignArtifactRun run) =>
+        IsDelivery(run) && !string.IsNullOrWhiteSpace(run.DeliveryRuntimeSessionId)
+        && run.DeliveryBillingRejectedSessionId == run.DeliveryRuntimeSessionId;
+
+    private Task WriteBillingRejectionAsync(CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        Response.StatusCode = StatusCodes.Status402PaymentRequired;
+        return Response.WriteAsJsonAsync(new
+        {
+            error = new { code = "DESIGN_RUNTIME_MODEL_BILLING", message = "模型服务因账户或额度限制拒绝请求，请联系管理员处理后再试。" },
+        }, ct);
+    }
+
+    private static async Task<bool> HasBillingErrorAsync(HttpContent content, CancellationToken ct)
+    {
+        const int limit = 16 * 1024;
+        var mediaType = content.Headers.ContentType?.MediaType;
+        var sse = string.Equals(mediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase);
+        if (!sse && (content.Headers.ContentLength > limit
+            || !string.Equals(mediaType, "application/json", StringComparison.OrdinalIgnoreCase))) return false;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(2));
+        try
+        {
+            var stream = await content.ReadAsStreamAsync(deadline.Token);
+            var buffer = new byte[limit + 1];
+            if (sse)
+            {
+                // 非 2xx 也可能返回事件流。读取到明确终态即止，不能等到网关断流后丢掉前面的拒绝。
+                var observer = new DesignRuntimeServedModelSniffer(eventStream: true);
+                var remaining = DesignRuntimeServedModelSniffer.MaxSseLineBytes;
+                while (remaining > 0)
+                {
+                    var count = await stream.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, remaining)), deadline.Token);
+                    if (count == 0) break;
+                    observer.Observe(buffer.AsSpan(0, count));
+                    if (observer.BillingRejected) return true;
+                    remaining -= count;
+                }
+                return false;
+            }
+            var read = await stream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, deadline.Token);
+            if (read > limit) return false;
+            using var doc = JsonDocument.Parse(buffer.AsMemory(0, read));
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("error", out var error)
+                && GatewayBillingFailure.FromProviderError(error) != null;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested
+            && ex is JsonException or IOException or HttpRequestException or OperationCanceledException) { return false; }
+    }
+
+    private async Task RememberBillingRejectionAsync(DesignArtifactRun run)
+    {
+        if (_db == null || string.IsNullOrWhiteSpace(run.LeaseOwnerId) || string.IsNullOrWhiteSpace(run.DeliveryRuntimeSessionId)) return;
+        // 仅对当前执行租约、当前工作区及最后一次请求有效。其他任务、补答轮、已在运行的新请求不受影响。
+        var filter = DesignArtifactWorkspaceBroker.BuildActiveWorkspaceFilter(run.Id, run.LeaseOwnerId, DateTime.UtcNow)
+            & Builders<DesignArtifactRun>.Filter.Where(x => x.DeploymentSlug == DeploymentScope.Current
+                && x.UserId == run.UserId && x.DeliverySessionContainers && x.RuntimeModelCallCount == run.RuntimeModelCallCount
+                && x.DeliveryRuntimeSessionId == run.DeliveryRuntimeSessionId);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        try
+        {
+            await _db.DesignArtifactRuns.UpdateOneAsync(filter,
+                Builders<DesignArtifactRun>.Update.Set(x => x.DeliveryBillingRejectedSessionId, run.DeliveryRuntimeSessionId),
+                cancellationToken: deadline.Token);
+        }
+        catch (Exception ex) when (ex is MongoException or TimeoutException or OperationCanceledException or TaskExecutionAdmissionException)
+        {
+            _logger.LogWarning("未能保存当前工作区模型拒绝状态 runId={RunId}", run.Id);
         }
     }
 

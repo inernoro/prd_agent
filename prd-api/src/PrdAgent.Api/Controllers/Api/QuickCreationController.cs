@@ -38,7 +38,7 @@ public sealed partial class DesignArtifactsController
 
     // 执行器最后一次重试可能只收到熔断后的“无线路”。只查同一用户、任务和用途的最后一次
     // 物理调用。成功记录、普通模型输出和非结构化报错都不能作为上游失败的证据。
-    internal static string? NativeFailureCode(string? status, int? httpStatus, string? audit)
+    internal static string? NativeFailureCode(string? status, int? httpStatus, string? audit, bool billingOnly = false)
     {
         if (status != "failed" || string.IsNullOrWhiteSpace(audit)) return null;
         try
@@ -49,6 +49,12 @@ public sealed partial class DesignArtifactsController
                 || !tag.ValueEquals("native-responses-terminal-usage")
                 || !doc.RootElement.TryGetProperty("error", out var error)
                 || error.ValueKind != JsonValueKind.Object) return null;
+            if (billingOnly)
+            {
+                if (doc.RootElement.TryGetProperty("status", out var terminal)
+                    && terminal.ValueKind != JsonValueKind.Null && !terminal.ValueEquals("failed")) return null;
+                return GatewayBillingFailure.FromProviderError(error)?.Code;
+            }
             if (httpStatus == 400 && error.TryGetProperty("code", out var code)
                 && code.ValueKind == JsonValueKind.String && code.ValueEquals("invalid_encrypted_content"))
                 return "design_model_context_invalid";
@@ -66,12 +72,40 @@ public sealed partial class DesignArtifactsController
 
     private async Task<string?> LastDesignProviderCodeAsync(DesignArtifactRun run, CancellationToken ct)
     {
-        if (!NeedsQuickProviderFailure(run)) return null;
+        var delivery = run.Status == RunStatuses.Error && run.QuickCreation == null
+            && run.DeliverySessionContainers && run.DeliveryTemplateId != null
+            && run.Runtime == DesignArtifactRuntimes.OpenDesign && run.ArtifactType == DesignArtifactTypes.WebPage
+            && run.Operation == DesignArtifactOperations.Generate && run.WorkflowSource == null
+            && run.SourceSurface != DesignArtifactSourceSurfaces.Workflow
+            && (run.RuntimeFailure?.Code ?? run.LifecycleFailureCode) is
+                (OpenDesignFailureMessage.NoRouteCode or OpenDesignFailureMessage.GatewayResponseCode);
+        if (!delivery && !NeedsQuickProviderFailure(run)) return null;
         try
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(TimeSpan.FromSeconds(2));
             var caller = DesignArtifactGatewayGrantService.CallerFor(run);
+            if (delivery)
+            {
+                // 补答和恢复共用任务号。只看最后一次实际执行的工作区，不能倒查到上一轮的拒绝。
+                var workspace = run.DeliveryRuntimeExecutions?.LastOrDefault()?.CdsSessionId;
+                if (string.IsNullOrWhiteSpace(workspace) || string.IsNullOrWhiteSpace(run.DeliveryRuntimeSessionId)) return null;
+                var session = await _db.InfraAgentSessions
+                    .Find(s => s.Id == run.DeliveryRuntimeSessionId && s.TraceId == run.Id && s.UserId == run.UserId
+                        && s.CdsSessionId == workspace && s.Runtime == InfraAgentRuntimes.OpenDesign)
+                    .Project(s => new { s.StartedAt, s.StoppedAt }).FirstOrDefaultAsync(deadline.Token);
+                if (session?.StartedAt is not { } since || session.StoppedAt is not { } until || since >= until) return null;
+                var rows = await _gatewayDb.LlmRequestLogs
+                    .Find(x => x.RunId == run.Id && x.UserId == run.UserId && x.AppCallerCode == caller
+                        && x.SourceSystem == "map" && x.Model != null && x.Model != "" && x.StartedAt >= since)
+                    .SortByDescending(x => x.StartedAt).Limit(2)
+                    .Project(x => new { x.StartedAt, x.EndedAt, x.Status, x.StatusCode, x.AnswerText })
+                    .ToListAsync(deadline.Token);
+                // 晚到的成功、尚未结束的记录或同一毫秒的多笔结果，都不推断余额。
+                if (rows.Count == 0 || rows[0].StartedAt > until || rows[0].EndedAt is not { } end || end > until
+                    || end < rows[0].StartedAt || (rows.Count > 1 && rows[0].StartedAt == rows[1].StartedAt)) return null;
+                return NativeFailureCode(rows[0].Status, rows[0].StatusCode, rows[0].AnswerText, billingOnly: true);
+            }
             var row = await _gatewayDb.LlmRequestLogs
                 .Find(x => x.RunId == run.Id && x.UserId == run.UserId && x.AppCallerCode == caller
                     && x.SourceSystem == "map" && x.Model != "")

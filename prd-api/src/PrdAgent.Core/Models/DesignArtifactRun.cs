@@ -194,6 +194,11 @@ public class DesignArtifactRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
     public string? DeliveryRuntimeSessionId { get; set; }
 
+    /// <summary>已收到上游结构化账单拒绝的工作区。新会话和手动重试不继承此限制。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public string? DeliveryBillingRejectedSessionId { get; set; }
+
     [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
     public List<InformationDeliveryRuntimeExecution>? DeliveryRuntimeExecutions { get; set; }
 

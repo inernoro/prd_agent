@@ -1,4 +1,5 @@
 using System.Text.Json;
+using PrdAgent.Core.LlmGateway;
 
 namespace PrdAgent.Api.Services;
 
@@ -44,6 +45,8 @@ internal sealed class DesignRuntimeServedModelSniffer
 
     /// <summary>目前为止可信的模型（SSE 为最后一次出现的值）；没找到为 null。整条响应转发完再读。</summary>
     internal string? Model { get; private set; }
+
+    internal bool BillingRejected { get; private set; }
 
     /// <summary>喂一段转发出去的字节。</summary>
     internal void Observe(ReadOnlySpan<byte> bytes)
@@ -102,24 +105,31 @@ internal sealed class DesignRuntimeServedModelSniffer
         return trimmed;
     }
 
-    private static string? ReadSseLine(ReadOnlySpan<byte> line)
+    private string? ReadSseLine(ReadOnlySpan<byte> line)
     {
         if (line.Length > 0 && line[^1] == (byte)'\r') line = line[..^1];
         var prefix = "data:"u8;
         if (!line.StartsWith(prefix)) return null;
         var payload = line[prefix.Length..].Trim((byte)' ');
         if (payload.IsEmpty || payload[0] != (byte)'{') return null;
-        // 绝大多数行是正文增量：不含 "model" 键就不解析。
-        if (payload.IndexOf("\"model\""u8) < 0) return null;
+        // 失败终态不一定带 model。正文增量不参与额度判断。
+        if (payload.IndexOf("\"model\""u8) < 0 && payload.IndexOf("\"response.failed\""u8) < 0) return null;
         try
         {
             using var document = JsonDocument.Parse(payload.ToArray());
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return null;
+            var type = StringProperty(root, "type");
+            if (type == "response.failed" && root.TryGetProperty("response", out var failed)
+                && failed.ValueKind == JsonValueKind.Object && StringProperty(failed, "status") == "failed")
+            {
+                if (!failed.TryGetProperty("error", out var error) || error.ValueKind == JsonValueKind.Null)
+                    root.TryGetProperty("error", out error);
+                BillingRejected |= GatewayBillingFailure.FromProviderError(error) != null;
+            }
             if (Normalize(StringProperty(root, "model")) is { } direct) return direct;
             // Responses 流把整个 response 对象包在 response 字段里。只认终态事件：response.created 在网关
             // 处理 Start 分片之前发出，里面是请求时的逻辑别名，不是实际模型。
-            var type = StringProperty(root, "type");
             if (type is not ("response.completed" or "response.failed" or "response.incomplete")) return null;
             return root.TryGetProperty("response", out var response) && response.ValueKind == JsonValueKind.Object
                 ? StringProperty(response, "model")

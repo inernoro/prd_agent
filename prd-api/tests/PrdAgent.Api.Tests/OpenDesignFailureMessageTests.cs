@@ -37,6 +37,10 @@ public sealed class OpenDesignFailureMessageTests
     [InlineData("{\"code\":\"agent_workspace_runtime_failed\",\"message\":{}}", null)]
     [InlineData("{\"code\":\"workspace_execution_busy\"}", null)]
     [InlineData("{\"code\":\"cds_session_lost\"}", "cds_session_lost")]
+    [InlineData("{\"code\":\"open_design_run_failed\",\"message\":\"unexpected status 502 Bad Gateway: private\"}", "design_gateway_response_failed")]
+    [InlineData("{\"code\":\"open_design_run_failed\",\"message\":\"unexpected status 402 Payment Required\"}", "design_gateway_response_failed")]
+    [InlineData("{\"code\":\"open_design_run_failed\",\"message\":\"502 credit_balance_exhausted\"}", "open_design_run_failed")]
+    [InlineData("{\"code\":\"open_design_run_failed\",\"message\":\"逻辑模型没有可用上游 Offering\"}", "design_model_route_unavailable")]
     public void ExportsOnlyKnownRemoteCodesAndNoDiagnostics(string json, string? expected) =>
         Assert.Equal(expected, PrdAgent.Api.Controllers.Api.DesignArtifactsController.RuntimeEventFailureCode(json));
 

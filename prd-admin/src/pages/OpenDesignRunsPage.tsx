@@ -3,11 +3,11 @@ import { ArrowLeft, ArrowUpRight } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/design/Button';
 import { useOpenDesignAdmission } from '@/components/web-hosting/useOpenDesignAdmission';
-import { DESIGN_PHASE_LABELS } from '@/components/web-hosting/siteGenerateProgress';
+import { DESIGN_PHASE_LABELS, runtimeFailureRecoveryMessage } from '@/components/web-hosting/siteGenerateProgress';
 import { InformationDeliveryWorkFile } from '@/pages/document-store/writing/InformationDeliveryPage';
 import { useAuthStore } from '@/stores/authStore';
 import {
-  cancelDesignArtifactRun, listOpenDesignRuns, readInformationDeliveryFiles, readOpenDesignRunEvents,
+  cancelDesignArtifactRun, getDesignArtifactRun, listOpenDesignRuns, readInformationDeliveryFiles, readOpenDesignRunEvents,
   type InformationDeliveryFile, type OpenDesignRun, type OpenDesignRunEvent,
 } from '@/services/real/webPages';
 
@@ -123,6 +123,20 @@ function RunDetails({ run, storeId, onRefresh }: { run: OpenDesignRun; storeId: 
     ? phaseText(run.phase, run.phaseCode) || statusNames[status]
     : statusNames[status];
   const deploymentSha = run.deploymentScope?.match(/::revision::([a-f0-9]{7,64})$/i)?.[1];
+  const [failureMessage, setFailureMessage] = useState('');
+  const checkFailure = status === 'error' && run.hasDeliveryWorkspace
+    && (run.failureCode === 'design_gateway_response_failed' || run.failureCode === 'design_model_route_unavailable');
+  useEffect(() => {
+    if (!checkFailure) return;
+    let active = true;
+    void getDesignArtifactRun(run.runId).then(result => {
+      if (active && result.success && result.data.runId === run.runId && result.data.status === 'Error') {
+        setFailureMessage(runtimeFailureRecoveryMessage(result.data, 'generate'));
+      }
+    }).catch(() => { /* 无法核对时保留列表返回的技术原因。 */ });
+    return () => { active = false; };
+  }, [checkFailure, run.runId]);
+  const shownError = (checkFailure && failureMessage) || run.error;
   useEffect(() => {
     const controller = new AbortController();
     let timer: number;
@@ -160,7 +174,7 @@ function RunDetails({ run, storeId, onRefresh }: { run: OpenDesignRun; storeId: 
       <header>
         <h2 className="break-words text-lg font-semibold">{taskName(run)}</h2>
         <p role="status" className="mt-1 text-sm text-token-secondary">{statusText}</p>
-        {run.error && <p className="mt-2 break-words text-sm text-token-secondary">{run.error}</p>}
+        {shownError && <p className="mt-2 break-words text-sm text-token-secondary">{shownError}</p>}
       </header>
       <dl className="grid grid-cols-2 gap-3 text-sm">
         <div><dt className="text-xs text-token-secondary">任务编号</dt><dd className="break-all font-mono text-xs">{run.runId}</dd></div>

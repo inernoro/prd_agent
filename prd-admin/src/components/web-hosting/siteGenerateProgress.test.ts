@@ -347,6 +347,34 @@ it('does not invent a quantity issue on unrelated page rejections', () => {
   expect(explanation).not.toContain('数量');
 });
 
+it.each([
+  ['LLM_INSUFFICIENT_BALANCE', '账户余额不足'],
+  ['LLM_QUOTA_EXCEEDED', '可用额度'],
+  ['LLM_ACCOUNT_OVERDUE', '账户欠费'],
+  ['LLM_PAYMENT_REQUIRED', '账单'],
+])('uses the verified %s on a failed generation without showing diagnostics', (failureCode, reason) => {
+  const text = runtimeFailureRecoveryMessage(run({
+    status: 'Error', failureCode, error: 'private',
+    runtimeFailure: { code: 'design_gateway_response_failed', issueCodes: [] },
+  }), 'generate');
+  expect(text).toContain(reason);
+  expect(text).toContain('管理员');
+  expect(text).toContain('处理后再重试');
+  expect(text).not.toMatch(/private|502|稍后重试/);
+});
+
+it('distinguishes an unavailable route from an upstream error and never guesses billing', () => {
+  const show = (code: string, failureCode?: string) => runtimeFailureRecoveryMessage(run({
+    status: 'Error', failureCode, error: 'private credit_balance_exhausted',
+    runtimeFailure: { code, issueCodes: [] },
+  }), 'generate');
+  expect(show('design_model_route_unavailable')).toContain('模型线路');
+  const gateway = show('design_gateway_response_failed', 'LLM_INSUFFICIENT_BALANCE private');
+  expect(gateway).toContain('上游');
+  expect(gateway).not.toMatch(/private|额度|余额|欠费/);
+  expect(show('workspace_execution_busy', 'LLM_INSUFFICIENT_BALANCE')).toContain('工作区繁忙');
+});
+
 it('distinguishes a busy workspace at collection from a generic failed export', () => {
   const explain = (code: string) => runtimeFailureRecoveryMessage(run({
     status: 'Error', phaseCode: 'collecting-artifact', error: 'private',

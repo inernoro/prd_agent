@@ -322,11 +322,154 @@ public sealed class DesignArtifactWorkspaceContractTests
         foreach (var field in new[] { "n", "max_tokens", "reasoning_effort", "provider", "pinned_model_id" }) Assert.False(body.ContainsKey(field));
     }
 
+    [Theory]
+    [InlineData(true, 502, "credit_balance_exhausted", 402)]
+    [InlineData(true, 429, "insufficient_quota", 402)]
+    [InlineData(true, 429, "rate_limit_exceeded", 429)]
+    [InlineData(true, 502, "unknown", 502)]
+    [InlineData(true, 502, "oversize", 502)]
+    [InlineData(true, 502, "bad_json", 502)]
+    [InlineData(false, 502, "credit_balance_exhausted", 502)]
+    public async Task DeliveryBillingRejectionNeedsAnExplicitStructuredCode(
+        bool delivery, int upstreamStatus, string code, int expected)
+    {
+        var run = BuildRun();
+        run.Operation = DesignArtifactOperations.Generate;
+        run.Runtime = DesignArtifactRuntimes.OpenDesign;
+        run.Status = RunStatuses.Running;
+        run.DeliverySessionContainers = delivery;
+        run.DeliveryTemplateId = delivery ? "tutorial" : null;
+        run.LlmRequestPolicy = new DesignArtifactLlmRequestPolicy { Model = "map-selected" };
+        var broker = new Mock<IDesignArtifactWorkspaceBroker>(MockBehavior.Strict);
+        broker.Setup(x => x.ReserveModelCallAsync(run.Id, "model-ticket", It.IsAny<CancellationToken>())).ReturnsAsync(run);
+        broker.Setup(x => x.ValidateModelTicketAsync(run.Id, "model-ticket", It.IsAny<CancellationToken>())).ReturnsAsync(run);
+        broker.Setup(x => x.RestoreExecutionAsync(run.Id, "model-ticket", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PlatformExecutionFixture.Identity(run.TaskPermitId ?? GatewayAuthorizedTaskFixture.PermitId, run.Id));
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["LlmGateway:ServeBaseUrl"] = "http://llmgw-serve:8091", ["LlmGwServe:ApiKey"] = "gateway-test-key",
+        }).Build();
+        var diagnostic = JsonSerializer.Serialize(new { error = new
+        {
+            code = code == "oversize" ? "credit_balance_exhausted" : code,
+            message = "private credit_balance_exhausted 余额不足" + (code == "oversize" ? new string('x', 65536) : ""),
+        }});
+        var proxy = BuildResponsesProxy(broker.Object, new CapturingHandler((System.Net.HttpStatusCode)upstreamStatus,
+            code == "bad_json" ? "{" : diagnostic), config, """{"input":"read","stream":true}""");
+        await proxy.ProxyResponses(run.Id, CancellationToken.None);
+        Assert.Equal(expected, proxy.Response.StatusCode);
+        proxy.Response.Body.Position = 0;
+        var body = await new StreamReader(proxy.Response.Body).ReadToEndAsync();
+        Assert.DoesNotContain("private", body);
+        Assert.DoesNotContain("credit_balance_exhausted", body);
+        if (expected == 402) Assert.Contains("DESIGN_RUNTIME_MODEL_BILLING", body);
+        broker.Verify(x => x.ReserveModelCallAsync(run.Id, "model-ticket", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(true, true, 402)]
+    [InlineData(true, false, 200)]
+    [InlineData(false, true, 200)]
+    public async Task DeliveryBillingBlocksOnlyTheRejectedSessionBeforeAnotherModelReservation(
+        bool rejected, bool sameSession, int expected)
+    {
+        var run = BuildRun();
+        run.Operation = DesignArtifactOperations.Generate;
+        run.Runtime = DesignArtifactRuntimes.OpenDesign;
+        run.DeliveryTemplateId = "course";
+        run.DeliverySessionContainers = true;
+        run.DeliveryRuntimeSessionId = sameSession ? "last" : "new";
+        run.DeliveryBillingRejectedSessionId = rejected ? "last" : null;
+        run.LlmRequestPolicy = new DesignArtifactLlmRequestPolicy { Model = "map-chosen" };
+        var broker = new Mock<IDesignArtifactWorkspaceBroker>(MockBehavior.Strict);
+        broker.Setup(x => x.ValidateModelTicketAsync(run.Id, "model-ticket", It.IsAny<CancellationToken>())).ReturnsAsync(run);
+        broker.Setup(x => x.ReserveModelCallAsync(run.Id, "model-ticket", It.IsAny<CancellationToken>())).ReturnsAsync(run);
+        broker.Setup(x => x.RestoreExecutionAsync(run.Id, "model-ticket", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PlatformExecutionFixture.Identity(run.TaskPermitId ?? GatewayAuthorizedTaskFixture.PermitId, run.Id));
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["LlmGateway:ServeBaseUrl"] = "http://llmgw-serve:8091", ["LlmGwServe:ApiKey"] = "gateway-test-key",
+        }).Build();
+        var handler = new CapturingHandler();
+        var proxy = BuildResponsesProxy(broker.Object, handler, config, """{"input":"read","stream":true}""");
+        await proxy.ProxyResponses(run.Id, CancellationToken.None);
+        Assert.Equal(expected, proxy.Response.StatusCode);
+        broker.Verify(x => x.ReserveModelCallAsync(run.Id, "model-ticket", It.IsAny<CancellationToken>()),
+            expected == 402 ? Times.Never() : Times.Once());
+        Assert.Equal(expected == 402, handler.Body == null);
+    }
+
+    [Theory]
+    [InlineData("response.failed", "failed", "credit_balance_exhausted", true)]
+    [InlineData("response.failed", "failed", "rate_limit_exceeded", false)]
+    [InlineData("response.completed", "completed", "credit_balance_exhausted", false)]
+    [InlineData("response.failed", "completed", "credit_balance_exhausted", false)]
+    [InlineData("response.output_text.delta", "failed", "credit_balance_exhausted", false)]
+    public void DeliveryBillingOnlyAcceptsATerminalRejectionAcrossStreamChunks(
+        string type, string status, string code, bool expected)
+    {
+        var payload = JsonSerializer.Serialize(new { type, response = new { status, error = new
+        {
+            code, message = "private credit_balance_exhausted",
+        }}});
+        var bytes = Encoding.UTF8.GetBytes($"data: {payload}\r\n\r\n");
+        var sniffer = new DesignRuntimeServedModelSniffer(eventStream: true);
+        foreach (var part in bytes.Chunk(7)) sniffer.Observe(part);
+        Assert.Equal(expected, sniffer.BillingRejected);
+        Assert.Null(sniffer.Model);
+    }
+
+    [Theory]
+    [Trait("Category", TestCategories.Integration)]
+    [InlineData(200, false)]
+    [InlineData(502, false)]
+    [InlineData(200, true)]
+    public async Task DeliveryBillingStreamPersistsOnlyForTheActiveLeaseAndBlocksSerialReconnect(int status, bool outer)
+    {
+        await using var fixture = await Controllers.DesignArtifactEvidenceControllerTests.EvidenceMongoFixture.CreateAsync();
+        var run = AbortFixtureRun();
+        run.Operation = DesignArtifactOperations.Generate;
+        run.Status = RunStatuses.Running;
+        run.Runtime = DesignArtifactRuntimes.OpenDesign;
+        run.DeliveryTemplateId = "tutorial";
+        run.DeliverySessionContainers = true;
+        run.DeliveryRuntimeSessionId = "current";
+        run.DeploymentSlug = DeploymentScope.Current;
+        run.LeaseOwnerId = "owner";
+        run.LeaseExpiresAt = run.RuntimeTicketExpiresAt = DateTime.UtcNow.AddMinutes(1);
+        var identity = await PlatformExecutionFixture.AdmitDesignRunAsync(fixture.GatewayDb, GatewayConfiguration(), run);
+        await fixture.Db.DesignArtifactRuns.InsertOneAsync(run);
+        var runs = fixture.Db.DesignArtifactRuns;
+        var broker = new Mock<IDesignArtifactWorkspaceBroker>(MockBehavior.Strict);
+        broker.Setup(x => x.ValidateModelTicketAsync(run.Id, "model-ticket", It.IsAny<CancellationToken>()))
+            .Returns(() => runs.Find(x => x.Id == run.Id).SingleAsync());
+        broker.Setup(x => x.ReserveModelCallAsync(run.Id, "model-ticket", It.IsAny<CancellationToken>()))
+            .Returns(() => runs.Find(x => x.Id == run.Id).SingleAsync());
+        broker.Setup(x => x.RestoreExecutionAsync(run.Id, "model-ticket", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(identity);
+        const string failed = """{"type":"response.failed","response":{"status":"failed","error":{"code":"credit_balance_exhausted"}}}""";
+        const string top = """{"type":"response.failed","response":{"status":"failed"},"error":{"code":"credit_balance_exhausted"}}""";
+        var stream = $"event: response.failed\ndata: {(outer ? top : failed)}\n\n";
+        var handler = new CapturingHandler((System.Net.HttpStatusCode)status, stream, "text/event-stream");
+        var first = BuildResponsesProxy(broker.Object, handler, GatewayConfiguration(), AbortFixtureBody, fixture.Db);
+        await first.ProxyResponses(run.Id, default);
+        Assert.Equal(status == 502 ? 402 : 200, first.Response.StatusCode);
+        if (status == 200) Assert.Equal(stream, Encoding.UTF8.GetString(((MemoryStream)first.Response.Body).ToArray()));
+        Assert.Equal("current", (await runs.Find(x => x.Id == run.Id).SingleAsync()).DeliveryBillingRejectedSessionId);
+        var retry = new CapturingHandler();
+        var second = BuildResponsesProxy(broker.Object, retry, GatewayConfiguration(), AbortFixtureBody, fixture.Db);
+        await second.ProxyResponses(run.Id, default);
+        Assert.Equal(402, second.Response.StatusCode);
+        Assert.Null(retry.Body);
+        broker.Verify(x => x.ReserveModelCallAsync(run.Id, "model-ticket", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     private static DesignArtifactRuntimeController BuildResponsesProxy(
-        IDesignArtifactWorkspaceBroker broker, HttpMessageHandler handler, IConfiguration configuration, string requestBody)
+        IDesignArtifactWorkspaceBroker broker, HttpMessageHandler handler, IConfiguration configuration, string requestBody,
+        PrdAgent.Infrastructure.Database.MongoDbContext? db = null)
     {
         var controller = new DesignArtifactRuntimeController(broker, new SingleClientFactory(handler), configuration,
-            NullLogger<DesignArtifactRuntimeController>.Instance, taskAuthorizer: PrdAgent.Api.Tests.Gateway.TransportTestTaskAuthorizer.Instance)
+            NullLogger<DesignArtifactRuntimeController>.Instance, db: db, taskAuthorizer: PrdAgent.Api.Tests.Gateway.TransportTestTaskAuthorizer.Instance)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
         };

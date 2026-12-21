@@ -41,6 +41,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
         "open_design_not_ready",
         "open_design_run_failed",
         OpenDesignFailureMessage.NoRouteCode,
+        OpenDesignFailureMessage.GatewayResponseCode,
         OpenDesignFailureMessage.ResourceCode,
         "open_design_run_cancelled",
         "workspace_restart_unverified",
@@ -1603,10 +1604,11 @@ public sealed partial class DesignArtifactsController : ControllerBase
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("code", out var raw)
                 || raw.ValueKind != JsonValueKind.String) return null;
             var code = raw.GetString();
-            if (root.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String
-                && OpenDesignFailureMessage.IsWorkspaceBusy(code, message.GetString()))
+            var diagnostic = root.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String
+                ? message.GetString() : null;
+            if (OpenDesignFailureMessage.IsWorkspaceBusy(code, diagnostic))
                 return OpenDesignFailureMessage.WorkspaceBusyCode;
-            code = code?.Trim().ToLowerInvariant();
+            code = OpenDesignFailureMessage.GatewayCode(code, diagnostic) ?? code?.Trim().ToLowerInvariant();
             return IsSafeFailureCode(code) ? code : null;
         }
         catch (JsonException) { return null; }

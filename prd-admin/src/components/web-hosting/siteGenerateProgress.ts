@@ -1,4 +1,5 @@
 import type { SseEvent } from '@/lib/sse';
+import { toUserReadableErrorMessage } from '@/lib/userReadableError';
 import type { DesignArtifactRunSummary, DesignTimingStats } from '@/services/real/webPages';
 
 export type SiteGenerationProgressEvent =
@@ -83,7 +84,17 @@ export function runtimeFailureRecoveryMessage(
     if (operation === 'generate') return `页面没有通过最终检查，${reason}。可以重试，或调整设计要求后再生成。`;
     return `页面没有通过最终浏览器检查：${reason}。已保留最后一版预览，线上页面没有变化；请保留当前要求并重新发起修改。`;
   }
-  if (operation === 'generate') return generationFailureMessage(failure?.code ?? run.failureCode, run.phaseCode);
+  if (operation === 'generate') {
+    // 详情保留执行器的技术码。只有网关失败才允许同一轮的已核实账单原因覆盖通用提示。
+    const code = failure?.code ?? run.failureCode;
+    if (!failure || code === 'design_gateway_response_failed' || code === 'design_model_route_unavailable') {
+      const billing = run.failureCode;
+      if (billing && ['LLM_ACCOUNT_OVERDUE', 'LLM_INSUFFICIENT_BALANCE', 'LLM_PAYMENT_REQUIRED', 'LLM_QUOTA_EXCEEDED'].includes(billing)) {
+        return toUserReadableErrorMessage(null, { code: billing, fallbackMessage: '生成未完成', recoveryMessage: '请联系管理员' });
+      }
+    }
+    return generationFailureMessage(code, run.phaseCode);
+  }
   if (failure?.code === 'design_output_quality_rejected') {
     return '页面没有通过发布前的内容校验。已保留最后一版预览，线上页面没有变化；请缩小修改范围后重新发起。';
   }
@@ -94,6 +105,8 @@ export function runtimeFailureRecoveryMessage(
 }
 
 const GENERATION_FAILURE_MESSAGES: Readonly<Record<string, string>> = {
+  design_gateway_response_failed: '生成服务未收到有效的上游响应。请稍后重试，若仍未完成，请把任务链接交给管理员排查。',
+  design_model_route_unavailable: '当前模型没有可用的上游服务。请联系管理员检查模型线路，恢复后再重试。',
   design_artifact_interrupted: '设计服务重启中断了生成。可以用原资料和要求重试。',
   open_design_run_timeout: '设计服务在规定时间内没有交出网页。可以减少资料或缩小要求后再生成。',
   open_design_run_cancelled: '设计服务在交出网页前停止了。可以稍后重试。',

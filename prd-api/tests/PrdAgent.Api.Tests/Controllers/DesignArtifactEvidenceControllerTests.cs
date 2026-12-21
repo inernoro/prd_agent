@@ -209,6 +209,77 @@ public sealed class DesignArtifactEvidenceControllerTests
         Assert.DoesNotContain("provider.example", serialized, StringComparison.Ordinal);
     }
 
+    [Fact]
+    [Trait("Category", TestCategories.Integration)]
+    public async Task DeliveryBillingUsesOnlyLastPhysicalCallOfTheMatchingWorkspace()
+    {
+        await using var fixture = await EvidenceMongoFixture.CreateAsync();
+        var at = DateTime.UtcNow.AddMinutes(-2);
+        const string transport = "design_gateway_response_failed";
+        var run = Run("delivery-run", "writer", at);
+        run.DeliveryTemplateId = "tutorial";
+        run.DeliverySessionContainers = true;
+        run.DeliveryRuntimeSessionId = "session-last";
+        run.DeliveryRuntimeExecutions = [new("workspace-last", "digest", null)];
+        run.LifecycleFailureCode = transport;
+        run.RuntimeFailure = new() { Code = transport };
+        run.UpdatedAt = at.AddSeconds(90);
+        var session = Session("session-last", "workspace-last", run.Id, run.UserId, at.AddSeconds(5));
+        session.StartedAt = at.AddSeconds(10);
+        session.StoppedAt = at.AddSeconds(80);
+        await fixture.Db.DesignArtifactRuns.InsertOneAsync(run);
+        await fixture.Db.InfraAgentSessions.InsertOneAsync(session);
+        var controller = BuildController(fixture, run.UserId);
+        var logs = fixture.GatewayDb.LlmRequestLogs;
+        LlmRequestLog Refusal(string id, int second)
+        {
+            var item = Audit(id, id, run.Id, run.UserId, at.AddSeconds(second));
+            item.AppCallerCode = DesignArtifactGatewayGrantService.CallerFor(run);
+            item.Model = "physical";
+            item.Status = "failed";
+            item.StatusCode = 502;
+            item.EndedAt = item.StartedAt.AddSeconds(1);
+            item.AnswerText = """{"_gateway_audit":"native-responses-terminal-usage","error":{"code":"credit_balance_exhausted","type":"insufficient_quota","message":"private"}}""";
+            return item;
+        }
+        async Task Check(string expected)
+        {
+            var dto = Data(Assert.IsType<OkObjectResult>(await controller.GetRun(run.Id)));
+            Assert.Equal(expected, dto.GetProperty("failureCode").GetString());
+            Assert.Equal(transport, dto.GetProperty("runtimeFailure").GetProperty("code").GetString());
+            Assert.DoesNotContain("private", dto.GetRawText());
+            if (expected != transport) Assert.Contains("账户余额不足", dto.GetProperty("error").GetString());
+        }
+        var foreign = Refusal("foreign", 41);
+        foreign.UserId = "other";
+        var unrelated = Refusal("different-caller", 42);
+        unrelated.AppCallerCode = "another";
+        var outside = Refusal("different-source", 43);
+        outside.SourceSystem = "other";
+        await logs.InsertManyAsync([Refusal("before", 7), foreign, unrelated, outside]);
+        await Check(transport);
+        var skipped = Refusal("no-upstream", 40);
+        skipped.Model = "";
+        await logs.InsertManyAsync([Refusal("actual", 12), skipped]);
+        await Check("LLM_INSUFFICIENT_BALANCE");
+        Assert.IsType<NotFoundObjectResult>(await BuildController(fixture, "other").GetRun(run.Id));
+        var ok = Refusal("later-success", 20);
+        ok.Status = "succeeded";
+        ok.StatusCode = 200;
+        await logs.InsertOneAsync(ok);
+        await Check(transport);
+        var text = Refusal("later-unknown", 24);
+        text.AnswerText = """{"_gateway_audit":"native-responses-terminal-usage","error":{"message":"private 余额不足"}}""";
+        text.StatusCode = 429;
+        await logs.InsertOneAsync(text);
+        await Check(transport);
+        await logs.InsertOneAsync(Refusal("after", 82));
+        await Check(transport);
+        var persisted = await fixture.Db.DesignArtifactRuns.Find(r => r.Id == run.Id).SingleAsync();
+        Assert.Equal(transport, persisted.LifecycleFailureCode);
+        Assert.Equal(RunStatuses.Error, persisted.Status);
+    }
+
     private static DesignArtifactRun Run(string id, string userId, DateTime createdAt) => new()
     {
         Id = id,
@@ -281,7 +352,7 @@ public sealed class DesignArtifactEvidenceControllerTests
         => JsonSerializer.SerializeToElement(result.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web))
             .GetProperty("data");
 
-    private sealed class EvidenceMongoFixture : IAsyncDisposable
+    internal sealed class EvidenceMongoFixture : IAsyncDisposable
     {
         private readonly MongoClient _client;
         private readonly string _mapDatabaseName;
@@ -292,7 +363,7 @@ public sealed class DesignArtifactEvidenceControllerTests
             _client = client;
             _mapDatabaseName = $"design_evidence_map_{suffix}";
             _gatewayDatabaseName = $"design_evidence_gateway_{suffix}";
-            Db = new MongoDbContext(connectionString, _mapDatabaseName);
+            Db = new MongoDbContext(connectionString, _mapDatabaseName, _gatewayDatabaseName);
             GatewayDb = new LlmGatewayDataContext(connectionString, _gatewayDatabaseName);
         }
 

@@ -3,11 +3,12 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cancelDesignArtifactRun, getDesignRuntimeCapabilities, listOpenDesignRuns, readInformationDeliveryFiles, readOpenDesignRunEvents, type DesignRuntimeCapability, type OpenDesignRun } from '@/services/real/webPages';
+import { cancelDesignArtifactRun, getDesignArtifactRun, getDesignRuntimeCapabilities, listOpenDesignRuns, readInformationDeliveryFiles, readOpenDesignRunEvents, type DesignRuntimeCapability, type OpenDesignRun } from '@/services/real/webPages';
 import OpenDesignRunsPage from './OpenDesignRunsPage';
 
 vi.mock('@/services/real/webPages', () => ({
   cancelDesignArtifactRun: vi.fn(),
+  getDesignArtifactRun: vi.fn(),
   getDesignRuntimeCapabilities: vi.fn(), listOpenDesignRuns: vi.fn(), readOpenDesignRunEvents: vi.fn(), readInformationDeliveryFiles: vi.fn(),
 }));
 
@@ -111,6 +112,28 @@ it('沿原任务深链显示作者等待和实际模型，随后追加服务端�
   expect(container.textContent).toContain('设计产物已完成');
   expect(container.textContent).toContain('等待作者补答');
   expect(container.querySelector('a[href="/document-store/store-a/delivery/run-a/read"]')).not.toBeNull();
+});
+
+it('仅对选中的失败任务核对模型原因，切换任务后不沿用余额提示', async () => {
+  const failed = { ...run, status: 'Error', failureCode: 'design_gateway_response_failed',
+    error: '请稍后重试', hasDeliveryWorkspace: true };
+  const other = { ...failed, runId: 'other', title: '另一任务', failureCode: 'workspace_execution_busy', error: '工作区繁忙' };
+  vi.mocked(listOpenDesignRuns).mockResolvedValue({ success: true, data: { items: [failed, other] }, error: null });
+  vi.mocked(readOpenDesignRunEvents).mockResolvedValue({ success: true, data: { items: [], nextSeq: 0, lastAvailableSeq: 0 }, error: null });
+  vi.mocked(getDesignArtifactRun).mockResolvedValue({ success: true, error: null, data: {
+    ...run, status: 'Error', artifactType: 'web-page', operation: 'generate', sourceSurface: 'knowledge-base',
+    progress: 0, phase: '失败', runtime: 'open-design', knowledgeReferences: [], failureCode: 'LLM_INSUFFICIENT_BALANCE',
+    runtimeFailure: { code: 'design_gateway_response_failed', issueCodes: [] }, error: 'private',
+  } });
+  await act(async () => root.render(<MemoryRouter initialEntries={['/web-pages/opendesign?run=run-a']}><OpenDesignRunsPage /></MemoryRouter>));
+  expect(container.textContent).toContain('账户余额不足');
+  expect(container.textContent).toContain('design_gateway_response_failed');
+  expect(container.textContent).not.toMatch(/private|请稍后重试/);
+  await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+  await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('另一任务'))!.click());
+  expect(container.textContent).toContain('工作区繁忙');
+  expect(container.textContent).not.toContain('账户余额不足');
+  expect(getDesignArtifactRun).toHaveBeenCalledTimes(1);
 });
 
 it('当前列表没有指定任务时不请求该任务的事件', async () => {

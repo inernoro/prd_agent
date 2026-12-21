@@ -206,7 +206,11 @@ internal static class OpenDesignFailureMessage
     private static bool GatewayResponseFailed(string? code, string? diagnostic) =>
         code == GatewayResponseCode
         || (code is "open_design_run_failed" or "open_design_execution_failed"
-            && diagnostic?.Contains("unexpected status 502 Bad Gateway", StringComparison.OrdinalIgnoreCase) == true);
+            && (diagnostic?.Contains("unexpected status 502 Bad Gateway", StringComparison.OrdinalIgnoreCase) == true
+                || diagnostic?.Contains("unexpected status 402 Payment Required", StringComparison.OrdinalIgnoreCase) == true));
+
+    internal static string? GatewayCode(string? code, string? diagnostic) =>
+        NoRoute(code, diagnostic) ? NoRouteCode : GatewayResponseFailed(code, diagnostic) ? GatewayResponseCode : null;
 
     internal static InvalidOperationException Failure(
         OpenDesignFailureStage stage,
@@ -238,8 +242,7 @@ internal static class OpenDesignFailureMessage
                 new OpenDesignRemoteDiagnosticException(code, diagnostic!,
                     new OpenDesignRemoteFailureDetails([diagnostic!], null, null)));
         }
-        if (NoRoute(remoteCode, diagnostic)) remoteCode = NoRouteCode;
-        else if (GatewayResponseFailed(remoteCode, diagnostic)) remoteCode = GatewayResponseCode;
+        remoteCode = GatewayCode(remoteCode, diagnostic) ?? remoteCode;
         var structuredDiagnostic = diagnostic != null
                                    || !string.IsNullOrWhiteSpace(remoteCode)
                                    || details != null
