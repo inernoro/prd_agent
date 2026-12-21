@@ -208,10 +208,12 @@ try {
       const base = 'https://assets.example.test/api/reports/assets/';
       let asset = base + 'e'.repeat(64) + '.png';
       const calls = [];
+      const times = [];
       let permanent = false;
       await page.route(base + '*', route => {
         const src = route.request().url();
         calls.push(src);
+        times.push(Date.now());
         return permanent || src === asset ? route.fulfill({ status: 400 }) : route.fulfill({
           status: 200, contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="1220" height="768"/>',
         });
@@ -224,7 +226,9 @@ try {
         assert.equal(await count.innerText(), index);
       };
       await ready();
+      assert.equal(await reader.locator('.lb-stage .image-pending').count(), 0);
       assert.deepEqual(calls, [asset, asset + '?retry=1']);
+      assert.ok(times[1] - times[0] >= 3150, '不能在第一次 400 时立即重复同一请求');
       await reader.locator('.lb-bar [data-lb-next]').click();
       await image.evaluate(el => el.decode());
       assert.equal(await image.getAttribute('srcset'), null);
@@ -242,6 +246,20 @@ try {
       await reader.locator('.lb-stage .image-retry').click();
       await ready();
       assert.equal(calls.length, 6);
+      // 在退避期翻页，旧图的计时器不能换掉读者正在看的图。
+      asset = base + 'c'.repeat(64) + '.png';
+      await image.evaluate((el, src) => { el.removeAttribute('srcset'); el.src = src; }, asset);
+      await reader.locator('.lb-stage .image-pending[role=status]').waitFor({ timeout: 5000 });
+      assert.equal(await image.getAttribute('data-report-retry'), 'waiting');
+      assert.equal(await image.isVisible(), false);
+      await reader.locator('.lb-bar [data-lb-next]').click();
+      await image.evaluate(el => el.decode());
+      await page.waitForTimeout(4010);
+      assert.equal(await image.getAttribute('srcset'), null);
+      assert.equal(await image.getAttribute('data-report-retry'), null);
+      assert.equal(await reader.locator('.lb-stage .image-pending').count(), 0);
+      assert.equal(calls.length, 7);
+      assert.ok(await image.evaluate(el => el.currentSrc === el.src && el.src.startsWith('data:image/svg+xml')));
     }
     await page.close();
   }

@@ -109,13 +109,29 @@ export function reportEntryState({ document, location } = globalThis) {
   return false;
 }
 
+// 仅留可交给运维查询的编号。报告 URL、图片完整摘要、请求参数和原始响应头不得出现在日志。
+export function reportAssetFailure(url, reason, headers) {
+  const address = new URL(url);
+  const hash = address.pathname.match(/\/api\/reports\/assets\/([a-f0-9]{64})\.(?:png|webp|jpe?g)$/i)?.[1];
+  if (!hash) return '';
+  const action = address.search === '?retry=1' ? '重试' : '加载';
+  const line = '报告图片 ' + hash.slice(0, 12) + ' ' + action + '异常 ' + reason;
+  if (!headers) return line;
+  const safe = (key, rule) => rule.test(headers[key] ?? '') ? headers[key] : '-';
+  const cds = safe('x-cds-request-id', /^[a-f0-9-]{8,36}$/i);
+  const ray = safe('cf-ray', /^[a-f0-9]{16}-[A-Z]{3}$/i);
+  const cache = safe('cf-cache-status', /^(?:HIT|MISS|EXPIRED|BYPASS|DYNAMIC|REVALIDATED|UPDATING|STALE|NONE)$/);
+  return line + ' cds=' + cds + ' ray=' + ray + ' cache=' + cache;
+}
+
 // 由 Playwright 在图片所属的文档中执行。缩略图和正文图即使同源同址，也有独立的加载状态。
 export async function readLoadedEvidenceImage(image, { timeoutMs, role }) {
   const source = image.src;
   if (!source) throw new Error(`${role}缺少图片地址`);
   // 阅读器可能自行恢复同一张不可变原图。校验器本身不发请求，不接受其他链接或图片。
-  const isRetry = () => image.srcset === source + '?retry=1'
-    && /^https?:\/\/[a-z0-9.:-]+\/api\/reports\/assets\/[a-f0-9]{64}\.(png|webp|jpe?g)$/i.test(source);
+  const isAsset = /^https?:\/\/[a-z0-9.:-]+\/api\/reports\/assets\/[a-f0-9]{64}\.(png|webp|jpe?g)$/i.test(source);
+  const waiting = () => isAsset && image.dataset?.reportRetry === 'waiting';
+  const isRetry = () => isAsset && image.srcset === source + '?retry=1';
   const listeners = new AbortController();
   let timer;
   let phase = '加载';
@@ -124,13 +140,13 @@ export async function readLoadedEvidenceImage(image, { timeoutMs, role }) {
   });
   try {
     // 锚点到达时，懒加载可能刚开始。此时即使已有宽度，decode 也可能被后续加载打断。
-    if (!image.complete) {
+    if (!image.complete || waiting()) {
       const loaded = new Promise((resolve, reject) => {
         const options = { once: true, signal: listeners.signal };
         image.addEventListener('load', resolve, options);
-        let recovering = isRetry();
+        let recovering = waiting() || isRetry();
         image.addEventListener('error', () => {
-          if (!recovering && isRetry()) { recovering = true; return; }
+          if (!recovering && (waiting() || isRetry())) { recovering = true; return; }
           reject(new Error(`${role}加载失败`));
         }, { signal: listeners.signal });
       });

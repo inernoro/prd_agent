@@ -18,7 +18,7 @@ import { verifiedReportId } from './design-acceptance.mjs';
 import { auditReader } from './reader-check.mjs';
 import { loadPlaywright } from './playwright-runtime.mjs';
 import { interactiveLoginOrigin, isConfiguredCdsTargetHost, readLoadedEvidenceImage, readReportReceipt,
-  reportDelivery, reportEntryState, waitForConsoleLogin } from './report-view.mjs';
+  reportAssetFailure, reportDelivery, reportEntryState, waitForConsoleLogin } from './report-view.mjs';
 
 const rawArgs = process.argv.slice(2);
 function extractFlagValue(flag) {
@@ -126,13 +126,13 @@ if (cdsAccessKey && trustedTargetHost) {
   });
 }
 const page = await ctx.newPage();
-// 大图异常要分清网络失败、解码错误和尺寸坍缩。只记录归档图片摘要前缀和状态。
-function noteAssetError(url, reason) {
-  const hash = new URL(url).pathname.match(/\/api\/reports\/assets\/([a-f0-9]{64})\.png$/i)?.[1];
-  if (hash) console.warn('  报告图片 ' + hash.slice(0, 12) + ' 加载异常 ' + reason);
+// 保留首次失败与重试各自的回执。没有收到应用编号时，不能仅凭状态码归因图片损坏。
+function noteAssetError(url, reason, headers) {
+  const note = reportAssetFailure(url, reason, headers);
+  if (note) console.warn('  ' + note);
 }
 page.on('response', res => {
-  if (res.status() >= 400) noteAssetError(res.url(), 'HTTP ' + res.status());
+  if (res.status() >= 400) noteAssetError(res.url(), 'HTTP ' + res.status(), res.headers());
 });
 page.on('requestfailed', req => {
   const code = req.failure()?.errorText.match(/^net::ERR_[A-Z_]+/)?.[0];

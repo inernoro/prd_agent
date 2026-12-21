@@ -2643,6 +2643,8 @@ body[data-view="brief"] .rb-hidden,body[data-view="brief"] .toolbar,body[data-vi
 .lb-bar button:hover{background:rgba(255,255,255,.22);color:#fff}
 .lb-stage{display:flex;align-items:center;justify-content:center;flex:1;min-height:0;padding:16px 16px 0;overflow:auto;overscroll-behavior:contain}
 .lb-stage img{max-width:100%;max-height:100%;width:auto;height:auto;pointer-events:auto}
+.image-pending{font-size:14px;color:var(--ink)}
+.lb-stage .image-pending{color:#f2f1ef}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
 @media print{.layout{display:block}aside,.toolbar,.to-top,.vw-arrow{display:none}}
 @media(hover:none){.vw-arrow{opacity:1}}
@@ -4160,12 +4162,24 @@ def build_interactive_html(
     }}
     if(syncVideoPinFn) syncVideoPinFn();
   }}
-  // 仅对 CDS 按内容寻址的原图自动重试一次，避开短时缓存的错误响应。
-  // 不改签名 URL、外部图片或图号。两次都失败时交由读者原位重试。
+  // 网关短时返回空 400 时，立即重试会再次失败。只为同一张内容寻址的静态图延后补取一次。
+  // 按摘要错开不同图片，缩略图与正文仍能合并请求。翻页时取消旧图的计时，不改原始证据地址。
+  var recovery=new WeakMap();
+  function stopRetry(img){{
+    clearTimeout(recovery.get(img));
+    recovery.delete(img);
+    delete img.dataset.reportRetry;
+  }}
   function retryAsset(img){{
-    // src 保留原始证据地址。只给没有其他候选图的静态资产增加一个同源、同摘要的候选。
-    if(img.hasAttribute('srcset')||!/^https?:[/][/][a-z0-9.:-]+[/]api[/]reports[/]assets[/][a-f0-9]{{64}}[.](png|webp|jpe?g)$/i.test(img.src)) return false;
-    img.srcset=img.src+'?retry=1';
+    var source=img.src;
+    var match=source.match(/^https?:[/][/][a-z0-9.:-]+[/]api[/]reports[/]assets[/]([a-f0-9]{{64}})[.](png|webp|jpe?g)$/i);
+    if(!match||img.hasAttribute('srcset')) return false;
+    if(recovery.has(img)) return true;
+    img.dataset.reportRetry='waiting';
+    recovery.set(img,setTimeout(function(){{
+      stopRetry(img);
+      if(img.isConnected&&img.src===source&&!img.hasAttribute('srcset')&&!img.naturalWidth) img.srcset=source+'?retry=1';
+    }},3300+parseInt(match[1].slice(0,2),16)*2));
     return true;
   }}
   document.querySelectorAll('.nav-thumb,.evidence-card img,.shot-frame img').forEach(function(img){{
@@ -4174,18 +4188,27 @@ def build_interactive_html(
   }});
   function watchPicture(img){{
     if(!img) return;
+    var pending=document.createElement('span');
+    pending.className='image-pending';
+    pending.setAttribute('role','status');
+    pending.textContent='图片加载中断，正在重试…';
     var retry=document.createElement('button');
     retry.type='button';
     retry.className='image-retry';
     retry.textContent='图片加载失败，点此重试';
     function showError(){{
       if(!img.complete||img.naturalWidth||!img.getAttribute('src')) return;
-      if(retryAsset(img)) return;
-      img.removeAttribute('aria-busy');
       img.hidden=true;
+      if(retryAsset(img)){{
+        img.setAttribute('aria-busy','true');
+        img.after(pending);
+        return;
+      }}
+      pending.remove();
+      img.removeAttribute('aria-busy');
       img.after(retry);
     }}
-    function clearError(){{img.hidden=false;img.removeAttribute('aria-busy');retry.remove();}}
+    function clearError(){{img.hidden=false;img.removeAttribute('aria-busy');pending.remove();retry.remove();}}
     img.addEventListener('error',showError);
     img.addEventListener('load',clearError);
     retry.addEventListener('click',function(){{
@@ -4194,8 +4217,8 @@ def build_interactive_html(
     showError();
   }}
   function showPicture(img,src,alt){{
-    var retry=img.parentElement.querySelector('.image-retry');
-    if(retry) retry.remove();
+    stopRetry(img);
+    img.parentElement.querySelectorAll('.image-retry,.image-pending').forEach(function(el){{el.remove();}});
     img.hidden=false;
     img.removeAttribute('srcset');
     img.setAttribute('aria-busy','true');

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { interactiveLoginOrigin, readLoadedEvidenceImage, readReportReceipt, reportDelivery, reportEntryState,
+import { reportAssetFailure, interactiveLoginOrigin, readLoadedEvidenceImage, readReportReceipt, reportDelivery, reportEntryState,
   waitForConsoleLogin } from '../../.claude/skills/create-visual-test-to-kb/scripts/report-view.mjs';
 
 const deeplink = 'https://cds.example.test/reports?folder=f%2d1&project=p&report=r&tab=a%20b';
@@ -187,4 +187,28 @@ test('加载与解码均受超时约束，未完成时释放监听器', async ()
   const decoding = screenshot({ decode() { return new Promise(() => {}); } });
   await assert.rejects(readLoadedEvidenceImage(decoding, short), /正文图解码超时/);
   assertClean(decoding);
+});
+
+test('第一次 400 后处于退避期也等待同图解码，等待超时照常失败', async () => {
+  const asset = 'https://assets.example.test/api/reports/assets/' + 'a'.repeat(64) + '.png';
+  const picture = screenshot({ src: asset, complete: true, currentSrc: '', naturalWidth: 0, dataset: { reportRetry: 'waiting' } });
+  const pending = readLoadedEvidenceImage(picture, options);
+  delete picture.dataset.reportRetry;
+  Object.assign(picture, { currentSrc: asset + '?retry=1', srcset: asset + '?retry=1', naturalWidth: 720 });
+  picture.dispatchEvent(new Event('load'));
+  assert.equal(await pending, asset);
+  assertClean(picture);
+  const stalled = screenshot({ src: asset, complete: true, currentSrc: '', naturalWidth: 0, dataset: { reportRetry: 'waiting' } });
+  await assert.rejects(readLoadedEvidenceImage(stalled, { ...options, timeoutMs: 25 }), /加载超时/);
+  assertClean(stalled);
+});
+
+test('图片异常只记录摘要前缀和有固定格式的链路回执，拒绝回显鉴权参数、响应正文和 Cookie', () => {
+  const url = 'https://assets.example.test/api/reports/assets/' + 'b'.repeat(64) + '.png';
+  const headers = { 'cf-ray': 'a6d3239cc8822ed8-LAX', 'cf-cache-status': 'EXPIRED', 'set-cookie': 'private', 'x-cds-request-id': 'bad input' };
+  const fault = reportAssetFailure(url + '?signature=private', 'HTTP 400', headers);
+  assert.equal(fault, '报告图片 bbbbbbbbbbbb 加载异常 HTTP 400 cds=- ray=a6d3239cc8822ed8-LAX cache=EXPIRED');
+  assert.equal(reportAssetFailure(url + '?retry=1', 'HTTP 400', { 'x-cds-request-id': '35b2d38a', 'cf-ray': 'invalid' }),
+    '报告图片 bbbbbbbbbbbb 重试异常 HTTP 400 cds=35b2d38a ray=- cache=-');
+  assert.equal(reportAssetFailure('https://example.test/img.png', 'HTTP 400', headers), '');
 });
