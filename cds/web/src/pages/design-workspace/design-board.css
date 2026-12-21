@@ -1665,7 +1665,8 @@ main.cds-main {
   color: var(--db-sub);
   font-size: calc(0.9375rem * min(var(--inv-z, 1), 5.5));
   font-weight: 600;
-  max-width: calc(10.5rem * min(var(--inv-z, 1), 5.5));
+  width: max-content;
+  max-width: calc(9.5rem * min(var(--inv-z, 1), 5.5));
   white-space: normal;
   text-align: center;
   line-height: 1.32;
