@@ -114,6 +114,28 @@ it('沿原任务深链显示作者等待和实际模型，随后追加服务端�
   expect(container.querySelector('a[href="/document-store/store-a/delivery/run-a/read"]')).not.toBeNull();
 });
 
+it('合并同一阶段的心跳时显示最新请求次数，旧记录的计数也包括重试', async () => {
+  const phase = '正在写出页面 · 已运行 15 秒 · 已调用模型 13 次';
+  const event = { sequence: 1, type: 'phase', phase, occurredAt: date };
+  vi.mocked(listOpenDesignRuns).mockResolvedValue({ success: true, data: { items: [{ ...run, phase }] }, error: null });
+  vi.mocked(readOpenDesignRunEvents).mockResolvedValueOnce({
+    success: true, data: { items: [event], nextSeq: 1, lastAvailableSeq: 1 }, error: null,
+  }).mockResolvedValue({
+    success: true, data: { items: [
+      { ...event, sequence: 2, phase: '正在写出页面 · 已运行 1 分 00 秒 · 已调用模型 54 次' },
+      { ...event, sequence: 3, phase: '正在检查 · 模型请求 55 次（含重试）' },
+    ], nextSeq: 3, lastAvailableSeq: 3 }, error: null,
+  });
+  await act(async () => root.render(<MemoryRouter initialEntries={['/web-pages/opendesign?run=run-a']}><OpenDesignRunsPage /></MemoryRouter>));
+  expect(container.textContent).not.toContain('已调用模型');
+  expect(container.querySelector('ol')?.textContent).toContain('模型请求 13 次（含重试）');
+  await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+  expect(container.querySelectorAll('ol li')).toHaveLength(2);
+  expect(container.querySelector('ol')?.textContent).toContain('已运行 1 分 00 秒 · 模型请求 54 次（含重试）');
+  expect(container.querySelector('ol')?.textContent).toContain('模型请求 55 次（含重试）');
+  expect(event.phase).toBe(phase);
+});
+
 it('仅对选中的失败任务核对模型原因，切换任务后不沿用余额提示', async () => {
   const failed = { ...run, status: 'Error', failureCode: 'design_gateway_response_failed',
     error: '请稍后重试', hasDeliveryWorkspace: true };

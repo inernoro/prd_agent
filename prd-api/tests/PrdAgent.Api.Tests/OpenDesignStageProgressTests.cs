@@ -15,6 +15,15 @@ namespace PrdAgent.Api.Tests;
 public sealed class OpenDesignStageProgressTests
 {
     [Fact]
+    public void CountsRequestsIncludingRetriesWithoutClaimingProviderCalls()
+    {
+        const string phase = "正在生成 · 已运行 1 分 00 秒";
+        Assert.Equal(phase, HostedSiteEditRunWorker.WithModelRequests(phase, 0));
+        Assert.Equal(phase + " · 模型请求 60 次（含重试）",
+            HostedSiteEditRunWorker.WithModelRequests(phase, 60));
+    }
+
+    [Fact]
     public void ReportsDraftTransferFailureWithoutLosingTheActiveStage()
     {
         var tracker = new OpenDesignStageProgress(editing: false, startProgress: 18);

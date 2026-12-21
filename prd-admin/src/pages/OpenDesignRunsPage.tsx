@@ -16,7 +16,9 @@ const panel = 'rounded-xl border border-token-subtle bg-token-card';
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const sourceNames: Record<string, string> = { 'knowledge-base': '知识库', 'web-hosting': '网页托管', 'html-ppt': '演示稿', workflow: '工作流' };
 const statusNames: Record<string, string> = { queued: '排队中', running: '运行中', committing: '保存中', done: '已完成', error: '失败', cancelled: '已取消' };
-const phaseText = (phase?: string | null, code?: string | null) => phase?.trim() || DESIGN_PHASE_LABELS[code ?? ''];
+// 旧事件沿用相同的请求计数，显示时说明包含重试，保留服务端原始记录。
+const phaseText = (phase?: string | null, code?: string | null) =>
+  phase?.trim().replace(/ · 已调用模型 ([0-9]+) 次$/, ' · 模型请求 $1 次（含重试）') || DESIGN_PHASE_LABELS[code ?? ''];
 const taskName = (run: OpenDesignRun) => run.title?.trim() || `${sourceNames[run.sourceSurface] ?? '设计'}${run.operation === 'edit' ? '修改' : '生成'}`;
 const displayTime = (value?: string | null) => {
   const timestamp = Date.parse(value ?? '');
@@ -149,9 +151,16 @@ function RunDetails({ run, storeId, onRefresh }: { run: OpenDesignRun; storeId: 
         setEvents((existing) => {
           const stages = [...(existing ?? [])];
           for (const event of result.data.items) {
-            const stage = phaseText(event.phase, event.phaseCode)?.split(' · ')[0];
+            const detail = phaseText(event.phase, event.phaseCode);
+            const stage = detail?.split(' · ')[0];
             const previous = stages.at(-1);
-            if (stage && stage !== phaseText(previous?.phase, previous?.phaseCode)?.split(' · ')[0]) stages.push(event);
+            if (!stage) continue;
+            if (stage !== phaseText(previous?.phase, previous?.phaseCode)?.split(' · ')[0]) {
+              stages.push(event);
+            } else if (previous && event.sequence > previous.sequence && detail.endsWith('次（含重试）')) {
+              // 同一阶段只有一行。展示最后一次报告请求数的事件和它的时间。
+              stages[stages.length - 1] = event;
+            }
           }
           return stages;
         });

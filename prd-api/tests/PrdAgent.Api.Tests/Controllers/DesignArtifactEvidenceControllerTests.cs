@@ -248,7 +248,8 @@ public sealed class DesignArtifactEvidenceControllerTests
             Assert.Equal(expected, dto.GetProperty("failureCode").GetString());
             Assert.Equal(transport, dto.GetProperty("runtimeFailure").GetProperty("code").GetString());
             Assert.DoesNotContain("private", dto.GetRawText());
-            if (expected != transport) Assert.Contains("账户余额不足", dto.GetProperty("error").GetString());
+            if (expected == "LLM_INSUFFICIENT_BALANCE") Assert.Contains("账户余额不足", dto.GetProperty("error").GetString());
+            if (expected == "LLM_QUOTA_EXCEEDED") Assert.Contains("用量上限", dto.GetProperty("error").GetString());
         }
         var foreign = Refusal("foreign", 41);
         foreign.UserId = "other";
@@ -272,6 +273,16 @@ public sealed class DesignArtifactEvidenceControllerTests
         text.AnswerText = """{"_gateway_audit":"native-responses-terminal-usage","error":{"message":"private 余额不足"}}""";
         text.StatusCode = 429;
         await logs.InsertOneAsync(text);
+        await Check(transport);
+        var keyLimit = Refusal("key-limit", 26);
+        keyLimit.StatusCode = 403;
+        keyLimit.AnswerText = """{"_gateway_audit":"native-responses-terminal-usage","error":{"code":403,"message":"private","metadata":{"limit_source":"openrouter_key_limit"}}}""";
+        await logs.InsertOneAsync(keyLimit);
+        await Check("LLM_QUOTA_EXCEEDED");
+        var temporary = Refusal("in-flight", 29);
+        temporary.StatusCode = 403;
+        temporary.AnswerText = keyLimit.AnswerText.Replace("openrouter_key_limit", "openrouter_in_flight_budget");
+        await logs.InsertOneAsync(temporary);
         await Check(transport);
         await logs.InsertOneAsync(Refusal("after", 82));
         await Check(transport);

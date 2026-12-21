@@ -424,6 +424,7 @@ public sealed class DesignArtifactWorkspaceContractTests
     [InlineData(200, false)]
     [InlineData(502, false)]
     [InlineData(200, true)]
+    [InlineData(403, false)]
     public async Task DeliveryBillingStreamPersistsOnlyForTheActiveLeaseAndBlocksSerialReconnect(int status, bool outer)
     {
         await using var fixture = await Controllers.DesignArtifactEvidenceControllerTests.EvidenceMongoFixture.CreateAsync();
@@ -450,10 +451,14 @@ public sealed class DesignArtifactWorkspaceContractTests
         const string failed = """{"type":"response.failed","response":{"status":"failed","error":{"code":"credit_balance_exhausted"}}}""";
         const string top = """{"type":"response.failed","response":{"status":"failed"},"error":{"code":"credit_balance_exhausted"}}""";
         var stream = $"event: response.failed\ndata: {(outer ? top : failed)}\n\n";
-        var handler = new CapturingHandler((System.Net.HttpStatusCode)status, stream, "text/event-stream");
+        const string limit = """{"error":{"code":403,"message":"private","metadata":{"limit_source":"openrouter_key_limit"}}}""";
+        var handler = status == 403
+            ? new CapturingHandler(System.Net.HttpStatusCode.Forbidden, limit, "application/json")
+            : new CapturingHandler((System.Net.HttpStatusCode)status, stream, "text/event-stream");
         var first = BuildResponsesProxy(broker.Object, handler, GatewayConfiguration(), AbortFixtureBody, fixture.Db);
         await first.ProxyResponses(run.Id, default);
-        Assert.Equal(status == 502 ? 402 : 200, first.Response.StatusCode);
+        Assert.Equal(status == 200 ? 200 : 402, first.Response.StatusCode);
+        Assert.DoesNotContain("private", Encoding.UTF8.GetString(((MemoryStream)first.Response.Body).ToArray()));
         if (status == 200) Assert.Equal(stream, Encoding.UTF8.GetString(((MemoryStream)first.Response.Body).ToArray()));
         Assert.Equal("current", (await runs.Find(x => x.Id == run.Id).SingleAsync()).DeliveryBillingRejectedSessionId);
         var retry = new CapturingHandler();

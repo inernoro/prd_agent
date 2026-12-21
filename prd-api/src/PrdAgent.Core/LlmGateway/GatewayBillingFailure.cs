@@ -21,15 +21,18 @@ public sealed record GatewayBillingFailure(string Code, string Reason, string Re
         _ => null,
     };
 
-    // 执行器终止重连必须有明确的结构化错误码。不能凭原始消息、HTTP 状态或暂时限流判断。
+    // 执行器终止重连必须有明确的结构化拒绝。不能凭原始消息、HTTP 状态或暂时限流判断。
     public static GatewayBillingFailure? FromProviderError(JsonElement error)
     {
-        if (error.ValueKind != JsonValueKind.Object || !error.TryGetProperty("code", out var code)
-            || code.ValueKind != JsonValueKind.String) return null;
-        if (Property(error, "metadata") is { } metadata
-            && string.Equals(Text(metadata, "limit_source"), "openrouter_in_flight_budget", StringComparison.OrdinalIgnoreCase))
-            return null;
-        return FromProviderCode(code.GetString());
+        if (error.ValueKind != JsonValueKind.Object || !error.TryGetProperty("code", out var code)) return null;
+        var source = Property(error, "metadata") is { } metadata ? Text(metadata, "limit_source") : null;
+        if (string.Equals(source, "openrouter_in_flight_budget", StringComparison.OrdinalIgnoreCase)) return null;
+        // OpenRouter 的 code 是数字 403。以明确的密钥限额标识区分权限拒绝和在途预算。
+        if (string.Equals(source, "openrouter_key_limit", StringComparison.OrdinalIgnoreCase)
+            && (code.ValueKind == JsonValueKind.Number && code.TryGetInt32(out var number) && number == 403
+                || code.ValueKind == JsonValueKind.String && code.ValueEquals("403")))
+            return FromCode(QuotaExceeded);
+        return code.ValueKind == JsonValueKind.String ? FromProviderCode(code.GetString()) : null;
     }
 
     private static GatewayBillingFailure? FromProviderCode(string? code) => code?.ToLowerInvariant() switch

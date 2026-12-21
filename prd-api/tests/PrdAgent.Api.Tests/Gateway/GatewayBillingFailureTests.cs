@@ -9,6 +9,23 @@ namespace PrdAgent.Api.Tests.Gateway;
 public class GatewayBillingFailureTests
 {
     [Theory]
+    [InlineData("""{"code":403,"metadata":{"limit_source":"openrouter_key_limit"}}""", GatewayBillingFailure.QuotaExceeded)]
+    [InlineData("""{"code":"403","metadata":{"limit_source":"openrouter_key_limit"}}""", GatewayBillingFailure.QuotaExceeded)]
+    [InlineData("""{"code":429,"metadata":{"limit_source":"openrouter_key_limit"}}""", null)]
+    [InlineData("""{"code":"rate_limit_exceeded","metadata":{"limit_source":"openrouter_key_limit"}}""", null)]
+    [InlineData("""{"code":403,"message":"Key limit exceeded (total limit)."}""", null)]
+    [InlineData("""{"code":403,"metadata":{"limit_source":"openrouter_in_flight_budget"}}""", null)]
+    [InlineData("""{"code":"insufficient_quota","metadata":{"limit_source":"openrouter_in_flight_budget"}}""", null)]
+    [InlineData("""{"code":403,"metadata":{"message":"openrouter_key_limit"}}""", null)]
+    [InlineData("""{"code":"rate_limit_exceeded","message":"openrouter_key_limit"}""", null)]
+    [InlineData("""{"code":403,"metadata":{"limit_source":"openrouter_key_limit_future"}}""", null)]
+    public void DeliveryBillingUsesOnlyExplicitProviderSignals(string raw, string? expected)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(raw);
+        Assert.Equal(expected, GatewayBillingFailure.FromProviderError(doc.RootElement)?.Code);
+    }
+
+    [Theory]
     [InlineData(403, "{\"error\":{\"code\":\"AccountOverdueError\",\"message\":\"rejected\"}}", GatewayBillingFailure.AccountOverdue)]
     [InlineData(403, "{\"error\":{\"code\":\"OperationDenied.ServiceOverdue\"}}", GatewayBillingFailure.AccountOverdue)]
     [InlineData(403, "The request failed because your account has an overdue balance.", GatewayBillingFailure.AccountOverdue)]

@@ -631,11 +631,11 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                 }
 
                 // OpenDesign 的阶段事件：进度只增不减（生命周期服务拒收倒退），
-                // 文案后面挂上已调用模型的次数，让用户看得到「还在动」。
+                // 计数发生在选路和发往上游之前，重试和未选到线路的请求也在内。
                 if (chunk.Type == "phase" && chunk.Progress.HasValue && !string.IsNullOrWhiteSpace(chunk.Content))
                 {
                     var calls = await ReadRuntimeModelCallCountAsync(db, runId, CancellationToken.None);
-                    var phaseText = calls > 0 ? $"{chunk.Content} · 已调用模型 {calls} 次" : chunk.Content;
+                    var phaseText = WithModelRequests(chunk.Content, calls);
                     await UpdatePhaseAsync(db, run, leaseOwner, publicLifecycle, projection,
                         Math.Max(run.Progress, chunk.Progress.Value), phaseText,
                         chunk.PhaseCode ?? DesignArtifactPhaseCodes.ComposingPage);
@@ -1145,6 +1145,9 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         await foreach (var chunk in executor.ExecuteAsync(run, currentHtml, ct))
             yield return chunk;
     }
+
+    internal static string WithModelRequests(string phase, int requests) =>
+        requests > 0 ? $"{phase} · 模型请求 {requests} 次（含重试）" : phase;
 
     private static async Task<int> ReadRuntimeModelCallCountAsync(
         MongoDbContext db,
