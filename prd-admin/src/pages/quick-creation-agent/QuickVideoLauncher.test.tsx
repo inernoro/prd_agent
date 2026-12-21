@@ -221,3 +221,37 @@ it('新版小何显示标签，试听与提交沿用同一读法，跨版本不�
     vi.unstubAllGlobals();
   }
 });
+
+it('无合成线路时仍可比对小何两个版本，样音无需请求合成，也不能带入成片', async () => {
+  vi.clearAllMocks();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.mocked(getQuickCreationNarration).mockResolvedValueOnce({ success: true, error: null, data: { options: null } });
+  vi.mocked(createQuickCreationRun).mockResolvedValueOnce({ success: false, data: null, error: { code: 'TEST', message: '停止' } });
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<QuickVideoLauncher source={{ kind: 'site', id: 'test' }} onClose={vi.fn()} onStarted={vi.fn()} />));
+    const group = document.querySelector('[data-qc="xiaohe-samples"]')!;
+    expect(group.textContent).toContain('当前仅可试听样音');
+    expect(group.querySelector('audio')).toBeNull();
+    expect(document.querySelector('[data-qc="narration-settings"]')).toBeNull();
+    const tracks = group.querySelectorAll<HTMLButtonElement>('button[aria-pressed]');
+    expect(tracks).toHaveLength(4);
+    for (const button of tracks) {
+      await act(async () => button.click());
+      expect(group.querySelectorAll('audio')).toHaveLength(1);
+      expect(group.querySelector('audio')!.getAttribute('src')).toMatch(/^\/quick-creation\/voice\/xiaohe[23]-[a-z]+\.mp3$/);
+    }
+    await act(async () => { group.querySelector('audio')!.dispatchEvent(new Event('error')); });
+    expect(group.textContent).toContain('样音暂时无法播放');
+    await act(async () => group.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click());
+    expect(group.querySelector('audio')).toBeNull();
+    expect(sampleQuickCreationNarration).not.toHaveBeenCalled();
+    await act(async () => [...document.querySelectorAll('button')].find(b => b.textContent === '开始生成')!.click());
+    expect(vi.mocked(createQuickCreationRun).mock.calls[0][0].narration).toBeUndefined();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

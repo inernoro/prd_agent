@@ -1,3 +1,4 @@
+import { XiaoheSamples } from './XiaoheSamples';
 import { useState } from 'react';
 import { Volume2 } from 'lucide-react';
 import { Button } from '@/components/design/Button';
@@ -143,5 +144,6 @@ export function NarrationSettings({ options, value, onChange, disabled }: {
     {busy && <span role="status" className="text-xs text-token-muted">正在合成试听</span>}
     {sample && <audio controls autoPlay src={sample} aria-label="配音试听" className="block h-10 w-full" />}
     {error && <p role="alert" className="text-xs text-token-secondary">{error}</p>}
+    {!sample && !busy && <XiaoheSamples hasChoices />}
   </fieldset>;
 }

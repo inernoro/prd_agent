@@ -43,6 +43,7 @@ import { AspectOptions, DurationOptions, durationShort, minutesLabel, TrialToggl
 import { BrowserExport, BrowserFilmPlayer } from './BrowserExport';
 import { RunNoteComposer, RunNoteHistory } from './RunNotes';
 import { FilmCoverSettings } from './FilmCoverSettings';
+import { XiaoheSamples } from './XiaoheSamples';
 import { defaultNarration, NarrationSettings, refreshNarrationChoice } from './NarrationSettings';
 import { readNarrationCommand, type NarrationCommand } from './narrationCommand';
 import { StyleLibrary, StylePickerChip } from './StyleLibrary';
@@ -707,7 +708,7 @@ export function QuickCreationAgentPage() {
               {browserFilm && narrationOptions && narrationChoice && <div className="mt-4">
                 <NarrationSettings options={narrationOptions} value={narrationChoice} onChange={setNarrationChoice} disabled={submitting} />
               </div>}
-              {browserFilm && narrationOptions === null && <p className="mt-3 text-xs text-token-muted">豆包配音设置暂不可用</p>}
+              {browserFilm && narrationOptions === null && <XiaoheSamples />}
               {browserFilm && <div className="mt-2"><TrialToggle on={trialChoice ?? estimate?.trialDefault ?? false} estimate={estimate} onChange={setTrialChoice} /></div>}
               {estimateError && <div className="mt-2 flex items-center gap-2 text-[12px] text-token-muted" role="status">
                 {estimateError}<button type="button" className="underline" onClick={() => setEstimateRetry(n => n + 1)}>重新估算</button>
