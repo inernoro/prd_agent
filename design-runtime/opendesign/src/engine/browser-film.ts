@@ -149,7 +149,8 @@ export function makeBrowserFilmContract(target: number, scenes: number, trial: b
       readyManifest: 'browser-film.json (JSON object: { "scenes": number[], "captionsInFrame": boolean }; scenes in exact consecutive 1-based'
         + ' playback order. Use one narration subtitle source for the whole film. Set captionsInFrame true when the scene modules draw all narration cues.'
         + ' Set it false when the player should draw the timed cues, and leave narration subtitles out of the scene modules. Keep ordinary titles and graphic text in the scene.)',
-      sceneModule: 'scenes/<number>.mjs (self-contained ES module, exports async prepare(canvas) and renderFrame(canvas, seconds); preload any assets from data URLs. No I/O, clocks, random, or animation loops.)',
+      sceneModule: 'scenes/<number>.mjs (self-contained ES module, exports async prepare(canvas) and renderFrame(canvas, seconds); preload any assets from data URLs. No I/O, clocks, random, or animation loops.)'
+        + ' Each timestamp must draw a complete frame independently, including transitions and partial text. If a glyph is missing from a strokes table, draw the character with fillText instead of indexing missing data.',
       voiceFile: 'voice/out/<number>.wav (natural narration and any soundtrack for that scene, already aligned). Use the language requested by the user, or the main language of the source. Never narrate a second translation solely because a style sample uses bilingual graphics.',
       captions: 'subtitles_zh.srt (complete timed cues containing only the words spoken in each cue, regardless of the style sample. Put any visual translation in the scene only. For a silent title, the voice WAV still sets its actual duration.)',
     },

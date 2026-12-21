@@ -427,24 +427,48 @@ internal static class QuickCreationBrowserPlayback
           }
           return modules.get(i);
         }
+        function sourceTime(i,local){
+          const anchors=film.scenes[i].timeMap;
+          if(!anchors?.length)return local;
+          const j=anchors.findIndex(anchor=>anchor.at>local);
+          if(j<0)return anchors.at(-1).source;
+          if(j===0)return anchors[0].source;
+          const a=anchors[j-1],b=anchors[j];
+          return a.source+(b.source-a.source)*(local-a.at)/(b.at-a.at);
+        }
+        const cueAt=t=>film.captions.find(item=>item.fromSec<=t&&t<item.toSec);
+        async function renderScene(module,i,local){
+          try{await module.renderFrame(canvas,sourceTime(i,local));return;}
+          catch(error){
+            // 个别动画在笔画交界处抛错。只允许同一幕、同一句内的邻帧补画，
+            // 绝不移动音轨、字幕和导出时间戳，连续坏帧仍须报告失败。
+            const start=i?end[i-1]:0;
+            const cue=cueAt(start+local);
+            for(const step of [-1,1,-2,2]){
+              const nearby=local+step/24;
+              if(nearby<0||start+nearby>=end[i]||cueAt(start+nearby)!==cue
+                ||(i===0&&start+nearby<(film.openingHoldSeconds??0)))continue;
+              // 出错的脚本可能遗留 clip、变换和未配对的 save，不能叠在半帧上。
+              canvas.width=canvas.width;
+              try{await module.renderFrame(canvas,sourceTime(i,nearby));}
+              catch{continue;}
+              canvas.dataset.recoveredFrames=String(1+Number(canvas.dataset.recoveredFrames||0));
+              return;
+            }
+            throw error;
+          }
+        }
         async function draw(time,subtitles,stillScene=-1){
           const t=Math.max(0,Math.min(time,duration));const i=sceneAt(t);
           const module=await getScene(i);
           if(activeScene!==i){await module.prepare(canvas);activeScene=i;}
           // 暂停换幕时避开转场白帧。只替换画布预览，配音、字幕、进度和导出仍用原时间。
           const local=i===stillScene?stillOffset(i):t-(i?end[i-1]:0);
-          const anchors=film.scenes[i].timeMap;
-          let frameTime=local;
-          if(anchors?.length){
-            const j=anchors.findIndex(anchor=>anchor.at>local);
-            if(j<0)frameTime=anchors.at(-1).source;
-            else if(j===0)frameTime=anchors[0].source;
-            else {const a=anchors[j-1],b=anchors[j];frameTime=a.source+(b.source-a.source)*(local-a.at)/(b.at-a.at);}
-          }
           const opening=i===0&&t<(film.openingHoldSeconds??0);
           if(opening&&await selectedCoverReady)canvas.getContext('2d').drawImage(cover,0,0,canvas.width,canvas.height);
-          else await module.renderFrame(canvas,opening?0:frameTime);
-          const cue=subtitles?film.captions.find(item=>item.fromSec<=t&&t<item.toSec):null;
+          else if(opening)await module.renderFrame(canvas,0);
+          else await renderScene(module,i,local);
+          const cue=subtitles?cueAt(t):null;
           caption.hidden=!cue;caption.textContent=cue?.text??'';
         }
         async function paint(){

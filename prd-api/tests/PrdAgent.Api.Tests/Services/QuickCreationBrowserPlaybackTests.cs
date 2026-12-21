@@ -9,6 +9,47 @@ namespace PrdAgent.Api.Tests.Services;
 
 public sealed class QuickCreationBrowserPlaybackTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PlaybackAndExport_ReplaceOnlyShortBrokenFramesWithinTheSameCue(bool capture)
+    {
+        var html = QuickCreationBrowserPlayback.RenderSandbox(Encoding.UTF8.GetBytes("{}"), captureOnly: capture);
+        var source = html[html.IndexOf("function sourceTime(", StringComparison.Ordinal)
+            ..html.IndexOf("async function paint()", StringComparison.Ordinal)];
+        using var player = new Engine();
+        player.Execute("""
+            const film={scenes:[{durationSec:2},{durationSec:3,timeMap:[{at:0,source:0},{at:3,source:6}]}],
+              captions:[{fromSec:2,toSec:3.06,text:'本句'},{fromSec:3.06,toSec:5,text:'下一句'}]};
+            const end=[2,5],duration=5,sceneAt=t=>t<2?0:1;
+            const caption={},canvas={dataset:{},resets:0,set width(value){this.resets++},get width(){return 1920}};
+            let activeScene=1,attempts=[];
+            const getScene=async()=>({renderFrame:async(_,s)=>{
+              attempts.push(s);
+              if(Math.abs(s-2)<0.12)throw Error('glyph unavailable');
+            }});
+            """);
+        player.Execute(source);
+        player.Evaluate("draw(3,true)").UnwrapIfPromise();
+        Assert.Equal("1", player.Evaluate("canvas.dataset.recoveredFrames").AsString());
+        Assert.Equal(3, player.Evaluate("canvas.resets").AsNumber());
+        Assert.Equal("本句", player.Evaluate("caption.textContent").AsString());
+        Assert.Equal(2 - 4.0 / 24, player.Evaluate("attempts.at(-1)").AsNumber(), 8);
+
+        // A valid next scene or subtitle cannot stand in for an unavailable one.
+        player.Execute("""
+            const missing={renderFrame:async(_,s)=>{attempts.push(s);throw Error('broken')}};
+            attempts=[];
+            """);
+        Assert.True(player.Evaluate("renderScene(missing,1,0).then(()=>false,()=>true)").UnwrapIfPromise().AsBoolean());
+        Assert.Equal(3, player.Evaluate("attempts.length").AsNumber());
+        Assert.True(player.Evaluate("attempts.every(s=>s>=0&&s<=4/24)").AsBoolean());
+        player.Execute("attempts=[]");
+        Assert.True(player.Evaluate("renderScene(missing,1,1.05).then(()=>false,()=>true)").UnwrapIfPromise().AsBoolean());
+        Assert.True(player.Evaluate("attempts.every(s=>s<=2.1)").AsBoolean());
+        Assert.Equal("1", player.Evaluate("canvas.dataset.recoveredFrames").AsString());
+    }
+
     [Fact]
     public void PausedPlayback_RoundTripsFractionalSceneBoundariesWithMicrosecondAudioClock()
     {
