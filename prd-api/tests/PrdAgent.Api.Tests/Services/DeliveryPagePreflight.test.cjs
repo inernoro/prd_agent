@@ -495,6 +495,32 @@ test('数量上限可以先看，拆成相邻步骤的验数仍须核对', t => 
   assert.deepEqual(values.map(r => r.status), [0, 1, 1]);
 });
 
+test('职责说明和核验已分包的数量，不是重新选择如何分组', t => {
+  const actionChecks = { groupUnit: '包' };
+  const status = narration => check(t, '<p>看总量</p>', { actionChecks, lesson: { narration } }).status;
+  assert.deepEqual(['执行人负责准备归档包。先按总数选择单包或分包，再按所选方式准备各包。',
+    '先按总数选择分包。执行人准备归档包。核对并判断每个分包是否少于200条。',
+    '执行人准备归档包。审核人不必选择分包方式。',
+    '先准备好归档包后，再按总数决定是否分包。'].map(status), [0, 0, 0, 1]);
+});
+
+test('相邻步骤先选择分组方式再准备实际各份，说明上限与备料不受影响', t => {
+  const actionChecks = { groupUnit: '包' };
+  const prepare = '执行人准备归档包，并确保每个归档包少于 200 条。';
+  const choose = '执行人按总数条件选择允许的单包或分包方式。';
+  const course = (first, second, rules = actionChecks) =>
+    check(t, '<p>按总数选择</p>', { actionChecks: rules, lesson: { steps: [first, second] } });
+  assert.match(course(prepare, choose).stderr, /分组步骤/);
+  assert.match(check(t, '<ol><li>' + prepare + '</li><li>' + choose + '</li></ol>', { actionChecks }).stderr, /分组步骤/);
+  assert.match(course('先组好每一批。', '再按总数决定是否分批。', { groupUnit: '批' }).stderr, /分组步骤/);
+  for (const first of ['先准备归档包的原始资料。', '每个归档包必须少于 200 条。', '不要先准备归档包。',
+    '是否要先准备归档包？', '准备审核批次。', '核对每个包的数量上限。'])
+    assert.equal(course(first, choose).status, 0, first);
+  assert.equal(course(choose, prepare).status, 0);
+  assert.equal(course(prepare, choose, {}).status, 0);
+  assert.equal(course(prepare, choose, { groupUnit: '批' }).status, 0);
+});
+
 test('独立规则卡按卡内署名核对，标题不算第二条规则，邻卡不能补出处', t => {
   for (const tag of ['article', 'figure', 'blockquote', 'div', 'section']) {
     const card = '<' + tag + '><h3>数量与每包上限</h3><p>恰好 200 条或超过 200 条必须分包。</p><span>作者裁定</span></' + tag + '>';

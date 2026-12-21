@@ -373,6 +373,20 @@ function delaysException(line, { clock, action }, next, last) {
 // 与收稿核对同一分组单位。先讲上限不等于要求核验尚未形成的各份。
 function checkGroupOrder(where, text, unit) {
   if (!['包', '批', '组'].includes(unit)) return;
+  // 有序步骤不一定有“先”字。准备的是实际分组时才要求先作选择，备料和上限说明除外。
+  const prepare = /(?:准备好?|组好|建好|生成|组装|制作|划好|整理好)(?:每一?个?|各个?|所有|全部)?(?:归档|提交|数据|材料|文件)?(包|批|组)(?:之?后)?(?=[,。;!?]|$)/g;
+  const choose = new RegExp('^[^。!?;]{0,36}?[,。;]+[^。!?;]{0,20}?(?:选择|决定|判断|确定)(?:允许的|采用|应当|要|需|是否|如何|怎样|需要|适用的|单' + unit + '(?:或是|或者|或|还是|与|和|、)){0,4}分' + unit + '(?=方式|方案|提交|处理|[,。;!?]|$)');
+  for (const m of text.matchAll(prepare)) {
+    if (m[1] !== unit) continue;
+    const before = text.slice(Math.max(0, m.index - 32), m.index);
+    if (/(?:不必|无需|不应|不要|不得|禁止|不能|不可|不用|勿|是否|切勿|不需要|不建议|负责|职责是|职责为)(?:再|先|提前|直接)?$|(?:已分|分好|分完|分组后|分包后|分批后|已决定|已选择)[^。!?;]{0,18}$/.test(before)) continue;
+    const end = m.index + m[0].length;
+    const rest = text.slice(end, end + 100);
+    if (/^[^。!?;]*\?/.test(rest)) continue;
+    const choice = rest.match(choose);
+    if (choice && !/无需|不必|不要|不能|禁止|不可|不再|重新分|已选|已确定|已决定/.test(choice[0]))
+      assert.fail(where + '分组步骤倒置。先按总量选择是否拆分，再准备实际各份、核对数量。请调正步骤顺序。');
+  }
   const inspect = /先(?:逐一)?(?:检查|核对|核验|确认|清点|统计)每一?(包|批|组)(?:的?(?:数量|条数|份数|件数|人数)(?!上限|限制|要求|标准|规定|规则|约束)|(?:是否)?(?:都|均|必须|应|须)?(?:少于|低于|小于|不超过|至多)\d)/g;
   for (const m of text.matchAll(inspect)) {
     if (m[1] !== unit) continue;

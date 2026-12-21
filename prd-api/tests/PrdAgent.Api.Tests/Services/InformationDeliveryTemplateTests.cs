@@ -894,6 +894,7 @@ public sealed class InformationDeliveryTemplateTests
 
     [Theory]
     [InlineData(Inverted)]
+    [InlineData("先准备好归档包后，再按总数决定是否分包。")]
     [InlineData("先检查每包都少于 60 份。提交总量少于 60 份时，可以单包，也允许分包。")]
     [InlineData("请先核对每一包的数量，再判断是否要分包。")]
     public void GroupDecisionCannotRequireInspectingTheResultFirst(string invalid)
@@ -910,6 +911,9 @@ public sealed class InformationDeliveryTemplateTests
 
     [Theory]
     [InlineData("每包都要少于 60 份。根据提交总数选择单包或分包。")]
+    [InlineData("执行人负责准备归档包。先按总数选择单包或分包，再按所选方式准备各包。")]
+    [InlineData("先按总数选择分包。执行人准备归档包。核对并判断每个分包是否少于60份。")]
+    [InlineData("执行人准备归档包。审核人不必选择分包方式。")]
     [InlineData("先核对每包的上限，再按总数决定是否分包。")]
     [InlineData("先核对每包的数量上限，再按总数决定是否分包。")]
     [InlineData("分包后，先检查每包都少于 60 份，再决定是否重新分包。")]
@@ -934,6 +938,25 @@ public sealed class InformationDeliveryTemplateTests
         Assert.Contains("分组步骤", InformationDeliveryTemplates.EditorialProblem(result, CutoffRun(TotalAndCap)));
         var page = "<ol><li>先检查每包都少于60份。</li><li>再按提交总数选择单包或分包。</li></ol>";
         Assert.Contains("分组步骤", InformationDeliveryTemplates.EditorialProblem(ActionCourse("看总量") with { IndexHtml = page }, CutoffRun(TotalAndCap)));
+    }
+
+    [Fact]
+    public void GroupDecisionMustPrecedePreparingTheGroupsInAnOrderedList()
+    {
+        const string prepare = "执行人准备归档包，并确保每个归档包少于 60 份。";
+        const string choose = "执行人按总数条件选择允许的单包或分包方式。";
+        static ParsedDesignWorkspaceResult Ordered(string first, string second) => Course($$"""
+            {"chapters":[{"title":"执行人操作","narration":"按总数决定提交方式","steps":["{{first}}","{{second}}"],"basis":["操作说明"]}],
+             "openQuestions":[],"appliedCorrections":[]}
+            """);
+        var run = CutoffRun(TotalAndCap);
+        Assert.Contains("分组步骤", InformationDeliveryTemplates.EditorialProblem(Ordered(prepare, choose), run));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(Ordered(choose, prepare), run));
+        foreach (var first in new[] { "先准备归档包的原始资料。", "每个归档包必须少于 60 份。", "不要先准备归档包。", "是否要先准备归档包？", "准备审核批次。", "核对每个包的数量上限。" })
+            Assert.Null(InformationDeliveryTemplates.EditorialProblem(Ordered(first, choose), run));
+        foreach (var existing in new[] { "原件已有分包。", "已有归档包。", "原件已分包。" })
+            Assert.Null(InformationDeliveryTemplates.EditorialProblem(Ordered(prepare, choose), CutoffRun(TotalAndCap + existing)));
+        Assert.Contains("分组步骤", InformationDeliveryTemplates.EditorialProblem(Ordered(prepare, choose), CutoffRun(TotalAndCap + "已有原始资料。")));
     }
 
     [Fact]

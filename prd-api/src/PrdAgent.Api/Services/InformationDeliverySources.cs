@@ -306,8 +306,29 @@ internal static partial class InformationDeliverySources
     [GeneratedRegex(@"先(?:逐一)?(?:检查|核对|核验|确认|清点|统计)每一?(?<unit>包|批|组)(?:的?(?:数量|条数|份数|件数|人数)(?!上限|限制|要求|标准|规定|规则|约束)|(?:是否)?(?:都|均|必须|应|须)?(?:少于|低于|小于|不超过|至多)\d)", RegexOptions.CultureInvariant, 500)]
     private static partial Regex GroupInspection();
 
+    // 列表的先后次序本身就表示操作顺序。只看成品分组，排除原料、模板和上限等名词。
+    private const string PrepareGroup = @"(?:准备好?|组好|建好|生成|组装|制作|划好|整理好)(?:每一?个?|各个?|所有|全部)?(?:归档|提交|数据|材料|文件)?(?<unit>包|批|组)(?:之?后)?(?=[,。;!?]|$)";
+    [GeneratedRegex(PrepareGroup, RegexOptions.CultureInvariant, 500)]
+    private static partial Regex GroupPreparation();
+
+    private static bool PreparesBeforeChoice(string text, string unit)
+    {
+        foreach (Match m in GroupPreparation().Matches(text))
+        {
+            if (m.Groups["unit"].Value != unit) continue;
+            var before = text[Math.Max(0, m.Index - 32)..m.Index];
+            if (Regex.IsMatch(before, @"(?:不必|无需|不应|不要|不得|禁止|不能|不可|不用|勿|是否|切勿|不需要|不建议|负责|职责是|职责为)(?:再|先|提前|直接)?$|(?:已分|分好|分完|分组后|分包后|分批后|已决定|已选择)[^。!?;]{0,18}$")) continue;
+            var rest = text[(m.Index + m.Length)..Math.Min(text.Length, m.Index + m.Length + 100)];
+            if (Regex.IsMatch(rest, @"^[^。!?;]*\?")) continue;
+            var choice = Regex.Match(rest, @"^[^。!?;]{0,36}?[,。;]+[^。!?;]{0,20}?(?:选择|决定|判断|确定)(?:允许的|采用|应当|要|需|是否|如何|怎样|需要|适用的|单" + unit + @"(?:或是|或者|或|还是|与|和|、)){0,4}分" + unit + @"(?=方式|方案|提交|处理|[,。;!?]|$)");
+            if (choice.Success && !Regex.IsMatch(choice.Value, @"无需|不必|不要|不能|禁止|不可|不再|重新分|已选|已确定|已决定")) return true;
+        }
+        return false;
+    }
+
     private static bool BeforeGrouping(string text, string unit)
     {
+        if (PreparesBeforeChoice(text, unit)) return true;
         foreach (Match m in GroupInspection().Matches(text))
         {
             if (m.Groups["unit"].Value != unit) continue;
@@ -326,7 +347,8 @@ internal static partial class InformationDeliverySources
         if (units.Length != 1) return null;
         var unit = units[0];
         if (!Regex.IsMatch(evidence, @"(?:少于|超过|等于|达到|恰好|小于|大于|低于)\d+[^。!?;]{0,16}分" + unit)
-            || BeforeGrouping(evidence, unit) || Regex.IsMatch(evidence, @"(?:已分|预分|分好|现有|原有|已有|重新分)" + unit)) return null;
+            || BeforeGrouping(evidence, unit)
+            || Regex.IsMatch(evidence, @"(?:已分|预分|分好|重新分|(?:现有|原有|已有)(?:分|归档)?)" + unit)) return null;
         return unit;
     }
 
@@ -562,7 +584,7 @@ internal static partial class InformationDeliverySources
     private static string? ActionProblem(ActionChecks checks, string instruction)
     {
         if (checks.GroupUnit is { } unit && BeforeGrouping(instruction, unit))
-            return "分组步骤倒置。可以先说明上限，按总量选择如何拆分后，才有实际各份可检查。请核对原文和补答。";
+            return "分组步骤倒置。可以先说明共同上限。先按总量选择是否拆分，再准备实际各份、核对数量。请核对原文和补答。";
         // 设问、已作废的引文只中断当前语境，不得越过它们借用后面的动作。
         var parts = Regex.Matches(instruction, @"[^。!?;]+[。!?;]?", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(500));
         string InstructionAt(int index)
