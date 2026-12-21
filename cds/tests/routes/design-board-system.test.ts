@@ -4433,8 +4433,116 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     const readSheet1Res = await fetch(`${api}/drafts/${primaryDraftId}?sheet=${encodeURIComponent(firstSheetId)}`);
     expect(readSheet1Res.status).toBe(200);
     const readSheet1 = (await readSheet1Res.json()) as { board: DesignBoardEntry };
-    expect(readSheet1.board.activeSheetId).toBe(firstSheetId);
+    // ?sheet= projects sheet-1 frames and sets viewedSheetId/sheetId WITHOUT mislabeling stored activeSheetId (sheet-2)
+    expect(readSheet1.board.activeSheetId).toBe(secondSheetId);
+    expect(readSheet1.board.viewedSheetId).toBe(firstSheetId);
+    expect(readSheet1.board.sheetId).toBe(firstSheetId);
     expect(readSheet1.board.frames.map(f => f.code)).toEqual(['1a']);
+
+    // Saving a ?sheet= projected board writes back to sheet-1 without clobbering active sheet-2
+    const putProjectedRes = await fetch(`${api}/drafts/${primaryDraftId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...readSheet1.board,
+        frames: readSheet1.board.frames.map(f => ({ ...f, title: '订单单表基准（已修）' })),
+      }),
+    });
+    expect(putProjectedRes.status).toBe(200);
+    const afterProjectedPut = ((await putProjectedRes.json()) as { board: DesignBoardEntry }).board;
+    expect(afterProjectedPut.activeSheetId).toBe(secondSheetId);
+    expect(afterProjectedPut.frames.map(f => f.code)).toEqual(['2a', '2b']);
+    expect(afterProjectedPut.sheets?.find(s => s.id === firstSheetId)?.frames[0]?.title).toBe('订单单表基准（已修）');
+
+    // Simultaneous root frames edit + activeSheetId switch applies frames to previous active sheet-2, NOT destination sheet-1
+    const switchAndSaveRes = await fetch(`${api}/drafts/${primaryDraftId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedRevision: afterProjectedPut.revision,
+        frames: afterProjectedPut.frames.map(f =>
+          f.code === '2a' ? { ...f, title: '双栏联动方案（保存并切纸）' } : f,
+        ),
+        activeSheetId: firstSheetId,
+      }),
+    });
+    expect(switchAndSaveRes.status).toBe(200);
+    const afterSwitchAndSave = ((await switchAndSaveRes.json()) as { board: DesignBoardEntry }).board;
+    expect(afterSwitchAndSave.activeSheetId).toBe(firstSheetId);
+    expect(afterSwitchAndSave.frames.map(f => f.code)).toEqual(['1a']);
+    expect(afterSwitchAndSave.sheets?.find(s => s.id === secondSheetId)?.frames.find(f => f.code === '2a')?.title).toBe(
+      '双栏联动方案（保存并切纸）',
+    );
+
+    // Switch back to secondSheetId and verify empty topicKey reuse opens a fresh sheet when active sheet already has frames
+    await fetch(`${api}/drafts/${primaryDraftId}/sheets/${secondSheetId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ activate: true }),
+    });
+    const round3EmptyCreateRes = await fetch(`${api}/drafts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: '订单工作台第三轮探索（先建纸后推帧）',
+        topicKey: 'order-workbench-conv-01',
+      }),
+    });
+    expect(round3EmptyCreateRes.status).toBe(200);
+    const round3EmptyBody = (await round3EmptyCreateRes.json()) as { board: DesignBoardEntry; dedupedByTopic?: boolean };
+    expect(round3EmptyBody.dedupedByTopic).toBe(true);
+    expect(round3EmptyBody.board.sheetCount).toBe(3);
+    expect(round3EmptyBody.board.frames).toHaveLength(0);
+    const emptyRound3SheetId = round3EmptyBody.board.activeSheetId!;
+    await fetch(`${api}/drafts/${primaryDraftId}/sheets/${emptyRound3SheetId}`, { method: 'DELETE' });
+
+    // Copying fromSheetId while supplying additional frames merges both and mints distinct frame IDs per sheet
+    const copyWithExtraRes = await fetch(`${api}/drafts/${primaryDraftId}/sheets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: '复制首纸并追加 1b',
+        fromSheetId: firstSheetId,
+        activate: false,
+        frames: [
+          {
+            code: '1b',
+            title: '首纸衍生对比 1b',
+            file: '1b.html',
+            width: 1280,
+            height: 800,
+            html: '<!doctype html><html><body><h1>1b</h1></body></html>',
+          },
+        ],
+      }),
+    });
+    expect(copyWithExtraRes.status).toBe(201);
+    const copiedExtraBody = (await copyWithExtraRes.json()) as {
+      board: DesignBoardEntry;
+      sheet: { id: string; frames: Array<{ id: string; code: string }> };
+    };
+    expect(copiedExtraBody.sheet.frames.map(f => f.code)).toEqual(['1a', '1b']);
+    const orig1aId = copiedExtraBody.board.sheets?.find(s => s.id === firstSheetId)?.frames[0]?.id;
+    const copied1aId = copiedExtraBody.sheet.frames[0]?.id;
+    expect(copied1aId).not.toBe(orig1aId);
+    // Deciding frame on firstSheetId with explicit sheetId writes comment only to firstSheetId, never to copied sheet
+    const decideOnFirstRes = await fetch(
+      `${api}/drafts/${primaryDraftId}/frames/${encodeURIComponent(orig1aId!)}/decide`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'comment', sheetId: firstSheetId, comment: '仅写在第一张纸 1a 上' }),
+      },
+    );
+    expect(decideOnFirstRes.status).toBe(201);
+    const afterDecideBoard = ((await decideOnFirstRes.json()) as { board: DesignBoardEntry }).board;
+    expect(
+      afterDecideBoard.sheets?.find(s => s.id === firstSheetId)?.frames[0]?.comments?.[0]?.body,
+    ).toBe('仅写在第一张纸 1a 上');
+    expect(
+      afterDecideBoard.sheets?.find(s => s.id === copiedExtraBody.sheet.id)?.frames[0]?.comments ?? [],
+    ).toHaveLength(0);
+    await fetch(`${api}/drafts/${primaryDraftId}/sheets/${copiedExtraBody.sheet.id}`, { method: 'DELETE' });
 
     const addBlankSheetRes = await fetch(`${api}/drafts/${primaryDraftId}/sheets`, {
       method: 'POST',

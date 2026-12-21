@@ -201,8 +201,12 @@ export interface DesignBoardEntry {
   shares?: DesignBoardShareRecord[];
   /** 历史兼容里程碑版本列表（新工作流已由多张「纸张 sheets」替代） */
   versions?: DesignBoardVersionTag[];
-  /** 当前激活展示的纸张 ID */
+  /** 当前激活展示的纸张 ID（服务端持久化的激活纸张） */
   activeSheetId?: string;
+  /** 当通过 ?sheet= 非持久化查询特定纸张时，记录当前顶层 frames 投影所属的纸张 ID（不影响服务端持久化 activeSheetId） */
+  viewedSheetId?: string;
+  /** 写操作或投影回显的目标纸张 ID */
+  sheetId?: string;
   /** 草稿内的多张纸张（每张纸承载一套独立 2D 画布、HTML 画框、便签与连线） */
   sheets?: DesignBoardSheet[];
   /** 纸张总数（完整读取与列表摘要均提供） */
@@ -3172,7 +3176,8 @@ ${framesHtml}
             wheelStream.device='mouse';
           }
         }
-        if(wheelStream.device==='mouse'&&!e.shiftKey){
+        var domHoriz=Math.abs(normX)>Math.abs(normY)&&Math.abs(normX)>0;
+        if(wheelStream.device==='mouse'&&!e.shiftKey&&!domHoriz){
           var stepClamp=Math.max(-0.22,Math.min(0.22,-normY*0.0016));
           var nz=Math.max(0.12,Math.min(2,zoom*Math.exp(stepClamp)));
           var wx=(e.clientX-panX)/zoom,wy=(e.clientY-panY)/zoom;
@@ -4705,7 +4710,12 @@ export function materializeBoardWithSheets(
   const targetId = preferredActiveSheetId?.trim() || board.activeSheetId?.trim() || sheets[0]!.id;
   const active = sheets.find(sheet => sheet.id === targetId) ?? sheets[0]!;
   const totalFrameCount = sheets.reduce((sum, sheet) => sum + sheet.frames.length, 0);
-  const { summaryProjection: _omitSummary, ...rest } = board;
+  const {
+    summaryProjection: _omitSummary,
+    viewedSheetId: _omitViewed,
+    sheetId: _omitSheetId,
+    ...rest
+  } = board;
   return {
     ...rest,
     activeSheetId: active.id,
@@ -4723,17 +4733,59 @@ export function materializeBoardWithSheets(
 }
 
 /**
- * 将顶层当前画布（frames / notes / edges / defaultLayout / winnerFrameId）回写同步至当前激活纸张。
+ * 在不篡改服务端持久化 activeSheetId 的前提下，将指定纸张投影到顶层 frames/notes/edges 供只读或指定纸张编辑使用。
+ */
+export function projectBoardSheetView(
+  board: DesignBoardEntry,
+  targetSheetId: string,
+): DesignBoardEntry {
+  const sheets = ensureBoardSheets(board);
+  const canonical = materializeBoardWithSheets(board, sheets, board.activeSheetId);
+  const cleanSelector = targetSheetId.trim();
+  const lower = cleanSelector.toLowerCase();
+  const asNum = /^\d+$/.test(cleanSelector) ? Number(cleanSelector) : NaN;
+  const target =
+    canonical.sheets?.find(s => s.id.toLowerCase() === lower) ??
+    (Number.isFinite(asNum) && asNum >= 1 && asNum <= (canonical.sheets?.length ?? 0)
+      ? canonical.sheets?.[asNum - 1]
+      : undefined) ??
+    canonical.sheets?.find(s => s.title.trim().toLowerCase() === lower) ??
+    canonical.sheets?.[0]!;
+  if (!target || target.id === canonical.activeSheetId) {
+    return {
+      ...canonical,
+      viewedSheetId: canonical.activeSheetId,
+      sheetId: canonical.activeSheetId,
+    };
+  }
+  return {
+    ...canonical,
+    activeSheetId: canonical.activeSheetId,
+    viewedSheetId: target.id,
+    sheetId: target.id,
+    defaultLayout: target.defaultLayout,
+    deviceHint: target.deviceHint,
+    ...(target.winnerFrameId ? { winnerFrameId: target.winnerFrameId } : { winnerFrameId: undefined }),
+    ...(target.notes?.length ? { notes: structuredClone(target.notes) } : { notes: undefined }),
+    ...(target.edges?.length ? { edges: structuredClone(target.edges) } : { edges: undefined }),
+    frames: structuredClone(target.frames),
+  };
+}
+
+/**
+ * 将顶层当前画布（frames / notes / edges / defaultLayout / winnerFrameId）回写同步至当前正在展示或激活的纸张。
  */
 export function syncBoardSheetsFromActiveRoot(board: DesignBoardEntry): DesignBoardEntry {
   const sheets = ensureBoardSheets(board);
-  const activeId = board.activeSheetId?.trim() || sheets[0]!.id;
-  const activeIdx = Math.max(0, sheets.findIndex(sheet => sheet.id === activeId));
-  const currentActive = sheets[activeIdx]!;
-  sheets[activeIdx] = {
-    ...currentActive,
-    updatedAt: board.updatedAt || currentActive.updatedAt,
-    defaultLayout: board.defaultLayout || currentActive.defaultLayout,
+  const storedActiveId = board.activeSheetId?.trim() || sheets[0]!.id;
+  const rootTargetId =
+    board.viewedSheetId?.trim() || board.sheetId?.trim() || storedActiveId;
+  const targetIdx = Math.max(0, sheets.findIndex(sheet => sheet.id === rootTargetId));
+  const currentTarget = sheets[targetIdx]!;
+  sheets[targetIdx] = {
+    ...currentTarget,
+    updatedAt: board.updatedAt || currentTarget.updatedAt,
+    defaultLayout: board.defaultLayout || currentTarget.defaultLayout,
     deviceHint: summarizeBoardDeviceHint(board.frames),
     ...(board.winnerFrameId && board.frames.some(f => f.id === board.winnerFrameId)
       ? { winnerFrameId: board.winnerFrameId }
@@ -4742,7 +4794,11 @@ export function syncBoardSheetsFromActiveRoot(board: DesignBoardEntry): DesignBo
     ...(board.edges?.length ? { edges: structuredClone(board.edges) } : { edges: undefined }),
     frames: structuredClone(board.frames),
   };
-  return materializeBoardWithSheets(board, sheets, currentActive.id);
+  const materialized = materializeBoardWithSheets(board, sheets, storedActiveId);
+  if (board.viewedSheetId && currentTarget.id !== materialized.activeSheetId) {
+    return projectBoardSheetView(materialized, currentTarget.id);
+  }
+  return materialized;
 }
 
 /**

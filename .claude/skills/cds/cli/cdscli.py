@@ -6397,29 +6397,31 @@ def cmd_design_board(args: argparse.Namespace) -> None:
 
     if sub_action == "merge":
         board_id = resolve_board_id(args.id)
+        source_id = urllib.parse.unquote(resolve_board_id(args.source)).upper()
         req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
         payload = {
             "requestId": req_id,
-            "sourceBoardId": args.source.strip().upper(),
+            "sourceBoardId": source_id,
             "deleteSource": bool(getattr(args, "delete_source", False)),
             "activate": not getattr(args, "no_activate", False),
         }
         ok(board_request("POST", f"/{board_id}/merge", payload))
 
     if sub_action == "versions":
-        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        board_id = resolve_board_id(args.id)
+        plain_id = urllib.parse.unquote(board_id).upper()
         res = board_request("GET", f"/{board_id}/versions")
         if _HUMAN:
             rows = res.get("versions") or []
             if not rows:
-                print(f"画板 {args.id.strip().upper()} 尚未标记任何版本。")
+                print(f"草稿 {plain_id} 尚未标记任何版本。")
             for v in rows:
                 print(f"V{v.get('version')}\tR{v.get('boardRevision')}\t{v.get('frameCount')}屏\t{v.get('createdAt', '')[:19]}\t{v.get('label')}\t{v.get('note') or ''}")
             return
         ok(res)
 
     if sub_action == "tag-version":
-        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        board_id = resolve_board_id(args.id)
         req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
         payload = {
             "requestId": req_id,
@@ -6430,7 +6432,7 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         ok(board_request("POST", f"/{board_id}/versions", payload))
 
     if sub_action == "rollback":
-        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        board_id = resolve_board_id(args.id)
         if not getattr(args, "version", None) or args.version < 1:
             die("请通过 --version <正整数> 指定要回滚的目标版本号")
         req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
@@ -6640,19 +6642,25 @@ def cmd_design_board(args: argparse.Namespace) -> None:
 
     if sub_action == "delete-note":
         board_id = resolve_board_id(args.id)
+        has_edge = bool(getattr(args, "edge", None))
+        has_note = bool(getattr(args, "note", None))
+        if not has_edge and not has_note:
+            die("请通过 --note <便签 ID 或画框代号> 或 --edge <连线 ID> 指定要删除的对象")
         req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
-        payload = {
-            "requestId": req_id,
+        base_payload = {
             **({"sheetId": args.sheet.strip()} if getattr(args, "sheet", None) else {}),
             **({"expectedRevision": args.expected_revision} if getattr(args, "expected_revision", None) is not None else {}),
         }
-        if getattr(args, "edge", None):
+        last_res: dict[str, Any] = {}
+        if has_edge:
             edge_sel = urllib.parse.quote(args.edge.strip(), safe="")
-            ok(board_request("DELETE", f"/{board_id}/edges/{edge_sel}", payload))
-        if not getattr(args, "note", None):
-            die("请通过 --note <便签 ID 或画框代号> 或 --edge <连线 ID> 指定要删除的对象")
-        note_sel = urllib.parse.quote(args.note.strip(), safe="")
-        ok(board_request("DELETE", f"/{board_id}/notes/{note_sel}", payload))
+            edge_req_id = f"{req_id}:edge" if has_note else req_id
+            last_res = board_request("DELETE", f"/{board_id}/edges/{edge_sel}", {"requestId": edge_req_id, **base_payload})
+        if has_note:
+            note_sel = urllib.parse.quote(args.note.strip(), safe="")
+            last_res = board_request("DELETE", f"/{board_id}/notes/{note_sel}", {"requestId": req_id, **base_payload})
+        ok(last_res)
+        return
 
     if sub_action == "decide":
         board_id = resolve_board_id(args.id)
@@ -6669,17 +6677,19 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         ok(board_request("POST", f"/{board_id}/frames/{frame_sel}/decide", payload))
 
     if sub_action == "share":
-        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        board_id = resolve_board_id(args.id)
         req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
         if getattr(args, "revoke", None):
             share_id = urllib.parse.quote(args.revoke.strip().upper(), safe="")
             ok(board_request("DELETE", f"/{board_id}/shares/{share_id}?requestId=" + urllib.parse.quote(req_id, safe="")))
+            return
         payload = {
             "requestId": req_id,
             "expiresInHours": args.expires_hours,
             **({"label": args.label.strip()} if getattr(args, "label", None) else {}),
         }
         ok(board_request("POST", f"/{board_id}/shares", payload))
+        return
 
     if sub_action == "mcp-stdio":
         mcp_path = "/api/projects/" + urllib.parse.quote(project, safe="") + "/design/boards-mcp"
@@ -6727,21 +6737,22 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         if getattr(args, "bg", None):
             query["bg"] = args.bg.strip()
         res = board_request("GET", f"/{board_id}/export?" + urllib.parse.urlencode(query))
+        resolved_plain_id = urllib.parse.unquote(board_id).upper()
         if handoff is not None:
             try:
                 snapshot = json.loads(res.get("content", ""))
             except (ValueError, TypeError):
                 snapshot = None
             if (res.get("format") != "handoff" or not isinstance(snapshot, dict)
-                    or snapshot.get("revision") != handoff or snapshot.get("boardId") != args.id.strip().upper()
+                    or snapshot.get("revision") != handoff or snapshot.get("boardId") != resolved_plain_id
                     or not isinstance(snapshot.get("frame"), dict)):
                 die("未读到指定的画框快照。请核对版本和 CDS 服务端，不能用当前画框代替。")
-            res["filename"] = f"{board_id}-R{handoff}.json"
+            res["filename"] = f"{resolved_plain_id}-R{handoff}.json"
         out_path = getattr(args, "out", None)
         if out_path:
             dest = Path(out_path)
             if dest.exists() and dest.is_dir():
-                dest = dest / str(res.get("filename") or f"{args.id}.{fmt}")
+                dest = dest / str(res.get("filename") or f"{resolved_plain_id}.{fmt}")
             else:
                 dest.parent.mkdir(parents=True, exist_ok=True)
             if res.get("base64"):
@@ -6763,7 +6774,7 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         ok(res)
 
     if sub_action == "visibility":
-        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        board_id = resolve_board_id(args.id)
         current_res = board_request("GET", f"/{board_id}")
         current_board = current_res.get("board") if isinstance(current_res.get("board"), dict) else {}
         req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
@@ -6781,11 +6792,25 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         if getattr(args, "team_label", None):
             put_payload["teamLabel"] = args.team_label.strip()
         ok(board_request("PUT", f"/{board_id}", put_payload))
+        return
 
     if sub_action == "delete":
-        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        board_id = resolve_board_id(args.id)
         req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
-        ok(board_request("DELETE", f"/{board_id}?requestId=" + urllib.parse.quote(req_id, safe="")))
+        del_res = board_request("DELETE", f"/{board_id}?requestId=" + urllib.parse.quote(req_id, safe=""))
+        plain_deleted = urllib.parse.unquote(board_id).upper()
+        if _read_active_draft_id(project) == plain_deleted:
+            try:
+                af = _active_draft_file()
+                if af.is_file():
+                    data = json.loads(af.read_text(encoding="utf-8"))
+                    if isinstance(data, dict) and isinstance(data.get("projects"), dict):
+                        data["projects"].pop(project, None)
+                        af.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            except (OSError, ValueError):
+                pass
+        ok(del_res)
+        return
 
     die("不支持的自由画板操作")
 

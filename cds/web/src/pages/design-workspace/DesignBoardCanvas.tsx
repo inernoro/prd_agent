@@ -300,6 +300,7 @@ function saveBoardCamera(
 
 export interface BoardFrameDecisionInput {
   action: 'vote' | 'comment' | 'select-winner' | 'promote-requirement';
+  sheetId?: string;
   comment?: string;
   visualPatch?: { tweaks: BoardVisualTweakItem[]; intentNote?: string };
   winner?: boolean;
@@ -646,6 +647,7 @@ export function DesignBoardCanvas({
   onCreateSheet,
   onUpdateSheet,
   onDeleteSheet,
+  onSelectSheetUrl,
   onMergeDraft,
   onDeleteBoard,
   onImportFromMap,
@@ -685,6 +687,7 @@ export function DesignBoardCanvas({
     patch: { title?: string; activate?: boolean; order?: number },
   ) => Promise<DesignBoardEntry | void>;
   onDeleteSheet?: (sheetId: string) => Promise<DesignBoardEntry | void>;
+  onSelectSheetUrl?: (sheetId: string) => void;
   onMergeDraft?: (sourceBoardId: string, deleteSource?: boolean) => Promise<DesignBoardEntry | void>;
   onDeleteBoard?: (boardId: string) => Promise<boolean | void>;
   onImportFromMap?: (payload: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -946,6 +949,7 @@ export function DesignBoardCanvas({
     return activeBoard.winnerFrameId ?? '';
   }, [activeBoard.frames, activeBoard.winnerFrameId, initialFrameCode, presentMode]);
 
+  const displayedSheetId = activeBoard.viewedSheetId ?? activeBoard.sheetId ?? activeBoard.activeSheetId;
   const [selectedFrameId, setSelectedFrameId] = useState(initialSelected);
   useEffect(() => {
     setSelectedFrameId(initialSelected);
@@ -961,7 +965,7 @@ export function DesignBoardCanvas({
     preDrillCamRef.current = null;
     draftGeometryRef.current = null;
     setDraftGeometry(null);
-  }, [activeBoard.id, activeBoard.activeSheetId, activeBoard.defaultLayout, initialSelected]);
+  }, [activeBoard.id, displayedSheetId, activeBoard.defaultLayout, initialSelected]);
 
   useEffect(() => {
     setNotesVisible(panel === 'note');
@@ -1121,7 +1125,12 @@ export function DesignBoardCanvas({
     }
     if (userMovedCameraRef.current && !embedMode) {
       const curBoard = gestureCtxRef.current.activeBoard;
-      saveBoardCamera(projectId, curBoard.id, c, curBoard.activeSheetId);
+      saveBoardCamera(
+        projectId,
+        curBoard.id,
+        c,
+        curBoard.viewedSheetId ?? curBoard.sheetId ?? curBoard.activeSheetId,
+      );
     }
     setZoom(c.zoom);
     setPan({ x: Math.round(c.x), y: Math.round(c.y) });
@@ -1706,7 +1715,11 @@ export function DesignBoardCanvas({
       }
     }
     const remembered = !embedMode
-      ? readSavedBoardCamera(projectId, currentBoard.id, currentBoard.activeSheetId)
+      ? readSavedBoardCamera(
+          projectId,
+          currentBoard.id,
+          currentBoard.viewedSheetId ?? currentBoard.sheetId ?? currentBoard.activeSheetId,
+        )
       : null;
     if (remembered) {
       userMovedCameraRef.current = true;
@@ -1737,7 +1750,7 @@ export function DesignBoardCanvas({
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [activeBoard.id, activeBoard.activeSheetId, projectId, embedMode, isFullscreen, presentMode, initialFrameCode, applyCameraDom, fitAllFrames, focusSingleFrame]);
+  }, [activeBoard.id, displayedSheetId, projectId, embedMode, isFullscreen, presentMode, initialFrameCode, applyCameraDom, fitAllFrames, focusSingleFrame]);
 
   // 120fps GPU Pan/Zoom, Canvas-First Hit Shield, Local-Draft Node Drag (single commit on mouseup), and Smooth Exponential Pinch/Wheel
   useEffect(() => {
@@ -3169,7 +3182,12 @@ export function DesignBoardCanvas({
   ): Promise<boolean> => {
     if (onDecideFrame && !isOfflineSandboxHost()) {
       try {
-        const remote = await onDecideFrame(frame.id, input);
+        const effectiveSheetId =
+          input.sheetId ?? activeBoard.viewedSheetId ?? activeBoard.sheetId ?? activeBoard.activeSheetId;
+        const remote = await onDecideFrame(frame.id, {
+          ...input,
+          ...(effectiveSheetId ? { sheetId: effectiveSheetId } : {}),
+        });
         if (remote) {
           announce(
             input.action === 'promote-requirement'
@@ -3510,11 +3528,13 @@ export function DesignBoardCanvas({
                 aria-label="切换演示纸张"
                 data-testid="present-sheet-switcher"
                 className="ep-select"
-                value={activeBoard.activeSheetId ?? ensureBoardSheets(activeBoard)[0]?.id}
+                value={displayedSheetId ?? ensureBoardSheets(activeBoard)[0]?.id}
                 onChange={event => {
                   const targetSheetId = event.target.value;
                   if (canWrite && onUpdateSheet && !isOfflineSandboxHost()) {
                     void onUpdateSheet(targetSheetId, { activate: true });
+                  } else if (onSelectSheetUrl && !isOfflineSandboxHost()) {
+                    onSelectSheetUrl(targetSheetId);
                   } else {
                     const switched = activateBoardSheet(activeBoard, targetSheetId);
                     if (switched) rawOnUpdateBoard(switched);
@@ -3731,8 +3751,8 @@ export function DesignBoardCanvas({
   const allowPromoteToDesign = canPromoteDesign ?? canWrite;
   const boardSheets = useMemo<DesignBoardSheet[]>(() => ensureBoardSheets(activeBoard), [activeBoard]);
   const activeSheet = useMemo<DesignBoardSheet | undefined>(
-    () => boardSheets.find(s => s.id === activeBoard.activeSheetId) ?? boardSheets[0],
-    [boardSheets, activeBoard.activeSheetId],
+    () => boardSheets.find(s => s.id === displayedSheetId) ?? boardSheets[0],
+    [boardSheets, displayedSheetId],
   );
   const activeSheetIndex = Math.max(
     0,
@@ -3761,6 +3781,12 @@ export function DesignBoardCanvas({
       } finally {
         setSheetBusy(false);
       }
+      return;
+    }
+    if (onSelectSheetUrl && !isOfflineSandboxHost()) {
+      onSelectSheetUrl(targetSheetId);
+      const targetMeta = boardSheets.find(s => s.id === targetSheetId);
+      announce(`已切换至纸张「${targetMeta?.title ?? targetSheetId}」`);
       return;
     }
     const localSwitched = activateBoardSheet(activeBoard, targetSheetId);

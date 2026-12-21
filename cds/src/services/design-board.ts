@@ -22,6 +22,7 @@ import {
   normalizeDraftTopicKey,
   parseBoardZipBytes,
   parsePortableDcHtml,
+  projectBoardSheetView,
   renderBoardReviewDocumentHtml,
   resolveBoardFrameSrcDoc,
   sameBoardSource,
@@ -1493,7 +1494,7 @@ export class DesignBoardService {
     if (typeof rawSheetId === 'string' && rawSheetId.trim()) {
       const sheets = ensureBoardSheets(clientBoard);
       const sheetIdx = resolveTargetSheetIndex(boardId, sheets, rawSheetId, clientBoard.activeSheetId);
-      clientBoard = materializeBoardWithSheets(clientBoard, sheets, sheets[sheetIdx]!.id);
+      clientBoard = projectBoardSheetView(clientBoard, sheets[sheetIdx]!.id);
     }
     const knownDesigns =
       designs ?? (this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : []);
@@ -1589,11 +1590,21 @@ export class DesignBoardService {
         if (matchedExisting) {
           requireBoardMutation(matchedExisting, actor, knownDesigns);
           const existingSheets = ensureBoardSheets(matchedExisting);
+          const activeExistingSheet =
+            existingSheets.find(s => s.id === matchedExisting.activeSheetId) ?? existingSheets[0]!;
           const defaultLayoutForReuse = sanitizeLayoutMode(body.defaultLayout, matchedExisting.defaultLayout || 'grid');
           const hasSuppliedFrames =
             (Array.isArray(body.frames) && body.frames.length > 0) ||
             Boolean(importedFrames && importedFrames.length > 0);
-          if (!hasSuppliedFrames) {
+          const explicitSheetTitle =
+            typeof body.sheetTitle === 'string' && body.sheetTitle.trim()
+              ? planningText(body.sheetTitle, '纸张名称', 80)
+              : undefined;
+          const shouldOpenNewSheet =
+            hasSuppliedFrames ||
+            Boolean(explicitSheetTitle) ||
+            (activeExistingSheet.frames.length > 0 && body.reuseActiveSheet !== true);
+          if (!shouldOpenNewSheet) {
             const refreshed: DesignBoardEntry = materializeBoardWithSheets(
               {
                 ...matchedExisting,
@@ -1631,8 +1642,8 @@ export class DesignBoardService {
           );
           const newSheetId = allocateUniqueSheetId(existingSheets);
           const newSheetTitle =
-            typeof body.sheetTitle === 'string' && body.sheetTitle.trim()
-              ? planningText(body.sheetTitle, '纸张名称', 80)
+            explicitSheetTitle
+              ? explicitSheetTitle
               : title !== matchedExisting.title
                 ? title.slice(0, 80)
                 : `纸张 ${existingSheets.length + 1}`;
@@ -2255,8 +2266,14 @@ export class DesignBoardService {
       }
 
       const prevActiveId = current.activeSheetId ?? sheets[0]!.id;
+      const explicitEditSheetId =
+        typeof body.sheetId === 'string' && body.sheetId.trim()
+          ? body.sheetId
+          : typeof body.viewedSheetId === 'string' && body.viewedSheetId.trim()
+            ? body.viewedSheetId
+            : undefined;
       const targetSheetEditsRoot =
-        (!Array.isArray(body.sheets) || nextActiveSheetId === prevActiveId || body.sheetId !== undefined) &&
+        (!Array.isArray(body.sheets) || nextActiveSheetId === prevActiveId || explicitEditSheetId !== undefined) &&
         ['frames', 'notes', 'edges', 'canvas', 'defaultLayout', 'winnerFrameId', 'deviceHint'].some(
           k => body[k] !== undefined,
         );
@@ -2264,8 +2281,8 @@ export class DesignBoardService {
         const targetIdx = resolveTargetSheetIndex(
           boardId,
           sheets,
-          body.sheetId ?? (body.frames !== undefined ? nextActiveSheetId : undefined),
-          current.activeSheetId,
+          explicitEditSheetId,
+          prevActiveId,
         );
         const targetSheet = sheets[targetIdx]!;
         const byId = new Map(targetSheet.frames.map(f => [f.id, f]));
@@ -3570,9 +3587,84 @@ export class DesignBoardService {
           const srcSheet = sheets[srcIdx]!;
           defaultLayout = sanitizeLayoutMode(body.defaultLayout, srcSheet.defaultLayout);
           fallbackTitle = `${srcSheet.title} 副本`.slice(0, 80);
-          frames = structuredClone(srcSheet.frames);
-          notes = srcSheet.notes?.length ? structuredClone(srcSheet.notes) : undefined;
-          edges = srcSheet.edges?.length ? structuredClone(srcSheet.edges) : undefined;
+          const idRemap = new Map<string, string>();
+          frames = srcSheet.frames.map((f, fIdx) => {
+            const cloned = structuredClone(f);
+            const cleanCode = cloned.code.toLowerCase().replace(/[^a-z0-9_-]/g, '-') || String(fIdx + 1);
+            const freshId = `${newSheetId}-${cleanCode}-${fIdx + 1}`;
+            idRemap.set(cloned.id, freshId);
+            cloned.id = freshId;
+            return cloned;
+          });
+          notes = srcSheet.notes?.length
+            ? srcSheet.notes.map((n, nIdx) => {
+                const cn = structuredClone(n);
+                const freshNoteId = `${newSheetId}-note-${nIdx + 1}`;
+                idRemap.set(cn.id, freshNoteId);
+                cn.id = freshNoteId;
+                if (cn.linkedFrameId && idRemap.has(cn.linkedFrameId)) {
+                  cn.linkedFrameId = idRemap.get(cn.linkedFrameId);
+                }
+                return cn;
+              })
+            : undefined;
+          edges = srcSheet.edges?.length
+            ? srcSheet.edges.map((e, eIdx) => {
+                const ce = structuredClone(e);
+                ce.id = `${newSheetId}-edge-${eIdx + 1}`;
+                if (idRemap.has(ce.fromNode)) ce.fromNode = idRemap.get(ce.fromNode)!;
+                if (idRemap.has(ce.toNode)) ce.toNode = idRemap.get(ce.toNode)!;
+                return ce;
+              })
+            : undefined;
+          if (Array.isArray(body.frames) && body.frames.length > 0) {
+            const cleanExtra = sanitizeIncomingSheetFramesAndNotes(
+              body.frames,
+              defaultLayout,
+              undefined,
+              Array.isArray(body.notes) ? body.notes : undefined,
+              body.edges,
+              false,
+            );
+            for (const incoming of cleanExtra.frames) {
+              const existIdx = frames.findIndex(f => f.code.toLowerCase() === incoming.code.toLowerCase());
+              if (existIdx >= 0) {
+                frames[existIdx] = {
+                  ...frames[existIdx]!,
+                  ...incoming,
+                  id: frames[existIdx]!.id,
+                  x: frames[existIdx]!.x,
+                  y: frames[existIdx]!.y,
+                };
+              } else {
+                if (frames.length >= MAX_BOARD_FRAMES) {
+                  rejectPlanning(422, 'board_too_many_frames', `单张纸张最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
+                }
+                const nextPos = computeNextGridFramePosition(
+                  frames,
+                  { width: incoming.width, height: incoming.height },
+                  Boolean(notes?.length),
+                );
+                frames.push({
+                  ...incoming,
+                  id: `${newSheetId}-${incoming.code.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}-${frames.length + 1}`,
+                  x: nextPos.x,
+                  y: nextPos.y,
+                });
+              }
+            }
+            if (cleanExtra.notes?.length) {
+              notes = [...(notes ?? []), ...cleanExtra.notes].slice(0, MAX_BOARD_NOTES);
+            }
+            if (cleanExtra.edges?.length) {
+              edges = [...(edges ?? []), ...cleanExtra.edges].slice(0, MAX_BOARD_EDGES);
+            }
+            if (body.arrangeLayout === true) {
+              const hasLinked = Boolean(notes?.some(n => n.linkedFrameId));
+              frames = arrangeBoardFrames(frames, defaultLayout, hasLinked, notes);
+              if (notes?.length) notes = alignNotesToFrames(frames, notes) ?? notes;
+            }
+          }
         } else if (Array.isArray(body.frames)) {
           const rawNotes = Array.isArray(body.notes) ? body.notes : undefined;
           const clean = sanitizeIncomingSheetFramesAndNotes(
@@ -3898,16 +3990,21 @@ export class DesignBoardService {
       },
     );
     let deletedSourceBoardId: string | undefined;
-    if (body.deleteSource === true && !receipt.reused) {
-      await this.remove(
-        projectId,
-        actor,
-        sourceBoardId,
-        typeof body.requestId === 'string' && body.requestId.trim()
-          ? `${body.requestId.trim()}:delete-source`
-          : undefined,
-      );
-      deletedSourceBoardId = sourceBoardId;
+    if (body.deleteSource === true) {
+      const latestState = await this.load(projectId);
+      if (latestState.boards.has(sourceBoardId)) {
+        await this.remove(
+          projectId,
+          actor,
+          sourceBoardId,
+          typeof body.requestId === 'string' && body.requestId.trim()
+            ? `${body.requestId.trim()}:delete-source`
+            : undefined,
+        );
+        deletedSourceBoardId = sourceBoardId;
+      } else if (receipt.reused) {
+        deletedSourceBoardId = sourceBoardId;
+      }
     }
     return {
       projectId: receipt.projectId,

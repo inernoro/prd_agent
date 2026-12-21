@@ -31,11 +31,11 @@ import type {
   BoardShareCreationResult,
 } from './design-workspace/DesignBoardCanvas';
 import {
-  activateBoardSheet,
   attachBoardDesignReferences,
   canActorManageBoardOwnership,
   canActorMutateBoard,
   isFullBoardSnapshot,
+  projectBoardSheetView,
   syncBoardSheetsFromActiveRoot,
   type DesignBoardEntry,
   type DesignBoardListResponse,
@@ -443,8 +443,8 @@ export function DesignWorkspacePage() {
   );
   const rawActiveBoard = !draftId && boardId ? boards.find(item => item.id === boardId) : undefined;
   const activeBoard =
-    rawActiveBoard && sheetParam && isFullBoardSnapshot(rawActiveBoard) && rawActiveBoard.activeSheetId !== sheetParam
-      ? (activateBoardSheet(rawActiveBoard, sheetParam) ?? rawActiveBoard)
+    rawActiveBoard && sheetParam && isFullBoardSnapshot(rawActiveBoard)
+      ? projectBoardSheetView(rawActiveBoard, sheetParam)
       : rawActiveBoard;
   const activeBoardReady = Boolean(activeBoard && isFullBoardSnapshot(activeBoard));
   const initialWorkspaceError = !workspace ? (projects.error || (authorized && source.error)) : undefined;
@@ -539,8 +539,10 @@ export function DesignWorkspacePage() {
     const snapshot = pendingBoardDraftRef.current[bKey];
     if (!snapshot) return !dirtyBoardRef.current[bKey];
     const expectedRevision = latestServerRevisionRef.current[bKey] ?? snapshot.revision;
+    const effectiveEditSheetId = snapshot.viewedSheetId ?? snapshot.sheetId ?? snapshot.activeSheetId;
     const payload: DesignBoardEntry = {
       ...snapshot,
+      ...(effectiveEditSheetId ? { sheetId: effectiveEditSheetId } : {}),
       ...(expectedRevision !== undefined ? { revision: expectedRevision } : {}),
     };
     let shouldFlushFollowup = false;
@@ -660,11 +662,18 @@ export function DesignWorkspacePage() {
     if (!activeBoard || !effectiveBoardProject || isIsolatedOfflineCapture()) return undefined;
     const targetProject = effectiveBoardProject;
     const prevCleanRev = await ensureCleanBoardBeforeSideAction(targetProject, activeBoard.id);
+    const effectiveSheetId =
+      input.sheetId ?? activeBoard.viewedSheetId ?? activeBoard.sheetId ?? activeBoard.activeSheetId;
+    const bodyPayload: BoardFrameDecisionInput & { expectedRevision?: number } = {
+      ...input,
+      ...(effectiveSheetId ? { sheetId: effectiveSheetId } : {}),
+      ...(input.visualPatch || input.action === 'promote-requirement'
+        ? { expectedRevision: prevCleanRev ?? activeBoard.revision }
+        : {}),
+    };
     const res = await apiRequest<{ projectId: string; board: DesignBoardEntry }>(
       `${designPath(targetProject)}/boards/${encodeURIComponent(activeBoard.id)}/frames/${encodeURIComponent(frameId)}/decide`,
-      { method: 'POST', body: input.visualPatch || input.action === 'promote-requirement'
-        ? { ...input, expectedRevision: prevCleanRev ?? activeBoard.revision }
-        : input },
+      { method: 'POST', body: bodyPayload },
     );
     if (res?.board) {
       const merged = applyServerSideBoardUpdate(targetProject, res.board, 'decide', prevCleanRev);
@@ -786,6 +795,18 @@ export function DesignWorkspacePage() {
     }
   }, [acquireSideMutationLock, boardId, demo, effectiveBoardProject, project, refreshWorkspace, releaseSideMutationLock]);
 
+  const clearSheetUrlParam = useCallback(() => {
+    setParams(
+      prev => {
+        if (!prev.has('sheet')) return prev;
+        const next = new URLSearchParams(prev);
+        next.delete('sheet');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [setParams]);
+
   const createBoardSheet = useCallback(async (title?: string, fromSheetId?: string) => {
     if (!activeBoard || !effectiveBoardProject || isIsolatedOfflineCapture()) return undefined;
     const targetProject = effectiveBoardProject;
@@ -812,6 +833,7 @@ export function DesignWorkspacePage() {
         delete pendingBoardDraftRef.current[bKey];
         delete dirtyBoardRef.current[bKey];
         setBoardEdits(prev => ({ ...prev, [bKey]: res.board }));
+        clearSheetUrlParam();
         refreshWorkspace();
         return res.board;
       }
@@ -819,7 +841,7 @@ export function DesignWorkspacePage() {
     } finally {
       releaseSideMutationLock(lockKey);
     }
-  }, [acquireSideMutationLock, activeBoard, effectiveBoardProject, ensureCleanBoardBeforeSideAction, refreshWorkspace, releaseSideMutationLock]);
+  }, [acquireSideMutationLock, activeBoard, clearSheetUrlParam, effectiveBoardProject, ensureCleanBoardBeforeSideAction, refreshWorkspace, releaseSideMutationLock]);
 
   const updateBoardSheet = useCallback(async (
     sheetId: string,
@@ -846,6 +868,7 @@ export function DesignWorkspacePage() {
         delete pendingBoardDraftRef.current[bKey];
         delete dirtyBoardRef.current[bKey];
         setBoardEdits(prev => ({ ...prev, [bKey]: res.board }));
+        if (patch.activate) clearSheetUrlParam();
         refreshWorkspace();
         return res.board;
       }
@@ -853,7 +876,7 @@ export function DesignWorkspacePage() {
     } finally {
       releaseSideMutationLock(lockKey);
     }
-  }, [acquireSideMutationLock, activeBoard, effectiveBoardProject, ensureCleanBoardBeforeSideAction, refreshWorkspace, releaseSideMutationLock]);
+  }, [acquireSideMutationLock, activeBoard, clearSheetUrlParam, effectiveBoardProject, ensureCleanBoardBeforeSideAction, refreshWorkspace, releaseSideMutationLock]);
 
   const deleteBoardSheet = useCallback(async (sheetId: string) => {
     if (!activeBoard || !effectiveBoardProject || isIsolatedOfflineCapture()) return undefined;
@@ -876,6 +899,7 @@ export function DesignWorkspacePage() {
         delete pendingBoardDraftRef.current[bKey];
         delete dirtyBoardRef.current[bKey];
         setBoardEdits(prev => ({ ...prev, [bKey]: res.board }));
+        if (sheetParam && sheetParam === sheetId) clearSheetUrlParam();
         refreshWorkspace();
         return res.board;
       }
@@ -883,7 +907,7 @@ export function DesignWorkspacePage() {
     } finally {
       releaseSideMutationLock(lockKey);
     }
-  }, [acquireSideMutationLock, activeBoard, effectiveBoardProject, ensureCleanBoardBeforeSideAction, refreshWorkspace, releaseSideMutationLock]);
+  }, [acquireSideMutationLock, activeBoard, clearSheetUrlParam, effectiveBoardProject, ensureCleanBoardBeforeSideAction, refreshWorkspace, releaseSideMutationLock, sheetParam]);
 
   const mergeIntoActiveBoard = useCallback(async (sourceBoardId: string, deleteSource = false) => {
     if (!activeBoard || !effectiveBoardProject || isIsolatedOfflineCapture()) return undefined;
@@ -916,6 +940,7 @@ export function DesignWorkspacePage() {
         if (res.deletedSourceBoardId) {
           setCreatedBoards(prev => prev.filter(item => item.id !== res.deletedSourceBoardId));
         }
+        clearSheetUrlParam();
         refreshWorkspace();
         return res.board;
       }
@@ -923,7 +948,7 @@ export function DesignWorkspacePage() {
     } finally {
       releaseSideMutationLock(lockKey);
     }
-  }, [acquireSideMutationLock, activeBoard, effectiveBoardProject, ensureCleanBoardBeforeSideAction, refreshWorkspace, releaseSideMutationLock]);
+  }, [acquireSideMutationLock, activeBoard, clearSheetUrlParam, effectiveBoardProject, ensureCleanBoardBeforeSideAction, refreshWorkspace, releaseSideMutationLock]);
 
   const importBoardFromMap = useCallback(async (payload: Record<string, unknown>) => {
     if (!effectiveBoardProject) throw new Error('尚未选定目标项目');
@@ -1776,6 +1801,7 @@ export function DesignWorkspacePage() {
           onCreateSheet={createBoardSheet}
           onUpdateSheet={updateBoardSheet}
           onDeleteSheet={deleteBoardSheet}
+          onSelectSheetUrl={nextSheetId => onChange({ sheet: nextSheetId }, true)}
           onMergeDraft={mergeIntoActiveBoard}
           onDeleteBoard={deleteBoardById}
           onImportFromMap={importBoardFromMap}
@@ -1831,6 +1857,7 @@ export function DesignWorkspacePage() {
           onCreateSheet={createBoardSheet}
           onUpdateSheet={updateBoardSheet}
           onDeleteSheet={deleteBoardSheet}
+          onSelectSheetUrl={nextSheetId => onChange({ sheet: nextSheetId }, true)}
           onMergeDraft={mergeIntoActiveBoard}
           onDeleteBoard={deleteBoardById}
           onImportFromMap={importBoardFromMap}
