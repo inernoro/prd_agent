@@ -428,6 +428,12 @@ internal static class QuickCreationBrowserPlayback
           return modules.get(i);
         }
         function sourceTime(i,local){
+          // 换配音的映射指向补过静音的原音轨。只有第一幕的绘图模块使用补静音之前的时钟。
+          const t=originalAudioTime(i,local);
+          const pad=film.introPaddingSec;
+          return i===0&&Number.isFinite(pad)&&pad>0&&pad<=film.openingHoldSeconds?Math.max(0,t-pad):t;
+        }
+        function originalAudioTime(i,local){
           const anchors=film.scenes[i].timeMap;
           if(!anchors?.length)return local;
           const j=anchors.findIndex(anchor=>anchor.at>local);

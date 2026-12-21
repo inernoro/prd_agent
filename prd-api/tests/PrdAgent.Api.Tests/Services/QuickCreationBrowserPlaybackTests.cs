@@ -12,6 +12,45 @@ public sealed class QuickCreationBrowserPlaybackTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void OpeningSilenceOnlyOffsetsFirstSceneAfterMappingTheSelectedVoice(bool capture)
+    {
+        var html = QuickCreationBrowserPlayback.RenderSandbox(Encoding.UTF8.GetBytes("{}"), captureOnly: capture);
+        var source = html[html.IndexOf("function sourceTime(", StringComparison.Ordinal)
+            ..html.IndexOf("async function paint()", StringComparison.Ordinal)];
+        using var player = new Engine();
+        player.Execute("""
+            const film={openingHoldSeconds:2,scenes:[{durationSec:12},{durationSec:5}],
+              captions:[{fromSec:3,toSec:6,text:'第一句'}]};
+            const end=[12,17],duration=17,sceneAt=t=>t<12?0:1;
+            const caption={},canvas={},selectedCoverReady=false;
+            let activeScene=0,lastTime=-1;
+            const getScene=async()=>({prepare:async()=>{},renderFrame:async(_,s)=>{lastTime=s;}});
+            """);
+        player.Execute(source);
+        double Frame(string t)
+        {
+            player.Evaluate($"draw({t},true)").UnwrapIfPromise();
+            return player.Evaluate("lastTime").AsNumber();
+        }
+
+        // 老片只有封面停留时间，不能据此推断曾给音轨补过静音。
+        Assert.Equal(3, Frame("3"));
+        player.Execute("film.introPaddingSec=1.25");
+        Assert.Equal(0, Frame("1.9"));
+        Assert.Equal(0.75, Frame("2"));
+        Assert.Equal(1.75, Frame("3"));
+        Assert.Equal("第一句", player.Evaluate("caption.textContent").AsString());
+        player.Execute("film.scenes[0].timeMap=[{at:0,source:0},{at:2,source:2},{at:12,source:17}]");
+        Assert.Equal(3.75, Frame("4"));
+        Assert.Equal("第一句", player.Evaluate("caption.textContent").AsString());
+        Assert.Equal(15.75, Frame("12-1e-10"), 8);
+        Assert.Equal(0, Frame("12"));
+        Assert.Equal(1, Frame("13"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void PlaybackAndExport_ReplaceOnlyShortBrokenFramesWithinTheSameCue(bool capture)
     {
         var html = QuickCreationBrowserPlayback.RenderSandbox(Encoding.UTF8.GetBytes("{}"), captureOnly: capture);

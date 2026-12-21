@@ -397,7 +397,7 @@ export async function packageBrowserFilm(project: BrowserFilmProject, target: nu
     if (!captions.length) invalid('Browser film is missing timed captions');
     const metadata = { durationSec: elapsed, sceneCount: scenes.length, hasAudio: true, captionsBurnedIn: false, hasSubtitleFreePreview: false, captions };
     const captionSource = browserFilmCaptionSource(defaultCaptions, project);
-    const bundle = { version: 1, ...filmCanvas(aspect), durationSec: elapsed, openingCover: true, openingHoldSeconds,
+    const bundle = { version: 1, ...filmCanvas(aspect), durationSec: elapsed, openingCover: true, openingHoldSeconds, introPaddingSec,
       captionSource, defaultCaptions: captionSource === 'overlay', scenes,
       aac: aac.toString('base64'), opus: opus.toString('base64'), captions };
     return [file('film-bundle.json', 'application/json', Buffer.from(JSON.stringify(bundle))),
