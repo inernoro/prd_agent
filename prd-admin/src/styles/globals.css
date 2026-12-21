@@ -5,6 +5,8 @@
 @import './media-card.css';
 @import './doc-diff.css';
 @import './home-launcher.css';
+/* 作品卡随首页首屏展示，合入入口样式，避免额外的 CSS 请求失败触发整页刷新。 */
+@import '../components/showcase/showcase.css';
 @import './share-topbar.css';
 @import './hosted-review.css';
 

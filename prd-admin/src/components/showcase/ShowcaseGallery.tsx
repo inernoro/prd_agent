@@ -14,7 +14,6 @@ import { useAuthStore } from '@/stores/authStore';
 import { CreatorFilterRow } from './CreatorFilterRow';
 import { SubmissionDetailModal } from './SubmissionDetailModal';
 import { distributeToColumns, getAspectRatio } from './waterfall';
-import './showcase.css';
 
 const PAGE_SIZE = 18;
 
