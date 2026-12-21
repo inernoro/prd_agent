@@ -177,6 +177,29 @@ it('下载完成与卸载重叠时不遗留影片地址', async () => {
   expect(revoke.mock.calls.length).toBe(create.mock.calls.length);
 });
 
+it('项目影片为控制条单独留位，原快速创作仍按原比例加载同一份沙盒', async () => {
+  const html = '<!doctype html><html><body>预览</body></html>';
+  api.player.mockResolvedValue(html);
+  for (const aspect of ['landscape', 'portrait'] as const) {
+    const film = { ...run, aspect };
+    await act(async () => { root.render(<BrowserFilmPlayer run={film} controlsBelow />); });
+    const project = host.querySelector('iframe')!;
+    expect(project.name).toBe('map-film-controls-below');
+    expect(project.srcdoc).toBe(html);
+    expect(project.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(project.allowFullscreen).toBe(true);
+    expect(project.parentElement?.classList.contains(aspect === 'portrait' ? 'aspect-[9/16]' : 'aspect-video')).toBe(true);
+    await act(async () => { root.render(<BrowserFilmPlayer run={film} />); });
+    const regular = host.querySelector('iframe')!;
+    expect(regular.hasAttribute('name')).toBe(false);
+    expect(regular.srcdoc).toBe(html);
+    expect(regular.parentElement?.dataset.qc).toBe('browser-player');
+    expect(regular.classList.contains(aspect === 'portrait' ? 'aspect-[9/16]' : 'aspect-video')).toBe(true);
+  }
+  expect(api.player).toHaveBeenCalledTimes(1);
+  expect(api.queue).not.toHaveBeenCalled();
+});
+
 it('预览慢时可以单独重新读取，旧的响应不能覆盖新画面，不重复生成或导出', async () => {
   vi.useFakeTimers();
   try {

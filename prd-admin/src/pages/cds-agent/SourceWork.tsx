@@ -103,7 +103,7 @@ export function SourceCanvas({ source, phone, entry, onUse }: {
       {design ? <iframe className="mx-auto block h-full w-full border-0 bg-white" referrerPolicy="no-referrer" title="网页原作" sandbox=""
         srcDoc={design.documentHtml} style={{ maxWidth: phone ? 390 : undefined }} />
         : ready && template && run.kind === 'video' ? <Suspense fallback={busy}><div className="qc-scope h-full overflow-y-auto">
-          {run.bundleUrl ? <FilmPlayer run={run} /> : <VideoPlayer run={run} template={template} />}
+          {run.bundleUrl ? <FilmPlayer run={run} controlsBelow /> : <VideoPlayer run={run} template={template} />}
         </div></Suspense>
         : <div className="mx-auto max-w-xl space-y-4 py-8">
           <h2 className="text-xl font-semibold">{run.title}</h2>

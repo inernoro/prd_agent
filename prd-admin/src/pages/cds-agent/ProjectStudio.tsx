@@ -181,9 +181,9 @@ function WorkPicker({ entry, branch, initial, close, insert }: Action & { branch
           <a className="underline" href={entry + '&run=' + encodeURIComponent(id)} target="_blank" rel="noreferrer">打开原任务</a>
         </div>
         {ready && style ? <Suspense fallback={loading}>
-          <div className="qc-scope max-h-[58dvh] overflow-auto rounded-lg border border-token-subtle p-2">
+          <div className={`qc-scope max-h-[58dvh] overflow-auto rounded-lg border border-token-subtle p-2 ${active.kind === 'video' && active.bundleUrl ? 'lg:h-[58dvh]' : ''}`}>
             {active.kind === 'web' ? <WebPreview key={id} run={active} template={style} /> : active.bundleUrl
-              ? <Film key={id} run={active} /> : <VideoPlayer key={id} run={active} template={style} />}
+              ? <Film key={id} run={active} controlsBelow /> : <VideoPlayer key={id} run={active} template={style} />}
           </div>
         </Suspense> : <div className="space-y-3 rounded-lg border border-token-subtle p-4">
           <p className="text-sm">{active.status === 'failed' ? active.failure?.message || '生成没有完成' : ready ? '请在原任务中查看作品' : '作品还在生成，可先用原稿开发'}</p>

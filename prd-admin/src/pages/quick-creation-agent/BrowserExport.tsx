@@ -9,7 +9,7 @@ import { detectBrowserExport, exportFilmInBrowser, type ExportContainer, type Ex
 import { formatClock } from './format';
 import type { QcRun } from './types';
 
-export function BrowserFilmPlayer({ run }: { run: QcRun }) {
+export function BrowserFilmPlayer({ run, controlsBelow = false }: { run: QcRun; controlsBelow?: boolean }) {
   const [html, setHtml] = useState('');
   const [error, setError] = useState<string>();
   const [slow, setSlow] = useState(false);
@@ -33,12 +33,20 @@ export function BrowserFilmPlayer({ run }: { run: QcRun }) {
     return () => { clear(); controller.abort(); };
   }, [attempt, run.id, run.narrationRevision, run.cover?.revision]);
   const portrait = run.aspect === 'portrait';
+  // 项目原作的封面和播放画面始终等大。独立控制区的 84px 与播放器模板的第二行一致。
+  const frame = html && <iframe title={run.status === 'trial-ready' ? '试看' : run.title} sandbox="allow-scripts" allowFullScreen
+    name={controlsBelow ? 'map-film-controls-below' : undefined} srcDoc={html}
+    className={`block w-full shrink-0 rounded-xl border-0 bg-transparent ${controlsBelow
+      ? 'absolute inset-x-0 top-0 h-[calc(100%_+_84px)]'
+      : portrait ? 'aspect-[9/16] max-w-[22rem] lg:max-w-[min(22rem,calc(100cqh*9/16))]'
+        : 'aspect-video lg:max-w-[calc(100cqh*16/9)]'}`} />;
   return (
     <div className="flex min-h-0 flex-col items-center lg:h-full lg:[container-type:size]" data-qc="browser-player" data-aspect={portrait ? 'portrait' : 'landscape'}>
-      {html ? <iframe title={run.status === 'trial-ready' ? '试看' : run.title} sandbox="allow-scripts" allowFullScreen srcDoc={html}
-        className={`block w-full shrink-0 rounded-xl border-0 bg-transparent ${portrait
-          ? 'aspect-[9/16] max-w-[22rem] lg:max-w-[min(22rem,calc(100cqh*9/16))]'
-          : 'aspect-video lg:max-w-[calc(100cqh*16/9)]'}`} />
+      {html ? (controlsBelow
+        ? <div className={`relative mb-[84px] w-full min-w-[min(100%,288px)] shrink-0 ${portrait
+          ? 'aspect-[9/16] max-w-[22rem] lg:max-w-[min(22rem,calc((100cqh_-_84px)*9/16))]'
+          : 'aspect-video lg:max-w-[calc((100cqh_-_84px)*16/9)]'}`}>{frame}</div>
+        : frame)
         : error ? <p role="status" className="flex items-center gap-2 text-sm">{error}<Button size="sm" variant="secondary" onClick={() => setAttempt(n => n + 1)}>重新打开</Button></p>
           : <div role="status" className="flex flex-wrap items-center gap-2 text-sm"><MapSpinner size={14} />
             {slow ? <>预览仍在读取，重新读取不会打断导出。<Button size="sm" variant="secondary" onClick={() => setAttempt(n => n + 1)}>重新读取预览</Button></> : '正在读影片画面和配音'}
