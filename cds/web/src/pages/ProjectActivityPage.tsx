@@ -84,7 +84,8 @@ function ReportReader({ report, close }: { report: Report; close: () => void }) 
         <DialogDescription className="sr-only">当前项目的验收报告正文</DialogDescription>
       </DialogHeader>
       {raw === undefined ? <p className="p-4" role="status">{failed ? '无法读取报告，请刷新项目并核对权限。' : '正在读取报告…'}</p>
-        : <iframe className="min-h-0 w-full flex-1 border-0" sandbox="allow-scripts" title={report.title} referrerPolicy="no-referrer"
+        : <iframe className="min-h-0 w-full flex-1 border-0" title={report.title} referrerPolicy="no-referrer"
+          sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
           srcDoc={report.format === 'html' ? raw : buildMarkdownReportDocument(raw, theme)} />}
     </DialogContent>
   </Dialog>;

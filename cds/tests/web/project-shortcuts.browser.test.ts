@@ -166,3 +166,49 @@ it('激活时密码被拒后原地重试，只有结果未知时才建议登录�
     expect(attempts).toBe(3);
   } finally { await browser.close(); }
 }, 30_000);
+
+it('成员从验收与持续优化打开报告证据时保留阅读器隔离', async () => {
+  const { browser, serve } = await browserFixture(`
+    import { createRoot } from 'react-dom/client';
+    import { MemoryRouter } from 'react-router-dom';
+    import { ProjectActivityPage } from './src/pages/ProjectActivityPage';
+    const area = location.pathname.slice(1);
+    createRoot(document.getElementById('root')).render(
+      <MemoryRouter initialEntries={[location.pathname + '?project=demo']}>
+        <ProjectActivityPage area={area} />
+      </MemoryRouter>
+    );
+  `);
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(6_000);
+    const evidence = 'https://evidence.example.test/shot';
+    await page.context().route(evidence, route => route.fulfill({ contentType: 'text/plain; charset=utf-8', body: '验收截图' }));
+    await page.route('**/*', serve((route, path) => {
+      if (path === '/api/projects') return route.fulfill({ json: { projects: [{ id: 'demo', name: '示例' }] } });
+      if (path.startsWith('/api/projects/demo/activity/')) return route.fulfill({ json: {
+        projectId: 'demo', reports: [{ id: 'r1', title: '示例报告', format: 'html', verdict: 'fail', updatedAt: '2026-12-21' }],
+      } });
+      if (path === '/api/reports/r1/raw') return route.fulfill({ contentType: 'text/html',
+        body: '<a href="' + evidence + '" target="_blank" rel="noopener noreferrer">查看证据</a>' });
+      return route.fulfill({ json: {} });
+    }));
+    for (const area of ['reports', 'improvements']) {
+      await page.goto('https://cds.example.test/' + area);
+      await page.getByRole('button', { name: '查看报告' }).click();
+      const frame = page.locator('iframe[title="示例报告"]');
+      const permissions = (await frame.getAttribute('sandbox'))?.split(' ');
+      expect(permissions).toContain('allow-popups');
+      expect(permissions).not.toContain('allow-same-origin');
+      const [popup] = await Promise.all([
+        page.context().waitForEvent('page', { timeout: 6_000 }),
+        frame.contentFrame().getByRole('link', { name: '查看证据' }).click(),
+      ]);
+      await popup.waitForURL(evidence, { waitUntil: 'domcontentloaded', timeout: 6_000 });
+      expect(popup.url()).toBe(evidence);
+      expect(await popup.locator('body').textContent()).toContain('验收截图');
+      expect(await popup.evaluate(() => window.opener === null)).toBe(true);
+      await popup.close();
+    }
+  } finally { await browser.close(); }
+}, 30_000);
