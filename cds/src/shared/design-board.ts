@@ -60,6 +60,8 @@ export interface DesignBoardFrame {
   code: string;
   title: string;
   file: string;
+  /** 可选：发送者显式规定的阅读与排布顺序（正整数 1, 2, 3...，格式化排布时严格按顺序排列） */
+  order?: number;
   x: number;
   y: number;
   width: number;
@@ -127,6 +129,8 @@ export interface DesignBoardVersionTag {
   author: { id: string; label: string; kind?: 'human' | 'agent' };
   /** 指向修订存储中的精确不可变提交序号，支持 O(1) 无损回读与手动/智能体回滚 */
   commitRevision: number;
+  /** 可选：该版本快照写入的物理修订槽位标识，用于同仓联合项目跨历史槽位精准定位 */
+  storeProjectId?: string;
   boardRevision: number;
   frameCount: number;
   frameCodes: string[];
@@ -180,20 +184,13 @@ export interface DesignBoardEntry {
  * 其余画板默认为个人画板（personal），不污染团队共享《设计》主页与其他成员列表。
  */
 export function effectiveBoardVisibility(
-  board: Pick<
+  _board: Pick<
     DesignBoardEntry,
     'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
 ): DesignBoardVisibility {
-  if (
-    board.visibility === 'team' ||
-    Boolean(board.referencedByDesignId) ||
-    Boolean(board.referencedByDesignIds?.length) ||
-    Boolean(board.promotedDesignKey)
-  ) {
-    return 'team';
-  }
-  return 'personal';
+  // 画板权限默认随 CDS 项目走：拥有该项目（或同仓联合项目）权限的成员与项目凭据均共享可见与编辑，不按个人账号或自建子团队隔离
+  return 'team';
 }
 
 export const MAX_BOARD_TAGS = 16;
@@ -255,86 +252,54 @@ export function isBoardOwnedByActor(
 }
 
 export function isHumanIsolatedPersonalBoard(
-  board: Pick<
+  _board: Pick<
     DesignBoardEntry,
     'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
 ): boolean {
-  return effectiveBoardVisibility(board) === 'personal' && !isAgentAuthoredBoard(board);
-}
-
-// The creating agent can continue a member-assigned draft even when a later
-// request has no owner binding. Reassignment replaces the original author.
-// This never confers ownership or applies to a different bound member.
-function isContinuingBoardAgent(
-  board: Pick<DesignBoardEntry, 'author' | 'ownerId'>,
-  actor: { id?: string; kind?: 'human' | 'agent'; ownerUserId?: string },
-): boolean {
-  return actor.kind === 'agent' && board.author.kind === 'agent' &&
-    Boolean(actor.id?.trim()) && board.author.id === actor.id?.trim() &&
-    (!actor.ownerUserId || !board.ownerId || board.ownerId === actor.ownerUserId.trim());
-}
-
-export function isBoardVisibleInActorList(
-  board: Pick<
-    DesignBoardEntry,
-    'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
-  >,
-  actor: { id?: string; ownerUserId?: string; kind?: 'human' | 'agent'; steward?: boolean },
-): boolean {
-  if (effectiveBoardVisibility(board) === 'team') return true;
-  if (isBoardOwnedByActor(board, actor.id, actor.ownerUserId)) return true;
-  if (isContinuingBoardAgent(board, actor)) return true;
-  // 严格个人空间隔离：已绑定具体成员账号（如 admin 与 inernoro）的个人画板绝不因 steward 身份互相泄漏；仅无归属人的历史孤儿智能体草稿对 steward 可见以供认领
-  if (Boolean(actor.steward) && isAgentAuthoredBoard(board)) return true;
   return false;
 }
 
-export function canActorManageBoardOwnership(
-  board: Pick<
+export function isBoardVisibleInActorList(
+  _board: Pick<
     DesignBoardEntry,
     'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
   actor: { id?: string; ownerUserId?: string; kind?: 'human' | 'agent'; steward?: boolean; permissions?: readonly string[] },
 ): boolean {
-  if (!actor?.permissions?.includes('read')) return false;
-  if (isBoardOwnedByActor(board, actor.id, actor.ownerUserId)) return true;
-  // 他人的个人画板严格受归属人保护（admin 与 inernoro 即使同为 steward 亦严格隔离，不可直接篡改或强制公开他人个人草稿，仅可通过直达链接复制个人副本）
-  if (isHumanIsolatedPersonalBoard(board)) return false;
-  return Boolean(actor.steward) || isAgentAuthoredBoard(board);
+  if (!actor) return false;
+  if (actor.permissions && !actor.permissions.includes('read')) return false;
+  return Boolean(actor.id?.trim() || actor.ownerUserId?.trim() || actor.steward || actor.permissions?.includes('read'));
+}
+
+export function canActorManageBoardOwnership(
+  _board: Pick<
+    DesignBoardEntry,
+    'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
+  >,
+  actor: { id?: string; ownerUserId?: string; kind?: 'human' | 'agent'; steward?: boolean; permissions?: readonly string[] },
+): boolean {
+  return Boolean(actor?.permissions?.includes('read'));
 }
 
 export function canActorMutateBoard(
-  board: Pick<
+  _board: Pick<
     DesignBoardEntry,
     'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
   actor: { id?: string; ownerUserId?: string; kind?: 'human' | 'agent'; steward?: boolean; permissions?: readonly string[] },
 ): boolean {
-  if (!actor?.permissions?.includes('read')) return false;
-  if (isBoardOwnedByActor(board, actor.id, actor.ownerUserId)) return true;
-  if (isContinuingBoardAgent(board, actor)) return true;
-  if (isHumanIsolatedPersonalBoard(board)) return false;
-  return (
-    effectiveBoardVisibility(board) === 'team' ||
-    Boolean(actor.steward) ||
-    isAgentAuthoredBoard(board)
-  );
+  return Boolean(actor?.permissions?.includes('read'));
 }
 
 export function canActorShareBoard(
-  board: Pick<
+  _board: Pick<
     DesignBoardEntry,
     'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
   actor: { id?: string; ownerUserId?: string; kind?: 'human' | 'agent'; steward?: boolean; permissions?: readonly string[] },
 ): boolean {
-  if (!canActorMutateBoard(board, actor)) return false;
-  return (
-    Boolean(actor.steward) ||
-    isBoardOwnedByActor(board, actor.id, actor.ownerUserId) ||
-    Boolean(actor.permissions?.includes('write'))
-  );
+  return Boolean(actor?.permissions?.includes('read'));
 }
 
 export interface DesignBoardListResponse {
@@ -3307,18 +3272,114 @@ function estimateCounterScaledChromeClearance(frame: Pick<DesignBoardFrame, 'wid
   return headerAndTopGap + footerReserve;
 }
 
+/**
+ * 按发送者显式声明的 `order` 或自然编号前缀（如 `01-list`、`02-detail`）稳定顺序排列画框；
+ * 未声明序号时严格保留发送者提交的原始顺序，绝不因最短列瀑布流打乱前后次序。
+ */
+export function orderBoardFramesSequentially<T extends Pick<DesignBoardFrame, 'code' | 'order'>>(
+  frames: readonly T[],
+): T[] {
+  if (frames.length <= 1) return [...frames];
+  const hasExplicitOrder = frames.some(
+    f => typeof f.order === 'number' && Number.isFinite(f.order),
+  );
+  if (hasExplicitOrder) {
+    return frames
+      .map((frame, index) => ({ frame, index }))
+      .sort((a, b) => {
+        const oa =
+          typeof a.frame.order === 'number' && Number.isFinite(a.frame.order)
+            ? a.frame.order
+            : Number.MAX_SAFE_INTEGER;
+        const ob =
+          typeof b.frame.order === 'number' && Number.isFinite(b.frame.order)
+            ? b.frame.order
+            : Number.MAX_SAFE_INTEGER;
+        return oa - ob || a.index - b.index;
+      })
+      .map(item => item.frame);
+  }
+  const parsedCodes = frames.map((frame, index) => {
+    const match = /^\s*(\d{1,4})([a-z])?(?:[-_.\s/:·]|$)/i.exec(frame.code ?? '');
+    return {
+      frame,
+      index,
+      num: match ? Number(match[1]) : NaN,
+      sub: match?.[2]?.toLowerCase() ?? '',
+    };
+  });
+  if (parsedCodes.every(item => Number.isFinite(item.num))) {
+    return parsedCodes
+      .sort((a, b) => a.num - b.num || a.sub.localeCompare(b.sub) || a.index - b.index)
+      .map(item => item.frame);
+  }
+  return [...frames];
+}
+
+function layoutOrthogonalGrid(
+  orderedFrames: readonly DesignBoardFrame[],
+  cols: number,
+  gapX: number,
+  baseGapY: number,
+  headroomForFrame: (frame: DesignBoardFrame) => number,
+): { arranged: DesignBoardFrame[]; spanWidth: number; spanHeight: number } {
+  const safeCols = Math.max(1, Math.min(orderedFrames.length, cols));
+  const rows = Math.ceil(orderedFrames.length / safeCols);
+  const colWidths = new Array<number>(safeCols).fill(0);
+  const rowHeights = new Array<number>(rows).fill(0);
+  const rowChromes = new Array<number>(rows).fill(152);
+  const rowHeadrooms = new Array<number>(rows).fill(0);
+  orderedFrames.forEach((frame, index) => {
+    const col = index % safeCols;
+    const row = Math.floor(index / safeCols);
+    colWidths[col] = Math.max(colWidths[col], frame.width);
+    rowHeights[row] = Math.max(rowHeights[row], frame.height);
+    rowChromes[row] = Math.max(rowChromes[row], estimateCounterScaledChromeClearance(frame));
+    rowHeadrooms[row] = Math.max(rowHeadrooms[row], headroomForFrame(frame));
+  });
+  const colOffsets = new Array<number>(safeCols).fill(40);
+  for (let c = 1; c < safeCols; c += 1) {
+    colOffsets[c] = colOffsets[c - 1] + colWidths[c - 1] + gapX;
+  }
+  const row0Top = rowHeadrooms[0] > 0 ? Math.max(256, rowHeadrooms[0] + 20) : 56;
+  const rowOffsets = new Array<number>(rows).fill(row0Top);
+  for (let r = 1; r < rows; r += 1) {
+    rowOffsets[r] =
+      rowOffsets[r - 1] + rowHeights[r - 1] + rowChromes[r - 1] + baseGapY + rowHeadrooms[r];
+  }
+  const arranged = orderedFrames.map((frame, index) => {
+    const col = index % safeCols;
+    const row = Math.floor(index / safeCols);
+    return {
+      ...frame,
+      x: colOffsets[col],
+      y: rowOffsets[row],
+    };
+  });
+  const lastCol = safeCols - 1;
+  const lastRow = rows - 1;
+  const spanWidth = Math.max(1, colOffsets[lastCol] + colWidths[lastCol] - colOffsets[0]);
+  const spanHeight = Math.max(
+    1,
+    rowOffsets[lastRow] + rowHeights[lastRow] + rowChromes[lastRow] - (rowOffsets[0] - rowHeadrooms[0]),
+  );
+  return { arranged, spanWidth, spanHeight };
+}
+
 export function arrangeBoardFrames(
   frames: DesignBoardFrame[],
   mode: DesignBoardLayoutMode,
   hasLinkedNotes = false,
   notes?: readonly DesignBoardNote[],
+  viewportAspect = 16 / 9,
 ): DesignBoardFrame[] {
-  const hasWideDesktop = frames.some(f => f.width >= 800);
+  const orderedFrames = orderBoardFramesSequentially(frames);
+  const hasWideDesktop = orderedFrames.some(f => f.width >= 800);
   const gapX = hasWideDesktop ? 56 : 32;
   const noteReserveByFrameId = new Map<string, number>();
   let anyActualLinkedNote = false;
   if (notes?.length) {
-    const frameById = new Map(frames.map(f => [f.id, f]));
+    const frameById = new Map(orderedFrames.map(f => [f.id, f]));
     for (const note of notes) {
       if (!note.linkedFrameId) continue;
       const target = frameById.get(note.linkedFrameId);
@@ -3335,127 +3396,57 @@ export function arrangeBoardFrames(
   const fallbackNotePad = hasLinkedNotes && !anyActualLinkedNote ? 236 : 0;
   const headroomForFrame = (frame: DesignBoardFrame): number =>
     noteReserveByFrameId.get(frame.id) ?? fallbackNotePad;
-  const maxHeadroom = frames.reduce((acc, f) => Math.max(acc, headroomForFrame(f)), 0);
+  const maxHeadroom = orderedFrames.reduce((acc, f) => Math.max(acc, headroomForFrame(f)), 0);
   const topY = maxHeadroom > 0 ? Math.max(256, maxHeadroom + 20) : 56;
   const baseGapY = 36;
   if (mode === 'row') {
     let cursorX = 40;
-    return frames.map(frame => {
+    return orderedFrames.map(frame => {
       const next = { ...frame, x: cursorX, y: topY };
       cursorX += frame.width + gapX;
       return next;
     });
   }
   if (mode === 'grid') {
-    const cols = computeOptimalGridColumns(frames);
-    const rows = Math.ceil(frames.length / cols);
-    const colWidths = new Array<number>(cols).fill(0);
-    const rowHeights = new Array<number>(rows).fill(0);
-    const rowChromes = new Array<number>(rows).fill(152);
-    const rowHeadrooms = new Array<number>(rows).fill(0);
-    frames.forEach((frame, index) => {
-      const col = index % cols;
-      const row = Math.floor(index / cols);
-      colWidths[col] = Math.max(colWidths[col], frame.width);
-      rowHeights[row] = Math.max(rowHeights[row], frame.height);
-      rowChromes[row] = Math.max(rowChromes[row], estimateCounterScaledChromeClearance(frame));
-      rowHeadrooms[row] = Math.max(rowHeadrooms[row], headroomForFrame(frame));
-    });
-    const colOffsets = new Array<number>(cols).fill(40);
-    for (let c = 1; c < cols; c += 1) {
-      colOffsets[c] = colOffsets[c - 1] + colWidths[c - 1] + gapX;
-    }
-    const row0Top = rowHeadrooms[0] > 0 ? Math.max(256, rowHeadrooms[0] + 20) : 56;
-    const rowOffsets = new Array<number>(rows).fill(row0Top);
-    for (let r = 1; r < rows; r += 1) {
-      rowOffsets[r] =
-        rowOffsets[r - 1] + rowHeights[r - 1] + rowChromes[r - 1] + baseGapY + rowHeadrooms[r];
-    }
-    return frames.map((frame, index) => {
-      const col = index % cols;
-      const row = Math.floor(index / cols);
-      return {
-        ...frame,
-        x: colOffsets[col],
-        y: rowOffsets[row],
-      };
-    });
+    const cols = computeOptimalGridColumns(orderedFrames);
+    return layoutOrthogonalGrid(orderedFrames, cols, gapX, baseGapY, headroomForFrame).arranged;
   }
-  // 自由错落灵感墙（Masonry / Staggered Pinboard）：多列错位瀑布流 + 有机水平呼吸偏移，
-  // 彻底区别于「双排矩阵（严格齐行齐列）」与「一行并排（单行横向长卷）」，且同时计入反向缩放标题净空与关联便签真实高度，保证全缩放范围零重叠。
-  if (frames.length <= 1) {
-    return frames.map(frame => ({ ...frame, x: 40, y: topY }));
+  // 适屏铺满（Viewport-Filling Orthogonal Sequential Grid）：
+  // 严格横平竖直 + 从左到右、从上到下顺序排列（零错位、零抖动、绝不乱序），
+  // 按当前屏幕可视宽高比（桌面 16:9 宽屏或竖屏 9:16 窗口）动态求解最铺满可视面积的列数矩阵。
+  if (orderedFrames.length <= 1) {
+    return orderedFrames.map(frame => ({ ...frame, x: 40, y: topY }));
   }
-  const gridCols = computeOptimalGridColumns(frames);
-  let freeCols: number;
-  if (frames.length <= 3) {
-    freeCols = 2;
-  } else {
-    const cap = hasWideDesktop ? 4 : 5;
-    const baseCols = Math.min(
-      cap,
-      Math.max(3, Math.ceil(Math.sqrt(frames.length * (hasWideDesktop ? 1.15 : 1.35)))),
+  const targetAspect =
+    Number.isFinite(viewportAspect) && viewportAspect > 0.2
+      ? Math.min(4.5, Math.max(0.35, viewportAspect))
+      : 16 / 9;
+  if (orderedFrames.length === 2) {
+    const cols2 = targetAspect < 0.85 ? 1 : 2;
+    return layoutOrthogonalGrid(orderedFrames, cols2, gapX, baseGapY, headroomForFrame).arranged;
+  }
+  const gridCols = computeOptimalGridColumns(orderedFrames);
+  const sumFrameArea = orderedFrames.reduce((acc, f) => acc + f.width * f.height, 0);
+  const candidates: Array<{
+    cols: number;
+    score: number;
+    arranged: DesignBoardFrame[];
+  }> = [];
+  for (let cols = 1; cols < orderedFrames.length; cols += 1) {
+    const candidate = layoutOrthogonalGrid(orderedFrames, cols, gapX, baseGapY, headroomForFrame);
+    const fitScale = Math.min(
+      targetAspect / Math.max(1, candidate.spanWidth),
+      1 / Math.max(1, candidate.spanHeight),
     );
-    freeCols =
-      baseCols === gridCols && frames.length >= gridCols + 2
-        ? Math.min(cap, gridCols + 1)
-        : baseCols;
+    const rows = Math.ceil(orderedFrames.length / cols);
+    const cellFullness = orderedFrames.length / (cols * rows);
+    const renderedArea = sumFrameArea * fitScale * fitScale * (0.86 + 0.14 * cellFullness);
+    candidates.push({ cols, score: renderedArea, arranged: candidate.arranged });
   }
-  const minFrameH = Math.max(300, Math.min(...frames.map(f => f.height)));
-  const staggerRatios = [0, 0.44, 0.19, 0.62, 0.31];
-  const jitterXPattern = [0, 32, -20, 36, -14, 24];
-  const extraYPattern = [0, 42, 16, 56, 28];
-  const initialColTop = (col: number, firstFrame: DesignBoardFrame): number => {
-    const head = headroomForFrame(firstFrame);
-    const colBaseTop = head > 0 ? Math.max(256, head + 20) : 56;
-    return colBaseTop + Math.round(minFrameH * staggerRatios[col % staggerRatios.length]);
-  };
-
-  // 第一遍先按最短列瀑布流决定每张画框落入哪一列，计入缩放标题净空与各画框关联便签真实高度，精确计算列宽与零碰撞坐标
-  const simCursorY = new Array<number>(freeCols).fill(56);
-  const assignedCol = new Array<number>(frames.length).fill(0);
-  const assignedY = new Array<number>(frames.length).fill(topY);
-  const colMaxWidths = new Array<number>(freeCols).fill(0);
-  frames.forEach((frame, index) => {
-    let targetCol = 0;
-    let y: number;
-    if (index < freeCols) {
-      targetCol = index;
-      y = initialColTop(targetCol, frame);
-    } else {
-      for (let c = 1; c < freeCols; c += 1) {
-        if (simCursorY[c] < simCursorY[targetCol]) {
-          targetCol = c;
-        }
-      }
-      y = simCursorY[targetCol] + headroomForFrame(frame);
-    }
-    assignedCol[index] = targetCol;
-    assignedY[index] = y;
-    colMaxWidths[targetCol] = Math.max(colMaxWidths[targetCol], frame.width);
-    simCursorY[targetCol] =
-      y +
-      frame.height +
-      estimateCounterScaledChromeClearance(frame) +
-      baseGapY +
-      extraYPattern[index % extraYPattern.length];
-  });
-
-  const colBaseX = new Array<number>(freeCols).fill(64);
-  for (let c = 1; c < freeCols; c += 1) {
-    colBaseX[c] = colBaseX[c - 1] + colMaxWidths[c - 1] + gapX + 84;
-  }
-
-  return frames.map((frame, index) => {
-    const col = assignedCol[index];
-    const jitterX = col === 0 && index === 0 ? 0 : jitterXPattern[index % jitterXPattern.length];
-    const x = Math.max(40, colBaseX[col] + jitterX);
-    return {
-      ...frame,
-      x,
-      y: assignedY[index],
-    };
-  });
+  candidates.sort((a, b) => b.score - a.score);
+  // 在宽屏/竖屏下若最高分列数与默认双排（grid）列数重合，选取铺满度最高的相异列数，确保三个排布预设按钮各具明确区分度
+  const chosen = candidates.find(item => item.cols !== gridCols) ?? candidates[0]!;
+  return chosen.arranged;
 }
 
 /**

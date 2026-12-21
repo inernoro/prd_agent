@@ -18,6 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { SkillProxy, SkillProxyError, isSafeSkillKey, readCappedBody } from '../services/skill-proxy.js';
+import { SKILL_ORIGIN_GUIDANCE } from '../services/cdscli-version.js';
 import { buildAgentSetupGuide, buildAgentTaskGuide } from '../services/agent-setup-guide.js';
 import { buildCdsSkillManifest, copyCdsSkillSource, CDS_SKILL_UPDATE_PROTOCOL } from '../services/cds-skill-manifest.js';
 import { AGENT_SETUP_VERSION, CDS_SKILL_KEYS, getAgentSetupDesignAccess, getAgentSetupMinCliVersion, parseAgentSetupSelection } from '../shared/agent-setup.js';
@@ -602,11 +603,11 @@ export function createBootstrapRouter(deps: BootstrapRouterDeps): Router {
         cliVersion,
         ...(!outdated && info?.skillUpdate ? { skillUpdate: info.skillUpdate } : {}),
         ...(!outdated && info?.hasPreflight && info.skillUpdate?.policy === 'reuse-existing'
-          && !below('0.27.28') && selection.target.kind === 'system'
+          && !below('0.27.29') && selection.target.kind === 'system'
           ? { skillPreflight: {
               kind: 'cds.bound-project.v1', entry: 'skills/cds/scripts/skill-fresh.mjs',
               args: ['--bound-project'], skillsRoot: '.cds/managed-skills/skills',
-              guidance: '只使用原项目已有的 CDS_HOST 和 CDS_PROJECT_ID。匿名下载同站归档，拒绝跳转并校验 skillUpdate.sha256。仅取 entry 和 skillUpdate.installer 两个常规文件并保留相对目录。在原工作区用 Node 运行版本检查，按返回的 skillDir 使用托管包。',
+              guidance: SKILL_ORIGIN_GUIDANCE + '沿用当前项目 ID。匿名下载同站归档，拒绝跳转并校验 skillUpdate.sha256。仅取 entry 和 skillUpdate.installer 两个常规文件并保留相对目录。在原工作区用 Node 运行版本检查，按返回的 skillDir 使用托管包。',
             } } : {}),
         ...(!outdated && info?.skillUpdate?.policy === 'reuse-existing' && selection.target.kind === 'existing'
           && !below('0.27.26')

@@ -1,25 +1,21 @@
-import { ArrowUpLeft, Check, Edit3, Folder, FolderPlus, Grid2X2, Hash, Layers, Link2, List, Lock, Maximize, MessageSquare, MoreHorizontal, Plus, Search, Trash2, Users, X } from 'lucide-react';
+import { Activity, AlertCircle, ArrowUpLeft, Bell, Check, Clock, Edit3, Folder, FolderPlus, Grid2X2, Hash, Layers, LayoutGrid, Link2, List, Maximize, MessageSquare, MoreHorizontal, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
 import { MotionLink as Link } from '@/components/layout/RouteMotion';
 import { cardSnapshot } from '@/components/layout/CardVisit';
 import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
 import { cdsHoleImage } from '../../../../src/shared/cds-hole';
-import type { DesignComment, DesignEntry, DesignModuleRef, DesignTeamGroup, DesignTheme, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../../src/shared/design-workspace';
+import type { DesignComment, DesignEntry, DesignModuleRef, DesignTheme, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../../src/shared/design-workspace';
 import { charterOf, FrameworkBadge, FrameworkPreview, FrameworkStatus, frameworkTabs, frameworkUses } from './DesignFrameworkCards';
 import { FolderCover } from './FolderCover';
 import { DesignFrameworkHub } from './DesignPanels';
 import { DesignRequirementList } from './DesignRequirements';
 import { designWayLibraryPath } from './DesignQuestionView';
 import { controlShort } from './DesignControl';
-import { adoptedFrameworkVersion } from '../../../../src/shared/design-workspace';
-import { designArtifact, designDate, designPublisherLabel, designStatus, failedBaseline, isNewDesignRequirement, latestDesign, legacyRequirementGroup, newDesignLabel, openReviews, scopeKey, statusNames, type DesignCommand } from './design-ui';
+import { adoptedFrameworkVersion, latestDesignRecordAt } from '../../../../src/shared/design-workspace';
+import { designArtifact, designDate, designFeedbackAwaitsViewer, designPublisherLabel, designStatus, failedBaseline, isNewDesignRequirement, latestDesign, legacyRequirementGroup, newDesignLabel, openReviews, scopeKey, statusNames, type DesignCommand } from './design-ui';
 import {
-  canActorManageBoardOwnership,
   canActorMutateBoard,
-  effectiveBoardVisibility,
   extractBoardFramePreviewMeta,
-  isAgentAuthoredBoard,
-  isBoardOwnedByActor,
   MAX_BOARD_TAGS,
   normalizeBoardTagToken,
   sourceBoardIdOfVersion,
@@ -39,7 +35,7 @@ export type LibraryKindFilter = 'all' | 'design' | 'board';
 
 type LibraryQuery = {
   search: string; group: string; status: string; tag: string; framework: string; system: string; module: string;
-  view?: string; team?: string;
+  view?: string; team?: string; focus?: string;
 };
 
 export interface BoardMetaPatch {
@@ -159,6 +155,232 @@ function entryWasMovedToRoot(entry: DesignEntry, aliases: Record<string, string 
   const orig = (entry.groupOverride ?? latestDesign(entry).group)?.trim();
   if (orig && Object.hasOwn(aliases, orig) && aliases[orig] === null) return true;
   return false;
+}
+
+function parseTimestampMs(value?: string): number {
+  if (!value) return 0;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function compareTimestampsDesc(a?: string, b?: string): number {
+  const diff = parseTimestampMs(b) - parseTimestampMs(a);
+  if (diff !== 0) return diff;
+  return (b ?? '').localeCompare(a ?? '');
+}
+
+export function designEntryUpdatedAt(entry: DesignEntry): string {
+  let latest = latestDesign(entry).createdAt;
+  let latestMs = parseTimestampMs(latest);
+  const consider = (candidate?: string) => {
+    if (!candidate) return;
+    const ms = parseTimestampMs(candidate);
+    if (ms > latestMs || (ms === latestMs && candidate > latest)) {
+      latest = candidate;
+      latestMs = ms;
+    }
+  };
+  for (const v of entry.versions) consider(v.createdAt);
+  consider(latestDesignRecordAt(entry));
+  consider(entry.librarySummary?.latestFeedbackAt);
+  for (const run of entry.runs) {
+    consider(run.createdAt);
+    consider(run.signed?.at);
+  }
+  for (const freeze of entry.freezes ?? []) consider(freeze.at);
+  consider(entry.control?.lastActiveAt);
+  consider(entry.control?.control?.accepted?.at);
+  consider(entry.control?.control?.givenAt);
+  return latest;
+}
+
+const shanghaiDayFmt = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+const shanghaiTimeFmt = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+const shanghaiFullFmt = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+function designUpdatedTimeLabel(value?: string): string {
+  const ms = parseTimestampMs(value);
+  if (!ms || !value) return '时间未记录';
+  const date = new Date(ms);
+  if (shanghaiDayFmt.format(date) === shanghaiDayFmt.format(new Date())) {
+    return `今天 ${shanghaiTimeFmt.format(date)}`;
+  }
+  return designDate(value);
+}
+
+function designUpdatedFullTitle(value?: string, extraDetail?: string): string | undefined {
+  const ms = parseTimestampMs(value);
+  if (!ms) return extraDetail;
+  const base = `最近更新：${shanghaiFullFmt.format(new Date(ms))}`;
+  return extraDetail ? `${base} · ${extraDetail}` : base;
+}
+
+const shanghaiIsoDateFmt = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+function shanghaiCalendarDayMs(ms: number): number {
+  const parts = shanghaiIsoDateFmt.format(new Date(ms)).split('-');
+  const y = Number(parts[0]);
+  const m = Number(parts[1]);
+  const d = Number(parts[2]);
+  return Date.UTC(y, (m || 1) - 1, d || 1);
+}
+
+export function isTimestampTodayInShanghai(value?: string, nowMs = Date.now()): boolean {
+  const ms = parseTimestampMs(value);
+  if (!ms) return false;
+  return shanghaiDayFmt.format(new Date(ms)) === shanghaiDayFmt.format(new Date(nowMs));
+}
+
+export function toChronologicalTimeBucket(
+  value?: string,
+  nowMs = Date.now(),
+): { key: string; label: string; isToday: boolean } {
+  const ms = parseTimestampMs(value);
+  if (!ms) return { key: 'unknown', label: '时间未记录', isToday: false };
+  const todayDayMs = shanghaiCalendarDayMs(nowMs);
+  const itemDayMs = shanghaiCalendarDayMs(ms);
+  const dayDiff = Math.round((todayDayMs - itemDayMs) / 86_400_000);
+  if (dayDiff <= 0) return { key: 'today', label: '今天', isToday: true };
+  if (dayDiff < 7) return { key: '7d', label: '近 7 天', isToday: false };
+  if (dayDiff < 30) return { key: '30d', label: '近 30 天', isToday: false };
+  const [itemY, itemM] = shanghaiIsoDateFmt.format(new Date(ms)).split('-');
+  const [nowY] = shanghaiIsoDateFmt.format(new Date(nowMs)).split('-');
+  if (itemY === nowY) {
+    return { key: `m-${itemY}-${itemM}`, label: `${Number(itemM)} 月`, isToday: false };
+  }
+  return { key: `m-${itemY}-${itemM}`, label: `${itemY} 年 ${Number(itemM)} 月`, isToday: false };
+}
+
+type WhoNeedsMeCue = {
+  short: string;
+  detail: string;
+};
+
+type StatusChangeSummary = {
+  /** 仅在补充静态状态之外的关键变更时展示（例如 升至 V5 / 新增讨论 / 定稿 V3 / 定版 V2 / 已转需求） */
+  badge?: string;
+  detail: string;
+  hasTransition: boolean;
+  isUnread: boolean;
+};
+
+function summarizeDesignStatusChange(entry: DesignEntry, viewer: DesignViewerState): StatusChangeSummary {
+  const version = latestDesign(entry);
+  const unread = newDesignLabel(entry, viewer);
+  const held = controlShort(entry.control);
+  const status = designStatus(entry);
+  const failed = failedBaseline(entry);
+  const latestRec = latestDesignRecordAt(entry);
+  const publisher = designPublisherLabel(version.publisher.label);
+
+  if (held?.state === 'stalled') {
+    return { detail: `${held.text} · ${held.title}`, hasTransition: true, isUnread: Boolean(unread) };
+  }
+  if (held?.state === 'waiting') {
+    return { detail: `${held.text} · ${held.title}`, hasTransition: true, isUnread: Boolean(unread) };
+  }
+  if (held?.state === 'working') {
+    return { badge: '实施中', detail: `${held.text} · ${held.title}`, hasTransition: true, isUnread: Boolean(unread) };
+  }
+  if (status === 'review') {
+    return {
+      badge: unread ? `新 V${version.version}` : undefined,
+      detail: `${publisher}提请评审 V${version.version}`,
+      hasTransition: true,
+      isUnread: Boolean(unread),
+    };
+  }
+  if (status === 'failed' && failed !== undefined) {
+    return { detail: `实施基线 V${failed} 验收未通过`, hasTransition: true, isUnread: Boolean(unread) };
+  }
+  if (unread) {
+    return {
+      badge: version.version > 1 ? `升至 V${version.version}` : '新发初稿',
+      detail: `${publisher}发布了 V${version.version}`,
+      hasTransition: true,
+      isUnread: true,
+    };
+  }
+  const latestRecMs = Math.max(
+    parseTimestampMs(latestRec),
+    parseTimestampMs(entry.librarySummary?.latestFeedbackAt),
+  );
+  if (latestRecMs > parseTimestampMs(version.createdAt)) {
+    return {
+      badge: '新讨论',
+      detail: '发布后新增了评审或反馈跟进记录',
+      hasTransition: true,
+      isUnread: false,
+    };
+  }
+  if (status === 'passed') {
+    return { detail: `V${version.version} 已签收通过`, hasTransition: true, isUnread: false };
+  }
+  if (entry.frozen !== undefined) {
+    return {
+      badge: `基线 V${entry.frozen}`,
+      detail: `已锁定实施基线 V${entry.frozen}`,
+      hasTransition: true,
+      isUnread: false,
+    };
+  }
+  return { detail: `当前状态：${statusNames[status]}`, hasTransition: false, isUnread: false };
+}
+
+function summarizeBoardStatusChange(board: DesignBoardEntry, nowMs = Date.now()): StatusChangeSummary {
+  const latestVer = board.versions?.at(-1);
+  if (board.promotedDesignKey) {
+    return {
+      badge: '已转需求',
+      detail: `已从画板升级为正式需求 ${board.promotedDesignKey}`,
+      hasTransition: true,
+      isUnread: false,
+    };
+  }
+  if (board.referencedByDesignId) {
+    return {
+      detail: `已被正式设计稿 ${board.referencedByDesignId} 引用`,
+      hasTransition: true,
+      isUnread: false,
+    };
+  }
+  if (latestVer) {
+    return {
+      badge: `定版 V${latestVer.version}`,
+      detail: `已标记画板版本 V${latestVer.version}（${latestVer.label}）`,
+      hasTransition: true,
+      isUnread: isTimestampTodayInShanghai(latestVer.createdAt, nowMs),
+    };
+  }
+  const updatedToday = isTimestampTodayInShanghai(board.updatedAt, nowMs);
+  return {
+    detail: updatedToday ? `${board.ownerLabel ?? board.author.label}今天更新了画板` : `自由画板 · ${board.frames.length} 屏`,
+    hasTransition: updatedToday,
+    isUnread: updatedToday,
+  };
 }
 
 const pageTheme = (): DesignTheme =>
@@ -572,8 +794,10 @@ type CardProps = {
   entry: DesignEntry; workspace: DesignWorkspace; viewer: DesignViewerState; theme: DesignTheme; href: string;
   onLarge: (entry: DesignEntry, version: DesignVersion) => void;
   task?: CardTask;
+  whoNeedsMe?: WhoNeedsMeCue;
   showKindBadge?: boolean;
   folderName?: string;
+  onOpenFolder?: () => void;
   activeTag?: string;
   onSelectTag?: (tag: string) => void;
   canOrganize?: boolean;
@@ -592,8 +816,10 @@ function DesignCard({
   href,
   onLarge,
   task,
+  whoNeedsMe,
   showKindBadge,
   folderName,
+  onOpenFolder,
   activeTag,
   onSelectTag,
   canOrganize,
@@ -603,12 +829,14 @@ function DesignCard({
   onDragEndItem,
 }: CardProps) {
   const version = latestDesign(entry);
+  const updatedAt = designEntryUpdatedAt(entry);
   const status = designStatus(entry);
   const failed = failedBaseline(entry);
   const action = task ?? (failed === undefined ? undefined : { label: `V${failed} 未通过`, href: href + '&tab=accept&version=' + failed });
   const target = action && 'href' in action ? action.href : href;
   const unread = newDesignLabel(entry, viewer);
   const held = controlShort(entry.control);
+  const changeSummary = summarizeDesignStatusChange(entry, viewer);
   const framework = workspace.frameworks.find(row => row.id === version.framework);
   const refBoardId = sourceBoardIdOfVersion(version.note, version.tags);
   const visibleTags = (() => {
@@ -642,70 +870,143 @@ function DesignCard({
         : <Link className="dw-card-cover" to={target}
           aria-label={'打开稿件 ' + version.title} aria-description={action?.label} />}
       {unread && <span className="dw-card-new">{unread}</span>}
+      {whoNeedsMe && whoNeedsMe.short !== '待你处理' && (
+        <span className="db-thumb-mention-pill" data-testid={`mention-pill-${entry.id}`} title={whoNeedsMe.detail}>
+          <Bell size={10} />
+          {whoNeedsMe.short}
+        </span>
+      )}
       {!entry.readOnlyDemo && <button className="ep-button dw-card-screen" type="button" aria-label={'大屏查看 ' + version.title}
         onClick={() => onLarge(entry, version)}><Maximize />大屏</button>}
     </div>
     <footer>
       <div className="dw-card-heading">
         <Link className="dw-card-title" to={target} title={version.title}>{version.title}</Link>
-        {allowDrag && (
-          <details className="db-card-menu" data-testid={`design-organize-menu-${entry.id}`}>
-            <summary className="db-card-menu-btn" aria-label={`整理稿件 ${version.title}`} title="移动到文件夹或外层目录">
-              <MoreHorizontal size={15} />
-            </summary>
-            <div className="db-card-menu-pop">
-              <div className="db-card-menu-group-label">移动到目录</div>
-              <button
-                type="button"
-                className="db-card-menu-item"
-                data-testid={`design-move-root-${entry.id}`}
-                onClick={event => {
-                  const det = event.currentTarget.closest('details');
-                  if (det) det.open = false;
-                  onMoveDesignFolder?.(entry.id, null, null);
-                }}
+        {(held || allowDrag) && (
+          <span className="db-card-heading-end">
+            {held && (
+              <span
+                className="db-ctl-icon-cue dw-card-ctl"
+                data-testid={`design-ctl-cue-${entry.id}`}
+                data-state={held.state}
+                data-mine={held.mine || undefined}
+                title={`${held.text} · ${held.title}`}
+                aria-label={held.text}
               >
-                <ArrowUpLeft size={13} />
-                外层根目录（未分组）
-              </button>
-              {folderOptions.map(opt => (
-                <button
-                  type="button"
-                  key={opt.key}
-                  className="db-card-menu-item"
-                  onClick={event => {
-                    const det = event.currentTarget.closest('details');
-                    if (det) det.open = false;
-                    onMoveDesignFolder?.(entry.id, opt.scope ? null : opt.name, opt.scope ?? null);
-                  }}
-                >
-                  <Folder size={13} />
-                  {opt.name}
-                </button>
-              ))}
-            </div>
-          </details>
+                {held.state === 'stalled' ? (
+                  <AlertCircle size={12} />
+                ) : held.state === 'working' ? (
+                  <Activity size={12} />
+                ) : (
+                  <Clock size={12} />
+                )}
+                <span className="db-list-only-text">{held.text}</span>
+              </span>
+            )}
+            {allowDrag && (
+              <details className="db-card-menu" data-testid={`design-organize-menu-${entry.id}`}>
+                <summary className="db-card-menu-btn" aria-label={`整理稿件 ${version.title}`} title="移动到文件夹或外层目录">
+                  <MoreHorizontal size={15} />
+                </summary>
+                <div className="db-card-menu-pop">
+                  <div className="db-card-menu-group-label">移动到目录</div>
+                  <button
+                    type="button"
+                    className="db-card-menu-item"
+                    data-testid={`design-move-root-${entry.id}`}
+                    onClick={event => {
+                      const det = event.currentTarget.closest('details');
+                      if (det) det.open = false;
+                      onMoveDesignFolder?.(entry.id, null, null);
+                    }}
+                  >
+                    <ArrowUpLeft size={13} />
+                    外层根目录（未分组）
+                  </button>
+                  {folderOptions.map(opt => (
+                    <button
+                      type="button"
+                      key={opt.key}
+                      className="db-card-menu-item"
+                      onClick={event => {
+                        const det = event.currentTarget.closest('details');
+                        if (det) det.open = false;
+                        onMoveDesignFolder?.(entry.id, opt.scope ? null : opt.name, opt.scope ?? null);
+                      }}
+                    >
+                      <Folder size={13} />
+                      {opt.name}
+                    </button>
+                  ))}
+                </div>
+              </details>
+            )}
+          </span>
         )}
       </div>
       <div className="dw-card-meta">
-        <span className="dw-status" data-state={status}>{entry.readOnlyDemo ? '只读演示' : status === 'failed' && failed !== undefined ? `V${failed} 未通过` : statusNames[status]}</span>
-        {folderName && folderName !== '未分组' && (
-          <span className="db-folder-chip" title={`所属文件夹：${folderName}`}>
-            <Folder size={11} />
-            {folderName}
-          </span>
-        )}
-        {held ? <span className="dw-card-ctl" data-state={held.state} data-mine={held.mine || undefined} title={held.title}>{held.text}</span>
-          : refBoardId ? (
+        <span className="db-card-meta-lead">
+          <span className="dw-status" data-state={status} title={changeSummary.detail}>{entry.readOnlyDemo ? '只读演示' : status === 'failed' && failed !== undefined ? `V${failed} 未通过` : statusNames[status]}</span>
+          {changeSummary.badge && (
+            <span className="db-change-chip" data-testid={`design-change-chip-${entry.id}`} title={changeSummary.detail}>
+              {changeSummary.badge}
+            </span>
+          )}
+          {folderName && folderName !== '未分组' && (
+            onOpenFolder ? (
+              <button
+                type="button"
+                className="db-folder-chip"
+                data-testid={`design-folder-chip-${entry.id}`}
+                title={`所属文件夹：${folderName}（点击仅看该文件夹）`}
+                onClick={onOpenFolder}
+              >
+                <Folder size={11} />
+                <span>{folderName}</span>
+              </button>
+            ) : (
+              <span className="db-folder-chip" title={`所属文件夹：${folderName}`}>
+                <Folder size={11} />
+                <span>{folderName}</span>
+              </span>
+            )
+          )}
+          {refBoardId && (
             <Link
               className="db-ref-inline"
               data-testid={`ref-board-chip-${entry.id}`}
+              title={`引自画板 ${refBoardId}`}
+              aria-label={`引自画板 ${refBoardId}`}
               to={'/design?' + new URLSearchParams({ project: workspace.projectId, board: refBoardId })}
             >
-              <Link2 size={11} />引自画板 {refBoardId}
+              <Link2 size={11} />
+              <span className="db-list-only-text">引自画板 {refBoardId}</span>
             </Link>
-          )
-          : <time dateTime={version.createdAt}>{designDate(version.createdAt)}</time>}
+          )}
+          {visibleTags.length > 0 && onSelectTag && (() => {
+            const matchedTag = normalizedActiveTag
+              ? visibleTags.find(t => t.toLowerCase() === normalizedActiveTag)
+              : undefined;
+            const filterTarget = matchedTag ?? visibleTags[0]!;
+            return (
+              <button
+                type="button"
+                className="db-tag-cue"
+                data-testid={`design-tag-cue-${entry.id}`}
+                data-active={Boolean(matchedTag) || undefined}
+                title={`标签：#${visibleTags.join(' #')}（点击${matchedTag ? '取消筛选' : `按 #${filterTarget} 筛选`}）`}
+                aria-label={`标签 ${visibleTags.map(t => '#' + t).join(' ')}`}
+                onClick={() => onSelectTag(matchedTag ? '' : filterTarget)}
+              >
+                <Hash size={10} />
+                <span>{visibleTags.length}</span>
+              </button>
+            );
+          })()}
+        </span>
+        <time className="db-card-time" dateTime={updatedAt} title={designUpdatedFullTitle(updatedAt, whoNeedsMe?.detail ?? changeSummary.detail)}>
+          {designUpdatedTimeLabel(updatedAt)}
+        </time>
       </div>
       {(showKindBadge || Boolean(activeTag)) && visibleTags.length > 0 && onSelectTag && (
         <div className="db-card-tags-row">
@@ -744,12 +1045,11 @@ function DesignBoardCard({
   projectId,
   theme,
   folderName,
+  onOpenFolder,
   activeTag,
   availableTags = [],
   onSelectTag,
   canEdit,
-  canManageOwnership,
-  teams = [],
   folderOptions = [],
   onPatchBoard,
   onDragStartItem,
@@ -759,12 +1059,11 @@ function DesignBoardCard({
   projectId: string;
   theme: DesignTheme;
   folderName?: string;
+  onOpenFolder?: () => void;
   activeTag?: string;
   availableTags?: string[];
   onSelectTag?: (tag: string) => void;
   canEdit?: boolean;
-  canManageOwnership?: boolean;
-  teams?: DesignTeamGroup[];
   folderOptions?: Array<{ key: string; name: string; scope?: DesignModuleRef }>;
   onPatchBoard?: (boardId: string, patch: BoardMetaPatch) => void | boolean | Promise<void | boolean>;
   onDragStartItem?: (item: DraggedDesignItem, event: ReactDragEvent<HTMLElement>) => void;
@@ -788,17 +1087,11 @@ function DesignBoardCard({
   }, [board.id, board.revision, serverTagsKey]);
 
   const boardHref = '/design?' + new URLSearchParams({ project: projectId, board: board.id });
-  const isTeam = effectiveBoardVisibility(board) === 'team';
-  const isAgentDraft = !isTeam && isAgentAuthoredBoard(board);
   const latestVer = board.versions?.at(-1);
+  const boardChangeSummary = summarizeBoardStatusChange(board);
   const boardTags = optimisticTags ?? (board.tags ?? []);
   const normalizedActiveTag = activeTag ? normalizeBoardTagToken(activeTag).toLowerCase() : '';
   const atTagLimit = boardTags.length >= MAX_BOARD_TAGS;
-  const visLabel = isTeam
-    ? (board.teamLabel ? `团队 · ${board.teamLabel}` : '团队共享')
-    : isAgentDraft
-      ? '智能体草稿'
-      : '个人画板';
   const allowDrag = Boolean(canEdit && onPatchBoard);
   const candidateTags = (() => {
     const out: string[] = [];
@@ -868,7 +1161,7 @@ function DesignBoardCard({
       detailHref={boardHref}
       className="dw-design-card"
       data-kind="board"
-      data-vis={isTeam ? 'team' : 'personal'}
+      data-vis="team"
       data-testid={`board-card-${board.id}`}
       draggable={allowDrag || undefined}
       onDragStart={allowDrag ? event => onDragStartItem?.({ kind: 'board', id: board.id, title: board.title, currentFolder: folderName }, event) : undefined}
@@ -885,67 +1178,12 @@ function DesignBoardCard({
       <footer>
         <div className="dw-card-heading">
           <Link className="dw-card-title" to={boardHref} title={board.title}>{board.title}</Link>
-          {(canEdit || canManageOwnership) && onPatchBoard && (
+          {canEdit && onPatchBoard && (
             <details className="db-card-menu" data-testid={`board-organize-menu-${board.id}`}>
-              <summary className="db-card-menu-btn" aria-label={`整理画板 ${board.title}`} title="管理团队空间、文件夹与 #标签">
+              <summary className="db-card-menu-btn" aria-label={`整理画板 ${board.title}`} title="管理文件夹与 #标签">
                 <MoreHorizontal size={15} />
               </summary>
               <div className="db-card-menu-pop">
-                {(canManageOwnership || (isTeam && canEdit)) && !board.referencedByDesignId && !board.promotedDesignKey && (
-                  <>
-                    <div className="db-card-menu-group-label">可见性与团队空间</div>
-                    {canManageOwnership && (
-                      <button
-                        type="button"
-                        className="db-card-menu-item"
-                        data-testid={`board-move-personal-${board.id}`}
-                        data-active={!isTeam || undefined}
-                        aria-current={!isTeam || undefined}
-                        onClick={event => {
-                          const det = event.currentTarget.closest('details');
-                          if (det) det.open = false;
-                          void onPatchBoard(board.id, { visibility: 'personal', teamId: null, teamLabel: null });
-                        }}
-                      >
-                        <Lock size={13} />
-                        我的个人空间（仅自己可见）
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="db-card-menu-item"
-                      data-testid={`board-move-public-team-${board.id}`}
-                      data-active={(isTeam && !board.teamId) || undefined}
-                      aria-current={(isTeam && !board.teamId) || undefined}
-                      onClick={event => {
-                        const det = event.currentTarget.closest('details');
-                        if (det) det.open = false;
-                        void onPatchBoard(board.id, { visibility: 'team', teamId: null, teamLabel: null });
-                      }}
-                    >
-                      <Users size={13} />
-                      移入项目公共团队
-                    </button>
-                    {teams.map(team => (
-                      <button
-                        type="button"
-                        key={team.id}
-                        className="db-card-menu-item"
-                        data-testid={`board-move-team-${board.id}-${team.id}`}
-                        data-active={(isTeam && board.teamId === team.id) || undefined}
-                        aria-current={(isTeam && board.teamId === team.id) || undefined}
-                        onClick={event => {
-                          const det = event.currentTarget.closest('details');
-                          if (det) det.open = false;
-                          void onPatchBoard(board.id, { visibility: 'team', teamId: team.id, teamLabel: team.label });
-                        }}
-                      >
-                        <Users size={13} />
-                        移入团队 · {team.label}
-                      </button>
-                    ))}
-                  </>
-                )}
                 {canEdit && (
                   <>
                     <div className="db-card-menu-group-label">移动到文件夹</div>
@@ -1039,28 +1277,69 @@ function DesignBoardCard({
         </div>
         <div className="dw-card-meta">
           <span className="db-card-meta-lead">
-            <span className="db-vis-pill" data-vis={isTeam ? 'team' : 'personal'} data-testid={`board-vis-pill-${board.id}`}>
-              {isTeam ? <Users size={11} /> : <Lock size={11} />}
-              {visLabel}
-            </span>
-            {folderName && folderName !== '未分组' && (
-              <span className="db-folder-chip" title={`所属文件夹：${folderName}`}>
-                <Folder size={11} />
-                {folderName}
+            <span className="dw-status" title={boardChangeSummary.detail}>自由画板</span>
+            {boardChangeSummary.badge && (
+              <span className="db-change-chip" data-testid={`board-change-chip-${board.id}`} title={boardChangeSummary.detail}>
+                {boardChangeSummary.badge}
               </span>
             )}
+            {folderName && folderName !== '未分组' && (
+              onOpenFolder ? (
+                <button
+                  type="button"
+                  className="db-folder-chip"
+                  data-testid={`board-folder-chip-${board.id}`}
+                  title={`所属文件夹：${folderName}（点击仅看该文件夹）`}
+                  onClick={onOpenFolder}
+                >
+                  <Folder size={11} />
+                  <span>{folderName}</span>
+                </button>
+              ) : (
+                <span className="db-folder-chip" title={`所属文件夹：${folderName}`}>
+                  <Folder size={11} />
+                  <span>{folderName}</span>
+                </span>
+              )
+            )}
+            {board.referencedByDesignId && (
+              <Link
+                className="db-ref-inline"
+                data-testid={`referenced-by-chip-${board.id}`}
+                title={`被 ${board.referencedByDesignId} 引用`}
+                aria-label={`被 ${board.referencedByDesignId} 引用`}
+                to={'/design?' + new URLSearchParams({ project: projectId, design: board.referencedByDesignId })}
+              >
+                <Link2 size={11} />
+                <span className="db-list-only-text">被 {board.referencedByDesignId} 引用</span>
+              </Link>
+            )}
+            {boardTags.length > 0 && onSelectTag && (() => {
+              const cleanTags = boardTags.map(normalizeBoardTagToken).filter(Boolean);
+              if (!cleanTags.length) return null;
+              const matchedTag = normalizedActiveTag
+                ? cleanTags.find(t => t.toLowerCase() === normalizedActiveTag)
+                : undefined;
+              const filterTarget = matchedTag ?? cleanTags[0]!;
+              return (
+                <button
+                  type="button"
+                  className="db-tag-cue"
+                  data-testid={`board-tag-cue-${board.id}`}
+                  data-active={Boolean(matchedTag) || undefined}
+                  title={`标签：#${cleanTags.join(' #')}（点击${matchedTag ? '取消筛选' : `按 #${filterTarget} 筛选`}）`}
+                  aria-label={`标签 ${cleanTags.map(t => '#' + t).join(' ')}`}
+                  onClick={() => onSelectTag(matchedTag ? '' : filterTarget)}
+                >
+                  <Hash size={10} />
+                  <span>{cleanTags.length}</span>
+                </button>
+              );
+            })()}
           </span>
-          {board.referencedByDesignId ? (
-            <Link
-              className="db-ref-inline"
-              data-testid={`referenced-by-chip-${board.id}`}
-              to={'/design?' + new URLSearchParams({ project: projectId, design: board.referencedByDesignId })}
-            >
-              <Link2 size={11} />被 {board.referencedByDesignId} 引用
-            </Link>
-          ) : (
-            <time className="db-board-meta-time" dateTime={board.updatedAt}>{designDate(board.updatedAt)}</time>
-          )}
+          <time className="db-board-meta-time" dateTime={board.updatedAt} title={designUpdatedFullTitle(board.updatedAt, boardChangeSummary.detail)}>
+            {designUpdatedTimeLabel(board.updatedAt)}
+          </time>
         </div>
         {boardTags.length > 0 && (
           <div className="db-card-tags-row" data-testid={`board-tags-${board.id}`}>
@@ -1087,7 +1366,9 @@ function DesignBoardCard({
           <span className="dw-card-person" title={board.ownerLabel ?? board.author.label}>{(board.ownerLabel ?? board.author.label).slice(0, 1)}</span>
           <code>{board.id}</code>
           <small className="dw-card-framework">{board.deviceHint}</small>
-          <time className="db-board-meta-time" dateTime={board.updatedAt}>{designDate(board.updatedAt)}</time>
+          <time className="db-board-meta-time" dateTime={board.updatedAt} title={designUpdatedFullTitle(board.updatedAt, boardChangeSummary.detail)}>
+            {designUpdatedTimeLabel(board.updatedAt)}
+          </time>
         </div>
       </footer>
     </SurfaceCard>
@@ -1121,15 +1402,10 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
       (command || onPatchBoard),
   );
 
-  const [expandAllPersonal, setExpandAllPersonal] = useState(false);
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [renamingFolderKey, setRenamingFolderKey] = useState<string | null>(null);
   const [renameFolderDraft, setRenameFolderDraft] = useState('');
-  const [creatingTeam, setCreatingTeam] = useState(false);
-  const [newTeamLabel, setNewTeamLabel] = useState('');
-  const [renamingTeamId, setRenamingTeamId] = useState<string | null>(null);
-  const [renameTeamDraft, setRenameTeamDraft] = useState('');
   const [showAllFolders, setShowAllFolders] = useState(false);
   const [showAllTags, setShowAllTags] = useState(false);
   const [mobileRailExpanded, setMobileRailExpanded] = useState(false);
@@ -1143,20 +1419,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     steward: permissions.steward,
     permissions: ['read', ...(permissions.write ? ['write'] : [])],
   };
-
-  // 合并已登记团队与画板上已使用的团队标签，让用户可以一键切换或拖入任一团队
-  const allTeams: DesignTeamGroup[] = (() => {
-    const map = new Map<string, DesignTeamGroup>();
-    for (const t of org?.teams ?? []) {
-      map.set(t.id, t);
-    }
-    for (const b of boards) {
-      if (b.teamId && !map.has(b.teamId)) {
-        map.set(b.teamId, { id: b.teamId, label: b.teamLabel || b.teamId });
-      }
-    }
-    return [...map.values()];
-  })();
 
   const resolveMappedGroupName = (rawGroup: string | undefined | null): string => {
     if (rawGroup === null || rawGroup === undefined) return '未分组';
@@ -1175,14 +1437,180 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const designBriefs = new Set(requirements.map(row => row.designKey));
   const drafts = workspace.designs.filter(row => !exampleVersions.has(row.id + '/' + latestDesign(row).version)
     || row.reviewRequested || row.pullRequest || row.frozen !== undefined || designBriefs.has(row.designKey ?? '')).sort((a, b) =>
-    latestDesign(b).createdAt.localeCompare(latestDesign(a).createdAt) || a.id.localeCompare(b.id));
-  const system = systems.find(row => row.id === query.system);
+    compareTimestampsDesc(designEntryUpdatedAt(a), designEntryUpdatedAt(b)) || a.id.localeCompare(b.id));
+  const stripSystemPrefix = (raw: string): string =>
+    raw
+      .replace(/^(?:MAP|CDS|LLMGW|LLM\s*Gateway|模型网关)(?:平台|系统|管理台|控制台)?\s*(?:[·\-/|]\s*|\s+)/i, '')
+      .trim();
+
+  const { effectiveSystems, resolvedEntryScopes, resolvedBoardScopes } = (() => {
+    const entryMap = new Map<string, DesignModuleRef & { related?: DesignModuleRef[] }>();
+    const boardMap = new Map<string, DesignModuleRef & { related?: DesignModuleRef[] }>();
+    if (systems.length === 0) {
+      for (const d of drafts) {
+        if (d.scope) entryMap.set(d.id, d.scope);
+      }
+      for (const b of boards) {
+        if (b.scope) boardMap.set(b.id, b.scope);
+      }
+      return { effectiveSystems: systems, resolvedEntryScopes: entryMap, resolvedBoardScopes: boardMap };
+    }
+
+    const sysMap = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        framework?: string;
+        modules: Array<{ id: string; name: string; framework?: string; note?: string }>;
+      }
+    >();
+    for (const sys of systems) {
+      sysMap.set(sys.id, {
+        id: sys.id,
+        name: sys.name,
+        ...(sys.framework ? { framework: sys.framework } : {}),
+        modules: sys.modules.map(m => ({ ...m })),
+      });
+    }
+    const hasLlmgwArtifacts =
+      frameworks.some(f => f.id === 'FW-LLMGW') ||
+      drafts.some(
+        d =>
+          (d.designKey ?? '').toLowerCase().startsWith('llmgw/') ||
+          latestDesign(d).framework === 'FW-LLMGW',
+      ) ||
+      boards.some(b => resolveBoardBrandKind(b) === 'llmgw');
+    if (!sysMap.has('llmgw') && (sysMap.has('cds') || sysMap.has('map')) && hasLlmgwArtifacts) {
+      sysMap.set('llmgw', {
+        id: 'llmgw',
+        name: 'LLMGW',
+        ...(frameworks.some(f => f.id === 'FW-LLMGW') ? { framework: 'FW-LLMGW' } : {}),
+        modules: [],
+      });
+    }
+
+    for (const entry of drafts) {
+      if (entry.scope) {
+        entryMap.set(entry.id, entry.scope);
+        continue;
+      }
+      const head = latestDesign(entry);
+      const [rawPrefix, rawSlug] = (entry.designKey ?? '').split('/');
+      const keyPrefix = (rawPrefix ?? '').trim().toLowerCase();
+      const keySlug = (rawSlug ?? '').trim().toLowerCase();
+      const fwSys = head.framework
+        ? [...sysMap.values()].find(
+            s => s.framework === head.framework || s.modules.some(m => m.framework === head.framework),
+          )
+        : undefined;
+      const rawGroup = (entry.groupOverride === null ? '' : (entry.groupOverride ?? head.group ?? '')).trim();
+
+      let sysId: string | undefined;
+      if (keyPrefix && sysMap.has(keyPrefix)) sysId = keyPrefix;
+      else if (fwSys) sysId = fwSys.id;
+      else if ((/^map(?:\b|[\s·])/i.test(rawGroup) || /^map(?:\b|[\s·])/i.test(head.title)) && sysMap.has('map')) sysId = 'map';
+      else if ((/^(?:llmgw|llm\s*gateway|模型网关)/i.test(rawGroup) || /^(?:llmgw|llm\s*gateway|模型网关)/i.test(head.title)) && sysMap.has('llmgw')) sysId = 'llmgw';
+      else if ((/^cds(?:\b|[\s·])/i.test(rawGroup) || /^cds(?:\b|[\s·])/i.test(head.title)) && sysMap.has('cds')) sysId = 'cds';
+
+      if (!sysId) continue;
+      const targetSys = sysMap.get(sysId)!;
+      const cleanGroup = rawGroup && rawGroup !== '未分组' ? stripSystemPrefix(rawGroup) : '';
+      let matchedMod = targetSys.modules.find(
+        m =>
+          (keySlug && (m.id === keySlug || keySlug.startsWith(m.id + '-') || m.id.startsWith(keySlug + '-'))) ||
+          (cleanGroup && (m.name === cleanGroup || cleanGroup.includes(m.name) || m.name.includes(cleanGroup))),
+      );
+      if (!matchedMod) {
+        const titleParts = head.title.split('·').map(s => s.trim()).filter(Boolean);
+        const cleanTitle0 = titleParts[0] ? stripSystemPrefix(titleParts[0]) : '';
+        const derivedName =
+          cleanGroup ||
+          cleanTitle0 ||
+          (titleParts[1] ? stripSystemPrefix(titleParts[1]) || titleParts[1] : '') ||
+          head.title;
+        const derivedId =
+          keySlug ||
+          'inferred-' +
+            normalize(derivedName)
+              .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, '-')
+              .replace(/^-+|-+$/g, '');
+        matchedMod =
+          targetSys.modules.find(m => m.id === derivedId) ?? {
+            id: derivedId,
+            name: derivedName,
+            ...(head.framework ? { framework: head.framework } : {}),
+          };
+        if (!targetSys.modules.some(m => m.id === matchedMod!.id)) {
+          targetSys.modules.push(matchedMod);
+        }
+      }
+
+      const related: DesignModuleRef[] = [];
+      if (fwSys && fwSys.id !== sysId) {
+        related.push({ systemId: fwSys.id, moduleId: fwSys.modules[0]?.id ?? 'general' });
+      }
+      for (const otherSys of sysMap.values()) {
+        if (otherSys.id === sysId || related.some(r => r.systemId === otherSys.id)) continue;
+        const mentionRe = new RegExp(`(?:^|[\\s·/|])${otherSys.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|[\\s·/|])`, 'i');
+        if (mentionRe.test(head.title)) {
+          related.push({ systemId: otherSys.id, moduleId: otherSys.modules[0]?.id ?? 'general' });
+        }
+      }
+
+      entryMap.set(entry.id, {
+        systemId: sysId,
+        moduleId: matchedMod.id,
+        ...(related.length > 0 ? { related } : {}),
+      });
+    }
+
+    for (const board of boards) {
+      if (board.scope) {
+        boardMap.set(board.id, board.scope);
+        continue;
+      }
+      const linkedDraft = board.referencedByDesignId
+        ? drafts.find(d => d.id.toUpperCase() === board.referencedByDesignId!.toUpperCase())
+        : undefined;
+      if (linkedDraft && entryMap.has(linkedDraft.id)) {
+        boardMap.set(board.id, entryMap.get(linkedDraft.id)!);
+        continue;
+      }
+      const brand = resolveBoardBrandKind(board);
+      const bSys = sysMap.get(brand);
+      if (bSys) {
+        const rawBGroup = (board.group ?? '').trim();
+        const cleanBGroup = rawBGroup && rawBGroup !== '未分组' ? stripSystemPrefix(rawBGroup) : '';
+        const bMod = cleanBGroup
+          ? bSys.modules.find(
+              m => m.name === cleanBGroup || cleanBGroup.includes(m.name) || m.name.includes(cleanBGroup),
+            )
+          : undefined;
+        boardMap.set(board.id, { systemId: brand, moduleId: bMod?.id ?? '__board__' });
+      }
+    }
+
+    return {
+      effectiveSystems: [...sysMap.values()],
+      resolvedEntryScopes: entryMap,
+      resolvedBoardScopes: boardMap,
+    };
+  })();
+
+  const system = effectiveSystems.find(row => row.id === query.system);
   const module = system?.modules.find(row => row.id === query.module);
   const systemModules = systems.flatMap(owner => owner.modules.map(row => ({ owner, module: row })));
   const scopeMatches = (ref?: DesignModuleRef) => (!query.system || ref?.systemId === query.system)
     && (!query.module || ref?.moduleId === query.module);
-  const inScope = (entry: DesignEntry) => scopeMatches(entry.scope) || entry.scope?.related?.some(scopeMatches);
-  const boardInScope = (board: DesignBoardEntry) => scopeMatches(board.scope) || board.scope?.related?.some(scopeMatches);
+  const inScope = (entry: DesignEntry) => {
+    const resolved = resolvedEntryScopes.get(entry.id);
+    return scopeMatches(resolved) || Boolean(resolved?.related?.some(scopeMatches));
+  };
+  const boardInScope = (board: DesignBoardEntry) => {
+    const resolved = resolvedBoardScopes.get(board.id);
+    return scopeMatches(resolved) || Boolean(resolved?.related?.some(scopeMatches));
+  };
   const scopedBoards = boards.filter(boardInScope);
   const tagFreq = new Map<string, { tag: string; count: number }>();
   const accumulateItemTags = (rawTags: readonly string[]) => {
@@ -1213,6 +1641,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     !activeTagLower ||
     rawTags.some(t => t.trim().replace(/^#+/, '').trim().toLowerCase() === activeTagLower);
   const tasks = new Map<string, CardTask>();
+  const whoNeedsMeMap = new Map<string, WhoNeedsMeCue>();
   for (const entry of drafts) {
     const head = latestDesign(entry);
     const href = draftHref(entry);
@@ -1221,10 +1650,41 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     const review = permissions.review ? openReviews(entry).find(row => row.comment.author.id === permissions.actorId) : undefined;
     const canReview = entry.reviewRequested && permissions.review && entry.reviewers?.some(row => row.id === permissions.actorId);
     const failed = canManage ? failedBaseline(entry) : undefined;
-    if (entry.control?.mine && entry.control.state === 'waiting' && entry.control.control?.holder.id === permissions.actorId) tasks.set(entry.id, { label: '收到，开始做', href });
-    else if (review) tasks.set(entry.id, { label: '核对评审回复', open: () => onReview(entry, review.comment, review.version) });
-    else if (canReview) tasks.set(entry.id, { label: '评审 V' + head.version, href });
-    else if (failed !== undefined) tasks.set(entry.id, { label: `V${failed} 未通过`, href: href + '&tab=accept&version=' + failed });
+    const canRespondToFeedback = Boolean(permissions.feedback || permissions.write || permissions.steward);
+    const awaitingFeedbackAuthor = canRespondToFeedback
+      ? ((entry.feedback ?? []).find(fb => designFeedbackAwaitsViewer(entry, fb, permissions.actorId))?.author.label ??
+        entry.librarySummary?.feedbackAwaitingByActor?.[permissions.actorId])
+      : undefined;
+    if (entry.control?.mine && entry.control.state === 'waiting' && entry.control.control?.holder.id === permissions.actorId) {
+      tasks.set(entry.id, { label: '收到，开始做', href });
+      whoNeedsMeMap.set(entry.id, {
+        short: '待你接手',
+        detail: `${entry.control.control.from.label}已交接给你，等待确认收到开始实施`,
+      });
+    } else if (review) {
+      tasks.set(entry.id, { label: '核对评审回复', open: () => onReview(entry, review.comment, review.version) });
+      whoNeedsMeMap.set(entry.id, {
+        short: '待你复核',
+        detail: `作者已回复你的评审意见，请核对 V${review.version.version}`,
+      });
+    } else if (canReview) {
+      tasks.set(entry.id, { label: '评审 V' + head.version, href });
+      whoNeedsMeMap.set(entry.id, {
+        short: '待你评审',
+        detail: `${designPublisherLabel(head.publisher.label)}提请了 V${head.version} 评审并指定了你`,
+      });
+    } else if (failed !== undefined) {
+      tasks.set(entry.id, { label: `V${failed} 未通过`, href: href + '&tab=accept&version=' + failed });
+      whoNeedsMeMap.set(entry.id, {
+        short: '待你处理',
+        detail: `实施基线 V${failed} 验收未通过，请查看验收项`,
+      });
+    } else if (awaitingFeedbackAuthor) {
+      whoNeedsMeMap.set(entry.id, {
+        short: '反馈待回',
+        detail: `有反馈交接指向你（${awaitingFeedbackAuthor}），等待跟进处理`,
+      });
+    }
   }
   const attention = (entry: DesignEntry) => tasks.has(entry.id);
   const groupOf = (entry: DesignEntry) =>
@@ -1251,9 +1711,8 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     if (folder) folder.entries.push(row);
     else if (!row.scope) folders.set(key, { name: key, entries: [row], boards: [] });
   }
-  // 个人画板隔离：共享《设计》主页文件夹仅汇总已共享到团队（或已被正式设计稿引用）的画板，个人草稿画板不污染团队公共文件夹
+  // 画板随项目走：项目下全部自由画板统一按其所属目录归入对应文件夹与全部时间流，不再做个人账号或自建团队隔离
   for (const board of boards.filter(boardInScope)) {
-    if (effectiveBoardVisibility(board) !== 'team') continue;
     const key = boardFolderOf(board);
     if (key === '未分组') continue;
     const folder = folders.get(key);
@@ -1268,131 +1727,235 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     if (key !== '未分组' && !folders.has(key)) folders.set(key, { name: key, entries: [], boards: [] });
   }
   const scoped = drafts.filter(inScope);
-  const activeTeamFilter = (query.team ?? '').trim();
-  const isAllFlatView = query.view === 'all';
-  const teamBoardIdSet =
-    activeTeamFilter && activeTeamFilter !== 'personal' && activeTeamFilter !== 'public-team'
-      ? new Set(
-          scopedBoards
-            .filter(b => effectiveBoardVisibility(b) === 'team' && b.teamId === activeTeamFilter)
-            .map(b => b.id.toUpperCase()),
-        )
-      : null;
+  const activeFocusFilter: '' | 'mine' | 'changes' | 'today' =
+    query.focus === 'mine' || query.focus === 'changes' || query.focus === 'today' ? query.focus : '';
+  const isUnfiledRootFilter = query.group === '__root__';
+  const isInsideNamedFolder = Boolean(module || (query.group && !isUnfiledRootFilter));
+  const hasActiveContentFilter = Boolean(
+    activeFocusFilter ||
+      query.tag.trim() ||
+      query.search.trim() ||
+      query.framework ||
+      (query.status && query.status !== 'all'),
+  );
+  const isFoldersWallView =
+    query.view === 'folders' && !isInsideNamedFolder && !isUnfiledRootFilter && !hasActiveContentFilter;
+  const isFlatChronologicalMode = !isFoldersWallView && !isInsideNamedFolder;
 
-  const selectedDesigns = scoped.filter(row => {
-    if (activeTeamFilter === 'personal') return false;
+  const matchesDesignWithoutFolder = (row: DesignEntry) => {
     const head = latestDesign(row);
-    if (teamBoardIdSet) {
-      const refId = sourceBoardIdOfVersion(head.note, head.tags);
-      if (!refId || !teamBoardIdSet.has(refId.toUpperCase())) return false;
-    }
     const state = designStatus(row);
     const matchesStatus = query.status === 'attention' ? attention(row)
       : query.status === 'active' ? Boolean(row.pullRequest && state !== 'review' && state !== 'passed')
       : query.status === 'frozen' ? row.frozen !== undefined
       : query.status === 'signed' ? state === 'passed'
       : !query.status || query.status === 'all' || state === query.status;
-    return matchesStatus && (!query.group || groupOf(row) === query.group || folderOf(row) === query.group)
-      && itemMatchesActiveTag(head.tags) && (!query.framework || head.framework === query.framework)
+    return matchesStatus
+      && itemMatchesActiveTag(head.tags)
+      && (!query.framework || head.framework === query.framework)
       && normalize([head.title, row.id, groupOf(row), folders.get(folderOf(row))?.name, ...head.tags,
         row.pullRequest ? 'PR #' + row.pullRequest : ''].join(' ')).includes(normalize(query.search.trim()));
-  });
-  const selectedBoards = scopedBoards.filter(board => {
+  };
+  const matchesBoardWithoutFolder = (board: DesignBoardEntry) => {
     if (query.status && query.status !== 'all') return false;
     if (query.framework) return false;
     if (!itemMatchesActiveTag(board.tags ?? [])) return false;
-    if (activeTeamFilter === 'personal') {
-      if (!(effectiveBoardVisibility(board) === 'personal' && isBoardOwnedByActor(board, permissions.actorId, permissions.ownerUserId))) {
-        return false;
-      }
-    } else if (activeTeamFilter === 'public-team') {
-      if (effectiveBoardVisibility(board) !== 'team') return false;
-    } else if (activeTeamFilter) {
-      if (effectiveBoardVisibility(board) !== 'team' || board.teamId !== activeTeamFilter) return false;
-    }
-    const matchesGroup = !query.group || boardGroupOf(board) === query.group || boardFolderOf(board) === query.group;
-    return matchesGroup && normalize([board.title, board.id, boardGroupOf(board), board.teamLabel, board.deviceHint, ...(board.tags ?? []), ...board.frames.map(f => f.title)].join(' '))
+    return normalize([board.title, board.id, boardGroupOf(board), board.deviceHint, ...(board.tags ?? []), ...board.frames.map(f => f.title)].join(' '))
       .includes(normalize(query.search.trim()));
+  };
+
+  const designsWithoutFolderFilter = scoped.filter(matchesDesignWithoutFolder);
+  const boardsWithoutFolderFilter = scopedBoards.filter(matchesBoardWithoutFolder);
+
+  const designsInGroupScope = designsWithoutFolderFilter.filter(row => {
+    if (!query.group) return true;
+    if (isUnfiledRootFilter) return !row.scope && groupOf(row) === '未分组';
+    return groupOf(row) === query.group || folderOf(row) === query.group;
+  });
+  const boardsInGroupScope = boardsWithoutFolderFilter.filter(board => {
+    if (!query.group) return true;
+    if (isUnfiledRootFilter) return !board.scope && boardGroupOf(board) === '未分组';
+    return boardGroupOf(board) === query.group || boardFolderOf(board) === query.group;
   });
 
-  const [boardScope, setBoardScope] = useState<'all' | 'mine' | 'team' | 'agent'>('all');
   const hasAnyBoards = boards.length > 0 || kindFilter !== 'all';
   const showDesigns = kindFilter !== 'board';
   const showBoards = kindFilter !== 'design';
-  const selected = showDesigns ? selectedDesigns : [];
-  const visibleBoards = showBoards ? selectedBoards : [];
-
-  const mineBoards = selectedBoards.filter(b => isBoardOwnedByActor(b, permissions.actorId, permissions.ownerUserId));
-  const teamBoards = selectedBoards.filter(b => effectiveBoardVisibility(b) === 'team');
-  const agentDraftBoards = selectedBoards.filter(b => effectiveBoardVisibility(b) === 'personal' && isAgentAuthoredBoard(b));
-  const myPersonalBoards = visibleBoards.filter(
-    b => effectiveBoardVisibility(b) === 'personal' && isBoardOwnedByActor(b, permissions.actorId, permissions.ownerUserId),
-  );
-  const filteredTabBoards =
-    boardScope === 'mine'
-      ? visibleBoards.filter(b => isBoardOwnedByActor(b, permissions.actorId, permissions.ownerUserId))
-      : boardScope === 'team'
-        ? visibleBoards.filter(b => effectiveBoardVisibility(b) === 'team')
-        : boardScope === 'agent'
-          ? visibleBoards.filter(b => effectiveBoardVisibility(b) === 'personal' && isAgentAuthoredBoard(b))
-          : visibleBoards;
-
-  const pending = showDesigns ? selected.filter(attention) : [];
-  const recentDesigns = showDesigns ? selected.filter(row => !attention(row)) : [];
-  // 主页「最近更新」按时间倒序呈现本人可见的最新个人画板、团队共享画板与设计稿，确保最新面板永远排在第一眼位置，无需去文件夹翻找
-  const myOrTeamRecentBoards = visibleBoards.filter(
-    b =>
-      effectiveBoardVisibility(b) === 'team' ||
-      isBoardOwnedByActor(b, permissions.actorId, permissions.ownerUserId),
-  );
-  const mixedRecent: Array<{ kind: 'design'; at: string; entry: DesignEntry } | { kind: 'board'; at: string; board: DesignBoardEntry }> = [
-    ...recentDesigns.map(entry => ({ kind: 'design' as const, at: latestDesign(entry).createdAt, entry })),
-    ...myOrTeamRecentBoards.map(board => ({ kind: 'board' as const, at: board.updatedAt, board })),
-  ].sort((a, b) => b.at.localeCompare(a.at)).slice(0, visibleBoards.length > 0 ? 6 : 4);
-
-  // 「全部平铺」统一时间流：跨所有文件夹与空间平铺，支持直接全局搜索
-  const allFlatItems: Array<{ kind: 'design'; at: string; entry: DesignEntry } | { kind: 'board'; at: string; board: DesignBoardEntry }> = [
-    ...selected.map(entry => ({ kind: 'design' as const, at: latestDesign(entry).createdAt, entry })),
-    ...visibleBoards.map(board => ({ kind: 'board' as const, at: board.updatedAt, board })),
-  ].sort((a, b) => b.at.localeCompare(a.at));
 
   const awaitingDraft = (row: typeof requirements[number]) => !drafts.some(entry => entry.designKey === row.designKey);
   const openBriefs = showDesigns ? requirements.filter(row => scopeMatches(row.scope) && awaitingDraft(row)
-    && (!query.group || requirementFolder(row) === query.group)) : [];
+    && (!query.group || (isUnfiledRootFilter ? requirementFolder(row) === '未分组' : requirementFolder(row) === query.group))) : [];
   const matchesBrief = (row: typeof requirements[number]) => !query.tag && !query.framework
     && normalize([row.title, row.designKey, requirementFolder(row)].join(' ')).includes(normalize(query.search.trim()));
   const myBriefs = permissions.write ? openBriefs.filter(row => row.assignee && row.assignee.id === permissions.actorId) : [];
-  const pendingBriefs = myBriefs.filter(matchesBrief);
+  const briefsAllowedByStatus = !query.status || query.status === 'all' || query.status === 'attention';
+  const pendingBriefs = briefsAllowedByStatus ? myBriefs.filter(matchesBrief) : [];
   const unassigned = openBriefs.filter(row => !row.assignee);
   const teamBriefs = unassigned.filter(matchesBrief);
   const attentionOnly = showDesigns && query.status === 'attention';
   const teamOnly = showDesigns && query.status === 'unassigned';
+
+  const nowRenderMs = Date.now();
+  const designMatchesFocus = (entry: DesignEntry, focusMode: 'mine' | 'changes' | 'today'): boolean => {
+    if (focusMode === 'mine') return whoNeedsMeMap.has(entry.id);
+    if (focusMode === 'changes') {
+      return summarizeDesignStatusChange(entry, viewer).hasTransition || whoNeedsMeMap.has(entry.id);
+    }
+    return isTimestampTodayInShanghai(designEntryUpdatedAt(entry), nowRenderMs);
+  };
+  const boardMatchesFocus = (board: DesignBoardEntry, focusMode: 'mine' | 'changes' | 'today'): boolean => {
+    if (focusMode === 'mine') return false;
+    if (focusMode === 'changes') return summarizeBoardStatusChange(board, nowRenderMs).hasTransition;
+    return isTimestampTodayInShanghai(board.updatedAt, nowRenderMs);
+  };
+
+  const focusBaseDesigns = showDesigns ? designsInGroupScope : [];
+  const focusBaseBoards = showBoards ? boardsInGroupScope : [];
+  const focusAllTotal = focusBaseDesigns.length + focusBaseBoards.length;
+  const whoNeedsMeTotal =
+    focusBaseDesigns.filter(d => designMatchesFocus(d, 'mine')).length +
+    (showDesigns ? pendingBriefs.length : 0);
+  const statusChangesTotal =
+    focusBaseDesigns.filter(d => designMatchesFocus(d, 'changes')).length +
+    focusBaseBoards.filter(b => boardMatchesFocus(b, 'changes')).length;
+  const unreadChangesCount =
+    focusBaseDesigns.filter(d => summarizeDesignStatusChange(d, viewer).isUnread || whoNeedsMeMap.has(d.id)).length +
+    focusBaseBoards.filter(b => summarizeBoardStatusChange(b, nowRenderMs).isUnread).length;
+  const todayTotalCount =
+    focusBaseDesigns.filter(d => designMatchesFocus(d, 'today')).length +
+    focusBaseBoards.filter(b => boardMatchesFocus(b, 'today')).length;
+
+  const selectedDesigns = activeFocusFilter
+    ? designsInGroupScope.filter(d => designMatchesFocus(d, activeFocusFilter))
+    : designsInGroupScope;
+  const selectedBoards = activeFocusFilter
+    ? boardsInGroupScope.filter(b => boardMatchesFocus(b, activeFocusFilter))
+    : boardsInGroupScope;
+
+  const selected = showDesigns ? selectedDesigns : [];
+  const visibleBoards = showBoards ? selectedBoards : [];
+
+  const unfoldedAllCount =
+    (showDesigns ? designsWithoutFolderFilter.length : 0) +
+    (showBoards ? boardsWithoutFolderFilter.length : 0);
+  const unfiledRootCount =
+    (showDesigns ? designsWithoutFolderFilter.filter(row => !row.scope && groupOf(row) === '未分组').length : 0) +
+    (showBoards ? boardsWithoutFolderFilter.filter(b => !b.scope && boardGroupOf(b) === '未分组').length : 0);
+
+  const filteredTabBoards = visibleBoards;
+
+  const pending = showDesigns ? selected.filter(attention) : [];
   const pendingTotal = pending.length + pendingBriefs.length;
-  const home = !isAllFlatView && !activeTeamFilter && kindFilter !== 'board' && !query.search.trim() && (!query.status || query.status === 'all') && !query.group && !query.tag && !query.framework && !query.module;
-  const statusGroups = query.module || query.group;
+
+  const showAttentionOnOverview =
+    isFlatChronologicalMode &&
+    query.view !== 'all' &&
+    !activeFocusFilter &&
+    !isUnfiledRootFilter &&
+    kindFilter !== 'board' &&
+    !query.search.trim() &&
+    (!query.status || query.status === 'all') &&
+    !query.tag &&
+    !query.framework &&
+    pendingTotal > 0;
+
+  // 默认「非文件夹 · 全部最新更新」统一时间流：一次性展示全部匹配的设计稿与自由画板，严格按真实最新更新时间倒序排列并按时间结构分段，无需逐个点进文件夹查找
+  const flatBoardsSource = kindFilter === 'board' ? filteredTabBoards : visibleBoards;
+  const shownPendingIds = showAttentionOnOverview ? new Set(pending.map(row => row.id)) : null;
+  const flatStreamItems: Array<
+    | { kind: 'design'; at: string; id: string; entry: DesignEntry }
+    | { kind: 'board'; at: string; id: string; board: DesignBoardEntry }
+    | { kind: 'brief'; at: string; id: string; brief: typeof requirements[number] }
+  > = [
+    ...selected
+      .filter(entry => !shownPendingIds?.has(entry.id))
+      .map(entry => ({ kind: 'design' as const, at: designEntryUpdatedAt(entry), id: entry.id, entry })),
+    ...flatBoardsSource.map(board => ({ kind: 'board' as const, at: board.updatedAt, id: board.id, board })),
+    ...(activeFocusFilter === 'mine'
+      ? pendingBriefs.map(brief => ({ kind: 'brief' as const, at: brief.sharedAt, id: brief.designKey, brief }))
+      : []),
+  ].sort((a, b) => compareTimestampsDesc(a.at, b.at) || a.id.localeCompare(b.id));
+
+  const timeBuckets = (() => {
+    const groups: Array<{
+      key: string;
+      label: string;
+      isToday: boolean;
+      changeCount: number;
+      items: typeof flatStreamItems;
+    }> = [];
+    const byKey = new Map<string, (typeof groups)[number]>();
+    for (const item of flatStreamItems) {
+      const bucketMeta = toChronologicalTimeBucket(item.at, nowRenderMs);
+      let bucket = byKey.get(bucketMeta.key);
+      if (!bucket) {
+        bucket = { ...bucketMeta, changeCount: 0, items: [] };
+        byKey.set(bucketMeta.key, bucket);
+        groups.push(bucket);
+      }
+      bucket.items.push(item);
+      const hasItemChange =
+        item.kind === 'design'
+          ? summarizeDesignStatusChange(item.entry, viewer).hasTransition || whoNeedsMeMap.has(item.entry.id)
+          : item.kind === 'board'
+            ? summarizeBoardStatusChange(item.board, nowRenderMs).hasTransition
+            : true;
+      if (hasItemChange) bucket.changeCount += 1;
+    }
+    return groups;
+  })();
+
   const sections = new Map<string, DesignEntry[]>();
   for (const row of selected) {
-    const key = statusGroups ? designStatus(row) : folderOf(row);
+    const key = isInsideNamedFolder ? designStatus(row) : folderOf(row);
     if (!sections.has(key)) sections.set(key, []);
     sections.get(key)!.push(row);
   }
   function draftHref(entry: DesignEntry) {
     const params = new URLSearchParams({ project: projectId, design: entry.id });
     if (query.system && query.module) { params.set('system', query.system); params.set('module', query.module); }
-    else if (query.group) params.set('group', query.group);
+    else if (query.group && query.group !== '__root__') params.set('group', query.group);
     return '/design?' + params;
   }
   const openFolder = (key: string, scope?: DesignModuleRef) => onChange({ group: scope ? '' : key,
     system: scope?.systemId ?? query.system, module: scope?.moduleId ?? '', view: '' });
   const folderTitle = (key: string) => folders.get(key)?.name ?? key;
   const folderRequirements = (key: string) => requirements.filter(row => requirementFolder(row) === key);
-  const folderBriefs = statusGroups && showDesigns
+  const folderBriefs = isInsideNamedFolder && showDesigns
     ? folderRequirements(module && system ? scopeKey({ systemId: system.id, moduleId: module.id }) : query.group)
+        .filter(row => {
+          if (!matchesBrief(row)) return false;
+          if (!activeFocusFilter) return true;
+          if (activeFocusFilter === 'mine') {
+            return briefsAllowedByStatus && awaitingDraft(row) && Boolean(permissions.write && row.assignee?.id === permissions.actorId);
+          }
+          if (activeFocusFilter === 'today') {
+            return isTimestampTodayInShanghai(row.sharedAt, nowRenderMs);
+          }
+          return isNewDesignRequirement(row, viewer) || awaitingDraft(row);
+        })
     : [];
-  const populatedFolders = [...folders].filter(
-    ([key, row]) =>
-      row.isCustom || row.entries.length || row.boards.length || folderRequirements(key).length,
-  );
+  const folderLatestUpdatedMs = (row: { entries: DesignEntry[]; boards: DesignBoardEntry[] }): number => {
+    let maxMs = 0;
+    for (const d of row.entries) {
+      const ms = parseTimestampMs(designEntryUpdatedAt(d));
+      if (ms > maxMs) maxMs = ms;
+    }
+    for (const b of row.boards) {
+      const ms = parseTimestampMs(b.updatedAt);
+      if (ms > maxMs) maxMs = ms;
+    }
+    return maxMs;
+  };
+  const populatedFolders = [...folders]
+    .filter(
+      ([key, row]) =>
+        row.isCustom || row.entries.length || row.boards.length || folderRequirements(key).length,
+    )
+    .sort((a, b) => {
+      const diff = folderLatestUpdatedMs(b[1]) - folderLatestUpdatedMs(a[1]);
+      return diff !== 0 ? diff : a[1].name.localeCompare(b[1].name, 'zh-CN');
+    });
   const folderOptions = populatedFolders.map(([key, row]) => ({ key, name: row.name, scope: row.scope }));
   const layout = mode === 'cards' ? 'dw-card-grid' : 'dw-list';
 
@@ -1456,21 +2019,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     }
   };
 
-  const handleDropOnSpace = (targetSpace: 'personal' | 'public-team' | DesignTeamGroup) => (event: ReactDragEvent<HTMLElement>) => {
-    event.preventDefault();
-    setDropTargetId(null);
-    const item = readDroppedItem(event);
-    setDraggingItem(null);
-    if (!item || item.kind !== 'board' || !onPatchBoard) return;
-    if (targetSpace === 'personal') {
-      void onPatchBoard(item.id, { visibility: 'personal', teamId: null, teamLabel: null });
-    } else if (targetSpace === 'public-team') {
-      void onPatchBoard(item.id, { visibility: 'team', teamId: null, teamLabel: null });
-    } else {
-      void onPatchBoard(item.id, { visibility: 'team', teamId: targetSpace.id, teamLabel: targetSpace.label });
-    }
-  };
-
   const submitCreateFolder = async () => {
     const trimmed = newFolderName.trim();
     if (!trimmed || !command) return;
@@ -1505,39 +2053,10 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     }
   };
 
-  const submitCreateTeam = async () => {
-    const trimmed = newTeamLabel.trim();
-    if (!trimmed || !command) return;
-    const ok = await command('team.create', { label: trimmed });
-    if (ok) {
-      setNewTeamLabel('');
-      setCreatingTeam(false);
-    }
-  };
-
-  const submitRenameTeam = async (teamId: string, currentLabel: string) => {
-    const trimmed = renameTeamDraft.trim();
-    if (!trimmed || trimmed === currentLabel || !command) {
-      setRenamingTeamId(null);
-      return;
-    }
-    const ok = await command('team.rename', { teamId, label: trimmed });
-    if (ok) {
-      setRenamingTeamId(null);
-      setRenameTeamDraft('');
-    }
-  };
-
-  const submitDeleteTeam = async (teamId: string) => {
-    if (!command) return;
-    const ok = await command('team.delete', { teamId });
-    if (ok && activeTeamFilter === teamId) {
-      onChange({ team: '' });
-    }
-  };
-
   const renderCard = (entry: DesignEntry) => {
-    const fName = folderTitle(folderOf(entry));
+    const fKey = folderOf(entry);
+    const fName = folderTitle(fKey);
+    const showFolderChip = !isInsideNamedFolder && fName !== '未分组';
     return (
       <DesignCard
         key={entry.id}
@@ -1548,10 +2067,12 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
         href={draftHref(entry)}
         onLarge={onLarge}
         task={tasks.get(entry.id)}
+        whoNeedsMe={whoNeedsMeMap.get(entry.id)}
         showKindBadge={hasAnyBoards}
-        folderName={isAllFlatView || Boolean(query.search.trim()) ? fName : undefined}
+        folderName={showFolderChip ? fName : undefined}
+        onOpenFolder={showFolderChip ? () => openFolder(fKey, folders.get(fKey)?.scope) : undefined}
         activeTag={query.tag}
-        onSelectTag={nextTag => onChange({ tag: nextTag })}
+        onSelectTag={nextTag => onChange({ tag: nextTag, ...(query.view === 'folders' ? { view: '' } : {}) })}
         canOrganize={canHumanOrganize}
         folderOptions={folderOptions}
         onMoveDesignFolder={handleMoveDesignFolder}
@@ -1564,20 +2085,21 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     );
   };
   const renderBoardCard = (board: DesignBoardEntry) => {
-    const fName = folderTitle(boardFolderOf(board));
+    const fKey = boardFolderOf(board);
+    const fName = folderTitle(fKey);
+    const showFolderChip = !isInsideNamedFolder && fName !== '未分组';
     return (
       <DesignBoardCard
         key={board.id}
         board={board}
         projectId={projectId}
         theme={theme}
-        folderName={isAllFlatView || Boolean(query.search.trim()) ? fName : undefined}
+        folderName={showFolderChip ? fName : undefined}
+        onOpenFolder={showFolderChip ? () => openFolder(fKey, folders.get(fKey)?.scope ?? board.scope) : undefined}
         activeTag={query.tag}
         availableTags={tags}
-        onSelectTag={nextTag => onChange({ tag: nextTag })}
+        onSelectTag={nextTag => onChange({ tag: nextTag, ...(query.view === 'folders' ? { view: '' } : {}) })}
         canEdit={canActorMutateBoard(board, actorForBoard)}
-        canManageOwnership={canActorManageBoardOwnership(board, actorForBoard)}
-        teams={allTeams}
         folderOptions={folderOptions}
         onPatchBoard={onPatchBoard}
         onDragStartItem={handleDragStartItem}
@@ -1588,12 +2110,36 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
       />
     );
   };
+  const renderBriefCard = (brief: typeof requirements[number]) => (
+    <SurfaceCard asChild key={brief.designKey} surfaceId={`brief:${brief.designKey}`}>
+      <Link
+        className="dw-design-card dw-brief-card"
+        to={'/design?' + new URLSearchParams({ project: projectId, brief: brief.designKey })}
+      >
+        <span className="dw-thumb">
+          {isNewDesignRequirement(brief, viewer) && <small className="dw-card-new">新需求</small>}
+          <Folder size={24} aria-hidden />
+        </span>
+        <footer>
+          <div className="dw-card-heading"><strong className="dw-card-title">{brief.title}</strong></div>
+          <div className="dw-card-meta"><span className="dw-status">待出稿</span><time dateTime={brief.sharedAt}>{designUpdatedTimeLabel(brief.sharedAt)}</time></div>
+          <div className="dw-card-provenance"><small>{brief.assignee?.label ?? '等设计方认领'}</small></div>
+        </footer>
+      </Link>
+    </SurfaceCard>
+  );
   const cardGrid = (rows: DesignEntry[]) => <div className={layout}>{rows.map(renderCard)}</div>;
+  const focusLabels: Record<'mine' | 'changes' | 'today', string> = {
+    mine: '谁找我 · 待处理',
+    changes: '状态变更 · 新动态',
+    today: '今天更新',
+  };
   const filters = [
+    ['focus', activeFocusFilter ? focusLabels[activeFocusFilter] : ''],
     ['status', query.status && query.status !== 'all' ? libraryStatuses.find(([id]) => id === query.status)?.[1] ?? legacyStatuses[query.status] : ''],
     ['tag', query.tag && '#' + query.tag],
     ['framework', query.framework && (frameworks.find(row => row.id === query.framework)?.versions.at(-1)?.title ?? query.framework)],
-    ['team', activeTeamFilter ? (activeTeamFilter === 'personal' ? '我的个人空间' : activeTeamFilter === 'public-team' ? '团队共享' : `团队 · ${allTeams.find(t => t.id === activeTeamFilter)?.label ?? activeTeamFilter}`) : ''],
+    ['group', isUnfiledRootFilter ? '未归档（外层根）' : ''],
   ].filter(([, label]) => label);
   const visibleFrameworkIds = new Set(system ? [system.framework, ...system.modules.filter(row => !module || row.id === module.id).map(row => row.framework),
     ...scoped.map(row => latestDesign(row).framework)] : frameworks.map(row => row.id));
@@ -1625,27 +2171,31 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
 
   const totalDesignCount = selectedDesigns.length;
   const totalBoardCount = selectedBoards.length;
-  const allSpaceCount = scoped.length + scopedBoards.length;
-  const personalSpaceCount = scopedBoards.filter(
-    b => effectiveBoardVisibility(b) === 'personal' && isBoardOwnedByActor(b, permissions.actorId, permissions.ownerUserId),
-  ).length;
-  const publicTeamSpaceCount = scoped.length + scopedBoards.filter(b => effectiveBoardVisibility(b) === 'team').length;
-  const countForTeam = (teamId: string) => {
-    const tBoards = scopedBoards.filter(b => effectiveBoardVisibility(b) === 'team' && b.teamId === teamId);
-    const tIds = new Set(tBoards.map(b => b.id.toUpperCase()));
-    const linkedDesigns = scoped.filter(row => {
-      const refId = sourceBoardIdOfVersion(latestDesign(row).note, latestDesign(row).tags);
-      return Boolean(refId && tIds.has(refId.toUpperCase()));
-    });
-    return tBoards.length + linkedDesigns.length;
+  const countForSystem = (sysId: string, modId?: string) => {
+    const matchRef = (ref?: DesignModuleRef) =>
+      ref?.systemId === sysId && (!modId || ref?.moduleId === modId);
+    const dCount = showDesigns
+      ? drafts.filter(d => {
+          const s = resolvedEntryScopes.get(d.id);
+          return matchRef(s) || Boolean(s?.related?.some(matchRef));
+        }).length
+      : 0;
+    const bCount = showBoards
+      ? boards.filter(b => {
+          const s = resolvedBoardScopes.get(b.id);
+          return matchRef(s) || Boolean(s?.related?.some(matchRef));
+        }).length
+      : 0;
+    return dCount + bCount;
   };
-  const VISIBLE_RAIL_FOLDERS = 8;
+  const namedRailFolders = populatedFolders.filter(([key]) => key !== '未分组');
+  const VISIBLE_RAIL_FOLDERS = 10;
   const visibleRailFolders = (() => {
-    if (showAllFolders || Boolean(draggingItem) || populatedFolders.length <= VISIBLE_RAIL_FOLDERS) {
-      return populatedFolders;
+    if (showAllFolders || Boolean(draggingItem) || namedRailFolders.length <= VISIBLE_RAIL_FOLDERS) {
+      return namedRailFolders;
     }
-    const head = populatedFolders.slice(0, VISIBLE_RAIL_FOLDERS);
-    const activeHit = populatedFolders.find(([key, folder]) =>
+    const head = namedRailFolders.slice(0, VISIBLE_RAIL_FOLDERS);
+    const activeHit = namedRailFolders.find(([key, folder]) =>
       folder.scope
         ? query.system === folder.scope.systemId && query.module === folder.scope.moduleId
         : query.group === key,
@@ -1667,7 +2217,8 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     return head;
   })();
   const hasActiveRailFilter = Boolean(
-    activeTeamFilter ||
+    activeFocusFilter ||
+      query.system ||
       query.group ||
       query.module ||
       query.tag ||
@@ -1679,50 +2230,41 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
       !attentionOnly &&
       !teamOnly &&
       (selected.length + visibleBoards.length > 0 ||
+        populatedFolders.length > 0 ||
         hasAnyBoards ||
-        allTeams.length > 0 ||
-        isAllFlatView ||
+        isFoldersWallView ||
         hasActiveRailFilter),
   );
-  const activeCustomTeam =
-    activeTeamFilter && activeTeamFilter !== 'personal' && activeTeamFilter !== 'public-team'
-      ? allTeams.find(t => t.id === activeTeamFilter) ?? { id: activeTeamFilter, label: activeTeamFilter }
-      : undefined;
-  const sevenDaysAgoIso = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
+  const sevenDaysAgoMs = Date.now() - 7 * 24 * 3600 * 1000;
   const recent7dCount =
-    selectedDesigns.filter(d => latestDesign(d).createdAt >= sevenDaysAgoIso).length +
-    selectedBoards.filter(b => b.updatedAt >= sevenDaysAgoIso).length;
+    selectedDesigns.filter(d => parseTimestampMs(designEntryUpdatedAt(d)) >= sevenDaysAgoMs).length +
+    selectedBoards.filter(b => parseTimestampMs(b.updatedAt) >= sevenDaysAgoMs).length;
   const spaceContributors = [
     ...new Set([
       ...selectedBoards.map(b => (b.ownerLabel ?? b.author.label).trim()).filter(Boolean),
       ...selectedDesigns.map(d => designPublisherLabel(latestDesign(d).publisher.label).trim()).filter(Boolean),
     ]),
   ];
-  const shownHomeDesignIds = new Set<string>([
-    ...pending.map(row => row.id),
-    ...mixedRecent.flatMap(item => (item.kind === 'design' ? [item.entry.id] : [])),
-  ]);
-  const shownHomeBoardIds = new Set<string>([
-    ...mixedRecent.flatMap(item => (item.kind === 'board' ? [item.board.id] : [])),
-    ...(kindFilter === 'all' ? (expandAllPersonal ? myPersonalBoards : myPersonalBoards.slice(0, 6)).map(b => b.id) : []),
-  ]);
-  const outerRootItems: Array<{ kind: 'design'; at: string; entry: DesignEntry } | { kind: 'board'; at: string; board: DesignBoardEntry }> = [
+  const outerRootItems: Array<
+    | { kind: 'design'; at: string; id: string; entry: DesignEntry }
+    | { kind: 'board'; at: string; id: string; board: DesignBoardEntry }
+  > = [
     ...selected
-      .filter(row => !row.scope && entryWasMovedToRoot(row, folderAliases) && !shownHomeDesignIds.has(row.id))
-      .map(entry => ({ kind: 'design' as const, at: latestDesign(entry).createdAt, entry })),
+      .filter(row => !row.scope && entryWasMovedToRoot(row, folderAliases))
+      .map(entry => ({ kind: 'design' as const, at: designEntryUpdatedAt(entry), id: entry.id, entry })),
     ...visibleBoards
-      .filter(b => effectiveBoardVisibility(b) === 'team' && !b.scope && boardFolderOf(b) === '未分组' && !shownHomeBoardIds.has(b.id))
-      .map(board => ({ kind: 'board' as const, at: board.updatedAt, board })),
-  ].sort((a, b) => b.at.localeCompare(a.at));
+      .filter(b => !b.scope && boardGroupOf(b) === '未分组')
+      .map(board => ({ kind: 'board' as const, at: board.updatedAt, id: board.id, board })),
+  ].sort((a, b) => compareTimestampsDesc(a.at, b.at) || a.id.localeCompare(b.id));
 
   return <>
     <div className="dw-library-bar dw-row">
       <div className="dw-row dw-library-scope">
-        <h1>{frameworkList ? '框架' : module?.name ?? (query.group ? folderTitle(query.group) : '设计')}</h1>
-        {systems.length > 0 && <select value={query.system} aria-label="所属系统" onChange={event => onChange({ system: event.target.value, module: '', group: '' })}>
-          <option value="">全部系统</option>{systems.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+        <h1>{frameworkList ? '框架' : isInsideNamedFolder ? (module?.name ?? folderTitle(query.group)) : isUnfiledRootFilter ? '未归档（外层根）' : '设计'}</h1>
+        {effectiveSystems.length > 0 && <select value={query.system} aria-label="所属系统" onChange={event => onChange({ system: event.target.value, module: '', group: '' })}>
+          <option value="">全部系统</option>{effectiveSystems.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
         </select>}
-        {system && <select value={query.module} aria-label="所属模块" onChange={event => onChange({ module: event.target.value, group: '' })}>
+        {system && <select value={query.module} aria-label="所属模块" onChange={event => onChange({ module: event.target.value, group: '', ...(event.target.value && query.view === 'folders' ? { view: '' } : {}) })}>
           <option value="">全部模块</option>{system.modules.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
         </select>}
         {!frameworkList && hasAnyBoards && (
@@ -1731,7 +2273,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
               type="button"
               data-testid="filter-kind-all"
               aria-pressed={kindFilter === 'all'}
-              onClick={() => onChange({ kind: '' })}
+              onClick={() => onChange({ kind: '', ...(isFoldersWallView ? { view: '' } : {}) })}
             >
               全部 {totalDesignCount + totalBoardCount}
             </button>
@@ -1739,7 +2281,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
               type="button"
               data-testid="filter-kind-design"
               aria-pressed={kindFilter === 'design'}
-              onClick={() => onChange({ kind: 'design' })}
+              onClick={() => onChange({ kind: 'design', ...(isFoldersWallView ? { view: '' } : {}) })}
             >
               稿件 {totalDesignCount}
             </button>
@@ -1747,7 +2289,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
               type="button"
               data-testid="filter-kind-board"
               aria-pressed={kindFilter === 'board'}
-              onClick={() => onChange({ kind: 'board' })}
+              onClick={() => onChange({ kind: 'board', ...(isFoldersWallView ? { view: '' } : {}) })}
             >
               <BoardCanvasGlyph size={12} />
               画板 {totalBoardCount}
@@ -1765,9 +2307,9 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           ariaLabel={hasAnyBoards ? '搜索稿件与画板' : '搜索稿件'}
           placeholder={hasAnyBoards ? '搜稿件、画板或 PR' : '搜名称、文件夹、编号或 PR'}
           value={query.search}
-          onCommit={next => onChange({ q: next }, true)}
+          onCommit={next => onChange({ q: next, ...(next.trim() && query.view === 'folders' ? { view: '' } : {}) }, true)}
         />
-        <select value={query.status || 'all'} aria-label="状态" onChange={event => onChange({ status: event.target.value === 'all' ? '' : event.target.value, filter: '' })}>
+        <select value={query.status || 'all'} aria-label="状态" onChange={event => onChange({ status: event.target.value === 'all' ? '' : event.target.value, filter: '', ...(event.target.value !== 'all' && query.view === 'folders' ? { view: '' } : {}) })}>
           {libraryStatuses.map(([value, label]) => {
             if (value === 'unassigned' && !unassigned.length && !teamOnly) return null;
             const count = value === 'attention' ? scoped.filter(attention).length + myBriefs.length
@@ -1776,7 +2318,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           })}
           {Object.hasOwn(legacyStatuses, query.status) && <option value={query.status}>{legacyStatuses[query.status]}</option>}
         </select>
-        {!showLibraryRail && tags.length > 0 && <select value={query.tag} aria-label="标签" onChange={event => onChange({ tag: event.target.value })}>
+        {!showLibraryRail && tags.length > 0 && <select value={query.tag} aria-label="标签" onChange={event => onChange({ tag: event.target.value, ...(event.target.value && query.view === 'folders' ? { view: '' } : {}) })}>
           <option value="">标签</option>{tags.map(value => <option key={value}>{value}</option>)}</select>}
         <div className="dw-segments" aria-label="稿件布局">
           <button aria-pressed={mode === 'cards'} type="button" onClick={() => onChange({ mode: '' })} aria-label="卡片墙"><Grid2X2 /></button>
@@ -1807,26 +2349,26 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           data-testid="design-library-rail"
           data-mobile-open={mobileRailExpanded || undefined}
         >
-          {/* 顶部浏览维度切换 + 窄屏折叠展开按钮 */}
+          {/* 顶部浏览维度切换：默认「全部 · 按更新」一次性平铺全部最新更新（无文件夹遮挡），需要看文件夹卡片墙时再切「文件夹视图」 */}
           <div className="db-rail-top-row">
             <div className="dw-segments db-rail-mode-segments" aria-label="浏览维度" data-testid="view-mode-segments">
               <button
                 type="button"
-                data-testid="view-mode-overview"
-                aria-pressed={!isAllFlatView}
-                onClick={() => onChange({ view: '' })}
-                title="按最新面板、团队空间与文件夹分层浏览"
+                data-testid="view-mode-all"
+                aria-pressed={!isFoldersWallView && !isInsideNamedFolder && !isUnfiledRootFilter}
+                onClick={() => onChange({ view: '', group: '', module: '', focus: '' })}
+                title="一次性看全部稿件与画板，不按文件夹折叠，严格按最新更新时间倒序排列"
               >
-                分层总览
+                全部 · 按更新 {unfoldedAllCount}
               </button>
               <button
                 type="button"
-                data-testid="view-mode-all"
-                aria-pressed={isAllFlatView}
-                onClick={() => onChange({ view: 'all', group: '', module: '' })}
-                title="打通所有文件夹与空间平铺展示，按最近更新时间排序直接搜索"
+                data-testid="view-mode-folders"
+                aria-pressed={isFoldersWallView}
+                onClick={() => onChange({ view: 'folders', group: '', module: '', focus: '', q: '', tag: '', status: '', filter: '', team: '', framework: '', frameworkFilter: '' })}
+                title="切换到文件夹卡片墙视图管理目录"
               >
-                全部平铺 {totalDesignCount + totalBoardCount}
+                文件夹视图 {populatedFolders.length}
               </button>
             </div>
             <button
@@ -1839,225 +2381,164 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
             </button>
           </div>
 
-          {/* 空间与团队（借鉴 MAP 网页托管 SpaceBar / TeamSwitcher：行内即建、双击重命名、拖拽即移入） */}
-          <div className="db-rail-section" data-testid="section-teams-bar">
+          {/* 关注与提醒（置顶注意力中心：谁找我、状态变更了什么、今天更新、全部时间流） */}
+          <div className="db-rail-section" data-testid="rail-attention-section">
             <div className="db-rail-heading">
-              <span>空间与团队</span>
-              {canHumanOrganize && command && (
+              <span>关注与提醒</span>
+              {activeFocusFilter && (
                 <button
                   type="button"
-                  className="db-rail-head-action"
-                  data-testid="create-team-btn"
-                  aria-label="新建团队空间"
-                  title="新建团队空间"
-                  onClick={() => setCreatingTeam(v => !v)}
+                  className="db-rail-clear-link"
+                  data-testid="rail-clear-focus-btn"
+                  onClick={() => onChange({ focus: '' })}
+                  title="返回全部时间流"
                 >
-                  <Plus size={13} />
+                  <X size={11} /> 全部
                 </button>
               )}
             </div>
-            {creatingTeam && (
-              <div className="db-rail-inline-form" data-testid="create-team-form">
-                <input
-                  type="text"
-                  data-testid="create-team-input"
-                  placeholder="团队名称（回车创建）"
-                  value={newTeamLabel}
-                  onChange={e => setNewTeamLabel(e.target.value)}
-                  onKeyDown={e => {
-                    e.stopPropagation();
-                    if (e.key === 'Enter') void submitCreateTeam();
-                    if (e.key === 'Escape') {
-                      setCreatingTeam(false);
-                      setNewTeamLabel('');
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  className="db-rail-form-btn db-rail-form-btn--primary"
-                  data-testid="confirm-create-team-btn"
-                  aria-label="保存新团队"
-                  onClick={() => void submitCreateTeam()}
-                >
-                  <Check size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="db-rail-form-btn"
-                  aria-label="取消新建团队"
-                  onClick={() => {
-                    setCreatingTeam(false);
-                    setNewTeamLabel('');
-                  }}
-                >
-                  <X size={13} />
-                </button>
-              </div>
-            )}
             <div className="db-rail-list">
               <button
                 type="button"
                 className="db-rail-item"
-                data-testid="space-pill-all"
-                aria-pressed={!activeTeamFilter}
-                onClick={() => onChange({ team: '' })}
+                data-testid="rail-focus-all"
+                aria-pressed={!isFoldersWallView && !isInsideNamedFolder && !isUnfiledRootFilter && !activeFocusFilter}
+                onClick={() => onChange({ focus: '', view: '', group: '', module: '' })}
+                title="按时间结构（今天 / 近 7 天 / 近 30 天 / 月份）一次性看全部稿件与画板"
               >
-                <Layers size={13} className="db-rail-icon" />
-                <span className="db-rail-item-name">全部空间</span>
-                <span className="db-rail-count">{allSpaceCount}</span>
+                <Clock size={13} className="db-rail-icon" />
+                <span className="db-rail-item-name">全部时间流</span>
+                <span className="db-rail-count">{focusAllTotal}</span>
               </button>
               <button
                 type="button"
                 className="db-rail-item"
-                data-testid="space-pill-personal"
-                data-drop-active={dropTargetId === 'space:personal' || undefined}
-                aria-pressed={activeTeamFilter === 'personal'}
-                onClick={() => onChange({ team: activeTeamFilter === 'personal' ? '' : 'personal' })}
-                onDragOver={event => {
-                  if (draggingItem?.kind === 'board' || event.dataTransfer?.types?.includes('application/x-cds-design-item')) {
-                    event.preventDefault();
-                    setDropTargetId('space:personal');
-                  }
-                }}
-                onDragLeave={() => {
-                  if (dropTargetId === 'space:personal') setDropTargetId(null);
-                }}
-                onDrop={handleDropOnSpace('personal')}
-                title="点击筛选仅本人可见的个人画板（各账号严格隔离）；将画板拖到此处可收回个人空间"
+                data-testid="rail-focus-mine"
+                aria-pressed={activeFocusFilter === 'mine'}
+                onClick={() => onChange({ focus: activeFocusFilter === 'mine' ? '' : 'mine', ...(query.view === 'folders' ? { view: '' } : {}) })}
+                title="查看指派给我评审、待我接手实施、反馈待我回复或分配给我的需求"
               >
-                <Lock size={13} className="db-rail-icon" />
-                <span className="db-rail-item-name">我的个人空间</span>
-                {dropTargetId === 'space:personal' ? (
-                  <span className="db-rail-drop-hint">松开收回</span>
-                ) : (
-                  <span className="db-rail-count">{personalSpaceCount}</span>
-                )}
+                <Bell size={13} className="db-rail-icon" />
+                <span className="db-rail-item-name">谁找我 · 待处理</span>
+                <span className={`db-rail-count${whoNeedsMeTotal > 0 ? ' db-rail-count--alert' : ''}`}>{whoNeedsMeTotal}</span>
               </button>
               <button
                 type="button"
                 className="db-rail-item"
-                data-testid="space-pill-public-team"
-                data-drop-active={dropTargetId === 'space:public-team' || undefined}
-                aria-pressed={activeTeamFilter === 'public-team'}
-                onClick={() => onChange({ team: activeTeamFilter === 'public-team' ? '' : 'public-team' })}
-                onDragOver={event => {
-                  if (draggingItem?.kind === 'board' || event.dataTransfer?.types?.includes('application/x-cds-design-item')) {
-                    event.preventDefault();
-                    setDropTargetId('space:public-team');
-                  }
-                }}
-                onDragLeave={() => {
-                  if (dropTargetId === 'space:public-team') setDropTargetId(null);
-                }}
-                onDrop={handleDropOnSpace('public-team')}
-                title="点击查看项目公共共享资产；将个人画板拖到此处即可共享到团队"
+                data-testid="rail-focus-changes"
+                aria-pressed={activeFocusFilter === 'changes'}
+                onClick={() => onChange({ focus: activeFocusFilter === 'changes' ? '' : 'changes', ...(query.view === 'folders' ? { view: '' } : {}) })}
+                title="查看版本升级、提请评审、验收结论、交接状态变更、新讨论及定版画板"
               >
-                <Users size={13} className="db-rail-icon" />
-                <span className="db-rail-item-name">项目公共团队</span>
-                {dropTargetId === 'space:public-team' ? (
-                  <span className="db-rail-drop-hint">松开共享</span>
-                ) : (
-                  <span className="db-rail-count">{publicTeamSpaceCount}</span>
-                )}
+                <Sparkles size={13} className="db-rail-icon" />
+                <span className="db-rail-item-name">状态变更 · 新动态</span>
+                <span className={`db-rail-count${unreadChangesCount > 0 ? ' db-rail-count--change' : ''}`}>{statusChangesTotal}</span>
               </button>
-              {allTeams.map(team => {
-                const isRenamingThisTeam = renamingTeamId === team.id;
-                const teamCount = countForTeam(team.id);
-                if (isRenamingThisTeam) {
-                  return (
-                    <div key={team.id} className="db-rail-inline-form" data-testid={`rename-team-form-${team.id}`}>
-                      <input
-                        type="text"
-                        data-testid={`rename-team-input-${team.id}`}
-                        value={renameTeamDraft}
-                        onChange={e => setRenameTeamDraft(e.target.value)}
-                        onKeyDown={e => {
-                          e.stopPropagation();
-                          if (e.key === 'Enter') void submitRenameTeam(team.id, team.label);
-                          if (e.key === 'Escape') setRenamingTeamId(null);
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="db-rail-form-btn db-rail-form-btn--primary"
-                        aria-label="确认重命名团队"
-                        onClick={() => void submitRenameTeam(team.id, team.label)}
-                      >
-                        <Check size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="db-rail-form-btn"
-                        aria-label="取消重命名团队"
-                        onClick={() => setRenamingTeamId(null)}
-                      >
-                        <X size={13} />
-                      </button>
-                    </div>
-                  );
-                }
-                return (
-                  <div key={team.id} className="db-rail-row">
-                    <button
-                      type="button"
-                      className="db-rail-item"
-                      data-testid={`space-pill-team-${team.id}`}
-                      data-drop-active={dropTargetId === `space:${team.id}` || undefined}
-                      aria-pressed={activeTeamFilter === team.id}
-                      onClick={() => onChange({ team: activeTeamFilter === team.id ? '' : team.id })}
-                      onDragOver={event => {
-                        if (draggingItem?.kind === 'board' || event.dataTransfer?.types?.includes('application/x-cds-design-item')) {
-                          event.preventDefault();
-                          setDropTargetId(`space:${team.id}`);
-                        }
-                      }}
-                      onDragLeave={() => {
-                        if (dropTargetId === `space:${team.id}`) setDropTargetId(null);
-                      }}
-                      onDrop={handleDropOnSpace(team)}
-                      title={`点击查看「${team.label}」团队空间，或直接将画板拖入该团队`}
-                    >
-                      <Users size={13} className="db-rail-icon" />
-                      <span className="db-rail-item-name">{team.label}</span>
-                      {dropTargetId === `space:${team.id}` ? (
-                        <span className="db-rail-drop-hint">松开移入</span>
-                      ) : (
-                        <span className="db-rail-count">{teamCount}</span>
-                      )}
-                    </button>
-                    {canHumanOrganize && command && (
-                      <span className="db-rail-row-actions">
-                        <button
-                          type="button"
-                          className="db-rail-micro-btn"
-                          data-testid={`rename-team-btn-${team.id}`}
-                          aria-label={`重命名团队 ${team.label}`}
-                          title="重命名团队"
-                          onClick={() => {
-                            setRenamingTeamId(team.id);
-                            setRenameTeamDraft(team.label);
-                          }}
-                        >
-                          <Edit3 size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          className="db-rail-micro-btn"
-                          data-testid={`delete-team-btn-${team.id}`}
-                          aria-label={`移出并删除团队 ${team.label}`}
-                          title="解散团队（内部画板自动保留在项目公共团队）"
-                          onClick={() => void submitDeleteTeam(team.id)}
-                        >
-                          <Trash2 size={12} />
-                        </button>
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
+              <button
+                type="button"
+                className="db-rail-item"
+                data-testid="rail-focus-today"
+                aria-pressed={activeFocusFilter === 'today'}
+                onClick={() => onChange({ focus: activeFocusFilter === 'today' ? '' : 'today', ...(query.view === 'folders' ? { view: '' } : {}) })}
+                title="仅看今天（北京时间）有新推进或新发布的稿件与画板"
+              >
+                <Activity size={13} className="db-rail-icon" />
+                <span className="db-rail-item-name">今天更新</span>
+                <span className={`db-rail-count${todayTotalCount > 0 ? ' db-rail-count--today' : ''}`}>{todayTotalCount}</span>
+              </button>
             </div>
           </div>
+
+          {/* 系统归类（自动识别显式归属与框架 / designKey / 分组前缀，完整呈现 MAP / CDS / LLMGW 及其子模块类型） */}
+          {effectiveSystems.length >= 2 && (
+            <div className="db-rail-section" data-testid="rail-systems-section">
+              <div className="db-rail-heading">
+                <span>系统归类</span>
+                {query.system && (
+                  <button
+                    type="button"
+                    className="db-rail-clear-link"
+                    data-testid="rail-clear-system-btn"
+                    onClick={() => onChange({ system: '', module: '' })}
+                    title="返回全部系统"
+                  >
+                    <X size={11} /> 全部
+                  </button>
+                )}
+              </div>
+              <div className="db-rail-list">
+                <button
+                  type="button"
+                  className="db-rail-item"
+                  data-testid="rail-system-all"
+                  aria-pressed={!query.system}
+                  onClick={() => onChange({ system: '', module: '', group: '' })}
+                  title="查看全部系统的设计稿与自由画板"
+                >
+                  <Layers size={13} className="db-rail-icon" />
+                  <span className="db-rail-item-name">全部系统</span>
+                  <span className="db-rail-count">{(showDesigns ? drafts.length : 0) + (showBoards ? boards.length : 0)}</span>
+                </button>
+                {effectiveSystems.map(sysRow => {
+                  const sysTotal = countForSystem(sysRow.id);
+                  const isSysActive = query.system === sysRow.id;
+                  return (
+                    <div key={sysRow.id} className="db-rail-sys-group">
+                      <button
+                        type="button"
+                        className="db-rail-item"
+                        data-testid={`rail-system-${sysRow.id}`}
+                        aria-pressed={isSysActive && !query.module}
+                        onClick={() =>
+                          onChange({
+                            system: isSysActive && !query.module ? '' : sysRow.id,
+                            module: '',
+                            group: '',
+                            ...(query.view === 'folders' ? { view: '' } : {}),
+                          })
+                        }
+                        title={`查看 ${sysRow.name} 系统下的全部类型与稿件（${sysTotal} 项）`}
+                      >
+                        <Layers size={13} className="db-rail-icon" />
+                        <span className="db-rail-item-name">{sysRow.name}</span>
+                        <span className="db-rail-count">{sysTotal}</span>
+                      </button>
+                      {isSysActive && sysRow.modules.length > 0 && (
+                        <div className="db-rail-submodules" data-testid={`rail-submodules-${sysRow.id}`}>
+                          {sysRow.modules.map(modRow => {
+                            const modCount = countForSystem(sysRow.id, modRow.id);
+                            if (modCount === 0 && query.module !== modRow.id) return null;
+                            const isModActive = query.module === modRow.id;
+                            return (
+                              <button
+                                type="button"
+                                key={modRow.id}
+                                className="db-rail-subitem"
+                                data-testid={`rail-module-${sysRow.id}-${modRow.id}`}
+                                aria-pressed={isModActive}
+                                onClick={() =>
+                                  onChange({
+                                    system: sysRow.id,
+                                    module: isModActive ? '' : modRow.id,
+                                    group: '',
+                                    ...(query.view === 'folders' ? { view: '' } : {}),
+                                  })
+                                }
+                                title={`${sysRow.name} · ${modRow.name}（${modCount} 项）`}
+                              >
+                                <span className="db-rail-item-name">{modRow.name}</span>
+                                <span className="db-rail-count">{modCount}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* 文件夹目录树（常驻左轨，无需滚到底部即可随时将卡片拖入任意文件夹或外层根目录） */}
           <div className="db-rail-section db-rail-collapsible" data-testid="rail-folders-section">
@@ -2069,8 +2550,8 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                     type="button"
                     className="db-rail-clear-link"
                     data-testid="rail-clear-filters-btn"
-                    onClick={() => onChange({ group: '', module: '', tag: '', team: '', status: '', filter: '', q: '' })}
-                    title="清空当前空间、目录、标签与搜索筛选"
+                    onClick={() => onChange({ focus: '', system: '', group: '', module: '', tag: '', team: '', status: '', filter: '', q: '' })}
+                    title="清空当前关注、系统、空间、目录、标签与搜索筛选"
                   >
                     清空筛选
                   </button>
@@ -2132,73 +2613,154 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
               <button
                 type="button"
                 className="db-rail-item"
-                data-testid="drop-outer-root"
-                data-drop-active={dropTargetId === 'drop:outer-root' || undefined}
-                aria-pressed={!module && !query.group && !isAllFlatView}
+                data-testid="rail-folder-all"
+                aria-pressed={!isInsideNamedFolder && !isUnfiledRootFilter && !isFoldersWallView}
                 onClick={() => onChange({ group: '', module: '', view: '' })}
-                onDragOver={event => {
-                  if (!canHumanOrganize) return;
-                  event.preventDefault();
-                  setDropTargetId('drop:outer-root');
-                }}
-                onDragLeave={() => {
-                  if (dropTargetId === 'drop:outer-root') setDropTargetId(null);
-                }}
-                onDrop={canHumanOrganize ? handleDropOnOuterRoot : undefined}
-                title="点击回到全部目录总览；将卡片拖到此处即可移出文件夹放回外层根目录"
+                title="不按文件夹拆分，一次性平铺查看全部最新更新内容"
               >
-                <ArrowUpLeft size={13} className="db-rail-icon" />
-                <span className="db-rail-item-name">全部目录（外层根）</span>
-                {dropTargetId === 'drop:outer-root' ? (
-                  <span className="db-rail-drop-hint">松开移出</span>
-                ) : (
-                  <span className="db-rail-count">{populatedFolders.length}</span>
-                )}
+                <LayoutGrid size={13} className="db-rail-icon" />
+                <span className="db-rail-item-name">全部（不按文件夹）</span>
+                <span className="db-rail-count">{unfoldedAllCount}</span>
               </button>
+              {(unfiledRootCount > 0 || isUnfiledRootFilter || canHumanOrganize) && (
+                <button
+                  type="button"
+                  className="db-rail-item"
+                  data-testid="drop-outer-root"
+                  data-drop-active={dropTargetId === 'drop:outer-root' || undefined}
+                  aria-pressed={isUnfiledRootFilter}
+                  onClick={() => onChange({ group: isUnfiledRootFilter ? '' : '__root__', module: '', view: '' })}
+                  onDragOver={event => {
+                    if (!canHumanOrganize) return;
+                    event.preventDefault();
+                    setDropTargetId('drop:outer-root');
+                  }}
+                  onDragLeave={() => {
+                    if (dropTargetId === 'drop:outer-root') setDropTargetId(null);
+                  }}
+                  onDrop={canHumanOrganize ? handleDropOnOuterRoot : undefined}
+                  title="点击筛选未归入任何文件夹的外层内容；将卡片拖到此处即可移出文件夹"
+                >
+                  <ArrowUpLeft size={13} className="db-rail-icon" />
+                  <span className="db-rail-item-name">未归档（外层根）</span>
+                  {dropTargetId === 'drop:outer-root' ? (
+                    <span className="db-rail-drop-hint">松开移出</span>
+                  ) : (
+                    <span className="db-rail-count">{unfiledRootCount}</span>
+                  )}
+                </button>
+              )}
               {visibleRailFolders.map(([key, folder]) => {
                 const totalCount = folder.entries.length + folder.boards.length;
                 const isFolderActive = folder.scope
                   ? query.system === folder.scope.systemId && query.module === folder.scope.moduleId
                   : query.group === key;
                 const dropKey = `rail-folder:${key}`;
+                const canRenameOrDissolveRail = canHumanOrganize && Boolean(command) && !folder.scope;
+                const isRenamingRail = renamingFolderKey === key && !isFoldersWallView;
+                if (isRenamingRail) {
+                  return (
+                    <div key={key} className="db-rail-inline-form" data-testid={`rail-rename-folder-form-${folder.name}`}>
+                      <input
+                        type="text"
+                        data-testid={`rail-rename-folder-input-${folder.name}`}
+                        value={renameFolderDraft}
+                        onChange={e => setRenameFolderDraft(e.target.value)}
+                        onKeyDown={e => {
+                          e.stopPropagation();
+                          if (e.key === 'Enter') void submitRenameFolder(folder.name);
+                          if (e.key === 'Escape') setRenamingFolderKey(null);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="db-rail-form-btn db-rail-form-btn--primary"
+                        aria-label="确认重命名文件夹"
+                        onClick={() => void submitRenameFolder(folder.name)}
+                      >
+                        <Check size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="db-rail-form-btn"
+                        aria-label="取消重命名文件夹"
+                        onClick={() => setRenamingFolderKey(null)}
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  );
+                }
                 return (
-                  <button
-                    type="button"
-                    key={key}
-                    className="db-rail-item"
-                    data-testid={`rail-folder-${folder.name}`}
-                    data-drop-active={dropTargetId === dropKey || undefined}
-                    aria-pressed={isFolderActive}
-                    onClick={() => openFolder(key, folder.scope)}
-                    onDragOver={event => {
-                      if (!canHumanOrganize) return;
-                      event.preventDefault();
-                      setDropTargetId(dropKey);
-                    }}
-                    onDragLeave={() => {
-                      if (dropTargetId === dropKey) setDropTargetId(null);
-                    }}
-                    onDrop={canHumanOrganize ? handleDropOnFolder(key, folder.name, folder.scope) : undefined}
-                    title={`点击打开「${folder.name}」；将卡片拖到此处即可归入该文件夹`}
-                  >
-                    <Folder size={13} className="db-rail-icon" />
-                    <span className="db-rail-item-name">{folder.name}</span>
-                    {dropTargetId === dropKey ? (
-                      <span className="db-rail-drop-hint">松开移入</span>
-                    ) : (
-                      <span className="db-rail-count">{totalCount}</span>
+                  <div key={key} className="db-rail-row">
+                    <button
+                      type="button"
+                      className="db-rail-item"
+                      data-testid={`rail-folder-${folder.name}`}
+                      data-drop-active={dropTargetId === dropKey || undefined}
+                      aria-pressed={isFolderActive}
+                      onClick={() =>
+                        isFolderActive
+                          ? onChange({ group: '', module: '', view: '' })
+                          : openFolder(key, folder.scope)
+                      }
+                      onDragOver={event => {
+                        if (!canHumanOrganize) return;
+                        event.preventDefault();
+                        setDropTargetId(dropKey);
+                      }}
+                      onDragLeave={() => {
+                        if (dropTargetId === dropKey) setDropTargetId(null);
+                      }}
+                      onDrop={canHumanOrganize ? handleDropOnFolder(key, folder.name, folder.scope) : undefined}
+                      title={`点击仅看「${folder.name}」（再次点击返回全部平铺）；将卡片拖到此处即可归入该文件夹`}
+                    >
+                      <Folder size={13} className="db-rail-icon" />
+                      <span className="db-rail-item-name">{folder.name}</span>
+                      {dropTargetId === dropKey ? (
+                        <span className="db-rail-drop-hint">松开移入</span>
+                      ) : (
+                        <span className="db-rail-count">{totalCount}</span>
+                      )}
+                    </button>
+                    {canRenameOrDissolveRail && (
+                      <span className="db-rail-row-actions">
+                        <button
+                          type="button"
+                          className="db-rail-micro-btn"
+                          data-testid={`rail-rename-folder-btn-${folder.name}`}
+                          aria-label={`重命名文件夹 ${folder.name}`}
+                          title="重命名文件夹"
+                          onClick={() => {
+                            setRenamingFolderKey(key);
+                            setRenameFolderDraft(folder.name);
+                          }}
+                        >
+                          <Edit3 size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="db-rail-micro-btn"
+                          data-testid={`rail-dissolve-folder-btn-${folder.name}`}
+                          aria-label={`解散文件夹 ${folder.name}`}
+                          title="解散文件夹（内部稿件与画板自动保留在外层根目录）"
+                          onClick={() => void submitDissolveFolder(folder.name)}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </span>
                     )}
-                  </button>
+                  </div>
                 );
               })}
-              {populatedFolders.length > VISIBLE_RAIL_FOLDERS && !draggingItem && (
+              {namedRailFolders.length > VISIBLE_RAIL_FOLDERS && !draggingItem && (
                 <button
                   type="button"
                   className="db-rail-more"
                   data-testid="rail-folders-more-btn"
                   onClick={() => setShowAllFolders(v => !v)}
                 >
-                  {showAllFolders ? '收起目录' : `更多目录 · ${populatedFolders.length - VISIBLE_RAIL_FOLDERS}`}
+                  {showAllFolders ? '收起目录' : `更多目录 · ${namedRailFolders.length - VISIBLE_RAIL_FOLDERS}`}
                 </button>
               )}
             </div>
@@ -2231,7 +2793,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                       className="db-rail-item"
                       data-testid={`rail-tag-${item.tag}`}
                       aria-pressed={isActiveRailTag}
-                      onClick={() => onChange({ tag: isActiveRailTag ? '' : item.tag })}
+                      onClick={() => onChange({ tag: isActiveRailTag ? '' : item.tag, ...(query.view === 'folders' ? { view: '' } : {}) })}
                       title={`#${item.tag}（${item.count} 项）`}
                     >
                       <Hash size={12} className="db-rail-icon" />
@@ -2260,37 +2822,64 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
         : <p className="dw-placeholder">此范围还没有已登记的设计框架。</p>)
         : <>
           {/* 空间结论横条（借鉴 MAP 网页托管 libraryHeadline + TeamSpaceHeader：结论先行 + 团队协作成员标识 + 目录返回） */}
-          {showLibraryRail && (hasAnyBoards || isAllFlatView || hasActiveRailFilter) && (
+          {showLibraryRail && (
             <div
               className="db-library-headline"
               data-testid="design-library-headline"
-              data-filtered={(hasActiveRailFilter || isAllFlatView || Boolean(draggingItem)) ? 'true' : undefined}
+              data-filtered={(hasActiveRailFilter || isFoldersWallView || Boolean(draggingItem)) ? 'true' : undefined}
             >
               <div className="db-headline-main">
                 <strong className="db-headline-lead">
-                  {activeTeamFilter === 'personal' ? (
-                    <><Lock size={13} />我的个人空间</>
-                  ) : activeTeamFilter === 'public-team' ? (
-                    <><Users size={13} />项目公共团队</>
-                  ) : activeCustomTeam ? (
-                    <><Users size={13} />团队 · {activeCustomTeam.label}</>
+                  {isFoldersWallView ? (
+                    <><Folder size={13} />文件夹视图</>
+                  ) : activeFocusFilter === 'mine' ? (
+                    <><Bell size={13} />谁找我 · 待处理</>
+                  ) : activeFocusFilter === 'changes' ? (
+                    <><Sparkles size={13} />状态变更 · 新动态</>
+                  ) : activeFocusFilter === 'today' ? (
+                    <><Activity size={13} />今天更新</>
+                  ) : isInsideNamedFolder ? (
+                    <><Folder size={13} />{system && module ? `${system.name} · ${module.name}` : (module?.name ?? folderTitle(query.group))}</>
+                  ) : isUnfiledRootFilter ? (
+                    <><ArrowUpLeft size={13} />未归档（外层根）</>
                   ) : query.tag ? (
                     <><Hash size={13} />{normalizeBoardTagToken(query.tag)}</>
-                  ) : module || query.group ? (
-                    <><Folder size={13} />{module?.name ?? folderTitle(query.group)}</>
-                  ) : isAllFlatView ? (
-                    '全部面板与稿件平铺'
+                  ) : query.search.trim() ? (
+                    <>搜索「{query.search.trim()}」</>
+                  ) : system ? (
+                    <><Layers size={13} />{system.name} · 全部最新更新</>
                   ) : (
-                    '设计资产总览'
+                    <><Clock size={13} />全部最新更新</>
                   )}
                 </strong>
                 <span className="db-headline-stats">
-                  共 {totalDesignCount + totalBoardCount} 项（{totalDesignCount} 份稿件 · {totalBoardCount} 张画板）
-                  {recent7dCount > 0 ? ` · 近 7 天活跃 ${recent7dCount} 项` : ''}
+                  {isFoldersWallView ? (
+                    <>
+                      共 {populatedFolders.length} 个文件夹
+                      {outerRootItems.length > 0 ? ` · 外层未归档 ${outerRootItems.length} 项` : ''}
+                    </>
+                  ) : (
+                    <>
+                      共 {flatStreamItems.length + (showAttentionOnOverview ? pendingTotal : 0)} 项
+                      {hasAnyBoards && !activeFocusFilter ? `（${totalDesignCount} 份设计稿 · ${totalBoardCount} 张画板）` : hasAnyBoards ? `（${totalDesignCount} 份设计稿 · ${totalBoardCount} 张画板${activeFocusFilter === 'mine' && pendingBriefs.length > 0 ? ` · ${pendingBriefs.length} 份需求` : ''}）` : ''}
+                      {isFlatChronologicalMode ? ' · 按时间结构分段平铺' : ''}
+                      {recent7dCount > 0 && !activeFocusFilter ? ` · 近 7 天活跃 ${recent7dCount} 项` : ''}
+                    </>
+                  )}
                 </span>
+                {kindFilter === 'board' && onOpenTutorial && (
+                  <button
+                    type="button"
+                    className="db-inline-guide-link"
+                    data-testid="personal-boards-guide-link"
+                    onClick={onOpenTutorial}
+                  >
+                    新人三步指南
+                  </button>
+                )}
               </div>
               <div className="db-headline-actions">
-                {spaceContributors.length > 0 && (Boolean(activeTeamFilter) || isAllFlatView) && (
+                {spaceContributors.length > 0 && !isFoldersWallView && (
                   <span className="db-contributor-stack" aria-label={`参与成员 ${spaceContributors.length} 人`}>
                     {spaceContributors.slice(0, 5).map(person => (
                       <span key={person} className="db-contributor-dot" title={person}>
@@ -2302,7 +2891,18 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                     )}
                   </span>
                 )}
-                {(module || query.group) && (
+                {isFoldersWallView && (
+                  <button
+                    type="button"
+                    className="ep-text-button"
+                    data-testid="back-flat-all-btn"
+                    onClick={() => onChange({ view: '' })}
+                  >
+                    <LayoutGrid size={13} />
+                    切回全部最新更新
+                  </button>
+                )}
+                {(isInsideNamedFolder || isUnfiledRootFilter) && (
                   <button
                     type="button"
                     className="ep-text-button"
@@ -2310,36 +2910,23 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                     onClick={() => onChange({ group: '', module: '', view: '' })}
                   >
                     <ArrowUpLeft size={13} />
-                    返回全部文件夹
+                    返回全部最新更新
                   </button>
                 )}
                 {draggingItem && canHumanOrganize && (
                   <span className="db-headline-drag-tip">
-                    正在拖拽「{draggingItem.title}」— 拖至左侧团队空间、文件夹或外层根即可归档
+                    正在拖拽「{draggingItem.title}」— 拖至左侧文件夹或外层根即可归档
                   </span>
                 )}
               </div>
             </div>
           )}
 
-          {(home || attentionOnly) && pendingTotal > 0 && <section aria-label="等你处理" data-testid="section-attention">
+          {(showAttentionOnOverview || attentionOnly) && pendingTotal > 0 && <section aria-label="等你处理" data-testid="section-attention">
             <h2>等你处理 <small>{pendingTotal}</small></h2>
             <div className={layout}>
               {pending.map(renderCard)}
-              {pendingBriefs.map(brief => <SurfaceCard asChild key={brief.designKey} surfaceId={`brief:${brief.designKey}`}>
-                <Link className="dw-design-card dw-brief-card"
-                to={'/design?' + new URLSearchParams({ project: projectId, brief: brief.designKey })}>
-                <span className="dw-thumb">
-                  {isNewDesignRequirement(brief, viewer) && <small className="dw-card-new">新需求</small>}
-                  <Folder size={24} aria-hidden />
-                </span>
-                <footer>
-                  <div className="dw-card-heading"><strong className="dw-card-title">{brief.title}</strong></div>
-                  <div className="dw-card-meta"><span className="dw-status">待出稿</span><time dateTime={brief.sharedAt}>{designDate(brief.sharedAt)}</time></div>
-                  <div className="dw-card-provenance"><small>{brief.assignee?.label ?? '等设计方认领'}</small></div>
-                </footer>
-                </Link>
-              </SurfaceCard>)}
+              {pendingBriefs.map(renderBriefCard)}
             </div>
           </section>}
           {attentionOnly && !pendingTotal && <p className="dw-placeholder">当前范围没有等你处理的事项。</p>}
@@ -2347,275 +2934,237 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
             ? <DesignRequirementList workspace={workspace} viewer={viewer} requirements={teamBriefs} />
             : <p className="dw-placeholder">当前范围没有待认领的需求。</p>)}
 
-          {home && mixedRecent.length > 0 && <section aria-label="最近更新" data-testid="section-recent">
-            <div className="db-sec-head-row dw-row">
-              <h2>最近更新</h2>
-              {(selected.length + visibleBoards.length) > mixedRecent.length && (
-                <button
-                  type="button"
-                  className="ep-text-button"
-                  data-testid="open-all-flat-from-recent"
-                  onClick={() => onChange({ view: 'all' })}
-                >
-                  查看全部 {selected.length + visibleBoards.length} 项
-                </button>
-              )}
-            </div>
-            <div className={layout} data-testid="recent-mixed-grid">
-              {mixedRecent.map(item => item.kind === 'design'
-                ? renderCard(item.entry)
-                : renderBoardCard(item.board))}
-            </div>
-          </section>}
-
-          {home && kindFilter === 'all' && myPersonalBoards.length > 0 && (
-            <section aria-label="我的个人画板" data-testid="section-personal-boards">
-              <div className="db-personal-sec-head">
-                <h2>我的个人画板 <small>{myPersonalBoards.length}</small></h2>
-                <span className="db-personal-sec-hint">
-                  免申请权限 · 账号严格隔离（仅本人可见，不打扰团队） · 可拖拽或一键移入团队空间
-                  {myPersonalBoards.length > 6 && (
-                    <>
-                      {' · '}
-                      <button
-                        type="button"
-                        className="db-inline-guide-link"
-                        data-testid="toggle-expand-personal-boards"
-                        onClick={() => setExpandAllPersonal(v => !v)}
-                      >
-                        {expandAllPersonal ? '收起' : `查看全部 ${myPersonalBoards.length} 张`}
-                      </button>
-                    </>
-                  )}
-                  {onOpenTutorial && (
-                    <>
-                      {' · '}
-                      <button type="button" className="db-inline-guide-link" data-testid="personal-boards-guide-link" onClick={onOpenTutorial}>
-                        新人三步指南
-                      </button>
-                    </>
-                  )}
-                </span>
-              </div>
-              <div className={layout}>
-                {(expandAllPersonal ? myPersonalBoards : myPersonalBoards.slice(0, 6)).map(renderBoardCard)}
-              </div>
-            </section>
-          )}
-
-          {home && outerRootItems.length > 0 && (
-            <section aria-label="外层目录文件" data-testid="section-outer-root-items">
-              <h2>外层目录 <small>{outerRootItems.length}</small></h2>
-              <div className={layout}>
-                {outerRootItems.map(item => item.kind === 'design' ? renderCard(item.entry) : renderBoardCard(item.board))}
-              </div>
-            </section>
-          )}
-
-          {home && populatedFolders.length > 0 && <section aria-label="文件夹" data-testid="section-folders">
-            <h2>文件夹 <small>{populatedFolders.length}</small></h2>
-            {populatedFolders.length > 0 && (
-              <div className="dw-card-grid">{populatedFolders.map(([key, folder]) => {
-                const waiting = folder.entries.filter(attention).length;
-                const waitingDraft = folderRequirements(key).filter(awaitingDraft).length;
-                const newVersions = folder.entries.filter(row => newDesignLabel(row, viewer)).length;
-                const totalCount = folder.entries.length + folder.boards.length;
-                const counts = [
-                  folder.entries.length > 0 && `${folder.entries.length} 份${hasAnyBoards ? '设计稿' : '稿件'}`,
-                  folder.boards.length > 0 && `${folder.boards.length} 张画板`,
-                ].filter(Boolean).join(' · ') || '空文件夹 · 可拖入文件';
-                const previews = folder.entries.slice(0, 2);
-                const folderBoards = folder.boards.slice(0, 2);
-                const tone = ['sage', 'sand', 'slate'][Math.abs([...key].reduce((n, c) => (31 * n + c.charCodeAt(0)) | 0, 0)) % 3];
-                const isRenaming = renamingFolderKey === key;
-                const canRenameOrDissolve = canHumanOrganize && Boolean(command) && !folder.scope;
-                return (
-                  <div
-                    key={key}
-                    className="db-folder-cell"
-                    data-testid={`folder-card-${folder.name}`}
-                    data-drop-active={dropTargetId === `folder:${key}` || undefined}
-                  >
-                    <button
-                      type="button"
-                      className="dw-folder dw-surface"
-                      data-tone={tone}
-                      onClick={() => openFolder(key, folder.scope)}
-                      onDragOver={event => {
-                        event.preventDefault();
-                        setDropTargetId(`folder:${key}`);
-                      }}
-                      onDragLeave={() => {
-                        if (dropTargetId === `folder:${key}`) setDropTargetId(null);
-                      }}
-                      onDrop={handleDropOnFolder(key, folder.name, folder.scope)}
-                    >
-                      <span className="dw-folder-art" data-count={previews.length + folderBoards.length}>
-                        {previews.map(row => <span key={row.id}><DesignCover folder projectId={projectId} entry={row} version={latestDesign(row)}
-                          theme={theme} pending={workspace.coverPending} richFallback={hasAnyBoards || isPrototypeBuild()} /></span>)}
-                        {folderBoards.map(board => <span key={board.id}><BoardMiniThumbnail board={board} theme={theme} /></span>)}
-                        {previews.length + folderBoards.length === 0 && (
-                          <span className="dw-mini-empty"><Folder size={20} /></span>
-                        )}
-                        {newVersions > 0 && <small className="dw-card-new">{newVersions} 份新</small>}
-                      </span>
-                      <span className="dw-folder-title">
-                        <strong title={folder.name}>{folder.name}</strong>
-                        <small>{totalCount} 项</small>
-                      </span>
-                      <span className="dw-folder-meta">
-                        <small>{counts}</small>
-                        {waiting > 0 && <small>{waiting} 件等你处理</small>}
-                        {waitingDraft > 0 && <small>{waitingDraft} 份待出稿</small>}
-                      </span>
-                    </button>
-                    {canRenameOrDissolve && !isRenaming && (
-                      <details className="db-folder-menu" data-testid={`folder-menu-${folder.name}`}>
-                        <summary
-                          className="db-folder-menu-btn"
-                          data-testid={`folder-menu-trigger-${folder.name}`}
-                          aria-label={`管理文件夹 ${folder.name}`}
-                          title="重命名文件夹或将内部文件移回外层目录"
-                        >
-                          <MoreHorizontal size={15} />
-                        </summary>
-                        <div className="db-folder-menu-pop">
-                          <button
-                            type="button"
-                            className="db-card-menu-item"
-                            data-testid={`rename-folder-btn-${folder.name}`}
-                            onClick={event => {
-                              const det = event.currentTarget.closest('details');
-                              if (det) det.open = false;
-                              setRenamingFolderKey(key);
-                              setRenameFolderDraft(folder.name);
-                            }}
-                          >
-                            <Edit3 size={13} />
-                            重命名文件夹
-                          </button>
-                          <button
-                            type="button"
-                            className="db-card-menu-item"
-                            data-testid={`dissolve-folder-btn-${folder.name}`}
-                            onClick={event => {
-                              const det = event.currentTarget.closest('details');
-                              if (det) det.open = false;
-                              void submitDissolveFolder(folder.name);
-                            }}
-                          >
-                            <Trash2 size={13} />
-                            解散并移回外层根目录
-                          </button>
-                        </div>
-                      </details>
-                    )}
-                    {isRenaming && (
-                      <div className="db-folder-rename-inline" data-testid={`rename-folder-form-${folder.name}`}>
-                        <input
-                          type="text"
-                          data-testid={`rename-folder-input-${folder.name}`}
-                          value={renameFolderDraft}
-                          onChange={e => setRenameFolderDraft(e.target.value)}
-                          onKeyDown={e => {
-                            e.stopPropagation();
-                            if (e.key === 'Enter') void submitRenameFolder(folder.name);
-                            if (e.key === 'Escape') setRenamingFolderKey(null);
-                          }}
-                        />
-                        <button type="button" className="ep-button ep-button--primary" data-testid={`confirm-rename-folder-${folder.name}`} onClick={() => void submitRenameFolder(folder.name)}>
-                          确定
-                        </button>
-                        <button type="button" className="ep-button" onClick={() => setRenamingFolderKey(null)}>
-                          取消
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}</div>
-            )}
-          </section>}
-
-          {!home && !attentionOnly && !teamOnly && <>
-            {module?.note && <p className="dw-muted">{module.note}</p>}
-            {folderBriefs.length > 0 && <DesignRequirementList workspace={workspace} viewer={viewer} requirements={folderBriefs} />}
-            {isAllFlatView && !statusGroups ? (
-              <section aria-label="全部面板与稿件" data-testid="section-all-flat">
-                <div className="db-sec-head-row">
-                  <h2>全部面板与稿件 <small>{allFlatItems.length}</small></h2>
-                  <span className="db-personal-sec-hint">已跨所有文件夹与团队空间按最新更新时间倒序平铺，可直接输入关键词全局检索</span>
-                </div>
-                {allFlatItems.length === 0 ? (
-                  <p className="dw-placeholder">没有找到匹配的设计稿或自由画板。</p>
-                ) : (
-                  <div className={layout} data-testid="all-flat-grid">
-                    {allFlatItems.map(item => item.kind === 'design' ? renderCard(item.entry) : renderBoardCard(item.board))}
-                  </div>
-                )}
-              </section>
-            ) : (
-              <>
-                {kindFilter === 'board' && visibleBoards.length > 0 && (
-                  <div className="db-board-scope-bar" role="toolbar" aria-label="画板归属筛选" data-testid="board-scope-toolbar">
-                    <div className="dw-segments">
-                      <button
-                        type="button"
-                        data-testid="board-scope-all"
-                        aria-pressed={boardScope === 'all'}
-                        onClick={() => setBoardScope('all')}
-                      >
-                        全部可见 {selectedBoards.length}
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="board-scope-mine"
-                        aria-pressed={boardScope === 'mine'}
-                        onClick={() => setBoardScope('mine')}
-                      >
-                        我的画板 {mineBoards.length}
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="board-scope-team"
-                        aria-pressed={boardScope === 'team'}
-                        onClick={() => setBoardScope('team')}
-                      >
-                        团队共享 {teamBoards.length}
-                      </button>
-                      {agentDraftBoards.length > 0 && (
-                        <button
-                          type="button"
-                          data-testid="board-scope-agent"
-                          aria-pressed={boardScope === 'agent'}
-                          onClick={() => setBoardScope('agent')}
-                        >
-                          智能体草稿 {agentDraftBoards.length}
-                        </button>
-                      )}
+          {/* 分支 A（全局默认）：非文件夹 · 全部最新更新时间结构流（一次性看全部，按真实最新更新时间倒序与时间轴分段，绝不把最近更新藏进文件夹） */}
+          {isFlatChronologicalMode && !attentionOnly && !teamOnly && (
+            <>
+              {!pendingTotal && !selected.length && !visibleBoards.length && !hasActiveRailFilter && !query.framework ? (
+                <p className="dw-placeholder">{system ? '此系统还没有稿件。' : '此项目还没有稿件。'}可以发布第一版设计，或从需求开始。</p>
+              ) : flatStreamItems.length === 0 ? (
+                !pendingTotal && (
+                  <p className="dw-placeholder">
+                    {activeFocusFilter === 'mine'
+                      ? '当前没有指派给你处理的设计稿、评审、反馈或待出稿需求。'
+                      : activeFocusFilter === 'today'
+                        ? '今天还没有新更新的设计稿或自由画板。'
+                        : hasAnyBoards
+                          ? '没有找到匹配的设计稿或自由画板。'
+                          : '这个范围没有匹配的稿件。'}
+                  </p>
+                )
+              ) : (
+                <section aria-label="全部最新更新" data-testid="section-all-flat">
+                  {(showAttentionOnOverview || !showLibraryRail) && (
+                    <div className="db-sec-head-row">
+                      <h2>全部最新更新 <small>{flatStreamItems.length}</small></h2>
                     </div>
-                    <span className="db-personal-sec-hint">新建画板免申请权限，默认归属个人不干扰他人；可随时拖拽或一键移入任一团队</span>
+                  )}
+                  <div className="db-time-stream" data-testid="all-flat-grid">
+                    {timeBuckets.map(bucket => (
+                      <div
+                        key={bucket.key}
+                        className="db-time-bucket"
+                        data-testid={`time-bucket-${bucket.key}`}
+                        data-today={bucket.isToday || undefined}
+                      >
+                        <div className="db-time-bucket-head">
+                          <span className="db-time-bucket-dot" aria-hidden="true" />
+                          <h3 className="db-time-bucket-title">{bucket.label}</h3>
+                          <span className="db-time-bucket-count">{bucket.items.length} 项</span>
+                          {bucket.changeCount > 0 && (
+                            <span className="db-time-bucket-summary">
+                              含动态变更 {bucket.changeCount} 项
+                            </span>
+                          )}
+                        </div>
+                        <div className={layout}>
+                          {bucket.items.map(item =>
+                            item.kind === 'design'
+                              ? renderCard(item.entry)
+                              : item.kind === 'board'
+                                ? renderBoardCard(item.board)
+                                : renderBriefCard(item.brief),
+                          )}
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                )}
-                {!selected.length && !filteredTabBoards.length && !folderBriefs.length && <p className="dw-placeholder">{hasAnyBoards ? '这个范围没有匹配的设计稿或画板。' : '这个范围没有匹配的稿件。'}</p>}
-                {filteredTabBoards.length > 0 && <section aria-label="自由画板">
+                </section>
+              )}
+            </>
+          )}
+
+          {/* 分支 B：点入单个具名文件夹 / 系统模块内部 */}
+          {isInsideNamedFolder && !attentionOnly && !teamOnly && (
+            <>
+              {module?.note && <p className="dw-muted">{module.note}</p>}
+              {folderBriefs.length > 0 && <DesignRequirementList workspace={workspace} viewer={viewer} requirements={folderBriefs} />}
+              {!selected.length && !filteredTabBoards.length && !folderBriefs.length && (
+                <p className="dw-placeholder">{hasAnyBoards ? '这个文件夹还没有匹配的设计稿或画板。' : '这个范围没有匹配的稿件。'}</p>
+              )}
+              {filteredTabBoards.length > 0 && (
+                <section aria-label="自由画板">
                   <h2>自由画板 <small>{filteredTabBoards.length}</small></h2>
                   <div className={layout}>
                     {filteredTabBoards.map(renderBoardCard)}
                   </div>
-                </section>}
-                {[...sections].map(([key, rows]) => <section key={key}>
-                  <h2>{statusGroups ? statusNames[key as keyof typeof statusNames] : <button type="button" className="ep-text-button"
-                    onClick={() => openFolder(key, folders.get(key)?.scope)}>{folderTitle(key)}</button>} <small>{rows.length}</small></h2>
+                </section>
+              )}
+              {[...sections].map(([key, rows]) => (
+                <section key={key}>
+                  <h2>{statusNames[key as keyof typeof statusNames] ?? folderTitle(key)} <small>{rows.length}</small></h2>
                   {cardGrid(rows)}
-                </section>)}
-              </>
-            )}
-          </>}
-          {module && visibleFrameworks.length > 0 && <section className="dw-fw-strip" aria-label="适用框架">
-            <h2>适用框架 <small>{visibleFrameworks.length}</small></h2><div>{frameworkTiles('tile')}</div>
-          </section>}
-          {home && !pendingTotal && !populatedFolders.length && !selected.length && !visibleBoards.length && <p className="dw-placeholder">{system ? '此系统还没有稿件。' : '此项目还没有稿件。'}可以发布第一版设计，或从需求开始。</p>}
+                </section>
+              ))}
+              {module && visibleFrameworks.length > 0 && (
+                <section className="dw-fw-strip" aria-label="适用框架">
+                  <h2>适用框架 <small>{visibleFrameworks.length}</small></h2>
+                  <div>{frameworkTiles('tile')}</div>
+                </section>
+              )}
+            </>
+          )}
+
+          {/* 分支 C：用户显式切换到「文件夹视图」（view=folders）卡片墙 */}
+          {isFoldersWallView && !attentionOnly && !teamOnly && (
+            <>
+              {outerRootItems.length > 0 && (
+                <section aria-label="外层目录文件" data-testid="section-outer-root-items">
+                  <h2>未归档（外层根） <small>{outerRootItems.length}</small></h2>
+                  <div className={layout}>
+                    {outerRootItems.map(item =>
+                      item.kind === 'design' ? renderCard(item.entry) : renderBoardCard(item.board),
+                    )}
+                  </div>
+                </section>
+              )}
+              {populatedFolders.length > 0 ? (
+                <section aria-label="文件夹" data-testid="section-folders">
+                  <h2>文件夹 <small>{populatedFolders.length}</small></h2>
+                  <div className="dw-card-grid">{populatedFolders.map(([key, folder]) => {
+                    const waiting = folder.entries.filter(attention).length;
+                    const waitingDraft = folderRequirements(key).filter(awaitingDraft).length;
+                    const newVersions = folder.entries.filter(row => newDesignLabel(row, viewer)).length;
+                    const totalCount = folder.entries.length + folder.boards.length;
+                    const counts = [
+                      folder.entries.length > 0 && `${folder.entries.length} 份${hasAnyBoards ? '设计稿' : '稿件'}`,
+                      folder.boards.length > 0 && `${folder.boards.length} 张画板`,
+                    ].filter(Boolean).join(' · ') || '空文件夹 · 可拖入文件';
+                    const previews = folder.entries.slice(0, 2);
+                    const folderBoards = folder.boards.slice(0, 2);
+                    const tone = ['sage', 'sand', 'slate'][Math.abs([...key].reduce((n, c) => (31 * n + c.charCodeAt(0)) | 0, 0)) % 3];
+                    const isRenaming = renamingFolderKey === key;
+                    const canRenameOrDissolve = canHumanOrganize && Boolean(command) && !folder.scope;
+                    return (
+                      <div
+                        key={key}
+                        className="db-folder-cell"
+                        data-testid={`folder-card-${folder.name}`}
+                        data-drop-active={dropTargetId === `folder:${key}` || undefined}
+                      >
+                        <button
+                          type="button"
+                          className="dw-folder dw-surface"
+                          data-tone={tone}
+                          onClick={() => openFolder(key, folder.scope)}
+                          onDragOver={event => {
+                            event.preventDefault();
+                            setDropTargetId(`folder:${key}`);
+                          }}
+                          onDragLeave={() => {
+                            if (dropTargetId === `folder:${key}`) setDropTargetId(null);
+                          }}
+                          onDrop={handleDropOnFolder(key, folder.name, folder.scope)}
+                        >
+                          <span className="dw-folder-art" data-count={previews.length + folderBoards.length}>
+                            {previews.map(row => <span key={row.id}><DesignCover folder projectId={projectId} entry={row} version={latestDesign(row)}
+                              theme={theme} pending={workspace.coverPending} richFallback={hasAnyBoards || isPrototypeBuild()} /></span>)}
+                            {folderBoards.map(board => <span key={board.id}><BoardMiniThumbnail board={board} theme={theme} /></span>)}
+                            {previews.length + folderBoards.length === 0 && (
+                              <span className="dw-mini-empty"><Folder size={20} /></span>
+                            )}
+                            {newVersions > 0 && <small className="dw-card-new">{newVersions} 份新</small>}
+                          </span>
+                          <span className="dw-folder-title">
+                            <strong title={folder.name}>{folder.name}</strong>
+                            <small>{totalCount} 项</small>
+                          </span>
+                          <span className="dw-folder-meta">
+                            <small>{counts}</small>
+                            {waiting > 0 && <small>{waiting} 件等你处理</small>}
+                            {waitingDraft > 0 && <small>{waitingDraft} 份待出稿</small>}
+                          </span>
+                        </button>
+                        {canRenameOrDissolve && !isRenaming && (
+                          <details className="db-folder-menu" data-testid={`folder-menu-${folder.name}`}>
+                            <summary
+                              className="db-folder-menu-btn"
+                              data-testid={`folder-menu-trigger-${folder.name}`}
+                              aria-label={`管理文件夹 ${folder.name}`}
+                              title="重命名文件夹或将内部文件移回外层目录"
+                            >
+                              <MoreHorizontal size={15} />
+                            </summary>
+                            <div className="db-folder-menu-pop">
+                              <button
+                                type="button"
+                                className="db-card-menu-item"
+                                data-testid={`rename-folder-btn-${folder.name}`}
+                                onClick={event => {
+                                  const det = event.currentTarget.closest('details');
+                                  if (det) det.open = false;
+                                  setRenamingFolderKey(key);
+                                  setRenameFolderDraft(folder.name);
+                                }}
+                              >
+                                <Edit3 size={13} />
+                                重命名文件夹
+                              </button>
+                              <button
+                                type="button"
+                                className="db-card-menu-item"
+                                data-testid={`dissolve-folder-btn-${folder.name}`}
+                                onClick={event => {
+                                  const det = event.currentTarget.closest('details');
+                                  if (det) det.open = false;
+                                  void submitDissolveFolder(folder.name);
+                                }}
+                              >
+                                <Trash2 size={13} />
+                                解散并移回外层根目录
+                              </button>
+                            </div>
+                          </details>
+                        )}
+                        {isRenaming && (
+                          <div className="db-folder-rename-inline" data-testid={`rename-folder-form-${folder.name}`}>
+                            <input
+                              type="text"
+                              data-testid={`rename-folder-input-${folder.name}`}
+                              value={renameFolderDraft}
+                              onChange={e => setRenameFolderDraft(e.target.value)}
+                              onKeyDown={e => {
+                                e.stopPropagation();
+                                if (e.key === 'Enter') void submitRenameFolder(folder.name);
+                                if (e.key === 'Escape') setRenamingFolderKey(null);
+                              }}
+                            />
+                            <button type="button" className="ep-button ep-button--primary" data-testid={`confirm-rename-folder-${folder.name}`} onClick={() => void submitRenameFolder(folder.name)}>
+                              确定
+                            </button>
+                            <button type="button" className="ep-button" onClick={() => setRenamingFolderKey(null)}>
+                              取消
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}</div>
+                </section>
+              ) : !outerRootItems.length ? (
+                <p className="dw-placeholder">{system ? '此系统还没有文件夹或稿件。' : '此项目还没有文件夹或稿件。'}</p>
+              ) : null}
+            </>
+          )}
         </>}
       </div>
     </div>
