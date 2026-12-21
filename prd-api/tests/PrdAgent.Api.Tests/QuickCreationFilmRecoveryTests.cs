@@ -64,6 +64,49 @@ public sealed class QuickCreationFilmRecoveryTests
     }
 
     [Fact]
+    public void PersistOnlyTheOwnersPendingPauseWhileTheSameWorkerIsStopping()
+    {
+        DesignArtifactRun Stopping()
+        {
+            var row = Committed();
+            row.LeaseExpiresAt = Now.AddMinutes(1);
+            row.CancelRequestedByUserId = row.UserId;
+            row.CancelRequestedAt = Now;
+            row.CodeFilmRuntimeSlot = "slot-A";
+            return row;
+        }
+        var request = Stopping();
+        var expression = QuickCreationFilmRecovery.PauseMatch(request, Now);
+        var matches = expression.Compile();
+        Assert.True(matches(Stopping()));
+        Action<DesignArtifactRun>[] races =
+        [
+            row => row.Id = "another", row => row.DeploymentSlug = "another-branch",
+            row => row.UserId = "other", row => row.CancelRequestedByUserId = "other",
+            row => row.CancelRequestedAt = null, row => row.CancelRequestedAt = Now.AddSeconds(1),
+            row => row.CodeFilmRuntimeSlot = "slot-B", row => row.LeaseOwnerId = "new",
+            row => row.LeaseExpiresAt = Now, row => row.LeaseExpiresAt = null,
+            row => row.Status = RunStatuses.Cancelled, row => row.Status = RunStatuses.Done,
+            row => row.QuickCreation!.BrowserFilm = false, row => row.QuickCreation = null,
+            row => row.ArtifactType = DesignArtifactTypes.WebPage, row => row.ProducedArtifactRevisionId = "result",
+            row => row.ProducedArtifactSiteId = "published", row => row.RetiredRevisionAdoptedAt = Now,
+            row => row.CleanupPending = true, row => row.CleanupStartedAt = Now,
+        ];
+        foreach (var change in races)
+        {
+            var row = Stopping();
+            change(row);
+            Assert.False(matches(row));
+        }
+        var registry = BsonSerializer.SerializerRegistry;
+        var rendered = Builders<DesignArtifactRun>.Filter.Where(expression).Render(
+            new RenderArgs<DesignArtifactRun>(registry.GetSerializer<DesignArtifactRun>(), registry)).ToString();
+        Assert.Contains("CancelRequestedByUserId", rendered, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("LeaseExpiresAt", rendered, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("CodeFilmRuntimeSlot", rendered, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void PauseSnapshotMustPreserveCompletedScenesAndNarration()
     {
         var current = new QuickCreationFilmCheckpoint("saved", "sha", Now, 3, 4, null);

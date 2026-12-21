@@ -6,6 +6,20 @@ namespace PrdAgent.Api.Services;
 /// <summary>只接管原任务已经提交的影片。读取对象期间暂停、续租或替换结果都会使最终写入失效。</summary>
 internal static class QuickCreationFilmRecovery
 {
+    // 暂停会立即撤销执行许可。调度方确认停止前只可保存这一份原任务的进度，
+    // 读取快照期间如果更换了租约、执行槽或暂停请求，不得写入。
+    internal static Expression<Func<DesignArtifactRun, bool>> PauseMatch(DesignArtifactRun run, DateTime now) =>
+        row => row.Id == run.Id && row.DeploymentSlug == DeploymentScope.Current
+            && row.UserId == run.UserId && row.UserId != null && row.UserId != ""
+            && row.Status == RunStatuses.Running && row.ArtifactType == DesignArtifactTypes.CodeFilm
+            && row.Runtime == DesignArtifactRuntimes.OpenDesign && row.Operation == DesignArtifactOperations.Generate
+            && row.QuickCreation != null && row.QuickCreation.BrowserFilm
+            && row.LeaseOwnerId != null && row.LeaseOwnerId == run.LeaseOwnerId && row.LeaseExpiresAt > now
+            && row.CodeFilmRuntimeSlot == run.CodeFilmRuntimeSlot && row.CancelRequestedAt != null
+            && row.CancelRequestedAt == run.CancelRequestedAt && row.CancelRequestedByUserId == run.UserId
+            && row.ProducedArtifactSiteId == null && row.ProducedArtifactRevisionId == null
+            && row.RetiredRevisionAdoptedAt == null && !row.CleanupPending && row.CleanupStartedAt == null;
+
     internal static Expression<Func<DesignArtifactRun, bool>>? Match(DesignArtifactRun run, DateTime now)
     {
         if (run.DeploymentSlug != DeploymentScope.Current || run.Status != RunStatuses.Running

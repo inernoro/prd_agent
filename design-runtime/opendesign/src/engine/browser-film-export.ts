@@ -6,6 +6,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { chromium, type Page } from 'playwright-core';
 import { resolveBrowserExecutablePath } from '../quality/browser-runner.js';
+import { createFrameTransport, ivfFrame } from './film-frame-transport.js';
 
 const exec = promisify(execFile);
 const fps = 24;
@@ -187,17 +188,22 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
   await context.route('**/*', route => route.abort());
   const page = await context.newPage();
   const output = path.join(work, 'film.mp4');
-  const ffmpeg = spawn('ffmpeg', ['-v', 'error', '-nostdin', '-protocol_whitelist', 'file,pipe',
-    '-f', 'image2pipe', '-framerate', String(fps), '-vcodec', 'png', '-i', 'pipe:0', '-i', audioPath,
+  const openEncoder = (useVideo: boolean) => spawn('ffmpeg', ['-v', 'error', '-nostdin', '-protocol_whitelist', 'file,pipe',
+    '-threads', '2', ...(useVideo ? ['-f', 'ivf'] : ['-f', 'image2pipe', '-framerate', String(fps), '-vcodec', 'png']),
+    '-i', 'pipe:0', '-i', audioPath,
     '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
     '-pix_fmt', 'yuv420p', '-threads', '2', '-c:a', 'copy', '-movflags', '+faststart', '-t', String(job.durationSec), output],
     { stdio: ['pipe', 'ignore', 'ignore'] });
-  const encoderDone = once(ffmpeg, 'exit');
-  ffmpeg.stdin.on('error', () => { /* encoderDone reports the cause */ });
+  let child: ReturnType<typeof openEncoder> | undefined;
   let frame = 0;
   let stage: ExportStage = 'renderer_ready';
   try {
     await openFrameHost(page, 1920, 1080);
+    const transport = await page.evaluateHandle(createFrameTransport, fps);
+    const useVideo = await transport.evaluate(encode => encode !== null);
+    const ffmpeg = child = openEncoder(useVideo);
+    const encoderDone = once(ffmpeg, 'exit');
+    ffmpeg.stdin.on('error', () => { /* encoderDone reports the cause */ });
     await page.evaluate(html => new Promise<void>((resolve, reject) => {
       const iframe = document.querySelector('iframe')!;
       const timeout = setTimeout(() => { removeEventListener('message', ready); reject(new Error('Playback renderer unavailable')); }, 15_000);
@@ -208,10 +214,11 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
       addEventListener('message', ready);
       iframe.srcdoc = html;
     }), job.html);
-    for (frame = 0; frame < Math.ceil(job.durationSec * fps); frame++) {
+    const count = Math.ceil(job.durationSec * fps);
+    for (frame = 0; frame < count; frame++) {
       process.send?.(frame);
       stage = 'capture_frame';
-      const png = await page.evaluate(({ time, id }) => new Promise<string>((resolve, reject) => {
+      const packet = await page.evaluate(({ time, id, index, encode }) => new Promise<{ data: string; width: number; height: number }>((resolve, reject) => {
         const iframe = document.querySelector('iframe')!;
         const canvas = document.querySelector('canvas')!;
         const context = canvas.getContext('2d')!;
@@ -236,14 +243,20 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
               context.fillStyle = '#171819e6'; context.fillRect((canvas.width - width) / 2, y - 22, width, 44);
               context.fillStyle = '#fff'; context.fillText(line, canvas.width / 2, y, canvas.width * .8);
             }
-            resolve(canvas.toDataURL('image/png').split(',')[1]);
+            const { width, height } = canvas;
+            if (encode) encode(canvas, index).then(data => resolve({ data, width, height }), reject);
+            else resolve({ data: canvas.toDataURL('image/png').split(',')[1], width, height });
+          } catch (error) {
+            reject(error);
           } finally { bitmap.close(); }
         };
         addEventListener('message', receive);
         iframe.contentWindow!.postMessage({ type: 'map-film-frame', id, time }, '*');
-      }), { time: frame / fps, id: randomUUID() });
+      }), { time: frame / fps, id: randomUUID(), index: frame, encode: transport });
       stage = 'encode_frame';
-      await new Promise<void>((resolve, reject) => ffmpeg.stdin.write(Buffer.from(png, 'base64'), error => error ? reject(error) : resolve()));
+      const bytes = Buffer.from(packet.data, 'base64');
+      const input = useVideo ? ivfFrame(bytes, frame, packet.width, packet.height, fps, count) : bytes;
+      await new Promise<void>((resolve, reject) => ffmpeg.stdin.write(input, error => error ? reject(error) : resolve()));
     }
     stage = 'finish_encoder';
     process.send?.(stage);
@@ -259,7 +272,7 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
   } catch {
     return { ok: false, frame, stage };
   } finally {
-    ffmpeg.kill('SIGKILL');
+    child?.kill('SIGKILL');
     await browser.close();
   }
 }

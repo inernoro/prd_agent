@@ -872,6 +872,21 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             || current.ProducedArtifactRevisionId != null)
             return;
 
+        // 此处已经退出模型执行作用域。暂停不重新申请执行许可，也不重新提交生成任务。
+        if (current.QuickCreation?.BrowserFilm == true && TaskExecutionContext.Current?.Lease == null
+            && QuickCreationFilmRecovery.PauseMatch(current, DateTime.UtcNow).Compile()(current))
+        {
+            try
+            {
+                await scope.ServiceProvider.GetRequiredService<OpenDesignServiceArtifactExecutor>()
+                    .SaveStoppedFilmProjectAsync(current);
+            }
+            catch (Exception error)
+            {
+                _logger.LogWarning("暂停时保存影片快照失败，保留此前的进度 run={RunId} error={ErrorType}", runId, error.GetType().Name);
+            }
+        }
+
         DesignArtifactRun? cancelled = null;
         if (current.ContractVersion == DesignArtifactContractVersions.Current)
         {

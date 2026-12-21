@@ -103,6 +103,8 @@ public sealed class QuickCreationBrowserPlaybackTests
         var player = QuickCreationBrowserPlayback.RenderSandbox(bundle, "data:image/webp;base64,abcd");
         Assert.Contains("src=\"data:image/webp;base64,abcd\"", player);
         Assert.Contains("aria-label=\"播放进度\"", player);
+        Assert.Contains("#cover-duration{position:absolute;pointer-events:none", player);
+        Assert.Contains("#cover-duration,#previous-scene,#next-scene{display:none}", player);
         Assert.Contains("const captureOnly=false;", player);
         Assert.DoesNotContain("<audio controls", player);
         var unsafeCover = QuickCreationBrowserPlayback.RenderSandbox(bundle, "https://example.test/poster.webp");

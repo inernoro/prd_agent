@@ -52,9 +52,11 @@ public sealed class QuickCreationFilmCheckpointStorage(MongoDbContext db, IAsset
         var entry = new QuickCreationFilmCheckpoint(saved.Key, sha256, capturedAt,
             summary.CompletedScenes, summary.NarrationClips, summary.IncompleteScene);
         var f = Builders<DesignArtifactRun>.Filter;
+        var owner = run.CancelRequestedAt.HasValue
+            ? f.Where(QuickCreationFilmRecovery.PauseMatch(run, DateTime.UtcNow))
+            : f.Eq(row => row.Id, run.Id) & f.Eq(row => row.UserId, run.UserId) & f.Eq(row => row.DeploymentSlug, run.DeploymentSlug);
         var previous = await db.DesignArtifactRuns.FindOneAndUpdateAsync(
-            f.Eq(row => row.Id, run.Id) & f.Eq(row => row.UserId, run.UserId) & f.Eq(row => row.DeploymentSlug, run.DeploymentSlug)
-                & (f.Eq(row => row.BrowserFilmCheckpoint, null)
+            owner & (f.Eq(row => row.BrowserFilmCheckpoint, null)
                     | f.Lt(row => row.BrowserFilmCheckpoint!.CapturedAt, capturedAt - Retention)
                     | (f.Lt(row => row.BrowserFilmCheckpoint!.CapturedAt, capturedAt)
                         & f.Lte(row => row.BrowserFilmCheckpoint!.CompletedScenes, summary.CompletedScenes)

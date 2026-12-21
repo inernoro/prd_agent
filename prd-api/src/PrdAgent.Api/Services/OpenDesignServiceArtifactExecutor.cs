@@ -238,6 +238,15 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
         }
     }
 
+    internal async Task SaveStoppedFilmProjectAsync(DesignArtifactRun run)
+    {
+        var transport = OpenDesignTransportResolver.ResolveForCodeFilmSlot(_configuration, run.CodeFilmRuntimeSlot);
+        if (transport.Transport != OpenDesignTransport.Service || transport.Problem != null
+            || transport.BaseUrl == null || transport.ApiKey == null) return;
+        using var save = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await PersistFilmProjectAsync(transport, run, save.Token);
+    }
+
     private async Task PersistFilmProjectAsync(OpenDesignTransportResolution transport, DesignArtifactRun run, CancellationToken ct)
     {
         if (_filmCheckpoints is null || run.QuickCreation?.BrowserFilm != true) return;
@@ -790,15 +799,14 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
             if ((accepted || dispatched) && !remoteTerminal)
             {
                 await CancelRemoteTaskAsync(transport, run.Id);
-                // 暂停会先关闭事件流，最后一次现场保存的通知已无法送达。只取本任务的快照，
-                // 不沿用已经取消的生成令牌，超时仍保留上次成功保存的版本。
-                if (accepted && _filmCheckpoints != null && run.QuickCreation?.BrowserFilm == true)
+                // 读流异常时补取最后一次快照。用户暂停由调度方确认，已被撤销的执行许可不能再写入。
+                if (accepted && !ct.IsCancellationRequested && _filmCheckpoints != null && run.QuickCreation?.BrowserFilm == true)
                 {
                     using var save = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                     try { await PersistFilmProjectAsync(transport, run, save.Token); }
                     catch (Exception error) when (save.IsCancellationRequested)
                     {
-                        _logger.LogWarning("暂停后保存影片快照超时 run={RunId} error={ErrorType}", run.Id, error.GetType().Name);
+                        _logger.LogWarning("断线后保存影片快照超时 run={RunId} error={ErrorType}", run.Id, error.GetType().Name);
                     }
                 }
             }

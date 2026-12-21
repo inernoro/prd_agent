@@ -330,7 +330,7 @@ internal static class QuickCreationBrowserPlayback
         button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:1px}
         #play-film{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:grid;place-items:center;width:56px;height:56px;border:1px solid #ffffff70;border-radius:50%;background:#131416eb}
         #play-film svg{width:24px;height:24px}
-        #cover-duration{position:absolute;right:1rem;bottom:1rem;padding:.3rem .6rem;border-radius:6px;background:#131416eb}
+        #cover-duration{position:absolute;pointer-events:none;right:1rem;bottom:1rem;padding:.3rem .6rem;border-radius:6px;background:#131416eb}
         .controls{position:absolute;inset:auto 0 0;padding:.5rem .85rem .25rem;background:linear-gradient(transparent,#131416ed);transition:opacity .16s}
         .playing:not(:hover):not(:has(:focus-visible)) .controls{opacity:0;pointer-events:none}
         @media(hover:none){.playing .controls{opacity:1!important;pointer-events:auto!important}}
@@ -338,6 +338,15 @@ internal static class QuickCreationBrowserPlayback
         .control-row{display:flex;align-items:center;gap:.45rem;min-height:44px}
         .control-row button{min-height:44px;min-width:36px;padding:0 .25rem}
         @media(max-width:360px){.control-row{gap:.15rem;font-size:12px}.control-row button{min-width:32px}}
+        @media(max-width:320px){.controls{padding-inline:.25rem}#elapsed{display:none}.control-row{justify-content:space-between}}
+        @media(max-width:240px){
+          #cover-duration,#previous-scene,#next-scene{display:none}
+          main:not(.capture) #play-film{width:44px;height:44px}
+          .controls{padding:0 .15rem}
+          .controls input{margin:0}
+          .control-row button{min-width:0;flex:1;padding:0}
+        }
+        @media(max-width:155px){#caption-toggle{display:none}}
         .control-row button:disabled{opacity:.4;cursor:default}
         .control-row button:hover,.control-row button[aria-pressed="true"]{background:#ffffff24}
         #elapsed{margin-right:auto;font-variant-numeric:tabular-nums}
