@@ -4494,9 +4494,23 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(round3EmptyBody.board.sheetCount).toBe(3);
     expect(round3EmptyBody.board.frames).toHaveLength(0);
     const emptyRound3SheetId = round3EmptyBody.board.activeSheetId!;
+    // Retrying empty create with topicKey + sheetTitle while active sheet is still empty reuses the active sheet without adding duplicate blank sheets
+    const round3RetryEmptyRes = await fetch(`${api}/drafts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: '订单工作台第三轮探索（重试幂等）',
+        topicKey: 'order-workbench-conv-01',
+        sheetTitle: '第三轮空纸重命名幂等',
+      }),
+    });
+    expect(round3RetryEmptyRes.status).toBe(200);
+    const round3RetryBody = (await round3RetryEmptyRes.json()) as { board: DesignBoardEntry };
+    expect(round3RetryBody.board.sheetCount).toBe(3);
+    expect(round3RetryBody.board.activeSheetId).toBe(emptyRound3SheetId);
     await fetch(`${api}/drafts/${primaryDraftId}/sheets/${emptyRound3SheetId}`, { method: 'DELETE' });
 
-    // Copying fromSheetId while supplying additional frames merges both and mints distinct frame IDs per sheet
+    // Copying fromSheetId while supplying additional frames merges both, mints distinct frame IDs per sheet, and remaps note/edge references
     const copyWithExtraRes = await fetch(`${api}/drafts/${primaryDraftId}/sheets`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -4506,6 +4520,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         activate: false,
         frames: [
           {
+            id: 'incoming-1b-temp',
             code: '1b',
             title: '首纸衍生对比 1b',
             file: '1b.html',
@@ -4514,17 +4529,41 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
             html: '<!doctype html><html><body><h1>1b</h1></body></html>',
           },
         ],
+        notes: [
+          {
+            id: 'incoming-note-1b',
+            title: '1b 说明',
+            definition: '测试补充画框便签引用重映射',
+            linkedFrameId: 'incoming-1b-temp',
+          },
+        ],
+        edges: [
+          {
+            id: 'incoming-edge-1',
+            fromNode: '1a',
+            toNode: 'incoming-1b-temp',
+          },
+        ],
       }),
     });
     expect(copyWithExtraRes.status).toBe(201);
     const copiedExtraBody = (await copyWithExtraRes.json()) as {
       board: DesignBoardEntry;
-      sheet: { id: string; frames: Array<{ id: string; code: string }> };
+      sheet: {
+        id: string;
+        frames: Array<{ id: string; code: string }>;
+        notes?: Array<{ linkedFrameId?: string }>;
+        edges?: Array<{ fromNode: string; toNode: string }>;
+      };
     };
     expect(copiedExtraBody.sheet.frames.map(f => f.code)).toEqual(['1a', '1b']);
     const orig1aId = copiedExtraBody.board.sheets?.find(s => s.id === firstSheetId)?.frames[0]?.id;
     const copied1aId = copiedExtraBody.sheet.frames[0]?.id;
+    const copied1bId = copiedExtraBody.sheet.frames[1]?.id;
     expect(copied1aId).not.toBe(orig1aId);
+    expect(copiedExtraBody.sheet.notes?.at(-1)?.linkedFrameId).toBe(copied1bId);
+    expect(copiedExtraBody.sheet.edges?.at(-1)?.fromNode).toBe(copied1aId);
+    expect(copiedExtraBody.sheet.edges?.at(-1)?.toNode).toBe(copied1bId);
     // Deciding frame on firstSheetId with explicit sheetId writes comment only to firstSheetId, never to copied sheet
     const decideOnFirstRes = await fetch(
       `${api}/drafts/${primaryDraftId}/frames/${encodeURIComponent(orig1aId!)}/decide`,

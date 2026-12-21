@@ -6647,18 +6647,28 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         if not has_edge and not has_note:
             die("请通过 --note <便签 ID 或画框代号> 或 --edge <连线 ID> 指定要删除的对象")
         req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
-        base_payload = {
-            **({"sheetId": args.sheet.strip()} if getattr(args, "sheet", None) else {}),
-            **({"expectedRevision": args.expected_revision} if getattr(args, "expected_revision", None) is not None else {}),
-        }
         last_res: dict[str, Any] = {}
+        next_expected_rev = getattr(args, "expected_revision", None)
         if has_edge:
             edge_sel = urllib.parse.quote(args.edge.strip(), safe="")
             edge_req_id = f"{req_id}:edge" if has_note else req_id
-            last_res = board_request("DELETE", f"/{board_id}/edges/{edge_sel}", {"requestId": edge_req_id, **base_payload})
+            edge_payload = {
+                "requestId": edge_req_id,
+                **({"sheetId": args.sheet.strip()} if getattr(args, "sheet", None) else {}),
+                **({"expectedRevision": next_expected_rev} if next_expected_rev is not None else {}),
+            }
+            last_res = board_request("DELETE", f"/{board_id}/edges/{edge_sel}", edge_payload)
+            if next_expected_rev is not None:
+                returned_board = last_res.get("board") if isinstance(last_res.get("board"), dict) else {}
+                next_expected_rev = returned_board.get("revision") or (next_expected_rev + 1)
         if has_note:
             note_sel = urllib.parse.quote(args.note.strip(), safe="")
-            last_res = board_request("DELETE", f"/{board_id}/notes/{note_sel}", {"requestId": req_id, **base_payload})
+            note_payload = {
+                "requestId": req_id,
+                **({"sheetId": args.sheet.strip()} if getattr(args, "sheet", None) else {}),
+                **({"expectedRevision": next_expected_rev} if next_expected_rev is not None else {}),
+            }
+            last_res = board_request("DELETE", f"/{board_id}/notes/{note_sel}", note_payload)
         ok(last_res)
         return
 

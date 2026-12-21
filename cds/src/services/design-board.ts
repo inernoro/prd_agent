@@ -57,7 +57,7 @@ import type { ProjectRevisionStore } from './project-revision-store.js';
 const MAX_BOARD_SHEETS = 24;
 const MAX_BOARD_FRAMES = 40;
 const MAX_BOARD_NOTES = 60;
-const MAX_BOARD_TOTAL_BYTES = 24 * 1024 * 1024;
+const MAX_BOARD_TOTAL_BYTES = 12 * 1024 * 1024;
 const MAX_BOARD_EDGES = 120;
 const MAX_BOARD_SHARES = 30;
 const MAX_BOARD_VERSIONS = 60;
@@ -1340,7 +1340,11 @@ export class DesignBoardService {
           next.boardCommitLocations!.delete(commit.deletedBoardId);
           next.deletedBoardIds!.add(commit.deletedBoardId);
         } else if (commit.board) {
-          next.boards.set(commit.board.id, commit.board);
+          const loadedBoard =
+            Array.isArray(commit.board.sheets) && commit.board.sheets.length > 0
+              ? materializeBoardWithSheets(commit.board, ensureBoardSheets(commit.board), commit.board.activeSheetId)
+              : commit.board;
+          next.boards.set(commit.board.id, loadedBoard);
           next.boardCommitLocations!.set(commit.board.id, {
             storeProjectId: projectId,
             commitRevision: commit.revision,
@@ -1414,11 +1418,26 @@ export class DesignBoardService {
 
       const now = this.nowIso();
       const next = await apply(state, now, storeProjectId);
+      const normalizedProjectId = next.board
+        ? next.board.projectId.startsWith('repo:')
+          ? projectId
+          : next.board.projectId
+        : undefined;
+      // Avoid 2x active-sheet HTML duplication in persisted MongoDB/file commits:
+      // sheets[] already stores every sheet's full frames/notes/edges, while loadSingleStore & sanitizeBoardForClient re-materialize root fields.
       const boardToPersist = next.board
-        ? {
-            ...next.board,
-            projectId: next.board.projectId.startsWith('repo:') ? projectId : next.board.projectId,
-          }
+        ? Array.isArray(next.board.sheets) && next.board.sheets.length > 0
+          ? {
+              ...next.board,
+              projectId: normalizedProjectId!,
+              notes: undefined,
+              edges: undefined,
+              frames: [],
+            }
+          : {
+              ...next.board,
+              projectId: normalizedProjectId!,
+            }
         : undefined;
       if (boardToPersist) {
         const boardJsonBytes = Buffer.byteLength(JSON.stringify(boardToPersist), 'utf8');
@@ -1602,9 +1621,13 @@ export class DesignBoardService {
               : undefined;
           const shouldOpenNewSheet =
             hasSuppliedFrames ||
-            Boolean(explicitSheetTitle) ||
             (activeExistingSheet.frames.length > 0 && body.reuseActiveSheet !== true);
           if (!shouldOpenNewSheet) {
+            const updatedExistingSheets = explicitSheetTitle
+              ? existingSheets.map(s =>
+                  s.id === activeExistingSheet.id ? { ...s, title: explicitSheetTitle, updatedAt: now } : s,
+                )
+              : existingSheets;
             const refreshed: DesignBoardEntry = materializeBoardWithSheets(
               {
                 ...matchedExisting,
@@ -1612,7 +1635,7 @@ export class DesignBoardService {
                 updatedAt: now,
                 revision: (matchedExisting.revision ?? 1) + 1,
               },
-              existingSheets,
+              updatedExistingSheets,
               matchedExisting.activeSheetId,
             );
             return {
@@ -1620,7 +1643,7 @@ export class DesignBoardService {
                 type: 'board.create',
                 boardId: matchedExisting.id,
                 sheetId: refreshed.activeSheetId,
-                sheetCount: existingSheets.length,
+                sheetCount: updatedExistingSheets.length,
                 frameCount: refreshed.frames.length,
                 dedupedByTopic: true,
               },
@@ -1887,7 +1910,9 @@ export class DesignBoardService {
         );
       }
       if (commit?.board && (!expectedBoardId || commit.board.id === expectedBoardId)) {
-        return commit.board;
+        return Array.isArray(commit.board.sheets) && commit.board.sheets.length > 0
+          ? materializeBoardWithSheets(commit.board, ensureBoardSheets(commit.board), commit.board.activeSheetId)
+          : commit.board;
       }
     }
     return undefined;
@@ -3626,13 +3651,16 @@ export class DesignBoardService {
               body.edges,
               false,
             );
+            const extraIdRemap = new Map<string, string>();
             for (const incoming of cleanExtra.frames) {
               const existIdx = frames.findIndex(f => f.code.toLowerCase() === incoming.code.toLowerCase());
               if (existIdx >= 0) {
+                const keptId = frames[existIdx]!.id;
+                extraIdRemap.set(incoming.id, keptId);
                 frames[existIdx] = {
                   ...frames[existIdx]!,
                   ...incoming,
-                  id: frames[existIdx]!.id,
+                  id: keptId,
                   x: frames[existIdx]!.x,
                   y: frames[existIdx]!.y,
                 };
@@ -3643,21 +3671,41 @@ export class DesignBoardService {
                 const nextPos = computeNextGridFramePosition(
                   frames,
                   { width: incoming.width, height: incoming.height },
-                  Boolean(notes?.length),
+                  Boolean(notes?.length || cleanExtra.notes?.length),
                 );
+                const mintedId = `${newSheetId}-${incoming.code.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}-${frames.length + 1}`;
+                extraIdRemap.set(incoming.id, mintedId);
                 frames.push({
                   ...incoming,
-                  id: `${newSheetId}-${incoming.code.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}-${frames.length + 1}`,
+                  id: mintedId,
                   x: nextPos.x,
                   y: nextPos.y,
                 });
               }
             }
+            const resolveRemappedNodeId = (ref: string): string =>
+              extraIdRemap.get(ref) ??
+              idRemap.get(ref) ??
+              frames.find(f => f.code.toLowerCase() === ref.toLowerCase())?.id ??
+              ref;
             if (cleanExtra.notes?.length) {
-              notes = [...(notes ?? []), ...cleanExtra.notes].slice(0, MAX_BOARD_NOTES);
+              const remappedNotes = cleanExtra.notes.map((n, nIdx) => ({
+                ...n,
+                id: `${newSheetId}-extra-note-${nIdx + 1}`,
+                ...(n.linkedFrameId
+                  ? { linkedFrameId: resolveRemappedNodeId(n.linkedFrameId) }
+                  : {}),
+              }));
+              notes = [...(notes ?? []), ...remappedNotes].slice(0, MAX_BOARD_NOTES);
             }
             if (cleanExtra.edges?.length) {
-              edges = [...(edges ?? []), ...cleanExtra.edges].slice(0, MAX_BOARD_EDGES);
+              const remappedEdges = cleanExtra.edges.map((e, eIdx) => ({
+                ...e,
+                id: `${newSheetId}-extra-edge-${eIdx + 1}`,
+                fromNode: resolveRemappedNodeId(e.fromNode),
+                toNode: resolveRemappedNodeId(e.toNode),
+              }));
+              edges = [...(edges ?? []), ...remappedEdges].slice(0, MAX_BOARD_EDGES);
             }
             if (body.arrangeLayout === true) {
               const hasLinked = Boolean(notes?.some(n => n.linkedFrameId));
@@ -4932,11 +4980,21 @@ export class DesignBoardService {
     if (!board || board.id !== boardId || board.createdAt !== current.createdAt ||
         commit?.projectId !== matchedStorePid || commit.revision !== revision ||
         commit.request.result.type !== 'board.frame.promote-requirement' || !commit.request.pendingBriefPromotion) return missing();
-    const frame = board.frames.find(row => row.id === commit!.request.result.frameId);
-    if (!frame || frame.id !== board.winnerFrameId) return missing();
-    return { boardId, revision, boardRevision: board.revision, designKey: commit.request.result.designKey,
+    const sheets = ensureBoardSheets(board);
+    const targetSheet =
+      sheets.find(s => s.frames.some(row => row.id === commit!.request.result.frameId)) ??
+      sheets[0];
+    const frame = targetSheet?.frames.find(row => row.id === commit!.request.result.frameId);
+    const sheetWinner = targetSheet?.winnerFrameId ?? board.winnerFrameId;
+    if (!frame || frame.id !== sheetWinner) return missing();
+    return {
+      boardId,
+      revision,
+      boardRevision: board.revision,
+      designKey: commit.request.result.designKey,
       frame: { ...structuredClone(frame), html: resolveBoardFrameSrcDoc(frame) },
-      notes: board.notes?.filter(row => row.linkedFrameId === frame.id) ?? [] };
+      notes: (targetSheet?.notes ?? board.notes)?.filter(row => row.linkedFrameId === frame.id) ?? [],
+    };
   }
 
   async exportBoard(

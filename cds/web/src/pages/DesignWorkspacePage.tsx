@@ -79,8 +79,20 @@ export function mergeServerMetaIntoPendingDraft(
   mode: 'put' | 'decide' | 'share' | 'import',
   allowAdvanceRevision = mode === 'put',
 ): DesignBoardEntry {
-  const serverFramesById = new Map(serverBoard.frames.map(f => [f.id, f]));
-  const serverFramesByCode = new Map(serverBoard.frames.map(f => [f.code.toLowerCase(), f]));
+  const isProjectedNonActive = Boolean(
+    pending.viewedSheetId &&
+      serverBoard.activeSheetId &&
+      pending.viewedSheetId !== serverBoard.activeSheetId,
+  );
+  const serverTargetSheet = isProjectedNonActive
+    ? serverBoard.sheets?.find(s => s.id === pending.viewedSheetId)
+    : undefined;
+  const sourceServerFrames = serverTargetSheet ? serverTargetSheet.frames : serverBoard.frames;
+  const sourceServerWinner = serverTargetSheet
+    ? serverTargetSheet.winnerFrameId
+    : serverBoard.winnerFrameId;
+  const serverFramesById = new Map(sourceServerFrames.map(f => [f.id, f]));
+  const serverFramesByCode = new Map(sourceServerFrames.map(f => [f.code.toLowerCase(), f]));
   const pendingIds = new Set(pending.frames.map(f => f.id));
   const usedCodes = new Set(pending.frames.map(f => f.code.toLowerCase()));
   const baseFrames = pending.frames.map(f => {
@@ -92,7 +104,7 @@ export function mergeServerMetaIntoPendingDraft(
   });
   const appendedFrames =
     mode === 'import'
-      ? serverBoard.frames
+      ? sourceServerFrames
           .filter(sf => !pendingIds.has(sf.id))
           .map(sf => {
             let uniqueCode = sf.code;
@@ -116,10 +128,16 @@ export function mergeServerMetaIntoPendingDraft(
     updatedAt: serverBoard.updatedAt,
     shares: serverBoard.shares,
     ...(pending.topicKey ?? serverBoard.topicKey ? { topicKey: pending.topicKey ?? serverBoard.topicKey } : {}),
-    ...(pending.activeSheetId ?? serverBoard.activeSheetId
-      ? { activeSheetId: pending.activeSheetId ?? serverBoard.activeSheetId }
+    ...(serverBoard.activeSheetId ?? pending.activeSheetId
+      ? { activeSheetId: serverBoard.activeSheetId ?? pending.activeSheetId }
       : {}),
-    ...(pending.sheets ?? serverBoard.sheets ? { sheets: pending.sheets ?? serverBoard.sheets } : {}),
+    ...(isProjectedNonActive
+      ? serverBoard.sheets
+        ? { sheets: serverBoard.sheets }
+        : {}
+      : pending.sheets ?? serverBoard.sheets
+        ? { sheets: pending.sheets ?? serverBoard.sheets }
+        : {}),
     ...(mergedVisibility ? { visibility: mergedVisibility } : {}),
     ...(pending.ownerId ?? serverBoard.ownerId ? { ownerId: pending.ownerId ?? serverBoard.ownerId } : {}),
     ...(pending.ownerLabel ?? serverBoard.ownerLabel ? { ownerLabel: pending.ownerLabel ?? serverBoard.ownerLabel } : {}),
@@ -128,7 +146,7 @@ export function mergeServerMetaIntoPendingDraft(
     ...(serverBoard.versions ?? pending.versions ? { versions: serverBoard.versions ?? pending.versions } : {}),
     ...(mode === 'decide'
       ? {
-          winnerFrameId: serverBoard.winnerFrameId,
+          winnerFrameId: sourceServerWinner,
           promotedDesignKey: serverBoard.promotedDesignKey,
         }
       : {}),
@@ -311,7 +329,7 @@ export function DesignWorkspacePage() {
       !hasFullSummaryBoard,
   );
   const boardDetailPath = needsFullBoard
-    ? `${designPath(earlyBoardProject)}/boards/${encodeURIComponent(boardId)}${sheetParam ? `?sheet=${encodeURIComponent(sheetParam)}` : ''}`
+    ? `${designPath(earlyBoardProject)}/boards/${encodeURIComponent(boardId)}`
     : null;
   const boardDetail = usePlanningRead<{
     projectId: string;
@@ -354,7 +372,8 @@ export function DesignWorkspacePage() {
         existing &&
         existing.projectId === detail.projectId &&
         (existing.board.revision ?? 0) >= (detail.board.revision ?? 0) &&
-        existing.board.activeSheetId === detail.board.activeSheetId
+        existing.board.activeSheetId === detail.board.activeSheetId &&
+        existing.board.viewedSheetId === detail.board.viewedSheetId
       ) {
         return prev;
       }
