@@ -29,7 +29,7 @@ function Activation({ invitation }: { invitation: string }): JSX.Element {
   const [password, setPassword] = useState('');
   const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ message: string; suggestLogin?: boolean } | null>(null);
   const [activated, setActivated] = useState('');
 
   useEffect(() => {
@@ -48,7 +48,7 @@ function Activation({ invitation }: { invitation: string }): JSX.Element {
 
   async function activate(provider?: 'github' | 'google'): Promise<void> {
     if (!account || busy) return;
-    setError('');
+    setError(null);
     setBusy(true);
     try {
       if (provider) {
@@ -68,8 +68,14 @@ function Activation({ invitation }: { invitation: string }): JSX.Element {
       window.history.replaceState(window.history.state, '', window.location.pathname);
     } catch (reason) {
       if (invalidLink(reason)) setUnavailable('invalid');
-      else if (provider) setError('无法打开第三方登录，请稍后重试或使用新密码。');
-      else setError('无法确认是否已激活，请用新密码尝试登录。如仍无法登录，请重新打开邀请链接。');
+      else if (provider) setError({ message: '无法打开第三方登录，请稍后重试或使用新密码。' });
+      else if (reason instanceof ApiError && reason.status === 400 && !reason.transient) {
+        // The server rejected the new password before consuming the invitation.
+        const message = (reason.body as { error?: unknown } | null)?.error;
+        setError({ message: typeof message === 'string' && message.trim() ? message : '请检查新密码后重试。' });
+      } else {
+        setError({ message: '无法确认是否已激活，请用新密码尝试登录。如仍无法登录，请重新打开邀请链接。', suggestLogin: true });
+      }
       setBusy(false);
     }
   }
@@ -117,7 +123,9 @@ function Activation({ invitation }: { invitation: string }): JSX.Element {
                   这里输入的就是你的新密码。{recovery ? '恢复' : '激活'}后，用上面的用户名和这个密码登录 CDS。
                 </p>
               </div>
-              {error && <p role="alert" className="text-sm text-destructive">{error} <a className="underline" href="/login">前往登录</a></p>}
+              {error && <p role="alert" className="text-sm text-destructive">
+                {error.message}{error.suggestLogin && <> <a className="underline" href="/login">前往登录</a></>}
+              </p>}
               <Button type="submit" className="h-11 w-full text-base" disabled={busy}>
                 {busy && <Loader2 className="animate-spin" />}{recovery ? '保存新密码并恢复账号' : '设置密码并激活账号'}
               </Button>

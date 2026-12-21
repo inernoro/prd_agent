@@ -466,6 +466,11 @@ describe('personal account invitations', () => {
       expect(premature.status).toBe(401);
       expect(Boolean(activeCookie(premature, fixture.sessionName))).toBe(false);
 
+      const rejected = await fixture.call(activationPath, { json: { invitation, password: 'short' } });
+      expect(rejected.status).toBe(400);
+      expect(await rejected.json()).toMatchObject({ code: 'password_too_short', error: expect.stringContaining('口令') });
+      expect(Boolean(activeCookie(rejected, fixture.sessionName))).toBe(false);
+
       const activation = await fixture.call(activationPath, { json: { invitation, password } });
       expect(activation.status).toBe(200);
       const payload = await activation.json();

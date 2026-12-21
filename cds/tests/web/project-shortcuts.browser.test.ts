@@ -2,14 +2,36 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { build } from 'esbuild';
-import { chromium } from 'playwright';
+import { chromium, type Route } from 'playwright';
 import { expect, it } from 'vitest';
 
 const web = createRequire(path.resolve('web/package.json'));
 
-it('卡片九宫格保留项目范围，邀请授权成功后才复制，重试不会重复建号', async () => {
+async function browserFixture(contents: string, css = '') {
   const bundle = await build({
-    stdin: { resolveDir: path.resolve('web'), loader: 'tsx', contents: `
+    stdin: { resolveDir: path.resolve('web'), loader: 'tsx', contents },
+    alias: { '@': path.resolve('web/src') }, jsx: 'automatic', format: 'esm', bundle: true, write: false,
+    define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
+    loader: { '.css': 'empty', '.svg': 'dataurl', '.webp': 'dataurl' },
+  });
+  const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
+    ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
+  const serve = (api: (route: Route, path: string) => Promise<void>) => (route: Route) => {
+    const req = route.request(), url = new URL(req.url());
+    if (req.resourceType() === 'document') return route.fulfill({ contentType: 'text/html',
+      body: '<!doctype html><meta charset="utf-8"><style>' + css + '</style><div id="root"></div><script type="module" src="/fixture.js"></script>' });
+    if (url.pathname === '/fixture.js') return route.fulfill({ contentType: 'text/javascript', body: bundle.outputFiles[0].text });
+    return api(route, url.pathname.replace(/^\/_cds\//, '/'));
+  };
+  return { browser, serve };
+}
+
+it('卡片九宫格保留项目范围，邀请授权成功后才复制，重试不会重复建号', async () => {
+  const { css } = await web('postcss')([web('tailwindcss')({
+    ...web('tailwindcss/loadConfig')(path.resolve('web/tailwind.config.js')),
+    content: ['web/src/{components/ui/*,pages/ProjectListPage,pages/cds-settings/tabs/UsersTab,pages/cds-settings/components/UserProjectAccessDialog}.tsx'],
+  })]).process(await readFile('web/src/index.css', 'utf8'), { from: path.resolve('web/src/index.css') });
+  const { browser, serve } = await browserFixture(`
       import { createRoot } from 'react-dom/client';
       import { MemoryRouter } from 'react-router-dom';
       import { UsersTab } from './src/pages/cds-settings/tabs/UsersTab';
@@ -25,17 +47,7 @@ it('卡片九宫格保留项目范围，邀请授权成功后才复制，重试�
           <UsersTab view="members" availableLogins={{}} durableUsers onToast={noop} changeView={noop} />
         </ConsoleAuthContext.Provider>
       </MemoryRouter>);
-    ` },
-    alias: { '@': path.resolve('web/src') }, jsx: 'automatic', format: 'esm', bundle: true, write: false,
-    define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
-    loader: { '.css': 'empty', '.svg': 'dataurl', '.webp': 'dataurl' },
-  });
-  const { css } = await web('postcss')([web('tailwindcss')({
-    ...web('tailwindcss/loadConfig')(path.resolve('web/tailwind.config.js')),
-    content: ['web/src/{components/ui/*,pages/ProjectListPage,pages/cds-settings/tabs/UsersTab,pages/cds-settings/components/UserProjectAccessDialog}.tsx'],
-  })]).process(await readFile('web/src/index.css', 'utf8'), { from: path.resolve('web/src/index.css') });
-  const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
-    ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
+  `, css);
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     page.setDefaultTimeout(6_000);
@@ -52,13 +64,9 @@ it('卡片九宫格保留项目范围，邀请授权成功后才复制，重试�
     const projects = [{ id: 'demo', name: '示例' }, { id: 'other', name: '其他' }];
     const pathToActivate = '/activate#invite=fixture';
     let attempts = 0;
-    await page.route('**/*', async route => {
-      const req = route.request(), url = new URL(req.url());
-      if (req.resourceType() === 'document') return route.fulfill({ contentType: 'text/html',
-        body: '<!doctype html><meta charset="utf-8"><style>' + css + '</style><div id="root"></div><script type="module" src="/fixture.js"></script>' });
-      if (url.pathname === '/fixture.js') return route.fulfill({ contentType: 'text/javascript', body: bundle.outputFiles[0].text });
+    await page.route('**/*', serve((route, api) => {
+      const req = route.request();
       if (req.method() === 'GET') return route.fulfill({ json: { users: [], sessions: [], requests: [], projects } });
-      const api = url.pathname.replace(/^\/_cds\//, '/');
       writes.push(req.method() + ' ' + api);
       if (req.method() === 'POST' && api === '/api/auth/users') {
         return route.fulfill({ json: { user: { id: 'new', username: 'example' },
@@ -67,7 +75,7 @@ it('卡片九宫格保留项目范围，邀请授权成功后才复制，重试�
       if (req.method() !== 'PUT' || api !== '/api/auth/users/new/projects') return route.fulfill({ status: 404 });
       if (++attempts === 1) return route.fulfill({ status: 409, json: { error: '暂时无法保存' } });
       return route.fulfill({ json: { ...req.postDataJSON(), projects } });
-    });
+    }));
     for (const owner of [false, true]) {
       await page.goto('https://cds.example.test/' + (owner ? '?owner' : ''));
       await page.getByRole('button', { name: owner ? '示例 项目操作' : '示例 项目导航' }).click();
@@ -116,5 +124,45 @@ it('卡片九宫格保留项目范围，邀请授权成功后才复制，重试�
       expect(writes).toHaveLength(3);
       expect(copies).toHaveLength(1);
     }
+  } finally { await browser.close(); }
+}, 30_000);
+
+it('激活时密码被拒后原地重试，只有结果未知时才建议登录核对', async () => {
+  const { browser, serve } = await browserFixture(`
+      import { createRoot } from 'react-dom/client';
+      import { MemoryRouter } from 'react-router-dom';
+      import { AccountActivationPage } from './src/pages/AccountActivationPage';
+      createRoot(document.getElementById('root')).render(
+        <MemoryRouter initialEntries={['/activate#invite=fixture']}><AccountActivationPage /></MemoryRouter>
+      );
+  `);
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(6_000);
+    const policy = '口令需为 8–512 位且不含换行';
+    let attempts = 0;
+    await page.route('**/*', serve((route, pathname) => {
+      if (pathname === '/api/auth/invitations/preview') return route.fulfill({ json: { username: 'example', providers: {} } });
+      if (pathname !== '/api/auth/invitations/activate') return route.fulfill({ status: 404 });
+      attempts++;
+      if (attempts === 1) return route.fulfill({ status: 400, json: { code: 'password_too_short', error: policy } });
+      if (attempts === 2) return route.fulfill({ status: 503, json: { code: 'invitation_unavailable' } });
+      return route.fulfill({ json: { user: { username: 'example' } } });
+    }));
+    await page.goto('https://cds.example.test/activate');
+    const submit = page.getByRole('button', { name: '设置密码并激活账号' });
+    const password = page.getByLabel('设置新密码', { exact: true });
+    await password.fill('fixture-first');
+    await submit.click();
+    const alert = page.getByRole('alert');
+    expect(await alert.textContent()).toBe(policy);
+    expect(await page.getByRole('link', { name: '前往登录' }).count()).toBe(0);
+    await password.fill('fixture-second');
+    await submit.click();
+    await alert.getByRole('link', { name: '前往登录' }).waitFor();
+    expect(await alert.textContent()).toContain('无法确认');
+    await submit.click();
+    await page.getByRole('heading', { name: '账号已激活' }).waitFor();
+    expect(attempts).toBe(3);
   } finally { await browser.close(); }
 }, 30_000);
