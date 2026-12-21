@@ -233,18 +233,19 @@ public static class KeyLoopPolicy
         var ordered = OrderCandidatesByUsage(enabledCandidates);
         var totalCalls = ordered.Sum(x => Math.Max(0L, x.Calls7d));
         var topList = ordered.Take(KeyLoopConstants.TopScopeLimit).ToList();
+        var allList = ordered.Take(KeyLoopConstants.MaxRotationTestItems).ToList();
 
         return new RotationPlanDto
         {
-            Top = BuildScopeEstimate(topList, totalCalls, isAll: false),
-            All = BuildScopeEstimate(ordered, totalCalls, isAll: true),
+            Top = BuildScopeEstimate(topList, totalCalls, isAllUncapped: false),
+            All = BuildScopeEstimate(allList, totalCalls, isAllUncapped: allList.Count == ordered.Count),
         };
     }
 
     private static ScopeEstimateDto BuildScopeEstimate(
         IReadOnlyList<AffectedModelCandidate> selected,
         long totalAffectedCalls7d,
-        bool isAll)
+        bool isAllUncapped)
     {
         if (selected.Count == 0)
         {
@@ -261,7 +262,7 @@ public static class KeyLoopPolicy
         double? coveragePct = null;
         if (totalAffectedCalls7d > 0)
         {
-            if (isAll)
+            if (isAllUncapped)
             {
                 coveragePct = 100.0;
             }

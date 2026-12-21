@@ -1443,6 +1443,7 @@ public sealed class UpstreamTestInvoker
                 var totalSseBytes = 0;
                 var parsedSseFrames = 0;
                 var invalidSseFrames = 0;
+                var droppedOpenAiLines = 0;
                 var rawSseHeadLines = new List<string>();
                 var rawSseTailLines = new Queue<string>();
 
@@ -1467,7 +1468,10 @@ public sealed class UpstreamTestInvoker
                         else
                         {
                             if (rawSseTailLines.Count >= MaxRetainedSseLines / 2)
+                            {
                                 rawSseTailLines.Dequeue();
+                                droppedOpenAiLines++;
+                            }
                             rawSseTailLines.Enqueue(line);
                         }
                     }
@@ -1580,11 +1584,8 @@ public sealed class UpstreamTestInvoker
                 {
                     streamErrMsg = "上游流式响应在收到结束标记前提前中断。";
                 }
-                var retainedOpenAiLines = new List<string>(rawSseHeadLines.Count + rawSseTailLines.Count);
-                retainedOpenAiLines.AddRange(rawSseHeadLines);
-                retainedOpenAiLines.AddRange(rawSseTailLines);
                 var streamSnap = UpstreamEvidenceRedactor.BuildSseResponseSnapshot(
-                    retainedOpenAiLines,
+                    rawSseHeadLines,
                     totalSseBytes,
                     hitSseReadLimit,
                     parsedSseFrames,
@@ -1597,7 +1598,9 @@ public sealed class UpstreamTestInvoker
                     inStreamErrCode,
                     inStreamErrType,
                     streamErrMsg,
-                    target.PlainApiKey);
+                    target.PlainApiKey,
+                    tailRawLines: rawSseTailLines.ToList(),
+                    omittedMiddleLines: droppedOpenAiLines);
 
                 if (streamErrMsg is not null)
                 {
@@ -1732,6 +1735,7 @@ public sealed class UpstreamTestInvoker
             var totalClaudeSseBytes = 0;
             var parsedClaudeFrames = 0;
             var invalidClaudeFrames = 0;
+            var droppedClaudeLines = 0;
             var rawClaudeHeadLines = new List<string>();
             var rawClaudeTailLines = new Queue<string>();
 
@@ -1756,7 +1760,10 @@ public sealed class UpstreamTestInvoker
                     else
                     {
                         if (rawClaudeTailLines.Count >= MaxRetainedSseLines / 2)
+                        {
                             rawClaudeTailLines.Dequeue();
+                            droppedClaudeLines++;
+                        }
                         rawClaudeTailLines.Enqueue(line);
                     }
                 }
@@ -1853,11 +1860,8 @@ public sealed class UpstreamTestInvoker
             {
                 streamErr = "上游流式响应在收到结束标记前提前中断。";
             }
-            var retainedClaudeLines = new List<string>(rawClaudeHeadLines.Count + rawClaudeTailLines.Count);
-            retainedClaudeLines.AddRange(rawClaudeHeadLines);
-            retainedClaudeLines.AddRange(rawClaudeTailLines);
             var snap = UpstreamEvidenceRedactor.BuildSseResponseSnapshot(
-                retainedClaudeLines,
+                rawClaudeHeadLines,
                 totalClaudeSseBytes,
                 hitClaudeReadLimit,
                 parsedClaudeFrames,
@@ -1870,7 +1874,9 @@ public sealed class UpstreamTestInvoker
                 claudeErrCode,
                 claudeErrType,
                 streamErr,
-                target.PlainApiKey);
+                target.PlainApiKey,
+                tailRawLines: rawClaudeTailLines.ToList(),
+                omittedMiddleLines: droppedClaudeLines);
 
             if (streamErr is not null)
             {

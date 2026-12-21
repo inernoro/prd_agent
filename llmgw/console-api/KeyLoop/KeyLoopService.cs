@@ -27,6 +27,7 @@ public sealed class KeyLoopService
     private readonly string _internalTenantId;
     private readonly UpstreamTestInvoker _invoker;
     private readonly ILogger<KeyLoopService> _logger;
+    private string? _lastClaimedRotationTenantId;
     private readonly Channel<string> _wakeupChannel = Channel.CreateUnbounded<string>(new UnboundedChannelOptions
     {
         SingleReader = true,
@@ -1280,18 +1281,29 @@ public sealed class KeyLoopService
         if (scope is not ("top" or "all"))
             throw new KeyLoopException("INVALID_INPUT", "testScope 仅支持 top、all 或 none", 400);
 
-        return await CreateRotationTestInternalAsync(
-            access.TenantId,
-            access.UserId,
-            access.Username,
-            targetType,
-            targetId,
-            scope,
-            requestedModelIds: null,
-            trigger: "rotation",
-            oldFingerprint: oldFingerprint,
-            newFingerprint: newFingerprint ?? string.Empty,
-            ct: ct);
+        try
+        {
+            return await CreateRotationTestInternalAsync(
+                access.TenantId,
+                access.UserId,
+                access.Username,
+                targetType,
+                targetId,
+                scope,
+                requestedModelIds: null,
+                trigger: "rotation",
+                oldFingerprint: oldFingerprint,
+                newFingerprint: newFingerprint ?? string.Empty,
+                ct: ct);
+        }
+        catch (KeyLoopException kex) when (string.Equals(kex.Code, "RATE_LIMITED", StringComparison.Ordinal))
+        {
+            // 密钥落库已完成：若租户排队配额已满，仅跳过自动测试并记录告警日志，不使已成功的密钥保存请求返回 429
+            _logger.LogWarning(
+                "[KeyLoop] 租户 {TenantId} 批量型号测试并发排队已达上限，跳过保存后自动测试 target={TargetType}:{TargetId}",
+                access.TenantId, targetType, targetId);
+            return null;
+        }
     }
 
     public async Task ResetKeyVerificationAfterRotateAsync(
@@ -1456,8 +1468,84 @@ public sealed class KeyLoopService
             coveragePct = plan.All.CoveragePct;
         }
 
-        var coverage = KeyLoopPolicy.FormatCoverageSummary(scope, selected.Count, coveragePct);
+        if (selected.Count > KeyLoopConstants.MaxRotationTestItems)
+        {
+            selected = selected.Take(KeyLoopConstants.MaxRotationTestItems).ToList();
+            if (scope == "all" && ordered.Count > selected.Count)
+            {
+                var totalCalls7d = ordered.Sum(x => Math.Max(0L, x.Calls7d));
+                coveragePct = totalCalls7d > 0
+                    ? Math.Round(selected.Sum(x => Math.Max(0L, x.Calls7d)) * 100.0 / totalCalls7d, 1, MidpointRounding.AwayFromZero)
+                    : null;
+            }
+        }
+
         var now = DateTime.UtcNow;
+        var selectedModelKey = string.Join(",", selected.Select(x => x.ModelId).OrderBy(x => x, StringComparer.Ordinal));
+        var normalizedNewFp = newFingerprint ?? string.Empty;
+
+        // 轮换触发时先收束同一目标尚未开始的旧密钥排队任务，释放配额并避免测过时上下文
+        if (trigger == "rotation")
+        {
+            var rfb = Builders<BsonDocument>.Filter;
+            await RotationTests.UpdateManyAsync(
+                rfb.And(
+                    rfb.Eq("TenantId", tenantId),
+                    rfb.Eq("TargetType", targetType),
+                    rfb.Eq("TargetId", targetId),
+                    rfb.Eq("Status", "queued"),
+                    rfb.Ne("NewFingerprint", normalizedNewFp)),
+                Builders<BsonDocument>.Update
+                    .Set("Status", "finished")
+                    .Set("FinishedAt", now)
+                    .Set("UpdatedAt", now),
+                cancellationToken: ct);
+        }
+
+        // 合并等价活跃任务并实施单租户活跃队列配额限制，防止恶意或高频重复提交占满共享后台队列
+        var afb = Builders<BsonDocument>.Filter;
+        var activeTenantJobs = await RotationTests.Find(
+                afb.And(
+                    afb.Eq("TenantId", tenantId),
+                    afb.In("Status", new[] { "queued", "running" }),
+                    afb.Gt("ExpiresAt", now)))
+            .ToListAsync(ct);
+
+        foreach (var activeJob in activeTenantJobs)
+        {
+            if (!string.Equals(activeJob.GetStringOrEmpty("TargetType"), targetType, StringComparison.Ordinal)
+                || !string.Equals(activeJob.GetStringOrEmpty("TargetId"), targetId, StringComparison.Ordinal)
+                || !string.Equals(activeJob.GetStringOrEmpty("Scope"), scope, StringComparison.Ordinal)
+                || !string.Equals(activeJob.AsNullableString("NewFingerprint") ?? string.Empty, normalizedNewFp, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var activeItems = activeJob.TryGetValue("Items", out var aiv) && aiv.IsBsonArray ? aiv.AsBsonArray : new BsonArray();
+            var activeModelKey = string.Join(",", activeItems
+                .OfType<BsonDocument>()
+                .Select(x => x.GetStringOrEmpty("ModelId"))
+                .OrderBy(x => x, StringComparer.Ordinal));
+            if (string.Equals(activeModelKey, selectedModelKey, StringComparison.Ordinal))
+            {
+                var existingId = activeJob.GetStringOrEmpty("_id");
+                if (existingId.Length > 0)
+                {
+                    _wakeupChannel.Writer.TryWrite(existingId);
+                    return existingId;
+                }
+            }
+        }
+
+        if (! (selected.Count == 0) && activeTenantJobs.Count >= KeyLoopConstants.MaxActiveRotationTestsPerTenant)
+        {
+            throw new KeyLoopException(
+                "RATE_LIMITED",
+                $"当前租户已有 {activeTenantJobs.Count} 个排队或执行中的批量型号测试任务，请等待完成后再试。",
+                429);
+        }
+
+        var coverage = KeyLoopPolicy.FormatCoverageSummary(scope, selected.Count, coveragePct);
         var testId = "rt-" + Guid.NewGuid().ToString("N")[..20];
         var itemDocs = new BsonArray(selected.Select(c => new BsonDocument
         {
@@ -1584,22 +1672,36 @@ public sealed class KeyLoopService
                     fb.Lt("LeaseUntil", now)));
 
             var leaseToken = Guid.NewGuid().ToString("N");
-            var claimed = await RotationTests.FindOneAndUpdateAsync(
+            var claimUpdate = Builders<BsonDocument>.Update
+                .Set("Status", "running")
+                .Set("LeaseToken", leaseToken)
+                .Set("LeaseUntil", now.AddSeconds(60))
+                .Set("UpdatedAt", now);
+            var claimOptions = new FindOneAndUpdateOptions<BsonDocument>
+            {
+                Sort = Builders<BsonDocument>.Sort.Ascending("UpdatedAt").Ascending("CreatedAt"),
+                ReturnDocument = ReturnDocument.After,
+            };
+
+            // 跨租户公平轮转：优先认领非上一轮租户的待处理任务，无其他租户排队时再继续当前租户
+            BsonDocument? claimed = null;
+            if (!string.IsNullOrEmpty(_lastClaimedRotationTenantId))
+            {
+                claimed = await RotationTests.FindOneAndUpdateAsync(
+                    fb.And(claimFilter, fb.Ne("TenantId", _lastClaimedRotationTenantId)),
+                    claimUpdate,
+                    claimOptions,
+                    stoppingToken);
+            }
+            claimed ??= await RotationTests.FindOneAndUpdateAsync(
                 claimFilter,
-                Builders<BsonDocument>.Update
-                    .Set("Status", "running")
-                    .Set("LeaseToken", leaseToken)
-                    .Set("LeaseUntil", now.AddSeconds(60))
-                    .Set("UpdatedAt", now),
-                new FindOneAndUpdateOptions<BsonDocument>
-                {
-                    Sort = Builders<BsonDocument>.Sort.Ascending("CreatedAt"),
-                    ReturnDocument = ReturnDocument.After,
-                },
+                claimUpdate,
+                claimOptions,
                 stoppingToken);
 
             if (claimed is null) break;
 
+            _lastClaimedRotationTenantId = claimed.GetStringOrEmpty("TenantId");
             await ExecuteClaimedRotationTestAsync(claimed, leaseToken, stoppingToken);
         }
     }
@@ -1660,7 +1762,10 @@ public sealed class KeyLoopService
             var hasUnknownSucceededCost = initialAggCost is null;
             var totalCost = initialAggCost ?? 0m;
 
-            var tasks = pendingIndices.Select(async entry =>
+            var sliceEntries = pendingIndices.Take(KeyLoopConstants.RotationLeaseSliceItems).ToList();
+            var hasMoreSlices = pendingIndices.Count > sliceEntries.Count;
+
+            var tasks = sliceEntries.Select(async entry =>
             {
                 await semaphore.WaitAsync(stoppingToken);
                 try
@@ -1792,6 +1897,23 @@ public sealed class KeyLoopService
             });
 
             await Task.WhenAll(tasks);
+
+            if (hasMoreSlices)
+            {
+                // 分片协作让出工作线程：释放当前租约并重新入队唤醒，让其他租户任务可立即插队公平执行
+                var sliceNow = DateTime.UtcNow;
+                await RotationTests.UpdateOneAsync(
+                    Builders<BsonDocument>.Filter.And(
+                        Builders<BsonDocument>.Filter.Eq("_id", testId),
+                        Builders<BsonDocument>.Filter.Eq("LeaseToken", leaseToken)),
+                    Builders<BsonDocument>.Update
+                        .Set("LeaseToken", BsonNull.Value)
+                        .Set("LeaseUntil", BsonNull.Value)
+                        .Set("UpdatedAt", sliceNow),
+                    cancellationToken: CancellationToken.None);
+                _wakeupChannel.Writer.TryWrite(testId);
+                return;
+            }
 
             var finishNow = DateTime.UtcNow;
             var finalElapsed = Math.Max(1L, (long)(finishNow - startedAt).TotalMilliseconds);

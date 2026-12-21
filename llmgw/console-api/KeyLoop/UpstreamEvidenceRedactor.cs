@@ -362,7 +362,9 @@ public static class UpstreamEvidenceRedactor
         string? upstreamErrorType,
         string? streamErrorMessage,
         string? activeSecret,
-        int snapshotMaxBytes = KeyLoopConstants.EvidenceSnapshotMaxBytes)
+        int snapshotMaxBytes = KeyLoopConstants.EvidenceSnapshotMaxBytes,
+        IReadOnlyList<string>? tailRawLines = null,
+        int omittedMiddleLines = 0)
     {
         var fieldStates = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -382,7 +384,9 @@ public static class UpstreamEvidenceRedactor
         var safeType = string.IsNullOrWhiteSpace(upstreamErrorType) ? null : RedactFreeText(upstreamErrorType, activeSecret, 96);
         var safeReason = string.IsNullOrWhiteSpace(streamErrorMessage) ? null : RedactFreeText(streamErrorMessage, activeSecret, 240);
 
-        if (rawLines is null || rawLines.Count == 0)
+        var hasHead = rawLines is { Count: > 0 };
+        var hasTail = tailRawLines is { Count: > 0 };
+        if (!hasHead && !hasTail)
         {
             return new RedactedSnapshotResult(
                 ParseSucceeded: false,
@@ -396,47 +400,83 @@ public static class UpstreamEvidenceRedactor
                 FieldStates: fieldStates);
         }
 
-        var redactedLines = new List<string>(rawLines.Count);
-        foreach (var rawLine in rawLines)
+        var redactedHead = new List<string>(rawLines?.Count ?? 0);
+        if (rawLines is not null)
         {
-            redactedLines.Add(RedactSingleSseLine(rawLine, activeSecret));
+            foreach (var rawLine in rawLines)
+                redactedHead.Add(RedactSingleSseLine(rawLine, activeSecret));
         }
 
-        var joined = string.Join("\n", redactedLines);
-        var truncated = hitReadLimit || Encoding.UTF8.GetByteCount(joined) > snapshotMaxBytes || Encoding.UTF8.GetByteCount(joined) < originalBytes;
-        string? truncateReason = hitReadLimit ? "response-exceeded-read-limit" : null;
-
-        if (Encoding.UTF8.GetByteCount(joined) > snapshotMaxBytes)
+        var redactedTail = new List<string>(tailRawLines?.Count ?? 0);
+        if (tailRawLines is not null)
         {
-            truncated = true;
-            truncateReason ??= "exceeded-snapshot-byte-limit";
+            foreach (var rawLine in tailRawLines)
+                redactedTail.Add(RedactSingleSseLine(rawLine, activeSecret));
+        }
+
+        string joined;
+        if (omittedMiddleLines > 0)
+        {
+            var headPart = string.Join("\n", redactedHead);
+            var tailPart = string.Join("\n", redactedTail);
+            var marker = $"...(omitted {omittedMiddleLines} SSE lines)...";
+            joined = redactedHead.Count > 0 && redactedTail.Count > 0
+                ? $"{headPart}\n{marker}\n{tailPart}"
+                : redactedHead.Count > 0
+                    ? $"{headPart}\n{marker}"
+                    : $"{marker}\n{tailPart}";
+        }
+        else
+        {
+            var combinedAll = new List<string>(redactedHead.Count + redactedTail.Count);
+            combinedAll.AddRange(redactedHead);
+            combinedAll.AddRange(redactedTail);
+            joined = string.Join("\n", combinedAll);
+        }
+
+        // 仅在真正触达流读取上限、中间丢帧或超过快照字节上限时标记截断（不把空行过滤或密钥脱敏缩短误标为截断）
+        var exceedsByteCap = Encoding.UTF8.GetByteCount(joined) > snapshotMaxBytes;
+        var truncated = hitReadLimit || omittedMiddleLines > 0 || exceedsByteCap;
+        string? truncateReason = hitReadLimit
+            ? "response-exceeded-read-limit"
+            : (omittedMiddleLines > 0 || exceedsByteCap) ? "exceeded-snapshot-byte-limit" : null;
+
+        if (exceedsByteCap)
+        {
+            var allSegments = new List<string>(redactedHead.Count + redactedTail.Count);
+            allSegments.AddRange(redactedHead);
+            var headSplitIndex = allSegments.Count;
+            allSegments.AddRange(redactedTail);
+
             var headBudget = Math.Max(256, (snapshotMaxBytes * 2) / 3);
             var tailBudget = Math.Max(192, snapshotMaxBytes - headBudget - 64);
 
             var headSb = new StringBuilder();
             var headBytes = 0;
             var headIdx = 0;
-            while (headIdx < redactedLines.Count)
+            var headUpper = omittedMiddleLines > 0 ? headSplitIndex : allSegments.Count;
+            while (headIdx < headUpper)
             {
-                var lineBytes = Encoding.UTF8.GetByteCount(redactedLines[headIdx]) + 1;
-                if (headBytes + lineBytes > headBudget && headSb.Length > 0) break;
-                if (headSb.Length > 0) headSb.Append('\n');
-                var piece = redactedLines[headIdx];
+                var piece = allSegments[headIdx];
                 if (Encoding.UTF8.GetByteCount(piece) > headBudget)
                 {
                     piece = piece[..Math.Min(piece.Length, Math.Max(64, headBudget / 2))] + "...(line-truncated)";
                 }
+                var lineBytes = Encoding.UTF8.GetByteCount(piece) + 1;
+                if (headBytes + lineBytes > headBudget && headSb.Length > 0) break;
+                if (headSb.Length > 0) headSb.Append('\n');
                 headSb.Append(piece);
-                headBytes += Encoding.UTF8.GetByteCount(piece) + 1;
+                headBytes += lineBytes;
                 headIdx++;
             }
 
             var tailStack = new Stack<string>();
             var tailBytes = 0;
-            var tailIdx = redactedLines.Count - 1;
-            while (tailIdx >= headIdx)
+            var tailIdx = allSegments.Count - 1;
+            var tailLower = omittedMiddleLines > 0 ? headSplitIndex : headIdx;
+            while (tailIdx >= tailLower)
             {
-                var piece = redactedLines[tailIdx];
+                var piece = allSegments[tailIdx];
                 if (Encoding.UTF8.GetByteCount(piece) > tailBudget)
                 {
                     piece = piece[..Math.Min(piece.Length, Math.Max(64, tailBudget / 2))] + "...(line-truncated)";
@@ -448,14 +488,12 @@ public static class UpstreamEvidenceRedactor
                 tailIdx--;
             }
 
-            var omittedCount = Math.Max(0, tailIdx - headIdx + 1);
+            var extraHeadDropped = headUpper - headIdx;
+            var extraTailDropped = Math.Max(0, tailIdx - tailLower + 1);
+            var totalOmitted = Math.Max(0, omittedMiddleLines) + Math.Max(0, extraHeadDropped) + extraTailDropped;
             joined = tailStack.Count > 0
-                ? $"{headSb}\n...(omitted {omittedCount} SSE lines)...\n{string.Join("\n", tailStack)}"
+                ? $"{headSb}\n...(omitted {Math.Max(1, totalOmitted)} SSE lines)...\n{string.Join("\n", tailStack)}"
                 : $"{headSb}\n...(truncated)";
-        }
-        else if (truncated && truncateReason is null)
-        {
-            truncateReason = "exceeded-snapshot-byte-limit";
         }
 
         var parseSucceeded = (parsedJsonFrames > 0 || sawTermination) && invalidJsonFrames == 0;

@@ -167,9 +167,25 @@ export function OverviewPage() {
   const canManageKeys = canUseCapability(tenant?.role, 'serviceKeyWrite');
   const canOpenGovernance = canAccessPage(tenant, 'governance');
 
-  if (!data) {
+  if (!data || error) {
     return (
       <div className="a3-page" data-a3="overview-page">
+        <PageHead
+          title="概览"
+          meta={<span>{tenant?.name || '当前租户'}</span>}
+          actions={
+            <Seg
+              label="统计时间范围"
+              value={range}
+              onChange={v => q.set({ range: v === '24h' ? null : v, from: null, to: null })}
+              items={[
+                { key: '24h', label: '24 小时' },
+                { key: '7d', label: '7 天' },
+                { key: '30d', label: '30 天' },
+              ]}
+            />
+          }
+        />
         <LoadState error={error} onRetry={reload} />
       </div>
     );

@@ -280,3 +280,7 @@ export function useAuth(): AuthState {
   if (!ctx) throw new Error('useAuth 必须在 AuthProvider 内使用');
   return ctx;
 }
+
+export function useOptionalAuth(): AuthState | null {
+  return useContext(AuthContext);
+}

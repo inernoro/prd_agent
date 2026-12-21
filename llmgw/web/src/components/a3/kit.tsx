@@ -38,18 +38,55 @@ export function useQuery() {
   return { get: (k: string) => params.get(k), set, params };
 }
 
-/** 读取一次数据；reload() 重新读取。读失败给可读提示，不白屏。 */
+function sameDeps(a: ReadonlyArray<unknown>, b: ReadonlyArray<unknown>): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (!Object.is(a[i], b[i])) return false;
+  }
+  return true;
+}
+
+/** 读取一次数据；reload() 重新读取。查询依赖变化或请求失败时清空旧数据，避免展示旧查询结果。 */
 export function useLoad<T>(load: () => Promise<T>, deps: unknown[] = []) {
-  const [data, setData] = useState<T | null>(null);
+  const [resolved, setResolved] = useState<{ data: T | null; deps: unknown[] }>(() => ({ data: null, deps: [...deps] }));
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+
+  const depsMatched = sameDeps(resolved.deps, deps);
+  const data = depsMatched ? resolved.data : null;
+
   useEffect(() => {
     let alive = true;
+    const targetDeps = [...deps];
     setError(null);
-    load().then(d => { if (alive) setData(d); }).catch(e => { if (alive) setError(e instanceof Error ? e.message : '读取失败，请刷新重试'); });
+    setResolved(prev => (sameDeps(prev.deps, targetDeps) ? prev : { data: null, deps: targetDeps }));
+    load()
+      .then(d => {
+        if (alive) {
+          setError(null);
+          setResolved({ data: d, deps: targetDeps });
+        }
+      })
+      .catch(e => {
+        if (alive) {
+          setResolved({ data: null, deps: targetDeps });
+          setError(e instanceof Error ? e.message : '读取失败，请刷新重试');
+        }
+      });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, tick]);
+
+  const setData = useCallback((updater: T | null | ((prev: T | null) => T | null)) => {
+    const snapshotDeps = [...deps];
+    setResolved(prev => {
+      const base = sameDeps(prev.deps, snapshotDeps) ? prev.data : null;
+      const next = typeof updater === 'function' ? (updater as (p: T | null) => T | null)(base) : updater;
+      return { data: next, deps: snapshotDeps };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+
   const reload = useCallback(() => setTick(t => t + 1), []);
   return { data, error, reload, setData };
 }

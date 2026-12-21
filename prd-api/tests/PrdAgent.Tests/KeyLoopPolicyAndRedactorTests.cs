@@ -574,5 +574,54 @@ public sealed class KeyLoopPolicyAndRedactorTests
         Assert.Contains("overloaded_error", snap.BodySnapshot ?? string.Empty);
         Assert.Equal("false", snap.FieldStates["streamCompleted"]);
         Assert.Equal("1", snap.FieldStates["invalidFrames"]);
+        Assert.False(snap.Truncated);
+        Assert.Null(snap.TruncateReason);
+
+        // 完整短流（含空分隔行计入 originalBytes 及密钥脱敏变短）不得误标为截断
+        var completeShortLines = new[]
+        {
+            "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}",
+            "data: [DONE]",
+        };
+        var completeSnap = UpstreamEvidenceRedactor.BuildSseResponseSnapshot(
+            rawLines: completeShortLines,
+            originalBytes: completeShortLines.Sum(l => System.Text.Encoding.UTF8.GetByteCount(l) + 2) + 64,
+            hitReadLimit: false,
+            parsedJsonFrames: 1,
+            invalidJsonFrames: 0,
+            sawTermination: true,
+            finishReason: "stop",
+            outputChars: 2,
+            inputTokens: 5,
+            outputTokens: 1,
+            upstreamErrorCode: null,
+            upstreamErrorType: null,
+            streamErrorMessage: null,
+            activeSecret: secret);
+        Assert.True(completeSnap.ParseSucceeded);
+        Assert.False(completeSnap.Truncated);
+        Assert.Null(completeSnap.TruncateReason);
+
+        // 调用方因首尾窗口丢弃了中间帧（即便保留帧总字节未超 16KB）也必须插入省略标记并标为截断
+        var middleOmittedSnap = UpstreamEvidenceRedactor.BuildSseResponseSnapshot(
+            rawLines: new[] { "data: {\"choices\":[{\"delta\":{\"content\":\"head\"}}]}" },
+            originalBytes: 4096,
+            hitReadLimit: false,
+            parsedJsonFrames: 42,
+            invalidJsonFrames: 0,
+            sawTermination: true,
+            finishReason: "stop",
+            outputChars: 120,
+            inputTokens: 10,
+            outputTokens: 40,
+            upstreamErrorCode: null,
+            upstreamErrorType: null,
+            streamErrorMessage: null,
+            activeSecret: secret,
+            tailRawLines: new[] { "data: [DONE]" },
+            omittedMiddleLines: 40);
+        Assert.True(middleOmittedSnap.Truncated);
+        Assert.Equal("exceeded-snapshot-byte-limit", middleOmittedSnap.TruncateReason);
+        Assert.Contains("...(omitted 40 SSE lines)...", middleOmittedSnap.BodySnapshot ?? string.Empty);
     }
 }

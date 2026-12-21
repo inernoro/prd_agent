@@ -20,6 +20,9 @@ public static class KeyLoopConstants
     public const int DefaultNotifyAfterFailures = 2;
     public const string DefaultNotifyTarget = "Owner 与 Admin";
     public const int TopScopeLimit = 10;
+    public const int MaxRotationTestItems = 50;
+    public const int MaxActiveRotationTestsPerTenant = 6;
+    public const int RotationLeaseSliceItems = 10;
     public const int RotationConcurrency = 4;
     public const int RotationItemTimeoutSeconds = 20;
     public const int EvidenceSnapshotMaxBytes = 16 * 1024;
