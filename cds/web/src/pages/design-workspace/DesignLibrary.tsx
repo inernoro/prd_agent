@@ -1,5 +1,5 @@
 import { Activity, AlertCircle, ArrowUpLeft, Bell, Check, Clock, Edit3, Folder, FolderPlus, Grid2X2, Hash, Layers, LayoutGrid, Link2, List, Maximize, MessageSquare, MoreHorizontal, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
-import { MotionLink as Link } from '@/components/layout/RouteMotion';
+import { MotionLink as Link, useLastReturnedSurfaceCard } from '@/components/layout/RouteMotion';
 import { cardSnapshot } from '@/components/layout/CardVisit';
 import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
@@ -281,70 +281,114 @@ type WhoNeedsMeCue = {
   detail: string;
 };
 
+type DynamicTone = 'unread' | 'action' | 'warn' | 'active';
+
+export type ViewedBoardRecord = {
+  revision?: number;
+  updatedAt: string;
+};
+
 type StatusChangeSummary = {
-  /** 仅在补充静态状态之外的关键变更时展示（例如 升至 V5 / 新增讨论 / 定稿 V3 / 定版 V2 / 已转需求） */
+  /** 与左侧「状态变更 · 新动态」1:1 对齐的可见卡片动态标签 */
   badge?: string;
+  tone?: DynamicTone;
   detail: string;
   hasTransition: boolean;
   isUnread: boolean;
 };
 
-function summarizeDesignStatusChange(entry: DesignEntry, viewer: DesignViewerState): StatusChangeSummary {
+function summarizeDesignStatusChange(
+  entry: DesignEntry,
+  viewer: DesignViewerState,
+  whoNeedsMe?: WhoNeedsMeCue,
+): StatusChangeSummary {
   const version = latestDesign(entry);
   const unread = newDesignLabel(entry, viewer);
+  const viewed = viewer.designs?.[entry.id];
   const held = controlShort(entry.control);
   const status = designStatus(entry);
   const failed = failedBaseline(entry);
   const latestRec = latestDesignRecordAt(entry);
+  const latestFb = entry.librarySummary?.latestFeedbackAt ?? '';
   const publisher = designPublisherLabel(version.publisher.label);
+  const hasViewerHistory = Boolean(viewed || viewer.firstVisitAt || viewer.lastVisitAt);
+  const baselineVisitAt = viewer.firstVisitAt ?? '';
+  const hasUnreadFeedback =
+    hasViewerHistory &&
+    Boolean(latestFb) &&
+    parseTimestampMs(latestFb) >
+      Math.max(
+        parseTimestampMs(version.createdAt),
+        parseTimestampMs(viewed?.feedbackAt || baselineVisitAt),
+      );
+  const hasUnreadRecord =
+    hasViewerHistory &&
+    Boolean(latestRec) &&
+    parseTimestampMs(latestRec) >
+      Math.max(
+        parseTimestampMs(version.createdAt),
+        parseTimestampMs(viewed?.recordAt || baselineVisitAt),
+      );
 
-  if (held?.state === 'stalled') {
-    return { detail: `${held.text} · ${held.title}`, hasTransition: true, isUnread: Boolean(unread) };
+  if (whoNeedsMe) {
+    return {
+      badge: unread ? `${unread} · ${whoNeedsMe.short}` : whoNeedsMe.short,
+      tone: 'action',
+      detail: whoNeedsMe.detail,
+      hasTransition: true,
+      isUnread: true,
+    };
   }
-  if (held?.state === 'waiting') {
-    return { detail: `${held.text} · ${held.title}`, hasTransition: true, isUnread: Boolean(unread) };
+  if (status === 'failed' && failed !== undefined) {
+    return {
+      badge: unread ? `${unread} · 未通过` : `V${failed} 未通过`,
+      tone: 'warn',
+      detail: `实施基线 V${failed} 验收未通过`,
+      hasTransition: true,
+      isUnread: Boolean(unread),
+    };
   }
-  if (held?.state === 'working') {
-    return { badge: '实施中', detail: `${held.text} · ${held.title}`, hasTransition: true, isUnread: Boolean(unread) };
+  if (held?.state === 'stalled' || held?.state === 'waiting') {
+    return {
+      badge: held.text,
+      tone: 'warn',
+      detail: `${held.text} · ${held.title}`,
+      hasTransition: true,
+      isUnread: Boolean(unread),
+    };
   }
   if (status === 'review') {
     return {
-      badge: unread ? `新 V${version.version}` : undefined,
+      badge: unread ? `${unread} · 待评审` : `V${version.version} 待评审`,
+      tone: unread ? 'unread' : 'active',
       detail: `${publisher}提请评审 V${version.version}`,
       hasTransition: true,
       isUnread: Boolean(unread),
     };
   }
-  if (status === 'failed' && failed !== undefined) {
-    return { detail: `实施基线 V${failed} 验收未通过`, hasTransition: true, isUnread: Boolean(unread) };
-  }
   if (unread) {
     return {
-      badge: version.version > 1 ? `升至 V${version.version}` : '新发初稿',
+      badge: unread === '新' ? '新发初稿' : unread,
+      tone: 'unread',
       detail: `${publisher}发布了 V${version.version}`,
       hasTransition: true,
       isUnread: true,
     };
   }
-  const latestRecMs = Math.max(
-    parseTimestampMs(latestRec),
-    parseTimestampMs(entry.librarySummary?.latestFeedbackAt),
-  );
-  if (latestRecMs > parseTimestampMs(version.createdAt)) {
+  if (hasUnreadFeedback || hasUnreadRecord) {
     return {
-      badge: '新讨论',
-      detail: '发布后新增了评审或反馈跟进记录',
+      badge: hasUnreadFeedback ? '新反馈' : '新动态',
+      tone: 'unread',
+      detail: '上次查看后新增了评审或反馈跟进记录',
       hasTransition: true,
-      isUnread: false,
+      isUnread: true,
     };
   }
-  if (status === 'passed') {
-    return { detail: `V${version.version} 已签收通过`, hasTransition: true, isUnread: false };
-  }
-  if (entry.frozen !== undefined) {
+  if (held?.state === 'working') {
     return {
-      badge: `基线 V${entry.frozen}`,
-      detail: `已锁定实施基线 V${entry.frozen}`,
+      badge: '实施中',
+      tone: 'active',
+      detail: `${held.text} · ${held.title}`,
       hasTransition: true,
       isUnread: false,
     };
@@ -352,32 +396,55 @@ function summarizeDesignStatusChange(entry: DesignEntry, viewer: DesignViewerSta
   return { detail: `当前状态：${statusNames[status]}`, hasTransition: false, isUnread: false };
 }
 
-function summarizeBoardStatusChange(board: DesignBoardEntry, nowMs = Date.now()): StatusChangeSummary {
+function summarizeBoardStatusChange(
+  board: DesignBoardEntry,
+  viewedBoards?: Readonly<Record<string, ViewedBoardRecord>>,
+  nowMs = Date.now(),
+): StatusChangeSummary {
   const sheetCount = Math.max(1, board.sheetCount ?? board.sheets?.length ?? 1);
   const frameTotal = board.totalFrameCount ?? board.frames.length;
-  if (board.promotedDesignKey) {
-    return {
-      badge: '已转需求',
-      detail: `已从草稿升级为正式需求 ${board.promotedDesignKey}`,
-      hasTransition: true,
-      isUnread: false,
-    };
+  const staticDetail = `设计草稿 · ${sheetCount > 1 ? `${sheetCount} 页 · ` : ''}${frameTotal} 屏`;
+  const seen = viewedBoards?.[board.id];
+  const boardUpdatedMs = parseTimestampMs(board.updatedAt);
+  const isSeenCurrent = Boolean(
+    seen &&
+      ((board.revision !== undefined &&
+        seen.revision !== undefined &&
+        seen.revision >= board.revision) ||
+        (boardUpdatedMs > 0 && parseTimestampMs(seen.updatedAt) >= boardUpdatedMs)),
+  );
+  if (isSeenCurrent) {
+    return { detail: staticDetail, hasTransition: false, isUnread: false };
   }
-  if (board.referencedByDesignId) {
+  if (seen) {
+    if (board.promotedDesignKey) {
+      return {
+        badge: '新转需求',
+        tone: 'unread',
+        detail: `上次查看后已升级为正式需求 ${board.promotedDesignKey}`,
+        hasTransition: true,
+        isUnread: true,
+      };
+    }
     return {
-      detail: `已被正式设计稿 ${board.referencedByDesignId} 引用`,
+      badge: '草稿新更',
+      tone: 'unread',
+      detail: `${board.ownerLabel ?? board.author.label}更新了草稿`,
       hasTransition: true,
-      isUnread: false,
+      isUnread: true,
     };
   }
   const updatedToday = isTimestampTodayInShanghai(board.updatedAt, nowMs);
-  return {
-    detail: updatedToday
-      ? `${board.ownerLabel ?? board.author.label}今天更新了草稿`
-      : `设计草稿 · ${sheetCount > 1 ? `${sheetCount} 张纸 · ` : ''}${frameTotal} 屏`,
-    hasTransition: updatedToday,
-    isUnread: updatedToday,
-  };
+  if (updatedToday) {
+    return {
+      badge: (board.revision ?? 1) <= 1 ? '今日新草稿' : '今日新更',
+      tone: 'unread',
+      detail: `${board.ownerLabel ?? board.author.label}今天更新了草稿`,
+      hasTransition: true,
+      isUnread: true,
+    };
+  }
+  return { detail: staticDetail, hasTransition: false, isUnread: false };
 }
 
 const pageTheme = (): DesignTheme =>
@@ -762,6 +829,8 @@ type CardProps = {
   onMoveDesignFolder?: (designId: string, group: string | null, scope?: DesignModuleRef | null) => void;
   onDragStartItem?: (item: DraggedDesignItem, event: ReactDragEvent<HTMLElement>) => void;
   onDragEndItem?: () => void;
+  justReturned?: boolean;
+  returnPulsing?: boolean;
 };
 type CardTask = { label: string; href: string } | { label: string; open: () => void };
 
@@ -784,6 +853,8 @@ function DesignCard({
   onMoveDesignFolder,
   onDragStartItem,
   onDragEndItem,
+  justReturned,
+  returnPulsing,
 }: CardProps) {
   const version = latestDesign(entry);
   const updatedAt = designEntryUpdatedAt(entry);
@@ -793,7 +864,7 @@ function DesignCard({
   const target = action && 'href' in action ? action.href : href;
   const unread = newDesignLabel(entry, viewer);
   const held = controlShort(entry.control);
-  const changeSummary = summarizeDesignStatusChange(entry, viewer);
+  const changeSummary = summarizeDesignStatusChange(entry, viewer, whoNeedsMe);
   const framework = workspace.frameworks.find(row => row.id === version.framework);
   const refBoardId = sourceBoardIdOfVersion(version.note, version.tags);
   const visibleTags = (() => {
@@ -811,10 +882,19 @@ function DesignCard({
   })();
   const normalizedActiveTag = activeTag ? normalizeBoardTagToken(activeTag).toLowerCase() : '';
   const allowDrag = Boolean(canOrganize && !entry.readOnlyDemo && onMoveDesignFolder);
+  const hasDistinctMentionPill = Boolean(whoNeedsMe && whoNeedsMe.short !== '待你处理');
+  const showTopLeftDynamicPill = Boolean(
+    changeSummary.hasTransition &&
+      changeSummary.badge &&
+      (!hasDistinctMentionPill || Boolean(unread)),
+  );
   return <SurfaceCard
     surfaceId={`design:${entry.id}`}
-    className="dw-design-card"
+    detailHref={target}
+    className={`dw-design-card${justReturned ? ' cds-card-selected' : ''}${justReturned && returnPulsing ? ' cds-card-selected-flash' : ''}`}
     data-state={status}
+    data-just-returned={justReturned ? 'true' : undefined}
+    data-has-dynamic={changeSummary.hasTransition ? 'true' : undefined}
     data-testid={`design-card-${entry.id}`}
     draggable={allowDrag || undefined}
     onDragStart={allowDrag ? event => onDragStartItem?.({ kind: 'design', id: entry.id, title: version.title, currentFolder: folderName }, event) : undefined}
@@ -826,11 +906,29 @@ function DesignCard({
         ? <button className="dw-card-cover" type="button" aria-label={'打开稿件 ' + version.title} aria-description={action.label} onClick={action.open} />
         : <Link className="dw-card-cover" to={target}
           aria-label={'打开稿件 ' + version.title} aria-description={action?.label} />}
-      {unread && <span className="dw-card-new">{unread}</span>}
-      {whoNeedsMe && whoNeedsMe.short !== '待你处理' && (
+      {unread ? (
+        <span className="dw-card-new" data-testid={`card-dynamic-pill-${entry.id}`} title={changeSummary.detail}>
+          {unread}
+        </span>
+      ) : showTopLeftDynamicPill ? (
+        <span
+          className="dw-card-new db-card-dynamic-pill"
+          data-tone={changeSummary.tone ?? 'active'}
+          data-testid={`card-dynamic-pill-${entry.id}`}
+          title={changeSummary.detail}
+        >
+          {changeSummary.badge}
+        </span>
+      ) : null}
+      {hasDistinctMentionPill && whoNeedsMe && (
         <span className="db-thumb-mention-pill" data-testid={`mention-pill-${entry.id}`} title={whoNeedsMe.detail}>
           <Bell size={10} />
           {whoNeedsMe.short}
+        </span>
+      )}
+      {justReturned && (
+        <span className="db-just-returned-badge" data-testid={`just-returned-${entry.id}`} title="刚刚查看过此设计稿">
+          刚查看
         </span>
       )}
       {!entry.readOnlyDemo && <button className="ep-button dw-card-screen" type="button" aria-label={'大屏查看 ' + version.title}
@@ -1015,6 +1113,9 @@ function DesignBoardCard({
   onDeleteBoard,
   onDragStartItem,
   onDragEndItem,
+  dynamicSummary,
+  justReturned,
+  returnPulsing,
 }: {
   board: DesignBoardEntry;
   projectId: string;
@@ -1030,6 +1131,9 @@ function DesignBoardCard({
   onDeleteBoard?: (boardId: string) => void | boolean | Promise<void | boolean>;
   onDragStartItem?: (item: DraggedDesignItem, event: ReactDragEvent<HTMLElement>) => void;
   onDragEndItem?: () => void;
+  dynamicSummary?: StatusChangeSummary;
+  justReturned?: boolean;
+  returnPulsing?: boolean;
 }) {
   const [tagDraft, setTagDraft] = useState('');
   const [renamingTitle, setRenamingTitle] = useState(false);
@@ -1135,9 +1239,11 @@ function DesignBoardCard({
     <SurfaceCard
       surfaceId={`board:${board.id}`}
       detailHref={boardHref}
-      className="dw-design-card"
+      className={`dw-design-card${justReturned ? ' cds-card-selected' : ''}${justReturned && returnPulsing ? ' cds-card-selected-flash' : ''}`}
       data-kind="board"
       data-vis="team"
+      data-just-returned={justReturned ? 'true' : undefined}
+      data-has-dynamic={dynamicSummary?.hasTransition ? 'true' : undefined}
       data-testid={`board-card-${board.id}`}
       draggable={allowDrag || undefined}
       onDragStart={allowDrag ? event => onDragStartItem?.({ kind: 'board', id: board.id, title: board.title, currentFolder: folderName }, event) : undefined}
@@ -1146,6 +1252,21 @@ function DesignBoardCard({
       <div className="dw-thumb">
         <BoardMiniThumbnail board={board} theme={theme} />
         <Link className="dw-card-cover" to={boardHref} aria-label={'打开草稿 ' + board.title} />
+        {dynamicSummary?.hasTransition && dynamicSummary.badge && (
+          <span
+            className="dw-card-new db-card-dynamic-pill"
+            data-tone={dynamicSummary.tone ?? 'unread'}
+            data-testid={`card-dynamic-pill-${board.id}`}
+            title={dynamicSummary.detail}
+          >
+            {dynamicSummary.badge}
+          </span>
+        )}
+        {justReturned && (
+          <span className="db-just-returned-badge" data-testid={`just-returned-${board.id}`} title="刚刚查看过此草稿">
+            刚查看
+          </span>
+        )}
       </div>
       <footer>
         <div className="dw-card-heading">
@@ -1433,12 +1554,15 @@ function DesignBoardCard({
 
 const frameworkDrawer = cardSnapshot<string>();
 
-export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', query, onChange, mode, viewer, frameworkList, onFramework, onReview, onLarge, headerActions, command, onPatchBoard, onDeleteBoard, onOpenTutorial }: {
+export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', query, onChange, mode, viewer, viewedBoards, onMarkAllChangesRead, frameworkList, onFramework, onReview, onLarge, headerActions, command, onPatchBoard, onDeleteBoard, onOpenTutorial }: {
   workspace: DesignWorkspace;
   boards?: DesignBoardEntry[];
   kindFilter?: LibraryKindFilter;
   query: LibraryQuery; onChange: (fields: Record<string, string>, replace?: boolean) => void;
-  mode: 'cards' | 'list'; viewer: DesignViewerState; frameworkList: boolean;
+  mode: 'cards' | 'list'; viewer: DesignViewerState;
+  viewedBoards?: Readonly<Record<string, ViewedBoardRecord>>;
+  onMarkAllChangesRead?: () => void;
+  frameworkList: boolean;
   onFramework: (id: string, tab?: (typeof frameworkTabs)[number]) => void;
   onReview: (entry: DesignEntry, comment: DesignComment, version: DesignVersion) => void; onLarge: CardProps['onLarge'];
   headerActions?: ReactNode;
@@ -1448,6 +1572,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   onOpenTutorial?: () => void;
 }) {
   const theme = usePageTheme();
+  const { cardId: returnedSurfaceId, pulsing: returnedPulsing } = useLastReturnedSurfaceCard();
   const { frameworks, permissions, projectId } = workspace;
   const systems = workspace.systems ?? [];
   const requirements = workspace.requirements ?? [];
@@ -1864,16 +1989,21 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const teamOnly = showDesigns && query.status === 'unassigned';
 
   const nowRenderMs = Date.now();
+  const designDynamicOf = (entry: DesignEntry): StatusChangeSummary =>
+    summarizeDesignStatusChange(entry, viewer, whoNeedsMeMap.get(entry.id));
+  const boardDynamicOf = (board: DesignBoardEntry): StatusChangeSummary =>
+    summarizeBoardStatusChange(board, viewedBoards, nowRenderMs);
+
   const designMatchesFocus = (entry: DesignEntry, focusMode: 'mine' | 'changes' | 'today'): boolean => {
     if (focusMode === 'mine') return whoNeedsMeMap.has(entry.id);
     if (focusMode === 'changes') {
-      return summarizeDesignStatusChange(entry, viewer).hasTransition || whoNeedsMeMap.has(entry.id);
+      return designDynamicOf(entry).hasTransition;
     }
     return isTimestampTodayInShanghai(designEntryUpdatedAt(entry), nowRenderMs);
   };
   const boardMatchesFocus = (board: DesignBoardEntry, focusMode: 'mine' | 'changes' | 'today'): boolean => {
     if (focusMode === 'mine') return false;
-    if (focusMode === 'changes') return summarizeBoardStatusChange(board, nowRenderMs).hasTransition;
+    if (focusMode === 'changes') return boardDynamicOf(board).hasTransition;
     return isTimestampTodayInShanghai(board.updatedAt, nowRenderMs);
   };
 
@@ -1887,8 +2017,8 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     focusBaseDesigns.filter(d => designMatchesFocus(d, 'changes')).length +
     focusBaseBoards.filter(b => boardMatchesFocus(b, 'changes')).length;
   const unreadChangesCount =
-    focusBaseDesigns.filter(d => summarizeDesignStatusChange(d, viewer).isUnread || whoNeedsMeMap.has(d.id)).length +
-    focusBaseBoards.filter(b => summarizeBoardStatusChange(b, nowRenderMs).isUnread).length;
+    focusBaseDesigns.filter(d => designDynamicOf(d).isUnread).length +
+    focusBaseBoards.filter(b => boardDynamicOf(b).isUnread).length;
   const todayTotalCount =
     focusBaseDesigns.filter(d => designMatchesFocus(d, 'today')).length +
     focusBaseBoards.filter(b => boardMatchesFocus(b, 'today')).length;
@@ -1964,9 +2094,9 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
       bucket.items.push(item);
       const hasItemChange =
         item.kind === 'design'
-          ? summarizeDesignStatusChange(item.entry, viewer).hasTransition || whoNeedsMeMap.has(item.entry.id)
+          ? designDynamicOf(item.entry).hasTransition
           : item.kind === 'board'
-            ? summarizeBoardStatusChange(item.board, nowRenderMs).hasTransition
+            ? boardDynamicOf(item.board).hasTransition
             : true;
       if (hasItemChange) bucket.changeCount += 1;
     }
@@ -2152,6 +2282,8 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           setDraggingItem(null);
           setDropTargetId(null);
         }}
+        justReturned={returnedSurfaceId === `design:${entry.id}`}
+        returnPulsing={returnedPulsing}
       />
     );
   };
@@ -2179,6 +2311,9 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           setDraggingItem(null);
           setDropTargetId(null);
         }}
+        dynamicSummary={boardDynamicOf(board)}
+        justReturned={returnedSurfaceId === `board:${board.id}`}
+        returnPulsing={returnedPulsing}
       />
     );
   };
@@ -2332,11 +2467,13 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   return <>
     <div className="dw-library-bar dw-row">
       <div className="dw-row dw-library-scope">
-        <h1>{frameworkList ? '框架' : isInsideNamedFolder ? (module?.name ?? folderTitle(query.group)) : isUnfiledRootFilter ? '未归档（外层根）' : '设计'}</h1>
-        {effectiveSystems.length > 0 && <select value={query.system} aria-label="所属系统" onChange={event => onChange({ system: event.target.value, module: '', group: '', ...(event.target.value && query.view === 'folders' ? { view: '' } : {}) })}>
+        <h1 className={showLibraryRail ? 'sr-only' : undefined}>
+          {frameworkList ? '框架' : isInsideNamedFolder ? (module?.name ?? folderTitle(query.group)) : isUnfiledRootFilter ? '未归档（外层根）' : '设计'}
+        </h1>
+        {!showLibraryRail && effectiveSystems.length > 0 && <select value={query.system} aria-label="所属系统" onChange={event => onChange({ system: event.target.value, module: '', group: '', ...(event.target.value && query.view === 'folders' ? { view: '' } : {}) })}>
           <option value="">全部系统</option>{effectiveSystems.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
         </select>}
-        {system && <select value={query.module} aria-label="所属模块" onChange={event => onChange({ module: event.target.value, group: '', ...(event.target.value && query.view === 'folders' ? { view: '' } : {}) })}>
+        {!showLibraryRail && system && <select value={query.module} aria-label="所属模块" onChange={event => onChange({ module: event.target.value, group: '', ...(event.target.value && query.view === 'folders' ? { view: '' } : {}) })}>
           <option value="">全部模块</option>{system.modules.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
         </select>}
         {!frameworkList && hasAnyBoards && (
@@ -2951,6 +3088,18 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 )}
               </div>
               <div className="db-headline-actions">
+                {activeFocusFilter === 'changes' && unreadChangesCount > 0 && onMarkAllChangesRead && (
+                  <button
+                    type="button"
+                    className="ep-text-button"
+                    data-testid="mark-all-changes-read-btn"
+                    onClick={onMarkAllChangesRead}
+                    title="将当前列表中的未读版本发布与今日草稿更新标记为已查看（待评审、验收未通过等仍需处理的事项会保留）"
+                  >
+                    <Check size={13} />
+                    未读动态标为已读 ({unreadChangesCount})
+                  </button>
+                )}
                 {spaceContributors.length > 0 && !isFoldersWallView && (
                   <span className="db-contributor-stack" aria-label={`参与成员 ${spaceContributors.length} 人`}>
                     {spaceContributors.slice(0, 5).map(person => (

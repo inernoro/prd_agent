@@ -35,6 +35,9 @@ import {
   alignNotesToFrames,
   applyJsonCanvasDocument,
   arrangeBoardFrames,
+  cleanBoardSheetTitle,
+  computeFrameMaxHeaderScale,
+  defaultBoardSheetTitle,
   attachBoardDesignReferences,
   buildBoardFrameRuntimeBridge,
   buildBoardZipBytes,
@@ -947,7 +950,12 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         }),
       ),
     );
-    expect(presentHtml).toContain('Present 演示模式');
+    expect(presentHtml).toContain('data-testid="present-filmstrip"');
+    expect(presentHtml).toContain('db-present-nav-arrow--prev');
+    expect(presentHtml).toContain('db-present-nav-arrow--next');
+    expect(presentHtml).toContain('data-reel-state="past"');
+    expect(presentHtml).toContain('data-reel-state="current"');
+    expect(presentHtml).not.toContain('class="db-present-tabs"');
     expect(presentHtml).toContain('2 / 2');
 
     // 5. Source files strictly zero emojis
@@ -2322,14 +2330,25 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       }
     }
 
-    // Low overview zoom (14% minimum counter-scale clamp at 85% and 100% root font sizes) never causes counter-scaled frame headers to collide with upper viewports
+    // Clean sheet naming: default is '纸张 N' only when unnamed; redundant '纸张 N · ' / '第 N 张 · ' prefixes are stripped from custom titles
+    expect(defaultBoardSheetTitle(0)).toBe('纸张 1');
+    expect(defaultBoardSheetTitle(1)).toBe('纸张 2');
+    expect(cleanBoardSheetTitle('', 0)).toBe('纸张 1');
+    expect(cleanBoardSheetTitle('第 2 张纸', 1)).toBe('纸张 2');
+    expect(cleanBoardSheetTitle('纸张 2/2 · 第二张纸 · 双栏分屏优化', 1)).toBe('第二张纸 · 双栏分屏优化'.replace(/^第二张纸\s*·\s*/, ''));
+    expect(cleanBoardSheetTitle('第二张纸 · 双栏分屏优化', 1)).toBe('双栏分屏优化');
+    expect(cleanBoardSheetTitle('第 2 张 · 极简监控方案', 1)).toBe('极简监控方案');
+    expect(cleanBoardSheetTitle('双栏分屏优化', 1)).toBe('双栏分屏优化');
+
+    // Low overview zoom (14% minimum counter-scale clamp) never causes counter-scaled frame headers to collide with upper viewports, while row 1 & row 2 stay compact
+    expect(arrangedFree14[5].y - (arrangedFree14[0].y + arrangedFree14[0].height)).toBeLessThanOrEqual(190);
     for (const list of [arrangedFree14, arrangedGrid14]) {
       for (const zoom of [0.14, 0.25, 0.5, 1]) {
         const invZ = Math.abs(zoom - 1) > 0.01 ? 1 / Math.max(0.14, Math.min(2.2, zoom)) : 1;
         const renderedBoxes = list.map(f => {
-          const maxHs = Math.max(3.4, Math.min(9.2, Number((f.width / 120).toFixed(2))));
+          const maxHs = computeFrameMaxHeaderScale(f.width);
           const hs = Math.min(invZ, maxHs);
-          const headerAndGap = (1.75 + 0.5625) * 16 * hs;
+          const headerAndGap = (1.5 + 0.375) * 16 * hs;
           return {
             x1: f.x,
             x2: f.x + f.width,

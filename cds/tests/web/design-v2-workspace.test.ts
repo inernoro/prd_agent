@@ -2838,21 +2838,40 @@ it('多人追加画框后演示仍能直达最后一帧，切换和变宽变窄�
     const check = async (code: string) => {
       const tab = page.getByTestId('present-tab-' + code);
       await expect.poll(() => tab.getAttribute('aria-pressed')).toBe('true');
+      await expect.poll(() => tab.getAttribute('data-reel-state')).toBe('current');
       await expect.poll(() => tab.evaluate(button => {
         const tabs = button.parentElement!;
-        const header = button.closest('header')!;
+        const header = document.querySelector<HTMLElement>('.db-present-header')!;
+        const reel = document.querySelector<HTMLElement>('[data-testid="present-filmstrip"]')!;
+        const prevBtn = document.querySelector<HTMLElement>('[data-testid="present-prev-btn"]')!;
+        const nextBtn = document.querySelector<HTMLElement>('[data-testid="present-next-btn"]')!;
         const stage = document.querySelector('.db-present-stage-box')!.getBoundingClientRect();
+        const headerRect = header.getBoundingClientRect();
+        const reelRect = reel.getBoundingClientRect();
         const track = tabs.getBoundingClientRect();
         const active = button.getBoundingClientRect();
+        const prevRect = prevBtn.getBoundingClientRect();
+        const nextRect = nextBtn.getBoundingClientRect();
         return {
+          noTopFrameTabs: header.querySelector('[data-testid^="present-tab-"]') === null,
           headerWidthFits: header.scrollWidth <= header.clientWidth + 1,
-          compactHeader: header.clientHeight < 150,
-          singleRow: track.height < 58,
-          activeInView: active.left >= track.left && active.right <= track.right,
-          visible: stage.height > innerHeight / 2 && stage.top >= header.getBoundingClientRect().bottom - 1 &&
-            stage.bottom <= innerHeight && stage.left >= 0 && stage.right <= innerWidth,
+          compactHeader: header.clientHeight < 84,
+          dualArrowsFlankStage: prevRect.left < nextRect.left && prevRect.width >= 34 && nextRect.width >= 34,
+          singleRow: track.height < 64,
+          activeInView: active.left >= track.left - 2 && active.right <= track.right + 2,
+          visible: stage.height > innerHeight / 2 && stage.top >= headerRect.bottom - 1 &&
+            stage.bottom <= reelRect.top + 1 && reelRect.bottom <= innerHeight + 1 &&
+            stage.left >= 0 && stage.right <= innerWidth,
         };
-      })).toEqual({ headerWidthFits: true, compactHeader: true, singleRow: true, activeInView: true, visible: true });
+      })).toEqual({
+        noTopFrameTabs: true,
+        headerWidthFits: true,
+        compactHeader: true,
+        dualArrowsFlankStage: true,
+        singleRow: true,
+        activeInView: true,
+        visible: true,
+      });
     };
     await check('E40');
     await page.getByTestId('present-next-btn').click();

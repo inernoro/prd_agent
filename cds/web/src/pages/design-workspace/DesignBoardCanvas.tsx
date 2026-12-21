@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
   Edit3,
@@ -44,6 +45,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { CdsGem } from '@/components/brand/CdsGem';
+import { RouteMotionCommit } from '@/components/layout/RouteMotion';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 
 function BoardDialog({
@@ -111,10 +113,14 @@ import {
   applyJsonCanvasDocument,
   canvasBoardSource,
   classifyBoardWheelEvent,
+  cleanBoardSheetTitle,
+  computeFrameMaxHeaderScale,
   computeNextGridFramePosition,
   createBoardWheelStreamState,
+  defaultBoardSheetTitle,
   detectMacLikePlatform,
   ensureBoardSheets,
+  extractBoardFramePreviewMeta,
   sameBoardSource,
   syncBoardSheetsFromActiveRoot,
   type BoardSource,
@@ -1364,12 +1370,19 @@ export function DesignBoardCanvas({
     const tab = activePresentTabRef.current;
     const strip = tab?.parentElement;
     const measure = () => {
-      // 只移动画框条，避免直达末帧或切换时把整个演示页卷走。
+      // 只滚动底部放映滚轮小地图，将当前放映帧平滑居中于放映窗口，绝不卷动整个舞台
       if (tab && strip) {
         const active = tab.getBoundingClientRect();
         const bounds = strip.getBoundingClientRect();
-        if (active.left < bounds.left + 4) strip.scrollLeft += active.left - bounds.left - 4;
-        else if (active.right > bounds.right - 4) strip.scrollLeft += active.right - bounds.right + 4;
+        const targetDelta =
+          active.left + active.width / 2 - (bounds.left + bounds.width / 2);
+        if (Math.abs(targetDelta) > 2) {
+          const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
+          strip.scrollLeft = Math.max(
+            0,
+            Math.min(maxScroll, Math.round(strip.scrollLeft + targetDelta)),
+          );
+        }
       }
       const r = el.getBoundingClientRect();
       if (r.width > 120 && r.height > 120) {
@@ -3498,8 +3511,17 @@ export function DesignBoardCanvas({
       0,
       activeBoard.frames.findIndex(f => f.id === selectedFrame.id),
     );
-    const availPresentW = Math.max(120, presentStageSize.w - 32);
-    const availPresentH = Math.max(120, presentStageSize.h - 68);
+    const frameTotal = activeBoard.frames.length;
+    const prevFrame =
+      frameTotal > 1
+        ? activeBoard.frames[(currentIndex - 1 + frameTotal) % frameTotal]
+        : undefined;
+    const nextFrame =
+      frameTotal > 1
+        ? activeBoard.frames[(currentIndex + 1) % frameTotal]
+        : undefined;
+    const availPresentW = Math.max(120, presentStageSize.w - (isMobile ? 24 : 124));
+    const availPresentH = Math.max(120, presentStageSize.h - 20);
     const presentScale =
       presentFit === 'fit'
         ? Number(
@@ -3512,6 +3534,7 @@ export function DesignBoardCanvas({
     const scaledPresentW = Math.round(selectedFrame.width * presentScale);
     const scaledPresentH = Math.round(selectedFrame.height * presentScale);
     const cleanSelectedTitle = cleanFrameDisplayTitle(selectedFrame.code, selectedFrame.title);
+    const presentSheets = ensureBoardSheets(activeBoard);
 
     const theaterNode = (
       <main
@@ -3519,19 +3542,19 @@ export function DesignBoardCanvas({
         data-board-screen="present"
         aria-label="草稿逐帧演示舞台"
       >
+        <RouteMotionCommit />
         <header className="db-present-header">
-          <div className="db-present-group">
+          <div className="db-present-group db-present-brand-group">
             <CdsGem mode="brand" detail="simple" className="db-brand-gem--sm" aria-hidden />
-            <span className="db-kind-pill db-kind-pill--board">Present 演示模式</span>
             <strong data-testid="present-board-heading" title={`${activeBoard.id} · ${activeBoard.title}`}>
               <span className="db-present-id">{activeBoard.id} · </span>{activeBoard.title}
             </strong>
-            {ensureBoardSheets(activeBoard).length > 1 && (
+            {presentSheets.length > 1 && (
               <select
                 aria-label="切换演示纸张"
                 data-testid="present-sheet-switcher"
                 className="ep-select"
-                value={displayedSheetId ?? ensureBoardSheets(activeBoard)[0]?.id}
+                value={displayedSheetId ?? presentSheets[0]?.id}
                 onChange={event => {
                   const targetSheetId = event.target.value;
                   if (canWrite && onUpdateSheet && !isOfflineSandboxHost()) {
@@ -3544,37 +3567,27 @@ export function DesignBoardCanvas({
                   }
                 }}
               >
-                {ensureBoardSheets(activeBoard).map((sheet, idx) => (
+                {presentSheets.map((sheet, idx) => (
                   <option key={sheet.id} value={sheet.id}>
-                    纸张 {idx + 1} · {sheet.title}（{sheet.frames.length} 屏）
+                    {cleanBoardSheetTitle(sheet.title, idx)}（{sheet.frames.length} 屏）
                   </option>
                 ))}
               </select>
             )}
+            <span className="db-present-now-meta">
+              <code className="db-zoom-readout" data-testid="present-frame-counter">
+                {currentIndex + 1} / {frameTotal}
+              </code>
+              <span className="db-present-now-title" data-testid="present-active-title" title={cleanSelectedTitle}>
+                {cleanSelectedTitle}
+              </span>
+              {activeBoard.winnerFrameId === selectedFrame.id && (
+                <span className="db-winner-pill">已拍板</span>
+              )}
+            </span>
           </div>
 
-          <div className="db-present-tabs" role="tablist" aria-label="演示画框切换">
-            {activeBoard.frames.map(frame => {
-              const shortTabTitle = cleanFrameDisplayTitle(frame.code, frame.title).slice(0, 10);
-              return (
-                <button
-                  key={frame.id}
-                  ref={frame.id === selectedFrame.id ? activePresentTabRef : undefined}
-                  type="button"
-                  className="db-dock-btn"
-                  data-testid={`present-tab-${frame.code}`}
-                  title={frame.title}
-                  aria-pressed={frame.id === selectedFrame.id}
-                  onClick={() => setSelectedFrameId(frame.id)}
-                >
-                  {frame.code} · {shortTabTitle}
-                  {activeBoard.winnerFrameId === frame.id ? ' [拍板]' : ''}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="db-present-group db-present-controls">
+          <div className="db-present-group db-present-actions">
             <button
               type="button"
               className="db-dock-btn db-dock-btn--outline"
@@ -3587,37 +3600,7 @@ export function DesignBoardCanvas({
             </button>
             <button
               type="button"
-              className="db-dock-btn db-dock-btn--outline"
-              data-testid="present-prev-btn"
-              onClick={() => {
-                const prev =
-                  activeBoard.frames[
-                    (currentIndex - 1 + activeBoard.frames.length) % activeBoard.frames.length
-                  ];
-                if (prev) setSelectedFrameId(prev.id);
-              }}
-            >
-              上一帧
-            </button>
-            <code className="db-zoom-readout" data-testid="present-frame-counter">
-              {currentIndex + 1} / {activeBoard.frames.length}
-            </code>
-            <button
-              type="button"
-              className="db-dock-btn db-dock-btn--outline"
-              data-testid="present-next-btn"
-              onClick={() => {
-                const next = activeBoard.frames[(currentIndex + 1) % activeBoard.frames.length];
-                if (next) setSelectedFrameId(next.id);
-              }}
-            >
-              下一帧
-            </button>
-          </div>
-          <div className="db-present-group db-present-actions">
-            <button
-              type="button"
-              className="db-dock-btn db-dock-btn--outline"
+              className="db-dock-btn db-dock-btn--outline db-present-copy-btn"
               data-testid="present-copy-link-btn"
               onClick={() => {
                 const link = `${shareOrigin}/design?project=${encodeURIComponent(projectId)}&board=${encodeURIComponent(activeBoard.id)}&mode=present&frame=${encodeURIComponent(selectedFrame.code)}`;
@@ -3641,16 +3624,24 @@ export function DesignBoardCanvas({
         </header>
 
         <div ref={presentSpotlightRef} className="db-present-spotlight">
-          <div className="dw-row gap-2" style={{ flex: 'none' }}>
-            <span className="db-frame-code">{selectedFrame.code}</span>
-            <strong data-testid="present-active-title" title={cleanSelectedTitle}>{cleanSelectedTitle}</strong>
-            {activeBoard.winnerFrameId === selectedFrame.id && (
-              <span className="db-winner-pill">已拍板方案</span>
-            )}
-            <code>
-              {selectedFrame.file} ({selectedFrame.width}×{selectedFrame.height})
-            </code>
-          </div>
+          <button
+            type="button"
+            className="db-present-nav-arrow db-present-nav-arrow--prev"
+            data-testid="present-prev-btn"
+            aria-label="上一画面"
+            disabled={frameTotal <= 1}
+            title={
+              prevFrame
+                ? `上一画面：${cleanFrameDisplayTitle(prevFrame.code, prevFrame.title)}（左方向键）`
+                : '当前仅一屏'
+            }
+            onClick={() => {
+              if (prevFrame) setSelectedFrameId(prevFrame.id);
+            }}
+          >
+            <ChevronLeft size={isMobile ? 20 : 24} />
+          </button>
+
           <div
             className="db-present-stage-box"
             style={{
@@ -3670,10 +3661,90 @@ export function DesignBoardCanvas({
               <MemoBoardFrameIframe frame={selectedFrame} interactive />
             </div>
           </div>
-          <small data-testid="present-status-tip" style={{ flex: 'none' }}>
-            {isMobile && statusMessage === BOARD_HINT ? '可直接点击画面操作，横滑上方列表选画框' : statusMessage}
-          </small>
+
+          <button
+            type="button"
+            className="db-present-nav-arrow db-present-nav-arrow--next"
+            data-testid="present-next-btn"
+            aria-label="下一画面"
+            disabled={frameTotal <= 1}
+            title={
+              nextFrame
+                ? `下一画面：${cleanFrameDisplayTitle(nextFrame.code, nextFrame.title)}（右方向键）`
+                : '当前仅一屏'
+            }
+            onClick={() => {
+              if (nextFrame) setSelectedFrameId(nextFrame.id);
+            }}
+          >
+            <ChevronRight size={isMobile ? 20 : 24} />
+          </button>
         </div>
+
+        <footer
+          className="db-present-reel-dock"
+          data-testid="present-filmstrip"
+          aria-label="放映滚轮小地图"
+        >
+          <div
+            className="db-present-reel-track"
+            role="tablist"
+            aria-label="演示放映滚轮序列"
+            onWheel={event => {
+              if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+                event.currentTarget.scrollLeft += event.deltaY;
+              }
+            }}
+          >
+            {activeBoard.frames.map((frame, idx) => {
+              const isCurrent = frame.id === selectedFrame.id;
+              const reelState: 'past' | 'current' | 'upcoming' =
+                idx < currentIndex ? 'past' : isCurrent ? 'current' : 'upcoming';
+              const stateText =
+                reelState === 'past' ? '已放映' : reelState === 'current' ? '当前放映' : '待放映';
+              const frameTitle = cleanFrameDisplayTitle(frame.code, frame.title);
+              const meta = extractBoardFramePreviewMeta(frame);
+              return (
+                <button
+                  key={frame.id}
+                  ref={isCurrent ? activePresentTabRef : undefined}
+                  type="button"
+                  className="db-present-reel-card"
+                  data-testid={`present-tab-${frame.code}`}
+                  data-reel-state={reelState}
+                  aria-pressed={isCurrent}
+                  title={`${stateText}（${idx + 1}/${frameTotal}）· ${frame.code} ${frameTitle}`}
+                  onClick={() => setSelectedFrameId(frame.id)}
+                >
+                  <span
+                    className="db-present-reel-thumb"
+                    aria-hidden="true"
+                    style={{
+                      background: meta.bg,
+                      borderColor: meta.dark ? 'rgba(255,255,255,0.18)' : 'rgba(28,25,23,0.14)',
+                    }}
+                  >
+                    <i className="db-present-reel-thumb-bar" style={{ background: meta.accent }} />
+                    <span className="db-present-reel-thumb-card" style={{ background: meta.surface }} />
+                  </span>
+                  <span className="db-present-reel-copy">
+                    <span className="db-present-reel-meta">
+                      <code>{String(idx + 1).padStart(2, '0')}</code>
+                      <span>{stateText}</span>
+                    </span>
+                    <span className="db-present-reel-title">
+                      {frameTitle}
+                      {activeBoard.winnerFrameId === frame.id ? ' [拍板]' : ''}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <span className="sr-only" data-testid="present-status-tip">
+            {statusMessage}
+          </span>
+        </footer>
         {hudToast && (
           <div className="db-hud-pill" role="status" data-testid="board-hud-pill">
             {hudToast.kbd && <kbd className="db-hud-kbd">{hudToast.kbd}</kbd>}
@@ -3805,9 +3876,12 @@ export function DesignBoardCanvas({
     setSheetBusy(true);
     setSheetError('');
     const nextNum = boardSheets.length + 1;
-    const cleanTitle =
-      (explicitTitle ?? newSheetTitleDraft).trim() ||
-      (fromSheetId ? `${activeSheet?.title ?? '当前纸张'}（副本）` : `第 ${nextNum} 张纸`);
+    const rawInput = (explicitTitle ?? newSheetTitleDraft).trim();
+    const cleanTitle = rawInput
+      ? cleanBoardSheetTitle(rawInput, nextNum - 1)
+      : fromSheetId
+        ? `${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}（副本）`
+        : defaultBoardSheetTitle(nextNum - 1);
     try {
       if (onCreateSheet && !isOfflineSandboxHost()) {
         const updated = await onCreateSheet(cleanTitle, fromSheetId);
@@ -4210,7 +4284,7 @@ export function DesignBoardCanvas({
             >
               {boardSheets.map((sheet, idx) => (
                 <option key={sheet.id} value={sheet.id}>
-                  纸张 {idx + 1}/{boardSheets.length} · {sheet.title}
+                  {cleanBoardSheetTitle(sheet.title, idx)}（{idx + 1}/{boardSheets.length}）
                 </option>
               ))}
             </select>
@@ -4255,12 +4329,13 @@ export function DesignBoardCanvas({
             <span className="db-topbar-tag" data-testid="board-embed-badge">免登录只读分享</span>
             <strong className="truncate">{activeBoard.id} · {activeBoard.title}</strong>
             {boardSheets.length > 1 && (
-              <span className="db-board-select-wrap db-sheet-select-wrap" title={`当前纸张：${activeSheet?.title ?? ''}`}>
+              <span className="db-board-select-wrap db-sheet-select-wrap" title={`当前页面：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}（${activeSheetIndex + 1}/${boardSheets.length}）`}>
                 <span className="db-board-select-display" aria-hidden="true">
                   <Layers size={14} className="shrink-0" />
                   <span className="db-board-select-title">
-                    纸张 {activeSheetIndex + 1}/{boardSheets.length} · {activeSheet?.title}
+                    {cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}
                   </span>
+                  <small className="db-sheet-index-hint">{activeSheetIndex + 1}/{boardSheets.length}</small>
                   <ChevronDown size={13} className="db-board-select-arrow" />
                 </span>
                 <select
@@ -4272,7 +4347,7 @@ export function DesignBoardCanvas({
                 >
                   {boardSheets.map((sheet, idx) => (
                     <option key={sheet.id} value={sheet.id}>
-                      纸张 {idx + 1}/{boardSheets.length} · {sheet.title}（{sheet.frames.length} 屏）
+                      {cleanBoardSheetTitle(sheet.title, idx)}（{sheet.frames.length} 屏）
                     </option>
                   ))}
                 </select>
@@ -4334,13 +4409,14 @@ export function DesignBoardCanvas({
             {boardSheets.length > 1 && (
               <span
                 className="db-board-select-wrap db-sheet-select-wrap"
-                title={`切换当前草稿内的纸张（共 ${boardSheets.length} 张纸）`}
+                title={`切换当前草稿内的页面（当前：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}，共 ${boardSheets.length} 页）`}
               >
                 <span className="db-board-select-display" aria-hidden="true">
                   <Layers size={14} className="shrink-0" />
                   <span className="db-board-select-title">
-                    纸张 {activeSheetIndex + 1}/{boardSheets.length} · {activeSheet?.title}
+                    {cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}
                   </span>
+                  <small className="db-sheet-index-hint">{activeSheetIndex + 1}/{boardSheets.length}</small>
                   <ChevronDown size={13} className="db-board-select-arrow" />
                 </span>
                 <select
@@ -4352,7 +4428,7 @@ export function DesignBoardCanvas({
                 >
                   {boardSheets.map((sheet, idx) => (
                     <option key={sheet.id} value={sheet.id}>
-                      纸张 {idx + 1}/{boardSheets.length} · {sheet.title}（{sheet.frames.length} 屏）
+                      {cleanBoardSheetTitle(sheet.title, idx)}（{sheet.frames.length} 屏）
                     </option>
                   ))}
                 </select>
@@ -4364,13 +4440,13 @@ export function DesignBoardCanvas({
               className="db-dock-btn db-dock-btn--outline"
               data-testid="board-open-sheets-btn"
               onClick={() => onOpenPanel('sheets')}
-              title="管理草稿内的纸张（新增、改名、复制、删除）或将重复草稿归并为新纸张"
+              title="管理草稿内的页面（新增、改名、复制、删除）或将重复草稿归并为新页面"
             >
               <Layers size={16} />
               <span>
                 {boardSheets.length > 1
-                  ? `纸张 (${boardSheets.length})`
-                  : `纸张 · ${activeSheet?.title ?? '第 1 张纸'}`}
+                  ? `管理 (${boardSheets.length})`
+                  : cleanBoardSheetTitle(activeSheet?.title, 0)}
               </span>
             </button>
 
@@ -5023,8 +5099,8 @@ export function DesignBoardCanvas({
                 marquee === null);
             const cleanTitle = cleanFrameDisplayTitle(frame.code, frame.title);
             const frameTweaks = tweaksByFrame[frame.id] ?? [];
-            const maxHs = Math.max(3.4, Math.min(9.2, Number((frame.width / 120).toFixed(2))));
-            const maxHbs = frame.width >= 720 ? 3.8 : 2.2;
+            const maxHs = computeFrameMaxHeaderScale(frame.width);
+            const maxHbs = frame.width >= 720 ? 3.2 : 2.1;
 
             return (
               <article
@@ -6194,15 +6270,15 @@ export function DesignBoardCanvas({
             {canWrite && (
               <div className="db-export-card space-y-2">
                 <div className="dw-row justify-between">
-                  <strong>在此草稿内新增纸张（第 {boardSheets.length + 1} 张纸）</strong>
-                  <span className="db-topbar-tag">当前共 {boardSheets.length} 张纸</span>
+                  <strong>在此草稿内新增页面</strong>
+                  <span className="db-topbar-tag">当前共 {boardSheets.length} 页</span>
                 </div>
                 <div className="dw-row gap-2 flex-wrap">
                   <input
                     type="text"
                     className="flex-1 min-w-[12rem]"
                     data-testid="sheet-title-input"
-                    placeholder={`新纸张名称（如：第二轮优化方案，留空默认 第 ${boardSheets.length + 1} 张纸）`}
+                    placeholder={`页面名称（如：双栏分屏方案；留空默认 ${defaultBoardSheetTitle(boardSheets.length)}）`}
                     value={newSheetTitleDraft}
                     onChange={e => setNewSheetTitleDraft(e.target.value)}
                     onKeyDown={e => {
@@ -6262,7 +6338,7 @@ export function DesignBoardCanvas({
                     >
                       <div className="space-y-0.5 min-w-0 flex-1">
                         <div className="dw-row gap-1.5 flex-wrap">
-                          <span className="db-frame-code">纸张 {idx + 1}</span>
+                          <span className="db-frame-code">{String(idx + 1).padStart(2, '0')}</span>
                           {isRenaming ? (
                             <span className="dw-row gap-1">
                               <input
@@ -6296,7 +6372,7 @@ export function DesignBoardCanvas({
                               </button>
                             </span>
                           ) : (
-                            <strong>{sheet.title}</strong>
+                            <strong>{cleanBoardSheetTitle(sheet.title, idx)}</strong>
                           )}
                           {isCurrent && <span className="db-topbar-tag">当前查看</span>}
                           <small className="dw-muted">{sheet.frames.length} 张画面</small>
