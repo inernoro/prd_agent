@@ -8,7 +8,7 @@ import { buildCdsSkillManifest, copyCdsSkillSource } from '../../src/services/cd
 import { designAcceptancePolicy } from '../../src/shared/design-acceptance-standard.mjs';
 import { designDimensions, designObjectiveMethods } from '../../src/shared/design-methods.js';
 
-const skills = ['cds', 'cds-design', 'cds-build', 'cds-project-scan', 'cds-deploy-pipeline', 'cds-release', 'cds-perf', 'preview-url'];
+const skills = ['cds', 'cds-design', 'cds-build', 'cds-project-scan', 'cds-deploy-pipeline', 'cds-release', 'preview-url'];
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => fs.rm(root, { recursive: true, force: true }))); });
 async function fixture() {
@@ -32,7 +32,7 @@ describe('CDS full skill export receipt', () => {
     expect(designAcceptancePolicy.dimensions).toEqual(Object.entries(designDimensions).map(([id, label]) => ({ id, label })));
   });
 
-  it('covers the eight skills and changes the digest when shipped code changes', async () => {
+  it('covers the seven skills and changes the digest when shipped code changes', async () => {
     const root = await fixture();
     const first = await buildCdsSkillManifest(root);
     expect(first.version).toBe('0.20.0');

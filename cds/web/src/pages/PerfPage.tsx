@@ -194,9 +194,10 @@ export function PerfPage() {
   }, [job?.state, projectId]);
   useEffect(() => {
     // 复测从「进行中」变为结束（无论是谁发起的）时重读一次，让新结果进入图表。
+    // 服务端已不再保留这次任务（例如 CDS 重启）时同样重读，以存下来的结果为准。
     const was = lastJob.current;
     lastJob.current = job?.state === 'running' ? job.id : undefined;
-    if (was && job && job.id === was && job.state !== 'running') setReload(n => n + 1);
+    if (was && (!job || (job.id === was && job.state !== 'running'))) setReload(n => n + 1);
   }, [job]);
 
   const rows = useMemo(() => data ? data.endpoints.map(perfRow) : [], [data]);

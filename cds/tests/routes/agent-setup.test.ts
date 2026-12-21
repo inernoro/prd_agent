@@ -17,7 +17,7 @@ import { AGENT_MISSION_DEFINITIONS, getAgentCapabilitiesForMission } from '../..
 const shippedCliVersion = fs.readFileSync(
   path.resolve(process.cwd(), '../.claude/skills/cds/cli/cdscli.py'), 'utf8',
 ).match(/^VERSION\s*=\s*"([0-9.]+)"/m)![1];
-const distributedSkills = ['cds', 'cds-design', 'cds-build', 'cds-project-scan', 'cds-deploy-pipeline', 'cds-release', 'cds-perf', 'preview-url'];
+const distributedSkills = ['cds', 'cds-design', 'cds-build', 'cds-project-scan', 'cds-deploy-pipeline', 'cds-release', 'preview-url'];
 
 describe('Agent public bootstrap through the real auth gate', () => {
   let server: http.Server;

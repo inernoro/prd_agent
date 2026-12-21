@@ -252,7 +252,6 @@ describe('CDS Agent 接入口令', () => {
       'cds-project-scan',
       'cds-deploy-pipeline',
       'cds-release',
-      'cds-perf',
       'preview-url',
     ]);
     for (const missionId of Object.keys(AGENT_MISSION_DEFINITIONS)) {

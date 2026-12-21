@@ -148,6 +148,25 @@ describe('PerfService', () => {
     expect(view.endpoints.find(e => e.key === 'PAGE /items')).toMatchObject({ category: 'page', current: { level: 2, p75: 1800, n: 5 }, status: 'ok' });
   });
 
+  it('关浏览器的间隙里轮询，仍能读到完整的结束状态', async () => {
+    let closed!: () => void;
+    const closing = new Promise<void>(resolve => { closed = resolve; });
+    let closeStarted = false;
+    const probe: PerfPageProbe = { async open() {
+      return { async measure() { return { ms: 1200 }; }, async close() { closeStarted = true; await closing; } };
+    } };
+    const service = new PerfService(store(), async () => ({ status: 200 }), Date.now, probe);
+    await service.upload('p', { measurements: [{ method: 'PAGE', path: '/items', p75: 900 }] }, agent);
+    await service.remeasure('p', target, human);
+    for (let i = 0; i < 200 && !closeStarted; i++) await new Promise(r => setTimeout(r, 5));
+    expect(closeStarted).toBe(true);
+    // 浏览器还没关完：任务已是终态，并带着结束时间，不能被当成过期清掉。
+    expect(service.job('p')).toMatchObject({ state: 'done', done: 1 });
+    expect(service.job('p')?.finishedAt).toBeTypeOf('number');
+    closed();
+    expect((await settle(service, 'p')).state).toBe('done');
+  });
+
   it('页面里的私网与本机地址不放行', () => {
     for (const h of ['localhost', 'a.localhost', '127.0.0.1', '10.2.3.4', '172.20.1.1', '192.168.1.1', '169.254.169.254', '[::1]', 'fd12:3456::1', 'metadata.internal'])
       expect(isPrivatePerfHost(h)).toBe(true);

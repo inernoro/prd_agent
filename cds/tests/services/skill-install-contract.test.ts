@@ -195,7 +195,6 @@ describe('分发技能里不出现写死的宿主路径', () => {
     '.claude/skills/cds-project-scan',
     '.claude/skills/cds-deploy-pipeline',
     '.claude/skills/cds-release',
-    '.claude/skills/cds-perf',
     '.claude/skills/preview-url',
   ];
 

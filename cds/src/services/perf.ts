@@ -229,7 +229,7 @@ export class PerfService {
 
   job(projectId: string): PerfJob | undefined {
     const job = this.jobs.get(projectId);
-    if (job && job.state !== 'running' && this.now() - (job.finishedAt ?? 0) > JOB_KEEP_MS) {
+    if (job && job.state !== 'running' && job.finishedAt !== undefined && this.now() - job.finishedAt > JOB_KEEP_MS) {
       this.jobs.delete(projectId);
       return undefined;
     }
@@ -335,9 +335,11 @@ export class PerfService {
       job.state = 'failed';
       job.message = error instanceof Error ? `复测结果未能保存：${error.message}` : '复测结果未能保存';
     } finally {
-      await browser?.close().catch(() => {});
+      // 先把结束时间记上再关浏览器：关浏览器要等，这期间来的轮询必须看到完整的终态，
+      // 否则没有 finishedAt 的结束任务会被 job() 当成过期清掉，页面就丢了这次结果。
       job.current = undefined;
       job.finishedAt = this.now();
+      await browser?.close().catch(() => {});
     }
   }
 }
