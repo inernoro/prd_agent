@@ -38,10 +38,14 @@ public sealed class QuickCreationFilmCheckpointStorage(MongoDbContext db, IAsset
         return json;
     }
 
+    internal static bool KeepsProgress(QuickCreationFilmCheckpoint? previous, int scenes, int clips) =>
+        previous == null || scenes >= previous.CompletedScenes && clips >= previous.NarrationClips;
+
     internal async Task SaveAsync(DesignArtifactRun run, byte[] bytes, string sha256,
         OpenDesignServiceArtifactExecutor.FilmProjectCheckpointSummary summary, DateTime capturedAt, CancellationToken ct)
     {
-        if (run.BrowserFilmCheckpoint?.ContentSha256 == sha256) return;
+        if (run.BrowserFilmCheckpoint?.ContentSha256 == sha256
+            || !KeepsProgress(Available(run), summary.CompletedScenes, summary.NarrationClips)) return;
         var encrypted = EncodeProtectedSnapshot(Protector(run).Protect(bytes));
         var saved = await DesignArtifactWorkspaceBroker.SaveWorkspaceMetadataAsync(storage, encrypted, "film-project.json", ct);
         if (string.IsNullOrEmpty(saved.Key)) throw new InvalidDataException("Film checkpoint storage returned no asset key");
@@ -50,7 +54,11 @@ public sealed class QuickCreationFilmCheckpointStorage(MongoDbContext db, IAsset
         var f = Builders<DesignArtifactRun>.Filter;
         var previous = await db.DesignArtifactRuns.FindOneAndUpdateAsync(
             f.Eq(row => row.Id, run.Id) & f.Eq(row => row.UserId, run.UserId) & f.Eq(row => row.DeploymentSlug, run.DeploymentSlug)
-                & (f.Eq(row => row.BrowserFilmCheckpoint, null) | f.Lt(row => row.BrowserFilmCheckpoint!.CapturedAt, capturedAt)),
+                & (f.Eq(row => row.BrowserFilmCheckpoint, null)
+                    | f.Lt(row => row.BrowserFilmCheckpoint!.CapturedAt, capturedAt - Retention)
+                    | (f.Lt(row => row.BrowserFilmCheckpoint!.CapturedAt, capturedAt)
+                        & f.Lte(row => row.BrowserFilmCheckpoint!.CompletedScenes, summary.CompletedScenes)
+                        & f.Lte(row => row.BrowserFilmCheckpoint!.NarrationClips, summary.NarrationClips))),
             Builders<DesignArtifactRun>.Update.Set(row => row.BrowserFilmCheckpoint, entry),
             new FindOneAndUpdateOptions<DesignArtifactRun> { ReturnDocument = ReturnDocument.Before }, ct);
         if (previous is not null) run.BrowserFilmCheckpoint = entry;

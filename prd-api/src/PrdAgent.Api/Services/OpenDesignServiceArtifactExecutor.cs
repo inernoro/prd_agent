@@ -788,7 +788,20 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
             // 服务其实没接下时取消返回 404，只记日志，无副作用；取消按 taskId 定位，碰不到别的任务。
             // 用 CancellationToken.None：这一步恰恰要在调用方已取消之后做完。
             if ((accepted || dispatched) && !remoteTerminal)
+            {
                 await CancelRemoteTaskAsync(transport, run.Id);
+                // 暂停会先关闭事件流，最后一次现场保存的通知已无法送达。只取本任务的快照，
+                // 不沿用已经取消的生成令牌，超时仍保留上次成功保存的版本。
+                if (accepted && _filmCheckpoints != null && run.QuickCreation?.BrowserFilm == true)
+                {
+                    using var save = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    try { await PersistFilmProjectAsync(transport, run, save.Token); }
+                    catch (Exception error) when (save.IsCancellationRequested)
+                    {
+                        _logger.LogWarning("暂停后保存影片快照超时 run={RunId} error={ErrorType}", run.Id, error.GetType().Name);
+                    }
+                }
+            }
             try
             {
                 await _gatewayGrants.ObserveAsync(workspace.ModelGrantId, run, CancellationToken.None);

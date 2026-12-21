@@ -3,7 +3,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DesignTaskExecutor } from '../src/executor.js';
 
 import { codeFilmDefaultAnswers, parseFilmCaptions, readFilmCaptionSidecar } from '../src/engine/code-film.js';
 import { MAX_BROWSER_FILM_EXPORT_REQUEST_BYTES, parseBrowserFilmCover, parseBrowserFilmExport } from '../src/engine/browser-film-export.js';
@@ -716,6 +717,37 @@ describe('POST /v1/tasks', () => {
     expect(tail.body.events.map((event: { seq: number }) => event.seq)).toEqual([total - 1, total]);
     expect(tail.body.events.at(-1).type).toBe('done');
     expect((await harness.request('GET', '/v1/tasks/unknown-task/events', undefined, auth)).status).toBe(404);
+  });
+
+  it('waits for the final browser film checkpoint before acknowledging a pause', async () => {
+    harness = await startHarness();
+    const pkg = buildPackage([]);
+    map = await startFakeMap(pkg);
+    const request = taskRequest(map, pkg);
+    let retained = false;
+    const run = vi.spyOn(DesignTaskExecutor.prototype, 'run').mockImplementationOnce(async (_, signal, _creating, stage) => {
+      await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+      await new Promise(resolve => setTimeout(resolve, 40));
+      retained = true;
+      stage('code_film_workspace_retained');
+      throw new Error('cancelled');
+    });
+    try {
+      const response = await harness.request('POST', '/v1/tasks', {
+        ...request,
+        envelope: { schemaVersion: 'map-code-film-command-v1', runId: pkg.runId, command: '制作视频',
+          browserFilm: { target: 120, scenes: 9, trial: false } },
+        transfer: { ...request.transfer, allowedOutputPaths: ['film-bundle.json', 'film.json'] },
+      }, auth);
+      expect(response.status).toBe(202);
+      const cancelled = await harness.request('POST', '/v1/tasks/map-run-1/cancel', undefined, auth);
+      expect(cancelled.status).toBe(200);
+      expect(retained).toBe(true);
+      expect((await terminalView(harness, pkg.runId)).state).toBe('cancelled');
+      expect(map.commits).toHaveLength(0);
+    } finally {
+      run.mockRestore();
+    }
   });
 
   it('cancels a running task, cancels the OpenDesign run, reports task_cancelled and still empties the workspace', async () => {

@@ -462,13 +462,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             if (run.ArtifactType == DesignArtifactTypes.CodeFilm)
             {
                 var browserFilm = run.QuickCreation?.BrowserFilm == true;
-                var film = verifiedFiles?.SingleOrDefault(file => file.Path == (browserFilm ? "film-bundle.json" : "film.mp4"))
-                    ?? throw new InvalidOperationException("生成后没有收到可播放的影片",
-                        new OpenDesignRemoteDiagnosticException("design_output_missing", "Expected film output is missing"));
-                var filmMetadata = run.QuickCreation == null ? null : DesignArtifactWorkspaceContract.ParseQuickCreationMedia(
-                    verifiedFiles?.SingleOrDefault(file => file.Path == "film.json")
-                    ?? throw new InvalidOperationException("没有取得成片的音轨验证结果"));
-                if (browserFilm && filmMetadata != null) filmMetadata.BundleBytes = film.Size;
+                var (film, filmMetadata) = ReadVerifiedFilm(run, verifiedFiles);
                 QuickCreationNarrationMix? mix = null;
                 string? narrationError = null;
                 if (browserFilm && run.QuickCreation?.Narration is { } voice)
@@ -494,12 +488,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                         hostingStatus: run.QuickCreation is { BrowserFilm: true, Trial: false } ? QuickCreationHostingWorker.Pending : null))
                     throw new DesignArtifactRunLeaseLostException(run.Id);
 
-                meta.Status = RunStatuses.Done;
-                meta.EndedAt = DateTime.UtcNow;
-                await projection.WriteAsync(() => _events.SetRunAsync(RunKinds.DesignArtifact, meta, RunTtl, ct: CancellationToken.None));
-                await projection.WriteAsync(() => _events.AppendEventAsync(RunKinds.DesignArtifact, run.Id, "done",
-                    new { mediaType = film.MediaType, sha256 = film.Sha256, size = film.Size,
-                        filmUrl = browserFilm ? $"/api/quick-creation/runs/{run.Id}/film-bundle" : $"/api/design-artifacts/runs/{run.Id}/film.mp4" }, RunTtl, CancellationToken.None));
+                await PublishFilmDoneAsync(_events, projection, meta, film, browserFilm, DateTime.UtcNow);
                 return false;
             }
 
@@ -1228,7 +1217,8 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             publicLifecycle,
             scope.ServiceProvider.GetRequiredService<IDesignArtifactLifecycleService>(),
             _logger,
-            _codeFilmSlots);
+            _codeFilmSlots,
+            scope.ServiceProvider.GetRequiredService<IDesignArtifactWorkspaceBroker>());
     }
 
     internal static async Task<PersistedDesignArtifact> PersistArtifactWithLeaseAsync(
@@ -2030,6 +2020,15 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                  && x.CleanupLeaseOwnerId == null
                  && x.LeaseOwnerId == leaseOwner
                  && x.LeaseExpiresAt > completedAt),
+            CompletionUpdate(artifactSiteId, artifactRevisionId, phase, completedAt, filmMetadata, narrationMix, narrationError, hostingStatus),
+            cancellationToken: ct);
+        return write.ModifiedCount == 1;
+    }
+
+    private static UpdateDefinition<DesignArtifactRun> CompletionUpdate(
+        string? artifactSiteId, string? artifactRevisionId, string phase, DateTime completedAt,
+        QuickCreationMedia? filmMetadata, QuickCreationNarrationMix? narrationMix,
+        string? narrationError, string? hostingStatus) =>
             Builders<DesignArtifactRun>.Update
                 .Set(x => x.Status, RunStatuses.Done)
                 .Set(x => x.PhaseCode, DesignArtifactPhaseCodes.Completed)
@@ -2050,9 +2049,72 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                 .Set(x => x.CleanupSiteRecordDeleted, false)
                 .Set(x => x.CleanupLastError, null)
                 .Set(x => x.CompletedAt, completedAt)
-                .Max(x => x.UpdatedAt, completedAt),
-            cancellationToken: ct);
-        return write.ModifiedCount == 1;
+                .Max(x => x.UpdatedAt, completedAt);
+
+    private static (DesignWorkspaceFile Film, QuickCreationMedia? Media) ReadVerifiedFilm(
+        DesignArtifactRun run, IReadOnlyList<DesignWorkspaceFile>? verifiedFiles)
+    {
+        var browserFilm = run.QuickCreation?.BrowserFilm == true;
+        var film = verifiedFiles?.SingleOrDefault(file => file.Path == (browserFilm ? "film-bundle.json" : "film.mp4"))
+            ?? throw new InvalidOperationException("生成后没有收到可播放的影片",
+                new OpenDesignRemoteDiagnosticException("design_output_missing", "Expected film output is missing"));
+        var filmMetadata = run.QuickCreation == null ? null : DesignArtifactWorkspaceContract.ParseQuickCreationMedia(
+            verifiedFiles?.SingleOrDefault(file => file.Path == "film.json")
+            ?? throw new InvalidOperationException("没有取得成片的音轨验证结果"));
+        if (browserFilm && filmMetadata != null) filmMetadata.BundleBytes = film.Size;
+        return (film, filmMetadata);
+    }
+
+    private static async Task PublishFilmDoneAsync(IRunEventStore events, RunProjection projection,
+        RunMeta meta, DesignWorkspaceFile film, bool browserFilm, DateTime endedAt)
+    {
+        meta.Status = RunStatuses.Done;
+        meta.EndedAt = endedAt;
+        await projection.WriteAsync(() => events.SetRunAsync(RunKinds.DesignArtifact, meta, RunTtl, ct: CancellationToken.None));
+        await projection.WriteAsync(() => events.AppendEventAsync(RunKinds.DesignArtifact, meta.RunId, "done",
+            new { mediaType = film.MediaType, sha256 = film.Sha256, size = film.Size,
+                filmUrl = browserFilm ? $"/api/quick-creation/runs/{meta.RunId}/film-bundle" : $"/api/design-artifacts/runs/{meta.RunId}/film.mp4" },
+            RunTtl, CancellationToken.None));
+    }
+
+    // 结果已由上传事务提交，恢复只校验和写终态，不再申请模型执行、配音或重新入队。
+    private static async Task<bool> RecoverCommittedFilmAsync(MongoDbContext db, IRunEventStore events,
+        IDesignArtifactWorkspaceBroker broker, DesignArtifactRun run, DateTime now, ILogger logger, CancellationToken ct)
+    {
+        var match = QuickCreationFilmRecovery.Match(run, now);
+        if (match == null) return false;
+        DesignWorkspaceFile film;
+        QuickCreationMedia? media;
+        try
+        {
+            // 走正常回读，验证整包摘要、任务与版本、分镜、时长和音轨，不能仅凭存储路径判成功。
+            var result = await broker.ReadResultAsync(run.Id, ct);
+            (film, media) = ReadVerifiedFilm(run, result.Files);
+        }
+        catch (Exception error) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning("快速创作已提交影片暂未通过回读 run={RunId} error={ErrorType}", run.Id, error.GetType().Name);
+            // 存储短时波动留给下一轮恢复。超过窗口仍不可校验，沿用原来的中断处理。
+            return run.LeaseExpiresAt > now - LeaseDuration;
+        }
+
+        var completedAt = DateTime.UtcNow;
+        var trial = run.QuickCreation!.Trial;
+        var write = await db.DesignArtifactRuns.UpdateOneAsync(match,
+            CompletionUpdate(null, null, trial ? "试看待确认" : "影片已生成", completedAt, media,
+                run.QuickCreationNarrationMix, QuickCreationFilmRecovery.NarrationWarning(run),
+                trial ? null : QuickCreationHostingWorker.Pending)
+                .Set(row => row.LeaseExpiresAt, null)
+                .Set(row => row.LastProgressAt, completedAt), cancellationToken: ct);
+        if (write.ModifiedCount == 0) return true; // 原执行器、暂停或另一个恢复器已先落库。
+        var meta = new RunMeta
+        {
+            TaskPermitId = run.TaskPermitId, RunId = run.Id, Kind = RunKinds.DesignArtifact,
+            CreatedByUserId = run.UserId, CreatedAt = run.CreatedAt, StartedAt = run.ExecutionStartedAt,
+        };
+        await PublishFilmDoneAsync(events, new RunProjection(logger, run.Id), meta, film, true, completedAt);
+        logger.LogInformation("快速创作已从校验通过的影片恢复完成状态 run={RunId}", run.Id);
+        return true;
     }
 
     internal static async Task<bool> RecordProducedArtifactAsync(
@@ -2091,7 +2153,8 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         IWebPageDesignArtifactLifecycleAdapter? publicLifecycle = null,
         IDesignArtifactLifecycleService? lifecycle = null,
         ILogger? logger = null,
-        IReadOnlyList<Uri>? codeFilmSlots = null)
+        IReadOnlyList<Uri>? codeFilmSlots = null,
+        IDesignArtifactWorkspaceBroker? workspaceBroker = null)
     {
         codeFilmSlots ??= [];
         // 恢复以精确 revision 为主。唯一的跨 revision 动作是下面的「接管上一版的孤儿任务」：
@@ -2159,6 +2222,10 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                 if (await FinalizeRecoveredCancellationAsync(db, events, candidate, lifecycle, now))
                     continue;
             }
+
+            if (workspaceBroker != null && await RecoverCommittedFilmAsync(db, events, workspaceBroker, candidate, now,
+                    logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, ct))
+                continue;
 
             if (lifecycle != null
                 && candidate.ContractVersion == DesignArtifactContractVersions.Current
@@ -2245,6 +2312,10 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             var write = await db.DesignArtifactRuns.UpdateOneAsync(
                 x => x.DeploymentSlug == DeploymentScope.Current && (x.Id == candidate.Id
                      && x.Status == (usesPublicLifecycle ? RunStatuses.Error : candidate.Status)
+                     && (candidate.ArtifactType != DesignArtifactTypes.CodeFilm
+                         || (x.CancelRequestedAt == candidate.CancelRequestedAt
+                             && x.WorkspaceResultAssetKey == candidate.WorkspaceResultAssetKey
+                             && x.WorkspaceResultSha256 == candidate.WorkspaceResultSha256))
                      && x.LeaseOwnerId == candidate.LeaseOwnerId
                      && x.LeaseExpiresAt == candidate.LeaseExpiresAt),
                 Builders<DesignArtifactRun>.Update

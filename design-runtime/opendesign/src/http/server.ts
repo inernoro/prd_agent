@@ -365,7 +365,20 @@ async function handle(context: ServerContext, req: http.IncomingMessage, res: ht
       sendError(res, 405, { code: 'method_not_allowed', message: `${method} is not supported here` });
       return;
     }
-    sendJson(res, 200, { task: tasks.cancel(taskId) });
+    const waitForFilm = !!tasks.activeFilmProgress(taskId);
+    let task = tasks.cancel(taskId);
+    // MAP fetches the last snapshot immediately after cancellation. Give the executor's
+    // abort handler time to retain it, without waiting for the subsequent workspace reset.
+    if (waitForFilm) {
+      const deadline = Date.now() + 1500;
+      while (task?.state === 'running' && Date.now() < deadline) {
+        const seq = task.lastSeq;
+        if (!await tasks.waitForEvent(taskId, seq, deadline - Date.now())) break;
+        task = tasks.get(taskId);
+        if (tasks.eventsAfter(taskId, seq)?.some(evt => evt.payload.reason === 'code_film_workspace_retained')) break;
+      }
+    }
+    sendJson(res, 200, { task });
     return;
   }
 

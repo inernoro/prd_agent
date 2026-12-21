@@ -36,7 +36,8 @@ import {
   BrowserFilmProgress, browserSceneRepairMessage, describeBrowserSceneRejections, findBrowserFilm, findBrowserSceneRejections,
   makeBrowserFilmContract, packageBrowserFilm,
 } from './engine/browser-film.js';
-import { codeFilmDefaultAnswers, collectCodeFilm, collectCodeFilmMetadata, registerCodeFilmSkill, verifyCodeFilmInput } from './engine/code-film.js';
+import { finishFilmDelivery, MIN_BROWSER_REPAIR_MS } from './engine/film-delivery.js';
+import { collectCodeFilm, collectCodeFilmMetadata, registerCodeFilmSkill, verifyCodeFilmInput } from './engine/code-film.js';
 import { observeCodeFilmWork } from './engine/code-film-timing.js';
 import type { FilmRecoveryStore } from './engine/film-recovery.js';
 import { FilmProjectCheckpointStore, filmProjectInputHash } from './engine/film-project-checkpoint.js';
@@ -135,7 +136,6 @@ const DELIVERABLE_ENTRY_PATH = /^[A-Za-z0-9_-][A-Za-z0-9._-]*\.html$/;
 const FINALIZATION_RESERVE_RATIO = 0.1;
 /** Repair turns for scene modules that would fail packaging, and the time one needs to be worth starting. */
 const MAX_BROWSER_SCENE_REPAIRS = 2;
-const MIN_BROWSER_SCENE_REPAIR_MS = 3 * 60_000;
 const MIN_MODEL_QUALITY_PASS_RATIO = 1 / 30;
 const MAX_MODEL_QUALITY_PASS_RATIO = 1 / 15;
 
@@ -714,25 +714,37 @@ export class DesignTaskExecutor {
         const stopTiming = observeCodeFilmWork(this.options.daemon.describe().pid ?? undefined);
         try {
           await client.waitForRun(firstRunId, budget.finalizationDeadline, signal, onStage, pollFilmNotes);
-          let film = task.browserFilm ? undefined : getFilm();
-          let browserProject = getBrowserProject();
-          if (!film && !browserProject) {
-            const conversation = await client.odJson(
-              `/api/projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(conversationId)}/messages`,
-              { method: 'GET', signal: signalForDeadline(executionDeadline, signal) },
-            );
-            const assistant = Array.isArray(conversation.messages)
-              ? conversation.messages.find(item => item?.id === assistantMessageId && item.role === 'assistant')
-              : undefined;
-            const answers = typeof assistant?.content === 'string' ? codeFilmDefaultAnswers(assistant.content) : undefined;
-            if (answers) {
-              finalRunId = await startFilmTurn(answers, randomUUID(), []);
-              onStage('code_film_form_answered', { runId: finalRunId, previousRunId: firstRunId });
+          const delivery = await finishFilmDelivery({
+            browserFilm: !!task.browserFilm,
+            signal,
+            deadline: budget.finalizationDeadline,
+            firstAssistantId: assistantMessageId,
+            collect: () => {
+              const film = task.browserFilm ? undefined : getFilm();
+              const browserProject = getBrowserProject();
+              return film || browserProject ? { film, browserProject } : undefined;
+            },
+            readReply: async id => {
+              const conversation = await client.odJson(
+                `/api/projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(conversationId)}/messages`,
+                { method: 'GET', signal: signalForDeadline(budget.finalizationDeadline, signal) },
+              );
+              const assistant = Array.isArray(conversation.messages)
+                ? conversation.messages.find(item => item?.id === id && item.role === 'assistant')
+                : undefined;
+              return typeof assistant?.content === 'string' ? assistant.content : undefined;
+            },
+            followUp: async (message, stage) => {
+              const nextId = randomUUID();
+              const previousRunId = finalRunId;
+              finalRunId = await startFilmTurn(message, nextId, []);
+              onStage(stage, { runId: finalRunId, previousRunId });
               await client.waitForRun(finalRunId, budget.finalizationDeadline, signal, onStage, pollFilmNotes);
-              film = task.browserFilm ? undefined : getFilm();
-              browserProject = getBrowserProject();
-            }
-          }
+              return nextId;
+            },
+          });
+          const film = delivery?.film;
+          let browserProject = delivery?.browserProject;
           // A scene that would fail packaging goes back to the agent while the run can still fix it,
           // instead of failing the whole film after every other scene and narration finished.
           for (let attempt = 1; task.browserFilm && browserProject && attempt <= MAX_BROWSER_SCENE_REPAIRS; attempt++) {
@@ -740,7 +752,7 @@ export class DesignTaskExecutor {
             if (!rejections.length) break;
             const diagnostic = describeBrowserSceneRejections(rejections);
             this.options.log?.(`[code-film] ${sessionId} scene check failed before packaging (attempt ${attempt}): ${diagnostic}`);
-            if (budget.finalizationDeadline - Date.now() < MIN_BROWSER_SCENE_REPAIR_MS) {
+            if (budget.finalizationDeadline - Date.now() < MIN_BROWSER_REPAIR_MS) {
               onStage('code_film_scene_repair_skipped', { attempt, reason: 'deadline', rejections });
               break;
             }
