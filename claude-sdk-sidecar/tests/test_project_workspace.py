@@ -187,6 +187,47 @@ print(meta["workspaceAction"], folder)
         self.assertEqual(offline.exception.status_code, 503)
         self.assertEqual(await d.snapshot(root), before)
 
+    async def test_new_subdirectories_are_reviewable_and_discoverable_before_commit(self):
+        from app import project_drafts as d
+        root = self.source
+        head = (await d.snapshot(root))["base"]
+        await d.replace(root, "public/lesson.html", "", "<h1>课程</h1>")
+        await d.replace(root, "public/js/app.js", "", "export const done = false;")
+        await d.replace(root, "tests/app.test.js", "", "import '../public/js/app.js';")
+        await d.replace(root, "public/js/app.js", "false", "true")
+        draft = await d.snapshot(root)
+        self.assertEqual(draft["base"], head)
+        self.assertEqual([f["path"] for f in draft["files"]],
+                         ["public/js/app.js", "public/lesson.html", "tests/app.test.js"])
+        self.assertIn("+export const done = true;", draft["files"][0]["diff"])
+        self.assertEqual(subprocess.check_output(["git", "diff", "--cached"], cwd=root), b"")
+        def tool(name, description, schema):
+            return lambda handler: handler
+        find = d.editor_tools(root, tool)[1]
+        results = await find({"query": "app"})
+        self.assertEqual(set(results["content"][0]["text"].splitlines()),
+                         {"app.ts", "public/js/app.js", "tests/app.test.js"})
+
+    async def test_invalid_ignored_or_oversize_changes_do_not_create_directories(self):
+        from app import project_drafts as d
+        root = self.source
+        (root / ".git/info/exclude").write_text("private/\n")
+        (root / "link").symlink_to(self.volume, target_is_directory=True)
+        for path in ("link/escape/a.js", "link/../escape/a.js", "scripts/install/a.js",
+                     ".github/cache/a.js", "private/deep/a.js", "missing/nested/invalid.bin",
+                     "public/./assets/a.js", "public/node_modules/code/a.js"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                await d.replace(root, path, "", "invalid")
+        with self.assertRaises(ValueError):
+            await d.replace(root, "public/text.js", "", "a" * (d.MAX_BYTES + 1))
+        with self.assertRaises(ValueError):
+            await d.replace(root, "public/text.js", "old", "new")
+        for folder in ("public", "missing", "private", "scripts", ".github", "escape"):
+            self.assertFalse((root / folder).exists())
+        self.assertFalse((self.volume / "escape").exists())
+        (root / "link").unlink()
+        self.assertEqual((await d.snapshot(root))["files"], [])
+
     async def test_edit_and_review_survive_new_worker_and_rebound_cds_session(self):
         from app import project_drafts as d
         from app.workspace import _WORKSPACE_LOCKS

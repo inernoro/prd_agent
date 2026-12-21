@@ -106,7 +106,7 @@ def editable(root: Path, name: str, *, create=False) -> Path:
     if (not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.@/ -]{0,239}", name)
             or path.suffix not in EDITABLE or name.startswith(("scripts/", "tests/fixtures/"))
             or any(not part or part.startswith(".") or part in {"node_modules", "bin", "obj"} for part in name.split("/"))
-            or path.resolve() != path or not path.is_relative_to(root) or not path.parent.is_dir()
+            or path.resolve() != path or not path.is_relative_to(root)
             or not (create and not path.exists()) and (
                 not path.is_file() or path.stat().st_nlink != 1 or path.stat().st_size > MAX_BYTES
                 or path.stat().st_mode & 0o111)):
@@ -179,6 +179,14 @@ async def replace(root: Path, name: str, before: str, after: str):
         others = [f for f in (await snapshot(root))["files"] if f["path"] != name]
         if len(others) >= 12 or sum(len(f["text"].encode()) for f in others) + len(new.encode()) > MAX_BYTES:
             raise ValueError("请先让用户审批现有草稿。")
+        # Create missing parents only after validating the complete draft, under the
+        # same workspace lock. Reads and rejected edits must never create paths.
+        if not file.parent.is_dir():
+            try:
+                file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            except (FileExistsError, NotADirectoryError) as exc:
+                raise ValueError("文件目录与已有文件重名，请更换路径。") from exc
+            file = editable(root, name, create=True)
         save(file, new.encode())
         return "已保存到当前对话的持久草稿，尚未提交。"
 
@@ -300,13 +308,13 @@ def editor_tools(root: Path, tool):
         except (OSError, KeyError, TypeError, ValueError):
             return result("请检查源码文件路径和行号。", True)
 
-    @tool("project_find", "Find project source paths by a literal part of the file name.", {"query": str})
+    @tool("project_find", "Find project source paths including uncommitted additions by a literal part of the file name.", {"query": str})
     async def find_file(args):
-        names = await run_git(["ls-files", "-z"], cwd=root)
+        names = await run_git(["ls-files", "--cached", "--others", "--exclude-standard", "-z"], cwd=root)
         paths = [s for s in names.split("\0") if args["query"] in s and Path(s).suffix in EDITABLE]
         return result("\n".join(paths[:80]))
 
-    @tool("project_replace", "Save one exact unique text replacement in the persistent draft. Empty before creates a new file. Does not commit.", {"path": str, "before": str, "after": str})
+    @tool("project_replace", "Save one exact unique text replacement in the persistent draft. Empty before creates a new file and any missing folders. Does not commit.", {"path": str, "before": str, "after": str})
     async def write_file(args):
         try:
             return result(await replace(root, args["path"], args["before"], args["after"]))
