@@ -56,6 +56,9 @@ it('共享预览的旧版浮标展开、重连或切换技能时只让浮标避�
   widget.id = 'cds-v13-widget';
   const badge = document.createElement('div');
   badge.className = 'cds';
+  Object.defineProperties(badge, { offsetTop: { value: 699 }, offsetHeight: { value: 35 } });
+  const trigger = document.createElement('button');
+  trigger.setAttribute('aria-haspopup', 'menu');
   badge.style.cssText = 'position:fixed;left:16px;bottom:16px;margin-bottom:62px';
   widget.attachShadow({ mode: 'open' }).append(badge);
   const root = createRoot(host);
@@ -75,8 +78,10 @@ it('共享预览的旧版浮标展开、重连或切换技能时只让浮标避�
   const rects = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     if (this === badge) {
       const dy = parseFloat(badge.style.transform.match(/translateY\((-?[\d.]+)/)?.[1] ?? '0');
-      return new DOMRect(16, 699 + dy, width, 35);
+      const extra = parseFloat(badge.style.translate.split(' ')[1]) || 0;
+      return new DOMRect(16, badge.offsetTop + dy + extra, width, badge.offsetHeight);
     }
+    if (this === trigger) return new DOMRect(137.5, 583, 44, 44);
     if (this.className === 'context-ask-viewport') return new DOMRect(0, 100, 375, 712);
     if (this.className === 'context-ask-input') return new DOMRect(0, top, 375, 812 - top);
     if (this.className === 'context-skills') return new DOMRect(10, top - 200, 355, 200);
@@ -104,6 +109,18 @@ it('共享预览的旧版浮标展开、重连或切换技能时只让浮标避�
     width = 351;
     resized();
     check(top);
+    // 断线时旧版状态条展开，遇到后台卡片的菜单后用独立的 translate 跳回屏底。
+    // 该临时位移不应被当作新的锚点，否则两个观察器会不断互相修正。
+    document.body.append(trigger);
+    top = 604;
+    resized();
+    check(583);
+    const anchor = badge.style.transform;
+    await act(async () => { badge.style.translate = '-8px 208px'; });
+    expect(badge.style.transform).toBe(anchor);
+    await act(async () => { badge.style.translate = ''; });
+    check(583);
+    trigger.remove();
     top = 554;
     resized();
     check(top);
@@ -138,6 +155,7 @@ it('共享预览的旧版浮标展开、重连或切换技能时只让浮标避�
   } finally {
     act(() => root.unmount());
     rects.mockRestore();
+    trigger.remove();
     widget.remove();
     host.remove();
     vi.unstubAllGlobals();

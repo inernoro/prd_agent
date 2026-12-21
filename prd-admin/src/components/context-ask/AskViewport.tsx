@@ -18,12 +18,27 @@ export function previewGutter(rect: DOMRect, badge?: DOMRect, viewportWidth?: nu
   return bottom < area.height / 2 ? { bottom } : {};
 }
 
+// 旧版预览条遇到菜单会自行跳到屏底，连被抽屉盖住的菜单也会参与。
+// 按整行预留一个空位，展开过程中不随宽度来回移动。
+function legacyDockBottom(bottom: number, height: number) {
+  const menus = Array.from(document.querySelectorAll('[role="menu"],[aria-haspopup="menu"],button[type="submit"],input[type="submit"]'))
+    .map(node => node.getBoundingClientRect())
+    .filter(r => r.width && r.height && r.left < window.innerWidth && r.right > 0 && r.top < bottom + 6)
+    .sort((a, b) => b.top - a.top);
+  for (const r of menus) {
+    if (r.top >= height + 16 && bottom - height < r.bottom + 6 && bottom > r.top - 6) {
+      bottom = Math.floor(r.top - 8);
+    }
+  }
+  return bottom;
+}
+
 function observePreview(area: HTMLDivElement) {
   if (typeof ResizeObserver === 'undefined') return;
   // undefined 表示本次刚打开。即使悬浮标在面板隐藏时已移除，也先清除上一次的留白。
   let badge: HTMLElement | null | undefined;
   const controls = new Set<HTMLElement>();
-  // 旧版 CDS 只避开固定导航。手机上状态条会由圆钮展开为整行，不能让输入框跟着改宽、换行或上移。
+  // 旧版 CDS 不识别输入区。手机上状态条会由圆钮展开为整行，不能让输入框跟着改宽、换行或上移。
   // 仅临时平移旧版浮标。锚点、拖动、导航边距和视口修正仍由浮标管理，新版自行停靠时立即交还。
   let shift = 0;
   const translation = (dy: number) => dy ? `translateY(${dy}px)` : '';
@@ -39,15 +54,18 @@ function observePreview(area: HTMLDivElement) {
     let canDock = false;
     if (!docked && rect?.height && badge && badge.dataset.v !== 'top' && window.innerWidth <= 640
         && getComputedStyle(badge).position === 'fixed') {
-      // 先还原上次的偏移量，否则连续的尺寸通知会在两处位置间来回切换。
+      // 只读布局锚点。屏幕坐标同时含有本组件的 transform 和旧浮标自己的 translate，
+      // 把任一临时位移算进下一次避让，两个 MutationObserver 可能在同一帧内无限互推。
       if (badge.style.transform !== translation(shift)) shift = 0;
-      const bottom = rect.bottom - shift;
+      const bottom = badge.offsetTop + badge.offsetHeight;
+      let limit = bottom;
       for (const control of controls) {
         const box = control.getBoundingClientRect();
         if (!box.width || !box.height || box.top <= 0) continue;
         canDock = badge.style.transform === translation(shift);
-        dy = Math.min(dy, Math.floor(box.top - 8 - bottom));
+        limit = Math.min(limit, Math.floor(box.top - 8));
       }
+      if (canDock && limit < bottom) dy = legacyDockBottom(limit, rect.height) - bottom;
     }
     move(dy);
     const gap = (docked || canDock) && rect?.height ? Math.ceil(rect.height + 16) : 0;

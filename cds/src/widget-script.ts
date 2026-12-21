@@ -1858,6 +1858,12 @@ ${previewSetupScript}
           if(r.right+12+w<=right)positions.push([r.right+12,ny]);
           if(r.left-12-w>=left)positions.push([r.left-12-w,ny]);
         });
+        // A wide status bar should clear the menu directly above the editor before trying the page header.
+        if(root.hasAttribute('data-cds-docked')){
+          obstacles.filter(function(r){return r.top-h-8>=top+8&&r.top<ny+h+6;})
+            .sort(function(a,b){return b.top-a.top;})
+            .forEach(function(r){positions.push([nx,r.top-h-8]);});
+        }
         positions.push([left,bottom-h-8],[right-w,bottom-h-8],[left,top+8],[right-w,top+8]);
         var pos=positions.find(function(point){
           return obstacles.every(function(r){

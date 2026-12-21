@@ -81,6 +81,13 @@ describe('预览浮窗的登录接入引导', () => {
       await host.locator('[data-cds-recovery]').evaluate(el => { el.removeAttribute('hidden'); });
       await badge.evaluate(el => el.classList.add('x'));
       await expect.poll(bottom).toBeCloseTo(623, 0);
+      // 后台卡片菜单与展开的预览条冲突时，应贴近输入区，不能跳到顶部遮住关闭按钮。
+      await page.evaluate(() => {
+        document.body.insertAdjacentHTML('beforeend',
+          '<button aria-haspopup="menu" style="position:fixed;left:0;right:0;top:588px;height:44px">菜单</button>');
+        window.dispatchEvent(new Event('resize'));
+      });
+      await expect.poll(bottom).toBeCloseTo(580, 0);
       await page.locator('#writer section').evaluate(el => el.removeAttribute('hidden'));
       await expect.poll(bottom).toBeCloseTo(423, 0);
       await page.locator('#writer').evaluate(el => el.remove());
