@@ -3622,19 +3622,18 @@ export function computeOptimalGridColumns(frames: readonly Pick<DesignBoardFrame
   return Math.max(3, Math.min(4, Math.round(Math.sqrt((count * 1.72 * avgH) / Math.max(240, avgW)))));
 }
 
+export function computeFrameMaxHeaderScale(frameWidth: number): number {
+  return Math.max(2.8, Math.min(4.6, Number((Math.max(240, frameWidth) / 240).toFixed(2))));
+}
+
 function estimateCounterScaledChromeClearance(frame: Pick<DesignBoardFrame, 'width'>): number {
-  // DesignBoardCanvas 在最低 14% 缩放下将 --inv-z 钳制在 1 / 0.14 ≈ 7.143：
-  // 顶栏 (.db-frame-handle 1.75rem + 顶距 0.5625rem) 从 frame.y 向下推开 iframe，
-  // 底栏 (.db-frame-decision 2.125rem + 底距 0.5625rem) 位于 iframe 下方。
-  // 按全缩放范围 [0.14, 2.0] 预留同列上下画框间距，确保缩小鸟瞰时下一张标题绝不压住上一张画面底部。
+  // DesignBoardCanvas 顶栏 (.db-frame-handle 1.5rem + 顶距 0.375rem) 在文档流中位于画框视口上方；
+  // 底栏 (.db-frame-decision) 在桌面端采用绝对定位浮层，不占据行间垂直文档流高度。
+  // 按全缩放范围 [0.14, 2.0] 与 computeFrameMaxHeaderScale 紧凑预留行间净空，使第一行与第二行紧凑对齐且鸟瞰不重叠。
   const maxInvZ = 1 / 0.14;
-  const maxHs = Math.max(3.4, Math.min(9.2, Number((frame.width / 120).toFixed(2))));
-  const maxHbs = frame.width >= 720 ? 3.8 : 2.2;
+  const maxHs = computeFrameMaxHeaderScale(frame.width);
   const hs = Math.min(maxInvZ, maxHs);
-  const hbs = Math.min(maxInvZ, maxHbs);
-  const headerAndTopGap = Math.ceil((1.75 + 0.5625) * 16 * hs);
-  const footerReserve = Math.ceil((0.5625 * hs + 2.25 * hbs) * 13.6);
-  return headerAndTopGap + footerReserve;
+  return Math.ceil((1.5 + 0.375) * 16 * hs);
 }
 
 /**
@@ -3692,7 +3691,7 @@ function layoutOrthogonalGrid(
   const rows = Math.ceil(orderedFrames.length / safeCols);
   const colWidths = new Array<number>(safeCols).fill(0);
   const rowHeights = new Array<number>(rows).fill(0);
-  const rowChromes = new Array<number>(rows).fill(152);
+  const rowChromes = new Array<number>(rows).fill(84);
   const rowHeadrooms = new Array<number>(rows).fill(0);
   orderedFrames.forEach((frame, index) => {
     const col = index % safeCols;
@@ -3763,7 +3762,7 @@ export function arrangeBoardFrames(
     noteReserveByFrameId.get(frame.id) ?? fallbackNotePad;
   const maxHeadroom = orderedFrames.reduce((acc, f) => Math.max(acc, headroomForFrame(f)), 0);
   const topY = maxHeadroom > 0 ? Math.max(256, maxHeadroom + 20) : 56;
-  const baseGapY = 36;
+  const baseGapY = 58;
   if (mode === 'row') {
     let cursorX = 40;
     return orderedFrames.map(frame => {
@@ -4628,6 +4627,34 @@ export function stripDuplicateFrameCodePrefix(code: string, title: string): stri
   return cleanTitle;
 }
 
+export function defaultBoardSheetTitle(indexZeroBased: number): string {
+  return `纸张 ${Math.max(1, indexZeroBased + 1)}`;
+}
+
+/**
+ * 规范化草稿内页面（纸张）的展示与持久化名称：
+ * - 未命名或历史默认名（如「第 1 张纸」）统一回退为默认名 `纸张 1`、`纸张 2`；
+ * - 已取真实方案名但误带冗余前缀（如「纸张 2 · 双栏分屏优化」「第 2 张 · 改版方案」「第一张纸 · 基准」）自动剥离前缀，直接呈现真实名称。
+ */
+export function cleanBoardSheetTitle(rawTitle: string | undefined | null, indexZeroBased = 0): string {
+  const trimmed = (rawTitle ?? '').trim();
+  if (!trimmed) return defaultBoardSheetTitle(indexZeroBased);
+  const legacyDefault = /^(?:纸张\s*(\d+)|第\s*(\d+)\s*张(?:纸(?:张)?)?)$/u.exec(trimmed);
+  if (legacyDefault) {
+    const parsedNum = Number(legacyDefault[1] || legacyDefault[2]);
+    return `纸张 ${Number.isFinite(parsedNum) && parsedNum >= 1 ? parsedNum : Math.max(1, indexZeroBased + 1)}`;
+  }
+  let cur = trimmed;
+  const prefixRe =
+    /^(?:纸张\s*\d+(?:\s*\/\s*\d+)?|第\s*(?:\d+|[一二三四五六七八九十百]+)\s*张(?:纸(?:张)?)?)\s*(?:[·/:：—–-]+|\s+)\s*/u;
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = cur.replace(prefixRe, '').trim();
+    if (!next || next === cur) break;
+    cur = next;
+  }
+  return cur || trimmed;
+}
+
 export function ensureBoardSheets(
   board: Pick<
     DesignBoardEntry,
@@ -4648,7 +4675,7 @@ export function ensureBoardSheets(
       .map((sheet, idx) => ({
         ...structuredClone(sheet),
         id: sheet.id?.trim() || `sheet-${idx + 1}`,
-        title: sheet.title?.trim() || `纸张 ${idx + 1}`,
+        title: cleanBoardSheetTitle(sheet.title, idx),
         order: Number.isFinite(sheet.order) ? sheet.order : idx + 1,
         createdAt: sheet.createdAt || board.createdAt,
         updatedAt: sheet.updatedAt || board.updatedAt,
@@ -4657,12 +4684,12 @@ export function ensureBoardSheets(
         frames: Array.isArray(sheet.frames) ? sheet.frames : [],
       }))
       .sort((a, b) => a.order - b.order);
-    return sorted.map((sheet, idx) => ({ ...sheet, order: idx + 1 }));
+    return sorted.map((sheet, idx) => ({ ...sheet, title: cleanBoardSheetTitle(sheet.title, idx), order: idx + 1 }));
   }
   return [
     {
       id: board.activeSheetId?.trim() || 'sheet-1',
-      title: '纸张 1',
+      title: defaultBoardSheetTitle(0),
       order: 1,
       createdAt: board.createdAt,
       updatedAt: board.updatedAt,
@@ -4679,7 +4706,7 @@ export function ensureBoardSheets(
 export function buildBoardSheetSummaries(sheets: readonly DesignBoardSheet[]): DesignBoardSheetSummary[] {
   return sheets.map((sheet, idx) => ({
     id: sheet.id,
-    title: sheet.title,
+    title: cleanBoardSheetTitle(sheet.title, idx),
     order: idx + 1,
     frameCount: sheet.frames.length,
     ...(sheet.notes?.length ? { noteCount: sheet.notes.length } : {}),
@@ -4696,7 +4723,7 @@ export function materializeBoardWithSheets(
   const sheets = (rawSheets.length > 0 ? rawSheets : ensureBoardSheets(board)).map((sheet, idx) => ({
     ...structuredClone(sheet),
     id: sheet.id?.trim() || `sheet-${idx + 1}`,
-    title: sheet.title?.trim() || `纸张 ${idx + 1}`,
+    title: cleanBoardSheetTitle(sheet.title, idx),
     order: idx + 1,
     defaultLayout: sheet.defaultLayout || board.defaultLayout || 'grid',
     deviceHint: summarizeBoardDeviceHint(sheet.frames ?? []),
