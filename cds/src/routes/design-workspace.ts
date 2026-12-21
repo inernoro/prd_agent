@@ -15,15 +15,18 @@ import type { DesignReviewer } from '../shared/design-workspace.js';
 
 const route = '/projects/:projectId/design';
 const readVersion = (value: unknown) => typeof value === 'string' && /^[1-9][0-9]*$/.test(value) ? Number(value) : NaN;
-const normalize = /^(?:\/_cds)?\/api\/projects\/[^/]+\/design(?:\/(packages|commands|frameworks\/publish|handoff\/check|acceptance\/recheck|feedback(?:\/attachments)?|reviewers|intake|diff|installed|viewed|artifacts\/[^/]+|shares\/[^/]+\/handoff|(?:boards|drafts)-mcp|(?:boards|drafts)\/map-import|(?:boards|drafts)(?:\/[^/]+(?:\/(?:merge|sheets(?:\/[^/]+)?|notes(?:\/[^/]+)?|edges\/[^/]+|frames(?:\/[^/]+(?:\/decide)?)?|versions(?:\/[^/]+\/rollback)?|export|shares(?:\/[^/]+)?))?)?))?\/?$/i;
+const normalize = /^(?:\/_cds)?\/api\/projects\/[^/]+\/design(?:\/(packages|commands|frameworks\/publish|handoff\/check|acceptance\/recheck|feedback(?:\/attachments)?|reviewers|intake|diff|installed|viewed|artifacts\/[^/]+|shares\/[^/]+\/handoff|(?:boards|drafts)-mcp|mcp|(?:boards|drafts)\/map-import|(?:boards|drafts)(?:\/[^/]+(?:\/(?:merge|sheets(?:\/[^/]+)?|notes(?:\/[^/]+)?|edges\/[^/]+|frames(?:\/[^/]+(?:\/decide)?)?|versions(?:\/[^/]+\/rollback)?|export|shares(?:\/[^/]+)?))?)?))?\/?$/i;
 export function normalizedDesignPath(value: unknown): string | undefined {
   const path = String(value ?? '').split('?')[0];
   if (/^(?:\/_cds)?\/api\/auth\/design\/notices\/?$/i.test(path)) return '/api/auth/design/notices';
+  if (/^(?:\/_cds)?\/api\/design\/mcp\/?$/i.test(path)) return '/api/projects/:projectId/design/boards-mcp';
   if (/^(?:\/_cds)?\/api\/public\/design-boards\/[^/]+\/?$/i.test(path)) return '/api/public/design-boards/:token';
   if (/^(?:\/_cds)?\/b\/[^/]+\/?$/i.test(path)) return '/b/:token';
   const match = path.match(normalize);
   if (!match) return undefined;
-  const canonicalTail = (match[1] ?? '').replace(/^drafts(?=-mcp|\/|$)/i, 'boards');
+  const canonicalTail = (match[1] ?? '')
+    .replace(/^drafts(?=-mcp|\/|$)/i, 'boards')
+    .replace(/^mcp$/i, 'boards-mcp');
   if (/^boards\/map-import$/i.test(canonicalTail)) {
     return '/api/projects/:projectId/design/boards/map-import';
   }
@@ -59,8 +62,10 @@ export function createDesignWorkspaceRouter(deps: {
 }): Router {
   const router = express.Router();
   router.use((req, _res, next) => {
-    if (/^\/projects\/[^/]+\/design\/drafts(?:-mcp|\/|$|\?)/i.test(req.url)) {
-      req.url = req.url.replace(/^(\/projects\/[^/]+\/design\/)drafts(-mcp|\/|$|\?)/i, '$1boards$2');
+    if (/^\/projects\/[^/]+\/design\/(?:drafts(?:-mcp|\/|$|\?)|mcp(?:\/|$|\?))/i.test(req.url)) {
+      req.url = req.url
+        .replace(/^(\/projects\/[^/]+\/design\/)drafts(-mcp|\/|$|\?)/i, '$1boards$2')
+        .replace(/^(\/projects\/[^/]+\/design\/)mcp(\/|$|\?)/i, '$1boards-mcp$2');
     }
     next();
   });
@@ -392,6 +397,47 @@ export function createDesignWorkspaceRouter(deps: {
       }
       res.status(rpc.status).json(rpc.body);
     }));
+  router.post('/design/mcp', express.json({ limit: '24mb' }), async (req, res, next) => {
+    try {
+      const queryProj =
+        typeof req.query.projectId === 'string' && req.query.projectId.trim()
+          ? req.query.projectId.trim()
+          : typeof req.query.project === 'string' && req.query.project.trim()
+            ? req.query.project.trim()
+            : '';
+      const headerProj = (req.get('x-cds-project-id') ?? '').trim();
+      const keyProj = (req as Request & { cdsProjectKey?: { projectId?: string } }).cdsProjectKey?.projectId?.trim() ?? '';
+      const rawSelector = queryProj || headerProj || keyProj;
+      if (!rawSelector) {
+        res.status(400).json({
+          error: 'design_project_required',
+          message: '请通过 /api/projects/<projectId>/design/drafts-mcp 或携带 ?projectId=<projectId> 指定目标项目。',
+        });
+        return;
+      }
+      const resolvedProjectId = deps.resolveProjectId ? deps.resolveProjectId(rawSelector) : rawSelector;
+      if (!resolvedProjectId || (deps.knownProjects && !deps.knownProjects().includes(resolvedProjectId))) {
+        res.status(404).json({ error: 'design_not_found', message: '没有可访问的设计项目' });
+        return;
+      }
+      const actor = await deps.resolveAccess(req, resolvedProjectId);
+      if (!actor) {
+        res.status(403).json({
+          error: 'design_forbidden',
+          message: '当前凭据未绑定该设计项目权限；请使用对应项目的凭据访问草稿 MCP。',
+        });
+        return;
+      }
+      const rpc = await handleDesignBoardMcpRpc(resolvedProjectId, actor, boardService, req.body, deps.service);
+      if (rpc.body === undefined) {
+        res.status(rpc.status).end();
+        return;
+      }
+      res.status(rpc.status).json(rpc.body);
+    } catch (err) {
+      failure(err, res);
+    }
+  });
   router.get(`${route}/boards/:boardId/export`, authorized, handle(async (req, res, projectId, actor) => {
     if (req.query.handoff !== undefined) {
       const rev = typeof req.query.handoff === 'string' && /^[1-9][0-9]*$/.test(req.query.handoff) ? Number(req.query.handoff) : 0;
