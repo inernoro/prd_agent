@@ -9,6 +9,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.IdentityModel.Tokens;
+using MongoDB.Bson;
+using MongoDB.Driver;
 using Moq;
 using PrdAgent.Api.Authentication;
 using PrdAgent.Api.Controllers;
@@ -18,7 +20,9 @@ using PrdAgent.Api.Tests.Services;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Security;
+using PrdAgent.GatewayTransport;
 using PrdAgent.Infrastructure.Security;
+using PrdAgent.LlmGw.Auth;
 using Xunit;
 
 namespace PrdAgent.Api.Tests.Controllers;
@@ -42,6 +46,138 @@ public sealed class CdsSsoTests
             Sites = new Dictionary<string, string> { ["map-preview"] = "https://map.shared.test" }
         });
         return config;
+    }
+
+    private static CdsSsoController GatewayController(IConfiguration config)
+    {
+        var settings = CdsSsoSettings.Read(config);
+        var factory = new Mock<IHttpClientFactory>();
+        factory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(() => new HttpClient(new FixtureHandler(r =>
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(
+                r.RequestUri!.AbsolutePath.EndsWith("/jwks", StringComparison.Ordinal) ? "{\"keys\":[]}" :
+                JsonSerializer.Serialize(new { issuer = Issuer, authorization_endpoint = Issuer + "/auth",
+                    token_endpoint = Issuer + "/token", userinfo_endpoint = Issuer + "/me", jwks_uri = Issuer + "/jwks" })) })));
+        var context = new DefaultHttpContext();
+        context.Request.Host = new HostString("one.shared.test");
+        context.Request.Scheme = "https";
+        context.Request.Headers.Origin = "https://gateway.shared.test";
+        return new CdsSsoController(settings, new CdsSsoClient(settings, factory.Object), null!,
+            new EphemeralDataProtectionProvider(), null!, null!, null!, config, NullLogger<CdsSsoController>.Instance)
+            { ControllerContext = new() { HttpContext = context } };
+    }
+
+    private static IConfiguration GatewayPreview()
+    {
+        var config = Preview("one");
+        config["CDS_PREVIEW_URL"] = "https://one.shared.test";
+        config["CDS_CONSOLE_URL"] = "https://gateway.shared.test";
+        return config;
+    }
+
+    [Fact]
+    public async Task GatewayOnlyAcceptsTheExplicitPreviewPair()
+    {
+        foreach (var (key, value) in new[] {
+            ("CDS_PREVIEW_SSO_TRUST_GATEWAY", "0"), ("CDS_PREVIEW_URL", "https://two.shared.test"),
+            ("CDS_CONSOLE_URL", ""), ("CDS_CONSOLE_URL", "http://gateway.shared.test"),
+            ("CDS_CONSOLE_URL", "https://cds.shared.test"), ("CDS_CONSOLE_URL", "https://gateway.shared.test/login"),
+            ("CdsSso:ClientId", "cds-site:project:map") })
+        {
+            var config = GatewayPreview();
+            config[key] = value;
+            var invalid = GatewayController(config);
+            Assert.IsType<NotFoundResult>(invalid.GatewayStatus());
+            Assert.IsType<NotFoundResult>(await invalid.StartGateway("/", default));
+        }
+        var controller = GatewayController(GatewayPreview());
+        foreach (var origin in new[] { "", "null", "https://gateway.shared.test.example", "https://two.shared.test" })
+        {
+            controller.Request.Headers.Origin = origin;
+            var result = await controller.StartGateway("/", default);
+            Assert.Equal(403, Assert.IsType<StatusCodeResult>(result).StatusCode);
+            Assert.False(controller.Response.Headers.ContainsKey("Set-Cookie"));
+        }
+        controller.Request.Host = new HostString("two.shared.test");
+        Assert.IsType<NotFoundResult>(controller.GatewayStatus());
+    }
+
+    [Fact]
+    public async Task GatewayUsesIndependentFlowCookieAndReturnsToConsoleOnFailure()
+    {
+        var controller = GatewayController(GatewayPreview());
+        var hint = Assert.IsType<ContentResult>(controller.GatewayStatus()).Content;
+        Assert.Contains("bindingCheck=live", hint);
+        Assert.Contains("s.switchAccount === true ? 'switch-account' : 'signed-out'", hint);
+        Assert.Contains("frame-ancestors https://gateway.shared.test;", controller.Response.Headers.ContentSecurityPolicy.ToString());
+        Assert.DoesNotContain("ticket", hint);
+        const string destination = "/usage?range=day&filter=mine";
+        var start = Assert.IsType<RedirectResult>(await controller.StartGateway(destination, default));
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri(start.Url).Query);
+        Assert.Equal("https://one.shared.test/api/v1/auth/cds/callback", query["redirect_uri"].ToString());
+        Assert.Equal("S256", query["code_challenge_method"].ToString());
+        Assert.Equal("cds-current-account", query["login_hint"].ToString());
+        var cookie = Assert.Single(controller.Response.Headers.SetCookie)!;
+        Assert.StartsWith("__Host-map-cds-gateway-flow=", cookie);
+        Assert.Contains("httponly", cookie.ToLowerInvariant());
+        Assert.Contains("secure", cookie.ToLowerInvariant());
+        controller.Request.Headers.Cookie = cookie.Split(';')[0];
+        var state = query["state"].ToString();
+        var stale = Assert.IsType<RedirectResult>(await controller.Callback(state[..^1] + "!", null, "access_denied", default));
+        Assert.Equal("https://gateway.shared.test/login?cdsSso=expired", stale.Url);
+        var cancel = Assert.IsType<RedirectResult>(await controller.Callback(state, null, "access_denied", default));
+        var retry = new Uri(cancel.Url);
+        Assert.Equal("https://gateway.shared.test/login", retry.GetLeftPart(UriPartial.Path));
+        var retryQuery = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(retry.Query);
+        Assert.Equal("cancelled", retryQuery["cdsSso"].ToString());
+        Assert.Equal(destination, retryQuery["returnTo"].ToString());
+        Assert.DoesNotContain("__Host-map-cds-ready", controller.Response.Headers.SetCookie.ToString());
+    }
+
+    [Theory]
+    [InlineData("/logs?requestId=sample", "/logs?requestId=sample")]
+    [InlineData("https://other.test/", "/")]
+    [InlineData("//other.test/", "/")]
+    [InlineData("/%2fother.test", "/")]
+    [InlineData("/logs/../auth/map", "/")]
+    [InlineData("/auth/map?via=cds", "/")]
+    [InlineData("/login", "/")]
+    public void GatewayReturnStaysInsideTheConsole(string path, string expected) =>
+        Assert.Equal(expected, CdsSsoController.GatewayDestination(path));
+
+    [Fact]
+    public async Task DirectTicketIsReadableOnlyInTheIssuingPreviewAndRequiresALiveSource()
+    {
+        var database = new Mock<IMongoDatabase>();
+        var tickets = new Mock<IMongoCollection<BsonDocument>>();
+        database.Setup(d => d.GetCollection<BsonDocument>("llmgw_map_sso_tickets", null)).Returns(tickets.Object);
+        BsonDocument? saved = null;
+        tickets.Setup(t => t.InsertOneAsync(It.IsAny<BsonDocument>(), null, It.IsAny<CancellationToken>()))
+            .Callback<BsonDocument, InsertOneOptions, CancellationToken>((doc, _, _) => saved = doc)
+            .Returns(Task.CompletedTask);
+        var user = new User { UserId = "map-id", Username = "person", DisplayName = "Person" };
+        var now = DateTime.UtcNow;
+        var scope = MapPreviewGrant.Scope("map", "https://one.shared.test")!;
+        var grant = new MapPreviewGrant(Guid.NewGuid().ToString("N"), scope, now.AddSeconds(35));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            LlmGatewaySsoController.IssueAsync(database.Object, user, false, grant, null, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            LlmGatewaySsoController.IssueAsync(database.Object, user, true, grant, "check", default));
+        Assert.Null(saved);
+
+        var (code, expires) = await LlmGatewaySsoController.IssueAsync(database.Object, user, false, grant, "check", default);
+        Assert.NotNull(saved);
+        Assert.Equal(43, code.Length);
+        Assert.Equal(MapSsoTicketStore.HashCode(code), saved["CodeHash"].AsString);
+        Assert.DoesNotContain(code, saved.ToString());
+        Assert.Equal(MapSsoTicketStore.Audience, saved["Audience"].AsString);
+        Assert.Equal("map-id", saved["MapUserId"].AsString);
+        Assert.Equal("check", saved[MapPreviewGrant.CheckField].AsString);
+        Assert.True(expires <= grant.ExpiresAt);
+        Assert.True(MapSsoTicketStore.TryReadGrant(saved, scope, now, out var read));
+        Assert.Equal(grant.SessionId, read!.SessionId);
+        Assert.False(MapSsoTicketStore.TryReadGrant(saved, null, now, out _));
+        Assert.False(MapSsoTicketStore.TryReadGrant(saved, MapPreviewGrant.Scope("map", "https://two.shared.test"), now, out _));
+        Assert.False(MapSsoTicketStore.TryReadGrant(saved, scope, now.AddMinutes(1), out _));
     }
 
     [Fact]
