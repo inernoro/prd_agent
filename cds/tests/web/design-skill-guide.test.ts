@@ -50,7 +50,7 @@ describe('设计页技能指南与新人全链路教程', () => {
         onOpenNewBoard() {},
       }),
     );
-    expect(html).toContain('从接入 Agent 到一句话生成交互 Demo（无需提示「画板」）');
+    expect(html).toContain('从接入 Agent 到一句话生成交互 Demo（无需提示「草稿」）');
     expect(html).toContain('target=existing&amp;project=fixture-project&amp;skills=cds%2Ccds-design%2Cpreview-url');
     expect(html).not.toContain('mission=design-publish');
     expect(html).toContain('1. 接入 Agent');
@@ -86,9 +86,11 @@ describe('设计页技能指南与新人全链路教程', () => {
     expect(skillMd).toMatch(/^name:\s*cds-demo\r?$/m);
     expect(skillMd).toContain('/cds-demo');
     expect(skillMd).toContain('/cds-draw');
+    expect(skillMd).toContain('/cds-draft');
     expect(skillMd).toContain('/cds-board');
     expect(skillMd).toContain('画一下');
-    expect(skillMd).toContain('cds_board_replace_frames');
+    expect(skillMd).toContain('cds_draft_replace_frames');
+    expect(skillMd).toContain('topicKey');
     expect(skillMd).toContain('9:16');
     expect(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(skillMd)).toBe(false);
 
