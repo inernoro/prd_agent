@@ -3134,7 +3134,7 @@ export function buildFrameworkCodeTemplate(
             '第 2 步：当前框架模块不使用 Tailwind/Vite 原型打包器，单文件多态交互预览请直接使用 codeFramework.htmlPrototypeTemplate，正式工程页面请落入 codeFramework.reactPageFile。',
           ]),
       '第 3 步：调用 MCP 工具 cds_framework_validate（传入 frameworkId、tsx/css/html 与 strict: true），确认 errorCount === 0 且 warningCount === 0。',
-      '第 4 步：调用 cds_board_create（支持直接传入带 note 与 connectFrom 的 frames 数组，或先创建空画板再逐张调用 cds_board_put_frame）将多状态画面推送到 CDS 自由画板供视觉核验。',
+      '第 4 步：调用 cds_draft_create（传入稳定的 topicKey，支持直接传入带 note 与 connectFrom 的 frames 数组，或先创建草稿再调用 cds_draft_put_frame；后续新一轮方案演进调用 cds_draft_sheet_create 在同一份草稿内新增「纸张」，严禁同一功能创建两份草稿）将多状态画面推送到 CDS 设计草稿供视觉核验。',
     ],
   };
 }

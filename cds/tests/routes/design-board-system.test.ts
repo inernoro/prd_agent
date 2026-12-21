@@ -19,7 +19,7 @@ import {
   resolveJointBoardProjectIds,
   resolveJointBoardStorageSlots,
 } from '../../src/services/engineering-planning-access.js';
-import { projectKeyAllowsRequest, resolveApiLabel } from '../../src/server.js';
+import { buildDesignReviewCandidatesList, projectKeyAllowsRequest, resolveApiLabel } from '../../src/server.js';
 import { DesignBoardService, InMemoryBoardRevisionStore, type DesignBoardCommit } from '../../src/services/design-board.js';
 import {
   DesignBoardMapImportService,
@@ -40,7 +40,10 @@ import {
   buildW3cDesignTokensJson,
   canActorManageBoardOwnership,
   canActorMutateBoard,
+  classifyBoardWheelEvent,
   computeNextGridFramePosition,
+  createBoardWheelStreamState,
+  detectMacLikePlatform,
   extractBoardFramePreviewMeta,
   formatBoardVisualTweakPatch,
   isBoardVisibleInActorList,
@@ -175,6 +178,16 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         }),
         serverEventLogStore: mapAuditSink,
         knownProjects: () => [projectId],
+        reviewCandidates: async pid =>
+          buildDesignReviewCandidatesList(
+            [
+              { id: 'github:inernoro', status: 'active', isSystemOwner: true, githubLogin: 'inernoro' },
+              { id: 'u-inactive', status: 'disabled', isSystemOwner: true, username: 'disabled-owner' },
+            ],
+            pid,
+            () => false,
+            null,
+          ),
         resolveAccess: (_req, project) => (project === projectId ? currentActor : null),
       }),
     );
@@ -190,48 +203,110 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     if (directory) await rm(directory, { recursive: true, force: true });
   });
 
-  it('registers segment-safe Chinese API labels and normalized paths for all 7 board endpoints', () => {
+  it('registers segment-safe Chinese API labels and normalized paths for all draft & sheet endpoints', () => {
     const cases: Array<[string, string, string, string]> = [
-      ['GET', '/projects/:projectId/design/boards', '/projects/prd-agent/design/boards', '列出自由画板'],
-      ['POST', '/projects/:projectId/design/boards', '/projects/prd-agent/design/boards', '创建自由画板'],
-      ['GET', '/projects/:projectId/design/boards/:boardId', '/projects/prd-agent/design/boards/BRD-9F2A', '读取自由画板'],
-      ['PUT', '/projects/:projectId/design/boards/:boardId', '/projects/prd-agent/design/boards/BRD-9F2A', '更新自由画板'],
-      ['DELETE', '/projects/:projectId/design/boards/:boardId', '/projects/prd-agent/design/boards/BRD-9F2A', '删除自由画板'],
+      ['GET', '/projects/:projectId/design/boards', '/projects/prd-agent/design/boards', '列出设计草稿'],
+      ['POST', '/projects/:projectId/design/boards', '/projects/prd-agent/design/boards', '创建设计草稿'],
+      ['GET', '/projects/:projectId/design/boards/:boardId', '/projects/prd-agent/design/boards/BRD-9F2A', '读取设计草稿'],
+      ['PUT', '/projects/:projectId/design/boards/:boardId', '/projects/prd-agent/design/boards/BRD-9F2A', '更新设计草稿'],
+      ['DELETE', '/projects/:projectId/design/boards/:boardId', '/projects/prd-agent/design/boards/BRD-9F2A', '删除设计草稿'],
+      ['GET', '/projects/:projectId/design/drafts', '/projects/prd-agent/design/drafts', '列出设计草稿'],
+      ['POST', '/projects/:projectId/design/drafts', '/projects/prd-agent/design/drafts', '创建设计草稿'],
+      [
+        'POST',
+        '/projects/:projectId/design/boards/:boardId/merge',
+        '/projects/prd-agent/design/boards/BRD-9F2A/merge',
+        '合并设计草稿',
+      ],
+      [
+        'GET',
+        '/projects/:projectId/design/boards/:boardId/sheets',
+        '/projects/prd-agent/design/boards/BRD-9F2A/sheets',
+        '读取草稿纸张',
+      ],
+      [
+        'POST',
+        '/projects/:projectId/design/boards/:boardId/sheets',
+        '/projects/prd-agent/design/boards/BRD-9F2A/sheets',
+        '新增草稿纸张',
+      ],
+      [
+        'PUT',
+        '/projects/:projectId/design/boards/:boardId/sheets/:sheetId',
+        '/projects/prd-agent/design/boards/BRD-9F2A/sheets/sheet-2',
+        '更新草稿纸张',
+      ],
+      [
+        'DELETE',
+        '/projects/:projectId/design/boards/:boardId/sheets/:sheetId',
+        '/projects/prd-agent/design/boards/BRD-9F2A/sheets/sheet-2',
+        '删除草稿纸张',
+      ],
       [
         'POST',
         '/projects/:projectId/design/boards/:boardId/frames',
         '/projects/prd-agent/design/boards/BRD-9F2A/frames',
-        '写入画板画面',
+        '写入草稿画面',
+      ],
+      [
+        'DELETE',
+        '/projects/:projectId/design/boards/:boardId/frames/:frameId',
+        '/projects/prd-agent/design/boards/BRD-9F2A/frames/1b',
+        '删除草稿画面',
+      ],
+      [
+        'POST',
+        '/projects/:projectId/design/boards/:boardId/notes',
+        '/projects/prd-agent/design/boards/BRD-9F2A/notes',
+        '写入草稿便签',
+      ],
+      [
+        'DELETE',
+        '/projects/:projectId/design/boards/:boardId/notes/:noteId',
+        '/projects/prd-agent/design/boards/BRD-9F2A/notes/note-1',
+        '删除草稿便签',
+      ],
+      [
+        'DELETE',
+        '/projects/:projectId/design/boards/:boardId/edges/:edgeId',
+        '/projects/prd-agent/design/boards/BRD-9F2A/edges/edge-1',
+        '删除草稿连线',
       ],
       [
         'POST',
         '/projects/:projectId/design/boards/:boardId/frames/:frameId/decide',
         '/projects/prd-agent/design/boards/BRD-9F2A/frames/1b/decide',
-        '拍板画板方案',
+        '拍板草稿方案',
       ],
       [
         'POST',
         '/projects/:projectId/design/boards/:boardId/shares',
         '/projects/prd-agent/design/boards/BRD-9F2A/shares',
-        '创建画板分享',
+        '创建草稿分享',
       ],
       [
         'DELETE',
         '/projects/:projectId/design/boards/:boardId/shares/:shareId',
         '/projects/prd-agent/design/boards/BRD-9F2A/shares/BSH-1A2B',
-        '吊销画板分享',
+        '吊销草稿分享',
       ],
       [
         'GET',
         '/projects/:projectId/design/boards/:boardId/export',
         '/projects/prd-agent/design/boards/BRD-9F2A/export',
-        '导出自由画板',
+        '导出设计草稿',
       ],
       [
         'POST',
         '/projects/:projectId/design/boards-mcp',
         '/projects/prd-agent/design/boards-mcp',
-        '调用画板 MCP',
+        '调用草稿 MCP',
+      ],
+      [
+        'POST',
+        '/projects/:projectId/design/drafts-mcp',
+        '/projects/prd-agent/design/drafts-mcp',
+        '调用草稿 MCP',
       ],
       [
         'POST',
@@ -243,25 +318,25 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         'GET',
         '/projects/:projectId/design/boards/:boardId/versions',
         '/projects/prd-agent/design/boards/BRD-9F2A/versions',
-        '读取画板版本',
+        '读取草稿版本',
       ],
       [
         'POST',
         '/projects/:projectId/design/boards/:boardId/versions',
         '/projects/prd-agent/design/boards/BRD-9F2A/versions',
-        '标记画板版本',
+        '标记草稿版本',
       ],
       [
         'POST',
         '/projects/:projectId/design/boards/:boardId/versions/:version/rollback',
         '/projects/prd-agent/design/boards/BRD-9F2A/versions/2/rollback',
-        '回滚画板版本',
+        '回滚草稿版本',
       ],
       [
         'GET',
         '/public/design-boards/:token',
         '/public/design-boards/9f2a4c187e05a1b2c3d4e5f607189900',
-        '访问公开画板',
+        '访问公开草稿',
       ],
     ];
 
@@ -727,9 +802,10 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       ),
     );
     expect(allLibraryHtml).toContain('等你处理');
-    expect(allLibraryHtml).toContain('引自画板 BRD-7E05');
+    expect(allLibraryHtml).toContain('引自草稿 BRD-7E05');
     expect(allLibraryHtml).toContain('被 DSN-88B310 引用');
-    expect(allLibraryHtml).toContain('1 份设计稿 · 1 张画板');
+    expect(allLibraryHtml).toContain('1 份设计稿 · 1 份草稿');
+    expect(allLibraryHtml).not.toContain('db-board-tag');
 
     // 1b. All project boards render in unified chronological stream AND inside their assigned folder (zero separate team/user isolation rail!)
     const personalBoardB: DesignBoardEntry = {
@@ -785,7 +861,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         }),
       ),
     );
-    expect(withPersonalFoldersHtml).toContain('1 份设计稿 · 2 张画板');
+    expect(withPersonalFoldersHtml).toContain('1 份设计稿 · 2 份草稿');
 
     // 1c. Pending visibility toggle is preserved when an older in-flight PUT response merges back, while decide (promote-requirement) applies server team promotion
     const pendingWithdrawn: DesignBoardEntry = { ...personalBoardB, visibility: 'personal', revision: 2 };
@@ -842,7 +918,8 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(canvasHtml).not.toContain('class="db-board-editorial-head"');
     expect(canvasHtml).not.toContain('class="db-float-top-row"');
     expect(canvasHtml).toContain('data-testid="board-back-library-btn"');
-    expect(canvasHtml).toContain('data-testid="board-open-versions-btn"');
+    expect(canvasHtml).toContain('data-testid="board-open-sheets-btn"');
+    expect(canvasHtml).not.toContain('data-testid="board-open-versions-btn"');
     expect(canvasHtml).toContain('data-testid="layout-preset-grid"');
     expect(canvasHtml).toContain('data-testid="board-import-html-btn"');
     expect(canvasHtml).toContain('data-testid="board-open-spec-btn"');
@@ -904,7 +981,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(mcpInitRes.status).toBe(200);
     const mcpInit = await mcpInitRes.json();
     expect(mcpInit.result.protocolVersion).toBe('2025-03-26');
-    expect(mcpInit.result.serverInfo.name).toBe('cds-design-boards');
+    expect(mcpInit.result.serverInfo.name).toBe('cds-design-drafts');
 
     const mcpNotif = await fetch(`${api}/boards-mcp`, {
       method: 'POST',
@@ -920,17 +997,23 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     });
     const mcpTools = (await mcpToolsRes.json()).result.tools as Array<{ name: string }>;
     expect(mcpTools.map(t => t.name)).toEqual([
-      'cds_board_list',
-      'cds_board_get',
-      'cds_board_create',
-      'cds_board_put_frame',
-      'cds_board_replace_frames',
-      'cds_board_delete_frame',
-      'cds_board_put_note',
-      'cds_board_list_versions',
-      'cds_board_tag_version',
-      'cds_board_rollback_version',
-      'cds_board_pull_winner',
+      'cds_draft_list',
+      'cds_draft_get',
+      'cds_draft_create',
+      'cds_draft_update',
+      'cds_draft_delete',
+      'cds_draft_merge',
+      'cds_draft_sheet_list',
+      'cds_draft_sheet_create',
+      'cds_draft_sheet_update',
+      'cds_draft_sheet_delete',
+      'cds_draft_put_frame',
+      'cds_draft_replace_frames',
+      'cds_draft_delete_frame',
+      'cds_draft_decide_frame',
+      'cds_draft_put_note',
+      'cds_draft_delete_note',
+      'cds_draft_pull_winner',
       'cds_framework_list',
       'cds_framework_get_template',
       'cds_framework_validate',
@@ -1002,7 +1085,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(putInfo.edgeCount).toBe(1);
     expect(createdInfo.revision).toBe(1);
     expect(putInfo.revision).toBe(2);
-    expect(mcpTools.find(t => t.name === 'cds_board_put_frame')).toMatchObject({
+    expect(mcpTools.find(t => t.name === 'cds_draft_put_frame')).toMatchObject({
       inputSchema: { properties: { expectedRevision: { type: 'integer', minimum: 1 } } },
     });
     const editFrame = async (expectedRevision: number) => {
@@ -1061,7 +1144,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       (r: { designKey: string }) => r.designKey === 'mobile-home/today-queue-v1',
     );
     expect(promotedReq).toBeDefined();
-    expect(promotedReq.requirements).toContain(`关联画板: ${boardId}`);
+    expect(promotedReq.requirements).toContain(`关联草稿: ${boardId}`);
 
     // Pull winner via MCP tool
     const mcpPullRes = await fetch(`${api}/boards-mcp`, {
@@ -4156,7 +4239,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
 
       const foldersWithSearchMissHtml = renderLibraryView({ view: 'folders', search: '完全不存在的关键词999' });
       expect(foldersWithSearchMissHtml).not.toContain('data-testid="section-folders"');
-      expect(foldersWithSearchMissHtml).toContain('没有找到匹配的设计稿或自由画板');
+      expect(foldersWithSearchMissHtml).toContain('没有找到匹配的设计稿或草稿');
 
       // Left-rail Attention Reminders (关注与提醒) + Chronological Time Buckets + Multi-Signal MAP/CDS/LLMGW System Categorization
       expect(defaultAllHtml).toContain('data-testid="rail-attention-section"');
@@ -4264,5 +4347,482 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     } finally {
       await new Promise<void>(resolve => mockMapServer.close(() => resolve()));
     }
+  });
+
+  it('supports multi-sheet Draft CRUD, topicKey single-draft deduplication, lossless duplicate-draft merge, /drafts alias, and system-owner reviewer candidates', async () => {
+    // 1. Create Draft via /drafts alias with topicKey
+    const round1Res = await fetch(`${api}/drafts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: '订单工作台交互探索',
+        topicKey: 'order-workbench-conv-01',
+        sheetTitle: '初稿方案',
+        frames: [
+          {
+            code: '1a',
+            title: '订单单表基准',
+            file: '1a.html',
+            width: 1280,
+            height: 800,
+            html: '<!doctype html><html><body><h1>订单基准 1a</h1></body></html>',
+          },
+        ],
+      }),
+    });
+    expect(round1Res.status).toBe(201);
+    const round1Body = (await round1Res.json()) as {
+      board: DesignBoardEntry;
+      dedupedByTopic?: boolean;
+    };
+    const primaryDraftId = round1Body.board.id;
+    expect(round1Body.dedupedByTopic).toBeFalsy();
+    expect(round1Body.board.sheetCount).toBe(1);
+    expect(round1Body.board.sheets?.[0]?.title).toBe('初稿方案');
+
+    // 2. Second create with SAME topicKey reuses the existing draft & appends a new Sheet instead of creating a duplicate draft!
+    const round2Res = await fetch(`${api}/drafts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: '订单工作台第二轮双栏演进',
+        topicKey: 'order-workbench-conv-01',
+        sheetTitle: '双栏优化方案',
+        frames: [
+          {
+            code: '2a',
+            title: '双栏联动方案',
+            file: '2a.html',
+            width: 1280,
+            height: 800,
+            html: '<!doctype html><html><body><h1>双栏联动 2a</h1></body></html>',
+          },
+          {
+            code: '2b',
+            title: '移动端巡检抽屉',
+            file: '2b.html',
+            width: 390,
+            height: 844,
+            html: '<!doctype html><html><body><h1>移动端 2b</h1></body></html>',
+          },
+        ],
+      }),
+    });
+    expect(round2Res.status).toBe(200);
+    const round2Body = (await round2Res.json()) as {
+      board: DesignBoardEntry;
+      dedupedByTopic?: boolean;
+    };
+    expect(round2Body.dedupedByTopic).toBe(true);
+    expect(round2Body.board.id).toBe(primaryDraftId);
+    expect(round2Body.board.sheetCount).toBe(2);
+    expect(round2Body.board.totalFrameCount).toBe(3);
+    expect(round2Body.board.frames.map(f => f.code)).toEqual(['2a', '2b']);
+
+    // 3. Sheet CRUD (list, create, rename/activate, delete) + ?sheet= non-mutating read
+    const sheetsListRes = await fetch(`${api}/drafts/${primaryDraftId}/sheets`);
+    expect(sheetsListRes.status).toBe(200);
+    const sheetsList = (await sheetsListRes.json()) as {
+      activeSheetId: string;
+      sheets: Array<{ id: string; title: string; frameCount: number }>;
+    };
+    expect(sheetsList.sheets).toHaveLength(2);
+    const firstSheetId = sheetsList.sheets[0]!.id;
+    const secondSheetId = sheetsList.sheets[1]!.id;
+
+    const readSheet1Res = await fetch(`${api}/drafts/${primaryDraftId}?sheet=${encodeURIComponent(firstSheetId)}`);
+    expect(readSheet1Res.status).toBe(200);
+    const readSheet1 = (await readSheet1Res.json()) as { board: DesignBoardEntry };
+    // ?sheet= projects sheet-1 frames and sets viewedSheetId/sheetId WITHOUT mislabeling stored activeSheetId (sheet-2)
+    expect(readSheet1.board.activeSheetId).toBe(secondSheetId);
+    expect(readSheet1.board.viewedSheetId).toBe(firstSheetId);
+    expect(readSheet1.board.sheetId).toBe(firstSheetId);
+    expect(readSheet1.board.frames.map(f => f.code)).toEqual(['1a']);
+
+    // Saving a ?sheet= projected board writes back to sheet-1 without clobbering active sheet-2
+    const putProjectedRes = await fetch(`${api}/drafts/${primaryDraftId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...readSheet1.board,
+        frames: readSheet1.board.frames.map(f => ({ ...f, title: '订单单表基准（已修）' })),
+      }),
+    });
+    expect(putProjectedRes.status).toBe(200);
+    const afterProjectedPut = ((await putProjectedRes.json()) as { board: DesignBoardEntry }).board;
+    expect(afterProjectedPut.activeSheetId).toBe(secondSheetId);
+    expect(afterProjectedPut.frames.map(f => f.code)).toEqual(['2a', '2b']);
+    expect(afterProjectedPut.sheets?.find(s => s.id === firstSheetId)?.frames[0]?.title).toBe('订单单表基准（已修）');
+
+    // Simultaneous root frames edit + activeSheetId switch applies frames to previous active sheet-2, NOT destination sheet-1
+    const switchAndSaveRes = await fetch(`${api}/drafts/${primaryDraftId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedRevision: afterProjectedPut.revision,
+        frames: afterProjectedPut.frames.map(f =>
+          f.code === '2a' ? { ...f, title: '双栏联动方案（保存并切纸）' } : f,
+        ),
+        activeSheetId: firstSheetId,
+      }),
+    });
+    expect(switchAndSaveRes.status).toBe(200);
+    const afterSwitchAndSave = ((await switchAndSaveRes.json()) as { board: DesignBoardEntry }).board;
+    expect(afterSwitchAndSave.activeSheetId).toBe(firstSheetId);
+    expect(afterSwitchAndSave.frames.map(f => f.code)).toEqual(['1a']);
+    expect(afterSwitchAndSave.sheets?.find(s => s.id === secondSheetId)?.frames.find(f => f.code === '2a')?.title).toBe(
+      '双栏联动方案（保存并切纸）',
+    );
+
+    // Switch back to secondSheetId and verify empty topicKey reuse opens a fresh sheet when active sheet already has frames
+    await fetch(`${api}/drafts/${primaryDraftId}/sheets/${secondSheetId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ activate: true }),
+    });
+    const round3EmptyCreateRes = await fetch(`${api}/drafts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: '订单工作台第三轮探索（先建纸后推帧）',
+        topicKey: 'order-workbench-conv-01',
+      }),
+    });
+    expect(round3EmptyCreateRes.status).toBe(200);
+    const round3EmptyBody = (await round3EmptyCreateRes.json()) as { board: DesignBoardEntry; dedupedByTopic?: boolean };
+    expect(round3EmptyBody.dedupedByTopic).toBe(true);
+    expect(round3EmptyBody.board.sheetCount).toBe(3);
+    expect(round3EmptyBody.board.frames).toHaveLength(0);
+    const emptyRound3SheetId = round3EmptyBody.board.activeSheetId!;
+    // Retrying empty create with topicKey + sheetTitle while active sheet is still empty reuses the active sheet without adding duplicate blank sheets
+    const round3RetryEmptyRes = await fetch(`${api}/drafts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: '订单工作台第三轮探索（重试幂等）',
+        topicKey: 'order-workbench-conv-01',
+        sheetTitle: '第三轮空纸重命名幂等',
+      }),
+    });
+    expect(round3RetryEmptyRes.status).toBe(200);
+    const round3RetryBody = (await round3RetryEmptyRes.json()) as { board: DesignBoardEntry };
+    expect(round3RetryBody.board.sheetCount).toBe(3);
+    expect(round3RetryBody.board.activeSheetId).toBe(emptyRound3SheetId);
+    await fetch(`${api}/drafts/${primaryDraftId}/sheets/${emptyRound3SheetId}`, { method: 'DELETE' });
+
+    // Copying fromSheetId while supplying additional frames merges both, mints distinct frame IDs per sheet, and remaps note/edge references
+    const copyWithExtraRes = await fetch(`${api}/drafts/${primaryDraftId}/sheets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: '复制首纸并追加 1b',
+        fromSheetId: firstSheetId,
+        activate: false,
+        frames: [
+          {
+            id: 'incoming-1b-temp',
+            code: '1b',
+            title: '首纸衍生对比 1b',
+            file: '1b.html',
+            width: 1280,
+            height: 800,
+            html: '<!doctype html><html><body><h1>1b</h1></body></html>',
+          },
+        ],
+        notes: [
+          {
+            id: 'incoming-note-1b',
+            title: '1b 说明',
+            definition: '测试补充画框便签引用重映射',
+            linkedFrameId: 'incoming-1b-temp',
+          },
+        ],
+        edges: [
+          {
+            id: 'incoming-edge-1',
+            fromNode: '1a',
+            toNode: 'incoming-1b-temp',
+          },
+        ],
+      }),
+    });
+    expect(copyWithExtraRes.status).toBe(201);
+    const copiedExtraBody = (await copyWithExtraRes.json()) as {
+      board: DesignBoardEntry;
+      sheet: {
+        id: string;
+        frames: Array<{ id: string; code: string }>;
+        notes?: Array<{ linkedFrameId?: string }>;
+        edges?: Array<{ fromNode: string; toNode: string }>;
+      };
+    };
+    expect(copiedExtraBody.sheet.frames.map(f => f.code)).toEqual(['1a', '1b']);
+    const orig1aId = copiedExtraBody.board.sheets?.find(s => s.id === firstSheetId)?.frames[0]?.id;
+    const copied1aId = copiedExtraBody.sheet.frames[0]?.id;
+    const copied1bId = copiedExtraBody.sheet.frames[1]?.id;
+    expect(copied1aId).not.toBe(orig1aId);
+    expect(copiedExtraBody.sheet.notes?.at(-1)?.linkedFrameId).toBe(copied1bId);
+    expect(copiedExtraBody.sheet.edges?.at(-1)?.fromNode).toBe(copied1aId);
+    expect(copiedExtraBody.sheet.edges?.at(-1)?.toNode).toBe(copied1bId);
+    // Deciding frame on firstSheetId with explicit sheetId writes comment only to firstSheetId, never to copied sheet
+    const decideOnFirstRes = await fetch(
+      `${api}/drafts/${primaryDraftId}/frames/${encodeURIComponent(orig1aId!)}/decide`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'comment', sheetId: firstSheetId, comment: '仅写在第一张纸 1a 上' }),
+      },
+    );
+    expect(decideOnFirstRes.status).toBe(201);
+    const afterDecideBoard = ((await decideOnFirstRes.json()) as { board: DesignBoardEntry }).board;
+    expect(
+      afterDecideBoard.sheets?.find(s => s.id === firstSheetId)?.frames[0]?.comments?.[0]?.body,
+    ).toBe('仅写在第一张纸 1a 上');
+    expect(
+      afterDecideBoard.sheets?.find(s => s.id === copiedExtraBody.sheet.id)?.frames[0]?.comments ?? [],
+    ).toHaveLength(0);
+    await fetch(`${api}/drafts/${primaryDraftId}/sheets/${copiedExtraBody.sheet.id}`, { method: 'DELETE' });
+
+    const addBlankSheetRes = await fetch(`${api}/drafts/${primaryDraftId}/sheets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: '第三张试验纸', activate: false }),
+    });
+    expect(addBlankSheetRes.status).toBe(201);
+    const addedSheetBody = (await addBlankSheetRes.json()) as {
+      board: DesignBoardEntry;
+      sheet: { id: string; title: string };
+    };
+    expect(addedSheetBody.board.sheetCount).toBe(3);
+    const thirdSheetId = addedSheetBody.sheet.id;
+
+    const renameSheetRes = await fetch(`${api}/drafts/${primaryDraftId}/sheets/${thirdSheetId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: '第三张已改名纸张', activate: true }),
+    });
+    expect(renameSheetRes.status).toBe(200);
+    const renamedBody = (await renameSheetRes.json()) as { board: DesignBoardEntry };
+    expect(renamedBody.board.activeSheetId).toBe(thirdSheetId);
+    expect(renamedBody.board.sheets?.find(s => s.id === thirdSheetId)?.title).toBe('第三张已改名纸张');
+
+    const deleteThirdRes = await fetch(`${api}/drafts/${primaryDraftId}/sheets/${thirdSheetId}`, {
+      method: 'DELETE',
+    });
+    expect(deleteThirdRes.status).toBe(200);
+    const afterDeleteSheet = (await deleteThirdRes.json()) as { board: DesignBoardEntry };
+    expect(afterDeleteSheet.board.sheetCount).toBe(2);
+    expect(afterDeleteSheet.board.activeSheetId).toBe(secondSheetId);
+
+    // 4. Lossless duplicate-draft merge via MCP (/drafts-mcp -> cds_draft_merge with deleteSource=true)
+    const dupRes = await fetch(`${api}/boards`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: '历史遗留重复草稿 V4',
+        frames: [
+          {
+            code: '4a',
+            title: '遗留终稿画面',
+            file: '4a.html',
+            width: 1280,
+            height: 800,
+            html: '<!doctype html><html><body><h1>遗留终稿 4a</h1></body></html>',
+          },
+        ],
+      }),
+    });
+    expect(dupRes.status).toBe(201);
+    const dupBoardId = ((await dupRes.json()) as { board: DesignBoardEntry }).board.id;
+
+    const mcpMergeRes = await fetch(`${api}/drafts-mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 77,
+        method: 'tools/call',
+        params: {
+          name: 'cds_draft_merge',
+          arguments: {
+            draftId: primaryDraftId,
+            sourceDraftId: dupBoardId,
+            deleteSource: true,
+          },
+        },
+      }),
+    });
+    expect(mcpMergeRes.status).toBe(200);
+    const mcpMergePayload = JSON.parse((await mcpMergeRes.json()).result.content[0].text) as {
+      draftId: string;
+      sheetCount: number;
+      totalFrameCount: number;
+      deletedSourceBoardId?: string;
+    };
+    expect(mcpMergePayload.draftId).toBe(primaryDraftId);
+    expect(mcpMergePayload.sheetCount).toBe(3);
+    expect(mcpMergePayload.totalFrameCount).toBe(4);
+    expect(mcpMergePayload.deletedSourceBoardId).toBe(dupBoardId);
+
+    const checkDeletedDup = await fetch(`${api}/drafts/${dupBoardId}`);
+    expect(checkDeletedDup.status).toBe(404);
+
+    // 5. Figma-style multi-sheet Draft card & Studio sheets dialog SSR assertions
+    const finalGetRes = await fetch(`${api}/drafts/${primaryDraftId}`);
+    const finalDraft = ((await finalGetRes.json()) as { board: DesignBoardEntry }).board;
+    const sheetsDialogHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(DesignBoardCanvas, {
+          projectId,
+          boards: [finalDraft],
+          activeBoard: finalDraft,
+          presentMode: false,
+          canWrite: true,
+          panel: 'sheets',
+          onSelectBoard: () => {},
+          onOpenPanel: () => {},
+          onTogglePresent: () => {},
+          onOpenDesign: () => {},
+          onUpdateBoard: () => {},
+        }),
+      ),
+    );
+    expect(sheetsDialogHtml).toContain('data-testid="board-sheet-switcher"');
+    expect(sheetsDialogHtml).toContain('data-testid="board-open-sheets-btn"');
+    expect(sheetsDialogHtml).toContain('data-testid="board-quick-add-sheet-btn"');
+    expect(sheetsDialogHtml).toContain('data-testid="board-sheets-dialog"');
+    expect(sheetsDialogHtml).toContain('初稿方案');
+    expect(sheetsDialogHtml).toContain('双栏优化方案');
+    expect(sheetsDialogHtml).not.toContain('data-testid="board-versions-dialog"');
+
+    // 6. Reviewers endpoint includes systemAccount / system owners so 设置稿件评审人 never shows empty list
+    const reviewersRes = await fetch(`${api}/reviewers`);
+    expect(reviewersRes.status).toBe(200);
+    const reviewersData = (await reviewersRes.json()) as {
+      projectId: string;
+      reviewers: Array<{ id: string; label: string }>;
+    };
+    expect(reviewersData.projectId).toBe(projectId);
+    expect(reviewersData.reviewers).toEqual([{ id: 'github:inernoro', label: 'inernoro' }]);
+    // 7. Apple Mac Trackpad vs Physical Notched Mouse Wheel Gesture Classifier + Safari Pinch Bridge
+    expect(detectMacLikePlatform({ platform: 'MacIntel', userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' })).toBe(true);
+    expect(detectMacLikePlatform({ platform: 'Win32', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' })).toBe(false);
+
+    // 7a. Fast straight-vertical MacBook trackpad two-finger swipe (deltaX === 0, ramping deltaY 4 -> 18 -> 40 -> 88 -> 52 -> 14)
+    // MUST stay 100% locked in 2D pan on every single frame (including deltaY=40 where wheelDeltaY=-120 and deltaY=88 >= 48)
+    const macStream = createBoardWheelStreamState();
+    const verticalTrackpadFrames = [
+      { deltaY: 4, wheelDeltaY: -12, t: 100 },
+      { deltaY: 18, wheelDeltaY: -54, t: 108 },
+      { deltaY: 40, wheelDeltaY: -120, t: 116 },
+      { deltaY: 88, wheelDeltaY: -264, t: 124 },
+      { deltaY: 80, wheelDeltaY: -240, t: 132 },
+      { deltaY: 52, wheelDeltaY: -156, t: 144 },
+      { deltaY: 14, wheelDeltaY: -42, t: 160 },
+    ];
+    for (const frame of verticalTrackpadFrames) {
+      const res = classifyBoardWheelEvent(
+        {
+          deltaX: 0,
+          deltaY: frame.deltaY,
+          deltaMode: 0,
+          wheelDeltaY: frame.wheelDeltaY,
+          timeStamp: frame.t,
+          isMac: true,
+        },
+        macStream,
+        'auto',
+      );
+      expect(res.action).toBe('pan');
+      expect(res.source).toBe('trackpad');
+      expect(res.panDx).toBe(0);
+      expect(res.panDy).toBe(frame.deltaY);
+    }
+
+    // 7b. Instant hard flick on Mac trackpad starting at deltaY=62 (wheelDeltaY=-186, non-120 multiple) -> immediate pan
+    const hardFlickStream = createBoardWheelStreamState();
+    const hardFlickRes = classifyBoardWheelEvent(
+      { deltaX: 0, deltaY: 62, deltaMode: 0, wheelDeltaY: -186, timeStamp: 1000, isMac: true },
+      hardFlickStream,
+      'auto',
+    );
+    expect(hardFlickRes.action).toBe('pan');
+    expect(hardFlickRes.source).toBe('trackpad');
+
+    // 7c. Two-finger pinch on Mac trackpad (ctrlKey: true) or Cmd+scroll (metaKey: true) -> smooth zoom
+    const pinchRes = classifyBoardWheelEvent(
+      { deltaX: 0, deltaY: -4.5, deltaMode: 0, ctrlKey: true, timeStamp: 1030, isMac: true },
+      macStream,
+      'auto',
+    );
+    expect(pinchRes.action).toBe('zoom');
+    expect(pinchRes.source).toBe('pinch');
+    expect(pinchRes.zoomSensitivity).toBeCloseTo(0.0095, 4);
+
+    const cmdScrollRes = classifyBoardWheelEvent(
+      { deltaX: 0, deltaY: -22, deltaMode: 0, metaKey: true, timeStamp: 1045, isMac: true },
+      macStream,
+      'auto',
+    );
+    expect(cmdScrollRes.action).toBe('zoom');
+    expect(cmdScrollRes.source).toBe('pinch');
+
+    // 7d. Physical notched mouse wheel from rest (deltaMode=0, deltaX=0, deltaY=100, wheelDeltaY=-120) -> zoom
+    const mouseStream = createBoardWheelStreamState();
+    const mouseZoomRes = classifyBoardWheelEvent(
+      { deltaX: 0, deltaY: 100, deltaMode: 0, wheelDeltaY: -120, timeStamp: 2000, isMac: false },
+      mouseStream,
+      'auto',
+    );
+    expect(mouseZoomRes.action).toBe('zoom');
+    expect(mouseZoomRes.source).toBe('mouse');
+
+    // Shift + physical mouse wheel -> horizontal pan
+    const shiftMousePanRes = classifyBoardWheelEvent(
+      { deltaX: 0, deltaY: 100, deltaMode: 0, shiftKey: true, wheelDeltaY: -120, timeStamp: 2050, isMac: false },
+      mouseStream,
+      'auto',
+    );
+    expect(shiftMousePanRes.action).toBe('pan');
+    expect(shiftMousePanRes.panDx).toBe(100);
+    expect(shiftMousePanRes.panDy).toBe(0);
+
+    // Firefox line-mode notched wheel (deltaMode=1) -> zoom
+    const ffMouseStream = createBoardWheelStreamState();
+    const ffZoomRes = classifyBoardWheelEvent(
+      { deltaX: 0, deltaY: 3, deltaMode: 1, timeStamp: 3000, isMac: true },
+      ffMouseStream,
+      'auto',
+    );
+    expect(ffZoomRes.action).toBe('zoom');
+    expect(ffZoomRes.source).toBe('mouse');
+    expect(ffZoomRes.normY).toBe(54);
+
+    // Explicit trackpad & mouse mode locks
+    expect(
+      classifyBoardWheelEvent(
+        { deltaX: 0, deltaY: 120, deltaMode: 0, wheelDeltaY: -120, timeStamp: 4000, isMac: false },
+        createBoardWheelStreamState(),
+        'trackpad',
+      ).action,
+    ).toBe('pan');
+    expect(
+      classifyBoardWheelEvent(
+        { deltaX: 0, deltaY: 14, deltaMode: 0, wheelDeltaY: -42, timeStamp: 4100, isMac: true },
+        createBoardWheelStreamState(),
+        'mouse',
+      ).action,
+    ).toBe('zoom');
+
+    // SSR & portable HTML contain input-mode button and Safari gesture* pinch support
+    expect(sheetsDialogHtml).toContain('data-testid="board-input-mode-btn"');
+    const bridgeMarkup = buildBoardFrameRuntimeBridge('__cdsBoardBridge', 'f-1');
+    expect(bridgeMarkup).toContain('safari-pinch');
+    expect(bridgeMarkup).toContain('overscroll-behavior:none');
+    const portableMarkup = toPortableDcHtml(finalDraft);
+    expect(portableMarkup).toContain('gesturechange');
+    expect(portableMarkup).toContain('safari-pinch');
   });
 });

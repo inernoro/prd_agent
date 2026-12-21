@@ -92,7 +92,7 @@ export function buildAgentSetupGuide(origin: string, selection: AgentSetupSelect
       '部署只能用 profile list 返回的 prebuiltModes，通过 branch set-mode 写当前分支覆盖，不改项目默认、不在 CDS 宿主源码编译；无预构建模式时报告缺口。部署后核对 deployRuntime.prebuiltCoverage=all、pendingPublish=false，持续回报阶段并自行验证。',
       '涉及预览再加载 preview-url；地址只认 CDS API 的 previewUrl / previewUrls，验证所有公开入口并提供功能深链，不从分支名或 rootDomains 猜地址。',
       ...(target.kind !== 'system' ? [
-        '当用户要求设计一个 Demo、前端交互原型或探索多套页面方案时（即使未提「画板」），无需额外申请设计发布权限，直接加载 cds-design 并复用当前项目凭据创建个人自由画板（cdscli design board frameworks → template → validate --strict → create --empty → put-frame，或 MCP boards-mcp；默认个人可见不打扰团队主页），交付 /design?project=<项目>&board=BRD-XXXX 直达链接。',
+        '当用户要求设计一个 Demo、前端交互原型或探索多套页面方案时（即使未提「草稿」），无需额外申请设计发布权限，直接加载 cds-design 或 cds-demo 并复用当前项目凭据创建设计草稿（cdscli design draft frameworks → template → validate --strict → create --topic <主题代号> --empty → put-frame，或 MCP boards-mcp；权限随项目共享，同一对话或功能主题必须复用同一份草稿并通过新增「纸张」承载多轮迭代，严禁拆出多份重复草稿），交付 /design?project=<项目>&board=BRD-XXXX 直达链接。',
       ] : []),
       '最终报告写明目标、自检结果、实际行为证据和未验证项。自检只证明接入与当前只读访问，不证明已经部署、业务验收通过或获得所有写权限。',
     ]),

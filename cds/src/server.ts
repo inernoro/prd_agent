@@ -986,6 +986,31 @@ export interface ActivityEvent {
 }
 
 /** Map API path patterns to Chinese labels */
+export function buildDesignReviewCandidatesList(
+  users: ReadonlyArray<{
+    id: string;
+    status?: string;
+    isSystemOwner?: boolean;
+    name?: string;
+    username?: string;
+    githubLogin?: string;
+  }>,
+  projectId: string,
+  isProjectMember: (user: { id: string; status?: string; isSystemOwner?: boolean }, projectId: string) => boolean,
+  basicSystemAccount?: { id: string; name?: string; username?: string } | null,
+): Array<{ id: string; label: string }> {
+  const candidates = users
+    .filter(user => user.status === 'active' && (Boolean(user.isSystemOwner) || isProjectMember(user, projectId)))
+    .map(user => ({ id: user.id, label: user.name || user.username || user.githubLogin || user.id }));
+  if (basicSystemAccount) {
+    candidates.push({
+      id: basicSystemAccount.id,
+      label: basicSystemAccount.name || basicSystemAccount.username || '系统所有者',
+    });
+  }
+  return [...new Map(candidates.map(person => [person.id, person])).values()];
+}
+
 export function resolveApiLabel(method: string, path: string): string {
   // Normalize: remove /api prefix, trim trailing slash
   const p = path.replace(/^\/api/, '').replace(/\/$/, '')
@@ -1486,22 +1511,32 @@ function buildApiLabelIndex() {
     [/^POST \/projects\/[^/]+\/design\/feedback$/, '保存实施反馈'],
     [/^POST \/projects\/[^/]+\/design\/feedback\/attachments$/, '保存实施反馈对照图'],
     [/^POST \/projects\/[^/]+\/design\/shares\/[^/]+\/handoff$/, '交接稿件分享'],
-    [/^GET \/projects\/[^/]+\/design\/boards$/, '列出自由画板'],
-    [/^POST \/projects\/[^/]+\/design\/boards$/, '创建自由画板'],
-    [/^POST \/projects\/[^/]+\/design\/boards\/map-import$/, '导入托管网页'],
-    [/^GET \/projects\/[^/]+\/design\/boards\/[^/]+\/versions$/, '读取画板版本'],
-    [/^POST \/projects\/[^/]+\/design\/boards\/[^/]+\/versions$/, '标记画板版本'],
-    [/^POST \/projects\/[^/]+\/design\/boards\/[^/]+\/versions\/[^/]+\/rollback$/, '回滚画板版本'],
-    [/^GET \/projects\/[^/]+\/design\/boards\/[^/]+$/, '读取自由画板'],
-    [/^PUT \/projects\/[^/]+\/design\/boards\/[^/]+$/, '更新自由画板'],
-    [/^DELETE \/projects\/[^/]+\/design\/boards\/[^/]+$/, '删除自由画板'],
-    [/^POST \/projects\/[^/]+\/design\/boards\/[^/]+\/frames$/, '写入画板画面'],
-    [/^POST \/projects\/[^/]+\/design\/boards\/[^/]+\/frames\/[^/]+\/decide$/, '拍板画板方案'],
-    [/^POST \/projects\/[^/]+\/design\/boards\/[^/]+\/shares$/, '创建画板分享'],
-    [/^DELETE \/projects\/[^/]+\/design\/boards\/[^/]+\/shares\/[^/]+$/, '吊销画板分享'],
-    [/^GET \/projects\/[^/]+\/design\/boards\/[^/]+\/export$/, '导出自由画板'],
-    [/^POST \/projects\/[^/]+\/design\/boards-mcp$/, '调用画板 MCP'],
-    [/^GET \/public\/design-boards\/[^/]+$/, '访问公开画板'],
+    [/^GET \/projects\/[^/]+\/design\/(?:boards|drafts)$/, '列出设计草稿'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)$/, '创建设计草稿'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/map-import$/, '导入托管网页'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/merge$/, '合并设计草稿'],
+    [/^GET \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/sheets$/, '读取草稿纸张'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/sheets$/, '新增草稿纸张'],
+    [/^PUT \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/sheets\/[^/]+$/, '更新草稿纸张'],
+    [/^DELETE \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/sheets\/[^/]+$/, '删除草稿纸张'],
+    [/^GET \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/versions$/, '读取草稿版本'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/versions$/, '标记草稿版本'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/versions\/[^/]+\/rollback$/, '回滚草稿版本'],
+    [/^GET \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+$/, '读取设计草稿'],
+    [/^PUT \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+$/, '更新设计草稿'],
+    [/^DELETE \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+$/, '删除设计草稿'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/frames$/, '写入草稿画面'],
+    [/^PUT \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/frames$/, '整页替换画面'],
+    [/^DELETE \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/frames\/[^/]+$/, '删除草稿画面'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/notes$/, '写入草稿便签'],
+    [/^DELETE \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/notes\/[^/]+$/, '删除草稿便签'],
+    [/^DELETE \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/edges\/[^/]+$/, '删除草稿连线'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/frames\/[^/]+\/decide$/, '拍板草稿方案'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/shares$/, '创建草稿分享'],
+    [/^DELETE \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/shares\/[^/]+$/, '吊销草稿分享'],
+    [/^GET \/projects\/[^/]+\/design\/(?:boards|drafts)\/[^/]+\/export$/, '导出设计草稿'],
+    [/^POST \/projects\/[^/]+\/design\/(?:boards|drafts)-mcp$/, '调用草稿 MCP'],
+    [/^GET \/public\/design-boards\/[^/]+$/, '访问公开草稿'],
     [/^GET \/projects\/[^/]+\/planning\/changes$/, '读取配置变更'],
     [/^GET \/projects\/[^/]+\/planning\/preview\/[^/]+$/, '核对预览访问'],
     [/^GET \/auth\/preview\/access$/, '查看分支预览访问状态'],
@@ -2102,10 +2137,16 @@ export function projectKeyAllowsRequest(
       || normDesignPath === `${designRouteBase}/boards`
       || normDesignPath === `${designRouteBase}/boards/map-import`
       || normDesignPath === `${designRouteBase}/boards/:boardId`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/merge`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/sheets`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/sheets/:sheetId`
       || normDesignPath === `${designRouteBase}/boards/:boardId/export`
       || normDesignPath === `${designRouteBase}/boards/:boardId/frames`
       || normDesignPath === `${designRouteBase}/boards/:boardId/frames/:frameId`
       || normDesignPath === `${designRouteBase}/boards/:boardId/frames/:frameId/decide`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/notes`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/notes/:noteId`
+      || normDesignPath === `${designRouteBase}/boards/:boardId/edges/:edgeId`
       || normDesignPath === `${designRouteBase}/boards/:boardId/versions`
       || normDesignPath === `${designRouteBase}/boards/:boardId/versions/:version/rollback`
       || normDesignPath === `${designRouteBase}/boards/:boardId/shares`
@@ -2189,17 +2230,22 @@ export function projectKeyAllowsRequest(
   if (/^\/design(?:\/|$)/.test(suffix)) {
     const route = designRouteBase;
     const path = normDesignPath;
-    // 自由画板（BRD-*）随项目走、同仓联合项目共享且免申请 design-publish 权限：任何有效的项目级凭据均可直接管理画板；正式设计稿（DSN-*）仍严格要求目标项目 designAccess。
+    // 设计草稿（BRD-*）随项目走、同仓联合项目共享且免申请 design-publish 权限：任何有效的项目级凭据均可直接管理草稿；正式设计稿（DSN-*）仍严格要求目标项目 designAccess。
     if (isBoardRoute && (Boolean(key.designAccess) || Boolean(key.planningAccess) || hasProjectAccess || legacy)) {
       return (read && (path === `${route}/boards` || path === `${route}/boards/:boardId`
-          || path === `${route}/boards/:boardId/export` || path === `${route}/boards/:boardId/versions`))
+          || path === `${route}/boards/:boardId/export` || path === `${route}/boards/:boardId/versions`
+          || path === `${route}/boards/:boardId/sheets`))
         || (method === 'POST' && (path === `${route}/boards-mcp` || path === `${route}/boards` || path === `${route}/boards/map-import`
+          || path === `${route}/boards/:boardId/merge` || path === `${route}/boards/:boardId/sheets`
           || path === `${route}/boards/:boardId/frames` || path === `${route}/boards/:boardId/frames/:frameId/decide`
+          || path === `${route}/boards/:boardId/notes`
           || path === `${route}/boards/:boardId/versions` || path === `${route}/boards/:boardId/versions/:version/rollback`
           || path === `${route}/boards/:boardId/shares`))
-        || (method === 'PUT' && (path === `${route}/boards/:boardId` || path === `${route}/boards/:boardId/frames`))
-        || (method === 'DELETE' && (path === `${route}/boards/:boardId`
-          || path === `${route}/boards/:boardId/frames/:frameId` || path === `${route}/boards/:boardId/shares/:shareId`));
+        || (method === 'PUT' && (path === `${route}/boards/:boardId` || path === `${route}/boards/:boardId/frames`
+          || path === `${route}/boards/:boardId/sheets/:sheetId`))
+        || (method === 'DELETE' && (path === `${route}/boards/:boardId` || path === `${route}/boards/:boardId/sheets/:sheetId`
+          || path === `${route}/boards/:boardId/frames/:frameId` || path === `${route}/boards/:boardId/notes/:noteId`
+          || path === `${route}/boards/:boardId/edges/:edgeId` || path === `${route}/boards/:boardId/shares/:shareId`));
     }
     if (!isSameBoundProject) return false;
     if (!key.designAccess) return false;
@@ -6559,8 +6605,13 @@ export function createServer(deps: ServerDeps): express.Express {
       }, deps.shell)) ?? (isolatedDesignBrowser ? createDesignAcceptanceContainer(deps.shell, resolveDesignBrowserImage, installedWebDist,
         createDesignCaptureCache(path.join(deps.config.repoRoot, '.cds', 'design-captures'))) : undefined),
     reviewer: async (projectId, id) => {
+      if (systemAccount && authMode === 'basic' && systemAccount.id === id) {
+        return { id, label: systemAccount.name || systemAccount.username || '系统所有者' };
+      }
       const user = await authService?.findUserById(id);
-      return user && activeProjectMember(user, projectId) ? { id, label: user.name || user.username || user.githubLogin } : undefined;
+      return user && user.status === 'active' && (user.isSystemOwner || activeProjectMember(user, projectId))
+        ? { id, label: user.name || user.username || user.githubLogin || user.id }
+        : undefined;
     },
     feedbackAssignees: async projectId => {
       const state = deps.stateService;
@@ -6644,8 +6695,15 @@ export function createServer(deps: ServerDeps): express.Express {
     knownProjects: () => deps.stateService.getProjects().map(project => project.id),
     resolveProjectId: selector => deps.stateService.getProject(selector)?.id,
     mapShareHandoff: () => designShareHandoff,
-    reviewCandidates: async projectId => (await projectMemberDirectory(projectId))
-      .map(user => ({ id: user.id, label: user.name || user.username || user.githubLogin })),
+    reviewCandidates: async projectId => {
+      const users = await authService?.listUsers() ?? [];
+      return buildDesignReviewCandidatesList(
+        users,
+        projectId,
+        (user, pid) => activeProjectMember(user as CdsUser, pid),
+        systemAccount && authMode === 'basic' ? systemAccount : null,
+      );
+    },
     resolveAccess: (req, projectId) => {
       if ((req as express.Request & { _aiSession?: ApprovedAiSession })._aiSession?.id === 'static') {
         return rejectPlanning(403, 'design_project_credential_required',

@@ -15,7 +15,7 @@ import type { DesignReviewer } from '../shared/design-workspace.js';
 
 const route = '/projects/:projectId/design';
 const readVersion = (value: unknown) => typeof value === 'string' && /^[1-9][0-9]*$/.test(value) ? Number(value) : NaN;
-const normalize = /^(?:\/_cds)?\/api\/projects\/[^/]+\/design(?:\/(packages|commands|frameworks\/publish|handoff\/check|acceptance\/recheck|feedback(?:\/attachments)?|reviewers|intake|diff|installed|viewed|artifacts\/[^/]+|shares\/[^/]+\/handoff|boards-mcp|boards\/map-import|boards(?:\/[^/]+(?:\/(?:frames(?:\/[^/]+(?:\/decide)?)?|versions(?:\/[^/]+\/rollback)?|export|shares(?:\/[^/]+)?))?)?))?\/?$/i;
+const normalize = /^(?:\/_cds)?\/api\/projects\/[^/]+\/design(?:\/(packages|commands|frameworks\/publish|handoff\/check|acceptance\/recheck|feedback(?:\/attachments)?|reviewers|intake|diff|installed|viewed|artifacts\/[^/]+|shares\/[^/]+\/handoff|(?:boards|drafts)-mcp|(?:boards|drafts)\/map-import|(?:boards|drafts)(?:\/[^/]+(?:\/(?:merge|sheets(?:\/[^/]+)?|notes(?:\/[^/]+)?|edges\/[^/]+|frames(?:\/[^/]+(?:\/decide)?)?|versions(?:\/[^/]+\/rollback)?|export|shares(?:\/[^/]+)?))?)?))?\/?$/i;
 export function normalizedDesignPath(value: unknown): string | undefined {
   const path = String(value ?? '').split('?')[0];
   if (/^(?:\/_cds)?\/api\/auth\/design\/notices\/?$/i.test(path)) return '/api/auth/design/notices';
@@ -23,11 +23,18 @@ export function normalizedDesignPath(value: unknown): string | undefined {
   if (/^(?:\/_cds)?\/b\/[^/]+\/?$/i.test(path)) return '/b/:token';
   const match = path.match(normalize);
   if (!match) return undefined;
-  if (/^boards\/map-import$/i.test(match[1] ?? '')) {
+  const canonicalTail = (match[1] ?? '').replace(/^drafts(?=-mcp|\/|$)/i, 'boards');
+  if (/^boards\/map-import$/i.test(canonicalTail)) {
     return '/api/projects/:projectId/design/boards/map-import';
   }
-  return '/api/projects/:projectId/design' + (match[1] ? '/' + match[1].toLowerCase().replace(/^artifacts\/.+$/, 'artifacts/:artifactId')
+  return '/api/projects/:projectId/design' + (canonicalTail ? '/' + canonicalTail.toLowerCase().replace(/^artifacts\/.+$/, 'artifacts/:artifactId')
     .replace(/^shares\/[^/]+\/handoff$/, 'shares/:preparationId/handoff')
+    .replace(/^boards\/[^/]+\/merge$/, 'boards/:boardId/merge')
+    .replace(/^boards\/[^/]+\/sheets\/[^/]+$/, 'boards/:boardId/sheets/:sheetId')
+    .replace(/^boards\/[^/]+\/sheets$/, 'boards/:boardId/sheets')
+    .replace(/^boards\/[^/]+\/notes\/[^/]+$/, 'boards/:boardId/notes/:noteId')
+    .replace(/^boards\/[^/]+\/notes$/, 'boards/:boardId/notes')
+    .replace(/^boards\/[^/]+\/edges\/[^/]+$/, 'boards/:boardId/edges/:edgeId')
     .replace(/^boards\/[^/]+\/frames\/[^/]+\/decide$/, 'boards/:boardId/frames/:frameId/decide')
     .replace(/^boards\/[^/]+\/frames\/[^/]+$/, 'boards/:boardId/frames/:frameId')
     .replace(/^boards\/[^/]+\/frames$/, 'boards/:boardId/frames')
@@ -51,6 +58,12 @@ export function createDesignWorkspaceRouter(deps: {
   mapShareHandoff?: () => DesignShareHandoffConfig | undefined;
 }): Router {
   const router = express.Router();
+  router.use((req, _res, next) => {
+    if (/^\/projects\/[^/]+\/design\/drafts(?:-mcp|\/|$|\?)/i.test(req.url)) {
+      req.url = req.url.replace(/^(\/projects\/[^/]+\/design\/)drafts(-mcp|\/|$|\?)/i, '$1boards$2');
+    }
+    next();
+  });
   const boardService = deps.boards ?? new DesignBoardService(undefined, {
     readDesigns: (projectId, actor) => deps.service.designEntries(projectId, actor),
     allowedAgentFolders: (projectId, actor) => deps.service.allowedFoldersForAgent(projectId, actor),
@@ -247,14 +260,21 @@ export function createDesignWorkspaceRouter(deps: {
   router.post(`${route}/boards`, authorized, express.json({ limit: '4mb' }),
     handle(async (req, res, projectId, actor) => {
       const info = await boardService.create(projectId, actor, req.body);
-      res.status(info.reused ? 200 : 201).json(info);
+      res.status(info.reused || info.dedupedByTopic ? 200 : 201).json(info);
     }));
   router.post(`${route}/boards/map-import`, authorized, express.json({ limit: '256kb' }),
     handle(async (req, res, projectId, actor) => {
       res.json(await mapImportService.execute(projectId, actor, boardService, req.body));
     }));
   router.get(`${route}/boards/:boardId`, authorized, handle(async (req, res, projectId, actor) => {
-    const board = await boardService.get(projectId, actor, req.params.boardId, undefined, req.query.version);
+    const board = await boardService.get(
+      projectId,
+      actor,
+      req.params.boardId,
+      undefined,
+      req.query.version,
+      req.query.sheet,
+    );
     res.json({
       projectId,
       board,
@@ -268,6 +288,27 @@ export function createDesignWorkspaceRouter(deps: {
       },
     });
   }));
+  router.post(`${route}/boards/:boardId/merge`, authorized, express.json({ limit: '16kb' }),
+    handle(async (req, res, projectId, actor) => {
+      const info = await boardService.mergeDraft(projectId, actor, req.params.boardId, req.body);
+      res.status(info.reused ? 200 : 201).json(info);
+    }));
+  router.get(`${route}/boards/:boardId/sheets`, authorized, handle(async (req, res, projectId, actor) => {
+    res.json(await boardService.listSheets(projectId, actor, req.params.boardId));
+  }));
+  router.post(`${route}/boards/:boardId/sheets`, authorized, express.json({ limit: '16mb' }),
+    handle(async (req, res, projectId, actor) => {
+      const info = await boardService.createSheet(projectId, actor, req.params.boardId, req.body);
+      res.status(info.reused ? 200 : 201).json(info);
+    }));
+  router.put(`${route}/boards/:boardId/sheets/:sheetId`, authorized, express.json({ limit: '64kb' }),
+    handle(async (req, res, projectId, actor) => {
+      res.json(await boardService.updateSheet(projectId, actor, req.params.boardId, req.params.sheetId, req.body));
+    }));
+  router.delete(`${route}/boards/:boardId/sheets/:sheetId`, authorized, express.json({ limit: '8kb' }),
+    handle(async (req, res, projectId, actor) => {
+      res.json(await boardService.deleteSheet(projectId, actor, req.params.boardId, req.params.sheetId, req.body));
+    }));
   router.get(`${route}/boards/:boardId/versions`, authorized, handle(async (req, res, projectId, actor) => {
     res.json(await boardService.listVersions(projectId, actor, req.params.boardId));
   }));
@@ -308,6 +349,19 @@ export function createDesignWorkspaceRouter(deps: {
   router.delete(`${route}/boards/:boardId/frames/:frameId`, authorized, express.json({ limit: '4kb' }),
     handle(async (req, res, projectId, actor) => {
       res.json(await boardService.deleteFrame(projectId, actor, req.params.boardId, req.params.frameId, req.body));
+    }));
+  router.post(`${route}/boards/:boardId/notes`, authorized, express.json({ limit: '256kb' }),
+    handle(async (req, res, projectId, actor) => {
+      const info = await boardService.upsertNote(projectId, actor, req.params.boardId, req.body);
+      res.status(info.reused ? 200 : 201).json(info);
+    }));
+  router.delete(`${route}/boards/:boardId/notes/:noteId`, authorized, express.json({ limit: '4kb' }),
+    handle(async (req, res, projectId, actor) => {
+      res.json(await boardService.deleteNote(projectId, actor, req.params.boardId, req.params.noteId, req.body));
+    }));
+  router.delete(`${route}/boards/:boardId/edges/:edgeId`, authorized, express.json({ limit: '4kb' }),
+    handle(async (req, res, projectId, actor) => {
+      res.json(await boardService.deleteEdge(projectId, actor, req.params.boardId, req.params.edgeId, req.body));
     }));
   router.post(`${route}/boards/:boardId/frames/:frameId/decide`, authorized, express.json({ limit: '400kb' }),
     handle(async (req, res, projectId, actor) => {
@@ -352,8 +406,9 @@ export function createDesignWorkspaceRouter(deps: {
     const format = validFormats.has(rawFmt as DesignBoardExportFormat) ? (rawFmt as DesignBoardExportFormat) : undefined;
     if (!format) return invalidDesign('画板导出格式仅支持 dc-html、canvas、tokens、zip、png 或 pdf');
     const frameSelector = typeof req.query.frame === 'string' ? req.query.frame : undefined;
+    const sheetId = typeof req.query.sheet === 'string' && req.query.sheet.trim() ? req.query.sheet.trim() : undefined;
     const background = req.query.bg === 'solid' ? 'solid' : 'dots';
-    const exported = await boardService.exportBoard(projectId, actor, req.params.boardId, format, frameSelector, { background });
+    const exported = await boardService.exportBoard(projectId, actor, req.params.boardId, format, frameSelector, { background, sheetId });
     if (req.query.download === 'true') {
       res.attachment(exported.filename);
       res.setHeader('Content-Type', exported.mime);
