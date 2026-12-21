@@ -4004,12 +4004,48 @@ export class DesignBoardService {
             sourceSheets.length === 1
               ? sourceExisting!.title.slice(0, 80)
               : `${sourceExisting!.title} · ${srcSheet.title}`.slice(0, 80);
+          const idRemap = new Map<string, string>();
+          const clonedSrc = structuredClone(srcSheet);
+          const remappedFrames = clonedSrc.frames.map((f, fIdx) => {
+            const cleanCode = f.code.toLowerCase().replace(/[^a-z0-9_-]/g, '-') || String(fIdx + 1);
+            const freshId = `${newId}-${cleanCode}-${fIdx + 1}`;
+            idRemap.set(f.id, freshId);
+            return { ...f, id: freshId };
+          });
+          const remappedNotes = clonedSrc.notes?.length
+            ? clonedSrc.notes.map((n, nIdx) => {
+                const freshNoteId = `${newId}-note-${nIdx + 1}`;
+                idRemap.set(n.id, freshNoteId);
+                return {
+                  ...n,
+                  id: freshNoteId,
+                  ...(n.linkedFrameId
+                    ? { linkedFrameId: idRemap.get(n.linkedFrameId) ?? n.linkedFrameId }
+                    : {}),
+                };
+              })
+            : undefined;
+          const remappedEdges = clonedSrc.edges?.length
+            ? clonedSrc.edges.map((e, eIdx) => ({
+                ...e,
+                id: `${newId}-edge-${eIdx + 1}`,
+                fromNode: idRemap.get(e.fromNode) ?? e.fromNode,
+                toNode: idRemap.get(e.toNode) ?? e.toNode,
+              }))
+            : undefined;
+          const remappedWinner = clonedSrc.winnerFrameId
+            ? (idRemap.get(clonedSrc.winnerFrameId) ?? clonedSrc.winnerFrameId)
+            : undefined;
           accumulatedSheets.push({
-            ...structuredClone(srcSheet),
+            ...clonedSrc,
             id: newId,
             title: composedTitle,
             order: accumulatedSheets.length + 1,
             updatedAt: now,
+            ...(remappedWinner ? { winnerFrameId: remappedWinner } : { winnerFrameId: undefined }),
+            ...(remappedNotes?.length ? { notes: remappedNotes } : { notes: undefined }),
+            ...(remappedEdges?.length ? { edges: remappedEdges } : { edges: undefined }),
+            frames: remappedFrames,
           });
         }
         const nextActive =
@@ -5008,11 +5044,21 @@ export class DesignBoardService {
         commit?.projectId !== matchedStorePid || commit.revision !== revision ||
         commit.request.result.type !== 'board.frame.promote-requirement' || !commit.request.pendingBriefPromotion) return missing();
     const sheets = ensureBoardSheets(board);
-    const targetSheet =
-      sheets.find(s => s.frames.some(row => row.id === commit!.request.result.frameId)) ??
-      sheets[0];
-    const frame = targetSheet?.frames.find(row => row.id === commit!.request.result.frameId);
-    const sheetWinner = targetSheet?.winnerFrameId ?? board.winnerFrameId;
+    const recordedSheetId = commit.request.result.sheetId;
+    const targetSheet = recordedSheetId
+      ? sheets.find(s => s.id === recordedSheetId)
+      : (sheets.find(
+          s =>
+            s.winnerFrameId === commit!.request.result.frameId &&
+            s.frames.some(row => row.id === commit!.request.result.frameId),
+        ) ??
+        sheets.find(s => s.frames.some(row => row.id === commit!.request.result.frameId)) ??
+        sheets[0]);
+    if (!targetSheet) return missing();
+    const frame = targetSheet.frames.find(row => row.id === commit!.request.result.frameId);
+    const sheetWinner = recordedSheetId
+      ? targetSheet.winnerFrameId
+      : (targetSheet.winnerFrameId ?? board.winnerFrameId);
     if (!frame || frame.id !== sheetWinner) return missing();
     return {
       boardId,
@@ -5020,7 +5066,7 @@ export class DesignBoardService {
       boardRevision: board.revision,
       designKey: commit.request.result.designKey,
       frame: { ...structuredClone(frame), html: resolveBoardFrameSrcDoc(frame) },
-      notes: (targetSheet?.notes ?? board.notes)?.filter(row => row.linkedFrameId === frame.id) ?? [],
+      notes: (targetSheet.notes ?? board.notes)?.filter(row => row.linkedFrameId === frame.id) ?? [],
     };
   }
 
