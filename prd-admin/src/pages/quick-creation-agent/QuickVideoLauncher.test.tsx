@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { createQuickCreationRun, getQuickCreationNarration, sampleQuickCreationNarration } from '@/services/real/quickCreation';
+import { NarrationSettings } from './NarrationSettings';
 import { quickVideoJobLabel, QuickVideoLauncher } from './QuickVideoLauncher';
 
 it('网页托管和知识库的已暂停任务不显示预计完成时间', () => {
@@ -168,6 +169,34 @@ it('网页是从涌现做出来的，去带着交代的那一页；别的网页�
     expect(body).not.toHaveProperty('emergenceWorkId');
     await act(async () => root.render(<QuickVideoLauncher key="made" source={{ kind: 'site', id: 'made' }} onClose={vi.fn()} onStarted={vi.fn()} onEmergence={open} />));
     expect(open).toHaveBeenCalledWith(expect.stringContaining('emergenceWork=film'));
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('新版小何默认自动把握语气，试听当前稿件并在改稿后隐藏旧音频', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const value = { profileId: 'three', profileRevision: 1, voiceId: 'voice', speed: 1 };
+  const options = { ...value, defaultVoiceId: 'voice', minSpeed: 0.5, maxSpeed: 2, autoTone: true, previewTextLimit: 3,
+    voices: [{ id: 'voice', name: '小何3.0', styles: [{ id: 'guide', name: '清晰带练' }] }] };
+  const render = (text: string) => act(async () => root.render(
+    <NarrationSettings options={options} value={value} onChange={vi.fn()} previewText={text} />));
+  try {
+    await render(' 你好𠮷！');
+    expect(host.querySelector('details')?.open).toBe(false);
+    expect(host.querySelector('summary')?.textContent).toContain('自动把握语气');
+    expect(host.textContent).toContain('试听前 3 字');
+    await act(async () => host.querySelector('button')!.click());
+    expect(sampleQuickCreationNarration).toHaveBeenLastCalledWith({ ...value, previewText: '你好𠮷' });
+    expect(host.querySelector('a')?.download).toBe('小何3.0-试听.mp3');
+    await render('别的稿子');
+    expect(host.querySelector('audio')).toBeNull();
+    expect(host.querySelector('a')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();

@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using PrdAgent.Api.Services;
 using PrdAgent.Api.Services.Speech;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
@@ -82,6 +83,55 @@ public sealed class XiaoheSpeechTests
         Assert.Equal(expected, body["text"]!.GetValue<string>());
         Assert.Equal(input, request["input"]!.GetValue<string>());
         if (cue == "confident") Assert.Equal("zh", body["language_code"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData(DoubaoSpeech.Resource2, "先扫码，再点确认。第二步要点哪里？", "步骤", "问句")]
+    [InlineData(DoubaoSpeech.Resource3, "嘘，悄悄闭上眼睛。猜猜谁来啦？生日快乐！", "低语", "惊喜")]
+    [InlineData(DoubaoSpeech.Resource3, "我只剩一格电了，谁来接手呀？", "问句", "撒娇")]
+    public void AutomaticDirectionsReachProviderWithoutChangingText(string resource, string text, string hint1, string hint2)
+    {
+        var profile = SpeechVoiceCatalog.StarterForResource("pool", resource);
+        var run = new SpeechRun { ProfileSnapshot = profile, VoiceId = profile.DefaultVoiceId, Text = "另一段。", Speed = 1, Format = "mp3" };
+        var request = SpeechCapabilityPolicy.BuildRequestBody(run, text, continuation: true);
+        Assert.Null(request["emotion"]);
+        var body = Transformer.TransformRequest(request, Config(resource));
+        var v3 = resource == DoubaoSpeech.Resource3;
+        var spoken = v3 ? body["text"] : body["req_params"]!["text"];
+        var instructions = v3 ? body["voice_settings"]!["instructions"]
+            : JsonNode.Parse(body["req_params"]!["additions"]!.GetValue<string>())!["context_texts"];
+        Assert.Equal(text, spoken!.GetValue<string>());
+        var direction = instructions![0]!.GetValue<string>();
+        Assert.Contains(hint1, direction);
+        Assert.Contains(hint2, direction);
+        Assert.DoesNotContain(text, direction);
+        Assert.DoesNotContain(hint1, SpeechCapabilityPolicy.BuildRequestBody(run)["instructions"]!.GetValue<string>());
+        run.Instructions = "平静";
+        Assert.Equal("平静", SpeechCapabilityPolicy.BuildRequestBody(run, text)["instructions"]!.GetValue<string>());
+        run.Instructions = null;
+        profile.SupportsInstructions = false;
+        Assert.Null(SpeechCapabilityPolicy.BuildRequestBody(run, text)["instructions"]);
+    }
+
+    [Fact]
+    public void ManualOneShotAndLegacyStayIndependentOfAutoDirection()
+    {
+        Assert.Null(Request(DoubaoSpeech.Resource3, "chuckles")["instructions"]);
+        Assert.Null(Request(DoubaoSpeech.Resource3, "chuckles", true)["instructions"]);
+        Assert.Null(SpeechCapabilityPolicy.BuildRequestBody(new SpeechRun
+        {
+            ProfileSnapshot = SpeechVoiceCatalog.DoubaoStarter("legacy"), VoiceId = "legacy", Text = "猜猜？",
+        })["instructions"]);
+    }
+
+    [Fact]
+    public void PreviewIsBoundedByCodePointsAndFallsBackOnlyOnBlankText()
+    {
+        Assert.Equal(QuickCreationNarrationService.PreviewScript(null), QuickCreationNarrationService.PreviewScript("  "));
+        var full = new string('字', 99) + "𠮷";
+        Assert.Equal(full, QuickCreationNarrationService.PreviewScript(" " + full + "  "));
+        Assert.Equal("PREVIEW_TOO_LONG", Assert.Throws<SpeechException>(
+            () => QuickCreationNarrationService.PreviewScript(full + "。")).Code);
     }
 
     [Fact]

@@ -339,6 +339,8 @@ export interface QcNarrationChoice {
 }
 
 export interface QcNarrationProfile {
+  autoTone?: boolean;
+  previewTextLimit?: number;
   quota?: import('../../services/contracts/mcpSpeech').SpeechQuotaStatus;
   profileId: string;
   profileRevision: number;

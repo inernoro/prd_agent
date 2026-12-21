@@ -65,7 +65,7 @@ export function getQuickCreationNarration(signal?: AbortSignal) {
   return apiRequest<{ options: QcNarrationOptions | null }>(`${base}/narration`, { signal });
 }
 
-export function sampleQuickCreationNarration(choice: QcNarrationChoice) {
+export function sampleQuickCreationNarration(choice: QcNarrationChoice & { previewText?: string }) {
   return apiRequest<{ mime: string; audio: string }>(`${base}/narration/preview`, { method: 'POST', body: choice, timeoutMs: 65000 });
 }
 

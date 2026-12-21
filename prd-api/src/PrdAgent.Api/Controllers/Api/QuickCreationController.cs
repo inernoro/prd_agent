@@ -853,14 +853,14 @@ public sealed partial class DesignArtifactsController
     }
 
     [HttpPost("/api/quick-creation/narration/preview")]
-    public async Task<IActionResult> PreviewQuickCreationNarration([FromBody] QuickCreationVoiceRequest request,
+    public async Task<IActionResult> PreviewQuickCreationNarration([FromBody] QuickCreationVoicePreviewRequest request,
         [FromServices] QuickCreationNarrationService narration, CancellationToken ct)
     {
         if (!QuickCreationEnabled() || !BrowserFilmEnabled()) return NotFound();
         try
         {
             var choice = await narration.ResolveAsync(request, required: true);
-            var sample = await narration.PreviewAsync(this.GetRequiredUserId(), choice!, ct);
+            var sample = await narration.PreviewAsync(this.GetRequiredUserId(), choice!, ct, request.PreviewText);
             Response.Headers.CacheControl = "private, no-store";
             return Ok(ApiResponse<object>.Ok(new { mime = sample.Mime, audio = Convert.ToBase64String(sample.Audio) }));
         }

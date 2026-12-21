@@ -90,6 +90,9 @@ public static class SpeechCapabilityPolicy
         if (run.Format == "pcm" && run.ProfileSnapshot.Protocol == "doubao-tts")
             result["sample_rate"] = PcmSampleRate;
         if (run.Instructions != null) result["instructions"] = run.Instructions;
+        else if (run.Emotion == null && run.ProfileSnapshot is { Protocol: "doubao-tts", SupportsInstructions: true }
+            && DoubaoSpeech.SupportsDirections(run.VoiceId))
+            result["instructions"] = DoubaoSpeech.DirectionFor(segment ?? run.Text);
         if (run.Emotion != null && !(continuation && run.VoiceId == DoubaoSpeech.Xiaohe3 && DoubaoSpeech.FindCue(run.Emotion)?.Once == true))
             result["emotion"] = run.Emotion;
         return result;

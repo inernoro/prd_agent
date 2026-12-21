@@ -12,6 +12,7 @@ namespace PrdAgent.Api.Services;
 public sealed class QuickCreationNarrationService(
     SpeechGenerationService speech, IAssetStorage storage, IDataProtectionProvider protection, QuickCreationPlaybackBuffer? buffer = null)
 {
+    private const int MaxPreviewChars = 100;
     private const int SampleRate = SpeechCapabilityPolicy.PcmSampleRate;
     private const int BytesPerSecond = SampleRate * 2;
     private static readonly JsonSerializerOptions Json = QuickCreationBrowserPlayback.CompactJsonOptions;
@@ -25,6 +26,8 @@ public sealed class QuickCreationNarrationService(
         {
             profileId = entry.Profile.Id, profileRevision = entry.Profile.Revision, profileName = entry.Profile.Name,
             quota = quotas[entry.Profile.Id],
+            autoTone = entry.Profile.SupportsInstructions && DoubaoSpeech.SupportsDirections(entry.PreferredVoiceId),
+            previewTextLimit = DoubaoSpeech.SupportsDirections(entry.PreferredVoiceId) ? Math.Min(entry.Profile.MaxTextChars, MaxPreviewChars) : 0,
             DefaultVoiceId = entry.PreferredVoiceId,
             entry.Profile.MinSpeed, entry.Profile.MaxSpeed,
             voices = entry.Voices.Select(voice => new { voice.Id, voice.Name, voice.Recommended, voice.Description, voice.Tags, voice.Styles }).ToArray(),
@@ -32,7 +35,7 @@ public sealed class QuickCreationNarrationService(
         if (profiles.FirstOrDefault() is not { } selected) return null;
         return new
         {
-            selected.profileId, selected.profileRevision, selected.profileName, selected.DefaultVoiceId, selected.quota,
+            selected.profileId, selected.profileRevision, selected.profileName, selected.DefaultVoiceId, selected.quota, selected.autoTone, selected.previewTextLimit,
             selected.MinSpeed, selected.MaxSpeed, selected.voices, profiles,
         };
     }
@@ -52,9 +55,20 @@ public sealed class QuickCreationNarrationService(
         return new(profile.Id, profile.Revision, voice.Id, voice.Name, options.Speed!.Value) { StyleId = request?.StyleId };
     }
 
-    internal async Task<(byte[] Audio, string Mime)> PreviewAsync(string owner, QuickCreationNarrationChoice choice, CancellationToken ct)
+    internal static string PreviewScript(string? text)
     {
-        var sample = await speech.SynthesizeNarrationAsync(owner, Guid.NewGuid().ToString("N"), choice, [SampleText], ct, previewOnly: true);
+        if (string.IsNullOrWhiteSpace(text)) return SampleText;
+        var script = text.Trim();
+        if (SpeechCapabilityPolicy.CountCharacters(script) > MaxPreviewChars)
+            throw new SpeechException("PREVIEW_TOO_LONG", $"单次试听最多 {MaxPreviewChars} 字，请缩短试听文案。");
+        return script;
+    }
+
+    internal async Task<(byte[] Audio, string Mime)> PreviewAsync(string owner, QuickCreationNarrationChoice choice, CancellationToken ct,
+        string? previewText = null)
+    {
+        var text = DoubaoSpeech.SupportsDirections(choice.VoiceId) ? PreviewScript(previewText) : SampleText;
+        var sample = await speech.SynthesizeNarrationAsync(owner, Guid.NewGuid().ToString("N"), choice, [text], ct, previewOnly: true);
         return sample.Format == "pcm"
             ? (SpeechAudioMedia.WrapPcm16(sample.Clips[0][0], SampleRate, channels: 1), "audio/wav")
             : (sample.Clips[0][0], "audio/mpeg");
@@ -250,4 +264,9 @@ public sealed class QuickCreationNarrationService(
     private sealed record NarrationOverlay(List<SceneTiming> Timings, byte[] Aac, byte[] Opus);
 }
 
-public sealed record QuickCreationVoiceRequest(string? ProfileId = null, long? ProfileRevision = null, string? VoiceId = null, double? Speed = null, string? StyleId = null);
+public sealed record QuickCreationVoicePreviewRequest : QuickCreationVoiceRequest
+{
+    public string? PreviewText { get; init; }
+}
+
+public record QuickCreationVoiceRequest(string? ProfileId = null, long? ProfileRevision = null, string? VoiceId = null, double? Speed = null, string? StyleId = null);

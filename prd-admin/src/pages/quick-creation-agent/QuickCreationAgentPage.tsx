@@ -706,7 +706,8 @@ export function QuickCreationAgentPage() {
                 {!savingAspect && <p className="m-0 text-[11.5px] text-token-muted">之后新建默认{defaultAspect === 'portrait' ? '竖屏' : '横屏'}</p>}
               </div>}
               {browserFilm && narrationOptions && narrationChoice && <div className="mt-4">
-                <NarrationSettings options={narrationOptions} value={narrationChoice} onChange={setNarrationChoice} disabled={submitting} />
+                <NarrationSettings options={narrationOptions} value={narrationChoice} onChange={setNarrationChoice} disabled={submitting}
+                  previewText={brief?.script.map(step => step.narration).join('\n').trim() || ask} />
               </div>}
               {browserFilm && narrationOptions === null && <XiaoheSamples />}
               {browserFilm && <div className="mt-2"><TrialToggle on={trialChoice ?? estimate?.trialDefault ?? false} estimate={estimate} onChange={setTrialChoice} /></div>}

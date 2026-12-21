@@ -29,6 +29,26 @@ public static class DoubaoSpeech
     }
 
     public static bool SupportsDirections(string id) => id is Xiaohe2 or Xiaohe3;
+    // 由语音模型理解原文的转折与停顿。只提供表演方向，避免用一个情绪标签覆盖整段对白。
+    internal static string DirectionFor(string text)
+    {
+        var directions = new List<string> { "像在和一个人说话，随句意和标点自然变化，停顿连贯。" };
+        bool Has(params string[] cues) => cues.Any(cue => text.Contains(cue, StringComparison.Ordinal));
+        var question = Has("？", "?");
+        var steps = Has("步骤", "第一步", "接下来", "首先", "然后", "点击", "按下", "重试", "依次", "操作", "教程", "扫描", "打开")
+            || Has("先") && Has("再", "然后") || Has("第一次") && Has("第二次");
+        var surprise = Has("惊喜", "生日快乐", "原来", "竟然", "居然", "没想到", "猜猜", "揭晓");
+        if (steps) directions.Add("像在身边耐心演示，动作和数字读清，步骤之间稍停。");
+        if (question) directions.Add("问句带出真实疑问，问完留半拍，接着自然落回陈述。");
+        if (Has("悄悄", "嘘", "保密", "小声", "别出声", "秘密"))
+            directions.Add("说秘密的部分像贴近耳边的低语，接着恢复平常音量。");
+        if (surprise && !steps)
+            directions.Add("铺垫时收着说，揭晓时才带出恍然大悟的惊喜和笑意。");
+        if (!steps && Has("好不好嘛", "拜托啦", "人家", "好嘛", "求你啦", "呀？", "嘛～"))
+            directions.Add("请求或反问的尾音稍软，带点撒娇，别拖长。");
+        return string.Concat(directions);
+    }
+
     public static bool Matches(string voice, string? resource) => voice switch
     {
         Xiaohe2 => resource == Resource2,
