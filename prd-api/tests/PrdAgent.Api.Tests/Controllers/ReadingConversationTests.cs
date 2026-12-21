@@ -25,6 +25,60 @@ public sealed class ReadingConversationTests
         Assert.Empty(plain.Questions());
     }
 
+    [Theory]
+    [InlineData("马上", true)]
+    [InlineData("立即", true)]
+    [InlineData("立刻", true)]
+    [InlineData("部分而非", false)]
+    [InlineData("不再", false)]
+    [InlineData("在七天后", false)]
+    [InlineData("马上部分而非", false)]
+    public void FollowUpsKeepSpecificEvidenceWhenTheAnswerAddsImmediacy(string qualifier, bool same)
+    {
+        const string candidate = "如果资金可以全部追回，但报表重建演练未通过，还能认定数据可重建吗？";
+        const string source = "当资金可以全部追回时，重新评估。三项全对才能记为重建成功。";
+        var stream = new ReadingAnswerStream(true);
+        stream.Push($"如果资金可以{qualifier}全部追回，应重新评估数据是否可重建。");
+        stream.Push("""<<<FOLLOW_UPS>>>[{"q":"如果资金可以全部追回，但报表重建演练未通过，还能认定数据可重建吗？","anchor":"资金可以全部追回","quote":"三项全对才能记为重建成功"}]""");
+        Assert.Equal(same ? new[] { candidate } : [], stream.Questions(source));
+        // 近似匹配必须额外从本轮原文找到完整条件，且始终需要单独的原文依据。
+        Assert.Empty(stream.Questions("三项全对才能记为重建成功。"));
+        Assert.Empty(stream.Questions("当资金可以全部追回时，重新评估。"));
+    }
+
+    [Fact]
+    public void EvidenceMayEndWithAFullStopAtARealClauseBoundaryOnly()
+    {
+        var stream = new ReadingAnswerStream(true);
+        stream.Push("""
+            请对照重建演练和额度。
+            <<<FOLLOW_UPS>>>[
+              {"q":"重建演练中只有两项相符，能算成功吗？","anchor":"重建演练","quote":"复核总行数、期末余额和最后一笔流水号。三项全对才能记为重建成功。"},
+              {"q":"重建演练通过后呢？","anchor":"重建演练","quote":"两项全对才能记为重建成功。"},
+              {"q":"谁复核重建演练？","anchor":"重建演练","quote":"重建成。"},
+              {"q":"额度限制是多少？","anchor":"额度","quote":"单笔额度为10。"},
+              {"q":"重建演练多久一次？","anchor":"重建演练","quote":"三项全对才能。"}
+            ]
+            """);
+        const string source = "复核总行数、期末余额和最后一笔流水号。三项全对才能记为重建成功，演练记录由专人保管。单笔额度为100。";
+        Assert.Equal(new[] { "重建演练中只有两项相符，能算成功吗？" }, stream.Questions(source));
+        Assert.Empty(stream.Questions("重建成，单笔额度为100。"));
+    }
+
+    [Fact]
+    public void ImmediacyDoesNotAllowLooseFragmentsOrAlterTheSuggestedCondition()
+    {
+        var stream = new ReadingAnswerStream(true);
+        stream.Push("""
+            可以马上追回。资金可以马上全部追回。
+            <<<FOLLOW_UPS>>>[
+              {"q":"可以追回吗？","anchor":"可以追回","quote":"三项全对才能记为重建成功"},
+              {"q":"如果资金只能部分追回呢？","anchor":"资金可以全部追回","quote":"三项全对才能记为重建成功"}
+            ]
+            """);
+        Assert.Empty(stream.Questions("可以追回。资金可以全部追回。三项全对才能记为重建成功。"));
+    }
+
     [Fact]
     public void FollowUpsRequireTheCurrentAnswerAndCurrentSourceAtEverySplit()
     {

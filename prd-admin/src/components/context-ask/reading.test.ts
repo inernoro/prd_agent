@@ -68,6 +68,19 @@ describe('连续追问', () => {
       '恢复后有哪些班次？', '列车在哪里换乘？',
     ]);
   });
+  it('上一轮问复评条件，这轮仍可把演练未通过作为新的判断条件', () => {
+    const before = { ...first, content: '如果红包资金可以全部追回，应该如何重新判断优先级？' };
+    const prior = { ...answer, content: '应看数据能否重建，并附最近一次重建演练结果。', followUps: [
+      '重建演练需要满足哪些条件才能算成功？',
+    ] };
+    const question = { ...first, id: '3', content: '如果发出去的钱可以马上全部追回，还能照原来的顺序处理吗？' };
+    const next = { ...answer, id: '4', content: '如果资金可以马上全部追回，需要重新评估数据是否可重建，并附最近一次重建演练结果。', followUps: [
+      '如果资金可以全部追回，但报表重建演练未通过，还能认定数据可重建吗？',
+      '最近一次重建演练结果交给谁保管？',
+      '重建演练需要满足哪些条件才能算成功？',
+    ] };
+    expect(contextualQuestions(next, [before, prior, question, next])).toEqual([next.followUps[0]]);
+  });
   it('上一轮已展示但没点击的追问不改写重推，没展示过的仍可用', () => {
     const firstAnswer = { ...answer, content: '上午只开放半天，下午仍可到市集。', followUps: [
       '下午几点收摊？', '市集有几家店？', '需要预约吗？', '上午几点开门？', '市集能带宠物吗？',
