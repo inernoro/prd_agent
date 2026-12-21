@@ -1561,7 +1561,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   query: LibraryQuery; onChange: (fields: Record<string, string>, replace?: boolean) => void;
   mode: 'cards' | 'list'; viewer: DesignViewerState;
   viewedBoards?: Readonly<Record<string, ViewedBoardRecord>>;
-  onMarkAllChangesRead?: () => void;
+  onMarkAllChangesRead?: (scope: { designIds: string[]; boardIds: string[] }) => void;
   frameworkList: boolean;
   onFramework: (id: string, tab?: (typeof frameworkTabs)[number]) => void;
   onReview: (entry: DesignEntry, comment: DesignComment, version: DesignVersion) => void; onLarge: CardProps['onLarge'];
@@ -2016,9 +2016,13 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const statusChangesTotal =
     focusBaseDesigns.filter(d => designMatchesFocus(d, 'changes')).length +
     focusBaseBoards.filter(b => boardMatchesFocus(b, 'changes')).length;
-  const unreadChangesCount =
-    focusBaseDesigns.filter(d => designDynamicOf(d).isUnread).length +
-    focusBaseBoards.filter(b => boardDynamicOf(b).isUnread).length;
+  const unreadScopeDesignIds = focusBaseDesigns
+    .filter(d => designDynamicOf(d).isUnread)
+    .map(d => d.id);
+  const unreadScopeBoardIds = focusBaseBoards
+    .filter(b => boardDynamicOf(b).isUnread)
+    .map(b => b.id);
+  const unreadChangesCount = unreadScopeDesignIds.length + unreadScopeBoardIds.length;
   const todayTotalCount =
     focusBaseDesigns.filter(d => designMatchesFocus(d, 'today')).length +
     focusBaseBoards.filter(b => boardMatchesFocus(b, 'today')).length;
@@ -3093,8 +3097,13 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                     type="button"
                     className="ep-text-button"
                     data-testid="mark-all-changes-read-btn"
-                    onClick={onMarkAllChangesRead}
-                    title="将当前列表中的未读版本发布与今日草稿更新标记为已查看（待评审、验收未通过等仍需处理的事项会保留）"
+                    onClick={() =>
+                      onMarkAllChangesRead({
+                        designIds: unreadScopeDesignIds,
+                        boardIds: unreadScopeBoardIds,
+                      })
+                    }
+                    title="将当前筛选列表中的未读版本发布与今日草稿更新标记为已查看（待评审、验收未通过等仍需处理的事项会保留）"
                   >
                     <Check size={13} />
                     未读动态标为已读 ({unreadChangesCount})

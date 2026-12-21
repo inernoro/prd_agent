@@ -4337,10 +4337,62 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       const focusMineTitles = Array.from(focusMineHtml.matchAll(/class="dw-card-title"[^>]*>([^<]+)</g), m => m[1]);
       expect(focusMineTitles).toEqual(['MAP 快速创作交互定稿']);
 
-      // 2) focus='changes' surfaces items with version/review/discussion transitions
+      // 2) focus='changes' surfaces items with 1:1 visible dynamic pills on every card, hides static already-read items, and scopes batch-mark-read strictly to current filter
       const focusChangesHtml = renderLibraryView({ focus: 'changes' }, categorizedWs);
       expect(focusChangesHtml).toContain('MAP 快速创作交互定稿');
       expect(focusChangesHtml).toContain('早期创建但刚刚有评审活动的稿件');
+      expect(focusChangesHtml).toContain('data-has-dynamic="true"');
+      expect(focusChangesHtml).not.toContain('aria-label="所属系统"');
+
+      const scopedMarkHtml = renderToStaticMarkup(
+        createElement(
+          MemoryRouter,
+          null,
+          createElement(DesignLibrary, {
+            workspace: categorizedWs,
+            boards: [
+              {
+                ...boardSecondNewest,
+                id: 'BRD-CDS-TODAY',
+                scope: { systemId: 'cds', moduleId: 'design' },
+                updatedAt: new Date().toISOString(),
+              },
+            ],
+            kindFilter: 'all',
+            query: {
+              search: '',
+              group: '',
+              status: '',
+              tag: '',
+              framework: '',
+              system: 'map',
+              module: '',
+              view: '',
+              team: '',
+              focus: 'changes',
+            },
+            onChange: () => {},
+            mode: 'cards',
+            viewer: {
+              firstVisitAt: '2026-12-01T00:00:00.000Z',
+              designs: {
+                'DSN-MAP-HOSTING-02': { version: 1 },
+              },
+              briefs: {},
+            },
+            viewedBoards: {},
+            onMarkAllChangesRead: () => {},
+            frameworkList: false,
+            onFramework: () => {},
+            onReview: () => {},
+            onLarge: () => {},
+          }),
+        ),
+      );
+      // Only DSN-MAP-CREATE-01 is unread inside system='map' (BRD-CDS-TODAY belongs to 'cds' and DSN-MAP-HOSTING-02 is already read)
+      expect(scopedMarkHtml).toContain('data-testid="mark-all-changes-read-btn"');
+      expect(scopedMarkHtml).toContain('未读动态标为已读 (1)');
+      expect(scopedMarkHtml).not.toContain('BRD-CDS-TODAY');
 
       // 3) System categorization resolves unscoped MAP designs into MAP (and derived/matched MAP modules) + auto-supplements LLMGW
       const mapSystemHtml = renderLibraryView({ system: 'map' }, categorizedWs);

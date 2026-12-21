@@ -1252,72 +1252,101 @@ export function DesignWorkspacePage() {
       return { key: boardReadStorageKey, map: nextMap };
     });
   }, [boardReadStorageKey, draftId, activeBoard, activeBoardReady]);
-  const markAllChangesRead = useCallback(() => {
-    if (boardReadStorageKey) {
-      setViewedBoardsState(prev => {
-        const base = prev.key === boardReadStorageKey ? prev.map : {};
-        const nextMap = { ...base };
-        for (const b of boards) {
-          nextMap[b.id] = {
-            ...(b.revision !== undefined ? { revision: b.revision } : {}),
-            updatedAt: b.updatedAt,
-          };
-        }
-        if (typeof window !== 'undefined') {
-          try {
-            window.localStorage.setItem(boardReadStorageKey, JSON.stringify(nextMap));
-          } catch {
-            /* ignore quota errors */
+  const markAllChangesRead = useCallback((scope?: { designIds: readonly string[]; boardIds: readonly string[] }) => {
+    const allowedBoards = scope ? new Set(scope.boardIds) : null;
+    if (boardReadStorageKey && (!allowedBoards || allowedBoards.size > 0)) {
+      const targetBoards = allowedBoards ? boards.filter(b => allowedBoards.has(b.id)) : boards;
+      if (targetBoards.length > 0) {
+        setViewedBoardsState(prev => {
+          const base = prev.key === boardReadStorageKey ? prev.map : {};
+          const nextMap = { ...base };
+          for (const b of targetBoards) {
+            nextMap[b.id] = {
+              ...(b.revision !== undefined ? { revision: b.revision } : {}),
+              updatedAt: b.updatedAt,
+            };
           }
-        }
-        return { key: boardReadStorageKey, map: nextMap };
-      });
+          if (typeof window !== 'undefined') {
+            try {
+              window.localStorage.setItem(boardReadStorageKey, JSON.stringify(nextMap));
+            } catch {
+              /* ignore quota errors */
+            }
+          }
+          return { key: boardReadStorageKey, map: nextMap };
+        });
+      }
     }
     if (!readKey || !workspace) return;
+    const allowedDesigns = scope ? new Set(scope.designIds) : null;
+    if (allowedDesigns && allowedDesigns.size === 0) return;
+    const baseViewer = read?.key === readKey && read ? read.viewer : workspace.viewer ?? emptyDesignViewer;
     const unreadEntries: Array<{ id: string; version: number; feedbackAt?: string; recordAt?: string }> = [];
-    setRead(current => {
-      const base = current?.key === readKey ? current.viewer : workspace.viewer ?? emptyDesignViewer;
-      const nextDesigns = { ...base.designs };
-      for (const item of workspace.designs) {
-        if (item.readOnlyDemo) continue;
-        const latestVer = latestDesign(item).version;
-        const fbAt = latestDesignFeedbackAt(item) || item.librarySummary?.latestFeedbackAt || undefined;
-        const recAt = latestDesignRecordAt(item) || undefined;
-        const old = nextDesigns[item.id];
-        if (
-          !old ||
-          old.version < latestVer ||
-          (fbAt && fbAt > (old.feedbackAt ?? '')) ||
-          (recAt && recAt > (old.recordAt ?? ''))
-        ) {
-          unreadEntries.push({ id: item.id, version: latestVer, feedbackAt: fbAt, recordAt: recAt });
-          nextDesigns[item.id] = {
-            version: Math.max(old?.version ?? 0, latestVer),
-            ...(fbAt ? { feedbackAt: fbAt } : old?.feedbackAt ? { feedbackAt: old.feedbackAt } : {}),
-            ...(recAt ? { recordAt: recAt } : old?.recordAt ? { recordAt: old.recordAt } : {}),
-          };
-        }
-      }
-      return {
-        key: readKey,
-        viewer: { ...base, lastVisitAt: new Date().toISOString(), designs: nextDesigns },
-      };
-    });
-    if (serverReading && project) {
-      for (const u of unreadEntries.slice(0, 24)) {
-        void apiRequest<{ projectId: string; viewer: DesignViewerState }>(designPath(project) + '/viewed', {
-          method: 'POST',
-          body: {
-            kind: 'design',
-            designId: u.id,
-            version: u.version,
-            ...(u.feedbackAt ? { feedbackAt: u.feedbackAt } : {}),
-            ...(u.recordAt ? { recordAt: u.recordAt } : {}),
-          },
-        }).catch(() => {});
+    const optimisticDesigns = { ...baseViewer.designs };
+    for (const item of workspace.designs) {
+      if (item.readOnlyDemo) continue;
+      if (allowedDesigns && !allowedDesigns.has(item.id)) continue;
+      const latestVer = latestDesign(item).version;
+      const fbAt = latestDesignFeedbackAt(item) || item.librarySummary?.latestFeedbackAt || undefined;
+      const recAt = latestDesignRecordAt(item) || undefined;
+      const old = optimisticDesigns[item.id];
+      if (
+        !old ||
+        old.version < latestVer ||
+        (fbAt && fbAt > (old.feedbackAt ?? '')) ||
+        (recAt && recAt > (old.recordAt ?? ''))
+      ) {
+        unreadEntries.push({ id: item.id, version: latestVer, feedbackAt: fbAt, recordAt: recAt });
+        optimisticDesigns[item.id] = {
+          version: Math.max(old?.version ?? 0, latestVer),
+          ...(fbAt ? { feedbackAt: fbAt } : old?.feedbackAt ? { feedbackAt: old.feedbackAt } : {}),
+          ...(recAt ? { recordAt: recAt } : old?.recordAt ? { recordAt: old.recordAt } : {}),
+        };
       }
     }
-  }, [boardReadStorageKey, boards, project, readKey, serverReading, workspace]);
+    if (unreadEntries.length === 0) return;
+    setRead({
+      key: readKey,
+      viewer: { ...baseViewer, lastVisitAt: new Date().toISOString(), designs: optimisticDesigns },
+    });
+    if (serverReading && project) {
+      void (async () => {
+        for (const u of unreadEntries) {
+          try {
+            const res = await apiRequest<{ projectId: string; viewer: DesignViewerState }>(
+              designPath(project) + '/viewed',
+              {
+                method: 'POST',
+                body: {
+                  kind: 'design',
+                  designId: u.id,
+                  version: u.version,
+                  ...(u.feedbackAt ? { feedbackAt: u.feedbackAt } : {}),
+                  ...(u.recordAt ? { recordAt: u.recordAt } : {}),
+                },
+              },
+            );
+            if (res.projectId === project) {
+              setRead(cur => {
+                if (cur && cur.key === readKey) {
+                  return {
+                    key: readKey,
+                    viewer: {
+                      ...res.viewer,
+                      designs: { ...cur.viewer.designs, ...res.viewer.designs },
+                    },
+                  };
+                }
+                return { key: readKey, viewer: res.viewer };
+              });
+            }
+          } catch {
+            /* ignore transient network error */
+          }
+        }
+      })();
+    }
+  }, [boardReadStorageKey, boards, project, read, readKey, serverReading, workspace]);
   const viewedVersion = draftVisible ? version?.version : undefined;
   const viewedDesign = draftVisible ? entry?.id : undefined;
   const viewedFeedback = recordDelivery && draftVisible && entry
