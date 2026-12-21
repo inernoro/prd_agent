@@ -909,7 +909,7 @@ function DesignCard({
               : status === 'failed' && failed !== undefined
                 ? `V${failed} 未通过`
                 : status === 'draft' && entry.frozen !== undefined
-                  ? `${statusNames[status]} · 基线 V${entry.frozen}`
+                  ? `${statusNames[status]} · V${entry.frozen}`
                   : statusNames[status]}
           </span>
           {folderName && folderName !== '未分组' && (
