@@ -3617,7 +3617,7 @@ export class DesignBoardService {
           frames = srcSheet.frames.map((f, fIdx) => {
             const cloned = structuredClone(f);
             const cleanCode = cloned.code.toLowerCase().replace(/[^a-z0-9_-]/g, '-') || String(fIdx + 1);
-            const freshId = `${newSheetId}-${cleanCode}-${fIdx + 1}`;
+            const freshId = `${newSheetId}-frame-${fIdx + 1}-${cleanCode}`;
             idRemap.set(cloned.id, freshId);
             cloned.id = freshId;
             return cloned;
@@ -3674,7 +3674,7 @@ export class DesignBoardService {
                   { width: incoming.width, height: incoming.height },
                   Boolean(notes?.length || cleanExtra.notes?.length),
                 );
-                const mintedId = `${newSheetId}-${incoming.code.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}-${frames.length + 1}`;
+                const mintedId = `${newSheetId}-frame-${frames.length + 1}-${incoming.code.toLowerCase().replace(/[^a-z0-9_-]/g, '-') || 'item'}`;
                 extraIdRemap.set(incoming.id, mintedId);
                 frames.push({
                   ...incoming,
@@ -4008,7 +4008,7 @@ export class DesignBoardService {
           const clonedSrc = structuredClone(srcSheet);
           const remappedFrames = clonedSrc.frames.map((f, fIdx) => {
             const cleanCode = f.code.toLowerCase().replace(/[^a-z0-9_-]/g, '-') || String(fIdx + 1);
-            const freshId = `${newId}-${cleanCode}-${fIdx + 1}`;
+            const freshId = `${newId}-frame-${fIdx + 1}-${cleanCode}`;
             idRemap.set(f.id, freshId);
             return { ...f, id: freshId };
           });
@@ -4961,21 +4961,22 @@ export class DesignBoardService {
         requireBoardMutation(current, actor, knownDesigns);
         checkBoardRevision(current, body, false);
 
-        const restoredFrames = structuredClone(targetSnap.frames).map(f => {
-          const { htmlOmitted: _ho, htmlBytes: _hb, previewMeta: _pm, ...clean } = f;
-          return clean;
-        });
-        const nextBoard: DesignBoardEntry = syncBoardSheetsFromActiveRoot({
-          ...current,
-          updatedAt: now,
-          revision: (current.revision ?? 1) + 1,
-          defaultLayout: targetSnap.defaultLayout,
-          deviceHint: summarizeBoardDeviceHint(restoredFrames),
-          ...(targetSnap.winnerFrameId ? { winnerFrameId: targetSnap.winnerFrameId } : { winnerFrameId: undefined }),
-          ...(targetSnap.notes?.length ? { notes: structuredClone(targetSnap.notes) } : { notes: undefined }),
-          ...(targetSnap.edges?.length ? { edges: structuredClone(targetSnap.edges) } : { edges: undefined }),
-          frames: restoredFrames,
-        });
+        const restoredSheets = ensureBoardSheets(targetSnap).map(s => ({
+          ...structuredClone(s),
+          frames: s.frames.map(f => {
+            const { htmlOmitted: _ho, htmlBytes: _hb, previewMeta: _pm, ...clean } = f;
+            return clean;
+          }),
+        }));
+        const nextBoard: DesignBoardEntry = materializeBoardWithSheets(
+          {
+            ...current,
+            updatedAt: now,
+            revision: (current.revision ?? 1) + 1,
+          },
+          restoredSheets,
+          targetSnap.activeSheetId,
+        );
         const autoTag = appendBoardVersionSnapshotTag(
           nextBoard,
           state.revision + 1,
@@ -4989,7 +4990,7 @@ export class DesignBoardService {
           result: {
             type: 'board.version.rollback',
             boardId,
-            frameCount: restoredFrames.length,
+            frameCount: nextBoard.frames.length,
             rolledBackToVersion: targetTag.version,
             ...(autoTag ? { version: autoTag.version } : {}),
           },
