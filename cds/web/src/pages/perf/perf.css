@@ -1,4 +1,6 @@
 /* 持续优化 · 项目性能。颜色只走主题令牌，尺寸只用 rem（1–2px 细线除外）。 */
+/* 小字下限：<small> 默认 0.8em，套在 0.75rem 的格子里会掉到 9px 以下；下面更具体的规则可以再调大 */
+.pf-workspace small, .pf-dialog small { font-size: 0.75rem; }
 .pf-workspace { font-size: 0.875rem; }
 .pf-mono { font-family: var(--cds-font-mono); letter-spacing: -0.015em; }
 .pf-num { font-variant-numeric: tabular-nums; }
@@ -294,7 +296,9 @@ g[data-last='true'] .pf-cbar { fill: hsl(var(--ok)); }
 .pf-coverage-cats { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; margin-top: 0.25rem; color: hsl(var(--muted-foreground)); }
 .pf-coverage ul { margin: 0.375rem 0 0; padding-left: 1.125rem; color: hsl(var(--warn-ink)); }
 .pf-confirm { display: flex; align-items: center; gap: 0.5rem; font-size: 0.8125rem; }
-.pf-dialog-foot { display: flex; justify-content: flex-end; gap: 0.5rem; }
+/* 底部按钮钉在弹窗可视区底边：手机打字时键盘顶起视口，按钮仍在屏幕里 */
+.pf-dialog > .overflow-y-auto { overflow: visible; }
+.pf-dialog-foot { position: sticky; bottom: 0; z-index: 1; display: flex; justify-content: flex-end; gap: 0.5rem; margin-inline: -0.25rem; padding: 0.5rem 0.25rem; background: hsl(var(--card)); }
 .pf-dossier-kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }
 @media (min-width: 640px) { .pf-dossier-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .pf-dossier-kpis > div { display: flex; flex-direction: column; padding: 0.5rem 0.75rem; border: 1px solid hsl(var(--hairline)); border-radius: 0.5rem; }
