@@ -200,6 +200,22 @@ describe('human project grants through the production server', () => {
     expect(active.map(g => g.projectId)).toEqual(previous ? ['concurrent'] : []);
   });
 
+  it('uses the effective verdict in both member reports and project improvements', async () => {
+    expect((await grant(['project-a'])).status).toBe(200);
+    for (const severity of ['P0', 'P1', 'P2']) {
+      state.createAcceptanceReport({ projectId: 'project-a', title: severity, format: 'md',
+        content: severity, verdict: 'pass', defectCounts: { [severity]: 1 } });
+    }
+    for (const area of ['reports', 'improvements']) {
+      const value = await call('GET', '/api/projects/project-a/activity/' + area, member);
+      expect(value.status).toBe(200);
+      const reports = value.body.reports;
+      expect(Object.fromEntries(reports.map((r: { title: string; verdict: string }) => [r.title, r.verdict])))
+        .toEqual({ P0: 'fail', P1: 'fail', P2: 'pass' });
+      for (const report of reports) expect(report).not.toHaveProperty('defectCounts');
+    }
+  });
+
   it('limits every project view and report body to live grants and omits global data', async () => {
     expect((await grant(['project-a'])).status).toBe(200);
     const report = (id: string) => state.createAcceptanceReport({ projectId: id, title: id, format: 'md', content: id });

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { StateService } from '../services/state.js';
 import type { UptimeMonitorService } from '../services/uptime-monitor.js';
+import { effectiveVerdict } from '../services/acceptance-overview.js';
 import { canHumanAccessProject, supportsHumanProjectGrant } from '../services/human-project-access.js';
 import { isAuthenticatedHuman } from '../services/human-auth.js';
 import type { ProjectActivity } from '../shared/project-activity.js';
@@ -42,7 +43,10 @@ export function createProjectActivityRouter(deps: {
     }
     if (overview || area === 'reports') {
       result.reports = state.listAcceptanceReports(projectId).filter(report => report.projectId === projectId && report.reportType !== 'code-review')
-        .slice(0, 100).map(({ id, title, format, verdict, branch, updatedAt }) => ({ id, title, format, verdict, branch, updatedAt }));
+        .slice(0, 100).map(report => ({
+          id: report.id, title: report.title, format: report.format, verdict: effectiveVerdict(report),
+          branch: report.branch, updatedAt: report.updatedAt,
+        }));
     }
     if (Object.keys(result).length === 1) { res.sendStatus(404); return; }
     res.json(result);
