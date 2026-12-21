@@ -31,6 +31,10 @@ for n, (w,h) in enumerate(sizes, 1):
 desktop = sys.argv[1] != 'mobile'
 cues = [dict(text='找到两个库的三份资料，能看出同名文件所属库', phase='intent', shotName='01-open', startSec=.5, endSec=3, burnedIn=True,
              coverage='full', sourceStartSec=0, device='desktop' if desktop else 'mobile', sourceSize=list(sizes[0]))]
+if sys.argv[1] == "tall-desktop":
+    # 第一步仅保留原片点击，第二步有截图。首帧仍须显示真实点击处的同步放大区。
+    cues.insert(0, dict(cues[0], shotName="", endSec=1.5, actionRegions=[[.21, .9, .005, .73, .05, .07]]))
+    cues[1]["startSec"] = 1.5
 if sys.argv[1] == "mixed":
     cues[0]["endSec"] = 1.5
     cues.append(dict(cues[0], startSec=1.5, endSec=3, device="mobile", sourceSize=[375,812], shotName="02-open"))
@@ -89,7 +93,10 @@ try {
     for (const row of rows) {
       if (row.width < 500) {
         assert.equal(row.slides.checked, 2);
-        if (device === 'tall-desktop') assert.ok(row.slides.recovered.includes(1));
+        if (device === 'tall-desktop') {
+          assert.ok(row.slides.recovered.includes(1));
+          assert.ok(row.footage.detail?.width > 260, '只有点击轨迹的开场也必须放大');
+        }
         assert.equal(row.slides.portrait, device === 'mobile' ? 1 : 2);
         assert.ok(row.slides.minSide > (row.width === 320 ? 110 : 150));
         assert.ok(row.footage.subtitleBottom > row.footage.bottom && row.footage.subtitleBottom <= row.footage.viewport[1] + 1);

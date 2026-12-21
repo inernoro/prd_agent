@@ -2860,8 +2860,8 @@ def _normalize_video_subtitles(video_subtitles, video_chapters, manifest):
                     focus = focus_by_step.get((raw["session"], raw["stepNo"]))
                 if raw.get("device") == "mobile":
                     item["phone"] = _phone_detail(focus, box[2], box[3])
-                elif detail := _desktop_detail(focus, box[2], box[3]):
-                    item["desktop"] = detail
+                else:
+                    detail = _desktop_detail(focus, box[2], box[3])
                     points = raw.get("actionRegions")
                     if isinstance(points, list) and raw.get("phase") == "intent":
                         regions = []
@@ -2876,6 +2876,10 @@ def _normalize_video_subtitles(video_subtitles, video_chapters, manifest):
                                 regions.append({"start": s_sec + left, "end": s_sec + right, "area": area})
                         if regions:
                             item["regions"] = regions
+                            # 只收录录像的步骤没有结果图。用本段首次有效点击定位，后续仍按原片时间切换。
+                            detail = detail or regions[0]["area"]
+                    if detail:
+                        item["desktop"] = detail
             item["frameLabel"] = f"{device} · {str(raw.get('label') or '局部')[:20]} · 原片 +{offset:g} 秒"
         if raw.get("overlayMarks") and isinstance(raw.get("marks"), list):
             item["marks"] = raw["marks"]

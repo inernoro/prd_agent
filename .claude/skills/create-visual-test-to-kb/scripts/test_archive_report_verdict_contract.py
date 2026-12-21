@@ -1150,6 +1150,27 @@ class VideoAttachmentTests(unittest.TestCase):
             self.assertEqual(after["desktop"]["y"], .85)
             self.assertNotIn("regions", after)
 
+    def test_video_only_step_keeps_click_area_without_borrowing_another_shot(self):
+        click = [.21, 2.54, .005, .738, .044, .065]
+        next_click = [3, 3.7, .65, .1, .2, .1]
+        cue = dict(text="点知识库", phase="intent", startSec=10, endSec=14, burnedIn=True,
+                   device="desktop", sourceSize=[1280, 800], coverage="full", sourceStartSec=3,
+                   session=1, stepNo=1, actionRegions=[["bad"], click, next_click])
+        result = dict(cue, phase="verify", startSec=14, endSec=18, shotName="")
+        other = dict(result, session=2, shotName="reply")
+        shots = [dict(name="reply", marks=[dict(x=.5, y=.1, w=.1, h=.1)])]
+        action, after, separate = archive_report._normalize_video_subtitles([cue, result, other], [], shots)
+        self.assertEqual(action["desktop"], dict(width=1280, height=800, x=.005, y=.738, w=.044, h=.065))
+        self.assertEqual([a["start"] for a in action["regions"]], [10.21, 13])
+        self.assertEqual(action["regions"][1]["area"]["x"], .65)
+        self.assertNotIn("desktop", after)
+        self.assertEqual(separate["desktop"]["x"], .5)
+        for change in (dict(actionRegions=[[0, 5, *click[2:]], [0, 2, .98, .1, .1, .1]]),
+                       dict(device="mobile"), dict(coverage="excerpt"), dict(crop=[0, 0, 640, 480])):
+            item, = archive_report._normalize_video_subtitles([dict(cue, **change)], [], shots)
+            self.assertNotIn("regions", item)
+            self.assertNotIn("desktop", item)
+
     def test_phone_report_keeps_zoom_next_to_video_switch_within_short_frame(self):
         report = archive_report.build_interactive_html(
             "手机录屏", "pass", "## 步骤", [], video_src="data:video/mp4;base64,AAAA")
