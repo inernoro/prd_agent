@@ -4,9 +4,10 @@ export type { ShellAuthStatus } from '@/lib/consoleAuthContext';
 import { AnchoredPopover, useAnchoredPosition } from '@/components/ui/anchored-popover';
 import { MotionLink as Link } from '@/components/layout/RouteMotion';
 import { RouteMotion, RouteMotionCommit } from './RouteMotion';
+import { projectDestination } from '@/lib/projectNavigation';
 import { InstanceSwitcher } from '@/components/InstanceSwitcher';
 import { loadingSceneForPath } from '@/components/skeletons/loadingScenes';
-import { createContext, Suspense, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, Suspense, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import type { ReactNode } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
@@ -69,7 +70,7 @@ export type AppNavKey = 'projects' | 'cds-settings' | string;
  * `topbar` prop, which lives inside AppShell's tree) open the slide-in nav
  * drawer that AppShell owns. Desktop never uses it (rail is always visible).
  */
-const MobileNavContext = createContext<{ openNav: () => void }>({ openNav: () => {} });
+const MobileNavContext = createContext({ openNav: () => {}, closeNav: () => {} });
 
 /*
  * useFocusTrap — keep keyboard focus inside an open overlay (mobile nav drawer /
@@ -160,12 +161,15 @@ export function useCanShowProjectActions(): boolean {
   return pending && !status ? readProjectActionsContour() : canShowProjectActions(status);
 }
 
+/** Resolve lazy pages inside the selected route so React doesn't retain a hidden auth skeleton. */
+export function ConsolePageBoundary({ children }: { children: ReactNode }): JSX.Element {
+  return <Suspense fallback={<ConsoleRouteFallback />}>{children}</Suspense>;
+}
+
 /** Never mount owner pages (and their effects) for members or unresolved authentication. */
 export function OwnerConsoleRoute(): JSX.Element {
   const { status, pending, retry } = useContext(ConsoleAuthContext);
-  // Keep lazy owner pages inside their own boundary. Otherwise resolving auth
-  // suspends the outer tree and leaves a hidden copy of the auth skeleton behind.
-  if (canManageSystemSettings(status)) return <Suspense fallback={<ConsoleRouteFallback />}><Outlet /></Suspense>;
+  if (canManageSystemSettings(status)) return <ConsolePageBoundary><Outlet /></ConsolePageBoundary>;
   if (pending) return <ConsoleRouteFallback />;
   return (
     <AppShell topbar={<TopBar left={<Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '访问范围' }]} />} />}>
@@ -502,7 +506,7 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
 
   return (
     <ConsoleAuthContext.Provider value={{ status: authStatus, pending: authPending, retry: () => setAuthAttempt(value => value + 1) }}>
-    <MobileNavContext.Provider value={{ openNav: () => setNavOpen(true) }}>
+    <MobileNavContext.Provider value={{ openNav: () => setNavOpen(true), closeNav: () => setNavOpen(false) }}>
     <div
       className="cds-app-shell"
       data-nav-open={navOpen ? 'true' : 'false'}
@@ -576,14 +580,15 @@ function ApprovalCenter({ canPollOperatorApprovals, canReadAccessRequests, canMa
   notificationIdentity?: string; previewAccessIdentity?: string; designReviewIdentity?: string; accountApprovalIdentity?: string;
 }) {
   const [operatorInbox, setOperatorInbox] = useState<OperatorInbox>();
+  const { closeNav } = useContext(MobileNavContext);
   const [operatorOpenRequest, setOperatorOpenRequest] = useState<{ id: string }>();
   const operatorPendingCount = operatorInbox?.pending.length ?? 0;
   return <>
     {canPollOperatorApprovals ? <OperatorApprovalModal onInboxChange={setOperatorInbox} openRequest={operatorOpenRequest} /> : null}
-    {canManageSettings || canReadAccessRequests || canPollOperatorApprovals || previewAccessIdentity || designReviewIdentity || accountApprovalIdentity ?
+    {canManageSettings || canReadAccessRequests || canPollOperatorApprovals || notificationIdentity || previewAccessIdentity || designReviewIdentity || accountApprovalIdentity ?
       <SiteNoticeInbox canReadAccessRequests={canReadAccessRequests} operatorPendingCount={operatorPendingCount}
         operatorInbox={operatorInbox} operatorIdentity={canPollOperatorApprovals ? notificationIdentity : undefined}
-        onOpenOperatorRequests={id => setOperatorOpenRequest({ id })}
+        onOpenOperatorRequests={id => { closeNav(); setOperatorOpenRequest({ id }); }}
         includeOperations={canManageSettings} previewAccessIdentity={previewAccessIdentity} designReviewIdentity={designReviewIdentity}
         accountApprovalIdentity={accountApprovalIdentity} /> : null}
   </>;
@@ -635,6 +640,20 @@ interface RailNavProps {
  * RailNav — the nav body shared by the desktop rail and the mobile drawer.
  * `onNavigate` lets the mobile drawer close itself when a link is tapped.
  */
+function railProjectId(pathname: string, search: string): string | null {
+  const part = pathname.match(/^\/(?:branches|status)\/([^/]+)$/)?.[1];
+  if (!part) return new URLSearchParams(search).get('project');
+  try { return decodeURIComponent(part); } catch { return null; }
+}
+
+const railPhoneQuery = '(width < 48rem)';
+function subscribeRailWidth(listener: () => void) {
+  const media = window.matchMedia(railPhoneQuery);
+  media.addEventListener('change', listener);
+  return () => media.removeEventListener('change', listener);
+}
+const mobileWidth = () => window.matchMedia(railPhoneQuery).matches;
+
 function RailNav({
   active,
   authPending = false,
@@ -649,6 +668,10 @@ function RailNav({
   onNavigate,
 }: RailNavProps & { onNavigate?: () => void }): JSX.Element {
   const { status } = useContext(ConsoleAuthContext);
+  const { search, pathname } = useLocation();
+  const projectId = railProjectId(pathname, search);
+  const mobile = useSyncExternalStore(subscribeRailWidth, mobileWidth, () => false);
+  const showUtilities = mobile === Boolean(onNavigate);
   return (
     <>
       <div className="cds-rail-section">
@@ -666,13 +689,13 @@ function RailNav({
           <span className="cds-rail-full">项目列表</span>
           <span className="cds-rail-short">项目</span>
         </Link>
-        {canManageSettings ? <>
+        {(canManageSettings || status?.user?.id) ? <>
         {/*
          * 发布中心先展示线上版本、责任与主干差异；执行发布从中心进入发布控制台。
          * 两页共用一个高亮项，见 activeNavKeyFor。
          */}
         <Link
-          to="/release-center"
+          to={projectDestination('release-center', projectId)}
           className="cds-rail-item"
           data-active={active === 'release-center' ? 'true' : 'false'}
           aria-label="发布中心"
@@ -686,7 +709,7 @@ function RailNav({
           <span className="cds-rail-short">发布</span>
         </Link>
         <Link
-          to="/task-schedule"
+          to={projectDestination('task-schedule', projectId)}
           className="cds-rail-item"
           data-active={active === 'task-schedule' ? 'true' : 'false'}
           aria-label="任务中心"
@@ -700,7 +723,7 @@ function RailNav({
           <span className="cds-rail-short">任务</span>
         </Link>
         <Link
-          to="/reports"
+          to={projectDestination('reports', projectId)}
           className="cds-rail-item"
           data-active={active === 'reports' ? 'true' : 'false'}
           aria-label="验收中心"
@@ -714,7 +737,7 @@ function RailNav({
           <span className="cds-rail-short">报告</span>
         </Link>
         <Link
-          to="/status"
+          to={projectDestination('status', projectId)}
           className="cds-rail-item"
           data-active={active === 'status' ? 'true' : 'false'}
           aria-label="监控中心"
@@ -728,14 +751,14 @@ function RailNav({
           <span className="cds-rail-short">监控</span>
         </Link>
         </> : null}
-        {status?.improvementAccess && <Link to="/improvements" className="cds-rail-item" onClick={onNavigate}
+        {(status?.user?.id || status?.improvementAccess) && <Link to={projectDestination('improvements', projectId)} className="cds-rail-item" onClick={onNavigate}
           data-active={active === 'improvements' ? 'true' : 'false'} aria-label="持续优化" title="持续优化（检查标准、证据对照与验收报告）">
           <ChartNoAxesCombined />
           <span className="cds-rail-full">持续优化</span>
           <span className="cds-rail-short">优化</span>
         </Link>}
         <Link
-          to="/code-reviews"
+          to={projectDestination('code-reviews', projectId)}
           className="cds-rail-item"
           data-active={active === 'code-reviews' ? 'true' : 'false'}
           aria-label="代码审查报告"
@@ -748,13 +771,13 @@ function RailNav({
           <span className="cds-rail-full">代码审查报告</span>
           <span className="cds-rail-short">审查</span>
         </Link>
-        <Link to="/engineering-planning" className="cds-rail-item" onClick={onNavigate}
+        <Link to={projectDestination('engineering-planning', projectId)} className="cds-rail-item" onClick={onNavigate}
           data-active={active === 'engineering-planning' ? 'true' : 'false'} aria-label="工程规划" title="工程规划">
           <Target />
           <span className="cds-rail-full">工程规划</span>
           <span className="cds-rail-short">规划</span>
         </Link>
-        <Link to="/design" className="cds-rail-item" onClick={onNavigate}
+        <Link to={projectDestination('design', projectId)} className="cds-rail-item" onClick={onNavigate}
           data-active={active === 'design' ? 'true' : 'false'} aria-label="设计" title="设计">
           <Layers />
           <span className="cds-rail-full">设计</span>
@@ -767,6 +790,7 @@ function RailNav({
        * 栏中间那段空白不是断裂，是「页面」与「动作」之间的边界。
        */}
       <div className="flex-1" />
+      <div className="cds-rail-dock">
       <div className="cds-rail-tools">
         {canManageSettings ? <>
         <button
@@ -834,6 +858,10 @@ function RailNav({
         ) : null}
       </div>
       <div className="cds-rail-footer">
+        {showUtilities && <>
+          <InstanceSwitcher compact />
+          <div id="cds-information-center-host" className="relative shrink-0" />
+        </>}
         <RailThemeToggle />
         <UserAccountMenu
           canManageSettings={canManageSettings}
@@ -844,6 +872,7 @@ function RailNav({
           onNavigate={onNavigate}
           user={user}
         />
+      </div>
       </div>
     </>
   );
@@ -1111,7 +1140,7 @@ function MobileNavDrawer({
   const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return undefined;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
@@ -1280,8 +1309,6 @@ export function TopBar({ left, center, right, centerWide = false, actionsPending
               : null}
           </div>
         ) : null}
-        <InstanceSwitcher />
-        <div id="cds-information-center-host" className="relative shrink-0" />
       </div>
     </header>
   );

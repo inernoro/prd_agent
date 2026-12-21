@@ -69,7 +69,7 @@ describe('发布控制台 · 路由与入口接线', () => {
 
   /** 2026-11-16：用户选择版本追溯作为主页面，执行控制台保留中心内的入口。 */
   it('左栏先展示发布追溯中心，中心仍可进入执行控制台', () => {
-    const rail = SHELL.slice(SHELL.indexOf('to="/release-center"'), SHELL.indexOf('to="/task-schedule"'));
+    const rail = SHELL.slice(SHELL.indexOf("projectDestination('release-center', projectId)"), SHELL.indexOf("projectDestination('task-schedule', projectId)"));
     expect(rail).toContain('preloadReleaseCenterPage');
     expect(rail).toContain('aria-label="发布中心"');
     expect(CENTER).toContain('to={consoleHref()}');

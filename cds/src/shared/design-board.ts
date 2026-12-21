@@ -1,4 +1,4 @@
-/* CDS 设计自由画板（类 FigJam 多 HTML 2D 画布）共享契约、高保真沙箱画面模板与国际开放标准转换器
+/* CDS 设计草稿（类 Figma 多纸张 / 多 HTML 2D 画布）共享契约、高保真沙箱画面模板与国际开放标准转换器
  * 对齐开放标准：
  * 1. JSON Canvas Spec 1.0 (https://jsoncanvas.org) — 空间节点 (x, y, width, height) 与 file 引用
  * 2. Claude Design Portable .dc.html — 单文件自包含多画框离线可交互 HTML 包（双向无损导入导出）
@@ -60,6 +60,8 @@ export interface DesignBoardFrame {
   code: string;
   title: string;
   file: string;
+  /** 可选：发送者显式规定的阅读与排布顺序（正整数 1, 2, 3...，格式化排布时严格按顺序排列） */
+  order?: number;
   x: number;
   y: number;
   width: number;
@@ -127,6 +129,8 @@ export interface DesignBoardVersionTag {
   author: { id: string; label: string; kind?: 'human' | 'agent' };
   /** 指向修订存储中的精确不可变提交序号，支持 O(1) 无损回读与手动/智能体回滚 */
   commitRevision: number;
+  /** 可选：该版本快照写入的物理修订槽位标识，用于同仓联合项目跨历史槽位精准定位 */
+  storeProjectId?: string;
   boardRevision: number;
   frameCount: number;
   frameCodes: string[];
@@ -134,10 +138,36 @@ export interface DesignBoardVersionTag {
   winnerFrameId?: string;
 }
 
+export interface DesignBoardSheetSummary {
+  id: string;
+  title: string;
+  order: number;
+  frameCount: number;
+  noteCount?: number;
+  winnerFrameId?: string;
+  updatedAt: string;
+}
+
+export interface DesignBoardSheet {
+  id: string;
+  title: string;
+  order: number;
+  createdAt: string;
+  updatedAt: string;
+  defaultLayout: DesignBoardLayoutMode;
+  deviceHint: string;
+  winnerFrameId?: string;
+  notes?: DesignBoardNote[];
+  edges?: DesignBoardEdge[];
+  frames: DesignBoardFrame[];
+}
+
 export interface DesignBoardEntry {
   id: string;
   projectId: string;
   title: string;
+  /** 会话或功能主题归并标识：同一对话或功能主题复用同一份草稿，多轮探索通过新增「纸张」承载 */
+  topicKey?: string;
   scope?: DesignScope;
   group?: string;
   createdAt: string;
@@ -145,12 +175,12 @@ export interface DesignBoardEntry {
   /** 单调递增乐观锁修订号，防止浏览器旧快照覆盖外部智能体新增画框 */
   revision?: number;
   author: { id: string; label: string; kind?: 'human' | 'agent' };
-  /** 画板可见范围：默认 personal（仅本人列表可见、不打扰团队；直达链接仍可只读浏览），可一键切换为 team（共享到《设计》主页与团队列表） */
+  /** 草稿可见范围（权限默认随 CDS 项目共享） */
   visibility?: DesignBoardVisibility;
-  /** 个人归属成员 ID（默认等于创建者 author.id；智能体创建草稿时也可绑定归属成员） */
+  /** 发起成员 ID（仅作溯源展示，不限制项目成员共享编辑） */
   ownerId?: string;
   ownerLabel?: string;
-  /** 多团队工作空间隔离标识（支持将画板自由移入指定团队） */
+  /** 兼容保留字段 */
   teamId?: string;
   teamLabel?: string;
   /** 业务与专题标签（对齐 MAP 网页托管 #标签 筛选体系，支持与设计稿跨类型统一过滤） */
@@ -163,14 +193,30 @@ export interface DesignBoardEntry {
   winnerFrameId?: string;
   /** 已一键转入正式待出稿需求的 designKey */
   promotedDesignKey?: string;
-  /** JSON Canvas 1.0 text 方案说明便签节点 */
+  /** JSON Canvas 1.0 text 方案说明便签节点（当前激活纸张镜像） */
   notes?: DesignBoardNote[];
-  /** JSON Canvas 1.0 edges 流程箭头连线 */
+  /** JSON Canvas 1.0 edges 流程箭头连线（当前激活纸张镜像） */
   edges?: DesignBoardEdge[];
   /** 免登录只读签名分享令牌记录（已脱敏） */
   shares?: DesignBoardShareRecord[];
-  /** 已标记的里程碑版本列表（支持手动回滚与智能体基于指定版本提交） */
+  /** 历史兼容里程碑版本列表（新工作流已由多张「纸张 sheets」替代） */
   versions?: DesignBoardVersionTag[];
+  /** 当前激活展示的纸张 ID（服务端持久化的激活纸张） */
+  activeSheetId?: string;
+  /** 当通过 ?sheet= 非持久化查询特定纸张时，记录当前顶层 frames 投影所属的纸张 ID（不影响服务端持久化 activeSheetId） */
+  viewedSheetId?: string;
+  /** 写操作或投影回显的目标纸张 ID */
+  sheetId?: string;
+  /** 草稿内的多张纸张（每张纸承载一套独立 2D 画布、HTML 画框、便签与连线） */
+  sheets?: DesignBoardSheet[];
+  /** 纸张总数（完整读取与列表摘要均提供） */
+  sheetCount?: number;
+  /** 全部纸张累计画面总数 */
+  totalFrameCount?: number;
+  /** 列表摘要投影下的轻量纸张目录 */
+  sheetSummaries?: DesignBoardSheetSummary[];
+  /** 标记当前对象是否为省去完整纸张与内联 HTML 的列表摘要投影 */
+  summaryProjection?: boolean;
   frames: DesignBoardFrame[];
 }
 
@@ -180,20 +226,13 @@ export interface DesignBoardEntry {
  * 其余画板默认为个人画板（personal），不污染团队共享《设计》主页与其他成员列表。
  */
 export function effectiveBoardVisibility(
-  board: Pick<
+  _board: Pick<
     DesignBoardEntry,
     'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
 ): DesignBoardVisibility {
-  if (
-    board.visibility === 'team' ||
-    Boolean(board.referencedByDesignId) ||
-    Boolean(board.referencedByDesignIds?.length) ||
-    Boolean(board.promotedDesignKey)
-  ) {
-    return 'team';
-  }
-  return 'personal';
+  // 画板权限默认随 CDS 项目走：拥有该项目（或同仓联合项目）权限的成员与项目凭据均共享可见与编辑，不按个人账号或自建子团队隔离
+  return 'team';
 }
 
 export const MAX_BOARD_TAGS = 16;
@@ -255,86 +294,54 @@ export function isBoardOwnedByActor(
 }
 
 export function isHumanIsolatedPersonalBoard(
-  board: Pick<
+  _board: Pick<
     DesignBoardEntry,
     'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
 ): boolean {
-  return effectiveBoardVisibility(board) === 'personal' && !isAgentAuthoredBoard(board);
-}
-
-// The creating agent can continue a member-assigned draft even when a later
-// request has no owner binding. Reassignment replaces the original author.
-// This never confers ownership or applies to a different bound member.
-function isContinuingBoardAgent(
-  board: Pick<DesignBoardEntry, 'author' | 'ownerId'>,
-  actor: { id?: string; kind?: 'human' | 'agent'; ownerUserId?: string },
-): boolean {
-  return actor.kind === 'agent' && board.author.kind === 'agent' &&
-    Boolean(actor.id?.trim()) && board.author.id === actor.id?.trim() &&
-    (!actor.ownerUserId || !board.ownerId || board.ownerId === actor.ownerUserId.trim());
-}
-
-export function isBoardVisibleInActorList(
-  board: Pick<
-    DesignBoardEntry,
-    'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
-  >,
-  actor: { id?: string; ownerUserId?: string; kind?: 'human' | 'agent'; steward?: boolean },
-): boolean {
-  if (effectiveBoardVisibility(board) === 'team') return true;
-  if (isBoardOwnedByActor(board, actor.id, actor.ownerUserId)) return true;
-  if (isContinuingBoardAgent(board, actor)) return true;
-  // 严格个人空间隔离：已绑定具体成员账号（如 admin 与 inernoro）的个人画板绝不因 steward 身份互相泄漏；仅无归属人的历史孤儿智能体草稿对 steward 可见以供认领
-  if (Boolean(actor.steward) && isAgentAuthoredBoard(board)) return true;
   return false;
 }
 
-export function canActorManageBoardOwnership(
-  board: Pick<
+export function isBoardVisibleInActorList(
+  _board: Pick<
     DesignBoardEntry,
     'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
   actor: { id?: string; ownerUserId?: string; kind?: 'human' | 'agent'; steward?: boolean; permissions?: readonly string[] },
 ): boolean {
-  if (!actor?.permissions?.includes('read')) return false;
-  if (isBoardOwnedByActor(board, actor.id, actor.ownerUserId)) return true;
-  // 他人的个人画板严格受归属人保护（admin 与 inernoro 即使同为 steward 亦严格隔离，不可直接篡改或强制公开他人个人草稿，仅可通过直达链接复制个人副本）
-  if (isHumanIsolatedPersonalBoard(board)) return false;
-  return Boolean(actor.steward) || isAgentAuthoredBoard(board);
+  if (!actor) return false;
+  if (actor.permissions && !actor.permissions.includes('read')) return false;
+  return Boolean(actor.id?.trim() || actor.ownerUserId?.trim() || actor.steward || actor.permissions?.includes('read'));
+}
+
+export function canActorManageBoardOwnership(
+  _board: Pick<
+    DesignBoardEntry,
+    'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
+  >,
+  actor: { id?: string; ownerUserId?: string; kind?: 'human' | 'agent'; steward?: boolean; permissions?: readonly string[] },
+): boolean {
+  return Boolean(actor?.permissions?.includes('read'));
 }
 
 export function canActorMutateBoard(
-  board: Pick<
+  _board: Pick<
     DesignBoardEntry,
     'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
   actor: { id?: string; ownerUserId?: string; kind?: 'human' | 'agent'; steward?: boolean; permissions?: readonly string[] },
 ): boolean {
-  if (!actor?.permissions?.includes('read')) return false;
-  if (isBoardOwnedByActor(board, actor.id, actor.ownerUserId)) return true;
-  if (isContinuingBoardAgent(board, actor)) return true;
-  if (isHumanIsolatedPersonalBoard(board)) return false;
-  return (
-    effectiveBoardVisibility(board) === 'team' ||
-    Boolean(actor.steward) ||
-    isAgentAuthoredBoard(board)
-  );
+  return Boolean(actor?.permissions?.includes('read'));
 }
 
 export function canActorShareBoard(
-  board: Pick<
+  _board: Pick<
     DesignBoardEntry,
     'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
   actor: { id?: string; ownerUserId?: string; kind?: 'human' | 'agent'; steward?: boolean; permissions?: readonly string[] },
 ): boolean {
-  if (!canActorMutateBoard(board, actor)) return false;
-  return (
-    Boolean(actor.steward) ||
-    isBoardOwnedByActor(board, actor.id, actor.ownerUserId) ||
-    Boolean(actor.permissions?.includes('write'))
-  );
+  return Boolean(actor?.permissions?.includes('read'));
 }
 
 export interface DesignBoardListResponse {
@@ -1501,12 +1508,226 @@ export function resolveBoardSiblingFrameTarget<
   return null;
 }
 
+export type DesignBoardInputMode = 'auto' | 'trackpad' | 'mouse';
+
+export interface BoardWheelEventSample {
+  deltaX: number;
+  deltaY: number;
+  deltaMode: number;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  shiftKey?: boolean;
+  /** Chromium / WebKit legacy wheelDeltaY (notched mouse wheel = non-zero multiple of 120; Mac trackpad precise scroll = -3 * deltaY). */
+  wheelDeltaY?: number;
+  /** Monotonic timestamp in ms (performance.now() or WheelEvent.timeStamp). */
+  timeStamp?: number;
+  /** True on macOS / MacBook / Magic Trackpad platforms. */
+  isMac?: boolean;
+}
+
+export interface BoardWheelStreamState {
+  device: 'trackpad' | 'mouse' | null;
+  lastEventAt: number;
+  lastTrackpadAt: number;
+  streakCount: number;
+}
+
+export interface ClassifiedBoardWheelResult {
+  action: 'zoom' | 'pan';
+  source: 'pinch' | 'trackpad' | 'mouse';
+  normX: number;
+  normY: number;
+  panDx: number;
+  panDy: number;
+  zoomSensitivity: number;
+}
+
+export function createBoardWheelStreamState(): BoardWheelStreamState {
+  return {
+    device: null,
+    lastEventAt: -Infinity,
+    lastTrackpadAt: -Infinity,
+    streakCount: 0,
+  };
+}
+
+export function detectMacLikePlatform(nav?: {
+  platform?: string;
+  userAgent?: string;
+  maxTouchPoints?: number;
+}): boolean {
+  const source =
+    nav ??
+    (typeof navigator !== 'undefined'
+      ? {
+          platform: navigator.platform,
+          userAgent: navigator.userAgent,
+          maxTouchPoints: navigator.maxTouchPoints,
+        }
+      : undefined);
+  if (!source) return false;
+  const plat = String(source.platform ?? '');
+  const ua = String(source.userAgent ?? '');
+  if (/Mac|iPod|iPhone|iPad/i.test(plat)) return true;
+  if (/Macintosh|Mac OS X/i.test(ua)) return true;
+  return false;
+}
+
+/**
+ * Classifies a 2D canvas wheel event so Apple Mac trackpads (two-finger 2D pan + two-finger pinch zoom)
+ * and physical notched mouse wheels (wheel zoom + drag/Shift+wheel pan) coexist without mid-swipe conflict.
+ */
+export function classifyBoardWheelEvent(
+  sample: BoardWheelEventSample,
+  state: BoardWheelStreamState,
+  mode: DesignBoardInputMode = 'auto',
+): ClassifiedBoardWheelResult {
+  const unitScale = sample.deltaMode === 1 ? 18 : sample.deltaMode === 2 ? 240 : 1;
+  const normX = sample.deltaX * unitScale;
+  const normY = sample.deltaY * unitScale;
+  const now =
+    typeof sample.timeStamp === 'number' && Number.isFinite(sample.timeStamp)
+      ? sample.timeStamp
+      : state.lastEventAt > -Infinity
+        ? state.lastEventAt + 16
+        : 0;
+
+  if (sample.ctrlKey || sample.metaKey) {
+    if (sample.deltaMode === 0 && Math.abs(normY) < 28 && sample.ctrlKey && !sample.metaKey) {
+      state.lastTrackpadAt = now;
+    }
+    const finePinch = sample.deltaMode === 0 && Math.abs(normY) < 28;
+    return {
+      action: 'zoom',
+      source: 'pinch',
+      normX,
+      normY,
+      panDx: 0,
+      panDy: 0,
+      zoomSensitivity: finePinch ? 0.0095 : 0.0055,
+    };
+  }
+
+  if (mode === 'trackpad') {
+    state.device = 'trackpad';
+    state.lastEventAt = now;
+    state.lastTrackpadAt = now;
+    const shiftHoriz = Boolean(sample.shiftKey) && normX === 0;
+    return {
+      action: 'pan',
+      source: 'trackpad',
+      normX,
+      normY,
+      panDx: shiftHoriz ? normY : normX,
+      panDy: shiftHoriz ? 0 : normY,
+      zoomSensitivity: 0.0016,
+    };
+  }
+
+  if (mode === 'mouse') {
+    state.device = 'mouse';
+    state.lastEventAt = now;
+    const shiftHoriz = Boolean(sample.shiftKey);
+    const dominantHoriz = Math.abs(normX) > Math.abs(normY) && Math.abs(normX) > 0;
+    if (shiftHoriz || dominantHoriz) {
+      return {
+        action: 'pan',
+        source: 'mouse',
+        normX,
+        normY,
+        panDx: shiftHoriz && normX === 0 ? normY : normX,
+        panDy: shiftHoriz && normX === 0 ? 0 : normY,
+        zoomSensitivity: 0.0016,
+      };
+    }
+    return {
+      action: 'zoom',
+      source: 'mouse',
+      normX,
+      normY,
+      panDx: 0,
+      panDy: 0,
+      zoomSensitivity: 0.0016,
+    };
+  }
+
+  const dt = now - state.lastEventAt;
+  if (!(dt >= 0 && dt <= 280)) {
+    state.device = null;
+    state.streakCount = 0;
+  }
+  state.lastEventAt = now;
+  state.streakCount += 1;
+
+  if (sample.deltaMode !== 0) {
+    state.device = 'mouse';
+  } else {
+    const hasHoriz = Math.abs(sample.deltaX) > 0;
+    const hasSubPixel = !Number.isInteger(sample.deltaX) || !Number.isInteger(sample.deltaY);
+    const hasFinePixelOnset = Math.abs(sample.deltaY) < 48;
+    const hasPreciseLegacyDelta =
+      typeof sample.wheelDeltaY === 'number' &&
+      sample.wheelDeltaY !== 0 &&
+      Math.abs(sample.wheelDeltaY) % 120 !== 0;
+    const isMacPixelWithoutLegacy = Boolean(sample.isMac) && sample.wheelDeltaY === undefined;
+    const hasTrackpadSignature =
+      hasHoriz || hasSubPixel || hasFinePixelOnset || hasPreciseLegacyDelta || isMacPixelWithoutLegacy;
+
+    if (hasTrackpadSignature) {
+      state.device = 'trackpad';
+      state.lastTrackpadAt = now;
+    } else if (state.device === 'trackpad') {
+      // Keep entire gesture + momentum locked in 2D pan even when fast vertical swipes cross >= 48px with deltaX === 0.
+      state.lastTrackpadAt = now;
+    } else if (now - state.lastTrackpadAt >= 0 && now - state.lastTrackpadAt <= 520) {
+      state.device = 'trackpad';
+      state.lastTrackpadAt = now;
+    } else {
+      state.device = 'mouse';
+    }
+  }
+
+  if (state.device === 'mouse') {
+    if (sample.shiftKey) {
+      return {
+        action: 'pan',
+        source: 'mouse',
+        normX,
+        normY,
+        panDx: normX === 0 ? normY : normX,
+        panDy: 0,
+        zoomSensitivity: 0.0016,
+      };
+    }
+    return {
+      action: 'zoom',
+      source: 'mouse',
+      normX,
+      normY,
+      panDx: 0,
+      panDy: 0,
+      zoomSensitivity: 0.0016,
+    };
+  }
+
+  const shiftHoriz = Boolean(sample.shiftKey) && normX === 0;
+  return {
+    action: 'pan',
+    source: 'trackpad',
+    normX,
+    normY,
+    panDx: shiftHoriz ? normY : normX,
+    panDy: shiftHoriz ? 0 : normY,
+    zoomSensitivity: 0.0016,
+  };
+}
+
 export function buildBoardFrameRuntimeBridge(
   channelKey: '__cdsPortableBridge' | '__cdsBoardBridge',
   frameId: string,
   attrTag = 'data-cds-portable-bridge',
 ): string {
-  const styleBlock = `<style ${attrTag}>html,body{overscroll-behavior-x:none}html[data-cds-inspect="1"],html[data-cds-inspect="1"] *{cursor:crosshair!important}[data-cds-tweaked="1"]{outline:1px dashed rgba(224,93,38,0.52);outline-offset:1px}html:not([data-cds-inspect="1"]) [data-cds-tweaked="1"]{outline:none}</style>`;
+  const styleBlock = `<style ${attrTag}>html,body{overscroll-behavior:none;overscroll-behavior-x:none}html[data-cds-inspect="1"],html[data-cds-inspect="1"] *{cursor:crosshair!important}[data-cds-tweaked="1"]{outline:1px dashed rgba(224,93,38,0.52);outline-offset:1px}html:not([data-cds-inspect="1"]) [data-cds-tweaked="1"]{outline:none}</style>`;
   const scriptBody = `(function(){
 var CH=${JSON.stringify(channelKey)},fid=${JSON.stringify(frameId)};
 var inspectOn=false,seq=0,records={},pickedId=null,hoverEl=null;
@@ -1910,6 +2131,24 @@ window.addEventListener('wheel',function(e){
     send({kind:'pinch',deltaY:e.deltaY,deltaMode:e.deltaMode,clientX:e.clientX,clientY:e.clientY});
   }
 },{passive:false});
+var lastSafariGs=1;
+window.addEventListener('gesturestart',function(e){
+  e.preventDefault();
+  lastSafariGs=(typeof e.scale==='number'&&e.scale>0)?e.scale:1;
+},{passive:false});
+window.addEventListener('gesturechange',function(e){
+  e.preventDefault();
+  var s=(typeof e.scale==='number'&&e.scale>0)?e.scale:1;
+  var ratio=lastSafariGs>0?(s/lastSafariGs):1;
+  lastSafariGs=s;
+  if(Math.abs(ratio-1)>0.0005){
+    send({kind:'safari-pinch',scaleRatio:ratio,clientX:e.clientX||0,clientY:e.clientY||0});
+  }
+},{passive:false});
+window.addEventListener('gestureend',function(e){
+  e.preventDefault();
+  lastSafariGs=1;
+},{passive:false});
 window.addEventListener('message',function(ev){
   var d=ev&&ev.data;
   if(!d||typeof d!=='object'||d.__cdsBridgeCmd!==true||d.frameId!==fid)return;
@@ -2121,6 +2360,7 @@ export function toPortableDcHtml(
     #stage{position:relative;width:100%;height:100%;background:#f2f0ea;cursor:grab;overflow:hidden;touch-action:none;overscroll-behavior:none;user-select:none;-webkit-user-select:none}
     #grid-layer{position:absolute;inset:0;pointer-events:none;background-image:radial-gradient(rgba(28,25,23,0.14) 1.1px,transparent 1.1px);background-size:24px 24px;opacity:0}
     #stage.panning,#stage.panning *{cursor:grabbing!important}
+    #stage.panning iframe,#stage.moving iframe{pointer-events:none!important}
     #world,#world *{user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
     #world{position:absolute;left:0;top:0;transform-origin:0 0;--inv-z:1}
     #stage.moving #world{will-change:transform}
@@ -2744,7 +2984,8 @@ ${framesHtml}
         }
         if(drag||pinch)return;
         var handMode=spaceHeld||e.button===1;
-        if(e.pointerType==='mouse'&&e.button!==0&&e.button!==1)return;
+        var isMacPlat=/Mac|iPod|iPhone|iPad/i.test(navigator.platform||'')||/Macintosh|Mac OS X/i.test(navigator.userAgent||'');
+        if(e.pointerType==='mouse'&&(e.button!==0&&e.button!==1||(isMacPlat&&e.button===0&&e.ctrlKey)))return;
         if(activeFrameId){
           var sec=t.closest('section[data-frame-id]');
           if(!sec||sec.getAttribute('data-frame-id')!==activeFrameId||handMode){
@@ -2763,6 +3004,7 @@ ${framesHtml}
           ox:panX,
           oy:panY,
           moved:false,
+          startedWithButtons:typeof e.buttons==='number'&&e.buttons>0,
           samples:[{x:e.clientX,y:e.clientY,t:performance.now()}]
         };
       });
@@ -2785,6 +3027,10 @@ ${framesHtml}
           }
         }
         if(!drag||e.pointerId!==drag.id)return;
+        if(drag.startedWithButtons&&e.pointerType==='mouse'&&typeof e.buttons==='number'&&e.buttons===0){
+          endDrag(e);
+          return;
+        }
         var dx=e.clientX-drag.sx,dy=e.clientY-drag.sy;
         if(!drag.moved&&Math.hypot(dx,dy)<2.5)return;
         if(!drag.moved){
@@ -2854,23 +3100,91 @@ ${framesHtml}
       window.addEventListener('pointerup',endDrag);
       window.addEventListener('pointercancel',endDrag);
       stage.addEventListener('lostpointercapture',endDrag);
+      stage.addEventListener('contextmenu',function(){if(drag)endDrag();});
 
-      stage.addEventListener('wheel',function(e){
+      var wheelStream={device:null,lastAt:-1e9,lastTrackpadAt:-1e9};
+      var isMacHost=/Mac|iPod|iPhone|iPad/i.test(navigator.platform||'')||/Macintosh|Mac OS X/i.test(navigator.userAgent||'');
+      var safariPinchActive=false,safariLastScale=1,safariCooldownUntil=0,movingClearTimer=0;
+      function markStageMoving(){
+        stage.classList.add('moving');
+        if(movingClearTimer)clearTimeout(movingClearTimer);
+        movingClearTimer=setTimeout(function(){movingClearTimer=0;stage.classList.remove('moving');},95);
+      }
+
+      stage.addEventListener('gesturestart',function(e){
         e.preventDefault();
         stopMotion();
         userMoved=true;
-        var normY=e.deltaMode===1?e.deltaY*18:(e.deltaMode===2?e.deltaY*240:e.deltaY);
-        var isPinch=e.ctrlKey||e.metaKey;
-        var isWheelZoom=!e.shiftKey&&Math.abs(e.deltaX)===0&&(e.deltaMode!==0||Math.abs(normY)>=24);
-        if(isPinch||isWheelZoom){
-          var sens=isPinch?0.0068:0.0016;
-          var stepClamp=Math.max(-0.22,Math.min(0.22,-normY*sens));
+        safariPinchActive=true;
+        safariLastScale=(typeof e.scale==='number'&&e.scale>0)?e.scale:1;
+        markStageMoving();
+      },{passive:false});
+      stage.addEventListener('gesturechange',function(e){
+        e.preventDefault();
+        if(!safariPinchActive)return;
+        var s=(typeof e.scale==='number'&&e.scale>0)?e.scale:1;
+        var ratio=safariLastScale>0?(s/safariLastScale):1;
+        safariLastScale=s;
+        if(Math.abs(ratio-1)<=0.0005)return;
+        var nz=Math.max(0.12,Math.min(2,zoom*ratio));
+        var cx=typeof e.clientX==='number'?e.clientX:window.innerWidth/2;
+        var cy=typeof e.clientY==='number'?e.clientY:window.innerHeight/2;
+        var wx=(cx-panX)/zoom,wy=(cy-panY)/zoom;
+        zoom=nz;panX=cx-wx*nz;panY=cy-wy*nz;
+        markStageMoving();
+        scheduleApply();
+      },{passive:false});
+      stage.addEventListener('gestureend',function(e){
+        e.preventDefault();
+        safariPinchActive=false;
+        safariLastScale=1;
+        safariCooldownUntil=performance.now()+120;
+      },{passive:false});
+
+      stage.addEventListener('wheel',function(e){
+        e.preventDefault();
+        var now=performance.now();
+        var isPinch=Boolean(e.ctrlKey||e.metaKey);
+        if(!isPinch&&(safariPinchActive||now<safariCooldownUntil))return;
+        stopMotion();
+        userMoved=true;
+        markStageMoving();
+        var unit=e.deltaMode===1?18:(e.deltaMode===2?240:1);
+        var normX=e.deltaX*unit,normY=e.deltaY*unit;
+        if(isPinch){
+          if(e.deltaMode===0&&Math.abs(normY)<28&&e.ctrlKey&&!e.metaKey)wheelStream.lastTrackpadAt=now;
+          var pSens=(e.deltaMode===0&&Math.abs(normY)<28)?0.0095:0.0055;
+          var pStep=Math.max(-0.22,Math.min(0.22,-normY*pSens));
+          var pNz=Math.max(0.12,Math.min(2,zoom*Math.exp(pStep)));
+          var pWx=(e.clientX-panX)/zoom,pWy=(e.clientY-panY)/zoom;
+          zoom=pNz;panX=e.clientX-pWx*pNz;panY=e.clientY-pWy*pNz;
+          scheduleApply();
+          return;
+        }
+        var dt=now-wheelStream.lastAt;
+        if(!(dt>=0&&dt<=280))wheelStream.device=null;
+        wheelStream.lastAt=now;
+        if(e.deltaMode!==0){
+          wheelStream.device='mouse';
+        }else{
+          var wd=typeof e.wheelDeltaY==='number'?e.wheelDeltaY:undefined;
+          var hasTpSig=Math.abs(e.deltaX)>0||!Number.isInteger(e.deltaX)||!Number.isInteger(e.deltaY)||Math.abs(e.deltaY)<48||(typeof wd==='number'&&wd!==0&&Math.abs(wd)%120!==0)||(isMacHost&&wd===undefined);
+          if(hasTpSig||wheelStream.device==='trackpad'||(now-wheelStream.lastTrackpadAt>=0&&now-wheelStream.lastTrackpadAt<=520)){
+            wheelStream.device='trackpad';
+            wheelStream.lastTrackpadAt=now;
+          }else{
+            wheelStream.device='mouse';
+          }
+        }
+        var domHoriz=Math.abs(normX)>Math.abs(normY)&&Math.abs(normX)>0;
+        if(wheelStream.device==='mouse'&&!e.shiftKey&&!domHoriz){
+          var stepClamp=Math.max(-0.22,Math.min(0.22,-normY*0.0016));
           var nz=Math.max(0.12,Math.min(2,zoom*Math.exp(stepClamp)));
           var wx=(e.clientX-panX)/zoom,wy=(e.clientY-panY)/zoom;
           zoom=nz;panX=e.clientX-wx*nz;panY=e.clientY-wy*nz;
         }else{
-          var dx=(e.shiftKey&&e.deltaX===0)?normY:e.deltaX;
-          var dy=(e.shiftKey&&e.deltaX===0)?0:normY;
+          var dx=(e.shiftKey&&normX===0)?normY:normX;
+          var dy=(e.shiftKey&&normX===0)?0:normY;
           panX-=dx;panY-=dy;
         }
         scheduleApply();
@@ -2983,9 +3297,25 @@ ${framesHtml}
             if(vp){var vr=vp.getBoundingClientRect();sx=vr.left+d.clientX*zoom;sy=vr.top+d.clientY*zoom;}
           }
           var ny=d.deltaMode===1?d.deltaY*18:(d.deltaMode===2?d.deltaY*120:d.deltaY);
-          var nz=Math.max(0.12,Math.min(2,zoom*Math.exp(-ny*0.006)));
+          var pSens=(d.deltaMode===0&&Math.abs(ny)<28)?0.0095:0.006;
+          var nz=Math.max(0.12,Math.min(2,zoom*Math.exp(Math.max(-0.22,Math.min(0.22,-ny*pSens)))));
           var wx=(sx-panX)/zoom,wy=(sy-panY)/zoom;
           zoom=nz;panX=sx-wx*nz;panY=sy-wy*nz;
+          markStageMoving();
+          scheduleApply();
+        }
+        else if(d.kind==='safari-pinch'&&typeof d.scaleRatio==='number'&&d.scaleRatio>0){
+          stopMotion();
+          userMoved=true;
+          var ssx=window.innerWidth/2,ssy=window.innerHeight/2;
+          if(typeof d.frameId==='string'&&typeof d.clientX==='number'&&typeof d.clientY==='number'){
+            var svp=world.querySelector('section[data-frame-id="'+cssEsc(d.frameId)+'"] .frame-viewport');
+            if(svp){var svr=svp.getBoundingClientRect();ssx=svr.left+d.clientX*zoom;ssy=svr.top+d.clientY*zoom;}
+          }
+          var snz=Math.max(0.12,Math.min(2,zoom*d.scaleRatio));
+          var swx=(ssx-panX)/zoom,swy=(ssy-panY)/zoom;
+          zoom=snz;panX=ssx-swx*snz;panY=ssy-swy*snz;
+          markStageMoving();
           scheduleApply();
         }
       });
@@ -3292,19 +3622,112 @@ export function computeOptimalGridColumns(frames: readonly Pick<DesignBoardFrame
   return Math.max(3, Math.min(4, Math.round(Math.sqrt((count * 1.72 * avgH) / Math.max(240, avgW)))));
 }
 
+export function computeFrameMaxHeaderScale(frameWidth: number): number {
+  return Math.max(2.8, Math.min(4.6, Number((Math.max(240, frameWidth) / 240).toFixed(2))));
+}
+
 function estimateCounterScaledChromeClearance(frame: Pick<DesignBoardFrame, 'width'>): number {
-  // DesignBoardCanvas 在最低 14% 缩放下将 --inv-z 钳制在 1 / 0.14 ≈ 7.143：
-  // 顶栏 (.db-frame-handle 1.75rem + 顶距 0.5625rem) 从 frame.y 向下推开 iframe，
-  // 底栏 (.db-frame-decision 2.125rem + 底距 0.5625rem) 位于 iframe 下方。
-  // 按全缩放范围 [0.14, 2.0] 预留同列上下画框间距，确保缩小鸟瞰时下一张标题绝不压住上一张画面底部。
+  // DesignBoardCanvas 顶栏 (.db-frame-handle 1.5rem + 顶距 0.375rem) 在文档流中位于画框视口上方；
+  // 底栏 (.db-frame-decision) 在桌面端采用绝对定位浮层，不占据行间垂直文档流高度。
+  // 按全缩放范围 [0.14, 2.0] 与 computeFrameMaxHeaderScale 紧凑预留行间净空，使第一行与第二行紧凑对齐且鸟瞰不重叠。
   const maxInvZ = 1 / 0.14;
-  const maxHs = Math.max(3.4, Math.min(9.2, Number((frame.width / 120).toFixed(2))));
-  const maxHbs = frame.width >= 720 ? 3.8 : 2.2;
+  const maxHs = computeFrameMaxHeaderScale(frame.width);
   const hs = Math.min(maxInvZ, maxHs);
-  const hbs = Math.min(maxInvZ, maxHbs);
-  const headerAndTopGap = Math.ceil((1.75 + 0.5625) * 16 * hs);
-  const footerReserve = Math.ceil((0.5625 * hs + 2.25 * hbs) * 13.6);
-  return headerAndTopGap + footerReserve;
+  return Math.ceil((1.5 + 0.375) * 16 * hs);
+}
+
+/**
+ * 按发送者显式声明的 `order` 或自然编号前缀（如 `01-list`、`02-detail`）稳定顺序排列画框；
+ * 未声明序号时严格保留发送者提交的原始顺序，绝不因最短列瀑布流打乱前后次序。
+ */
+export function orderBoardFramesSequentially<T extends Pick<DesignBoardFrame, 'code' | 'order'>>(
+  frames: readonly T[],
+): T[] {
+  if (frames.length <= 1) return [...frames];
+  const hasExplicitOrder = frames.some(
+    f => typeof f.order === 'number' && Number.isFinite(f.order),
+  );
+  if (hasExplicitOrder) {
+    return frames
+      .map((frame, index) => ({ frame, index }))
+      .sort((a, b) => {
+        const oa =
+          typeof a.frame.order === 'number' && Number.isFinite(a.frame.order)
+            ? a.frame.order
+            : Number.MAX_SAFE_INTEGER;
+        const ob =
+          typeof b.frame.order === 'number' && Number.isFinite(b.frame.order)
+            ? b.frame.order
+            : Number.MAX_SAFE_INTEGER;
+        return oa - ob || a.index - b.index;
+      })
+      .map(item => item.frame);
+  }
+  const parsedCodes = frames.map((frame, index) => {
+    const match = /^\s*(\d{1,4})([a-z])?(?:[-_.\s/:·]|$)/i.exec(frame.code ?? '');
+    return {
+      frame,
+      index,
+      num: match ? Number(match[1]) : NaN,
+      sub: match?.[2]?.toLowerCase() ?? '',
+    };
+  });
+  if (parsedCodes.every(item => Number.isFinite(item.num))) {
+    return parsedCodes
+      .sort((a, b) => a.num - b.num || a.sub.localeCompare(b.sub) || a.index - b.index)
+      .map(item => item.frame);
+  }
+  return [...frames];
+}
+
+function layoutOrthogonalGrid(
+  orderedFrames: readonly DesignBoardFrame[],
+  cols: number,
+  gapX: number,
+  baseGapY: number,
+  headroomForFrame: (frame: DesignBoardFrame) => number,
+): { arranged: DesignBoardFrame[]; spanWidth: number; spanHeight: number } {
+  const safeCols = Math.max(1, Math.min(orderedFrames.length, cols));
+  const rows = Math.ceil(orderedFrames.length / safeCols);
+  const colWidths = new Array<number>(safeCols).fill(0);
+  const rowHeights = new Array<number>(rows).fill(0);
+  const rowChromes = new Array<number>(rows).fill(84);
+  const rowHeadrooms = new Array<number>(rows).fill(0);
+  orderedFrames.forEach((frame, index) => {
+    const col = index % safeCols;
+    const row = Math.floor(index / safeCols);
+    colWidths[col] = Math.max(colWidths[col], frame.width);
+    rowHeights[row] = Math.max(rowHeights[row], frame.height);
+    rowChromes[row] = Math.max(rowChromes[row], estimateCounterScaledChromeClearance(frame));
+    rowHeadrooms[row] = Math.max(rowHeadrooms[row], headroomForFrame(frame));
+  });
+  const colOffsets = new Array<number>(safeCols).fill(40);
+  for (let c = 1; c < safeCols; c += 1) {
+    colOffsets[c] = colOffsets[c - 1] + colWidths[c - 1] + gapX;
+  }
+  const row0Top = rowHeadrooms[0] > 0 ? Math.max(256, rowHeadrooms[0] + 20) : 56;
+  const rowOffsets = new Array<number>(rows).fill(row0Top);
+  for (let r = 1; r < rows; r += 1) {
+    rowOffsets[r] =
+      rowOffsets[r - 1] + rowHeights[r - 1] + rowChromes[r - 1] + baseGapY + rowHeadrooms[r];
+  }
+  const arranged = orderedFrames.map((frame, index) => {
+    const col = index % safeCols;
+    const row = Math.floor(index / safeCols);
+    return {
+      ...frame,
+      x: colOffsets[col],
+      y: rowOffsets[row],
+    };
+  });
+  const lastCol = safeCols - 1;
+  const lastRow = rows - 1;
+  const spanWidth = Math.max(1, colOffsets[lastCol] + colWidths[lastCol] - colOffsets[0]);
+  const spanHeight = Math.max(
+    1,
+    rowOffsets[lastRow] + rowHeights[lastRow] + rowChromes[lastRow] - (rowOffsets[0] - rowHeadrooms[0]),
+  );
+  return { arranged, spanWidth, spanHeight };
 }
 
 export function arrangeBoardFrames(
@@ -3312,13 +3735,15 @@ export function arrangeBoardFrames(
   mode: DesignBoardLayoutMode,
   hasLinkedNotes = false,
   notes?: readonly DesignBoardNote[],
+  viewportAspect = 16 / 9,
 ): DesignBoardFrame[] {
-  const hasWideDesktop = frames.some(f => f.width >= 800);
+  const orderedFrames = orderBoardFramesSequentially(frames);
+  const hasWideDesktop = orderedFrames.some(f => f.width >= 800);
   const gapX = hasWideDesktop ? 56 : 32;
   const noteReserveByFrameId = new Map<string, number>();
   let anyActualLinkedNote = false;
   if (notes?.length) {
-    const frameById = new Map(frames.map(f => [f.id, f]));
+    const frameById = new Map(orderedFrames.map(f => [f.id, f]));
     for (const note of notes) {
       if (!note.linkedFrameId) continue;
       const target = frameById.get(note.linkedFrameId);
@@ -3335,127 +3760,57 @@ export function arrangeBoardFrames(
   const fallbackNotePad = hasLinkedNotes && !anyActualLinkedNote ? 236 : 0;
   const headroomForFrame = (frame: DesignBoardFrame): number =>
     noteReserveByFrameId.get(frame.id) ?? fallbackNotePad;
-  const maxHeadroom = frames.reduce((acc, f) => Math.max(acc, headroomForFrame(f)), 0);
+  const maxHeadroom = orderedFrames.reduce((acc, f) => Math.max(acc, headroomForFrame(f)), 0);
   const topY = maxHeadroom > 0 ? Math.max(256, maxHeadroom + 20) : 56;
-  const baseGapY = 36;
+  const baseGapY = 58;
   if (mode === 'row') {
     let cursorX = 40;
-    return frames.map(frame => {
+    return orderedFrames.map(frame => {
       const next = { ...frame, x: cursorX, y: topY };
       cursorX += frame.width + gapX;
       return next;
     });
   }
   if (mode === 'grid') {
-    const cols = computeOptimalGridColumns(frames);
-    const rows = Math.ceil(frames.length / cols);
-    const colWidths = new Array<number>(cols).fill(0);
-    const rowHeights = new Array<number>(rows).fill(0);
-    const rowChromes = new Array<number>(rows).fill(152);
-    const rowHeadrooms = new Array<number>(rows).fill(0);
-    frames.forEach((frame, index) => {
-      const col = index % cols;
-      const row = Math.floor(index / cols);
-      colWidths[col] = Math.max(colWidths[col], frame.width);
-      rowHeights[row] = Math.max(rowHeights[row], frame.height);
-      rowChromes[row] = Math.max(rowChromes[row], estimateCounterScaledChromeClearance(frame));
-      rowHeadrooms[row] = Math.max(rowHeadrooms[row], headroomForFrame(frame));
-    });
-    const colOffsets = new Array<number>(cols).fill(40);
-    for (let c = 1; c < cols; c += 1) {
-      colOffsets[c] = colOffsets[c - 1] + colWidths[c - 1] + gapX;
-    }
-    const row0Top = rowHeadrooms[0] > 0 ? Math.max(256, rowHeadrooms[0] + 20) : 56;
-    const rowOffsets = new Array<number>(rows).fill(row0Top);
-    for (let r = 1; r < rows; r += 1) {
-      rowOffsets[r] =
-        rowOffsets[r - 1] + rowHeights[r - 1] + rowChromes[r - 1] + baseGapY + rowHeadrooms[r];
-    }
-    return frames.map((frame, index) => {
-      const col = index % cols;
-      const row = Math.floor(index / cols);
-      return {
-        ...frame,
-        x: colOffsets[col],
-        y: rowOffsets[row],
-      };
-    });
+    const cols = computeOptimalGridColumns(orderedFrames);
+    return layoutOrthogonalGrid(orderedFrames, cols, gapX, baseGapY, headroomForFrame).arranged;
   }
-  // 自由错落灵感墙（Masonry / Staggered Pinboard）：多列错位瀑布流 + 有机水平呼吸偏移，
-  // 彻底区别于「双排矩阵（严格齐行齐列）」与「一行并排（单行横向长卷）」，且同时计入反向缩放标题净空与关联便签真实高度，保证全缩放范围零重叠。
-  if (frames.length <= 1) {
-    return frames.map(frame => ({ ...frame, x: 40, y: topY }));
+  // 适屏铺满（Viewport-Filling Orthogonal Sequential Grid）：
+  // 严格横平竖直 + 从左到右、从上到下顺序排列（零错位、零抖动、绝不乱序），
+  // 按当前屏幕可视宽高比（桌面 16:9 宽屏或竖屏 9:16 窗口）动态求解最铺满可视面积的列数矩阵。
+  if (orderedFrames.length <= 1) {
+    return orderedFrames.map(frame => ({ ...frame, x: 40, y: topY }));
   }
-  const gridCols = computeOptimalGridColumns(frames);
-  let freeCols: number;
-  if (frames.length <= 3) {
-    freeCols = 2;
-  } else {
-    const cap = hasWideDesktop ? 4 : 5;
-    const baseCols = Math.min(
-      cap,
-      Math.max(3, Math.ceil(Math.sqrt(frames.length * (hasWideDesktop ? 1.15 : 1.35)))),
+  const targetAspect =
+    Number.isFinite(viewportAspect) && viewportAspect > 0.2
+      ? Math.min(4.5, Math.max(0.35, viewportAspect))
+      : 16 / 9;
+  if (orderedFrames.length === 2) {
+    const cols2 = targetAspect < 0.85 ? 1 : 2;
+    return layoutOrthogonalGrid(orderedFrames, cols2, gapX, baseGapY, headroomForFrame).arranged;
+  }
+  const gridCols = computeOptimalGridColumns(orderedFrames);
+  const sumFrameArea = orderedFrames.reduce((acc, f) => acc + f.width * f.height, 0);
+  const candidates: Array<{
+    cols: number;
+    score: number;
+    arranged: DesignBoardFrame[];
+  }> = [];
+  for (let cols = 1; cols < orderedFrames.length; cols += 1) {
+    const candidate = layoutOrthogonalGrid(orderedFrames, cols, gapX, baseGapY, headroomForFrame);
+    const fitScale = Math.min(
+      targetAspect / Math.max(1, candidate.spanWidth),
+      1 / Math.max(1, candidate.spanHeight),
     );
-    freeCols =
-      baseCols === gridCols && frames.length >= gridCols + 2
-        ? Math.min(cap, gridCols + 1)
-        : baseCols;
+    const rows = Math.ceil(orderedFrames.length / cols);
+    const cellFullness = orderedFrames.length / (cols * rows);
+    const renderedArea = sumFrameArea * fitScale * fitScale * (0.86 + 0.14 * cellFullness);
+    candidates.push({ cols, score: renderedArea, arranged: candidate.arranged });
   }
-  const minFrameH = Math.max(300, Math.min(...frames.map(f => f.height)));
-  const staggerRatios = [0, 0.44, 0.19, 0.62, 0.31];
-  const jitterXPattern = [0, 32, -20, 36, -14, 24];
-  const extraYPattern = [0, 42, 16, 56, 28];
-  const initialColTop = (col: number, firstFrame: DesignBoardFrame): number => {
-    const head = headroomForFrame(firstFrame);
-    const colBaseTop = head > 0 ? Math.max(256, head + 20) : 56;
-    return colBaseTop + Math.round(minFrameH * staggerRatios[col % staggerRatios.length]);
-  };
-
-  // 第一遍先按最短列瀑布流决定每张画框落入哪一列，计入缩放标题净空与各画框关联便签真实高度，精确计算列宽与零碰撞坐标
-  const simCursorY = new Array<number>(freeCols).fill(56);
-  const assignedCol = new Array<number>(frames.length).fill(0);
-  const assignedY = new Array<number>(frames.length).fill(topY);
-  const colMaxWidths = new Array<number>(freeCols).fill(0);
-  frames.forEach((frame, index) => {
-    let targetCol = 0;
-    let y: number;
-    if (index < freeCols) {
-      targetCol = index;
-      y = initialColTop(targetCol, frame);
-    } else {
-      for (let c = 1; c < freeCols; c += 1) {
-        if (simCursorY[c] < simCursorY[targetCol]) {
-          targetCol = c;
-        }
-      }
-      y = simCursorY[targetCol] + headroomForFrame(frame);
-    }
-    assignedCol[index] = targetCol;
-    assignedY[index] = y;
-    colMaxWidths[targetCol] = Math.max(colMaxWidths[targetCol], frame.width);
-    simCursorY[targetCol] =
-      y +
-      frame.height +
-      estimateCounterScaledChromeClearance(frame) +
-      baseGapY +
-      extraYPattern[index % extraYPattern.length];
-  });
-
-  const colBaseX = new Array<number>(freeCols).fill(64);
-  for (let c = 1; c < freeCols; c += 1) {
-    colBaseX[c] = colBaseX[c - 1] + colMaxWidths[c - 1] + gapX + 84;
-  }
-
-  return frames.map((frame, index) => {
-    const col = assignedCol[index];
-    const jitterX = col === 0 && index === 0 ? 0 : jitterXPattern[index % jitterXPattern.length];
-    const x = Math.max(40, colBaseX[col] + jitterX);
-    return {
-      ...frame,
-      x,
-      y: assignedY[index],
-    };
-  });
+  candidates.sort((a, b) => b.score - a.score);
+  // 在宽屏/竖屏下若最高分列数与默认双排（grid）列数重合，选取铺满度最高的相异列数，确保三个排布预设按钮各具明确区分度
+  const chosen = candidates.find(item => item.cols !== gridCols) ?? candidates[0]!;
+  return chosen.arranged;
 }
 
 /**
@@ -4227,7 +4582,7 @@ export function renderBoardReviewDocumentHtml(
 }
 
 export function summarizeBoardDeviceHint(frames: readonly Pick<DesignBoardFrame, 'width' | 'height'>[]): string {
-  if (!frames.length) return '空白画板';
+  if (!frames.length) return '空白草稿';
   const mobileCount = frames.filter(f => f.width <= 440).length;
   const wideCount = frames.length - mobileCount;
   const first = frames[0];
@@ -4237,12 +4592,258 @@ export function summarizeBoardDeviceHint(frames: readonly Pick<DesignBoardFrame,
   return `${frames.length} 张跨端 HTML`;
 }
 
+export function normalizeDraftTopicKey(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const normalized = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[\s·|/:：—–-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 96);
+  return normalized || undefined;
+}
+
+export function isFullBoardSnapshot(
+  board: Pick<DesignBoardEntry, 'summaryProjection' | 'frames'> | null | undefined,
+): boolean {
+  if (!board || board.summaryProjection) return false;
+  return !board.frames.some(frame => frame.htmlOmitted);
+}
+
+/**
+ * 去除画框标题中与代号重复的前缀（例如 code="5b" 且 title="5b 概览（深色）" -> "概览（深色）"），避免顶栏显示 "5b 5b 概览"。
+ */
+export function stripDuplicateFrameCodePrefix(code: string, title: string): string {
+  const cleanCode = String(code ?? '').trim();
+  const cleanTitle = String(title ?? '').trim();
+  if (!cleanCode || !cleanTitle) return cleanTitle;
+  const lowerCode = cleanCode.toLowerCase();
+  const lowerTitle = cleanTitle.toLowerCase();
+  if (lowerTitle === lowerCode) return cleanTitle;
+  if (lowerTitle.startsWith(lowerCode)) {
+    const rest = cleanTitle.slice(cleanCode.length).replace(/^[\s·/:：—–-]+/, '').trim();
+    if (rest) return rest;
+  }
+  return cleanTitle;
+}
+
+export function defaultBoardSheetTitle(indexZeroBased: number): string {
+  return `纸张 ${Math.max(1, indexZeroBased + 1)}`;
+}
+
+/**
+ * 规范化草稿内页面（纸张）的展示与持久化名称：
+ * - 未命名或历史默认名（如「第 1 张纸」）统一回退为默认名 `纸张 1`、`纸张 2`；
+ * - 已取真实方案名但误带冗余前缀（如「纸张 2 · 双栏分屏优化」「第 2 张 · 改版方案」「第一张纸 · 基准」）自动剥离前缀，直接呈现真实名称。
+ */
+export function cleanBoardSheetTitle(rawTitle: string | undefined | null, indexZeroBased = 0): string {
+  const trimmed = (rawTitle ?? '').trim();
+  if (!trimmed) return defaultBoardSheetTitle(indexZeroBased);
+  const legacyDefault = /^(?:纸张\s*(\d+)|第\s*(\d+)\s*张(?:纸(?:张)?)?)$/u.exec(trimmed);
+  if (legacyDefault) {
+    const parsedNum = Number(legacyDefault[1] || legacyDefault[2]);
+    return `纸张 ${Number.isFinite(parsedNum) && parsedNum >= 1 ? parsedNum : Math.max(1, indexZeroBased + 1)}`;
+  }
+  let cur = trimmed;
+  const prefixRe =
+    /^(?:纸张\s*\d+(?:\s*\/\s*\d+)?|第\s*(?:\d+|[一二三四五六七八九十百]+)\s*张(?:纸(?:张)?)?)\s*(?:[·/:：—–-]+|\s+)\s*/u;
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = cur.replace(prefixRe, '').trim();
+    if (!next || next === cur) break;
+    cur = next;
+  }
+  return cur || trimmed;
+}
+
+export function ensureBoardSheets(
+  board: Pick<
+    DesignBoardEntry,
+    | 'createdAt'
+    | 'updatedAt'
+    | 'defaultLayout'
+    | 'deviceHint'
+    | 'winnerFrameId'
+    | 'notes'
+    | 'edges'
+    | 'frames'
+    | 'sheets'
+    | 'activeSheetId'
+  >,
+): DesignBoardSheet[] {
+  if (Array.isArray(board.sheets) && board.sheets.length > 0) {
+    const sorted = [...board.sheets]
+      .map((sheet, idx) => ({
+        ...structuredClone(sheet),
+        id: sheet.id?.trim() || `sheet-${idx + 1}`,
+        title: cleanBoardSheetTitle(sheet.title, idx),
+        order: Number.isFinite(sheet.order) ? sheet.order : idx + 1,
+        createdAt: sheet.createdAt || board.createdAt,
+        updatedAt: sheet.updatedAt || board.updatedAt,
+        defaultLayout: sheet.defaultLayout || board.defaultLayout || 'grid',
+        deviceHint: sheet.deviceHint || summarizeBoardDeviceHint(sheet.frames ?? []),
+        frames: Array.isArray(sheet.frames) ? sheet.frames : [],
+      }))
+      .sort((a, b) => a.order - b.order);
+    return sorted.map((sheet, idx) => ({ ...sheet, title: cleanBoardSheetTitle(sheet.title, idx), order: idx + 1 }));
+  }
+  return [
+    {
+      id: board.activeSheetId?.trim() || 'sheet-1',
+      title: defaultBoardSheetTitle(0),
+      order: 1,
+      createdAt: board.createdAt,
+      updatedAt: board.updatedAt,
+      defaultLayout: board.defaultLayout || 'grid',
+      deviceHint: board.deviceHint || summarizeBoardDeviceHint(board.frames ?? []),
+      ...(board.winnerFrameId ? { winnerFrameId: board.winnerFrameId } : {}),
+      ...(board.notes?.length ? { notes: structuredClone(board.notes) } : {}),
+      ...(board.edges?.length ? { edges: structuredClone(board.edges) } : {}),
+      frames: structuredClone(board.frames ?? []),
+    },
+  ];
+}
+
+export function buildBoardSheetSummaries(sheets: readonly DesignBoardSheet[]): DesignBoardSheetSummary[] {
+  return sheets.map((sheet, idx) => ({
+    id: sheet.id,
+    title: cleanBoardSheetTitle(sheet.title, idx),
+    order: idx + 1,
+    frameCount: sheet.frames.length,
+    ...(sheet.notes?.length ? { noteCount: sheet.notes.length } : {}),
+    ...(sheet.winnerFrameId ? { winnerFrameId: sheet.winnerFrameId } : {}),
+    updatedAt: sheet.updatedAt,
+  }));
+}
+
+export function materializeBoardWithSheets(
+  board: DesignBoardEntry,
+  rawSheets: readonly DesignBoardSheet[],
+  preferredActiveSheetId?: string,
+): DesignBoardEntry {
+  const sheets = (rawSheets.length > 0 ? rawSheets : ensureBoardSheets(board)).map((sheet, idx) => ({
+    ...structuredClone(sheet),
+    id: sheet.id?.trim() || `sheet-${idx + 1}`,
+    title: cleanBoardSheetTitle(sheet.title, idx),
+    order: idx + 1,
+    defaultLayout: sheet.defaultLayout || board.defaultLayout || 'grid',
+    deviceHint: summarizeBoardDeviceHint(sheet.frames ?? []),
+    ...(sheet.winnerFrameId && (sheet.frames ?? []).some(f => f.id === sheet.winnerFrameId)
+      ? { winnerFrameId: sheet.winnerFrameId }
+      : { winnerFrameId: undefined }),
+    ...(sheet.notes?.length ? { notes: sheet.notes } : { notes: undefined }),
+    ...(sheet.edges?.length ? { edges: sheet.edges } : { edges: undefined }),
+    frames: sheet.frames ?? [],
+  }));
+  const targetId = preferredActiveSheetId?.trim() || board.activeSheetId?.trim() || sheets[0]!.id;
+  const active = sheets.find(sheet => sheet.id === targetId) ?? sheets[0]!;
+  const totalFrameCount = sheets.reduce((sum, sheet) => sum + sheet.frames.length, 0);
+  const {
+    summaryProjection: _omitSummary,
+    viewedSheetId: _omitViewed,
+    sheetId: _omitSheetId,
+    ...rest
+  } = board;
+  return {
+    ...rest,
+    activeSheetId: active.id,
+    sheets,
+    sheetCount: sheets.length,
+    totalFrameCount,
+    sheetSummaries: buildBoardSheetSummaries(sheets),
+    defaultLayout: active.defaultLayout,
+    deviceHint: active.deviceHint,
+    ...(active.winnerFrameId ? { winnerFrameId: active.winnerFrameId } : { winnerFrameId: undefined }),
+    ...(active.notes?.length ? { notes: structuredClone(active.notes) } : { notes: undefined }),
+    ...(active.edges?.length ? { edges: structuredClone(active.edges) } : { edges: undefined }),
+    frames: structuredClone(active.frames),
+  };
+}
+
+/**
+ * 在不篡改服务端持久化 activeSheetId 的前提下，将指定纸张投影到顶层 frames/notes/edges 供只读或指定纸张编辑使用。
+ */
+export function projectBoardSheetView(
+  board: DesignBoardEntry,
+  targetSheetId: string,
+): DesignBoardEntry {
+  const sheets = ensureBoardSheets(board);
+  const canonical = materializeBoardWithSheets(board, sheets, board.activeSheetId);
+  const cleanSelector = targetSheetId.trim();
+  const lower = cleanSelector.toLowerCase();
+  const asNum = /^\d+$/.test(cleanSelector) ? Number(cleanSelector) : NaN;
+  const target =
+    canonical.sheets?.find(s => s.id.toLowerCase() === lower) ??
+    (Number.isFinite(asNum) && asNum >= 1 && asNum <= (canonical.sheets?.length ?? 0)
+      ? canonical.sheets?.[asNum - 1]
+      : undefined) ??
+    canonical.sheets?.find(s => s.title.trim().toLowerCase() === lower) ??
+    canonical.sheets?.[0]!;
+  if (!target || target.id === canonical.activeSheetId) {
+    return {
+      ...canonical,
+      viewedSheetId: canonical.activeSheetId,
+      sheetId: canonical.activeSheetId,
+    };
+  }
+  return {
+    ...canonical,
+    activeSheetId: canonical.activeSheetId,
+    viewedSheetId: target.id,
+    sheetId: target.id,
+    defaultLayout: target.defaultLayout,
+    deviceHint: target.deviceHint,
+    ...(target.winnerFrameId ? { winnerFrameId: target.winnerFrameId } : { winnerFrameId: undefined }),
+    ...(target.notes?.length ? { notes: structuredClone(target.notes) } : { notes: undefined }),
+    ...(target.edges?.length ? { edges: structuredClone(target.edges) } : { edges: undefined }),
+    frames: structuredClone(target.frames),
+  };
+}
+
+/**
+ * 将顶层当前画布（frames / notes / edges / defaultLayout / winnerFrameId）回写同步至当前正在展示或激活的纸张。
+ */
+export function syncBoardSheetsFromActiveRoot(board: DesignBoardEntry): DesignBoardEntry {
+  const sheets = ensureBoardSheets(board);
+  const storedActiveId = board.activeSheetId?.trim() || sheets[0]!.id;
+  const rootTargetId =
+    board.viewedSheetId?.trim() || board.sheetId?.trim() || storedActiveId;
+  const targetIdx = Math.max(0, sheets.findIndex(sheet => sheet.id === rootTargetId));
+  const currentTarget = sheets[targetIdx]!;
+  sheets[targetIdx] = {
+    ...currentTarget,
+    updatedAt: board.updatedAt || currentTarget.updatedAt,
+    defaultLayout: board.defaultLayout || currentTarget.defaultLayout,
+    deviceHint: summarizeBoardDeviceHint(board.frames),
+    ...(board.winnerFrameId && board.frames.some(f => f.id === board.winnerFrameId)
+      ? { winnerFrameId: board.winnerFrameId }
+      : { winnerFrameId: undefined }),
+    ...(board.notes?.length ? { notes: structuredClone(board.notes) } : { notes: undefined }),
+    ...(board.edges?.length ? { edges: structuredClone(board.edges) } : { edges: undefined }),
+    frames: structuredClone(board.frames),
+  };
+  const materialized = materializeBoardWithSheets(board, sheets, storedActiveId);
+  if (board.viewedSheetId && currentTarget.id !== materialized.activeSheetId) {
+    return projectBoardSheetView(materialized, currentTarget.id);
+  }
+  return materialized;
+}
+
+/**
+ * 切换当前草稿激活的纸张：先保存当前顶层画布至原激活纸张，再将目标纸张投影到顶层画布。
+ */
+export function activateBoardSheet(board: DesignBoardEntry, nextSheetId: string): DesignBoardEntry {
+  const synced = syncBoardSheetsFromActiveRoot(board);
+  const sheets = ensureBoardSheets(synced);
+  const target = sheets.find(sheet => sheet.id === nextSheetId.trim()) ?? sheets[0]!;
+  return materializeBoardWithSheets(synced, sheets, target.id);
+}
+
 export function sourceBoardIdOfVersion(note?: string, tags?: string[]): string | undefined {
   for (const tag of tags ?? []) {
-    const match = /^board:(BRD-[A-Z0-9-]+)$/i.exec(tag.trim());
+    const match = /^(?:board|draft):(BRD-[A-Z0-9-]+)$/i.exec(tag.trim());
     if (match) return match[1].toUpperCase();
   }
-  const inNote = /(?:关联画板|引自画板)[:：\s]*(BRD-[A-Z0-9-]+)/i.exec(note ?? '');
+  const inNote = /(?:关联画板|关联草稿|引自画板|引自草稿)[:：\s]*(BRD-[A-Z0-9-]+)/i.exec(note ?? '');
   return inNote ? inNote[1].toUpperCase() : undefined;
 }
 

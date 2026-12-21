@@ -19,7 +19,7 @@ namespace PrdAgent.Api.Controllers;
 [ApiController]
 [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
 [Route(CdsSsoSettings.AuthPath)]
-public sealed class CdsSsoController(
+public sealed partial class CdsSsoController(
     CdsSsoSettings settings, CdsSsoClient client, CdsSsoSessions sessions, IDataProtectionProvider protection,
     IUserService users, IJwtService jwt, IAuthSessionService localSessions, IConfiguration config,
     ILogger<CdsSsoController> logger) : ControllerBase
@@ -216,11 +216,17 @@ public sealed class CdsSsoController(
     {
         if (!settings.IsForRequest(Request)) return NotFound();
         Response.Headers["Referrer-Policy"] = "no-referrer";
-        var flow = ReadFlow();
-        if (flow is null || flow.State != state) return Back("expired", "/");
+        var gateway = state is { Length: 46 } && state.StartsWith("gw-", StringComparison.Ordinal);
+        var cookie = gateway ? GatewayFlowCookie : FlowCookie;
+        var flow = ReadFlow(cookie);
+        var origin = gateway ? GatewayOrigin() : null;
+        if (gateway && origin is null) return NotFound();
+        if (flow is null || flow.State != state || flow.GatewayOrigin != origin)
+            return gateway ? GatewayError(origin!, "expired") : Back("expired", "/");
 
-        Response.Cookies.Delete(FlowCookie, Cookie());
-        IActionResult Result(string status) => flow.BindingUser is null
+        Response.Cookies.Delete(cookie, Cookie());
+        IActionResult Result(string status) => origin is not null ? GatewayError(origin, status, flow.ReturnUrl)
+            : flow.BindingUser is null
             ? Back(status, flow.ReturnUrl)
             : LocalRedirect(QueryHelpers.AddQueryString(flow.ReturnUrl, flow.PanelBinding ? "cdsPanelBinding" : "cdsBinding", status));
 
@@ -239,6 +245,12 @@ public sealed class CdsSsoController(
                 : (flow.BindingUser, false);
             if (local is null) return Result("unbound");
             var localUser = await sessions.FindLoginUserAsync(local, ct);
+            if (origin is not null)
+            {
+                if (choose) return Result("choose");
+                if (localUser is null || flow.BindingUser is not null) return Result("denied");
+                return await FinishGatewayAsync(flow, authorization, localUser, origin, ct);
+            }
             if (flow.BindingUser is null && (choose || flow.ChooseProjectAccount || localUser is null))
             {
                 var candidates = await sessions.BoundLoginUsersAsync(authorization.Subject, ct);
@@ -434,10 +446,7 @@ public sealed class CdsSsoController(
 
             const string clientType = "admin";
             var tokenVersion = await localSessions.GetTokenVersionAsync(user.UserId, clientType, ct);
-            var mapLimit = AuthTokenLifetimes.EffectiveAccessTokenMinutes(
-                config.GetValue<int>("Jwt:AccessTokenMinutes", AuthTokenLifetimes.DefaultAccessTokenMinutes),
-                config.GetValue<int>("Auth:SessionSlidingDays", AuthTokenLifetimes.DefaultSessionSlidingDays));
-            expires = Math.Min(expires, mapLimit);
+            expires = Math.Min(expires, AccessLimitMinutes());
             var accessToken = jwt.GenerateAccessToken(user, clientType, sessionKey, tokenVersion, expiresInMinutes: expires);
             await users.UpdateLastLoginAsync(user.UserId);
             await users.UpdateLastActiveAsync(user.UserId);
@@ -477,8 +486,12 @@ public sealed class CdsSsoController(
 
     private bool IsSameOrigin() => Request.Headers.Origin.ToString() == settings.RedirectUri!.GetLeftPart(UriPartial.Authority);
 
-    private void SaveFlow(CdsSsoFlow flow) =>
-        Response.Cookies.Append(FlowCookie, _flowProtector.Protect(JsonSerializer.Serialize(flow), FlowLifetime), Cookie(FlowLifetime));
+    private int AccessLimitMinutes() => AuthTokenLifetimes.EffectiveAccessTokenMinutes(
+        config.GetValue<int>("Jwt:AccessTokenMinutes", AuthTokenLifetimes.DefaultAccessTokenMinutes),
+        config.GetValue<int>("Auth:SessionSlidingDays", AuthTokenLifetimes.DefaultSessionSlidingDays));
+
+    private void SaveFlow(CdsSsoFlow flow, string cookie = FlowCookie) =>
+        Response.Cookies.Append(cookie, _flowProtector.Protect(JsonSerializer.Serialize(flow), FlowLifetime), Cookie(FlowLifetime));
 
     private BadRequestObjectResult InvalidBinding() =>
         BadRequest(ApiResponse<object>.Fail("CDS_BINDING_EXPIRED", "绑定验证已失效，请从账户管理重新开始。"));
@@ -486,9 +499,9 @@ public sealed class CdsSsoController(
     private ObjectResult BindingUnavailable() =>
         StatusCode(503, ApiResponse<object>.Fail("CDS_BINDING_UNAVAILABLE", "暂时无法验证 CDS 账号，请稍后重试。"));
 
-    private CdsSsoFlow? ReadFlow()
+    private CdsSsoFlow? ReadFlow(string cookie)
     {
-        if (!Request.Cookies.TryGetValue(FlowCookie, out var encrypted)) return null;
+        if (!Request.Cookies.TryGetValue(cookie, out var encrypted)) return null;
         try { return JsonSerializer.Deserialize<CdsSsoFlow>(_flowProtector.Unprotect(encrypted)); }
         catch (Exception ex) when (ex is CryptographicException or JsonException) { return null; }
     }

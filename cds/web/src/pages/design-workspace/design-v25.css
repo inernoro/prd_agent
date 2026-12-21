@@ -195,7 +195,8 @@
 .dw-fl-body a { word-break: break-all; }
 .dw-fl-ver { display: flex !important; align-items: center; gap: 10px; color: var(--dw-muted); font-size: 12px; }
 .dw-fl-ver::before, .dw-fl-ver::after { content: ""; flex: 1; height: 1px; background: var(--dw-line); }
-.dw-fl-compose { display: grid; gap: 8px; }
+.dw-fl-compose { display: grid; gap: 9px; }
+.dw-cv-story > .dw-fl-compose { margin-top: 2px; padding-top: 10px; border-top: 1px solid var(--dw-line); }
 .dw-fl-kinds { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px; border-radius: 9px; background: var(--dw-sunken); justify-self: start; }
 .dw-fl-kinds button { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 12px; border: 0; border-radius: 7px; background: none; color: var(--dw-muted); font: inherit; font-size: 13px; cursor: pointer; }
 .dw-fl-kinds button[aria-checked=true] { background: var(--dw-pane); color: var(--dw-ink); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / .1); }
@@ -203,11 +204,14 @@
 .dw-fl-kinds small { font-size: 12px; color: var(--dw-muted); }
 .dw-fl-hint { margin: 0; font-size: 12px; color: var(--dw-muted); }
 .dw-fl-compose label b { color: var(--dw-link-ink); }
-.dw-fl-compose label small { margin-left: 6px; font-size: 12px; color: var(--dw-muted); font-weight: 400; }
+.dw-fl-compose label small { margin-left: auto; font-size: 12px; color: var(--dw-muted); font-weight: 400; }
 .dw-fl-count[data-over] { color: var(--dw-danger-text); }
 .dw-fl-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.dw-fl-lab { display: flex; align-items: baseline; gap: 4px; }
+.dw-fl-lab { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; width: 100%; }
 .dw-fl-lab .dw-fl-count { margin-left: auto; }
+.dw-cv-story .dw-dl-compose-row { display: grid; gap: 8px; }
+.dw-cv-story .dw-dl-compose-actions { width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.dw-cv-story .dw-dl-compose-actions > .ep-button { margin-left: auto; }
 .dw-fl-earlier { justify-self: start; text-align: left; }
 .dw-fl-body[data-clamp] > :first-child { max-height: 15em; overflow: hidden; -webkit-mask-image: linear-gradient(black 70%, transparent); mask-image: linear-gradient(black 70%, transparent); }
 .dw-fl-more { display: inline-block; margin-top: 4px; font-size: 12.5px; }

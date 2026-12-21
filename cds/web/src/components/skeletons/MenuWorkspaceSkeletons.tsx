@@ -39,6 +39,7 @@ function DesignFolderPlaceholders(): JSX.Element {
 
 function DesignLibrarySkeleton({ search }: { search: URLSearchParams }): JSX.Element {
   const frameworks = search.get('view') === 'frameworks';
+  const foldersWall = !frameworks && search.get('view') === 'folders';
   const list = !frameworks && search.get('mode') === 'list';
   const status = search.get('status') || search.get('filter');
   const scoped = Boolean(search.get('group') || search.get('module'));
@@ -62,11 +63,16 @@ function DesignLibrarySkeleton({ search }: { search: URLSearchParams }): JSX.Ele
       </div>}
     </div>
     <div className="dw-gallery dw-library">
-      {frameworks ? <DesignCardPlaceholders list={false} /> : filtered ? <>
+      {frameworks ? <DesignCardPlaceholders list={false} /> : foldersWall ? <>
+        <section aria-label="文件夹">
+          <h2>文件夹 <span className="cds-loading-skeleton-line inline-block size-3" /></h2>
+          <DesignFolderPlaceholders />
+        </section>
+      </> : filtered ? <>
         {status === 'attention' && !scoped && !search.get('tag') && !search.get('frameworkFilter') &&
           <section aria-label="等你处理"><h2>等你处理</h2><DesignCardPlaceholders list={list} /></section>}
-        <section>
-          <h2><span className="cds-loading-skeleton-line inline-block h-3.5 w-20" /></h2>
+        <section aria-label="全部最新更新">
+          <h2><span className="cds-loading-skeleton-line inline-block h-3.5 w-24" /></h2>
           <DesignCardPlaceholders list={list} />
         </section>
       </> : <>
@@ -74,10 +80,9 @@ function DesignLibrarySkeleton({ search }: { search: URLSearchParams }): JSX.Ele
           <h2>等你处理 <span className="cds-loading-skeleton-line inline-block size-3" /></h2>
           <div className="dw-skeleton-attention"><span className="cds-loading-skeleton-line h-3 w-32" /></div>
         </section>
-        <section aria-label="最近更新"><h2>最近更新</h2><DesignCardPlaceholders list={list} /></section>
-        <section aria-label="文件夹">
-          <h2>文件夹 <span className="cds-loading-skeleton-line inline-block size-3" /></h2>
-          <DesignFolderPlaceholders />
+        <section aria-label="全部最新更新">
+          <h2><span className="cds-loading-skeleton-line inline-block h-3.5 w-28" /></h2>
+          <DesignCardPlaceholders list={list} />
         </section>
       </>}
     </div>
@@ -121,12 +126,12 @@ function DesignDraftSkeleton({ sideClosed }: { sideClosed: boolean }): JSX.Eleme
 
 export function DesignWorkspaceSkeleton({ search }: { search: URLSearchParams }): JSX.Element {
   const draft = search.get('design');
-  const board = search.get('board');
+  const board = search.get('board') || search.get('draft');
   const tab = search.get('tab');
   const delivery = draft && (!tab || tab === 'delivery');
   const isBoard = Boolean(board && !draft);
   const detail = Boolean(draft || search.get('brief') || (search.get('framework') && search.has('tab')));
-  const label = isBoard ? '正在读取自由画板' : '正在读取设计工作区';
+  const label = isBoard ? '正在读取草稿' : '正在读取设计工作区';
   return <div role="status" aria-label={label} aria-busy="true">
     {isBoard ? <div data-design-board-skeleton aria-hidden="true" className="p-4">
       <div className="flex h-11 items-center gap-3">

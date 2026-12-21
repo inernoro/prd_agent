@@ -25,6 +25,8 @@ export function canManageAccountScope(state: StateService | undefined, actor: im
   const scope = accountAdministrationScope(state, actor.id);
   const principalId = humanPrincipalId(target.id);
   if (state && isHumanProjectGrantUpdatePending(state, principalId)) return false;
+  // A finite set of assignments cannot delegate or take control of an open-ended grant.
+  if (state?.getPrincipal(principalId)?.futureProjectGrant) return false;
   // A disabled account retains its assignments so the same scoped administrator can restore it.
   const assigned = (state?.getProjectGrants() ?? []).filter(row => row.principalId === principalId && !row.revokedAt);
   return assigned.length ? assigned.every(row => scope.has(row.projectId)) : target.createdByAccountId === actor.id;

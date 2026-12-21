@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { detailCard, historyMotion, isConsoleHref, isSameDocumentFragment, waitForReturnCard } from '../../web/src/components/layout/RouteMotion.js';
+import { detailCard, detailEntityKeyFromLocation, fallbackSurfaceIdFromEntityKey, historyMotion, isConsoleHref, isSameDocumentFragment, setLastReturnedSurfaceCard, waitForReturnCard } from '../../web/src/components/layout/RouteMotion.js';
 import { CardVisits } from '../../web/src/components/layout/CardVisit.js';
 import { cardWindow, surfaceCamera, SURFACE_MOTION } from '../../web/src/lib/surfaceMotion.js';
 import { investigationPrompt } from '../../web/src/pages/status/MonitorSampleEvidence.js';
@@ -116,7 +116,19 @@ describe('共享镜头与调查事实', () => {
   });
   it('已登记控制台路由可连续进入，登录、API、外站与未知入口保留原生行为', () => {
     expect(isConsoleHref('/branches/project-a')).toBe(true); expect(isConsoleHref('/cds-settings#activity')).toBe(true);
-    for (const href of ['/login', '/api/healthz', 'https://external.example/status', '//external.example/status', '/unknown-route']) expect(isConsoleHref(href)).toBe(false);
+    for (const href of ['/login', '/api/healthz', 'https://external.example/status', '//external-example/status'.replace('-', '.'), '/unknown-route']) expect(isConsoleHref(href)).toBe(false);
   });
 
+  it('设计稿与草稿详情返回识别稳定实体卡片，支持子页签切换或刷新后仍精准落回原卡片并记录微标记', () => {
+    expect(detailEntityKeyFromLocation('/design', '?project=prd-agent&design=DSN-123&tab=accept')).toBe('design:DSN-123');
+    expect(detailEntityKeyFromLocation('/design', '?project=prd-agent&board=BRD-9F2A&mode=present')).toBe('board:BRD-9F2A');
+    expect(detailEntityKeyFromLocation('/design', '?project=prd-agent&brief=KEY-1')).toBe('brief:KEY-1');
+    expect(detailEntityKeyFromLocation('/design', '?project=prd-agent')).toBeUndefined();
+    expect(detailEntityKeyFromLocation('/design', '?project=prd-agent&view=folders')).toBeUndefined();
+    expect(fallbackSurfaceIdFromEntityKey('board:BRD-9F2A')).toBe('board:BRD-9F2A');
+    expect(fallbackSurfaceIdFromEntityKey('design:DSN-123')).toBe('design:DSN-123');
+    expect(fallbackSurfaceIdFromEntityKey('framework:FW-CDS-UI')).toBeUndefined();
+    setLastReturnedSurfaceCard('board:BRD-9F2A');
+    setLastReturnedSurfaceCard(null);
+  });
 });

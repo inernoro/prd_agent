@@ -100,6 +100,28 @@ export function createAccountIdentitiesRouter(options: Options): Router {
     ]);
   }
 
+  // Read only the identity needed for setup. Opening the link must never consume it.
+  router.post('/auth/invitations/preview', async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    try {
+      const invited = await authService.findAccountInvitation(req.body?.invitation);
+      if (!invited) {
+        res.status(400).json({ code: 'invalid_invitation', error: '链接无效、已使用或已过期，请联系邀请人重新获取链接。' });
+        return;
+      }
+      res.json({
+        username: invited.username || invited.githubLogin,
+        recovery: invited.invitationForRecovery === true,
+        providers: {
+          github: Boolean(invited.externalLoginAllowed && providers.github),
+          google: Boolean(invited.externalLoginAllowed && providers.google),
+        },
+      });
+    } catch {
+      res.status(503).json({ code: 'invitation_unavailable', error: '暂时无法核对邀请，请稍后重试。' });
+    }
+  });
+
   router.post('/auth/invitations/activate', async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     try {
@@ -114,7 +136,7 @@ export function createAccountIdentitiesRouter(options: Options): Router {
       res.json({ user: toPublicUser(user) });
     } catch (error) {
       if (error instanceof LocalAuthError) res.status(400).json({ code: error.code, error: error.message });
-      else res.status(503).json({ code: 'invitation_unavailable', error: '暂时无法激活，请重新读取登录页' });
+      else res.status(503).json({ code: 'invitation_unavailable', error: '无法确认激活结果，请用新密码尝试登录。' });
     }
   });
 
@@ -258,7 +280,7 @@ export function createAccountIdentitiesRouter(options: Options): Router {
           return;
         }
         await signIn(req, res, user, '使用已验证的第三方身份激活 CDS 账号');
-        res.redirect(302, `${ACCOUNT_PATH}#my-account`);
+        res.redirect(302, `${ACCOUNT_PATH}?external=activated&provider=${provider}#my-account`);
         return;
       }
       const user = await authService.findUserByExternalIdentity(provider, subject);

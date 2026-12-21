@@ -1,10 +1,11 @@
-/* CDS 设计 · 自由画板 2D 多 HTML 沙箱画布、方案便签与流程连线、画框投票拍板、免登录签名分享、MCP 交接与多格式真导出工作台 */
+/* CDS 设计 · 设计草稿（含多张纸张 Sheets）2D 多 HTML 沙箱画布、方案便签与流程连线、画框投票拍板、免登录签名分享、MCP 交接与多格式真导出工作台 */
 import {
   Award,
   BookOpen,
   Check,
   ChevronDown,
   ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
   Edit3,
@@ -13,24 +14,21 @@ import {
   Globe,
   Grid2X2,
   Hand,
-  History,
+  Layers,
   LayoutGrid,
   Link2,
-  Lock,
   Map as MapIcon,
   MessageSquare,
   Minus,
   MousePointer,
   Play,
   Plus,
-  RotateCcw,
   Rows3,
   Share2,
   StickyNote,
   ThumbsUp,
   Trash2,
   Upload,
-  Users,
 } from 'lucide-react';
 import {
   memo,
@@ -47,6 +45,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { CdsGem } from '@/components/brand/CdsGem';
+import { RouteMotionCommit } from '@/components/layout/RouteMotion';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 
 function BoardDialog({
@@ -109,17 +108,27 @@ import type {
   DesignTeamGroup,
 } from '../../../../src/shared/design-workspace';
 import {
+  activateBoardSheet,
   alignNotesToFrames,
   applyJsonCanvasDocument,
   canvasBoardSource,
+  classifyBoardWheelEvent,
+  cleanBoardSheetTitle,
+  computeFrameMaxHeaderScale,
   computeNextGridFramePosition,
+  createBoardWheelStreamState,
+  defaultBoardSheetTitle,
+  detectMacLikePlatform,
+  ensureBoardSheets,
+  extractBoardFramePreviewMeta,
   sameBoardSource,
+  syncBoardSheetsFromActiveRoot,
   type BoardSource,
+  type DesignBoardInputMode,
   arrangeBoardFrames,
   buildBoardFrameRuntimeBridge,
   buildBoardZipBytes,
   buildW3cDesignTokensJson,
-  effectiveBoardVisibility,
   formatBoardVisualTweakPatch,
   parseBoardZipBytes,
   parsePortableDcHtml,
@@ -139,7 +148,7 @@ import {
   type DesignBoardLayoutMode,
   type DesignBoardNote,
   type DesignBoardShareRecord,
-  type DesignBoardVisibility,
+  type DesignBoardSheet,
   type JsonCanvasDocument,
 } from '../../../../src/shared/design-board';
 
@@ -151,6 +160,7 @@ export type BoardPanelKind =
   | 'note'
   | 'frame-edit'
   | 'review'
+  | 'sheets'
   | 'versions'
   | 'import';
 
@@ -165,8 +175,40 @@ export interface MapHostedPageListItem {
 }
 
 const PREFERRED_LAYOUT_STORAGE_KEY = 'cds-board-preferred-layout';
+const PREFERRED_INPUT_MODE_STORAGE_KEY = 'cds-board-input-mode';
 const BOARD_CAMERA_STORAGE_PREFIX = 'cds-board-camera:';
 const MAP_ORIGIN_STORAGE_KEY = 'cds-board-map-origin';
+
+export function readPreferredBoardInputMode(): DesignBoardInputMode {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const saved = window.localStorage.getItem(PREFERRED_INPUT_MODE_STORAGE_KEY);
+      if (saved === 'auto' || saved === 'trackpad' || saved === 'mouse') {
+        return saved;
+      }
+    }
+  } catch {
+    /* ignore storage access restriction */
+  }
+  return 'auto';
+}
+
+function savePreferredBoardInputMode(mode: DesignBoardInputMode): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(PREFERRED_INPUT_MODE_STORAGE_KEY, mode);
+    }
+  } catch {
+    /* ignore storage access restriction */
+  }
+}
+
+interface WebKitGestureEvent extends Event {
+  readonly scale?: number;
+  readonly rotation?: number;
+  readonly clientX?: number;
+  readonly clientY?: number;
+}
 
 export function readPreferredBoardLayout(
   fallback: DesignBoardLayoutMode = 'grid',
@@ -203,10 +245,21 @@ interface SavedBoardCamera {
 const MIN_CANVAS_ZOOM = 0.05;
 const MAX_CANVAS_ZOOM = 2;
 
-function readSavedBoardCamera(projectId: string, boardId: string): SavedBoardCamera | null {
+function readSavedBoardCamera(
+  projectId: string,
+  boardId: string,
+  sheetId?: string,
+): SavedBoardCamera | null {
   try {
     if (typeof window !== 'undefined' && window.localStorage && projectId && boardId) {
-      const raw = window.localStorage.getItem(`${BOARD_CAMERA_STORAGE_PREFIX}${projectId}:${boardId}`);
+      const sheetKey = sheetId
+        ? `${BOARD_CAMERA_STORAGE_PREFIX}${projectId}:${boardId}:${sheetId}`
+        : '';
+      const raw =
+        (sheetKey ? window.localStorage.getItem(sheetKey) : null) ??
+        (!sheetId || sheetId === 'sheet-1'
+          ? window.localStorage.getItem(`${BOARD_CAMERA_STORAGE_PREFIX}${projectId}:${boardId}`)
+          : null);
       if (!raw) return null;
       const parsed = JSON.parse(raw) as Partial<SavedBoardCamera>;
       if (
@@ -228,11 +281,17 @@ function readSavedBoardCamera(projectId: string, boardId: string): SavedBoardCam
   return null;
 }
 
-function saveBoardCamera(projectId: string, boardId: string, cam: SavedBoardCamera): void {
+function saveBoardCamera(
+  projectId: string,
+  boardId: string,
+  cam: SavedBoardCamera,
+  sheetId?: string,
+): void {
   try {
     if (typeof window !== 'undefined' && window.localStorage && projectId && boardId) {
+      const suffix = sheetId ? `:${sheetId}` : '';
       window.localStorage.setItem(
-        `${BOARD_CAMERA_STORAGE_PREFIX}${projectId}:${boardId}`,
+        `${BOARD_CAMERA_STORAGE_PREFIX}${projectId}:${boardId}${suffix}`,
         JSON.stringify({
           x: Math.round(cam.x),
           y: Math.round(cam.y),
@@ -247,6 +306,7 @@ function saveBoardCamera(projectId: string, boardId: string, cam: SavedBoardCame
 
 export interface BoardFrameDecisionInput {
   action: 'vote' | 'comment' | 'select-winner' | 'promote-requirement';
+  sheetId?: string;
   comment?: string;
   visualPatch?: { tweaks: BoardVisualTweakItem[]; intentNote?: string };
   winner?: boolean;
@@ -484,7 +544,7 @@ function resolveBoardNoteById(board: DesignBoardEntry, noteId?: string): DesignB
   return board.notes?.[0] ?? null;
 }
 
-const BOARD_HINT = '可直接点击画面内部按钮交互 · 支持键盘方向键切帧 · Esc 退出回 2D 画板';
+const BOARD_HINT = '可直接点击画面内部按钮交互 · 支持键盘方向键切帧 · Esc 退出回 2D 草稿画布';
 
 function computeAdaptiveGridStep(z: number): number {
   let step = 24 * z;
@@ -585,13 +645,17 @@ export function DesignBoardCanvas({
   onBackToLibrary,
   onOpenDesign,
   onOpenBrief,
-  onUpdateBoard,
+  onUpdateBoard: rawOnUpdateBoard,
   onForkBoard,
   onDecideFrame,
   onCreateShare,
   onRevokeShare,
-  onTagVersion,
-  onRollbackVersion,
+  onCreateSheet,
+  onUpdateSheet,
+  onDeleteSheet,
+  onSelectSheetUrl,
+  onMergeDraft,
+  onDeleteBoard,
   onImportFromMap,
 }: {
   projectId: string;
@@ -623,10 +687,23 @@ export function DesignBoardCanvas({
   onDecideFrame?: (frameId: string, input: BoardFrameDecisionInput) => Promise<DesignBoardEntry | void>;
   onCreateShare?: (expiresInHours: number, label?: string) => Promise<BoardShareCreationResult | void>;
   onRevokeShare?: (shareId: string) => Promise<DesignBoardEntry | void>;
-  onTagVersion?: (label?: string, note?: string) => Promise<DesignBoardEntry | void>;
-  onRollbackVersion?: (version: number, note?: string) => Promise<DesignBoardEntry | void>;
+  onCreateSheet?: (title?: string, fromSheetId?: string) => Promise<DesignBoardEntry | void>;
+  onUpdateSheet?: (
+    sheetId: string,
+    patch: { title?: string; activate?: boolean; order?: number },
+  ) => Promise<DesignBoardEntry | void>;
+  onDeleteSheet?: (sheetId: string) => Promise<DesignBoardEntry | void>;
+  onSelectSheetUrl?: (sheetId: string) => void;
+  onMergeDraft?: (sourceBoardId: string, deleteSource?: boolean) => Promise<DesignBoardEntry | void>;
+  onDeleteBoard?: (boardId: string) => Promise<boolean | void>;
   onImportFromMap?: (payload: Record<string, unknown>) => Promise<Record<string, unknown>>;
 }) {
+  const onUpdateBoard = useCallback(
+    (updated: DesignBoardEntry) => {
+      rawOnUpdateBoard(syncBoardSheetsFromActiveRoot(updated));
+    },
+    [rawOnUpdateBoard],
+  );
   const stageRef = useRef<HTMLDivElement>(null);
   const gridLayerRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
@@ -765,10 +842,22 @@ export function DesignBoardCanvas({
     setSpecFrameworkId(defaultSpecFwId);
   }, [defaultSpecFwId]);
 
-  const [versionLabelDraft, setVersionLabelDraft] = useState('');
-  const [versionNoteDraft, setVersionNoteDraft] = useState('');
-  const [versionBusy, setVersionBusy] = useState(false);
-  const [versionError, setVersionError] = useState('');
+  const [newSheetTitleDraft, setNewSheetTitleDraft] = useState('');
+  const [renamingSheetId, setRenamingSheetId] = useState<string | null>(null);
+  const [renameSheetDraft, setRenameSheetDraft] = useState('');
+  const [draftTitleInput, setDraftTitleInput] = useState(activeBoard.title);
+  const [mergeSourceBoardId, setMergeSourceBoardId] = useState('');
+  const [mergeDeleteSource, setMergeDeleteSource] = useState(false);
+  const [confirmDeleteDraft, setConfirmDeleteDraft] = useState(false);
+  const [sheetBusy, setSheetBusy] = useState(false);
+  const [sheetError, setSheetError] = useState('');
+
+  useEffect(() => {
+    setDraftTitleInput(activeBoard.title);
+    setConfirmDeleteDraft(false);
+    setRenamingSheetId(null);
+    setSheetError('');
+  }, [activeBoard.id, activeBoard.title]);
 
   const [importTab, setImportTab] = useState<'local' | 'map'>('local');
   const [mapMode, setMapMode] = useState<'share' | 'apikey'>('share');
@@ -866,6 +955,7 @@ export function DesignBoardCanvas({
     return activeBoard.winnerFrameId ?? '';
   }, [activeBoard.frames, activeBoard.winnerFrameId, initialFrameCode, presentMode]);
 
+  const displayedSheetId = activeBoard.viewedSheetId ?? activeBoard.sheetId ?? activeBoard.activeSheetId;
   const [selectedFrameId, setSelectedFrameId] = useState(initialSelected);
   useEffect(() => {
     setSelectedFrameId(initialSelected);
@@ -881,7 +971,7 @@ export function DesignBoardCanvas({
     preDrillCamRef.current = null;
     draftGeometryRef.current = null;
     setDraftGeometry(null);
-  }, [activeBoard.id, activeBoard.defaultLayout, initialSelected]);
+  }, [activeBoard.id, displayedSheetId, activeBoard.defaultLayout, initialSelected]);
 
   useEffect(() => {
     setNotesVisible(panel === 'note');
@@ -931,6 +1021,12 @@ export function DesignBoardCanvas({
 
   // Keep active drag state & latest gesture inputs in refs so mid-drag state updates
   // never reinstall listeners, drop gestures, or fire mid-drag HTTP PUTs
+  const boardRootRef = useRef<HTMLElement | null>(null);
+  const [inputMode, setInputMode] = useState<DesignBoardInputMode>(() => readPreferredBoardInputMode());
+  const inputModeRef = useRef<DesignBoardInputMode>(inputMode);
+  inputModeRef.current = inputMode;
+  const wheelStreamRef = useRef(createBoardWheelStreamState());
+  const isMacPlatformRef = useRef<boolean>(detectMacLikePlatform());
   const dragStateRef = useRef<
     | {
         kind: 'pan';
@@ -941,6 +1037,7 @@ export function DesignBoardCanvas({
         origY: number;
         selectCandidateFrameId?: string;
         moved: boolean;
+        startedWithButtons?: boolean;
         samples: Array<{ x: number; y: number; t: number }>;
       }
     | {
@@ -952,6 +1049,7 @@ export function DesignBoardCanvas({
         frameOrigins: Map<string, { x: number; y: number; width: number; height: number }>;
         noteOrigins: Map<string, { x: number; y: number }>;
         moved: boolean;
+        startedWithButtons?: boolean;
       }
     | {
         kind: 'resize-frame';
@@ -964,6 +1062,7 @@ export function DesignBoardCanvas({
         origW: number;
         origH: number;
         moved: boolean;
+        startedWithButtons?: boolean;
       }
     | {
         kind: 'marquee';
@@ -972,6 +1071,7 @@ export function DesignBoardCanvas({
         stageTop: number;
         startX: number;
         startY: number;
+        startedWithButtons?: boolean;
       }
     | null
   >(null);
@@ -1030,7 +1130,13 @@ export function DesignBoardCanvas({
       worldRef.current.style.transform = `translate(${c.x.toFixed(2)}px, ${c.y.toFixed(2)}px) scale(${c.zoom})`;
     }
     if (userMovedCameraRef.current && !embedMode) {
-      saveBoardCamera(projectId, gestureCtxRef.current.activeBoard.id, c);
+      const curBoard = gestureCtxRef.current.activeBoard;
+      saveBoardCamera(
+        projectId,
+        curBoard.id,
+        c,
+        curBoard.viewedSheetId ?? curBoard.sheetId ?? curBoard.activeSheetId,
+      );
     }
     setZoom(c.zoom);
     setPan({ x: Math.round(c.x), y: Math.round(c.y) });
@@ -1264,12 +1370,19 @@ export function DesignBoardCanvas({
     const tab = activePresentTabRef.current;
     const strip = tab?.parentElement;
     const measure = () => {
-      // 只移动画框条，避免直达末帧或切换时把整个演示页卷走。
+      // 只滚动底部放映滚轮小地图，将当前放映帧平滑居中于放映窗口，绝不卷动整个舞台
       if (tab && strip) {
         const active = tab.getBoundingClientRect();
         const bounds = strip.getBoundingClientRect();
-        if (active.left < bounds.left + 4) strip.scrollLeft += active.left - bounds.left - 4;
-        else if (active.right > bounds.right - 4) strip.scrollLeft += active.right - bounds.right + 4;
+        const targetDelta =
+          active.left + active.width / 2 - (bounds.left + bounds.width / 2);
+        if (Math.abs(targetDelta) > 2) {
+          const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
+          strip.scrollLeft = Math.max(
+            0,
+            Math.min(maxScroll, Math.round(strip.scrollLeft + targetDelta)),
+          );
+        }
       }
       const r = el.getBoundingClientRect();
       if (r.width > 120 && r.height > 120) {
@@ -1338,7 +1451,7 @@ export function DesignBoardCanvas({
             setInteractiveFrameId(target.id);
             focusSingleFrameRef.current(target.id);
           }
-          const msg = `已跳转至画板关联画面「${cleanTitle}」`;
+          const msg = `已跳转至草稿关联画面「${cleanTitle}」`;
           flashHud(target.code, msg);
           announce(`${target.code} · ${msg}`);
         } else if (resolved?.kind === 'current') {
@@ -1351,7 +1464,7 @@ export function DesignBoardCanvas({
               : navInput.navKind === 'form'
                 ? '静态原型已拦截表单提交，保持当前画面'
                 : navInput.isNav && labelText
-                  ? `当前画板未包含${labelText}独立画面，已保留在当前帧`
+                  ? `当前纸张未包含${labelText}独立画面，已保留在当前帧`
                   : `${labelText ? `${labelText}为` : '该项为'}静态原型占位链接，已保留在当前帧`;
           flashHud('原型占位', msg);
           announce(msg);
@@ -1403,13 +1516,44 @@ export function DesignBoardCanvas({
             : data.deltaMode === 2
               ? data.deltaY * 120
               : data.deltaY;
+        const finePinch = data.deltaMode === 0 && Math.abs(normDy) < 28;
+        const clampedStep = Math.max(-0.22, Math.min(0.22, -normDy * (finePinch ? 0.0095 : 0.006)));
         const nextZ = Math.min(
           MAX_CANVAS_ZOOM,
-          Math.max(MIN_CANVAS_ZOOM, cur.zoom * Math.exp(-normDy * 0.006)),
+          Math.max(MIN_CANVAS_ZOOM, cur.zoom * Math.exp(clampedStep)),
         );
         const wx = (sx - cur.x) / cur.zoom;
         const wy = (sy - cur.y) / cur.zoom;
-        applyCameraDom(sx - wx * nextZ, sy - wy * nextZ, nextZ, true);
+        applyCameraDom(sx - wx * nextZ, sy - wy * nextZ, nextZ, false);
+      } else if (data.kind === 'safari-pinch' && typeof data.scaleRatio === 'number' && data.scaleRatio > 0) {
+        const stage = stageRef.current;
+        if (!stage) return;
+        stopCameraAnim();
+        userMovedCameraRef.current = true;
+        const rect = stage.getBoundingClientRect();
+        const cur = cameraRef.current;
+        let sx = rect.width / 2;
+        let sy = rect.height / 2;
+        if (
+          typeof data.frameId === 'string' &&
+          typeof data.clientX === 'number' &&
+          typeof data.clientY === 'number'
+        ) {
+          const frameNode = stage.querySelector<HTMLElement>(
+            `.db-frame-node[data-frame-id="${CSS.escape(data.frameId)}"] .db-frame-viewport`,
+          );
+          if (frameNode) {
+            const fr = frameNode.getBoundingClientRect();
+            sx = fr.left - rect.left + data.clientX * cur.zoom;
+            sy = fr.top - rect.top + data.clientY * cur.zoom;
+          }
+        }
+        const nextZ = Number(
+          Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, cur.zoom * data.scaleRatio)).toFixed(4),
+        );
+        const wx = (sx - cur.x) / cur.zoom;
+        const wy = (sy - cur.y) / cur.zoom;
+        applyCameraDom(sx - wx * nextZ, sy - wy * nextZ, nextZ, false);
       }
     };
     window.addEventListener('message', onMessage);
@@ -1543,18 +1687,24 @@ export function DesignBoardCanvas({
         ? (board.notes ?? []).find(n => n.linkedFrameId === target.id)
         : undefined;
       const topWorldY = linkedNote ? Math.min(target.y, linkedNote.y) : target.y;
-      const bottomWorldY = target.y + target.height + (embedMode ? 40 : 74);
-      const boxH = Math.max(240, bottomWorldY - topWorldY);
-      const padTop = linkedNote ? 24 : 50;
-      const padBottom = 58;
-      const padX = 28;
+      const noteLeadWorldH = Math.max(0, target.y - topWorldY);
+      const worldArtboardH = Math.max(200, target.height + noteLeadWorldH);
+      const padTop = 20;
+      const padBottom = 72;
+      const padX = 36;
+      const chromeTopPx = 40;
+      const chromeBottomPx = embedMode ? 12 : 46;
+      const chromeScreenH = chromeTopPx + chromeBottomPx;
       const availW = Math.max(200, rect.width - padX * 2);
-      const availH = Math.max(200, rect.height - padTop - padBottom);
+      const availScreenH = Math.max(220, rect.height - padTop - padBottom);
+      const availArtboardH = Math.max(150, availScreenH - chromeScreenH);
       const nextZoom = Number(
-        Math.min(1.02, Math.max(0.25, Math.min(availW / target.width, availH / boxH))).toFixed(4),
+        Math.min(1.0, Math.max(0.22, Math.min(availW / target.width, availArtboardH / worldArtboardH))).toFixed(4),
       );
+      const totalRenderedScreenH = worldArtboardH * nextZoom + chromeScreenH;
+      const topScreenY = padTop + Math.max(0, (availScreenH - totalRenderedScreenH) / 2);
       const targetPanX = Math.round(rect.width / 2 - (target.x + target.width / 2) * nextZoom);
-      const targetPanY = Math.round(padTop + availH / 2 - ((topWorldY + bottomWorldY) / 2) * nextZoom);
+      const targetPanY = Math.round(topScreenY - topWorldY * nextZoom);
       preDrillCamRef.current = null;
       userMovedCameraRef.current = true;
       animateCameraTo(targetPanX, targetPanY, nextZoom, immediate);
@@ -1577,7 +1727,13 @@ export function DesignBoardCanvas({
         return undefined;
       }
     }
-    const remembered = !embedMode ? readSavedBoardCamera(projectId, currentBoard.id) : null;
+    const remembered = !embedMode
+      ? readSavedBoardCamera(
+          projectId,
+          currentBoard.id,
+          currentBoard.viewedSheetId ?? currentBoard.sheetId ?? currentBoard.activeSheetId,
+        )
+      : null;
     if (remembered) {
       userMovedCameraRef.current = true;
       applyCameraDom(remembered.x, remembered.y, remembered.zoom, true);
@@ -1607,7 +1763,7 @@ export function DesignBoardCanvas({
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [activeBoard.id, projectId, embedMode, isFullscreen, presentMode, initialFrameCode, applyCameraDom, fitAllFrames, focusSingleFrame]);
+  }, [activeBoard.id, displayedSheetId, projectId, embedMode, isFullscreen, presentMode, initialFrameCode, applyCameraDom, fitAllFrames, focusSingleFrame]);
 
   // 120fps GPU Pan/Zoom, Canvas-First Hit Shield, Local-Draft Node Drag (single commit on mouseup), and Smooth Exponential Pinch/Wheel
   useEffect(() => {
@@ -1659,7 +1815,15 @@ export function DesignBoardCanvas({
     const onDown = (event: PointerEvent) => {
       if (window.innerWidth < 768) return;
       if (dragStateRef.current) return;
-      if (event.pointerType === 'mouse' && event.button !== 0 && event.button !== 1) return;
+      // On macOS, Control + Left Click opens native contextmenu without reliable pointerup.
+      if (
+        event.pointerType === 'mouse' &&
+        ((event.button !== 0 && event.button !== 1) ||
+          (isMacPlatformRef.current && event.button === 0 && event.ctrlKey))
+      ) {
+        return;
+      }
+      const startedWithButtons = typeof event.buttons === 'number' && event.buttons > 0;
       const target = event.target as HTMLElement | null;
       if (!target || target.closest('.db-float-bar, .db-minimap-dock, .db-interact-banner, .db-tweak-capsule')) return;
       const ctx = gestureCtxRef.current;
@@ -1696,6 +1860,7 @@ export function DesignBoardCanvas({
           origW: frame.width,
           origH: frame.height,
           moved: false,
+          startedWithButtons,
         };
         return;
       }
@@ -1740,6 +1905,7 @@ export function DesignBoardCanvas({
           frameOrigins,
           noteOrigins,
           moved: false,
+          startedWithButtons,
         };
         return;
       }
@@ -1768,6 +1934,7 @@ export function DesignBoardCanvas({
           stageTop: rect.top,
           startX: sx,
           startY: sy,
+          startedWithButtons,
         };
         return;
       }
@@ -1796,6 +1963,7 @@ export function DesignBoardCanvas({
           origY: cur.y,
           selectCandidateFrameId: shield?.dataset.frameShield,
           moved: false,
+          startedWithButtons,
           samples: [{ x: event.clientX, y: event.clientY, t: performance.now() }],
         };
       }
@@ -1819,6 +1987,15 @@ export function DesignBoardCanvas({
     const onMove = (event: PointerEvent) => {
       const dragState = dragStateRef.current;
       if (!dragState || event.pointerId !== dragState.pointerId) return;
+      if (
+        dragState.startedWithButtons &&
+        event.pointerType === 'mouse' &&
+        typeof event.buttons === 'number' &&
+        event.buttons === 0
+      ) {
+        onUp(event);
+        return;
+      }
       const ctx = gestureCtxRef.current;
       if (dragState.kind === 'pan') {
         const dxScreen = event.clientX - dragState.startX;
@@ -1991,29 +2168,91 @@ export function DesignBoardCanvas({
       }
     };
 
-    // Smooth Analog Exponential Pinch / Mouse Wheel Zoom + 120fps Two-Finger Trackpad 2D Pan
-    const onWheel = (event: WheelEvent) => {
+    // Safari native trackpad GestureEvent pinch + Smooth Analog Exponential Pinch / Mouse Wheel Zoom + 120fps Two-Finger Mac Trackpad 2D Pan
+    let safariPinchActive = false;
+    let safariLastScale = 1;
+    let safariCooldownUntil = 0;
+
+    const onSafariGestureStart = (rawEvent: Event) => {
       if (window.innerWidth < 768) return;
+      const event = rawEvent as WebKitGestureEvent;
       event.preventDefault();
       stopCameraAnim();
       userMovedCameraRef.current = true;
-      const cur = cameraRef.current;
-      const isPinchOrCtrl = event.ctrlKey || event.metaKey;
-      const normY =
-        event.deltaMode === 1
-          ? event.deltaY * 18
-          : event.deltaMode === 2
-            ? event.deltaY * 240
-            : event.deltaY;
-      const isMouseWheelZoom =
-        !event.shiftKey && Math.abs(event.deltaX) === 0 && (event.deltaMode !== 0 || Math.abs(normY) >= 24);
+      safariPinchActive = true;
+      safariLastScale = typeof event.scale === 'number' && event.scale > 0 ? event.scale : 1;
+    };
 
-      if (isPinchOrCtrl || isMouseWheelZoom) {
+    const onSafariGestureChange = (rawEvent: Event) => {
+      if (window.innerWidth < 768) return;
+      const event = rawEvent as WebKitGestureEvent;
+      event.preventDefault();
+      if (!safariPinchActive) return;
+      const curScale = typeof event.scale === 'number' && event.scale > 0 ? event.scale : 1;
+      const ratio = safariLastScale > 0 ? curScale / safariLastScale : 1;
+      safariLastScale = curScale;
+      if (Math.abs(ratio - 1) <= 0.0005) return;
+      const cur = cameraRef.current;
+      const rect = stage.getBoundingClientRect();
+      const sx = (typeof event.clientX === 'number' ? event.clientX : rect.left + rect.width / 2) - rect.left;
+      const sy = (typeof event.clientY === 'number' ? event.clientY : rect.top + rect.height / 2) - rect.top;
+      const nextZoom = Number(
+        Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, cur.zoom * ratio)).toFixed(4),
+      );
+      const wx = (sx - cur.x) / cur.zoom;
+      const wy = (sy - cur.y) / cur.zoom;
+      applyCameraDom(sx - wx * nextZoom, sy - wy * nextZoom, nextZoom, false);
+    };
+
+    const onSafariGestureEnd = (rawEvent: Event) => {
+      if (window.innerWidth < 768) return;
+      rawEvent.preventDefault();
+      safariPinchActive = false;
+      safariLastScale = 1;
+      safariCooldownUntil = performance.now() + 120;
+    };
+
+    const onContextMenu = () => {
+      if (dragStateRef.current) {
+        resetDragUi();
+        flushCameraReactState();
+      }
+    };
+
+    const onWheel = (event: WheelEvent) => {
+      if (window.innerWidth < 768) return;
+      event.preventDefault();
+      const now = performance.now();
+      const isPinchOrMod = event.ctrlKey || event.metaKey;
+      if (!isPinchOrMod && (safariPinchActive || now < safariCooldownUntil)) return;
+      stopCameraAnim();
+      userMovedCameraRef.current = true;
+      const cur = cameraRef.current;
+      const legacyWheelDeltaY = (event as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY;
+      const classified = classifyBoardWheelEvent(
+        {
+          deltaX: event.deltaX,
+          deltaY: event.deltaY,
+          deltaMode: event.deltaMode,
+          ctrlKey: event.ctrlKey,
+          metaKey: event.metaKey,
+          shiftKey: event.shiftKey,
+          wheelDeltaY: typeof legacyWheelDeltaY === 'number' ? legacyWheelDeltaY : undefined,
+          timeStamp: now,
+          isMac: isMacPlatformRef.current,
+        },
+        wheelStreamRef.current,
+        inputModeRef.current,
+      );
+
+      if (classified.action === 'zoom') {
         const rect = stage.getBoundingClientRect();
         const sx = event.clientX - rect.left;
         const sy = event.clientY - rect.top;
-        const sensitivity = isPinchOrCtrl ? 0.0068 : 0.0016;
-        const clampedStep = Math.max(-0.22, Math.min(0.22, -normY * sensitivity));
+        const clampedStep = Math.max(
+          -0.22,
+          Math.min(0.22, -classified.normY * classified.zoomSensitivity),
+        );
         const nextZoom = Number(
           Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, cur.zoom * Math.exp(clampedStep))).toFixed(4),
         );
@@ -2021,10 +2260,31 @@ export function DesignBoardCanvas({
         const wy = (sy - cur.y) / cur.zoom;
         applyCameraDom(sx - wx * nextZoom, sy - wy * nextZoom, nextZoom, false);
       } else {
-        const dx = event.shiftKey && event.deltaX === 0 ? normY : event.deltaX;
-        const dy = event.shiftKey && event.deltaX === 0 ? 0 : normY;
-        applyCameraDom(cur.x - dx, cur.y - dy, cur.zoom, false);
+        applyCameraDom(cur.x - classified.panDx, cur.y - classified.panDy, cur.zoom, false);
       }
+    };
+
+    const rootEl = boardRootRef.current;
+    const onRootHorizontalOverscrollGuard = (event: WheelEvent) => {
+      if (window.innerWidth < 768 || event.defaultPrevented) return;
+      if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) || Math.abs(event.deltaX) === 0) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[role="dialog"]')) return;
+      // Allow horizontal scroll inside overflow strips (e.g. sheet tabs) until reaching scroll edge.
+      let node: HTMLElement | null = target;
+      while (node && node !== rootEl) {
+        if (node.scrollWidth > node.clientWidth + 1) {
+          const cs = window.getComputedStyle(node);
+          if (cs.overflowX === 'auto' || cs.overflowX === 'scroll') {
+            const canLeft = event.deltaX < 0 && node.scrollLeft > 0;
+            const canRight =
+              event.deltaX > 0 && node.scrollLeft + node.clientWidth < node.scrollWidth - 1;
+            if (canLeft || canRight) return;
+          }
+        }
+        node = node.parentElement;
+      }
+      event.preventDefault();
     };
 
     stage.addEventListener('pointerdown', onDown);
@@ -2032,24 +2292,34 @@ export function DesignBoardCanvas({
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
     stage.addEventListener('lostpointercapture', onUp);
+    stage.addEventListener('contextmenu', onContextMenu);
     stage.addEventListener('dragstart', preventNativeDragOrSelect);
     stage.addEventListener('selectstart', preventNativeDragOrSelect);
     window.addEventListener('blur', onUp);
     stage.addEventListener('wheel', onWheel, { passive: false });
+    stage.addEventListener('gesturestart', onSafariGestureStart, { passive: false });
+    stage.addEventListener('gesturechange', onSafariGestureChange, { passive: false });
+    stage.addEventListener('gestureend', onSafariGestureEnd, { passive: false });
+    rootEl?.addEventListener('wheel', onRootHorizontalOverscrollGuard, { passive: false });
     return () => {
       stage.removeEventListener('pointerdown', onDown);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
       stage.removeEventListener('lostpointercapture', onUp);
+      stage.removeEventListener('contextmenu', onContextMenu);
       stage.removeEventListener('dragstart', preventNativeDragOrSelect);
       stage.removeEventListener('selectstart', preventNativeDragOrSelect);
       window.removeEventListener('blur', onUp);
       stage.removeEventListener('wheel', onWheel);
+      stage.removeEventListener('gesturestart', onSafariGestureStart);
+      stage.removeEventListener('gesturechange', onSafariGestureChange);
+      stage.removeEventListener('gestureend', onSafariGestureEnd);
+      rootEl?.removeEventListener('wheel', onRootHorizontalOverscrollGuard);
       stopCameraAnim();
       resetDragUi();
     };
-  }, [presentMode, isFullscreen, activeBoard.id, applyCameraDom, stopCameraAnim]);
+  }, [presentMode, isFullscreen, activeBoard.id, applyCameraDom, flushCameraReactState, stopCameraAnim]);
 
   // International FigJam / Claude Design Keyboard Shortcuts
   useEffect(() => {
@@ -2127,6 +2397,33 @@ export function DesignBoardCanvas({
         } else {
           setZoom(1);
         }
+      } else if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        (event.code === 'Equal' ||
+          event.code === 'NumpadAdd' ||
+          event.code === 'Minus' ||
+          event.code === 'NumpadSubtract')
+      ) {
+        event.preventDefault();
+        userMovedCameraRef.current = true;
+        const factor =
+          event.code === 'Equal' || event.code === 'NumpadAdd' ? 1.19 : 0.84;
+        const clamped = Number(
+          Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, cameraRef.current.zoom * factor)).toFixed(4),
+        );
+        const stageEl = stageRef.current;
+        if (stageEl) {
+          const r = stageEl.getBoundingClientRect();
+          const cur = cameraRef.current;
+          const cx = r.width / 2;
+          const cy = r.height / 2;
+          const wx = (cx - cur.x) / cur.zoom;
+          const wy = (cy - cur.y) / cur.zoom;
+          animateCameraTo(Math.round(cx - wx * clamped), Math.round(cy - wy * clamped), clamped);
+        } else {
+          setZoom(clamped);
+        }
       } else if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === 'KeyE' && !embedMode) {
         event.preventDefault();
         onOpenPanel('export');
@@ -2203,11 +2500,17 @@ export function DesignBoardCanvas({
     setLayoutMode(mode);
     savePreferredBoardLayout(mode);
     const hasLinkedNotes = Boolean(activeBoard.notes?.some(n => n.linkedFrameId));
+    const stageRect = stageRef.current?.getBoundingClientRect();
+    const liveAspect =
+      stageRect && stageRect.width > 120 && stageRect.height > 120
+        ? stageRect.width / stageRect.height
+        : 16 / 9;
     const arrangedFrames = arrangeBoardFrames(
       activeBoard.frames,
       mode,
       hasLinkedNotes,
       activeBoard.notes,
+      liveAspect,
     );
     const arrangedNotes = alignNotesToFrames(arrangedFrames, activeBoard.notes);
     onUpdateBoard({
@@ -2217,7 +2520,7 @@ export function DesignBoardCanvas({
       ...(arrangedNotes ? { notes: arrangedNotes } : {}),
     });
     announce(
-      `已按「${mode === 'row' ? '一行并排' : mode === 'grid' ? '双排矩阵' : '自由错落'}」重排全部 HTML 画面并记住你的排版偏好`,
+      `已按「${mode === 'row' ? '一行并排' : mode === 'grid' ? '双排矩阵' : '适屏铺满'}」顺序重排全部 HTML 画面并记住你的排版偏好`,
     );
     window.requestAnimationFrame(() => fitAllFrames(arrangedFrames, arrangedNotes));
   };
@@ -2274,7 +2577,7 @@ export function DesignBoardCanvas({
     // Abort before committing any part of a stale multi-file import.
     const canImport = (source: BoardSource) => {
       if (!sameBoardSource(activeBoard, source) || source.sourceRevision === (activeBoard.revision ?? 1)) return true;
-      setImportIssue('未导入。无法确认文件与当前画板同版，请从最新导出合并改动，或导入新画板对照。');
+      setImportIssue('未导入。无法确认文件与当前草稿同版，请从最新导出合并改动，或导入新纸张对照。');
       return false;
     };
     const appendImportedBundle = (
@@ -2596,7 +2899,7 @@ export function DesignBoardCanvas({
             workingBoard = appended.nextBoard;
             if (!firstNewFrameId && appended.firstFrameId) firstNewFrameId = appended.firstFrameId;
             addedCount += appended.added;
-            announce(`已无损解压并导入标准 ZIP 画板包 ${file.name}（${appended.added} 张画框）`);
+            announce(`已无损解压并导入标准 ZIP 草稿包 ${file.name}（${appended.added} 张画框）`);
           }
         } catch {
           announce(`ZIP 包 ${file.name} 解析失败，请核对是否包含有效 HTML 或 board.canvas`);
@@ -2629,7 +2932,7 @@ export function DesignBoardCanvas({
     }
 
     if (latestBoardRef.current !== activeBoard) {
-      setImportIssue('读取文件期间画板有更新，请核对最新画板后再导入。');
+      setImportIssue('读取文件期间草稿有更新，请核对最新草稿后再导入。');
       return;
     }
     const finalized: DesignBoardEntry = {
@@ -2867,10 +3170,6 @@ export function DesignBoardCanvas({
   };
 
   const deleteSingleFrame = (frameId: string) => {
-    if (activeBoard.frames.length <= 1) {
-      announce('画板至少保留 1 张 HTML 画框');
-      return;
-    }
     const nextFrames = activeBoard.frames.filter(f => f.id !== frameId);
     const nextNotes = activeBoard.notes?.filter(n => n.linkedFrameId !== frameId);
     const nextEdges = activeBoard.edges?.filter(e => e.fromNode !== frameId && e.toNode !== frameId);
@@ -2886,7 +3185,7 @@ export function DesignBoardCanvas({
     setSelectedFrameId(nextFrames[0]?.id ?? '');
     setEditingFrame(null);
     if (panel === 'frame-edit') onOpenPanel('');
-    announce('已从画板移除该画框及其关联连线');
+    announce('已从当前纸张移除该画框及其关联连线');
   };
 
   // Frame-level voting, 1-line comment, winner selection & requirement promotion
@@ -2896,7 +3195,12 @@ export function DesignBoardCanvas({
   ): Promise<boolean> => {
     if (onDecideFrame && !isOfflineSandboxHost()) {
       try {
-        const remote = await onDecideFrame(frame.id, input);
+        const effectiveSheetId =
+          input.sheetId ?? activeBoard.viewedSheetId ?? activeBoard.sheetId ?? activeBoard.activeSheetId;
+        const remote = await onDecideFrame(frame.id, {
+          ...input,
+          ...(effectiveSheetId ? { sheetId: effectiveSheetId } : {}),
+        });
         if (remote) {
           announce(
             input.action === 'promote-requirement'
@@ -3026,10 +3330,13 @@ export function DesignBoardCanvas({
     setExportingSnapshot(true);
     try {
       if (!isOfflineSandboxHost()) {
+        const effectiveExportSheetId =
+          activeBoard.viewedSheetId ?? activeBoard.sheetId ?? activeBoard.activeSheetId;
         const qs = new URLSearchParams({
           format: isPdf ? 'pdf' : 'png',
           bg,
           download: 'true',
+          ...(effectiveExportSheetId ? { sheet: effectiveExportSheetId } : {}),
           ...(targetSingle ? { frame: targetSingle.code } : {}),
         });
         const endpoint = apiUrl(
@@ -3204,8 +3511,17 @@ export function DesignBoardCanvas({
       0,
       activeBoard.frames.findIndex(f => f.id === selectedFrame.id),
     );
-    const availPresentW = Math.max(120, presentStageSize.w - 32);
-    const availPresentH = Math.max(120, presentStageSize.h - 68);
+    const frameTotal = activeBoard.frames.length;
+    const prevFrame =
+      frameTotal > 1
+        ? activeBoard.frames[(currentIndex - 1 + frameTotal) % frameTotal]
+        : undefined;
+    const nextFrame =
+      frameTotal > 1
+        ? activeBoard.frames[(currentIndex + 1) % frameTotal]
+        : undefined;
+    const availPresentW = Math.max(120, presentStageSize.w - (isMobile ? 24 : 124));
+    const availPresentH = Math.max(120, presentStageSize.h - 20);
     const presentScale =
       presentFit === 'fit'
         ? Number(
@@ -3218,44 +3534,60 @@ export function DesignBoardCanvas({
     const scaledPresentW = Math.round(selectedFrame.width * presentScale);
     const scaledPresentH = Math.round(selectedFrame.height * presentScale);
     const cleanSelectedTitle = cleanFrameDisplayTitle(selectedFrame.code, selectedFrame.title);
+    const presentSheets = ensureBoardSheets(activeBoard);
 
     const theaterNode = (
       <main
         className="cds-main db-present-theater"
         data-board-screen="present"
-        aria-label="画板逐帧演示舞台"
+        aria-label="草稿逐帧演示舞台"
       >
+        <RouteMotionCommit />
         <header className="db-present-header">
-          <div className="db-present-group">
+          <div className="db-present-group db-present-brand-group">
             <CdsGem mode="brand" detail="simple" className="db-brand-gem--sm" aria-hidden />
-            <span className="db-kind-pill db-kind-pill--board">Present 演示模式</span>
             <strong data-testid="present-board-heading" title={`${activeBoard.id} · ${activeBoard.title}`}>
               <span className="db-present-id">{activeBoard.id} · </span>{activeBoard.title}
             </strong>
+            {presentSheets.length > 1 && (
+              <select
+                aria-label="切换演示纸张"
+                data-testid="present-sheet-switcher"
+                className="ep-select"
+                value={displayedSheetId ?? presentSheets[0]?.id}
+                onChange={event => {
+                  const targetSheetId = event.target.value;
+                  if (canWrite && onUpdateSheet && !isOfflineSandboxHost()) {
+                    void onUpdateSheet(targetSheetId, { activate: true });
+                  } else if (onSelectSheetUrl && !isOfflineSandboxHost()) {
+                    onSelectSheetUrl(targetSheetId);
+                  } else {
+                    const switched = activateBoardSheet(activeBoard, targetSheetId);
+                    if (switched) rawOnUpdateBoard(switched);
+                  }
+                }}
+              >
+                {presentSheets.map((sheet, idx) => (
+                  <option key={sheet.id} value={sheet.id}>
+                    {cleanBoardSheetTitle(sheet.title, idx)}（{idx + 1}/{presentSheets.length} · {sheet.frames.length} 屏）
+                  </option>
+                ))}
+              </select>
+            )}
+            <span className="db-present-now-meta">
+              <code className="db-zoom-readout" data-testid="present-frame-counter">
+                {currentIndex + 1} / {frameTotal}
+              </code>
+              <span className="db-present-now-title" data-testid="present-active-title" title={cleanSelectedTitle}>
+                {cleanSelectedTitle}
+              </span>
+              {activeBoard.winnerFrameId === selectedFrame.id && (
+                <span className="db-winner-pill">已拍板</span>
+              )}
+            </span>
           </div>
 
-          <div className="db-present-tabs" role="tablist" aria-label="演示画框切换">
-            {activeBoard.frames.map(frame => {
-              const shortTabTitle = cleanFrameDisplayTitle(frame.code, frame.title).slice(0, 10);
-              return (
-                <button
-                  key={frame.id}
-                  ref={frame.id === selectedFrame.id ? activePresentTabRef : undefined}
-                  type="button"
-                  className="db-dock-btn"
-                  data-testid={`present-tab-${frame.code}`}
-                  title={frame.title}
-                  aria-pressed={frame.id === selectedFrame.id}
-                  onClick={() => setSelectedFrameId(frame.id)}
-                >
-                  {frame.code} · {shortTabTitle}
-                  {activeBoard.winnerFrameId === frame.id ? ' [拍板]' : ''}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="db-present-group db-present-controls">
+          <div className="db-present-group db-present-actions">
             <button
               type="button"
               className="db-dock-btn db-dock-btn--outline"
@@ -3268,37 +3600,7 @@ export function DesignBoardCanvas({
             </button>
             <button
               type="button"
-              className="db-dock-btn db-dock-btn--outline"
-              data-testid="present-prev-btn"
-              onClick={() => {
-                const prev =
-                  activeBoard.frames[
-                    (currentIndex - 1 + activeBoard.frames.length) % activeBoard.frames.length
-                  ];
-                if (prev) setSelectedFrameId(prev.id);
-              }}
-            >
-              上一帧
-            </button>
-            <code className="db-zoom-readout" data-testid="present-frame-counter">
-              {currentIndex + 1} / {activeBoard.frames.length}
-            </code>
-            <button
-              type="button"
-              className="db-dock-btn db-dock-btn--outline"
-              data-testid="present-next-btn"
-              onClick={() => {
-                const next = activeBoard.frames[(currentIndex + 1) % activeBoard.frames.length];
-                if (next) setSelectedFrameId(next.id);
-              }}
-            >
-              下一帧
-            </button>
-          </div>
-          <div className="db-present-group db-present-actions">
-            <button
-              type="button"
-              className="db-dock-btn db-dock-btn--outline"
+              className="db-dock-btn db-dock-btn--outline db-present-copy-btn"
               data-testid="present-copy-link-btn"
               onClick={() => {
                 const link = `${shareOrigin}/design?project=${encodeURIComponent(projectId)}&board=${encodeURIComponent(activeBoard.id)}&mode=present&frame=${encodeURIComponent(selectedFrame.code)}`;
@@ -3322,16 +3624,24 @@ export function DesignBoardCanvas({
         </header>
 
         <div ref={presentSpotlightRef} className="db-present-spotlight">
-          <div className="dw-row gap-2" style={{ flex: 'none' }}>
-            <span className="db-frame-code">{selectedFrame.code}</span>
-            <strong data-testid="present-active-title" title={cleanSelectedTitle}>{cleanSelectedTitle}</strong>
-            {activeBoard.winnerFrameId === selectedFrame.id && (
-              <span className="db-winner-pill">已拍板方案</span>
-            )}
-            <code>
-              {selectedFrame.file} ({selectedFrame.width}×{selectedFrame.height})
-            </code>
-          </div>
+          <button
+            type="button"
+            className="db-present-nav-arrow db-present-nav-arrow--prev"
+            data-testid="present-prev-btn"
+            aria-label="上一画面"
+            disabled={frameTotal <= 1}
+            title={
+              prevFrame
+                ? `上一画面：${cleanFrameDisplayTitle(prevFrame.code, prevFrame.title)}（左方向键）`
+                : '当前仅一屏'
+            }
+            onClick={() => {
+              if (prevFrame) setSelectedFrameId(prevFrame.id);
+            }}
+          >
+            <ChevronLeft size={isMobile ? 20 : 24} />
+          </button>
+
           <div
             className="db-present-stage-box"
             style={{
@@ -3351,10 +3661,90 @@ export function DesignBoardCanvas({
               <MemoBoardFrameIframe frame={selectedFrame} interactive />
             </div>
           </div>
-          <small data-testid="present-status-tip" style={{ flex: 'none' }}>
-            {isMobile && statusMessage === BOARD_HINT ? '可直接点击画面操作，横滑上方列表选画框' : statusMessage}
-          </small>
+
+          <button
+            type="button"
+            className="db-present-nav-arrow db-present-nav-arrow--next"
+            data-testid="present-next-btn"
+            aria-label="下一画面"
+            disabled={frameTotal <= 1}
+            title={
+              nextFrame
+                ? `下一画面：${cleanFrameDisplayTitle(nextFrame.code, nextFrame.title)}（右方向键）`
+                : '当前仅一屏'
+            }
+            onClick={() => {
+              if (nextFrame) setSelectedFrameId(nextFrame.id);
+            }}
+          >
+            <ChevronRight size={isMobile ? 20 : 24} />
+          </button>
         </div>
+
+        <footer
+          className="db-present-reel-dock"
+          data-testid="present-filmstrip"
+          aria-label="放映滚轮小地图"
+        >
+          <div
+            className="db-present-reel-track"
+            role="tablist"
+            aria-label="演示放映滚轮序列"
+            onWheel={event => {
+              if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+                event.currentTarget.scrollLeft += event.deltaY;
+              }
+            }}
+          >
+            {activeBoard.frames.map((frame, idx) => {
+              const isCurrent = frame.id === selectedFrame.id;
+              const reelState: 'past' | 'current' | 'upcoming' =
+                idx < currentIndex ? 'past' : isCurrent ? 'current' : 'upcoming';
+              const stateText =
+                reelState === 'past' ? '已放映' : reelState === 'current' ? '当前放映' : '待放映';
+              const frameTitle = cleanFrameDisplayTitle(frame.code, frame.title);
+              const meta = extractBoardFramePreviewMeta(frame);
+              return (
+                <button
+                  key={frame.id}
+                  ref={isCurrent ? activePresentTabRef : undefined}
+                  type="button"
+                  className="db-present-reel-card"
+                  data-testid={`present-tab-${frame.code}`}
+                  data-reel-state={reelState}
+                  aria-pressed={isCurrent}
+                  title={`${stateText}（${idx + 1}/${frameTotal}）· ${frame.code} ${frameTitle}`}
+                  onClick={() => setSelectedFrameId(frame.id)}
+                >
+                  <span
+                    className="db-present-reel-thumb"
+                    aria-hidden="true"
+                    style={{
+                      background: meta.bg,
+                      borderColor: meta.dark ? 'rgba(255,255,255,0.18)' : 'rgba(28,25,23,0.14)',
+                    }}
+                  >
+                    <i className="db-present-reel-thumb-bar" style={{ background: meta.accent }} />
+                    <span className="db-present-reel-thumb-card" style={{ background: meta.surface }} />
+                  </span>
+                  <span className="db-present-reel-copy">
+                    <span className="db-present-reel-meta">
+                      <code>{String(idx + 1).padStart(2, '0')}</code>
+                      <span>{stateText}</span>
+                    </span>
+                    <span className="db-present-reel-title">
+                      {frameTitle}
+                      {activeBoard.winnerFrameId === frame.id ? ' [拍板]' : ''}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <span className="sr-only" data-testid="present-status-tip">
+            {statusMessage}
+          </span>
+        </footer>
         {hudToast && (
           <div className="db-hud-pill" role="status" data-testid="board-hud-pill">
             {hudToast.kbd && <kbd className="db-hud-kbd">{hudToast.kbd}</kbd>}
@@ -3421,119 +3811,229 @@ export function DesignBoardCanvas({
         visualPatch: { tweaks, intentNote: intent },
       });
       if (saved) flashHud('已保存', `已保存至 ${activeTweakFrame.code}，交接时将带上完整修改`);
-      else flashHud('未保存', '修改仍在本页，请核对画板后重试，或复制补丁留存');
+      else flashHud('未保存', '修改仍在本页，请核对草稿后重试，或复制补丁留存');
       return;
     }
     await copyToClipboard(patchText);
     flashHud('已复制', '本次只复制到剪贴板，写入批注后可随画框交接。');
     announce(`已复制画框 ${activeTweakFrame.code} 的视觉微调补丁`);
   };
-  const boardVisibility = effectiveBoardVisibility(activeBoard);
-  const allowOwnershipManage = canManageOwnership ?? canWrite;
-  const allowTeamSpaceSwitch = allowOwnershipManage || (boardVisibility === 'team' && canWrite);
+  void teams;
+  void canManageOwnership;
+  void actorId;
+  void actorLabel;
   const allowPromoteToDesign = canPromoteDesign ?? canWrite;
-  const isLockedTeamByDesignRef = Boolean(
-    activeBoard.referencedByDesignId ||
-      activeBoard.referencedByDesignIds?.length ||
-      activeBoard.promotedDesignKey,
+  const boardSheets = useMemo<DesignBoardSheet[]>(() => ensureBoardSheets(activeBoard), [activeBoard]);
+  const activeSheet = useMemo<DesignBoardSheet | undefined>(
+    () => boardSheets.find(s => s.id === displayedSheetId) ?? boardSheets[0],
+    [boardSheets, displayedSheetId],
   );
-  const latestBoardVersion = activeBoard.versions?.length
-    ? activeBoard.versions[activeBoard.versions.length - 1]
-    : undefined;
-  const nextBoardVersionNum = latestBoardVersion ? latestBoardVersion.version + 1 : 1;
+  const activeSheetIndex = Math.max(
+    0,
+    boardSheets.findIndex(s => s.id === activeSheet?.id),
+  );
+  const otherMergeableDrafts = useMemo(
+    () => boards.filter(item => item.id !== activeBoard.id),
+    [boards, activeBoard.id],
+  );
+  const isSheetsDialogOpen = panel === 'sheets' || panel === 'versions';
 
-  const moveBoardToSpace = (
-    nextVis: DesignBoardVisibility,
-    targetTeam?: { id: string; label: string },
-    menuEl?: HTMLElement | null,
-  ) => {
-    const details = menuEl?.closest('details');
-    if (details) details.open = false;
-    if (isLockedTeamByDesignRef) return;
-    if (nextVis === 'personal' ? !allowOwnershipManage : !allowTeamSpaceSwitch) return;
-    onUpdateBoard({
-      ...activeBoard,
-      visibility: nextVis,
-      teamId: nextVis === 'team' ? (targetTeam?.id ?? '') : '',
-      teamLabel: nextVis === 'team' ? (targetTeam?.label ?? '') : '',
-      ...(nextVis === 'personal' && !activeBoard.ownerId && actorId
-        ? { ownerId: actorId, ownerLabel: actorLabel }
-        : {}),
-    });
-    announce(
-      nextVis === 'personal'
-        ? '已移回我的个人空间，仅本人列表可见'
-        : targetTeam
-          ? `已移入团队「${targetTeam.label}」`
-          : '已移入项目公共团队，团队成员可在主页协作',
-    );
-  };
-
-  const handleTagCurrentVersion = async () => {
-    if (!canWrite || versionBusy) return;
-    setVersionBusy(true);
-    setVersionError('');
-    try {
-      const cleanLabel = versionLabelDraft.trim() || undefined;
-      const cleanNote = versionNoteDraft.trim() || undefined;
-      if (onTagVersion && !isOfflineSandboxHost()) {
-        const updated = await onTagVersion(cleanLabel, cleanNote);
+  const handleActivateSheet = async (targetSheetId: string) => {
+    if (!targetSheetId || targetSheetId === activeSheet?.id || sheetBusy) return;
+    setSheetError('');
+    if (canWrite && onUpdateSheet && !isOfflineSandboxHost()) {
+      setSheetBusy(true);
+      try {
+        const updated = await onUpdateSheet(targetSheetId, { activate: true });
         if (updated) {
-          setVersionLabelDraft('');
-          setVersionNoteDraft('');
-          const verNum = updated.versions?.[updated.versions.length - 1]?.version ?? nextBoardVersionNum;
-          announce(`已将当前画板标记为版本 V${verNum}`);
-          flashHud(`V${verNum}`, '已保存画板版本快照，可随时手动回滚');
+          const targetMeta = ensureBoardSheets(updated).find(s => s.id === targetSheetId);
+          announce(`已切换至纸张「${targetMeta?.title ?? targetSheetId}」`);
+          flashHud('纸张', `已切换至 ${targetMeta?.title ?? targetSheetId}`);
         }
-      } else {
-        const fallbackTag = {
-          version: nextBoardVersionNum,
-          label: cleanLabel || `V${nextBoardVersionNum}`,
-          ...(cleanNote ? { note: cleanNote } : {}),
-          createdAt: new Date().toISOString(),
-          author: { id: actorId, label: actorLabel, kind: 'human' as const },
-          commitRevision: activeBoard.revision ?? 1,
-          boardRevision: activeBoard.revision ?? 1,
-          frameCount: activeBoard.frames.length,
-          frameCodes: activeBoard.frames.map(f => f.code),
-          defaultLayout: activeBoard.defaultLayout,
-          ...(activeBoard.winnerFrameId ? { winnerFrameId: activeBoard.winnerFrameId } : {}),
-        };
-        onUpdateBoard({
-          ...activeBoard,
-          versions: [...(activeBoard.versions ?? []), fallbackTag],
-        });
-        setVersionLabelDraft('');
-        setVersionNoteDraft('');
-        announce(`已将当前画板标记为版本 V${nextBoardVersionNum}`);
+      } catch (err) {
+        setSheetError(err instanceof Error ? err.message : '切换纸张失败，请稍后重试');
+      } finally {
+        setSheetBusy(false);
       }
-    } catch (err) {
-      setVersionError(err instanceof Error ? err.message : '标记画板版本失败，请稍后重试');
-    } finally {
-      setVersionBusy(false);
+      return;
+    }
+    if (onSelectSheetUrl && !isOfflineSandboxHost()) {
+      onSelectSheetUrl(targetSheetId);
+      const targetMeta = boardSheets.find(s => s.id === targetSheetId);
+      announce(`已切换至纸张「${targetMeta?.title ?? targetSheetId}」`);
+      return;
+    }
+    const localSwitched = activateBoardSheet(activeBoard, targetSheetId);
+    if (localSwitched) {
+      rawOnUpdateBoard(localSwitched);
+      const targetMeta = ensureBoardSheets(localSwitched).find(s => s.id === targetSheetId);
+      announce(`已切换至纸张「${targetMeta?.title ?? targetSheetId}」`);
     }
   };
 
-  const handleRollbackToVersion = async (targetVer: number) => {
-    if (!canWrite || versionBusy) return;
-    setVersionBusy(true);
-    setVersionError('');
+  const handleCreateSheet = async (fromSheetId?: string, explicitTitle?: string) => {
+    if (!canWrite || sheetBusy) return;
+    setSheetBusy(true);
+    setSheetError('');
+    const nextNum = boardSheets.length + 1;
+    const rawInput = (explicitTitle ?? newSheetTitleDraft).trim();
+    const cleanTitle = rawInput
+      ? cleanBoardSheetTitle(rawInput, nextNum - 1)
+      : fromSheetId
+        ? `${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}（副本）`
+        : defaultBoardSheetTitle(nextNum - 1);
     try {
-      if (onRollbackVersion && !isOfflineSandboxHost()) {
-        const restored = await onRollbackVersion(targetVer, `手动回滚至 V${targetVer}`);
-        if (restored) {
-          announce(`已将画板回滚至版本 V${targetVer}`);
-          flashHud(`V${targetVer}`, `已回滚至版本 V${targetVer}`);
-          onOpenPanel('');
-          window.requestAnimationFrame(() => fitAllFrames(restored.frames, restored.notes));
+      if (onCreateSheet && !isOfflineSandboxHost()) {
+        const updated = await onCreateSheet(cleanTitle, fromSheetId);
+        if (updated) {
+          setNewSheetTitleDraft('');
+          announce(`已在当前草稿新增纸张「${cleanTitle}」`);
+          flashHud(`纸张 ${nextNum}`, cleanTitle);
+          window.requestAnimationFrame(() => fitAllFrames(updated.frames, updated.notes));
         }
       } else {
-        announce(`离线预览模式下已记录回滚目标 V${targetVer}`);
+        const now = new Date().toISOString();
+        const sourceSheet = fromSheetId ? boardSheets.find(s => s.id === fromSheetId) : undefined;
+        const nextSheetId = `sheet-${nextNum}-${Date.now().toString(36).slice(-3)}`;
+        const clonedFrames = sourceSheet
+          ? sourceSheet.frames.map(f => ({
+              ...f,
+              id: `${f.id}-${nextNum}`,
+              votes: undefined,
+              comments: undefined,
+            }))
+          : [];
+        const newSheet: DesignBoardSheet = {
+          id: nextSheetId,
+          title: cleanTitle,
+          order: boardSheets.length,
+          createdAt: now,
+          updatedAt: now,
+          defaultLayout: sourceSheet?.defaultLayout ?? activeBoard.defaultLayout,
+          deviceHint: summarizeBoardDeviceHint(clonedFrames),
+          frames: clonedFrames,
+          ...(sourceSheet?.notes?.length ? { notes: [...sourceSheet.notes] } : {}),
+        };
+        const switched = activateBoardSheet(
+          {
+            ...activeBoard,
+            updatedAt: now,
+            sheets: [...boardSheets, newSheet],
+          },
+          nextSheetId,
+        );
+        if (switched) rawOnUpdateBoard(switched);
+        setNewSheetTitleDraft('');
+        announce(`已在当前草稿新增纸张「${cleanTitle}」`);
+        flashHud(`纸张 ${nextNum}`, cleanTitle);
       }
     } catch (err) {
-      setVersionError(err instanceof Error ? err.message : '回滚画板版本失败，请稍后重试');
+      setSheetError(err instanceof Error ? err.message : '新增纸张失败，请稍后重试');
     } finally {
-      setVersionBusy(false);
+      setSheetBusy(false);
+    }
+  };
+
+  const handleRenameSheet = async (sheetId: string) => {
+    const clean = renameSheetDraft.trim();
+    if (!canWrite || !clean || sheetBusy) {
+      setRenamingSheetId(null);
+      return;
+    }
+    setSheetBusy(true);
+    setSheetError('');
+    try {
+      if (onUpdateSheet && !isOfflineSandboxHost()) {
+        const updated = await onUpdateSheet(sheetId, { title: clean });
+        if (updated) {
+          announce(`已将纸张重命名为「${clean}」`);
+        }
+      } else {
+        const nextSheets = boardSheets.map(s => (s.id === sheetId ? { ...s, title: clean } : s));
+        rawOnUpdateBoard({ ...activeBoard, sheets: nextSheets });
+        announce(`已将纸张重命名为「${clean}」`);
+      }
+      setRenamingSheetId(null);
+    } catch (err) {
+      setSheetError(err instanceof Error ? err.message : '重命名纸张失败，请稍后重试');
+    } finally {
+      setSheetBusy(false);
+    }
+  };
+
+  const handleDeleteSheetById = async (sheetId: string) => {
+    if (!canWrite || boardSheets.length <= 1 || sheetBusy) return;
+    setSheetBusy(true);
+    setSheetError('');
+    try {
+      if (onDeleteSheet && !isOfflineSandboxHost()) {
+        const updated = await onDeleteSheet(sheetId);
+        if (updated) {
+          announce('已删除该纸张');
+          window.requestAnimationFrame(() => fitAllFrames(updated.frames, updated.notes));
+        }
+      } else {
+        const remaining = boardSheets.filter(s => s.id !== sheetId);
+        const targetActive =
+          activeBoard.activeSheetId === sheetId ? remaining[0]!.id : (activeBoard.activeSheetId ?? remaining[0]!.id);
+        const switched = activateBoardSheet({ ...activeBoard, sheets: remaining }, targetActive);
+        if (switched) rawOnUpdateBoard(switched);
+        announce('已删除该纸张');
+      }
+    } catch (err) {
+      setSheetError(err instanceof Error ? err.message : '删除纸张失败，请稍后重试');
+    } finally {
+      setSheetBusy(false);
+    }
+  };
+
+  const handleSaveDraftTitle = () => {
+    const clean = draftTitleInput.trim();
+    if (!canWrite || !clean || clean === activeBoard.title) return;
+    onUpdateBoard({
+      ...activeBoard,
+      title: clean,
+      updatedAt: new Date().toISOString(),
+    });
+    announce(`已更新草稿标题为「${clean}」`);
+    flashHud('已保存', clean);
+  };
+
+  const handleMergeOtherDraft = async () => {
+    if (!canWrite || !mergeSourceBoardId || !onMergeDraft || sheetBusy) return;
+    setSheetBusy(true);
+    setSheetError('');
+    try {
+      const updated = await onMergeDraft(mergeSourceBoardId, mergeDeleteSource);
+      if (updated) {
+        const mergedId = mergeSourceBoardId;
+        setMergeSourceBoardId('');
+        setMergeDeleteSource(false);
+        announce(
+          mergeDeleteSource
+            ? `已将草稿 ${mergedId} 的全部纸张并入当前草稿，并清理原重复草稿`
+            : `已将草稿 ${mergedId} 并入当前草稿的新纸张`,
+        );
+        flashHud('已归并', `已并入 ${mergedId}`);
+        window.requestAnimationFrame(() => fitAllFrames(updated.frames, updated.notes));
+      }
+    } catch (err) {
+      setSheetError(err instanceof Error ? err.message : '归并草稿失败，请稍后重试');
+    } finally {
+      setSheetBusy(false);
+    }
+  };
+
+  const handleConfirmDeleteCurrentDraft = async () => {
+    if (!canWrite || !onDeleteBoard || sheetBusy) return;
+    setSheetBusy(true);
+    setSheetError('');
+    try {
+      await onDeleteBoard(activeBoard.id);
+    } catch (err) {
+      setSheetError(err instanceof Error ? err.message : '删除草稿失败，请稍后重试');
+    } finally {
+      setSheetBusy(false);
     }
   };
 
@@ -3589,7 +4089,7 @@ export function DesignBoardCanvas({
       });
       const updated = res?.board as DesignBoardEntry | undefined;
       const importedCount = Array.isArray(res?.frames) ? res.frames.length : 1;
-      announce(`已从 MAP 网页托管导入 ${importedCount} 张画面到当前画板`);
+      announce(`已从 MAP 网页托管导入 ${importedCount} 张画面到当前草稿`);
       flashHud('MAP 托管', `已导入 ${importedCount} 张网页画面`);
       onOpenPanel('');
       if (updated) {
@@ -3678,13 +4178,33 @@ export function DesignBoardCanvas({
     [activeSpecProfile.defaultTier],
   );
 
+  const cycleInputMode = useCallback(() => {
+    const order: DesignBoardInputMode[] = ['auto', 'trackpad', 'mouse'];
+    const next = order[(order.indexOf(inputModeRef.current) + 1) % order.length];
+    inputModeRef.current = next;
+    wheelStreamRef.current = createBoardWheelStreamState();
+    setInputMode(next);
+    savePreferredBoardInputMode(next);
+    if (next === 'trackpad') {
+      flashHud('触控板模式', '双指任意方向滑动平移 · 双指捏合或 Cmd/Ctrl+滑动缩放');
+      announce('已切换为触控板模式：双指滑动一律平移画布，双指捏合或 Cmd/Ctrl+滑动缩放');
+    } else if (next === 'mouse') {
+      flashHud('鼠标模式', '滚轮直接定点缩放 · 左键拖拽或 Shift+滚轮平移');
+      announce('已切换为鼠标模式：滚轮直接缩放画布，按住拖拽或 Shift+滚轮平移');
+    } else {
+      flashHud('自动识别', '智能区分 Mac 触控板双指平移与滚轮鼠标缩放');
+      announce('已切换为自动识别模式：Mac 触控板双指滑动平移、双指捏合缩放；滚轮鼠标直接缩放');
+    }
+  }, [announce, flashHud]);
+
   const boardSectionNode = (
     <section
+      ref={boardRootRef}
       className={`db-board-root flex-1${isFullscreen && !embedMode ? ' db-board-root--fullscreen' : ''}`}
       data-board-screen={`canvas-${activeBoard.id}`}
       data-fullscreen={isFullscreen || undefined}
       data-embed={embedMode || undefined}
-      aria-label={`自由画板 ${activeBoard.title}`}
+      aria-label={`设计草稿 ${activeBoard.title}`}
     >
       <input
         ref={fileInputRef}
@@ -3741,7 +4261,7 @@ export function DesignBoardCanvas({
               <ChevronDown size={14} className="db-board-select-arrow" />
             </span>
             <select
-              aria-label="切换画板"
+              aria-label="切换草稿"
               data-testid="board-switcher"
               className="db-board-select"
               value={activeBoard.id}
@@ -3754,6 +4274,21 @@ export function DesignBoardCanvas({
               ))}
             </select>
           </span>
+          {boardSheets.length > 1 && (
+            <select
+              aria-label="切换纸张"
+              data-testid="board-mobile-sheet-switcher"
+              className="ep-select"
+              value={activeSheet?.id ?? ''}
+              onChange={event => void handleActivateSheet(event.target.value)}
+            >
+              {boardSheets.map((sheet, idx) => (
+                <option key={sheet.id} value={sheet.id}>
+                  {cleanBoardSheetTitle(sheet.title, idx)}（{idx + 1}/{boardSheets.length}）
+                </option>
+              ))}
+            </select>
+          )}
           {canWrite && (
             <button
               type="button"
@@ -3793,6 +4328,31 @@ export function DesignBoardCanvas({
             <CdsGem mode="brand" detail="simple" className="db-brand-gem--sm" aria-hidden />
             <span className="db-topbar-tag" data-testid="board-embed-badge">免登录只读分享</span>
             <strong className="truncate">{activeBoard.id} · {activeBoard.title}</strong>
+            {boardSheets.length > 1 && (
+              <span className="db-board-select-wrap db-sheet-select-wrap" title={`当前页面：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}（${activeSheetIndex + 1}/${boardSheets.length}）`}>
+                <span className="db-board-select-display" aria-hidden="true">
+                  <Layers size={14} className="shrink-0" />
+                  <span className="db-board-select-title">
+                    {cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}
+                  </span>
+                  <small className="db-sheet-index-hint">{activeSheetIndex + 1}/{boardSheets.length}</small>
+                  <ChevronDown size={13} className="db-board-select-arrow" />
+                </span>
+                <select
+                  aria-label="切换纸张"
+                  data-testid="embed-sheet-switcher"
+                  className="db-board-select"
+                  value={activeSheet?.id ?? ''}
+                  onChange={event => void handleActivateSheet(event.target.value)}
+                >
+                  {boardSheets.map((sheet, idx) => (
+                    <option key={sheet.id} value={sheet.id}>
+                      {cleanBoardSheetTitle(sheet.title, idx)}（{idx + 1}/{boardSheets.length} · {sheet.frames.length} 屏）
+                    </option>
+                  ))}
+                </select>
+              </span>
+            )}
           </div>
           <div className="db-canvas-topbar-group" role="toolbar" aria-label="只读嵌入操作">
             <button
@@ -3810,7 +4370,7 @@ export function DesignBoardCanvas({
 
       {!isMobile && !embedMode && (
         <header className="db-canvas-topbar db-canvas-topbar--studio" data-testid="board-canvas-topbar">
-          <div className="db-canvas-topbar-group" role="navigation" aria-label="画板导航与空间归属">
+          <div className="db-canvas-topbar-group" role="navigation" aria-label="草稿与纸张导航">
             {onBackToLibrary && (
               <button
                 type="button"
@@ -3832,7 +4392,7 @@ export function DesignBoardCanvas({
                 <ChevronDown size={14} className="db-board-select-arrow" />
               </span>
               <select
-                aria-label="切换画板"
+                aria-label="切换草稿"
                 data-testid="board-switcher"
                 className="db-board-select"
                 value={activeBoard.id}
@@ -3846,89 +4406,63 @@ export function DesignBoardCanvas({
               </select>
             </span>
 
-            {allowTeamSpaceSwitch && !isLockedTeamByDesignRef ? (
-              <details className="db-studio-menu">
-                <summary
-                  className="db-dock-btn db-dock-btn--outline"
-                  data-testid="board-visibility-toggle-btn"
-                  data-vis={boardVisibility}
-                  title="切换个人空间或任意团队空间"
-                >
-                  {boardVisibility === 'team' ? <Users size={17} /> : <Lock size={17} />}
-                  <span>
-                    {boardVisibility === 'team'
-                      ? activeBoard.teamLabel || '公共团队'
-                      : '个人空间'}
-                  </span>
-                  <ChevronDown size={14} />
-                </summary>
-                <div className="db-studio-popover" role="group" aria-label="移动画板到个人或团队空间">
-                  {allowOwnershipManage && (
-                    <button
-                      type="button"
-                      data-testid="board-move-space-personal"
-                      data-active={boardVisibility === 'personal' ? 'true' : undefined}
-                      onClick={e => moveBoardToSpace('personal', undefined, e.currentTarget)}
-                    >
-                      <Lock size={15} />
-                      <span>我的个人空间（仅自己可见）</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    data-testid="board-move-space-public-team"
-                    data-active={boardVisibility === 'team' && !activeBoard.teamId ? 'true' : undefined}
-                    onClick={e => moveBoardToSpace('team', undefined, e.currentTarget)}
-                  >
-                    <Users size={15} />
-                    <span>项目公共团队</span>
-                  </button>
-                  {teams.map(team => (
-                    <button
-                      key={team.id}
-                      type="button"
-                      data-testid={`board-move-space-team-${team.id}`}
-                      data-active={
-                        boardVisibility === 'team' && activeBoard.teamId === team.id
-                          ? 'true'
-                          : undefined
-                      }
-                      onClick={e => moveBoardToSpace('team', team, e.currentTarget)}
-                    >
-                      <Users size={15} />
-                      <span>团队 · {team.label}</span>
-                    </button>
-                  ))}
-                </div>
-              </details>
-            ) : (
+            {boardSheets.length > 1 && (
               <span
-                className="db-vis-badge"
-                data-testid="board-visibility-badge"
-                data-vis={boardVisibility}
-                title={
-                  boardVisibility === 'team'
-                    ? '该画板已在团队空间共享'
-                    : `归属于 ${activeBoard.ownerLabel ?? activeBoard.author.label}（只读浏览）`
-                }
+                className="db-board-select-wrap db-sheet-select-wrap"
+                title={`切换当前草稿内的页面（当前：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}，共 ${boardSheets.length} 页）`}
               >
-                {boardVisibility === 'team' ? <Users size={15} /> : <Lock size={15} />}
-                {boardVisibility === 'team'
-                  ? activeBoard.teamLabel || '公共团队'
-                  : `个人 · ${activeBoard.ownerLabel ?? activeBoard.author.label}`}
+                <span className="db-board-select-display" aria-hidden="true">
+                  <Layers size={14} className="shrink-0" />
+                  <span className="db-board-select-title">
+                    {cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}
+                  </span>
+                  <small className="db-sheet-index-hint">{activeSheetIndex + 1}/{boardSheets.length}</small>
+                  <ChevronDown size={13} className="db-board-select-arrow" />
+                </span>
+                <select
+                  aria-label="切换纸张"
+                  data-testid="board-sheet-switcher"
+                  className="db-board-select"
+                  value={activeSheet?.id ?? ''}
+                  onChange={event => void handleActivateSheet(event.target.value)}
+                >
+                  {boardSheets.map((sheet, idx) => (
+                    <option key={sheet.id} value={sheet.id}>
+                      {cleanBoardSheetTitle(sheet.title, idx)}（{idx + 1}/{boardSheets.length} · {sheet.frames.length} 屏）
+                    </option>
+                  ))}
+                </select>
               </span>
             )}
 
             <button
               type="button"
               className="db-dock-btn db-dock-btn--outline"
-              data-testid="board-open-versions-btn"
-              onClick={() => onOpenPanel('versions')}
-              title="标记画板版本快照或一键回滚到历史版本"
+              data-testid="board-open-sheets-btn"
+              onClick={() => onOpenPanel('sheets')}
+              title="管理草稿内的页面（新增、改名、复制、删除）或将重复草稿归并为新页面"
             >
-              <History size={17} />
-              <span>{latestBoardVersion ? `V${latestBoardVersion.version}` : '版本'}</span>
+              <Layers size={16} />
+              <span>
+                {boardSheets.length > 1
+                  ? `管理 (${boardSheets.length})`
+                  : cleanBoardSheetTitle(activeSheet?.title, 0)}
+              </span>
             </button>
+
+            {canWrite && (
+              <button
+                type="button"
+                className="db-dock-btn db-dock-btn--icon db-dock-btn--outline"
+                data-testid="board-quick-add-sheet-btn"
+                aria-label="新增纸张"
+                disabled={sheetBusy}
+                onClick={() => void handleCreateSheet()}
+                title="在此草稿内新增一张空白纸张（同一对话演进方案直接加纸张，无需新建重复草稿）"
+              >
+                <Plus size={17} />
+              </button>
+            )}
 
             {activeBoard.referencedByDesignId && (
               <button
@@ -3949,7 +4483,7 @@ export function DesignBoardCanvas({
             )}
           </div>
 
-          <div className="db-canvas-topbar-group" role="toolbar" aria-label="画板排布与操作">
+          <div className="db-canvas-topbar-group" role="toolbar" aria-label="草稿排布与操作">
             <div className="db-studio-seg" role="group" aria-label="画面排布预设">
               <button
                 type="button"
@@ -3977,9 +4511,9 @@ export function DesignBoardCanvas({
                 type="button"
                 className="db-dock-btn db-dock-btn--icon"
                 data-testid="layout-preset-freeform"
-                aria-label="自由错落排布"
+                aria-label="适屏铺满排布"
                 aria-pressed={layoutMode === 'freeform'}
-                title="自由错落灵感墙排布"
+                title="适屏铺满排布（按当前屏幕比例横平竖直顺序铺满）"
                 onClick={() => applyPresetLayout('freeform')}
               >
                 <LayoutGrid size={18} />
@@ -4565,8 +5099,8 @@ export function DesignBoardCanvas({
                 marquee === null);
             const cleanTitle = cleanFrameDisplayTitle(frame.code, frame.title);
             const frameTweaks = tweaksByFrame[frame.id] ?? [];
-            const maxHs = Math.max(3.4, Math.min(9.2, Number((frame.width / 120).toFixed(2))));
-            const maxHbs = frame.width >= 720 ? 3.8 : 2.2;
+            const maxHs = computeFrameMaxHeaderScale(frame.width);
+            const maxHbs = frame.width >= 720 ? 1.9 : 1.6;
 
             return (
               <article
@@ -4959,6 +5493,29 @@ export function DesignBoardCanvas({
 
               <span className="db-float-divider" aria-hidden="true" />
 
+              <button
+                type="button"
+                className="db-dock-btn"
+                data-testid="board-input-mode-btn"
+                aria-pressed={inputMode !== 'auto'}
+                onClick={cycleInputMode}
+                title={
+                  inputMode === 'trackpad'
+                    ? '当前：触控板模式（双指滑动一律平移 · 双指捏合或 Cmd/Ctrl+滑动缩放；点击切换鼠标/自动）'
+                    : inputMode === 'mouse'
+                      ? '当前：鼠标模式（滚轮直接定点缩放 · 拖拽或 Shift+滚轮平移；点击切换自动/触控板）'
+                      : '当前：自动识别 Mac 触控板与滚轮鼠标（触控板双指平移/捏合缩放，鼠标滚轮直接缩放；点击可手动锁定）'
+                }
+              >
+                {inputMode === 'trackpad'
+                  ? '触控板'
+                  : inputMode === 'mouse'
+                    ? '鼠标'
+                    : '手势: 自动'}
+              </button>
+
+              <span className="db-float-divider" aria-hidden="true" />
+
               <span className="db-frame-count" data-testid="board-frame-count">
                 {activeBoard.frames.length} 张 HTML
               </span>
@@ -5073,7 +5630,7 @@ export function DesignBoardCanvas({
                   aria-pressed={exportScope === 'all'}
                   onClick={() => setExportScope('all')}
                 >
-                  整张画板 ({activeBoard.frames.length} 张 HTML)
+                  当前纸张 ({activeBoard.frames.length} 张 HTML)
                 </button>
                 <button
                   type="button"
@@ -5091,7 +5648,7 @@ export function DesignBoardCanvas({
               <div className="db-export-card">
                 <div className="space-y-1">
                   <div className="dw-row justify-between">
-                    <strong>1. 便携单文件画板 (.dc.html)</strong>
+                    <strong>1. 便携单文件草稿 (.dc.html)</strong>
                     <span className="db-topbar-tag">对标 Claude Design</span>
                   </div>
                   <small className="block">
@@ -5240,12 +5797,12 @@ export function DesignBoardCanvas({
                     <small>Claude / Cursor / Codex</small>
                   </div>
                   <small className="block">
-                    支持标准 MCP Streamable HTTP 零脚本直连读写画板，或通过 cdscli 按帧拉取胜出方案源码。
+                    支持标准 MCP Streamable HTTP 零脚本直连读写草稿与纸张，或通过 cdscli 按帧拉取胜出方案源码。
                   </small>
                 </div>
                 <div className="space-y-1.5">
                   <code className="block truncate" data-testid="export-cli-cmd">
-                    cdscli design board pull {activeBoard.id} --frame {selectedFrame?.code ?? '1b'}
+                    cdscli design draft pull {activeBoard.id} --frame {selectedFrame?.code ?? '1b'}
                   </code>
                   <div className="dw-row justify-end gap-1.5">
                     <button
@@ -5479,7 +6036,7 @@ export function DesignBoardCanvas({
                         .map(p => `${p.title}：${p.body}`)
                         .join('；');
                       const prompt = [
-                      `请遵循 ${activeSpecProfile.id} (${activeSpecProfile.displayTitle}) [${activeSpecTier.name}约束] 设计此画板画面：`,
+                      `请遵循 ${activeSpecProfile.id} (${activeSpecProfile.displayTitle}) [${activeSpecTier.name}约束] 设计此草稿画面：`,
                       `定位：${activeSpecProfile.humanRecognitionOneLiner}`,
                       `核心色彩：${colorsText}`,
                       `关键纪律：${rulesText}`,
@@ -5629,130 +6186,307 @@ export function DesignBoardCanvas({
         </BoardDialog>
       )}
 
-      {/* Dialog 7: Board Versions & Manual Rollback */}
-      {panel === 'versions' && (
-        <BoardDialog open onOpenChange={open => { if (!open && !versionBusy) onOpenPanel(''); }}>
+      {/* Dialog 7: Draft Sheets & Duplicate-Draft Merge */}
+      {isSheetsDialogOpen && (
+        <BoardDialog open onOpenChange={open => { if (!open && !sheetBusy) onOpenPanel(''); }}>
           <BoardDialogContent
             className="ep-dialog dw-board-dialog"
-            data-testid="board-versions-dialog"
+            data-testid="board-sheets-dialog"
           >
-            <BoardDialogTitle>画板版本标记与手动回滚（支持智能体按版本提交）</BoardDialogTitle>
+            <BoardDialogTitle>草稿纸张管理与重复草稿归并</BoardDialogTitle>
             <BoardDialogDescription>
-              将满意的排版与多画面状态标记为命名版本（V1、V2…），随时一键回滚；智能体亦可通过 --base-version 基于指定版本安全提交。
+              同一主题或同一轮对话只保留一份草稿，通过新增「纸张」承载多轮方案演进与对比（最多 24 张纸 × 每张 40 屏），替代旧版快照回滚。
             </BoardDialogDescription>
 
             {canWrite && (
               <div className="db-export-card space-y-2">
-                <div className="dw-row justify-between">
-                  <strong>标记当前画板状态为新版本（V{nextBoardVersionNum}）</strong>
-                  <span className="db-topbar-tag">{activeBoard.frames.length} 张画面 · 保留精确坐标</span>
+                <div className="dw-row justify-between flex-wrap gap-2">
+                  <strong>当前草稿 · {activeBoard.id}</strong>
+                  {activeBoard.topicKey && (
+                    <code className="dw-muted">话题标识：{activeBoard.topicKey}</code>
+                  )}
                 </div>
                 <div className="dw-row gap-2 flex-wrap">
                   <input
                     type="text"
-                    className="flex-1 min-w-[11rem]"
-                    data-testid="version-label-input"
-                    placeholder={`版本名称（如：双排初稿定版，留空默认 V${nextBoardVersionNum}）`}
-                    value={versionLabelDraft}
-                    onChange={e => setVersionLabelDraft(e.target.value)}
-                  />
-                  <input
-                    type="text"
-                    className="flex-1 min-w-[13rem]"
-                    data-testid="version-note-input"
-                    placeholder="版本备注（可选，记录本版改动要点）"
-                    value={versionNoteDraft}
-                    onChange={e => setVersionNoteDraft(e.target.value)}
+                    className="flex-1 min-w-[14rem]"
+                    aria-label="草稿标题"
+                    data-testid="draft-title-edit-input"
+                    value={draftTitleInput}
+                    onChange={e => setDraftTitleInput(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSaveDraftTitle();
+                      }
+                    }}
                   />
                   <button
                     type="button"
-                    data-testid="board-create-version-btn"
-                    className="ep-button ep-button--primary"
-                    disabled={versionBusy}
-                    onClick={() => void handleTagCurrentVersion()}
+                    className="ep-button"
+                    data-testid="draft-title-save-btn"
+                    disabled={!draftTitleInput.trim() || draftTitleInput.trim() === activeBoard.title}
+                    onClick={handleSaveDraftTitle}
                   >
-                    <History size={14} />
-                    {versionBusy ? '标记中...' : `标记为 V${nextBoardVersionNum}`}
+                    <Check size={14} />
+                    保存标题
+                  </button>
+                  {onDeleteBoard && !confirmDeleteDraft && (
+                    <button
+                      type="button"
+                      className="ep-button"
+                      data-testid="draft-delete-trigger-btn"
+                      onClick={() => setConfirmDeleteDraft(true)}
+                    >
+                      <Trash2 size={14} />
+                      删除草稿
+                    </button>
+                  )}
+                  {onDeleteBoard && confirmDeleteDraft && (
+                    <>
+                      <button
+                        type="button"
+                        className="ep-button ep-button--primary"
+                        data-testid="draft-delete-confirm-btn"
+                        disabled={sheetBusy}
+                        onClick={() => void handleConfirmDeleteCurrentDraft()}
+                      >
+                        确认删除 {activeBoard.id}
+                      </button>
+                      <button
+                        type="button"
+                        className="ep-button"
+                        disabled={sheetBusy}
+                        onClick={() => setConfirmDeleteDraft(false)}
+                      >
+                        取消
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {canWrite && (
+              <div className="db-export-card space-y-2">
+                <div className="dw-row justify-between">
+                  <strong>在此草稿内新增页面</strong>
+                  <span className="db-topbar-tag">当前共 {boardSheets.length} 页</span>
+                </div>
+                <div className="dw-row gap-2 flex-wrap">
+                  <input
+                    type="text"
+                    className="flex-1 min-w-[12rem]"
+                    data-testid="sheet-title-input"
+                    placeholder={`页面名称（如：双栏分屏方案；留空默认 ${defaultBoardSheetTitle(boardSheets.length)}）`}
+                    value={newSheetTitleDraft}
+                    onChange={e => setNewSheetTitleDraft(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleCreateSheet();
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    data-testid="sheet-create-blank-btn"
+                    className="ep-button ep-button--primary"
+                    disabled={sheetBusy}
+                    onClick={() => void handleCreateSheet()}
+                  >
+                    <Plus size={14} />
+                    {sheetBusy ? '创建中...' : '新增空白纸张'}
+                  </button>
+                  {activeSheet && (
+                    <button
+                      type="button"
+                      data-testid="sheet-duplicate-active-btn"
+                      className="ep-button"
+                      disabled={sheetBusy}
+                      onClick={() => void handleCreateSheet(activeSheet.id)}
+                      title="复制当前纸张的全部画面与排版，在新纸张上安全改稿"
+                    >
+                      <Copy size={14} />
+                      复制当前纸张
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {sheetError && (
+              <div className="dw-message ep-error" role="alert" data-testid="board-sheet-error">
+                {sheetError}
+              </div>
+            )}
+
+            <div className="space-y-2 py-1">
+              <div className="dw-row justify-between flex-wrap gap-2">
+                <strong>纸张列表 ({boardSheets.length})</strong>
+                <code>cdscli design draft sheet-list {activeBoard.id}</code>
+              </div>
+              <div className="space-y-1.5">
+                {boardSheets.map((sheet, idx) => {
+                  const isCurrent = sheet.id === activeSheet?.id;
+                  const isRenaming = renamingSheetId === sheet.id;
+                  return (
+                    <div
+                      key={sheet.id}
+                      className="db-share-item"
+                      data-testid={`board-sheet-row-${sheet.id}`}
+                    >
+                      <div className="space-y-0.5 min-w-0 flex-1">
+                        <div className="dw-row gap-1.5 flex-wrap">
+                          <span className="db-frame-code">{String(idx + 1).padStart(2, '0')}</span>
+                          {isRenaming ? (
+                            <span className="dw-row gap-1">
+                              <input
+                                type="text"
+                                data-testid={`sheet-rename-input-${sheet.id}`}
+                                value={renameSheetDraft}
+                                onChange={e => setRenameSheetDraft(e.target.value)}
+                                onKeyDown={e => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    void handleRenameSheet(sheet.id);
+                                  }
+                                  if (e.key === 'Escape') setRenamingSheetId(null);
+                                }}
+                              />
+                              <button
+                                type="button"
+                                className="ep-button ep-button--primary"
+                                data-testid={`sheet-rename-confirm-${sheet.id}`}
+                                disabled={sheetBusy}
+                                onClick={() => void handleRenameSheet(sheet.id)}
+                              >
+                                保存
+                              </button>
+                              <button
+                                type="button"
+                                className="ep-button"
+                                onClick={() => setRenamingSheetId(null)}
+                              >
+                                取消
+                              </button>
+                            </span>
+                          ) : (
+                            <strong>{cleanBoardSheetTitle(sheet.title, idx)}</strong>
+                          )}
+                          {isCurrent && <span className="db-topbar-tag">当前查看</span>}
+                          <small className="dw-muted">{sheet.frames.length} 张画面</small>
+                        </div>
+                        {sheet.frames.length > 0 && (
+                          <small className="block dw-muted truncate">
+                            画框：{sheet.frames.slice(0, 6).map(f => f.code).join(', ')}
+                            {sheet.frames.length > 6 ? ` 等 ${sheet.frames.length} 屏` : ''}
+                          </small>
+                        )}
+                      </div>
+                      <div className="dw-row gap-1.5 shrink-0">
+                        {!isCurrent && (
+                          <button
+                            type="button"
+                            className="ep-button ep-button--primary"
+                            data-testid={`sheet-activate-btn-${sheet.id}`}
+                            disabled={sheetBusy}
+                            onClick={() => void handleActivateSheet(sheet.id)}
+                          >
+                            切换至此纸
+                          </button>
+                        )}
+                        {canWrite && !isRenaming && (
+                          <button
+                            type="button"
+                            className="ep-button"
+                            data-testid={`sheet-rename-btn-${sheet.id}`}
+                            disabled={sheetBusy}
+                            onClick={() => {
+                              setRenamingSheetId(sheet.id);
+                              setRenameSheetDraft(sheet.title);
+                            }}
+                          >
+                            <Edit3 size={13} />
+                            改名
+                          </button>
+                        )}
+                        {canWrite && (
+                          <button
+                            type="button"
+                            className="ep-button"
+                            data-testid={`sheet-copy-btn-${sheet.id}`}
+                            disabled={sheetBusy}
+                            onClick={() => void handleCreateSheet(sheet.id, `${sheet.title}（副本）`)}
+                          >
+                            <Copy size={13} />
+                            复制
+                          </button>
+                        )}
+                        {canWrite && boardSheets.length > 1 && (
+                          <button
+                            type="button"
+                            className="ep-button"
+                            data-testid={`sheet-delete-btn-${sheet.id}`}
+                            disabled={sheetBusy}
+                            onClick={() => void handleDeleteSheetById(sheet.id)}
+                          >
+                            <Trash2 size={13} />
+                            删除
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {canWrite && onMergeDraft && otherMergeableDrafts.length > 0 && (
+              <div className="db-export-card space-y-2">
+                <div className="dw-row justify-between flex-wrap gap-2">
+                  <strong>归并重复草稿为新纸张</strong>
+                  <small className="dw-muted">将另一份同题草稿的全部画面无损并入当前草稿</small>
+                </div>
+                <div className="dw-row gap-2 flex-wrap">
+                  <select
+                    aria-label="选择待并入的草稿"
+                    data-testid="merge-source-draft-select"
+                    className="flex-1 min-w-[14rem]"
+                    value={mergeSourceBoardId}
+                    onChange={e => setMergeSourceBoardId(e.target.value)}
+                  >
+                    <option value="">选择要并入当前草稿的其他草稿...</option>
+                    {otherMergeableDrafts.map(other => (
+                      <option key={other.id} value={other.id}>
+                        {other.id} · {other.title}（{other.totalFrameCount ?? other.frames.length} 屏）
+                      </option>
+                    ))}
+                  </select>
+                  <label className="dw-row gap-1.5">
+                    <input
+                      type="checkbox"
+                      data-testid="merge-delete-source-checkbox"
+                      checked={mergeDeleteSource}
+                      onChange={e => setMergeDeleteSource(e.target.checked)}
+                    />
+                    <span>并入后删除原重复草稿</span>
+                  </label>
+                  <button
+                    type="button"
+                    data-testid="merge-draft-submit-btn"
+                    className="ep-button"
+                    disabled={!mergeSourceBoardId || sheetBusy}
+                    onClick={() => void handleMergeOtherDraft()}
+                  >
+                    并入为新纸张
                   </button>
                 </div>
               </div>
             )}
 
-            {versionError && (
-              <div className="dw-message ep-error" role="alert" data-testid="board-version-error">
-                {versionError}
-              </div>
-            )}
-
-            <div className="space-y-2 py-1">
-              <div className="dw-row justify-between">
-                <strong>已保存的版本快照 ({activeBoard.versions?.length ?? 0})</strong>
-                <code>cdscli design board versions {activeBoard.id}</code>
-              </div>
-              {!(activeBoard.versions?.length) ? (
-                <div className="db-export-card">
-                  <small className="dw-muted">
-                    当前画板尚未标记里程碑版本。点击上方「标记为 V1」即可锁定当前画面源码与双排坐标，后续无论手动拖拽或智能体改稿均可随时一键回滚。
-                  </small>
-                </div>
-              ) : (
-                <div className="space-y-1.5">
-                  {[...(activeBoard.versions ?? [])].reverse().map(ver => (
-                    <div
-                      key={ver.version}
-                      className="db-share-item"
-                      data-testid={`board-version-row-${ver.version}`}
-                    >
-                      <div className="space-y-0.5">
-                        <div className="dw-row gap-1.5 flex-wrap">
-                          <span className="db-frame-code">V{ver.version}</span>
-                          <strong>{ver.label}</strong>
-                          <small className="dw-muted">
-                            {ver.frameCount} 张画面 ({ver.frameCodes.slice(0, 6).join(', ')})
-                          </small>
-                        </div>
-                        {ver.note && <small className="block">{ver.note}</small>}
-                        <small className="block dw-muted">
-                          {ver.author.label} · {ver.createdAt.slice(0, 16).replace('T', ' ')}
-                        </small>
-                      </div>
-                      <div className="dw-row gap-1.5">
-                        <button
-                          type="button"
-                          className="ep-button"
-                          data-testid={`copy-version-cli-btn-${ver.version}`}
-                          onClick={() => {
-                            const cmd = `cdscli design board put-frame ${activeBoard.id} --base-version ${ver.version} --code 1a --file ./frame.html`;
-                            void copyToClipboard(cmd);
-                            announce(`已复制基于 V${ver.version} 提交的智能体指令`);
-                            flashHud(`V${ver.version}`, '已复制智能体版本提交指令');
-                          }}
-                          title="复制供智能体基于该版本提交修改的 CLI 命令"
-                        >
-                          <Copy size={14} />
-                          复制提交指令
-                        </button>
-                        {canWrite && (
-                          <button
-                            type="button"
-                            className="ep-button ep-button--primary"
-                            data-testid={`board-rollback-version-btn-${ver.version}`}
-                            disabled={versionBusy}
-                            onClick={() => void handleRollbackToVersion(ver.version)}
-                          >
-                            <RotateCcw size={14} />
-                            回滚到此版本
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
             <footer className="dw-row justify-end">
-              <button type="button" className="ep-button" disabled={versionBusy} onClick={() => onOpenPanel('')}>
+              <button type="button" className="ep-button" disabled={sheetBusy} onClick={() => onOpenPanel('')}>
                 关闭
               </button>
             </footer>
@@ -5769,7 +6503,7 @@ export function DesignBoardCanvas({
           >
             <BoardDialogTitle>导入 HTML 画面或从 MAP 网页托管直连导入</BoardDialogTitle>
             <BoardDialogDescription>
-              支持本地单文件 .html、便携画板 .dc.html、多文件 .zip 包，或直接从 MAP 平台的「网页托管」通过分享链接 / 访问密钥一键导入画框，保持既有画面坐标不变。
+              支持本地单文件 .html、便携草稿 .dc.html、多文件 .zip 包，或直接从 MAP 平台的「网页托管」通过分享链接 / 访问密钥一键导入画框到当前纸张，保持既有画面坐标不变。
             </BoardDialogDescription>
 
             <div className="dw-segments" role="tablist" aria-label="选择导入来源">
@@ -5897,7 +6631,7 @@ export function DesignBoardCanvas({
                         disabled={mapBusy || !mapShareUrl.trim() || !onImportFromMap}
                         onClick={() => void handleImportMapShare()}
                       >
-                        {mapBusy ? '正在导入...' : '一键导入到画板'}
+                        {mapBusy ? '正在导入...' : '一键导入到当前纸张'}
                       </button>
                     </div>
                     {mapSharePreview && (
@@ -6249,7 +6983,7 @@ export function DesignBoardCanvas({
             data-testid="board-frame-review-dialog"
           >
             <DialogTitle>
-              画框选型简评与拍板 · {reviewingFrame.code} {reviewingFrame.title}
+              画框选型简评与拍板 · {reviewingFrame.code} · {cleanFrameDisplayTitle(reviewingFrame.code, reviewingFrame.title)}
             </DialogTitle>
             <DialogDescription>
               围绕具体画框收集赞同票与一句话选型意见；拍板后可一键转入 CDS 正式待出稿需求。
@@ -6382,12 +7116,12 @@ export function DesignBoardCreateDialog({
   onClose: () => void;
   onCreated: (board: DesignBoardEntry) => void | Promise<void>;
 }) {
-  const [title, setTitle] = useState('MAP 知识库 · 沉浸阅读与目录树双方案画板');
+  const [title, setTitle] = useState('MAP 知识库 · 沉浸阅读与目录树双方案草稿');
   const firstScope = systems[0]?.modules[0]
     ? `${systems[0].id}::${systems[0].modules[0].id}`
     : '';
+  void teams;
   const [scopePair, setScopePair] = useState(firstScope);
-  const [spaceTarget, setSpaceTarget] = useState<string>('personal');
   const [tagsInput, setTagsInput] = useState('');
   const [sourceMode, setSourceMode] = useState<'local' | 'map'>('local');
   const [mapShareUrl, setMapShareUrl] = useState('');
@@ -6497,11 +7231,6 @@ export function DesignBoardCreateDialog({
         nextId = `BRD-${rand}`;
       }
       const now = new Date().toISOString();
-      const visibility: DesignBoardVisibility = spaceTarget === 'personal' ? 'personal' : 'team';
-      const pickedTeam =
-        spaceTarget.startsWith('team:')
-          ? teams.find(t => t.id === spaceTarget.slice('team:'.length))
-          : undefined;
       const frames: DesignBoardFrame[] = framesToUse?.length
         ? framesToUse
         : arrangeBoardFrames(
@@ -6536,16 +7265,15 @@ export function DesignBoardCreateDialog({
       const created: DesignBoardEntry = {
         id: nextId,
         projectId,
-        title: resolvedTitle || '未命名自由画板',
+        title: resolvedTitle || '未命名草稿',
         ...(scope && scopePair !== '__root__' ? { scope } : {}),
         group: modName,
         createdAt: now,
         updatedAt: now,
         author: { id: actorId, label: actorLabel, kind: 'human' },
-        visibility,
+        visibility: 'team',
         ownerId: actorId,
         ownerLabel: actorLabel,
-        ...(pickedTeam ? { teamId: pickedTeam.id, teamLabel: pickedTeam.label } : {}),
         ...(cleanTags.length ? { tags: cleanTags } : {}),
         defaultLayout: preferredLayout,
         deviceHint: summarizeBoardDeviceHint(frames),
@@ -6555,7 +7283,7 @@ export function DesignBoardCreateDialog({
       };
       await onCreated(created);
     } catch (err) {
-      setCreateError(err instanceof Error ? err.message : '新建自由画板失败，请检查输入内容后重试');
+      setCreateError(err instanceof Error ? err.message : '新建设计草稿失败，请检查输入内容后重试');
     } finally {
       setSubmitting(false);
     }
@@ -6564,13 +7292,13 @@ export function DesignBoardCreateDialog({
   return (
     <Dialog open onOpenChange={open => !open && onClose()}>
       <DialogContent className="ep-dialog dw-board-dialog" data-testid="new-board-dialog">
-        <DialogTitle>新建 / 导入自由画板（免申请权限 · 默认双排矩阵与个人空间）</DialogTitle>
+        <DialogTitle>新建 / 导入设计草稿（免申请权限 · 支持多张纸张演进）</DialogTitle>
         <DialogDescription>
-          自由画板无需申请设计稿发布权限，默认归属个人空间不打扰他人，也可直接放入任意团队；支持导入本地 HTML / .dc.html / .zip 或从 MAP 网页托管直连导入。
+          设计草稿无需申请正式设计稿发布权限，权限默认随当前项目共享；同一主题可在单份草稿内新增多张「纸张」持续迭代，支持导入本地 HTML / .dc.html / .zip 或从 MAP 网页托管直连导入。
         </DialogDescription>
         <div className="space-y-3 py-2">
           <label className="block space-y-1">
-            <span className="font-semibold">画板标题</span>
+            <span className="font-semibold">草稿标题</span>
             <input
               type="text"
               data-testid="new-board-title-input"
@@ -6580,23 +7308,6 @@ export function DesignBoardCreateDialog({
             />
           </label>
           <div className="dw-row gap-2 flex-wrap">
-            <label className="block flex-1 min-w-[14rem] space-y-1">
-              <span className="font-semibold">空间与团队归属</span>
-              <select
-                className="w-full"
-                data-testid="new-board-visibility-select"
-                value={spaceTarget}
-                onChange={event => setSpaceTarget(event.target.value)}
-              >
-                <option value="personal">我的个人空间（默认 · 仅自己可见）</option>
-                <option value="team">项目公共团队（主页共享协作）</option>
-                {teams.map(team => (
-                  <option key={team.id} value={`team:${team.id}`}>
-                    团队 · {team.label}
-                  </option>
-                ))}
-              </select>
-            </label>
             <label className="block flex-1 min-w-[14rem] space-y-1">
               <span className="font-semibold">归属目录（后续可随时拖拽移动）</span>
               <select
@@ -6656,7 +7367,7 @@ export function DesignBoardCreateDialog({
               <small>
                 {uploadedFrames?.length
                   ? `已载入 ${uploadedFrames.length} 张 HTML 画框，创建后立即挂载全屏画布`
-                  : '点击此处选择本地 .html、Claude Design .dc.html 或标准 .zip 包；留空则创建双方案起始画板'}
+                  : '点击此处选择本地 .html、Claude Design .dc.html 或标准 .zip 包；留空则创建双方案起始纸张'}
               </small>
               <input
                 type="file"
@@ -6709,7 +7420,7 @@ export function DesignBoardCreateDialog({
               disabled={submitting || (sourceMode === 'map' && !mapShareUrl.trim())}
               onClick={() => void commitCreate()}
             >
-              {submitting ? '正在创建...' : '创建并进入全屏画板'}
+              {submitting ? '正在创建...' : '创建并进入全屏草稿'}
             </button>
           </footer>
         </div>

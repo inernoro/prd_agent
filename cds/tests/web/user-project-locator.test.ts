@@ -16,7 +16,7 @@ vi.mock('react', async importOriginal => ({
   },
 }));
 vi.mock('@/lib/api', () => ({ apiRequest: harness.api }));
-import { UserProjectAccessDialog } from '../../web/src/pages/cds-settings/components/UserProjectAccessDialog';
+import { UserProjectAccessDialog, ProjectGrantPicker } from '../../web/src/pages/cds-settings/components/UserProjectAccessDialog';
 
 // 执行真实弹窗的事件处理器；仅替代 React 调度，避免引入 DOM 测试运行时。
 type Node = ReactElement<Record<string, any>>;
@@ -24,6 +24,7 @@ function nodes(value: ReactNode): Node[] {
   if (Array.isArray(value)) return value.flatMap(nodes);
   if (!value || typeof value !== 'object' || !('props' in value)) return [];
   const element = value as Node;
+  if (element.type === ProjectGrantPicker) return nodes(ProjectGrantPicker(element.props as any));
   return [element, ...nodes(element.props.children)];
 }
 function text(value: ReactNode): string {
@@ -53,7 +54,7 @@ function button(tree: Node[], name: string): Node {
   if (!result) throw new Error(`找不到按钮 ${name}`);
   return result;
 }
-function checkboxes(tree: Node[]): Node[] { return tree.filter(node => node.type === 'input' && node.props.type === 'checkbox'); }
+function checkboxes(tree: Node[]): Node[] { return tree.filter(node => node.type === 'input' && node.props.name === 'project'); }
 function search(tree: Node[], value: string): Node[] {
   tree.find(node => node.type === 'input' && node.props.type === 'search')!.props.onChange({ target: { value } });
   return render();
@@ -68,6 +69,28 @@ beforeEach(() => {
 });
 
 describe('管理员定位原项目', () => {
+  it('全选和清空当前项目不改变未来项目，部分选中可以同时授权未来项目', async () => {
+    harness.api.mockResolvedValue({ userId: user.id, allProjects: false, canGrantFutureProjects: true,
+      includeFutureProjects: false, projects: fixtures });
+    render();
+    await Promise.resolve();
+    function select(label: string, checked: boolean) {
+      const target = render().find(node => node.type === 'label' && text(node).includes(label))!;
+      nodes(target).find(node => node.type === 'input')!.props.onChange({ target: { checked } });
+    }
+    select('自动授权未来所有项目', true);
+    select('全选当前项目', true);
+    expect(checkboxes(render()).map(node => node.props.checked)).toEqual([true, true, true]);
+    select('全选当前项目', false);
+    expect(checkboxes(render()).map(node => node.props.checked)).toEqual([false, false, false]);
+    select('全新项目', true);
+    harness.api.mockResolvedValueOnce({ userId: user.id, includeFutureProjects: true, projects: fixtures });
+    await button(render(), '保存授权').props.onClick();
+    expect(harness.api).toHaveBeenLastCalledWith('/api/auth/users/test-user/projects', {
+      method: 'PUT', body: { projectIds: ['project-c'], includeFutureProjects: true, knownProjectIds: fixtures.map(p => p.id) },
+    });
+  });
+
   it('以名称、仓库和项目 ID 搜索，忽略大小写及首尾空白', async () => {
     let tree = await mount();
     expect(checkboxes(search(tree, ' 原来 '))).toHaveLength(1);
@@ -77,6 +100,14 @@ describe('管理员定位原项目', () => {
     expect(checkboxes(search(tree, 'PROJECT-C'))).toHaveLength(1);
     expect(checkboxes(search(render(), '没有这个项目'))).toHaveLength(0);
     expect(render().some(node => node.props.title === '没有匹配的项目')).toBe(true);
+  });
+
+  it('一键选中或清空筛选结果时保留结果外的授权', async () => {
+    const tree = search(await mount(), 'org/Original');
+    button(tree, '选中筛选结果').props.onClick();
+    expect(checkboxes(render())[0].props.checked).toBe(true);
+    button(render(), '取消选中筛选结果').props.onClick();
+    expect(checkboxes(search(render(), '')).map(node => node.props.checked)).toEqual([true, false, false]);
   });
 
   it('定位原项目只筛选当前和历史授权，不自动恢复撤回权限', async () => {

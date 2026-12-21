@@ -1,7 +1,7 @@
 /**
  * 壳层 Portal 宿主的解析入口（唯一一份）。
  *
- * 信息中心状态常驻 AppShell，但入口需要显示在每页 TopBar 的宿主内。挂载方用本
+ * 信息中心状态常驻 AppShell，但入口需要显示在当前可见侧栏的宿主内。挂载方用本
  * hook 等待 `#cds-information-center-host` 出现后再 createPortal，避免路由切换时
  * 重建 SSE 连接和提醒状态。
  *

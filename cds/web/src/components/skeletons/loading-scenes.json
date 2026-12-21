@@ -162,6 +162,14 @@
     "scope": "standalone"
   },
   {
+    "route": "/activate",
+    "name": "账号激活",
+    "page": "pages/AccountActivationPage.tsx",
+    "kind": "activation",
+    "workspace": "standalone",
+    "scope": "standalone"
+  },
+  {
     "route": "/connect-device",
     "name": "设备接入",
     "page": "pages/DeviceConnectPage.tsx",

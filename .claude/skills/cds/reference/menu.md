@@ -311,7 +311,7 @@
 
 | 你可以说 | 任务 | 先读 | 命令 | 风险 |
 | --- | --- | --- | --- | --- |
-| `/cds 设计一个 xx 的 Demo`、`/cds 做一个 xx 的原型`、`/cds 探索 xx 的前端方案` | 零、Demo 与前端探索（免申权直落个人自由画板） | `reference/design-loop.md`「零、Demo 与前端探索（免申权直落个人自由画板）」 | — | 见文档 |
+| `/cds 设计一个 xx 的 Demo`、`/cds 做一个 xx 的原型`、`/cds 探索 xx 的前端方案`、`/cds 画一下 xx`、`/cds 在个人画板上画 xx`、`/cds 用 cds-demo 画 xx` | 零、Demo 与前端探索（免申权直落个人自由画板） | `reference/design-loop.md`「零、Demo 与前端探索（免申权直落个人自由画板）」 | — | 见文档 |
 | `/cds 帮我设计一个页面`、`/cds 为 xx 提出设计`、`/cds 改 xx 模块的设计`、`/cds 修复 xx 页面的设计`、`/cds 出一版新设计`、`/cds 接入设计框架`、`/cds 更新设计框架并同步给团队` | 发布设计稿件和框架 | `cds-design/SKILL.md`、`reference/design-loop.md` | `cdscli design`、`cdscli framework` | 会写入 |
 | `/cds 首次采用框架并设为系统默认`、`/cds 核对新稿默认框架` | 系统默认框架 | `reference/design-intake.md`「系统默认框架」 | — | 见文档 |
 | `/cds 帮我实现 DSN-xxx`、`/cds 按交接清单实现` | 六、实现方：按交接清单实现 | `reference/design-loop.md`「六、实现方：按交接清单实现」 | — | 见文档 |

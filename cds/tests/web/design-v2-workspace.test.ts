@@ -2143,7 +2143,7 @@ describe('已发布的演示、评论和交付布局', () => {
 
   it('手机文件夹长名称最多显示两行，数量独立显示且不列出空画板', async () => {
     const group = 'CDS 控制台 · 框架实战验证';
-    const markup = design('&kind=design', { ...workspace, designs: [
+    const markup = design('&kind=design&view=folders', { ...workspace, designs: [
       { ...bound, versions: [{ ...first, group }] },
       { ...unbound, versions: [{ ...first, group: '研发工作区' }] },
     ] });
@@ -2170,7 +2170,7 @@ describe('已发布的演示、评论和交付布局', () => {
       }],
     }));
     const library = { ...workspace, designs: drafts };
-    const css = await layoutStyles(design('', library), draftStyles);
+    const css = await layoutStyles(design('&view=folders', library), draftStyles);
     for (const observer of [true, false]) {
       await withDesignBrowser(() => library, async (page, commands) => {
         const reads: string[] = [];
@@ -2183,15 +2183,19 @@ describe('已发布的演示、评论和交付布局', () => {
           reads.push(new URL(route.request().url()).pathname);
           return route.fulfill({ contentType: 'image/png', body: thumbnailPng });
         });
-        await page.goto(browserDesignUrl());
+        await page.goto(browserDesignUrl({ view: 'folders' }));
         const images = page.locator('.dw-folder-art img');
-        const tile = page.locator('.dw-design-card img').first();
-        await tile.waitFor();
-        await tile.scrollIntoViewIfNeeded();
-        await expect.poll(() => tile.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+        const firstFolderImg = images.first();
+        await firstFolderImg.waitFor();
+        await firstFolderImg.scrollIntoViewIfNeeded();
+        await expect.poll(() => firstFolderImg.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
         expect(await images.count()).toBe(drafts.length);
         const offscreen = await images.evaluateAll(nodes => {
-          const active = new Set([...document.querySelectorAll<HTMLImageElement>('.dw-design-card img')].map(x => x.src));
+          const active = new Set(
+            nodes
+              .filter(x => x.getBoundingClientRect().top < innerHeight && x.src)
+              .map(x => x.src),
+          );
           return nodes.flatMap((image, index) => {
             const name = image.closest('button')!.querySelector('strong')!.textContent!;
             const url = '/api/projects/fixture-design-v2/design/artifacts/folder-image-' + name.slice(3);
@@ -2211,7 +2215,7 @@ describe('已发布的演示、评论和交付布局', () => {
         await next.scrollIntoViewIfNeeded();
         await expect.poll(() => next.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
         expect(new URL((await next.getAttribute('src'))!, browserDesignOrigin).pathname).toBe(url);
-        await tile.scrollIntoViewIfNeeded();
+        await firstFolderImg.scrollIntoViewIfNeeded();
         await next.scrollIntoViewIfNeeded();
         expect(reads.filter(path => path === url)).toHaveLength(1);
         expect(commands).toHaveLength(0);
@@ -2229,7 +2233,7 @@ describe('已发布的演示、评论和交付布局', () => {
     const library = { ...workspace, designs: [draft] };
     const cover = { id: 'fixture-library-cover', sha256: 'e'.repeat(64), screenId: currentScreen.id, theme: 'light' as const };
     const libraryWithCover = { ...library, designs: [{ ...draft, versions: [{ ...draft.versions[0], cover }] }] };
-    const css = await layoutStyles(design('', libraryWithCover), draftStyles);
+    const css = await layoutStyles(design('', libraryWithCover) + design('&view=folders', libraryWithCover), draftStyles);
 
     await withDesignBrowser(() => library, async (page, commands) => {
       const api = `/api/projects/${projectId}/design`;
@@ -2259,27 +2263,30 @@ describe('已发布的演示、评论和交付布局', () => {
           document.head.append(style);
         }, css);
         await tile.getByText('封面生成中', { exact: true }).waitFor();
+        await page.getByTestId('view-mode-folders').click();
         await folder.getByText('封面生成中', { exact: true }).waitFor();
       } finally {
         finish();
       }
 
-      for (const card of [tile, folder]) {
-        const img = card.locator('img');
-        await img.waitFor();
-        await img.scrollIntoViewIfNeeded();
-        await expect.poll(() => img.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBeGreaterThan(0);
-        expect(new URL((await img.getAttribute('src'))!, browserDesignOrigin).pathname).toBe(image);
-      }
+      const folderImg = folder.locator('img');
+      await folderImg.waitFor();
+      await folderImg.scrollIntoViewIfNeeded();
+      await expect.poll(() => folderImg.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBeGreaterThan(0);
+      expect(new URL((await folderImg.getAttribute('src'))!, browserDesignOrigin).pathname).toBe(image);
       expect(reads.length).toBeGreaterThanOrEqual(2);
       expect(reads.every(query => query.get('view') === 'summary')).toBe(true);
       expect(await page.locator('.dw-library iframe').count()).toBe(0);
       expect(commands).toHaveLength(0);
 
-      const open = tile.getByRole('link', { name: '打开稿件 ' + title, exact: true });
-      expect(new URL((await open.getAttribute('href'))!, browserDesignOrigin).searchParams.get('design')).toBe(draft.id);
       await folder.click();
       await page.waitForURL(url => url.searchParams.get('group') === group);
+      const tileImg = tile.locator('img');
+      await tileImg.waitFor();
+      await expect.poll(() => tileImg.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBeGreaterThan(0);
+      expect(new URL((await tileImg.getAttribute('src'))!, browserDesignOrigin).pathname).toBe(image);
+      const open = tile.getByRole('link', { name: '打开稿件 ' + title, exact: true });
+      expect(new URL((await open.getAttribute('href'))!, browserDesignOrigin).searchParams.get('design')).toBe(draft.id);
       await open.click();
       await page.waitForURL(url => url.searchParams.get('design') === draft.id);
       await page.getByRole('heading', { name: title, exact: true }).waitFor();
@@ -2619,7 +2626,7 @@ describe('设计的导航与状态', () => {
       [settings.id]: { light: { id: 'fixture-cover-settings-light', sha256: '5'.repeat(64) } },
     } };
     const library = { ...workspace, designs: [{ ...bound, versions: [first, version] }] };
-    const html = design('', library);
+    const html = design('&view=folders', library);
     const folder = html.match(/<button[^>]*class="dw-folder dw-surface"[^>]*>.*?<\/button>/)?.[0];
 
     expect(folder).toContain('/artifacts/fixture-cover-settings-light');
@@ -2831,21 +2838,40 @@ it('多人追加画框后演示仍能直达最后一帧，切换和变宽变窄�
     const check = async (code: string) => {
       const tab = page.getByTestId('present-tab-' + code);
       await expect.poll(() => tab.getAttribute('aria-pressed')).toBe('true');
+      await expect.poll(() => tab.getAttribute('data-reel-state')).toBe('current');
       await expect.poll(() => tab.evaluate(button => {
         const tabs = button.parentElement!;
-        const header = button.closest('header')!;
+        const header = document.querySelector<HTMLElement>('.db-present-header')!;
+        const reel = document.querySelector<HTMLElement>('[data-testid="present-filmstrip"]')!;
+        const prevBtn = document.querySelector<HTMLElement>('[data-testid="present-prev-btn"]')!;
+        const nextBtn = document.querySelector<HTMLElement>('[data-testid="present-next-btn"]')!;
         const stage = document.querySelector('.db-present-stage-box')!.getBoundingClientRect();
+        const headerRect = header.getBoundingClientRect();
+        const reelRect = reel.getBoundingClientRect();
         const track = tabs.getBoundingClientRect();
         const active = button.getBoundingClientRect();
+        const prevRect = prevBtn.getBoundingClientRect();
+        const nextRect = nextBtn.getBoundingClientRect();
         return {
+          noTopFrameTabs: header.querySelector('[data-testid^="present-tab-"]') === null,
           headerWidthFits: header.scrollWidth <= header.clientWidth + 1,
-          compactHeader: header.clientHeight < 150,
-          singleRow: track.height < 58,
-          activeInView: active.left >= track.left && active.right <= track.right,
-          visible: stage.height > innerHeight / 2 && stage.top >= header.getBoundingClientRect().bottom - 1 &&
-            stage.bottom <= innerHeight && stage.left >= 0 && stage.right <= innerWidth,
+          compactHeader: header.clientHeight < 84,
+          dualArrowsFlankStage: prevRect.left < nextRect.left && prevRect.width >= 34 && nextRect.width >= 34,
+          singleRow: track.height < 64,
+          activeInView: active.left >= track.left - 2 && active.right <= track.right + 2,
+          visible: stage.height > innerHeight / 2 && stage.top >= headerRect.bottom - 1 &&
+            stage.bottom <= reelRect.top + 1 && reelRect.bottom <= innerHeight + 1 &&
+            stage.left >= 0 && stage.right <= innerWidth,
         };
-      })).toEqual({ headerWidthFits: true, compactHeader: true, singleRow: true, activeInView: true, visible: true });
+      })).toEqual({
+        noTopFrameTabs: true,
+        headerWidthFits: true,
+        compactHeader: true,
+        dualArrowsFlankStage: true,
+        singleRow: true,
+        activeInView: true,
+        visible: true,
+      });
     };
     await check('E40');
     await page.getByTestId('present-next-btn').click();
@@ -3479,32 +3505,57 @@ describe('工程规划与设计 V2 前端回归', () => {
     expect(visibleText(module)).toContain(frameworkTitle);
   }, 20_000);
 
-  it('A-29 V3 设计库按最近更新、文件夹和框架排列，375px 不横向溢出', async () => {
-    const withoutPending = { ...libraryWorkspace, designs: libraryWorkspace.designs.map(draft => ({ ...draft, reviewRequested: false })) };
+  it('A-29 V3 设计库默认一次性平铺全部最新更新（无文件夹折叠），卡片等高对齐且提醒以图标徽章展示，375px 不横向溢出', async () => {
+    const withoutPending = {
+      ...libraryWorkspace,
+      designs: libraryWorkspace.designs.map((draft, idx) =>
+        idx === 0
+          ? {
+              ...draft,
+              reviewRequested: false,
+              control: {
+                state: 'waiting' as const,
+                text: '等 实现智能体 收到。已等 2 小时',
+                needsAttention: false,
+                events: [],
+                control: {
+                  id: 'CTL-fixture-wait',
+                  holder: { id: 'agent:impl', label: '实现智能体', kind: 'impl-agent' as const },
+                  from: author,
+                  givenAt: '2026-11-10T00:00:00Z',
+                  note: '按定稿实施',
+                },
+              },
+              versions: draft.versions.map(v => ({
+                ...v,
+                tags: ['设计', '记录', '交接'],
+                note: '来源 board:BRD-7E05',
+              })),
+            }
+          : { ...draft, reviewRequested: false, versions: draft.versions.map(v => ({ ...v, tags: [] })) },
+      ),
+    };
     const empty = { ...withoutPending, designs: [], frameworks: [], requirements: [] };
     expect(visibleText(design('', empty))).toContain('此项目还没有稿件');
-    await withLayout(design('', withoutPending), draftStyles, async page => {
-      const first = page.locator('.dw-library > section').first();
+    await withLayout(design('', withoutPending), [...draftStyles, 'web/src/pages/design-workspace/design-board.css'], async page => {
       expect(await page.getByTestId('section-attention').count()).toBe(0);
-      expect(await first.getByRole('heading').innerText()).toBe('最近更新');
-      const recentTitle = page.getByRole('heading', { name: '最近更新', exact: true });
-      const folderTitle = page.getByRole('heading', { name: /^文件夹/ });
-      const recent = recentTitle.locator('xpath=ancestor::section[1]');
-      const folders = folderTitle.locator('xpath=ancestor::section[1]');
+      expect(await page.locator('.dw-folder').count(), '默认全部视图不再用文件夹把稿件折叠藏起').toBe(0);
+      const flatAll = page.getByTestId('section-all-flat');
       const frameworks = page.locator('.dw-library-bar').getByRole('button', { name: '框架 2', exact: true });
-      expect.soft(await page.locator('.dw-side').count(), '库不再占用左侧范围栏').toBe(0);
-      expect.soft(await recent.locator('.dw-card-title').allTextContents(), '最近更新按最新一版时间排序且只列四份').toEqual([
-        '另一文件夹稿件', '其他分类稿件', '实现阶段稿件', '目标稿件',
+      expect.soft(await page.locator('.dw-side').count(), '库不再占用旧版左侧范围栏').toBe(0);
+      expect.soft(await flatAll.locator('.dw-card-title').allTextContents(), '默认一次性平铺展示全部 6 份稿件并严格按最新时间倒序').toEqual([
+        '另一文件夹稿件', '其他分类稿件', '实现阶段稿件', '目标稿件', '另一套框架稿件', '较早未绑定稿件',
       ]);
-      const folderLabels = await folders.getByRole('button').allTextContents();
-      expect.soft(folderLabels).toHaveLength(3);
-      expect(await folders.locator('button[data-tone] > .dw-folder-art:not([data-count="0"])').count()).toBe(3);
-      expect(await recent.locator('[data-surface-card^="design:"]').count()).toBe(4);
-      for (const group of [libraryFolder, otherFolder, '归档资料']) {
-        expect.soft(folderLabels.filter(label => label.includes(group)), `${group} 文件夹卡片`).toHaveLength(1);
-      }
-      const rects = await Promise.all([frameworks, recent, folders].map(area => area.boundingBox({ timeout: 900 }).catch(() => null)));
-      expect.soft(rects.every(Boolean), '范围入口、最近更新和文件夹均可见').toBe(true);
+      expect(await flatAll.locator('[data-surface-card^="design:"]').count()).toBe(6);
+      // 交接等待提醒与多标签均以图标微徽章展示，不撑出额外第三行，同行卡片严格等高
+      expect(await page.getByTestId(`design-ctl-cue-${withoutPending.designs[0]!.id}`).getAttribute('aria-label')).toBe('等对方收到');
+      expect(await page.getByTestId(`design-tag-cue-${withoutPending.designs[0]!.id}`).innerText()).toContain('3');
+      const mobileHeights = await flatAll.locator('.dw-design-card').evaluateAll(nodes =>
+        nodes.map(node => Math.round(node.getBoundingClientRect().height)),
+      );
+      expect(Math.max(...mobileHeights) - Math.min(...mobileHeights), '375px 移动端含提醒与多标签卡片与普通卡片高度严格一致').toBeLessThanOrEqual(1);
+      const rects = await Promise.all([frameworks, flatAll].map(area => area.boundingBox({ timeout: 900 }).catch(() => null)));
+      expect.soft(rects.every(Boolean), '范围入口与全部最新更新流均可见').toBe(true);
       if (rects.every(box => box !== null)) {
         for (let i = 1; i < rects.length; i++) expect.soft(rects[i - 1].y).toBeLessThan(rects[i].y);
       }
@@ -3524,11 +3575,23 @@ describe('工程规划与设计 V2 前端回归', () => {
       expect(overflow.viewport).toBe(375);
       expect(overflow.root).toBeLessThanOrEqual(376);
       expect(overflow.layout, '设计库及筛选栏不能藏有横向溢出').toEqual([]);
-      expect(overflow.cardFacts, '稿件卡片底部信息没有被裁切').toEqual([]);
+      expect(overflow.cardFacts, '稿件卡片底部信息（含文件夹微徽章、提醒图标与更新时间）没有被裁切').toEqual([]);
+
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const desktopHeights = await flatAll.locator('.dw-design-card').evaluateAll(nodes =>
+        nodes.map(node => Math.round(node.getBoundingClientRect().height)),
+      );
+      expect(Math.max(...desktopHeights) - Math.min(...desktopHeights), '1280px 桌面端同行卡片高度严格一致（消除一高一低）').toBeLessThanOrEqual(1);
     }, { viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+
+    // 显式切到 ?view=folders 文件夹视图时展示全部 3 个具名文件夹卡片
+    const foldersHtml = design('&view=folders', withoutPending);
+    for (const group of [libraryFolder, otherFolder, '归档资料']) {
+      expect.soft(foldersHtml).toContain(`data-testid="folder-card-${group}"`);
+    }
   }, 15_000);
 
-  it('A-29/A-32 设计库优先展示待处理事项，未出稿需求归到同模块文件夹且不重复列稿', async () => {
+  it('A-29/A-32 设计库优先展示待处理事项，下方一次性平铺其余最新更新，未出稿需求归到同模块文件夹且不重复列稿', async () => {
     const failedTitle = '实施基线验收未通过的合成稿';
     const failedDraft: DesignEntry = { ...layoutDraft, id: 'DSN-fixture-failed-baseline', pullRequest: 41,
       versions: layoutDraft.versions.map(version => ({ ...version, title: failedTitle })) };
@@ -3539,8 +3602,8 @@ describe('工程规划与设计 V2 前端回归', () => {
       await page.goto(browserDesignUrl());
       const firstSection = page.locator('.dw-library > section').first();
       const pending = firstSection.getByRole('link', { name: new RegExp(awaitingBrief.title) });
-      const recent = page.getByRole('heading', { name: '最近更新' }).locator('xpath=ancestor::section[1]');
-      await recent.waitFor();
+      const flatAll = page.getByTestId('section-all-flat');
+      await flatAll.waitFor();
       expect.soft(await firstSection.getByRole('heading').innerText()).toMatch(/^等你处理(?:\s|$)/);
       expect.soft(await firstSection.innerText()).toContain('目标稿件');
       expect.soft(await pending.count(), '可发布的设计方从第一节直接进待出稿需求').toBe(1);
@@ -3549,15 +3612,19 @@ describe('工程规划与设计 V2 前端回归', () => {
         expect.soft(Object.fromEntries(href.searchParams)).toEqual({ project: projectId, brief: awaitingBrief.designKey });
       }
       expect.soft(await firstSection.innerText()).not.toContain(publishedBrief.title);
-      const recentTitles = await recent.locator('.dw-card-title').allTextContents();
-      expect.soft(recentTitles).toHaveLength(4);
-      expect.soft(new Set(recentTitles).size).toBe(recentTitles.length);
-      expect.soft(recentTitles).not.toContain('目标稿件');
+      const flatTitles = await flatAll.locator('.dw-card-title').allTextContents();
+      expect.soft(flatTitles).toHaveLength(5);
+      expect.soft(new Set(flatTitles).size).toBe(flatTitles.length);
+      expect.soft(flatTitles).not.toContain('目标稿件');
       expect.soft(await page.locator('main').getByText(awaitingBrief.title, { exact: true }).count(), '需求没有在首页额外浮出一节').toBe(1);
-      const folder = page.locator('.dw-folder').filter({ hasText: libraryFolder });
-      expect.soft(await folder.innerText()).toContain('1 份待出稿');
       const badge = firstSection.getByText('新需求', { exact: true });
       expect.soft(await badge.isVisible()).toBe(true);
+      await page.getByTestId('view-mode-folders').click();
+      const folder = page.locator('.dw-folder').filter({ hasText: libraryFolder });
+      await folder.waitFor();
+      expect.soft(await folder.innerText()).toContain('1 份待出稿');
+      await page.getByTestId('view-mode-all').click();
+      await pending.waitFor();
       if (await pending.count() === 1) {
         await pending.click();
         await page.getByRole('heading', { name: awaitingBrief.title }).waitFor();
@@ -3730,8 +3797,10 @@ describe('工程规划与设计 V2 前端回归', () => {
     expect.soft(selected).toMatch(new RegExp(`aria-label="清除[^\"]*${tag}`));
 
     const headings = (html: string) => Array.from(html.matchAll(/<h2\b[^>]*>([\s\S]*?)<\/h2>/g), ([, value]) => text(value));
+    expect.soft(titles(across), '跨文件夹筛选按最新更新时间倒序统一平铺，不拆成多个文件夹小节').toEqual(['另一文件夹稿件', '目标稿件']);
+    expect.soft(across).toContain('data-testid="section-all-flat"');
     for (const folder of [libraryFolder, otherFolder]) {
-      expect.soft(headings(across).some(heading => heading.startsWith(folder)), `${folder} 是跨文件夹结果小节`).toBe(true);
+      expect.soft(across.includes(folder), `${folder} 通过卡片内联文件夹微徽章与左轨保留上下文`).toBe(true);
     }
     const folderOnly = design(`&${new URLSearchParams({ group: libraryFolder })}`, libraryWorkspace);
     expect.soft(titles(folderOnly).sort()).toEqual(['其他分类稿件', '另一套框架稿件', '实现阶段稿件', '目标稿件']);

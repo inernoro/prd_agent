@@ -385,7 +385,7 @@ export function createAuthLocalRouter(deps: AuthLocalRouterDeps): Router {
       res.setHeader('Cache-Control', 'private, no-store');
       res.status(201).json({
         user: toPublicUser(user),
-        ...(activation ? { invitation: { path: `/login#invite=${activation.invitation}`, expiresAt: activation.expiresAt } } : {}),
+        ...(activation ? { invitation: { path: `/activate#invite=${activation.invitation}`, expiresAt: activation.expiresAt } } : {}),
       });
     } catch (err) {
       if (err instanceof LocalAuthError) {
