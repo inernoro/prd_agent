@@ -554,6 +554,16 @@ describe('Branch Routes', () => {
     expect(mock.commands.slice(commandsBefore).filter(command => /mkdir|git worktree add|docker (?:run|create)/.test(command))).toEqual([]);
   });
 
+  it('旧版分支查询带版本检查，同一份分支缓存不会把提示返回给新客户端', async () => {
+    stateService.addBranch({ id: 'legacy-test', projectId: 'default', branch: 'original',
+      worktreePath: '/tmp/legacy-test', services: {}, status: 'idle', createdAt: new Date().toISOString() });
+    const read = async (version: string) => (await request(server, 'GET', '/api/branches?project=default', undefined,
+      { 'x-ai-access-key': 'fixture', 'x-cdscli-version': version })).body.branches.find((b: any) => b.id === 'legacy-test');
+    expect(await read('0.27.28')).not.toHaveProperty('skillMaintenance');
+    expect((await read('0.27.25')).skillMaintenance).toMatchObject({ kind: 'cds.bound-project.v1' });
+    expect(await read('0.27.28')).not.toHaveProperty('skillMaintenance');
+  });
+
   it('项目默认模式校验不让历史已选坏模式阻断只读和新分支地址检查', async () => {
     stateService.addBuildProfile({ id: 'default-api', projectId: 'default', name: 'API', dockerImage: 'node:20', workDir: '.', command: 'pnpm dev', containerPort: 3000,
       deployModes: { express: { prebuilt: true, dockerImage: 'example/api:ready' } } });

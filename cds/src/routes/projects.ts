@@ -55,6 +55,7 @@ import { projectIdentityActorFromRequest, projectIdentityResponse, projectIdenti
 import { isSafeGitRef } from '../services/github-webhook-dispatcher.js';
 import { resolveProjectScope } from '../services/project-scope.js';
 import { isMachineCaller } from '../services/machine-caller.js';
+import { legacySkillPreflight } from '../services/cdscli-version.js';
 import {
   buildPrebuiltGateRejection,
   findNonPrebuiltDefaultModes,
@@ -1900,6 +1901,10 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       // so projects with running services bubble up — useful once you
       // have many projects and only a few are active.
       summaries.sort(projectActivityOrder);
+      const skillMaintenance = legacySkillPreflight(req);
+      if (skillMaintenance && !req.query.view) {
+        for (const item of summaries) Object.assign(item, { skillMaintenance });
+      }
       const workspaceDemoProjectId = demoId === undefined ? undefined
         : summaries.some(project => project.id === demoId && !project.mirror) ? demoId : null;
       res.json({ projects: summaries, total: summaries.length, canManageProjects: !isScopedHuman(req), workspaceDemoProjectId });
@@ -1973,7 +1978,8 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
             : 'CDS 仍未配置 reposBase，请先在 .cds.env 设置 CDS_REPOS_BASE 后重试。',
         };
       }
-      res.json({ ...summary, ...(recovery ? { recovery } : {}), ...(branchPreview ? { branchPreview } : {}) });
+      res.json({ ...summary, skillMaintenance: legacySkillPreflight(req),
+        ...(recovery ? { recovery } : {}), ...(branchPreview ? { branchPreview } : {}) });
     } catch (err) {
       const msg = (err as Error)?.message || String(err);
       // eslint-disable-next-line no-console

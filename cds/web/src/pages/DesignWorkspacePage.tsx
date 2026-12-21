@@ -170,13 +170,14 @@ export function DesignWorkspacePage() {
   const system = params.get('system') ?? '';
   const module = params.get('module') ?? '';
   const team = params.get('team') ?? '';
+  const focus = params.get('focus') ?? '';
   const search = params.get('q') ?? '';
   const status = libraryStatus(params.get('status') ?? params.get('filter'));
   const frameworkId = params.get('framework');
-  const libraryFilter = viewParam === 'library' || viewParam === 'all' || Boolean((group || tag || status || search || team) && !params.has('tab') && !params.has('version'));
+  const libraryFilter = viewParam === 'library' || viewParam === 'all' || viewParam === 'folders' || Boolean((group || tag || status || search || team || focus) && !params.has('tab') && !params.has('version'));
   const frameworkFilter = params.get('frameworkFilter') || (libraryFilter ? frameworkId : null) || '';
   const panels = useDesignPanelStatus(params, libraryFilter);
-  const query = { search, group, tag, status, system, module, framework: frameworkFilter, view: viewParam, team };
+  const query = { search, group, tag, status, system, module, framework: frameworkFilter, view: viewParam, team, focus };
 
   const surfaceNavigate = useSurfaceNavigate();
   const previousList = designList.usePrevious();
@@ -191,7 +192,7 @@ export function DesignWorkspacePage() {
   const selectedVersion = Number(versionParam);
   // Never reuse a card projection in a full framework, brief, canvas or board.
   const libraryOnly = !draftId && !boardId && !frameworkId && !params.has('brief') && !params.has('full')
-    && params.get('mode') !== 'canvas' && (!viewParam || viewParam === 'library' || viewParam === 'all');
+    && params.get('mode') !== 'canvas' && (!viewParam || viewParam === 'library' || viewParam === 'all' || viewParam === 'folders');
   // The design endpoint resolves the selector and checks access. Start deep-link reads
   // alongside the picker while waiting for its project scope before rendering.
   const loadPath = !selector || (publicDemo && !option) ? null : draftId
@@ -300,21 +301,33 @@ export function DesignWorkspacePage() {
       !cachedActiveIsCurrentFull &&
       !hasFullSummaryBoard,
   );
-  const boardDetail = usePlanningRead<{ projectId: string; board: DesignBoardEntry }>(
+  const boardDetail = usePlanningRead<{
+    projectId: string;
+    board: DesignBoardEntry;
+    actor?: {
+      actorId: string;
+      actorLabel?: string;
+      ownerUserId?: string;
+      human?: boolean;
+      steward?: boolean;
+      write?: boolean;
+    };
+  }>(
     needsFullBoard ? `${designPath(earlyBoardProject)}/boards/${encodeURIComponent(boardId)}` : null,
     reload + staleCachedBoardRevision,
   );
+  const effectiveBoardProject = project || boardDetail.data?.projectId || '';
   const hydratedDetail =
     boardDetail.data && (!project || boardDetail.data.projectId === project)
       ? boardDetail.data.board
       : undefined;
   useEffect(() => {
-    if (!project) return;
+    if (!effectiveBoardProject) return;
     const candidates = hydratedDetail ? [hydratedDetail, ...rawBoards] : rawBoards;
     const fullUpdates = new Map<string, DesignBoardEntry>();
     const staleSummaryKeys = new Set<string>();
     for (const b of candidates) {
-      const bKey = boardStateKey(project, b.id);
+      const bKey = boardStateKey(effectiveBoardProject, b.id);
       const isClean =
         !boardSaveTimersRef.current[bKey] &&
         !boardSaveInFlightRef.current[bKey] &&
@@ -350,7 +363,7 @@ export function DesignWorkspacePage() {
         }
         for (const bKey of staleSummaryKeys) {
           const existing = prev[bKey];
-          const summaryItem = candidates.find(item => boardStateKey(project, item.id) === bKey);
+          const summaryItem = candidates.find(item => boardStateKey(effectiveBoardProject, item.id) === bKey);
           if (
             existing &&
             summaryItem &&
@@ -365,15 +378,15 @@ export function DesignWorkspacePage() {
         return mutated ? next : prev;
       });
     }
-  }, [hydratedDetail, project, rawBoards]);
+  }, [effectiveBoardProject, hydratedDetail, rawBoards]);
   const boards: DesignBoardEntry[] = attachBoardDesignReferences(
     (hydratedDetail && !rawBoards.some(item => item.id === hydratedDetail.id)
       ? [hydratedDetail, ...rawBoards]
       : rawBoards.map(item => (hydratedDetail?.id === item.id ? hydratedDetail : item))
     ).map(item => {
-      const bKey = project ? boardStateKey(project, item.id) : '';
+      const bKey = effectiveBoardProject ? boardStateKey(effectiveBoardProject, item.id) : '';
       const edited = bKey ? boardEdits[bKey] : undefined;
-      if (!edited || edited.projectId !== project) return item;
+      if (!edited) return item;
       const isDirty = Boolean(dirtyBoardRef.current[bKey] || pendingBoardDraftRef.current[bKey]);
       if (!isDirty && (item.revision ?? 0) > (edited.revision ?? 0) && !item.frames.some(f => f.htmlOmitted)) {
         return item;
@@ -490,6 +503,9 @@ export function DesignWorkspacePage() {
         );
         if (res?.board) {
           succeeded = true;
+          setIssue(prev =>
+            prev.startsWith('画板自动保存') || prev.startsWith('自由画板保存失败') ? '' : prev,
+          );
           if (typeof res.board.revision === 'number') {
             latestServerRevisionRef.current[bKey] = res.board.revision;
           }
@@ -519,7 +535,15 @@ export function DesignWorkspacePage() {
           } else if (!boardSaveTimersRef.current[bKey]) {
             shouldFlushFollowup = true;
           }
-          setIssue(err instanceof Error ? err.message : '自由画板保存失败，本地修改已保留，请稍后重试');
+          const rawMsg = err instanceof Error ? err.message : '';
+          const isTransientNet =
+            !(err instanceof ApiError) &&
+            /failed to fetch|networkerror|load failed|aborted/i.test(rawMsg);
+          setIssue(
+            isTransientNet
+              ? '画板自动保存网络中断，本地排版与修改已保留在当前页面；请继续操作触发重试保存，或先打开导出面板备份，勿直接刷新页面'
+              : rawMsg || '自由画板保存失败，本地修改已保留，请稍后重试',
+          );
         }
       } finally {
         delete boardSaveInFlightRef.current[bKey];
@@ -553,7 +577,7 @@ export function DesignWorkspacePage() {
   }, [flushBoardSave]);
 
   const persistBoardUpdate = useCallback((updated: DesignBoardEntry) => {
-    const targetProject = updated.projectId || project;
+    const targetProject = effectiveBoardProject || updated.projectId;
     if (!targetProject) return;
     const bKey = boardStateKey(targetProject, updated.id);
     if ((sideMutationInFlightRef.current[bKey] ?? 0) > 0) return;
@@ -577,11 +601,11 @@ export function DesignWorkspacePage() {
       delete boardSaveTimersRef.current[bKey];
       void flushBoardSave(targetProject, updated.id);
     }, 320);
-  }, [flushBoardSave, project]);
+  }, [effectiveBoardProject, flushBoardSave]);
 
   const decideBoardFrame = useCallback(async (frameId: string, input: BoardFrameDecisionInput) => {
-    if (!activeBoard || !project || isIsolatedOfflineCapture()) return undefined;
-    const targetProject = project;
+    if (!activeBoard || !effectiveBoardProject || isIsolatedOfflineCapture()) return undefined;
+    const targetProject = effectiveBoardProject;
     const prevCleanRev = await ensureCleanBoardBeforeSideAction(targetProject, activeBoard.id);
     const res = await apiRequest<{ projectId: string; board: DesignBoardEntry }>(
       `${designPath(targetProject)}/boards/${encodeURIComponent(activeBoard.id)}/frames/${encodeURIComponent(frameId)}/decide`,
@@ -597,11 +621,11 @@ export function DesignWorkspacePage() {
       return merged;
     }
     return undefined;
-  }, [activeBoard, applyServerSideBoardUpdate, ensureCleanBoardBeforeSideAction, project, refreshWorkspace]);
+  }, [activeBoard, applyServerSideBoardUpdate, effectiveBoardProject, ensureCleanBoardBeforeSideAction, refreshWorkspace]);
 
   const createBoardShare = useCallback(async (expiresInHours: number, label?: string): Promise<BoardShareCreationResult | undefined> => {
-    if (!activeBoard || !project || isIsolatedOfflineCapture()) return undefined;
-    const targetProject = project;
+    if (!activeBoard || !effectiveBoardProject || isIsolatedOfflineCapture()) return undefined;
+    const targetProject = effectiveBoardProject;
     const prevCleanRev = await ensureCleanBoardBeforeSideAction(targetProject, activeBoard.id);
     const res = await apiRequest<{
       projectId: string;
@@ -617,11 +641,11 @@ export function DesignWorkspacePage() {
       applyServerSideBoardUpdate(targetProject, res.board, 'share', prevCleanRev);
     }
     return res ? { share: res.share, token: res.token, sharePath: res.sharePath } : undefined;
-  }, [activeBoard, applyServerSideBoardUpdate, ensureCleanBoardBeforeSideAction, project]);
+  }, [activeBoard, applyServerSideBoardUpdate, effectiveBoardProject, ensureCleanBoardBeforeSideAction]);
 
   const revokeBoardShare = useCallback(async (shareId: string) => {
-    if (!activeBoard || !project || isIsolatedOfflineCapture()) return undefined;
-    const targetProject = project;
+    if (!activeBoard || !effectiveBoardProject || isIsolatedOfflineCapture()) return undefined;
+    const targetProject = effectiveBoardProject;
     const prevCleanRev = await ensureCleanBoardBeforeSideAction(targetProject, activeBoard.id);
     const res = await apiRequest<{ projectId: string; board: DesignBoardEntry }>(
       `${designPath(targetProject)}/boards/${encodeURIComponent(activeBoard.id)}/shares/${encodeURIComponent(shareId)}`,
@@ -631,7 +655,7 @@ export function DesignWorkspacePage() {
       return applyServerSideBoardUpdate(targetProject, res.board, 'share', prevCleanRev);
     }
     return undefined;
-  }, [activeBoard, applyServerSideBoardUpdate, ensureCleanBoardBeforeSideAction, project]);
+  }, [activeBoard, applyServerSideBoardUpdate, effectiveBoardProject, ensureCleanBoardBeforeSideAction]);
 
   const libraryPatchQueueRef = useRef<Record<string, Promise<unknown>>>({});
   const patchBoardFromLibrary = useCallback(async (targetBoardId: string, patch: BoardMetaPatch): Promise<boolean> => {
@@ -668,8 +692,8 @@ export function DesignWorkspacePage() {
   }, [demo, project, refreshWorkspace]);
 
   const tagBoardVersion = useCallback(async (label?: string, note?: string) => {
-    if (!activeBoard || !project || isIsolatedOfflineCapture()) return undefined;
-    const targetProject = project;
+    if (!activeBoard || !effectiveBoardProject || isIsolatedOfflineCapture()) return undefined;
+    const targetProject = effectiveBoardProject;
     const lockKey = boardStateKey(targetProject, activeBoard.id);
     acquireSideMutationLock(lockKey);
     try {
@@ -699,11 +723,11 @@ export function DesignWorkspacePage() {
     } finally {
       releaseSideMutationLock(lockKey);
     }
-  }, [acquireSideMutationLock, activeBoard, ensureCleanBoardBeforeSideAction, project, refreshWorkspace, releaseSideMutationLock]);
+  }, [acquireSideMutationLock, activeBoard, effectiveBoardProject, ensureCleanBoardBeforeSideAction, refreshWorkspace, releaseSideMutationLock]);
 
   const rollbackBoardVersion = useCallback(async (targetVersion: number, note?: string) => {
-    if (!activeBoard || !project || isIsolatedOfflineCapture()) return undefined;
-    const targetProject = project;
+    if (!activeBoard || !effectiveBoardProject || isIsolatedOfflineCapture()) return undefined;
+    const targetProject = effectiveBoardProject;
     const lockKey = boardStateKey(targetProject, activeBoard.id);
     acquireSideMutationLock(lockKey);
     try {
@@ -732,19 +756,19 @@ export function DesignWorkspacePage() {
     } finally {
       releaseSideMutationLock(lockKey);
     }
-  }, [acquireSideMutationLock, activeBoard, ensureCleanBoardBeforeSideAction, project, refreshWorkspace, releaseSideMutationLock]);
+  }, [acquireSideMutationLock, activeBoard, effectiveBoardProject, ensureCleanBoardBeforeSideAction, refreshWorkspace, releaseSideMutationLock]);
 
   const importBoardFromMap = useCallback(async (payload: Record<string, unknown>) => {
-    if (!project) throw new Error('尚未选定目标项目');
+    if (!effectiveBoardProject) throw new Error('尚未选定目标项目');
     const targetBoardId = typeof payload.boardId === 'string' && payload.boardId ? payload.boardId : '';
-    const lockKey = targetBoardId ? boardStateKey(project, targetBoardId) : '';
+    const lockKey = targetBoardId ? boardStateKey(effectiveBoardProject, targetBoardId) : '';
     if (lockKey) acquireSideMutationLock(lockKey);
     try {
       if (targetBoardId) {
-        await ensureCleanBoardBeforeSideAction(project, targetBoardId);
+        await ensureCleanBoardBeforeSideAction(effectiveBoardProject, targetBoardId);
       }
       const res = await apiRequest<Record<string, unknown>>(
-        `${designPath(project)}/boards/map-import`,
+        `${designPath(effectiveBoardProject)}/boards/map-import`,
         {
           method: 'POST',
           body: payload,
@@ -752,7 +776,7 @@ export function DesignWorkspacePage() {
       );
       const updatedBoard = res?.board as DesignBoardEntry | undefined;
       if (updatedBoard && updatedBoard.id) {
-        const bKey = boardStateKey(project, updatedBoard.id);
+        const bKey = boardStateKey(effectiveBoardProject, updatedBoard.id);
         if (typeof updatedBoard.revision === 'number') {
           latestServerRevisionRef.current[bKey] = updatedBoard.revision;
         }
@@ -766,12 +790,12 @@ export function DesignWorkspacePage() {
     } finally {
       if (lockKey) releaseSideMutationLock(lockKey);
     }
-  }, [acquireSideMutationLock, ensureCleanBoardBeforeSideAction, project, refreshWorkspace, releaseSideMutationLock]);
+  }, [acquireSideMutationLock, effectiveBoardProject, ensureCleanBoardBeforeSideAction, refreshWorkspace, releaseSideMutationLock]);
 
   // Silent incremental board revision sync (replaces heavy WebSocket when external Agent pushes frames)
   useEffect(() => {
-    if (!authorized || demo || !project || !activeBoard || isIsolatedOfflineCapture()) return undefined;
-    const targetProject = project;
+    if (demo || !effectiveBoardProject || !activeBoard || isIsolatedOfflineCapture()) return undefined;
+    const targetProject = effectiveBoardProject;
     const activeKey = boardStateKey(targetProject, activeBoard.id);
     const timer = window.setInterval(() => {
       if (
@@ -804,9 +828,9 @@ export function DesignWorkspacePage() {
         .catch(() => {});
     }, 6000);
     return () => window.clearInterval(timer);
-  }, [authorized, demo, activeBoard?.id, activeBoard?.revision, activeBoard?.updatedAt, project]);
+  }, [demo, activeBoard?.id, activeBoard?.revision, activeBoard?.updatedAt, effectiveBoardProject]);
   useExperienceReady('design', `${params.get('project') ?? ''}:${draftId ?? (boardId || 'workspace')}`,
-    Boolean(workspace) && !boardDeepLinkLoading && panels.ready, panels.failed);
+    Boolean(workspace || activeBoardReady) && !boardDeepLinkLoading && panels.ready, panels.failed);
   const coverPending = !draftId && workspace?.coverPending;
   useEffect(() => {
     if (!coverPending || source.loading || source.error) return;
@@ -1094,24 +1118,26 @@ export function DesignWorkspacePage() {
       ...(!id && !module && !group && entry ? (entry.scope ? { system: entry.scope.systemId, module: entry.scope.moduleId }
         : { group: latestDesign(entry).group ?? '' }) : {}) });
   };
-  const boardActor = permissions
+  const effectiveBoardPermissions = permissions ?? boardDetail.data?.actor;
+  const boardActor = effectiveBoardPermissions
     ? {
-        id: permissions.actorId,
-        ownerUserId: permissions.ownerUserId,
-        kind: permissions.human !== false ? ('human' as const) : ('agent' as const),
-        steward: permissions.steward,
-        permissions: ['read', ...(permissions.write ? ['write'] : [])],
+        id: effectiveBoardPermissions.actorId,
+        ownerUserId: effectiveBoardPermissions.ownerUserId,
+        kind: effectiveBoardPermissions.human !== false ? ('human' as const) : ('agent' as const),
+        steward: Boolean(effectiveBoardPermissions.steward),
+        permissions: ['read', ...(effectiveBoardPermissions.write ? ['write'] : [])],
       }
     : undefined;
   const canMutateActiveBoard = !demo && Boolean(activeBoard && boardActor && canActorMutateBoard(activeBoard, boardActor));
   const canManageActiveBoardOwnership = !demo && Boolean(activeBoard && boardActor && canActorManageBoardOwnership(activeBoard, boardActor));
-  const canPromoteBoardToDesign = !demo && Boolean(permissions?.write);
+  const canPromoteBoardToDesign = !demo && Boolean(effectiveBoardPermissions?.write);
   const forkPersonalBoard = async (sourceBoard: DesignBoardEntry) => {
-    if (!project || demo) return;
+    const targetProject = effectiveBoardProject;
+    if (!targetProject || demo) return;
     setIssue('');
     try {
       const res = await apiRequest<{ projectId: string; board?: DesignBoardEntry }>(
-        `${designPath(project)}/boards`,
+        `${designPath(targetProject)}/boards`,
         {
           method: 'POST',
           body: {
@@ -1129,7 +1155,7 @@ export function DesignWorkspacePage() {
       if (res?.board) {
         const saved = res.board;
         if (typeof saved.revision === 'number') {
-          latestServerRevisionRef.current[boardStateKey(project, saved.id)] = saved.revision;
+          latestServerRevisionRef.current[boardStateKey(targetProject, saved.id)] = saved.revision;
         }
         setCreatedBoards(prev => [saved, ...prev.filter(item => item.id !== saved.id)]);
         refreshWorkspace();
@@ -1227,7 +1253,7 @@ export function DesignWorkspacePage() {
   const frameworkOrigin = useCardGroupOrigin(frameworkId ? `framework:${frameworkId}:` : undefined);
   const sourceList = useCardOrigin(draftId ? `design:${draftId}` : boardId ? `board:${boardId}` :
     requirementKey ? `brief:${requirementKey}` : undefined) ?? frameworkOrigin;
-  const libraryPath = sourceList ?? scopePath(project);
+  const libraryPath = sourceList ?? scopePath(project || options[0]?.id || effectiveBoardProject);
   const backFromBoard = useCallback(() => {
     surfaceNavigate(libraryPath);
   }, [libraryPath, surfaceNavigate]);
@@ -1266,7 +1292,13 @@ export function DesignWorkspacePage() {
         <MotionLink className="db-topbar-back" to={libraryPath}><ChevronLeft size={14} />返回主页</MotionLink>
         <span className="db-topbar-tag"><BoardCanvasGlyph size={12} />画板</span>
         {!isMobileViewport && (
-          <span className="db-board-select-wrap">
+          <span className="db-board-select-wrap" title={`${activeBoard.id} · ${activeBoard.title}`}>
+            <span className="db-board-select-display" aria-hidden="true">
+              <code className="db-board-select-id">{activeBoard.id}</code>
+              <span className="db-board-select-sep">·</span>
+              <span className="db-board-select-title">{activeBoard.title}</span>
+              <ChevronDown size={14} className="db-board-select-arrow" />
+            </span>
             <select
               aria-label="切换画板"
               data-testid="board-switcher"
@@ -1280,7 +1312,6 @@ export function DesignWorkspacePage() {
                 </option>
               ))}
             </select>
-            <ChevronDown size={14} className="db-board-select-arrow" aria-hidden="true" />
           </span>
         )}
         {!isMobileViewport && activeBoard.referencedByDesignId && (
@@ -1522,7 +1553,7 @@ export function DesignWorkspacePage() {
         aria-label="画板免登录只读嵌入视图"
       >
         <DesignBoardCanvas
-          projectId={workspace?.projectId ?? project}
+          projectId={workspace?.projectId ?? effectiveBoardProject}
           boards={boards}
           activeBoard={activeBoard}
           initialFrameCode={params.get('frame') ?? undefined}
@@ -1550,7 +1581,7 @@ export function DesignWorkspacePage() {
     if (boardPresent) {
       return (
         <DesignBoardCanvas
-          projectId={workspace?.projectId ?? project}
+          projectId={workspace?.projectId ?? effectiveBoardProject}
           boards={boards}
           activeBoard={activeBoard}
           frameworks={workspace?.frameworks}
@@ -1586,7 +1617,7 @@ export function DesignWorkspacePage() {
       >
         {(issue || notice) && <div className="db-studio-messages">{messages}</div>}
         <DesignBoardCanvas
-          projectId={workspace?.projectId ?? project}
+          projectId={workspace?.projectId ?? effectiveBoardProject}
           boards={boards}
           activeBoard={activeBoard}
           frameworks={workspace?.frameworks}
@@ -1599,12 +1630,12 @@ export function DesignWorkspacePage() {
           canWrite={canMutateActiveBoard}
           canManageOwnership={canManageActiveBoardOwnership}
           canPromoteDesign={canPromoteBoardToDesign}
-          actorId={permissions?.actorId ?? 'member'}
+          actorId={effectiveBoardPermissions?.actorId ?? 'member'}
           actorLabel={
-            permissions?.actorLabel ||
-            (activeBoard.ownerId === permissions?.actorId && activeBoard.ownerLabel
+            effectiveBoardPermissions?.actorLabel ||
+            (activeBoard.ownerId === effectiveBoardPermissions?.actorId && activeBoard.ownerLabel
               ? activeBoard.ownerLabel
-              : activeBoard.author.id === permissions?.actorId
+              : activeBoard.author.id === effectiveBoardPermissions?.actorId
                 ? activeBoard.author.label
                 : '团队成员')
           }

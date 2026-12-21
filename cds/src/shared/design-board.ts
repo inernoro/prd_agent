@@ -60,6 +60,8 @@ export interface DesignBoardFrame {
   code: string;
   title: string;
   file: string;
+  /** 可选：发送者显式规定的阅读与排布顺序（正整数 1, 2, 3...，格式化排布时严格按顺序排列） */
+  order?: number;
   x: number;
   y: number;
   width: number;
@@ -127,6 +129,8 @@ export interface DesignBoardVersionTag {
   author: { id: string; label: string; kind?: 'human' | 'agent' };
   /** 指向修订存储中的精确不可变提交序号，支持 O(1) 无损回读与手动/智能体回滚 */
   commitRevision: number;
+  /** 可选：该版本快照写入的物理修订槽位标识，用于同仓联合项目跨历史槽位精准定位 */
+  storeProjectId?: string;
   boardRevision: number;
   frameCount: number;
   frameCodes: string[];
@@ -180,20 +184,13 @@ export interface DesignBoardEntry {
  * 其余画板默认为个人画板（personal），不污染团队共享《设计》主页与其他成员列表。
  */
 export function effectiveBoardVisibility(
-  board: Pick<
+  _board: Pick<
     DesignBoardEntry,
     'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
 ): DesignBoardVisibility {
-  if (
-    board.visibility === 'team' ||
-    Boolean(board.referencedByDesignId) ||
-    Boolean(board.referencedByDesignIds?.length) ||
-    Boolean(board.promotedDesignKey)
-  ) {
-    return 'team';
-  }
-  return 'personal';
+  // 画板权限默认随 CDS 项目走：拥有该项目（或同仓联合项目）权限的成员与项目凭据均共享可见与编辑，不按个人账号或自建子团队隔离
+  return 'team';
 }
 
 export const MAX_BOARD_TAGS = 16;
@@ -255,86 +252,54 @@ export function isBoardOwnedByActor(
 }
 
 export function isHumanIsolatedPersonalBoard(
-  board: Pick<
+  _board: Pick<
     DesignBoardEntry,
     'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
 ): boolean {
-  return effectiveBoardVisibility(board) === 'personal' && !isAgentAuthoredBoard(board);
-}
-
-// The creating agent can continue a member-assigned draft even when a later
-// request has no owner binding. Reassignment replaces the original author.
-// This never confers ownership or applies to a different bound member.
-function isContinuingBoardAgent(
-  board: Pick<DesignBoardEntry, 'author' | 'ownerId'>,
-  actor: { id?: string; kind?: 'human' | 'agent'; ownerUserId?: string },
-): boolean {
-  return actor.kind === 'agent' && board.author.kind === 'agent' &&
-    Boolean(actor.id?.trim()) && board.author.id === actor.id?.trim() &&
-    (!actor.ownerUserId || !board.ownerId || board.ownerId === actor.ownerUserId.trim());
-}
-
-export function isBoardVisibleInActorList(
-  board: Pick<
-    DesignBoardEntry,
-    'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
-  >,
-  actor: { id?: string; ownerUserId?: string; kind?: 'human' | 'agent'; steward?: boolean },
-): boolean {
-  if (effectiveBoardVisibility(board) === 'team') return true;
-  if (isBoardOwnedByActor(board, actor.id, actor.ownerUserId)) return true;
-  if (isContinuingBoardAgent(board, actor)) return true;
-  // 严格个人空间隔离：已绑定具体成员账号（如 admin 与 inernoro）的个人画板绝不因 steward 身份互相泄漏；仅无归属人的历史孤儿智能体草稿对 steward 可见以供认领
-  if (Boolean(actor.steward) && isAgentAuthoredBoard(board)) return true;
   return false;
 }
 
-export function canActorManageBoardOwnership(
-  board: Pick<
+export function isBoardVisibleInActorList(
+  _board: Pick<
     DesignBoardEntry,
     'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
   actor: { id?: string; ownerUserId?: string; kind?: 'human' | 'agent'; steward?: boolean; permissions?: readonly string[] },
 ): boolean {
-  if (!actor?.permissions?.includes('read')) return false;
-  if (isBoardOwnedByActor(board, actor.id, actor.ownerUserId)) return true;
-  // 他人的个人画板严格受归属人保护（admin 与 inernoro 即使同为 steward 亦严格隔离，不可直接篡改或强制公开他人个人草稿，仅可通过直达链接复制个人副本）
-  if (isHumanIsolatedPersonalBoard(board)) return false;
-  return Boolean(actor.steward) || isAgentAuthoredBoard(board);
+  if (!actor) return false;
+  if (actor.permissions && !actor.permissions.includes('read')) return false;
+  return Boolean(actor.id?.trim() || actor.ownerUserId?.trim() || actor.steward || actor.permissions?.includes('read'));
+}
+
+export function canActorManageBoardOwnership(
+  _board: Pick<
+    DesignBoardEntry,
+    'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
+  >,
+  actor: { id?: string; ownerUserId?: string; kind?: 'human' | 'agent'; steward?: boolean; permissions?: readonly string[] },
+): boolean {
+  return Boolean(actor?.permissions?.includes('read'));
 }
 
 export function canActorMutateBoard(
-  board: Pick<
+  _board: Pick<
     DesignBoardEntry,
     'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
   actor: { id?: string; ownerUserId?: string; kind?: 'human' | 'agent'; steward?: boolean; permissions?: readonly string[] },
 ): boolean {
-  if (!actor?.permissions?.includes('read')) return false;
-  if (isBoardOwnedByActor(board, actor.id, actor.ownerUserId)) return true;
-  if (isContinuingBoardAgent(board, actor)) return true;
-  if (isHumanIsolatedPersonalBoard(board)) return false;
-  return (
-    effectiveBoardVisibility(board) === 'team' ||
-    Boolean(actor.steward) ||
-    isAgentAuthoredBoard(board)
-  );
+  return Boolean(actor?.permissions?.includes('read'));
 }
 
 export function canActorShareBoard(
-  board: Pick<
+  _board: Pick<
     DesignBoardEntry,
     'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
   actor: { id?: string; ownerUserId?: string; kind?: 'human' | 'agent'; steward?: boolean; permissions?: readonly string[] },
 ): boolean {
-  if (!canActorMutateBoard(board, actor)) return false;
-  return (
-    Boolean(actor.steward) ||
-    isBoardOwnedByActor(board, actor.id, actor.ownerUserId) ||
-    Boolean(actor.permissions?.includes('write'))
-  );
+  return Boolean(actor?.permissions?.includes('read'));
 }
 
 export interface DesignBoardListResponse {
@@ -754,9 +719,9 @@ export function buildDefaultFrameHtml(frame: Pick<DesignBoardFrame, 'code' | 'ti
 
 const FRAME_BASE_CSS = `
 *{box-sizing:border-box;margin:0;padding:0}
-html,body{width:100%;height:100%;overflow-x:hidden;overflow-y:auto;font-family:'Inter',-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;-webkit-font-smoothing:antialiased}
+html,body{width:100%;height:100%;overflow-x:hidden;overflow-y:auto;font-family:'Inter Variable','Inter',-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;-webkit-font-smoothing:antialiased}
 button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
-.mono{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.mono{font-family:'JetBrains Mono Variable','JetBrains Mono',SFMono-Regular,Menlo,Monaco,Consolas,'PingFang SC','Microsoft YaHei',monospace;font-variant-numeric:tabular-nums}
 .shell{width:100%;min-height:100%;padding:16px;display:flex;flex-direction:column;justify-content:space-between;gap:12px;position:relative}
 .row{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .toast{position:fixed;left:12px;right:12px;bottom:12px;padding:7px 11px;border-radius:9px;background:rgba(124,58,237,0.94);color:#fff;font-size:12px;font-weight:600;box-shadow:0 8px 20px rgba(0,0,0,0.35);opacity:0;pointer-events:none;transform:translateY(6px);transition:all .18s ease;z-index:50;text-align:center}
@@ -2117,7 +2082,7 @@ export function toPortableDcHtml(
   <title>${escapeHtmlAttr(board.id)} · ${escapeHtmlAttr(board.title)}</title>
   <style>
     *{box-sizing:border-box}
-    html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;overscroll-behavior-x:none;background:#f2f0ea;color:#1c1917;font-family:Inter,-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;-webkit-font-smoothing:antialiased;text-rendering:geometricPrecision}
+    html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;overscroll-behavior-x:none;background:#f2f0ea;color:#1c1917;font-family:'Inter Variable',Inter,-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;-webkit-font-smoothing:antialiased;text-rendering:geometricPrecision}
     #stage{position:relative;width:100%;height:100%;background:#f2f0ea;cursor:grab;overflow:hidden;touch-action:none;overscroll-behavior:none;user-select:none;-webkit-user-select:none}
     #grid-layer{position:absolute;inset:0;pointer-events:none;background-image:radial-gradient(rgba(28,25,23,0.14) 1.1px,transparent 1.1px);background-size:24px 24px;opacity:0}
     #stage.panning,#stage.panning *{cursor:grabbing!important}
@@ -2135,7 +2100,7 @@ export function toPortableDcHtml(
     .seg-btn{border:0;background:transparent;color:#44403c;padding:5px 10px;border-radius:999px;font-size:12px;font-weight:600;cursor:pointer;transition:background .14s ease,color .14s ease}
     .seg-btn:hover{background:rgba(28,25,23,0.06);color:#1c1917}
     .seg-btn[aria-pressed="true"]{background:#ebe8e0;color:#1c1917}
-    .zoom-btn{border:0;background:rgba(28,25,23,0.045);color:#1c1917;padding:5px 10px;border-radius:999px;font:700 12px/1 'JetBrains Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums;min-width:50px;text-align:center;cursor:pointer;transition:background .14s ease}
+    .zoom-btn{border:0;background:rgba(28,25,23,0.045);color:#1c1917;padding:5px 10px;border-radius:999px;font:650 12px/1 'JetBrains Mono Variable','JetBrains Mono',SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-variant-numeric:tabular-nums;min-width:50px;text-align:center;cursor:pointer;transition:background .14s ease}
     .zoom-btn:hover{background:rgba(28,25,23,0.09)}
     .note-card{padding:13px 16px;border-radius:14px;background:rgba(255,255,255,0.92);border:1px solid rgba(28,25,23,0.1);box-shadow:0 12px 28px -8px rgba(28,25,23,0.08);backdrop-filter:blur(10px);font-size:12.5px;line-height:1.55;color:#292524;transition:opacity .18s ease,transform .18s ease}
     .note-card[data-wide="true"]{padding:15px 18px;font-size:14.5px;line-height:1.52}
@@ -2148,14 +2113,15 @@ export function toPortableDcHtml(
     body.notes-folded .note-card:not(.note-peek){opacity:0;pointer-events:none;transform:translateY(6px)}
     body:not(.notes-folded) [data-peek-note]{display:none}
     section[data-artboard-id]{--hs:min(var(--inv-z,1),var(--max-hs,5));--hbs:min(var(--inv-z,1),var(--max-hbs,3.2))}
-    .frame-head{position:relative;display:flex;align-items:center;justify-content:space-between;gap:calc(10px * var(--hs,1));min-height:calc(24px * var(--hs,1));padding:0 calc(2px * var(--hs,1));margin-bottom:calc(9px * var(--hs,1));background:transparent;border:0;font-family:Inter,-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;font-size:calc(13.5px * var(--hs,1));line-height:1.35;color:#1c1917}
-    .frame-head-title{min-width:0;max-width:100%;display:inline-flex;align-items:center;gap:calc(7px * var(--hs,1));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .frame-dot{width:calc(7px * var(--hs,1));height:calc(7px * var(--hs,1));border-radius:999px;background:#78716c;flex:none;transition:background .15s ease,transform .15s ease}
-    .frame-code{font:700 calc(12px * var(--hs,1))/1.2 'JetBrains Mono',ui-monospace,monospace;color:#1c1917;padding:calc(1.5px * var(--hs,1)) calc(6px * var(--hs,1));border-radius:calc(5px * var(--hs,1));background:rgba(28,25,23,0.075);flex:none}
-    .frame-name{color:#1c1917;font-weight:600;letter-spacing:-0.005em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    section:hover .frame-dot{background:#1c1917;transform:scale(1.12)}
-    section.is-winner .frame-dot{background:#16a34a}
-    section.is-interactive .frame-dot{background:#e05d26;transform:scale(1.18)}
+    .frame-head{position:relative;display:flex;align-items:center;justify-content:space-between;gap:calc(10px * var(--hs,1));min-height:calc(24px * var(--hs,1));padding:0 calc(2px * var(--hs,1));margin-bottom:calc(8px * var(--hs,1));background:transparent;border:0;font-family:'Inter Variable',Inter,-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;font-size:calc(13px * var(--hs,1));line-height:1.35;color:#44403c}
+    .frame-head-title{min-width:0;max-width:100%;display:inline-flex;align-items:center;gap:calc(5px * var(--hs,1));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .frame-dot{display:none;width:calc(6.5px * var(--hs,1));height:calc(6.5px * var(--hs,1));border-radius:999px;background:#78716c;flex:none;transition:background .15s ease,transform .15s ease}
+    .frame-code{font:500 calc(11.5px * var(--hs,1))/1.25 'JetBrains Mono Variable','JetBrains Mono',SFMono-Regular,Menlo,Monaco,Consolas,'PingFang SC','Microsoft YaHei',monospace;letter-spacing:-0.01em;color:#78716c;padding:0;background:transparent;flex:none}
+    .frame-code::after{content:'/';margin-left:calc(5px * var(--hs,1));opacity:0.38}
+    .frame-name{color:#44403c;font-weight:560;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:color .15s ease}
+    section:hover .frame-name,section.is-winner .frame-name,section.is-interactive .frame-name{color:#1c1917}
+    section.is-winner .frame-dot{display:inline-block;background:#16a34a}
+    section.is-interactive .frame-dot{display:inline-block;background:#e05d26;transform:scale(1.12)}
     .winner-chip{margin-left:calc(2px * var(--hs,1));padding:calc(1.5px * var(--hs,1)) calc(7px * var(--hs,1));border-radius:999px;background:#dcfce7;color:#15803d;font-size:calc(11px * var(--hs,1));font-weight:700;flex:none}
     .meta-chip{margin-left:calc(2px * var(--hs,1));padding:calc(1.5px * var(--hs,1)) calc(7px * var(--hs,1));border-radius:999px;background:rgba(28,25,23,0.065);color:#44403c;font-size:calc(11px * var(--hs,1));font-weight:600;flex:none}
     .meta-chip--tweak{background:#ffedd5;color:#c2410c;border:1px solid rgba(224,93,38,0.24)}
@@ -2165,7 +2131,7 @@ export function toPortableDcHtml(
       .frame-head-actions{position:absolute;right:0;top:50%;opacity:0;pointer-events:none;transform:translateY(-46%);padding-left:calc(18px * var(--hbs,1));background:linear-gradient(90deg,rgba(242,240,234,0) 0%,#f2f0ea 18%,#f2f0ea 100%)}
       section:hover .frame-head-actions,section:focus-within .frame-head-actions,section.is-interactive .frame-head-actions,section.has-peek .frame-head-actions{opacity:1;pointer-events:auto;transform:translateY(-50%)}
     }
-    .frame-dim{font:500 calc(11px * var(--hbs,1))/1 'JetBrains Mono',ui-monospace,monospace;color:#57534e;margin-right:calc(2px * var(--hbs,1))}
+    .frame-dim{font:500 calc(11px * var(--hbs,1))/1 'JetBrains Mono Variable','JetBrains Mono',SFMono-Regular,Menlo,Monaco,Consolas,monospace;color:#57534e;margin-right:calc(2px * var(--hbs,1))}
     .mini-btn{border:1px solid rgba(28,25,23,0.13);background:rgba(255,255,255,0.94);color:#292524;padding:calc(2.5px * var(--hbs,1)) calc(8.5px * var(--hbs,1));border-radius:999px;font-size:calc(11px * var(--hbs,1));font-weight:600;cursor:pointer;line-height:1.35;box-shadow:0 1px 2px rgba(28,25,23,0.04);transition:background .14s ease,border-color .14s ease,color .14s ease}
     .mini-btn:hover{background:#ffffff;border-color:rgba(28,25,23,0.28);color:#1c1917}
     .mini-btn[data-active="true"]{background:#e05d26;border-color:#e05d26;color:#ffffff}
@@ -2192,7 +2158,7 @@ export function toPortableDcHtml(
     .tw-hint{padding:10px 11px;border-radius:12px;background:#f5f3ed;border:1px dashed rgba(28,25,23,0.14);color:#57534e;font-size:11.5px;line-height:1.5}
     .tw-target{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border-radius:10px;background:#f5f3ed;border:1px solid rgba(28,25,23,0.08)}
     .tw-target-info{min-width:0;display:flex;flex-direction:column;gap:2px}
-    .tw-sel{font:600 11px/1.25 'JetBrains Mono',ui-monospace,monospace;color:#1d4ed8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .tw-sel{font:600 11px/1.25 'JetBrains Mono Variable','JetBrains Mono',SFMono-Regular,Menlo,Monaco,Consolas,monospace;color:#1d4ed8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .tw-txt{font-size:11px;color:#57534e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .tw-body{display:flex;flex-direction:column;gap:7px}
     .tw-row{display:flex;align-items:center;justify-content:space-between;gap:6px}
@@ -2201,7 +2167,7 @@ export function toPortableDcHtml(
     .tw-btn{border:1px solid rgba(28,25,23,0.12);background:#ffffff;color:#292524;min-width:26px;height:24px;padding:0 7px;border-radius:7px;font-size:11px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:background .12s ease,border-color .12s ease}
     .tw-btn:hover{background:#f5f3ed;border-color:rgba(28,25,23,0.24);color:#1c1917}
     .tw-btn[data-on="true"]{background:#ebe8e0;border-color:rgba(28,25,23,0.3);color:#1c1917;font-weight:700}
-    .tw-val{font:600 11px/1 'JetBrains Mono',ui-monospace,monospace;color:#1c1917;min-width:38px;text-align:center}
+    .tw-val{font:600 11px/1 'JetBrains Mono Variable','JetBrains Mono',SFMono-Regular,Menlo,Monaco,Consolas,monospace;color:#1c1917;min-width:38px;text-align:center}
     .tw-input{width:100%;height:28px;padding:0 9px;border-radius:8px;border:1px solid rgba(28,25,23,0.12);background:#faf9f5;color:#1c1917;font:500 11.5px/1 Inter,system-ui,sans-serif;outline:none;user-select:text;-webkit-user-select:text}
     .tw-input:focus{border-color:rgba(28,25,23,0.34);background:#ffffff}
     .tw-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;padding-top:4px;border-top:1px solid rgba(28,25,23,0.08)}
@@ -2211,7 +2177,7 @@ export function toPortableDcHtml(
     .tw-primary[data-has="true"]:hover{background:#c94e1c}
     #hud-pill{position:fixed;bottom:18px;left:50%;transform:translate(-50%,8px);z-index:26;display:inline-flex;align-items:center;gap:7px;padding:5px 12px;border-radius:999px;background:rgba(255,255,255,0.95);border:1px solid rgba(28,25,23,0.11);box-shadow:0 10px 26px rgba(28,25,23,0.09);backdrop-filter:blur(14px);color:#1c1917;font-size:12px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .18s ease,transform .18s ease}
     #hud-pill.on{opacity:1;transform:translate(-50%,0)}
-    .hud-kbd{padding:1px 6px;border-radius:5px;background:#f3f1eb;border:1px solid rgba(28,25,23,0.16);box-shadow:0 1.5px 0 rgba(28,25,23,0.12);font:700 10.5px/1.35 'JetBrains Mono',ui-monospace,monospace;color:#1c1917}
+    .hud-kbd{padding:1px 6px;border-radius:5px;background:#f3f1eb;border:1px solid rgba(28,25,23,0.16);box-shadow:0 1.5px 0 rgba(28,25,23,0.12);font:700 10.5px/1.35 'JetBrains Mono Variable','JetBrains Mono',SFMono-Regular,Menlo,Monaco,Consolas,monospace;color:#1c1917}
   </style>
 </head>
 <body class="${hasNotes ? 'notes-folded' : ''}">
@@ -3291,64 +3257,196 @@ export function computeOptimalGridColumns(frames: readonly Pick<DesignBoardFrame
   return Math.max(3, Math.min(4, Math.round(Math.sqrt((count * 1.72 * avgH) / Math.max(240, avgW)))));
 }
 
+function estimateCounterScaledChromeClearance(frame: Pick<DesignBoardFrame, 'width'>): number {
+  // DesignBoardCanvas 在最低 14% 缩放下将 --inv-z 钳制在 1 / 0.14 ≈ 7.143：
+  // 顶栏 (.db-frame-handle 1.75rem + 顶距 0.5625rem) 从 frame.y 向下推开 iframe，
+  // 底栏 (.db-frame-decision 2.125rem + 底距 0.5625rem) 位于 iframe 下方。
+  // 按全缩放范围 [0.14, 2.0] 预留同列上下画框间距，确保缩小鸟瞰时下一张标题绝不压住上一张画面底部。
+  const maxInvZ = 1 / 0.14;
+  const maxHs = Math.max(3.4, Math.min(9.2, Number((frame.width / 120).toFixed(2))));
+  const maxHbs = frame.width >= 720 ? 3.8 : 2.2;
+  const hs = Math.min(maxInvZ, maxHs);
+  const hbs = Math.min(maxInvZ, maxHbs);
+  const headerAndTopGap = Math.ceil((1.75 + 0.5625) * 16 * hs);
+  const footerReserve = Math.ceil((0.5625 * hs + 2.25 * hbs) * 13.6);
+  return headerAndTopGap + footerReserve;
+}
+
+/**
+ * 按发送者显式声明的 `order` 或自然编号前缀（如 `01-list`、`02-detail`）稳定顺序排列画框；
+ * 未声明序号时严格保留发送者提交的原始顺序，绝不因最短列瀑布流打乱前后次序。
+ */
+export function orderBoardFramesSequentially<T extends Pick<DesignBoardFrame, 'code' | 'order'>>(
+  frames: readonly T[],
+): T[] {
+  if (frames.length <= 1) return [...frames];
+  const hasExplicitOrder = frames.some(
+    f => typeof f.order === 'number' && Number.isFinite(f.order),
+  );
+  if (hasExplicitOrder) {
+    return frames
+      .map((frame, index) => ({ frame, index }))
+      .sort((a, b) => {
+        const oa =
+          typeof a.frame.order === 'number' && Number.isFinite(a.frame.order)
+            ? a.frame.order
+            : Number.MAX_SAFE_INTEGER;
+        const ob =
+          typeof b.frame.order === 'number' && Number.isFinite(b.frame.order)
+            ? b.frame.order
+            : Number.MAX_SAFE_INTEGER;
+        return oa - ob || a.index - b.index;
+      })
+      .map(item => item.frame);
+  }
+  const parsedCodes = frames.map((frame, index) => {
+    const match = /^\s*(\d{1,4})([a-z])?(?:[-_.\s/:·]|$)/i.exec(frame.code ?? '');
+    return {
+      frame,
+      index,
+      num: match ? Number(match[1]) : NaN,
+      sub: match?.[2]?.toLowerCase() ?? '',
+    };
+  });
+  if (parsedCodes.every(item => Number.isFinite(item.num))) {
+    return parsedCodes
+      .sort((a, b) => a.num - b.num || a.sub.localeCompare(b.sub) || a.index - b.index)
+      .map(item => item.frame);
+  }
+  return [...frames];
+}
+
+function layoutOrthogonalGrid(
+  orderedFrames: readonly DesignBoardFrame[],
+  cols: number,
+  gapX: number,
+  baseGapY: number,
+  headroomForFrame: (frame: DesignBoardFrame) => number,
+): { arranged: DesignBoardFrame[]; spanWidth: number; spanHeight: number } {
+  const safeCols = Math.max(1, Math.min(orderedFrames.length, cols));
+  const rows = Math.ceil(orderedFrames.length / safeCols);
+  const colWidths = new Array<number>(safeCols).fill(0);
+  const rowHeights = new Array<number>(rows).fill(0);
+  const rowChromes = new Array<number>(rows).fill(152);
+  const rowHeadrooms = new Array<number>(rows).fill(0);
+  orderedFrames.forEach((frame, index) => {
+    const col = index % safeCols;
+    const row = Math.floor(index / safeCols);
+    colWidths[col] = Math.max(colWidths[col], frame.width);
+    rowHeights[row] = Math.max(rowHeights[row], frame.height);
+    rowChromes[row] = Math.max(rowChromes[row], estimateCounterScaledChromeClearance(frame));
+    rowHeadrooms[row] = Math.max(rowHeadrooms[row], headroomForFrame(frame));
+  });
+  const colOffsets = new Array<number>(safeCols).fill(40);
+  for (let c = 1; c < safeCols; c += 1) {
+    colOffsets[c] = colOffsets[c - 1] + colWidths[c - 1] + gapX;
+  }
+  const row0Top = rowHeadrooms[0] > 0 ? Math.max(256, rowHeadrooms[0] + 20) : 56;
+  const rowOffsets = new Array<number>(rows).fill(row0Top);
+  for (let r = 1; r < rows; r += 1) {
+    rowOffsets[r] =
+      rowOffsets[r - 1] + rowHeights[r - 1] + rowChromes[r - 1] + baseGapY + rowHeadrooms[r];
+  }
+  const arranged = orderedFrames.map((frame, index) => {
+    const col = index % safeCols;
+    const row = Math.floor(index / safeCols);
+    return {
+      ...frame,
+      x: colOffsets[col],
+      y: rowOffsets[row],
+    };
+  });
+  const lastCol = safeCols - 1;
+  const lastRow = rows - 1;
+  const spanWidth = Math.max(1, colOffsets[lastCol] + colWidths[lastCol] - colOffsets[0]);
+  const spanHeight = Math.max(
+    1,
+    rowOffsets[lastRow] + rowHeights[lastRow] + rowChromes[lastRow] - (rowOffsets[0] - rowHeadrooms[0]),
+  );
+  return { arranged, spanWidth, spanHeight };
+}
+
 export function arrangeBoardFrames(
   frames: DesignBoardFrame[],
   mode: DesignBoardLayoutMode,
   hasLinkedNotes = false,
+  notes?: readonly DesignBoardNote[],
+  viewportAspect = 16 / 9,
 ): DesignBoardFrame[] {
-  const hasWideDesktop = frames.some(f => f.width >= 800);
+  const orderedFrames = orderBoardFramesSequentially(frames);
+  const hasWideDesktop = orderedFrames.some(f => f.width >= 800);
   const gapX = hasWideDesktop ? 56 : 32;
-  const topY = hasLinkedNotes ? 256 : 56;
-  const rowNotePad = hasLinkedNotes ? 236 : 0;
-  const gapY = 68 + rowNotePad;
+  const noteReserveByFrameId = new Map<string, number>();
+  let anyActualLinkedNote = false;
+  if (notes?.length) {
+    const frameById = new Map(orderedFrames.map(f => [f.id, f]));
+    for (const note of notes) {
+      if (!note.linkedFrameId) continue;
+      const target = frameById.get(note.linkedFrameId);
+      if (!target) continue;
+      anyActualLinkedNote = true;
+      const minReadableH = target.width >= 860 ? 156 : 186;
+      const effectiveH = Math.max(minReadableH, note.height || minReadableH);
+      const prev = noteReserveByFrameId.get(target.id) ?? 0;
+      if (effectiveH + 36 > prev) {
+        noteReserveByFrameId.set(target.id, effectiveH + 36);
+      }
+    }
+  }
+  const fallbackNotePad = hasLinkedNotes && !anyActualLinkedNote ? 236 : 0;
+  const headroomForFrame = (frame: DesignBoardFrame): number =>
+    noteReserveByFrameId.get(frame.id) ?? fallbackNotePad;
+  const maxHeadroom = orderedFrames.reduce((acc, f) => Math.max(acc, headroomForFrame(f)), 0);
+  const topY = maxHeadroom > 0 ? Math.max(256, maxHeadroom + 20) : 56;
+  const baseGapY = 36;
   if (mode === 'row') {
     let cursorX = 40;
-    return frames.map(frame => {
+    return orderedFrames.map(frame => {
       const next = { ...frame, x: cursorX, y: topY };
       cursorX += frame.width + gapX;
       return next;
     });
   }
   if (mode === 'grid') {
-    const cols = computeOptimalGridColumns(frames);
-    const rows = Math.ceil(frames.length / cols);
-    const colWidths = new Array<number>(cols).fill(0);
-    const rowHeights = new Array<number>(rows).fill(0);
-    frames.forEach((frame, index) => {
-      const col = index % cols;
-      const row = Math.floor(index / cols);
-      colWidths[col] = Math.max(colWidths[col], frame.width);
-      rowHeights[row] = Math.max(rowHeights[row], frame.height);
-    });
-    const colOffsets = new Array<number>(cols).fill(40);
-    for (let c = 1; c < cols; c += 1) {
-      colOffsets[c] = colOffsets[c - 1] + colWidths[c - 1] + gapX;
-    }
-    const rowOffsets = new Array<number>(rows).fill(topY);
-    for (let r = 1; r < rows; r += 1) {
-      rowOffsets[r] = rowOffsets[r - 1] + rowHeights[r - 1] + 84 + gapY;
-    }
-    return frames.map((frame, index) => {
-      const col = index % cols;
-      const row = Math.floor(index / cols);
-      return {
-        ...frame,
-        x: colOffsets[col],
-        y: rowOffsets[row],
-      };
-    });
+    const cols = computeOptimalGridColumns(orderedFrames);
+    return layoutOrthogonalGrid(orderedFrames, cols, gapX, baseGapY, headroomForFrame).arranged;
   }
-  const offsets = [0, 52, -14, 58, 24];
-  let cursorX = 40;
-  return frames.map((frame, index) => {
-    const next = {
-      ...frame,
-      x: cursorX,
-      y: topY + 8 + offsets[index % offsets.length],
-    };
-    cursorX += frame.width + 34;
-    return next;
-  });
+  // 适屏铺满（Viewport-Filling Orthogonal Sequential Grid）：
+  // 严格横平竖直 + 从左到右、从上到下顺序排列（零错位、零抖动、绝不乱序），
+  // 按当前屏幕可视宽高比（桌面 16:9 宽屏或竖屏 9:16 窗口）动态求解最铺满可视面积的列数矩阵。
+  if (orderedFrames.length <= 1) {
+    return orderedFrames.map(frame => ({ ...frame, x: 40, y: topY }));
+  }
+  const targetAspect =
+    Number.isFinite(viewportAspect) && viewportAspect > 0.2
+      ? Math.min(4.5, Math.max(0.35, viewportAspect))
+      : 16 / 9;
+  if (orderedFrames.length === 2) {
+    const cols2 = targetAspect < 0.85 ? 1 : 2;
+    return layoutOrthogonalGrid(orderedFrames, cols2, gapX, baseGapY, headroomForFrame).arranged;
+  }
+  const gridCols = computeOptimalGridColumns(orderedFrames);
+  const sumFrameArea = orderedFrames.reduce((acc, f) => acc + f.width * f.height, 0);
+  const candidates: Array<{
+    cols: number;
+    score: number;
+    arranged: DesignBoardFrame[];
+  }> = [];
+  for (let cols = 1; cols < orderedFrames.length; cols += 1) {
+    const candidate = layoutOrthogonalGrid(orderedFrames, cols, gapX, baseGapY, headroomForFrame);
+    const fitScale = Math.min(
+      targetAspect / Math.max(1, candidate.spanWidth),
+      1 / Math.max(1, candidate.spanHeight),
+    );
+    const rows = Math.ceil(orderedFrames.length / cols);
+    const cellFullness = orderedFrames.length / (cols * rows);
+    const renderedArea = sumFrameArea * fitScale * fitScale * (0.86 + 0.14 * cellFullness);
+    candidates.push({ cols, score: renderedArea, arranged: candidate.arranged });
+  }
+  candidates.sort((a, b) => b.score - a.score);
+  // 在宽屏/竖屏下若最高分列数与默认双排（grid）列数重合，选取铺满度最高的相异列数，确保三个排布预设按钮各具明确区分度
+  const chosen = candidates.find(item => item.cols !== gridCols) ?? candidates[0]!;
+  return chosen.arranged;
 }
 
 /**

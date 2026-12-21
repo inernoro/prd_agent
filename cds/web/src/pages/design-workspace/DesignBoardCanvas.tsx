@@ -16,7 +16,6 @@ import {
   History,
   LayoutGrid,
   Link2,
-  Lock,
   Map as MapIcon,
   MessageSquare,
   Minus,
@@ -30,7 +29,6 @@ import {
   ThumbsUp,
   Trash2,
   Upload,
-  Users,
 } from 'lucide-react';
 import {
   memo,
@@ -119,7 +117,6 @@ import {
   buildBoardFrameRuntimeBridge,
   buildBoardZipBytes,
   buildW3cDesignTokensJson,
-  effectiveBoardVisibility,
   formatBoardVisualTweakPatch,
   parseBoardZipBytes,
   parsePortableDcHtml,
@@ -139,7 +136,6 @@ import {
   type DesignBoardLayoutMode,
   type DesignBoardNote,
   type DesignBoardShareRecord,
-  type DesignBoardVisibility,
   type JsonCanvasDocument,
 } from '../../../../src/shared/design-board';
 
@@ -200,6 +196,9 @@ interface SavedBoardCamera {
   zoom: number;
 }
 
+const MIN_CANVAS_ZOOM = 0.05;
+const MAX_CANVAS_ZOOM = 2;
+
 function readSavedBoardCamera(projectId: string, boardId: string): SavedBoardCamera | null {
   try {
     if (typeof window !== 'undefined' && window.localStorage && projectId && boardId) {
@@ -213,7 +212,7 @@ function readSavedBoardCamera(projectId: string, boardId: string): SavedBoardCam
         Number.isFinite(parsed.y) &&
         typeof parsed.zoom === 'number' &&
         Number.isFinite(parsed.zoom) &&
-        parsed.zoom >= 0.1 &&
+        parsed.zoom >= MIN_CANVAS_ZOOM &&
         parsed.zoom <= 2.5
       ) {
         return { x: parsed.x, y: parsed.y, zoom: parsed.zoom };
@@ -482,8 +481,6 @@ function resolveBoardNoteById(board: DesignBoardEntry, noteId?: string): DesignB
 }
 
 const BOARD_HINT = '可直接点击画面内部按钮交互 · 支持键盘方向键切帧 · Esc 退出回 2D 画板';
-const MIN_CANVAS_ZOOM = 0.12;
-const MAX_CANVAS_ZOOM = 2;
 
 function computeAdaptiveGridStep(z: number): number {
   let step = 24 * z;
@@ -1432,10 +1429,11 @@ export function DesignBoardCanvas({
       let maxY = -Infinity;
       const frameFooterH = embedMode ? 40 : 74;
       for (const f of frames) {
+        const headerOffset = f.width >= 720 ? 236 : 168;
         minX = Math.min(minX, f.x);
         minY = Math.min(minY, f.y);
         maxX = Math.max(maxX, f.x + f.width);
-        maxY = Math.max(maxY, f.y + f.height + frameFooterH);
+        maxY = Math.max(maxY, f.y + headerOffset + f.height + frameFooterH);
       }
       if (notesVisibleRef.current) {
         for (const n of notes ?? []) {
@@ -2201,7 +2199,18 @@ export function DesignBoardCanvas({
     setLayoutMode(mode);
     savePreferredBoardLayout(mode);
     const hasLinkedNotes = Boolean(activeBoard.notes?.some(n => n.linkedFrameId));
-    const arrangedFrames = arrangeBoardFrames(activeBoard.frames, mode, hasLinkedNotes);
+    const stageRect = stageRef.current?.getBoundingClientRect();
+    const liveAspect =
+      stageRect && stageRect.width > 120 && stageRect.height > 120
+        ? stageRect.width / stageRect.height
+        : 16 / 9;
+    const arrangedFrames = arrangeBoardFrames(
+      activeBoard.frames,
+      mode,
+      hasLinkedNotes,
+      activeBoard.notes,
+      liveAspect,
+    );
     const arrangedNotes = alignNotesToFrames(arrangedFrames, activeBoard.notes);
     onUpdateBoard({
       ...activeBoard,
@@ -2210,7 +2219,7 @@ export function DesignBoardCanvas({
       ...(arrangedNotes ? { notes: arrangedNotes } : {}),
     });
     announce(
-      `已按「${mode === 'row' ? '一行并排' : mode === 'grid' ? '双排矩阵' : '自由错落'}」重排全部 HTML 画面并记住你的排版偏好`,
+      `已按「${mode === 'row' ? '一行并排' : mode === 'grid' ? '双排矩阵' : '适屏铺满'}」顺序重排全部 HTML 画面并记住你的排版偏好`,
     );
     window.requestAnimationFrame(() => fitAllFrames(arrangedFrames, arrangedNotes));
   };
@@ -3421,46 +3430,15 @@ export function DesignBoardCanvas({
     flashHud('已复制', '本次只复制到剪贴板，写入批注后可随画框交接。');
     announce(`已复制画框 ${activeTweakFrame.code} 的视觉微调补丁`);
   };
-  const boardVisibility = effectiveBoardVisibility(activeBoard);
-  const allowOwnershipManage = canManageOwnership ?? canWrite;
-  const allowTeamSpaceSwitch = allowOwnershipManage || (boardVisibility === 'team' && canWrite);
+  void teams;
+  void canManageOwnership;
+  void actorId;
+  void actorLabel;
   const allowPromoteToDesign = canPromoteDesign ?? canWrite;
-  const isLockedTeamByDesignRef = Boolean(
-    activeBoard.referencedByDesignId ||
-      activeBoard.referencedByDesignIds?.length ||
-      activeBoard.promotedDesignKey,
-  );
   const latestBoardVersion = activeBoard.versions?.length
     ? activeBoard.versions[activeBoard.versions.length - 1]
     : undefined;
   const nextBoardVersionNum = latestBoardVersion ? latestBoardVersion.version + 1 : 1;
-
-  const moveBoardToSpace = (
-    nextVis: DesignBoardVisibility,
-    targetTeam?: { id: string; label: string },
-    menuEl?: HTMLElement | null,
-  ) => {
-    const details = menuEl?.closest('details');
-    if (details) details.open = false;
-    if (isLockedTeamByDesignRef) return;
-    if (nextVis === 'personal' ? !allowOwnershipManage : !allowTeamSpaceSwitch) return;
-    onUpdateBoard({
-      ...activeBoard,
-      visibility: nextVis,
-      teamId: nextVis === 'team' ? (targetTeam?.id ?? '') : '',
-      teamLabel: nextVis === 'team' ? (targetTeam?.label ?? '') : '',
-      ...(nextVis === 'personal' && !activeBoard.ownerId && actorId
-        ? { ownerId: actorId, ownerLabel: actorLabel }
-        : {}),
-    });
-    announce(
-      nextVis === 'personal'
-        ? '已移回我的个人空间，仅本人列表可见'
-        : targetTeam
-          ? `已移入团队「${targetTeam.label}」`
-          : '已移入项目公共团队，团队成员可在主页协作',
-    );
-  };
 
   const handleTagCurrentVersion = async () => {
     if (!canWrite || versionBusy) return;
@@ -3727,6 +3705,12 @@ export function DesignBoardCanvas({
             </button>
           )}
           <span className="db-board-select-wrap">
+            <span className="db-board-select-display" aria-hidden="true">
+              <code className="db-board-select-id">{activeBoard.id}</code>
+              <span className="db-board-select-sep">·</span>
+              <span className="db-board-select-title">{activeBoard.title}</span>
+              <ChevronDown size={14} className="db-board-select-arrow" />
+            </span>
             <select
               aria-label="切换画板"
               data-testid="board-switcher"
@@ -3740,7 +3724,6 @@ export function DesignBoardCanvas({
                 </option>
               ))}
             </select>
-            <ChevronDown size={14} className="db-board-select-arrow" aria-hidden="true" />
           </span>
           {canWrite && (
             <button
@@ -3812,7 +3795,13 @@ export function DesignBoardCanvas({
               </button>
             )}
 
-            <span className="db-board-select-wrap">
+            <span className="db-board-select-wrap" title={`${activeBoard.id} · ${activeBoard.title}`}>
+              <span className="db-board-select-display" aria-hidden="true">
+                <code className="db-board-select-id">{activeBoard.id}</code>
+                <span className="db-board-select-sep">·</span>
+                <span className="db-board-select-title">{activeBoard.title}</span>
+                <ChevronDown size={14} className="db-board-select-arrow" />
+              </span>
               <select
                 aria-label="切换画板"
                 data-testid="board-switcher"
@@ -3826,81 +3815,7 @@ export function DesignBoardCanvas({
                   </option>
                 ))}
               </select>
-              <ChevronDown size={14} className="db-board-select-arrow" aria-hidden="true" />
             </span>
-
-            {allowTeamSpaceSwitch && !isLockedTeamByDesignRef ? (
-              <details className="db-studio-menu">
-                <summary
-                  className="db-dock-btn db-dock-btn--outline"
-                  data-testid="board-visibility-toggle-btn"
-                  data-vis={boardVisibility}
-                  title="切换个人空间或任意团队空间"
-                >
-                  {boardVisibility === 'team' ? <Users size={17} /> : <Lock size={17} />}
-                  <span>
-                    {boardVisibility === 'team'
-                      ? activeBoard.teamLabel || '公共团队'
-                      : '个人空间'}
-                  </span>
-                  <ChevronDown size={14} />
-                </summary>
-                <div className="db-studio-popover" role="group" aria-label="移动画板到个人或团队空间">
-                  {allowOwnershipManage && (
-                    <button
-                      type="button"
-                      data-testid="board-move-space-personal"
-                      data-active={boardVisibility === 'personal' ? 'true' : undefined}
-                      onClick={e => moveBoardToSpace('personal', undefined, e.currentTarget)}
-                    >
-                      <Lock size={15} />
-                      <span>我的个人空间（仅自己可见）</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    data-testid="board-move-space-public-team"
-                    data-active={boardVisibility === 'team' && !activeBoard.teamId ? 'true' : undefined}
-                    onClick={e => moveBoardToSpace('team', undefined, e.currentTarget)}
-                  >
-                    <Users size={15} />
-                    <span>项目公共团队</span>
-                  </button>
-                  {teams.map(team => (
-                    <button
-                      key={team.id}
-                      type="button"
-                      data-testid={`board-move-space-team-${team.id}`}
-                      data-active={
-                        boardVisibility === 'team' && activeBoard.teamId === team.id
-                          ? 'true'
-                          : undefined
-                      }
-                      onClick={e => moveBoardToSpace('team', team, e.currentTarget)}
-                    >
-                      <Users size={15} />
-                      <span>团队 · {team.label}</span>
-                    </button>
-                  ))}
-                </div>
-              </details>
-            ) : (
-              <span
-                className="db-vis-badge"
-                data-testid="board-visibility-badge"
-                data-vis={boardVisibility}
-                title={
-                  boardVisibility === 'team'
-                    ? '该画板已在团队空间共享'
-                    : `归属于 ${activeBoard.ownerLabel ?? activeBoard.author.label}（只读浏览）`
-                }
-              >
-                {boardVisibility === 'team' ? <Users size={15} /> : <Lock size={15} />}
-                {boardVisibility === 'team'
-                  ? activeBoard.teamLabel || '公共团队'
-                  : `个人 · ${activeBoard.ownerLabel ?? activeBoard.author.label}`}
-              </span>
-            )}
 
             <button
               type="button"
@@ -3960,9 +3875,9 @@ export function DesignBoardCanvas({
                 type="button"
                 className="db-dock-btn db-dock-btn--icon"
                 data-testid="layout-preset-freeform"
-                aria-label="自由错落排布"
+                aria-label="适屏铺满排布"
                 aria-pressed={layoutMode === 'freeform'}
-                title="自由错落灵感墙排布"
+                title="适屏铺满排布（按当前屏幕比例横平竖直顺序铺满）"
                 onClick={() => applyPresetLayout('freeform')}
               >
                 <LayoutGrid size={18} />
@@ -6369,8 +6284,8 @@ export function DesignBoardCreateDialog({
   const firstScope = systems[0]?.modules[0]
     ? `${systems[0].id}::${systems[0].modules[0].id}`
     : '';
+  void teams;
   const [scopePair, setScopePair] = useState(firstScope);
-  const [spaceTarget, setSpaceTarget] = useState<string>('personal');
   const [tagsInput, setTagsInput] = useState('');
   const [sourceMode, setSourceMode] = useState<'local' | 'map'>('local');
   const [mapShareUrl, setMapShareUrl] = useState('');
@@ -6413,7 +6328,12 @@ export function DesignBoardCreateDialog({
       if (parsed.edges?.length) collectedEdges.push(...parsed.edges);
     }
     if (collected.length) {
-      const arranged = arrangeBoardFrames(collected, preferredLayout, collectedNotes.length > 0);
+      const arranged = arrangeBoardFrames(
+        collected,
+        preferredLayout,
+        collectedNotes.length > 0,
+        collectedNotes,
+      );
       setUploadedFrames(arranged);
       if (collectedNotes.length) setUploadedNotes(alignNotesToFrames(arranged, collectedNotes));
       if (collectedEdges.length) setUploadedEdges(collectedEdges);
@@ -6475,11 +6395,6 @@ export function DesignBoardCreateDialog({
         nextId = `BRD-${rand}`;
       }
       const now = new Date().toISOString();
-      const visibility: DesignBoardVisibility = spaceTarget === 'personal' ? 'personal' : 'team';
-      const pickedTeam =
-        spaceTarget.startsWith('team:')
-          ? teams.find(t => t.id === spaceTarget.slice('team:'.length))
-          : undefined;
       const frames: DesignBoardFrame[] = framesToUse?.length
         ? framesToUse
         : arrangeBoardFrames(
@@ -6520,10 +6435,9 @@ export function DesignBoardCreateDialog({
         createdAt: now,
         updatedAt: now,
         author: { id: actorId, label: actorLabel, kind: 'human' },
-        visibility,
+        visibility: 'team',
         ownerId: actorId,
         ownerLabel: actorLabel,
-        ...(pickedTeam ? { teamId: pickedTeam.id, teamLabel: pickedTeam.label } : {}),
         ...(cleanTags.length ? { tags: cleanTags } : {}),
         defaultLayout: preferredLayout,
         deviceHint: summarizeBoardDeviceHint(frames),
@@ -6542,9 +6456,9 @@ export function DesignBoardCreateDialog({
   return (
     <Dialog open onOpenChange={open => !open && onClose()}>
       <DialogContent className="ep-dialog dw-board-dialog" data-testid="new-board-dialog">
-        <DialogTitle>新建 / 导入自由画板（免申请权限 · 默认双排矩阵与个人空间）</DialogTitle>
+        <DialogTitle>新建 / 导入自由画板（免申请权限 · 画板随项目共享）</DialogTitle>
         <DialogDescription>
-          自由画板无需申请设计稿发布权限，默认归属个人空间不打扰他人，也可直接放入任意团队；支持导入本地 HTML / .dc.html / .zip 或从 MAP 网页托管直连导入。
+          自由画板无需申请设计稿发布权限，权限默认随当前项目走（同仓联合项目共用同一画板池，项目成员均可协同编辑）；支持导入本地 HTML / .dc.html / .zip 或从 MAP 网页托管直连导入。
         </DialogDescription>
         <div className="space-y-3 py-2">
           <label className="block space-y-1">
@@ -6558,23 +6472,6 @@ export function DesignBoardCreateDialog({
             />
           </label>
           <div className="dw-row gap-2 flex-wrap">
-            <label className="block flex-1 min-w-[14rem] space-y-1">
-              <span className="font-semibold">空间与团队归属</span>
-              <select
-                className="w-full"
-                data-testid="new-board-visibility-select"
-                value={spaceTarget}
-                onChange={event => setSpaceTarget(event.target.value)}
-              >
-                <option value="personal">我的个人空间（默认 · 仅自己可见）</option>
-                <option value="team">项目公共团队（主页共享协作）</option>
-                {teams.map(team => (
-                  <option key={team.id} value={`team:${team.id}`}>
-                    团队 · {team.label}
-                  </option>
-                ))}
-              </select>
-            </label>
             <label className="block flex-1 min-w-[14rem] space-y-1">
               <span className="font-semibold">归属目录（后续可随时拖拽移动）</span>
               <select
