@@ -124,8 +124,22 @@ test('gateway login posts only the local destination after a live linked respons
     assert.equal(retry.hash, '');
     globalThis.__cdsLoginFixture.location = { state: null, search: retry.search };
     await act(async () => root.render(React.createElement(LoginPage, { key: 'retry' })));
+    await report('signed-out');
+    assert.match(document.body.textContent, /登录个人 CDS 账号/);
+    assert.doesNotMatch(document.body.textContent, /重新发起一键登录/);
+    await act(async () => document.querySelector('.gateway-cds-hint button').click());
+    await report('switch-account');
+    assert.match(document.body.textContent, /切换到有此项目权限/);
+    await act(async () => document.querySelector('.gateway-cds-hint button').click());
     await report('linked');
+    assert.equal(document.querySelector('[role="alert"]'), null);
     assert.deepEqual([...new window.FormData(document.querySelector('.gateway-cds-login'))], [['returnTo', '/usage?range=day']]);
+    globalThis.__cdsLoginFixture.location = { state: null, search: '?cdsSso=cancelled' };
+    await act(async () => root.render(React.createElement(LoginPage, { key: 'cancelled' })));
+    await report('unbound');
+    assert.match(document.body.textContent, /绑定账号/);
+    assert.ok(document.querySelector('.gateway-cds-hint button'));
+    assert.equal(document.querySelector('[role="alert"]'), null);
   } finally {
     if (root) await act(async () => root.unmount());
     await server.close();

@@ -25,7 +25,11 @@ export function LoginPage() {
   const [slow, setSlow] = useState(false);
   const locked = busy || cdsBusy;
   const audioTransferred = useRef(false);
-  const [error, setError] = useState(() => cdsLoginError(location.search));
+  const [error, setError] = useState<string | null>(null);
+  const [callbackError, setCallbackError] = useState(() => cdsLoginError(location.search));
+  // The current account can change during a redirect. Its live recovery
+  // action takes precedence over a message from an earlier sign-in attempt.
+  const alert = error ?? (cds?.hint === 'linked' ? callbackError : null);
   const [sound, setSound] = useState(() => { try { return localStorage.getItem('llmgw-entry-sound') !== 'off'; } catch { return true; } });
   const audio = useRef<EntryAudio | null>(null);
   const mounted = useRef(true);
@@ -49,6 +53,7 @@ export function LoginPage() {
   const submitCds = (event: React.FormEvent) => {
     if (pending.current || cds?.hint !== 'linked') { event.preventDefault(); return; }
     pending.current = true;
+    setCallbackError(null);
     setError(null);
     setCdsBusy(true);
   };
@@ -63,7 +68,7 @@ export function LoginPage() {
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (pending.current || !username.trim() || !password) return;
-    pending.current = true; setBusy(true); setError(null);
+    pending.current = true; setBusy(true); setError(null); setCallbackError(null);
     if (sound) audio.current?.unlock();
     try {
       const res = await login(username.trim(), password);
@@ -98,17 +103,17 @@ export function LoginPage() {
             {cdsBusy ? (slow ? '仍在等待 CDS 响应…' : '正在连接 CDS…') : 'CDS 一键登录'}<ArrowRight size={15} />
           </button>
         </form>}
-        {cds && cds.hint !== 'linked' && !error && <div className="gateway-cds-hint" role="status">
+        {cds && cds.hint !== 'linked' && <div className="gateway-cds-hint" role="status">
           {cds.hint === 'unbound' ? '首次使用，请在 MAP 预览的 CDS 浮窗中绑定账号。'
             : cds.hint === 'switch-account' ? '请在 CDS 切换到有此项目权限的个人账号，再重新检查。'
             : cds.hint === 'signed-out' ? '登录个人 CDS 账号后可使用一键登录。' : '暂时无法确认 CDS 登录状态。'}
-          <button type="button" onClick={recheck} disabled={locked}>重新检查</button>
+          <button type="button" onClick={() => { setCallbackError(null); recheck(); }} disabled={locked}>重新检查</button>
         </div>}
         <form onSubmit={submit} aria-busy={busy}>
           <label htmlFor="llmgw-username">用户名</label><input id="llmgw-username" autoComplete="username" placeholder="输入用户名" value={username} onChange={e => setUsername(e.target.value)} readOnly={locked} required />
           <label htmlFor="llmgw-password">密码</label><input id="llmgw-password" type="password" autoComplete="current-password" placeholder="输入密码" value={password} onChange={e => setPassword(e.target.value)} readOnly={locked} required />
-          {error && <div className="gateway-login-message" role="alert">{error}</div>}
-          {!error && sessionExpiredReason && <div className="gateway-login-message" role="status">{sessionExpiredReason === 'revoked' ? '账号权限已变更，请重新登录。' : '登录状态已过期，请重新登录。'}</div>}
+          {alert && <div className="gateway-login-message" role="alert">{alert}</div>}
+          {!alert && sessionExpiredReason && <div className="gateway-login-message" role="status">{sessionExpiredReason === 'revoked' ? '账号权限已变更，请重新登录。' : '登录状态已过期，请重新登录。'}</div>}
           <button className="gateway-login-submit" type="submit" disabled={locked || !username.trim() || !password}>{busy ? '正在验证账号…' : '开始身份确认'}<ArrowRight size={15} /></button>
         </form>
         <details className="gateway-account-help"><summary>账号与登录帮助</summary><p>{cds && '一键登录沿用本项目已绑定的 MAP 账号和网关权限。'}密码登录使用网关独立租户账号。没有账号请联系租户管理员。应用密钥不能登录控制台。</p></details>
