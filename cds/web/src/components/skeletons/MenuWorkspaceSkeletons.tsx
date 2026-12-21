@@ -126,12 +126,12 @@ function DesignDraftSkeleton({ sideClosed }: { sideClosed: boolean }): JSX.Eleme
 
 export function DesignWorkspaceSkeleton({ search }: { search: URLSearchParams }): JSX.Element {
   const draft = search.get('design');
-  const board = search.get('board');
+  const board = search.get('board') || search.get('draft');
   const tab = search.get('tab');
   const delivery = draft && (!tab || tab === 'delivery');
   const isBoard = Boolean(board && !draft);
   const detail = Boolean(draft || search.get('brief') || (search.get('framework') && search.has('tab')));
-  const label = isBoard ? '正在读取自由画板' : '正在读取设计工作区';
+  const label = isBoard ? '正在读取草稿' : '正在读取设计工作区';
   return <div role="status" aria-label={label} aria-busy="true">
     {isBoard ? <div data-design-board-skeleton aria-hidden="true" className="p-4">
       <div className="flex h-11 items-center gap-3">

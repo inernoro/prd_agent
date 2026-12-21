@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.31"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.32"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -6086,6 +6086,51 @@ def _infer_board_frame_dimensions(
     return (explicit_w or default_w, explicit_h or default_h)
 
 
+def _active_draft_file() -> Path:
+    return Path(".cds") / "active-draft.json"
+
+
+def _read_active_draft_id(project_id: str) -> str | None:
+    path = _active_draft_file()
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    by_proj = data.get("projects")
+    if isinstance(by_proj, dict) and isinstance(by_proj.get(project_id), dict):
+        bid = str(by_proj[project_id].get("boardId") or "").strip().upper()
+        if bid.startswith("BRD-"):
+            return bid
+    return None
+
+
+def _save_active_draft_id(project_id: str, board_id: str, topic_key: str | None = None) -> None:
+    if not project_id or not board_id:
+        return
+    path = _active_draft_file()
+    try:
+        existing = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    except (OSError, ValueError):
+        existing = {}
+    if not isinstance(existing, dict):
+        existing = {}
+    projects_map = existing.get("projects") if isinstance(existing.get("projects"), dict) else {}
+    projects_map[project_id] = {
+        "boardId": board_id.strip().upper(),
+        **({"topicKey": topic_key} if topic_key else {}),
+    }
+    existing["projects"] = projects_map
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(existing, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
 def cmd_design_board(args: argparse.Namespace) -> None:
     bound = os.environ.get("CDS_PROJECT_ID", "").strip()
     project = (getattr(args, "project", None) or bound).strip()
@@ -6093,6 +6138,15 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         die("请使用当前绑定的 CDS 项目或通过 --project 指定项目编号")
     base = "/api/projects/" + urllib.parse.quote(project, safe="") + "/design/boards"
     identity_headers = _human_session_headers(args.as_user) if getattr(args, "as_user", None) else {}
+
+    def resolve_board_id(raw_id: str) -> str:
+        cleaned = (raw_id or "").strip()
+        if cleaned.lower() == "active":
+            remembered = _read_active_draft_id(project)
+            if not remembered:
+                die("当前工作区尚未记录活动草稿，请先运行 design draft create 或传入明确 BRD-XXXX 编号")
+            return urllib.parse.quote(remembered, safe="")
+        return urllib.parse.quote(cleaned.upper(), safe="")
 
     def board_request(method: str, suffix: str = "", body: Any = None) -> dict:
         status, result, _ = _request(
@@ -6241,17 +6295,116 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         if _HUMAN:
             rows = res.get("boards") or []
             if not rows:
-                print(f"项目 {project} 当前没有自由画板。")
+                print(f"项目 {project} 当前没有设计草稿。")
             for item in rows:
-                print(f"{item.get('id')}\t{len(item.get('frames') or [])} 张画面\t{item.get('updatedAt', '')[:19]}\t{item.get('title')}")
+                sc = item.get("sheetCount") or 1
+                tf = item.get("totalFrameCount") or len(item.get("frames") or [])
+                print(f"{item.get('id')}\t{sc} 张纸 · {tf} 屏\t{item.get('updatedAt', '')[:19]}\t{item.get('title')}")
             return
         ok(res)
 
     if sub_action == "show":
-        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
-        ver_q = f"?version={int(args.version)}" if getattr(args, "version", None) else ""
-        res = board_request("GET", f"/{board_id}{ver_q}")
+        board_id = resolve_board_id(args.id)
+        q_params: dict[str, str] = {}
+        if getattr(args, "version", None):
+            q_params["version"] = str(int(args.version))
+        if getattr(args, "sheet", None):
+            q_params["sheet"] = args.sheet.strip()
+        qs = ("?" + urllib.parse.urlencode(q_params)) if q_params else ""
+        res = board_request("GET", f"/{board_id}{qs}")
         ok(res)
+
+    if sub_action in ("sheets", "sheet-list"):
+        board_id = resolve_board_id(args.id)
+        res = board_request("GET", f"/{board_id}/sheets")
+        if _HUMAN:
+            active_sid = res.get("activeSheetId")
+            for s in res.get("sheets") or []:
+                mark = "*" if s.get("id") == active_sid else " "
+                print(f"{mark} {s.get('order')}. {s.get('id')}\t{s.get('frameCount')} 屏\t{s.get('title')}")
+            return
+        ok(res)
+
+    if sub_action == "sheet-create":
+        board_id = resolve_board_id(args.id)
+        req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
+        payload: dict[str, Any] = {
+            "requestId": req_id,
+            "activate": not getattr(args, "no_activate", False),
+            **({"title": args.title.strip()} if getattr(args, "title", None) else {}),
+            **({"fromSheetId": args.from_sheet.strip()} if getattr(args, "from_sheet", None) else {}),
+            **({"defaultLayout": args.layout} if getattr(args, "layout", None) else {}),
+            **({"expectedRevision": args.expected_revision} if getattr(args, "expected_revision", None) is not None else {}),
+        }
+        if getattr(args, "html", None):
+            frames = []
+            for idx, item_path in enumerate(args.html):
+                fname, content = read_text_file(item_path)
+                stem = re.sub(r"\.(?:dc\.)?html?$", "", fname, flags=re.I)
+                code = re.sub(r"[^A-Za-z0-9_-]", "-", stem)[:32] if re.match(r"^\d", stem) else f"{idx + 1:02d}-{re.sub(r'[^A-Za-z0-9_-]', '-', stem)[:24]}".rstrip("-")
+                fw, fh = _infer_board_frame_dimensions(fname, content, args.width, args.height)
+                frames.append({
+                    "code": code,
+                    "order": idx + 1,
+                    "title": stem or code,
+                    "file": fname,
+                    "width": fw,
+                    "height": fh,
+                    "html": content,
+                })
+            payload["frames"] = frames
+        ok(board_request("POST", f"/{board_id}/sheets", payload))
+
+    if sub_action == "sheet-update":
+        board_id = resolve_board_id(args.id)
+        sheet_sel = urllib.parse.quote(args.sheet.strip(), safe="")
+        req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
+        payload = {
+            "requestId": req_id,
+            **({"title": args.title.strip()} if getattr(args, "title", None) else {}),
+            **({"order": args.order} if getattr(args, "order", None) is not None else {}),
+            **({"activate": True} if getattr(args, "activate", False) else {}),
+            **({"defaultLayout": args.layout} if getattr(args, "layout", None) else {}),
+            **({"arrangeLayout": True} if getattr(args, "arrange", False) else {}),
+            **({"expectedRevision": args.expected_revision} if getattr(args, "expected_revision", None) is not None else {}),
+        }
+        ok(board_request("PUT", f"/{board_id}/sheets/{sheet_sel}", payload))
+
+    if sub_action == "sheet-delete":
+        board_id = resolve_board_id(args.id)
+        sheet_sel = urllib.parse.quote(args.sheet.strip(), safe="")
+        req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
+        payload = {
+            "requestId": req_id,
+            **({"expectedRevision": args.expected_revision} if getattr(args, "expected_revision", None) is not None else {}),
+        }
+        ok(board_request("DELETE", f"/{board_id}/sheets/{sheet_sel}", payload))
+
+    if sub_action == "update":
+        board_id = resolve_board_id(args.id)
+        req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
+        payload = {
+            "requestId": req_id,
+            **({"title": args.title.strip()} if getattr(args, "title", None) else {}),
+            **({"topicKey": args.topic.strip()} if getattr(args, "topic", None) else {}),
+            **({"group": None} if getattr(args, "clear_group", False) else ({"group": args.group.strip()} if getattr(args, "group", None) else {})),
+            **({"tags": [t.strip() for t in args.tags.split(",") if t.strip()]} if getattr(args, "tags", None) is not None else {}),
+            **({"activeSheetId": args.active_sheet.strip()} if getattr(args, "active_sheet", None) else {}),
+            **({"defaultLayout": args.layout} if getattr(args, "layout", None) else {}),
+            **({"expectedRevision": args.expected_revision} if getattr(args, "expected_revision", None) is not None else {}),
+        }
+        ok(board_request("PUT", f"/{board_id}", payload))
+
+    if sub_action == "merge":
+        board_id = resolve_board_id(args.id)
+        req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
+        payload = {
+            "requestId": req_id,
+            "sourceBoardId": args.source.strip().upper(),
+            "deleteSource": bool(getattr(args, "delete_source", False)),
+            "activate": not getattr(args, "no_activate", False),
+        }
+        ok(board_request("POST", f"/{board_id}/merge", payload))
 
     if sub_action == "versions":
         board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
@@ -6313,6 +6466,14 @@ def cmd_design_board(args: argparse.Namespace) -> None:
             payload["teamId"] = args.team_id.strip()
         if getattr(args, "team_label", None):
             payload["teamLabel"] = args.team_label.strip()
+        if getattr(args, "topic", None):
+            payload["topicKey"] = args.topic.strip()
+        if getattr(args, "sheet_title", None):
+            payload["sheetTitle"] = args.sheet_title.strip()
+        if getattr(args, "reuse", False):
+            payload["reuseExisting"] = True
+        if getattr(args, "force_new", False):
+            payload["forceNew"] = True
         if getattr(args, "empty", False):
             payload["empty"] = True
         if getattr(args, "tag_version", None):
@@ -6346,10 +6507,14 @@ def cmd_design_board(args: argparse.Namespace) -> None:
                 })
             payload["frames"] = frames
             payload["arrangeLayout"] = True
-        ok(board_request("POST", "", payload))
+        created_res = board_request("POST", "", payload)
+        created_board = created_res.get("board") if isinstance(created_res.get("board"), dict) else {}
+        if created_board.get("id"):
+            _save_active_draft_id(project, str(created_board["id"]), getattr(args, "topic", None))
+        ok(created_res)
 
     if sub_action == "put-frame":
-        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        board_id = resolve_board_id(args.id)
         req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
         if args.file.lower().endswith(".zip"):
             raw_zip = Path(args.file).read_bytes()
@@ -6384,6 +6549,8 @@ def cmd_design_board(args: argparse.Namespace) -> None:
                     **({"connectFrom": args.connect_from.strip()} if getattr(args, "connect_from", None) else {}),
                     **({"note": note_obj} if note_obj else {}),
                 }
+        if getattr(args, "sheet", None):
+            payload["sheetId"] = args.sheet.strip()
         if args.expected_revision is not None:
             if args.expected_revision < 1:
                 die("--expected-revision 必须是正整数")
@@ -6399,10 +6566,10 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         ok(board_request("POST", f"/{board_id}/frames", payload))
 
     if sub_action == "replace-frames":
-        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        board_id = resolve_board_id(args.id)
         req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
         if not getattr(args, "html", None):
-            die("请通过一个或多个 --html <文件路径> 指定新版本的完整画框列表")
+            die("请通过一个或多个 --html <文件路径> 指定完整画框列表")
         frames = []
         for idx, item_path in enumerate(args.html):
             fname, content = read_text_file(item_path)
@@ -6421,32 +6588,80 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         payload = {
             "requestId": req_id,
             "frames": frames,
+            **({"sheetId": args.sheet.strip()} if getattr(args, "sheet", None) else {}),
+            **({"asNewSheet": True} if getattr(args, "as_new_sheet", False) else {}),
+            **({"sheetTitle": args.sheet_title.strip()} if getattr(args, "sheet_title", None) else {}),
             **({"defaultLayout": args.layout} if getattr(args, "layout", None) else {}),
             **({"expectedRevision": args.expected_revision} if getattr(args, "expected_revision", None) is not None else {}),
-            **({"tagVersion": args.tag_version} if getattr(args, "tag_version", None) else {"tagVersion": True}),
+            **({"tagVersion": args.tag_version} if getattr(args, "tag_version", None) else {}),
             **({"versionNote": args.version_note} if getattr(args, "version_note", None) else {}),
         }
         ok(board_request("PUT", f"/{board_id}/frames", payload))
 
     if sub_action == "delete-frame":
-        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        board_id = resolve_board_id(args.id)
         frame_sel = urllib.parse.quote(args.frame.strip(), safe="")
         req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
         payload = {
             "requestId": req_id,
             "arrangeLayout": not getattr(args, "keep_positions", False),
+            **({"sheetId": args.sheet.strip()} if getattr(args, "sheet", None) else {}),
             **({"expectedRevision": args.expected_revision} if getattr(args, "expected_revision", None) is not None else {}),
             **({"tagVersion": args.tag_version} if getattr(args, "tag_version", None) else {}),
         }
         ok(board_request("DELETE", f"/{board_id}/frames/{frame_sel}", payload))
 
+    if sub_action == "put-note":
+        board_id = resolve_board_id(args.id)
+        req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
+        payload = {
+            "requestId": req_id,
+            **({"sheetId": args.sheet.strip()} if getattr(args, "sheet", None) else {}),
+            **({"expectedRevision": args.expected_revision} if getattr(args, "expected_revision", None) is not None else {}),
+        }
+        if any(getattr(args, k, None) for k in ("title", "definition", "approach", "tradeoff", "text", "note_id", "frame")):
+            payload["note"] = {
+                **({"id": args.note_id.strip()} if getattr(args, "note_id", None) else {}),
+                "title": (args.title.strip() if getattr(args, "title", None) else "方案说明便签"),
+                **({"definition": args.definition.strip()} if getattr(args, "definition", None) else {}),
+                **({"approach": args.approach.strip()} if getattr(args, "approach", None) else {}),
+                **({"tradeoff": args.tradeoff.strip()} if getattr(args, "tradeoff", None) else {}),
+                **({"text": args.text.strip()} if getattr(args, "text", None) else {}),
+                **({"linkedFrameId": args.frame.strip()} if getattr(args, "frame", None) else {}),
+                **({"color": args.color} if getattr(args, "color", None) else {}),
+            }
+        if getattr(args, "from_frame", None) and getattr(args, "to_frame", None):
+            payload["edge"] = {
+                "fromFrameCode": args.from_frame.strip(),
+                "toFrameCode": args.to_frame.strip(),
+                **({"label": args.edge_label.strip()} if getattr(args, "edge_label", None) else {}),
+            }
+        ok(board_request("POST", f"/{board_id}/notes", payload))
+
+    if sub_action == "delete-note":
+        board_id = resolve_board_id(args.id)
+        req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
+        payload = {
+            "requestId": req_id,
+            **({"sheetId": args.sheet.strip()} if getattr(args, "sheet", None) else {}),
+            **({"expectedRevision": args.expected_revision} if getattr(args, "expected_revision", None) is not None else {}),
+        }
+        if getattr(args, "edge", None):
+            edge_sel = urllib.parse.quote(args.edge.strip(), safe="")
+            ok(board_request("DELETE", f"/{board_id}/edges/{edge_sel}", payload))
+        if not getattr(args, "note", None):
+            die("请通过 --note <便签 ID 或画框代号> 或 --edge <连线 ID> 指定要删除的对象")
+        note_sel = urllib.parse.quote(args.note.strip(), safe="")
+        ok(board_request("DELETE", f"/{board_id}/notes/{note_sel}", payload))
+
     if sub_action == "decide":
-        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        board_id = resolve_board_id(args.id)
         frame_sel = urllib.parse.quote(args.frame.strip(), safe="")
         req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
         payload = {
             "requestId": req_id,
             "action": args.action,
+            **({"sheetId": args.sheet.strip()} if getattr(args, "sheet", None) else {}),
             **({"comment": args.comment.strip()} if getattr(args, "comment", None) else {}),
             **({"designKey": args.design_key.strip()} if getattr(args, "design_key", None) else {}),
             **({"title": args.title.strip()} if getattr(args, "title", None) else {}),
@@ -6497,7 +6712,7 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         return
 
     if sub_action in ("pull", "export"):
-        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        board_id = resolve_board_id(args.id)
         fmt = getattr(args, "format", "dc-html") if sub_action == "export" else "dc-html"
         query = {"format": fmt}
         handoff = getattr(args, "handoff", None)
@@ -6507,6 +6722,8 @@ def cmd_design_board(args: argparse.Namespace) -> None:
             query = {"handoff": str(handoff)}
         if getattr(args, "frame", None):
             query["frame"] = args.frame.strip()
+        if getattr(args, "sheet", None):
+            query["sheet"] = args.sheet.strip()
         if getattr(args, "bg", None):
             query["bg"] = args.bg.strip()
         res = board_request("GET", f"/{board_id}/export?" + urllib.parse.urlencode(query))
@@ -6592,22 +6809,75 @@ def _register_design_parser(sub: Any) -> None:
     preview.add_argument("--theme", choices=("light", "dark"), default="light")
     preview.add_argument("--port", type=int, default=0, help="环回端口，默认自动选择")
 
-    board = design.add_parser("board", help="自由画板（多 HTML 2D 画布、框架模板、合规校验、.dc.html / .zip / PNG / PDF / JSON Canvas 1.0 / MCP）")
+    board = design.add_parser("draft", aliases=["board"], help="设计草稿（一份草稿含多张纸张、多 HTML 2D 画布、框架模板、合规校验、.dc.html / .zip / PNG / PDF / JSON Canvas 1.0 / MCP）")
     board_sub = board.add_subparsers(dest="board_action", required=True)
-    for b_action in ("list", "show", "create", "put-frame", "replace-frames", "delete-frame", "versions", "tag-version", "rollback", "decide", "share", "visibility", "pull", "export", "delete", "frameworks", "template", "validate", "mcp-stdio"):
+    for b_action in ("list", "show", "create", "update", "merge", "sheets", "sheet-list", "sheet-create", "sheet-update", "sheet-delete", "put-frame", "replace-frames", "delete-frame", "put-note", "delete-note", "versions", "tag-version", "rollback", "decide", "share", "visibility", "pull", "export", "delete", "frameworks", "template", "validate", "mcp-stdio"):
         b_parser = board_sub.add_parser(b_action)
         b_parser.set_defaults(func=cmd_design_board)
         b_parser.add_argument("--project", help="默认使用当前仓库绑定的项目")
         b_parser.add_argument("--host", help="使用 --workspace-credential 时核对已绑定的 CDS 主机")
         b_parser.add_argument("--as-user", help="由 CDS 成员在交互终端登录后执行")
         if b_action not in ("list", "create", "frameworks", "template", "validate", "mcp-stdio"):
-            b_parser.add_argument("id", help="画板编号（如 BRD-9F2A）")
+            b_parser.add_argument("id", help="草稿编号（如 BRD-9F2A，或传 active 自动引用当前工作区最近创建的草稿）")
         if b_action == "show":
-            b_parser.add_argument("--version", type=int, help="可选：读取已标记的指定版本号快照（如 1 表示 V1）")
+            b_parser.add_argument("--sheet", help="可选：指定读取的纸张 ID、序号或标题")
+            b_parser.add_argument("--version", type=int, help="可选：读取历史兼容版本号快照")
         if b_action == "list":
             b_parser.add_argument("--summary", action="store_true", help="仅读取摘要元数据，省去画框内联 HTML")
-        if b_action in ("create", "put-frame", "replace-frames", "delete-frame", "tag-version", "rollback", "decide", "share", "visibility", "delete"):
+        if b_action in ("create", "update", "merge", "sheet-create", "sheet-update", "sheet-delete", "put-frame", "replace-frames", "delete-frame", "put-note", "delete-note", "tag-version", "rollback", "decide", "share", "visibility", "delete"):
             b_parser.add_argument("--request-id")
+        if b_action == "update":
+            b_parser.add_argument("--title", help="新草稿标题")
+            b_parser.add_argument("--topic", help="设置功能主题归并标识 topicKey")
+            b_parser.add_argument("--group", help="移入已有文件夹名")
+            b_parser.add_argument("--clear-group", action="store_true", help="移出文件夹回根目录")
+            b_parser.add_argument("--tags", help="逗号分隔的草稿标签列表")
+            b_parser.add_argument("--active-sheet", help="切换当前激活纸张 ID")
+            b_parser.add_argument("--layout", choices=("row", "grid", "freeform"))
+            b_parser.add_argument("--expected-revision", type=int)
+        if b_action == "merge":
+            b_parser.add_argument("--from", dest="source", required=True, help="要并入本草稿的来源草稿编号（如 BRD-1EAC59）")
+            b_parser.add_argument("--delete-source", action="store_true", help="并入成功后自动删除来源重复草稿")
+            b_parser.add_argument("--no-activate", action="store_true", help="并入后保持当前激活纸张不变")
+        if b_action == "sheet-create":
+            b_parser.add_argument("--title", help="新纸张名称（如 '第 2 张 · 改版方案'）")
+            b_parser.add_argument("--from-sheet", help="可选：从已有纸张复制副本")
+            b_parser.add_argument("--html", action="append", help="可选：直接推入新纸张的 .html 文件（可重复指定）")
+            b_parser.add_argument("--layout", choices=("row", "grid", "freeform"), help="排布预设")
+            b_parser.add_argument("--width", type=int)
+            b_parser.add_argument("--height", type=int)
+            b_parser.add_argument("--no-activate", action="store_true", help="创建后不自动切换到新纸张")
+            b_parser.add_argument("--expected-revision", type=int)
+        if b_action == "sheet-update":
+            b_parser.add_argument("--sheet", required=True, help="目标纸张 ID、序号或名称")
+            b_parser.add_argument("--title", help="新纸张名称")
+            b_parser.add_argument("--order", type=int, help="调整纸张顺序（1, 2, 3...）")
+            b_parser.add_argument("--activate", action="store_true", help="将该纸张切换为当前激活纸张")
+            b_parser.add_argument("--layout", choices=("row", "grid", "freeform"))
+            b_parser.add_argument("--arrange", action="store_true", help="按排布预设重新对齐该纸张画面")
+            b_parser.add_argument("--expected-revision", type=int)
+        if b_action == "sheet-delete":
+            b_parser.add_argument("--sheet", required=True, help="要删除的纸张 ID、序号或名称")
+            b_parser.add_argument("--expected-revision", type=int)
+        if b_action == "put-note":
+            b_parser.add_argument("--sheet", help="目标纸张 ID（默认当前激活纸张）")
+            b_parser.add_argument("--note-id", help="可选：便签 ID（更新已有便签时指定）")
+            b_parser.add_argument("--title", help="便签标题")
+            b_parser.add_argument("--definition", help="方案定义")
+            b_parser.add_argument("--approach", help="实现做法")
+            b_parser.add_argument("--tradeoff", help="已知代价与取舍")
+            b_parser.add_argument("--text", help="自由文本")
+            b_parser.add_argument("--frame", help="绑定的画框代号或 ID")
+            b_parser.add_argument("--color", choices=("neutral", "violet", "amber", "emerald"))
+            b_parser.add_argument("--from-frame", help="可选流程连线起点画框代号")
+            b_parser.add_argument("--to-frame", help="可选流程连线终点画框代号")
+            b_parser.add_argument("--edge-label", help="流程连线文字标签")
+            b_parser.add_argument("--expected-revision", type=int)
+        if b_action == "delete-note":
+            b_parser.add_argument("--sheet", help="目标纸张 ID（默认当前激活纸张）")
+            b_parser.add_argument("--note", help="要删除的便签 ID 或关联画框代号")
+            b_parser.add_argument("--edge", help="要删除的连线 ID")
+            b_parser.add_argument("--expected-revision", type=int)
         if b_action == "template":
             b_parser.add_argument("--framework", default="FW-CDS-UI", help="框架编号（FW-CDS-UI / FW-MAP-ADMIN / FW-LLMGW / FW-FIELD-MOBILE）")
             b_parser.add_argument("--title", help="功能标题")
@@ -6623,22 +6893,26 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--tier", choices=("strict", "standard", "loose"), help="可选覆盖约束档位")
             b_parser.add_argument("--strict", action="store_true", help="开启零告警严格阻断模式")
         if b_action == "create":
-            b_parser.add_argument("--id", help="可选指定画板编号（如 BRD-9F2A）")
-            b_parser.add_argument("--title", required=True, help="自由画板标题")
+            b_parser.add_argument("--id", help="可选指定草稿编号（如 BRD-9F2A）")
+            b_parser.add_argument("--title", required=True, help="设计草稿标题")
+            b_parser.add_argument("--topic", help="推荐必填：对话或功能主题代号（相同 topic 自动复用同一份草稿并新增纸张，杜绝重复草稿）")
+            b_parser.add_argument("--sheet-title", help="首张纸张（或复用草稿时新增纸张）的名称")
+            b_parser.add_argument("--reuse", action="store_true", help="若同作者近期已有同名草稿则自动复用并新增纸张")
+            b_parser.add_argument("--force-new", action="store_true", help="显式强制新建独立草稿")
             b_parser.add_argument("--system", help="归属系统编号")
             b_parser.add_argument("--module", help="归属模块编号")
             b_parser.add_argument("--group", help="归属文件夹名（仅限填入项目已有文件夹；禁止智能体擅自制造新文件夹）")
-            b_parser.add_argument("--visibility", choices=("personal", "team"), help="可见性：默认 personal（仅本人可见不打扰团队），team 为团队共享")
+            b_parser.add_argument("--visibility", choices=("personal", "team"), help="兼容保留字段（草稿默认随项目权限共享）")
             b_parser.add_argument("--owner-id", help="可选归属成员编号")
             b_parser.add_argument("--owner-label", help="可选归属成员展示名")
             b_parser.add_argument("--team-id", help="可选团队空间编号")
             b_parser.add_argument("--team-label", help="可选团队空间展示名")
-            b_parser.add_argument("--empty", action="store_true", help="创建 0 占位画框的纯净空画板，随后用 put-frame 推入")
+            b_parser.add_argument("--empty", action="store_true", help="创建 0 占位画框的纯净空草稿，随后用 put-frame 推入")
             b_parser.add_argument("--layout", choices=("row", "grid", "freeform"), default="grid", help="默认 grid 双排矩阵适配屏幕")
-            b_parser.add_argument("--tag-version", nargs="?", const="true", help="可选：创建完成时同步标记初始版本（可传自定义版本名称）")
-            b_parser.add_argument("--version-note", help="可选：初始版本备注说明")
-            b_parser.add_argument("--dc-html", help="从便携多画框 .dc.html 创建整张画板")
-            b_parser.add_argument("--zip", dest="zip_file", help="从标准多文件画板 .zip 包创建整张画板")
+            b_parser.add_argument("--tag-version", nargs="?", const="true", help="历史兼容参数")
+            b_parser.add_argument("--version-note", help="历史兼容参数")
+            b_parser.add_argument("--dc-html", help="从便携多画框 .dc.html 创建整份草稿")
+            b_parser.add_argument("--zip", dest="zip_file", help="从标准多文件草稿 .zip 包创建整份草稿")
             b_parser.add_argument("--html", action="append", help="挂载一个或多个独立 .html 文件（可重复指定）")
             b_parser.add_argument("--width", type=int, help="初始画框宽度")
             b_parser.add_argument("--height", type=int, help="初始画框高度")
@@ -6649,13 +6923,14 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--team-id", help="可选团队空间编号")
             b_parser.add_argument("--team-label", help="可选团队空间展示名")
         if b_action == "put-frame":
-            b_parser.add_argument("--file", required=True, help="要推入画板的 .html / .dc.html / .zip 文件路径")
-            b_parser.add_argument("--code", help="屏幕稳定代号（如 01-overview、02-detail 或 plan-a），同屏迭代请复用同一 code 原地覆盖")
+            b_parser.add_argument("--sheet", help="可选：目标纸张 ID（默认写入当前激活纸张）")
+            b_parser.add_argument("--file", required=True, help="要推入草稿的 .html / .dc.html / .zip 文件路径")
+            b_parser.add_argument("--code", help="屏幕稳定代号（如 01-overview、02-detail 或 plan-a），同屏小改请复用同一 code 原地覆盖")
             b_parser.add_argument("--order", type=int, help="显式规定阅读与适屏排布顺序（正整数 1, 2, 3...）")
-            b_parser.add_argument("--expected-revision", type=int, help="编辑前 design board show 读到的 board.revision，冲突时先合并最新改动")
-            b_parser.add_argument("--base-version", type=int, help="基于已标记的画板版本号（如 1 表示 V1）核对并提交修改")
-            b_parser.add_argument("--tag-version", nargs="?", const="true", help="本次提交后同步将画板标记为新版本（可附版本标题）")
-            b_parser.add_argument("--version-note", help="新标记版本的改动说明")
+            b_parser.add_argument("--expected-revision", type=int, help="编辑前 design draft show 读到的 board.revision，冲突时先合并最新改动")
+            b_parser.add_argument("--base-version", type=int, help="历史兼容参数")
+            b_parser.add_argument("--tag-version", nargs="?", const="true", help="历史兼容参数")
+            b_parser.add_argument("--version-note", help="历史兼容参数")
             b_parser.add_argument("--title", help="画框标题")
             b_parser.add_argument("--width", type=int)
             b_parser.add_argument("--height", type=int)
@@ -6666,18 +6941,22 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--tradeoff", help="画框上方方案便签：代价")
             b_parser.add_argument("--connect-from", help="从哪张画框代号拉出一条流程箭头连线")
         if b_action == "replace-frames":
-            b_parser.add_argument("--html", action="append", required=True, help="按顺序传入新版本的全部 .html 文件（可重复指定，自动先把上一版留档并整版替换当前画布）")
+            b_parser.add_argument("--sheet", help="可选：目标纸张 ID（默认当前激活纸张）")
+            b_parser.add_argument("--as-new-sheet", action="store_true", help="保留原纸张不变，直接新增一张新纸张承载这组画面")
+            b_parser.add_argument("--sheet-title", help="纸张名称")
+            b_parser.add_argument("--html", action="append", required=True, help="按顺序传入全部 .html 文件（可重复指定）")
             b_parser.add_argument("--layout", choices=("row", "grid", "freeform"), help="可选：排布预设（grid 双排矩阵 / row 一行并排 / freeform 适屏顺序铺满）")
             b_parser.add_argument("--width", type=int, help="画框宽度（桌面默认 1280，移动 9:16 推荐 390）")
             b_parser.add_argument("--height", type=int, help="画框高度（桌面默认 800，移动 9:16 推荐 844）")
             b_parser.add_argument("--expected-revision", type=int, help="可选乐观锁修订号")
-            b_parser.add_argument("--tag-version", nargs="?", const="true", help="新版本标题（默认自动打版，推荐传如 'V2 围绕速度标准重新设计'）")
-            b_parser.add_argument("--version-note", help="版本说明")
+            b_parser.add_argument("--tag-version", nargs="?", const="true", help="历史兼容参数")
+            b_parser.add_argument("--version-note", help="历史兼容参数")
         if b_action == "delete-frame":
+            b_parser.add_argument("--sheet", help="可选：目标纸张 ID")
             b_parser.add_argument("--frame", required=True, help="要移除的画框代号或 ID")
             b_parser.add_argument("--keep-positions", action="store_true", help="移除后保持其余画框原坐标不重排")
             b_parser.add_argument("--expected-revision", type=int, help="可选乐观锁修订号")
-            b_parser.add_argument("--tag-version", nargs="?", const="true", help="可选：移除后同步标记新版本")
+            b_parser.add_argument("--tag-version", nargs="?", const="true", help="历史兼容参数")
         if b_action == "tag-version":
             b_parser.add_argument("--label", help="版本标签（如 'V1 初稿'，省略则自动生成 V1/V2）")
             b_parser.add_argument("--note", help="版本备注说明")
@@ -6687,6 +6966,7 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--tag-version", nargs="?", const="true", help="可选：回滚后同步打一个新版本标签")
             b_parser.add_argument("--note", help="可选：回滚说明")
         if b_action == "decide":
+            b_parser.add_argument("--sheet", help="可选：目标纸张 ID")
             b_parser.add_argument("--frame", required=True, help="目标画框代号或 ID（如 1b）")
             b_parser.add_argument("--action", choices=("vote", "comment", "select-winner", "promote-requirement"), default="vote")
             b_parser.add_argument("--comment", help="评审一句话简评")
@@ -6699,6 +6979,7 @@ def _register_design_parser(sub: Any) -> None:
         if b_action == "pull":
             b_parser.add_argument("--handoff", type=int, help="按正式需求中的快照序号拉取当时的源码、便签和完整微调 JSON")
         if b_action in ("pull", "export"):
+            b_parser.add_argument("--sheet", help="可选：指定导出哪张纸张")
             b_parser.add_argument("--frame", help="可选指定拉取单张画框的代号或 ID（如 1b）")
             b_parser.add_argument("--out", help="输出文件路径或目录")
         if b_action == "export":

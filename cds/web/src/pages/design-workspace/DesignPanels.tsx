@@ -43,7 +43,7 @@ function panels<T extends object>(load: () => Promise<T>, label: string) {
 }
 
 const frameworks = panels(() => import('./DesignFramework'), '读取框架');
-const boards = panels(() => import('./DesignBoardCanvas'), '读取画板');
+const boards = panels(() => import('./DesignBoardCanvas'), '读取草稿');
 const drafts = panels(() => import('./DesignDraftPanels'), '读取稿件');
 
 export function useDesignPanelStatus(params: URLSearchParams, libraryFilter = false) {
@@ -51,7 +51,7 @@ export function useDesignPanelStatus(params: URLSearchParams, libraryFilter = fa
   const framework = draft
     ? ['spec', 'notes', 'rationale'].includes(params.get('tab') ?? '') || params.get('full') === 'notes'
     : (!libraryFilter && !!params.get('framework')) || params.get('view') === 'frameworks' || params.get('mode') === 'canvas';
-  const board = !!params.get('board') || params.get('panel') === 'new-board';
+  const board = !!(params.get('board') || params.get('draft')) || params.get('panel') === 'new-board';
   const frameworkModule = frameworks.useModule(framework);
   const boardModule = boards.useModule(board);
   const draftModule = drafts.useModule(draft);

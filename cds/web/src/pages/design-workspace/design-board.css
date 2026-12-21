@@ -100,7 +100,7 @@
   }
   .dw-library-bar:has(.dw-library-scope > .dw-segments) select {
     width: auto;
-    max-width: 98px;
+    max-width: 148px;
   }
   .dw-library-bar:has(.dw-library-scope > .dw-segments) .dw-search input {
     width: clamp(160px, 15.5vw, 236px);
@@ -112,17 +112,24 @@
   padding: 0;
 }
 
-.dw-design-card .dw-card-new.db-board-tag {
-  top: auto;
-  left: auto;
-  right: 8px;
-  bottom: 8px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--dw-ink);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 0 0 1px var(--dw-line);
-  font-weight: 600;
+.db-sheet-select-wrap {
+  max-width: min(15.5rem, 26vw);
+  border-color: var(--db-line);
+  background: var(--db-card-alt);
+}
+
+.db-sheet-select-wrap:hover {
+  border-color: var(--db-line-strong);
+  background: var(--db-card-bg);
+}
+
+.db-figma-meta-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--dw-muted);
 }
 
 .db-board-svg-thumb {
@@ -630,10 +637,19 @@ main.cds-main {
 }
 
 @media (min-width: 768px) {
-  html:has(.dw-board-workspace) {
+  html:has(.db-board-root, .db-studio-shell, .db-embed-shell, .db-present-theater, .dw-board-workspace),
+  html:has(.db-board-root, .db-studio-shell, .db-embed-shell, .db-present-theater, .dw-board-workspace) body {
     overscroll-behavior: none;
     overscroll-behavior-x: none;
   }
+}
+
+.db-board-root,
+.db-studio-shell,
+.db-embed-shell,
+.db-present-theater {
+  overscroll-behavior: none;
+  overscroll-behavior-x: none;
 }
 
 .db-canvas-stage {
@@ -670,7 +686,8 @@ main.cds-main {
 }
 
 .db-canvas-stage[data-panning='true'] .db-frame-iframe,
-.db-canvas-stage[data-dragging='true'] .db-frame-iframe {
+.db-canvas-stage[data-dragging='true'] .db-frame-iframe,
+.db-canvas-stage[data-moving='true'] .db-frame-iframe {
   pointer-events: none !important;
 }
 
@@ -2397,17 +2414,17 @@ main.cds-main {
   z-index: 2;
   display: inline-flex;
   align-items: center;
-  gap: 0.2rem;
+  gap: 0.22rem;
   min-width: 0;
   max-width: 100%;
-  padding: 0 0.375rem;
-  height: 1.1875rem;
+  padding: 0 0.2rem;
+  height: 1.25rem;
   border-radius: 0.25rem;
-  background: var(--dw-sunken);
-  border: 1px solid var(--dw-line);
+  background: transparent;
+  border: 0;
   color: var(--dw-muted);
-  font-size: 0.6875rem;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 450;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2415,13 +2432,12 @@ main.cds-main {
 
 button.db-folder-chip {
   cursor: pointer;
-  transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
+  transition: color 120ms ease, background 120ms ease;
 }
 
 button.db-folder-chip:hover {
   color: var(--dw-ink);
-  border-color: var(--db-line-strong);
-  background: var(--db-card-bg);
+  background: var(--dw-sunken);
 }
 
 .db-folder-chip > svg {
