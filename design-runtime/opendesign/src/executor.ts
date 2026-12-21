@@ -530,6 +530,7 @@ export class DesignTaskExecutor {
         appCallerCode: model.appCallerCode,
         userId: model.userId,
         runId: model.runId,
+        browserFilm: Boolean(task.browserFilm),
         allowPrivateTarget: model.baseUrl.replace(/\/$/, '') === this.options.llmgwBaseUrl.replace(/\/$/, ''),
       });
     } catch (error) {

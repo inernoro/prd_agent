@@ -279,6 +279,76 @@ describe('model egress relay', () => {
     expect(relay.proxiedBaseUrl).toBe(`http://127.0.0.1:${relay.port}/gw/v1`);
   });
 
+  it('keeps the first Responses refusal intact and stops billing retries only for that film run', async () => {
+    const event = 'event: response.failed\r\ndata: {"type":"response.failed",\r\ndata: "response":{"error":{"type":"insufficient_quota","code":"credit_balance_exhausted"}}}\r\n\r\n';
+    let calls = 0;
+    upstream = http.createServer((_req, res) => {
+      calls++;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+      res.write(event.slice(0, -16));
+      setTimeout(() => res.end(event.slice(-16)), 5);
+    });
+    await new Promise<void>(resolve => upstream!.listen(0, '127.0.0.1', resolve));
+    const options = {
+      modelBaseUrl: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/gw/v1`,
+      modelGatewayCredential: 'ticket', relayClientToken: 'placeholder', port: 0, isDeniedAddress: () => false,
+      sourceSystem: 'map', runId: 'film-1', browserFilm: true,
+    };
+    const send = () => fetch(`${relay!.proxiedBaseUrl}/responses`, {
+      method: 'POST', headers: { Authorization: 'Bearer placeholder' }, body: '{}',
+    });
+    relay = await startEgressRelay(options);
+    expect(await (await send()).text()).toBe(event);
+    for (let n = 0; n < 5; n++) {
+      const refused = await send();
+      expect(refused.status).toBe(402);
+      expect(await refused.json()).toMatchObject({ error: { code: 'credit_balance_exhausted' } });
+    }
+    expect(calls).toBe(1);
+    await relay.close();
+    relay = await startEgressRelay({ ...options, runId: 'film-2' });
+    expect(await (await send()).text()).toBe(event);
+    await relay.close();
+    relay = await startEgressRelay({ ...options, runId: 'page', browserFilm: false });
+    for (let n = 0; n < 2; n++) expect(await (await send()).text()).toBe(event);
+    expect(calls).toBe(4);
+  });
+
+  it('leaves temporary failures, oversized frames and billing text in model output retryable', async () => {
+    const code = 'insufficient_balance';
+    const events = [
+      'data: {"type":"response.output_text.delta","delta":"insufficient_balance","error":{"code":"insufficient_balance"}}',
+      'data: {"type":"response.completed","response":{"status":"completed","error":{"code":"insufficient_balance"}}}',
+      'data: {"type":"response.failed","response":{"error":{"code":"rate_limit_exceeded"}}}',
+      'data: {"type":"response.failed","response":{"error":{"code":"insufficient_balance"}}}\ndata: corrupt',
+      ':' + 'a'.repeat(70000) + '\ndata: {"type":"error","error":{"code":"insufficient_balance"}}',
+    ].join('\n\n') + '\n\n';
+    let calls = 0;
+    upstream = http.createServer((_req, res) => {
+      if (++calls === 1) {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.end(events);
+      } else {
+        res.writeHead(calls === 2 ? 429 : 403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { code: calls === 2 ? 'rate_limit_exceeded' : code, message: code } }));
+      }
+    });
+    await new Promise<void>(resolve => upstream!.listen(0, '127.0.0.1', resolve));
+    relay = await startEgressRelay({
+      modelBaseUrl: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/gw/v1`,
+      modelGatewayCredential: 'ticket', relayClientToken: 'placeholder', port: 0, isDeniedAddress: () => false,
+      sourceSystem: 'map', runId: 'film', browserFilm: true,
+    });
+    for (const status of [200, 429, 403, 402]) {
+      const response = await fetch(`${relay.proxiedBaseUrl}/responses`, {
+        method: 'POST', headers: { Authorization: 'Bearer placeholder' }, body: '{}',
+      });
+      expect(response.status).toBe(status);
+      await response.text();
+    }
+    expect(calls).toBe(3);
+  });
+
   it('closes the downstream stream as soon as the upstream drops mid-response', async () => {
     upstream = http.createServer((_req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
