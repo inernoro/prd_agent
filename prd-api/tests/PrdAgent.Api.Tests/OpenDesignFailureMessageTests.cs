@@ -11,6 +11,35 @@ namespace PrdAgent.Api.Tests;
 /// </summary>
 public sealed class OpenDesignFailureMessageTests
 {
+    [Theory]
+    [InlineData("agent_workspace_runtime_failed", "任务执行繁忙，请稍后重试。", true)]
+    [InlineData("agent_workspace_runtime_failed", "任务执行繁忙，请稍后重试。 private", false)]
+    [InlineData("agent_workspace_runtime_failed", "任务执行超时，请核对实际结果后再继续。", false)]
+    [InlineData("open_design_run_failed", "任务执行繁忙，请稍后重试。", false)]
+    public void IdentifiesWorkspaceBusyOnlyForTheFixedRunnerDiagnostic(string code, string message, bool busy)
+    {
+        var payload = System.Text.Json.JsonSerializer.Serialize(new { code, message, retryable = false });
+        var failure = OpenDesignEventTranslator.RemoteFailure(payload);
+        var reason = Assert.IsType<OpenDesignRemoteDiagnosticException>(failure.InnerException);
+        var stored = WebPageDesignArtifactLifecycleAdapter.NormalizeFailureCode(reason.ToRuntimeFailure()!.Code);
+        Assert.Equal(busy, stored == "workspace_execution_busy");
+        var evidence = PrdAgent.Api.Controllers.Api.DesignArtifactsController.RuntimeEventFailureCode(payload);
+        Assert.Equal(busy, evidence == "workspace_execution_busy");
+        Assert.Equal(busy, failure.Message.Contains("工作区繁忙"));
+        Assert.DoesNotContain("private", failure.Message);
+        Assert.Equal(message, reason.Diagnostic);
+    }
+
+    [Theory]
+    [InlineData("{}", null)]
+    [InlineData("[]", null)]
+    [InlineData("{", null)]
+    [InlineData("{\"code\":\"agent_workspace_runtime_failed\",\"message\":{}}", null)]
+    [InlineData("{\"code\":\"workspace_execution_busy\"}", null)]
+    [InlineData("{\"code\":\"cds_session_lost\"}", "cds_session_lost")]
+    public void ExportsOnlyKnownRemoteCodesAndNoDiagnostics(string json, string? expected) =>
+        Assert.Equal(expected, PrdAgent.Api.Controllers.Api.DesignArtifactsController.RuntimeEventFailureCode(json));
+
     [Fact]
     public void LostCdsSessionIdentifiesTheInterruptionWithoutLeakingDiagnosticText()
     {

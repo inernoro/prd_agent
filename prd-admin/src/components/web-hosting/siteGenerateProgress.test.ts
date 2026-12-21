@@ -346,3 +346,20 @@ it('does not invent a quantity issue on unrelated page rejections', () => {
   }), 'generate');
   expect(explanation).not.toContain('数量');
 });
+
+it('distinguishes a busy workspace at collection from a generic failed export', () => {
+  const explain = (code: string) => runtimeFailureRecoveryMessage(run({
+    status: 'Error', phaseCode: 'collecting-artifact', error: 'private',
+    runtimeFailure: { code, issueCodes: [] },
+  }), 'generate');
+  expect(explain('workspace_execution_busy')).toContain('整理文件时工作区繁忙');
+  expect(explain('workspace_execution_busy')).toContain('未交付完整网页');
+  expect(explain('workspace_execution_busy')).toContain('重试');
+  expect(explain('workspace_execution_busy')).not.toMatch(/自动|已归档|private|资源不足/);
+  expect(explain('open_design_execution_failed')).not.toContain('繁忙');
+  const earlier = runtimeFailureRecoveryMessage(run({
+    status: 'Error', failureCode: 'workspace_execution_busy', phaseCode: 'reading-sources',
+  }), 'generate');
+  expect(earlier).toContain('工作区繁忙');
+  expect(earlier).not.toContain('整理文件');
+});

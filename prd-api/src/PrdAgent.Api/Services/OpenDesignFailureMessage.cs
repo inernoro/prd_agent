@@ -187,6 +187,10 @@ internal static class OpenDesignFailureMessage
     /// 有远端原因的抛点一律走这里，不再自己 new InvalidOperationException(Describe(...))。
     /// </summary>
     internal const string ResourceCode = "design_output_not_self_contained";
+    internal const string WorkspaceBusyCode = "workspace_execution_busy";
+    internal const string WorkspaceBusyMessage = "工作区繁忙，未交付完整网页。请稍后用原资料重试。";
+    internal static bool IsWorkspaceBusy(string? code, string? message) =>
+        code == "agent_workspace_runtime_failed" && message?.Trim() == "任务执行繁忙，请稍后重试。";
     internal const string GatewayResponseCode = "design_gateway_response_failed";
     internal const string GatewayResponseMessage = "生成服务连接上游时没有收到有效响应。请稍后重试，若再次失败，请将任务链接交给管理员排查。";
     internal const string NoRouteCode = "design_model_route_unavailable";
@@ -212,6 +216,10 @@ internal static class OpenDesignFailureMessage
         bool codeFilm = false)
     {
         var diagnostic = string.IsNullOrWhiteSpace(remoteReason) ? null : remoteReason.Trim();
+        // 工作区把几种容量限制都折成了通用运行错误。只解释固定回执，不猜测槽位，也不自动重发已执行的模型请求。
+        if (!codeFilm && IsWorkspaceBusy(remoteCode, diagnostic))
+            return new InvalidOperationException(WorkspaceBusyMessage,
+                new OpenDesignRemoteDiagnosticException(WorkspaceBusyCode, diagnostic!, details));
         // 旧工作区只在 message 区分数量语境。只映射完整的固定值，不回显上游明文、数量或文件名。
         if (!codeFilm && remoteCode == "design_output_quality_rejected"
             && diagnostic == "index.html contains a measured claim with unresolved source context")

@@ -957,9 +957,25 @@ public sealed partial class DesignArtifactsController : ControllerBase
     {
         var run = await _db.FindDesignArtifactRunHistoryAsync(
             x => x.Id == runId && x.UserId == this.GetRequiredUserId(), CancellationToken.None);
-        return run == null
-            ? NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "设计任务不存在"))
-            : Ok(ApiResponse<object>.Ok(ToDetailDto(run, await LastDesignProviderCodeAsync(run, HttpContext.RequestAborted))));
+        if (run == null) return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "设计任务不存在"));
+        // 老任务只保留了通用错误码。只用本任务最后一个工作区的末次原生错误补充显示，不回写历史。
+        var ct = HttpContext.RequestAborted;
+        var busy = false;
+        if (run.Status == RunStatuses.Error && run.DeliverySessionContainers && run.DeliveryTemplateId != null
+            && run.Runtime == DesignArtifactRuntimes.OpenDesign && run.PhaseCode == DesignArtifactPhaseCodes.CollectingArtifact
+            && run.LifecycleFailureCode == WebPageDesignArtifactLifecycleAdapter.ExecutionFailureCode
+            && run.RuntimeFailure?.Code == WebPageDesignArtifactLifecycleAdapter.ExecutionFailureCode
+            && !string.IsNullOrWhiteSpace(run.DeliveryRuntimeSessionId)
+            && run.DeliveryRuntimeExecutions?.LastOrDefault() is { } execution
+            && !string.IsNullOrWhiteSpace(execution.CdsSessionId))
+        {
+            var lastError = await _db.InfraAgentEvents
+                .Find(e => e.SessionId == run.DeliveryRuntimeSessionId && e.TraceId == run.Id && e.Type == InfraAgentEventTypes.Error)
+                .SortByDescending(e => e.Seq).FirstOrDefaultAsync(ct);
+            busy = lastError?.CdsSeq > 0 && lastError.CdsSourceSessionId == execution.CdsSessionId
+                && RuntimeEventFailureCode(lastError.PayloadJson) == OpenDesignFailureMessage.WorkspaceBusyCode;
+        }
+        return Ok(ApiResponse<object>.Ok(ToDetailDto(run, await LastDesignProviderCodeAsync(run, ct), busy)));
     }
 
     private static bool LegacyCodeFilmEnabled() =>
@@ -1574,23 +1590,26 @@ public sealed partial class DesignArtifactsController : ControllerBase
             .SortByDescending(item => item.Seq)
             .Limit(20)
             .ToListAsync(CancellationToken.None);
-        foreach (var item in events)
+        return events.Select(item => RuntimeEventFailureCode(item.PayloadJson)).FirstOrDefault(code => code != null);
+    }
+
+    internal static string? RuntimeEventFailureCode(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
         {
-            try
-            {
-                using var payload = JsonDocument.Parse(item.PayloadJson);
-                if (!payload.RootElement.TryGetProperty("code", out var codeElement)
-                    || codeElement.ValueKind != JsonValueKind.String)
-                    continue;
-                var code = codeElement.GetString()?.Trim().ToLowerInvariant();
-                if (IsSafeFailureCode(code)) return code;
-            }
-            catch (JsonException)
-            {
-                // 历史坏事件只忽略，不把原文或解析错误带入审计响应。
-            }
+            using var payload = JsonDocument.Parse(json);
+            var root = payload.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("code", out var raw)
+                || raw.ValueKind != JsonValueKind.String) return null;
+            var code = raw.GetString();
+            if (root.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String
+                && OpenDesignFailureMessage.IsWorkspaceBusy(code, message.GetString()))
+                return OpenDesignFailureMessage.WorkspaceBusyCode;
+            code = code?.Trim().ToLowerInvariant();
+            return IsSafeFailureCode(code) ? code : null;
         }
-        return null;
+        catch (JsonException) { return null; }
     }
 
     private static bool IsSafeFailureCode(string? value)
@@ -1794,7 +1813,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
 
     private static object ToDto(DesignArtifactRun run) => ToDetailDto(run, null);
 
-    private static object ToDetailDto(DesignArtifactRun run, string? providerFailureCode) => new
+    private static object ToDetailDto(DesignArtifactRun run, string? providerFailureCode, bool workspaceBusy = false) => new
     {
         runId = run.Id,
         run.Status,
@@ -1884,11 +1903,11 @@ public sealed partial class DesignArtifactsController : ControllerBase
         run.DestinationApplyError,
         run.LinkedRunId,
         run.RestartedFromRunId,
-        error = DescribeQuickCreationFailure(providerFailureCode) ?? run.Error,
-        failureCode = providerFailureCode ?? run.LifecycleFailureCode,
+        error = workspaceBusy ? OpenDesignFailureMessage.WorkspaceBusyMessage : DescribeQuickCreationFailure(providerFailureCode) ?? run.Error,
+        failureCode = workspaceBusy ? OpenDesignFailureMessage.WorkspaceBusyCode : providerFailureCode ?? run.LifecycleFailureCode,
         retryInstruction = IsRestartableWebGenerationFailure(run) ? EmergenceHandoff.Visible(run.Instruction) : null,
         run.EmergenceWorkId,
-        runtimeFailure = ToRuntimeFailureDto(run.RuntimeFailure),
+        runtimeFailure = ToRuntimeFailureDto(run.RuntimeFailure, workspaceBusy),
         cancelRequested = run.CancelRequestedAt.HasValue,
         run.CancelRequestedAt,
         run.CancelledAt,
@@ -2034,11 +2053,11 @@ public sealed partial class DesignArtifactsController : ControllerBase
         record.Authoritative,
         record.RuntimeFailure);
 
-    private static object? ToRuntimeFailureDto(DesignArtifactRuntimeFailure? failure) => failure == null
+    private static object? ToRuntimeFailureDto(DesignArtifactRuntimeFailure? failure, bool workspaceBusy = false) => failure == null
         ? null
         : new
         {
-            failure.Code,
+            Code = workspaceBusy ? OpenDesignFailureMessage.WorkspaceBusyCode : failure.Code,
             failure.IssueCodes,
             failure.RepairAttempts,
             failure.RepairBudgetExhausted,

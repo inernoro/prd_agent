@@ -83,6 +83,7 @@ public sealed class WebPageDesignArtifactLifecycleAdapter : IWebPageDesignArtifa
         "open_design_run_failed",
         OpenDesignFailureMessage.NoRouteCode,
         OpenDesignFailureMessage.GatewayResponseCode,
+        OpenDesignFailureMessage.WorkspaceBusyCode,
         OpenDesignFailureMessage.ResourceCode,
         "workspace_restart_unverified",
         "workspace_restart_identity_changed",
