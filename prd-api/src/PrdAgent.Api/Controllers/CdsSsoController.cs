@@ -216,7 +216,7 @@ public sealed partial class CdsSsoController(
             return gateway ? GatewayError(origin!, "expired") : Back("expired", "/");
 
         Response.Cookies.Delete(cookie, Cookie());
-        IActionResult Result(string status) => origin is not null ? GatewayError(origin, status)
+        IActionResult Result(string status) => origin is not null ? GatewayError(origin, status, flow.ReturnUrl)
             : flow.BindingUser is null
             ? Back(status, flow.ReturnUrl)
             : LocalRedirect(QueryHelpers.AddQueryString(flow.ReturnUrl, flow.PanelBinding ? "cdsPanelBinding" : "cdsBinding", status));

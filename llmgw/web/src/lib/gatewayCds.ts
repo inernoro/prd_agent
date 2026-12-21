@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 
 export const gatewayAuthPath = '/api/v1/auth/cds/gateway';
-type Hint = 'linked' | 'unbound' | 'signed-out' | 'unavailable';
+const hints = ['linked', 'unbound', 'switch-account', 'signed-out', 'unavailable'] as const;
+type Hint = typeof hints[number];
 type Status = { origin: string; hint: Hint };
 
 function httpsRoot(value: unknown) {
@@ -25,7 +26,20 @@ export function gatewayHint(event: MessageEvent, frame: HTMLIFrameElement, origi
   if (event.origin !== origin || !frame.contentWindow || event.source !== frame.contentWindow
     || event.data?.type !== 'map.gateway.cds') return null;
   const hint = event.data.status;
-  return ['linked', 'unbound', 'signed-out', 'unavailable'].includes(hint) ? hint : null;
+  return hints.includes(hint) ? hint : null;
+}
+
+// A retry is a fresh form submission. Never navigate to an untrusted query
+// value or carry the original authorization code into the next attempt.
+export function cdsRetryPath(search: string) {
+  const params = new URLSearchParams(search);
+  const value = params.get('returnTo');
+  if (!value || value.length > 512 || !value.startsWith('/') || value.startsWith('//')
+    || /[\\#\u0000-\u001f\u007f]|%5c/i.test(value)) return '/';
+  const route = value.split('?', 1)[0];
+  if (route.includes('%') || route.split('/').some(s => s === '.' || s === '..')
+    || /^\/(auth|api|gw|login|logout|llmgw)(\/|$)/i.test(route)) return '/';
+  return value;
 }
 
 export function useGatewayCds(home: string | null) {
@@ -91,6 +105,8 @@ export function useGatewayCds(home: string | null) {
 
 export function cdsLoginError(search: string) {
   switch (new URLSearchParams(search).get('cdsSso')) {
+    case 'retry': return '上次登录未完成，请重新发起一键登录。';
+    case 'cancelled': return '已取消 CDS 登录，可重新发起一键登录。';
     case 'forbidden': return '当前账号没有模型网关权限，请联系项目管理员开通。';
     case 'choose': return '已绑定多个账号，请先在 CDS 浮窗中选定常用账号。';
     case 'unbound': return '请先在 MAP 预览的 CDS 浮窗中绑定账号，再回来登录。';

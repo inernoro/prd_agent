@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { createServer } from 'vite';
 import React, { act } from 'react';
-import { gatewayHint, gatewayPortal, cdsLoginError } from '../src/lib/gatewayCds.ts';
+import { gatewayHint, gatewayPortal, cdsLoginError, cdsRetryPath } from '../src/lib/gatewayCds.ts';
 
 const map = 'https://map.shared.test';
 const consoleUrl = 'https://gateway.shared.test';
@@ -27,6 +27,15 @@ test('only the exact published HTTPS pair can display the CDS sign-in', () => {
   assert.equal(cdsLoginError('?cdsSso=unknown'), null);
 });
 
+test('a CDS retry keeps a local page and its filters, never an auth route or another origin', () => {
+  for (const path of ['//other.test', '/\\other.test', '/login', '/auth/map', '/usage/../auth/map',
+    '/usage#code=redacted', '/%2Fother', '/usage\n', 'https://other.test']) {
+    assert.equal(cdsRetryPath('?' + new URLSearchParams({ returnTo: path })), '/');
+  }
+  const path = '/usage?range=day&filter=mine';
+  assert.equal(cdsRetryPath('?' + new URLSearchParams({ returnTo: path })), path);
+});
+
 test('gateway login posts only the local destination after a live linked response, with immediate duplicate protection', async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: consoleUrl + '/login', pretendToBeVisual: true });
   const keys = ['window', 'document', 'localStorage', 'fetch', 'IS_REACT_ACT_ENVIRONMENT', '__cdsLoginFixture'];
@@ -38,6 +47,7 @@ test('gateway login posts only the local destination after a live linked respons
     window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, IS_REACT_ACT_ENVIRONMENT: true,
     fetch: async (url, options) => { checks.push([url, options.credentials]); return Response.json(proxy); },
     __cdsLoginFixture: {
+      location: { state: { from: '/usage?range=day' }, search: '' },
       navigate: (...args) => destinations.push(args),
       loginWithMapCode: async code => { exchanges.push(code); return { success: true, data: { tenant: { role: 'admin' } } }; },
     },
@@ -49,7 +59,7 @@ test('gateway login posts only the local destination after a live linked respons
     plugins: [{ name: 'cds-login-fixture', enforce: 'pre',
       resolveId(id) { if (id === 'react-router-dom') return '\0fixture'; },
       load(id) {
-        if (id === '\0fixture') return 'export const useNavigate=()=>globalThis.__cdsLoginFixture.navigate, useLocation=()=>({state:{from:"/usage?range=day"}, search:""})';
+        if (id === '\0fixture') return 'export const useNavigate=()=>globalThis.__cdsLoginFixture.navigate, useLocation=()=>globalThis.__cdsLoginFixture.location';
         if (id.endsWith('/src/lib/mapNavigation.ts')) return 'export const resolveMapHomeHref=()=>"/", usePlatformMapHome=()=>"https://map.shared.test/"';
         if (id.endsWith('/src/lib/auth.tsx')) return 'export const useAuth=()=>globalThis.__cdsLoginFixture';
         if (id.endsWith('/src/lib/api.ts')) return 'export async function getHealth() {}';
@@ -77,6 +87,10 @@ test('gateway login posts only the local destination after a live linked respons
     });
     await report('linked', 'https://other.shared.test');
     assert.equal(document.querySelector('.gateway-cds-login'), null);
+    await report('switch-account');
+    assert.match(document.body.textContent, /切换到有此项目权限的个人账号/);
+    assert.equal(document.querySelector('.gateway-cds-login'), null);
+    await act(async () => document.querySelector('.gateway-cds-hint button').click());
     await report('unbound');
     assert.equal(document.querySelector('.gateway-cds-login'), null);
     assert.match(document.body.textContent, /绑定账号/);
@@ -103,6 +117,15 @@ test('gateway login posts only the local destination after a live linked respons
     await act(async () => root.render(React.createElement(MapSsoPage, { key: 'expired' })));
     assert.equal(document.querySelector('a').getAttribute('href'), '/login');
     assert.equal(exchanges.length, 1);
+    dom.reconfigure({ url: consoleUrl + '/auth/map?via=cds&returnTo=%2Fusage%3Frange%3Dday' });
+    await act(async () => root.render(React.createElement(MapSsoPage, { key: 'expired-with-path' })));
+    const retry = new URL(document.querySelector('a').href);
+    assert.equal(retry.pathname, '/login');
+    assert.equal(retry.hash, '');
+    globalThis.__cdsLoginFixture.location = { state: null, search: retry.search };
+    await act(async () => root.render(React.createElement(LoginPage, { key: 'retry' })));
+    await report('linked');
+    assert.deepEqual([...new window.FormData(document.querySelector('.gateway-cds-login'))], [['returnTo', '/usage?range=day']]);
   } finally {
     if (root) await act(async () => root.unmount());
     await server.close();

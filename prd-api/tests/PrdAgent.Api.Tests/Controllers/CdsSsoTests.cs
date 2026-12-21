@@ -107,9 +107,11 @@ public sealed class CdsSsoTests
         var controller = GatewayController(GatewayPreview());
         var hint = Assert.IsType<ContentResult>(controller.GatewayStatus()).Content;
         Assert.Contains("bindingCheck=live", hint);
+        Assert.Contains("s.switchAccount === true ? 'switch-account' : 'signed-out'", hint);
         Assert.Contains("frame-ancestors https://gateway.shared.test;", controller.Response.Headers.ContentSecurityPolicy.ToString());
         Assert.DoesNotContain("ticket", hint);
-        var start = Assert.IsType<RedirectResult>(await controller.StartGateway("/usage", default));
+        const string destination = "/usage?range=day&filter=mine";
+        var start = Assert.IsType<RedirectResult>(await controller.StartGateway(destination, default));
         var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri(start.Url).Query);
         Assert.Equal("https://one.shared.test/api/v1/auth/cds/callback", query["redirect_uri"].ToString());
         Assert.Equal("S256", query["code_challenge_method"].ToString());
@@ -123,7 +125,11 @@ public sealed class CdsSsoTests
         var stale = Assert.IsType<RedirectResult>(await controller.Callback(state[..^1] + "!", null, "access_denied", default));
         Assert.Equal("https://gateway.shared.test/login?cdsSso=expired", stale.Url);
         var cancel = Assert.IsType<RedirectResult>(await controller.Callback(state, null, "access_denied", default));
-        Assert.Equal("https://gateway.shared.test/login?cdsSso=cancelled", cancel.Url);
+        var retry = new Uri(cancel.Url);
+        Assert.Equal("https://gateway.shared.test/login", retry.GetLeftPart(UriPartial.Path));
+        var retryQuery = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(retry.Query);
+        Assert.Equal("cancelled", retryQuery["cdsSso"].ToString());
+        Assert.Equal(destination, retryQuery["returnTo"].ToString());
         Assert.DoesNotContain("__Host-map-cds-ready", controller.Response.Headers.SetCookie.ToString());
     }
 

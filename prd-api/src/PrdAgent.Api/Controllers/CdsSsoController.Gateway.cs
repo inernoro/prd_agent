@@ -52,7 +52,8 @@ public sealed partial class CdsSsoController
                 if (s?.ready === true && !s.unsupported && s.binding === 'linked' && s.loginPath === '/api/v1/auth/cds/start')
                   report('linked');
                 else if (s?.ready === true && s.binding === 'unbound') report('unbound');
-                else if (s?.ready === false && !s.unsupported && !s.binding) report('signed-out');
+                else if (s?.ready === false && !s.unsupported && !s.binding)
+                  report(s.switchAccount === true ? 'switch-account' : 'signed-out');
                 else report('unavailable');
               }).catch(() => report('unavailable'));
             }
@@ -82,7 +83,7 @@ public sealed partial class CdsSsoController
         catch (Exception ex) when (IsUpstreamFailure(ex, ct))
         {
             logger.LogWarning("CDS gateway sign-in unavailable ({Reason})", ex.GetBaseException().GetType().Name);
-            return GatewayError(origin, "unavailable");
+            return GatewayError(origin, "unavailable", flow.ReturnUrl);
         }
     }
 
@@ -96,8 +97,12 @@ public sealed partial class CdsSsoController
         return path;
     }
 
-    private RedirectResult GatewayError(string origin, string status) =>
-        Redirect(QueryHelpers.AddQueryString(origin + "/login", "cdsSso", status));
+    private RedirectResult GatewayError(string origin, string status, string? returnTo = null)
+    {
+        var target = QueryHelpers.AddQueryString(origin + "/login", "cdsSso", status);
+        var destination = GatewayDestination(returnTo);
+        return Redirect(destination == "/" ? target : QueryHelpers.AddQueryString(target, "returnTo", destination));
+    }
 
     private async Task<IActionResult> FinishGatewayAsync(CdsSsoFlow flow, CdsSsoAuthorization authorization,
         User user, string origin, CancellationToken ct)
@@ -106,22 +111,22 @@ public sealed partial class CdsSsoController
         var permissions = HttpContext.RequestServices.GetRequiredService<IAdminPermissionService>();
         if (scope is null || !LlmGatewayConsoleAccessPolicy.CanEnter(user,
             await permissions.GetEffectivePermissionsAsync(user.UserId, false, ct)))
-            return GatewayError(origin, "forbidden");
+            return GatewayError(origin, "forbidden", flow.ReturnUrl);
 
         var version = await localSessions.GetTokenVersionAsync(user.UserId, "admin", ct);
         var now = DateTime.UtcNow;
         var minutes = Math.Min((int)(authorization.ExpiresAt - now).TotalMinutes, AccessLimitMinutes());
-        if (version < 1 || minutes < 1) return GatewayError(origin, "expired");
+        if (version < 1 || minutes < 1) return GatewayError(origin, "expired", flow.ReturnUrl);
 
         // Keep the same revocable source session as MAP -> Gateway, without
         // issuing a MAP browser access token, refresh token or ready cookie.
         var key = CdsSsoSessions.SessionKey(flow.SessionProof);
         var delegation = new CdsSsoDelegation(authorization.Subject, user.UserId, authorization.AccessToken, authorization.ExpiresAt);
         if (!await sessions.AddAsync(key, delegation, ct) || await sessions.RedeemAsync(key, ct) is null)
-            return GatewayError(origin, "expired");
+            return GatewayError(origin, "expired", flow.ReturnUrl);
         var role = user.Role.ToString();
         var verified = await sessions.VerifyCurrentAsync(key, user.UserId, role, now.AddMinutes(minutes), ct);
-        if (verified is null) return GatewayError(origin, "denied");
+        if (verified is null) return GatewayError(origin, "denied", flow.ReturnUrl);
         var grant = new MapPreviewGrant(verified.Id, scope, verified.ExpiresAt);
         var data = HttpContext.RequestServices.GetRequiredService<LlmGatewayDataContext>();
         var (code, _) = await LlmGatewaySsoController.IssueAsync(data.Database, user, false, grant,

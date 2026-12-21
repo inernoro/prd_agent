@@ -8,6 +8,7 @@ import { getHealth } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { resolveMapHomeHref, usePlatformMapHome } from '@/lib/mapNavigation';
 import { getRuntimeBasePath } from '@/lib/runtimeBase';
+import { cdsRetryPath } from '@/lib/gatewayCds';
 
 const MAP_SSO_CODE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
@@ -34,7 +35,8 @@ export function MapSsoPage() {
   const navigate = useNavigate();
   const [code] = useState(readMapSsoCode);
   const [viaCds] = useState(() => new URLSearchParams(window.location.search).get('via') === 'cds');
-  const [returnTo] = useState(() => takeSafeMapReturnTo(window.location.search));
+  const [returnTo] = useState(() => viaCds ? cdsRetryPath(window.location.search) : takeSafeMapReturnTo(window.location.search));
+  const retryPath = returnTo === '/' ? '/login' : '/login?cdsSso=retry&returnTo=' + encodeURIComponent(returnTo);
   const [error, setError] = useState<string | null>(null);
   const exchange = useRef<ReturnType<typeof loginWithMapCode> | null>(null);
   useLayoutEffect(() => { window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`); }, []);
@@ -71,7 +73,7 @@ export function MapSsoPage() {
         <h1 id="map-sso-title">{error ? '需要重新发起安全登录' : viaCds ? '正在登录模型网关' : '正在从 MAP 安全登录'}</h1>
         <p role={error ? 'alert' : 'status'}>{error ?? '正在验证账号…'}</p>
         {error && (viaCds
-          ? <a href={getRuntimeBasePath() + '/login'}><ArrowLeft size={16} />返回网关登录</a>
+          ? <a href={getRuntimeBasePath() + retryPath}><ArrowLeft size={16} />返回网关登录</a>
           : <a href={resolveMapHomeHref()}><ArrowLeft size={16} />返回 MAP 重新打开</a>)}
       </section>
     </main>
