@@ -103,6 +103,7 @@ export type DesignBoardReceiptResult = {
   commitRevision?: number;
   commitStoreProjectId?: string;
   mergedFromBoardId?: string;
+  mergedSourceRevision?: number;
   dedupedByTopic?: boolean;
   importedFrames?: DesignBoardImportedFrameReceiptMeta[];
 };
@@ -4032,6 +4033,7 @@ export class DesignBoardService {
             sheetCount: accumulatedSheets.length,
             frameCount: updated.frames.length,
             mergedFromBoardId: sourceBoardId,
+            mergedSourceRevision: sourceExisting!.revision ?? 1,
           },
           board: updated,
         };
@@ -4039,18 +4041,22 @@ export class DesignBoardService {
     );
     let deletedSourceBoardId: string | undefined;
     if (body.deleteSource === true) {
-      const latestState = await this.load(projectId);
-      if (latestState.boards.has(sourceBoardId)) {
-        await this.remove(
-          projectId,
-          actor,
-          sourceBoardId,
-          typeof body.requestId === 'string' && body.requestId.trim()
-            ? `${body.requestId.trim()}:delete-source`
-            : undefined,
-        );
-        deletedSourceBoardId = sourceBoardId;
-      } else if (receipt.reused) {
+      const delRes = await this.remove(
+        projectId,
+        actor,
+        sourceBoardId,
+        typeof body.requestId === 'string' && body.requestId.trim()
+          ? `${body.requestId.trim()}:delete-source`
+          : undefined,
+        {
+          expectedRevision: receipt.result.mergedSourceRevision,
+          skipIfRevisionChanged: true,
+        },
+      );
+      if (
+        delRes.result.type === 'board.delete' ||
+        (receipt.reused && delRes.result.type === 'board.delete.noop')
+      ) {
         deletedSourceBoardId = sourceBoardId;
       }
     }
@@ -4581,19 +4587,40 @@ export class DesignBoardService {
     actor: DesignActor,
     rawBoardId: unknown,
     rawRequestId?: unknown,
+    options?: { expectedRevision?: number; skipIfRevisionChanged?: boolean },
   ): Promise<{ projectId: string; reused: boolean; result: DesignBoardReceiptResult }> {
     requireRead(actor);
     const boardId = normalizeBoardId(rawBoardId);
     const knownDesigns = this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : [];
-    const receipt = await this.mutate(projectId, actor, rawRequestId, { op: 'delete', boardId }, state => {
-      const existing = state.boards.get(boardId);
-      if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
-      requireBoardMutation(existing!, actor, knownDesigns);
-      return {
-        result: { type: 'board.delete', boardId },
-        deletedBoardId: boardId,
-      };
-    });
+    const receipt = await this.mutate(
+      projectId,
+      actor,
+      rawRequestId,
+      { op: 'delete', boardId, ...(options?.expectedRevision !== undefined ? { expectedRevision: options.expectedRevision } : {}) },
+      state => {
+        const existing = state.boards.get(boardId);
+        if (!existing) {
+          if (options?.skipIfRevisionChanged) {
+            return { result: { type: 'board.delete.noop', boardId } };
+          }
+          rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
+        }
+        requireBoardMutation(existing!, actor, knownDesigns);
+        if (
+          options?.expectedRevision !== undefined &&
+          (existing!.revision ?? 1) !== options.expectedRevision
+        ) {
+          if (options.skipIfRevisionChanged) {
+            return { result: { type: 'board.delete.skipped_changed', boardId } };
+          }
+          rejectPlanning(409, 'board_revision_conflict', '草稿已被并发修改，已终止删除以保护新增内容');
+        }
+        return {
+          result: { type: 'board.delete', boardId },
+          deletedBoardId: boardId,
+        };
+      },
+    );
     return { projectId: receipt.projectId, reused: receipt.reused, result: receipt.result };
   }
 

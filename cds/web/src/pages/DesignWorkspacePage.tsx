@@ -128,16 +128,10 @@ export function mergeServerMetaIntoPendingDraft(
     updatedAt: serverBoard.updatedAt,
     shares: serverBoard.shares,
     ...(pending.topicKey ?? serverBoard.topicKey ? { topicKey: pending.topicKey ?? serverBoard.topicKey } : {}),
-    ...(serverBoard.activeSheetId ?? pending.activeSheetId
-      ? { activeSheetId: serverBoard.activeSheetId ?? pending.activeSheetId }
+    ...(pending.activeSheetId ?? serverBoard.activeSheetId
+      ? { activeSheetId: pending.activeSheetId ?? serverBoard.activeSheetId }
       : {}),
-    ...(isProjectedNonActive
-      ? serverBoard.sheets
-        ? { sheets: serverBoard.sheets }
-        : {}
-      : pending.sheets ?? serverBoard.sheets
-        ? { sheets: pending.sheets ?? serverBoard.sheets }
-        : {}),
+    ...(pending.sheets ?? serverBoard.sheets ? { sheets: pending.sheets ?? serverBoard.sheets } : {}),
     ...(mergedVisibility ? { visibility: mergedVisibility } : {}),
     ...(pending.ownerId ?? serverBoard.ownerId ? { ownerId: pending.ownerId ?? serverBoard.ownerId } : {}),
     ...(pending.ownerLabel ?? serverBoard.ownerLabel ? { ownerLabel: pending.ownerLabel ?? serverBoard.ownerLabel } : {}),

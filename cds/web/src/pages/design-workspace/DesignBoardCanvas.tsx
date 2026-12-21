@@ -3317,10 +3317,13 @@ export function DesignBoardCanvas({
     setExportingSnapshot(true);
     try {
       if (!isOfflineSandboxHost()) {
+        const effectiveExportSheetId =
+          activeBoard.viewedSheetId ?? activeBoard.sheetId ?? activeBoard.activeSheetId;
         const qs = new URLSearchParams({
           format: isPdf ? 'pdf' : 'png',
           bg,
           download: 'true',
+          ...(effectiveExportSheetId ? { sheet: effectiveExportSheetId } : {}),
           ...(targetSingle ? { frame: targetSingle.code } : {}),
         });
         const endpoint = apiUrl(
