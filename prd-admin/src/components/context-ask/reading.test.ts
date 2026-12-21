@@ -45,6 +45,22 @@ describe('连续追问', () => {
       '暂停发放后怎么验证止损？', '什么情况下要先修报表？', '怎么确认账本可以恢复？',
     ]);
   });
+  it('结论、引用和条件不能单独撑起套话，具体对象仍可沿原文追问', () => {
+    const question = { ...first, content: '为什么红包的优先级那么高？' };
+    const reply = { ...answer, content: '结论和依据：根据原文，红包仍在扣款。引用原文中的关键点是先暂停投放，再核对恢复条件和例外。', followUps: [
+      '请总结本页最重要的结论，并给出原文依据。',
+      '请展开解释刚才回答中的关键点，并引用相关原文。',
+      '本页有哪些限制条件、例外或尚未说明的地方？',
+      '本文的主要结论是什么？',
+      '根据原文，为什么红包优先级这么高？',
+      '根据原文，机票退款有什么限制条件？',
+      '根据原文，恢复投放需满足哪些条件？',
+      '如果红包出现重复扣款，原文建议谁负责核对？',
+    ] };
+    const messages = [question, reply];
+    expect(contextualQuestions(reply, messages)).toEqual(reply.followUps.slice(6));
+    expect(shownFollowUps(messages)).toEqual(reply.followUps.slice(6));
+  });
   it('只在资料缺口里顺带提到旧话题，不能据此跳回此前未点击的操作', () => {
     const q = { ...first, content: '什么情况下需要重新评估报表问题的优先级？' };
     const reply = { ...answer, content: [

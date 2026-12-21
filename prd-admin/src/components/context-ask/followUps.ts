@@ -8,6 +8,7 @@ function key(text: string) {
 // 只消去礼貌词、语气词和常见同义问法。保留条件、动作、数字，避免误删同一对象的新问题。
 function focus(text: string) {
   return key(text)
+    .replace(/^(?:请)?(?:根据|依据|结合|按照)(?:刚才的?)?(?:回答|答案|文档|原文|本页|上文|资料|本文)/, '')
     .replace(/请问|请告诉我|能否|能不能|请说明|请解释|一下|这么|那么|到底|具体|的|了|呢|吗/g, '')
     .replace(/为什么|为何|原因是什么|是何原因|出于什么原因/g, '为何')
     .replace(/优先级最?高|高优先级|排在[最前第]+一?|要?优先处理|需要先处理|要先修/g, '优先')
@@ -90,6 +91,14 @@ function skipsDecision(question: string, topics: string, current: string) {
   return false;
 }
 
+// 指向资料时，去掉“根据原文”“刚才回答中的”等引导语和标题常用词。
+// 保留原有的字词边界，让“恢复投放”而非“限制条件”决定是否与回答相关。
+function questionTopic(text: string) {
+  const stripped = text.replace(/(?:根据|依据|结合|按照)?(?:本页|这页|本文|上文|原文|文档|资料|回答|刚才的?(?:回答|答案))(?:中|里)?的?/gu, ' ');
+  if (stripped === text) return text;
+  return stripped.replace(/总结|概括|展开|解释|最?重要|主要|结论|关键点?|引用|相关|依据|给出|限制条件|限制|例外|尚未|说明|地方/gu, ' ');
+}
+
 function refersToAnswer(question: string, topics: string, latestQuestion: string) {
   // “可恢复性”指一种属性，不足以支持“恢复投放”这个动作。仍保留追问该属性的入口。
   const source = topics.replace(/可\p{Script=Han}{2}性/gu, term => question.includes(term) ? term : ' ');
@@ -98,7 +107,7 @@ function refersToAnswer(question: string, topics: string, latestQuestion: string
   const normalized = question.normalize('NFKC').toLowerCase().trim();
   if (skipsDecision(normalized, topics, latestQuestion)) return false;
   const premise = normalized.match(/^(?:如果|若)?([^,]{6,}),\s*(?:应当|应该|应|该|要)?(?:如何|怎么|怎样)/u)?.[1];
-  const tokens = (premise ?? normalized).match(/[a-z0-9]+|[\p{Script=Han}]{2,}/gu) ?? [];
+  const tokens = questionTopic(premise ?? normalized).match(/[a-z0-9]+|[\p{Script=Han}]{2,}/gu) ?? [];
   const matched = new Set<string>();
   return tokens.some(token => {
     if (/^[a-z0-9]/.test(token)) return token.length > 1 && source.includes(token);
