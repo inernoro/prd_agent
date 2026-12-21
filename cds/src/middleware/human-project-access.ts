@@ -124,6 +124,17 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
       }
       next(); return;
     }
+    // Allow only the project projection and the existing sandbox reader. The
+    // full reports/uptime/schedules APIs include owner-only fields and actions.
+    if (!device && method === 'GET' && kind === 'projects' && action === 'activity' && segments.length === 4
+      && ['release-center', 'task-schedule', 'reports', 'status', 'improvements'].includes(segments[3]) && checkProject(id)) {
+      next(); return;
+    }
+    if (!device && method === 'GET' && kind === 'reports' && action === 'raw' && segments.length === 3) {
+      const report = state.getAcceptanceReport(id);
+      if (report && report.reportType !== 'code-review' && report.projectId && checkProject(report.projectId)) { next(); return; }
+      deny(); return;
+    }
     if (kind === 'releases' && id === 'approval-inbox' && method === 'GET' && segments.length === 2) {
       const target = typeof req.query.targetId === 'string' ? state.getReleaseTarget(req.query.targetId) : undefined;
       if (!target || target.projectId !== req.query.projectId || !checkProject(target.projectId)) { deny(); return; }

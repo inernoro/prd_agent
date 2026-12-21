@@ -113,7 +113,7 @@ import {
   selectReleaseRunsToPrune,
 } from './release-retention.js';
 import { credentialUsability, hasProjectKeyGrant, slideExpiry, PROJECT_CREDENTIAL_TTL_DAYS } from './identity.js';
-import { isHumanProjectGrantUpdatePending, recoverInterruptedHumanAccessUpdates } from './human-project-access.js';
+import { isHumanProjectGrantUpdatePending, recoverInterruptedHumanAccessUpdates, supportsHumanProjectGrant } from './human-project-access.js';
 import { deriveInfraCredentialEnv } from './infra-credential-env.js';
 import { resolveEnvTemplates, resolveCommandTemplate } from './compose-parser.js';
 import { migrateLegacyDataMigrationCredentials } from './secure-database-cli.js';
@@ -2610,7 +2610,32 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       project.identityHistory = [identityRecord(project, project.mirror ? 'baseline' : 'created', context)];
     }
     this.state.projects.push(project);
-    this.save([{ kind: 'projects', id: project.id }]);
+    const granted = this.grantNewProject(project);
+    this.save(granted ? [{ kind: 'projects', id: project.id }, ...HINT_GLOBAL] : [{ kind: 'projects', id: project.id }]);
+  }
+
+  /** Materialize ordinary grants so sessions, devices and revocations share one decision. */
+  private grantNewProject(project: Project): boolean {
+    if (!supportsHumanProjectGrant(project)) return false;
+    let changed = false;
+    for (const principal of this.getPrincipals()) {
+      if (principal.kind !== 'human' || !principal.id.startsWith('human:')) continue;
+      const recovery = this.getHumanAccessRecoveries()[principal.id];
+      const prior = recovery?.mode === 'grants' ? recovery.principal?.futureProjectGrant : undefined;
+      const policy = principal.futureProjectGrant;
+      if (!policy && !prior) continue;
+      const grant: ProjectGrant = {
+        id: `pg_${crypto.randomBytes(6).toString('hex')}`, principalId: principal.id,
+        projectId: project.id, origin: 'approved', automatic: true, grantedAt: new Date().toISOString(),
+        grantedBy: policy?.grantedBy ?? prior?.grantedBy,
+      };
+      // If a concurrent edit is interrupted, the saved pre-edit policy applies to this project too.
+      if (prior) recovery.grants.push({ ...grant, grantedBy: prior.grantedBy });
+      this.state.projectGrants ??= [];
+      if (policy) this.state.projectGrants.push(grant);
+      changed = true;
+    }
+    return changed;
   }
 
   // ── 容器清理墓碑（项目删除异步清理的持久化意图，见 types.ts 注释）──

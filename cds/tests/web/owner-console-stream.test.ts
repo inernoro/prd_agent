@@ -34,6 +34,15 @@ beforeEach(() => {
   useCdsEvents();
   expect(opened.map(es => es.url)).toEqual(['/api/cds-events']);
 });
+it('does not subscribe to instance events or expose the previous owner snapshot for project members', () => {
+  opened[0].send('self.status', snapshot);
+  expect(useCdsEvents(false)).toMatchObject({ snapshot: null, effectiveConnection: 'idle' });
+  _resetForTests();
+  opened.length = 0;
+  useCdsEvents(false);
+  expect(opened).toHaveLength(0);
+});
+
 afterEach(() => {
   _resetForTests();
   opened.length = 0;
