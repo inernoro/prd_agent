@@ -3246,6 +3246,55 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     display: none;
   }
 
+  /* Only project navigation scrolls. Keep the controls reachable at small heights. */
+  .cds-rail .cds-rail-section {
+    flex: 0 1 auto;
+    min-height: 3.25rem;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  .cds-rail .cds-rail-section > .cds-rail-item { flex-shrink: 0; }
+  .cds-rail-dock {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(2.5rem, 1fr));
+    align-items: center;
+    justify-items: center;
+    flex-shrink: 0;
+    gap: .24rem;
+    padding-top: .55rem;
+    border-top: 1px solid hsl(var(--hairline));
+  }
+  .cds-rail-dock .cds-rail-tools, .cds-rail-dock .cds-rail-footer { display: contents; }
+  .cds-rail-dock .cds-rail-footer::before { display: none; }
+  .cds-rail-dock #cds-information-center-host:empty { display: none; }
+  .cds-rail-dock :is(.cds-rail-item, .cds-site-notice-trigger) {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    width: 2.45rem;
+    height: 2.45rem;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: .55rem;
+    background-color: transparent;
+  }
+  .cds-rail-dock .cds-rail-item > :is(.cds-rail-full, .cds-rail-short) { display: none; }
+  .cds-rail .cds-rail-dock .cds-rail-item > .cds-rail-short { display: none; }
+  .cds-rail-dock .cds-site-notice-trigger:hover { background: hsl(var(--muted)); }
+  .cds-rail-dock summary::-webkit-details-marker { display: none; }
+  @media (min-width: 768px) and (max-height: 850px) {
+    .cds-rail .cds-rail-dock {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: .16rem;
+      margin-inline: -.38rem;
+    }
+    .cds-rail-dock :is(.cds-rail-item, .cds-site-notice-trigger) { width: 1.94rem; height: 2.2rem; }
+    .cds-rail .cds-rail-dock :is(.cds-rail-item, .cds-site-notice-trigger) svg { width: 1.18rem; height: 1.18rem; }
+    .cds-rail-dock .cds-account-trigger { grid-column: 1 / -1; }
+  }
+
   @media (max-width: 767px) {
     /* 手机端:不再保留 64px 常驻图标栏(那是"压缩 PC"观感的根源)。
        工作区吃满整屏宽,导航收进 TopBar 汉堡触发的 slide-in 抽屉。 */

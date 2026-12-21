@@ -26,12 +26,16 @@ describe('公共顶栏右侧', () => {
     expect(controls).toContain('确认停止并归档');
   });
 
-  it('有独立的靠右容器，即使页面没有搜索或动作槽也显示全局入口', () => {
+  it('顶栏右侧保留页面操作，主备和信息中心移至侧栏底部', () => {
     const header = trailing.slice(0, trailing.indexOf('>'));
     expect(header).toMatch(/^<div className="cds-topbar-trailing [^"]*\bml-auto\b[^"]*"/);
     expect(header).toContain('shrink-0');
-    expect(topBar).toMatch(/<InstanceSwitcher\s*\/>\s*<div id="cds-information-center-host"[^>]*\/>\s*<\/div>\s*<\/header>/);
-    expect(trailing).toContain('<InstanceSwitcher />');
+    expect(trailing).not.toContain('<InstanceSwitcher');
+    expect(trailing).not.toContain('cds-information-center-host');
+    const dock = code.slice(code.indexOf('<div className="cds-rail-footer">'), code.indexOf('<UserAccountMenu'));
+    expect(dock).toContain('<InstanceSwitcher compact />');
+    expect(dock).toContain('id="cds-information-center-host"');
+    expect(code.match(/id="cds-information-center-host"/g)).toHaveLength(1);
   });
 
   it('页面动作留在同一右侧容器，紧凑顶栏通过更多操作进入', () => {

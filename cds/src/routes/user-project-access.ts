@@ -16,6 +16,7 @@ export function createUserProjectAccessRouter(deps: {
   const router = Router();
   const { stateService: state, authService: auth } = deps;
   const handle = async (req: Request, res: Response): Promise<void> => {
+    res.set('Cache-Control', 'private, no-store');
     const previewRequest: unknown = req.method === 'POST' ? req.body?.previewRequestId : undefined;
     const actor = (req as typeof req & { cdsUser?: CdsUser }).cdsUser;
     const scopedAdmin = previewRequest === undefined && !isHumanSystemOwner(req);
@@ -50,6 +51,13 @@ export function createUserProjectAccessRouter(deps: {
         if (user.isSystemOwner) {
           res.status(400).json({ error: '系统所有者始终可访问全部项目，无需逐项授权。' }); return;
         }
+        const includeFuture = req.method === 'PUT' ? req.body?.includeFutureProjects : undefined;
+        if (includeFuture !== undefined && typeof includeFuture !== 'boolean') {
+          res.status(400).json({ error: '请重新选择是否自动授权未来项目。' }); return;
+        }
+        if (includeFuture === true && !isHumanSystemOwner(req)) {
+          res.status(403).json({ error: '请联系系统所有者开通未来项目授权。' }); return;
+        }
         const input = req.method === 'POST' ? [...current().map(grant => grant.projectId), req.params.projectId] : req.body?.projectIds;
         if (!Array.isArray(input) || input.some(id => typeof id !== 'string')) {
           res.status(400).json({ error: '请选择可操作分支的项目。' }); return;
@@ -61,6 +69,10 @@ export function createUserProjectAccessRouter(deps: {
           res.status(400).json({ error: '请选择可操作分支的项目；共享服务暂不支持账号项目授权。' }); return;
         }
         const ids = new Set<string>(input.map(id => state.getProject(id)!.id));
+        const known: unknown = req.method === 'PUT' ? req.body?.knownProjectIds : undefined;
+        if (known !== undefined && (!Array.isArray(known) || known.some(id => typeof id !== 'string'))) {
+          res.status(400).json({ error: '请重新加载项目列表。' }); return;
+        }
         if (!actor) { res.sendStatus(401); return; }
         const actorLogin = actor.username || actor.githubLogin;
         const now = new Date().toISOString();
@@ -76,15 +88,24 @@ export function createUserProjectAccessRouter(deps: {
         if (allowed) {
           const freshActor = await auth.findUserById(actor.id);
           const freshScope = accountAdministrationScope(state, actor.id);
-          if (!freshActor?.isAdministrator || freshActor.status !== 'active'
+          if (!freshActor?.isAdministrator || freshActor.status !== 'active' || lockedUser.isAdministrator || lockedUser.isSystemOwner
+            || state.getPrincipal(principalId)?.futureProjectGrant
             || [...ids].some(id => !freshScope.has(id)) || current().some(grant => !freshScope.has(grant.projectId))) {
             res.status(403).json({ error: '当前管理范围已更新，请重新打开项目授权。' }); return;
           }
         }
         const priorPrincipal = state.getPrincipal(principalId);
+        const priorPolicy = priorPrincipal?.futureProjectGrant;
+        const policyChanged = includeFuture !== undefined && includeFuture !== Boolean(priorPolicy);
         const priorGrantIds = new Set(state.getProjectGrants().filter(g => g.principalId === principalId).map(g => g.id));
         const priorCredentialIds = new Set(state.getUserCredentials().filter(c => c.principalId === principalId).map(c => c.id));
         const before = current();
+        // Keep automatic grants made since the administrator opened the picker.
+        if (Array.isArray(known)) {
+          for (const grant of before) {
+            if (grant.automatic && !known.includes(grant.projectId)) ids.add(grant.projectId);
+          }
+        }
         const added = [...ids].filter(id => !before.some(g => g.projectId === id));
         const removed = before.filter(g => !ids.has(g.projectId));
         const removedBefore = removed.map(grant => ({ grant, revokedAt: grant.revokedAt, revokedBy: grant.revokedBy }));
@@ -96,6 +117,12 @@ export function createUserProjectAccessRouter(deps: {
             createdPrincipal = { id: principalId, name: user.username || user.githubLogin, kind: 'human', status: lockedUser.status,
               createdAt: now, createdBy: actorLogin };
             state.addPrincipal(createdPrincipal);
+          }
+          if (policyChanged) {
+            const principal = priorPrincipal ?? createdPrincipal!;
+            if (includeFuture) principal.futureProjectGrant = { grantedBy: actorLogin, grantedAt: now };
+            else delete principal.futureProjectGrant;
+            state.save();
           }
           for (const grant of removed) state.revokeProjectGrant(grant.id, actorLogin);
           for (const projectId of added) {
@@ -119,8 +146,19 @@ export function createUserProjectAccessRouter(deps: {
           // Restore only this replacement, never rewind another principal or
           // overwrite independent grants added while the backing store awaited.
           const grants = state.getProjectGrants();
+          if (policyChanged) {
+            const principal = priorPrincipal ?? createdPrincipal;
+            if (principal && priorPolicy) principal.futureProjectGrant = priorPolicy;
+            else if (principal) delete principal.futureProjectGrant;
+            // Include projects created during the failed write, without touching unrelated grants.
+            for (const grant of state.getHumanAccessRecoveries()[principalId].grants) {
+              if (grant.automatic && !priorGrantIds.has(grant.id)) grants.push(grant);
+            }
+          }
           for (let index = grants.length - 1; index >= 0; index--) {
-            if (createdIds.has(grants[index].id)) grants.splice(index, 1);
+            const grant = grants[index];
+            if (createdIds.has(grant.id) || (policyChanged && includeFuture && grant.automatic
+              && grant.principalId === principalId && !priorGrantIds.has(grant.id))) grants.splice(index, 1);
           }
           for (const prior of removedBefore) {
             if (prior.revokedAt === undefined) delete prior.grant.revokedAt; else prior.grant.revokedAt = prior.revokedAt;
@@ -149,6 +187,11 @@ export function createUserProjectAccessRouter(deps: {
           }
           throw error;
         }
+        if (policyChanged) await auth.recordActivity({
+          userId: actor.id, userLogin: actorLogin, action: includeFuture ? 'grant-future-projects' : 'revoke-future-projects',
+          targetType: 'user', targetId: user.id, ip: req.ip || null,
+          summary: `${includeFuture ? '开启' : '关闭'}账号 ${user.username || user.githubLogin} 的未来项目自动授权`,
+        });
         for (const [action, projectIds] of [['grant-project', added], ['revoke-project', removed.map(g => g.projectId)]] as const) {
           for (const projectId of projectIds) await auth.recordActivity({
             userId: actor.id, userLogin: actorLogin, action, targetType: 'user', targetId: user.id,
@@ -161,7 +204,10 @@ export function createUserProjectAccessRouter(deps: {
       if (previewRequest !== undefined) {
         res.set('Cache-Control', 'private, no-store').json({ projectId: req.params.projectId, state: 'ready' }); return;
       }
-      res.json({ userId: user.id, allProjects: user.isSystemOwner, projects: state.getProjects().filter(supportsHumanProjectGrant).filter(p => !allowed || allowed.has(p.id)).map(p => ({
+      res.json({ userId: user.id, allProjects: user.isSystemOwner,
+        canGrantFutureProjects: isHumanSystemOwner(req),
+        includeFutureProjects: Boolean(state.getPrincipal(principalId)?.futureProjectGrant),
+        projects: state.getProjects().filter(supportsHumanProjectGrant).filter(p => !allowed || allowed.has(p.id)).map(p => ({
         id: p.id, name: p.aliasName || p.name, repository: p.gitRepoUrl,
         previouslyAuthorized: state.getProjectGrants().some(g => g.principalId === humanPrincipalId(user.id) && g.projectId === p.id),
         authorized: user.isSystemOwner || active.has(p.id),

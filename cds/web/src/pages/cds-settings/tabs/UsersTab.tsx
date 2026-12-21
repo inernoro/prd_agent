@@ -17,7 +17,7 @@ import { AccountActionDialog, accountInputClass } from '../components/AccountAct
 import { AccountPermissionMatrix, accountPermissionDescription } from '../components/AccountPermissionMatrix';
 import { IdentityRecoveryPanel } from '../components/IdentityRecoveryPanel';
 import { RecoveryRequestsPanel } from '../components/RecoveryRequestsPanel';
-import { UserProjectAccessDialog } from '../components/UserProjectAccessDialog';
+import { UserProjectAccessDialog, ProjectGrantPicker, emptySelection, saveProjectSelection, type GrantProject } from '../components/UserProjectAccessDialog';
 import { SystemPasswordDialog, SystemPasswordPanel } from '../components/SystemPasswordPanel';
 import { KeyNotifications, type AccessRequestNotice } from '../components/KeyNotifications';
 import { accountRoleLabel } from './MyAccountTab';
@@ -179,14 +179,14 @@ function AccountManagement({ owner, viewerId, onToast, durableUsers, availableLo
                 </div>
                 {visibleUsers.length ? (
                 <div className="overflow-hidden rounded-lg border border-border">
-                  <div className="account-members-grid account-members-head bg-muted/45 px-3 py-2 text-xs text-muted-foreground" aria-hidden="true">
+                  <div className="account-members-grid account-members-head bg-muted/45 pl-3 pr-28 py-2 text-xs text-muted-foreground" aria-hidden="true">
                     <span>账号</span><span>角色</span><span>登录方式</span><span>状态</span><span>最近登录</span><span />
                   </div>
                   <ul className="divide-y divide-border">
                   {visibleUsers.map(({ user, signIn, state }) => (
-                    <li key={user.id}>
+                    <li key={user.id} className="flex items-center gap-2 pr-3">
                       <button type="button" data-user-card={user.id}
-                        className="account-members-grid w-full items-center px-3 py-3 text-left text-sm hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        className="account-members-grid min-w-0 flex-1 items-center px-3 py-3 text-left text-sm hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                         aria-label={`查看 ${accountName(user)} 的账号详情`}
                         onClick={() => { setSelected(user); setEditError(''); changeView('members', user.id); }}>
                         <span className="flex min-w-0 items-center gap-3">
@@ -202,6 +202,11 @@ function AccountManagement({ owner, viewerId, onToast, durableUsers, availableLo
                         <span className="account-member-desktop text-xs text-muted-foreground">{user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleString() : '尚未登录'}</span>
                         <ArrowRight size={15} className="account-member-desktop text-muted-foreground" aria-hidden="true" />
                       </button>
+                      <div className="w-20 shrink-0">
+                        {user.id !== viewerId && !user.isSystemOwner && (owner || user.canManageAccount) ?
+                          <Button variant="outline" size="sm" className="w-full px-1" aria-label={`项目授权 · ${accountName(user)}`}
+                            onClick={() => setGrantUser(user)}>项目授权</Button> : null}
+                      </div>
                     </li>
                   ))}
                   </ul>
@@ -328,32 +333,62 @@ function CreateMemberDialog({ owner, durable, onClose, onCreated }: {
   const [invitation, setInvitation] = useState<{ url: string; expiresAt: string } | null>(null);
   const [copied, setCopied] = useState(false);
 
+  const [projects, setProjects] = useState<GrantProject[] | null>(null);
+  const [selection, setSelection] = useState(emptySelection);
+  const [created, setCreated] = useState<CdsPublicUser | null>(null);
+  const [pending, setPending] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [loadFailed, setLoadFailed] = useState(false);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    setLoadFailed(false);
+    void apiRequest<{ projects: GrantProject[] }>('/api/projects?view=grant-picker', { signal: ctrl.signal })
+      .then(data => { if (!ctrl.signal.aborted) setProjects(data.projects); })
+      .catch(() => { if (!ctrl.signal.aborted) setLoadFailed(true); });
+    return () => ctrl.abort();
+  }, [loadAttempt]);
+
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
+    if (busy || !projects) return;
     setBusy(true);
     setError('');
     const input = { username, name: name || undefined, role, externalLoginAllowed: true };
+    let account = created;
     try {
-      if (method === 'invite') {
-        const { user, invitation: issued } = await inviteLocalUser(input);
-        setInvitation({ url: new URL(issued.path, window.location.origin).href, expiresAt: issued.expiresAt });
-        onCreated(user);
-      } else {
-        onCreated(await createLocalUser({ ...input, password, temporaryPassword: true }));
-        onClose();
+      if (!account) {
+        if (method === 'invite') {
+          const { user, invitation: issued } = await inviteLocalUser(input);
+          account = user;
+          setInvitation({ url: new URL(issued.path, window.location.origin).href, expiresAt: issued.expiresAt });
+        } else {
+          account = await createLocalUser({ ...input, password, temporaryPassword: true });
+          setPassword('');
+        }
+        setCreated(account);
+        onCreated(account);
       }
-    } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
+      if (pending || selection.projectIds.length || selection.includeFutureProjects) {
+        await saveProjectSelection(account, selection, projects, owner);
+      }
+      setPending(false);
+      if (method === 'password') onClose();
+    } catch (reason) {
+      setPending(Boolean(account));
+      setError((account ? '账号已创建，未能确认项目授权。' : '') + (reason instanceof Error ? reason.message : String(reason)));
     } finally { setBusy(false); }
   }
 
   return (
     <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
-      <DialogContent className="max-h-[90dvh] overflow-auto">
-        <DialogHeader><DialogTitle>{invitation ? '账号已创建' : '创建账号'}</DialogTitle>
+      <DialogContent className="max-h-[90dvh] max-w-xl">
+        <DialogHeader><DialogTitle>{created ? `账号已创建 · ${accountName(created)}` : '创建账号'}</DialogTitle>
           <DialogDescription>{durable ? '成员可以自行选择可用的登录方式。' : '当前实例使用内存存储，重启后新账号会丢失。'}</DialogDescription>
         </DialogHeader>
-        {invitation ? (
+        {created && !busy && !pending ? <p className="text-sm text-muted-foreground" role="status">
+          已授权 {selection.projectIds.length} 个当前项目{selection.includeFutureProjects ? '，并已开启未来项目自动授权' : ''}。
+        </p> : null}
+        {invitation && !busy ? (
           <div className="grid gap-3">
             <Field label="一次性激活链接">
               <input aria-label="一次性激活链接" className={accountInputClass} readOnly value={invitation.url}
@@ -364,11 +399,13 @@ function CreateMemberDialog({ owner, durable, onClose, onCreated }: {
               <Button onClick={() => { void navigator.clipboard.writeText(invitation.url).then(() => setCopied(true)).catch(() => setError('请选中链接并手动复制')); }}>
                 {copied ? '已复制' : '复制激活链接'}
               </Button>
-              <Button variant="outline" onClick={onClose}>完成</Button>
+              {!pending ? <Button variant="outline" onClick={onClose}>完成</Button> : null}
             </div>
-            {error ? <ErrorBlock message={error} /> : null}
           </div>
-        ) : <form onSubmit={submit} className="grid gap-3">
+        ) : null}
+        {error ? <ErrorBlock message={error} /> : null}
+        {!created || pending || busy ? <form onSubmit={submit} className="grid gap-3">
+          {!created ? <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="用户名"><input aria-label="用户名" className={accountInputClass} required minLength={3} maxLength={32}
             value={username} onChange={event => setUsername(event.target.value)} disabled={busy} autoComplete="off" /></Field>
           <Field label="显示名"><input aria-label="显示名" className={accountInputClass} maxLength={100}
@@ -386,9 +423,14 @@ function CreateMemberDialog({ owner, durable, onClose, onCreated }: {
           </Field>
           {method === 'password' ? <Field label="初始口令（至少 8 位）"><input aria-label="初始口令" className={accountInputClass} type="password" required minLength={8} maxLength={512}
             value={password} onChange={event => setPassword(event.target.value)} disabled={busy} autoComplete="new-password" /></Field> : null}
-          {error ? <ErrorBlock message={error} /> : null}
-          <Button type="submit" className="justify-self-start" disabled={busy}>{busy ? '正在创建' : '创建账号'}</Button>
-        </form>}
+          </div> : null}
+          {projects ? <ProjectGrantPicker projects={projects} selection={selection} onChange={setSelection} busy={busy} owner={owner} />
+            : loadFailed ? <Button type="button" variant="outline" onClick={() => setLoadAttempt(n => n + 1)}>重新加载授权项目</Button>
+            : <LoadingBlock label="加载授权项目" />}
+          <Button type="submit" className="justify-self-start" disabled={busy || !projects}>
+            {busy ? '正在保存' : pending ? '重试项目授权' : '创建账号'}
+          </Button>
+        </form> : null}
       </DialogContent>
     </Dialog>
   );

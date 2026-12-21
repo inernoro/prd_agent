@@ -125,15 +125,15 @@ describe('human project grants through the production server', () => {
       sharedEnv: {}, jwt: { secret: 'test', issuer: 'test' }, rootDomains: ['example.test'] };
     container = { getRunningContainerNames: async () => new Set(), getTotalMemoryGB: async () => 8,
       getLogs: async () => 'PASSWORD=fake-diagnostic-secret\nbooting\n' };
-    const app = createServer({ stateService: state, worktreeService: new WorktreeService(shell, dir),
+    const monitor = {
+      getSummary: () => ({ targets: ['project-a', 'project-b'].map(projectId => ({ id: projectId, name: projectId, projectId, status: 'up', probeUrl: 'fixture-private-url' })) }),
+      getCoverage: () => ({ total: 1, covered: 1, uncovered: [], byReason: [] }),
+    } as unknown as Parameters<typeof createUptimeRouter>[0]['monitor'];
+    const app = createServer({ stateService: state, uptimeMonitor: monitor, worktreeService: new WorktreeService(shell, dir),
       shell, config, authStore: store, registry, bridgeService: {} as any,
       branchOperationCoordinator: new BranchOperationCoordinator(),
       containerService: container as any,
       proxyService: { getProxyLog: () => [], setOnProxyLog: () => {}, handleSwitchFromExpress: () => {} } as any });
-    const monitor = {
-      getSummary: () => ({ targets: ['project-a', 'project-b'].map(projectId => ({ id: projectId, projectId, status: 'up' })) }),
-      getCoverage: () => ({ total: 1, covered: 1, uncovered: [], byReason: [] }),
-    } as unknown as Parameters<typeof createUptimeRouter>[0]['monitor'];
     app.use('/api', createUptimeRouter({ monitor, store: state }));
     server = app.listen(0, '127.0.0.1');
     await new Promise<void>(resolve => server.once('listening', resolve));
@@ -155,6 +155,74 @@ describe('human project grants through the production server', () => {
     fs.rmSync(dir, { recursive: true, force: true });
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
+  });
+
+  it('persists an independent future policy, retaining existing grants and respecting explicit exclusions', async () => {
+    const route = `/api/auth/users/${memberId}/projects`;
+    const select = (projectIds: string[], includeFutureProjects: boolean, knownProjectIds?: string[]) =>
+      call('PUT', route, owner, { projectIds, includeFutureProjects, knownProjectIds });
+    const visible = async () => (await call('GET', '/api/projects?view=grant-picker', member)).body.projects.map((p: any) => p.id).sort();
+    const create = (id: string, kind: 'git' | 'manual' | 'shared-service' = 'git') =>
+      state.addProject({ ...state.getProject('project-a')!, id, kind, name: id, slug: id });
+    expect((await select([], true)).body).toMatchObject({ canGrantFutureProjects: true, includeFutureProjects: true });
+    expect(await visible()).toEqual([]);
+    create('new-manual', 'manual');
+    create('shared', 'shared-service');
+    expect(await visible()).toEqual(['new-manual']);
+    expect((await select(['project-b'], true, ['project-a', 'project-b'])).status).toBe(200);
+    expect(await visible()).toEqual(['new-manual', 'project-b']);
+    expect((await grant(['project-b'])).body.includeFutureProjects).toBe(true);
+    create('new-git');
+    expect(await visible()).toEqual(['new-git', 'project-b']);
+    await state.flush();
+    const restored = new StateService(path.join(dir, 'state.json'), dir);
+    restored.load();
+    expect(restored.getPrincipal(humanPrincipalId(memberId))?.futureProjectGrant).toBeTruthy();
+    expect((await select(['project-b', 'new-git'], false)).body.includeFutureProjects).toBe(false);
+    create('excluded');
+    expect(await visible()).toEqual(['new-git', 'project-b']);
+    expect((await call('PUT', route, owner, { projectIds: [], includeFutureProjects: 'true' })).status).toBe(400);
+  });
+
+  it.each([false, true])('restores the previous future policy (%s) for a project created during a failed grant write', async previous => {
+    const route = `/api/auth/users/${memberId}/projects`;
+    const select = (includeFutureProjects: boolean) => call('PUT', route, owner, { projectIds: [], includeFutureProjects });
+    expect((await select(previous)).status).toBe(200);
+    vi.spyOn(state, 'flush').mockImplementationOnce(async () => {
+      state.addProject({ ...state.getProject('project-a')!, id: 'concurrent', slug: 'concurrent', name: 'concurrent' });
+      throw new Error('simulated store write failure');
+    });
+    expect((await select(!previous)).status).toBe(500);
+    const result = await call('GET', route);
+    expect(result.body.includeFutureProjects).toBe(previous);
+    expect(result.body.projects.find((p: any) => p.id === 'concurrent').authorized).toBe(previous);
+    const active = state.getProjectGrants().filter(g => !g.revokedAt && g.principalId === humanPrincipalId(memberId));
+    expect(active.map(g => g.projectId)).toEqual(previous ? ['concurrent'] : []);
+  });
+
+  it('limits every project view and report body to live grants and omits global data', async () => {
+    expect((await grant(['project-a'])).status).toBe(200);
+    const report = (id: string) => state.createAcceptanceReport({ projectId: id, title: id, format: 'md', content: id });
+    const a = report('project-a');
+    const b = report('project-b');
+    const raw = (id: string) => fetch(base + '/api/reports/' + id + '/raw', { headers: { Cookie: member } });
+    for (const section of ['release-center', 'task-schedule', 'reports', 'status', 'improvements']) {
+      const endpoint = (id: string) => call('GET', '/api/projects/' + id + '/activity/' + section, member);
+      const value = await endpoint('project-a');
+      expect(value.status).toBe(200);
+      expect(JSON.stringify(value.body)).not.toMatch(/project-b|fixture-private-url|shareToken|objectKey/);
+      if (section === 'status') expect(value.body.monitors).toEqual([{ id: 'project-a', name: 'project-a', status: 'up' }]);
+      if (section === 'reports') expect(value.body.reports.map((r: any) => r.id)).toEqual([a.id]);
+      expect((await endpoint('project-b')).status).toBe(403);
+    }
+    expect((await raw(a.id)).status).toBe(200);
+    expect((await raw(b.id)).status).toBe(403);
+    for (const url of ['/api/reports', '/api/uptime/summary', '/api/scheduled-jobs', '/api/bug-reports']) {
+      expect((await call('GET', url, member)).status).toBe(403);
+    }
+    await grant([]);
+    expect((await raw(a.id)).status).toBe(403);
+    expect((await call('GET', '/api/projects/project-a/activity/status', member)).status).toBe(403);
   });
 
   it('工作连续性：管理员刷新项目列表、退出并重新登录后仍能管理原项目', async () => {
