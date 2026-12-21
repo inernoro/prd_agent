@@ -167,8 +167,7 @@ it('激活时密码被拒后原地重试，只有结果未知时才建议登录�
   } finally { await browser.close(); }
 }, 30_000);
 
-it('成员从验收与持续优化打开报告证据时保留阅读器隔离', async () => {
-  const { browser, serve } = await browserFixture(`
+const projectActivityFixture = () => browserFixture(`
     import { createRoot } from 'react-dom/client';
     import { MemoryRouter } from 'react-router-dom';
     import { ProjectActivityPage } from './src/pages/ProjectActivityPage';
@@ -179,6 +178,9 @@ it('成员从验收与持续优化打开报告证据时保留阅读器隔离', a
       </MemoryRouter>
     );
   `);
+
+it('成员从验收与持续优化打开报告证据时保留阅读器隔离', async () => {
+  const { browser, serve } = await projectActivityFixture();
   try {
     const page = await browser.newPage();
     page.setDefaultTimeout(6_000);
@@ -210,5 +212,47 @@ it('成员从验收与持续优化打开报告证据时保留阅读器隔离', a
       expect(await popup.evaluate(() => window.opener === null)).toBe(true);
       await popup.close();
     }
+  } finally { await browser.close(); }
+}, 30_000);
+
+it('持续优化轮询短暂失败时保留报告并标记旧数据，恢复后移除提示，撤权后清空', async () => {
+  const { browser, serve } = await projectActivityFixture();
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(6_000);
+    await page.clock.install();
+    let response: number | 'offline' = 200;
+    await page.route('**/*', serve((route, path) => {
+      if (path === '/api/projects') return route.fulfill({ json: { projects: [{ id: 'demo', name: '示例' }] } });
+      if (path === '/api/reports/r1/raw') return route.fulfill({ contentType: 'text/html', body: '<p>报告详情</p>' });
+      if (path === '/api/projects/demo/activity/improvements') {
+        if (response === 'offline') return route.abort('internetdisconnected');
+        if (response !== 200) return route.fulfill({ status: response, json: { error: '读取失败' } });
+        return route.fulfill({ json: {
+          projectId: 'demo', reports: [{ id: 'r1', title: '示例报告', format: 'html', verdict: 'fail', updatedAt: '2026-12-21' }],
+        } });
+      }
+      return route.fulfill({ json: {} });
+    }));
+    await page.goto('https://cds.example.test/improvements');
+    await page.getByRole('button', { name: '查看报告' }).click();
+    const frame = page.frameLocator('iframe[title="示例报告"]');
+    await frame.getByText('报告详情').waitFor();
+    const stale = page.getByText(/显示上次成功读取的记录/);
+    for (const failure of ['offline', 503] as const) {
+      response = failure;
+      await page.clock.fastForward(30_000);
+      await stale.waitFor();
+      expect(await frame.getByText('报告详情').isVisible()).toBe(true);
+      response = 200;
+      await page.clock.fastForward(30_000);
+      await stale.waitFor({ state: 'detached' });
+      expect(await frame.getByText('报告详情').isVisible()).toBe(true);
+    }
+    response = 403;
+    await page.clock.fastForward(30_000);
+    await page.getByRole('alert').filter({ hasText: '核对项目权限' }).waitFor();
+    expect(await page.locator('iframe').count()).toBe(0);
+    expect(await page.getByText('示例报告').count()).toBe(0);
   } finally { await browser.close(); }
 }, 30_000);

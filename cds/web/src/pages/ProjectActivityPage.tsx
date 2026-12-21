@@ -5,7 +5,7 @@ import { AppShell, Crumb, TopBar, Workspace } from '@/components/layout/AppShell
 import { MotionLink, useSurfaceNavigate } from '@/components/layout/RouteMotion';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { apiRequest, fetchReportRaw } from '@/lib/api';
+import { ApiError, apiRequest, fetchReportRaw } from '@/lib/api';
 import { ConsoleAuthContext } from '@/lib/consoleAuthContext';
 import { formatLatency, formatPercent } from '@/lib/monitorCenter';
 import { projectDestination, projectDestinations } from '@/lib/projectNavigation';
@@ -93,35 +93,42 @@ function ReportReader({ report, close }: { report: Report; close: () => void }) 
 
 function ActivityList({ projectId, area, refresh }: { projectId: string; area: ProjectArea; refresh: number }) {
   const [data, setData] = useState<ProjectActivity>();
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<'temporary' | 'unavailable'>();
   const [report, setReport] = useState<Report>();
   useEffect(() => {
     const ctrl = new AbortController();
     setData(undefined);
-    setFailed(false);
+    setFailure(undefined);
     setReport(undefined);
     let timer: number | undefined;
     const load = async () => {
       try {
         const value = await apiRequest<ProjectActivity>(`/api/projects/${encodeURIComponent(projectId)}/activity/${area}`, { signal: ctrl.signal });
         if (ctrl.signal.aborted) return;
-        if (value.projectId !== projectId) throw new Error('项目与请求不一致');
+        if (value?.projectId !== projectId) throw new Error('项目与请求不一致');
         setData(value);
-        setFailed(false);
-      } catch {
+        setFailure(undefined);
+      } catch (error) {
         if (ctrl.signal.aborted) return;
-        setData(undefined);
-        setReport(undefined);
-        setFailed(true);
+        // 只在同一账号和项目的临时读取故障中保留上次结果。撤权或返回其他项目时立即清空。
+        const temporary = error instanceof TypeError || (error instanceof ApiError &&
+          (error.transient || error.status >= 500 || error.status === 408 || error.status === 429));
+        if (!temporary) {
+          setData(undefined);
+          setReport(undefined);
+        }
+        setFailure(temporary ? 'temporary' : 'unavailable');
       }
       if (area === 'status' || area === 'improvements') timer = window.setTimeout(load, 30_000);
     };
     void load();
     return () => { ctrl.abort(); window.clearTimeout(timer); };
   }, [projectId, area, refresh]);
-  if (failed) return <p role="alert">无法读取项目记录，请刷新并核对项目权限。</p>;
+  if (failure === 'unavailable') return <p role="alert">无法读取项目记录，请刷新并核对项目权限。</p>;
+  if (!data && failure) return <p role="alert">项目记录暂时无法读取，请稍后重试。</p>;
   if (!data) return <p role="status">正在读取项目记录…</p>;
   return <>
+    {failure && <p role="alert">刷新失败，当前显示上次成功读取的记录。稍后会自动重试。</p>}
     {activityGroups(data, area).map(group => <section key={group.title} className="overflow-hidden rounded-lg border border-border bg-card">
       <h2 className="flex items-center justify-between bg-muted/50 px-4 py-3 text-sm font-semibold">
         {group.title}<span className="font-mono text-muted-foreground">{group.rows.length}</span>
