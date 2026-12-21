@@ -523,6 +523,34 @@ test('职责说明和核验已分包的数量，不是重新选择如何分组',
     '先准备好归档包后，再按总数决定是否分包。'].map(status), [0, 0, 0, 1]);
 });
 
+test('同一有序列表按标题和说明逐项读，不跨列表，不把准备原料当作准备各份', t => {
+  const a = '<li><span>01</span><div><h3>准备归档包</h3><p>执行人负责准备归档包。资料没有增加其他准备步骤。</p></div></li>';
+  const b = '<li><span>02</span><div><h3>按总数确定分包</h3><p>按总量选择适用方式。</p></div></li>';
+  const status = (items, groupUnit = '包') => check(t, '<ol>' + items + '</ol>', { actionChecks: { groupUnit } });
+  for (const items of [a + b, a + b.replace('按总数确定分包', '判断并分包'), a + '<li hidden>无关项</li>' + b])
+    assert.match(status(items).stderr, /分组步骤/);
+  for (const items of [b + a, a + '</ol><ol>' + b, a.replaceAll('准备归档包', '准备归档包的原始资料') + b,
+    a.replace('执行人负责准备归档包。', '这里只收集原始材料，还不组包。') + b,
+    a.replace('<h3>', '<h3 hidden>') + b, a + b.replace('按总数确定分包', '是否需要分包？'),
+    a + b.replace('按总数确定分包', '核对分包数量上限'), '<li>查看原文<ol>' + a + '</ol></li>' + b])
+    assert.equal(status(items).status, 0, items);
+  assert.equal(status(a + b, '批').status, 0);
+  assert.match(status(a.replace('01', '步骤一') + b.replace('02', '步骤二')).stderr, /分组步骤/);
+  assert.match(status(a.replace('</li>', '') + b).stderr, /分组步骤/);
+  assert.equal(status('<li>准备归档包。</li></ol><ol><li>按总数确定分包。</li>').status, 0);
+  assert.equal(status('<li>准备归档包。</li><li>按总数判断是否分包？</li>').status, 0);
+});
+
+test('章节有序步骤按数量拆分属于选择动作，按原料、职责、否定与已选方式不误拦', t => {
+  const a = '执行人准备归档包。', b = '执行人按数量条件分包，每包必须少于 60 份。';
+  const run = steps => check(t, '<p>核对正文</p>', { actionChecks: { groupUnit: '包' }, lesson: { steps } });
+  assert.match(run([a, b]).stderr, /分组步骤/);
+  assert.equal(run([a, '按总数判断是否分包？']).status, 0);
+  for (const steps of [[b, a], ['执行人准备归档包所需的资料。', b], ['执行人负责准备归档包。', b],
+    ['不要先准备归档包。', b], [a, '执行人按总数核对分包后每包的条数。'], [a, '执行人无需按数量条件分包。'],
+    [a, '按总数分批。']]) assert.equal(run(steps).status, 0, steps.join(''));
+});
+
 test('相邻步骤先选择分组方式再准备实际各份，说明上限与备料不受影响', t => {
   const actionChecks = { groupUnit: '包' };
   const prepare = '执行人准备归档包，并确保每个归档包少于 200 条。';

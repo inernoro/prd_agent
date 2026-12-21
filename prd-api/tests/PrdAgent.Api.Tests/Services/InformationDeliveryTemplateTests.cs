@@ -960,6 +960,52 @@ public sealed class InformationDeliveryTemplateTests
     }
 
     [Fact]
+    public void NumberedHeadingsKeepDecisionBeforePackingAcrossExplanatoryText()
+    {
+        const string first = "<li><span>01</span><div><h3>准备归档包</h3><p>执行人负责准备归档包。资料没有增加其他准备步骤。</p></div></li>";
+        const string second = "<li><span>02</span><div><h3>按总数确定分包</h3><p>按总量选择适用方式。</p></div></li>";
+        string? Check(string items, string extra = "") => InformationDeliveryTemplates.EditorialProblem(
+            ActionCourse("核对规则。") with { IndexHtml = "<ol>" + items + "</ol>" }, CutoffRun(TotalAndCap + extra));
+        Assert.Contains("分组步骤", Check(first + second));
+        Assert.Contains("分组步骤", Check(first + second.Replace("按总数确定分包", "判断并分包")));
+        Assert.Contains("分组步骤", Check(first.Replace("01", "步骤一") + second.Replace("02", "步骤二")));
+        Assert.Contains("分组步骤", Check(first.Replace("</li>", "") + second));
+        Assert.Null(Check("<li>准备归档包。</li></ol><ol><li>按总数确定分包。</li>"));
+        Assert.Null(Check("<li>准备归档包。</li><li>按总数判断是否分包？</li>"));
+        Assert.Contains("分组步骤", Check(first + "<li hidden>无关项</li>" + second));
+        Assert.Null(Check(second + first));
+        Assert.Null(Check(first + second, "原件已有分包。"));
+        Assert.Null(Check(first + second.Replace("按总数确定分包", "核对分包数量上限")));
+        Assert.Null(Check(first + second.Replace("按总数确定分包", "是否需要分包？")));
+        Assert.Null(Check(first + "</ol><ol>" + second));
+        Assert.Null(Check(first.Replace("准备归档包", "准备归档包的原始资料") + second));
+        Assert.Null(Check(first.Replace("执行人负责准备归档包。", "这里只收集原始材料，还不组包。") + second));
+        Assert.Null(Check(first.Replace("<h3>", "<h3 hidden>") + second));
+        Assert.Null(Check("<li>查看原文<ol>" + first + "</ol></li>" + second));
+    }
+
+    [Fact]
+    public void CourseStepDecisionCanBeAnActionInsteadOfAQuestion()
+    {
+        const string prepare = "执行人准备归档包。";
+        const string split = "执行人按数量条件分包，每包必须少于 60 份。";
+        string? Check(params string[] steps) => InformationDeliveryTemplates.EditorialProblem(Course($$"""
+            {"chapters":[{"title":"执行人操作","narration":"按原件执行。","steps":{{JsonSerializer.Serialize(steps)}},"basis":["操作说明"]}],
+            "openQuestions":[],"appliedCorrections":[]}
+            """), CutoffRun(TotalAndCap));
+        Assert.Contains("分组步骤", Check(prepare, split));
+        Assert.Null(Check(split, prepare));
+        Assert.Null(Check("执行人准备归档包所需的资料。", split));
+        Assert.Null(Check("执行人负责准备归档包。", split));
+        Assert.Null(Check("不要先准备归档包。", split));
+        Assert.Null(Check("执行人按已选方式准备归档包。", "按总数核对分包后的数量。"));
+        Assert.Null(Check(prepare, "执行人按总数核对分包后每包的条数。"));
+        Assert.Null(Check(prepare, "执行人无需按数量条件分包。"));
+        Assert.Null(Check(prepare, "按总数分批。"));
+        Assert.Null(Check(prepare, "按总数判断是否分包？"));
+    }
+
+    [Fact]
     public void GroupDecisionUsesTheReplyAndCarriesTheSameUnitToPreflight()
     {
         var run = CutoffRun("少于 80 件可以单批，超过 80 件需要分批。");

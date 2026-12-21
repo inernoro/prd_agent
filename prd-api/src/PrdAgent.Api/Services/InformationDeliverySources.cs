@@ -337,6 +337,48 @@ internal static partial class InformationDeliverySources
     [GeneratedRegex(PrepareGroup, RegexOptions.CultureInvariant, 500)]
     private static partial Regex GroupPreparation();
 
+    // 有序项的动作在标题，正文往往只是解释。按可见项逐对读，不把序号和说明串去下一步。
+    private static string? OrderedGroupProblem(IEnumerable<string> steps, string unit)
+    {
+        var prepare = false;
+        var index = 0;
+        foreach (var item in steps)
+        {
+            var text = Regex.Replace(Compact(item), @"^。*(?:(?:步骤|第)?[一二三四五六七八九十\d]{1,3}(?:步)?[。.:、)-]*)?", "");
+            if (text.Length == 0) continue;
+            index++;
+            var lead = Regex.Split(text, @"[。;!?:]")[0];
+            var affirmative = !text.StartsWith(lead + "?", StringComparison.Ordinal)
+                && !Regex.IsMatch(lead, @"无需|不必|是否先|勿|不能|不应|不要|不得|禁止|不可|不再|重新分|已分|已选|已确定|已决定|分好|负责|职责");
+            if (prepare && affirmative && Regex.IsMatch(lead,
+                @"(?:选择|决定|判断|确定)(?:并|是否|如何|采用|允许的|单" + unit + @"(?:或是|或者|或|还是|与|和|、)){0,3}分" + unit + @"(?=方式|方案|提交|处理|,|$)"
+                + @"|(?:按|根据|依据)(?:提交|本次|归档|条目|记录|的){0,3}(?:数量|总量|总数|总条数)(?:条件|规则|要求|范围|来|进行|决定|确定|执行){0,3}分" + unit + @"(?=,|$|并|再|提交)"))
+                return $"分组步骤倒置。第 {index - 1} 步先准备实际各份，第 {index} 步才决定怎么拆分。请同步调整网页步骤标题、教程与讲稿。若只收集原料，写清准备的对象。";
+            prepare = affirmative && GroupPreparation().Matches(lead).Any(m => m.Groups["unit"].Value == unit)
+                && !Regex.IsMatch(text, @"只(?:需|是|要)?(?:收集|整理|准备)(?:原始|待)|(?:不|未|无需)(?:组|分)" + unit);
+        }
+        return null;
+    }
+
+    private const string GroupOrderError = "分组步骤倒置。可以先说明共同上限。先按总量选择是否拆分，再准备实际各份、核对数量。请核对原文和补答。";
+
+    private static string? OrderedPageProblem(string html, string unit)
+    {
+        using var doc = new HtmlParser(new HtmlParserOptions { IsScripting = false }).ParseDocument(html);
+        // 只在这份临时解析树内由内向外检查，子列表的命令不能冒充父项命令。
+        foreach (var list in doc.QuerySelectorAll("ol,ul").Reverse())
+        {
+            if (!Hidden(list))
+            {
+                var items = list.Children.Where(c => c.LocalName == "li" && !Hidden(c)).Select(Visible);
+                if (list.LocalName == "ol" && OrderedGroupProblem(items, unit) is { } issue) return issue;
+                if (BeforeGrouping(Visible(list), unit)) return GroupOrderError;
+            }
+            list.Parent?.RemoveChild(list);
+        }
+        return doc.Body != null && BeforeGrouping(Visible(doc.Body), unit) ? GroupOrderError : null;
+    }
+
     private static bool PreparesBeforeChoice(string text, string unit)
     {
         foreach (Match m in GroupPreparation().Matches(text))
@@ -347,7 +389,8 @@ internal static partial class InformationDeliverySources
             var rest = text[(m.Index + m.Length)..Math.Min(text.Length, m.Index + m.Length + 100)];
             if (Regex.IsMatch(rest, @"^[^。!?;]*\?")) continue;
             var choice = Regex.Match(rest, @"^[^。!?;]{0,36}?[,。;]+[^。!?;]{0,20}?(?:选择|决定|判断|确定)(?:允许的|采用|应当|要|需|是否|如何|怎样|需要|适用的|单" + unit + @"(?:或是|或者|或|还是|与|和|、)){0,4}分" + unit + @"(?=方式|方案|提交|处理|[,。;!?]|$)");
-            if (choice.Success && !Regex.IsMatch(choice.Value, @"无需|不必|不要|不能|禁止|不可|不再|重新分|已选|已确定|已决定")) return true;
+            if (choice.Success && !Regex.IsMatch(rest[choice.Length..], @"^[^。;!]*\?")
+                && !Regex.IsMatch(choice.Value, @"无需|不必|不要|不能|禁止|不可|不再|重新分|已选|已确定|已决定")) return true;
         }
         return false;
     }
@@ -610,7 +653,7 @@ internal static partial class InformationDeliverySources
     private static string? ActionProblem(ActionChecks checks, string instruction)
     {
         if (checks.GroupUnit is { } unit && BeforeGrouping(instruction, unit))
-            return "分组步骤倒置。可以先说明共同上限。先按总量选择是否拆分，再准备实际各份、核对数量。请核对原文和补答。";
+            return GroupOrderError;
         // 设问、已作废的引文只中断当前语境，不得越过它们借用后面的动作。
         var parts = Regex.Matches(instruction, @"[^。!?;]+[。!?;]?", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(500));
         string InstructionAt(int index)
@@ -711,11 +754,22 @@ internal static partial class InformationDeliverySources
                 index++;
                 if (chapter.ValueKind != JsonValueKind.Object) continue;
                 if (MissingPracticeTime(checks, chapter) is { } missing) return $"第 {index} 章{missing}";
+                if (checks.GroupUnit is { } unit && chapter.TryGetProperty("steps", out var steps)
+                    && steps.ValueKind == JsonValueKind.Array && OrderedGroupProblem(steps.EnumerateArray()
+                        .Where(v => v.ValueKind == JsonValueKind.String).Select(v => v.GetString()!), unit) is { } order)
+                    return $"第 {index} 章{order}";
                 foreach (var part in Instructions(chapter))
                     if (ActionProblem(checks, Compact(part)) is { } issue) return $"第 {index} 章{issue}";
             }
             pageText = Compact(HostedSiteRevisionRules.ExtractVisibleText(html));
-            if (ActionProblem(checks, pageText) is { } page)
+            // 列表间没有先后关系，分组单独核对。时限与角色仍核对完整页面。
+            var pageChecks = checks;
+            if (checks.GroupUnit is { } group && html.Contains("<ol", StringComparison.OrdinalIgnoreCase))
+            {
+                if (OrderedPageProblem(html, group) is { } orderIssue) return "网页" + orderIssue;
+                pageChecks = checks with { GroupUnit = null };
+            }
+            if (ActionProblem(pageChecks, pageText) is { } page)
                 return "网页" + page;
         }
         var answers = Compact(string.Join('。', replies));

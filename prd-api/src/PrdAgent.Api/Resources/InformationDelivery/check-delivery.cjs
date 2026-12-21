@@ -117,6 +117,14 @@ function visibleText(html, authorBlocks, citations) {
   const block = /^(address|article|aside|blockquote|dd|div|dl|dt|figcaption|figure|footer|h[1-6]|header|li|main|nav|ol|p|section|table|tbody|td|tfoot|th|thead|tr|ul)$/i;
   const markup = /<!--[\s\S]*?-->|<\/?([a-z][\w:-]*)\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/ig;
   const stack = [], parts = [];
+  const groupUnit = authorBlocks && contract.actionChecks?.groupUnit;
+  let groupStart = 0;
+  function endGroup() {
+    if (!groupUnit) return;
+    const text = decode(parts.slice(groupStart)).normalize('NFKC').replace(/[\s*_]/g, '');
+    checkGroupOrder('网页', text, groupUnit);
+    groupStart = parts.length;
+  }
   const titles = (contract.sourceTitles ?? contract.sourceNames?.map(s => s.title) ?? [])
     .map(title => title.normalize('NFKC').replace(/[\s*_]/g, '') + '·');
   let cursor = 0, hidden = 0;
@@ -128,9 +136,27 @@ function visibleText(html, authorBlocks, citations) {
     const name = tag[1].toLowerCase();
     const parent = stack.at(-1)?.name;
     if ((parent === 'script' || parent === 'style') && !(raw.startsWith('</') && name === parent)) continue;
-    if (raw.startsWith('</')) {
+    const closing = raw.startsWith('</');
+    if (!hidden && (name === 'ol' || name === 'ul')) endGroup();
+    // 同层下一个 li 隐式结束上一项。只收尾当前列表，不能跨越嵌套列表。
+    const endItem = !closing && name === 'li' && stack.findLast(e => /^(li|ol|ul)$/.test(e.name))?.name === 'li';
+    if (closing || endItem) {
       while (stack.length) {
         const element = stack.pop();
+        if (groupUnit && !hidden) {
+          const parent = stack.at(-1);
+          if (element.name === 'li' && parent?.name === 'ol') {
+            const content = parts.slice(element.start);
+            for (const [start, end] of (element.nestedLists ?? []).reverse())
+              content.splice(start - element.start, end - start, '。');
+            (parent.orderedSteps ??= []).push(decode(content));
+          }
+          if (element.orderedSteps) checkOrderedSteps('网页', element.orderedSteps, groupUnit);
+          if (/^(ol|ul)$/.test(element.name)) {
+            const item = stack.findLast(v => v.name === 'li' || v.name === 'ol' || v.name === 'ul');
+            if (item?.name === 'li') (item.nestedLists ??= []).push([element.start, parts.length]);
+          }
+        }
         if (authorBlocks && !hidden && contract.sectionEvidence) {
           const parent = stack.at(-1);
           if (element.name === 'p' && parent && (parent.name === 'section'
@@ -186,7 +212,7 @@ function visibleText(html, authorBlocks, citations) {
         if (element.name === name) break;
       }
       if (hidden === 0 && block.test(name)) parts.push('。');
-      continue;
+      if (closing) continue;
     }
     if (authorBlocks && contract.sectionEvidence && stack.length) stack.at(-1).endsWithCitation = false;
     const attrs = attributesOf(raw);
@@ -212,6 +238,7 @@ function visibleText(html, authorBlocks, citations) {
     }
   }
   if (!hidden) parts.push(html.slice(cursor));
+  endGroup();
   return decode(parts);
 }
 
@@ -394,12 +421,33 @@ function delaysException(line, { clock, action }, next, last) {
 }
 
 // 与收稿核对同一分组单位。先讲上限不等于要求核验尚未形成的各份。
+const prepareGroup = /(?:准备好?|组好|建好|生成|组装|制作|划好|整理好)(?:每一?个?|各个?|所有|全部)?(?:归档|提交|数据|材料|文件)?(包|批|组)(?:之?后)?(?=[,。;!?]|$)/g;
+
+// 同一章或同一列表内，编号项的标题和说明只算一步。不要跨子列表拼接动作。
+function checkOrderedSteps(where, steps, unit) {
+  if (!['包', '批', '组'].includes(unit)) return;
+  const decision = new RegExp('(?:选择|决定|判断|确定)(?:并|是否|如何|采用|允许的|单' + unit + '(?:或是|或者|或|还是|与|和|、)){0,3}分' + unit + '(?=方式|方案|提交|处理|,|$)'
+    + '|(?:按|根据|依据)(?:提交|本次|归档|条目|记录|的){0,3}(?:数量|总量|总数|总条数)(?:条件|规则|要求|范围|来|进行|决定|确定|执行){0,3}分' + unit + '(?=,|$|并|再|提交)');
+  const materials = new RegExp('只(?:需|是|要)?(?:收集|整理|准备)(?:原始|待)|(?:不|未|无需)(?:组|分)' + unit);
+  let prepare = false, index = 0;
+  for (const item of steps) {
+    if (typeof item !== 'string') continue;
+    const text = item.normalize('NFKC').replace(/[\s*_]/g, '').replace(/^。*(?:(?:步骤|第)?[一二三四五六七八九十\d]{1,3}(?:步)?[。.:、)-]*)?/, '');
+    if (!text) continue;
+    index++;
+    const lead = text.split(/[。;!?:]/, 1)[0];
+    const affirmative = !text.startsWith(lead + '?') && !/无需|不必|是否先|勿|不能|不应|不要|不得|禁止|不可|不再|重新分|已分|已选|已确定|已决定|分好|负责|职责/.test(lead);
+    if (prepare && affirmative && decision.test(lead))
+      assert.fail(where + '分组步骤倒置。第 ' + (index - 1) + ' 步先准备实际各份，第 ' + index + ' 步才决定怎么拆分。请同步调整网页步骤标题、教程与讲稿。若只收集原料，写清准备的对象。');
+    prepare = affirmative && [...lead.matchAll(prepareGroup)].some(m => m[1] === unit) && !materials.test(text);
+  }
+}
+
 function checkGroupOrder(where, text, unit) {
   if (!['包', '批', '组'].includes(unit)) return;
   // 有序步骤不一定有“先”字。准备的是实际分组时才要求先作选择，备料和上限说明除外。
-  const prepare = /(?:准备好?|组好|建好|生成|组装|制作|划好|整理好)(?:每一?个?|各个?|所有|全部)?(?:归档|提交|数据|材料|文件)?(包|批|组)(?:之?后)?(?=[,。;!?]|$)/g;
   const choose = new RegExp('^[^。!?;]{0,36}?[,。;]+[^。!?;]{0,20}?(?:选择|决定|判断|确定)(?:允许的|采用|应当|要|需|是否|如何|怎样|需要|适用的|单' + unit + '(?:或是|或者|或|还是|与|和|、)){0,4}分' + unit + '(?=方式|方案|提交|处理|[,。;!?]|$)');
-  for (const m of text.matchAll(prepare)) {
+  for (const m of text.matchAll(prepareGroup)) {
     if (m[1] !== unit) continue;
     const before = text.slice(Math.max(0, m.index - 32), m.index);
     if (/(?:不必|无需|不应|不要|不得|禁止|不能|不可|不用|勿|是否|切勿|不需要|不建议|负责|职责是|职责为)(?:再|先|提前|直接)?$|(?:已分|分好|分完|分组后|分包后|分批后|已决定|已选择)[^。!?;]{0,18}$/.test(before)) continue;
@@ -407,7 +455,7 @@ function checkGroupOrder(where, text, unit) {
     const rest = text.slice(end, end + 100);
     if (/^[^。!?;]*\?/.test(rest)) continue;
     const choice = rest.match(choose);
-    if (choice && !/无需|不必|不要|不能|禁止|不可|不再|重新分|已选|已确定|已决定/.test(choice[0]))
+    if (choice && !/^[^。;!]*\?/.test(rest.slice(choice[0].length)) && !/无需|不必|不要|不能|禁止|不可|不再|重新分|已选|已确定|已决定/.test(choice[0]))
       assert.fail(where + '分组步骤倒置。先按总量选择是否拆分，再准备实际各份、核对数量。请调正步骤顺序。');
   }
   const inspect = /先(?:逐一)?(?:检查|核对|核验|确认|清点|统计)每一?(包|批|组)(?:的?(?:数量|条数|份数|件数|人数)(?!上限|限制|要求|标准|规定|规则|约束)|(?:是否)?(?:都|均|必须|应|须)?(?:少于|低于|小于|不超过|至多)\d)/g;
@@ -470,7 +518,7 @@ function checkActions(body) {
   const check = (where, value) => {
     if (typeof value !== 'string') return;
     const instruction = value.normalize('NFKC').replace(/[\s*_]/g, '');
-    checkGroupOrder(where, instruction, rules.groupUnit);
+    if (where !== '网页') checkGroupOrder(where, instruction, rules.groupUnit);
     const lines = instruction.match(/[^。!?;]+[。!?;]?/g) || [];
     const instructionAt = i => {
       const line = lines[i] || '';
@@ -501,6 +549,7 @@ function checkActions(body) {
   };
   for (const [i, ch] of course.chapters.entries()) {
     localTime('第 ' + (i + 1) + ' 章', ch.practice);
+    checkOrderedSteps('第 ' + (i + 1) + ' 章', ch.steps, rules.groupUnit);
     for (const entry of [ch.title, ch.narration, ch.steps.join('。'), ch.practice?.answer]) check('第 ' + (i + 1) + ' 章', entry);
   }
   check('网页', body);

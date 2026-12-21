@@ -1506,6 +1506,8 @@ public static class DesignArtifactWorkspaceContract
                     : uploadedSources[gap.SourceIndex - run.KnowledgeReferences.Count].FileName;
                 return new { label = gap.Label, place = gap.Place, sourceTitle = titled.GetValueOrDefault(gap.SourceIndex + 1, sourceTitle), sourceText };
             }).ToArray();
+        var actionChecks = run.DeliverySessionContainers ? InformationDeliverySources.ChecksFor(run,
+            corrections.OrderByDescending(c => c.Revision).Select(c => c.Text).ToArray()) : null;
         if (run.DeliverySessionContainers)
         {
             workspaceInstruction += "\n写首稿之前，逐项核对 openQuestions 的场景来自哪段资料或哪个作者要求。"
@@ -1520,9 +1522,12 @@ public static class DesignArtifactWorkspaceContract
                 + "将动作逐条对回原文小节。一个角色清单综合不同小节时，逐项就近注明，或在清单结尾列齐实际引用的各节。依据要能查到例外和继续负责的条件。"
                 + "材料按总量决定拆分且给出每份共同上限时，上限另列并带到各拆分分支，不能只写在等号分支。跨原文与补答的摘要要分列出处或共同署名。"
                 + "拿一份尚未处理的原始材料，依次试做网页、讲稿和练习中的每一步。上一步尚未产生的结果，不能作为前一步检查的对象。"
-                + "若根据总量选择是否拆分，可以先说明共同上限。每章从未拆分的原料试做一遍：先确认总量并选定做法，再按选定做法准备各份，有了各份才检查实际数量。相邻步骤中也不能先准备好各份再决定如何拆分。原件明确已有分组时按原件执行。"
                 + "讲到有明确时限的动作时，同处交代截止时刻、边界和有依据的例外做法。提问只考一个判断，回答全部所问。"
                 + "原件规定某时前完成且另有超时处理时，保留原文的‘前’和‘超时时’。分栏标题用原件的超时条件，讲稿与列表连读到最后一项。把时钟拨到截止那一刻，检查两栏有没有漏掉该时刻。不能把超时处理缩成超过该时刻才执行，也不替作者补写未裁定的规则。若作者已更正，按最新裁定。";
+            if (actionChecks?.GroupUnit is { } unit)
+                workspaceInstruction += "\n网页和课程共用一份操作顺序。每个角色章都能单独照做，只读步骤标题也一样。"
+                    + $"先按总量选定是否分{unit}，再按已选方式准备各{unit}，最后核对实际数量。上限可以先说明。"
+                    + $"准备原料时直写收集资料，勿写成准备{unit}。这是教学顺序，不能添加审批或计数门槛。";
             if (removedExample)
                 workspaceInstruction += "\n工作副本中已移除没有原文依据的练习。请为缺题的章节重新出题并给出答案，按原文条件表述，勿从旧算例推导规则。";
             workspaceInstruction += "\n这轮生成结束前，把网页与课程实际写入 index.html 和 assets/delivery.json。"
@@ -1632,9 +1637,7 @@ public static class DesignArtifactWorkspaceContract
                 var duties = InformationDeliverySources.ReplyOnlyDuties(run, corrections.Select(c => c.Text).ToArray());
                 if (duties.Length > 0) course["replyOnlyDuties"] = duties;
             }
-            var checks = InformationDeliverySources.ChecksFor(run,
-                corrections.OrderByDescending(c => c.Revision).Select(c => c.Text).ToArray());
-            if (checks.HasRules) course["actionChecks"] = checks;
+            if (actionChecks is { HasRules: true }) course["actionChecks"] = actionChecks;
             if (corrections.Length == 0 && InformationDeliverySources.SectionsFor(run) is { } evidence) course["sectionEvidence"] = evidence;
             if (spokenPractice != null) course["spokenPractice"] = spokenPractice;
             input["deliveryCourse"] = course;
