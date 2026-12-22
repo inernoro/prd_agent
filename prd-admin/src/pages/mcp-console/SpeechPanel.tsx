@@ -309,13 +309,15 @@ export function SpeechPanel({ refreshToken, toolsHost, onMobileBackChange }: Spe
           </Field>
           {profile.supportsInstructions && <Field label="声音指令（可选）">
             <textarea aria-label="声音指令（可选）" rows={2} className="speech-input toolbar-fill" value={draft.instructions}
-              onChange={event => setDraft(current => ({ ...current, instructions: event.target.value }))} placeholder="描述希望的朗读方式" />
+              onChange={event => setDraft(current => ({ ...current, instructions: event.target.value }))} placeholder={profile.protocol === 'doubao-tts' ? '留空时按文案自动调整语气' : '描述希望的朗读方式'} />
           </Field>}
           {profile.supportsEmotion && <Field label="情绪（可选）">
             <select aria-label="情绪（可选）" className="speech-input toolbar-fill" value={draft.emotion}
               onChange={event => setDraft(current => ({ ...current, emotion: event.target.value }))}>
-              <option value="">上游默认</option>
-              {profile.emotions.map(emotion => <option key={emotion}>{emotion}</option>)}
+              <option value="">{profile.protocol === 'doubao-tts' && profile.supportsInstructions ? '自动把握语气' : '上游默认'}</option>
+              {profile.emotions.map(emotion => <option key={emotion} value={emotion}>
+                {profile.voices.find(v => v.id === draft.voiceId)?.styles?.find(style => style.id === emotion)?.name ?? emotion}
+              </option>)}
             </select>
           </Field>}
         </>}

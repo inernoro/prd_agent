@@ -2,6 +2,7 @@ import type { IncomingMessage } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { cdsHoleImage } from './shared/cds-hole.js';
 import { previewSetupScript } from './widget-setup.js';
+import { portalLoginScript } from './widget-portal-login.js';
 
 const dialogSource = readFileSync(new URL('./shared/cds-dialog.js', import.meta.url), 'utf8');
 const dialogStyles = readFileSync(new URL('./shared/cds-dialog.css', import.meta.url), 'utf8');
@@ -853,10 +854,14 @@ ${dialogSource}
   }
 
   function onLoginPage(){
-    return window.top===window&&/^\\/login\\/?$/.test(location.pathname);
+    // Only the opted-in gateway can extend detection beyond the standard login route.
+    return window.top===window&&(/^\\/login\\/?$/.test(location.pathname)||
+      (/^\\/llmgw\\/login\\/?$/.test(location.pathname)&&!!gatewayLoginForm()));
   }
   function loginEntry(loginPage){
     if(!(loginPage??onLoginPage()))return;
+    var form=gatewayLoginForm();
+    if(form){registeredLogin=null;return form;}
     var link=document.querySelector('a[data-cds-login-entry]');
     if(link){
       registeredLogin=null;
@@ -865,6 +870,10 @@ ${dialogSource}
     if(registeredLogin?.page===location.href&&!document.hidden&&!document.querySelector('[data-cds-authenticated]')){
       return registeredLogin.href;
     }
+  }
+  function gatewayLoginForm(){
+    return !HOSTED_CDS&&location.protocol==='https:'&&
+      document.querySelector('form[hidden][data-cds-portal-login="map.gateway.cds"]');
   }
 
   function authEntry(loginPage){
@@ -898,6 +907,8 @@ ${dialogSource}
     }
     return null;
   }
+
+${portalLoginScript}
 
   // An injected public origin can start one read during bootstrap. It cannot
   // replace the page's own opt-in, the current session or the live binding.
@@ -1011,7 +1022,7 @@ ${dialogSource}
   var rejectedLoginReturn=typeof location!=='undefined'&&location.pathname==='/login'&&
     ['unbound','denied'].includes(new URL(location.href).searchParams.get('cdsSso'));
   function bindingCheckPath(entry){
-    if(entry==='bind'||typeof document==='undefined')return '';
+    if(typeof entry!=='string'||entry==='bind'||typeof document==='undefined')return '';
     var link=document.querySelector('a[data-cds-login-entry][href]');
     if(!link&&registeredLogin&&entry===registeredLogin.href&&location.href===registeredLogin.page)return '/api/v1/auth/cds/binding/status';
     if(!link||link.href!==entry||!link.hasAttribute('data-cds-binding-check'))return '';
@@ -1055,12 +1066,18 @@ ${dialogSource}
     loginPageActive=login;
     if((!entry&&location.pathname!=='/login')||entry==='bind')rejectedLoginReturn=false;
     var changed=entry!==siteLoginEntry;
+    if(changed&&cancelPortalProbe)cancelPortalProbe();
+    if(changed&&portalNoticeShown){
+      portalNoticeShown=null;
+      v13Root?.querySelector('[data-result="login-retry"]')?.replaceChildren();
+    }
     if(!changed){
       if(!force||!entry)return;
       // Coalesce focus/pageshow while checking. The session may have changed in another tab.
       if(siteSignInPending){siteSignInRefresh=true;return;}
     }
     siteSignInRefresh=false;
+    portalLogin=null;
     siteLoginEntry=entry;
     var check=++siteSignInCheck;
     siteSignInPending=Boolean(entry);
@@ -1080,7 +1097,8 @@ ${dialogSource}
     var path=bindingCheckPath(entry);
     var verify=path!=='';
     var authority=login&&standardEntry(entry,path)?liveAuthority():null;
-    var session,binding='',status;
+    var session,binding='',status,portal;
+    var secondary=typeof entry==='object';
     if(authority){
       session=await (work?.live||readSiteSignInStatus(authority.href,'include','ready',isCurrent,true));
       if(session?.unsupported===true)authority=null;
@@ -1088,7 +1106,11 @@ ${dialogSource}
         binding=['linked','unbound','denied'].includes(session.binding)?session.binding:'retry';
       }
     }
-    if(!authority){
+    if(secondary){
+      status=work?await work.status:null;
+      if(!status)status=await readSiteSignInStatus(API+'/hosted-sso/panel/status','omit','enabled',isCurrent);
+      portal=await checkPortalLogin(entry,status,isCurrent);
+    }else if(!authority){
       status=work?await work.status:null;
       if(!status?.enabled)status=await readSiteSignInStatus(API+'/hosted-sso/panel/status','omit','enabled',isCurrent);
       authority=loginAuthority(status);
@@ -1101,6 +1123,14 @@ ${dialogSource}
     if(authEntry()!==entry||bindingCheckPath(entry)!==path)return checkSiteSignIn(true);
     if(siteSignInRefresh)return checkSiteSignIn(true);
     var hideHint=clearLoginHint();
+    if(secondary){
+      portalLogin=portal;
+      siteSignInEnabled=portal?.linked===true;
+      siteAccountAction=portal?.action||(!status?'retry':'');
+      siteAccountLogin=siteAccountAction==='portal-bind'?portal.origin+'/':'';
+      render();
+      return;
+    }
     if(entry==='bind')previewSetup?.acceptStatus(status);
     var enabled=Boolean(session&&session.ready===true&&(verify?binding==='linked':!rejectedLoginReturn));
     if(verify)document.dispatchEvent(new CustomEvent('cds:binding-status',{detail:binding}));
@@ -1227,6 +1257,7 @@ ${dialogSource}
     var binding=siteLoginEntry==='bind';
     if(binding&&projectAccount.state==='ineligible')return '需使用个人项目账号';
     if(siteAccountAction==='retry')return '重新检查 CDS 登录';
+    if(siteAccountAction==='portal-bind')return '去 MAP 绑定';
     if(siteAccountAction==='switch')return binding?'切换个人账号绑定':'切换个人账号';
     if(siteAccountAction==='login')return binding?'登录 CDS 后绑定':'登录 CDS';
     if(siteLoginEntry!=='bind')return '一键登录';
@@ -1315,8 +1346,8 @@ ${dialogSource}
     if(eligible)offerBinding(v13Root.querySelector('.cds-account-tip'),projectAccount.account);
   }
 
-  // V13 waits for the login callback. assign() starts a navigation but returns
-  // before the first redirect, so keep the same promise across badge updates.
+  // Assignment and native POST both return before the first redirect.
+  // V13 must keep the same pending promise across badge updates.
   function syncLoginNavigation(){
     if(!loginNavigation)return;
     if(!root.isConnected||!siteSignInEnabled||authEntry()!==loginNavigation.entry){
@@ -1346,7 +1377,7 @@ ${dialogSource}
     if(choose)choose.disabled=busy;
   }
 
-  function navigateToLogin(entry,href){
+  function navigateToLogin(entry,start){
     return new Promise(function(resolve){
       var tick,timeout;
       function finish(retry){
@@ -1374,7 +1405,7 @@ ${dialogSource}
       // A stopped or blocked document navigation may never fire pagehide.
       // Restore the control without automatically resubmitting the login.
       timeout=setTimeout(function(){finish(true);},15000);
-      try{location.assign(href);}catch(_error){finish(true);}
+      try{start();}catch(_error){finish(true);}
     });
   }
 
@@ -1384,6 +1415,12 @@ ${dialogSource}
     if(!entry||entry!==siteLoginEntry)return;
     if(entry==='bind'&&projectAccount.state==='ineligible')return;
     if(siteAccountAction==='retry'){recheckSiteSignIn();return;}
+    if(typeof entry==='object'){
+      if(portalLogin?.form!==entry||!matchesPortalForm(entry,portalLogin.origin)){recheckSiteSignIn();return;}
+      if(siteAccountAction){openPersonalLogin();return;}
+      if(siteSignInEnabled&&portalLogin.linked)return navigateToLogin(entry,function(){entry.requestSubmit();});
+      return;
+    }
     if(siteAccountAction){openPersonalLogin();return;}
     if(!siteSignInEnabled)return;
     if(entry==='bind'){
@@ -1396,7 +1433,7 @@ ${dialogSource}
     var login=new URL(entry);
     login.searchParams.set('useCurrentAccount','true');
     if(choose===true)login.searchParams.set('chooseProjectAccount','true');
-    return navigateToLogin(entry,login.href);
+    return navigateToLogin(entry,function(){location.assign(login.href);});
   }
   var dragState=null;
   var widgetWasDragged=false;
@@ -1487,7 +1524,7 @@ ${previewSetupScript}
       previewSetup?.schedule();
     }
   });
-  avoidanceObserver.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['style','class','hidden','role','aria-label','aria-live','aria-haspopup','href','data-cds-login-entry','data-cds-authenticated']});
+  avoidanceObserver.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['style','class','hidden','role','aria-label','aria-live','aria-haspopup','href','data-cds-login-entry','data-cds-portal-login','data-cds-authenticated']});
   document.addEventListener('scroll',scheduleWidgetAvoidance,true);
   document.addEventListener('cds:account-link-client-ready',probeProjectAccount);
   document.addEventListener('cds:account-link-state',projectAccountChanged);
@@ -2112,8 +2149,10 @@ ${previewSetupScript}
   }
   function syncLoginAction(){
     if(loginDiscovery)warmLoginConnection();
+    if(portalLogin)syncPortalAction();
     var recovery=v13Root.querySelector('.cds-bar [data-recover-login]');
-    recovery.hidden=!loginChecking&&!(siteAccountAction&&loginEntry());
+    var readyAction=siteAccountAction==='retry'||siteAccountLogin;
+    recovery.hidden=!loginChecking&&!(siteAccountAction&&readyAction&&loginEntry());
     recovery.disabled=loginChecking;
     if(loginChecking)recovery.setAttribute('aria-busy','true');
     else recovery.removeAttribute('aria-busy');
@@ -2293,7 +2332,7 @@ ${previewSetupScript}
     if(initialBranchPending){
       // Use the real V13 action while awaiting branch facts. No invented delivery state.
       var available=!branchStreamInterrupted&&branchConnectionState==='connecting';
-      var linked=available&&siteSignInEnabled&&loginEntry()===siteLoginEntry&&bindingCheckPath(siteLoginEntry);
+      var linked=available&&siteSignInEnabled&&loginEntry()===siteLoginEntry&&(portalLogin?.linked||bindingCheckPath(siteLoginEntry));
       if(!v13Panel&&!(available&&loginChecking||linked))return;
       ensureV13Panel();
       v13Root.querySelector('.cds-entry').hidden=true;
@@ -2596,6 +2635,7 @@ ${previewSetupScript}
       return;
     }
     if(action==='dismiss'){
+      if(cancelPortalProbe)cancelPortalProbe();
       if(loginNavigation)loginNavigation.finish();
       avoidanceObserver.disconnect();
       if(deliveryNoticeTimer)clearTimeout(deliveryNoticeTimer);

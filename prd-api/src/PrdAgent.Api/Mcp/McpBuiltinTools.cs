@@ -199,7 +199,7 @@ public static partial class McpBuiltinTools
         {
             Name = "map_speech_generate", RequiredScope = McpCapabilityCatalog.ScopeSpeechGenerate, Method = "POST",
             PathTemplate = "/api/open/speech/runs", RejectUnknownArguments = true,
-            Description = "将文字逐字合成为语音，不改写原文。先查询能力取得实际音色与支持参数。使用声音预设或指定能力；未指定时使用显式默认项。异步返回runId，使用map_speech_get_run查询。成品保存到MAP我的资产的音频分类。重试保持clientRequestId与参数不变；unknown状态禁止自动重复生成。",
+            Description = "将文字逐字合成为语音，不改写原文。先查询能力取得实际音色与支持参数。小何2.0和小何3.0默认按文案自动调整语气，用户未指定读法时省略instructions和emotion。使用声音预设或指定能力；未指定时使用显式默认项。异步返回runId，使用map_speech_get_run查询。成品保存到MAP我的资产的音频分类。重试保持clientRequestId与参数不变；unknown状态禁止自动重复生成。",
             Params = new List<McpToolParam>()
             {
                 new() { Name = "text", In = "body", Required = true, Description = "朗读原文，最多 maxRequestChars 字且不能超过 quota.remaining。超过每段 maxTextChars 时自动分段并合为一份音频，按次计费时每段分别计费。" },

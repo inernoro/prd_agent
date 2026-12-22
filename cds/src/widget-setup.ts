@@ -68,9 +68,9 @@ export const previewSetupScript = String.raw`
     tip.querySelector('[data-later]').onclick=dismiss;
     // A project can install its adapter before the owner enables preview login.
     // Only the server can tell us whether setup is still available.
-    function blocksSetup(){
+    function blocksSetup(candidate=offer){
       var entry=authEntry();
-      return entry&&entry!=='bind';
+      return (entry&&entry!=='bind')||(candidate?.mode==='portal'&&!!document.querySelector('.lg-console-shell[data-cds-portal-login="map.gateway.cds"]'));
     }
     function eligible(){
       return offer&&panel.isConnected&&!panel.hasAttribute('data-runtime')&&!panel.hasAttribute('data-stale')
@@ -103,7 +103,9 @@ export const previewSetupScript = String.raw`
     }
     function populate(info){
       offer=null;hide();section.hidden=true;section.open=false;
-      if(!info||!['project','portal'].includes(info.mode))return;
+      // On the first response there is no previous offer. Check the incoming
+      // mode before exposing the section, even for a single animation frame.
+      if(!info||!['project','portal'].includes(info.mode)||blocksSetup(info))return;
       var url;
       try{url=new URL(info.url);}catch(_error){return;}
       var portal=info.mode==='portal';
