@@ -6,17 +6,17 @@ namespace PrdAgent.Api.Services.Speech;
 /// <summary>快速创作与 MCP 共同读取当前环境的配置。音色标识只在所属能力中唯一。</summary>
 internal static class SpeechVoiceCatalog
 {
-    private const string RecommendedVoiceId = "zh_female_wanwanxiaohe_moon_bigtts";
+    private const string LegacyXiaoheId = "zh_female_wanwanxiaohe_moon_bigtts";
 
     // 火山引擎公开音色表的 1.0 中文 Moon 音色（https://www.volcengine.com/docs/6561/1257544）。
     // 只用于管理员首次启用时的可编辑预设。正常读取始终以本环境保存的目录为准。
     internal static SpeechProfile DoubaoStarter(string poolId) => new()
     {
         Name = "豆包配音", ModelPoolId = poolId, Protocol = "doubao-tts", Enabled = true, IsDefault = true,
-        DefaultVoiceId = RecommendedVoiceId, MinSpeed = 0.5, MaxSpeed = 2,
+        DefaultVoiceId = LegacyXiaoheId, MinSpeed = 0.5, MaxSpeed = 2,
         Voices =
         [
-            new() { Id = RecommendedVoiceId, Name = "湾湾小何", Languages = ["zh"] },
+            new() { Id = LegacyXiaoheId, Name = "湾湾小何", Languages = ["zh"] },
             new() { Id = "zh_female_qinqienvsheng_moon_bigtts", Name = "亲切女声", Languages = ["zh"] },
             new() { Id = "zh_female_linjianvhai_moon_bigtts", Name = "邻家女孩", Languages = ["zh"] },
             new() { Id = "zh_male_yuanboxiaoshu_moon_bigtts", Name = "渊博小叔", Languages = ["zh"] },
@@ -75,7 +75,7 @@ internal static class SpeechVoiceCatalog
     {
         DoubaoSpeech.Xiaohe2 => ("咬字清楚，像同事在身边带着操作。", ["自然对话", "教学演示", "清晰提问"]),
         DoubaoSpeech.Xiaohe3 => ("能从耳语转到惊喜，适合有情绪变化的片段。", ["情绪演绎", "轻笑", "耳语"]),
-        RecommendedVoiceId => ("带台湾腔的轻快女声，适合日常分享。", ["亲切", "生活口播"]),
+        LegacyXiaoheId => ("带台湾腔的轻快女声，适合日常分享。", ["亲切", "生活口播"]),
         "zh_male_shaonianzixin_moon_bigtts" => ("明亮的少年音，适合活力开场。", ["少年感", "中英双语"]),
         "zh_female_shuangkuaisisi_moon_bigtts" => ("爽利明快，适合短句和快节奏介绍。", ["干练", "产品介绍"]),
         "zh_male_yangguangqingnian_moon_bigtts" => ("开朗清新的青年男声，适合活动介绍。", ["阳光", "活动开场"]),
@@ -130,11 +130,17 @@ internal static class SpeechVoiceCatalog
     public static IEnumerable<Entry> Read(IEnumerable<SpeechProfile> profiles, bool quickCreationOnly, string? voice = null)
     {
         var query = voice?.Trim();
-        var entries = profiles.Where(p => p.Enabled).Select(CreateEntry);
+        // 先按环境默认项排序，让直接读取目录首项的旧客户端也能跟随默认设置。
+        var enabled = profiles.Where(p => p.Enabled).OrderByDescending(p => p.IsDefault).ToArray();
+        var primary = enabled.FirstOrDefault(p => p.IsDefault && SupportsNarration(p));
+        // 没有适用的默认能力时，沿用旧目录的湾湾小何推荐规则。
+        var recommended = primary ?? enabled.FirstOrDefault(p => SupportsNarration(p)
+            && p.Voices.Any(v => v.Id == LegacyXiaoheId));
+        var entries = enabled.Select(p => CreateEntry(p,
+            p == recommended ? primary?.DefaultVoiceId ?? LegacyXiaoheId : null));
         if (quickCreationOnly)
             entries = entries.Where(e => e.QuickCreation)
-                .OrderByDescending(e => e.Voices.Any(v => v.Recommended))
-                .ThenByDescending(e => e.Profile.IsDefault);
+                .OrderByDescending(e => e.Profile == recommended);
 
         // 先确定完整目录的推荐顺序，再缩小查询范围。搜索不能回退到另一个音色。
         if (string.IsNullOrEmpty(query)) return entries;
@@ -145,14 +151,16 @@ internal static class SpeechVoiceCatalog
         }).Where(e => e.Voices.Length > 0);
     }
 
-    private static Entry CreateEntry(SpeechProfile profile)
+    private static bool SupportsNarration(SpeechProfile profile) => profile.Protocol == "doubao-tts"
+        && (profile.Formats.Contains("pcm") || profile.Formats.Contains("mp3"));
+
+    private static Entry CreateEntry(SpeechProfile profile, string? recommendedVoiceId)
     {
-        var quickCreation = profile.Protocol == "doubao-tts"
-            && (profile.Formats.Contains("pcm") || profile.Formats.Contains("mp3"));
+        var quickCreation = SupportsNarration(profile);
         var voices = profile.Voices.Select(v =>
         {
             var (description, tags) = Describe(v.Id);
-            return new Voice(v.Id, v.Name, v.Languages, v.PreviewUrl, quickCreation && v.Id == RecommendedVoiceId,
+            return new Voice(v.Id, v.Name, v.Languages, v.PreviewUrl, v.Id == recommendedVoiceId,
                 description, tags, StylesFor(profile, v.Id));
         }).OrderByDescending(v => v.Recommended).ToArray();
         return new Entry(profile, quickCreation, voices);
