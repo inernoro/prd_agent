@@ -268,7 +268,52 @@ describe('预览浮窗的登录接入引导', () => {
     } finally { await page.close(); }
   }, 20000);
 
-  it('真实 V13 浮窗识别网关登录后的用户菜单，提示返回主入口，关闭后可从面板找回', async () => {
+  it('网关直登只用 V13 黑洞右侧操作，提交一次原页路径，登录后不再引导绕道主入口', async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+    const posts: string[] = [];
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    try {
+      const widget = await mountWidget(page);
+      const portal = 'https://primary.example.test/api/v1/auth/cds/gateway';
+      await page.route(portal + '/status', route => route.fulfill({
+        contentType: 'text/html',
+        body: `<script>parent.postMessage({type:'map.gateway.cds',status:'linked'},'https://gateway.example.test')</script>`,
+      }));
+      await page.route(portal + '/start', route => {
+        posts.push(route.request().method() + ' ' + route.request().postData());
+        return route.fulfill({ status: 204 });
+      });
+      await page.evaluate(action => {
+        history.replaceState(null, '', '/login');
+        document.querySelector('main')!.outerHTML = `<main><button>开始身份确认</button></main>
+          <form hidden data-cds-portal-login="map.gateway.cds" method="post" target="_self" action="${action}">
+            <input type="hidden" name="returnTo" value="/usage?range=day" />
+          </form>`;
+      }, portal + '/start');
+      const login = widget.locator('.cds-bar .cds-login');
+      await login.waitFor({ timeout: 4000 });
+      expect(await page.getByRole('button', { name: '一键登录', exact: true }).count()).toBe(1);
+      const badge = await widget.locator('.cds-entry').boundingBox();
+      expect((await login.boundingBox())!.x).toBeGreaterThanOrEqual(badge!.x + badge!.width - 1);
+      expect(posts).toEqual([]);
+      await login.click();
+      await expect.poll(() => posts.length).toBe(1);
+      expect(await login.getAttribute('aria-busy')).toBe('true');
+      expect(posts).toEqual(['POST returnTo=%2Fusage%3Frange%3Dday']);
+      await page.evaluate(() => {
+        history.replaceState(null, '', '/usage?range=day');
+        document.querySelector('form[data-cds-portal-login]')!.remove();
+        document.querySelector('main')!.outerHTML = '<main class="lg-console-shell" data-cds-portal-login="map.gateway.cds"><button aria-label="打开用户菜单">账号</button></main>';
+      });
+      await login.waitFor({ state: 'hidden', timeout: 2000 });
+      expect(await widget.locator('.cds-setup').getAttribute('hidden')).not.toBeNull();
+      expect(await widget.locator('.cds-setup-tip').isVisible()).toBe(false);
+      expect(errors).toEqual([]);
+    } finally { await page.close(); }
+  }, 15000);
+
+  it('旧版网关仍可从 V13 面板找回主入口提示', async () => {
     const page = await browser.newPage();
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));

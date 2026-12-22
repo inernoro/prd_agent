@@ -226,6 +226,112 @@ it('an unsupported topology still requires the original single-use browser check
   expect(state.siteSignInEnabled).toBe(false);
 });
 
+function gatewayClient(url = 'https://map.example.test/', mode = 'portal', pathname = '/login') {
+  const origin = 'https://map.example.test';
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ enabled: false, setup: { mode, url } }));
+  const { state } = client(fetch, undefined, 'https://gateway.example.test' + pathname);
+  const script = buildWidgetScript('owned', 'main');
+  const attrs: Record<string, string> = {
+    'data-cds-portal-login': 'map.gateway.cds', action: origin + '/api/v1/auth/cds/gateway/start',
+  };
+  const form = { hidden: true, method: 'post', target: '_self', elements: [{ type: 'hidden', name: 'returnTo' }],
+    getAttribute: (name: string) => attrs[name], requestSubmit: vi.fn() };
+  const frame = { contentWindow: {}, src: '', setAttribute: vi.fn(), remove: vi.fn() };
+  const appendChild = vi.fn();
+  const win = new EventTarget();
+  const button = { disabled: false, lastChild: { nodeValue: '' }, setAttribute: vi.fn(), removeAttribute: vi.fn() };
+  let present = true;
+  const scope = Object.assign(state, {
+    window: Object.assign(win, { top: win }), projectAccount: { state: 'hidden' },
+    document: { ...state.document, querySelector: (selector: string) => present && selector.startsWith('form[hidden]') ? form : null,
+      createElement: () => frame, body: { appendChild } },
+    branchConnectionState: 'connected', branchStreamInterrupted: false, loginNavigation: null, setInterval, clearInterval,
+    v13Root: { querySelector: (selector: string) => selector.includes('.cds-login') ? button : null },
+  });
+  vm.runInNewContext(script.slice(script.indexOf('function onLoginPage('), script.indexOf('async function readSiteSignInStatus(')), scope);
+  const click = vm.runInNewContext(script.slice(script.indexOf('function syncLoginNavigation('),
+    script.indexOf('  var dragState=')) + 'signInToPreview', scope);
+  const send = (status: string, from = origin, source = frame.contentWindow, type = 'map.gateway.cds') =>
+    win.dispatchEvent(Object.assign(new Event('message'), { origin: from, source, data: { type, status } }));
+  return { state, attrs, form, frame, appendChild, fetch, win, click, button, send, leave: () => { present = false; } };
+}
+
+it.each(['/login', '/llmgw/login', '/llmgw/login/'])('网关 %s 只认配对主入口的当前窗口，点击后立即反馈且只提交一次 POST', async pathname => {
+  const { state, frame, fetch, appendChild, win, send, click, form, button } = gatewayClient(undefined, undefined, pathname);
+  const check = state.checkSiteSignIn();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(fetch).toHaveBeenCalledWith(projectStatusUrl, expect.objectContaining({ credentials: 'omit', redirect: 'error' }));
+  expect(appendChild).toHaveBeenCalledWith(frame);
+  expect(frame.src).toBe('https://map.example.test/api/v1/auth/cds/gateway/status');
+  send('linked', 'https://other.example.test');
+  send('linked', undefined, {});
+  send('linked', undefined, undefined, 'other');
+  send('invalid');
+  expect(frame.remove).not.toHaveBeenCalled();
+  expect(state.siteSignInEnabled).toBe(false);
+  send('linked');
+  await check;
+  expect(frame.remove).toHaveBeenCalledOnce();
+  expect(state.siteSignInEnabled).toBe(true);
+  expect(form.requestSubmit).not.toHaveBeenCalled();
+  const pending = click();
+  click();
+  expect(form.requestSubmit).toHaveBeenCalledOnce();
+  expect(button.disabled).toBe(true);
+  expect(button.lastChild.nodeValue).toBe('正在登录');
+  await vi.advanceTimersByTimeAsync(2100);
+  expect(button.lastChild.nodeValue).toContain('2s');
+  win.dispatchEvent(new Event('pagehide'));
+  await pending;
+  expect(button.disabled).toBe(false);
+});
+
+it.each(['/llmgw/login', '/llmgw/usage', '/other/login'])('非网关登录页或缺少接入声明时 %s 不预读也不显示登录', async pathname => {
+  const { state, fetch, leave } = gatewayClient(undefined, undefined, pathname);
+  if (pathname === '/llmgw/login') leave();
+  await state.checkSiteSignIn();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(state.siteSignInEnabled).toBe(false);
+});
+
+it.each([['unbound', 'portal-bind'], ['signed-out', 'login'], ['switch-account', 'switch'],
+  ['unavailable', 'retry'], ['timeout', 'retry']])('网关状态 %s 只提供恢复操作', async (hint, action) => {
+  const { state, send, form, frame } = gatewayClient();
+  const check = state.checkSiteSignIn();
+  await vi.advanceTimersByTimeAsync(hint === 'timeout' ? 9001 : 1);
+  send(hint);
+  await check;
+  send('linked');
+  expect(state.siteSignInEnabled).toBe(false);
+  expect(state.siteAccountAction).toBe(action);
+  if (hint === 'unbound') expect(state.siteAccountLogin).toBe('https://map.example.test/');
+  expect(frame.remove).toHaveBeenCalledOnce();
+  expect(form.requestSubmit).not.toHaveBeenCalled();
+});
+
+it.each([['https://other.example.test', 'portal'], ['http://map.example.test', 'portal'],
+  ['https://map.example.test/login', 'portal'], ['https://map.example.test', 'project']])(
+  '网关拒绝未配对入口 %s (%s)，不探测也不提交', async (url, mode) => {
+    const { state, appendChild, form } = gatewayClient(url, mode);
+    await state.checkSiteSignIn();
+    expect(appendChild).not.toHaveBeenCalled();
+    expect(state.siteSignInEnabled).toBe(false);
+    expect(form.requestSubmit).not.toHaveBeenCalled();
+  });
+
+it('网关离开登录页撤销未完成的检查，不复用过期结果', async () => {
+  const { state, send, leave, frame } = gatewayClient();
+  const check = state.checkSiteSignIn();
+  await vi.advanceTimersByTimeAsync(1);
+  leave();
+  await state.checkSiteSignIn();
+  expect(frame.remove).toHaveBeenCalledOnce();
+  send('linked');
+  await check;
+  expect(state.siteSignInEnabled).toBe(false);
+});
+
 it('跳转被取消或浏览器拒绝时允许手动重试，不会自动重复登录', async () => {
   vi.useFakeTimers();
   const script = buildWidgetScript('owned', 'main');
