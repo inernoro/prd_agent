@@ -166,6 +166,9 @@
 }
 .lg-consumption-alerts:not([open]) summary { list-style: none; }
 .lg-logs-view .lg-log-summary-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   flex: none;
   padding: 9px 16px;
   gap: 8px 0;
@@ -179,17 +182,43 @@
   padding-left: 18px;
   border-left: 1px solid var(--border-subtle);
 }
+.lg-log-summary-tail {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.lg-log-updating-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  opacity: 0.9;
+}
+@keyframes lg-log-spin-anim {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.lg-log-spin {
+  animation: lg-log-spin-anim 0.9s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .lg-log-spin { animation: none; }
+}
+.lg-log-summary-strip button.lg-log-trend-toggle,
 .lg-log-summary-strip > button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   color: var(--text-secondary);
   font: inherit;
-  margin-left: auto;
   padding: 4px;
   border: none;
   background: transparent;
+  cursor: pointer;
 }
+.lg-log-summary-strip > button { margin-left: auto; }
+.lg-log-summary-strip button.lg-log-trend-toggle:is(:hover,[aria-expanded=true]),
 .lg-log-summary-strip > button:is(:hover,[aria-expanded=true]) { color: var(--accent); }
 .lg-trend-details {
   padding: 8px 16px;

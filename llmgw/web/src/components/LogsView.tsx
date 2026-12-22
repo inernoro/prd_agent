@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { History, RefreshCw, ChartNoAxesCombined, Search, SlidersHorizontal, ScanSearch, X } from 'lucide-react';
-import { getLogs, getLogsMeta, getLogsSessions, getLogsSummary, getLogsTimeseries } from '@/lib/api';
+import { getLogs, getLogsMeta, getLogsSessions, getLogsSummary, getLogsTimeseries, getStoredTenant } from '@/lib/api';
 import type { LlmLogListItem, LogsSummaryData, SessionItem, TimeseriesPoint } from '@/lib/types';
 import { Button, Card, Chip, SectionLoader, Spinner, TabBar } from './ui';
 import { LogTaskRow } from './LogTaskRow';
@@ -15,7 +15,15 @@ import { LogEntityHoverCard } from './LogEntityHoverCard';
 import { LogTableSettings } from './LogTableSettings';
 import { ConsumptionAlertsPanel } from './ConsumptionAlertsPanel';
 import './LogsView.css';
-import { readLogListResume, saveLogListResume } from '@/lib/logListResume';
+import {
+  mergeTopLogRows,
+  readCachedLogsMeta,
+  readLiveLogCache,
+  readLogListResume,
+  saveCachedLogsMeta,
+  saveLiveLogCache,
+  saveLogListResume,
+} from '@/lib/logListResume';
 import { buildLogTraceHref, withLogTaskContext, type LogTaskContext, LOG_FILTER_KEYS } from '@/lib/logNavigation';
 import {
   DASH,
@@ -498,6 +506,11 @@ export function LogsView() {
   const setGroupTasks = (value: boolean) => updateQuery('group', value ? '' : 'none');
   const [taskNavigation, setTaskNavigation] = useState<string[]>([]);
 
+  const rawStoredTenant = typeof getStoredTenant === 'function' ? (getStoredTenant() as unknown) : null;
+  const tenantScope = rawStoredTenant && typeof (rawStoredTenant as { id?: unknown }).id === 'string'
+    ? (rawStoredTenant as { id: string }).id
+    : 'default';
+
   const [meta, setMeta] = useState<{
     models: string[];
     statuses: string[];
@@ -512,27 +525,85 @@ export function LogsView() {
     serviceKeyIds: string[];
     clientCodes: string[];
     environments: string[];
-  }>({
-    models: [],
-    statuses: [],
-    providers: [],
-    appCallers: [],
-    transports: [],
-    requestTypes: [],
-    operations: [],
-    sourceSystems: [],
-    ingressProtocols: [],
-    modelPolicies: [],
-    serviceKeyIds: [],
-    clientCodes: [],
-    environments: [],
+  }>(() => {
+    const cached = readCachedLogsMeta(tenantScope);
+    return {
+      models: cached?.models ?? [],
+      statuses: cached?.statuses ?? [],
+      providers: cached?.providers ?? [],
+      appCallers: cached?.appCallers ?? [],
+      transports: cached?.transports ?? [],
+      requestTypes: cached?.requestTypes ?? [],
+      operations: cached?.operations ?? [],
+      sourceSystems: cached?.sourceSystems ?? [],
+      ingressProtocols: cached?.ingressProtocols ?? [],
+      modelPolicies: cached?.modelPolicies ?? [],
+      serviceKeyIds: cached?.serviceKeyIds ?? [],
+      clientCodes: cached?.clientCodes ?? [],
+      environments: cached?.environments ?? [],
+    };
   });
   const [metaError, setMetaError] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
 
-  const [rows, setRows] = useState<LlmLogListItem[]>([]);
-  const [total, setTotal] = useState(0);
+  const selectedLogId = query.get('transaction');
+  const anchorId = query.get('anchor');
+  const fixedFrom = query.get('from');
+  const fixedTo = query.get('to');
+  const fixedRange = useMemo(() => (
+    fixedFrom && fixedTo && Number.isFinite(Date.parse(fixedFrom)) && Number.isFinite(Date.parse(fixedTo))
+      ? { from: fixedFrom, to: fixedTo }
+      : null
+  ), [fixedFrom, fixedTo]);
+  const openedFromLiveList = query.get('liveList') === '1';
+  const isHistorical = Boolean(fixedRange && !openedFromLiveList);
+  const grouping = subtab === 'generations' && groupTasks && !filterRequestId.trim();
+
+  const liveFilterKey = useMemo(() => (
+    isHistorical || subtab === 'sessions'
+      ? null
+      : JSON.stringify({
+          tenantScope,
+          subtab,
+          presetKey,
+          grouping,
+          model: filterModel || undefined,
+          status: filterStatus || undefined,
+          provider: filterProvider || undefined,
+          appCallerCode: filterAppCaller || undefined,
+          transport: filterTransport || undefined,
+          requestType: filterRequestType || undefined,
+          operation: subtab === 'upstream' ? filterOperation || undefined : undefined,
+          sourceSystem: filterSourceSystem || undefined,
+          ingressProtocol: filterIngressProtocol || undefined,
+          modelPolicy: filterModelPolicy || undefined,
+          releaseCommit: filterReleaseCommit.trim() || undefined,
+          runId: filterRunId.trim() || undefined,
+          requestId: filterRequestId.trim() || undefined,
+          sessionId: filterSessionId.trim() || undefined,
+          modelPoolId: filterModelPoolId.trim() || undefined,
+          serviceKeyId: filterServiceKeyId || undefined,
+          clientCode: filterClientCode || undefined,
+          environment: filterEnvironment || undefined,
+          platformId: filterPlatformId.trim() || undefined,
+          purpose: filterPurpose.trim() || undefined,
+        })
+  ), [
+    isHistorical, tenantScope, subtab, presetKey, grouping,
+    filterModel, filterStatus, filterProvider, filterAppCaller, filterTransport,
+    filterRequestType, filterOperation, filterSourceSystem, filterIngressProtocol,
+    filterModelPolicy, filterReleaseCommit, filterRunId, filterRequestId,
+    filterSessionId, filterModelPoolId, filterServiceKeyId, filterClientCode,
+    filterEnvironment, filterPlatformId, filterPurpose,
+  ]);
+
+  const initialLiveCache = useMemo(() => (!anchorId && liveFilterKey ? readLiveLogCache(liveFilterKey) : null), []);
+
+  const [rows, setRows] = useState<LlmLogListItem[]>(() => initialLiveCache?.rows ?? []);
+  const [total, setTotal] = useState(() => initialLiveCache?.total ?? 0);
   const [loading, setLoading] = useState(false);
+  const [revalidating, setRevalidating] = useState(false);
+  const [insightsLoading, setInsightsLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   // 续取失败的提示。有值时哨兵停止自动取，改由用户点「重试」——
   // 否则哨兵还压在视野里，会对着一个正在报错的接口无限重打。
@@ -543,11 +614,8 @@ export function LogsView() {
   const [sessLoading, setSessLoading] = useState(false);
   const [sessLoadingMore, setSessLoadingMore] = useState(false);
   const [sessMoreError, setSessMoreError] = useState<string | null>(null);
-  const [summary, setSummary] = useState<LogsSummaryData | null>(null);
-  const [series, setSeries] = useState<TimeseriesPoint[]>([]);
-
-  const selectedLogId = query.get('transaction');
-  const anchorId = query.get('anchor');
+  const [summary, setSummary] = useState<LogsSummaryData | null>(() => initialLiveCache?.summary ?? null);
+  const [series, setSeries] = useState<TimeseriesPoint[]>(() => initialLiveCache?.series ?? []);
   const [tablePreferences, setTablePreferences] = useState(initialTablePreferences);
   const [settingsOpen, setSettingsOpen] = useState<LogsSubTab | null>(null);
   const [settingsTab, setSettingsTab] = useState<'columns' | 'density'>('columns');
@@ -568,15 +636,6 @@ export function LogsView() {
     window.localStorage.setItem(TABLE_PREFERENCES_KEY, JSON.stringify(tablePreferences));
   }, [tablePreferences]);
 
-  const fixedFrom = query.get('from');
-  const fixedTo = query.get('to');
-  const fixedRange = useMemo(() => (
-    fixedFrom && fixedTo && Number.isFinite(Date.parse(fixedFrom)) && Number.isFinite(Date.parse(fixedTo))
-      ? { from: fixedFrom, to: fixedTo }
-      : null
-  ), [fixedFrom, fixedTo]);
-  const openedFromLiveList = query.get('liveList') === '1';
-  const isHistorical = Boolean(fixedRange && !openedFromLiveList);
   const [wasHistorical, setWasHistorical] = useState(isHistorical);
   // 离开历史链接时推进窗口。实时列表的详情往返沿用已加载窗口。
   if (wasHistorical !== isHistorical) {
@@ -653,9 +712,12 @@ export function LogsView() {
   }, [fixedRange, selectedLogId, location.pathname, location.search, navigate]);
 
   useEffect(() => {
+    if (readCachedLogsMeta(tenantScope)) return;
+    let cancelled = false;
     getLogsMeta().then((res) => {
+      if (cancelled) return;
       if (res.success && res.data) {
-        setMeta({
+        const nextMeta = {
           models: res.data.models ?? [],
           statuses: res.data.statuses ?? [],
           providers: res.data.providers ?? [],
@@ -669,13 +731,16 @@ export function LogsView() {
           serviceKeyIds: res.data.serviceKeyIds ?? [],
           clientCodes: res.data.clientCodes ?? [],
           environments: res.data.environments ?? [],
-        });
+        };
+        saveCachedLogsMeta(tenantScope, nextMeta);
+        setMeta(nextMeta);
         setMetaError(null);
       } else {
         setMetaError(res.error?.message || '加载筛选项失败');
       }
     });
-  }, []);
+    return () => { cancelled = true; };
+  }, [tenantScope]);
 
   // 请求序号守卫：切筛选/翻页/tab 时丢弃过期响应，避免乱序覆盖（竞态）。
   // 「已成功加载到第几页」。刻意用 ref 而不是 state，且**只在成功时前进**：
@@ -684,8 +749,9 @@ export function LogsView() {
   //   - 写成 state 还会让「刷新」很难做对：refresh 调 loadList(page)，page>1 时按累加语义
   //     把同一页又追加了一遍，60 行刷成 90 行（另一条 P1）。
   // 现在页码只是取数的入参，刷新一律回第 1 页做替换。
-  const loadedPage = useRef(0);
+  const loadedPage = useRef(initialLiveCache?.page ?? 0);
   const rowsKey = useRef<string | null>(null);
+  const loadedLiveKeyRef = useRef<string | null>(initialLiveCache?.liveKey ?? null);
   const loadedSessPage = useRef(0);
   // 追加时按 id 去重。
   // 服务端分页只要排序不稳定（并列 StartedAt 跨页边界），前后两页就可能重叠；
@@ -703,8 +769,14 @@ export function LogsView() {
     })];
   };
 
-  const rowsRef = useRef<LlmLogListItem[]>([]);
+  const rowsRef = useRef<LlmLogListItem[]>(rows);
   rowsRef.current = rows;
+  const totalRef = useRef(total);
+  totalRef.current = total;
+  const summaryRef = useRef<LogsSummaryData | null>(summary);
+  summaryRef.current = summary;
+  const seriesRef = useRef<TimeseriesPoint[]>(series);
+  seriesRef.current = series;
   const sessionsRef = useRef<SessionItem[]>([]);
   sessionsRef.current = sessions;
 
@@ -714,40 +786,125 @@ export function LogsView() {
   const openedRequestIdRef = useRef('');
   const openedExternalIntentRef = useRef('');
 
-  // 瀑布加载：第 1 页替换，后续页追加。
-  // 序号守卫仍然管用——切筛选/切 tab 会让 seq 前进，过期响应直接丢弃，不会把
-  // 上一套筛选的行追加到新列表后面（这是分页改累加最容易漏的一个竞态）。
-  const grouping = subtab === 'generations' && groupTasks && !filterRequestId.trim();
   const resumeKey = JSON.stringify({ ...baseParams, grouping });
+
+  const loadInsights = useCallback(async () => {
+    const seq = ++insightSeq.current;
+    setInsightsLoading(true);
+    try {
+      const [summaryResult, seriesResult] = await Promise.all([
+        getLogsSummary(baseParams),
+        getLogsTimeseries(baseParams),
+      ]);
+      if (seq !== insightSeq.current) return;
+      const nextSummary = summaryResult.success && summaryResult.data ? summaryResult.data : null;
+      const nextSeries = seriesResult.success && seriesResult.data ? seriesResult.data.items ?? [] : [];
+      setSummary(nextSummary);
+      setSeries(nextSeries);
+      if (liveFilterKey && rowsRef.current.length > 0 && loadedLiveKeyRef.current === liveFilterKey) {
+        saveLiveLogCache({
+          liveKey: liveFilterKey,
+          rows: rowsRef.current,
+          total: totalRef.current,
+          page: Math.max(1, loadedPage.current),
+          summary: nextSummary,
+          series: nextSeries,
+          scrollTop: resumeScroll.current,
+        });
+      }
+    } finally {
+      if (seq === insightSeq.current) setInsightsLoading(false);
+    }
+  }, [baseParams, liveFilterKey]);
+
   const loadList = useCallback(
-    async (p: number) => {
+    async (p: number, options?: { revalidate?: boolean }) => {
       const seq = ++listSeq.current;
-      if (p === 1) setLoading(true); else setLoadingMore(true);
+      const isRevalidate = Boolean(p === 1 && options?.revalidate);
+      if (p === 1) {
+        if (isRevalidate) setRevalidating(true);
+        else setLoading(true);
+      } else {
+        setLoadingMore(true);
+      }
       const res = await getLogs({ ...baseParams, groupTasks: grouping ? 'true' : undefined, page: p, pageSize: PAGE_SIZE });
       if (seq !== listSeq.current) return;
       if (res.success && res.data) {
         const incoming = res.data.items ?? [];
         rowsKey.current = resumeKey;
-        setRows((current) => (p === 1 ? incoming : appendUnique(current, incoming, (item) => item.id)));
-        setTotal(res.data.total ?? 0);
+        loadedLiveKeyRef.current = liveFilterKey;
+        let nextRows: LlmLogListItem[];
+        if (p === 1 && isRevalidate) {
+          const merged = mergeTopLogRows(rowsRef.current, incoming, PAGE_SIZE);
+          nextRows = merged.rows;
+          if (merged.resetToFirstPage || loadedPage.current < 1) loadedPage.current = 1;
+        } else if (p === 1) {
+          nextRows = incoming;
+          loadedPage.current = 1;
+        } else {
+          nextRows = appendUnique(rowsRef.current, incoming, (item) => item.id);
+          loadedPage.current = p;
+        }
+        let nextTotal = res.data.total ?? 0;
+        if (incoming.length === 0 && p > 1) {
+          nextTotal = Math.min(nextTotal, nextRows.length);
+        }
+        rowsRef.current = nextRows;
+        totalRef.current = nextTotal;
+        setRows(nextRows);
+        setTotal(nextTotal);
         setListError(null);
         setMoreError(null);
-        loadedPage.current = p; // 只有成功才算「这一页取到了」
-        // 后端返回空页时把 total 拉回已加载数，避免 total 偏大导致哨兵反复触发。
-        if (incoming.length === 0 && p > 1) setTotal((t) => Math.min(t, rowsRef.current.length));
+        if (nextRows.length > 0) {
+          saveLogListResume({
+            key: resumeKey,
+            rows: nextRows,
+            total: nextTotal,
+            page: loadedPage.current,
+            scrollTop: resumeScroll.current,
+          });
+        }
+        if (liveFilterKey) {
+          saveLiveLogCache({
+            liveKey: liveFilterKey,
+            rows: nextRows,
+            total: nextTotal,
+            page: loadedPage.current,
+            summary: summaryRef.current,
+            series: seriesRef.current,
+            scrollTop: resumeScroll.current,
+          });
+        }
+        if (p === 1) {
+          void loadInsights();
+        }
       } else {
         const message = res.error?.message || '加载日志失败';
-        // 首页失败是整屏错误；续取失败只影响底部那一截，两者的出口不同。
-        if (p === 1) setListError(message); else setMoreError(message);
+        // 后台无感刷新失败时保留已展示的记录，仅在无记录时展示整屏错误
+        if (p === 1) {
+          if (!isRevalidate || rowsRef.current.length === 0) setListError(message);
+        } else {
+          setMoreError(message);
+        }
       }
       setLoading(false);
+      setRevalidating(false);
       setLoadingMore(false);
     },
-    [baseParams, grouping, resumeKey],
+    [baseParams, grouping, resumeKey, liveFilterKey, loadInsights],
   );
 
-  const resumeRef = useRef({ key: rowsKey.current, rows, total, page: loadedPage.current, ready: false });
-  resumeRef.current = { key: rowsKey.current, rows, total, page: loadedPage.current, ready: rowsKey.current === resumeKey && !loading && !loadingMore && !listError };
+  const resumeRef = useRef({ key: rowsKey.current, liveKey: liveFilterKey, rows, total, page: loadedPage.current, summary, series, ready: false });
+  resumeRef.current = {
+    key: rowsKey.current,
+    liveKey: liveFilterKey,
+    rows,
+    total,
+    page: loadedPage.current,
+    summary,
+    series,
+    ready: rowsKey.current === resumeKey && !loading && !loadingMore && !listError,
+  };
   const resumeScroll = useRef(0);
   useEffect(() => {
     const capture = (event: Event) => { if (event.target instanceof HTMLElement && event.target.classList.contains('lg-log-table-body')) resumeScroll.current = event.target.scrollTop; };
@@ -755,7 +912,20 @@ export function LogsView() {
     return () => {
       document.removeEventListener('scroll', capture, true);
       const value = resumeRef.current;
-      if (value.ready && value.key && value.rows.length) saveLogListResume({ key: value.key, rows: value.rows, total: value.total, page: value.page, scrollTop: resumeScroll.current });
+      if (value.ready && value.key && value.rows.length) {
+        saveLogListResume({ key: value.key, rows: value.rows, total: value.total, page: value.page, scrollTop: resumeScroll.current });
+      }
+      if (value.liveKey && value.rows.length && loadedLiveKeyRef.current === value.liveKey) {
+        saveLiveLogCache({
+          liveKey: value.liveKey,
+          rows: value.rows,
+          total: value.total,
+          page: Math.max(1, value.page),
+          summary: value.summary,
+          series: value.series,
+          scrollTop: resumeScroll.current,
+        });
+      }
     };
   }, []);
 
@@ -783,63 +953,103 @@ export function LogsView() {
     [baseParams],
   );
 
-  const loadInsights = useCallback(async () => {
-    const seq = ++insightSeq.current;
-    const [summaryResult, seriesResult] = await Promise.all([
-      getLogsSummary(baseParams),
-      getLogsTimeseries(baseParams),
-    ]);
-    if (seq !== insightSeq.current) return;
-    setSummary(summaryResult.success && summaryResult.data ? summaryResult.data : null);
-    setSeries(seriesResult.success && seriesResult.data ? seriesResult.data.items ?? [] : []);
-  }, [baseParams]);
-
-  // 筛选一变就把累加结果清空；不清空的话新旧两套筛选的行会串在一起。
-  //
-  // **total 必须跟着清零。** 只清 rows 会留下 `rows.length(0) < total(上一套筛选的 95)`，
-  // 于是空表格照样挂出哨兵；而首页失败走的是 listError 而不是 moreError（paused 为假），
-  // 哨兵没被暂停，就对着 page=1 无限重打。实测切一次筛选、什么都不做，
-  // 6 秒内发了 312 个请求——这是在自己 DoS 自己。
-  // 清零后 hasMore = 0 < 0 = false，首页回来之前根本不会有哨兵。
+  // 首页取数与无感增量同步：
+  // 1) 带 anchor 返回且精确快照命中时：直接恢复快照与滚动位置，不重复拉第 1 页；
+  // 2) 同一套实时筛选（切页面返回、点刷新、切回标签页）或目标筛选已有内存快照时：保留/直出已有行，不闪全局加载器，后台拉第 1 页将新记录动态插到顶部；
+  // 3) 切换到从未加载过的新筛选或历史固定时间窗时：清空旧行并加载第 1 页，防止新旧筛选串行。
   useEffect(() => {
-    loadedPage.current = 0;
-    loadedSessPage.current = 0;
-    setTaskNavigation([]);
-    setRows([]);
-    setSessions([]);
-    setTotal(0);
-    setSessTotal(0);
-    setMoreError(null);
-    setSessMoreError(null);
-  }, [baseParams]);
-  // 切 tab 同理：业务请求与上游调用共用 rows，留着上一个 tab 的行会先闪一屏错数据。
-  useEffect(() => {
-    loadedPage.current = 0;
-    setTaskNavigation([]);
-    setRows([]);
-    setTotal(0);
-    setMoreError(null);
-  }, [subtab, grouping]);
-  // 首页取数。后续页不走 effect，由 loadMore 直接调用——页码是「取到第几页」的结果，
-  // 不是驱动取数的输入，把它做成 effect 依赖就会出现「失败也算数」的推进。
-  useEffect(() => {
-    if (subtab === 'generations' || subtab === 'upstream') {
-      const saved = refreshToken === 0 && anchorId ? readLogListResume(resumeKey) : null;
-      if (saved) {
-        ++listSeq.current;
-        setLoading(false); setLoadingMore(false); setListError(null); setMoreError(null);
-        rowsKey.current = saved.key;
-        setRows(saved.rows); setTotal(saved.total); loadedPage.current = saved.page;
-        requestAnimationFrame(() => { const body = document.querySelector('.lg-log-table-body'); if (body) { body.scrollTop = saved.scrollTop; resumeScroll.current = saved.scrollTop; } });
-      } else void loadList(1);
+    if (subtab === 'sessions') {
+      loadedPage.current = 0;
+      rowsKey.current = null;
+      loadedLiveKeyRef.current = null;
+      setRows([]);
+      setTotal(0);
+      setRevalidating(false);
+      setMoreError(null);
+      setSessMoreError(null);
+      void loadSessions(1);
+      void loadInsights();
+      return;
     }
-  }, [subtab, loadList, refreshToken]);
-  useEffect(() => {
-    if (subtab === 'sessions') void loadSessions(1);
-  }, [subtab, loadSessions, refreshToken]);
-  useEffect(() => {
-    void loadInsights();
-  }, [loadInsights, refreshToken]);
+
+    loadedSessPage.current = 0;
+    setSessions([]);
+    setSessTotal(0);
+    setSessMoreError(null);
+
+    if (rowsKey.current === resumeKey) {
+      return;
+    }
+
+    const savedExact = refreshToken === 0 && anchorId ? readLogListResume(resumeKey) : null;
+    if (savedExact) {
+      ++listSeq.current;
+      setLoading(false);
+      setRevalidating(false);
+      setLoadingMore(false);
+      setListError(null);
+      setMoreError(null);
+      rowsKey.current = savedExact.key;
+      loadedLiveKeyRef.current = liveFilterKey;
+      rowsRef.current = savedExact.rows;
+      totalRef.current = savedExact.total;
+      setRows(savedExact.rows);
+      setTotal(savedExact.total);
+      loadedPage.current = savedExact.page;
+      requestAnimationFrame(() => {
+        const body = document.querySelector('.lg-log-table-body');
+        if (body) {
+          body.scrollTop = savedExact.scrollTop;
+          resumeScroll.current = savedExact.scrollTop;
+        }
+      });
+      if (!summaryRef.current) void loadInsights();
+      return;
+    }
+
+    const sameLiveFilter = Boolean(
+      liveFilterKey
+      && loadedLiveKeyRef.current === liveFilterKey
+      && rowsRef.current.length > 0,
+    );
+    if (sameLiveFilter) {
+      setMoreError(null);
+      void loadList(1, { revalidate: true });
+      return;
+    }
+
+    const cachedLive = liveFilterKey ? readLiveLogCache(liveFilterKey) : null;
+    if (cachedLive && cachedLive.rows.length > 0) {
+      setLoading(false);
+      setListError(null);
+      setMoreError(null);
+      rowsKey.current = resumeKey;
+      loadedLiveKeyRef.current = liveFilterKey;
+      loadedPage.current = cachedLive.page;
+      rowsRef.current = cachedLive.rows;
+      totalRef.current = cachedLive.total;
+      summaryRef.current = cachedLive.summary;
+      seriesRef.current = cachedLive.series;
+      setRows(cachedLive.rows);
+      setTotal(cachedLive.total);
+      setSummary(cachedLive.summary);
+      setSeries(cachedLive.series);
+      void loadList(1, { revalidate: true });
+      return;
+    }
+
+    loadedPage.current = 0;
+    rowsKey.current = null;
+    loadedLiveKeyRef.current = null;
+    rowsRef.current = [];
+    totalRef.current = 0;
+    setTaskNavigation([]);
+    setRows([]);
+    setTotal(0);
+    setRevalidating(false);
+    setMoreError(null);
+    void loadList(1, { revalidate: false });
+  }, [subtab, resumeKey, liveFilterKey, refreshToken, loadList, loadSessions, loadInsights]);
 
   useEffect(() => {
     if (selectedLogId || isHistorical) return;
@@ -854,7 +1064,7 @@ export function LogsView() {
     const requestId = filterRequestId.trim();
     return requestId ? rows.filter(item => item.requestId === requestId || item.id === requestId) : [];
   }, [filterRequestId, rows]);
-  const requestLookupReady = subtab !== 'sessions' && rowsKey.current === resumeKey && !loading && !loadingMore && !listError;
+  const requestLookupReady = subtab !== 'sessions' && rowsKey.current === resumeKey && !loading && !revalidating && !loadingMore && !listError;
   const ambiguousRequestLookup = requestLookupReady && !selectedLogId && !!filterRequestId.trim() && (requestMatches.length > 1 || total > 1);
 
   useEffect(() => {
@@ -1294,8 +1504,8 @@ export function LogsView() {
           </button>
         ) : null}
         <div className="lg-log-page-actions">
-          <Button variant="ghost" size="sm" aria-label="刷新日志" title="刷新日志" onClick={refresh} disabled={loading || sessLoading}>
-            {loading || sessLoading ? <Spinner size={15} /> : <RefreshCw size={15} />}
+          <Button variant="ghost" size="sm" aria-label="刷新日志" title="刷新日志" onClick={refresh} disabled={loading || revalidating || sessLoading}>
+            {loading || sessLoading ? <Spinner size={15} /> : <RefreshCw size={15} className={revalidating ? 'lg-log-spin' : undefined} />}
           </Button>
           <details className="lg-log-filters lg-log-filter-menu" onKeyDownCapture={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeFilters(event.currentTarget); } }}>
             <summary aria-label="筛选日志" title="筛选日志">
@@ -1427,12 +1637,30 @@ export function LogsView() {
               {summaryFacts.map(fact => (
                 <span key={fact.label}>{fact.label} <strong className="tabular">{fact.value}</strong></span>
               ))}
-              {(series.length > 0 || summary) && (
-                <button type="button" aria-expanded={trendOpen} onClick={() => setTrendOpen(v => !v)}
-                  aria-label={trendOpen ? '收起趋势' : '展开趋势'}>
-                  <ChartNoAxesCombined size={15} />{trendOpen ? '收起' : '趋势与估算'}
-                </button>
-              )}
+              <div className="lg-log-summary-tail">
+                {(revalidating || (insightsLoading && rows.length > 0)) && (
+                  <span
+                    className="lg-log-updating-icon"
+                    data-testid="logs-updating-icon"
+                    role="status"
+                    aria-label="正在更新请求记录"
+                    title="正在后台增量同步最新记录"
+                  >
+                    <RefreshCw size={14} className="lg-log-spin" aria-hidden="true" />
+                  </span>
+                )}
+                {(series.length > 0 || summary || rows.length > 0) && (
+                  <button
+                    type="button"
+                    className="lg-log-trend-toggle"
+                    aria-expanded={trendOpen}
+                    onClick={() => setTrendOpen(v => !v)}
+                    aria-label={trendOpen ? '收起趋势' : '展开趋势'}
+                  >
+                    <ChartNoAxesCombined size={15} />{trendOpen ? '收起' : '趋势与估算'}
+                  </button>
+                )}
+              </div>
             </div>
             {trendOpen && (
               <div className="lg-trend-details">
@@ -1463,7 +1691,7 @@ export function LogsView() {
                 onLoadMore={loadMoreRows}
                 paused={moreError != null}
                 renderGroup={(item, height, columns, gridCols) => item.taskSummary && (
-                  <LogTaskRow key={item.id + ':' + refreshToken} anchor={item} summary={item.taskSummary}
+                  <LogTaskRow key={item.id} anchor={item} summary={item.taskSummary}
                     height={height} columns={columns} gridCols={gridCols} params={baseParams} onOpen={(id, ids) => {
                       setTaskNavigation(ids);
                       openLogDetail(id);

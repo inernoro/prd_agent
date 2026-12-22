@@ -126,16 +126,29 @@ export function ModelCreationPanel({ models, exchanges, modelTypes, onCreated, o
       if (mode === 'quick-pool') {
         const pickedList = models.filter(m => quickPickedModels.has(m.id));
         const boundOfferings = [...logical.offerings];
+        const failedModels: string[] = [];
+        const succeededIds = new Set<string>();
         let pIdx = 1;
         for (const m of pickedList) {
           setBusy(`正在入池 ${pIdx}/${pickedList.length}：${m.modelName}`);
           const b = await createModelOffering(logical.id, {
-            targetKind: 'model', targetId: m.id, upstreamModelId: m.modelName, priority: pIdx * 10, weight: 50,
+            targetKind: 'model', targetId: m.id, upstreamModelId: m.modelName, priority: (boundOfferings.length + 1) * 10, weight: 50,
           });
-          if (b.success) boundOfferings.push(b.data);
+          if (b.success) {
+            boundOfferings.push(b.data);
+            succeededIds.add(m.id);
+          } else {
+            failedModels.push(`${m.modelName}（${b.error?.message || '绑定被拒'}）`);
+          }
           pIdx++;
         }
-        onCreated({ ...logical, offerings: boundOfferings }, boundOfferings.length === 0);
+        const updatedLogical = { ...logical, offerings: boundOfferings };
+        setCreated(updatedLogical);
+        if (failedModels.length > 0) {
+          setQuickPickedModels(prev => new Set([...prev].filter(id => !succeededIds.has(id))));
+          throw new Error(`模型池已创建（已绑定 ${boundOfferings.length} 条），以下模型入池未完成：${failedModels.join('；')}。可调整勾选后点击重试，或关闭后在公开模型页继续绑定。`);
+        }
+        onCreated(updatedLogical, boundOfferings.length === 0);
         return;
       }
       if (mode === 'custom') { onCreated(logical, true); return; }

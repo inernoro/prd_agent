@@ -136,6 +136,9 @@ public sealed class KeyLoopPolicyAndRedactorTests
     [InlineData(404, null, null, "Not Found", null, false, "NOT_FOUND")]
     [InlineData(404, "model_not_found", null, "The model does not exist", null, true, "MODEL_NOT_FOUND")]
     [InlineData(503, null, null, "Service Unavailable", null, true, "UPSTREAM_ERROR")]
+    [InlineData(502, "insufficient_quota", "insufficient_quota", "You exceeded your current quota in SSE", "stream-error", true, "QUOTA_EXHAUSTED")]
+    [InlineData(502, "invalid_api_key", "authentication_error", "Invalid API key in SSE", "stream-error", true, "UNAUTHORIZED")]
+    [InlineData(502, null, null, "SSE 连接未收到终止帧即提前断开", "stream-error", true, "UPSTREAM_ERROR")]
     public void ClassifyUpstreamFailure_MapsEachFailureScenarioAccurately(
         int? status,
         string? code,

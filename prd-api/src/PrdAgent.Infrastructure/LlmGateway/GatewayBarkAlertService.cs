@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -9,6 +10,7 @@ using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
 using PrdAgent.Core.Interfaces;
+using PrdAgent.GatewayTransport;
 using PrdAgent.Infrastructure.Database;
 using PrdAgent.Infrastructure.Security;
 
@@ -58,6 +60,42 @@ public sealed class GatewayBarkAlertService
     private static readonly Regex SecretTokenRegex = new(
         @"(sk-[A-Za-z0-9_\-]{8,}|Bearer\s+[A-Za-z0-9._\-]{8,}|""device_key""\s*:\s*""[^""]+"")",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly HttpClient PinnedBarkHttpClient = new(CreatePinnedBarkHandler(), disposeHandler: false)
+    {
+        Timeout = TimeSpan.FromSeconds(10),
+    };
+
+    private static SocketsHttpHandler CreatePinnedBarkHandler() => new()
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        ConnectCallback = async (context, ct) =>
+        {
+            var addresses = IPAddress.TryParse(context.DnsEndPoint.Host, out var literal)
+                ? [literal]
+                : await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, ct);
+            if (addresses.Length == 0 || addresses.Any(ip => !SafeOutboundAddressPolicy.IsPublicAddress(ip)))
+                throw new InvalidOperationException("Bark 出站连接被拒绝：目标域名解析包含内网或保留 IP。");
+
+            Exception? lastError = null;
+            foreach (var address in addresses)
+            {
+                var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+                try
+                {
+                    await socket.ConnectAsync(new IPEndPoint(address, context.DnsEndPoint.Port), ct);
+                    return new NetworkStream(socket, ownsSocket: true);
+                }
+                catch (Exception ex)
+                {
+                    lastError = ex;
+                    socket.Dispose();
+                }
+            }
+            throw lastError ?? new SocketException((int)SocketError.HostUnreachable);
+        },
+    };
 
     private readonly LlmGatewayDataContext _gatewayDb;
     private readonly IHttpClientFactory _httpClientFactory;
@@ -352,8 +390,7 @@ public sealed class GatewayBarkAlertService
                 Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json"),
             };
 
-            var client = _httpClientFactory.CreateClient("SafeOutbound");
-            using var resp = await client.SendAsync(req, cts.Token);
+            using var resp = await PinnedBarkHttpClient.SendAsync(req, cts.Token);
             receivedResponse = true;
             httpStatus = (int)resp.StatusCode;
             contentType = resp.Content.Headers.ContentType?.MediaType;
@@ -438,17 +475,9 @@ public sealed class GatewayBarkAlertService
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
         if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return false;
-        if (uri.IsLoopback) return false;
-        if (IPAddress.TryParse(uri.Host, out var ip))
-        {
-            var bytes = ip.GetAddressBytes();
-            if (IPAddress.IsLoopback(ip)) return false;
-            if (bytes.Length == 4 && (bytes[0] == 10 || bytes[0] == 127
-                || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31)
-                || (bytes[0] == 192 && bytes[1] == 168)
-                || (bytes[0] == 169 && bytes[1] == 254)))
-                return false;
-        }
+        if (uri.IsLoopback || !string.IsNullOrEmpty(uri.UserInfo)) return false;
+        if (IPAddress.TryParse(uri.Host, out var ip) && !SafeOutboundAddressPolicy.IsPublicAddress(ip))
+            return false;
         return true;
     }
 

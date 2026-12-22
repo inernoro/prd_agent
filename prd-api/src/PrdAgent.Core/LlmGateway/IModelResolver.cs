@@ -84,7 +84,8 @@ public interface IModelResolver
         int slot,
         string errorCode,
         string reason,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? expectedKeyFingerprint = null)
         => Task.FromResult<DateTime?>(null);
 
     /// <summary>到达财务充值时间的回血试探调用成功后，将口袋状态正式切回 ready。</summary>
@@ -240,6 +241,9 @@ public class ModelResolutionResult
 
     /// <summary>当前使用的口袋槽位（1=主力，2=超限，3=兜底）。</summary>
     public int? PocketSlot { get; set; }
+
+    /// <summary>当前使用的口袋密钥安全指纹（用于写回耗尽状态时防止并发换钥匙误标新钥匙）。</summary>
+    public string? PocketKeyFingerprint { get; set; }
 
     /// <summary>当前口袋是否处于到达财务充值时间后的自动回血试探态。</summary>
     public bool PocketIsRefillTrial { get; set; }
@@ -481,7 +485,13 @@ public class ModelResolutionResult
             UpstreamProxy = UpstreamProxy,
             ExchangeAuthScheme = ExchangeAuthScheme,
             ExchangeTransformerConfig = ExchangeTransformerConfig,
-            RetryCandidates = RetryCandidates
+            RetryCandidates = RetryCandidates,
+            PocketGroupId = PocketGroupId,
+            PocketGroupName = PocketGroupName,
+            PocketSlot = PocketSlot,
+            PocketKeyFingerprint = PocketKeyFingerprint,
+            PocketIsRefillTrial = PocketIsRefillTrial,
+            BackupPockets = BackupPockets is { Count: > 0 } ? [.. BackupPockets] : null
         };
     }
 

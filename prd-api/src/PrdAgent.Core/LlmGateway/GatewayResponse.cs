@@ -427,6 +427,24 @@ public class GatewayModelResolution
     /// </summary>
     [JsonIgnore]
     public List<ModelResolutionResult>? RetryCandidates { get; init; }
+
+    [JsonIgnore]
+    public string? PocketGroupId { get; init; }
+
+    [JsonIgnore]
+    public string? PocketGroupName { get; init; }
+
+    [JsonIgnore]
+    public int? PocketSlot { get; init; }
+
+    [JsonIgnore]
+    public string? PocketKeyFingerprint { get; init; }
+
+    [JsonIgnore]
+    public bool PocketIsRefillTrial { get; init; }
+
+    [JsonIgnore]
+    public List<GatewayResolvedPocket>? BackupPockets { get; init; }
 }
 
 /// <summary>

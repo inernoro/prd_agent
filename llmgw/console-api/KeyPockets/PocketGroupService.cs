@@ -4,6 +4,7 @@ using PrdAgent.LlmGw.Alerts;
 using PrdAgent.LlmGw.Auth;
 using PrdAgent.LlmGw.KeyLoop;
 using PrdAgent.LlmGw.Mongo;
+using PrdAgent.LlmGw.Provisioning;
 using PrdAgent.LlmGw.Security;
 
 namespace PrdAgent.LlmGw.KeyPockets;
@@ -122,6 +123,7 @@ public sealed class PocketGroupService
     private IMongoCollection<BsonDocument> GwPlatforms => _gatewayDb.GetCollection<BsonDocument>("llmgw_platforms");
     private IMongoCollection<BsonDocument> MapPlatforms => _mapDb.GetCollection<BsonDocument>("llmplatforms");
     private IMongoCollection<BsonDocument> GwModels => _gatewayDb.GetCollection<BsonDocument>("llmgw_models");
+    private IMongoCollection<BsonDocument> MapModels => _mapDb.GetCollection<BsonDocument>("llmmodels");
     private IMongoCollection<BsonDocument> Audits => _gatewayDb.GetCollection<BsonDocument>("llmgw_operation_audits");
 
     public async Task<PocketGroupsDataDto> ListAsync(HttpContext http, string? platformId, CancellationToken ct)
@@ -188,8 +190,8 @@ public sealed class PocketGroupService
             inheritPlatformEncryptedKey: body.InheritPlatformKeyForSlot1 ? platformDoc.AsNullableString("ApiKeyEncrypted") : null,
             now);
 
-        if (pocketArray.Count == 0)
-            throw new KeyLoopException("EMPTY_POCKETS", "至少需要为 1 号主力口袋填入一把通讯密钥。", 400);
+        if (pocketArray.Count == 0 || !HasPrimarySlotKey(pocketArray))
+            throw new KeyLoopException("PRIMARY_POCKET_REQUIRED", "1 号主力口袋必须配置有效通讯密钥。", 400);
 
         var isDefault = body.IsDefault || existingForPlatform.Count == 0;
         if (isDefault && existingForPlatform.Count > 0)
@@ -279,8 +281,8 @@ public sealed class PocketGroupService
             ? BuildPocketSlotsArray(body.Pockets, existingBySlot, inheritPlatformEncryptedKey: null, now)
             : (existing.TryGetValue("Pockets", out var pv) && pv.IsBsonArray ? pv.AsBsonArray : new BsonArray());
 
-        if (pocketArray.Count == 0)
-            throw new KeyLoopException("EMPTY_POCKETS", "口袋组至少需要保留一个有效密钥口袋。", 400);
+        if (pocketArray.Count == 0 || !HasPrimarySlotKey(pocketArray))
+            throw new KeyLoopException("PRIMARY_POCKET_REQUIRED", "1 号主力口袋必须保留有效通讯密钥。", 400);
 
         if (body.IsDefault)
         {
@@ -303,6 +305,10 @@ public sealed class PocketGroupService
             .Set("UpdatedAt", now);
 
         await PocketGroups.UpdateOneAsync(filter, update, cancellationToken: ct);
+        if (!body.IsDefault)
+        {
+            await EnsurePlatformHasDefaultGroupAsync(tenantId, platformId, preferOtherThanId: id, ct);
+        }
         var fresh = await PocketGroups.Find(filter).FirstOrDefaultAsync(ct) ?? existing;
 
         await Audits.InsertOneAsync(new BsonDocument
@@ -364,30 +370,29 @@ public sealed class PocketGroupService
             throw new KeyLoopException("PLATFORM_NOT_FOUND", "所属上游供应方不存在。", 404);
 
         var platformName = platformDoc.GetStringOrEmpty("Name");
-        var baseUrl = platformDoc.GetStringOrEmpty("ApiUrl");
-        var platformType = platformDoc.AsNullableString("PlatformType") ?? "openai";
+        var testedFp = KeyLoopPolicy.ComputeSafeFingerprint(decResult.PlainText);
         var correlationId = "pkt-recover-" + Guid.NewGuid().ToString("N")[..16];
 
-        var probe = await _invoker.VerifyAuthAndModelsAsync(
+        var probe = await VerifyPocketQuotaRecoveryAsync(
             tenantId: tenantId,
-            correlationId: correlationId,
-            targetType: "pocket_group",
-            targetId: $"{id}:slot{slot}",
-            serviceName: $"{platformName} ({PocketSchedulePolicy.PocketRoleLabel(slot)})",
-            protocolOrType: platformType,
-            baseUrl: baseUrl,
+            groupDoc: groupDoc,
+            slot: slot,
             plainKey: decResult.PlainText,
-            proxyOwnerDoc: platformDoc,
-            exchangeAuthScheme: null,
-            exchangeModelHint: null,
+            keyFingerprint: testedFp,
+            platformDoc: platformDoc,
+            correlationId: correlationId,
             timeoutSeconds: 15,
             ct: ct);
 
         var now = DateTime.UtcNow;
-        var recovered = probe.Connected && probe.AuthPassed;
+        var recovered = probe.QuotaConfirmed;
         var slotFilter = Builders<BsonDocument>.Filter.And(
             filter,
-            Builders<BsonDocument>.Filter.ElemMatch("Pockets", Builders<BsonDocument>.Filter.Eq("Slot", slot)));
+            Builders<BsonDocument>.Filter.ElemMatch(
+                "Pockets",
+                Builders<BsonDocument>.Filter.And(
+                    Builders<BsonDocument>.Filter.Eq("Slot", slot),
+                    Builders<BsonDocument>.Filter.Eq("ApiKeyEncrypted", encrypted))));
 
         if (recovered)
         {
@@ -395,13 +400,29 @@ public sealed class PocketGroupService
                 .Set("Pockets.$.State", "ready")
                 .Set("Pockets.$.ExhaustedAt", BsonNull.Value)
                 .Set("Pockets.$.NextRefillAt", BsonNull.Value)
+                .Unset("Pockets.$.RefillWorkerNextProbeAt")
                 .Set("Pockets.$.LastRecoveredAt", now)
                 .Set("Pockets.$.LastErrorCode", BsonNull.Value)
                 .Set("Pockets.$.LastErrorReason", BsonNull.Value)
                 .Set("UpdatedAt", now);
-            await PocketGroups.UpdateOneAsync(slotFilter, recoverUpdate, cancellationToken: ct);
-            await _barkService.TryNotifyRefillRecoveredAsync(
-                tenantId, platformName, groupDoc.GetStringOrEmpty("Name"), slot, manualTrigger: true, ct);
+            var updateRes = await PocketGroups.UpdateOneAsync(slotFilter, recoverUpdate, cancellationToken: ct);
+            if (updateRes.MatchedCount > 0)
+            {
+                await _barkService.TryNotifyRefillRecoveredAsync(
+                    tenantId, platformName, groupDoc.GetStringOrEmpty("Name"), slot, manualTrigger: true, ct);
+            }
+        }
+        else if (probe.AuthOnlyWithoutInferenceModel)
+        {
+            // 上游鉴权连通，但该供应方暂无可用于低成本额度试调用的对话/向量型号：
+            // 不提前把耗尽态标为 ready，而是把 NextRefillAt 设为当前时刻，交由下一次真实业务请求在首字节前无感试探额度并确认恢复。
+            var armTrialUpdate = Builders<BsonDocument>.Update
+                .Set("Pockets.$.NextRefillAt", now)
+                .Set("Pockets.$.RefillWorkerNextProbeAt", now.AddHours(6))
+                .Set("Pockets.$.LastErrorCode", "QUOTA_TRIAL_ARMED")
+                .Set("Pockets.$.LastErrorReason", probe.Reason ?? probe.ShortText)
+                .Set("UpdatedAt", now);
+            await PocketGroups.UpdateOneAsync(slotFilter, armTrialUpdate, cancellationToken: ct);
         }
         else
         {
@@ -437,8 +458,10 @@ public sealed class PocketGroupService
             HttpStatus = probe.HttpStatus,
             ElapsedMs = probe.ElapsedMs,
             Message = recovered
-                ? $"{PocketSchedulePolicy.PocketRoleLabel(slot)}探测通过，已立即恢复可用并归位。"
-                : $"{PocketSchedulePolicy.PocketRoleLabel(slot)}探测仍未通过：{probe.ShortText}",
+                ? $"{PocketSchedulePolicy.PocketRoleLabel(slot)}真实额度试调用通过，已立即恢复可用并归位。"
+                : probe.AuthOnlyWithoutInferenceModel
+                    ? $"{PocketSchedulePolicy.PocketRoleLabel(slot)}鉴权已连通；因暂无对话/向量型号可用于零成本试调用，已开放下一次真实业务请求在首字节前自动核验额度并归位。"
+                    : $"{PocketSchedulePolicy.PocketRoleLabel(slot)}额度探测仍未通过：{probe.ShortText}",
             Reason = probe.Reason,
             Next = probe.Next,
             Group = MapPocketGroup(fresh, platformMap, modelDocs, revealFp: true, now),
@@ -472,7 +495,13 @@ public sealed class PocketGroupService
                 409);
         }
 
+        var deletedPlatformId = existing.GetStringOrEmpty("PlatformId");
+        var wasDefault = existing.AsNullableBool("IsDefault") ?? false;
         await PocketGroups.DeleteOneAsync(filter, ct);
+        if (wasDefault && deletedPlatformId.Length > 0)
+        {
+            await EnsurePlatformHasDefaultGroupAsync(tenantId, deletedPlatformId, preferOtherThanId: id, ct);
+        }
         await Audits.InsertOneAsync(new BsonDocument
         {
             { "_id", Guid.NewGuid().ToString("N") },
@@ -492,97 +521,175 @@ public sealed class PocketGroupService
     public async Task ProbeDueRefillsOnceAsync(CancellationToken ct)
     {
         var now = DateTime.UtcNow;
-        var dueFilter = Builders<BsonDocument>.Filter.And(
-            Builders<BsonDocument>.Filter.Eq("Enabled", true),
-            Builders<BsonDocument>.Filter.ElemMatch(
-                "Pockets",
-                Builders<BsonDocument>.Filter.And(
-                    Builders<BsonDocument>.Filter.Eq("State", "exhausted"),
-                    Builders<BsonDocument>.Filter.Lte("NextRefillAt", now))));
+        var fb = Builders<BsonDocument>.Filter;
+        var duePocketElemFilter = fb.And(
+            fb.Eq("State", "exhausted"),
+            fb.Lte("NextRefillAt", now),
+            fb.Or(
+                fb.Exists("RefillWorkerNextProbeAt", false),
+                fb.Eq("RefillWorkerNextProbeAt", BsonNull.Value),
+                fb.Lte("RefillWorkerNextProbeAt", now)));
+        var dueFilter = fb.And(
+            fb.Eq("Enabled", true),
+            fb.ElemMatch("Pockets", duePocketElemFilter),
+            fb.Or(
+                fb.Exists("RefillProbeLeaseUntil", false),
+                fb.Eq("RefillProbeLeaseUntil", BsonNull.Value),
+                fb.Lt("RefillProbeLeaseUntil", now)));
 
-        var dueGroups = await PocketGroups.Find(dueFilter).Limit(25).ToListAsync(ct);
+        var dueGroups = await PocketGroups.Find(dueFilter)
+            .Sort(Builders<BsonDocument>.Sort
+                .Ascending("RefillWorkerLastScannedAt")
+                .Ascending("Pockets.NextRefillAt"))
+            .Limit(25)
+            .ToListAsync(ct);
         if (dueGroups.Count == 0) return;
 
-        foreach (var groupDoc in dueGroups)
+        foreach (var snapshot in dueGroups)
         {
-            var tenantId = groupDoc.GetStringOrEmpty("TenantId");
-            var groupId = groupDoc.GetStringOrEmpty("_id");
-            var groupName = groupDoc.GetStringOrEmpty("Name");
-            var platformId = groupDoc.GetStringOrEmpty("PlatformId");
-            if (tenantId.Length == 0 || groupId.Length == 0 || platformId.Length == 0) continue;
+            ct.ThrowIfCancellationRequested();
+            var tenantId = snapshot.GetStringOrEmpty("TenantId");
+            var groupId = snapshot.GetStringOrEmpty("_id");
+            var platformId = snapshot.GetStringOrEmpty("PlatformId");
+            if (groupId.Length == 0) continue;
 
-            var platformMap = await LoadPlatformMapAsync(tenantId, ct);
-            if (!platformMap.TryGetValue(platformId, out var platformDoc)) continue;
-            if (platformDoc.AsNullableBool("Enabled") == false) continue;
+            var leaseUntil = DateTime.UtcNow.AddSeconds(55);
+            var claimed = await PocketGroups.FindOneAndUpdateAsync(
+                fb.And(dueFilter, fb.Eq("_id", groupId)),
+                Builders<BsonDocument>.Update
+                    .Set("RefillProbeLeaseUntil", leaseUntil)
+                    .Set("RefillWorkerLastScannedAt", now),
+                new FindOneAndUpdateOptions<BsonDocument> { ReturnDocument = ReturnDocument.After },
+                ct);
+            if (claimed is null) continue;
 
-            var platformName = platformDoc.GetStringOrEmpty("Name");
-            var baseUrl = platformDoc.GetStringOrEmpty("ApiUrl");
-            var platformType = platformDoc.AsNullableString("PlatformType") ?? "openai";
-
-            foreach (var (slot, pocketDoc) in ReadPocketDocsBySlot(groupDoc).OrderBy(k => k.Key))
+            try
             {
-                var state = (pocketDoc.AsNullableString("State") ?? "ready").Trim().ToLowerInvariant();
-                var nextRefill = pocketDoc.AsNullableUtcDateTime("NextRefillAt");
-                if (state != "exhausted" || !nextRefill.HasValue || nextRefill.Value > now)
-                    continue;
-
-                var decResult = GwApiKeyCrypto.Decrypt(pocketDoc.GetStringOrEmpty("ApiKeyEncrypted"), _config);
-                if (!decResult.Success || string.IsNullOrWhiteSpace(decResult.PlainText))
-                    continue;
-
-                var probe = await _invoker.VerifyAuthAndModelsAsync(
-                    tenantId: tenantId,
-                    correlationId: "pkt-auto-" + Guid.NewGuid().ToString("N")[..16],
-                    targetType: "pocket_group_auto_refill",
-                    targetId: $"{groupId}:slot{slot}",
-                    serviceName: $"{platformName} ({PocketSchedulePolicy.PocketRoleLabel(slot)})",
-                    protocolOrType: platformType,
-                    baseUrl: baseUrl,
-                    plainKey: decResult.PlainText,
-                    proxyOwnerDoc: platformDoc,
-                    exchangeAuthScheme: null,
-                    exchangeModelHint: null,
-                    timeoutSeconds: 12,
-                    ct: ct);
-
-                var slotFilter = Builders<BsonDocument>.Filter.And(
-                    Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
-                    Builders<BsonDocument>.Filter.Eq("_id", groupId),
-                    Builders<BsonDocument>.Filter.ElemMatch("Pockets", Builders<BsonDocument>.Filter.Eq("Slot", slot)));
-
-                if (probe.Connected && probe.AuthPassed)
+                var groupName = claimed.GetStringOrEmpty("Name");
+                if (tenantId.Length == 0 || platformId.Length == 0)
                 {
-                    await PocketGroups.UpdateOneAsync(
-                        slotFilter,
-                        Builders<BsonDocument>.Update
-                            .Set("Pockets.$.State", "ready")
-                            .Set("Pockets.$.ExhaustedAt", BsonNull.Value)
-                            .Set("Pockets.$.NextRefillAt", BsonNull.Value)
-                            .Set("Pockets.$.LastRecoveredAt", DateTime.UtcNow)
-                            .Set("Pockets.$.LastErrorCode", BsonNull.Value)
-                            .Set("Pockets.$.LastErrorReason", BsonNull.Value)
-                            .Set("UpdatedAt", DateTime.UtcNow),
-                        cancellationToken: ct);
-
-                    _logger.LogInformation(
-                        "[PocketRefillWorker] {Platform} 口袋组 {Group} 的 {Slot} 号口袋到达财务充值时间并探测通过，已自动归位",
-                        platformName, groupName, slot);
-
-                    await _barkService.TryNotifyRefillRecoveredAsync(
-                        tenantId, platformName, groupName, slot, manualTrigger: false, ct);
+                    await SnoozeDuePocketsInGroupAsync(claimed, now, now.AddMinutes(30), "INVALID_GROUP_META", "口袋组缺少租户或供应方元数据，延后复探。");
+                    continue;
                 }
-                else
+
+                var platformMap = await LoadPlatformMapAsync(tenantId, ct);
+                if (!platformMap.TryGetValue(platformId, out var platformDoc))
                 {
-                    // 若财务延迟充值或鉴权仍失败，延后 15 分钟再自动复探，避免每分钟高频打扰上游。
-                    var retryAt = DateTime.UtcNow.AddMinutes(15);
-                    await PocketGroups.UpdateOneAsync(
-                        slotFilter,
-                        Builders<BsonDocument>.Update
-                            .Set("Pockets.$.NextRefillAt", retryAt)
-                            .Set("Pockets.$.LastErrorReason", probe.Reason ?? probe.ShortText)
-                            .Set("UpdatedAt", DateTime.UtcNow),
-                        cancellationToken: ct);
+                    await SnoozeDuePocketsInGroupAsync(claimed, now, now.AddMinutes(30), "PLATFORM_NOT_FOUND", "所属上游供应方不存在，延后自动复探。");
+                    continue;
                 }
+                if (platformDoc.AsNullableBool("Enabled") == false)
+                {
+                    await SnoozeDuePocketsInGroupAsync(claimed, now, now.AddMinutes(15), "PLATFORM_DISABLED", "所属上游供应方当前已停用，延后自动复探。");
+                    continue;
+                }
+
+                var platformName = platformDoc.GetStringOrEmpty("Name");
+
+                foreach (var (slot, pocketDoc) in ReadPocketDocsBySlot(claimed).OrderBy(k => k.Key))
+                {
+                    var state = (pocketDoc.AsNullableString("State") ?? "ready").Trim().ToLowerInvariant();
+                    var nextRefill = pocketDoc.AsNullableUtcDateTime("NextRefillAt");
+                    var workerNextProbe = pocketDoc.AsNullableUtcDateTime("RefillWorkerNextProbeAt");
+                    if (state != "exhausted" || !nextRefill.HasValue || nextRefill.Value > now)
+                        continue;
+                    if (workerNextProbe.HasValue && workerNextProbe.Value > now)
+                        continue;
+
+                    var encrypted = pocketDoc.GetStringOrEmpty("ApiKeyEncrypted");
+                    var slotFilter = fb.And(
+                        fb.Eq("TenantId", tenantId),
+                        fb.Eq("_id", groupId),
+                        fb.ElemMatch(
+                            "Pockets",
+                            fb.And(
+                                fb.Eq("Slot", slot),
+                                fb.Eq("ApiKeyEncrypted", encrypted))));
+
+                    var decResult = GwApiKeyCrypto.Decrypt(encrypted, _config);
+                    if (!decResult.Success || string.IsNullOrWhiteSpace(decResult.PlainText))
+                    {
+                        await PocketGroups.UpdateOneAsync(
+                            slotFilter,
+                            Builders<BsonDocument>.Update
+                                .Set("Pockets.$.NextRefillAt", DateTime.UtcNow.AddMinutes(30))
+                                .Set("Pockets.$.LastErrorCode", "KEY_UNREADABLE")
+                                .Set("Pockets.$.LastErrorReason", "口袋密钥无法解密，延后自动复探。")
+                                .Set("UpdatedAt", DateTime.UtcNow),
+                            cancellationToken: ct);
+                        continue;
+                    }
+
+                    var testedFp = KeyLoopPolicy.ComputeSafeFingerprint(decResult.PlainText);
+                    var probe = await VerifyPocketQuotaRecoveryAsync(
+                        tenantId: tenantId,
+                        groupDoc: claimed,
+                        slot: slot,
+                        plainKey: decResult.PlainText,
+                        keyFingerprint: testedFp,
+                        platformDoc: platformDoc,
+                        correlationId: "pkt-auto-" + Guid.NewGuid().ToString("N")[..16],
+                        timeoutSeconds: 12,
+                        ct: ct);
+
+                    if (probe.QuotaConfirmed)
+                    {
+                        var updateRes = await PocketGroups.UpdateOneAsync(
+                            slotFilter,
+                            Builders<BsonDocument>.Update
+                                .Set("Pockets.$.State", "ready")
+                                .Set("Pockets.$.ExhaustedAt", BsonNull.Value)
+                                .Set("Pockets.$.NextRefillAt", BsonNull.Value)
+                                .Unset("Pockets.$.RefillWorkerNextProbeAt")
+                                .Set("Pockets.$.LastRecoveredAt", DateTime.UtcNow)
+                                .Set("Pockets.$.LastErrorCode", BsonNull.Value)
+                                .Set("Pockets.$.LastErrorReason", BsonNull.Value)
+                                .Set("UpdatedAt", DateTime.UtcNow),
+                            cancellationToken: ct);
+
+                        if (updateRes.MatchedCount > 0)
+                        {
+                            _logger.LogInformation(
+                                "[PocketRefillWorker] {Platform} 口袋组 {Group} 的 {Slot} 号口袋到达财务充值时间并通过真实额度探测，已自动归位",
+                                platformName, groupName, slot);
+
+                            await _barkService.TryNotifyRefillRecoveredAsync(
+                                tenantId, platformName, groupName, slot, manualTrigger: false, ct);
+                        }
+                    }
+                    else if (probe.AuthOnlyWithoutInferenceModel)
+                    {
+                        // 暂无对话/向量型号可低成本探测真实余额：保留 NextRefillAt <= now 供数据面下一次真实请求首字节前无感试探，同时延后后台巡检防止重复空跑。
+                        await PocketGroups.UpdateOneAsync(
+                            slotFilter,
+                            Builders<BsonDocument>.Update
+                                .Set("Pockets.$.RefillWorkerNextProbeAt", DateTime.UtcNow.AddHours(6))
+                                .Set("Pockets.$.LastErrorCode", "QUOTA_TRIAL_ARMED")
+                                .Set("Pockets.$.LastErrorReason", probe.Reason ?? probe.ShortText)
+                                .Set("UpdatedAt", DateTime.UtcNow),
+                            cancellationToken: ct);
+                    }
+                    else
+                    {
+                        // 若财务延迟充值或推理仍因额度/鉴权失败，延后 15 分钟再自动复探，避免每分钟高频打扰上游。
+                        var retryAt = DateTime.UtcNow.AddMinutes(15);
+                        await PocketGroups.UpdateOneAsync(
+                            slotFilter,
+                            Builders<BsonDocument>.Update
+                                .Set("Pockets.$.NextRefillAt", retryAt)
+                                .Set("Pockets.$.LastErrorCode", probe.FailureKind ?? $"HTTP_{probe.HttpStatus?.ToString() ?? "ERR"}")
+                                .Set("Pockets.$.LastErrorReason", probe.Reason ?? probe.ShortText)
+                                .Set("UpdatedAt", DateTime.UtcNow),
+                            cancellationToken: ct);
+                    }
+                }
+            }
+            finally
+            {
+                await PocketGroups.UpdateOneAsync(
+                    fb.And(fb.Eq("_id", groupId), fb.Eq("RefillProbeLeaseUntil", leaseUntil)),
+                    Builders<BsonDocument>.Update.Unset("RefillProbeLeaseUntil"),
+                    cancellationToken: CancellationToken.None);
             }
         }
     }
@@ -841,5 +948,245 @@ public sealed class PocketGroupService
             }
         }
         return dict;
+    }
+
+    private sealed record PocketQuotaRecoveryProbeResult(
+        bool QuotaConfirmed,
+        bool AuthOnlyWithoutInferenceModel,
+        int? HttpStatus,
+        long ElapsedMs,
+        string? FailureKind,
+        string ShortText,
+        string? Reason,
+        string? Next);
+
+    private static bool HasPrimarySlotKey(BsonArray pocketArray)
+    {
+        return pocketArray
+            .Where(x => x.IsBsonDocument)
+            .Select(x => x.AsBsonDocument)
+            .Any(p => (p.AsNullableInt("Slot") ?? 0) == 1
+                      && !string.IsNullOrWhiteSpace(p.AsNullableString("ApiKeyEncrypted")));
+    }
+
+    private async Task EnsurePlatformHasDefaultGroupAsync(
+        string tenantId,
+        string platformId,
+        string? preferOtherThanId,
+        CancellationToken ct)
+    {
+        var groups = await PocketGroups
+            .Find(Builders<BsonDocument>.Filter.And(
+                Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
+                Builders<BsonDocument>.Filter.Eq("PlatformId", platformId)))
+            .Sort(Builders<BsonDocument>.Sort.Descending("Enabled").Ascending("CreatedAt"))
+            .ToListAsync(ct);
+
+        if (groups.Count == 0 || groups.Any(g => g.AsNullableBool("IsDefault") == true))
+            return;
+
+        var replacement = groups.FirstOrDefault(g =>
+                              !string.Equals(g.GetStringOrEmpty("_id"), preferOtherThanId, StringComparison.Ordinal)
+                              && (g.AsNullableBool("Enabled") ?? true))
+                          ?? groups.FirstOrDefault(g =>
+                              !string.Equals(g.GetStringOrEmpty("_id"), preferOtherThanId, StringComparison.Ordinal))
+                          ?? groups[0];
+
+        var replacementId = replacement.GetStringOrEmpty("_id");
+        if (replacementId.Length == 0) return;
+
+        await PocketGroups.UpdateOneAsync(
+            Builders<BsonDocument>.Filter.And(
+                Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
+                Builders<BsonDocument>.Filter.Eq("_id", replacementId)),
+            Builders<BsonDocument>.Update
+                .Set("IsDefault", true)
+                .Set("UpdatedAt", DateTime.UtcNow),
+            cancellationToken: ct);
+    }
+
+    private async Task SnoozeDuePocketsInGroupAsync(
+        BsonDocument groupDoc,
+        DateTime now,
+        DateTime retryAt,
+        string errorCode,
+        string errorReason)
+    {
+        var groupId = groupDoc.GetStringOrEmpty("_id");
+        if (groupId.Length == 0) return;
+        foreach (var (slot, pocketDoc) in ReadPocketDocsBySlot(groupDoc))
+        {
+            var state = (pocketDoc.AsNullableString("State") ?? "ready").Trim().ToLowerInvariant();
+            var nextRefill = pocketDoc.AsNullableUtcDateTime("NextRefillAt");
+            if (state != "exhausted" || !nextRefill.HasValue || nextRefill.Value > now)
+                continue;
+
+            await PocketGroups.UpdateOneAsync(
+                Builders<BsonDocument>.Filter.And(
+                    Builders<BsonDocument>.Filter.Eq("_id", groupId),
+                    Builders<BsonDocument>.Filter.ElemMatch("Pockets", Builders<BsonDocument>.Filter.Eq("Slot", slot))),
+                Builders<BsonDocument>.Update
+                    .Set("Pockets.$.NextRefillAt", retryAt)
+                    .Set("Pockets.$.LastErrorCode", errorCode)
+                    .Set("Pockets.$.LastErrorReason", errorReason)
+                    .Set("UpdatedAt", DateTime.UtcNow),
+                cancellationToken: CancellationToken.None);
+        }
+    }
+
+    private async Task<PocketQuotaRecoveryProbeResult> VerifyPocketQuotaRecoveryAsync(
+        string tenantId,
+        BsonDocument groupDoc,
+        int slot,
+        string plainKey,
+        string? keyFingerprint,
+        BsonDocument platformDoc,
+        string correlationId,
+        int timeoutSeconds,
+        CancellationToken ct)
+    {
+        var groupId = groupDoc.GetStringOrEmpty("_id");
+        var platformId = groupDoc.GetStringOrEmpty("PlatformId");
+        var isDefaultGroup = groupDoc.AsNullableBool("IsDefault") ?? false;
+        var platformName = platformDoc.GetStringOrEmpty("Name");
+        var baseUrl = platformDoc.GetStringOrEmpty("ApiUrl");
+        var platformType = platformDoc.AsNullableString("PlatformType") ?? "openai";
+
+        var probeModel = await TryFindQuotaProbeModelAsync(tenantId, platformId, groupId, isDefaultGroup, ct);
+        if (probeModel is not null)
+        {
+            var modelId = probeModel.GetStringOrEmpty("_id");
+            var upstreamModel = probeModel.GetStringOrEmpty("ModelName");
+            var modelBaseUrl = probeModel.AsNullableString("ApiUrl") ?? baseUrl;
+            var modelProto = probeModel.AsNullableString("Protocol") ?? platformType;
+
+            var target = new ResolvedInvokeTarget(
+                TenantId: tenantId,
+                TargetType: "model",
+                TargetId: modelId,
+                TargetName: upstreamModel,
+                ProviderName: platformName,
+                PlatformId: platformId,
+                Protocol: modelProto,
+                BaseUrl: modelBaseUrl,
+                EndpointPath: null,
+                UpstreamModelId: upstreamModel,
+                PlainApiKey: plainKey,
+                KeyFingerprint: keyFingerprint ?? string.Empty,
+                ProxyOwnerDoc: platformDoc,
+                ModelDoc: probeModel);
+
+            var invoke = await _invoker.InvokeMinimalModelProbeAsync(
+                target: target,
+                correlationId: correlationId,
+                requestPurpose: KeyLoopConstants.PurposeKeyVerification,
+                writeRequestLog: false,
+                timeoutSeconds: timeoutSeconds,
+                ct: ct);
+
+            return new PocketQuotaRecoveryProbeResult(
+                QuotaConfirmed: invoke.Passed,
+                AuthOnlyWithoutInferenceModel: false,
+                HttpStatus: invoke.HttpStatus,
+                ElapsedMs: invoke.ElapsedMs,
+                FailureKind: invoke.FailureKind,
+                ShortText: invoke.Passed ? "额度已恢复" : (invoke.Reason ?? invoke.FailureKind ?? "试调用未通过"),
+                Reason: invoke.Reason,
+                Next: invoke.Next);
+        }
+
+        var authProbe = await _invoker.VerifyAuthAndModelsAsync(
+            tenantId: tenantId,
+            correlationId: correlationId,
+            targetType: "pocket_group",
+            targetId: $"{groupId}:slot{slot}",
+            serviceName: $"{platformName} ({PocketSchedulePolicy.PocketRoleLabel(slot)})",
+            protocolOrType: platformType,
+            baseUrl: baseUrl,
+            plainKey: plainKey,
+            proxyOwnerDoc: platformDoc,
+            exchangeAuthScheme: null,
+            exchangeModelHint: null,
+            timeoutSeconds: timeoutSeconds,
+            ct: ct);
+
+        if (authProbe.Connected && authProbe.AuthPassed)
+        {
+            return new PocketQuotaRecoveryProbeResult(
+                QuotaConfirmed: false,
+                AuthOnlyWithoutInferenceModel: true,
+                HttpStatus: authProbe.HttpStatus,
+                ElapsedMs: authProbe.ElapsedMs,
+                FailureKind: "QUOTA_TRIAL_ARMED",
+                ShortText: "鉴权已通，待真实请求核验额度",
+                Reason: "该供应方下暂无可用于低成本试调用的对话或向量型号，已开放下一次真实业务请求在首字节前自动核验额度。",
+                Next: "发起一次真实请求即可自动核验并完成恢复归位；或在该上游登记一个对话/向量型号后重新点击恢复探测。");
+        }
+
+        return new PocketQuotaRecoveryProbeResult(
+            QuotaConfirmed: false,
+            AuthOnlyWithoutInferenceModel: false,
+            HttpStatus: authProbe.HttpStatus,
+            ElapsedMs: authProbe.ElapsedMs,
+            FailureKind: authProbe.FailureKind,
+            ShortText: authProbe.ShortText,
+            Reason: authProbe.Reason,
+            Next: authProbe.Next);
+    }
+
+    private async Task<BsonDocument?> TryFindQuotaProbeModelAsync(
+        string tenantId,
+        string platformId,
+        string groupId,
+        bool isDefaultGroup,
+        CancellationToken ct)
+    {
+        var gwModels = await GwModels.Find(Builders<BsonDocument>.Filter.And(
+                Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
+                Builders<BsonDocument>.Filter.Eq("PlatformId", platformId)))
+            .ToListAsync(ct);
+
+        var candidates = new List<BsonDocument>(gwModels);
+        if (string.Equals(tenantId, _internalTenantId, StringComparison.Ordinal))
+        {
+            var seenIds = new HashSet<string>(gwModels.Select(m => m.GetStringOrEmpty("_id")), StringComparer.Ordinal);
+            var mapModels = await MapModels.Find(Builders<BsonDocument>.Filter.Eq("PlatformId", platformId)).ToListAsync(ct);
+            foreach (var mm in mapModels)
+            {
+                var id = mm.GetStringOrEmpty("_id");
+                if (id.Length > 0 && seenIds.Add(id))
+                    candidates.Add(mm);
+            }
+        }
+
+        static bool SupportsLowCostQuotaProbe(BsonDocument m)
+        {
+            if ((m.AsNullableBool("Enabled") ?? true) == false) return false;
+            var modelName = m.GetStringOrEmpty("ModelName");
+            if (modelName.Length == 0) return false;
+            var caps = KeyLoopPolicy.ReadEnabledCapabilities(m);
+            var inferred = ProviderPresets.InferCapabilities(modelName);
+            var hasChatOrEmb = caps.Contains("chat") || caps.Contains("code") || caps.Contains("vision")
+                || caps.Contains("intent") || caps.Contains("embedding")
+                || (caps.Count == 0 && (inferred.Contains("chat") || inferred.Contains("code") || inferred.Contains("vision") || inferred.Contains("embedding")));
+            if (!hasChatOrEmb) return false;
+            var isPureImageOnly = ((m.AsNullableBool("IsImageGen") == true) || caps.Contains("image_generation") || caps.Contains("generation"))
+                && !(caps.Contains("chat") || caps.Contains("code") || caps.Contains("vision") || caps.Contains("intent"));
+            return !isPureImageOnly;
+        }
+
+        bool BelongsToThisGroup(BsonDocument m)
+        {
+            var pgId = m.AsNullableString("PocketGroupId");
+            if (!string.IsNullOrWhiteSpace(pgId))
+                return string.Equals(pgId.Trim(), groupId, StringComparison.Ordinal);
+            return isDefaultGroup && string.IsNullOrWhiteSpace(m.AsNullableString("ApiKeyEncrypted"));
+        }
+
+        return candidates
+            .Where(SupportsLowCostQuotaProbe)
+            .OrderByDescending(BelongsToThisGroup)
+            .ThenBy(m => m.AsNullableInt("Priority") ?? 100)
+            .FirstOrDefault();
     }
 }

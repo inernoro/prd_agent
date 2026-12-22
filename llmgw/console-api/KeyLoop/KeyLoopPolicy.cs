@@ -118,12 +118,14 @@ public static class KeyLoopPolicy
                 "请检查供应方 API 地址是否误填为网站首页或登录网关。");
         }
 
+        var isStreamError = string.Equals(failureStage, "stream-error", StringComparison.OrdinalIgnoreCase);
+        var effectiveStatus = isStreamError && httpStatus == 502 ? null : httpStatus;
         var combinedHint = $"{upstreamErrorCode} {upstreamErrorType} {upstreamMessage}";
-        var is5xx = httpStatus is >= 500;
-        var isQuota = httpStatus == 402 || (!is5xx && QuotaKeywordRegex.IsMatch(combinedHint));
+        var is5xx = effectiveStatus is >= 500;
+        var isQuota = effectiveStatus == 402 || (!is5xx && QuotaKeywordRegex.IsMatch(combinedHint));
         if (isQuota)
         {
-            var codeLabel = httpStatus.HasValue ? $"额度不足（{httpStatus}）" : "额度不足";
+            var codeLabel = effectiveStatus.HasValue ? $"额度不足（{effectiveStatus}）" : "额度不足";
             return new UpstreamFailureClassification(
                 "QUOTA_EXHAUSTED",
                 codeLabel,
@@ -131,7 +133,7 @@ public static class KeyLoopPolicy
                 "请到上游后台检查账户余额或账单状态，充值后再验证。");
         }
 
-        if (httpStatus == 407)
+        if (effectiveStatus == 407)
         {
             return new UpstreamFailureClassification(
                 "PROXY_AUTH_REQUIRED",
@@ -140,16 +142,16 @@ public static class KeyLoopPolicy
                 "请到出口线路设置核对代理账号与密码。");
         }
 
-        if (httpStatus == 401 || (!is5xx && AuthKeywordRegex.IsMatch(combinedHint)))
+        if (effectiveStatus == 401 || (!is5xx && AuthKeywordRegex.IsMatch(combinedHint)))
         {
             return new UpstreamFailureClassification(
                 "UNAUTHORIZED",
-                httpStatus.HasValue ? $"上游拒绝（{httpStatus.Value}）" : "鉴权未通过",
+                effectiveStatus.HasValue ? $"上游拒绝（{effectiveStatus.Value}）" : "鉴权未通过",
                 "上游拒绝了这把密钥：密钥不存在、格式不匹配或已被撤销。",
                 "请到上游后台确认密钥是否复制完整、是否属于当前账号，再重新粘贴。");
         }
 
-        if (httpStatus == 403)
+        if (effectiveStatus == 403)
         {
             return forModelInvoke
                 ? new UpstreamFailureClassification(
@@ -164,7 +166,7 @@ public static class KeyLoopPolicy
                     "请到上游后台核对密钥权限范围与 IP 白名单设置。");
         }
 
-        if (httpStatus == 404)
+        if (effectiveStatus == 404)
         {
             return forModelInvoke
                 ? new UpstreamFailureClassification(
@@ -179,7 +181,7 @@ public static class KeyLoopPolicy
                     "请在连接设置中核对 API 地址是否指向正确的接口根路径。");
         }
 
-        if (httpStatus == 429)
+        if (effectiveStatus == 429)
         {
             return new UpstreamFailureClassification(
                 "RATE_LIMITED",
@@ -188,23 +190,25 @@ public static class KeyLoopPolicy
                 "密钥本身通常有效，请稍后重新测试，或检查上游账号速率配额。");
         }
 
-        if (httpStatus is >= 500)
+        if (effectiveStatus is >= 500 || isStreamError)
         {
             return new UpstreamFailureClassification(
                 "UPSTREAM_ERROR",
-                $"上游异常（{httpStatus.Value}）",
-                $"上游服务端返回异常（HTTP {httpStatus.Value}）。",
+                effectiveStatus.HasValue ? $"上游异常（{effectiveStatus.Value}）" : "流式响应异常",
+                effectiveStatus.HasValue
+                    ? $"上游服务端返回异常（HTTP {effectiveStatus.Value}）。"
+                    : "上游流式响应中途中断或返回未分类错误。",
                 "这是上游服务故障，请稍后重试。");
         }
 
-        if (httpStatus is >= 400 and < 500)
+        if (effectiveStatus is >= 400 and < 500)
         {
             return new UpstreamFailureClassification(
                 "BAD_REQUEST",
-                $"请求被拒（{httpStatus.Value}）",
+                $"请求被拒（{effectiveStatus.Value}）",
                 forModelInvoke
-                    ? $"上游拒绝了该型号的测试请求参数或协议格式（HTTP {httpStatus.Value}）。"
-                    : $"上游拒绝了本次请求（HTTP {httpStatus.Value}）。",
+                    ? $"上游拒绝了该型号的测试请求参数或协议格式（HTTP {effectiveStatus.Value}）。"
+                    : $"上游拒绝了本次请求（HTTP {effectiveStatus.Value}）。",
                 forModelInvoke
                     ? "请核对该型号配置的调用协议与能力类型是否与上游一致。"
                     : "请核对上游连接地址与协议类型。");
@@ -212,7 +216,7 @@ public static class KeyLoopPolicy
 
         return new UpstreamFailureClassification(
             "UPSTREAM_REJECTED",
-            httpStatus.HasValue ? $"异常状态（{httpStatus.Value}）" : "调用未通过",
+            effectiveStatus.HasValue ? $"异常状态（{effectiveStatus.Value}）" : "调用未通过",
             "上游返回了未通过的业务响应，详情已记入脱敏响应证据。",
             "请稍后重新测试或到请求记录查看诊断信息。");
     }

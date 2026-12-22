@@ -383,13 +383,13 @@ public sealed class UpstreamTestInvoker
                     second.Snapshot.UpstreamErrorType,
                     second.Snapshot.RedactedUpstreamReason))
             {
-                // 发送不带 Authorization 的空结构对照探测：仅当未授权请求返回 401/403 时，
-                // 才能证明该上游在参数体校验前已校验并接受了候选密钥（防止先验 body 再验 key 的网关假阳性放行无效密钥）
+                // 发送带无效控制令牌的空结构对照探测：仅当伪造无效密钥返回 401/403（而非因空 body 返回 400）时，
+                // 才能证明上游在参数体校验前已实际查验并接受了候选密钥（防止仅检查 Header 存在性或先验 body 的网关误放行无效密钥）
                 var control = await SendAndAuditAsync(
                     client, enforcePublic, tenantId, correlationId, requestId, attempt: 3,
                     targetType, targetId, serviceName, operation: "openai.auth.control",
                     method: HttpMethod.Post, url: chatValidateUrl,
-                    configureHeaders: _ => { },
+                    configureHeaders: req => req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "sk-llmgw-invalid-control-probe-000000000000"),
                     jsonBody: "{}", plainKey: plainKey, keyFingerprint: fingerprint,
                     maxBytes: 16 * 1024, timeoutSeconds: timeoutSeconds, ct: ct);
 
@@ -522,7 +522,11 @@ public sealed class UpstreamTestInvoker
                 client, enforcePublic, tenantId, correlationId, requestId, attempt: 3,
                 targetType, targetId, serviceName, operation: "claude.auth.control",
                 method: HttpMethod.Post, url: messagesUrl,
-                configureHeaders: req => req.Headers.TryAddWithoutValidation("anthropic-version", "2023-06-01"),
+                configureHeaders: req =>
+                {
+                    req.Headers.TryAddWithoutValidation("x-api-key", "sk-ant-llmgw-invalid-control-probe-000000000000");
+                    req.Headers.TryAddWithoutValidation("anthropic-version", "2023-06-01");
+                },
                 jsonBody: "{}", plainKey: plainKey, keyFingerprint: fingerprint,
                 maxBytes: 16 * 1024, timeoutSeconds: timeoutSeconds, ct: ct);
 
@@ -594,8 +598,14 @@ public sealed class UpstreamTestInvoker
             }
             if (gRes.HttpStatus is >= 200 and < 300)
             {
-                return new AuthProbeOutcome(true, true, gRes.HttpStatus, gRes.ElapsedMs, null,
-                    null, "验证通过", null, null, null, ModelsListUnsupported: true, requestId);
+                if (HasValidGeminiModelsPayload(gRes.BodyBytes))
+                {
+                    return new AuthProbeOutcome(true, true, gRes.HttpStatus, gRes.ElapsedMs, null,
+                        null, "验证通过", null, null, null, ModelsListUnsupported: true, requestId);
+                }
+                var badCls = KeyLoopPolicy.ClassifyUpstreamFailure(gRes.HttpStatus, null, null, null, "bad-shape");
+                return new AuthProbeOutcome(true, false, gRes.HttpStatus, gRes.ElapsedMs, "auth",
+                    badCls.FailureKind, badCls.ShortText, badCls.Reason, badCls.Next, null, true, requestId);
             }
             var gCls = KeyLoopPolicy.ClassifyUpstreamFailure(
                 gRes.HttpStatus, gRes.Snapshot.UpstreamErrorCode,
@@ -628,9 +638,33 @@ public sealed class UpstreamTestInvoker
                 cls.FailureKind, cls.ShortText, cls.Reason, cls.Next, null, true, requestId);
         }
 
-        // GET 到一个仅接受 POST 推理的转接端点返回 200/400/404/405 且未被鉴权层 401/403 拒绝：连接与基础鉴权通过，且零推理费用
-        return new AuthProbeOutcome(true, true, exRes.HttpStatus, exRes.ElapsedMs, null,
-            null, "验证通过", null, null, null, ModelsListUnsupported: true, requestId);
+        if (exRes.HttpStatus is >= 200 and < 300 && HasValidJsonObjectWithoutError(exRes.BodyBytes))
+        {
+            var exControl = await SendAndAuditAsync(
+                client, enforcePublic, tenantId, correlationId, requestId, attempt: 2,
+                "exchange", targetId, serviceName, operation: "exchange.auth.control",
+                method: HttpMethod.Get, url: probeUrl,
+                configureHeaders: req => ApplyExchangeAuthHeader(req, authScheme, "sk-llmgw-invalid-control-probe-000000000000"),
+                jsonBody: null, plainKey: plainKey, keyFingerprint: fingerprint,
+                maxBytes: 16 * 1024, timeoutSeconds: timeoutSeconds, ct: ct);
+
+            var exTotalElapsed = exRes.ElapsedMs + exControl.ElapsedMs;
+            if (exControl.ReceivedResponse && exControl.HttpStatus is 401 or 403)
+            {
+                return new AuthProbeOutcome(true, true, exRes.HttpStatus, exTotalElapsed, null,
+                    null, "验证通过", null, null, null, ModelsListUnsupported: true, requestId);
+            }
+        }
+
+        // 转接端点对 GET 返回 404/405/400/重定向或未在 GET 阶段校验密钥：不能在无证据下记为鉴权通过，标记为未确认
+        return new AuthProbeOutcome(
+            Connected: true, AuthPassed: false, HttpStatus: exRes.HttpStatus, ElapsedMs: exRes.ElapsedMs,
+            FailureStage: "auth", FailureKind: "AUTH_UNVERIFIABLE_WITHOUT_MODEL",
+            ShortText: "需结合型号试调用确认",
+            Reason: "转接端点仅接受 POST 推理请求或未在 GET 阶段校验密钥，无法仅凭零费用 GET 探测确认密钥有效。",
+            Next: "请通过绑定该转接上游的公开模型执行试调用验证。",
+            DiscoveredModelIds: null, ModelsListUnsupported: true, RequestId: requestId,
+            AuthOrderIndeterminate: true);
     }
 
     /// <summary>
@@ -998,8 +1032,15 @@ public sealed class UpstreamTestInvoker
                 cls.FailureKind, cls.Reason, cls.Next, requestId);
         }
 
+        if (dims is not > 0)
+        {
+            var cls = KeyLoopPolicy.ClassifyUpstreamFailure(res.HttpStatus, null, null, null, "bad-shape", forModelInvoke: true);
+            return new ModelInvokeOutcome(false, res.HttpStatus, null, res.ElapsedMs, null, null, null, string.Empty,
+                cls.FailureKind, cls.Reason, cls.Next, requestId);
+        }
+
         var cost = ComputeModelActualCostUsd(target.ModelDoc, promptTokens ?? 4, 0, isEmbedding: true);
-        var replyText = dims.HasValue ? $"向量生成成功（维度 {dims.Value}）" : "向量生成成功";
+        var replyText = $"向量生成成功（维度 {dims.Value}）";
         return new ModelInvokeOutcome(true, res.HttpStatus, res.ElapsedMs, res.ElapsedMs,
             promptTokens, 0, cost, replyText, null, null, null, requestId);
     }
@@ -1208,13 +1249,37 @@ public sealed class UpstreamTestInvoker
 
             if (isClaude)
             {
-                if (root.TryGetProperty("content", out var contentArr) && contentArr.ValueKind == JsonValueKind.Array)
+                if (root.TryGetProperty("type", out var msgType) && msgType.ValueKind == JsonValueKind.String)
                 {
-                    foreach (var blk in contentArr.EnumerateArray())
+                    var typeVal = msgType.GetString();
+                    if (string.Equals(typeVal, "error", StringComparison.OrdinalIgnoreCase))
                     {
-                        if (blk.ValueKind == JsonValueKind.Object && blk.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String)
-                            textSb.Append(t.GetString());
+                        var cls = KeyLoopPolicy.ClassifyUpstreamFailure(
+                            res.HttpStatus, res.Snapshot.UpstreamErrorCode,
+                            res.Snapshot.UpstreamErrorType, res.Snapshot.RedactedUpstreamReason, null, forModelInvoke: true);
+                        return new ModelInvokeOutcome(false, res.HttpStatus, null, res.ElapsedMs, null, null, null, string.Empty,
+                            cls.FailureKind, cls.Reason, cls.Next, requestId);
                     }
+                    if (!string.Equals(typeVal, "message", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var cls = KeyLoopPolicy.ClassifyUpstreamFailure(res.HttpStatus, null, null, null, "bad-shape", forModelInvoke: true);
+                        return new ModelInvokeOutcome(false, res.HttpStatus, null, res.ElapsedMs, null, null, null, string.Empty,
+                            cls.FailureKind, cls.Reason, cls.Next, requestId);
+                    }
+                }
+                if (!root.TryGetProperty("content", out var contentArr)
+                    || contentArr.ValueKind != JsonValueKind.Array
+                    || contentArr.GetArrayLength() == 0
+                    || contentArr[0].ValueKind != JsonValueKind.Object)
+                {
+                    var cls = KeyLoopPolicy.ClassifyUpstreamFailure(res.HttpStatus, null, null, null, "bad-shape", forModelInvoke: true);
+                    return new ModelInvokeOutcome(false, res.HttpStatus, null, res.ElapsedMs, null, null, null, string.Empty,
+                        cls.FailureKind, cls.Reason, cls.Next, requestId);
+                }
+                foreach (var blk in contentArr.EnumerateArray())
+                {
+                    if (blk.ValueKind == JsonValueKind.Object && blk.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String)
+                        textSb.Append(t.GetString());
                 }
                 if (root.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
                 {
@@ -1224,19 +1289,24 @@ public sealed class UpstreamTestInvoker
             }
             else
             {
-                if (!root.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array)
+                if (!root.TryGetProperty("choices", out var choices)
+                    || choices.ValueKind != JsonValueKind.Array
+                    || choices.GetArrayLength() == 0
+                    || choices[0].ValueKind != JsonValueKind.Object
+                    || !HasValidOpenAiChoicePayload(choices[0]))
                 {
                     var cls = KeyLoopPolicy.ClassifyUpstreamFailure(res.HttpStatus, null, null, null, "bad-shape", forModelInvoke: true);
                     return new ModelInvokeOutcome(false, res.HttpStatus, null, res.ElapsedMs, null, null, null, string.Empty,
                         cls.FailureKind, cls.Reason, cls.Next, requestId);
                 }
-                if (choices.GetArrayLength() > 0 && choices[0].ValueKind == JsonValueKind.Object)
+                if (choices[0].TryGetProperty("message", out var msg) && msg.ValueKind == JsonValueKind.Object)
                 {
-                    if (choices[0].TryGetProperty("message", out var msg) && msg.ValueKind == JsonValueKind.Object)
-                    {
-                        if (msg.TryGetProperty("content", out var c) && c.ValueKind == JsonValueKind.String)
-                            textSb.Append(c.GetString());
-                    }
+                    if (msg.TryGetProperty("content", out var c) && c.ValueKind == JsonValueKind.String)
+                        textSb.Append(c.GetString());
+                }
+                else if (choices[0].TryGetProperty("text", out var rawTxt) && rawTxt.ValueKind == JsonValueKind.String)
+                {
+                    textSb.Append(rawTxt.GetString());
                 }
                 if (root.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
                 {
@@ -1289,18 +1359,25 @@ public sealed class UpstreamTestInvoker
                 return new ModelInvokeOutcome(false, res.HttpStatus, null, res.ElapsedMs, null, null, null, string.Empty,
                     cls.FailureKind, cls.Reason, cls.Next, requestId);
             }
+            if (!root.TryGetProperty("candidates", out var cands) || cands.ValueKind != JsonValueKind.Array || cands.GetArrayLength() == 0)
+            {
+                var cls = KeyLoopPolicy.ClassifyUpstreamFailure(res.HttpStatus, null, null, null, "bad-shape", forModelInvoke: true);
+                return new ModelInvokeOutcome(false, res.HttpStatus, null, res.ElapsedMs, null, null, null, string.Empty,
+                    cls.FailureKind, cls.Reason, cls.Next, requestId);
+            }
             int? inTok = null;
             int? outTok = null;
             var sb = new StringBuilder();
-            if (root.TryGetProperty("candidates", out var cands) && cands.ValueKind == JsonValueKind.Array && cands.GetArrayLength() > 0)
+            if (cands[0].ValueKind == JsonValueKind.Object
+                && cands[0].TryGetProperty("content", out var content)
+                && content.ValueKind == JsonValueKind.Object
+                && content.TryGetProperty("parts", out var parts)
+                && parts.ValueKind == JsonValueKind.Array)
             {
-                if (cands[0].TryGetProperty("content", out var content) && content.TryGetProperty("parts", out var parts) && parts.ValueKind == JsonValueKind.Array)
+                foreach (var p in parts.EnumerateArray())
                 {
-                    foreach (var p in parts.EnumerateArray())
-                    {
-                        if (p.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String)
-                            sb.Append(t.GetString());
-                    }
+                    if (p.ValueKind == JsonValueKind.Object && p.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String)
+                        sb.Append(t.GetString());
                 }
             }
             if (root.TryGetProperty("usageMetadata", out var um) && um.ValueKind == JsonValueKind.Object)
@@ -1621,7 +1698,7 @@ public sealed class UpstreamTestInvoker
 
                 if (streamErrMsg is not null)
                 {
-                    var cls = KeyLoopPolicy.ClassifyUpstreamFailure(502, inStreamErrCode, inStreamErrType, streamErrMsg, null, forModelInvoke: true);
+                    var cls = KeyLoopPolicy.ClassifyUpstreamFailure(null, inStreamErrCode, inStreamErrType, streamErrMsg, "stream-error", forModelInvoke: true);
                     await SaveEvidenceDocumentAsync(target.TenantId, correlationId, requestId, attempt, target.TargetType, target.TargetId,
                         target.ProviderName, "openai.chat.stream", "POST", url, target.PlainApiKey, target.KeyFingerprint,
                         startedAt, sw.ElapsedMilliseconds, true, "stream-error", httpStatus, contentType, safeHeaders, streamSnap, cls.FailureKind, cls.ShortText, cls.Next);
@@ -1900,7 +1977,7 @@ public sealed class UpstreamTestInvoker
 
             if (streamErr is not null)
             {
-                var cls = KeyLoopPolicy.ClassifyUpstreamFailure(502, claudeErrCode, claudeErrType, streamErr, null, forModelInvoke: true);
+                var cls = KeyLoopPolicy.ClassifyUpstreamFailure(null, claudeErrCode, claudeErrType, streamErr, "stream-error", forModelInvoke: true);
                 await SaveEvidenceDocumentAsync(target.TenantId, correlationId, requestId, 1, target.TargetType, target.TargetId,
                     target.ProviderName, "claude.messages.stream", "POST", url, target.PlainApiKey, target.KeyFingerprint,
                     startedAt, sw.ElapsedMilliseconds, true, "stream-error", httpStatus, contentType, safeHeaders, snap, cls.FailureKind, cls.ShortText, cls.Next);
@@ -2613,6 +2690,54 @@ public sealed class UpstreamTestInvoker
         {
             return null;
         }
+    }
+
+    private static bool HasValidGeminiModelsPayload(byte[]? bodyBytes)
+    {
+        if (bodyBytes is not { Length: > 0 }) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(bodyBytes);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return false;
+            if (root.TryGetProperty("error", out var err) && err.ValueKind != JsonValueKind.Null) return false;
+            return root.TryGetProperty("models", out var models) && models.ValueKind == JsonValueKind.Array;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static bool HasValidJsonObjectWithoutError(byte[]? bodyBytes)
+    {
+        if (bodyBytes is not { Length: > 0 }) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(bodyBytes);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return false;
+            if (root.TryGetProperty("error", out var err) && err.ValueKind != JsonValueKind.Null) return false;
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static bool HasValidOpenAiChoicePayload(JsonElement choiceObj)
+    {
+        if (choiceObj.ValueKind != JsonValueKind.Object) return false;
+        if (choiceObj.TryGetProperty("message", out var msg) && msg.ValueKind == JsonValueKind.Object)
+        {
+            return msg.TryGetProperty("content", out _)
+                || msg.TryGetProperty("tool_calls", out _)
+                || msg.TryGetProperty("function_call", out _)
+                || msg.TryGetProperty("reasoning_content", out _)
+                || msg.TryGetProperty("audio", out _);
+        }
+        return choiceObj.TryGetProperty("text", out var txt) && txt.ValueKind == JsonValueKind.String;
     }
 
     private static async Task<byte[]> ReadBoundedBytesAsync(HttpResponseMessage resp, int maxBytes, CancellationToken ct)

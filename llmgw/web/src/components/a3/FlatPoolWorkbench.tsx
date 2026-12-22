@@ -117,9 +117,11 @@ export function FlatPoolWorkbench({
 
   const orderedOfferings = useMemo(
     () => [...logical.offerings].sort(
-      (a, b) => (a.queuePosition || 999) - (b.queuePosition || 999) || a.priority - b.priority || a.id.localeCompare(b.id),
+      (a, b) => logical.routingStrategy === 'priority'
+        ? a.priority - b.priority || a.id.localeCompare(b.id)
+        : (a.queuePosition || 999) - (b.queuePosition || 999) || a.priority - b.priority || a.id.localeCompare(b.id),
     ),
-    [logical.offerings],
+    [logical.offerings, logical.routingStrategy],
   );
 
   // 计算实时权重百分比（与 GatewayRouteSelection.WeightShare 一致：存在正权重时 0 为 0% 宕机兜底位）
@@ -151,9 +153,10 @@ export function FlatPoolWorkbench({
       const g = pocketGroups.find((x) => x.id === m.pocketGroupId);
       if (g) return `${g.name}（${g.pockets.length}口袋·当前#${g.activePocketSlot ?? '空'}）`;
     }
+    if (m.hasKey) return '模型专属密钥';
     const def = pocketGroups.find((x) => x.platformId === m.platformId && x.isDefault);
     if (def) return `${def.name}（${def.pockets.length}口袋·当前#${def.activePocketSlot ?? '空'}）`;
-    return m.hasKey ? '模型专属密钥' : '供应方单密钥';
+    return '供应方单密钥';
   }
 
   async function saveRouteWeight(offering: ModelOfferingItem, nextWeight: number) {
@@ -181,10 +184,13 @@ export function FlatPoolWorkbench({
   }
 
   async function movePriority(index: number, delta: -1 | 1) {
+    const prioritySorted = [...logical.offerings].sort(
+      (a, b) => a.priority - b.priority || a.id.localeCompare(b.id),
+    );
     const targetIdx = index + delta;
-    if (targetIdx < 0 || targetIdx >= orderedOfferings.length) return;
+    if (targetIdx < 0 || targetIdx >= prioritySorted.length) return;
     setLocalBusy('reorder');
-    const reordered = [...orderedOfferings];
+    const reordered = [...prioritySorted];
     const [moved] = reordered.splice(index, 1);
     reordered.splice(targetIdx, 0, moved);
     for (let i = 0; i < reordered.length; i++) {

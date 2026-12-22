@@ -28,6 +28,8 @@ public sealed class KeyLoopService
     private readonly UpstreamTestInvoker _invoker;
     private readonly ILogger<KeyLoopService> _logger;
     private static readonly SemaphoreSlim RotationEnqueueGate = new(1, 1);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> TenantProviderVerifyGates = new(StringComparer.Ordinal);
+    private const int MaxManualVerifyTargets = 50;
     private string? _lastClaimedRotationTenantId;
     private readonly Channel<string> _wakeupChannel = Channel.CreateUnbounded<string>(new UnboundedChannelOptions
     {
@@ -55,6 +57,7 @@ public sealed class KeyLoopService
 
     private IMongoCollection<BsonDocument> GwPlatforms => _gatewayDb.GetCollection<BsonDocument>("llmgw_platforms");
     private IMongoCollection<BsonDocument> GwModels => _gatewayDb.GetCollection<BsonDocument>("llmgw_models");
+    private IMongoCollection<BsonDocument> GwPocketGroups => _gatewayDb.GetCollection<BsonDocument>(PrdAgent.LlmGw.KeyPockets.PocketSchedulePolicy.CollectionName);
     private IMongoCollection<BsonDocument> GwExchanges => _gatewayDb.GetCollection<BsonDocument>("llmgw_model_exchanges");
     private IMongoCollection<BsonDocument> GwLogicalModels => _gatewayDb.GetCollection<BsonDocument>("llmgw_logical_models");
     private IMongoCollection<BsonDocument> GwOfferings => _gatewayDb.GetCollection<BsonDocument>("llmgw_model_offerings");
@@ -2515,7 +2518,7 @@ public sealed class KeyLoopService
             var platformDoc = platformId.Length > 0 ? await FindVisiblePlatformAsync(tenantId, platformId, ct) : null;
             var providerName = platformDoc?.GetStringOrEmpty("Name") is { Length: > 0 } pn ? pn : "未知供应方";
 
-            var (plainKey, keyFp) = ResolveModelEffectiveKey(modelDoc, platformDoc);
+            var (plainKey, keyFp) = await ResolveModelEffectiveKeyAsync(tenantId, modelDoc, platformDoc, preloadedPocketGroups: null, ct);
             var baseUrl = modelDoc.AsNullableString("ApiUrl") ?? platformDoc?.AsNullableString("ApiUrl") ?? string.Empty;
             var proto = modelDoc.AsNullableString("Protocol") ?? platformDoc?.AsNullableString("PlatformType") ?? "openai";
             var upstreamModel = modelDoc.GetStringOrEmpty("ModelName");
@@ -2583,6 +2586,10 @@ public sealed class KeyLoopService
         var allExchanges = (await LoadVisibleExchangesAsync(tenantId, ct))
             .Where(e => e.GetStringOrEmpty("_id").Length > 0)
             .ToDictionary(e => e.GetStringOrEmpty("_id"), e => e, StringComparer.Ordinal);
+        var allPocketGroups = await GwPocketGroups
+            .Find(Builders<BsonDocument>.Filter.Eq("TenantId", tenantId))
+            .ToListAsync(ct);
+        var nowUtc = DateTime.UtcNow;
 
         bool IsOfferingTargetUsable(BsonDocument off)
         {
@@ -2596,7 +2603,12 @@ public sealed class KeyLoopService
             }
             if (!allModels.TryGetValue(tId, out var m) || m.AsNullableBool("Enabled") != true) return false;
             var pId = m.GetStringOrEmpty("PlatformId");
-            return pId.Length > 0 && allPlatforms.TryGetValue(pId, out var p) && p.AsNullableBool("Enabled") == true;
+            if (pId.Length == 0 || !allPlatforms.TryGetValue(pId, out var p) || p.AsNullableBool("Enabled") != true)
+                return false;
+            var pocketSel = TrySelectPocketGroupKey(m, pId, allPocketGroups, nowUtc);
+            if (pocketSel.HasPocketGroup && string.IsNullOrWhiteSpace(pocketSel.PlainKey))
+                return false;
+            return true;
         }
 
         var strategy = chosenLogical.AsNullableString("RoutingStrategy") ?? "priority";
@@ -2655,7 +2667,7 @@ public sealed class KeyLoopService
         var hitPlatformId = hitModel.GetStringOrEmpty("PlatformId");
         allPlatforms.TryGetValue(hitPlatformId, out var hitPlatform);
         var hitProviderName = hitPlatform?.GetStringOrEmpty("Name") is { Length: > 0 } hpn ? hpn : "未知供应方";
-        var (hitKey, hitFp) = ResolveModelEffectiveKey(hitModel, hitPlatform);
+        var (hitKey, hitFp) = await ResolveModelEffectiveKeyAsync(tenantId, hitModel, hitPlatform, allPocketGroups, ct);
         var hitUpstreamModel = selectedOffering.AsNullableString("UpstreamModelId") is { Length: > 0 } um
             ? um
             : hitModel.GetStringOrEmpty("ModelName");
@@ -2688,8 +2700,103 @@ public sealed class KeyLoopService
         return (routeTarget, $"{publicId} → {hitProviderName}");
     }
 
-    private (string PlainKey, string Fingerprint) ResolveModelEffectiveKey(BsonDocument modelDoc, BsonDocument? platformDoc)
+    private sealed record PocketGroupKeySelection(
+        bool HasPocketGroup,
+        bool GroupDisabled,
+        bool HasUnreadableSlot,
+        string? PlainKey,
+        string? Fingerprint,
+        string GroupName);
+
+    private PocketGroupKeySelection TrySelectPocketGroupKey(
+        BsonDocument modelDoc,
+        string? platformId,
+        IReadOnlyList<BsonDocument> tenantPocketGroups,
+        DateTime nowUtc)
     {
+        var explicitPgId = modelDoc.AsNullableString("PocketGroupId");
+        BsonDocument? pocketGroup = null;
+
+        if (!string.IsNullOrWhiteSpace(explicitPgId))
+        {
+            var targetPgId = explicitPgId.Trim();
+            pocketGroup = tenantPocketGroups.FirstOrDefault(g =>
+                string.Equals(g.GetStringOrEmpty("_id"), targetPgId, StringComparison.Ordinal));
+        }
+        else if (string.IsNullOrWhiteSpace(modelDoc.AsNullableString("ApiKeyEncrypted"))
+                 && !string.IsNullOrWhiteSpace(platformId))
+        {
+            pocketGroup = tenantPocketGroups.FirstOrDefault(g =>
+                string.Equals(g.GetStringOrEmpty("PlatformId"), platformId, StringComparison.Ordinal)
+                && (g.AsNullableBool("IsDefault") ?? false)
+                && (g.AsNullableBool("Enabled") ?? true));
+        }
+
+        if (pocketGroup is null
+            || !pocketGroup.TryGetValue("Pockets", out var pv)
+            || !pv.IsBsonArray
+            || pv.AsBsonArray.Count == 0)
+        {
+            return new PocketGroupKeySelection(false, false, false, null, null, string.Empty);
+        }
+
+        var groupName = pocketGroup.GetStringOrEmpty("Name");
+        if ((pocketGroup.AsNullableBool("Enabled") ?? true) == false)
+        {
+            return new PocketGroupKeySelection(true, true, false, null, null, groupName);
+        }
+
+        var anyUnreadable = false;
+        var slotDocs = pv.AsBsonArray
+            .Where(x => x.IsBsonDocument)
+            .Select(x => x.AsBsonDocument)
+            .OrderBy(x => x.AsNullableInt("Slot") ?? 99);
+
+        foreach (var slotDoc in slotDocs)
+        {
+            var slot = slotDoc.AsNullableInt("Slot") ?? 0;
+            var encrypted = slotDoc.AsNullableString("ApiKeyEncrypted");
+            var state = slotDoc.AsNullableString("State");
+            var nextRefill = slotDoc.AsNullableUtcDateTime("NextRefillAt");
+            if (!PrdAgent.LlmGw.KeyPockets.PocketSchedulePolicy.IsPocketEligible(slot, encrypted, state, nextRefill, nowUtc, out _))
+                continue;
+
+            var dec = GwApiKeyCrypto.Decrypt(encrypted, _config);
+            if (dec.Success && !string.IsNullOrWhiteSpace(dec.PlainText))
+            {
+                var fp = KeyLoopPolicy.ComputeSafeFingerprint(dec.PlainText)
+                         ?? slotDoc.AsNullableString("KeyFingerprint")
+                         ?? string.Empty;
+                return new PocketGroupKeySelection(true, false, false, dec.PlainText, fp, groupName);
+            }
+            anyUnreadable = true;
+        }
+
+        return new PocketGroupKeySelection(true, false, anyUnreadable, null, null, groupName);
+    }
+
+    private async Task<(string PlainKey, string Fingerprint)> ResolveModelEffectiveKeyAsync(
+        string tenantId,
+        BsonDocument modelDoc,
+        BsonDocument? platformDoc,
+        IReadOnlyList<BsonDocument>? preloadedPocketGroups,
+        CancellationToken ct)
+    {
+        var pocketGroups = preloadedPocketGroups
+            ?? await GwPocketGroups.Find(Builders<BsonDocument>.Filter.Eq("TenantId", tenantId)).ToListAsync(ct);
+        var platformId = modelDoc.AsNullableString("PlatformId") ?? platformDoc?.AsNullableString("_id");
+        var pocketSel = TrySelectPocketGroupKey(modelDoc, platformId, pocketGroups, DateTime.UtcNow);
+        if (pocketSel.HasPocketGroup)
+        {
+            if (!string.IsNullOrWhiteSpace(pocketSel.PlainKey))
+                return (pocketSel.PlainKey!, pocketSel.Fingerprint ?? string.Empty);
+            if (pocketSel.GroupDisabled)
+                throw new KeyLoopException("POCKET_GROUP_DISABLED", $"该型号绑定的额度口袋组「{pocketSel.GroupName}」当前已停用，请先启用或改绑其他口袋组。", 409);
+            if (pocketSel.HasUnreadableSlot)
+                throw new KeyLoopException("KEY_UNREADABLE", $"额度口袋组「{pocketSel.GroupName}」中的可用口袋密钥无法解密，请重新录入密钥。", 409);
+            throw new KeyLoopException("POCKET_GROUP_EXHAUSTED", $"额度口袋组「{pocketSel.GroupName}」当前所有口袋均处于耗尽等待充值状态，请等待财务充值或手动确认恢复。", 409);
+        }
+
         var ownEnc = modelDoc.AsNullableString("ApiKeyEncrypted");
         if (!string.IsNullOrWhiteSpace(ownEnc))
         {
@@ -2701,7 +2808,7 @@ public sealed class KeyLoopService
 
         var platEnc = platformDoc?.AsNullableString("ApiKeyEncrypted");
         if (string.IsNullOrWhiteSpace(platEnc))
-            throw new KeyLoopException("KEY_MISSING", "该型号未配置专属密钥，且所属供应方尚未填写通讯密钥。", 400);
+            throw new KeyLoopException("KEY_MISSING", "该型号未配置专属密钥或额度口袋组，且所属供应方尚未填写通讯密钥。", 400);
 
         var pDec = GwApiKeyCrypto.Decrypt(platEnc, _config);
         if (!pDec.Success || string.IsNullOrWhiteSpace(pDec.PlainText))
@@ -2718,53 +2825,73 @@ public sealed class KeyLoopService
         CancellationToken ct)
     {
         var access = TenantAccess.GetRequired(http);
-        var platforms = await LoadVisiblePlatformsAsync(access.TenantId, ct);
-
-        var wantedIds = (body?.PlatformIds ?? [])
-            .Where(x => !string.IsNullOrWhiteSpace(x))
-            .Select(x => x.Trim())
-            .ToHashSet(StringComparer.Ordinal);
-
-        var targets = wantedIds.Count > 0
-            ? platforms.Where(p => wantedIds.Contains(p.GetStringOrEmpty("_id"))).ToList()
-            : platforms.Where(p => !string.IsNullOrWhiteSpace(p.AsNullableString("ApiKeyEncrypted"))).ToList();
-
-        var verifyRunId = "vrun-" + Guid.NewGuid().ToString("N")[..16];
-        using var sem = new SemaphoreSlim(KeyLoopConstants.RotationConcurrency);
-        var tasks = targets.Select(async pDoc =>
+        var tenantGate = TenantProviderVerifyGates.GetOrAdd(access.TenantId, _ => new SemaphoreSlim(1, 1));
+        if (!tenantGate.Wait(0))
         {
-            await sem.WaitAsync(ct);
-            try
-            {
-                await VerifySingleUpstreamDocumentAsync(access.TenantId, "platform", pDoc, "manual", verifyRunId, ct);
-            }
-            finally
-            {
-                sem.Release();
-            }
-        });
-        await Task.WhenAll(tasks);
+            throw new KeyLoopException("VERIFY_IN_PROGRESS", "当前租户已有批量密钥验证正在执行，请稍候完成后再试。", 429);
+        }
 
-        await WriteAuditRecordAsync(
-            access.TenantId,
-            access.TeamIds.Count == 1 ? access.TeamIds[0] : null,
-            access.UserId,
-            access.Username,
-            action: "platform.verify_keys",
-            targetType: "llmgw_platform",
-            targetId: wantedIds.Count == 1 ? wantedIds.First() : "batch",
-            targetName: "批量密钥验证",
-            success: true,
-            reason: null,
-            changes: new BsonDocument
-            {
-                { "verifiedCount", targets.Count },
-                { "correlationId", verifyRunId },
-            },
-            remoteIp: http.Connection.RemoteIpAddress?.ToString(),
-            userAgent: http.Request.Headers.UserAgent.ToString());
+        try
+        {
+            var platforms = await LoadVisiblePlatformsAsync(access.TenantId, ct);
 
-        return await GetProviderKeyOverviewAsync(http, ct);
+            var wantedIds = (body?.PlatformIds ?? [])
+                .Where(x => !string.IsNullOrWhiteSpace(x))
+                .Select(x => x.Trim())
+                .ToHashSet(StringComparer.Ordinal);
+
+            if (wantedIds.Count > MaxManualVerifyTargets)
+            {
+                throw new KeyLoopException("TOO_MANY_TARGETS", $"单次批量密钥验证最多支持 {MaxManualVerifyTargets} 个供应方。", 400);
+            }
+
+            var targets = (wantedIds.Count > 0
+                    ? platforms.Where(p => wantedIds.Contains(p.GetStringOrEmpty("_id")))
+                    : platforms.Where(p => !string.IsNullOrWhiteSpace(p.AsNullableString("ApiKeyEncrypted"))))
+                .Take(MaxManualVerifyTargets)
+                .ToList();
+
+            var verifyRunId = "vrun-" + Guid.NewGuid().ToString("N")[..16];
+            using var sem = new SemaphoreSlim(KeyLoopConstants.RotationConcurrency);
+            var tasks = targets.Select(async pDoc =>
+            {
+                await sem.WaitAsync(ct);
+                try
+                {
+                    await VerifySingleUpstreamDocumentAsync(access.TenantId, "platform", pDoc, "manual", verifyRunId, ct);
+                }
+                finally
+                {
+                    sem.Release();
+                }
+            });
+            await Task.WhenAll(tasks);
+
+            await WriteAuditRecordAsync(
+                access.TenantId,
+                access.TeamIds.Count == 1 ? access.TeamIds[0] : null,
+                access.UserId,
+                access.Username,
+                action: "platform.verify_keys",
+                targetType: "llmgw_platform",
+                targetId: wantedIds.Count == 1 ? wantedIds.First() : "batch",
+                targetName: "批量密钥验证",
+                success: true,
+                reason: null,
+                changes: new BsonDocument
+                {
+                    { "verifiedCount", targets.Count },
+                    { "correlationId", verifyRunId },
+                },
+                remoteIp: http.Connection.RemoteIpAddress?.ToString(),
+                userAgent: http.Request.Headers.UserAgent.ToString());
+
+            return await GetProviderKeyOverviewAsync(http, ct);
+        }
+        finally
+        {
+            tenantGate.Release();
+        }
     }
 
     public async Task RunScheduledVerificationTickAsync(CancellationToken stoppingToken)
@@ -3175,6 +3302,7 @@ public sealed class KeyLoopService
         string? keyFp = null;
 
         var testedModelCiphertext = modelDoc.AsNullableString("ApiKeyEncrypted") ?? string.Empty;
+        var testedPocketGroupId = modelDoc.AsNullableString("PocketGroupId") ?? string.Empty;
         var initialProbeEpoch = modelDoc.AsNullableString("ProbeCredentialEpoch") ?? string.Empty;
         var testedPlatformId = modelDoc.GetStringOrEmpty("PlatformId");
         var initialPlatformDoc = testedPlatformId.Length > 0 ? await FindVisiblePlatformAsync(tenantId, testedPlatformId, ct) : null;
@@ -3215,8 +3343,10 @@ public sealed class KeyLoopService
             return;
         }
         var currentModelCiphertext = latestModelDoc.AsNullableString("ApiKeyEncrypted") ?? string.Empty;
+        var currentPocketGroupId = latestModelDoc.AsNullableString("PocketGroupId") ?? string.Empty;
         var currentProbeEpoch = latestModelDoc.AsNullableString("ProbeCredentialEpoch") ?? string.Empty;
         if (!string.Equals(currentModelCiphertext, testedModelCiphertext, StringComparison.Ordinal)
+            || !string.Equals(currentPocketGroupId, testedPocketGroupId, StringComparison.Ordinal)
             || !string.Equals(currentProbeEpoch, initialProbeEpoch, StringComparison.Ordinal))
         {
             return;

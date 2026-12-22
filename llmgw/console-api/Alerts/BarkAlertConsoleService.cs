@@ -572,9 +572,7 @@ public sealed class BarkAlertConsoleService
                 Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json"),
             };
 
-            using var handler = new SocketsHttpHandler { AllowAutoRedirect = false };
-            using var client = _httpClientFactory.CreateClient("BarkConsolePush");
-            using var resp = await client.SendAsync(req, timeoutCts.Token);
+            using var resp = await PinnedBarkHttpClient.SendAsync(req, timeoutCts.Token);
             receivedResponse = true;
             httpStatus = (int)resp.StatusCode;
             contentType = resp.Content.Headers.ContentType?.MediaType;
@@ -671,6 +669,42 @@ public sealed class BarkAlertConsoleService
         StartedAt = d.AsNullableUtcDateTime("StartedAt").ToIso(),
     };
 
+    private static readonly HttpClient PinnedBarkHttpClient = new(CreatePinnedBarkHandler(), disposeHandler: false)
+    {
+        Timeout = TimeSpan.FromSeconds(10),
+    };
+
+    private static SocketsHttpHandler CreatePinnedBarkHandler() => new()
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        ConnectCallback = async (context, ct) =>
+        {
+            var addresses = IPAddress.TryParse(context.DnsEndPoint.Host, out var literal)
+                ? [literal]
+                : await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, ct);
+            if (addresses.Length == 0 || addresses.Any(IsPrivateOrReservedIp))
+                throw new InvalidOperationException("Bark 出站连接被拒绝：目标域名解析到了内网或保留 IP。");
+
+            Exception? lastError = null;
+            foreach (var address in addresses)
+            {
+                var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+                try
+                {
+                    await socket.ConnectAsync(new IPEndPoint(address, context.DnsEndPoint.Port), ct);
+                    return new NetworkStream(socket, ownsSocket: true);
+                }
+                catch (Exception ex)
+                {
+                    lastError = ex;
+                    socket.Dispose();
+                }
+            }
+            throw lastError ?? new SocketException((int)SocketError.HostUnreachable);
+        },
+    };
+
     /// <summary>用户如果把整串 https://api.day.app/AbCdEf12345/ 粘贴进来，自动提取中间的设备 Key。</summary>
     public static string ExtractCleanBarkDeviceKey(string? rawInput)
     {
@@ -719,28 +753,7 @@ public sealed class BarkAlertConsoleService
     }
 
     private static bool IsPrivateOrReservedIp(IPAddress ip)
-    {
-        if (IPAddress.IsLoopback(ip)) return true;
-        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
-        var b = ip.GetAddressBytes();
-        if (ip.AddressFamily == AddressFamily.InterNetwork && b.Length == 4)
-        {
-            return b[0] == 0
-                   || b[0] == 10
-                   || b[0] == 127
-                   || (b[0] == 100 && b[1] >= 64 && b[1] <= 127)
-                   || (b[0] == 169 && b[1] == 254)
-                   || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
-                   || (b[0] == 192 && b[1] == 168)
-                   || b[0] >= 224;
-        }
-        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
-        {
-            return ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast
-                   || (b.Length == 16 && (b[0] & 0xFE) == 0xFC);
-        }
-        return false;
-    }
+        => !PrdAgent.GatewayTransport.SafeOutboundAddressPolicy.IsPublicAddress(ip);
 
     private static string RedactUrl(string url)
     {

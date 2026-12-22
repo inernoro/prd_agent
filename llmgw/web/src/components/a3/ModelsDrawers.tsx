@@ -1277,8 +1277,10 @@ export function CreateModelDrawer({
       }
 
       const joinedNames: string[] = [];
+      const failedJoins: string[] = [];
       for (const poolId of joinPoolIds) {
         const pool = targetPools.find((p) => p.id === poolId);
+        const poolLabel = pool?.name || poolId;
         const offRes = await createModelOffering(poolId, {
           targetKind: 'model',
           targetId: res.data.item.id,
@@ -1286,22 +1288,24 @@ export function CreateModelDrawer({
           priority: 100,
           weight: 50,
         });
-        if (offRes.success && pool) joinedNames.push(pool.name);
+        if (offRes.success) joinedNames.push(poolLabel);
+        else failedJoins.push(`${poolLabel}（${offRes.error?.message || '入池失败'}）`);
       }
 
       const wlMsg = res.data.whitelistMessage ?? null;
       const pubId = res.data.publicId ?? null;
       const joinedNote = joinedNames.length > 0 ? `；已同步加入模型池「${joinedNames.join('、')}」` : '';
+      const failedNote = failedJoins.length > 0 ? `；但部分模型池未加入成功：${failedJoins.join('、')}，请到公开模型页核对补绑` : '';
       const assoc = wlMsg
-        ? wlMsg
+        ? `${wlMsg}${joinedNote}${failedNote}`
         : pubId
-          ? `已关联公开模型 ${pubId}${res.data.linkedToExistingPublicId ? '（新增一条上游线路）' : ''}${joinedNote}`
-          : `已完成模型登记${joinedNote}`;
+          ? `已关联公开模型 ${pubId}${res.data.linkedToExistingPublicId ? '（新增一条上游线路）' : ''}${joinedNote}${failedNote}`
+          : `已完成模型登记${joinedNote}${failedNote}`;
       onCreated({
         message: `上游模型「${res.data.item.name || res.data.item.modelName}」已登记；${assoc}`,
         publicId: pubId,
         whitelistMessage: wlMsg,
-        tone: wlMsg ? 'warn' : 'neutral',
+        tone: wlMsg || failedJoins.length > 0 ? 'warn' : 'neutral',
       });
     } catch {
       setOwnApiKey('');

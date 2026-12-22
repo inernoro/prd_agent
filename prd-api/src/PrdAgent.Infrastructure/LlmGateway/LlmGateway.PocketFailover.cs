@@ -50,7 +50,8 @@ public partial class LlmGateway
             exhaustedSlot,
             billing.Code,
             billing.Reason,
-            ct);
+            ct,
+            resolution.PocketKeyFingerprint);
 
         var nextPocket = resolution.BackupPockets is { Count: > 0 } ? resolution.BackupPockets[0] : null;
         var refillText = nextRefillAt.HasValue
@@ -72,6 +73,7 @@ public partial class LlmGateway
         resolution.BackupPockets!.RemoveAt(0);
         resolution.ApiKey = nextPocket.ApiKey;
         resolution.PocketSlot = nextPocket.Slot;
+        resolution.PocketKeyFingerprint = nextPocket.KeyFingerprint;
         resolution.PocketIsRefillTrial = nextPocket.IsRefillTrial;
 
         _logger.LogInformation(
@@ -120,18 +122,32 @@ public partial class LlmGateway
             correlationId);
     }
 
+    public static bool ShouldEmitPoolAllUnavailableBarkAlert(
+        ModelResolutionResult lastResolution,
+        int statusCode,
+        string? errorBodyOrReason,
+        bool allCandidatesExhausted)
+    {
+        if (!allCandidatesExhausted)
+            return false;
+        if (string.IsNullOrWhiteSpace(lastResolution.LogicalModelPublicId)
+            && string.IsNullOrWhiteSpace(lastResolution.ModelGroupId))
+            return false;
+        if (statusCode == 400 || IsContentPolicyDenial(statusCode, errorBodyOrReason))
+            return false;
+        return true;
+    }
+
     private void NotifyPoolAllUnavailableViaBarkIfApplicable(
         string? requestTenantId,
         ModelResolutionResult lastResolution,
         string? appCallerCode,
         int statusCode,
         string? errorBodyOrReason,
-        string? correlationId)
+        string? correlationId,
+        bool allCandidatesExhausted)
     {
-        if (string.IsNullOrWhiteSpace(lastResolution.LogicalModelPublicId)
-            && string.IsNullOrWhiteSpace(lastResolution.ModelGroupId))
-            return;
-        if (statusCode == 400 || IsContentPolicyDenial(statusCode, errorBodyOrReason))
+        if (!ShouldEmitPoolAllUnavailableBarkAlert(lastResolution, statusCode, errorBodyOrReason, allCandidatesExhausted))
             return;
 
         ResolveBarkAlerts()?.QueuePoolAllUnavailableAlert(

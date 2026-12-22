@@ -1658,6 +1658,7 @@ public class ModelResolver : IModelResolver
         modelResolution.PocketGroupId = pocketResult.PocketGroupId;
         modelResolution.PocketGroupName = pocketResult.PocketGroupName;
         modelResolution.PocketSlot = pocketResult.PocketSlot;
+        modelResolution.PocketKeyFingerprint = pocketResult.PocketKeyFingerprint;
         modelResolution.PocketIsRefillTrial = pocketResult.IsRefillTrial;
         modelResolution.BackupPockets = pocketResult.BackupPockets;
         return modelResolution;
@@ -1840,6 +1841,7 @@ public class ModelResolver : IModelResolver
         pinnedResolution.PocketGroupId = pocketResult.PocketGroupId;
         pinnedResolution.PocketGroupName = pocketResult.PocketGroupName;
         pinnedResolution.PocketSlot = pocketResult.PocketSlot;
+        pinnedResolution.PocketKeyFingerprint = pocketResult.PocketKeyFingerprint;
         pinnedResolution.PocketIsRefillTrial = pocketResult.IsRefillTrial;
         pinnedResolution.BackupPockets = pocketResult.BackupPockets;
         return pinnedResolution;
@@ -2259,7 +2261,8 @@ public class ModelResolver : IModelResolver
         int? PocketSlot = null,
         bool IsRefillTrial = false,
         List<GatewayResolvedPocket>? BackupPockets = null,
-        bool ExhaustedOrDisabled = false);
+        bool ExhaustedOrDisabled = false,
+        string? PocketKeyFingerprint = null);
 
     private async Task<ResolvedPocketSelection> ResolveModelPocketOrKeyAsync(
         LLMPlatform platform,
@@ -2319,7 +2322,8 @@ public class ModelResolver : IModelResolver
                         pocketGroup.Name,
                         primary.Slot,
                         primary.IsRefillTrial,
-                        backups);
+                        backups,
+                        PocketKeyFingerprint: primary.KeyFingerprint);
                 }
 
                 if (requireEnabled)
@@ -2341,7 +2345,8 @@ public class ModelResolver : IModelResolver
                             plain,
                             pocketGroup.Id,
                             pocketGroup.Name,
-                            fallbackSlot.Slot);
+                            fallbackSlot.Slot,
+                            PocketKeyFingerprint: fallbackSlot.KeyFingerprint);
                     }
                 }
             }
@@ -2359,7 +2364,8 @@ public class ModelResolver : IModelResolver
         int slot,
         string errorCode,
         string reason,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? expectedKeyFingerprint = null)
     {
         if (_gatewayDb is null || string.IsNullOrWhiteSpace(pocketGroupId))
             return null;
@@ -2374,16 +2380,34 @@ public class ModelResolver : IModelResolver
             if (group is null || pocket is null)
                 return null;
 
+            var hasExpectedFp = !string.IsNullOrWhiteSpace(expectedKeyFingerprint);
+            if (hasExpectedFp && !string.Equals(pocket.KeyFingerprint, expectedKeyFingerprint, StringComparison.Ordinal))
+            {
+                _logger.LogInformation(
+                    "[ModelResolver] 跳过旧密钥耗尽写回（槽位密钥已更新）group={GroupId} slot={Slot}",
+                    pocketGroupId,
+                    slot);
+                return null;
+            }
+
             var now = DateTime.UtcNow;
             var nextRefill = GatewayKeyPocketPolicy.ComputeNextRefillUtc(
                 pocket.RefillSchedule,
                 pocket.TimezoneOffsetMinutes,
                 now);
 
+            var elemFilter = hasExpectedFp
+                ? Builders<GatewayKeyPocketGroup>.Filter.ElemMatch(
+                    x => x.Pockets,
+                    p => p.Slot == slot && p.KeyFingerprint == expectedKeyFingerprint)
+                : Builders<GatewayKeyPocketGroup>.Filter.ElemMatch(
+                    x => x.Pockets,
+                    p => p.Slot == slot);
+
             var filter = Builders<GatewayKeyPocketGroup>.Filter.And(
                 Builders<GatewayKeyPocketGroup>.Filter.Eq(x => x.TenantId, effectiveTenant),
                 Builders<GatewayKeyPocketGroup>.Filter.Eq(x => x.Id, pocketGroupId),
-                Builders<GatewayKeyPocketGroup>.Filter.ElemMatch(x => x.Pockets, p => p.Slot == slot));
+                elemFilter);
 
             var update = Builders<GatewayKeyPocketGroup>.Update
                 .Set("Pockets.$.State", "exhausted")
@@ -2393,8 +2417,8 @@ public class ModelResolver : IModelResolver
                 .Set("Pockets.$.LastErrorReason", reason)
                 .Set(x => x.UpdatedAt, now);
 
-            await coll.UpdateOneAsync(filter, update, cancellationToken: ct);
-            return nextRefill;
+            var result = await coll.UpdateOneAsync(filter, update, cancellationToken: ct);
+            return result.MatchedCount > 0 ? nextRefill : null;
         }
         catch (Exception ex)
         {

@@ -567,8 +567,9 @@ export function LogicalModelsPage() {
                             onLogicalUpdated={(updated, claimedCodes) => {
                               setItems((prev) => prev?.map((x) => {
                                 if (x.id === item.id) return updated;
-                                if (!claimedCodes || x.modelType !== item.modelType) return x;
-                                const kept = x.defaultForAppCallerCodes.filter((c) => !claimedCodes.includes(c));
+                                if (!claimedCodes || x.modelType.toLowerCase() !== item.modelType.toLowerCase()) return x;
+                                const claimedLower = new Set(claimedCodes.map((c) => c.toLowerCase()));
+                                const kept = x.defaultForAppCallerCodes.filter((c) => !claimedLower.has(c.toLowerCase()));
                                 return kept.length === x.defaultForAppCallerCodes.length ? x : { ...x, defaultForAppCallerCodes: kept };
                               }) || null);
                             }}

@@ -2950,17 +2950,21 @@ app.MapGet("/gw/logs", async (
         }
     }
 
-    var total = await logs.CountDocumentsAsync(filter);
+    var totalTask = logs.CountDocumentsAsync(filter, cancellationToken: http.RequestAborted);
     // 排序必须带唯一 tiebreaker。只按 StartedAt 排时，并列的文档在两次查询之间不保证同序
     // （StartedAt 是毫秒精度，忙时并列很常见），跨页边界就会重复一批、漏掉一批。
     // 前端改成瀑布累加后这不再只是「某页重复一行」：重复行把 rows.length 顶高，
     // `rows.length < total` 提前变假，用户看到「已全部加载」而记录其实还缺。
-    var docs = await logs.Aggregate().Match(filter)
+    var docsTask = logs.Aggregate().Match(filter)
         .Sort(members ? Builders<BsonDocument>.Sort.Ascending("StartedAt").Ascending("_id")
             : Builders<BsonDocument>.Sort.Descending("StartedAt").Ascending("_id"))
         .Skip((p - 1) * ps)
         .Limit(ps)
+        .AppendStage<BsonDocument>(LogTaskQuery.SummaryPreProjectStage)
         .WithAmounts().ToListAsync(http.RequestAborted);
+    await Task.WhenAll(totalTask, docsTask);
+    var total = await totalTask;
+    var docs = await docsTask;
 
     await LogAppCallerNames.FillMissingAsync(http, docs, gatewayDatabase, mapDatabase, internalTenantId);
     var data = new LogsListData
@@ -2973,44 +2977,73 @@ app.MapGet("/gw/logs", async (
     return Json(ApiEnvelope<LogsListData>.Ok(data), jsonOptions);
 }).RequireAuthorization("LogsRead");
 
-// ───────────────────────────── 元信息（需鉴权）─────────────────────────────
+// ───────────────────────────── 元信息（需鉴权，60 秒租户级内存缓存 + 12 路并发）─────────────────────────────
+var logsMetaCache = new System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime ExpiresAtUtc, LogsMeta Data)>(StringComparer.Ordinal);
 app.MapGet("/gw/logs/meta", async (HttpContext http) =>
 {
-    var since = DateTime.UtcNow.AddDays(-30);
-    var recent = TenantAccess.FilterTeamScope(http, Builders<BsonDocument>.Filter.Gte("StartedAt", since));
-
-    var modelsRaw = await logs.Distinct<string>("Model", recent).ToListAsync();
-    var statusesRaw = await logs.Distinct<string>("Status", recent).ToListAsync();
-    var providersRaw = await logs.Distinct<string>("Provider", recent).ToListAsync();
-    var appCallersRaw = await logs.Distinct<string>("AppCallerCode", recent).ToListAsync();
-    var transportsRaw = await logs.Distinct<string>("GatewayTransport", recent).ToListAsync();
-    var requestTypesRaw = await logs.Distinct<string>("RequestType", recent).ToListAsync();
-    var sourceSystemsRaw = await logs.Distinct<string>("SourceSystem", recent).ToListAsync();
-    var ingressProtocolsRaw = await logs.Distinct<string>("IngressProtocol", recent).ToListAsync();
-    var modelPoliciesRaw = await logs.Distinct<string>("ModelPolicy", recent).ToListAsync();
-    var serviceKeyIdsRaw = await logs.Distinct<string>("ServiceKeyId", recent).ToListAsync();
-    var clientCodesRaw = await logs.Distinct<string>("ClientCode", recent).ToListAsync();
-    var environmentsRaw = await logs.Distinct<string>("Environment", recent).ToListAsync();
-
-    return Json(ApiEnvelope<LogsMeta>.Ok(new LogsMeta
+    var access = TenantAccess.GetRequired(http);
+    var isTenantWide = access.Role is LlmGwTenantRoles.Owner or LlmGwTenantRoles.Admin or LlmGwTenantRoles.Billing;
+    var teamScopeKey = isTenantWide
+        ? "*"
+        : $"u:{access.UserId}:{access.ExternalUserId}|t:{string.Join(",", access.TeamIds.OrderBy(x => x, StringComparer.Ordinal))}";
+    var cacheKey = $"{access.TenantId}::{teamScopeKey}";
+    var nowUtc = DateTime.UtcNow;
+    if (logsMetaCache.TryGetValue(cacheKey, out var cachedMeta) && cachedMeta.ExpiresAtUtc > nowUtc)
     {
-        Models = NormalizeDistinct(modelsRaw, 200),
-        Statuses = NormalizeDistinct(statusesRaw, 80),
-        Providers = NormalizeDistinct(providersRaw, 200),
-        AppCallers = NormalizeDistinct(appCallersRaw, 300),
-        Transports = NormalizeDistinct(transportsRaw, 40),
-        RequestTypes = NormalizeDistinct(requestTypesRaw, 80),
-        SourceSystems = NormalizeDistinct(sourceSystemsRaw, 80),
-        IngressProtocols = NormalizeDistinct(ingressProtocolsRaw, 80),
-        ModelPolicies = NormalizeDistinct(modelPoliciesRaw, 40),
-        ServiceKeyIds = NormalizeDistinct(serviceKeyIdsRaw, 300),
-        ClientCodes = NormalizeDistinct(clientCodesRaw, 300),
-        Environments = NormalizeDistinct(environmentsRaw, 20),
+        return Json(ApiEnvelope<LogsMeta>.Ok(cachedMeta.Data), jsonOptions);
+    }
+
+    var since = nowUtc.AddDays(-30);
+    var recent = TenantAccess.FilterTeamScope(http, Builders<BsonDocument>.Filter.Gte("StartedAt", since));
+    var ct = http.RequestAborted;
+
+    var modelsTask = logs.Distinct<string>("Model", recent, cancellationToken: ct).ToListAsync(ct);
+    var statusesTask = logs.Distinct<string>("Status", recent, cancellationToken: ct).ToListAsync(ct);
+    var providersTask = logs.Distinct<string>("Provider", recent, cancellationToken: ct).ToListAsync(ct);
+    var appCallersTask = logs.Distinct<string>("AppCallerCode", recent, cancellationToken: ct).ToListAsync(ct);
+    var transportsTask = logs.Distinct<string>("GatewayTransport", recent, cancellationToken: ct).ToListAsync(ct);
+    var requestTypesTask = logs.Distinct<string>("RequestType", recent, cancellationToken: ct).ToListAsync(ct);
+    var sourceSystemsTask = logs.Distinct<string>("SourceSystem", recent, cancellationToken: ct).ToListAsync(ct);
+    var ingressProtocolsTask = logs.Distinct<string>("IngressProtocol", recent, cancellationToken: ct).ToListAsync(ct);
+    var modelPoliciesTask = logs.Distinct<string>("ModelPolicy", recent, cancellationToken: ct).ToListAsync(ct);
+    var serviceKeyIdsTask = logs.Distinct<string>("ServiceKeyId", recent, cancellationToken: ct).ToListAsync(ct);
+    var clientCodesTask = logs.Distinct<string>("ClientCode", recent, cancellationToken: ct).ToListAsync(ct);
+    var environmentsTask = logs.Distinct<string>("Environment", recent, cancellationToken: ct).ToListAsync(ct);
+
+    await Task.WhenAll(
+        modelsTask, statusesTask, providersTask, appCallersTask,
+        transportsTask, requestTypesTask, sourceSystemsTask, ingressProtocolsTask,
+        modelPoliciesTask, serviceKeyIdsTask, clientCodesTask, environmentsTask);
+
+    var builtMeta = new LogsMeta
+    {
+        Models = NormalizeDistinct(await modelsTask, 200),
+        Statuses = NormalizeDistinct(await statusesTask, 80),
+        Providers = NormalizeDistinct(await providersTask, 200),
+        AppCallers = NormalizeDistinct(await appCallersTask, 300),
+        Transports = NormalizeDistinct(await transportsTask, 40),
+        RequestTypes = NormalizeDistinct(await requestTypesTask, 80),
+        SourceSystems = NormalizeDistinct(await sourceSystemsTask, 80),
+        IngressProtocols = NormalizeDistinct(await ingressProtocolsTask, 80),
+        ModelPolicies = NormalizeDistinct(await modelPoliciesTask, 40),
+        ServiceKeyIds = NormalizeDistinct(await serviceKeyIdsTask, 300),
+        ClientCodes = NormalizeDistinct(await clientCodesTask, 300),
+        Environments = NormalizeDistinct(await environmentsTask, 20),
         Operations = ["invoke", "submit", "status", "download", "cancel", "probe"],
-    }), jsonOptions);
+    };
+
+    if (logsMetaCache.Count > 128)
+    {
+        foreach (var kv in logsMetaCache)
+        {
+            if (kv.Value.ExpiresAtUtc <= nowUtc) logsMetaCache.TryRemove(kv.Key, out _);
+        }
+    }
+    logsMetaCache[cacheKey] = (nowUtc.AddSeconds(60), builtMeta);
+    return Json(ApiEnvelope<LogsMeta>.Ok(builtMeta), jsonOptions);
 }).RequireAuthorization("LogsRead");
 
-// ───────────────────────────── 时间序列（需鉴权）─────────────────────────────
+// ───────────────────────────── 时间序列（需鉴权，数据库端直接按 UTC 日分组）─────────────────────────────
 app.MapGet("/gw/logs/timeseries", async (
     HttpContext http,
     string? from, string? to, string? model, string? status,
@@ -3023,22 +3056,19 @@ app.MapGet("/gw/logs/timeseries", async (
     var (fromUtc, toUtc) = ResolveRange(from, to, defaultDays: 7);
     var filter = TenantAccess.FilterTeamScope(http, BuildFilter(fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, runId, requestId, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation, view, platformId: platformId, purpose: purpose));
 
-    // 仅取 StartedAt 字段做内存分组（按 UTC 日期）。
-    var projection = Builders<BsonDocument>.Projection.Include("StartedAt");
-    var docs = await logs.Find(filter).Project(projection).ToListAsync();
+    var grouped = await logs.Aggregate()
+        .Match(filter & Builders<BsonDocument>.Filter.Ne("StartedAt", BsonNull.Value))
+        .Group(new BsonDocument
+        {
+            { "_id", new BsonDocument("$dateToString", new BsonDocument { { "format", "%Y-%m-%d" }, { "date", "$StartedAt" } }) },
+            { "count", new BsonDocument("$sum", 1) },
+        })
+        .Sort(Builders<BsonDocument>.Sort.Ascending("_id"))
+        .ToListAsync(http.RequestAborted);
 
-    var buckets = new Dictionary<string, int>();
-    foreach (var d in docs)
-    {
-        var started = d.AsNullableUtcDateTime("StartedAt");
-        if (started is null) continue;
-        var key = started.Value.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-        buckets[key] = buckets.TryGetValue(key, out var c) ? c + 1 : 1;
-    }
-
-    var items = buckets
-        .OrderBy(kv => kv.Key, StringComparer.Ordinal)
-        .Select(kv => new TimeseriesPoint { Date = kv.Key, Count = kv.Value })
+    var items = grouped
+        .Where(d => d.Contains("_id") && d["_id"].IsString)
+        .Select(d => new TimeseriesPoint { Date = d["_id"].AsString, Count = d.GetValue("count", 0).ToInt32() })
         .ToList();
 
     return Json(ApiEnvelope<TimeseriesData>.Ok(new TimeseriesData { Items = items }), jsonOptions);
@@ -3085,8 +3115,11 @@ app.MapGet("/gw/logs/summary", async (
         .Include("Model")
         .Include("Provider")
         .Include("ProviderAttempts");
-    var docs = await logs.Aggregate().Match(filter).ForSummary().Project<BsonDocument>(projection).ToListAsync(http.RequestAborted);
-    var physicalDocs = await logs.Find(physicalFilter).Project(projection).ToListAsync();
+    var docsTask = logs.Aggregate().Match(filter).AppendStage<BsonDocument>(LogTaskQuery.SummaryPreProjectStage).ForSummary().Project<BsonDocument>(projection).ToListAsync(http.RequestAborted);
+    var physicalDocsTask = logs.Find(physicalFilter).Project(projection).ToListAsync(http.RequestAborted);
+    await Task.WhenAll(docsTask, physicalDocsTask);
+    var docs = await docsTask;
+    var physicalDocs = await physicalDocsTask;
     var physicalAttempts = physicalDocs
         .SelectMany(MapProviderAttempts)
         .Where(IsUpstreamProviderAttempt)

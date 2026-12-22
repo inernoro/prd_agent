@@ -766,7 +766,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                             request.AppCallerCode,
                             (int)response.StatusCode,
                             attemptError ?? responseBody,
-                            logId);
+                            logId,
+                            allCandidatesExhausted: attemptIndex >= retryResolutions.Count - 1);
                     }
                     break;
                 }
@@ -1210,7 +1211,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                     request.AppCallerCode,
                     (int)rawResponse.StatusCode,
                     errorMsg,
-                    logId);
+                    logId,
+                    allCandidatesExhausted: attemptIndex >= retryResolutions.Count - 1);
                 break;
             }
 
@@ -1766,7 +1768,13 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             PriceCurrency = resolution.PriceCurrency,
             PriceSource = resolution.PriceSource,
             PriceObservedAt = resolution.PriceObservedAt,
-            RetryCandidates = resolution.RetryCandidates
+            RetryCandidates = resolution.RetryCandidates,
+            PocketGroupId = resolution.PocketGroupId,
+            PocketGroupName = resolution.PocketGroupName,
+            PocketSlot = resolution.PocketSlot,
+            PocketKeyFingerprint = resolution.PocketKeyFingerprint,
+            PocketIsRefillTrial = resolution.PocketIsRefillTrial,
+            BackupPockets = resolution.BackupPockets is { Count: > 0 } ? [.. resolution.BackupPockets] : null
         };
 
     /// <inheritdoc />
