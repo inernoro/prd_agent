@@ -235,6 +235,8 @@
 .mcp-console { width: 100%; }
 @media(min-width:1024px) {
   .mcp-call-list:has(.mcp-event-actions) .mcp-event-header { grid-template-columns: minmax(0,1fr) 112px; }
+  .mcp-call-list:has(.mcp-limit-status) .mcp-event-header { grid-template-columns: minmax(0,1fr) 216px; }
+  .mcp-limit-status { padding-block: 6px; }
   .mcp-client-row { padding: 10px 12px; }
   .mcp-client-row[data-manual=true] { padding-left: 11px; }
   .mcp-client-avatar { width: 30px; height: 30px; border-radius: var(--radius-item); }
@@ -242,6 +244,9 @@
   .mcp-recent-section .mcp-event-compact .mcp-event-row { grid-template-columns: 14px 140px minmax(100px,150px) minmax(0,1fr) 48px 56px 58px; gap: 8px; padding: 10px 12px; }
   .mcp-recent-section .mcp-event-compact .mcp-event-row > * { grid-column: auto; grid-row: auto; }
   .mcp-recent-section .mcp-event-compact .mcp-event-kind { text-align: left; }
+}
+@media (min-width: 1024px) and (max-width: 1179px) {
+  .mcp-call-list:has(.mcp-limit-status) .mcp-event-row { grid-template-columns: 14px 104px minmax(80px,110px) minmax(0,1fr) 34px 44px 64px; gap: 8px; }
 }
 
 .mcp-trend-disclosure { flex-shrink: 0; margin-bottom: 10px; }
