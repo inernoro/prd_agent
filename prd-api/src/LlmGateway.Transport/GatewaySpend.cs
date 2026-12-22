@@ -141,11 +141,16 @@ public static class GatewaySpend
                     { "$eq":[{ "$ifNull":["$PricePerCall",null] },null] },
                     { "$not":[{ "$in":["$CostStatus",["stale_currency","unpriced"]] }] },
                     { "$regexMatch": { "input": { "$convert": { "input": "$ApiBase", "to": "string", "onError": "", "onNull": "" } },
-                        "regex": "^https://openspeech\\.bytedance\\.com(:443)?(/|$)", "options":"i" } }
+                        "regex": { "$cond": [{ "$eq": ["$Model", "doubao-seed-tts-3.0"] },
+                            "^https://voice\\.cn-beijing\\.volces\\.com(:443)?(/|$)",
+                            "^https://openspeech\\.bytedance\\.com(:443)?(/|$)"] }, "options":"i" } }
                 ] }
                 """), SpeechPrice()),
             Case(BsonDocument.Parse("""{"$and":[{"$or":["$$eligible","$$proxy"]},"$$hasUsage"]}"""), ReferencePrice()),
             Case(BsonDocument.Parse("""{"$eq":["$CostStatus","stale_currency"]}"""), missingCurrency),
+            Case(BsonDocument.Parse("""
+                { "$and": [{ "$eq":["$RequestType","tts"] }, { "$eq":["$Status","succeeded"] }, { "$not":["$$hasUsage"] }] }
+                """), SpeechPending()),
             Case(BsonDocument.Parse("""
                 { "$and": [{ "$eq":["$RequestType","asr"] }, { "$eq":["$Status","succeeded"] }, { "$not":["$$hasUsage"] }] }
                 """), Result("speech_pending", "语音识别缺少可核对的计费时长或对应单价，未计入消费")),
@@ -169,6 +174,9 @@ public static class GatewaySpend
             { "obsolete", new BsonDocument("$and", new BsonArray { "$$eligible", "$$hasUsage", OpenAiReferenceRates.SupersededSnapshot() }) }
         }, Choose(branches, missingPrice))));
     }
+
+    private static BsonDocument SpeechPending() =>
+        Result("speech_pending", "语音合成缺少可核对的计费字数或对应单价，未计入消费");
 
     // https://docs.volcengine.com/docs/doubao-voice/billing-instructions
     // 仅按豆包字符版回执 text_words 和精确型号估算。请求体长度含配置、文本等非计费字段，
@@ -202,7 +210,7 @@ public static class GatewaySpend
                     "cny":{ "$divide": [{ "$multiply": ["$$words", "$$characterRate"] }, 10000] }
                 }
                 """)),
-        Result("speech_pending", "语音合成缺少可核对的计费字数或对应单价，未计入消费")));
+        SpeechPending()));
 
     // 旧响应中的明细只提取指定的数字/档位，绝不返回回答文本。非标准服务档不套用标准价。
     private static BsonDocument Capture(string field, string pattern = @"(\d{1,10})")

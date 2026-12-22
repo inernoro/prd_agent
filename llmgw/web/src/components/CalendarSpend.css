@@ -39,7 +39,11 @@
 .lg-calendar-spend dd a { text-decoration: none; color: inherit; }
 .lg-calendar-spend dd a:is(:hover,:focus-visible) { color: var(--accent); }
 .lg-calendar-spend dd svg { color: var(--text-muted); margin-inline-start: 5px; }
-.lg-calendar-spend strong { color: var(--warn); font-weight: 550; }
+.lg-calendar-spend strong {
+  color: var(--text-primary);
+  color: color-mix(in srgb, var(--warn) 32%, var(--text-primary));
+  font-weight: 600;
+}
 .lg-calendar-spend .lg-calendar-detail { gap: 3px 10px; }
 .lg-calendar-spend .lg-calendar-caption, .lg-spend-edit { padding-top: 12px; border-top: 1px solid var(--border-subtle); }
 .lg-calendar-loading { min-height: 100px; display: grid; align-items: center; color: var(--text-secondary); }
