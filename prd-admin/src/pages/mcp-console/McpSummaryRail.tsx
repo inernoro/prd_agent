@@ -32,7 +32,7 @@ export function McpSummaryRail({ overview, onCalls, onCapability, onSettings, on
       <div className="mcp-rail-line"><span><PenLine size={13} aria-hidden />写入操作</span><b>{today.writes}<small> 次</small></b></div>
       <div className="mcp-rail-results"><button data-alert={today.failed > 0} onClick={() => onCalls('error')}><TriangleAlert size={12} aria-hidden />失败 <b>{today.failed}</b></button><button data-alert={today.denied > 0} onClick={() => onCalls('denied')}><ShieldCheck size={12} aria-hidden />被拦截 <b>{today.denied}</b></button></div>
     </section>
-    {onChanged && <ReliefRail clients={active} onChanged={onChanged} />}
+    <ReliefRail clients={active} onChanged={onChanged} />
     <section className="mcp-rail-card">
       <h2><Layers3 size={15} aria-hidden />能力覆盖<span>可用凭证</span></h2>
       <div className="mcp-coverage-list">{overview.capabilities.map(cap => {

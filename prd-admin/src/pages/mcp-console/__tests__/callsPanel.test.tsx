@@ -288,3 +288,42 @@ it('授权成功但回读失败时保留历史，隐藏旧授权和放行操作�
   expect(document.body.textContent).toContain('今日放行至 500 次');
   expect(authorizeMcpCall).toHaveBeenCalledTimes(1);
 });
+
+const overviewWithLimit = () => ({ success: true as const, error: null, data: {
+  endpointUrl: 'https://map.example.test/api/mcp', clients: [{ ...limited, limits: [
+    { kind: 'write' as const, base: 200, current: 500, next: 1000, expiresAt: new Date(Date.now() + 30000).toISOString() },
+  ] }], capabilities: [], recentCalls: [], hasHistory: true,
+  today: { sinceUtc: '2026-12-01T00:00:00Z', calls: 1, images: 0, writes: 1, denied: 1, failed: 0 },
+} });
+
+it('概览读取失败保留上次额度和到期时间，禁止重复放行', async () => {
+  vi.mocked(getMcpConsoleOverview).mockResolvedValueOnce(overviewWithLimit()).mockRejectedValueOnce(new Error('offline'));
+  document.body.innerHTML = '<div id="root"></div>';
+  root = createRoot(document.getElementById('root')!);
+  await act(async () => root.render(<MemoryRouter><McpConsolePage /></MemoryRouter>));
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  const last = document.querySelector('.mcp-client-row .mcp-relief');
+  expect(last?.textContent).toContain('500 次');
+  expect(last?.textContent).toContain('有效至');
+  expect(last?.textContent).toContain('当前状态待核实');
+  expect(last?.querySelector('button')).toBeNull();
+  expect(document.querySelector('.mcp-rail-card.mcp-relief')?.textContent).toContain('上次数据');
+});
+
+it('确认框在概览暂时不可用时保持打开，重新读取会同步核实概览和记录', async () => {
+  vi.mocked(getMcpConsoleOverview).mockResolvedValueOnce(overviewWithLimit()).mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValue(overviewWithLimit());
+  vi.mocked(listMcpCalls).mockResolvedValue(result([{ ...call, status: 'denied', permissionDenied: true, authorizationScope: 'document-store:read' }]));
+  document.body.innerHTML = '<div id="root"></div>';
+  root = createRoot(document.getElementById('root')!);
+  await act(async () => root.render(<MemoryRouter initialEntries={['/mcp-console?tab=calls']}><McpConsolePage /></MemoryRouter>));
+  await click('快捷授权');
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  const confirm = () => Array.from(document.querySelectorAll('button')).find(b => b.textContent === '确认授权');
+  expect(confirm()?.disabled).toBe(true);
+  await click('重新读取状态');
+  expect(getMcpConsoleOverview).toHaveBeenCalledTimes(3);
+  expect(listMcpCalls).toHaveBeenCalledTimes(3);
+  expect(confirm()?.disabled).toBe(false);
+  expect(authorizeMcpCall).not.toHaveBeenCalled();
+});

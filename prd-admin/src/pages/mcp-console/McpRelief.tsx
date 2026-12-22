@@ -82,24 +82,25 @@ function LimitAction({ client, state, onChanged, source, restore = false }: Limi
   </Button>;
 }
 
-function LimitRow(props: LimitProps) {
-  const { client, state } = props;
+function LimitRow({ client, state, onChanged }: Omit<LimitProps, 'onChanged'> & { onChanged?: Refresh }) {
   const blocked = full(client, state);
   return <div className="mcp-limit-row">
     <span data-blocked={blocked}>{label[state.kind]}{blocked ? '已受限' : state.expiresAt ? '已放行' : ''} · {describe(state)}
       {state.expiresAt && <small>有效至 {local(state.expiresAt)}</small>}</span>
-    {state.expiresAt && <LimitAction {...props} restore />}
-    <LimitAction {...props} />
+    {onChanged ? <>
+      {state.expiresAt && <LimitAction client={client} state={state} onChanged={onChanged} restore />}
+      <LimitAction client={client} state={state} onChanged={onChanged} />
+    </> : <small>上次数据 · 当前状态待核实</small>}
   </div>;
 }
 
-export function ClientRelief({ client, onChanged }: { client: McpClientDto; onChanged: Refresh }) {
+export function ClientRelief({ client, onChanged }: { client: McpClientDto; onChanged?: Refresh }) {
   if (!client.isActive || !client.limits?.length) return null;
   const urgent = client.limits.filter(s => full(client, s) || s.expiresAt);
   const rest = client.limits.filter(s => !urgent.includes(s));
   return <div className="mcp-relief">
     {urgent.map(s => <LimitRow key={s.kind} state={s} client={client} onChanged={onChanged} />)}
-    {!!rest.length && <details>
+    {onChanged && !!rest.length && <details>
       <summary>临时放行</summary>
       <p>仅限本客户端。写入和生图在北京时间次日 08:00 恢复，调用频率持续 15 分钟。原请求不会重发。</p>
       {rest.map(s => <LimitRow key={s.kind} state={s} client={client} onChanged={onChanged} />)}
@@ -107,7 +108,7 @@ export function ClientRelief({ client, onChanged }: { client: McpClientDto; onCh
   </div>;
 }
 
-export function ReliefRail({ clients, onChanged }: { clients: McpClientDto[]; onChanged: Refresh }) {
+export function ReliefRail({ clients, onChanged }: { clients: McpClientDto[]; onChanged?: Refresh }) {
   const urgent = clients.flatMap(client => client.isActive ? (client.limits ?? [])
     .filter(s => full(client, s) || s.expiresAt).map(state => ({ client, state })) : []);
   if (!urgent.length) return null;

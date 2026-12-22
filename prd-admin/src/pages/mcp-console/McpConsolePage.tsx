@@ -272,7 +272,7 @@ export function ClientRow({ mobile, client, capabilities, onEditQuota, onHistory
     </div>
     {!mobile && capabilityLabels}
     <div className="mcp-client-bottom">{client.isActive && <div className="mcp-client-usage"><span><Image size={12} aria-hidden />生图 <b>{client.todayImages}</b> / {currentLimit(client, 'image')} 张</span><span><PenLine size={12} aria-hidden />写入 <b>{client.todayWrites}</b> / {currentLimit(client, 'write')} 次</span></div>}<div className="mcp-client-last">{onHistory && <button className="mcp-client-history" onClick={onHistory} aria-label={`查看 ${client.name} ${client.keyPrefix} 的历史`}><History size={13} aria-hidden />历史</button>}<Clock3 size={11} aria-hidden />今日 {client.todayCalls} 次 · {client.lastUsedAt ? <>凭证最近使用 <RelativeTime value={client.lastUsedAt} refreshIntervalMs={0} /></> : '凭证尚未使用'}</div></div>
-    {onChanged && <ClientRelief client={client} onChanged={onChanged} />}
+    <ClientRelief client={client} onChanged={onChanged} />
     {mobile && client.isActive && <details className="mcp-mobile-scopes">
       <summary>授权范围 · 已开放 {signal.dots.filter(cap => cap.tier !== 'none').length} 项能力</summary>
       {capabilityLabels}

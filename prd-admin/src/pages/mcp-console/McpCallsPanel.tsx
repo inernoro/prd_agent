@@ -190,6 +190,7 @@ export function McpCallsPanel({
   // 不去改成「一直取到凑够 N 条」：那要么把分页语义搬到前端，要么让服务端认识业务状态，
   // 都是新的语义类别。这里只保证**不沉默**：把被滤掉的条数如实说出来，并指到看得见它们的地方。
   const filteredOut = status ? items.length - groups.length : 0;
+  const reloadBoth = async () => { await Promise.all([load(), onAuthorized?.()]); };
 
   return (
     <div className={`flex min-h-0 flex-col gap-3 ${compact ? '' : 'flex-1'}`}>
@@ -246,8 +247,8 @@ export function McpCallsPanel({
         </span>
       </div>}
 
-      {refreshFailed && <div role="alert" className="mcp-alert">
-        <span>调用记录刷新失败，仍显示上次结果。</span><button onClick={() => void load()}>重新读取</button>
+      {(refreshFailed || overviewStale) && <div role="alert" className="mcp-alert">
+        <span>部分状态未更新，已暂停放行和授权。</span><button onClick={() => void reloadBoth()}>重新读取</button>
       </div>}
       {loading ? (
         <div className="flex flex-1 items-center justify-center">
@@ -317,7 +318,7 @@ export function McpCallsPanel({
               onManage={onManage}
               capabilities={capabilities}
               compact={compact}
-              onAuthorized={async () => { await Promise.all([load(), onAuthorized?.()]); }}
+              onAuthorized={reloadBoth}
               expanded={expandedId === group.id}
               onToggle={() => setExpandedId(expandedId === group.id ? null : group.id)}
             />
@@ -368,7 +369,7 @@ function EventRow({
   const title = group.first.toolName;
   const { errorMessage, permissionDenied } = group.last;
   // 放行或授权成功后，回读失败的旧快照只作历史展示。重新读取成功前不再提供旧操作。
-  const authorizationScope = stale ? null : group.last.authorizationScope;
+  const authorizationScope = group.last.authorizationScope;
   useEffect(() => {
     if (!authorizationScope) setGrantOpen(false);
   }, [authorizationScope]);
@@ -387,7 +388,7 @@ function EventRow({
     : uncertainAudio ? '请打开语音任务历史核查上游结果，确认前不要再次提交生成，避免重复计费。' : NEXT_STEP[group.status];
 
   async function confirmGrant() {
-    if (!authorizationScope || granting) return;
+    if (stale || !authorizationScope || granting) return;
     setGranting(true);
     setGrantError(null);
     try {
@@ -442,10 +443,10 @@ function EventRow({
         <span className="mcp-event-duration">{group.elapsedMs > 0 && group.elapsedMs < 1000 ? `${Math.round(group.elapsedMs)}ms` : group.elapsedMs >= 1000 ? `${(group.elapsedMs / 1000).toFixed(1)}s` : '—'}</span>
         <span className="mcp-event-status" style={{ background: st.bg, border: `1px solid ${st.border}`, color: st.color }}>{denied ? '当时被拦截' : st.label}</span>
       </button>
-      {(showRelief || authorizationScope || href) && <div className="mcp-event-actions">
+      {(showRelief || (!stale && authorizationScope) || href) && <div className="mcp-event-actions">
       {showRelief && <CallRelief call={group.last} client={client} onChanged={() => onAuthorized?.()}
         onManage={client && onManage ? () => onManage(client) : undefined} />}
-      {authorizationScope && <Button size="sm" onClick={() => { setGrantError(null); setGrantOpen(true); }}>
+      {!stale && authorizationScope && <Button size="sm" onClick={() => { setGrantError(null); setGrantOpen(true); }}>
         <ShieldCheck size={14} aria-hidden />快捷授权
       </Button>}
       {href && (
@@ -465,9 +466,12 @@ function EventRow({
 
       {authorizationScope && <Dialog open={grantOpen} onOpenChange={open => { if (!granting) setGrantOpen(open); }} title="确认授权"
         description={`为「${group.last.keyName}」授予「${permissionName(capabilities, authorizationScope)}」。该权限会用于客户端后续的调用。`}
-        content={grantError ? <p role="alert" className="mcp-action-error">{grantError}</p> : undefined}
+        content={stale ? <div className="flex items-center justify-between gap-2">
+          <span role="alert">状态待核实，重新读取后才能确认。</span>
+          <Button size="sm" disabled={granting} onClick={() => void onAuthorized?.()}>重新读取状态</Button>
+        </div> : grantError ? <p role="alert" className="mcp-action-error">{grantError}</p> : undefined}
         actions={<><Button size="sm" disabled={granting} onClick={() => setGrantOpen(false)}>取消</Button><Button size="sm" variant="primary"
-          disabled={granting} onClick={() => void confirmGrant()}>{granting ? '正在授权…' : '确认授权'}</Button></>} />}
+          disabled={granting || stale} onClick={() => void confirmGrant()}>{granting ? '正在授权…' : '确认授权'}</Button></>} />}
 
       {expanded && (
         <div
