@@ -269,3 +269,22 @@ it('在接入配置停留到临时额度失效后，切回客户端读回基础�
   expect(document.body.textContent).not.toContain('恢复至 200 次');
   expect(document.querySelector('.mcp-client-usage')?.textContent).toContain('/ 200 次');
 });
+
+it('授权成功但回读失败时保留历史，隐藏旧授权和放行操作直到重新读取成功', async () => {
+  const grant = { ...call, status: 'denied', permissionDenied: true, authorizationScope: 'document-store:read' };
+  const quota = { ...blocked, id: 'quota' };
+  vi.mocked(listMcpCalls).mockResolvedValueOnce(result([grant, quota])).mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(result([{ ...grant, authorizationScope: null, currentlyAuthorized: true }, quota]));
+  vi.mocked(authorizeMcpCall).mockResolvedValue({ success: true, data: { keyId: 'one', grantedScope: 'document-store:read' }, error: null });
+  await mount(false, limited);
+  await click('快捷授权');
+  await click('确认授权');
+  expect(document.body.textContent).toContain('历史客户端');
+  expect(document.body.textContent).toContain('当前状态待核实');
+  expect(document.body.textContent).not.toContain('快捷授权');
+  expect(document.body.textContent).not.toContain('今日放行至');
+  await click('重新读取');
+  expect(document.body.textContent).toContain('现已授权');
+  expect(document.body.textContent).toContain('今日放行至 500 次');
+  expect(authorizeMcpCall).toHaveBeenCalledTimes(1);
+});

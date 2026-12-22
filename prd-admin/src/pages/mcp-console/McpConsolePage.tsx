@@ -149,7 +149,7 @@ export default function McpConsolePage() {
   const today = overview.today;
 
 
-  const summaryRail = <McpSummaryRail overview={overview} onCalls={status => viewCalls(status, '', true)} onChanged={refresh} onCapability={key => { setShowHistory(false); setSearch(''); setFilter(`cap:${key}`); }} onSettings={() => setTab('settings')} />;
+  const summaryRail = <McpSummaryRail overview={overview} onCalls={status => viewCalls(status, '', true)} onChanged={loadError ? undefined : refresh} onCapability={key => { setShowHistory(false); setSearch(''); setFilter(`cap:${key}`); }} onSettings={() => setTab('settings')} />;
   const clientActions = (
     <>
         {!showHistory && <select aria-label="筛选客户端" value={filter} onChange={event => { setFilter(event.target.value); setFiltersOpen(false); }}>
@@ -199,7 +199,7 @@ export default function McpConsolePage() {
         <summary>查看调用趋势</summary>
         {trendOpen && <Suspense fallback={<p className="mcp-trend-loading">正在加载趋势图…</p>}><McpCallTrendChart trend={overview.callTrend} /></Suspense>}
       </details>
-      <McpCallsPanel key={callsView} clients={clients} capabilities={capabilities} refreshToken={refreshToken} initialStatus={callsStatus} initialKeyId={callsKeyId} initialToday={callsToday} onManage={setQuotaTarget} onAuthorized={load} />
+      <McpCallsPanel key={callsView} clients={clients} capabilities={capabilities} refreshToken={refreshToken} initialStatus={callsStatus} initialKeyId={callsKeyId} initialToday={callsToday} overviewStale={!!loadError} onManage={setQuotaTarget} onAuthorized={load} />
     </div> : tab === 'settings' ? <div className="mcp-settings lg:min-h-0 lg:flex-1 lg:overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
       <section className="mcp-settings-section"><h2 className="shrink-0">连接地址</h2><p>每个客户端使用独立凭证。默认授权随账号权限更新，接入一次即可调用全部已授权工具。</p><code>{overview.endpointUrl}</code><div className="mcp-inline-actions"><button className="mcp-button" onClick={async () => { if (await copyToClipboard(overview.endpointUrl)) toast.success('连接地址已复制'); else toast.error('复制失败，请手动复制连接地址'); }}><Copy size={14} aria-hidden />复制地址</button><button className="mcp-button" onClick={() => setCredentialsOpen(true)}>凭证管理与续期</button><button className="mcp-button mcp-primary" onClick={() => setConnectOpen(true)}><Plus size={14} aria-hidden />接入客户端</button></div><p>配置中的凭证仅在创建时显示一次。已有客户端无需重新配置。</p></section>
       <section className="mcp-settings-section"><h2 className="shrink-0">平台能力</h2><p>能力和可授权范围由你的系统权限决定。未拥有的权限无法授予客户端。</p><div className="mcp-capability-catalog">{capabilities.map(cap => { const Icon = capabilityVisual(cap.key).icon; return <details key={cap.key}><summary><Icon size={17} aria-hidden /><strong>{cap.title}</strong><span>{cap.availableToMe ? `${grantableToolCount(cap)} 个可授权工具` : '当前账号无权授权'}</span><ChevronRight size={14} aria-hidden /></summary><p>{cap.summary}</p>{cap.tools.map(tool => <div className="mcp-tool" key={tool.name}><code>{tool.name}</code><span>{tool.description}</span></div>)}</details>; })}</div></section>
@@ -225,7 +225,7 @@ export default function McpConsolePage() {
         </> : clientActions}
       </div>
       <div className="mcp-client-list" role="list" aria-label={showHistory ? '历史客户端' : '可用客户端'}>
-        {visibleClients.length > 0 ? visibleClients.map(client => <ClientRow onChanged={refresh} mobile={mobile} key={client.keyId} client={client} capabilities={capabilities} onEditQuota={() => setQuotaTarget(client)} onHistory={() => viewCalls('', client.keyId)} />)
+        {visibleClients.length > 0 ? visibleClients.map(client => <ClientRow onChanged={loadError ? undefined : refresh} mobile={mobile} key={client.keyId} client={client} capabilities={capabilities} onEditQuota={() => setQuotaTarget(client)} onHistory={() => viewCalls('', client.keyId)} />)
           : <div className="mcp-empty">
             <Plug size={30} aria-hidden />
             <h2>{search || filter !== 'all' ? '没有匹配的客户端' : showHistory ? '暂无失效客户端' : clients.length ? '没有可用的客户端' : '当前没有已接入的客户端'}</h2>

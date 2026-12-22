@@ -74,6 +74,7 @@ export function McpCallsPanel({
   initialStatus = '',
   initialKeyId = '',
   initialToday = false,
+  overviewStale = false,
   onManage,
   onAuthorized,
   compact = false,
@@ -86,6 +87,7 @@ export function McpCallsPanel({
   initialStatus?: string;
   initialKeyId?: string;
   initialToday?: boolean;
+  overviewStale?: boolean;
   onManage?: (client: McpClientDto) => void;
   onAuthorized?: () => void | Promise<void>;
   compact?: boolean;
@@ -131,13 +133,14 @@ export function McpCallsPanel({
       displayedQuery.current = null;
       setLoading(true);
       setExpandedId(null);
+      setRefreshFailed(false);
     }
-    setRefreshFailed(false);
     try {
       const res = await listMcpCalls({ keyId: keyId || undefined, status: status || undefined, ...(todayOnly ? { todayOnly } : {}), skip, limit });
       if (gen !== loadGenRef.current) return;
       if (!res.success || !res.data) throw new Error(res.error?.message || '服务暂时不可用，请稍后重试。');
       displayedQuery.current = query;
+      setRefreshFailed(false);
       setLoadError(null);
       setItems(res.data.items);
       setTotal(res.data.total);
@@ -309,6 +312,7 @@ export function McpCallsPanel({
             <EventRow
               key={group.id}
               group={group}
+              stale={refreshFailed || overviewStale}
               client={clients.find(c => c.keyId === group.last.keyId)}
               onManage={onManage}
               capabilities={capabilities}
@@ -333,6 +337,7 @@ function permissionName(capabilities: McpCapabilityDto[], scope: string) {
 
 function EventRow({
   group,
+  stale,
   client,
   onManage,
   capabilities,
@@ -342,6 +347,7 @@ function EventRow({
   onToggle,
 }: {
   group: CallGroup;
+  stale: boolean;
   client?: McpClientDto;
   onManage?: (client: McpClientDto) => void;
   capabilities: McpCapabilityDto[];
@@ -360,14 +366,20 @@ function EventRow({
   const bad = group.status === 'error' || group.status === 'denied';
   const href = safeArtifactHref(group.artifact?.url);
   const title = group.first.toolName;
-  const { authorizationScope, errorMessage, permissionDenied } = group.last;
+  const { errorMessage, permissionDenied } = group.last;
+  // 放行或授权成功后，回读失败的旧快照只作历史展示。重新读取成功前不再提供旧操作。
+  const authorizationScope = stale ? null : group.last.authorizationScope;
+  useEffect(() => {
+    if (!authorizationScope) setGrantOpen(false);
+  }, [authorizationScope]);
   const requestedScope = group.multiStep ? null : group.last.requestedScope ?? authorizationScope;
   const denied = group.status === 'denied';
-  const showRelief = denied && !authorizationScope && (!!group.last.limitKind || !!group.last.currentlyAuthorized || !!onManage);
+  const showRelief = denied && !stale && !authorizationScope && (!!group.last.limitKind || !!group.last.currentlyAuthorized || !!onManage);
   const historical = denied && group.last.limitKind ? errorMessage?.split('。')[0] : errorMessage;
   const reason = bad ? historical || (uncertainAudio ? '语音任务结果待核查。'
     : audioRun ? '语音生成失败，请打开任务历史查看原因。' : '这条记录没有可用的失败原因。') : null;
-  const nextStep = group.last.currentlyAuthorized || group.last.limitKind
+  const nextStep = stale && denied ? '当前状态待核实，请重新读取后再操作。'
+    : group.last.currentlyAuthorized || group.last.limitKind
     ? '记录保留当时的拦截结果。放行只影响后续调用，请在客户端重新发起原请求。'
     : authorizationScope
     ? '确认授权后，请在客户端重新发起调用。'
@@ -423,6 +435,7 @@ function EventRow({
           <span className="mcp-event-tool-name" title={title}>{title}</span>
           {requestedScope && <small>所需权限 · {permissionName(capabilities, requestedScope)}</small>}
           {reason && <small style={{ color: st.color }}>{reason}</small>}
+          {stale && denied && <small>当前状态待核实，请刷新</small>}
           {group.artifact?.title && <small>{group.artifact.title}</small>}
         </span>
         <span className="mcp-event-kind">{group.multiStep ? `${group.steps.length} 步` : group.imageCount > 0 ? `${group.imageCount} 张图` : group.isWrite ? '写入' : '读取'}</span>
