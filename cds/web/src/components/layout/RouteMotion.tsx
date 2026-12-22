@@ -1,5 +1,5 @@
 import { loadingSceneForPath } from '@/components/skeletons/loadingScenes';
-import { createContext, forwardRef, useCallback, useContext, useEffect, useLayoutEffect, useRef, startTransition, useState, type ReactNode } from 'react';
+import { createContext, forwardRef, useCallback, useContext, useEffect, useLayoutEffect, useRef, startTransition, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createBrowserHistory, createPath } from '@remix-run/router';
 import { cardFocus, findSurfaceCard } from './SurfaceCard';
 import { CardVisits, CardVisitContext } from './CardVisit';
@@ -20,11 +20,77 @@ export function isConsoleHref(href: string): boolean {
 }
 interface ViewPosition { scroll: Array<{ selector: string; top: number; left: number }>; focus?: string; revealFocus?: boolean }
 interface Waiter { key: string; mounted(): void; finish(): void }
+interface LineageOrigin extends CardOrigin { depth: number }
 const positions = new Map<string, ViewPosition>();
 const origins = new Map<string, CardOrigin>();
+const detailLineage = new Map<string, LineageOrigin>();
 const restoring = new Set<string>();
 let waiter: Waiter | undefined;
 let lastSource: Element | null = null;
+let lastReturnedState: { cardId: string; pulseUntil: number } | null = null;
+let returnedClearTimer: number | undefined;
+const returnedListeners = new Set<() => void>();
+
+function emitReturnedChange(): void {
+  for (const listener of returnedListeners) listener();
+}
+
+export function setLastReturnedSurfaceCard(cardId: string | null): void {
+  if (typeof window !== 'undefined' && returnedClearTimer !== undefined) {
+    window.clearTimeout(returnedClearTimer);
+    returnedClearTimer = undefined;
+  }
+  if (!cardId) {
+    if (!lastReturnedState) return;
+    lastReturnedState = null;
+    emitReturnedChange();
+    return;
+  }
+  lastReturnedState = { cardId, pulseUntil: Date.now() + 900 };
+  emitReturnedChange();
+  if (typeof window !== 'undefined') {
+    returnedClearTimer = window.setTimeout(() => {
+      if (lastReturnedState?.cardId === cardId) {
+        lastReturnedState = { cardId, pulseUntil: 0 };
+        emitReturnedChange();
+      }
+    }, 950);
+  }
+}
+
+export function useLastReturnedSurfaceCard(): { cardId: string | null; pulsing: boolean } {
+  const snapshot = useSyncExternalStore(
+    listener => {
+      returnedListeners.add(listener);
+      return () => returnedListeners.delete(listener);
+    },
+    () => lastReturnedState,
+    () => null,
+  );
+  if (!snapshot) return { cardId: null, pulsing: false };
+  return { cardId: snapshot.cardId, pulsing: Date.now() < snapshot.pulseUntil };
+}
+
+export function detailEntityKeyFromLocation(pathname: string, search: string): string | undefined {
+  if (pathname !== '/design') return undefined;
+  const params = new URLSearchParams(search);
+  const view = params.get('view') ?? '';
+  if (view === 'library' || view === 'all' || view === 'folders' || view === 'frameworks') return undefined;
+  const design = params.get('design')?.trim();
+  if (design) return `design:${design}`;
+  const board = (params.get('board') || params.get('draft') || '').trim();
+  if (board) return `board:${board}`;
+  const brief = params.get('brief')?.trim();
+  if (brief) return `brief:${brief}`;
+  const fw = params.get('framework')?.trim();
+  if (fw && !params.has('frameworkFilter')) return `framework:${fw}`;
+  return undefined;
+}
+
+export function fallbackSurfaceIdFromEntityKey(entityKey: string | undefined): string | undefined {
+  if (!entityKey || entityKey.startsWith('framework:')) return undefined;
+  return entityKey;
+}
 // Only detail cards own a transition. A rail icon or a previously focused
 // button must never become a miniature version of the next workspace.
 export function detailCard(source: Element | null): Element | null {
@@ -129,12 +195,17 @@ function awaitPage(key: string, returnCard: string | undefined, commit: () => vo
         const card = findSurfaceCard(returnCard);
         if (!card?.getClientRects().length) return false;
         card.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+        setLastReturnedSurfaceCard(returnCard);
         cardFocus(card)?.focus({ preventScroll: true });
         finish();
         return true;
       };
       if (reveal()) return;
-      if (reducedSurfaceMotion() || !('startViewTransition' in document)) { finish(); return; }
+      if (reducedSurfaceMotion() || !('startViewTransition' in document)) {
+        setLastReturnedSurfaceCard(returnCard);
+        finish();
+        return;
+      }
       cancelWait = waitForReturnCard(document.body, reveal, timeout);
     } };
     waiter = own;
@@ -167,8 +238,13 @@ export function SurfaceRouter({ children }: { children: ReactNode }) {
       (previous.pathname !== next.pathname || previous.search !== next.search) ? detailCard(source) : null;
     const id = entering?.getAttribute('data-surface-card');
     const href = entering?.getAttribute('data-surface-href');
+    const prevEntity = detailEntityKeyFromLocation(previous.pathname, previous.search);
+    const nextEntity = detailEntityKeyFromLocation(next.pathname, next.search);
     if (id && (!href || href === createPath(next))) {
-      origins.set(next.key, { key: previous.key, url: createPath(previous), cardId: id, dialog: entering?.getAttribute('data-surface-target') === 'dialog' });
+      setLastReturnedSurfaceCard(null);
+      const originEntry: CardOrigin = { key: previous.key, url: createPath(previous), cardId: id, dialog: entering?.getAttribute('data-surface-target') === 'dialog' };
+      origins.set(next.key, originEntry);
+      detailLineage.set(next.key, { ...originEntry, depth: 1 });
       const saved = positions.get(previous.key) ?? { scroll: [] };
       saved.focus = anchorFor(source);
       delete saved.revealFocus;
@@ -177,9 +253,31 @@ export function SurfaceRouter({ children }: { children: ReactNode }) {
       // Retain the parent through in-place URL normalization / tab updates.
       const origin = origins.get(previous.key);
       if (origin) origins.set(next.key, origin);
+      const lin = detailLineage.get(previous.key);
+      if (lin) detailLineage.set(next.key, lin);
+    } else if (action === 'PUSH' && prevEntity && prevEntity === nextEntity) {
+      const parentLin = detailLineage.get(previous.key) ?? (origins.get(previous.key) ? { ...origins.get(previous.key)!, depth: 1 } : undefined);
+      if (parentLin) {
+        detailLineage.set(next.key, { ...parentLin, depth: parentLin.depth + 1 });
+      }
     }
     if (origins.size > 100) origins.delete(origins.keys().next().value!);
-    const move = action === 'REPLACE' || !fromRendered ? null : historyMotion(origins, previous.key, next.key);
+    if (detailLineage.size > 120) detailLineage.delete(detailLineage.keys().next().value!);
+    let move = action === 'REPLACE' || !fromRendered ? null : historyMotion(origins, previous.key, next.key);
+    let moveDialog = move ? Boolean(origins.get(move.reverse ? previous.key : next.key)?.dialog) : false;
+    if (!move && action !== 'REPLACE' && fromRendered) {
+      const lin = detailLineage.get(previous.key);
+      if (lin?.key === next.key) {
+        move = { cardId: lin.cardId, reverse: true };
+        moveDialog = Boolean(lin.dialog);
+      } else if (prevEntity && !nextEntity && next.pathname === '/design') {
+        const fallbackCardId = lin?.cardId ?? fallbackSurfaceIdFromEntityKey(prevEntity);
+        if (fallbackCardId) {
+          move = { cardId: fallbackCardId, reverse: true };
+          moveDialog = Boolean(lin?.dialog);
+        }
+      }
+    }
     if (move && !move.reverse) visits.leave(previous.key, rendered.current.visit);
     const visit = visits.enter(move?.reverse ? next.key : undefined);
     const commit = () => startTransition(() => setState({ action, location: next, visit }));
@@ -188,7 +286,7 @@ export function SurfaceRouter({ children }: { children: ReactNode }) {
     runSurfaceMotion(
       () => awaitPage(next.key, move.reverse ? move.cardId : undefined, commit),
       move.reverse ? find : entering ?? find(), move.reverse,
-      origins.get(move.reverse ? previous.key : next.key)?.dialog ? 'dialog' : false,
+      moveDialog ? 'dialog' : false,
     );
   }), [history, visits]);
   return (
@@ -214,10 +312,12 @@ export function RouteMotionCommit(): null {
   return null;
 }
 
-function useActiveCard(): CardOrigin | undefined {
+function useActiveCard(): (CardOrigin & { depth?: number }) | undefined {
   const location = useLocation();
   const cursor = useContext(HistoryEntryContext);
-  return cursor?.current.key === location.key ? origins.get(location.key) : undefined;
+  return cursor?.current.key === location.key
+    ? (origins.get(location.key) ?? detailLineage.get(location.key))
+    : undefined;
 }
 
 /** A job or a design can appear at several positions on the same page. Retain the precise instance. */
@@ -237,14 +337,17 @@ export function useSurfaceNavigate(): NavigateFunction {
   const cursor = useContext(HistoryEntryContext);
   return useCallback(((to: To | number, options?: NavigateOptions) => {
     if (typeof to === 'number') { navigate(to); return; }
-    const origin = cursor?.current.key === location.key ? origins.get(location.key) : undefined;
+    const origin = cursor?.current.key === location.key
+      ? (origins.get(location.key) ?? detailLineage.get(location.key))
+      : undefined;
     const raw = typeof to === 'string' ? to : createPath({ ...to, pathname: to.pathname ?? location.pathname });
     // Returning via a breadcrumb should behave like Back. Rail links and
     // explicit state/replace navigations always keep their own semantics.
     if (origin?.url === raw && !options?.replace && options?.state === undefined &&
         !lastSource?.closest('.cds-rail, .cds-mobile-drawer-panel')) {
       lastSource = null;
-      navigate(-1);
+      const stepsBack = 'depth' in origin && typeof origin.depth === 'number' && origin.depth > 0 ? origin.depth : 1;
+      navigate(-stepsBack);
     } else navigate(to, options);
   }) as NavigateFunction, [navigate, location, cursor]);
 }

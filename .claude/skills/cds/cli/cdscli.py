@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.34"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.35"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -6940,7 +6940,7 @@ def _register_design_parser(sub: Any) -> None:
             s_parser.add_argument("--request-id")
             s_parser.add_argument("--full", action="store_true", help="回包保留所有画框完整内联 HTML")
         if s_action == "create":
-            s_parser.add_argument("--title", help="新纸张名称（如 '第 2 张 · 改版方案'）")
+            s_parser.add_argument("--title", help="新页面名称（如 '双栏分屏方案'；留空默认 '纸张 N'，勿加 '纸张 N · ' 前缀）")
             s_parser.add_argument("--from-sheet", help="可选：从已有纸张复制副本")
             s_parser.add_argument("--html", action="append", help="可选：直接推入新纸张的 .html 文件（可重复指定）")
             s_parser.add_argument("--layout", choices=("row", "grid", "freeform"), help="排布预设")
@@ -6991,7 +6991,7 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--delete-source", action="store_true", help="并入成功后自动删除来源重复草稿")
             b_parser.add_argument("--no-activate", action="store_true", help="并入后保持当前激活纸张不变")
         if b_action == "sheet-create":
-            b_parser.add_argument("--title", help="新纸张名称（如 '第 2 张 · 改版方案'）")
+            b_parser.add_argument("--title", help="新页面名称（如 '双栏分屏方案'；留空默认 '纸张 N'，勿加 '纸张 N · ' 前缀）")
             b_parser.add_argument("--from-sheet", help="可选：从已有纸张复制副本")
             b_parser.add_argument("--html", action="append", help="可选：直接推入新纸张的 .html 文件（可重复指定）")
             b_parser.add_argument("--layout", choices=("row", "grid", "freeform"), help="排布预设")
