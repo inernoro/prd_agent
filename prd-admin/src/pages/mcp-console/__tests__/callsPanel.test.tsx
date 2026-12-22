@@ -321,7 +321,14 @@ it('确认框在概览暂时不可用时保持打开，重新读取会同步核�
   await act(async () => { window.dispatchEvent(new Event('focus')); });
   const confirm = () => Array.from(document.querySelectorAll('button')).find(b => b.textContent === '确认授权');
   expect(confirm()?.disabled).toBe(true);
+  let releaseCalls!: (value: ReturnType<typeof result>) => void;
+  vi.mocked(listMcpCalls).mockImplementationOnce(() => new Promise(resolve => { releaseCalls = resolve; }));
   await click('重新读取状态');
+  // 概览已成功，但本次调用列表未到，旧权限不能先恢复。
+  expect(confirm()?.disabled).toBe(true);
+  expect(document.body.textContent).not.toContain('快捷授权');
+  expect(document.body.textContent).toContain('正在核实');
+  await act(async () => releaseCalls(result([{ ...call, status: 'denied', permissionDenied: true, authorizationScope: 'document-store:read' }])));
   expect(getMcpConsoleOverview).toHaveBeenCalledTimes(3);
   expect(listMcpCalls).toHaveBeenCalledTimes(3);
   expect(confirm()?.disabled).toBe(false);

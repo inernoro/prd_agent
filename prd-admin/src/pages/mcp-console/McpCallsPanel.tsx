@@ -190,7 +190,17 @@ export function McpCallsPanel({
   // 不去改成「一直取到凑够 N 条」：那要么把分页语义搬到前端，要么让服务端认识业务状态，
   // 都是新的语义类别。这里只保证**不沉默**：把被滤掉的条数如实说出来，并指到看得见它们的地方。
   const filteredOut = status ? items.length - groups.length : 0;
-  const reloadBoth = async () => { await Promise.all([load(), onAuthorized?.()]); };
+  const [rechecking, setRechecking] = useState(false);
+  const reloadBoth = async () => {
+    if (rechecking) return;
+    // 额度和授权来自不同端点。任一先返回，都不能提前启用上一次的操作。
+    setRechecking(true);
+    try {
+      await Promise.all([load(), onAuthorized?.()]);
+    } finally {
+      setRechecking(false);
+    }
+  };
 
   return (
     <div className={`flex min-h-0 flex-col gap-3 ${compact ? '' : 'flex-1'}`}>
@@ -248,7 +258,7 @@ export function McpCallsPanel({
       </div>}
 
       {(refreshFailed || overviewStale) && <div role="alert" className="mcp-alert">
-        <span>部分状态未更新，已暂停放行和授权。</span><button onClick={() => void reloadBoth()}>重新读取</button>
+        <span>部分状态未更新，已暂停放行和授权。</span><button disabled={rechecking} onClick={() => void reloadBoth()}>{rechecking ? '正在核实…' : '重新读取'}</button>
       </div>}
       {loading ? (
         <div className="flex flex-1 items-center justify-center">
@@ -313,7 +323,8 @@ export function McpCallsPanel({
             <EventRow
               key={group.id}
               group={group}
-              stale={refreshFailed || overviewStale}
+              stale={refreshFailed || overviewStale || rechecking}
+              rechecking={rechecking}
               client={clients.find(c => c.keyId === group.last.keyId)}
               onManage={onManage}
               capabilities={capabilities}
@@ -339,6 +350,7 @@ function permissionName(capabilities: McpCapabilityDto[], scope: string) {
 function EventRow({
   group,
   stale,
+  rechecking,
   client,
   onManage,
   capabilities,
@@ -349,6 +361,7 @@ function EventRow({
 }: {
   group: CallGroup;
   stale: boolean;
+  rechecking: boolean;
   client?: McpClientDto;
   onManage?: (client: McpClientDto) => void;
   capabilities: McpCapabilityDto[];
@@ -468,7 +481,7 @@ function EventRow({
         description={`为「${group.last.keyName}」授予「${permissionName(capabilities, authorizationScope)}」。该权限会用于客户端后续的调用。`}
         content={stale ? <div className="flex items-center justify-between gap-2">
           <span role="alert">状态待核实，重新读取后才能确认。</span>
-          <Button size="sm" disabled={granting} onClick={() => void onAuthorized?.()}>重新读取状态</Button>
+          <Button size="sm" disabled={granting || rechecking} onClick={() => void onAuthorized?.()}>{rechecking ? '正在核实…' : '重新读取状态'}</Button>
         </div> : grantError ? <p role="alert" className="mcp-action-error">{grantError}</p> : undefined}
         actions={<><Button size="sm" disabled={granting} onClick={() => setGrantOpen(false)}>取消</Button><Button size="sm" variant="primary"
           disabled={granting || stale} onClick={() => void confirmGrant()}>{granting ? '正在授权…' : '确认授权'}</Button></>} />}
