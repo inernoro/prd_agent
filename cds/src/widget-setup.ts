@@ -70,7 +70,7 @@ export const previewSetupScript = String.raw`
     // Only the server can tell us whether setup is still available.
     function blocksSetup(){
       var entry=authEntry();
-      return entry&&entry!=='bind';
+      return (entry&&entry!=='bind')||(offer?.mode==='portal'&&!!document.querySelector('.lg-console-shell[data-cds-portal-login="map.gateway.cds"]'));
     }
     function eligible(){
       return offer&&panel.isConnected&&!panel.hasAttribute('data-runtime')&&!panel.hasAttribute('data-stale')
