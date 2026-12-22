@@ -11,12 +11,14 @@ type Filter = 'all' | 'active' | 'attention' | 'published';
 
 export function inFilter(w: QcWork, filter: Filter) {
   if (filter === 'all') return true;
+  if (w.continued) return false;
   if (filter === 'active') return w.status === 'paused' || w.status === 'queued' || w.status === 'running';
   if (filter === 'attention') return w.status !== 'paused' && (w.status === 'failed' || w.status === 'trial-ready' || w.publishStatus === 'failed');
   return w.publishStatus === 'done';
 }
 
 export function workStatus(w: QcWork): { label: string; variant: 'subtle' | 'success' | 'danger' | 'warning' | 'new' } {
+  if (w.continued) return { label: '已有结果', variant: 'success' };
   if (w.status === 'paused') return { label: '已暂停', variant: 'subtle' };
   if (w.status === 'queued') return { label: '排队中', variant: 'new' };
   if (w.status === 'running') return { label: '生成中', variant: 'new' };

@@ -88,6 +88,7 @@ export function StyleInspiration({ templates, selectedId, onSelect, onBrowseAll 
 }
 
 function workStatus(w: QcWork): { text: string; tone: 'live' | 'warn' | 'muted' } | null {
+  if (w.continued) return { text: '已有结果', tone: 'muted' };
   if (w.status === 'queued') return { text: '排队中', tone: 'live' };
   if (w.status === 'running') return { text: '生成中', tone: 'live' };
   if (w.status === 'trial-ready') return { text: '试看待确认', tone: 'warn' };

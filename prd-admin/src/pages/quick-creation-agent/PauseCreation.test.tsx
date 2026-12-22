@@ -2,8 +2,8 @@
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
-import { PauseCreation, PausedCreation } from './PauseCreation';
-import { inFilter } from './WorksList';
+import { ContinuedFilm, PauseCreation, PausedCreation } from './PauseCreation';
+import { inFilter, workStatus } from './WorksList';
 import { FailureCard, QueueCard, RunProgress } from './RunProgress';
 import { RunNoteComposer } from './RunNotes';
 import { ProgressPreview } from './ResultPanel';
@@ -199,6 +199,39 @@ it('暂停时单独发送只保存要求，不会开始制作', async () => {
   expect(host.textContent).toContain('继续时一起用上');
 });
 
+it.each([
+  ['done', '查看成片'], ['trial-ready', '查看试看'],
+] as const)('旧记录打开已交付的 %s，不重新排队，也能单独带回原稿', async (status, label) => {
+  const open = vi.fn(), revise = vi.fn();
+  render(<ContinuedFilm result={{ id: 'child', status }} onOpen={open} onRevise={revise} />);
+  await click(label);
+  expect(open).toHaveBeenCalledWith('child');
+  expect(revise).not.toHaveBeenCalled();
+  await click('用原稿新建');
+  expect(revise).toHaveBeenCalledOnce();
+  expect(open).toHaveBeenCalledOnce();
+  expect(api.retry).not.toHaveBeenCalled();
+  expect(api.note).not.toHaveBeenCalled();
+});
+
+it('续做只提示实际保留期限，进度不再可用时明确告知会重新生成', async () => {
+  const expiry = '2026-12-21T16:45:32Z';
+  const paused = { ...run, status: 'paused', pause: { from: 'running', progressExpiresAt: expiry },
+    failure: { actions: ['resume', 'requeue'] } } as QcRun;
+  render(<PausedCreation run={paused} busy={false} onRefresh={vi.fn()} />);
+  expect(host.querySelector('time')?.dateTime).toBe(expiry);
+  expect(host.textContent).toContain('前继续');
+  const expired = { ...paused, pause: { from: 'running' }, failure: { actions: ['requeue'] } } as QcRun;
+  api.retry.mockResolvedValueOnce({ success: true, data: { id: 'new-run' } });
+  render(<><PausedCreation run={expired} busy={false} onRefresh={vi.fn()} />
+    <RunNoteComposer run={expired} onSaved={vi.fn()} onOpenWebEdit={vi.fn()} /></>);
+  expect(host.querySelector('time')).toBeNull();
+  expect(host.textContent).not.toContain('继续');
+  expect(host.textContent).toContain('没有可续做的进度');
+  await click('用原稿重新生成');
+  expect(api.retry).toHaveBeenCalledWith(run.id, expect.objectContaining({ action: 'requeue' }));
+});
+
 it('退出排队没有断点时可直接重新排队，不出现从头做', async () => {
   const paused = { ...run, status: 'paused', pause: { from: 'queued' }, failure: { actions: ['requeue'] } } as QcRun;
   api.retry.mockResolvedValueOnce({ success: true, data: { id: 'next' } });
@@ -245,6 +278,13 @@ it('生成服务未就绪时保留补充内容，说明暂时不能继续，重�
 
 it('暂停归入进行中，失败、试看确认仍需处理', () => {
   const item = { status: 'paused' } as Parameters<typeof inFilter>[0];
+  for (const status of ['paused', 'failed'] as const) {
+    const original = { ...item, status, continued: true };
+    expect(inFilter(original, 'all')).toBe(true);
+    expect(inFilter(original, 'active')).toBe(false);
+    expect(inFilter(original, 'attention')).toBe(false);
+    expect(workStatus(original).label).toBe('已有结果');
+  }
   expect(inFilter(item, 'active')).toBe(true);
   expect(inFilter(item, 'attention')).toBe(false);
   expect(inFilter({ ...item, status: 'failed' }, 'attention')).toBe(true);

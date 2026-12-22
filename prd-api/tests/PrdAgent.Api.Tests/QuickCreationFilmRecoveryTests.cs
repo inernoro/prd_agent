@@ -8,6 +8,18 @@ namespace PrdAgent.Api.Tests;
 
 public sealed class QuickCreationFilmRecoveryTests
 {
+    [Fact]
+    public void ExpiryFollowsTheStoredCheckpointRatherThanTheLastPageView()
+    {
+        var run = new DesignArtifactRun();
+        Assert.Null(QuickCreationFilmCheckpointStorage.ExpiresAt(run));
+        var recorded = DateTime.UtcNow.AddHours(-4);
+        run.BrowserFilmCheckpoint = new("saved", "sha", recorded, 4, 4, null);
+        Assert.Equal(recorded.AddDays(1), QuickCreationFilmCheckpointStorage.ExpiresAt(run));
+        run.BrowserFilmCheckpoint = run.BrowserFilmCheckpoint with { CapturedAt = recorded.AddDays(-1) };
+        Assert.Null(QuickCreationFilmCheckpointStorage.ExpiresAt(run));
+    }
+
     private static readonly DateTime Now = DateTime.UtcNow;
     private static DesignArtifactRun Committed() => new()
     {

@@ -63,7 +63,7 @@ export function RunNoteComposer({ run, onSaved, onOpenWebEdit, onChangeNarration
   const ready = canSend && !!text.trim() && !busy && !run.pausing;
   const [scene, setScene] = useState<number>();
   const canReplaceVoice = run.kind === 'video' && Boolean(run.bundleUrl) && (finished || run.status === 'trial-ready');
-  const placeholder = paused ? (run.pause?.from === 'queued' ? '补充要求（选填），重新排队时一起用上' : '补充要求（选填），点「继续」时一起用上') : failed ? '说说怎么处理' : finished && scene !== undefined ? '说说这幕要改什么'
+  const placeholder = paused ? (run.pause?.from === 'queued' ? '补充要求（选填），重新排队时一起用上' : '补充要求（选填），下次制作时一起用上') : failed ? '说说怎么处理' : finished && scene !== undefined ? '说说这幕要改什么'
     : canReplaceVoice ? '想改哪里？也可以说「把配音换成渊博小叔」'
     : finished ? '想改哪里？说一句会做一个新版本'
     : run.kind === 'video' ? '还想改什么？会用在还没做好的幕' : '补充网页要求';

@@ -239,7 +239,8 @@ export interface QcRun {
   canAddNotes?: boolean;
   canPause?: boolean;
   pausing?: boolean;
-  pause?: { from: 'running' | 'queued'; at: string; total?: number | null; progressUnknown: boolean } | null;
+  pause?: { from: 'running' | 'queued'; at: string; total?: number | null; progressUnknown: boolean; progressExpiresAt?: string | null } | null;
+  continuation?: { id: string; status: 'done' | 'trial-ready' } | null;
   revision?: { parentRunId: string; number: number; scene: number; text: string };
   cover?: { scene?: number | null; revision?: string | null; posterUrl?: string | null };
   contentSource?: 'chat' | 'doc';
@@ -289,6 +290,7 @@ export interface QcRun {
 }
 
 export interface QcWork {
+  continued?: boolean;
   aspect?: QcAspect;
   posterUrl?: string | null;
   runId: string;

@@ -20,7 +20,7 @@ import { VideoShareCard } from './VideoShareCard';
 import { VideoShelf } from '@/pages/video-library/VideoShelf';
 import KnowledgeEntryPicker, { type KnowledgeEntrySelection } from '@/components/knowledge/KnowledgeEntryPicker';
 import { listRecentDocumentEntries } from '@/services/real/documentStore';
-import { PauseActions, PauseCreation, PausedCreation } from './PauseCreation';
+import { ContinuedFilm, PauseActions, PauseCreation, PausedCreation } from './PauseCreation';
 import { createHostedSiteEditRun } from '@/services/real/webPages';
 import { activeSiteEditRunStorageKey } from '@/components/web-hosting/siteEditPreview';
 import type { RecentDocumentEntry } from '@/services/contracts/documentStore';
@@ -58,6 +58,7 @@ const SAMPLE_KB_ENTRY = 'sample-review-habits';
 const RETRY_RUN_READ_ERRORS = new Set(['DISCONNECTED', 'NETWORK_ERROR', 'SERVER_ERROR', 'SERVER_UNAVAILABLE', 'TIMEOUT']);
 
 function runBadge(run: QcRun) {
+  if (run.continuation) return { label: '已有结果', variant: 'success' as const };
   if (run.pausing) return { label: '正在暂停', variant: 'subtle' as const };
   if (run.status === 'paused') return { label: '已暂停', variant: 'subtle' as const };
   if (run.status === 'queued') return { label: `排队中 · 第 ${run.queue?.position ?? '-'} 位`, variant: 'new' as const };
@@ -871,7 +872,7 @@ export function QuickCreationAgentPage() {
   /* ---------- 左栏 · 任务：你的那一条 + 助手这一轮 ---------- */
   const runTemplate = templates.find(t => t.id === run?.templateId);
   const approvalIssue = trialApprovalError?.runId === run?.id ? trialApprovalError : undefined;
-  const agentStatus = run?.status === 'failed' ? '需要你处理'
+  const agentStatus = run?.status === 'failed' && !run.continuation ? '需要你处理'
     : run?.status === 'trial-ready' ? (approvalIssue?.notRetained ? '试看可播放' : '等你确认试看') : null;
   const narrationEditor = run && voiceEditChoice && narrationOptions ? (
     <div className="max-w-sm space-y-2 rounded-lg border border-token-subtle p-3">
@@ -885,7 +886,7 @@ export function QuickCreationAgentPage() {
     </div>
   ) : null;
   const runVoiceChoice = run?.narration ?? (narrationOptions ? defaultNarration(narrationOptions) : undefined);
-  const recovery = run?.status === 'paused' ? {
+  const recovery = run?.status === 'paused' && !run.continuation ? {
     run, busy: recoverBusy, error: recoverError, onRefresh: async () => {
       setRecoverBusy(true);
       try {
@@ -922,11 +923,13 @@ export function QuickCreationAgentPage() {
           <button type="button" className="ml-1 underline" onClick={() => showPage({ run: run.revision!.parentRunId })}>查看原成片</button>
         </p>}
         {run.status === 'queued' && !run.pausing && <QueueCard run={run} />}
-        {recovery ? (
+        {run.continuation ? (
+          <ContinuedFilm result={run.continuation} onOpen={openRun} onRevise={() => reviseRun(run)} />
+        ) : recovery ? (
           <PausedCreation key={`paused-${run.id}`} {...recovery} mobileActions={isMobile} />
         ) : run.status !== 'queued' && !run.pausing && <RunProgress run={run} />}
         <PauseCreation key={run.id} run={run} onPending={setPausePending} />
-        {run.status === 'failed' && run.failure && <FailureCard failure={run.failure} onAction={a => void onRecover(a)} />}
+        {!run.continuation && run.status === 'failed' && run.failure && <FailureCard failure={run.failure} onAction={a => void onRecover(a)} />}
         {run.status === 'trial-ready' && run.trial && (
           <section className="qc-rise space-y-2" data-qc="trial-ready">
             <div className="text-[20px] font-semibold tracking-tight text-token-primary">试看好了</div>
@@ -1036,7 +1039,7 @@ export function QuickCreationAgentPage() {
       </AgentTurn>
     </>
   );
-  const runFooter = run?.isOwner !== false && run && (
+  const runFooter = run?.isOwner !== false && run && !run.continuation && (
     <>
       {recovery && isMobile && <div className="mb-2"><PauseActions key={run.id} {...recovery} /></div>}
       <RunNoteComposer key={run.id} run={pausePending && (run.status === 'running' || run.status === 'queued') ? { ...run, pausing: true } : run}
@@ -1089,6 +1092,13 @@ export function QuickCreationAgentPage() {
         toast.info(`已换成「${name}」风格`, run ? '放进稿件后即可用这个风格生成' : '输入框里的风格已同步');
       }}
       onOpenHosting={a => navigate(`/web-pages?focusSite=${encodeURIComponent(a.siteId ?? '')}`)} />;
+  } else if (run?.continuation) {
+    previewTitle = '原稿';
+    previewNote = '本次提交的资料与要求';
+    nextHint = '';
+    body = run.attachments.some(a => a.status === 'ready')
+      ? <MaterialsPanel mode="review" items={run.attachments} onSelect={id => openReview(id)} />
+      : <div className="h-full overflow-y-auto whitespace-pre-wrap break-words p-3 text-sm text-token-secondary">{run.briefUserRequests || run.ask || run.title}</div>;
   } else if (run && runTemplate) {
     if (run.status === 'done' || run.status === 'trial-ready') {
       previewTitle = run.status === 'trial-ready' ? '试看' : run.kind === 'video' ? '成片' : '网页';
@@ -1143,6 +1153,9 @@ export function QuickCreationAgentPage() {
           </div>
         </div>
       )}
+      {isMobile && run.continuation && <Button type="button" variant="primary" className="min-h-11" data-qc="open-continuation-mobile" onClick={() => openRun(run.continuation!.id)}>
+        {run.continuation.status === 'trial-ready' ? '查看试看' : '查看成片'}
+      </Button>}
       {nextHint && <p className="m-0 text-xs text-token-secondary">{nextHint}</p>}
     </div>
   ) : (

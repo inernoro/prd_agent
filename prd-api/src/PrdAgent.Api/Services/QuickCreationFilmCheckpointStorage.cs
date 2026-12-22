@@ -19,6 +19,8 @@ public sealed class QuickCreationFilmCheckpointStorage(MongoDbContext db, IAsset
     internal static QuickCreationFilmCheckpoint? Available(DesignArtifactRun run) =>
         run.BrowserFilmCheckpoint is { } checkpoint && checkpoint.CapturedAt > DateTime.UtcNow - Retention ? checkpoint : null;
 
+    internal static DateTime? ExpiresAt(DesignArtifactRun run) => Available(run)?.CapturedAt.Add(Retention);
+
     internal async Task<DesignArtifactRun?> FindParentAsync(DesignArtifactRun run, CancellationToken ct) =>
         await db.DesignArtifactRuns.Find(DesignArtifactTimingStats.ScopeFilter(DeploymentScope.CurrentDurable)
             & Builders<DesignArtifactRun>.Filter.Where(row => row.Id == run.ResumeFilmFromRunId
