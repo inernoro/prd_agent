@@ -42,7 +42,7 @@ public sealed class QuickCreationNarrationService(
 
     internal async Task<QuickCreationNarrationChoice?> ResolveAsync(QuickCreationVoiceRequest? request, bool required)
     {
-        var entry = (await speech.GetQuickCreationProfilesAsync()).FirstOrDefault(item => request?.ProfileId is not { } profileId || item.Profile.Id == profileId);
+        var entry = (await speech.GetQuickCreationProfilesAsync(profileId: request?.ProfileId)).FirstOrDefault();
         if (entry == null)
         {
             if (required || request != null) throw new SpeechException("VOICE_UNAVAILABLE", "当前环境暂未配置豆包配音。", 503);

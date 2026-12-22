@@ -60,7 +60,7 @@ internal static class SpeechVoiceCatalog
         return new SpeechProfile
         {
             Name = name, ModelPoolId = poolId, Protocol = "doubao-tts", Enabled = true, IsDefault = true,
-            DefaultVoiceId = id, MinSpeed = .5, MaxSpeed = 2, MaxTextChars = 100, MaxConcurrentRuns = 1,
+            DefaultVoiceId = id, MinSpeed = .5, MaxSpeed = 2, MaxTextChars = 256, MaxConcurrentRuns = 1,
             DailyCharacterQuota = SpeechQuotaPolicy.Minimum, SupportsInstructions = true, SupportsEmotion = v3,
             Emotions = v3 ? DoubaoSpeech.Cues.Select(c => c.Id).ToList() : [],
             Voices = [new() { Id = id, Name = name, Languages = ["zh"] }],

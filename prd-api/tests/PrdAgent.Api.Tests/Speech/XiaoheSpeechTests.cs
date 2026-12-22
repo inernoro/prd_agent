@@ -1,6 +1,8 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using PrdAgent.Api.Services;
 using PrdAgent.Api.Services.Speech;
 using PrdAgent.Core.LlmGateway;
@@ -132,6 +134,41 @@ public sealed class XiaoheSpeechTests
         Assert.Equal(full, QuickCreationNarrationService.PreviewScript(" " + full + "  "));
         Assert.Equal("PREVIEW_TOO_LONG", Assert.Throws<SpeechException>(
             () => QuickCreationNarrationService.PreviewScript(full + "。")).Code);
+    }
+
+    [Theory]
+    [InlineData(DoubaoSpeech.Resource2)]
+    [InlineData(DoubaoSpeech.Resource3)]
+    public void SynthesisAcceptsFullDailyAllowanceIndependentlyOfPreview(string resource)
+    {
+        var profile = SpeechVoiceCatalog.StarterForResource("pool", resource);
+        var text = new string('字', SpeechQuotaPolicy.Minimum);
+        Assert.True(SpeechCapabilityPolicy.MaxRequestChars(profile) >= text.Length);
+        var parts = SpeechCapabilityPolicy.SplitText(text, profile.MaxTextChars);
+        Assert.InRange(parts.Length, 1, SpeechCapabilityPolicy.MaxSegments);
+        Assert.Equal(text, string.Concat(parts));
+        Assert.Throws<SpeechException>(() => QuickCreationNarrationService.PreviewScript(text));
+    }
+
+    [Fact]
+    public async Task TimeoutNeverPromotesAnotherVoiceButExplicitSelectionStillWorks()
+    {
+        var primary = SpeechVoiceCatalog.DoubaoStarter("primary");
+        var other = SpeechVoiceCatalog.DoubaoStarter("other");
+        other.IsDefault = false;
+        var settings = new SpeechSettings { Profiles = [primary, other] };
+        var gateway = new Mock<ILlmGateway>(MockBehavior.Strict);
+        gateway.Setup(g => g.ResolveModelMetadataAsync(It.IsAny<string>(), It.IsAny<string>(), "primary", null, null, default))
+            .ThrowsAsync(new TimeoutException());
+        gateway.Setup(g => g.ResolveModelMetadataAsync(It.IsAny<string>(), It.IsAny<string>(), "other", null, null, default))
+            .ReturnsAsync(new GatewayModelResolution { Success = true, LogicalModelPublicId = "other", OfferingId = "stable",
+                IsExchange = true, ExchangeTransformerType = "doubao-tts" });
+        var service = new SpeechGenerationService(null!, gateway.Object, null!, null!, null!, null!, null!,
+            NullLogger<SpeechGenerationService>.Instance);
+        var error = await Assert.ThrowsAsync<SpeechException>(() => service.GetQuickCreationProfilesAsync(settings));
+        Assert.Equal(503, error.StatusCode);
+        Assert.Equal(other.Id, Assert.Single(await service.GetQuickCreationProfilesAsync(settings, other.Id)).Profile.Id);
+        Assert.Empty(await service.GetQuickCreationProfilesAsync(settings, "missing"));
     }
 
     [Fact]

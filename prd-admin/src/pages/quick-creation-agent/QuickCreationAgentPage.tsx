@@ -136,6 +136,8 @@ export function QuickCreationAgentPage() {
   const [approving, setApproving] = useState(false);
   const [trialApprovalError, setTrialApprovalError] = useState<{ runId: string; message: string; notRetained: boolean }>();
   const [narrationOptions, setNarrationOptions] = useState<QcNarrationOptions | null>();
+  const [narrationLoadError, setNarrationLoadError] = useState(false);
+  const [narrationRetry, setNarrationRetry] = useState(0);
   const [narrationChoice, setNarrationChoice] = useState<QcNarrationChoice>();
   const [voiceEditChoice, setVoiceEditChoice] = useState<QcNarrationChoice>();
   const [changingNarration, setChangingNarration] = useState(false);
@@ -205,12 +207,17 @@ export function QuickCreationAgentPage() {
   }, []);
   useEffect(() => {
     if (!browserFilm) return;
-    void getQuickCreationNarration().then(result => {
-      const options = result.success ? result.data.options : null;
+    const controller = new AbortController();
+    setNarrationLoadError(false);
+    void getQuickCreationNarration(controller.signal).then(result => {
+      if (controller.signal.aborted) return;
+      if (!result.success) { setNarrationLoadError(true); return; }
+      const options = result.data.options;
       setNarrationOptions(options);
-      if (options) setNarrationChoice(current => current ?? defaultNarration(options));
-    });
-  }, [browserFilm]);
+      setNarrationChoice(current => options ? current ?? defaultNarration(options) : undefined);
+    }).catch(() => { if (!controller.signal.aborted) setNarrationLoadError(true); });
+    return () => controller.abort();
+  }, [browserFilm, narrationRetry]);
   useEffect(() => { setVoiceEditChoice(undefined); setNarrationChangeError(undefined); }, [runId]);
   const refreshWorks = useCallback(() => {
     void listQuickCreationWorks().then(res => {
@@ -488,6 +495,11 @@ export function QuickCreationAgentPage() {
       toast.info('请先确认资料', '检查读取状态和数量，再按当前简报生成');
       return;
     }
+    if (browserFilm && !filmComparison && (fromBrief?.kind ?? kind) === 'video' && narrationOptions === undefined) {
+      toast.info(narrationLoadError ? '暂时没能读取配音选项' : '正在读取配音选项',
+        narrationLoadError ? '请在视频设置里重新加载音色，再生成视频。' : '请稍候再生成视频。');
+      return;
+    }
     speech.cancel();
     submitLock.current = true;
     setSubmitting(true);
@@ -709,6 +721,12 @@ export function QuickCreationAgentPage() {
                 <NarrationSettings options={narrationOptions} value={narrationChoice} onChange={setNarrationChoice} disabled={submitting}
                   previewText={brief?.script.map(step => step.narration).join('\n').trim() || ask} />
               </div>}
+              {browserFilm && narrationOptions === undefined && (narrationLoadError
+                ? <div role="alert" className="mt-3 flex items-center gap-2 text-xs text-token-secondary">
+                  暂时没能读取配音选项。<Button type="button" size="sm" variant="ghost"
+                    onClick={() => setNarrationRetry(n => n + 1)}>重新加载音色</Button>
+                </div>
+                : <p role="status" className="mt-3 text-xs text-token-muted">正在读取配音选项</p>)}
               {browserFilm && narrationOptions === null && <XiaoheSamples />}
               {browserFilm && <div className="mt-2"><TrialToggle on={trialChoice ?? estimate?.trialDefault ?? false} estimate={estimate} onChange={setTrialChoice} /></div>}
               {estimateError && <div className="mt-2 flex items-center gap-2 text-[12px] text-token-muted" role="status">

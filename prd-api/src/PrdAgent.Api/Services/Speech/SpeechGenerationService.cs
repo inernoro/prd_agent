@@ -96,12 +96,13 @@ public sealed class SpeechGenerationService(
         return starters;
     }
 
-    internal async Task<IEnumerable<SpeechVoiceCatalog.Entry>> GetQuickCreationProfilesAsync(SpeechSettings? settings = null)
+    internal async Task<IEnumerable<SpeechVoiceCatalog.Entry>> GetQuickCreationProfilesAsync(SpeechSettings? settings = null, string? profileId = null)
     {
         settings ??= await GetSettingsAsync();
         var available = new List<SpeechVoiceCatalog.Entry>();
         foreach (var entry in SpeechVoiceCatalog.Read(settings.Profiles, quickCreationOnly: true))
         {
+            if (profileId != null && entry.Profile.Id != profileId) continue;
             try
             {
                 var route = await gateway.ResolveModelMetadataAsync(AppCallerRegistry.McpSpeech.Synthesize,
@@ -111,7 +112,13 @@ public sealed class SpeechGenerationService(
             }
             catch (Exception ex) when (ex is SpeechException or HttpRequestException or TimeoutException or TaskCanceledException)
             {
-                logger.LogWarning("配音目录暂不显示未通过线路校验的能力 {ProfileId} {Reason}", entry.Profile.Id, ex.GetType().Name);
+                logger.LogWarning("配音线路未通过校验 {ProfileId} {Reason}", entry.Profile.Id, ex.GetType().Name);
+                // 首项是已配置的推荐音色，或用户明确选择的音色。不能把下一项悄悄提升为默认。
+                if (available.Count == 0)
+                {
+                    if (ex is SpeechException) throw;
+                    throw new SpeechException("VOICE_UNAVAILABLE", "暂时无法确认配音线路，请稍后重试。", 503);
+                }
             }
         }
         return available;
@@ -429,7 +436,7 @@ public sealed class SpeechGenerationService(
                     var metadata = await gateway.ResolveModelMetadataAsync(AppCallerRegistry.McpSpeech.Synthesize, ModelTypes.Tts, p.ModelPoolId, ct: CancellationToken.None);
                     ValidateResolution(p, metadata);
                 }
-                catch (Exception ex) when (ex is SpeechException || ex is HttpRequestException)
+                catch (Exception ex) when (ex is SpeechException or HttpRequestException or TimeoutException or TaskCanceledException)
                 { reason = "网关路由当前无法满足该语音能力，请检查模型和协议配置。"; }
             }
             profiles.Add(new { p.Id, p.Name, p.Protocol, p.Model, p.ModelPoolId, p.Revision, p.IsDefault, available = reason == null,
