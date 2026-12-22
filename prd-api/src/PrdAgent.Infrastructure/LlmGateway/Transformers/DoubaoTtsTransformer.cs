@@ -224,14 +224,19 @@ public sealed class DoubaoTtsTransformer : IRawExchangeResponseTransformer
                         case "alignment" or "usage" when ready:
                             continue;
                         case "final" when ready:
-                            completed = root.TryGetProperty("reason", out var reason) && reason.ValueKind == JsonValueKind.String &&
-                                reason.GetString() == "TTS_STREAM_FINAL_REASON_CLOSED";
+                            var reason = AuditSymbol(root, "reason", "provider_final_reason", audit, standardRequest);
+                            completed = reason == "TTS_STREAM_FINAL_REASON_CLOSED";
                             if (!completed) return Fail("TTS_RESPONSE_INCOMPLETE", "配音未正常结束，请先核对原任务。");
                             continue;
                         case "error":
-                            var denied = root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object &&
-                                error.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String &&
-                                type.GetString() == "authorization_error";
+                            var denied = false;
+                            if (root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object)
+                            {
+                                denied = AuditSymbol(error, "type", "provider_error_type", audit, standardRequest) == "authorization_error";
+                                AuditSymbol(error, "code", "provider_code", audit, standardRequest);
+                                AuditMessage(error, audit, standardRequest);
+                                audit["parsed"] = true;
+                            }
                             audit["authorization_error"] = denied;
                             return denied ? Fail("TTS_RESOURCE_NOT_GRANTED", "音色尚未授权，请联系管理员检查语音服务。")
                                 : Fail("TTS_UPSTREAM_FAILED", "配音服务未能生成音频，请检查原任务。");
@@ -247,12 +252,7 @@ public sealed class DoubaoTtsTransformer : IRawExchangeResponseTransformer
                     return Fail("TTS_RESPONSE_INVALID", "语音服务返回了无法识别的分片。");
                 if (codes.Count < 16) codes.Add(code);
                 audit["provider_codes"] = codes.DeepClone();
-                if (root.TryGetProperty("message", out var msg) && msg.ValueKind == JsonValueKind.String)
-                {
-                    var message = msg.GetString() ?? string.Empty;
-                    audit["provider_message"] = RedactMessage(message, standardRequest);
-                    audit["provider_message_sha256"] = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(message))).ToLowerInvariant();
-                }
+                AuditMessage(root, audit, standardRequest);
                 if (completed)
                     return Fail("TTS_RESPONSE_TRAILING_FRAME", "语音服务在结束标记后仍返回了额外内容。");
                 if (code != 0 && code != 20000000)
@@ -334,6 +334,32 @@ public sealed class DoubaoTtsTransformer : IRawExchangeResponseTransformer
         => body[key] is JsonValue value && value.GetValueKind() == JsonValueKind.Number
             && double.TryParse(value.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && double.IsFinite(number)
             ? number : throw new ArgumentException($"语音参数 {key} 必须是有限数字。");
+
+    // 枚举值只保留有限长度的协议标识。其他内容沿用脱敏策略，禁止记录整个事件。
+    private static string? AuditSymbol(JsonElement source, string field, string key, JsonObject audit, JsonObject request)
+    {
+        if (!source.TryGetProperty(field, out var node) || node.ValueKind != JsonValueKind.String) return null;
+        var value = node.GetString()!;
+        var symbol = value.Length is > 0 and <= 80 && Regex.IsMatch(value,
+            field switch
+            {
+                "reason" => @"\ATTS_STREAM_FINAL_REASON_[A-Z_]+\z",
+                "type" => @"\A[a-z_]+_error\z",
+                _ => @"\A(?:[A-Z]+(?:_[A-Z]+)+|[a-z]+(?:_[a-z]+)+|[0-9]{1,10})\z",
+            }, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        audit[key] = symbol && !new[] { "input", "instructions" }.Any(k =>
+            request[k] is JsonValue text && text.TryGetValue<string>(out var s) && !string.IsNullOrEmpty(s) && value.Contains(s, StringComparison.Ordinal))
+            ? value : RedactMessage(value, request);
+        return value;
+    }
+
+    private static void AuditMessage(JsonElement source, JsonObject audit, JsonObject request)
+    {
+        if (!source.TryGetProperty("message", out var msg) || msg.ValueKind != JsonValueKind.String) return;
+        var message = msg.GetString() ?? string.Empty;
+        audit["provider_message"] = RedactMessage(message, request);
+        audit["provider_message_sha256"] = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(message))).ToLowerInvariant();
+    }
 
     private static string RedactMessage(string message, JsonObject request)
     {

@@ -227,6 +227,33 @@ public sealed class XiaoheSpeechTests
     private const string Final = "{\"event\":\"final\",\"reason\":\"TTS_STREAM_FINAL_REASON_CLOSED\"}\n";
 
     [Fact]
+    public void FailedStreamsKeepBoundedDiagnosticsWithoutSpeechOrCredentials()
+    {
+        var cfg = Config(DoubaoSpeech.Resource3);
+        var request = Request(DoubaoSpeech.Resource3);
+        var frame = JsonSerializer.Serialize(new { @event = "error", error = new {
+            type = "validation_error", code = "invalid_voice", message = "bad voice 原文。 token=private-value " + new string('字', 300),
+            audio = "AQI=", request_id = "private-request-id" } });
+        var failure = Transformer.TransformRawResponse(Encoding.UTF8.GetBytes(Ready + Clip + frame), null, request, cfg);
+        Assert.False(failure.Success);
+        Assert.Null(failure.BinaryContent);
+        var data = JsonNode.Parse(failure.AuditSummary)!;
+        Assert.Equal("validation_error", data["provider_error_type"]!.GetValue<string>());
+        Assert.Equal("invalid_voice", data["provider_code"]!.GetValue<string>());
+        var message = data["provider_message"]!.GetValue<string>();
+        Assert.StartsWith("bad voice", message);
+        Assert.True(message.Length < 260);
+        Assert.DoesNotContain("原文", message);
+        Assert.DoesNotContain("private", failure.AuditSummary);
+        Assert.DoesNotContain("AQI=", failure.AuditSummary);
+        Assert.DoesNotContain("bad voice", failure.ErrorMessage!);
+        var interrupted = Transformer.TransformRawResponse(
+            Encoding.UTF8.GetBytes(Ready + Clip + Final.Replace("CLOSED", "FAILED")), null, request, cfg);
+        Assert.False(interrupted.Success);
+        Assert.Contains("TTS_STREAM_FINAL_REASON_FAILED", interrupted.AuditSummary);
+    }
+
+    [Fact]
     public void OnlyClosedStreamsProduceAudioAndNoTextLeaksIntoAudit()
     {
         var cfg = Config(DoubaoSpeech.Resource3);
