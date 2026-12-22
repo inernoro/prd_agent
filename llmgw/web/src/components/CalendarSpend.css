@@ -109,17 +109,33 @@
 }
 @media (max-width: 680px) {
   .is-entry-workspace .lg-console-header:has(.lg-entry-spend) { gap: 8px; padding-inline: 12px; }
-  .is-entry-workspace .lg-console-header:has(.lg-entry-spend) .lg-console-brand { flex: none; }
-  .is-entry-workspace .lg-console-header:has(.lg-entry-spend) .lg-console-brand > span,
+  .is-entry-workspace .lg-console-header:has(.lg-entry-spend) .lg-console-brand {
+    flex: 0 1 auto;
+    gap: 6px;
+    white-space: normal;
+    line-height: 1.25;
+    letter-spacing: .02em;
+  }
+  /* 入口标题保留为菜单外的点击区域，窄屏只隐藏装饰图标。 */
+  .is-entry-workspace .lg-console-header:has(.lg-entry-spend) .lg-brand-mark,
   .lg-entry-spend svg { display: none; }
-  .lg-entry-spend { margin-inline: auto; gap: 8px; padding: 4px 9px; min-width: 0; line-height: 1.45; }
+  .lg-entry-spend { flex: none; margin-inline: auto; gap: 8px; padding: 4px 9px; line-height: 1.45; }
   .lg-entry-spend span + span { padding-left: 8px; }
   .lg-entry-spend span { display: flex; flex-direction: column; min-width: 0; font-size: var(--fs-caption); }
   .lg-entry-spend strong { font-size: var(--fs-secondary); white-space: nowrap; }
   .is-entry-workspace .lg-entry-spend + .lg-header-actions { gap: 6px; margin-left: 0; }
 }
+@media (max-width: 480px) {
+  .lg-entry-spend { flex-direction: column; align-items: stretch; gap: 0; border-radius: 12px; }
+  .lg-entry-spend span { flex-direction: row; justify-content: space-between; align-items: baseline; gap: 6px; }
+  .lg-entry-spend span + span { border-left: 0; padding-left: 0; }
+}
 @media (max-width: 360px) {
-  .lg-entry-spend { padding: 4px 7px; gap: 6px; }
-  .lg-entry-spend span + span { padding-left: 6px; }
+  .is-entry-workspace .lg-console-header:has(.lg-entry-spend),
+  .is-entry-workspace .lg-console-header:has(.lg-entry-spend) .lg-console-brand,
+  .is-entry-workspace .lg-entry-spend + .lg-header-actions,
+  .lg-entry-spend span { gap: 4px; }
+  .lg-entry-spend { padding: 4px 6px; }
   .lg-entry-spend strong { font-size: var(--fs-caption); }
+  .lg-entry-spend + .lg-header-actions .gateway-chrome-sound.is-pending svg { display: none; }
 }
