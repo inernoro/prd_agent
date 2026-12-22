@@ -462,6 +462,7 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
         var second = SpeechCapabilityPolicyTests.Profile("doubao-tts");
         second.Id = "second";
         second.IsDefault = false;
+        second.DefaultVoiceId = xiaohe;
         for (var index = 1; index < 199; index++)
             second.Voices.Add(new() { Id = $"voice-{index}", Name = $"音色 {index}" });
         second.Voices.Add(new() { Id = xiaohe, Name = "湾湾小何" });
@@ -483,7 +484,8 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
         var all = await Catalog();
         var filtered = await Catalog(quickCreationOnly: true);
         Assert.Equal(2, filtered.GetArrayLength());
-        Assert.Equal(200, filtered[0].GetProperty("voices").GetArrayLength());
+        Assert.Equal(first.Id, filtered[0].GetProperty("id").GetString());
+        Assert.Equal(200, filtered[1].GetProperty("voices").GetArrayLength());
         static (string?, string?, bool) Voice(JsonElement v) =>
             (v.GetProperty("id").GetString(), v.GetProperty("name").GetString(), v.GetProperty("recommended").GetBoolean());
         foreach (var group in options.GetProperty("profiles").EnumerateArray())
@@ -501,13 +503,21 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
         var match = Assert.Single((await Catalog("湾湾小何")).EnumerateArray());
         var selected = Assert.Single(match.GetProperty("voices").EnumerateArray());
         var preferred = await quick.ResolveAsync(null, required: true);
-        Assert.Equal(xiaohe, preferred!.VoiceId);
+        Assert.Equal(first.DefaultVoiceId, preferred!.VoiceId);
+        Assert.False(selected.GetProperty("recommended").GetBoolean());
         var (run, _) = await service.CreateAsync("owner", "client", new SpeechCreateRequest
         {
             Text = "你好", ProfileId = match.GetProperty("id").GetString(),
             ProfileRevision = match.GetProperty("revision").GetInt64(), VoiceId = selected.GetProperty("id").GetString(),
         });
-        Assert.Equal(preferred.ProfileId, run.ProfileId);
+        Assert.Equal(second.Id, run.ProfileId);
+        // 仅切换环境默认项。显式选择仍指向原能力，之前排队的任务也应能执行。
+        first.IsDefault = false;
+        second.IsDefault = true;
+        var switched = await service.SaveSettingsAsync(1, [first, second]);
+        Assert.Equal(run.ProfileRevision, switched.Profiles.Single(p => p.Id == second.Id).Revision);
+        Assert.Equal(xiaohe, (await quick.ResolveAsync(null, required: true))!.VoiceId);
+        Assert.Equal(second.Id, (await Catalog())[0].GetProperty("id").GetString());
         Assert.True(await service.ProcessNextAsync("worker"));
         var actual = Assert.Single(sent);
         Assert.Equal("pinned-offering", actual.RequiredOfferingId);
@@ -517,8 +527,11 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
         Assert.Equal(SpeechRunStatus.Completed, (await service.GetRunAsync("owner", run.Id))!.Status);
 
         // 同一次配置更新后，两端都应立即移除旧音色，无需重接 MCP。
+        first.IsDefault = true;
+        second.IsDefault = false;
         second.Voices.RemoveAt(second.Voices.Count - 1);
-        await service.SaveSettingsAsync(1, [first, second]);
+        second.DefaultVoiceId = second.Voices[0].Id;
+        await service.SaveSettingsAsync(switched.Revision, [first, second]);
         Assert.Empty((await Catalog("湾湾小何")).EnumerateArray());
         Assert.Equal(first.DefaultVoiceId, (await quick.ResolveAsync(null, required: true))!.VoiceId);
     }
