@@ -38,11 +38,11 @@ public static class LogTaskQuery
               { "$ne": [{"$trim":{"input":{"$cond":[{"$eq":[{"$type":"$RunId"},"string"]},"$RunId",""]}}}, ""] }
             ] }
             """);
-        // 任务按同一请求金额分币种加总，不把缺少币种的上游回执默认为美元。
+        // 保留上游回执的原币。估算只认统一投影，不能重新使用已排除的旧金额。
         var normalize = BsonDocument.Parse("""
             {"$addFields":{
               "Actual":{"$convert":{"input":"$ProviderReportedCost","to":"decimal","onError":null,"onNull":null}},
-              "Estimate":{"$ifNull":["$DisplaySpend.usd","$DisplaySpend.cny",{"$convert":{"input":"$EstimatedCost","to":"decimal","onError":null,"onNull":null}}]},
+              "Estimate":{"$ifNull":["$DisplaySpend.usd","$DisplaySpend.cny",null]},
               "InputTokens":{"$convert":{"input":"$InputTokens","to":"long","onError":null,"onNull":null}},
               "OutputTokens":{"$convert":{"input":"$OutputTokens","to":"long","onError":null,"onNull":null}}
             }}
@@ -54,7 +54,7 @@ public static class LogTaskQuery
                 "input":{"$cond":[{"$ne":["$Actual",null]},
                   "$ProviderCostCurrency",
                   {"$cond":[{"$ne":["$DisplaySpend.usd",null]},"USD",
-                    {"$cond":[{"$ne":[{"$ifNull":["$DisplaySpend.cny",null]},null]},"CNY","$EstimatedCostCurrency"]}]}]},
+                    {"$cond":[{"$ne":[{"$ifNull":["$DisplaySpend.cny",null]},null]},"CNY",""]}]}]},
                 "to":"string","onError":"","onNull":""
               }}}}},
               "NoUsage":{"$eq":["$DisplaySpend.source","no_usage"]}

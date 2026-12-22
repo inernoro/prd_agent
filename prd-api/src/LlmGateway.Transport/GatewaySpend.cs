@@ -212,12 +212,12 @@ public static class GatewaySpend
                 """)),
         SpeechPending()));
 
-    // 旧响应中的明细只提取指定的数字/档位，绝不返回回答文本。非标准服务档不套用标准价。
-    private static BsonDocument Capture(string field, string pattern = @"(\d{1,10})")
+    // 旧非流式回执只提取用量数字。流式正文不是计价证据，服务档位仅读结构化字段。
+    private static BsonDocument Capture(string field)
     {
         var match = new BsonDocument("$regexFind", new BsonDocument
         {
-            { "input", "$$answer" }, { "regex", "\"" + field + @"""\s*:\s*" + pattern }
+            { "input", "$$answer" }, { "regex", "\"" + field + @"""\s*:\s*(\d{1,10})" }
         });
         return Let(new() { { "m", match } },
             BsonDocument.Parse("""{"$ifNull":[{"$arrayElemAt":["$$m.captures",0]},null]}"""));
@@ -233,14 +233,14 @@ public static class GatewaySpend
     private static BsonDocument ReferencePrice()
     {
         var invalid = Result("usage_conflict", "缓存或分项用量与总数不一致，未计入");
-        var tier = Capture("service_tier", "\"([a-zA-Z0-9_-]+)\"");
         var safeText = BsonDocument.Parse("""
-            { "$cond": [{ "$eq": [{ "$type": "$AnswerText" }, "string"] }, "$AnswerText", ""] }
+            { "$cond": [{ "$and": [{ "$ne": ["$IsStreaming", true] },
+                { "$eq": [{ "$type": "$AnswerText" }, "string"] }] }, "$AnswerText", ""] }
             """);
         return Let(new() { { "answer", safeText } },
             Let(new()
             {
-                { "tier", new BsonDocument("$ifNull", new BsonArray { "$ServiceTier", tier }) },
+                { "tier", new BsonDocument("$ifNull", new BsonArray { "$ServiceTier", BsonNull.Value }) },
                 { "extended", If(BsonDocument.Parse("""{"$gt":["$$write",0]}"""), Detail("ttl_12h_tokens", 0), 0) },
                 { "ordinary", BsonDocument.Parse("""
                     { "$subtract": [{ "$subtract": ["$$input", "$$cached"] },

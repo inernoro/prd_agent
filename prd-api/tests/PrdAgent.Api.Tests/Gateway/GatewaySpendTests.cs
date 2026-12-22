@@ -5,6 +5,7 @@ using MongoDB.Driver;
 using PrdAgent.Api.Services;
 using PrdAgent.Core.Models;
 using PrdAgent.GatewayTransport;
+using PrdAgent.Infrastructure.LLM;
 using PrdAgent.LlmGw.Auth;
 using PrdAgent.LlmGw.Costs;
 using Xunit;
@@ -141,6 +142,18 @@ public sealed class GatewaySpendTests
         Assert.False(SpendQueries.CanSubscribe(http, actor, "a"));
     }
 
+    [Fact]
+    public void ServiceTier_UsesOnlyTheProviderEnvelope_NotGeneratedAnswers()
+    {
+        Assert.Equal("priority", LlmCostEvidence.ReadServiceTier("""{"service_tier":"PRIORITY","usage":{}}"""));
+        Assert.Equal("default", LlmCostEvidence.ReadServiceTier("""{"service_tier":"default","extra":{"service_tier":"flex"}}"""));
+        Assert.Null(LlmCostEvidence.ReadServiceTier("""{"choices":[{"delta":{"content":"{\"service_tier\":\"priority\"}"}}]}"""));
+        Assert.Null(LlmCostEvidence.ReadServiceTier("""{"message":{"service_tier":"flex"}}"""));
+        Assert.Null(LlmCostEvidence.ReadServiceTier("""{"service_tier":"""));
+        Assert.Equal("unknown", LlmCostEvidence.ReadServiceTier("""{"service_tier":"custom-tier"}"""));
+        Assert.DoesNotContain("service_tier", GatewaySpend.Expression().ToJson());
+    }
+
     // 用 Mongo 自身执行表达式。只读常量，不依赖业务库里的任何数据。
     [Fact]
     [Trait("Category", "Integration")]
@@ -156,7 +169,8 @@ public sealed class GatewaySpendTests
         };
         var examples = new BsonArray
         {
-            Sample("cached").Add("CacheReadInputTokens", 50000),
+            Sample("cached").Add("CacheReadInputTokens", 50000).Add("IsStreaming", true)
+                .Add("AnswerText", """{"service_tier":"priority"}"""),
             Sample("long", 300000),
             Sample("write").Add("CacheCreationInputTokens", 10000).Add("AnswerText", """{"ttl_12h_tokens":10000}"""),
             Sample("channel").Set("ApiBase", "https://proxy.invalid").Add("TokenUsageSource", "response_body")
@@ -165,7 +179,7 @@ public sealed class GatewaySpendTests
             Sample("agreement").Add("EstimatedCostCurrency", "USD").Add("EstimatedCostUsd", "0.57"),
             Sample("currency").Add("ProviderReportedCost", 99).Add("ProviderCostCurrency", "CNY"),
             Sample("missing", 0).Set("OutputTokens", 0),
-            Sample("tier").Add("ServiceTier", "priority"),
+            Sample("tier").Add("ServiceTier", "priority").Add("AnswerText", """{"service_tier":"default"}"""),
             new BsonDocument
             {
                 { "_id", "speech" }, { "StartedAt", DateTime.UnixEpoch }, { "Model", "doubao-tts-1.0" },
@@ -215,6 +229,7 @@ public sealed class GatewaySpendTests
         Assert.Null(RequestSpend.Read(rows["unreported-speech"])!.Cny);
         Assert.Equal("unpriced", rows["unreported-speech"]["CostStatus"].AsString);
         Assert.Null(RequestSpend.Read(rows["tier"])!.Usd);
+        Assert.Equal("tier", RequestSpend.Read(rows["tier"])!.Source);
         var window = GatewaySpendWindow.At(DateTime.UnixEpoch.AddSeconds(1));
         var day = window.Sum(result["days"].AsBsonArray.Select(x => x.AsBsonDocument), window.DayUtc);
         Assert.Equal(9.31m, day.Usd);
