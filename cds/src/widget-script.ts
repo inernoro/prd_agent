@@ -854,22 +854,26 @@ ${dialogSource}
   }
 
   function onLoginPage(){
-    return window.top===window&&/^\\/login\\/?$/.test(location.pathname);
+    // Only the opted-in gateway can extend detection beyond the standard login route.
+    return window.top===window&&(/^\\/login\\/?$/.test(location.pathname)||
+      (/^\\/llmgw\\/login\\/?$/.test(location.pathname)&&!!gatewayLoginForm()));
   }
   function loginEntry(loginPage){
     if(!(loginPage??onLoginPage()))return;
+    var form=gatewayLoginForm();
+    if(form){registeredLogin=null;return form;}
     var link=document.querySelector('a[data-cds-login-entry]');
     if(link){
       registeredLogin=null;
       if(link.hasAttribute('href')&&link.origin===location.origin)return link.href;
     }
-    if(!HOSTED_CDS&&location.protocol==='https:'){
-      var form=document.querySelector('form[hidden][data-cds-portal-login="map.gateway.cds"]');
-      if(form){registeredLogin=null;return form;}
-    }
     if(registeredLogin?.page===location.href&&!document.hidden&&!document.querySelector('[data-cds-authenticated]')){
       return registeredLogin.href;
     }
+  }
+  function gatewayLoginForm(){
+    return !HOSTED_CDS&&location.protocol==='https:'&&
+      document.querySelector('form[hidden][data-cds-portal-login="map.gateway.cds"]');
   }
 
   function authEntry(loginPage){

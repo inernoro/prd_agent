@@ -226,10 +226,10 @@ it('an unsupported topology still requires the original single-use browser check
   expect(state.siteSignInEnabled).toBe(false);
 });
 
-function gatewayClient(url = 'https://map.example.test/', mode = 'portal') {
+function gatewayClient(url = 'https://map.example.test/', mode = 'portal', pathname = '/login') {
   const origin = 'https://map.example.test';
   const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ enabled: false, setup: { mode, url } }));
-  const { state } = client(fetch, undefined, 'https://gateway.example.test/login');
+  const { state } = client(fetch, undefined, 'https://gateway.example.test' + pathname);
   const script = buildWidgetScript('owned', 'main');
   const attrs: Record<string, string> = {
     'data-cds-portal-login': 'map.gateway.cds', action: origin + '/api/v1/auth/cds/gateway/start',
@@ -248,7 +248,7 @@ function gatewayClient(url = 'https://map.example.test/', mode = 'portal') {
     branchConnectionState: 'connected', branchStreamInterrupted: false, loginNavigation: null, setInterval, clearInterval,
     v13Root: { querySelector: (selector: string) => selector.includes('.cds-login') ? button : null },
   });
-  vm.runInNewContext(script.slice(script.indexOf('function loginEntry('), script.indexOf('async function readSiteSignInStatus(')), scope);
+  vm.runInNewContext(script.slice(script.indexOf('function onLoginPage('), script.indexOf('async function readSiteSignInStatus(')), scope);
   const click = vm.runInNewContext(script.slice(script.indexOf('function syncLoginNavigation('),
     script.indexOf('  var dragState=')) + 'signInToPreview', scope);
   const send = (status: string, from = origin, source = frame.contentWindow, type = 'map.gateway.cds') =>
@@ -256,8 +256,8 @@ function gatewayClient(url = 'https://map.example.test/', mode = 'portal') {
   return { state, attrs, form, frame, appendChild, fetch, win, click, button, send, leave: () => { present = false; } };
 }
 
-it('网关浮窗只认配对主入口的当前窗口，点击后立即反馈且只提交一次 POST', async () => {
-  const { state, frame, fetch, appendChild, win, send, click, form, button } = gatewayClient();
+it.each(['/login', '/llmgw/login', '/llmgw/login/'])('网关 %s 只认配对主入口的当前窗口，点击后立即反馈且只提交一次 POST', async pathname => {
+  const { state, frame, fetch, appendChild, win, send, click, form, button } = gatewayClient(undefined, undefined, pathname);
   const check = state.checkSiteSignIn();
   await vi.advanceTimersByTimeAsync(1);
   expect(fetch).toHaveBeenCalledOnce();
@@ -285,6 +285,14 @@ it('网关浮窗只认配对主入口的当前窗口，点击后立即反馈且�
   win.dispatchEvent(new Event('pagehide'));
   await pending;
   expect(button.disabled).toBe(false);
+});
+
+it.each(['/llmgw/login', '/llmgw/usage', '/other/login'])('非网关登录页或缺少接入声明时 %s 不预读也不显示登录', async pathname => {
+  const { state, fetch, leave } = gatewayClient(undefined, undefined, pathname);
+  if (pathname === '/llmgw/login') leave();
+  await state.checkSiteSignIn();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(state.siteSignInEnabled).toBe(false);
 });
 
 it.each([['unbound', 'portal-bind'], ['signed-out', 'login'], ['switch-account', 'switch'],
