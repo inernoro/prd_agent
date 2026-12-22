@@ -4337,6 +4337,28 @@ export function mergeParsedPortableBoards(
   edges: DesignBoardEdge[];
   winnerFrameId?: string;
 } {
+  const reservedNodeIds = new Set<string>();
+  const reservedEdgeIds = new Set<string>();
+  const reservedCodeTokens = new Set<string>();
+  for (const bundle of bundles) {
+    for (const frame of bundle.frames) {
+      if (frame.id?.trim()) reservedNodeIds.add(frame.id.trim());
+      if (frame.code?.trim()) reservedCodeTokens.add(frame.code.trim().toLowerCase());
+      const fileStem = frame.file
+        ?.replace(/^.*[/\\]/, '')
+        .replace(/\.(?:dc\.)?html?$/i, '')
+        .trim()
+        .toLowerCase();
+      if (fileStem) reservedCodeTokens.add(fileStem);
+    }
+    for (const note of bundle.notes ?? []) {
+      if (note.id?.trim()) reservedNodeIds.add(note.id.trim());
+    }
+    for (const edge of bundle.edges ?? []) {
+      if (edge.id?.trim()) reservedEdgeIds.add(edge.id.trim());
+    }
+  }
+
   const usedNodeIds = new Set<string>();
   const usedEdgeIds = new Set<string>();
   const usedCodes = new Set<string>();
@@ -4347,14 +4369,15 @@ export function mergeParsedPortableBoards(
   let winnerFrameId: string | undefined;
 
   const allocUniqueId = (preferred: string | undefined, prefix: string, bundleIdx: number): string => {
-    const base = (preferred ?? '').trim() || `${prefix}-${bundleIdx + 1}`;
-    if (!usedNodeIds.has(base)) {
-      usedNodeIds.add(base);
-      return base;
+    const trimmed = (preferred ?? '').trim();
+    if (trimmed && !usedNodeIds.has(trimmed)) {
+      usedNodeIds.add(trimmed);
+      return trimmed;
     }
+    const base = trimmed || `${prefix}-${bundleIdx + 1}`;
     let candidate = `${base}-b${bundleIdx + 1}`;
     let seq = 2;
-    while (usedNodeIds.has(candidate)) {
+    while (usedNodeIds.has(candidate) || reservedNodeIds.has(candidate)) {
       candidate = `${base}-b${bundleIdx + 1}-${seq}`;
       seq += 1;
     }
@@ -4363,22 +4386,24 @@ export function mergeParsedPortableBoards(
   };
 
   const allocUniqueCode = (preferred: string | undefined, totalIndex: number): string => {
-    const base = (preferred ?? '').trim() || `1${String.fromCharCode(97 + (totalIndex % 26))}`;
-    if (!usedCodes.has(base.toLowerCase())) {
-      usedCodes.add(base.toLowerCase());
-      return base;
+    const trimmed = (preferred ?? '').trim();
+    if (trimmed && !usedCodes.has(trimmed.toLowerCase())) {
+      usedCodes.add(trimmed.toLowerCase());
+      return trimmed;
     }
+    const base = trimmed || `1${String.fromCharCode(97 + (totalIndex % 26))}`;
     for (let i = 0; i < 260; i += 1) {
       const group = Math.floor(i / 26) + 1;
       const candidate = `${group}${String.fromCharCode(97 + (i % 26))}`;
-      if (!usedCodes.has(candidate.toLowerCase())) {
-        usedCodes.add(candidate.toLowerCase());
+      const lower = candidate.toLowerCase();
+      if (!usedCodes.has(lower) && !reservedCodeTokens.has(lower)) {
+        usedCodes.add(lower);
         return candidate;
       }
     }
     let seq = 2;
     let fallback = `${base}-${seq}`;
-    while (usedCodes.has(fallback.toLowerCase())) {
+    while (usedCodes.has(fallback.toLowerCase()) || reservedCodeTokens.has(fallback.toLowerCase())) {
       seq += 1;
       fallback = `${base}-${seq}`;
     }
@@ -4419,12 +4444,18 @@ export function mergeParsedPortableBoards(
 
     for (let eIdx = 0; eIdx < (bundle.edges ?? []).length; eIdx += 1) {
       const edge = bundle.edges![eIdx]!;
-      const baseEdgeId = (edge.id ?? '').trim() || `edge-${bundleIdx + 1}-${eIdx + 1}`;
-      let nextEdgeId = baseEdgeId;
-      let seq = 2;
-      while (usedEdgeIds.has(nextEdgeId)) {
-        nextEdgeId = `${baseEdgeId}-b${bundleIdx + 1}-${seq}`;
-        seq += 1;
+      const trimmedEdgeId = (edge.id ?? '').trim();
+      let nextEdgeId: string;
+      if (trimmedEdgeId && !usedEdgeIds.has(trimmedEdgeId)) {
+        nextEdgeId = trimmedEdgeId;
+      } else {
+        const baseEdgeId = trimmedEdgeId || `edge-${bundleIdx + 1}-${eIdx + 1}`;
+        nextEdgeId = `${baseEdgeId}-b${bundleIdx + 1}`;
+        let seq = 2;
+        while (usedEdgeIds.has(nextEdgeId) || reservedEdgeIds.has(nextEdgeId)) {
+          nextEdgeId = `${baseEdgeId}-b${bundleIdx + 1}-${seq}`;
+          seq += 1;
+        }
       }
       usedEdgeIds.add(nextEdgeId);
       const fromNode =

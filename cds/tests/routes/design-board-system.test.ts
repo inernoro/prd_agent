@@ -2464,7 +2464,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         isDcHtml: true,
         frames: [
           { id: 'frame-1-index', code: '1a', title: '乙首屏', file: 'index.html', x: 40, y: 260, width: 1280, height: 800, html: '<main>B1</main>' },
-          { id: 'frame-2-detail', code: '1b', title: '乙详情', file: 'detail.html', x: 1380, y: 260, width: 1280, height: 800, html: '<main>B2</main>' },
+          { id: 'frame-2-detail', code: '1c', title: '乙第三屏', file: '1c.html', x: 1380, y: 260, width: 1280, height: 800, html: '<main>B2</main>' },
         ],
         notes: [{ id: 'note-1', title: '乙便签', linkedFrameId: 'frame-1-index', x: 40, y: 60, width: 1280, height: 150 }],
         edges: [{ id: 'edge-1', fromNode: 'frame-1-index', toNode: 'frame-2-detail', label: '乙流转' }],
@@ -2472,6 +2472,8 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     ]);
     expect(new Set(mergedPortable.frames.map(f => f.id)).size).toBe(4);
     expect(new Set(mergedPortable.frames.map(f => f.code)).size).toBe(4);
+    // 乙包碰撞的 1a 不会抢占后续画框已声明的 1c，乙包第二屏保留原始 code '1c'
+    expect(mergedPortable.frames[3]!.code).toBe('1c');
     expect(mergedPortable.notes[0]!.linkedFrameId).toBe(mergedPortable.frames[0]!.id);
     expect(mergedPortable.notes[1]!.linkedFrameId).toBe(mergedPortable.frames[2]!.id);
     expect(mergedPortable.edges[1]!.fromNode).toBe(mergedPortable.frames[2]!.id);
