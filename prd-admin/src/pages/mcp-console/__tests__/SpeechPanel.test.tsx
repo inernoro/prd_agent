@@ -9,6 +9,8 @@ import type { SpeechProfile, SpeechRun } from '@/services/contracts/mcpSpeech';
 
 const services = vi.hoisted(() => ({ getSpeechCapabilities: vi.fn(), getSpeechRun: vi.fn(), listSpeechRuns: vi.fn(), listSpeechPresets: vi.fn(), getSpeechSettings: vi.fn(), generateSpeech: vi.fn(), saveSpeechPreset: vi.fn(), saveSpeechSettings: vi.fn(), setSpeechTodayBoost: vi.fn() }));
 vi.mock('@/services/real/mcpSpeech', () => services);
+const openGateway = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/openLlmGateway', () => ({ openLlmGateway: openGateway }));
 vi.mock('@/components/UserSearchSelect', () => ({
   UserSearchSelect: ({ onChange, value }: { onChange: (id: string) => void; value: string }) =>
     <button onClick={() => onChange(value ? '' : 'member')}>{value || '添加使用者'}</button>,
@@ -59,6 +61,7 @@ describe('MCP语音面板', () => {
     expect(host.textContent).toContain('产品介绍');
     expect(host.querySelector('a[href="/my-assets?tab=audio"]')).not.toBeNull();
     expect(host.textContent).not.toContain('管理当前环境的语音能力');
+    expect(host.textContent).not.toContain('语音临时扩容');
   });
   it('按返回能力显示差异参数，切换上游不会留下旧指令输入', async () => {
     services.getSpeechCapabilities.mockResolvedValue(ok({ environment: 'preview', profiles: [profile, { ...profile, id: 'doubao-profile', name: '情绪模型', protocol: 'doubao-tts', supportsInstructions: false, supportsEmotion: true, emotions: ['happy'], isDefault: false }] }));
@@ -526,4 +529,12 @@ it('现有环境可以添加已核对的小何线路，保留旧默认且不会�
   await clickStudioButton('保存当前环境配置');
   expect(services.saveSpeechSettings).toHaveBeenCalledWith({ revision: 7, profiles: [profile, next], quotaRules: [] });
   expect(services.generateSpeech).not.toHaveBeenCalled();
+});
+
+it('管理员可以在配音前直接进入个人频率扩容，不需要等到告警', async () => {
+  services.getSpeechSettings.mockResolvedValue(ok({ environment: 'preview', revision: 1, profiles: [profile], canManage: true }));
+  await render();
+  await clickStudioButton('语音临时扩容');
+  expect(openGateway).toHaveBeenCalledWith('/logs?speechRate=1');
+  expect(services.setSpeechTodayBoost).not.toHaveBeenCalled();
 });

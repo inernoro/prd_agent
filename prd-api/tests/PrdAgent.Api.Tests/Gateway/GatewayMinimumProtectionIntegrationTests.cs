@@ -19,6 +19,7 @@ using Moq;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Services;
+using PrdAgent.GatewayTransport;
 using PrdAgent.Infrastructure.Database;
 using PrdAgent.Infrastructure.LlmGateway;
 using PrdAgent.LlmGatewayHost;
@@ -42,6 +43,57 @@ public sealed class GatewayMinimumProtectionIntegrationTests
     private const string Caller = "future-business.omitted-protection::chat";
     private static readonly string ManualPermitId = Guid.NewGuid().ToString("N");
     private static readonly string AutomaticPermitId = Guid.NewGuid().ToString("N");
+
+    [Fact]
+    public async Task SpeechUsesIndividualWindowsAndAuditedTemporaryBoostWithTenantCeiling()
+    {
+        await using var database = await DiagnosticDatabase.CreateAsync();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["LlmGateway:MinimumProtection:AutomaticAppCallerPerDay"] = "1",
+            ["LlmGateway:MinimumProtection:AutomaticTenantPerDay"] = "3",
+        }).Build();
+        var coordinator = new GatewayMinimumProtectionCoordinator(database.Data, config,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<GatewayMinimumProtectionCoordinator>.Instance);
+        Task<GatewayMinimumProtectionDecision> Send(string owner)
+        {
+            var http = new DefaultHttpContext();
+            http.Items[GatewayTaskAdmission.HttpContextPermitKey] = new GatewayTaskPermitRecord
+                { Origin = "agent", ActorUserId = owner, TenantId = Tenant, SubjectUserIds = [owner] };
+            http.Items[GatewayTaskAdmission.HttpContextSubjectKey] = owner;
+            var key = new GatewayKeyAuthorization(true, true, 200, "", "", TenantId: Tenant, LegacySharedKey: true, ClientCode: "map-internal");
+            return coordinator.CheckAsync(Tenant, "mcp-speech.synthesize::tts", "tts", null, Guid.NewGuid().ToString("N"),
+                GatewayMinimumRequestIdentity.Resolve(http, key, "map", "gw-native"), null, null, default);
+        }
+        (await Send("a")).Rejected.ShouldBeFalse();
+        (await Send("a")).Scope.ShouldBe("speech-user");
+        (await Send("b")).Rejected.ShouldBeFalse();
+        await database.Data.Database.GetCollection<BsonDocument>("users").InsertOneAsync(
+            new BsonDocument { ["_id"] = "a", ["Username"] = "alice", ["DisplayName"] = "甲", ["Status"] = 0 });
+        await using var console = await Console(database);
+        var client = console.GetTestClient();
+        const string path = "/gw/logs/consumption-alerts/speech-rate";
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await database.TokenAsync(Tenant, "viewer"));
+        (await client.GetAsync(path)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await database.TokenAsync("foreign", "admin"));
+        (await client.GetAsync(path)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await database.TokenAsync(Tenant, "admin"));
+        using var lookup = JsonDocument.Parse(await client.GetStringAsync(path + "?account=alice"));
+        var key = lookup.RootElement.GetProperty("data").GetProperty("matches")[0].GetProperty("key").GetString();
+        key.ShouldBe(SpeechRequestRate.UserKey(Tenant, "a"));
+        var grant = new { username = "alice", key, multiplier = 5, minutes = 60, reason = "制作教程" };
+        (await client.PostAsJsonAsync(path, grant)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await client.PostAsJsonAsync(path, grant)).StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await Send("a")).Rejected.ShouldBeFalse();
+        (await Send("c")).Scope.ShouldBe("tenant");
+        using var list = JsonDocument.Parse(await client.GetStringAsync(path));
+        var id = list.RootElement.GetProperty("data").GetProperty("active")[0].GetProperty("id").GetString();
+        (await client.PostAsync($"{path}/{id}/restore", null)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await client.PostAsync($"{path}/{id}/restore", null)).StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await Send("a")).Scope.ShouldBe("speech-user");
+        (await database.Data.Database.GetCollection<BsonDocument>("llmgw_operation_audits")
+            .CountDocumentsAsync(new BsonDocument { ["Success"] = true, ["TargetType"] = "speech_rate" })).ShouldBe(2);
+    }
 
     [Fact]
     public async Task ManualIndexOptionsCannotBlockRuntimeMinimumProtection()
@@ -1079,7 +1131,8 @@ public sealed class GatewayMinimumProtectionIntegrationTests
             await next();
         });
         app.UseAuthorization();
-        app.MapGatewayConsumptionAlerts(database.Data.Database, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+        app.MapGatewayConsumptionAlerts(database.Data.Database, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase },
+            database.Data.Database, Tenant, GatewayDailySpendAlert.SettingsScope(null, null));
         await app.StartAsync();
         return app;
     }
@@ -1129,7 +1182,7 @@ public sealed class GatewayMinimumProtectionIntegrationTests
             });
         public async Task<string> TokenAsync(string tenantId, string role, string? team = null)
         {
-            var tenant = new LlmGwTenant { Id = tenantId, Name = tenantId };
+            var tenant = new LlmGwTenant { Id = tenantId, Name = tenantId, IsInternal = tenantId == Tenant };
             await Data.Database.GetCollection<LlmGwTenant>("llmgw_tenants").ReplaceOneAsync(
                 x => x.Id == tenantId, tenant, new ReplaceOptions { IsUpsert = true });
             if (team is not null)

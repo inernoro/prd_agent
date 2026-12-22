@@ -1846,6 +1846,7 @@ export interface RateRelief {
 export interface ConsumptionAlertFeed {
   items: ConsumptionAlert[];
   canManageRateRelief?: boolean;
+  canManageSpeechRate?: boolean;
   rateReliefs?: RateRelief[];
 }
 

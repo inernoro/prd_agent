@@ -10,6 +10,8 @@ using MongoDB.Driver;
 using PrdAgent.Infrastructure.Database;
 using PrdAgent.Infrastructure.LlmGateway;
 using PrdAgent.Core.LlmGateway;
+using PrdAgent.Core.Models;
+using PrdAgent.GatewayTransport;
 
 namespace PrdAgent.LlmGatewayHost;
 
@@ -20,6 +22,13 @@ namespace PrdAgent.LlmGatewayHost;
 public sealed record GatewayMinimumRequestIdentity(string Origin, string? SourceDeployment)
 {
     public bool Automatic => Origin == "automatic";
+    // 仅接纳网关许可验证后的业务主体。旧客户端、未验证凭据仍使用共享保护。
+    internal string? VerifiedOwner { get; init; }
+    public string? SpeechKey(string tenant, string caller, string type) =>
+        !string.IsNullOrWhiteSpace(VerifiedOwner)
+        && string.Equals(caller, AppCallerRegistry.McpSpeech.Synthesize, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(type, ModelTypes.Tts, StringComparison.OrdinalIgnoreCase)
+            ? SpeechRequestRate.UserKey(tenant, VerifiedOwner) : null;
     internal string? RetryRunId { get; init; }
     internal string? RetryServiceKeyId { get; init; }
     public static GatewayMinimumRequestIdentity General { get; } = new("general", null);
@@ -33,8 +42,14 @@ public sealed record GatewayMinimumRequestIdentity(string Origin, string? Source
         if (!authorization.Allowed || !authorization.Authenticated)
             return General;
         if (http.Items[GatewayTaskAdmission.HttpContextPermitKey] is GatewayTaskPermitRecord permit)
-            return permit.Origin == TaskExecutionOrigins.Interactive
-                ? General : new("automatic", permit.SourceDeployment);
+        {
+            var owner = http.Items[GatewayTaskAdmission.HttpContextSubjectKey] as string;
+            var trusted = permit.TenantId == authorization.TenantId && owner is { Length: > 0 }
+                && permit.SubjectUserIds.Contains(owner, StringComparer.Ordinal);
+            var identity = permit.Origin == TaskExecutionOrigins.Interactive
+                ? General : new GatewayMinimumRequestIdentity("automatic", permit.SourceDeployment);
+            return trusted ? identity with { VerifiedOwner = owner } : identity;
+        }
         // 无内部任务事实的服务key归入自动额度。用户头、来源头和UserId不能借到人工额度。
         return new("automatic", null);
     }
@@ -98,7 +113,7 @@ public sealed record GatewayDynamicRateBaseline(decimal Average, int Samples, in
 
 public sealed class GatewayMinimumProtectionCoordinator
 {
-    public const string WindowsCollection = "llmgw_consumption_rate_windows";
+    public const string WindowsCollection = SpeechRequestRate.Windows;
     public const string AlertsCollection = GatewayTemporaryQuotaStore.AlertsCollection;
     private readonly LlmGatewayDataContext _data;
     private readonly IConfiguration _configuration;
@@ -148,11 +163,13 @@ public sealed class GatewayMinimumProtectionCoordinator
     {
         var caller = GatewayAppCallerIdentity.NormalizePart(appCallerCode);
         var type = GatewayAppCallerIdentity.NormalizePart(requestType);
+        var personal = identity.SpeechKey(tenantId, caller, type);
+        var callerScope = personal is null ? "app-caller" : SpeechRequestRate.Scope;
         var limits = new List<(string Scope, string Origin, int Seconds, int Limit)>();
         if (identity.Automatic)
         {
             // 自动任务越限后先拒绝，不让其持续重试耗尽正常用户共用的 general 窗口。
-            AddLimits(limits, "app-caller", "automatic", "AutomaticAppCaller", 20, 100, 500);
+            AddLimits(limits, callerScope, "automatic", "AutomaticAppCaller", 20, 100, 500);
             AddLimits(limits, "tenant", "automatic", "AutomaticTenant", 60, 300, 1500);
         }
         // 一般与自动基线独立，自动任务成功也不占用正常用户的 fallback 额度。
@@ -162,7 +179,7 @@ public sealed class GatewayMinimumProtectionCoordinator
             if (tenantRateLimitPerMinute is null or <= 0)
                 AddLimits(limits, "tenant", "general", "Tenant", 600, 6000, 20000);
             if (callerRateLimitPerMinute is null or <= 0)
-                AddLimits(limits, "app-caller", "general", "AppCaller", 120, 1000, 5000);
+                AddLimits(limits, callerScope, "general", "AppCaller", 120, 1000, 5000);
         }
 
         var dynamicPolicy = GatewayDynamicRatePolicy.Read(_configuration, out var policyError);
@@ -174,13 +191,24 @@ public sealed class GatewayMinimumProtectionCoordinator
         GatewayMinimumProtectionDecision? temporaryQuota = null;
         try
         {
-            foreach (var (scope, origin, seconds, limit) in limits)
+            var multiplier = 1;
+            if (personal != null && GatewayDailySpendAlert.SettingsScope(_configuration["CDS_PROJECT_ID"],
+                _configuration["CDS_PREVIEW_URL"]) is { } boundary)
             {
+                var key = SpeechRequestRate.BoostId(tenantId, boundary, personal);
+                var slot = await _data.Database.GetCollection<BsonDocument>(SpeechRequestRate.Boosts)
+                    .Find(Builders<BsonDocument>.Filter.Eq("_id", key)).FirstOrDefaultAsync(ct);
+                multiplier = SpeechRequestRate.Multiplier(slot, now);
+            }
+            foreach (var (scope, origin, seconds, baseline) in limits)
+            {
+                var userKey = scope == SpeechRequestRate.Scope ? personal : null;
+                var limit = userKey is null ? baseline : SpeechRequestRate.Limit(baseline, multiplier);
                 var windowStart = WindowStart(now, seconds);
                 // tenant 合并所有调用方和请求类型；caller 合并全部实例和部署版本。
                 var counterCaller = scope == "tenant" ? "$tenant" : caller;
                 var counterType = scope == "tenant" ? "$aggregate" : type;
-                var count = await IncrementWindowAsync(tenantId, counterCaller, counterType, scope, origin, seconds, windowStart, ct);
+                var count = await IncrementWindowAsync(tenantId, counterCaller, counterType, scope, origin, seconds, windowStart, ct, userKey, baseline);
                 // Count every attempt. An active override takes precedence over a
                 // one-off quota and must never publish a false blocked incident.
                 var blocked = count > limit && !await HasRateReliefAsync(tenantId, scope, caller, ct);
@@ -201,12 +229,12 @@ public sealed class GatewayMinimumProtectionCoordinator
                 }
                 if (blocked || count <= limit)
                     await ObserveAsync(tenantId, counterCaller, counterType, scope == "tenant" ? null : teamId,
-                        requestId, identity.SourceDeployment, scope, origin, seconds, windowStart, count, limit, ct);
+                        requestId, identity.SourceDeployment, scope, origin, seconds, windowStart, count, limit, ct, userKey: userKey);
                 if (dynamicPolicy?.WindowSeconds == seconds)
                 {
                     dynamicScopes.Add(scope);
                     await ObserveDynamicSafeAsync(dynamicPolicy, tenantId, counterCaller, counterType, scope == "tenant" ? null : teamId,
-                        requestId, identity.SourceDeployment, scope, origin, windowStart, count, ct);
+                        requestId, identity.SourceDeployment, scope, origin, windowStart, count, ct, userKey);
                 }
                 if (blocked)
                     return new(true, scope, origin, seconds, windowStart, count, limit);
@@ -214,10 +242,11 @@ public sealed class GatewayMinimumProtectionCoordinator
             // 显式 RPM 配置会跳过 fallback 窗口；动态观测仍复用相同计数集合，不覆盖其硬限制。
             if (dynamicPolicy is not null)
             {
-                foreach (var scope in new[] { "tenant", "app-caller" }.Where(scope => !dynamicScopes.Contains(scope)))
+                foreach (var scope in new[] { "tenant", callerScope }.Where(scope => !dynamicScopes.Contains(scope)))
                     await ObserveDynamicSafeAsync(dynamicPolicy, tenantId, scope == "tenant" ? "$tenant" : caller,
                         scope == "tenant" ? "$aggregate" : type, scope == "tenant" ? null : teamId, requestId,
-                        identity.SourceDeployment, scope, identity.Automatic ? "automatic" : "general", WindowStart(now, dynamicPolicy.WindowSeconds), null, ct);
+                        identity.SourceDeployment, scope, identity.Automatic ? "automatic" : "general", WindowStart(now, dynamicPolicy.WindowSeconds), null, ct,
+                        scope == SpeechRequestRate.Scope ? personal : null);
             }
             heldQuota = null; // 返回的决定将占用交给剩余治理步骤。
             return temporaryQuota ?? GatewayMinimumProtectionDecision.Allow;
@@ -290,15 +319,19 @@ public sealed class GatewayMinimumProtectionCoordinator
     }
 
     private async Task<long> IncrementWindowAsync(string tenantId, string caller, string type, string scope, string origin,
-        int seconds, DateTime windowStart, CancellationToken ct)
+        int seconds, DateTime windowStart, CancellationToken ct, string? userKey = null, int baseline = 0)
     {
         var windows = _data.Database.GetCollection<BsonDocument>(WindowsCollection);
-        var filter = Builders<BsonDocument>.Filter.Eq("_id", Identity("window", tenantId, caller, type, scope, origin, seconds, windowStart))
+        var key = userKey is null ? Identity("window", tenantId, caller, type, scope, origin, seconds, windowStart)
+            : SpeechRequestRate.Key("window", tenantId, userKey, origin, seconds, windowStart);
+        var filter = Builders<BsonDocument>.Filter.Eq("_id", key)
             & Builders<BsonDocument>.Filter.Eq("TenantId", tenantId);
         var update = Builders<BsonDocument>.Update.SetOnInsert("TenantId", tenantId).SetOnInsert("AppCallerCode", caller)
             .SetOnInsert("RequestType", type).SetOnInsert("Scope", scope).SetOnInsert("Origin", origin)
             .SetOnInsert("WindowSeconds", seconds).SetOnInsert("WindowStart", windowStart)
             .SetOnInsert("ExpiresAt", windowStart.AddSeconds(seconds).AddDays(2)).Inc("Count", 1);
+        if (userKey is not null)
+            update = update.SetOnInsert("SpeechUserKey", userKey).Set("BaseLimit", baseline);
         BsonDocument window;
         try
         {
@@ -316,7 +349,7 @@ public sealed class GatewayMinimumProtectionCoordinator
 
     private async Task ObserveDynamicSafeAsync(GatewayDynamicRatePolicy policy, string tenantId, string caller, string type,
         string? teamId, string requestId, string? deployment, string scope, string origin, DateTime currentStart,
-        long? count, CancellationToken ct)
+        long? count, CancellationToken ct, string? userKey)
     {
         var callerToken = ct;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -326,7 +359,7 @@ public sealed class GatewayMinimumProtectionCoordinator
         {
             var windows = _data.Database.GetCollection<BsonDocument>(WindowsCollection);
             // 查询辅助索引由DBA清单维护；请求路径不执行DDL，_id仍保证共享计数和告警幂等。
-            count ??= await IncrementWindowAsync(tenantId, caller, type, scope, origin, policy.WindowSeconds, currentStart, ct);
+            count ??= await IncrementWindowAsync(tenantId, caller, type, scope, origin, policy.WindowSeconds, currentStart, ct, userKey);
             var filter = Builders<BsonDocument>.Filter.Eq("TenantId", tenantId)
                 & Builders<BsonDocument>.Filter.Eq("AppCallerCode", caller) & Builders<BsonDocument>.Filter.Eq("RequestType", type)
                 & Builders<BsonDocument>.Filter.Eq("Scope", scope) & Builders<BsonDocument>.Filter.Eq("Origin", origin)
@@ -334,12 +367,13 @@ public sealed class GatewayMinimumProtectionCoordinator
                 & Builders<BsonDocument>.Filter.Gte("WindowStart", currentStart.AddSeconds(-(long)policy.SampleWindows * policy.WindowSeconds))
                 & Builders<BsonDocument>.Filter.Lt("WindowStart", currentStart)
                 & Builders<BsonDocument>.Filter.Gte("Count", 0);
+            if (userKey != null) filter &= Builders<BsonDocument>.Filter.Eq("SpeechUserKey", userKey);
             var previous = await windows.Find(filter).Sort(Builders<BsonDocument>.Sort.Descending("WindowStart"))
                 .Limit(policy.SampleWindows).ToListAsync(ct);
             var baseline = policy.Evaluate(previous.Select(window => window["Count"].ToInt64()).ToArray());
             if (baseline is not null)
                 await ObserveAsync(tenantId, caller, type, teamId, requestId, deployment, scope, origin,
-                    policy.WindowSeconds, currentStart, count.Value, baseline.Threshold, ct, baseline);
+                    policy.WindowSeconds, currentStart, count.Value, baseline.Threshold, ct, baseline, userKey);
         }
         catch (OperationCanceledException) when (callerToken.IsCancellationRequested) { throw; }
         catch (Exception error)
@@ -363,11 +397,13 @@ public sealed class GatewayMinimumProtectionCoordinator
         long count,
         int limit,
         CancellationToken ct,
-        GatewayDynamicRateBaseline? baseline = null)
+        GatewayDynamicRateBaseline? baseline = null, string? userKey = null)
     {
         if (limit <= 0 || count < (baseline?.Threshold ?? Math.Max(1, (long)Math.Ceiling(limit * WarningPercent / 100m)))) return;
         var kind = baseline is not null ? "warning" : count > limit ? "blocked" : "warning";
-        var id = Identity(baseline is null ? "alert" : "dynamic-alert", tenantId, appCallerCode, requestType, scope, origin, seconds, windowStart) + ":" + kind;
+        var prefix = baseline is null ? "alert" : "dynamic-alert";
+        var id = (userKey is null ? Identity(prefix, tenantId, appCallerCode, requestType, scope, origin, seconds, windowStart)
+            : SpeechRequestRate.Key(prefix, tenantId, userKey, origin, seconds, windowStart)) + ":" + kind;
         var now = DateTime.UtcNow;
         var update = Builders<BsonDocument>.Update
             .SetOnInsert("TenantId", tenantId)
@@ -388,6 +424,7 @@ public sealed class GatewayMinimumProtectionCoordinator
             .Set("Limit", limit)
             .Set("ThresholdPercent", baseline is null ? WarningPercent : 100)
             .Max("Count", count);
+        if (userKey != null) update = update.SetOnInsert("SpeechUserKey", userKey);
         if (baseline is not null)
             update = update.Set("BaselineAverage", new Decimal128(baseline.Average)).Set("BaselineSamples", baseline.Samples)
                 .Set("BaselineLookbackWindows", baseline.LookbackWindows).Set("BaselineMultiplier", new Decimal128(baseline.Multiplier));

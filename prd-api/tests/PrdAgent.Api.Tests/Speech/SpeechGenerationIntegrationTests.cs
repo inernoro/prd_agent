@@ -270,17 +270,59 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
         Assert.Equal(7200UL, samples);
     }
 
-    [Theory]
-    [InlineData("PROVIDER_RATE_LIMIT_EXHAUSTED")]
-    [InlineData("PROVIDER_CONCURRENCY_EXHAUSTED")]
-    public async Task OnlySubmittedSegmentsCountAfterRefusal(string refusal)
+    [Fact]
+    public async Task FirstRejectionYieldsToAnotherUserThenResumesWithoutDoubleCharging()
+    {
+        var profile = SpeechCapabilityPolicyTests.Profile();
+        var settings = await service.SaveSettingsAsync(0, [profile]);
+        gateway.Setup(x => x.SendRawWithResolutionAsync(It.IsAny<GatewayRawRequest>(), It.IsAny<GatewayModelResolution>(), It.IsAny<CancellationToken>()))
+            .Callback<GatewayRawRequest, GatewayModelResolution, CancellationToken>((request, _, _) => sent.Add(request))
+            .ReturnsAsync(() => sent.Count == 1 ? new GatewayRawResponse { StatusCode = 429,
+                ErrorCode = "AUTOMATIC_CONSUMPTION_LIMITED", RejectedUntilUtc = DateTime.UtcNow.AddMinutes(2) } : upstream);
+        var (first, _) = await service.CreateAsync("owner", null, new() { Text = "第一段" });
+        Assert.True(await service.ProcessNextAsync("worker"));
+        Assert.Equal(SpeechRunStatus.Queued, (await service.GetRunAsync("owner", first.Id))!.Status);
+        Assert.Equal(0, (await service.GetQuotasAsync(settings, "owner"))[profile.Id].Used);
+        var (other, _) = await service.CreateAsync("other", null, new() { Text = "别人的" });
+        Assert.True(await service.ProcessNextAsync("worker"));
+        Assert.Equal(SpeechRunStatus.Completed, (await service.GetRunAsync("other", other.Id))!.Status);
+        Assert.False(await service.ProcessNextAsync("worker"));
+        await db.SpeechRuns.UpdateOneAsync(r => r.Id == first.Id, Builders<SpeechRun>.Update.Set(r => r.ResumeAfter, DateTime.UtcNow));
+        Assert.True(await service.ProcessNextAsync("worker"));
+        Assert.Equal(SpeechRunStatus.Completed, (await service.GetRunAsync("owner", first.Id))!.Status);
+        Assert.Equal(3, (await service.GetQuotasAsync(settings, "owner"))[profile.Id].Used);
+        Assert.Equal(3, sent.Select(r => r.Context!.RequestId).Distinct().Count());
+        Assert.Equal(2, storage.Objects.Count);
+    }
+
+    [Fact]
+    public async Task WaitingOnLaterSegmentDoesNotResubmitFinishedAudio()
     {
         var profile = SpeechCapabilityPolicyTests.Profile();
         profile.MaxTextChars = 3;
         var settings = await service.SaveSettingsAsync(0, [profile]);
         gateway.Setup(x => x.SendRawWithResolutionAsync(It.IsAny<GatewayRawRequest>(), It.IsAny<GatewayModelResolution>(), It.IsAny<CancellationToken>()))
             .Callback<GatewayRawRequest, GatewayModelResolution, CancellationToken>((request, _, _) => sent.Add(request))
-            .ReturnsAsync(() => sent.Count == 1 ? upstream : new GatewayRawResponse { Success = false, StatusCode = 429, ErrorCode = refusal });
+            .ReturnsAsync(() => sent.Count == 2 ? new GatewayRawResponse { StatusCode = 429,
+                ErrorCode = "GATEWAY_SAFETY_LIMITED", RejectedUntilUtc = DateTime.UtcNow.AddMilliseconds(100) } : upstream);
+        var (run, _) = await service.CreateAsync("owner", null, new() { Text = "甲乙丙丁戊己庚" });
+        Assert.True(await service.ProcessNextAsync("worker"));
+        var finished = (await service.GetRunAsync("owner", run.Id))!;
+        Assert.Equal(SpeechRunStatus.Completed, finished.Status);
+        Assert.Equal(["甲乙丙", "丁戊己", "丁戊己", "庚"], sent.Select(r => r.RequestBody!["input"]!.GetValue<string>()));
+        Assert.Equal([3, 3, 1], finished.Segments.Select(s => s.Characters));
+        Assert.Equal(7, (await service.GetQuotasAsync(settings, "owner"))[profile.Id].Used);
+    }
+
+    [Fact]
+    public async Task OnlySubmittedSegmentsCountAfterRefusal()
+    {
+        var profile = SpeechCapabilityPolicyTests.Profile();
+        profile.MaxTextChars = 3;
+        var settings = await service.SaveSettingsAsync(0, [profile]);
+        gateway.Setup(x => x.SendRawWithResolutionAsync(It.IsAny<GatewayRawRequest>(), It.IsAny<GatewayModelResolution>(), It.IsAny<CancellationToken>()))
+            .Callback<GatewayRawRequest, GatewayModelResolution, CancellationToken>((request, _, _) => sent.Add(request))
+            .ReturnsAsync(() => sent.Count == 1 ? upstream : new GatewayRawResponse { Success = false, StatusCode = 403, ErrorCode = "TASK_EXECUTION_NOT_ADMITTED" });
         var (run, _) = await service.CreateAsync("owner", null, new() { Text = "甲乙丙丁戊己庚" });
         Assert.True(await service.ProcessNextAsync("worker"));
         Assert.Equal(SpeechRunStatus.Failed, (await service.GetRunAsync("owner", run.Id))!.Status);
@@ -302,13 +344,25 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
             settings = await service.SaveSettingsAsync(settings.Revision, [profile],
                 [new() { ProfileId = profile.Id, IncludeQuickCreation = true }], "admin");
         var choice = new QuickCreationNarrationChoice(profile.Id, profile.Revision, "voice-a", "测试音色", 1);
-        upstream = new GatewayRawResponse { Success = false, StatusCode = 429, ErrorCode = "PROVIDER_CONCURRENCY_EXHAUSTED" };
-        var error = await Assert.ThrowsAsync<SpeechException>(() =>
-            service.SynthesizeNarrationAsync("owner", "busy", choice, ["未发送"], CancellationToken.None, previewOnly: preview));
-        Assert.Equal("NARRATION_GATEWAY_BUSY", error.Code);
-        Assert.Single(sent);
+        gateway.Setup(x => x.SendRawWithResolutionAsync(It.IsAny<GatewayRawRequest>(), It.IsAny<GatewayModelResolution>(), It.IsAny<CancellationToken>()))
+            .Callback<GatewayRawRequest, GatewayModelResolution, CancellationToken>((request, _, _) => sent.Add(request))
+            .ReturnsAsync(() => sent.Count == 1 ? new GatewayRawResponse { StatusCode = 429, ErrorCode = "PROVIDER_CONCURRENCY_EXHAUSTED" } : upstream);
+        if (preview)
+        {
+            var error = await Assert.ThrowsAsync<SpeechException>(() =>
+                service.SynthesizeNarrationAsync("owner", "busy", choice, ["未发送"], CancellationToken.None, previewOnly: true));
+            Assert.Equal("NARRATION_GATEWAY_BUSY", error.Code);
+            Assert.Single(sent);
+        }
+        else
+        {
+            var result = await service.SynthesizeNarrationAsync("owner", "busy", choice, ["未发送"], CancellationToken.None);
+            Assert.Single(result.Clips);
+            Assert.Equal(2, sent.Count);
+        }
         var quota = (await service.GetQuotasAsync(settings, "owner"))[profile.Id];
-        Assert.Equal((0, 0L, 0L), (quota.Used, quota.QuickCreationCharacters, quota.PreviewCharacters));
+        Assert.Equal((shared && !preview ? 3 : 0, preview ? 0L : 3L, 0L),
+            (quota.Used, quota.QuickCreationCharacters, quota.PreviewCharacters));
     }
 
     [Fact]
@@ -827,13 +881,13 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
         var captions = new[] { new string('甲', 252), "第二条字幕" };
 
         Assert.True(await quota.ReserveAsync(ordinarySpeech));
-        var busy = await Assert.ThrowsAsync<SpeechException>(() =>
-            service.SynthesizeNarrationAsync(owner, "test-film", choice, captions, CancellationToken.None));
-        Assert.Equal("NARRATION_CONCURRENCY_LIMIT", busy.Code);
+        var waiting = service.SynthesizeNarrationAsync(owner, "test-film", choice, captions, CancellationToken.None);
+        await Task.Delay(200);
+        Assert.False(waiting.IsCompleted);
         Assert.Empty(sent);
         await quota.ReleaseAsync(ordinarySpeech, refund: false);
 
-        var mix = await service.SynthesizeNarrationAsync(owner, "test-film", choice, captions, CancellationToken.None);
+        var mix = await waiting.WaitAsync(TimeSpan.FromSeconds(8));
         Assert.Equal(new[] { 3, 1 }, mix.Clips.Select(clips => clips.Count));
         Assert.Equal(new[] { 100, 100, 52, 5 },
             sent.Select(request => SpeechCapabilityPolicy.CountCharacters(request.RequestBody!["input"]!.GetValue<string>())));
