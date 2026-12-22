@@ -62,7 +62,7 @@ public static class SpeechCapabilityPolicy
         if (p.Emotions.Count > 100 || p.Emotions.Any(string.IsNullOrWhiteSpace) || p.SupportsEmotion && p.Emotions.Count == 0)
             throw new SpeechException("EMOTION_INVALID", "开启情绪控制后必须配置实际支持的情绪列表。");
         if (p.MaxTextChars is < 1 or > 20000 || p.DailyCharacterQuota is < SpeechQuotaPolicy.Minimum or > SpeechQuotaPolicy.Maximum || p.MaxConcurrentRuns is < 1 or > 20)
-            throw new SpeechException("LIMIT_INVALID", "每段上限为 1–20,000 字，每日基础额度为 2,000–10,000,000 字，并发上限为 1–20。");
+            throw new SpeechException("LIMIT_INVALID", "每段上限为 1–20,000 字，每日基础额度为 2,000–50,000 字，并发上限为 1–20。");
     }
 
     public static SpeechOptions ResolveOptions(SpeechProfile p, SpeechOptions request)

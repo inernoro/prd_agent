@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { AudioLines, RefreshCw, Settings2, Undo2, Zap } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { MapSpinner } from '@/components/ui/VideoLoader';
+import { SPEECH_DAILY_MAX } from '@/lib/speechQuota';
 import { toast } from '@/lib/toast';
 import type { SpeechSettings } from '@/services/contracts/mcpSpeech';
 import { saveSpeechSettings, setSpeechTodayBoost } from '@/services/real/mcpSpeech';
@@ -83,7 +84,7 @@ export function SpeechTodayBoost({ settings, profileId, refresh }: Props & { pro
   const extra = settings.quotaRules?.find(r => r.profileId === profileId)?.expansion;
   const active = extra && (!extra.expiresAt || Date.parse(extra.expiresAt) > Date.now());
   if (active && (extra.scope !== 'all' || extra.duration !== 'today' || extra.multiplier !== 2)) return null;
-  if (!active && profile.dailyCharacterQuota > 5000000) return null;
+  if (!active && profile.dailyCharacterQuota * 2 > SPEECH_DAILY_MAX) return null;
   const change = async () => {
     if (busy) return;
     setBusy(true);

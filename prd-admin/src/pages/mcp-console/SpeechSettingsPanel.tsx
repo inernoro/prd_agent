@@ -5,7 +5,7 @@ import { MapSpinner } from '@/components/ui/VideoLoader';
 import { saveSpeechSettings } from '@/services/real/mcpSpeech';
 import type { SpeechProfile, SpeechSettings, SpeechQuotaRule, SpeechQuotaExpansion } from '@/services/contracts/mcpSpeech';
 import { toast } from '@/lib/toast';
-import { speechQuotaTime } from '@/lib/speechQuota';
+import { SPEECH_DAILY_DEFAULT, SPEECH_DAILY_MAX, speechQuotaTime } from '@/lib/speechQuota';
 import { SpeechTodayBoost } from './SpeechQuickActions';
 
 const UserSearchSelect = lazy(() => import('@/components/UserSearchSelect').then(m => ({ default: m.UserSearchSelect })));
@@ -15,7 +15,7 @@ const speechInputClass = 'speech-input toolbar-fill';
 const PROTOCOL_LABELS: Record<string, string> = { openai: 'OpenAI 语音接口', 'doubao-tts': '豆包语音合成' };
 
 function newProfile(): SpeechProfile {
-  return { id: crypto.randomUUID().replaceAll('-', ''), name: '', protocol: 'openai', model: '', modelPoolId: '', revision: 0, enabled: false, available: false, isDefault: false, maxTextChars: 2000, voices: [], formats: ['mp3'], supportsInstructions: false, supportsEmotion: false, emotions: [], minSpeed: 1, maxSpeed: 1, defaultVoiceId: '', defaultFormat: 'mp3', dailyCharacterQuota: 20000, maxConcurrentRuns: 2 };
+  return { id: crypto.randomUUID().replaceAll('-', ''), name: '', protocol: 'openai', model: '', modelPoolId: '', revision: 0, enabled: false, available: false, isDefault: false, maxTextChars: 2000, voices: [], formats: ['mp3'], supportsInstructions: false, supportsEmotion: false, emotions: [], minSpeed: 1, maxSpeed: 1, defaultVoiceId: '', defaultFormat: 'mp3', dailyCharacterQuota: SPEECH_DAILY_DEFAULT, maxConcurrentRuns: 2 };
 }
 
 export function SpeechSettingsPanel({ settings, onSaved }: { settings: SpeechSettings; onSaved: () => Promise<void> }) {
@@ -80,7 +80,7 @@ export function SpeechSettingsPanel({ settings, onSaved }: { settings: SpeechSet
       </div>
       <h3 className="mt-6 text-sm font-semibold">用量与额度</h3>
       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <SettingsField label="每人每日基础额度（至少 2,000 字）"><NumberInput value={profile.dailyCharacterQuota} min={2000} onChange={dailyCharacterQuota => patch(profile.id, { dailyCharacterQuota })} /></SettingsField>
+        <SettingsField label="每人每日基础额度（默认 10,000 字）"><NumberInput value={profile.dailyCharacterQuota} min={2000} max={SPEECH_DAILY_MAX} onChange={dailyCharacterQuota => patch(profile.id, { dailyCharacterQuota })} /></SettingsField>
         <SettingsField label="每段字数上限"><NumberInput value={profile.maxTextChars} min={1} onChange={maxTextChars => patch(profile.id, { maxTextChars })} /></SettingsField>
       </div>
       <QuotaEditor profile={profile} settings={settings} onChange={updateRule}
@@ -168,20 +168,20 @@ function describeRule(base?: number, rule?: SpeechQuotaRule) {
 
 function quotaError(profile: SpeechProfile, extra?: SpeechQuotaExpansion | null) {
   const base = profile.dailyCharacterQuota;
-  if (!Number.isInteger(base) || base < 2000 || base > 10000000) return '基础额度须为 2,000 到 10,000,000 的整数。';
-  if (!extra) return '';
-  if (!Number.isInteger(extra.multiplier) || extra.multiplier < 2 || extra.multiplier * base > 10000000)
-    return '倍数须为至少 2 的整数，扩容后每天最多 10,000,000 字。';
+  if (!Number.isInteger(base) || base < 2000 || base > SPEECH_DAILY_MAX) return '基础额度须为 2,000 到 50,000 的整数。';
+  if (!extra || (extra.expiresAt && Date.parse(extra.expiresAt) <= Date.now())) return '';
+  if (!Number.isInteger(extra.multiplier) || extra.multiplier < 2 || extra.multiplier * base > SPEECH_DAILY_MAX)
+    return '倍数须为至少 2 的整数，扩容后每人每天最多 50,000 字。';
   if (extra.scope === 'users' && !extra.userIds.length) return '请先添加使用者。';
   return '';
 }
 
-function QuotaSwitch({ label, checked, onCheckedChange }: {
-  label: string; checked: boolean; onCheckedChange: (value: boolean) => void;
+function QuotaSwitch({ label, checked, disabled, onCheckedChange }: {
+  label: string; checked: boolean; disabled?: boolean; onCheckedChange: (value: boolean) => void;
 }) {
   const Toggle = checked ? ToggleRight : ToggleLeft;
   return <Button role="switch" variant="ghost" className="speech-quota-switch"
-    aria-checked={checked} onClick={() => onCheckedChange(!checked)}>
+    aria-checked={checked} disabled={disabled} onClick={() => onCheckedChange(!checked)}>
     <Toggle size={25} aria-hidden />{label}
   </Button>;
 }
@@ -190,7 +190,11 @@ function QuotaEditor({ profile, rule, settings, onChange }: {
   profile: SpeechProfile; rule: SpeechQuotaRule; settings: SpeechSettings; onChange: (rule: SpeechQuotaRule) => void;
 }) {
   const extra = rule.expansion;
-  const [custom, setCustom] = useState(!!extra && !multipliers.includes(extra.multiplier));
+  const maxMultiplier = Number.isInteger(profile.dailyCharacterQuota) && profile.dailyCharacterQuota >= 2000
+    ? Math.floor(SPEECH_DAILY_MAX / profile.dailyCharacterQuota) : 0;
+  const choices = multipliers.filter(n => n <= maxMultiplier);
+  const [custom, setCustom] = useState(false);
+  const showCustom = custom || (!!extra && !choices.includes(extra.multiplier));
   const usage = settings.quickUsage?.find(item => item.profileId === profile.id);
   const error = quotaError(profile, extra);
   const expired = extra?.expiresAt && new Date(extra.expiresAt).getTime() <= Date.now();
@@ -198,12 +202,14 @@ function QuotaEditor({ profile, rule, settings, onChange }: {
     if (extra) onChange({ ...rule, expansion: { ...extra, ...patch, renew: true, expiresAt: null } });
   };
   return <div className="mt-3 space-y-2 text-[13px] leading-5">
-    <QuotaSwitch label="扩大每日额度" checked={!!extra && !expired} onCheckedChange={checked => {
-        if (expired) { update({ renew: true }); return; }
+    <p style={{ color: 'var(--text-muted)' }}>每人每天最多 50,000 字。{maxMultiplier >= 2
+      ? `按当前基础额度，最高可扩至 ${maxMultiplier} 倍。` : '基础额度在 25,000 字以内可按倍数扩容。'}</p>
+    <QuotaSwitch label="扩大每日额度" disabled={maxMultiplier < 2 && (!extra || !!expired)} checked={!!extra && !expired} onCheckedChange={checked => {
+        if (expired && extra) { update({ multiplier: Math.min(extra.multiplier, maxMultiplier) }); return; }
         setCustom(false);
         onChange({ ...rule, expansion: checked ? { scope: 'users', userIds: [], multiplier: 2, duration: 'today' } : null });
       }} />
-    {expired && <p>上次扩容已到期。打开开关可按原设置重新启用，保存后生效。</p>}
+    {expired && <p>上次扩容已到期。{maxMultiplier >= 2 && '打开开关可重新设置，保存后生效。'}</p>}
     {extra && !expired && <>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <SettingsField label="适用范围"><select className={speechInputClass} value={extra.scope}
@@ -211,15 +217,15 @@ function QuotaEditor({ profile, rule, settings, onChange }: {
           <option value="users">指定用户</option><option value="all">全员</option>
         </select></SettingsField>
         <SettingsField label="扩容倍数"><select className={speechInputClass}
-          value={custom ? 'custom' : extra.multiplier} onChange={e => {
+          value={showCustom ? 'custom' : extra.multiplier} onChange={e => {
             setCustom(e.target.value === 'custom');
             if (e.target.value !== 'custom') update({ multiplier: Number(e.target.value) });
-          }}>{multipliers.map(n => <option key={n} value={n}>{n} 倍</option>)}<option value="custom">自定义</option></select></SettingsField>
+          }}>{choices.map(n => <option key={n} value={n}>{n} 倍</option>)}<option value="custom">自定义</option></select></SettingsField>
         <SettingsField label="有效期"><select className={speechInputClass} value={extra.duration}
           onChange={e => update({ duration: e.target.value as SpeechQuotaExpansion['duration'] })}>
           {Object.entries(durations).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select></SettingsField>
-        {custom && <SettingsField label="自定义倍数"><NumberInput value={extra.multiplier} min={2} onChange={multiplier => update({ multiplier })} /></SettingsField>}
+        {showCustom && <SettingsField label="自定义倍数"><NumberInput value={extra.multiplier} min={2} max={Math.max(2, maxMultiplier)} onChange={multiplier => update({ multiplier })} /></SettingsField>}
       </div>
       {extra.scope === 'users' && <Suspense fallback={<MapSpinner size={14} />}>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -245,8 +251,8 @@ function QuotaEditor({ profile, rule, settings, onChange }: {
 function SettingsField({ label, children }: { label: string; children: React.ReactNode }) {
   return <label className="flex min-w-0 flex-col gap-1.5 text-[13px]"><span style={{ color: 'var(--text-secondary)' }}>{label}</span>{children}</label>;
 }
-function NumberInput({ value, onChange, min, step = 1 }: { value: number; onChange: (value: number) => void; min: number; step?: number }) {
-  return <input type="number" className={speechInputClass} value={Number.isFinite(value) ? value : ''} min={min} step={step} onChange={event => onChange(event.target.valueAsNumber)} />;
+function NumberInput({ value, onChange, min, max, step = 1 }: { value: number; onChange: (value: number) => void; min: number; max?: number; step?: number }) {
+  return <input type="number" className={speechInputClass} value={Number.isFinite(value) ? value : ''} min={min} max={max} step={step} onChange={event => onChange(event.target.valueAsNumber)} />;
 }
 function ListInput({ value, onChange }: { value: string[]; onChange: (value: string[]) => void }) {
   const [text, setText] = useState(value.join(', '));

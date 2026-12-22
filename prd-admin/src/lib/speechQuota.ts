@@ -1,5 +1,8 @@
 import type { SpeechQuotaStatus } from '@/services/contracts/mcpSpeech';
 
+export const SPEECH_DAILY_DEFAULT = 10_000;
+export const SPEECH_DAILY_MAX = 50_000;
+
 const clock = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
 });

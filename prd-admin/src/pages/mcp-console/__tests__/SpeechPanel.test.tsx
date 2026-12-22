@@ -157,7 +157,7 @@ const clickStudioButton = async (prefix: string) => act(async () => {
 });
 
 it('空环境在工作台和配置页都能一键启用，打开页面不写入也不调用语音生成', async () => {
-  const starter = { ...profile, protocol: 'doubao-tts', voices: [{ id: 'a', name: '湾湾小何', languages: ['zh'] }] };
+  const starter = { ...profile, protocol: 'doubao-tts', dailyCharacterQuota: 10_000, voices: [{ id: 'a', name: '湾湾小何', languages: ['zh'] }] };
   const initial = { environment: 'preview', revision: 0, profiles: [], canManage: true, starter };
   services.getSpeechCapabilities.mockResolvedValueOnce(ok({ environment: 'preview', profiles: [] }))
     .mockResolvedValue(ok({ environment: 'preview', profiles: [starter] }));
@@ -167,7 +167,7 @@ it('空环境在工作台和配置页都能一键启用，打开页面不写入�
   await render();
   expect(host.textContent).toContain('一键启用豆包配音');
   expect(host.textContent).toContain('湾湾小何');
-  expect(host.textContent).toContain('20,000 字');
+  expect(host.textContent).toContain('10,000 字');
   await clickStudioButton('环境配置');
   expect(host.textContent).not.toContain('保存当前环境配置');
   expect(services.saveSpeechSettings).not.toHaveBeenCalled();
@@ -235,6 +235,45 @@ it('普通用户看见自己的额度及分段计费提示，无法进入额度�
   expect(host.querySelector('textarea')!.value.length).toBe(3801);
 });
 
+const input = async (el: HTMLInputElement | HTMLSelectElement, text: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')!.set!.call(el, text);
+  el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+});
+
+it('每人每日一万字可扩到五万，阻拦过高的基础额度、快捷翻倍和自定义倍数', async () => {
+  const target = { ...profile, dailyCharacterQuota: 10_000 };
+  services.getSpeechSettings.mockResolvedValue(ok({ environment: 'preview', revision: 4, profiles: [target], canManage: true }));
+  services.saveSpeechSettings.mockResolvedValue(ok({}));
+  await render();
+  await clickStudioButton('环境配置');
+  const daily = host.querySelector<HTMLInputElement>('input[min="2000"]')!;
+  expect(daily.max).toBe('50000');
+  const toggle = host.querySelector<HTMLButtonElement>('[role=switch]')!;
+  await input(daily, '50001');
+  await clickStudioButton('保存当前环境配置');
+  expect(services.saveSpeechSettings).not.toHaveBeenCalled();
+  await input(daily, '25001');
+  expect(toggle.disabled).toBe(true);
+  expect(host.textContent).not.toContain('全员今日翻倍');
+  await input(daily, '10000');
+  await act(async () => toggle.click());
+  await input(host.querySelector('option[value=all]')!.closest('select')!, 'all');
+  const factor = host.querySelector('option[value=custom]')!.closest('select')!;
+  expect([...factor.options].map(option => option.value)).toEqual(['2', '5', 'custom']);
+  await input(factor, 'custom');
+  const custom = host.querySelector<HTMLInputElement>('input[min="2"]')!;
+  expect(custom.max).toBe('5');
+  await input(custom, '6');
+  await clickStudioButton('保存当前环境配置');
+  expect(services.saveSpeechSettings).not.toHaveBeenCalled();
+  await input(factor, '5');
+  expect(host.textContent).toContain('每人每天 50,000 字');
+  await clickStudioButton('保存当前环境配置');
+  expect(services.saveSpeechSettings).toHaveBeenCalledWith(expect.objectContaining({
+    profiles: [target], quotaRules: [expect.objectContaining({ expansion: expect.objectContaining({ multiplier: 5 }) })],
+  }));
+});
+
 it('管理员扩容先选用户，校验保底，允许自定义倍数和独立开启快速创作扣量', async () => {
   const target = { ...profile, protocol: 'doubao-tts', dailyCharacterQuota: 2000 };
   services.getSpeechSettings.mockResolvedValue(ok({ environment: 'preview', revision: 4, profiles: [target], canManage: true,
@@ -242,10 +281,6 @@ it('管理员扩容先选用户，校验保底，允许自定义倍数和独立�
   services.saveSpeechSettings.mockResolvedValue(ok({}));
   await render();
   await clickStudioButton('环境配置');
-  const input = async (el: HTMLInputElement | HTMLSelectElement, text: string) => act(async () => {
-    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')!.set!.call(el, text);
-    el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
-  });
   const switches = host.querySelectorAll<HTMLButtonElement>('[role=switch]');
   expect(switches[0].getAttribute('aria-checked')).toBe('false');
   expect(switches[1].getAttribute('aria-checked')).toBe('false');

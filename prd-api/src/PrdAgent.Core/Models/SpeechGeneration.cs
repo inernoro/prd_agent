@@ -61,7 +61,7 @@ public sealed class SpeechProfile
     public bool SupportsEmotion { get; set; }
     public List<string> Emotions { get; set; } = new();
     /// <summary>平台额度按 Unicode 字符计，不等价于供应商计费量。</summary>
-    public int DailyCharacterQuota { get; set; } = 20000;
+    public int DailyCharacterQuota { get; set; } = 10_000;
     public int MaxConcurrentRuns { get; set; } = 2;
 }
 

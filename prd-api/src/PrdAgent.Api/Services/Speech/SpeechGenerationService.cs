@@ -35,7 +35,7 @@ public sealed class SpeechGenerationService(
         var settings = await db.SpeechSettings.Find(x => x.Id == SettingsId).FirstOrDefaultAsync()
             ?? new SpeechSettings { Id = SettingsId, Environment = EnvironmentId };
         foreach (var profile in settings.Profiles)
-            profile.DailyCharacterQuota = Math.Max(SpeechQuotaPolicy.Minimum, profile.DailyCharacterQuota);
+            profile.DailyCharacterQuota = SpeechQuotaPolicy.ClampBase(profile.DailyCharacterQuota);
         return settings;
     }
 

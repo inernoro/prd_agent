@@ -61,7 +61,7 @@ internal static class SpeechVoiceCatalog
         {
             Name = name, ModelPoolId = poolId, Protocol = "doubao-tts", Enabled = true, IsDefault = true,
             DefaultVoiceId = id, MinSpeed = .5, MaxSpeed = 2, MaxTextChars = 256, MaxConcurrentRuns = 1,
-            DailyCharacterQuota = SpeechQuotaPolicy.Minimum, SupportsInstructions = true, SupportsEmotion = v3,
+            SupportsInstructions = true, SupportsEmotion = v3,
             Emotions = v3 ? DoubaoSpeech.Cues.Select(c => c.Id).ToList() : [],
             Voices = [new() { Id = id, Name = name, Languages = ["zh"] }],
         };

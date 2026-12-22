@@ -149,7 +149,7 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
         var starter = await service.GetDoubaoStarterAsync(pools, CancellationToken.None);
         Assert.NotNull(starter);
         Assert.True(starter.Enabled && starter.IsDefault);
-        Assert.Equal(20000, starter.DailyCharacterQuota);
+        Assert.Equal(10_000, starter.DailyCharacterQuota);
         Assert.Equal("湾湾小何", starter.Voices.Single(v => v.Id == starter.DefaultVoiceId).Name);
         Assert.Contains(starter.Voices, v => v.Name == "少年梓辛");
         Assert.Equal(32, starter.Voices.DistinctBy(v => v.Id).Count());

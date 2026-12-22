@@ -20,11 +20,57 @@ public sealed class SpeechCapabilityPolicyTests
     };
 
     [Fact]
+    public void NewSpeechProfilesUseTenThousandAndOnlySelectedUsersCanExpandToFiftyThousand()
+    {
+        foreach (var resource in new string?[] { null, DoubaoSpeech.Resource2, DoubaoSpeech.Resource3 })
+            Assert.Equal(10_000, SpeechVoiceCatalog.StarterForResource("pool", resource).DailyCharacterQuota);
+        var profile = Profile();
+        var now = new DateTime(2026, 12, 22, 10, 0, 0, DateTimeKind.Utc);
+        var rule = new SpeechQuotaRule { ProfileId = profile.Id, IncludeQuickCreation = true, Expansion = new() {
+            Scope = "users", UserIds = ["member"], Multiplier = 5, Duration = "today" } };
+        SpeechQuotaPolicy.Normalize(rule, profile, null, now);
+        var limit = SpeechQuotaPolicy.Resolve(profile, rule, "member", now);
+        Assert.Equal((10_000, 50_000, true), (limit.Base, limit.Daily, limit.IncludeQuickCreation));
+        Assert.Equal(10_000, SpeechQuotaPolicy.Resolve(profile, rule, "other", now).Daily);
+        Assert.Equal(10_000, SpeechQuotaPolicy.Resolve(profile, rule, "member", now.Date.AddDays(1)).Daily);
+        rule.Expansion.Multiplier = 6;
+        rule.Expansion.ExpiresAt = now.AddDays(-1);
+        Assert.Throws<SpeechException>(() => SpeechQuotaPolicy.Normalize(rule, profile, null, now));
+        SpeechQuotaPolicy.Normalize(rule, profile, rule, now);
+        Assert.Equal(10_000, SpeechQuotaPolicy.Resolve(profile, rule, "member", now).Daily);
+        rule.Expansion.Renew = true;
+        Assert.Throws<SpeechException>(() => SpeechQuotaPolicy.Normalize(rule, profile, rule, now));
+        rule.Expansion.ExpiresAt = null;
+        rule.Expansion.Multiplier = int.MaxValue;
+        Assert.Equal(50_000, SpeechQuotaPolicy.Resolve(profile, rule, "member", now).Daily);
+    }
+
+    [Fact]
+    public void RejectNewOversizedQuotasAndCapPersistedRulesBeforeReserving()
+    {
+        var profile = Profile();
+        var now = DateTime.UtcNow;
+        var rule = new SpeechQuotaRule { ProfileId = profile.Id, Expansion = new() {
+            Scope = "all", Multiplier = 2, Duration = "permanent" } };
+        profile.DailyCharacterQuota = 25_000;
+        SpeechQuotaPolicy.Normalize(rule, profile, null, now);
+        Assert.Equal(50_000, SpeechQuotaPolicy.Resolve(profile, rule, "owner", now).Daily);
+        profile.DailyCharacterQuota++;
+        Assert.Throws<SpeechException>(() => SpeechQuotaPolicy.Normalize(rule, profile, null, now));
+        Assert.Equal(50_000, SpeechQuotaPolicy.Resolve(profile, rule, "owner", now).Daily);
+        profile.DailyCharacterQuota = 50_000;
+        SpeechCapabilityPolicy.ValidateProfile(profile);
+        profile.DailyCharacterQuota++;
+        Assert.Throws<SpeechException>(() => SpeechCapabilityPolicy.ValidateProfile(profile));
+        Assert.Equal(50_000, SpeechQuotaPolicy.Resolve(profile, null, "owner", now).Base);
+    }
+
+    [Fact]
     public void TemporaryExpansionExpiresAndDoesNotRenewDuringUnrelatedSaves()
     {
         var profile = Profile();
         var now = new DateTime(2026, 2, 3, 21, 0, 0, DateTimeKind.Utc);
-        Assert.Equal(20000, SpeechQuotaPolicy.Resolve(profile, null, "owner", now).Daily);
+        Assert.Equal(10_000, SpeechQuotaPolicy.Resolve(profile, null, "owner", now).Daily);
         profile.DailyCharacterQuota = 40;
         Assert.Equal(2000, SpeechQuotaPolicy.Resolve(profile, null, "owner", now).Daily);
         profile.DailyCharacterQuota = 2000;
