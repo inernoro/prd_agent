@@ -313,6 +313,27 @@ describe('预览浮窗的登录接入引导', () => {
     } finally { await page.close(); }
   }, 15000);
 
+  it('首次收到主入口配置时，已接入的网关在下一帧前也不显示旧引导', async () => {
+    const page = await browser.newPage();
+    try {
+      await show(page, { enabled: true });
+      // Read both states in one browser task so a later animation frame cannot mask a flash.
+      const hidden = await page.evaluate(`(() => {
+        const main = document.querySelector('main');
+        main.className = 'lg-console-shell';
+        main.dataset.cdsPortalLogin = 'map.gateway.cds';
+        const status = { enabled: false, setup: { mode: 'portal', url: 'https://primary.example.test' } };
+        const section = document.querySelector('.cds-setup');
+        guide.acceptStatus(status);
+        const integrated = section.hidden;
+        delete main.dataset.cdsPortalLogin;
+        guide.acceptStatus(status);
+        return [integrated, section.hidden];
+      })()`);
+      expect(hidden).toEqual([true, false]);
+    } finally { await page.close(); }
+  });
+
   it('旧版网关仍可从 V13 面板找回主入口提示', async () => {
     const page = await browser.newPage();
     const errors: string[] = [];
