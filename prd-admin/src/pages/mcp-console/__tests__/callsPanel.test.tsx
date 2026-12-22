@@ -245,3 +245,27 @@ it('频率窗口到期更新提示，保留展开记录且不重载列表', asyn
     vi.useRealTimers();
   }
 });
+
+it('在接入配置停留到临时额度失效后，切回客户端读回基础额度', async () => {
+  const temporary = { ...limited, todayWrites: 1, limits: [{
+    kind: 'write' as const, base: 200, current: 500, next: 1000, expiresAt: new Date(Date.now() + 30000).toISOString(),
+  }] };
+  const snapshot = (row: McpClientDto) => ({ success: true as const, error: null, data: {
+    endpointUrl: 'https://map.example.test/api/mcp', clients: [row], capabilities: [], recentCalls: [], hasHistory: true,
+    today: { sinceUtc: '2026-12-01T00:00:00Z', calls: 1, images: 0, writes: 1, denied: 0, failed: 0 },
+  } });
+  vi.mocked(getMcpConsoleOverview).mockResolvedValue(snapshot(temporary));
+  document.body.innerHTML = '<div id="root"></div>';
+  root = createRoot(document.getElementById('root')!);
+  await act(async () => root.render(<MemoryRouter><McpConsolePage /></MemoryRouter>));
+  expect(document.body.textContent).toContain('恢复至 200 次');
+  const tab = async (title: string) => {
+    const target = Array.from(document.querySelectorAll('button,[role=tab]')).find(el => el.textContent?.startsWith(title));
+    await act(async () => { (target as HTMLElement).click(); });
+  };
+  await tab('接入配置');
+  vi.mocked(getMcpConsoleOverview).mockResolvedValue(snapshot(client));
+  await tab('客户端');
+  expect(document.body.textContent).not.toContain('恢复至 200 次');
+  expect(document.querySelector('.mcp-client-usage')?.textContent).toContain('/ 200 次');
+});

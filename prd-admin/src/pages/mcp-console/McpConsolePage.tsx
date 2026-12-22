@@ -114,7 +114,8 @@ export default function McpConsolePage() {
     setRefreshing(true);
     try { await load(); setRefreshToken(n => n + 1); } finally { setRefreshing(false); }
   }, [load]);
-  useEffect(() => { void load(); }, [load]);
+  // 离开额度视图时会撤销到期计时器。重新进入时始终向服务端确认，覆盖浏览器前进和后退。
+  useEffect(() => { void load(); }, [load, tab]);
   const clients = useMemo(() => [...(overview?.clients ?? []), ...(overview?.revokedClients ?? [])], [overview]);
   const capabilities = useMemo(() => overview?.capabilities ?? [], [overview]);
   useEffect(() => {
@@ -141,7 +142,7 @@ export default function McpConsolePage() {
   if (showHistory) {
     visibleClients.sort((a, b) => (Date.parse(b.historyAt ?? '') || 0) - (Date.parse(a.historyAt ?? '') || 0));
   }
-  const viewCalls = (status = '', keyId = '', todayOnly = false) => { void load(); setCallsToday(todayOnly); setCallsKeyId(keyId); setCallsStatus(status); setCallsView(n => n + 1); setTab('calls'); };
+  const viewCalls = (status = '', keyId = '', todayOnly = false) => { if (tab === 'calls') void load(); setCallsToday(todayOnly); setCallsKeyId(keyId); setCallsStatus(status); setCallsView(n => n + 1); setTab('calls'); };
 
   if (loading) return <div className="flex h-full items-center justify-center"><PrdLoader size={44} /></div>;
   if (!overview) return <div className="mcp-load-error"><ShieldCheck size={26} aria-hidden /><h1>接入数据暂时不可用</h1><p>{loadError} 已有授权和调用记录不会因此丢失。</p><button className="mcp-button mcp-primary" disabled={refreshing} onClick={() => void refresh()}>{refreshing ? '正在重试…' : '重新加载'}</button></div>;
