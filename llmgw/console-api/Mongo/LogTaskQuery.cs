@@ -1,6 +1,7 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
 using PrdAgent.LlmGw.Models;
+using PrdAgent.LlmGw.Costs;
 
 namespace PrdAgent.LlmGw.Mongo;
 
@@ -37,12 +38,11 @@ public static class LogTaskQuery
               { "$ne": [{"$trim":{"input":{"$cond":[{"$eq":[{"$type":"$RunId"},"string"]},"$RunId",""]}}}, ""] }
             ] }
             """);
-        // Mirror recordedCostAmount on each request. EstimatedCostUsd is a separate
-        // budget metric, not the amount displayed on a request or a task.
+        // 保留上游回执的原币。估算只认统一投影，不能重新使用已排除的旧金额。
         var normalize = BsonDocument.Parse("""
             {"$addFields":{
               "Actual":{"$convert":{"input":"$ProviderReportedCost","to":"decimal","onError":null,"onNull":null}},
-              "Estimate":{"$convert":{"input":"$EstimatedCost","to":"decimal","onError":null,"onNull":null}},
+              "Estimate":{"$ifNull":["$DisplaySpend.usd","$DisplaySpend.cny",null]},
               "InputTokens":{"$convert":{"input":"$InputTokens","to":"long","onError":null,"onNull":null}},
               "OutputTokens":{"$convert":{"input":"$OutputTokens","to":"long","onError":null,"onNull":null}}
             }}
@@ -52,18 +52,12 @@ public static class LogTaskQuery
               "Amount":{"$ifNull":["$Actual","$Estimate"]},
               "Currency":{"$toUpper":{"$trim":{"input":{"$convert":{
                 "input":{"$cond":[{"$ne":["$Actual",null]},
-                  {"$cond":[{"$eq":[{"$ifNull":["$ProviderCostCurrency",""]},""]},"USD","$ProviderCostCurrency"]},
-                  "$EstimatedCostCurrency"]},
+                  "$ProviderCostCurrency",
+                  {"$cond":[{"$ne":["$DisplaySpend.usd",null]},"USD",
+                    {"$cond":[{"$ne":[{"$ifNull":["$DisplaySpend.cny",null]},null]},"CNY",""]}]}]},
                 "to":"string","onError":"","onNull":""
               }}}}},
-              "NoUsage":{"$or":[
-                {"$eq":["$CostStatus","no_usage"]},
-                {"$and":[
-                  {"$not":[{"$in":["$CostStatus",["priced","unpriced","stale_currency"]]}]},
-                  {"$lte":["$InputTokens",0]},{"$lte":["$OutputTokens",0]},
-                  {"$lte":[{"$ifNull":["$ImageSuccessCount",0]},0]}
-                ]}
-              ]}
+              "NoUsage":{"$eq":["$DisplaySpend.source","no_usage"]}
             }}
             """);
         // First reduce each currency within its authorized task, then regroup before
@@ -116,7 +110,7 @@ public static class LogTaskQuery
             } }
         };
         var result = await logs.Aggregate(new AggregateOptions { AllowDiskUse = true })
-            .Match(filter)
+            .Match(filter).WithAmounts()
             .AppendStage<BsonDocument>(normalize)
             .AppendStage<BsonDocument>(recorded)
             .AppendStage<BsonDocument>(new BsonDocument("$group", byCurrency))
@@ -128,7 +122,7 @@ public static class LogTaskQuery
             Total = result["total"].AsBsonArray.FirstOrDefault()?["n"].ToInt64() ?? 0 };
         if (rows.Count == 0) return data;
         var ids = Builders<BsonDocument>.Filter.In("_id", rows.Select(row => row["Anchor"]));
-        var visible = await logs.Find(filter & ids).ToListAsync(ct);
+        var visible = await logs.Aggregate().Match(filter & ids).WithAmounts().ToListAsync(ct);
         if (fillCallerNames is not null) await fillCallerNames(visible);
         var docs = visible.ToDictionary(d => d["_id"]);
         foreach (var row in rows)

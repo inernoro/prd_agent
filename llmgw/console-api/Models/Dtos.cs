@@ -1,4 +1,5 @@
 using PrdAgent.GatewayTransport;
+using PrdAgent.LlmGw.Costs;
 namespace PrdAgent.LlmGw.Models;
 
 // 统一响应信封：{ success, data, error }。JSON 输出走 camelCase（见 Program.cs 配置）。
@@ -192,6 +193,7 @@ public sealed class LlmLogListItem
     public int? ImageSuccessCount { get; set; }
     public decimal? EstimatedCost { get; set; }
     public string? EstimatedCostCurrency { get; set; }
+    public RequestSpend? Spend { get; set; }
     public decimal? EstimatedCostUsd { get; set; }
     public string? CostKind { get; set; }
     public string? PriceSnapshotHash { get; set; }
@@ -303,6 +305,7 @@ public sealed class LlmLogDetail
     public string? CostUnpricedReason { get; set; }
     /// <summary>金额证据性质：供应商实算、官方基准估算、供应商策略估算、未计价或无用量。</summary>
     public string? CostKind { get; set; }
+    public RequestSpend? Spend { get; set; }
     public decimal? EstimatedCostUsd { get; set; }
     public string? PriceSnapshotHash { get; set; }
     public string? ProviderRequestId { get; set; }
@@ -569,6 +572,7 @@ public sealed class LogsBucketItem
 // ── 租户首页聚合 ──
 public sealed class TenantOverviewData
 {
+    public long NoUsageRequests { get; set; }
     public string From { get; set; } = string.Empty;
     public string To { get; set; } = string.Empty;
     public string GeneratedAt { get; set; } = string.Empty;

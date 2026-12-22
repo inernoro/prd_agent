@@ -12,7 +12,7 @@ import type { LlmLogDetail } from '@/lib/types';
 import { Chip, SectionLoader } from './ui';
 import { AppEntityIcon, ModelEntityIcon, ProviderEntityIcon } from './LogEntityIcon';
 import './GenerationDetailsDrawer.css';
-import { MODEL_FALLBACK_LABEL, MODEL_FALLBACK_SCOPE, formatModelFallback, DASH, appDisplayName, gatewayRejection, computeTokPerSec, costKindBadgeLabel, costKindLabel, fmtCost, fmtMs, deriveLifecycle, getProtocolMeta } from '@/lib/logsHelpers';
+import { MODEL_FALLBACK_LABEL, MODEL_FALLBACK_SCOPE, formatModelFallback, DASH, appDisplayName, gatewayRejection, computeTokPerSec, costKindBadgeLabel, costKindLabel, spendEvidence, fmtCost, fmtMs, deriveLifecycle, getProtocolMeta } from '@/lib/logsHelpers';
 
 function MetricCard({ title, value, note, icon }: { title: string; value: string; note?: ReactNode; icon: ReactNode }) {
   return (
@@ -362,6 +362,7 @@ export function GenerationDetailsDrawer({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [viewTab, setViewTab] = useState<'overview' | 'content' | 'routing' | 'audit'>('overview');
+  const spend = spendEvidence(detail?.spend);
   const rejection = detail && gatewayRejection(detail);
   const hasFailureEvidence = Boolean(detail && (detail.error || detail.status === 'failed'));
   const [reload, setReload] = useState(0);
@@ -580,10 +581,13 @@ export function GenerationDetailsDrawer({
                     {generationSpeed(detail) !== DASH ? <MetricCard title="生成速度" value={generationSpeed(detail)} note={detail.imageSuccessCount ? '图片为平均每张生成耗时' : undefined} icon={<Gauge size={15} aria-hidden="true" />} /> : null}
                     <MetricCard
                       title="金额"
-                      value={detail.providerReportedCost == null
+                      value={spend && detail.spend?.source !== 'currency' ? spend.amount ?? '未计入' : (detail.providerReportedCost == null
                         ? (detail.estimatedCost == null ? '未知' : fmtCost(detail.estimatedCost, detail.estimatedCostCurrency))
-                        : fmtCost(detail.providerReportedCost, detail.providerCostCurrency)}
-                      note={detail.providerReportedCost != null
+                        : fmtCost(detail.providerReportedCost, detail.providerCostCurrency))}
+                      note={detail.spend && spend
+                        ? <span title={spend.title}>{spend.amount == null ? detail.spend.reason : spend.label}
+                            {detail.reconciliationStatus ? ' · ' + detail.reconciliationStatus : null}</span>
+                        : detail.providerReportedCost != null
                         ? <>
                             <Chip
                               label={costKindBadgeLabel(detail.costKind, detail.platformName || detail.provider)}
@@ -720,7 +724,12 @@ export function GenerationDetailsDrawer({
                 <div className="lg-generation-tab-panel" role="tabpanel">
                   <section>
                     <div style={{ fontSize: 'var(--fs-secondary)', fontWeight: 600, marginBottom: 4, color: 'var(--text-primary)' }}>金额证据与对账</div>
-                    <Row k="金额性质" v={costKindLabel(detail.costKind, detail.platformName || detail.provider)} />
+                    {detail.spend ? <>
+                      <Row k="计入消费" v={spend?.amount ?? '未计入'} />
+                      <Row k="计算依据" v={spend?.title} />
+                    </> : null}
+                    <Row k="原始金额性质" v={costKindLabel(detail.costKind, detail.platformName || detail.provider)} />
+                    <Row k="请求时估算" v={fmtCost(detail.estimatedCost, detail.estimatedCostCurrency)} />
                     {detail.billingMode === 'per_call' && <Row k="计费模式" v="按次计费" />}
                     {detail.billingMode === 'per_million_tokens' && <Row k="计费模式" v="按百万 Token 计费" />}
                     <Row k="输入 Token" v={detail.inputTokens == null ? null : String(detail.inputTokens)} />
