@@ -840,7 +840,9 @@ export function LogsView() {
             total: res.data.total,
           });
           nextRows = merged.rows;
-          if (merged.resetToFirstPage || loadedPage.current < 1) loadedPage.current = 1;
+          loadedPage.current = merged.resetToFirstPage
+            ? 1
+            : Math.max(1, Math.floor(nextRows.length / PAGE_SIZE));
         } else if (p === 1) {
           nextRows = incoming;
           loadedPage.current = 1;

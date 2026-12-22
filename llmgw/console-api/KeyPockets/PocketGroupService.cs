@@ -382,6 +382,10 @@ public sealed class PocketGroupService
         if (!pocketsBySlot.TryGetValue(slot, out var pocketDoc))
             throw new KeyLoopException("SLOT_NOT_FOUND", $"该口袋组尚未配置 {slot} 号口袋。", 404);
 
+        var initialState = (pocketDoc.AsNullableString("State") ?? "ready").Trim().ToLowerInvariant();
+        if (initialState == "disabled")
+            throw new KeyLoopException("SLOT_DISABLED", $"{slot} 号口袋当前处于停用状态，请先启用口袋后再执行恢复探测。", 409);
+
         var encrypted = pocketDoc.GetStringOrEmpty("ApiKeyEncrypted");
         var decResult = GwApiKeyCrypto.Decrypt(encrypted, _config);
         if (!decResult.Success || string.IsNullOrWhiteSpace(decResult.PlainText))
@@ -415,7 +419,8 @@ public sealed class PocketGroupService
                 "Pockets",
                 Builders<BsonDocument>.Filter.And(
                     Builders<BsonDocument>.Filter.Eq("Slot", slot),
-                    Builders<BsonDocument>.Filter.Eq("ApiKeyEncrypted", encrypted))));
+                    Builders<BsonDocument>.Filter.Eq("ApiKeyEncrypted", encrypted),
+                    Builders<BsonDocument>.Filter.Ne("State", "disabled"))));
 
         if (recovered)
         {
@@ -632,7 +637,11 @@ public sealed class PocketGroupService
                     if (workerNextProbe.HasValue && workerNextProbe.Value > now)
                         continue;
 
-                    var encrypted = pocketDoc.GetStringOrEmpty("ApiKeyEncrypted");
+                    var initialState = (pocketDoc.AsNullableString("State") ?? "ready").Trim().ToLowerInvariant();
+        if (initialState == "disabled")
+            throw new KeyLoopException("SLOT_DISABLED", $"{slot} 号口袋当前处于停用状态，请先启用口袋后再执行恢复探测。", 409);
+
+        var encrypted = pocketDoc.GetStringOrEmpty("ApiKeyEncrypted");
                     var slotFilter = fb.And(
                         fb.Eq("TenantId", tenantId),
                         fb.Eq("_id", groupId),
@@ -640,6 +649,7 @@ public sealed class PocketGroupService
                             "Pockets",
                             fb.And(
                                 fb.Eq("Slot", slot),
+                                fb.Eq("State", "exhausted"),
                                 fb.Eq("ApiKeyEncrypted", encrypted))));
 
                     var decResult = GwApiKeyCrypto.Decrypt(encrypted, _config);
@@ -1137,7 +1147,11 @@ public sealed class PocketGroupService
             await PocketGroups.UpdateOneAsync(
                 Builders<BsonDocument>.Filter.And(
                     Builders<BsonDocument>.Filter.Eq("_id", groupId),
-                    Builders<BsonDocument>.Filter.ElemMatch("Pockets", Builders<BsonDocument>.Filter.Eq("Slot", slot))),
+                    Builders<BsonDocument>.Filter.ElemMatch(
+                        "Pockets",
+                        Builders<BsonDocument>.Filter.And(
+                            Builders<BsonDocument>.Filter.Eq("Slot", slot),
+                            Builders<BsonDocument>.Filter.Eq("State", "exhausted")))),
                 Builders<BsonDocument>.Update
                     .Set("Pockets.$.NextRefillAt", retryAt)
                     .Set("Pockets.$.LastErrorCode", errorCode)
