@@ -2946,6 +2946,18 @@ it('多行紧凑草稿触发安全间距校正后，拖拽第二排画框使用�
 
     // 松手后保存的坐标与拖拽终点一致，且向上微调到安全距离内也保持在手放位置不弹回
     await expect.poll(() => savedBoard.frames.find(f => f.id === 'f-row2')?.y ?? 0).toBe(midDragTop);
+
+    // 底栏缩放菜单向上展开后不被裁剪，鼠标可直接点击内部的「适应屏幕」按钮
+    await page.getByTestId('board-zoom-menu-trigger').click();
+    const fitBtn = page.getByTestId('board-fit-all-btn');
+    await fitBtn.waitFor({ state: 'visible' });
+    const popoverUncropped = await fitBtn.evaluate(btn => {
+      const r = btn.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return r.height >= 24 && Boolean(hit && (hit === btn || btn.contains(hit)));
+    });
+    expect(popoverUncropped).toBe(true);
+    await fitBtn.click();
   }, { viewport: { width: 1440, height: 900 } });
 }, 30_000);
 
@@ -3000,6 +3012,11 @@ it('查看历史版本不清空最新未读动态，结束待评审不清空已�
     await dialog.getByPlaceholder('粘贴该正式稿件包对应的 40 位 Git Commit SHA').fill('a'.repeat(40));
     await expect.poll(() => dialog.getByTestId('submit-upload-design-btn').isDisabled()).toBe(true);
     expect(await dialog.textContent()).toContain('请换选单个含 design.json 的 .zip 稿件包');
+
+    // 切回「新稿件」后，即使先前填过 Git SHA，选择 HTML 文件仍立即恢复一步发布可用状态
+    await dialog.getByLabel('续版目标（默认新建）').selectOption('');
+    await expect.poll(() => dialog.getByTestId('submit-upload-design-btn').isDisabled()).toBe(false);
+    expect(await dialog.getByTestId('submit-upload-design-btn').textContent()).toContain('一步发布');
   }, { viewport: { width: 1280, height: 800 } });
 }, 30_000);
 

@@ -2776,7 +2776,9 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
 
   const primaryFile = files[0];
   const isSingleZip = files.length === 1 && Boolean(primaryFile?.name.toLowerCase().endsWith('.zip'));
-  const useFormalZipPublish = Boolean(formalPackageMode || Boolean(commit.trim()) || Boolean(entry));
+  const useFormalZipPublish = Boolean(
+    entry || formalPackageMode || (isSingleZip && Boolean(commit.trim())),
+  );
 
   const handlePickedFiles = async (incoming: FileList | File[]) => {
     const picked = Array.from(incoming);
@@ -2981,7 +2983,9 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
             <small className="dw-muted">
               {useFormalZipPublish
                 ? files.length > 0 && !isSingleZip
-                  ? '当前处于续版或正式版本模式，请换选单个含 design.json 的 .zip 稿件包（或将续版目标改回「新稿件」一步发 HTML）'
+                  ? entry
+                    ? '当前已选续版目标，请换选单个含 design.json 的 .zip 稿件包（或将续版目标改回「新稿件」一步发 HTML）'
+                    : '当前已勾选正式验收稿件包，请换选单个含 design.json 的 .zip 包（或取消勾选正式包以一步发 HTML）'
                   : '已启用正式版本包 (.zip) 校验发布，请核对下方 Git 提交哈希后发布'
                 : files.length > 0
                   ? '可直接一步发布并进入全屏画布预览（免填 Git 哈希与目录配置）'
