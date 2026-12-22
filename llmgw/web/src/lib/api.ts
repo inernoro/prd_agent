@@ -1256,3 +1256,36 @@ export function getOverviewConsole(
 ): Promise<ApiResponse<import('./overviewConsoleTypes').OverviewConsoleResponse>> {
   return apiRequest('/overview/console', { query: { range } });
 }
+
+// ───────────────────── 方案 A：多额度口袋组与 Bark 告警中心 ─────────────────────
+export async function getPocketGroups(platformId?: string): Promise<ApiResponse<{ items: import('./types').PocketGroupItem[] }>> {
+  return apiRequest('/pocket-groups', { query: { platformId } });
+}
+
+export async function createPocketGroup(body: import('./types').UpsertPocketGroupRequest): Promise<ApiResponse<import('./types').PocketGroupItem>> {
+  return apiRequest('/pocket-groups', { method: 'POST', body });
+}
+
+export async function updatePocketGroup(id: string, body: import('./types').UpsertPocketGroupRequest): Promise<ApiResponse<import('./types').PocketGroupItem>> {
+  return apiRequest(`/pocket-groups/${encodeURIComponent(id)}`, { method: 'PUT', body });
+}
+
+export async function recoverPocketSlot(id: string, slot: number): Promise<ApiResponse<import('./types').RecoverPocketSlotResult>> {
+  return apiRequest(`/pocket-groups/${encodeURIComponent(id)}/pockets/${slot}/recover`, { method: 'POST' });
+}
+
+export async function deletePocketGroup(id: string): Promise<ApiResponse<{ deleted: boolean; id: string }>> {
+  return apiRequest(`/pocket-groups/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function getBarkAlertSettings(): Promise<ApiResponse<import('./types').BarkAlertSettings>> {
+  return apiRequest('/bark-alerts');
+}
+
+export async function saveBarkAlertSettings(body: import('./types').SaveBarkAlertSettingsRequest): Promise<ApiResponse<import('./types').BarkAlertSettings>> {
+  return apiRequest('/bark-alerts', { method: 'PUT', body });
+}
+
+export async function testBarkAlert(body: { kind: 'pocket_switch' | 'all_unavailable' | 'refill_recovered'; deviceId?: string }): Promise<ApiResponse<import('./types').TestBarkAlertResult>> {
+  return apiRequest('/bark-alerts/test', { method: 'POST', body });
+}

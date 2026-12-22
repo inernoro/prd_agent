@@ -27,19 +27,42 @@ public static class CallTracePlanner
     /// <summary>与 GatewayRouteSelection.SkipTargetDisabled 逐字相同。</summary>
     public const string SkipTargetDisabled = "上游那个模型被停用了";
 
+    public const string StrategyPriority = "priority";
+    public const string StrategyWeighted = "weighted";
+    public const string StrategyRoundRobin = "round_robin";
+    public const string StrategyLeastLatency = "least_latency";
+
+    public static bool IsSupportedStrategy(string? routingStrategy)
+        => NormalizeStrategy(routingStrategy) is not null;
+
+    public static string? NormalizeStrategy(string? routingStrategy)
+    {
+        var raw = routingStrategy?.Trim().ToLowerInvariant();
+        return raw switch
+        {
+            StrategyPriority => StrategyPriority,
+            StrategyWeighted => StrategyWeighted,
+            StrategyRoundRobin or "round-robin" or "roundrobin" => StrategyRoundRobin,
+            StrategyLeastLatency or "least-latency" or "leastlatency" or "latency" => StrategyLeastLatency,
+            _ => null,
+        };
+    }
+
     /// <param name="Id">线路标识，排序最后一级 tie-break。</param>
     /// <param name="Priority">顺位，小的先。</param>
-    /// <param name="Weight">权重，小于 1 的按 1 算。</param>
+    /// <param name="Weight">权重；存在正数权重时 0 表示池内宕机兜底位。</param>
     /// <param name="HealthStatus">0 健康 / 1 降级 / 2 熔断。</param>
     /// <param name="Enabled">线路自己有没有被停用。</param>
     /// <param name="TargetUsable">它指向的上游模型与所属上游都还启用着吗。</param>
+    /// <param name="AvgLatencyMs">可选的近期平均响应耗时（毫秒），供最低延迟优先策略排序。</param>
     public readonly record struct RouteCandidate(
         string Id,
         int Priority,
         int Weight,
         int HealthStatus,
         bool Enabled,
-        bool TargetUsable = true);
+        bool TargetUsable = true,
+        long? AvgLatencyMs = null);
 
     /// <summary>这条线路为什么不参与；null 表示参与。停用排在熔断前面。</summary>
     public static string? SkipReason(in RouteCandidate candidate)
@@ -73,6 +96,28 @@ public static class CallTracePlanner
         if (tierCount < 2) return ordered;
 
         var head = ordered.Take(tierCount).ToList();
+        var hasExplicitZeroStandby = head.Any(x => x.Weight > 0) && head.Any(x => x.Weight == 0);
+        if (hasExplicitZeroStandby)
+        {
+            var activeHead = head.Where(x => x.Weight != 0).ToList();
+            var zeroStandby = head.Where(x => x.Weight == 0).ToList();
+            if (activeHead.Count < 2)
+                return activeHead.Concat(zeroStandby).Concat(ordered.Skip(tierCount)).ToList();
+            var activeTotal = activeHead.Sum(x => Math.Max(1, x.Weight));
+            var activeCursor = (int)(seed % (uint)activeTotal);
+            var activeFirst = 0;
+            for (var i = 0; i < activeHead.Count; i++)
+            {
+                activeCursor -= Math.Max(1, activeHead[i].Weight);
+                if (activeCursor < 0) { activeFirst = i; break; }
+            }
+            return activeHead.Skip(activeFirst)
+                .Concat(activeHead.Take(activeFirst))
+                .Concat(zeroStandby)
+                .Concat(ordered.Skip(tierCount))
+                .ToList();
+        }
+
         var totalWeight = head.Sum(x => Math.Max(1, x.Weight));
         var cursor = (int)(seed % (uint)totalWeight);
         var firstIndex = 0;
@@ -91,6 +136,42 @@ public static class CallTracePlanner
             .ToList();
     }
 
+    public static List<RouteCandidate> QueueByStrategy(IReadOnlyList<RouteCandidate> all, string? routingStrategy, uint seed)
+    {
+        var strategy = NormalizeStrategy(routingStrategy) ?? StrategyPriority;
+        if (strategy == StrategyWeighted)
+            return Queue(all, weighted: true, seed);
+
+        if (strategy == StrategyLeastLatency)
+        {
+            return Eligible(all)
+                .OrderBy(x => HealthTier(x))
+                .ThenBy(x => x.AvgLatencyMs is > 0 ? x.AvgLatencyMs.Value : long.MaxValue)
+                .ThenBy(x => x.Priority)
+                .ThenBy(x => x.Id, StringComparer.Ordinal)
+                .ToList();
+        }
+
+        var ordered = Eligible(all)
+            .OrderBy(x => HealthTier(x))
+            .ThenBy(x => x.Priority)
+            .ThenBy(x => x.Id, StringComparer.Ordinal)
+            .ToList();
+        if (strategy != StrategyRoundRobin || ordered.Count < 2)
+            return ordered;
+
+        var bestTier = HealthTier(ordered[0]);
+        var tierCount = ordered.Count(x => HealthTier(x) == bestTier);
+        if (tierCount < 2) return ordered;
+
+        var head = ordered.Take(tierCount).ToList();
+        var startIndex = (int)(seed % (uint)head.Count);
+        return head.Skip(startIndex)
+            .Concat(head.Take(startIndex))
+            .Concat(ordered.Skip(tierCount))
+            .ToList();
+    }
+
     /// <summary>健康档：0 = 健康，1 = 降级。Unavailable 已被 Eligible 挡在外面。</summary>
     private static int HealthTier(RouteCandidate candidate) => candidate.HealthStatus == 0 ? 0 : 1;
 
@@ -104,6 +185,8 @@ public static class CallTracePlanner
         if (eligible.Count == 0) return [];
         var bestTier = eligible.Min(HealthTier);
         var share = eligible.Where(x => HealthTier(x) == bestTier).ToList();
+        if (share.Any(x => x.Weight > 0) && share.Any(x => x.Weight == 0))
+            share = share.Where(x => x.Weight != 0).ToList();
         var total = share.Sum(x => Math.Max(1, x.Weight));
         if (total <= 0) return [];
         return share

@@ -1,0 +1,388 @@
+using System.Net;
+using System.Text;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using PrdAgent.Core.LlmGateway;
+using PrdAgent.Core.Models;
+using PrdAgent.Infrastructure.LlmGateway;
+using PrdAgent.LlmGw.Alerts;
+using PrdAgent.LlmGw.KeyPockets;
+using PrdAgent.LlmGw.LogicalModels;
+using Xunit;
+
+namespace PrdAgent.Tests;
+
+public sealed class GatewayPocketAndFlatPoolTests
+{
+    [Fact]
+    public void 三口袋选路_平时固定走1号主力保缓存_欠费顺延2与3号_到充值时间自动归位1号()
+    {
+        var now = new DateTime(2026, 12, 23, 3, 0, 0, DateTimeKind.Utc); // 11:00 UTC+8
+        var group = new GatewayKeyPocketGroup
+        {
+            Id = "pg-main",
+            Enabled = true,
+            Pockets =
+            [
+                new GatewayKeyPocketSlot { Slot = 3, ApiKeyEncrypted = "enc-3", State = "ready" },
+                new GatewayKeyPocketSlot { Slot = 1, ApiKeyEncrypted = "enc-1", State = "ready" },
+                new GatewayKeyPocketSlot { Slot = 2, ApiKeyEncrypted = "enc-2", State = "ready" },
+            ],
+        };
+
+        // 1. 平时永远排成 1 -> 2 -> 3，绝不乱轮询
+        var normal = GatewayKeyPocketPolicy.SelectOrderedEligiblePockets(group, now);
+        Assert.Equal([1, 2, 3], normal.Select(x => x.Pocket.Slot).ToArray());
+        Assert.All(normal, x => Assert.False(x.IsRefillTrial));
+
+        // 2. 1号耗尽且未到 18:00 (10:00 UTC) 充值点 -> 2号顶上排第一，3号后备
+        var slot1 = group.Pockets.First(p => p.Slot == 1);
+        slot1.State = "exhausted";
+        slot1.NextRefillAt = new DateTime(2026, 12, 23, 10, 0, 0, DateTimeKind.Utc); // 18:00 UTC+8
+
+        var duringExhaustion = GatewayKeyPocketPolicy.SelectOrderedEligiblePockets(group, now);
+        Assert.Equal([2, 3], duringExhaustion.Select(x => x.Pocket.Slot).ToArray());
+
+        // 3. 到达 18:00 (10:00 UTC) 财务充值时间 -> 1号自动重回首位并标记 IsRefillTrial=true
+        var afterRefill = GatewayKeyPocketPolicy.SelectOrderedEligiblePockets(
+            group,
+            new DateTime(2026, 12, 23, 10, 0, 1, DateTimeKind.Utc));
+        Assert.Equal([1, 2, 3], afterRefill.Select(x => x.Pocket.Slot).ToArray());
+        Assert.True(afterRefill[0].IsRefillTrial);
+        Assert.False(afterRefill[1].IsRefillTrial);
+    }
+
+    [Theory]
+    [InlineData("daily:10:00,18:00", 480, "2026-12-23T01:30:00Z", "2026-12-23T02:00:00Z")] // 09:30 -> 10:00 UTC+8
+    [InlineData("daily:10:00,18:00", 480, "2026-12-23T03:00:00Z", "2026-12-23T10:00:00Z")] // 11:00 -> 18:00 UTC+8
+    [InlineData("daily:10:00,18:00", 480, "2026-12-23T11:00:00Z", "2026-12-24T02:00:00Z")] // 19:00 -> 次日 10:00 UTC+8
+    [InlineData("interval:6h", 480, "2026-12-23T03:00:00Z", "2026-12-23T09:00:00Z")]
+    [InlineData("monthly:1:00:00", 480, "2026-12-23T03:00:00Z", "2026-12-31T16:00:00Z")] // 2027-01-01 00:00 UTC+8
+    [InlineData("manual", 480, "2026-12-23T03:00:00Z", null)]
+    public void 财务自动充值时间判据_数据面与控制台镜像逐例一致(
+        string schedule,
+        int tzOffsetMinutes,
+        string fromIso,
+        string? expectedIso)
+    {
+        var fromUtc = DateTime.Parse(fromIso, null, System.Globalization.DateTimeStyles.AdjustToUniversal);
+        var coreNext = GatewayKeyPocketPolicy.ComputeNextRefillUtc(schedule, tzOffsetMinutes, fromUtc);
+        var mirrorNext = PocketSchedulePolicy.ComputeNextRefillUtc(schedule, tzOffsetMinutes, fromUtc);
+
+        Assert.Equal(coreNext, mirrorNext);
+        Assert.Equal(GatewayKeyPocketPolicy.DescribeSchedule(schedule), PocketSchedulePolicy.DescribeSchedule(schedule));
+        if (expectedIso is null)
+        {
+            Assert.Null(coreNext);
+        }
+        else
+        {
+            var expectedUtc = DateTime.Parse(expectedIso, null, System.Globalization.DateTimeStyles.AdjustToUniversal);
+            Assert.Equal(expectedUtc, coreNext);
+        }
+    }
+
+    [Fact]
+    public async Task 当次请求欠费无感接力_1切2切3返回200且不污染熔断器_遇503宕机绝不浪费同上游2与3号口袋()
+    {
+        // Case A：非流式请求中 1号报 429 insufficient_quota -> 2号报 402 -> 3号正常返回 200 OK
+        var seenAuthHeaders = new List<string>();
+        var handlerA = new SequenceHttpHandler(req =>
+        {
+            var auth = req.Headers.Authorization?.Parameter ?? "";
+            seenAuthHeaders.Add(auth);
+            return auth switch
+            {
+                "sk-pocket-1" => JsonResponse(HttpStatusCode.TooManyRequests, "{\"error\":{\"type\":\"insufficient_quota\",\"message\":\"quota exhausted\"}}"),
+                "sk-pocket-2" => JsonResponse(HttpStatusCode.PaymentRequired, "Payment required"),
+                "sk-pocket-3" => JsonResponse(HttpStatusCode.OK, "{\"id\":\"chatcmpl-ok\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"3号兜底成功响应\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":6,\"total_tokens\":16}}"),
+                _ => JsonResponse(HttpStatusCode.Unauthorized, "unexpected key"),
+            };
+        });
+
+        var resolverA = new PocketStubModelResolver(() => BuildPocketResolution());
+        var gatewayA = new LlmGateway(
+            resolverA,
+            new SingleHandlerHttpClientFactory(handlerA),
+            NullLogger<LlmGateway>.Instance,
+            configuration: new ConfigurationBuilder().Build());
+
+        var respA = await gatewayA.SendAsync(new GatewayRequest
+        {
+            AppCallerCode = "prd-agent.chat::chat",
+            ModelType = "chat",
+            RequestBody = new System.Text.Json.Nodes.JsonObject
+            {
+                ["messages"] = new System.Text.Json.Nodes.JsonArray
+                {
+                    new System.Text.Json.Nodes.JsonObject { ["role"] = "user", ["content"] = "你好" },
+                },
+            },
+        });
+
+        Assert.True(respA.Success);
+        Assert.Equal(200, respA.StatusCode);
+        Assert.Equal("3号兜底成功响应", respA.Content);
+        Assert.Equal(["sk-pocket-1", "sk-pocket-2", "sk-pocket-3"], seenAuthHeaders);
+        Assert.Equal([1, 2], resolverA.ExhaustedSlots);
+        Assert.Equal(0, resolverA.FailureCount);
+        Assert.Equal(1, resolverA.SuccessCount);
+
+        // Case B：遇到上游 503 全网宕机，绝不在同上游的 2、3 号口袋浪费重试，也不把 1 号口袋误判成欠费
+        var seenOutageHeaders = new List<string>();
+        var handlerB = new SequenceHttpHandler(req =>
+        {
+            seenOutageHeaders.Add(req.Headers.Authorization?.Parameter ?? "");
+            return JsonResponse(HttpStatusCode.ServiceUnavailable, "{\"error\":{\"message\":\"upstream cluster down\"}}");
+        });
+        var resolverB = new PocketStubModelResolver(() => BuildPocketResolution());
+        var gatewayB = new LlmGateway(
+            resolverB,
+            new SingleHandlerHttpClientFactory(handlerB),
+            NullLogger<LlmGateway>.Instance,
+            configuration: new ConfigurationBuilder().Build());
+
+        var respB = await gatewayB.SendAsync(new GatewayRequest
+        {
+            AppCallerCode = "prd-agent.chat::chat",
+            ModelType = "chat",
+            RequestBody = new System.Text.Json.Nodes.JsonObject
+            {
+                ["messages"] = new System.Text.Json.Nodes.JsonArray
+                {
+                    new System.Text.Json.Nodes.JsonObject { ["role"] = "user", ["content"] = "测试宕机" },
+                },
+            },
+        });
+
+        Assert.False(respB.Success);
+        Assert.Equal(["sk-pocket-1"], seenOutageHeaders);
+        Assert.Empty(resolverB.ExhaustedSlots);
+        Assert.Equal(1, resolverB.FailureCount);
+    }
+
+    [Fact]
+    public async Task 流式请求首字节前1号口袋欠费_当次流无感切2号口袋正常吐字()
+    {
+        var seenAuth = new List<string>();
+        var handler = new SequenceHttpHandler(req =>
+        {
+            var auth = req.Headers.Authorization?.Parameter ?? "";
+            seenAuth.Add(auth);
+            if (auth == "sk-pocket-1")
+            {
+                return JsonResponse(HttpStatusCode.Forbidden, "{\"error\":{\"code\":\"AccountOverdueError\",\"message\":\"overdue\"}}");
+            }
+
+            const string sse =
+                "data: {\"id\":\"1\",\"choices\":[{\"delta\":{\"content\":\"无感接力\"}}]}\n\n" +
+                "data: {\"id\":\"1\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+                "data: [DONE]\n\n";
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(sse, Encoding.UTF8, "text/event-stream"),
+            };
+        });
+
+        var resolver = new PocketStubModelResolver(() => BuildPocketResolution(isRefillTrialOnSlot2: true));
+        var gateway = new LlmGateway(
+            resolver,
+            new SingleHandlerHttpClientFactory(handler),
+            NullLogger<LlmGateway>.Instance,
+            configuration: new ConfigurationBuilder().Build());
+
+        var chunks = new List<GatewayStreamChunk>();
+        await foreach (var chunk in gateway.StreamAsync(new GatewayRequest
+        {
+            AppCallerCode = "prd-agent.chat::chat",
+            ModelType = "chat",
+            RequestBody = new System.Text.Json.Nodes.JsonObject
+            {
+                ["messages"] = new System.Text.Json.Nodes.JsonArray
+                {
+                    new System.Text.Json.Nodes.JsonObject { ["role"] = "user", ["content"] = "流式测试" },
+                },
+            },
+        }))
+        {
+            chunks.Add(chunk);
+        }
+
+        Assert.DoesNotContain(chunks, c => c.Type == GatewayChunkType.Error);
+        Assert.Equal("无感接力", string.Concat(chunks.Where(c => c.Type == GatewayChunkType.Text).Select(c => c.Content)));
+        Assert.Equal(["sk-pocket-1", "sk-pocket-2"], seenAuth);
+        Assert.Equal([1], resolver.ExhaustedSlots);
+        Assert.Equal([2], resolver.RecoveredSlots);
+    }
+
+    [Fact]
+    public void 扁平四策略与零权重池内兜底位_数据面与控制台镜像逐种子一致()
+    {
+        var coreRoutes = new List<GatewayRouteSelection.RouteCandidate>
+        {
+            new("up-a", Priority: 20, Weight: 80, HealthStatus: 0, Enabled: true, TargetUsable: true, AvgLatencyMs: 620),
+            new("up-b", Priority: 10, Weight: 20, HealthStatus: 0, Enabled: true, TargetUsable: true, AvgLatencyMs: 240),
+            new("up-standby", Priority: 30, Weight: 0, HealthStatus: 0, Enabled: true, TargetUsable: true, AvgLatencyMs: 180),
+        };
+        var mirrorRoutes = new List<CallTracePlanner.RouteCandidate>
+        {
+            new("up-a", Priority: 20, Weight: 80, HealthStatus: 0, Enabled: true, TargetUsable: true, AvgLatencyMs: 620),
+            new("up-b", Priority: 10, Weight: 20, HealthStatus: 0, Enabled: true, TargetUsable: true, AvgLatencyMs: 240),
+            new("up-standby", Priority: 30, Weight: 0, HealthStatus: 0, Enabled: true, TargetUsable: true, AvgLatencyMs: 180),
+        };
+
+        // 1. 四种策略在所有随机种子下两侧队列完全一致
+        foreach (var strategy in new[] { "priority", "weighted", "round_robin", "least_latency" })
+        {
+            for (uint seed = 0; seed < 120; seed++)
+            {
+                var cq = GatewayRouteSelection.QueueByStrategy(coreRoutes, strategy, seed).Select(x => x.Id).ToList();
+                var mq = CallTracePlanner.QueueByStrategy(mirrorRoutes, strategy, seed).Select(x => x.Id).ToList();
+                Assert.Equal(cq, mq);
+            }
+        }
+
+        // 2. 权重模式下 0% 兜底位平时绝不抢占队首，但保留在队尾当热备
+        for (uint seed = 0; seed < 300; seed++)
+        {
+            var q = GatewayRouteSelection.QueueByStrategy(coreRoutes, "weighted", seed);
+            Assert.NotEqual("up-standby", q[0].Id);
+            Assert.Equal("up-standby", q[^1].Id);
+        }
+        var share = GatewayRouteSelection.WeightShare(coreRoutes);
+        Assert.DoesNotContain(share, s => s.Id == "up-standby");
+        Assert.Equal(100.0, share.Sum(s => s.Percent));
+
+        // 3. 当正权重上游全部熔断（HealthStatus = 2）时，0% 兜底位自动 100% 顶上接管！
+        var mainDown = new List<GatewayRouteSelection.RouteCandidate>
+        {
+            coreRoutes[0] with { HealthStatus = GatewayRouteSelection.HealthUnavailable },
+            coreRoutes[1] with { HealthStatus = GatewayRouteSelection.HealthUnavailable },
+            coreRoutes[2],
+        };
+        var rescued = GatewayRouteSelection.QueueByStrategy(mainDown, "weighted", seed: 42);
+        Assert.Single(rescued);
+        Assert.Equal("up-standby", rescued[0].Id);
+
+        // 4. 最低延迟优先策略按 AvgLatencyMs 升序选最快线路
+        var fastest = GatewayRouteSelection.QueueByStrategy(coreRoutes, "least_latency", seed: 0);
+        Assert.Equal(["up-standby", "up-b", "up-a"], fastest.Select(x => x.Id).ToArray());
+
+        // 5. 均匀轮询按 seed 1:1 循环轮转队首
+        var rrHeads = Enumerable.Range(0, 3)
+            .Select(i => GatewayRouteSelection.QueueByStrategy(coreRoutes, "round_robin", (uint)i)[0].Id)
+            .Distinct()
+            .Count();
+        Assert.Equal(3, rrHeads);
+    }
+
+    [Theory]
+    [InlineData("https://api.day.app", true)]
+    [InlineData("https://bark.example.com:8443", true)]
+    [InlineData("http://api.day.app", false)]
+    [InlineData("https://localhost:8080", false)]
+    [InlineData("https://127.0.0.1", false)]
+    [InlineData("https://10.0.0.8", false)]
+    [InlineData("https://172.16.5.4", false)]
+    [InlineData("https://192.168.1.10", false)]
+    [InlineData("https://169.254.169.254", false)]
+    public void Bark服务器地址安全校验_拦截非HTTPS与私网回环SSRF(string url, bool expectedSafe)
+    {
+        Assert.Equal(expectedSafe, BarkAlertConsoleService.IsSafeBarkUrlFormat(url));
+        Assert.Equal(expectedSafe, GatewayBarkAlertService.IsSafeBarkServerUrl(url));
+    }
+
+    [Theory]
+    [InlineData("AbCdEf123456", "AbCdEf123456")]
+    [InlineData("https://api.day.app/MyIphoneKey9988/", "MyIphoneKey9988")]
+    [InlineData("https://api.day.app/MyIphoneKey9988/测试标题/内容", "MyIphoneKey9988")]
+    public void Bark设备Key提取_兼容直接粘贴整条App复制链接(string input, string expectedKey)
+    {
+        Assert.Equal(expectedKey, BarkAlertConsoleService.ExtractCleanBarkDeviceKey(input));
+    }
+
+    private static ModelResolutionResult BuildPocketResolution(bool isRefillTrialOnSlot2 = false) => new()
+    {
+        Success = true,
+        ResolutionType = "LogicalModel",
+        LogicalModelId = "lm-chat",
+        LogicalModelPublicId = "default-chat",
+        OfferingId = "off-1",
+        OfferingTargetKind = "model",
+        ActualModel = "gpt-4o",
+        ActualPlatformId = "plat-openai",
+        ActualPlatformName = "OpenAI",
+        ApiUrl = "https://api.openai.com",
+        ApiKey = "sk-pocket-1",
+        PlatformType = "openai",
+        Protocol = "openai",
+        PocketGroupId = "pg-1",
+        PocketGroupName = "主力对话口袋组",
+        PocketSlot = 1,
+        BackupPockets =
+        [
+            new GatewayResolvedPocket(2, "超限卡", "sk-pocket-2", "sk-p…et-2", isRefillTrialOnSlot2),
+            new GatewayResolvedPocket(3, "兜底卡", "sk-pocket-3", "sk-p…et-3", false),
+        ],
+    };
+
+    private static HttpResponseMessage JsonResponse(HttpStatusCode code, string body) => new(code)
+    {
+        Content = new StringContent(body, Encoding.UTF8, "application/json"),
+    };
+
+    private sealed class SequenceHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(responder(request));
+    }
+
+    private sealed class SingleHandlerHttpClientFactory(HttpMessageHandler handler) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
+    }
+
+    private sealed class PocketStubModelResolver(Func<ModelResolutionResult> factory) : IModelResolver
+    {
+        public List<int> ExhaustedSlots { get; } = [];
+        public List<int> RecoveredSlots { get; } = [];
+        public int SuccessCount { get; private set; }
+        public int FailureCount { get; private set; }
+
+        public Task<ModelResolutionResult> ResolveAsync(
+            string appCallerCode, string modelType, string? expectedModel = null,
+            string? pinnedPlatformId = null, string? pinnedModelId = null, CancellationToken ct = default)
+            => Task.FromResult(factory());
+
+        public Task<List<AvailableModelPool>> GetAvailablePoolsAsync(string appCallerCode, string modelType, CancellationToken ct = default)
+            => Task.FromResult(new List<AvailableModelPool>());
+
+        public Task RecordSuccessAsync(ModelResolutionResult resolution, CancellationToken ct = default)
+        {
+            SuccessCount++;
+            return Task.CompletedTask;
+        }
+
+        public Task RecordFailureAsync(ModelResolutionResult resolution, CancellationToken ct = default)
+        {
+            FailureCount++;
+            return Task.CompletedTask;
+        }
+
+        public Task RecordUnavailableAsync(ModelResolutionResult resolution, CancellationToken ct = default)
+            => Task.CompletedTask;
+
+        public Task<DateTime?> MarkPocketExhaustedAsync(
+            string tenantId, string pocketGroupId, int slot, string errorCode, string reason, CancellationToken ct = default)
+        {
+            ExhaustedSlots.Add(slot);
+            return Task.FromResult<DateTime?>(new DateTime(2026, 12, 23, 10, 0, 0, DateTimeKind.Utc));
+        }
+
+        public Task MarkPocketRecoveredAsync(string tenantId, string pocketGroupId, int slot, CancellationToken ct = default)
+        {
+            RecoveredSlots.Add(slot);
+            return Task.CompletedTask;
+        }
+    }
+}

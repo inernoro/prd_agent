@@ -53,6 +53,9 @@ public class LLMModel
     
     /// <summary>API密钥 (可继承自平台，加密存储)</summary>
     public string? ApiKeyEncrypted { get; set; }
+
+    /// <summary>绑定的上游额度口袋组 ID（为空时优先用模型专属密钥，否则用所属上游的默认口袋组或平台密钥）。</summary>
+    public string? PocketGroupId { get; set; }
     
     /// <summary>关联的平台ID (可选)</summary>
     public string? PlatformId { get; set; }

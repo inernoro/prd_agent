@@ -1176,6 +1176,7 @@ public sealed class ModelItem
     public bool PriceBillable { get; set; }
     public string? CreatedAt { get; set; } public string? UpdatedAt { get; set; }
     public string? RotationTestId { get; set; }
+    public string? PocketGroupId { get; set; }
 }
 public sealed class CreateModelRequest
 {
@@ -1200,6 +1201,7 @@ public sealed class CreateModelRequest
     public decimal? PricePerCall { get; set; }
     public string? PriceCurrency { get; set; }
     public string? Remark { get; set; }
+    public string? PocketGroupId { get; set; }
 }
 
 /// <summary>
@@ -1232,6 +1234,8 @@ public sealed class UpdateModelRequest
     public bool? ClearMaxTokens { get; set; }
     /// <summary>保存后要把新价格同步过去的模型池 ID；不在表里的池保留它自己的覆盖价。</summary>
     public List<string>? SyncPoolIds { get; set; }
+    public string? PocketGroupId { get; set; }
+    public bool? ClearPocketGroup { get; set; }
 }
 
 /// <summary>一条模型被某个模型池引用的情况：继承档案价，还是用了自己的覆盖价。</summary>
@@ -1446,6 +1450,7 @@ public sealed class ModelOfferingItem
     public int ConsecutiveSuccesses { get; set; }
     public int? MaxConcurrency { get; set; }
     public int? RateLimitPerMinute { get; set; }
+    public long? AvgLatencyMs { get; set; }
     public string? Notes { get; set; }
 
     /// <summary>

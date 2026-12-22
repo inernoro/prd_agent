@@ -15,7 +15,10 @@ import {
   bulkRotateApiKeys,
   bulkUpdateModelCapabilities,
   createModel,
+  createModelOffering,
+  getLogicalModels,
   getModelChanges,
+  getPocketGroups,
   getUpstreamModels,
   importUpstreamModels,
   updateModel,
@@ -30,10 +33,12 @@ import type {
   ImageSizeControlMode,
   ImageSizeFieldFormat,
   ImportUpstreamModelEntry,
+  LogicalModelItem,
   ModelCapability,
   ModelItem,
   ParameterCapabilityTemplateItem,
   PlatformItem,
+  PocketGroupItem,
   UpdateModelRequest,
   UpstreamModelItem,
   UpstreamModelsData,
@@ -178,6 +183,8 @@ export function ModelDetailDrawer({
   const [draftProtocol, setDraftProtocol] = useState(m.protocol && m.protocol !== 'inherit' ? m.protocol : '');
   const [draftMaxTokens, setDraftMaxTokens] = useState(m.maxTokens != null ? String(m.maxTokens) : '');
   const [draftRemark, setDraftRemark] = useState(m.remark || '');
+  const [draftPocketGroupId, setDraftPocketGroupId] = useState(m.pocketGroupId || '');
+  const [providerPocketGroups, setProviderPocketGroups] = useState<PocketGroupItem[]>([]);
   const [basicPhase, setBasicPhase] = useState<'idle' | 'saving' | 'unknown'>('idle');
   const [basicError, setBasicError] = useState<string | null>(null);
   const basicLockRef = useRef(false);
@@ -209,6 +216,7 @@ export function ModelDetailDrawer({
     setDraftProtocol(m.protocol && m.protocol !== 'inherit' ? m.protocol : '');
     setDraftMaxTokens(m.maxTokens != null ? String(m.maxTokens) : '');
     setDraftRemark(m.remark || '');
+    setDraftPocketGroupId(m.pocketGroupId || '');
     setBasicPhase('idle');
     setBasicError(null);
     basicLockRef.current = false;
@@ -223,7 +231,16 @@ export function ModelDetailDrawer({
     setSizeField(m.imageSizeFieldFormat ?? 'aspect_ratio');
     setSizeError(null);
     sizeLockRef.current = false;
-  }, [m.id, initialEdit, m.name, m.protocol, m.maxTokens, m.remark, m.imageSizeControlMode, m.imageSizeFieldFormat, row.caps]);
+  }, [m.id, initialEdit, m.name, m.protocol, m.maxTokens, m.remark, m.pocketGroupId, m.imageSizeControlMode, m.imageSizeFieldFormat, row.caps]);
+
+  useEffect(() => {
+    if (!m.platformId) { setProviderPocketGroups([]); return; }
+    let alive = true;
+    getPocketGroups(m.platformId).then((res) => {
+      if (alive && res.success && Array.isArray(res.data?.items)) setProviderPocketGroups(res.data.items);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [m.platformId]);
 
   const loadChanges = useCallback(async () => {
     setChangesLoading(true);
@@ -261,6 +278,11 @@ export function ModelDetailDrawer({
       protocol: draftProtocol.trim(),
       remark: draftRemark,
     };
+    const initialPg = m.pocketGroupId || '';
+    if (draftPocketGroupId !== initialPg) {
+      if (!draftPocketGroupId) req.clearPocketGroup = true;
+      else req.pocketGroupId = draftPocketGroupId;
+    }
     if (maxChanged && !trimmedMax) req.clearMaxTokens = true;
     else if (maxChanged && trimmedMax) req.maxTokens = Math.round(Number(trimmedMax));
 
@@ -499,6 +521,25 @@ export function ModelDetailDrawer({
                       placeholder="用途、负责人或说明"
                     />
                   </label>
+                  {providerPocketGroups.length > 0 ? (
+                    <label className="a3-field is-full">
+                      <span>绑定额度口袋组（1主力 / 2超限 / 3兜底）</span>
+                      <select
+                        className="a3-input"
+                        aria-label="绑定额度口袋组"
+                        value={draftPocketGroupId}
+                        disabled={basicPhase !== 'idle'}
+                        onChange={(e) => setDraftPocketGroupId(e.target.value)}
+                      >
+                        <option value="">自动继承该供应方默认口袋组</option>
+                        {providerPocketGroups.map((pg) => (
+                          <option key={pg.id} value={pg.id}>
+                            {pg.name}{pg.isDefault ? '（默认组）' : ''} · {pg.pockets.length} 个额度口袋
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : null}
                 </div>
                 {basicError ? (
                   <DrawerBanner
@@ -1003,6 +1044,10 @@ export function CreateModelDrawer({
   const [perCallPrice, setPerCallPrice] = useState('');
   const [ownApiKey, setOwnApiKey] = useState('');
   const [remark, setRemark] = useState('');
+  const [pocketGroups, setPocketGroups] = useState<PocketGroupItem[]>([]);
+  const [pocketGroupId, setPocketGroupId] = useState('');
+  const [targetPools, setTargetPools] = useState<LogicalModelItem[]>([]);
+  const [joinPoolIds, setJoinPoolIds] = useState<Set<string>>(() => new Set());
 
   // 提交单次锁（A-05）
   const [phase, setPhase] = useState<'idle' | 'saving' | 'unknown'>('idle');
@@ -1020,7 +1065,23 @@ export function CreateModelDrawer({
     if (item.priceCurrency === 'CNY' || item.priceCurrency === 'USD') setCurrency(item.priceCurrency);
   }, []);
 
-  // 切换供应方时自动拉取上游型号列表
+  // 切换供应方时自动拉取上游型号列表与该上游的额度口袋组
+  useEffect(() => {
+    let alive = true;
+    setPocketGroupId('');
+    if (platformId) {
+      getPocketGroups(platformId).then((res) => {
+        if (alive && res.success && Array.isArray(res.data?.items)) setPocketGroups(res.data.items);
+      }).catch(() => {});
+    } else {
+      setPocketGroups([]);
+    }
+    getLogicalModels().then((res) => {
+      if (alive && res.success && Array.isArray(res.data?.items)) setTargetPools(res.data.items.filter((x) => x.enabled));
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [platformId]);
+
   useEffect(() => {
     if (mode !== 'reg' || !platformId) return;
     let alive = true;
@@ -1186,6 +1247,7 @@ export function CreateModelDrawer({
       const hasPrice = inPrice !== undefined || outPrice !== undefined || callPrice !== undefined;
       const req: CreateModelRequest = {
         platformId,
+        pocketGroupId: pocketGroupId || undefined,
         name: displayName.trim() || undefined,
         modelName: targetModelName,
         protocol,
@@ -1214,13 +1276,27 @@ export function CreateModelDrawer({
         return;
       }
 
+      const joinedNames: string[] = [];
+      for (const poolId of joinPoolIds) {
+        const pool = targetPools.find((p) => p.id === poolId);
+        const offRes = await createModelOffering(poolId, {
+          targetKind: 'model',
+          targetId: res.data.item.id,
+          upstreamModelId: res.data.item.modelName,
+          priority: 100,
+          weight: 50,
+        });
+        if (offRes.success && pool) joinedNames.push(pool.name);
+      }
+
       const wlMsg = res.data.whitelistMessage ?? null;
       const pubId = res.data.publicId ?? null;
+      const joinedNote = joinedNames.length > 0 ? `；已同步加入模型池「${joinedNames.join('、')}」` : '';
       const assoc = wlMsg
         ? wlMsg
         : pubId
-          ? `已关联公开模型 ${pubId}${res.data.linkedToExistingPublicId ? '（新增一条上游线路）' : ''}`
-          : '尚未读到公开模型关联，请到公开模型页核对';
+          ? `已关联公开模型 ${pubId}${res.data.linkedToExistingPublicId ? '（新增一条上游线路）' : ''}${joinedNote}`
+          : `已完成模型登记${joinedNote}`;
       onCreated({
         message: `上游模型「${res.data.item.name || res.data.item.modelName}」已登记；${assoc}`,
         publicId: pubId,
@@ -1647,9 +1723,61 @@ export function CreateModelDrawer({
                   value={ownApiKey}
                   disabled={saving || phase === 'unknown'}
                   onChange={(e) => setOwnApiKey(e.target.value)}
-                  placeholder="留空则继承供应方"
+                  placeholder="留空则走下方所选额度口袋组"
                 />
               </label>
+              <label className="a3-field is-full">
+                <span>绑定额度口袋组（1主力 / 2超限 / 3兜底）</span>
+                <select
+                  className="a3-input"
+                  aria-label="绑定额度口袋组"
+                  value={pocketGroupId}
+                  disabled={saving || phase === 'unknown'}
+                  onChange={(e) => setPocketGroupId(e.target.value)}
+                >
+                  <option value="">
+                    自动继承该供应方默认口袋组{pocketGroups.find((g) => g.isDefault) ? `（${pocketGroups.find((g) => g.isDefault)?.name}）` : ''}
+                  </option>
+                  {pocketGroups.map((pg) => (
+                    <option key={pg.id} value={pg.id}>
+                      {pg.name}{pg.isDefault ? '（默认组）' : ''} · {pg.pockets.length} 个额度口袋
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {targetPools.length > 0 ? (
+                <div className="a3-field is-full">
+                  <span>保存后一键加入已有扁平模型池（可多选，可选）</span>
+                  <div className="a3-models-picklist" style={{ maxHeight: 140 }}>
+                    {targetPools
+                      .filter((p) => purposes.has(p.modelType) || (purposes.has('chat') && p.modelType === 'chat'))
+                      .slice(0, 30)
+                      .map((p) => {
+                        const checked = joinPoolIds.has(p.id);
+                        return (
+                          <label key={p.id} className="a3-models-pickrow">
+                            <input
+                              type="checkbox"
+                              className="a3-cb"
+                              disabled={saving || phase === 'unknown'}
+                              checked={checked}
+                              onChange={() => setJoinPoolIds((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(p.id)) next.delete(p.id);
+                                else next.add(p.id);
+                                return next;
+                              })}
+                            />
+                            <span className="a3-grow">
+                              <strong>{p.name}</strong> · <span className="a3-mono a3-t2">{p.publicId}</span>
+                            </span>
+                            <Tag>{p.offerings.length} 上游</Tag>
+                          </label>
+                        );
+                      })}
+                  </div>
+                </div>
+              ) : null}
               <div className="a3-field is-full">
                 <span>用途（至少选一项）</span>
                 <div className="a3-chips">

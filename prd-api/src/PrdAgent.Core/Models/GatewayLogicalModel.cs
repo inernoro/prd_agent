@@ -117,6 +117,8 @@ public sealed class GatewayModelOffering
 
     public int? MaxConcurrency { get; set; }
     public int? RateLimitPerMinute { get; set; }
+    /// <summary>近期成功请求指数移动平均耗时（毫秒），供最低延迟优先路由策略使用。</summary>
+    public long? AvgLatencyMs { get; set; }
     public string? Notes { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;

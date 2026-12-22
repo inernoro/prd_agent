@@ -930,6 +930,7 @@ export type ModelItem = {
   enablePromptCache?: boolean | null; remark?: string | null; hasKey: boolean;
   sourceCollection: string; authority: string; claimedAt?: string | null;
   callCount: number; successCount: number; failCount: number; totalDuration: number;
+  pocketGroupId?: string | null;
   capabilities: ModelCapability[];
   imageSizeControlMode?: ImageSizeControlMode;
   imageSizeFieldFormat?: ImageSizeFieldFormat | null;
@@ -995,8 +996,12 @@ export type UpdateModelRequest = {
   /** true 表示清掉最大输出 token 限制（改回不限制）；不能靠传 null，JSON 会把它省掉。 */
   clearMaxTokens?: boolean;
   syncPoolIds?: string[];
+  pocketGroupId?: string;
+  clearPocketGroup?: boolean;
 };
 export type CreateModelRequest = {
+  manualRoutingOnly?: boolean;
+  pocketGroupId?: string;
   platformId: string;
   name?: string;
   modelName: string;
@@ -1063,6 +1068,7 @@ export type ModelOfferingItem = {
    * 匹配文案的话，文案一改判据就悄悄失灵（用状态，不用渲染好的句子）。
    */
   targetUsable?: boolean;
+  avgLatencyMs?: number | null;
   /** 排队名次，1 就是这次会落到的那一条；0 表示不参与。 */
   queuePosition: number;
 };
@@ -1138,6 +1144,8 @@ export type CallTraceData = {
     lastCallAt?: string | null;
   };
 };
+export type PoolRoutingStrategy = 'priority' | 'weighted' | 'round_robin' | 'least_latency';
+
 export type LogicalModelItem = {
   identityKind?: 'fixed' | 'stable';
   aliases?: string[];
@@ -1147,7 +1155,7 @@ export type LogicalModelItem = {
   modelType: string;
   capabilities: string[];
   allowedAppCallerCodes: string[];
-  routingStrategy: 'priority' | 'weighted';
+  routingStrategy: PoolRoutingStrategy;
   enabled: boolean;
   /** 这个用途没点名模型时用它。同租户同用途最多一个——原来的「模型池默认池」就是它。 */
   isDefaultForType: boolean;
@@ -1194,7 +1202,7 @@ export type CreateLogicalModelRequest = {
   allowedAppCallerCodes: string[];
   /** 「对这些调用方而言我是默认」，不点名时优先于用途默认。 */
   defaultForAppCallerCodes?: string[];
-  routingStrategy: 'priority' | 'weighted';
+  routingStrategy: PoolRoutingStrategy;
   displayOrder?: number;
   description?: string;
 };
@@ -1937,4 +1945,143 @@ export type LogTraceData = {
   business?: { runId: string; status?: string | null; providerTaskId?: string | null; upstreamStatus?: string | null; artifactSha256?: string | null } | null;
   items?: { log: LlmLogListItem; recordKind: 'request' | 'legacy-summary'; sameReceiptRecords: number;
     attempts: NonNullable<LlmLogDetail['providerAttempts']>; lifecycleReason?: string | null; evidenceGap?: string | null }[];
+};
+
+// ── 方案 A：上游多额度口袋组（1主力 / 2超限 / 3兜底）与 Bark 手机告警中心 ──
+export type PocketSlotItem = {
+  slot: 1 | 2 | 3 | number;
+  roleLabel: string;
+  label?: string | null;
+  hasKey: boolean;
+  keyFingerprint?: string | null;
+  refillSchedule: string;
+  refillScheduleText: string;
+  timezoneOffsetMinutes: number;
+  state: 'ready' | 'exhausted' | 'disabled' | string;
+  isActiveCurrent: boolean;
+  isRefillDue: boolean;
+  exhaustedAt?: string | null;
+  nextRefillAt?: string | null;
+  lastRecoveredAt?: string | null;
+  lastErrorCode?: string | null;
+  lastErrorReason?: string | null;
+};
+
+export type PocketGroupItem = {
+  id: string;
+  platformId: string;
+  platformName: string;
+  name: string;
+  isDefault: boolean;
+  enabled: boolean;
+  remark?: string | null;
+  activePocketSlot?: number | null;
+  allExhausted: boolean;
+  boundModelCount: number;
+  boundModelNames: string[];
+  pockets: PocketSlotItem[];
+  createdAt?: string | null;
+  updatedAt?: string | null;
+};
+
+export type UpsertPocketSlotInput = {
+  slot: number;
+  label?: string;
+  apiKey?: string;
+  clearKey?: boolean;
+  refillSchedule?: string;
+  timezoneOffsetMinutes?: number;
+  enabled?: boolean;
+};
+
+export type UpsertPocketGroupRequest = {
+  platformId: string;
+  name: string;
+  isDefault: boolean;
+  enabled: boolean;
+  remark?: string;
+  inheritPlatformKeyForSlot1?: boolean;
+  pockets: UpsertPocketSlotInput[];
+};
+
+export type RecoverPocketSlotResult = {
+  pocketGroupId: string;
+  slot: number;
+  recovered: boolean;
+  httpStatus?: number | null;
+  elapsedMs: number;
+  message: string;
+  reason?: string | null;
+  next?: string | null;
+  group: PocketGroupItem;
+};
+
+export type BarkDeviceItem = {
+  id: string;
+  name: string;
+  keyFingerprint: string;
+  enabled: boolean;
+  createdAt?: string | null;
+};
+
+export type BarkDeliveryAudit = {
+  id: string;
+  correlationId: string;
+  triggerKind: string;
+  level: string;
+  continuousCall: boolean;
+  title: string;
+  deviceId: string;
+  deviceName: string;
+  deviceKeyFingerprint: string;
+  redactedUrl: string;
+  httpStatus?: number | null;
+  upstreamCode?: number | null;
+  redactedUpstreamReason?: string | null;
+  bodySnapshot?: string | null;
+  elapsedMs: number;
+  localConclusion: string;
+  startedAt?: string | null;
+};
+
+export type BarkAlertSettings = {
+  enabled: boolean;
+  serverUrl: string;
+  group: string;
+  consoleBaseUrl?: string | null;
+  notifyOnPocketSwitch: boolean;
+  notifyOnUpstreamFailover: boolean;
+  notifyOnAllUnavailable: boolean;
+  notifyOnRefillRecovered: boolean;
+  cooldownMinutes: number;
+  devices: BarkDeviceItem[];
+  recentDeliveries: BarkDeliveryAudit[];
+  updatedAt?: string | null;
+};
+
+export type SaveBarkDeviceInput = {
+  id?: string;
+  name: string;
+  barkKey?: string;
+  enabled: boolean;
+};
+
+export type SaveBarkAlertSettingsRequest = {
+  enabled: boolean;
+  serverUrl?: string;
+  group?: string;
+  consoleBaseUrl?: string;
+  notifyOnPocketSwitch: boolean;
+  notifyOnUpstreamFailover: boolean;
+  notifyOnAllUnavailable: boolean;
+  notifyOnRefillRecovered: boolean;
+  cooldownMinutes?: number;
+  devices: SaveBarkDeviceInput[];
+};
+
+export type TestBarkAlertResult = {
+  sentCount: number;
+  succeededCount: number;
+  summary: string;
+  deliveries: BarkDeliveryAudit[];
 };

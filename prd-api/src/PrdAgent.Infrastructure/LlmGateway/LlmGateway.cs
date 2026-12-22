@@ -32,6 +32,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
     private readonly IDoubaoStreamAsrExecutor _doubaoStreamAsr;
     private readonly GatewayProviderConcurrencyCoordinator? _concurrencyCoordinator;
     private readonly IGatewayInvocationAuthority? _invocationAuthority;
+    private readonly GatewayBarkAlertService? _barkAlerts;
     private readonly string _internalTenantId;
     private readonly string? _openRouterReferer;
     private readonly int _firstByteTimeoutSeconds;
@@ -72,7 +73,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         GatewayProviderConcurrencyCoordinator? concurrencyCoordinator = null,
         IConfiguration? configuration = null,
         ISafeOutboundWebSocketConnector? safeWebSocketConnector = null,
-        IGatewayInvocationAuthority? invocationAuthority = null)
+        IGatewayInvocationAuthority? invocationAuthority = null,
+        GatewayBarkAlertService? barkAlerts = null)
     {
         _modelResolver = modelResolver;
         _httpClientFactory = httpClientFactory;
@@ -82,6 +84,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         _failoverNotifier = failoverNotifier;
         _concurrencyCoordinator = concurrencyCoordinator;
         _invocationAuthority = invocationAuthority;
+        _barkAlerts = barkAlerts;
         _internalTenantId = configuration?["LlmGateway:InternalTenantId"]?.Trim() is { Length: > 0 } tenantId
             ? tenantId
             : GatewayTenantDefaults.InternalTenantId;
@@ -711,11 +714,26 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
 
                 if (response.IsSuccessStatusCode)
                 {
+                    await CommitPocketRefillTrialIfNeededAsync(activeResolution, request.Context?.TenantId, ct);
+                    await _modelResolver.RecordOfferingLatencyAsync(activeResolution.OfferingId, attemptDurationMs, ct);
                     tokenUsage = activeAdapter.ParseTokenUsage(responseBody);
                     // 协议保真：提取工具调用（函数调用），归一为 OpenAI 形状（无则 null，不影响纯文本响应）
                     toolCalls = activeAdapter.ParseToolCalls(responseBody);
                     extensions = activeAdapter.ParseExtensions(responseBody);
                     finishReason = ExtractFinishReason(responseBody);
+                }
+                else if (!ct.IsCancellationRequested
+                         && await TryFailoverPocketOnBillingFailureAsync(
+                             activeResolution, (int)response.StatusCode, responseBody, request.Context?.TenantId, logId, ct))
+                {
+                    AddPendingProviderAttempt(
+                        providerAttempts,
+                        activeResolution,
+                        gatewayTransport,
+                        $"pocket quota exhausted with HTTP {(int)response.StatusCode}, switched to pocket #{activeResolution.PocketSlot}");
+                    response.Dispose();
+                    attemptIndex--;
+                    continue;
                 }
 
                 // 4. 更新健康状态
@@ -736,10 +754,29 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                                   && attemptIndex < retryResolutions.Count - 1
                                   && !ct.IsCancellationRequested
                                   && !IsContentPolicyDenial((int)response.StatusCode, responseBody)
-                                  && ShouldRetryProviderStatus((int)response.StatusCode);
+                                  && (ShouldRetryProviderStatus((int)response.StatusCode)
+                                      || GatewayBillingFailure.Classify((int)response.StatusCode, responseBody) is not null);
                 if (!shouldRetry)
+                {
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        NotifyPoolAllUnavailableViaBarkIfApplicable(
+                            request.Context?.TenantId,
+                            activeResolution,
+                            request.AppCallerCode,
+                            (int)response.StatusCode,
+                            attemptError ?? responseBody,
+                            logId);
+                    }
                     break;
+                }
 
+                NotifyUpstreamFailoverViaBark(
+                    request.Context?.TenantId,
+                    activeResolution,
+                    retryResolutions[attemptIndex + 1],
+                    (int)response.StatusCode,
+                    logId);
                 _logger.LogWarning(
                     "[LlmGateway] 非流式请求失败，切换下一个 Provider candidate: status={StatusCode}, model={Model}, nextModel={NextModel}",
                     (int)response.StatusCode,
@@ -1095,6 +1132,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
 
                 if (rawResponse!.IsSuccessStatusCode)
                 {
+                    await CommitPocketRefillTrialIfNeededAsync(resolution, request.Context?.TenantId, ct);
+                    await _modelResolver.RecordOfferingLatencyAsync(resolution.OfferingId, attemptDurationMs, ct);
                     CompleteLastSendAttempt(providerAttempts, (int)rawResponse.StatusCode, attemptDurationMs, null);
                     break;
                 }
@@ -1116,6 +1155,27 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 terminalErrorCode = GatewayBillingFailure.Classify((int)rawResponse.StatusCode, errorBody)?.Code ?? (IsAmbiguousProviderStatus((int)rawResponse.StatusCode) ? OutcomeUnknownErrorCode : "LLM_ERROR");
                 terminalStatusCode = (int)rawResponse.StatusCode;
                 CompleteLastSendAttempt(providerAttempts, (int)rawResponse.StatusCode, attemptDurationMs, errorMsg);
+
+                if (!ct.IsCancellationRequested && !firstByteDeadline.IsCancellationRequested
+                    && await TryFailoverPocketOnBillingFailureAsync(
+                        resolution, (int)rawResponse.StatusCode, errorBody, request.Context?.TenantId, logId, ct))
+                {
+                    if (providerLease is not null)
+                    {
+                        await providerLease.DisposeAsync();
+                        providerLease = null;
+                    }
+                    AddPendingProviderAttempt(
+                        providerAttempts,
+                        resolution,
+                        gatewayTransport,
+                        $"pocket quota exhausted with HTTP {(int)rawResponse.StatusCode}, switched to pocket #{resolution.PocketSlot}");
+                    rawResponse.Dispose();
+                    rawResponse = null;
+                    attemptIndex--;
+                    continue;
+                }
+
                 if (HasTrackedHealthRoute(resolution))
                     await _modelResolver.RecordFailureAsync(resolution, ct);
 
@@ -1123,13 +1183,20 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 if (!ct.IsCancellationRequested && !firstByteDeadline.IsCancellationRequested
                     && attemptIndex < retryResolutions.Count - 1
                     && !IsContentPolicyDenial((int)rawResponse.StatusCode, errorBody)
-                    && ShouldRetryProviderStatus((int)rawResponse.StatusCode))
+                    && (ShouldRetryProviderStatus((int)rawResponse.StatusCode)
+                        || GatewayBillingFailure.Classify((int)rawResponse.StatusCode, errorBody) is not null))
                 {
                     if (providerLease is not null)
                     {
                         await providerLease.DisposeAsync();
                         providerLease = null;
                     }
+                    NotifyUpstreamFailoverViaBark(
+                        request.Context?.TenantId,
+                        resolution,
+                        retryResolutions[attemptIndex + 1],
+                        (int)rawResponse.StatusCode,
+                        logId);
                     AddPendingProviderAttempt(providerAttempts, retryResolutions[attemptIndex + 1], gatewayTransport,
                         $"previous candidate failed with HTTP {(int)rawResponse.StatusCode}");
                     rawResponse.Dispose();
@@ -1137,6 +1204,13 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                     continue;
                 }
 
+                NotifyPoolAllUnavailableViaBarkIfApplicable(
+                    request.Context?.TenantId,
+                    resolution,
+                    request.AppCallerCode,
+                    (int)rawResponse.StatusCode,
+                    errorMsg,
+                    logId);
                 break;
             }
 
@@ -3030,6 +3104,77 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             CaptureRawAttemptEvidence(rawProviderAttempts.LastOrDefault(a => a.Stage == "send"), responseBody,
                 response.Headers.ToDictionary(h => h.Key, h => string.Join(", ", h.Value), StringComparer.OrdinalIgnoreCase),
                 request.Context?.ProviderTaskId, request.ModelType == ModelTypes.VideoGen);
+
+            while (!response.IsSuccessStatusCode
+                   && lastTransportFailure is null
+                   && !ct.IsCancellationRequested
+                   && await TryFailoverPocketOnBillingFailureAsync(
+                       resolution, (int)response.StatusCode, responseBody, request.Context?.TenantId, logId, ct))
+            {
+                var pocketBuildError = TryBuildRawHttpRequest(request, resolution, out var pocketRetryBuild);
+                if (pocketBuildError != null || pocketRetryBuild == null)
+                    break;
+
+                AddPendingProviderAttempt(rawProviderAttempts, resolution, gatewayTransport,
+                    $"pocket quota exhausted with HTTP {(int)response.StatusCode}, switched to pocket #{resolution.PocketSlot}");
+                response.Dispose();
+                gatewayResolution = resolution.ToGatewayResolution(billingAlerts);
+                submitStartedAt = DateTime.UtcNow;
+                try
+                {
+                    if (_invocationAuthority is not null) await _invocationAuthority.AssertCurrentAsync(request.AppCallerCode, request.Context, ct);
+                    MarkLastSendAttemptReachedProvider(rawProviderAttempts);
+                    response = await httpClient.SendAsync(pocketRetryBuild.HttpRequest,
+                        RequiresBoundedRawRead(request, resolution)
+                            ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, ct);
+                }
+                catch (Exception sendException) when (sendException is not TaskExecutionAdmissionException)
+                {
+                    var (sendMessage, sendStatusCode) = ClassifyTransportException(sendException, callerCancellation.IsCancellationRequested);
+                    lastTransportFailure = sendException;
+                    RecordTransportFailure(rawProviderAttempts, sendException, sendStatusCode,
+                        (long)(DateTime.UtcNow - submitStartedAt).TotalMilliseconds, sendMessage);
+                    response = new HttpResponseMessage((System.Net.HttpStatusCode)sendStatusCode)
+                    {
+                        Content = new StringContent(sendMessage, Encoding.UTF8, "text/plain")
+                    };
+                }
+                contentType = response.Content.Headers.ContentType?.MediaType ?? "";
+                rawBytes = await ReadRawExchangeContentAsync(response.Content, request, resolution,
+                    lastTransportFailure is null ? ct : CancellationToken.None);
+                submitDurationMs = (long)(DateTime.UtcNow - submitStartedAt).TotalMilliseconds;
+                isBinaryResponse = request.ExpectBinaryResponse ||
+                                   contentType.StartsWith("audio/") ||
+                                   contentType.StartsWith("video/") ||
+                                   contentType.StartsWith("image/") ||
+                                   contentType == "application/octet-stream" ||
+                                   LooksBinary(rawBytes, contentType);
+                if (isBinaryResponse && response.IsSuccessStatusCode)
+                {
+                    binaryContent = rawBytes;
+                    responseBody = $"[binary:{contentType}, {rawBytes.Length} bytes]";
+                }
+                else
+                {
+                    binaryContent = null;
+                    responseBody = System.Text.Encoding.UTF8.GetString(rawBytes);
+                }
+                CaptureBillingAlert(billingAlerts, resolution, (int)response.StatusCode, responseBody);
+                CompleteLastSendAttempt(
+                    rawProviderAttempts,
+                    (int)response.StatusCode,
+                    submitDurationMs,
+                    response.IsSuccessStatusCode ? null : TryExtractErrorMessage(responseBody) ?? $"HTTP {(int)response.StatusCode}");
+                CaptureRawAttemptEvidence(rawProviderAttempts.LastOrDefault(a => a.Stage == "send"), responseBody,
+                    response.Headers.ToDictionary(h => h.Key, h => string.Join(", ", h.Value), StringComparer.OrdinalIgnoreCase),
+                    request.Context?.ProviderTaskId, request.ModelType == ModelTypes.VideoGen);
+            }
+
+            if (response.IsSuccessStatusCode)
+            {
+                await CommitPocketRefillTrialIfNeededAsync(resolution, request.Context?.TenantId, ct);
+                await _modelResolver.RecordOfferingLatencyAsync(resolution.OfferingId, submitDurationMs, ct);
+            }
 
             if (lastTransportFailure is not null)
                 RecordTransportFailure(rawProviderAttempts, lastTransportFailure, (int)response.StatusCode,

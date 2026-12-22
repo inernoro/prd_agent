@@ -43,6 +43,7 @@ import type {
   ModelItem,
   PlatformItem,
   ModelOfferingItem,
+  PoolRoutingStrategy,
 } from '@/lib/types';
 import { Button, Card, Chip, InlineAlert, ReadOnlyNotice, SectionLoader } from '@/components/ui';
 import { FormGrid, HelpPopover, PageBody, PageHeader, PageShell, Prose } from '@/components/PageShell';
@@ -60,6 +61,7 @@ import { appCallerDefaultModel, callerWorkspaceReturnHref } from '@/lib/appCalle
 import { ModelOfferingTestPanel } from '@/components/ModelOfferingTestPanel';
 import { ModelCreationPanel } from '@/components/ModelCreationPanel';
 import { CollectionView, CollectionDetailPane, CollectionPaneTab } from '@/components/CollectionView';
+import { FlatPoolWorkbench, formatStrategyLabel } from '@/components/a3/FlatPoolWorkbench';
 
 const inputStyle: React.CSSProperties = {
   ...FIELD_INPUT,
@@ -188,13 +190,13 @@ export function LogicalModelsPage() {
     okNotice(editingOfferingId ? `已更新「${logical.name}」的上游 ${res.data.targetName}` : `已为「${logical.name}」添加上游 ${res.data.targetName}`);
   }
 
-  async function changeStrategy(item: LogicalModelItem, routingStrategy: 'priority' | 'weighted') {
+  async function changeStrategy(item: LogicalModelItem, routingStrategy: PoolRoutingStrategy) {
     setBusy(`strategy:${item.id}`);
     const res = await updateLogicalModel(item.id, { routingStrategy });
     setBusy(null);
     if (!res.success) { failNotice(res.error?.message || '更新路由策略失败'); return; }
     setItems((prev) => prev?.map((x) => x.id === item.id ? res.data : x) || null);
-    okNotice(`「${item.name}」已切换为${routingStrategy === 'weighted' ? '权重负载均衡' : '优先级与故障切换'}`);
+    okNotice(`「${item.name}」已切换为${formatStrategyLabel(routingStrategy)}`);
   }
 
   async function saveAliases(item: LogicalModelItem, value: string) {
@@ -465,9 +467,11 @@ export function LogicalModelsPage() {
                         {canWrite ? (
                           <>
                             <span style={{ flex: 1 }} />
-                            <select aria-label={`${item.name} 路由策略`} value={item.routingStrategy} disabled={busy === `strategy:${item.id}`} onChange={(e) => void changeStrategy(item, e.target.value as 'priority' | 'weighted')} style={{ ...inputStyle, width: 150 }}>
+                            <select aria-label={`${item.name} 路由策略`} value={item.routingStrategy} disabled={busy === `strategy:${item.id}`} onChange={(e) => void changeStrategy(item, e.target.value as PoolRoutingStrategy)} style={{ ...inputStyle, width: 168 }}>
                               <option value="priority">优先级与故障切换</option>
                               <option value="weighted">权重负载均衡</option>
+                              <option value="round_robin">均匀轮询 (1:1)</option>
+                              <option value="least_latency">最低延迟优先</option>
                             </select>
                             <Button size="sm" disabled={busy === `default:${item.id}`} onClick={() => void toggleDefault(item)}>
                               {item.isDefaultForType ? '取消默认' : '设为默认'}
@@ -550,7 +554,30 @@ export function LogicalModelsPage() {
                       ) : null}
 
                       </div>
-                      {!configurationOpen ? <div className="lg-collection-subhead"><Chip label={`${routes.length} 条线路`} color="var(--accent)" bg="var(--accent-soft)" /><span style={HINT_TEXT}>{item.routingStrategy === "weighted" ? "权重负载均衡" : "主备与故障切换"}</span><span style={{flex:1}} />{canWrite ? <Button size="sm" variant="ghost" onClick={() => openNewOffering(item.id)}>添加上游</Button> : null}</div> : null}
+                      {!configurationOpen ? (
+                        <>
+                          <FlatPoolWorkbench
+                            logical={item}
+                            models={models}
+                            platforms={platforms}
+                            canWrite={canWrite}
+                            busy={busy}
+                            onChangeStrategy={(st) => changeStrategy(item, st)}
+                            onRefreshRoutes={refreshRoutes}
+                            onLogicalUpdated={(updated, claimedCodes) => {
+                              setItems((prev) => prev?.map((x) => {
+                                if (x.id === item.id) return updated;
+                                if (!claimedCodes || x.modelType !== item.modelType) return x;
+                                const kept = x.defaultForAppCallerCodes.filter((c) => !claimedCodes.includes(c));
+                                return kept.length === x.defaultForAppCallerCodes.length ? x : { ...x, defaultForAppCallerCodes: kept };
+                              }) || null);
+                            }}
+                            onOkNotice={okNotice}
+                            onFailNotice={failNotice}
+                          />
+                          <div className="lg-collection-subhead"><Chip label={`${routes.length} 条线路`} color="var(--accent)" bg="var(--accent-soft)" /><span style={HINT_TEXT}>{formatStrategyLabel(item.routingStrategy)}</span><span style={{flex:1}} />{canWrite ? <Button size="sm" variant="ghost" onClick={() => openNewOffering(item.id)}>添加上游</Button> : null}</div>
+                        </>
+                      ) : null}
                       {offeringFor === item.id && canWrite ? (
                         <form onSubmit={(e) => submitOffering(e, item)} style={INSET_BLOCK}>
                           <FormGrid>
@@ -594,7 +621,7 @@ export function LogicalModelsPage() {
                             </label>
                             <label style={labelStyle}>
                               <span>权重</span>
-                              <input type="number" min={1} value={offeringDraft.weight ?? 100} onChange={(e) => setOfferingDraft((x) => ({ ...x, weight: Number(e.target.value) }))} style={inputStyle} />
+                              <input type="number" min={0} value={offeringDraft.weight ?? 100} onChange={(e) => setOfferingDraft((x) => ({ ...x, weight: Number(e.target.value) }))} style={inputStyle} />
                             </label>
                             <label style={labelStyle}>
                               <span>
@@ -709,7 +736,7 @@ export function LogicalModelsPage() {
                     </span>
 
                     <span className="lg-collection-routes-summary lg-logical-model-routes">
-                      <span>{routes.length} 条线路 · {item.routingStrategy === 'weighted' ? '权重负载均衡' : '主备切换'}</span>
+                      <span>{routes.length} 条线路 · {formatStrategyLabel(item.routingStrategy)}</span>
                       <span style={HINT_TEXT}>{routes[0] ? `${routes[0].label} · ${routes[0].price}` : '没有上游线路'}</span>
                     </span>
 
@@ -731,7 +758,7 @@ export function LogicalModelsPage() {
                       <span style={{ fontSize: 'var(--fs-secondary)', color: health.tone === 'warn' ? 'var(--warn)' : 'var(--text-secondary)' }}>{health.text}</span>
                     </span>
 
-                    <span className="lg-logical-model-actions" style={{ display: 'flex', alignItems: 'center', gap: GAP.tight, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                    <span className="lg-logical-model-actions" style={{ display: 'flex', alignItems: 'center', gap: GAP.tight, justifyContent: 'flex-end', flexWrap: 'nowrap', whiteSpace: 'nowrap' }}>
                       {/* 「调用全貌」独立于「展开」：展开给的是可改的配置，全貌给的是
                           「现在发一个请求会落到谁」。后者是人最想确认、而配置项答不出的那件事。 */}
                       <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => { setConfigurationOpen(false); setTraceFor(null); setUpgradeFor(null); setExpanded((x) => (x === item.id ? null : item.id)); }}>

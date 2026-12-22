@@ -225,4 +225,10 @@ public sealed class CodeReviewUserKeyResolver(PrdAgent.Infrastructure.LlmGateway
     public Task RecordSuccessAsync(ModelResolutionResult r, CancellationToken ct = default) => Bound is not null ? Task.CompletedTask : inner.RecordSuccessAsync(r, ct);
     public Task RecordFailureAsync(ModelResolutionResult r, CancellationToken ct = default) => Bound is not null ? Task.CompletedTask : inner.RecordFailureAsync(r, ct);
     public Task RecordUnavailableAsync(ModelResolutionResult r, CancellationToken ct = default) => Bound is not null ? Task.CompletedTask : inner.RecordUnavailableAsync(r, ct);
+    public Task<DateTime?> MarkPocketExhaustedAsync(string tenantId, string pocketGroupId, int slot, string errorCode, string reason, CancellationToken ct = default)
+        => Bound is not null ? Task.FromResult<DateTime?>(null) : inner.MarkPocketExhaustedAsync(tenantId, pocketGroupId, slot, errorCode, reason, ct);
+    public Task MarkPocketRecoveredAsync(string tenantId, string pocketGroupId, int slot, CancellationToken ct = default)
+        => Bound is not null ? Task.CompletedTask : inner.MarkPocketRecoveredAsync(tenantId, pocketGroupId, slot, ct);
+    public Task RecordOfferingLatencyAsync(string? offeringId, long durationMs, CancellationToken ct = default)
+        => Bound is not null ? Task.CompletedTask : inner.RecordOfferingLatencyAsync(offeringId, durationMs, ct);
 }

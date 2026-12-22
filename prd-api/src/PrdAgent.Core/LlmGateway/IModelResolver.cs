@@ -76,6 +76,31 @@ public interface IModelResolver
     /// 立即将对应上游移出调度，避免后续用户重复遇到同一错误。
     /// </summary>
     Task RecordUnavailableAsync(ModelResolutionResult resolution, CancellationToken ct = default);
+
+    /// <summary>当次请求内某口袋命中计费/余额不足时，将其标为耗尽并按财务充值计划返回下次自动恢复时间。</summary>
+    Task<DateTime?> MarkPocketExhaustedAsync(
+        string tenantId,
+        string pocketGroupId,
+        int slot,
+        string errorCode,
+        string reason,
+        CancellationToken ct = default)
+        => Task.FromResult<DateTime?>(null);
+
+    /// <summary>到达财务充值时间的回血试探调用成功后，将口袋状态正式切回 ready。</summary>
+    Task MarkPocketRecoveredAsync(
+        string tenantId,
+        string pocketGroupId,
+        int slot,
+        CancellationToken ct = default)
+        => Task.CompletedTask;
+
+    /// <summary>记录线路近期平均耗时（供最低延迟优先策略排序），默认空操作。</summary>
+    Task RecordOfferingLatencyAsync(
+        string? offeringId,
+        long durationMs,
+        CancellationToken ct = default)
+        => Task.CompletedTask;
 }
 
 /// <summary>
@@ -205,7 +230,23 @@ public class ModelResolutionResult
     /// <summary>
     /// API Key（已解密）
     /// </summary>
-    public string? ApiKey { get; init; }
+    public string? ApiKey { get; set; }
+
+    /// <summary>命中的上游额度口袋组 ID（三口袋按序接力模式）。</summary>
+    public string? PocketGroupId { get; set; }
+
+    /// <summary>命中的上游额度口袋组名称。</summary>
+    public string? PocketGroupName { get; set; }
+
+    /// <summary>当前使用的口袋槽位（1=主力，2=超限，3=兜底）。</summary>
+    public int? PocketSlot { get; set; }
+
+    /// <summary>当前口袋是否处于到达财务充值时间后的自动回血试探态。</summary>
+    public bool PocketIsRefillTrial { get; set; }
+
+    /// <summary>同一口袋组内按序待命的后备口袋（仅在当前口袋触发计费/余额不足时当次请求内无感切换；5xx 宕机不试同上游口袋）。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public List<GatewayResolvedPocket>? BackupPockets { get; set; }
 
     /// <summary>
     /// 模型池 ID
@@ -970,6 +1011,14 @@ public class ModelResolutionPlan
     /// </summary>
     public string SelectionReason { get; init; } = string.Empty;
 }
+
+/// <summary>同一额度口袋组内已解密的后备口袋快照（仅在进程内发送链路消费，不序列化出境）。</summary>
+public sealed record GatewayResolvedPocket(
+    int Slot,
+    string? Label,
+    string ApiKey,
+    string? KeyFingerprint,
+    bool IsRefillTrial);
 
 /// <summary>
 /// 原始配置的模型信息（用于展示降级前的状态）

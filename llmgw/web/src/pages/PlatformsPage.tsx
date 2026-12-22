@@ -4,9 +4,11 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
+  BellRing,
   FileText,
   Globe,
   KeyRound,
+  Layers,
   Loader2,
   MoreHorizontal,
   Plus,
@@ -18,9 +20,11 @@ import {
 import {
   claimPlatformToGateway,
   deletePlatformApiKey,
+  getBarkAlertSettings,
   getLogicalModels,
   getModels,
   getPlatforms,
+  getPocketGroups,
   getProviderKeyOverview,
   getProviderPresets,
   getUpstreamModels,
@@ -33,10 +37,12 @@ import {
   verifyProviderKeys,
 } from '@/lib/api';
 import type {
+  BarkAlertSettings,
   LogicalModelItem,
   ModelItem,
   PlatformItem,
   PlatformTestResult,
+  PocketGroupItem,
   ProviderPresetItem,
   UpdatePlatformRequest,
   UpstreamModelsData,
@@ -96,6 +102,7 @@ import {
   ProviderProxyDrawer,
   ProviderRowMenu,
 } from '@/components/a3/ProviderExtraDrawers';
+import { PocketGroupDrawer, PocketGroupSummaryBar } from '@/components/a3/PocketGroupDrawer';
 
 type PlatformSection = 'provider' | 'catalog' | 'imagegen';
 type ProviderFilter = 'all' | 'attn' | 'off';
@@ -167,6 +174,8 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
   const [ownedModels, setOwnedModels] = useState<ModelItem[]>([]);
   const [modelsState, setModelsState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [logicalModels, setLogicalModels] = useState<LogicalModelItem[]>([]);
+  const [pocketGroups, setPocketGroups] = useState<PocketGroupItem[]>([]);
+  const [barkSummary, setBarkSummary] = useState<BarkAlertSettings | null>(null);
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [verifyingAll, setVerifyingAll] = useState(false);
@@ -228,11 +237,29 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
     }
   }, []);
 
+  const loadPocketAndBark = useCallback(async (isAlive: () => boolean = () => true) => {
+    try {
+      const pgRes = await getPocketGroups();
+      if (isAlive() && pgRes.success && Array.isArray(pgRes.data?.items)) {
+        setPocketGroups(pgRes.data.items);
+      }
+    } catch { /* ignore */ }
+    if (canWrite) {
+      try {
+        const bRes = await getBarkAlertSettings();
+        if (isAlive() && bRes.success && Array.isArray(bRes.data?.devices)) {
+          setBarkSummary(bRes.data);
+        }
+      } catch { /* ignore */ }
+    }
+  }, [canWrite]);
+
   const reloadAll = useCallback(() => {
     void reloadPlatforms();
     void loadKeyOverview();
     void refreshOwnedModels();
-  }, [reloadPlatforms, loadKeyOverview, refreshOwnedModels]);
+    void loadPocketAndBark();
+  }, [reloadPlatforms, loadKeyOverview, refreshOwnedModels, loadPocketAndBark]);
 
   useEffect(() => {
     let alive = true;
@@ -240,6 +267,7 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
     void reloadPlatforms(isAlive);
     void loadKeyOverview(isAlive);
     void refreshOwnedModels(isAlive);
+    void loadPocketAndBark(isAlive);
     getProviderPresets().catch(() => null).then((res) => {
       if (alive && res?.success) setPresets(res.data.items);
     });
@@ -341,7 +369,7 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
   const rowById = useCallback((id: string) => mergedRows.find((r) => r.p.id === id) ?? null, [mergedRows]);
   const closeDrawer = useCallback(() => {
     setEditId(null);
-    q.set({ open: null, tab: null, rt: null, providerId: null, providerTab: null });
+    q.set({ open: null, tab: null, rt: null, pg: null, providerId: null, providerTab: null });
   }, [q]);
 
   const toKeyTarget = (row: MergedProviderRow): KeyTarget => ({
@@ -681,6 +709,12 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
         }
         actions={
           <>
+            {canWrite ? (
+              <Link className="a3-btn is-ghost" to="/gateway-settings#bark-alerts" data-a3="open-bark-alerts">
+                <BellRing className="a3-ic-sm" />
+                {barkSummary?.enabled ? `Bark 告警（${barkSummary.devices.filter((d) => d.enabled).length} 台）` : 'Bark 告警'}
+              </Link>
+            ) : null}
             <button type="button" className="a3-btn is-ghost" data-a3="open-netdiag" onClick={() => q.set({ open: 'netdiag', tab: null, rt: null })}>
               <Globe className="a3-ic-sm" />网络诊断
             </button>
@@ -850,6 +884,13 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
                           <span className="a3-sub a3-mono">{row.host}</span>
                           {p.authority !== 'llm_gateway' ? <Tag tone="warn">待认领</Tag> : null}
                         </div>
+                        {p.authority === 'llm_gateway' ? (
+                          <PocketGroupSummaryBar
+                            groups={pocketGroups.filter((g) => g.platformId === p.id)}
+                            canWrite={canWrite}
+                            onOpenManage={(pgId) => q.set({ open: `pockets-${p.id}`, pg: pgId ?? null, tab: null, rt: null })}
+                          />
+                        ) : null}
                       </td>
                       <td className="a3-keep">
                         {row.keyStatus === 'unreadable' ? (
@@ -1095,7 +1136,28 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
             }
           >
             {tab === 'key' ? (
-              <ProviderKeyTabContent
+              <>
+                {p.authority === 'llm_gateway' ? (
+                  <Sec
+                    title="三口袋防超限轮换（1主力 / 2超限 / 3兜底）"
+                    action={canWrite ? (
+                      <button
+                        type="button"
+                        className="a3-link is-accent a3-small"
+                        onClick={() => q.set({ open: `pockets-${p.id}`, pg: null, tab: null })}
+                      >
+                        <Layers className="a3-ic-sm" />打开口袋组工作台
+                      </button>
+                    ) : null}
+                  >
+                    <PocketGroupSummaryBar
+                      groups={pocketGroups.filter((g) => g.platformId === p.id)}
+                      canWrite={canWrite}
+                      onOpenManage={(pgId) => q.set({ open: `pockets-${p.id}`, pg: pgId ?? null, tab: null })}
+                    />
+                  </Sec>
+                ) : null}
+                <ProviderKeyTabContent
                 provider={p}
                 canWrite={canWrite}
                 busy={busyId === p.id}
@@ -1120,6 +1182,7 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
                 onReplace={() => q.set({ open: `replace-${p.id}`, tab: null })}
                 onOpenRotation={(rtId) => q.set({ open: 'rotation', rt: rtId, tab: null })}
               />
+              </>
             ) : null}
 
             {tab === 'conn' ? (
@@ -1278,6 +1341,24 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
               void loadKeyOverview();
               void refreshOwnedModels();
               closeDrawer();
+            }}
+          />
+        );
+      })() : null}
+
+      {open?.startsWith('pockets-') && rowById(open.slice(8)) ? (() => {
+        const row = rowById(open.slice(8))!;
+        return (
+          <PocketGroupDrawer
+            provider={row.p}
+            groups={pocketGroups.filter((g) => g.platformId === row.p.id)}
+            initialGroupId={q.get('pg')}
+            canWrite={canWrite && row.p.authority === 'llm_gateway'}
+            onClose={closeDrawer}
+            onChanged={(msg) => {
+              if (msg) setToast(msg);
+              void loadPocketAndBark();
+              void refreshOwnedModels();
             }}
           />
         );

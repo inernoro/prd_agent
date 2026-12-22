@@ -3,6 +3,8 @@ using PrdAgent.LlmGw.ModelUpgrades;
 using PrdAgent.LlmGw.ModelReferences;
 using PrdAgent.LlmGw.Overview;
 using PrdAgent.LlmGw.KeyLoop;
+using PrdAgent.LlmGw.KeyPockets;
+using PrdAgent.LlmGw.Alerts;
 // AI 大模型网关 —— 独立观测/登录后端（与 MAP 物理隔离）。
 //
 // 设计意图（见 doc/design.platform.llm-gateway.physical-isolation.md）：
@@ -313,6 +315,8 @@ builder.Services.ConfigureHttpJsonOptions(o =>
 builder.Services.AddModelReferences(gatewayDatabase, mapDatabase, config, internalTenantId);
 builder.Services.AddModelUpgrades(gatewayDatabase, mapDatabase, config, internalTenantId);
 builder.Services.AddKeyLoop(gatewayDatabase, mapDatabase, config, internalTenantId);
+builder.Services.AddBarkAlerts(gatewayDatabase, config);
+builder.Services.AddPocketGroups(gatewayDatabase, mapDatabase, config, internalTenantId);
 
 var app = builder.Build();
 
@@ -3771,6 +3775,8 @@ app.MapModelUpgrades(jsonOptions);
 app.MapModelReferences(jsonOptions);
 app.MapOverviewConsoleEndpoints(gatewayDatabase, mapDatabase, config, jsonOptions, internalTenantId, gitCommit);
 app.MapKeyLoopEndpoints(jsonOptions);
+app.MapBarkAlertEndpoints(jsonOptions);
+app.MapPocketGroupEndpoints(jsonOptions);
 
 app.MapGet("/gw/platforms", async (HttpContext http) =>
 {
@@ -6141,7 +6147,7 @@ app.MapGet("/gw/logical-models/{id}/call-trace", async (HttpContext http, string
     // SkipReason 打架——同一屏给两个互相矛盾的答案，比不给还糟。
     var candidates = item.Offerings
         .Select(x => new CallTracePlanner.RouteCandidate(
-            x.Id, x.Priority, x.Weight, x.HealthStatus, x.Enabled, x.TargetUsable))
+            x.Id, x.Priority, x.Weight, x.HealthStatus, x.Enabled, x.TargetUsable, x.AvgLatencyMs))
         .ToList();
     var weighted = CallTracePlanner.IsWeighted(item.RoutingStrategy);
     var nameById = item.Offerings.ToDictionary(
@@ -6515,9 +6521,9 @@ app.MapPost("/gw/logical-models", async (HttpContext http, [FromBody] CreateLogi
         return Json(ApiEnvelope<LogicalModelItem>.Fail("INVALID_NAME", "模型名称长度必须为 2 到 120"), jsonOptions, 400);
     if (modelType.Length is < 2 or > 40 || !System.Text.RegularExpressions.Regex.IsMatch(modelType, "^[a-z0-9-]+$"))
         return Json(ApiEnvelope<LogicalModelItem>.Fail("INVALID_MODEL_TYPE", "模型类型格式不正确"), jsonOptions, 400);
-    var strategy = (body?.RoutingStrategy ?? "priority").Trim().ToLowerInvariant();
-    if (strategy is not ("priority" or "weighted"))
-        return Json(ApiEnvelope<LogicalModelItem>.Fail("INVALID_STRATEGY", "路由策略仅支持 priority 或 weighted"), jsonOptions, 400);
+    var strategy = CallTracePlanner.NormalizeStrategy(body?.RoutingStrategy ?? "priority");
+    if (strategy is null)
+        return Json(ApiEnvelope<LogicalModelItem>.Fail("INVALID_STRATEGY", "路由策略仅支持 priority、weighted、round_robin 或 least_latency"), jsonOptions, 400);
 
     var tenantId = TenantAccess.GetRequired(http).TenantId;
     var normalized = publicId.ToLowerInvariant();
@@ -6986,9 +6992,9 @@ app.MapPut("/gw/logical-models/{id}", async (HttpContext http, string id, [FromB
     }
     if (body.RoutingStrategy is not null)
     {
-        var strategy = body.RoutingStrategy.Trim().ToLowerInvariant();
-        if (strategy is not ("priority" or "weighted"))
-            return Json(ApiEnvelope<LogicalModelItem>.Fail("INVALID_STRATEGY", "路由策略仅支持 priority 或 weighted"), jsonOptions, 400);
+        var strategy = CallTracePlanner.NormalizeStrategy(body.RoutingStrategy);
+        if (strategy is null)
+            return Json(ApiEnvelope<LogicalModelItem>.Fail("INVALID_STRATEGY", "路由策略仅支持 priority、weighted、round_robin 或 least_latency"), jsonOptions, 400);
         updates.Add(Builders<BsonDocument>.Update.Set("RoutingStrategy", strategy));
     }
     if (body.Capabilities is not null)
@@ -14177,6 +14183,16 @@ app.MapPost("/gw/models", async (HttpContext http, [FromBody] CreateModelRequest
     var now = DateTime.UtcNow;
     var document = GatewayConfigurationProvisioning.BuildModelDocument(draft, tenantId, id, encryptedApiKey, now);
     if (body?.ManualRoutingOnly == true) document["ManualRoutingOnly"] = true;
+    if (!string.IsNullOrWhiteSpace(body?.PocketGroupId))
+    {
+        var pgId = body.PocketGroupId.Trim();
+        var pgExists = await gatewayDatabase.GetCollection<BsonDocument>(PocketSchedulePolicy.CollectionName)
+            .Find(fb.And(fb.Eq("TenantId", tenantId), fb.Eq("PlatformId", draft.PlatformId), fb.Eq("_id", pgId)))
+            .AnyAsync();
+        if (!pgExists)
+            return Json(ApiEnvelope<CreateModelResult>.Fail("POCKET_GROUP_NOT_FOUND", "指定的额度口袋组不存在或不属于该上游供应方"), jsonOptions, 404);
+        document["PocketGroupId"] = pgId;
+    }
     /*
       手工新增这条路径同样要盖放行戳，否则它就是名录门的一个盲区：
       管理员一个字一个字敲进来的名录外模型，会被同步进托管默认池，然后在第一次真实请求时
@@ -14654,6 +14670,35 @@ app.MapPut("/gw/models/{id}", async (HttpContext http, string id, [FromBody] Upd
             { "perCallTo", ToBsonAuditValue(body.PricePerCall) },
             { "currencyFrom", ToBsonAuditValue(doc.AsNullableString("PriceCurrency")) },
             { "currencyTo", requestedCurrency },
+        });
+    }
+
+    if (body.ClearPocketGroup == true)
+    {
+        update = update.Unset("PocketGroupId");
+        changes.Add("pocketGroupId", new BsonDocument
+        {
+            { "from", ToBsonAuditValue(doc.AsNullableString("PocketGroupId")) },
+            { "to", BsonNull.Value },
+        });
+    }
+    else if (!string.IsNullOrWhiteSpace(body.PocketGroupId))
+    {
+        var pgId = body.PocketGroupId.Trim();
+        var modelPlatformId = doc.AsNullableString("PlatformId") ?? string.Empty;
+        var pgExists = await gatewayDatabase.GetCollection<BsonDocument>(PocketSchedulePolicy.CollectionName)
+            .Find(Builders<BsonDocument>.Filter.And(
+                Builders<BsonDocument>.Filter.Eq("TenantId", TenantAccess.GetRequired(http).TenantId),
+                Builders<BsonDocument>.Filter.Eq("PlatformId", modelPlatformId),
+                Builders<BsonDocument>.Filter.Eq("_id", pgId)))
+            .AnyAsync();
+        if (!pgExists)
+            return Json(ApiEnvelope<ModelItem>.Fail("POCKET_GROUP_NOT_FOUND", "指定的额度口袋组不存在或不属于该模型所属上游"), jsonOptions, 404);
+        update = update.Set("PocketGroupId", pgId);
+        changes.Add("pocketGroupId", new BsonDocument
+        {
+            { "from", ToBsonAuditValue(doc.AsNullableString("PocketGroupId")) },
+            { "to", pgId },
         });
     }
 
@@ -15240,6 +15285,10 @@ app.MapDelete("/gw/platforms/{id}", async (HttpContext http, string id, bool? cl
         return Json(ApiEnvelope<PlatformDeleteBlockers>.Fail("PLATFORM_DELETE_INCOMPLETE",
             "上游副本清理尚未完成，可能已有一侧删除或被其他操作更新。请刷新并检查审计后重试；公开模型和 MAP 业务设置未删除。"), jsonOptions, 409);
     }
+    await gatewayDatabase.GetCollection<BsonDocument>(PocketSchedulePolicy.CollectionName)
+        .DeleteManyAsync(Builders<BsonDocument>.Filter.And(
+            Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
+            Builders<BsonDocument>.Filter.Eq("PlatformId", id)));
     try { await CompleteRequiredOperationAuditAsync(operationAudits, tenantId, deleteAudit, success: true, reason: null); }
     catch { return Json(ApiEnvelope<PlatformDeleteBlockers>.Fail("PLATFORM_AUDIT_PENDING", "上游及旧副本已删除，审计仍待收口，请刷新列表并检查审计"), jsonOptions, 503); }
     return Json(ApiEnvelope<PlatformDeleteBlockers>.Ok(new PlatformDeleteBlockers()), jsonOptions);
@@ -19148,6 +19197,7 @@ static ModelItem MapModel(BsonDocument d)
         ApiUrl = d.AsNullableString("ApiUrl"),
         Protocol = d.AsNullableString("Protocol"),
         PlatformId = d.AsNullableString("PlatformId"),
+        PocketGroupId = d.AsNullableString("PocketGroupId"),
         Group = d.AsNullableString("Group"),
         Timeout = d.AsNullableInt("Timeout") ?? 0,
         MaxRetries = d.AsNullableInt("MaxRetries") ?? 0,
@@ -19499,6 +19549,7 @@ static LogicalModelItem MapLogicalModel(
                 ConsecutiveSuccesses = x.AsNullableInt("ConsecutiveSuccesses") ?? 0,
                 MaxConcurrency = x.AsNullableInt("MaxConcurrency"),
                 RateLimitPerMinute = x.AsNullableInt("RateLimitPerMinute"),
+                AvgLatencyMs = x.AsNullableLong("AvgLatencyMs"),
                 Notes = x.AsNullableString("Notes"),
             };
         }).ToList();
@@ -19543,11 +19594,13 @@ static LogicalModelItem MapLogicalModel(
 
     var candidates = offerings
         .Select(x => new CallTracePlanner.RouteCandidate(
-            x.Id, x.Priority, x.Weight, x.HealthStatus, x.Enabled, TargetUsable(x)))
+            x.Id, x.Priority, x.Weight, x.HealthStatus, x.Enabled, TargetUsable(x), x.AvgLatencyMs))
         .ToList();
     // seed 固定 0：面板是给人看的静态推演，不能每刷新一次换一个答案。
     // 运行时那边的 seed 由 requestId 派生，所以按权重分配时面板不指名道姓，只给比例。
-    var queue = CallTracePlanner.Queue(candidates, CallTracePlanner.IsWeighted(strategy), 0);
+    var queue = string.Equals(CallTracePlanner.NormalizeStrategy(strategy), CallTracePlanner.StrategyLeastLatency, StringComparison.Ordinal)
+        ? CallTracePlanner.QueueByStrategy(candidates, strategy, 0)
+        : CallTracePlanner.Queue(candidates, CallTracePlanner.IsWeighted(strategy), 0);
     var positionById = queue
         .Select((x, index) => (x.Id, Position: index + 1))
         .ToDictionary(x => x.Id, x => x.Position, StringComparer.Ordinal);

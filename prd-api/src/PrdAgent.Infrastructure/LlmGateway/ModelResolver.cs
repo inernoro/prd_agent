@@ -27,6 +27,9 @@ public class ModelResolver : IModelResolver
     private readonly ILLMRequestContextAccessor? _requestContext;
     private readonly string _internalTenantId;
 
+    internal LlmGatewayDataContext? GatewayDb => _gatewayDb;
+    internal IConfiguration Configuration => _config;
+
     /// <summary>
     /// 名录门的执行档。默认 enforce（拦下并结构化失败）。
     ///
@@ -1502,9 +1505,9 @@ public class ModelResolver : IModelResolver
         var seedText = $"{_requestContext?.Current?.RequestId ?? Guid.NewGuid().ToString("N")}::{logical.Id}";
         var seed = BitConverter.ToUInt32(SHA256.HashData(Encoding.UTF8.GetBytes(seedText)), 0);
         var byId = offerings.ToDictionary(x => x.Id, StringComparer.Ordinal);
-        var queue = GatewayRouteSelection.Queue(
+        var queue = GatewayRouteSelection.QueueByStrategy(
             offerings.Select(ToRouteCandidate).ToList(),
-            GatewayRouteSelection.IsWeighted(logical.RoutingStrategy),
+            logical.RoutingStrategy,
             seed);
         return queue.Select(x => byId[x.Id]).ToList();
     }
@@ -1519,7 +1522,7 @@ public class ModelResolver : IModelResolver
     /// </summary>
     internal static GatewayRouteSelection.RouteCandidate ToRouteCandidate(GatewayModelOffering offering)
         => new(offering.Id, offering.Priority, offering.Weight, (int)offering.HealthStatus, offering.Enabled,
-            TargetUsable: true);
+            TargetUsable: true, AvgLatencyMs: offering.AvgLatencyMs);
 
     private async Task<ModelResolutionResult?> TryBuildLogicalOfferingResolutionAsync(
         GatewayLogicalModel logical,
@@ -1643,15 +1646,20 @@ public class ModelResolver : IModelResolver
             CreatedAt = platform.CreatedAt,
             UpdatedAt = platform.UpdatedAt
         };
-        var encryptedKey = string.IsNullOrWhiteSpace(model.ApiKeyEncrypted)
-            ? platform.ApiKeyEncrypted
-            : model.ApiKeyEncrypted;
-        var apiKeyValue = ApiKeyCryptoKeyRing.DecryptPlainOrNull(encryptedKey, _config);
+        var pocketResult = await ResolveModelPocketOrKeyAsync(platform, model, requireEnabled, ct);
+        if (pocketResult.ExhaustedOrDisabled)
+            return null;
+
         var modelResolution = ModelResolutionResult.FromPool(
-            "LogicalModel", expectedModel, item, logicalGroup, endpointPlatform, apiKeyValue, model,
+            "LogicalModel", expectedModel, item, logicalGroup, endpointPlatform, pocketResult.ApiKey, model,
             logical.Id, logical.PublicId, string.IsNullOrEmpty(offering.Id) ? null : offering.Id, "model", offering.MaxConcurrency,
             offering.RateLimitPerMinute, offering.EndpointPath);
         modelResolution.AcceptedModelAliases = [.. logical.Aliases];
+        modelResolution.PocketGroupId = pocketResult.PocketGroupId;
+        modelResolution.PocketGroupName = pocketResult.PocketGroupName;
+        modelResolution.PocketSlot = pocketResult.PocketSlot;
+        modelResolution.PocketIsRefillTrial = pocketResult.IsRefillTrial;
+        modelResolution.BackupPockets = pocketResult.BackupPockets;
         return modelResolution;
     }
 
@@ -1790,9 +1798,17 @@ public class ModelResolver : IModelResolver
                 appCallerCode);
         }
 
-        var apiKey = ApiKeyCryptoKeyRing.DecryptPlainOrNull(model.ApiKeyEncrypted, _config);
-        if (string.IsNullOrWhiteSpace(apiKey))
-            apiKey = ApiKeyCryptoKeyRing.DecryptPlainOrNull(platform.ApiKeyEncrypted, _config);
+        var pocketResult = await ResolveModelPocketOrKeyAsync(platform, model, requireEnabled: true, ct);
+        if (pocketResult.ExhaustedOrDisabled)
+        {
+            return ModelResolutionResult.NotFound(
+                expectedModel ?? modelId,
+                $"PinnedModel 绑定的额度口袋组当前无可用额度口袋: platform={platformId}, model={modelId}",
+                GatewayRouteFailure.OfferingUnresolvable,
+                "pinned-pocket-exhausted",
+                appCallerCode);
+        }
+        var apiKey = pocketResult.ApiKey;
 
         if (string.IsNullOrWhiteSpace(model.ApiUrl) && string.IsNullOrWhiteSpace(platform.ApiUrl))
         {
@@ -1820,7 +1836,13 @@ public class ModelResolver : IModelResolver
             platform.Name,
             model.ModelName);
 
-        return ModelResolutionResult.FromPinned(expectedModel ?? model.ModelName, model, platform, apiKey);
+        var pinnedResolution = ModelResolutionResult.FromPinned(expectedModel ?? model.ModelName, model, platform, apiKey);
+        pinnedResolution.PocketGroupId = pocketResult.PocketGroupId;
+        pinnedResolution.PocketGroupName = pocketResult.PocketGroupName;
+        pinnedResolution.PocketSlot = pocketResult.PocketSlot;
+        pinnedResolution.PocketIsRefillTrial = pocketResult.IsRefillTrial;
+        pinnedResolution.BackupPockets = pocketResult.BackupPockets;
+        return pinnedResolution;
     }
 
 
@@ -2228,6 +2250,220 @@ public class ModelResolver : IModelResolver
                 exchange.Id, exchange.Name);
         }
         return exchange;
+    }
+
+    private sealed record ResolvedPocketSelection(
+        string? ApiKey,
+        string? PocketGroupId = null,
+        string? PocketGroupName = null,
+        int? PocketSlot = null,
+        bool IsRefillTrial = false,
+        List<GatewayResolvedPocket>? BackupPockets = null,
+        bool ExhaustedOrDisabled = false);
+
+    private async Task<ResolvedPocketSelection> ResolveModelPocketOrKeyAsync(
+        LLMPlatform platform,
+        LLMModel model,
+        bool requireEnabled,
+        CancellationToken ct)
+    {
+        if (_gatewayDb is not null)
+        {
+            GatewayKeyPocketGroup? pocketGroup = null;
+            var pocketGroups = _gatewayDb.Context.Database.GetCollection<GatewayKeyPocketGroup>(GatewayKeyPocketGroup.CollectionName);
+
+            if (!string.IsNullOrWhiteSpace(model.PocketGroupId))
+            {
+                pocketGroup = await pocketGroups.Find(x =>
+                        x.TenantId == CurrentTenantId && x.Id == model.PocketGroupId.Trim())
+                    .FirstOrDefaultAsync(ct);
+            }
+            else if (string.IsNullOrWhiteSpace(model.ApiKeyEncrypted))
+            {
+                pocketGroup = await pocketGroups.Find(x =>
+                        x.TenantId == CurrentTenantId
+                        && x.PlatformId == platform.Id
+                        && x.IsDefault
+                        && x.Enabled)
+                    .FirstOrDefaultAsync(ct);
+            }
+
+            if (pocketGroup is not null && pocketGroup.Pockets is { Count: > 0 })
+            {
+                if (!pocketGroup.Enabled && requireEnabled)
+                    return new ResolvedPocketSelection(null, pocketGroup.Id, pocketGroup.Name, ExhaustedOrDisabled: true);
+
+                var ordered = GatewayKeyPocketPolicy.SelectOrderedEligiblePockets(pocketGroup, DateTime.UtcNow);
+                var usable = new List<GatewayResolvedPocket>(ordered.Count);
+                foreach (var (slotDoc, isTrial) in ordered)
+                {
+                    var plain = ApiKeyCryptoKeyRing.DecryptPlainOrNull(slotDoc.ApiKeyEncrypted, _config);
+                    if (!string.IsNullOrWhiteSpace(plain))
+                    {
+                        usable.Add(new GatewayResolvedPocket(
+                            slotDoc.Slot,
+                            slotDoc.Label,
+                            plain!,
+                            slotDoc.KeyFingerprint,
+                            isTrial));
+                    }
+                }
+
+                if (usable.Count > 0)
+                {
+                    var primary = usable[0];
+                    var backups = usable.Count > 1 ? usable.Skip(1).ToList() : null;
+                    return new ResolvedPocketSelection(
+                        primary.ApiKey,
+                        pocketGroup.Id,
+                        pocketGroup.Name,
+                        primary.Slot,
+                        primary.IsRefillTrial,
+                        backups);
+                }
+
+                if (requireEnabled)
+                {
+                    _logger.LogInformation(
+                        "[ModelResolver] 额度口袋组 {GroupName}({GroupId}) 当前全部口袋均在耗尽等待充值期内，跳过该线路交由模型池下一上游承接",
+                        pocketGroup.Name,
+                        pocketGroup.Id);
+                    return new ResolvedPocketSelection(null, pocketGroup.Id, pocketGroup.Name, ExhaustedOrDisabled: true);
+                }
+
+                // requireEnabled == false（如异步视频任务轮询/下载）：回退读取任意非空口袋密钥以保证查询不中断。
+                foreach (var fallbackSlot in pocketGroup.Pockets.OrderBy(p => p.Slot))
+                {
+                    var plain = ApiKeyCryptoKeyRing.DecryptPlainOrNull(fallbackSlot.ApiKeyEncrypted, _config);
+                    if (!string.IsNullOrWhiteSpace(plain))
+                    {
+                        return new ResolvedPocketSelection(
+                            plain,
+                            pocketGroup.Id,
+                            pocketGroup.Name,
+                            fallbackSlot.Slot);
+                    }
+                }
+            }
+        }
+
+        var encryptedKey = string.IsNullOrWhiteSpace(model.ApiKeyEncrypted)
+            ? platform.ApiKeyEncrypted
+            : model.ApiKeyEncrypted;
+        return new ResolvedPocketSelection(ApiKeyCryptoKeyRing.DecryptPlainOrNull(encryptedKey, _config));
+    }
+
+    public async Task<DateTime?> MarkPocketExhaustedAsync(
+        string tenantId,
+        string pocketGroupId,
+        int slot,
+        string errorCode,
+        string reason,
+        CancellationToken ct = default)
+    {
+        if (_gatewayDb is null || string.IsNullOrWhiteSpace(pocketGroupId))
+            return null;
+
+        try
+        {
+            var effectiveTenant = string.IsNullOrWhiteSpace(tenantId) ? CurrentTenantId : tenantId;
+            var coll = _gatewayDb.Context.Database.GetCollection<GatewayKeyPocketGroup>(GatewayKeyPocketGroup.CollectionName);
+            var group = await coll.Find(x => x.TenantId == effectiveTenant && x.Id == pocketGroupId)
+                .FirstOrDefaultAsync(ct);
+            var pocket = group?.Pockets.FirstOrDefault(p => p.Slot == slot);
+            if (group is null || pocket is null)
+                return null;
+
+            var now = DateTime.UtcNow;
+            var nextRefill = GatewayKeyPocketPolicy.ComputeNextRefillUtc(
+                pocket.RefillSchedule,
+                pocket.TimezoneOffsetMinutes,
+                now);
+
+            var filter = Builders<GatewayKeyPocketGroup>.Filter.And(
+                Builders<GatewayKeyPocketGroup>.Filter.Eq(x => x.TenantId, effectiveTenant),
+                Builders<GatewayKeyPocketGroup>.Filter.Eq(x => x.Id, pocketGroupId),
+                Builders<GatewayKeyPocketGroup>.Filter.ElemMatch(x => x.Pockets, p => p.Slot == slot));
+
+            var update = Builders<GatewayKeyPocketGroup>.Update
+                .Set("Pockets.$.State", "exhausted")
+                .Set("Pockets.$.ExhaustedAt", now)
+                .Set("Pockets.$.NextRefillAt", nextRefill)
+                .Set("Pockets.$.LastErrorCode", errorCode)
+                .Set("Pockets.$.LastErrorReason", reason)
+                .Set(x => x.UpdatedAt, now);
+
+            await coll.UpdateOneAsync(filter, update, cancellationToken: ct);
+            return nextRefill;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[ModelResolver] 标记口袋耗尽失败 group={GroupId} slot={Slot}", pocketGroupId, slot);
+            return null;
+        }
+    }
+
+    public async Task MarkPocketRecoveredAsync(
+        string tenantId,
+        string pocketGroupId,
+        int slot,
+        CancellationToken ct = default)
+    {
+        if (_gatewayDb is null || string.IsNullOrWhiteSpace(pocketGroupId))
+            return;
+
+        try
+        {
+            var effectiveTenant = string.IsNullOrWhiteSpace(tenantId) ? CurrentTenantId : tenantId;
+            var now = DateTime.UtcNow;
+            var coll = _gatewayDb.Context.Database.GetCollection<GatewayKeyPocketGroup>(GatewayKeyPocketGroup.CollectionName);
+            var filter = Builders<GatewayKeyPocketGroup>.Filter.And(
+                Builders<GatewayKeyPocketGroup>.Filter.Eq(x => x.TenantId, effectiveTenant),
+                Builders<GatewayKeyPocketGroup>.Filter.Eq(x => x.Id, pocketGroupId),
+                Builders<GatewayKeyPocketGroup>.Filter.ElemMatch(x => x.Pockets, p => p.Slot == slot));
+
+            var update = Builders<GatewayKeyPocketGroup>.Update
+                .Set("Pockets.$.State", "ready")
+                .Set("Pockets.$.ExhaustedAt", (DateTime?)null)
+                .Set("Pockets.$.NextRefillAt", (DateTime?)null)
+                .Set("Pockets.$.LastRecoveredAt", now)
+                .Set("Pockets.$.LastUsedAt", now)
+                .Set(x => x.UpdatedAt, now);
+
+            await coll.UpdateOneAsync(filter, update, cancellationToken: ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[ModelResolver] 标记口袋充值恢复失败 group={GroupId} slot={Slot}", pocketGroupId, slot);
+        }
+    }
+
+    public async Task RecordOfferingLatencyAsync(
+        string? offeringId,
+        long durationMs,
+        CancellationToken ct = default)
+    {
+        if (_gatewayDb is null || string.IsNullOrWhiteSpace(offeringId) || durationMs <= 0)
+            return;
+
+        try
+        {
+            var coll = _gatewayDb.Context.Database.GetCollection<GatewayModelOffering>("llmgw_model_offerings");
+            var existing = await coll.Find(x => x.TenantId == CurrentTenantId && x.Id == offeringId)
+                .Project(x => x.AvgLatencyMs)
+                .FirstOrDefaultAsync(ct);
+            var ema = existing is > 0
+                ? (existing.Value * 7 + durationMs * 3) / 10
+                : durationMs;
+            await coll.UpdateOneAsync(
+                x => x.TenantId == CurrentTenantId && x.Id == offeringId,
+                Builders<GatewayModelOffering>.Update.Set(x => x.AvgLatencyMs, Math.Max(1, ema)),
+                cancellationToken: ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "[ModelResolver] 更新线路延迟统计忽略异常 offering={OfferingId}", offeringId);
+        }
     }
 
     private string CurrentTenantId
