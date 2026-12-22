@@ -39,7 +39,7 @@ public partial class WebPagesController : ControllerBase
     {
         if (string.Equals(extension, ".zip", StringComparison.OrdinalIgnoreCase))
             return HostedSiteUploadLimits.IsWithinPackageLimit(bytes) ? null : "ZIP 文件不能超过 5000 MB";
-        // 旧版直接上传仍会在内存中包装媒体，超出预算的视频需走分片入口。
+        // 保留旧客户端的请求上限，更大的视频只接受分片上传。
         return HostedSiteUploadLimits.ValidateSingleFileSize(bytes, extension)
                ?? (bytes > MaxSingleFileSize ? "视频超过 500 MB，请在网页托管页面分片上传，单个视频最大 2 GB" : null);
     }
@@ -345,16 +345,20 @@ public partial class WebPagesController : ControllerBase
         var sizeError = ValidateUploadSize(file.Length, ext);
         if (sizeError != null)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, sizeError));
-        if (ext == ".zip")
+        var wrapOnDisk = IsWrappedUploadExtension(ext) && HostedSiteService.IsLargeBinary(file.FileName, file.Length);
+        if (ext == ".zip" || wrapOnDisk)
         {
             try
             {
-                using var zipStream = file.OpenReadStream();
+                await using var zipStream = wrapOnDisk
+                    ? await OpenMediaArchiveAsync(file, ext, title)
+                    : file.OpenReadStream();
                 var zipTags = string.IsNullOrWhiteSpace(tags) ? new List<string>()
                     : tags.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
                 var zipTitle = string.IsNullOrWhiteSpace(title) ? Path.GetFileNameWithoutExtension(file.FileName) : title;
                 var zipSite = await _siteService.CreateFromZipAsync(userId, zipStream, zipTitle, description, folder, zipTags,
-                    uploadId: uploadId, entryFile: openAsDirectory ? string.Empty : entryFile);
+                    wrappedAssetType: WrappedUploadType(ext), uploadId: uploadId,
+                    entryFile: wrapOnDisk ? null : openAsDirectory ? string.Empty : entryFile);
                 return Ok(ApiResponse<object>.Ok(zipSite));
             }
             catch (InvalidOperationException ex)
@@ -445,8 +449,15 @@ public partial class WebPagesController : ControllerBase
     // 媒体文件 → 网页壳子
     // ─────────────────────────────────────────────
 
-    /// <summary>把媒体文件（视频/PDF/Markdown）包装成可托管的 ZIP（含 index.html 壳子 + 原文件）</summary>
-    internal static byte[] BuildWrapperZip(string originalFileName, byte[] fileBytes, string ext, string? title)
+    private Task<FileStream> OpenMediaArchiveAsync(IFormFile file, string ext, string? title)
+    {
+        var (assetName, html) = BuildWrapperPage(file.FileName, ext, title);
+        return HostedSiteOptimizationService.BuildMediaArchiveAsync(assetName, html, file.Length,
+            destination => file.CopyToAsync(destination, HttpContext.RequestAborted));
+    }
+
+    private static (string Name, string Html) BuildWrapperPage(
+        string originalFileName, string ext, string? title, byte[]? markdown = null)
     {
         // 资产文件名做安全清洗，避免路径穿越
         var safeAssetName = HostedSiteMediaPage.SanitizeFileName(originalFileName);
@@ -458,10 +469,16 @@ public partial class WebPagesController : ControllerBase
             ".pdf" => BuildPdfWrapper(safeAssetName, displayTitle),
             _ when ImageExtensions.Contains(ext) => BuildImageWrapper(safeAssetName, displayTitle),
             _ when HostedSiteUploadLimits.IsVideoFile(ext) => HostedSiteMediaPage.BuildVideoWrapper(safeAssetName, displayTitle),
-            _ when MarkdownExtensions.Contains(ext) => BuildMarkdownWrapper(fileBytes, displayTitle),
+            _ when MarkdownExtensions.Contains(ext) && markdown != null => BuildMarkdownWrapper(markdown, displayTitle),
             _ => throw new InvalidOperationException($"未识别的包装类型: {ext}"),
         };
+        return (safeAssetName, indexHtml);
+    }
 
+    /// <summary>包装小文件与需要读取正文的 Markdown，生成入口页面和原始资源。</summary>
+    internal static byte[] BuildWrapperZip(string originalFileName, byte[] fileBytes, string ext, string? title)
+    {
+        var (safeAssetName, indexHtml) = BuildWrapperPage(originalFileName, ext, title, fileBytes);
         using var ms = new MemoryStream();
         using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
         {
@@ -1481,13 +1498,17 @@ public partial class WebPagesController : ControllerBase
         var sizeError = ValidateUploadSize(file.Length, ext);
         if (sizeError != null)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, sizeError));
-        if (ext == ".zip")
+        var wrapOnDisk = IsWrappedUploadExtension(ext) && HostedSiteService.IsLargeBinary(file.FileName, file.Length);
+        if (ext == ".zip" || wrapOnDisk)
         {
             try
             {
-                using var zipStream = file.OpenReadStream();
+                await using var zipStream = wrapOnDisk
+                    ? await OpenMediaArchiveAsync(file, ext, title: null)
+                    : file.OpenReadStream();
                 var zipSite = await _siteService.ReuploadAsync(
-                    id, GetUserId(), zipStream, file.FileName, uploadId: uploadId);
+                    id, GetUserId(), zipStream, wrapOnDisk ? Path.ChangeExtension(file.FileName, ".zip") : file.FileName,
+                    wrappedAssetType: WrappedUploadType(ext), uploadId: uploadId);
                 return Ok(ApiResponse<object>.Ok(zipSite));
             }
             catch (KeyNotFoundException)

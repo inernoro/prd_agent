@@ -26,6 +26,7 @@ public sealed class RegistryAssetStorage : IAssetStorage, IAssetStorageRuntimeIn
 
     public string ProviderName => _providerName;
     public IDirectFilmStorage? DirectFilms => _inner.DirectFilms;
+    public bool SupportsPrivateHostedVideoPreview => _inner.SupportsPrivateHostedVideoPreview;
     public Uri? SignHostedPreviewVideo(string key, DateTime sessionExpiresAt) =>
         _inner.SignHostedPreviewVideo(key, sessionExpiresAt);
 

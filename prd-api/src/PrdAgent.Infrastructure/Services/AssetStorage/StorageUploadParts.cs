@@ -8,7 +8,7 @@ internal static class StorageUploadParts
     internal static async Task WriteAsync(Stream source, long length,
         Func<int, byte[], CancellationToken, Task> writePart, CancellationToken ct)
     {
-        const string mismatch = "视频长度与文件信息不一致，请检查原文件并重新上传";
+        const string mismatch = "文件长度与上传信息不一致，请检查原文件并重新上传";
         if (length <= 0) throw new InvalidOperationException(mismatch);
         var buffer = new byte[(int)Math.Min(PartSize, length)];
         for (var number = 1; length > 0; number++)

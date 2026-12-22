@@ -64,6 +64,8 @@ public sealed partial class TencentCosStorage : IDirectFilmStorage
         return host;
     }
 
+    public bool SupportsPrivateHostedVideoPreview => true;
+
     public Uri? SignHostedPreviewVideo(string key, DateTime sessionExpiresAt) =>
         HostedPreviewVideo.Expiry(key, _prefix, sessionExpiresAt) is { } expires
             ? new Uri(SignFilmRead(key, null, expires))

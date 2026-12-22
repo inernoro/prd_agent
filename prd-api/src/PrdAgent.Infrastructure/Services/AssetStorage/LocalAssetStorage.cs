@@ -276,11 +276,20 @@ public class LocalAssetStorage : IAssetStorage
         ct.ThrowIfCancellationRequested();
         var source = ResolveKeyPath(sourceKey);
         var destination = ResolveKeyPath(destinationKey);
+        FileStream input;
+        try { input = File.OpenRead(source); }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new HostedCopySourceMissingException(ex);
+        }
+        await using var sourceStream = input;
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
         var staging = destination + "." + Guid.NewGuid().ToString("N") + ".partial";
         try
         {
-            await Task.Run(() => File.Copy(source, staging), ct);
+            await using (var output = new FileStream(staging, FileMode.CreateNew, FileAccess.Write,
+                FileShare.None, 65536, FileOptions.Asynchronous))
+                await sourceStream.CopyToAsync(output, ct);
             ct.ThrowIfCancellationRequested();
             var copied = new FileInfo(staging).Length;
             if (copied <= 0 || (length != 0 && copied != length))

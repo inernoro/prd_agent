@@ -166,9 +166,16 @@ public interface IAssetStorageRuntimeInfo
     string ProviderName { get; }
 }
 
+/// <summary>只表示复制源对象不存在。目标写入失败、存储空间不存在或不可访问必须继续报错。</summary>
+internal sealed class HostedCopySourceMissingException(Exception inner)
+    : FileNotFoundException("源文件已不存在，请确认原站点的文件后重试", inner);
+
 public interface IAssetStorage
 {
     IDirectFilmStorage? DirectFilms => null;
+
+    /// <summary>仅在临时视频能禁止匿名读取，并能签发短期直链时启用。</summary>
+    bool SupportsPrivateHostedVideoPreview => false;
 
     /// <summary>只为独立的临时预览视频签发短期 GET 地址。不可用时禁止回退到公开 URL 或代理正文。</summary>
     Uri? SignHostedPreviewVideo(string key, DateTime sessionExpiresAt) => null;

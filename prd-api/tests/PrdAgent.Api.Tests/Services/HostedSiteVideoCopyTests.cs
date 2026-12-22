@@ -2,10 +2,12 @@ using System.Net;
 using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
+using COSXML.CosException;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Driver;
 using Moq;
 using PrdAgent.Core.Models;
+using PrdAgent.Infrastructure.Services;
 using PrdAgent.Infrastructure.Services.AssetStorage;
 using Xunit;
 
@@ -80,6 +82,8 @@ public sealed class HostedSiteVideoCopyTests
         try
         {
             IAssetStorage storage = new LocalAssetStorage(dir.FullName);
+            await Assert.ThrowsAsync<HostedCopySourceMissingException>(() =>
+                storage.CopyVideoToKeyAsync(Source, Destination, 0, "video/mp4", CancellationToken.None));
             byte[] original = [0, 1, 2, 3, 255];
             await storage.UploadToKeyAsync(Source, original, "video/mp4", CancellationToken.None);
             Assert.Equal(original.LongLength,
@@ -91,6 +95,38 @@ public sealed class HostedSiteVideoCopyTests
             Assert.Empty(dir.GetFiles("*.partial", SearchOption.AllDirectories));
         }
         finally { dir.Delete(recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("copy", false, "NoSuchKey", 404, true)]
+    [InlineData("head", true, "NoSuchKey", 404, true)]
+    [InlineData("copy", false, "NoSuchBucket", 404, false)]
+    [InlineData("copy", true, "AccessDenied", 403, false)]
+    [InlineData("copy", false, "Timeout", 408, false)]
+    public async Task TeamCopy_OnlySkipsConfirmedMissingObjects(
+        string operation, bool cos, string code, int status, bool missing)
+    {
+        Exception failure = cos
+            ? new CosServerException(status, code) { errorCode = code }
+            : new AmazonS3Exception(code, ErrorType.Sender, code, "test", (HttpStatusCode)status);
+        var audit = new HostedVideoStorageAudit(null, NullLogger.Instance, "test", Destination);
+        var storage = new Mock<IAssetStorage>(MockBehavior.Strict);
+        const string path = "demo.mp4";
+        storage.Setup(x => x.BuildSiteKey("copy", path)).Returns(Destination);
+        storage.Setup(x => x.CopyVideoToKeyAsync(Source, Destination, 0, "video/mp4", default, It.IsAny<string>()))
+            .Returns(async () =>
+            {
+                await audit.SendAsync(operation, () => Task.FromException<CopyObjectResponse>(failure), default);
+                return 1L;
+            });
+        var service = new HostedSiteService(null!, storage.Object, null!, null!, null!, null!, null!, null!,
+            NullLogger<HostedSiteService>.Instance);
+        var file = new HostedSiteFile { Path = path, CosKey = Source, MimeType = "video/mp4" };
+        if (missing)
+            Assert.Null(await service.TryCopyTeamAssetAsync(file, "copy", default));
+        else
+            Assert.Same(failure, await Record.ExceptionAsync(() => service.TryCopyTeamAssetAsync(file, "copy", default)));
+        storage.Verify(x => x.TryDownloadBytesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

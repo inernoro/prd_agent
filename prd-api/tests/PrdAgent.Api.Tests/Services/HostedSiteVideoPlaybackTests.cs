@@ -19,7 +19,7 @@ public sealed class HostedSiteVideoPlaybackTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void PublishedPageAndPreviewUseStorageUrlsWithoutBindingRange(bool r2)
+    public async Task PublishedPageUsesStorageUrlsButOnlyPrivatePreviewsCanRedirect(bool r2)
     {
         using IDisposable provider = r2
             ? new CloudflareR2Storage("test-account", "test-id", "test-secret", "media",
@@ -39,25 +39,34 @@ public sealed class HostedSiteVideoPlaybackTests
         Assert.True(AssetStorageDeletePolicy.IsHostedSiteOptimizationTemporaryKey(key, "data"));
         Assert.NotEqual(key, HostedPreviewVideo.AllocateKey(storage, name));
         var expiry = DateTime.UtcNow.AddSeconds(90);
+        var service = new HostedSiteOptimizationService(null!, storage, null!,
+            NullLogger<HostedSiteOptimizationService>.Instance);
+        service.EnsurePrivateVideoPreview(["index.html", "logo.svg"]);
+        if (r2)
+        {
+            var error = Assert.Throws<InvalidOperationException>(() =>
+                service.EnsurePrivateVideoPreview(["index.html", "assets/" + name]));
+            Assert.Contains("原样发布", error.Message);
+            Assert.Null(storage.SignHostedPreviewVideo(key, expiry));
+            // 即使曾经产生过预览且令牌有效，也不得暴露公开桶内的临时对象路径。
+            var session = new HostedSiteOptimizationSession
+            {
+                PreviewAccessToken = "access", ExpiresAt = expiry,
+                PreviewFiles = [new() { Path = name, CosKey = key, MimeType = "video/mp4" }],
+            };
+            Assert.Null(await service.ReadPreviewFileAsync(session, "access", name, default));
+            return;
+        }
+        service.EnsurePrivateVideoPreview(["index.html", name]);
         var url = Assert.IsType<Uri>(storage.SignHostedPreviewVideo(key, expiry));
         Assert.Equal("https", url.Scheme);
         Assert.EndsWith("/" + key, url.AbsolutePath);
         var query = QueryHelpers.ParseQuery(url.Query);
-        if (r2)
-        {
-            Assert.Equal("test-account.r2.cloudflarestorage.com", url.Host);
-            Assert.Equal("host", query["X-Amz-SignedHeaders"].ToString());
-            Assert.True(query.ContainsKey("X-Amz-Signature"));
-            Assert.InRange(int.Parse(query["X-Amz-Expires"].ToString()), 1, 90);
-        }
-        else
-        {
-            Assert.Equal("media-123456.cos.ap-guangzhou.myqcloud.com", url.Host);
-            Assert.Equal("host", query["q-header-list"].ToString());
-            Assert.True(query.ContainsKey("q-signature"));
-            Assert.Equal(new DateTimeOffset(expiry).ToUnixTimeSeconds(),
-                long.Parse(query["q-sign-time"].ToString().Split(';')[1]));
-        }
+        Assert.Equal("media-123456.cos.ap-guangzhou.myqcloud.com", url.Host);
+        Assert.Equal("host", query["q-header-list"].ToString());
+        Assert.True(query.ContainsKey("q-signature"));
+        Assert.Equal(new DateTimeOffset(expiry).ToUnixTimeSeconds(),
+            long.Parse(query["q-sign-time"].ToString().Split(';')[1]));
         Assert.Null(storage.SignHostedPreviewVideo(key, DateTime.UtcNow.AddSeconds(-1)));
         Assert.Null(storage.SignHostedPreviewVideo(storage.BuildSiteKey(site, "__source/source.zip"), expiry));
         Assert.Null(storage.SignHostedPreviewVideo(storage.BuildSiteKey(site, name), expiry));
@@ -89,6 +98,7 @@ public sealed class HostedSiteVideoPlaybackTests
         storage.VerifyNoOtherCalls();
 
         const string target = "https://storage.example.org/file?signature=synthetic";
+        storage.SetupGet(x => x.SupportsPrivateHostedVideoPreview).Returns(true);
         storage.Setup(x => x.BuildSiteKey(session.TemporaryStorageId, "__preview/")).Returns("private/__preview/");
         storage.Setup(x => x.SignHostedPreviewVideo("isolated-key", session.ExpiresAt)).Returns(new Uri(target));
         storage.Setup(x => x.TryDownloadBytesAsync("entry", default))

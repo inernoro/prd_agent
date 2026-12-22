@@ -30,6 +30,10 @@ internal sealed class HostedVideoStorageAudit(
         catch (Exception ex)
         {
             await RecordAsync(operation, started, part, null, ex, ct.IsCancellationRequested);
+            if (operation is "head" or "copy" && ex is
+                (CosServerException { statusCode: 404, errorCode: "NoSuchKey" }
+                or AmazonServiceException { StatusCode: System.Net.HttpStatusCode.NotFound, ErrorCode: "NoSuchKey" }))
+                throw new HostedCopySourceMissingException(ex);
             throw;
         }
         if (!await RecordAsync(operation, started, part, reply, null, false))

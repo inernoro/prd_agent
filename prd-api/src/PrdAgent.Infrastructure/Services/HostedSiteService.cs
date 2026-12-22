@@ -43,6 +43,7 @@ public class HostedSiteService : IHostedSiteService
         var versions = await _db.HostedSiteRevisions.Find(r => r.SiteId == siteId
             && r.Status == HostedSiteRevisionStatuses.Published)
             .Project<HostedSiteRevision>(Builders<HostedSiteRevision>.Projection.Exclude(r => r.Html).Exclude(r => r.VerifiedFiles)).ToListAsync(ct);
+        var assetSizes = site.Files.ToLookup(f => f.CosKey, f => f.Size, StringComparer.Ordinal);
         foreach (var revision in versions)
         {
             var capturedEntry = revision.PublishedEntryCosKey;
@@ -67,9 +68,9 @@ public class HostedSiteService : IHostedSiteService
             {
                 foreach (var (oldKey, newKey) in mapping)
                 {
-                    if (HostedSiteUploadLimits.IsVideoFile(oldKey))
+                    var size = assetSizes[oldKey].FirstOrDefault();
+                    if (CopyInStorage(oldKey, size))
                     {
-                        var size = site.Files.FirstOrDefault(f => f.CosKey == oldKey)?.Size ?? 0;
                         await _storage.CopyVideoToKeyAsync(oldKey, newKey, size, GetMimeType(Path.GetExtension(oldKey)), ct, SiteCacheControl);
                         continue;
                     }
@@ -1182,7 +1183,7 @@ public class HostedSiteService : IHostedSiteService
             foreach (var file in updatedFiles)
             {
                 var isEntry = ReferenceEquals(file, nextEntry);
-                if (!isEntry && HostedSiteUploadLimits.IsVideoFile(file.Path))
+                if (!isEntry && CopyInStorage(file.Path, file.Size))
                 {
                     var origin = sources.Single(source => source.Path == file.Path);
                     file.Size = await _storage.CopyVideoToKeyAsync(origin.CosKey, file.CosKey, origin.Size,
@@ -2572,24 +2573,14 @@ public class HostedSiteService : IHostedSiteService
         long totalSize = 0;
         foreach (var f in source.Files)
         {
-            if (HostedSiteUploadLimits.IsVideoFile(f.Path))
-            {
-                var copied = await CopyVideoAsync(f, newSiteId, ct);
-                newFiles.Add(copied);
-                totalSize += copied.Size;
-                continue;
-            }
-            var bytes = await _storage.TryDownloadBytesAsync(f.CosKey, ct);
-            if (bytes == null)
+            var copied = await TryCopyTeamAssetAsync(f, newSiteId, ct);
+            if (copied == null)
             {
                 _logger.LogWarning("复制站点 {SiteId} 时源文件缺失，跳过: {CosKey}", siteId, f.CosKey);
                 continue;
             }
-            var newKey = _storage.BuildSiteKey(newSiteId, f.Path);
-            await _storage.UploadToKeyAsync(newKey, bytes, f.MimeType, CancellationToken.None, SiteCacheControl);
-            newFiles.Add(new HostedSiteFile { Path = f.Path, CosKey = newKey, Size = bytes.Length, MimeType = f.MimeType,
-                IsZipHomepageAsset = f.IsZipHomepageAsset });
-            totalSize += bytes.Length;
+            newFiles.Add(copied);
+            totalSize += copied.Size;
         }
         if (newFiles.Count == 0)
             throw new InvalidOperationException("源站点文件已不可读，无法复制");
@@ -4650,9 +4641,9 @@ public class HostedSiteService : IHostedSiteService
                 {
                     foreach (var file in original.Files)
                     {
-                        if (HostedSiteUploadLimits.IsVideoFile(file.Path))
+                        if (CopyInStorage(file.Path, file.Size))
                         {
-                            var copied = await CopyVideoAsync(file, savedSiteId, ct);
+                            var copied = await CopyAssetAsync(file, savedSiteId, ct);
                             copiedKeys.Add(copied.CosKey);
                             savedFiles.Add(copied);
                             continue;
@@ -4941,7 +4932,33 @@ public class HostedSiteService : IHostedSiteService
            ?? items.FirstOrDefault(i => i.Path.Equals("index.htm", StringComparison.OrdinalIgnoreCase)).Path
            ?? items.FirstOrDefault(i => i.MimeType == "text/html").Path;
 
-    private async Task<HostedSiteFile> CopyVideoAsync(HostedSiteFile file, string siteId, CancellationToken ct)
+    // HTML 需要注入翻页逻辑，Markdown 和其他文本资源需要生成预览。其余大文件按块原样写入。
+    public static bool IsLargeBinary(string path, long size)
+    {
+        if (size <= StorageUploadParts.PartSize) return false;
+        var ext = Path.GetExtension(path).ToLowerInvariant();
+        return ext is not (".markdown" or ".svg") && !IsZipTextAsset(GetMimeType(ext));
+    }
+
+    private static bool CopyInStorage(string path, long size) =>
+        HostedSiteUploadLimits.IsVideoFile(path) || IsLargeBinary(path, size);
+
+    internal async Task<HostedSiteFile?> TryCopyTeamAssetAsync(HostedSiteFile file, string siteId, CancellationToken ct)
+    {
+        if (CopyInStorage(file.Path, file.Size))
+        {
+            try { return await CopyAssetAsync(file, siteId, ct); }
+            catch (HostedCopySourceMissingException) { return null; }
+        }
+        var bytes = await _storage.TryDownloadBytesAsync(file.CosKey, ct);
+        if (bytes == null) return null;
+        var key = _storage.BuildSiteKey(siteId, file.Path);
+        await _storage.UploadToKeyAsync(key, bytes, file.MimeType, CancellationToken.None, SiteCacheControl);
+        return new HostedSiteFile { Path = file.Path, CosKey = key, Size = bytes.Length, MimeType = file.MimeType,
+            IsZipHomepageAsset = file.IsZipHomepageAsset };
+    }
+
+    private async Task<HostedSiteFile> CopyAssetAsync(HostedSiteFile file, string siteId, CancellationToken ct)
     {
         var key = _storage.BuildSiteKey(siteId, file.Path);
         var mime = GetMimeType(Path.GetExtension(file.Path));
@@ -4992,7 +5009,7 @@ public class HostedSiteService : IHostedSiteService
                 });
 
                 using var entryStream = entry.Open();
-                if (entry.Length > StorageUploadParts.PartSize && HostedSiteUploadLimits.IsVideoFile(relativePath))
+                if (IsLargeBinary(relativePath, entry.Length))
                 {
                     var path = string.IsNullOrWhiteSpace(versionRoot) ? relativePath : $"{versionRoot}/{relativePath}";
                     var key = _storage.BuildSiteKey(siteId, path);

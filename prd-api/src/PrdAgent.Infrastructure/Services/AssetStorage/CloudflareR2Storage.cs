@@ -188,20 +188,8 @@ public sealed class CloudflareR2Storage : IAssetStorage, IDisposable
         return BuildPublicUrl(key);
     }
 
-    public Uri? SignHostedPreviewVideo(string key, DateTime sessionExpiresAt)
-    {
-        ThrowIfDisposed();
-        if (HostedPreviewVideo.Expiry(key, _prefix, sessionExpiresAt) is not { } expires) return null;
-        // 使用实际配置的 R2 S3 端点，Range 由播放器决定，不绑定到签名。
-        var url = _s3.GetPreSignedURL(new GetPreSignedUrlRequest
-        {
-            BucketName = _bucket,
-            Key = key,
-            Verb = HttpVerb.GET,
-            Expires = expires,
-        });
-        return new Uri(url);
-    }
+    // 当前 R2 桶直接提供已发布网页。签名不能阻止同一对象通过公开域名读取，故不提供私密视频预览。
+    public bool SupportsPrivateHostedVideoPreview => false;
 
     private static string[] CandidateExtensions(string? domain, string? type)
     {

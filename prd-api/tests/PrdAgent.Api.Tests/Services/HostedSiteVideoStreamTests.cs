@@ -1,5 +1,10 @@
+using System.IO.Compression;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using PrdAgent.Api.Controllers.Api;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Services;
@@ -129,5 +134,128 @@ public class HostedSiteVideoStreamTests
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+}
+
+public class HostedSiteBinaryStreamTests
+{
+    private const int Size = StorageUploadParts.PartSize + 1;
+
+    [Theory]
+    [InlineData("demo.PDF", true)]
+    [InlineData("audio.wav", true)]
+    [InlineData("page.html", false)]
+    [InlineData("asset.SVG", false)]
+    [InlineData("readme.md", false)]
+    [InlineData("readme.Markdown", false)]
+    [InlineData("data.json", false)]
+    public void OnlyLargeBinaryEntriesUseStreaming(string name, bool stream)
+    {
+        Assert.False(HostedSiteService.IsLargeBinary(name, StorageUploadParts.PartSize));
+        Assert.Equal(stream, HostedSiteService.IsLargeBinary(name, Size));
+    }
+
+    [Theory]
+    [InlineData("guide.pdf", "pdf", false)]
+    [InlineData("screen.PNG", "image", true)]
+    [InlineData("demo.mp4", "video", false)]
+    [InlineData("guide.pdf", "pdf", true)]
+    public async Task LegacyUploadAndReplacement_StreamThroughTemporaryZip(string name, string wrapper, bool replace)
+    {
+        var sites = new Mock<IHostedSiteService>(MockBehavior.Strict);
+        string? temporaryPath = null;
+        Task<HostedSite> Inspect(Stream stream)
+        {
+            temporaryPath = Assert.IsType<FileStream>(stream).Name;
+            Assert.Equal(0L, stream.Position);
+            using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
+            Assert.Equal(Size, archive.GetEntry(name)!.Length);
+            using var reader = new StreamReader(archive.GetEntry("index.html")!.Open());
+            Assert.Contains(name, reader.ReadToEnd());
+            return Task.FromResult(new HostedSite());
+        }
+        if (replace)
+            sites.Setup(s => s.ReuploadAsync("site", "owner", It.IsAny<Stream>(), Path.ChangeExtension(name, ".zip"),
+                    wrapper, default, null, null, null, null))
+                .Returns(new InvocationFunc(call => Inspect((Stream)call.Arguments[2])));
+        else
+            sites.Setup(s => s.CreateFromZipAsync("owner", It.IsAny<Stream>(), "demo", null, null, It.IsAny<List<string>>(),
+                    wrapper, default, null, null, null, null))
+                .Returns(new InvocationFunc(call => Inspect((Stream)call.Arguments[1])));
+
+        var file = new Mock<IFormFile>(MockBehavior.Strict);
+        file.SetupGet(f => f.Length).Returns(Size);
+        file.SetupGet(f => f.FileName).Returns(name);
+        file.Setup(f => f.CopyToAsync(It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+            .Returns(async (Stream destination, CancellationToken ct) =>
+            {
+                Assert.False(destination is MemoryStream);
+                await WritePayload(destination, ct);
+            });
+        var api = new WebPagesController(sites.Object, Mock.Of<IHostedSiteOptimizationService>(),
+            Mock.Of<IUploadProgressService>(), null!, Mock.Of<ITeamService>(), Mock.Of<IHttpClientFactory>())
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "owner")], "test")),
+                },
+            },
+        };
+        var result = replace ? await api.Reupload("site", file.Object)
+            : await api.Upload(file.Object, "demo", null, null, null, null);
+        Assert.IsType<OkObjectResult>(result);
+        Assert.NotNull(temporaryPath);
+        Assert.False(File.Exists(temporaryPath));
+    }
+
+    [Theory]
+    [InlineData("guide.pdf", "application/pdf")]
+    [InlineData("track.mp3", "audio/mpeg")]
+    [InlineData("clip.mp4", "video/mp4")]
+    [InlineData("bundle.bin", "application/octet-stream")]
+    public async Task Archive_SkipsBufferingInOptimizerAndWritesThroughStream(string name, string mime)
+    {
+        var storage = new Mock<IAssetStorage>();
+        var service = new HostedSiteService(null!, storage.Object, Mock.Of<IShortLinkService>(),
+            Mock.Of<ISharePasswordService>(), Mock.Of<ITeamService>(), Mock.Of<ITeamActivityService>(),
+            Mock.Of<IUploadProgressService>(), Mock.Of<IAskOpeningQuestionGenerator>(), NullLogger<HostedSiteService>.Instance);
+        var worker = new HostedSiteOptimizationService(null!, storage.Object, service,
+            NullLogger<HostedSiteOptimizationService>.Instance);
+        await using var source = await HostedSiteOptimizationService.BuildMediaArchiveAsync(
+            name, "<html>Uploaded</html>", Size, stream => WritePayload(stream, default));
+        var analysis = worker.Analyze(source);
+        Assert.False(analysis.Blocked);
+        Assert.Contains(analysis.Warnings, warning => warning.Contains("分块保存"));
+        storage.Setup(s => s.BuildSiteKey(It.IsAny<string>(), It.IsAny<string>()))
+            .Returns((string _, string path) => path);
+        // 在对象写入边界停止，不创建数据库记录。若走回 byte[] 通道则此断言失败。
+        storage.Setup(s => s.UploadStreamToKeyAsync(name, It.IsAny<Stream>(), Size, mime, default, It.IsAny<string>()))
+            .Returns(async (string _, Stream input, long length, string _, CancellationToken ct, string _) =>
+            {
+                Assert.False(input is MemoryStream);
+                var parts = 0;
+                await StorageUploadParts.WriteAsync(input, length, (index, bytes, _) =>
+                {
+                    Assert.Equal(++parts, index);
+                    if (index == 2) Assert.Equal((byte)37, Assert.Single(bytes));
+                    return Task.CompletedTask;
+                }, ct);
+                Assert.Equal(2, parts);
+                throw new EndOfStreamException("stream verified");
+            });
+        await Assert.ThrowsAsync<EndOfStreamException>(() =>
+            service.CreateFromZipAsync("owner", source, "demo", null, null, null));
+        storage.Verify(s => s.UploadToKeyAsync(name, It.IsAny<byte[]>(), It.IsAny<string>(), default, It.IsAny<string>()),
+            Times.Never);
+    }
+
+    private static async Task WritePayload(Stream destination, CancellationToken ct)
+    {
+        var block = new byte[64 * 1024];
+        for (var i = 0; i < StorageUploadParts.PartSize / block.Length; i++)
+            await destination.WriteAsync(block, ct);
+        await destination.WriteAsync(new byte[] { 37 }, ct);
     }
 }

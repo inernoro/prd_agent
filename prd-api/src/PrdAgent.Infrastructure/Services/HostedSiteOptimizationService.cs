@@ -511,6 +511,7 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
             && session.PreviewFiles.Count > 0
             && !string.IsNullOrWhiteSpace(session.PreviewEntryFile))
         {
+            EnsurePrivateVideoPreview(session.PreviewFiles.Select(f => f.Path));
             if (string.IsNullOrWhiteSpace(session.PreviewAccessToken))
             {
                 session.PreviewAccessToken = NewSecretToken();
@@ -560,6 +561,8 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
             if (build.Analysis.Blocked || !build.Analysis.Recommended || build.Files.Count == 0)
                 throw new InvalidOperationException(build.Analysis.Error ?? "当前文件无法安全自动优化，请保留原文件");
 
+            // 检查完整清单后再写首个临时对象，避免公开桶提前存放尚未确认的视频。
+            EnsurePrivateVideoPreview(build.Files.Keys);
             foreach (var (path, bytes) in build.Files.OrderBy(x => x.Key, StringComparer.Ordinal))
             {
                 var key = HostedSiteUploadLimits.IsVideoFile(path)
@@ -1147,8 +1150,15 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
             };
     }
 
+    internal void EnsurePrivateVideoPreview(IEnumerable<string> paths)
+    {
+        if (paths.Any(HostedSiteUploadLimits.IsVideoFile) && !_storage.SupportsPrivateHostedVideoPreview)
+            throw new InvalidOperationException("当前环境无法私密预览视频。请选择「原样发布」，保存后再播放");
+    }
+
     private Uri? PreviewVideoUrl(HostedSiteOptimizationSession session, HostedSiteFile file)
     {
+        if (!_storage.SupportsPrivateHostedVideoPreview) return null;
         // 老预览的对象路径与源包共用目录，不得把该目录作为重定向目标发给浏览器。
         if (file.CosKey.StartsWith(_storage.BuildSiteKey(StorageScope(session), "__preview/"), StringComparison.Ordinal))
             return null;
@@ -1352,32 +1362,40 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
         return output.ToArray();
     }
 
-    internal async Task<FileStream> DownloadChunksAsync(HostedSiteOptimizationSession session)
+    internal Task<FileStream> DownloadChunksAsync(HostedSiteOptimizationSession session)
     {
-        var temporaryDirectory = Path.GetTempPath();
-        // 分片已经在对象存储；这里只保留一份本机源包，预留少量空间供进程继续运行。
-        if (new DriveInfo(temporaryDirectory).AvailableFreeSpace < session.SourceFileSize + 64L * 1024 * 1024)
+        if (!HostedSiteUploadLimits.IsVideoFile(session.SourceFileName))
+            return CreateTemporaryArchiveAsync(session.SourceFileSize, target => CopyChunksAsync(session, target));
+
+        var title = string.IsNullOrWhiteSpace(session.Title)
+            ? Path.GetFileNameWithoutExtension(session.SourceFileName) : session.Title;
+        var html = HostedSiteMediaPage.BuildVideoWrapper(session.SourceFileName, title);
+        return BuildMediaArchiveAsync(session.SourceFileName, html, session.SourceFileSize,
+            target => CopyChunksAsync(session, target));
+    }
+
+    public static Task<FileStream> BuildMediaArchiveAsync(string assetName, string html, long size,
+        Func<Stream, Task> copyAsset) => CreateTemporaryArchiveAsync(size, async stream =>
+    {
+        using var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
+        await using (var page = archive.CreateEntry("index.html", CompressionLevel.Optimal).Open())
+            await page.WriteAsync(Encoding.UTF8.GetBytes(html));
+        await using var asset = archive.CreateEntry(assetName, CompressionLevel.NoCompression).Open();
+        await copyAsset(asset);
+    });
+
+    // 旧客户端与分片队列均需要可寻址的 ZIP。预留基础空间，并在失败或发布完成后自动释放。
+    private static async Task<FileStream> CreateTemporaryArchiveAsync(long size, Func<Stream, Task> write)
+    {
+        var directory = Path.GetTempPath();
+        if (new DriveInfo(directory).AvailableFreeSpace < size + 64L * 1024 * 1024)
             throw new InvalidOperationException("上传暂存空间不足，文件尚未保存，请稍后重试或缩小文件");
-        var stream = new FileStream(
-            Path.Combine(temporaryDirectory, $"hosted-site-{Guid.NewGuid():N}.zip"),
+        var stream = new FileStream(Path.Combine(directory, $"hosted-site-{Guid.NewGuid():N}.zip"),
             FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 64 * 1024,
             FileOptions.Asynchronous | FileOptions.DeleteOnClose);
         try
         {
-            if (HostedSiteUploadLimits.IsVideoFile(session.SourceFileName))
-            {
-                // 直接把原始分片顺序写入无压缩视频条目，复用 ZIP 发布流程，无需第二份视频副本。
-                var title = string.IsNullOrWhiteSpace(session.Title)
-                    ? Path.GetFileNameWithoutExtension(session.SourceFileName) : session.Title;
-                var html = HostedSiteMediaPage.BuildVideoWrapper(session.SourceFileName, title);
-                using var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
-                await using (var page = archive.CreateEntry("index.html", CompressionLevel.Optimal).Open())
-                    await page.WriteAsync(Encoding.UTF8.GetBytes(html));
-                await using var video = archive.CreateEntry(session.SourceFileName, CompressionLevel.NoCompression).Open();
-                await CopyChunksAsync(session, video);
-            }
-            else
-                await CopyChunksAsync(session, stream);
+            await write(stream);
             stream.Position = 0;
             return stream;
         }
@@ -1638,6 +1656,13 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
             // 手选首页与目录模式保留原包，避免精简步骤移除用户要浏览的文件。
             if (preserveOriginal)
                 return new OptimizedBuild { Analysis = analysis };
+
+            // 精简需要将资源全部保留在内存中。含大二进制文件的站点直接走逐项流式保存。
+            if (files.Any(file => HostedSiteService.IsLargeBinary(file.LogicalPath, file.Entry.Length)))
+            {
+                analysis.Warnings.Add("压缩包包含大文件，本次按原文件分块保存");
+                return new OptimizedBuild { Analysis = analysis };
+            }
 
             var byPath = files.ToDictionary(x => x.LogicalPath, StringComparer.Ordinal);
             var entryFile = SelectEntry(byPath.Keys);
