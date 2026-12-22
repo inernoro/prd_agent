@@ -8,6 +8,7 @@ import { createQuickCreationRun, getQuickCreationSourceDefaults, listQuickCreati
 import { getEmergenceHandoffByEntry, getEmergenceHandoffBySite } from '@/services';
 import { cn } from '@/lib/cn';
 import { AspectOptions, DurationOptions, TrialToggle } from './Duration';
+import { XiaoheSamples } from './XiaoheSamples';
 import { defaultNarration, NarrationSettings, refreshNarrationChoice } from './NarrationSettings';
 import { CompactStyleBrowser, useStyleFilter } from './StyleLibrary';
 import type { DurationChoice, QcAspect, QcSourceDefaults, QcSourceIdentity, QcSourceVideoJob, QcNarrationOptions, QcNarrationChoice, QcTemplate, QcTemplateCategory } from './types';
@@ -250,9 +251,8 @@ export function QuickVideoLauncher({ source, onClose, onStarted, onEmergence }: 
               : voiceError ? <p role="alert" className="flex items-center gap-2 text-xs text-token-secondary">
                 配音选项暂时没读到，可重试或按系统配音生成。<Button type="button" size="sm" variant="ghost"
                   onClick={reloadVoiceOptions}>重试</Button>
-              </p> : <p role="status" className="m-0 text-xs text-token-muted">
-                {narrationOptions === null ? '当前没有可选音色' : '正在读取配音选项'}
-              </p>}
+              </p> : narrationOptions === null ? <XiaoheSamples />
+                : <p role="status" className="m-0 text-xs text-token-muted">正在读取配音选项</p>}
             {voiceUpdated && narrationOptions !== undefined && <p role="status" className="m-0 text-xs text-token-secondary">音色配置已更新，请确认配音后再生成。</p>}
             <TrialToggle on={trial} onChange={setTrialOverride} estimate={duration === 'auto' ? defaults.estimate : undefined} />
           </section>
