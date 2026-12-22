@@ -38,12 +38,11 @@ public static class LogTaskQuery
               { "$ne": [{"$trim":{"input":{"$cond":[{"$eq":[{"$type":"$RunId"},"string"]},"$RunId",""]}}}, ""] }
             ] }
             """);
-        // Mirror recordedCostAmount on each request. EstimatedCostUsd is a separate
-        // budget metric, not the amount displayed on a request or a task.
+        // 任务按同一请求金额分币种加总，不把缺少币种的上游回执默认为美元。
         var normalize = BsonDocument.Parse("""
             {"$addFields":{
               "Actual":{"$convert":{"input":"$ProviderReportedCost","to":"decimal","onError":null,"onNull":null}},
-              "Estimate":{"$ifNull":["$DisplaySpend.usd",{"$convert":{"input":"$EstimatedCost","to":"decimal","onError":null,"onNull":null}}]},
+              "Estimate":{"$ifNull":["$DisplaySpend.usd","$DisplaySpend.cny",{"$convert":{"input":"$EstimatedCost","to":"decimal","onError":null,"onNull":null}}]},
               "InputTokens":{"$convert":{"input":"$InputTokens","to":"long","onError":null,"onNull":null}},
               "OutputTokens":{"$convert":{"input":"$OutputTokens","to":"long","onError":null,"onNull":null}}
             }}
@@ -53,18 +52,12 @@ public static class LogTaskQuery
               "Amount":{"$ifNull":["$Actual","$Estimate"]},
               "Currency":{"$toUpper":{"$trim":{"input":{"$convert":{
                 "input":{"$cond":[{"$ne":["$Actual",null]},
-                  {"$cond":[{"$eq":[{"$ifNull":["$ProviderCostCurrency",""]},""]},"USD","$ProviderCostCurrency"]},
-                  {"$cond":[{"$ne":["$DisplaySpend.usd",null]},"USD","$EstimatedCostCurrency"]}]},
+                  "$ProviderCostCurrency",
+                  {"$cond":[{"$ne":["$DisplaySpend.usd",null]},"USD",
+                    {"$cond":[{"$ne":[{"$ifNull":["$DisplaySpend.cny",null]},null]},"CNY","$EstimatedCostCurrency"]}]}]},
                 "to":"string","onError":"","onNull":""
               }}}}},
-              "NoUsage":{"$or":[
-                {"$eq":["$CostStatus","no_usage"]},
-                {"$and":[
-                  {"$not":[{"$in":["$CostStatus",["priced","unpriced","stale_currency"]]}]},
-                  {"$lte":["$InputTokens",0]},{"$lte":["$OutputTokens",0]},
-                  {"$lte":[{"$ifNull":["$ImageSuccessCount",0]},0]}
-                ]}
-              ]}
+              "NoUsage":{"$eq":["$DisplaySpend.source","no_usage"]}
             }}
             """);
         // First reduce each currency within its authorized task, then regroup before

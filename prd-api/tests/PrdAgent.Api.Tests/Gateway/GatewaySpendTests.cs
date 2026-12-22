@@ -70,6 +70,36 @@ public sealed class GatewaySpendTests
         Assert.False(GatewayDailySpendAlert.Exceeded(false, 100, 120));
     }
 
+    [Fact]
+    public void DifferentCurrencies_StayVisibleButCannotTriggerDollarThresholdTogether()
+    {
+        var w = GatewaySpendWindow.At(DateTime.UnixEpoch.AddSeconds(1));
+        var row = new BsonDocument
+        {
+            { "_id", w.Day }, { "usd", 95m }, { "requests", 4 }, { "priced", 3 },
+            { "reported", 1 }, { "reference", 2 }, { "noUsage", 1 },
+            { "cny", 125.5m }, { "cnyPriced", 2 }, { "cnyReported", 1 }
+        };
+        var day = w.Sum([row], w.DayUtc);
+        Assert.Equal(95m, day.Usd);
+        Assert.Equal(125.5m, day.Cny);
+        Assert.Equal(1, day.UsdPriced);
+        Assert.Equal(0, day.UsdReported);
+        Assert.Equal(0, day.Unpriced);
+        Assert.Null(LlmGatewayIncidentWatchdog.BuildDailySpendNotification("a", "me", 100m, day));
+        var note = LlmGatewayIncidentWatchdog.BuildDailySpendNotification("a", "me", 90m, day);
+        Assert.NotNull(note);
+        Assert.Contains("1 条美元计价", note.Message);
+        Assert.Contains("人民币另计", note.Message);
+        var cnyOnly = w.Sum([row.Set("priced", 2).Set("usd", 0)], w.DayUtc);
+        Assert.Null(cnyOnly.Usd);
+        Assert.Equal(125.5m, cnyOnly.Cny);
+        Assert.False(GatewayDailySpendAlert.Exceeded(true, .01m, cnyOnly.Usd));
+        Assert.NotNull(GatewaySpend.Expression()["$let"]);
+        Assert.True(GatewaySpend.ForCurrencySummary()["$set"].AsBsonDocument.Contains("EstimatedCostCurrency"));
+        Assert.NotNull(GatewaySpendWindow.DayGroup()["cny"]);
+    }
+
     [Theory]
     [InlineData("0", false)]
     [InlineData("-1", false)]
@@ -136,6 +166,13 @@ public sealed class GatewaySpendTests
             Sample("currency").Add("ProviderReportedCost", 99).Add("ProviderCostCurrency", "CNY"),
             Sample("missing", 0).Set("OutputTokens", 0),
             Sample("tier").Add("ServiceTier", "priority"),
+            new BsonDocument
+            {
+                { "_id", "speech" }, { "StartedAt", DateTime.UnixEpoch }, { "Model", "doubao-tts-1.0" },
+                { "ApiBase", "https://openspeech.bytedance.com" }, { "PriceCurrency", "CNY" }, { "Status", "succeeded" },
+                { "RequestType", "tts" }, { "Provider", "语音合成 1.0 字符版" }, { "ExchangeTransformerType", "doubao-tts" },
+                { "AnswerText", """{"usage":{"text_words":123}}""" }
+            },
             Sample("probe").Add("IsHealthProbe", true),
             Sample("poll").Add("Operation", "poll")
         };
@@ -146,7 +183,7 @@ public sealed class GatewaySpendTests
             new BsonDocument("$facet", new BsonDocument
             {
                 { "days", new BsonArray { new BsonDocument("$group", GatewaySpendWindow.DayGroup()) } },
-                { "summary", new BsonArray { GatewaySpend.ForUsdSummary() } }
+                { "summary", new BsonArray { GatewaySpend.ForCurrencySummary() } }
             })
         };
         var reply = await db.RunCommandAsync<BsonDocument>(new BsonDocument
@@ -155,7 +192,7 @@ public sealed class GatewaySpendTests
         });
         var result = reply["cursor"]["firstBatch"][0];
         var rows = result["summary"].AsBsonArray.Select(x => x.AsBsonDocument).ToDictionary(x => x["_id"].AsString);
-        Assert.Equal(9, rows.Count);
+        Assert.Equal(10, rows.Count);
         Assert.Equal(.82m, RequestSpend.Read(rows["cached"])!.Usd);
         Assert.Equal(5.4m, RequestSpend.Read(rows["long"])!.Usd);
         Assert.Equal(1.32m, RequestSpend.Read(rows["write"])!.Usd);
@@ -163,13 +200,19 @@ public sealed class GatewaySpendTests
         Assert.Equal(0m, RequestSpend.Read(rows["free"])!.Usd);
         Assert.Equal(.57m, RequestSpend.Read(rows["agreement"])!.Usd);
         Assert.Null(RequestSpend.Read(rows["currency"])!.Usd);
+        Assert.Equal(99m, RequestSpend.Read(rows["currency"])!.Cny);
+        Assert.Equal(.0615m, RequestSpend.Read(rows["speech"])!.Cny);
+        Assert.Equal("CNY", rows["speech"]["EstimatedCostCurrency"].AsString);
+        Assert.True(rows["speech"]["EstimatedCostUsd"].IsBsonNull);
         Assert.Null(RequestSpend.Read(rows["tier"])!.Usd);
         var window = GatewaySpendWindow.At(DateTime.UnixEpoch.AddSeconds(1));
         var day = window.Sum(result["days"].AsBsonArray.Select(x => x.AsBsonDocument), window.DayUtc);
         Assert.Equal(9.31m, day.Usd);
-        Assert.Equal(6, day.Priced);
+        Assert.Equal(8, day.Priced);
+        Assert.Equal(99.0615m, day.Cny);
+        Assert.Equal(6, day.UsdPriced);
         Assert.Equal(1, day.NoUsage);
-        Assert.Equal(2, day.Unpriced);
+        Assert.Equal(1, day.Unpriced);
         Assert.Equal(day.Usd, rows.Values.Sum(x => x["EstimatedCostUsd"].IsBsonNull ? 0m : x["EstimatedCostUsd"].ToDecimal()));
     }
 

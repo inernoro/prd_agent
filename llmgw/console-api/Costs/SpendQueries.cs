@@ -7,14 +7,15 @@ using PrdAgent.LlmGw.Mongo;
 
 namespace PrdAgent.LlmGw.Costs;
 
-public sealed record RequestSpend(decimal? Usd, string Source, string Reason, string? ReferenceDate)
+public sealed record RequestSpend(decimal? Usd, string Source, string Reason, string? ReferenceDate, decimal? Cny = null)
 {
     public static RequestSpend? Read(BsonDocument row)
     {
         if (!row.TryGetValue(GatewaySpend.Field, out var value) || value is not BsonDocument spend) return null;
         var source = spend.GetStringOrEmpty("source");
         return new(spend.AsNullableDecimal("usd"), source, spend.GetStringOrEmpty("reason"),
-            source is "reference" or "reference_upper" or "channel_reference" ? GatewaySpend.RateDate : null);
+            source is "reference" or "reference_upper" or "channel_reference" or "speech_reference" ? GatewaySpend.RateDate : null,
+            spend.AsNullableDecimal("cny"));
     }
 }
 
@@ -27,7 +28,7 @@ public static class SpendQueries
         input.AppendStage<BsonDocument>(GatewaySpend.WithSpend());
 
     public static IAggregateFluent<BsonDocument> ForSummary(this IAggregateFluent<BsonDocument> input) =>
-        input.WithAmounts().AppendStage<BsonDocument>(GatewaySpend.ForUsdSummary());
+        input.WithAmounts().AppendStage<BsonDocument>(GatewaySpend.ForCurrencySummary());
 
     public static async Task<List<BsonDocument>> CalendarAsync(IMongoCollection<BsonDocument> logs,
         HttpContext http, GatewaySpendWindow window)

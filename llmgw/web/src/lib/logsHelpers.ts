@@ -93,6 +93,8 @@ export function spendEvidence(spend?: RequestSpend | null) {
   switch (spend.source) {
     case 'reference': label = '公开价估算'; break;
     case 'channel_reference': label = '模型参考价'; break;
+    case 'speech_reference': label = '按字符估算'; break;
+    case 'speech_pending': label = '待核对用量'; break;
     case 'reference_upper': label = '按较高价估算'; break;
     case 'reported': label = '上游金额'; break;
     case 'snapshot': label = '请求时估算'; break;
@@ -102,12 +104,15 @@ export function spendEvidence(spend?: RequestSpend | null) {
     case 'usage_conflict': label = '用量待核对'; break;
     default: label = '待补价';
   }
+  const unit = spend.usd != null ? 'USD' : 'CNY';
+  const value = spend.usd ?? spend.cny;
+  const schedule = spend.source === 'speech_reference' ? '豆包语音按量价' : 'OpenAI Standard';
   return {
     label,
-    title: [spend.reason, spend.referenceDate && 'OpenAI Standard · ' + spend.referenceDate,
-      spend.usd != null ? spend.usd.toLocaleString('en-US', { maximumFractionDigits: 12 }) + ' USD' : null]
+    title: [spend.reason, spend.referenceDate && schedule + ' · ' + spend.referenceDate,
+      value != null ? value.toLocaleString('en-US', { maximumFractionDigits: 12 }) + ' ' + unit : null]
       .filter(Boolean).join(' · '),
-    amount: spend.usd == null ? null : fmtCost(spend.usd, 'USD'),
+    amount: value == null ? null : fmtCost(value, unit),
   };
 }
 

@@ -129,7 +129,7 @@ function formatOutputUsage(item: LlmLogListItem) {
 
 function recordedCostAmount(it: LlmLogListItem) {
   return it.providerReportedCost != null
-    ? fmtCost(it.providerReportedCost, it.providerCostCurrency || 'USD')
+    ? fmtCost(it.providerReportedCost, it.providerCostCurrency)
     : it.estimatedCost != null
       ? fmtCost(it.estimatedCost, it.estimatedCostCurrency)
       : null;
@@ -1408,7 +1408,9 @@ export function LogsView() {
               <div className="lg-trend-details">
                 {series.length > 0 && <MiniBarChart data={series} height={78} />}
                 {summary && <span className="tabular">
-                  上游金额与 Gateway 估算合计 {fmtCost(summary.estimatedCostUsd, 'USD')}
+                  上游金额与 Gateway 估算合计 {summary.estimatedCosts?.length
+                    ? summary.estimatedCosts.map(c => fmtCost(c.amount, c.currency)).join(' · ')
+                    : fmtCost(summary.estimatedCostUsd, 'USD')}
                   {summary.unknownCostRequests ? ' · ' + summary.unknownCostRequests + ' 条未计入' : ''}
                   {' · 列表金额优先采用供应商实际费用'}
                 </span>}

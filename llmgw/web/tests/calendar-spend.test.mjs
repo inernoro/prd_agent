@@ -8,6 +8,13 @@ import { spendEvidence } from '../src/lib/logsHelpers.ts';
 
 test('收费依据区分上游、原价、补估和未知，零金额也保留', () => {
   assert.equal(spendEvidence({ source: 'reported', usd: 0 }).amount, '$0');
+  assert.equal(spendEvidence({ source: 'reported', cny: 0 }).amount, '¥0');
+  const voice = spendEvidence({ source: 'speech_reference', cny: .0615, referenceDate: '2026-12-22' });
+  assert.equal(voice.amount, '¥0.0615');
+  assert.equal(voice.label, '按字符估算');
+  assert.match(voice.title, /豆包语音按量价.*0\.0615 CNY/);
+  assert.doesNotMatch(voice.title, /OpenAI|USD/);
+  assert.equal(spendEvidence({ source: 'speech_pending' }).amount, null);
   assert.equal(spendEvidence({ source: 'no_usage', usd: null }).amount, null);
   assert.equal(spendEvidence({ source: 'reference', usd: .13784225 }).label, '公开价估算');
   assert.match(spendEvidence({ source: 'reference', usd: .13784225 }).title, /0\.13784225 USD/);
@@ -27,7 +34,7 @@ test('自然周和月可查看逐条记录，按本人设置和关闭提醒，�
   const day = { usd: 120, requests: 50, reported: 10, reference: 3, priced: 44, unpriced: 2, noUsage: 4 };
   const response = {
     asOf: '2027-01-02T12:00:00.000Z', today: { ...day, from: '2027-01-02' },
-    week: { ...day, usd: 450.15, from: '2026-12-28' },
+    week: { ...day, usd: 450.15, cny: 9.6215, cnyPriced: 2, from: '2026-12-28' },
     month: { ...day, usd: 180.01, from: '2027-01-01' },
     alert: { thresholdUsd: 100, enabled: false, canEdit: true }
   };
@@ -75,6 +82,8 @@ test('自然周和月可查看逐条记录，按本人设置和关闭提醒，�
     await mount('a');
     assert.match(container.textContent, /本周消费.*\$450.15.*本月消费.*\$180.01/);
     assert.match(container.textContent, /2 条待计价.*4 条无用量/);
+    assert.match(container.textContent, /人民币 ≈ ¥9.62/);
+    assert.doesNotMatch(container.textContent, /459\.77/);
     const details = new URL(container.querySelector('a[aria-label^=本周]').href);
     assert.equal(details.searchParams.get('from'), '2026-12-27T16:00:00.000Z');
     assert.equal(details.searchParams.get('to'), response.asOf);
@@ -104,6 +113,13 @@ test('自然周和月可查看逐条记录，按本人设置和关闭提醒，�
     await mount('restricted', false);
     assert.equal(container.querySelector('a,button'), null);
     assert.match(container.textContent, /待核算/);
+    response.today.cny = 155;
+    response.today.cnyPriced = response.today.priced;
+    await mount('yuan-only', false);
+    assert.match(container.textContent, /今日消费.*¥155.00/);
+    assert.doesNotMatch(container.textContent, /今日已超过提醒金额/);
+    response.today.cny = null;
+    response.today.cnyPriced = 0;
     response.today.requests = response.today.noUsage;
     response.today.priced = 0;
     response.today.unpriced = 0;

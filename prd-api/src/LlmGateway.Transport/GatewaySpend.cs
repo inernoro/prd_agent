@@ -13,8 +13,13 @@ public static class GatewaySpend
 
     public static BsonDocument WithSpend() => new("$set", new BsonDocument(Field, Expression()));
 
-    // 仅为消费聚合提供临时视图。原币金额仍在原请求详情中，未知费用决不能等价为免费。
-    public static BsonDocument ForUsdSummary() => BsonDocument.Parse("""
+    // 仅为消费聚合提供临时视图，未知费用决不能等价为免费。
+    public static BsonDocument ForUsdSummary() => Summary(usdOnly: true);
+    public static BsonDocument ForCurrencySummary() => Summary(usdOnly: false);
+
+    private static BsonDocument Summary(bool usdOnly)
+    {
+        var stage = BsonDocument.Parse("""
         { "$set": {
             "EstimatedCostUsd": "$DisplaySpend.usd",
             "EstimatedCost": "$DisplaySpend.usd",
@@ -29,6 +34,17 @@ public static class GatewaySpend
             "EstimatedCacheReadCost": { "$ifNull": ["$DisplaySpend.cacheCost", "$EstimatedCacheReadCost"] }
         } }
         """);
+        // 日志和概览按币种分组，原美元用量榜仍只聚合美元，禁止把人民币写入美元字段。
+        if (!usdOnly)
+        {
+            var set = stage["$set"].AsBsonDocument;
+            var hasCny = BsonDocument.Parse("""{ "$ne": [{ "$ifNull": ["$DisplaySpend.cny", null] }, null] }""");
+            set["EstimatedCost"] = If(hasCny, "$DisplaySpend.cny", set["EstimatedCost"]);
+            set["EstimatedCostCurrency"] = If(hasCny, "CNY", set["EstimatedCostCurrency"]);
+            set["CostStatus"] = If(hasCny, "priced", set["CostStatus"]);
+        }
+        return stage;
+    }
 
     private static BsonDocument Let(BsonDocument variables, BsonValue value) =>
         new("$let", new BsonDocument { { "vars", variables }, { "in", value } });
@@ -55,10 +71,10 @@ public static class GatewaySpend
     private static BsonDocument If(BsonValue test, BsonValue yes, BsonValue no) =>
         new("$cond", new BsonArray { test, yes, no });
 
-    private static BsonDocument Usd(string field) => BsonDocument.Parse("""
+    private static BsonDocument Currency(string field, string code) => BsonDocument.Parse("""
         { "$eq": [ { "$toUpper": { "$trim": { "input": { "$convert": {
-          "input": "$FIELD", "to": "string", "onError": "", "onNull": "" } } } } }, "USD" ] }
-        """.Replace("FIELD", field, StringComparison.Ordinal));
+          "input": "$FIELD", "to": "string", "onError": "", "onNull": "" } } } } }, "CODE" ] }
+        """.Replace("FIELD", field, StringComparison.Ordinal).Replace("CODE", code, StringComparison.Ordinal));
 
     private static readonly BsonDocument SpendExpression = BuildExpression();
     public static BsonDocument Expression() => SpendExpression;
@@ -108,10 +124,31 @@ public static class GatewaySpend
         var branches = new BsonArray
         {
             Case(BsonDocument.Parse("""{"$ne":["$$actual",null]}"""),
-                If(Usd("ProviderCostCurrency"), Result("reported", "上游回报金额", "$$actual"), missingCurrency)),
+                If(Currency("ProviderCostCurrency", "USD"), Result("reported", "上游回报金额", "$$actual"),
+                    If(Currency("ProviderCostCurrency", "CNY"), Result("reported", "上游回报金额，人民币单列").Add("cny", "$$actual"),
+                        missingCurrency))),
+            Case(new BsonDocument("$and", new BsonArray
+            {
+                Currency("EstimatedCostCurrency", "CNY"), new BsonDocument("$eq", new BsonArray { "$CostStatus", "priced" }),
+                new BsonDocument("$ne", new BsonArray { Money("EstimatedCost"), BsonNull.Value })
+            }), Result("snapshot", "按请求时单价估算，人民币单列").Add("cny", Money("EstimatedCost"))),
             Case(BsonDocument.Parse("""{"$and":[{"$ne":["$$snapshot",null]},{"$not":["$$obsolete"]},{"$not":["$$breakdown"]}]}"""), snapshot),
+            Case(BsonDocument.Parse("""
+                { "$and": [
+                    { "$eq":["$RequestType","tts"] }, { "$eq":["$Status","succeeded"] },
+                    { "$eq":["$ExchangeTransformerType","doubao-tts"] }, { "$eq":["$PriceCurrency","CNY"] },
+                    { "$eq":[{ "$ifNull":["$EstimatedCost",null] },null] },
+                    { "$eq":[{ "$ifNull":["$PricePerCall",null] },null] },
+                    { "$not":[{ "$in":["$CostStatus",["stale_currency","unpriced"]] }] },
+                    { "$regexMatch": { "input": { "$convert": { "input": "$ApiBase", "to": "string", "onError": "", "onNull": "" } },
+                        "regex": "^https://openspeech\\.bytedance\\.com(:443)?(/|$)", "options":"i" } }
+                ] }
+                """), SpeechPrice()),
             Case(BsonDocument.Parse("""{"$and":[{"$or":["$$eligible","$$proxy"]},"$$hasUsage"]}"""), ReferencePrice()),
             Case(BsonDocument.Parse("""{"$eq":["$CostStatus","stale_currency"]}"""), missingCurrency),
+            Case(BsonDocument.Parse("""
+                { "$and": [{ "$eq":["$RequestType","asr"] }, { "$eq":["$Status","succeeded"] }, { "$not":["$$hasUsage"] }] }
+                """), Result("speech_pending", "语音识别缺少可核对的计费时长或对应单价，未计入消费")),
             Case(BsonDocument.Parse("""
                 { "$and": [{ "$not": ["$$hasUsage"] }, { "$lte": [{ "$ifNull": ["$ImageSuccessCount", 0] }, 0] },
                     { "$ne": ["$CostStatus", "unpriced"] }] }
@@ -122,7 +159,7 @@ public static class GatewaySpend
             { "rate", OpenAiReferenceRates.Lookup() }, { "actual", Money("ProviderReportedCost") },
             { "input", Tokens("InputTokens") }, { "cached", Tokens("CacheReadInputTokens") },
             { "write", Tokens("CacheCreationInputTokens") }, { "output", Tokens("OutputTokens") },
-            { "estimateIsUsd", Usd("EstimatedCostCurrency") }
+            { "estimateIsUsd", Currency("EstimatedCostCurrency", "USD") }
         }, Let(new()
         {
             { "eligible", official }, { "proxy", proxyBaseline }, { "snapshot", snapshotAmount }, { "hasUsage", hasUsage }
@@ -132,6 +169,40 @@ public static class GatewaySpend
             { "obsolete", new BsonDocument("$and", new BsonArray { "$$eligible", "$$hasUsage", OpenAiReferenceRates.SupersededSnapshot() }) }
         }, Choose(branches, missingPrice))));
     }
+
+    // https://docs.volcengine.com/docs/doubao-voice/billing-instructions
+    // 仅按豆包字符版回执 text_words 和精确型号估算。请求体长度含配置、文本等非计费字段，
+    // 不能替代回执。并发版和复刻音色没有相同的收费依据，不能套用字符版公开价。
+    private static BsonDocument SpeechPrice() => Let(new()
+    {
+        { "characterRate", BsonDocument.Parse("""
+            { "$switch": { "branches": [
+                { "case": { "$and": [
+                    { "$eq": ["$Model", "doubao-tts-1.0"] },
+                    { "$regexMatch": { "input": { "$convert": { "input": "$Provider", "to": "string", "onError": "", "onNull": "" } },
+                        "regex": "字符版" } }
+                ] }, "then": 5 },
+                { "case": { "$eq": ["$Model", "seed-tts-2.0"] }, "then": 3 },
+                { "case": { "$eq": ["$Model", "doubao-seed-tts-3.0"] }, "then": NumberDecimal("1.5") }
+            ], "default": null } }
+            """) },
+        { "receipt", BsonDocument.Parse("""
+            { "$regexFind": {
+                "input": { "$cond": [{ "$eq": [{ "$type": "$AnswerText" }, "string"] }, "$AnswerText", ""] },
+                "regex": "\"usage\"\\s*:\\s*\\{\\s*\"text_words\"\\s*:\\s*([1-9][0-9]{0,8})\\s*\\}"
+            } }
+            """) }
+    }, If(BsonDocument.Parse("""{"$and":[{"$ne":["$$receipt",null]},{"$ne":["$$characterRate",null]}]}"""),
+        Let(new() { { "words", BsonDocument.Parse("""{"$toDecimal":{"$arrayElemAt":["$$receipt.captures",0]}}""") } },
+            BsonDocument.Parse("""
+                {
+                    "source":"speech_reference", "usd":null,
+                    "reason":{ "$concat": ["按豆包回执 ", { "$toString": "$$words" }, " 字符、每万字符 ",
+                        { "$toString": "$$characterRate" }, " 元估算，未扣除资源包或折扣"] },
+                    "cny":{ "$divide": [{ "$multiply": ["$$words", "$$characterRate"] }, 10000] }
+                }
+                """)),
+        Result("speech_pending", "语音合成缺少可核对的计费字数或对应单价，未计入消费")));
 
     // 旧响应中的明细只提取指定的数字/档位，绝不返回回答文本。非标准服务档不套用标准价。
     private static BsonDocument Capture(string field, string pattern = @"(\d{1,10})")

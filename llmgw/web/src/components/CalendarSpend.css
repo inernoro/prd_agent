@@ -30,6 +30,12 @@
 .lg-calendar-spend dt { font-size: var(--fs-body); }
 .lg-calendar-spend dt span { margin-inline-start: 6px; white-space: nowrap; }
 .lg-calendar-spend dd { margin: 6px 0 0; font-size: var(--fs-title); font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.lg-calendar-spend dd small {
+  display: block;
+  font-size: var(--fs-body);
+  font-weight: 500;
+  color: var(--text-secondary);
+}
 .lg-calendar-spend dd a { text-decoration: none; color: inherit; }
 .lg-calendar-spend dd a:is(:hover,:focus-visible) { color: var(--accent); }
 .lg-calendar-spend dd svg { color: var(--text-muted); margin-inline-start: 5px; }
@@ -86,16 +92,30 @@
 }
 .lg-entry-spend:hover, .lg-entry-spend:focus-visible { border-color: var(--text-muted); }
 .lg-entry-spend strong { color: var(--text-primary); font-weight: 600; }
+.lg-entry-spend strong em { color: var(--text-secondary); font-weight: 450; font-style: normal; }
+.lg-entry-spend .lg-spend-short { display: none; }
 .lg-entry-spend span { white-space: nowrap; }
 .lg-entry-spend span + span { border-left: 1px solid var(--border-subtle); padding-left: 12px; }
+@media (max-width: 1050px) {
+  .lg-entry-spend strong em { display: none; }
+}
+@media (max-width: 770px) {
+  .lg-entry-spend strong:not(.lg-spend-short) { display: none; }
+  .lg-entry-spend .lg-spend-short { display: inline; }
+}
 @media (max-width: 680px) {
   .is-entry-workspace .lg-console-header:has(.lg-entry-spend) { gap: 8px; padding-inline: 12px; }
   .is-entry-workspace .lg-console-header:has(.lg-entry-spend) .lg-console-brand { flex: none; }
   .is-entry-workspace .lg-console-header:has(.lg-entry-spend) .lg-console-brand > span,
   .lg-entry-spend svg { display: none; }
-  .lg-entry-spend { margin-inline: auto; gap: 8px; padding: 5px 10px; min-width: 0; }
+  .lg-entry-spend { margin-inline: auto; gap: 8px; padding: 4px 9px; min-width: 0; line-height: 1.45; }
   .lg-entry-spend span + span { padding-left: 8px; }
   .lg-entry-spend span { display: flex; flex-direction: column; min-width: 0; font-size: var(--fs-caption); }
-  .lg-entry-spend strong { font-size: var(--fs-secondary); overflow-wrap: anywhere; white-space: normal; }
+  .lg-entry-spend strong { font-size: var(--fs-secondary); white-space: nowrap; }
   .is-entry-workspace .lg-entry-spend + .lg-header-actions { gap: 6px; margin-left: 0; }
+}
+@media (max-width: 360px) {
+  .lg-entry-spend { padding: 4px 7px; gap: 6px; }
+  .lg-entry-spend span + span { padding-left: 6px; }
+  .lg-entry-spend strong { font-size: var(--fs-caption); }
 }

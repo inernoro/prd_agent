@@ -7,16 +7,33 @@ import { buildLogListHref } from '@/lib/logNavigation';
 import type { SpendAlert, SpendOverview, SpendTotal } from '@/lib/types';
 import './CalendarSpend.css';
 
-function displayAmount(value: number | null) {
+function displayAmount(value: number | null, symbol = '$', compact = false) {
   if (value == null) return '待核算';
-  if (value > 0 && value < 0.01) return '< $0.01';
-  return value.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+  if (value > 0 && value < 0.01) return '< ' + symbol + '0.01';
+  const options: Intl.NumberFormatOptions = compact && Math.abs(value) >= 1000
+    ? { notation: 'compact', maximumFractionDigits: 1 }
+    : { minimumFractionDigits: 2, maximumFractionDigits: 2 };
+  return symbol + value.toLocaleString('en-US', options);
 }
 
-function periodAmount(total: SpendTotal) {
-  if (total.requests > 0 && total.requests === total.noUsage) return '无可计费用量';
-  const amount = displayAmount(total.usd);
-  return total.priced > total.reported ? '≈ ' + amount : amount;
+function periodAmount(total: SpendTotal, compact = false) {
+  if (total.requests > 0 && total.requests === total.noUsage) return compact ? '用量缺失' : '无可计费用量';
+  const yuanOnly = total.usd == null && total.cny != null;
+  const yuanEstimated = (total.cnyPriced ?? 0) - (total.cnyReported ?? 0);
+  const estimates = yuanOnly ? yuanEstimated : total.priced - total.reported - yuanEstimated;
+  const amount = yuanOnly ? displayAmount(total.cny!, '¥', compact) : displayAmount(total.usd, '$', compact);
+  return estimates > 0 ? (compact ? '≈' : '≈ ') + amount : amount;
+}
+
+function separateYuan(total: SpendTotal) {
+  if (total.cny == null || total.usd == null) return null;
+  return ((total.cnyPriced ?? 0) > (total.cnyReported ?? 0) ? '≈ ' : '') + displayAmount(total.cny, '¥');
+}
+
+function EntryAmount({ label, total }: { label: string; total: SpendTotal }) {
+  const yuan = separateYuan(total);
+  return <span>{label} <strong>{periodAmount(total)}{yuan ? <em> · {yuan}</em> : null}</strong>
+    <strong className="lg-spend-short">{periodAmount(total, true)}</strong></span>;
 }
 
 function Period({ label, total, asOf, canReadLogs }: {
@@ -26,14 +43,16 @@ function Period({ label, total, asOf, canReadLogs }: {
   const title = [total.reported + ' 条上游金额', (total.priced - total.reported) + ' 条估算',
     '其中 ' + total.reference + ' 条按公开价补算', total.noUsage + ' 条无用量'].join(' · ');
   const amount = periodAmount(total);
+  const yuan = separateYuan(total);
   return (
     <div title={title}>
       <dt>{label}消费 <span>{total.from.slice(5).replace('-', '/')} 起</span></dt>
       <dd>
         {canReadLogs && total.requests > 0
           ? <Link to={buildLogListHref({ source: 'overview', from, to: asOf, group: 'none' })}
-              aria-label={label + '消费 ' + amount + '，查看请求记录'}>{amount}<ArrowUpRight size={15} aria-hidden /></Link>
+              aria-label={label + '消费 ' + amount + (yuan ? '，另计 ' + yuan : '') + '，查看请求记录'}>{amount}<ArrowUpRight size={15} aria-hidden /></Link>
           : amount}
+        {yuan ? <small>人民币 {yuan}</small> : null}
       </dd>
       <dd className="lg-calendar-detail">
         {total.requests === 0 ? '暂无请求' : <>
@@ -89,8 +108,8 @@ function AlertEditor({ settings, onClose, onSaved }: {
         <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>取消</Button>
       </div>
       <p>{settings.previewOnly
-        ? '当前预览仅保存本分支的设置，不发送通知。'
-        : '通过 MAP 个人通知发送，每天一次。已超过金额时也会提醒，模型调用照常进行。'}</p>
+        ? '只统计美元消费。当前预览仅保存本分支的设置，不发送通知。'
+        : '只统计美元消费，每天通过 MAP 个人通知提醒一次。已超过金额时也会提醒，模型调用照常进行。'}</p>
       {error ? <p role="alert">{error}</p> : null}
     </form>
   );
@@ -138,11 +157,12 @@ export function EntrySpend() {
   return (
     <Link to="/" className="lg-entry-spend" title="查看消费概览和每日提醒"
       aria-label={data
-        ? '本周消费 ' + periodAmount(data.week) + '，本月消费 ' + periodAmount(data.month) + '，打开消费概览'
+        ? '本周消费 ' + periodAmount(data.week) + ' ' + (separateYuan(data.week) ?? '') +
+          '，本月消费 ' + periodAmount(data.month) + ' ' + (separateYuan(data.month) ?? '') + '，打开消费概览'
         : '打开消费概览'}>
       {data && !unavailable ? <>
-        <span>本周 <strong>{periodAmount(data.week)}</strong></span>
-        <span>本月 <strong>{periodAmount(data.month)}</strong></span>
+        <EntryAmount label="本周" total={data.week} />
+        <EntryAmount label="本月" total={data.month} />
       </> : <span>{unavailable ? '前往概览重试' : '正在汇总消费…'}</span>}
       <ArrowUpRight size={14} aria-hidden />
     </Link>
@@ -164,7 +184,7 @@ export function CalendarSpend({ canReadLogs }: { canReadLogs: boolean }) {
   return (
     <section className="lg-calendar-spend" aria-label="自然日消费">
       <div className="lg-calendar-head" ref={header}>
-        <h2>消费概览 <span>美元 · 北京时间{time ? ' ' + time : ''} · 周一起算</span></h2>
+        <h2>消费概览 <span>北京时间{time ? ' ' + time : ''} · 周一起算</span></h2>
         {alert?.canEdit ? <Button type="button" size="sm" aria-expanded={editing}
           onClick={() => { setSaved(''); setEditing(!editing); }}>
           {exceeded ? <BellRing size={15} aria-hidden /> : <Bell size={15} aria-hidden />}
@@ -183,7 +203,7 @@ export function CalendarSpend({ canReadLogs }: { canReadLogs: boolean }) {
           <Period label="本月" total={data.month} canReadLogs={canReadLogs} asOf={data.asOf} />
         </dl>
         <div className="lg-calendar-caption">
-          <span>优先采用上游金额，其余按请求单价或公开价估算。待计价和无用量请求未计入。</span>
+          <span>优先采用上游金额，含估算的合计用 ≈ 标出。不同币种分开统计，待计价和无用量请求未计入。</span>
           {alert?.previewOnly && !editing ? <span>预览环境仅预演提醒，不发送通知。</span> : null}
           {exceeded ? <strong>今日已超过提醒金额</strong> : null}
           {saved ? <span role="status">{saved}</span> : null}

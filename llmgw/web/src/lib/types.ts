@@ -88,7 +88,8 @@ export type LogTaskSummary = {
 
 export type RequestSpend = {
   usd?: number | null;
-  source: 'reference' | 'reference_upper' | 'channel_reference' | 'reported' | 'snapshot' | 'no_usage' | 'unpriced' | 'currency' | 'tier' | 'usage_conflict';
+  cny?: number | null;
+  source: 'reference' | 'reference_upper' | 'channel_reference' | 'speech_reference' | 'speech_pending' | 'reported' | 'snapshot' | 'no_usage' | 'unpriced' | 'currency' | 'tier' | 'usage_conflict';
   reason: string;
   referenceDate?: string | null;
 };
@@ -430,6 +431,9 @@ export type ServiceKeyOverview = {
 export type SpendTotal = {
   from: string;
   usd: number | null;
+  cny?: number | null;
+  cnyPriced?: number;
+  cnyReported?: number;
   requests: number;
   priced: number;
   reported: number;

@@ -42,9 +42,14 @@ public sealed record GatewaySpendWindow(DateTime AsOfUtc, DateTime DayUtc, DateT
         {
             "_id": { "$dateToString": { "format": "%Y-%m-%d", "date": "$StartedAt", "timezone": "+08:00" } },
             "usd": { "$sum": "$DisplaySpend.usd" },
+            "cny": { "$sum": "$DisplaySpend.cny" },
+            "cnyPriced": { "$sum": { "$cond": [{ "$ne": [{ "$ifNull":["$DisplaySpend.cny",null] }, null] }, 1, 0] } },
+            "cnyReported": { "$sum": { "$cond": [{ "$and": [
+                { "$ne": [{ "$ifNull":["$DisplaySpend.cny",null] }, null] }, { "$eq": ["$DisplaySpend.source", "reported"] }
+            ] }, 1, 0] } },
             "reported": { "$sum": { "$cond": [{ "$eq": ["$DisplaySpend.source", "reported"] }, 1, 0] } },
-            "priced": { "$sum": { "$cond": [{ "$ne": ["$DisplaySpend.usd", null] }, 1, 0] } },
-            "reference": { "$sum": { "$cond": [{ "$in": ["$DisplaySpend.source", ["reference", "reference_upper", "channel_reference"]] }, 1, 0] } },
+            "priced": { "$sum": { "$cond": [{ "$ne": [{ "$ifNull":["$DisplaySpend.usd","$DisplaySpend.cny",null] }, null] }, 1, 0] } },
+            "reference": { "$sum": { "$cond": [{ "$in": ["$DisplaySpend.source", ["reference", "reference_upper", "channel_reference", "speech_reference"]] }, 1, 0] } },
             "noUsage": { "$sum": { "$cond": [{ "$eq": ["$DisplaySpend.source", "no_usage"] }, 1, 0] } },
             "requests": { "$sum": 1 }
         }
@@ -54,26 +59,35 @@ public sealed record GatewaySpendWindow(DateTime AsOfUtc, DateTime DayUtc, DateT
     {
         var start = DayKey(fromUtc);
         var end = DayKey(untilUtc ?? AsOfUtc);
-        decimal total = 0;
+        decimal total = 0, cny = 0;
+        long cnyPriced = 0, cnyReported = 0;
         long requests = 0, priced = 0, reported = 0, reference = 0, noUsage = 0;
         foreach (var row in days)
         {
             var date = row["_id"].AsString;
             if (string.CompareOrdinal(date, start) < 0 || string.CompareOrdinal(date, end) > 0) continue;
             total += row["usd"].ToDecimal();
+            cny += row.GetValue("cny", 0).ToDecimal();
+            cnyPriced += row.GetValue("cnyPriced", 0).ToInt64();
+            cnyReported += row.GetValue("cnyReported", 0).ToInt64();
             requests += row["requests"].ToInt64();
             priced += row["priced"].ToInt64();
             reported += row["reported"].ToInt64();
             reference += row["reference"].ToInt64();
             noUsage += row["noUsage"].ToInt64();
         }
-        return new(start, requests == 0 || priced > 0 ? total : null, requests, priced, reported,
-            reference, noUsage, requests - priced - noUsage);
+        return new(start, requests == 0 || priced > cnyPriced ? total : null, requests, priced, reported,
+            reference, noUsage, requests - priced - noUsage, cnyPriced > 0 ? cny : null, cnyPriced, cnyReported);
     }
 }
 
 public sealed record GatewaySpendTotal(string From, decimal? Usd, long Requests, long Priced,
-    long Reported, long Reference, long NoUsage, long Unpriced);
+    long Reported, long Reference, long NoUsage, long Unpriced,
+    decimal? Cny = null, long CnyPriced = 0, long CnyReported = 0)
+{
+    public long UsdPriced => Priced - CnyPriced;
+    public long UsdReported => Reported - CnyReported;
+}
 
 public static class GatewayDailySpendAlert
 {

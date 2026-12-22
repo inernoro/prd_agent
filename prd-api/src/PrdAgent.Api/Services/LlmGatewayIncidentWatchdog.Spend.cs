@@ -107,13 +107,14 @@ public sealed partial class LlmGatewayIncidentWatchdog
             || !GatewayDailySpendAlert.Exceeded(true, threshold, total.Usd)) return null;
         var id = GatewayDailySpendAlert.ReceiptId(tenant, target, total.From);
         var amount = total.Usd!.Value.ToString("0.00######", CultureInfo.InvariantCulture);
+        var otherCurrency = total.Cny is { } yuan ? $"人民币另计 {yuan:0.00####} 元。" : "";
         var incomplete = total.Unpriced > 0 ? $"另有 {total.Unpriced} 条请求待计价。" : "";
         return new AdminNotification
         {
             Id = id, Key = id, TargetUserId = target,
             Title = "模型网关当日消费已超过提醒金额",
             Message = $"北京时间 {total.From} 已统计 {amount} 美元，超过你设置的 {threshold:0.00} 美元。"
-                + $"{total.Priced} 条已计价，其中 {total.Priced - total.Reported} 条为估算。{incomplete}提醒不影响继续调用。",
+                + $"{total.UsdPriced} 条美元计价，其中 {total.UsdPriced - total.UsdReported} 条为估算。{otherCurrency}{incomplete}提醒不影响继续调用。",
             Level = "warning", Source = "gateway-alert", Section = AdminNotificationSections.Personal,
             ActionLabel = "查看消费", ActionUrl = "/", ActionKind = "llm-gateway"
         };

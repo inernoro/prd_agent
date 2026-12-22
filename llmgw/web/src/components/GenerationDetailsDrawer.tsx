@@ -585,7 +585,7 @@ export function GenerationDetailsDrawer({
                         ? (detail.estimatedCost == null ? '未知' : fmtCost(detail.estimatedCost, detail.estimatedCostCurrency))
                         : fmtCost(detail.providerReportedCost, detail.providerCostCurrency))}
                       note={detail.spend && spend
-                        ? <span title={spend.title}>{detail.spend.usd == null ? detail.spend.reason : spend.label}
+                        ? <span title={spend.title}>{spend.amount == null ? detail.spend.reason : spend.label}
                             {detail.reconciliationStatus ? ' · ' + detail.reconciliationStatus : null}</span>
                         : detail.providerReportedCost != null
                         ? <>
