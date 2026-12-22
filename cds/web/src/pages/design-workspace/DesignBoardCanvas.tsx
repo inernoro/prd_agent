@@ -5201,97 +5201,165 @@ export function DesignBoardCanvas({
         >
           {snapY !== null && <div className="db-snap-line" style={{ top: `${snapY}px` }} />}
 
-          {/* JSON Canvas 1.0 SVG Flow Arrow Edges (non-adjacent edges curve smoothly below artboards) */}
-          {!isMobile && (activeBoard.edges?.length ?? 0) > 0 && (
-            <svg className="db-edges-svg" aria-hidden="true">
-              <defs>
-                <marker
-                  id="db-edge-arrow"
-                  viewBox="0 0 10 10"
-                  refX="8"
-                  refY="5"
-                  markerWidth="6"
-                  markerHeight="6"
-                  orient="auto-start-reverse"
-                >
-                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--db-sub)" />
-                </marker>
-              </defs>
-              {(activeBoard.edges ?? []).map((edge, edgeIdx) => {
-                const fromF = frameById.get(edge.fromNode);
-                const toF = frameById.get(edge.toNode);
-                if (!fromF || !toF) return null;
-                const isAdjacentRight =
-                  toF.x > fromF.x &&
-                  toF.x - (fromF.x + fromF.width) <= 220 &&
-                  Math.abs(toF.y - fromF.y) < 320;
-                let d: string;
-                if (isAdjacentRight) {
-                  const x1 = fromF.x + fromF.width + 8;
-                  const y1 = fromF.y + Math.round(fromF.height * 0.45);
-                  const x2 = toF.x - 10;
-                  const y2 = toF.y + Math.round(toF.height * 0.45);
-                  const ctrl = Math.max(24, Math.round(Math.abs(x2 - x1) * 0.45));
-                  d = `M ${x1} ${y1} C ${x1 + ctrl} ${y1}, ${x2 - ctrl} ${y2}, ${x2} ${y2}`;
-                } else {
-                  const x1 = Math.round(fromF.x + fromF.width * 0.5);
-                  const y1 = fromF.y + fromF.height + 52;
-                  const x2 = Math.round(toF.x + toF.width * 0.5);
-                  const y2 = toF.y + toF.height + 52;
-                  const arcDrop = 74 + (edgeIdx % 4) * 34;
-                  const arcY = Math.max(y1, y2) + arcDrop;
-                  d = `M ${x1} ${y1} C ${x1} ${arcY}, ${x2} ${arcY}, ${x2} ${y2}`;
-                }
-                return (
-                  <path
-                    key={edge.id}
-                    d={d}
-                    className="db-edge-path"
-                    markerEnd="url(#db-edge-arrow)"
-                  />
-                );
-              })}
-            </svg>
-          )}
+          {/* JSON Canvas 1.0 SVG Flow Arrow Edges (smart nearest-face routing across multi-row & single-row layouts) */}
+          {!isMobile && (activeBoard.edges?.length ?? 0) > 0 && (() => {
+            const effectiveZoom = liveCam.zoom || zoom || 1;
+            const invZ = 1 / Math.max(0.14, Math.min(2.2, effectiveZoom));
+            const edgeStrokeW = Number((1.8 * Math.min(invZ, 2.35)).toFixed(2));
+            const dashScale = Math.min(invZ, 2.1);
+            const edgeDash = `${Math.round(6.5 * dashScale)} ${Math.round(4.8 * dashScale)}`;
+            const routeEdge = (
+              fromF: NonNullable<ReturnType<typeof frameById.get>>,
+              toF: NonNullable<ReturnType<typeof frameById.get>>,
+              edgeIdx: number,
+            ) => {
+              const fromHeaderH = Math.round(35 * Math.min(invZ, computeFrameMaxHeaderScale(fromF.width)));
+              const toHeaderH = Math.round(35 * Math.min(invZ, computeFrameMaxHeaderScale(toF.width)));
+              const fromTopY = fromF.y - 10;
+              const fromBottomY = fromF.y + fromHeaderH + fromF.height + 10;
+              const fromMidY = Math.round(fromF.y + fromHeaderH + fromF.height * 0.45);
+              const toTopY = toF.y - 12;
+              const toBottomY = toF.y + toHeaderH + toF.height + 12;
+              const toMidY = Math.round(toF.y + toHeaderH + toF.height * 0.45);
+              const fromCx = fromF.x + fromF.width * 0.5;
+              const toCx = toF.x + toF.width * 0.5;
+              const sameRow = Math.abs(toF.y - fromF.y) < Math.min(fromF.height, toF.height) * 0.45;
 
-          {!isMobile &&
-            (activeBoard.edges ?? []).map((edge, edgeIdx) => {
-              const fromF = frameById.get(edge.fromNode);
-              const toF = frameById.get(edge.toNode);
-              if (!fromF || !toF || !edge.label) return null;
-              const isAdjacentRight =
-                toF.x > fromF.x &&
-                toF.x - (fromF.x + fromF.width) <= 220 &&
-                Math.abs(toF.y - fromF.y) < 320;
-              let mx: number;
-              let my: number;
-              if (isAdjacentRight) {
-                mx = Math.round((fromF.x + fromF.width + toF.x) / 2);
-                my = Math.round((fromF.y + fromF.height * 0.45 + toF.y + toF.height * 0.45) / 2);
-              } else {
-                const x1 = fromF.x + fromF.width * 0.5;
-                const y1 = fromF.y + fromF.height + 52;
-                const x2 = toF.x + toF.width * 0.5;
-                const y2 = toF.y + toF.height + 52;
-                const arcDrop = 74 + (edgeIdx % 4) * 34;
-                const arcY = Math.max(y1, y2) + arcDrop;
-                mx = Math.round((x1 + x2) / 2);
-                my = Math.round(0.25 * ((y1 + y2) / 2) + 0.75 * arcY);
+              if (sameRow && toF.x > fromF.x && toF.x - (fromF.x + fromF.width) <= 320) {
+                const x1 = fromF.x + fromF.width + 8;
+                const y1 = fromMidY;
+                const x2 = toF.x - 12;
+                const y2 = toMidY;
+                const ctrl = Math.max(24, Math.round(Math.abs(x2 - x1) * 0.45));
+                return {
+                  d: `M ${x1} ${y1} C ${x1 + ctrl} ${y1}, ${x2 - ctrl} ${y2}, ${x2} ${y2}`,
+                  mx: Math.round((x1 + x2) / 2),
+                  my: Math.round((y1 + y2) / 2),
+                };
               }
-              return (
-                <button
-                  key={`pill-${edge.id}`}
-                  type="button"
-                  className="db-edge-pill"
-                  data-testid={`board-edge-pill-${edge.id}`}
-                  style={{ left: `${mx}px`, top: `${my}px` }}
-                  onClick={() => removeEdge(edge.id)}
-                  title={canWrite && !embedMode ? '点击移除此流程连线' : edge.label}
-                >
-                  {edge.label}
-                </button>
-              );
-            })}
+              if (sameRow && fromF.x > toF.x && fromF.x - (toF.x + toF.width) <= 320) {
+                const x1 = fromF.x - 8;
+                const y1 = fromMidY;
+                const x2 = toF.x + toF.width + 12;
+                const y2 = toMidY;
+                const ctrl = Math.max(24, Math.round(Math.abs(x2 - x1) * 0.45));
+                return {
+                  d: `M ${x1} ${y1} C ${x1 - ctrl} ${y1}, ${x2 + ctrl} ${y2}, ${x2} ${y2}`,
+                  mx: Math.round((x1 + x2) / 2),
+                  my: Math.round((y1 + y2) / 2),
+                };
+              }
+              if (toF.y >= fromF.y + fromF.height * 0.55) {
+                // 下行跨排：从来源画框底边出发，经行间走廊平滑进入目标画框顶边（不再绕右侧大片空白钻入目标底部）
+                const shift = Math.max(-fromF.width * 0.22, Math.min(fromF.width * 0.22, (toCx - fromCx) * 0.16));
+                const x1 = Math.round(fromCx + shift);
+                const y1 = fromBottomY;
+                const x2 = Math.round(toCx - shift * 0.5);
+                const y2 = toTopY;
+                const corridorSpan = Math.max(48, Math.abs(y2 - y1));
+                const cy1 = Math.round(y1 + corridorSpan * 0.5);
+                const cy2 = Math.round(y2 - corridorSpan * 0.5);
+                return {
+                  d: `M ${x1} ${y1} C ${x1} ${cy1}, ${x2} ${cy2}, ${x2} ${y2}`,
+                  mx: Math.round((x1 + x2) / 2),
+                  my: Math.round((y1 + y2) / 2),
+                };
+              }
+              if (fromF.y >= toF.y + toF.height * 0.55) {
+                // 上行跨排：从来源画框顶边出发，经行间走廊进入目标画框底边
+                const shift = Math.max(-fromF.width * 0.22, Math.min(fromF.width * 0.22, (toCx - fromCx) * 0.16));
+                const x1 = Math.round(fromCx + shift);
+                const y1 = fromTopY;
+                const x2 = Math.round(toCx - shift * 0.5);
+                const y2 = toBottomY;
+                const corridorSpan = Math.max(48, Math.abs(y1 - y2));
+                const cy1 = Math.round(y1 - corridorSpan * 0.5);
+                const cy2 = Math.round(y2 + corridorSpan * 0.5);
+                return {
+                  d: `M ${x1} ${y1} C ${x1} ${cy1}, ${x2} ${cy2}, ${x2} ${y2}`,
+                  mx: Math.round((x1 + x2) / 2),
+                  my: Math.round((y1 + y2) / 2),
+                };
+              }
+              // 同排跨列非相邻：沿本排画框下方柔和跨越
+              const x1 = Math.round(fromCx);
+              const y1 = fromBottomY;
+              const x2 = Math.round(toCx);
+              const y2 = toBottomY;
+              const arcDrop = 60 + (edgeIdx % 3) * 28;
+              const arcY = Math.max(y1, y2) + arcDrop;
+              return {
+                d: `M ${x1} ${y1} C ${x1} ${arcY}, ${x2} ${arcY}, ${x2} ${y2}`,
+                mx: Math.round((x1 + x2) / 2),
+                my: Math.round(0.25 * ((y1 + y2) / 2) + 0.75 * arcY),
+              };
+            };
+
+            return (
+              <>
+                <svg className="db-edges-svg" aria-hidden="true">
+                  <defs>
+                    <marker
+                      id="db-edge-dot"
+                      viewBox="0 0 8 8"
+                      refX="4"
+                      refY="4"
+                      markerWidth="4.5"
+                      markerHeight="4.5"
+                    >
+                      <circle cx="4" cy="4" r="2.6" fill="var(--db-sub)" />
+                    </marker>
+                    <marker
+                      id="db-edge-arrow"
+                      viewBox="0 0 10 10"
+                      refX="8.5"
+                      refY="5"
+                      markerWidth="6.5"
+                      markerHeight="6.5"
+                      orient="auto-start-reverse"
+                    >
+                      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="var(--db-sub)" />
+                    </marker>
+                  </defs>
+                  {(activeBoard.edges ?? []).map((edge, edgeIdx) => {
+                    const fromF = frameById.get(edge.fromNode);
+                    const toF = frameById.get(edge.toNode);
+                    if (!fromF || !toF) return null;
+                    const { d } = routeEdge(fromF, toF, edgeIdx);
+                    return (
+                      <path
+                        key={edge.id}
+                        d={d}
+                        className="db-edge-path"
+                        style={{ strokeWidth: edgeStrokeW, strokeDasharray: edgeDash }}
+                        markerStart="url(#db-edge-dot)"
+                        markerEnd="url(#db-edge-arrow)"
+                      />
+                    );
+                  })}
+                </svg>
+                {(activeBoard.edges ?? []).map((edge, edgeIdx) => {
+                  const fromF = frameById.get(edge.fromNode);
+                  const toF = frameById.get(edge.toNode);
+                  if (!fromF || !toF || !edge.label) return null;
+                  const { mx, my } = routeEdge(fromF, toF, edgeIdx);
+                  return (
+                    <button
+                      key={`pill-${edge.id}`}
+                      type="button"
+                      className="db-edge-pill"
+                      data-testid={`board-edge-pill-${edge.id}`}
+                      style={{ left: `${mx}px`, top: `${my}px` }}
+                      onClick={() => removeEdge(edge.id)}
+                      title={canWrite && !embedMode ? '点击移除此流程连线' : edge.label}
+                    >
+                      {edge.label}
+                    </button>
+                  );
+                })}
+              </>
+            );
+          })()}
 
           {/* Claude-Design-Style Multi-Line Structured Sticky Notes (JSON Canvas 1.0 type: "text") */}
           {(effectiveNotes ?? []).map(note => (

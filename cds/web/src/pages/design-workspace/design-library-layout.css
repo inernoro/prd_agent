@@ -83,7 +83,21 @@
 .db-folder-chip > svg { flex: none; }
 .db-folder-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .db-card-time, .db-board-meta-time { flex: none; font-variant-numeric: tabular-nums; }
-.dw-card-provenance { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; min-width: 0; }
+.dw-card-provenance { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; min-width: 0; line-height: 1.3; }
+.dw-card-provenance > code {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--dw-line);
+  background: var(--dw-sunken);
+  color: var(--dw-muted);
+  font-family: var(--cds-font-mono);
+  font-size: 11.5px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
 .dw-card-grid :is(.dw-card-provenance, .db-card-tags-row, .db-list-only-text) { display: none; }
 /* 文件夹前片仅叠住缩略图下缘，数量与处理状态始终可读。 */
 .dw-folder.dw-surface {
@@ -168,7 +182,59 @@
 .dw-library-bar h1 { margin: 0; }
 .dw-thumb { aspect-ratio: 16 / 10; }
 .dw-list .dw-thumb { width: 148px; min-height: 58px; aspect-ratio: auto; border: 0; flex: none; }
-.dw-list .dw-design-card footer { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dw-list .dw-design-card footer { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+@media (min-width: 860px) {
+  .dw-list .dw-design-card footer {
+    display: grid;
+    grid-template-columns: minmax(12rem, 1.55fr) minmax(10.5rem, 0.92fr) minmax(14.5rem, 1.18fr) 5.5rem;
+    align-items: center;
+    column-gap: 14px;
+    row-gap: 4px;
+    padding: 8px 14px;
+  }
+  .dw-list .dw-design-card footer > .dw-card-heading {
+    grid-column: 1;
+    min-width: 0;
+    justify-content: space-between;
+  }
+  .dw-list .dw-design-card footer > .dw-card-meta {
+    display: contents;
+  }
+  .dw-list .dw-design-card footer .db-card-meta-lead {
+    grid-column: 2;
+    min-width: 0;
+  }
+  .dw-list .dw-design-card footer > .dw-card-provenance {
+    grid-column: 3;
+    flex-wrap: nowrap;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .dw-list .dw-design-card[data-kind='board'] footer > .dw-card-provenance > code {
+    min-width: 5.65rem;
+    justify-content: center;
+  }
+  .dw-list .dw-design-card footer > .dw-card-provenance > .dw-card-framework {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-inline-start: 0;
+  }
+  .dw-list .dw-design-card footer > .dw-card-meta > time {
+    grid-column: 4;
+    justify-self: end;
+    text-align: right;
+    white-space: nowrap;
+    color: var(--dw-muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .dw-list .dw-design-card footer > .db-card-tags-row,
+  .dw-list .dw-design-card footer > .dw-card-rule-findings {
+    grid-column: 1 / -1;
+  }
+}
 .dw-gallery { display: grid; align-content: start; grid-template-rows: auto minmax(0, 1fr); gap: 8px; min-width: 0; min-height: 0; }
 .dw-library-bar > .dw-tools { flex: 0 1 auto; }
 @media (max-width: 740px) {

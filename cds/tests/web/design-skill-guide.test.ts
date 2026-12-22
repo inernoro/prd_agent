@@ -161,4 +161,50 @@ describe('设计页技能指南与新人全链路教程', () => {
     expect(assistHtml).toContain('cds-black-hole');
     expect(assistHtml).toContain('复制提示词交给 Agent');
   });
+
+  it('草稿卡片缩略图强化波点辨识度、列表模式消除单字头像圆圈与重复时间、怎么做流程环消除悬停灰框且跨排连线就近进出', () => {
+    const librarySrc = readFileSync(
+      resolve(__dirname, '../../web/src/pages/design-workspace/DesignLibrary.tsx'),
+      'utf8',
+    );
+    // 1. 草稿缩略图波点加密加重（10x10 间距、r=1.15、不再叠乘 opacity=0.45 冲淡）
+    expect(librarySrc).toContain('width="10" height="10"');
+    expect(librarySrc).toContain('r="1.15"');
+    expect(librarySrc).not.toContain('opacity="0.45"');
+    // 2. 列表模式不再渲染无意义单字首字母圆圈，且 .dw-card-provenance 不再重复打印第二份更新时间
+    expect(librarySrc).not.toContain('className="dw-card-person"');
+    const provenanceBlocks = librarySrc.match(/<div className="dw-card-provenance">[\s\S]*?<\/div>/g) ?? [];
+    expect(provenanceBlocks.length).toBeGreaterThanOrEqual(2);
+    for (const block of provenanceBlocks) {
+      expect(block).not.toContain('<time');
+    }
+
+    // 3. 列表模式四列表格对齐，且消除 .dw-card-framework 残留底部外边距导致的垂直错位
+    const layoutCss = readFileSync(
+      resolve(__dirname, '../../web/src/pages/design-workspace/design-library-layout.css'),
+      'utf8',
+    );
+    expect(layoutCss).toContain('grid-template-columns: minmax(12rem, 1.55fr)');
+    const designCss = readFileSync(
+      resolve(__dirname, '../../web/src/pages/design-workspace/design.css'),
+      'utf8',
+    );
+    expect(designCss).toContain('.dw-card-provenance .dw-card-framework');
+
+    // 4. 「怎么做？」流程节点覆盖 .ep-new > div button:hover 矩形灰底，连接线在圆环外留出安全净距
+    const skillsCss = readFileSync(
+      resolve(__dirname, '../../web/src/pages/design-workspace/design-skills.css'),
+      'utf8',
+    );
+    expect(skillsCss).toContain('background: transparent !important');
+    expect(skillsCss).toContain('left: calc(50% + 28px)');
+
+    // 5. 多排画布跨行流程连线走底边到顶边行间走廊，配起点圆点与终点箭头
+    const boardCanvasSrc = readFileSync(
+      resolve(__dirname, '../../web/src/pages/design-workspace/DesignBoardCanvas.tsx'),
+      'utf8',
+    );
+    expect(boardCanvasSrc).toContain('markerStart="url(#db-edge-dot)"');
+    expect(boardCanvasSrc).toContain('toF.y >= fromF.y + fromF.height * 0.55');
+  });
 });
