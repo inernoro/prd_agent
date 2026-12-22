@@ -1,7 +1,14 @@
 using System.Net;
 using System.Net.Http.Headers;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
+using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
+using Moq;
+using PrdAgent.Core.Interfaces;
+using PrdAgent.Core.Security;
+using PrdAgent.Infrastructure.Database;
 using PrdAgent.Api.Services.Speech;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
@@ -16,6 +23,45 @@ public sealed class SpeechQueueTests
 {
     private static readonly DateTime Now = new(2026, 12, 22, 18, 43, 27, DateTimeKind.Utc);
     private const string Caller = AppCallerRegistry.McpSpeech.Synthesize;
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task ParkWritesInsideTheLifecycleGuardBeforeReturningUnsentLease(bool retry, bool canRelease)
+    {
+        var run = new SpeechRun { TaskPermitId = "test-permit" };
+        var proof = new TaskExecutionLeaseProof(run.TaskPermitId, run.Id, "test-worker", 1);
+        var coordinator = new Mock<ITaskExecutionCoordinator>();
+        var inner = new Mock<IMongoCollection<SpeechRun>>();
+        var live = true;
+        var states = new List<string>();
+        var serializer = BsonSerializer.LookupSerializer<SpeechRun>();
+        inner.SetupGet(c => c.DocumentSerializer).Returns(serializer);
+        inner.Setup(c => c.UpdateOneAsync(It.IsAny<FilterDefinition<SpeechRun>>(), It.IsAny<UpdateDefinition<SpeechRun>>(),
+                It.IsAny<UpdateOptions>(), It.IsAny<CancellationToken>()))
+            .Callback<FilterDefinition<SpeechRun>, UpdateDefinition<SpeechRun>, UpdateOptions, CancellationToken>((_, change, _, _) =>
+            {
+                var ops = change.Render(new RenderArgs<SpeechRun>(serializer, BsonSerializer.SerializerRegistry)).AsBsonDocument;
+                states.Add(ops["$set"]["Status"].AsString);
+                Assert.Equal(retry && states.Count == 1, ops.Contains("$inc"));
+            })
+            .ReturnsAsync(new UpdateResult.Acknowledged(1, 1, null));
+        coordinator.Setup(c => c.ValidateAsync(proof, false, It.IsAny<CancellationToken>())).ReturnsAsync(() => live);
+        coordinator.Setup(c => c.TryReleaseForRetryAsync(proof, It.IsAny<CancellationToken>())).ReturnsAsync(() =>
+        {
+            states.Add("release");
+            live = !canRelease;
+            return canRelease;
+        });
+        var guarded = TaskLifecycleMongoCollection<SpeechRun>.Wrap(inner.Object, () => coordinator.Object,
+            Mock.Of<IMongoDatabase>(), "tenant");
+        await using var lease = new TaskExecutionLease(coordinator.Object, proof);
+        using var execution = TaskExecutionContext.Enter(lease.Identity);
+        await SpeechGenerationService.ParkAsync(guarded, run, "worker", "排队", Now, lease, retry, NullLogger.Instance);
+        Assert.Equal(canRelease ? new[] { SpeechRunStatus.Queued, "release" }
+            : new[] { SpeechRunStatus.Queued, "release", SpeechRunStatus.Unknown }, states);
+    }
 
     [Fact]
     public void OneBatchCannotOccupyEveryWorker()

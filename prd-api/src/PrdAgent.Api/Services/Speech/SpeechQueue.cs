@@ -26,6 +26,15 @@ internal sealed record SpeechQueue(IMongoDatabase Database, string Tenant, strin
             GatewayDailySpendAlert.SettingsScope(config?["CDS_PROJECT_ID"], config?["CDS_PREVIEW_URL"]), permit.ExpiresAt);
     }
 
+    internal async Task<bool> IsFinishedAsync(string permitId, string runId)
+    {
+        var permit = await Database.GetCollection<GatewayTaskPermitRecord>(GatewayTaskPermitRecord.CollectionName)
+            .Find(p => p.Id == permitId && p.TenantId == Tenant).Project(p => new { p.Executions })
+            .FirstOrDefaultAsync();
+        return permit?.Executions.Any(e => e.RunId == runId && e.State is TaskExecutionLeaseStates.Completed
+            or TaskExecutionLeaseStates.Cancelled or TaskExecutionLeaseStates.OutcomeUnknown) == true;
+    }
+
     internal async Task<DateTime?> NextAsync(CancellationToken ct)
     {
         var now = DateTime.UtcNow;

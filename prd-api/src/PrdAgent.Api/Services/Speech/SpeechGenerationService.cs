@@ -650,16 +650,38 @@ public sealed class SpeechGenerationService(
     private async Task DeferAsync(SpeechRun run, string workerId, string stage, DateTime resume,
         TaskExecutionLease? lease = null, bool retry = false)
     {
-        if (lease != null && !await lease.TryReleaseForRetryAsync())
-            throw new SpeechException("TASK_EXECUTION_NOT_ADMITTED", "无法确认执行许可，未重复提交本次配音。", 409);
-        if (run.QuotaLedgerId != null) await quota.ReleaseAsync(run, refund: true);
+        if (retry && run.QuotaLedgerId != null) await quota.ReleaseAsync(run, refund: true);
+        await ParkAsync(db.SpeechRuns, run, workerId, stage, resume, lease, retry, logger);
+    }
+
+    internal static async Task ParkAsync(IMongoCollection<SpeechRun> runs, SpeechRun run, string workerId,
+        string stage, DateTime resume, TaskExecutionLease? lease, bool retry, ILogger logger)
+    {
+        // 生命周期守卫会在写入时核验当前租约。必须先写排队状态，再归还未发送的许可。
         var update = Builders<SpeechRun>.Update.Set(x => x.Status, SpeechRunStatus.Queued)
             .Set(x => x.Stage, stage).Set(x => x.ResumeAfter, resume).Set(x => x.WorkerId, null)
             .Set(x => x.LeaseUntil, null).Set(x => x.UpstreamStartedAt, null).Set(x => x.SubmittedCharacters, null)
             .Set(x => x.QuotaLedgerId, null).Set(x => x.UpdatedAt, DateTime.UtcNow);
         if (retry) update = update.Inc(x => x.DispatchAttempt, 1);
-        await db.SpeechRuns.UpdateOneAsync(x => x.Id == run.Id && x.WorkerId == workerId &&
-            (x.Status == SpeechRunStatus.Preparing || x.Status == SpeechRunStatus.Generating), update);
+        var parked = await runs.UpdateOneAsync(x => x.Id == run.Id && x.WorkerId == workerId &&
+            x.TaskPermitId == run.TaskPermitId && (x.Status == SpeechRunStatus.Preparing || x.Status == SpeechRunStatus.Generating), update);
+        if (parked.ModifiedCount != 1 || lease == null) return;
+        try
+        {
+            if (await lease.TryReleaseForRetryAsync()) return;
+            // 租约拒绝归还时，只能终止这一轮排队。切勿覆盖后继执行者。
+            await runs.UpdateOneAsync(x => x.Id == run.Id && x.TaskPermitId == run.TaskPermitId &&
+                x.Status == SpeechRunStatus.Queued && x.WorkerId == null && x.ResumeAfter == resume,
+                Builders<SpeechRun>.Update.Set(x => x.Status, SpeechRunStatus.Unknown)
+                    .Set(x => x.Stage, "结果待核查").Set(x => x.ErrorCode, "TASK_EXECUTION_OUTCOME_UNKNOWN")
+                    .Set(x => x.ErrorMessage, "无法确认执行许可，未重复提交本次配音。")
+                    .Set(x => x.CompletedAt, DateTime.UtcNow).Set(x => x.UpdatedAt, DateTime.UtcNow));
+        }
+        catch (Exception error)
+        {
+            // 此时已经让出任务，不能从旧执行者的通用错误路径回写。再次认领仍须通过持久化执行许可。
+            logger.LogWarning(error, "Speech queue release could not be verified {RunId}", run.Id);
+        }
     }
 
     public Task<bool> ProcessNextAsync(string workerId) => ProcessNextAsync(workerId, null);
@@ -698,6 +720,12 @@ public sealed class SpeechGenerationService(
             await using var taskExecutionAttempt = await TaskExecutionAttempt.AcquireAsync(taskExecutions, run.TaskPermitId, run.Id);
             if (taskExecutionAttempt.ShouldSkip)
             {
+                if (queue != null && await queue.IsFinishedAsync(run.TaskPermitId!, run.Id))
+                {
+                    await FinishAsync(run, SpeechRunStatus.Unknown, "TASK_EXECUTION_OUTCOME_UNKNOWN",
+                        "原任务执行许可已经结束，未重复提交本次配音。", refund: false);
+                    return true;
+                }
                 await DeferAsync(run, workerId, "等待原任务释放执行许可", DateTime.UtcNow.AddSeconds(3));
                 return true;
             }
