@@ -98,6 +98,22 @@ public sealed class HostedSiteVideoCopyTests
     }
 
     [Theory]
+    [InlineData("old.png", 0, true)]
+    [InlineData("docs/old.pdf", 0, true)]
+    [InlineData("old.mp4", 0, true)]
+    [InlineData("old.html", 0, false)]
+    [InlineData("old.js", 0, false)]
+    [InlineData("old.png", 1024, false)]
+    [InlineData("old.png", StorageUploadParts.PartSize + 1, true)]
+    public void ArchiveCopy_UnknownBinarySizeDoesNotTriggerBufferedDownload(string key, long size, bool copy)
+        => Assert.Equal(copy, HostedSiteService.CopyInStorage(key, size));
+
+    [Theory]
+    [InlineData("head", false, "NotFound", 404, true)]
+    [InlineData("head", true, "NotFound", 404, true)]
+    [InlineData("head", false, "NoSuchBucket", 404, false)]
+    [InlineData("head", false, "NotFound", 403, false)]
+    [InlineData("copy", false, "NotFound", 404, false)]
     [InlineData("copy", false, "NoSuchKey", 404, true)]
     [InlineData("head", true, "NoSuchKey", 404, true)]
     [InlineData("copy", false, "NoSuchBucket", 404, false)]

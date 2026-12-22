@@ -4933,15 +4933,19 @@ public class HostedSiteService : IHostedSiteService
            ?? items.FirstOrDefault(i => i.MimeType == "text/html").Path;
 
     // HTML 需要注入翻页逻辑，Markdown 和其他文本资源需要生成预览。其余大文件按块原样写入。
-    public static bool IsLargeBinary(string path, long size)
+    public static bool IsLargeBinary(string path, long size) =>
+        size > StorageUploadParts.PartSize && IsBinaryAsset(path);
+
+    private static bool IsBinaryAsset(string path)
     {
-        if (size <= StorageUploadParts.PartSize) return false;
         var ext = Path.GetExtension(path).ToLowerInvariant();
         return ext is not (".markdown" or ".svg") && !IsZipTextAsset(GetMimeType(ext));
     }
 
-    private static bool CopyInStorage(string path, long size) =>
-        HostedSiteUploadLimits.IsVideoFile(path) || IsLargeBinary(path, size);
+    // 历史版本的资源可能已不在当前文件清单中。长度未知时交给存储端查询，不能假定是小文件。
+    internal static bool CopyInStorage(string path, long size) =>
+        HostedSiteUploadLimits.IsVideoFile(path)
+        || ((size == 0 || size > StorageUploadParts.PartSize) && IsBinaryAsset(path));
 
     internal async Task<HostedSiteFile?> TryCopyTeamAssetAsync(HostedSiteFile file, string siteId, CancellationToken ct)
     {

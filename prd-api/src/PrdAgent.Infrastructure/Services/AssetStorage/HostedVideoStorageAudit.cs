@@ -30,9 +30,15 @@ internal sealed class HostedVideoStorageAudit(
         catch (Exception ex)
         {
             await RecordAsync(operation, started, part, null, ex, ct.IsCancellationRequested);
-            if (operation is "head" or "copy" && ex is
-                (CosServerException { statusCode: 404, errorCode: "NoSuchKey" }
-                or AmazonServiceException { StatusCode: System.Net.HttpStatusCode.NotFound, ErrorCode: "NoSuchKey" }))
+            // HEAD 查询源对象没有正文，SDK 可能只给出 NotFound。写入阶段的 404 不能这样归类。
+            var notFound = ex switch
+            {
+                CosServerException { statusCode: 404 } cos => cos.errorCode,
+                AmazonServiceException { StatusCode: System.Net.HttpStatusCode.NotFound } s3 => s3.ErrorCode,
+                _ => null
+            };
+            if ((operation is "head" or "copy" && notFound == "NoSuchKey")
+                || (operation == "head" && notFound == "NotFound"))
                 throw new HostedCopySourceMissingException(ex);
             throw;
         }
