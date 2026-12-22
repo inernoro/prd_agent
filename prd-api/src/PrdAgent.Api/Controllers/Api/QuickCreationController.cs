@@ -787,7 +787,8 @@ public sealed partial class DesignArtifactsController
             return new JsonResult(delivery.Access(run, cover, Request.Query["filmAudio"].ToString(), hosted: false))
                 { ContentType = "application/vnd.map.film+json" };
         var bytes = await narration.ReadPlaybackAsync(run, broker, ct);
-        return File(QuickCreationBrowserPlayback.PlaybackHtml(bytes, cover, run.BrowserFilmCover?.Scene > 1), "text/html; charset=utf-8");
+        return File(QuickCreationBrowserPlayback.PlaybackHtml(bytes, cover, run.BrowserFilmCover?.Scene > 1,
+            Request.Query["filmAudio"].ToString()), "text/html; charset=utf-8");
     }
 
     [HttpPost("/api/quick-creation/runs/{runId}/cover")]
@@ -1520,8 +1521,10 @@ public sealed partial class DesignArtifactsController
         var incompleteScene = timedOut || status == "paused" ? null : checkpoint?.IncompleteScene;
         var hostedSiteId = run.QuickCreationPublishedSiteId
             ?? (status == "done" && run.ArtifactType == DesignArtifactTypes.WebPage ? run.ArtifactSiteId : null);
-        var hostingUnavailable = input.BrowserFilm && hostedSiteId != null
-            && !(await ExistingQuickSitesAsync([run], ct)).ContainsKey(run.Id);
+        var filmSite = input.BrowserFilm && hostedSiteId != null
+            ? (await ExistingQuickSitesAsync([run], ct, withCovers: status == "done")).GetValueOrDefault(run.Id)
+            : null;
+        var hostingUnavailable = input.BrowserFilm && hostedSiteId != null && filmSite == null;
         if (hostingUnavailable) hostedSiteId = null;
         var failureCode = run.RuntimeFailure?.Code ?? run.LifecycleFailureCode;
         if (includePrivate && status == "failed")
@@ -1596,6 +1599,8 @@ public sealed partial class DesignArtifactsController
             cover = input.BrowserFilm && status == "done" ? new
             {
                 scene = run.BrowserFilmCover?.Scene, revision = run.BrowserFilmCover?.ContentSha256,
+                posterUrl = filmSite == null ? null : (HttpContext.RequestServices?.GetService<IAssetStorage>()?.DirectFilms)
+                    .Resolve(filmSite.Id, filmSite.Cover),
             } : null,
             trial = input.Trial || trialApproved
                 ? new { status = input.Trial ? status == "trial-ready" ? "ready" : "making" : "approved",

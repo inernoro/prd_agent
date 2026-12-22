@@ -241,7 +241,7 @@ export interface QcRun {
   pausing?: boolean;
   pause?: { from: 'running' | 'queued'; at: string; total?: number | null; progressUnknown: boolean } | null;
   revision?: { parentRunId: string; number: number; scene: number; text: string };
-  cover?: { scene?: number | null; revision?: string | null };
+  cover?: { scene?: number | null; revision?: string | null; posterUrl?: string | null };
   contentSource?: 'chat' | 'doc';
   briefUserRequests?: string | null;
   id: string;

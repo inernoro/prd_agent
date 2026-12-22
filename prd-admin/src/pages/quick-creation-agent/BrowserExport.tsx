@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Download } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { MapSpinner } from '@/components/ui/VideoLoader';
+import { PublishedPreviewFrame } from '@/components/web-hosting/PublishedPreviewFrame';
 import { FilmDeliveryError } from '@/services/real/directFilm';
 import { downloadCloudFilmExport, getCloudFilmExport, queueCloudFilmExport, readCloudFilmFile, readQuickCreationExport, readQuickCreationPlayer } from '@/services/real/quickCreation';
 import { detectBrowserExport, exportFilmInBrowser, type ExportContainer, type ExportProgress } from './filmExportRuntime';
@@ -10,6 +11,11 @@ import { formatClock } from './format';
 import type { QcRun } from './types';
 
 export function BrowserFilmPlayer({ run }: { run: QcRun }) {
+  // 更换作品或版本时，旧播放包和未执行的点播操作一起释放。
+  return <FilmPreview key={JSON.stringify([run.id, run.narrationRevision, run.cover?.revision])} run={run} />;
+}
+
+function FilmPreview({ run }: { run: QcRun }) {
   const [html, setHtml] = useState('');
   const [error, setError] = useState<string>();
   const [slow, setSlow] = useState(false);
@@ -35,14 +41,19 @@ export function BrowserFilmPlayer({ run }: { run: QcRun }) {
   const portrait = run.aspect === 'portrait';
   return (
     <div className="flex min-h-0 flex-col items-center lg:h-full lg:[container-type:size]" data-qc="browser-player" data-aspect={portrait ? 'portrait' : 'landscape'}>
-      {html ? <iframe title={run.status === 'trial-ready' ? '试看' : run.title} sandbox="allow-scripts" allowFullScreen srcDoc={html}
-        className={`block w-full shrink-0 rounded-xl border-0 bg-transparent ${portrait
+      {error ? <p role="status" className="flex items-center gap-2 text-sm">{error}<Button size="sm" variant="secondary" onClick={() => setAttempt(n => n + 1)}>重新打开</Button></p> : (
+        <div className={`relative w-full shrink-0 overflow-hidden rounded-xl ${portrait
           ? 'aspect-[9/16] max-w-[22rem] lg:max-w-[min(22rem,calc(100cqh*9/16))]'
-          : 'aspect-video lg:max-w-[calc(100cqh*16/9)]'}`} />
-        : error ? <p role="status" className="flex items-center gap-2 text-sm">{error}<Button size="sm" variant="secondary" onClick={() => setAttempt(n => n + 1)}>重新打开</Button></p>
-          : <div role="status" className="flex flex-wrap items-center gap-2 text-sm"><MapSpinner size={14} />
-            {slow ? <>预览仍在读取，重新读取不会打断导出。<Button size="sm" variant="secondary" onClick={() => setAttempt(n => n + 1)}>重新读取预览</Button></> : '正在读影片画面和配音'}
-          </div>}
+          : 'aspect-video lg:max-w-[calc(100cqh*16/9)]'}`}>
+          <PublishedPreviewFrame frameKey={String(attempt)} pending={!html} name="map-quick-film"
+            film={{ id: run.id, title: run.title, coverImageUrl: run.cover?.posterUrl, quickAspect: portrait ? 'portrait' : 'landscape' }}
+            title={run.status === 'trial-ready' ? '试看' : run.title} sandbox="allow-scripts" allowFullScreen srcDoc={html || undefined}
+            className="block h-full w-full border-0 bg-transparent" />
+        </div>
+      )}
+      {slow && !html && !error && <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
+        预览仍在读取，重新读取不会打断导出。<Button size="sm" variant="secondary" onClick={() => setAttempt(n => n + 1)}>重新读取预览</Button>
+      </div>}
     </div>
   );
 }

@@ -10,6 +10,71 @@ namespace PrdAgent.Api.Tests.Services;
 public sealed class QuickCreationBrowserPlaybackTests
 {
     [Theory]
+    [InlineData("aac", "AAC+保留", "")]
+    [InlineData("opus", "", "Opus-original")]
+    [InlineData(null, "AAC+保留", "Opus-original")]
+    [InlineData("unknown", "AAC+保留", "Opus-original")]
+    public void QuickPreviewOnlyOmitsAnUnneededTopLevelTrack(string? codec, string aac, string opus)
+    {
+        var bundle = """
+            { "version":1, "opus": "Opus-original", "scenes":[{"aac":"不是音轨","code":"</script>"}],
+              "aac": "AAC+保留", "captions": [ "第一句" ] }
+            """u8.ToArray();
+        var original = bundle.ToArray();
+        var html = Encoding.UTF8.GetString(QuickCreationBrowserPlayback.PlaybackHtml(bundle, null, false, codec));
+        const string marker = "<script type=\"application/json\" id=\"film\">";
+        var start = html.IndexOf(marker, StringComparison.Ordinal) + marker.Length;
+        using var film = JsonDocument.Parse(html[start..html.IndexOf("</script>", start, StringComparison.Ordinal)]);
+        var data = film.RootElement;
+        Assert.Equal(aac, data.GetProperty("aac").GetString());
+        Assert.Equal(opus, data.GetProperty("opus").GetString());
+        Assert.Equal("不是音轨", data.GetProperty("scenes")[0].GetProperty("aac").GetString());
+        Assert.Equal("</script>", data.GetProperty("scenes")[0].GetProperty("code").GetString());
+        Assert.Equal("第一句", data.GetProperty("captions")[0].GetString());
+        Assert.Equal(original, bundle);
+    }
+
+    [Theory]
+    [InlineData("""{"version":1,"aac":"ONLY"}""", "opus")]
+    [InlineData("""{"version":1,"aac":"","opus":"ONLY"}""", "aac")]
+    [InlineData("""{"version":1,"aac":"ONLY","opus":null}""", "opus")]
+    [InlineData("""{"version":1,"aac":"ONLY","aac":"SECOND","opus":"OTHER"}""", "opus")]
+    public void QuickPreviewPreservesSingleAndAmbiguousAudio(string json, string codec)
+    {
+        var bundle = Encoding.UTF8.GetBytes(json);
+        Assert.Equal(QuickCreationBrowserPlayback.PlaybackHtml(bundle, null, false),
+            QuickCreationBrowserPlayback.PlaybackHtml(bundle, null, false, codec));
+    }
+
+    [Theory]
+    [InlineData("quick")]
+    [InlineData("direct")]
+    [InlineData("hosted")]
+    public void EarlyPlaybackOnlyAcceptsTheOwningFrame(string source)
+    {
+        var html = source == "quick"
+            ? Encoding.UTF8.GetString(QuickCreationBrowserPlayback.PlaybackHtml("{}"u8.ToArray(), null, false))
+            : QuickCreationFilmDelivery.PlaybackShell(null, null, hosted: source == "hosted");
+        var listener = html[html.IndexOf("window.addEventListener('message'", StringComparison.Ordinal)
+            ..html.IndexOf("window.parent.postMessage({type:'map-film-ready'", StringComparison.Ordinal)];
+        using var js = new Engine();
+        js.Execute("""
+            let plays=0, asked=false, started=false, receive;
+            const audio={paused:true}, parent={parent:{}}, window={addEventListener(_,fn){receive=fn}};
+            function togglePlayback(){plays++}
+            function ask(source){receive({source,data:{type:'map-film-play'}})}
+            """);
+        if (source != "hosted") js.Execute("window.name='map-quick-film'");
+        js.Execute(listener);
+        var owner = source == "hosted" ? "parent.parent" : "parent";
+        var other = source == "hosted" ? "parent" : "parent.parent";
+        js.Execute($"ask({other}); ask(window); ask({{}});");
+        Assert.Equal(0, js.Evaluate("plays").AsNumber());
+        js.Execute($"ask({owner}); started=true; ask({owner}); started=false; asked=true; ask({owner});");
+        Assert.Equal(1, js.Evaluate("plays").AsNumber());
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void OpeningSilenceOnlyOffsetsFirstSceneAfterMappingTheSelectedVoice(bool capture)

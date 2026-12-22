@@ -177,6 +177,50 @@ it('下载完成与卸载重叠时不遗留影片地址', async () => {
   expect(revoke.mock.calls.length).toBe(create.mock.calls.length);
 });
 
+it.each(['点播', '撤销', '切换作品', '更换配音', '换封面', '未点击'])('播放包未到时先显示真实封面，只向同一版本交接一次明确的点播操作 · %s', async action => {
+  const item = { ...run, cover: { posterUrl: 'https://example.test/film.webp', revision: 'c1' } };
+  let finish!: (html: string) => void;
+  api.player.mockImplementation(() => new Promise<string>(resolve => { finish = resolve; }));
+  await act(async () => { root.render(<BrowserFilmPlayer run={item} />); });
+  const cover = host.querySelector('[data-film-start]')!;
+  expect(cover?.querySelector('img')?.src).toBe(item.cover.posterUrl);
+  expect(host.querySelector('iframe')).toBeNull();
+  if (action !== '未点击') await act(async () => cover.querySelector('button')!.click());
+  if (action === '撤销') await act(async () => cover.querySelector('button')!.click());
+  if (action === '切换作品') await act(async () => root.render(<BrowserFilmPlayer run={{ ...item, id: 'another' }} />));
+  if (action === '更换配音') await act(async () => root.render(<BrowserFilmPlayer run={{ ...item, narrationRevision: 'v2' }} />));
+  if (action === '换封面') await act(async () => root.render(<BrowserFilmPlayer run={{ ...item, cover: { revision: 'c2' } }} />));
+  const send = vi.fn();
+  const frameWindow = vi.spyOn(HTMLIFrameElement.prototype, 'contentWindow', 'get')
+    .mockReturnValue({ postMessage: send, focus: vi.fn() } as unknown as Window);
+  try {
+    await act(async () => finish('<p>就绪</p>'));
+    const frame = host.querySelector('iframe')!;
+    expect(frame.name).toBe('map-quick-film');
+    await act(async () => { frame.dispatchEvent(new Event('load')); });
+    await act(async () => { frame.dispatchEvent(new Event('load')); });
+    expect(frame.getAttribute('allow')?.includes('autoplay') ?? false).toBe(action === '点播');
+  } finally { frameWindow.mockRestore(); }
+  expect(send).toHaveBeenCalledTimes(action === '点播' ? 1 : 0);
+  if (action === '点播') expect(send).toHaveBeenCalledWith({ type: 'map-film-play' }, '*');
+  expect(host.querySelector('[data-film-start]')).toBeNull();
+  expect(api.queue).not.toHaveBeenCalled();
+});
+
+it('播放包读取失败时撤销点播，保留重新打开的入口', async () => {
+  let fail!: () => void;
+  api.player.mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject(new Error()); }))
+    .mockResolvedValue('<p>重试成功</p>');
+  await act(async () => { root.render(<BrowserFilmPlayer run={run} />); });
+  expect(host.querySelector('[data-film-title-cover]')).not.toBeNull();
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-film-start] button')!.click());
+  await act(async () => fail());
+  expect(host.querySelector('[data-film-start]')).toBeNull();
+  await click('重新打开');
+  expect(host.querySelector('iframe')!.hasAttribute('allow')).toBe(false);
+  expect(api.queue).not.toHaveBeenCalled();
+});
+
 it('预览慢时可以单独重新读取，旧的响应不能覆盖新画面，不重复生成或导出', async () => {
   vi.useFakeTimers();
   try {

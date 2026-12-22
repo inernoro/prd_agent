@@ -242,18 +242,23 @@ internal static class QuickCreationBrowserPlayback
         return Compose(before, bundle, after, hosted: true);
     }
 
-    internal static byte[] PlaybackHtml(byte[] bundle, string? cover, bool selected)
+    internal static byte[] PlaybackHtml(byte[] bundle, string? cover, bool selected, string? filmAudio = null)
     {
         var shell = PlayerShell(cover, false, selected, false).Split("__MAP_FILM_DATA__", StringSplitOptions.None);
-        return Compose(Encoding.UTF8.GetBytes(shell[0]), bundle, Encoding.UTF8.GetBytes(shell[1]), hosted: false);
+        return Compose(Encoding.UTF8.GetBytes(shell[0]), bundle, Encoding.UTF8.GetBytes(shell[1]), hosted: false, filmAudio);
     }
 
-    private static byte[] Compose(byte[] prefix, byte[] bundle, byte[] suffix, bool hosted)
+    private static byte[] Compose(byte[] prefix, byte[] bundle, byte[] suffix, bool hosted, string? filmAudio = null)
     {
         // 只压缩 JSON 字符串之外的空白，原始 Base64 片段不转成 UTF-16。
         var data = new byte[bundle.Length];
         var reader = new Utf8JsonReader(bundle);
         var length = 0;
+        // 只在两条顶层音轨都有数据且浏览器明确选定编码时，省去另一条的内容。
+        // 在临时缓冲区定位，不解码音频，也不改动原包、嵌套场景或托管快照。
+        var singleAudio = !hosted && filmAudio is "aac" or "opus";
+        Range? aac = null, opus = null;
+        string? track = null;
         while (reader.Read())
         {
             var start = checked((int)reader.TokenStartIndex);
@@ -262,9 +267,30 @@ internal static class QuickCreationBrowserPlayback
                 data[length++] = (byte)',';
             int count = reader.TokenType == JsonTokenType.PropertyName
                 ? checked(reader.ValueSpan.Length + 2) : checked((int)reader.BytesConsumed - start);
+            if (singleAudio && reader.CurrentDepth == 1)
+            {
+                if (reader.TokenType == JsonTokenType.PropertyName)
+                {
+                    track = reader.ValueTextEquals("aac"u8) ? "aac" : reader.ValueTextEquals("opus"u8) ? "opus" : null;
+                }
+                else if (track != null)
+                {
+                    if (reader.TokenType != JsonTokenType.String || count <= 2) singleAudio = false;
+                    else if (track == "aac" && aac == null) aac = (length + 1)..(length + count - 1);
+                    else if (track == "opus" && opus == null) opus = (length + 1)..(length + count - 1);
+                    else singleAudio = false;
+                    track = null;
+                }
+            }
             bundle.AsSpan(start, count).CopyTo(data.AsSpan(length));
             length += count;
             if (reader.TokenType == JsonTokenType.PropertyName) data[length++] = (byte)':';
+        }
+        if (singleAudio && aac.HasValue && opus.HasValue)
+        {
+            var omit = filmAudio == "aac" ? opus.Value : aac.Value;
+            data.AsSpan(omit.End.Value, length - omit.End.Value).CopyTo(data.AsSpan(omit.Start.Value));
+            length -= omit.End.Value - omit.Start.Value;
         }
         var escaped = new byte[checked(length + data.AsSpan(0, length).Count((byte)'<') * 5)];
         int pos = 0;
@@ -548,7 +574,10 @@ internal static class QuickCreationBrowserPlayback
         let frames=Promise.resolve();
         window.addEventListener('message',event=>{
           const req=event.data;
-          if(req?.type==='map-film-play'&&event.source===parent.parent&&parent!==parent.parent){
+          // 创作页直接嵌入，托管页多一层站点窗口。仅接受对应窗口的一次点播，不转发其他消息。
+          if(req?.type==='map-film-play'&&(window.name==='map-quick-film'
+            ?event.source===parent&&parent!==window
+            :event.source===parent.parent&&parent!==parent.parent)){
             if(!asked&&!started&&audio.paused)void togglePlayback();
             return;
           }
