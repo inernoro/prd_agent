@@ -3627,13 +3627,72 @@ export function computeFrameMaxHeaderScale(frameWidth: number): number {
 }
 
 function estimateCounterScaledChromeClearance(frame: Pick<DesignBoardFrame, 'width'>): number {
-  // DesignBoardCanvas 顶栏 (.db-frame-handle 1.5rem + 顶距 0.375rem) 在文档流中位于画框视口上方；
-  // 底栏 (.db-frame-decision) 在桌面端采用绝对定位浮层，不占据行间垂直文档流高度。
-  // 按全缩放范围 [0.14, 2.0] 与 computeFrameMaxHeaderScale 紧凑预留行间净空，使第一行与第二行紧凑对齐且鸟瞰不重叠。
+  // DesignBoardCanvas 顶栏 (.db-frame-handle 1.75rem + 顶距 0.42rem) 位于画框视口上方，
+  // 底栏 (.db-frame-decision) 悬浮于第一行画框下方；按全缩放范围 [0.14, 2.0] 预留充足安全净空，
+  // 确保大屏鸟瞰缩放（如 25%-35%）下第一行底栏与第二行标题之间始终留有舒适视觉呼吸距离、零挤压重叠。
   const maxInvZ = 1 / 0.14;
   const maxHs = computeFrameMaxHeaderScale(frame.width);
   const hs = Math.min(maxInvZ, maxHs);
-  return Math.ceil((1.5 + 0.375) * 16 * hs);
+  return Math.ceil((1.75 + 0.42) * 16 * hs);
+}
+
+/**
+ * 对已保存的多行草稿执行非破坏性行间安全净空校正：
+ * 第一行（顶行）y 坐标保持 100% 原值不变；若下方行与上方水平重叠行的画框底边距离过近（导致第二行标题贴住第一行底边或选型栏），
+ * 自动按行整体下移补足安全呼吸距离，保持同行画框相对对齐不变。
+ */
+export function ensureSafeRowVerticalClearance(
+  frames: readonly DesignBoardFrame[],
+): DesignBoardFrame[] {
+  if (frames.length <= 1) return [...frames];
+  const indexed = frames.map((frame, index) => ({ frame, index })).sort((a, b) => a.frame.y - b.frame.y || a.frame.x - b.frame.x);
+  const rows: Array<Array<{ frame: DesignBoardFrame; index: number }>> = [];
+  for (const item of indexed) {
+    const lastRow = rows[rows.length - 1];
+    if (lastRow && Math.abs(item.frame.y - lastRow[0]!.frame.y) <= 44) {
+      lastRow.push(item);
+    } else {
+      rows.push([item]);
+    }
+  }
+  if (rows.length <= 1) return [...frames];
+
+  const yShiftById = new Map<string, number>();
+  const adjustedById = new Map<string, number>();
+  for (const item of rows[0]!) {
+    adjustedById.set(item.frame.id, item.frame.y);
+  }
+  for (let r = 1; r < rows.length; r += 1) {
+    const currentRow = rows[r]!;
+    const rowMinY = Math.min(...currentRow.map(item => item.frame.y));
+    let requiredMinY = rowMinY;
+    for (let prevR = 0; prevR < r; prevR += 1) {
+      for (const upperItem of rows[prevR]!) {
+        const upper = upperItem.frame;
+        const upperY = adjustedById.get(upper.id) ?? upper.y;
+        const overlapsHorizontally = currentRow.some(cur => {
+          const cf = cur.frame;
+          return cf.x < upper.x + upper.width + 24 && upper.x < cf.x + cf.width + 24;
+        });
+        if (!overlapsHorizontally) continue;
+        const minSafeGap = Math.max(upper.width, ...currentRow.map(c => c.frame.width)) >= 720 ? 256 : 172;
+        const candidateY = upperY + upper.height + minSafeGap;
+        if (candidateY > requiredMinY) {
+          requiredMinY = candidateY;
+        }
+      }
+    }
+    const delta = Math.max(0, Math.ceil(requiredMinY - rowMinY));
+    for (const item of currentRow) {
+      if (delta > 0) yShiftById.set(item.frame.id, delta);
+      adjustedById.set(item.frame.id, item.frame.y + delta);
+    }
+  }
+  if (yShiftById.size === 0) return [...frames];
+  return frames.map(frame => {
+    const shift = yShiftById.get(frame.id);
+    return shift ? { ...frame, y: frame.y + shift } : frame;
+  });
 }
 
 /**
@@ -3762,7 +3821,7 @@ export function arrangeBoardFrames(
     noteReserveByFrameId.get(frame.id) ?? fallbackNotePad;
   const maxHeadroom = orderedFrames.reduce((acc, f) => Math.max(acc, headroomForFrame(f)), 0);
   const topY = maxHeadroom > 0 ? Math.max(256, maxHeadroom + 20) : 56;
-  const baseGapY = 58;
+  const baseGapY = hasWideDesktop ? 104 : 76;
   if (mode === 'row') {
     let cursorX = 40;
     return orderedFrames.map(frame => {

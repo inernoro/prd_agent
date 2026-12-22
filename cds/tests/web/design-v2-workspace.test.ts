@@ -3342,7 +3342,7 @@ describe('工程规划与设计 V2 前端回归', () => {
       return html.match(/<details\b[^>]*>\s*<summary\b[^>]*data-action="design-skills"[^>]*>[\s\S]*?<\/details>/)?.[0] ?? '';
     }
     const ordinary = skillDrawer(design());
-    expect(ordinary).toContain('用技能');
+    expect(ordinary).toContain('怎么做？');
     expect(ordinary).not.toMatch(/^<details\b[^>]*\sopen(?:=|[\s>])/);
     for (const panel of ['cli', 'skills']) {
       const shared = skillDrawer(design('&panel=' + panel));
@@ -3371,7 +3371,7 @@ describe('工程规划与设计 V2 前端回归', () => {
           document.documentElement.dataset.fixtureAgentAccess = (event as CustomEvent).detail?.contextId;
         });
       });
-      await page.getByText('用技能', { exact: true }).click();
+      await page.getByText('怎么做？', { exact: true }).click();
       const guide = page.locator('[data-design-panel="cli"] .dw-skill-guide');
       const stages = guide.getByRole('list', { name: '开发流程' });
       await stages.getByRole('button', { name: /^设计/ }).click();
@@ -3395,18 +3395,18 @@ describe('工程规划与设计 V2 前端回归', () => {
   it('无法确定设计项目时给出下一步，并可从下拉框选中可访问项目', async () => {
     await withDesignBrowser(() => workspace, async page => {
       await page.goto(browserDesignUrl({ project: 'fixture-unavailable', panel: 'skills' }));
-      await page.getByText('请先在页头选择设计项目，再打开「用技能」接入实施智能体。', { exact: true }).waitFor({ timeout: 2000 });
-      expect(await page.getByText('用技能', { exact: true }).count()).toBe(0);
+      await page.getByText('请先在页头选择设计项目，再打开「怎么做？」接入实施智能体。', { exact: true }).waitFor({ timeout: 2000 });
+      expect(await page.getByText('怎么做？', { exact: true }).count()).toBe(0);
       const picker = page.getByRole('combobox', { name: '设计项目' });
       expect(await picker.inputValue()).toBe('');
       await picker.selectOption(projectId);
-      await page.getByText('用技能', { exact: true }).waitFor();
+      await page.getByText('怎么做？', { exact: true }).waitFor();
 
       await page.route(url => url.pathname === '/api/projects', route => route.fulfill({ json: { projects: [] } }));
       await page.reload();
       await page.getByText(/请项目负责人授予访问权限后/).waitFor();
       expect(await picker.count()).toBe(0);
-      expect(await page.getByText('用技能', { exact: true }).count()).toBe(0);
+      expect(await page.getByText('怎么做？', { exact: true }).count()).toBe(0);
     }, { reducedMotion: 'reduce' });
   }, 20_000);
 
