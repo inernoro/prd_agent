@@ -2618,9 +2618,10 @@ public sealed class KeyLoopService
             o.AsNullableInt("Weight") ?? 100,
             o.AsNullableInt("HealthStatus") ?? 0,
             o.AsNullableBool("Enabled") ?? true,
-            IsOfferingTargetUsable(o))).ToList();
+            IsOfferingTargetUsable(o),
+            o.TryGetValue("AvgLatencyMs", out var latVal) && latVal.IsNumeric ? latVal.ToInt64() : null)).ToList();
 
-        var queue = CallTracePlanner.Queue(candidates, CallTracePlanner.IsWeighted(strategy), 0);
+        var queue = CallTracePlanner.QueueByStrategy(candidates, strategy, 0);
         if (queue.Count == 0)
             throw new KeyLoopException("PUBLIC_ROUTE_UNAVAILABLE", $"公开模型 {publicId} 当前没有可用的启用线路（可能线路、型号或供应方已停用），请改选「直连上游」测试。", 409);
 

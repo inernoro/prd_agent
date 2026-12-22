@@ -3722,6 +3722,9 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 };
             }
 
+            await TryBindSubmittedAsyncTaskPocketAsync(resolution, request, finalResponseBody);
+            gatewayResolution = resolution.ToGatewayResolution(billingAlerts);
+
             return new GatewayRawResponse
             {
                 Success = true,

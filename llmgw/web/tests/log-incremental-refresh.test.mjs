@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { readFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { JSDOM } from 'jsdom';
 import { createServer } from 'vite';
 import React, { act } from 'react';
@@ -60,6 +62,7 @@ test('请求记录无感增量刷新：切换页面免全局加载秒显旧数�
   const apiNames = [...apiSource.matchAll(/^export (?:async )?function (\w+)/gm)].map((match) => match[1]);
   const server = await createServer({
     root: process.env.W2_TEST_ROOT || fileURLToPath(new URL('../', import.meta.url)),
+    cacheDir: path.join(os.tmpdir(), `llmgw-vite-log-inc-${process.pid}`),
     server: { middlewareMode: true },
     appType: 'custom',
     logLevel: 'silent',
@@ -124,6 +127,7 @@ test('请求记录无感增量刷新：切换页面免全局加载秒显旧数�
       [
         { ...baseRow, id: 'log-3', requestId: 'req-3', startedAt: new Date(t0 + 3_000).toISOString() },
         { ...baseRow, id: 'log-2', requestId: 'req-2', status: 'failed', startedAt: new Date(t0 + 2_000).toISOString() },
+        { ...baseRow, id: 'log-1', requestId: 'req-1', startedAt: new Date(t0 + 1_000).toISOString() },
       ],
       30,
     );
@@ -131,9 +135,47 @@ test('请求记录无感增量刷新：切换页面免全局加载秒显旧数�
     assert.deepEqual(
       prepended.rows.map((r) => r.id),
       ['log-3', 'log-2', 'log-1'],
-      '新记录插入顶部且保留已向下滚动加载的历史记录',
+      '新记录插入顶部且保留仍匹配筛选的记录',
     );
     assert.equal(prepended.rows[1].status, 'failed', '重叠行状态原位刷新');
+
+    // 当首屏不足一整页且旧行因状态或时间窗口变化离开结果集时，过期行必须被剔除，同时在跨页交集场景保留窗口内历史页
+    const droppedStale = mergeTopLogRows(
+      prepended.rows,
+      [
+        { ...baseRow, id: 'log-3', requestId: 'req-3', startedAt: new Date(t0 + 3_000).toISOString() },
+        { ...baseRow, id: 'log-1', requestId: 'req-1', startedAt: new Date(t0 + 1_000).toISOString() },
+      ],
+      30,
+      { total: 2 },
+    );
+    assert.deepEqual(
+      droppedStale.rows.map((r) => r.id),
+      ['log-3', 'log-1'],
+      '不再匹配当前筛选或窗口的旧记录自动移除',
+    );
+
+    const pagedKeepInWindow = mergeTopLogRows(
+      [
+        { ...baseRow, id: 'p1-a', requestId: 'ra', startedAt: new Date(t0 + 5_000).toISOString() },
+        { ...baseRow, id: 'p1-gone', requestId: 'rg', startedAt: new Date(t0 + 4_000).toISOString() },
+        { ...baseRow, id: 'p1-b', requestId: 'rb', startedAt: new Date(t0 + 3_000).toISOString() },
+        { ...baseRow, id: 'p2-keep', requestId: 'rk', startedAt: new Date(t0 + 2_000).toISOString() },
+        { ...baseRow, id: 'p2-expired', requestId: 're', startedAt: new Date(t0 - 10_000).toISOString() },
+      ],
+      [
+        { ...baseRow, id: 'p1-new', requestId: 'rn', startedAt: new Date(t0 + 6_000).toISOString() },
+        { ...baseRow, id: 'p1-a', requestId: 'ra', startedAt: new Date(t0 + 5_000).toISOString() },
+        { ...baseRow, id: 'p1-b', requestId: 'rb', startedAt: new Date(t0 + 3_000).toISOString() },
+      ],
+      3,
+      { from: new Date(t0).toISOString(), total: 4 },
+    );
+    assert.deepEqual(
+      pagedKeepInWindow.rows.map((r) => r.id),
+      ['p1-new', 'p1-a', 'p1-b', 'p2-keep'],
+      '跨页增量刷新：新行置顶、剔除第1页已脱筛行与超窗尾页行，保留窗口内已加载的第2页记录',
+    );
 
     // 2. 组件集成断言：首次进入 -> 切到其他页面 -> 切回 /logs 时零全局加载，左侧显示刷新图标，完成后新记录插到顶部
     const { createRoot } = await import('react-dom/client');

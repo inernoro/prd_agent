@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { getLogs } from '@/lib/api';
 import { appDisplayName, gatewayRejection, DASH, fmtCompact, fmtCost, fmtMs, fmtShortTime, shortModelName, statusBadgeStyle, type ColumnDef } from '@/lib/logsHelpers';
@@ -49,13 +49,18 @@ export function LogTaskRow({ anchor, summary, params, height, columns, gridCols,
   const [more, setMore] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const syncSeq = useRef(0);
+  const refreshSignature = JSON.stringify([anchor.id, summary, params]);
+  const prevSignatureRef = useRef(refreshSignature);
   const app = appDisplayName(anchor);
   const load = async () => {
+    const seq = ++syncSeq.current;
     setLoading(true);
     setError('');
     const pageSize = 50;
     try {
       const res = await getLogs({ ...params, taskAnchor: anchor.id, page: page + 1, pageSize });
+      if (seq !== syncSeq.current) return;
       if (!res.success || !res.data) {
         setError(res.error?.message || '加载任务请求失败');
         return;
@@ -65,11 +70,49 @@ export function LogTaskRow({ anchor, summary, params, height, columns, gridCols,
       setPage(page + 1);
       setMore(incoming.length > 0 && (page + 1) * pageSize < res.data.total);
     } catch {
-      setError('加载任务请求失败');
+      if (seq === syncSeq.current) setError('加载任务请求失败');
     } finally {
-      setLoading(false);
+      if (seq === syncSeq.current) setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (prevSignatureRef.current === refreshSignature) return;
+    prevSignatureRef.current = refreshSignature;
+    if (!expanded) {
+      if (page > 0 || items.length > 0) {
+        syncSeq.current++;
+        setItems([]);
+        setPage(0);
+        setMore(true);
+        setError('');
+      }
+      return;
+    }
+
+    const loadedPages = Math.max(1, page);
+    const fetchSize = loadedPages * 50;
+    const seq = ++syncSeq.current;
+    setLoading(true);
+    setError('');
+    void getLogs({ ...params, taskAnchor: anchor.id, page: 1, pageSize: fetchSize })
+      .then((res) => {
+        if (seq !== syncSeq.current) return;
+        if (!res.success || !res.data) {
+          setError(res.error?.message || '加载任务请求失败');
+          return;
+        }
+        setItems(res.data.items);
+        setPage(loadedPages);
+        setMore(res.data.items.length > 0 && fetchSize < res.data.total);
+      })
+      .catch(() => {
+        if (seq === syncSeq.current) setError('加载任务请求失败');
+      })
+      .finally(() => {
+        if (seq === syncSeq.current) setLoading(false);
+      });
+  }, [refreshSignature, expanded, page, items.length, params, anchor.id]);
   const toggle = () => {
     if (!expanded && !loading && !page) void load();
     setExpanded(!expanded);

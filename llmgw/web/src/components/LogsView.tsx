@@ -835,7 +835,10 @@ export function LogsView() {
         loadedLiveKeyRef.current = liveFilterKey;
         let nextRows: LlmLogListItem[];
         if (p === 1 && isRevalidate) {
-          const merged = mergeTopLogRows(rowsRef.current, incoming, PAGE_SIZE);
+          const merged = mergeTopLogRows(rowsRef.current, incoming, PAGE_SIZE, {
+            from: baseParams.from,
+            total: res.data.total,
+          });
           nextRows = merged.rows;
           if (merged.resetToFirstPage || loadedPage.current < 1) loadedPage.current = 1;
         } else if (p === 1) {

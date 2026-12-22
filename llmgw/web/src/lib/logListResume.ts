@@ -73,15 +73,18 @@ export function readCachedLogsMeta(scope: string): LogsMeta | null {
 }
 
 /**
- * 后台增量刷新第 1 页时，将新增记录动态插入列表顶部，并原位更新已存在记录的状态/耗时/费用/任务汇总。
- * - 若新第 1 页与当前已加载记录存在交集（或不足一整页）：将新出现的记录按服务端时间倒序插入顶部，保留已向下滚动加载的历史页。
+ * 后台增量刷新第 1 页时，将新增记录动态插入列表顶部、原位更新重叠行，并剔除已移出当前筛选或时间窗口的过期行。
+ * - 若新第 1 页不足一整页（或已覆盖服务端 total）：新第 1 页即完整结果集，直接对齐并剔除离开筛选/窗口的旧记录。
+ * - 若新第 1 页满页且与当前已加载记录存在交集：顶部至最深交集锚点之间严格采用新第 1 页（从而自动移除状态变更后不再匹配筛选的记录），
+ *   交集锚点之后的已滚动加载历史页按最新时间下界 from 与 total 裁剪保留。
  * - 若新第 1 页满页且与当前记录完全无交集（说明离开期间产生了超过一整页的新请求）：直接替换为最新第 1 页，避免中间出现断层。
- * - 若无新增且重叠行字段未变化：原样返回 current 引用，避免无意义重排。
+ * - 若最终序列与当前记录逐项完全一致：原样返回 current 引用，避免无意义重排。
  */
 export function mergeTopLogRows(
   current: LlmLogListItem[],
   incoming: LlmLogListItem[],
   pageSize: number,
+  options?: { from?: string; total?: number },
 ): { rows: LlmLogListItem[]; prependedCount: number; resetToFirstPage: boolean } {
   if (current.length === 0) {
     return { rows: incoming, prependedCount: incoming.length, resetToFirstPage: true };
@@ -91,41 +94,67 @@ export function mergeTopLogRows(
   }
 
   const existingIds = new Set(current.map((item) => item.id).filter(Boolean));
-  const incomingById = new Map<string, LlmLogListItem>();
+  const incomingIds = new Set(incoming.map((item) => item.id).filter(Boolean));
   let overlapCount = 0;
-  const newTop: LlmLogListItem[] = [];
+  let newTopCount = 0;
+  let seenFirstOverlap = false;
 
   for (const item of incoming) {
-    if (item.id) incomingById.set(item.id, item);
     if (item.id && existingIds.has(item.id)) {
       overlapCount++;
-    } else {
-      newTop.push(item);
+      seenFirstOverlap = true;
+    } else if (!seenFirstOverlap) {
+      newTopCount++;
     }
   }
 
-  if (incoming.length >= pageSize && overlapCount === 0) {
-    return { rows: incoming, prependedCount: incoming.length, resetToFirstPage: true };
+  const isCompleteFirstPage = incoming.length < pageSize
+    || (options?.total != null && incoming.length >= options.total);
+
+  let nextRows: LlmLogListItem[];
+  let resetToFirstPage = false;
+
+  if (isCompleteFirstPage) {
+    nextRows = incoming;
+    resetToFirstPage = true;
+  } else if (overlapCount === 0) {
+    nextRows = incoming;
+    resetToFirstPage = true;
+  } else {
+    let lastOverlapIndexInCurrent = -1;
+    for (let i = current.length - 1; i >= 0; i--) {
+      const id = current[i]?.id;
+      if (id && incomingIds.has(id)) {
+        lastOverlapIndexInCurrent = i;
+        break;
+      }
+    }
+    const fromMs = options?.from ? Date.parse(options.from) : NaN;
+    const rawTail = lastOverlapIndexInCurrent >= 0 ? current.slice(lastOverlapIndexInCurrent + 1) : [];
+    const filteredTail = rawTail.filter((item) => {
+      if (item.id && incomingIds.has(item.id)) return false;
+      if (Number.isFinite(fromMs) && item.startedAt) {
+        const startedMs = Date.parse(item.startedAt);
+        if (Number.isFinite(startedMs) && startedMs < fromMs) return false;
+      }
+      return true;
+    });
+    const combined = [...incoming, ...filteredTail];
+    nextRows = options?.total != null && options.total >= 0 && combined.length > options.total
+      ? combined.slice(0, options.total)
+      : combined;
   }
 
-  let anyExistingChanged = false;
-  const updatedCurrent = current.map((item) => {
-    const fresh = item.id ? incomingById.get(item.id) : undefined;
-    if (!fresh) return item;
-    if (JSON.stringify(fresh) !== JSON.stringify(item)) {
-      anyExistingChanged = true;
-      return fresh;
-    }
-    return item;
-  });
-
-  if (newTop.length === 0 && !anyExistingChanged) {
-    return { rows: current, prependedCount: 0, resetToFirstPage: false };
+  if (
+    nextRows.length === current.length
+    && nextRows.every((item, idx) => JSON.stringify(item) === JSON.stringify(current[idx]))
+  ) {
+    return { rows: current, prependedCount: 0, resetToFirstPage };
   }
 
   return {
-    rows: newTop.length > 0 ? [...newTop, ...updatedCurrent] : updatedCurrent,
-    prependedCount: newTop.length,
-    resetToFirstPage: false,
+    rows: nextRows,
+    prependedCount: overlapCount === 0 ? incoming.length : newTopCount,
+    resetToFirstPage,
   };
 }

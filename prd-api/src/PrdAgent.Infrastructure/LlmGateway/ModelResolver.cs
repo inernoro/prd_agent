@@ -1646,7 +1646,7 @@ public class ModelResolver : IModelResolver
             CreatedAt = platform.CreatedAt,
             UpdatedAt = platform.UpdatedAt
         };
-        var pocketResult = await ResolveModelPocketOrKeyAsync(platform, model, requireEnabled, ct);
+        var pocketResult = await ResolveModelPocketOrKeyAsync(platform, model, requireEnabled, ct, offering.Id);
         if (pocketResult.ExhaustedOrDisabled)
             return null;
 
@@ -2268,12 +2268,32 @@ public class ModelResolver : IModelResolver
         LLMPlatform platform,
         LLMModel model,
         bool requireEnabled,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? offeringId = null)
     {
         if (_gatewayDb is not null)
         {
-            GatewayKeyPocketGroup? pocketGroup = null;
             var pocketGroups = _gatewayDb.Context.Database.GetCollection<GatewayKeyPocketGroup>(GatewayKeyPocketGroup.CollectionName);
+
+            // 异步任务（如视频轮询/下载，requireEnabled == false）必须回到提交时实际承接该任务的口袋账号密钥，
+            // 即使期间 1 号主力口袋充值恢复也不能切走，否则上游会报任务不存在或无权读取。
+            var taskProviderId = _requestContext?.Current?.ProviderTaskId;
+            if (!requireEnabled
+                && !string.IsNullOrWhiteSpace(taskProviderId)
+                && !string.IsNullOrWhiteSpace(offeringId))
+            {
+                var pinnedSel = await TryRestoreBoundAsyncTaskPocketAsync(
+                    pocketGroups,
+                    offeringId!.Trim(),
+                    taskProviderId!.Trim(),
+                    ct);
+                if (pinnedSel is not null)
+                {
+                    return pinnedSel;
+                }
+            }
+
+            GatewayKeyPocketGroup? pocketGroup = null;
 
             if (!string.IsNullOrWhiteSpace(model.PocketGroupId))
             {
@@ -2288,6 +2308,8 @@ public class ModelResolver : IModelResolver
                         && x.PlatformId == platform.Id
                         && x.IsDefault
                         && x.Enabled)
+                    .SortBy(x => x.CreatedAt)
+                    .ThenBy(x => x.Id)
                     .FirstOrDefaultAsync(ct);
             }
 
@@ -2431,7 +2453,8 @@ public class ModelResolver : IModelResolver
         string tenantId,
         string pocketGroupId,
         int slot,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? expectedKeyFingerprint = null)
     {
         if (_gatewayDb is null || string.IsNullOrWhiteSpace(pocketGroupId))
             return;
@@ -2440,11 +2463,19 @@ public class ModelResolver : IModelResolver
         {
             var effectiveTenant = string.IsNullOrWhiteSpace(tenantId) ? CurrentTenantId : tenantId;
             var now = DateTime.UtcNow;
+            var hasExpectedFp = !string.IsNullOrWhiteSpace(expectedKeyFingerprint);
             var coll = _gatewayDb.Context.Database.GetCollection<GatewayKeyPocketGroup>(GatewayKeyPocketGroup.CollectionName);
+            var elemFilter = hasExpectedFp
+                ? Builders<GatewayKeyPocketGroup>.Filter.ElemMatch(
+                    x => x.Pockets,
+                    p => p.Slot == slot && p.State == "exhausted" && p.KeyFingerprint == expectedKeyFingerprint)
+                : Builders<GatewayKeyPocketGroup>.Filter.ElemMatch(
+                    x => x.Pockets,
+                    p => p.Slot == slot && p.State == "exhausted");
             var filter = Builders<GatewayKeyPocketGroup>.Filter.And(
                 Builders<GatewayKeyPocketGroup>.Filter.Eq(x => x.TenantId, effectiveTenant),
                 Builders<GatewayKeyPocketGroup>.Filter.Eq(x => x.Id, pocketGroupId),
-                Builders<GatewayKeyPocketGroup>.Filter.ElemMatch(x => x.Pockets, p => p.Slot == slot));
+                elemFilter);
 
             var update = Builders<GatewayKeyPocketGroup>.Update
                 .Set("Pockets.$.State", "ready")
@@ -2459,6 +2490,102 @@ public class ModelResolver : IModelResolver
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "[ModelResolver] 标记口袋充值恢复失败 group={GroupId} slot={Slot}", pocketGroupId, slot);
+        }
+    }
+
+    private const string AsyncTaskPocketBindingsCollection = "llmgw_async_task_pockets";
+
+    public async Task BindAsyncTaskPocketAsync(
+        string tenantId,
+        string providerTaskId,
+        string offeringId,
+        string pocketGroupId,
+        int pocketSlot,
+        string? pocketKeyFingerprint,
+        CancellationToken ct = default)
+    {
+        if (_gatewayDb is null
+            || string.IsNullOrWhiteSpace(providerTaskId)
+            || string.IsNullOrWhiteSpace(offeringId)
+            || string.IsNullOrWhiteSpace(pocketGroupId))
+        {
+            return;
+        }
+
+        try
+        {
+            var effectiveTenant = string.IsNullOrWhiteSpace(tenantId) ? CurrentTenantId : tenantId;
+            var cleanTaskId = providerTaskId.Trim();
+            var cleanOfferingId = offeringId.Trim();
+            var bindingId = $"{effectiveTenant}:{cleanOfferingId}:{cleanTaskId}";
+            var coll = _gatewayDb.Context.Database.GetCollection<BsonDocument>(AsyncTaskPocketBindingsCollection);
+            var doc = new BsonDocument
+            {
+                { "_id", bindingId },
+                { "TenantId", effectiveTenant },
+                { "OfferingId", cleanOfferingId },
+                { "ProviderTaskId", cleanTaskId },
+                { "PocketGroupId", pocketGroupId.Trim() },
+                { "PocketSlot", pocketSlot },
+                { "PocketKeyFingerprint", string.IsNullOrWhiteSpace(pocketKeyFingerprint) ? BsonNull.Value : pocketKeyFingerprint.Trim() },
+                { "CreatedAt", DateTime.UtcNow },
+            };
+            await coll.ReplaceOneAsync(
+                Builders<BsonDocument>.Filter.Eq("_id", bindingId),
+                doc,
+                new ReplaceOptions { IsUpsert = true },
+                ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[ModelResolver] 绑定异步任务口袋归属失败 taskId={TaskId} offering={OfferingId}", providerTaskId, offeringId);
+        }
+    }
+
+    private async Task<ResolvedPocketSelection?> TryRestoreBoundAsyncTaskPocketAsync(
+        IMongoCollection<GatewayKeyPocketGroup> pocketGroups,
+        string offeringId,
+        string providerTaskId,
+        CancellationToken ct)
+    {
+        if (_gatewayDb is null) return null;
+        try
+        {
+            var bindingId = $"{CurrentTenantId}:{offeringId}:{providerTaskId}";
+            var coll = _gatewayDb.Context.Database.GetCollection<BsonDocument>(AsyncTaskPocketBindingsCollection);
+            var doc = await coll.Find(Builders<BsonDocument>.Filter.Eq("_id", bindingId)).FirstOrDefaultAsync(ct);
+            if (doc is null) return null;
+
+            var groupId = doc.TryGetValue("PocketGroupId", out var pgVal) && pgVal.IsString ? pgVal.AsString : null;
+            var boundSlot = doc.TryGetValue("PocketSlot", out var slVal) && slVal.IsInt32 ? slVal.AsInt32 : 0;
+            var boundFp = doc.TryGetValue("PocketKeyFingerprint", out var fpVal) && fpVal.IsString ? fpVal.AsString : null;
+            if (string.IsNullOrWhiteSpace(groupId) || boundSlot <= 0) return null;
+
+            var group = await pocketGroups.Find(x => x.TenantId == CurrentTenantId && x.Id == groupId).FirstOrDefaultAsync(ct);
+            if (group?.Pockets is not { Count: > 0 }) return null;
+
+            var matchedSlot = (!string.IsNullOrWhiteSpace(boundFp)
+                    ? group.Pockets.FirstOrDefault(p => string.Equals(p.KeyFingerprint, boundFp, StringComparison.Ordinal))
+                    : null)
+                ?? group.Pockets.FirstOrDefault(p => p.Slot == boundSlot);
+            if (matchedSlot is null) return null;
+
+            var plain = ApiKeyCryptoKeyRing.DecryptPlainOrNull(matchedSlot.ApiKeyEncrypted, _config);
+            if (string.IsNullOrWhiteSpace(plain)) return null;
+
+            return new ResolvedPocketSelection(
+                plain,
+                group.Id,
+                group.Name,
+                matchedSlot.Slot,
+                IsRefillTrial: false,
+                BackupPockets: null,
+                PocketKeyFingerprint: matchedSlot.KeyFingerprint);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[ModelResolver] 恢复异步任务绑定口袋失败 taskId={TaskId}", providerTaskId);
+            return null;
         }
     }
 

@@ -96,12 +96,60 @@ public partial class LlmGateway
             || !resolution.PocketSlot.HasValue)
             return;
 
+        var testedFingerprint = resolution.PocketKeyFingerprint;
         resolution.PocketIsRefillTrial = false;
         await _modelResolver.MarkPocketRecoveredAsync(
             EffectiveTenantId(requestTenantId),
             resolution.PocketGroupId,
             resolution.PocketSlot.Value,
-            ct);
+            ct,
+            expectedKeyFingerprint: testedFingerprint);
+    }
+
+    private async Task TryBindSubmittedAsyncTaskPocketAsync(
+        ModelResolutionResult resolution,
+        GatewayRawRequest request,
+        string? responseBody)
+    {
+        if (string.IsNullOrWhiteSpace(resolution.PocketGroupId)
+            || !resolution.PocketSlot.HasValue
+            || string.IsNullOrWhiteSpace(resolution.OfferingId)
+            || !string.IsNullOrWhiteSpace(request.Context?.ProviderTaskId)
+            || string.IsNullOrWhiteSpace(responseBody))
+        {
+            return;
+        }
+
+        string? submittedTaskId = null;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(responseBody);
+            if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object)
+            {
+                if (doc.RootElement.TryGetProperty("id", out var idEl) && idEl.ValueKind == System.Text.Json.JsonValueKind.String)
+                    submittedTaskId = idEl.GetString();
+                else if (doc.RootElement.TryGetProperty("generation_id", out var genEl) && genEl.ValueKind == System.Text.Json.JsonValueKind.String)
+                    submittedTaskId = genEl.GetString();
+                else if (doc.RootElement.TryGetProperty("task_id", out var taskEl) && taskEl.ValueKind == System.Text.Json.JsonValueKind.String)
+                    submittedTaskId = taskEl.GetString();
+            }
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(submittedTaskId))
+            return;
+
+        await _modelResolver.BindAsyncTaskPocketAsync(
+            EffectiveTenantId(request.Context?.TenantId),
+            submittedTaskId!.Trim(),
+            resolution.OfferingId!,
+            resolution.PocketGroupId!,
+            resolution.PocketSlot.Value,
+            resolution.PocketKeyFingerprint,
+            CancellationToken.None);
     }
 
     private void NotifyUpstreamFailoverViaBark(

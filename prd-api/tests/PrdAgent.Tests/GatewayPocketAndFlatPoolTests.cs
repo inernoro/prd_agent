@@ -352,6 +352,46 @@ public sealed class GatewayPocketAndFlatPoolTests
     }
 
     [Fact]
+    public async Task 异步视频任务经2号口袋提交成功后_持久化任务口袋归属且回血恢复核验密钥指纹()
+    {
+        var handler = new SequenceHttpHandler(req =>
+        {
+            var auth = req.Headers.Authorization?.Parameter ?? "";
+            return auth switch
+            {
+                "sk-pocket-1" => JsonResponse(HttpStatusCode.PaymentRequired, "{\"error\":{\"code\":\"insufficient_quota\",\"message\":\"Payment required\"}}"),
+                "sk-pocket-2" => JsonResponse(HttpStatusCode.OK, "{\"id\":\"vid_job_999\",\"status\":\"queued\"}"),
+                _ => JsonResponse(HttpStatusCode.Unauthorized, "unexpected"),
+            };
+        });
+
+        var resolver = new PocketStubModelResolver(() => BuildPocketResolution(isRefillTrialOnSlot2: true, pocketKeyFingerprint: "sk-p…et-1"));
+        var gateway = new LlmGateway(
+            resolver,
+            new SingleHandlerHttpClientFactory(handler),
+            NullLogger<LlmGateway>.Instance,
+            configuration: new ConfigurationBuilder().Build());
+
+        var preResolved = await gateway.ResolveModelAsync("prd-agent.chat::chat", "chat");
+        var submitResp = await gateway.SendRawWithResolutionAsync(
+            new GatewayRawRequest
+            {
+                AppCallerCode = "prd-agent.chat::chat",
+                ModelType = "chat",
+                EndpointPath = "/videos",
+                HttpMethod = "POST",
+                RequestBody = new System.Text.Json.Nodes.JsonObject { ["prompt"] = "ocean sunrise" },
+            },
+            preResolved);
+
+        Assert.True(submitResp.Success);
+        Assert.Equal([2], resolver.RecoveredSlots);
+        Assert.Equal(["sk-p…et-2"], resolver.RecoveredFingerprints);
+        Assert.Single(resolver.BoundAsyncTasks);
+        Assert.Equal(("vid_job_999", "off-1", "pg-1", 2, "sk-p…et-2"), resolver.BoundAsyncTasks[0]);
+    }
+
+    [Fact]
     public void 全池瘫痪紧急响铃判据_单条线路500未重放但仍有备用线路时绝不误报()
     {
         var poolRoute = BuildPocketResolution();
@@ -410,6 +450,8 @@ public sealed class GatewayPocketAndFlatPoolTests
         public List<int> ExhaustedSlots { get; } = [];
         public List<string?> ExhaustedFingerprints { get; } = [];
         public List<int> RecoveredSlots { get; } = [];
+        public List<string?> RecoveredFingerprints { get; } = [];
+        public List<(string TaskId, string OfferingId, string GroupId, int Slot, string? Fingerprint)> BoundAsyncTasks { get; } = [];
         public int SuccessCount { get; private set; }
         public int FailureCount { get; private set; }
 
@@ -444,9 +486,17 @@ public sealed class GatewayPocketAndFlatPoolTests
             return Task.FromResult<DateTime?>(new DateTime(2026, 12, 23, 10, 0, 0, DateTimeKind.Utc));
         }
 
-        public Task MarkPocketRecoveredAsync(string tenantId, string pocketGroupId, int slot, CancellationToken ct = default)
+        public Task MarkPocketRecoveredAsync(string tenantId, string pocketGroupId, int slot, CancellationToken ct = default, string? expectedKeyFingerprint = null)
         {
             RecoveredSlots.Add(slot);
+            RecoveredFingerprints.Add(expectedKeyFingerprint);
+            return Task.CompletedTask;
+        }
+
+        public Task BindAsyncTaskPocketAsync(
+            string tenantId, string providerTaskId, string offeringId, string pocketGroupId, int pocketSlot, string? pocketKeyFingerprint, CancellationToken ct = default)
+        {
+            BoundAsyncTasks.Add((providerTaskId, offeringId, pocketGroupId, pocketSlot, pocketKeyFingerprint));
             return Task.CompletedTask;
         }
     }

@@ -93,6 +93,7 @@ public sealed class RecoverPocketSlotResultDto
 /// </summary>
 public sealed class PocketGroupService
 {
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> PlatformDefaultGates = new(StringComparer.Ordinal);
     private readonly IMongoDatabase _gatewayDb;
     private readonly IMongoDatabase _mapDb;
     private readonly IConfiguration _config;
@@ -193,34 +194,55 @@ public sealed class PocketGroupService
         if (pocketArray.Count == 0 || !HasPrimarySlotKey(pocketArray))
             throw new KeyLoopException("PRIMARY_POCKET_REQUIRED", "1 号主力口袋必须配置有效通讯密钥。", 400);
 
-        var isDefault = body.IsDefault || existingForPlatform.Count == 0;
-        if (isDefault && existingForPlatform.Count > 0)
+        var platformGate = GetPlatformGate(tenantId, platformId);
+        await platformGate.WaitAsync(ct);
+        BsonDocument fresh;
+        bool isDefault;
+        var id = "pg-" + Guid.NewGuid().ToString("N")[..20];
+        try
         {
-            await PocketGroups.UpdateManyAsync(
-                Builders<BsonDocument>.Filter.And(
+            var latestForPlatform = await PocketGroups
+                .Find(Builders<BsonDocument>.Filter.And(
                     Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
-                    Builders<BsonDocument>.Filter.Eq("PlatformId", platformId)),
-                Builders<BsonDocument>.Update.Set("IsDefault", false),
-                cancellationToken: ct);
+                    Builders<BsonDocument>.Filter.Eq("PlatformId", platformId)))
+                .ToListAsync(ct);
+
+            if (latestForPlatform.Any(x => string.Equals(x.AsNullableString("NameNormalized") ?? x.GetStringOrEmpty("Name").ToLowerInvariant(), normalizedName, StringComparison.Ordinal)))
+                throw new KeyLoopException("DUPLICATE_POCKET_GROUP", $"该上游下已存在名为「{name}」的额度口袋组。", 409);
+
+            isDefault = body.IsDefault || latestForPlatform.Count == 0;
+            var doc = new BsonDocument
+            {
+                { "_id", id },
+                { "TenantId", tenantId },
+                { "PlatformId", platformId },
+                { "Name", name },
+                { "NameNormalized", normalizedName },
+                { "IsDefault", isDefault },
+                { "Enabled", body.Enabled },
+                { "Remark", string.IsNullOrWhiteSpace(body.Remark) ? BsonNull.Value : body.Remark.Trim() },
+                { "Pockets", pocketArray },
+                { "CreatedAt", now },
+                { "UpdatedAt", now },
+            };
+
+            await PocketGroups.InsertOneAsync(doc, cancellationToken: ct);
+            await ReconcilePlatformSingleDefaultAsync(
+                tenantId,
+                platformId,
+                explicitWinnerId: body.IsDefault ? id : null,
+                preferOtherThanId: null,
+                ct);
+            fresh = await PocketGroups.Find(Builders<BsonDocument>.Filter.And(
+                Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
+                Builders<BsonDocument>.Filter.Eq("_id", id))).FirstOrDefaultAsync(ct) ?? doc;
+            isDefault = fresh.AsNullableBool("IsDefault") ?? isDefault;
+        }
+        finally
+        {
+            platformGate.Release();
         }
 
-        var id = "pg-" + Guid.NewGuid().ToString("N")[..20];
-        var doc = new BsonDocument
-        {
-            { "_id", id },
-            { "TenantId", tenantId },
-            { "PlatformId", platformId },
-            { "Name", name },
-            { "NameNormalized", normalizedName },
-            { "IsDefault", isDefault },
-            { "Enabled", body.Enabled },
-            { "Remark", string.IsNullOrWhiteSpace(body.Remark) ? BsonNull.Value : body.Remark.Trim() },
-            { "Pockets", pocketArray },
-            { "CreatedAt", now },
-            { "UpdatedAt", now },
-        };
-
-        await PocketGroups.InsertOneAsync(doc, cancellationToken: ct);
         await Audits.InsertOneAsync(new BsonDocument
         {
             { "_id", Guid.NewGuid().ToString("N") },
@@ -242,7 +264,7 @@ public sealed class PocketGroupService
         }, cancellationToken: ct);
 
         var modelDocs = await GwModels.Find(Builders<BsonDocument>.Filter.Eq("TenantId", tenantId)).ToListAsync(ct);
-        return MapPocketGroup(doc, platformMap, modelDocs, revealFp: true, now);
+        return MapPocketGroup(fresh, platformMap, modelDocs, revealFp: true, now);
     }
 
     public async Task<PocketGroupItemDto> UpdateAsync(HttpContext http, string id, UpsertPocketGroupRequestDto? body, CancellationToken ct)
@@ -284,32 +306,33 @@ public sealed class PocketGroupService
         if (pocketArray.Count == 0 || !HasPrimarySlotKey(pocketArray))
             throw new KeyLoopException("PRIMARY_POCKET_REQUIRED", "1 号主力口袋必须保留有效通讯密钥。", 400);
 
-        if (body.IsDefault)
+        var platformGate = GetPlatformGate(tenantId, platformId);
+        await platformGate.WaitAsync(ct);
+        BsonDocument fresh;
+        try
         {
-            await PocketGroups.UpdateManyAsync(
-                Builders<BsonDocument>.Filter.And(
-                    Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
-                    Builders<BsonDocument>.Filter.Eq("PlatformId", platformId),
-                    Builders<BsonDocument>.Filter.Ne("_id", id)),
-                Builders<BsonDocument>.Update.Set("IsDefault", false),
-                cancellationToken: ct);
+            var update = Builders<BsonDocument>.Update
+                .Set("Name", name)
+                .Set("NameNormalized", normalizedName)
+                .Set("IsDefault", body.IsDefault)
+                .Set("Enabled", body.Enabled)
+                .Set("Remark", string.IsNullOrWhiteSpace(body.Remark) ? (BsonValue)BsonNull.Value : body.Remark.Trim())
+                .Set("Pockets", pocketArray)
+                .Set("UpdatedAt", now);
+
+            await PocketGroups.UpdateOneAsync(filter, update, cancellationToken: ct);
+            await ReconcilePlatformSingleDefaultAsync(
+                tenantId,
+                platformId,
+                explicitWinnerId: body.IsDefault ? id : null,
+                preferOtherThanId: body.IsDefault ? null : id,
+                ct);
+            fresh = await PocketGroups.Find(filter).FirstOrDefaultAsync(ct) ?? existing;
         }
-
-        var update = Builders<BsonDocument>.Update
-            .Set("Name", name)
-            .Set("NameNormalized", normalizedName)
-            .Set("IsDefault", body.IsDefault)
-            .Set("Enabled", body.Enabled)
-            .Set("Remark", string.IsNullOrWhiteSpace(body.Remark) ? (BsonValue)BsonNull.Value : body.Remark.Trim())
-            .Set("Pockets", pocketArray)
-            .Set("UpdatedAt", now);
-
-        await PocketGroups.UpdateOneAsync(filter, update, cancellationToken: ct);
-        if (!body.IsDefault)
+        finally
         {
-            await EnsurePlatformHasDefaultGroupAsync(tenantId, platformId, preferOtherThanId: id, ct);
+            platformGate.Release();
         }
-        var fresh = await PocketGroups.Find(filter).FirstOrDefaultAsync(ct) ?? existing;
 
         await Audits.InsertOneAsync(new BsonDocument
         {
@@ -496,11 +519,24 @@ public sealed class PocketGroupService
         }
 
         var deletedPlatformId = existing.GetStringOrEmpty("PlatformId");
-        var wasDefault = existing.AsNullableBool("IsDefault") ?? false;
-        await PocketGroups.DeleteOneAsync(filter, ct);
-        if (wasDefault && deletedPlatformId.Length > 0)
+        var platformGate = GetPlatformGate(tenantId, deletedPlatformId);
+        await platformGate.WaitAsync(ct);
+        try
         {
-            await EnsurePlatformHasDefaultGroupAsync(tenantId, deletedPlatformId, preferOtherThanId: id, ct);
+            await PocketGroups.DeleteOneAsync(filter, ct);
+            if (deletedPlatformId.Length > 0)
+            {
+                await ReconcilePlatformSingleDefaultAsync(
+                    tenantId,
+                    deletedPlatformId,
+                    explicitWinnerId: null,
+                    preferOtherThanId: id,
+                    ct);
+            }
+        }
+        finally
+        {
+            platformGate.Release();
         }
         await Audits.InsertOneAsync(new BsonDocument
         {
@@ -741,6 +777,7 @@ public sealed class PocketGroupService
             string state = input.Enabled ? "ready" : "disabled";
             DateTime? exhaustedAt = null;
             DateTime? nextRefillAt = null;
+            DateTime? refillWorkerNextProbeAt = null;
             DateTime? lastRecoveredAt = null;
             string? lastErrorCode = null;
             string? lastErrorReason = null;
@@ -777,9 +814,14 @@ public sealed class PocketGroupService
                     state = "exhausted";
                     exhaustedAt = prev.AsNullableUtcDateTime("ExhaustedAt") ?? now;
                     var prevSched = prev.AsNullableString("RefillSchedule");
-                    nextRefillAt = string.Equals(prevSched, schedule, StringComparison.OrdinalIgnoreCase)
+                    var sameSched = string.Equals(prevSched, schedule, StringComparison.OrdinalIgnoreCase);
+                    nextRefillAt = sameSched
                         ? (prev.AsNullableUtcDateTime("NextRefillAt") ?? PocketSchedulePolicy.ComputeNextRefillUtc(schedule, tzOffset, now))
                         : PocketSchedulePolicy.ComputeNextRefillUtc(schedule, tzOffset, now);
+                    if (sameSched)
+                    {
+                        refillWorkerNextProbeAt = prev.AsNullableUtcDateTime("RefillWorkerNextProbeAt");
+                    }
                     lastErrorCode = prev.AsNullableString("LastErrorCode");
                     lastErrorReason = prev.AsNullableString("LastErrorReason");
                 }
@@ -800,7 +842,7 @@ public sealed class PocketGroupService
             if (string.IsNullOrWhiteSpace(encrypted))
                 continue;
 
-            arr.Add(new BsonDocument
+            var slotDoc = new BsonDocument
             {
                 { "Slot", input.Slot },
                 { "Label", string.IsNullOrWhiteSpace(input.Label) ? BsonNull.Value : input.Label.Trim() },
@@ -814,7 +856,12 @@ public sealed class PocketGroupService
                 { "LastRecoveredAt", lastRecoveredAt.HasValue ? (BsonValue)lastRecoveredAt.Value : BsonNull.Value },
                 { "LastErrorCode", lastErrorCode is not null ? (BsonValue)lastErrorCode : BsonNull.Value },
                 { "LastErrorReason", lastErrorReason is not null ? (BsonValue)lastErrorReason : BsonNull.Value },
-            });
+            };
+            if (refillWorkerNextProbeAt.HasValue)
+            {
+                slotDoc["RefillWorkerNextProbeAt"] = refillWorkerNextProbeAt.Value;
+            }
+            arr.Add(slotDoc);
         }
 
         return arr;
@@ -969,9 +1016,13 @@ public sealed class PocketGroupService
                       && !string.IsNullOrWhiteSpace(p.AsNullableString("ApiKeyEncrypted")));
     }
 
-    private async Task EnsurePlatformHasDefaultGroupAsync(
+    private static SemaphoreSlim GetPlatformGate(string tenantId, string platformId)
+        => PlatformDefaultGates.GetOrAdd($"{tenantId}::{platformId}", _ => new SemaphoreSlim(1, 1));
+
+    private async Task ReconcilePlatformSingleDefaultAsync(
         string tenantId,
         string platformId,
+        string? explicitWinnerId,
         string? preferOtherThanId,
         CancellationToken ct)
     {
@@ -979,29 +1030,57 @@ public sealed class PocketGroupService
             .Find(Builders<BsonDocument>.Filter.And(
                 Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
                 Builders<BsonDocument>.Filter.Eq("PlatformId", platformId)))
-            .Sort(Builders<BsonDocument>.Sort.Descending("Enabled").Ascending("CreatedAt"))
             .ToListAsync(ct);
 
-        if (groups.Count == 0 || groups.Any(g => g.AsNullableBool("IsDefault") == true))
+        if (groups.Count == 0)
             return;
 
-        var replacement = groups.FirstOrDefault(g =>
-                              !string.Equals(g.GetStringOrEmpty("_id"), preferOtherThanId, StringComparison.Ordinal)
-                              && (g.AsNullableBool("Enabled") ?? true))
-                          ?? groups.FirstOrDefault(g =>
-                              !string.Equals(g.GetStringOrEmpty("_id"), preferOtherThanId, StringComparison.Ordinal))
-                          ?? groups[0];
+        var winner = (!string.IsNullOrWhiteSpace(explicitWinnerId)
+                ? groups.FirstOrDefault(g => string.Equals(g.GetStringOrEmpty("_id"), explicitWinnerId, StringComparison.Ordinal))
+                : null)
+            ?? groups
+                .Where(g => g.AsNullableBool("IsDefault") == true)
+                .OrderBy(g => g.AsNullableUtcDateTime("CreatedAt") ?? DateTime.MaxValue)
+                .ThenBy(g => g.GetStringOrEmpty("_id"), StringComparer.Ordinal)
+                .FirstOrDefault()
+            ?? groups
+                .Where(g => !string.Equals(g.GetStringOrEmpty("_id"), preferOtherThanId, StringComparison.Ordinal)
+                            && (g.AsNullableBool("Enabled") ?? true))
+                .OrderBy(g => g.AsNullableUtcDateTime("CreatedAt") ?? DateTime.MaxValue)
+                .ThenBy(g => g.GetStringOrEmpty("_id"), StringComparer.Ordinal)
+                .FirstOrDefault()
+            ?? groups
+                .Where(g => !string.Equals(g.GetStringOrEmpty("_id"), preferOtherThanId, StringComparison.Ordinal))
+                .OrderBy(g => g.AsNullableUtcDateTime("CreatedAt") ?? DateTime.MaxValue)
+                .ThenBy(g => g.GetStringOrEmpty("_id"), StringComparer.Ordinal)
+                .FirstOrDefault()
+            ?? groups
+                .OrderBy(g => g.AsNullableUtcDateTime("CreatedAt") ?? DateTime.MaxValue)
+                .ThenBy(g => g.GetStringOrEmpty("_id"), StringComparer.Ordinal)
+                .First();
 
-        var replacementId = replacement.GetStringOrEmpty("_id");
-        if (replacementId.Length == 0) return;
+        var winnerId = winner.GetStringOrEmpty("_id");
+        if (winnerId.Length == 0) return;
 
-        await PocketGroups.UpdateOneAsync(
+        if (winner.AsNullableBool("IsDefault") != true)
+        {
+            await PocketGroups.UpdateOneAsync(
+                Builders<BsonDocument>.Filter.And(
+                    Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
+                    Builders<BsonDocument>.Filter.Eq("_id", winnerId)),
+                Builders<BsonDocument>.Update
+                    .Set("IsDefault", true)
+                    .Set("UpdatedAt", DateTime.UtcNow),
+                cancellationToken: ct);
+        }
+
+        await PocketGroups.UpdateManyAsync(
             Builders<BsonDocument>.Filter.And(
                 Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
-                Builders<BsonDocument>.Filter.Eq("_id", replacementId)),
-            Builders<BsonDocument>.Update
-                .Set("IsDefault", true)
-                .Set("UpdatedAt", DateTime.UtcNow),
+                Builders<BsonDocument>.Filter.Eq("PlatformId", platformId),
+                Builders<BsonDocument>.Filter.Ne("_id", winnerId),
+                Builders<BsonDocument>.Filter.Eq("IsDefault", true)),
+            Builders<BsonDocument>.Update.Set("IsDefault", false),
             cancellationToken: ct);
     }
 
