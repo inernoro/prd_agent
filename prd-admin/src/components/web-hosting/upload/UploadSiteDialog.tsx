@@ -5,7 +5,7 @@ import { SitePreview } from '@/components/SitePreview';
 import { Dialog } from '@/components/ui/Dialog';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { toast } from '@/lib/toast';
-import { getWebHostingUploadError, WEB_HOSTING_UPLOAD_ACCEPT } from '@/lib/webHostingUploadLimits';
+import { getWebHostingUploadError, isWebHostingVideo, WEB_HOSTING_UPLOAD_ACCEPT } from '@/lib/webHostingUploadLimits';
 import { cancelSiteOptimization, resumePendingSiteOptimization, reuploadSite, reviewSiteZip, uploadSite } from '@/services';
 import { getUploadProgress, type HostedSite, type HostedSiteOptimizationReviewResult, type ShareLinkItem } from '@/services/real/webPages';
 import { QuickSharePopover } from '../QuickSharePopover';
@@ -118,7 +118,8 @@ export function UploadSiteDialog({ item, folders, inTeam, shareLinks, initialFil
   const send = useCallback(async (next: File, selection: HomepageSelection) => {
     selectionRef.current = selection;
     startedAtRef.current = Date.now();
-    uploadIdRef.current = crypto.randomUUID();
+    // 视频由分片会话返回保存进度，无需轮询 ZIP 解包进度。
+    uploadIdRef.current = isWebHostingVideo(next) ? '' : crypto.randomUUID();
     const controller = new AbortController();
     abortRef.current = controller;
     xhrRef.current = null;
@@ -133,16 +134,19 @@ export function UploadSiteDialog({ item, folders, inTeam, shareLinks, initialFil
     try {
       if (isZip(next)) {
         const res = await reviewSiteZip({ file: next, ...selection, targetSiteId: target?.id, uploadId: uploadIdRef.current, onProgress, onStart, onStage: setStage, signal: controller.signal });
+        if (controller.signal.aborted) return;
         if (res.success) settleReview(res.data);
         else if (res.error?.code !== ABORTED) fail(res.error?.message || '请稍后重试', true);
         return;
       }
       const res = target
-        ? await reuploadSite(target.id, next, uploadIdRef.current, controller.signal)
-        : await uploadSite({ file: next, uploadId: uploadIdRef.current, onProgress, onStart });
+        ? await reuploadSite(target.id, next, uploadIdRef.current, controller.signal, { onProgress, onStage: setStage })
+        : await uploadSite({ file: next, uploadId: uploadIdRef.current, onProgress, onStart, onStage: setStage, signal: controller.signal });
+      if (controller.signal.aborted) return;
       if (res.success) finish(res.data);
       else if (res.error?.code !== ABORTED) fail(res.error?.message || '请稍后重试', true);
     } catch (reason) {
+      if (controller.signal.aborted) return;
       fail(reason instanceof Error ? reason.message : '网络断了，请稍后重试', true);
     }
   }, [fail, finish, settleReview]);
@@ -198,11 +202,12 @@ export function UploadSiteDialog({ item, folders, inTeam, shareLinks, initialFil
   }, [choose, fail, initialFile, item?.id, settleReview]);
 
   const stop = () => {
-    // 新建走 XHR、换内容走 fetch，两个手柄都要停，否则按了「停止」请求还在跑
+    // 同时停止当前请求和后续分片、轮询。
     xhrRef.current?.abort();
     abortRef.current?.abort();
-    // 换内容这条路径拿不到传输进度，不知道送没送达，就按可能送达来提醒
-    const delivered = (sent.total > 0 && sent.loaded >= sent.total) || (targetRef.current !== null && file !== null && !isZip(file));
+    // 仅整文件替换的 fetch 没有字节进度，按可能送达提醒。
+    const delivered = (sent.total > 0 && sent.loaded >= sent.total)
+      || (targetRef.current !== null && file !== null && !isZip(file) && !isWebHostingVideo(file));
     if (delivered) toast.info('已停止等待', '文件已经全部送达，服务端可能仍会做完，稍后看一眼列表。');
     setView({ kind: 'drop' });
   };
@@ -307,13 +312,13 @@ function DropZone({ compact = false, onFile }: { compact?: boolean; onFile: (fil
         onDragOver={(event) => { event.preventDefault(); setOver(true); }}
         onDragLeave={() => setOver(false)}
         onDrop={drop}
-        title="HTML、ZIP、Markdown、PDF、图片、视频。单个文件最大 500 MB，ZIP 最大 5000 MB"
+        title="HTML、ZIP、Markdown、PDF、图片、视频。视频最大 2 GB，ZIP 最大 5000 MB，其他文件最大 500 MB"
         className={`flex w-full items-center justify-center rounded-xl text-token-primary transition-colors ${compact ? 'h-14 gap-2 text-[14px]' : 'h-[210px] flex-col gap-2.5 text-[16px]'}`}
         style={{ border: `1px dashed ${over ? 'var(--accent-primary)' : 'var(--border-default)'}`, background: over ? 'var(--nested-block-bg)' : 'transparent' }}
       >
         <UploadCloud size={compact ? 18 : 26} className="text-token-muted" aria-hidden />
         {compact ? '换成新文件' : <><span className="md:hidden">点这里选文件</span><span className="hidden md:inline">把文件拖进来，或点这里选</span></>}
-        {!compact && <span className="text-[13px] text-token-muted">网页、ZIP、Markdown、PDF、图片、视频</span>}
+        {!compact && <span className="text-[13px] text-token-muted">支持网页、ZIP、Markdown、PDF、图片和视频<br />单个视频最大 2 GB</span>}
       </button>
       <input ref={inputRef} type="file" accept={WEB_HOSTING_UPLOAD_ACCEPT} className="hidden"
         onChange={(event) => { const next = event.target.files?.[0]; event.target.value = ''; if (next) onFile(next); }} />

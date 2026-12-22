@@ -67,6 +67,12 @@ public class HostedSiteService : IHostedSiteService
             {
                 foreach (var (oldKey, newKey) in mapping)
                 {
+                    if (HostedSiteUploadLimits.IsVideoFile(oldKey))
+                    {
+                        var size = site.Files.FirstOrDefault(f => f.CosKey == oldKey)?.Size ?? 0;
+                        await _storage.CopyVideoToKeyAsync(oldKey, newKey, size, GetMimeType(Path.GetExtension(oldKey)), ct, SiteCacheControl);
+                        continue;
+                    }
                     var bytes = await _storage.TryDownloadBytesAsync(oldKey, ct)
                         ?? throw new InvalidOperationException("旧版资源读取失败，暂不能对外分享或覆盖网页");
                     var mimeType = GetMimeType(Path.GetExtension(LogicalPath(oldKey)!));
@@ -1176,6 +1182,13 @@ public class HostedSiteService : IHostedSiteService
             foreach (var file in updatedFiles)
             {
                 var isEntry = ReferenceEquals(file, nextEntry);
+                if (!isEntry && HostedSiteUploadLimits.IsVideoFile(file.Path))
+                {
+                    var origin = sources.Single(source => source.Path == file.Path);
+                    file.Size = await _storage.CopyVideoToKeyAsync(origin.CosKey, file.CosKey, origin.Size,
+                        GetMimeType(Path.GetExtension(file.Path)), ct, SiteCacheControl);
+                    continue;
+                }
                 var content = isEntry ? rewritten : await _storage.TryDownloadBytesAsync(
                     sources.Single(source => source.Path == file.Path).CosKey, ct)
                     ?? throw new InvalidOperationException("网页资源读取失败，原版本未覆盖");
@@ -2559,6 +2572,13 @@ public class HostedSiteService : IHostedSiteService
         long totalSize = 0;
         foreach (var f in source.Files)
         {
+            if (HostedSiteUploadLimits.IsVideoFile(f.Path))
+            {
+                var copied = await CopyVideoAsync(f, newSiteId, ct);
+                newFiles.Add(copied);
+                totalSize += copied.Size;
+                continue;
+            }
             var bytes = await _storage.TryDownloadBytesAsync(f.CosKey, ct);
             if (bytes == null)
             {
@@ -3447,7 +3467,7 @@ public class HostedSiteService : IHostedSiteService
                 Id = s.Id,
                 Title = s.Title,
                 Description = s.Description,
-                SiteUrl = s.SiteUrl,
+                SiteUrl = ResolveSharedEntryUrl(s),
                 EntryFile = s.EntryFile,
                 ContentShape = HostedSiteContentShapeRules.Resolve(s),
                 PackageAnnotationCandidate = IsPackageAnnotationCandidate(s),
@@ -3573,6 +3593,16 @@ public class HostedSiteService : IHostedSiteService
                 : AppendBridgeVersion(AppendVersion(_storage.BuildUrlForKey(file.CosKey), version), site.SlideNavCompatVersion);
         }
         return site;
+    }
+
+    // 站点迁移后 Mongo 中可能仍是旧桶的域名，分享与登录预览须使用同一个存储入口。
+    internal string ResolveSharedEntryUrl(HostedSite site)
+    {
+        if (site.WrappedAssetType != "video" && !site.Files.Any(f => HostedSiteUploadLimits.IsVideoFile(f.Path)))
+            return site.SiteUrl;
+        var entry = site.Files.FirstOrDefault(f => string.Equals(f.Path, site.EntryFile, StringComparison.OrdinalIgnoreCase));
+        return string.IsNullOrWhiteSpace(entry?.CosKey) ? site.SiteUrl :
+            AppendBridgeVersion(AppendVersion(_storage.BuildUrlForKey(entry.CosKey), EffectiveContentVersion(site)), site.SlideNavCompatVersion);
     }
 
     internal List<HostedSite> AttachDerivedFields(List<HostedSite> sites)
@@ -4620,6 +4650,13 @@ public class HostedSiteService : IHostedSiteService
                 {
                     foreach (var file in original.Files)
                     {
+                        if (HostedSiteUploadLimits.IsVideoFile(file.Path))
+                        {
+                            var copied = await CopyVideoAsync(file, savedSiteId, ct);
+                            copiedKeys.Add(copied.CosKey);
+                            savedFiles.Add(copied);
+                            continue;
+                        }
                         var bytes = await _storage.TryDownloadBytesAsync(file.CosKey, ct)
                                     ?? throw new IOException("分享源文件暂时不可用");
                         var key = _storage.BuildSiteKey(savedSiteId, file.Path);
@@ -4810,7 +4847,7 @@ public class HostedSiteService : IHostedSiteService
             if (BlockedExtensions.Contains(fileExt))
                 continue;
 
-            var singleFileError = HostedSiteUploadLimits.ValidateSingleFileSize(entry.Length);
+            var singleFileError = HostedSiteUploadLimits.ValidateSingleFileSize(entry.Length, relativePath);
             if (singleFileError != null)
             {
                 plan.Error = singleFileError;
@@ -4904,6 +4941,15 @@ public class HostedSiteService : IHostedSiteService
            ?? items.FirstOrDefault(i => i.Path.Equals("index.htm", StringComparison.OrdinalIgnoreCase)).Path
            ?? items.FirstOrDefault(i => i.MimeType == "text/html").Path;
 
+    private async Task<HostedSiteFile> CopyVideoAsync(HostedSiteFile file, string siteId, CancellationToken ct)
+    {
+        var key = _storage.BuildSiteKey(siteId, file.Path);
+        var mime = GetMimeType(Path.GetExtension(file.Path));
+        var length = await _storage.CopyVideoToKeyAsync(file.CosKey, key, file.Size, mime, ct, SiteCacheControl);
+        return new HostedSiteFile { Path = file.Path, CosKey = key, Size = length, MimeType = mime,
+            IsZipHomepageAsset = file.IsZipHomepageAsset };
+    }
+
     private async Task<ZipExtractResult> ExtractAndUploadZip(
         string siteId,
         Stream zipStream,
@@ -4946,6 +4992,18 @@ public class HostedSiteService : IHostedSiteService
                 });
 
                 using var entryStream = entry.Open();
+                if (entry.Length > StorageUploadParts.PartSize && HostedSiteUploadLimits.IsVideoFile(relativePath))
+                {
+                    var path = string.IsNullOrWhiteSpace(versionRoot) ? relativePath : $"{versionRoot}/{relativePath}";
+                    var key = _storage.BuildSiteKey(siteId, path);
+                    await _storage.UploadStreamToKeyAsync(key, entryStream, entry.Length, mimeType,
+                        CancellationToken.None, SiteCacheControl);
+                    files.Add(new HostedSiteFile { Path = relativePath, CosKey = key, Size = entry.Length,
+                        MimeType = mimeType, IsZipHomepageAsset = relativePath == plan.AssetEntry?.Path });
+                    totalSize += entry.Length;
+                    doneCount++;
+                    continue;
+                }
                 var entryBytes = await ReadZipEntryAsync(entryStream, entry.Length);
 
                 if (relativePath == plan.MarkdownSource)
@@ -5144,7 +5202,8 @@ public class HostedSiteService : IHostedSiteService
     internal static string GetMimeType(string ext)
     {
         if (string.IsNullOrEmpty(ext)) return "application/octet-stream";
-        return MimeMap.TryGetValue(ext, out var mime) ? mime : "application/octet-stream";
+        return HostedSiteUploadLimits.VideoMimeType(ext)
+            ?? (MimeMap.TryGetValue(ext, out var mime) ? mime : "application/octet-stream");
     }
 
     private static byte[] RewriteAbsolutePathsInHtml(byte[] htmlBytes, string entryFile)
@@ -6129,6 +6188,7 @@ public class HostedSiteService : IHostedSiteService
         if (site == null)
             return new ShareSiteResolveResult { Error = "站点不属于该分享链接", HttpStatus = 404, ErrorCode = "not_found" };
 
+        site.SiteUrl = ResolveSharedEntryUrl(site);
         return new ShareSiteResolveResult { Site = site, Share = share };
     }
 

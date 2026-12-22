@@ -55,6 +55,36 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
 describe('选了文件就传', () => {
+  it('2 GiB 视频替换沿用当前网页，显示传输和保存进度，跳过 ZIP 选页', async () => {
+    const file = new File([], '演示.MP4');
+    Object.defineProperty(file, 'size', { value: 2 ** 31 });
+    let finish!: (value: unknown) => void;
+    api.reuploadSite.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await open({ item: site(), initialFile: file });
+    expect(api.readZipFiles).not.toHaveBeenCalled();
+    expect(api.reviewSiteZip).not.toHaveBeenCalled();
+    expect(api.reuploadSite).toHaveBeenCalledWith('s1', file, expect.anything(), expect.any(AbortSignal), expect.anything());
+    const progress = api.reuploadSite.mock.calls[0][4];
+    act(() => progress.onProgress(file.size / 2, file.size));
+    expect(text()).toContain('正在上传 50%');
+    act(() => { progress.onProgress(file.size, file.size); progress.onStage('正在保存视频'); });
+    expect(text()).toContain('正在保存视频');
+    expect(props.onSaved).not.toHaveBeenCalled();
+    await act(async () => finish(ok(site({ wrappedAssetType: 'video' }))));
+    expect(props.onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: 's1' }), 'replaced');
+    expect(text()).toContain('内容已更新');
+  });
+
+  it('超限视频在发起请求前拦截，提示重新选择', async () => {
+    const file = new File([], '演示.webm');
+    Object.defineProperty(file, 'size', { value: 2 ** 31 + 1 });
+    await open({ initialFile: file });
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('单个视频不能超过 2 GB');
+    expect(button('换一个文件')).toBeTruthy();
+    expect(button('再试一次')).toBeUndefined();
+    expect(api.uploadSite).not.toHaveBeenCalled();
+  });
+
   it('单个网页不问任何问题，传完给预览、标题和分享', async () => {
     api.uploadSite.mockResolvedValue(ok(site()));
     await open();

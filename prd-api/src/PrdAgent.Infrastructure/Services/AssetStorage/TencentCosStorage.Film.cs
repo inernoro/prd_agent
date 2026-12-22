@@ -64,7 +64,12 @@ public sealed partial class TencentCosStorage : IDirectFilmStorage
         return host;
     }
 
-    private string SignFilmRead(string key, string? filename)
+    public Uri? SignHostedPreviewVideo(string key, DateTime sessionExpiresAt) =>
+        HostedPreviewVideo.Expiry(key, _prefix, sessionExpiresAt) is { } expires
+            ? new Uri(SignFilmRead(key, null, expires))
+            : null;
+
+    private string SignFilmRead(string key, string? filename, DateTime? expiresAt = null)
     {
         var host = FilmHost(key);
         var names = "response-cache-control";
@@ -76,14 +81,15 @@ public sealed partial class TencentCosStorage : IDirectFilmStorage
             query += "&response-content-disposition=" + Uri.EscapeDataString(disposition);
         }
 
-        return SignFilmRequest(host, key, "get", names, query, "host", "host=" + host);
+        return SignFilmRequest(host, key, "get", names, query, "host", "host=" + host, expiresAt);
     }
 
     private string SignFilmRequest(string host, string key, string method, string names, string query,
-        string headerNames, string headers)
+        string headerNames, string headers, DateTime? expiresAt = null)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var time = FormattableString.Invariant($"{now - 30};{now + 300}");
+        var end = expiresAt is { } expiry ? new DateTimeOffset(expiry).ToUnixTimeSeconds() : now + 300;
+        var time = FormattableString.Invariant($"{now - 30};{end}");
         var canonical = $"{method}\n/{key}\n{query}\n{headers}\n";
         var digest = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
         var signature = _filmSigningKey(time, digest);

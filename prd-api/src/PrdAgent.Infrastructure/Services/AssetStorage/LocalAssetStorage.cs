@@ -251,6 +251,46 @@ public class LocalAssetStorage : IAssetStorage
         await File.WriteAllBytesAsync(filePath, bytes, ct);
     }
 
+    public async Task UploadStreamToKeyAsync(string key, Stream source, long length, string contentType,
+        CancellationToken ct, string? cacheControl = null)
+    {
+        var path = ResolveKeyPath(key);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var staging = path + "." + Guid.NewGuid().ToString("N") + ".partial";
+        try
+        {
+            await using (var file = new FileStream(staging, FileMode.CreateNew, FileAccess.Write,
+                FileShare.None, 65536, FileOptions.Asynchronous))
+            {
+                await StorageUploadParts.WriteAsync(source, length,
+                    (_, bytes, token) => file.WriteAsync(bytes, token).AsTask(), ct);
+            }
+            File.Move(staging, path, overwrite: true);
+        }
+        finally { File.Delete(staging); }
+    }
+
+    public async Task<long> CopyVideoToKeyAsync(string sourceKey, string destinationKey, long length, string contentType,
+        CancellationToken ct, string? cacheControl = null)
+    {
+        ct.ThrowIfCancellationRequested();
+        var source = ResolveKeyPath(sourceKey);
+        var destination = ResolveKeyPath(destinationKey);
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        var staging = destination + "." + Guid.NewGuid().ToString("N") + ".partial";
+        try
+        {
+            await Task.Run(() => File.Copy(source, staging), ct);
+            ct.ThrowIfCancellationRequested();
+            var copied = new FileInfo(staging).Length;
+            if (copied <= 0 || (length != 0 && copied != length))
+                throw new IOException("视频副本长度不符，请检查原文件后重试");
+            File.Move(staging, destination, overwrite: true);
+            return copied;
+        }
+        finally { File.Delete(staging); }
+    }
+
     public string BuildUrlForKey(string key)
     {
         var normalized = NormalizeKey(key);
