@@ -16,6 +16,7 @@
 //   和 origin/main 一致时也问 CDS：仓库里的 CLI 比线上旧时退出码 1，提示从同一 CDS 的公开归档更新。
 //   本地有未提交改动 → 退出码 0 并说明原因（不拦）。
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,16 +31,19 @@ async function againstCds(why, inGit = false) {
   let local;
   try { local = (readFileSync(path.join(skillDir, 'cli', 'cdscli.py'), 'utf8').match(/^VERSION = "([\d.]+)"/m) ?? [])[1]; } catch { /* 没有 CLI 就跳过 */ }
   let host = process.env.CDS_HOST;
-  for (let dir = process.cwd(); !host; dir = path.dirname(dir)) {
-    const file = path.join(dir, '.cds', 'credentials.json');
-    if (existsSync(file)) { try { host = JSON.parse(readFileSync(file, 'utf8')).host; } catch { /* 读不了就当没有 */ } }
-    if (path.dirname(dir) === dir) break;
+  // A read-only version check must not recommend a site supplied by Git either.
+  if (!host && rootDir && existsSync(updater)) {
+    try {
+      const check = JSON.parse(runUpdater(['--check-origin']));
+      if (check.status) say(0, '无法确认原 CDS 站点，跳过版本检查。', { reason: check.status, fresh: false });
+      host = check.origin;
+    } catch { /* No verified binding. */ }
   }
   if (!local || !host) say(0, `${why}，也拿不到 CDS 地址，跳过新旧检查。`, { reason: 'no-host' });
   const origin = String(host).replace(/\/+$/, '');
   let remote;
   try {
-    const res = await fetch(`${origin}/api/agent/setup.json?target=system&skills=cds`, { signal: AbortSignal.timeout(15000) });
+    const res = await fetch(`${origin}/api/agent/setup.json?target=system&skills=cds`, { redirect: 'error', signal: AbortSignal.timeout(15000) });
     remote = (await res.json()).cliVersion;
   } catch { say(0, `${why}，连不上 CDS，跳过新旧检查。`, { reason: 'offline' }); }
   const older = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0); return false; };
@@ -51,7 +55,25 @@ async function againstCds(why, inGit = false) {
   say(1, status + "\n" + update, { skillDir, local, remote, inGit });
 }
 
+const python = process.platform === 'win32' ? 'python' : 'python3';
 const updater = path.join(skillDir, 'cli', 'skill_update.py');
+const updaterSha256 = '2a7d44166e3d205276559ed2e4acba76600bb55d23afe544ebc6601fa0f7e9d0';
+function runUpdater(options) {
+  // The workspace receipt cannot authenticate its own helper. Check the
+  // launcher's pin and pass exactly those bytes, with no second file read.
+  let source;
+  try {
+    if (realpathSync(updater) === updater && statSync(updater).isFile()) {
+      source = readFileSync(updater, 'utf8').replace(/\r\n/g, '\n');
+    }
+  } catch { /* Missing or unreadable helper. */ }
+  if (!source || createHash('sha256').update(source).digest('hex') !== updaterSha256) {
+    say(0, '无法确认升级脚本，已保留原版。', { reason: 'untrusted-helper', fresh: false });
+  }
+  return execFileSync(python, ['-I', '-B', '-', '--entry', updater, ...options],
+    { input: source, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] });
+}
+
 // A trusted Agent may be using the current preflight outside the old checkout.
 // Never select another project from a list or infer a host from an API payload.
 // Use the same updater and the same lock, binding, recovery and opt-out checks.
@@ -84,25 +106,20 @@ function boundWorkspace() {
 const requested = process.argv.length === 3 && process.argv[2] === '--bound-project';
 // An ordinary read-only check must still check freshness of the loaded host.
 const bound = requested || (!process.env.CDSCLI_NO_AUTO_UPDATE && boundWorkspace());
-const args = ['-I', '-B', updater];
+const args = [];
 if (bound) {
   if (process.env.CDSCLI_NO_AUTO_UPDATE) say(0, '已关闭自动更新。', { reason: 'disabled', fresh: false });
-  // Resolve only metadata. The updater checks all saved bindings, Git origin,
-  // current instance and any explicit overrides before the anonymous request.
-  const origin = process.env.CDS_HOST || workspaceJson('.cds/managed-skills/binding.json')?.host
-    || workspaceJson('.cds/credentials.json')?.host;
-  const host = typeof origin === 'string' ? origin.trim() : '';
-  if (!rootDir || !existsSync(updater) || !/^(?:https?:\/\/)?[a-z0-9.:[\]-]+\/*$/i.test(host)) {
+  // Never promote worktree data to an explicit host. The same trusted
+  // helper checks provenance for the preflight, CLI and project migration.
+  if (!rootDir || !existsSync(updater)) {
     say(0, '未确认当前项目的原有绑定，保留原版。', { reason: 'unbound', fresh: false });
   }
-  args.push('--bootstrap', '--host', host);
-  if (process.env.CDS_PROJECT_ID) args.push('--project', process.env.CDS_PROJECT_ID);
+  args.push('--bound-project');
 }
 if (!process.env.CDSCLI_NO_AUTO_UPDATE && existsSync(updater)) {
   let status, skillsRoot;
   try {
-    const output = execFileSync(process.platform === 'win32' ? 'python' : 'python3',
-      args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const output = runUpdater(args);
     ({ status, skillsRoot } = JSON.parse(output));
   } catch (error) {
     if (error.stdout?.includes('restore-required')) {
@@ -123,6 +140,9 @@ if (!process.env.CDSCLI_NO_AUTO_UPDATE && existsSync(updater)) {
   if (status === 'updated') say(0, '已升级，请重新读取本次所需的技能，并用已有授权自检。', { skillDir: activeDir, updated: true });
   if (status === 'current') say(0, '当前技能包已是最新版本。', { skillDir: activeDir });
   if (status === 'permission-required') say(1, '请先确认新版授权范围。保留原版，不自动申请权限。', { reason: status });
+  if (['untrusted-binding', 'untrusted-host', 'binding-conflict'].includes(status)) {
+    say(0, '无法确认原 CDS 站点，已保留原版。', { reason: status, fresh: false });
+  }
   if (status === 'local-changes') say(0, '保留本地改动，跳过升级。', { reason: status, fresh: false });
   if (['unavailable', 'invalid-package'].includes(status)) {
     say(0, '本次未升级，继续使用原版，下次自动重试。', { reason: status, fresh: false });

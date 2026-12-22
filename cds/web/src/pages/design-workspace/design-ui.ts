@@ -45,9 +45,18 @@ export const designSourceNames: Record<NonNullable<DesignVersion['sourceVerifica
 export const designDate = (value?: string) => value && Number.isFinite(Date.parse(value))
   ? new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric' }).format(new Date(value)) : '时间未记录';
 export function designPublisherLabel(value?: string): string {
-  if (!value) return '记录人未登记';
-  if (!value.startsWith('授权密钥')) return value;
-  return value.match(/^授权密钥\s*\(申请\s+[^·]+·\s*(.+)\)$/)?.[1]?.trim() || '设计智能体';
+  const raw = value?.trim();
+  if (!raw) return '记录人未登记';
+  if (raw.startsWith('授权密钥')) {
+    return raw.match(/^授权密钥\s*\(申请\s+[^·]+·\s*(.+)\)$/)?.[1]?.trim() || '设计智能体';
+  }
+  if (/^(?:project-key|agent-key|api-key):/i.test(raw)) return '设计智能体';
+  const prefixedUser = raw.match(/^(?:basic|github|oauth|user):(.+)$/i)?.[1]?.trim();
+  if (prefixedUser) return prefixedUser;
+  if (/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(raw) || /^[0-9a-f]{24,}$/i.test(raw)) {
+    return '团队成员';
+  }
+  return raw;
 }
 export const materialNames = { tokens: '令牌', components: '组件', skeleton: '页面骨架', rules: '规则' } as const;
 export const statusNames = { review: '待评审', failed: '未通过', draft: '设计中', passed: '已通过' } as const;

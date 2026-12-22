@@ -7,9 +7,14 @@ import menuIntents from '../../../.claude/skills/cds/reference/menu-intents.json
 import {
   designBuildPrompt,
   DesignDemoOnboardingTutorial,
+  DesignSkillsMenu,
   lifecycle,
   SkillGuide,
 } from '../../web/src/pages/design-workspace/SkillGuide';
+import {
+  AgentAssistBar,
+  buildCdsAgentAssistPrompt,
+} from '../../web/src/pages/design-workspace/AgentAssistBar';
 import { isBoardOwnedByActor, isBoardVisibleInActorList } from '../../src/shared/design-board';
 
 describe('设计页技能指南与新人全链路教程', () => {
@@ -50,7 +55,7 @@ describe('设计页技能指南与新人全链路教程', () => {
         onOpenNewBoard() {},
       }),
     );
-    expect(html).toContain('从接入 Agent 到一句话生成交互 Demo（无需提示「画板」）');
+    expect(html).toContain('从接入 Agent 到一句话生成交互 Demo（无需提示「草稿」）');
     expect(html).toContain('target=existing&amp;project=fixture-project&amp;skills=cds%2Ccds-design%2Cpreview-url');
     expect(html).not.toContain('mission=design-publish');
     expect(html).toContain('1. 接入 Agent');
@@ -69,14 +74,91 @@ describe('设计页技能指南与新人全链路教程', () => {
     expect(librarySrc).toContain('personal-boards-guide-link');
   });
 
-  it('同一成员批准的不同常规项目凭据可通过 ownerUserId 共享管理该成员名下的个人画板，且不向其他成员泄露', () => {
-    const personalBoard = {
+  it('画板权限默认随 CDS 项目走：项目下任意成员与项目凭据均共享画板可见性，不再按个人账号隔离', () => {
+    const projectBoard = {
       author: { id: 'project-key:first-key', label: 'Agent A', kind: 'agent' as const },
       ownerId: 'basic:admin',
       visibility: 'personal' as const,
     };
-    expect(isBoardOwnedByActor(personalBoard, 'project-key:second-key', 'basic:admin')).toBe(true);
-    expect(isBoardVisibleInActorList(personalBoard, { id: 'project-key:second-key', ownerUserId: 'basic:admin', kind: 'agent' })).toBe(true);
-    expect(isBoardVisibleInActorList(personalBoard, { id: 'project-key:other-key', ownerUserId: 'basic:other', kind: 'agent' })).toBe(false);
+    expect(isBoardOwnedByActor(projectBoard, 'project-key:second-key', 'basic:admin')).toBe(true);
+    expect(isBoardVisibleInActorList(projectBoard, { id: 'project-key:second-key', ownerUserId: 'basic:admin', kind: 'agent' })).toBe(true);
+    expect(isBoardVisibleInActorList(projectBoard, { id: 'project-key:other-key', ownerUserId: 'basic:other', kind: 'agent' })).toBe(true);
+    expect(isBoardVisibleInActorList(projectBoard, { id: 'github:inernoro', kind: 'human' })).toBe(true);
+  });
+
+  it('提供指向性画板绘制技能 /cds-demo（含 /cds-draw、/cds-board、「画一下」别名）、吸顶工具栏、Ctrl+C 快捷键零劫持与右侧答复表单样式对齐', () => {
+    const skillMd = readFileSync(resolve(__dirname, '../../../.claude/skills/cds-demo/SKILL.md'), 'utf8');
+    expect(skillMd).toMatch(/^name:\s*cds-demo\r?$/m);
+    expect(skillMd).toContain('/cds-demo');
+    expect(skillMd).toContain('/cds-draw');
+    expect(skillMd).toContain('/cds-draft');
+    expect(skillMd).toContain('/cds-board');
+    expect(skillMd).toContain('画一下');
+    expect(skillMd).toContain('cds_draft_replace_frames');
+    expect(skillMd).toContain('topicKey');
+    expect(skillMd).toContain('9:16');
+    expect(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(skillMd)).toBe(false);
+
+    const examples = new Set(menuIntents.menus.flatMap(menu => menu.intents.flatMap(intent => intent.say)));
+    expect(examples.has('画一下 xx')).toBe(true);
+    expect(examples.has('用 cds-demo 画 xx')).toBe(true);
+
+    const canvasPageSrc = readFileSync(
+      resolve(__dirname, '../../web/src/pages/design-workspace/DesignCanvas.tsx'),
+      'utf8',
+    );
+    expect(canvasPageSrc).toContain('event.ctrlKey || event.metaKey || event.altKey');
+    const previewContractSrc = readFileSync(
+      resolve(__dirname, '../../src/shared/design-preview-contract.json'),
+      'utf8',
+    );
+    expect(previewContractSrc).toContain('event.ctrlKey || event.metaKey || event.altKey');
+    const designCssSrc = readFileSync(
+      resolve(__dirname, '../../web/src/pages/design-workspace/design.css'),
+      'utf8',
+    );
+    expect(designCssSrc).toContain(':is(.dw-delivery-form, .dw-fl-compose, .dw-fl-stage-form, .dw-cv-reply)');
+
+    const layoutCss = readFileSync(
+      resolve(__dirname, '../../web/src/pages/design-workspace/design-library-layout.css'),
+      'utf8',
+    );
+    expect(layoutCss).toMatch(/\.dw-library-bar\s*\{[^}]*position:\s*sticky;/s);
+  });
+
+  it('顶部技能入口收敛为「怎么做？」，且 AgentAssistBar 提供完整 CDS 接入加任务级采集上传提示词', () => {
+    const menuHtml = renderToStaticMarkup(
+      createElement(DesignSkillsMenu, {
+        linked: false,
+        dismiss() {},
+        projectId: 'prd-agent',
+        onAccess() {},
+      }),
+    );
+    expect(menuHtml).toContain('data-testid="design-skills-trigger"');
+    expect(menuHtml).toContain('怎么做？');
+    expect(menuHtml).not.toContain('用技能');
+
+    const uploadPrompt = buildCdsAgentAssistPrompt({
+      projectId: 'prd-agent',
+      task: 'upload-design',
+      designId: 'DSN-0042',
+      origin: 'https://cds.miduo.org',
+    });
+    expect(uploadPrompt).toContain(
+      'https://cds.miduo.org/api/agent/setup.md?target=existing&project=prd-agent&skills=cds%2Ccds-design%2Cpreview-url',
+    );
+    expect(uploadPrompt).toContain('我正在上传设计稿件（续版目标稿件：DSN-0042）');
+    expect(uploadPrompt).toContain('采集本地要上传的 HTML 原型或设计目录');
+
+    const assistHtml = renderToStaticMarkup(
+      createElement(AgentAssistBar, {
+        projectId: 'prd-agent',
+        task: 'upload-design',
+      }),
+    );
+    expect(assistHtml).toContain('data-testid="agent-assist-bar-upload-design"');
+    expect(assistHtml).toContain('cds-black-hole');
+    expect(assistHtml).toContain('复制提示词交给 Agent');
   });
 });

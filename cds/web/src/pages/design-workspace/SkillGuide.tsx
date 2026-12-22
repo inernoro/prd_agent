@@ -4,8 +4,9 @@
  *   你说（一句 /cds，能复制）→ 会发生什么（三步，程序做）→ 你会得到（结果的样子）→ 怎么算完成（可核对）→ 没做到会怎样（被拦在哪）。
  * 说法和 CDS 技能的路由表一致（技能 reference/menu-intents.json，由程序核对）。稿件「···」里只列和这份稿件有关的三步，编号自动填好。 */
 import { useEffect, useRef, useState } from 'react';
-import { Activity, ArrowRight, BookOpen, CalendarRange, Check, CheckCircle2, ClipboardCheck, Code2, Copy, Download, Maximize2, PenTool, Rocket, Sparkles, TriangleAlert, Upload } from 'lucide-react';
+import { Activity, ArrowRight, BookOpen, CalendarRange, Check, CheckCircle2, ClipboardCheck, Code2, Copy, Download, HelpCircle, Maximize2, PenTool, Rocket, TriangleAlert, Upload } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { CdsGem } from '@/components/brand/CdsGem';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { reducedSurfaceMotion } from '@/lib/surfaceMotion';
@@ -154,7 +155,7 @@ export function DesignSkillsMenu({ linked, dismiss, projectId, onAccess, onOpenT
       setOpen(visible);
       if (!visible && linked) dismiss();
     }}>
-    <summary className="ep-button" data-action="design-skills" data-testid="design-skills-trigger"><Sparkles />用技能</summary>
+    <summary className="ep-button" data-action="design-skills" data-testid="design-skills-trigger"><HelpCircle />怎么做？</summary>
     {(open || linked) && <SkillGuide projectId={projectId} onAccess={onAccess} onOpenTutorial={handleOpenTutorial} />}
   </details>;
 }
@@ -200,8 +201,8 @@ export function SkillGuide(props: SkillGuideProps) {
   const Icon = stage.icon;
   const buildAccess = stage.key === 'build';
   const buildSetupQuery = new URLSearchParams({ target: 'existing', project: props.projectId, skills: 'cds-build' });
-  return <div className="dw-skill-guide" data-stage={stage.key} role="dialog" aria-label="用技能">
-    <header><strong>用 /cds 走完整个开发流程</strong><small>在 Claude Code 或接入的智能体里说一句话；每一步做什么、得到什么、怎么算完成都在这里</small></header>
+  return <div className="dw-skill-guide" data-stage={stage.key} role="dialog" aria-label="怎么做？">
+    <header><div className="dw-sg-brand-head"><CdsGem mode="brand" detail="simple" className="db-brand-gem--sm" aria-hidden /><strong>怎么做？ · 用 /cds 走完整个开发流程</strong></div><small>在 Claude Code 或接入的智能体里说一句话；每一步做什么、得到什么、怎么算完成都在这里</small></header>
     <ol className="dw-sg-flow" aria-label="开发流程">{lifecycle.map((row, i) => { const RowIcon = row.icon;
       return <li key={row.key} data-state={i < index ? 'past' : i === index ? 'current' : 'next'}>
         <button type="button" aria-current={i === index ? 'step' : undefined} onClick={() => { setAuto(false); setIndex(i); }}>
@@ -214,6 +215,16 @@ export function SkillGuide(props: SkillGuideProps) {
         <h5><Icon />{stage.stage} · 你说</h5>
         <div className="dw-sg-bubble"><code>{stage.say}</code>{copyButton(stage.say)}</div>
         {message(stage.say)}
+        {stage.key === 'design' && (
+          <div className="dw-sg-demo-shortcut" data-testid="skill-guide-cds-demo-shortcut">
+            <span className="dw-sg-tag">直画设计草稿（免申权 · 别名 /cds-draw · /cds-draft · 「画一下」）</span>
+            <div className="dw-sg-bubble">
+              <code>/cds-demo 画一个 xx 的双方案对比原型</code>
+              {copyButton('/cds-demo 画一个 xx 的双方案对比原型')}
+            </div>
+            {message('/cds-demo 画一个 xx 的双方案对比原型')}
+          </div>
+        )}
         <h5>会发生什么</h5>
         <ol className="dw-sg-steps">{stage.steps.map((step, i) => <li key={i} style={{ animationDelay: `${i * 160}ms` }}><b>{i + 1}</b>{step}</li>)}</ol>
       </div>
@@ -228,7 +239,7 @@ export function SkillGuide(props: SkillGuideProps) {
       </div>
     </section>
     <footer>
-      <small>{buildAccess ? '首次使用时，把接入说明的链接发给智能体。' : '做 Demo 画板免申设计发布权；定稿发正式设计稿再授权。'}</small>
+      <small>{buildAccess ? '首次使用时，把接入说明的链接发给智能体。' : '做 Demo 草稿免申设计发布权；定稿发正式设计稿再授权。'}</small>
       <div className="dw-sg-footer-actions">
         {props.onOpenTutorial && (
           <button className="ep-button" type="button" data-testid="skill-guide-open-tutorial-btn" onClick={props.onOpenTutorial}>
@@ -269,25 +280,25 @@ export function DesignDemoOnboardingTutorial({
 
   const demoPrompts = [
     {
-      tag: '控制台双方向对比',
-      say: '帮我设计一个「服务健康与证书巡检台」的交互 Demo，给现状基准与双栏对比两个方向',
+      tag: '指向性直画 · /cds-demo（别名 /cds-draw · /cds-draft · 「画一下」）',
+      say: '/cds-demo 画一个「服务健康与证书巡检台」的交互 Demo，给现状基准与双栏对比两个方向',
     },
     {
-      tag: '后台治理工作台',
-      say: '帮我做一个「团队模型配额与用量告警面板」的前端交互原型，带可切换筛选与空态',
+      tag: '在同一份草稿内新增纸张续画 · /cds-draw',
+      say: '/cds-draw BRD-XXXX 在这份草稿里新增一张纸张，补齐空状态与 375 移动端视图，不另建重复草稿',
     },
     {
-      tag: '移动端现场作业',
-      say: '帮我设计一个「扫码入库异常复核」的手机端 375x812 单手操作 Demo',
+      tag: '自然口语免提命令 · 「画一下」',
+      say: '帮我画一下「团队模型配额与用量告警面板」的前端交互原型，带可切换筛选与空态',
     },
   ];
 
   const cliIoSnippet = [
-    `# 上传导入（支持 .html 单画面 / .dc.html 多画框便携包 / .zip 标准画板包）`,
-    `python3 .claude/skills/cds/cli/cdscli.py design board put-frame BRD-XXXX --project '${projectId}' --file ./demo-bundle.zip`,
+    `# 上传导入（支持 .html 单画面 / .dc.html 多画框便携包 / .zip 标准草稿包）`,
+    `python3 .claude/skills/cds/cli/cdscli.py design draft put-frame BRD-XXXX --project '${projectId}' --file ./demo-bundle.zip`,
     ``,
     `# 下载导出（支持 dc-html / zip / canvas / tokens / png / pdf 六种格式）`,
-    `python3 .claude/skills/cds/cli/cdscli.py design board export BRD-XXXX --project '${projectId}' --format zip --out ./demo-export.zip`,
+    `python3 .claude/skills/cds/cli/cdscli.py design draft export BRD-XXXX --project '${projectId}' --format zip --out ./demo-export.zip`,
   ].join('\n');
 
   const renderCopyBtn = (text: string, label: string, testId: string) => {
@@ -311,19 +322,19 @@ export function DesignDemoOnboardingTutorial({
     <>
       <header className="dw-dt-head">
         <div>
-          <span className="dw-sg-tag">新人全链路教程 · 免申设计发布权 · 默认个人空间不扰人</span>
+          <span className="dw-sg-tag">新人全链路教程 · 免申设计发布权 · 一题一草稿多张纸</span>
           {typeof document === 'undefined' ? (
-            <h2>从接入 Agent 到一句话生成交互 Demo（无需提示「画板」）</h2>
+            <h2>从接入 Agent 到一句话生成交互 Demo（无需提示「草稿」）</h2>
           ) : (
-            <DialogTitle>从接入 Agent 到一句话生成交互 Demo（无需提示「画板」）</DialogTitle>
+            <DialogTitle>从接入 Agent 到一句话生成交互 Demo（无需提示「草稿」）</DialogTitle>
           )}
           {typeof document === 'undefined' ? (
             <p>
-              新人按常规项目接入 CDS 后，只需自然说出「帮我设计一个某某 Demo」，智能体即自动拉取项目框架模板、过 9 道合规门禁并落入个人自由画板，全程支持全屏无遮挡审阅与上传下载闭环。
+              新人按常规项目接入 CDS 后，只需自然说出「帮我设计一个某某 Demo」，智能体即自动拉取项目框架模板、过 9 道合规门禁并落入项目草稿（同一对话复用同一份草稿并在内部新增纸张迭代），全程支持全屏无遮挡审阅与上传下载闭环。
             </p>
           ) : (
             <DialogDescription>
-              新人按常规项目接入 CDS 后，只需自然说出「帮我设计一个某某 Demo」，智能体即自动拉取项目框架模板、过 9 道合规门禁并落入个人自由画板，全程支持全屏无遮挡审阅与上传下载闭环。
+              新人按常规项目接入 CDS 后，只需自然说出「帮我设计一个某某 Demo」，智能体即自动拉取项目框架模板、过 9 道合规门禁并落入项目草稿（同一对话复用同一份草稿并在内部新增纸张迭代），全程支持全屏无遮挡审阅与上传下载闭环。
             </DialogDescription>
           )}
         </div>
@@ -332,7 +343,7 @@ export function DesignDemoOnboardingTutorial({
       <nav className="dw-dt-stepper" role="tablist" aria-label="新人三步全链路">
         {[
           ['1. 接入 Agent', '常规项目接入 · 免申设计发布权'],
-          ['2. 一句话出 Demo', '无需提「画板」 · 自动落个人空间'],
+          ['2. 一句话出 Demo', '一题一草稿 · 多轮新增纸张迭代'],
           ['3. 全屏审阅与上传下载', '无遮挡大画布 · 六格式导入导出'],
         ].map(([title, sub], idx) => (
           <button
@@ -369,9 +380,9 @@ export function DesignDemoOnboardingTutorial({
             <div className="dw-dt-pane dw-dt-pane--card">
               <h4>权限与防打扰契约（自动生效）</h4>
               <ul className="dw-sg-done">
-                <li><CheckCircle2 />免申请设计发布权限：自由画板（BRD-*）直接复用常规项目凭据读写</li>
-                <li><CheckCircle2 />默认归属个人（visibility: personal）：仅在「我的个人画板」可见，不刷屏同事主页</li>
-                <li><CheckCircle2 />正式设计稿（DSN-*）才需 design-publish 权限，把试错阻力降为零</li>
+                <li><CheckCircle2 />免申请设计发布权限：设计草稿（BRD-*）直接复用常规项目凭据读写</li>
+                <li><CheckCircle2 />一题一草稿 + 多张纸（Sheets）：同一对话续画自动在原草稿内新增纸张，不生成重复草稿</li>
+                <li><CheckCircle2 />正式设计稿（DSN-*）才需 design-publish 权限，把早期探索阻力降为零</li>
               </ul>
               <div className="dw-sg-result">
                 <header><strong>自检通过回执示例</strong><span>常规凭据可用</span></header>
@@ -387,9 +398,9 @@ export function DesignDemoOnboardingTutorial({
         <section className="dw-dt-body" data-testid="tutorial-step-panel-2" aria-label="第二步：一句话生成 Demo">
           <div className="dw-dt-grid">
             <div className="dw-dt-pane">
-              <h4>第二步：不提「画板」，直接对 Agent 说出你的 Demo 诉求</h4>
+              <h4>第二步：直接对 Agent 说出你的 Demo 诉求</h4>
               <p>
-                新人完全不需要记住「自由画板」或任何底层接口名。直接复制任一自然业务指令发给已接入的智能体：
+                新人完全不需要记住底层接口名。直接复制任一自然业务指令发给已接入的智能体：
               </p>
               <ul className="dw-dt-prompt-list">
                 {demoPrompts.map((item, idx) => (
@@ -406,10 +417,10 @@ export function DesignDemoOnboardingTutorial({
             <div className="dw-dt-pane dw-dt-pane--card">
               <h4>Agent 在后台自动替你完成的 4 步</h4>
               <ol className="dw-sg-steps">
-                <li><b>1</b><span>识别属于前端 Demo 探索，自动路由至零申权自由画板轨道</span></li>
-                <li><b>2</b><span>调用 <code>cdscli design board frameworks</code> 与 <code>template</code> 拉取项目权威框架与真实企业图标</span></li>
-                <li><b>3</b><span>调用 <code>cdscli design board validate --strict</code> 通过 9 道视觉与双主题合规门禁</span></li>
-                <li><b>4</b><span>调用 <code>create --empty</code> 与 <code>put-frame</code> 生成个人画板及「定义/做法/代价」便签，返回直达深链</span></li>
+                <li><b>1</b><span>识别属于前端 Demo 探索，自动路由至零申权设计草稿轨道</span></li>
+                <li><b>2</b><span>调用 <code>cdscli design draft frameworks</code> 与 <code>template</code> 拉取项目权威框架与真实企业图标</span></li>
+                <li><b>3</b><span>调用 <code>cdscli design draft validate --strict</code> 通过 9 道视觉与双主题合规门禁</span></li>
+                <li><b>4</b><span>复用当前话题草稿（或首次 <code>create --topic</code>）并在纸张上写入画框与「定义/做法/代价」便签，返回直达深链</span></li>
               </ol>
             </div>
           </div>
@@ -428,7 +439,7 @@ export function DesignDemoOnboardingTutorial({
                 </div>
                 <div className="dw-dt-io-box">
                   <strong><Upload />三格式上传导入（拖拽 / 按钮 / CLI）</strong>
-                  <p>支持直接拖入或上传 <code>.html</code> 单画面、<code>.dc.html</code> 多画框便携包、<code>.zip</code> 标准多文件画板归档包。</p>
+                  <p>支持直接拖入或上传 <code>.html</code> 单画面、<code>.dc.html</code> 多画框便携包、<code>.zip</code> 标准多文件草稿归档包。</p>
                 </div>
                 <div className="dw-dt-io-box">
                   <strong><Download />六格式无损下载导出</strong>
@@ -476,7 +487,7 @@ export function DesignDemoOnboardingTutorial({
                 onOpenNewBoard();
               }}
             >
-              手工新建/导入画板
+              手工新建/导入草稿
             </button>
           )}
           <button

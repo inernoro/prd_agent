@@ -1,9 +1,11 @@
 import { AGENT_SETUP_VERSION, CDS_SKILL_KEYS, buildAgentSetupUrl, getAgentSetupDesignAccess, getAgentSetupMinCliVersion, type AgentSetupSelection } from '../shared/agent-setup.js';
 import { getAgentCapabilitiesForMission, getAgentMissionDefinition } from '../shared/agent-mission-registry.js';
+import { SKILL_ORIGIN_GUIDANCE } from './cdscli-version.js';
 
 const quote = (value: string): string => `'${value.replace(/'/g, `'"'"'`)}'`;
 
 const upgradeExisting = [
+  SKILL_ORIGIN_GUIDANCE,
   '原项目使用 /cds 时，0.27.24 和 0.27.25 的项目或分支查询可返回 skillMaintenance。沿用原绑定，由 Agent 按同站 skillPreflight 自动检查一次，无需用户打开接入页。只读或关闭自动更新时跳过，禁止重复业务请求。',
   '已接入的工作区由 Agent 代办升级。先核对原主机、项目、Git 来源和安装授权。明确只读或 CDSCLI_NO_AUTO_UPDATE=1 时只检查。保留项目定制说明，不改写 .agents 和 .claude，不修改 Git 索引。已有 .cds/managed-skills/skills 时优先用它作为技能根。',
   '0.27.25 遗留改动由 0.27.27 起的托管升级器一次性核对原始备份、官方内容和 Git 状态。仅恢复可确认的自动写入，保留个人改动与暂存区。不要手动重置文件。',
@@ -90,7 +92,7 @@ export function buildAgentSetupGuide(origin: string, selection: AgentSetupSelect
       '部署只能用 profile list 返回的 prebuiltModes，通过 branch set-mode 写当前分支覆盖，不改项目默认、不在 CDS 宿主源码编译；无预构建模式时报告缺口。部署后核对 deployRuntime.prebuiltCoverage=all、pendingPublish=false，持续回报阶段并自行验证。',
       '涉及预览再加载 preview-url；地址只认 CDS API 的 previewUrl / previewUrls，验证所有公开入口并提供功能深链，不从分支名或 rootDomains 猜地址。',
       ...(target.kind !== 'system' ? [
-        '当用户要求设计一个 Demo、前端交互原型或探索多套页面方案时（即使未提「画板」），无需额外申请设计发布权限，直接加载 cds-design 并复用当前项目凭据创建个人自由画板（cdscli design board frameworks → template → validate --strict → create --empty → put-frame，或 MCP boards-mcp；默认个人可见不打扰团队主页），交付 /design?project=<项目>&board=BRD-XXXX 直达链接。',
+        '当用户要求设计一个 Demo、前端交互原型或探索多套页面方案时（即使未提「草稿」），无需额外申请设计发布权限，直接加载 cds-design 或 cds-demo 并复用当前项目凭据创建设计草稿（cdscli design draft frameworks → template → validate --strict → create --topic <主题代号> --empty → put-frame，或 MCP boards-mcp；权限随项目共享，同一对话或功能主题必须复用同一份草稿并通过新增「纸张」承载多轮迭代，严禁拆出多份重复草稿），交付 /design?project=<项目>&board=BRD-XXXX 直达链接。',
       ] : []),
       '最终报告写明目标、自检结果、实际行为证据和未验证项。自检只证明接入与当前只读访问，不证明已经部署、业务验收通过或获得所有写权限。',
     ]),

@@ -26,6 +26,7 @@ const PUBLIC_PATHS: (string | RegExp)[] = [
   // CDS 自检端点：探测器从本机回环打它。与 server.ts isPublicAccessRequestRoute 保持同步。
   '/api/self-check',
   '/login',
+  '/activate',
   '/auth/sso',
   // Compatibility URL: installSpaFallback redirects it to the React login
   // route while preserving ?redirect=...

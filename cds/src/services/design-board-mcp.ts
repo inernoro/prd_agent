@@ -1,9 +1,11 @@
 import {
+  buildBoardSheetSummaries,
   buildW3cDesignTokensJson,
   effectiveBoardVisibility,
+  ensureBoardSheets,
   resolveBoardFrameSrcDoc,
 } from '../shared/design-board.js';
-import { checkBoardRevision, type DesignBoardService } from './design-board.js';
+import type { DesignBoardService } from './design-board.js';
 import {
   buildFrameworkCodeTemplate,
   listProjectFrameworksForMcp,
@@ -30,11 +32,40 @@ export interface JsonRpcResponse {
 
 const SUPPORTED_PROTOCOLS = new Set(['2025-03-26', '2024-11-05']);
 
+const FRAME_ITEM_SCHEMA = {
+  type: 'object',
+  properties: {
+    code: {
+      type: 'string',
+      description: '屏幕或方案稳定代号，如 01-overview、02-detail 或 plan-a（推荐使用稳定功能代号，无需把纸张轮次编进代号）',
+    },
+    order: { type: 'integer', minimum: 1, description: '可选：显式规定阅读与排布顺序（1, 2, 3...）' },
+    title: { type: 'string' },
+    file: { type: 'string' },
+    width: { type: 'number' },
+    height: { type: 'number' },
+    html: { type: 'string' },
+    connectFrom: { type: 'string' },
+    edgeLabel: { type: 'string' },
+    note: {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        definition: { type: 'string' },
+        approach: { type: 'string' },
+        tradeoff: { type: 'string' },
+        color: { type: 'string', enum: ['neutral', 'violet', 'amber', 'emerald'] },
+      },
+    },
+  },
+  required: ['code', 'title', 'html'],
+} as const;
+
 export const DESIGN_BOARD_MCP_TOOLS = [
   {
-    name: 'cds_board_list',
+    name: 'cds_draft_list',
     description:
-      '列出当前调用方可见的 2D 自由探索画板（BRD-*，含自己的个人画板、智能体草稿与团队共享画板；不会列出其他成员未共享的个人画板）。自由画板免申请 design-publish 权限。',
+      '列出当前项目（含同仓联合项目共享池）的全部设计草稿（BRD-*）及其纸张目录。草稿免申请 design-publish 权限，权限随 CDS 项目共享；开始设计前请先调用本工具查找同主题已有草稿，避免重复新建。',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -42,86 +73,67 @@ export const DESIGN_BOARD_MCP_TOOLS = [
     },
   },
   {
-    name: 'cds_board_get',
-    description: '按画板编号直达读取指定自由画板（BRD-XXXX）的完整空间坐标、方案说明便签、流程连线、投票评论、已标记版本与全部 HTML 画框；可传 version 读取特定历史版本快照。',
+    name: 'cds_draft_get',
+    description:
+      '按草稿编号直达读取指定设计草稿（BRD-XXXX）的当前查看纸张全部 HTML 画框、方案说明便签、流程连线、投票评论以及全部纸张目录摘要（sheetSummaries）；可传 sheetId 读取指定纸张，默认不重复内联其他纸张 HTML 以保护上下文窗口（需全量纸张 HTML 可传 includeAllSheets: true）。',
     inputSchema: {
       type: 'object',
       properties: {
-        boardId: { type: 'string', description: '画板编号，如 BRD-9F2A' },
-        version: { type: 'integer', minimum: 1, description: '可选：读取已标记的指定版本号（如 1 表示 V1）' },
+        boardId: { type: 'string', description: '草稿编号，如 BRD-9F2A（同 draftId）' },
+        draftId: { type: 'string', description: '草稿编号别名，如 BRD-9F2A' },
+        sheetId: { type: 'string', description: '可选：指定要查看的纸张 ID、序号或标题' },
+        includeAllSheets: {
+          type: 'boolean',
+          description: '可选：默认 false（仅返回目标纸张完整画框 HTML 与全部纸张目录摘要 sheetSummaries）；设为 true 时额外返回所有纸张完整 HTML',
+        },
       },
-      required: ['boardId'],
       additionalProperties: false,
     },
   },
   {
-    name: 'cds_board_create',
+    name: 'cds_draft_create',
     description:
-      '创建一张新的 2D 自由探索画板（免申请 design-publish 权限；默认 visibility="personal" 归属个人工作区、不干扰团队共享主页，默认双排矩阵排布；严禁智能体擅自制造未登记的 group 文件夹）。',
+      '创建一份设计草稿（免申请 design-publish 权限，权限随 CDS 项目共享，默认双排矩阵排布；禁止擅自制造未登记的 group 文件夹）。【单对话单草稿硬约束】同一个对话或同一个业务主题必须始终只使用一份草稿！请传入稳定的 topicKey（如 perf-monitor）：当同项目已存在相同 topicKey 的草稿时，系统会自动复用该草稿并将新画面作为新「纸张」加入，严禁同一功能新建两份草稿！',
     inputSchema: {
       type: 'object',
       properties: {
-        title: { type: 'string', description: '画板标题' },
-        group: { type: 'string', description: '可选：仅限填入项目中已存在的文件夹名称；未明确指定时请留空归入根目录' },
-        defaultLayout: { type: 'string', enum: ['row', 'grid', 'freeform'] },
-        tagVersion: {
-          oneOf: [{ type: 'boolean' }, { type: 'string' }],
-          description: '可选：创建完成时同步标记初始版本（true 或自定义版本标题，如 "V1 初稿"）',
+        title: { type: 'string', description: '草稿标题' },
+        topicKey: {
+          type: 'string',
+          description: '推荐必填：本次对话或功能主题的稳定代号（如 perf-monitor）。相同 topicKey 自动归并到同一份草稿的新纸张，杜绝重复草稿',
         },
-        versionNote: { type: 'string', description: '可选：初始版本备注说明' },
+        sheetTitle: { type: 'string', description: '可选：首张页面名称，如 "单表基准"（留空默认 "纸张 1"，切勿加 "纸张 1 · " 前缀）' },
+        group: { type: 'string', description: '可选：仅限填入项目中已存在的文件夹名称；未明确指定时请留空归入根目录' },
+        tags: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '可选：草稿业务标签列表',
+        },
+        defaultLayout: {
+          type: 'string',
+          enum: ['row', 'grid', 'freeform'],
+          description: '可选：排布预设（grid 双排矩阵 / row 一行并排 / freeform 适屏顺序铺满）',
+        },
         visibility: {
           type: 'string',
           enum: ['personal', 'team'],
-          description: '可选：画板可见性，默认 personal（个人画板，不打扰其他成员列表），设为 team 则共享至团队《设计》主页',
+          description: '可选：兼容保留字段（草稿默认随项目权限共享）',
         },
-        ownerId: {
-          type: 'string',
-          description: '可选：指定归属的成员 ID（智能体代成员生成个人画板时传入，仅该成员列表可见）',
-        },
-        ownerLabel: {
-          type: 'string',
-          description: '可选：归属成员展示名称',
-        },
-        teamId: {
-          type: 'string',
-          description: '可选：预留团队空间编号（后续按团队归组共享）',
-        },
-        teamLabel: {
-          type: 'string',
-          description: '可选：预留团队空间展示名称',
-        },
+        ownerId: { type: 'string', description: '可选：记录发起成员 ID' },
+        ownerLabel: { type: 'string', description: '可选：记录发起成员展示名称' },
         empty: {
           type: 'boolean',
-          description: '可选：未传 frames 时是否创建空画板（MCP 默认 true，不注入示例假画框）',
+          description: '可选：未传 frames 时是否创建空白首张纸（MCP 默认 true，不注入示例假画框）',
+        },
+        forceNew: {
+          type: 'boolean',
+          description: '可选：仅在用户明确要求另起一份全新独立草稿时设为 true',
         },
         dcHtml: { type: 'string', description: '可选：单文件便携 .dc.html 全文' },
         frames: {
           type: 'array',
-          description: '可选：初始独立 HTML 画框数组（支持直接附带 note 与 connectFrom 连线）',
-          items: {
-            type: 'object',
-            properties: {
-              code: { type: 'string' },
-              title: { type: 'string' },
-              file: { type: 'string' },
-              width: { type: 'number' },
-              height: { type: 'number' },
-              html: { type: 'string' },
-              connectFrom: { type: 'string' },
-              edgeLabel: { type: 'string' },
-              note: {
-                type: 'object',
-                properties: {
-                  title: { type: 'string' },
-                  definition: { type: 'string' },
-                  approach: { type: 'string' },
-                  tradeoff: { type: 'string' },
-                  color: { type: 'string', enum: ['neutral', 'violet', 'amber', 'emerald'] },
-                },
-              },
-            },
-            required: ['code', 'title', 'html'],
-          },
+          description: '可选：首张纸的独立 HTML 画框数组（桌面推荐 1280x800/1440x900，移动 9:16 推荐 390x844/375x812）',
+          items: FRAME_ITEM_SCHEMA,
         },
       },
       required: ['title'],
@@ -129,32 +141,152 @@ export const DESIGN_BOARD_MCP_TOOLS = [
     },
   },
   {
-    name: 'cds_board_put_frame',
-    description:
-      '新增 HTML 画框可附带便签和连线。修改已有画框前先用 cds_board_get 读原稿，带上原修订号。发生冲突时重新读取并合并改动。',
+    name: 'cds_draft_update',
+    description: '修改设计草稿元数据（重命名草稿标题、设置 topicKey、移动文件夹 group、更新标签 tags、切换当前激活纸张 activeSheetId 或排布模式）。',
     inputSchema: {
       type: 'object',
       properties: {
-        boardId: { type: 'string', description: '目标画板编号，如 BRD-9F2A' },
-        expectedRevision: { type: 'integer', minimum: 1, description: '修改已有画框时填写开始编辑时的 revision' },
-        baseVersion: { type: 'integer', minimum: 1, description: '可选：基于已标记的某个画板版本号（如 1 表示 V1）校验并提交改动' },
-        tagVersion: {
-          oneOf: [{ type: 'boolean' }, { type: 'string' }],
-          description: '可选：本次画框提交后同步将画板标记为一个新版本（true 或自定义版本标题）',
+        boardId: { type: 'string', description: '草稿编号，如 BRD-9F2A（同 draftId）' },
+        draftId: { type: 'string', description: '草稿编号别名，如 BRD-9F2A' },
+        title: { type: 'string', description: '可选：新草稿标题' },
+        topicKey: { type: 'string', description: '可选：更新功能主题归并标识' },
+        group: { type: ['string', 'null'], description: '可选：移入已有文件夹名，传 null 移出文件夹' },
+        tags: { type: 'array', items: { type: 'string' }, description: '可选：替换标签列表' },
+        activeSheetId: { type: 'string', description: '可选：切换当前激活展示的纸张 ID' },
+        defaultLayout: { type: 'string', enum: ['row', 'grid', 'freeform'] },
+        expectedRevision: { type: 'integer', minimum: 1 },
+        requestId: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'cds_draft_delete',
+    description: '删除指定的设计草稿（BRD-XXXX）。仅用于清理测试草稿或用户明确要求删除的草稿。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        boardId: { type: 'string', description: '要删除的草稿编号，如 BRD-9F2A（同 draftId）' },
+        draftId: { type: 'string', description: '要删除的草稿编号别名' },
+        requestId: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'cds_draft_merge',
+    description: '将另一份重复草稿（sourceBoardId）的全部纸张无损并入目标草稿（boardId）作为新纸张，可选并入后自动清理来源重复草稿（deleteSource）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        boardId: { type: 'string', description: '保留的主草稿编号，如 BRD-C54DF7（同 draftId）' },
+        draftId: { type: 'string', description: '保留的主草稿编号别名' },
+        sourceBoardId: { type: 'string', description: '待并入的来源草稿编号，如 BRD-1EAC59' },
+        deleteSource: { type: 'boolean', description: '可选：并入成功后是否删除来源重复草稿，默认 false' },
+        activate: { type: 'boolean', description: '可选：是否切换到新并入的纸张，默认 true' },
+        requestId: { type: 'string' },
+      },
+      required: ['sourceBoardId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'cds_draft_sheet_list',
+    description: '列出指定草稿内的全部「纸张」（Sheets）目录、每张纸的画面数量与当前激活纸张 ID。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        boardId: { type: 'string', description: '草稿编号，如 BRD-9F2A（同 draftId）' },
+        draftId: { type: 'string', description: '草稿编号别名' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'cds_draft_sheet_create',
+    description:
+      '【多轮演进与多方向探索首选】在同一份草稿内新增一张「纸张」（一张纸就是一块独立 2D 草稿画布，上限 24 张纸 × 每张 40 帧）。当进入新一轮改版、探索另一套方向或上一张纸已满时，必须调用本工具在原草稿内新增纸张，严禁新建第二份 BRD-* 草稿，也严禁把新旧两轮画面混堆在同一张纸上！',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        boardId: { type: 'string', description: '目标草稿编号，如 BRD-9F2A（同 draftId）' },
+        draftId: { type: 'string', description: '目标草稿编号别名' },
+        title: { type: 'string', description: '可选：新页面名称，如 "双栏分屏优化" 或 "满宽监控方案"（留空默认 "纸张 N"，切勿冠以 "纸张 2 · " 或 "第 2 张 · " 前缀）' },
+        fromSheetId: { type: 'string', description: '可选：基于已有某张纸复制一份副本再微调' },
+        defaultLayout: { type: 'string', enum: ['row', 'grid', 'freeform'] },
+        activate: { type: 'boolean', description: '可选：创建后是否立即激活展示此纸张，默认 true' },
+        frames: {
+          type: 'array',
+          description: '可选：直接写入新纸张的完整 HTML 画框数组',
+          items: FRAME_ITEM_SCHEMA,
         },
-        versionNote: { type: 'string', description: '可选：新标记版本的说明' },
+        expectedRevision: { type: 'integer', minimum: 1 },
+        requestId: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'cds_draft_sheet_update',
+    description: '重命名草稿内的某张「纸张」、调整纸张排列顺序（order）、切换激活纸张（activate: true）或重排该纸张画框布局。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        boardId: { type: 'string', description: '草稿编号，如 BRD-9F2A（同 draftId）' },
+        draftId: { type: 'string', description: '草稿编号别名' },
+        sheetId: { type: 'string', description: '目标纸张 ID、序号或标题' },
+        title: { type: 'string', description: '可选：新纸张名称' },
+        order: { type: 'integer', minimum: 1, description: '可选：调整纸张顺序（1, 2, 3...）' },
+        activate: { type: 'boolean', description: '可选：设为 true 将该纸张切换为当前激活纸张' },
+        defaultLayout: { type: 'string', enum: ['row', 'grid', 'freeform'] },
+        arrangeLayout: { type: 'boolean', description: '可选：是否按排布模式重新对齐该纸张画面' },
+        expectedRevision: { type: 'integer', minimum: 1 },
+        requestId: { type: 'string' },
+      },
+      required: ['sheetId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'cds_draft_sheet_delete',
+    description: '删除草稿内的指定「纸张」（草稿至少保留 1 张纸）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        boardId: { type: 'string', description: '草稿编号，如 BRD-9F2A（同 draftId）' },
+        draftId: { type: 'string', description: '草稿编号别名' },
+        sheetId: { type: 'string', description: '要删除的纸张 ID、序号或标题' },
+        expectedRevision: { type: 'integer', minimum: 1 },
+        requestId: { type: 'string' },
+      },
+      required: ['sheetId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'cds_draft_put_frame',
+    description:
+      '在指定纸张（默认当前激活纸张）新增或按相同 code 原地更新单张 HTML 画框（可附带便签、连线与 order 顺序）。同屏小改请复用同一 code 原地覆盖；新一轮多屏改版请调用 cds_draft_sheet_create 新增一张纸张！修改已有画框前请先读取草稿并带上 expectedRevision。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        boardId: { type: 'string', description: '目标草稿编号，如 BRD-9F2A（同 draftId）' },
+        draftId: { type: 'string', description: '目标草稿编号别名' },
+        sheetId: { type: 'string', description: '可选：目标纸张 ID（默认写入当前激活纸张）' },
+        expectedRevision: { type: 'integer', minimum: 1, description: '修改已有画框时填写开始编辑时的 revision' },
         requestId: { type: 'string', description: '请求编号，网络重试时沿用' },
-        code: { type: 'string', description: '画框短代号，如 1a、1b、方案A' },
-        title: { type: 'string', description: '画框标题' },
-        file: { type: 'string', description: '文件名，如 1b-queue.html' },
-        width: { type: 'number', description: '视口宽度（如 375 或 760）' },
-        height: { type: 'number', description: '视口高度（如 660 或 520）' },
+        code: { type: 'string', description: '屏幕稳定代号，如 01-overview、02-detail、plan-a' },
+        order: { type: 'integer', minimum: 1, description: '可选：显式规定阅读与适屏排布顺序（1, 2, 3...）' },
+        title: { type: 'string', description: '画框标题（写清晰业务页面名）' },
+        file: { type: 'string', description: '文件名，如 02-detail.html' },
+        width: { type: 'number', description: '视口宽度（桌面推荐 1280 或 1440，移动 9:16 推荐 390 或 375）' },
+        height: { type: 'number', description: '视口高度（桌面推荐 800 或 900，移动 9:16 推荐 844 或 812）' },
         html: { type: 'string', description: '完整自包含 HTML5 源码（不含任何密钥）' },
         connectFrom: { type: 'string', description: '可选：从哪张画框代号拉出一条流程箭头连向本画框' },
         edgeLabel: { type: 'string', description: '可选：流程连线标签文字' },
         note: {
           type: 'object',
-          description: '可选：摆放在画框正上方的方案说明便签（对标 Claude Design 方案说明卡）',
+          description: '可选：摆放在画框正上方的方案说明便签',
           properties: {
             title: { type: 'string' },
             definition: { type: 'string', description: '这块屏幕的本质定义是什么' },
@@ -164,18 +296,99 @@ export const DESIGN_BOARD_MCP_TOOLS = [
           },
         },
       },
-      required: ['boardId', 'code', 'title', 'html'],
+      required: ['code', 'title', 'html'],
       additionalProperties: false,
     },
   },
   {
-    name: 'cds_board_put_note',
-    description: '在自由画板上新增或更新 JSON Canvas 1.0 标准方案说明便签与画框间流程箭头连线。',
+    name: 'cds_draft_replace_frames',
+    description:
+      '用一组新 HTML 画框整页替换目标纸张（默认当前激活纸张），或设 asNewSheet: true 直接在同一份草稿内新增一张纸张承载新一轮整套画面。',
     inputSchema: {
       type: 'object',
       properties: {
-        boardId: { type: 'string' },
-        expectedRevision: { type: 'integer', minimum: 1, description: '修改已有便签或连线时填写编辑前的画板修订号' },
+        boardId: { type: 'string', description: '目标草稿编号，如 BRD-9F2A（同 draftId）' },
+        draftId: { type: 'string', description: '目标草稿编号别名' },
+        sheetId: { type: 'string', description: '可选：要替换的目标纸张 ID（默认当前激活纸张）' },
+        asNewSheet: {
+          type: 'boolean',
+          description: '可选：设为 true 时保留原纸张不变，直接新增一张新纸张承载这组画面',
+        },
+        sheetTitle: { type: 'string', description: '可选：页面名称，如 "双栏分屏优化"（留空默认 "纸张 N"，切勿加 "纸张 N · " 前缀）' },
+        title: { type: 'string', description: '可选：同步更新草稿总标题' },
+        defaultLayout: {
+          type: 'string',
+          enum: ['row', 'grid', 'freeform'],
+          description: '可选：排布预设（grid 双排矩阵 / row 一行并排 / freeform 适屏顺序铺满）',
+        },
+        expectedRevision: { type: 'integer', minimum: 1 },
+        requestId: { type: 'string' },
+        frames: {
+          type: 'array',
+          minItems: 1,
+          description: '完整画框列表（按 order 或数组顺序横平竖直排布）',
+          items: FRAME_ITEM_SCHEMA,
+        },
+      },
+      required: ['frames'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'cds_draft_delete_frame',
+    description: '从草稿纸张中移除指定的画框（按 code 或 frameId），并同步清理关联它的便签与连线。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        boardId: { type: 'string', description: '草稿编号，如 BRD-9F2A（同 draftId）' },
+        draftId: { type: 'string', description: '草稿编号别名' },
+        sheetId: { type: 'string', description: '可选：指定纸张 ID' },
+        frameCode: { type: 'string', description: '要移除的画框代号或 ID' },
+        arrangeLayout: { type: 'boolean', description: '可选：移除后是否自动重排剩余画框，默认 true' },
+        expectedRevision: { type: 'integer', minimum: 1 },
+        requestId: { type: 'string' },
+      },
+      required: ['frameCode'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'cds_draft_decide_frame',
+    description: '对草稿中的指定画框执行投票赞同（vote）、发表评审简评（comment）、拍板定选（select-winner）或转为正式设计需求（promote-requirement）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        boardId: { type: 'string', description: '草稿编号，如 BRD-9F2A（同 draftId）' },
+        draftId: { type: 'string', description: '草稿编号别名' },
+        sheetId: { type: 'string', description: '可选：纸张 ID' },
+        frameCode: { type: 'string', description: '目标画框代号或 ID' },
+        action: {
+          type: 'string',
+          enum: ['vote', 'comment', 'select-winner', 'promote-requirement'],
+          description: '决策动作',
+        },
+        vote: { type: 'boolean', description: '可选：vote 动作时 true 赞同 / false 取消赞同' },
+        winner: { type: 'boolean', description: '可选：select-winner 时 false 取消拍板' },
+        comment: { type: 'string', description: '可选：评审简评内容' },
+        designKey: { type: 'string', description: '可选：promote-requirement 时的 module/draft 标识' },
+        title: { type: 'string', description: '可选：promote-requirement 时的正式设计需求标题' },
+        requestId: { type: 'string' },
+      },
+      required: ['frameCode', 'action'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'cds_draft_put_note',
+    description: '在草稿指定纸张上新增或更新 JSON Canvas 1.0 标准方案说明便签与画框间流程箭头连线。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        boardId: { type: 'string', description: '草稿编号，如 BRD-9F2A（同 draftId）' },
+        draftId: { type: 'string', description: '草稿编号别名' },
+        sheetId: { type: 'string', description: '可选：目标纸张 ID' },
+        expectedRevision: { type: 'integer', minimum: 1 },
+        requestId: { type: 'string' },
         note: {
           type: 'object',
           properties: {
@@ -197,6 +410,7 @@ export const DESIGN_BOARD_MCP_TOOLS = [
         edge: {
           type: 'object',
           properties: {
+            id: { type: 'string' },
             fromFrameCode: { type: 'string' },
             toFrameCode: { type: 'string' },
             label: { type: 'string' },
@@ -204,66 +418,38 @@ export const DESIGN_BOARD_MCP_TOOLS = [
           required: ['fromFrameCode', 'toFrameCode'],
         },
       },
-      required: ['boardId'],
       additionalProperties: false,
     },
   },
   {
-    name: 'cds_board_list_versions',
-    description: '列出指定自由画板已标记的全部里程碑版本（V1、V2...），便于查看历史快照、按版本续改或回滚。',
+    name: 'cds_draft_delete_note',
+    description: '删除草稿纸张上的指定方案说明便签（noteId / 关联画框代号）或流程连线（edgeId）。',
     inputSchema: {
       type: 'object',
       properties: {
-        boardId: { type: 'string', description: '画板编号，如 BRD-9F2A' },
+        boardId: { type: 'string', description: '草稿编号，如 BRD-9F2A（同 draftId）' },
+        draftId: { type: 'string', description: '草稿编号别名' },
+        sheetId: { type: 'string', description: '可选：目标纸张 ID' },
+        noteId: { type: 'string', description: '可选：要删除的便签 ID 或其绑定的画框代号' },
+        edgeId: { type: 'string', description: '可选：要删除的流程连线 ID' },
+        expectedRevision: { type: 'integer', minimum: 1 },
+        requestId: { type: 'string' },
       },
-      required: ['boardId'],
       additionalProperties: false,
     },
   },
   {
-    name: 'cds_board_tag_version',
-    description: '将指定自由画板当前状态标记为一个可回滚的里程碑版本（如 V1、V2）。',
+    name: 'cds_draft_pull_winner',
+    description: '拉取草稿中已拍板胜出（或指定代号）的画框 HTML 源码、说明便签、评审意见与 W3C DTCG 设计令牌，供正式出稿或开发落地。',
     inputSchema: {
       type: 'object',
       properties: {
-        boardId: { type: 'string', description: '画板编号，如 BRD-9F2A' },
-        label: { type: 'string', description: '可选：版本名称（不填默认 V1、V2...）' },
-        note: { type: 'string', description: '可选：本版改动摘要或回滚锚点说明' },
-        expectedRevision: { type: 'integer', minimum: 1, description: '可选：乐观锁修订号' },
-      },
-      required: ['boardId'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'cds_board_rollback_version',
-    description: '将自由画板一键回滚恢复到指定历史版本快照（保留版本记录，回滚后仍可再次前进或回退）。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        boardId: { type: 'string', description: '画板编号，如 BRD-9F2A' },
-        version: { type: 'integer', minimum: 1, description: '目标版本号，如 1 表示回滚到 V1' },
-        tagVersion: {
-          oneOf: [{ type: 'boolean' }, { type: 'string' }],
-          description: '可选：回滚后是否同时打一个新版本标记',
-        },
-        note: { type: 'string', description: '可选：回滚原因说明' },
-      },
-      required: ['boardId', 'version'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'cds_board_pull_winner',
-    description: '拉取画板上已拍板胜出（或指定代号）的画框 HTML 源码、说明便签、评审意见与 W3C DTCG 设计令牌，供正式出稿或开发落地。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        boardId: { type: 'string', description: '画板编号，如 BRD-9F2A' },
-        handoff: { type: 'integer', minimum: 1, description: '正式需求中的选定快照序号，读取当时选中画框、全部批注与结构化微调' },
+        boardId: { type: 'string', description: '草稿编号，如 BRD-9F2A（同 draftId）' },
+        draftId: { type: 'string', description: '草稿编号别名' },
+        sheetId: { type: 'string', description: '可选：指定纸张 ID' },
+        handoff: { type: 'integer', minimum: 1, description: '正式需求中的选定快照序号' },
         frameCode: { type: 'string', description: '可选：指定画框代号；不填则默认拉取已拍板胜出画框或首张画框' },
       },
-      required: ['boardId'],
       additionalProperties: false,
     },
   },
@@ -361,7 +547,6 @@ async function handleSingleRpc(
     return { jsonrpc: '2.0', id, error: { code: -32600, message: '缺少 JSON-RPC method 字段' } };
   }
 
-  // Notifications (e.g., notifications/initialized) do not expect a JSON-RPC reply
   if (!hasId && method.startsWith('notifications/')) {
     return null;
   }
@@ -379,11 +564,11 @@ async function handleSingleRpc(
           tools: { listChanged: false },
         },
         serverInfo: {
-          name: 'cds-design-boards',
-          version: '1.0.0',
+          name: 'cds-design-drafts',
+          version: '2.0.0',
         },
         instructions:
-          'CDS 设计框架与自由画板 MCP 服务：Demo 与前端界面探索优先创建自由画板（免申请 design-publish 权限，默认 visibility="personal" 不打扰他人；正式设计稿 DSN-* 才需 design-publish 权限）。先调用 cds_framework_list / cds_framework_get_template 拉取权威代码框架模板，完成后调用 cds_framework_validate 执行合规自检，再通过 cds_board_create / cds_board_put_frame 推入自由画板。',
+          'CDS 设计框架与设计草稿 MCP 服务：Demo 与前端界面探索优先创建设计草稿（BRD-*，免申请 design-publish 权限，权限默认随 CDS 项目共享；正式设计稿 DSN-* 才需 design-publish 权限）。先调用 cds_framework_list / cds_framework_get_template 拉取权威代码框架模板，完成后调用 cds_framework_validate 执行合规自检，再通过 cds_draft_create（传入稳定 topicKey）与 cds_draft_put_frame 推入草稿。【核心准则】一个对话或同一个功能主题只能使用一份草稿！多轮方案演进或不同探索方向必须调用 cds_draft_sheet_create 在同一份草稿内新增「纸张」，严禁新建多份重复草稿，也严禁把新旧两轮画面混堆在同一张纸上。',
       },
     };
   }
@@ -425,7 +610,7 @@ async function handleSingleRpc(
           ? `[${err.code}] ${err.message}`
           : err instanceof Error
             ? err.message
-            : '画板 MCP 工具执行失败';
+            : '草稿 MCP 工具执行失败';
       return {
         jsonrpc: '2.0',
         id,
@@ -444,14 +629,24 @@ async function handleSingleRpc(
   };
 }
 
+function canonicalDraftToolName(rawName: string): string {
+  if (rawName.startsWith('cds_board_')) {
+    return `cds_draft_${rawName.slice('cds_board_'.length)}`;
+  }
+  return rawName;
+}
+
 async function executeBoardMcpTool(
   projectId: string,
   actor: DesignActor,
   boardService: DesignBoardService,
-  toolName: string,
+  rawToolName: string,
   args: Record<string, unknown>,
   workspaceService?: Pick<DesignWorkspaceService, 'workspace'> & Partial<Pick<DesignWorkspaceService, 'frameworksSnapshot'>>,
 ): Promise<string> {
+  const toolName = canonicalDraftToolName(rawToolName);
+  const targetBoardId = args.draftId ?? args.boardId;
+
   if (
     toolName === 'cds_framework_list' ||
     toolName === 'cds_framework_get_template' ||
@@ -481,19 +676,45 @@ async function executeBoardMcpTool(
       2,
     );
   }
-  if (toolName === 'cds_board_list') {
+
+  if (toolName === 'cds_draft_list') {
     const boards = await boardService.list(projectId, actor, { summary: true });
     return JSON.stringify(
       {
         projectId,
         count: boards.length,
+        drafts: boards.map(b => ({
+          id: b.id,
+          title: b.title,
+          topicKey: b.topicKey ?? null,
+          group: b.group ?? null,
+          tags: b.tags ?? [],
+          visibility: effectiveBoardVisibility(b),
+          ownerId: b.ownerId ?? b.author.id,
+          revision: b.revision ?? 1,
+          activeSheetId: b.activeSheetId ?? 'sheet-1',
+          sheetCount: b.sheetCount ?? 1,
+          totalFrameCount: b.totalFrameCount ?? b.frames.length,
+          frameCount: b.frames.length,
+          sheets: b.sheetSummaries ?? [],
+          noteCount: b.notes?.length ?? 0,
+          edgeCount: b.edges?.length ?? 0,
+          winnerFrameId: b.winnerFrameId ?? null,
+          promotedDesignKey: b.promotedDesignKey ?? null,
+          referencedByDesignId: b.referencedByDesignId ?? null,
+          updatedAt: b.updatedAt,
+        })),
         boards: boards.map(b => ({
           id: b.id,
           title: b.title,
+          topicKey: b.topicKey ?? null,
           visibility: effectiveBoardVisibility(b),
           ownerId: b.ownerId ?? b.author.id,
           teamId: b.teamId ?? null,
           revision: b.revision ?? 1,
+          activeSheetId: b.activeSheetId ?? 'sheet-1',
+          sheetCount: b.sheetCount ?? 1,
+          totalFrameCount: b.totalFrameCount ?? b.frames.length,
           frameCount: b.frames.length,
           noteCount: b.notes?.length ?? 0,
           edgeCount: b.edges?.length ?? 0,
@@ -508,18 +729,30 @@ async function executeBoardMcpTool(
     );
   }
 
-  if (toolName === 'cds_board_get') {
-    const board = await boardService.get(projectId, actor, args.boardId, undefined, args.version);
-    return JSON.stringify(board, null, 2);
+  if (toolName === 'cds_draft_get') {
+    const board = await boardService.get(projectId, actor, targetBoardId, undefined, args.version, args.sheetId);
+    if (args.includeAllSheets === true) {
+      return JSON.stringify(board, null, 2);
+    }
+    const sheetSummaries = board.sheetSummaries ?? buildBoardSheetSummaries(ensureBoardSheets(board));
+    const { sheets: _omittedFullSheets, ...compactBoard } = board;
+    return JSON.stringify(
+      {
+        ...compactBoard,
+        sheetSummaries,
+      },
+      null,
+      2,
+    );
   }
 
-  if (toolName === 'cds_board_list_versions') {
-    const listed = await boardService.listVersions(projectId, actor, args.boardId);
+  // Hidden legacy version compat handlers so historical tests calling cds_board_*_version keep passing
+  if (toolName === 'cds_draft_list_versions') {
+    const listed = await boardService.listVersions(projectId, actor, targetBoardId);
     return JSON.stringify(listed, null, 2);
   }
-
-  if (toolName === 'cds_board_tag_version') {
-    const tagged = await boardService.createVersion(projectId, actor, args.boardId, {
+  if (toolName === 'cds_draft_tag_version') {
+    const tagged = await boardService.createVersion(projectId, actor, targetBoardId, {
       label: args.label,
       note: args.note,
       expectedRevision: args.expectedRevision,
@@ -534,9 +767,8 @@ async function executeBoardMcpTool(
       2,
     );
   }
-
-  if (toolName === 'cds_board_rollback_version') {
-    const rolled = await boardService.rollbackVersion(projectId, actor, args.boardId, args.version, {
+  if (toolName === 'cds_draft_rollback_version') {
+    const rolled = await boardService.rollbackVersion(projectId, actor, targetBoardId, args.version, {
       tagVersion: args.tagVersion,
       note: args.note,
     });
@@ -552,23 +784,30 @@ async function executeBoardMcpTool(
     );
   }
 
-  if (toolName === 'cds_board_create') {
+  if (toolName === 'cds_draft_create') {
     const hasExplicitFrames = Array.isArray(args.frames);
     const createPayload =
       !hasExplicitFrames && !args.dcHtml ? { ...args, empty: args.empty ?? true } : args;
     const created = await boardService.create(projectId, actor, createPayload);
+    const sheets = buildBoardSheetSummaries(ensureBoardSheets(created.board));
     return JSON.stringify(
       {
         boardId: created.board.id,
+        draftId: created.board.id,
         title: created.board.title,
+        topicKey: created.board.topicKey ?? null,
+        dedupedByTopic: Boolean(created.result.dedupedByTopic),
         visibility: effectiveBoardVisibility(created.board),
         ownerId: created.board.ownerId ?? created.board.author.id,
         teamId: created.board.teamId ?? null,
         revision: created.board.revision ?? 1,
+        activeSheetId: created.board.activeSheetId ?? 'sheet-1',
+        sheetCount: created.board.sheetCount ?? sheets.length,
+        totalFrameCount: created.board.totalFrameCount ?? created.board.frames.length,
         frameCount: created.board.frames.length,
+        sheets,
         noteCount: created.board.notes?.length ?? 0,
         edgeCount: created.board.edges?.length ?? 0,
-        latestVersion: created.board.versions?.at(-1)?.version ?? null,
         url: `/design?project=${encodeURIComponent(projectId)}&board=${encodeURIComponent(created.board.id)}`,
       },
       null,
@@ -576,162 +815,298 @@ async function executeBoardMcpTool(
     );
   }
 
-  if (toolName === 'cds_board_put_frame') {
-    const { boardId, ...framePayload } = args;
-    const upserted = await boardService.upsertFrame(projectId, actor, boardId, framePayload);
+  if (toolName === 'cds_draft_update') {
+    const { boardId: _b, draftId: _d, ...updatePayload } = args;
+    const updated = await boardService.update(projectId, actor, targetBoardId, updatePayload);
+    const sheets = buildBoardSheetSummaries(ensureBoardSheets(updated.board));
     return JSON.stringify(
       {
-        boardId: upserted.board.id,
-        frameId: upserted.result.frameId,
-        reused: upserted.reused,
-        revision: upserted.board.revision ?? 1,
-        frameCount: upserted.board.frames.length,
-        noteCount: upserted.board.notes?.length ?? 0,
-        edgeCount: upserted.board.edges?.length ?? 0,
-        latestVersion: upserted.board.versions?.at(-1)?.version ?? null,
+        boardId: updated.board.id,
+        draftId: updated.board.id,
+        title: updated.board.title,
+        topicKey: updated.board.topicKey ?? null,
+        group: updated.board.group ?? null,
+        tags: updated.board.tags ?? [],
+        revision: updated.board.revision ?? 1,
+        activeSheetId: updated.board.activeSheetId ?? 'sheet-1',
+        sheetCount: sheets.length,
+        frameCount: updated.board.frames.length,
+        sheets,
       },
       null,
       2,
     );
   }
 
-  if (toolName === 'cds_board_put_note') {
-    const MAX_NOTE_CAS_ATTEMPTS = 8;
-    for (let attempt = 0; attempt < MAX_NOTE_CAS_ATTEMPTS; attempt += 1) {
-      const current = await boardService.get(projectId, actor, args.boardId);
-      let editsExisting = false;
-      const nextNotes = [...(current.notes ?? [])];
-      const nextEdges = [...(current.edges ?? [])];
-
-      if (args.note && typeof args.note === 'object') {
-        const n = args.note as Record<string, unknown>;
-        const linkedSel = typeof n.linkedFrameId === 'string' ? n.linkedFrameId.trim().toLowerCase() : '';
-        const linkedFrame = linkedSel
-          ? current.frames.find(f => f.id.toLowerCase() === linkedSel || f.code.toLowerCase() === linkedSel)
-          : undefined;
-        const explicitId = typeof n.id === 'string' && n.id.trim() ? n.id.trim() : '';
-        let noteId = explicitId;
-        if (!noteId) {
-          if (linkedFrame) {
-            noteId = `note-${linkedFrame.id}`;
-          } else {
-            let seq = nextNotes.length + 1;
-            while (nextNotes.some(item => item.id === `note-${seq}`)) {
-              seq += 1;
-            }
-            noteId = `note-${seq}`;
-          }
-        }
-        const existingIdx = nextNotes.findIndex(item => item.id === noteId);
-        const prior = nextNotes[existingIdx];
-        editsExisting = existingIdx >= 0;
-        const height = Number.isFinite(Number(n.height)) ? Math.round(Number(n.height)) : prior?.height ?? 156;
-        const mergedNote = {
-          ...(existingIdx >= 0 ? nextNotes[existingIdx] : {}),
-          ...n,
-          id: noteId,
-          title: typeof n.title === 'string' ? n.title : '方案说明便签',
-          x: Number.isFinite(Number(n.x))
-            ? Math.round(Number(n.x))
-            : prior?.x ?? (linkedFrame
-              ? linkedFrame.x
-              : 40 + nextNotes.length * 400),
-          y: Number.isFinite(Number(n.y))
-            ? Math.round(Number(n.y))
-            : prior?.y ?? (linkedFrame
-              ? linkedFrame.y - height - 16
-              : -160),
-          width: Number.isFinite(Number(n.width))
-            ? Math.round(Number(n.width))
-            : prior?.width ?? (linkedFrame
-              ? linkedFrame.width
-              : 375),
-          height,
-          ...(linkedFrame ? { linkedFrameId: linkedFrame.id } : {}),
-        };
-        if (existingIdx >= 0) nextNotes[existingIdx] = mergedNote as (typeof nextNotes)[number];
-        else nextNotes.push(mergedNote as (typeof nextNotes)[number]);
-      }
-
-      if (args.edge && typeof args.edge === 'object') {
-        const e = args.edge as Record<string, unknown>;
-        const fromCode = String(e.fromFrameCode ?? '').trim().toLowerCase();
-        const toCode = String(e.toFrameCode ?? '').trim().toLowerCase();
-        const fromF = current.frames.find(f => f.code.toLowerCase() === fromCode || f.id.toLowerCase() === fromCode);
-        const toF = current.frames.find(f => f.code.toLowerCase() === toCode || f.id.toLowerCase() === toCode);
-        if (fromF && toF && fromF.id !== toF.id) {
-          const edgeId = `edge-${fromF.code}-${toF.code}`.replace(/[^a-zA-Z0-9_-]/g, '-');
-          const existingEdgeIdx = nextEdges.findIndex(
-            item => item.fromNode === fromF.id && item.toNode === toF.id,
-          );
-          const nextLabel = typeof e.label === 'string' && e.label.trim() ? e.label.trim() : undefined;
-          if (existingEdgeIdx >= 0) {
-            if (nextLabel !== undefined) {
-              editsExisting = true;
-              nextEdges[existingEdgeIdx] = { ...nextEdges[existingEdgeIdx], label: nextLabel };
-            }
-          } else {
-            nextEdges.push({
-              id: edgeId,
-              fromNode: fromF.id,
-              toNode: toF.id,
-              ...(nextLabel ? { label: nextLabel } : {}),
-            });
-          }
-        }
-      }
-
-      // Independent additions may retry. Never promote an edit to a newer base behind the caller's back.
-      checkBoardRevision(current, args, editsExisting);
-      try {
-        const updated = await boardService.update(projectId, actor, current.id, {
-          expectedRevision: current.revision ?? 1,
-          notes: nextNotes,
-          edges: nextEdges,
-        });
-        return JSON.stringify(
-          {
-            boardId: updated.board.id,
-            revision: updated.board.revision ?? 1,
-            noteCount: updated.board.notes?.length ?? 0,
-            edgeCount: updated.board.edges?.length ?? 0,
-          },
-          null,
-          2,
-        );
-      } catch (err) {
-        if (
-          err instanceof PlanningError &&
-          err.code === 'board_revision_conflict' &&
-          args.expectedRevision === undefined &&
-          attempt + 1 < MAX_NOTE_CAS_ATTEMPTS
-        ) {
-          continue;
-        }
-        throw err;
-      }
-    }
-    return rejectPlanning(409, 'board_revision_conflict', '并发写入画板便签冲突过多，请稍后重试');
+  if (toolName === 'cds_draft_delete') {
+    const removed = await boardService.remove(projectId, actor, targetBoardId, args.requestId);
+    return JSON.stringify(
+      {
+        boardId: removed.result.boardId,
+        draftId: removed.result.boardId,
+        deleted: true,
+        reused: removed.reused,
+      },
+      null,
+      2,
+    );
   }
 
-  if (toolName === 'cds_board_pull_winner') {
-    if (args.handoff !== undefined) {
-      if (typeof args.handoff !== 'number' || args.frameCode !== undefined) throw new Error('选定快照请单独指定 handoff 编号');
-      return JSON.stringify(await boardService.handoffSnapshot(projectId, actor, args.boardId, args.handoff));
+  if (toolName === 'cds_draft_merge') {
+    const { boardId: _b, draftId: _d, ...mergePayload } = args;
+    const merged = await boardService.mergeDraft(projectId, actor, targetBoardId, mergePayload);
+    const sheets = buildBoardSheetSummaries(ensureBoardSheets(merged.board));
+    return JSON.stringify(
+      {
+        boardId: merged.board.id,
+        draftId: merged.board.id,
+        mergedFromBoardId: merged.result.mergedFromBoardId,
+        deletedSourceBoardId: merged.deletedSourceBoardId ?? null,
+        revision: merged.board.revision ?? 1,
+        activeSheetId: merged.board.activeSheetId,
+        sheetCount: sheets.length,
+        totalFrameCount: merged.board.totalFrameCount ?? merged.board.frames.length,
+        sheets,
+      },
+      null,
+      2,
+    );
+  }
+
+  if (toolName === 'cds_draft_sheet_list') {
+    return JSON.stringify(await boardService.listSheets(projectId, actor, targetBoardId), null, 2);
+  }
+
+  if (toolName === 'cds_draft_sheet_create') {
+    const { boardId: _b, draftId: _d, ...sheetPayload } = args;
+    const created = await boardService.createSheet(projectId, actor, targetBoardId, sheetPayload);
+    const sheets = buildBoardSheetSummaries(ensureBoardSheets(created.board));
+    return JSON.stringify(
+      {
+        boardId: created.board.id,
+        draftId: created.board.id,
+        sheetId: created.sheet.id,
+        sheetTitle: created.sheet.title,
+        activeSheetId: created.board.activeSheetId,
+        revision: created.board.revision ?? 1,
+        sheetCount: sheets.length,
+        frameCount: created.sheet.frames.length,
+        totalFrameCount: created.board.totalFrameCount ?? created.board.frames.length,
+        sheets,
+        url: `/design?project=${encodeURIComponent(projectId)}&board=${encodeURIComponent(created.board.id)}&sheet=${encodeURIComponent(created.sheet.id)}`,
+      },
+      null,
+      2,
+    );
+  }
+
+  if (toolName === 'cds_draft_sheet_update') {
+    const { boardId: _b, draftId: _d, sheetId, ...sheetPayload } = args;
+    const updated = await boardService.updateSheet(projectId, actor, targetBoardId, sheetId, sheetPayload);
+    const sheets = buildBoardSheetSummaries(ensureBoardSheets(updated.board));
+    return JSON.stringify(
+      {
+        boardId: updated.board.id,
+        draftId: updated.board.id,
+        sheetId: updated.sheet.id,
+        sheetTitle: updated.sheet.title,
+        activeSheetId: updated.board.activeSheetId,
+        revision: updated.board.revision ?? 1,
+        sheetCount: sheets.length,
+        sheets,
+      },
+      null,
+      2,
+    );
+  }
+
+  if (toolName === 'cds_draft_sheet_delete') {
+    const { boardId: _b, draftId: _d, sheetId, ...delPayload } = args;
+    const deleted = await boardService.deleteSheet(projectId, actor, targetBoardId, sheetId, delPayload);
+    const sheets = buildBoardSheetSummaries(ensureBoardSheets(deleted.board));
+    return JSON.stringify(
+      {
+        boardId: deleted.board.id,
+        draftId: deleted.board.id,
+        removedSheetId: deleted.result.sheetId,
+        activeSheetId: deleted.board.activeSheetId,
+        revision: deleted.board.revision ?? 1,
+        sheetCount: sheets.length,
+        sheets,
+      },
+      null,
+      2,
+    );
+  }
+
+  if (toolName === 'cds_draft_put_frame') {
+    const { boardId: _b, draftId: _d, ...framePayload } = args;
+    const upserted = await boardService.upsertFrame(projectId, actor, targetBoardId, framePayload);
+    return JSON.stringify(
+      {
+        boardId: upserted.board.id,
+        draftId: upserted.board.id,
+        sheetId: upserted.result.sheetId ?? upserted.board.activeSheetId,
+        frameId: upserted.result.frameId,
+        reused: upserted.reused,
+        revision: upserted.board.revision ?? 1,
+        sheetCount: upserted.board.sheetCount ?? 1,
+        frameCount: upserted.board.frames.length,
+        totalFrameCount: upserted.board.totalFrameCount ?? upserted.board.frames.length,
+        noteCount: upserted.board.notes?.length ?? 0,
+        edgeCount: upserted.board.edges?.length ?? 0,
+      },
+      null,
+      2,
+    );
+  }
+
+  if (toolName === 'cds_draft_replace_frames') {
+    const { boardId: _b, draftId: _d, ...replacePayload } = args;
+    const replaced = await boardService.replaceFrames(projectId, actor, targetBoardId, replacePayload);
+    return JSON.stringify(
+      {
+        boardId: replaced.board.id,
+        draftId: replaced.board.id,
+        sheetId: replaced.result.sheetId ?? replaced.board.activeSheetId,
+        reused: replaced.reused,
+        revision: replaced.board.revision ?? 1,
+        sheetCount: replaced.board.sheetCount ?? 1,
+        frameCount: replaced.board.frames.length,
+        totalFrameCount: replaced.board.totalFrameCount ?? replaced.board.frames.length,
+        frameCodes: replaced.board.frames.map(f => f.code),
+        noteCount: replaced.board.notes?.length ?? 0,
+        edgeCount: replaced.board.edges?.length ?? 0,
+      },
+      null,
+      2,
+    );
+  }
+
+  if (toolName === 'cds_draft_delete_frame') {
+    const { boardId: _b, draftId: _d, frameCode, ...delPayload } = args;
+    const deleted = await boardService.deleteFrame(projectId, actor, targetBoardId, frameCode, {
+      ...delPayload,
+      arrangeLayout: delPayload.arrangeLayout ?? true,
+    });
+    return JSON.stringify(
+      {
+        boardId: deleted.board.id,
+        draftId: deleted.board.id,
+        sheetId: deleted.result.sheetId ?? deleted.board.activeSheetId,
+        removedFrameId: deleted.result.frameId ?? null,
+        reused: deleted.reused,
+        revision: deleted.board.revision ?? 1,
+        frameCount: deleted.board.frames.length,
+        totalFrameCount: deleted.board.totalFrameCount ?? deleted.board.frames.length,
+      },
+      null,
+      2,
+    );
+  }
+
+  if (toolName === 'cds_draft_decide_frame') {
+    const { boardId: _b, draftId: _d, frameCode, ...decidePayload } = args;
+    const decided = await boardService.decideFrame(projectId, actor, targetBoardId, frameCode, decidePayload);
+    return JSON.stringify(
+      {
+        boardId: decided.board.id,
+        draftId: decided.board.id,
+        sheetId: decided.result.sheetId ?? decided.board.activeSheetId,
+        frameId: decided.result.frameId ?? null,
+        winnerFrameId: decided.board.winnerFrameId ?? null,
+        promotedDesignKey: decided.board.promotedDesignKey ?? null,
+        handoffRevision: decided.result.handoffRevision ?? null,
+        revision: decided.board.revision ?? 1,
+      },
+      null,
+      2,
+    );
+  }
+
+  if (toolName === 'cds_draft_put_note') {
+    const { boardId: _b, draftId: _d, ...notePayload } = args;
+    const upserted = await boardService.upsertNote(projectId, actor, targetBoardId, notePayload);
+    return JSON.stringify(
+      {
+        boardId: upserted.board.id,
+        draftId: upserted.board.id,
+        sheetId: upserted.result.sheetId ?? upserted.board.activeSheetId,
+        noteId: upserted.result.noteId ?? null,
+        edgeId: upserted.result.edgeId ?? null,
+        revision: upserted.board.revision ?? 1,
+        noteCount: upserted.board.notes?.length ?? 0,
+        edgeCount: upserted.board.edges?.length ?? 0,
+      },
+      null,
+      2,
+    );
+  }
+
+  if (toolName === 'cds_draft_delete_note') {
+    const { boardId: _b, draftId: _d, noteId, edgeId, ...delPayload } = args;
+    if (!noteId && !edgeId) {
+      rejectPlanning(400, 'invalid_board_note', '请提供要删除的 noteId 或 edgeId');
     }
-    const board = await boardService.get(projectId, actor, args.boardId);
+    const rawReqId =
+      typeof delPayload.requestId === 'string' && delPayload.requestId.trim()
+        ? delPayload.requestId.trim()
+        : undefined;
+    const noteRes = noteId
+      ? await boardService.deleteNote(projectId, actor, targetBoardId, noteId, {
+          ...delPayload,
+          ...(rawReqId && edgeId ? { requestId: `${rawReqId}:note` } : {}),
+        })
+      : undefined;
+    const edgeRes = edgeId
+      ? await boardService.deleteEdge(projectId, actor, targetBoardId, edgeId, {
+          ...delPayload,
+          ...(rawReqId && noteId ? { requestId: `${rawReqId}:edge` } : {}),
+          expectedRevision: noteRes
+            ? (delPayload.expectedRevision !== undefined ? noteRes.board.revision : undefined)
+            : delPayload.expectedRevision,
+        })
+      : undefined;
+    const latest = (edgeRes ?? noteRes)!;
+    const finalBoard = latest.board;
+    return JSON.stringify(
+      {
+        boardId: finalBoard.id,
+        draftId: finalBoard.id,
+        sheetId: latest.result.sheetId ?? finalBoard.viewedSheetId ?? finalBoard.sheetId ?? finalBoard.activeSheetId,
+        removedNoteId: noteId ? (noteRes?.result.noteId ?? noteId) : null,
+        removedEdgeId: edgeId ? (edgeRes?.result.edgeId ?? edgeId) : null,
+        revision: finalBoard.revision ?? 1,
+        noteCount: finalBoard.notes?.length ?? 0,
+        edgeCount: finalBoard.edges?.length ?? 0,
+      },
+      null,
+      2,
+    );
+  }
+
+  if (toolName === 'cds_draft_pull_winner') {
+    if (args.handoff !== undefined) {
+      if (typeof args.handoff !== 'number' || args.frameCode !== undefined) {
+        throw new Error('选定快照请单独指定 handoff 编号');
+      }
+      return JSON.stringify(await boardService.handoffSnapshot(projectId, actor, targetBoardId, args.handoff));
+    }
+    const board = await boardService.get(projectId, actor, targetBoardId, undefined, undefined, args.sheetId);
     const selector = typeof args.frameCode === 'string' ? args.frameCode.trim().toLowerCase() : '';
     const target = selector
       ? board.frames.find(f => f.code.toLowerCase() === selector || f.id.toLowerCase() === selector)
       : board.frames.find(f => f.id === board.winnerFrameId) ?? board.frames[0];
     if (!target) {
-      throw new Error(`画板 ${board.id} 中未找到匹配画框`);
+      throw new Error(`草稿 ${board.id} 中未找到匹配画框`);
     }
     const linkedNote = (board.notes ?? []).find(n => n.linkedFrameId === target.id);
     return JSON.stringify(
       {
         boardId: board.id,
+        draftId: board.id,
         boardTitle: board.title,
+        sheetId: board.viewedSheetId ?? board.sheetId ?? board.activeSheetId ?? 'sheet-1',
         isWinner: board.winnerFrameId === target.id,
         promotedDesignKey: board.promotedDesignKey ?? null,
         frame: {
@@ -753,5 +1128,5 @@ async function executeBoardMcpTool(
     );
   }
 
-  throw new Error(`不支持的画板 MCP 工具：${toolName}`);
+  throw new Error(`不支持的草稿 MCP 工具：${rawToolName}`);
 }

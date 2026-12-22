@@ -1399,7 +1399,12 @@ describe('private CDS design workspace', () => {
     const by = people.get('author')!;
     const row = async () => (await (await get()).json()).designs[0];
 
-    expect(await row()).toMatchObject({ id: designId, reviewers: [{ id: by.id, label: by.label }] });
+    expect(await row()).toMatchObject({ id: designId, reviewers: [{ id: by.id, label: by.label }], reviewRequested: true });
+    expect((await command('design.review', { designId, requested: false }, 'other')).status).toBe(403);
+    expect((await command('design.review', { designId, requested: false })).status).toBe(201);
+    expect(await row()).toMatchObject({ id: designId, reviewers: [{ id: by.id, label: by.label }], reviewRequested: false });
+    expect((await command('design.review', { designId, requested: true }, 'designer')).status).toBe(201);
+    expect(await row()).toMatchObject({ id: designId, reviewers: [{ id: by.id, label: by.label }], reviewRequested: true });
     const freeze = { designId, version: 1 };
     expect((await command('design.freeze', freeze, 'other')).status).toBe(403);
     expect((await command('design.freeze', freeze, 'steward')).status).toBe(403);

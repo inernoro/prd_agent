@@ -21,6 +21,13 @@ function newProfile(): SpeechProfile {
 export function SpeechSettingsPanel({ settings, onSaved }: { settings: SpeechSettings; onSaved: () => Promise<void> }) {
   const [initial] = useState(settings);
   const [profiles, setProfiles] = useState(() => settings.profiles.length ? settings.profiles : [newProfile()]);
+  const additions = (settings.additionalStarters ?? []).filter(starter =>
+    !profiles.some(p => p.id === starter.id || (p.modelPoolId === starter.modelPoolId && p.voices.some(v => v.id === starter.defaultVoiceId))));
+  const addStarter = (starter: SpeechProfile) => setProfiles(items => {
+    const hasBlank = items.length === 1 && !items[0].name && !items[0].modelPoolId && !items[0].voices.length && items[0].revision === 0;
+    const existing = hasBlank ? [] : items;
+    return [...existing, { ...starter, isDefault: existing.length === 0 && starter.isDefault }];
+  });
   const [collapsed, setCollapsed] = useState(() => profiles.filter(p => p.voices.length > 5).map(p => p.id));
   const [rules, setRules] = useState<SpeechQuotaRule[]>(settings.quotaRules ?? []);
   const updateRule = (rule: SpeechQuotaRule) => setRules(old => [...old.filter(r => r.profileId !== rule.profileId), rule]);
@@ -119,6 +126,9 @@ export function SpeechSettingsPanel({ settings, onSaved }: { settings: SpeechSet
       </div>}
     </div>)}</div>
     <div className="mt-5 flex flex-wrap gap-2">
+      {additions.map(starter => <Button key={starter.id} variant="secondary" disabled={saving} onClick={() => addStarter(starter)}>
+        <Plus size={15} aria-hidden />添加{starter.name} · {settings.modelPools?.find(pool => pool.id === starter.modelPoolId)?.name ?? starter.name}
+      </Button>)}
       <Button onClick={() => setProfiles(items => [...items, newProfile()])}>
         <Plus size={15} aria-hidden />添加语音能力
       </Button>

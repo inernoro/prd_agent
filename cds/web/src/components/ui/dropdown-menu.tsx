@@ -5,8 +5,8 @@ import * as DropdownPrimitive from '@radix-ui/react-dropdown-menu';
 import { cn } from '@/lib/utils';
 
 /** Preserve the existing facade while sharing the project's menu layering and keyboard primitive. */
-export function DropdownMenu({ trigger, children, align = 'end', width = 220 }: {
-  trigger: ReactElement; children: ReactNode; align?: 'start' | 'end'; width?: number;
+export function DropdownMenu({ trigger, children, align = 'end', width = 220, className }: {
+  trigger: ReactElement; children: ReactNode; align?: 'start' | 'end'; width?: number; className?: string;
 }): JSX.Element {
   const [open, setOpen] = useState(false);
   const disabled = Boolean(trigger.props.disabled);
@@ -19,7 +19,7 @@ export function DropdownMenu({ trigger, children, align = 'end', width = 220 }: 
     }}>{trigger}</DropdownPrimitive.Trigger>
     <DropdownPrimitive.Portal>
       <DropdownPrimitive.Content ref={contentRef} align={align} sideOffset={6} collisionPadding={8}
-        className="cds-overlay-anim z-[300] overflow-y-auto rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] py-1 shadow-2xl"
+        className={cn('cds-overlay-anim z-[300] overflow-y-auto rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] py-1 shadow-2xl', className)}
         style={{ width, maxWidth: 'var(--radix-dropdown-menu-content-available-width)', maxHeight: 'max(0px, var(--radix-dropdown-menu-content-available-height))' }}
         onClick={event => {
           event.stopPropagation();
@@ -39,6 +39,7 @@ export function DropdownMenu({ trigger, children, align = 'end', width = 220 }: 
 
 export function DropdownItem({
   children,
+  label,
   onSelect,
   asChild,
   href,
@@ -49,6 +50,7 @@ export function DropdownItem({
   rel,
 }: {
   children: ReactNode;
+  label?: string;
   onSelect?: () => void;
   asChild?: boolean;
   href?: string;
@@ -59,24 +61,25 @@ export function DropdownItem({
   rel?: string;
 }): JSX.Element {
   const inRouter = useInRouterContext();
+  const name = label ? { 'aria-label': label, title: label, textValue: label } : {};
   const className = cn(
     'flex min-h-[3.25rem] w-full items-center gap-2.5 px-3 py-2 text-left text-sm outline-none transition-colors hover:bg-[hsl(var(--surface-sunken))] data-[highlighted]:bg-[hsl(var(--surface-sunken))] lg:min-h-0',
     destructive ? 'text-destructive hover:text-destructive' : 'text-foreground',
     disabled ? 'pointer-events-none opacity-50' : null,
   );
-  if (disabled) return <DropdownPrimitive.Item disabled className={className}>{children}</DropdownPrimitive.Item>;
+  if (disabled) return <DropdownPrimitive.Item {...name} disabled className={className}>{children}</DropdownPrimitive.Item>;
   if (asChild && href && inRouter && isConsoleHref(href)) {
-    return <DropdownPrimitive.Item asChild><MotionLink className={className} to={href} download={download} target={target} rel={rel}>{children}</MotionLink></DropdownPrimitive.Item>;
+    return <DropdownPrimitive.Item {...name} asChild><MotionLink className={className} to={href} download={download} target={target} rel={rel}>{children}</MotionLink></DropdownPrimitive.Item>;
   }
   if (asChild && href) {
     return (
-      <DropdownPrimitive.Item asChild><a className={className} href={href} download={download} target={target} rel={rel}>
+      <DropdownPrimitive.Item {...name} asChild><a className={className} href={href} download={download} target={target} rel={rel}>
         {children}
       </a></DropdownPrimitive.Item>
     );
   }
   return (
-    <DropdownPrimitive.Item className={className} onSelect={onSelect}>
+    <DropdownPrimitive.Item {...name} className={className} onSelect={onSelect}>
       {children}
     </DropdownPrimitive.Item>
   );

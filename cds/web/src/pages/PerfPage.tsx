@@ -4,6 +4,7 @@ import { ArrowRight, Gauge, LoaderCircle, Plus, RefreshCw, Square } from 'lucide
 import { AppShell, Crumb, TopBar, Workspace } from '@/components/layout/AppShell';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { apiRequest } from '@/lib/api';
+import { projectDestination } from '@/lib/projectNavigation';
 import { perfCategories, perfCategory, perfLevels, PERF_COUNTED_LEVEL, PERF_STANDARD_VERSION, type PerfProjectSummary } from '../../../src/shared/perf';
 import { usePlanningRead, workspaceProjects, type WorkspaceProjectList } from './engineering-planning/planning-ui';
 import { CategoryBars, CategoryDots, PassGauge, Spark, StandardStrip } from './perf/PerfCharts';
@@ -232,7 +233,7 @@ export function PerfPage() {
   }
   const done = (message: string) => { setNotice(message); setReload(n => n + 1); };
 
-  const header = <TopBar left={<Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '持续优化' }, { label: projectId ? `${projectName} 性能` : '平台性能' }]} />} />;
+  const header = <TopBar left={<Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '持续优化', href: projectDestination('improvements', projectId || null) }, { label: projectId ? `${projectName} 性能` : '平台性能' }]} />} />;
   const picker = <div className="pf-seg" role="tablist" aria-label="范围">
     <button type="button" role="tab" aria-selected={!projectId} onClick={() => go({ project: '', view: 'overview' })}>平台</button>
     <button type="button" role="tab" aria-selected={!!projectId} onClick={() => go({ project: projectId || options[0]?.id || '' })} disabled={!options.length}>项目</button>

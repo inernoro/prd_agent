@@ -40,6 +40,7 @@ it('公开分发包、旧项目接入脚本和技能清单使用同一版本，�
     expect(metadata.skillPreflight).toMatchObject({ kind: 'cds.bound-project.v1',
       entry: 'skills/cds/scripts/skill-fresh.mjs', args: ['--bound-project'],
       skillsRoot: '.cds/managed-skills/skills' });
+    expect(metadata.skillPreflight.guidance).toContain('Git 索引和 HEAD');
     const existing = await (await fetch(origin + '/api/agent/setup.json?target=existing&project=p&skills=cds')).json();
     expect(existing.existingProjectTask).toEqual({
       entry: 'skills/cds/cli/cdscli.py', args: ['project', 'show', 'p'], skillsRoot: '.cds/managed-skills/skills',
@@ -59,6 +60,7 @@ it('公开分发包、旧项目接入脚本和技能清单使用同一版本，�
     for (const stage of ['connect', 'task']) {
       const url = origin + '/api/agent/setup.md?target=existing&project=p&mission=design-publish&stage=' + stage;
       const guide = await (await fetch(url)).text();
+      expect(guide).toContain('Git 索引和 HEAD');
       expect(guide).toContain('Agent 代办升级');
       expect(guide).toContain('skillUpdate.sha256');
       expect(guide).toContain('--bootstrap');
@@ -117,6 +119,12 @@ it('公开分发包、旧项目接入脚本和技能清单使用同一版本，�
     await expect(launch()).rejects.toMatchObject({ stdout: expect.stringContaining('unbound') });
     expect(await readFile(credentials + '.original', 'utf8')).toBe(oldAuth);
     expect(await readFile(path.join(base, 'cds/custom.md'), 'utf8')).toBe('keep');
+    await rename(credentials + '.original', credentials);
+    await run('git', ['add', '-f', '.cds/credentials.json'], { cwd });
+    const blocked = await run(process.execPath, [metadata.skillPreflight.entry, ...metadata.skillPreflight.args],
+      { cwd, env, timeout: 15000 });
+    expect(JSON.parse(blocked.stdout.split('\n')[0])).toEqual({ fresh: false, reason: 'untrusted-binding' });
+    expect(await readFile(credentials, 'utf8')).toBe(oldAuth);
     expect(seen).toEqual([]);
   } finally {
     server.closeAllConnections();

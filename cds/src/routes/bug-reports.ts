@@ -364,6 +364,8 @@ export interface StoredBugReport {
   attachments: Array<{ name: string; mimeType: string; size: number; file: string }>;
   delivery: 'forwarded' | 'local';
   reference?: string | null;
+  /** Only link a submission to the MAP site that actually received it. */
+  mapOrigin?: string;
   degradeReason?: string | null;
 }
 
@@ -786,7 +788,8 @@ export function createBugReportsRouter(deps: BugReportsRouterDeps): Router {
     }
   });
 
-  router.get('/bug-reports', (req, res) => {
+  function rejectProjectHistory(req: Request, res: Response): boolean {
+    res.set('Cache-Control', 'private, no-store');
     // 本地留存的缺陷是 CDS 系统级台账（正文含页面地址与 query、提交人、环境信息），
     // 且提交时没有项目维度可供过滤。项目级 cdsp_/cdsg_ key 一旦能读，等于跨项目
     // 拿到别的项目的缺陷正文——按 CDS 既有约定（无 cdsProjectKey 即管理员，
@@ -796,18 +799,43 @@ export function createBugReportsRouter(deps: BugReportsRouterDeps): Router {
       res.status(403).json({
         error: '缺陷台账是 CDS 系统级数据，项目级 Key 无权读取，请用管理员登录或全局 Key',
       });
-      return;
+      return true;
     }
+    return false;
+  }
+
+  router.get('/bug-reports/:id/attachments/:index', (req, res) => {
+    if (rejectProjectHistory(req, res)) return;
+    const { id, index } = req.params;
+    if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) || !/^[0-9]$/.test(index)) {
+      res.sendStatus(404); return;
+    }
+    const attachment = readRecords(200).find(item => item.id === id)?.attachments?.[Number(index)];
+    const image = attachment && /^(image\/(?:png|jpeg|webp|gif))$/.exec(attachment.mimeType);
+    if (!attachment || !image || attachment.file !== `${id}-${Number(index) + 1}.${extensionFor(image[1])}`) {
+      res.sendStatus(404); return;
+    }
+    res.set({ 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" });
+    res.type(image[1]).sendFile(attachment.file, { root: path.join(baseDir(), 'attachments'), cacheControl: false },
+      error => { if (error && !res.headersSent) res.sendStatus(404); });
+  });
+
+  router.get('/bug-reports', (req, res) => {
+    if (rejectProjectHistory(req, res)) return;
     const limitRaw = Number(req.query.limit);
     const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 200) : 50;
     const items = readRecords(limit).map((item) => ({ ...item, attachments: item.attachments || [] }));
     let forwardConfigured = false;
+    let mapOrigin: string | undefined;
     try {
-      forwardConfigured = Boolean(readForwardConfig());
+      const config = readForwardConfig();
+      forwardConfigured = Boolean(config);
+      const base = normalizeMapBaseUrl(config?.baseUrl);
+      if ('value' in base) mapOrigin = base.value;
     } catch {
       // 损坏或无法解密的系统密钥按未配置处理，列表本身仍应可用。
     }
-    res.json({ items, forwardConfigured });
+    res.json({ items, forwardConfigured, mapOrigin });
   });
 
   // 截图附件是 base64，请求体远超全局 100kb 上限，故本路由自挂大上限解析器。
@@ -845,7 +873,9 @@ export function createBugReportsRouter(deps: BugReportsRouterDeps): Router {
       }
     }
 
+    const forwardedBase = delivery === 'forwarded' && config ? normalizeMapBaseUrl(config.baseUrl) : null;
     const record: StoredBugReport = {
+      ...(forwardedBase && 'value' in forwardedBase ? { mapOrigin: forwardedBase.value } : {}),
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
       // 提交方的项目（项目级 cdsp_/cdsg_ Key 才有；人类/全局 Key 为 null）。

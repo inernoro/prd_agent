@@ -40,7 +40,7 @@ public sealed class LogTaskQueryTests
             rows[1]["ProviderCostCurrency"] = " usd ";
             rows[10]["CostStatus"] = "no_usage";
 
-            var mixed = Enumerable.Range(0, 7).Select(i => Request("mixed", i)).ToArray();
+            var mixed = Enumerable.Range(0, 8).Select(i => Request("mixed", i)).ToArray();
             mixed[0]["EstimatedCost"] = "1.23";
             mixed[0]["EstimatedCostCurrency"] = "CNY";
             mixed[0]["CostStatus"] = "stale_currency";
@@ -53,6 +53,15 @@ public sealed class LogTaskQueryTests
             mixed[4]["InputTokens"] = 6;
             mixed[5]["CostStatus"] = "unpriced";
             mixed[6]["OutputTokens"] = 0;
+            // 拒绝的旧估算、未计价和无用量条目均不能重新混入任务金额。
+            mixed[5]["EstimatedCost"] = 999;
+            mixed[5]["EstimatedCostCurrency"] = "USD";
+            mixed[6]["EstimatedCost"] = 456;
+            mixed[6]["EstimatedCostCurrency"] = "CNY";
+            mixed[6]["CostStatus"] = "no_usage";
+            mixed[7]["EstimatedCost"] = "0.75";
+            mixed[7]["EstimatedCostCurrency"] = "CNY";
+            mixed[7]["CostStatus"] = "priced";
             rows.AddRange(mixed);
             rows.Add(Request("unknown", 0));
             rows.Add(Request("unknown", 1).Add("CostStatus", "unpriced"));
@@ -75,20 +84,21 @@ public sealed class LogTaskQueryTests
             Assert.Equal(50, actual.OutputTokens);
             Assert.Equal(70, actual.Tokens);
             Assert.Equal(13000, actual.ElapsedMs);
-            Assert.Equal(1.1425m, actual.CostUsd);
-            Assert.Equal(new LogTaskCost("USD", 1.1425m, 10, 0), Assert.Single(actual.Costs));
+            Assert.Equal(.11425m, actual.CostUsd);
+            Assert.Collection(actual.Costs,
+                c => Assert.Equal(new LogTaskCost("USD", .11425m, 1, 0), c),
+                c => Assert.Equal(new LogTaskCost(null, 1.02825m, 9, 0), c));
             Assert.Equal(0, actual.MissingCost);
             Assert.Equal(2, actual.NoUsageCount);
 
             var separate = await TaskAt(2, "mixed");
-            Assert.Equal(0m, separate.CostUsd);
+            Assert.Null(separate.CostUsd);
             Assert.Equal(0, separate.OutputTokens);
-            Assert.Equal(2, separate.MissingCost);
-            Assert.Equal(1, separate.NoUsageCount);
+            Assert.Equal(3, separate.MissingCost); // stale_currency, unknown model with usage, unpriced
+            Assert.Equal(2, separate.NoUsageCount);
             Assert.Collection(separate.Costs,
-                c => Assert.Equal(new LogTaskCost("CNY", 3.23m, 1, 1), c),
-                c => Assert.Equal(new LogTaskCost("USD", 0m, 1, 0), c),
-                c => Assert.Equal(new LogTaskCost(null, 3m, 0, 1), c));
+                c => Assert.Equal(new LogTaskCost("CNY", 2.75m, 1, 1), c),
+                c => Assert.Equal(new LogTaskCost(null, 0m, 1, 0), c));
 
             var unknown = await TaskAt(3, "unknown");
             Assert.Empty(unknown.Costs);
