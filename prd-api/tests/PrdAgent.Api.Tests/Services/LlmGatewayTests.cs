@@ -1615,7 +1615,7 @@ public class LlmGatewayTests
 
             """;
         var upstreamUsageTail = """
-            data: {"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":7,"total_tokens":18}}
+            data: {"choices":[],"service_tier":"priority","usage":{"prompt_tokens":11,"completion_tokens":7,"total_tokens":18}}
 
             data: [DONE]
 
@@ -1651,6 +1651,7 @@ public class LlmGatewayTests
         Assert.Equal(11, logWriter.Done?.InputTokens);
         Assert.Equal(7, logWriter.Done?.OutputTokens);
         Assert.Equal("response_body", logWriter.Done?.TokenUsageSource);
+        Assert.Equal("priority", logWriter.Done?.ServiceTier);
         Assert.Equal(1, logWriter.DoneCount);
         Assert.Contains("\"include_usage\":true", http.RequestBody);
     }

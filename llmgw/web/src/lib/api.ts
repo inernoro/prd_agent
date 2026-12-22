@@ -33,6 +33,8 @@ import type {
   LogsMeta,
   LogsSummaryData,
   TenantOverviewData,
+  SpendOverview,
+  SpendAlert,
   ProtocolCoverageData,
   TimeseriesData,
   SessionsData,
@@ -583,6 +585,14 @@ export function getLogsMeta(): Promise<ApiResponse<LogsMeta>> {
 
 export function getLogsSummary(params: LogsListParams): Promise<ApiResponse<LogsSummaryData>> {
   return apiRequest<LogsSummaryData>('/logs/summary', { query: { ...params } });
+}
+
+export function getSpendOverview(): Promise<ApiResponse<SpendOverview>> {
+  return apiRequest<SpendOverview>('/spend');
+}
+
+export function setDailySpendAlert(body: Pick<SpendAlert, 'enabled' | 'thresholdUsd'>): Promise<ApiResponse<SpendAlert>> {
+  return apiRequest<SpendAlert>('/spend/alert', { method: 'PUT', body });
 }
 
 export function getTenantOverview(params: { from: string; to: string }): Promise<ApiResponse<TenantOverviewData>> {

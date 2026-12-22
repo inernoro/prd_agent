@@ -3,9 +3,10 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Activity, ArrowRight, BookOpen, HeartPulse, Rocket } from 'lucide-react';
 import { getHealth, getTenantOverview } from '@/lib/api';
 import type { OverviewRankItem, TenantOverviewData } from '@/lib/types';
-import { Card, Chip, SectionLoader } from '@/components/ui';
+import { Card, Chip } from '@/components/ui';
 import { DetailsBlock } from '@/components/PageShell';
 import './HomePage.css';
+import { CalendarSpend } from '@/components/CalendarSpend';
 import { OnboardingChecklist } from '@/components/OnboardingChecklist';
 import { appDisplayName, fmtCost, fmtMs, fmtShortTime, statusBadgeStyle } from '@/lib/logsHelpers';
 import { useAuth } from '@/lib/auth';
@@ -45,7 +46,7 @@ function RankList({ items, emptyText }: { items: OverviewRankItem[]; emptyText: 
 }
 
 export function OverviewPage() {
-  const { tenant } = useAuth();
+  const { tenant, user } = useAuth();
   const [params, setParams] = useSearchParams();
   const rangeDays = params.get('range') === '1d' ? 1 : params.get('range') === '30d' ? 30 : 7;
   const setRangeDays = (days: number) => setParams({ range: `${days}d` });
@@ -86,8 +87,6 @@ export function OverviewPage() {
     return () => { cancelled = true; };
   }, [rangeDays, fixedFrom, fixedTo, refresh]);
 
-  if (!health && !overview && loading && !error) return <SectionLoader text="正在加载当前租户工作区…" />;
-
   const hasRequests = (overview?.totalRequests ?? 0) > 0;
   const taskContext = { source: 'overview' as const, range: `${rangeDays}d`, from: overview?.from, to: overview?.to };
   const coverageLabel = !overview ? '—' : hasRequests ? (overview.priceCoveragePercent == null ? '未知' : `${overview.priceCoveragePercent}%`) : '暂无请求';
@@ -112,6 +111,10 @@ export function OverviewPage() {
     <div className="lg-home-page lg-home-operations">
       <header className="lg-page-heading lg-home-heading">
         <div><h1>概览</h1></div>
+      </header>
+      <CalendarSpend key={JSON.stringify([tenant?.id, tenant?.role, user?.username])} canReadLogs={canReadLogs} />
+      <header className="lg-page-heading lg-home-heading">
+        <h2>调用概况</h2>
         <div className="lg-range-switch" aria-label="统计时间范围">
           {RANGE_OPTIONS.map(option => <button type="button" key={option.days} className={rangeDays === option.days ? 'is-active' : undefined} aria-pressed={rangeDays === option.days} onClick={() => setRangeDays(option.days)}>{option.label}</button>)}
         </div>
@@ -131,7 +134,7 @@ export function OverviewPage() {
         </div> : <div className="lg-empty-guidance"><strong>当前时间范围暂无业务请求</strong><span>{canReadLogs ? '请选择其他时间范围，或在请求记录中继续查询。' : '请选择其他时间范围继续查看聚合用量。'}</span>{rangeDays !== 30 ? <button type="button" className="lg-secondary-action" onClick={() => setRangeDays(30)}>查看近 30 天</button> : canReadLogs ? <Link to={buildLogListHref(taskContext)}>打开请求记录</Link> : null}{canManageKeys && keys?.total === 0 ? <><span>当前可见范围没有外部接入密钥。</span><Link to="/service-keys">创建接入密钥</Link></> : null}</div>}
       </Card>
       <section className="lg-home-evidence" aria-label="费用与连通状态">
-        <div><h2>费用可信度</h2><div className="lg-home-cost-facts"><span>价格覆盖 <strong>{coverageLabel}</strong></span><span>缺价格 <strong>{overview ? overview.unknownCostRequests : '—'}</strong> 个请求</span>{costs.map(cost => <span key={cost.currency}>{cost.currency} 估算 <strong>{fmtCost(cost.amount, cost.currency)}</strong></span>)}</div><p>{!overview ? '费用数据暂不可用。' : !hasRequests ? '当前范围没有费用样本。' : !costs.length ? '费用未知，未将缺价格请求显示为 0。' : '估算按请求时价格快照计算；CNY 与 USD 不做无汇率相加。'} <Link to="/learn#cost">了解口径</Link></p></div>
+        <div><h2>费用可信度</h2><div className="lg-home-cost-facts"><span>已计价占全部请求 <strong>{coverageLabel}</strong></span><span>待计价 <strong>{overview ? overview.unknownCostRequests - (overview.noUsageRequests ?? 0) : '—'}</strong> 条</span><span>无用量 <strong>{overview?.noUsageRequests ?? '—'}</strong> 条</span>{costs.map(cost => <span key={cost.currency}>{cost.currency} 消费 <strong>{fmtCost(cost.amount, cost.currency)}</strong></span>)}</div><p>{!overview ? '费用数据暂不可用。' : !hasRequests ? '当前范围没有费用样本。' : !costs.length ? '费用未知，未将缺价格请求显示为 0。' : '优先使用上游回报金额，缺价时按适用的公开价估算。CNY 与 USD 不做无汇率相加。'} <Link to="/learn#cost">了解口径</Link></p></div>
         <div><h2><HeartPulse size={15} aria-hidden="true" /> 网关健康状态</h2><div className="lg-home-connectivity"><span className={health?.status === 'ok' ? 'lg-status-dot is-ok' : 'lg-status-dot is-warn'} />{health?.status === 'ok' ? '网关服务可连接' : '状态未知'}{canOpenGovernance ? <Link className="lg-text-link" to="/governance">系统运维 <ArrowRight size={13} /></Link> : null}</div><p>服务连通不代表所有上游可用，请结合请求结果判断。</p></div>
       </section>
       <section className="lg-home-distributions" aria-label="调用分布与接入密钥">
