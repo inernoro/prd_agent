@@ -203,3 +203,37 @@ it('生图剩余不够一批时可以放行，历史分钟限流允许临时扩�
   expect(document.body.textContent).toContain('今日放行至 100 张');
   expect(document.body.textContent).toContain('15 分钟放行至 120 次/分钟');
 });
+
+it('从其他窗口返回只刷新额度，保持正在确认的授权和调用列表', async () => {
+  vi.mocked(getMcpConsoleOverview).mockResolvedValue({ success: true, error: null, data: {
+    endpointUrl: 'https://map.example.test/api/mcp', clients: [client], capabilities: [], recentCalls: [], hasHistory: true,
+    today: { sinceUtc: '2026-12-01T00:00:00Z', calls: 1, images: 0, writes: 0, denied: 1, failed: 0 },
+  } });
+  vi.mocked(listMcpCalls).mockResolvedValue(result([{ ...call, status: 'denied', permissionDenied: true, authorizationScope: 'document-store:read' }]));
+  document.body.innerHTML = '<div id="root"></div>';
+  root = createRoot(document.getElementById('root')!);
+  await act(async () => root.render(<MemoryRouter initialEntries={['/mcp-console?tab=calls']}><McpConsolePage /></MemoryRouter>));
+  await click('快捷授权');
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(getMcpConsoleOverview).toHaveBeenCalledTimes(2);
+  expect(listMcpCalls).toHaveBeenCalledTimes(1);
+  expect(document.body.textContent).toContain('确认授权');
+  expect(authorizeMcpCall).not.toHaveBeenCalled();
+});
+
+it('频率窗口到期更新提示，保留展开记录且不重载列表', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date('2026-12-01T04:01:59Z'));
+    vi.mocked(listMcpCalls).mockResolvedValue(result([{ ...blocked, limitKind: 'rate', deniedLimit: 60, createdAt: new Date().toISOString() }]));
+    await mount(false, { ...client, limits: [{ kind: 'rate', base: 60, current: 60, next: 120 }] });
+    await act(async () => document.querySelector<HTMLButtonElement>('.mcp-event-row')!.click());
+    expect(document.body.textContent).toContain('仍受限');
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(listMcpCalls).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toContain('该分钟已结束');
+    expect(document.body.textContent).toContain('记录编号');
+  } finally {
+    vi.useRealTimers();
+  }
+});

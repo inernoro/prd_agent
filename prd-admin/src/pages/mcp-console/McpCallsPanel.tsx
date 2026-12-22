@@ -74,6 +74,7 @@ export function McpCallsPanel({
   initialStatus = '',
   initialKeyId = '',
   initialToday = false,
+  todaySince,
   onManage,
   onAuthorized,
   compact = false,
@@ -86,6 +87,7 @@ export function McpCallsPanel({
   initialStatus?: string;
   initialKeyId?: string;
   initialToday?: boolean;
+  todaySince?: string;
   onManage?: (client: McpClientDto) => void;
   onAuthorized?: () => void | Promise<void>;
   compact?: boolean;
@@ -97,6 +99,8 @@ export function McpCallsPanel({
   const [keyId, setKeyId] = useState<string>(initialKeyId);
   const [status, setStatus] = useState<string>(initialStatus);
   const [todayOnly, setTodayOnly] = useState(initialToday);
+  const activeDay = todayOnly ? todaySince : undefined;
+  const [, tickMinute] = useState(0);
   const [skip, setSkip] = useState(0);
   const limit = compact ? 5 : 50;
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -142,7 +146,7 @@ export function McpCallsPanel({
 
   useEffect(() => {
     void load();
-  }, [load, refreshToken]);
+  }, [load, refreshToken, activeDay]);
 
   useEffect(() => {
     const now = Date.now();
@@ -150,9 +154,10 @@ export function McpCallsPanel({
       .map(i => (Math.floor(Date.parse(i.createdAt) / 60000) + 1) * 60000)
       .filter(t => t > now);
     if (!until.length) return;
-    const timer = window.setTimeout(() => void load(), Math.min(...until) - now + 250);
+    // 到下一个分钟窗口只重绘限制状态，不重新拉取或折叠历史列表。
+    const timer = window.setTimeout(() => tickMinute(value => value + 1), Math.min(...until) - now + 250);
     return () => window.clearTimeout(timer);
-  }, [items, load]);
+  }, [items]);
 
   // 按结果筛选时**不折**：筛「失败」的人要的是每一条失败，把中途成功的轮询折进来
   // 会让这一屏显示出一条「成功」的事件 —— 与他选的筛选条件正相反。
