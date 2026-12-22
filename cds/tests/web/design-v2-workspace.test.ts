@@ -1168,9 +1168,9 @@ describe('V17 交付工作区', () => {
 
   it('大屏是真全屏：画面铺满屏幕，控件停下就收起，动一下回来，Esc 退出', async () => {
     const input = { ...workspace, designs: [layoutDraft] };
-    /* 弹窗的 Tailwind 类不在静态页里，单独列出来让样式生成 */
+    /* 弹窗的 Tailwind 类不在静态页里，单独列出来让样式生成；同时加载 planning.css 验证 .ep-dialog 关闭叉绝不浮出遮挡「退出大屏」 */
     const dialogClasses = '<div class="fixed left-[50%] top-[50%] z-50 flex w-full max-w-lg translate-x-[-50%] translate-y-[-50%] flex-col border border-border bg-card shadow-lg sm:rounded-lg overflow-hidden absolute right-4 top-4 z-10"></div>';
-    const css = await layoutStyles(design(`&design=${layoutDraft.id}&version=4`, input) + dialogClasses, draftHeaderStyles);
+    const css = await layoutStyles(design(`&design=${layoutDraft.id}&version=4`, input) + dialogClasses, [...draftHeaderStyles, 'web/src/pages/engineering-planning/planning.css']);
     await withDesignBrowser(() => input, async page => {
       await page.goto(browserDesignUrl({ design: layoutDraft.id, version: '4' }));
       await applyFixtureStyles(page, css);

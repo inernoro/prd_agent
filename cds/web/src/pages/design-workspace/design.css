@@ -274,10 +274,12 @@
 .dw-stage .dw-screen-nav--viewer .db-present-nav-arrow { position: static; transform: none; width: 42px; height: 42px; pointer-events: auto; }
 .dw-stage .dw-screen-nav--viewer .db-present-nav-arrow:hover:not(:disabled) { transform: scale(1.05); }
 .dw-stage .dw-screen-nav--viewer .db-present-nav-arrow svg { width: 22px; height: 22px; }
-.dw-stage[data-idle] > :is(header, .dw-canvas-tools, .dw-strip), .dw-stage[data-idle] :is(.dw-screen-nav, .dw-screen-picker) { opacity: 0; pointer-events: none; }
+.dw-stage[data-idle] > :is(header, .dw-canvas-tools, .dw-strip), .dw-stage[data-idle] :is(.dw-screen-nav, .dw-screen-picker),
+.dw-stage[data-idle] .dw-screen-nav--viewer .db-present-nav-arrow { opacity: 0; pointer-events: none; }
 /* 用键盘走到的控件或鼠标正悬停在浮层面板/按钮上时绝不收起 */
 .dw-stage[data-idle] > :is(header, .dw-canvas-tools, .dw-strip):is(:hover, :has(:focus-visible)),
-.dw-stage[data-idle] :is(.dw-screen-nav, .dw-screen-picker):is(:hover, :has(:focus-visible)) { opacity: 1; pointer-events: auto; }
+.dw-stage[data-idle] :is(.dw-screen-nav, .dw-screen-picker):is(:hover, :has(:focus-visible)),
+.dw-stage[data-idle] .dw-screen-nav--viewer:is(:hover, :has(:focus-visible)) .db-present-nav-arrow { opacity: 1; pointer-events: auto; }
 
 /* 首屏一键状态变更与消除提醒横条（避免进稿件后找不到改状态的按钮或提醒长期滞留骚扰） */
 .dw-quick-status-strip {
@@ -327,8 +329,8 @@
   flex-wrap: wrap;
   gap: 6px;
 }
-/* 弹窗自带的叉和「退出大屏」叠在一起（手机上量到的）：大屏只留「退出大屏」 */
-.dw-stage > button:last-child { display: none; }
+/* 弹窗自带的叉和「退出大屏」叠在一起（高于 planning.css .ep-dialog > button:last-child 优先级）：大屏只留「退出大屏」 */
+.dw-stage.ep-dialog > button:last-child, .dw-stage > button:last-child { display: none !important; }
 @media (prefers-reduced-motion: reduce) { .dw-stage > :is(header, .dw-canvas-tools, .dw-strip), .dw-stage .dw-canvas :is(.dw-screen-nav, .dw-screen-picker) { transition: none; } }
 .dw-stage .dw-strip button[aria-current=true] { border-color: var(--dw-accent); }
 .dw-stage .dw-strip button { white-space: nowrap; }
