@@ -32,6 +32,7 @@ import { McpSummaryRail } from './McpSummaryRail';
 import { secureSameSiteEndpoint } from './endpointUrl';
 import './mcp-console.css';
 import { SpeechPanel } from './SpeechPanel';
+import { ClientRelief, currentLimit } from './McpRelief';
 import { accessLabel } from './editAuthorization';
 
 const McpCallTrendChart = lazy(() => import('./McpCallTrendChart').then(module => ({ default: module.McpCallTrendChart })));
@@ -82,6 +83,7 @@ export default function McpConsolePage() {
   const [refreshToken, setRefreshToken] = useState(0);
   const [callsKeyId, setCallsKeyId] = useState('');
   const [callsStatus, setCallsStatus] = useState('');
+  const [callsToday, setCallsToday] = useState(false);
   const [callsView, setCallsView] = useState(0);
   const [trendOpen, setTrendOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -115,6 +117,17 @@ export default function McpConsolePage() {
   useEffect(() => { void load(); }, [load]);
   const clients = useMemo(() => [...(overview?.clients ?? []), ...(overview?.revokedClients ?? [])], [overview]);
   const capabilities = useMemo(() => overview?.capabilities ?? [], [overview]);
+  useEffect(() => {
+    if (!overview || (tab !== 'calls' && tab !== 'clients')) return;
+    const deadlines = clients.flatMap(c => (c.limits ?? []).flatMap(l => l.expiresAt ? [Date.parse(l.expiresAt)] : []));
+    for (const c of clients) if (c.rateBlockedUntil) deadlines.push(Date.parse(c.rateBlockedUntil));
+    const now = Date.now();
+    const until = Math.min(...[Date.parse(overview.today.sinceUtc) + 86400000, ...deadlines].filter(t => t > now));
+    const timer = Number.isFinite(until) ? window.setTimeout(() => void refresh(), until - now + 500) : undefined;
+    const focus = () => { if (!document.hidden) void refresh(); };
+    window.addEventListener('focus', focus);
+    return () => { window.clearTimeout(timer); window.removeEventListener('focus', focus); };
+  }, [clients, overview, refresh, tab]);
   const activeCount = clients.filter(client => client.isActive).length;
   const historyCount = clients.length - activeCount;
   const cleanupCandidates = clients.filter(client => client.cleanupReason);
@@ -127,14 +140,14 @@ export default function McpConsolePage() {
   if (showHistory) {
     visibleClients.sort((a, b) => (Date.parse(b.historyAt ?? '') || 0) - (Date.parse(a.historyAt ?? '') || 0));
   }
-  const viewCalls = (status = '', keyId = '') => { setCallsKeyId(keyId); setCallsStatus(status); setCallsView(n => n + 1); setTab('calls'); };
+  const viewCalls = (status = '', keyId = '', todayOnly = false) => { void load(); setCallsToday(todayOnly); setCallsKeyId(keyId); setCallsStatus(status); setCallsView(n => n + 1); setTab('calls'); };
 
   if (loading) return <div className="flex h-full items-center justify-center"><PrdLoader size={44} /></div>;
   if (!overview) return <div className="mcp-load-error"><ShieldCheck size={26} aria-hidden /><h1>接入数据暂时不可用</h1><p>{loadError} 已有授权和调用记录不会因此丢失。</p><button className="mcp-button mcp-primary" disabled={refreshing} onClick={() => void refresh()}>{refreshing ? '正在重试…' : '重新加载'}</button></div>;
   const today = overview.today;
 
 
-  const summaryRail = <McpSummaryRail overview={overview} onCalls={viewCalls} onCapability={key => { setShowHistory(false); setSearch(''); setFilter(`cap:${key}`); }} onSettings={() => setTab('settings')} />;
+  const summaryRail = <McpSummaryRail overview={overview} onCalls={status => viewCalls(status, '', true)} onChanged={refresh} onCapability={key => { setShowHistory(false); setSearch(''); setFilter(`cap:${key}`); }} onSettings={() => setTab('settings')} />;
   const clientActions = (
     <>
         {!showHistory && <select aria-label="筛选客户端" value={filter} onChange={event => { setFilter(event.target.value); setFiltersOpen(false); }}>
@@ -178,13 +191,13 @@ export default function McpConsolePage() {
       </>} />
     </div>
     {loadError && <div className="mcp-alert" role="alert"><AlertTriangle size={16} aria-hidden /><span>刷新失败：{loadError} 当前保留上次加载的数据。</span><button onClick={() => void refresh()} disabled={refreshing}>重试</button></div>}
-    {tab === 'calls' && (today.failed > 0 || today.denied > 0) && <div className="mcp-alert"><AlertTriangle size={17} aria-hidden /><span>{today.failed > 0 && <>今日有 <b>{today.failed} 次</b>调用失败</>}{today.failed > 0 && today.denied > 0 && '；'}{today.denied > 0 && <>{today.denied} 次被权限或额度限制拦截</>}</span>{today.failed > 0 && <button onClick={() => viewCalls('error')}>查看失败记录<ArrowRight size={14} aria-hidden /></button>}{today.denied > 0 && <button onClick={() => viewCalls('denied')}>查看被拦截记录<ChevronRight size={14} aria-hidden /></button>}</div>}
+    {tab === 'calls' && (today.failed > 0 || today.denied > 0) && <div className="mcp-alert"><AlertTriangle size={17} aria-hidden /><span>{today.failed > 0 && <>今日有 <b>{today.failed} 次</b>调用失败</>}{today.failed > 0 && today.denied > 0 && ' · '}{today.denied > 0 && <>今日曾拦截 {today.denied} 次调用</>}</span>{today.failed > 0 && <button onClick={() => viewCalls('error', '', true)}>查看今日失败<ArrowRight size={14} aria-hidden /></button>}{today.denied > 0 && <button onClick={() => viewCalls('denied', '', true)}>查看今日拦截<ChevronRight size={14} aria-hidden /></button>}</div>}
     {tab === 'speech' ? <SpeechPanel refreshToken={refreshToken} toolsHost={speechTools} onMobileBackChange={setSpeechBack} /> : tab === 'calls' ? <div className="mcp-tab-content lg:min-h-0 lg:flex-1">
       <details className="mcp-trend-disclosure" open={trendOpen} onToggle={event => setTrendOpen(event.currentTarget.open)}>
         <summary>查看调用趋势</summary>
         {trendOpen && <Suspense fallback={<p className="mcp-trend-loading">正在加载趋势图…</p>}><McpCallTrendChart trend={overview.callTrend} /></Suspense>}
       </details>
-      <McpCallsPanel key={callsView} clients={clients} capabilities={capabilities} refreshToken={refreshToken} initialStatus={callsStatus} initialKeyId={callsKeyId} onAuthorized={() => void load()} />
+      <McpCallsPanel key={callsView} clients={clients} capabilities={capabilities} refreshToken={refreshToken} initialStatus={callsStatus} initialKeyId={callsKeyId} initialToday={callsToday} onManage={setQuotaTarget} onAuthorized={load} />
     </div> : tab === 'settings' ? <div className="mcp-settings lg:min-h-0 lg:flex-1 lg:overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
       <section className="mcp-settings-section"><h2 className="shrink-0">连接地址</h2><p>每个客户端使用独立凭证。默认授权随账号权限更新，接入一次即可调用全部已授权工具。</p><code>{overview.endpointUrl}</code><div className="mcp-inline-actions"><button className="mcp-button" onClick={async () => { if (await copyToClipboard(overview.endpointUrl)) toast.success('连接地址已复制'); else toast.error('复制失败，请手动复制连接地址'); }}><Copy size={14} aria-hidden />复制地址</button><button className="mcp-button" onClick={() => setCredentialsOpen(true)}>凭证管理与续期</button><button className="mcp-button mcp-primary" onClick={() => setConnectOpen(true)}><Plus size={14} aria-hidden />接入客户端</button></div><p>配置中的凭证仅在创建时显示一次。已有客户端无需重新配置。</p></section>
       <section className="mcp-settings-section"><h2 className="shrink-0">平台能力</h2><p>能力和可授权范围由你的系统权限决定。未拥有的权限无法授予客户端。</p><div className="mcp-capability-catalog">{capabilities.map(cap => { const Icon = capabilityVisual(cap.key).icon; return <details key={cap.key}><summary><Icon size={17} aria-hidden /><strong>{cap.title}</strong><span>{cap.availableToMe ? `${grantableToolCount(cap)} 个可授权工具` : '当前账号无权授权'}</span><ChevronRight size={14} aria-hidden /></summary><p>{cap.summary}</p>{cap.tools.map(tool => <div className="mcp-tool" key={tool.name}><code>{tool.name}</code><span>{tool.description}</span></div>)}</details>; })}</div></section>
@@ -210,7 +223,7 @@ export default function McpConsolePage() {
         </> : clientActions}
       </div>
       <div className="mcp-client-list" role="list" aria-label={showHistory ? '历史客户端' : '可用客户端'}>
-        {visibleClients.length > 0 ? visibleClients.map(client => <ClientRow mobile={mobile} key={client.keyId} client={client} capabilities={capabilities} onEditQuota={() => setQuotaTarget(client)} onHistory={() => viewCalls('', client.keyId)} />)
+        {visibleClients.length > 0 ? visibleClients.map(client => <ClientRow onChanged={refresh} mobile={mobile} key={client.keyId} client={client} capabilities={capabilities} onEditQuota={() => setQuotaTarget(client)} onHistory={() => viewCalls('', client.keyId)} />)
           : <div className="mcp-empty">
             <Plug size={30} aria-hidden />
             <h2>{search || filter !== 'all' ? '没有匹配的客户端' : showHistory ? '暂无失效客户端' : clients.length ? '没有可用的客户端' : '当前没有已接入的客户端'}</h2>
@@ -223,7 +236,7 @@ export default function McpConsolePage() {
       </div>
     </div>{mobile ? <details className="mcp-mobile-overview"><summary>接入概览</summary>{summaryRail}</details> : summaryRail}</div>}
     {batchTargets && <BatchRevokeClientDialog clients={batchTargets} onClose={() => setBatchTargets(null)} onRevoked={refresh} />}
-    <QuotaEditorDialog client={quotaTarget} open={quotaTarget !== null} capabilities={capabilities} onOpenChange={next => { if (!next) setQuotaTarget(null); }} onSaved={load} onRevoke={() => { setRevokeTarget(quotaTarget); setQuotaTarget(null); }} />
+    <QuotaEditorDialog client={quotaTarget} open={quotaTarget !== null} capabilities={capabilities} onOpenChange={next => { if (!next) setQuotaTarget(null); }} onSaved={refresh} onRevoke={() => { setRevokeTarget(quotaTarget); setQuotaTarget(null); }} />
     <RevokeClientDialog client={revokeTarget} open={revokeTarget !== null} onOpenChange={next => { if (!next) setRevokeTarget(null); }} onRevoked={() => void load()} />
     {credentialsOpen && <CredentialDialog onChanged={() => void load()} onClose={() => setCredentialsOpen(false)} />}
     <ConnectAgentDialog shareUrl={shareUrl} open={connectOpen || !!shareUrl} onOpenChange={open => {
@@ -234,7 +247,7 @@ export default function McpConsolePage() {
   </div>;
 }
 
-export function ClientRow({ mobile, client, capabilities, onEditQuota, onHistory }: { mobile?: boolean; client: McpClientDto; capabilities: McpCapabilityDto[]; onEditQuota: () => void; onHistory?: () => void }) {
+export function ClientRow({ mobile, client, capabilities, onEditQuota, onHistory, onChanged }: { onChanged?: () => Promise<void>; mobile?: boolean; client: McpClientDto; capabilities: McpCapabilityDto[]; onEditQuota: () => void; onHistory?: () => void }) {
   const signal = clientSignal(client, capabilities);
   const missing = client.missingCapabilities ?? [];
   const unavailable = !client.isActive ? client.unusableReason === 'revoked' ? '已断开' : client.unusableReason === 'expired' ? '已过期' : '已停用' : null;
@@ -256,7 +269,8 @@ export function ClientRow({ mobile, client, capabilities, onEditQuota, onHistory
       {client.unusableReason !== 'revoked' && <Button size="sm" onClick={onEditQuota} aria-label={`管理 ${client.name} ${client.keyPrefix}`}><Settings2 size={13} aria-hidden />管理</Button>}
     </div>
     {!mobile && capabilityLabels}
-    <div className="mcp-client-bottom">{client.isActive && <div className="mcp-client-usage"><span><Image size={12} aria-hidden />生图 <b>{client.todayImages}</b> / {client.dailyImageQuota} 张</span><span><PenLine size={12} aria-hidden />写入 <b>{client.todayWrites}</b> / {client.dailyWriteQuota} 次</span></div>}<div className="mcp-client-last">{onHistory && <button className="mcp-client-history" onClick={onHistory} aria-label={`查看 ${client.name} ${client.keyPrefix} 的历史`}><History size={13} aria-hidden />历史</button>}<Clock3 size={11} aria-hidden />今日 {client.todayCalls} 次 · {client.lastUsedAt ? <>凭证最近使用 <RelativeTime value={client.lastUsedAt} refreshIntervalMs={0} /></> : '凭证尚未使用'}</div></div>
+    <div className="mcp-client-bottom">{client.isActive && <div className="mcp-client-usage"><span><Image size={12} aria-hidden />生图 <b>{client.todayImages}</b> / {currentLimit(client, 'image')} 张</span><span><PenLine size={12} aria-hidden />写入 <b>{client.todayWrites}</b> / {currentLimit(client, 'write')} 次</span></div>}<div className="mcp-client-last">{onHistory && <button className="mcp-client-history" onClick={onHistory} aria-label={`查看 ${client.name} ${client.keyPrefix} 的历史`}><History size={13} aria-hidden />历史</button>}<Clock3 size={11} aria-hidden />今日 {client.todayCalls} 次 · {client.lastUsedAt ? <>凭证最近使用 <RelativeTime value={client.lastUsedAt} refreshIntervalMs={0} /></> : '凭证尚未使用'}</div></div>
+    {onChanged && <ClientRelief client={client} onChanged={onChanged} />}
     {mobile && client.isActive && <details className="mcp-mobile-scopes">
       <summary>授权范围 · 已开放 {signal.dots.filter(cap => cap.tier !== 'none').length} 项能力</summary>
       {capabilityLabels}

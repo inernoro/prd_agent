@@ -300,3 +300,35 @@
   .mcp-mobile-dialog .mcp-permission-row select { min-height: 44px; max-width: 100%; font-size: 16px; }
   .mcp-mobile-dialog input:not([type=checkbox]):not([type=radio]) { min-width: 0; min-height: 44px; font-size: 16px; }
 }
+
+/* 历史结果与当前限制并列。小屏将操作移到下一行，长客户端名称可换行。 */
+.mcp-call-filters select { max-width: min(100%, 340px); min-width: 0; }
+.mcp-date-filter { height: 32px; padding: 0 10px; border-radius: var(--radius-item); background: var(--bg-card); border: 1px solid var(--border-subtle); color: var(--text-secondary); font-size: 12px; }
+.mcp-limit-status { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font-size: 12px; max-width: 240px; overflow-wrap: anywhere; }
+.mcp-limit-status small, .mcp-limit-row small, .mcp-relief-history small, .mcp-relief p { display: block; color: var(--text-muted); font-size: 11px; font-weight: 400; }
+.mcp-limit-warn, .mcp-limit-cap, .mcp-limit-row [data-blocked=true] { color: var(--semantic-warning-text); }
+.mcp-limit-ok { color: var(--semantic-success-text); font-size: 12px; }
+.mcp-relief { margin-top: 5px; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+.mcp-relief summary { color: var(--accent-primary); cursor: pointer; width: fit-content; margin-left: auto; line-height: 28px; }
+.mcp-relief p { margin-bottom: 4px; text-align: right; }
+.mcp-limit-row { display: flex; align-items: center; justify-content: flex-end; gap: 6px 10px; flex-wrap: wrap; padding: 6px 0; }
+.mcp-limit-row > span:first-child { margin-right: auto; font-weight: 550; }
+.mcp-rail-card.mcp-relief > div { border-top: 1px solid var(--border-faint); padding: 8px 0; }
+.mcp-rail-card .mcp-limit-row { justify-content: flex-start; }
+.mcp-rail-card .mcp-limit-row > span { width: 100%; }
+.mcp-relief-history { max-height: 55dvh; overflow-y: auto; font-size: 13px; overflow-wrap: anywhere; }
+.mcp-relief-history > div { display: grid; gap: 4px; padding: 12px 0; border-bottom: 1px solid var(--border-faint); }
+.mcp-relief-history .actor { color: var(--text-secondary); font-size: 12px; }
+@media (max-width: 940px) {
+  .mcp-event-header:has(.mcp-limit-status) { grid-template-columns: minmax(0,1fr); }
+  .mcp-event-actions:has(.mcp-limit-status) { padding: 0 12px 10px; }
+  .mcp-limit-status { flex: 1; max-width: none; align-items: center; flex-flow: row wrap; gap: 5px 12px; justify-content: flex-end; }
+  .mcp-limit-status > span:first-child { margin-right: auto; }
+}
+@media (max-width: 640px) {
+  .mcp-relief summary, .mcp-relief button, .mcp-event-actions button, .mcp-call-filters button { min-height: 44px; }
+  .mcp-relief summary { line-height: 44px; font-size: 14px; }
+  .mcp-limit-row, .mcp-limit-status { font-size: 13px; }
+  .mcp-call-filters select:first-child { width: 100%; max-width: none; }
+  .mcp-call-filters select { flex: 1 1 auto; }
+}

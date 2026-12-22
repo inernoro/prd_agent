@@ -152,6 +152,11 @@ public class AgentApiKey
     /// <summary>每分钟工具调用次数上限；null=系统默认 60。</summary>
     public int? McpRateLimitPerMin { get; set; }
 
+    /// <summary>随密钥原子保存，避免放行与操作记录部分成功。缺省表示没有临时额度。</summary>
+    [BsonIgnoreIfNull]
+    [System.Text.Json.Serialization.JsonIgnore]
+    public McpReliefLedger? McpRelief { get; set; }
+
     /// <summary>用户在客户端设置中独立授予的对外发布权限；存量和新密钥默认关闭，不随自动范围授予。</summary>
     public bool WebPublicExposureAllowed { get; set; }
 

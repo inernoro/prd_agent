@@ -4,24 +4,24 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { getMcpConsoleOverview, listMcpCalls } from '@/services';
 import { MemoryRouter } from 'react-router-dom';
-import { authorizeMcpCall } from '@/services/real/mcpConsole';
+import { authorizeMcpCall, changeMcpLimit } from '@/services/real/mcpConsole';
 import { McpCallsPanel } from '../McpCallsPanel';
 import McpConsolePage from '../McpConsolePage';
 import type { McpCallLogDto, McpClientDto } from '@/services/contracts/mcpConsole';
 
 vi.mock('@/services', () => ({ getMcpConsoleOverview: vi.fn(), listMcpCalls: vi.fn() }));
 vi.mock('../MapAgentSkillPanel', () => ({ MapAgentSkillPanel: () => null, useMapAgentSkillManifest: () => ({}) }));
-vi.mock('@/services/real/mcpConsole', () => ({ authorizeMcpCall: vi.fn() }));
+vi.mock('@/services/real/mcpConsole', () => ({ authorizeMcpCall: vi.fn(), changeMcpLimit: vi.fn() }));
 vi.mock('@/components/ui/PrdLoader', () => ({ PrdLoader: () => <span>正在加载</span> }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root;
 const call: McpCallLogDto = { id: 'old', keyId: 'one', keyName: '历史客户端', toolName: 'knowledge_base_list_stores', status: 'success', isWrite: false, imageCount: 0, deduplicated: false, durationMs: 100, createdAt: '2026-01-01T01:00:00Z' };
 const client: McpClientDto = { keyId: 'one', name: 'Codex', keyPrefix: 'test', scopes: [], scopeMode: 'manual', missingCapabilities: [], isActive: true, todayCalls: 0, dailyImageQuota: 50, dailyWriteQuota: 200, rateLimitPerMin: 60, todayImages: 0, todayWrites: 0 };
 const result = (items: McpCallLogDto[] = [], total = items.length) => ({ success: true as const, error: null, data: { items, total, skip: 0, limit: 50 } });
-async function mount(compact = false) {
+async function mount(compact = false, current = client) {
   document.body.innerHTML = '<div id="root"></div>';
   root = createRoot(document.getElementById('root')!);
-  await act(async () => root.render(<McpCallsPanel clients={[client]} compact={compact} />));
+  await act(async () => root.render(<McpCallsPanel clients={[current]} compact={compact} />));
 }
 async function change(label: string, value: string) {
   await act(async () => { const el = document.querySelector<HTMLSelectElement>(`[aria-label="${label}"]`)!; el.value = value; el.dispatchEvent(new Event('change', { bubbles: true })); });
@@ -138,4 +138,68 @@ it('历史列表按失效时间排序，刚断开的客户端出现在较早的�
   await click('查看历史（2）');
   const names = [...document.querySelectorAll('[aria-label="历史客户端"] .mcp-client-heading strong')].map(item => item.textContent);
   expect(names).toEqual(['刚刚断开', '较早过期']);
+});
+
+const blocked: McpCallLogDto = {
+  ...call, status: 'denied', isWrite: true, limitKind: 'write', deniedLimit: 200,
+  errorMessage: '今天的写入额度用完了（已用 200/200 次，按 UTC 自然日计）。可以在密钥管理里调高。',
+};
+const limited: McpClientDto = {
+  ...client, todayWrites: 200, dayUtc: '2026-01-01',
+  limits: [{ kind: 'write', base: 200, current: 200, next: 500 }],
+};
+
+it('今日与全部日期的结果、总数和分页共用日期筛选', async () => {
+  vi.mocked(listMcpCalls).mockResolvedValue(result([blocked], 73));
+  await mount(); await click('下一页'); await change('筛选调用日期', 'today');
+  expect(listMcpCalls).toHaveBeenLastCalledWith(expect.objectContaining({ todayOnly: true, skip: 0 }));
+  await change('筛选调用日期', 'all');
+  expect(listMcpCalls).toHaveBeenLastCalledWith({ keyId: undefined, status: undefined, skip: 0, limit: 50 });
+});
+
+it('从拦截行一键放行，关联密钥和来源，不重新发起工具调用', async () => {
+  vi.mocked(listMcpCalls).mockResolvedValue(result([blocked]));
+  vi.mocked(changeMcpLimit).mockResolvedValue({ success: true, error: null, data: { keyId: limited.keyId, stamp: {
+    action: 'boost', kind: 'write', actorName: '张三', before: 200, after: 500, id: 'grant', at: '2026-01-01T02:00:00Z',
+  } } });
+  await mount(false, limited);
+  expect(document.body.textContent).toContain('仍受限');
+  await click('今日放行至 500 次');
+  expect(changeMcpLimit).toHaveBeenCalledWith(limited, limited.limits![0], false, blocked.id);
+  expect(authorizeMcpCall).not.toHaveBeenCalled();
+});
+
+it('老记录按当前用量展示已调高，不伪造操作者或要求重复放行', async () => {
+  vi.mocked(listMcpCalls).mockResolvedValue(result([blocked, { ...blocked, id: 'second' }]));
+  await mount(false, { ...limited, dailyWriteQuota: 500, limits: [{ kind: 'write', base: 500, current: 500, next: 1000 }] });
+  expect(document.querySelectorAll('.mcp-limit-ok')).toHaveLength(2);
+  expect(document.body.textContent).toContain('上限已调高 · 写入 500 次');
+  expect(document.body.textContent).toContain('200/200');
+  expect(document.body.textContent).not.toContain('今日放行至');
+  expect(document.body.textContent).not.toContain('密钥管理里调高');
+  await click('放行记录');
+  expect(document.body.textContent).toContain('暂无操作记录');
+});
+
+it('历史权限拦截保留原结果，展示当下授权和真实操作人', async () => {
+  vi.mocked(listMcpCalls).mockResolvedValue(result([{ ...call, status: 'denied', permissionDenied: true, requestedScope: 'active-tasks:use', currentlyAuthorized: true }]));
+  await mount(false, { ...client, reliefHistory: [{ id: 'authority', actorName: '张三', action: 'authorize',
+    kind: 'permission', scope: 'active-tasks:use', at: '2026-01-01T02:00:00Z' }] });
+  expect(document.body.textContent).toContain('现已授权');
+  expect(document.body.textContent).toContain('当时被拦截');
+  expect(document.body.textContent).toContain('张三');
+  await click('放行记录');
+  expect(document.body.textContent).toContain('张三 手动操作');
+});
+
+it('生图剩余不够一批时可以放行，历史分钟限流允许临时扩容', async () => {
+  vi.mocked(listMcpCalls).mockResolvedValue(result([
+    { ...blocked, limitKind: 'image', deniedLimit: 50, imageCount: 3 },
+    { ...blocked, id: 'rate', limitKind: 'rate', deniedLimit: 60 },
+  ]));
+  await mount(false, { ...client, todayImages: 49, limits: [
+    { kind: 'image', base: 50, current: 50, next: 100 }, { kind: 'rate', base: 60, current: 60, next: 120 },
+  ] });
+  expect(document.body.textContent).toContain('今日放行至 100 张');
+  expect(document.body.textContent).toContain('15 分钟放行至 120 次/分钟');
 });

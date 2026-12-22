@@ -10,6 +10,7 @@ import type { McpCallLogDto, McpCapabilityDto, McpClientDto } from '@/services/c
 import { safeArtifactHref } from './artifactHref';
 import { eventTime, groupCalls, outcomeOf, soloGroup, type CallGroup } from './callGroups';
 import { eventClock } from './eventClock';
+import { CallRelief, ReliefHistory } from './McpRelief';
 import { accessLabel } from './editAuthorization';
 
 const STATUS_STYLE: Record<string, { label: string; color: string; bg: string; border: string }> = {
@@ -72,6 +73,8 @@ export function McpCallsPanel({
   refreshToken = 0,
   initialStatus = '',
   initialKeyId = '',
+  initialToday = false,
+  onManage,
   onAuthorized,
   compact = false,
   onViewAll,
@@ -82,7 +85,9 @@ export function McpCallsPanel({
   refreshToken?: number;
   initialStatus?: string;
   initialKeyId?: string;
-  onAuthorized?: () => void;
+  initialToday?: boolean;
+  onManage?: (client: McpClientDto) => void;
+  onAuthorized?: () => void | Promise<void>;
   compact?: boolean;
   onViewAll?: () => void;
 }) {
@@ -91,6 +96,7 @@ export function McpCallsPanel({
   const [loading, setLoading] = useState(true);
   const [keyId, setKeyId] = useState<string>(initialKeyId);
   const [status, setStatus] = useState<string>(initialStatus);
+  const [todayOnly, setTodayOnly] = useState(initialToday);
   const [skip, setSkip] = useState(0);
   const limit = compact ? 5 : 50;
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -118,7 +124,7 @@ export function McpCallsPanel({
     setLoading(true);
     setExpandedId(null);
     try {
-      const res = await listMcpCalls({ keyId: keyId || undefined, status: status || undefined, skip, limit });
+      const res = await listMcpCalls({ keyId: keyId || undefined, status: status || undefined, ...(todayOnly ? { todayOnly } : {}), skip, limit });
       if (gen !== loadGenRef.current) return;
       if (!res.success || !res.data) throw new Error(res.error?.message || '服务暂时不可用，请稍后重试。');
       setLoadError(null);
@@ -132,11 +138,21 @@ export function McpCallsPanel({
     } finally {
       if (gen === loadGenRef.current) setLoading(false);
     }
-  }, [keyId, status, skip, limit]);
+  }, [keyId, status, todayOnly, skip, limit]);
 
   useEffect(() => {
     void load();
   }, [load, refreshToken]);
+
+  useEffect(() => {
+    const now = Date.now();
+    const until = items.filter(i => i.limitKind === 'rate')
+      .map(i => (Math.floor(Date.parse(i.createdAt) / 60000) + 1) * 60000)
+      .filter(t => t > now);
+    if (!until.length) return;
+    const timer = window.setTimeout(() => void load(), Math.min(...until) - now + 250);
+    return () => window.clearTimeout(timer);
+  }, [items, load]);
 
   // 按结果筛选时**不折**：筛「失败」的人要的是每一条失败，把中途成功的轮询折进来
   // 会让这一屏显示出一条「成功」的事件 —— 与他选的筛选条件正相反。
@@ -159,9 +175,9 @@ export function McpCallsPanel({
   return (
     <div className={`flex min-h-0 flex-col gap-3 ${compact ? '' : 'flex-1'}`}>
       {compact && <div className="mcp-section-heading"><h2>最近请求 <span>最近 5 次工具调用</span></h2><button onClick={onViewAll}>全部记录</button></div>}
-      <p className="mcp-history-scope">最新在前 · 本地时间 · 当前环境 · 当前账号 · 全部日期。仅记录工具调用；初始化、工具列表查询和其他接口请求不计入。</p>
+      <p className="mcp-history-scope">当前账号 · 当前环境 · 最新在前 · 本地时间{compact && ' · 全部日期'}。仅统计工具调用，每天北京时间 08:00 换日。</p>
       {/* 筛选 */}
-      {!compact && <div className="flex flex-wrap items-center gap-2">
+      {!compact && <div className="mcp-call-filters flex flex-wrap items-center gap-2">
         <select
           aria-label="筛选调用客户端"
           value={keyId}
@@ -196,9 +212,15 @@ export function McpCallsPanel({
           <option value="denied">被挡下</option>
           <option value="error">失败</option>
         </select>
+        <select className="mcp-date-filter" aria-label="筛选调用日期" value={todayOnly ? 'today' : 'all'}
+          onChange={e => { setTodayOnly(e.target.value === 'today'); setSkip(0); }}>
+          <option value="all">全部日期</option>
+          <option value="today">今日（UTC）</option>
+        </select>
+        <ReliefHistory clients={keyId ? clients.filter(c => c.keyId === keyId) : clients} />
         <span className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
           {loading ? '正在读取记录…' : loadError ? '记录暂不可用' : status
-            ? `共 ${total} 次调用，这一档里最近 ${groups.length} 条${
+            ? `共 ${total} 次调用，本页 ${groups.length} 条${
                 filteredOut > 0 ? `（另有 ${filteredOut} 条按任务当前状态不属于这一档，可在「全部结果」里查看）` : ''
               }`
             : `最近 ${items.length} 次调用折成 ${groups.length} 件事（共 ${total} 次）`}
@@ -239,7 +261,7 @@ export function McpCallsPanel({
           {/* 「一条都没有」和「这一档筛没了」是两件事。上一版共用同一段引导语，于是
               正上方的计数行刚说「另有 N 条被滤掉」，这里就说「还没有调用记录，去接一台客户端」
               —— 同一屏自己打架，而且把一个筛选结果说成了空历史。 */}
-          {keyId || status || skip > 0 || filteredOut > 0 ? (
+          {keyId || status || todayOnly || skip > 0 || filteredOut > 0 ? (
             <>
               <p className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
                 当前筛选下没有记录
@@ -249,7 +271,7 @@ export function McpCallsPanel({
                   ? `最近这一页里有 ${filteredOut} 条按传输结果算成功、但产物还没出来，它们不算在这一档里。把上面的筛选切回「全部结果」就能看到。`
                   : '当前客户端或结果条件下没有匹配记录，可以清除筛选查看全部历史。'}
               </p>
-              <button className="mcp-button" onClick={() => { setKeyId(''); setStatus(''); setSkip(0); }}>清除筛选</button>
+              <button className="mcp-button" onClick={() => { setKeyId(''); setStatus(''); setTodayOnly(false); setSkip(0); }}>清除筛选</button>
             </>
           ) : (
             <>
@@ -268,9 +290,11 @@ export function McpCallsPanel({
             <EventRow
               key={group.id}
               group={group}
+              client={clients.find(c => c.keyId === group.last.keyId)}
+              onManage={onManage}
               capabilities={capabilities}
               compact={compact}
-              onAuthorized={() => { void load(); onAuthorized?.(); }}
+              onAuthorized={async () => { await Promise.all([load(), onAuthorized?.()]); }}
               expanded={expandedId === group.id}
               onToggle={() => setExpandedId(expandedId === group.id ? null : group.id)}
             />
@@ -290,6 +314,8 @@ function permissionName(capabilities: McpCapabilityDto[], scope: string) {
 
 function EventRow({
   group,
+  client,
+  onManage,
   capabilities,
   compact = false,
   onAuthorized,
@@ -297,8 +323,10 @@ function EventRow({
   onToggle,
 }: {
   group: CallGroup;
+  client?: McpClientDto;
+  onManage?: (client: McpClientDto) => void;
   capabilities: McpCapabilityDto[];
-  onAuthorized?: () => void;
+  onAuthorized?: () => void | Promise<void>;
   compact?: boolean;
   expanded: boolean;
   onToggle: () => void;
@@ -315,9 +343,14 @@ function EventRow({
   const title = group.first.toolName;
   const { authorizationScope, errorMessage, permissionDenied } = group.last;
   const requestedScope = group.multiStep ? null : group.last.requestedScope ?? authorizationScope;
-  const reason = bad ? errorMessage || (uncertainAudio ? '语音任务结果待核查。'
+  const denied = group.status === 'denied';
+  const showRelief = denied && !authorizationScope && (!!group.last.limitKind || !!group.last.currentlyAuthorized || !!onManage);
+  const historical = denied && group.last.limitKind ? errorMessage?.split('。')[0] : errorMessage;
+  const reason = bad ? historical || (uncertainAudio ? '语音任务结果待核查。'
     : audioRun ? '语音生成失败，请打开任务历史查看原因。' : '这条记录没有可用的失败原因。') : null;
-  const nextStep = authorizationScope
+  const nextStep = group.last.currentlyAuthorized || group.last.limitKind
+    ? '记录保留当时的拦截结果。放行只影响后续调用，请在客户端重新发起原请求。'
+    : authorizationScope
     ? '确认授权后，请在客户端重新发起调用。'
     : permissionDenied ? '请检查客户端现有授权，或联系管理员确认你的账号权限。'
     : uncertainAudio ? '请打开语音任务历史核查上游结果，确认前不要再次提交生成，避免重复计费。' : NEXT_STEP[group.status];
@@ -334,7 +367,7 @@ function EventRow({
       }
       setGrantOpen(false);
       toast.success('已授权，可在客户端重新发起调用');
-      onAuthorized?.();
+      await onAuthorized?.();
     } catch {
       setGrantError('连接中断。请刷新调用记录，确认授权结果。');
     } finally {
@@ -375,9 +408,11 @@ function EventRow({
         </span>
         <span className="mcp-event-kind">{group.multiStep ? `${group.steps.length} 步` : group.imageCount > 0 ? `${group.imageCount} 张图` : group.isWrite ? '写入' : '读取'}</span>
         <span className="mcp-event-duration">{group.elapsedMs > 0 && group.elapsedMs < 1000 ? `${Math.round(group.elapsedMs)}ms` : group.elapsedMs >= 1000 ? `${(group.elapsedMs / 1000).toFixed(1)}s` : '—'}</span>
-        <span className="mcp-event-status" style={{ background: st.bg, border: `1px solid ${st.border}`, color: st.color }}>{st.label}</span>
+        <span className="mcp-event-status" style={{ background: st.bg, border: `1px solid ${st.border}`, color: st.color }}>{denied ? '当时被拦截' : st.label}</span>
       </button>
-      {(authorizationScope || href) && <div className="mcp-event-actions">
+      {(showRelief || authorizationScope || href) && <div className="mcp-event-actions">
+      {showRelief && <CallRelief call={group.last} client={client} onChanged={() => onAuthorized?.()}
+        onManage={client && onManage ? () => onManage(client) : undefined} />}
       {authorizationScope && <Button size="sm" onClick={() => { setGrantError(null); setGrantOpen(true); }}>
         <ShieldCheck size={14} aria-hidden />快捷授权
       </Button>}
@@ -407,6 +442,7 @@ function EventRow({
           className="flex flex-col gap-2.5 rounded-b-lg px-3.5 py-3"
           style={{ background: 'var(--bg-sunken)', borderTop: '1px solid var(--border-faint)' }}
         >
+          {denied && errorMessage && <DetailRow label="当时原因" value={errorMessage} />}
           {bad && nextStep && <p className="mcp-event-next-step">{nextStep}</p>}
           <DetailRow label="工具" value={group.first.toolName} mono />
           {requestedScope && <DetailRow label="所需权限" value={requestedScope} mono />}

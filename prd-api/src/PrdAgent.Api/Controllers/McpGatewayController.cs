@@ -339,7 +339,7 @@ public class McpGatewayController : ControllerBase
             // 被挡住的洪水照样一条一条落库。所以一分钟内只落**第一条**：
             // 用户仍看得到「这把密钥被限流了」，后续同一分钟的重复不再堆进去。
             if (rate.SuppressLog) return ToolError(id, rate.Reason!);
-            return await DeniedAsync(id, log, rate.Reason!, ct);
+            return await DeniedAsync(id, log, rate.Reason!, ct, rate);
         }
 
         // 内置工具
@@ -362,7 +362,7 @@ public class McpGatewayController : ControllerBase
             // 否则一次参数写错就白扣一张图的额度。
             var verdict = await _usage.CheckAsync(log.KeyId, log.ImageCount, log.IsWrite, ct);
             if (!verdict.Allowed)
-                return await DeniedAsync(id, log, verdict.Reason!, ct);
+                return await DeniedAsync(id, log, verdict.Reason!, ct, verdict);
 
             var (path, body, err) = BuildBuiltinRequest(bt, args);
             if (err != null)
@@ -405,7 +405,7 @@ public class McpGatewayController : ControllerBase
         // 早先这里传 null 让闸门整个跳过日额度，等于给登记表接口开了一道无上限的后门。
         var dynVerdict = await _usage.CheckAsync(log.KeyId, 0, log.IsWrite, ct);
         if (!dynVerdict.Allowed)
-            return await DeniedAsync(id, log, dynVerdict.Reason!, ct);
+            return await DeniedAsync(id, log, dynVerdict.Reason!, ct, dynVerdict);
 
         // 先替换 Path 中的 {param} 占位（取自 arguments），已用于路径的键不再进 query/body
         var consumed = new HashSet<string>(StringComparer.Ordinal);
@@ -427,8 +427,10 @@ public class McpGatewayController : ControllerBase
             : _usage.ReleaseAsync(keyId, verdict.ReservedKind, verdict.ReservedAmount, verdict.ReservedDay, ct);
 
     /// <summary>被闸门挡下：记一条 denied，再把原因原样回给智能体（它会转述给用户）。</summary>
-    private async Task<JsonObject> DeniedAsync(JsonNode? id, McpCallLog log, string reason, CancellationToken ct)
+    private async Task<JsonObject> DeniedAsync(JsonNode? id, McpCallLog log, string reason, CancellationToken ct, McpQuotaVerdict? limit = null)
     {
+        log.LimitKind = limit?.LimitKind;
+        log.DeniedLimit = limit?.DeniedLimit;
         log.Status = "denied";
         log.ErrorMessage = reason;
         log.DurationMs = (int)(DateTime.UtcNow - log.CreatedAt).TotalMilliseconds;
