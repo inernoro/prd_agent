@@ -86,7 +86,15 @@ export type LogTaskSummary = {
   elapsedMs?: number | null;
 };
 
+export type RequestSpend = {
+  usd?: number | null;
+  source: 'reference' | 'reference_upper' | 'channel_reference' | 'reported' | 'snapshot' | 'no_usage' | 'unpriced' | 'currency' | 'tier' | 'usage_conflict';
+  reason: string;
+  referenceDate?: string | null;
+};
+
 export type LlmLogListItem = {
+  spend?: RequestSpend | null;
   taskSummary?: LogTaskSummary | null;
   id: string;
   requestId: string;
@@ -156,6 +164,7 @@ export type LlmLogListItem = {
 
 // ── 日志详情 ──
 export type LlmLogDetail = {
+  spend?: RequestSpend | null;
   id: string;
   requestId: string;
   releaseCommit?: string | null;
@@ -418,7 +427,28 @@ export type ServiceKeyOverview = {
   lastUsedAt?: string | null;
 };
 
+export type SpendTotal = {
+  from: string;
+  usd: number | null;
+  requests: number;
+  priced: number;
+  reported: number;
+  reference: number;
+  noUsage: number;
+  unpriced: number;
+};
+
+export type SpendAlert = { canEdit: boolean; enabled: boolean; thresholdUsd: number; previewOnly: boolean };
+export type SpendOverview = {
+  asOf: string;
+  today: SpendTotal;
+  week: SpendTotal;
+  month: SpendTotal;
+  alert: SpendAlert;
+};
+
 export type TenantOverviewData = {
+  noUsageRequests?: number;
   from: string;
   to: string;
   generatedAt: string;

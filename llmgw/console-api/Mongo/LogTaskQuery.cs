@@ -1,6 +1,7 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
 using PrdAgent.LlmGw.Models;
+using PrdAgent.LlmGw.Costs;
 
 namespace PrdAgent.LlmGw.Mongo;
 
@@ -42,7 +43,7 @@ public static class LogTaskQuery
         var normalize = BsonDocument.Parse("""
             {"$addFields":{
               "Actual":{"$convert":{"input":"$ProviderReportedCost","to":"decimal","onError":null,"onNull":null}},
-              "Estimate":{"$convert":{"input":"$EstimatedCost","to":"decimal","onError":null,"onNull":null}},
+              "Estimate":{"$ifNull":["$DisplaySpend.usd",{"$convert":{"input":"$EstimatedCost","to":"decimal","onError":null,"onNull":null}}]},
               "InputTokens":{"$convert":{"input":"$InputTokens","to":"long","onError":null,"onNull":null}},
               "OutputTokens":{"$convert":{"input":"$OutputTokens","to":"long","onError":null,"onNull":null}}
             }}
@@ -53,7 +54,7 @@ public static class LogTaskQuery
               "Currency":{"$toUpper":{"$trim":{"input":{"$convert":{
                 "input":{"$cond":[{"$ne":["$Actual",null]},
                   {"$cond":[{"$eq":[{"$ifNull":["$ProviderCostCurrency",""]},""]},"USD","$ProviderCostCurrency"]},
-                  "$EstimatedCostCurrency"]},
+                  {"$cond":[{"$ne":["$DisplaySpend.usd",null]},"USD","$EstimatedCostCurrency"]}]},
                 "to":"string","onError":"","onNull":""
               }}}}},
               "NoUsage":{"$or":[
@@ -116,7 +117,7 @@ public static class LogTaskQuery
             } }
         };
         var result = await logs.Aggregate(new AggregateOptions { AllowDiskUse = true })
-            .Match(filter)
+            .Match(filter).WithAmounts()
             .AppendStage<BsonDocument>(normalize)
             .AppendStage<BsonDocument>(recorded)
             .AppendStage<BsonDocument>(new BsonDocument("$group", byCurrency))
@@ -128,7 +129,7 @@ public static class LogTaskQuery
             Total = result["total"].AsBsonArray.FirstOrDefault()?["n"].ToInt64() ?? 0 };
         if (rows.Count == 0) return data;
         var ids = Builders<BsonDocument>.Filter.In("_id", rows.Select(row => row["Anchor"]));
-        var visible = await logs.Find(filter & ids).ToListAsync(ct);
+        var visible = await logs.Aggregate().Match(filter & ids).WithAmounts().ToListAsync(ct);
         if (fillCallerNames is not null) await fillCallerNames(visible);
         var docs = visible.ToDictionary(d => d["_id"]);
         foreach (var row in rows)

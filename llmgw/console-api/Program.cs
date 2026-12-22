@@ -103,6 +103,7 @@ var gatewayMongoClient = string.Equals(gatewayMongoConn, mongoConn, StringCompar
     : new MongoClient(gatewayMongoConn);
 var mapDatabase = mapMongoClient.GetDatabase(mongoDb);
 var mapPreviewScope = MapPreviewGrant.Scope(config["CDS_PROJECT_ID"], config["CDS_PREVIEW_URL"]);
+var spendAlertScope = GatewayDailySpendAlert.SettingsScope(config["CDS_PROJECT_ID"], config["CDS_PREVIEW_URL"]);
 var mapPreviewOrigin = mapPreviewScope is null ? null : new Uri(config["CDS_PREVIEW_URL"]!);
 var gatewayDatabase = gatewayMongoClient.GetDatabase(gatewayDbName);
 var mapSsoTickets = gatewayDatabase.GetCollection<BsonDocument>("llmgw_map_sso_tickets");
@@ -2830,6 +2831,48 @@ app.MapPost("/gw/members/{id}/invalidate-sessions", async (HttpContext http, str
 // ───────────────────────────── 日志列表（需鉴权）─────────────────────────────
 app.MapGatewayConsumptionAlerts(gatewayDatabase, jsonOptions);
 
+// 自然日消费独立于概览的滚动时间筛选，权限和日志列表完全相同。
+app.MapGet("/gw/spend", async (HttpContext http) =>
+{
+    var window = GatewaySpendWindow.At(DateTime.UtcNow);
+    var days = await SpendQueries.CalendarAsync(logs, http, window);
+    var settings = await SpendQueries.ReadSettingsAsync(gatewayDatabase, http, internalTenantId, spendAlertScope);
+    return Json(ApiEnvelope<object>.Ok(new
+    {
+        asOf = window.AsOfUtc.ToString("O"),
+        today = window.Sum(days, window.DayUtc),
+        week = window.Sum(days, window.WeekUtc),
+        month = window.Sum(days, window.MonthUtc),
+        alert = settings
+    }), jsonOptions);
+}).RequireAuthorization("UsageRead");
+
+app.MapPut("/gw/spend/alert", async (HttpContext http, [FromBody] ChangeSpendAlert body) =>
+{
+    var access = TenantAccess.GetRequired(http);
+    if (spendAlertScope is null || !SpendQueries.CanSubscribe(http, access, internalTenantId))
+        return Json(ApiEnvelope<object>.Fail("MAP_ACCOUNT_REQUIRED", "请从 MAP 用已绑定的管理员账号进入网关。"), jsonOptions, 403);
+    if (body.Enabled is not bool enabled || body.ThresholdUsd is not decimal threshold || !GatewayDailySpendAlert.ValidThreshold(threshold))
+        return Json(ApiEnvelope<object>.Fail("INVALID_DAILY_THRESHOLD", "请输入 0.01 到 999999999.99 之间的美元金额，最多两位小数。"), jsonOptions, 400);
+    var auditId = await BeginRequiredOperationAuditAsync(operationAudits, http, "spend.alert.update", "daily_spend_alert",
+        access.UserId, "个人消费提醒", new BsonDocument { { "Enabled", enabled }, { "ThresholdUsd", threshold } });
+    try
+    {
+        var now = DateTime.UtcNow;
+        var update = Builders<BsonDocument>.Update.Set("Enabled", enabled).Set("ThresholdUsd", new BsonDecimal128(threshold))
+            .Set("MembershipId", access.MembershipId).Set("UpdatedAt", now).SetOnInsert("CreatedAt", now);
+        await gatewayDatabase.GetCollection<BsonDocument>(GatewayDailySpendAlert.Collection)
+            .UpdateOneAsync(SpendQueries.SubscriptionFilter(http, access, spendAlertScope), update, new UpdateOptions { IsUpsert = true }, http.RequestAborted);
+    }
+    catch
+    {
+        await TryCompleteRequiredOperationAuditAsync(operationAudits, access.TenantId, auditId, false, "alert_setting_write_failed");
+        throw;
+    }
+    await CompleteRequiredOperationAuditAsync(operationAudits, access.TenantId, auditId, true, null);
+    return Json(ApiEnvelope<SpendAlertSettings>.Ok(new(true, enabled, threshold, spendAlertScope != GatewayDailySpendAlert.DeliveryScope)), jsonOptions);
+}).RequireAuthorization("ConfigWrite");
+
 app.MapLogTraceEndpoints(logs, mapDatabase, MapListItem, MapProviderAttempts, jsonOptions, internalTenantId);
 
 app.MapGet("/gw/logs", async (
@@ -2867,12 +2910,12 @@ app.MapGet("/gw/logs", async (
     // （StartedAt 是毫秒精度，忙时并列很常见），跨页边界就会重复一批、漏掉一批。
     // 前端改成瀑布累加后这不再只是「某页重复一行」：重复行把 rows.length 顶高，
     // `rows.length < total` 提前变假，用户看到「已全部加载」而记录其实还缺。
-    var docs = await logs.Find(filter)
+    var docs = await logs.Aggregate().Match(filter)
         .Sort(members ? Builders<BsonDocument>.Sort.Ascending("StartedAt").Ascending("_id")
             : Builders<BsonDocument>.Sort.Descending("StartedAt").Ascending("_id"))
         .Skip((p - 1) * ps)
         .Limit(ps)
-        .ToListAsync();
+        .WithAmounts().ToListAsync(http.RequestAborted);
 
     await LogAppCallerNames.FillMissingAsync(http, docs, gatewayDatabase, mapDatabase, internalTenantId);
     var data = new LogsListData
@@ -2997,7 +3040,7 @@ app.MapGet("/gw/logs/summary", async (
         .Include("Model")
         .Include("Provider")
         .Include("ProviderAttempts");
-    var docs = await logs.Find(filter).Project(projection).ToListAsync();
+    var docs = await logs.Aggregate().Match(filter).ForSummary().Project<BsonDocument>(projection).ToListAsync(http.RequestAborted);
     var physicalDocs = await logs.Find(physicalFilter).Project(projection).ToListAsync();
     var physicalAttempts = physicalDocs
         .SelectMany(MapProviderAttempts)
@@ -3006,9 +3049,7 @@ app.MapGet("/gw/logs/summary", async (
     var internalStatusQueries = physicalAttempts.LongCount(IsProviderPollAttempt);
 
     var durations = docs.Select(d => d.AsNullableLong("DurationMs")).Where(d => d is > 0).Select(d => d!.Value).ToList();
-    // 「这次调用算没算出钱」由写入时的 CostStatus 直接回答，不再在这里按价格字段反推一遍。
-    // 反推是判据分裂的温床：写入侧改了口径、统计侧还按老规矩算，两边各自正确、合起来对不上。
-    // 存量日志没有这个字段，才回退到旧的反推口径。
+    // 只读消费视图已在数据库内选取一笔金额，原始价格快照保留给对账。
     var classified = docs
         .Select(d => new
         {
@@ -3138,7 +3179,7 @@ app.MapGet("/gw/overview", async (HttpContext http, string? from, string? to) =>
         .Include("AppCallerCodeDisplayName")
         .Include("AppCallerTitle")
         .Include("Model");
-    var docs = await logs.Find(overviewFilter).Project(projection).ToListAsync();
+    var docs = await logs.Aggregate().Match(overviewFilter).ForSummary().Project<BsonDocument>(projection).ToListAsync(http.RequestAborted);
 
     var now = DateTime.UtcNow;
     var keyProjection = Builders<BsonDocument>.Projection
@@ -3151,10 +3192,10 @@ app.MapGet("/gw/overview", async (HttpContext http, string? from, string? to) =>
     var recentRequests = new List<LlmLogListItem>();
     if (canReadRecentRequests)
     {
-        var recentDocs = await logs.Find(overviewFilter)
+        var recentDocs = await logs.Aggregate().Match(overviewFilter)
             .Sort(Builders<BsonDocument>.Sort.Descending("StartedAt"))
-            .Limit(5)
-            .ToListAsync();
+            .Limit(5).WithAmounts()
+            .ToListAsync(http.RequestAborted);
         await LogAppCallerNames.FillMissingAsync(http, recentDocs, gatewayDatabase, mapDatabase, internalTenantId);
         recentRequests = recentDocs.Select(MapListItem).ToList();
     }
@@ -3223,6 +3264,7 @@ app.MapGet("/gw/overview", async (HttpContext http, string? from, string? to) =>
         ActiveUsers = activeUserIds,
         PricedRequests = pricedDocs.Count,
         UnknownCostRequests = docs.Count - pricedDocs.Count,
+        NoUsageRequests = docs.LongCount(d => ResolveLogCostStatus(d) == GatewayCostStatusNames.NoUsage),
         PriceCoveragePercent = docs.Count == 0
             ? 0m
             : Math.Round(pricedDocs.Count * 100m / docs.Count, 1, MidpointRounding.AwayFromZero),
@@ -3433,7 +3475,7 @@ app.MapGet("/gw/logs/sessions", async (
 app.MapGet("/gw/logs/{id}", async (HttpContext http, string id) =>
 {
     var filter = TenantAccess.FilterTeamScope(http, Builders<BsonDocument>.Filter.Eq("_id", id));
-    var doc = await logs.Find(filter).FirstOrDefaultAsync();
+    var doc = await logs.Aggregate().Match(filter).Limit(1).WithAmounts().FirstOrDefaultAsync(http.RequestAborted);
     if (doc is null)
     {
         return Json(ApiEnvelope<LlmLogDetail>.Fail("NOT_FOUND", "日志不存在"), jsonOptions, statusCode: 404);
@@ -4873,6 +4915,8 @@ app.MapGet("/gw/logical-models/usage", async (HttpContext http, int? days) =>
 
     var pipeline = new EmptyPipelineDefinition<BsonDocument>()
         .Match(filter)
+        .AppendStage<BsonDocument, BsonDocument, BsonDocument>(GatewaySpend.WithSpend())
+        .AppendStage<BsonDocument, BsonDocument, BsonDocument>(GatewaySpend.ForUsdSummary())
         .AppendStage<BsonDocument, BsonDocument, BsonDocument>(group);
     var rows = await logs.Aggregate(pipeline).ToListAsync();
 
@@ -17177,19 +17221,7 @@ static FilterDefinition<BsonDocument> BuildFilter(
     return fb.And(filters);
 }
 
-static FilterDefinition<BsonDocument> BuildBusinessOperationFilter()
-{
-    var fb = Builders<BsonDocument>.Filter;
-    var legacyBusiness = fb.And(
-        BuildLegacyOperationFilter(),
-        fb.Ne("IsHealthProbe", true),
-        fb.Or(
-            fb.Ne("RequestType", "video-gen"),
-            fb.Nin("HttpMethod", new[] { "GET", "DELETE" })));
-    return fb.And(fb.Not(LogTraceQuery.LegacySummary), fb.Or(
-        fb.In("Operation", new[] { "invoke", "submit" }),
-        legacyBusiness));
-}
+static FilterDefinition<BsonDocument> BuildBusinessOperationFilter() => GatewaySpendWindow.BusinessRequests();
 
 static FilterDefinition<BsonDocument> BuildOperationFilter(string operation)
 {
@@ -17505,6 +17537,7 @@ static LlmLogListItem MapListItem(BsonDocument d) => new()
     ImageSuccessCount = d.AsNullableInt("ImageSuccessCount"),
     EstimatedCost = d.AsNullableDecimal("EstimatedCost"),
     EstimatedCostCurrency = d.AsNullableString("EstimatedCostCurrency"),
+    Spend = RequestSpend.Read(d),
     EstimatedCostUsd = d.AsNullableDecimal("EstimatedCostUsd"),
     CostKind = ResolveLogCostKind(d),
     PriceSnapshotHash = d.AsNullableString("PriceSnapshotHash"),
@@ -17598,6 +17631,7 @@ static LlmLogDetail MapDetail(BsonDocument d) => new()
     EstimatedCallCost = d.AsNullableDecimal("EstimatedCallCost"),
     EstimatedCost = d.AsNullableDecimal("EstimatedCost"),
     EstimatedCostCurrency = d.AsNullableString("EstimatedCostCurrency"),
+    Spend = RequestSpend.Read(d),
     EstimatedCostUsd = d.AsNullableDecimal("EstimatedCostUsd"),
     PriceSnapshotHash = d.AsNullableString("PriceSnapshotHash"),
     ProviderRequestId = d.AsNullableString("ProviderRequestId"),
@@ -19285,6 +19319,8 @@ static async Task<CallTraceLedger> BuildCallTraceLedgerAsync(
     });
     var pipeline = new EmptyPipelineDefinition<BsonDocument>()
         .Match(filter)
+        .AppendStage<BsonDocument, BsonDocument, BsonDocument>(GatewaySpend.WithSpend())
+        .AppendStage<BsonDocument, BsonDocument, BsonDocument>(GatewaySpend.ForUsdSummary())
         .AppendStage<BsonDocument, BsonDocument, BsonDocument>(group);
     var row = await logs.Aggregate(pipeline).FirstOrDefaultAsync();
     if (row is null) return ledger;

@@ -1,7 +1,7 @@
 // OpenRouter 风格日志视图的自包含工具/注册表（移植自 prd-admin llmLogsView.helpers + protocolRegistry）。
 // 注册表模式：列定义/时间段/指标/协议色集中一处，禁组件内 switch 硬编码。
 
-import type { LlmLogListItem } from './types';
+import type { LlmLogListItem, RequestSpend } from './types';
 
 export const DASH = '—';
 
@@ -85,6 +85,28 @@ export function costKindLabel(kind?: string | null, provider?: string | null): s
 export function costKindBadgeLabel(kind?: string | null, provider?: string | null): string {
   if (kind === 'official_baseline_estimate') return '官方基准价估算';
   return costKindLabel(kind, provider);
+}
+
+export function spendEvidence(spend?: RequestSpend | null) {
+  if (!spend) return null;
+  let label: string;
+  switch (spend.source) {
+    case 'reference': label = '公开价估算'; break;
+    case 'channel_reference': label = '模型参考价'; break;
+    case 'reference_upper': label = '按较高价估算'; break;
+    case 'reported': label = '上游金额'; break;
+    case 'snapshot': label = '请求时估算'; break;
+    case 'no_usage': label = '无可计价用量'; break;
+    case 'currency': label = '原币单列'; break;
+    case 'tier': label = '待补档位价'; break;
+    case 'usage_conflict': label = '用量待核对'; break;
+    default: label = '待补价';
+  }
+  return {
+    label,
+    title: spend.referenceDate ? spend.reason + ' · OpenAI Standard · ' + spend.referenceDate : spend.reason,
+    amount: spend.usd == null ? null : fmtCost(spend.usd, 'USD'),
+  };
 }
 
 export function fmtShortTime(iso?: string | null): string {
