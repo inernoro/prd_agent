@@ -104,7 +104,9 @@ export function spendEvidence(spend?: RequestSpend | null) {
   }
   return {
     label,
-    title: spend.referenceDate ? spend.reason + ' · OpenAI Standard · ' + spend.referenceDate : spend.reason,
+    title: [spend.reason, spend.referenceDate && 'OpenAI Standard · ' + spend.referenceDate,
+      spend.usd != null ? spend.usd.toLocaleString('en-US', { maximumFractionDigits: 12 }) + ' USD' : null]
+      .filter(Boolean).join(' · '),
     amount: spend.usd == null ? null : fmtCost(spend.usd, 'USD'),
   };
 }

@@ -10,6 +10,7 @@ test('收费依据区分上游、原价、补估和未知，零金额也保留',
   assert.equal(spendEvidence({ source: 'reported', usd: 0 }).amount, '$0');
   assert.equal(spendEvidence({ source: 'no_usage', usd: null }).amount, null);
   assert.equal(spendEvidence({ source: 'reference', usd: .13784225 }).label, '公开价估算');
+  assert.match(spendEvidence({ source: 'reference', usd: .13784225 }).title, /0\.13784225 USD/);
   assert.equal(spendEvidence({ source: 'channel_reference', usd: .1 }).label, '模型参考价');
   assert.equal(spendEvidence({ source: 'reference_upper', usd: .1 }).label, '按较高价估算');
   assert.match(spendEvidence({ source: 'reference', reason: '补估', referenceDate: '2026-12-22' }).title, /2026-12-22/);
@@ -56,7 +57,7 @@ test('自然周和月可查看逐条记录，按本人设置和关闭提醒，�
   let root;
   try {
     const { createRoot } = await import('react-dom/client');
-    const { CalendarSpend } = await runner.ssrLoadModule('/src/components/CalendarSpend.tsx');
+    const { CalendarSpend, EntrySpend } = await runner.ssrLoadModule('/src/components/CalendarSpend.tsx');
     const mount = async (key, canReadLogs = true) => act(async () => root.render(
       React.createElement(router.MemoryRouter, null, React.createElement(CalendarSpend, { key, canReadLogs }))));
     const container = document.querySelector('#root');
@@ -68,6 +69,9 @@ test('自然周和月可查看逐条记录，按本人设置和关闭提醒，�
       Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(input, value);
       input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
+    await act(async () => root.render(React.createElement(router.MemoryRouter, null, React.createElement(EntrySpend))));
+    assert.match(container.textContent, /本周 .*450.15.*本月 .*180.01/);
+    assert.equal(container.querySelector('a').getAttribute('href'), '/');
     await mount('a');
     assert.match(container.textContent, /本周消费.*\$450.15.*本月消费.*\$180.01/);
     assert.match(container.textContent, /2 条待计价.*4 条无用量/);
@@ -100,6 +104,11 @@ test('自然周和月可查看逐条记录，按本人设置和关闭提醒，�
     await mount('restricted', false);
     assert.equal(container.querySelector('a,button'), null);
     assert.match(container.textContent, /待核算/);
+    response.today.requests = response.today.noUsage;
+    response.today.priced = 0;
+    response.today.unpriced = 0;
+    await mount('no-usage', false);
+    assert.match(container.textContent, /无可计费用量/);
     globalThis.__spendFixture.read = async () => ({ success: false });
     await mount('failed');
     assert.match(container.textContent, /消费暂时无法读取/);

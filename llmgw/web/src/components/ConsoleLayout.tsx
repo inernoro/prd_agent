@@ -15,6 +15,7 @@ import { shortcutHint } from '@/components/BugReportCore';
 import { getAvailableTenants, setSession, switchTenant } from '@/lib/api';
 import type { AvailableTenant } from '@/lib/types';
 import { useAuth } from '@/lib/auth';
+import { EntrySpend } from './CalendarSpend';
 import { canAccessPage, canUseCapability, type ConsolePage } from '@/lib/access';
 import { useThemePreference } from '@/lib/theme';
 import { canOpenTutorials, resolveMapHomeHref, resolveTutorialHref, usePlatformMapHome } from '@/lib/mapNavigation';
@@ -202,6 +203,9 @@ export function ConsoleLayout() {
           <span>LLM Gateway</span>
         </div>
 
+        {isQuickstart && canAccessPage(tenant, 'home') && (
+          <EntrySpend key={JSON.stringify([tenant?.id, tenant?.role, user?.username])} />
+        )}
         {!isQuickstart && renderTenantSwitcher('lg-desktop-tenant-switcher')}
 
         {!isQuickstart && (canSearchRequests ? <form className="lg-global-search" role="search" onSubmit={submitSearch}>

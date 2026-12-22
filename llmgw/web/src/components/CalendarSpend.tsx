@@ -13,13 +13,19 @@ function displayAmount(value: number | null) {
   return value.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 }
 
+function periodAmount(total: SpendTotal) {
+  if (total.requests > 0 && total.requests === total.noUsage) return '无可计费用量';
+  const amount = displayAmount(total.usd);
+  return total.priced > total.reported ? '≈ ' + amount : amount;
+}
+
 function Period({ label, total, asOf, canReadLogs }: {
   label: string; total: SpendTotal; asOf: string; canReadLogs: boolean;
 }) {
   const from = new Date(total.from + 'T00:00:00+08:00').toISOString();
   const title = [total.reported + ' 条上游金额', (total.priced - total.reported) + ' 条估算',
     '其中 ' + total.reference + ' 条按公开价补算', total.noUsage + ' 条无用量'].join(' · ');
-  const amount = displayAmount(total.usd);
+  const amount = periodAmount(total);
   return (
     <div title={title}>
       <dt>{label}消费 <span>{total.from.slice(5).replace('-', '/')} 起</span></dt>
@@ -90,13 +96,10 @@ function AlertEditor({ settings, onClose, onSaved }: {
   );
 }
 
-export function CalendarSpend({ canReadLogs }: { canReadLogs: boolean }) {
+function useSpend(editing = false) {
   const [data, setData] = useState<SpendOverview | null>(null);
-  const [editing, setEditing] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [revision, setRevision] = useState(0);
-  const [saved, setSaved] = useState('');
-  const header = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (editing) return;
     let active = true;
@@ -126,6 +129,31 @@ export function CalendarSpend({ canReadLogs }: { canReadLogs: boolean }) {
     };
   }, [revision, editing]);
 
+  return { data, setData, unavailable, reload: () => setRevision(n => n + 1) };
+}
+
+// MAP 单点登录和独立登录通常先到接入页，保持原有的对话与引导入口。
+export function EntrySpend() {
+  const { data, unavailable } = useSpend();
+  return (
+    <Link to="/" className="lg-entry-spend" title="查看消费概览和每日提醒"
+      aria-label={data
+        ? '本周消费 ' + periodAmount(data.week) + '，本月消费 ' + periodAmount(data.month) + '，打开消费概览'
+        : '打开消费概览'}>
+      {data && !unavailable ? <>
+        <span>本周 <strong>{periodAmount(data.week)}</strong></span>
+        <span>本月 <strong>{periodAmount(data.month)}</strong></span>
+      </> : <span>{unavailable ? '前往概览重试' : '正在汇总消费…'}</span>}
+      <ArrowUpRight size={14} aria-hidden />
+    </Link>
+  );
+}
+
+export function CalendarSpend({ canReadLogs }: { canReadLogs: boolean }) {
+  const [editing, setEditing] = useState(false);
+  const { data, setData, unavailable, reload } = useSpend(editing);
+  const [saved, setSaved] = useState('');
+  const header = useRef<HTMLDivElement>(null);
   const alert = data?.alert;
   const exceeded = alert?.enabled && data?.today.usd != null && data.today.usd > alert.thresholdUsd;
   const time = data && new Date(data.asOf).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hourCycle: 'h23', hour: '2-digit', minute: '2-digit' });
@@ -145,7 +173,7 @@ export function CalendarSpend({ canReadLogs }: { canReadLogs: boolean }) {
       </div>
       {unavailable ? <div className="lg-inline-alert" role="alert">
         {data ? '更新失败，以下为上次读取的金额。' : '消费暂时无法读取。'}
-        <Button size="sm" onClick={() => setRevision(n => n + 1)}><RefreshCw size={14} />重新读取</Button>
+        <Button size="sm" onClick={reload}><RefreshCw size={14} />重新读取</Button>
       </div> : null}
       {!data && !unavailable ? <div className="lg-calendar-loading" role="status">正在汇总消费…</div> : null}
       {data ? <>
@@ -156,7 +184,7 @@ export function CalendarSpend({ canReadLogs }: { canReadLogs: boolean }) {
         </dl>
         <div className="lg-calendar-caption">
           <span>优先采用上游金额，其余按请求单价或公开价估算。待计价和无用量请求未计入。</span>
-          {alert?.previewOnly ? <span>预览环境仅预演提醒，不发送通知。</span> : null}
+          {alert?.previewOnly && !editing ? <span>预览环境仅预演提醒，不发送通知。</span> : null}
           {exceeded ? <strong>今日已超过提醒金额</strong> : null}
           {saved ? <span role="status">{saved}</span> : null}
         </div>
