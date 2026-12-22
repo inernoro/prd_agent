@@ -4,11 +4,9 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
-  BellRing,
   FileText,
   Globe,
   KeyRound,
-  Layers,
   Loader2,
   MoreHorizontal,
   Plus,
@@ -102,7 +100,12 @@ import {
   ProviderProxyDrawer,
   ProviderRowMenu,
 } from '@/components/a3/ProviderExtraDrawers';
-import { PocketGroupDrawer, PocketGroupSummaryBar } from '@/components/a3/PocketGroupDrawer';
+import {
+  BarkHeaderLink,
+  PocketGroupDrawer,
+  PocketGroupDrawerSection,
+  PocketGroupSummaryBar,
+} from '@/components/a3/PocketGroupDrawer';
 
 type PlatformSection = 'provider' | 'catalog' | 'imagegen';
 type ProviderFilter = 'all' | 'attn' | 'off';
@@ -709,12 +712,7 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
         }
         actions={
           <>
-            {canWrite ? (
-              <Link className="a3-btn is-ghost" to="/gateway-settings#bark-alerts" data-a3="open-bark-alerts">
-                <BellRing className="a3-ic-sm" />
-                {barkSummary?.enabled ? `Bark 告警（${barkSummary.devices.filter((d) => d.enabled).length} 台）` : 'Bark 告警'}
-              </Link>
-            ) : null}
+            {canWrite ? <BarkHeaderLink summary={barkSummary} /> : null}
             <button type="button" className="a3-btn is-ghost" data-a3="open-netdiag" onClick={() => q.set({ open: 'netdiag', tab: null, rt: null })}>
               <Globe className="a3-ic-sm" />网络诊断
             </button>
@@ -1138,24 +1136,11 @@ export function PlatformsPage({ section = 'provider' }: { section?: PlatformSect
             {tab === 'key' ? (
               <>
                 {p.authority === 'llm_gateway' ? (
-                  <Sec
-                    title="三口袋防超限轮换（1主力 / 2超限 / 3兜底）"
-                    action={canWrite ? (
-                      <button
-                        type="button"
-                        className="a3-link is-accent a3-small"
-                        onClick={() => q.set({ open: `pockets-${p.id}`, pg: null, tab: null })}
-                      >
-                        <Layers className="a3-ic-sm" />打开口袋组工作台
-                      </button>
-                    ) : null}
-                  >
-                    <PocketGroupSummaryBar
-                      groups={pocketGroups.filter((g) => g.platformId === p.id)}
-                      canWrite={canWrite}
-                      onOpenManage={(pgId) => q.set({ open: `pockets-${p.id}`, pg: pgId ?? null, tab: null })}
-                    />
-                  </Sec>
+                  <PocketGroupDrawerSection
+                    groups={pocketGroups.filter((g) => g.platformId === p.id)}
+                    canWrite={canWrite}
+                    onOpenManage={(pgId) => q.set({ open: `pockets-${p.id}`, pg: pgId ?? null, tab: null })}
+                  />
                 ) : null}
                 <ProviderKeyTabContent
                 provider={p}

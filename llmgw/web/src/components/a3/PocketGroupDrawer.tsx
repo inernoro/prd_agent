@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, KeyRound, Loader2, Plus, RefreshCw, ShieldCheck, Trash2, Zap } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { BellRing, CheckCircle2, KeyRound, Layers, Loader2, Plus, RefreshCw, ShieldCheck, Trash2, Zap } from 'lucide-react';
 import {
   checkApiKey,
   createPocketGroup,
@@ -8,11 +9,49 @@ import {
   updatePocketGroup,
 } from '@/lib/api';
 import type {
+  BarkAlertSettings,
   PlatformItem,
   PocketGroupItem,
   UpsertPocketSlotInput,
 } from '@/lib/types';
 import { Drawer, Sec, Tag } from './kit';
+
+export function BarkHeaderLink({ summary }: { summary: BarkAlertSettings | null }) {
+  const activeCount = summary?.enabled ? summary.devices.filter((d) => d.enabled).length : 0;
+  return (
+    <Link className="a3-btn is-ghost" to="/gateway-settings#bark-alerts" data-a3="open-bark-alerts">
+      <BellRing className="a3-ic-sm" />
+      {summary?.enabled ? `Bark 告警（${activeCount} 台）` : 'Bark 告警'}
+    </Link>
+  );
+}
+
+export function PocketGroupDrawerSection({
+  groups,
+  canWrite,
+  onOpenManage,
+}: {
+  groups: PocketGroupItem[];
+  canWrite: boolean;
+  onOpenManage: (groupId?: string | 'new') => void;
+}) {
+  return (
+    <Sec
+      title="三口袋防超限轮换（1主力 / 2超限 / 3兜底）"
+      action={canWrite ? (
+        <button
+          type="button"
+          className="a3-link is-accent a3-small"
+          onClick={() => onOpenManage()}
+        >
+          <Layers className="a3-ic-sm" />打开口袋组工作台
+        </button>
+      ) : null}
+    >
+      <PocketGroupSummaryBar groups={groups} canWrite={canWrite} onOpenManage={onOpenManage} />
+    </Sec>
+  );
+}
 
 export const REFILL_SCHEDULE_PRESETS: Array<{ value: string; label: string }> = [
   { value: 'daily:10:00,18:00', label: '每日 10:00 与 18:00 自动刷新（财务双班充值）' },

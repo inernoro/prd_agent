@@ -2163,6 +2163,38 @@ if (gatewayCollectionInfos.length === 0 && !gatewayDbDeclared) {
     { name: "idx_llmgw_key_loop_alerts_target_status" }
   )
   // end collection: llmgw_key_loop_alerts
+
+  // collection: llmgw_key_pocket_groups
+  // 上游多额度口袋组（1号主力 / 2号超限 / 3号兜底）按租户与平台查询，以及后台充值回血扫描。
+  ensureCatalogIndex("llmgw_key_pocket_groups",
+    { "TenantId": 1, "PlatformId": 1, "IsDefault": -1, "CreatedAt": 1 },
+    { name: "idx_llmgw_key_pocket_groups_tenant_platform" }
+  )
+  ensureCatalogIndex("llmgw_key_pocket_groups",
+    { "Enabled": 1, "Pockets.State": 1, "Pockets.NextRefillAt": 1 },
+    { name: "idx_llmgw_key_pocket_groups_refill_due" }
+  )
+  // end collection: llmgw_key_pocket_groups
+
+  // collection: llmgw_bark_deliveries
+  // Bark 手机推送第三方响应脱敏审计回执（30 天自动过期 + 按租户时间倒序查询）。
+  ensureCatalogIndex("llmgw_bark_deliveries",
+    { "StartedAt": 1 },
+    { name: "ttl_llmgw_bark_deliveries_30d", expireAfterSeconds: 2592000 }
+  )
+  ensureCatalogIndex("llmgw_bark_deliveries",
+    { "TenantId": 1, "StartedAt": -1 },
+    { name: "idx_llmgw_bark_deliveries_tenant_started" }
+  )
+  // end collection: llmgw_bark_deliveries
+
+  // collection: llmgw_bark_cooldowns
+  // Bark 同类事件防轰炸冷却去重键到期自动清理。
+  ensureCatalogIndex("llmgw_bark_cooldowns",
+    { "ExpiresAt": 1 },
+    { name: "ttl_llmgw_bark_cooldowns", expireAfterSeconds: 0 }
+  )
+  // end collection: llmgw_bark_cooldowns
 }
 
 
