@@ -1,4 +1,5 @@
-import { Activity, AlertCircle, ArrowUpLeft, Bell, Check, Clock, Edit3, Folder, FolderPlus, Grid2X2, Hash, Layers, LayoutGrid, Link2, List, Maximize, MessageSquare, MoreHorizontal, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
+import { Activity, AlertCircle, ArrowUpLeft, Bell, Check, Clock, Edit3, Folder, FolderPlus, GitMerge, Grid2X2, Hash, Layers, LayoutGrid, Link2, List, Maximize, MessageSquare, MoreHorizontal, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
+import { CdsGem } from '@/components/brand/CdsGem';
 import { MotionLink as Link, useLastReturnedSurfaceCard } from '@/components/layout/RouteMotion';
 import { cardSnapshot } from '@/components/layout/CardVisit';
 import { SurfaceCard } from '@/components/layout/SurfaceCard';
@@ -297,16 +298,33 @@ type StatusChangeSummary = {
   isUnread: boolean;
 };
 
+export function designStatusReminderSignature(entry: DesignEntry): string {
+  const latest = latestDesign(entry);
+  return [
+    latest.version,
+    designStatus(entry),
+    entry.reviewRequested ? '1' : '0',
+    entry.control?.control?.id ?? '',
+    entry.control?.state ?? '',
+    failedBaseline(entry) ?? '',
+    designEntryUpdatedAt(entry),
+  ].join('|');
+}
+
 function summarizeDesignStatusChange(
   entry: DesignEntry,
   viewer: DesignViewerState,
   whoNeedsMe?: WhoNeedsMeCue,
+  isReminderDismissed = false,
 ): StatusChangeSummary {
   const version = latestDesign(entry);
+  const status = designStatus(entry);
+  if (isReminderDismissed) {
+    return { detail: `当前状态：${statusNames[status]}（已确认消除提醒）`, hasTransition: false, isUnread: false };
+  }
   const unread = newDesignLabel(entry, viewer);
   const viewed = viewer.designs?.[entry.id];
   const held = controlShort(entry.control);
-  const status = designStatus(entry);
   const failed = failedBaseline(entry);
   const latestRec = latestDesignRecordAt(entry);
   const latestFb = entry.librarySummary?.latestFeedbackAt ?? '';
@@ -820,6 +838,7 @@ type CardProps = {
   onLarge: (entry: DesignEntry, version: DesignVersion) => void;
   task?: CardTask;
   whoNeedsMe?: WhoNeedsMeCue;
+  reminderDismissed?: boolean;
   showKindBadge?: boolean;
   folderName?: string;
   onOpenFolder?: () => void;
@@ -844,6 +863,7 @@ function DesignCard({
   onLarge,
   task,
   whoNeedsMe,
+  reminderDismissed,
   showKindBadge,
   folderName,
   onOpenFolder,
@@ -861,11 +881,11 @@ function DesignCard({
   const updatedAt = designEntryUpdatedAt(entry);
   const status = designStatus(entry);
   const failed = failedBaseline(entry);
-  const action = task ?? (failed === undefined ? undefined : { label: `V${failed} 未通过`, href: href + '&tab=accept&version=' + failed });
+  const action = reminderDismissed ? undefined : (task ?? (failed === undefined ? undefined : { label: `V${failed} 未通过`, href: href + '&tab=accept&version=' + failed }));
   const target = action && 'href' in action ? action.href : href;
-  const unread = newDesignLabel(entry, viewer);
+  const unread = reminderDismissed ? undefined : newDesignLabel(entry, viewer);
   const held = controlShort(entry.control);
-  const changeSummary = summarizeDesignStatusChange(entry, viewer, whoNeedsMe);
+  const changeSummary = summarizeDesignStatusChange(entry, viewer, whoNeedsMe, reminderDismissed);
   const framework = workspace.frameworks.find(row => row.id === version.framework);
   const refBoardId = sourceBoardIdOfVersion(version.note, version.tags);
   const visibleTags = (() => {
@@ -1110,7 +1130,9 @@ function DesignBoardCard({
   onSelectTag,
   canEdit,
   folderOptions = [],
+  mergeTargets = [],
   onPatchBoard,
+  onMergeBoard,
   onDeleteBoard,
   onDragStartItem,
   onDragEndItem,
@@ -1128,7 +1150,9 @@ function DesignBoardCard({
   onSelectTag?: (tag: string) => void;
   canEdit?: boolean;
   folderOptions?: Array<{ key: string; name: string; scope?: DesignModuleRef }>;
+  mergeTargets?: Array<{ id: string; title: string }>;
   onPatchBoard?: (boardId: string, patch: BoardMetaPatch) => void | boolean | Promise<void | boolean>;
+  onMergeBoard?: (sourceBoardId: string, targetBoardId: string) => void | boolean | Promise<void | boolean>;
   onDeleteBoard?: (boardId: string) => void | boolean | Promise<void | boolean>;
   onDragStartItem?: (item: DraggedDesignItem, event: ReactDragEvent<HTMLElement>) => void;
   onDragEndItem?: () => void;
@@ -1140,6 +1164,9 @@ function DesignBoardCard({
   const [renamingTitle, setRenamingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(board.title);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [mergingOpen, setMergingOpen] = useState(false);
+  const [mergeTargetId, setMergeTargetId] = useState(() => mergeTargets[0]?.id ?? '');
+  const [mergingBusy, setMergingBusy] = useState(false);
   const [optimisticTags, setOptimisticTags] = useState<string[] | null>(null);
   const serverTagsRef = useRef<string[]>(board.tags ?? []);
   const latestTagsRef = useRef<string[]>(board.tags ?? []);
@@ -1150,7 +1177,16 @@ function DesignBoardCard({
   useEffect(() => {
     setTitleDraft(board.title);
     setConfirmingDelete(false);
+    setMergingOpen(false);
   }, [board.id, board.title]);
+
+  useEffect(() => {
+    if (!mergeTargets.length) {
+      setMergeTargetId('');
+    } else if (!mergeTargets.some(item => item.id === mergeTargetId)) {
+      setMergeTargetId(mergeTargets[0]!.id);
+    }
+  }, [mergeTargetId, mergeTargets]);
 
   useEffect(() => {
     const incoming = board.tags ?? [];
@@ -1427,15 +1463,83 @@ function DesignBoardCard({
                         <Plus size={13} />
                       </button>
                     </div>
-                    {onDeleteBoard && (
+                    {(onDeleteBoard || (onMergeBoard && mergeTargets.length > 0)) && (
                       <>
                         <div className="db-card-menu-group-label">管理</div>
-                        {!confirmingDelete ? (
+                        {onMergeBoard && mergeTargets.length > 0 && (
+                          <>
+                            <button
+                              type="button"
+                              className="db-card-menu-item"
+                              data-testid={`board-merge-btn-${board.id}`}
+                              onClick={() => {
+                                setConfirmingDelete(false);
+                                setMergingOpen(v => !v);
+                              }}
+                            >
+                              <GitMerge size={13} />
+                              并入其他草稿（转为纸张）…
+                            </button>
+                            {mergingOpen && (
+                              <div className="space-y-1.5 px-2 py-1.5" data-testid={`board-merge-picker-${board.id}`}>
+                                <select
+                                  aria-label="选择并入目标草稿"
+                                  data-testid={`board-merge-select-${board.id}`}
+                                  className="w-full"
+                                  value={mergeTargetId}
+                                  disabled={mergingBusy}
+                                  onChange={event => setMergeTargetId(event.target.value)}
+                                >
+                                  {mergeTargets.map(target => (
+                                    <option key={target.id} value={target.id}>
+                                      {target.id} · {target.title}
+                                    </option>
+                                  ))}
+                                </select>
+                                <div className="dw-row gap-1">
+                                  <button
+                                    type="button"
+                                    className="ep-button ep-button--primary"
+                                    data-testid={`board-merge-confirm-${board.id}`}
+                                    disabled={!mergeTargetId || mergingBusy}
+                                    onClick={async event => {
+                                      const det = event.currentTarget.closest('details');
+                                      setMergingBusy(true);
+                                      try {
+                                        const ok = await onMergeBoard(board.id, mergeTargetId);
+                                        if (ok !== false) {
+                                          if (det) det.open = false;
+                                          setMergingOpen(false);
+                                        }
+                                      } finally {
+                                        setMergingBusy(false);
+                                      }
+                                    }}
+                                  >
+                                    {mergingBusy ? '并入中...' : '确认并入'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="ep-button"
+                                    disabled={mergingBusy}
+                                    onClick={() => setMergingOpen(false)}
+                                  >
+                                    取消
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </>
+                        )}
+                        {onDeleteBoard && (!confirmingDelete ? (
                           <button
                             type="button"
                             className="db-card-menu-item"
                             data-testid={`board-delete-btn-${board.id}`}
-                            onClick={() => setConfirmingDelete(true)}
+                            onClick={() => {
+                              setMergingOpen(false);
+                              setConfirmingDelete(true);
+                            }}
                           >
                             <Trash2 size={13} />
                             删除草稿
@@ -1463,7 +1567,7 @@ function DesignBoardCard({
                               取消
                             </button>
                           </div>
-                        )}
+                        ))}
                       </>
                     )}
                   </>
@@ -1541,7 +1645,7 @@ function DesignBoardCard({
           </div>
         )}
         <div className="dw-card-provenance">
-          <span className="dw-card-person" title={board.ownerLabel ?? board.author.label}>{(board.ownerLabel ?? board.author.label).slice(0, 1)}</span>
+          <span className="dw-card-person" title={designPublisherLabel(board.ownerLabel ?? board.author.label)}>{designPublisherLabel(board.ownerLabel ?? board.author.label).slice(0, 1)}</span>
           <code>{board.id}</code>
           <small className="dw-card-framework">{board.deviceHint}</small>
           <time className="db-board-meta-time" dateTime={board.updatedAt} title={designUpdatedFullTitle(board.updatedAt, boardChangeSummary.detail)}>
@@ -1555,13 +1659,14 @@ function DesignBoardCard({
 
 const frameworkDrawer = cardSnapshot<string>();
 
-export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', query, onChange, mode, viewer, viewedBoards, onMarkAllChangesRead, frameworkList, onFramework, onReview, onLarge, headerActions, command, onPatchBoard, onDeleteBoard, onOpenTutorial }: {
+export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', query, onChange, mode, viewer, viewedBoards, dismissedStatusMap, onMarkAllChangesRead, frameworkList, onFramework, onReview, onLarge, headerActions, command, onPatchBoard, onMergeBoard, onDeleteBoard, onOpenTutorial }: {
   workspace: DesignWorkspace;
   boards?: DesignBoardEntry[];
   kindFilter?: LibraryKindFilter;
   query: LibraryQuery; onChange: (fields: Record<string, string>, replace?: boolean) => void;
   mode: 'cards' | 'list'; viewer: DesignViewerState;
   viewedBoards?: Readonly<Record<string, ViewedBoardRecord>>;
+  dismissedStatusMap?: Readonly<Record<string, string>>;
   onMarkAllChangesRead?: (scope: { designIds: string[]; boardIds: string[] }) => void;
   frameworkList: boolean;
   onFramework: (id: string, tab?: (typeof frameworkTabs)[number]) => void;
@@ -1569,6 +1674,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   headerActions?: ReactNode;
   command?: DesignCommand;
   onPatchBoard?: (boardId: string, patch: BoardMetaPatch) => void | boolean | Promise<void | boolean>;
+  onMergeBoard?: (sourceBoardId: string, targetBoardId: string) => void | boolean | Promise<void | boolean>;
   onDeleteBoard?: (boardId: string) => void | boolean | Promise<void | boolean>;
   onOpenTutorial?: () => void;
 }) {
@@ -1834,9 +1940,12 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const itemMatchesActiveTag = (rawTags: readonly string[]) =>
     !activeTagLower ||
     rawTags.some(t => t.trim().replace(/^#+/, '').trim().toLowerCase() === activeTagLower);
+  const isEntryReminderDismissed = (entry: DesignEntry) =>
+    Boolean(dismissedStatusMap?.[entry.id] && dismissedStatusMap[entry.id] === designStatusReminderSignature(entry));
   const tasks = new Map<string, CardTask>();
   const whoNeedsMeMap = new Map<string, WhoNeedsMeCue>();
   for (const entry of drafts) {
+    if (isEntryReminderDismissed(entry)) continue;
     const head = latestDesign(entry);
     const href = draftHref(entry);
     // 能管理整个项目不等于每份稿件的处理人。失败项仍可从状态筛选和验收页查看。
@@ -1991,7 +2100,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
 
   const nowRenderMs = Date.now();
   const designDynamicOf = (entry: DesignEntry): StatusChangeSummary =>
-    summarizeDesignStatusChange(entry, viewer, whoNeedsMeMap.get(entry.id));
+    summarizeDesignStatusChange(entry, viewer, whoNeedsMeMap.get(entry.id), isEntryReminderDismissed(entry));
   const boardDynamicOf = (board: DesignBoardEntry): StatusChangeSummary =>
     summarizeBoardStatusChange(board, viewedBoards, nowRenderMs);
 
@@ -2010,7 +2119,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
 
   const focusBaseDesigns = showDesigns ? designsInGroupScope : [];
   const focusBaseBoards = showBoards ? boardsInGroupScope : [];
-  const focusAllTotal = focusBaseDesigns.length + focusBaseBoards.length;
   const whoNeedsMeTotal =
     focusBaseDesigns.filter(d => designMatchesFocus(d, 'mine')).length +
     (showDesigns ? pendingBriefs.length : 0);
@@ -2274,6 +2382,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
         onLarge={onLarge}
         task={tasks.get(entry.id)}
         whoNeedsMe={whoNeedsMeMap.get(entry.id)}
+        reminderDismissed={isEntryReminderDismissed(entry)}
         showKindBadge={hasAnyBoards}
         folderName={showFolderChip ? fName : undefined}
         onOpenFolder={showFolderChip ? () => openFolder(fKey, folders.get(fKey)?.scope) : undefined}
@@ -2296,6 +2405,16 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     const fKey = boardFolderOf(board);
     const fName = folderTitle(fKey);
     const showFolderChip = !isInsideNamedFolder && fName !== '未分组';
+    const boardPrefix = board.title.split(/[·\-/|]/)[0]?.trim().toLowerCase() ?? '';
+    const mergeTargets = boards
+      .filter(other => other.id !== board.id)
+      .sort((a, b) => {
+        const aSameTopic = Boolean(board.topicKey && a.topicKey === board.topicKey) || Boolean(boardPrefix && a.title.toLowerCase().startsWith(boardPrefix));
+        const bSameTopic = Boolean(board.topicKey && b.topicKey === board.topicKey) || Boolean(boardPrefix && b.title.toLowerCase().startsWith(boardPrefix));
+        if (aSameTopic !== bSameTopic) return aSameTopic ? -1 : 1;
+        return compareTimestampsDesc(a.updatedAt, b.updatedAt) || a.id.localeCompare(b.id);
+      })
+      .map(other => ({ id: other.id, title: other.title }));
     return (
       <DesignBoardCard
         key={board.id}
@@ -2309,7 +2428,9 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
         onSelectTag={nextTag => onChange({ tag: nextTag, ...(query.view === 'folders' ? { view: '' } : {}) })}
         canEdit={canActorMutateBoard(board, actorForBoard)}
         folderOptions={folderOptions}
+        mergeTargets={mergeTargets}
         onPatchBoard={onPatchBoard}
+        onMergeBoard={onMergeBoard}
         onDeleteBoard={onDeleteBoard}
         onDragStartItem={handleDragStartItem}
         onDragEndItem={() => {
@@ -2451,12 +2572,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const recent7dCount =
     selectedDesigns.filter(d => parseTimestampMs(designEntryUpdatedAt(d)) >= sevenDaysAgoMs).length +
     selectedBoards.filter(b => parseTimestampMs(b.updatedAt) >= sevenDaysAgoMs).length;
-  const spaceContributors = [
-    ...new Set([
-      ...selectedBoards.map(b => (b.ownerLabel ?? b.author.label).trim()).filter(Boolean),
-      ...selectedDesigns.map(d => designPublisherLabel(latestDesign(d).publisher.label).trim()).filter(Boolean),
-    ]),
-  ];
   const outerRootItems: Array<
     | { kind: 'design'; at: string; id: string; entry: DesignEntry }
     | { kind: 'board'; at: string; id: string; board: DesignBoardEntry }
@@ -2615,18 +2730,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
               <button
                 type="button"
                 className="db-rail-item"
-                data-testid="rail-focus-all"
-                aria-pressed={!isFoldersWallView && !isInsideNamedFolder && !isUnfiledRootFilter && !activeFocusFilter}
-                onClick={() => onChange({ focus: '', view: '', group: '', module: '' })}
-                title="按时间结构（今天 / 近 7 天 / 近 30 天 / 月份）一次性看全部稿件与草稿"
-              >
-                <Clock size={13} className="db-rail-icon" />
-                <span className="db-rail-item-name">全部时间流</span>
-                <span className="db-rail-count">{focusAllTotal}</span>
-              </button>
-              <button
-                type="button"
-                className="db-rail-item"
                 data-testid="rail-focus-mine"
                 aria-pressed={activeFocusFilter === 'mine'}
                 onClick={() => onChange({ focus: activeFocusFilter === 'mine' ? '' : 'mine', ...(query.view === 'folders' ? { view: '' } : {}) })}
@@ -2681,18 +2784,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 )}
               </div>
               <div className="db-rail-list">
-                <button
-                  type="button"
-                  className="db-rail-item"
-                  data-testid="rail-system-all"
-                  aria-pressed={!query.system}
-                  onClick={() => onChange({ system: '', module: '', group: '' })}
-                  title="查看全部系统的设计稿与草稿"
-                >
-                  <Layers size={13} className="db-rail-icon" />
-                  <span className="db-rail-item-name">全部系统</span>
-                  <span className="db-rail-count">{(showDesigns ? drafts.length : 0) + (showBoards ? boards.length : 0)}</span>
-                </button>
                 {effectiveSystems.map(sysRow => {
                   const sysTotal = countForSystem(sysRow.id);
                   const isSysActive = query.system === sysRow.id;
@@ -2759,7 +2850,18 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
             <div className="db-rail-heading">
               <span>文件夹</span>
               <span className="db-rail-heading-tools">
-                {hasActiveRailFilter && (
+                {(isInsideNamedFolder || isUnfiledRootFilter) && (
+                  <button
+                    type="button"
+                    className="db-rail-clear-link"
+                    data-testid="rail-clear-folder-btn"
+                    onClick={() => onChange({ group: '', module: '', view: '' })}
+                    title="退出文件夹筛选，返回全部最新更新"
+                  >
+                    <X size={11} /> 全部
+                  </button>
+                )}
+                {hasActiveRailFilter && !(isInsideNamedFolder || isUnfiledRootFilter) && (
                   <button
                     type="button"
                     className="db-rail-clear-link"
@@ -2824,18 +2926,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
               </div>
             )}
             <div className="db-rail-list">
-              <button
-                type="button"
-                className="db-rail-item"
-                data-testid="rail-folder-all"
-                aria-pressed={!isInsideNamedFolder && !isUnfiledRootFilter && !isFoldersWallView}
-                onClick={() => onChange({ group: '', module: '', view: '' })}
-                title="不按文件夹拆分，一次性平铺查看全部最新更新内容"
-              >
-                <LayoutGrid size={13} className="db-rail-icon" />
-                <span className="db-rail-item-name">全部（不按文件夹）</span>
-                <span className="db-rail-count">{unfoldedAllCount}</span>
-              </button>
               {(unfiledRootCount > 0 || isUnfiledRootFilter || canHumanOrganize) && (
                 <button
                   type="button"
@@ -3063,7 +3153,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                   ) : system ? (
                     <><Layers size={13} />{system.name} · 全部最新更新</>
                   ) : (
-                    <><Clock size={13} />全部最新更新</>
+                    <><CdsGem mode="brand" detail="simple" className="db-brand-gem--sm" aria-hidden />全部最新更新</>
                   )}
                 </strong>
                 <span className="db-headline-stats">
@@ -3109,18 +3199,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                     <Check size={13} />
                     未读动态标为已读 ({unreadChangesCount})
                   </button>
-                )}
-                {spaceContributors.length > 0 && !isFoldersWallView && (
-                  <span className="db-contributor-stack" aria-label={`参与成员 ${spaceContributors.length} 人`}>
-                    {spaceContributors.slice(0, 5).map(person => (
-                      <span key={person} className="db-contributor-dot" title={person}>
-                        {person.slice(0, 1)}
-                      </span>
-                    ))}
-                    {spaceContributors.length > 5 && (
-                      <span className="db-contributor-more">+{spaceContributors.length - 5}</span>
-                    )}
-                  </span>
                 )}
                 {isFoldersWallView && (
                   <button

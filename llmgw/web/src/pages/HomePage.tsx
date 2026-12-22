@@ -6,6 +6,7 @@ import type { OverviewConsoleRange, OverviewConsoleResponse, OverviewDistDimensi
 import type { OverviewRankItem, TenantOverviewData, TenantSession } from '@/lib/types';
 import { Dot, HelpLink, LoadState, PageHead, Seg, Spark, fmtCalls, fmtMs, useLoad, useQuery } from '@/components/a3/kit';
 import { DetailsBlock } from '@/components/PageShell';
+import { CalendarSpend } from '@/components/CalendarSpend';
 import { OnboardingChecklist } from '@/components/OnboardingChecklist';
 import { useAuth } from '@/lib/auth';
 import { canAccessPage, canUseCapability } from '@/lib/access';
@@ -128,7 +129,7 @@ function adaptCustomWindowOverview(
 }
 
 export function OverviewPage() {
-  const { tenant } = useAuth();
+  const { tenant, user } = useAuth();
   const navigate = useNavigate();
   const q = useQuery();
   const range = normalizeRange(q.get('range'));
@@ -248,6 +249,8 @@ export function OverviewPage() {
           </>
         }
       />
+
+      <CalendarSpend key={JSON.stringify([tenant?.id, tenant?.role, user?.username])} canReadLogs={canReadLogs} />
 
       <section className="a3-kpis" aria-label="调用概况">
         {kpis.map(k => (

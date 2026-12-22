@@ -1294,6 +1294,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             bool streamAborted = false;
             string? streamAbortMsg = null;
             int? streamAbortCode = null;
+            string? serviceTier = null;
             bool terminalUsageDrainStarted = false;
             bool protocolCompleted = false;
 
@@ -1347,6 +1348,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 try
                 {
                     chunk = adapter!.ParseStreamChunk(data);
+                    serviceTier = LlmCostEvidence.ReadServiceTier(data) ?? serviceTier;
                 }
                 catch (Exception parseEx)
                 {
@@ -1495,7 +1497,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 RecordTransportFailure(providerAttempts, new IOException(streamAbortMsg), streamAbortCode ?? 502,
                     (long)(DateTime.UtcNow - startedAt).TotalMilliseconds, streamAbortMsg!);
                 await FinishFailedRecoveryLogAsync(logId, finalResolution, providerAttempts, streamAbortCode ?? 502,
-                    streamAbortMsg!, startedAt, textBuilder.ToString(), thinkingBuilder.ToString(), tokenUsage);
+                    streamAbortMsg!, startedAt, textBuilder.ToString(), thinkingBuilder.ToString(), tokenUsage, serviceTier);
                 if (HasTrackedHealthRoute(finalResolution) && !callerCancellation.IsCancellationRequested)
                     await RecordRecoveryFailureAsync(finalResolution, ct);
                 yield return GatewayStreamChunk.Fail(OutcomeUnknownMessage, OutcomeUnknownErrorCode, finalGatewayResolution);
@@ -1548,7 +1550,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             await FinishStreamLogAsync(
                 logId, assembledText, assembledThinking, tokenUsage, durationMs, assembledToolCalls,
                 finishReason, finalResolution, gatewayTransport, ct, providerAttempts,
-                LlmCostEvidence.BuildSafeResponseHeaders(response, "text/event-stream"));
+                LlmCostEvidence.BuildSafeResponseHeaders(response, "text/event-stream"), serviceTier);
 
             // 9. 审计已完成，消费者可以在此安全结束枚举。
             yield return GatewayStreamChunk.Done(finishReason, tokenUsage);
@@ -5303,6 +5305,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                     TokenUsageSource: tokenUsage?.Source ?? "missing",
                     ImageSuccessCount: null,
                     AnswerText: answerText,
+                    ServiceTier: LlmCostEvidence.ReadServiceTier(responseBody),
                     ThinkingText: null,
                     AssembledTextChars: responseBody.Length,
                     AssembledTextHash: LlmLogRedactor.Sha256Hex(responseBody),
@@ -5404,7 +5407,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         string gatewayTransport,
         CancellationToken ct,
         List<LlmProviderAttempt>? providerAttempts = null,
-        Dictionary<string, string>? responseHeaders = null)
+        Dictionary<string, string>? responseHeaders = null,
+        string? serviceTier = null)
     {
         if (_logWriter == null || logId == null) return Task.CompletedTask;
 
@@ -5425,6 +5429,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                     CacheReadInputTokens: tokenUsage?.CacheReadInputTokens,
                     TokenUsageSource: tokenUsage?.Source ?? "missing",
                     ImageSuccessCount: null,
+                    ServiceTier: serviceTier,
                     AnswerText: assembledText.Length > 5000 ? assembledText.Substring(0, 5000) + "..." : assembledText,
                     ThinkingText: string.IsNullOrEmpty(assembledThinking) ? null : assembledThinking,
                     AssembledTextChars: assembledText.Length,
@@ -5794,6 +5799,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                     TokenUsageSource: tokenUsage?.Source ?? "missing",
                     ImageSuccessCount: rawUsage.ImageSuccessCount,
                     AnswerText: answerText,
+                    ServiceTier: LlmCostEvidence.ReadServiceTier(responseBody),
                     ThinkingText: null,
                     AssembledTextChars: responseBody.Length,
                     AssembledTextHash: LlmLogRedactor.Sha256Hex(responseBody),

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using MongoDB.Bson;
+using PrdAgent.LlmGw.Costs;
 using MongoDB.Driver;
 using PrdAgent.LlmGw.Auth;
 using PrdAgent.LlmGw.Models;
@@ -69,14 +70,14 @@ public static class LogTraceEndpoints
             var projection = Builders<BsonDocument>.Projection.Include("_id");
             foreach (var property in typeof(LlmLogListItem).GetProperties())
             {
-                var field = property.Name == "Transport" ? "GatewayTransport" : property.Name;
+                var field = property.Name switch { "Transport" => "GatewayTransport", "Spend" => "DisplaySpend", _ => property.Name };
                 projection = projection.Include(field);
             }
             foreach (var field in new[] { "ProviderAttempts", "Path", "HttpMethod", "IsHealthProbe", "WriterInstanceId", "LifecycleReason", "LifecycleReconciledAt" })
                 projection = projection.Include(field);
-            var docs = await logs.Find(related).Project(projection)
+            var docs = await logs.Aggregate().Match(related)
                 .Sort(Builders<BsonDocument>.Sort.Ascending("StartedAt").Ascending("_id"))
-                .Skip((p - 1) * size).Limit(size).ToListAsync(http.RequestAborted);
+                .Skip((p - 1) * size).Limit(size).WithAmounts().Project<BsonDocument>(projection).ToListAsync(http.RequestAborted);
             await LogAppCallerNames.FillMissingAsync(http, docs, logs.Database, mapDatabase, internalTenantId);
             object? business = null;
             var access = TenantAccess.GetRequired(http);

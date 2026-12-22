@@ -39,6 +39,7 @@ import {
   fmtCompact,
   fmtCost,
   costKindBadgeLabel,
+  spendEvidence,
   costKindLabel,
   appDisplayName,
   gatewayRejection,
@@ -129,7 +130,7 @@ function formatOutputUsage(item: LlmLogListItem) {
 
 function recordedCostAmount(it: LlmLogListItem) {
   return it.providerReportedCost != null
-    ? fmtCost(it.providerReportedCost, it.providerCostCurrency || 'USD')
+    ? fmtCost(it.providerReportedCost, it.providerCostCurrency)
     : it.estimatedCost != null
       ? fmtCost(it.estimatedCost, it.estimatedCostCurrency)
       : null;
@@ -974,9 +975,10 @@ export function LogsView() {
           </span>
         );
       case 'cost': {
-        const amount = recordedCostAmount(it);
-        const fullLabel = costKindLabel(it.costKind, it.platformName || it.provider);
-        const badgeLabel = costKindBadgeLabel(it.costKind, it.platformName || it.provider);
+        const spend = spendEvidence(it.spend);
+        const amount = spend && it.spend?.source !== 'currency' ? spend.amount : recordedCostAmount(it);
+        const fullLabel = spend?.title ?? costKindLabel(it.costKind, it.platformName || it.provider);
+        const badgeLabel = spend?.label ?? costKindBadgeLabel(it.costKind, it.platformName || it.provider);
         return (
           <span className="lg-task-cost" title={fullLabel}>
             <strong className="tabular">{amount ?? DASH}</strong>
@@ -1264,7 +1266,7 @@ export function LogsView() {
             </Button>
           )}
         </div>
-        <ConsumptionAlertsPanel key={query.get('alertId')} alertId={query.get('alertId') || undefined} refreshToken={refreshToken} />
+        <ConsumptionAlertsPanel showSpeech={query.get('speechRate') === '1'} key={query.get('alertId')} alertId={query.get('alertId') || undefined} refreshToken={refreshToken} />
       </header>
       <div className="lg-log-views">
         <div className="lg-logs-tabs">
@@ -1436,8 +1438,10 @@ export function LogsView() {
               <div className="lg-trend-details">
                 {series.length > 0 && <MiniBarChart data={series} height={78} />}
                 {summary && <span className="tabular">
-                  Gateway 估算（预算用） {summary.unknownCostRequests && !summary.estimatedCostUsd ? DASH : fmtCost(summary.estimatedCostUsd, 'USD')}
-                  {summary.unknownCostRequests ? ' · ' + summary.unknownCostRequests + ' 条未纳入估算' : ''}
+                  上游金额与 Gateway 估算合计 {summary.estimatedCosts?.length
+                    ? summary.estimatedCosts.map(c => fmtCost(c.amount, c.currency)).join(' · ')
+                    : fmtCost(summary.estimatedCostUsd, 'USD')}
+                  {summary.unknownCostRequests ? ' · ' + summary.unknownCostRequests + ' 条未计入' : ''}
                   {' · 列表金额优先采用供应商实际费用'}
                 </span>}
               </div>

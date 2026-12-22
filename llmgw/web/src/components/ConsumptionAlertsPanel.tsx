@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { SpeechRateBoost } from './SpeechRateBoost';
 import { AlertTriangle } from 'lucide-react';
 import { getConsumptionAlerts, grantRateRelief, restoreRateLimit, resolveConsumptionAlert } from '@/lib/api';
 import type { ConsumptionAlert, ConsumptionAlertAction, ConsumptionAlertFeed, RateRelief } from '@/lib/types';
@@ -29,7 +30,7 @@ function isCovered(alert: ConsumptionAlert, reliefs: RateRelief[]) {
     (alert.scope === 'app-caller' && item.appCallerCode?.trim().toUpperCase() === alert.appCallerCode?.trim().toUpperCase()));
 }
 
-export function ConsumptionAlertsPanel({ refreshToken, alertId }: { refreshToken: number; alertId?: string }) {
+export function ConsumptionAlertsPanel({ refreshToken, alertId, showSpeech }: { refreshToken: number; alertId?: string; showSpeech?: boolean }) {
   const [feed, setFeed] = useState<ConsumptionAlertFeed>();
   const scroll = useRef<HTMLDivElement>(null);
   const form = useRef<HTMLFormElement>(null);
@@ -98,7 +99,10 @@ export function ConsumptionAlertsPanel({ refreshToken, alertId }: { refreshToken
     Date.parse(row.restoresAt) > now && !isCovered(row, reliefs));
   const targetMissing = alertId && !alerts.some(row => row.id === alertId);
   if (error && !feed) return <p role="status" style={{ color: 'var(--text-muted)', margin: 0 }}>{error}</p>;
-  if (!feed || (!alerts.length && !reliefs.length && !targetMissing && !notice)) return null;
+  if (!feed) return null;
+  const speech = feed.canManageSpeechRate ? <SpeechRateBoost initiallyOpen={showSpeech} />
+    : showSpeech ? <span role="status">请联系当前租户的网关管理员调整语音频率。</span> : null;
+  if (!alerts.length && !reliefs.length && !targetMissing && !notice) return <>{speech}</>;
 
   function choose(id: string, scope: RateRelief['scope']) {
     setNotice('');
@@ -111,7 +115,7 @@ export function ConsumptionAlertsPanel({ refreshToken, alertId }: { refreshToken
     : alerts.some(row => row.kind === 'blocked') ? '历史限流记录'
     : alerts.some(row => row.metric === 'request_rate_baseline') ? '调用量异常增长' : '请求预警';
   return (
-    <details open={expanded} className="lg-consumption-alerts" onToggle={(event) => {
+    <>{speech}<details open={expanded} className="lg-consumption-alerts" onToggle={(event) => {
       setExpanded(event.currentTarget.open);
       if (!event.currentTarget.open) setChoice(undefined);
     }}
@@ -138,6 +142,7 @@ export function ConsumptionAlertsPanel({ refreshToken, alertId }: { refreshToken
           <li key={alert.id} className={alert.id === alertId ? 'lg-alert-target' : ''}>
             {alert.id === alertId && <strong>来自通知 · </strong>}
             <strong>{alert.kind === 'blocked' ? '已拦截' : alert.metric === 'request_rate_baseline' ? '动态增长' : '接近上限'}</strong>{' · '}
+            {alert.scope === 'speech-user' && '个人语音 · '}
             {alert.scope === 'tenant' ? '租户合计' : <span title={alert.appCallerCode}>{alert.appCallerTitle || alert.appCallerCode}</span>}{' · '}
             <span title={alert.origin === 'automatic' ? undefined : '一般基线与自动基线独立；已明确配置的共享限额仍汇总全部调用。'}>
               {alert.origin === 'automatic' ? '后台自动任务' : '一般调用'}
@@ -152,7 +157,8 @@ export function ConsumptionAlertsPanel({ refreshToken, alertId }: { refreshToken
             )}
             {alert.id === alertId && active.includes(alert) && !feed.canManageRateRelief &&
               <div>需要临时放开时，请联系当前租户的网关管理员。</div>}
-            {alert.kind === 'blocked' && alert.restoresAt && feed.canManageRateRelief && !reliefs.some(row => row.scope === 'tenant') && (
+            {alert.scope === 'speech-user' && feed.canManageSpeechRate && <div>可在上方「语音临时扩容」按账号调整频率。</div>}
+            {alert.scope !== 'speech-user' && alert.kind === 'blocked' && alert.restoresAt && feed.canManageRateRelief && !reliefs.some(row => row.scope === 'tenant') && (
               <div className="lg-relief-controls">
                 {alert.scope === 'app-caller' && alert.appCallerCode && !isCovered(alert, reliefs) &&
                   <Button size="sm" disabled={busy} onClick={() => choose(alert.id, 'app-caller')}>放开此调用方</Button>}
@@ -179,7 +185,7 @@ export function ConsumptionAlertsPanel({ refreshToken, alertId }: { refreshToken
         ))}
         </ul>
       </div>
-    </details>
+    </details></>
   );
 }
 

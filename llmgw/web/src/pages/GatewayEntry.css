@@ -48,10 +48,6 @@
 .gateway-login-form input { box-sizing: border-box; width: 100%; min-width: 0; padding: 8px 2px; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--cinema-ink) 35%, transparent); border-radius: 0; background: transparent; color: var(--cinema-ink); font: inherit; font-size: var(--fs-body); outline-offset: 4px; }
 .gateway-login-submit { display: flex; justify-content: center; align-items: center; gap: 12px; width: 100%; margin-top: 8px; padding: 12px 20px; background: var(--cinema-ink); color: var(--cinema-paper); border: 0; border-radius: 8px; cursor: pointer; font: inherit; font-size: var(--fs-secondary); }
 .gateway-login-submit:disabled { opacity: .55; cursor: default; }
-.gateway-login-form .gateway-cds-login { margin-top: 14px; }
-.gateway-cds-login .gateway-login-submit { background: var(--cinema-accent); color: var(--cinema-paper); }
-.gateway-cds-hint { margin-top: 16px; font-size: var(--fs-secondary); line-height: 1.6; }
-.gateway-cds-hint button { border: 0; background: none; color: var(--cinema-accent); cursor: pointer; font: inherit; }
 .gateway-login form[aria-busy='true'] .gateway-login-submit { cursor: progress; }
 .gateway-account-help { margin-top: 24px; color: var(--cinema-ink); font-size: var(--fs-body); line-height: 1.8; }
 .gateway-account-help summary { cursor: pointer; }

@@ -474,6 +474,8 @@ public class ModelResolutionResult
             ExchangeId = ExchangeId,
             ExchangeName = ExchangeName,
             ExchangeTransformerType = ExchangeTransformerType,
+            SpeechRouteContract = Services.DoubaoSpeech.RouteContract(
+                ExchangeTransformerType, ExchangeTransformerConfig, ExchangeAuthScheme, ApiUrl),
             // 发送阶段所需字段（compute-then-send 原则）
             ApiKey = ApiKey,
             UpstreamProxy = UpstreamProxy,

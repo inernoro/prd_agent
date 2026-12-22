@@ -2554,13 +2554,35 @@ export class DesignWorkspaceService {
       if (type === 'share.prepare') return this.prepareShare(input, context, entry);
       const result = { type, designId: id };
       if (type === 'design.review') {
-        designRecord(input, '稿件评审请求', ['type', 'requestId', 'designId', 'reviewerIds']);
-        if (!actor.projectCollaborator) authored(actor, entry.versions.at(-1)!.publisher);
-        const reviewers = await this.reviewers(projectId, input.reviewerIds);
+        designRecord(input, '稿件评审请求', ['type', 'requestId', 'designId', 'reviewerIds', 'requested']);
+        if (input.requested !== undefined && typeof input.requested !== 'boolean') {
+          return invalidDesign('稿件评审请求状态无效');
+        }
+        const canEndAssignedReview = input.requested === false && input.reviewerIds === undefined
+          && actor.permissions.includes('approve')
+          && (!entry.reviewers?.length || entry.reviewers.some(reviewer => reviewer.id === actor.id));
+        if (!actor.projectCollaborator && !canEndAssignedReview) {
+          authored(actor, entry.versions.at(-1)!.publisher);
+        }
+        const hasReviewerPatch = input.reviewerIds !== undefined;
+        const reviewers = hasReviewerPatch ? await this.reviewers(projectId, input.reviewerIds) : entry.reviewers;
         const currentVersion = entry.versions.at(-1)!.version;
-        const reviewRequested = entry.frozen !== currentVersion && reviewers.length > 0;
-        return { result: { ...result, version: currentVersion }, changes: { design: { id, reviewers, reviewRequested,
-          ...(reviewRequested ? { notifyReviewersAt: context.now } : {}) } } };
+        const reviewRequested = input.requested === false
+          ? false
+          : input.requested === true
+            ? entry.frozen !== currentVersion
+            : entry.frozen !== currentVersion && (reviewers?.length ?? 0) > 0;
+        return {
+          result: { ...result, version: currentVersion },
+          changes: {
+            design: {
+              id,
+              ...(hasReviewerPatch ? { reviewers: reviewers ?? [] } : {}),
+              reviewRequested,
+              ...(reviewRequested ? { notifyReviewersAt: context.now } : {}),
+            },
+          },
+        };
       }
       if (type === 'design.freeze') {
         designRecord(input, '定稿请求', ['type', 'requestId', 'designId', 'version', 'reason', 'expectedBaseline']);
