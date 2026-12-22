@@ -1456,7 +1456,7 @@ export function DesignWorkspacePage() {
   if (entry && preVisitRecordReadAtRef.current?.key !== activeVisitKey) {
     preVisitRecordReadAtRef.current = {
       key: activeVisitKey,
-      at: workspace?.viewer?.designs?.[entry.id]?.recordAt,
+      at: viewer.designs?.[entry.id]?.recordAt,
     };
   } else if (!entry && preVisitRecordReadAtRef.current) {
     preVisitRecordReadAtRef.current = undefined;
@@ -2013,11 +2013,37 @@ export function DesignWorkspacePage() {
         </button>,
       );
     } else if (entry.reviewRequested) {
-      badge = isMyReview ? '待你评审' : `V${version.version} 待评审`;
-      summary = `${designPublisherLabel(version.publisher.label)}提请评审 V${version.version}${
-        handoffBlocks ? '（需先完成交接检查）' : canFreeze ? '，可一键定为实施基线或结束待评审状态。' : '。'
-      }`;
-      if (canFreeze && !handoffBlocks && !activeUpgrade && entry.frozen !== version.version) {
+      const latestRow = latestDesign(entry);
+      const latestVer = currentVersion ?? latestRow.version;
+      badge = isMyReview ? `V${latestVer} 待你评审` : `V${latestVer} 待评审`;
+      summary = !isViewingLatestVersion
+        ? `当前正在查看历史版本 V${version.version}；${designPublisherLabel(latestRow.publisher.label)}提请评审的是最新版 V${latestVer}。`
+        : `${designPublisherLabel(latestRow.publisher.label)}提请评审 V${latestVer}${
+            handoffBlocks ? '（需先完成交接检查）' : canFreeze ? '，可一键定为实施基线或结束待评审状态。' : '。'
+          }`;
+      if (!isViewingLatestVersion) {
+        actions.push(
+          <button
+            key="jump-latest-review"
+            type="button"
+            className="ep-button ep-button--primary"
+            data-testid="quick-status-jump-latest-btn"
+            onClick={() =>
+              onChange({
+                version: String(latestVer),
+                screen: '',
+                compareFrom: '',
+                from: '',
+                run: '',
+                panel: '',
+                ...deliveryQuery,
+              })
+            }
+          >
+            查看待评审最新版 V{latestVer}
+          </button>,
+        );
+      } else if (canFreeze && !handoffBlocks && !activeUpgrade && entry.frozen !== version.version) {
         actions.push(
           <button
             key="freeze-now"
@@ -2771,6 +2797,8 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
   const [resolves, setResolves] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [inspectingFiles, setInspectingFiles] = useState(false);
+  const pickSeqRef = useRef(0);
   const previous = useRef<{ fingerprint: string; id: string }>();
   const existing = entries.find(row => row.id === entry);
 
@@ -2783,33 +2811,52 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
   const handlePickedFiles = async (incoming: FileList | File[]) => {
     const picked = Array.from(incoming);
     if (!picked.length) return;
+    const seq = ++pickSeqRef.current;
     setError('');
     setFiles(picked);
     const first = picked[0]!;
-    if (picked.length === 1 && first.name.toLowerCase().endsWith('.zip')) {
+    const zipFiles = picked.filter(f => f.name.toLowerCase().endsWith('.zip'));
+    if (zipFiles.length > 0) {
+      setInspectingFiles(true);
       try {
-        const bytes = new Uint8Array(await first.arrayBuffer());
-        const hasFormalManifest = zipContainsDesignManifest(bytes);
-        setFormalPackageMode(Boolean(entry) || hasFormalManifest);
-        if (!hasFormalManifest && !entry && !title.trim()) {
-          const parsedZip = await parseBoardZipBytes(bytes, first.name, 0);
+        let anyFormalManifest = false;
+        let firstZipBytes: Uint8Array | undefined;
+        for (const zf of zipFiles) {
+          const bytes = new Uint8Array(await zf.arrayBuffer());
+          if (!firstZipBytes) firstZipBytes = bytes;
+          if (zipContainsDesignManifest(bytes)) {
+            anyFormalManifest = true;
+            break;
+          }
+        }
+        if (pickSeqRef.current !== seq) return;
+        setFormalPackageMode(Boolean(entry) || anyFormalManifest);
+        if (!anyFormalManifest && !entry && picked.length === 1 && firstZipBytes && !title.trim()) {
+          const parsedZip = await parseBoardZipBytes(firstZipBytes, zipFiles[0]!.name, 0);
+          if (pickSeqRef.current !== seq) return;
           if (parsedZip.title) setTitle(parsedZip.title);
         }
       } catch {
+        if (pickSeqRef.current !== seq) return;
         setFormalPackageMode(true);
+      } finally {
+        if (pickSeqRef.current === seq) setInspectingFiles(false);
       }
       return;
     }
+    setInspectingFiles(false);
     if (!entry) {
       setFormalPackageMode(false);
     }
     if (!title.trim()) {
       try {
         const htmlText = await first.text();
+        if (pickSeqRef.current !== seq) return;
         const parsed = parsePortableDcHtml(htmlText, first.name, 0);
-        setTitle(parsed.title || first.name.replace(/\.(?:dc\.)?html?$/i, ''));
+        setTitle(prev => prev.trim() ? prev : (parsed.title || first.name.replace(/\.(?:dc\.)?html?$/i, '')));
       } catch {
-        setTitle(first.name.replace(/\.(?:dc\.)?html?$/i, ''));
+        if (pickSeqRef.current !== seq) return;
+        setTitle(prev => prev.trim() ? prev : first.name.replace(/\.(?:dc\.)?html?$/i, ''));
       }
     }
   };
@@ -2823,7 +2870,7 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
   };
 
   const submitQuickHtmlOrDraftZip = async () => {
-    if (!files.length || busy) return;
+    if (!files.length || busy || inspectingFiles) return;
     setBusy(true);
     setError('');
     try {
@@ -2842,7 +2889,13 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
       let inferredTitle = '';
       for (const item of files) {
         if (item.name.toLowerCase().endsWith('.zip')) {
-          const parsedZip = await parseBoardZipBytes(new Uint8Array(await item.arrayBuffer()), item.name, collected.length);
+          const zipBytes = new Uint8Array(await item.arrayBuffer());
+          if (zipContainsDesignManifest(zipBytes)) {
+            setFormalPackageMode(true);
+            setError('所选 ZIP 含有 design.json 正式稿件清单，请单独选择该 ZIP 并填写 40 位 Git 提交校验发布。');
+            return;
+          }
+          const parsedZip = await parseBoardZipBytes(zipBytes, item.name, collected.length);
           if (!inferredTitle && parsedZip.title) inferredTitle = parsedZip.title;
           collected.push(...parsedZip.frames);
           if (parsedZip.notes?.length) collectedNotes.push(...parsedZip.notes);
@@ -2897,7 +2950,7 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!files.length || busy) return;
+    if (!files.length || busy || inspectingFiles) return;
     if (!useFormalZipPublish) {
       await submitQuickHtmlOrDraftZip();
       return;
@@ -2939,7 +2992,7 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
   };
 
   const submitReady = Boolean(
-    files.length > 0 && (!useFormalZipPublish || (isSingleZip && validSha.test(commit.trim()))),
+    !inspectingFiles && files.length > 0 && (!useFormalZipPublish || (isSingleZip && validSha.test(commit.trim()))),
   );
 
   return (

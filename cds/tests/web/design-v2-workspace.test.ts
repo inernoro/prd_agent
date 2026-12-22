@@ -2979,13 +2979,15 @@ it('查看历史版本不清空最新未读动态，结束待评审不清空已�
     }));
     await page.route('**/design/reviewers**', route => route.fulfill({ json: { projectId, reviewers: [author] } }));
     await page.route('**/design/boards**', route => route.fulfill({ json: { projectId, boards: [] } }));
-    // 1. 打开历史 V1：仅记录 version: 1，不推进 feedbackAt / recordAt
+    // 1. 打开历史 V1：仅记录 version: 1，不推进 feedbackAt / recordAt，且快捷条提示跳转待评审最新版而非误定旧版基线
     await page.goto(browserDesignUrl({ design: historyDraft.id, version: '1' }));
     await page.getByRole('heading', { name: boundTitle }).waitFor();
     await expect.poll(() => views.filter(v => v.kind === 'design' && v.version === 1).length, { timeout: 5_000 }).toBeGreaterThan(0);
     const v1Mark = views.find(v => v.kind === 'design' && v.version === 1) as Record<string, unknown>;
     expect(v1Mark.feedbackAt).toBeUndefined();
     expect(v1Mark.recordAt).toBeUndefined();
+    expect(await page.getByTestId('quick-status-freeze-btn').count()).toBe(0);
+    expect(await page.getByTestId('quick-status-jump-latest-btn').textContent()).toContain('查看待评审最新版 V2');
 
     // 2. 打开最新 V2：立即推进 feedbackAt 与 recordAt，且点击「结束待评审状态」发送 requested: false 而非清空 reviewerIds
     await page.goto(browserDesignUrl({ design: historyDraft.id }));
