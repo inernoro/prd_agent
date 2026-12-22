@@ -122,7 +122,8 @@
 .dw-card-new { flex: none; padding: 0 4px; border-radius: 3px; background: var(--dw-sunken); font-size: 12px; }
 .dw-folder-title small, .dw-card-framework { margin-inline-start: auto; }
 .dw-card-heading .dw-status { flex: none; margin-inline-start: auto; font-size: 12px; }
-.dw-card-meta .dw-card-framework { display: inline-flex; text-align: end; margin-bottom: 0; }
+.dw-card-meta .dw-card-framework,
+.dw-card-provenance .dw-card-framework { display: inline-flex; align-items: center; text-align: end; margin-bottom: 0; line-height: 1.3; }
 .dw-card-comments { display: inline-flex; align-items: center; gap: 3px; }
 .dw-card-comments svg { width: 13px; height: 13px; }
 .dw-info-body footer > .ep-button { display: inline-flex; justify-content: center; width: auto; text-align: center; white-space: nowrap; }
