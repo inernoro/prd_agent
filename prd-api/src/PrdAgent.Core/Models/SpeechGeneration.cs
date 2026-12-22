@@ -150,6 +150,8 @@ public sealed class SpeechRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     [JsonIgnore] public int? SubmittedCharacters { get; set; }
     public string Environment { get; set; } = string.Empty;
     [JsonIgnore] public string? DeploymentSlug { get; set; }
+    [JsonIgnore] public DateTime? ResumeAfter { get; set; }
+    [JsonIgnore] public int DispatchAttempt { get; set; }
     [JsonIgnore] public string? WorkerId { get; set; }
     [JsonIgnore] public DateTime? LeaseUntil { get; set; }
     [JsonIgnore] public string RequestFingerprint { get; set; } = string.Empty;

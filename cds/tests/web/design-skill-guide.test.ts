@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import menuIntents from '../../../.claude/skills/cds/reference/menu-intents.json';
 import {
   designBuildPrompt,
@@ -126,6 +126,20 @@ describe('设计页技能指南与新人全链路教程', () => {
     expect(layoutCss).toMatch(/\.dw-library-bar\s*\{[^}]*position:\s*sticky;/s);
   });
 
+  it('接入提示词优先使用指定站点，其次使用当前站点，无浏览器时只保留相对路径', () => {
+    const options = { projectId: 'demo', task: 'create-draft' } as const;
+    try {
+      vi.stubGlobal('window', { location: { origin: 'https://studio.example.com' } });
+      expect(buildCdsAgentAssistPrompt(options)).toContain('请读取 https://studio.example.com/api/agent/setup.md?');
+      expect(buildCdsAgentAssistPrompt({ ...options, origin: 'https://design.example.com' }))
+        .toContain('请读取 https://design.example.com/api/agent/setup.md?');
+      vi.stubGlobal('window', undefined);
+      expect(buildCdsAgentAssistPrompt(options)).toContain('请读取 /api/agent/setup.md?');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('顶部技能入口收敛为「怎么做？」，且 AgentAssistBar 提供完整 CDS 接入加任务级采集上传提示词', () => {
     const menuHtml = renderToStaticMarkup(
       createElement(DesignSkillsMenu, {
@@ -143,10 +157,10 @@ describe('设计页技能指南与新人全链路教程', () => {
       projectId: 'prd-agent',
       task: 'upload-design',
       designId: 'DSN-0042',
-      origin: 'https://cds.miduo.org',
+      origin: 'https://design.example.com',
     });
     expect(uploadPrompt).toContain(
-      'https://cds.miduo.org/api/agent/setup.md?target=existing&project=prd-agent&skills=cds%2Ccds-design%2Cpreview-url',
+      'https://design.example.com/api/agent/setup.md?target=existing&project=prd-agent&skills=cds%2Ccds-design%2Cpreview-url',
     );
     expect(uploadPrompt).toContain('我正在上传设计稿件（续版目标稿件：DSN-0042）');
     expect(uploadPrompt).toContain('采集本地要上传的 HTML 原型或设计目录');

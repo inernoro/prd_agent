@@ -539,6 +539,20 @@ export function getLogs(params: LogsListParams): Promise<ApiResponse<LogsListDat
   return apiRequest<LogsListData>('/logs', { query: { ...params } });
 }
 
+export type SpeechRateAccount = { username: string; displayName: string; key: string };
+export type SpeechRateGrant = { id: string; username: string; displayName: string; expiresAt: string; multiplier: number };
+export function getSpeechRate(account?: string) {
+  return apiRequest<{ matches: SpeechRateAccount[]; active: SpeechRateGrant[] }>('/logs/consumption-alerts/speech-rate', { query: { account } });
+}
+export function startSpeechRate(user: SpeechRateAccount, multiplier: number, minutes: number, reason: string) {
+  return apiRequest<{ updated: boolean }>('/logs/consumption-alerts/speech-rate', {
+    method: 'POST', body: { key: user.key, username: user.username, multiplier, minutes, reason },
+  });
+}
+export function endSpeechRate(id: string) {
+  return apiRequest<{ updated: boolean }>(`/logs/consumption-alerts/speech-rate/${encodeURIComponent(id)}/restore`, { method: 'POST', body: {} });
+}
+
 export function getConsumptionAlerts(alertId?: string): Promise<ApiResponse<ConsumptionAlertFeed>> {
   return apiRequest<ConsumptionAlertFeed>('/logs/consumption-alerts', { query: { limit: 10, alertId } });
 }

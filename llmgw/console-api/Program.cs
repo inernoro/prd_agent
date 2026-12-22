@@ -2829,7 +2829,7 @@ app.MapPost("/gw/members/{id}/invalidate-sessions", async (HttpContext http, str
 }).RequireAuthorization("OrganizationWrite");
 
 // ───────────────────────────── 日志列表（需鉴权）─────────────────────────────
-app.MapGatewayConsumptionAlerts(gatewayDatabase, jsonOptions);
+app.MapGatewayConsumptionAlerts(gatewayDatabase, jsonOptions, mapDatabase, internalTenantId, spendAlertScope);
 
 // 自然日消费独立于概览的滚动时间筛选，权限和日志列表完全相同。
 app.MapGet("/gw/spend", async (HttpContext http) =>

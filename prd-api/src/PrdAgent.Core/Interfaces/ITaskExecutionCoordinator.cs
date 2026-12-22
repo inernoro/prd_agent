@@ -60,6 +60,7 @@ public sealed class TaskExecutionLease : IAsyncDisposable
     private readonly bool _borrowed;
     private readonly VideoReceiptTarget? _videoReceipt;
     private int _disposed;
+    private int _awaitRecovery;
 
     public TaskExecutionLeaseProof Proof { get; }
     public TaskExecutionIdentity Identity => new(Proof.PermitId, Proof.RunId, Proof, _videoReceipt);
@@ -100,13 +101,24 @@ public sealed class TaskExecutionLease : IAsyncDisposable
             ? Task.FromResult(false)
             : _coordinator.TryReleaseForRetryAsync(Proof, ct);
 
+    /// <summary>限业务已持久化回队的任务。归还不确定时留给持久协调器按到期、代次和派发记录恢复。</summary>
+    public async Task<bool> TryReleaseParkedAsync(CancellationToken ct = default)
+    {
+        try { return await TryReleaseForRetryAsync(ct); }
+        catch
+        {
+            Volatile.Write(ref _awaitRecovery, 1);
+            throw;
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _stop.Cancel();
         try { await _renewal; }
         catch (OperationCanceledException) { }
-        if (!_borrowed && _videoReceipt is null)
+        if (!_borrowed && _videoReceipt is null && Volatile.Read(ref _awaitRecovery) == 0)
         {
             try
             {
