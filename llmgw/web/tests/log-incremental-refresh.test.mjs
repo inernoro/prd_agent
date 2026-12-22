@@ -176,6 +176,26 @@ test('请求记录无感增量刷新：切换页面免全局加载秒显旧数�
       ['p1-new', 'p1-a', 'p1-b', 'p2-keep'],
       '跨页增量刷新：新行置顶、剔除第1页已脱筛行与超窗尾页行，保留窗口内已加载的第2页记录',
     );
+    assert.equal(pagedKeepInWindow.needsTailRevalidate, false, '保留尾部全为终态且 total 增量吻合时不触发额外尾部页重读');
+
+    // 当服务端 total 仍大于单页容量（如 5 -> 4，pageSize=3），且保留的第 2 页存在 running 非终态行或 total 差值不守恒时，必须标记 needsTailRevalidate=true
+    const pagedRunningTail = mergeTopLogRows(
+      [
+        { ...baseRow, id: 'r1', requestId: 'rr1', status: 'running', startedAt: new Date(t0 + 5_000).toISOString() },
+        { ...baseRow, id: 'r2', requestId: 'rr2', status: 'running', startedAt: new Date(t0 + 4_000).toISOString() },
+        { ...baseRow, id: 'r3', requestId: 'rr3', status: 'running', startedAt: new Date(t0 + 3_000).toISOString() },
+        { ...baseRow, id: 'r4', requestId: 'rr4', status: 'running', startedAt: new Date(t0 + 2_000).toISOString() },
+        { ...baseRow, id: 'r5', requestId: 'rr5', status: 'running', startedAt: new Date(t0 + 1_000).toISOString() },
+      ],
+      [
+        { ...baseRow, id: 'r1', requestId: 'rr1', status: 'running', startedAt: new Date(t0 + 5_000).toISOString() },
+        { ...baseRow, id: 'r2', requestId: 'rr2', status: 'running', startedAt: new Date(t0 + 4_000).toISOString() },
+        { ...baseRow, id: 'r3', requestId: 'rr3', status: 'running', startedAt: new Date(t0 + 3_000).toISOString() },
+      ],
+      3,
+      { from: new Date(t0).toISOString(), total: 4, prevTotal: 5 },
+    );
+    assert.equal(pagedRunningTail.needsTailRevalidate, true, '第2页存在非终态或脱筛记录时触发尾部页核验重读');
 
     // 2. 组件集成断言：首次进入 -> 切到其他页面 -> 切回 /logs 时零全局加载，左侧显示刷新图标，完成后新记录插到顶部
     const { createRoot } = await import('react-dom/client');

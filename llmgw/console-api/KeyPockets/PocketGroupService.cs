@@ -422,6 +422,7 @@ public sealed class PocketGroupService
                     Builders<BsonDocument>.Filter.Eq("ApiKeyEncrypted", encrypted),
                     Builders<BsonDocument>.Filter.Ne("State", "disabled"))));
 
+        UpdateResult updateRes;
         if (recovered)
         {
             var recoverUpdate = Builders<BsonDocument>.Update
@@ -433,7 +434,7 @@ public sealed class PocketGroupService
                 .Set("Pockets.$.LastErrorCode", BsonNull.Value)
                 .Set("Pockets.$.LastErrorReason", BsonNull.Value)
                 .Set("UpdatedAt", now);
-            var updateRes = await PocketGroups.UpdateOneAsync(slotFilter, recoverUpdate, cancellationToken: ct);
+            updateRes = await PocketGroups.UpdateOneAsync(slotFilter, recoverUpdate, cancellationToken: ct);
             if (updateRes.MatchedCount > 0)
             {
                 await _barkService.TryNotifyRefillRecoveredAsync(
@@ -450,7 +451,7 @@ public sealed class PocketGroupService
                 .Set("Pockets.$.LastErrorCode", "QUOTA_TRIAL_ARMED")
                 .Set("Pockets.$.LastErrorReason", probe.Reason ?? probe.ShortText)
                 .Set("UpdatedAt", now);
-            await PocketGroups.UpdateOneAsync(slotFilter, armTrialUpdate, cancellationToken: ct);
+            updateRes = await PocketGroups.UpdateOneAsync(slotFilter, armTrialUpdate, cancellationToken: ct);
         }
         else
         {
@@ -458,8 +459,21 @@ public sealed class PocketGroupService
                 .Set("Pockets.$.LastErrorCode", probe.FailureKind ?? $"HTTP_{probe.HttpStatus?.ToString() ?? "ERR"}")
                 .Set("Pockets.$.LastErrorReason", probe.Reason ?? probe.ShortText)
                 .Set("UpdatedAt", now);
-            await PocketGroups.UpdateOneAsync(slotFilter, failUpdate, cancellationToken: ct);
+            updateRes = await PocketGroups.UpdateOneAsync(slotFilter, failUpdate, cancellationToken: ct);
         }
+
+        const string slotMutatedReason = "探测期间该口袋已被停用、移除或已更换密钥，未覆盖当前状态。";
+        var slotMutated = updateRes.MatchedCount == 0;
+        if (slotMutated)
+        {
+            recovered = false;
+        }
+
+        var auditReason = slotMutated
+            ? (BsonValue)slotMutatedReason
+            : recovered
+                ? BsonNull.Value
+                : (probe.Reason ?? probe.ShortText);
 
         await Audits.InsertOneAsync(new BsonDocument
         {
@@ -471,7 +485,7 @@ public sealed class PocketGroupService
             { "TargetId", id },
             { "TargetName", $"{groupDoc.GetStringOrEmpty("Name")} #{slot}" },
             { "Success", recovered },
-            { "Reason", recovered ? BsonNull.Value : (probe.Reason ?? probe.ShortText) },
+            { "Reason", auditReason },
             { "CreatedAt", now },
         }, cancellationToken: ct);
 
@@ -485,13 +499,15 @@ public sealed class PocketGroupService
             Recovered = recovered,
             HttpStatus = probe.HttpStatus,
             ElapsedMs = probe.ElapsedMs,
-            Message = recovered
-                ? $"{PocketSchedulePolicy.PocketRoleLabel(slot)}真实额度试调用通过，已立即恢复可用并归位。"
-                : probe.AuthOnlyWithoutInferenceModel
-                    ? $"{PocketSchedulePolicy.PocketRoleLabel(slot)}鉴权已连通；因暂无对话/向量型号可用于零成本试调用，已开放下一次真实业务请求在首字节前自动核验额度并归位。"
-                    : $"{PocketSchedulePolicy.PocketRoleLabel(slot)}额度探测仍未通过：{probe.ShortText}",
-            Reason = probe.Reason,
-            Next = probe.Next,
+            Message = slotMutated
+                ? $"{PocketSchedulePolicy.PocketRoleLabel(slot)}{slotMutatedReason}"
+                : recovered
+                    ? $"{PocketSchedulePolicy.PocketRoleLabel(slot)}真实额度试调用通过，已立即恢复可用并归位。"
+                    : probe.AuthOnlyWithoutInferenceModel
+                        ? $"{PocketSchedulePolicy.PocketRoleLabel(slot)}鉴权已连通；因暂无对话/向量型号可用于零成本试调用，已开放下一次真实业务请求在首字节前自动核验额度并归位。"
+                        : $"{PocketSchedulePolicy.PocketRoleLabel(slot)}额度探测仍未通过：{probe.ShortText}",
+            Reason = slotMutated ? slotMutatedReason : probe.Reason,
+            Next = slotMutated ? "请刷新口袋组面板确认该口袋最新状态后再试。" : probe.Next,
             Group = MapPocketGroup(fresh, platformMap, modelDocs, revealFp: true, now),
         };
     }

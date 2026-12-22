@@ -72,11 +72,21 @@ export function readCachedLogsMeta(scope: string): LogsMeta | null {
   return hit.data;
 }
 
+const TERMINAL_LOG_STATUSES = new Set(['succeeded', 'failed', 'cancelled', 'canceled']);
+
+export function isNonTerminalLogItem(item: Pick<LlmLogListItem, 'status' | 'taskSummary'>): boolean {
+  if ((item.taskSummary?.running ?? 0) > 0) return true;
+  const normalized = (item.status || '').trim().toLowerCase();
+  return !TERMINAL_LOG_STATUSES.has(normalized);
+}
+
 /**
  * 后台增量刷新第 1 页时，将新增记录动态插入列表顶部、原位更新重叠行，并剔除已移出当前筛选或时间窗口的过期行。
  * - 若新第 1 页不足一整页（或已覆盖服务端 total）：新第 1 页即完整结果集，直接对齐并剔除离开筛选/窗口的旧记录。
  * - 若新第 1 页满页且与当前已加载记录存在交集：顶部至最深交集锚点之间严格采用新第 1 页（从而自动移除状态变更后不再匹配筛选的记录），
- *   交集锚点之后的已滚动加载历史页按最新时间下界 from 与 total 裁剪保留。
+ *   交集锚点之后的已滚动加载历史页按最新时间下界 from 与 total 裁剪保留；
+ *   若保留尾部仍含非终态记录（如 running），或服务端 total 变动无法由第 1 页增删解释（说明第 2 页及之后有记录完成/脱筛），
+ *   返回 needsTailRevalidate=true 通知列表重读已加载的尾部页。
  * - 若新第 1 页满页且与当前记录完全无交集（说明离开期间产生了超过一整页的新请求）：直接替换为最新第 1 页，避免中间出现断层。
  * - 若最终序列与当前记录逐项完全一致：原样返回 current 引用，避免无意义重排。
  */
@@ -84,13 +94,13 @@ export function mergeTopLogRows(
   current: LlmLogListItem[],
   incoming: LlmLogListItem[],
   pageSize: number,
-  options?: { from?: string; total?: number },
-): { rows: LlmLogListItem[]; prependedCount: number; resetToFirstPage: boolean } {
+  options?: { from?: string; total?: number; prevTotal?: number },
+): { rows: LlmLogListItem[]; prependedCount: number; resetToFirstPage: boolean; needsTailRevalidate: boolean } {
   if (current.length === 0) {
-    return { rows: incoming, prependedCount: incoming.length, resetToFirstPage: true };
+    return { rows: incoming, prependedCount: incoming.length, resetToFirstPage: true, needsTailRevalidate: false };
   }
   if (incoming.length === 0) {
-    return { rows: [], prependedCount: 0, resetToFirstPage: true };
+    return { rows: [], prependedCount: 0, resetToFirstPage: true, needsTailRevalidate: false };
   }
 
   const existingIds = new Set(current.map((item) => item.id).filter(Boolean));
@@ -113,6 +123,7 @@ export function mergeTopLogRows(
 
   let nextRows: LlmLogListItem[];
   let resetToFirstPage = false;
+  let needsTailRevalidate = false;
 
   if (isCompleteFirstPage) {
     nextRows = incoming;
@@ -129,6 +140,13 @@ export function mergeTopLogRows(
         break;
       }
     }
+    let removedInOverlap = 0;
+    for (let i = 0; i <= lastOverlapIndexInCurrent; i++) {
+      const id = current[i]?.id;
+      if (id && !incomingIds.has(id)) {
+        removedInOverlap++;
+      }
+    }
     const fromMs = options?.from ? Date.parse(options.from) : NaN;
     const rawTail = lastOverlapIndexInCurrent >= 0 ? current.slice(lastOverlapIndexInCurrent + 1) : [];
     const filteredTail = rawTail.filter((item) => {
@@ -139,6 +157,14 @@ export function mergeTopLogRows(
       }
       return true;
     });
+    const droppedFromTailByWindow = rawTail.length - filteredTail.length;
+    const tailHasNonTerminal = filteredTail.some(isNonTerminalLogItem);
+    const totalDeltaMismatch = options?.total != null
+      && options?.prevTotal != null
+      && options.total !== options.prevTotal + newTopCount - removedInOverlap - droppedFromTailByWindow;
+
+    needsTailRevalidate = filteredTail.length > 0 && (tailHasNonTerminal || totalDeltaMismatch);
+
     const combined = [...incoming, ...filteredTail];
     nextRows = options?.total != null && options.total >= 0 && combined.length > options.total
       ? combined.slice(0, options.total)
@@ -149,12 +175,13 @@ export function mergeTopLogRows(
     nextRows.length === current.length
     && nextRows.every((item, idx) => JSON.stringify(item) === JSON.stringify(current[idx]))
   ) {
-    return { rows: current, prependedCount: 0, resetToFirstPage };
+    return { rows: current, prependedCount: 0, resetToFirstPage, needsTailRevalidate };
   }
 
   return {
     rows: nextRows,
     prependedCount: overlapCount === 0 ? incoming.length : newTopCount,
     resetToFirstPage,
+    needsTailRevalidate,
   };
 }

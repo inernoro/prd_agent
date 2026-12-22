@@ -834,15 +834,47 @@ export function LogsView() {
         rowsKey.current = resumeKey;
         loadedLiveKeyRef.current = liveFilterKey;
         let nextRows: LlmLogListItem[];
+        let nextTotal = res.data.total ?? 0;
         if (p === 1 && isRevalidate) {
+          const prevLoadedPages = Math.max(1, loadedPage.current);
           const merged = mergeTopLogRows(rowsRef.current, incoming, PAGE_SIZE, {
             from: baseParams.from,
             total: res.data.total,
+            prevTotal: totalRef.current,
           });
-          nextRows = merged.rows;
-          loadedPage.current = merged.resetToFirstPage
-            ? 1
-            : Math.max(1, Math.floor(nextRows.length / PAGE_SIZE));
+          if (merged.needsTailRevalidate && prevLoadedPages > 1) {
+            const MAX_TAIL_REVALIDATE_PAGES = 6;
+            const targetPages = Math.min(prevLoadedPages, MAX_TAIL_REVALIDATE_PAGES);
+            const tailResponses = await Promise.all(
+              Array.from({ length: targetPages - 1 }, (_, idx) =>
+                getLogs({ ...baseParams, groupTasks: grouping ? 'true' : undefined, page: idx + 2, pageSize: PAGE_SIZE }),
+              ),
+            );
+            if (seq !== listSeq.current) return;
+            if (tailResponses.every((tailRes) => tailRes.success && tailRes.data)) {
+              let rebuilt = incoming;
+              let actualPages = 1;
+              for (let i = 0; i < tailResponses.length; i++) {
+                const pageData = tailResponses[i]!.data!;
+                nextTotal = pageData.total ?? nextTotal;
+                const pageItems = pageData.items ?? [];
+                if (pageItems.length === 0) break;
+                rebuilt = appendUnique(rebuilt, pageItems, (item) => item.id);
+                actualPages = i + 2;
+              }
+              nextRows = rebuilt;
+              loadedPage.current = actualPages;
+            } else {
+              // 尾部页核验失败时不保留可能失真的旧尾部行，回退至最新第 1 页并交由续取重拉
+              nextRows = incoming;
+              loadedPage.current = 1;
+            }
+          } else {
+            nextRows = merged.rows;
+            loadedPage.current = merged.resetToFirstPage
+              ? 1
+              : Math.max(1, Math.floor(nextRows.length / PAGE_SIZE));
+          }
         } else if (p === 1) {
           nextRows = incoming;
           loadedPage.current = 1;
@@ -850,7 +882,6 @@ export function LogsView() {
           nextRows = appendUnique(rowsRef.current, incoming, (item) => item.id);
           loadedPage.current = p;
         }
-        let nextTotal = res.data.total ?? 0;
         if (incoming.length === 0 && p > 1) {
           nextTotal = Math.min(nextTotal, nextRows.length);
         }

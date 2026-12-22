@@ -1453,6 +1453,19 @@ public sealed class UpstreamTestInvoker
             var toolCallAnnounced = new HashSet<string>(StringComparer.Ordinal);
             byte[]? errorBytes = null;
             Dictionary<string, string> safeHeaders = new(StringComparer.OrdinalIgnoreCase);
+            const int MaxRetainedSseLines = 512;
+            string? streamErrMsg = null;
+            string? inStreamErrCode = null;
+            string? inStreamErrType = null;
+            string? streamFinishReason = null;
+            var sawStreamTermination = false;
+            var hitSseReadLimit = false;
+            var totalSseBytes = 0;
+            var parsedSseFrames = 0;
+            var invalidSseFrames = 0;
+            var droppedOpenAiLines = 0;
+            var rawSseHeadLines = new List<string>();
+            var rawSseTailLines = new Queue<string>();
 
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             linkedCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
@@ -1526,20 +1539,7 @@ public sealed class UpstreamTestInvoker
 
                 const int MaxSseLineBytes = 128 * 1024;
                 const int MaxRetainedTextChars = 32_768;
-                const int MaxRetainedSseLines = 512;
                 await using var stream = await resp.Content.ReadAsStreamAsync(linkedCts.Token);
-                string? streamErrMsg = null;
-                string? inStreamErrCode = null;
-                string? inStreamErrType = null;
-                string? streamFinishReason = null;
-                var sawStreamTermination = false;
-                var hitSseReadLimit = false;
-                var totalSseBytes = 0;
-                var parsedSseFrames = 0;
-                var invalidSseFrames = 0;
-                var droppedOpenAiLines = 0;
-                var rawSseHeadLines = new List<string>();
-                var rawSseTailLines = new Queue<string>();
 
                 await foreach (var (line, limitExceeded) in KeyLoopPolicy.ReadBoundedSseLinesAsync(stream, MaxSseLineBytes, MaxInvokeBodyBytes, linkedCts.Token))
                 {
@@ -1725,11 +1725,31 @@ public sealed class UpstreamTestInvoker
                 failureStage = "connection";
             }
 
-            var failCls = KeyLoopPolicy.ClassifyUpstreamFailure(httpStatus, null, null, null, failureStage, forModelInvoke: true);
-            var emptySnap = UpstreamEvidenceRedactor.BuildResponseSnapshot(null, contentType, target.PlainApiKey, expectedOperation: "openai.chat.stream");
+            var failCls = KeyLoopPolicy.ClassifyUpstreamFailure(httpStatus, inStreamErrCode, inStreamErrType, streamErrMsg, failureStage, forModelInvoke: true);
+            var hasPartialOpenAiSse = contentType?.Contains("event-stream", StringComparison.OrdinalIgnoreCase) == true
+                && (totalSseBytes > 0 || rawSseHeadLines.Count > 0 || textBuilder.Length > 0);
+            var failSnap = hasPartialOpenAiSse
+                ? UpstreamEvidenceRedactor.BuildSseResponseSnapshot(
+                    rawSseHeadLines,
+                    totalSseBytes,
+                    hitSseReadLimit,
+                    parsedSseFrames,
+                    invalidSseFrames,
+                    sawStreamTermination,
+                    streamFinishReason,
+                    textBuilder.Length,
+                    inTok,
+                    outTok,
+                    inStreamErrCode,
+                    inStreamErrType,
+                    streamErrMsg ?? $"流式响应读取异常中断（{failureStage ?? "exception"}）：{failCls.ShortText}",
+                    target.PlainApiKey,
+                    tailRawLines: rawSseTailLines.ToList(),
+                    omittedMiddleLines: droppedOpenAiLines)
+                : UpstreamEvidenceRedactor.BuildResponseSnapshot(null, contentType, target.PlainApiKey, expectedOperation: "openai.chat.stream");
             await SaveEvidenceDocumentAsync(target.TenantId, correlationId, requestId, attempt, target.TargetType, target.TargetId,
                 target.ProviderName, "openai.chat.stream", "POST", url, target.PlainApiKey, target.KeyFingerprint,
-                startedAt, sw.ElapsedMilliseconds, httpStatus.HasValue, failureStage, httpStatus, contentType, safeHeaders, emptySnap, failCls.FailureKind, failCls.ShortText, failCls.Next);
+                startedAt, sw.ElapsedMilliseconds, httpStatus.HasValue, failureStage, httpStatus, contentType, safeHeaders, failSnap, failCls.FailureKind, failCls.ShortText, failCls.Next);
             return new ModelInvokeOutcome(false, httpStatus, firstTokenMs, sw.ElapsedMilliseconds, inTok, outTok, null,
                 textBuilder.ToString(), failCls.FailureKind, failCls.Reason, failCls.Next, requestId);
         }
@@ -1766,6 +1786,19 @@ public sealed class UpstreamTestInvoker
         int? outTok = null;
         var textBuilder = new StringBuilder();
         Dictionary<string, string> safeHeaders = new(StringComparer.OrdinalIgnoreCase);
+        const int MaxRetainedSseLines = 512;
+        string? streamErr = null;
+        string? claudeErrCode = null;
+        string? claudeErrType = null;
+        string? claudeStopReason = null;
+        var sawClaudeTermination = false;
+        var hitClaudeReadLimit = false;
+        var totalClaudeSseBytes = 0;
+        var parsedClaudeFrames = 0;
+        var invalidClaudeFrames = 0;
+        var droppedClaudeLines = 0;
+        var rawClaudeHeadLines = new List<string>();
+        var rawClaudeTailLines = new Queue<string>();
 
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         linkedCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
@@ -1821,20 +1854,7 @@ public sealed class UpstreamTestInvoker
 
             const int MaxSseLineBytes = 128 * 1024;
             const int MaxRetainedTextChars = 32_768;
-            const int MaxRetainedSseLines = 512;
             await using var stream = await resp.Content.ReadAsStreamAsync(linkedCts.Token);
-            string? streamErr = null;
-            string? claudeErrCode = null;
-            string? claudeErrType = null;
-            string? claudeStopReason = null;
-            var sawClaudeTermination = false;
-            var hitClaudeReadLimit = false;
-            var totalClaudeSseBytes = 0;
-            var parsedClaudeFrames = 0;
-            var invalidClaudeFrames = 0;
-            var droppedClaudeLines = 0;
-            var rawClaudeHeadLines = new List<string>();
-            var rawClaudeTailLines = new Queue<string>();
 
             await foreach (var (line, limitExceeded) in KeyLoopPolicy.ReadBoundedSseLinesAsync(stream, MaxSseLineBytes, MaxInvokeBodyBytes, linkedCts.Token))
             {
@@ -2004,11 +2024,31 @@ public sealed class UpstreamTestInvoker
             failureStage = "connection";
         }
 
-        var failCls = KeyLoopPolicy.ClassifyUpstreamFailure(httpStatus, null, null, null, failureStage, forModelInvoke: true);
-        var emptySnap = UpstreamEvidenceRedactor.BuildResponseSnapshot(null, contentType, target.PlainApiKey, expectedOperation: "claude.messages.stream");
+        var failCls = KeyLoopPolicy.ClassifyUpstreamFailure(httpStatus, claudeErrCode, claudeErrType, streamErr, failureStage, forModelInvoke: true);
+        var hasPartialClaudeSse = contentType?.Contains("event-stream", StringComparison.OrdinalIgnoreCase) == true
+            && (totalClaudeSseBytes > 0 || rawClaudeHeadLines.Count > 0 || textBuilder.Length > 0);
+        var failSnap = hasPartialClaudeSse
+            ? UpstreamEvidenceRedactor.BuildSseResponseSnapshot(
+                rawClaudeHeadLines,
+                totalClaudeSseBytes,
+                hitClaudeReadLimit,
+                parsedClaudeFrames,
+                invalidClaudeFrames,
+                sawClaudeTermination,
+                claudeStopReason,
+                textBuilder.Length,
+                inTok,
+                outTok,
+                claudeErrCode,
+                claudeErrType,
+                streamErr ?? $"流式响应读取异常中断（{failureStage ?? "exception"}）：{failCls.ShortText}",
+                target.PlainApiKey,
+                tailRawLines: rawClaudeTailLines.ToList(),
+                omittedMiddleLines: droppedClaudeLines)
+            : UpstreamEvidenceRedactor.BuildResponseSnapshot(null, contentType, target.PlainApiKey, expectedOperation: "claude.messages.stream");
         await SaveEvidenceDocumentAsync(target.TenantId, correlationId, requestId, 1, target.TargetType, target.TargetId,
             target.ProviderName, "claude.messages.stream", "POST", url, target.PlainApiKey, target.KeyFingerprint,
-            startedAt, sw.ElapsedMilliseconds, httpStatus.HasValue, failureStage, httpStatus, contentType, safeHeaders, emptySnap, failCls.FailureKind, failCls.ShortText, failCls.Next);
+            startedAt, sw.ElapsedMilliseconds, httpStatus.HasValue, failureStage, httpStatus, contentType, safeHeaders, failSnap, failCls.FailureKind, failCls.ShortText, failCls.Next);
         return new ModelInvokeOutcome(false, httpStatus, firstTokenMs, sw.ElapsedMilliseconds, inTok, outTok, null,
             textBuilder.ToString(), failCls.FailureKind, failCls.Reason, failCls.Next, requestId);
     }

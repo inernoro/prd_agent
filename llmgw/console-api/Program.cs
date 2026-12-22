@@ -6226,7 +6226,10 @@ app.MapGet("/gw/logical-models/{id}/call-trace", async (HttpContext http, string
         .Select(x => new CallTracePlanner.RouteCandidate(
             x.Id, x.Priority, x.Weight, x.HealthStatus, x.Enabled, x.TargetUsable, x.AvgLatencyMs))
         .ToList();
-    var weighted = CallTracePlanner.IsWeighted(item.RoutingStrategy);
+    var strategy = CallTracePlanner.NormalizeStrategy(item.RoutingStrategy) ?? CallTracePlanner.StrategyPriority;
+    var weighted = strategy == CallTracePlanner.StrategyWeighted;
+    var roundRobin = strategy == CallTracePlanner.StrategyRoundRobin;
+    var leastLatency = strategy == CallTracePlanner.StrategyLeastLatency;
     var nameById = item.Offerings.ToDictionary(
         x => x.Id,
         x => x.ProviderName is { Length: > 0 } p ? $"{p} 的 {x.UpstreamModelId ?? x.TargetName}" : x.TargetName,
@@ -6260,7 +6263,7 @@ app.MapGet("/gw/logical-models/{id}/call-trace", async (HttpContext http, string
         .Select(routeId => nameById.TryGetValue(routeId, out var label) ? label : routeId)
         .OrderBy(x => x, StringComparer.Ordinal)
         .ToList();
-    var conclusionCore = CallTracePlanner.Conclusion(candidates, weighted,
+    var conclusionCore = CallTracePlanner.ConclusionByStrategy(candidates, strategy,
         routeId => nameById.TryGetValue(routeId, out var label) ? label : routeId,
         halfOpenProbeLabels);
 
@@ -6415,9 +6418,12 @@ app.MapGet("/gw/logical-models/{id}/call-trace", async (HttpContext http, string
             ? "没有配授权名单，所有调用方都能点名它。"
             : $"只有名单里这 {item.AllowedAppCallerCodes.Count} 个调用方能点名它，别人点名会被拒。";
 
+    var rrPool = roundRobin ? CallTracePlanner.RoundRobinShare(candidates) : [];
     var share = weighted
         ? CallTracePlanner.WeightShare(candidates).ToDictionary(x => x.Id, x => x.Percent, StringComparer.Ordinal)
-        : new Dictionary<string, double>(StringComparer.Ordinal);
+        : roundRobin && rrPool.Count > 1
+            ? rrPool.ToDictionary(x => x.Id, x => x.Percent, StringComparer.Ordinal)
+            : new Dictionary<string, double>(StringComparer.Ordinal);
     var modelById = modelDocs.Where(x => x.GetStringOrEmpty("_id").Length > 0)
         .ToDictionary(x => x.GetStringOrEmpty("_id"), StringComparer.Ordinal);
     var offeringById = offeringDocs.Where(x => x.GetStringOrEmpty("_id").Length > 0)
@@ -6447,8 +6453,9 @@ app.MapGet("/gw/logical-models/{id}/call-trace", async (HttpContext http, string
     var usesCatalogCount = unnamedCallers.Count(x => x.Reach == nameof(CallTracePlanner.CallerReach.UsesModelCatalog));
     var rejectedCount = unnamedCallers.Count(x => x.Reach == nameof(CallTracePlanner.CallerReach.TrafficRejected));
     var eligibleCount = candidates.Count(x => CallTracePlanner.SkipReason(x) is null);
-    var queue = CallTracePlanner.Queue(candidates, weighted, 0);
+    var queue = CallTracePlanner.QueueByStrategy(candidates, strategy, 0);
     var headLabel = queue.Count > 0 && nameById.TryGetValue(queue[0].Id, out var headName) ? headName : null;
+    var activeShareCount = share.Count;
     var protocols = item.Offerings
         .Where(x => CallTracePlanner.SkipReason(new CallTracePlanner.RouteCandidate(
             x.Id, x.Priority, x.Weight, x.HealthStatus, x.Enabled, x.TargetUsable)) is null)
@@ -6507,7 +6514,7 @@ app.MapGet("/gw/logical-models/{id}/call-trace", async (HttpContext http, string
             Question = "还有线路参与吗（停用 / 熔断的先剔掉）",
             Branches =
             [
-                new() { Label = $"有 {eligibleCount} 条", Outcome = "排队：健康优先 → 顺位 → 标识",
+                new() { Label = $"有 {eligibleCount} 条", Outcome = leastLatency ? "排队：健康优先 → 最低延迟 → 顺位 → 标识" : "排队：健康优先 → 顺位 → 标识",
                         State = StateOf(hasEligibleRoute, hasEligibleRoute), Note = $"共 {candidates.Count} 条线路" },
                 new() { Label = "一条都没有", Outcome = "拒绝：全被停用或摘掉",
                         State = StateOf(!hasEligibleRoute, !hasEligibleRoute) },
@@ -6516,20 +6523,32 @@ app.MapGet("/gw/logical-models/{id}/call-trace", async (HttpContext http, string
         new()
         {
             Id = "pick",
-            Question = weighted ? "按权重分配" : "按顺位挑一条",
+            Question = weighted
+                ? "按权重分配"
+                : roundRobin
+                    ? "按均匀轮询分配"
+                    : leastLatency
+                        ? "按近期最低延迟挑一条"
+                        : "按顺位挑一条",
             Branches = weighted
                 ?
                 [
                     new() { Label = "分到各条线路", Outcome = "落点由请求本身派生，只给比例不指名",
-                            State = StateOf(hasEligibleRoute, hasEligibleRoute), Note = $"{eligibleCount} 条参与分配" },
+                            State = StateOf(hasEligibleRoute, hasEligibleRoute), Note = $"{(activeShareCount > 0 ? activeShareCount : eligibleCount)} 条参与分配" },
                 ]
-                :
-                [
-                    new() { Label = "队首", Outcome = headLabel is { Length: > 0 } ? $"落到 {headLabel}" : "没有队首",
-                            State = StateOf(headLabel is { Length: > 0 }, hasEligibleRoute) },
-                    new() { Label = "队首失败", Outcome = eligibleCount > 1 ? $"往下换，还有 {eligibleCount - 1} 条后备" : "没有后备，这次调用失败",
-                            State = "possible" },
-                ],
+                : roundRobin && activeShareCount > 1
+                    ?
+                    [
+                        new() { Label = "均匀轮询各条线路", Outcome = "落点由请求本身派生，同档线路 1:1 均匀轮询，不固定死守单一顺位",
+                                State = StateOf(hasEligibleRoute, hasEligibleRoute), Note = $"{activeShareCount} 条参与轮询" },
+                    ]
+                    :
+                    [
+                        new() { Label = "队首", Outcome = headLabel is { Length: > 0 } ? $"落到 {headLabel}" : "没有队首",
+                                State = StateOf(headLabel is { Length: > 0 }, hasEligibleRoute) },
+                        new() { Label = "队首失败", Outcome = eligibleCount > 1 ? $"往下换，还有 {eligibleCount - 1} 条后备" : "没有后备，这次调用失败",
+                                State = "possible" },
+                    ],
         },
         new()
         {
