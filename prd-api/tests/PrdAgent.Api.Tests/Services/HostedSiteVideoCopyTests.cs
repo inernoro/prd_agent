@@ -109,6 +109,8 @@ public sealed class HostedSiteVideoCopyTests
         => Assert.Equal(copy, HostedSiteService.CopyInStorage(key, size));
 
     [Theory]
+    [InlineData("head", false, "", 404, true)]
+    [InlineData("head", true, "", 404, true)]
     [InlineData("head", false, "NotFound", 404, true)]
     [InlineData("head", true, "NotFound", 404, true)]
     [InlineData("head", false, "NoSuchBucket", 404, false)]
@@ -143,6 +145,24 @@ public sealed class HostedSiteVideoCopyTests
         else
             Assert.Same(failure, await Record.ExceptionAsync(() => service.TryCopyTeamAssetAsync(file, "copy", default)));
         storage.Verify(x => x.TryDownloadBytesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("head", 404, true)]
+    [InlineData("head", 403, false)]
+    [InlineData("head", 500, false)]
+    [InlineData("copy", 404, false)]
+    public async Task Audit_OnlyTreatsReturnedHead404AsMissing(string operation, int status, bool missing)
+    {
+        var audit = new HostedVideoStorageAudit(null, NullLogger.Instance, "test", Destination);
+        var cos = new COSXML.Model.Object.HeadObjectResult { httpCode = status };
+        var r2 = new GetObjectMetadataResponse { HttpStatusCode = (HttpStatusCode)status };
+        foreach (var reply in new object[] { cos, r2 })
+        {
+            var failure = await Record.ExceptionAsync(() => audit.SendAsync(operation, () => Task.FromResult(reply), default));
+            if (missing) Assert.IsType<HostedCopySourceMissingException>(failure);
+            else Assert.IsType<IOException>(failure);
+        }
     }
 
     [Fact]

@@ -31,21 +31,28 @@ internal sealed class HostedVideoStorageAudit(
         {
             await RecordAsync(operation, started, part, null, ex, ct.IsCancellationRequested);
             // HEAD 查询源对象没有正文，SDK 可能只给出 NotFound。写入阶段的 404 不能这样归类。
-            var notFound = ex switch
-            {
-                CosServerException { statusCode: 404 } cos => cos.errorCode,
-                AmazonServiceException { StatusCode: System.Net.HttpStatusCode.NotFound } s3 => s3.ErrorCode,
-                _ => null
-            };
-            if ((operation is "head" or "copy" && notFound == "NoSuchKey")
-                || (operation == "head" && notFound == "NotFound"))
+            if (ex is CosServerException { statusCode: 404 } cos && MissingSource(operation, cos.errorCode)
+                || ex is AmazonServiceException { StatusCode: System.Net.HttpStatusCode.NotFound } s3
+                   && MissingSource(operation, s3.ErrorCode))
                 throw new HostedCopySourceMissingException(ex);
             throw;
         }
-        if (!await RecordAsync(operation, started, part, reply, null, false))
+        var accepted = await RecordAsync(operation, started, part, reply, null, false);
+        // 部分 COS SDK 对 HEAD 只返回结果，不抛异常。先保留响应审计，再与异常路径统一判定。
+        if (operation == "head" && reply is (CosResult { httpCode: 404 }
+            or AmazonWebServiceResponse { HttpStatusCode: System.Net.HttpStatusCode.NotFound }))
+            throw new HostedCopySourceMissingException(new FileNotFoundException("查询源文件返回 404"));
+        if (!accepted)
             throw new IOException("视频存储结果未能确认，请稍后重试");
         return reply;
     }
+
+    private static bool MissingSource(string operation, string? code) => operation switch
+    {
+        "head" => code is null or "" or "NotFound" or "NoSuchKey",
+        "copy" => code == "NoSuchKey",
+        _ => false
+    };
 
     private async Task<bool> RecordAsync(string operation, DateTime started, int? part,
         object? response, Exception? error, bool cancelled)
