@@ -20,12 +20,15 @@ public static partial class GatewayConsumptionAlertsEndpoint
             identity => HashCode.Combine(AppCallerIdentityPolicy.Comparer.GetHashCode(identity.Code),
                 AppCallerIdentityPolicy.Comparer.GetHashCode(identity.RequestType)));
 
-    public static void MapGatewayConsumptionAlerts(this WebApplication app, IMongoDatabase database, JsonSerializerOptions jsonOptions)
+    public static void MapGatewayConsumptionAlerts(this WebApplication app, IMongoDatabase database, JsonSerializerOptions jsonOptions,
+        IMongoDatabase? mapDatabase = null, string? internalTenantId = null, string? settingsScope = null)
     {
         var alerts = database.GetCollection<BsonDocument>("llmgw_consumption_alerts");
         var retries = database.GetCollection<BsonDocument>("llmgw_consumption_retries");
         var group = app.MapGroup("/gw/logs/consumption-alerts").RequireAuthorization("LogsRead");
         MapRateRelief(group, database, alerts, jsonOptions);
+        if (mapDatabase != null && internalTenantId != null && settingsScope != null)
+            MapSpeechRateBoost(group, database, mapDatabase, internalTenantId, settingsScope, jsonOptions);
         group.MapGet("", async (HttpContext http, int? limit, string? alertId) =>
         {
             var now = DateTime.UtcNow;
@@ -78,7 +81,8 @@ public static partial class GatewayConsumptionAlertsEndpoint
             var active = await VisibleReliefsAsync(database, access.TenantId, canApprove, docs, now, http.RequestAborted);
             return Results.Json(ApiEnvelope<object>.Ok(new
             {
-                Items = items, CanManageRateRelief = canApprove, RateReliefs = active
+                Items = items, CanManageRateRelief = canApprove, RateReliefs = active,
+                CanManageSpeechRate = mapDatabase != null && settingsScope != null && CanManageSpeechRate(access, internalTenantId)
             }), jsonOptions);
         });
 
