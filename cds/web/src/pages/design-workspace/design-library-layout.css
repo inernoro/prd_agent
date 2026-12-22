@@ -224,6 +224,9 @@
     white-space: nowrap;
     margin-inline-start: 0;
   }
+  .dw-list .dw-design-card footer > .dw-card-provenance > small.dw-card-framework {
+    display: block;
+  }
   .dw-list .dw-design-card footer > .dw-card-meta > time {
     grid-column: 4;
     grid-row: 1;

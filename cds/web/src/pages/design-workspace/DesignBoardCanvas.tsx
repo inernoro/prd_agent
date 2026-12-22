@@ -249,6 +249,264 @@ interface SavedBoardCamera {
 const MIN_CANVAS_ZOOM = 0.05;
 const MAX_CANVAS_ZOOM = 2;
 
+export interface ComputedBoardEdgeRoute {
+  d: string;
+  mx: number;
+  my: number;
+}
+
+export function computeBoardEdgeStrokeStyle(invZ: number): {
+  strokeWidth: number;
+  strokeDasharray: string;
+} {
+  const safeInvZ = Number.isFinite(invZ) && invZ > 0 ? invZ : 1;
+  const strokeWidth = Number((1.8 * Math.min(safeInvZ, 2.35)).toFixed(2));
+  const dashScale = Math.min(safeInvZ, 2.1);
+  return {
+    strokeWidth,
+    strokeDasharray: `${Math.round(6.5 * dashScale)} ${Math.round(4.8 * dashScale)}`,
+  };
+}
+
+export function computeBoardEdgeRoute(
+  fromF: Pick<DesignBoardFrame, 'id' | 'x' | 'y' | 'width' | 'height'>,
+  toF: Pick<DesignBoardFrame, 'id' | 'x' | 'y' | 'width' | 'height'>,
+  edgeIdx: number,
+  allFrames: ReadonlyArray<Pick<DesignBoardFrame, 'id' | 'x' | 'y' | 'width' | 'height'>>,
+  invZ: number,
+): ComputedBoardEdgeRoute {
+  const safeInvZ = Number.isFinite(invZ) && invZ > 0 ? invZ : 1;
+  const clamp = (val: number, min: number, max: number) => Math.max(min, Math.min(max, val));
+  const headerH = (f: Pick<DesignBoardFrame, 'width'>) =>
+    Math.round(35 * Math.min(safeInvZ, computeFrameMaxHeaderScale(f.width)));
+  // 留出底部悬浮拍板条 (.db-frame-decision) 的完整反缩放高度，确保底边连线起止点不与悬浮按钮重叠
+  const decisionClear = (f: Pick<DesignBoardFrame, 'width'>) =>
+    Math.round(40 * Math.min(safeInvZ, f.width >= 720 ? 3.45 : 2.25));
+  const topPortY = (f: Pick<DesignBoardFrame, 'y'>) => f.y - 12;
+  const bottomPortY = (f: Pick<DesignBoardFrame, 'y' | 'width' | 'height'>) =>
+    f.y + headerH(f) + f.height + decisionClear(f);
+  const midPortY = (f: Pick<DesignBoardFrame, 'y' | 'width' | 'height'>) =>
+    Math.round(f.y + headerH(f) + f.height * 0.45);
+
+  const fromCx = fromF.x + fromF.width * 0.5;
+  const toCx = toF.x + toF.width * 0.5;
+  // 分别按来源与目标各自宽度限制偏移，防止宽桌面屏连向窄手机屏时端口越出目标画框
+  const fromPortX = Math.round(
+    fromCx + clamp((toCx - fromCx) * 0.15, -fromF.width * 0.2, fromF.width * 0.2),
+  );
+  const toPortX = Math.round(
+    toCx + clamp((fromCx - toCx) * 0.12, -toF.width * 0.2, toF.width * 0.2),
+  );
+
+  const downY1 = bottomPortY(fromF);
+  const downY2 = topPortY(toF);
+  const upY1 = topPortY(fromF);
+  const upY2 = bottomPortY(toF);
+  const others = allFrames.filter(f => f.id !== fromF.id && f.id !== toF.id);
+
+  const buildOuterGutterRoute = (
+    isDownward: boolean,
+  ): ComputedBoardEdgeRoute => {
+    const bandMinY = Math.min(topPortY(fromF), topPortY(toF));
+    const bandMaxY = Math.max(bottomPortY(fromF), bottomPortY(toF));
+    const spanFrames = [
+      fromF,
+      toF,
+      ...others.filter(o => bottomPortY(o) > bandMinY && topPortY(o) < bandMaxY),
+    ];
+    const minLeft = Math.min(...spanFrames.map(o => o.x));
+    const maxRight = Math.max(...spanFrames.map(o => o.x + o.width));
+    const fyMid = midPortY(fromF);
+    const tyMid = midPortY(toF);
+    const leftSideBlocked = others.some(
+      o =>
+        (o.x < fromF.x && bottomPortY(o) > fyMid - 32 && topPortY(o) < fyMid + 32) ||
+        (o.x < toF.x && bottomPortY(o) > tyMid - 32 && topPortY(o) < tyMid + 32),
+    );
+    const rightSideBlocked = others.some(
+      o =>
+        (o.x + o.width > fromF.x + fromF.width &&
+          bottomPortY(o) > fyMid - 32 &&
+          topPortY(o) < fyMid + 32) ||
+        (o.x + o.width > toF.x + toF.width &&
+          bottomPortY(o) > tyMid - 32 &&
+          topPortY(o) < tyMid + 32),
+    );
+    const leftCost =
+      Math.abs(fromF.x - minLeft) + Math.abs(toF.x - minLeft) + (leftSideBlocked ? 20_000 : 0);
+    const rightCost =
+      Math.abs(maxRight - (fromF.x + fromF.width)) +
+      Math.abs(maxRight - (toF.x + toF.width)) +
+      (rightSideBlocked ? 20_000 : 0);
+    const useLeftGutter = leftCost <= rightCost;
+    const gutterOffset = 72 + (edgeIdx % 3) * 24;
+    const gx = useLeftGutter ? minLeft - gutterOffset : maxRight + gutterOffset;
+
+    // 若所选外侧走廊方向在起点或终点同排被邻居画框挡住，先从上下行间端口离开本排再进入外侧走廊
+    if ((useLeftGutter && leftSideBlocked) || (!useLeftGutter && rightSideBlocked)) {
+      const y1 = isDownward ? downY1 : upY1;
+      const y2 = isDownward ? downY2 : upY2;
+      const dirY = y2 >= y1 ? 1 : -1;
+      const r = Math.max(0, Math.min(24, Math.floor(Math.abs(y2 - y1) / 2)));
+      const hSign1 = gx >= fromPortX ? 1 : -1;
+      const hSign2 = toPortX >= gx ? 1 : -1;
+      const r1 = Math.min(r, Math.abs(gx - fromPortX));
+      const r2 = Math.min(r, Math.abs(toPortX - gx));
+      return {
+        d: `M ${fromPortX} ${y1} L ${gx - hSign1 * r1} ${y1} Q ${gx} ${y1} ${gx} ${y1 + dirY * r1} L ${gx} ${y2 - dirY * r2} Q ${gx} ${y2} ${gx + hSign2 * r2} ${y2} L ${toPortX} ${y2}`,
+        mx: Math.round(gx),
+        my: Math.round((y1 + y2) / 2),
+      };
+    }
+
+    const y1 = fyMid;
+    const y2 = tyMid;
+    const dirY = y2 >= y1 ? 1 : -1;
+    if (useLeftGutter) {
+      const x1 = fromF.x - 10;
+      const x2 = toF.x - 12;
+      const r = Math.max(
+        0,
+        Math.min(28, Math.floor(Math.abs(y2 - y1) / 2), x1 - gx, x2 - gx),
+      );
+      return {
+        d: `M ${x1} ${y1} L ${gx + r} ${y1} Q ${gx} ${y1} ${gx} ${y1 + dirY * r} L ${gx} ${y2 - dirY * r} Q ${gx} ${y2} ${gx + r} ${y2} L ${x2} ${y2}`,
+        mx: Math.round(gx),
+        my: Math.round((y1 + y2) / 2),
+      };
+    }
+    const x1 = fromF.x + fromF.width + 10;
+    const x2 = toF.x + toF.width + 12;
+    const r = Math.max(
+      0,
+      Math.min(28, Math.floor(Math.abs(y2 - y1) / 2), gx - x1, gx - x2),
+    );
+    return {
+      d: `M ${x1} ${y1} L ${gx - r} ${y1} Q ${gx} ${y1} ${gx} ${y1 + dirY * r} L ${gx} ${y2 - dirY * r} Q ${gx} ${y2} ${gx - r} ${y2} L ${x2} ${y2}`,
+      mx: Math.round(gx),
+      my: Math.round((y1 + y2) / 2),
+    };
+  };
+
+  // 1. 下行跨排：确认来源底端口与目标顶端口有真实纵向净距（>= 24px）
+  if (downY2 - downY1 >= 24) {
+    const minX = Math.min(fromPortX, toPortX) - 20;
+    const maxX = Math.max(fromPortX, toPortX) + 20;
+    const blockers = others.filter(
+      o => bottomPortY(o) > downY1 + 8 && topPortY(o) < downY2 - 8 && o.x + o.width > minX && o.x < maxX,
+    );
+    if (blockers.length === 0) {
+      const span = downY2 - downY1;
+      const cy1 = Math.round(downY1 + span * 0.5);
+      const cy2 = Math.round(downY2 - span * 0.5);
+      return {
+        d: `M ${fromPortX} ${downY1} C ${fromPortX} ${cy1}, ${toPortX} ${cy2}, ${toPortX} ${downY2}`,
+        mx: Math.round((fromPortX + toPortX) / 2),
+        my: Math.round((downY1 + downY2) / 2),
+      };
+    }
+    return buildOuterGutterRoute(true);
+  }
+
+  // 2. 上行跨排：确认来源顶端口与目标底端口有真实纵向净距（>= 24px）
+  if (upY1 - upY2 >= 24) {
+    const minX = Math.min(fromPortX, toPortX) - 20;
+    const maxX = Math.max(fromPortX, toPortX) + 20;
+    const blockers = others.filter(
+      o => bottomPortY(o) > upY2 + 8 && topPortY(o) < upY1 - 8 && o.x + o.width > minX && o.x < maxX,
+    );
+    if (blockers.length === 0) {
+      const span = upY1 - upY2;
+      const cy1 = Math.round(upY1 - span * 0.5);
+      const cy2 = Math.round(upY2 + span * 0.5);
+      return {
+        d: `M ${fromPortX} ${upY1} C ${fromPortX} ${cy1}, ${toPortX} ${cy2}, ${toPortX} ${upY2}`,
+        mx: Math.round((fromPortX + toPortX) / 2),
+        my: Math.round((upY1 + upY2) / 2),
+      };
+    }
+    return buildOuterGutterRoute(false);
+  }
+
+  // 3. 同排或交错排布（纵向重叠，不满足上下端口净距）：左右分离且中间无遮挡画框时统一走侧边连接
+  if (toF.x >= fromF.x + fromF.width + 20) {
+    const y1 = midPortY(fromF);
+    const y2 = midPortY(toF);
+    const bandTop = Math.min(y1, y2) - 40;
+    const bandBottom = Math.max(y1, y2) + 40;
+    const blocked = others.some(
+      o =>
+        o.x + o.width > fromF.x + fromF.width + 8 &&
+        o.x < toF.x - 8 &&
+        bottomPortY(o) > bandTop &&
+        topPortY(o) < bandBottom,
+    );
+    if (!blocked) {
+      const x1 = fromF.x + fromF.width + 10;
+      const x2 = toF.x - 12;
+      const ctrl = Math.max(24, Math.round(Math.abs(x2 - x1) * 0.45));
+      return {
+        d: `M ${x1} ${y1} C ${x1 + ctrl} ${y1}, ${x2 - ctrl} ${y2}, ${x2} ${y2}`,
+        mx: Math.round((x1 + x2) / 2),
+        my: Math.round((y1 + y2) / 2),
+      };
+    }
+  }
+  if (fromF.x >= toF.x + toF.width + 20) {
+    const y1 = midPortY(fromF);
+    const y2 = midPortY(toF);
+    const bandTop = Math.min(y1, y2) - 40;
+    const bandBottom = Math.max(y1, y2) + 40;
+    const blocked = others.some(
+      o =>
+        o.x + o.width > toF.x + toF.width + 8 &&
+        o.x < fromF.x - 8 &&
+        bottomPortY(o) > bandTop &&
+        topPortY(o) < bandBottom,
+    );
+    if (!blocked) {
+      const x1 = fromF.x - 10;
+      const x2 = toF.x + toF.width + 12;
+      const ctrl = Math.max(24, Math.round(Math.abs(x2 - x1) * 0.45));
+      return {
+        d: `M ${x1} ${y1} C ${x1 - ctrl} ${y1}, ${x2 + ctrl} ${y2}, ${x2} ${y2}`,
+        mx: Math.round((x1 + x2) / 2),
+        my: Math.round((y1 + y2) / 2),
+      };
+    }
+  }
+
+  // 4. 同排跨列非相邻（中间有遮挡画框）：沿本排全部遮挡画框底缘下方柔和跨越
+  const spanMinX = Math.min(fromCx, toCx) - 16;
+  const spanMaxX = Math.max(fromCx, toCx) + 16;
+  const bandTop = Math.min(topPortY(fromF), topPortY(toF));
+  const bandBottom = Math.max(downY1, bottomPortY(toF));
+  const rowBottom = Math.max(
+    downY1,
+    bottomPortY(toF),
+    ...others
+      .filter(
+        o =>
+          o.x + o.width > spanMinX &&
+          o.x < spanMaxX &&
+          bottomPortY(o) > bandTop &&
+          topPortY(o) < bandBottom + 120,
+      )
+      .map(o => bottomPortY(o)),
+  );
+  const x1 = Math.round(fromCx);
+  const x2 = Math.round(toCx);
+  const y1 = downY1;
+  const y2 = bottomPortY(toF);
+  const arcDrop = 60 + (edgeIdx % 3) * 28;
+  const arcY = rowBottom + arcDrop;
+  return {
+    d: `M ${x1} ${y1} C ${x1} ${arcY}, ${x2} ${arcY}, ${x2} ${y2}`,
+    mx: Math.round((x1 + x2) / 2),
+    my: Math.round(0.25 * ((y1 + y2) / 2) + 0.75 * arcY),
+  };
+}
+
 function readSavedBoardCamera(
   projectId: string,
   boardId: string,
@@ -1145,6 +1403,8 @@ export function DesignBoardCanvas({
     onTogglePresent,
   };
 
+  const syncEdgesDomRef = useRef<((nextInvZ: number) => void) | null>(null);
+
   const stopCameraAnim = useCallback(() => {
     if (typeof window !== 'undefined') {
       if (camAnimRafRef.current !== null) {
@@ -1195,6 +1455,7 @@ export function DesignBoardCanvas({
       if (invZ !== lastInvZRef.current) {
         lastInvZRef.current = invZ;
         worldRef.current.style.setProperty('--inv-z', String(invZ));
+        syncEdgesDomRef.current?.(invZ);
       }
       if (syncReact) {
         stageRef.current?.removeAttribute('data-moving');
@@ -4041,6 +4302,31 @@ export function DesignBoardCanvas({
       : 1;
 
   const frameById = new Map(effectiveFrames.map(f => [f.id, f]));
+  syncEdgesDomRef.current = (nextInvZ: number) => {
+    const worldEl = worldRef.current;
+    const edges = activeBoard.edges;
+    if (!worldEl || !edges?.length) return;
+    const { strokeWidth, strokeDasharray } = computeBoardEdgeStrokeStyle(nextInvZ);
+    edges.forEach((edge, idx) => {
+      const fromF = frameById.get(edge.fromNode);
+      const toF = frameById.get(edge.toNode);
+      if (!fromF || !toF) return;
+      const { d, mx, my } = computeBoardEdgeRoute(fromF, toF, idx, effectiveFrames, nextInvZ);
+      const pathEl = worldEl.querySelector<SVGPathElement>(`path[data-edge-idx="${idx}"]`);
+      if (pathEl) {
+        pathEl.setAttribute('d', d);
+        pathEl.style.strokeWidth = String(strokeWidth);
+        pathEl.style.strokeDasharray = strokeDasharray;
+      }
+      if (edge.label) {
+        const pillEl = worldEl.querySelector<HTMLElement>(`[data-edge-pill-idx="${idx}"]`);
+        if (pillEl) {
+          pillEl.style.left = `${mx}px`;
+          pillEl.style.top = `${my}px`;
+        }
+      }
+    });
+  };
   const activeInteractiveFrame = interactiveFrameId ? frameById.get(interactiveFrameId) : undefined;
   const activeTweakFrame = tweakFrameId ? frameById.get(tweakFrameId) : undefined;
   const activeTweakList = activeTweakFrame ? tweaksByFrame[activeTweakFrame.id] ?? [] : [];
@@ -5203,97 +5489,8 @@ export function DesignBoardCanvas({
 
           {/* JSON Canvas 1.0 SVG Flow Arrow Edges (smart nearest-face routing across multi-row & single-row layouts) */}
           {!isMobile && (activeBoard.edges?.length ?? 0) > 0 && (() => {
-            const effectiveZoom = liveCam.zoom || zoom || 1;
-            const invZ = 1 / Math.max(0.14, Math.min(2.2, effectiveZoom));
-            const edgeStrokeW = Number((1.8 * Math.min(invZ, 2.35)).toFixed(2));
-            const dashScale = Math.min(invZ, 2.1);
-            const edgeDash = `${Math.round(6.5 * dashScale)} ${Math.round(4.8 * dashScale)}`;
-            const routeEdge = (
-              fromF: NonNullable<ReturnType<typeof frameById.get>>,
-              toF: NonNullable<ReturnType<typeof frameById.get>>,
-              edgeIdx: number,
-            ) => {
-              const fromHeaderH = Math.round(35 * Math.min(invZ, computeFrameMaxHeaderScale(fromF.width)));
-              const toHeaderH = Math.round(35 * Math.min(invZ, computeFrameMaxHeaderScale(toF.width)));
-              const fromTopY = fromF.y - 10;
-              const fromBottomY = fromF.y + fromHeaderH + fromF.height + 10;
-              const fromMidY = Math.round(fromF.y + fromHeaderH + fromF.height * 0.45);
-              const toTopY = toF.y - 12;
-              const toBottomY = toF.y + toHeaderH + toF.height + 12;
-              const toMidY = Math.round(toF.y + toHeaderH + toF.height * 0.45);
-              const fromCx = fromF.x + fromF.width * 0.5;
-              const toCx = toF.x + toF.width * 0.5;
-              const sameRow = Math.abs(toF.y - fromF.y) < Math.min(fromF.height, toF.height) * 0.45;
-
-              if (sameRow && toF.x > fromF.x && toF.x - (fromF.x + fromF.width) <= 320) {
-                const x1 = fromF.x + fromF.width + 8;
-                const y1 = fromMidY;
-                const x2 = toF.x - 12;
-                const y2 = toMidY;
-                const ctrl = Math.max(24, Math.round(Math.abs(x2 - x1) * 0.45));
-                return {
-                  d: `M ${x1} ${y1} C ${x1 + ctrl} ${y1}, ${x2 - ctrl} ${y2}, ${x2} ${y2}`,
-                  mx: Math.round((x1 + x2) / 2),
-                  my: Math.round((y1 + y2) / 2),
-                };
-              }
-              if (sameRow && fromF.x > toF.x && fromF.x - (toF.x + toF.width) <= 320) {
-                const x1 = fromF.x - 8;
-                const y1 = fromMidY;
-                const x2 = toF.x + toF.width + 12;
-                const y2 = toMidY;
-                const ctrl = Math.max(24, Math.round(Math.abs(x2 - x1) * 0.45));
-                return {
-                  d: `M ${x1} ${y1} C ${x1 - ctrl} ${y1}, ${x2 + ctrl} ${y2}, ${x2} ${y2}`,
-                  mx: Math.round((x1 + x2) / 2),
-                  my: Math.round((y1 + y2) / 2),
-                };
-              }
-              if (toF.y >= fromF.y + fromF.height * 0.55) {
-                // 下行跨排：从来源画框底边出发，经行间走廊平滑进入目标画框顶边（不再绕右侧大片空白钻入目标底部）
-                const shift = Math.max(-fromF.width * 0.22, Math.min(fromF.width * 0.22, (toCx - fromCx) * 0.16));
-                const x1 = Math.round(fromCx + shift);
-                const y1 = fromBottomY;
-                const x2 = Math.round(toCx - shift * 0.5);
-                const y2 = toTopY;
-                const corridorSpan = Math.max(48, Math.abs(y2 - y1));
-                const cy1 = Math.round(y1 + corridorSpan * 0.5);
-                const cy2 = Math.round(y2 - corridorSpan * 0.5);
-                return {
-                  d: `M ${x1} ${y1} C ${x1} ${cy1}, ${x2} ${cy2}, ${x2} ${y2}`,
-                  mx: Math.round((x1 + x2) / 2),
-                  my: Math.round((y1 + y2) / 2),
-                };
-              }
-              if (fromF.y >= toF.y + toF.height * 0.55) {
-                // 上行跨排：从来源画框顶边出发，经行间走廊进入目标画框底边
-                const shift = Math.max(-fromF.width * 0.22, Math.min(fromF.width * 0.22, (toCx - fromCx) * 0.16));
-                const x1 = Math.round(fromCx + shift);
-                const y1 = fromTopY;
-                const x2 = Math.round(toCx - shift * 0.5);
-                const y2 = toBottomY;
-                const corridorSpan = Math.max(48, Math.abs(y1 - y2));
-                const cy1 = Math.round(y1 - corridorSpan * 0.5);
-                const cy2 = Math.round(y2 + corridorSpan * 0.5);
-                return {
-                  d: `M ${x1} ${y1} C ${x1} ${cy1}, ${x2} ${cy2}, ${x2} ${y2}`,
-                  mx: Math.round((x1 + x2) / 2),
-                  my: Math.round((y1 + y2) / 2),
-                };
-              }
-              // 同排跨列非相邻：沿本排画框下方柔和跨越
-              const x1 = Math.round(fromCx);
-              const y1 = fromBottomY;
-              const x2 = Math.round(toCx);
-              const y2 = toBottomY;
-              const arcDrop = 60 + (edgeIdx % 3) * 28;
-              const arcY = Math.max(y1, y2) + arcDrop;
-              return {
-                d: `M ${x1} ${y1} C ${x1} ${arcY}, ${x2} ${arcY}, ${x2} ${y2}`,
-                mx: Math.round((x1 + x2) / 2),
-                my: Math.round(0.25 * ((y1 + y2) / 2) + 0.75 * arcY),
-              };
-            };
+            const { strokeWidth: edgeStrokeW, strokeDasharray: edgeDash } =
+              computeBoardEdgeStrokeStyle(initialInvZ);
 
             return (
               <>
@@ -5325,10 +5522,17 @@ export function DesignBoardCanvas({
                     const fromF = frameById.get(edge.fromNode);
                     const toF = frameById.get(edge.toNode);
                     if (!fromF || !toF) return null;
-                    const { d } = routeEdge(fromF, toF, edgeIdx);
+                    const { d } = computeBoardEdgeRoute(
+                      fromF,
+                      toF,
+                      edgeIdx,
+                      effectiveFrames,
+                      initialInvZ,
+                    );
                     return (
                       <path
                         key={edge.id}
+                        data-edge-idx={edgeIdx}
                         d={d}
                         className="db-edge-path"
                         style={{ strokeWidth: edgeStrokeW, strokeDasharray: edgeDash }}
@@ -5342,12 +5546,19 @@ export function DesignBoardCanvas({
                   const fromF = frameById.get(edge.fromNode);
                   const toF = frameById.get(edge.toNode);
                   if (!fromF || !toF || !edge.label) return null;
-                  const { mx, my } = routeEdge(fromF, toF, edgeIdx);
+                  const { mx, my } = computeBoardEdgeRoute(
+                    fromF,
+                    toF,
+                    edgeIdx,
+                    effectiveFrames,
+                    initialInvZ,
+                  );
                   return (
                     <button
                       key={`pill-${edge.id}`}
                       type="button"
                       className="db-edge-pill"
+                      data-edge-pill-idx={edgeIdx}
                       data-testid={`board-edge-pill-${edge.id}`}
                       style={{ left: `${mx}px`, top: `${my}px` }}
                       onClick={() => removeEdge(edge.id)}

@@ -7,7 +7,7 @@
 .dw-skill-guide > footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 10px; border-top: 1px solid var(--dw-line); }
 .dw-sg-flow { list-style: none; margin: 0; padding: 6px 0 4px; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); position: relative; }
 .dw-sg-flow > li { position: relative; display: grid; justify-items: center; }
-.dw-sg-flow > li:not(:last-child)::after { content: ''; position: absolute; z-index: 0; top: 27px; left: calc(50% + 28px); right: calc(-50% + 28px); height: 2px; border-radius: 1px; background: var(--dw-line); pointer-events: none; }
+.dw-sg-flow > li:not(:last-child)::after { content: ''; position: absolute; z-index: 0; top: 21px; left: calc(50% + 28px); right: calc(-50% + 28px); height: 2px; border-radius: 1px; background: var(--dw-line); pointer-events: none; }
 .dw-sg-flow > li[data-state=past]:not(:last-child)::after { background: hsl(var(--primary) / .55); }
 .dw-sg-flow button { position: relative; z-index: 1; display: grid; justify-items: center; gap: 4px; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: pointer; color: inherit; outline: none; }
 .dw-sg-node { position: relative; z-index: 1; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; border: 2px solid var(--dw-line); background: var(--dw-pane); color: var(--dw-muted); transition: border-color .18s ease, background-color .18s ease, color .18s ease, box-shadow .18s ease, transform .18s ease; }
