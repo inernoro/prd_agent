@@ -1082,6 +1082,40 @@ public sealed class PocketGroupService
                 Builders<BsonDocument>.Filter.Eq("IsDefault", true)),
             Builders<BsonDocument>.Update.Set("IsDefault", false),
             cancellationToken: ct);
+
+        // 跨副本并发收敛兜底：若另一控制台副本恰好交叉清除了本次 winner，
+        // 所有副本按同一无状态确定性排序（Enabled 降序 -> CreatedAt 升序 -> _id 升序）只做单文档置 true、不再二次清除，确保绝不出现零默认组。
+        var stillHasDefault = await PocketGroups
+            .Find(Builders<BsonDocument>.Filter.And(
+                Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
+                Builders<BsonDocument>.Filter.Eq("PlatformId", platformId),
+                Builders<BsonDocument>.Filter.Eq("IsDefault", true)))
+            .AnyAsync(ct);
+        if (!stillHasDefault)
+        {
+            var latestGroups = await PocketGroups
+                .Find(Builders<BsonDocument>.Filter.And(
+                    Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
+                    Builders<BsonDocument>.Filter.Eq("PlatformId", platformId)))
+                .ToListAsync(ct);
+            var canonical = latestGroups
+                .OrderByDescending(g => g.AsNullableBool("Enabled") ?? true)
+                .ThenBy(g => g.AsNullableUtcDateTime("CreatedAt") ?? DateTime.MaxValue)
+                .ThenBy(g => g.GetStringOrEmpty("_id"), StringComparer.Ordinal)
+                .FirstOrDefault();
+            var canonicalId = canonical?.GetStringOrEmpty("_id") ?? string.Empty;
+            if (canonicalId.Length > 0)
+            {
+                await PocketGroups.UpdateOneAsync(
+                    Builders<BsonDocument>.Filter.And(
+                        Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
+                        Builders<BsonDocument>.Filter.Eq("_id", canonicalId)),
+                    Builders<BsonDocument>.Update
+                        .Set("IsDefault", true)
+                        .Set("UpdatedAt", DateTime.UtcNow),
+                    cancellationToken: ct);
+            }
+        }
     }
 
     private async Task SnoozeDuePocketsInGroupAsync(

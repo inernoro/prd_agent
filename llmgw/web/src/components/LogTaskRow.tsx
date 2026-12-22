@@ -80,8 +80,9 @@ export function LogTaskRow({ anchor, summary, params, height, columns, gridCols,
     if (prevSignatureRef.current === refreshSignature) return;
     prevSignatureRef.current = refreshSignature;
     if (!expanded) {
-      if (page > 0 || items.length > 0) {
+      if (page > 0 || items.length > 0 || loading) {
         syncSeq.current++;
+        setLoading(false);
         setItems([]);
         setPage(0);
         setMore(true);

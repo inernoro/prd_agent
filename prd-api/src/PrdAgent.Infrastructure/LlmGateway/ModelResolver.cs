@@ -2278,14 +2278,14 @@ public class ModelResolver : IModelResolver
             // 异步任务（如视频轮询/下载，requireEnabled == false）必须回到提交时实际承接该任务的口袋账号密钥，
             // 即使期间 1 号主力口袋充值恢复也不能切走，否则上游会报任务不存在或无权读取。
             var taskProviderId = _requestContext?.Current?.ProviderTaskId;
-            if (!requireEnabled
-                && !string.IsNullOrWhiteSpace(taskProviderId)
-                && !string.IsNullOrWhiteSpace(offeringId))
+            if (!string.IsNullOrWhiteSpace(taskProviderId))
             {
                 var pinnedSel = await TryRestoreBoundAsyncTaskPocketAsync(
                     pocketGroups,
-                    offeringId!.Trim(),
+                    string.IsNullOrWhiteSpace(offeringId) ? null : offeringId!.Trim(),
                     taskProviderId!.Trim(),
+                    model.PocketGroupId,
+                    platform.Id,
                     ct);
                 if (pinnedSel is not null)
                 {
@@ -2498,7 +2498,7 @@ public class ModelResolver : IModelResolver
     public async Task BindAsyncTaskPocketAsync(
         string tenantId,
         string providerTaskId,
-        string offeringId,
+        string? offeringId,
         string pocketGroupId,
         int pocketSlot,
         string? pocketKeyFingerprint,
@@ -2506,7 +2506,6 @@ public class ModelResolver : IModelResolver
     {
         if (_gatewayDb is null
             || string.IsNullOrWhiteSpace(providerTaskId)
-            || string.IsNullOrWhiteSpace(offeringId)
             || string.IsNullOrWhiteSpace(pocketGroupId))
         {
             return;
@@ -2516,14 +2515,14 @@ public class ModelResolver : IModelResolver
         {
             var effectiveTenant = string.IsNullOrWhiteSpace(tenantId) ? CurrentTenantId : tenantId;
             var cleanTaskId = providerTaskId.Trim();
-            var cleanOfferingId = offeringId.Trim();
+            var cleanOfferingId = string.IsNullOrWhiteSpace(offeringId) ? "_" : offeringId.Trim();
             var bindingId = $"{effectiveTenant}:{cleanOfferingId}:{cleanTaskId}";
             var coll = _gatewayDb.Context.Database.GetCollection<BsonDocument>(AsyncTaskPocketBindingsCollection);
             var doc = new BsonDocument
             {
                 { "_id", bindingId },
                 { "TenantId", effectiveTenant },
-                { "OfferingId", cleanOfferingId },
+                { "OfferingId", cleanOfferingId == "_" ? BsonNull.Value : cleanOfferingId },
                 { "ProviderTaskId", cleanTaskId },
                 { "PocketGroupId", pocketGroupId.Trim() },
                 { "PocketSlot", pocketSlot },
@@ -2544,16 +2543,27 @@ public class ModelResolver : IModelResolver
 
     private async Task<ResolvedPocketSelection?> TryRestoreBoundAsyncTaskPocketAsync(
         IMongoCollection<GatewayKeyPocketGroup> pocketGroups,
-        string offeringId,
+        string? offeringId,
         string providerTaskId,
+        string? modelPocketGroupId,
+        string platformId,
         CancellationToken ct)
     {
         if (_gatewayDb is null) return null;
         try
         {
-            var bindingId = $"{CurrentTenantId}:{offeringId}:{providerTaskId}";
             var coll = _gatewayDb.Context.Database.GetCollection<BsonDocument>(AsyncTaskPocketBindingsCollection);
-            var doc = await coll.Find(Builders<BsonDocument>.Filter.Eq("_id", bindingId)).FirstOrDefaultAsync(ct);
+            BsonDocument? doc = null;
+            if (!string.IsNullOrWhiteSpace(offeringId))
+            {
+                doc = await coll.Find(Builders<BsonDocument>.Filter.Eq("_id", $"{CurrentTenantId}:{offeringId}:{providerTaskId}"))
+                    .FirstOrDefaultAsync(ct);
+            }
+            doc ??= await coll.Find(Builders<BsonDocument>.Filter.And(
+                    Builders<BsonDocument>.Filter.Eq("TenantId", CurrentTenantId),
+                    Builders<BsonDocument>.Filter.Eq("ProviderTaskId", providerTaskId)))
+                .Sort(Builders<BsonDocument>.Sort.Descending("CreatedAt"))
+                .FirstOrDefaultAsync(ct);
             if (doc is null) return null;
 
             var groupId = doc.TryGetValue("PocketGroupId", out var pgVal) && pgVal.IsString ? pgVal.AsString : null;
@@ -2563,6 +2573,12 @@ public class ModelResolver : IModelResolver
 
             var group = await pocketGroups.Find(x => x.TenantId == CurrentTenantId && x.Id == groupId).FirstOrDefaultAsync(ct);
             if (group?.Pockets is not { Count: > 0 }) return null;
+            if (string.IsNullOrWhiteSpace(offeringId)
+                && !string.Equals(group.PlatformId, platformId, StringComparison.Ordinal)
+                && !string.Equals(group.Id, modelPocketGroupId?.Trim(), StringComparison.Ordinal))
+            {
+                return null;
+            }
 
             var matchedSlot = (!string.IsNullOrWhiteSpace(boundFp)
                     ? group.Pockets.FirstOrDefault(p => string.Equals(p.KeyFingerprint, boundFp, StringComparison.Ordinal))

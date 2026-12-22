@@ -101,7 +101,7 @@ public interface IModelResolver
     Task BindAsyncTaskPocketAsync(
         string tenantId,
         string providerTaskId,
-        string offeringId,
+        string? offeringId,
         string pocketGroupId,
         int pocketSlot,
         string? pocketKeyFingerprint,

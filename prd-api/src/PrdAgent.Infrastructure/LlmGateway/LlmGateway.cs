@@ -3115,76 +3115,81 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 response.Headers.ToDictionary(h => h.Key, h => string.Join(", ", h.Value), StringComparer.OrdinalIgnoreCase),
                 request.Context?.ProviderTaskId, request.ModelType == ModelTypes.VideoGen);
 
-            while (!response.IsSuccessStatusCode
-                   && lastTransportFailure is null
-                   && !ct.IsCancellationRequested
-                   && await TryFailoverPocketOnBillingFailureAsync(
-                       resolution, (int)response.StatusCode, responseBody, request.Context?.TenantId, logId, ct))
+            async Task RunRawPocketFailoverAndCommitAsync()
             {
-                var pocketBuildError = TryBuildRawHttpRequest(request, resolution, out var pocketRetryBuild);
-                if (pocketBuildError != null || pocketRetryBuild == null)
-                    break;
+                while (!response.IsSuccessStatusCode
+                       && lastTransportFailure is null
+                       && !ct.IsCancellationRequested
+                       && await TryFailoverPocketOnBillingFailureAsync(
+                           resolution, (int)response.StatusCode, responseBody, request.Context?.TenantId, logId, ct))
+                {
+                    var pocketBuildError = TryBuildRawHttpRequest(request, resolution, out var pocketRetryBuild);
+                    if (pocketBuildError != null || pocketRetryBuild == null)
+                        break;
 
-                AddPendingProviderAttempt(rawProviderAttempts, resolution, gatewayTransport,
-                    $"pocket quota exhausted with HTTP {(int)response.StatusCode}, switched to pocket #{resolution.PocketSlot}");
-                response.Dispose();
-                gatewayResolution = resolution.ToGatewayResolution(billingAlerts);
-                submitStartedAt = DateTime.UtcNow;
-                try
-                {
-                    if (_invocationAuthority is not null) await _invocationAuthority.AssertCurrentAsync(request.AppCallerCode, request.Context, ct);
-                    MarkLastSendAttemptReachedProvider(rawProviderAttempts);
-                    response = await httpClient.SendAsync(pocketRetryBuild.HttpRequest,
-                        RequiresBoundedRawRead(request, resolution)
-                            ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, ct);
-                }
-                catch (Exception sendException) when (sendException is not TaskExecutionAdmissionException)
-                {
-                    var (sendMessage, sendStatusCode) = ClassifyTransportException(sendException, callerCancellation.IsCancellationRequested);
-                    lastTransportFailure = sendException;
-                    RecordTransportFailure(rawProviderAttempts, sendException, sendStatusCode,
-                        (long)(DateTime.UtcNow - submitStartedAt).TotalMilliseconds, sendMessage);
-                    response = new HttpResponseMessage((System.Net.HttpStatusCode)sendStatusCode)
+                    AddPendingProviderAttempt(rawProviderAttempts, resolution, gatewayTransport,
+                        $"pocket quota exhausted with HTTP {(int)response.StatusCode}, switched to pocket #{resolution.PocketSlot}");
+                    response.Dispose();
+                    gatewayResolution = resolution.ToGatewayResolution(billingAlerts);
+                    submitStartedAt = DateTime.UtcNow;
+                    try
                     {
-                        Content = new StringContent(sendMessage, Encoding.UTF8, "text/plain")
-                    };
+                        if (_invocationAuthority is not null) await _invocationAuthority.AssertCurrentAsync(request.AppCallerCode, request.Context, ct);
+                        MarkLastSendAttemptReachedProvider(rawProviderAttempts);
+                        response = await httpClient.SendAsync(pocketRetryBuild.HttpRequest,
+                            RequiresBoundedRawRead(request, resolution)
+                                ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, ct);
+                    }
+                    catch (Exception sendException) when (sendException is not TaskExecutionAdmissionException)
+                    {
+                        var (sendMessage, sendStatusCode) = ClassifyTransportException(sendException, callerCancellation.IsCancellationRequested);
+                        lastTransportFailure = sendException;
+                        RecordTransportFailure(rawProviderAttempts, sendException, sendStatusCode,
+                            (long)(DateTime.UtcNow - submitStartedAt).TotalMilliseconds, sendMessage);
+                        response = new HttpResponseMessage((System.Net.HttpStatusCode)sendStatusCode)
+                        {
+                            Content = new StringContent(sendMessage, Encoding.UTF8, "text/plain")
+                        };
+                    }
+                    contentType = response.Content.Headers.ContentType?.MediaType ?? "";
+                    rawBytes = await ReadRawExchangeContentAsync(response.Content, request, resolution,
+                        lastTransportFailure is null ? ct : CancellationToken.None);
+                    submitDurationMs = (long)(DateTime.UtcNow - submitStartedAt).TotalMilliseconds;
+                    isBinaryResponse = request.ExpectBinaryResponse ||
+                                       contentType.StartsWith("audio/") ||
+                                       contentType.StartsWith("video/") ||
+                                       contentType.StartsWith("image/") ||
+                                       contentType == "application/octet-stream" ||
+                                       LooksBinary(rawBytes, contentType);
+                    if (isBinaryResponse && response.IsSuccessStatusCode)
+                    {
+                        binaryContent = rawBytes;
+                        responseBody = $"[binary:{contentType}, {rawBytes.Length} bytes]";
+                    }
+                    else
+                    {
+                        binaryContent = null;
+                        responseBody = System.Text.Encoding.UTF8.GetString(rawBytes);
+                    }
+                    CaptureBillingAlert(billingAlerts, resolution, (int)response.StatusCode, responseBody);
+                    CompleteLastSendAttempt(
+                        rawProviderAttempts,
+                        (int)response.StatusCode,
+                        submitDurationMs,
+                        response.IsSuccessStatusCode ? null : TryExtractErrorMessage(responseBody) ?? $"HTTP {(int)response.StatusCode}");
+                    CaptureRawAttemptEvidence(rawProviderAttempts.LastOrDefault(a => a.Stage == "send"), responseBody,
+                        response.Headers.ToDictionary(h => h.Key, h => string.Join(", ", h.Value), StringComparer.OrdinalIgnoreCase),
+                        request.Context?.ProviderTaskId, request.ModelType == ModelTypes.VideoGen);
                 }
-                contentType = response.Content.Headers.ContentType?.MediaType ?? "";
-                rawBytes = await ReadRawExchangeContentAsync(response.Content, request, resolution,
-                    lastTransportFailure is null ? ct : CancellationToken.None);
-                submitDurationMs = (long)(DateTime.UtcNow - submitStartedAt).TotalMilliseconds;
-                isBinaryResponse = request.ExpectBinaryResponse ||
-                                   contentType.StartsWith("audio/") ||
-                                   contentType.StartsWith("video/") ||
-                                   contentType.StartsWith("image/") ||
-                                   contentType == "application/octet-stream" ||
-                                   LooksBinary(rawBytes, contentType);
-                if (isBinaryResponse && response.IsSuccessStatusCode)
+
+                if (response.IsSuccessStatusCode)
                 {
-                    binaryContent = rawBytes;
-                    responseBody = $"[binary:{contentType}, {rawBytes.Length} bytes]";
+                    await CommitPocketRefillTrialIfNeededAsync(resolution, request.Context?.TenantId, ct);
+                    await _modelResolver.RecordOfferingLatencyAsync(resolution.OfferingId, submitDurationMs, ct);
                 }
-                else
-                {
-                    binaryContent = null;
-                    responseBody = System.Text.Encoding.UTF8.GetString(rawBytes);
-                }
-                CaptureBillingAlert(billingAlerts, resolution, (int)response.StatusCode, responseBody);
-                CompleteLastSendAttempt(
-                    rawProviderAttempts,
-                    (int)response.StatusCode,
-                    submitDurationMs,
-                    response.IsSuccessStatusCode ? null : TryExtractErrorMessage(responseBody) ?? $"HTTP {(int)response.StatusCode}");
-                CaptureRawAttemptEvidence(rawProviderAttempts.LastOrDefault(a => a.Stage == "send"), responseBody,
-                    response.Headers.ToDictionary(h => h.Key, h => string.Join(", ", h.Value), StringComparer.OrdinalIgnoreCase),
-                    request.Context?.ProviderTaskId, request.ModelType == ModelTypes.VideoGen);
             }
 
-            if (response.IsSuccessStatusCode)
-            {
-                await CommitPocketRefillTrialIfNeededAsync(resolution, request.Context?.TenantId, ct);
-                await _modelResolver.RecordOfferingLatencyAsync(resolution.OfferingId, submitDurationMs, ct);
-            }
+            await RunRawPocketFailoverAndCommitAsync();
 
             if (lastTransportFailure is not null)
                 RecordTransportFailure(rawProviderAttempts, lastTransportFailure, (int)response.StatusCode,
@@ -3349,10 +3354,12 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 if (lastTransportFailure is not null)
                     RecordTransportFailure(rawProviderAttempts, lastTransportFailure, (int)response.StatusCode,
                         submitDurationMs, responseBody!);
-                ExcludeRateLimitedProvider(retryResolutions, attemptIndex, (int)response.StatusCode);
                 CaptureRawAttemptEvidence(rawProviderAttempts.LastOrDefault(a => a.Stage == "send"), responseBody,
                     response.Headers.ToDictionary(h => h.Key, h => string.Join(", ", h.Value), StringComparer.OrdinalIgnoreCase),
                     request.Context?.ProviderTaskId, request.ModelType == ModelTypes.VideoGen);
+
+                await RunRawPocketFailoverAndCommitAsync();
+                ExcludeRateLimitedProvider(retryResolutions, attemptIndex, (int)response.StatusCode);
             }
 
             // 6.5 Exchange 异步轮询（submit+query 模式）

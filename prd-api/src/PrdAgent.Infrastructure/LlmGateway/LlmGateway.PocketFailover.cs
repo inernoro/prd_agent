@@ -113,7 +113,6 @@ public partial class LlmGateway
     {
         if (string.IsNullOrWhiteSpace(resolution.PocketGroupId)
             || !resolution.PocketSlot.HasValue
-            || string.IsNullOrWhiteSpace(resolution.OfferingId)
             || !string.IsNullOrWhiteSpace(request.Context?.ProviderTaskId)
             || string.IsNullOrWhiteSpace(responseBody))
         {

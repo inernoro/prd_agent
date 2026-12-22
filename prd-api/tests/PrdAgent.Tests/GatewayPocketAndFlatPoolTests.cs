@@ -451,7 +451,7 @@ public sealed class GatewayPocketAndFlatPoolTests
         public List<string?> ExhaustedFingerprints { get; } = [];
         public List<int> RecoveredSlots { get; } = [];
         public List<string?> RecoveredFingerprints { get; } = [];
-        public List<(string TaskId, string OfferingId, string GroupId, int Slot, string? Fingerprint)> BoundAsyncTasks { get; } = [];
+        public List<(string TaskId, string? OfferingId, string GroupId, int Slot, string? Fingerprint)> BoundAsyncTasks { get; } = [];
         public int SuccessCount { get; private set; }
         public int FailureCount { get; private set; }
 
@@ -494,7 +494,7 @@ public sealed class GatewayPocketAndFlatPoolTests
         }
 
         public Task BindAsyncTaskPocketAsync(
-            string tenantId, string providerTaskId, string offeringId, string pocketGroupId, int pocketSlot, string? pocketKeyFingerprint, CancellationToken ct = default)
+            string tenantId, string providerTaskId, string? offeringId, string pocketGroupId, int pocketSlot, string? pocketKeyFingerprint, CancellationToken ct = default)
         {
             BoundAsyncTasks.Add((providerTaskId, offeringId, pocketGroupId, pocketSlot, pocketKeyFingerprint));
             return Task.CompletedTask;
