@@ -14,6 +14,8 @@ namespace PrdAgent.Core.Interfaces;
 /// </summary>
 public sealed record AgentApiKeyQuotaPatch(int? DailyImageQuota, int? DailyWriteQuota, int? RateLimitPerMin)
 {
+    public string? ExpectedReliefRevision { get; init; }
+    public McpReliefLedger? UpdatedLedger { get; init; }
     public bool IsEmpty => DailyImageQuota is null && DailyWriteQuota is null && RateLimitPerMin is null;
 }
 
