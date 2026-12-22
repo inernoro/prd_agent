@@ -534,7 +534,9 @@ it('现有环境可以添加已核对的小何线路，保留旧默认且不会�
 it('管理员可以在配音前直接进入个人频率扩容，不需要等到告警', async () => {
   services.getSpeechSettings.mockResolvedValue(ok({ environment: 'preview', revision: 1, profiles: [profile], canManage: true }));
   await render();
+  await editStudioText('教程原稿');
   await clickStudioButton('语音临时扩容');
-  expect(openGateway).toHaveBeenCalledWith('/logs?speechRate=1');
+  expect(openGateway).toHaveBeenCalledWith('/logs?speechRate=1', { newTab: true });
+  expect(host.querySelector('textarea')?.value).toBe('教程原稿');
   expect(services.setSpeechTodayBoost).not.toHaveBeenCalled();
 });

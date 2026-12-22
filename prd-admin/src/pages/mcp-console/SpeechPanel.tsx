@@ -248,8 +248,8 @@ export function SpeechPanel({ refreshToken, toolsHost, onMobileBackChange }: Spe
     <Link className="speech-asset-link toolbar-fill" aria-label="我的音频资产" title="我的音频资产" to="/my-assets?tab=audio">
       <Folder size={15} aria-hidden /><span>我的音频资产</span>
     </Link>
-    {settings?.canManage && <Button size="sm" title="在模型网关调整个人配音请求频率"
-      onClick={() => void openLlmGateway('/logs?speechRate=1')}>
+    {settings?.canManage && <Button size="sm" title="在新标签页调整个人配音请求频率"
+      onClick={() => void openLlmGateway('/logs?speechRate=1', { newTab: true })}>
       <Clock3 size={15} aria-hidden />语音临时扩容
     </Button>}
     {settings?.canManage && !showSettings && <Button size="sm" className="speech-config-button"
