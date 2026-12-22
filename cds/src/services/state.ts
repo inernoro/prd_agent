@@ -81,6 +81,7 @@ import { sealToken, unsealToken, isSealedSecret } from '../infra/secret-seal.js'
 import { pruneWebhookDeliveries, WEBHOOK_DELIVERY_GLOBAL_MAX } from './webhook-delivery-retention.js';
 import { sanitizeProfileOverride, resolveEffectiveProfile } from './container.js';
 import { normalizeCacheHostPath, resolveCacheBase } from './cache-paths.js';
+import { reportHasVideo } from './report-video.js';
 import { createReportObjectStore, type ReportObjectStore } from './report-object-store.js';
 import { retireGeneratedCatalogCaches, mergeRetiredCatalogCaches } from './cache-catalog.js';
 import { isLegacySelfCache } from './legacy-self-cache.js';
@@ -6919,9 +6920,14 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       if (meta.storage !== 'object' || !meta.objectKey) return undefined;
       return (await this.reportObjects.get(meta.objectKey)) ?? undefined;
     }
+    // 旧报告在实际打开时顺便补齐标记；列表请求不逐份下载正文。
+    const rememberVideo = (body: string) => {
+      meta.hasVideo ??= reportHasVideo(body);
+      return body;
+    };
     // 本地盘现在只是读缓存：命中就用，未命中不代表正文没了。
     try {
-      return await fs.promises.readFile(this.reportFilePath(meta), 'utf-8');
+      return rememberVideo(await fs.promises.readFile(this.reportFilePath(meta), 'utf-8'));
     } catch {
       // 落到对象存储——这才是正文的权威地址。
     }
@@ -6947,7 +6953,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       await fs.promises.rm(tmpPath, { force: true }).catch(() => {});
       await fs.promises.rm(cachePath, { force: true, recursive: true }).catch(() => {});
     }
-    return content;
+    return rememberVideo(content);
   }
 
   /**
@@ -7235,6 +7241,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       branchId: input.branchId ?? null,
       folderId,
       sizeBytes: Buffer.byteLength(input.content, 'utf8'),
+      hasVideo: reportHasVideo(input.content),
       verdict: input.verdict ?? null,
       tier: input.tier ?? null,
       defectCounts: input.defectCounts ?? null,
@@ -7405,6 +7412,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     meta: AcceptanceReportMeta,
     updates: Parameters<StateService['updateAcceptanceReport']>[1],
   ): void {
+    if (typeof updates.content === 'string') meta.hasVideo = reportHasVideo(updates.content);
     if (updates.classification !== undefined) meta.classification = updates.classification;
     if (updates.monitorEvent !== undefined) meta.monitorEvent = updates.monitorEvent;
     if (updates.verdict !== undefined) meta.verdict = updates.verdict;

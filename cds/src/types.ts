@@ -3048,6 +3048,8 @@ export interface PeerPairingCode {
  * 存储位置，可选地通过 projectId 关联到某个项目以便过滤）。
  */
 export interface AcceptanceReportMeta {
+  /** 正文含带视频源的播放器。旧报告可能尚未识别。 */
+  hasVideo?: boolean;
   scheduledJobRunId?: string;
   classification?: import('./shared/notification-templates.js').ReportClassification;
   monitorEvent?: import('./shared/notification-templates.js').ReportMonitorEvent;

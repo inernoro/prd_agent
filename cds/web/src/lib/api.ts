@@ -310,6 +310,8 @@ export type ReportFormat = 'html' | 'md';
 export type ReportVerdict = 'pass' | 'conditional' | 'fail';
 
 export interface AcceptanceReport {
+  /** 正文含带视频源的播放器。旧报告可能尚未识别。 */
+  hasVideo?: boolean;
   classification?: import('../../../src/shared/notification-templates').ReportClassification;
   monitorEvent?: import('../../../src/shared/notification-templates').ReportMonitorEvent;
   reportType?: 'acceptance' | 'code-review';
