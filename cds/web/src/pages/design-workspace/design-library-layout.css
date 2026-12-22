@@ -43,7 +43,7 @@
 .dw-card-grid > .dw-design-card { display: flex; flex-direction: column; height: 100%; }
 .dw-card-grid > .dw-design-card > .dw-thumb { flex: none; }
 .dw-card-grid > .dw-design-card > footer { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 9px 11px; }
-.dw-list { display: grid; gap: 6px; }
+.dw-list { display: grid; gap: 6px; container: design-list / inline-size; }
 .dw-list .dw-design-card { display: flex; align-items: stretch; }
 .dw-design-card, .dw-surface { min-width: 0; border: 1px solid var(--dw-line); border-radius: 10px; background: var(--dw-pane); }
 .dw-design-card { position: relative; overflow: hidden; }
@@ -182,11 +182,11 @@
 .dw-library-bar h1 { margin: 0; }
 .dw-thumb { aspect-ratio: 16 / 10; }
 .dw-list .dw-thumb { width: 148px; min-height: 58px; aspect-ratio: auto; border: 0; flex: none; }
-.dw-list .dw-design-card footer { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-@media (min-width: 860px) {
+.dw-list .dw-design-card footer { width: 100%; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+@container design-list (min-width: 720px) {
   .dw-list .dw-design-card footer {
     display: grid;
-    grid-template-columns: minmax(12rem, 1.55fr) minmax(10.5rem, 0.92fr) minmax(14.5rem, 1.18fr) 5.5rem;
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 0.9fr) minmax(0, 1.18fr) auto;
     align-items: center;
     column-gap: 14px;
     row-gap: 4px;
@@ -194,6 +194,7 @@
   }
   .dw-list .dw-design-card footer > .dw-card-heading {
     grid-column: 1;
+    grid-row: 1;
     min-width: 0;
     justify-content: space-between;
   }
@@ -202,10 +203,12 @@
   }
   .dw-list .dw-design-card footer .db-card-meta-lead {
     grid-column: 2;
+    grid-row: 1;
     min-width: 0;
   }
   .dw-list .dw-design-card footer > .dw-card-provenance {
     grid-column: 3;
+    grid-row: 1;
     flex-wrap: nowrap;
     min-width: 0;
     overflow: hidden;
@@ -223,8 +226,10 @@
   }
   .dw-list .dw-design-card footer > .dw-card-meta > time {
     grid-column: 4;
+    grid-row: 1;
     justify-self: end;
     text-align: right;
+    min-width: 4.75rem;
     white-space: nowrap;
     color: var(--dw-muted);
     font-size: 12px;

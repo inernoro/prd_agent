@@ -179,12 +179,15 @@ describe('设计页技能指南与新人全链路教程', () => {
       expect(block).not.toContain('<time');
     }
 
-    // 3. 列表模式四列表格对齐，且消除 .dw-card-framework 残留底部外边距导致的垂直错位
+    // 3. 列表模式按容器实际可用宽度启用四列表格对齐、四列主信息显式同行（grid-row: 1），且消除 .dw-card-framework 残留底部外边距
     const layoutCss = readFileSync(
       resolve(__dirname, '../../web/src/pages/design-workspace/design-library-layout.css'),
       'utf8',
     );
-    expect(layoutCss).toContain('grid-template-columns: minmax(12rem, 1.55fr)');
+    expect(layoutCss).toContain('container: design-list / inline-size');
+    expect(layoutCss).toContain('@container design-list (min-width: 720px)');
+    expect(layoutCss).toContain('grid-template-columns: minmax(0, 1.55fr)');
+    expect(layoutCss.match(/grid-row:\s*1;/g)?.length ?? 0).toBeGreaterThanOrEqual(4);
     const designCss = readFileSync(
       resolve(__dirname, '../../web/src/pages/design-workspace/design.css'),
       'utf8',

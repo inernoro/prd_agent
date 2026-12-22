@@ -55,7 +55,7 @@
 @media (prefers-reduced-motion: reduce) { .dw-sg-card, .dw-sg-steps li, .dw-sg-timer { animation: none; } }
 @media (max-width: 640px) {
   .dw-skills > .dw-skill-guide { position: fixed; left: 8px; right: 8px; top: 64px; width: auto; max-height: calc(100dvh - 80px); }
-  .dw-sg-flow { grid-template-columns: repeat(6, 56px); overflow-x: auto; justify-content: start; padding-bottom: 10px; }
+  .dw-sg-flow { grid-template-columns: repeat(6, 64px); overflow-x: auto; justify-content: start; padding-bottom: 10px; }
   .dw-sg-flow small { display: none; }
   .dw-sg-card { grid-template-columns: 1fr; }
   .dw-sg-arrow { transform: rotate(90deg); justify-self: center; }
