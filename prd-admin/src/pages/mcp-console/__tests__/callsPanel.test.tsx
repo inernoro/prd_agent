@@ -334,3 +334,19 @@ it('确认框在概览暂时不可用时保持打开，重新读取会同步核�
   expect(confirm()?.disabled).toBe(false);
   expect(authorizeMcpCall).not.toHaveBeenCalled();
 });
+
+it('两行放行同时完成时，任意一次较早的回读不能先恢复操作', async () => {
+  const items = [blocked, { ...blocked, id: 'other' }];
+  const reads: Array<(value: ReturnType<typeof result>) => void> = [];
+  vi.mocked(listMcpCalls).mockResolvedValueOnce(result(items))
+    .mockImplementation(() => new Promise(resolve => { reads.push(resolve); }));
+  vi.mocked(changeMcpLimit).mockResolvedValue({ success: false, error: { code: 'LIMIT_CHANGED', message: '请核实' }, data: null });
+  await mount(false, limited);
+  const buttons = () => Array.from(document.querySelectorAll('button')).filter(b => b.textContent === '今日放行至 500 次');
+  await act(async () => { buttons().forEach(b => b.click()); });
+  expect(reads).toHaveLength(2);
+  await act(async () => reads[0](result(items)));
+  expect(buttons()).toHaveLength(0);
+  await act(async () => reads[1](result(items)));
+  expect(buttons()).toHaveLength(2);
+});

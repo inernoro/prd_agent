@@ -158,7 +158,10 @@ export function McpCallsPanel({
     }
   }, [keyId, status, todayOnly, skip, limit]);
 
+  // 旧行里的异步操作可能在换页后才完成，回读必须针对当前筛选。
+  const currentLoad = useRef(load);
   useEffect(() => {
+    currentLoad.current = load;
     void load();
   }, [load, refreshToken]);
 
@@ -190,15 +193,15 @@ export function McpCallsPanel({
   // 不去改成「一直取到凑够 N 条」：那要么把分页语义搬到前端，要么让服务端认识业务状态，
   // 都是新的语义类别。这里只保证**不沉默**：把被滤掉的条数如实说出来，并指到看得见它们的地方。
   const filteredOut = status ? items.length - groups.length : 0;
-  const [rechecking, setRechecking] = useState(false);
+  // 多行可能同时完成写入。每次回读都等两端结束，不能由先完成的一行解锁其他行。
+  const [pendingReads, setPendingReads] = useState(0);
+  const rechecking = pendingReads > 0;
   const reloadBoth = async () => {
-    if (rechecking) return;
-    // 额度和授权来自不同端点。任一先返回，都不能提前启用上一次的操作。
-    setRechecking(true);
+    setPendingReads(count => count + 1);
     try {
-      await Promise.all([load(), onAuthorized?.()]);
+      await Promise.all([currentLoad.current(), onAuthorized?.()]);
     } finally {
-      setRechecking(false);
+      setPendingReads(count => count - 1);
     }
   };
 
