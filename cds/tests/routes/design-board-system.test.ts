@@ -48,9 +48,11 @@ import {
   computeNextGridFramePosition,
   createBoardWheelStreamState,
   detectMacLikePlatform,
+  ensureSafeRowVerticalClearance,
   extractBoardFramePreviewMeta,
   formatBoardVisualTweakPatch,
   isBoardVisibleInActorList,
+  mergeParsedPortableBoards,
   parseBoardZipBytes,
   parsePortableDcHtml,
   renderBoardReviewDocumentHtml,
@@ -58,6 +60,7 @@ import {
   sourceBoardIdOfVersion,
   toJsonCanvasDocument,
   toPortableDcHtml,
+  zipContainsDesignManifest,
   type DesignBoardEntry,
 } from '../../src/shared/design-board.js';
 import type { DesignEntry, DesignWorkspace } from '../../src/shared/design-workspace.js';
@@ -928,9 +931,10 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(canvasHtml).toContain('data-testid="board-import-html-btn"');
     expect(canvasHtml).toContain('data-testid="board-open-spec-btn"');
     expect(canvasHtml).toContain('交互与摆位');
+    expect(canvasHtml).toContain('data-testid="board-zoom-menu-trigger"');
     expect(canvasHtml).toContain('2 张 HTML');
 
-    // 4. Board-internal Present mode renders frame counter & step controls
+    // 4. Board-internal Present mode renders frame counter, step controls & inline decision actions (赞同 / 简评 / 拍板)
     const presentHtml = renderToStaticMarkup(
       createElement(
         MemoryRouter,
@@ -941,6 +945,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
           activeBoard: linkedBoards[0],
           initialFrameCode: '1b',
           presentMode: true,
+          canWrite: true,
           panel: '',
           onSelectBoard: () => {},
           onOpenPanel: () => {},
@@ -951,6 +956,9 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       ),
     );
     expect(presentHtml).toContain('data-testid="present-filmstrip"');
+    expect(presentHtml).toContain('data-testid="present-vote-btn"');
+    expect(presentHtml).toContain('data-testid="present-comment-btn"');
+    expect(presentHtml).toContain('data-testid="present-winner-btn"');
     expect(presentHtml).toContain('db-present-nav-arrow--prev');
     expect(presentHtml).toContain('db-present-nav-arrow--next');
     expect(presentHtml).toContain('data-reel-state="past"');
@@ -964,6 +972,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       'src/services/design-board.ts',
       'src/services/design-board-mcp.ts',
       'src/services/design-board-map-import.ts',
+      'web/src/pages/design-workspace/AgentAssistBar.tsx',
       'web/src/pages/design-workspace/DesignBoardCanvas.tsx',
       'web/src/pages/design-workspace/DesignLibrary.tsx',
       'web/src/pages/design-workspace/design-board.css',
@@ -2340,8 +2349,135 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(cleanBoardSheetTitle('第 2 张 · 极简监控方案', 1)).toBe('极简监控方案');
     expect(cleanBoardSheetTitle('双栏分屏优化', 1)).toBe('双栏分屏优化');
 
-    // Low overview zoom (14% minimum counter-scale clamp) never causes counter-scaled frame headers or decision bars to collide, while row 1 & row 2 stay >58% tighter than old 472px gap
-    expect(arrangedFree14[5].y - (arrangedFree14[0].y + arrangedFree14[0].height)).toBeLessThanOrEqual(210);
+    // Low overview zoom (14% minimum counter-scale clamp) never causes counter-scaled frame headers or decision bars to collide, while preserving generous inter-row breathing room
+    expect(arrangedFree14[5].y - (arrangedFree14[0].y + arrangedFree14[0].height)).toBeGreaterThanOrEqual(240);
+    expect(arrangedFree14[5].y - (arrangedFree14[0].y + arrangedFree14[0].height)).toBeLessThanOrEqual(280);
+
+    // Non-destructive cramped row clearance normalizer pushes cramped Row 2 down while leaving Row 1 y untouched,
+    // preserves uneven side-by-side horizontal rows without splitting them, and respects ignoreFrameIds for manual drags
+    const crampedTwoRows = ensureSafeRowVerticalClearance([
+      { id: 'cr-1', code: '01-a', title: '第一排左', file: '1.html', x: 60, y: 60, width: 1280, height: 800 },
+      { id: 'cr-2', code: '02-b', title: '第二排左', file: '2.html', x: 60, y: 960, width: 1280, height: 800 },
+    ]);
+    expect(crampedTwoRows[0]!.y).toBe(60);
+    expect(crampedTwoRows[1]!.y).toBeGreaterThanOrEqual(60 + 800 + 256);
+
+    const unevenHorizontalRow = ensureSafeRowVerticalClearance([
+      { id: 'uh-1', code: '01-left', title: '左侧画框', file: '1.html', x: 40, y: 256, width: 1280, height: 800 },
+      { id: 'uh-2', code: '02-right', title: '右侧错落画框', file: '2.html', x: 1340, y: 340, width: 1280, height: 800 },
+    ]);
+    expect(unevenHorizontalRow.map(f => f.y)).toEqual([256, 340]);
+
+    const manualDragPreserved = ensureSafeRowVerticalClearance(
+      [
+        { id: 'md-1', code: '01-a', title: '第一排', file: '1.html', x: 60, y: 60, width: 1280, height: 800 },
+        { id: 'md-2', code: '02-b', title: '用户手拖位置', file: '2.html', x: 60, y: 980, width: 1280, height: 800 },
+      ],
+      new Set(['md-2']),
+    );
+    expect(manualDragPreserved[1]!.y).toBe(980);
+
+    // zipContainsDesignManifest reads ZIP central directory accurately even when >64 KiB HTML precedes design.json,
+    // and never false-positives on HTML body text mentioning "design.json"
+    const buildStoredZip = (entries: Array<{ name: string; content: string }>): Uint8Array => {
+      const enc = new TextEncoder();
+      const locals: Uint8Array[] = [];
+      const centrals: Uint8Array[] = [];
+      let offset = 0;
+      for (const item of entries) {
+        const nameBytes = enc.encode(item.name);
+        const dataBytes = enc.encode(item.content);
+        const sum = crc32(Buffer.from(dataBytes));
+        const local = new Uint8Array(30 + nameBytes.length + dataBytes.length);
+        const lv = new DataView(local.buffer);
+        lv.setUint32(0, 0x04034b50, true);
+        lv.setUint16(4, 20, true);
+        lv.setUint32(14, sum, true);
+        lv.setUint32(18, dataBytes.length, true);
+        lv.setUint32(22, dataBytes.length, true);
+        lv.setUint16(26, nameBytes.length, true);
+        local.set(nameBytes, 30);
+        local.set(dataBytes, 30 + nameBytes.length);
+        locals.push(local);
+
+        const central = new Uint8Array(46 + nameBytes.length);
+        const cv = new DataView(central.buffer);
+        cv.setUint32(0, 0x02014b50, true);
+        cv.setUint16(4, 20, true);
+        cv.setUint16(6, 20, true);
+        cv.setUint32(16, sum, true);
+        cv.setUint32(20, dataBytes.length, true);
+        cv.setUint32(24, dataBytes.length, true);
+        cv.setUint16(28, nameBytes.length, true);
+        cv.setUint32(42, offset, true);
+        central.set(nameBytes, 46);
+        centrals.push(central);
+        offset += local.length;
+      }
+      const cdSize = centrals.reduce((acc, c) => acc + c.length, 0);
+      const eocd = new Uint8Array(22);
+      const ev = new DataView(eocd.buffer);
+      ev.setUint32(0, 0x06054b50, true);
+      ev.setUint16(8, entries.length, true);
+      ev.setUint16(10, entries.length, true);
+      ev.setUint32(12, cdSize, true);
+      ev.setUint32(16, offset, true);
+      const total = offset + cdSize + eocd.length;
+      const out = new Uint8Array(total);
+      let cursor = 0;
+      for (const b of [...locals, ...centrals, eocd]) {
+        out.set(b, cursor);
+        cursor += b.length;
+      }
+      return out;
+    };
+    const bigHtmlBeforeManifestZip = buildStoredZip([
+      { name: 'prototype/index.html', content: `<!doctype html><html><body>${'A'.repeat(80_000)}</body></html>` },
+      { name: 'design.json', content: '{"title":"Formal After 80KB"}' },
+    ]);
+    expect(zipContainsDesignManifest(bigHtmlBeforeManifestZip)).toBe(true);
+    const nestedRootManifestZip = buildStoredZip([
+      { name: 'pkg-v2/screens/home.html', content: '<!doctype html><html><body>Home</body></html>' },
+      { name: 'pkg-v2/design.json', content: '{"title":"Nested Formal"}' },
+    ]);
+    expect(zipContainsDesignManifest(nestedRootManifestZip)).toBe(true);
+    const draftZipMentioningManifestInBody = buildStoredZip([
+      { name: 'frames/01-demo.html', content: '<!doctype html><html><body>无需 design.json 即可预览</body></html>' },
+    ]);
+    expect(zipContainsDesignManifest(draftZipMentioningManifestInBody)).toBe(false);
+
+    // mergeParsedPortableBoards remaps colliding frame/note/edge IDs across multiple .dc.html or draft ZIP bundles so notes and edges stay bound to their own bundle's frames
+    const mergedPortable = mergeParsedPortableBoards([
+      {
+        title: '草稿甲',
+        isDcHtml: true,
+        winnerFrameId: 'frame-1-index',
+        frames: [
+          { id: 'frame-1-index', code: '1a', title: '甲首屏', file: 'index.html', x: 40, y: 260, width: 1280, height: 800, html: '<main>A1</main>' },
+          { id: 'frame-2-detail', code: '1b', title: '甲详情', file: 'detail.html', x: 1380, y: 260, width: 1280, height: 800, html: '<main>A2</main>' },
+        ],
+        notes: [{ id: 'note-1', title: '甲便签', linkedFrameId: 'frame-1-index', x: 40, y: 60, width: 1280, height: 150 }],
+        edges: [{ id: 'edge-1', fromNode: 'frame-1-index', toNode: 'frame-2-detail', label: '甲流转' }],
+      },
+      {
+        title: '草稿乙',
+        isDcHtml: true,
+        frames: [
+          { id: 'frame-1-index', code: '1a', title: '乙首屏', file: 'index.html', x: 40, y: 260, width: 1280, height: 800, html: '<main>B1</main>' },
+          { id: 'frame-2-detail', code: '1c', title: '乙第三屏', file: '1c.html', x: 1380, y: 260, width: 1280, height: 800, html: '<main>B2</main>' },
+        ],
+        notes: [{ id: 'note-1', title: '乙便签', linkedFrameId: 'frame-1-index', x: 40, y: 60, width: 1280, height: 150 }],
+        edges: [{ id: 'edge-1', fromNode: 'frame-1-index', toNode: 'frame-2-detail', label: '乙流转' }],
+      },
+    ]);
+    expect(new Set(mergedPortable.frames.map(f => f.id)).size).toBe(4);
+    expect(new Set(mergedPortable.frames.map(f => f.code)).size).toBe(4);
+    // 乙包碰撞的 1a 不会抢占后续画框已声明的 1c，乙包第二屏保留原始 code '1c'
+    expect(mergedPortable.frames[3]!.code).toBe('1c');
+    expect(mergedPortable.notes[0]!.linkedFrameId).toBe(mergedPortable.frames[0]!.id);
+    expect(mergedPortable.notes[1]!.linkedFrameId).toBe(mergedPortable.frames[2]!.id);
+    expect(mergedPortable.edges[1]!.fromNode).toBe(mergedPortable.frames[2]!.id);
+    expect(mergedPortable.edges[1]!.toNode).toBe(mergedPortable.frames[3]!.id);
     for (const list of [arrangedFree14, arrangedGrid14]) {
       for (const zoom of [0.14, 0.25, 0.5, 1]) {
         const invZ = Math.abs(zoom - 1) > 0.01 ? 1 / Math.max(0.14, Math.min(2.2, zoom)) : 1;
@@ -4194,7 +4330,9 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       const defaultAllHtml = renderLibraryView({ view: '' });
       expect(defaultAllHtml).toContain('data-testid="section-all-flat"');
       expect(defaultAllHtml).toContain('data-testid="all-flat-grid"');
-      expect(defaultAllHtml).toContain('data-testid="rail-folder-all"');
+      expect(defaultAllHtml).not.toContain('data-testid="rail-folder-all"');
+      expect(defaultAllHtml).not.toContain('data-testid="rail-system-all"');
+      expect(defaultAllHtml).not.toContain('class="db-contributor-stack"');
       expect(defaultAllHtml).not.toContain('class="dw-folder dw-surface"');
       expect(defaultAllHtml).not.toContain('data-testid="section-folders"');
       // Inline folder chips preserve folder context on every filed card without hiding cards in folders
@@ -4263,7 +4401,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
 
       // Left-rail Attention Reminders (关注与提醒) + Chronological Time Buckets + Multi-Signal MAP/CDS/LLMGW System Categorization
       expect(defaultAllHtml).toContain('data-testid="rail-attention-section"');
-      expect(defaultAllHtml).toContain('data-testid="rail-focus-all"');
+      expect(defaultAllHtml).not.toContain('data-testid="rail-focus-all"');
       expect(defaultAllHtml).toContain('data-testid="rail-focus-mine"');
       expect(defaultAllHtml).toContain('data-testid="rail-focus-changes"');
       expect(defaultAllHtml).toContain('data-testid="rail-focus-today"');

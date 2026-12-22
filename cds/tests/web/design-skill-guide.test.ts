@@ -7,9 +7,14 @@ import menuIntents from '../../../.claude/skills/cds/reference/menu-intents.json
 import {
   designBuildPrompt,
   DesignDemoOnboardingTutorial,
+  DesignSkillsMenu,
   lifecycle,
   SkillGuide,
 } from '../../web/src/pages/design-workspace/SkillGuide';
+import {
+  AgentAssistBar,
+  buildCdsAgentAssistPrompt,
+} from '../../web/src/pages/design-workspace/AgentAssistBar';
 import { isBoardOwnedByActor, isBoardVisibleInActorList } from '../../src/shared/design-board';
 
 describe('设计页技能指南与新人全链路教程', () => {
@@ -119,5 +124,41 @@ describe('设计页技能指南与新人全链路教程', () => {
       'utf8',
     );
     expect(layoutCss).toMatch(/\.dw-library-bar\s*\{[^}]*position:\s*sticky;/s);
+  });
+
+  it('顶部技能入口收敛为「怎么做？」，且 AgentAssistBar 提供完整 CDS 接入加任务级采集上传提示词', () => {
+    const menuHtml = renderToStaticMarkup(
+      createElement(DesignSkillsMenu, {
+        linked: false,
+        dismiss() {},
+        projectId: 'prd-agent',
+        onAccess() {},
+      }),
+    );
+    expect(menuHtml).toContain('data-testid="design-skills-trigger"');
+    expect(menuHtml).toContain('怎么做？');
+    expect(menuHtml).not.toContain('用技能');
+
+    const uploadPrompt = buildCdsAgentAssistPrompt({
+      projectId: 'prd-agent',
+      task: 'upload-design',
+      designId: 'DSN-0042',
+      origin: 'https://cds.miduo.org',
+    });
+    expect(uploadPrompt).toContain(
+      'https://cds.miduo.org/api/agent/setup.md?target=existing&project=prd-agent&skills=cds%2Ccds-design%2Cpreview-url',
+    );
+    expect(uploadPrompt).toContain('我正在上传设计稿件（续版目标稿件：DSN-0042）');
+    expect(uploadPrompt).toContain('采集本地要上传的 HTML 原型或设计目录');
+
+    const assistHtml = renderToStaticMarkup(
+      createElement(AgentAssistBar, {
+        projectId: 'prd-agent',
+        task: 'upload-design',
+      }),
+    );
+    expect(assistHtml).toContain('data-testid="agent-assist-bar-upload-design"');
+    expect(assistHtml).toContain('cds-black-hole');
+    expect(assistHtml).toContain('复制提示词交给 Agent');
   });
 });

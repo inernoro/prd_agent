@@ -3627,13 +3627,93 @@ export function computeFrameMaxHeaderScale(frameWidth: number): number {
 }
 
 function estimateCounterScaledChromeClearance(frame: Pick<DesignBoardFrame, 'width'>): number {
-  // DesignBoardCanvas 顶栏 (.db-frame-handle 1.5rem + 顶距 0.375rem) 在文档流中位于画框视口上方；
-  // 底栏 (.db-frame-decision) 在桌面端采用绝对定位浮层，不占据行间垂直文档流高度。
-  // 按全缩放范围 [0.14, 2.0] 与 computeFrameMaxHeaderScale 紧凑预留行间净空，使第一行与第二行紧凑对齐且鸟瞰不重叠。
+  // DesignBoardCanvas 顶栏 (.db-frame-handle 1.75rem + 顶距 0.42rem) 位于画框视口上方，
+  // 底栏 (.db-frame-decision) 悬浮于第一行画框下方；按全缩放范围 [0.14, 2.0] 预留充足安全净空，
+  // 确保大屏鸟瞰缩放（如 25%-35%）下第一行底栏与第二行标题之间始终留有舒适视觉呼吸距离、零挤压重叠。
   const maxInvZ = 1 / 0.14;
   const maxHs = computeFrameMaxHeaderScale(frame.width);
   const hs = Math.min(maxInvZ, maxHs);
-  return Math.ceil((1.5 + 0.375) * 16 * hs);
+  return Math.ceil((1.75 + 0.42) * 16 * hs);
+}
+
+function framesOverlapHorizontally(
+  a: Pick<DesignBoardFrame, 'x' | 'width'>,
+  b: Pick<DesignBoardFrame, 'x' | 'width'>,
+): boolean {
+  return Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) > 16;
+}
+
+/**
+ * 对已保存的多行草稿执行非破坏性行间安全净空校正：
+ * 第一行（顶行）y 坐标保持 100% 原值不变；无水平列重叠的同行错落画框保持原相对高度不拆行；
+ * 仅当下方行确实位于上方列底边下方且垂直距离过近（导致第二行标题贴住第一行底边或选型栏）时，
+ * 自动按行整体下移补足安全呼吸距离，保持同行画框相对对齐不变。
+ */
+export function ensureSafeRowVerticalClearance(
+  frames: readonly DesignBoardFrame[],
+  ignoreFrameIds?: ReadonlySet<string>,
+): DesignBoardFrame[] {
+  if (frames.length <= 1) return [...frames];
+  const indexed = frames.map((frame, index) => ({ frame, index })).sort((a, b) => a.frame.y - b.frame.y || a.frame.x - b.frame.x);
+  const rows: Array<Array<{ frame: DesignBoardFrame; index: number }>> = [];
+  for (const item of indexed) {
+    const lastRow = rows[rows.length - 1];
+    if (lastRow) {
+      const rowTop = Math.min(...lastRow.map(r => r.frame.y));
+      const rowBottom = Math.max(...lastRow.map(r => r.frame.y + r.frame.height));
+      const overlapsLastRowHorizontally = lastRow.some(r => framesOverlapHorizontally(r.frame, item.frame));
+      const sameVisualRow =
+        !overlapsLastRowHorizontally &&
+        (Math.abs(item.frame.y - rowTop) <= 44 ||
+          item.frame.y < rowTop + Math.max(120, (rowBottom - rowTop) * 0.55));
+      if (sameVisualRow) {
+        lastRow.push(item);
+        continue;
+      }
+    }
+    rows.push([item]);
+  }
+  if (rows.length <= 1) return [...frames];
+
+  const yShiftById = new Map<string, number>();
+  const adjustedById = new Map<string, number>();
+  for (const item of rows[0]!) {
+    adjustedById.set(item.frame.id, item.frame.y);
+  }
+  for (let r = 1; r < rows.length; r += 1) {
+    const currentRow = rows[r]!;
+    let rowDelta = 0;
+    for (let prevR = 0; prevR < r; prevR += 1) {
+      for (const upperItem of rows[prevR]!) {
+        const upper = upperItem.frame;
+        const upperY = adjustedById.get(upper.id) ?? upper.y;
+        const upperBottom = upperY + upper.height;
+        for (const cur of currentRow) {
+          const cf = cur.frame;
+          if (ignoreFrameIds?.has(cf.id)) continue;
+          if (!framesOverlapHorizontally(cf, upper)) continue;
+          // 仅校正真正排布在上一行底边下方的紧凑行，不干预用户故意叠放的卡片组
+          if (cf.y < upper.y + upper.height - 24) continue;
+          const minSafeGap = Math.max(upper.width, cf.width) >= 720 ? 256 : 172;
+          const neededShift = upperBottom + minSafeGap - cf.y;
+          if (neededShift > rowDelta) {
+            rowDelta = neededShift;
+          }
+        }
+      }
+    }
+    const delta = Math.max(0, Math.ceil(rowDelta));
+    for (const item of currentRow) {
+      const effectiveDelta = ignoreFrameIds?.has(item.frame.id) ? 0 : delta;
+      if (effectiveDelta > 0) yShiftById.set(item.frame.id, effectiveDelta);
+      adjustedById.set(item.frame.id, item.frame.y + effectiveDelta);
+    }
+  }
+  if (yShiftById.size === 0) return [...frames];
+  return frames.map(frame => {
+    const shift = yShiftById.get(frame.id);
+    return shift ? { ...frame, y: frame.y + shift } : frame;
+  });
 }
 
 /**
@@ -3762,7 +3842,7 @@ export function arrangeBoardFrames(
     noteReserveByFrameId.get(frame.id) ?? fallbackNotePad;
   const maxHeadroom = orderedFrames.reduce((acc, f) => Math.max(acc, headroomForFrame(f)), 0);
   const topY = maxHeadroom > 0 ? Math.max(256, maxHeadroom + 20) : 56;
-  const baseGapY = 58;
+  const baseGapY = hasWideDesktop ? 104 : 76;
   if (mode === 'row') {
     let cursorX = 40;
     return orderedFrames.map(frame => {
@@ -4241,6 +4321,201 @@ async function inflateRawBytes(compressed: Uint8Array, maxOutputBytes = MAX_ZIP_
     return output;
   }
   throw new Error('当前运行环境不支持 deflate-raw 解压');
+}
+
+/**
+ * 合并多份 `.dc.html` / `.html` / 草稿 `.zip` 解析包：
+ * 按包建立局部节点 ID 与 code 唯一映射，并同步重映射每个包内部便签的 `linkedFrameId`、连线的 `fromNode/toNode` 与 `winnerFrameId`，
+ * 杜绝跨草稿相同画框 ID（如 `frame-1-index`）导致的便签错绑与连线串位。
+ */
+export function mergeParsedPortableBoards(
+  bundles: readonly ParsedPortableBoard[],
+): {
+  title: string;
+  frames: DesignBoardFrame[];
+  notes: DesignBoardNote[];
+  edges: DesignBoardEdge[];
+  winnerFrameId?: string;
+} {
+  const reservedNodeIds = new Set<string>();
+  const reservedEdgeIds = new Set<string>();
+  const reservedCodeTokens = new Set<string>();
+  for (const bundle of bundles) {
+    for (const frame of bundle.frames) {
+      if (frame.id?.trim()) reservedNodeIds.add(frame.id.trim());
+      if (frame.code?.trim()) reservedCodeTokens.add(frame.code.trim().toLowerCase());
+      const fileStem = frame.file
+        ?.replace(/^.*[/\\]/, '')
+        .replace(/\.(?:dc\.)?html?$/i, '')
+        .trim()
+        .toLowerCase();
+      if (fileStem) reservedCodeTokens.add(fileStem);
+    }
+    for (const note of bundle.notes ?? []) {
+      if (note.id?.trim()) reservedNodeIds.add(note.id.trim());
+    }
+    for (const edge of bundle.edges ?? []) {
+      if (edge.id?.trim()) reservedEdgeIds.add(edge.id.trim());
+    }
+  }
+
+  const usedNodeIds = new Set<string>();
+  const usedEdgeIds = new Set<string>();
+  const usedCodes = new Set<string>();
+  const frames: DesignBoardFrame[] = [];
+  const notes: DesignBoardNote[] = [];
+  const edges: DesignBoardEdge[] = [];
+  let title = '';
+  let winnerFrameId: string | undefined;
+
+  const allocUniqueId = (preferred: string | undefined, prefix: string, bundleIdx: number): string => {
+    const trimmed = (preferred ?? '').trim();
+    if (trimmed && !usedNodeIds.has(trimmed)) {
+      usedNodeIds.add(trimmed);
+      return trimmed;
+    }
+    const base = trimmed || `${prefix}-${bundleIdx + 1}`;
+    let candidate = `${base}-b${bundleIdx + 1}`;
+    let seq = 2;
+    while (usedNodeIds.has(candidate) || reservedNodeIds.has(candidate)) {
+      candidate = `${base}-b${bundleIdx + 1}-${seq}`;
+      seq += 1;
+    }
+    usedNodeIds.add(candidate);
+    return candidate;
+  };
+
+  const allocUniqueCode = (preferred: string | undefined, totalIndex: number): string => {
+    const trimmed = (preferred ?? '').trim();
+    if (trimmed && !usedCodes.has(trimmed.toLowerCase())) {
+      usedCodes.add(trimmed.toLowerCase());
+      return trimmed;
+    }
+    const base = trimmed || `1${String.fromCharCode(97 + (totalIndex % 26))}`;
+    for (let i = 0; i < 260; i += 1) {
+      const group = Math.floor(i / 26) + 1;
+      const candidate = `${group}${String.fromCharCode(97 + (i % 26))}`;
+      const lower = candidate.toLowerCase();
+      if (!usedCodes.has(lower) && !reservedCodeTokens.has(lower)) {
+        usedCodes.add(lower);
+        return candidate;
+      }
+    }
+    let seq = 2;
+    let fallback = `${base}-${seq}`;
+    while (usedCodes.has(fallback.toLowerCase()) || reservedCodeTokens.has(fallback.toLowerCase())) {
+      seq += 1;
+      fallback = `${base}-${seq}`;
+    }
+    usedCodes.add(fallback.toLowerCase());
+    return fallback;
+  };
+
+  bundles.forEach((bundle, bundleIdx) => {
+    if (!title && bundle.title) title = bundle.title;
+    const localNodeMap = new Map<string, string>();
+    const localCodeMap = new Map<string, string>();
+
+    for (const frame of bundle.frames) {
+      const nextId = allocUniqueId(frame.id, 'frame', bundleIdx);
+      const nextCode = allocUniqueCode(frame.code, frames.length);
+      localNodeMap.set(frame.id, nextId);
+      if (frame.code) localCodeMap.set(frame.code.toLowerCase(), nextId);
+      frames.push({ ...frame, id: nextId, code: nextCode });
+    }
+
+    for (const note of bundle.notes ?? []) {
+      const nextId = allocUniqueId(note.id, 'note', bundleIdx);
+      localNodeMap.set(note.id, nextId);
+    }
+
+    for (const note of bundle.notes ?? []) {
+      const nextId = localNodeMap.get(note.id)!;
+      const rawTarget = note.linkedFrameId;
+      const mappedTarget = rawTarget
+        ? localNodeMap.get(rawTarget) ?? localCodeMap.get(rawTarget.toLowerCase()) ?? rawTarget
+        : undefined;
+      notes.push({
+        ...note,
+        id: nextId,
+        ...(mappedTarget ? { linkedFrameId: mappedTarget } : {}),
+      });
+    }
+
+    for (let eIdx = 0; eIdx < (bundle.edges ?? []).length; eIdx += 1) {
+      const edge = bundle.edges![eIdx]!;
+      const trimmedEdgeId = (edge.id ?? '').trim();
+      let nextEdgeId: string;
+      if (trimmedEdgeId && !usedEdgeIds.has(trimmedEdgeId)) {
+        nextEdgeId = trimmedEdgeId;
+      } else {
+        const baseEdgeId = trimmedEdgeId || `edge-${bundleIdx + 1}-${eIdx + 1}`;
+        nextEdgeId = `${baseEdgeId}-b${bundleIdx + 1}`;
+        let seq = 2;
+        while (usedEdgeIds.has(nextEdgeId) || reservedEdgeIds.has(nextEdgeId)) {
+          nextEdgeId = `${baseEdgeId}-b${bundleIdx + 1}-${seq}`;
+          seq += 1;
+        }
+      }
+      usedEdgeIds.add(nextEdgeId);
+      const fromNode =
+        localNodeMap.get(edge.fromNode) ?? localCodeMap.get(edge.fromNode.toLowerCase()) ?? edge.fromNode;
+      const toNode =
+        localNodeMap.get(edge.toNode) ?? localCodeMap.get(edge.toNode.toLowerCase()) ?? edge.toNode;
+      edges.push({ ...edge, id: nextEdgeId, fromNode, toNode });
+    }
+
+    if (!winnerFrameId && bundle.winnerFrameId) {
+      winnerFrameId =
+        localNodeMap.get(bundle.winnerFrameId) ??
+        localCodeMap.get(bundle.winnerFrameId.toLowerCase()) ??
+        bundle.winnerFrameId;
+    }
+  });
+
+  return {
+    title,
+    frames,
+    notes,
+    edges,
+    ...(winnerFrameId ? { winnerFrameId } : {}),
+  };
+}
+
+/**
+ * 从 ZIP 中央目录精确检查归档是否包含根级或单层顶目录 `design.json` 正式稿件清单，
+ * 不依赖条目写入先后顺序，也不会被较大 HTML 内容（> 64 KiB）或正文提及字样误判。
+ */
+export function zipContainsDesignManifest(zipBytes: Uint8Array): boolean {
+  if (zipBytes.length < 22) return false;
+  const dec = new TextDecoder('utf-8');
+  let eocdOffset = -1;
+  const minScan = Math.max(0, zipBytes.length - 65558);
+  for (let i = zipBytes.length - 22; i >= minScan; i--) {
+    if (readU32LE(zipBytes, i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) return false;
+  const entryCount = readU16LE(zipBytes, eocdOffset + 10);
+  let cdPos = readU32LE(zipBytes, eocdOffset + 16);
+  for (let idx = 0; idx < entryCount && cdPos + 46 <= zipBytes.length; idx++) {
+    if (readU32LE(zipBytes, cdPos) !== 0x02014b50) break;
+    const nameLen = readU16LE(zipBytes, cdPos + 28);
+    const extraLen = readU16LE(zipBytes, cdPos + 30);
+    const commentLen = readU16LE(zipBytes, cdPos + 32);
+    if (cdPos + 46 + nameLen > zipBytes.length) break;
+    const rawName = dec
+      .decode(zipBytes.subarray(cdPos + 46, cdPos + 46 + nameLen))
+      .replace(/\\/g, '/')
+      .replace(/^\/+/, '');
+    if (rawName === 'design.json' || /^[^/]+\/design\.json$/i.test(rawName)) {
+      return true;
+    }
+    cdPos += 46 + nameLen + extraLen + commentLen;
+  }
+  return false;
 }
 
 /**

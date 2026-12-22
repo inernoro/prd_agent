@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { CdsGemLoader } from '@/components/brand/CdsGem';
 import { cn } from '@/lib/utils';
 
 export type ContentLoadingVariant = 'rows' | 'table' | 'panel' | 'log' | 'inline';
@@ -11,7 +12,7 @@ export function LoadingWaitHint({ label, inline = false }: { label: string; inli
     return () => window.clearTimeout(timer);
   }, [label]);
   if (inline) return slow ? <span className="sr-only">仍在读取</span> : null;
-  return <p className="h-4 text-xs text-muted-foreground" aria-live="polite">{slow ? '仍在读取…' : null}</p>;
+  return <p className="h-4 text-xs text-muted-foreground" aria-live="polite">{slow ? <CdsGemLoader size="xs" label="仍在读取…" /> : null}</p>;
 }
 
 /** 数据区域的统一等待轮廓。只替换等待分支，不接管请求、错误或已有内容。 */

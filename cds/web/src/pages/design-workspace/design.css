@@ -258,20 +258,75 @@
   text-align: center; background: var(--dw-sunken); color: var(--dw-muted); line-height: 1.25; }
 .dw-thumbnail-empty > strong { color: var(--dw-ink); font-size: 12px; text-decoration: underline; text-underline-offset: 2px; }
 .dw-gallery-open:hover, .dw-gallery-open:focus-visible { outline: 1px solid var(--dw-accent); outline-offset: 2px; }
-/* 大屏 = 真全屏：画面占满整个屏幕，没有边距、边框和弹窗自带的上限；标题、工具和画面列表浮在画面上，停下不动就收起 */
+/* 大屏 = 真全屏：画面占满整个屏幕，没有边距、边框和弹窗自带的上限；标题、工具和底部放映机滚轮小地图浮在画面上，停下不动才收起，鼠标移到任何控件上永不收起 */
 .dw-stage { max-width: 100vw !important; width: 100vw !important; height: 100dvh; max-height: 100dvh !important; border: 0 !important; border-radius: 0 !important; padding: 0; }
 .dw-stage .dw-canvas { flex: 1; height: 100%; min-height: 0; margin: 0; border: 0; border-radius: 0; padding: 12px calc(12px + var(--dw-panel)) 12px 12px; }
 .dw-stage > :is(header, .dw-canvas-tools, .dw-strip) { position: absolute; z-index: 6; background: var(--dw-pane); border: 1px solid var(--dw-line);
   border-radius: 9px; box-shadow: 0 6px 18px #0003; transition: opacity .2s; }
-.dw-stage > header { top: 10px; left: 12px; right: 12px; padding: 5px 5px 5px 12px; }
+.dw-stage > header { top: 10px; left: 12px; right: 12px; padding: 6px 8px 6px 12px; }
+.dw-stage-title-group { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .dw-stage > .dw-canvas-tools { top: 62px; right: 12px; min-height: 0; padding: 0 6px; }
-.dw-stage .dw-strip { display: flex; gap: 7px; align-items: center; overflow-x: auto; left: 12px; right: 12px; bottom: 10px; padding: 6px; }
+.dw-stage .dw-strip { display: flex; gap: 7px; align-items: center; overflow-x: auto; left: 12px; right: 12px; bottom: 10px; padding: 6px 10px; border-radius: 12px; }
 .dw-stage .dw-strip:empty { display: none; }
-.dw-stage .dw-screen-picker { bottom: 64px; transition: opacity .2s; }
+.dw-stage .dw-screen-picker { bottom: 72px; transition: opacity .2s; }
 .dw-stage .dw-screen-nav { transition: opacity .2s; }
+.dw-stage .dw-screen-nav--viewer { left: 14px; right: calc(14px + var(--dw-panel)); top: 50%; transform: translateY(-50%); z-index: 8; }
+.dw-stage .dw-screen-nav--viewer .db-present-nav-arrow { position: static; transform: none; width: 42px; height: 42px; pointer-events: auto; }
+.dw-stage .dw-screen-nav--viewer .db-present-nav-arrow:hover:not(:disabled) { transform: scale(1.05); }
+.dw-stage .dw-screen-nav--viewer .db-present-nav-arrow svg { width: 22px; height: 22px; }
 .dw-stage[data-idle] > :is(header, .dw-canvas-tools, .dw-strip), .dw-stage[data-idle] :is(.dw-screen-nav, .dw-screen-picker) { opacity: 0; pointer-events: none; }
-/* 用键盘走到的控件不收起；用鼠标打开时焦点落在「退出大屏」上，不算 */
-.dw-stage[data-idle] > :is(header, .dw-canvas-tools, .dw-strip):has(:focus-visible), .dw-stage[data-idle] .dw-screen-picker:has(:focus-visible) { opacity: 1; pointer-events: auto; }
+/* 用键盘走到的控件或鼠标正悬停在浮层面板/按钮上时绝不收起 */
+.dw-stage[data-idle] > :is(header, .dw-canvas-tools, .dw-strip):is(:hover, :has(:focus-visible)),
+.dw-stage[data-idle] :is(.dw-screen-nav, .dw-screen-picker):is(:hover, :has(:focus-visible)) { opacity: 1; pointer-events: auto; }
+
+/* 首屏一键状态变更与消除提醒横条（避免进稿件后找不到改状态的按钮或提醒长期滞留骚扰） */
+.dw-quick-status-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 6px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, hsl(var(--primary)) 32%, var(--dw-line));
+  background: color-mix(in srgb, hsl(var(--primary)) 7%, var(--dw-pane));
+  font-size: 13px;
+}
+.dw-quick-status-strip[data-tone='warn'] {
+  border-color: color-mix(in srgb, var(--dw-danger) 36%, var(--dw-line));
+  background: color-mix(in srgb, var(--dw-danger) 7%, var(--dw-pane));
+}
+.dw-quick-status-lead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+.dw-quick-status-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground, 0 0% 100%));
+}
+.dw-quick-status-strip[data-tone='warn'] .dw-quick-status-pill {
+  background: var(--dw-danger);
+  color: #ffffff;
+}
+.dw-quick-status-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 /* 弹窗自带的叉和「退出大屏」叠在一起（手机上量到的）：大屏只留「退出大屏」 */
 .dw-stage > button:last-child { display: none; }
 @media (prefers-reduced-motion: reduce) { .dw-stage > :is(header, .dw-canvas-tools, .dw-strip), .dw-stage .dw-canvas :is(.dw-screen-nav, .dw-screen-picker) { transition: none; } }
