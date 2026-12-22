@@ -2888,6 +2888,123 @@ it('多人追加画框后演示仍能直达最后一帧，切换和变宽变窄�
   }, { viewport: { width: 375, height: 812 } });
 }, 30_000);
 
+it('多行紧凑草稿触发安全间距校正后，拖拽第二排画框使用同一套校正坐标且绝不跳回旧坐标', async () => {
+  const data = { ...workspace, designs: [], boards: undefined };
+  let savedBoard = {
+    id: 'BRD-SAFE2R',
+    projectId,
+    revision: 1,
+    title: '紧凑双排安全净空拖拽一致性验证',
+    author,
+    visibility: 'team' as const,
+    defaultLayout: 'grid' as const,
+    deviceHint: '1280×800',
+    createdAt: at,
+    updatedAt: at,
+    frames: [
+      { id: 'f-row1', code: '01-top', file: '01.html', title: '第一排画框', x: 40, y: 256, width: 1280, height: 800, html: '<main>Row 1</main>' },
+      { id: 'f-row2', code: '02-bot', file: '02.html', title: '第二排画框', x: 40, y: 1160, width: 1280, height: 800, html: '<main>Row 2</main>' },
+    ],
+  };
+  const css = await layoutStyles(design('', data), [...draftHeaderStyles, 'web/src/pages/design-workspace/design-board.css']);
+  await withDesignBrowser(() => data, async page => {
+    await page.route('**/design/boards**', async route => {
+      const req = route.request();
+      if (req.method() === 'PUT') {
+        const body = JSON.parse(req.postData() || '{}');
+        savedBoard = { ...savedBoard, ...body, revision: savedBoard.revision + 1 };
+        await route.fulfill({ json: { projectId, board: savedBoard } });
+        return;
+      }
+      const list = { ...savedBoard, frames: savedBoard.frames.map(f => ({ ...f, html: '', htmlOmitted: true })) };
+      await route.fulfill({
+        json: {
+          projectId,
+          ...(new URL(req.url()).pathname.endsWith('/boards') ? { boards: [list] } : { board: savedBoard }),
+        },
+      });
+    });
+    await page.goto(browserDesignUrl({ board: savedBoard.id }));
+    const row2Node = page.locator('.db-frame-node[data-frame-id="f-row2"]');
+    await row2Node.waitFor();
+    await applyFixtureStyles(page, css);
+
+    // 静止渲染时第二排已被校正到安全 y = 256 + 800 + 256 = 1312
+    await expect.poll(() => row2Node.evaluate(el => parseFloat((el as HTMLElement).style.top))).toBe(1312);
+
+    // 按住第二排标题拖拽小幅移动：拖拽途中坐标基于 1312 平滑增加，绝不跳回 1160
+    const handle = row2Node.locator('[data-frame-drag="f-row2"] .db-frame-title');
+    const box = (await handle.boundingBox())!;
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx, cy + 18, { steps: 3 });
+    const midDragTop = await row2Node.evaluate(el => parseFloat((el as HTMLElement).style.top));
+    expect(midDragTop).toBeGreaterThan(1312);
+    await page.mouse.up();
+
+    // 松手后保存的坐标与拖拽终点一致，且向上微调到安全距离内也保持在手放位置不弹回
+    await expect.poll(() => savedBoard.frames.find(f => f.id === 'f-row2')?.y ?? 0).toBe(midDragTop);
+  }, { viewport: { width: 1440, height: 900 } });
+}, 30_000);
+
+it('查看历史版本不清空最新未读动态，结束待评审不清空已指派评审人，续版选 HTML 不误走草稿创建', async () => {
+  const targetEntry: DesignEntry = {
+    ...historyDraft,
+    reviewRequested: true,
+    reviewers: [author],
+  };
+  const data: DesignWorkspace = {
+    ...historyWorkspace,
+    viewer: { designs: { [historyDraft.id]: { version: 1 } }, briefs: {} },
+    designs: [targetEntry],
+  };
+  await withDesignBrowser(() => data, async (page, commands, views) => {
+    await page.route('**/design/artifacts/**', route => route.fulfill({
+      contentType: 'text/html; charset=utf-8',
+      body: '<!doctype html><html><body>Prototype</body></html>',
+    }));
+    await page.route('**/design/reviewers**', route => route.fulfill({ json: { projectId, reviewers: [author] } }));
+    await page.route('**/design/boards**', route => route.fulfill({ json: { projectId, boards: [] } }));
+    // 1. 打开历史 V1：仅记录 version: 1，不推进 feedbackAt / recordAt
+    await page.goto(browserDesignUrl({ design: historyDraft.id, version: '1' }));
+    await page.getByRole('heading', { name: boundTitle }).waitFor();
+    await expect.poll(() => views.filter(v => v.kind === 'design' && v.version === 1).length, { timeout: 5_000 }).toBeGreaterThan(0);
+    const v1Mark = views.find(v => v.kind === 'design' && v.version === 1) as Record<string, unknown>;
+    expect(v1Mark.feedbackAt).toBeUndefined();
+    expect(v1Mark.recordAt).toBeUndefined();
+
+    // 2. 打开最新 V2：立即推进 feedbackAt 与 recordAt，且点击「结束待评审状态」发送 requested: false 而非清空 reviewerIds
+    await page.goto(browserDesignUrl({ design: historyDraft.id }));
+    await page.getByRole('heading', { name: boundTitle }).waitFor();
+    await expect.poll(() => views.some(v => v.kind === 'design' && v.version === 2 && Boolean((v as Record<string, unknown>).recordAt)), { timeout: 5_000 }).toBe(true);
+    await page.getByTestId('quick-status-clear-review-btn').click();
+    await expect.poll(() => commands.some(c => c.type === 'design.review'), { timeout: 5_000 }).toBe(true);
+    const clearCmd = commands.find(c => c.type === 'design.review') as Record<string, unknown>;
+    expect(clearCmd.requested).toBe(false);
+    expect(clearCmd.reviewerIds).toBeUndefined();
+
+    // 3. 发布弹窗选择续版目标后若选入 .html 文件，保持正式包校验模式并禁用误发草稿
+    await page.goto(browserDesignUrl({}));
+    await page.getByRole('button', { name: '发布稿件' }).click();
+    const dialog = page.getByTestId('design-upload-dialog');
+    await dialog.waitFor();
+    await dialog.locator('details.db-advanced-fold summary').click();
+    await dialog.getByLabel('续版目标（默认新建）').selectOption(historyDraft.id);
+    await dialog.getByTestId('upload-design-file-input').setInputFiles({
+      name: 'quick.html',
+      mimeType: 'text/html',
+      buffer: Buffer.from('<!doctype html><html><head><title>Quick</title></head><body>Hi</body></html>'),
+    });
+    await dialog.getByPlaceholder('粘贴该正式稿件包对应的 40 位 Git Commit SHA').fill('a'.repeat(40));
+    await expect.poll(() => dialog.getByTestId('submit-upload-design-btn').isDisabled()).toBe(true);
+    expect(await dialog.textContent()).toContain('请换选单个含 design.json 的 .zip 稿件包');
+  }, { viewport: { width: 1280, height: 800 } });
+}, 30_000);
+
+
+
 it('画板拒绝混入当前导入批次的旧文件，保留已上线的画框并显示如何继续', async () => {
   const { toPortableDcHtml, buildBoardZipBytes, toJsonCanvasDocument } = await import('../../src/shared/design-board.js');
   const board = {

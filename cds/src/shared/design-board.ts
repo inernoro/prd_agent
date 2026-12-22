@@ -3636,24 +3636,42 @@ function estimateCounterScaledChromeClearance(frame: Pick<DesignBoardFrame, 'wid
   return Math.ceil((1.75 + 0.42) * 16 * hs);
 }
 
+function framesOverlapHorizontally(
+  a: Pick<DesignBoardFrame, 'x' | 'width'>,
+  b: Pick<DesignBoardFrame, 'x' | 'width'>,
+): boolean {
+  return Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) > 16;
+}
+
 /**
  * 对已保存的多行草稿执行非破坏性行间安全净空校正：
- * 第一行（顶行）y 坐标保持 100% 原值不变；若下方行与上方水平重叠行的画框底边距离过近（导致第二行标题贴住第一行底边或选型栏），
+ * 第一行（顶行）y 坐标保持 100% 原值不变；无水平列重叠的同行错落画框保持原相对高度不拆行；
+ * 仅当下方行确实位于上方列底边下方且垂直距离过近（导致第二行标题贴住第一行底边或选型栏）时，
  * 自动按行整体下移补足安全呼吸距离，保持同行画框相对对齐不变。
  */
 export function ensureSafeRowVerticalClearance(
   frames: readonly DesignBoardFrame[],
+  ignoreFrameIds?: ReadonlySet<string>,
 ): DesignBoardFrame[] {
   if (frames.length <= 1) return [...frames];
   const indexed = frames.map((frame, index) => ({ frame, index })).sort((a, b) => a.frame.y - b.frame.y || a.frame.x - b.frame.x);
   const rows: Array<Array<{ frame: DesignBoardFrame; index: number }>> = [];
   for (const item of indexed) {
     const lastRow = rows[rows.length - 1];
-    if (lastRow && Math.abs(item.frame.y - lastRow[0]!.frame.y) <= 44) {
-      lastRow.push(item);
-    } else {
-      rows.push([item]);
+    if (lastRow) {
+      const rowTop = Math.min(...lastRow.map(r => r.frame.y));
+      const rowBottom = Math.max(...lastRow.map(r => r.frame.y + r.frame.height));
+      const overlapsLastRowHorizontally = lastRow.some(r => framesOverlapHorizontally(r.frame, item.frame));
+      const sameVisualRow =
+        !overlapsLastRowHorizontally &&
+        (Math.abs(item.frame.y - rowTop) <= 44 ||
+          item.frame.y < rowTop + Math.max(120, (rowBottom - rowTop) * 0.55));
+      if (sameVisualRow) {
+        lastRow.push(item);
+        continue;
+      }
     }
+    rows.push([item]);
   }
   if (rows.length <= 1) return [...frames];
 
@@ -3664,28 +3682,31 @@ export function ensureSafeRowVerticalClearance(
   }
   for (let r = 1; r < rows.length; r += 1) {
     const currentRow = rows[r]!;
-    const rowMinY = Math.min(...currentRow.map(item => item.frame.y));
-    let requiredMinY = rowMinY;
+    let rowDelta = 0;
     for (let prevR = 0; prevR < r; prevR += 1) {
       for (const upperItem of rows[prevR]!) {
         const upper = upperItem.frame;
         const upperY = adjustedById.get(upper.id) ?? upper.y;
-        const overlapsHorizontally = currentRow.some(cur => {
+        const upperBottom = upperY + upper.height;
+        for (const cur of currentRow) {
           const cf = cur.frame;
-          return cf.x < upper.x + upper.width + 24 && upper.x < cf.x + cf.width + 24;
-        });
-        if (!overlapsHorizontally) continue;
-        const minSafeGap = Math.max(upper.width, ...currentRow.map(c => c.frame.width)) >= 720 ? 256 : 172;
-        const candidateY = upperY + upper.height + minSafeGap;
-        if (candidateY > requiredMinY) {
-          requiredMinY = candidateY;
+          if (ignoreFrameIds?.has(cf.id)) continue;
+          if (!framesOverlapHorizontally(cf, upper)) continue;
+          // 仅校正真正排布在上一行底边下方的紧凑行，不干预用户故意叠放的卡片组
+          if (cf.y < upper.y + upper.height - 24) continue;
+          const minSafeGap = Math.max(upper.width, cf.width) >= 720 ? 256 : 172;
+          const neededShift = upperBottom + minSafeGap - cf.y;
+          if (neededShift > rowDelta) {
+            rowDelta = neededShift;
+          }
         }
       }
     }
-    const delta = Math.max(0, Math.ceil(requiredMinY - rowMinY));
+    const delta = Math.max(0, Math.ceil(rowDelta));
     for (const item of currentRow) {
-      if (delta > 0) yShiftById.set(item.frame.id, delta);
-      adjustedById.set(item.frame.id, item.frame.y + delta);
+      const effectiveDelta = ignoreFrameIds?.has(item.frame.id) ? 0 : delta;
+      if (effectiveDelta > 0) yShiftById.set(item.frame.id, effectiveDelta);
+      adjustedById.set(item.frame.id, item.frame.y + effectiveDelta);
     }
   }
   if (yShiftById.size === 0) return [...frames];
@@ -4300,6 +4321,42 @@ async function inflateRawBytes(compressed: Uint8Array, maxOutputBytes = MAX_ZIP_
     return output;
   }
   throw new Error('当前运行环境不支持 deflate-raw 解压');
+}
+
+/**
+ * 从 ZIP 中央目录精确检查归档是否包含根级或单层顶目录 `design.json` 正式稿件清单，
+ * 不依赖条目写入先后顺序，也不会被较大 HTML 内容（> 64 KiB）或正文提及字样误判。
+ */
+export function zipContainsDesignManifest(zipBytes: Uint8Array): boolean {
+  if (zipBytes.length < 22) return false;
+  const dec = new TextDecoder('utf-8');
+  let eocdOffset = -1;
+  const minScan = Math.max(0, zipBytes.length - 65558);
+  for (let i = zipBytes.length - 22; i >= minScan; i--) {
+    if (readU32LE(zipBytes, i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) return false;
+  const entryCount = readU16LE(zipBytes, eocdOffset + 10);
+  let cdPos = readU32LE(zipBytes, eocdOffset + 16);
+  for (let idx = 0; idx < entryCount && cdPos + 46 <= zipBytes.length; idx++) {
+    if (readU32LE(zipBytes, cdPos) !== 0x02014b50) break;
+    const nameLen = readU16LE(zipBytes, cdPos + 28);
+    const extraLen = readU16LE(zipBytes, cdPos + 30);
+    const commentLen = readU16LE(zipBytes, cdPos + 32);
+    if (cdPos + 46 + nameLen > zipBytes.length) break;
+    const rawName = dec
+      .decode(zipBytes.subarray(cdPos + 46, cdPos + 46 + nameLen))
+      .replace(/\\/g, '/')
+      .replace(/^\/+/, '');
+    if (rawName === 'design.json' || /^[^/]+\/design\.json$/i.test(rawName)) {
+      return true;
+    }
+    cdPos += 46 + nameLen + extraLen + commentLen;
+  }
+  return false;
 }
 
 /**

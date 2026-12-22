@@ -43,6 +43,7 @@ import {
   projectBoardSheetView,
   summarizeBoardDeviceHint,
   syncBoardSheetsFromActiveRoot,
+  zipContainsDesignManifest,
   type DesignBoardEdge,
   type DesignBoardEntry,
   type DesignBoardFrame,
@@ -1461,11 +1462,12 @@ export function DesignWorkspacePage() {
     preVisitRecordReadAtRef.current = undefined;
   }
 
+  const isViewingLatestVersion = Boolean(version && currentVersion !== undefined && version.version >= currentVersion);
   const viewedVersion = draftVisible ? version?.version : undefined;
   const viewedDesign = draftVisible ? entry?.id : undefined;
-  const viewedFeedback = draftVisible && entry
+  const viewedFeedback = draftVisible && entry && isViewingLatestVersion
     && (params.get('part') !== 'files' && !params.has('file')) ? latestDesignFeedbackAt(entry) || undefined : undefined;
-  const viewedRecord = draftVisible && entry ? latestDesignRecordAt(entry) || undefined : undefined;
+  const viewedRecord = draftVisible && entry && isViewingLatestVersion ? latestDesignRecordAt(entry) || undefined : undefined;
   const viewedBrief = requirement?.designKey;
   const viewedBriefAt = requirement?.sharedAt;
   const viewingLibrary = !requirementKey && !draftId && !boardId && !activeBoard && !framework && !frameworkList && !waysLibrary;
@@ -2049,7 +2051,7 @@ export function DesignWorkspacePage() {
             className="ep-button"
             data-testid="quick-status-clear-review-btn"
             disabled={busy}
-            onClick={() => void command('design.review', { designId: entry.id, reviewerIds: [] })}
+            onClick={() => void command('design.review', { designId: entry.id, requested: false })}
           >
             结束待评审状态
           </button>,
@@ -2774,7 +2776,7 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
 
   const primaryFile = files[0];
   const isSingleZip = files.length === 1 && Boolean(primaryFile?.name.toLowerCase().endsWith('.zip'));
-  const useFormalZipPublish = Boolean(isSingleZip && (formalPackageMode || Boolean(commit.trim()) || Boolean(entry)));
+  const useFormalZipPublish = Boolean(formalPackageMode || Boolean(commit.trim()) || Boolean(entry));
 
   const handlePickedFiles = async (incoming: FileList | File[]) => {
     const picked = Array.from(incoming);
@@ -2782,14 +2784,12 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
     setError('');
     setFiles(picked);
     const first = picked[0]!;
-    if (first.name.toLowerCase().endsWith('.zip')) {
+    if (picked.length === 1 && first.name.toLowerCase().endsWith('.zip')) {
       try {
         const bytes = new Uint8Array(await first.arrayBuffer());
-        const decoder = new TextDecoder('utf-8', { fatal: false });
-        const headText = decoder.decode(bytes.subarray(0, Math.min(bytes.length, 65536)));
-        const hasFormalManifest = headText.includes('design.json');
-        setFormalPackageMode(hasFormalManifest);
-        if (!hasFormalManifest && !title.trim()) {
+        const hasFormalManifest = zipContainsDesignManifest(bytes);
+        setFormalPackageMode(Boolean(entry) || hasFormalManifest);
+        if (!hasFormalManifest && !entry && !title.trim()) {
           const parsedZip = await parseBoardZipBytes(bytes, first.name, 0);
           if (parsedZip.title) setTitle(parsedZip.title);
         }
@@ -2798,7 +2798,9 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
       }
       return;
     }
-    setFormalPackageMode(false);
+    if (!entry) {
+      setFormalPackageMode(false);
+    }
     if (!title.trim()) {
       try {
         const htmlText = await first.text();
@@ -2899,12 +2901,12 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
       return;
     }
     const file = primaryFile!;
-    if (!validSha.test(commit.trim())) {
-      setError('发布正式版本包需填写 40 位完整 Git 提交哈希；若只想直接发 HTML 页面，请取消勾选正式包或交给下方 Agent 代发。');
+    if (!isSingleZip || !file.name.toLowerCase().endsWith('.zip') || file.size > 4 * 1024 * 1024) {
+      setError('续版或发布正式版本需选择单个 4 MiB 内的正式稿件 ZIP 包（含 design.json）；若只需一步发布 HTML 页面，请将续版目标设回「新稿件」并清空 Git 提交。');
       return;
     }
-    if (!file.name.toLowerCase().endsWith('.zip') || file.size > 4 * 1024 * 1024) {
-      setError('请选择 4 MiB 内的正式稿件 ZIP 包');
+    if (!validSha.test(commit.trim())) {
+      setError('发布正式版本包需填写 40 位完整 Git 提交哈希；若只想直接发 HTML 页面，请取消勾选正式包或交给下方 Agent 代发。');
       return;
     }
     setBusy(true);
@@ -2935,7 +2937,7 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
   };
 
   const submitReady = Boolean(
-    files.length > 0 && (!useFormalZipPublish || validSha.test(commit.trim())),
+    files.length > 0 && (!useFormalZipPublish || (isSingleZip && validSha.test(commit.trim()))),
   );
 
   return (
@@ -2978,7 +2980,9 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
             </span>
             <small className="dw-muted">
               {useFormalZipPublish
-                ? '已识别为含 design.json 的正式版本包 (.zip)，请核对下方 Git 提交哈希后发布'
+                ? files.length > 0 && !isSingleZip
+                  ? '当前处于续版或正式版本模式，请换选单个含 design.json 的 .zip 稿件包（或将续版目标改回「新稿件」一步发 HTML）'
+                  : '已启用正式版本包 (.zip) 校验发布，请核对下方 Git 提交哈希后发布'
                 : files.length > 0
                   ? '可直接一步发布并进入全屏画布预览（免填 Git 哈希与目录配置）'
                   : '单文件或数张 HTML 一步直出预览；复杂打包与验收门禁也可直接交给下方 Agent 代办'}
@@ -3014,7 +3018,7 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
           <details className="db-advanced-fold" open={Boolean(entry) || undefined}>
             <summary>高级选项（续版正式稿件、Git 提交校验、发布说明、指定评审人）</summary>
             <div className="db-advanced-fold-body space-y-2.5 pt-2.5">
-              {isSingleZip && (
+              {(isSingleZip || formalPackageMode) && !entry && (
                 <label className="dw-row gap-2">
                   <input
                     type="checkbox"
@@ -3031,8 +3035,10 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
                     className="w-full"
                     value={entry}
                     onChange={event => {
-                      setEntry(event.target.value);
-                      if (event.target.value) setFormalPackageMode(true);
+                      const nextEntry = event.target.value;
+                      setEntry(nextEntry);
+                      if (nextEntry) setFormalPackageMode(true);
+                      else if (!isSingleZip) setFormalPackageMode(false);
                       setResolves({});
                       setReviewerIds(undefined);
                     }}

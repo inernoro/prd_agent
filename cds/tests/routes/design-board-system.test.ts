@@ -59,6 +59,7 @@ import {
   sourceBoardIdOfVersion,
   toJsonCanvasDocument,
   toPortableDcHtml,
+  zipContainsDesignManifest,
   type DesignBoardEntry,
 } from '../../src/shared/design-board.js';
 import type { DesignEntry, DesignWorkspace } from '../../src/shared/design-workspace.js';
@@ -2351,13 +2352,98 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(arrangedFree14[5].y - (arrangedFree14[0].y + arrangedFree14[0].height)).toBeGreaterThanOrEqual(240);
     expect(arrangedFree14[5].y - (arrangedFree14[0].y + arrangedFree14[0].height)).toBeLessThanOrEqual(280);
 
-    // Non-destructive cramped row clearance normalizer pushes cramped Row 2 down while leaving Row 1 y untouched
+    // Non-destructive cramped row clearance normalizer pushes cramped Row 2 down while leaving Row 1 y untouched,
+    // preserves uneven side-by-side horizontal rows without splitting them, and respects ignoreFrameIds for manual drags
     const crampedTwoRows = ensureSafeRowVerticalClearance([
       { id: 'cr-1', code: '01-a', title: '第一排左', file: '1.html', x: 60, y: 60, width: 1280, height: 800 },
       { id: 'cr-2', code: '02-b', title: '第二排左', file: '2.html', x: 60, y: 960, width: 1280, height: 800 },
     ]);
     expect(crampedTwoRows[0]!.y).toBe(60);
     expect(crampedTwoRows[1]!.y).toBeGreaterThanOrEqual(60 + 800 + 256);
+
+    const unevenHorizontalRow = ensureSafeRowVerticalClearance([
+      { id: 'uh-1', code: '01-left', title: '左侧画框', file: '1.html', x: 40, y: 256, width: 1280, height: 800 },
+      { id: 'uh-2', code: '02-right', title: '右侧错落画框', file: '2.html', x: 1340, y: 340, width: 1280, height: 800 },
+    ]);
+    expect(unevenHorizontalRow.map(f => f.y)).toEqual([256, 340]);
+
+    const manualDragPreserved = ensureSafeRowVerticalClearance(
+      [
+        { id: 'md-1', code: '01-a', title: '第一排', file: '1.html', x: 60, y: 60, width: 1280, height: 800 },
+        { id: 'md-2', code: '02-b', title: '用户手拖位置', file: '2.html', x: 60, y: 980, width: 1280, height: 800 },
+      ],
+      new Set(['md-2']),
+    );
+    expect(manualDragPreserved[1]!.y).toBe(980);
+
+    // zipContainsDesignManifest reads ZIP central directory accurately even when >64 KiB HTML precedes design.json,
+    // and never false-positives on HTML body text mentioning "design.json"
+    const buildStoredZip = (entries: Array<{ name: string; content: string }>): Uint8Array => {
+      const enc = new TextEncoder();
+      const locals: Uint8Array[] = [];
+      const centrals: Uint8Array[] = [];
+      let offset = 0;
+      for (const item of entries) {
+        const nameBytes = enc.encode(item.name);
+        const dataBytes = enc.encode(item.content);
+        const sum = crc32(Buffer.from(dataBytes));
+        const local = new Uint8Array(30 + nameBytes.length + dataBytes.length);
+        const lv = new DataView(local.buffer);
+        lv.setUint32(0, 0x04034b50, true);
+        lv.setUint16(4, 20, true);
+        lv.setUint32(14, sum, true);
+        lv.setUint32(18, dataBytes.length, true);
+        lv.setUint32(22, dataBytes.length, true);
+        lv.setUint16(26, nameBytes.length, true);
+        local.set(nameBytes, 30);
+        local.set(dataBytes, 30 + nameBytes.length);
+        locals.push(local);
+
+        const central = new Uint8Array(46 + nameBytes.length);
+        const cv = new DataView(central.buffer);
+        cv.setUint32(0, 0x02014b50, true);
+        cv.setUint16(4, 20, true);
+        cv.setUint16(6, 20, true);
+        cv.setUint32(16, sum, true);
+        cv.setUint32(20, dataBytes.length, true);
+        cv.setUint32(24, dataBytes.length, true);
+        cv.setUint16(28, nameBytes.length, true);
+        cv.setUint32(42, offset, true);
+        central.set(nameBytes, 46);
+        centrals.push(central);
+        offset += local.length;
+      }
+      const cdSize = centrals.reduce((acc, c) => acc + c.length, 0);
+      const eocd = new Uint8Array(22);
+      const ev = new DataView(eocd.buffer);
+      ev.setUint32(0, 0x06054b50, true);
+      ev.setUint16(8, entries.length, true);
+      ev.setUint16(10, entries.length, true);
+      ev.setUint32(12, cdSize, true);
+      ev.setUint32(16, offset, true);
+      const total = offset + cdSize + eocd.length;
+      const out = new Uint8Array(total);
+      let cursor = 0;
+      for (const b of [...locals, ...centrals, eocd]) {
+        out.set(b, cursor);
+        cursor += b.length;
+      }
+      return out;
+    };
+    const bigHtmlBeforeManifestZip = buildStoredZip([
+      { name: 'prototype/index.html', content: `<!doctype html><html><body>${'A'.repeat(80_000)}</body></html>` },
+      { name: 'design.json', content: '{"title":"Formal After 80KB"}' },
+    ]);
+    expect(zipContainsDesignManifest(bigHtmlBeforeManifestZip)).toBe(true);
+    const nestedRootManifestZip = buildStoredZip([
+      { name: 'pkg-v2/screens/home.html', content: '<!doctype html><html><body>Home</body></html>' },
+      { name: 'pkg-v2/design.json', content: '{"title":"Nested Formal"}' },
+    ]);
+    expect(zipContainsDesignManifest(nestedRootManifestZip)).toBe(true);
+    const draftZipMentioningManifestInBody = buildStoredZip([
+      { name: 'frames/01-demo.html', content: '<!doctype html><html><body>无需 design.json 即可预览</body></html>' },
+    ]);
+    expect(zipContainsDesignManifest(draftZipMentioningManifestInBody)).toBe(false);
     for (const list of [arrangedFree14, arrangedGrid14]) {
       for (const zoom of [0.14, 0.25, 0.5, 1]) {
         const invZ = Math.abs(zoom - 1) > 0.01 ? 1 / Math.max(0.14, Math.min(2.2, zoom)) : 1;

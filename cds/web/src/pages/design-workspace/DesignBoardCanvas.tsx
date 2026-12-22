@@ -625,7 +625,7 @@ const MemoBoardFrameIframe = memo(
 export function DesignBoardCanvas({
   projectId,
   boards,
-  activeBoard,
+  activeBoard: rawActiveBoard,
   frameworks = [],
   teams = [],
   initialFrameCode,
@@ -700,6 +700,41 @@ export function DesignBoardCanvas({
   onDeleteBoard?: (boardId: string) => Promise<boolean | void>;
   onImportFromMap?: (payload: Record<string, unknown>) => Promise<Record<string, unknown>>;
 }) {
+  const rawDisplayedSheetId =
+    rawActiveBoard.viewedSheetId ?? rawActiveBoard.sheetId ?? rawActiveBoard.activeSheetId;
+  const [manuallyPositionedFrameIds, setManuallyPositionedFrameIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  useEffect(() => {
+    setManuallyPositionedFrameIds(prev => (prev.size > 0 ? new Set() : prev));
+  }, [rawActiveBoard.id, rawDisplayedSheetId]);
+
+  const activeBoard = useMemo<DesignBoardEntry>(() => {
+    const safeFrames = ensureSafeRowVerticalClearance(
+      rawActiveBoard.frames,
+      manuallyPositionedFrameIds.size > 0 ? manuallyPositionedFrameIds : undefined,
+    );
+    const deltaByFrameId = new Map<string, number>();
+    rawActiveBoard.frames.forEach((orig, idx) => {
+      const aligned = safeFrames[idx];
+      if (aligned && aligned.id === orig.id && aligned.y !== orig.y) {
+        deltaByFrameId.set(orig.id, aligned.y - orig.y);
+      }
+    });
+    if (deltaByFrameId.size === 0) return rawActiveBoard;
+    const safeNotes = rawActiveBoard.notes?.length
+      ? rawActiveBoard.notes.map(n => {
+          const dy = n.linkedFrameId ? deltaByFrameId.get(n.linkedFrameId) : undefined;
+          return dy ? { ...n, y: n.y + dy } : n;
+        })
+      : rawActiveBoard.notes;
+    return {
+      ...rawActiveBoard,
+      frames: safeFrames,
+      ...(safeNotes ? { notes: safeNotes } : {}),
+    };
+  }, [rawActiveBoard, manuallyPositionedFrameIds]);
+
   const onUpdateBoard = useCallback(
     (updated: DesignBoardEntry) => {
       rawOnUpdateBoard(syncBoardSheetsFromActiveRoot(updated));
@@ -2151,6 +2186,13 @@ export function DesignBoardCanvas({
         dragState.moved &&
         pendingGeo
       ) {
+        if (pendingGeo.frames.size > 0) {
+          setManuallyPositionedFrameIds(prev => {
+            const next = new Set(prev);
+            for (const fid of pendingGeo.frames.keys()) next.add(fid);
+            return next;
+          });
+        }
         const nextFrames = ctx.activeBoard.frames.map(f => {
           const g = pendingGeo.frames.get(f.id);
           return g ? { ...f, x: g.x, y: g.y, width: g.width, height: g.height } : f;
@@ -2499,6 +2541,7 @@ export function DesignBoardCanvas({
   );
 
   const applyPresetLayout = (mode: DesignBoardLayoutMode) => {
+    setManuallyPositionedFrameIds(prev => (prev.size > 0 ? new Set() : prev));
     setLayoutMode(mode);
     savePreferredBoardLayout(mode);
     const hasLinkedNotes = Boolean(activeBoard.notes?.some(n => n.linkedFrameId));
@@ -3484,10 +3527,6 @@ export function DesignBoardCanvas({
     [activeBoard.shares],
   );
 
-  const safeAlignedFrames = useMemo(
-    () => ensureSafeRowVerticalClearance(activeBoard.frames),
-    [activeBoard.frames],
-  );
   const effectiveFrames = useMemo(
     () =>
       draftGeometry
@@ -3495,32 +3534,18 @@ export function DesignBoardCanvas({
             const g = draftGeometry.frames.get(f.id);
             return g ? { ...f, x: g.x, y: g.y, width: g.width, height: g.height } : f;
           })
-        : safeAlignedFrames,
-    [activeBoard.frames, draftGeometry, safeAlignedFrames],
+        : activeBoard.frames,
+    [activeBoard.frames, draftGeometry],
   );
   const effectiveNotes = useMemo(
-    () => {
-      if (!activeBoard.notes) return undefined;
-      if (draftGeometry) {
-        return activeBoard.notes.map(n => {
-          const g = draftGeometry.notes.get(n.id);
-          return g ? { ...n, x: g.x, y: g.y } : n;
-        });
-      }
-      const deltaByFrameId = new Map<string, number>();
-      activeBoard.frames.forEach((orig, idx) => {
-        const aligned = safeAlignedFrames[idx];
-        if (aligned && aligned.id === orig.id && aligned.y !== orig.y) {
-          deltaByFrameId.set(orig.id, aligned.y - orig.y);
-        }
-      });
-      if (deltaByFrameId.size === 0) return activeBoard.notes;
-      return activeBoard.notes.map(n => {
-        const dy = n.linkedFrameId ? deltaByFrameId.get(n.linkedFrameId) : undefined;
-        return dy ? { ...n, y: n.y + dy } : n;
-      });
-    },
-    [activeBoard.frames, activeBoard.notes, draftGeometry, safeAlignedFrames],
+    () =>
+      draftGeometry && activeBoard.notes
+        ? activeBoard.notes.map(n => {
+            const g = draftGeometry.notes.get(n.id);
+            return g ? { ...n, x: g.x, y: g.y } : n;
+          })
+        : activeBoard.notes,
+    [activeBoard.notes, draftGeometry],
   );
 
   const allowPromoteToDesign = canPromoteDesign ?? canWrite;
