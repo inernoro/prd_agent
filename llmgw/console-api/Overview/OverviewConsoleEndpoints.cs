@@ -4,7 +4,9 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using PrdAgent.GatewayTransport;
 using PrdAgent.LlmGw.Auth;
+using PrdAgent.LlmGw.Costs;
 using PrdAgent.LlmGw.KeyLoop;
 using PrdAgent.LlmGw.Logs;
 using PrdAgent.LlmGw.Models;
@@ -84,53 +86,14 @@ public static class OverviewConsoleEndpoints
                     },
                     StringComparer.Ordinal);
 
-            var currentProjection = Builders<BsonDocument>.Projection
-                .Include("StartedAt")
-                .Include("Status")
-                .Include("StatusCode")
-                .Include("DurationMs")
-                .Include("InputTokens")
-                .Include("OutputTokens")
-                .Include("InputPricePerMillion")
-                .Include("OutputPricePerMillion")
-                .Include("CacheReadInputTokens")
-                .Include("EstimatedCacheReadCost")
-                .Include("CostStatus")
-                .Include("EstimatedCost")
-                .Include("EstimatedCostCurrency")
-                .Include("EstimatedCostUsd")
-                .Include("ReconciliationStatus")
-                .Include("UserId")
-                .Include("AppCallerCode")
-                .Include("Model")
-                .Include("LogicalModelPublicId")
-                .Include("PlatformId")
-                .Include("PlatformName")
-                .Include("Provider")
-                .Include("ServiceKeyId")
-                .Include("ServiceKeyPrefix")
-                .Include("IsHealthProbe")
-                .Include("RequestPurpose");
-
-            var prevProjection = Builders<BsonDocument>.Projection
-                .Include("Status")
-                .Include("DurationMs")
-                .Include("InputTokens")
-                .Include("OutputTokens")
-                .Include("InputPricePerMillion")
-                .Include("OutputPricePerMillion")
-                .Include("CostStatus")
-                .Include("EstimatedCost")
-                .Include("EstimatedCostCurrency")
-                .Include("EstimatedCostUsd")
-                .Include("UserId")
-                .Include("IsHealthProbe")
-                .Include("RequestPurpose");
-
-            // 流式游标聚合（BatchSize=2000），不在内存物化 30 天全量 BsonDocument 列表
+            // 流式游标聚合（BatchSize=2000）：先剥离大体积请求/响应正文，再统一走 GatewaySpend (WithAmounts + ForUsdSummary)，
+            // 确保概览 KPI、费用可信度与消费日历、请求记录完全同源（优先采用上游回报金额并应用公开参考价修正）。
             var currentAcc = new CurrentWindowAccumulator(spec, currentFromUtc, nowUtc, keyNamesById);
-            using (var curCursor = await logs.Find(currentFilter, new FindOptions { BatchSize = CursorBatchSize })
-                       .Project(currentProjection)
+            using (var curCursor = await logs.Aggregate(new AggregateOptions { BatchSize = CursorBatchSize })
+                       .Match(currentFilter)
+                       .AppendStage<BsonDocument>(LogTaskQuery.SummaryPreProjectStage)
+                       .WithAmounts()
+                       .AppendStage<BsonDocument>(GatewaySpend.ForUsdSummary())
                        .ToCursorAsync(ct))
             {
                 while (await curCursor.MoveNextAsync(ct))
@@ -149,8 +112,11 @@ public static class OverviewConsoleEndpoints
             }
 
             var prevAcc = new PrevWindowAccumulator();
-            using (var prevCursor = await logs.Find(prevFilter, new FindOptions { BatchSize = CursorBatchSize })
-                       .Project(prevProjection)
+            using (var prevCursor = await logs.Aggregate(new AggregateOptions { BatchSize = CursorBatchSize })
+                       .Match(prevFilter)
+                       .AppendStage<BsonDocument>(LogTaskQuery.SummaryPreProjectStage)
+                       .WithAmounts()
+                       .AppendStage<BsonDocument>(GatewaySpend.ForUsdSummary())
                        .ToCursorAsync(ct))
             {
                 while (await prevCursor.MoveNextAsync(ct))
@@ -204,40 +170,19 @@ public static class OverviewConsoleEndpoints
             var recent = new List<OverviewRecentDto>();
             if (canReadRecentRequests)
             {
-                var recentProjection = Builders<BsonDocument>.Projection
-                    .Include("RequestId")
-                    .Include("StartedAt")
-                    .Include("Status")
-                    .Include("StatusCode")
-                    .Include("DurationMs")
-                    .Include("InputTokens")
-                    .Include("OutputTokens")
-                    .Include("InputPricePerMillion")
-                    .Include("OutputPricePerMillion")
-                    .Include("CostStatus")
-                    .Include("EstimatedCost")
-                    .Include("EstimatedCostCurrency")
-                    .Include("EstimatedCostUsd")
-                    .Include("AppCallerCode")
-                    .Include("AppCallerCodeDisplayName")
-                    .Include("AppCallerTitle")
-                    .Include("ClientCode")
-                    .Include("SourceSystem")
-                    .Include("Model")
-                    .Include("LogicalModelPublicId")
-                    .Include("IsFallback")
-                    .Include("IsHealthProbe")
-                    .Include("RequestPurpose");
-
-                var recentDocs = await logs.Find(currentFilter)
+                var recentDocs = await logs.Aggregate()
+                    .Match(currentFilter)
                     .Sort(Builders<BsonDocument>.Sort.Descending("StartedAt"))
-                    .Project(recentProjection)
-                    .Limit(20)
+                    .Limit(30)
+                    .AppendStage<BsonDocument>(LogTaskQuery.SummaryPreProjectStage)
+                    .WithAmounts()
+                    .AppendStage<BsonDocument>(GatewaySpend.ForUsdSummary())
                     .ToListAsync(ct);
                 recentDocs = recentDocs
                     .Where(d => !OverviewConsolePolicy.IsExcludedTestOrProbeTraffic(
                         d.AsNullableBool("IsHealthProbe"),
                         d.AsNullableString("RequestPurpose")))
+                    .Take(20)
                     .ToList();
 
                 await LogAppCallerNames.FillMissingAsync(http, recentDocs, gatewayDatabase, mapDatabase, internalTenantId);
@@ -274,7 +219,9 @@ public static class OverviewConsoleEndpoints
                             doc.AsNullableInt("StatusCode"),
                             doc.AsNullableBool("IsFallback") == true),
                         Ms: OverviewConsolePolicy.FormatDurationMs(sample.DurationMs),
-                        Cost: OverviewConsolePolicy.FormatRecentCost(ok, sample.CostStatus, sample.UsdAmount)));
+                        Cost: sample.UsdAmount is null && RequestSpend.Read(doc)?.Cny is { } cnyVal
+                            ? string.Create(CultureInfo.InvariantCulture, $"¥{cnyVal:0.00}")
+                            : OverviewConsolePolicy.FormatRecentCost(ok, sample.CostStatus, sample.UsdAmount)));
                 }
             }
 

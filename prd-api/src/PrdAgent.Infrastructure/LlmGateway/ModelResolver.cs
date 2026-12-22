@@ -2559,11 +2559,14 @@ public class ModelResolver : IModelResolver
                 doc = await coll.Find(Builders<BsonDocument>.Filter.Eq("_id", $"{CurrentTenantId}:{offeringId}:{providerTaskId}"))
                     .FirstOrDefaultAsync(ct);
             }
-            doc ??= await coll.Find(Builders<BsonDocument>.Filter.And(
-                    Builders<BsonDocument>.Filter.Eq("TenantId", CurrentTenantId),
-                    Builders<BsonDocument>.Filter.Eq("ProviderTaskId", providerTaskId)))
-                .Sort(Builders<BsonDocument>.Sort.Descending("CreatedAt"))
-                .FirstOrDefaultAsync(ct);
+            else
+            {
+                doc = await coll.Find(Builders<BsonDocument>.Filter.And(
+                        Builders<BsonDocument>.Filter.Eq("TenantId", CurrentTenantId),
+                        Builders<BsonDocument>.Filter.Eq("ProviderTaskId", providerTaskId)))
+                    .Sort(Builders<BsonDocument>.Sort.Descending("CreatedAt"))
+                    .FirstOrDefaultAsync(ct);
+            }
             if (doc is null) return null;
 
             var groupId = doc.TryGetValue("PocketGroupId", out var pgVal) && pgVal.IsString ? pgVal.AsString : null;
@@ -2573,8 +2576,7 @@ public class ModelResolver : IModelResolver
 
             var group = await pocketGroups.Find(x => x.TenantId == CurrentTenantId && x.Id == groupId).FirstOrDefaultAsync(ct);
             if (group?.Pockets is not { Count: > 0 }) return null;
-            if (string.IsNullOrWhiteSpace(offeringId)
-                && !string.Equals(group.PlatformId, platformId, StringComparison.Ordinal)
+            if (!string.Equals(group.PlatformId, platformId, StringComparison.Ordinal)
                 && !string.Equals(group.Id, modelPocketGroupId?.Trim(), StringComparison.Ordinal))
             {
                 return null;
