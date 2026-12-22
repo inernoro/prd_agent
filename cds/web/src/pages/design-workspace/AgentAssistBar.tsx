@@ -18,11 +18,8 @@ export function buildCdsAgentAssistPrompt(options: {
   designId?: string;
   origin?: string;
 }): string {
-  const resolvedOrigin =
-    options.origin ??
-    (typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : 'https://cds.miduo.org');
+  // 非浏览器环境没有可用站点时保留相对路径，避免把项目引向其他实例。
+  const resolvedOrigin = options.origin ?? (typeof window !== 'undefined' ? window.location?.origin : undefined) ?? '';
   const query = new URLSearchParams({
     target: 'existing',
     project: options.projectId,
