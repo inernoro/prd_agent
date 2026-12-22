@@ -3218,14 +3218,17 @@ button.db-folder-chip:hover {
 
 .db-rail-mode-segments {
   width: 100%;
-  display: grid !important;
-  grid-template-columns: 1fr 1fr;
+  display: flex !important;
+  flex-wrap: wrap;
+  gap: 2px;
 }
 
 .db-rail-mode-segments > button {
+  flex: 1 1 auto;
   justify-content: center;
-  font-size: 0.78125rem;
-  padding-inline: 0.4375rem;
+  font-size: 0.735rem;
+  padding-inline: 0.3125rem;
+  white-space: nowrap;
 }
 
 @media (max-width: 959px) {

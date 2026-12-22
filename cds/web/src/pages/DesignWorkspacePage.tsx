@@ -69,7 +69,7 @@ import './design-workspace/design-board.css';
 const tabs = [['delivery', '交付', '人和智能体'], ['accept', '验收', '人和智能体按规则执行'], ['log', '记录', '操作时自动写入']] as const;
 const deliveryQuery = { full: '', part: '', fb: '', file: '', about: '', compare: '' };
 type ReviewTarget = { entryId: string; commentId: string; version: number; sourceVersion: number };
-type LargeTarget = { entryId: string; version: number };
+type LargeTarget = { entryId: string; version: number; screenId?: string };
 type ImplementationSwitchNotice = { designId: string; from: number; to: number; upgradeId: string; undoing: boolean };
 type DesignWriteResult = { type?: string; designId?: string; frameworkId?: string; version?: number; upgradeId?: string };
 const validSha = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
@@ -1642,12 +1642,13 @@ export function DesignWorkspacePage() {
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setReview({ entryId: row.id, commentId: comment.id, version: version.version, sourceVersion: comment.version });
   };
-  const openLarge = (row: DesignEntry, version: DesignVersion) => {
+  const openLarge = (row: DesignEntry, targetVersion: DesignVersion) => {
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     /* 大屏就是真全屏：只能在这次点击里向浏览器要，离开点击就要不到了。浏览器不给（如 iPhone）就铺满窗口 */
     const root = document.documentElement;
     if (!document.fullscreenElement && root.requestFullscreen) root.requestFullscreen({ navigationUI: 'hide' }).catch(() => undefined);
-    setLarge({ entryId: row.id, version: version.version });
+    const activeScreenId = row.id === entry?.id && targetVersion.version === version?.version ? scene?.id : undefined;
+    setLarge({ entryId: row.id, version: targetVersion.version, ...(activeScreenId ? { screenId: activeScreenId } : {}) });
   };
   const replayFocus = () => window.requestAnimationFrame(() => returnFocus.current?.isConnected && returnFocus.current.focus());
   const closeLarge = () => {
@@ -2668,7 +2669,7 @@ export function DesignWorkspacePage() {
         onKeyDown={wakeLarge} onCloseAutoFocus={event => { event.preventDefault(); replayFocus(); }}>
         <header><div className="dw-stage-title-group"><CdsGem mode="brand" detail="simple" className="db-brand-gem--sm" aria-hidden /><DialogTitle>{largeVersion ? `${largeVersion.title} · V${largeVersion.version}` : '大屏查看'}</DialogTitle></div><button className="ep-button" type="button" onClick={closeLarge}><X />退出大屏</button></header>
         <DialogDescription className="sr-only">方向键切换画面，按 C 显示评论，按 Esc 退出。</DialogDescription>
-        {largeEntry && largeVersion?.prototypeId ? <DesignCanvas {...canvasCommon} entry={largeEntry} version={largeVersion} comparing={false} active={!review} full onEscape={closeLarge}
+        {largeEntry && largeVersion?.prototypeId ? <DesignCanvas {...canvasCommon} entry={largeEntry} version={largeVersion} initialScreenId={large.screenId} comparing={false} active={!review} full onEscape={closeLarge}
           onReview={(comment, sourceVersion) => openReview(largeEntry, comment, sourceVersion)} />
           : largeSource.error ? <p role="alert" className="dw-placeholder">{largeSource.error} <button type="button" className="ep-button" onClick={refreshWorkspace}>重试</button></p>
           : <ContentLoading variant="table" label="正在打开大屏" />}
