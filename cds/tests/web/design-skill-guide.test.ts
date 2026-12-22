@@ -15,7 +15,6 @@ import {
   AgentAssistBar,
   buildCdsAgentAssistPrompt,
 } from '../../web/src/pages/design-workspace/AgentAssistBar';
-import { computeBoardEdgeRoute } from '../../web/src/pages/design-workspace/DesignBoardCanvas';
 import { isBoardOwnedByActor, isBoardVisibleInActorList } from '../../src/shared/design-board';
 
 describe('设计页技能指南与新人全链路教程', () => {
@@ -163,7 +162,7 @@ describe('设计页技能指南与新人全链路教程', () => {
     expect(assistHtml).toContain('复制提示词交给 Agent');
   });
 
-  it('草稿卡片缩略图强化波点辨识度、列表模式消除单字头像圆圈与重复时间、怎么做流程环消除悬停灰框且跨排连线就近进出', () => {
+  it('草稿卡片缩略图强化波点辨识度、列表模式消除单字头像圆圈与重复时间并同行四列对齐、怎么做流程环消除悬停灰框', () => {
     const librarySrc = readFileSync(
       resolve(__dirname, '../../web/src/pages/design-workspace/DesignLibrary.tsx'),
       'utf8',
@@ -189,6 +188,7 @@ describe('设计页技能指南与新人全链路教程', () => {
     expect(layoutCss).toContain('@container design-list (min-width: 720px)');
     expect(layoutCss).toContain('grid-template-columns: minmax(0, 1.55fr)');
     expect(layoutCss.match(/grid-row:\s*1;/g)?.length ?? 0).toBeGreaterThanOrEqual(4);
+    expect(layoutCss).toContain('small.dw-card-framework');
     const designCss = readFileSync(
       resolve(__dirname, '../../web/src/pages/design-workspace/design.css'),
       'utf8',
@@ -203,33 +203,5 @@ describe('设计页技能指南与新人全链路教程', () => {
     expect(skillsCss).toContain('background: transparent !important');
     expect(skillsCss).toContain('top: 21px');
     expect(skillsCss).toContain('left: calc(50% + 28px)');
-
-    // 5. 多排画布跨行流程连线：避开底部拍板条、窄画框端口不越界、交错画框走侧边、跨多排绕外侧走廊
-    const fRow2Right = { id: 'f4', x: 1536, y: 1544, width: 1440, height: 900 };
-    const fRow3Left = { id: 'f6', x: 40, y: 2832, width: 1440, height: 900 };
-    const adjacentRowRoute = computeBoardEdgeRoute(fRow2Right, fRow3Left, 0, [fRow2Right, fRow3Left], 3.2);
-    // 起点在 f4 悬浮拍板条下方，终点在 f6 顶栏上方 (2820)
-    expect(adjacentRowRoute.d).toMatch(/^M \d+ 2\d{3} C /);
-    expect(adjacentRowRoute.d).toMatch(/ 2820$/);
-
-    // 宽桌面屏连向窄手机屏 (320px)：终点 X 严格落在目标窄画框内部 [40, 360]
-    const narrowMobile = { id: 'mob', x: 40, y: 2900, width: 320, height: 680 };
-    const wideToNarrow = computeBoardEdgeRoute(fRow2Right, narrowMobile, 0, [fRow2Right, narrowMobile], 1);
-    const endCoords = wideToNarrow.d.trim().split(/\s+/).slice(-2).map(Number);
-    expect(endCoords[0]).toBeGreaterThanOrEqual(narrowMobile.x + 40);
-    expect(endCoords[0]).toBeLessThanOrEqual(narrowMobile.x + narrowMobile.width - 40);
-
-    // 纵向交错排布（不满足上下端口净距）：平滑走左右侧边连接而非倒折回环
-    const staggeredLeft = { id: 's1', x: 40, y: 200, width: 800, height: 600 };
-    const staggeredRight = { id: 's2', x: 960, y: 520, width: 800, height: 600 };
-    const staggeredRoute = computeBoardEdgeRoute(staggeredLeft, staggeredRight, 0, [staggeredLeft, staggeredRight], 1);
-    expect(staggeredRoute.d.startsWith(`M ${staggeredLeft.x + staggeredLeft.width + 10} `)).toBe(true);
-
-    // 跨多排（第 1 排连第 3 排，中间隔了第 2 排）：走外侧走廊 L/Q 绕行，不穿过中间行画框
-    const fRow1Left = { id: 'f1', x: 40, y: 256, width: 1440, height: 900 };
-    const fRow2Mid = { id: 'f3', x: 40, y: 1544, width: 1440, height: 900 };
-    const skippedRowRoute = computeBoardEdgeRoute(fRow1Left, fRow3Left, 0, [fRow1Left, fRow2Mid, fRow3Left], 2);
-    expect(skippedRowRoute.d).toContain(' Q ');
-    expect(skippedRowRoute.mx).toBeLessThan(fRow2Mid.x);
   });
 });

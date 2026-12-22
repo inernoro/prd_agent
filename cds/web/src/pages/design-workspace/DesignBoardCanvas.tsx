@@ -249,302 +249,6 @@ interface SavedBoardCamera {
 const MIN_CANVAS_ZOOM = 0.05;
 const MAX_CANVAS_ZOOM = 2;
 
-export interface ComputedBoardEdgeRoute {
-  d: string;
-  mx: number;
-  my: number;
-}
-
-export function computeBoardEdgeStrokeStyle(invZ: number): {
-  strokeWidth: number;
-  strokeDasharray: string;
-} {
-  const safeInvZ = Number.isFinite(invZ) && invZ > 0 ? invZ : 1;
-  const strokeWidth = Number((1.8 * Math.min(safeInvZ, 2.35)).toFixed(2));
-  const dashScale = Math.min(safeInvZ, 2.1);
-  return {
-    strokeWidth,
-    strokeDasharray: `${Math.round(6.5 * dashScale)} ${Math.round(4.8 * dashScale)}`,
-  };
-}
-
-export function computeBoardEdgeRoute(
-  fromF: Pick<DesignBoardFrame, 'id' | 'x' | 'y' | 'width' | 'height'>,
-  toF: Pick<DesignBoardFrame, 'id' | 'x' | 'y' | 'width' | 'height'>,
-  edgeIdx: number,
-  allFrames: ReadonlyArray<Pick<DesignBoardFrame, 'id' | 'x' | 'y' | 'width' | 'height'>>,
-  invZ: number,
-): ComputedBoardEdgeRoute {
-  const safeInvZ = Number.isFinite(invZ) && invZ > 0 ? invZ : 1;
-  const clamp = (val: number, min: number, max: number) => Math.max(min, Math.min(max, val));
-  const headerH = (f: Pick<DesignBoardFrame, 'width'>) =>
-    Math.round(35 * Math.min(safeInvZ, computeFrameMaxHeaderScale(f.width)));
-  // 留出底部悬浮拍板条 (.db-frame-decision) 的完整反缩放高度，确保底边连线起止点不与悬浮按钮重叠
-  const decisionClear = (f: Pick<DesignBoardFrame, 'width'>) =>
-    Math.round(40 * Math.min(safeInvZ, f.width >= 720 ? 3.45 : 2.25));
-  const topPortY = (f: Pick<DesignBoardFrame, 'y'>) => f.y - 12;
-  const viewportBottomY = (f: Pick<DesignBoardFrame, 'y' | 'width' | 'height'>) =>
-    f.y + headerH(f) + f.height;
-  const bottomPortY = (f: Pick<DesignBoardFrame, 'y' | 'width' | 'height'>) =>
-    viewportBottomY(f) + decisionClear(f);
-  const midPortY = (f: Pick<DesignBoardFrame, 'y' | 'width' | 'height'>) =>
-    Math.round(f.y + headerH(f) + f.height * 0.45);
-
-  const fromCx = fromF.x + fromF.width * 0.5;
-  const toCx = toF.x + toF.width * 0.5;
-  // 分别按来源与目标各自宽度限制偏移，防止宽桌面屏连向窄手机屏时端口越出目标画框
-  const fromPortX = Math.round(
-    fromCx + clamp((toCx - fromCx) * 0.15, -fromF.width * 0.2, fromF.width * 0.2),
-  );
-  const toPortX = Math.round(
-    toCx + clamp((fromCx - toCx) * 0.12, -toF.width * 0.2, toF.width * 0.2),
-  );
-
-  const downY2 = topPortY(toF);
-  const rawDownGap = downY2 - viewportBottomY(fromF);
-  // 行间距充裕时完整避让底部拍板条；紧凑网格缩小时按实际行间走廊自适应收窄偏移，保持底出顶进不退化
-  const downY1 =
-    viewportBottomY(fromF) +
-    (rawDownGap >= 38 ? Math.min(decisionClear(fromF), rawDownGap - 28) : decisionClear(fromF));
-
-  const upY1 = topPortY(fromF);
-  const rawUpGap = upY1 - viewportBottomY(toF);
-  const upY2 =
-    viewportBottomY(toF) +
-    (rawUpGap >= 38 ? Math.min(decisionClear(toF), rawUpGap - 28) : decisionClear(toF));
-  const others = allFrames.filter(f => f.id !== fromF.id && f.id !== toF.id);
-
-  const buildOuterGutterRoute = (
-    isDownward: boolean,
-  ): ComputedBoardEdgeRoute => {
-    const bandMinY = Math.min(topPortY(fromF), topPortY(toF));
-    const bandMaxY = Math.max(bottomPortY(fromF), bottomPortY(toF));
-    const spanFrames = [
-      fromF,
-      toF,
-      ...others.filter(o => viewportBottomY(o) > bandMinY && topPortY(o) < bandMaxY),
-    ];
-    const minLeft = Math.min(...spanFrames.map(o => o.x));
-    const maxRight = Math.max(...spanFrames.map(o => o.x + o.width));
-    const fyMid = midPortY(fromF);
-    const tyMid = midPortY(toF);
-    const leftSideBlocked = others.some(
-      o =>
-        (o.x < fromF.x && viewportBottomY(o) > fyMid - 32 && topPortY(o) < fyMid + 32) ||
-        (o.x < toF.x && viewportBottomY(o) > tyMid - 32 && topPortY(o) < tyMid + 32),
-    );
-    const rightSideBlocked = others.some(
-      o =>
-        (o.x + o.width > fromF.x + fromF.width &&
-          viewportBottomY(o) > fyMid - 32 &&
-          topPortY(o) < fyMid + 32) ||
-        (o.x + o.width > toF.x + toF.width &&
-          viewportBottomY(o) > tyMid - 32 &&
-          topPortY(o) < tyMid + 32),
-    );
-    const leftCost =
-      Math.abs(fromF.x - minLeft) + Math.abs(toF.x - minLeft) + (leftSideBlocked ? 20_000 : 0);
-    const rightCost =
-      Math.abs(maxRight - (fromF.x + fromF.width)) +
-      Math.abs(maxRight - (toF.x + toF.width)) +
-      (rightSideBlocked ? 20_000 : 0);
-    const useLeftGutter = leftCost <= rightCost;
-    const gutterOffset = 72 + (edgeIdx % 3) * 24;
-    const gx = useLeftGutter ? minLeft - gutterOffset : maxRight + gutterOffset;
-
-    // 若所选外侧走廊方向在起点或终点同排被邻居画框挡住，先纵向越过同排更高或上偏邻居后再水平进入外侧走廊
-    if ((useLeftGutter && leftSideBlocked) || (!useLeftGutter && rightSideBlocked)) {
-      const portY1 = isDownward ? downY1 : upY1;
-      const portY2 = isDownward ? downY2 : upY2;
-      const fromRowNeighbors = others.filter(
-        o =>
-          viewportBottomY(o) > topPortY(fromF) &&
-          topPortY(o) < viewportBottomY(fromF) &&
-          (useLeftGutter ? o.x < fromPortX : o.x + o.width > fromPortX),
-      );
-      const toRowNeighbors = others.filter(
-        o =>
-          viewportBottomY(o) > topPortY(toF) &&
-          topPortY(o) < viewportBottomY(toF) &&
-          (useLeftGutter ? o.x < toPortX : o.x + o.width > toPortX),
-      );
-      const escapeY1 = isDownward
-        ? Math.max(portY1, ...fromRowNeighbors.map(o => viewportBottomY(o) + 14))
-        : Math.min(portY1, ...fromRowNeighbors.map(o => topPortY(o) - 14));
-      const escapeY2 = isDownward
-        ? Math.min(portY2, ...toRowNeighbors.map(o => topPortY(o) - 14))
-        : Math.max(portY2, ...toRowNeighbors.map(o => viewportBottomY(o) + 14));
-      const dirY = escapeY2 >= escapeY1 ? 1 : -1;
-      const r = Math.max(0, Math.min(20, Math.floor(Math.abs(escapeY2 - escapeY1) / 2)));
-      const hSign1 = gx >= fromPortX ? 1 : -1;
-      const hSign2 = toPortX >= gx ? 1 : -1;
-      const r1 = Math.min(r, Math.abs(gx - fromPortX));
-      const r2 = Math.min(r, Math.abs(toPortX - gx));
-      return {
-        d: `M ${fromPortX} ${portY1} L ${fromPortX} ${escapeY1} L ${gx - hSign1 * r1} ${escapeY1} Q ${gx} ${escapeY1} ${gx} ${escapeY1 + dirY * r1} L ${gx} ${escapeY2 - dirY * r2} Q ${gx} ${escapeY2} ${gx + hSign2 * r2} ${escapeY2} L ${toPortX} ${escapeY2} L ${toPortX} ${portY2}`,
-        mx: Math.round(gx),
-        my: Math.round((escapeY1 + escapeY2) / 2),
-      };
-    }
-
-    const y1 = fyMid;
-    const y2 = tyMid;
-    const dirY = y2 >= y1 ? 1 : -1;
-    if (useLeftGutter) {
-      const x1 = fromF.x - 10;
-      const x2 = toF.x - 12;
-      const r = Math.max(
-        0,
-        Math.min(28, Math.floor(Math.abs(y2 - y1) / 2), x1 - gx, x2 - gx),
-      );
-      return {
-        d: `M ${x1} ${y1} L ${gx + r} ${y1} Q ${gx} ${y1} ${gx} ${y1 + dirY * r} L ${gx} ${y2 - dirY * r} Q ${gx} ${y2} ${gx + r} ${y2} L ${x2} ${y2}`,
-        mx: Math.round(gx),
-        my: Math.round((y1 + y2) / 2),
-      };
-    }
-    const x1 = fromF.x + fromF.width + 10;
-    const x2 = toF.x + toF.width + 12;
-    const r = Math.max(
-      0,
-      Math.min(28, Math.floor(Math.abs(y2 - y1) / 2), gx - x1, gx - x2),
-    );
-    return {
-      d: `M ${x1} ${y1} L ${gx - r} ${y1} Q ${gx} ${y1} ${gx} ${y1 + dirY * r} L ${gx} ${y2 - dirY * r} Q ${gx} ${y2} ${gx - r} ${y2} L ${x2} ${y2}`,
-      mx: Math.round(gx),
-      my: Math.round((y1 + y2) / 2),
-    };
-  };
-
-  // 1. 下行跨排：确认来源底端口与目标顶端口有真实纵向净距（>= 24px）
-  if (downY2 - downY1 >= 24) {
-    const minX = Math.min(fromPortX, toPortX) - 20;
-    const maxX = Math.max(fromPortX, toPortX) + 20;
-    const blockers = others.filter(
-      o =>
-        viewportBottomY(o) > downY1 + 4 &&
-        topPortY(o) < downY2 - 4 &&
-        o.x + o.width > minX &&
-        o.x < maxX,
-    );
-    if (blockers.length === 0) {
-      const span = downY2 - downY1;
-      const cy1 = Math.round(downY1 + span * 0.5);
-      const cy2 = Math.round(downY2 - span * 0.5);
-      return {
-        d: `M ${fromPortX} ${downY1} C ${fromPortX} ${cy1}, ${toPortX} ${cy2}, ${toPortX} ${downY2}`,
-        mx: Math.round((fromPortX + toPortX) / 2),
-        my: Math.round((downY1 + downY2) / 2),
-      };
-    }
-    return buildOuterGutterRoute(true);
-  }
-
-  // 2. 上行跨排：确认来源顶端口与目标底端口有真实纵向净距（>= 24px）
-  if (upY1 - upY2 >= 24) {
-    const minX = Math.min(fromPortX, toPortX) - 20;
-    const maxX = Math.max(fromPortX, toPortX) + 20;
-    const blockers = others.filter(
-      o =>
-        viewportBottomY(o) > upY2 + 4 &&
-        topPortY(o) < upY1 - 4 &&
-        o.x + o.width > minX &&
-        o.x < maxX,
-    );
-    if (blockers.length === 0) {
-      const span = upY1 - upY2;
-      const cy1 = Math.round(upY1 - span * 0.5);
-      const cy2 = Math.round(upY2 + span * 0.5);
-      return {
-        d: `M ${fromPortX} ${upY1} C ${fromPortX} ${cy1}, ${toPortX} ${cy2}, ${toPortX} ${upY2}`,
-        mx: Math.round((fromPortX + toPortX) / 2),
-        my: Math.round((upY1 + upY2) / 2),
-      };
-    }
-    return buildOuterGutterRoute(false);
-  }
-
-  // 3. 同排或交错排布（纵向重叠，不满足上下端口净距）：左右分离且中间无遮挡画框时统一走侧边连接
-  if (toF.x >= fromF.x + fromF.width + 20) {
-    const y1 = midPortY(fromF);
-    const y2 = midPortY(toF);
-    const bandTop = Math.min(y1, y2) - 40;
-    const bandBottom = Math.max(y1, y2) + 40;
-    const blocked = others.some(
-      o =>
-        o.x + o.width > fromF.x + fromF.width + 8 &&
-        o.x < toF.x - 8 &&
-        viewportBottomY(o) > bandTop &&
-        topPortY(o) < bandBottom,
-    );
-    if (!blocked) {
-      const x1 = fromF.x + fromF.width + 10;
-      const x2 = toF.x - 12;
-      const ctrl = Math.max(24, Math.round(Math.abs(x2 - x1) * 0.45));
-      return {
-        d: `M ${x1} ${y1} C ${x1 + ctrl} ${y1}, ${x2 - ctrl} ${y2}, ${x2} ${y2}`,
-        mx: Math.round((x1 + x2) / 2),
-        my: Math.round((y1 + y2) / 2),
-      };
-    }
-  }
-  if (fromF.x >= toF.x + toF.width + 20) {
-    const y1 = midPortY(fromF);
-    const y2 = midPortY(toF);
-    const bandTop = Math.min(y1, y2) - 40;
-    const bandBottom = Math.max(y1, y2) + 40;
-    const blocked = others.some(
-      o =>
-        o.x + o.width > toF.x + toF.width + 8 &&
-        o.x < fromF.x - 8 &&
-        viewportBottomY(o) > bandTop &&
-        topPortY(o) < bandBottom,
-    );
-    if (!blocked) {
-      const x1 = fromF.x - 10;
-      const x2 = toF.x + toF.width + 12;
-      const ctrl = Math.max(24, Math.round(Math.abs(x2 - x1) * 0.45));
-      return {
-        d: `M ${x1} ${y1} C ${x1 - ctrl} ${y1}, ${x2 + ctrl} ${y2}, ${x2} ${y2}`,
-        mx: Math.round((x1 + x2) / 2),
-        my: Math.round((y1 + y2) / 2),
-      };
-    }
-  }
-
-  // 4. 同排跨列非相邻（中间有遮挡画框）：仅统计与当前排画框视口真实纵向重叠的本排画框底缘，避免误把下一排纳入
-  const spanMinX = Math.min(fromCx, toCx) - 16;
-  const spanMaxX = Math.max(fromCx, toCx) + 16;
-  const rowViewportTop = Math.min(topPortY(fromF), topPortY(toF));
-  const rowViewportBottom = Math.max(viewportBottomY(fromF), viewportBottomY(toF));
-  const sameRowBottomPort = bottomPortY(fromF);
-  const targetBottomPort = bottomPortY(toF);
-  const rowBottom = Math.max(
-    sameRowBottomPort,
-    targetBottomPort,
-    ...others
-      .filter(
-        o =>
-          o.x + o.width > spanMinX &&
-          o.x < spanMaxX &&
-          viewportBottomY(o) > rowViewportTop &&
-          topPortY(o) < rowViewportBottom,
-      )
-      .map(o => bottomPortY(o)),
-  );
-  const x1 = Math.round(fromCx);
-  const x2 = Math.round(toCx);
-  const y1 = sameRowBottomPort;
-  const y2 = targetBottomPort;
-  const arcDrop = 60 + (edgeIdx % 3) * 28;
-  const arcY = rowBottom + arcDrop;
-  return {
-    d: `M ${x1} ${y1} C ${x1} ${arcY}, ${x2} ${arcY}, ${x2} ${y2}`,
-    mx: Math.round((x1 + x2) / 2),
-    my: Math.round(0.25 * ((y1 + y2) / 2) + 0.75 * arcY),
-  };
-}
-
 function readSavedBoardCamera(
   projectId: string,
   boardId: string,
@@ -1441,8 +1145,6 @@ export function DesignBoardCanvas({
     onTogglePresent,
   };
 
-  const syncEdgesDomRef = useRef<((nextInvZ: number) => void) | null>(null);
-
   const stopCameraAnim = useCallback(() => {
     if (typeof window !== 'undefined') {
       if (camAnimRafRef.current !== null) {
@@ -1493,7 +1195,6 @@ export function DesignBoardCanvas({
       if (invZ !== lastInvZRef.current) {
         lastInvZRef.current = invZ;
         worldRef.current.style.setProperty('--inv-z', String(invZ));
-        syncEdgesDomRef.current?.(invZ);
       }
       if (syncReact) {
         stageRef.current?.removeAttribute('data-moving');
@@ -4340,31 +4041,6 @@ export function DesignBoardCanvas({
       : 1;
 
   const frameById = new Map(effectiveFrames.map(f => [f.id, f]));
-  syncEdgesDomRef.current = (nextInvZ: number) => {
-    const worldEl = worldRef.current;
-    const edges = activeBoard.edges;
-    if (!worldEl || !edges?.length) return;
-    const { strokeWidth, strokeDasharray } = computeBoardEdgeStrokeStyle(nextInvZ);
-    edges.forEach((edge, idx) => {
-      const fromF = frameById.get(edge.fromNode);
-      const toF = frameById.get(edge.toNode);
-      if (!fromF || !toF) return;
-      const { d, mx, my } = computeBoardEdgeRoute(fromF, toF, idx, effectiveFrames, nextInvZ);
-      const pathEl = worldEl.querySelector<SVGPathElement>(`path[data-edge-idx="${idx}"]`);
-      if (pathEl) {
-        pathEl.setAttribute('d', d);
-        pathEl.style.strokeWidth = String(strokeWidth);
-        pathEl.style.strokeDasharray = strokeDasharray;
-      }
-      if (edge.label) {
-        const pillEl = worldEl.querySelector<HTMLElement>(`[data-edge-pill-idx="${idx}"]`);
-        if (pillEl) {
-          pillEl.style.left = `${mx}px`;
-          pillEl.style.top = `${my}px`;
-        }
-      }
-    });
-  };
   const activeInteractiveFrame = interactiveFrameId ? frameById.get(interactiveFrameId) : undefined;
   const activeTweakFrame = tweakFrameId ? frameById.get(tweakFrameId) : undefined;
   const activeTweakList = activeTweakFrame ? tweaksByFrame[activeTweakFrame.id] ?? [] : [];
@@ -5525,90 +5201,97 @@ export function DesignBoardCanvas({
         >
           {snapY !== null && <div className="db-snap-line" style={{ top: `${snapY}px` }} />}
 
-          {/* JSON Canvas 1.0 SVG Flow Arrow Edges (smart nearest-face routing across multi-row & single-row layouts) */}
-          {!isMobile && (activeBoard.edges?.length ?? 0) > 0 && (() => {
-            const { strokeWidth: edgeStrokeW, strokeDasharray: edgeDash } =
-              computeBoardEdgeStrokeStyle(initialInvZ);
+          {/* JSON Canvas 1.0 SVG Flow Arrow Edges (non-adjacent edges curve smoothly below artboards) */}
+          {!isMobile && (activeBoard.edges?.length ?? 0) > 0 && (
+            <svg className="db-edges-svg" aria-hidden="true">
+              <defs>
+                <marker
+                  id="db-edge-arrow"
+                  viewBox="0 0 10 10"
+                  refX="8"
+                  refY="5"
+                  markerWidth="6"
+                  markerHeight="6"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--db-sub)" />
+                </marker>
+              </defs>
+              {(activeBoard.edges ?? []).map((edge, edgeIdx) => {
+                const fromF = frameById.get(edge.fromNode);
+                const toF = frameById.get(edge.toNode);
+                if (!fromF || !toF) return null;
+                const isAdjacentRight =
+                  toF.x > fromF.x &&
+                  toF.x - (fromF.x + fromF.width) <= 220 &&
+                  Math.abs(toF.y - fromF.y) < 320;
+                let d: string;
+                if (isAdjacentRight) {
+                  const x1 = fromF.x + fromF.width + 8;
+                  const y1 = fromF.y + Math.round(fromF.height * 0.45);
+                  const x2 = toF.x - 10;
+                  const y2 = toF.y + Math.round(toF.height * 0.45);
+                  const ctrl = Math.max(24, Math.round(Math.abs(x2 - x1) * 0.45));
+                  d = `M ${x1} ${y1} C ${x1 + ctrl} ${y1}, ${x2 - ctrl} ${y2}, ${x2} ${y2}`;
+                } else {
+                  const x1 = Math.round(fromF.x + fromF.width * 0.5);
+                  const y1 = fromF.y + fromF.height + 52;
+                  const x2 = Math.round(toF.x + toF.width * 0.5);
+                  const y2 = toF.y + toF.height + 52;
+                  const arcDrop = 74 + (edgeIdx % 4) * 34;
+                  const arcY = Math.max(y1, y2) + arcDrop;
+                  d = `M ${x1} ${y1} C ${x1} ${arcY}, ${x2} ${arcY}, ${x2} ${y2}`;
+                }
+                return (
+                  <path
+                    key={edge.id}
+                    d={d}
+                    className="db-edge-path"
+                    markerEnd="url(#db-edge-arrow)"
+                  />
+                );
+              })}
+            </svg>
+          )}
 
-            return (
-              <>
-                <svg className="db-edges-svg" aria-hidden="true">
-                  <defs>
-                    <marker
-                      id="db-edge-dot"
-                      viewBox="0 0 8 8"
-                      refX="4"
-                      refY="4"
-                      markerWidth="4.5"
-                      markerHeight="4.5"
-                    >
-                      <circle cx="4" cy="4" r="2.6" fill="var(--db-sub)" />
-                    </marker>
-                    <marker
-                      id="db-edge-arrow"
-                      viewBox="0 0 10 10"
-                      refX="8.5"
-                      refY="5"
-                      markerWidth="6.5"
-                      markerHeight="6.5"
-                      orient="auto-start-reverse"
-                    >
-                      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="var(--db-sub)" />
-                    </marker>
-                  </defs>
-                  {(activeBoard.edges ?? []).map((edge, edgeIdx) => {
-                    const fromF = frameById.get(edge.fromNode);
-                    const toF = frameById.get(edge.toNode);
-                    if (!fromF || !toF) return null;
-                    const { d } = computeBoardEdgeRoute(
-                      fromF,
-                      toF,
-                      edgeIdx,
-                      effectiveFrames,
-                      initialInvZ,
-                    );
-                    return (
-                      <path
-                        key={edge.id}
-                        data-edge-idx={edgeIdx}
-                        d={d}
-                        className="db-edge-path"
-                        style={{ strokeWidth: edgeStrokeW, strokeDasharray: edgeDash }}
-                        markerStart="url(#db-edge-dot)"
-                        markerEnd="url(#db-edge-arrow)"
-                      />
-                    );
-                  })}
-                </svg>
-                {(activeBoard.edges ?? []).map((edge, edgeIdx) => {
-                  const fromF = frameById.get(edge.fromNode);
-                  const toF = frameById.get(edge.toNode);
-                  if (!fromF || !toF || !edge.label) return null;
-                  const { mx, my } = computeBoardEdgeRoute(
-                    fromF,
-                    toF,
-                    edgeIdx,
-                    effectiveFrames,
-                    initialInvZ,
-                  );
-                  return (
-                    <button
-                      key={`pill-${edge.id}`}
-                      type="button"
-                      className="db-edge-pill"
-                      data-edge-pill-idx={edgeIdx}
-                      data-testid={`board-edge-pill-${edge.id}`}
-                      style={{ left: `${mx}px`, top: `${my}px` }}
-                      onClick={() => removeEdge(edge.id)}
-                      title={canWrite && !embedMode ? '点击移除此流程连线' : edge.label}
-                    >
-                      {edge.label}
-                    </button>
-                  );
-                })}
-              </>
-            );
-          })()}
+          {!isMobile &&
+            (activeBoard.edges ?? []).map((edge, edgeIdx) => {
+              const fromF = frameById.get(edge.fromNode);
+              const toF = frameById.get(edge.toNode);
+              if (!fromF || !toF || !edge.label) return null;
+              const isAdjacentRight =
+                toF.x > fromF.x &&
+                toF.x - (fromF.x + fromF.width) <= 220 &&
+                Math.abs(toF.y - fromF.y) < 320;
+              let mx: number;
+              let my: number;
+              if (isAdjacentRight) {
+                mx = Math.round((fromF.x + fromF.width + toF.x) / 2);
+                my = Math.round((fromF.y + fromF.height * 0.45 + toF.y + toF.height * 0.45) / 2);
+              } else {
+                const x1 = fromF.x + fromF.width * 0.5;
+                const y1 = fromF.y + fromF.height + 52;
+                const x2 = toF.x + toF.width * 0.5;
+                const y2 = toF.y + toF.height + 52;
+                const arcDrop = 74 + (edgeIdx % 4) * 34;
+                const arcY = Math.max(y1, y2) + arcDrop;
+                mx = Math.round((x1 + x2) / 2);
+                my = Math.round(0.25 * ((y1 + y2) / 2) + 0.75 * arcY);
+              }
+              return (
+                <button
+                  key={`pill-${edge.id}`}
+                  type="button"
+                  className="db-edge-pill"
+                  data-testid={`board-edge-pill-${edge.id}`}
+                  style={{ left: `${mx}px`, top: `${my}px` }}
+                  onClick={() => removeEdge(edge.id)}
+                  title={canWrite && !embedMode ? '点击移除此流程连线' : edge.label}
+                >
+                  {edge.label}
+                </button>
+              );
+            })}
 
           {/* Claude-Design-Style Multi-Line Structured Sticky Notes (JSON Canvas 1.0 type: "text") */}
           {(effectiveNotes ?? []).map(note => (
