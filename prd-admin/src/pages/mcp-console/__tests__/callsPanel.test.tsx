@@ -204,7 +204,7 @@ it('生图剩余不够一批时可以放行，历史分钟限流允许临时扩�
   expect(document.body.textContent).toContain('15 分钟放行至 120 次/分钟');
 });
 
-it('从其他窗口返回只刷新额度，保持正在确认的授权和调用列表', async () => {
+it('从其他窗口返回同步刷新记录和额度，保持仍然有效的授权确认', async () => {
   vi.mocked(getMcpConsoleOverview).mockResolvedValue({ success: true, error: null, data: {
     endpointUrl: 'https://map.example.test/api/mcp', clients: [client], capabilities: [], recentCalls: [], hasHistory: true,
     today: { sinceUtc: '2026-12-01T00:00:00Z', calls: 1, images: 0, writes: 0, denied: 1, failed: 0 },
@@ -216,8 +216,16 @@ it('从其他窗口返回只刷新额度，保持正在确认的授权和调用�
   await click('快捷授权');
   await act(async () => { window.dispatchEvent(new Event('focus')); });
   expect(getMcpConsoleOverview).toHaveBeenCalledTimes(2);
-  expect(listMcpCalls).toHaveBeenCalledTimes(1);
+  expect(listMcpCalls).toHaveBeenCalledTimes(2);
   expect(document.body.textContent).toContain('确认授权');
+  expect(authorizeMcpCall).not.toHaveBeenCalled();
+  vi.mocked(listMcpCalls).mockResolvedValue(result([{ ...call, status: 'denied', permissionDenied: true, currentlyAuthorized: true },
+    { ...call, id: 'new-call', toolName: 'map_speech_list_runs' }]));
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(document.body.textContent).toContain('现已授权');
+  expect(document.body.textContent).toContain('map_speech_list_runs');
+  expect(document.body.textContent).not.toContain('快捷授权');
+  expect(document.body.textContent).not.toContain('确认授权');
   expect(authorizeMcpCall).not.toHaveBeenCalled();
 });
 

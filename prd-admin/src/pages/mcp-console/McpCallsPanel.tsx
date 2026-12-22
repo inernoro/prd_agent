@@ -74,7 +74,6 @@ export function McpCallsPanel({
   initialStatus = '',
   initialKeyId = '',
   initialToday = false,
-  todaySince,
   onManage,
   onAuthorized,
   compact = false,
@@ -87,7 +86,6 @@ export function McpCallsPanel({
   initialStatus?: string;
   initialKeyId?: string;
   initialToday?: boolean;
-  todaySince?: string;
   onManage?: (client: McpClientDto) => void;
   onAuthorized?: () => void | Promise<void>;
   compact?: boolean;
@@ -99,7 +97,6 @@ export function McpCallsPanel({
   const [keyId, setKeyId] = useState<string>(initialKeyId);
   const [status, setStatus] = useState<string>(initialStatus);
   const [todayOnly, setTodayOnly] = useState(initialToday);
-  const activeDay = todayOnly ? todaySince : undefined;
   const [, tickMinute] = useState(0);
   const [skip, setSkip] = useState(0);
   const limit = compact ? 5 : 50;
@@ -114,6 +111,8 @@ export function McpCallsPanel({
   // 于是当前筛选下会显示别的客户端/别的结果状态的记录。给每次请求发一个代次号，
   // 回来时不是最新那次就整段丢弃（错误态同理，否则旧请求的失败会盖掉新请求的成功）。
   const loadGenRef = useRef(0);
+  const displayedQuery = useRef<string | null>(null);
+  const [refreshFailed, setRefreshFailed] = useState(false);
 
   // 选中的客户端被删除之后，它不再出现在 clients 里，而 keyId 还留着 ——
   // 受控 <select> 找不到对应 option 时浏览器会显示第一项「全部客户端」，
@@ -125,17 +124,29 @@ export function McpCallsPanel({
 
   const load = useCallback(async () => {
     const gen = ++loadGenRef.current;
-    setLoading(true);
-    setExpandedId(null);
+    // 同一页后台刷新时复用稳定的行，不卸载仍有效的授权对话框。换筛选才清空。
+    const query = JSON.stringify([keyId, status, todayOnly, skip, limit]);
+    const sameView = displayedQuery.current === query;
+    if (!sameView) {
+      displayedQuery.current = null;
+      setLoading(true);
+      setExpandedId(null);
+    }
+    setRefreshFailed(false);
     try {
       const res = await listMcpCalls({ keyId: keyId || undefined, status: status || undefined, ...(todayOnly ? { todayOnly } : {}), skip, limit });
       if (gen !== loadGenRef.current) return;
       if (!res.success || !res.data) throw new Error(res.error?.message || '服务暂时不可用，请稍后重试。');
+      displayedQuery.current = query;
       setLoadError(null);
       setItems(res.data.items);
       setTotal(res.data.total);
     } catch (error) {
       if (gen !== loadGenRef.current) return;
+      if (sameView) {
+        setRefreshFailed(true);
+        return;
+      }
       setLoadError(error instanceof Error ? error.message : '连接中断，请稍后重试。');
       setItems([]);
       setTotal(0);
@@ -146,7 +157,7 @@ export function McpCallsPanel({
 
   useEffect(() => {
     void load();
-  }, [load, refreshToken, activeDay]);
+  }, [load, refreshToken]);
 
   useEffect(() => {
     const now = Date.now();
@@ -232,6 +243,9 @@ export function McpCallsPanel({
         </span>
       </div>}
 
+      {refreshFailed && <div role="alert" className="mcp-alert">
+        <span>调用记录刷新失败，仍显示上次结果。</span><button onClick={() => void load()}>重新读取</button>
+      </div>}
       {loading ? (
         <div className="flex flex-1 items-center justify-center">
           <PrdLoader size={36} />
