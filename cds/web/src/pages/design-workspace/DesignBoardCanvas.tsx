@@ -283,8 +283,10 @@ export function computeBoardEdgeRoute(
   const decisionClear = (f: Pick<DesignBoardFrame, 'width'>) =>
     Math.round(40 * Math.min(safeInvZ, f.width >= 720 ? 3.45 : 2.25));
   const topPortY = (f: Pick<DesignBoardFrame, 'y'>) => f.y - 12;
+  const viewportBottomY = (f: Pick<DesignBoardFrame, 'y' | 'width' | 'height'>) =>
+    f.y + headerH(f) + f.height;
   const bottomPortY = (f: Pick<DesignBoardFrame, 'y' | 'width' | 'height'>) =>
-    f.y + headerH(f) + f.height + decisionClear(f);
+    viewportBottomY(f) + decisionClear(f);
   const midPortY = (f: Pick<DesignBoardFrame, 'y' | 'width' | 'height'>) =>
     Math.round(f.y + headerH(f) + f.height * 0.45);
 
@@ -298,10 +300,18 @@ export function computeBoardEdgeRoute(
     toCx + clamp((fromCx - toCx) * 0.12, -toF.width * 0.2, toF.width * 0.2),
   );
 
-  const downY1 = bottomPortY(fromF);
   const downY2 = topPortY(toF);
+  const rawDownGap = downY2 - viewportBottomY(fromF);
+  // 行间距充裕时完整避让底部拍板条；紧凑网格缩小时按实际行间走廊自适应收窄偏移，保持底出顶进不退化
+  const downY1 =
+    viewportBottomY(fromF) +
+    (rawDownGap >= 38 ? Math.min(decisionClear(fromF), rawDownGap - 28) : decisionClear(fromF));
+
   const upY1 = topPortY(fromF);
-  const upY2 = bottomPortY(toF);
+  const rawUpGap = upY1 - viewportBottomY(toF);
+  const upY2 =
+    viewportBottomY(toF) +
+    (rawUpGap >= 38 ? Math.min(decisionClear(toF), rawUpGap - 28) : decisionClear(toF));
   const others = allFrames.filter(f => f.id !== fromF.id && f.id !== toF.id);
 
   const buildOuterGutterRoute = (
@@ -312,7 +322,7 @@ export function computeBoardEdgeRoute(
     const spanFrames = [
       fromF,
       toF,
-      ...others.filter(o => bottomPortY(o) > bandMinY && topPortY(o) < bandMaxY),
+      ...others.filter(o => viewportBottomY(o) > bandMinY && topPortY(o) < bandMaxY),
     ];
     const minLeft = Math.min(...spanFrames.map(o => o.x));
     const maxRight = Math.max(...spanFrames.map(o => o.x + o.width));
@@ -320,16 +330,16 @@ export function computeBoardEdgeRoute(
     const tyMid = midPortY(toF);
     const leftSideBlocked = others.some(
       o =>
-        (o.x < fromF.x && bottomPortY(o) > fyMid - 32 && topPortY(o) < fyMid + 32) ||
-        (o.x < toF.x && bottomPortY(o) > tyMid - 32 && topPortY(o) < tyMid + 32),
+        (o.x < fromF.x && viewportBottomY(o) > fyMid - 32 && topPortY(o) < fyMid + 32) ||
+        (o.x < toF.x && viewportBottomY(o) > tyMid - 32 && topPortY(o) < tyMid + 32),
     );
     const rightSideBlocked = others.some(
       o =>
         (o.x + o.width > fromF.x + fromF.width &&
-          bottomPortY(o) > fyMid - 32 &&
+          viewportBottomY(o) > fyMid - 32 &&
           topPortY(o) < fyMid + 32) ||
         (o.x + o.width > toF.x + toF.width &&
-          bottomPortY(o) > tyMid - 32 &&
+          viewportBottomY(o) > tyMid - 32 &&
           topPortY(o) < tyMid + 32),
     );
     const leftCost =
@@ -342,20 +352,38 @@ export function computeBoardEdgeRoute(
     const gutterOffset = 72 + (edgeIdx % 3) * 24;
     const gx = useLeftGutter ? minLeft - gutterOffset : maxRight + gutterOffset;
 
-    // 若所选外侧走廊方向在起点或终点同排被邻居画框挡住，先从上下行间端口离开本排再进入外侧走廊
+    // 若所选外侧走廊方向在起点或终点同排被邻居画框挡住，先纵向越过同排更高或上偏邻居后再水平进入外侧走廊
     if ((useLeftGutter && leftSideBlocked) || (!useLeftGutter && rightSideBlocked)) {
-      const y1 = isDownward ? downY1 : upY1;
-      const y2 = isDownward ? downY2 : upY2;
-      const dirY = y2 >= y1 ? 1 : -1;
-      const r = Math.max(0, Math.min(24, Math.floor(Math.abs(y2 - y1) / 2)));
+      const portY1 = isDownward ? downY1 : upY1;
+      const portY2 = isDownward ? downY2 : upY2;
+      const fromRowNeighbors = others.filter(
+        o =>
+          viewportBottomY(o) > topPortY(fromF) &&
+          topPortY(o) < viewportBottomY(fromF) &&
+          (useLeftGutter ? o.x < fromPortX : o.x + o.width > fromPortX),
+      );
+      const toRowNeighbors = others.filter(
+        o =>
+          viewportBottomY(o) > topPortY(toF) &&
+          topPortY(o) < viewportBottomY(toF) &&
+          (useLeftGutter ? o.x < toPortX : o.x + o.width > toPortX),
+      );
+      const escapeY1 = isDownward
+        ? Math.max(portY1, ...fromRowNeighbors.map(o => viewportBottomY(o) + 14))
+        : Math.min(portY1, ...fromRowNeighbors.map(o => topPortY(o) - 14));
+      const escapeY2 = isDownward
+        ? Math.min(portY2, ...toRowNeighbors.map(o => topPortY(o) - 14))
+        : Math.max(portY2, ...toRowNeighbors.map(o => viewportBottomY(o) + 14));
+      const dirY = escapeY2 >= escapeY1 ? 1 : -1;
+      const r = Math.max(0, Math.min(20, Math.floor(Math.abs(escapeY2 - escapeY1) / 2)));
       const hSign1 = gx >= fromPortX ? 1 : -1;
       const hSign2 = toPortX >= gx ? 1 : -1;
       const r1 = Math.min(r, Math.abs(gx - fromPortX));
       const r2 = Math.min(r, Math.abs(toPortX - gx));
       return {
-        d: `M ${fromPortX} ${y1} L ${gx - hSign1 * r1} ${y1} Q ${gx} ${y1} ${gx} ${y1 + dirY * r1} L ${gx} ${y2 - dirY * r2} Q ${gx} ${y2} ${gx + hSign2 * r2} ${y2} L ${toPortX} ${y2}`,
+        d: `M ${fromPortX} ${portY1} L ${fromPortX} ${escapeY1} L ${gx - hSign1 * r1} ${escapeY1} Q ${gx} ${escapeY1} ${gx} ${escapeY1 + dirY * r1} L ${gx} ${escapeY2 - dirY * r2} Q ${gx} ${escapeY2} ${gx + hSign2 * r2} ${escapeY2} L ${toPortX} ${escapeY2} L ${toPortX} ${portY2}`,
         mx: Math.round(gx),
-        my: Math.round((y1 + y2) / 2),
+        my: Math.round((escapeY1 + escapeY2) / 2),
       };
     }
 
@@ -393,7 +421,11 @@ export function computeBoardEdgeRoute(
     const minX = Math.min(fromPortX, toPortX) - 20;
     const maxX = Math.max(fromPortX, toPortX) + 20;
     const blockers = others.filter(
-      o => bottomPortY(o) > downY1 + 8 && topPortY(o) < downY2 - 8 && o.x + o.width > minX && o.x < maxX,
+      o =>
+        viewportBottomY(o) > downY1 + 4 &&
+        topPortY(o) < downY2 - 4 &&
+        o.x + o.width > minX &&
+        o.x < maxX,
     );
     if (blockers.length === 0) {
       const span = downY2 - downY1;
@@ -413,7 +445,11 @@ export function computeBoardEdgeRoute(
     const minX = Math.min(fromPortX, toPortX) - 20;
     const maxX = Math.max(fromPortX, toPortX) + 20;
     const blockers = others.filter(
-      o => bottomPortY(o) > upY2 + 8 && topPortY(o) < upY1 - 8 && o.x + o.width > minX && o.x < maxX,
+      o =>
+        viewportBottomY(o) > upY2 + 4 &&
+        topPortY(o) < upY1 - 4 &&
+        o.x + o.width > minX &&
+        o.x < maxX,
     );
     if (blockers.length === 0) {
       const span = upY1 - upY2;
@@ -438,7 +474,7 @@ export function computeBoardEdgeRoute(
       o =>
         o.x + o.width > fromF.x + fromF.width + 8 &&
         o.x < toF.x - 8 &&
-        bottomPortY(o) > bandTop &&
+        viewportBottomY(o) > bandTop &&
         topPortY(o) < bandBottom,
     );
     if (!blocked) {
@@ -461,7 +497,7 @@ export function computeBoardEdgeRoute(
       o =>
         o.x + o.width > toF.x + toF.width + 8 &&
         o.x < fromF.x - 8 &&
-        bottomPortY(o) > bandTop &&
+        viewportBottomY(o) > bandTop &&
         topPortY(o) < bandBottom,
     );
     if (!blocked) {
@@ -476,28 +512,30 @@ export function computeBoardEdgeRoute(
     }
   }
 
-  // 4. 同排跨列非相邻（中间有遮挡画框）：沿本排全部遮挡画框底缘下方柔和跨越
+  // 4. 同排跨列非相邻（中间有遮挡画框）：仅统计与当前排画框视口真实纵向重叠的本排画框底缘，避免误把下一排纳入
   const spanMinX = Math.min(fromCx, toCx) - 16;
   const spanMaxX = Math.max(fromCx, toCx) + 16;
-  const bandTop = Math.min(topPortY(fromF), topPortY(toF));
-  const bandBottom = Math.max(downY1, bottomPortY(toF));
+  const rowViewportTop = Math.min(topPortY(fromF), topPortY(toF));
+  const rowViewportBottom = Math.max(viewportBottomY(fromF), viewportBottomY(toF));
+  const sameRowBottomPort = bottomPortY(fromF);
+  const targetBottomPort = bottomPortY(toF);
   const rowBottom = Math.max(
-    downY1,
-    bottomPortY(toF),
+    sameRowBottomPort,
+    targetBottomPort,
     ...others
       .filter(
         o =>
           o.x + o.width > spanMinX &&
           o.x < spanMaxX &&
-          bottomPortY(o) > bandTop &&
-          topPortY(o) < bandBottom + 120,
+          viewportBottomY(o) > rowViewportTop &&
+          topPortY(o) < rowViewportBottom,
       )
       .map(o => bottomPortY(o)),
   );
   const x1 = Math.round(fromCx);
   const x2 = Math.round(toCx);
-  const y1 = downY1;
-  const y2 = bottomPortY(toF);
+  const y1 = sameRowBottomPort;
+  const y2 = targetBottomPort;
   const arcDrop = 60 + (edgeIdx % 3) * 28;
   const arcY = rowBottom + arcDrop;
   return {
