@@ -52,6 +52,7 @@ import {
   extractBoardFramePreviewMeta,
   formatBoardVisualTweakPatch,
   isBoardVisibleInActorList,
+  mergeParsedPortableBoards,
   parseBoardZipBytes,
   parsePortableDcHtml,
   renderBoardReviewDocumentHtml,
@@ -2444,6 +2445,37 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       { name: 'frames/01-demo.html', content: '<!doctype html><html><body>无需 design.json 即可预览</body></html>' },
     ]);
     expect(zipContainsDesignManifest(draftZipMentioningManifestInBody)).toBe(false);
+
+    // mergeParsedPortableBoards remaps colliding frame/note/edge IDs across multiple .dc.html or draft ZIP bundles so notes and edges stay bound to their own bundle's frames
+    const mergedPortable = mergeParsedPortableBoards([
+      {
+        title: '草稿甲',
+        isDcHtml: true,
+        winnerFrameId: 'frame-1-index',
+        frames: [
+          { id: 'frame-1-index', code: '1a', title: '甲首屏', file: 'index.html', x: 40, y: 260, width: 1280, height: 800, html: '<main>A1</main>' },
+          { id: 'frame-2-detail', code: '1b', title: '甲详情', file: 'detail.html', x: 1380, y: 260, width: 1280, height: 800, html: '<main>A2</main>' },
+        ],
+        notes: [{ id: 'note-1', title: '甲便签', linkedFrameId: 'frame-1-index', x: 40, y: 60, width: 1280, height: 150 }],
+        edges: [{ id: 'edge-1', fromNode: 'frame-1-index', toNode: 'frame-2-detail', label: '甲流转' }],
+      },
+      {
+        title: '草稿乙',
+        isDcHtml: true,
+        frames: [
+          { id: 'frame-1-index', code: '1a', title: '乙首屏', file: 'index.html', x: 40, y: 260, width: 1280, height: 800, html: '<main>B1</main>' },
+          { id: 'frame-2-detail', code: '1b', title: '乙详情', file: 'detail.html', x: 1380, y: 260, width: 1280, height: 800, html: '<main>B2</main>' },
+        ],
+        notes: [{ id: 'note-1', title: '乙便签', linkedFrameId: 'frame-1-index', x: 40, y: 60, width: 1280, height: 150 }],
+        edges: [{ id: 'edge-1', fromNode: 'frame-1-index', toNode: 'frame-2-detail', label: '乙流转' }],
+      },
+    ]);
+    expect(new Set(mergedPortable.frames.map(f => f.id)).size).toBe(4);
+    expect(new Set(mergedPortable.frames.map(f => f.code)).size).toBe(4);
+    expect(mergedPortable.notes[0]!.linkedFrameId).toBe(mergedPortable.frames[0]!.id);
+    expect(mergedPortable.notes[1]!.linkedFrameId).toBe(mergedPortable.frames[2]!.id);
+    expect(mergedPortable.edges[1]!.fromNode).toBe(mergedPortable.frames[2]!.id);
+    expect(mergedPortable.edges[1]!.toNode).toBe(mergedPortable.frames[3]!.id);
     for (const list of [arrangedFree14, arrangedGrid14]) {
       for (const zoom of [0.14, 0.25, 0.5, 1]) {
         const invZ = Math.abs(zoom - 1) > 0.01 ? 1 / Math.max(0.14, Math.min(2.2, zoom)) : 1;

@@ -38,18 +38,17 @@ import {
   canActorManageBoardOwnership,
   canActorMutateBoard,
   isFullBoardSnapshot,
+  mergeParsedPortableBoards,
   parseBoardZipBytes,
   parsePortableDcHtml,
   projectBoardSheetView,
   summarizeBoardDeviceHint,
   syncBoardSheetsFromActiveRoot,
   zipContainsDesignManifest,
-  type DesignBoardEdge,
   type DesignBoardEntry,
-  type DesignBoardFrame,
   type DesignBoardLayoutMode,
   type DesignBoardListResponse,
-  type DesignBoardNote,
+  type ParsedPortableBoard,
 } from '../../../src/shared/design-board';
 import { DesignShareDialog } from './design-workspace/DesignShareDialog';
 import { FrameworkBadge, frameworkTabs } from './design-workspace/DesignFrameworkCards';
@@ -2883,10 +2882,8 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
         }
         return 'grid';
       })();
-      const collected: DesignBoardFrame[] = [];
-      const collectedNotes: DesignBoardNote[] = [];
-      const collectedEdges: DesignBoardEdge[] = [];
-      let inferredTitle = '';
+      const parsedBundles: ParsedPortableBoard[] = [];
+      let totalFramesSoFar = 0;
       for (const item of files) {
         if (item.name.toLowerCase().endsWith('.zip')) {
           const zipBytes = new Uint8Array(await item.arrayBuffer());
@@ -2895,19 +2892,22 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
             setError('所选 ZIP 含有 design.json 正式稿件清单，请单独选择该 ZIP 并填写 40 位 Git 提交校验发布。');
             return;
           }
-          const parsedZip = await parseBoardZipBytes(zipBytes, item.name, collected.length);
-          if (!inferredTitle && parsedZip.title) inferredTitle = parsedZip.title;
-          collected.push(...parsedZip.frames);
-          if (parsedZip.notes?.length) collectedNotes.push(...parsedZip.notes);
-          if (parsedZip.edges?.length) collectedEdges.push(...parsedZip.edges);
+          const parsedZip = await parseBoardZipBytes(zipBytes, item.name, totalFramesSoFar);
+          parsedBundles.push(parsedZip);
+          totalFramesSoFar += parsedZip.frames.length;
         } else {
-          const parsedHtml = parsePortableDcHtml(await item.text(), item.name, collected.length);
-          if (!inferredTitle && parsedHtml.title) inferredTitle = parsedHtml.title;
-          collected.push(...parsedHtml.frames);
-          if (parsedHtml.notes?.length) collectedNotes.push(...parsedHtml.notes);
-          if (parsedHtml.edges?.length) collectedEdges.push(...parsedHtml.edges);
+          const parsedHtml = parsePortableDcHtml(await item.text(), item.name, totalFramesSoFar);
+          parsedBundles.push(parsedHtml);
+          totalFramesSoFar += parsedHtml.frames.length;
         }
       }
+      const {
+        title: inferredTitle,
+        frames: collected,
+        notes: collectedNotes,
+        edges: collectedEdges,
+        winnerFrameId,
+      } = mergeParsedPortableBoards(parsedBundles);
       if (!collected.length) {
         setError('未从所选文件中解析出有效 HTML 画面；若为含 design.json 的正式稿件 ZIP，请展开下方高级选项填写 Git 提交。');
         return;
@@ -2932,6 +2932,7 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
         ownerLabel: actorLabel,
         defaultLayout: preferredLayout,
         deviceHint: summarizeBoardDeviceHint(arranged),
+        ...(winnerFrameId ? { winnerFrameId } : {}),
         ...(collectedNotes.length ? { notes: alignNotesToFrames(arranged, collectedNotes) } : {}),
         ...(collectedEdges.length ? { edges: collectedEdges } : {}),
         frames: arranged,

@@ -4324,6 +4324,134 @@ async function inflateRawBytes(compressed: Uint8Array, maxOutputBytes = MAX_ZIP_
 }
 
 /**
+ * 合并多份 `.dc.html` / `.html` / 草稿 `.zip` 解析包：
+ * 按包建立局部节点 ID 与 code 唯一映射，并同步重映射每个包内部便签的 `linkedFrameId`、连线的 `fromNode/toNode` 与 `winnerFrameId`，
+ * 杜绝跨草稿相同画框 ID（如 `frame-1-index`）导致的便签错绑与连线串位。
+ */
+export function mergeParsedPortableBoards(
+  bundles: readonly ParsedPortableBoard[],
+): {
+  title: string;
+  frames: DesignBoardFrame[];
+  notes: DesignBoardNote[];
+  edges: DesignBoardEdge[];
+  winnerFrameId?: string;
+} {
+  const usedNodeIds = new Set<string>();
+  const usedEdgeIds = new Set<string>();
+  const usedCodes = new Set<string>();
+  const frames: DesignBoardFrame[] = [];
+  const notes: DesignBoardNote[] = [];
+  const edges: DesignBoardEdge[] = [];
+  let title = '';
+  let winnerFrameId: string | undefined;
+
+  const allocUniqueId = (preferred: string | undefined, prefix: string, bundleIdx: number): string => {
+    const base = (preferred ?? '').trim() || `${prefix}-${bundleIdx + 1}`;
+    if (!usedNodeIds.has(base)) {
+      usedNodeIds.add(base);
+      return base;
+    }
+    let candidate = `${base}-b${bundleIdx + 1}`;
+    let seq = 2;
+    while (usedNodeIds.has(candidate)) {
+      candidate = `${base}-b${bundleIdx + 1}-${seq}`;
+      seq += 1;
+    }
+    usedNodeIds.add(candidate);
+    return candidate;
+  };
+
+  const allocUniqueCode = (preferred: string | undefined, totalIndex: number): string => {
+    const base = (preferred ?? '').trim() || `1${String.fromCharCode(97 + (totalIndex % 26))}`;
+    if (!usedCodes.has(base.toLowerCase())) {
+      usedCodes.add(base.toLowerCase());
+      return base;
+    }
+    for (let i = 0; i < 260; i += 1) {
+      const group = Math.floor(i / 26) + 1;
+      const candidate = `${group}${String.fromCharCode(97 + (i % 26))}`;
+      if (!usedCodes.has(candidate.toLowerCase())) {
+        usedCodes.add(candidate.toLowerCase());
+        return candidate;
+      }
+    }
+    let seq = 2;
+    let fallback = `${base}-${seq}`;
+    while (usedCodes.has(fallback.toLowerCase())) {
+      seq += 1;
+      fallback = `${base}-${seq}`;
+    }
+    usedCodes.add(fallback.toLowerCase());
+    return fallback;
+  };
+
+  bundles.forEach((bundle, bundleIdx) => {
+    if (!title && bundle.title) title = bundle.title;
+    const localNodeMap = new Map<string, string>();
+    const localCodeMap = new Map<string, string>();
+
+    for (const frame of bundle.frames) {
+      const nextId = allocUniqueId(frame.id, 'frame', bundleIdx);
+      const nextCode = allocUniqueCode(frame.code, frames.length);
+      localNodeMap.set(frame.id, nextId);
+      if (frame.code) localCodeMap.set(frame.code.toLowerCase(), nextId);
+      frames.push({ ...frame, id: nextId, code: nextCode });
+    }
+
+    for (const note of bundle.notes ?? []) {
+      const nextId = allocUniqueId(note.id, 'note', bundleIdx);
+      localNodeMap.set(note.id, nextId);
+    }
+
+    for (const note of bundle.notes ?? []) {
+      const nextId = localNodeMap.get(note.id)!;
+      const rawTarget = note.linkedFrameId;
+      const mappedTarget = rawTarget
+        ? localNodeMap.get(rawTarget) ?? localCodeMap.get(rawTarget.toLowerCase()) ?? rawTarget
+        : undefined;
+      notes.push({
+        ...note,
+        id: nextId,
+        ...(mappedTarget ? { linkedFrameId: mappedTarget } : {}),
+      });
+    }
+
+    for (let eIdx = 0; eIdx < (bundle.edges ?? []).length; eIdx += 1) {
+      const edge = bundle.edges![eIdx]!;
+      const baseEdgeId = (edge.id ?? '').trim() || `edge-${bundleIdx + 1}-${eIdx + 1}`;
+      let nextEdgeId = baseEdgeId;
+      let seq = 2;
+      while (usedEdgeIds.has(nextEdgeId)) {
+        nextEdgeId = `${baseEdgeId}-b${bundleIdx + 1}-${seq}`;
+        seq += 1;
+      }
+      usedEdgeIds.add(nextEdgeId);
+      const fromNode =
+        localNodeMap.get(edge.fromNode) ?? localCodeMap.get(edge.fromNode.toLowerCase()) ?? edge.fromNode;
+      const toNode =
+        localNodeMap.get(edge.toNode) ?? localCodeMap.get(edge.toNode.toLowerCase()) ?? edge.toNode;
+      edges.push({ ...edge, id: nextEdgeId, fromNode, toNode });
+    }
+
+    if (!winnerFrameId && bundle.winnerFrameId) {
+      winnerFrameId =
+        localNodeMap.get(bundle.winnerFrameId) ??
+        localCodeMap.get(bundle.winnerFrameId.toLowerCase()) ??
+        bundle.winnerFrameId;
+    }
+  });
+
+  return {
+    title,
+    frames,
+    notes,
+    edges,
+    ...(winnerFrameId ? { winnerFrameId } : {}),
+  };
+}
+
+/**
  * 从 ZIP 中央目录精确检查归档是否包含根级或单层顶目录 `design.json` 正式稿件清单，
  * 不依赖条目写入先后顺序，也不会被较大 HTML 内容（> 64 KiB）或正文提及字样误判。
  */

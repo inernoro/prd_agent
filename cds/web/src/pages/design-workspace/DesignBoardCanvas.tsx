@@ -132,6 +132,7 @@ import {
   buildBoardZipBytes,
   buildW3cDesignTokensJson,
   formatBoardVisualTweakPatch,
+  mergeParsedPortableBoards,
   parseBoardZipBytes,
   parsePortableDcHtml,
   resolveBoardFrameSrcDoc,
@@ -152,6 +153,7 @@ import {
   type DesignBoardShareRecord,
   type DesignBoardSheet,
   type JsonCanvasDocument,
+  type ParsedPortableBoard,
 } from '../../../../src/shared/design-board';
 
 export type BoardPanelKind =
@@ -7322,30 +7324,30 @@ export function DesignBoardCreateDialog({
     if (!list.length) return;
     setCreateError('');
     setUploadedFileNames(list.map(f => f.name));
-    const collected: DesignBoardFrame[] = [];
-    const collectedNotes: DesignBoardNote[] = [];
-    const collectedEdges: DesignBoardEdge[] = [];
-    let autoTitle = '';
+    const parsedBundles: ParsedPortableBoard[] = [];
+    let totalFramesSoFar = 0;
     for (const file of list) {
       if (file.name.toLowerCase().endsWith('.zip')) {
         const parsedZip = await parseBoardZipBytes(
           new Uint8Array(await file.arrayBuffer()),
           file.name,
-          collected.length,
+          totalFramesSoFar,
         );
-        if (parsedZip.title && !autoTitle) autoTitle = parsedZip.title;
-        collected.push(...parsedZip.frames);
-        if (parsedZip.notes?.length) collectedNotes.push(...parsedZip.notes);
-        if (parsedZip.edges?.length) collectedEdges.push(...parsedZip.edges);
+        parsedBundles.push(parsedZip);
+        totalFramesSoFar += parsedZip.frames.length;
         continue;
       }
       const content = await file.text();
-      const parsed = parsePortableDcHtml(content, file.name, collected.length);
-      if (parsed.title && !autoTitle) autoTitle = parsed.title;
-      collected.push(...parsed.frames);
-      if (parsed.notes?.length) collectedNotes.push(...parsed.notes);
-      if (parsed.edges?.length) collectedEdges.push(...parsed.edges);
+      const parsed = parsePortableDcHtml(content, file.name, totalFramesSoFar);
+      parsedBundles.push(parsed);
+      totalFramesSoFar += parsed.frames.length;
     }
+    const {
+      title: autoTitle,
+      frames: collected,
+      notes: collectedNotes,
+      edges: collectedEdges,
+    } = mergeParsedPortableBoards(parsedBundles);
     if (!title.trim()) {
       const fallbackFileTitle = list[0]!.name.replace(/\.(?:dc\.html|html?|zip)$/i, '');
       setTitle(autoTitle || fallbackFileTitle);
@@ -7358,8 +7360,8 @@ export function DesignBoardCreateDialog({
         collectedNotes,
       );
       setUploadedFrames(arranged);
-      if (collectedNotes.length) setUploadedNotes(alignNotesToFrames(arranged, collectedNotes));
-      if (collectedEdges.length) setUploadedEdges(collectedEdges);
+      setUploadedNotes(collectedNotes.length ? alignNotesToFrames(arranged, collectedNotes) : []);
+      setUploadedEdges(collectedEdges);
     }
   };
 
