@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.DataProtection;
 using MongoDB.Driver;
 using PrdAgent.Core.Interfaces;
@@ -329,14 +330,24 @@ public sealed class SpeechGenerationService(
                 p.OfferingId = metadata.OfferingId;
             }
             var previous = settings.Profiles.FirstOrDefault(x => x.Id == p.Id);
-            p.Revision = previous?.Revision ?? 0;
-            // 调整每日额度不改变音色和模型的绑定，也不应让预设与排队任务失效。
-            var daily = p.DailyCharacterQuota;
-            p.DailyCharacterQuota = previous?.DailyCharacterQuota ?? daily;
-            if (previous == null || JsonSerializer.Serialize(previous) != JsonSerializer.Serialize(p)) p.Revision = settings.Revision + 1;
-            p.DailyCharacterQuota = daily;
+            p.Revision = NextProfileRevision(previous, p, settings.Revision + 1);
         }
         return await CommitSettingsAsync(settings, profiles, quotaRules, operatorId);
+    }
+
+    // 默认标记和每日额度仅影响后续选择与用量，不应让已有声音预设和排队任务失效。
+    internal static long NextProfileRevision(SpeechProfile? previous, SpeechProfile current, long nextRevision)
+    {
+        if (previous == null) return nextRevision;
+        static JsonObject VoiceConfig(SpeechProfile profile)
+        {
+            var config = JsonSerializer.SerializeToNode(profile)!.AsObject();
+            config.Remove(nameof(SpeechProfile.Revision));
+            config.Remove(nameof(SpeechProfile.DailyCharacterQuota));
+            config.Remove(nameof(SpeechProfile.IsDefault));
+            return config;
+        }
+        return JsonNode.DeepEquals(VoiceConfig(previous), VoiceConfig(current)) ? previous.Revision : nextRevision;
     }
 
     // 快捷操作只改指定能力的当日规则，不重新解析或切换已绑定的上游。

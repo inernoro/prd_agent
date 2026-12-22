@@ -61,6 +61,7 @@ public sealed class SpeechCapabilityPolicyTests
         var pcm = Profile("doubao-tts");
         pcm.Formats = ["pcm"];
         pcm.DefaultFormat = "pcm";
+        pcm.IsDefault = false; // 无可用于配音的默认项时，保留旧目录推荐。
         var mp3 = Profile("doubao-tts");
         mp3.Id = "mp3";
         mp3.IsDefault = false;
@@ -69,10 +70,12 @@ public sealed class SpeechCapabilityPolicyTests
         disabled.Id = "disabled";
         disabled.Enabled = false;
         var other = Profile("doubao-tts");
+        other.IsDefault = false;
         other.Id = "opus";
         other.Formats = ["ogg_opus"];
         other.DefaultFormat = "ogg_opus";
         var openAi = Profile();
+        openAi.IsDefault = false;
         openAi.Id = "openai";
         var profiles = new[] { pcm, disabled, other, openAi, mp3 };
 
@@ -96,6 +99,58 @@ public sealed class SpeechCapabilityPolicyTests
             Assert.Equal("zh", Assert.Single(voice.Languages));
             Assert.Equal(mp3.Voices.Last().PreviewUrl, voice.PreviewUrl);
         }
+    }
+
+    [Fact]
+    public void QuickCreationAndMcpRecommendOnlyTheConfiguredDefaultBeforeFiltering()
+    {
+        var old = SpeechVoiceCatalog.DoubaoStarter("legacy");
+        var second = SpeechVoiceCatalog.StarterForResource("second", DoubaoSpeech.Resource2);
+        var third = SpeechVoiceCatalog.StarterForResource("third", DoubaoSpeech.Resource3);
+        old.IsDefault = second.IsDefault = false;
+        SpeechProfile[] profiles = [old, second, third];
+        foreach (var quickOnly in new[] { false, true })
+        {
+            var entries = SpeechVoiceCatalog.Read(profiles, quickOnly).ToArray();
+            Assert.Same(third, entries[0].Profile);
+            Assert.Equal(DoubaoSpeech.Xiaohe3, entries[0].PreferredVoiceId);
+            Assert.Equal(DoubaoSpeech.Xiaohe3, Assert.Single(entries.SelectMany(e => e.Voices), v => v.Recommended).Id);
+            var explicitOld = Assert.Single(SpeechVoiceCatalog.Read(profiles, quickOnly, "湾湾小何"));
+            Assert.Same(old, explicitOld.Profile);
+            Assert.False(Assert.Single(explicitOld.Voices).Recommended);
+        }
+
+        // 选择同一模型的另一个默认音色，同样不能被写死的旧推荐覆盖。
+        third.IsDefault = false;
+        old.IsDefault = true;
+        old.DefaultVoiceId = old.Voices[1].Id;
+        var selected = SpeechVoiceCatalog.Read(profiles, true).First();
+        Assert.Equal(old.DefaultVoiceId, selected.PreferredVoiceId);
+        Assert.True(selected.Voices[0].Recommended);
+        Assert.Equal(old.DefaultVoiceId, selected.Voices[0].Id);
+
+        old.IsDefault = false;
+        var nonNarration = Profile();
+        var fallback = SpeechVoiceCatalog.Read([nonNarration, third, old], true).First();
+        Assert.Same(old, fallback.Profile);
+        Assert.Equal("zh_female_wanwanxiaohe_moon_bigtts", fallback.PreferredVoiceId);
+    }
+
+    [Fact]
+    public void SwitchingDefaultPreservesPinnedRevisionsButRebindingStillInvalidatesThem()
+    {
+        var previous = Profile("doubao-tts");
+        previous.Revision = 7;
+        var current = Profile("doubao-tts");
+        current.IsDefault = false;
+        current.DailyCharacterQuota += 100;
+        Assert.Equal(7, SpeechGenerationService.NextProfileRevision(previous, current, 9));
+        Assert.Equal(9, SpeechGenerationService.NextProfileRevision(null, current, 9));
+        current.OfferingId = "new-offering";
+        Assert.Equal(9, SpeechGenerationService.NextProfileRevision(previous, current, 9));
+        current.OfferingId = previous.OfferingId;
+        current.Voices.Add(new() { Id = "another", Name = "另一个声音" });
+        Assert.Equal(9, SpeechGenerationService.NextProfileRevision(previous, current, 9));
     }
 
     [Fact]
