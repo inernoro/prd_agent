@@ -16,6 +16,7 @@ using Microsoft.IdentityModel.Tokens;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using Moq;
+using PrdAgent.Api.Services.Speech;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Services;
@@ -68,6 +69,17 @@ public sealed class GatewayMinimumProtectionIntegrationTests
         (await Send("a")).Rejected.ShouldBeFalse();
         (await Send("a")).Scope.ShouldBe("speech-user");
         (await Send("b")).Rejected.ShouldBeFalse();
+        var queue = new SpeechQueue(database.Data.Database, Tenant, SpeechRequestRate.UserKey(Tenant, "a"),
+            "automatic", "map", DateTime.UtcNow.AddHours(1));
+        (await queue.NextAsync(default)).ShouldNotBeNull();
+        var reliefs = database.Data.Database.GetCollection<BsonDocument>(SpeechRequestRate.Reliefs);
+        var slot = new BsonDocument { ["TenantId"] = Tenant, ["Caller"] = "" };
+        await reliefs.InsertOneAsync(new BsonDocument
+            { ["_id"] = slot, ["TenantId"] = Tenant, ["ExpiresAt"] = DateTime.UtcNow.AddMinutes(15) });
+        (await queue.NextAsync(default)).ShouldBeNull();
+        await reliefs.UpdateOneAsync(Builders<BsonDocument>.Filter.Eq("_id", slot),
+            Builders<BsonDocument>.Update.Set("RestoredAt", DateTime.UtcNow));
+        (await queue.NextAsync(default)).ShouldNotBeNull();
         await database.Data.Database.GetCollection<BsonDocument>("users").InsertOneAsync(
             new BsonDocument { ["_id"] = "a", ["Username"] = "alice", ["DisplayName"] = "甲", ["Status"] = 0 });
         await using var console = await Console(database);
@@ -84,6 +96,7 @@ public sealed class GatewayMinimumProtectionIntegrationTests
         var grant = new { username = "alice", key, multiplier = 5, minutes = 60, reason = "制作教程" };
         (await client.PostAsJsonAsync(path, grant)).StatusCode.ShouldBe(HttpStatusCode.OK);
         (await client.PostAsJsonAsync(path, grant)).StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await queue.NextAsync(default)).ShouldBeNull();
         (await Send("a")).Rejected.ShouldBeFalse();
         (await Send("c")).Scope.ShouldBe("tenant");
         using var list = JsonDocument.Parse(await client.GetStringAsync(path));

@@ -344,8 +344,9 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
             settings = await service.SaveSettingsAsync(settings.Revision, [profile],
                 [new() { ProfileId = profile.Id, IncludeQuickCreation = true }], "admin");
         var choice = new QuickCreationNarrationChoice(profile.Id, profile.Revision, "voice-a", "测试音色", 1);
+        var rejected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         gateway.Setup(x => x.SendRawWithResolutionAsync(It.IsAny<GatewayRawRequest>(), It.IsAny<GatewayModelResolution>(), It.IsAny<CancellationToken>()))
-            .Callback<GatewayRawRequest, GatewayModelResolution, CancellationToken>((request, _, _) => sent.Add(request))
+            .Callback<GatewayRawRequest, GatewayModelResolution, CancellationToken>((request, _, _) => { sent.Add(request); rejected.TrySetResult(); })
             .ReturnsAsync(() => sent.Count == 1 ? new GatewayRawResponse { StatusCode = 429, ErrorCode = "PROVIDER_CONCURRENCY_EXHAUSTED" } : upstream);
         if (preview)
         {
@@ -356,7 +357,13 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
         }
         else
         {
-            var result = await service.SynthesizeNarrationAsync("owner", "busy", choice, ["未发送"], CancellationToken.None);
+            var pending = service.SynthesizeNarrationAsync("owner", "busy", choice, ["未发送"], CancellationToken.None);
+            await rejected.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            while (!await db.SpeechQuotaLedgers.Find(x => x.OwnerUserId == "owner" && x.ActiveRuns == 0 &&
+                x.Characters == 0 && x.QuickCreationCharacters == 0).AnyAsync(timeout.Token))
+                await Task.Delay(25, timeout.Token);
+            var result = await pending;
             Assert.Single(result.Clips);
             Assert.Equal(2, sent.Count);
         }

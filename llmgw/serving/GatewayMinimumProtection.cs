@@ -307,14 +307,8 @@ public sealed class GatewayMinimumProtectionCoordinator
     // a restore on one console replica must affect the next request on all hosts.
     internal async Task<bool> HasRateReliefAsync(string tenantId, string scope, string caller, CancellationToken ct)
     {
-        BsonDocument Slot(string code) => new() { { "TenantId", tenantId }, { "Caller", code } };
-        var keys = new List<BsonDocument> { Slot("") };
-        if (scope == "app-caller" && !string.IsNullOrWhiteSpace(caller))
-            keys.Add(Slot(caller.Trim().ToUpperInvariant()));
-        var where = Builders<BsonDocument>.Filter;
-        var active = where.In("_id", keys) & where.Eq("TenantId", tenantId)
-            & where.Eq("RestoredAt", BsonNull.Value) & where.Gt("ExpiresAt", DateTime.UtcNow);
-        return await _data.Database.GetCollection<BsonDocument>("llmgw_rate_reliefs")
+        var active = SpeechRequestRate.ActiveRelief(tenantId, scope == "app-caller" ? caller : null, DateTime.UtcNow);
+        return await _data.Database.GetCollection<BsonDocument>(SpeechRequestRate.Reliefs)
             .Find(active).AnyAsync(ct);
     }
 

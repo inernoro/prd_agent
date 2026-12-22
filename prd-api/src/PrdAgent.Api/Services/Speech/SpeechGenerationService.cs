@@ -178,26 +178,53 @@ public sealed class SpeechGenerationService(
         var maxMinutes = previewOnly ? 20 : 85;
         deadline.CancelAfter(TimeSpan.FromMinutes(maxMinutes));
         ct = deadline.Token;
-        var rule = settings.QuotaRules.FirstOrDefault(r => r.ProfileId == profile.Id);
         var queue = previewOnly ? null : await SpeechQueue.ForAsync(gatewayData, configuration,
             TaskExecutionContext.Current?.PermitId, owner, ct);
         var reserved = false;
+
+        async Task<GatewayRawResponse> SendPartAsync(bool continuation)
+        {
+            var attempt = 0;
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                while (queue != null && await queue.NextAsync(ct) is { } pending)
+                    await Task.Delay(SpeechQueue.Pause(pending), ct);
+
+                // 第一段有机会发送才占并发和字数。等待期间额度和音色可能发生变化。
+                if (!reserved)
+                {
+                    if (!previewOnly) settings = await GetSettingsAsync();
+                    var current = settings.Profiles.FirstOrDefault(p => p.Id == profile.Id && p.Enabled);
+                    if (current?.Revision != profile.Revision)
+                        throw new SpeechException("PROFILE_CHANGED", "排队期间声音配置已更改，请重新选择音色。", 409);
+                    quotaRun.ProfileSnapshot.DailyCharacterQuota = current.DailyCharacterQuota;
+                    var rule = settings.QuotaRules.FirstOrDefault(r => r.ProfileId == profile.Id);
+                    reserved = await quota.ReserveAsync(quotaRun, DateTime.UtcNow.AddMinutes(maxMinutes + 1), rule);
+                    if (!reserved)
+                    {
+                        if (rule?.IncludeQuickCreation == true)
+                            await CheckRemainingAsync(settings, owner, profile.Id, quotaRun.CharacterCount);
+                        if (previewOnly)
+                            throw new SpeechException("NARRATION_CONCURRENCY_LIMIT", "正在处理的语音任务已达到并发上限，请等当前语音任务结束后再试。", 429);
+                        await Task.Delay(TimeSpan.FromSeconds(2), ct);
+                        continue;
+                    }
+                }
+                var result = await SendNarrationLineAsync(quotaRun, businessId, resolution, continuation, ct);
+                if (previewOnly || SpeechQueue.RetryAt(result, DateTime.UtcNow, attempt++) is not { } reset)
+                    return result;
+                if (!continuation && quotaRun.SubmittedCharacters == 0)
+                {
+                    await quota.ReleaseAsync(quotaRun, refund: true);
+                    reserved = false;
+                }
+                await WaitForWindowAsync(reset, result.PersonalRateWindow ? queue : null, ct);
+            }
+        }
+
         try
         {
-            while (!(reserved = await quota.ReserveAsync(quotaRun, DateTime.UtcNow.AddMinutes(maxMinutes + 1), rule)))
-            {
-                if (rule?.IncludeQuickCreation == true)
-                    await CheckRemainingAsync(settings, owner, profile.Id, quotaRun.CharacterCount);
-                if (previewOnly)
-                    throw new SpeechException("NARRATION_CONCURRENCY_LIMIT", "正在处理的语音任务已达到并发上限，请等当前语音任务结束后再试。", 429);
-                await Task.Delay(TimeSpan.FromSeconds(2), ct);
-                settings = await GetSettingsAsync();
-                var current = settings.Profiles.FirstOrDefault(p => p.Id == profile.Id && p.Enabled);
-                if (current?.Revision != profile.Revision)
-                    throw new SpeechException("PROFILE_CHANGED", "排队期间声音配置已更改，请重新选择音色。", 409);
-                quotaRun.ProfileSnapshot.DailyCharacterQuota = current.DailyCharacterQuota;
-                rule = settings.QuotaRules.FirstOrDefault(r => r.ProfileId == profile.Id);
-            }
             var clips = new List<List<byte[]>>(prepared.Length);
             var logIds = new List<string>();
             foreach (var line in prepared)
@@ -207,8 +234,7 @@ public sealed class SpeechGenerationService(
                 {
                     quotaRun.Text = part;
                     // 网关分钟限流发生在发送前，成片只等待被拒的这一段。
-                    var result = await SendNarrationLineAsync(quotaRun, businessId, resolution, !previewOnly,
-                        clips.Count > 0 || lineClips.Count > 0, queue, ct);
+                    var result = await SendPartAsync(clips.Count > 0 || lineClips.Count > 0);
                     if (!result.Success || result.BinaryContent is not { Length: > 0 and <= SpeechCapabilityPolicy.MaxAudioBytes } audio)
                     {
                         var failure = NarrationFailure(result);
@@ -277,35 +303,27 @@ public sealed class SpeechGenerationService(
     }
 
     private async Task<GatewayRawResponse> SendNarrationLineAsync(SpeechRun run, string businessId,
-        GatewayModelResolution resolution, bool waitForProviderWindow, bool continuation, SpeechQueue? queue, CancellationToken ct)
+        GatewayModelResolution resolution, bool continuation, CancellationToken ct)
     {
         var chars = SpeechCapabilityPolicy.CountCharacters(run.Text);
         var hash = SpeechCapabilityPolicy.Hash(run.Text);
         var body = SpeechCapabilityPolicy.BuildRequestBody(run, continuation: continuation);
-        for (var attempt = 0; ; attempt++)
+        var requestId = Guid.NewGuid().ToString("N");
+        GatewayRawResponse result;
+        await quota.AdjustQuickSubmissionAsync(run, chars);
+        using (contextAccessor.BeginScope(new LlmRequestContext(requestId, null, null, run.OwnerUserId, null,
+            chars, hash, null, RequestType: ModelTypes.Tts, AppCallerCode: AppCallerRegistry.McpSpeech.Synthesize, RunId: businessId)))
         {
-            ct.ThrowIfCancellationRequested();
-            while (queue != null && await queue.NextAsync(ct) is { } pending)
-                await Task.Delay(SpeechQueue.Pause(pending), ct);
-            var requestId = Guid.NewGuid().ToString("N");
-            GatewayRawResponse result;
-            await quota.AdjustQuickSubmissionAsync(run, chars);
-            using (contextAccessor.BeginScope(new LlmRequestContext(requestId, null, null, run.OwnerUserId, null,
-                chars, hash, null, RequestType: ModelTypes.Tts, AppCallerCode: AppCallerRegistry.McpSpeech.Synthesize, RunId: businessId)))
+            result = await gateway.SendRawWithResolutionAsync(new GatewayRawRequest
             {
-                result = await gateway.SendRawWithResolutionAsync(new GatewayRawRequest
-                {
-                    AppCallerCode = AppCallerRegistry.McpSpeech.Synthesize, ModelType = ModelTypes.Tts,
-                    ExpectedModel = run.ProfileSnapshot.ModelPoolId, RequiredLogicalModelPublicId = run.ProfileSnapshot.ModelPoolId,
-                    RequiredOfferingId = resolution.OfferingId, RequestBody = body, TimeoutSeconds = 60,
-                    Context = SpeechContext(run, requestId, businessId, chars, hash),
-                }, resolution, ct);
-            }
-            if (WasNotSent(result)) await quota.AdjustQuickSubmissionAsync(run, -chars);
-            if (!waitForProviderWindow || SpeechQueue.RetryAt(result, DateTime.UtcNow, attempt) is not { } reset)
-                return result;
-            await WaitForWindowAsync(reset, result.PersonalRateWindow ? queue : null, ct);
+                AppCallerCode = AppCallerRegistry.McpSpeech.Synthesize, ModelType = ModelTypes.Tts,
+                ExpectedModel = run.ProfileSnapshot.ModelPoolId, RequiredLogicalModelPublicId = run.ProfileSnapshot.ModelPoolId,
+                RequiredOfferingId = resolution.OfferingId, RequestBody = body, TimeoutSeconds = 60,
+                Context = SpeechContext(run, requestId, businessId, chars, hash),
+            }, resolution, ct);
         }
+        if (WasNotSent(result)) await quota.AdjustQuickSubmissionAsync(run, -chars);
+        return result;
     }
 
     private static async Task WaitForWindowAsync(DateTime until, SpeechQueue? queue, CancellationToken ct,
@@ -668,7 +686,7 @@ public sealed class SpeechGenerationService(
         if (parked.ModifiedCount != 1 || lease == null) return;
         try
         {
-            if (await lease.TryReleaseForRetryAsync()) return;
+            if (await lease.TryReleaseParkedAsync()) return;
             // 租约拒绝归还时，只能终止这一轮排队。切勿覆盖后继执行者。
             await runs.UpdateOneAsync(x => x.Id == run.Id && x.TaskPermitId == run.TaskPermitId &&
                 x.Status == SpeechRunStatus.Queued && x.WorkerId == null && x.ResumeAfter == resume,

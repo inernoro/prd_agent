@@ -53,6 +53,8 @@ internal sealed record SpeechQueue(IMongoDatabase Database, string Tenant, strin
         }
         if (until.HasValue && now >= PermitEnd)
             throw new SpeechException("TASK_EXECUTION_NOT_ADMITTED", "任务许可已到期，请确认剩余内容后重新提交。", 409);
+        if (until.HasValue && await Database.GetCollection<BsonDocument>(SpeechRequestRate.Reliefs)
+            .Find(SpeechRequestRate.ActiveRelief(Tenant, null, now)).AnyAsync(ct)) return null;
         return until;
     }
 

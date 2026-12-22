@@ -9,6 +9,7 @@ using Moq;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Security;
 using PrdAgent.Infrastructure.Database;
+using PrdAgent.Api.Controllers.Api;
 using PrdAgent.Api.Services.Speech;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
@@ -25,10 +26,11 @@ public sealed class SpeechQueueTests
     private const string Caller = AppCallerRegistry.McpSpeech.Synthesize;
 
     [Theory]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    public async Task ParkWritesInsideTheLifecycleGuardBeforeReturningUnsentLease(bool retry, bool canRelease)
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    public async Task ParkWritesInsideTheLifecycleGuardBeforeReturningUnsentLease(bool retry, bool canRelease, bool timeout)
     {
         var run = new SpeechRun { TaskPermitId = "test-permit" };
         var proof = new TaskExecutionLeaseProof(run.TaskPermitId, run.Id, "test-worker", 1);
@@ -51,6 +53,7 @@ public sealed class SpeechQueueTests
         coordinator.Setup(c => c.TryReleaseForRetryAsync(proof, It.IsAny<CancellationToken>())).ReturnsAsync(() =>
         {
             states.Add("release");
+            if (timeout) throw new TimeoutException();
             live = !canRelease;
             return canRelease;
         });
@@ -59,8 +62,41 @@ public sealed class SpeechQueueTests
         await using var lease = new TaskExecutionLease(coordinator.Object, proof);
         using var execution = TaskExecutionContext.Enter(lease.Identity);
         await SpeechGenerationService.ParkAsync(guarded, run, "worker", "排队", Now, lease, retry, NullLogger.Instance);
-        Assert.Equal(canRelease ? new[] { SpeechRunStatus.Queued, "release" }
+        await lease.DisposeAsync();
+        if (timeout) coordinator.Verify(c => c.CompleteAsync(proof, It.IsAny<CancellationToken>()), Times.Never);
+        Assert.Equal(canRelease || timeout ? new[] { SpeechRunStatus.Queued, "release" }
             : new[] { SpeechRunStatus.Queued, "release", SpeechRunStatus.Unknown }, states);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("previous", true)]
+    public void DelayedVoiceSwapMustStillMatchCurrentVoiceAndIdleFilm(string? revision, bool trial)
+    {
+        var run = new DesignArtifactRun
+        {
+            QuickCreation = new() { BrowserFilm = true, Trial = trial },
+            QuickCreationNarrationMix = revision == null ? null : new() { Revision = revision }
+        };
+        var filter = DesignArtifactsController.NarrationSaveFilter(run).Render(
+            new RenderArgs<DesignArtifactRun>(BsonSerializer.LookupSerializer<DesignArtifactRun>(), BsonSerializer.SerializerRegistry));
+        Assert.Equal(BsonValue.Create(revision) ?? BsonNull.Value, filter["QuickCreationNarrationMix.Revision"]);
+        Assert.Equal(new BsonArray { "queued", "running" }, filter["BrowserFilmExport.Status"]["$nin"].AsBsonArray);
+        Assert.Equal(RunStatuses.Done, filter["Status"].AsString);
+        Assert.True(filter.Contains("QuickCreation.Trial"));
+    }
+
+    [Fact]
+    public void SpeechWaitHonorsActiveTenantReliefOnly()
+    {
+        var filter = SpeechRequestRate.ActiveRelief("tenant", null, Now);
+        Assert.Equal("tenant", filter["TenantId"].AsString);
+        var slot = Assert.Single(filter["_id"]["$in"].AsBsonArray);
+        Assert.Equal("", slot["Caller"].AsString);
+        Assert.True(filter["RestoredAt"].IsBsonNull);
+        Assert.Equal(Now, filter["ExpiresAt"]["$gt"].ToUniversalTime());
+        var caller = SpeechRequestRate.ActiveRelief("tenant", Caller, Now);
+        Assert.Equal(Caller.ToUpperInvariant(), caller["_id"]["$in"][1]["Caller"].AsString);
     }
 
     [Fact]
