@@ -3,7 +3,9 @@
   font-size: var(--fs-secondary);
   color: var(--text-primary);
 }
-.lg-speech-rate[open] { flex: 1 0 100%; }
+/* 窄屏通用页头会切为纵向。展开时按行换行，让表单一直位于标题下方。 */
+.lg-logs-view .lg-logs-heading:has(> .lg-speech-rate[open]) { flex-flow: row wrap; }
+.lg-speech-rate[open] { flex: none; width: 100%; }
 .lg-speech-rate summary {
   display: inline-flex;
   align-items: center;
@@ -18,6 +20,7 @@
 .lg-speech-rate[open] summary svg:last-child { transform: rotate(180deg); }
 .lg-speech-rate-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 14px;
   border: 1px solid var(--border-subtle);
