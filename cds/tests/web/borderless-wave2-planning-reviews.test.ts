@@ -116,8 +116,7 @@ describe('CDS Wave 2 borderless surface & data parity guards (Engineering Planni
         },
         {
           id: 'DEBT-PAID-1',
-          title: '修复设计下拉框双箭头',
-          decisionId: 'ADR-001',
+          title: '修复设计下拉框双箭头（无关联但刚还清）',
           status: 'repaid',
           priority: 'mid',
           createdAt,
@@ -126,8 +125,18 @@ describe('CDS Wave 2 borderless surface & data parity guards (Engineering Planni
           closedAt: '2026-12-22',
         },
         {
+          id: 'DEBT-DEFER-1',
+          title: '已暂缓并约定回看日期的债务',
+          status: 'deferred',
+          priority: 'mid',
+          createdAt,
+          updatedAt: createdAt,
+          discoveredAt: '2026-12-17',
+          reviewAt: '2027-01-09',
+        },
+        {
           id: 'DEBT-BACKLOG-1',
-          title: '历史导入未排期积压项 A（含批量回看日但无排期）',
+          title: '历史导入未排期积压项 A（含批量回看日但状态仍为 open）',
           status: 'open',
           priority: 'low',
           createdAt,
@@ -161,9 +170,11 @@ describe('CDS Wave 2 borderless surface & data parity guards (Engineering Planni
     expect(html).toContain('1,555 未还');
     expect(html).toContain('已结 1');
 
-    // 3. Scheduled & closed debts render on .pt-track, while unscheduled open debts fold into compact .pt-backlog
+    // 3. Scheduled, explicitly deferred-with-review, & recent closed debts render on .pt-track,
+    //    while unscheduled open debts fold into compact .pt-backlog
     expect(html).toContain('data-key="debt:DEBT-SCHED-1"');
     expect(html).toContain('data-key="debt:DEBT-PAID-1"');
+    expect(html).toContain('data-key="debt:DEBT-DEFER-1"');
     expect(html).not.toContain('data-key="debt:DEBT-BACKLOG-1"');
     expect(html).not.toContain('data-key="debt:DEBT-BACKLOG-2"');
     expect(html).toContain('aria-label="未排期积压债务"');
