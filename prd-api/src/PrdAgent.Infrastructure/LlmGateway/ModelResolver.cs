@@ -1195,6 +1195,7 @@ public class ModelResolver : IModelResolver
                 Id = logical.Id,
                 Name = logical.Name,
                 Code = logical.PublicId,
+                IdentityKind = string.IsNullOrWhiteSpace(logical.IdentityKind) ? "fixed" : logical.IdentityKind,
                 Aliases = [.. logical.Aliases],
                 LegacyPoolIds = [.. logical.MigratedFromPoolIds],
                 Description = logical.Description,

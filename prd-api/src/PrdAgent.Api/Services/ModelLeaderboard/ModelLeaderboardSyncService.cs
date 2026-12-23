@@ -39,6 +39,29 @@ public class ModelLeaderboardSyncService
     private static readonly TimeSpan BoardInterval = TimeSpan.FromSeconds(1);
 
     /// <summary>
+    /// 独立正式部署在直连海外 Hugging Face / arena.ai 受阻时的内置公开快照镜像默认源。
+    /// CDS 预览/main 自身（带 CDS_PROJECT_ID）不使用该默认值，避免 main 自我循环镜像。
+    /// </summary>
+    public const string DefaultSnapshotMirrorBaseUrl =
+        "https://main-prd-agent.miduo.org/api/model-leaderboard/public-snapshot";
+
+    public static string? ResolveSnapshotMirrorBaseUrl(IConfiguration configuration)
+    {
+        var configured = configuration["ModelLeaderboard:SnapshotMirrorBaseUrl"]?.Trim();
+        if (!string.IsNullOrWhiteSpace(configured))
+        {
+            return string.Equals(configured, "none", StringComparison.OrdinalIgnoreCase)
+                   || string.Equals(configured, "disabled", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : configured;
+        }
+
+        return DeploymentAuthority.IsCdsBranchPreview(configuration)
+            ? null
+            : DefaultSnapshotMirrorBaseUrl;
+    }
+
+    /// <summary>
     /// 一个分榜的同步结果，给手动触发的调用方回显用。
     ///
     /// <paramref name="ErrorCode"/> 是稳定枚举，<paramref name="Error"/> 是给人看的一句话
@@ -122,7 +145,7 @@ public class ModelLeaderboardSyncService
             };
             await _db.ApiRequestLogs.ReplaceOneAsync(x => x.Id == log.Id, log,
                 new ReplaceOptions { IsUpsert = true }, cancellationToken: deadline.Token);
-        }, new ArenaLeaderboardFetcher(http, _configuration["ModelLeaderboard:SnapshotMirrorBaseUrl"]));
+        }, new ArenaLeaderboardFetcher(http, ResolveSnapshotMirrorBaseUrl(_configuration)));
         var sourceLabel = DeploymentAuthority.DescribeSource(_configuration);
 
         var targets = string.IsNullOrWhiteSpace(onlyBoard)

@@ -130,6 +130,163 @@ public class ModelPoolQueryServiceTests
         Assert.Equal(recoveryAvailable, model.IsRecoveryProbeAvailable);
     }
 
+    [Fact]
+    public async Task GetModelPoolsAsync_CollapsesDuplicatePhysicalOfferingsAndPassesContractProbe()
+    {
+        var gateway = new StubGateway
+        {
+            Pools =
+            [
+                new AvailableModelPool
+                {
+                    Id = "logical-default-gen",
+                    Name = "图片生成默认池",
+                    Code = "default-generation",
+                    IdentityKind = "fixed",
+                    Priority = 10,
+                    ResolutionType = "LogicalModel",
+                    IsDefault = false,
+                    IsDefaultForType = false,
+                    Models =
+                    [
+                        new PoolModelInfo
+                        {
+                            ModelId = "default-generation",
+                            PlatformId = "logical-model",
+                            ActualPlatformId = "provider-openai",
+                            ActualModelId = "gpt-image-2.6-flare",
+                            HealthStatus = "Healthy",
+                        },
+                    ],
+                },
+                new AvailableModelPool
+                {
+                    Id = "logical-flare-fixed",
+                    Name = "gpt-image-2.6-flare",
+                    Code = "gpt-image-2.6-flare",
+                    IdentityKind = "fixed",
+                    Priority = 20,
+                    ResolutionType = "LogicalModel",
+                    IsDefault = false,
+                    IsDefaultForType = false,
+                    Models =
+                    [
+                        new PoolModelInfo
+                        {
+                            ModelId = "gpt-image-2.6-flare",
+                            PlatformId = "logical-model",
+                            ActualPlatformId = "provider-openai",
+                            ActualModelId = "gpt-image-2.6-flare",
+                            HealthStatus = "Healthy",
+                        },
+                    ],
+                },
+                new AvailableModelPool
+                {
+                    Id = "logical-image-quality",
+                    Name = "GPT 画师",
+                    Code = "image-quality",
+                    IdentityKind = "stable",
+                    Priority = 100,
+                    ResolutionType = "LogicalModel",
+                    IsDefault = true,
+                    IsDefaultForType = true,
+                    Models =
+                    [
+                        new PoolModelInfo
+                        {
+                            ModelId = "image-quality",
+                            PlatformId = "logical-model",
+                            ActualPlatformId = "provider-openai",
+                            ActualModelId = "gpt-image-2.6-flare",
+                            HealthStatus = "Healthy",
+                        },
+                    ],
+                },
+                new AvailableModelPool
+                {
+                    Id = "logical-sunburst-fixed",
+                    Name = "gpt-image-2.6-sunburst",
+                    Code = "gpt-image-2.6-sunburst",
+                    IdentityKind = "fixed",
+                    Priority = 20,
+                    ResolutionType = "LogicalModel",
+                    IsDefault = false,
+                    IsDefaultForType = false,
+                    Models =
+                    [
+                        new PoolModelInfo
+                        {
+                            ModelId = "gpt-image-2.6-sunburst",
+                            PlatformId = "logical-model",
+                            ActualPlatformId = "provider-openai",
+                            ActualModelId = "gpt-image-2.6-sunburst",
+                            HealthStatus = "Healthy",
+                        },
+                    ],
+                },
+                new AvailableModelPool
+                {
+                    Id = "logical-image-sunlight",
+                    Name = "GPT 日光",
+                    Code = "image-sunlight",
+                    IdentityKind = "stable",
+                    Priority = 100,
+                    ResolutionType = "LogicalModel",
+                    IsDefault = false,
+                    IsDefaultForType = false,
+                    Models =
+                    [
+                        new PoolModelInfo
+                        {
+                            ModelId = "image-sunlight",
+                            PlatformId = "logical-model",
+                            ActualPlatformId = "provider-openai",
+                            ActualModelId = "gpt-image-2.6-sunburst",
+                            HealthStatus = "Healthy",
+                        },
+                    ],
+                },
+                new AvailableModelPool
+                {
+                    Id = "logical-sunburst-25",
+                    Name = "gpt-image-2.5-sunburst",
+                    Code = "gpt-image-2.5-sunburst",
+                    IdentityKind = "fixed",
+                    Priority = 50,
+                    ResolutionType = "LogicalModel",
+                    IsDefault = false,
+                    IsDefaultForType = false,
+                    Models =
+                    [
+                        new PoolModelInfo
+                        {
+                            ModelId = "gpt-image-2.5-sunburst",
+                            PlatformId = "logical-model",
+                            ActualPlatformId = "provider-openai",
+                            ActualModelId = "gpt-image-2.5-sunburst",
+                            HealthStatus = "Healthy",
+                        },
+                    ],
+                },
+            ],
+        };
+        var service = new ModelPoolQueryService(gateway);
+
+        var result = await service.GetModelPoolsAsync(
+            AppCallerRegistry.LiteraryAgent.Illustration.Text2Img,
+            ModelTypes.ImageGen);
+
+        Assert.Equal(
+            ["image-quality", "gpt-image-2.5-sunburst", "image-sunlight"],
+            result.Select(x => x.Code));
+
+        var probe = new ModelCatalogContractProbe(service, gateway);
+        var probeResult = await probe.CheckAsync();
+        Assert.Equal(0, probeResult.FailureCount);
+        Assert.Empty(probeResult.Failures);
+    }
+
     private static AvailableModelPool CreatePool(
         string publicId,
         int priority,

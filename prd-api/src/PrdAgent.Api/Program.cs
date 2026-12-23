@@ -269,6 +269,7 @@ builder.Services.AddHostedService<PrdAgent.Api.Services.PlatformKeyIntegrityWork
 // 模型调度执行器
 builder.Services.AddScoped<PrdAgent.Core.LlmGateway.IModelResolver, PrdAgent.Infrastructure.LlmGateway.ModelResolver>();
 builder.Services.AddScoped<PrdAgent.Infrastructure.Services.ModelCatalogContractProbe>();
+builder.Services.AddSingleton<PrdAgent.Infrastructure.Services.ActiveModelRouteHealthProbe>();
 
 // LLM Gateway 统一守门员（所有大模型调用必须通过此接口）。
 // MAP 只有一条模型调用路径：HttpLlmGatewayClient 跨进程调用独立部署的 serving（/gw/v1/*）。
@@ -1806,6 +1807,7 @@ static async Task<IResult> DeepHealth(
     PrdAgent.Infrastructure.Database.LlmGatewayDataContext gatewayDb,
     PrdAgent.Api.Services.IVisualModelPolicyService visualModels,
     PrdAgent.Infrastructure.Services.ModelCatalogContractProbe modelCatalogContract,
+    PrdAgent.Infrastructure.Services.ActiveModelRouteHealthProbe activeModelRoutes,
     PrdAgent.Infrastructure.Database.MongoIndexAdvisory indexAdvisory,
     ILoggerFactory loggerFactory,
     IHostEnvironment hostEnvironment,
@@ -1958,18 +1960,30 @@ static async Task<IResult> DeepHealth(
             // 挑「哪一份是这个榜当前生效的」用与三个读取点同一个函数，不再各写一遍排序。
             // 一条都挑不出来时 First() 会抛，被外层 catch 接住落到失败侧哨兵——
             // 这正是想要的：读不出「页面在显示哪一份」就不能判绿。
-            var oldest = snapshots
+            var visibleSnapshots = snapshots
                 .GroupBy(x => x.Board, StringComparer.OrdinalIgnoreCase)
                 .Select(g => PrdAgent.Api.Services.ModelLeaderboard.ModelLeaderboardScope.PickVisible(
                     g.ToList(), x => x.DeploymentSlug, x => x.FetchedAt))
                 .Where(x => x is not null)
-                .OrderBy(x => x!.PublishedAt ?? x.FetchedAt)
-                .First()!;
-            leaderboardStaleHours = Math.Round((now - (oldest.PublishedAt ?? oldest.FetchedAt)).TotalHours, 1);
+                .Select(x => x!)
+                .ToList();
+            var oldest = visibleSnapshots
+                .OrderBy(x => x.FetchedAt)
+                .First();
+            // 判据只衡量我方同步链路（或上游镜像源抓取时间 SourceFetchedAt）是否在 48 小时内成功运转；
+            // 官方源站自身几周发一次新榜不属于我方系统故障，仅作为辅助信息写进 output。
+            leaderboardStaleHours = Math.Round((now - oldest.FetchedAt).TotalHours, 1);
+            var oldestPublication = visibleSnapshots
+                .Where(x => x.PublishedAt.HasValue)
+                .OrderBy(x => x.PublishedAt!.Value)
+                .FirstOrDefault();
+            var publicationHint = oldestPublication?.PublishedAt is { } pubDate
+                ? $"；最早官方发榜日期 {oldestPublication.Board} {pubDate:yyyy-MM-dd}"
+                : string.Empty;
             leaderboardOutput = leaderboardStaleHours <= 48
-                ? $"{storedBoards.Count} 个榜都有快照，最旧的一份是 {leaderboardStaleHours} 小时前的（{oldest.Board}）"
-                : $"最旧榜单的数据日期距今已 {leaderboardStaleHours} 小时（{oldest.Board}）——"
-                  + "请核对官方发布日期和 ModelLeaderboardSync 同步日志";
+                ? $"{storedBoards.Count} 个榜都有快照，最旧同步距今 {leaderboardStaleHours} 小时（{oldest.Board}{publicationHint}）"
+                : $"最旧的榜单快照已经 {leaderboardStaleHours} 小时未同步更新（{oldest.Board}{publicationHint}）——"
+                  + "去看容器日志里 ModelLeaderboardSync 的告警";
         }
     }
     catch (Exception ex)
@@ -1988,6 +2002,7 @@ static async Task<IResult> DeepHealth(
     // 情况：页面展示旧模型池成员名，但运行时只接受 LLM Gateway PublicId。该探针对所有
     // 仍消费 IModelPoolQueryService 的核心入口执行同一份目录 -> 默认 -> 指定模型闭环。
     var modelCatalogResult = await modelCatalogContract.CheckAsync(cancellationToken);
+    var activeModelRouteResult = await activeModelRoutes.CheckAsync(cancellationToken: cancellationToken);
 
     bool? tapdAdvisoryHealthy = null;
     if (TapdModelAdvisoryWorker.IsEnabled(configuration))
@@ -2052,6 +2067,7 @@ static async Task<IResult> DeepHealth(
         ["status"] = faultCount == 0 && mongoMs >= 0 && deploymentIdentityFailures == 0
             && visualImageRouteFailures == 0
             && modelCatalogResult.FailureCount == 0
+            && activeModelRouteResult.FailureCount == 0
             && visualImageConsecutiveFailures == 0 ? "pass" : "fail",
         ["version"] = "1",
         ["serviceId"] = "prd-api",
@@ -2265,6 +2281,34 @@ static async Task<IResult> DeepHealth(
                         environment = "production",
                         publicVisible = true,
                         publicName = "MAP 业务模型目录",
+                    },
+                },
+            },
+            ["active-models:route-health"] = new object[]
+            {
+                new Dictionary<string, object?>
+                {
+                    ["componentId"] = "active-models.route-health",
+                    ["componentType"] = "service",
+                    ["observedValue"] = activeModelRouteResult.FailureCount,
+                    ["observedUnit"] = "count",
+                    ["activeModelCount"] = activeModelRouteResult.ActiveModelCount,
+                    ["modalityCount"] = activeModelRouteResult.ModalityCount,
+                    ["status"] = activeModelRouteResult.FailureCount == 0 ? "pass" : "fail",
+                    ["time"] = now.ToString("o"),
+                    ["output"] = activeModelRouteResult.Output,
+                    ["cds:monitor"] = new
+                    {
+                        name = "MAP 在用业务模型线路可用性",
+                        field = "observedValue",
+                        op = "eq",
+                        value = 0,
+                        intervalSeconds = 21600,
+                        failuresToAlarm = 1,
+                        severity = "P1",
+                        environment = "production",
+                        publicVisible = true,
+                        publicName = "MAP 在用模型",
                     },
                 },
             },
