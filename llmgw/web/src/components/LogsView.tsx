@@ -837,37 +837,52 @@ export function LogsView() {
         let nextTotal = res.data.total ?? 0;
         if (p === 1 && isRevalidate) {
           const prevLoadedPages = Math.max(1, loadedPage.current);
+          const coveredPages = Math.max(prevLoadedPages, Math.ceil(rowsRef.current.length / PAGE_SIZE));
           const merged = mergeTopLogRows(rowsRef.current, incoming, PAGE_SIZE, {
             from: baseParams.from,
             total: res.data.total,
             prevTotal: totalRef.current,
           });
-          if (merged.needsTailRevalidate && prevLoadedPages > 1) {
-            const MAX_TAIL_REVALIDATE_PAGES = 6;
-            const targetPages = Math.min(prevLoadedPages, MAX_TAIL_REVALIDATE_PAGES);
-            const tailResponses = await Promise.all(
-              Array.from({ length: targetPages - 1 }, (_, idx) =>
-                getLogs({ ...baseParams, groupTasks: grouping ? 'true' : undefined, page: idx + 2, pageSize: PAGE_SIZE }),
-              ),
-            );
-            if (seq !== listSeq.current) return;
-            if (tailResponses.every((tailRes) => tailRes.success && tailRes.data)) {
-              let rebuilt = incoming;
-              let actualPages = 1;
-              for (let i = 0; i < tailResponses.length; i++) {
-                const pageData = tailResponses[i]!.data!;
+          if (merged.needsTailRevalidate && coveredPages > 1) {
+            const TAIL_BATCH_CONCURRENCY = 4;
+            let rebuilt = incoming;
+            let actualPages = 1;
+            let failedAtPage: number | null = null;
+            for (let startPage = 2; startPage <= coveredPages && failedAtPage === null; startPage += TAIL_BATCH_CONCURRENCY) {
+              const endPage = Math.min(coveredPages, startPage + TAIL_BATCH_CONCURRENCY - 1);
+              const batchPages = Array.from({ length: endPage - startPage + 1 }, (_, idx) => startPage + idx);
+              const batchResponses = await Promise.all(
+                batchPages.map((pageNum) =>
+                  getLogs({ ...baseParams, groupTasks: grouping ? 'true' : undefined, page: pageNum, pageSize: PAGE_SIZE }),
+                ),
+              );
+              if (seq !== listSeq.current) return;
+              for (let i = 0; i < batchResponses.length; i++) {
+                const tailRes = batchResponses[i]!;
+                if (!tailRes.success || !tailRes.data) {
+                  failedAtPage = batchPages[i]!;
+                  break;
+                }
+                const pageData = tailRes.data;
                 nextTotal = pageData.total ?? nextTotal;
                 const pageItems = pageData.items ?? [];
-                if (pageItems.length === 0) break;
+                if (pageItems.length === 0) {
+                  startPage = coveredPages + 1;
+                  break;
+                }
                 rebuilt = appendUnique(rebuilt, pageItems, (item) => item.id);
-                actualPages = i + 2;
+                actualPages = batchPages[i]!;
               }
-              nextRows = rebuilt;
-              loadedPage.current = actualPages;
+            }
+            if (failedAtPage !== null) {
+              // 若某一页重拉瞬时失败：保留已成功刷新的前缀页，并用已合并的旧尾部补齐未重拉区段，不折叠或丢弃用户已滚动加载的记录
+              const unrefreshedOffset = Math.max(0, (failedAtPage - 1) * PAGE_SIZE);
+              const fallbackSuffix = merged.rows.slice(unrefreshedOffset);
+              nextRows = appendUnique(rebuilt, fallbackSuffix, (item) => item.id);
+              loadedPage.current = Math.max(actualPages, Math.floor(nextRows.length / PAGE_SIZE));
             } else {
-              // 尾部页核验失败时不保留可能失真的旧尾部行，回退至最新第 1 页并交由续取重拉
-              nextRows = incoming;
-              loadedPage.current = 1;
+              nextRows = rebuilt;
+              loadedPage.current = Math.max(1, Math.min(actualPages, Math.max(1, Math.floor(nextRows.length / PAGE_SIZE))));
             }
           } else {
             nextRows = merged.rows;

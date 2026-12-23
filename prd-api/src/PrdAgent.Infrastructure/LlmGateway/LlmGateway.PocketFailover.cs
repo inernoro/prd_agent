@@ -141,6 +141,14 @@ public partial class LlmGateway
         if (string.IsNullOrWhiteSpace(submittedTaskId))
             return;
 
+        string? keyIdentityHash = null;
+        if (!string.IsNullOrWhiteSpace(resolution.ApiKey))
+        {
+            var hashBytes = System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(resolution.ApiKey.Trim()));
+            keyIdentityHash = Convert.ToHexString(hashBytes).ToLowerInvariant();
+        }
+
         await _modelResolver.BindAsyncTaskPocketAsync(
             EffectiveTenantId(request.Context?.TenantId),
             submittedTaskId!.Trim(),
@@ -148,7 +156,8 @@ public partial class LlmGateway
             resolution.PocketGroupId!,
             resolution.PocketSlot.Value,
             resolution.PocketKeyFingerprint,
-            CancellationToken.None);
+            CancellationToken.None,
+            keyIdentityHash);
     }
 
     private void NotifyUpstreamFailoverViaBark(

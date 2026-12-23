@@ -1133,7 +1133,6 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
 
                 if (rawResponse!.IsSuccessStatusCode)
                 {
-                    await CommitPocketRefillTrialIfNeededAsync(resolution, request.Context?.TenantId, ct);
                     await _modelResolver.RecordOfferingLatencyAsync(resolution.OfferingId, attemptDurationMs, ct);
                     CompleteLastSendAttempt(providerAttempts, (int)rawResponse.StatusCode, attemptDurationMs, null);
                     break;
@@ -1524,7 +1523,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                     resolution?.ActualModel);
             }
 
-            // 7. 更新健康状态（成功）
+            // 7. 更新健康状态与到期口袋充值试探确认（仅在流式协议完整结束且无流内错误后提交恢复）
+            await CommitPocketRefillTrialIfNeededAsync(finalResolution, request.Context?.TenantId, ct);
             if (resolution is not null && HasTrackedHealthRoute(resolution))
             {
                 await _modelResolver.RecordSuccessAsync(finalResolution, ct);

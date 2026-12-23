@@ -2495,6 +2495,13 @@ public class ModelResolver : IModelResolver
 
     private const string AsyncTaskPocketBindingsCollection = "llmgw_async_task_pockets";
 
+    private static string ComputePocketKeyIdentityHash(string plainKey)
+    {
+        var bytes = System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(plainKey.Trim()));
+        return Convert.ToHexString(bytes).ToLowerInvariant();
+    }
+
     public async Task BindAsyncTaskPocketAsync(
         string tenantId,
         string providerTaskId,
@@ -2502,7 +2509,8 @@ public class ModelResolver : IModelResolver
         string pocketGroupId,
         int pocketSlot,
         string? pocketKeyFingerprint,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? pocketKeyIdentityHash = null)
     {
         if (_gatewayDb is null
             || string.IsNullOrWhiteSpace(providerTaskId)
@@ -2527,6 +2535,7 @@ public class ModelResolver : IModelResolver
                 { "PocketGroupId", pocketGroupId.Trim() },
                 { "PocketSlot", pocketSlot },
                 { "PocketKeyFingerprint", string.IsNullOrWhiteSpace(pocketKeyFingerprint) ? BsonNull.Value : pocketKeyFingerprint.Trim() },
+                { "PocketKeyIdentityHash", string.IsNullOrWhiteSpace(pocketKeyIdentityHash) ? BsonNull.Value : pocketKeyIdentityHash.Trim().ToLowerInvariant() },
                 { "CreatedAt", DateTime.UtcNow },
             };
             await coll.ReplaceOneAsync(
@@ -2572,6 +2581,7 @@ public class ModelResolver : IModelResolver
             var groupId = doc.TryGetValue("PocketGroupId", out var pgVal) && pgVal.IsString ? pgVal.AsString : null;
             var boundSlot = doc.TryGetValue("PocketSlot", out var slVal) && slVal.IsInt32 ? slVal.AsInt32 : 0;
             var boundFp = doc.TryGetValue("PocketKeyFingerprint", out var fpVal) && fpVal.IsString ? fpVal.AsString : null;
+            var boundKeyHash = doc.TryGetValue("PocketKeyIdentityHash", out var khVal) && khVal.IsString ? khVal.AsString : null;
             if (string.IsNullOrWhiteSpace(groupId) || boundSlot <= 0) return null;
 
             var group = await pocketGroups.Find(x => x.TenantId == CurrentTenantId && x.Id == groupId).FirstOrDefaultAsync(ct);
@@ -2582,23 +2592,53 @@ public class ModelResolver : IModelResolver
                 return null;
             }
 
-            var matchedSlot = (!string.IsNullOrWhiteSpace(boundFp)
-                    ? group.Pockets.FirstOrDefault(p => string.Equals(p.KeyFingerprint, boundFp, StringComparison.Ordinal))
-                    : null)
-                ?? group.Pockets.FirstOrDefault(p => p.Slot == boundSlot);
-            if (matchedSlot is null) return null;
+            var decryptedPockets = new List<(GatewayKeyPocketSlot Pocket, string Plain, string Hash)>();
+            foreach (var p in group.Pockets)
+            {
+                var plainCandidate = ApiKeyCryptoKeyRing.DecryptPlainOrNull(p.ApiKeyEncrypted, _config);
+                if (!string.IsNullOrWhiteSpace(plainCandidate))
+                {
+                    decryptedPockets.Add((p, plainCandidate, ComputePocketKeyIdentityHash(plainCandidate)));
+                }
+            }
 
-            var plain = ApiKeyCryptoKeyRing.DecryptPlainOrNull(matchedSlot.ApiKeyEncrypted, _config);
-            if (string.IsNullOrWhiteSpace(plain)) return null;
+            if (decryptedPockets.Count == 0) return null;
+
+            (GatewayKeyPocketSlot Pocket, string Plain, string Hash) matched;
+            if (!string.IsNullOrWhiteSpace(boundKeyHash))
+            {
+                var bySlotAndHash = decryptedPockets.FirstOrDefault(x =>
+                    x.Pocket.Slot == boundSlot && string.Equals(x.Hash, boundKeyHash, StringComparison.OrdinalIgnoreCase));
+                var byHashOnly = bySlotAndHash.Pocket is not null
+                    ? bySlotAndHash
+                    : decryptedPockets.FirstOrDefault(x =>
+                        string.Equals(x.Hash, boundKeyHash, StringComparison.OrdinalIgnoreCase));
+                if (byHashOnly.Pocket is null) return null;
+                matched = byHashOnly;
+            }
+            else
+            {
+                // 兼容未携带 PocketKeyIdentityHash 的旧记录：优先按槽位匹配，杜绝短密钥同掩码误命中其他槽位
+                var bySlot = decryptedPockets.FirstOrDefault(x =>
+                    x.Pocket.Slot == boundSlot
+                    && (string.IsNullOrWhiteSpace(boundFp) || string.Equals(x.Pocket.KeyFingerprint, boundFp, StringComparison.Ordinal)));
+                var fallbackByFp = bySlot.Pocket is not null
+                    ? bySlot
+                    : (!string.IsNullOrWhiteSpace(boundFp)
+                        ? decryptedPockets.FirstOrDefault(x => string.Equals(x.Pocket.KeyFingerprint, boundFp, StringComparison.Ordinal))
+                        : default);
+                if (fallbackByFp.Pocket is null) return null;
+                matched = fallbackByFp;
+            }
 
             return new ResolvedPocketSelection(
-                plain,
+                matched.Plain,
                 group.Id,
                 group.Name,
-                matchedSlot.Slot,
+                matched.Pocket.Slot,
                 IsRefillTrial: false,
                 BackupPockets: null,
-                PocketKeyFingerprint: matchedSlot.KeyFingerprint);
+                PocketKeyFingerprint: matched.Pocket.KeyFingerprint);
         }
         catch (Exception ex)
         {

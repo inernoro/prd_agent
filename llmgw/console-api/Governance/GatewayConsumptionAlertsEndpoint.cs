@@ -79,9 +79,10 @@ public static partial class GatewayConsumptionAlertsEndpoint
                 Quota = ReadQuota(doc, now),
             }).ToList();
             var active = await VisibleReliefsAsync(database, access.TenantId, canApprove, docs, now, http.RequestAborted);
+            var reliefHistory = await ReadRateReliefHistoryAsync(database, access.TenantId, canApprove, now, http.RequestAborted);
             return Results.Json(ApiEnvelope<object>.Ok(new
             {
-                Items = items, CanManageRateRelief = canApprove, RateReliefs = active,
+                Items = items, CanManageRateRelief = canApprove, RateReliefs = active, RateReliefHistory = reliefHistory,
                 CanManageSpeechRate = mapDatabase != null && settingsScope != null && CanManageSpeechRate(access, internalTenantId)
             }), jsonOptions);
         });

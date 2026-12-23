@@ -494,7 +494,7 @@ public sealed class GatewayPocketAndFlatPoolTests
         }
 
         public Task BindAsyncTaskPocketAsync(
-            string tenantId, string providerTaskId, string? offeringId, string pocketGroupId, int pocketSlot, string? pocketKeyFingerprint, CancellationToken ct = default)
+            string tenantId, string providerTaskId, string? offeringId, string pocketGroupId, int pocketSlot, string? pocketKeyFingerprint, CancellationToken ct = default, string? pocketKeyIdentityHash = null)
         {
             BoundAsyncTasks.Add((providerTaskId, offeringId, pocketGroupId, pocketSlot, pocketKeyFingerprint));
             return Task.CompletedTask;

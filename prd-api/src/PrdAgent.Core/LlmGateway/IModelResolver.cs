@@ -105,7 +105,8 @@ public interface IModelResolver
         string pocketGroupId,
         int pocketSlot,
         string? pocketKeyFingerprint,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? pocketKeyIdentityHash = null)
         => Task.CompletedTask;
 
     /// <summary>记录线路近期平均耗时（供最低延迟优先策略排序），默认空操作。</summary>

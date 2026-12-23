@@ -571,9 +571,9 @@ export function getConsumptionAlerts(alertId?: string): Promise<ApiResponse<Cons
   return apiRequest<ConsumptionAlertFeed>('/logs/consumption-alerts', { query: { limit: 10, alertId } });
 }
 
-export function grantRateRelief(alertId: string, scope: RateRelief['scope'], reason: string) {
+export function grantRateRelief(alertId: string, scope: RateRelief['scope'], reason: string, durationMinutes = 15) {
   return apiRequest<RateRelief>('/logs/consumption-alerts/rate-relief', {
-    method: 'POST', body: { alertId, scope, reason },
+    method: 'POST', body: { alertId, scope, reason, durationMinutes },
   });
 }
 

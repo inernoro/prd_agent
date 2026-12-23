@@ -1856,9 +1856,24 @@ export interface RateRelief {
   id?: string;
   scope: 'tenant' | 'app-caller';
   appCallerCode: string | null;
+  durationMinutes?: number | null;
+  actorUsername?: string | null;
   reason?: string;
   createdAt?: string;
   expiresAt: string;
+}
+
+export interface RateReliefHistoryItem {
+  id: string;
+  reliefId?: string;
+  action: 'rate_relief.start' | 'rate_relief.restore' | string;
+  scope: 'tenant' | 'app-caller' | string;
+  appCallerCode?: string | null;
+  durationMinutes?: number | null;
+  reason?: string;
+  actorUsername?: string | null;
+  createdAt?: string;
+  expiresAt?: string | null;
 }
 
 export interface ConsumptionAlertFeed {
@@ -1866,6 +1881,7 @@ export interface ConsumptionAlertFeed {
   canManageRateRelief?: boolean;
   canManageSpeechRate?: boolean;
   rateReliefs?: RateRelief[];
+  rateReliefHistory?: RateReliefHistoryItem[];
 }
 
 export interface ConsumptionAlert {
