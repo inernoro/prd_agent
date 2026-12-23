@@ -220,8 +220,83 @@
     </div>
   </header>
   <main class="matrix" id="contrast-matrix">
-    <!-- 按行填入成对的 Before / After iframe srcdoc 画面 -->
+    <!-- 按行填入成对的 Before / After iframe srcdoc 画面（左列加 data-side="before"，右列加 data-side="after"） -->
   </main>
+  <script>
+    (function () {
+      var btnMatrix = document.getElementById('btn-matrix');
+      var btnFlip = document.getElementById('btn-flip');
+      var btnTips = document.getElementById('btn-tips');
+      var btnTheme = document.getElementById('btn-theme');
+      var flipSide = 'after';
+      var tipsHidden = false;
+
+      function syncFlipVisibility() {
+        var isFlip = document.body.getAttribute('data-mode') === 'flip';
+        Array.prototype.forEach.call(document.querySelectorAll('.frame-wrap[data-side]'), function (el) {
+          el.style.display = !isFlip || el.getAttribute('data-side') === flipSide ? '' : 'none';
+        });
+        if (btnFlip) {
+          btnFlip.textContent = isFlip
+            ? (flipSide === 'before' ? '1:1 翻页中（当前：现状 Before）' : '1:1 翻页中（当前：改造后 After）')
+            : '1:1 原地翻页演示';
+        }
+      }
+
+      function setMode(mode) {
+        document.body.setAttribute('data-mode', mode);
+        if (btnMatrix) btnMatrix.setAttribute('aria-pressed', String(mode === 'matrix'));
+        if (btnFlip) btnFlip.setAttribute('aria-pressed', String(mode === 'flip'));
+        syncFlipVisibility();
+      }
+
+      function eachFrameDoc(fn) {
+        Array.prototype.forEach.call(document.querySelectorAll('iframe.frame-stage'), function (frame) {
+          try {
+            if (frame.contentDocument) fn(frame.contentDocument);
+          } catch (_err) {
+            /* ignore cross-origin frames if any */
+          }
+        });
+      }
+
+      if (btnMatrix) btnMatrix.addEventListener('click', function () { setMode('matrix'); });
+      if (btnFlip) {
+        btnFlip.addEventListener('click', function () {
+          if (document.body.getAttribute('data-mode') === 'flip') {
+            flipSide = flipSide === 'before' ? 'after' : 'before';
+            syncFlipVisibility();
+          } else {
+            setMode('flip');
+          }
+        });
+      }
+      if (btnTips) {
+        btnTips.addEventListener('click', function () {
+          tipsHidden = !tipsHidden;
+          btnTips.textContent = tipsHidden ? '显示全部红绿标' : '隐去全部红绿标';
+          eachFrameDoc(function (doc) {
+            if (tipsHidden) doc.body.setAttribute('data-hide-tips', 'true');
+            else doc.body.removeAttribute('data-hide-tips');
+          });
+        });
+      }
+      if (btnTheme) {
+        btnTheme.addEventListener('click', function () {
+          var next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+          document.documentElement.setAttribute('data-theme', next);
+          eachFrameDoc(function (doc) {
+            doc.documentElement.setAttribute('data-theme', next);
+          });
+        });
+      }
+      window.addEventListener('keydown', function (e) {
+        if (document.body.getAttribute('data-mode') !== 'flip') return;
+        if (e.key === 'ArrowLeft') { flipSide = 'before'; syncFlipVisibility(); }
+        if (e.key === 'ArrowRight') { flipSide = 'after'; syncFlipVisibility(); }
+      });
+    })();
+  </script>
 </body>
 </html>
 ```

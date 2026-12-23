@@ -79,16 +79,16 @@ export function typeOf(material: DesignMaterial) {
 type MiniShellArchetype = 'cds' | 'map' | 'llmgw' | 'mobile' | 'custom';
 
 function detectMiniShellArchetype(frameworkId: string | undefined, material: DesignMaterial): MiniShellArchetype {
-  const id = (frameworkId ?? '').toUpperCase();
-  if (id === 'FW-CDS-UI' || id.includes('CDS')) return 'cds';
-  if (id === 'FW-MAP-ADMIN' || id.includes('MAP')) return 'map';
-  if (id === 'FW-LLMGW' || id.includes('LLMGW')) return 'llmgw';
-  if (id === 'FW-FIELD-MOBILE' || id.includes('MOBILE')) return 'mobile';
   const rawKind = (material.tokens as { profile?: { livePreview?: { kind?: string } } } | undefined)?.profile?.livePreview?.kind;
   if (rawKind === 'cds-real') return 'cds';
   if (rawKind === 'map-paper') return 'map';
   if (rawKind === 'llmgw-telemetry') return 'llmgw';
   if (rawKind === 'mobile-field') return 'mobile';
+  const id = (frameworkId ?? '').trim().toUpperCase();
+  if (id === 'FW-CDS-UI') return 'cds';
+  if (id === 'FW-MAP-ADMIN') return 'map';
+  if (id === 'FW-LLMGW') return 'llmgw';
+  if (id === 'FW-FIELD-MOBILE') return 'mobile';
   return 'custom';
 }
 

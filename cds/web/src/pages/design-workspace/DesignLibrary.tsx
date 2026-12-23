@@ -2007,6 +2007,9 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const folderOf = (entry: DesignEntry) => entry.scope ? scopeKey(entry.scope) : groupOf(entry);
   const boardGroupOf = (board: DesignBoardEntry) => resolveMappedGroupName(board.group);
   const boardFolderOf = (board: DesignBoardEntry) => board.scope ? scopeKey(board.scope) : boardGroupOf(board);
+  const hasAnyBoards = boards.length > 0 || kindFilter !== 'all';
+  const isOuterRootDesign = (row: DesignEntry) =>
+    !row.scope && groupOf(row) === '未分组' && (hasAnyBoards || entryWasMovedToRoot(row, folderAliases));
   const folders = new Map<string, { name: string; entries: DesignEntry[]; boards: DesignBoardEntry[]; scope?: DesignModuleRef; isCustom?: boolean }>();
   for (const { owner, module: child } of systemModules) {
     const ref = { systemId: owner.id, moduleId: child.id };
@@ -2018,8 +2021,8 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     }
   }
   for (const row of drafts.filter(inScope)) {
+    if (isOuterRootDesign(row)) continue;
     const key = folderOf(row);
-    if (key === '未分组' && entryWasMovedToRoot(row, folderAliases)) continue;
     const folder = folders.get(key);
     if (folder) folder.entries.push(row);
     else if (!row.scope) folders.set(key, { name: key, entries: [row], boards: [] });
@@ -2082,7 +2085,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
 
   const designsInGroupScope = designsWithoutFolderFilter.filter(row => {
     if (!query.group) return true;
-    if (isUnfiledRootFilter) return !row.scope && groupOf(row) === '未分组';
+    if (isUnfiledRootFilter) return isOuterRootDesign(row);
     return groupOf(row) === query.group || folderOf(row) === query.group;
   });
   const boardsInGroupScope = boardsWithoutFolderFilter.filter(board => {
@@ -2091,7 +2094,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     return boardGroupOf(board) === query.group || boardFolderOf(board) === query.group;
   });
 
-  const hasAnyBoards = boards.length > 0 || kindFilter !== 'all';
   const showDesigns = kindFilter !== 'board';
   const showBoards = kindFilter !== 'design';
 
@@ -2157,7 +2159,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const visibleBoards = showBoards ? selectedBoards : [];
 
   const unfiledRootCount =
-    (showDesigns ? designsWithoutFolderFilter.filter(row => !row.scope && groupOf(row) === '未分组').length : 0) +
+    (showDesigns ? designsWithoutFolderFilter.filter(isOuterRootDesign).length : 0) +
     (showBoards ? boardsWithoutFolderFilter.filter(b => !b.scope && boardGroupOf(b) === '未分组').length : 0);
 
   const filteredTabBoards = visibleBoards;
@@ -2584,7 +2586,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     | { kind: 'board'; at: string; id: string; board: DesignBoardEntry }
   > = [
     ...selected
-      .filter(row => !row.scope && groupOf(row) === '未分组')
+      .filter(isOuterRootDesign)
       .map(entry => ({ kind: 'design' as const, at: designEntryUpdatedAt(entry), id: entry.id, entry })),
     ...visibleBoards
       .filter(b => !b.scope && boardGroupOf(b) === '未分组')

@@ -42,6 +42,19 @@ describe('CDS Design Wave 1 borderless surface & data parity guards', () => {
       expect(html).toContain('12 条规则 · 五板齐全');
       expect(EMOJI_OR_CIRCLED_RE.test(html)).toBe(false);
     }
+
+    // Custom framework IDs containing substring "MAP" (such as FW-ROADMAP) must NOT be misclassified as FW-MAP-ADMIN
+    const customRoadmapHtml = renderToStaticMarkup(
+      createElement(FrameworkPreview, {
+        frameworkId: 'FW-ROADMAP',
+        material: {
+          tokens: { colors: [{ name: 'Brand', light: '#0ea5e9', dark: '#38bdf8' }] },
+          rules: '### R-01 Custom\nCustom rule.',
+        },
+        ruleCount: 3,
+      }),
+    );
+    expect(customRoadmapHtml).toContain('data-archetype="custom"');
   });
 
   it('keeps unfiled outer-root count identical between left rail and folders view and suppresses redundant default headline', () => {
@@ -155,6 +168,10 @@ describe('CDS Design Wave 1 borderless surface & data parity guards', () => {
     expect(foldersHtml).not.toContain('data-testid="design-library-headline"');
     expect(foldersHtml).toContain('未归档（外层根）</span><span class="db-rail-count">2</span>');
     expect(foldersHtml).toContain('<h2>未归档（外层根） <small>2</small></h2>');
+    // Exclusivity guard: naturalRootDesign is in outer-root, so no duplicate "未分组" folder card may exist
+    expect(foldersHtml).not.toContain('data-testid="folder-card-未分组"');
+    expect(foldersHtml).toContain('data-testid="folder-card-核心改造"');
+    expect(foldersHtml).toContain('<h2>文件夹 <small>1</small></h2>');
   });
 
   it('aligns DesignQuestionView acceptance method count with rendered non-zero plan rows', () => {
