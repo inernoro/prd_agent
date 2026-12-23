@@ -271,4 +271,36 @@ describe('CDS Design Wave 1 borderless surface & data parity guards', () => {
     expect(renderedRows).toBe(2);
     expect(EMOJI_OR_CIRCLED_RE.test(html)).toBe(false);
   });
+
+  it('renders single-chevron borderless select shell for toolbar status selector without double-arrow artifacts', () => {
+    const workspace: DesignWorkspace = {
+      projectId: 'prd-agent',
+      designs: [],
+      boards: [],
+      requirements: [],
+      frameworks: [],
+      stewards: [],
+      teamGroups: [],
+      libraryOrganization: { folderAliases: {}, dismissedFolders: [] },
+      permissions: { actorId: 'admin', read: true, write: true, review: true, approve: true, steward: true, human: true },
+    };
+    const html = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(DesignLibrary, {
+          workspace,
+          mode: 'cards',
+          query: { search: '', group: '', status: '', tag: '', framework: '', system: '', module: '', view: '', focus: '' },
+          onChange: () => {},
+          onOpenDesign: () => {},
+        }),
+      ),
+    );
+    expect(html).toContain('dw-select-shell dw-library-select-shell');
+    expect(html).toContain('dw-select-shell-arrow');
+    expect(html).toContain('aria-label="状态"');
+    expect(html).not.toContain('▼');
+    expect(EMOJI_OR_CIRCLED_RE.test(html)).toBe(false);
+  });
 });

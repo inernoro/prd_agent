@@ -1738,11 +1738,21 @@ export function DesignWorkspacePage() {
     : folder && folder !== '未分组' ? { name: folder, href: scopePath(project, undefined, folder) }
     : undefined;
   const inDetail = authorized && Boolean(entry || activeBoard || (!draftId && boardId) || requirementKey || framework || frameworkList || waysLibrary || group || module);
-  const projectSwitcher = options.length > 0 && <select className="dw-crumb-project" aria-label="设计项目" value={authorized ? project : ''}
-    onChange={event => setParams(new URLSearchParams({ project: event.target.value }))}>
-    {!authorized && <option value="" disabled>选择设计项目</option>}
-    {options.map(option => <option key={option.id} value={option.id}>{option.aliasName || option.name}</option>)}
-  </select>;
+  const activeProjectOption = authorized ? options.find(option => option.id === project) : undefined;
+  const activeProjectLabel = activeProjectOption ? (activeProjectOption.aliasName || activeProjectOption.name) : '选择设计项目';
+  const projectSwitcher = options.length > 0 && (
+    <span className="dw-select-shell dw-crumb-project-shell">
+      <span className="dw-select-shell-display" aria-hidden="true">
+        <span className="dw-select-shell-text">{activeProjectLabel}</span>
+        <ChevronDown size={13} className="dw-select-shell-arrow" />
+      </span>
+      <select className="dw-crumb-project appearance-none dw-select-shell-native" aria-label="设计项目" value={authorized ? project : ''}
+        onChange={event => setParams(new URLSearchParams({ project: event.target.value }))}>
+        {!authorized && <option value="" disabled>选择设计项目</option>}
+        {options.map(option => <option key={option.id} value={option.id}>{option.aliasName || option.name}</option>)}
+      </select>
+    </span>
+  );
   const failingVersion = entry && failedBaseline(entry);
   const draftState = entry && designStatus(entry);
   const statusText = draftState === 'failed' && failingVersion
@@ -1843,21 +1853,29 @@ export function DesignWorkspacePage() {
   };
   const switchFrom = activeUpgrade && canSwitch && tab === 'delivery' && !comparing && version && activeUpgrade.targetVersion !== version.version
     ? activeUpgrade : undefined;
+  const versionOptions = entry && version ? [...entry.versions].reverse().map(row => {
+    const implementation = activeUpgrade
+      ? activeUpgrade.targetVersion === row.version ? ' · 正在实施'
+        : row.version === version.version ? ` · 实施 V${activeUpgrade.targetVersion}` : ''
+      : entry.frozen === row.version ? ' · 实施基线'
+        : row.version === version.version && entry.frozen !== undefined ? ` · 基线 V${entry.frozen}` : '';
+    return { version: row.version, label: `V${row.version}${row.version === currentVersion ? ' · 最新' : ''}${implementation}` };
+  }) : [];
+  const activeVersionLabel = versionOptions.find(row => row.version === version?.version)?.label ?? (version ? `V${version.version}` : '');
   const draftActions = entry && version && <div className="dw-tools dw-draft-actions">
-    <select className="dw-version-select" value={version.version} aria-label="稿件版本" disabled={comparing}
-      title={comparing ? '对比时请在画布选择左右版本' : undefined}
-      onChange={event => onChange({ version: event.target.value, screen: '', compareFrom: '', from: '', run: '', panel: '',
-        ...deliveryQuery, ...(fullView === 'need' || fullView === 'notes' ? { full: fullView } : {}) })}>
-      {[...entry.versions].reverse().map(row => {
-        const implementation = activeUpgrade
-          ? activeUpgrade.targetVersion === row.version ? ' · 正在实施'
-            : row.version === version.version ? ` · 实施 V${activeUpgrade.targetVersion}` : ''
-          : entry.frozen === row.version ? ' · 实施基线'
-            : row.version === version.version && entry.frozen !== undefined ? ` · 基线 V${entry.frozen}` : '';
-        const label = `V${row.version}${row.version === currentVersion ? ' · 最新' : ''}${implementation}`;
-        return <option key={row.version} value={row.version}>{label}</option>;
-      })}
-    </select>
+    <span className="dw-select-shell dw-version-select-shell" data-disabled={comparing || undefined}
+      title={comparing ? '对比时请在画布选择左右版本' : undefined}>
+      <span className="dw-select-shell-display" aria-hidden="true">
+        <span className="dw-select-shell-text">{activeVersionLabel}</span>
+        <ChevronDown size={13} className="dw-select-shell-arrow" />
+      </span>
+      <select className="dw-version-select appearance-none dw-select-shell-native" value={version.version} aria-label="稿件版本" disabled={comparing}
+        title={comparing ? '对比时请在画布选择左右版本' : undefined}
+        onChange={event => onChange({ version: event.target.value, screen: '', compareFrom: '', from: '', run: '', panel: '',
+          ...deliveryQuery, ...(fullView === 'need' || fullView === 'notes' ? { full: fullView } : {}) })}>
+        {versionOptions.map(row => <option key={row.version} value={row.version}>{row.label}</option>)}
+      </select>
+    </span>
     {tab === 'delivery' && <CopyDesignBuildPrompt key={buildPrompt?.path ?? entry.id} prompt={buildPrompt} />}
     <button className="ep-button ep-icon-button" type="button" aria-label="大屏" title="大屏" onClick={() => openLarge(entry, version)}><Maximize /></button>
     <details className="ep-new dw-info" data-design-panel="design-info" open={panel === 'design-info' || undefined}

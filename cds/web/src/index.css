@@ -416,6 +416,10 @@ html select:not([multiple]):not([size]):not(.appearance-none) {
   text-overflow: ellipsis;
 }
 
+html select:not([multiple]):not([size]):not(.appearance-none)::picker-icon {
+  display: none;
+}
+
 html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
   background-position: left 0.625rem center;
 }
