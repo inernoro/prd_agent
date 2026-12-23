@@ -6,6 +6,8 @@ import type {
   ListMcpCallsContract,
   GetMapAgentSkillManifestContract,
   McpClientDto,
+  McpLimitState,
+  McpReliefEvent,
 } from '@/services/contracts/mcpConsole';
 
 export const getMcpConsoleOverviewReal: GetMcpConsoleOverviewContract = async () => {
@@ -17,6 +19,7 @@ export const listMcpCallsReal: ListMcpCallsContract = async (input) => {
   if (input.keyId) qs.set('keyId', input.keyId);
   if (input.capability) qs.set('capability', input.capability);
   if (input.status) qs.set('status', input.status);
+  if (input.todayOnly) qs.set('todayOnly', 'true');
   if (input.skip) qs.set('skip', String(input.skip));
   if (input.limit) qs.set('limit', String(input.limit));
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
@@ -38,3 +41,9 @@ export const authorizeMcpCall = (id: string, scope: string) =>
 
 export const revokeMcpClients = (clients: Record<string, NonNullable<McpClientDto['cleanupReason']>>) =>
   apiRequest<{ revoked: number; skipped: number }>(api.mcpConsole.revokeClients(), { method: 'POST', body: { clients } });
+
+export const changeMcpLimit = (client: McpClientDto, state: McpLimitState, restore: boolean, sourceLogId?: string) =>
+  apiRequest<{ keyId: string; stamp: McpReliefEvent }>(api.mcpConsole.relief(encodeURIComponent(client.keyId)), {
+    method: 'POST',
+    body: { kind: state.kind, expectedLimit: state.current, revision: client.reliefRevision, dayUtc: client.dayUtc, restore, sourceLogId },
+  });
