@@ -15,7 +15,7 @@ import type { LlmLogDetail } from '@/lib/types';
 import { Chip, SectionLoader } from './ui';
 import { AppEntityIcon, ModelEntityIcon, ProviderEntityIcon } from './LogEntityIcon';
 import './GenerationDetailsDrawer.css';
-import { MODEL_FALLBACK_LABEL, MODEL_FALLBACK_SCOPE, formatModelFallback, DASH, appDisplayName, gatewayRejection, computeTokPerSec, costKindBadgeLabel, costKindLabel, spendEvidence, fmtCost, fmtMs, deriveLifecycle, getProtocolMeta, requestPurposeLabel } from '@/lib/logsHelpers';
+import { MODEL_FALLBACK_LABEL, MODEL_FALLBACK_SCOPE, formatModelFallback, DASH, appDisplayName, gatewayRejection, describeGatewayAuthDetail, computeTokPerSec, costKindBadgeLabel, costKindLabel, spendEvidence, fmtCost, fmtMs, deriveLifecycle, getProtocolMeta, requestPurposeLabel } from '@/lib/logsHelpers';
 
 function MetricCard({ title, value, note, icon }: { title: string; value: string; note?: ReactNode; icon: ReactNode }) {
   return (
@@ -235,10 +235,13 @@ function RouterTracePanel({ detail }: { detail: LlmLogDetail }) {
 function ProviderResponses({ detail }: { detail: LlmLogDetail }) {
   const attempts = detail.providerAttempts ?? [];
   const maxDuration = Math.max(1, ...attempts.map((attempt) => attempt.durationMs ?? 0));
+  const isGatewayAuth = detail.provider === 'gateway-auth';
   return (
     <section>
       <div style={{ fontSize: 'var(--fs-secondary)', fontWeight: 600, color: 'var(--text-primary)', marginBottom: 6 }}>上游响应</div>
-      {!attempts.length ? <p>缺少逐次上游尝试证据</p> : null}
+      {!attempts.length ? (
+        <p>{isGatewayAuth ? '本次调用在网关准入阶段已被拦截，未向任何上游发送请求（0 上游耗时、0 计费）。' : '缺少逐次上游尝试证据'}</p>
+      ) : null}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {attempts.map((attempt) => {
           const warning = attempt.status === 'skipped' || attempt.status === 'failed';
@@ -597,14 +600,20 @@ export function GenerationDetailsDrawer({
                 ))}
               </div>
 
-                  {hasFailureEvidence ? (
-                    <div className="lg-generation-error">
-                      <div>{deriveLifecycle(detail).label}{detail.statusCode != null ? ` · HTTP ${detail.statusCode}` : ''}</div>
-                      {rejection && <div>{rejection.hint}</div>}
-                      <pre>{detail.error || '错误原因未记录，请核对逐次上游尝试的状态与证据。'}</pre>
-                      <Link to={buildLogTraceHref(detail.id, context)}>核对上游尝试与失败依据</Link>
-                    </div>
-                  ) : null}
+                  {hasFailureEvidence ? (() => {
+                    const authHint = rejection?.hint || describeGatewayAuthDetail(detail);
+                    const isGatewayAuth = detail.provider === 'gateway-auth';
+                    return (
+                      <div className="lg-generation-error">
+                        <div>{deriveLifecycle(detail).label}{detail.statusCode != null ? ` · HTTP ${detail.statusCode}` : ''}</div>
+                        {authHint && <div>{authHint}</div>}
+                        <pre>{detail.error || '错误原因未记录，请核对逐次上游尝试的状态与证据。'}</pre>
+                        <Link to={buildLogTraceHref(detail.id, context)}>
+                          {isGatewayAuth ? '查看完整关联调用链' : '核对上游尝试与失败依据'}
+                        </Link>
+                      </div>
+                    );
+                  })() : null}
 
               <div className="lg-generation-view-tabs" role="tablist" aria-label="生成详情分类">
                 {[

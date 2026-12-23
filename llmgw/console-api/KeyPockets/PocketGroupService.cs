@@ -297,30 +297,57 @@ public sealed class PocketGroupService
         if (duplicateConflict)
             throw new KeyLoopException("DUPLICATE_POCKET_GROUP", $"该上游下已存在名为「{name}」的额度口袋组。", 409);
 
-        var existingBySlot = ReadPocketDocsBySlot(existing);
-        var now = DateTime.UtcNow;
-        var pocketArray = body.Pockets is not null
-            ? BuildPocketSlotsArray(body.Pockets, existingBySlot, inheritPlatformEncryptedKey: null, now)
-            : (existing.TryGetValue("Pockets", out var pv) && pv.IsBsonArray ? pv.AsBsonArray : new BsonArray());
-
-        if (pocketArray.Count == 0 || !HasPrimarySlotKey(pocketArray))
-            throw new KeyLoopException("PRIMARY_POCKET_REQUIRED", "1 号主力口袋必须保留有效通讯密钥。", 400);
-
         var platformGate = GetPlatformGate(tenantId, platformId);
         await platformGate.WaitAsync(ct);
         BsonDocument fresh;
+        var savedPocketCount = 0;
+        var now = DateTime.UtcNow;
         try
         {
-            var update = Builders<BsonDocument>.Update
-                .Set("Name", name)
-                .Set("NameNormalized", normalizedName)
-                .Set("IsDefault", body.IsDefault)
-                .Set("Enabled", body.Enabled)
-                .Set("Remark", string.IsNullOrWhiteSpace(body.Remark) ? (BsonValue)BsonNull.Value : body.Remark.Trim())
-                .Set("Pockets", pocketArray)
-                .Set("UpdatedAt", now);
+            const int maxConcurrencyAttempts = 4;
+            var updated = false;
+            for (var attempt = 0; attempt < maxConcurrencyAttempts; attempt++)
+            {
+                var currentDoc = attempt == 0
+                    ? (await PocketGroups.Find(filter).FirstOrDefaultAsync(ct) ?? existing)
+                    : await PocketGroups.Find(filter).FirstOrDefaultAsync(ct);
+                if (currentDoc is null)
+                    throw new KeyLoopException("NOT_FOUND", "额度口袋组不存在。", 404);
 
-            await PocketGroups.UpdateOneAsync(filter, update, cancellationToken: ct);
+                now = DateTime.UtcNow;
+                var currentBySlot = ReadPocketDocsBySlot(currentDoc);
+                var pocketArray = body.Pockets is not null
+                    ? BuildPocketSlotsArray(body.Pockets, currentBySlot, inheritPlatformEncryptedKey: null, now)
+                    : (currentDoc.TryGetValue("Pockets", out var pv) && pv.IsBsonArray ? pv.AsBsonArray : new BsonArray());
+
+                if (pocketArray.Count == 0 || !HasPrimarySlotKey(pocketArray))
+                    throw new KeyLoopException("PRIMARY_POCKET_REQUIRED", "1 号主力口袋必须保留有效通讯密钥。", 400);
+
+                savedPocketCount = pocketArray.Count;
+                var concurrencyFilter = currentDoc.TryGetValue("UpdatedAt", out var prevUpdatedAt)
+                    ? Builders<BsonDocument>.Filter.And(filter, Builders<BsonDocument>.Filter.Eq("UpdatedAt", prevUpdatedAt))
+                    : Builders<BsonDocument>.Filter.And(filter, Builders<BsonDocument>.Filter.Exists("UpdatedAt", false));
+
+                var update = Builders<BsonDocument>.Update
+                    .Set("Name", name)
+                    .Set("NameNormalized", normalizedName)
+                    .Set("IsDefault", body.IsDefault)
+                    .Set("Enabled", body.Enabled)
+                    .Set("Remark", string.IsNullOrWhiteSpace(body.Remark) ? (BsonValue)BsonNull.Value : body.Remark.Trim())
+                    .Set("Pockets", pocketArray)
+                    .Set("UpdatedAt", now);
+
+                var res = await PocketGroups.UpdateOneAsync(concurrencyFilter, update, cancellationToken: ct);
+                if (res.MatchedCount > 0)
+                {
+                    updated = true;
+                    break;
+                }
+            }
+
+            if (!updated)
+                throw new KeyLoopException("CONCURRENT_MODIFICATION", "口袋组运行状态刚刚发生变化，请刷新后重试保存。", 409);
+
             await ReconcilePlatformSingleDefaultAsync(
                 tenantId,
                 platformId,
@@ -348,7 +375,7 @@ public sealed class PocketGroupService
                 {
                     { "isDefault", body.IsDefault },
                     { "enabled", body.Enabled },
-                    { "pocketCount", pocketArray.Count },
+                    { "pocketCount", savedPocketCount },
                 }
             },
             { "CreatedAt", now },
