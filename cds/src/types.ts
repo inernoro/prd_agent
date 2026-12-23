@@ -4490,7 +4490,7 @@ export interface Project {
    */
   envMeta?: Record<string, EnvMeta>;
   /**
-   * 2026-05-01 Phase 9.5 新增 —— env 修改审计日志(ring buffer ≤ 200 条)。
+   * 2026-05-01 Phase 9.5 新增 —— env 修改审计日志(按体积上限保留,见 environment-audit-retention)。
    * 每次 customEnv 变更追加一条,GET /api/env/audit?scope=<projectId> 可读。
    * 不记 value,只记 keys(避免密钥进日志泄漏)。
    */
