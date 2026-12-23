@@ -44,11 +44,39 @@ public class EmergenceSourcesTests
     }
 
     [Fact]
+    [Trait("Category", TestCategories.Integration)]
+    public async Task Discussion_filters_early_questions_without_expanding_the_model_context()
+    {
+        await using var fixture = await RunMongoFixture.CreateAsync("emergence_questions");
+        var messages = fixture.Db.EmergenceMessages;
+        var run = new EmergenceRun { TreeId = "here", Prompt = "如何排队？" };
+        var start = DateTime.UtcNow;
+        var rows = Enumerable.Range(0, 10).Select(i => new EmergenceMessage
+        {
+            TreeId = run.TreeId, CreatedAt = start.AddSeconds(i), Text = i == 0 ? "怎么限流?" : $"消息{i}",
+            Role = i % 2 == 0 ? EmergenceMessageRole.User : EmergenceMessageRole.Assistant,
+        }).ToList();
+        rows.Add(new EmergenceMessage { TreeId = "elsewhere", Role = EmergenceMessageRole.User, Text = "怎样验证？" });
+        rows.Add(new EmergenceMessage { TreeId = run.TreeId, Role = EmergenceMessageRole.User, Text = run.Prompt, RunId = run.Id, CreatedAt = start.AddSeconds(11) });
+        await messages.InsertManyAsync(rows);
+
+        var (history, asked) = await EmergenceRunner.DiscussionHistoryAsync(messages, run, CancellationToken.None);
+        history.Select(m => m.Text).ShouldBe(Enumerable.Range(2, 8).Select(i => $"消息{i}"));
+        asked.Count().ShouldBe(6);
+        var raw = "分开排队。\n追问：怎么限流？\n追问：如何排队？\n追问：怎样验证？";
+        Sample().Discussion(raw, asked).FollowUps.ShouldBe(new[] { "怎样验证？" });
+    }
+
+    [Fact]
     public void Discussion_does_not_flash_partial_follow_ups_while_streaming()
     {
         const string suffix = "\n追问：为什么接着问？\n追问：怎么验证？";
         for (var n = 0; n <= suffix.Length; n++)
-            Sample().Discussion("还有人追问：怎么选[M1-2]？" + suffix[..n], []).Text.ShouldBe("还有人追问：怎么选[1]？");
+        {
+            var live = Sample().Discussion("还有人追问：怎么选[M1-2]？" + suffix[..n]);
+            live.Text.ShouldBe("还有人追问：怎么选[1]？");
+            live.FollowUps.ShouldBeEmpty();
+        }
     }
 
     [Fact]

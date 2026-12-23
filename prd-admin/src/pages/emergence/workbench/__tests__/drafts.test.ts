@@ -149,6 +149,24 @@ it('追问只提交所点的内容，成功或断线再打开也不清掉输入�
   expect(api.start).toHaveBeenCalledTimes(2);
 });
 
+it('手动发送超时后，点同文追问的回执不能清掉原稿', async () => {
+  const text = '扫码至少要留多少个连接？', draft = '  ' + text + '\n';
+  await current().open('t');
+  current().patch({ draft });
+  api.start.mockResolvedValueOnce({ success: false, error: { code: 'TIMEOUT' } }).mockResolvedValueOnce(accepted);
+  await current().ask(draft);
+  api.get.mockResolvedValue({ success: true, data: {
+    tree: { id: 't' }, canEdit: true, nodes: [], materials: [], works: [],
+    messages: [{ id: 'm', role: 'user', runId: 'follow-up', text, refs: [] }],
+  } });
+  await current().ask(text, 'followUp');
+  expect(api.start).toHaveBeenCalledTimes(2);
+  expect(current().draft).toBe(draft);
+  await current().open('t');
+  expect(current().draft).toBe(draft);
+  expect(readDraft(draftKey('t'))?.text).toBe(draft);
+});
+
 it('发送问题按去除首尾空白后的长度校验，超限不建画布，缩短到边界只发一次', async () => {
   const full = '方'.repeat(1998) + '𠮷';
   const draft = '  ' + full + '田\n';

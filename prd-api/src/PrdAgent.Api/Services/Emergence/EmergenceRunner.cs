@@ -97,20 +97,32 @@ public sealed class EmergenceRunner(
 
     // ── 讨论 ──
 
+    internal static async Task<(List<EmergenceMessage> History, IEnumerable<string> Asked)> DiscussionHistoryAsync(
+        IMongoCollection<EmergenceMessage> collection, EmergenceRun run, CancellationToken ct)
+    {
+        const int contextSize = 8;
+        var history = await collection.Find(x => x.TreeId == run.TreeId && x.RunId != run.Id)
+            .SortByDescending(x => x.CreatedAt).Limit(contextSize).ToListAsync(ct);
+        history.Reverse();
+        // 模型只看最近八条消息。长讨论去重时另取本次讨论的用户问题，不加载旧回答和引用。
+        IEnumerable<string> asked = history.Count < contextSize
+            ? history.Where(m => m.Role == EmergenceMessageRole.User).Select(m => m.Text)
+            : await collection.Find(m => m.TreeId == run.TreeId && m.Role == EmergenceMessageRole.User && m.RunId != run.Id)
+                .Project(m => m.Text).ToListAsync(ct);
+        return (history, asked.Append(run.Prompt!));
+    }
+
     private async Task<string?> DiscussAsync(EmergenceRun run, EmergenceTree tree, EmergenceSources sources, CancellationToken ct)
     {
-        var history = await db.EmergenceMessages.Find(x => x.TreeId == tree.Id && x.RunId != run.Id)
-            .SortByDescending(x => x.CreatedAt).Limit(8).ToListAsync(CancellationToken.None);
-        history.Reverse();
+        var (history, asked) = await DiscussionHistoryAsync(db.EmergenceMessages, run, ct);
         var messages = new JsonArray { Message("system", EmergencePrompts.Discuss(sources.ToPrompt())) };
         foreach (var item in history)
             messages.Add(Message(item.Role, item.Role == EmergenceMessageRole.Assistant ? RestoreCodes(item, sources) : item.Text));
         messages.Add(Message("user", run.Prompt!));
 
-        var asked = history.Where(m => m.Role == EmergenceMessageRole.User).Select(m => m.Text).Append(run.Prompt!).ToList();
         var raw = new StringBuilder();
         await StreamAsync(run, tree, messages, AppCallerRegistry.EmergenceExplorer.Explore.Chat,
-            chunk => { raw.Append(chunk); return Task.CompletedTask; }, () => new Live(Text: sources.Discussion(raw.ToString(), asked).Text), ct);
+            chunk => { raw.Append(chunk); return Task.CompletedTask; }, () => new Live(Text: sources.Discussion(raw.ToString()).Text), ct);
         var (text, refs, followUps) = sources.Discussion(raw.ToString(), asked);
         if (text.Length == 0) throw new EmergenceRunException("模型没有给出回答，问题还在，可以再问一次。");
         await db.EmergenceMessages.InsertOneAsync(new EmergenceMessage

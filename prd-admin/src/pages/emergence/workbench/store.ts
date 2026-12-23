@@ -214,15 +214,18 @@ const workbench = create<Workbench>((set, get, api) => {
   }
 
   async function start(input: StartEmergenceRunInput, { preserveDraft = false } = {}) {
-    if (get().busy || active(get().session.run)) return false;
-    const mine = generation, sent = { tree: get().session.id, edited: false };
+    const { busy, session, draft } = get();
+    if (busy || active(session.run)) return false;
+    // 上次发送超时可能留下待确认标记。同文追问产生的消息不能当作原稿的回执。
+    if (preserveDraft && draft.trim() === input.prompt) writeDraft(draftKey(session.id), { text: draft });
+    const mine = generation, sent = { tree: session.id, edited: false };
     submitting = sent;
     set({ busy: true });
     try {
       const treeId = await ensureTree();
       if (!treeId || submitting !== sent) return false;
       sent.tree = treeId;
-      // 点要点直接追问，输入框里的草稿没有提交，即使内容恰好相同也要保留。
+      // 点追问时没有提交输入框里的草稿。
       const submission = !preserveDraft && !sent.edited && get().session.id === treeId ? markSubmission(get().session, input) : undefined;
       const result = await startEmergenceRun(treeId, input, submission?.requestId ?? crypto.randomUUID());
       if (submitting !== sent) return false;

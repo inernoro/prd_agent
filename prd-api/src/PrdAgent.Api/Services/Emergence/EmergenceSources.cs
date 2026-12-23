@@ -164,12 +164,13 @@ public sealed partial class EmergenceSources
     }
 
     /// <summary>追问单独保存，不能混入正文、引用或下一轮的对话历史。流式输出也在同一位置截断。</summary>
-    public (string Text, List<EmergenceRef> Refs, List<string> FollowUps) Discussion(string raw, IEnumerable<string> asked)
+    public (string Text, List<EmergenceRef> Refs, List<string> FollowUps) Discussion(string raw, IEnumerable<string>? asked = null)
     {
         var start = FollowUpMarker().Match(raw);
         var (text, refs) = Cite(start.Success ? raw[..start.Index] : raw);
         var questions = new List<string>();
-        if (!start.Success) return (text, refs, questions);
+        // 流式阶段只显示正文，完成后再用完整提问记录去重一次。
+        if (!start.Success || asked is null) return (text, refs, questions);
 
         static string Key(string question) => question.Trim().TrimEnd('？', '?').TrimEnd();
         var seen = asked.Select(Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
