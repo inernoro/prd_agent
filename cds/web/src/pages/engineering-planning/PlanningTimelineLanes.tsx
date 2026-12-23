@@ -48,8 +48,8 @@ export function PlanningTimelineLanes({ data, model, weeks, onWeeks, focus, onFo
   const visible = items.filter(item => lit.has(item.key) || inRange(item.start) || item.marks.some(mark => inRange(mark.at))
     || (item.lane === 'debt' && item.open ? false : item.start < range.end && item.end >= range.start));
   const earlier = items.length - visible.length;
-  const planLinkedDebtKeys = useMemo(
-    () => new Set(relations.filter(rel => rel.field === 'plan.steps[].relatedId').flatMap(rel => [rel.from, rel.to]).filter(key => key.startsWith('debt:'))),
+  const linkedDebtKeys = useMemo(
+    () => new Set(relations.flatMap(rel => [rel.from, rel.to]).filter(key => key.startsWith('debt:'))),
     [relations],
   );
   const allDebts = useMemo(() => items.filter(item => item.lane === 'debt'), [items]);
@@ -71,10 +71,10 @@ export function PlanningTimelineLanes({ data, model, weeks, onWeeks, focus, onFo
     </div>
     <div className="pt-body">
       {narrow ? <WeekList items={visible} range={range} today={data.today} lit={lit} focus={focus}
-          planLinkedDebtKeys={planLinkedDebtKeys} debtSummary={debtSummary}
+          linkedDebtKeys={linkedDebtKeys} debtSummary={debtSummary}
           onOpenUnscheduledDebts={onOpenUnscheduledDebts} onFocus={onFocus} />
         : <Chart items={visible} range={range} total={total} today={data.today} lit={lit} focus={focus} near={near}
-            planLinkedDebtKeys={planLinkedDebtKeys} debtSummary={debtSummary}
+            linkedDebtKeys={linkedDebtKeys} debtSummary={debtSummary}
             onOpenUnscheduledDebts={onOpenUnscheduledDebts} onFocus={onFocus} />}
       <aside className="pt-side" aria-label={selected ? `${selected.id} 的因果和关联` : '待你处理'}>
         {selected ? <Detail item={selected} near={near} items={items} data={data} canOpenDetail={canOpenDetail} onFocus={onFocus} onSelect={onSelect} />
@@ -97,14 +97,14 @@ function pack(items: TimeItem[], x: (date: string) => number, width: number) {
   });
 }
 
-function isScheduledTimelineDebt(item: TimeItem, lit: Set<string>, planLinkedDebtKeys: Set<string>) {
+function isScheduledTimelineDebt(item: TimeItem, lit: Set<string>, linkedDebtKeys: Set<string>) {
   if (item.lane !== 'debt') return true;
-  return Boolean(item.due || item.late > 0 || !item.open || item.marks.length > 0 || lit.has(item.key) || planLinkedDebtKeys.has(item.key));
+  return Boolean(item.due || item.late > 0 || lit.has(item.key) || linkedDebtKeys.has(item.key));
 }
 
-function Chart({ items, range, total, today, lit, focus, near, planLinkedDebtKeys, debtSummary, onOpenUnscheduledDebts, onFocus }: {
+function Chart({ items, range, total, today, lit, focus, near, linkedDebtKeys, debtSummary, onOpenUnscheduledDebts, onFocus }: {
   items: TimeItem[]; range: ReturnType<typeof timelineRange>; total: number; today: string; lit: Set<string>; focus: string;
-  near: ReturnType<typeof neighbours>; planLinkedDebtKeys: Set<string>; debtSummary: { open: number; closed: number };
+  near: ReturnType<typeof neighbours>; linkedDebtKeys: Set<string>; debtSummary: { open: number; closed: number };
   onOpenUnscheduledDebts?: () => void; onFocus: (key: string) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -112,19 +112,21 @@ function Chart({ items, range, total, today, lit, focus, near, planLinkedDebtKey
   const [links, setLinks] = useState<string[]>([]);
   useLayoutEffect(() => {
     const el = box.current; if (!el) return;
-    const track = el.querySelector('.pt-track') as HTMLElement | null;
+    const track = (el.querySelector('.pt-track') ?? el.querySelector('.pt-lane-main')) as HTMLElement | null;
     const measure = () => setWidth(Math.max(6, Math.floor(track?.getBoundingClientRect().width ?? el.getBoundingClientRect().width - 96)));
     measure(); const observer = new ResizeObserver(measure); observer.observe(el); return () => observer.disconnect();
   }, []);
   const x = (date: string) => Math.round(days(range.start, date) / total * width);
   const chartX = (date: string) => Math.min(width - 6, Math.max(0, x(date)));
   const unscheduledDebts = useMemo(
-    () => items.filter(item => item.lane === 'debt' && !isScheduledTimelineDebt(item, lit, planLinkedDebtKeys)),
-    [items, lit, planLinkedDebtKeys],
+    () => items
+      .filter(item => item.lane === 'debt' && item.open && !isScheduledTimelineDebt(item, lit, linkedDebtKeys))
+      .sort((a, b) => b.start.localeCompare(a.start) || a.id.localeCompare(b.id)),
+    [items, lit, linkedDebtKeys],
   );
   const placed = lanes.map(lane => ({
     lane,
-    rows: pack(items.filter(item => item.lane === lane && isScheduledTimelineDebt(item, lit, planLinkedDebtKeys)), chartX, width),
+    rows: pack(items.filter(item => item.lane === lane && isScheduledTimelineDebt(item, lit, linkedDebtKeys)), chartX, width),
   }));
   /* 连线：从选中项的条起点到每个关联项的条起点，位置从排好版的 DOM 读 */
   useLayoutEffect(() => {
@@ -175,7 +177,7 @@ function Chart({ items, range, total, today, lit, focus, near, planLinkedDebtKey
           </ol> : null}
           {lane === 'debt' && unscheduledDebts.length > 0 && <div className="pt-backlog" aria-label="未排期积压债务">
             <div className="pt-backlog-head">
-              <span>未排期积压债务 · 近期登记 {unscheduledDebts.length.toLocaleString()} 笔（不铺满时间轴）</span>
+              <span>未排期积压债务 · {unscheduledDebts.length.toLocaleString()} 笔已折叠（不铺满时间轴）</span>
               {onOpenUnscheduledDebts && <button type="button" className="pt-backlog-more" onClick={onOpenUnscheduledDebts}>
                 去债务分支查看全部 {debtSummary.open.toLocaleString()} 笔未还<ArrowRight aria-hidden />
               </button>}
@@ -196,13 +198,13 @@ function Chart({ items, range, total, today, lit, focus, near, planLinkedDebtKey
 }
 
 /* 手机：按周倒序列出发生的事，同一份数据换一种排法；未排期积压债聚合收口，避免刷屏与横向撑破 */
-function WeekList({ items, range, today, lit, focus, planLinkedDebtKeys, debtSummary, onOpenUnscheduledDebts, onFocus }: {
+function WeekList({ items, range, today, lit, focus, linkedDebtKeys, debtSummary, onOpenUnscheduledDebts, onFocus }: {
   items: TimeItem[]; range: ReturnType<typeof timelineRange>; today: string; lit: Set<string>; focus: string;
-  planLinkedDebtKeys: Set<string>; debtSummary: { open: number; closed: number };
+  linkedDebtKeys: Set<string>; debtSummary: { open: number; closed: number };
   onOpenUnscheduledDebts?: () => void; onFocus: (key: string) => void;
 }) {
-  const scheduledItems = items.filter(item => isScheduledTimelineDebt(item, lit, planLinkedDebtKeys));
-  const unscheduledCount = items.length - scheduledItems.length;
+  const scheduledItems = items.filter(item => isScheduledTimelineDebt(item, lit, linkedDebtKeys));
+  const unscheduledCount = items.filter(item => item.lane === 'debt' && item.open && !isScheduledTimelineDebt(item, lit, linkedDebtKeys)).length;
   const happenings = scheduledItems.flatMap(item => [
     { at: item.start, item, text: item.lane === 'decision' ? '提出' : item.lane === 'debt' ? '记下' : '开始' },
     ...item.marks.filter(mark => mark.kind !== 'step' || mark.tone === 'bad').map(mark => ({ at: mark.at, item, text: mark.label.replace(/^\d+月\d+日 /, '') })),
@@ -219,7 +221,7 @@ function WeekList({ items, range, today, lit, focus, planLinkedDebtKeys, debtSum
         </button></li>)}</ul>
     </li>)}</ol> : <p className="pt-hint">所选时间范围内暂无排期事件。</p>}
     {unscheduledCount > 0 && onOpenUnscheduledDebts && <button type="button" className="pt-mobile-backlog" onClick={onOpenUnscheduledDebts}>
-      <span>未排期积压债务 · 近期登记 {unscheduledCount.toLocaleString()} 笔（共 {debtSummary.open.toLocaleString()} 笔未还）</span>
+      <span>未排期积压债务 · {unscheduledCount.toLocaleString()} 笔已折叠（共 {debtSummary.open.toLocaleString()} 笔未还）</span>
       <ArrowRight aria-hidden />
     </button>}
   </div>;

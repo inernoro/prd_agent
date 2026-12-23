@@ -117,6 +117,7 @@ describe('CDS Wave 2 borderless surface & data parity guards (Engineering Planni
         {
           id: 'DEBT-PAID-1',
           title: '修复设计下拉框双箭头',
+          decisionId: 'ADR-001',
           status: 'repaid',
           priority: 'mid',
           createdAt,
@@ -126,12 +127,13 @@ describe('CDS Wave 2 borderless surface & data parity guards (Engineering Planni
         },
         {
           id: 'DEBT-BACKLOG-1',
-          title: '历史导入未排期积压项 A',
+          title: '历史导入未排期积压项 A（含批量回看日但无排期）',
           status: 'open',
           priority: 'low',
           createdAt,
           updatedAt: createdAt,
           discoveredAt: '2026-12-12',
+          reviewAt: '2027-02-01',
         },
         {
           id: 'DEBT-BACKLOG-2',
@@ -165,7 +167,7 @@ describe('CDS Wave 2 borderless surface & data parity guards (Engineering Planni
     expect(html).not.toContain('data-key="debt:DEBT-BACKLOG-1"');
     expect(html).not.toContain('data-key="debt:DEBT-BACKLOG-2"');
     expect(html).toContain('aria-label="未排期积压债务"');
-    expect(html).toContain('未排期积压债务 · 近期登记 2 笔');
+    expect(html).toContain('未排期积压债务 · 2 笔已折叠');
     expect(html).toContain('去债务分支查看全部 1,555 笔未还');
     expect(EMOJI_OR_CIRCLED_RE.test(html)).toBe(false);
 
@@ -319,6 +321,17 @@ describe('CDS Wave 2 borderless surface & data parity guards (Engineering Planni
             const el = document.querySelector(sel);
             return el ? getComputedStyle(el).backgroundImage : null;
           };
+          const debtLane = document.querySelector<HTMLElement>('.pt-lane[data-lane="debt"]')!;
+          const planLane = document.querySelector<HTMLElement>('.pt-lane[data-lane="plan"]')!;
+          const debtTrack = debtLane.querySelector<HTMLElement>('.pt-track')!;
+          const debtBacklog = debtLane.querySelector<HTMLElement>('.pt-backlog')!;
+          const debtTrackBox = debtTrack.getBoundingClientRect();
+          const debtBacklogBox = debtBacklog.getBoundingClientRect();
+          const debtLaneBox = debtLane.getBoundingClientRect();
+          const planLaneBox = planLane.getBoundingClientRect();
+          const maxDebtLiBottom = Math.max(
+            ...Array.from(debtTrack.querySelectorAll<HTMLElement>('li'), li => li.getBoundingClientRect().bottom),
+          );
           return {
             ptAxisBottom: borderBottom('.pt-axis'),
             ptLaneBottom: borderBottom('.pt-lane'),
@@ -329,6 +342,10 @@ describe('CDS Wave 2 borderless surface & data parity guards (Engineering Planni
             crIssueFiltersBottom: borderBottom('.cr-issue-filters'),
             crFindingHeaderBottom: borderBottom('.cr-finding-header'),
             overflow: document.documentElement.scrollWidth - window.innerWidth,
+            debtTrackHeight: debtTrackBox.height,
+            backlogBelowTrack: debtBacklogBox.top >= debtTrackBox.bottom - 1,
+            debtLisInsideTrack: maxDebtLiBottom <= debtTrackBox.bottom + 1,
+            planLaneBelowDebtLane: planLaneBox.top >= debtLaneBox.bottom - 1,
           };
         });
 
@@ -341,6 +358,10 @@ describe('CDS Wave 2 borderless surface & data parity guards (Engineering Planni
         expect(desktopStyles.crIssueFiltersBottom, `${theme} .cr-issue-filters border-bottom`).toBe('0px');
         expect(desktopStyles.crFindingHeaderBottom, `${theme} .cr-finding-header border-bottom`).toBe('0px');
         expect(desktopStyles.overflow, `${theme} 1440px overflow`).toBeLessThanOrEqual(1);
+        expect(desktopStyles.debtTrackHeight, `${theme} .pt-track must not collapse to 0px inside flex-col .pt-lane-main`).toBeGreaterThanOrEqual(72);
+        expect(desktopStyles.backlogBelowTrack, `${theme} .pt-backlog must stack below .pt-track without overlapping`).toBe(true);
+        expect(desktopStyles.debtLisInsideTrack, `${theme} absolute debt bars must stay inside .pt-track`).toBe(true);
+        expect(desktopStyles.planLaneBelowDebtLane, `${theme} plan lane must sit cleanly below debt lane`).toBe(true);
       }
 
       // 375x812 mobile check: single-line "12月20日" and zero horizontal overflow with long unbroken tokens
