@@ -1,5 +1,5 @@
 import { preferredFilmAudio, readHostedFilm, type FilmGrant } from './directFilm';
-import { getWebHostingUploadError } from '@/lib/webHostingUploadLimits';
+import { getWebHostingUploadError, isWebHostingVideo } from '@/lib/webHostingUploadLimits';
 import { apiDownload, apiMultipartRequest, apiRequest, type ApiDownloadedFile } from '@/services/real/apiClient';
 import type { WebHostingRole } from '@/services/real/teams';
 import { api } from '@/services/api';
@@ -582,7 +582,7 @@ export function buildApiUrl(path: string) {
 
 // ─── Upload (FormData) ───
 
-export async function uploadSite(input: {
+interface SiteUploadInput {
   file: File;
   entryFile?: string;
   title?: string;
@@ -603,7 +603,13 @@ export async function uploadSite(input: {
   uploadId?: string;
   /** 拿到 XHR 句柄，调用方据此实现「中止」 */
   onStart?: (xhr: XMLHttpRequest) => void;
-}): Promise<ApiResponse<HostedSite>> {
+  /** 分片传输需能中止整个会话，包括分片之间的等待和保存阶段。 */
+  signal?: AbortSignal;
+  onStage?: (stage: string) => void;
+}
+
+export async function uploadSite(input: SiteUploadInput): Promise<ApiResponse<HostedSite>> {
+  if (isWebHostingVideo(input.file)) return uploadVideo(input);
   const sizeError = getWebHostingUploadError(input.file);
   if (sizeError) return { success: false, data: null as never, error: { code: 'INVALID_FORMAT', message: sizeError } };
 
@@ -654,25 +660,27 @@ export async function uploadSite(input: {
   });
 }
 
-/**
- * ZIP 专用的审查式上传。干净的包会直接保存；命中确定性冗余时只创建临时会话，
- * 由调用方展示建议并让用户预览后再确认。
- */
-export async function reviewSiteZip(input: {
-  file: File;
-  entryFile?: string;
+interface ChunkedSiteUpload extends SiteUploadInput {
   entryIndex?: number;
-  title?: string;
-  description?: string;
-  folder?: string;
-  tags?: string;
   targetSiteId?: string;
-  uploadId?: string;
-  onProgress?: (loaded: number, total: number) => void;
-  onStart?: (xhr: XMLHttpRequest) => void;
-  onStage?: (stage: string) => void;
-  signal?: AbortSignal;
-}): Promise<ApiResponse<HostedSiteOptimizationReviewResult>> {
+}
+
+/** ZIP 命中冗余时交给用户预览、确认，其他包直接保存。 */
+export async function reviewSiteZip(input: ChunkedSiteUpload): Promise<ApiResponse<HostedSiteOptimizationReviewResult>> {
+  return uploadSiteInChunks(input);
+}
+
+/** 视频复用分片协议，不需要 ZIP 的首页选择和精简确认。 */
+async function uploadVideo(input: ChunkedSiteUpload): Promise<ApiResponse<HostedSite>> {
+  const result = await uploadSiteInChunks(input);
+  if (!result.success) return result;
+  if (result.data.outcome !== 'saved' || !result.data.site) {
+    return { success: false, data: null as never, error: { code: 'INVALID_FORMAT', message: '未能确认视频已保存，请刷新列表后再试' } };
+  }
+  return { success: true, data: result.data.site, error: null };
+}
+
+async function uploadSiteInChunks(input: ChunkedSiteUpload): Promise<ApiResponse<HostedSiteOptimizationReviewResult>> {
   const sizeError = getWebHostingUploadError(input.file);
   if (sizeError) return { success: false, data: null as never, error: { code: 'INVALID_FORMAT', message: sizeError } };
 
@@ -709,6 +717,7 @@ export async function reviewSiteZip(input: {
     const chunk = input.file.slice(start, Math.min(input.file.size, start + chunkSize));
     let uploaded: ApiResponse<{ uploaded: boolean; chunkIndex: number }> | null = null;
     for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (input.signal?.aborted) return cancelAndAbort();
       uploaded = await uploadOptimizationChunk({
         sessionId,
         chunkIndex: index,
@@ -730,19 +739,24 @@ export async function reviewSiteZip(input: {
     input.onProgress?.(Math.min(input.file.size, start + chunk.size), input.file.size);
   }
 
-  rememberPendingOptimizationSession(sessionId, input.targetSiteId);
-  input.onStage?.('文件已送达，正在提交安全检查');
+  if (input.signal?.aborted) return cancelAndAbort();
+  const video = isWebHostingVideo(input.file);
+  // 快捷上传视频时不能覆盖等待用户确认的 ZIP 会话。
+  if (!video) rememberPendingOptimizationSession(sessionId, input.targetSiteId);
+  input.onStage?.(video ? '视频已上传，正在保存' : '文件已送达，正在提交安全检查');
   let queued = await apiRequest<{ queued: boolean; sessionId: string }>(
     api.webPages.optimizationUploadComplete(encodeURIComponent(sessionId)),
     { method: 'POST', signal: input.signal },
   );
   if (!queued.success && !input.signal?.aborted) {
     await waitForUploadPoll(input.signal);
+    if (input.signal?.aborted) return cancelAndAbort();
     queued = await apiRequest<{ queued: boolean; sessionId: string }>(
       api.webPages.optimizationUploadComplete(encodeURIComponent(sessionId)),
       { method: 'POST', signal: input.signal },
     );
   }
+  if (input.signal?.aborted) return cancelAndAbort();
   if (!queued.success) return queued;
 
   return pollSiteOptimization(sessionId, {
@@ -750,6 +764,27 @@ export async function reviewSiteZip(input: {
     onStage: input.onStage,
     cancelOnAbort: true,
   });
+}
+
+// 已提交的任务可能仍在保存。只重试状态查询，每次读到真实进度后重新计算连续失败次数。
+const statusRetryDelays = [800, 1600, 3200, 5000];
+
+async function querySiteOptimizationStatus(
+  path: string,
+  { signal, onStage }: Pick<SiteUploadInput, 'signal' | 'onStage'>,
+): Promise<ApiResponse<HostedSiteOptimizationUploadStatusResult>> {
+  for (let attempt = 0; ; attempt += 1) {
+    if (signal?.aborted) return { success: false, data: null, error: { code: 'ABORTED', message: '已停止等待' } };
+    const status = await apiRequest<HostedSiteOptimizationUploadStatusResult>(path, { signal });
+    if (status.success || (status.error.code !== 'SERVER_UNAVAILABLE' && status.error.code !== 'NETWORK_ERROR')) {
+      return status;
+    }
+    if (attempt >= statusRetryDelays.length) {
+      return { ...status, error: { ...status.error, message: '暂时无法确认保存结果，请稍后刷新网页列表查看，避免重复上传' } };
+    }
+    onStage?.(`暂时无法获取进度，正在重新查询（${attempt + 1}/${statusRetryDelays.length}）`);
+    await waitForUploadPoll(signal, statusRetryDelays[attempt]);
+  }
 }
 
 async function pollSiteOptimization(
@@ -762,10 +797,11 @@ async function pollSiteOptimization(
 ): Promise<ApiResponse<HostedSiteOptimizationReviewResult>> {
   while (true) {
     if (input.signal?.aborted) return cancelAndAbort();
-    const status = await apiRequest<HostedSiteOptimizationUploadStatusResult>(
+    const status = await querySiteOptimizationStatus(
       api.webPages.optimizationUploadStatus(encodeURIComponent(sessionId)),
-      { signal: input.signal },
+      input,
     );
+    if (input.signal?.aborted) return cancelAndAbort();
     if (!status.success) {
       if (status.error?.code === 'NOT_FOUND') clearPendingOptimizationSession(sessionId);
       return status;
@@ -799,9 +835,9 @@ export async function resumePendingSiteOptimization(input: {
 } = {}): Promise<ApiResponse<HostedSiteOptimizationReviewResult> | null> {
   const pending = getPendingSiteOptimizationSession();
   if (!pending || (pending.targetSiteId ?? undefined) !== (input.targetSiteId ?? undefined)) return null;
-  const status = await apiRequest<HostedSiteOptimizationUploadStatusResult>(
+  const status = await querySiteOptimizationStatus(
     api.webPages.optimizationUploadStatus(encodeURIComponent(pending.sessionId)),
-    { signal: input.signal },
+    input,
   );
   if (!status.success) {
     if (status.error?.code === 'NOT_FOUND') clearPendingOptimizationSession(pending.sessionId);
@@ -847,7 +883,7 @@ function uploadOptimizationChunk(input: {
       try {
         resolve(JSON.parse(xhr.responseText) as ApiResponse<{ uploaded: boolean; chunkIndex: number }>);
       } catch {
-        resolve({ success: false, data: null as never, error: { code: 'INVALID_FORMAT', message: `响应解析失败（HTTP ${xhr.status}）` } });
+        resolve({ success: false, data: null as never, error: { code: 'INVALID_FORMAT', message: '文件上传未完成，请稍后重试' } });
       }
     };
     xhr.onerror = () => {
@@ -871,10 +907,10 @@ function uploadOptimizationChunk(input: {
   });
 }
 
-function waitForUploadPoll(signal?: AbortSignal): Promise<void> {
+function waitForUploadPoll(signal?: AbortSignal, delay = 800): Promise<void> {
   return new Promise(resolve => {
     if (signal?.aborted) { resolve(); return; }
-    const timer = window.setTimeout(done, 800);
+    const timer = window.setTimeout(done, delay);
     const abort = () => done();
     function done() {
       window.clearTimeout(timer);
@@ -920,13 +956,13 @@ export async function cancelSiteOptimization(sessionId: string): Promise<ApiResp
 /**
  * 重传（替换既有站点的文件）。
  *
- * `signal` 是给「中止」那颗按钮用的：这条路径走 `fetch`（FormData 不能过 apiRequest），
- * 拿不到 XHR，所以中止必须靠 AbortController。没有它的话按钮点下去只是把进度屏藏起来，
- * 请求照跑、站点照换 —— 界面说停了，实际没停，比没有这颗按钮更糟。
+ * `signal` 同时用于中止整文件 fetch 和视频分片会话。
  */
 export async function reuploadSite(
   id: string, file: File, uploadId?: string, signal?: AbortSignal,
+  callbacks?: Pick<SiteUploadInput, 'onProgress' | 'onStage'>,
 ): Promise<ApiResponse<HostedSite>> {
+  if (isWebHostingVideo(file)) return uploadVideo({ file, targetSiteId: id, signal, ...callbacks });
   const sizeError = getWebHostingUploadError(file);
   if (sizeError) return { success: false, data: null as never, error: { code: 'INVALID_FORMAT', message: sizeError } };
 

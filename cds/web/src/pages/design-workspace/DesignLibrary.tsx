@@ -618,13 +618,17 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
   const dark = theme === 'dark';
   const brandKind = resolveBoardBrandKind(board);
 
-  // 低对比度、轻线框缩略图（弱化草稿视觉权重，不与正式设计稿封面或下方卡片主标题争夺注意力）
-  const cardBg = dark ? '#1c1f26' : '#fcfbf9';
-  const cardAlt = dark ? '#22262f' : '#f5f3ee';
-  const border = dark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(28, 25, 23, 0.085)';
-  const ink = dark ? '#d4d4d8' : '#57534e';
-  const sub = dark ? '#71717a' : '#a8a29e';
-  const defaultBlock = dark ? '#282c36' : '#ece8e1';
+  // 波点草稿纸缩略图：加深圆点矩阵辨识度并提亮迷你画框层次，一眼区分「草稿画布」与「正式设计单图」且能看清每屏结构细节
+  const canvasBg = dark ? '#13151a' : '#ede9df';
+  const dotFill = dark ? 'rgba(255, 255, 255, 0.24)' : 'rgba(28, 25, 23, 0.28)';
+  const cardBg = dark ? '#1e222b' : '#ffffff';
+  const cardAlt = dark ? '#262b36' : '#f3f0e8';
+  const cardShadow = dark ? 'rgba(0, 0, 0, 0.42)' : 'rgba(28, 25, 23, 0.08)';
+  const border = dark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(28, 25, 23, 0.22)';
+  const darkSurfaceBorder = dark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(28, 25, 23, 0.34)';
+  const ink = dark ? '#e4e4e7' : '#292524';
+  const sub = dark ? '#a1a1aa' : '#78716c';
+  const defaultBlock = dark ? '#2f3543' : '#dfd9cd';
   const brandAccent =
     brandKind === 'cds' ? '#d97757' : brandKind === 'llmgw' ? '#8b5cf6' : '#c97a5e';
 
@@ -642,7 +646,7 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
     compactRow: boolean,
   ) => {
     const pad = w <= 56 ? 4.5 : 6.5;
-    const topY = compactRow ? 12 : 14;
+    const topY = compactRow ? 12.5 : 14.5;
     const availW = Math.max(14, w - pad * 2);
     const availH = Math.max(12, h - topY - 4);
     const heading = meta.headings?.[0]?.slice(0, Math.max(4, Math.floor(availW / 6.5))) ?? '';
@@ -651,14 +655,14 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
       return (
         <g transform={`translate(${pad}, ${topY})`}>
           {heading && availH >= 34 && (
-            <text x="0" y="5.8" fill={labelFill} fillOpacity="0.46" fontSize="5.4" fontWeight="500" fontFamily="Inter, system-ui, sans-serif">
+            <text x="0" y="5.8" fill={labelFill} fillOpacity="0.78" fontSize="5.5" fontWeight="600" fontFamily="Inter, system-ui, sans-serif">
               {heading}
             </text>
           )}
-          <rect x="0" y={heading ? 8.5 : 2} width={availW} height={Math.min(18, availH * 0.34)} rx="2.5" fill={accent} fillOpacity="0.11" />
-          <rect x="0" y={(heading ? 11.5 : 5) + Math.min(18, availH * 0.34)} width={availW} height={Math.min(14, availH * 0.25)} rx="2" fill={innerBlock} fillOpacity="0.62" />
+          <rect x="0" y={heading ? 8.5 : 2} width={availW} height={Math.min(18, availH * 0.34)} rx="2.5" fill={accent} fillOpacity="0.2" stroke={accent} strokeOpacity="0.36" strokeWidth="0.55" />
+          <rect x="0" y={(heading ? 11.5 : 5) + Math.min(18, availH * 0.34)} width={availW} height={Math.min(14, availH * 0.25)} rx="2" fill={innerBlock} fillOpacity="0.88" />
           {availH >= 48 && (
-            <rect x="0" y={availH - 9} width={availW} height="5.5" rx="2.5" fill={accent} fillOpacity="0.34" />
+            <rect x="0" y={availH - 9} width={availW} height="5.5" rx="2.5" fill={accent} fillOpacity="0.58" />
           )}
         </g>
       );
@@ -677,16 +681,19 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
               height={Math.min(13, availH * 0.3)}
               rx="2"
               fill={k === 0 ? accent : innerBlock}
-              fillOpacity={k === 0 ? 0.13 : 0.62}
+              fillOpacity={k === 0 ? 0.22 : 0.86}
+              stroke={k === 0 ? accent : 'none'}
+              strokeOpacity={k === 0 ? 0.38 : 0}
+              strokeWidth="0.55"
             />
           ))}
-          <rect x="0" y={Math.min(16, availH * 0.37)} width={availW} height={Math.max(10, availH - Math.min(18, availH * 0.4))} rx="2.5" fill={innerBlock} fillOpacity="0.52" />
+          <rect x="0" y={Math.min(16, availH * 0.37)} width={availW} height={Math.max(10, availH - Math.min(18, availH * 0.4))} rx="2.5" fill={innerBlock} fillOpacity="0.76" />
           <polyline
             points={`3,${availH - 6} ${availW * 0.3},${availH - 11} ${availW * 0.58},${availH - 8.5} ${availW - 3},${availH - 14}`}
             fill="none"
             stroke={accent}
-            strokeOpacity="0.45"
-            strokeWidth="1"
+            strokeOpacity="0.85"
+            strokeWidth="1.25"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
@@ -699,10 +706,10 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
       const sideW = Math.max(8, availW - mainW - 3);
       return (
         <g transform={`translate(${pad}, ${topY})`}>
-          <rect x="0" y="0" width={mainW} height={availH} rx="2" fill={innerBlock} fillOpacity="0.5" />
-          <rect x="3" y="4" width={Math.max(6, mainW * 0.55)} height="2.8" rx="1.2" fill={labelFill} fillOpacity="0.34" />
-          <rect x="3" y="9.5" width={Math.max(6, mainW - 6)} height={Math.max(6, availH * 0.32)} rx="1.8" fill={accent} fillOpacity="0.1" />
-          <rect x={mainW + 3} y="0" width={sideW} height={availH} rx="2" fill={accent} fillOpacity="0.08" stroke={accent} strokeOpacity="0.18" strokeWidth="0.55" />
+          <rect x="0" y="0" width={mainW} height={availH} rx="2" fill={innerBlock} fillOpacity="0.76" />
+          <rect x="3" y="4" width={Math.max(6, mainW * 0.55)} height="2.8" rx="1.2" fill={labelFill} fillOpacity="0.58" />
+          <rect x="3" y="9.5" width={Math.max(6, mainW - 6)} height={Math.max(6, availH * 0.32)} rx="1.8" fill={accent} fillOpacity="0.2" />
+          <rect x={mainW + 3} y="0" width={sideW} height={availH} rx="2" fill={accent} fillOpacity="0.16" stroke={accent} strokeOpacity="0.38" strokeWidth="0.65" />
         </g>
       );
     }
@@ -713,21 +720,21 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
     const rowCount = compactRow ? 2 : 3;
     return (
       <g transform={`translate(${pad}, ${topY})`}>
-        {railW > 0 && <rect x="0" y="0" width={railW} height={availH} rx="1.8" fill={innerBlock} fillOpacity="0.55" />}
+        {railW > 0 && <rect x="0" y="0" width={railW} height={availH} rx="1.8" fill={innerBlock} fillOpacity="0.88" />}
         {heading ? (
-          <text x={bodyX} y="5.4" fill={labelFill} fillOpacity="0.46" fontSize="5.2" fontWeight="500" fontFamily="Inter, system-ui, sans-serif">
+          <text x={bodyX} y="5.5" fill={labelFill} fillOpacity="0.78" fontSize="5.3" fontWeight="600" fontFamily="Inter, system-ui, sans-serif">
             {heading}
           </text>
         ) : (
-          <rect x={bodyX} y="1" width={bodyW * 0.5} height="3" rx="1.3" fill={labelFill} fillOpacity="0.32" />
+          <rect x={bodyX} y="1" width={bodyW * 0.5} height="3" rx="1.3" fill={labelFill} fillOpacity="0.55" />
         )}
         {Array.from({ length: rowCount }).map((_, rIdx) => {
           const ry = 8.5 + rIdx * (compactRow ? 8.5 : 11);
           if (ry + 6 > availH) return null;
           return (
             <g key={rIdx}>
-              <rect x={bodyX} y={ry} width={bodyW} height={compactRow ? 5.8 : 7.5} rx="1.8" fill={rIdx === 0 ? accent : innerBlock} fillOpacity={rIdx === 0 ? 0.1 : 0.56} />
-              <rect x={bodyX + 3} y={ry + 1.8} width={bodyW * (rIdx % 2 === 0 ? 0.44 : 0.34)} height="2" rx="1" fill={labelFill} fillOpacity="0.28" />
+              <rect x={bodyX} y={ry} width={bodyW} height={compactRow ? 5.8 : 7.5} rx="1.8" fill={rIdx === 0 ? accent : innerBlock} fillOpacity={rIdx === 0 ? 0.2 : 0.84} />
+              <rect x={bodyX + 3} y={ry + 1.8} width={bodyW * (rIdx % 2 === 0 ? 0.46 : 0.36)} height="2.1" rx="1" fill={labelFill} fillOpacity="0.5" />
             </g>
           );
         })}
@@ -743,17 +750,17 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
       aria-hidden="true"
     >
       <defs>
-        <pattern id={patternId} width="14" height="14" patternUnits="userSpaceOnUse">
-          <circle cx="3" cy="3" r="0.8" fill="var(--db-canvas-dot)" />
+        <pattern id={patternId} width="10" height="10" patternUnits="userSpaceOnUse">
+          <circle cx="3" cy="3" r="1.15" fill={dotFill} />
         </pattern>
       </defs>
-      <rect width="260" height="150" fill="var(--db-canvas-bg)" />
-      <rect width="260" height="150" fill={`url(#${patternId})`} opacity="0.45" />
+      <rect width="260" height="150" fill={canvasBg} />
+      <rect width="260" height="150" fill={`url(#${patternId})`} />
 
       {previewFrames.length === 0 ? (
         <g transform="translate(74, 42)">
-          <rect width="112" height="66" rx="7" fill={cardAlt} fillOpacity="0.65" stroke={border} strokeWidth="0.85" strokeDasharray="3 2.5" />
-          <text x="56" y="36" textAnchor="middle" fill={sub} fontSize="8" fontWeight="450" fontFamily="Inter, system-ui, sans-serif">空白草稿</text>
+          <rect width="112" height="66" rx="7" fill={cardBg} fillOpacity="0.88" stroke={border} strokeWidth="1" strokeDasharray="3.5 2.5" />
+          <text x="56" y="36" textAnchor="middle" fill={sub} fontSize="8.2" fontWeight="550" fontFamily="Inter, system-ui, sans-serif">空白草稿</text>
         </g>
       ) : useTwoRowMatrix ? (
         (() => {
@@ -769,20 +776,24 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
             const y = 17 + row * (cardH + gapY);
             const meta = extractBoardFramePreviewMeta(f);
             const fDark = Boolean(meta.dark);
-            const surface = fDark ? '#181a21' : cardBg;
-            const topStrip = fDark ? '#20232c' : cardAlt;
-            const innerBlock = fDark ? '#262a35' : defaultBlock;
-            const labelFill = fDark ? '#d4d4d8' : ink;
+            const surface = fDark ? '#181b22' : cardBg;
+            const topStrip = fDark ? '#222631' : cardAlt;
+            const innerBlock = fDark ? '#2d3342' : defaultBlock;
+            const labelFill = fDark ? '#f4f4f5' : ink;
+            const frameStroke = fDark ? darkSurfaceBorder : border;
+            const dividerStroke = fDark ? 'rgba(255, 255, 255, 0.13)' : border;
             const accent = meta.accent ?? brandAccent;
             return (
               <g key={f.id} transform={`translate(${x}, ${y})`}>
-                <rect width={cardW} height={cardH} rx="5" fill={surface} stroke={border} strokeWidth="0.75" />
-                <rect x="0.6" y="0.6" width={cardW - 1.2} height="9.5" rx="4.2" fill={topStrip} fillOpacity="0.78" />
-                <circle cx="6" cy="5.4" r="1.6" fill={accent} fillOpacity="0.52" />
-                <text x="10.2" y="7.5" fill={labelFill} fillOpacity="0.48" fontSize="5.8" fontWeight="500" fontFamily="var(--cds-font-mono)">
+                <rect x="0.6" y="1.4" width={cardW} height={cardH} rx="5" fill={cardShadow} />
+                <rect width={cardW} height={cardH} rx="5" fill={surface} stroke={frameStroke} strokeWidth="0.95" />
+                <rect x="0.6" y="0.6" width={cardW - 1.2} height="9.8" rx="4.2" fill={topStrip} />
+                <line x1="0.8" y1="10.4" x2={cardW - 0.8} y2="10.4" stroke={dividerStroke} strokeWidth="0.65" />
+                <circle cx="6" cy="5.5" r="1.75" fill={accent} fillOpacity="0.88" />
+                <text x="10.4" y="7.6" fill={labelFill} fillOpacity="0.84" fontSize="5.9" fontWeight="600" fontFamily="var(--cds-font-mono)">
                   {f.code.slice(0, 5)}
                 </text>
-                <text x={cardW - 5} y="7.4" textAnchor="end" fill={labelFill} fillOpacity="0.38" fontSize="5.2" fontFamily="Inter, system-ui, sans-serif">
+                <text x={cardW - 5} y="7.5" textAnchor="end" fill={labelFill} fillOpacity="0.66" fontSize="5.3" fontWeight="500" fontFamily="Inter, system-ui, sans-serif">
                   {f.title.slice(0, 8)}
                 </text>
                 {renderArchetypeBody(meta, cardW, cardH, accent, labelFill, innerBlock, true)}
@@ -805,21 +816,25 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
             const x = startX + idx * (cardW + gap);
             const meta = extractBoardFramePreviewMeta(f);
             const fDark = Boolean(meta.dark);
-            const surface = fDark ? '#181a21' : cardBg;
-            const topStrip = fDark ? '#20232c' : cardAlt;
-            const innerBlock = fDark ? '#262a35' : defaultBlock;
-            const labelFill = fDark ? '#d4d4d8' : ink;
+            const surface = fDark ? '#181b22' : cardBg;
+            const topStrip = fDark ? '#222631' : cardAlt;
+            const innerBlock = fDark ? '#2d3342' : defaultBlock;
+            const labelFill = fDark ? '#f4f4f5' : ink;
+            const frameStroke = fDark ? darkSurfaceBorder : border;
+            const dividerStroke = fDark ? 'rgba(255, 255, 255, 0.13)' : border;
             const accent = meta.accent ?? brandAccent;
             return (
               <g key={f.id} transform={`translate(${x}, 21)`}>
-                <rect width={cardW} height={frameH} rx="5.5" fill={surface} stroke={border} strokeWidth="0.75" />
-                <rect x="0.6" y="0.6" width={cardW - 1.2} height="10.2" rx="4.6" fill={topStrip} fillOpacity="0.78" />
-                <circle cx="6.2" cy="5.7" r="1.7" fill={accent} fillOpacity="0.52" />
-                <text x="10.6" y="7.9" fill={labelFill} fillOpacity="0.48" fontSize="6" fontWeight="500" fontFamily="var(--cds-font-mono)">
+                <rect x="0.6" y="1.5" width={cardW} height={frameH} rx="5.5" fill={cardShadow} />
+                <rect width={cardW} height={frameH} rx="5.5" fill={surface} stroke={frameStroke} strokeWidth="0.95" />
+                <rect x="0.6" y="0.6" width={cardW - 1.2} height="10.4" rx="4.6" fill={topStrip} />
+                <line x1="0.8" y1="11" x2={cardW - 0.8} y2="11" stroke={dividerStroke} strokeWidth="0.65" />
+                <circle cx="6.2" cy="5.8" r="1.8" fill={accent} fillOpacity="0.88" />
+                <text x="10.8" y="8" fill={labelFill} fillOpacity="0.84" fontSize="6.1" fontWeight="600" fontFamily="var(--cds-font-mono)">
                   {f.code.slice(0, 5)}
                 </text>
                 {cardW >= 82 && (
-                  <text x={cardW - 5} y="7.8" textAnchor="end" fill={labelFill} fillOpacity="0.38" fontSize="5.4" fontFamily="Inter, system-ui, sans-serif">
+                  <text x={cardW - 5} y="7.9" textAnchor="end" fill={labelFill} fillOpacity="0.66" fontSize="5.5" fontWeight="500" fontFamily="Inter, system-ui, sans-serif">
                     {f.title.slice(0, 10)}
                   </text>
                 )}
@@ -1108,7 +1123,6 @@ function DesignCard({
         </div>
       )}
       <div className="dw-card-provenance">
-        <span className="dw-card-person" title={designPublisherLabel(version.publisher.label)}>{designPublisherLabel(version.publisher.label).slice(0, 1)}</span>
         <code>V{version.version}</code>
         {entry.comments.length > 0 && <small className="dw-card-comments"><MessageSquare />{entry.comments.length}</small>}
         <span className="dw-card-framework">{framework
@@ -1645,12 +1659,8 @@ function DesignBoardCard({
           </div>
         )}
         <div className="dw-card-provenance">
-          <span className="dw-card-person" title={designPublisherLabel(board.ownerLabel ?? board.author.label)}>{designPublisherLabel(board.ownerLabel ?? board.author.label).slice(0, 1)}</span>
           <code>{board.id}</code>
           <small className="dw-card-framework">{board.deviceHint}</small>
-          <time className="db-board-meta-time" dateTime={board.updatedAt} title={designUpdatedFullTitle(board.updatedAt, boardChangeSummary.detail)}>
-            {designUpdatedTimeLabel(board.updatedAt)}
-          </time>
         </div>
       </footer>
     </SurfaceCard>
@@ -2455,8 +2465,8 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
         </span>
         <footer>
           <div className="dw-card-heading"><strong className="dw-card-title">{brief.title}</strong></div>
-          <div className="dw-card-meta"><span className="dw-status">待出稿</span><time dateTime={brief.sharedAt}>{designUpdatedTimeLabel(brief.sharedAt)}</time></div>
-          <div className="dw-card-provenance"><small>{brief.assignee?.label ?? '等设计方认领'}</small></div>
+          <div className="dw-card-meta"><span className="db-card-meta-lead"><span className="dw-status">待出稿</span></span><time className="db-card-time" dateTime={brief.sharedAt}>{designUpdatedTimeLabel(brief.sharedAt)}</time></div>
+          <div className="dw-card-provenance"><small className="dw-card-framework">{brief.assignee?.label ?? '等设计方认领'}</small></div>
         </footer>
       </Link>
     </SurfaceCard>

@@ -26,6 +26,9 @@ public sealed class RegistryAssetStorage : IAssetStorage, IAssetStorageRuntimeIn
 
     public string ProviderName => _providerName;
     public IDirectFilmStorage? DirectFilms => _inner.DirectFilms;
+    public bool SupportsPrivateHostedVideoPreview => _inner.SupportsPrivateHostedVideoPreview;
+    public Uri? SignHostedPreviewVideo(string key, DateTime sessionExpiresAt) =>
+        _inner.SignHostedPreviewVideo(key, sessionExpiresAt);
 
     /// <summary>
     /// AsyncLocal 允许调用方在特定上下文中覆盖 scope（如 Worker 中标记 "generated"）。
@@ -43,6 +46,8 @@ public sealed class RegistryAssetStorage : IAssetStorage, IAssetStorageRuntimeIn
         _registry = db.Database.GetCollection<AssetRegistryEntry>(collectionName);
         _providerName = providerName;
         _logger = logger;
+        if (inner is TencentCosStorage cos) cos.VideoLogs = db.ApiRequestLogs;
+        if (inner is CloudflareR2Storage r2) r2.VideoLogs = db.ApiRequestLogs;
     }
 
     /// <summary>
@@ -141,6 +146,25 @@ public sealed class RegistryAssetStorage : IAssetStorage, IAssetStorageRuntimeIn
         if (IsIntegrationTestKey(key)) return;
         var url = _inner.BuildUrlForKey(key);
         await LogRegistryAsync("write", key, null, url, InferDomainFromKey(key), InferTypeFromKey(key), contentType, bytes.Length);
+    }
+
+    public async Task UploadStreamToKeyAsync(string key, Stream source, long length, string contentType,
+        CancellationToken ct, string? cacheControl = null)
+    {
+        await _inner.UploadStreamToKeyAsync(key, source, length, contentType, ct, cacheControl);
+        if (IsIntegrationTestKey(key)) return;
+        await LogRegistryAsync("write", key, null, _inner.BuildUrlForKey(key),
+            InferDomainFromKey(key), InferTypeFromKey(key), contentType, length);
+    }
+
+    public async Task<long> CopyVideoToKeyAsync(string sourceKey, string destinationKey, long length, string contentType,
+        CancellationToken ct, string? cacheControl = null)
+    {
+        var copied = await _inner.CopyVideoToKeyAsync(sourceKey, destinationKey, length, contentType, ct, cacheControl);
+        if (!IsIntegrationTestKey(destinationKey))
+            await LogRegistryAsync("write", destinationKey, null, _inner.BuildUrlForKey(destinationKey),
+                InferDomainFromKey(destinationKey), InferTypeFromKey(destinationKey), contentType, copied);
+        return copied;
     }
 
     public string BuildUrlForKey(string key)
