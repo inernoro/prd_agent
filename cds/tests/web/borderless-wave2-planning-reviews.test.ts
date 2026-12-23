@@ -200,6 +200,43 @@ describe('CDS Wave 2 borderless surface & data parity guards (Engineering Planni
     expect(demoFocusedHtml).not.toContain('打开详情');
     expect(demoFocusedHtml).toContain('data-key="debt:DEBT-BACKLOG-1"');
     expect(demoFocusedHtml).toContain('aria-label="DEBT-BACKLOG-1 的因果和关联"');
+
+    // 5. When >5 unlinked closed debts exist in range, focusing a previewed closed debt keeps the 3-bar preview stable without reshuffling
+    const manyClosedBoard: PlanningBoard = {
+      ...board,
+      timeline: {
+        ...board.timeline,
+        debts: [
+          ...board.timeline.debts,
+          ...([2, 3, 4, 5, 6] as const).map(n => ({
+            id: `DEBT-PAID-${n}`,
+            title: `历史还清记录 ${n}`,
+            status: 'repaid' as const,
+            priority: 'low' as const,
+            createdAt,
+            updatedAt: createdAt,
+            discoveredAt: '2026-12-10',
+            closedAt: `2026-12-${22 - n}`,
+          })),
+        ],
+      },
+    };
+    const closedDefaultHtml = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(TimelineHarness, { board: manyClosedBoard })));
+    expect(closedDefaultHtml).toContain('展开其余 3 笔已结记录');
+    expect(closedDefaultHtml).toContain('data-key="debt:DEBT-PAID-1"');
+    expect(closedDefaultHtml).not.toContain('data-key="debt:DEBT-PAID-4"');
+
+    const closedFocusPreviewHtml = renderToStaticMarkup(
+      createElement(MemoryRouter, null, createElement(TimelineHarness, { board: manyClosedBoard, focus: 'debt:DEBT-PAID-1' })),
+    );
+    expect(closedFocusPreviewHtml).toContain('展开其余 3 笔已结记录');
+    expect(closedFocusPreviewHtml).not.toContain('data-key="debt:DEBT-PAID-4"');
+
+    const closedFocusHiddenHtml = renderToStaticMarkup(
+      createElement(MemoryRouter, null, createElement(TimelineHarness, { board: manyClosedBoard, focus: 'debt:DEBT-PAID-5' })),
+    );
+    expect(closedFocusHiddenHtml).toContain('data-key="debt:DEBT-PAID-5"');
+    expect(closedFocusHiddenHtml).toContain('展开其余 2 笔已结记录');
   });
 
   it('suppresses mechanical single-page ReviewPagination footers while preserving multi-page and out-of-range pagination', () => {

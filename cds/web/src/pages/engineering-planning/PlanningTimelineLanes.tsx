@@ -52,27 +52,33 @@ export function PlanningTimelineLanes({ data, model, weeks, onWeeks, focus, onFo
     [selected?.key, near],
   );
   const inRange = (date: string) => date >= range.start && date < range.end;
-  const visible = items.filter(item => lit.has(item.key) || inRange(item.start) || item.marks.some(mark => inRange(mark.at))
-    || (item.lane === 'debt' && item.open ? false : item.start < range.end && item.end >= range.start));
+  const inWindow = (item: TimeItem) => inRange(item.start) || item.marks.some(mark => inRange(mark.at))
+    || (item.lane === 'debt' && item.open ? false : item.start < range.end && item.end >= range.start);
+  const visible = items.filter(item => lit.has(item.key) || inWindow(item));
   const earlier = items.length - visible.length;
   const linkedDebtKeys = useMemo(
     () => new Set(relations.flatMap(rel => [rel.from, rel.to]).filter(key => key.startsWith('debt:'))),
     [relations],
   );
   const visibleClosedDebtAllowance = useMemo(() => {
-    const unlinkedClosed = visible
-      .filter(item => item.lane === 'debt' && !item.open && !item.due && !linkedDebtKeys.has(item.key) && !lit.has(item.key))
+    const unlinkedClosedInWindow = items
+      .filter(item => inWindow(item) && item.lane === 'debt' && !item.open && !item.due && !linkedDebtKeys.has(item.key))
       .sort((a, b) => b.end.localeCompare(a.end) || b.start.localeCompare(a.start) || a.id.localeCompare(b.id));
-    if (showAllClosedDebts || unlinkedClosed.length <= MAX_DEFAULT_UNLINKED_CLOSED_DEBTS) {
-      return { keys: new Set(unlinkedClosed.map(item => item.key)), hiddenCount: 0, totalUnlinkedClosed: unlinkedClosed.length };
+    if (showAllClosedDebts || unlinkedClosedInWindow.length <= MAX_DEFAULT_UNLINKED_CLOSED_DEBTS) {
+      return {
+        keys: new Set(unlinkedClosedInWindow.map(item => item.key)),
+        hiddenCount: 0,
+        totalUnlinkedClosed: unlinkedClosedInWindow.length,
+      };
     }
-    const shown = unlinkedClosed.slice(0, PREVIEW_UNLINKED_CLOSED_DEBTS);
+    const baseKeys = new Set(unlinkedClosedInWindow.slice(0, PREVIEW_UNLINKED_CLOSED_DEBTS).map(item => item.key));
+    const hiddenCount = unlinkedClosedInWindow.filter(item => !baseKeys.has(item.key) && !lit.has(item.key)).length;
     return {
-      keys: new Set(shown.map(item => item.key)),
-      hiddenCount: unlinkedClosed.length - shown.length,
-      totalUnlinkedClosed: unlinkedClosed.length,
+      keys: baseKeys,
+      hiddenCount,
+      totalUnlinkedClosed: unlinkedClosedInWindow.length,
     };
-  }, [visible, linkedDebtKeys, lit, showAllClosedDebts]);
+  }, [items, range.start, range.end, linkedDebtKeys, lit, showAllClosedDebts]);
   const allDebts = useMemo(() => items.filter(item => item.lane === 'debt'), [items]);
   const debtSummary = useMemo(() => {
     const open = unpaidTotal ?? allDebts.filter(item => item.open).length;
