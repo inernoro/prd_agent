@@ -619,11 +619,11 @@ function BoardMiniThumbnail({ board, theme }: { board: DesignBoardEntry; theme: 
   const brandKind = resolveBoardBrandKind(board);
 
   // 波点草稿纸缩略图：加深圆点矩阵辨识度并提亮迷你画框层次，一眼区分「草稿画布」与「正式设计单图」且能看清每屏结构细节
-  const canvasBg = dark ? '#13151a' : '#ede9df';
-  const dotFill = dark ? 'rgba(255, 255, 255, 0.24)' : 'rgba(28, 25, 23, 0.28)';
+  const canvasBg = dark ? '#12141a' : '#eae5da';
+  const dotFill = dark ? 'rgba(255, 255, 255, 0.31)' : 'rgba(28, 25, 23, 0.36)';
   const cardBg = dark ? '#1e222b' : '#ffffff';
   const cardAlt = dark ? '#262b36' : '#f3f0e8';
-  const cardShadow = dark ? 'rgba(0, 0, 0, 0.42)' : 'rgba(28, 25, 23, 0.08)';
+  const cardShadow = dark ? 'rgba(0, 0, 0, 0.48)' : 'rgba(28, 25, 23, 0.12)';
   const border = dark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(28, 25, 23, 0.22)';
   const darkSurfaceBorder = dark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(28, 25, 23, 0.34)';
   const ink = dark ? '#e4e4e7' : '#292524';
@@ -2007,6 +2007,10 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const folderOf = (entry: DesignEntry) => entry.scope ? scopeKey(entry.scope) : groupOf(entry);
   const boardGroupOf = (board: DesignBoardEntry) => resolveMappedGroupName(board.group);
   const boardFolderOf = (board: DesignBoardEntry) => board.scope ? scopeKey(board.scope) : boardGroupOf(board);
+  const workspaceHasBoards = boards.length > 0;
+  const hasAnyBoards = workspaceHasBoards || kindFilter !== 'all';
+  const isOuterRootDesign = (row: DesignEntry) =>
+    !row.scope && groupOf(row) === '未分组' && (workspaceHasBoards || entryWasMovedToRoot(row, folderAliases));
   const folders = new Map<string, { name: string; entries: DesignEntry[]; boards: DesignBoardEntry[]; scope?: DesignModuleRef; isCustom?: boolean }>();
   for (const { owner, module: child } of systemModules) {
     const ref = { systemId: owner.id, moduleId: child.id };
@@ -2018,8 +2022,8 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     }
   }
   for (const row of drafts.filter(inScope)) {
+    if (isOuterRootDesign(row)) continue;
     const key = folderOf(row);
-    if (key === '未分组' && entryWasMovedToRoot(row, folderAliases)) continue;
     const folder = folders.get(key);
     if (folder) folder.entries.push(row);
     else if (!row.scope) folders.set(key, { name: key, entries: [row], boards: [] });
@@ -2082,7 +2086,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
 
   const designsInGroupScope = designsWithoutFolderFilter.filter(row => {
     if (!query.group) return true;
-    if (isUnfiledRootFilter) return !row.scope && groupOf(row) === '未分组';
+    if (isUnfiledRootFilter) return isOuterRootDesign(row);
     return groupOf(row) === query.group || folderOf(row) === query.group;
   });
   const boardsInGroupScope = boardsWithoutFolderFilter.filter(board => {
@@ -2091,7 +2095,6 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     return boardGroupOf(board) === query.group || boardFolderOf(board) === query.group;
   });
 
-  const hasAnyBoards = boards.length > 0 || kindFilter !== 'all';
   const showDesigns = kindFilter !== 'board';
   const showBoards = kindFilter !== 'design';
 
@@ -2156,11 +2159,8 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const selected = showDesigns ? selectedDesigns : [];
   const visibleBoards = showBoards ? selectedBoards : [];
 
-  const unfoldedAllCount =
-    (showDesigns ? designsWithoutFolderFilter.length : 0) +
-    (showBoards ? boardsWithoutFolderFilter.length : 0);
   const unfiledRootCount =
-    (showDesigns ? designsWithoutFolderFilter.filter(row => !row.scope && groupOf(row) === '未分组').length : 0) +
+    (showDesigns ? designsWithoutFolderFilter.filter(isOuterRootDesign).length : 0) +
     (showBoards ? boardsWithoutFolderFilter.filter(b => !b.scope && boardGroupOf(b) === '未分组').length : 0);
 
   const filteredTabBoards = visibleBoards;
@@ -2498,7 +2498,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     const outdated = adopted === undefined ? 0 : used.filter(({ binding }) => binding.frameworkVersion !== undefined && binding.frameworkVersion < adopted).length;
     if (surface !== 'tile') return <SurfaceCard asChild key={row.id} surfaceId={`framework:${row.id}:${surface}`}><button type="button" className="dw-surface dw-framework-card dw-fwc" data-framework={row.id}
       title={charter?.intent} onClick={() => onFramework(row.id)}>
-      <span className="dw-fwc-preview"><FrameworkPreview material={latest.material} ruleCount={latest.libraryRuleCount} /></span>
+      <span className="dw-fwc-preview"><FrameworkPreview frameworkId={row.id} material={latest.material} ruleCount={latest.libraryRuleCount} /></span>
       <span className="dw-fwc-info">
         <strong>{latest.title}</strong>
         <span className="dw-fwc-meta"><FrameworkStatus revision={latest} /><code>{row.id} v{latest.version}</code>
@@ -2532,7 +2532,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     return dCount + bCount;
   };
   const namedRailFolders = populatedFolders.filter(([key]) => key !== '未分组');
-  const VISIBLE_RAIL_FOLDERS = 10;
+  const VISIBLE_RAIL_FOLDERS = 5;
   const visibleRailFolders = (() => {
     if (showAllFolders || Boolean(draggingItem) || namedRailFolders.length <= VISIBLE_RAIL_FOLDERS) {
       return namedRailFolders;
@@ -2548,7 +2548,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     }
     return head;
   })();
-  const VISIBLE_RAIL_TAGS = 8;
+  const VISIBLE_RAIL_TAGS = 6;
   const visibleTagStats = (() => {
     if (showAllTags || tagStats.length <= VISIBLE_RAIL_TAGS) return tagStats;
     const head = tagStats.slice(0, VISIBLE_RAIL_TAGS);
@@ -2587,7 +2587,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     | { kind: 'board'; at: string; id: string; board: DesignBoardEntry }
   > = [
     ...selected
-      .filter(row => !row.scope && entryWasMovedToRoot(row, folderAliases))
+      .filter(isOuterRootDesign)
       .map(entry => ({ kind: 'design' as const, at: designEntryUpdatedAt(entry), id: entry.id, entry })),
     ...visibleBoards
       .filter(b => !b.scope && boardGroupOf(b) === '未分组')
@@ -2676,8 +2676,10 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           <button type="button" className="ep-button ep-icon-button" aria-label="关闭" onClick={() => setFrameworksOpen(false)}><X /></button></header>
         <p className="dw-muted">稿件按框架出稿：框架定公共壳、令牌和规则，门禁按它检查。</p>
         <div className="dw-fw-drawer-list">{frameworkTiles('drawer')}</div>
-        <button type="button" className="ep-link" onClick={() => { setFrameworksOpen(false); onChange({ view: 'frameworks', framework: '', frameworkFilter: '' }); }}>打开框架页</button>
-        <div className="dw-fw-ways"><Link className="ep-link" to={designWayLibraryPath(workspace.projectId)} onClick={() => setFrameworksOpen(false)}>验收方式</Link></div>
+        <footer className="dw-fw-drawer-foot">
+          <button type="button" className="ep-button dw-fw-drawer-action" onClick={() => { setFrameworksOpen(false); onChange({ view: 'frameworks', framework: '', frameworkFilter: '' }); }}>打开框架页</button>
+          <Link className="ep-button dw-fw-drawer-action" to={designWayLibraryPath(workspace.projectId)} onClick={() => setFrameworksOpen(false)}>验收方式</Link>
+        </footer>
       </aside>
     </>}
     <div className="db-library-shell" data-has-rail={showLibraryRail || undefined}>
@@ -2698,7 +2700,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 onClick={() => onChange({ view: '', group: '', module: '', focus: '' })}
                 title="一次性看全部稿件与草稿，不按文件夹折叠，严格按最新更新时间倒序排列"
               >
-                全部 · 按更新 {unfoldedAllCount}
+                全部 · 按更新
               </button>
               <button
                 type="button"
@@ -3135,12 +3137,12 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
       {frameworkList ? (visibleFrameworks.length ? <DesignFrameworkHub workspace={workspace} frameworks={visibleFrameworks} designs={drafts} command={command} onSelectFramework={onFramework} />
         : <p className="dw-placeholder">此范围还没有已登记的设计框架。</p>)
         : <>
-          {/* 空间结论横条（借鉴 MAP 网页托管 libraryHeadline + TeamSpaceHeader：结论先行 + 团队协作成员标识 + 目录返回） */}
-          {showLibraryRail && (
+          {/* 空间上下文轻条（文件夹视图静默隐藏冗余灰横幅；默认视图去底线且不重复打印总数；筛选态转为浅底无框胶囊条） */}
+          {showLibraryRail && (!isFoldersWallView || Boolean(draggingItem)) && (
             <div
               className="db-library-headline"
               data-testid="design-library-headline"
-              data-filtered={(hasActiveRailFilter || isFoldersWallView || Boolean(draggingItem)) ? 'true' : undefined}
+              data-filtered={(hasActiveRailFilter || isInsideNamedFolder || isUnfiledRootFilter || Boolean(draggingItem)) ? 'true' : undefined}
             >
               <div className="db-headline-main">
                 <strong className="db-headline-lead">
@@ -3172,12 +3174,15 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                       共 {populatedFolders.length} 个文件夹
                       {outerRootItems.length > 0 ? ` · 外层未归档 ${outerRootItems.length} 项` : ''}
                     </>
-                  ) : (
+                  ) : (hasActiveRailFilter || isInsideNamedFolder || isUnfiledRootFilter) ? (
                     <>
                       共 {flatStreamItems.length + (showAttentionOnOverview ? pendingTotal : 0)} 项
-                      {hasAnyBoards && !activeFocusFilter ? `（${totalDesignCount} 份设计稿 · ${totalBoardCount} 份草稿）` : hasAnyBoards ? `（${totalDesignCount} 份设计稿 · ${totalBoardCount} 份草稿${activeFocusFilter === 'mine' && pendingBriefs.length > 0 ? ` · ${pendingBriefs.length} 份需求` : ''}）` : ''}
-                      {isFlatChronologicalMode ? ' · 按时间结构分段平铺' : ''}
-                      {recent7dCount > 0 && !activeFocusFilter ? ` · 近 7 天活跃 ${recent7dCount} 项` : ''}
+                      {hasAnyBoards ? `（${totalDesignCount} 份设计稿 · ${totalBoardCount} 份草稿${activeFocusFilter === 'mine' && pendingBriefs.length > 0 ? ` · ${pendingBriefs.length} 份需求` : ''}）` : ''}
+                    </>
+                  ) : (
+                    <>
+                      {hasAnyBoards ? `${totalDesignCount} 份设计稿 · ${totalBoardCount} 份草稿` : '按更新时间倒序平铺'}
+                      {recent7dCount > 0 ? ` · 近 7 天活跃 ${recent7dCount} 项` : ''}
                     </>
                   )}
                 </span>

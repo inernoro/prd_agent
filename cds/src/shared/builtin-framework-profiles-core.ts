@@ -51,7 +51,7 @@ export const FW_CDS_UI_PROFILE: DesignFrameworkProfile = {
   summary00:
     'CDS 负责项目接入、分支预览、部署诊断、工程规划与设计门禁验收。任何一屏都在 2 秒内回答「当前构建/稿件卡在哪一步、下一步点哪个主动作」，严禁套娃边框、多处口径打架或前端假定提交成功。',
   summary01:
-    '桌面与移动共用同一份根令牌（cds/web/src/index.css）：暖纸浅底 / 深岩蓝暗底、三层表面（base / raised / sunken）、1px 发丝线、炽橙主动作。白天主题严禁任何暗色硬编码底块。',
+    '桌面与移动共用同一份根令牌（cds/web/src/index.css）：暖纸浅底 / 深岩蓝暗底、三层表面（base / raised / sunken）、同面无横竖分割线、toolbar-fill 浅底无框控件、无腰斩抬升卡片与炽橙唯一主动作。白天主题严禁任何暗色硬编码底块。',
   summary03:
     '14 类交付控制面核心组件全部由真实 DOM 与根令牌实时渲染，覆盖按钮四级分工表、三态稿件单据卡、下一步行动卡、策略选项卡片、步进器、抽屉与门禁进度条。',
   summary04:
@@ -94,17 +94,17 @@ export const FW_CDS_UI_PROFILE: DesignFrameworkProfile = {
     },
     {
       pin: '03',
-      element: '模块页头与筛选工具条',
-      selectorOrFile: 'ProjectListPage / .dw-head',
-      spec: '模块主标题 H1（如「项目 20」）居左，唯一实心炽橙主推进按钮（如「+ 新建项目」）居右；次行左放底线状态筛选页签，右放凹陷检索槽（支持 Ctrl K）与视图切换。',
-      forbidden: '严禁一排并列两个实心炽橙按钮；无权限动作直接不渲染，不放点不动的灰按钮。',
+      element: '模块页头与无横线筛选工具条',
+      selectorOrFile: 'ProjectListPage / .dw-library-bar / .cds-bl-toolbar',
+      spec: '模块主标题居左，唯一实心炽橙主推进按钮居右；工具条不画通栏底横线，搜索框、单箭头下拉框、分段切换与次按钮统一采用 surface-sunken 浅底无框填充（toolbar-fill）。',
+      forbidden: '严禁一排并列两个实心炽橙按钮；严禁叠压多层通栏横线或出现下拉框双箭头；无权限动作直接不渲染。',
     },
     {
       pin: '04',
-      element: '内嵌圆角主工作区与服务卡片网格（.cds-main）',
-      selectorOrFile: 'index.css · border-radius: 1.15rem + .cds-card-grid',
-      spec: '.cds-main 作为内嵌大圆角暖纸画布坐在凹陷外框内，严格按 surface-base -> surface-raised -> surface-sunken 三层表面分层，自适应多列卡片内嵌真实服务栈磁贴。',
-      forbidden: '严禁五层圆角灰框套娃；严禁白天主题出现任何暗色背景硬编码。',
+      element: '内嵌圆角主工作区、同面左轨与无腰斩卡片（.cds-main）',
+      selectorOrFile: 'index.css · border-radius: 1.15rem + .cds-bl-card / .cds-bl-compact-row',
+      spec: '.cds-main 内二级左轨与主内容区同底色共面（零通高竖线、零节间横线，靠 1.125rem 留白分组）；卡片缩略图不画腰斩底线，列表模式采用 3rem 紧凑无外框悬浮行。',
+      forbidden: '严禁五层圆角灰框套娃或把列表画成 80 像素厚白框卡片；严禁白天主题出现任何暗色背景硬编码。',
     },
     {
       pin: '05',
@@ -221,7 +221,7 @@ export const FW_CDS_UI_PROFILE: DesignFrameworkProfile = {
     { no: 3, before: '顶栏只写「约束机制」四个字，看不出当前生效等级', after: '按钮直接明示「约束机制 · 当前【宽松】」，点击可查看规则或实时切换等级' },
     { no: 4, before: '只定义了 CDS 一套框架，MAP 与 LLMGW 缺少提炼', after: '同台提炼 FW-MAP-ADMIN、FW-CDS-UI、FW-LLMGW 三大真实系统框架，各具辨识度又相得益彰' },
     { no: 5, before: '框架只考虑人读，未给编码智能体明确机器挂载契约', after: '内置「人读 + Agent 契约」双视图，直出 shellMarker、令牌路径、CLI 与门禁清单' },
-    { no: 6, before: '表格与卡片五层灰框套娃，阅读极易疲劳', after: '画板内统一采用无外框清爽水平发丝线表（.fw2-clean-table）' },
+    { no: 6, before: '工具条、左轨、卡片与表格叠压通栏横竖线及五层灰框套娃', after: '收敛为同面无横竖线左轨、浅底无框 toolbar-fill、无腰斩抬升卡片与紧凑无框列表行，成熟页先走 /cds-contrast 对照再改' },
     { no: 7, before: '亮色模式混入硬编码深黑底块', after: '100% 引用 data-theme 根语义令牌（hsl() 包裹），亮色温润清爽，对比度 >= 4.5:1' },
     { no: 8, before: '状态标签各页各自配色，主结论与子状态互相覆盖', after: '单一状态映射表驱动 9 态胶囊，主流程结论与治理子维度正交并列' },
     { no: 9, before: '无权限操作仍渲染灰按钮，点击报错体验差', after: '动作栏严格等于服务端返回的允许动作集，无权限入口零渲染' },

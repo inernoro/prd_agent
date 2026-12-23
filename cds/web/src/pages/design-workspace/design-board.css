@@ -1038,13 +1038,28 @@ main.cds-main {
   .db-frame-handle-actions {
     position: absolute;
     right: 0;
-    top: 50%;
-    z-index: 12;
+    top: auto;
+    bottom: calc(100% + 0.34em);
+    z-index: 14;
     opacity: 0;
     pointer-events: none;
-    transform: translateY(-48%);
-    padding: calc(0.25rem * var(--hbs, 1)) 0 calc(0.25rem * var(--hbs, 1)) 1.35em;
-    background: linear-gradient(90deg, transparent 0%, var(--db-canvas-bg) 16%, var(--db-canvas-bg) 100%);
+    transform: translateY(4px);
+    padding: 0.22em 0.42em;
+    border-radius: 999px;
+    border: 1px solid var(--db-line);
+    background: var(--db-glass-float);
+    box-shadow: var(--db-float-shadow);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+  }
+
+  .db-frame-handle-actions::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 100%;
+    height: 0.6em;
   }
 
   .db-frame-node:hover .db-frame-handle-actions,
@@ -1054,7 +1069,7 @@ main.cds-main {
   .db-frame-node[data-interactive='true'] .db-frame-handle-actions {
     opacity: 1;
     pointer-events: auto;
-    transform: translateY(-50%);
+    transform: translateY(0);
     transition-delay: 0s;
   }
 }
@@ -2133,8 +2148,8 @@ main.cds-main {
 .dw-board-dialog :is(input:not([type='checkbox']):not([type='radio']):not([type='file']), select, textarea):focus-visible,
 .dw-workspace :is(.db-library-rail, .db-folder-create-bar, .db-folder-rename-inline, .db-card-menu-pop) :is(input, select, textarea):focus-visible {
   outline: none;
-  border-color: var(--db-ink);
-  box-shadow: 0 0 0 2px var(--db-line);
+  border-color: hsl(var(--primary) / 0.52);
+  box-shadow: 0 0 0 3px hsl(var(--primary) / 0.12);
 }
 
 .db-dialog-frame-head {
@@ -2142,9 +2157,9 @@ main.cds-main {
   display: flex;
   flex-direction: column;
   gap: 0.375rem;
-  padding: 1.25rem 2.75rem 0.75rem 1.5rem;
+  padding: 1.25rem 2.75rem 0.5rem 1.5rem;
   background: var(--db-card-bg);
-  border-bottom: 1px solid var(--db-line);
+  border-bottom: 0;
 }
 
 .db-dialog-frame-body {
@@ -2155,14 +2170,14 @@ main.cds-main {
   display: flex;
   flex-direction: column;
   gap: 0.875rem;
-  padding: 1rem 1.5rem;
+  padding: 0.75rem 1.5rem 1rem;
 }
 
 .db-dialog-frame-foot {
   flex: none;
-  padding: 0.75rem 1.5rem;
+  padding: 0.625rem 1.5rem 1.125rem;
   background: var(--db-card-bg);
-  border-top: 1px solid var(--db-line);
+  border-top: 0;
 }
 
 .db-export-grid {
@@ -2213,12 +2228,18 @@ main.cds-main {
   background: color-mix(in srgb, hsl(var(--primary)) 6%, var(--db-card-bg));
 }
 
-/* Folded secondary/advanced options inside minimalist 1-step modals */
+/* Folded secondary/advanced options inside minimalist 1-step modals (borderless quiet disclosure) */
 .db-advanced-fold {
   border-radius: 10px;
-  border: 1px solid var(--db-line);
+  border: 0;
+  background: transparent;
+  padding: 4px 2px;
+  transition: background-color 0.14s ease, padding 0.14s ease;
+}
+
+.db-advanced-fold[open] {
   background: var(--db-card-alt);
-  padding: 8px 12px;
+  padding: 9px 12px 11px;
 }
 
 .db-advanced-fold > summary {
@@ -2229,10 +2250,14 @@ main.cds-main {
   user-select: none;
 }
 
+.db-advanced-fold > summary:hover {
+  color: var(--db-ink);
+}
+
 .db-advanced-fold[open] > summary {
   color: var(--db-ink);
   padding-bottom: 6px;
-  border-bottom: 1px solid var(--db-line);
+  border-bottom: 0;
 }
 
 /* Bottom bar upward zoom & view options popover (Proposal F 6-control capsule) */
@@ -3263,8 +3288,8 @@ button.db-folder-chip:hover {
 
 @media (min-width: 960px) {
   .db-rail-section + .db-rail-section {
-    padding-top: 0.625rem;
-    border-top: 1px solid var(--dw-line);
+    padding-top: 0;
+    border-top: 0;
   }
 }
 
@@ -3359,20 +3384,20 @@ button.db-folder-chip:hover {
 }
 
 .db-rail-item:hover {
-  background: var(--dw-sunken);
+  background: hsl(var(--foreground) / 0.045);
   color: var(--dw-ink);
 }
 
 .db-rail-item[aria-pressed='true'] {
-  background: var(--dw-pane);
-  border-color: var(--dw-line);
-  box-shadow: var(--shadow-chip);
+  background: hsl(var(--foreground) / 0.075);
+  border-color: transparent;
+  box-shadow: none;
   color: var(--dw-ink);
   font-weight: 600;
 }
 
 [data-theme='dark'] .db-rail-item[aria-pressed='true'] {
-  background: hsl(var(--secondary));
+  background: hsl(var(--foreground) / 0.12);
 }
 
 .db-rail-item[data-drop-active] {
@@ -3414,7 +3439,7 @@ button.db-folder-chip:hover {
 .db-rail-count--alert {
   padding: 0.0625rem 0.4375rem;
   background: hsl(var(--primary-soft));
-  border: 1px solid color-mix(in srgb, hsl(var(--primary)) 34%, var(--dw-line));
+  border: 0;
   color: hsl(var(--primary-ink));
   font-weight: 650;
 }
@@ -3422,7 +3447,7 @@ button.db-folder-chip:hover {
 .db-rail-count--change {
   padding: 0.0625rem 0.4375rem;
   background: hsl(var(--info-soft));
-  border: 1px solid color-mix(in srgb, hsl(var(--info)) 30%, var(--dw-line));
+  border: 0;
   color: var(--dw-info-ink);
   font-weight: 650;
 }
@@ -3430,13 +3455,13 @@ button.db-folder-chip:hover {
 .db-rail-count--today {
   padding: 0.0625rem 0.4375rem;
   background: hsl(var(--ok-soft));
-  border: 1px solid color-mix(in srgb, hsl(var(--ok)) 28%, var(--dw-line));
+  border: 0;
   color: var(--dw-ok-ink);
   font-weight: 650;
 }
 
 .db-rail-submodules {
-  border-inline-start: 1px solid var(--dw-line);
+  border-inline-start: 1px solid hsl(var(--foreground) / 0.09);
   margin-inline-start: 0.75rem;
   padding-inline-start: 0.4375rem;
   margin-block: 0.125rem 0.25rem;
@@ -3453,23 +3478,23 @@ button.db-folder-chip:hover {
   font-size: 0.75rem;
   font-weight: 500;
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+  transition: background 0.12s ease, color 0.12s ease;
 }
 
 .db-rail-subitem:hover {
-  background: var(--dw-sunken);
+  background: hsl(var(--foreground) / 0.045);
   color: var(--dw-ink);
 }
 
 .db-rail-subitem[aria-pressed='true'] {
-  background: var(--dw-pane);
-  border-color: var(--dw-line);
+  background: hsl(var(--foreground) / 0.075);
+  border-color: transparent;
   color: var(--dw-ink);
   font-weight: 600;
 }
 
 [data-theme='dark'] .db-rail-subitem[aria-pressed='true'] {
-  background: hsl(var(--secondary));
+  background: hsl(var(--foreground) / 0.12);
 }
 
 .db-rail-drop-hint {
@@ -3578,25 +3603,24 @@ button.db-folder-chip:hover {
   color: var(--dw-ink);
 }
 
-/* Right-Column Conclusion Headline & Team Contributor Context Bar (quiet unboxed summary at rest; subtle sunken context strip when filtered) */
+/* Right-Column Context Strip (unboxed zero-line quiet caption at rest; soft sunken pill strip when filtered; omitted in folders view) */
 .db-library-headline {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem 1rem;
-  padding: 0 0.125rem 0.5rem;
+  padding: 0 0.125rem;
   border-radius: 0;
   background: transparent;
   border: 0;
-  border-bottom: 1px solid var(--dw-line);
 }
 
 .db-library-headline[data-filtered='true'] {
-  padding: 0.4375rem 0.6875rem;
-  border-radius: 0.5rem;
+  padding: 0.4375rem 0.75rem;
+  border-radius: 0.5625rem;
   background: var(--dw-sunken);
-  border: 1px solid var(--dw-line);
+  border: 0;
 }
 
 .db-headline-main {
@@ -3705,9 +3729,9 @@ button.db-folder-chip:hover {
   align-items: center;
   max-width: 100%;
   height: 1.1875rem;
-  padding: 0 0.375rem;
-  border-radius: 0.25rem;
-  border: 1px solid var(--dw-line);
+  padding: 0 0.4375rem;
+  border-radius: 0.3125rem;
+  border: 0;
   background: var(--dw-sunken);
   color: var(--dw-muted);
   font-size: 0.6875rem;
@@ -3716,17 +3740,16 @@ button.db-folder-chip:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
-  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  transition: background 0.12s ease, color 0.12s ease;
 }
 
 .db-tag-chip:hover {
-  border-color: color-mix(in srgb, var(--dw-ink) 22%, var(--dw-line));
+  background: hsl(var(--accent));
   color: var(--dw-ink);
 }
 
 .db-tag-chip[data-active] {
   background: hsl(var(--primary-soft));
-  border-color: color-mix(in srgb, hsl(var(--primary)) 34%, var(--dw-line));
   color: hsl(var(--primary-ink));
   font-weight: 600;
 }
@@ -3761,23 +3784,23 @@ button.db-folder-chip:hover {
 
 /* Mention Overlay Pill, Status Change Micro-Chip & Chronological Time Buckets */
 .db-thumb-mention-pill {
-  padding: 0.125rem 0.4375rem;
+  padding: 0.125rem 0.46875rem;
   border-radius: 999px;
   background: hsl(var(--primary-soft));
-  border: 1px solid color-mix(in srgb, hsl(var(--primary)) 36%, var(--dw-line));
+  border: 0;
   color: hsl(var(--primary-ink));
   font-size: 0.6875rem;
   font-weight: 650;
-  box-shadow: var(--shadow-chip);
+  box-shadow: 0 2px 6px rgb(0 0 0 / .1);
 }
 
 .db-change-chip {
   display: inline-flex;
   align-items: center;
   height: 1.1875rem;
-  padding: 0 0.375rem;
-  border-radius: 0.25rem;
-  border: 1px solid color-mix(in srgb, hsl(var(--info)) 28%, var(--dw-line));
+  padding: 0 0.4375rem;
+  border-radius: 0.3125rem;
+  border: 0;
   background: hsl(var(--info-soft));
   color: var(--dw-info-ink);
   font-size: 0.6875rem;
@@ -3808,10 +3831,10 @@ button.db-folder-chip:hover {
 }
 
 .db-time-bucket-count {
-  padding: 0.0625rem 0.375rem;
+  padding: 0.0625rem 0.4375rem;
   border-radius: 999px;
   background: var(--dw-sunken);
-  border: 1px solid var(--dw-line);
+  border: 0;
 }
 
 @media (max-width: 520px) {

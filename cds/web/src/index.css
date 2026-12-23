@@ -13,6 +13,7 @@
  */
 @import '@fontsource-variable/inter/wght.css';
 @import '@fontsource-variable/jetbrains-mono/wght.css';
+@import './styles/cds-borderless-surface.css';
 
 @tailwind base;
 @tailwind components;
