@@ -1812,7 +1812,8 @@ export function DesignBoardCanvas({
   const boardSheetKey = `${activeBoard.id}:${displayedSheetId}`;
   const isSummaryProjection =
     activeBoard.frames.length === 0 ||
-    (typeof activeBoard.totalFrameCount === 'number' && activeBoard.totalFrameCount > activeBoard.frames.length);
+    Boolean(activeBoard.summaryProjection) ||
+    activeBoard.frames.some(f => f.htmlOmitted);
   const pendingHydrationFitRef = useRef<{ key: string; armed: boolean }>({
     key: boardSheetKey,
     armed: isSummaryProjection,
