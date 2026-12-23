@@ -1804,6 +1804,27 @@ export function DesignBoardCanvas({
     return () => ro.disconnect();
   }, [activeBoard.id, displayedSheetId, projectId, embedMode, isFullscreen, presentMode, initialFrameCode, applyCameraDom, fitAllFrames, focusSingleFrame]);
 
+  // 异步水合对齐守卫：从主页摘要（仅带前 4 帧）点进多列草稿后，完整帧列表水合到达时自动重算适屏居中镜头，杜绝第 3 列被向右裁出屏幕
+  const hydratedCameraSig = `${activeBoard.id}:${displayedSheetId}:${activeBoard.frames.length}:${Math.round(
+    activeBoard.frames.reduce((maxRight, f) => Math.max(maxRight, f.x + f.width), 0),
+  )}`;
+  const lastFittedSigRef = useRef(hydratedCameraSig);
+  useEffect(() => {
+    if (lastFittedSigRef.current === hydratedCameraSig) return;
+    lastFittedSigRef.current = hydratedCameraSig;
+    if (presentMode || initialFrameCode || userMovedCameraRef.current) return;
+    const currentBoard = gestureCtxRef.current.activeBoard;
+    const remembered = !embedMode
+      ? readSavedBoardCamera(
+          projectId,
+          currentBoard.id,
+          currentBoard.viewedSheetId ?? currentBoard.sheetId ?? currentBoard.activeSheetId,
+        )
+      : null;
+    if (remembered) return;
+    fitAllFrames(currentBoard.frames, currentBoard.notes, true);
+  }, [hydratedCameraSig, presentMode, initialFrameCode, embedMode, projectId, fitAllFrames]);
+
   // 120fps GPU Pan/Zoom, Canvas-First Hit Shield, Local-Draft Node Drag (single commit on mouseup), and Smooth Exponential Pinch/Wheel
   useEffect(() => {
     if (presentMode) return undefined;

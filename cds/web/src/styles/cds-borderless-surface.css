@@ -1,0 +1,198 @@
+/*
+ * CDS 无横线表面共享原语（Borderless Surface Primitives）
+ *
+ * 设计目标：
+ * 1. 借鉴 MAP 网页托管的「同面无横竖线、浅底无框控件、无腰斩抬升卡片、紧凑无框列表行」空间秩序，
+ *    同时 100% 保留 CDS 自有的暖石浅色 / 石墨深色根主题令牌与 85% 工程尺度。
+ * 2. 采用显式 .cds-bl-* 命名空间按波次接入：已通过 /cds-contrast 对照批准的模块直接复用，
+ *    未进入当前波次的成熟页面（项目页、分支页、监控页）保持零副作用、零视觉回归。
+ */
+
+/* 1. 无底线沉浸工具条与浅底无描边控件（Toolbar Fill） */
+.cds-bl-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.625rem;
+  border-bottom: 0;
+  background-color: hsl(var(--surface-base) / 0.92);
+  backdrop-filter: blur(10px);
+}
+
+.cds-bl-fill {
+  min-height: 2rem;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  background-color: hsl(var(--surface-sunken));
+  color: hsl(var(--foreground));
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, color 140ms ease;
+}
+
+.cds-bl-fill:hover:not(:disabled) {
+  background-color: hsl(var(--accent) / 0.72);
+}
+
+.cds-bl-fill:focus-visible,
+.cds-bl-fill:focus-within {
+  outline: none;
+  background-color: hsl(var(--surface-raised));
+  border-color: hsl(var(--primary) / 0.45);
+  box-shadow: 0 0 0 3px hsl(var(--primary) / 0.12);
+}
+
+select.cds-bl-fill {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  padding-inline: 0.625rem 1.875rem;
+  background-image: var(--cds-select-arrow);
+  background-repeat: no-repeat;
+  background-position: right 0.5625rem center;
+  background-size: 0.9375rem 0.9375rem;
+}
+
+/* 2. 同面无分割线二级导航左轨（Same-Surface Rail） */
+.cds-bl-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 1.125rem;
+  border-right: 0;
+  border-bottom: 0;
+  background: transparent;
+}
+
+.cds-bl-rail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1875rem;
+  border-top: 0;
+  padding-top: 0;
+}
+
+.cds-bl-rail-item {
+  display: flex;
+  align-items: center;
+  gap: 0.4375rem;
+  width: 100%;
+  min-height: 1.875rem;
+  padding: 0.25rem 0.5625rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: hsl(var(--muted-foreground));
+  font-size: 0.8125rem;
+  font-weight: 500;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.cds-bl-rail-item:hover {
+  background-color: hsl(var(--foreground) / 0.045);
+  color: hsl(var(--foreground));
+}
+
+.cds-bl-rail-item[aria-pressed='true'],
+.cds-bl-rail-item[aria-current='page'] {
+  background-color: hsl(var(--foreground) / 0.075);
+  color: hsl(var(--foreground));
+  font-weight: 600;
+  box-shadow: none;
+}
+
+[data-theme='dark'] .cds-bl-rail-item[aria-pressed='true'],
+[data-theme='dark'] .cds-bl-rail-item[aria-current='page'] {
+  background-color: hsl(var(--foreground) / 0.11);
+}
+
+/* 3. 无腰斩线抬升卡片与浅底无框胶囊（Elevated Borderless Card & Soft Pill） */
+.cds-bl-card {
+  border: 0;
+  border-radius: 0.75rem;
+  background-color: hsl(var(--surface-raised));
+  box-shadow:
+    0 0 0 1px hsl(var(--foreground) / 0.055),
+    0 1px 2px hsl(var(--foreground) / 0.04),
+    0 0.5rem 1.25rem -0.625rem hsl(var(--foreground) / 0.09);
+  transition: transform 150ms ease, box-shadow 150ms ease;
+}
+
+[data-theme='dark'] .cds-bl-card {
+  box-shadow:
+    0 0 0 1px hsl(0 0% 100% / 0.07),
+    inset 0 1px 0 hsl(0 0% 100% / 0.04),
+    0 0.625rem 1.5rem -0.75rem rgb(0 0 0 / 0.48);
+}
+
+.cds-bl-card:hover {
+  box-shadow:
+    0 0 0 1px hsl(var(--primary) / 0.28),
+    0 2px 6px hsl(var(--foreground) / 0.06),
+    0 0.75rem 1.625rem -0.625rem hsl(var(--foreground) / 0.14);
+}
+
+.cds-bl-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.125rem 0.4375rem;
+  border: 0;
+  border-radius: 999rem;
+  background-color: hsl(var(--surface-sunken));
+  color: hsl(var(--muted-foreground));
+  font-size: 0.71875rem;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 4. 紧凑无外框悬浮列表行（48px Compact Borderless List Row） */
+.cds-bl-compact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1875rem;
+}
+
+.cds-bl-compact-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 3.125rem;
+  padding: 0.375rem 0.625rem;
+  border: 0;
+  border-radius: 0.5625rem;
+  background: transparent;
+  box-shadow: none;
+  transition: background-color 120ms ease;
+}
+
+.cds-bl-compact-row:hover {
+  background-color: hsl(var(--surface-raised) / 0.86);
+}
+
+[data-theme='dark'] .cds-bl-compact-row:hover {
+  background-color: hsl(var(--surface-raised));
+}
+
+/* 5. 无框静默高级折叠块（Quiet Text Disclosure） */
+.cds-bl-fold {
+  border: 0;
+  border-radius: 0.5625rem;
+  background: transparent;
+  padding: 0.25rem 0;
+}
+
+.cds-bl-fold[open] {
+  padding: 0.5rem 0.75rem 0.6875rem;
+  background-color: hsl(var(--surface-sunken) / 0.68);
+}
+
+/* 6. 移动端触控与窄屏防溢出底线 (< 768px) */
+@media (max-width: 767px) {
+  .cds-bl-fill,
+  .cds-bl-rail-item {
+    min-height: 2.5rem;
+  }
+  .cds-bl-compact-row {
+    padding: 0.5rem;
+  }
+}
