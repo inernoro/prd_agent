@@ -73,7 +73,7 @@
   font-size: 13px;
   max-width: 100%;
 }
-.dw-workspace.ep-workspace select, .dw-workspace select, .dw-stage select, .dw-surface select {
+.dw-workspace select, .dw-stage select, .dw-surface select {
   -webkit-appearance: none;
   -moz-appearance: none;
   appearance: none;
