@@ -1,3 +1,4 @@
+using MongoDB.Bson;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Services;
 using Xunit;
@@ -115,5 +116,84 @@ public class ActiveModelRouteHealthProbeTests
 
         Assert.Equal(ActiveModelRouteHealthProbe.UnknownFailureSentinel, result.FailureCount);
         Assert.Contains("PROBE_TIMEOUTEXCEPTION", result.Failures);
+    }
+
+    [Fact]
+    public void Evaluate_And_TargetRoutable_RejectsDisabledPhysicalPlatformExchangeOrCatalogBlockedTarget()
+    {
+        var enabledModels = new Dictionary<string, BsonDocument>(StringComparer.Ordinal)
+        {
+            ["phys-ok"] = new()
+            {
+                { "_id", "phys-ok" },
+                { "PlatformId", "plat-enabled" },
+                { "ModelName", "unlisted-custom-model" },
+                { "AllowedOutsideCatalog", true },
+            },
+            ["phys-disabled-platform"] = new()
+            {
+                { "_id", "phys-disabled-platform" },
+                { "PlatformId", "plat-disabled" },
+                { "ModelName", "gpt-4o" },
+            },
+            ["phys-catalog-blocked"] = new()
+            {
+                { "_id", "phys-catalog-blocked" },
+                { "PlatformId", "plat-enabled" },
+                { "ModelName", "unlisted-blocked-model" },
+                { "AllowedOutsideCatalog", false },
+            },
+        };
+        var enabledPlatforms = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "plat-enabled" };
+        var enabledExchanges = new Dictionary<string, ModelExchange>(StringComparer.Ordinal)
+        {
+            ["ex-1"] = new()
+            {
+                Id = "ex-1",
+                Enabled = true,
+                Models =
+                [
+                    new ExchangeModel { ModelId = "alias-on", Enabled = true, AllowedOutsideCatalog = true },
+                    new ExchangeModel { ModelId = "alias-off", Enabled = false, AllowedOutsideCatalog = true },
+                ],
+            },
+        };
+        var namedDocs = enabledModels.Values.ToList();
+
+        Assert.True(ActiveModelRouteHealthProbe.IsOfferingTargetRoutable(
+            new GatewayModelOffering { TargetKind = "model", TargetId = "phys-ok" },
+            enabledModels, enabledPlatforms, enabledExchanges, namedDocs, catalogGateEnforces: true));
+
+        // 物理模型缺失或已停用（不在 enabledModels 中）
+        Assert.False(ActiveModelRouteHealthProbe.IsOfferingTargetRoutable(
+            new GatewayModelOffering { TargetKind = "model", TargetId = "phys-missing" },
+            enabledModels, enabledPlatforms, enabledExchanges, namedDocs, catalogGateEnforces: true));
+
+        // 物理模型启用但所属平台已停用
+        Assert.False(ActiveModelRouteHealthProbe.IsOfferingTargetRoutable(
+            new GatewayModelOffering { TargetKind = "model", TargetId = "phys-disabled-platform" },
+            enabledModels, enabledPlatforms, enabledExchanges, namedDocs, catalogGateEnforces: true));
+
+        // 物理模型与平台启用，但名录外且未盖放行戳
+        Assert.False(ActiveModelRouteHealthProbe.IsOfferingTargetRoutable(
+            new GatewayModelOffering { TargetKind = "model", TargetId = "phys-catalog-blocked" },
+            enabledModels, enabledPlatforms, enabledExchanges, namedDocs, catalogGateEnforces: true));
+
+        // Exchange 启用且别名启用
+        Assert.True(ActiveModelRouteHealthProbe.IsOfferingTargetRoutable(
+            new GatewayModelOffering { TargetKind = "exchange", TargetId = "ex-1", UpstreamModelId = "alias-on" },
+            enabledModels, enabledPlatforms, enabledExchanges, namedDocs, catalogGateEnforces: true));
+
+        // Exchange 整体启用但目标别名已单独停用
+        Assert.False(ActiveModelRouteHealthProbe.IsOfferingTargetRoutable(
+            new GatewayModelOffering { TargetKind = "exchange", TargetId = "ex-1", UpstreamModelId = "alias-off" },
+            enabledModels, enabledPlatforms, enabledExchanges, namedDocs, catalogGateEnforces: true));
+
+        // Evaluate 对目标不可路由的 Healthy Offering 必须判定失败（ALL_TARGETS_UNROUTABLE）
+        var evaluated = ActiveModelRouteHealthProbe.Evaluate(
+            [new LogicalModelRouteItem("m-broken-target", "default-chat-curated", "chat", IsBusinessBound: true)],
+            [new OfferingRouteItem("m-broken-target", ModelHealthStatus.Healthy, TargetRoutable: false)]);
+        Assert.Equal(1, evaluated.FailureCount);
+        Assert.Contains("default-chat-curated:ALL_TARGETS_UNROUTABLE", evaluated.Failures);
     }
 }

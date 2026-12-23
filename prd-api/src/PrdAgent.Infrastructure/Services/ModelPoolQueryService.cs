@@ -62,13 +62,17 @@ public class ModelPoolQueryService : IModelPoolQueryService
         var claimedPhysicalKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var keptIds = new HashSet<AvailableModelPool>(ReferenceEqualityComparer.Instance);
 
-        // 1. 默认项无条件保留（既保证与运行时默认严格一致，也不掩盖潜在的多默认异常），并率先占领其物理线路。
+        // 1. 默认项无条件保留（既保证与运行时默认严格一致，也不掩盖潜在的多默认异常）；
+        //    但仅当默认项自身处于可用健康态（Healthy / Degraded）时才占领该物理线路，避免故障默认项遮蔽同物理线路下健康的候选包装项。
         foreach (var pool in pools.Where(p => p.IsDefault))
         {
             keptIds.Add(pool);
-            foreach (var key in ExtractPhysicalKeys(pool))
+            if (HealthRank(pool) > 0)
             {
-                claimedPhysicalKeys.Add(key);
+                foreach (var key in ExtractPhysicalKeys(pool))
+                {
+                    claimedPhysicalKeys.Add(key);
+                }
             }
         }
 
@@ -78,10 +82,13 @@ public class ModelPoolQueryService : IModelPoolQueryService
             keptIds.Add(pool);
         }
 
-        // 3. 其余带物理线路的候选按代表优先级确定性排序：已被更高优先级逻辑模型覆盖同一物理线路的自动折叠。
+        // 3. 其余带物理线路的候选按代表优先级确定性排序：
+        //    首先保证可用线路（Healthy / Degraded）始终优先于 Unavailable，避免故障包装项遮蔽同物理线路的健康供给；
+        //    同样可用时再按类型默认、专属绑定、stable 角色模型与非遗留桥接池收敛。
         var candidates = pools
             .Where(p => !p.IsDefault && ExtractPhysicalKeys(p).Count > 0)
-            .OrderByDescending(p => p.IsDefaultForType)
+            .OrderByDescending(p => HealthRank(p) > 0)
+            .ThenByDescending(p => p.IsDefaultForType)
             .ThenByDescending(p => p.IsDedicated)
             .ThenByDescending(IsStableRoleModel)
             .ThenByDescending(p => !IsLegacyDefaultPoolBridge(p))

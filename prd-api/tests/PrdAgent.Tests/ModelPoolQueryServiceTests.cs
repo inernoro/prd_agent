@@ -287,6 +287,116 @@ public class ModelPoolQueryServiceTests
         Assert.Empty(probeResult.Failures);
     }
 
+    [Fact]
+    public async Task GetModelPoolsAsync_UnavailableDuplicateNeverHidesHealthyPhysicalOffering()
+    {
+        var gateway = new StubGateway
+        {
+            Pools =
+            [
+                // 默认项仍保持可见（供契约探针如实报告默认项故障），但不抢占物理线路从而不遮蔽下方健康的同源供给
+                new AvailableModelPool
+                {
+                    Id = "logical-default-broken",
+                    Name = "GPT 画师",
+                    Code = "image-quality",
+                    IdentityKind = "stable",
+                    Priority = 10,
+                    ResolutionType = "LogicalModel",
+                    IsDefault = true,
+                    IsDefaultForType = true,
+                    Models =
+                    [
+                        new PoolModelInfo
+                        {
+                            ModelId = "image-quality",
+                            PlatformId = "logical-model",
+                            ActualPlatformId = "provider-openai",
+                            ActualModelId = "gpt-image-2.6-flare",
+                            HealthStatus = "Unavailable",
+                        },
+                    ],
+                },
+                new AvailableModelPool
+                {
+                    Id = "logical-flare-healthy",
+                    Name = "gpt-image-2.6-flare",
+                    Code = "gpt-image-2.6-flare",
+                    IdentityKind = "fixed",
+                    Priority = 20,
+                    ResolutionType = "LogicalModel",
+                    IsDefault = false,
+                    IsDefaultForType = false,
+                    Models =
+                    [
+                        new PoolModelInfo
+                        {
+                            ModelId = "gpt-image-2.6-flare",
+                            PlatformId = "logical-model",
+                            ActualPlatformId = "provider-openai",
+                            ActualModelId = "gpt-image-2.6-flare",
+                            HealthStatus = "Healthy",
+                        },
+                    ],
+                },
+                // 非默认组：stable 角色模型处于 Unavailable 时，必须保留同物理线路下健康的 fixed 模型
+                new AvailableModelPool
+                {
+                    Id = "logical-sunlight-broken",
+                    Name = "GPT 日光",
+                    Code = "image-sunlight",
+                    IdentityKind = "stable",
+                    Priority = 10,
+                    ResolutionType = "LogicalModel",
+                    IsDefault = false,
+                    IsDefaultForType = false,
+                    Models =
+                    [
+                        new PoolModelInfo
+                        {
+                            ModelId = "image-sunlight",
+                            PlatformId = "logical-model",
+                            ActualPlatformId = "provider-openai",
+                            ActualModelId = "gpt-image-2.6-sunburst",
+                            HealthStatus = "Unavailable",
+                        },
+                    ],
+                },
+                new AvailableModelPool
+                {
+                    Id = "logical-sunburst-healthy",
+                    Name = "gpt-image-2.6-sunburst",
+                    Code = "gpt-image-2.6-sunburst",
+                    IdentityKind = "fixed",
+                    Priority = 50,
+                    ResolutionType = "LogicalModel",
+                    IsDefault = false,
+                    IsDefaultForType = false,
+                    Models =
+                    [
+                        new PoolModelInfo
+                        {
+                            ModelId = "gpt-image-2.6-sunburst",
+                            PlatformId = "logical-model",
+                            ActualPlatformId = "provider-openai",
+                            ActualModelId = "gpt-image-2.6-sunburst",
+                            HealthStatus = "Healthy",
+                        },
+                    ],
+                },
+            ],
+        };
+        var service = new ModelPoolQueryService(gateway);
+
+        var result = await service.GetModelPoolsAsync(
+            AppCallerRegistry.LiteraryAgent.Illustration.Text2Img,
+            ModelTypes.ImageGen);
+
+        Assert.Equal(
+            ["image-quality", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst"],
+            result.Select(x => x.Code));
+    }
+
     private static AvailableModelPool CreatePool(
         string publicId,
         int priority,

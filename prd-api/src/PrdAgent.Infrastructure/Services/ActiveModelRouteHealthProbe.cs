@@ -1,8 +1,10 @@
 using Microsoft.Extensions.Configuration;
+using MongoDB.Bson;
 using MongoDB.Driver;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Database;
+using PrdAgent.Infrastructure.LlmGateway;
 
 namespace PrdAgent.Infrastructure.Services;
 
@@ -12,8 +14,9 @@ namespace PrdAgent.Infrastructure.Services;
 /// 替代依赖外部个人电脑定时跑脚本的 active-models-48h 巡检：
 /// 1. 绝不向任何上游模型供应商发起真实推理/生图/语音请求，避免后台并发探测产生模型账单；
 /// 2. 直接核查本租户已绑定业务（IsDefaultForType / DefaultForAppCallerCodes / AllowedAppCallerCodes）
-///    的所有启用逻辑模型是否至少拥有一条未熔断（非 Unavailable）的启用物理供给线路；
-/// 3. 内置 60 秒内存快照缓存与 SemaphoreSlim 单飞锁，并发到达的多路监控探针共享同一次轻量投影查询。
+///    的所有启用逻辑模型是否至少拥有一条未熔断（非 Unavailable）且目标物理模型/平台/Exchange
+///    及名录门均实际可路由的启用供给线路；
+/// 3. 内置 60 秒内存快照缓存与 SemaphoreSlim 单飞锁，并发到达的多路监控探针共享同一次轻量查询。
 /// </summary>
 public sealed class ActiveModelRouteHealthProbe
 {
@@ -31,7 +34,7 @@ public sealed class ActiveModelRouteHealthProbe
         LlmGatewayDataContext gatewayDb,
         IConfiguration configuration)
         : this(
-            ct => LoadFromMongoAsync(gatewayDb, ResolveTenantId(configuration), ct),
+            ct => LoadFromMongoAsync(gatewayDb, configuration, ResolveTenantId(configuration), ct),
             () => DateTime.UtcNow)
     {
     }
@@ -145,10 +148,16 @@ public sealed class ActiveModelRouteHealthProbe
                 continue;
             }
 
-            var hasAvailableRoute = routes.Any(o => o.HealthStatus != ModelHealthStatus.Unavailable);
-            if (!hasAvailableRoute)
+            var healthyRoutes = routes.Where(o => o.HealthStatus != ModelHealthStatus.Unavailable).ToList();
+            if (healthyRoutes.Count == 0)
             {
                 failures.Add($"{model.PublicId}:ALL_OFFERINGS_UNAVAILABLE");
+                continue;
+            }
+
+            if (!healthyRoutes.Any(o => o.TargetRoutable))
+            {
+                failures.Add($"{model.PublicId}:ALL_TARGETS_UNROUTABLE");
             }
         }
 
@@ -170,6 +179,55 @@ public sealed class ActiveModelRouteHealthProbe
             failures);
     }
 
+    /// <summary>
+    /// 复用与 ModelResolver / GatewayServingReadinessProbe 一致的目标可路由性判据：
+    /// - exchange 线路：目标 ModelExchange 启用、声明且启用了实际别名，并通过名录门；
+    /// - 物理模型线路：目标物理模型启用、其所属平台启用，且有效上游模型名通过名录门。
+    /// </summary>
+    internal static bool IsOfferingTargetRoutable(
+        GatewayModelOffering offering,
+        IReadOnlyDictionary<string, BsonDocument> enabledOfferingModelById,
+        IReadOnlySet<string> enabledPlatformIds,
+        IReadOnlyDictionary<string, ModelExchange> enabledExchangeById,
+        IReadOnlyList<BsonDocument> namedPhysicalDocs,
+        bool catalogGateEnforces)
+    {
+        if (string.Equals(offering.TargetKind, "exchange", StringComparison.OrdinalIgnoreCase))
+        {
+            return !string.IsNullOrWhiteSpace(offering.TargetId)
+                   && enabledExchangeById.TryGetValue(offering.TargetId, out var exchange)
+                   && GatewayCatalogGate.ExchangeRoutePasses(exchange, offering.UpstreamModelId, catalogGateEnforces);
+        }
+
+        if (string.IsNullOrWhiteSpace(offering.TargetId)
+            || !enabledOfferingModelById.TryGetValue(offering.TargetId, out var target))
+        {
+            return false;
+        }
+
+        var targetPlatformId = target.GetValue("PlatformId", BsonNull.Value) is { IsString: true } p
+            ? p.AsString
+            : string.Empty;
+        if (targetPlatformId.Length == 0 || !enabledPlatformIds.Contains(targetPlatformId))
+        {
+            return false;
+        }
+
+        var effective = EffectiveUpstreamName(offering, enabledOfferingModelById);
+        var sameName = GatewayCatalogGate.SelectSameNameDocs(namedPhysicalDocs, effective, targetPlatformId);
+        return GatewayCatalogGate.PhysicalRoutePasses(effective, sameName, catalogGateEnforces);
+    }
+
+    internal static string EffectiveUpstreamName(
+        GatewayModelOffering route,
+        IReadOnlyDictionary<string, BsonDocument> enabledOfferingModelById)
+        => !string.IsNullOrWhiteSpace(route.UpstreamModelId)
+            ? route.UpstreamModelId.Trim()
+            : enabledOfferingModelById.TryGetValue(route.TargetId ?? string.Empty, out var target)
+              && target.GetValue("ModelName", BsonNull.Value) is { IsString: true } name
+                ? name.AsString
+                : string.Empty;
+
     private static string ResolveTenantId(IConfiguration configuration)
         => configuration["LlmGateway:InternalTenantId"]?.Trim() is { Length: > 0 } tenantId
             ? tenantId
@@ -177,11 +235,16 @@ public sealed class ActiveModelRouteHealthProbe
 
     private static async Task<(IReadOnlyList<LogicalModelRouteItem> Models, IReadOnlyList<OfferingRouteItem> Offerings)> LoadFromMongoAsync(
         LlmGatewayDataContext gatewayDb,
+        IConfiguration configuration,
         string tenantId,
         CancellationToken ct)
     {
-        var logicalCollection = gatewayDb.Context.Database.GetCollection<GatewayLogicalModel>("llmgw_logical_models");
-        var offeringCollection = gatewayDb.Context.Database.GetCollection<GatewayModelOffering>("llmgw_model_offerings");
+        var db = gatewayDb.Context.Database;
+        var logicalCollection = db.GetCollection<GatewayLogicalModel>("llmgw_logical_models");
+        var offeringCollection = db.GetCollection<GatewayModelOffering>("llmgw_model_offerings");
+        var platformCollection = db.GetCollection<LLMPlatform>("llmgw_platforms");
+        var exchangeCollection = db.GetCollection<ModelExchange>("llmgw_model_exchanges");
+        var physicalModelCollection = db.GetCollection<BsonDocument>("llmgw_models");
 
         var models = await logicalCollection
             .Find(Builders<GatewayLogicalModel>.Filter.And(
@@ -207,13 +270,93 @@ public sealed class ActiveModelRouteHealthProbe
             return (models, []);
         }
 
-        var offerings = await offeringCollection
+        var rawOfferings = await offeringCollection
             .Find(Builders<GatewayModelOffering>.Filter.And(
                 Builders<GatewayModelOffering>.Filter.Eq(x => x.TenantId, tenantId),
                 Builders<GatewayModelOffering>.Filter.In(x => x.LogicalModelId, ids),
                 Builders<GatewayModelOffering>.Filter.Eq(x => x.Enabled, true)))
-            .Project(x => new OfferingRouteItem(x.LogicalModelId, x.HealthStatus))
             .ToListAsync(ct);
+
+        if (rawOfferings.Count == 0)
+        {
+            return (models, []);
+        }
+
+        var catalogGateEnforces = await GatewayCatalogGate.EnforcesAsync(configuration, db, ct);
+        var enabledPlatformIds = (await platformCollection
+                .Find(Builders<LLMPlatform>.Filter.And(
+                    Builders<LLMPlatform>.Filter.Eq("TenantId", tenantId),
+                    Builders<LLMPlatform>.Filter.Eq(x => x.Enabled, true)))
+                .Project(x => x.Id)
+                .ToListAsync(ct))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var exchangeTargetIds = rawOfferings
+            .Where(x => string.Equals(x.TargetKind, "exchange", StringComparison.OrdinalIgnoreCase))
+            .Select(x => x.TargetId)
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var enabledExchanges = exchangeTargetIds.Count == 0
+            ? []
+            : await exchangeCollection
+                .Find(Builders<ModelExchange>.Filter.And(
+                    Builders<ModelExchange>.Filter.Eq("TenantId", tenantId),
+                    Builders<ModelExchange>.Filter.In(x => x.Id, exchangeTargetIds),
+                    Builders<ModelExchange>.Filter.Eq(x => x.Enabled, true)))
+                .ToListAsync(ct);
+        var enabledExchangeById = enabledExchanges
+            .Where(x => !string.IsNullOrWhiteSpace(x.Id))
+            .GroupBy(x => x.Id, StringComparer.Ordinal)
+            .ToDictionary(x => x.Key, x => x.First(), StringComparer.Ordinal);
+
+        var modelTargetIds = rawOfferings
+            .Where(x => !string.Equals(x.TargetKind, "exchange", StringComparison.OrdinalIgnoreCase))
+            .Select(x => x.TargetId)
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var enabledOfferingModels = modelTargetIds.Count == 0
+            ? []
+            : await physicalModelCollection
+                .Find(Builders<BsonDocument>.Filter.And(
+                    Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
+                    Builders<BsonDocument>.Filter.In("_id", modelTargetIds),
+                    Builders<BsonDocument>.Filter.Eq("Enabled", true)))
+                .ToListAsync(ct);
+        var enabledOfferingModelById = enabledOfferingModels
+            .Where(x => x.GetValue("_id", BsonNull.Value) is { IsString: true })
+            .GroupBy(x => x.GetValue("_id").AsString, StringComparer.Ordinal)
+            .ToDictionary(x => x.Key, x => x.First(), StringComparer.Ordinal);
+
+        var effectiveUpstreamNames = rawOfferings
+            .Where(x => !string.Equals(x.TargetKind, "exchange", StringComparison.OrdinalIgnoreCase)
+                        && x.HealthStatus != ModelHealthStatus.Unavailable)
+            .Select(x => EffectiveUpstreamName(x, enabledOfferingModelById))
+            .Where(x => x.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var namedPhysicalDocs = catalogGateEnforces && effectiveUpstreamNames.Count > 0
+            ? await physicalModelCollection
+                .Find(Builders<BsonDocument>.Filter.And(
+                    Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
+                    GatewayCatalogGate.SameNameBatchFilter(effectiveUpstreamNames)))
+                .ToListAsync(ct)
+            : [];
+
+        var offerings = rawOfferings
+            .Select(o => new OfferingRouteItem(
+                o.LogicalModelId,
+                o.HealthStatus,
+                o.HealthStatus != ModelHealthStatus.Unavailable
+                && IsOfferingTargetRoutable(
+                    o,
+                    enabledOfferingModelById,
+                    enabledPlatformIds,
+                    enabledExchangeById,
+                    namedPhysicalDocs,
+                    catalogGateEnforces)))
+            .ToList();
 
         return (models, offerings);
     }
@@ -227,7 +370,8 @@ public sealed record LogicalModelRouteItem(
 
 public sealed record OfferingRouteItem(
     string LogicalModelId,
-    ModelHealthStatus HealthStatus);
+    ModelHealthStatus HealthStatus,
+    bool TargetRoutable = true);
 
 public sealed record ActiveModelRouteHealthResult(
     int FailureCount,
