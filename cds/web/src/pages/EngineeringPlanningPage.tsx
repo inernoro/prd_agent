@@ -352,7 +352,15 @@ export function EngineeringPlanningPage() {
                 unpaidTotal={unpaidCount}
                 onWeeks={value => change({ weeks: value === 8 ? '' : String(value) }, true)} focus={focus}
                 onFocus={key => key === 'proposals' || key === 'ledger' ? focusCause(key) : change({ focus: key }, true)}
-                onOpenUnscheduledDebts={() => { setPages([]); setSearch(''); change({ view: 'debts', status: 'unpaid', item: '', kind: '', focus: '' }); }}
+                onOpenUnscheduledDebts={!demo ? () => {
+                  setPages([]);
+                  setSearch('');
+                  change({
+                    view: 'debts', status: 'unpaid', branch: '', q: '', tag: '', tagMatch: '',
+                    priority: '', owner: '', source: '', batch: '', tools: '', item: '', kind: '', focus: '',
+                  });
+                } : undefined}
+                canOpenDetail={kind => !demo || kind === 'decision'}
                 onSelect={selectItem} />
                 : <ReadStatus loading={board.loading} error={board.loading ? undefined : '当前工程规划服务未提供时间线数据，请刷新重试。'} onRetry={refresh} />)}
               {!utility && view === 'debts' && <>

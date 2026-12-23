@@ -26,17 +26,28 @@ function getBrowser() {
   }));
 }
 
-function TimelineHarness({ board, unpaidTotal }: { board: PlanningBoard; unpaidTotal?: number }) {
+function TimelineHarness({
+  board,
+  unpaidTotal,
+  focus = '',
+  demo = false,
+}: {
+  board: PlanningBoard;
+  unpaidTotal?: number;
+  focus?: string;
+  demo?: boolean;
+}) {
   const model = useTimelineModel(board);
   return createElement(PlanningTimelineLanes, {
     data: board,
     model,
     weeks: 8,
     unpaidTotal,
-    focus: '',
+    focus,
     onWeeks: () => undefined,
     onFocus: () => undefined,
-    onOpenUnscheduledDebts: () => undefined,
+    onOpenUnscheduledDebts: demo ? undefined : () => undefined,
+    canOpenDetail: kind => !demo || kind === 'decision',
     onSelect: () => undefined,
   });
 }
@@ -157,6 +168,25 @@ describe('CDS Wave 2 borderless surface & data parity guards (Engineering Planni
     expect(html).toContain('未排期积压债务 · 近期登记 2 笔');
     expect(html).toContain('去债务分支查看全部 1,555 笔未还');
     expect(EMOJI_OR_CIRCLED_RE.test(html)).toBe(false);
+
+    // 4. Demo / read-only mode (no onOpenUnscheduledDebts) omits the debts jump button,
+    //    and focusing a folded backlog debt promotes it onto .pt-track and opens its timeline Detail card
+    const demoFocusedHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(TimelineHarness, {
+          board,
+          unpaidTotal: 1555,
+          focus: 'debt:DEBT-BACKLOG-1',
+          demo: true,
+        }),
+      ),
+    );
+    expect(demoFocusedHtml).not.toContain('去债务分支查看全部');
+    expect(demoFocusedHtml).not.toContain('打开详情');
+    expect(demoFocusedHtml).toContain('data-key="debt:DEBT-BACKLOG-1"');
+    expect(demoFocusedHtml).toContain('aria-label="DEBT-BACKLOG-1 的因果和关联"');
   });
 
   it('suppresses mechanical single-page ReviewPagination footers while preserving multi-page and out-of-range pagination', () => {

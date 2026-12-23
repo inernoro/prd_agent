@@ -33,10 +33,10 @@ export function useTimelineModel(board: PlanningBoard | undefined) {
 type Props = {
   data: PlanningBoard; model: ReturnType<typeof useTimelineModel>; weeks: number; onWeeks: (weeks: number) => void;
   focus: string; onFocus: (key: string) => void; onSelect: (selection: PlanningSelection) => void;
-  unpaidTotal?: number; onOpenUnscheduledDebts?: () => void;
+  unpaidTotal?: number; onOpenUnscheduledDebts?: () => void; canOpenDetail?: (lane: Lane) => boolean;
 };
 
-export function PlanningTimelineLanes({ data, model, weeks, onWeeks, focus, onFocus, onSelect, unpaidTotal, onOpenUnscheduledDebts }: Props) {
+export function PlanningTimelineLanes({ data, model, weeks, onWeeks, focus, onFocus, onSelect, unpaidTotal, onOpenUnscheduledDebts, canOpenDetail }: Props) {
   const narrow = useNarrow();
   const { items, relations, causes } = model;
   const range = timelineRange(data.today, weeks);
@@ -75,9 +75,9 @@ export function PlanningTimelineLanes({ data, model, weeks, onWeeks, focus, onFo
           onOpenUnscheduledDebts={onOpenUnscheduledDebts} onFocus={onFocus} />
         : <Chart items={visible} range={range} total={total} today={data.today} lit={lit} focus={focus} near={near}
             planLinkedDebtKeys={planLinkedDebtKeys} debtSummary={debtSummary}
-            onOpenUnscheduledDebts={onOpenUnscheduledDebts} onSelect={onSelect} onFocus={onFocus} />}
+            onOpenUnscheduledDebts={onOpenUnscheduledDebts} onFocus={onFocus} />}
       <aside className="pt-side" aria-label={selected ? `${selected.id} 的因果和关联` : '待你处理'}>
-        {selected ? <Detail item={selected} near={near} items={items} data={data} onFocus={onFocus} onSelect={onSelect} />
+        {selected ? <Detail item={selected} near={near} items={items} data={data} canOpenDetail={canOpenDetail} onFocus={onFocus} onSelect={onSelect} />
           : <Attention causes={causes} onFocus={onFocus} />}
       </aside>
     </div>
@@ -102,10 +102,10 @@ function isScheduledTimelineDebt(item: TimeItem, lit: Set<string>, planLinkedDeb
   return Boolean(item.due || item.late > 0 || !item.open || item.marks.length > 0 || lit.has(item.key) || planLinkedDebtKeys.has(item.key));
 }
 
-function Chart({ items, range, total, today, lit, focus, near, planLinkedDebtKeys, debtSummary, onOpenUnscheduledDebts, onSelect, onFocus }: {
+function Chart({ items, range, total, today, lit, focus, near, planLinkedDebtKeys, debtSummary, onOpenUnscheduledDebts, onFocus }: {
   items: TimeItem[]; range: ReturnType<typeof timelineRange>; total: number; today: string; lit: Set<string>; focus: string;
   near: ReturnType<typeof neighbours>; planLinkedDebtKeys: Set<string>; debtSummary: { open: number; closed: number };
-  onOpenUnscheduledDebts?: () => void; onSelect: (selection: PlanningSelection) => void; onFocus: (key: string) => void;
+  onOpenUnscheduledDebts?: () => void; onFocus: (key: string) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(900);
@@ -181,7 +181,7 @@ function Chart({ items, range, total, today, lit, focus, near, planLinkedDebtKey
               </button>}
             </div>
             <ul className="pt-backlog-list">{unscheduledDebts.slice(0, 4).map(debt => <li key={debt.key} data-tone={debt.tone}>
-              <button type="button" onClick={() => onSelect({ kind: 'debt', id: debt.id })}>
+              <button type="button" aria-pressed={debt.key === focus} onClick={() => onFocus(debt.key === focus ? '' : debt.key)}>
                 <code className="pt-backlog-id">{shortId(debt.id)}</code>
                 <span className="pt-backlog-title">{debt.title}</span>
                 <span className="pt-backlog-meta">{monthDay(debt.start)} 记下 · 待排期</span>
@@ -237,9 +237,9 @@ function Attention({ causes, onFocus }: { causes: Cause[]; onFocus: (key: string
   </div>;
 }
 
-function Detail({ item, near, items, data, onFocus, onSelect }: {
+function Detail({ item, near, items, data, canOpenDetail, onFocus, onSelect }: {
   item: TimeItem; near: ReturnType<typeof neighbours>; items: TimeItem[]; data: PlanningBoard;
-  onFocus: (key: string) => void; onSelect: (selection: PlanningSelection) => void;
+  canOpenDetail?: (lane: Lane) => boolean; onFocus: (key: string) => void; onSelect: (selection: PlanningSelection) => void;
 }) {
   const byKey = new Map(items.map(row => [row.key, row]));
   const effect = whatItAffects(item, near, byKey, data);
@@ -266,7 +266,7 @@ function Detail({ item, near, items, data, onFocus, onSelect }: {
     </li>; })}</ul> : <p className="pt-hint">没有编号关联。要挂到决策上，在详情里改「所属决策」。</p>}
     {item.marks.length > 0 && <><h3>时间点</h3><ol className="pt-marks">{[...item.marks].sort((a, b) => a.at.localeCompare(b.at)).map((mark, index) =>
       <li key={index} data-tone={mark.tone}>{mark.label}</li>)}</ol></>}
-    <footer><button type="button" className="ep-button" onClick={() => onSelect({ kind: item.lane, id: item.id })}><ExternalLink aria-hidden />打开详情</button></footer>
+    {(!canOpenDetail || canOpenDetail(item.lane)) && <footer><button type="button" className="ep-button" onClick={() => onSelect({ kind: item.lane, id: item.id })}><ExternalLink aria-hidden />打开详情</button></footer>}
   </div>;
 }
 
