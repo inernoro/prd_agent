@@ -65,6 +65,8 @@ services:
     container_name: prdagent-api
     environment:
       - ASPNETCORE_ENVIRONMENT=Production
+      # 大文件表单缓冲与网页托管归档共用磁盘卷，保留 /tmp 给小型临时文件。
+      - ASPNETCORE_TEMP=/var/tmp/map-uploads
       - ASPNETCORE_URLS=http://+:8080
       # 稳定部署域：与分支名共同组成后台任务 OwnerInstanceId；滚动发布期间保持不变。
       - Deployment__Identity=${DEPLOYMENT_IDENTITY:-prd-agent:production}
@@ -181,6 +183,7 @@ services:
       - /tmp
     volumes:
       - dataprotection_keys:/data/dataprotection-keys
+      - upload_staging:/var/tmp/map-uploads
       - ./deploy/assets/fonts:/app/Assets/Fonts
       # ffmpeg 静态编译版（转录工作台 ASR 音频格式转换用）
       # 安装：curl -L https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz | tar xJ -C /opt/ffmpeg-static --strip-components=1
@@ -398,6 +401,7 @@ volumes:
   mongodb_data:
   redis_data:
   dataprotection_keys:
+  upload_staging:
   opendesign_film_recovery:
 
 networks:

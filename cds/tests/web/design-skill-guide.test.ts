@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import menuIntents from '../../../.claude/skills/cds/reference/menu-intents.json';
 import {
   designBuildPrompt,
@@ -126,6 +126,20 @@ describe('设计页技能指南与新人全链路教程', () => {
     expect(layoutCss).toMatch(/\.dw-library-bar\s*\{[^}]*position:\s*sticky;/s);
   });
 
+  it('接入提示词优先使用指定站点，其次使用当前站点，无浏览器时只保留相对路径', () => {
+    const options = { projectId: 'demo', task: 'create-draft' } as const;
+    try {
+      vi.stubGlobal('window', { location: { origin: 'https://studio.example.com' } });
+      expect(buildCdsAgentAssistPrompt(options)).toContain('请读取 https://studio.example.com/api/agent/setup.md?');
+      expect(buildCdsAgentAssistPrompt({ ...options, origin: 'https://design.example.com' }))
+        .toContain('请读取 https://design.example.com/api/agent/setup.md?');
+      vi.stubGlobal('window', undefined);
+      expect(buildCdsAgentAssistPrompt(options)).toContain('请读取 /api/agent/setup.md?');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('顶部技能入口收敛为「怎么做？」，且 AgentAssistBar 提供完整 CDS 接入加任务级采集上传提示词', () => {
     const menuHtml = renderToStaticMarkup(
       createElement(DesignSkillsMenu, {
@@ -143,10 +157,10 @@ describe('设计页技能指南与新人全链路教程', () => {
       projectId: 'prd-agent',
       task: 'upload-design',
       designId: 'DSN-0042',
-      origin: 'https://cds.miduo.org',
+      origin: 'https://design.example.com',
     });
     expect(uploadPrompt).toContain(
-      'https://cds.miduo.org/api/agent/setup.md?target=existing&project=prd-agent&skills=cds%2Ccds-design%2Cpreview-url',
+      'https://design.example.com/api/agent/setup.md?target=existing&project=prd-agent&skills=cds%2Ccds-design%2Cpreview-url',
     );
     expect(uploadPrompt).toContain('我正在上传设计稿件（续版目标稿件：DSN-0042）');
     expect(uploadPrompt).toContain('采集本地要上传的 HTML 原型或设计目录');
@@ -160,5 +174,48 @@ describe('设计页技能指南与新人全链路教程', () => {
     expect(assistHtml).toContain('data-testid="agent-assist-bar-upload-design"');
     expect(assistHtml).toContain('cds-black-hole');
     expect(assistHtml).toContain('复制提示词交给 Agent');
+  });
+
+  it('草稿卡片缩略图强化波点辨识度、列表模式消除单字头像圆圈与重复时间并同行四列对齐、怎么做流程环消除悬停灰框', () => {
+    const librarySrc = readFileSync(
+      resolve(__dirname, '../../web/src/pages/design-workspace/DesignLibrary.tsx'),
+      'utf8',
+    );
+    // 1. 草稿缩略图波点加密加重（10x10 间距、r=1.15、不再叠乘 opacity=0.45 冲淡）
+    expect(librarySrc).toContain('width="10" height="10"');
+    expect(librarySrc).toContain('r="1.15"');
+    expect(librarySrc).not.toContain('opacity="0.45"');
+    // 2. 列表模式不再渲染无意义单字首字母圆圈，且 .dw-card-provenance 不再重复打印第二份更新时间
+    expect(librarySrc).not.toContain('className="dw-card-person"');
+    const provenanceBlocks = librarySrc.match(/<div className="dw-card-provenance">[\s\S]*?<\/div>/g) ?? [];
+    expect(provenanceBlocks.length).toBeGreaterThanOrEqual(2);
+    for (const block of provenanceBlocks) {
+      expect(block).not.toContain('<time');
+    }
+
+    // 3. 列表模式按容器实际可用宽度启用四列表格对齐、四列主信息显式同行（grid-row: 1），且消除 .dw-card-framework 残留底部外边距
+    const layoutCss = readFileSync(
+      resolve(__dirname, '../../web/src/pages/design-workspace/design-library-layout.css'),
+      'utf8',
+    );
+    expect(layoutCss).toContain('container: design-list / inline-size');
+    expect(layoutCss).toContain('@container design-list (min-width: 720px)');
+    expect(layoutCss).toContain('grid-template-columns: minmax(0, 1.55fr)');
+    expect(layoutCss.match(/grid-row:\s*1;/g)?.length ?? 0).toBeGreaterThanOrEqual(4);
+    expect(layoutCss).toContain('small.dw-card-framework');
+    const designCss = readFileSync(
+      resolve(__dirname, '../../web/src/pages/design-workspace/design.css'),
+      'utf8',
+    );
+    expect(designCss).toContain('.dw-card-provenance .dw-card-framework');
+
+    // 4. 「怎么做？」流程节点覆盖 .ep-new > div button:hover 矩形灰底，连接线在圆环外留出安全净距并对齐 44px 圆心 (top: 21px)
+    const skillsCss = readFileSync(
+      resolve(__dirname, '../../web/src/pages/design-workspace/design-skills.css'),
+      'utf8',
+    );
+    expect(skillsCss).toContain('background: transparent !important');
+    expect(skillsCss).toContain('top: 21px');
+    expect(skillsCss).toContain('left: calc(50% + 28px)');
   });
 });

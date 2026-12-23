@@ -181,6 +181,12 @@ public class McpConsoleController : ControllerBase
                 expiresAt = k.ExpiresAt,
                 lastUsedAt = k.LastUsedAt,
                 todayCalls = tally.ByKey.TryGetValue(k.Id, out var keyCalls) ? keyCalls : 0,
+                limits = usable ? McpReliefPolicy.Kinds.Select(kind => McpReliefPolicy.Limit(k, kind, nowUtc)).ToArray() : null,
+                rateBlockedUntil = usable ? McpUsageService.RateBlockedUntil(k, nowUtc) : null,
+                reliefRevision = k.McpRelief?.Revision,
+                dayUtc = since.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                reliefHistory = k.McpRelief?.History.Where(e => e.DeploymentSlug == DeploymentScope.CurrentDurable
+                    && e.ActorUserId == userId).Reverse().ToArray(),
                 dailyImageQuota = k.McpDailyImageQuota ?? McpUsageService.DefaultDailyImageQuota,
                 dailyWriteQuota = k.McpDailyWriteQuota ?? McpUsageService.DefaultDailyWriteQuota,
                 rateLimitPerMin = k.McpRateLimitPerMin ?? McpUsageService.DefaultRateLimitPerMin,
@@ -283,7 +289,8 @@ public class McpConsoleController : ControllerBase
         [FromQuery] string? status,
         [FromQuery] int skip,
         [FromQuery] int limit,
-        CancellationToken ct)
+        CancellationToken ct,
+        [FromQuery] bool todayOnly = false)
     {
         var userId = this.GetRequiredUserId();
         var resolvedLimit = limit is > 0 and <= 200 ? limit : 50;
@@ -293,6 +300,7 @@ public class McpConsoleController : ControllerBase
         var filter = f.And(
             f.Eq(x => x.OwnerUserId, userId),
             f.Eq(x => x.DeploymentSlug, DeploymentScope.CurrentDurable));
+        if (todayOnly) filter &= f.Gte(x => x.CreatedAt, McpUsageService.TodayStartUtc());
         if (!string.IsNullOrWhiteSpace(keyId)) filter = f.And(filter, f.Eq(x => x.KeyId, keyId));
         if (!string.IsNullOrWhiteSpace(capability)) filter = f.And(filter, f.Eq(x => x.Capability, capability));
         long total;
@@ -349,13 +357,68 @@ public class McpConsoleController : ControllerBase
             total,
             skip = resolvedSkip,
             limit = resolvedLimit,
-            items = items.Select(log => ToLogDto(log, McpCallAuthorization.RequiredScope(log, keys.GetValueOrDefault(log.KeyId), permissions, now))),
+            items = items.Select(log =>
+            {
+                var key = keys.GetValueOrDefault(log.KeyId);
+                var scope = McpCallAuthorization.RequiredScope(log, key, permissions, now);
+                var requested = McpCallAuthorization.RequestedScope(log);
+                var authorized = requested != null && McpCallAuthorization.WasScopeDenied(log, requested)
+                    && key != null && McpCapabilityCatalog.ScopeSatisfies(
+                        McpCapabilityCatalog.EffectiveScopesForKey(key, permissions, now, McpCapabilityCatalog.All), requested);
+                return ToLogDto(log, scope, authorized);
+            }),
         }));
+    }
+
+    public sealed record ReliefRequest(string Kind, int ExpectedLimit, string? Revision, string DayUtc,
+        bool Restore = false, string? SourceLogId = null);
+
+    // 同一版本的两次点击最多成功一次。撤销、续期、改配额也都使旧快照失效。
+    internal static FilterDefinition<AgentApiKey> UnchangedKey(AgentApiKey key) =>
+        Builders<AgentApiKey>.Filter.Where(k => k.Id == key.Id && k.OwnerUserId == key.OwnerUserId
+            && k.IsActive && k.RevokedAt == null && k.ExpiresAt == key.ExpiresAt
+            && k.McpDailyWriteQuota == key.McpDailyWriteQuota && k.McpDailyImageQuota == key.McpDailyImageQuota
+            && k.McpRateLimitPerMin == key.McpRateLimitPerMin)
+        & SameGracePeriod(key)
+        & Builders<AgentApiKey>.Filter.Eq(k => k.McpRelief!.Revision, key.McpRelief?.Revision);
+
+    [HttpPost("keys/{id}/relief")]
+    [Authorize(AuthenticationSchemes = "Bearer")]
+    public async Task<IActionResult> Relieve(string id, [FromBody] ReliefRequest request, CancellationToken ct)
+    {
+        var userId = this.GetRequiredUserId();
+        if (!McpReliefPolicy.Kinds.Contains(request.Kind))
+            return BadRequest(ApiResponse<object>.Fail("INVALID_LIMIT", "请选择写入、生图或分钟频率。"));
+        var key = await _keyService.GetByIdAsync(id, ct);
+        if (key == null || !McpReliefPolicy.CanManage(key, User, userId, DateTime.UtcNow))
+            return NotFound(ApiResponse<object>.Fail("KEY_UNAVAILABLE", "客户端不可用，请检查凭证状态。"));
+        if (request.SourceLogId is { } logId)
+        {
+            var log = await _db.McpCallLogs.Find(l => l.OwnerUserId == userId && l.KeyId == id
+                && l.Id == logId && l.DeploymentSlug == DeploymentScope.CurrentDurable).FirstOrDefaultAsync(ct);
+            if (log == null || McpReliefPolicy.Denial(log).Kind != request.Kind)
+                return Conflict(ApiResponse<object>.Fail("LOG_UNAVAILABLE", "未找到对应的拦截记录。"));
+        }
+        // 主人可从客户端主动扩容。来源记录只作关联凭据，不决定可放行的数值或时间。
+        var now = DateTime.UtcNow;
+        var state = McpReliefPolicy.Limit(key, request.Kind, now);
+        if (!AgentApiKey.IsUsableAt(key, now, out _) || request.Revision != key.McpRelief?.Revision
+            || request.DayUtc != now.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
+            || request.ExpectedLimit != state.Current || (request.Restore ? !state.ExpiresAt.HasValue : !state.Next.HasValue))
+            return Conflict(ApiResponse<object>.Fail("LIMIT_CHANGED", "上限或有效期已变化，请刷新后查看。"));
+
+        var stamp = McpReliefPolicy.Plan(key, request.Kind, request.Restore, now, User, request.SourceLogId);
+        var changed = await _db.AgentApiKeys.UpdateOneAsync(UnchangedKey(key),
+            Builders<AgentApiKey>.Update.Set(k => k.McpRelief, McpReliefPolicy.Append(key, now, stamp)), cancellationToken: ct);
+        if (changed.MatchedCount == 0)
+            return Conflict(ApiResponse<object>.Fail("KEY_CHANGED", "客户端已有新设置，请刷新后查看。"));
+        return Ok(ApiResponse<object>.Ok(new { keyId = id, stamp }));
     }
 
     public sealed record AuthorizeCallRequest(string Scope);
 
     [HttpPost("calls/{id}/authorize")]
+    [Authorize(AuthenticationSchemes = "Bearer")]
     public async Task<IActionResult> AuthorizeCall(string id, [FromBody] AuthorizeCallRequest request, CancellationToken ct)
     {
         var userId = this.GetRequiredUserId();
@@ -365,18 +428,21 @@ public class McpConsoleController : ControllerBase
         var key = await _keyService.GetByIdAsync(log.KeyId, ct);
         var isRoot = string.Equals(User.FindFirst("isRoot")?.Value, "1", StringComparison.Ordinal);
         var permissions = await _permissions.GetEffectivePermissionsAsync(userId, isRoot, ct);
-        var scope = McpCallAuthorization.RequiredScope(log, key, permissions, DateTime.UtcNow);
-        if (scope == null || scope != request.Scope || key == null)
+        var now = DateTime.UtcNow;
+        var scope = McpCallAuthorization.RequiredScope(log, key, permissions, now);
+        if (scope == null || scope != request.Scope || key == null || !McpReliefPolicy.CanManage(key, User, userId, now))
             return Conflict(ApiResponse<object>.Fail("AUTHORIZATION_UNAVAILABLE", "当前无法直接授权，请刷新后检查凭证状态及已有权限。"));
         // 原子追加单个 scope，保留其他授权，且不改变自动模式或恢复已撤销的凭证。
         var keyFilter = Builders<AgentApiKey>.Filter;
         // 存量密钥可能没有 ScopeMode 字段，模型约定缺省为 Manual。
         var manual = keyFilter.Or(keyFilter.Eq(item => item.ScopeMode, AgentApiKeyScopeMode.Manual),
             keyFilter.Exists(item => item.ScopeMode, false));
+        var stamp = McpReliefPolicy.Stamp(key, User, now, "authorize", "permission", id);
+        stamp.Scope = scope;
         var changed = await _db.AgentApiKeys.UpdateOneAsync(
-            keyFilter.Where(item => item.Id == key.Id && item.OwnerUserId == userId && item.RevokedAt == null
-                && item.IsActive && item.ExpiresAt == key.ExpiresAt) & manual & SameGracePeriod(key),
-            Builders<AgentApiKey>.Update.AddToSet(item => item.Scopes, scope), cancellationToken: ct);
+            UnchangedKey(key) & manual & !keyFilter.AnyEq(item => item.Scopes, scope),
+            Builders<AgentApiKey>.Update.AddToSet(item => item.Scopes, scope)
+                .Set(item => item.McpRelief, McpReliefPolicy.Append(key, now, stamp)), cancellationToken: ct);
         if (changed.MatchedCount == 0)
             return Conflict(ApiResponse<object>.Fail("KEY_CHANGED", "凭证状态已改变，请刷新后重试。"));
         return Ok(ApiResponse<object>.Ok(new { keyId = key.Id, grantedScope = scope }));
@@ -649,16 +715,20 @@ public class McpConsoleController : ControllerBase
 
     private static object ToLogDto(McpCallLog l) => ToLogDto(l, null);
 
-    private static object ToLogDto(McpCallLog l, string? authorizationScope)
+    private static object ToLogDto(McpCallLog l, string? authorizationScope, bool currentlyAuthorized = false)
     {
         var requestedScope = McpCallAuthorization.RequestedScope(l);
         var permissionDenied = McpCallAuthorization.WasScopeDenied(l, requestedScope);
+        var (limitKind, deniedLimit) = McpReliefPolicy.Denial(l);
         return new
         {
             id = l.Id,
             authorizationScope,
             requestedScope,
             permissionDenied,
+            currentlyAuthorized,
+            limitKind,
+            deniedLimit,
             keyId = l.KeyId,
             keyName = l.KeyName,
             toolName = l.ToolName,

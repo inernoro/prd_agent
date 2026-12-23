@@ -1252,7 +1252,7 @@ export function LogsView() {
             </Button>
           )}
         </div>
-        <ConsumptionAlertsPanel key={query.get('alertId')} alertId={query.get('alertId') || undefined} refreshToken={refreshToken} />
+        <ConsumptionAlertsPanel showSpeech={query.get('speechRate') === '1'} key={query.get('alertId')} alertId={query.get('alertId') || undefined} refreshToken={refreshToken} />
       </header>
       <div className="lg-log-views">
         <div className="lg-logs-tabs">

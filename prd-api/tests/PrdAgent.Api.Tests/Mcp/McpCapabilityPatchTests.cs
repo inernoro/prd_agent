@@ -69,6 +69,9 @@ public sealed class McpCapabilityPatchTests
         var key = ManualKey();
         var service = new Mock<IAgentApiKeyService>();
         service.Setup(x => x.GetByIdAsync("k", It.IsAny<CancellationToken>())).ReturnsAsync(key);
+        service.Setup(x => x.UpdateMetadataAsync("k", null, null, It.IsAny<IEnumerable<string>?>(), null,
+            It.IsAny<CancellationToken>(), It.IsAny<AgentApiKeyQuotaPatch?>(), AgentApiKeyScopeMode.Manual, null, null))
+            .ReturnsAsync(true);
         var permissions = new Mock<IAdminPermissionService>();
         permissions.Setup(x => x.GetEffectivePermissionsAsync("u", false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(ReducedPermissions);

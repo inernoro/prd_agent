@@ -20,13 +20,27 @@ test('动态增长预警展示历史依据且保留旧固定告警语义', async
   ];
   globalThis.__consumptionAlertsFixture = fixture;
   const server = await createServer({
-    root: fileURLToPath(new URL('../', import.meta.url)), server: { middlewareMode: true }, appType: 'custom', logLevel: 'silent',
+    root: fileURLToPath(new URL('../', import.meta.url)), server: { middlewareMode: true, hmr: false, watch: null, ws: false }, appType: 'custom', logLevel: 'silent',
     optimizeDeps: { noDiscovery: true, include: [] },
     plugins: [{ name: 'consumption-api-fixture', enforce: 'pre', load(id) {
       if (id.endsWith('/src/lib/api.ts')) return `
-        let rateReliefs = [];
+        let rateReliefs = [], active = [];
+        export async function getSpeechRate(account) {
+          const matches=account==='alice'?[{username:'alice',key:'k',displayName:'甲'}]:[];
+          return {success:true,data:{matches,active}};
+        }
+        export async function startSpeechRate(person,multiplier,minutes,reason) {
+          if(person.key!=='k'||multiplier!==5||minutes!==15||!reason.trim()) throw new Error();
+          active=[{...person,multiplier,id:'one',expiresAt:new Date(Date.now()+900000).toISOString()}];
+          return {success:true};
+        }
+        export async function endSpeechRate(id) {
+          if(id!=='one') throw new Error();
+          active=[];
+          return {success:true};
+        }
         export async function getConsumptionAlerts(alertId){
-          return {success:true,data:{items:globalThis.__consumptionAlertsFixture,canManageRateRelief:alertId==='actionable' && !globalThis.__reader,
+          return {success:true,data:{items:globalThis.__consumptionAlertsFixture,canManageSpeechRate:!globalThis.__reader && !globalThis.__consumptionAlertsFixture.length,canManageRateRelief:alertId==='actionable' && !globalThis.__reader,
             rateReliefs:globalThis.__reader?rateReliefs.map(({scope,appCallerCode,expiresAt})=>({scope,appCallerCode,expiresAt})):rateReliefs}};
         }
         export async function grantRateRelief(alertId,scope,reason){
@@ -90,6 +104,33 @@ test('动态增长预警展示历史依据且保留旧固定告警语义', async
     await click('确认放开当前租户 15 分钟');
     assert.match(document.querySelector('.lg-relief-active').textContent, /全系统（当前租户）/);
     assert.equal(button('放开全系统'), undefined);
+    // 没有告警也可提前处理大批量配音。模拟从 MAP 语音创作直达。
+    globalThis.__consumptionAlertsFixture = [];
+    await act(async () => root.render(React.createElement(ConsumptionAlertsPanel, { key:'speech', showSpeech:true, refreshToken:4 })));
+    assert.match(document.body.textContent, /语音临时扩容/);
+    const input = document.querySelector('.lg-speech-rate input');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(input, 'alice');
+      input.dispatchEvent(new dom.window.Event('input', {bubbles:true}));
+    });
+    await click('查找账号');
+    assert.match(document.body.textContent, /甲 @alice/);
+    const selects = document.querySelectorAll('.lg-speech-rate select');
+    for (const [node, value] of [[selects[0], '5'], [selects[1], '15']]) {
+      await act(async () => {
+        node.value = value;
+        node.dispatchEvent(new dom.window.Event('change', {bubbles:true}));
+      });
+    }
+    await click('确认扩容');
+    assert.match(document.body.textContent, /甲 @alice · 5 倍/);
+    await click('提前结束');
+    await click('确认恢复');
+    assert.match(document.body.textContent, /已恢复原频率/);
+    assert.doesNotMatch(document.body.textContent, /生效中 · 北京时间/);
+    globalThis.__reader = true;
+    await act(async () => root.render(React.createElement(ConsumptionAlertsPanel, { key:'speech-reader', showSpeech:true, refreshToken:5 })));
+    assert.equal(document.querySelector('.lg-speech-rate'), null);
   } finally {
     if (root) await act(async () => root.unmount());
     await server.close();

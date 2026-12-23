@@ -3,7 +3,7 @@ using MongoDB.Bson.Serialization.Attributes;
 namespace PrdAgent.Core.Models;
 
 /// <summary>
-/// 网页托管 ZIP 优化临时会话。只保存私有源包和临时预览的引用；确认前不会创建或覆盖站点。
+/// 网页托管 ZIP 和视频分片上传会话。只有建议精简的 ZIP 需要等待用户确认。
 /// </summary>
 [BsonIgnoreExtraElements]
 public class HostedSiteOptimizationSession
@@ -48,6 +48,9 @@ public static class HostedSiteOptimizationStatuses
     // Older workers only recognize the original queue states and cannot read ZIP entry choices.
     public const string ZipEntryQueued = "zip-entry-queued";
     public const string ZipEntryAnalyzing = "zip-entry-analyzing";
+    // 旧 worker 只会按 ZIP 解析源分片，不能认领原始视频或接管其过期租约。
+    public const string VideoQueued = "video-queued";
+    public const string VideoAnalyzing = "video-analyzing";
     public const string AwaitingDecision = "awaiting-decision";
     public const string Previewing = "previewing";
     public const string PreviewReady = "preview-ready";
@@ -137,6 +140,10 @@ public class HostedSiteOptimizationPreviewFileResult
 {
     public byte[] Bytes { get; set; } = Array.Empty<byte>();
     public string MimeType { get; set; } = "application/octet-stream";
+    /// <summary>仅视频请求有短时签名地址，此时不读取对象正文。</summary>
+    public Uri? DirectVideoUrl { get; init; }
+    /// <summary>HTML 响应中 media-src 可额外放行的对象存储源。</summary>
+    public Uri? MediaOrigin { get; init; }
 }
 
 public class HostedSiteOptimizationQueueHealth

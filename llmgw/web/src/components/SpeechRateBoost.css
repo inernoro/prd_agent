@@ -1,0 +1,63 @@
+.lg-speech-rate {
+  min-width: 0;
+  font-size: var(--fs-secondary);
+  color: var(--text-primary);
+}
+/* 窄屏通用页头会切为纵向。展开时按行换行，让表单一直位于标题下方。 */
+.lg-logs-view .lg-logs-heading:has(> .lg-speech-rate[open]) { flex-flow: row wrap; }
+.lg-speech-rate[open] { flex: none; width: 100%; }
+.lg-speech-rate summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+  min-height: 32px;
+  font-weight: 500;
+  cursor: pointer;
+  list-style: none;
+}
+.lg-speech-rate summary::-webkit-details-marker { display: none; }
+.lg-speech-rate[open] summary svg:last-child { transform: rotate(180deg); }
+.lg-speech-rate-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--bg-base);
+  max-height: 48dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.lg-speech-rate-body p { margin: 0; line-height: 1.55; color: var(--text-secondary); }
+.lg-speech-rate-body form, .lg-speech-rate-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+  min-width: 0;
+}
+.lg-speech-rate-line { align-items: center; }
+.lg-speech-rate-body label { display: grid; min-width: 0; gap: 4px; }
+.lg-speech-rate-body form > :is(strong, p) { flex-basis: 100%; }
+.lg-speech-rate-body :is(input, select) {
+  min-height: 32px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 5px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+}
+.lg-speech-rate-body :is(input, select):focus-visible, .lg-speech-rate summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (max-width: 560px) {
+  .lg-speech-rate-body form label:has(input) { flex-basis: 100%; }
+  .lg-speech-rate summary, .lg-speech-rate-body :is(input, select, button) { min-height: 42px; }
+}

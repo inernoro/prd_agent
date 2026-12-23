@@ -16,7 +16,7 @@ import { toast } from '@/lib/toast';
 import { SitePreview } from '@/components/SitePreview';
 import { PdfThumbnail, isPdfSite } from '@/components/PdfThumbnail';
 import { Dialog } from '@/components/ui/Dialog';
-import { WEB_HOSTING_UPLOAD_EXTENSIONS } from '@/lib/webHostingUploadLimits';
+import { isWebHostingVideo, WEB_HOSTING_UPLOAD_EXTENSIONS } from '@/lib/webHostingUploadLimits';
 import {
   uploadSite,
   reuploadSite,
@@ -913,7 +913,7 @@ export default function WebPagesPage() {
 
   const handleConfirmReplace = useCallback(async () => {
     if (!replaceTarget || replacing) return;
-    if (replaceTarget.file.name.toLowerCase().endsWith('.zip')) {
+    if (replaceTarget.file.name.toLowerCase().endsWith('.zip') || isWebHostingVideo(replaceTarget.file)) {
       setPendingExternalFile(replaceTarget.file);
       setEditItem(replaceTarget.site);
       setShowUploadDialog(true);
@@ -1603,7 +1603,7 @@ export default function WebPagesPage() {
     { key: 'public', label: '已公开', count: scopedSites.filter(site => site.visibility === 'public').length },
     { key: 'restricted', label: '未公开', count: scopedSites.filter(site => site.visibility !== 'public').length },
   ] as const;
-  const handleQuickUpload = async (file: File): Promise<QuickUploadOutcome | void> => {
+  const handleQuickUpload = async (file: File, onProgress: (loaded: number, total: number) => void): Promise<QuickUploadOutcome | void> => {
     // 在 await 之前快照「发起上传时」的空间：上传期间用户若切换个人/其它团队空间，
     // 仍按发起时的目标投送，避免归属到错误团队（异步竞态防护）
     const targetSpace = currentSpace;
@@ -1617,7 +1617,7 @@ export default function WebPagesPage() {
       toast.error('无权限', '你在该团队空间是只读角色，无法上传网页');
       return;
     }
-    const up = await uploadSite({ file });
+    const up = await uploadSite({ file, onProgress });
     if (!up.success || !up.data) {
       toast.error('上传失败', up.error?.message || '请稍后重试');
       return;
@@ -2231,7 +2231,7 @@ export default function WebPagesPage() {
           <QuickRail
             mime={WEB_PAGE_MIME}
             accept={WEB_HOSTING_UPLOAD_EXTENSIONS}
-            onFiles={([file]) => handleQuickUpload(file)}
+            onFiles={([file], onProgress) => handleQuickUpload(file, onProgress)}
             isShared={(id) => sharedSiteIds.has(id)}
             shareLabel={selectedIds.size > 1 ? '分享合集' : '分享'}
             state={quickRail}
