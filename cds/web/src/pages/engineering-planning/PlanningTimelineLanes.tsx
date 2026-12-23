@@ -47,7 +47,10 @@ export function PlanningTimelineLanes({ data, model, weeks, onWeeks, focus, onFo
   const total = days(range.start, range.end);
   const selected = items.find(item => item.key === focus);
   const near = selected ? neighbours(selected.key, relations) : [];
-  const lit = new Set([selected?.key, ...near.map(row => row.key)].filter(Boolean) as string[]);
+  const lit = useMemo(
+    () => new Set([selected?.key, ...near.map(row => row.key)].filter(Boolean) as string[]),
+    [selected?.key, near],
+  );
   const inRange = (date: string) => date >= range.start && date < range.end;
   const visible = items.filter(item => lit.has(item.key) || inRange(item.start) || item.marks.some(mark => inRange(mark.at))
     || (item.lane === 'debt' && item.open ? false : item.start < range.end && item.end >= range.start));
@@ -58,7 +61,7 @@ export function PlanningTimelineLanes({ data, model, weeks, onWeeks, focus, onFo
   );
   const visibleClosedDebtAllowance = useMemo(() => {
     const unlinkedClosed = visible
-      .filter(item => item.lane === 'debt' && !item.open && !item.due && !linkedDebtKeys.has(item.key))
+      .filter(item => item.lane === 'debt' && !item.open && !item.due && !linkedDebtKeys.has(item.key) && !lit.has(item.key))
       .sort((a, b) => b.end.localeCompare(a.end) || b.start.localeCompare(a.start) || a.id.localeCompare(b.id));
     if (showAllClosedDebts || unlinkedClosed.length <= MAX_DEFAULT_UNLINKED_CLOSED_DEBTS) {
       return { keys: new Set(unlinkedClosed.map(item => item.key)), hiddenCount: 0, totalUnlinkedClosed: unlinkedClosed.length };
@@ -69,7 +72,7 @@ export function PlanningTimelineLanes({ data, model, weeks, onWeeks, focus, onFo
       hiddenCount: unlinkedClosed.length - shown.length,
       totalUnlinkedClosed: unlinkedClosed.length,
     };
-  }, [visible, linkedDebtKeys, showAllClosedDebts]);
+  }, [visible, linkedDebtKeys, lit, showAllClosedDebts]);
   const allDebts = useMemo(() => items.filter(item => item.lane === 'debt'), [items]);
   const debtSummary = useMemo(() => {
     const open = unpaidTotal ?? allDebts.filter(item => item.open).length;
