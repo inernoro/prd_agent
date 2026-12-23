@@ -16,8 +16,16 @@ describe('网页托管容量', () => {
   it('拒绝超过 5000 MB 的 ZIP 包', () => {
     expect(getWebHostingUploadError({ name: 'site.zip', size: 5000 * 1024 * 1024 + 1 })).toContain('5000 MB');
   });
-  it('保留单个媒体文件的 500 MB 边界', () => {
-    expect(getWebHostingUploadError({ name: 'lesson.mp4', size: 500 * 1024 * 1024 })).toBeNull();
-    expect(getWebHostingUploadError({ name: 'lesson.mp4', size: 500 * 1024 * 1024 + 1 })).toContain('500 MB');
+  it.each(['.mp4', '.webm', '.mov', '.m4v', '.ogg', '.ogv'])('允许单个 %s 视频到 2 GiB，超过一个字节即拒绝', extension => {
+    const name = 'lesson' + extension.toUpperCase();
+    expect(WEB_HOSTING_UPLOAD_EXTENSIONS).toContain(extension);
+    expect(getWebHostingUploadError({ name, size: 0 })).toContain('非空');
+    expect(getWebHostingUploadError({ name, size: 500 * 1024 * 1024 + 1 })).toBeNull();
+    expect(getWebHostingUploadError({ name, size: 2 ** 31 })).toBeNull();
+    expect(getWebHostingUploadError({ name, size: 2 ** 31 + 1 })).toContain('2 GB');
+  });
+  it.each(['photo.png', 'index.html', 'lesson.mp4.pdf', 'notes.md', 'demo.avi'])('保留 %s 的 500 MB 边界', name => {
+    expect(getWebHostingUploadError({ name, size: 500 * 1024 * 1024 })).toBeNull();
+    expect(getWebHostingUploadError({ name, size: 500 * 1024 * 1024 + 1 })).toContain('500 MB');
   });
 });

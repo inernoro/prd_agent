@@ -35,16 +35,14 @@ public partial class WebPagesController : ControllerBase
     private const long MaxUploadRequestSize = HostedSiteUploadLimits.MaxPackageBytes + 1024 * 1024;
     private const long MaxOptimizationChunkRequestSize = 3L * 1024 * 1024;
 
-    internal static string? ValidateUploadSize(long bytes, string extension) =>
-        string.Equals(extension, ".zip", StringComparison.OrdinalIgnoreCase)
-            ? HostedSiteUploadLimits.IsWithinPackageLimit(bytes) ? null : "ZIP 文件不能超过 5000 MB"
-            : bytes > MaxSingleFileSize ? HostedSiteUploadLimits.ValidateSingleFileSize(bytes) : null;
-
-    // 视频扩展名（浏览器原生 <video> 支持）
-    private static readonly HashSet<string> VideoExtensions = new(StringComparer.OrdinalIgnoreCase)
+    internal static string? ValidateUploadSize(long bytes, string extension)
     {
-        ".mp4", ".webm", ".mov", ".m4v", ".ogg", ".ogv",
-    };
+        if (string.Equals(extension, ".zip", StringComparison.OrdinalIgnoreCase))
+            return HostedSiteUploadLimits.IsWithinPackageLimit(bytes) ? null : "ZIP 文件不能超过 5000 MB";
+        // 保留旧客户端的请求上限，更大的视频只接受分片上传。
+        return HostedSiteUploadLimits.ValidateSingleFileSize(bytes, extension)
+               ?? (bytes > MaxSingleFileSize ? "视频超过 500 MB，请在网页托管页面分片上传，单个视频最大 2 GB" : null);
+    }
 
     private static readonly HashSet<string> MarkdownExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -57,11 +55,11 @@ public partial class WebPagesController : ControllerBase
     };
 
     internal static bool IsWrappedUploadExtension(string ext)
-        => VideoExtensions.Contains(ext) || MarkdownExtensions.Contains(ext)
+        => HostedSiteUploadLimits.IsVideoFile(ext) || MarkdownExtensions.Contains(ext)
            || ImageExtensions.Contains(ext) || ext == ".pdf";
 
     internal static string? WrappedUploadType(string ext)
-        => ext == ".pdf" ? "pdf" : VideoExtensions.Contains(ext) ? "video"
+        => ext == ".pdf" ? "pdf" : HostedSiteUploadLimits.IsVideoFile(ext) ? "video"
             : MarkdownExtensions.Contains(ext) ? "markdown" : ImageExtensions.Contains(ext) ? "image" : null;
 
     private readonly PrdAgent.Infrastructure.Database.MongoDbContext _db;
@@ -105,7 +103,7 @@ public partial class WebPagesController : ControllerBase
             ErrorCodes.INVALID_FORMAT,
             "旧上传入口已停用，请刷新页面后使用分片安全检查"));
 
-    /// <summary>创建 ZIP 分片上传任务。只登记元数据，不创建或覆盖站点。</summary>
+    /// <summary>创建 ZIP 或视频分片上传任务。只登记元数据，不创建或覆盖站点。</summary>
     [HttpPost("optimization/uploads")]
     public async Task<IActionResult> CreateOptimizationUpload(
         [FromBody] CreateHostedSiteOptimizationUploadRequest request)
@@ -132,7 +130,7 @@ public partial class WebPagesController : ControllerBase
         }
     }
 
-    /// <summary>上传一个固定大小的 ZIP 分片。重复提交同一序号会安全覆盖。</summary>
+    /// <summary>上传一个固定大小的 ZIP 或视频分片。重复提交同一序号会安全覆盖。</summary>
     [HttpPost("optimization/uploads/{sessionId}/chunks/{chunkIndex:int}")]
     [RequestSizeLimit(MaxOptimizationChunkRequestSize)]
     [RequestFormLimits(MultipartBodyLengthLimit = MaxOptimizationChunkRequestSize)]
@@ -231,7 +229,7 @@ public partial class WebPagesController : ControllerBase
         }
     }
 
-    /// <summary>用短期随机令牌读取优化预览文件，不暴露底层对象地址。</summary>
+    /// <summary>校验短期令牌后，视频直连对象存储，其余文件经沙箱预览。</summary>
     [AllowAnonymous]
     [HttpGet("optimization/{sessionId}/preview-content/{accessToken}/{**filePath}")]
     public async Task<IActionResult> GetOptimizationPreviewFile(
@@ -246,11 +244,18 @@ public partial class WebPagesController : ControllerBase
         Response.Headers.AccessControlAllowOrigin = "*";
         Response.Headers["X-Content-Type-Options"] = "nosniff";
         Response.Headers["Referrer-Policy"] = "no-referrer";
+        if (result.DirectVideoUrl is { } direct)
+        {
+            // 保留 Range 和请求方法，不经 MVC 的重定向执行器记录带签名的目标地址。
+            Response.Headers.Location = direct.OriginalString;
+            return StatusCode(StatusCodes.Status307TemporaryRedirect);
+        }
+        var media = result.MediaOrigin == null ? "" : " " + result.MediaOrigin.GetLeftPart(UriPartial.Authority);
         Response.Headers["Content-Security-Policy"] =
             "sandbox allow-scripts; default-src 'self' data: blob:; "
             + "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; "
             + "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
-            + "font-src 'self' data:; media-src 'self' data: blob:; "
+            + $"font-src 'self' data:; media-src 'self' data: blob:{media}; "
             + "connect-src 'self'; worker-src 'self' blob:; frame-src 'self' data: blob:; "
             + "form-action 'none'; frame-ancestors 'self'; base-uri 'self'; object-src 'none'";
         return File(result.Bytes, result.MimeType);
@@ -340,16 +345,20 @@ public partial class WebPagesController : ControllerBase
         var sizeError = ValidateUploadSize(file.Length, ext);
         if (sizeError != null)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, sizeError));
-        if (ext == ".zip")
+        var wrapOnDisk = IsWrappedUploadExtension(ext) && HostedSiteService.IsLargeBinary(file.FileName, file.Length);
+        if (ext == ".zip" || wrapOnDisk)
         {
             try
             {
-                using var zipStream = file.OpenReadStream();
+                await using var zipStream = wrapOnDisk
+                    ? await OpenMediaArchiveAsync(file, ext, title)
+                    : file.OpenReadStream();
                 var zipTags = string.IsNullOrWhiteSpace(tags) ? new List<string>()
                     : tags.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
                 var zipTitle = string.IsNullOrWhiteSpace(title) ? Path.GetFileNameWithoutExtension(file.FileName) : title;
                 var zipSite = await _siteService.CreateFromZipAsync(userId, zipStream, zipTitle, description, folder, zipTags,
-                    uploadId: uploadId, entryFile: openAsDirectory ? string.Empty : entryFile);
+                    wrappedAssetType: WrappedUploadType(ext), uploadId: uploadId,
+                    entryFile: wrapOnDisk ? null : openAsDirectory ? string.Empty : entryFile);
                 return Ok(ApiResponse<object>.Ok(zipSite));
             }
             catch (InvalidOperationException ex)
@@ -440,11 +449,18 @@ public partial class WebPagesController : ControllerBase
     // 媒体文件 → 网页壳子
     // ─────────────────────────────────────────────
 
-    /// <summary>把媒体文件（视频/PDF/Markdown）包装成可托管的 ZIP（含 index.html 壳子 + 原文件）</summary>
-    internal static byte[] BuildWrapperZip(string originalFileName, byte[] fileBytes, string ext, string? title)
+    private Task<FileStream> OpenMediaArchiveAsync(IFormFile file, string ext, string? title)
+    {
+        var (assetName, html) = BuildWrapperPage(file.FileName, ext, title);
+        return HostedSiteOptimizationService.BuildMediaArchiveAsync(assetName, html, file.Length,
+            destination => file.CopyToAsync(destination, HttpContext.RequestAborted));
+    }
+
+    private static (string Name, string Html) BuildWrapperPage(
+        string originalFileName, string ext, string? title, byte[]? markdown = null)
     {
         // 资产文件名做安全清洗，避免路径穿越
-        var safeAssetName = SanitizeFileName(originalFileName);
+        var safeAssetName = HostedSiteMediaPage.SanitizeFileName(originalFileName);
         var displayTitle = string.IsNullOrWhiteSpace(title)
             ? Path.GetFileNameWithoutExtension(originalFileName)
             : title!.Trim();
@@ -452,11 +468,17 @@ public partial class WebPagesController : ControllerBase
         {
             ".pdf" => BuildPdfWrapper(safeAssetName, displayTitle),
             _ when ImageExtensions.Contains(ext) => BuildImageWrapper(safeAssetName, displayTitle),
-            _ when VideoExtensions.Contains(ext) => BuildVideoWrapper(safeAssetName, displayTitle, ext),
-            _ when MarkdownExtensions.Contains(ext) => BuildMarkdownWrapper(fileBytes, displayTitle),
+            _ when HostedSiteUploadLimits.IsVideoFile(ext) => HostedSiteMediaPage.BuildVideoWrapper(safeAssetName, displayTitle),
+            _ when MarkdownExtensions.Contains(ext) && markdown != null => BuildMarkdownWrapper(markdown, displayTitle),
             _ => throw new InvalidOperationException($"未识别的包装类型: {ext}"),
         };
+        return (safeAssetName, indexHtml);
+    }
 
+    /// <summary>包装小文件与需要读取正文的 Markdown，生成入口页面和原始资源。</summary>
+    internal static byte[] BuildWrapperZip(string originalFileName, byte[] fileBytes, string ext, string? title)
+    {
+        var (safeAssetName, indexHtml) = BuildWrapperPage(originalFileName, ext, title, fileBytes);
         using var ms = new MemoryStream();
         using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
         {
@@ -491,14 +513,6 @@ public partial class WebPagesController : ControllerBase
         """;
     }
 
-    private static string SanitizeFileName(string raw)
-    {
-        var name = Path.GetFileName(raw);
-        var invalid = Path.GetInvalidFileNameChars();
-        var cleaned = new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray());
-        return string.IsNullOrWhiteSpace(cleaned) ? "asset" : cleaned;
-    }
-
     private static string HtmlEscape(string s)
         => System.Net.WebUtility.HtmlEncode(s ?? string.Empty);
 
@@ -508,43 +522,6 @@ public partial class WebPagesController : ControllerBase
     // 或 %XX，本身就是 HTML 属性安全的，不需要再 HtmlEscape。
     private static string UrlEncodeFilename(string s)
         => Uri.EscapeDataString(s ?? string.Empty);
-
-    private static string BuildVideoWrapper(string assetName, string title, string ext)
-    {
-        var mime = ext switch
-        {
-            ".mp4" or ".m4v" => "video/mp4",
-            ".webm" => "video/webm",
-            ".mov" => "video/quicktime",
-            ".ogg" or ".ogv" => "video/ogg",
-            _ => "application/octet-stream",
-        };
-        var safeTitle = HtmlEscape(title);
-        var urlAsset = UrlEncodeFilename(assetName);
-        var sb = new StringBuilder();
-        sb.AppendLine("<!DOCTYPE html>");
-        sb.AppendLine("<html lang=\"zh-CN\">");
-        sb.AppendLine("<head>");
-        sb.AppendLine("  <meta charset=\"UTF-8\" />");
-        sb.AppendLine("  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />");
-        sb.Append("  <title>").Append(safeTitle).AppendLine("</title>");
-        sb.AppendLine("  <style>");
-        sb.AppendLine("    html,body{margin:0;padding:0;height:100%;background:#0b0b10;color:#e8e8ec;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;}");
-        sb.AppendLine("    .wrap{display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;box-sizing:border-box;}");
-        sb.AppendLine("    video{max-width:100%;max-height:90vh;border-radius:12px;box-shadow:0 12px 48px rgba(0,0,0,0.5);}");
-        sb.AppendLine("  </style>");
-        sb.AppendLine("</head>");
-        sb.AppendLine("<body>");
-        sb.AppendLine("  <div class=\"wrap\">");
-        sb.AppendLine("    <video controls preload=\"metadata\" playsinline>");
-        sb.Append("      <source src=\"").Append(urlAsset).Append("\" type=\"").Append(mime).AppendLine("\" />");
-        sb.Append("      您的浏览器不支持视频播放，<a href=\"").Append(urlAsset).AppendLine("\" style=\"color:#7dd3fc;\">点此下载</a>");
-        sb.AppendLine("    </video>");
-        sb.AppendLine("  </div>");
-        sb.AppendLine("</body>");
-        sb.AppendLine("</html>");
-        return sb.ToString();
-    }
 
     private static string BuildPdfWrapper(string assetName, string title)
     {
@@ -1521,13 +1498,17 @@ public partial class WebPagesController : ControllerBase
         var sizeError = ValidateUploadSize(file.Length, ext);
         if (sizeError != null)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, sizeError));
-        if (ext == ".zip")
+        var wrapOnDisk = IsWrappedUploadExtension(ext) && HostedSiteService.IsLargeBinary(file.FileName, file.Length);
+        if (ext == ".zip" || wrapOnDisk)
         {
             try
             {
-                using var zipStream = file.OpenReadStream();
+                await using var zipStream = wrapOnDisk
+                    ? await OpenMediaArchiveAsync(file, ext, title: null)
+                    : file.OpenReadStream();
                 var zipSite = await _siteService.ReuploadAsync(
-                    id, GetUserId(), zipStream, file.FileName, uploadId: uploadId);
+                    id, GetUserId(), zipStream, wrapOnDisk ? Path.ChangeExtension(file.FileName, ".zip") : file.FileName,
+                    wrappedAssetType: WrappedUploadType(ext), uploadId: uploadId);
                 return Ok(ApiResponse<object>.Ok(zipSite));
             }
             catch (KeyNotFoundException)

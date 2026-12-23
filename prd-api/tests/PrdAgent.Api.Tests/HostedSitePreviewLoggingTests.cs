@@ -24,6 +24,8 @@ public sealed class HostedSitePreviewLoggingTests
     [InlineData("/API/HOSTED-SITE-PREVIEW-FILES/", false)]
     [InlineData("/api/hosted-site-preview-%66iles/", false)]
     [InlineData("/api/hosted-site-preview-access", false)]
+    [InlineData("/api/web-pages/optimization/session/preview", false)]
+    [InlineData("/api/web-pages/optimization/session/preview-content/", false)]
     [InlineData("/api/hosted-site-preview-files/", true)]
     public async Task SensitiveRequestsKeepTransportButNotLogCredentials(string prefix, bool stream)
     {
