@@ -99,7 +99,7 @@ for (const [name, viewport] of [['桌面', { width: 1440, height: 900 }], ['手�
       expect((await sent).postDataJSON()).toMatchObject({ kind: 'discuss', prompt: '新方案\nA' });
     });
 
-    test('点引用只看原文，点要点直接追问，发送箭头只发草稿，涌现另点文字按钮', async ({ page }) => {
+    test('点引用只看原文，点问题原样追问，发送箭头只发草稿，涌现另点文字按钮', async ({ page }) => {
       const writes: { kind: string; prompt?: string; picked?: string[] }[] = [];
       page.on('request', req => {
         if (req.method() === 'POST' && req.url().endsWith('/runs')) writes.push(req.postDataJSON());
@@ -118,14 +118,17 @@ for (const [name, viewport] of [['桌面', { width: 1440, height: 900 }], ['手�
       await expect(page.getByTestId('point-quote')).toBeVisible();
       expect(writes).toHaveLength(0);
 
-      const point = page.getByTestId('follow-up').nth(1);
-      await expect(point).toContainText('追问');
-      if (phone) await point.getByText('追问').tap();
-      else await point.getByText(/访谈里的人/).click();
+      const questions = page.getByRole('group', { name: '接着问' }).getByRole('button');
+      const second = '客服先问哪一个问题，最能帮用户选对套餐？';
+      await expect(questions).toHaveText(['哪项功能最容易让人选错套餐？', second, '怎么验证改版后用户能自己选对？']);
+      await expect(page.locator('.emw-answer')).not.toContainText(second);
+      if (phone) await questions.nth(1).tap();
+      else await questions.nth(1).click();
       await expect(page.getByTestId('answer')).toHaveCount(2);
       expect(writes).toHaveLength(1);
-      expect(writes[0]).toMatchObject({ kind: 'discuss', prompt: expect.stringContaining('访谈里的人') });
-      expect(writes[0].prompt).not.toMatch(/58 人|\[2\]|怎么改套餐说明/);
+      expect(writes[0]).toMatchObject({ kind: 'discuss', prompt: second });
+      await expect(page.locator('.emw-user').last()).toHaveText(second);
+      await expect(page.getByTestId('answer').last().getByTestId('follow-up')).toHaveText('如果三个人都要审稿，该选哪个套餐？');
       await expect(draft).toHaveValue('怎么改套餐说明？');
       await page.reload();
       await expect(draft).toHaveValue('怎么改套餐说明？');

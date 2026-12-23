@@ -107,14 +107,15 @@ public sealed class EmergenceRunner(
             messages.Add(Message(item.Role, item.Role == EmergenceMessageRole.Assistant ? RestoreCodes(item, sources) : item.Text));
         messages.Add(Message("user", run.Prompt!));
 
+        var asked = history.Where(m => m.Role == EmergenceMessageRole.User).Select(m => m.Text).Append(run.Prompt!).ToList();
         var raw = new StringBuilder();
         await StreamAsync(run, tree, messages, AppCallerRegistry.EmergenceExplorer.Explore.Chat,
-            chunk => { raw.Append(chunk); return Task.CompletedTask; }, () => new Live(Text: sources.Cite(raw.ToString()).Text), ct);
-        var (text, refs) = sources.Cite(raw.ToString());
+            chunk => { raw.Append(chunk); return Task.CompletedTask; }, () => new Live(Text: sources.Discussion(raw.ToString(), asked).Text), ct);
+        var (text, refs, followUps) = sources.Discussion(raw.ToString(), asked);
         if (text.Length == 0) throw new EmergenceRunException("模型没有给出回答，问题还在，可以再问一次。");
         await db.EmergenceMessages.InsertOneAsync(new EmergenceMessage
         {
-            TreeId = tree.Id, OwnerId = run.OwnerId, Role = EmergenceMessageRole.Assistant, Text = text, Refs = refs, RunId = run.Id,
+            TreeId = tree.Id, OwnerId = run.OwnerId, Role = EmergenceMessageRole.Assistant, Text = text, Refs = refs, FollowUps = followUps, RunId = run.Id,
         }, cancellationToken: CancellationToken.None);
         return null;
     }

@@ -31,7 +31,7 @@ export async function screens({ page, check: audit, phone, url }) {
     await tap(page.locator('.emw-chip button', { hasText: '产品访谈' })); await wait(500); await check('放好以后在首页看原文');
   });
   await group('讨论', async (check) => {
-    await go('/emergence?tree=t-talk'); await t('answer-points').waitFor(); await check('');
+    await go('/emergence?tree=t-talk'); await t('follow-ups').waitFor(); await check('');
     await tap(t('citation').first()); await t('point-quote').waitFor(); await check('就地看原文');
     await tap(t('read-context')); await t('source-reader').first().waitFor(); await check('看原文'); await page.keyboard.press('Escape'); if (!phone) await page.locator('[aria-label="关闭原文"]').click().catch(() => {});
   });

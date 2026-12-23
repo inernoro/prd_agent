@@ -17,6 +17,41 @@ public class EmergenceSourcesTests
     });
 
     [Fact]
+    public void Discussion_keeps_suggested_questions_out_of_the_answer_and_its_citations()
+    {
+        const string raw = """
+            价目表发完还有人在问[M1-2]。
+            追问：用户在哪一步选不下去？
+            追问：基础套餐和协作套餐差在哪？
+            追问：怎样验证改写说明有没有用？
+            追问：还要不要调整价格？
+            """;
+        var (text, refs, questions) = Sample().Discussion(raw, []);
+        text.ShouldBe("价目表发完还有人在问[1]。");
+        refs.Single().Quote.ShouldBe("仍有 58 人接着问");
+        questions.ShouldBe(new[] { "用户在哪一步选不下去？", "基础套餐和协作套餐差在哪？", "怎样验证改写说明有没有用？" });
+    }
+
+    [Fact]
+    public void Discussion_never_turns_an_answer_sentence_into_a_suggestion()
+    {
+        const string answer = "用户为什么接着问？材料里没有原因。";
+        Sample().Discussion(answer, []).FollowUps.ShouldBeEmpty();
+        var (text, refs, questions) = Sample().Discussion(answer + "\r\n追问：还得再看一下。\n追问：已问过？\n追问:如何验证?\n追问：如何验证？\n追问：哪里说明了[M2-1]？\n追问：怎么选？如何判断？", ["已问过?"]);
+        text.ShouldBe(answer);
+        refs.ShouldBeEmpty();
+        questions.ShouldBe(new[] { "如何验证?" });
+    }
+
+    [Fact]
+    public void Discussion_does_not_flash_partial_follow_ups_while_streaming()
+    {
+        const string suffix = "\n追问：为什么接着问？\n追问：怎么验证？";
+        for (var n = 0; n <= suffix.Length; n++)
+            Sample().Discussion("还有人追问：怎么选[M1-2]？" + suffix[..n], []).Text.ShouldBe("还有人追问：怎么选[1]？");
+    }
+
+    [Fact]
     public void Cite_turns_codes_into_marks_that_open_the_right_paragraph()
     {
         var (text, refs) = Sample().Cite("发完价目表仍有人问[M1-2]，说明书却说可以自己选【M2-2】。");

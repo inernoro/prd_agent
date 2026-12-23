@@ -39,7 +39,14 @@ const LENSES = ['网络', '部署', '外部系统', '规模', '使用者', '身�
 const probe = (id, nodeId, state, l) => ({ id, treeId: 't', nodeId, lens: LENSES[l], title: '页面改了价格没跟着改', text: '「问人数的选择器」里写着两个套餐的价钱，活动期间后台调了价，页面上还是旧的，客户按旧价来问客服。', see: '后台把价格改一个数，看页面多久跟着变', fix: '价格只从后台取，页面里不另写一份', state, createdAt: AT });
 const PROBES = [probe('p1', 'a', 'open', 9), probe('p2', 'a', 'firm', 0), probe('p3', 'b', 'firm', 3), probe('p4', 'a', 'clear', 5)];
 const run = (over) => ({ id: 'run', treeId: 't', kind: 'launch', status: 'Running', phase: 'think', picked: [], liveText: '', expected: 3, landed: 0, resolvedModel: 'fixture-model', resolvedPlatform: '固定数据', estimateSeconds: 90, revision: 1, createdAt: new Date().toISOString(), thinkingTail: '先看几份材料各说了什么，再找对不上的地方。', ...over });
-const MESSAGES = [{ id: 'q1', role: 'user', text: '两篇文章哪里矛盾？', refs: [], createdAt: AT }, { id: 'a1', role: 'assistant', text: '客服的标准答复是发价目表，可发完以后还有 58 人接着问该买哪个 [1]。访谈里的人也说看不出哪一行跟自己有关 [2]，套餐说明却写着用户可以自行对照 [3]。', refs: [ref('service', 2), ref('talk', 1), ref('price', 3)], createdAt: AT }];
+const MESSAGES = [
+  { id: 'q1', role: 'user', text: '两篇文章哪里矛盾？', refs: [], createdAt: AT },
+  {
+    id: 'a1', role: 'assistant', text: '客服发完价目表，仍有 58 人问该买哪个套餐[1]。受访者看不出哪些功能跟自己有关[2]，套餐说明却说用户能自行对照选择[3]。',
+    refs: [ref('service', 2), ref('talk', 1), ref('price', 3)], createdAt: AT,
+    followUps: ['哪项功能最容易让人选错套餐？', '客服先问哪一个问题，最能帮用户选对套餐？', '怎么验证改版后用户能自己选对？'],
+  },
+];
 const tree = (id, over = {}) => ({ id, title: '客户自己选不出该买哪个', isPublic: false, focus: '', fedCount: 3, useSystem: false, legacy: false, createdAt: AT, updatedAt: AT, ...over });
 const detail = (id, over = {}) => ({ tree: tree(id), canEdit: true, materials: ALL, nodes: [], messages: [], works: [], inherited: {}, probes: [], run: null, ...over });
 
@@ -80,7 +87,7 @@ export async function installEmergenceFixture(target, { thinkMs = 5000, posterSu
           const { prompt } = body(), runId = `talk-${id}-${t.messages.length}`;
           t.messages = [...t.messages,
             { id: `${runId}-q`, role: 'user', runId, text: prompt, refs: [], createdAt: AT },
-            { id: `${runId}-a`, role: 'assistant', runId, text: '访谈显示，用户更关心几个人一起用 [1]。', refs: [ref('talk', 3)], createdAt: AT }];
+            { id: `${runId}-a`, role: 'assistant', runId, text: '可以先问有几个人一起用[1]。', refs: [ref('talk', 3)], followUps: ['如果三个人都要审稿，该选哪个套餐？'], createdAt: AT }];
           return send({ treeId: id, run: run({ id: runId, treeId: id, kind: 'discuss', status: 'Done', prompt }) });
         }
         if (sub === 'runs') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: false, data: null, error: { code: 'FIXTURE', message: '固定数据里不跑模型' } }) });

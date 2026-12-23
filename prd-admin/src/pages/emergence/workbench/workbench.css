@@ -219,16 +219,21 @@
 .emw-quotes { display: grid; gap: 10px; margin-top: 12px; }
 /* 回答拆成要点：一条一行，序号在左；后面的小圆点是它用到的原文，点开就在这一条下面 */
 .emw-points { list-style: none; display: grid; gap: 4px; margin: 0; padding: 0; }
-.emw .emw-point { display: grid; width: 100%; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: baseline; column-gap: 10px; padding-block: 4px; border-radius: var(--radius-control); }
+.emw .emw-point { display: grid; width: 100%; grid-template-columns: 26px minmax(0, 1fr); align-items: baseline; column-gap: 10px; padding-block: 4px; border-radius: var(--radius-control); }
 .emw-point-index { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; font-size: 12.5px; font-weight: 700; color: var(--text-secondary); background: var(--bg-tertiary); translate: 0 -2px; }
 .emw-point-text { font-size: 17px; line-height: 1.7; text-wrap: pretty; overflow-wrap: anywhere; }
-.emw-follow { display: inline-flex; align-items: center; gap: 4px; padding-right: 6px; color: var(--emw-core); font-size: 13px; font-weight: 600; white-space: nowrap; }
-.emw .emw-point:enabled:is(:hover, :focus-visible, :active) { background: color-mix(in srgb, var(--emw-core) 8%, transparent); }
-.emw .emw-point:disabled { cursor: default; }
-.emw-point:disabled .emw-follow { color: var(--text-muted); }
+.emw-follow-ups { display: grid; justify-items: start; gap: 7px; margin-top: 18px; }
+.emw-follow-ups > span { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--text-secondary); margin-bottom: 2px; }
+.emw-follow-ups > span svg { color: var(--emw-core); }
+.emw .emw-follow-ups button { display: inline-flex; align-items: center; gap: 14px; max-width: 100%; min-height: 40px; padding: 8px 13px; font-size: 15px; line-height: 1.55; text-align: left; color: var(--text-primary); border: 1px solid var(--border-subtle); border-radius: var(--radius-control); background: var(--bg-card); }
+.emw-follow-ups button span { overflow-wrap: anywhere; text-wrap: balance; }
+.emw-follow-ups button svg { flex: none; color: var(--emw-core); }
+.emw .emw-follow-ups button:enabled:is(:hover, :focus-visible, :active) { background: color-mix(in srgb, var(--emw-core) 10%, var(--bg-card)); border-color: var(--emw-core); }
+.emw .emw-follow-ups button:disabled { cursor: default; opacity: .6; }
+.emw-answer + .emw-point-quote { margin: 10px 0 0; }
 .emw-point-refs { display: flex; flex-wrap: wrap; gap: 2px; margin: 0 0 6px 36px; }
 .emw .emw-point-refs .emw-sup { display: inline-grid; place-items: center; min-width: 21px; height: 21px; margin: 0 3px 0 0; padding: 0 5px; border-radius: 999px; font-size: 11.5px; font-weight: 700; text-align: center; color: var(--tone); background: color-mix(in srgb, var(--tone) 18%, transparent); }
-.emw .emw-point-refs .emw-sup[aria-pressed=true] { color: var(--bg-base); background: var(--tone); }
+.emw :is(.emw-answer, .emw-point-refs) .emw-sup[aria-pressed=true] { color: var(--bg-base); background: var(--tone); }
 .emw-point-quote { margin: 2px 0 10px 36px; padding: 10px 14px; border-radius: var(--radius-control); box-shadow: inset 3px 0 0 var(--tone); background: color-mix(in srgb, var(--tone) 7%, var(--bg-elevated)); font-size: 14px; line-height: 1.7; color: var(--text-primary); animation: emw-sink .25s ease-out; }
 .emw-point-quote > small { display: block; margin-top: 6px; font-size: 12px; color: var(--text-muted); }
 .emw .emw-point-quote button { color: var(--text-secondary); text-decoration: underline; text-underline-offset: 3px; }
@@ -241,8 +246,8 @@
 .emw-quote small { font-size: 12px; color: var(--tone); }
 .emw-thinking { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; color: var(--text-secondary); }
 
-.emw-quotes-toggle { display: inline-flex; align-items: center; gap: 4px; justify-self: start; font-size: 12.5px; color: var(--text-muted); }
-.emw-quotes-toggle:hover { color: var(--text-secondary); }
+.emw .emw-quotes-toggle { display: inline-flex; align-items: center; gap: 4px; justify-self: start; font-size: 12.5px; color: var(--text-muted); }
+.emw .emw-quotes-toggle:hover { color: var(--text-secondary); }
 .emw-quotes-toggle svg { transition: transform .2s; }
 .emw-quotes[data-open] .emw-quotes-toggle svg { transform: rotate(90deg); }
 @keyframes emw-drop { from { opacity: 0; transform: translateX(-26px) } }
@@ -745,7 +750,7 @@
 @media (max-width: 767px) {
   .emw .emw-point { min-height: 44px; padding-block: 8px; }
   .emw-point-text { font-size: 16px; } .emw-point-quote { margin-left: 0; }
-  .emw-follow svg { display: none; }
+  .emw .emw-follow-ups button { width: 100%; justify-content: space-between; min-height: 44px; gap: 8px; padding-inline: 11px; }
   /* 键盘弹出时地方小，只留正在写的和前后文 */
   .emw[data-typing]:not([data-mode=home]) .emw-core { opacity: 0; } .emw-panel-body :is(input, textarea) { scroll-margin-block: 40px; }
   .emw[data-typing] :is(.emw-suggest, .emw-top, .emw-outlets) { display: none; }
@@ -805,7 +810,7 @@
     .emw-compose:has(.emw-scope) { padding-block: 4px; }
     .emw-question textarea { max-height: clamp(48px, 100cqh - 140px, 150px); }
   }
-  .emw-answer { font-size: 17px; }
+  .emw-answer { font-size: 17px; text-wrap: balance; }
   .emw .emw-quote { min-height: 44px; }
   .emw-strip { width: calc(100vw - 56px); } .emw-strip p { font-size: 14px; line-height: 1.5; -webkit-line-clamp: 2; } .emw-strip small { display: none; }
   .emw-strip[data-side] { text-align: center; }

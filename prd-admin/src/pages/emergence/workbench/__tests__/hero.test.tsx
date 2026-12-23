@@ -39,23 +39,35 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
-it('点要点直接追问全文，保留摘要边界后的姓名和要求，不替换草稿或发起涌现', async () => {
+it('回答是一段带引用的说明，点第二个问句就原样发出，不替换草稿或发起涌现', async () => {
   await show();
   const ask = vi.fn(), launch = vi.fn();
-  const point = '方'.repeat(199) + '𠮷田，验收由产品负责人确认';
-  const message = { id: 'm', role: 'assistant' as const, text: `第一条。${point}[1]。下一条。`, refs: [], createdAt: new Date().toISOString() };
+  const followUps = ['交易为什么留在星球？', '怎么隔离客户和员工的请求？', '压测要关注哪些指标？'];
+  const message = { id: 'm', role: 'assistant' as const, text: '交易仍由星球处理。两类接口共用线程池。', refs: [], followUps, createdAt: new Date().toISOString() };
   await act(async () => useWorkbench.setState(s => ({ ask, launch, draft: '还没写完', view: 'discussion', session: { ...s.session, id: 't', messages: [message] } })));
-  const points = home().querySelectorAll<HTMLButtonElement>('[data-testid=follow-up]');
-  expect(points).toHaveLength(3);
-  await act(async () => points[1].click());
-  expect(ask).toHaveBeenCalledWith(point, 'point');
+  const questions = home().querySelectorAll<HTMLButtonElement>('[data-testid=follow-up]');
+  expect(Array.from(questions, q => q.textContent)).toEqual(followUps);
+  expect(home().querySelector('.emw-answer')?.textContent).toBe(message.text);
+  await act(async () => questions[1].click());
+  expect(ask).toHaveBeenCalledWith(followUps[1], 'followUp');
+  expect(ask).toHaveBeenCalledTimes(1);
   expect(launch).not.toHaveBeenCalled();
   expect(home().querySelector<HTMLTextAreaElement>('[data-testid=question]')!.value).toBe('还没写完');
   await act(async () => useWorkbench.setState({ busy: true }));
-  expect(points[0].disabled).toBe(true);
+  expect(questions[0].disabled).toBe(true);
   await act(async () => useWorkbench.setState(s => ({ busy: false, session: { ...s.session, canEdit: false } })));
-  expect(home().querySelector('[data-testid=follow-up]')).toBeNull();
+  expect(home().querySelector('[data-testid=follow-ups]')).toBeNull();
+  expect(home().textContent).toContain(message.text);
+});
+
+it('历史回答没有建议问题时，仍能读到完整结论，陈述句不当追问', async () => {
+  await show();
+  const point = '方'.repeat(199) + '𠮷田，验收由产品负责人确认';
+  const message = { id: 'm', role: 'assistant' as const, text: `第一条。${point}[1]。下一条。`, refs: [], createdAt: new Date().toISOString() };
+  await act(async () => useWorkbench.setState(s => ({ view: 'discussion', session: { ...s.session, id: 't', messages: [message] } })));
   expect(home().textContent).toContain(point);
+  expect(home().querySelector('[data-testid=follow-up]')).toBeNull();
+  expect(home().querySelector('button.emw-point')).toBeNull();
 });
 
 it('没有 WebGL：有静态图，不建画布，开始涌现照样能点', async () => {

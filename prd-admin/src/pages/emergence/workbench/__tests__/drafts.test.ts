@@ -134,10 +134,10 @@ it('追问只提交所点的内容，成功或断线再打开也不清掉输入�
   await current().open('t');
   current().patch({ draft });
   api.start.mockResolvedValueOnce(accepted).mockResolvedValueOnce({ success: false, error: { code: 'DISCONNECTED' } });
-  await current().ask('两类请求共用线程池', 'point');
-  expect(api.start.mock.calls[0][1]).toEqual({ kind: 'discuss', prompt: '请结合材料，展开说明「两类请求共用线程池」。' });
+  await current().ask('共享线程池会怎样影响员工端？', 'followUp');
+  expect(api.start.mock.calls[0][1]).toEqual({ kind: 'discuss', prompt: '共享线程池会怎样影响员工端？' });
   expect(current().draft).toBe(draft);
-  await current().ask(draft, 'point');
+  await current().ask(draft, 'followUp');
   expect(api.start.mock.calls[1][1]).toEqual({ kind: 'discuss', prompt: draft });
   api.get.mockResolvedValueOnce({ success: true, data: {
     tree: { id: 't' }, canEdit: true, nodes: [], materials: [], works: [],

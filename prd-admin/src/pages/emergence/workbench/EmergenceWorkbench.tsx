@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, ArrowUp, BookOpen, ChevronRight, Download, Ellipsis, FilePen, History, Maximize2, MessageCircleQuestion, Minimize2, Orbit, Paperclip, Plus, Sparkles, Square, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, BookOpen, ChevronRight, Download, Ellipsis, FilePen, History, Maximize2, MessageCircleQuestion, Minimize2, Orbit, Paperclip, Plus, Sparkles, Square, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/design/Button';
 import ContextMenu from '@/components/ui/ContextMenu';
 import { StreamingText } from '@/components/streaming/StreamingText';
-import { ReadAgain } from '@/components/emergence/ReadAgain';
 import { whereOf } from '@/components/emergence/paragraph';
+import { ReadAgain } from '@/components/emergence/ReadAgain';
 import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
@@ -25,7 +25,7 @@ import { LensRail } from './LensRail';
 import { OriginPanel } from './OriginPanel';
 import { ScopePicker } from './ScopePicker';
 import { answerPoints, clip, halfRead, kidsOf, ORIGIN, paragraphCount, refKey, rootsOf, STANCE_REGISTRY, toneVar, WORK_LABEL, type Direction, type Session } from './model';
-import { CitedText, ExportDialog, ReviseDialog, QuoteRef, RunClock, SourceReader, tone, toneOf, useOpenWork } from './pieces';
+import { AnswerQuote, CitedText, ExportDialog, ReviseDialog, QuoteRef, RunClock, SourceReader, tone, toneOf, useOpenWork } from './pieces';
 import { WORK_REGISTRY } from '@/components/emergence/works';
 import { TrialSheet } from './TrialSheet';
 import { PosterSheet } from './PosterSheet';
@@ -157,29 +157,41 @@ function Composer({ studio, onLaunch }: { studio: boolean; onLaunch: () => void 
   );
 }
 
-/** 回答拆成几条要点，一条一行。后面的小圆点是它用到的原文，点一下就在这条下面展开，不用往别处看 */
+/** 只展示模型给出的下一步问题，正文和引用始终留在回答里。 */
+function DiscussionAnswer({ session, message }: { session: Session; message: Session['messages'][number] }) {
+  const { ask, busy } = useWorkbench(useShallow(s => ({ ask: s.ask, busy: s.busy })));
+  const { text, refs, followUps = [] } = message;
+  const waiting = busy || Boolean(runningOf(session));
+  if (!followUps.length) return <AnswerPoints session={session} text={text} refs={refs} />;
+  return <>
+    <CitedText session={session} text={text} refs={refs} />
+    {refs.length > 0 && <AnswerRefs session={session} refs={refs} />}
+    {session.canEdit && <div className="emw-follow-ups" role="group" aria-label="接着问" data-testid="follow-ups">
+      <span><MessageCircleQuestion size={15} aria-hidden />接着问</span>
+      {followUps.map(question => (
+        <button key={question} type="button" data-testid="follow-up" disabled={waiting} onClick={singleClick(() => void ask(question, 'followUp'))}>
+          <span>{question}</span><ArrowUpRight size={16} aria-hidden />
+        </button>
+      ))}
+    </div>}
+  </>;
+}
+
+/** 没有追问的历史回答保留原有分点和引用，陈述句不作为按钮。 */
 function AnswerPoints({ session, text, refs }: { session: Session; text: string; refs: Session['messages'][number]['refs'] }) {
-  const { ask, patch, busy } = useWorkbench(useShallow(s => ({ ask: s.ask, patch: s.patch, busy: s.busy })));
   const [open, setOpen] = useState<string>();
   const points = answerPoints(text);
   if (points.length < 2) return <><CitedText session={session} text={text} refs={refs} />{refs.length > 0 && <AnswerRefs session={session} refs={refs} />}</>;
   const used = new Set(points.flatMap(p => p.refs)).size;
-  const waiting = busy || Boolean(runningOf(session));
   return <>
     <ol className="emw-points" data-testid="answer-points">{points.map((p, i) => {
       const shown = p.refs.map(n => ({ n, ref: refs[n - 1] })).filter(x => x.ref), at = shown.find(x => open === `${i}-${x.n}`);
-      const content = <><span className="emw-point-index" aria-hidden>{i + 1}</span><span className="emw-point-text">{p.text}</span></>;
       return <li key={i}>
-        {session.canEdit
-          ? <button type="button" className="emw-point" data-testid="follow-up" disabled={waiting} onClick={singleClick(() => void ask(p.text, 'point'))}>
-              {content}<span className="emw-follow"><MessageCircleQuestion size={15} aria-hidden />追问</span>
-            </button>
-          : <div className="emw-point">{content}</div>}
+        <div className="emw-point"><span className="emw-point-index" aria-hidden>{i + 1}</span><span className="emw-point-text">{p.text}</span></div>
         {shown.length > 0 && <span className="emw-point-refs">{shown.map(({ n, ref }) => (
           <button type="button" key={n} className="emw-sup" data-testid="citation" style={tone(session, ref.materialId)} disabled={!ref.quote} aria-pressed={open === `${i}-${n}`} aria-label={`看原文 ${n}：${whereOf(ref)}`} title={whereOf(ref)}
             onClick={() => setOpen(open === `${i}-${n}` ? undefined : `${i}-${n}`)}>{n}</button>))}</span>}
-        {at && <blockquote className="emw-point-quote" data-testid="point-quote" style={tone(session, at.ref.materialId)}>{at.ref.quote}
-          <small>{whereOf(at.ref)} · <button type="button" data-testid="read-context" onClick={() => patch({ reading: at.ref })}>在原文里看上下文</button></small></blockquote>}
+        {at && <AnswerQuote session={session} value={at.ref} />}
       </li>;
     })}</ol>
     {used > 0 && <small className="emw-points-from">{points.length} 点，依据 {used} 段原文</small>}
@@ -433,7 +445,7 @@ export function EmergenceWorkbench() {
         <div className="emw-talk-main">
           <div className="emw-log" ref={log} role="log" aria-label="讨论记录">
             {session.messages.map(m => m.role === 'user' ? <p key={m.id} className="emw-user">{m.text}</p> : (
-              <article key={m.id} className="emw-assistant" data-testid="answer"><AnswerPoints session={session} text={m.text} refs={m.refs} /></article>))}
+              <article key={m.id} className="emw-assistant" data-testid="answer"><DiscussionAnswer session={session} message={m} /></article>))}
             <Answering session={session} />
             {session.directions.length > 0 && <ResultCard />}
           </div>

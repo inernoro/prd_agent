@@ -43,18 +43,28 @@ export function QuoteRef({ session, value }: { session: Session; value: Emergenc
     {value.quote && <q>{clip(value.quote, 46)}</q>}<small>{whereOf(value)}</small></button>;
 }
 
-/** 正文里的 [n] 换成可点的角标 */
+export function AnswerQuote({ session, value }: { session: Session; value: EmergenceRef }) {
+  const patch = useWorkbench(s => s.patch);
+  return <blockquote className="emw-point-quote" data-testid="point-quote" style={tone(session, value.materialId)}>{value.quote}
+    <small>{whereOf(value)} · <button type="button" data-testid="read-context" onClick={() => patch({ reading: value })}>在原文里看上下文</button></small></blockquote>;
+}
+
+/** 正文里的 [n] 只切换原文，不发送问题。 */
 export function CitedText({ session, text, refs }: { session: Session; text: string; refs: EmergenceRef[] }) {
-  const patch = useWorkbench((s) => s.patch);
-  return <p className="emw-answer">{text.split(/(\[\d+\])/).map((part, i) => {
-    const n = Number(part.match(/^\[(\d+)\]$/)?.[1]);
-    if (!n) return part;
-    const ref = refs[n - 1];
-    return ref
-      ? <button key={i} type="button" className="emw-sup" style={tone(session, ref.materialId)} disabled={!ref.quote} onClick={() => patch({ reading: ref })} aria-label={`查看引用 ${n}：${whereOf(ref)}`}>{n}</button>
-      /* 还在写的时候引用没定下来，先只显示数字 */
-      : <span key={i} className="emw-sup">{n}</span>;
-  })}</p>;
+  const [open, setOpen] = useState<number>();
+  const selected = open === undefined ? undefined : refs[open - 1];
+  return <>
+    <p className="emw-answer">{text.split(/(\[\d+\])/).map((part, i) => {
+      const n = Number(part.match(/^\[(\d+)\]$/)?.[1]);
+      if (!n) return part;
+      const ref = refs[n - 1];
+      return ref
+        ? <button key={i} type="button" className="emw-sup" data-testid="citation" style={tone(session, ref.materialId)} disabled={!ref.quote}
+            aria-pressed={open === n} aria-label={`看原文 ${n}：${whereOf(ref)}`} title={whereOf(ref)} onClick={() => setOpen(open === n ? undefined : n)}>{n}</button>
+        : <span key={i} className="emw-sup">{n}</span>;
+    })}</p>
+    {selected && <AnswerQuote session={session} value={selected} />}
+  </>;
 }
 
 export function Evidence({ session, direction }: { session: Session; direction: Pick<Direction, 'refs' | 'grounding'> }) {
