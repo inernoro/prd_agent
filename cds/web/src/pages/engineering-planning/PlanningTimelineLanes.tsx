@@ -33,9 +33,10 @@ export function useTimelineModel(board: PlanningBoard | undefined) {
 type Props = {
   data: PlanningBoard; model: ReturnType<typeof useTimelineModel>; weeks: number; onWeeks: (weeks: number) => void;
   focus: string; onFocus: (key: string) => void; onSelect: (selection: PlanningSelection) => void;
+  unpaidTotal?: number; onOpenUnscheduledDebts?: () => void;
 };
 
-export function PlanningTimelineLanes({ data, model, weeks, onWeeks, focus, onFocus, onSelect }: Props) {
+export function PlanningTimelineLanes({ data, model, weeks, onWeeks, focus, onFocus, onSelect, unpaidTotal, onOpenUnscheduledDebts }: Props) {
   const narrow = useNarrow();
   const { items, relations, causes } = model;
   const range = timelineRange(data.today, weeks);
@@ -47,6 +48,16 @@ export function PlanningTimelineLanes({ data, model, weeks, onWeeks, focus, onFo
   const visible = items.filter(item => lit.has(item.key) || inRange(item.start) || item.marks.some(mark => inRange(mark.at))
     || (item.lane === 'debt' && item.open ? false : item.start < range.end && item.end >= range.start));
   const earlier = items.length - visible.length;
+  const planLinkedDebtKeys = useMemo(
+    () => new Set(relations.filter(rel => rel.field === 'plan.steps[].relatedId').flatMap(rel => [rel.from, rel.to]).filter(key => key.startsWith('debt:'))),
+    [relations],
+  );
+  const allDebts = useMemo(() => items.filter(item => item.lane === 'debt'), [items]);
+  const debtSummary = useMemo(() => {
+    const open = unpaidTotal ?? allDebts.filter(item => item.open).length;
+    const closed = allDebts.filter(item => !item.open).length;
+    return { open, closed };
+  }, [allDebts, unpaidTotal]);
 
   return <section className="pt" aria-label="工程规划时间线" data-focus={selected ? selected.key : undefined}>
     <div className="pt-toolbar">
@@ -59,9 +70,13 @@ export function PlanningTimelineLanes({ data, model, weeks, onWeeks, focus, onFo
       {earlier > 0 && <span className="pt-earlier">另有 {earlier} 项在时间范围之外</span>}
     </div>
     <div className="pt-body">
-      {narrow ? <WeekList items={visible} range={range} today={data.today} lit={lit} focus={focus} onFocus={onFocus} />
-        : <Chart items={visible} range={range} total={total} today={data.today} lit={lit} focus={focus} near={near} onFocus={onFocus} />}
-      <aside className="pt-side" aria-label={selected ? `${selected.id} 的因果和关联` : '要关注'}>
+      {narrow ? <WeekList items={visible} range={range} today={data.today} lit={lit} focus={focus}
+          planLinkedDebtKeys={planLinkedDebtKeys} debtSummary={debtSummary}
+          onOpenUnscheduledDebts={onOpenUnscheduledDebts} onFocus={onFocus} />
+        : <Chart items={visible} range={range} total={total} today={data.today} lit={lit} focus={focus} near={near}
+            planLinkedDebtKeys={planLinkedDebtKeys} debtSummary={debtSummary}
+            onOpenUnscheduledDebts={onOpenUnscheduledDebts} onSelect={onSelect} onFocus={onFocus} />}
+      <aside className="pt-side" aria-label={selected ? `${selected.id} 的因果和关联` : '待你处理'}>
         {selected ? <Detail item={selected} near={near} items={items} data={data} onFocus={onFocus} onSelect={onSelect} />
           : <Attention causes={causes} onFocus={onFocus} />}
       </aside>
@@ -82,9 +97,15 @@ function pack(items: TimeItem[], x: (date: string) => number, width: number) {
   });
 }
 
-function Chart({ items, range, total, today, lit, focus, near, onFocus }: {
+function isScheduledTimelineDebt(item: TimeItem, lit: Set<string>, planLinkedDebtKeys: Set<string>) {
+  if (item.lane !== 'debt') return true;
+  return Boolean(item.due || item.late > 0 || !item.open || item.marks.length > 0 || lit.has(item.key) || planLinkedDebtKeys.has(item.key));
+}
+
+function Chart({ items, range, total, today, lit, focus, near, planLinkedDebtKeys, debtSummary, onOpenUnscheduledDebts, onSelect, onFocus }: {
   items: TimeItem[]; range: ReturnType<typeof timelineRange>; total: number; today: string; lit: Set<string>; focus: string;
-  near: ReturnType<typeof neighbours>; onFocus: (key: string) => void;
+  near: ReturnType<typeof neighbours>; planLinkedDebtKeys: Set<string>; debtSummary: { open: number; closed: number };
+  onOpenUnscheduledDebts?: () => void; onSelect: (selection: PlanningSelection) => void; onFocus: (key: string) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(900);
@@ -92,12 +113,19 @@ function Chart({ items, range, total, today, lit, focus, near, onFocus }: {
   useLayoutEffect(() => {
     const el = box.current; if (!el) return;
     const track = el.querySelector('.pt-track') as HTMLElement | null;
-    const measure = () => setWidth(Math.max(6, Math.floor(track?.getBoundingClientRect().width ?? el.getBoundingClientRect().width - 80)));
+    const measure = () => setWidth(Math.max(6, Math.floor(track?.getBoundingClientRect().width ?? el.getBoundingClientRect().width - 96)));
     measure(); const observer = new ResizeObserver(measure); observer.observe(el); return () => observer.disconnect();
   }, []);
   const x = (date: string) => Math.round(days(range.start, date) / total * width);
   const chartX = (date: string) => Math.min(width - 6, Math.max(0, x(date)));
-  const placed = lanes.map(lane => ({ lane, rows: pack(items.filter(item => item.lane === lane), chartX, width) }));
+  const unscheduledDebts = useMemo(
+    () => items.filter(item => item.lane === 'debt' && !isScheduledTimelineDebt(item, lit, planLinkedDebtKeys)),
+    [items, lit, planLinkedDebtKeys],
+  );
+  const placed = lanes.map(lane => ({
+    lane,
+    rows: pack(items.filter(item => item.lane === lane && isScheduledTimelineDebt(item, lit, planLinkedDebtKeys)), chartX, width),
+  }));
   /* 连线：从选中项的条起点到每个关联项的条起点，位置从排好版的 DOM 读 */
   useLayoutEffect(() => {
     const el = box.current; if (!el || !focus) { setLinks([]); return; }
@@ -117,62 +145,95 @@ function Chart({ items, range, total, today, lit, focus, near, onFocus }: {
         <b className="pt-today-label" style={{ left: todayX }}>今天 {monthDay(today)}</b></div>
     </div>
     {placed.map(({ lane, rows }) => {
-      const height = Math.max(1, ...rows.map(row => row.row + 1)) * ROW + 10;
+      const height = rows.length ? Math.max(1, ...rows.map(row => row.row + 1)) * ROW + 10 : (lane === 'debt' && unscheduledDebts.length ? 8 : ROW + 10);
       return <div className="pt-lane" key={lane} data-lane={lane}>
-        <h3 className="pt-gutter">{laneNames[lane]}<small>{rows.length}</small></h3>
-        <ol className="pt-track" style={{ height }}>
-          {rows.map(({ item, row }) => {
-            const left = chartX(item.start), right = Math.min(width, x(item.end));
-            const bar = Math.max(6, right - left);
-            const dueAt = item.due ? Math.min(Math.max(x(item.due) - left, 0), bar) : undefined;
-            return <li key={item.key} data-key={item.key} data-tone={item.tone} data-open={item.open || undefined} data-late={item.late > 0 || undefined}
-              data-dim={lit.size > 0 && !lit.has(item.key) || undefined} data-focus={item.key === focus || undefined} data-clipped={x(item.start) < 0 || undefined}
-              style={{ top: row * ROW + 6, left, maxWidth: width - left }}>
-              <button type="button" className="pt-item" aria-pressed={item.key === focus} onClick={() => onFocus(item.key === focus ? '' : item.key)}
-                title={`${item.id} ${item.title} · ${item.state}`}>
-                <span className="pt-label"><b>{shortId(item.id)}</b>{item.title}<em>{item.state}</em></span>
-                <span className="pt-bar" style={{ width: bar, ...(item.late && dueAt !== undefined ? { ['--pt-due' as string]: `${dueAt}px` } : {}) }} />
+        <h3 className="pt-gutter">
+          <span>{laneNames[lane]}</span>
+          {lane === 'debt' ? <>
+            <small>{debtSummary.open.toLocaleString()} 未还</small>
+            {debtSummary.closed > 0 && <small className="pt-gutter-sub">已结 {debtSummary.closed.toLocaleString()}</small>}
+          </> : <small>{rows.length}</small>}
+        </h3>
+        <div className="pt-lane-main">
+          {rows.length > 0 || lane !== 'debt' || !unscheduledDebts.length ? <ol className="pt-track" style={{ height }}>
+            {rows.map(({ item, row }) => {
+              const left = chartX(item.start), right = Math.min(width, x(item.end));
+              const bar = Math.max(6, right - left);
+              const dueAt = item.due ? Math.min(Math.max(x(item.due) - left, 0), bar) : undefined;
+              return <li key={item.key} data-key={item.key} data-tone={item.tone} data-open={item.open || undefined} data-late={item.late > 0 || undefined}
+                data-dim={lit.size > 0 && !lit.has(item.key) || undefined} data-focus={item.key === focus || undefined} data-clipped={x(item.start) < 0 || undefined}
+                style={{ top: row * ROW + 6, left, maxWidth: width - left }}>
+                <button type="button" className="pt-item" aria-pressed={item.key === focus} onClick={() => onFocus(item.key === focus ? '' : item.key)}
+                  title={`${item.id} ${item.title} · ${item.state}`}>
+                  <span className="pt-label"><b>{shortId(item.id)}</b>{item.title}<em>{item.state}</em></span>
+                  <span className="pt-bar" style={{ width: bar, ...(item.late && dueAt !== undefined ? { ['--pt-due' as string]: `${dueAt}px` } : {}) }} />
+                </button>
+                {item.marks.filter(mark => mark.at >= range.start && mark.at <= range.end).map((mark, index) =>
+                  <i key={index} className="pt-mark" data-kind={mark.kind} data-tone={mark.tone} style={{ left: chartX(mark.at) - left }} title={mark.label} aria-label={mark.label} />)}
+              </li>;
+            })}
+          </ol> : null}
+          {lane === 'debt' && unscheduledDebts.length > 0 && <div className="pt-backlog" aria-label="未排期积压债务">
+            <div className="pt-backlog-head">
+              <span>未排期积压债务 · 近期登记 {unscheduledDebts.length.toLocaleString()} 笔（不铺满时间轴）</span>
+              {onOpenUnscheduledDebts && <button type="button" className="pt-backlog-more" onClick={onOpenUnscheduledDebts}>
+                去债务分支查看全部 {debtSummary.open.toLocaleString()} 笔未还<ArrowRight aria-hidden />
+              </button>}
+            </div>
+            <ul className="pt-backlog-list">{unscheduledDebts.slice(0, 4).map(debt => <li key={debt.key} data-tone={debt.tone}>
+              <button type="button" onClick={() => onSelect({ kind: 'debt', id: debt.id })}>
+                <code className="pt-backlog-id">{shortId(debt.id)}</code>
+                <span className="pt-backlog-title">{debt.title}</span>
+                <span className="pt-backlog-meta">{monthDay(debt.start)} 记下 · 待排期</span>
               </button>
-              {item.marks.filter(mark => mark.at >= range.start && mark.at <= range.end).map((mark, index) =>
-                <i key={index} className="pt-mark" data-kind={mark.kind} data-tone={mark.tone} style={{ left: chartX(mark.at) - left }} title={mark.label} aria-label={mark.label} />)}
-            </li>;
-          })}
-        </ol>
+            </li>)}</ul>
+          </div>}
+        </div>
       </div>;
     })}
     <svg className="pt-links" aria-hidden>{links.map((d, i) => <path key={i} d={d} />)}</svg>
   </div>;
 }
 
-/* 手机：按周倒序列出发生的事，同一份数据换一种排法 */
-function WeekList({ items, range, today, lit, focus, onFocus }: {
-  items: TimeItem[]; range: ReturnType<typeof timelineRange>; today: string; lit: Set<string>; focus: string; onFocus: (key: string) => void;
+/* 手机：按周倒序列出发生的事，同一份数据换一种排法；未排期积压债聚合收口，避免刷屏与横向撑破 */
+function WeekList({ items, range, today, lit, focus, planLinkedDebtKeys, debtSummary, onOpenUnscheduledDebts, onFocus }: {
+  items: TimeItem[]; range: ReturnType<typeof timelineRange>; today: string; lit: Set<string>; focus: string;
+  planLinkedDebtKeys: Set<string>; debtSummary: { open: number; closed: number };
+  onOpenUnscheduledDebts?: () => void; onFocus: (key: string) => void;
 }) {
-  const happenings = items.flatMap(item => [
+  const scheduledItems = items.filter(item => isScheduledTimelineDebt(item, lit, planLinkedDebtKeys));
+  const unscheduledCount = items.length - scheduledItems.length;
+  const happenings = scheduledItems.flatMap(item => [
     { at: item.start, item, text: item.lane === 'decision' ? '提出' : item.lane === 'debt' ? '记下' : '开始' },
     ...item.marks.filter(mark => mark.kind !== 'step' || mark.tone === 'bad').map(mark => ({ at: mark.at, item, text: mark.label.replace(/^\d+月\d+日 /, '') })),
   ]).filter(row => row.at >= range.start && row.at <= range.end);
   const weeks = [...range.weekStarts].reverse().map(week => ({ week, rows: happenings.filter(row => row.at >= week && row.at < addDays(week, 7)).sort((a, b) => b.at.localeCompare(a.at)) }))
     .filter(group => group.rows.length);
-  return weeks.length ? <ol className="pt-weeklist">{weeks.map(({ week, rows }) => <li key={week}>
-    <h3>{week > today ? '之后' : week <= today && today < addDays(week, 7) ? '本周' : `${monthDay(week)} 那周`}</h3>
-    <ul>{rows.map((row, index) => <li key={index} data-tone={row.item.tone} data-dim={lit.size > 0 && !lit.has(row.item.key) || undefined}>
-      <button type="button" aria-pressed={row.item.key === focus} onClick={() => onFocus(row.item.key === focus ? '' : row.item.key)}>
-        <time dateTime={row.at}>{monthDay(row.at)}</time><span className="pt-lane-tag" data-lane={row.item.lane}>{laneNames[row.item.lane]}</span>
-        <span><b>{shortId(row.item.id)}</b> {row.item.title}<small>{row.text}</small></span>
-      </button></li>)}</ul>
-  </li>)}</ol> : <p className="pt-hint">所选时间范围内暂无事件。</p>;
+  return <div className="pt-weeklist-wrap">
+    {weeks.length ? <ol className="pt-weeklist">{weeks.map(({ week, rows }) => <li key={week}>
+      <h3>{week > today ? '之后' : week <= today && today < addDays(week, 7) ? '本周' : `${monthDay(week)} 那周`}</h3>
+      <ul>{rows.map((row, index) => <li key={index} data-tone={row.item.tone} data-dim={lit.size > 0 && !lit.has(row.item.key) || undefined}>
+        <button type="button" aria-pressed={row.item.key === focus} onClick={() => onFocus(row.item.key === focus ? '' : row.item.key)}>
+          <time dateTime={row.at}>{monthDay(row.at)}</time><span className="pt-lane-tag" data-lane={row.item.lane}>{laneNames[row.item.lane]}</span>
+          <span className="pt-weeklist-text"><b>{shortId(row.item.id)}</b> {row.item.title}<small>{row.text}</small></span>
+        </button></li>)}</ul>
+    </li>)}</ol> : <p className="pt-hint">所选时间范围内暂无排期事件。</p>}
+    {unscheduledCount > 0 && onOpenUnscheduledDebts && <button type="button" className="pt-mobile-backlog" onClick={onOpenUnscheduledDebts}>
+      <span>未排期积压债务 · 近期登记 {unscheduledCount.toLocaleString()} 笔（共 {debtSummary.open.toLocaleString()} 笔未还）</span>
+      <ArrowRight aria-hidden />
+    </button>}
+  </div>;
 }
 const addDays = (date: string, n: number) => new Date(Date.parse(date + 'T00:00:00Z') + n * 86_400_000).toISOString().slice(0, 10);
 
 function Attention({ causes, onFocus }: { causes: Cause[]; onFocus: (key: string) => void }) {
   return <div className="pt-attention">
-    <h2>要关注 <small>{causes.filter(c => c.tone === 'bad' || c.tone === 'warn').length}</small></h2>
-    <p className="pt-hint">根因排在前面。点一项，时间线上会标出它牵动的决策、债务和落地。</p>
-    <ol>{causes.map(cause => <li key={cause.key + cause.text} data-tone={cause.tone}>
-      {cause.keys.length ? <button type="button" onClick={() => onFocus(cause.key)}><CircleAlert aria-hidden />{cause.text}<ArrowRight aria-hidden /></button>
-        : <span><CircleAlert aria-hidden />{cause.text}</span>}
-    </li>)}</ol>
+    <h2>待你处理 <small>{causes.length}</small></h2>
+    <p className="pt-hint">{causes.length ? '根因排在前面。点一项即可定位时间线因果或直达对应处理视图。' : '当前没有逾期、卡住或待确认的事项。'}</p>
+    {causes.length > 0 && <ol>{causes.map(cause => <li key={cause.key + cause.text} data-tone={cause.tone}>
+      {cause.key ? <button type="button" onClick={() => onFocus(cause.key)}><CircleAlert aria-hidden /><span>{cause.text}</span><ArrowRight aria-hidden /></button>
+        : <span><CircleAlert aria-hidden /><span>{cause.text}</span></span>}
+    </li>)}</ol>}
   </div>;
 }
 
