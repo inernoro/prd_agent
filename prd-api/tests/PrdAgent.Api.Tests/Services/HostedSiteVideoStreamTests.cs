@@ -15,6 +15,42 @@ namespace PrdAgent.Api.Tests.Services;
 
 public class HostedSiteVideoStreamTests
 {
+    [Theory]
+    [InlineData("tmpfs")]
+    [InlineData("RAMFS")]
+    public void LargeArchive_RejectsMemoryMountEvenWhenItReportsEnoughSpace(string format)
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            HostedSiteOptimizationService.CheckArchiveSpace(HostedSiteUploadLimits.MaxVideoFileBytes, format, 8L << 30));
+        HostedSiteOptimizationService.CheckArchiveSpace(2 << 20, format, 128 << 20);
+    }
+
+    [Fact]
+    public void LargeArchive_LeavesDiskHeadroom()
+    {
+        const long size = HostedSiteUploadLimits.MaxVideoFileBytes;
+        HostedSiteOptimizationService.CheckArchiveSpace(size, "ext4", 3L << 30);
+        Assert.Throws<InvalidOperationException>(() =>
+            HostedSiteOptimizationService.CheckArchiveSpace(size, "ext4", (3L << 30) - 1));
+    }
+
+    [Fact]
+    public async Task Archive_UsesFormStagingAndReleasesFile()
+    {
+        var directory = Environment.GetEnvironmentVariable("ASPNETCORE_TEMP") ?? Path.GetTempPath();
+        string name;
+        await using (var stream = await HostedSiteOptimizationService.BuildMediaArchiveAsync(
+                         "screen.mp4", "<video></video>", 3, target => target.WriteAsync(new byte[] { 1, 2, 3 }).AsTask()))
+        {
+            name = stream.Name;
+            Assert.Equal(Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory)), Path.GetDirectoryName(name));
+            if (OperatingSystem.IsLinux()) Assert.False(File.Exists(name));
+            using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
+            Assert.Equal(3, archive.GetEntry("screen.mp4")!.Length);
+        }
+        Assert.False(File.Exists(name));
+    }
+
     // 仅按名称手工执行。使用独立 Mongo 库和临时磁盘，峰值约 6 GiB，不访问云存储。
     [Fact]
     [Trait("Category", "Manual")]
