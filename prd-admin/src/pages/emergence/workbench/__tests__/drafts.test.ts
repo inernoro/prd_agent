@@ -129,7 +129,27 @@ it('同一份长稿改用其他操作或换了材料时不复用旧请求', asyn
   expect(new Set(api.start.mock.calls.map(call => call[2])).size).toBe(3);
 });
 
-it('「问一句」按去除首尾空白后的长度校验，超限不建画布，缩短到边界只发一次', async () => {
+it('追问只提交所点的内容，成功或断线再打开也不清掉输入框里同文的草稿', async () => {
+  const draft = '怎样隔离两个接口？';
+  await current().open('t');
+  current().patch({ draft });
+  api.start.mockResolvedValueOnce(accepted).mockResolvedValueOnce({ success: false, error: { code: 'DISCONNECTED' } });
+  await current().ask('两类请求共用线程池', 'point');
+  expect(api.start.mock.calls[0][1]).toEqual({ kind: 'discuss', prompt: '请结合材料，展开说明「两类请求共用线程池」。' });
+  expect(current().draft).toBe(draft);
+  await current().ask(draft, 'point');
+  expect(api.start.mock.calls[1][1]).toEqual({ kind: 'discuss', prompt: draft });
+  api.get.mockResolvedValueOnce({ success: true, data: {
+    tree: { id: 't' }, canEdit: true, nodes: [], materials: [], works: [],
+    messages: [{ id: 'm', role: 'user', runId: 'new', text: draft, refs: [] }],
+  } });
+  await current().open('t');
+  expect(current().draft).toBe(draft);
+  expect(readDraft(draftKey('t'))?.text).toBe(draft);
+  expect(api.start).toHaveBeenCalledTimes(2);
+});
+
+it('发送问题按去除首尾空白后的长度校验，超限不建画布，缩短到边界只发一次', async () => {
   const full = '方'.repeat(1998) + '𠮷';
   const draft = '  ' + full + '田\n';
   api.start.mockResolvedValue(rejected);
@@ -151,7 +171,7 @@ it('「问一句」按去除首尾空白后的长度校验，超限不建画布�
   expect(current().draft).toBe('');
 });
 
-it('「问一句」超限的同一份长稿仍可完整提交给「开始涌现」', async () => {
+it('发送问题超限的同一份长稿仍可完整提交给「开始涌现」', async () => {
   const draft = '方'.repeat(199) + '𠮷' + '案'.repeat(1800);
   api.start.mockResolvedValue(rejected);
   current().patch({ draft });

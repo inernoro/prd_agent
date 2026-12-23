@@ -61,13 +61,13 @@ for (const [name, viewport] of [['桌面', { width: 1440, height: 900 }], ['手�
     test.use({ viewport, hasTouch: phone, isMobile: phone, contextOptions: { reducedMotion: 'reduce' } });
     test.beforeEach(async ({ page }) => { await page.addInitScript(watchLanding); await installEmergenceFixture(page, { thinkMs: 9000 }); });
 
-    test('精简输入框用加号选材料，关闭菜单不丢草稿，箭头随问题发起涌现', async ({ page }) => {
+    test('精简输入框用加号选材料，关闭菜单不丢草稿，点「开始涌现」生成方向', async ({ page }) => {
       await home(page);
       const title = page.locator('[data-tour-id="emergence-hero-title"]');
       await expect(title).toBeVisible();
       await expect(title).toHaveText('一念起，万象生。');
       const add = page.getByRole('button', { name: '添加材料' }), question = page.getByTestId('question');
-      await expect(page.locator('.emw-compose button')).toHaveCount(2);
+      await expect(page.getByTestId('compose-launch')).toHaveText('开始涌现');
       await question.fill('怎么写？');
       await add.click();
       await expect(page.getByRole('menuitem', { name: '选知识库' })).toBeFocused();
@@ -82,7 +82,7 @@ for (const [name, viewport] of [['桌面', { width: 1440, height: 900 }], ['手�
       await expect(question).toHaveValue('怎么写？');
       await expect(page.getByTestId('suggestion')).toHaveCount(0);
       const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/runs'));
-      await page.getByRole('button', { name: '用这句开始涌现' }).click();
+      await page.getByRole('button', { name: '开始涌现', exact: true }).click();
       expect((await sent).postDataJSON()).toMatchObject({ kind: 'launch', focus: '怎么写？' });
       await expect(page.getByTestId('gather-stage')).toBeVisible();
     });
@@ -97,6 +97,47 @@ for (const [name, viewport] of [['桌面', { width: 1440, height: 900 }], ['手�
       const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/runs'));
       await question.press('Enter');
       expect((await sent).postDataJSON()).toMatchObject({ kind: 'discuss', prompt: '新方案\nA' });
+    });
+
+    test('点引用只看原文，点要点直接追问，发送箭头只发草稿，涌现另点文字按钮', async ({ page }) => {
+      const writes: { kind: string; prompt?: string; picked?: string[] }[] = [];
+      page.on('request', req => {
+        if (req.method() === 'POST' && req.url().endsWith('/runs')) writes.push(req.postDataJSON());
+      });
+      await home(page);
+      await page.locator('.emw-recent [data-session="t-talk"]').click();
+      const draft = page.getByRole('textbox', { name: '围绕材料提问' }), send = page.getByRole('button', { name: '发送问题' });
+      const launch = page.getByRole('button', { name: '开始涌现', exact: true });
+      await expect(send).toBeDisabled();
+      await expect.poll(() => page.locator('.emw-core').evaluate(core => {
+        const star = core.getBoundingClientRect(), log = document.querySelector('.emw-log')!.getBoundingClientRect();
+        return star.bottom <= log.top || star.left >= log.right;
+      })).toBe(true);
+      await draft.fill('怎么改套餐说明？');
+      await page.getByTestId('citation').first().click();
+      await expect(page.getByTestId('point-quote')).toBeVisible();
+      expect(writes).toHaveLength(0);
+
+      const point = page.getByTestId('follow-up').nth(1);
+      await expect(point).toContainText('追问');
+      if (phone) await point.getByText('追问').tap();
+      else await point.getByText(/访谈里的人/).click();
+      await expect(page.getByTestId('answer')).toHaveCount(2);
+      expect(writes).toHaveLength(1);
+      expect(writes[0]).toMatchObject({ kind: 'discuss', prompt: expect.stringContaining('访谈里的人') });
+      expect(writes[0].prompt).not.toMatch(/58 人|\[2\]|怎么改套餐说明/);
+      await expect(draft).toHaveValue('怎么改套餐说明？');
+      await page.reload();
+      await expect(draft).toHaveValue('怎么改套餐说明？');
+      await send.click();
+      await expect(page.getByTestId('answer')).toHaveCount(3);
+      expect(writes[1]).toMatchObject({ kind: 'discuss', prompt: '怎么改套餐说明？' });
+      await expect(draft).toHaveValue('');
+      await expect(page.getByTestId('gather-stage')).toHaveCount(0);
+      await launch.click();
+      await expect(page.getByTestId('gather-stage')).toBeVisible();
+      expect(writes.map(w => w.kind)).toEqual(['discuss', 'discuss', 'launch']);
+      expect(writes[2].picked).toHaveLength(4);
     });
 
     test('首页滚动后仍能在星核中心展开星尘', async ({ page }) => {
@@ -779,9 +820,10 @@ test.describe('刷新恢复涌现草稿', () => {
 
 for (const [width, height, shortHeight] of [[320, 568, 356], [390, 844, 526], [430, 932, 590]]) test.describe(`手机涌现首屏 ${width}`, () => {
   test.use({ viewport: { width, height }, hasTouch: true, isMobile: true, contextOptions: { reducedMotion: 'reduce' } });
-  test('长稿恢复后可视区域变矮，首页和带材料的讨论都能直接点发送', async ({ page }) => {
+  test('长稿恢复后可视区域变矮，首页和带材料的讨论都能点到发送和开始涌现', async ({ page }) => {
     await installEmergenceFixture(page);
-    const question = page.getByTestId('question'), send = page.getByTestId('compose-launch');
+    const question = page.getByTestId('question'), launch = page.getByTestId('compose-launch');
+    const actions = launch.or(page.getByTestId('ask'));
     const text = '方'.repeat(199) + '𠮷田。\n' + '正文'.repeat(5000);
     const writes: string[] = [];
     await page.route('**/api/emergence/trees/*/runs', async route => {
@@ -797,17 +839,17 @@ for (const [width, height, shortHeight] of [[320, 568, 356], [390, 844, 526], [4
       await question.tap();
       await page.setViewportSize({ width, height: shortHeight });
       // 点击前检查实际命中，避免 Playwright 自动滚动掩盖遮挡。
-      await expect.poll(() => send.evaluate(el => {
-        const r = el.getBoundingClientRect();
-        return document.documentElement.scrollWidth <= innerWidth && [1, r.height - 1].every(
-          y => el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + y)),
-        );
-      })).toBe(true);
+      await expect.poll(() => actions.evaluateAll(buttons =>
+        document.documentElement.scrollWidth <= innerWidth && buttons.length === 2 && buttons.every(el => {
+          const r = el.getBoundingClientRect();
+          return [1, r.height - 1].every(y => el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + y)));
+        })
+      )).toBe(true);
       expect(writes).toEqual([]);
     }
-    await send.tap();
+    await launch.tap();
     await expect.poll(() => writes).toEqual([text]);
-    await expect(send).toBeEnabled();
+    await expect(launch).toBeEnabled();
     await page.reload();
     await expect(question).toHaveValue(text);
     expect(writes).toEqual([text]);

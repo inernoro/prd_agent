@@ -35,9 +35,9 @@ export async function screens({ page, check: audit, phone, url }) {
     await tap(t('citation').first()); await t('point-quote').waitFor(); await check('就地看原文');
     await tap(t('read-context')); await t('source-reader').first().waitFor(); await check('看原文'); await page.keyboard.press('Escape'); if (!phone) await page.locator('[aria-label="关闭原文"]').click().catch(() => {});
   });
-  await group('选择台', async (check) => {
-    /* 只有一个输入框：拿一条要点填进去，右下角就是「用这句开始涌现」 */
-    await go('/emergence?tree=t-talk'); await t('take-point').first().waitFor(); await tap(t('take-point').first()); await t('compose-launch').waitFor(); await check('拿一条要点涌现');
+  await group('追问', async (check) => {
+    await go('/emergence?tree=t-talk'); await t('question').fill('怎么调整套餐说明？');
+    await tap(t('follow-up').first()); await t('answer').nth(1).waitFor(); await check('保留草稿与涌现入口');
   });
   await group('汇聚', async (check) => { await go('/emergence?tree=t-run'); await t('gather-stage').waitFor(); await wait(1300); await check('', { states: ['静止', '悬停', '聚焦'] }); });
 

@@ -39,13 +39,23 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
-it('拿这条涌现把整个要点放进输入框，保留摘要边界后的姓名和要求', async () => {
+it('点要点直接追问全文，保留摘要边界后的姓名和要求，不替换草稿或发起涌现', async () => {
   await show();
+  const ask = vi.fn(), launch = vi.fn();
   const point = '方'.repeat(199) + '𠮷田，验收由产品负责人确认';
-  const message = { id: 'm', role: 'assistant' as const, text: point + '。下一条。', refs: [], createdAt: new Date().toISOString() };
-  await act(async () => useWorkbench.setState(s => ({ view: 'discussion', session: { ...s.session, id: 't', messages: [message] } })));
-  await act(async () => home().querySelector<HTMLButtonElement>('[data-testid=take-point]')!.click());
-  expect(home().querySelector<HTMLTextAreaElement>('[data-testid=question]')!.value).toBe(point);
+  const message = { id: 'm', role: 'assistant' as const, text: `第一条。${point}[1]。下一条。`, refs: [], createdAt: new Date().toISOString() };
+  await act(async () => useWorkbench.setState(s => ({ ask, launch, draft: '还没写完', view: 'discussion', session: { ...s.session, id: 't', messages: [message] } })));
+  const points = home().querySelectorAll<HTMLButtonElement>('[data-testid=follow-up]');
+  expect(points).toHaveLength(3);
+  await act(async () => points[1].click());
+  expect(ask).toHaveBeenCalledWith(point, 'point');
+  expect(launch).not.toHaveBeenCalled();
+  expect(home().querySelector<HTMLTextAreaElement>('[data-testid=question]')!.value).toBe('还没写完');
+  await act(async () => useWorkbench.setState({ busy: true }));
+  expect(points[0].disabled).toBe(true);
+  await act(async () => useWorkbench.setState(s => ({ busy: false, session: { ...s.session, canEdit: false } })));
+  expect(home().querySelector('[data-testid=follow-up]')).toBeNull();
+  expect(home().textContent).toContain(point);
 });
 
 it('没有 WebGL：有静态图，不建画布，开始涌现照样能点', async () => {
@@ -57,9 +67,9 @@ it('没有 WebGL：有静态图，不建画布，开始涌现照样能点', asyn
   expect(document.querySelector('[data-testid=launch]'), '首页只留输入框里一个开始涌现').toBeNull();
   const launch = document.querySelector<HTMLButtonElement>('[data-testid=compose-launch]')!;
   expect(launch.disabled).toBe(false);
-  expect(launch.getAttribute('aria-label')).toBe('开始涌现');
+  expect(launch.textContent).toBe('开始涌现');
   expect(launch.title).toContain('留空也能从本系统生成方向');
-  expect(home().querySelectorAll('.emw-compose button')).toHaveLength(2);
+  expect(home().querySelector<HTMLButtonElement>('[data-testid=ask]')!.disabled).toBe(true);
   expect(home().querySelector('[data-testid=scope]')).toBeNull();
 });
 it('首次打开和重新打开材料菜单时，第一项获得焦点前就已定位到加号', async () => {
