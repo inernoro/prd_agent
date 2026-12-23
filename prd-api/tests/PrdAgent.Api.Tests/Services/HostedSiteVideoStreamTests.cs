@@ -17,12 +17,23 @@ public class HostedSiteVideoStreamTests
 {
     [Theory]
     [InlineData("tmpfs")]
+    [InlineData("udev")]
     [InlineData("RAMFS")]
     public void LargeArchive_RejectsMemoryMountEvenWhenItReportsEnoughSpace(string format)
     {
         Assert.Throws<InvalidOperationException>(() =>
             HostedSiteOptimizationService.CheckArchiveSpace(HostedSiteUploadLimits.MaxVideoFileBytes, format, 8L << 30));
         HostedSiteOptimizationService.CheckArchiveSpace(2 << 20, format, 128 << 20);
+    }
+
+    [Fact]
+    public void LinuxSharedMemory_RejectsLargeArchiveBeforeWriting()
+    {
+        if (!OperatingSystem.IsLinux() || !File.Exists("/proc/self/mounts") ||
+            !File.ReadLines("/proc/self/mounts").Any(line => line.Contains(" /dev/shm tmpfs ", StringComparison.Ordinal))) return;
+        var drive = new DriveInfo("/dev/shm");
+        Assert.Throws<InvalidOperationException>(() =>
+            HostedSiteOptimizationService.CheckArchiveSpace(HostedSiteUploadLimits.MaxVideoFileBytes, drive.DriveFormat, 8L << 30));
     }
 
     [Fact]

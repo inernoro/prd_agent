@@ -1389,8 +1389,10 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
     // 和旧客户端的 ASP.NET 表单缓冲共用磁盘卷。不能只看可用空间，tmpfs 的容量也会算进去。
     internal static void CheckArchiveSpace(long size, string format, long available)
     {
+        // .NET 8 在 Linux 上也会把 tmpfs 的文件系统编号映射为 udev。
         if (size > MaxOptimizationBytes &&
             (format.Equals("tmpfs", StringComparison.OrdinalIgnoreCase) ||
+             format.Equals("udev", StringComparison.OrdinalIgnoreCase) ||
              format.Equals("ramfs", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("大文件暂存服务不可用，文件尚未保存，请联系管理员或选择较小的文件");
         var reserve = size > MaxOptimizationBytes ? 1024L * 1024 * 1024 : 64L * 1024 * 1024;
