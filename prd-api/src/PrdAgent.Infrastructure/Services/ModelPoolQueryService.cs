@@ -52,6 +52,9 @@ public class ModelPoolQueryService : IModelPoolQueryService
     /// 当 stable 语义角色模型（如 image-quality）升级指向某个 fixed 版本模型或历史迁移遗留池
     /// （如 default-generation）同源的物理上游线路时，自动保留高优先级代表项并折叠重复包装，
     /// 避免同一上游在用户选择器里重复出现，也无需人工每次模型升级去后台手动开关。
+    /// 被折叠条目的 Id / LegacyPoolIds 与 Code / Aliases 会并入代表项的 LegacyPoolIds 与 Aliases，
+    /// 确保前端已存偏好匹配（selectionIds/aliases）与后端 UserPreferences 偏好保存校验
+    /// （PreferenceModelSelection.TryNormalize）都能平滑识别已保存的旧身份，不会报 MODEL_REFERENCE_INVALID。
     /// 不改变网关按显式 PublicId / Alias 的运行时点名解析，也不隐藏 Unavailable 故障模型。
     /// </summary>
     internal static List<AvailableModelPool> CollapseDuplicatePhysicalOfferings(
@@ -59,7 +62,8 @@ public class ModelPoolQueryService : IModelPoolQueryService
     {
         if (pools.Count <= 1) return pools.ToList();
 
-        var claimedPhysicalKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ownerByPhysicalKey = new Dictionary<string, AvailableModelPool>(StringComparer.OrdinalIgnoreCase);
+        var foldedByOwner = new Dictionary<AvailableModelPool, List<AvailableModelPool>>(ReferenceEqualityComparer.Instance);
         var keptIds = new HashSet<AvailableModelPool>(ReferenceEqualityComparer.Instance);
 
         // 1. 默认项无条件保留（既保证与运行时默认严格一致，也不掩盖潜在的多默认异常）；
@@ -71,7 +75,7 @@ public class ModelPoolQueryService : IModelPoolQueryService
             {
                 foreach (var key in ExtractPhysicalKeys(pool))
                 {
-                    claimedPhysicalKeys.Add(key);
+                    ownerByPhysicalKey.TryAdd(key, pool);
                 }
             }
         }
@@ -100,17 +104,124 @@ public class ModelPoolQueryService : IModelPoolQueryService
         foreach (var pool in candidates)
         {
             var keys = ExtractPhysicalKeys(pool);
-            if (keys.Any(claimedPhysicalKeys.Contains))
+            var claimingOwners = keys
+                .Where(ownerByPhysicalKey.ContainsKey)
+                .Select(k => ownerByPhysicalKey[k])
+                .Distinct<AvailableModelPool>(ReferenceEqualityComparer.Instance)
+                .ToList();
+            if (claimingOwners.Count > 0)
+            {
+                // 按自身目标优先级归入首个已占物理线路的代表项，保证多目标回退池被折叠后仍能唯一继承，
+                // 避免落空导致已保存偏好报 MODEL_REFERENCE_INVALID，也不会同时写入多个代表项引发歧义。
+                var owner = claimingOwners[0];
+                if (!foldedByOwner.TryGetValue(owner, out var foldedList))
+                {
+                    foldedList = [];
+                    foldedByOwner[owner] = foldedList;
+                }
+                foldedList.Add(pool);
                 continue;
+            }
 
             keptIds.Add(pool);
             foreach (var key in keys)
             {
-                claimedPhysicalKeys.Add(key);
+                ownerByPhysicalKey[key] = pool;
             }
         }
 
-        return pools.Where(keptIds.Contains).ToList();
+        var keptPools = pools.Where(keptIds.Contains).ToList();
+        if (foldedByOwner.Count == 0) return keptPools;
+
+        var claimedIds = new HashSet<string>(StringComparer.Ordinal);
+        var claimedCodesAndAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kept in keptPools)
+        {
+            if (!string.IsNullOrWhiteSpace(kept.Id))
+                claimedIds.Add(kept.Id.Trim());
+            foreach (var legacyId in kept.LegacyPoolIds.Where(x => !string.IsNullOrWhiteSpace(x)))
+                claimedIds.Add(legacyId.Trim());
+
+            if (!string.IsNullOrWhiteSpace(kept.Code))
+                claimedCodesAndAliases.Add(kept.Code.Trim());
+            foreach (var alias in kept.Aliases.Where(x => !string.IsNullOrWhiteSpace(x)))
+                claimedCodesAndAliases.Add(alias.Trim());
+        }
+
+        return keptPools
+            .Select(owner => foldedByOwner.TryGetValue(owner, out var folded) && folded.Count > 0
+                ? AbsorbFoldedIdentities(owner, folded, claimedIds, claimedCodesAndAliases)
+                : owner)
+            .ToList();
+    }
+
+    private static AvailableModelPool AbsorbFoldedIdentities(
+        AvailableModelPool owner,
+        IReadOnlyList<AvailableModelPool> folded,
+        HashSet<string> claimedIds,
+        HashSet<string> claimedCodesAndAliases)
+    {
+        var mergedLegacyIds = new List<string>();
+        var seenLegacyIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var existing in owner.LegacyPoolIds.Where(x => !string.IsNullOrWhiteSpace(x)))
+        {
+            var trimmed = existing.Trim();
+            if (seenLegacyIds.Add(trimmed))
+                mergedLegacyIds.Add(trimmed);
+        }
+
+        var mergedAliases = new List<string>();
+        var seenAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var existing in owner.Aliases.Where(x => !string.IsNullOrWhiteSpace(x)))
+        {
+            var trimmed = existing.Trim();
+            if (seenAliases.Add(trimmed))
+                mergedAliases.Add(trimmed);
+        }
+
+        foreach (var dropped in folded)
+        {
+            IEnumerable<string?> candidateIds = [dropped.Id, .. dropped.LegacyPoolIds];
+            foreach (var rawId in candidateIds)
+            {
+                var id = rawId?.Trim();
+                if (string.IsNullOrEmpty(id) || !claimedIds.Add(id))
+                    continue;
+                if (seenLegacyIds.Add(id))
+                    mergedLegacyIds.Add(id);
+            }
+
+            IEnumerable<string?> candidateAliases = [dropped.Code, .. dropped.Aliases];
+            foreach (var rawAlias in candidateAliases)
+            {
+                var alias = rawAlias?.Trim();
+                if (string.IsNullOrEmpty(alias) || !claimedCodesAndAliases.Add(alias))
+                    continue;
+                if (seenAliases.Add(alias))
+                    mergedAliases.Add(alias);
+            }
+        }
+
+        return new AvailableModelPool
+        {
+            Id = owner.Id ?? string.Empty,
+            Name = owner.Name ?? string.Empty,
+            Description = owner.Description,
+            Code = owner.Code ?? string.Empty,
+            IdentityKind = owner.IdentityKind,
+            Aliases = mergedAliases,
+            LegacyPoolIds = mergedLegacyIds,
+            Priority = owner.Priority,
+            ResolutionType = owner.ResolutionType,
+            IsDedicated = owner.IsDedicated,
+            IsDefault = owner.IsDefault,
+            IsDefaultForType = owner.IsDefaultForType,
+            Models = owner.Models,
+            AverageDurationMs = owner.AverageDurationMs,
+            RecentTenRequests = owner.RecentTenRequests,
+            RecentTenSuccessRatePercent = owner.RecentTenSuccessRatePercent,
+            Capabilities = owner.Capabilities,
+        };
     }
 
     private static List<string> ExtractPhysicalKeys(AvailableModelPool pool)
