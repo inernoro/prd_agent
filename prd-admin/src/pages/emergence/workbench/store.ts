@@ -214,11 +214,8 @@ const workbench = create<Workbench>((set, get, api) => {
   }
 
   async function start(input: StartEmergenceRunInput, { preserveDraft = false } = {}) {
-    const { busy, session, draft } = get();
-    if (busy || active(session.run)) return false;
-    // 上次发送超时可能留下待确认标记。同文追问产生的消息不能当作原稿的回执。
-    if (preserveDraft && draft.trim() === input.prompt) writeDraft(draftKey(session.id), { text: draft });
-    const mine = generation, sent = { tree: session.id, edited: false };
+    if (get().busy || active(get().session.run)) return false;
+    const mine = generation, sent = { tree: get().session.id, edited: false };
     submitting = sent;
     set({ busy: true });
     try {
@@ -231,9 +228,16 @@ const workbench = create<Workbench>((set, get, api) => {
       if (submitting !== sent) return false;
       // 刷新会中断旧页面的请求。连接断开时服务端可能已接单，留给重开画布时核对。
       if (!result.success && !['NETWORK_ERROR', 'DISCONNECTED', 'TIMEOUT', 'EMPTY', 'TASK_ALREADY_ACCEPTED'].includes(result.error?.code)) submission?.unmark();
-      if (result.success && !preserveDraft && !sent.edited && (input.kind === 'launch' || input.kind === 'discuss')) {
-        writeDraft(draftKey(treeId), { text: '' });
-        if (get().session.id === treeId) set({ draft: '' });
+      if (result.success && !sent.edited && (input.kind === 'launch' || input.kind === 'discuss')) {
+        const key = draftKey(treeId);
+        if (preserveDraft) {
+          // 追问受理后才解除同文原稿的待确认标记。失败时仍要核对之前超时的手动发送。
+          const draft = readDraft(key);
+          if (draft && draft.text.trim() === input.prompt) writeDraft(key, draft);
+        } else {
+          writeDraft(key, { text: '' });
+          if (get().session.id === treeId) set({ draft: '' });
+        }
       }
       if (mine !== generation) {
         if (result.success && result.data.treeId === treeId && get().session.id === treeId) await refresh();

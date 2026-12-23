@@ -167,6 +167,25 @@ it('手动发送超时后，点同文追问的回执不能清掉原稿', async (
   expect(readDraft(draftKey('t'))?.text).toBe(draft);
 });
 
+it.each(['INVALID_FORMAT', 'DISCONNECTED'])('同文追问失败（%s）后，仍能核对上次超时的手动发送', async code => {
+  const text = '小文件需要排队吗？';
+  await current().open('t');
+  current().patch({ draft: text });
+  api.start.mockResolvedValueOnce({ success: false, error: { code: 'TIMEOUT' } })
+    .mockResolvedValueOnce({ success: false, error: { code } });
+  await current().ask(text);
+  await current().ask(text, 'followUp');
+  expect(current().draft).toBe(text);
+  api.get.mockResolvedValueOnce({ success: true, data: {
+    tree: { id: 't' }, canEdit: true, nodes: [], materials: [], works: [],
+    messages: [{ id: 'm', role: 'user', runId: 'manual', text, refs: [] }],
+  } });
+  await current().open('t');
+  expect(current().draft).toBe('');
+  expect(readDraft(draftKey('t'))).toBeUndefined();
+  expect(api.start).toHaveBeenCalledTimes(2);
+});
+
 it('发送问题按去除首尾空白后的长度校验，超限不建画布，缩短到边界只发一次', async () => {
   const full = '方'.repeat(1998) + '𠮷';
   const draft = '  ' + full + '田\n';
