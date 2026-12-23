@@ -73,7 +73,7 @@
   font-size: 13px;
   max-width: 100%;
 }
-.dw-workspace select, .dw-stage select, .dw-surface select {
+.dw-workspace.ep-workspace select, .dw-workspace select, .dw-stage select, .dw-surface select {
   -webkit-appearance: none;
   -moz-appearance: none;
   appearance: none;
@@ -93,29 +93,106 @@
 .dw-workspace select::-ms-expand, .dw-stage select::-ms-expand, .dw-surface select::-ms-expand {
   display: none;
 }
+.dw-workspace select::picker-icon, .dw-stage select::picker-icon, .dw-surface select::picker-icon {
+  display: none;
+}
+.dw-select-shell {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 30px;
+  border: 0;
+  border-radius: 6px;
+  background-color: var(--dw-pane);
+  box-shadow: inset 0 0 0 1px var(--dw-line);
+  color: var(--dw-ink);
+  font-size: 13px;
+  transition: background-color .14s ease, box-shadow .14s ease;
+}
+.dw-select-shell[data-disabled] {
+  opacity: .68;
+}
+.dw-select-shell:focus-within {
+  box-shadow: inset 0 0 0 1px hsl(var(--primary) / .48), 0 0 0 3px hsl(var(--primary) / .12);
+}
+.dw-select-shell-display {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 3px 8px 3px 10px;
+  pointer-events: none;
+}
+.dw-select-shell-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dw-select-shell-arrow {
+  flex: none;
+  color: var(--dw-muted);
+}
+.dw-workspace.ep-workspace .dw-select-shell > select.dw-select-shell-native,
+.dw-workspace .dw-select-shell > select.dw-select-shell-native,
+.dw-select-shell > select.dw-select-shell-native {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  opacity: 0 !important;
+  background: transparent !important;
+  background-image: none !important;
+  cursor: pointer;
+}
+.dw-select-shell > select.dw-select-shell-native:disabled {
+  cursor: not-allowed;
+}
 .dw-search { position: relative; display: flex; align-items: center; }
 .dw-search svg { position: absolute; left: 10px; width: 14px; color: var(--dw-muted); pointer-events: none; }
 .dw-workspace .dw-search input { min-height: 32px; width: min(240px, 100%); padding-left: 29px; }
 .dw-workspace .dw-search input::placeholder { color: var(--dw-muted); opacity: 1; }
 /* 主页工具栏浅底无描边 toolbar-fill 规范（仅保留「发布稿件」唯一实心炽橙主按钮） */
+.dw-workspace.ep-workspace .dw-library-bar .dw-search input,
+.dw-workspace.ep-workspace .dw-library-bar select:not(.dw-select-shell-native),
+.dw-workspace.ep-workspace .dw-library-bar .dw-library-select-shell,
+.dw-workspace.ep-workspace .dw-library-bar .ep-button:not(.ep-button--primary),
 .dw-library-bar .dw-search input,
-.dw-library-bar select,
+.dw-library-bar select:not(.dw-select-shell-native),
+.dw-library-bar .dw-library-select-shell,
 .dw-library-bar .ep-button:not(.ep-button--primary) {
   min-height: 32px;
   border-color: transparent;
+  box-shadow: none;
   border-radius: 8px;
   background-color: var(--dw-sunken);
 }
+.dw-workspace.ep-workspace .dw-library-bar .ep-button:not(.ep-button--primary):hover:not(:disabled),
+.dw-workspace.ep-workspace .dw-library-bar select:not(.dw-select-shell-native):hover:not(:disabled),
+.dw-workspace.ep-workspace .dw-library-bar .dw-library-select-shell:hover,
 .dw-library-bar .ep-button:not(.ep-button--primary):hover:not(:disabled),
-.dw-library-bar select:hover:not(:disabled) {
+.dw-library-bar select:not(.dw-select-shell-native):hover:not(:disabled),
+.dw-library-bar .dw-library-select-shell:hover {
   background-color: hsl(var(--accent) / .75);
 }
+.dw-workspace.ep-workspace .dw-library-bar .dw-search input:focus-visible,
+.dw-workspace.ep-workspace .dw-library-bar select:not(.dw-select-shell-native):focus-visible,
+.dw-workspace.ep-workspace .dw-library-bar .dw-library-select-shell:focus-within,
 .dw-library-bar .dw-search input:focus-visible,
-.dw-library-bar select:focus-visible {
+.dw-library-bar select:not(.dw-select-shell-native):focus-visible,
+.dw-library-bar .dw-library-select-shell:focus-within {
   outline: none;
   background-color: var(--dw-pane);
   border-color: hsl(var(--primary) / .48);
-  box-shadow: 0 0 0 3px hsl(var(--primary) / .12);
+  box-shadow: inset 0 0 0 1px hsl(var(--primary) / .48), 0 0 0 3px hsl(var(--primary) / .12);
 }
 .dw-library-bar .ep-button--primary {
   border-radius: 8px;
@@ -144,7 +221,7 @@
 .dw-segments button[aria-pressed=true] { color: var(--dw-ink); background: var(--dw-pane); font-weight: 650; box-shadow: 0 1px 2px hsl(var(--foreground) / .07); }
 .dw-segments button:disabled { opacity: .45; cursor: not-allowed; }
 .dw-library-bar > .dw-row { flex-wrap: wrap; }
-.dw-library-bar select { min-height: 32px; max-width: 160px; }
+.dw-library-bar select:not(.dw-select-shell-native), .dw-library-bar .dw-library-select-shell { min-height: 32px; max-width: 160px; }
 .dw-library-heading select { max-width: min(200px, 45vw); }
 .dw-library-heading { padding-block: 4px; }
 .dw-gallery h2 small, .dw-acceptance h3 small { margin-left: 5px; }
@@ -782,12 +859,12 @@
   .dw-draft-heading h1 { max-width: none; }
   .dw-draft-marks .dw-fw-badge :is(svg, .dw-fw-badge-kind) { display: none; }
   .dw-draft-actions { width: 100%; }
-  .dw-draft-actions select { width: 111px; }
+  .dw-draft-actions select:not(.dw-select-shell-native), .dw-draft-actions .dw-version-select-shell { width: 111px; }
   .dw-draft-actions .ep-button { padding-inline: 5px; }
 }
 @media (max-width: 359px) {
   .dw-draft-actions .ep-button:not(.ep-icon-button) svg { display: none; }
-  .dw-draft-actions select { width: 96px; }
+  .dw-draft-actions select:not(.dw-select-shell-native), .dw-draft-actions .dw-version-select-shell { width: 96px; }
 }
 
 @media (max-width: 639px) {
@@ -1022,16 +1099,20 @@
 .dw-crumb-desktop, .dw-crumb-mobile { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .dw-crumb-mobile { display: none; }
 .dw-crumb-parent, .dw-crumb-mobile { overflow: hidden; text-overflow: ellipsis; }
-.dw-crumb-project {
-  min-width: 0; max-width: min(12rem, 45vw); min-height: 28px; padding: 0 6px;
-  color: hsl(var(--foreground)); background: hsl(var(--card)); border: 1px solid hsl(var(--hairline));
-  border-radius: 6px; font-weight: 600;
+.dw-crumb-project,
+.dw-crumb-project-shell {
+  min-width: 0; max-width: min(12rem, 45vw); min-height: 28px;
+  color: hsl(var(--foreground)); background: hsl(var(--foreground) / .055); border: 0; box-shadow: none;
+  border-radius: 7px; font-weight: 600;
 }
+.dw-crumb-project-shell:hover { background: hsl(var(--foreground) / .085); }
+.dw-crumb-project-shell > .dw-select-shell-display { padding: 2px 7px 2px 9px; gap: 5px; }
 .dw-draft-tabbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 10px; min-width: 0; }
 .dw-draft-tabbar > .dw-tablinks { width: auto; flex: 0 1 auto; gap: clamp(12px, 1.6vw, 22px); overflow: visible; }
 .dw-draft-tabbar .dw-draft-actions { margin-inline-start: auto; }
 .dw-workspace--canvas .dw-draft-tabbar .dw-draft-actions { order: 1; }
-.dw-draft-actions .dw-version-select { width: 198px; }
+.dw-draft-actions .dw-version-select:not(.dw-select-shell-native),
+.dw-draft-actions .dw-version-select-shell { width: 198px; }
 .dw-draft-bar .dw-status { flex: none; white-space: nowrap; }
 .dw-draft-bar .dw-canvas-tools { flex: 0 1 auto; }
 .dw-canvas-tools > .dw-tools { row-gap: 4px; }
@@ -1070,14 +1151,15 @@
 @media (max-width: 639px) {
   .dw-crumb[data-detail] .dw-crumb-desktop { display: none; }
   .dw-crumb[data-detail] .dw-crumb-mobile { display: flex; }
-  .dw-crumb:not([data-detail]) .dw-crumb-desktop > :not(select) { display: none; }
+  .dw-crumb:not([data-detail]) .dw-crumb-desktop > :not(select):not(.dw-crumb-project-shell) { display: none; }
   .dw-draft-tabbar > .dw-tablinks { gap: 9px; }
   .dw-draft-tabbar .dw-tab { font-size: 13px; }
   .dw-draft-bar { gap: 4px; }
   .dw-draft-bar > .dw-draft-heading, .dw-draft-bar > .dw-canvas-tools { min-width: 0; max-width: 100%; }
   .dw-workspace--canvas .dw-draft-tabbar .dw-draft-actions { order: 0; }
   .dw-draft-tabbar .dw-draft-actions { width: auto; max-width: 100%; }
-  .dw-draft-actions .dw-version-select { width: min(178px, calc(100vw - 120px)); }
+  .dw-draft-actions .dw-version-select:not(.dw-select-shell-native),
+  .dw-draft-actions .dw-version-select-shell { width: min(178px, calc(100vw - 120px)); }
   .dw-draft-actions .dw-info-body { width: min(350px, calc(100vw - 34px)); }
   .dw-canvas-tools { justify-content: start; }
   .dw-canvas-tools > .dw-tools { column-gap: 5px; }

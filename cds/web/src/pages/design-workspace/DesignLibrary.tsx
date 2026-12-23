@@ -1,4 +1,4 @@
-import { Activity, AlertCircle, ArrowUpLeft, Bell, Check, Clock, Edit3, Folder, FolderPlus, GitMerge, Grid2X2, Hash, Layers, LayoutGrid, Link2, List, Maximize, MessageSquare, MoreHorizontal, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
+import { Activity, AlertCircle, ArrowUpLeft, Bell, Check, ChevronDown, Clock, Edit3, Folder, FolderPlus, GitMerge, Grid2X2, Hash, Layers, LayoutGrid, Link2, List, Maximize, MessageSquare, MoreHorizontal, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
 import { CdsGem } from '@/components/brand/CdsGem';
 import { MotionLink as Link, useLastReturnedSurfaceCard } from '@/components/layout/RouteMotion';
 import { cardSnapshot } from '@/components/layout/CardVisit';
@@ -2648,17 +2648,41 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           value={query.search}
           onCommit={next => onChange({ q: next, ...(next.trim() && query.view === 'folders' ? { view: '' } : {}) }, true)}
         />
-        <select value={query.status || 'all'} aria-label="状态" onChange={event => onChange({ status: event.target.value === 'all' ? '' : event.target.value, filter: '', ...(event.target.value !== 'all' && query.view === 'folders' ? { view: '' } : {}) })}>
-          {libraryStatuses.map(([value, label]) => {
-            if (value === 'unassigned' && !unassigned.length && !teamOnly) return null;
-            const count = value === 'attention' ? scoped.filter(attention).length + myBriefs.length
-              : value === 'unassigned' ? unassigned.length : 0;
-            return <option key={value} value={value}>{label}{count > 0 ? ' ' + count : ''}</option>;
-          })}
-          {Object.hasOwn(legacyStatuses, query.status) && <option value={query.status}>{legacyStatuses[query.status]}</option>}
-        </select>
-        {!showLibraryRail && tags.length > 0 && <select value={query.tag} aria-label="标签" onChange={event => onChange({ tag: event.target.value, ...(event.target.value && query.view === 'folders' ? { view: '' } : {}) })}>
-          <option value="">标签</option>{tags.map(value => <option key={value}>{value}</option>)}</select>}
+        {(() => {
+          const statusValue = query.status || 'all';
+          const statusOptions = [
+            ...libraryStatuses.flatMap(([value, label]) => {
+              if (value === 'unassigned' && !unassigned.length && !teamOnly) return [];
+              const count = value === 'attention' ? scoped.filter(attention).length + myBriefs.length
+                : value === 'unassigned' ? unassigned.length : 0;
+              return [{ value, label: `${label}${count > 0 ? ' ' + count : ''}` }];
+            }),
+            ...(Object.hasOwn(legacyStatuses, query.status) ? [{ value: query.status, label: legacyStatuses[query.status] }] : []),
+          ];
+          const activeStatusText = statusOptions.find(opt => opt.value === statusValue)?.label ?? '全部状态';
+          return (
+            <span className="dw-select-shell dw-library-select-shell">
+              <span className="dw-select-shell-display" aria-hidden="true">
+                <span className="dw-select-shell-text">{activeStatusText}</span>
+                <ChevronDown size={13} className="dw-select-shell-arrow" />
+              </span>
+              <select className="appearance-none dw-select-shell-native" value={statusValue} aria-label="状态" onChange={event => onChange({ status: event.target.value === 'all' ? '' : event.target.value, filter: '', ...(event.target.value !== 'all' && query.view === 'folders' ? { view: '' } : {}) })}>
+                {statusOptions.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+              </select>
+            </span>
+          );
+        })()}
+        {!showLibraryRail && tags.length > 0 && (
+          <span className="dw-select-shell dw-library-select-shell">
+            <span className="dw-select-shell-display" aria-hidden="true">
+              <span className="dw-select-shell-text">{query.tag || '标签'}</span>
+              <ChevronDown size={13} className="dw-select-shell-arrow" />
+            </span>
+            <select className="appearance-none dw-select-shell-native" value={query.tag} aria-label="标签" onChange={event => onChange({ tag: event.target.value, ...(event.target.value && query.view === 'folders' ? { view: '' } : {}) })}>
+              <option value="">标签</option>{tags.map(value => <option key={value}>{value}</option>)}
+            </select>
+          </span>
+        )}
         <div className="dw-segments" aria-label="稿件布局">
           <button aria-pressed={mode === 'cards'} type="button" onClick={() => onChange({ mode: '' })} aria-label="卡片墙"><Grid2X2 /></button>
           <button aria-pressed={mode === 'list'} type="button" onClick={() => onChange({ mode: 'list' })} aria-label="列表"><List /></button>
