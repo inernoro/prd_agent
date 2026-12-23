@@ -290,10 +290,35 @@
           });
         });
       }
-      window.addEventListener('keydown', function (e) {
+      function handleFlipKey(e) {
         if (document.body.getAttribute('data-mode') !== 'flip') return;
+        var tag = e.target && e.target.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) return;
         if (e.key === 'ArrowLeft') { flipSide = 'before'; syncFlipVisibility(); }
         if (e.key === 'ArrowRight') { flipSide = 'after'; syncFlipVisibility(); }
+      }
+
+      window.addEventListener('keydown', handleFlipKey);
+      Array.prototype.forEach.call(document.querySelectorAll('iframe.frame-stage'), function (frame) {
+        function bindFrameKeys() {
+          try {
+            if (frame.contentWindow) {
+              frame.contentWindow.removeEventListener('keydown', handleFlipKey);
+              frame.contentWindow.addEventListener('keydown', handleFlipKey);
+            }
+            if (frame.contentDocument) {
+              frame.contentDocument.documentElement.setAttribute(
+                'data-theme',
+                document.documentElement.getAttribute('data-theme') || 'light',
+              );
+              if (tipsHidden) frame.contentDocument.body.setAttribute('data-hide-tips', 'true');
+            }
+          } catch (_err) {
+            /* ignore cross-origin frames if any */
+          }
+        }
+        frame.addEventListener('load', bindFrameKeys);
+        bindFrameKeys();
       });
     })();
   </script>

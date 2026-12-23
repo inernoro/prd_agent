@@ -2007,9 +2007,10 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const folderOf = (entry: DesignEntry) => entry.scope ? scopeKey(entry.scope) : groupOf(entry);
   const boardGroupOf = (board: DesignBoardEntry) => resolveMappedGroupName(board.group);
   const boardFolderOf = (board: DesignBoardEntry) => board.scope ? scopeKey(board.scope) : boardGroupOf(board);
-  const hasAnyBoards = boards.length > 0 || kindFilter !== 'all';
+  const workspaceHasBoards = boards.length > 0;
+  const hasAnyBoards = workspaceHasBoards || kindFilter !== 'all';
   const isOuterRootDesign = (row: DesignEntry) =>
-    !row.scope && groupOf(row) === '未分组' && (hasAnyBoards || entryWasMovedToRoot(row, folderAliases));
+    !row.scope && groupOf(row) === '未分组' && (workspaceHasBoards || entryWasMovedToRoot(row, folderAliases));
   const folders = new Map<string, { name: string; entries: DesignEntry[]; boards: DesignBoardEntry[]; scope?: DesignModuleRef; isCustom?: boolean }>();
   for (const { owner, module: child } of systemModules) {
     const ref = { systemId: owner.id, moduleId: child.id };

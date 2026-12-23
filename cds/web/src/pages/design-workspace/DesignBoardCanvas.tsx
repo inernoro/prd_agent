@@ -1804,14 +1804,23 @@ export function DesignBoardCanvas({
     return () => ro.disconnect();
   }, [activeBoard.id, displayedSheetId, projectId, embedMode, isFullscreen, presentMode, initialFrameCode, applyCameraDom, fitAllFrames, focusSingleFrame]);
 
-  // 异步水合对齐守卫：从主页摘要（仅带前 4 帧）点进多列草稿后，完整帧列表水合到达时自动重算适屏居中镜头，杜绝第 3 列被向右裁出屏幕
-  const hydratedCameraSig = `${activeBoard.id}:${displayedSheetId}:${activeBoard.frames.length}:${Math.round(
-    activeBoard.frames.reduce((maxRight, f) => Math.max(maxRight, f.x + f.width), 0),
-  )}`;
-  const lastFittedSigRef = useRef(hydratedCameraSig);
+  // 异步水合对齐守卫：仅针对从主页截断摘要（frames.length < totalFrameCount 或 0 -> N）首次水合完整帧的那一次自动重算居中镜头；正常拖拽摆位、调宽或增删画框绝不干扰镜头
+  const boardSheetKey = `${activeBoard.id}:${displayedSheetId}`;
+  const isSummaryProjection =
+    activeBoard.frames.length === 0 ||
+    (typeof activeBoard.totalFrameCount === 'number' && activeBoard.totalFrameCount > activeBoard.frames.length);
+  const pendingHydrationFitRef = useRef<{ key: string; armed: boolean }>({
+    key: boardSheetKey,
+    armed: isSummaryProjection,
+  });
+  if (pendingHydrationFitRef.current.key !== boardSheetKey) {
+    pendingHydrationFitRef.current = { key: boardSheetKey, armed: isSummaryProjection };
+  } else if (isSummaryProjection) {
+    pendingHydrationFitRef.current.armed = true;
+  }
   useEffect(() => {
-    if (lastFittedSigRef.current === hydratedCameraSig) return;
-    lastFittedSigRef.current = hydratedCameraSig;
+    if (!pendingHydrationFitRef.current.armed || isSummaryProjection) return;
+    pendingHydrationFitRef.current.armed = false;
     if (presentMode || initialFrameCode || userMovedCameraRef.current) return;
     const currentBoard = gestureCtxRef.current.activeBoard;
     const remembered = !embedMode
@@ -1823,7 +1832,7 @@ export function DesignBoardCanvas({
       : null;
     if (remembered) return;
     fitAllFrames(currentBoard.frames, currentBoard.notes, true);
-  }, [hydratedCameraSig, presentMode, initialFrameCode, embedMode, projectId, fitAllFrames]);
+  }, [boardSheetKey, isSummaryProjection, activeBoard.frames.length, presentMode, initialFrameCode, embedMode, projectId, fitAllFrames]);
 
   // 120fps GPU Pan/Zoom, Canvas-First Hit Shield, Local-Draft Node Drag (single commit on mouseup), and Smooth Exponential Pinch/Wheel
   useEffect(() => {

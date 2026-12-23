@@ -172,6 +172,49 @@ describe('CDS Design Wave 1 borderless surface & data parity guards', () => {
     expect(foldersHtml).not.toContain('data-testid="folder-card-未分组"');
     expect(foldersHtml).toContain('data-testid="folder-card-核心改造"');
     expect(foldersHtml).toContain('<h2>文件夹 <small>1</small></h2>');
+
+    // 3. No-boards workspace stability: switching kindFilter between 'all' and 'design' must NOT shift natural ungrouped designs into/out of outer-root
+    const noBoardsAllFolders = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(DesignLibrary, {
+          workspace,
+          boards: [],
+          kindFilter: 'all',
+          query: { search: '', group: '', status: '', tag: '', framework: '', system: '', module: '', view: 'folders' },
+          onChange: () => {},
+          mode: 'cards',
+          viewer: { designs: {}, briefs: {} },
+          frameworkList: false,
+          onFramework: () => {},
+          onReview: () => {},
+          onLarge: () => {},
+        }),
+      ),
+    );
+    const noBoardsDesignOnlyFolders = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(DesignLibrary, {
+          workspace,
+          boards: [],
+          kindFilter: 'design',
+          query: { search: '', group: '', status: '', tag: '', framework: '', system: '', module: '', view: 'folders' },
+          onChange: () => {},
+          mode: 'cards',
+          viewer: { designs: {}, briefs: {} },
+          frameworkList: false,
+          onFramework: () => {},
+          onReview: () => {},
+          onLarge: () => {},
+        }),
+      ),
+    );
+    expect(noBoardsAllFolders).toContain('data-testid="folder-card-未分组"');
+    expect(noBoardsDesignOnlyFolders).toContain('data-testid="folder-card-未分组"');
+    expect(noBoardsDesignOnlyFolders).not.toContain('data-testid="section-outer-root-items"');
   });
 
   it('aligns DesignQuestionView acceptance method count with rendered non-zero plan rows', () => {
