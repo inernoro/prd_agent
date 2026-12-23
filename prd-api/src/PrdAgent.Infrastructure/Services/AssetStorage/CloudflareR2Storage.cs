@@ -3,6 +3,8 @@ using Amazon;
 using Amazon.S3;
 using Amazon.S3.Model;
 using Microsoft.Extensions.Logging;
+using MongoDB.Driver;
+using PrdAgent.Core.Models;
 
 namespace PrdAgent.Infrastructure.Services.AssetStorage;
 
@@ -20,6 +22,7 @@ public sealed class CloudflareR2Storage : IAssetStorage, IDisposable
     private readonly string[] _safeDeleteAllowPrefixes;
 
     private readonly AmazonS3Client _s3;
+    internal IMongoCollection<ApiRequestLog>? VideoLogs { private get; set; }
     private bool _disposed;
 
     public CloudflareR2Storage(
@@ -185,6 +188,9 @@ public sealed class CloudflareR2Storage : IAssetStorage, IDisposable
         return BuildPublicUrl(key);
     }
 
+    // 当前 R2 桶直接提供已发布网页。签名不能阻止同一对象通过公开域名读取，故不提供私密视频预览。
+    public bool SupportsPrivateHostedVideoPreview => false;
+
     private static string[] CandidateExtensions(string? domain, string? type)
     {
         if (string.Equals(domain, AppDomainPaths.DomainVideoAgent, StringComparison.Ordinal)
@@ -233,6 +239,85 @@ public sealed class CloudflareR2Storage : IAssetStorage, IDisposable
     {
         ThrowIfDisposed();
         await UploadBytesInternalAsync(NormalizeKey(key), bytes, contentType, ct, cacheControl).ConfigureAwait(false);
+    }
+
+    public async Task UploadStreamToKeyAsync(string key, Stream source, long length, string contentType,
+        CancellationToken ct, string? cacheControl = null)
+    {
+        ThrowIfDisposed();
+        var k = NormalizeKey(key);
+        var init = new InitiateMultipartUploadRequest
+        {
+            BucketName = _bucket, Key = k, ContentType = NormalizeSignedContentType(contentType),
+        };
+        if (!string.IsNullOrWhiteSpace(cacheControl)) init.Headers.CacheControl = cacheControl.Trim();
+        var audit = new HostedVideoStorageAudit(VideoLogs, _logger, "cloudflare-r2", k);
+        var started = await audit.SendAsync("init", () => _s3.InitiateMultipartUploadAsync(init, ct), ct);
+        var uploadId = started.UploadId;
+        try
+        {
+            var parts = new List<PartETag>();
+            await StorageUploadParts.WriteAsync(source, length, async (number, bytes, token) =>
+            {
+                using var input = new MemoryStream(bytes, writable: false);
+                var part = await audit.SendAsync("part", () => _s3.UploadPartAsync(new UploadPartRequest
+                {
+                    BucketName = _bucket, Key = k, UploadId = uploadId, PartNumber = number,
+                    InputStream = input, PartSize = bytes.Length, UseChunkEncoding = false,
+                    DisablePayloadSigning = false, DisableDefaultChecksumValidation = true,
+                }, token), token, number);
+                parts.Add(new PartETag(number, part.ETag));
+            }, ct);
+            await audit.SendAsync("complete", () => _s3.CompleteMultipartUploadAsync(new CompleteMultipartUploadRequest
+            {
+                BucketName = _bucket, Key = k, UploadId = uploadId, PartETags = parts,
+            }, ct), ct);
+        }
+        catch
+        {
+            try
+            {
+                await audit.SendAsync("abort", () =>
+                    _s3.AbortMultipartUploadAsync(_bucket, k, uploadId, CancellationToken.None), CancellationToken.None);
+            }
+            catch (Exception ex) { _logger.LogWarning("清理视频分片失败 {Error}", ex.GetType().Name); }
+            throw;
+        }
+    }
+
+    internal CopyObjectRequest BuildVideoCopyRequest(string sourceKey, string destinationKey,
+        string contentType, string? cacheControl)
+    {
+        // SDK 对源对象路径做 URL 编码，输入必须保持原始 key。
+        var request = new CopyObjectRequest
+        {
+            SourceBucket = _bucket, SourceKey = NormalizeKey(sourceKey),
+            DestinationBucket = _bucket, DestinationKey = NormalizeKey(destinationKey),
+            MetadataDirective = S3MetadataDirective.REPLACE,
+            ContentType = NormalizeSignedContentType(contentType),
+        };
+        if (!string.IsNullOrWhiteSpace(cacheControl)) request.Headers.CacheControl = cacheControl.Trim();
+        // AWSSDK.S3 3.x 默认给 CopyObject 加 COPY 标签指令，R2 不支持对象标签。
+        ((Amazon.Runtime.Internal.IAmazonWebServiceRequest)request).AddBeforeRequestHandler((_, args) =>
+        {
+            if (args is Amazon.Runtime.WebServiceRequestEventArgs sending)
+                sending.Headers.Remove("x-amz-tagging-directive");
+        });
+        return request;
+    }
+
+    public async Task<long> CopyVideoToKeyAsync(string sourceKey, string destinationKey, long length, string contentType,
+        CancellationToken ct, string? cacheControl = null)
+    {
+        ThrowIfDisposed();
+        var request = BuildVideoCopyRequest(sourceKey, destinationKey, contentType, cacheControl);
+        var audit = new HostedVideoStorageAudit(VideoLogs, _logger, "cloudflare-r2", destinationKey);
+        if (length == 0)
+            length = (await audit.SendAsync("head", () =>
+                _s3.GetObjectMetadataAsync(_bucket, request.SourceKey, ct), ct)).ContentLength;
+        if (length <= 0) throw new IOException("视频源文件不可用，请检查原文件后重试");
+        await audit.SendAsync("copy", () => _s3.CopyObjectAsync(request, ct), ct);
+        return length;
     }
 
     public string BuildUrlForKey(string key)

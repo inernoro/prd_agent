@@ -70,32 +70,49 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
         CreateHostedSiteOptimizationUploadRequest request,
         CancellationToken ct = default)
     {
-        if (request.FileSize <= 0)
-            throw new InvalidOperationException("请选择非空 ZIP 文件");
-        if (!HostedSiteUploadLimits.IsWithinPackageLimit(request.FileSize))
-            throw new InvalidOperationException("ZIP 文件不能超过 5000 MB");
-        if (!string.Equals(Path.GetExtension(request.FileName), ".zip", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("智能优化目前只支持 ZIP 文件");
-        if (!string.IsNullOrWhiteSpace(request.TargetSiteId)
-            && await _hostedSites.GetByIdAsync(request.TargetSiteId, userId, ct) == null)
+        var session = CreateUploadSession(userId, request);
+        if (session.TargetSiteId != null
+            && await _hostedSites.GetByIdAsync(session.TargetSiteId, userId, ct) == null)
             throw new KeyNotFoundException("站点不存在");
+        await _db.HostedSiteOptimizationSessions.InsertOneAsync(
+            session,
+            cancellationToken: CancellationToken.None);
+        return session;
+    }
 
+    internal static HostedSiteOptimizationSession CreateUploadSession(
+        string userId, CreateHostedSiteOptimizationUploadRequest request)
+    {
+        if (request.FileSize <= 0)
+            throw new InvalidOperationException("请选择非空的 ZIP 或视频文件");
+        var isVideo = HostedSiteUploadLimits.IsVideoFile(request.FileName);
+        if (isVideo)
+        {
+            if (HostedSiteUploadLimits.ValidateSingleFileSize(request.FileSize, request.FileName) is { } error)
+                throw new InvalidOperationException(error);
+        }
+        else if (!string.Equals(Path.GetExtension(request.FileName), ".zip", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("分片上传仅支持 ZIP 和视频，请选择相应文件");
+        else if (!HostedSiteUploadLimits.IsWithinPackageLimit(request.FileSize))
+            throw new InvalidOperationException("ZIP 文件不能超过 5000 MB，请缩小文件后再上传");
+
+        var fileName = isVideo ? HostedSiteMediaPage.SanitizeFileName(request.FileName) : Path.GetFileName(request.FileName);
         var now = DateTime.UtcNow;
-        var session = new HostedSiteOptimizationSession
+        return new HostedSiteOptimizationSession
         {
             TemporaryStorageId = Guid.NewGuid().ToString("N"),
             OwnerUserId = userId,
             TargetSiteId = string.IsNullOrWhiteSpace(request.TargetSiteId) ? null : request.TargetSiteId.Trim(),
-            SourceFileName = Path.GetFileName(request.FileName),
+            SourceFileName = fileName,
             SourceFileSize = request.FileSize,
             ChunkSize = UploadChunkSize,
             TotalChunks = checked((int)((request.FileSize + UploadChunkSize - 1) / UploadChunkSize)),
             Status = HostedSiteOptimizationStatuses.Uploading,
             Title = string.IsNullOrWhiteSpace(request.Title) && string.IsNullOrWhiteSpace(request.TargetSiteId)
-                ? Path.GetFileNameWithoutExtension(request.FileName)
+                ? Path.GetFileNameWithoutExtension(fileName)
                 : request.Title?.Trim(),
-            EntryFile = request.EntryFile,
-            EntryIndex = request.EntryIndex,
+            EntryFile = isVideo ? null : request.EntryFile,
+            EntryIndex = isVideo ? null : request.EntryIndex,
             Description = request.Description?.Trim(),
             Folder = request.Folder?.Trim(),
             Tags = (request.Tags ?? new List<string>())
@@ -107,10 +124,6 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
             UpdatedAt = now,
             ExpiresAt = now.Add(SessionLifetime),
         };
-        await _db.HostedSiteOptimizationSessions.InsertOneAsync(
-            session,
-            cancellationToken: CancellationToken.None);
-        return session;
     }
 
     public async Task UploadChunkAsync(
@@ -178,7 +191,8 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
                  && x.OwnerUserId == userId
                  && x.Status == HostedSiteOptimizationStatuses.Uploading,
             Builders<HostedSiteOptimizationSession>.Update
-                .Set(x => x.Status, HostedSiteOptimizationStatuses.ZipEntryQueued)
+                .Set(x => x.Status, HostedSiteUploadLimits.IsVideoFile(session.SourceFileName)
+                    ? HostedSiteOptimizationStatuses.VideoQueued : HostedSiteOptimizationStatuses.ZipEntryQueued)
                 .Set(x => x.UpdatedAt, DateTime.UtcNow)
                 .Set(x => x.ExpiresAt, DateTime.UtcNow.Add(SessionLifetime)),
             cancellationToken: CancellationToken.None);
@@ -240,7 +254,8 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
         {
             SessionId = session.Id,
             Status = status,
-            Stage = StageFor(status),
+            Stage = session.Status == HostedSiteOptimizationStatuses.VideoAnalyzing
+                ? "正在合并视频分片并检查完整性" : StageFor(status),
             UploadedChunks = session.UploadedChunkIndexes.Distinct().Count(),
             TotalChunks = session.TotalChunks,
             UploadedBytes = uploadedBytes,
@@ -264,7 +279,9 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
         try
         {
             await using var sourceStream = await DownloadChunksAsync(session);
-            var analysis = BuildOptimizedPackage(sourceStream, session.EntryFile != null || session.EntryIndex != null).Analysis;
+            var analysis = BuildOptimizedPackage(sourceStream,
+                preserveOriginal: HostedSiteUploadLimits.IsVideoFile(session.SourceFileName)
+                                  || session.EntryFile != null || session.EntryIndex != null).Analysis;
             if (analysis.Blocked)
                 throw new InvalidOperationException(analysis.Error ?? "ZIP 文件无法通过安全检查，请重新导出后再试");
 
@@ -324,43 +341,9 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
                 cancellationToken: CancellationToken.None);
             if (saveClaim.ModifiedCount != 1) return true;
 
-            HostedSite saved;
-            if (string.IsNullOrWhiteSpace(session.TargetSiteId))
-            {
-                saved = await _hostedSites.CreateFromZipAsync(
-                    session.OwnerUserId,
-                    sourceStream,
-                    session.Title,
-                    session.Description,
-                    session.Folder,
-                    session.Tags,
-                    ct: CancellationToken.None,
-                    sourceRef: session.Id,
-                    entryFile: session.EntryFile,
-                    entryIndex: session.EntryIndex);
-            }
-            else
-            {
-                saved = await _hostedSites.ReuploadAsync(
-                    session.TargetSiteId,
-                    session.OwnerUserId,
-                    sourceStream,
-                    session.SourceFileName,
-                    ct: CancellationToken.None,
-                    reuploadRef: session.Id,
-                    zipEntryFile: session.EntryFile,
-                    zipEntryIndex: session.EntryIndex);
-                var metadata = await _hostedSites.UpdateAsync(
-                    saved.Id,
-                    session.OwnerUserId,
-                    session.Title,
-                    session.Description,
-                    session.Tags,
-                    session.Folder,
-                    coverImageUrl: null,
-                    ct: CancellationToken.None);
-                if (metadata != null) saved = metadata;
-            }
+            var saved = await SaveUploadedSiteAsync(session, sourceStream);
+            // 分片清理可能还要逐个访问数百个对象，先归还本地磁盘空间。
+            await sourceStream.DisposeAsync();
 
             if (!await PersistSavedCompletionAsync(session.Id, session.OwnerUserId, saved.Id))
             {
@@ -374,7 +357,7 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "网页托管 ZIP 后台分析失败: {SessionId}", session.Id);
+            _logger.LogWarning(ex, "网页托管分片上传处理失败: {SessionId}", session.Id);
             var message = ex is InvalidOperationException
                 ? ex.Message
                 : "文件处理未完成，请重新上传；原文件和既有站点均未被修改";
@@ -402,6 +385,54 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
             }
         }
         return true;
+    }
+
+    internal async Task<HostedSite> SaveUploadedSiteAsync(HostedSiteOptimizationSession session, Stream sourceStream)
+    {
+        sourceStream.Position = 0;
+        var wrappedAssetType = HostedSiteUploadLimits.IsVideoFile(session.SourceFileName) ? "video" : null;
+        if (string.IsNullOrWhiteSpace(session.TargetSiteId))
+            return await _hostedSites.CreateFromZipAsync(
+                session.OwnerUserId,
+                sourceStream,
+                session.Title,
+                session.Description,
+                session.Folder,
+                session.Tags,
+                wrappedAssetType: wrappedAssetType,
+                ct: CancellationToken.None,
+                sourceRef: session.Id,
+                entryFile: session.EntryFile,
+                entryIndex: session.EntryIndex);
+
+        var saved = await _hostedSites.ReuploadAsync(
+            session.TargetSiteId,
+            session.OwnerUserId,
+            sourceStream,
+            wrappedAssetType != null ? Path.ChangeExtension(session.SourceFileName, ".zip") : session.SourceFileName,
+            wrappedAssetType: wrappedAssetType,
+            ct: CancellationToken.None,
+            reuploadRef: session.Id,
+            zipEntryFile: session.EntryFile,
+            zipEntryIndex: session.EntryIndex);
+        return await ApplyReuploadMetadataAsync(session, saved);
+    }
+
+    private async Task<HostedSite> ApplyReuploadMetadataAsync(HostedSiteOptimizationSession session, HostedSite saved)
+    {
+        // 单视频换文件只提交目标站点。默认空标签列表不能清空旧标签，恢复保存结果时也一样。
+        if (HostedSiteUploadLimits.IsVideoFile(session.SourceFileName)
+            && session.Title == null && session.Description == null && session.Folder == null && session.Tags.Count == 0)
+            return saved;
+        return await _hostedSites.UpdateAsync(
+            saved.Id,
+            session.OwnerUserId,
+            session.Title,
+            session.Description,
+            session.Tags,
+            session.Folder,
+            coverImageUrl: null,
+            ct: CancellationToken.None) ?? saved;
     }
 
     public async Task<HostedSiteOptimizationPreviewResult> PreparePreviewAsync(
@@ -482,6 +513,7 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
             && session.PreviewFiles.Count > 0
             && !string.IsNullOrWhiteSpace(session.PreviewEntryFile))
         {
+            EnsurePrivateVideoPreview(session.PreviewFiles.Select(f => f.Path));
             if (string.IsNullOrWhiteSpace(session.PreviewAccessToken))
             {
                 session.PreviewAccessToken = NewSecretToken();
@@ -531,9 +563,13 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
             if (build.Analysis.Blocked || !build.Analysis.Recommended || build.Files.Count == 0)
                 throw new InvalidOperationException(build.Analysis.Error ?? "当前文件无法安全自动优化，请保留原文件");
 
+            // 检查完整清单后再写首个临时对象，避免公开桶提前存放尚未确认的视频。
+            EnsurePrivateVideoPreview(build.Files.Keys);
             foreach (var (path, bytes) in build.Files.OrderBy(x => x.Key, StringComparer.Ordinal))
             {
-                var key = _storage.BuildSiteKey(StorageScope(session), $"__preview/{path}");
+                var key = HostedSiteUploadLimits.IsVideoFile(path)
+                    ? HostedPreviewVideo.AllocateKey(_storage, path)
+                    : _storage.BuildSiteKey(StorageScope(session), $"__preview/{path}");
                 var mime = MimeFor(path);
                 var pendingFile = new HostedSiteFile
                 {
@@ -812,6 +848,7 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
                     {
                         HostedSiteOptimizationStatuses.Analyzing,
                         HostedSiteOptimizationStatuses.ZipEntryAnalyzing,
+                        HostedSiteOptimizationStatuses.VideoAnalyzing,
                         HostedSiteOptimizationStatuses.Previewing,
                         HostedSiteOptimizationStatuses.Saving,
                     })),
@@ -834,13 +871,15 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
         var now = DateTime.UtcNow;
         var queued = await _db.HostedSiteOptimizationSessions
             .Find(x => x.Status == HostedSiteOptimizationStatuses.Queued
-                       || x.Status == HostedSiteOptimizationStatuses.ZipEntryQueued)
+                       || x.Status == HostedSiteOptimizationStatuses.ZipEntryQueued
+                       || x.Status == HostedSiteOptimizationStatuses.VideoQueued)
             .SortBy(x => x.UpdatedAt)
             .Limit(QueueBacklogThreshold + 1)
             .ToListAsync(ct);
         var holders = await _db.HostedSiteOptimizationSessions
             .Find(x => x.Status == HostedSiteOptimizationStatuses.Analyzing
                        || x.Status == HostedSiteOptimizationStatuses.ZipEntryAnalyzing
+                       || x.Status == HostedSiteOptimizationStatuses.VideoAnalyzing
                        || x.Status == HostedSiteOptimizationStatuses.Previewing
                        || x.Status == HostedSiteOptimizationStatuses.Saving)
             .SortBy(x => x.UpdatedAt)
@@ -966,18 +1005,7 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
             if (marker == null) return null;
             persisted = await _hostedSites.GetByIdAsync(marker.Id, userId, CancellationToken.None);
             if (persisted != null)
-            {
-                persisted = await _hostedSites.UpdateAsync(
-                                persisted.Id,
-                                userId,
-                                session.Title,
-                                session.Description,
-                                session.Tags,
-                                session.Folder,
-                                coverImageUrl: null,
-                                ct: CancellationToken.None)
-                            ?? persisted;
-            }
+                persisted = await ApplyReuploadMetadataAsync(session, persisted);
         }
         if (persisted == null) return null;
         if (!await PersistSavedCompletionAsync(session.Id, userId, persisted.Id))
@@ -1082,24 +1110,62 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
                        && x.Status == HostedSiteOptimizationStatuses.PreviewReady
                        && x.ExpiresAt > DateTime.UtcNow)
             .FirstOrDefaultAsync(ct);
-        if (session == null || !SecretEquals(session.PreviewAccessToken, accessToken)) return null;
+        return session == null ? null : await ReadPreviewFileAsync(session, accessToken, filePath, ct);
+    }
+
+    internal async Task<HostedSiteOptimizationPreviewFileResult?> ReadPreviewFileAsync(
+        HostedSiteOptimizationSession session, string accessToken, string filePath, CancellationToken ct)
+    {
+        if (!SecretEquals(session.PreviewAccessToken, accessToken)) return null;
 
         var normalized = NormalizePath(Uri.UnescapeDataString(filePath ?? string.Empty)).TrimStart('/');
         if (string.IsNullOrWhiteSpace(normalized) || IsUnsafePath(normalized)) return null;
         var file = session.PreviewFiles.FirstOrDefault(
             x => string.Equals(x.Path, normalized, StringComparison.Ordinal));
         if (file == null) return null;
+        if (HostedSiteUploadLimits.IsVideoFile(file.Path))
+        {
+            var direct = PreviewVideoUrl(session, file);
+            return direct == null ? null : new HostedSiteOptimizationPreviewFileResult
+            {
+                DirectVideoUrl = direct,
+                MimeType = file.MimeType,
+            };
+        }
+
         var bytes = await _storage.TryDownloadBytesAsync(file.CosKey, ct);
         if (bytes != null)
             bytes = RewriteRootReferencesForPreview(
                 bytes, file.MimeType, BuildPreviewProxyBase(session), normalized);
+        Uri? mediaOrigin = null;
+        if (bytes != null && file.MimeType.StartsWith("text/html", StringComparison.OrdinalIgnoreCase)
+            && session.PreviewFiles.FirstOrDefault(x => HostedSiteUploadLimits.IsVideoFile(x.Path)) is { } video
+            && PreviewVideoUrl(session, video) is { } url)
+            mediaOrigin = new Uri(url.GetLeftPart(UriPartial.Authority));
         return bytes == null
             ? null
             : new HostedSiteOptimizationPreviewFileResult
             {
                 Bytes = bytes,
                 MimeType = file.MimeType,
+                MediaOrigin = mediaOrigin,
             };
+    }
+
+    internal void EnsurePrivateVideoPreview(IEnumerable<string> paths)
+    {
+        if (paths.Any(HostedSiteUploadLimits.IsVideoFile) && !_storage.SupportsPrivateHostedVideoPreview)
+            throw new InvalidOperationException("当前环境无法私密预览视频。请选择「原样发布」，保存后再播放");
+    }
+
+    private Uri? PreviewVideoUrl(HostedSiteOptimizationSession session, HostedSiteFile file)
+    {
+        if (!_storage.SupportsPrivateHostedVideoPreview) return null;
+        // 老预览的对象路径与源包共用目录，不得把该目录作为重定向目标发给浏览器。
+        if (file.CosKey.StartsWith(_storage.BuildSiteKey(StorageScope(session), "__preview/"), StringComparison.Ordinal))
+            return null;
+        var uri = _storage.SignHostedPreviewVideo(file.CosKey, session.ExpiresAt);
+        return uri is { IsAbsoluteUri: true, Scheme: "https", UserInfo: "" } ? uri : null;
     }
 
     internal static string BuildPreviewProxyUrl(HostedSiteOptimizationSession session, string filePath)
@@ -1298,30 +1364,55 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
         return output.ToArray();
     }
 
-    private async Task<FileStream> DownloadChunksAsync(HostedSiteOptimizationSession session)
+    internal Task<FileStream> DownloadChunksAsync(HostedSiteOptimizationSession session)
     {
-        var temporaryDirectory = Path.GetTempPath();
-        // 分片已经在对象存储；这里只保留一份本机源包，预留少量空间供进程继续运行。
-        if (new DriveInfo(temporaryDirectory).AvailableFreeSpace < session.SourceFileSize + 64L * 1024 * 1024)
-            throw new InvalidOperationException("上传暂存空间不足，文件尚未保存，请稍后重试或缩小 ZIP 文件");
-        var stream = new FileStream(
-            Path.Combine(temporaryDirectory, $"hosted-site-{Guid.NewGuid():N}.zip"),
+        if (!HostedSiteUploadLimits.IsVideoFile(session.SourceFileName))
+            return CreateTemporaryArchiveAsync(session.SourceFileSize, target => CopyChunksAsync(session, target));
+
+        var title = string.IsNullOrWhiteSpace(session.Title)
+            ? Path.GetFileNameWithoutExtension(session.SourceFileName) : session.Title;
+        var html = HostedSiteMediaPage.BuildVideoWrapper(session.SourceFileName, title);
+        return BuildMediaArchiveAsync(session.SourceFileName, html, session.SourceFileSize,
+            target => CopyChunksAsync(session, target));
+    }
+
+    public static Task<FileStream> BuildMediaArchiveAsync(string assetName, string html, long size,
+        Func<Stream, Task> copyAsset) => CreateTemporaryArchiveAsync(size, async stream =>
+    {
+        using var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
+        await using (var page = archive.CreateEntry("index.html", CompressionLevel.Optimal).Open())
+            await page.WriteAsync(Encoding.UTF8.GetBytes(html));
+        await using var asset = archive.CreateEntry(assetName, CompressionLevel.NoCompression).Open();
+        await copyAsset(asset);
+    });
+
+    // 和旧客户端的 ASP.NET 表单缓冲共用磁盘卷。不能只看可用空间，tmpfs 的容量也会算进去。
+    internal static void CheckArchiveSpace(long size, string format, long available)
+    {
+        // .NET 8 在 Linux 上也会把 tmpfs 的文件系统编号映射为 udev。
+        if (size > MaxOptimizationBytes &&
+            (format.Equals("tmpfs", StringComparison.OrdinalIgnoreCase) ||
+             format.Equals("udev", StringComparison.OrdinalIgnoreCase) ||
+             format.Equals("ramfs", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("大文件暂存服务不可用，文件尚未保存，请联系管理员或选择较小的文件");
+        var reserve = size > MaxOptimizationBytes ? 1024L * 1024 * 1024 : 64L * 1024 * 1024;
+        if (available < size + reserve)
+            throw new InvalidOperationException("上传暂存空间不足，文件尚未保存，请稍后重试或缩小文件");
+    }
+
+    private static async Task<FileStream> CreateTemporaryArchiveAsync(long size, Func<Stream, Task> write)
+    {
+        var directory = Environment.GetEnvironmentVariable("ASPNETCORE_TEMP") ?? Path.GetTempPath();
+        var drive = new DriveInfo(directory);
+        CheckArchiveSpace(size, drive.DriveFormat, drive.AvailableFreeSpace);
+        var stream = new FileStream(Path.Combine(directory, $"hosted-site-{Guid.NewGuid():N}.zip"),
             FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 64 * 1024,
             FileOptions.Asynchronous | FileOptions.DeleteOnClose);
         try
         {
-            for (var index = 0; index < session.TotalChunks; index++)
-            {
-                var chunk = await _storage.TryDownloadBytesAsync(
-                                BuildChunkKey(session, index), CancellationToken.None)
-                            ?? throw new InvalidOperationException("临时上传分片已经过期，请重新选择文件");
-                var expectedLength = Math.Min((long)session.ChunkSize, session.SourceFileSize - stream.Length);
-                if (chunk.LongLength != expectedLength)
-                    throw new InvalidOperationException("上传文件校验失败，请重新选择文件");
-                await stream.WriteAsync(chunk);
-            }
-            if (stream.Length != session.SourceFileSize)
-                throw new InvalidOperationException("上传文件校验失败，请重新选择文件");
+            // Linux 打开后立即解除目录项。即使进程意外退出，内核也会在句柄关闭时释放归档。
+            if (OperatingSystem.IsLinux()) File.Delete(stream.Name);
+            await write(stream);
             stream.Position = 0;
             return stream;
         }
@@ -1330,6 +1421,22 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
             await stream.DisposeAsync();
             throw;
         }
+    }
+
+    private async Task CopyChunksAsync(HostedSiteOptimizationSession session, Stream destination)
+    {
+        long copied = 0;
+        for (var index = 0; index < session.TotalChunks; index++)
+        {
+            var chunk = await _storage.TryDownloadBytesAsync(BuildChunkKey(session, index), CancellationToken.None)
+                        ?? throw new InvalidOperationException("临时上传分片已经过期，请重新选择文件");
+            if (chunk.LongLength != Math.Min(session.ChunkSize, session.SourceFileSize - copied))
+                throw new InvalidOperationException("上传文件校验失败，请重新选择文件");
+            await destination.WriteAsync(chunk);
+            copied += chunk.LongLength;
+        }
+        if (copied != session.SourceFileSize)
+            throw new InvalidOperationException("上传文件校验失败，请重新选择文件");
     }
 
     private async Task<bool> CleanupSessionFilesAsync(HostedSiteOptimizationSession session)
@@ -1384,6 +1491,7 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
                         {
                             HostedSiteOptimizationStatuses.Analyzing,
                             HostedSiteOptimizationStatuses.ZipEntryAnalyzing,
+                            HostedSiteOptimizationStatuses.VideoAnalyzing,
                             HostedSiteOptimizationStatuses.Previewing,
                             HostedSiteOptimizationStatuses.Saving,
                         })),
@@ -1418,21 +1526,30 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
     {
         var filter = Builders<HostedSiteOptimizationSession>.Filter;
         var claimable = filter.In(x => x.Status,
-                new[] { HostedSiteOptimizationStatuses.Queued, HostedSiteOptimizationStatuses.ZipEntryQueued })
+                new[] { HostedSiteOptimizationStatuses.Queued, HostedSiteOptimizationStatuses.ZipEntryQueued,
+                    HostedSiteOptimizationStatuses.VideoQueued })
             | (filter.In(x => x.Status,
-                   new[] { HostedSiteOptimizationStatuses.Analyzing, HostedSiteOptimizationStatuses.ZipEntryAnalyzing })
+                   new[] { HostedSiteOptimizationStatuses.Analyzing, HostedSiteOptimizationStatuses.ZipEntryAnalyzing,
+                       HostedSiteOptimizationStatuses.VideoAnalyzing })
                & (filter.Eq(x => x.LeaseExpiresAt, null) | filter.Lt(x => x.LeaseExpiresAt, now)));
         // Choose the analysis state in the same write that takes the lease, so older workers can still
         // recognize and recover their own jobs without being able to claim jobs with newer semantics.
-        var usesZipEntryStates = new BsonDocument("$in", new BsonArray
-        {
-            $"${nameof(HostedSiteOptimizationSession.Status)}",
-            new BsonArray { HostedSiteOptimizationStatuses.ZipEntryQueued, HostedSiteOptimizationStatuses.ZipEntryAnalyzing },
-        });
+        static BsonDocument ClaimStatus(string queued, string analyzing, BsonValue fallback)
+            => new("$cond", new BsonArray
+            {
+                new BsonDocument("$in", new BsonArray
+                {
+                    $"${nameof(HostedSiteOptimizationSession.Status)}",
+                    new BsonArray { queued, analyzing },
+                }),
+                analyzing, fallback,
+            });
+        var nextStatus = ClaimStatus(HostedSiteOptimizationStatuses.VideoQueued, HostedSiteOptimizationStatuses.VideoAnalyzing,
+            ClaimStatus(HostedSiteOptimizationStatuses.ZipEntryQueued, HostedSiteOptimizationStatuses.ZipEntryAnalyzing,
+                HostedSiteOptimizationStatuses.Analyzing));
         var updates = new BsonDocument
         {
-            { nameof(HostedSiteOptimizationSession.Status), new BsonDocument("$cond", new BsonArray
-                { usesZipEntryStates, HostedSiteOptimizationStatuses.ZipEntryAnalyzing, HostedSiteOptimizationStatuses.Analyzing }) },
+            { nameof(HostedSiteOptimizationSession.Status), nextStatus },
             { nameof(HostedSiteOptimizationSession.Error), BsonNull.Value },
             { nameof(HostedSiteOptimizationSession.LeaseOwner), leaseOwner },
             { nameof(HostedSiteOptimizationSession.LeaseExpiresAt), now.Add(WorkerLeaseLifetime) },
@@ -1452,8 +1569,10 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
 
     private static string GetUploadClientStatus(string status) => status switch
     {
-        HostedSiteOptimizationStatuses.ZipEntryQueued => HostedSiteOptimizationStatuses.Queued,
-        HostedSiteOptimizationStatuses.ZipEntryAnalyzing => HostedSiteOptimizationStatuses.Analyzing,
+        HostedSiteOptimizationStatuses.ZipEntryQueued or HostedSiteOptimizationStatuses.VideoQueued
+            => HostedSiteOptimizationStatuses.Queued,
+        HostedSiteOptimizationStatuses.ZipEntryAnalyzing or HostedSiteOptimizationStatuses.VideoAnalyzing
+            => HostedSiteOptimizationStatuses.Analyzing,
         _ => status,
     };
 
@@ -1535,10 +1654,9 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
                 .Select(x => new ArchiveFile(x, StripRoot(NormalizePath(x.FullName), prefix)))
                 .ToList();
             analysis.OriginalFiles = files.Count;
-            var oversizedFile = files.FirstOrDefault(x =>
-                HostedSiteUploadLimits.ValidateSingleFileSize(x.Entry.Length) != null);
-            if (oversizedFile != null)
-                return Blocked(analysis, HostedSiteUploadLimits.ValidateSingleFileSize(oversizedFile.Entry.Length)!);
+            foreach (var file in files)
+                if (HostedSiteUploadLimits.ValidateSingleFileSize(file.Entry.Length, file.LogicalPath) is { } error)
+                    return Blocked(analysis, error);
             analysis.OriginalUncompressedBytes = files.Sum(x => x.Entry.Length);
             if (analysis.OriginalUncompressedBytes > MaxUncompressedBytes)
                 return Blocked(analysis, "ZIP 解压后超过 5000 MB，未进行优化");
@@ -1555,6 +1673,13 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
             // 手选首页与目录模式保留原包，避免精简步骤移除用户要浏览的文件。
             if (preserveOriginal)
                 return new OptimizedBuild { Analysis = analysis };
+
+            // 精简需要将资源全部保留在内存中。含大二进制文件的站点直接走逐项流式保存。
+            if (files.Any(file => HostedSiteService.IsLargeBinary(file.LogicalPath, file.Entry.Length)))
+            {
+                analysis.Warnings.Add("压缩包包含大文件，本次按原文件分块保存");
+                return new OptimizedBuild { Analysis = analysis };
+            }
 
             var byPath = files.ToDictionary(x => x.LogicalPath, StringComparer.Ordinal);
             var entryFile = SelectEntry(byPath.Keys);
