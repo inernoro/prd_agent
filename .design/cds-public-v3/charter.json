@@ -10,7 +10,7 @@
   ],
   "nonGoals": [
     "业务权限与审批规则由各模块维护。",
-    "监控的健康矩阵、探针状态和专用工具由监控模块维护；数据页面的布局和表达按 R-05、R-06，对比型数据另按 R-08、R-09。"
+    "监控的健康矩阵、探针状态和专用工具由监控模块维护；数据页面的布局和表达按 R-13、R-14，对比型数据另按 R-08、R-09。"
   ],
   "scope": {
     "system": "CDS",
@@ -50,12 +50,12 @@
       "evidence": "以实际模块的图表、密度、授权和已有组件为依据记录差异。"
     },
     {
-      "rule": "R-05",
+      "rule": "R-13",
       "from": "CDS 工作区宽度档位与填满约定",
       "evidence": "cds/web/src/components/layout/AppShell.tsx 的 Workspace；cds/web/src/index.css 的 .cds-workspace--fill 与 --bleed；cds/web/src/pages/StatusPage.tsx 的监控页使用满宽并填满"
     },
     {
-      "rule": "R-06",
+      "rule": "R-14",
       "from": "CDS 监控页的面板、筛选条和状态符号",
       "evidence": "cds/web/src/pages/status/monitor-workspace.css；.claude/rules/conclusion-before-numbers.md"
     },

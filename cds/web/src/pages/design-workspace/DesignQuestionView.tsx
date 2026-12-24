@@ -411,13 +411,21 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
         {groups.map(group => <QuestionGroup key={panel + '/' + group.id} {...group} limit={byScreen ? 4 : 30}
           entry={entry} version={version} methods={methods} openCompare={openCompare} details={questionDetails} editorFor={editorFor} />)}
         {!visible.length && <p className="dc-empty">当前筛选没有检查项。</p>}
-      </div> : !run ? <section className="dc dc-choose" data-design-panel="round" data-scope={suggested ? 'changed' : 'all'}>
+      </div> : !run ? (() => {
+        const planRows = methods.map(way => ({
+          way,
+          count: suggested
+            ? suggested.byWay[way.id] ?? 0
+            : way.questionCount ?? allItems.filter(item => item.wayId === way.id).length,
+        }));
+        const activePlanRows = planRows.filter(row => row.count > 0);
+        const skippedPlanRows = planRows.filter(row => row.count <= 0);
+        return <section className="dc dc-choose" data-design-panel="round" data-scope={suggested ? 'changed' : 'all'}>
         <header><h3>V{version.version} 还没查，这一轮查 {suggested ? suggested.total - suggested.proposedReuse : planned} 项</h3>
           <p>{suggested ? `只查有变化的。其余 ${suggested.proposedReuse} 项会复拍核对，画面相同就沿用 V${suggested.fromVersion}。`
             : version.roundPreview ? `全部重新查。V${version.roundPreview.fromVersion} 的截图留在那一版。`
-              : `已带上 ${methods.length} 种验收方式。`}</p></header>
-        <ul className="dc-plan">{methods.map(way => ({ way, count: suggested ? suggested.byWay[way.id] ?? 0
-          : way.questionCount ?? allItems.filter(item => item.wayId === way.id).length })).filter(row => row.count > 0)
+              : `已启用 ${activePlanRows.length} 种验收方式${skippedPlanRows.length > 0 ? `（${skippedPlanRows.map(row => row.way.name).join('、')}本版无关联项，免检）` : ''}。`}</p></header>
+        <ul className="dc-plan">{activePlanRows
           .map(({ way, count }) => <li key={way.id}><strong>{way.name}</strong><span>{way.ask}</span><b>{count} 项</b></li>)}</ul>
         {suggested && <ul className="dc-round-reasons">
           <li>{changedNames.length ? `改到的画面重新查：${changedNames.join('、')}` : '改到的和新加的画面重新查'}</li>
@@ -433,7 +441,8 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
             disabled={busy || !(startAllowed || onPrepare)} onClick={onPrepare ?? (() => onStart(suggested ? 'changed' : 'all'))}><Play aria-hidden />
             {onPrepare ? '定为实施版本' : '开始'}</button>
         </footer>
-      </section> : <div className="dc">
+      </section>;
+      })() : <div className="dc">
         <header className="dc-top">
           <div className="dc-total"><h3>V{version.version} 一共 {allItems.length} 项检查</h3>
             <p>{summaryOrder.filter(state => ['passed', 'failed', 'idle'].includes(state) || counts[state] > 0)

@@ -5,7 +5,7 @@
 .dw-skill-guide > header strong { font-size: 16px; }
 .dw-skill-guide > header small, .dw-skill-guide > footer small { color: var(--dw-muted); font-size: 12.5px; }
 .dw-skill-guide > footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 10px; border-top: 1px solid var(--dw-line); }
-.dw-sg-flow { list-style: none; margin: 0; padding: 6px 0 4px; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); position: relative; }
+.dw-sg-flow { list-style: none; margin: 0; padding: 10px 0 8px; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); position: relative; }
 .dw-sg-flow > li { position: relative; display: grid; justify-items: center; }
 .dw-sg-flow > li:not(:last-child)::after { content: ''; position: absolute; z-index: 0; top: 21px; left: calc(50% + 28px); right: calc(-50% + 28px); height: 2px; border-radius: 1px; background: var(--dw-line); pointer-events: none; }
 .dw-sg-flow > li[data-state=past]:not(:last-child)::after { background: hsl(var(--primary) / .55); }
@@ -61,11 +61,11 @@
   .dw-sg-arrow { transform: rotate(90deg); justify-self: center; }
 }
 .dw-skills { position: relative; }
-/* 下拉菜单的通用样式会把按钮拉成整行、把子元素排成一行；在教程里还原 */
-.dw-skills .dw-skill-guide button { width: auto; min-width: 0; flex: none; justify-content: center; text-align: center; }
-.dw-skills .dw-sg-flow > li > button,
-.dw-skills .dw-sg-flow > li > button:is(:hover, :focus, :focus-visible, :active) { display: grid; justify-items: center; gap: 4px; height: auto; padding: 0; border: 0; border-radius: 0; background: transparent !important; box-shadow: none !important; outline: none; }
-.dw-skills .dw-sg-flow > li > button > strong, .dw-skills .dw-sg-flow > li > button > small { display: block; }
+/* 下拉菜单或弹窗通用样式会把按钮拉成整行或加悬停底框；在流程步进器里无论浮层还是弹窗一律保持圆形节点净背景 */
+.dw-skill-guide button { width: auto; min-width: 0; flex: none; justify-content: center; text-align: center; }
+.dw-skill-guide .dw-sg-flow > li > button,
+.dw-skill-guide .dw-sg-flow > li > button:is(:hover, :focus, :focus-visible, :active) { display: grid; justify-items: center; gap: 4px; height: auto; padding: 0; border: 0; border-radius: 0; background: transparent !important; box-shadow: none !important; outline: none; }
+.dw-skill-guide .dw-sg-flow > li > button > strong, .dw-skill-guide .dw-sg-flow > li > button > small { display: block; }
 .dw-skills .dw-sg-bubble code { white-space: normal; overflow: visible; text-overflow: clip; word-break: break-all; }
 .dw-skills .dw-sg-bubble .ep-icon-button { width: 32px; height: 32px; padding: 0; }
 .dw-skills .dw-skill-guide > footer .ep-button { display: inline-flex; align-items: center; gap: 0.375rem; width: auto; padding-inline: 0.875rem; white-space: nowrap; }
@@ -220,7 +220,7 @@
   .dw-dt-prompt-item { flex-direction: column; align-items: stretch; }
 }
 
-/* AI 时代「让 Agent 帮你」统一底部栏（双主题暖纸/深墨令牌，自动接入 CDS + 任务提示词） */
+/* AI 时代「让 Agent 帮你」统一底部栏（无框柔和暖灰块，双主题自适应，自动接入 CDS + 任务提示词） */
 .dw-agent-assist-bar {
   display: flex;
   align-items: center;
@@ -230,8 +230,8 @@
   margin-top: 0.5rem;
   padding: 0.6875rem 0.875rem;
   border-radius: 0.6875rem;
-  border: 1px solid var(--db-line-strong, var(--dw-line, rgba(28, 25, 23, 0.14)));
-  background: var(--db-card-alt, var(--dw-sunken, rgba(28, 25, 23, 0.03)));
+  border: 0;
+  background: color-mix(in srgb, var(--db-card-alt, var(--dw-sunken)) 88%, hsl(var(--primary-soft)) 12%);
   color: var(--db-ink, var(--dw-ink, #1c1917));
 }
 .dw-agent-assist-main {
@@ -246,8 +246,9 @@
   width: 1.75rem;
   height: 1.75rem;
   border-radius: 0.5rem;
-  border: 1px solid var(--db-line-strong, var(--dw-line, rgba(28, 25, 23, 0.14)));
+  border: 0;
   background: var(--db-card-bg, var(--dw-pane, #ffffff));
+  box-shadow: 0 1px 2px rgb(0 0 0 / .06);
   display: inline-flex;
   align-items: center;
   justify-content: center;

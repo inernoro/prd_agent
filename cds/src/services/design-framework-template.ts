@@ -802,9 +802,9 @@ body {
   justify-content: space-between;
   gap: 1rem;
   min-width: 0;
-  padding-bottom: 0.75rem;
-  margin-bottom: 1.375rem;
-  border-bottom: 1px solid hsl(var(--hairline));
+  padding-bottom: 0.375rem;
+  margin-bottom: 1.25rem;
+  border-bottom: 0;
 }
 
 .cds-project-status-filters {
@@ -848,8 +848,9 @@ body {
   content: '';
   position: absolute;
   inset-inline: 0;
-  bottom: -0.8125rem;
+  bottom: -0.25rem;
   height: 2px;
+  border-radius: 999rem;
   background: hsl(var(--primary));
 }
 
@@ -857,7 +858,7 @@ body {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 0.625rem;
+  gap: 0.5rem;
 }
 
 .cds-project-inventory-search {
@@ -868,10 +869,15 @@ body {
   min-width: 0;
   width: clamp(14rem, 22vw, 19.5rem);
   padding: 0 0.625rem;
-  border: 1px solid hsl(var(--hairline));
-  border-radius: 0.3125rem;
+  border: 1px solid transparent;
+  border-radius: 0.4375rem;
   background: hsl(var(--surface-sunken));
   color: hsl(var(--muted-foreground));
+}
+
+.cds-project-inventory-search:focus-within {
+  background: hsl(var(--surface-raised));
+  border-color: hsl(var(--primary) / 0.45);
 }
 
 .cds-project-inventory-search svg { width: 1rem; height: 1rem; flex-shrink: 0; }
@@ -889,7 +895,7 @@ body {
 
 .cds-project-inventory-search kbd {
   padding: 0.08rem 0.35rem;
-  border: 1px solid hsl(var(--hairline));
+  border: 0;
   border-radius: 0.25rem;
   background: hsl(var(--surface-raised));
   font-family: var(--cds-font-mono);
@@ -900,10 +906,10 @@ body {
   height: 2.25rem;
   min-width: 0;
   max-width: 11.5rem;
-  padding: 0 0.625rem;
-  border: 1px solid hsl(var(--hairline));
-  border-radius: 0.3125rem;
-  background: hsl(var(--surface-raised));
+  padding: 0 0.75rem;
+  border: 1px solid transparent;
+  border-radius: 0.4375rem;
+  background: hsl(var(--surface-sunken));
   color: hsl(var(--foreground-muted));
   font: inherit;
   font-size: 0.8125rem;
@@ -913,9 +919,9 @@ body {
   display: inline-flex;
   height: 2.25rem;
   padding: 0.125rem;
-  border: 1px solid hsl(var(--hairline));
-  border-radius: 0.3125rem;
-  background: hsl(var(--surface-raised));
+  border: 0;
+  border-radius: 0.4375rem;
+  background: hsl(var(--surface-sunken));
 }
 
 .cds-project-view-switch button {
@@ -976,16 +982,17 @@ body {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  border: 1px solid hsl(var(--hairline));
-  border-radius: 0.4375rem;
+  border: 0;
+  border-radius: 0.625rem;
   background: hsl(var(--surface-raised));
-  transition: border-color 150ms ease, box-shadow 150ms ease;
+  box-shadow: var(--shadow-card);
+  transition: box-shadow 150ms ease, transform 150ms ease;
   cursor: pointer;
 }
 
 .cds-entity-card:hover,
 .cds-project-card:hover {
-  border-color: hsl(var(--hairline-strong));
+  box-shadow: 0 0 0 1px hsl(var(--primary) / 0.35), 0 0.5rem 1.25rem -0.625rem hsl(var(--foreground) / 0.14);
 }
 
 .cds-entity-card[data-selected='true'],
@@ -1145,8 +1152,8 @@ body {
   justify-content: space-between;
   gap: 0.625rem;
   margin-top: auto;
-  padding: 0.625rem 1rem;
-  border-top: 1px solid hsl(var(--hairline) / 0.65);
+  padding: 0.5rem 1rem 0.875rem;
+  border-top: 0;
   color: hsl(var(--muted-foreground));
   font-size: 0.6875rem;
 }

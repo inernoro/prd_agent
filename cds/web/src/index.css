@@ -13,6 +13,7 @@
  */
 @import '@fontsource-variable/inter/wght.css';
 @import '@fontsource-variable/jetbrains-mono/wght.css';
+@import './styles/cds-borderless-surface.css';
 
 @tailwind base;
 @tailwind components;
@@ -413,6 +414,10 @@ html select:not([multiple]):not([size]):not(.appearance-none) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+html select:not([multiple]):not([size]):not(.appearance-none)::picker-icon {
+  display: none;
 }
 
 html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {

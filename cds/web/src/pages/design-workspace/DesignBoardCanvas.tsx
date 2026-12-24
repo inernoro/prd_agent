@@ -1607,8 +1607,10 @@ export function DesignBoardCanvas({
     ) => {
       const el = stageRef.current;
       if (!el || !frames.length || window.innerWidth < 768) return;
-      const rect = el.getBoundingClientRect();
-      if (rect.width < 120 || rect.height < 120) return;
+      // 使用未受 RouteMotion 卡片展开缩放影响的本地布局宽高，防止首帧 getBoundingClientRect 被缩窄导致多列偏右
+      const stageW = el.clientWidth || el.getBoundingClientRect().width;
+      const stageH = el.clientHeight || el.getBoundingClientRect().height;
+      if (stageW < 120 || stageH < 120) return;
 
       let minX = Infinity;
       let minY = Infinity;
@@ -1636,12 +1638,12 @@ export function DesignBoardCanvas({
       const padX = 28;
       const padTop = notesVisibleRef.current ? 24 : 52;
       const padBottom = 58;
-      const availW = Math.max(200, rect.width - padX * 2);
-      const availH = Math.max(200, rect.height - padTop - padBottom);
+      const availW = Math.max(200, stageW - padX * 2);
+      const availH = Math.max(200, stageH - padTop - padBottom);
       const nextZoom = Number(
         Math.min(1.04, Math.max(MIN_CANVAS_ZOOM, Math.min(availW / contentW, availH / contentH))).toFixed(4),
       );
-      const centeredX = Math.round((rect.width - contentW * nextZoom) / 2 - minX * nextZoom);
+      const centeredX = Math.round((stageW - contentW * nextZoom) / 2 - minX * nextZoom);
       const centeredY = Math.round(padTop + (availH - contentH * nextZoom) / 2 - minY * nextZoom);
       preDrillCamRef.current = null;
       if (!immediate) userMovedCameraRef.current = true;
@@ -1658,8 +1660,9 @@ export function DesignBoardCanvas({
     ) => {
       const el = stageRef.current;
       if (!el || !frames.length || window.innerWidth < 768) return;
-      const rect = el.getBoundingClientRect();
-      if (rect.width < 120 || rect.height < 120) return;
+      const stageW = el.clientWidth || el.getBoundingClientRect().width;
+      const stageH = el.clientHeight || el.getBoundingClientRect().height;
+      if (stageW < 120 || stageH < 120) return;
 
       const ordered = [...frames].sort((a, b) => (Math.abs(a.y - b.y) > 120 ? a.y - b.y : a.x - b.x));
       const hasWideDesktop = ordered.some(f => f.width >= 720);
@@ -1699,12 +1702,12 @@ export function DesignBoardCanvas({
       const padX = 28;
       const padTop = notesVisibleRef.current ? 24 : 52;
       const padBottom = 58;
-      const availW = Math.max(200, rect.width - padX * 2);
-      const availH = Math.max(200, rect.height - padTop - padBottom);
+      const availW = Math.max(200, stageW - padX * 2);
+      const availH = Math.max(200, stageH - padTop - padBottom);
       const nextZoom = Number(
         Math.min(1, Math.max(0.28, Math.min(availW / contentW, availH / contentH))).toFixed(4),
       );
-      const targetX = Math.round((rect.width - contentW * nextZoom) / 2 - minX * nextZoom);
+      const targetX = Math.round((stageW - contentW * nextZoom) / 2 - minX * nextZoom);
       const targetY = Math.round(padTop + (availH - contentH * nextZoom) / 2 - minY * nextZoom);
       preDrillCamRef.current = null;
       if (!immediate) userMovedCameraRef.current = true;
@@ -1721,7 +1724,8 @@ export function DesignBoardCanvas({
       if (!target) return;
       setSelectedFrameId(frameId);
       if (!el || window.innerWidth < 768) return;
-      const rect = el.getBoundingClientRect();
+      const stageW = el.clientWidth || el.getBoundingClientRect().width;
+      const stageH = el.clientHeight || el.getBoundingClientRect().height;
       const linkedNote = notesVisibleRef.current
         ? (board.notes ?? []).find(n => n.linkedFrameId === target.id)
         : undefined;
@@ -1734,15 +1738,15 @@ export function DesignBoardCanvas({
       const chromeTopPx = 40;
       const chromeBottomPx = embedMode ? 12 : 46;
       const chromeScreenH = chromeTopPx + chromeBottomPx;
-      const availW = Math.max(200, rect.width - padX * 2);
-      const availScreenH = Math.max(220, rect.height - padTop - padBottom);
+      const availW = Math.max(200, stageW - padX * 2);
+      const availScreenH = Math.max(220, stageH - padTop - padBottom);
       const availArtboardH = Math.max(150, availScreenH - chromeScreenH);
       const nextZoom = Number(
         Math.min(1.0, Math.max(0.22, Math.min(availW / target.width, availArtboardH / worldArtboardH))).toFixed(4),
       );
       const totalRenderedScreenH = worldArtboardH * nextZoom + chromeScreenH;
       const topScreenY = padTop + Math.max(0, (availScreenH - totalRenderedScreenH) / 2);
-      const targetPanX = Math.round(rect.width / 2 - (target.x + target.width / 2) * nextZoom);
+      const targetPanX = Math.round(stageW / 2 - (target.x + target.width / 2) * nextZoom);
       const targetPanY = Math.round(topScreenY - topWorldY * nextZoom);
       preDrillCamRef.current = null;
       userMovedCameraRef.current = true;
@@ -1803,6 +1807,37 @@ export function DesignBoardCanvas({
     ro.observe(el);
     return () => ro.disconnect();
   }, [activeBoard.id, displayedSheetId, projectId, embedMode, isFullscreen, presentMode, initialFrameCode, applyCameraDom, fitAllFrames, focusSingleFrame]);
+
+  // 异步水合对齐守卫：仅针对从主页截断摘要（frames.length < totalFrameCount 或 0 -> N）首次水合完整帧的那一次自动重算居中镜头；正常拖拽摆位、调宽或增删画框绝不干扰镜头
+  const boardSheetKey = `${activeBoard.id}:${displayedSheetId}`;
+  const isSummaryProjection =
+    activeBoard.frames.length === 0 ||
+    Boolean(activeBoard.summaryProjection) ||
+    activeBoard.frames.some(f => f.htmlOmitted);
+  const pendingHydrationFitRef = useRef<{ key: string; armed: boolean }>({
+    key: boardSheetKey,
+    armed: isSummaryProjection,
+  });
+  if (pendingHydrationFitRef.current.key !== boardSheetKey) {
+    pendingHydrationFitRef.current = { key: boardSheetKey, armed: isSummaryProjection };
+  } else if (isSummaryProjection) {
+    pendingHydrationFitRef.current.armed = true;
+  }
+  useEffect(() => {
+    if (!pendingHydrationFitRef.current.armed || isSummaryProjection) return;
+    pendingHydrationFitRef.current.armed = false;
+    if (presentMode || initialFrameCode || userMovedCameraRef.current) return;
+    const currentBoard = gestureCtxRef.current.activeBoard;
+    const remembered = !embedMode
+      ? readSavedBoardCamera(
+          projectId,
+          currentBoard.id,
+          currentBoard.viewedSheetId ?? currentBoard.sheetId ?? currentBoard.activeSheetId,
+        )
+      : null;
+    if (remembered) return;
+    fitAllFrames(currentBoard.frames, currentBoard.notes, true);
+  }, [boardSheetKey, isSummaryProjection, activeBoard.frames.length, presentMode, initialFrameCode, embedMode, projectId, fitAllFrames]);
 
   // 120fps GPU Pan/Zoom, Canvas-First Hit Shield, Local-Draft Node Drag (single commit on mouseup), and Smooth Exponential Pinch/Wheel
   useEffect(() => {

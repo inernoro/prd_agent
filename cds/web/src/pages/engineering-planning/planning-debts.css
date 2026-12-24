@@ -9,9 +9,9 @@
 .ep-debt-controls { display: grid; gap: 11px; }
 .ep-search {
   display: flex; align-items: center; gap: 7px; width: min(100%, 380px); min-width: 0;
-  padding-inline-start: 9px; border: 1px solid var(--ep-line); border-radius: 7px; background: var(--ep-panel);
+  padding-inline-start: 10px; border: 1px solid transparent; border-radius: 8px; background: var(--ep-inset);
 }
-.ep-search:focus-within { border-color: var(--ep-accent); }
+.ep-search:focus-within { background: var(--ep-panel); border-color: color-mix(in srgb, var(--ep-accent) 45%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ep-accent) 14%, transparent); }
 .ep-search > svg { width: 16px; height: 16px; color: var(--ep-muted); flex: none; }
 .ep-search > input { width: 100%; min-width: 0; min-height: 34px; padding: 4px 9px 4px 0; font: inherit; background: transparent; }
 .ep-search > input:focus-visible { outline: 0; }
@@ -20,9 +20,10 @@
 .ep-priority-pills { display: flex; gap: 6px; align-items: center; }
 .ep-priority-pills > button {
   display: flex; align-items: center; justify-content: center; min-width: 48px; min-height: 30px;
-  border: 1px solid var(--ep-line); border-radius: 16px; background: var(--ep-panel); padding: 2px 6px;
+  border: 1px solid transparent; border-radius: 16px; background: var(--ep-inset); padding: 2px 8px;
 }
-.ep-priority-pills > button[aria-pressed="true"] { border-color: var(--ep-accent); box-shadow: 0 0 0 1px var(--ep-accent); }
+.ep-priority-pills > button:hover { background: hsl(var(--accent) / .72); }
+.ep-priority-pills > button[aria-pressed="true"] { background: var(--ep-panel); border-color: var(--ep-accent); box-shadow: 0 0 0 1px var(--ep-accent); }
 .ep-priority {
   display: inline-flex; align-items: center; justify-content: center; gap: 3px; justify-self: start; white-space: nowrap;
   padding: 1px 5px; color: var(--ep-muted); font-size: 12px; font-weight: 650;
@@ -45,29 +46,43 @@
 .ep-debt-list-bar { display: flex; align-items: center; gap: 7px 12px; justify-content: space-between; min-width: 0; }
 .ep-debt-segments {
   display: flex; flex-wrap: wrap; align-items: center; gap: 3px; min-width: 0; max-width: 100%;
-  padding: 2px; border-radius: 7px; background: var(--ep-soft);
+  padding: 3px; border-radius: 8px; background: var(--ep-inset);
 }
 .ep-debt-segments > button {
-  display: flex; align-items: center; gap: 5px; padding: 4px 7px; min-height: 28px; border: 1px solid transparent;
+  display: flex; align-items: center; gap: 5px; padding: 4px 8px; min-height: 28px; border: 0;
   border-radius: 6px; color: var(--ep-muted); white-space: nowrap; font-size: 12.5px;
 }
-.ep-debt-segments > button[aria-pressed="true"] { background: var(--ep-panel); border-color: var(--ep-line); color: var(--ep-fg); font-weight: 620; }
+.ep-debt-segments > button[aria-pressed="true"] { background: var(--ep-panel); box-shadow: 0 1px 2px rgb(0 0 0 / .06); color: var(--ep-fg); font-weight: 620; }
 .ep-debt-segments > button > span { font-variant-numeric: tabular-nums; }
 .ep-debt-segments > button[data-view="review_due"] > span { color: var(--ep-warn); }
 .ep-debt-list-order { display: flex; align-items: center; gap: 9px; font-size: 12px; color: var(--ep-muted); white-space: nowrap; }
-.ep-debt-list-order select { min-height: 29px; padding: 3px 23px 3px 8px; }
-.ep-debt-surface { padding: 0; overflow: hidden; }
-.ep-debt-surface > .ep-empty { margin: 12px; }
+.ep-debt-list-order select {
+  min-height: 30px; padding: 3px 26px 3px 9px; border-color: transparent; border-radius: 7px; background-color: var(--ep-inset);
+  -webkit-appearance: none; -moz-appearance: none; appearance: none;
+  background-image: var(--cds-select-arrow); background-repeat: no-repeat; background-position: right 7px center; background-size: 14px 14px;
+}
+.ep-debt-surface { padding: 0; border: 0; background: transparent; overflow: visible; }
+.ep-debt-surface > .ep-empty { margin: 12px 0; }
 .ep-debt-header, .ep-debt-line {
   display: grid; grid-template-columns: 30px minmax(110px, 1fr) minmax(95px, .29fr) 83px 65px 75px 14px;
   align-items: center; gap: 9px; width: 100%; text-align: left; border: 0; padding: 8px 14px;
 }
-.ep-debt-header { min-height: 34px; background: color-mix(in srgb, var(--ep-soft) 46%, var(--ep-base)); font-size: 12px; color: var(--ep-muted); }
-.ep-debt-line { min-height: 62px; background: var(--ep-panel); cursor: pointer; }
+.ep-debt-header { min-height: 30px; background: transparent; font-size: 12px; color: var(--ep-muted); }
+.ep-debt-line {
+  min-height: 56px; border-radius: 10px; background: var(--ep-panel); cursor: pointer;
+  box-shadow: 0 0 0 1px hsl(var(--foreground) / .05), 0 1px 2px hsl(var(--foreground) / .035);
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+[data-theme='dark'] .ep-debt-line {
+  box-shadow: 0 0 0 1px hsl(0 0% 100% / .065), inset 0 1px 0 hsl(0 0% 100% / .035);
+}
 .ep-debt-line:focus-visible { outline-offset: -3px; }
-.ep-debt-line:hover { background: color-mix(in srgb, var(--ep-base) 48%, var(--ep-panel)); }
-.ep-debts { margin: 0; padding: 0; list-style: none; }
-.ep-debts > li { border-top: 1px solid var(--ep-line); }
+.ep-debt-line:hover {
+  background: color-mix(in srgb, var(--ep-panel) 92%, var(--ep-accent) 8%);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ep-accent) 32%, transparent), 0 2px 6px hsl(var(--foreground) / .06);
+}
+.ep-debts { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.ep-debts > li { border-top: 0; }
 .ep-debt-title { display: grid; align-content: center; gap: 4px; min-width: 0; }
 .ep-debt-title > strong { font-weight: 625; font-size: 14px; overflow-wrap: anywhere; line-height: 1.25; }
 .ep-debt-title > small { display: block; color: var(--ep-muted); font-size: 12px; line-height: 17px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -105,7 +120,7 @@
 .ep-coin[data-status="dropped"] { border: 1px dashed var(--ep-muted); color: var(--ep-muted); }
 .ep-coin[data-status="deferred"], .ep-coin[data-status="pending-extinct"] { border: 0; color: var(--ep-muted); }
 .ep-coin svg { width: 100%; height: 100%; }
-.ep-pagination { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--ep-line); }
+.ep-pagination { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 4px 2px; border-top: 0; }
 @media (max-width: 780px) {
   .ep-debt-list-bar { flex-wrap: wrap; }
   .ep-debt-segments { flex: 1 1 100%; }
