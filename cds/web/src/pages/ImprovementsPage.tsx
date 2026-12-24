@@ -5,6 +5,7 @@ import { pageSkeletonForPath } from '@/components/skeletons/PageSkeletons';
 import { ConsoleAuthContext } from '@/lib/consoleAuthContext';
 import { consoleAccountIdentity } from '@/lib/consoleIdentity';
 import { Button } from '@/components/ui/button';
+import { MotionLink } from '@/components/layout/RouteMotion';
 import { ImprovementReport } from '@/components/improvements/ImprovementReport';
 import { useImprovementData } from '@/components/improvements/useImprovementData';
 
@@ -36,7 +37,7 @@ export function ImprovementsPage() {
   const identity = consoleAccountIdentity(status);
   return <AppShell active="improvements" topbar={<TopBar left={<Crumb items={[
     { label: 'CDS', href: '/project-list' }, { label: '持续优化' },
-  ]} />} />}>
+  ]} />} right={<MotionLink className="text-sm text-primary" to="/perf">平台性能</MotionLink>} />}>
     <Workspace fluid>
       {pending ? pageSkeletonForPath('/improvements') : !status ? <div className="space-y-3">
         <p role="alert">登录状态暂时无法确认。</p><Button variant="outline" onClick={retry}>重新确认</Button>

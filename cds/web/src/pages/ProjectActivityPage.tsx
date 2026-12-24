@@ -171,6 +171,7 @@ export function ProjectActivityPage({ area }: { area: ProjectArea }) {
       <header className="flex flex-wrap items-center gap-3">
         <h1 className="mr-auto text-xl font-semibold">{title}</h1>
         {area === 'improvements' && status?.improvementAccess && <MotionLink className="text-sm text-primary" to="/improvements?platform=1">CDS 平台体验报告</MotionLink>}
+        {area === 'improvements' && project && <MotionLink className="text-sm text-primary" to={`/perf?project=${encodeURIComponent(project.id)}`}>项目性能</MotionLink>}
         {projects?.length ? <select aria-label="选择项目" value={project?.id || ''} className="h-9 max-w-full rounded-md border border-input bg-background px-3 text-sm"
           onChange={e => navigate(projectDestination(area, e.target.value))}>
           {!project && <option disabled value="">选择项目</option>}

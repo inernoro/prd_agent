@@ -220,7 +220,7 @@ function activeNavKeyFor(pathname: string): AppNavKey {
   if (pathname.startsWith('/release-center') || pathname.startsWith('/release-console')) return 'release-center';
   if (pathname.startsWith('/task-schedule')) return 'task-schedule';
   if (pathname.startsWith('/reports')) return 'reports';
-  if (pathname === '/improvements') return 'improvements';
+  if (pathname === '/improvements' || pathname === '/perf') return 'improvements';
   if (pathname.startsWith('/code-reviews')) return 'code-reviews';
   if (pathname.startsWith('/engineering-planning')) return 'engineering-planning';
   if (pathname.startsWith('/design')) return 'design';
