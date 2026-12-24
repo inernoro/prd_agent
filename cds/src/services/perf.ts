@@ -377,8 +377,19 @@ export function perfDefaultBranchName(state: {
   findBranchByProjectAndName(projectId: string, name: string): { branch: string } | undefined;
 }, projectId: string): string | undefined {
   const value = state.getDefaultBranchFor(projectId);
-  if (!value) return undefined;
+  if (!value) {
+    // 项目没有显式设置默认分支时，按 Git 惯例认 main，其次 master；两者都没有就如实返回空，
+    // 由调用方提示「请选择要复测的分支」，不拿按名字排第一的分支冒充默认分支。
+    for (const name of PERF_CONVENTIONAL_DEFAULT_BRANCHES) {
+      const found = state.findBranchByProjectAndName(projectId, name)?.branch;
+      if (found) return found;
+    }
+    return undefined;
+  }
   const byId = state.getBranch(value);
   if (byId && (byId.projectId || 'default') === projectId) return byId.branch;
   return state.findBranchByProjectAndName(projectId, value)?.branch;
 }
+
+/** 项目未设置默认分支时，按顺序认作默认分支的名字。 */
+export const PERF_CONVENTIONAL_DEFAULT_BRANCHES = ['main', 'master'] as const;
