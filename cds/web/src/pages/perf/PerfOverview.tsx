@@ -116,7 +116,7 @@ function SwarmMap({ b, cmp, tok, lanes, replay, onOpen }: { b: Board; cmp: Cmp; 
       <text x={x1 + 46} y={T - 18} className="pf-zone" fill="hsl(var(--bad))"><tspan className="pf-zn">{oN}</tspan> 超标</text>
       {pts.map((p, i) => {
         const a = p.a, tn = tone(p.r) || 'ok', dx = p.lx - p.cx, moved = Math.abs(dx) > 3, at = go ? p.cx : p.lx, end = p.cx > W - 150;
-        return <g key={a.key} className={tokMatch(a, b, cmp, tok) ? 'dot mv' : 'dot mv dim'} style={{ transform: `translate(${at}px,${p.y}px)`, transitionDelay: `${i * 9}ms` }}
+        return <g key={a.key} className={tokMatch(a, b, cmp, tok) ? 'dot mv' : 'dot mv dim'} style={{ transform: `translate(${at}px,${p.y}px)`, transitionDelay: `${i * 3}ms` }}
           tabIndex={0} role="button" aria-label={`${a.m} ${a.p} ${fx(p.r)}`} onClick={() => onOpen(a.key)}
           onKeyDown={ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onOpen(a.key); } }}
           onMouseEnter={() => setTip({ a, x: p.cx, y: p.y })} onMouseLeave={() => setTip(undefined)}>

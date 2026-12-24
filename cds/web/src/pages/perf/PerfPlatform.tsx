@@ -51,18 +51,18 @@ function HeroCurve({ t }: { t: PerfPlatformTimeline }) {
       {[0, 0.25, 0.5, 0.75, 1].map(v => <g key={v}><line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke={v === 1 ? 'hsl(var(--foreground) / 0.5)' : 'hsl(var(--hairline))'} strokeDasharray={v === 1 ? '4 3' : undefined} />
         <text x={L - 6} y={y(v) + 3.5} textAnchor="end" className="pf-ax">{v * 100}%</text></g>)}
       <text x={W - R} y={y(1) - 6} textAnchor="end" className="pf-ax pf-ax-b">全部达标 100%</text>
-      {wk.map((w, i) => <g key={i}><rect className="pv-rise" style={{ animationDelay: `${i * 40}ms` }} x={x(i) - bw / 2} y={yb(w.endpoints)} width={bw} height={H - B - yb(w.endpoints)} rx="2" fill="hsl(var(--muted-foreground) / 0.18)" />
+      {wk.map((w, i) => <g key={i}><rect className="pv-rise" style={{ animationDelay: `${i * 15}ms` }} x={x(i) - bw / 2} y={yb(w.endpoints)} width={bw} height={H - B - yb(w.endpoints)} rx="2" fill="hsl(var(--muted-foreground) / 0.18)" />
         {(i % 2 === 0 || i === li) && <text x={x(i)} y={H - 6} textAnchor="middle" className="pf-ax">{w.label}</text>}</g>)}
-      <path className="pv-rise" style={{ animationDelay: '900ms' }} d={`${d} L${x(li)} ${H - B} L${x(0)} ${H - B}Z`} fill="url(#pv-hg)" />
+      <path className="pv-rise" style={{ animationDelay: '350ms' }} d={`${d} L${x(li)} ${H - B} L${x(0)} ${H - B}Z`} fill="url(#pv-hg)" />
       <path className="pv-draw" style={{ ['--len' as string]: Math.ceil(len) }} d={d} fill="none" stroke="hsl(var(--ok))" strokeWidth="2.75" strokeLinejoin="round" strokeLinecap="round" />
       {placeMilestones(t.milestones.filter(m => m.week <= li), m => x(m.week), li, W).map(({ m, row }, k) => {
         const mx = x(m.week), my = y(wk[m.week].rate), c = m.kind === 'join' ? 'info' : 'foreground';
-        return <g key={k} className="pv-rise" style={{ animationDelay: `${1200 + k * 120}ms` }}>
+        return <g key={k} className="pv-rise" style={{ animationDelay: `${400 + k * 40}ms` }}>
           <line x1={mx} x2={mx} y1={my + 6} y2={H - B} stroke={`hsl(var(--${c}) / 0.35)`} strokeDasharray="2 2" />
           <circle cx={mx} cy={my} r="4.5" fill="hsl(var(--surface-raised))" stroke={`hsl(var(--${c}))`} strokeWidth="2" />
           {row !== null && <text x={mx} y={my + (row ? 18 : -10)} textAnchor={anchorOf(m.week, li)} className="pf-ax" fill={`hsl(var(--${m.kind === 'join' ? 'info' : 'muted-foreground'}))`}>{m.text}</text>}</g>;
       })}
-      <g className="pv-rise" style={{ animationDelay: '1900ms' }}><circle cx={x(li)} cy={y(wk[li].rate)} r="6" fill="hsl(var(--ok))" stroke="hsl(var(--surface-raised))" strokeWidth="2" />
+      <g className="pv-rise" style={{ animationDelay: '600ms' }}><circle cx={x(li)} cy={y(wk[li].rate)} r="6" fill="hsl(var(--ok))" stroke="hsl(var(--surface-raised))" strokeWidth="2" />
         <circle cx={x(li)} cy={y(wk[li].rate)} r="11" fill="none" stroke="hsl(var(--ok))" opacity="0.4" /></g>
       {hover !== undefined && <line x1={x(hover)} x2={x(hover)} y1={T} y2={H - B} stroke="hsl(var(--foreground) / 0.3)" />}
     </svg>
@@ -92,7 +92,7 @@ function Ridge({ weeks }: { weeks: PerfPlatformWeek[] }) {
         const peak = Math.max(...ds.map(p => p[1])) || 1, scale = amp * (0.62 + 0.38 * w.ratios!.length / maxN) / peak;
         const pts = ds.map(([px, v]) => `${px.toFixed(1)} ${(base - v * scale).toFixed(1)}`);
         const area = `M${x(lo)} ${base} L${pts.join(' L')} L${x(hi)} ${base} Z`, line = `M${pts.join(' L')}`;
-        return <g key={w.label} className="pv-rise" style={{ animationDelay: `${200 + r * 140}ms` }}>
+        return <g key={w.label} className="pv-rise" style={{ animationDelay: `${60 + r * 40}ms` }}>
           <path d={area} fill="hsl(var(--surface-raised))" /><path d={area} fill={`hsl(var(--ok) / ${(0.22 + 0.32 * t).toFixed(2)})`} clipPath="url(#pv-okc)" />
           <path d={area} fill={`hsl(var(--bad) / ${(0.42 - 0.2 * t).toFixed(2)})`} clipPath="url(#pv-badc)" /><path d={line} fill="none" stroke="hsl(var(--foreground) / 0.55)" strokeWidth="1.1" />
           <text x={L - 8} y={base - 2} textAnchor="end" className="pf-ax">{w.label}</text>
@@ -114,7 +114,7 @@ function Flow({ weeks }: { weeks: PerfPlatformWeek[] }) {
     {[10, 20].filter(v => v <= top).map(v => <g key={v}><text x={L - 4} y={mid - v * k + 3} textAnchor="end" className="pf-ax">{v}</text><line x1={L} x2={W - R} y1={mid - v * k} y2={mid - v * k} stroke="hsl(var(--hairline))" strokeDasharray="2 3" /></g>)}
     {weeks.map((w, i) => {
       const cx = L + i * bw + bw / 2, b = bw * 0.56, add = i > 0 ? w.endpoints - weeks[i - 1].endpoints : 0;
-      return <g key={i} className="pv-rise" style={{ animationDelay: `${i * 50}ms` }}>
+      return <g key={i} className="pv-rise" style={{ animationDelay: `${i * 15}ms` }}>
         <rect x={cx - b / 2} y={mid - w.up * k} width={b} height={w.up * k} rx="2" fill="hsl(var(--ok))"><title>{w.label} 新达标 {w.up}</title></rect>
         <rect x={cx - b / 2} y={mid + 2} width={b} height={w.down * k} rx="2" fill="hsl(var(--bad))"><title>{w.label} 回退 {w.down}</title></rect>
         {add > 0 && <><circle cx={cx} cy={mid + 34} r={Math.min(9, 3 + add / 9)} fill="hsl(var(--muted-foreground) / 0.35)"><title>新接入 {add}</title></circle>

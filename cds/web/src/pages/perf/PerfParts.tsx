@@ -26,7 +26,7 @@ export function Head({ title, cc, children }: { title: ReactNode; cc?: ReactNode
   return <div className="pf-ph"><h2>{title}</h2>{cc != null && <span className="cc">{cc}</span>}<span className="sp" />{children}</div>;
 }
 
-/** 数字从 from 滚到 to（约 1.1 s），让「变了什么」看得见；系统减少动效时直接显示终值。 */
+/** 数字从 from 滚到 to（约 0.7 s），让「变了什么」看得见；系统减少动效时直接显示终值。 */
 export function Count({ to, from = 0, dec = 0, className }: { to: number; from?: number; dec?: number; className?: string }) {
   const [v, setV] = useState(from);
   const raf = useRef(0);
@@ -34,7 +34,7 @@ export function Count({ to, from = 0, dec = 0, className }: { to: number; from?:
     if (typeof window === 'undefined' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { setV(to); return; }
     const t0 = performance.now();
     const step = (t: number) => {
-      const k = Math.min(1, (t - t0) / 1100), e = 1 - Math.pow(1 - k, 3);
+      const k = Math.min(1, (t - t0) / 700), e = 1 - Math.pow(1 - k, 3);
       setV(from + (to - from) * e);
       if (k < 1) raf.current = requestAnimationFrame(step);
     };

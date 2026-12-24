@@ -63,11 +63,17 @@ export function PerfPage() {
   }, [data, branch]);
   useEffect(() => {
     if (job?.state !== 'running' || !projectId) return;
-    const timer = setInterval(() => {
-      void apiRequest<{ job: PerfJobView | null }>(`/api/projects/${encodeURIComponent(projectId)}/perf/remeasure`, { headers: { 'X-CDS-Poll': 'true' } })
-        .then(r => setJob(r.job)).catch(() => undefined);
-    }, 1500);
-    return () => clearInterval(timer);
+    // 第一次进度尽快回来（0.6 s），之后每 1.5 s 一次；上一次没回来不发下一次，避免请求叠在一起。
+    let stopped = false, timer = 0;
+    const tick = (ms: number) => {
+      timer = window.setTimeout(() => {
+        void apiRequest<{ job: PerfJobView | null }>(`/api/projects/${encodeURIComponent(projectId)}/perf/remeasure`, { headers: { 'X-CDS-Poll': 'true' } })
+          .then(r => { if (!stopped) setJob(r.job); }).catch(() => undefined)
+          .finally(() => { if (!stopped) tick(1500); });
+      }, ms);
+    };
+    tick(600);
+    return () => { stopped = true; window.clearTimeout(timer); };
   }, [job?.state, projectId]);
   useEffect(() => {
     // 复测从「进行中」变为结束（无论是谁发起的）时重读一次，让新结果进入图表。
