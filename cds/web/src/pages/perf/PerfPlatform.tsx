@@ -18,6 +18,22 @@ export interface PerfPlatformView { projects: PerfPlatformProject[]; timeline?: 
 const pctOf = (p: PerfProjectSummary) => p.counted ? Math.round(p.passing / p.counted * 100) : 0;
 const firstRate = (p: PerfProjectSummary) => { const v = p.trend.find(x => x != null); return v == null ? undefined : Math.round(v * 100); };
 
+/** 节点文字的估计宽度（11px 字号：汉字约一个字号宽，其余约 0.58 个字号宽） */
+const textW = (s: string) => [...s].reduce((n, ch) => n + (/[\u2E80-\uFFFF]/.test(ch) ? 11.5 : 6.6), 0);
+const anchorOf = (week: number, li: number) => week === 0 ? 'start' : week > li - 2 ? 'end' : 'middle';
+/** 给曲线节点分配上下两行文字；两行都会和已放下的文字重叠时只留圆点，悬停仍能看到当周数据 */
+function placeMilestones<M extends { week: number; text: string }>(list: M[], xOf: (m: M) => number, li: number, W: number) {
+  const rows: [number, number][][] = [[], []];
+  return list.map((m, k) => {
+    const w = textW(m.text), a = anchorOf(m.week, li), cx = xOf(m);
+    const l = Math.max(0, a === 'start' ? cx : a === 'end' ? cx - w : cx - w / 2), r = Math.min(W, l + w);
+    const fits = (row: number) => rows[row].every(([a0, b0]) => r + 8 < a0 || l > b0 + 8);
+    const pref = k % 2, row = fits(pref) ? pref : fits(1 - pref) ? 1 - pref : null;
+    if (row !== null) rows[row].push([l, r]);
+    return { m, row };
+  });
+}
+
 function HeroCurve({ t }: { t: PerfPlatformTimeline }) {
   const [box, W] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number>();
@@ -39,12 +55,12 @@ function HeroCurve({ t }: { t: PerfPlatformTimeline }) {
         {(i % 2 === 0 || i === li) && <text x={x(i)} y={H - 6} textAnchor="middle" className="pf-ax">{w.label}</text>}</g>)}
       <path className="pv-rise" style={{ animationDelay: '900ms' }} d={`${d} L${x(li)} ${H - B} L${x(0)} ${H - B}Z`} fill="url(#pv-hg)" />
       <path className="pv-draw" style={{ ['--len' as string]: Math.ceil(len) }} d={d} fill="none" stroke="hsl(var(--ok))" strokeWidth="2.75" strokeLinejoin="round" strokeLinecap="round" />
-      {t.milestones.filter(m => m.week <= li).map((m, k) => {
+      {placeMilestones(t.milestones.filter(m => m.week <= li), m => x(m.week), li, W).map(({ m, row }, k) => {
         const mx = x(m.week), my = y(wk[m.week].rate), c = m.kind === 'join' ? 'info' : 'foreground';
         return <g key={k} className="pv-rise" style={{ animationDelay: `${1200 + k * 120}ms` }}>
           <line x1={mx} x2={mx} y1={my + 6} y2={H - B} stroke={`hsl(var(--${c}) / 0.35)`} strokeDasharray="2 2" />
           <circle cx={mx} cy={my} r="4.5" fill="hsl(var(--surface-raised))" stroke={`hsl(var(--${c}))`} strokeWidth="2" />
-          <text x={mx} y={my + (k % 2 ? 18 : -10)} textAnchor={m.week === 0 ? 'start' : m.week > li - 2 ? 'end' : 'middle'} className="pf-ax" fill={`hsl(var(--${m.kind === 'join' ? 'info' : 'muted-foreground'}))`}>{m.text}</text></g>;
+          {row !== null && <text x={mx} y={my + (row ? 18 : -10)} textAnchor={anchorOf(m.week, li)} className="pf-ax" fill={`hsl(var(--${m.kind === 'join' ? 'info' : 'muted-foreground'}))`}>{m.text}</text>}</g>;
       })}
       <g className="pv-rise" style={{ animationDelay: '1900ms' }}><circle cx={x(li)} cy={y(wk[li].rate)} r="6" fill="hsl(var(--ok))" stroke="hsl(var(--surface-raised))" strokeWidth="2" />
         <circle cx={x(li)} cy={y(wk[li].rate)} r="11" fill="none" stroke="hsl(var(--ok))" opacity="0.4" /></g>

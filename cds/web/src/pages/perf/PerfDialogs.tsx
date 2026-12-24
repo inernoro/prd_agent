@@ -75,7 +75,7 @@ export function SnapshotDialog({ open, onOpenChange, projectId, projectName, bra
   }
   const showCover = step === 2;
   return <Dialog open={open} onOpenChange={close}>
-    <DialogContent className="pf-dialog pf-wizard" data-wide={showCover ? 'true' : 'false'}
+    <DialogContent frame className="pf-dialog pf-wizard" data-wide={showCover ? 'true' : 'false'}
       style={{ width: 'calc(100vw - 2rem)', maxWidth: showCover ? '54rem' : '42rem', maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       <div className="pf-wz-h"><DialogTitle>新增性能快照</DialogTitle><DialogDescription>由智能体按 /cds-perf 采集并上传，自报数字要经 CDS 复测才计入</DialogDescription></div>
       <ol className="pf-wz-steps">{STEPS.map((s, i) => {
