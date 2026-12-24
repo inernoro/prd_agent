@@ -704,7 +704,8 @@
 .pf-job-head svg { width: 1.25rem; height: 1.25rem; }
 .pf-job-head > button { margin-left: auto; }
 .pf-job-bar { height: 0.375rem; margin: 0.5rem 0 0.375rem; overflow: hidden; border-radius: 999rem; background: hsl(var(--muted)); }
-.pf-job-bar i { display: block; height: 100%; background: hsl(var(--primary)); transition: width 600ms ease; }
+/* 进度条用缩放而不是改宽度：动画期间不触发整页重排 */
+.pf-job-bar i { display: block; width: 100%; height: 100%; background: hsl(var(--primary)); transform-origin: 0 50%; transition: transform 600ms ease; }
 .pf-job small { color: hsl(var(--muted-foreground)); font-size: 0.75rem; }
 .pf-job details { margin-top: 0.375rem; font-size: 0.8125rem; }
 .pf-job ul { margin: 0.375rem 0 0; padding-left: 1.125rem; }
@@ -869,3 +870,5 @@
 @container (max-width: 75rem) { .pf-ruler-tk .mk span { display: none; } }
 .pf-field small.pf-muted { font-size: 0.75rem; }
 .pf-wizard { padding: 1.25rem 1.25rem 1rem; }
+/* 键盘聚焦把条目滚进来时留出外圈的位置 */
+.pf-canvas, .pf-rail { scroll-padding: 0.5rem; }

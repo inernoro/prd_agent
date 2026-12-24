@@ -26,7 +26,7 @@ function JobStatus({ job, canWrite, onCancel }: { job: PerfJobView; canWrite: bo
       <b>{running ? `CDS 正在复测 ${job.branch}` : job.message ?? '复测已结束'}</b>
       {running && canWrite && <Button variant="ghost" size="sm" onClick={onCancel}><Square aria-hidden />停止</Button>}
     </div>
-    <div className="pf-job-bar"><i style={{ width: `${job.total ? job.done / job.total * 100 : 0}%` }} /></div>
+    <div className="pf-job-bar"><i style={{ transform: `scaleX(${job.total ? job.done / job.total : 0})` }} /></div>
     <small>{job.done}/{job.total} 个接口 · 已用 {elapsed} s{eta !== undefined ? ` · 预计还需约 ${eta} s` : running ? ' · 正在测第一个接口' : ''}
       {running && job.current ? ` · ${job.current}` : ''}</small>
     {!running && job.skipped.length > 0 && <details><summary>{job.skipped.length} 个接口未能复测</summary>
