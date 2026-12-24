@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ArrowRight, Gauge, LoaderCircle, Plus, RefreshCw, Square } from 'lucide-react';
 import { AppShell, Crumb, TopBar, Workspace } from '@/components/layout/AppShell';
-import { ContentLoading } from '@/components/skeletons/ContentLoading';
+import { LoadingBlock } from '@/pages/cds-settings/components';
 import { apiRequest } from '@/lib/api';
 import { perfCategories, perfCategory, perfLevels, PERF_COUNTED_LEVEL, PERF_STANDARD_VERSION, type PerfProjectSummary } from '../../../src/shared/perf';
 import { usePlanningRead, workspaceProjects, type WorkspaceProjectList } from './engineering-planning/planning-ui';
@@ -95,17 +95,18 @@ function cellTone(c?: { counted: number; passing: number }) {
   return r >= 1 ? 'ok' : r >= 0.5 ? 'warn' : 'bad';
 }
 
-function PlatformView({ onOpen }: { onOpen: (id: string) => void }) {
+function PlatformView({ onOpen, head }: { onOpen: (id: string) => void; head: JSX.Element }) {
   const read = usePlanningRead<{ projects: PerfProjectSummary[] }>('/api/perf/platform', 0);
-  if (read.loading && !read.data) return <ContentLoading variant="table" label="正在汇总各项目性能" />;
-  if (read.error) return <p className="pf-form-error" role="alert">{read.error}</p>;
+  // 加载时只放与路由骨架同形同位的占位，数据到达后页头和内容一起出现，避免占位在页头出现时下移。
+  if (read.loading && !read.data) return <LoadingBlock label="正在汇总各项目性能" />;
+  if (read.error) return <>{head}<p className="pf-form-error" role="alert">{read.error}</p></>;
   const list = (read.data?.projects ?? []).slice().sort((a, b) => b.endpoints - a.endpoints);
   const active = list.filter(p => p.endpoints > 0);
   const sum = (pick: (p: PerfProjectSummary) => number) => active.reduce((n, p) => n + pick(p), 0);
   const counted = sum(p => p.counted), passing = sum(p => p.passing), endpoints = sum(p => p.endpoints), disputes = sum(p => p.disputes);
   const farthest = active.flatMap(p => (p.farthest ?? []).map(f => ({ ...f, project: p }))).sort((a, b) => b.ratio - a.ratio).slice(0, 6);
   const cats = perfCategories.filter(c => active.some(p => p.categories?.[c.key]?.counted));
-  return <div className="pf-platform">
+  return <>{head}<div className="pf-platform">
     <section className="pf-card pf-platform-hero">
       <PassGauge rate={counted ? passing / counted : undefined} />
       <div className="pf-platform-lead">
@@ -155,7 +156,7 @@ function PlatformView({ onOpen }: { onOpen: (id: string) => void }) {
         </> : <><p className="pf-muted">还没有性能快照。进入项目后点「新增性能快照」，把提示词交给智能体即可开始。</p><span className="pf-project-go">进入项目<ArrowRight aria-hidden /></span></>}
       </button>)}
     </div>
-  </div>;
+  </div></>;
 }
 
 export function PerfPage() {
@@ -241,9 +242,13 @@ export function PerfPage() {
 
   if (!projectId) return <AppShell active="improvements" topbar={header} wide>
     <Workspace fluid className="pf-workspace">
-      <header className="pf-head">{picker}<h1>平台性能</h1><span className="pf-chip">标准 v1.2</span></header>
-      <PlatformView onOpen={id => go({ project: id })} />
+      <PlatformView onOpen={id => go({ project: id })}
+        head={<header className="pf-head">{picker}<h1>平台性能</h1><span className="pf-chip">标准 v1.2</span></header>} />
     </Workspace>
+  </AppShell>;
+
+  if (!data && !read.error) return <AppShell active="improvements" topbar={header} wide>
+    <Workspace fluid className="pf-workspace"><LoadingBlock label="正在读取项目性能" /></Workspace>
   </AppShell>;
 
   const endpoint = data?.endpoints.find(e => e.key === picked);
@@ -280,7 +285,6 @@ export function PerfPage() {
       {(notice || error) && <p className={error ? 'pf-form-error' : 'pf-notice'} role={error ? 'alert' : 'status'}>{error || notice}</p>}
       {job && <JobStatus job={job} canWrite={canWrite} onCancel={cancel} />}
       {read.error && <p className="pf-form-error" role="alert">{read.error}</p>}
-      {!data && !read.error && <ContentLoading variant="table" label="正在读取项目性能" />}
       {data && !rows.length && <section className="pf-card pf-empty">
         <Gauge aria-hidden />
         <h2>还没有性能数据</h2>
