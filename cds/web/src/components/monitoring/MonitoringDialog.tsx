@@ -90,7 +90,7 @@ function Workspace({onOpenChange,projectId,projectName,owner,takeHealth,opsTabs 
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {status?.improvementAccess && <Button asChild variant="outline" size="sm">
-            <a href="/improvements" aria-label="持续优化" title="持续优化"><ChartNoAxesCombined/><span className="hidden sm:inline">持续优化</span></a>
+            <a href="/perf" aria-label="持续优化" title="持续优化"><ChartNoAxesCombined/><span className="hidden sm:inline">持续优化</span></a>
           </Button>}
           {!action && tab !== 'logs' && <Button variant="outline" size="sm" onClick={() => setRefresh(n => n+1)}>
             <RefreshCw/>刷新</Button>}

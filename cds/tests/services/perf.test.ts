@@ -183,7 +183,22 @@ describe('PerfService', () => {
     expect(perfDefaultBranchName(state('map-main'), 'map')).toBe('main');
     expect(perfDefaultBranchName(state('main'), 'map')).toBe('main');
     expect(perfDefaultBranchName(state('other-main'), 'map')).toBeUndefined();
-    expect(perfDefaultBranchName(state(null), 'map')).toBeUndefined();
+  });
+
+  it('项目没设默认分支时认 main，其次 master，都没有才返回空', () => {
+    const branches = [
+      { id: 'map-main', branch: 'main', projectId: 'map' }, { id: 'map-abc', branch: 'abc', projectId: 'map' },
+      { id: 'old-master', branch: 'master', projectId: 'old' }, { id: 'old-abc', branch: 'abc', projectId: 'old' },
+      { id: 'bare-abc', branch: 'abc', projectId: 'bare' },
+    ];
+    const state = {
+      getDefaultBranchFor: () => null,
+      getBranch: (id: string) => branches.find(b => b.id === id),
+      findBranchByProjectAndName: (p: string, name: string) => branches.find(b => b.projectId === p && b.branch === name),
+    };
+    expect(perfDefaultBranchName(state, 'map')).toBe('main');
+    expect(perfDefaultBranchName(state, 'old')).toBe('master');
+    expect(perfDefaultBranchName(state, 'bare')).toBeUndefined();
   });
 
   it('只接受单个合法的复测请求头', () => {

@@ -100,7 +100,7 @@
   {
     "route": "/improvements",
     "name": "持续优化",
-    "page": "pages/ImprovementsPage.tsx",
+    "page": "pages/PerfPage.tsx",
     "kind": "rows",
     "workspace": "fluid"
   },

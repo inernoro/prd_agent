@@ -89,7 +89,7 @@ it('卡片九宫格保留项目范围，邀请授权成功后才复制，重试�
       for (const axis of [0, 1]) expect(new Set(positions.map(p => p[axis])).size).toBe(3);
       expect(await cells.evaluateAll(items => items.map(el => el.getAttribute('href')))).toEqual([
         '/branches/demo', '/release-center?project=demo', '/task-schedule?project=demo', '/reports?project=demo',
-        '/status/demo', '/improvements?project=demo', '/code-reviews?project=demo', '/engineering-planning?project=demo', '/design?project=demo',
+        '/status/demo', '/perf?project=demo', '/code-reviews?project=demo', '/engineering-planning?project=demo', '/design?project=demo',
       ]);
       expect(await page.getByRole('menuitem', { name: '删除项目' }).count()).toBe(owner ? 1 : 0);
       await cells.first().focus();
@@ -179,7 +179,7 @@ const projectActivityFixture = () => browserFixture(`
     );
   `);
 
-it('成员从验收与持续优化打开报告证据时保留阅读器隔离', async () => {
+it('成员从验收中心打开报告证据时保留阅读器隔离', async () => {
   const { browser, serve } = await projectActivityFixture();
   try {
     const page = await browser.newPage();
@@ -195,7 +195,7 @@ it('成员从验收与持续优化打开报告证据时保留阅读器隔离', a
         body: '<a href="' + evidence + '" target="_blank" rel="noopener noreferrer">查看证据</a>' });
       return route.fulfill({ json: {} });
     }));
-    for (const area of ['reports', 'improvements']) {
+    for (const area of ['reports']) {
       await page.goto('https://cds.example.test/' + area);
       await page.getByRole('button', { name: '查看报告' }).click();
       const frame = page.locator('iframe[title="示例报告"]');
@@ -215,7 +215,7 @@ it('成员从验收与持续优化打开报告证据时保留阅读器隔离', a
   } finally { await browser.close(); }
 }, 30_000);
 
-it('持续优化轮询短暂失败时保留报告并标记旧数据，恢复后移除提示，撤权后清空', async () => {
+it('监控中心轮询短暂失败时保留报告并标记旧数据，恢复后移除提示，撤权后清空', async () => {
   const { browser, serve } = await projectActivityFixture();
   try {
     const page = await browser.newPage();
@@ -225,7 +225,7 @@ it('持续优化轮询短暂失败时保留报告并标记旧数据，恢复后�
     await page.route('**/*', serve((route, path) => {
       if (path === '/api/projects') return route.fulfill({ json: { projects: [{ id: 'demo', name: '示例' }] } });
       if (path === '/api/reports/r1/raw') return route.fulfill({ contentType: 'text/html', body: '<p>报告详情</p>' });
-      if (path === '/api/projects/demo/activity/improvements') {
+      if (path === '/api/projects/demo/activity/status') {
         if (response === 'offline') return route.abort('internetdisconnected');
         if (response !== 200) return route.fulfill({ status: response, json: { error: '读取失败' } });
         return route.fulfill({ json: {
@@ -234,7 +234,7 @@ it('持续优化轮询短暂失败时保留报告并标记旧数据，恢复后�
       }
       return route.fulfill({ json: {} });
     }));
-    await page.goto('https://cds.example.test/improvements');
+    await page.goto('https://cds.example.test/status');
     await page.getByRole('button', { name: '查看报告' }).click();
     const frame = page.frameLocator('iframe[title="示例报告"]');
     await frame.getByText('报告详情').waitFor();
