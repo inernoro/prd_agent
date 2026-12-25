@@ -561,6 +561,89 @@ main.cds-main {
   height: 1.0625rem;
 }
 
+.db-studio-seg > .db-dock-btn--preset {
+  height: 1.875rem;
+  min-height: 1.875rem;
+  padding: 0 0.5rem;
+  gap: 0.28rem;
+  border-radius: 0.4375rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.db-studio-seg > .db-dock-btn--preset svg {
+  width: 0.9375rem;
+  height: 0.9375rem;
+  flex-shrink: 0;
+}
+
+.db-save-status-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 1.625rem;
+  padding: 0 0.5rem;
+  border-radius: 999rem;
+  font-size: 0.72rem;
+  font-weight: 550;
+  color: var(--db-muted);
+  background: transparent;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.db-save-status-pill[data-status='saving'] {
+  color: var(--db-ink);
+  background: var(--db-card-alt);
+}
+
+.db-save-status-pill[data-status='error'] {
+  color: hsl(var(--destructive));
+  background: hsl(var(--destructive) / 0.12);
+}
+
+.db-offscreen-recovery-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 4.1rem;
+  transform: translateX(-50%);
+  z-index: 26;
+  pointer-events: none;
+}
+
+.db-offscreen-recovery-btn {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  height: 2.25rem;
+  padding: 0 0.85rem;
+  border-radius: 999rem;
+  border: 1px solid var(--db-line-strong);
+  background: var(--db-card-bg);
+  color: var(--db-ink);
+  box-shadow: var(--db-float-shadow);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.db-offscreen-recovery-btn:hover {
+  background: var(--db-seg-on-bg);
+  border-color: var(--db-seg-on-line);
+}
+
+.db-offscreen-recovery-btn kbd {
+  padding: 0.1rem 0.38rem;
+  border-radius: 0.3rem;
+  background: var(--db-card-alt);
+  color: var(--db-muted);
+  font-size: 0.7rem;
+  font-weight: 550;
+}
+
 .db-studio-menu {
   position: relative;
 }
