@@ -16,7 +16,7 @@ export function Delta({ d, lowerIsGood, format }: { d?: number | null; lowerIsGo
   const text = format ? format(d) : d >= 2 ? `×${(1 + d).toFixed(1)}` : `${d > 0 ? '+' : '−'}${Math.abs(d * 100).toFixed(Math.abs(d) < 0.1 ? 1 : 0)}%`;
   return <span className="pv-delta" data-good={good === undefined ? undefined : String(good)}>{good === undefined ? null : d > 0 ? <Up /> : <Down />}{text}</span>;
 }
-export const pp = (d: number) => `${d > 0 ? '+' : '−'}${Math.abs(Math.round(d * 100))} pp`;
+export const pp = (d: number) => Math.round(d * 100) === 0 ? '持平' : `${d > 0 ? '+' : '−'}${Math.abs(Math.round(d * 100))} pp`;
 
 export function Lv({ lv, extra }: { lv: number; extra?: string }) {
   return <span className="pv-lv" data-lv={lv}>{levelLabel(lv)}{extra ? ` · ${extra}` : ''}</span>;

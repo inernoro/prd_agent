@@ -173,7 +173,7 @@ export function PlatformBoard({ data, t1, onOpen }: { data: PerfPlatformView; t1
       const r = pctOf(p), pts = p.trend.filter(v => v != null).length, s = pts >= 2 ? firstRate(p) : undefined;
       const cats = Object.entries(p.categories).sort((x, y) => y[1]!.counted - x[1]!.counted);
       return <section key={p.projectId} className="pf-p span-8 pf-proj" role="button" tabIndex={0} onClick={() => onOpen(p.projectId)} onKeyDown={e => { if (e.key === 'Enter') onOpen(p.projectId); }}>
-        <Head title={p.name}>{p.firstAt && <span className="pf-tag pv-mono">{md(p.firstAt)}</span>}
+        <Head title={p.name}>{p.firstAt && <span className="pf-tag">{md(p.firstAt)} 接入</span>}
           <span className="pf-ct" title={p.faster !== undefined ? '变快' : '达标'}><Gly s="ok" /><b>{p.faster ?? p.passing}</b></span>
           <span className="pf-ct" title={p.slower !== undefined ? '变慢' : '超标'}><Gly s="bad" /><b>{p.slower ?? p.counted - p.passing}</b></span>
           {p.disputes > 0 && <span className="pf-ct"><Gly s="warn" /><b>{p.disputes}</b></span>}</Head>
