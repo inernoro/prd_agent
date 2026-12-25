@@ -95,7 +95,7 @@ import { createDesignAcceptanceBrowser } from './services/design-acceptance-brow
 import { createDesignCaptureCache } from './services/design-capture-cache.js';
 import { createDesignPreviewBuild } from './services/design-preview-build.js';
 import { computePublishedBranchWebEntries, publicPreviewHost } from './services/branch-web-entrypoints.js';
-import { PerfService, parsePerfProbeHeader, perfDefaultBranchName, type PerfCommit, type PerfFetch, type PerfPageProbe } from './services/perf.js';
+import { PerfService, parsePerfProbeHeader, perfDefaultBranchName, type PerfCommit, type PerfFetch, type PerfPageProbe, type PerfTrafficSource } from './services/perf.js';
 import { createPerfPageProbe } from './services/perf-page-probe.js';
 import { createPerfRouter, type PerfAccess } from './routes/perf.js';
 import { servingRuntime } from './services/service-runtime.js';
@@ -6536,6 +6536,16 @@ export function createServer(deps: ServerDeps): express.Express {
       headers: parsePerfProbeHeader(deps.stateService.getCustomEnv(projectId).CDS_PERF_PROBE_HEADER),
     };
   };
+  const resolvePerfTraffic = (projectId: string): PerfTrafficSource | { error: string } => {
+    const store = deps.httpLogStore;
+    const reader = store?.findPerfSamples;
+    if (!store || !reader) return { error: '这台 CDS 没有开启访问日志（需要 Mongo 存储），无法汇总真实访问' };
+    const name = perfDefaultBranch(projectId);
+    if (!name) return { error: '项目还没有默认分支（也没有 main / master），无法汇总真实访问' };
+    const branch = deps.stateService.findBranchByProjectAndName(projectId, name);
+    if (!branch || branch.mirror) return { error: `没有找到默认分支 ${name}` };
+    return { branch: branch.branch, read: since => reader.call(store, branch.id, since) };
+  };
   // 持续监控：项目成员开启后，CDS 按间隔复测默认分支，结果记为 L4。集群成员节点不跑，避免重复测量。
   if (deps.perfMonitor !== false && clusterIdentity.getConfig()?.role !== 'member') {
     const stopPerfMonitor = perfService.startMonitor({
@@ -6544,6 +6554,13 @@ export function createServer(deps: ServerDeps): express.Express {
     });
     app.once('close', stopPerfMonitor);
     deps.registerResourceShutdown?.(async () => stopPerfMonitor());
+    // 真实访问：每个项目默认开启，不需要任何配置。CDS 从默认分支的转发日志汇总近 24 小时的接口耗时，记为 L4。
+    const stopTraffic = perfService.startTrafficObserver({
+      projects: () => deps.stateService.getProjects().filter(p => !p.mirror).map(p => p.id),
+      source: projectId => resolvePerfTraffic(projectId),
+    });
+    app.once('close', stopTraffic);
+    deps.registerResourceShutdown?.(async () => stopTraffic());
   }
   app.use('/api', createPerfRouter({
     service: perfService,

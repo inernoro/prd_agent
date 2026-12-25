@@ -154,7 +154,8 @@ export function PerfPage() {
   let body: JSX.Element;
   if (!board || !board.apis.length) body = <Frame t1={t1}><section className="pf-p span-24 pf-empty">
     <Gauge aria-hidden /><h2>还没有性能数据</h2>
-    <p>让智能体按代码把接口找全并自测上传。上传的数字记为自报，CDS 对分支预览复测后才计入达标率。</p>
+    <p>CDS 每天会读默认分支的访问日志，把真实请求够多的接口按耗时自动列进来，不需要任何配置。{trafficLine(data?.trafficStatus)}</p>
+    <p>想把接口找全（含访问少的），让智能体按代码整理并自测上传。上传的数字记为自报，CDS 对分支预览复测后才计入达标率。</p>
     <ol><li>复制提示词给智能体，或粘贴快照 JSON</li><li>首次上传核对接口覆盖范围</li><li>点「CDS 复测」得到计入的结果</li></ol>
     <Button onClick={() => setDialog(true)}><Plus aria-hidden />新增性能快照</Button></section></Frame>;
   else if (api) body = <DossierView b={board} a={api} t1={t1} groups={groups} onBack={() => go({ view, api: '' })} />;
@@ -170,4 +171,11 @@ export function PerfPage() {
       first={!data?.snapshots.length} canWrite={canWrite} onUploaded={done} />
     {data && board && <RoundDialog open={roundDialog} onOpenChange={setRoundDialog} projectId={projectId} apis={board.apis} branch={branch || undefined} onSaved={done} />}
   </BannerCtx.Provider>);
+}
+
+/** 空页上说清真实访问什么时候会有数据，或者为什么还没有。 */
+function trafficLine(st: PerfProjectView['trafficStatus']): string {
+  if (!st) return '';
+  if (st.skipped) return `最近一次（${hm(st.skipped.at)}）没能汇总：${st.skipped.reason}。下次约 ${hm(st.nextAt)}。`;
+  return `下次汇总约 ${hm(st.nextAt)}。`;
 }

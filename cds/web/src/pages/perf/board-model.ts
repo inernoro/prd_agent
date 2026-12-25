@@ -21,6 +21,8 @@ export type PerfJobView = {
   actor: { label: string };
 };
 export type PerfMonitorStatusView = { lastRunAt?: number; nextAt?: number; skipped?: { at: number; reason: string } };
+/** 真实访问汇总：CDS 每天从默认分支的转发日志自动汇总，不需要配置。 */
+export type PerfTrafficStatusView = { lastAt?: number; nextAt: number; skipped?: { at: number; reason: string } };
 
 /** 分类争议里提交方与规则各自的理由和证据（由铺开技能随快照提交）。 */
 export type PerfClaimDetail = {
@@ -34,6 +36,8 @@ export type PerfProjectView = Omit<PerfOverview, 'endpoints' | 'rounds'> & {
   endpoints: (PerfEndpointView & { claim?: PerfEndpointView['claim'] & PerfClaimDetail })[];
   rounds: (PerfRoundView & { locate?: PerfRoundLocate })[];
   job: PerfJobView | null; targets: PerfTarget[]; permissions: ('read' | 'write' | 'approve')[]; monitorStatus: PerfMonitorStatusView | null;
+  /** 旧版 CDS 没有这个字段。 */
+  trafficStatus?: PerfTrafficStatusView;
 };
 
 export type Tone = 'ok' | 'warn' | 'bad' | '';
@@ -113,11 +117,14 @@ export interface Uncounted {
   /** 最近一次 CDS 复测；从来没复测过时没有。 */
   run?: { at: number; branch?: string; tried: number; failed: number };
   reasons: { text: string; n: number }[];
+  /** 真实访问汇总最近一次没写出快照的原因（访问太少、没有默认分支等）。 */
+  traffic?: string;
 }
 export function uncounted(b: Board): Uncounted | null {
   if (b.apis.some(counted)) return null;
+  const traffic = b.view.trafficStatus?.skipped?.reason;
   const snap = b.view.snapshots.filter(s => s.source === 'cds').at(-1);
-  if (!snap) return { total: b.apis.length, reasons: [] };
+  if (!snap) return { total: b.apis.length, reasons: [], ...(traffic ? { traffic } : {}) };
   const runs = b.apis.flatMap(a => { const r = a.e.lastCdsRun; return r && r.at === snap.at ? [r] : []; });
   const by = new Map<string, number>();
   for (const r of runs) if (!r.ok) { const t = r.reason ?? '有效样本不足'; by.set(t, (by.get(t) ?? 0) + 1); }
@@ -125,6 +132,7 @@ export function uncounted(b: Board): Uncounted | null {
     total: b.apis.length,
     run: { at: snap.at, ...(snap.branch ? { branch: snap.branch } : {}), tried: snap.count, failed: snap.failed },
     reasons: [...by.entries()].map(([text, n]) => ({ text, n })).sort((x, y) => y.n - x.n),
+    ...(traffic ? { traffic } : {}),
   };
 }
 
@@ -150,6 +158,9 @@ export const hsh = (s: string) => { let h = 7; for (let i = 0; i < s.length; i++
 export const lpos = (r: number) => Math.max(0, Math.min(100, (Math.log2(Math.max(0.25, Math.min(8, r))) + 2) / 5 * 100));
 /** 毫秒在 100 ms – 90 s 的对数轴上的位置（百分比）。 */
 export const msPos = (v: number) => Math.max(0, Math.min(100, (Math.log(Math.max(100, v)) - Math.log(100)) / (Math.log(90_000) - Math.log(100)) * 100));
+/** 一次计入的测量是怎么来的：真实访问是 CDS 读日志汇总的，不是 CDS 发请求测的。 */
+export const sourceLabel = (c: Pick<PerfSnapshotSummary, 'source' | 'level'>) =>
+  c.source === 'traffic' ? 'CDS 真实访问' : c.level === 4 ? 'CDS 定时监控' : 'CDS 复测';
 export const levelLabel = (lv: number) => ['L0 未测', 'L1 自报', 'L2 复测', 'L3 发布后', 'L4 监控'][lv] ?? 'L0 未测';
 export const colLabel = (b: Board, i: number) => i === 0 ? `#1 基线 ${md(b.cols[0]?.at)}` : `#${i + 1} · ${md(b.cols[i]?.at)}`;
 
@@ -282,11 +293,14 @@ export function dossier(b: Board, a: Api, groups: RoundGroup[]) {
     const it = g.items.find(x => x.api === a && x.indep !== undefined);
     if (it) pts.push({ label: `第 ${g.no} 轮`, v: it.indep!, lv: 2, at: it.round.at, actor: 'CDS 复测' });
   }
-  if (a.v !== undefined && a.e.current && (!pts.length || pts.at(-1)!.v !== a.v)) pts.push({ label: `当前 ${md(a.e.current.at)}`, v: a.v, lv: a.e.current.level, at: a.e.current.at, n: a.n, actor: 'CDS 复测' });
+  if (a.v !== undefined && a.e.current && (!pts.length || pts.at(-1)!.v !== a.v)) {
+    const col = b.cols.find(c => c.at === a.e.current!.at);
+    pts.push({ label: `当前 ${md(a.e.current.at)}`, v: a.v, lv: a.e.current.level, at: a.e.current.at, n: a.n, actor: col ? sourceLabel(col) : 'CDS 复测' });
+  }
   else if (pts.length && a.n) pts[pts.length - 1].n = a.n;
   /* 没有被任何一轮优化点到的接口：按每次计入的测量画，变慢变快都看得见，而不是只连「初测」和「当前」两点 */
   if (pts.length <= 2 && a.h) {
-    const all = b.cols.flatMap((c, i) => a.h![i] != null ? [{ label: md(c.at), v: a.h![i]!, lv: c.level, at: c.at, actor: c.level === 4 ? 'CDS 定时监控' : 'CDS 复测' } as DossierPoint] : []);
+    const all = b.cols.flatMap((c, i) => a.h![i] != null ? [{ label: md(c.at), v: a.h![i]!, lv: c.level, at: c.at, actor: sourceLabel(c) } as DossierPoint] : []);
     if (all.length > pts.length) { if (a.n) all[all.length - 1].n = a.n; return { pts: all, ladder: ladderOf(b, a) }; }
   }
   return { pts, ladder: ladderOf(b, a) };

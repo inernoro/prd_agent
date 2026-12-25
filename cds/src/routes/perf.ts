@@ -53,7 +53,8 @@ export function createPerfRouter(deps: {
   router.get(route, handler('read', async (_req, res, projectId, actor) => {
     const overview = await deps.service.overview(projectId);
     res.json({ ...overview, job: deps.service.job(projectId) ?? null, targets: deps.listTargets(projectId),
-      monitorStatus: await deps.service.monitorStatus(projectId, overview) ?? null, permissions: actor.permissions });
+      monitorStatus: await deps.service.monitorStatus(projectId, overview) ?? null,
+      trafficStatus: await deps.service.trafficStatus(projectId, overview), permissions: actor.permissions });
   }));
   router.post(`${route}/snapshots`, express.json({ limit: '2mb' }), handler('write', async (req, res, projectId, actor) => {
     res.status(201).json(await deps.service.upload(projectId, req.body, actorOf(actor)));

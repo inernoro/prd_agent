@@ -881,6 +881,9 @@
 .pf-unc-b li { display: flex; gap: 0.625rem; align-items: baseline; padding: 0.375rem 0.625rem; border-radius: 0.375rem; background: hsl(var(--warn) / 0.08); }
 .pf-unc-b li b { flex: none; font-family: var(--cds-font-mono); font-size: 0.8125rem; color: hsl(var(--warn-ink)); }
 .pf-unc-b li span { min-width: 0; overflow-wrap: anywhere; }
+/* 真实访问：说明这份数据怎么来的，正文字号与「还没有计入的测量」一致 */
+.pf-trf .pf-pb { display: flex; flex-direction: column; gap: 0.375rem; font-size: 0.8125rem; line-height: 1.6; }
+.pf-trf .pf-pb p { margin: 0; overflow-wrap: anywhere; }
 .pf-unc-next { color: hsl(var(--muted-foreground)); }
 .pf-ring-c[data-na='true'] strong { color: hsl(var(--muted-foreground)); }
 .pf-ct-na { font-size: 0.75rem; color: hsl(var(--muted-foreground)); }

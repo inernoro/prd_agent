@@ -1,6 +1,7 @@
 import type { Browser, BrowserContext } from 'playwright';
 import { designBrowserPath, launchDesignBrowser } from './design-framework-browser.js';
 import type { PerfPageProbe } from './perf.js';
+import { PERF_MARKER_HEADER } from './perf-traffic.js';
 
 const PAGE_TIMEOUT_MS = 20_000;
 
@@ -48,7 +49,7 @@ export function createPerfPageProbe(executablePath?: string, launch: (path: stri
         context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
         await context.route('**/*', async route => {
           const url = new URL(route.request().url());
-          if (url.origin === origin) { await route.continue({ headers: { ...route.request().headers(), ...headers } }); return; }
+          if (url.origin === origin) { await route.continue({ headers: { ...route.request().headers(), ...headers, [PERF_MARKER_HEADER]: '1' } }); return; }
           if (!/^https?:$/.test(url.protocol) || isPrivatePerfHost(url.hostname)) { await route.abort('blockedbyclient'); return; }
           await route.continue();
         });
