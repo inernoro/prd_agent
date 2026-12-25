@@ -3002,15 +3002,24 @@ export class DesignBoardService {
       checkBoardRevision(current, body, hitIndex >= 0);
       let targetFrame: DesignBoardFrame;
       if (hitIndex >= 0) {
-        const patchedRaw: Record<string, unknown> = { ...nextFrames[hitIndex], ...body };
+        const prevHit = nextFrames[hitIndex]!;
+        const patchedRaw: Record<string, unknown> = { ...prevHit, ...body };
+        const agentMovedX =
+          body.x !== undefined &&
+          Number.isFinite(Number(body.x)) &&
+          Math.round(Number(body.x)) !== prevHit.x;
+        const agentMovedY =
+          body.y !== undefined &&
+          Number.isFinite(Number(body.y)) &&
+          Math.round(Number(body.y)) !== prevHit.y;
         if (
           body.manualPos === undefined &&
-          (body.x !== undefined || body.y !== undefined) &&
+          (agentMovedX || agentMovedY) &&
           actor.kind === 'agent'
         ) {
           patchedRaw.manualPos = false;
         }
-        targetFrame = sanitizeFrame(patchedRaw, hitIndex, nextFrames[hitIndex]);
+        targetFrame = sanitizeFrame(patchedRaw, hitIndex, prevHit);
         nextFrames[hitIndex] = targetFrame;
       } else {
         if (nextFrames.length >= MAX_BOARD_FRAMES) {

@@ -107,11 +107,25 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
     expect(afterHumanDelete.board.frames.find(f => f.code === 'h1')).toMatchObject({ x: 120, y: 90, manualPos: true });
     expect(afterHumanDelete.board.frames.find(f => f.code === 'h2')).toMatchObject({ x: 140, y: 960, manualPos: true });
 
+    // 智能体通过 upsertFrame 更新 HTML 并原样回传相同 x/y 时，绝不解除人类 manualPos 锁定
+    const afterAgentHtmlEcho = await svc.upsertFrame(projectId, agentActor, holeBoard.board.id, {
+      expectedRevision: afterHumanDelete.board.revision,
+      code: 'h1',
+      x: 120,
+      y: 90,
+      html: '<html>1-updated-by-agent</html>',
+    });
+    expect(afterAgentHtmlEcho.board.frames.find(f => f.code === 'h1')).toMatchObject({
+      x: 120,
+      y: 90,
+      manualPos: true,
+    });
+
     // 4. 格式化清除 manualPos 锁定：人类手工摆位后执行 compare-2 格式化保存，服务端 manualPos 必须彻底清空
     const formattedAfterPin = await svc.update(projectId, humanActor, holeBoard.board.id, {
-      revision: afterHumanDelete.board.revision,
+      revision: afterAgentHtmlEcho.board.revision,
       defaultLayout: 'compare-2',
-      frames: arrangeBoardFrames(afterHumanDelete.board.frames, 'compare-2'),
+      frames: arrangeBoardFrames(afterAgentHtmlEcho.board.frames, 'compare-2'),
     });
     expect(formattedAfterPin.board.frames.every(f => f.manualPos === undefined)).toBe(true);
 
