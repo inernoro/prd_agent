@@ -20,8 +20,19 @@ public class ModelPoolQueryService : IModelPoolQueryService
         _gateway = gateway;
     }
 
-    public async Task<List<ModelPoolForAppResult>> GetModelPoolsAsync(
+    public Task<List<ModelPoolForAppResult>> GetModelPoolsAsync(
         string? appCallerCode, string modelType, CancellationToken ct = default)
+        => QueryModelPoolsCoreAsync(appCallerCode, modelType, collapseDuplicateOfferings: true, ct);
+
+    public Task<List<ModelPoolForAppResult>> GetAuthoritativeModelPoolsAsync(
+        string? appCallerCode, string modelType, CancellationToken ct = default)
+        => QueryModelPoolsCoreAsync(appCallerCode, modelType, collapseDuplicateOfferings: false, ct);
+
+    private async Task<List<ModelPoolForAppResult>> QueryModelPoolsCoreAsync(
+        string? appCallerCode,
+        string modelType,
+        bool collapseDuplicateOfferings,
+        CancellationToken ct)
     {
         var requestedCaller = appCallerCode?.Trim();
         var catalogCaller = string.IsNullOrWhiteSpace(requestedCaller)
@@ -35,7 +46,7 @@ public class ModelPoolQueryService : IModelPoolQueryService
         {
             available = available.Where(pool => pool.IsDefaultForType).ToList();
         }
-        else
+        else if (collapseDuplicateOfferings)
         {
             available = CollapseDuplicatePhysicalOfferings(available);
         }
@@ -52,9 +63,10 @@ public class ModelPoolQueryService : IModelPoolQueryService
     /// 当 stable 语义角色模型（如 image-quality）升级指向某个 fixed 版本模型或历史迁移遗留池
     /// （如 default-generation）同源的物理上游线路时，自动保留高优先级代表项并折叠重复包装，
     /// 避免同一上游在用户选择器里重复出现，也无需人工每次模型升级去后台手动开关。
-    /// 被折叠条目的 Id / LegacyPoolIds 与 Code / Aliases 会并入代表项的 LegacyPoolIds 与 Aliases，
-    /// 确保前端已存偏好匹配（selectionIds/aliases）与后端 UserPreferences 偏好保存校验
-    /// （PreferenceModelSelection.TryNormalize）都能平滑识别已保存的旧身份，不会报 MODEL_REFERENCE_INVALID。
+    /// 被折叠条目的 Id / LegacyPoolIds 与 Code / Aliases 会并入展示代表项的 LegacyPoolIds 与 Aliases，
+    /// 供前端选择器（selectionIds/aliases）在同源期间平滑匹配已保存的 fixed 偏好；
+    /// 后端偏好保存校验则通过 <see cref="GetAuthoritativeModelPoolsAsync"/> 读取未折叠的完整权威目录，
+    /// 确保仍有效的 fixed 选择继续规范化并保存为自身身份，不会因修改其他偏好而被永久改写为 stable。
     /// 不改变网关按显式 PublicId / Alias 的运行时点名解析，也不隐藏 Unavailable 故障模型。
     /// </summary>
     internal static List<AvailableModelPool> CollapseDuplicatePhysicalOfferings(

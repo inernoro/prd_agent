@@ -281,8 +281,16 @@ public class ModelPoolQueryServiceTests
             ["image-quality", "gpt-image-2.5-sunburst", "image-sunlight"],
             result.Select(x => x.Code));
 
-        // 被折叠的 fixed 模型与历史迁移池的 Id / Code 必须并入代表项的 LegacyPoolIds / Aliases，
-        // 使前端已保存偏好匹配及后端 PreferenceModelSelection.TryNormalize 均能唯一归一化，不报 MODEL_REFERENCE_INVALID。
+        // 展示目录中，被折叠的 fixed 模型与历史迁移池的 Id / Code 并入代表项的 LegacyPoolIds / Aliases，
+        // 供前端选择器（selectionIds/aliases）在同源期间平滑匹配已保存选项；
+        // 同时 GetAuthoritativeModelPoolsAsync 返回未折叠的完整权威目录，供偏好保存校验保留 fixed 的独立身份。
+        var authoritative = await service.GetAuthoritativeModelPoolsAsync(
+            AppCallerRegistry.LiteraryAgent.Illustration.Text2Img,
+            ModelTypes.ImageGen);
+        Assert.Equal(6, authoritative.Count);
+        Assert.Contains(authoritative, x => x.Id == "logical-flare-fixed" && x.Code == "gpt-image-2.6-flare");
+        Assert.Contains(authoritative, x => x.Id == "logical-sunburst-fixed" && x.Code == "gpt-image-2.6-sunburst");
+        Assert.DoesNotContain("logical-flare-fixed", authoritative.Single(x => x.Code == "image-quality").LegacyPoolIds);
         var imageQuality = result.Single(x => x.Code == "image-quality");
         Assert.Contains("logical-default-gen", imageQuality.LegacyPoolIds);
         Assert.Contains("logical-flare-fixed", imageQuality.LegacyPoolIds);
