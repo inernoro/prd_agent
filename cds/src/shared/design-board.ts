@@ -4120,8 +4120,34 @@ export interface BoardCameraVisibilityReport {
   compassDirection: OffscreenCompassDirection;
 }
 
+function computeBoardVisibilitySafeBox(stageW: number, stageH: number) {
+  const safeLeft = Math.min(24, stageW * 0.05);
+  const safeTop = Math.min(16, stageH * 0.04);
+  const safeRight = Math.max(safeLeft + 40, stageW - Math.min(24, stageW * 0.05));
+  const safeBottom = Math.max(safeTop + 40, stageH - Math.min(72, stageH * 0.12));
+  return {
+    safeLeft,
+    safeTop,
+    safeRight,
+    safeBottom,
+    safeW: Math.max(1, safeRight - safeLeft),
+    safeH: Math.max(1, safeBottom - safeTop),
+  };
+}
+
+function computeBoardItemRequiredOverlap(
+  sw: number,
+  sh: number,
+  safeW: number,
+  safeH: number,
+): { minReqW: number; minReqH: number } {
+  const minReqW = Math.min(64, sw, safeW, Math.max(Math.min(14, sw), sw * 0.3));
+  const minReqH = Math.min(64, sh, safeH, Math.max(Math.min(14, sh), sh * 0.3));
+  return { minReqW, minReqH };
+}
+
 /**
- * 评估指定相机镜头在当前视口下能看到多少张画框；当 0 张可见时给出内容所在的八方位指引。
+ * 评估指定相机镜头在当前视口下能看到多少张画框（或可见便签）；当 0 项可见时给出内容所在的八方位指引。
  * 用于：1) 刷新恢复 localStorage 镜头时校验是否整屏落空；2) 画布实时越界「回到全部画面」方位胶囊。
  */
 export function evaluateBoardCameraVisibility(
@@ -4129,34 +4155,41 @@ export function evaluateBoardCameraVisibility(
   stageW: number,
   stageH: number,
   frames: readonly Pick<DesignBoardFrame, 'x' | 'y' | 'width' | 'height'>[],
+  notes?: readonly Pick<DesignBoardNote, 'x' | 'y' | 'width' | 'height'>[],
 ): BoardCameraVisibilityReport {
-  if (!frames.length || stageW <= 0 || stageH <= 0 || !(cam.zoom > 0)) {
-    return { visibleFrameCount: frames.length, hasVisibleFrame: true, compassDirection: '右下方' };
+  const targets: ReadonlyArray<{ x: number; y: number; width: number; height: number }> = [
+    ...frames,
+    ...(notes ?? []),
+  ];
+  if (!targets.length || stageW <= 0 || stageH <= 0 || !(cam.zoom > 0)) {
+    return { visibleFrameCount: targets.length, hasVisibleFrame: true, compassDirection: '右下方' };
   }
-  const safeLeft = Math.min(24, stageW * 0.05);
-  const safeTop = Math.min(16, stageH * 0.04);
-  const safeRight = Math.max(safeLeft + 40, stageW - Math.min(24, stageW * 0.05));
-  const safeBottom = Math.max(safeTop + 40, stageH - Math.min(72, stageH * 0.12));
+  const { safeLeft, safeTop, safeRight, safeBottom, safeW, safeH } =
+    computeBoardVisibilitySafeBox(stageW, stageH);
   let visibleFrameCount = 0;
   let sumCx = 0;
   let sumCy = 0;
-  for (const f of frames) {
-    const sx0 = cam.x + f.x * cam.zoom;
-    const sy0 = cam.y + f.y * cam.zoom;
-    const sx1 = cam.x + (f.x + f.width) * cam.zoom;
-    const sy1 = cam.y + (f.y + f.height) * cam.zoom;
-    const minReqW = Math.min(64, Math.max(14, (sx1 - sx0) * 0.3));
-    const minReqH = Math.min(64, Math.max(14, (sy1 - sy0) * 0.3));
+  for (const item of targets) {
+    const sx0 = cam.x + item.x * cam.zoom;
+    const sy0 = cam.y + item.y * cam.zoom;
+    const sx1 = cam.x + (item.x + item.width) * cam.zoom;
+    const sy1 = cam.y + (item.y + item.height) * cam.zoom;
+    const { minReqW, minReqH } = computeBoardItemRequiredOverlap(
+      Math.max(0, sx1 - sx0),
+      Math.max(0, sy1 - sy0),
+      safeW,
+      safeH,
+    );
     const ix = Math.min(safeRight, sx1) - Math.max(safeLeft, sx0);
     const iy = Math.min(safeBottom, sy1) - Math.max(safeTop, sy0);
-    if (ix >= minReqW && iy >= minReqH) {
+    if (ix + 0.5 >= minReqW && iy + 0.5 >= minReqH) {
       visibleFrameCount += 1;
     }
     sumCx += (sx0 + sx1) / 2;
     sumCy += (sy0 + sy1) / 2;
   }
-  const avgSx = sumCx / frames.length - stageW / 2;
-  const avgSy = sumCy / frames.length - stageH / 2;
+  const avgSx = sumCx / targets.length - stageW / 2;
+  const avgSy = sumCy / targets.length - stageH / 2;
   const absX = Math.abs(avgSx);
   const absY = Math.abs(avgSy);
   let compassDirection: OffscreenCompassDirection = '右下方';
@@ -4182,8 +4215,8 @@ export function evaluateBoardCameraVisibility(
 
 /**
  * 借鉴 Figma / tldraw 的画布平移软边界约束：
- * 允许人类将任意画框摆到原视口外并跟随查看，但限制相机平移始终在内容总包围盒边缘留至少 20% 视口锚点，
- * 物理杜绝误滑触控板把全部画框彻底甩出屏幕外十万像素导致迷失。
+ * 与 evaluateBoardCameraVisibility 共用完全一致的安全可视区与最小交叠判据，向全部可见画框与便签的
+ * 有效相机矩形集合做最近欧氏投影：任何已可见的概览/边缘镜头 0 偏移放行，越界镜头精确锚定在最近内容边缘。
  */
 export function clampBoardCameraToContent(
   cam: { x: number; y: number; zoom: number },
@@ -4192,27 +4225,28 @@ export function clampBoardCameraToContent(
   frames: readonly Pick<DesignBoardFrame, 'x' | 'y' | 'width' | 'height'>[],
   notes?: readonly Pick<DesignBoardNote, 'x' | 'y' | 'width' | 'height'>[],
 ): { x: number; y: number } {
-  if ((!frames.length && !(notes && notes.length)) || stageW < 120 || stageH < 120 || !(cam.zoom > 0)) {
+  const targets: ReadonlyArray<{ x: number; y: number; width: number; height: number }> = [
+    ...frames,
+    ...(notes ?? []),
+  ];
+  if (!targets.length || stageW < 120 || stageH < 120 || !(cam.zoom > 0)) {
     return { x: cam.x, y: cam.y };
   }
-  const anchorLeft = Math.min(160, stageW * 0.35, Math.max(64, stageW * 0.14));
-  const anchorRight = anchorLeft;
-  const anchorTop = Math.min(120, stageH * 0.3, Math.max(48, stageH * 0.12));
-  // 底部安全留白严格高于 72px 浮动工具栏，且逐帧投影到最近有效相机矩形，防止 L 形摆位落入总包围盒空白角导致全黑
-  const anchorBottom = Math.min(168, stageH * 0.42, Math.max(104, stageH * 0.18));
-
-  const targets: ReadonlyArray<{ x: number; y: number; width: number; height: number }> =
-    frames.length > 0 ? frames : (notes ?? []);
+  const { safeLeft, safeTop, safeRight, safeBottom, safeW, safeH } =
+    computeBoardVisibilitySafeBox(stageW, stageH);
 
   let bestX = cam.x;
   let bestY = cam.y;
   let bestDist2 = Infinity;
 
   for (const item of targets) {
-    const minCamX = anchorLeft - (item.x + item.width) * cam.zoom;
-    const maxCamX = stageW - anchorRight - item.x * cam.zoom;
-    const minCamY = anchorTop - (item.y + item.height) * cam.zoom;
-    const maxCamY = stageH - anchorBottom - item.y * cam.zoom;
+    const sw = Math.max(0, item.width * cam.zoom);
+    const sh = Math.max(0, item.height * cam.zoom);
+    const { minReqW, minReqH } = computeBoardItemRequiredOverlap(sw, sh, safeW, safeH);
+    const minCamX = safeLeft + minReqW - (item.x + item.width) * cam.zoom;
+    const maxCamX = safeRight - minReqW - item.x * cam.zoom;
+    const minCamY = safeTop + minReqH - (item.y + item.height) * cam.zoom;
+    const maxCamY = safeBottom - minReqH - item.y * cam.zoom;
 
     const cx =
       minCamX <= maxCamX

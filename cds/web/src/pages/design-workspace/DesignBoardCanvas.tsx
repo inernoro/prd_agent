@@ -1210,12 +1210,14 @@ export function DesignBoardCanvas({
     const el = stageRef.current;
     const stageW = el ? el.clientWidth || el.getBoundingClientRect().width : 0;
     const stageH = el ? el.clientHeight || el.getBoundingClientRect().height : 0;
+    const visibleNotes = notesVisibleRef.current ? curBoard.notes : undefined;
+    const hasContent = curBoard.frames.length > 0 || (visibleNotes?.length ?? 0) > 0;
     const vis =
-      !presentMode && curBoard.frames.length > 0 && stageW >= 120 && stageH >= 120
-        ? evaluateBoardCameraVisibility(c, stageW, stageH, curBoard.frames)
+      !presentMode && hasContent && stageW >= 120 && stageH >= 120
+        ? evaluateBoardCameraVisibility(c, stageW, stageH, curBoard.frames, visibleNotes)
         : { visibleFrameCount: curBoard.frames.length, hasVisibleFrame: true, compassDirection: '右下方' as const };
-    setOffscreenDirection(!vis.hasVisibleFrame && curBoard.frames.length > 0 ? vis.compassDirection : null);
-    if (userMovedCameraRef.current && !embedMode && (vis.hasVisibleFrame || curBoard.frames.length === 0)) {
+    setOffscreenDirection(!vis.hasVisibleFrame && hasContent ? vis.compassDirection : null);
+    if (userMovedCameraRef.current && !embedMode && (vis.hasVisibleFrame || !hasContent)) {
       saveBoardCamera(
         projectId,
         curBoard.id,
@@ -1846,7 +1848,13 @@ export function DesignBoardCanvas({
         !currentBoard.summaryProjection &&
         !currentBoard.frames.some(f => f.htmlOmitted);
       if (hasFullFrames && stageW >= 120 && stageH >= 120) {
-        const vis = evaluateBoardCameraVisibility(remembered, stageW, stageH, currentBoard.frames);
+        const vis = evaluateBoardCameraVisibility(
+          remembered,
+          stageW,
+          stageH,
+          currentBoard.frames,
+          notesVisibleRef.current ? currentBoard.notes : undefined,
+        );
         if (!vis.hasVisibleFrame) {
           clearSavedBoardCamera(projectId, currentBoard.id, sheetKeyForCam);
         } else {
@@ -1916,7 +1924,13 @@ export function DesignBoardCanvas({
       const stageW = stageEl ? stageEl.clientWidth || stageEl.getBoundingClientRect().width : 0;
       const stageH = stageEl ? stageEl.clientHeight || stageEl.getBoundingClientRect().height : 0;
       if (currentBoard.frames.length > 0 && stageW >= 120 && stageH >= 120) {
-        const vis = evaluateBoardCameraVisibility(remembered, stageW, stageH, currentBoard.frames);
+        const vis = evaluateBoardCameraVisibility(
+          remembered,
+          stageW,
+          stageH,
+          currentBoard.frames,
+          notesVisibleRef.current ? currentBoard.notes : undefined,
+        );
         if (vis.hasVisibleFrame) {
           userMovedCameraRef.current = true;
           applyCameraDom(remembered.x, remembered.y, remembered.zoom, true);

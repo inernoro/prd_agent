@@ -229,6 +229,16 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
     const lVis = evaluateBoardCameraVisibility({ x: lClamped.x, y: lClamped.y, zoom: 0.0691 }, 1440, 900, lShapeFrames);
     expect(lVis.hasVisibleFrame).toBe(true);
     expect(lVis.visibleFrameCount).toBeGreaterThanOrEqual(1);
+
+    // 10. 边缘已可见概览镜头与远端独立便签镜头均 0 偏移放行，且顶部极限钳位点与可见性判据严格代数一致
+    const edgeCam = { x: 24 + 64 - (9013 + 1440) * 0.5, y: 16 + 64 - (56 + 900) * 0.5, zoom: 0.5 };
+    expect(evaluateBoardCameraVisibility(edgeCam, 1440, 900, lShapeFrames).hasVisibleFrame).toBe(true);
+    expect(clampBoardCameraToContent(edgeCam, 1440, 900, lShapeFrames)).toEqual({ x: edgeCam.x, y: edgeCam.y });
+
+    const farNotes = [{ x: 18000, y: 500, width: 360, height: 220 }];
+    const noteCam = { x: 400 - 18000 * 1, y: 300 - 500 * 1, zoom: 1 };
+    expect(clampBoardCameraToContent(noteCam, 1440, 900, lShapeFrames, farNotes)).toEqual({ x: noteCam.x, y: noteCam.y });
+    expect(evaluateBoardCameraVisibility(noteCam, 1440, 900, lShapeFrames, farNotes).hasVisibleFrame).toBe(true);
   });
 
   it('真实浏览器 E2E：6.4MB 大草稿盲镜头防黑屏自愈、4x4 格式化轻量秒存刷新保持，以及人类拖到初始视口外并原位刷新 100% 恢复', async () => {
