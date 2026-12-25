@@ -88,7 +88,7 @@ PRD Agent 是工程名称，MAP 是产品平台：围绕产品知识、需求、
 
 自动构建按改动选择任务，单次 CI 从开始执行到汇总限十分钟，超时失败。分支运行轻量回归，重型验证留在相关主干提交或手动演练。触发与验收判据见 [验证规则](.claude/rules/cds-first-verification.md)，已有自动 CI 时勿重复触发，勿为触发擅建 PR。生产热修须在 CDS 取得绑定正式目标与完整提交的单次批准，由批准人本人点击「确认批准」。详见 [线上热修发布](.claude/skills/production-hotfix-release/SKILL.md)。
 
-**5.3 PR 授权** 默认开发交付为 commit + push，仅包含本任务可交付变更。用户限定只读、先审视、仅本地或暂缓合并时按其要求。显式委托 [game-over](.claude/skills/game-over/SKILL.md) 即授权本任务创建或复用 PR、跟踪 CI 和评审、修复并在门禁通过后合并。其他情况创建 PR、合并分别需要明确授权。新建 PR 用 Ready 状态并关闭 GitHub 自动合并，由受托 Agent 按[合并前复核](.claude/rules/pre-merge-recheck.md) 核对当前提交再合并。授权不延伸到历史 PR、删除分支或正式发布。
+**5.3 PR 授权** 默认开发交付为 commit + push，仅包含本任务可交付变更。用户限定只读、先审视、仅本地或暂缓合并时按其要求。显式委托 [game-over](.claude/skills/game-over/SKILL.md) 即授权本任务创建或复用 PR、跟踪 CI 和评审、修复并在门禁通过后合并。创建 PR 无需另行授权；其他情况合并需要明确授权。新建 PR 用 Ready 状态并关闭 GitHub 自动合并，由受托 Agent 按[合并前复核](.claude/rules/pre-merge-recheck.md) 核对当前提交再合并。授权不延伸到历史 PR、删除分支或正式发布。
 
 **5.4 PR 描述**：使用 [.github/pull_request_template.md](.github/pull_request_template.md)，包含摘要、按端分组的改动 diff、测试、风险与已知边界；无适用内容写“无”，自动生成的简略描述也须补全。
 
