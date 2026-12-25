@@ -1210,12 +1210,14 @@ export function DesignBoardCanvas({
     const el = stageRef.current;
     const stageW = el ? el.clientWidth || el.getBoundingClientRect().width : 0;
     const stageH = el ? el.clientHeight || el.getBoundingClientRect().height : 0;
+    const visibleNotes = isMobile || notesVisibleRef.current ? curBoard.notes : undefined;
+    const hasContent = curBoard.frames.length > 0 || (visibleNotes?.length ?? 0) > 0;
     const vis =
-      !presentMode && curBoard.frames.length > 0 && stageW >= 120 && stageH >= 120
-        ? evaluateBoardCameraVisibility(c, stageW, stageH, curBoard.frames)
+      !presentMode && hasContent && stageW >= 120 && stageH >= 120
+        ? evaluateBoardCameraVisibility(c, stageW, stageH, curBoard.frames, visibleNotes)
         : { visibleFrameCount: curBoard.frames.length, hasVisibleFrame: true, compassDirection: '右下方' as const };
-    setOffscreenDirection(!vis.hasVisibleFrame && curBoard.frames.length > 0 ? vis.compassDirection : null);
-    if (userMovedCameraRef.current && !embedMode && (vis.hasVisibleFrame || curBoard.frames.length === 0)) {
+    setOffscreenDirection(!vis.hasVisibleFrame && hasContent ? vis.compassDirection : null);
+    if (userMovedCameraRef.current && !embedMode && (vis.hasVisibleFrame || !hasContent)) {
       saveBoardCamera(
         projectId,
         curBoard.id,
@@ -1225,7 +1227,7 @@ export function DesignBoardCanvas({
     }
     setZoom(c.zoom);
     setPan({ x: Math.round(c.x), y: Math.round(c.y) });
-  }, [embedMode, presentMode, projectId]);
+  }, [embedMode, isMobile, presentMode, projectId]);
 
   const applyCameraDom = useCallback((rawX: number, rawY: number, nextZ: number, syncReact = true) => {
     const clampedZ = Number(Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, nextZ)).toFixed(4));
@@ -1233,14 +1235,16 @@ export function DesignBoardCanvas({
     const el = stageRef.current;
     const stageW = el ? el.clientWidth || el.getBoundingClientRect().width : 0;
     const stageH = el ? el.clientHeight || el.getBoundingClientRect().height : 0;
+    const visibleNotes = isMobile || notesVisibleRef.current ? curBoard.notes : undefined;
+    const hasContent = curBoard.frames.length > 0 || (visibleNotes?.length ?? 0) > 0;
     const clampedPos =
-      !presentMode && curBoard.frames.length > 0 && stageW >= 120 && stageH >= 120
+      !presentMode && hasContent && stageW >= 120 && stageH >= 120
         ? clampBoardCameraToContent(
             { x: rawX, y: rawY, zoom: clampedZ },
             stageW,
             stageH,
             curBoard.frames,
-            notesVisibleRef.current ? curBoard.notes : undefined,
+            visibleNotes,
           )
         : { x: rawX, y: rawY };
     const nextX = clampedPos.x;
@@ -1310,7 +1314,7 @@ export function DesignBoardCanvas({
         }, 90);
       }
     }
-  }, [flushCameraReactState, presentMode]);
+  }, [flushCameraReactState, isMobile, presentMode]);
 
   const animateCameraTo = useCallback(
     (targetX: number, targetY: number, targetZoom: number, immediate = false) => {
@@ -1668,7 +1672,8 @@ export function DesignBoardCanvas({
       immediate = false,
     ) => {
       const el = stageRef.current;
-      if (!el || !frames.length || window.innerWidth < 768) return;
+      const includeNotes = notesVisibleRef.current && (notes?.length ?? 0) > 0;
+      if (!el || (!frames.length && !includeNotes) || window.innerWidth < 768) return;
       // 使用未受 RouteMotion 卡片展开缩放影响的本地布局宽高，防止首帧 getBoundingClientRect 被缩窄导致多列偏右
       const stageW = el.clientWidth || el.getBoundingClientRect().width;
       const stageH = el.clientHeight || el.getBoundingClientRect().height;
@@ -1721,7 +1726,12 @@ export function DesignBoardCanvas({
       immediate = false,
     ) => {
       const el = stageRef.current;
-      if (!el || !frames.length || window.innerWidth < 768) return;
+      const includeNotes = notesVisibleRef.current && (notes?.length ?? 0) > 0;
+      if (!el || (!frames.length && !includeNotes) || window.innerWidth < 768) return;
+      if (!frames.length) {
+        fitAllFrames(frames, notes, immediate);
+        return;
+      }
       const stageW = el.clientWidth || el.getBoundingClientRect().width;
       const stageH = el.clientHeight || el.getBoundingClientRect().height;
       if (stageW < 120 || stageH < 120) return;
@@ -1775,7 +1785,7 @@ export function DesignBoardCanvas({
       if (!immediate) userMovedCameraRef.current = true;
       animateCameraTo(targetX, targetY, nextZoom, immediate);
     },
-    [embedMode, animateCameraTo],
+    [embedMode, animateCameraTo, fitAllFrames],
   );
 
   const focusSingleFrame = useCallback(
@@ -1841,12 +1851,19 @@ export function DesignBoardCanvas({
       const stageEl = stageRef.current;
       const stageW = stageEl ? stageEl.clientWidth || stageEl.getBoundingClientRect().width : 0;
       const stageH = stageEl ? stageEl.clientHeight || stageEl.getBoundingClientRect().height : 0;
-      const hasFullFrames =
-        currentBoard.frames.length > 0 &&
+      const visibleNotes = isMobile || notesVisibleRef.current ? currentBoard.notes : undefined;
+      const hasFullContent =
         !currentBoard.summaryProjection &&
-        !currentBoard.frames.some(f => f.htmlOmitted);
-      if (hasFullFrames && stageW >= 120 && stageH >= 120) {
-        const vis = evaluateBoardCameraVisibility(remembered, stageW, stageH, currentBoard.frames);
+        !currentBoard.frames.some(f => f.htmlOmitted) &&
+        (currentBoard.frames.length > 0 || (visibleNotes?.length ?? 0) > 0);
+      if (hasFullContent && stageW >= 120 && stageH >= 120) {
+        const vis = evaluateBoardCameraVisibility(
+          remembered,
+          stageW,
+          stageH,
+          currentBoard.frames,
+          visibleNotes,
+        );
         if (!vis.hasVisibleFrame) {
           clearSavedBoardCamera(projectId, currentBoard.id, sheetKeyForCam);
         } else {
@@ -1915,8 +1932,15 @@ export function DesignBoardCanvas({
       const stageEl = stageRef.current;
       const stageW = stageEl ? stageEl.clientWidth || stageEl.getBoundingClientRect().width : 0;
       const stageH = stageEl ? stageEl.clientHeight || stageEl.getBoundingClientRect().height : 0;
-      if (currentBoard.frames.length > 0 && stageW >= 120 && stageH >= 120) {
-        const vis = evaluateBoardCameraVisibility(remembered, stageW, stageH, currentBoard.frames);
+      const visibleNotes = isMobile || notesVisibleRef.current ? currentBoard.notes : undefined;
+      if ((currentBoard.frames.length > 0 || (visibleNotes?.length ?? 0) > 0) && stageW >= 120 && stageH >= 120) {
+        const vis = evaluateBoardCameraVisibility(
+          remembered,
+          stageW,
+          stageH,
+          currentBoard.frames,
+          visibleNotes,
+        );
         if (vis.hasVisibleFrame) {
           userMovedCameraRef.current = true;
           applyCameraDom(remembered.x, remembered.y, remembered.zoom, true);
@@ -5803,7 +5827,9 @@ export function DesignBoardCanvas({
           {statusMessage}
         </span>
 
-        {!isMobile && offscreenDirection && activeBoard.frames.length > 0 && (
+        {!isMobile &&
+          offscreenDirection &&
+          (activeBoard.frames.length > 0 || (notesVisible && (activeBoard.notes?.length ?? 0) > 0)) && (
           <div className="db-offscreen-recovery-dock">
             <button
               type="button"
