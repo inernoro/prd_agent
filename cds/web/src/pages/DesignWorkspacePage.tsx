@@ -264,23 +264,25 @@ export function DesignWorkspacePage() {
   const boardSaveInFlightRef = useRef<Record<string, Promise<void> | undefined>>({});
   const pendingBoardDraftRef = useRef<Record<string, DesignBoardEntry>>({});
   const dirtyBoardRef = useRef<Record<string, DesignBoardEntry>>({});
+  const inFlightSaveEntryRef = useRef<
+    Record<string, { snapshot: DesignBoardEntry; payload: DesignBoardEntry & { requestId: string } }>
+  >({});
   const latestServerRevisionRef = useRef<Record<string, number>>({});
   const syncedServerBoardHtmlRef = useRef<Record<string, Map<string, string>>>({});
   const [boardSaveStatusByKey, setBoardSaveStatusByKey] = useState<Record<string, BoardSaveStatus>>({});
   const recordSyncedBoardHtml = useCallback((bKey: string, board: DesignBoardEntry) => {
     const map = new Map<string, string>();
-    const activeSheet = board.viewedSheetId ?? board.sheetId ?? board.activeSheetId ?? 'sheet-1';
+    const activeSheet =
+      board.viewedSheetId ?? board.sheetId ?? board.activeSheetId ?? board.sheets?.[0]?.id ?? 'sheet-1';
     for (const f of board.frames ?? []) {
       if (!f.htmlOmitted && typeof f.html === 'string') {
         map.set(`${activeSheet}:${f.id}`, f.html);
-        map.set(`any:${f.id}`, f.html);
       }
     }
     for (const s of board.sheets ?? []) {
       for (const f of s.frames ?? []) {
         if (!f.htmlOmitted && typeof f.html === 'string') {
           map.set(`${s.id}:${f.id}`, f.html);
-          map.set(`any:${f.id}`, f.html);
         }
       }
     }
@@ -597,13 +599,13 @@ export function DesignWorkspacePage() {
       const syncedMap = syncedServerBoardHtmlRef.current[bKey];
       if (!syncedMap || syncedMap.size === 0) return rawPayload;
       const minStripChars = opts?.stripAllUnchanged || rawPayload.frames.length > 24 ? 0 : 1024;
-      const sheetKeyForRoot = effectiveEditSheetId || 'sheet-1';
+      const sheetKeyForRoot = effectiveEditSheetId || rawPayload.sheets?.[0]?.id || 'sheet-1';
       const stripFrames = (frames: DesignBoardFrame[], sKey: string): DesignBoardFrame[] =>
         frames.map(f => {
           if (
             typeof f.html === 'string' &&
             f.html.length >= minStripChars &&
-            (syncedMap.get(`${sKey}:${f.id}`) === f.html || syncedMap.get(`any:${f.id}`) === f.html)
+            syncedMap.get(`${sKey}:${f.id}`) === f.html
           ) {
             const { html: _h, ...light } = f;
             return light;
@@ -635,7 +637,11 @@ export function DesignWorkspacePage() {
     }
     const snapshot = pendingBoardDraftRef.current[bKey];
     if (!snapshot) return !dirtyBoardRef.current[bKey];
-    const payload = buildDeltaSavePayloadForKey(bKey, snapshot);
+    const payload = {
+      ...buildDeltaSavePayloadForKey(bKey, snapshot),
+      requestId: crypto.randomUUID(),
+    };
+    inFlightSaveEntryRef.current[bKey] = { snapshot, payload };
     let shouldFlushFollowup = false;
     let succeeded = false;
     setBoardSaveStatusByKey(prev => (prev[bKey] === 'saving' ? prev : { ...prev, [bKey]: 'saving' }));
@@ -696,6 +702,7 @@ export function DesignWorkspacePage() {
           );
         }
       } finally {
+        delete inFlightSaveEntryRef.current[bKey];
         delete boardSaveInFlightRef.current[bKey];
       }
     })();
@@ -710,27 +717,51 @@ export function DesignWorkspacePage() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
-    const flushPendingViaKeepalive = (event?: BeforeUnloadEvent) => {
-      const pendingKeys = Object.keys(pendingBoardDraftRef.current);
-      const inFlightKeys = Object.keys(boardSaveInFlightRef.current);
-      if (!pendingKeys.length && !inFlightKeys.length) return;
+    const utf8ByteLength = (value: string): number => new TextEncoder().encode(value).byteLength;
+    const dispatchedKeepalivePayloads = new Map<string, string>();
+    const collectUnsavedBoardKeys = (): string[] =>
+      Array.from(
+        new Set([
+          ...Object.keys(pendingBoardDraftRef.current),
+          ...Object.keys(dirtyBoardRef.current),
+        ]),
+      );
+    const dispatchUnloadSaves = (event?: BeforeUnloadEvent, isFinalPageHide = false) => {
+      const unsavedKeys = collectUnsavedBoardKeys();
+      if (!unsavedKeys.length) return;
       let hasOversizeUnsaved = false;
-      for (const bKey of pendingKeys) {
-        const snapshot = pendingBoardDraftRef.current[bKey];
+      for (const bKey of unsavedKeys) {
+        const snapshot = pendingBoardDraftRef.current[bKey] ?? dirtyBoardRef.current[bKey];
         if (!snapshot) continue;
-        if (boardSaveTimersRef.current[bKey]) {
-          window.clearTimeout(boardSaveTimersRef.current[bKey]);
-          delete boardSaveTimersRef.current[bKey];
-        }
         const sep = bKey.indexOf(':');
         if (sep <= 0) continue;
         const targetProject = bKey.slice(0, sep);
         const targetBoardId = bKey.slice(sep + 1);
-        const deltaPayload = buildDeltaSavePayloadForKey(bKey, snapshot, { stripAllUnchanged: true });
-        const serialized = JSON.stringify(deltaPayload);
-        if (serialized.length <= 60_000) {
-          if (!boardSaveInFlightRef.current[bKey]) {
+        const inFlightEntry = inFlightSaveEntryRef.current[bKey];
+        let serialized = '';
+        if (inFlightEntry && inFlightEntry.snapshot === snapshot) {
+          const candidate = JSON.stringify(inFlightEntry.payload);
+          if (utf8ByteLength(candidate) <= 60_000) {
+            serialized = candidate;
+          }
+        }
+        if (!serialized) {
+          const deltaPayload = {
+            ...buildDeltaSavePayloadForKey(bKey, snapshot, { stripAllUnchanged: true }),
+            requestId: crypto.randomUUID(),
+          };
+          serialized = JSON.stringify(deltaPayload);
+        }
+        if (utf8ByteLength(serialized) <= 60_000) {
+          if (boardSaveTimersRef.current[bKey]) {
+            window.clearTimeout(boardSaveTimersRef.current[bKey]);
+            delete boardSaveTimersRef.current[bKey];
+          }
+          if (isFinalPageHide) {
             delete pendingBoardDraftRef.current[bKey];
+          }
+          if (dispatchedKeepalivePayloads.get(bKey) !== serialized) {
+            dispatchedKeepalivePayloads.set(bKey, serialized);
             try {
               void window.fetch(
                 apiUrl(`${designPath(targetProject)}/boards/${encodeURIComponent(targetBoardId)}`),
@@ -750,16 +781,13 @@ export function DesignWorkspacePage() {
           hasOversizeUnsaved = true;
         }
       }
-      if (event && 'returnValue' in event && (hasOversizeUnsaved || inFlightKeys.some(k => {
-        const snap = dirtyBoardRef.current[k];
-        return snap ? JSON.stringify(buildDeltaSavePayloadForKey(k, snap, { stripAllUnchanged: true })).length > 60_000 : false;
-      }))) {
+      if (event && hasOversizeUnsaved && 'returnValue' in event) {
         event.preventDefault();
         event.returnValue = '';
       }
     };
-    const onBeforeUnload = (event: BeforeUnloadEvent) => flushPendingViaKeepalive(event);
-    const onPageHide = () => flushPendingViaKeepalive();
+    const onBeforeUnload = (event: BeforeUnloadEvent) => dispatchUnloadSaves(event, false);
+    const onPageHide = () => dispatchUnloadSaves(undefined, true);
     window.addEventListener('beforeunload', onBeforeUnload);
     window.addEventListener('pagehide', onPageHide);
     return () => {

@@ -2331,14 +2331,17 @@ export function DesignBoardCanvas({
           const g = pendingGeo.notes.get(n.id);
           return g ? { ...n, x: g.x, y: g.y } : n;
         });
-        ctx.onUpdateBoard({
-          ...ctx.activeBoard,
-          ...(dragState.kind === 'resize-frame'
-            ? { deviceHint: summarizeBoardDeviceHint(nextFrames) }
-            : {}),
-          frames: nextFrames,
-          ...(nextNotes ? { notes: nextNotes } : {}),
-        });
+        ctx.onUpdateBoard(
+          {
+            ...ctx.activeBoard,
+            ...(dragState.kind === 'resize-frame'
+              ? { deviceHint: summarizeBoardDeviceHint(nextFrames) }
+              : {}),
+            frames: nextFrames,
+            ...(nextNotes ? { notes: nextNotes } : {}),
+          },
+          { immediate: true },
+        );
       }
     };
 
@@ -2692,11 +2695,12 @@ export function DesignBoardCanvas({
       liveAspect,
     );
     const arrangedNotes = alignNotesToFrames(arrangedFrames, activeBoard.notes);
+    const unlockedPayloadFrames = arrangedFrames.map(f => ({ ...f, manualPos: false }));
     onUpdateBoard(
       {
         ...activeBoard,
         defaultLayout: mode,
-        frames: arrangedFrames,
+        frames: unlockedPayloadFrames,
         ...(arrangedNotes ? { notes: arrangedNotes } : {}),
       },
       { immediate: true },

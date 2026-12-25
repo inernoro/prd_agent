@@ -3956,7 +3956,7 @@ export function resolveGridColumnsForLayoutMode(
   const count = Math.max(1, frames.length);
   if (mode === 'compare-2') return Math.min(2, count);
   if (mode === 'grid-4') return Math.min(4, count);
-  if (mode === 'row') return Math.min(6, count);
+  if (mode === 'row') return count;
   if (mode === 'autofit' || mode === 'freeform') {
     if (count <= 2) return count;
     if (count <= 4) return 2;
@@ -3979,8 +3979,13 @@ export function computeNextGridFramePosition(
     return { x: 40, y: hasLinkedNote ? 256 : 56 };
   }
   const allProbe = [...existingFrames, { width: newSize.width, height: newSize.height }];
-  const cols = resolveGridColumnsForLayoutMode(allProbe, mode);
   const gapX = allProbe.some(f => f.width >= 800) ? 56 : 32;
+  if (mode === 'row') {
+    const maxRight = Math.max(...existingFrames.map(f => f.x + f.width), 8);
+    const rowY = existingFrames[0]?.y ?? (hasLinkedNote ? 256 : 56);
+    return { x: Math.round(maxRight + gapX), y: rowY };
+  }
+  const cols = resolveGridColumnsForLayoutMode(allProbe, mode);
   const baseGapY = allProbe.some(f => f.width >= 800) ? 104 : 76;
   const notePad = hasLinkedNote ? 192 : 0;
   const chromeClearance = estimateCounterScaledChromeClearance(newSize);

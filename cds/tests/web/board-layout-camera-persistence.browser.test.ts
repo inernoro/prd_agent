@@ -107,6 +107,68 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
     expect(afterHumanDelete.board.frames.find(f => f.code === 'h1')).toMatchObject({ x: 120, y: 90, manualPos: true });
     expect(afterHumanDelete.board.frames.find(f => f.code === 'h2')).toMatchObject({ x: 140, y: 960, manualPos: true });
 
+    // 4. 格式化清除 manualPos 锁定：人类手工摆位后执行 compare-2 格式化保存，服务端 manualPos 必须彻底清空
+    const formattedAfterPin = await svc.update(projectId, humanActor, holeBoard.board.id, {
+      revision: afterHumanDelete.board.revision,
+      defaultLayout: 'compare-2',
+      frames: arrangeBoardFrames(afterHumanDelete.board.frames, 'compare-2'),
+    });
+    expect(formattedAfterPin.board.frames.every(f => f.manualPos === undefined)).toBe(true);
+
+    // 5. row 单行排布追加第 7、第 8 帧时不折行，严格续接在单行右侧末尾
+    const rowBoard = await svc.create(projectId, agentActor, {
+      title: '单行流式草稿',
+      defaultLayout: 'row',
+      empty: true,
+    });
+    let latestRowBoard = rowBoard.board;
+    for (let i = 1; i <= 8; i += 1) {
+      const up = await svc.upsertFrame(projectId, agentActor, latestRowBoard.id, {
+        code: `r${i}`,
+        title: `单行 ${i}`,
+        width: 375,
+        height: 660,
+        html: `<html><body>row-${i}</body></html>`,
+      });
+      latestRowBoard = up.board;
+    }
+    expect(new Set(latestRowBoard.frames.map(f => f.y)).size).toBe(1);
+    for (let i = 1; i < latestRowBoard.frames.length; i += 1) {
+      expect(latestRowBoard.frames[i]!.x).toBeGreaterThan(
+        latestRowBoard.frames[i - 1]!.x + latestRowBoard.frames[i - 1]!.width,
+      );
+    }
+
+    // 6. 部分画框带显式坐标、部分画框漏传 x/y 时：保留显式坐标画框不动，仅给漏传画框分配无重叠空位
+    const partialBoard = await svc.create(projectId, agentActor, {
+      title: '部分显式坐标草稿',
+      defaultLayout: 'grid-4',
+      frames: [
+        { code: 'p1', title: '固定 1', x: 180, y: 120, width: 1280, height: 800, html: '<html>p1</html>' },
+        { code: 'p2', title: '固定 2', x: 1620, y: 120, width: 1280, height: 800, html: '<html>p2</html>' },
+        { code: 'p3', title: '漏传坐标 3', width: 1280, height: 800, html: '<html>p3</html>' },
+      ],
+    });
+    expect(partialBoard.board.frames.find(f => f.code === 'p1')).toMatchObject({ x: 180, y: 120 });
+    expect(partialBoard.board.frames.find(f => f.code === 'p2')).toMatchObject({ x: 1620, y: 120 });
+    const p3 = partialBoard.board.frames.find(f => f.code === 'p3')!;
+    expect(p3.x >= 1620 + 1280 || p3.y >= 120 + 800).toBe(true);
+
+    // 7. 历史 freeform 草稿（无 manualPos）删除单帧时不擅自重排其余画框的既有坐标
+    const legacyFreeform = await svc.create(projectId, humanActor, {
+      title: '历史自由摆位草稿',
+      defaultLayout: 'freeform',
+      arrangeLayout: false,
+      frames: [
+        { code: 'leg1', title: '旧帧 1', x: 100, y: 100, width: 800, height: 600, html: '<html>1</html>' },
+        { code: 'leg2', title: '旧叠放帧 2', x: 260, y: 180, width: 800, height: 600, html: '<html>2</html>' },
+        { code: 'leg3', title: '待删旧帧 3', x: 6400, y: 100, width: 800, height: 600, html: '<html>3</html>' },
+      ],
+    });
+    const afterLegacyDel = await svc.deleteFrame(projectId, humanActor, legacyFreeform.board.id, 'leg3');
+    expect(afterLegacyDel.board.frames.find(f => f.code === 'leg1')).toMatchObject({ x: 100, y: 100 });
+    expect(afterLegacyDel.board.frames.find(f => f.code === 'leg2')).toMatchObject({ x: 260, y: 180 });
+
     // Pure math checks for arrangeBoardFrames & clampBoardCameraToContent & evaluateBoardCameraVisibility
     const arranged2 = arrangeBoardFrames(afterHumanDelete.board.frames, 'compare-2');
     expect(arranged2.every(f => f.manualPos === undefined)).toBe(true);
@@ -278,12 +340,24 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
           if (req.method() === 'PUT') {
             const rawBody = req.postData() ?? '{}';
             putPayloadSizes.push(Buffer.byteLength(rawBody, 'utf8'));
-            const updated = await svc.update(projectId, humanActor, 'BRD-1EAC59', JSON.parse(rawBody));
-            return route.fulfill({
-              status: 200,
-              contentType: 'application/json',
-              body: JSON.stringify({ projectId, board: updated.board }),
-            });
+            try {
+              const updated = await svc.update(projectId, humanActor, 'BRD-1EAC59', JSON.parse(rawBody));
+              return route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({ projectId, board: updated.board }),
+              });
+            } catch (err) {
+              const status =
+                err && typeof err === 'object' && 'status' in err && typeof (err as { status: unknown }).status === 'number'
+                  ? (err as { status: number }).status
+                  : 500;
+              return route.fulfill({
+                status,
+                contentType: 'application/json',
+                body: JSON.stringify({ error: err instanceof Error ? err.message : 'update_failed' }),
+              });
+            }
           }
         }
         if (pathname.startsWith('/api/')) {
@@ -418,6 +492,14 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
         return { left: node.style.left, top: node.style.top };
       });
       expect(instantPosAfterReload).toEqual(instantPosBeforeReload);
+      const savedAfterDrag = await svc.get(projectId, humanActor, 'BRD-1EAC59');
+      expect(savedAfterDrag.frames.find(f => f.code === '5a')?.manualPos).toBe(true);
+
+      // 4b. Clicking "2×2" after manual drag explicitly clears manualPos on the server and persists after reload
+      await page.getByTestId('layout-preset-compare-2').click();
+      await expect.poll(async () => (await svc.get(projectId, humanActor, 'BRD-1EAC59')).defaultLayout).toBe('compare-2');
+      const savedAfterReformat = await svc.get(projectId, humanActor, 'BRD-1EAC59');
+      expect(savedAfterReformat.frames.every(f => f.manualPos === undefined)).toBe(true);
 
       // 5. Extreme panning attempt (dragging stage 15,000px away) is softly clamped so content never leaves the screen completely
       await page.keyboard.press('Shift+Digit1');

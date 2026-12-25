@@ -499,14 +499,22 @@ function sanitizeFrame(
       : Number.isFinite(Number(item.order)) && Number(item.order) >= 1
         ? Math.min(9999, Math.max(1, Math.round(Number(item.order))))
         : previous?.order;
+  const hasIncomingCoords =
+    Number.isFinite(Number(item.x)) || Number.isFinite(Number(item.y));
+  const coordsMoved =
+    Boolean(previous) &&
+    hasIncomingCoords &&
+    (x !== previous!.x || y !== previous!.y);
   const manualPos =
     item.manualPos === null || item.manualPos === false
       ? undefined
       : item.manualPos === true
         ? true
-        : previous?.manualPos
-          ? true
-          : undefined;
+        : coordsMoved
+          ? undefined
+          : previous?.manualPos
+            ? true
+            : undefined;
   const votes = sanitizeVotes(item.votes, previous?.votes);
   const comments = sanitizeComments(item.comments, previous?.comments);
 
@@ -974,7 +982,7 @@ function sanitizeIncomingSheetFramesAndNotes(
   prevFrames?: readonly DesignBoardFrame[],
   rawNotesInput?: readonly unknown[],
   rawEdgesInput?: unknown,
-  shouldArrange = true,
+  shouldArrange: boolean | 'auto' = 'auto',
 ): {
   frames: DesignBoardFrame[];
   notes?: DesignBoardNote[];
@@ -1073,25 +1081,48 @@ function sanitizeIncomingSheetFramesAndNotes(
   if (inlineNotes.length > 0) notes = inlineNotes;
   if (inlineEdges.length > 0) edges = inlineEdges;
 
-  const anyUnpositioned = rawFramesInput.some(
-    r =>
-      !r ||
-      typeof r !== 'object' ||
-      ((r as Record<string, unknown>).x === undefined && (r as Record<string, unknown>).y === undefined),
-  );
-  const allUnpositioned = rawFramesInput.every(
-    r =>
-      !r ||
-      typeof r !== 'object' ||
-      ((r as Record<string, unknown>).x === undefined && (r as Record<string, unknown>).y === undefined),
-  );
-  const pathologicalCoords = !frames.some(f => f.manualPos) && hasPathologicalAgentCoordinates(frames, defaultLayout);
+  const unpositionedFlags = rawFramesInput.map((r, idx) => {
+    if (!r || typeof r !== 'object') return true;
+    const obj = r as Record<string, unknown>;
+    if (obj.x !== undefined || obj.y !== undefined) return false;
+    const prev =
+      (typeof obj.id === 'string' ? prevById.get(obj.id) : undefined) ??
+      (typeof obj.code === 'string' ? prevByCode.get(obj.code.trim().toLowerCase()) : undefined);
+    return !prev;
+  });
+  const anyUnpositioned = unpositionedFlags.some(Boolean);
+  const allUnpositioned = unpositionedFlags.every(Boolean);
+
+  // 若部分画框显式给了坐标、部分画框漏传 x/y，仅给漏传画框分配下一个无重叠槽位，绝不改写已提供坐标的画框
+  if (frames.length > 1 && anyUnpositioned && !allUnpositioned) {
+    const hasLinked = Boolean(notes?.some(n => n.linkedFrameId));
+    const placed: DesignBoardFrame[] = frames.filter((_, idx) => !unpositionedFlags[idx]);
+    frames = frames.map((frame, idx) => {
+      if (!unpositionedFlags[idx]) return frame;
+      const slot = computeNextGridFramePosition(
+        placed,
+        { width: frame.width, height: frame.height },
+        hasLinked,
+        defaultLayout,
+      );
+      const updatedFrame = { ...frame, x: slot.x, y: slot.y };
+      placed.push(updatedFrame);
+      return updatedFrame;
+    });
+    if (notes?.length) {
+      notes = alignNotesToFrames(frames, notes);
+    }
+  }
+
+  const pathologicalCoords =
+    shouldArrange === 'auto' &&
+    !frames.some(f => f.manualPos) &&
+    hasPathologicalAgentCoordinates(frames, defaultLayout);
   if (
     frames.length > 0 &&
-    (shouldArrange ||
+    (shouldArrange === true ||
       pathologicalCoords ||
-      (allUnpositioned && (frames.length > 1 || addedInlineNotes)) ||
-      (anyUnpositioned && frames.length > 1 && !frames.some(f => f.manualPos)))
+      (shouldArrange === 'auto' && allUnpositioned && (frames.length > 1 || addedInlineNotes)))
   ) {
     const hasLinked = Boolean(notes?.some(n => n.linkedFrameId));
     frames = arrangeBoardFrames(frames, defaultLayout, hasLinked, notes);
@@ -1695,7 +1726,7 @@ export class DesignBoardService {
             undefined,
             rawSuppliedNotes,
             body.edges !== undefined ? body.edges : importedEdges,
-            body.arrangeLayout === true,
+            body.arrangeLayout === true ? true : body.arrangeLayout === false ? false : 'auto',
           );
           const newSheetId = allocateUniqueSheetId(existingSheets);
           const newSheetTitle =
@@ -1772,7 +1803,7 @@ export class DesignBoardService {
         undefined,
         rawNotes,
         body.edges !== undefined ? body.edges : importedEdges,
-        body.arrangeLayout === true,
+        body.arrangeLayout === true ? true : body.arrangeLayout === false ? false : 'auto',
       );
       let frames = cleanInitial.frames;
       let notes = cleanInitial.notes;
@@ -2280,12 +2311,24 @@ export class DesignBoardService {
           if (rawSheetFrames.length > MAX_BOARD_FRAMES) {
             rejectPlanning(422, 'board_too_many_frames', `纸张「${sheetTitle}」最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
           }
+          const explicitClearSheetLocks =
+            body.arrangeLayout === true ||
+            (sheetLayout !== 'freeform' &&
+              sheetLayout !== (prevSheet?.defaultLayout ?? current.defaultLayout) &&
+              !rawSheetFrames.some(
+                r => r && typeof r === 'object' && (r as Record<string, unknown>).manualPos === true,
+              ));
           const sheetFrames = rawSheetFrames.map((rf, fIdx) => {
             const fObj = rf && typeof rf === 'object' ? (rf as Record<string, unknown>) : {};
             const pf =
               (typeof fObj.id === 'string' ? prevFrameById.get(fObj.id) : undefined) ??
               (typeof fObj.code === 'string' ? prevFrameByCode.get(fObj.code.toLowerCase()) : undefined);
-            return sanitizeFrame(rf, fIdx, pf);
+            const sanitized = sanitizeFrame(rf, fIdx, pf);
+            if (explicitClearSheetLocks && sanitized.manualPos) {
+              const { manualPos: _cleared, ...unlocked } = sanitized;
+              return unlocked;
+            }
+            return sanitized;
           });
           const prevNoteById = new Map((prevSheet?.notes ?? []).map(n => [n.id, n]));
           let sheetNotes = prevSheet?.notes;
@@ -2354,12 +2397,23 @@ export class DesignBoardService {
           if (body.frames.length > MAX_BOARD_FRAMES) {
             rejectPlanning(422, 'board_too_many_frames', `单张纸张最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
           }
+          const explicitClearLocks =
+            body.arrangeLayout === true ||
+            (defaultLayout !== 'freeform' &&
+              !body.frames.some(
+                r => r && typeof r === 'object' && (r as Record<string, unknown>).manualPos === true,
+              ));
           frames = body.frames.map((raw, idx) => {
             const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
             const prev =
               (typeof obj.id === 'string' ? byId.get(obj.id) : undefined) ??
               (typeof obj.code === 'string' ? byCode.get(obj.code.toLowerCase()) : undefined);
-            return sanitizeFrame(raw, idx, prev);
+            const sanitized = sanitizeFrame(raw, idx, prev);
+            if (explicitClearLocks && sanitized.manualPos) {
+              const { manualPos: _cleared, ...unlocked } = sanitized;
+              return unlocked;
+            }
+            return sanitized;
           });
         }
 
@@ -2948,7 +3002,15 @@ export class DesignBoardService {
       checkBoardRevision(current, body, hitIndex >= 0);
       let targetFrame: DesignBoardFrame;
       if (hitIndex >= 0) {
-        targetFrame = sanitizeFrame({ ...nextFrames[hitIndex], ...body }, hitIndex, nextFrames[hitIndex]);
+        const patchedRaw: Record<string, unknown> = { ...nextFrames[hitIndex], ...body };
+        if (
+          body.manualPos === undefined &&
+          (body.x !== undefined || body.y !== undefined) &&
+          actor.kind === 'agent'
+        ) {
+          patchedRaw.manualPos = false;
+        }
+        targetFrame = sanitizeFrame(patchedRaw, hitIndex, nextFrames[hitIndex]);
         nextFrames[hitIndex] = targetFrame;
       } else {
         if (nextFrames.length >= MAX_BOARD_FRAMES) {
@@ -3249,10 +3311,11 @@ export class DesignBoardService {
             ((r as Record<string, unknown>).x === undefined && (r as Record<string, unknown>).y === undefined),
         );
         const pathologicalAgentReplace =
+          body.arrangeLayout !== false &&
           actor.kind === 'agent' &&
           !nextFrames.some(f => f.manualPos) &&
           hasPathologicalAgentCoordinates(nextFrames, nextLayout);
-        if (allUnpositioned || body.arrangeLayout !== false || pathologicalAgentReplace) {
+        if ((body.arrangeLayout !== false && allUnpositioned) || body.arrangeLayout !== false || pathologicalAgentReplace) {
           const hasLinked = nextNotes.some(n => n.linkedFrameId);
           nextFrames = arrangeBoardFrames(nextFrames, nextLayout, hasLinked, nextNotes);
           if (nextNotes.length) {
@@ -3382,11 +3445,14 @@ export class DesignBoardService {
           .filter(e => !removedNodeIds.has(e.fromNode) && !removedNodeIds.has(e.toNode))
           .map(e => structuredClone(e));
         const hasHumanPinned = nextFrames.some(f => f.manualPos);
+        const isStructuredGridMode =
+          targetSheet.defaultLayout === 'grid' ||
+          targetSheet.defaultLayout === 'compare-2' ||
+          targetSheet.defaultLayout === 'grid-4' ||
+          targetSheet.defaultLayout === 'autofit';
         const shouldAutoCompact =
           body.arrangeLayout === true ||
-          (body.arrangeLayout !== false &&
-            !hasHumanPinned &&
-            hasPathologicalAgentCoordinates(nextFrames, targetSheet.defaultLayout));
+          (body.arrangeLayout !== false && !hasHumanPinned && isStructuredGridMode);
         if (shouldAutoCompact && nextFrames.length > 0) {
           const hasLinked = nextNotes.some(n => n.linkedFrameId);
           nextFrames = arrangeBoardFrames(nextFrames, targetSheet.defaultLayout, hasLinked, nextNotes);
