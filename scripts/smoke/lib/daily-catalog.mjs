@@ -62,6 +62,8 @@ export const DEEP_CHECK_MAP = Object.freeze({
     next: '核对 TAPD 每日模型检查日志和网关当前默认路由' },
   'model-catalog:selector-runtime-contract': { featureLine: 'llm-gateway', title: '业务可选模型与网关实际可调用的一致',
     next: '去模型网关修正对应业务的逻辑模型挂载（输出里点名了哪个业务、什么失配）' },
+  'active-models:route-health': { featureLine: 'llm-gateway', title: '全量在用业务逻辑模型均有可用上游线路',
+    next: '去模型网关检查输出里点名的逻辑模型及其启用物理线路是否全部熔断或停用' },
   'visual-image:default-route': { featureLine: 'visual-creation', title: '生图默认路由能解析到可用上游',
     next: '去模型网关检查视觉创作的生图场景路由' },
   'visual-image:recent-outcomes': { featureLine: 'visual-creation', title: '最近真实生图的成功率', quietWarn: true,

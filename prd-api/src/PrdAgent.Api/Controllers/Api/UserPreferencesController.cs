@@ -489,13 +489,13 @@ public class UserPreferencesController : ControllerBase
         return Ok(ApiResponse<object>.Ok(new { }));
     }
 
-    private async Task<(string? Canonical, IActionResult? Failure)> NormalizeModelSelectionAsync(string? value, string type, string[] callers)
+    internal async Task<(string? Canonical, IActionResult? Failure)> NormalizeModelSelectionAsync(string? value, string type, string[] callers)
     {
         if (string.IsNullOrWhiteSpace(value)) return (null, null);
         try
         {
             if (_modelCatalog is null) throw new InvalidOperationException();
-            var rows = await Task.WhenAll(callers.Select(caller => _modelCatalog.GetModelPoolsAsync(caller, type)));
+            var rows = await Task.WhenAll(callers.Select(caller => _modelCatalog.GetAuthoritativeModelPoolsAsync(caller, type)));
             return PreferenceModelSelection.TryNormalize(rows.SelectMany(x => x), value, out var canonical)
                 ? (canonical, null)
                 : (null, BadRequest(ApiResponse<object>.Fail("MODEL_REFERENCE_INVALID", "原模型已变更或暂不可用，请刷新模型菜单重新选择；本次偏好未保存。")));

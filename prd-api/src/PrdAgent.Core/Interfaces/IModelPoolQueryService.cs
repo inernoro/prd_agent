@@ -9,11 +9,19 @@ public interface IModelPoolQueryService
 {
     /// <summary>
     /// 根据 appCallerCode 与 modelType 查询运行时对外模型目录；暂不可用项保留并下发健康状态。
+    /// 面向业务选择器与目录契约探针时自动折叠同物理线路的重复包装。
     /// </summary>
     /// <param name="appCallerCode">应用标识（如 visual-agent.image.text2img::generation），可为 null</param>
     /// <param name="modelType">模型类型（如 generation、chat、intent、vision）</param>
     /// <param name="ct">取消令牌</param>
     Task<List<ModelPoolForAppResult>> GetModelPoolsAsync(string? appCallerCode, string modelType, CancellationToken ct = default);
+
+    /// <summary>
+    /// 查询未做展示层同物理线路折叠的完整权威对外模型目录，供已保存用户偏好身份校验与规范化使用，
+    /// 确保仍有效的 fixed 版本选择继续保存为自身身份，不会被改写为暂时共享同一物理线路的 stable 角色模型。
+    /// </summary>
+    Task<List<ModelPoolForAppResult>> GetAuthoritativeModelPoolsAsync(string? appCallerCode, string modelType, CancellationToken ct = default)
+        => GetModelPoolsAsync(appCallerCode, modelType, ct);
 }
 
 /// <summary>

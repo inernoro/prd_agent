@@ -230,6 +230,9 @@ public class AvailableModelPool
     /// </summary>
     public string Code { get; init; } = string.Empty;
 
+    /// <summary>逻辑模型身份类型：stable 为语义角色模型（随升级切换底层供给），fixed 为固定版本模型。</summary>
+    public string IdentityKind { get; init; } = "fixed";
+
     /// <summary>当前逻辑模型明确登记的兼容标识，不携带供应商凭据。</summary>
     public List<string> Aliases { get; init; } = new();
     /// <summary>迁移前的池身份，仅用于解析已有业务选择，不作为模型名称展示。</summary>

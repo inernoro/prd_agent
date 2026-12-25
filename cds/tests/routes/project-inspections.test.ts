@@ -339,6 +339,22 @@ describe('项目定期实测与通知回填', () => {
     const duplicate = input(); duplicate.checks.push(duplicate.checks[0]); expect(() => parseProjectInspection('models', duplicate, 'a', now)).toThrow();
     expect(() => parseProjectInspection('models', { ...input(), notification: { ...input().notification, outcome: 'accepted' } }, 'a', now)).toThrow();
   });
+  it('兼容 MongoDB 反序列化产生的可选空字段回写以支持暂停存量巡检', () => {
+    const raw = {
+      ...input(),
+      enabled: false,
+      reportUrl: null,
+      checks: [
+        input().checks[0],
+        { id: 'skipped-case', name: '跳过项', purpose: '历史未执行', outcome: 'skipped', result: 'not-run', checkedAt: null, evidenceUrl: null },
+      ],
+      notification: { ...input().notification, at: null, evidenceUrl: null },
+    };
+    const parsed = parseProjectInspection('models', raw, 'project:a', now);
+    expect(parsed.enabled).toBe(false);
+    expect(parsed.checks[1].checkedAt).toBeUndefined();
+    expect(parsed.checks[1].evidenceUrl).toBeUndefined();
+  });
   it('逾期、暂停和未执行都不能呈现为当前正常，失败不被逾期掩盖', () => {
     const i = parseProjectInspection('models', input(), 'a', now);
     expect(inspectionState(i, now)).toBe('up');

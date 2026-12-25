@@ -19,6 +19,7 @@ export function frequency(seconds: number): string {
 }
 const PURPOSE: Record<string, string> = {
   'model-catalog.selector-runtime-contract': '检查页面让人选择的模型，运行时是否真的能够调度。',
+  'active-models.route-health': '零成本核查全量绑定业务的在用逻辑模型是否都保有可用上游线路，不重复发起付费模型调用。',
   'mongo.required-indexes': '检查关键数据库索引是否齐全，缺失会影响查询速度和稳定性。',
   'model-leaderboard.staleness': '检查模型排行榜是否按时更新，避免展示过时信息。',
   'visual-image.default-route': '检查文字生图和参考图编辑是否都有可用的模型线路。',
@@ -60,6 +61,7 @@ export function inspectionCheckState(inspection: ProjectInspection, check: Proje
 
 const CHECK_TITLES: Record<string, string> = {
  'model-catalog.selector-runtime-contract': '页面可选的模型能否真正运行',
+ 'active-models.route-health': '在用业务模型是否都有可用线路',
  'mongo.required-indexes': '数据库关键索引是否齐全',
  'model-leaderboard.staleness': '模型排行榜是否按时更新',
  'visual-image.default-route': '生图是否有可用线路',
