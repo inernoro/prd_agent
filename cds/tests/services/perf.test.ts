@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import express from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPerfRouter, type PerfAccess } from '../../src/routes/perf.js';
-import { PerfService, parsePerfProbeHeader, perfDefaultBranchName, type PerfCommit, type PerfFetch, type PerfPageProbe } from '../../src/services/perf.js';
+import { PerfService, parsePerfProbeHeader, perfDefaultBranchName, type PerfCommit, type PerfFetch, type PerfPageProbe, probeFailureReason } from '../../src/services/perf.js';
 import { isPrivatePerfHost } from '../../src/services/perf-page-probe.js';
 import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import { resolveApiLabel } from '../../src/server.js';
@@ -340,5 +340,17 @@ describe('接线', () => {
     // 监控定时器与页面实测必须真的接进服务，删掉其一这里会红。
     expect(source).toMatch(/perfService\.startMonitor\(/);
     expect(source).toMatch(/createPerfPageProbe\(process\.env\.CDS_DESIGN_BROWSER_EXECUTABLE\)/);
+  });
+});
+
+describe('复测没测到的原因', () => {
+  it('没配登录头时叫人去配；配了还被拒时说清是过期还是权限不够', () => {
+    expect(probeFailureReason(401, false)).toContain('请在项目环境变量配置 CDS_PERF_PROBE_HEADER');
+    expect(probeFailureReason(403, false)).toContain('请在项目环境变量配置 CDS_PERF_PROBE_HEADER');
+    expect(probeFailureReason(401, true)).toContain('可能已过期');
+    expect(probeFailureReason(403, true)).toContain('没有这个接口的权限');
+    expect(probeFailureReason(403, true)).not.toContain('请在项目环境变量配置');
+    expect(probeFailureReason(0, true)).toBe('请求超时或无法连接');
+    expect(probeFailureReason(404, true)).toBe('多数请求返回 HTTP 404');
   });
 });
