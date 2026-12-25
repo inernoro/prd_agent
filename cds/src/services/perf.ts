@@ -5,6 +5,7 @@ import {
   type PerfEvent, type PerfLevel, type PerfMeasurement, type PerfMonitorConfig, type PerfOverview, type PerfRound, type PerfRuling, type PerfSnapshot,
 } from '../shared/perf.js';
 import type { ProjectRevisionStore } from './project-revision-store.js';
+import { PERF_MARKER_HEADER, summarizeTraffic, type TrafficRecord } from './perf-traffic.js';
 
 export interface PerfCommit {
   projectId: string;
@@ -42,6 +43,20 @@ export type PerfPageProbe = {
   }>;
 };
 
+/** 真实访问的来源：默认分支在转发日志里的记录。由 CDS 解析，调用方不能指定别的分支或日志。 */
+export interface PerfTrafficSource {
+  branch: string;
+  read(since: Date): Promise<TrafficRecord[]>;
+}
+
+/** 真实访问汇总的状态，只在内存里供页面展示。 */
+export interface PerfTrafficStatus {
+  lastAt?: number;
+  nextAt: number;
+  /** 最近一次没能写出快照的原因（没有默认分支、访问太少等）。 */
+  skipped?: { at: number; reason: string };
+}
+
 /** 持续监控每轮的结果，只在内存里供页面展示；真正的测量写进事件流。 */
 export interface PerfMonitorStatus {
   lastRunAt?: number;
@@ -76,6 +91,10 @@ const HOUR = 3_600_000;
 const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_ENDPOINTS = 80;
 const JOB_KEEP_MS = 30 * 60_000;
+/** 真实访问每 24 小时汇总一次，窗口首尾相接、不重叠。 */
+export const TRAFFIC_WINDOW_HOURS = 24;
+const TRAFFIC_TICK_MS = HOUR;
+const TRAFFIC_FIRST_TICK_MS = 2 * 60_000;
 
 export class PerfService {
   private readonly cache = new Map<string, PerfCommit[]>();
@@ -83,6 +102,7 @@ export class PerfService {
   private readonly jobs = new Map<string, PerfJob>();
   private readonly controllers = new Map<string, AbortController>();
   private readonly monitorAttempts = new Map<string, PerfMonitorStatus['skipped']>();
+  private readonly trafficAttempts = new Map<string, NonNullable<PerfTrafficStatus['skipped']>>();
 
   constructor(
     private readonly store: ProjectRevisionStore<PerfCommit>,
@@ -182,7 +202,7 @@ export class PerfService {
     const config = overview.monitor;
     if (!config?.enabled) return undefined;
     // 上次监控按最近一次 L4 算，不因改了间隔就当作没跑过；从没跑过时开启即到期。
-    const lastRunAt = overview.snapshots.filter(s => s.level === 4).at(-1)?.at;
+    const lastRunAt = overview.snapshots.filter(s => s.level === 4 && s.source === 'cds').at(-1)?.at;
     const skipped = this.monitorAttempts.get(projectId);
     // 到期时间：首次开启立即测、之后按间隔；最近一次没能启动时，至少等一小时再试。
     const due = lastRunAt ? lastRunAt + config.intervalHours * HOUR : config.at;
@@ -225,6 +245,76 @@ export class PerfService {
       return projectId;
     }
     return undefined;
+  }
+
+  /** 页面展示用：上次汇总真实访问的时间、下次预计、最近一次没写出快照的原因。 */
+  async trafficStatus(projectId: string, view?: PerfOverview): Promise<PerfTrafficStatus> {
+    const overview = view ?? await this.overview(projectId);
+    const lastAt = overview.snapshots.filter(s => s.source === 'traffic').at(-1)?.at;
+    const skipped = this.trafficAttempts.get(projectId);
+    const due = lastAt ? lastAt + TRAFFIC_WINDOW_HOURS * HOUR : this.now();
+    const nextAt = Math.max(due, skipped ? skipped.at + TRAFFIC_TICK_MS : 0);
+    return { ...(lastAt ? { lastAt } : {}), nextAt, ...(skipped ? { skipped } : {}) };
+  }
+
+  /**
+   * 把默认分支上一段时间的真实访问汇成一份快照（L4，来源 traffic）。不发任何请求、不需要配置，
+   * 每个项目默认就有。访问不够时不写快照，记下原因，一小时后再看。
+   */
+  async observeTraffic(projectId: string, source: PerfTrafficSource | { error: string }): Promise<{ snapshotId?: string; reason?: string }> {
+    const skip = (reason: string) => { this.trafficAttempts.set(projectId, { at: this.now(), reason }); return { reason }; };
+    if ('error' in source) return skip(source.error);
+    const view = await this.overview(projectId);
+    const lastAt = view.snapshots.filter(s => s.source === 'traffic').at(-1)?.at;
+    const to = this.now();
+    const from = Math.max(to - TRAFFIC_WINDOW_HOURS * HOUR, lastAt ?? 0);
+    let records: TrafficRecord[];
+    try { records = await source.read(new Date(from)); } catch (error) {
+      return skip(`读取访问日志失败：${error instanceof Error ? error.message.slice(0, 120) : '未知错误'}`);
+    }
+    const hours = Math.max(1, Math.round((to - from) / HOUR));
+    const summary = summarizeTraffic(records, hours, view.endpoints.map(e => ({ method: e.method, path: e.path })));
+    if (!summary.measurements.length) {
+      return skip(summary.requests
+        ? `近 ${hours} 小时 ${source.branch} 上的接口访问太少（记录到 ${summary.requests} 次），每个接口至少要抽样到 5 次成功请求才计入`
+        : `近 ${hours} 小时 ${source.branch} 上没有记录到接口访问`);
+    }
+    const snapshot: PerfSnapshot = {
+      id: randomUUID().replace(/-/g, '').slice(0, 12), at: to,
+      label: `真实访问 · ${source.branch} · 近 ${hours} 小时`, level: 4, source: 'traffic',
+      actor: { kind: 'cds', id: 'traffic', label: 'CDS 真实访问' },
+      branch: source.branch, window: { from, to }, measurements: summary.measurements,
+    };
+    await this.append(projectId, { type: 'snapshot', snapshot });
+    this.trafficAttempts.delete(projectId);
+    return { snapshotId: snapshot.id };
+  }
+
+  /** 真实访问汇总的定时器：启动两分钟后先看一轮，之后每小时看一次，到期的项目才汇总。 */
+  startTrafficObserver(deps: { projects: () => string[]; source: (projectId: string) => PerfTrafficSource | { error: string } }, tickMs = TRAFFIC_TICK_MS): () => void {
+    let busy = false;
+    const tick = async () => {
+      if (busy) return;
+      busy = true;
+      try { await this.trafficTick(deps); } catch (error) { console.error('[perf] 真实访问汇总失败', error instanceof Error ? error.message : error); }
+      finally { busy = false; }
+    };
+    const first = setTimeout(() => { void tick(); }, Math.min(tickMs, TRAFFIC_FIRST_TICK_MS));
+    const timer = setInterval(() => { void tick(); }, tickMs);
+    first.unref?.();
+    timer.unref?.();
+    return () => { clearTimeout(first); clearInterval(timer); };
+  }
+
+  async trafficTick(deps: { projects: () => string[]; source: (projectId: string) => PerfTrafficSource | { error: string } }): Promise<string[]> {
+    const done: string[] = [];
+    for (const projectId of deps.projects()) {
+      const status = await this.trafficStatus(projectId);
+      if (status.nextAt > this.now()) continue;
+      const result = await this.observeTraffic(projectId, deps.source(projectId));
+      if (result.snapshotId) done.push(projectId);
+    }
+    return done;
   }
 
   job(projectId: string): PerfJob | undefined {
@@ -346,7 +436,7 @@ export class PerfService {
 type PlanItem = { key: string; method: 'GET' | 'PAGE'; path: string; url: string };
 
 async function defaultFetch(url: string, init: { headers: Record<string, string>; signal: AbortSignal }) {
-  const res = await fetch(url, { method: 'GET', headers: { 'user-agent': 'cds-perf/1', ...init.headers }, redirect: 'manual', signal: init.signal, cache: 'no-store' });
+  const res = await fetch(url, { method: 'GET', headers: { 'user-agent': 'cds-perf/1', [PERF_MARKER_HEADER]: '1', ...init.headers }, redirect: 'manual', signal: init.signal, cache: 'no-store' });
   // 读完正文，计时覆盖完整响应。
   await res.arrayBuffer().catch(() => undefined);
   return { status: res.status };

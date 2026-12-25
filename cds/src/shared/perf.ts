@@ -128,15 +128,20 @@ export interface PerfMeasurement extends Required<Pick<PerfMeasurementInput, 'me
   note?: string;
 }
 
+export type PerfSource = 'agent' | 'cds' | 'traffic';
+
 export interface PerfSnapshot {
   id: string;
   at: number;
   label: string;
   level: PerfLevel;
-  source: 'agent' | 'cds';
+  /** agent：智能体自报；cds：CDS 主动复测；traffic：CDS 从默认分支的真实访问日志汇总（被动观测，不发请求）。 */
+  source: PerfSource;
   actor: { kind: 'human' | 'agent' | 'cds'; id: string; label: string };
   commitSha?: string;
   branch?: string;
+  /** 真实访问汇总覆盖的时间段；主动复测没有，测量就发生在 at。 */
+  window?: { from: number; to: number };
   measurements: PerfMeasurement[];
 }
 
@@ -293,8 +298,9 @@ export interface PerfEndpointView {
 }
 
 export interface PerfSnapshotSummary {
-  id: string; at: number; label: string; level: PerfLevel; source: 'agent' | 'cds';
+  id: string; at: number; label: string; level: PerfLevel; source: PerfSource;
   actor: string; commitSha?: string; branch?: string; count: number; failed: number;
+  window?: { from: number; to: number };
 }
 
 export type PerfRoundVerdict = 'pending' | 'effective' | 'mixed' | 'flat' | 'regressed';
@@ -334,6 +340,8 @@ export function buildPerfOverview(projectId: string, events: readonly PerfEvent[
   const keys = new Map<string, PerfMeasurement>();
   for (const s of snapshots) for (const m of s.measurements) {
     const prior = keys.get(m.key);
+    // 真实访问只带推断出的特征，不覆盖智能体或成员已经给出的描述（否则推断特征会改掉分类、凭空造出争议）。
+    if (s.source === 'traffic' && prior) continue;
     // 后到的描述（分类、代码位置、样例路径）覆盖早先的，测量数值另按快照取。
     keys.set(m.key, { ...prior, ...m, code: m.code ?? prior?.code, samplePath: m.samplePath ?? prior?.samplePath,
       traits: m.traits.length ? m.traits : prior?.traits ?? [], category: m.category ?? prior?.category, note: m.note ?? prior?.note });
@@ -383,7 +391,7 @@ export function buildPerfOverview(projectId: string, events: readonly PerfEvent[
   return {
     projectId, standardVersion: PERF_STANDARD_VERSION, categories: perfCategories, rules: perfRules,
     snapshots: snapshots.map(s => ({ id: s.id, at: s.at, label: s.label, level: s.level, source: s.source, actor: s.actor.label,
-      ...(s.commitSha ? { commitSha: s.commitSha } : {}), ...(s.branch ? { branch: s.branch } : {}),
+      ...(s.commitSha ? { commitSha: s.commitSha } : {}), ...(s.branch ? { branch: s.branch } : {}), ...(s.window ? { window: s.window } : {}),
       count: s.measurements.length, failed: s.measurements.filter(m => m.failed && m.n === 0).length })),
     endpoints, rulings, rounds, ...(monitors.length ? { monitor: monitors.at(-1) } : {}), revision,
   };
@@ -394,14 +402,15 @@ function roundView(round: PerfRound, snapshots: readonly PerfSnapshot[], endpoin
   const counted = (key: string) => snapshots.flatMap(s => {
     if (s.level < PERF_COUNTED_LEVEL) return [];
     const m = s.measurements.find(x => x.key === key && !(x.failed && x.n === 0));
-    return m ? [{ at: s.at, p75: m.p75 }] : [];
+    // 真实访问汇总的是一段时间：只有整段都落在登记之后，才算「登记之后」的测量。
+    return m ? [{ at: s.at, from: s.window?.from ?? s.at, p75: m.p75 }] : [];
   });
   const effects = round.keys.map((key): PerfRoundView['effects'][number] => {
     const endpoint = endpoints.find(e => e.key === key);
     if (!endpoint) return { key, missing: true };
     const rows = counted(key);
     const before = rows.filter(r => r.at <= round.at).at(-1);
-    const after = rows.find(r => r.at > round.at);
+    const after = rows.find(r => r.from > round.at);
     const threshold = perfCategory(endpoint.category).thresholdMs;
     const delta = before && after && before.p75 > 0 ? after.p75 / before.p75 - 1 : undefined;
     const crossed: 'in' | 'out' | undefined = before && after ? (before.p75 > threshold && after.p75 <= threshold ? 'in' : before.p75 <= threshold && after.p75 > threshold ? 'out' : undefined) : undefined;

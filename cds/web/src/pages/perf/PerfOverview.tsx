@@ -239,8 +239,8 @@ function MainRail({ b, cmp, onOpen, onView, todo }: { b: Board; cmp: Cmp; onOpen
     {ch.length === 0 ? <section className="pf-p pf-now">
       <Head title="本次" />
       <p className="pf-now-na">{b.cols.length < 2
-        ? `要有两次计入的 CDS 复测才能比出谁变快、谁变慢。${b.cols.length ? '现在只有 1 次。' : '现在还没有。'}`
-        : '这两次复测没有同时测到的接口，比不出变化。'}</p>
+        ? `要有两次计入的测量（CDS 复测或每天的真实访问汇总）才能比出谁变快、谁变慢。${b.cols.length ? '现在只有 1 次。' : '现在还没有。'}`
+        : '最近两次测量没有同时测到的接口，比不出变化。'}</p>
     </section> : <section className="pf-p pf-now">
       <Head title="本次" cc={`对比 ${colLabel(b, bi)}`} />
       <div className="pf-duo">
@@ -267,6 +267,7 @@ function MainRail({ b, cmp, onOpen, onView, todo }: { b: Board; cmp: Cmp; onOpen
           <small>{fx(r0)} → <b className={`pv-t-${t}`}>{fx(r1)}</b></small></button>;
       })}</div>
     </section>}
+    <TrafficPanel b={b} />
     <section className="pf-p">
       <Head title="待处理" />
       <div className="pf-mvs">
@@ -278,6 +279,25 @@ function MainRail({ b, cmp, onOpen, onView, todo }: { b: Board; cmp: Cmp; onOpen
   </>;
 }
 
+/**
+ * 真实访问：CDS 每天从默认分支的转发日志汇总接口耗时，每个项目默认就有、不需要配置。
+ * 说清它测的是什么、上次和下次、没写出来时的原因，让人知道这份数据不是 CDS 发请求测的。
+ */
+function TrafficPanel({ b }: { b: Board }) {
+  const st = b.view.trafficStatus;
+  if (!st) return null;
+  const last = b.view.snapshots.filter(s => s.source === 'traffic').at(-1);
+  return <section className="pf-p pf-trf" aria-label="真实访问">
+    <Head title="真实访问" cc="每天自动汇总" />
+    <div className="pf-pb">
+      {last ? <p>{hm(last.window?.from ?? last.at)} 到 {hm(last.at)}，{last.branch ?? '默认分支'} 上有 {last.count} 个接口的真实请求够计入，按 P75 记为 L4。</p>
+        : <p>CDS 会读默认分支的访问日志，汇总近 24 小时每个接口的真实耗时，不发请求，也不需要登录配置。</p>}
+      {st.skipped && <p className="pv-mute">{hm(st.skipped.at)}：{st.skipped.reason}。</p>}
+      <p className="pv-mute">下次汇总约 {hm(st.nextAt)}</p>
+    </div>
+  </section>;
+}
+
 /** 一个接口都没计入时放在概览最上面：说清达标率为什么还算不出来，以及要做什么。原因用 CDS 复测时记下的原话。 */
 function UncountedNote({ u }: { u: Uncounted }) {
   const skipped = u.run ? Math.max(0, u.total - u.run.tried) : 0;
@@ -286,7 +306,8 @@ function UncountedNote({ u }: { u: Uncounted }) {
     <div className="pf-unc-b">
       {u.run ? <p>最近一次 CDS 复测（{hm(u.run.at)}{u.run.branch ? ` · ${u.run.branch}` : ''}）请求了 {u.run.tried} 个接口，
         {u.run.failed >= u.run.tried ? '全部没有测到' : `${u.run.failed} 个没有测到`}{skipped > 0 ? `，另有 ${skipped} 个没进这次复测` : ''}。达标率要等 CDS 测到才算得出来。</p>
-        : <p>现在只有智能体自报的数字，自报不计入达标率。发起一次「CDS 复测」，CDS 对分支预览测到的接口才计入。</p>}
+        : <p>现在只有智能体自报的数字，自报不计入达标率。CDS 每天会从默认分支的真实访问里自动汇总接口耗时，也可以现在发起一次「CDS 复测」。</p>}
+      {u.traffic && <p>真实访问：{u.traffic}。</p>}
       {u.reasons.length > 0 && <ul>{u.reasons.slice(0, 4).map(r => <li key={r.text}><b>{r.n} 个</b><span>{r.text}</span></li>)}</ul>}
       {u.run && <p className="pf-unc-next">处理好上面的原因后，再发起一次「CDS 复测」。</p>}
     </div>
@@ -352,7 +373,7 @@ export function Overview({ b, t1, onOpen, onView, todo }: {
       <div className="pf-tbl-w"><table className="pv-tbl pf-tbl">
         <thead><tr><th>接口</th><th className="pv-hide-md">分类</th><th className="r pv-hide-sm">{cmp === 'base' ? '基线' : '上次'}</th><th className="r">本次</th><th>变化</th><th>距标准</th><th className="pv-hide-sm">{b.cols.length} 次</th><th className="pv-hide-md">证据</th></tr></thead>
         <tbody>{rows.length === 0 && <tr className="pf-tbl-na"><td colSpan={8}>{ch.length === 0
-          ? '要有两次计入的 CDS 复测，这里才会列出每个接口的变化。全部接口按分类列在上面的面板里，点开可看档案。'
+          ? '要有两次计入的测量，这里才会列出每个接口的变化。全部接口按分类列在上面的面板里，点开可看档案。'
           : '没有符合这个筛选的接口。'}</td></tr>}
         {rows.map(({ a, c }) => {
           const r = c.now / a.th;
