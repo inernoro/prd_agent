@@ -305,8 +305,7 @@ export class PerfService {
             if (status >= 200 && status < 400) durations.push(Math.round(elapsed));
           }
           const top = [...statuses.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
-          reason = top === 401 || top === 403 ? `需要登录（HTTP ${top}），请在项目环境变量配置 CDS_PERF_PROBE_HEADER`
-            : top === 0 ? '请求超时或无法连接' : `多数请求返回 HTTP ${top}`;
+          reason = probeFailureReason(top, Object.keys(target.headers).length > 0);
         }
         const total = item.method === 'PAGE' ? PAGE_SAMPLE_COUNT : SAMPLE_COUNT;
         const failed = total - durations.length;
@@ -362,6 +361,20 @@ export function parsePerfProbeHeader(value: string | undefined): Record<string, 
   const val = value.slice(idx + 1).trim();
   if (!/^[A-Za-z0-9-]{1,64}$/.test(name) || !val || /[\r\n]/.test(val) || /^(host|cookie2?|content-length|transfer-encoding|connection)$/i.test(name)) return {};
   return { [name]: val };
+}
+
+/**
+ * 接口复测没测到时写给人看的原因。已经带了 CDS_PERF_PROBE_HEADER 还被拒，是登录信息过期或复测账号权限不够，
+ * 不能再叫人「去配置」——那会让人以为没配上，反复改同一个变量。
+ */
+export function probeFailureReason(status: number, hasProbeHeader: boolean): string {
+  if (status === 401) return hasProbeHeader
+    ? '登录信息被拒绝（HTTP 401），项目环境变量 CDS_PERF_PROBE_HEADER 里的登录凭据可能已过期，请更新'
+    : '需要登录（HTTP 401），请在项目环境变量配置 CDS_PERF_PROBE_HEADER';
+  if (status === 403) return hasProbeHeader
+    ? '复测账号没有这个接口的权限（HTTP 403），需要的话给 CDS_PERF_PROBE_HEADER 对应的账号补上读权限'
+    : '需要登录（HTTP 403），请在项目环境变量配置 CDS_PERF_PROBE_HEADER';
+  return status === 0 ? '请求超时或无法连接' : `多数请求返回 HTTP ${status}`;
 }
 
 export const perfKey = endpointKey;
