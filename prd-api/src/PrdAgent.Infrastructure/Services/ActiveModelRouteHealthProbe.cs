@@ -213,20 +213,29 @@ public sealed class ActiveModelRouteHealthProbe
             return false;
         }
 
-        var effective = EffectiveUpstreamName(offering, enabledOfferingModelById);
+        string EffectiveUpstreamName(GatewayModelOffering route)
+            => !string.IsNullOrWhiteSpace(route.UpstreamModelId)
+                ? route.UpstreamModelId.Trim()
+                : enabledOfferingModelById.TryGetValue(route.TargetId ?? string.Empty, out var modelDoc)
+                  && modelDoc.GetValue("ModelName", BsonNull.Value) is { IsString: true } name
+                    ? name.AsString
+                    : string.Empty;
+
+        var effective = EffectiveUpstreamName(offering);
         var sameName = GatewayCatalogGate.SelectSameNameDocs(namedPhysicalDocs, effective, targetPlatformId);
         return GatewayCatalogGate.PhysicalRoutePasses(effective, sameName, catalogGateEnforces);
     }
 
-    internal static string EffectiveUpstreamName(
-        GatewayModelOffering route,
-        IReadOnlyDictionary<string, BsonDocument> enabledOfferingModelById)
-        => !string.IsNullOrWhiteSpace(route.UpstreamModelId)
-            ? route.UpstreamModelId.Trim()
-            : enabledOfferingModelById.TryGetValue(route.TargetId ?? string.Empty, out var target)
-              && target.GetValue("ModelName", BsonNull.Value) is { IsString: true } name
-                ? name.AsString
-                : string.Empty;
+    internal static List<LogicalModelRouteItem> MapLogicalModels(IEnumerable<GatewayLogicalModel> enabledLogicalModels)
+        => enabledLogicalModels
+            .Select(x => new LogicalModelRouteItem(
+                x.Id,
+                x.PublicId,
+                x.ModelType,
+                x.IsDefaultForType
+                || (x.DefaultForAppCallerCodes?.Count ?? 0) > 0
+                || (x.AllowedAppCallerCodes?.Count ?? 0) > 0))
+            .ToList();
 
     private static string ResolveTenantId(IConfiguration configuration)
         => configuration["LlmGateway:InternalTenantId"]?.Trim() is { Length: > 0 } tenantId
@@ -246,18 +255,15 @@ public sealed class ActiveModelRouteHealthProbe
         var exchangeCollection = db.GetCollection<ModelExchange>("llmgw_model_exchanges");
         var physicalModelCollection = db.GetCollection<BsonDocument>("llmgw_models");
 
-        var models = await logicalCollection
+        // 与 GatewayServingReadinessProbe / ModelResolver 一致：先在服务端按租户与启用态取回逻辑模型实体，
+        // 再在进程内计算绑定标记。不在 Mongo find projection 中对 DefaultForAppCallerCodes /
+        // AllowedAppCallerCodes 调用 .Count（LINQ3 会下推为 $size，遇到存量缺省字段文档会抛 MongoCommandException）。
+        var enabledLogicalModels = await logicalCollection
             .Find(Builders<GatewayLogicalModel>.Filter.And(
                 Builders<GatewayLogicalModel>.Filter.Eq(x => x.TenantId, tenantId),
                 Builders<GatewayLogicalModel>.Filter.Eq(x => x.Enabled, true)))
-            .Project(x => new LogicalModelRouteItem(
-                x.Id,
-                x.PublicId,
-                x.ModelType,
-                x.IsDefaultForType
-                || x.DefaultForAppCallerCodes.Count > 0
-                || x.AllowedAppCallerCodes.Count > 0))
             .ToListAsync(ct);
+        var models = MapLogicalModels(enabledLogicalModels);
 
         if (models.Count == 0)
         {
@@ -329,10 +335,18 @@ public sealed class ActiveModelRouteHealthProbe
             .GroupBy(x => x.GetValue("_id").AsString, StringComparer.Ordinal)
             .ToDictionary(x => x.Key, x => x.First(), StringComparer.Ordinal);
 
+        string EffectiveUpstreamName(GatewayModelOffering route)
+            => !string.IsNullOrWhiteSpace(route.UpstreamModelId)
+                ? route.UpstreamModelId.Trim()
+                : enabledOfferingModelById.TryGetValue(route.TargetId ?? string.Empty, out var target)
+                  && target.GetValue("ModelName", BsonNull.Value) is { IsString: true } name
+                    ? name.AsString
+                    : string.Empty;
+
         var effectiveUpstreamNames = rawOfferings
             .Where(x => !string.Equals(x.TargetKind, "exchange", StringComparison.OrdinalIgnoreCase)
                         && x.HealthStatus != ModelHealthStatus.Unavailable)
-            .Select(x => EffectiveUpstreamName(x, enabledOfferingModelById))
+            .Select(EffectiveUpstreamName)
             .Where(x => x.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
