@@ -1728,6 +1728,10 @@ export function DesignBoardCanvas({
       const el = stageRef.current;
       const includeNotes = notesVisibleRef.current && (notes?.length ?? 0) > 0;
       if (!el || (!frames.length && !includeNotes) || window.innerWidth < 768) return;
+      if (!frames.length) {
+        fitAllFrames(frames, notes, immediate);
+        return;
+      }
       const stageW = el.clientWidth || el.getBoundingClientRect().width;
       const stageH = el.clientHeight || el.getBoundingClientRect().height;
       if (stageW < 120 || stageH < 120) return;
@@ -1781,7 +1785,7 @@ export function DesignBoardCanvas({
       if (!immediate) userMovedCameraRef.current = true;
       animateCameraTo(targetX, targetY, nextZoom, immediate);
     },
-    [embedMode, animateCameraTo],
+    [embedMode, animateCameraTo, fitAllFrames],
   );
 
   const focusSingleFrame = useCallback(
