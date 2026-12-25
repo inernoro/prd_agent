@@ -66,10 +66,13 @@ export interface Board {
   NOW: number;
   apis: Api[];
   by: Map<string, Api>;
+  /** 本项目各图共用的倍数轴，按实际数据伸缩。 */
+  axis: Axis;
 }
 
 export function buildBoard(view: PerfProjectView): Board {
-  const idx = view.snapshots.map((s, i) => [s, i] as const).filter(([s]) => s.level >= 2);
+  /* 一个值都没测到的复测（比如登录全部被拒）不占快照轴：它会被当成「上次」，让所有对比落空。 */
+  const idx = view.snapshots.map((s, i) => [s, i] as const).filter(([s, i]) => s.level >= 2 && view.endpoints.some(e => e.history[i] != null));
   const cols = idx.map(([s]) => s);
   const apis = view.endpoints.map((e): Api => {
     const th = perfCategory(e.category).thresholdMs;
@@ -81,7 +84,8 @@ export function buildBoard(view: PerfProjectView): Board {
       lv: e.level, dispute: e.status === 'dispute', h: h.some(v => v != null) ? h : null,
     };
   });
-  return { view, cols, NOW: cols.length - 1, apis, by: new Map(apis.map(a => [a.key, a])) };
+  const axis = axisOf(apis.flatMap(a => { const v = a.v ?? a.self; return v === undefined ? [] : [v / a.th]; }));
+  return { view, cols, NOW: cols.length - 1, apis, by: new Map(apis.map(a => [a.key, a])), axis };
 }
 
 export const counted = (a: Api) => a.lv >= 2 && a.v !== undefined;
@@ -154,8 +158,26 @@ export const md = (at?: number) => { if (!at) return '—'; const d = new Date(a
 export const hm = (at?: number) => { if (!at) return '—'; const d = new Date(at); return `${md(at)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 export const shortPath = (p: string) => { const s = p.replace(/^\/api\/(v1\/)?/, '/'); return s.length > 26 ? `${s.slice(0, 25)}…` : s; };
 export const hsh = (s: string) => { let h = 7; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 10007; return h; };
-/** 倍数在 0.25× – 8× 的对数轴上的位置（百分比），1× 在 40%。 */
-export const lpos = (r: number) => Math.max(0, Math.min(100, (Math.log2(Math.max(0.25, Math.min(8, r))) + 2) / 5 * 100));
+/** 倍数轴（log2 的上下界）。默认 0.25× – 8×，1× 在 40%。 */
+export interface Axis { lo: number; hi: number }
+export const DEFAULT_AXIS: Axis = { lo: -2, hi: 3 };
+/** 按实际倍数伸缩：都远快于标准时向左扩到 1/32×，都没超标时右侧只留到 2×，免得点挤在边缘、半张图空着。 */
+export function axisOf(rs: number[]): Axis {
+  const v = rs.filter(r => r > 0 && Number.isFinite(r));
+  if (!v.length) return DEFAULT_AXIS;
+  return {
+    lo: Math.max(-5, Math.min(-2, Math.floor(Math.log2(Math.min(...v) * 0.9)))),
+    hi: Math.min(3, Math.max(1, Math.ceil(Math.log2(Math.max(...v) * 1.1)))),
+  };
+}
+/** 倍数在轴上的位置（百分比）。 */
+export const lpos = (r: number, ax: Axis = DEFAULT_AXIS) => {
+  const l = Math.log2(Math.max(2 ** ax.lo, Math.min(2 ** ax.hi, r)));
+  return Math.max(0, Math.min(100, (l - ax.lo) / (ax.hi - ax.lo) * 100));
+};
+/** 轴上的刻度（不含 1×，标准线单独画）。 */
+export const axisTicks = (ax: Axis) => Array.from({ length: ax.hi - ax.lo + 1 }, (_, k) => ax.lo + k).filter(k => k !== 0).map(k => 2 ** k);
+export const tickLabel = (t: number) => t >= 0.25 ? `${t}×` : `1/${Math.round(1 / t)}×`;
 /** 毫秒在 100 ms – 90 s 的对数轴上的位置（百分比）。 */
 export const msPos = (v: number) => Math.max(0, Math.min(100, (Math.log(Math.max(100, v)) - Math.log(100)) / (Math.log(90_000) - Math.log(100)) * 100));
 /** 一次计入的测量是怎么来的：真实访问是 CDS 读日志汇总的，不是 CDS 发请求测的。 */

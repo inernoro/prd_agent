@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Plus, RotateCcw } from 'lucide-react';
 import { perfCategories } from '../../../../src/shared/perf';
 import {
-  baseIndex, change, colLabel, counted, eligible, fmtMs, fx, hm, hsh, lpos, maxAt, overAt, rateAt, ratioOf, shortPath, statusOf, tokMatch, tone, uncounted, valueOf,
+  axisTicks, baseIndex, change, colLabel, counted, eligible, fmtMs, fx, hm, hsh, lpos, md, tickLabel, maxAt, overAt, rateAt, ratioOf, shortPath, statusOf, tokMatch, tone, uncounted, valueOf,
   type Api, type Board, type Cmp, type Tok, type Uncounted,
 } from './board-model';
 import { Count, Delta, Gly, Head, IcoGo, Lv, pp, useWidth } from './PerfParts';
@@ -56,7 +56,7 @@ function SwarmMap({ b, cmp, tok, lanes, replay, onOpen }: { b: Board; cmp: Cmp; 
   }, [replay, cmp, lanes, W]);
   const narrow = W < 560, cats = perfCategories.filter(c => b.apis.some(a => a.c === c.key));
   const H = lanes ? (narrow ? 420 : 380) : (narrow ? 260 : 270), L = lanes && !narrow ? 84 : 10, R = 14, T = 40;
-  const x = (r: number) => L + (Math.log2(Math.max(0.25, Math.min(8, r))) + 2) / 5 * (W - L - R);
+  const x = (r: number) => L + lpos(r, b.axis) / 100 * (W - L - R);
   const x1 = x(1), laneH = (H - T - 22) / cats.length, rad = lanes ? (narrow ? 4.5 : 5.5) : (narrow ? 5.5 : 8);
   const el = b.apis.filter(a => eligible(a, b)), oN = overAt(b, b.NOW);
   const pts = useMemo(() => {
@@ -86,9 +86,13 @@ function SwarmMap({ b, cmp, tok, lanes, replay, onOpen }: { b: Board; cmp: Cmp; 
   const tops = pts.filter(p => counted(p.a)).sort((p, q) => q.r - p.r).slice(0, 3).map(p => p.a.key);
   const labY = new Map<string, number>(), boxes: { x0: number; x1: number; y: number }[] = [];
   pts.filter(p => tops.includes(p.a.key)).sort((p, q) => p.cx - q.cx).forEach(p => {
-    const w = (shortPath(p.a.p).length + 6) * 6.6, x0 = p.cx > W - 150 ? p.cx + rad - w : p.cx - w / 2, up = p.y - rad - 6, dn = p.y + rad + 14;
+    const w = (shortPath(p.a.p).length + 6) * 6.6, x0 = p.cx > W - 150 ? p.cx + rad - w : p.cx - w / 2;
+    /* 标签放在它横跨的那一段点云的上方或下方，不压在别的点上 */
+    const under = pts.filter(q => q.cx + rad > x0 - 4 && q.cx - rad < x0 + w + 4).map(q => q.y);
+    const up = Math.min(p.y, ...under) - rad - 6, dn = Math.max(p.y, ...under) + rad + 14;
     const hit = (yy: number) => boxes.some(q => x0 < q.x1 && x0 + w > q.x0 && Math.abs(yy - q.y) < 14);
-    const yy = !hit(up) ? up : !hit(dn) ? dn : up - 14;
+    let yy = up >= T + 4 && !hit(up) ? up : dn <= H - 24 && !hit(dn) ? dn : up;
+    while (hit(yy) && yy > T) yy -= 14;
     boxes.push({ x0, x1: x0 + w, y: yy }); labY.set(p.a.key, yy - p.y);
   });
   const col = (t: string) => t === 'ok' ? 'var(--ok)' : t === 'warn' ? 'var(--warn)' : 'var(--bad)';
@@ -101,7 +105,7 @@ function SwarmMap({ b, cmp, tok, lanes, replay, onOpen }: { b: Board; cmp: Cmp; 
       </defs>
       <rect x={L} y={T - 8} width={x1 - L} height={H - T - 4} fill="url(#pf-okz)" />
       <rect x={x1} y={T - 8} width={W - R - x1} height={H - T - 4} fill="url(#pf-badz)" />
-      {[0.25, 0.5, 2, 4, 8].map(t => <g key={t}><line x1={x(t)} x2={x(t)} y1={T - 8} y2={H - 18} stroke="hsl(var(--hairline))" /><text x={x(t)} y={H - 4} textAnchor="middle" className="pf-ax">{t}×</text></g>)}
+      {axisTicks(b.axis).map(t => <g key={t}><line x1={x(t)} x2={x(t)} y1={T - 8} y2={H - 18} stroke="hsl(var(--hairline))" /><text x={x(t)} y={H - 4} textAnchor="middle" className="pf-ax">{tickLabel(t)}</text></g>)}
       {lanes && cats.map((c, i) => {
         const y0 = T - 4 + laneH * i;
         return <g key={c.key}>{i > 0 && <line x1={L} x2={W - R} y1={y0} y2={y0} stroke="hsl(var(--hairline))" strokeDasharray="2 3" />}
@@ -128,6 +132,7 @@ function SwarmMap({ b, cmp, tok, lanes, replay, onOpen }: { b: Board; cmp: Cmp; 
           {a.dispute ? <path d="M0 -6.5 6.5 0 0 6.5 -6.5 0Z" fill="hsl(var(--warn))" stroke="hsl(var(--surface-raised))" strokeWidth="1.5" />
             : !counted(a) ? <circle r={rad} fill="hsl(var(--surface-raised))" stroke="hsl(var(--muted-foreground))" strokeWidth="1.5" strokeDasharray="2 1.5" />
               : <circle r={moved ? rad + 1 : rad} fill={`hsl(${col(tn)})`} stroke="hsl(var(--surface-raised))" strokeWidth="1.5" />}
+          {!lanes && !narrow && tops.includes(a.key) && Math.abs(labY.get(a.key) ?? 0) > rad + 16 && <line className="pf-lead" x1="0" x2="0" y1={Math.sign(labY.get(a.key)!) * (rad + 1)} y2={labY.get(a.key)! + (labY.get(a.key)! < 0 ? 3 : -11)} />}
           {!lanes && !narrow && tops.includes(a.key) && <text y={labY.get(a.key) ?? -12} x={end ? rad : 0} textAnchor={end ? 'end' : 'middle'} className="pf-dl" data-tone={tn}>{shortPath(a.p)} {fx(p.r)}</text>}
           <circle r="12" fill="transparent" />
         </g>;
@@ -151,6 +156,7 @@ function MapTip({ b, cmp, a, left, top }: { b: Board; cmp: Cmp; a: Api; left: nu
 }
 
 /* ---------- 分类面板：达标率柱 + 点位条 + 三行接口 ---------- */
+const BAR_SLOTS = 12;
 function EpSpark({ a, b, bi }: { a: Api; b: Board; bi: number }) {
   const W = 96, H = 28, h = a.h ?? [];
   const rs = [...h.filter((v): v is number => v != null).map(v => v / a.th), 1];
@@ -159,6 +165,14 @@ function EpSpark({ a, b, bi }: { a: Api; b: Board; bi: number }) {
   const y = (r: number) => 2 + (hi - Math.log2(r)) / (hi - lo) * (H - 4);
   const pts = h.flatMap((v, i) => v == null ? [] : [[4 + i * (W - 8) / Math.max(1, b.cols.length - 1), y(v / a.th), i] as const]);
   const y1 = y(1), pb = pts.find(p => p[2] === bi), pn = pts.at(-1);
+  /* 只有一次测量画不出走势：画成一条刻度，点在标准线左边就是达标 */
+  if (pts.length < 2 && pn) {
+    const sx = 4 + lpos(1, b.axis) / 100 * (W - 8), px = 4 + lpos(h[pn[2]]! / a.th, b.axis) / 100 * (W - 8), ok = h[pn[2]]! / a.th <= 1;
+    return <svg className="pf-ep-sp" viewBox={`0 0 ${W} ${H}`} aria-label="只有一次测量">
+      <rect x="4" y={H / 2 - 3} width={sx - 4} height="6" rx="3" fill="hsl(var(--ok) / 0.16)" /><rect x={sx} y={H / 2 - 3} width={W - 4 - sx} height="6" rx="3" fill="hsl(var(--bad) / 0.12)" />
+      <line x1={sx} x2={sx} y1={H / 2 - 7} y2={H / 2 + 7} stroke="hsl(var(--foreground) / 0.7)" strokeWidth="1.5" />
+      <circle cx={px} cy={H / 2} r="3.4" fill={`hsl(var(--${ok ? 'ok' : 'bad'}))`} stroke="hsl(var(--surface-raised))" strokeWidth="1.2" /></svg>;
+  }
   return <svg className="pf-ep-sp" viewBox={`0 0 ${W} ${H}`} aria-hidden="true">
     <rect x="0" y="0" width={W} height={y1} fill="hsl(var(--bad) / 0.08)" />
     <line x1="0" x2={W} y1={y1} y2={y1} stroke="hsl(var(--foreground) / 0.55)" strokeWidth="1" strokeDasharray="2 2" />
@@ -174,22 +188,25 @@ function CatPanel({ c, b, cmp, tok, onOpen, onMore }: { c: typeof perfCategories
   const okN = cl.filter(a => a.h![b.NOW]! <= a.th).length;
   const rateOf = (i: number) => { const n = cl.filter(a => a.h![i] != null); return n.length ? n.filter(a => a.h![i]! <= a.th).length / n.length : null; };
   const d = rateOf(b.NOW) != null && rateOf(bi) != null ? rateOf(b.NOW)! - rateOf(bi)! : undefined;
-  const rows = list.slice().sort((p, q) => (valueOf(q) ?? 0) / q.th - (valueOf(p) ?? 0) / p.th).slice(0, 3);
+  /* 计入的接口先列（离标准最近的在上），自报的只在计入的不够三行时补位 */
+  const rows = list.slice().sort((p, q) => Number(counted(q)) - Number(counted(p)) || (valueOf(q) ?? 0) / q.th - (valueOf(p) ?? 0) / p.th).slice(0, 3);
+  /* 柱子固定 12 格，快照不够时左侧留空格，柱宽不随快照数变成大方块 */
+  const slots = BAR_SLOTS, from = Math.max(0, b.cols.length - slots), shown = b.cols.slice(from), pad = slots - shown.length, s1 = b.axis;
   return <section className="pf-p span-8 pf-cat" data-cat={c.key}>
     <Head title={c.name}><span className="pf-tag">≤ {fmtMs(c.thresholdMs)}</span>
       {cl.length > 0 ? <><span className="pf-ct"><Gly s="ok" /><b>{okN}</b></span><span className="pf-ct"><Gly s="bad" /><b>{cl.length - okN}</b></span></>
         : <span className="pf-ct pf-ct-na">未计入</span>}
       {d !== undefined && Math.abs(d) >= 0.005 && <Delta d={d} lowerIsGood={false} format={pp} />}</Head>
     <div className="pf-cg">
-      <div className="pf-bars" aria-label={`${b.cols.length} 次快照的达标率`}>{b.cols.map((s, i) => {
-        const r = rateOf(i);
+      <div className="pf-bars" aria-label={`${b.cols.length} 次快照的达标率`}>{Array.from({ length: pad }, (_, k) => <i key={`pad${k}`} data-t="pad" aria-hidden="true" />)}{shown.map((s, k) => {
+        const i = from + k, r = rateOf(i);
         return <i key={s.id} style={{ ['--p' as string]: `${Math.round((r ?? 0) * 100)}%` }} data-t={r == null ? 'none' : r >= 0.999 ? 'ok' : r >= 0.5 ? 'warn' : 'bad'} data-now={i === b.NOW ? 'true' : 'false'}
           title={`${colLabel(b, i)} · ${r == null ? '未测' : `${Math.round(r * 100)}% 达标`}`} />;
       })}</div>
-      <div className="pf-bars-l"><span>{b.cols.length ? colLabel(b, 0).replace(/^#1 基线 /, '') : ''}</span><span>达标率</span><b>{cl.length ? `${Math.round(okN / cl.length * 100)}%` : '—'}</b></div>
-      <div className="pf-strip" aria-label="各接口相对标准的位置"><b style={{ left: '40%' }} /><em>1×</em>{list.map(a => {
+      <div className="pf-bars-l"><span>{shown.length ? md(shown[0].at) : ''}</span><span>达标率</span><b>{cl.length ? `${Math.round(okN / cl.length * 100)}%` : '—'}</b></div>
+      <div className="pf-strip" aria-label="各接口相对标准的位置" style={{ ['--std' as string]: `${lpos(1, s1).toFixed(1)}%` }}><b style={{ left: 'var(--std)' }} /><em>1×</em>{list.map(a => {
         const r = ratioOf(a); if (r === undefined) return null;
-        const p = lpos(r), wv = a.h?.[bi], was = wv != null ? lpos(wv / a.th) : p;
+        const p = lpos(r, s1), wv = a.h?.[bi], was = wv != null ? lpos(wv / a.th, s1) : p;
         return <Fragment key={a.key}>{Math.abs(was - p) > 1.5 && <s style={{ left: `${Math.min(was, p).toFixed(1)}%`, width: `${Math.abs(was - p).toFixed(1)}%` }} data-d={p < was ? 'ok' : 'bad'} />}
           <i style={{ left: `${p.toFixed(1)}%`, top: `${22 + (hsh(a.key) % 5) * 14}%` }} data-t={statusOf(a)} data-dim={tokMatch(a, b, cmp, tok) ? 'false' : 'true'} title={`${a.m} ${a.p} · ${fx(r)}`}
             role="button" tabIndex={-1} onClick={() => onOpen(a.key)} /></Fragment>;
@@ -198,7 +215,7 @@ function CatPanel({ c, b, cmp, tok, onOpen, onMore }: { c: typeof perfCategories
     <div className="pf-eps">
       <div className="pf-ep-h"><span>接口</span><span>走势</span><span>{cmp === 'base' ? '基线' : '上次'} → 现在</span></div>
       {rows.map(a => {
-        const r = ratioOf(a), wv = a.h?.[bi], st = statusOf(a);
+        const r = ratioOf(a), wv = bi !== b.NOW ? a.h?.[bi] : undefined, st = statusOf(a);
         return <button type="button" key={a.key} className="pf-ep" data-t={st} data-dim={tokMatch(a, b, cmp, tok) ? 'false' : 'true'} title={`${a.m} ${a.p}`} onClick={() => onOpen(a.key)}>
           <Gly s={st} /><span className="nm">{shortPath(a.p)}</span>
           {a.h ? <EpSpark a={a} b={b} bi={bi} /> : <span className="pf-ep-na">未复测</span>}

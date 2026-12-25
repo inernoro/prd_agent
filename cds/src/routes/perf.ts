@@ -1,6 +1,6 @@
 import express, { type Request, type Response, type Router } from 'express';
 import { PerfInputError, type PerfActor, type PerfService, type PerfTarget } from '../services/perf.js';
-import { summarizePerf } from '../shared/perf.js';
+import { buildPerfTimeline, summarizePerf } from '../shared/perf.js';
 
 export type PerfPermission = 'read' | 'write' | 'approve';
 export type PerfAccess = PerfActor & { permissions: PerfPermission[] };
@@ -43,8 +43,9 @@ export function createPerfRouter(deps: {
     res.setHeader('Cache-Control', 'private, no-store');
     try {
       const projects = deps.listProjects(req);
-      const items = await Promise.all(projects.map(async p => summarizePerf(p.name, await deps.service.overview(p.id))));
-      res.json({ projects: items });
+      const overviews = await Promise.all(projects.map(async p => ({ name: p.name, overview: await deps.service.overview(p.id) })));
+      const timeline = buildPerfTimeline(overviews, Date.now());
+      res.json({ projects: overviews.map(o => summarizePerf(o.name, o.overview)), ...(timeline ? { timeline } : {}) });
     } catch (error) {
       console.error('[perf]', error instanceof Error ? error.message : error);
       res.status(503).json({ error: 'perf_unavailable', message: '性能记录暂时无法读取，请稍后重试' });
