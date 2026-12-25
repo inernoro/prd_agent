@@ -4124,7 +4124,7 @@ function computeBoardVisibilitySafeBox(stageW: number, stageH: number) {
   const safeLeft = Math.min(24, stageW * 0.05);
   const safeTop = Math.min(16, stageH * 0.04);
   const safeRight = Math.max(safeLeft + 40, stageW - Math.min(24, stageW * 0.05));
-  const safeBottom = Math.max(safeTop + 40, stageH - Math.min(72, stageH * 0.12));
+  const safeBottom = Math.max(safeTop + 40, stageH - Math.min(72, stageH * 0.45));
   return {
     safeLeft,
     safeTop,
