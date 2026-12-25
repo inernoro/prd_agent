@@ -3992,7 +3992,33 @@ export function computeNextGridFramePosition(
   const baseX = Math.max(40, Math.min(...existingFrames.map(f => f.x), 40));
   const baseY = Math.max(56, Math.min(...existingFrames.map(f => f.y), hasLinkedNote ? 256 : 56));
   const cellW = Math.max(newSize.width, ...existingFrames.map(f => f.width)) + gapX;
-  const cellH = Math.max(newSize.height, ...existingFrames.map(f => f.height)) + chromeClearance + baseGapY + notePad;
+  // 按既有画框的实际行高逐行推算 rowTopY（Y 相差 80px 内归为同一视觉行），
+  // 杜绝单张 2300px 手机长图把所有桌面行的行距统统撑大或导致同行内产生阶梯错位。
+  const sortedByY = [...existingFrames].sort((a, b) => a.y - b.y || a.x - b.x);
+  const rowBands: Array<{ topY: number; maxSpanBottom: number }> = [];
+  for (const f of sortedByY) {
+    const fSpanBottom = f.y + f.height + estimateCounterScaledChromeClearance(f);
+    const hitBand = rowBands.find(b => Math.abs(f.y - b.topY) <= 80);
+    if (hitBand) {
+      hitBand.maxSpanBottom = Math.max(hitBand.maxSpanBottom, fSpanBottom);
+    } else {
+      rowBands.push({ topY: f.y, maxSpanBottom: fSpanBottom });
+    }
+  }
+  const fallbackRowStep =
+    newSize.height + chromeClearance + baseGapY + notePad;
+  const resolveRowTopY = (rowIndex: number): number => {
+    if (rowIndex === 0) return rowBands[0]?.topY ?? baseY;
+    if (rowIndex < rowBands.length) return rowBands[rowIndex]!.topY;
+    let curY =
+      rowBands.length > 0
+        ? Math.round(rowBands[rowBands.length - 1]!.maxSpanBottom + baseGapY + notePad)
+        : baseY;
+    for (let r = rowBands.length; r < rowIndex; r += 1) {
+      curY += fallbackRowStep;
+    }
+    return Math.round(curY);
+  };
 
   const overlapsExisting = (candX: number, candY: number) =>
     existingFrames.some(
@@ -4007,13 +4033,16 @@ export function computeNextGridFramePosition(
     const col = slot % cols;
     const row = Math.floor(slot / cols);
     const candX = Math.round(baseX + col * cellW);
-    const candY = Math.round(baseY + row * cellH);
+    const candY = resolveRowTopY(row);
     if (!overlapsExisting(candX, candY)) {
       return { x: candX, y: candY };
     }
   }
-  const maxY = Math.max(...existingFrames.map(f => f.y + f.height), baseY);
-  return { x: baseX, y: Math.round(maxY + chromeClearance + baseGapY + notePad) };
+  const maxBottom = Math.max(
+    ...existingFrames.map(f => f.y + f.height + estimateCounterScaledChromeClearance(f)),
+    baseY,
+  );
+  return { x: baseX, y: Math.round(maxBottom + baseGapY + notePad) };
 }
 
 /**
@@ -4163,36 +4192,51 @@ export function clampBoardCameraToContent(
   frames: readonly Pick<DesignBoardFrame, 'x' | 'y' | 'width' | 'height'>[],
   notes?: readonly Pick<DesignBoardNote, 'x' | 'y' | 'width' | 'height'>[],
 ): { x: number; y: number } {
-  if (!frames.length || stageW < 120 || stageH < 120 || !(cam.zoom > 0)) {
+  if ((!frames.length && !(notes && notes.length)) || stageW < 120 || stageH < 120 || !(cam.zoom > 0)) {
     return { x: cam.x, y: cam.y };
   }
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const f of frames) {
-    const headerPad = f.width >= 720 ? 236 : 168;
-    minX = Math.min(minX, f.x);
-    minY = Math.min(minY, f.y - 40);
-    maxX = Math.max(maxX, f.x + f.width);
-    maxY = Math.max(maxY, f.y + headerPad + f.height + 74);
+  const anchorLeft = Math.min(160, stageW * 0.35, Math.max(64, stageW * 0.14));
+  const anchorRight = anchorLeft;
+  const anchorTop = Math.min(120, stageH * 0.3, Math.max(48, stageH * 0.12));
+  // 底部安全留白严格高于 72px 浮动工具栏，且逐帧投影到最近有效相机矩形，防止 L 形摆位落入总包围盒空白角导致全黑
+  const anchorBottom = Math.min(168, stageH * 0.42, Math.max(104, stageH * 0.18));
+
+  const targets: ReadonlyArray<{ x: number; y: number; width: number; height: number }> =
+    frames.length > 0 ? frames : (notes ?? []);
+
+  let bestX = cam.x;
+  let bestY = cam.y;
+  let bestDist2 = Infinity;
+
+  for (const item of targets) {
+    const minCamX = anchorLeft - (item.x + item.width) * cam.zoom;
+    const maxCamX = stageW - anchorRight - item.x * cam.zoom;
+    const minCamY = anchorTop - (item.y + item.height) * cam.zoom;
+    const maxCamY = stageH - anchorBottom - item.y * cam.zoom;
+
+    const cx =
+      minCamX <= maxCamX
+        ? Math.min(maxCamX, Math.max(minCamX, cam.x))
+        : (minCamX + maxCamX) / 2;
+    const cy =
+      minCamY <= maxCamY
+        ? Math.min(maxCamY, Math.max(minCamY, cam.y))
+        : (minCamY + maxCamY) / 2;
+
+    const dx = cam.x - cx;
+    const dy = cam.y - cy;
+    const dist2 = dx * dx + dy * dy;
+    if (dist2 === 0) {
+      return { x: cam.x, y: cam.y };
+    }
+    if (dist2 < bestDist2) {
+      bestDist2 = dist2;
+      bestX = cx;
+      bestY = cy;
+    }
   }
-  for (const n of notes ?? []) {
-    minX = Math.min(minX, n.x);
-    minY = Math.min(minY, n.y);
-    maxX = Math.max(maxX, n.x + n.width);
-    maxY = Math.max(maxY, n.y + n.height);
-  }
-  const anchorX = Math.min(180, Math.max(72, stageW * 0.18));
-  const anchorY = Math.min(140, Math.max(64, stageH * 0.18));
-  const minCamX = anchorX - maxX * cam.zoom;
-  const maxCamX = stageW - anchorX - minX * cam.zoom;
-  const minCamY = anchorY - maxY * cam.zoom;
-  const maxCamY = stageH - anchorY - minY * cam.zoom;
-  return {
-    x: Math.min(maxCamX, Math.max(minCamX, cam.x)),
-    y: Math.min(maxCamY, Math.max(minCamY, cam.y)),
-  };
+
+  return { x: bestX, y: bestY };
 }
 
 const SAFE_PREVIEW_COLOR = /^(?:#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/;
