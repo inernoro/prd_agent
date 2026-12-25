@@ -194,6 +194,51 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
     const clamped = clampBoardCameraToContent({ x: -999999, y: -999999, zoom: 0.5 }, 1440, 860, arranged2);
     expect(clamped.x).toBeGreaterThan(-5000);
     expect(clamped.y).toBeGreaterThan(-5000);
+
+    // 8. 逐帧 put-frame 交替上传桌面宽屏 (1440x900) 与手机超长屏 (375x2300) 时：同行 Y 必须严格对齐，零阶梯错位
+    const mixed4x4 = await svc.create(projectId, agentActor, {
+      title: '4x4 长短混排逐帧追加测试',
+      defaultLayout: 'grid-4',
+      empty: true,
+    });
+    let latestMixed = mixed4x4.board;
+    for (let i = 1; i <= 9; i += 1) {
+      const isTallMob = i === 7 || i === 8;
+      const up = await svc.upsertFrame(projectId, agentActor, latestMixed.id, {
+        code: `m0${i}`,
+        order: i,
+        title: `混排 ${i}`,
+        width: isTallMob ? 375 : 1440,
+        height: isTallMob ? 2300 : 900,
+        html: `<html><body>m${i}</body></html>`,
+      });
+      latestMixed = up.board;
+    }
+    const mixedXs = [...new Set(latestMixed.frames.map(f => f.x))];
+    const mixedYs = [...new Set(latestMixed.frames.map(f => f.y))].sort((a, b) => a - b);
+    expect(mixedXs).toHaveLength(4);
+    expect(mixedYs).toHaveLength(3);
+    expect(mixedYs[1]! - mixedYs[0]!).toBeLessThan(1300);
+
+    // 9. L 形摆位（首帧拖到右侧 x=9013, y=56，末帧在左侧 x=1536, y=8204）向右下空白角极端拖拽平移时，仍至少保留 1 帧可见
+    const lShapeFrames: DesignBoardFrame[] = [
+      { id: 'l1', code: 'g01', title: '右远帧', file: 'g01.html', x: 9013, y: 56, width: 1440, height: 900, manualPos: true },
+      { id: 'l2', code: 'g16', title: '下远帧', file: 'g16.html', x: 1536, y: 8204, width: 1440, height: 900 },
+    ];
+    const lClamped = clampBoardCameraToContent({ x: -8000, y: -3800, zoom: 0.0691 }, 1440, 900, lShapeFrames);
+    const lVis = evaluateBoardCameraVisibility({ x: lClamped.x, y: lClamped.y, zoom: 0.0691 }, 1440, 900, lShapeFrames);
+    expect(lVis.hasVisibleFrame).toBe(true);
+    expect(lVis.visibleFrameCount).toBeGreaterThanOrEqual(1);
+
+    // 10. 边缘已可见概览镜头与远端独立便签镜头均 0 偏移放行，且顶部极限钳位点与可见性判据严格代数一致
+    const edgeCam = { x: 24 + 64 - (9013 + 1440) * 0.5, y: 16 + 64 - (56 + 900) * 0.5, zoom: 0.5 };
+    expect(evaluateBoardCameraVisibility(edgeCam, 1440, 900, lShapeFrames).hasVisibleFrame).toBe(true);
+    expect(clampBoardCameraToContent(edgeCam, 1440, 900, lShapeFrames)).toEqual({ x: edgeCam.x, y: edgeCam.y });
+
+    const farNotes = [{ x: 18000, y: 500, width: 360, height: 220 }];
+    const noteCam = { x: 400 - 18000 * 1, y: 300 - 500 * 1, zoom: 1 };
+    expect(clampBoardCameraToContent(noteCam, 1440, 900, lShapeFrames, farNotes)).toEqual({ x: noteCam.x, y: noteCam.y });
+    expect(evaluateBoardCameraVisibility(noteCam, 1440, 900, lShapeFrames, farNotes).hasVisibleFrame).toBe(true);
   });
 
   it('真实浏览器 E2E：6.4MB 大草稿盲镜头防黑屏自愈、4x4 格式化轻量秒存刷新保持，以及人类拖到初始视口外并原位刷新 100% 恢复', async () => {
