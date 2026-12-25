@@ -96,7 +96,7 @@ export function DisputesView({ b, t1, canApprove, onRuled }: { b: Board; t1: Rea
   const claim = (c: Dispute['rule'], label: string) => {
     const r = v / perfCategory(c.cat).thresholdMs, t = tone(r);
     return <div className="pf-claim" data-t={t}><span className="who">{label} · {c.who}</span><strong>{catName(c.cat)}</strong>
-      <div className="pf-bul"><b style={{ left: `${lpos(1).toFixed(1)}%` }} /><i data-t={t} style={{ width: `${lpos(r).toFixed(1)}%` }} /></div>
+      <div className="pf-bul"><b style={{ left: `${lpos(1, b.axis).toFixed(1)}%` }} /><i data-t={t} style={{ width: `${lpos(r, b.axis).toFixed(1)}%` }} /></div>
       <div className="pf-claim-n"><b className="pv-x" data-tone={t}>{fx(r)}</b><span>≤ {fmtMs(perfCategory(c.cat).thresholdMs)} · {r > 1 ? '超标' : '达标'}</span></div>
       {c.why && <p>{c.why}</p>}</div>;
   };
@@ -254,6 +254,7 @@ export function ReleasesView({ b, t1, canApprove, onSaved, onOpen }: { b: Board;
       <div className="pf-big3"><div><span>探针</span><strong>{on ? probes.length : 0}</strong></div><div data-t="ok"><span>守住</span><strong>{on ? heldN : 0}</strong></div><div data-t="bad"><span>告警</span><strong>{dr.length}</strong></div></div>
       <div className="pf-pb pf-kv"><span>上一轮</span><b>{st?.lastRunAt ? hm(st.lastRunAt) : on ? '还没有跑过' : '—'}</b><span>下一轮</span><b>{on && st?.nextAt ? hm(st.nextAt) : '—'}</b>
         <span>默认分支</span><b className="pv-mono">{defaultBranch ?? '没有可访问的预览'}</b>{mon && <><span>设置人</span><b>{mon.actor.label}</b></>}</div>
+      {mon?.default && on && <p className="pf-pb pv-mute pf-small">项目已经成功复测过，持续监控按每天一次默认开启，不需要配置。成员可以改间隔或关闭。</p>}
       {on && st?.skipped && <p className="pf-pb pf-form-error pf-small" role="status">最近一次没能开始：{st.skipped.reason}。一小时后自动再试。</p>}
       {canApprove ? <div className="pf-pb pf-mon-tools">
         <select className="pv-select" aria-label="监控间隔" value={interval} onChange={e => setIntervalHours(Number(e.target.value))}>{perfMonitorIntervals.map(h => <option key={h} value={h}>每 {h} 小时</option>)}</select>
@@ -281,7 +282,7 @@ export function ReleasesView({ b, t1, canApprove, onSaved, onOpen }: { b: Board;
         const x2 = r.pre / r.api.th, x3 = r.post / r.api.th, t = tone(x3);
         return <button type="button" key={r.api.key} className="pf-rel" data-t={x3 <= 1 ? 'ok' : 'bad'} onClick={() => onOpen(r.api.key)}>
           <span className="m">{r.api.m}</span><span className="nm">{r.api.p}</span>
-          <span className="tk"><b style={{ left: `${lpos(1).toFixed(1)}%` }} /><em style={{ left: `${lpos(x2).toFixed(1)}%` }} /><i data-t={t} style={{ left: `${lpos(x3).toFixed(1)}%` }} /></span>
+          <span className="tk" style={{ ['--std' as string]: `${lpos(1, b.axis).toFixed(1)}%` }}><b style={{ left: `${lpos(1, b.axis).toFixed(1)}%` }} /><em style={{ left: `${lpos(x2, b.axis).toFixed(1)}%` }} /><i data-t={t} style={{ left: `${lpos(x3, b.axis).toFixed(1)}%` }} /></span>
           <span className="v">{fmtMs(r.pre)} → <b>{fmtMs(r.post)}</b></span><b className="pv-x" data-tone={t}>{fx(x3)}</b><Gly s={x3 <= 1 ? 'ok' : 'bad'} /></button>;
       })}</div>
     </section> : <section className="pf-p span-24"><Head title="发布后验证" />
@@ -324,7 +325,7 @@ export function DossierView({ b, a, t1, groups, onBack }: { b: Board; a: Api; t1
     <section className="pf-p"><Head title="分位" cc={cur ? `n=${cur.n}` : undefined} />
       {cur ? <div className="pf-pb"><div className="pf-pct">{(['p50', 'p75', 'p95'] as const).map(k => {
         const v = cur[k], rr = v / c.thresholdMs;
-        return <div key={k} data-main={String(k === 'p75')}><span>{k.toUpperCase()}</span><span className="tr"><b style={{ left: `${lpos(1).toFixed(1)}%` }} /><i data-t={tone(rr)} style={{ left: `${lpos(rr).toFixed(1)}%` }} /></span><strong>{fmtMs(v)}</strong></div>;
+        return <div key={k} data-main={String(k === 'p75')}><span>{k.toUpperCase()}</span><span className="tr" style={{ ['--std' as string]: `${lpos(1, b.axis).toFixed(1)}%` }}><b style={{ left: `${lpos(1, b.axis).toFixed(1)}%` }} /><i data-t={tone(rr)} style={{ left: `${lpos(rr, b.axis).toFixed(1)}%` }} /></span><strong>{fmtMs(v)}</strong></div>;
       })}</div><p className="pv-mute pf-small">达标按 P75 判；P95 远高于 P75 时，说明有少量请求特别慢。{cur.failed ? ` 本次有 ${cur.failed} 次请求失败，未计入。` : ''}</p></div>
         : <p className="pf-pb pv-mute">还没有 CDS 复测，分位要等第一次计入的测量。</p>}
     </section>

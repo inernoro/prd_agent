@@ -1,17 +1,14 @@
 /* 持续优化 · 平台总面板：全平台达标率走势、分布迁移、各项目、每周动向与记录。
  * 每周走势（timeline）由服务端按周汇总后提供；没有时只展示各项目当前摘要，不拼凑曲线。 */
 import { useState, type ReactNode } from 'react';
-import { perfCategory, type PerfProjectSummary } from '../../../../src/shared/perf';
-import { fx, md, shortPath } from './board-model';
+import { perfCategory, type PerfProjectSummary, type PerfTimeline, type PerfTimelineBucket } from '../../../../src/shared/perf';
+import { axisOf, axisTicks, fx, md, shortPath, tickLabel } from './board-model';
 import { Frame, TokBar } from './PerfOverview';
 import { Count, Delta, Gly, Head, pp, useWidth } from './PerfParts';
 
-export interface PerfPlatformWeek { label: string; rate: number; endpoints: number; up: number; down: number; savedHours?: number; ratios?: number[] }
-export interface PerfPlatformTimeline {
-  since: number; weeks: PerfPlatformWeek[]; optimizations?: number; regressions?: number;
-  milestones: { week: number; text: string; kind: 'join' | 'std' }[];
-  events: { at: number; kind: 'up' | 'down' | 'join' | 'std'; text: string; project?: string }[];
-}
+/** 服务端按天或按周汇总的真实走势（buildPerfTimeline）；设计稿里的节省时长、优化与回退计数是可选扩展。 */
+export type PerfPlatformWeek = Omit<PerfTimelineBucket, 'at' | 'ratios'> & { at?: number; ratios?: number[]; savedHours?: number };
+export type PerfPlatformTimeline = Omit<PerfTimeline, 'weeks' | 'unit'> & { unit?: PerfTimeline['unit']; weeks: PerfPlatformWeek[]; optimizations?: number; regressions?: number };
 export type PerfPlatformProject = PerfProjectSummary & { faster?: number; slower?: number };
 export interface PerfPlatformView { projects: PerfPlatformProject[]; timeline?: PerfPlatformTimeline }
 
@@ -74,19 +71,22 @@ function HeroCurve({ t }: { t: PerfPlatformTimeline }) {
 }
 
 /** 分布迁移：每行一周，横轴是「实测 ÷ 标准」的 log2，按核密度画成山脊，标准线左侧为达标。 */
-function Ridge({ weeks }: { weeks: PerfPlatformWeek[] }) {
+function Ridge({ weeks, amp = 54 }: { weeks: PerfPlatformWeek[]; amp?: number }) {
   const [box, W] = useWidth<HTMLDivElement>();
   const rowsAll = weeks.map((w, i) => [w, i] as const).filter(([w]) => w.ratios?.length);
   const pick = rowsAll.slice(-8);
-  const narrow = W < 640, L = narrow ? 44 : 64, R = narrow ? 52 : 90, rowH = 30, amp = 54, T = 58, H = T + pick.length * rowH + amp * 0.35 + 22;
-  const lo = -2.2, hi = 3.2, x = (l: number) => L + (l - lo) / (hi - lo) * (W - L - R), x1 = x(0);
+  const ax = axisOf(pick.flatMap(([w]) => w.ratios!));
+  const narrow = W < 640, solo = pick.length === 1 && amp > 54, L = solo ? 24 : narrow ? 44 : 64, R = solo ? 24 : narrow ? 52 : 90, rowH = 30, T = 58 + Math.max(0, amp - 54) * 0.65, H = T + pick.length * rowH + amp * 0.35 + 22;
+  const lo = ax.lo - 0.2, hi = ax.hi + 0.2, x = (l: number) => L + (l - lo) / (hi - lo) * (W - L - R), x1 = x(0);
+  /* 单格大图（平台首屏只有一天数据时）：标准线标签放到顶上，两侧直接写达标与超标个数 */
+  const single = pick.length === 1 && amp > 54, PT = single ? 30 : T, one = single ? pick[0][0].ratios! : [];
   const maxN = Math.max(1, ...pick.map(([w]) => w.ratios!.length));
   return <div className="pv-ridge" ref={box}>
     <svg viewBox={`0 0 ${W} ${H}`} style={{ height: `${H / 16}rem` }} role="img" aria-label="倍数分布随时间迁移">
       <defs><clipPath id="pv-okc"><rect x="0" y="0" width={x1} height={H} /></clipPath><clipPath id="pv-badc"><rect x={x1} y="0" width={W} height={H} /></clipPath></defs>
-      {[-2, -1, 1, 2, 3].map(l => <g key={l}><line x1={x(l)} x2={x(l)} y1={T - 8} y2={H - 18} stroke="hsl(var(--hairline))" /><text x={x(l)} y={H - 4} textAnchor="middle" className="pf-ax">{2 ** l}×</text></g>)}
+      {axisTicks(ax).map(t => { const l = Math.log2(t); return <g key={t}><line x1={x(l)} x2={x(l)} y1={T - 8} y2={H - 18} stroke="hsl(var(--hairline))" /><text x={x(l)} y={H - 4} textAnchor="middle" className="pf-ax">{tickLabel(t)}</text></g>; })}
       {pick.map(([w], r) => {
-        const t = pick.length > 1 ? r / (pick.length - 1) : 1, base = T + r * rowH + amp * 0.35, ls = w.ratios!.map(v => Math.log2(Math.max(0.05, v)));
+        const t = pick.length > 1 ? r / (pick.length - 1) : 1, base = T + r * rowH + amp * 0.35, ls = w.ratios!.map(v => Math.log2(Math.max(0.01, v)));
         const bwk = 0.32, dens = (l: number) => ls.reduce((s, v) => s + Math.exp(-0.5 * ((l - v) / bwk) ** 2), 0) / ls.length;
         const ds = Array.from({ length: 121 }, (_, k) => { const l = lo + (hi - lo) * k / 120; return [x(l), dens(l)] as const; });
         const peak = Math.max(...ds.map(p => p[1])) || 1, scale = amp * (0.62 + 0.38 * w.ratios!.length / maxN) / peak;
@@ -95,13 +95,15 @@ function Ridge({ weeks }: { weeks: PerfPlatformWeek[] }) {
         return <g key={w.label} className="pv-rise" style={{ animationDelay: `${60 + r * 40}ms` }}>
           <path d={area} fill="hsl(var(--surface-raised))" /><path d={area} fill={`hsl(var(--ok) / ${(0.22 + 0.32 * t).toFixed(2)})`} clipPath="url(#pv-okc)" />
           <path d={area} fill={`hsl(var(--bad) / ${(0.42 - 0.2 * t).toFixed(2)})`} clipPath="url(#pv-badc)" /><path d={line} fill="none" stroke="hsl(var(--foreground) / 0.55)" strokeWidth="1.1" />
-          <text x={L - 8} y={base - 2} textAnchor="end" className="pf-ax">{w.label}</text>
-          <text x={W - R + 8} y={base - 2} className="pf-rl" data-t={w.rate >= 0.8 ? 'ok' : w.rate >= 0.6 ? '' : 'bad'}>{Math.round(w.rate * 100)}%{!narrow && <tspan className="pf-ax"> 达标</tspan>}</text></g>;
+          {!single && <text x={L - 8} y={base - 2} textAnchor="end" className="pf-ax">{w.label}</text>}
+          {!single && <text x={W - R + 8} y={base - 2} className="pf-rl" data-t={w.rate >= 0.8 ? 'ok' : w.rate >= 0.6 ? '' : 'bad'}>{Math.round(w.rate * 100)}%{!narrow && <tspan className="pf-ax"> 达标</tspan>}</text>}</g>;
       })}
-      <rect className="pv-glow" x={x1 - 5} y={T - 14} width="10" height={H - T - 4} rx="5" fill="hsl(var(--foreground))" opacity="0.18" />
-      <line x1={x1} x2={x1} y1={T - 14} y2={H - 18} stroke="hsl(var(--foreground))" strokeWidth="2.5" />
-      <rect x={x1 - 30} y={T - 30} width="60" height="18" rx="9" fill="hsl(var(--foreground))" /><text x={x1} y={T - 17} textAnchor="middle" className="pf-pill">标准 1×</text>
-      <text x={x1 - 38} y={T - 17} textAnchor="end" className="pf-ax" fill="hsl(var(--ok-ink))">← 达标</text><text x={x1 + 38} y={T - 17} className="pf-ax" fill="hsl(var(--bad))">超标 →</text>
+      <rect className="pv-glow" x={x1 - 5} y={PT - 14} width="10" height={H - PT - 4} rx="5" fill="hsl(var(--foreground))" opacity="0.18" />
+      <line x1={x1} x2={x1} y1={PT - 14} y2={H - 18} stroke="hsl(var(--foreground))" strokeWidth="2.5" />
+      <rect x={x1 - 30} y={PT - 30} width="60" height="18" rx="9" fill="hsl(var(--foreground))" /><text x={x1} y={PT - 17} textAnchor="middle" className="pf-pill">标准 1×</text>
+      {single ? <><text x={x1 - 40} y={PT - 16} textAnchor="end" className="pf-zone" fill="hsl(var(--ok-ink))">达标 <tspan className="pf-zn">{one.filter(r => r <= 1).length}</tspan></text>
+        <text x={x1 + 40} y={PT - 16} className="pf-zone" fill="hsl(var(--bad))"><tspan className="pf-zn">{one.filter(r => r > 1).length}</tspan> 超标</text></>
+        : <><text x={x1 - 38} y={T - 17} textAnchor="end" className="pf-ax" fill="hsl(var(--ok-ink))">← 达标</text><text x={x1 + 38} y={T - 17} className="pf-ax" fill="hsl(var(--bad))">超标 →</text></>}
     </svg>
   </div>;
 }
@@ -136,12 +138,14 @@ function RateSpark({ trend }: { trend: (number | null)[] }) {
 export function PlatformBoard({ data, t1, onOpen }: { data: PerfPlatformView; t1: ReactNode; onOpen: (id: string) => void }) {
   const list = data.projects.filter(p => p.endpoints > 0).sort((a, b) => b.endpoints - a.endpoints), empty = data.projects.filter(p => !p.endpoints);
   const t = data.timeline?.weeks.length ? data.timeline : undefined, wk = t?.weeks, last = wk?.at(-1), first = wk?.[0];
+  /* 至少两格才画走势与每格动向；只有一格时首屏画当前的倍数分布 */
+  const curve = (wk?.length ?? 0) >= 2, per = t?.unit === 'day' ? '今日' : '本周', ridgeN = wk?.filter(w => w.ratios?.length).length ?? 0;
   const counted = list.reduce((n, p) => n + p.counted, 0), passing = list.reduce((n, p) => n + p.passing, 0), endpoints = list.reduce((n, p) => n + p.endpoints, 0);
   const rate = last ? Math.round(last.rate * 100) : counted ? Math.round(passing / counted * 100) : 0, r0 = first ? Math.round(first.rate * 100) : undefined;
   const t2 = <TokBar list={[['all', '项目', list.length], ['if', '接口', endpoints], ['ok', '达标', `${rate}%`, 'ok'],
-    ...(last ? [['up', '本周新达标', last.up, 'ok'], ['down', '本周回退', last.down, 'bad']] as [string, string, number, string][] : [])]} />;
+    ...(curve && last ? [['up', `${per}新达标`, last.up, 'ok'], ['down', `${per}回退`, last.down, 'bad']] as [string, string, number, string][] : [])]} />;
   const farthest = list.flatMap(p => p.farthest.map(f => ({ ...f, project: p }))).sort((a, b) => b.ratio - a.ratio).slice(0, 6);
-  const rail = t ? <section className="pf-p pf-ledger-p"><Head title="记录" cc={t.events.length} />
+  const rail = t?.events.length ? <section className="pf-p pf-ledger-p"><Head title="记录" cc={t.events.length} />
     <ul className="pf-ledger">{t.events.map((l, i) => <li key={i} data-k={l.kind}><span className="dt pv-mono">{md(l.at)}</span><i className="ic" /><div><b>{l.project ?? '平台'}</b><span>{l.text}</span></div></li>)}</ul>
   </section> : <section className="pf-p"><Head title="离标准最远" cc="倍数 = P75 ÷ 标准" />
     {farthest.length ? <div className="pf-pb pf-far">{farthest.map(f => <button type="button" key={`${f.project.projectId}${f.method}${f.path}`} onClick={() => onOpen(f.project.projectId)} title={`${f.method} ${f.path}`}>
@@ -151,30 +155,38 @@ export function PlatformBoard({ data, t1, onOpen }: { data: PerfPlatformView; t1
     <section className="pf-p span-24 pf-hero pf-hero2"><div className="pf-hero-b">
       <div className="pf-bigs">
         <div><span>全平台达标率</span><strong><b><Count to={rate} from={r0 ?? 0} /></b><small>%</small></strong>
-          {r0 !== undefined && <Delta d={(rate - r0) / 100} lowerIsGood={false} format={pp} />}{r0 !== undefined && <em>接入时 {r0}%</em>}</div>
+          {curve && r0 !== undefined && <Delta d={(rate - r0) / 100} lowerIsGood={false} format={pp} />}{curve && r0 !== undefined ? <em>接入时 {r0}%</em> : <em>{list.length} 个项目 · {endpoints} 个接口在册</em>}</div>
         {last?.savedHours !== undefined ? <div><span>用户每天少等</span><strong><b><Count to={last.savedHours} dec={1} /></b><small>小时</small></strong></div>
           : <div><span>CDS 复测计入</span><strong><b><Count to={counted} /></b><small>个</small></strong></div>}
         <div className="pf-two">
           <div><span>{t?.optimizations !== undefined ? '完成优化' : '达标'}</span><strong><b><Count to={t?.optimizations ?? passing} /></b></strong></div>
           <div><span>{t?.regressions !== undefined ? '拦截回退' : '超标'}</span><strong><b><Count to={t?.regressions ?? counted - passing} /></b></strong></div></div>
       </div>
-      {t ? <HeroCurve t={t} /> : <div className="pf-curve pf-curve-e"><p className="pv-mute">每周走势要等至少两周的复测记录。现在先看各项目的当前达标情况。</p></div>}
+      {curve ? <HeroCurve t={t!} /> : last?.ratios?.length ? <div className="pf-curve pf-hero-dist">
+        <div className="pf-hero-cap"><b>当前分布</b><span>{last.endpoints} 个计入接口 · 实测 ÷ 标准 · 走势从第二{t?.unit === 'week' ? '周' : '天'}的测量开始画</span></div>
+        <Ridge weeks={[last]} amp={150} /></div>
+        : <div className="pf-curve pf-curve-e"><p className="pv-mute">还没有计入的测量。项目铺开接口清单并完成一次 CDS 复测后，这里画出全平台的达标走势。</p></div>}
     </div></section>
-    {wk?.some(w => w.ratios?.length) && <section className="pf-p span-24"><Head title="分布迁移" cc="每两周 · 实测 ÷ 标准">
-      <span className="pv-legend"><span><i data-t="ok" />达标</span><span><i data-t="bad" />超标</span></span></Head><Ridge weeks={wk} /></section>}
+    {curve && ridgeN >= 2 && <section className="pf-p span-24"><Head title="分布迁移" cc={`${t?.unit === 'day' ? '按天' : '按周'} · 实测 ÷ 标准`}>
+      <span className="pv-legend"><span><i data-t="ok" />达标</span><span><i data-t="bad" />超标</span></span></Head><Ridge weeks={wk!} /></section>}
     {list.map(p => {
-      const r = pctOf(p), s = firstRate(p);
+      const r = pctOf(p), pts = p.trend.filter(v => v != null).length, s = pts >= 2 ? firstRate(p) : undefined;
+      const cats = Object.entries(p.categories).sort((x, y) => y[1]!.counted - x[1]!.counted);
       return <section key={p.projectId} className="pf-p span-8 pf-proj" role="button" tabIndex={0} onClick={() => onOpen(p.projectId)} onKeyDown={e => { if (e.key === 'Enter') onOpen(p.projectId); }}>
         <Head title={p.name}>{p.firstAt && <span className="pf-tag pv-mono">{md(p.firstAt)}</span>}
-          {p.faster !== undefined && <span className="pf-ct"><Gly s="ok" /><b>{p.faster}</b></span>}{p.slower !== undefined && <span className="pf-ct"><Gly s="bad" /><b>{p.slower}</b></span>}
+          <span className="pf-ct" title={p.faster !== undefined ? '变快' : '达标'}><Gly s="ok" /><b>{p.faster ?? p.passing}</b></span>
+          <span className="pf-ct" title={p.slower !== undefined ? '变慢' : '超标'}><Gly s="bad" /><b>{p.slower ?? p.counted - p.passing}</b></span>
           {p.disputes > 0 && <span className="pf-ct"><Gly s="warn" /><b>{p.disputes}</b></span>}</Head>
         <div className="pf-proj-b"><div><strong>{r}<small>%</small></strong>{s !== undefined && <Delta d={(r - s) / 100} lowerIsGood={false} format={pp} />}
-          <em>{s !== undefined ? `${s}% 起 · ` : ''}{p.endpoints} 接口{p.worst !== undefined ? ` · 最远 ${fx(p.worst)}` : ''}</em></div><RateSpark trend={p.trend} /></div>
+          <em>{s !== undefined ? `${s}% 起 · ` : ''}{p.endpoints} 接口{p.worst !== undefined ? ` · 最远 ${fx(p.worst)}` : ''}</em></div>
+          {pts >= 2 ? <RateSpark trend={p.trend} /> : <ul className="pf-pcats" aria-label="各分类计入与达标">{cats.slice(0, 4).map(([k, c]) =>
+            <li key={k}><span>{perfCategory(k as Parameters<typeof perfCategory>[0]).name}</span><i style={{ ['--p' as string]: `${Math.round(c!.passing / c!.counted * 100)}%` }} /><b>{c!.passing}/{c!.counted}</b></li>)}</ul>}</div>
       </section>;
     })}
-    {empty.map(p => <section key={p.projectId} className="pf-p span-8 pf-proj" data-empty="true" role="button" tabIndex={0} onClick={() => onOpen(p.projectId)} onKeyDown={e => { if (e.key === 'Enter') onOpen(p.projectId); }}>
-      <Head title={p.name} /><p className="pf-pb pv-mute">还没有性能快照。进入项目后点「新增性能快照」，把提示词交给智能体即可开始。</p></section>)}
-    {wk && <section className="pf-p span-24"><Head title="每周动向"><span className="pv-legend"><span><i data-t="ok" />新达标</span><span><i data-t="bad" />回退</span><span><i data-t="none" />新接入</span></span></Head>
+    {empty.length > 0 && <section className="pf-p span-24 pf-empties"><Head title="还没有性能数据" cc={`${empty.length} 个项目`} />
+      <div className="pf-pb"><p className="pv-mute">进入项目点「新增性能快照」，把提示词交给智能体；默认分支有访问后，CDS 每天也会自动汇总真实访问。</p>
+        <div className="pf-chips">{empty.map(p => <button type="button" key={p.projectId} onClick={() => onOpen(p.projectId)}>{p.name}</button>)}</div></div></section>}
+    {curve && wk && <section className="pf-p span-24"><Head title={t?.unit === 'day' ? '每天动向' : '每周动向'}><span className="pv-legend"><span><i data-t="ok" />新达标</span><span><i data-t="bad" />回退</span><span><i data-t="none" />新接入</span></span></Head>
       <Flow weeks={wk} /></section>}
   </Frame>;
 }

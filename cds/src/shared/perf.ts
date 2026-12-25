@@ -172,6 +172,8 @@ export interface PerfMonitorConfig {
   enabled: boolean;
   intervalHours: number;
   actor: { kind: 'human' | 'agent' | 'cds'; id: string; label: string };
+  /** 没有人设置过、按默认开启的监控（项目已有一次成功的 CDS 复测时）。成员关掉后以成员的设置为准。 */
+  default?: boolean;
 }
 export const perfMonitorIntervals = [6, 12, 24, 72] as const;
 
@@ -387,13 +389,18 @@ export function buildPerfOverview(projectId: string, events: readonly PerfEvent[
   }
   endpoints.sort((a, b) => (b.ratio ?? 0) - (a.ratio ?? 0));
   const monitors = events.flatMap(e => e.type === 'monitor' ? [e.monitor] : []);
+  /* 持续优化和监控默认绑在一起：只要 CDS 复测成功过一次（说明默认分支能测、登录也配好了），
+   * 就按每天一次默认开启；成员显式开关过之后以成员的设置为准。 */
+  const firstRun = snapshots.find(sn => sn.source === 'cds' && sn.level >= 2 && sn.measurements.some(m => m.n > 0));
+  const monitor: PerfMonitorConfig | undefined = monitors.at(-1)
+    ?? (firstRun ? { at: firstRun.at, enabled: true, intervalHours: 24, actor: { kind: 'cds', id: 'default', label: 'CDS 默认开启' }, default: true } : undefined);
   const rounds = events.flatMap(e => e.type === 'round' ? [roundView(e.round, snapshots, endpoints)] : []);
   return {
     projectId, standardVersion: PERF_STANDARD_VERSION, categories: perfCategories, rules: perfRules,
     snapshots: snapshots.map(s => ({ id: s.id, at: s.at, label: s.label, level: s.level, source: s.source, actor: s.actor.label,
       ...(s.commitSha ? { commitSha: s.commitSha } : {}), ...(s.branch ? { branch: s.branch } : {}), ...(s.window ? { window: s.window } : {}),
       count: s.measurements.length, failed: s.measurements.filter(m => m.failed && m.n === 0).length })),
-    endpoints, rulings, rounds, ...(monitors.length ? { monitor: monitors.at(-1) } : {}), revision,
+    endpoints, rulings, rounds, ...(monitor ? { monitor } : {}), revision,
   };
 }
 
@@ -483,4 +490,87 @@ export function summarizePerf(name: string, overview: PerfOverview): PerfProject
     farthest: counted.filter(e => (e.ratio ?? 0) > 1).sort((a, b) => (b.ratio ?? 0) - (a.ratio ?? 0)).slice(0, 3)
       .map(e => ({ method: e.method, path: e.path, category: e.category, ratio: e.ratio! })),
   };
+}
+
+/* ---------- 平台走势：把各项目的计入测量按天（或按周）叠成一条线 ---------- */
+
+/** 平台走势的一格（一天或一周）：这一格结束时，每个接口取它最近一次计入的测量。 */
+export interface PerfTimelineBucket { at: number; label: string; rate: number; endpoints: number; up: number; down: number; ratios: number[] }
+export interface PerfTimelineEvent { at: number; kind: 'up' | 'down' | 'join' | 'std'; text: string; project?: string }
+export interface PerfTimeline {
+  since: number;
+  unit: 'day' | 'week';
+  weeks: PerfTimelineBucket[];
+  milestones: { week: number; text: string; kind: 'join' | 'std' }[];
+  events: PerfTimelineEvent[];
+}
+
+const TL_DAY = 86_400_000;
+/** 分格按北京时间零点切，和页面上的日期一致。 */
+const TL_TZ = 8 * 3_600_000;
+const TL_MAX_BUCKETS = 26;
+const TL_MAX_EVENTS = 30;
+const tlLabel = (at: number) => { const d = new Date(at + TL_TZ); return `${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`; };
+
+/**
+ * 只用真实的计入测量（L2 起），没有就不给走势，不拼曲线。
+ * 跨度不到三周按天分格，再长按周；一个值都没测到的复测不算数。
+ */
+export function buildPerfTimeline(projects: { name: string; overview: PerfOverview }[], now: number): PerfTimeline | undefined {
+  const series: { id: string; th: number; pts: { at: number; v: number }[] }[] = [];
+  const events: PerfTimelineEvent[] = [];
+  const joins: { name: string; at: number }[] = [];
+  for (const { name, overview: o } of projects) {
+    const cols = o.snapshots.map((s, i) => [s, i] as const).filter(([s, i]) => s.level >= 2 && o.endpoints.some(e => e.history[i] != null));
+    if (!cols.length) continue;
+    joins.push({ name, at: cols[0][0].at });
+    const live = o.endpoints.filter(e => e.status !== 'dispute');
+    for (const e of live) {
+      const pts = cols.flatMap(([s, i]) => e.history[i] == null ? [] : [{ at: s.at, v: e.history[i]! }]);
+      if (pts.length) series.push({ id: `${o.projectId} ${e.key}`, th: perfCategory(e.category).thresholdMs, pts });
+    }
+    let prev: Map<string, number> | undefined;
+    for (const [s, i] of cols) {
+      const cur = new Map(live.filter(e => e.history[i] != null).map(e => [e.key, e.history[i]! / perfCategory(e.category).thresholdMs]));
+      const pass = [...cur.values()].filter(r => r <= 1).length;
+      const who = s.source === 'traffic' ? '真实访问汇总' : s.level === 4 ? '定时监控' : s.level === 3 ? '发布后复测' : 'CDS 复测';
+      if (!prev) {
+        events.push({ at: s.at, kind: 'join', project: name, text: `首次${who}，计入 ${cur.size} 个接口，达标 ${pass} 个` });
+      } else {
+        let up = 0, down = 0;
+        for (const [k, r] of cur) { const was = prev.get(k); if (was === undefined) continue; if (was > 1 && r <= 1) up++; if (was <= 1 && r > 1) down++; }
+        events.push({ at: s.at, kind: down ? 'down' : up ? 'up' : 'std', project: name,
+          text: up || down ? `${who} ${cur.size} 个接口：新达标 ${up}，回退 ${down}` : `${who} ${cur.size} 个接口，达标 ${pass} 个，没有接口跨过标准线` });
+      }
+      prev = new Map([...(prev ?? []), ...cur]);
+    }
+  }
+  if (!series.length) return undefined;
+  const since = Math.min(...joins.map(j => j.at));
+  const unit: PerfTimeline['unit'] = now - since > 20 * TL_DAY ? 'week' : 'day';
+  const step = unit === 'week' ? 7 * TL_DAY : TL_DAY;
+  const start = Math.floor((since + TL_TZ) / TL_DAY) * TL_DAY - TL_TZ;
+  let weeks: PerfTimelineBucket[] = [];
+  let prevState = new Map<string, boolean>();
+  for (let b0 = start; b0 <= now; b0 += step) {
+    const end = b0 + step, ratios: number[] = [], state = new Map<string, boolean>();
+    for (const s of series) {
+      let last: number | undefined;
+      for (const p of s.pts) if (p.at < end) last = p.v;
+      if (last === undefined) continue;
+      const r = last / s.th;
+      ratios.push(r); state.set(s.id, r <= 1);
+    }
+    if (!ratios.length) continue;
+    let up = 0, down = 0;
+    for (const [k, ok] of state) { const was = prevState.get(k); if (was === false && ok) up++; if (was === true && !ok) down++; }
+    weeks.push({ at: b0, label: tlLabel(b0), rate: ratios.filter(r => r <= 1).length / ratios.length, endpoints: ratios.length, up, down, ratios });
+    prevState = state;
+  }
+  weeks = weeks.slice(-TL_MAX_BUCKETS);
+  const milestones = joins.flatMap(j => {
+    const week = weeks.findIndex(w => j.at >= w.at && j.at < w.at + step);
+    return week >= 0 ? [{ week, text: `${j.name} 接入`, kind: 'join' as const }] : [];
+  });
+  return { since, unit, weeks, milestones, events: events.sort((a, b) => b.at - a.at).slice(0, TL_MAX_EVENTS) };
 }
