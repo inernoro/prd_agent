@@ -16,17 +16,17 @@ import { HomePage } from '@/pages/HomePage';
 import type { ProjectArea } from '../../src/shared/project-activity';
 const ProjectActivityPage = lazy(() => import('@/pages/ProjectActivityPage').then(m => ({ default: m.ProjectActivityPage })));
 
-function ProjectConsoleRoute({ area }: { area: ProjectArea }): JSX.Element {
+function ProjectConsoleRoute({ area }: { area: Exclude<ProjectArea, 'improvements'> }): JSX.Element {
   const { status } = useContext(ConsoleAuthContext);
-  const { search } = useLocation();
-  const params = new URLSearchParams(search);
   const owner = canManageSystemSettings(status);
-  const platform = !params.has('project') && (params.has('platform') || params.has('revision') || (owner && status?.improvementAccess));
-  if (area === 'improvements' && (platform || (owner && !status?.user?.id))) {
-    return <ConsolePageBoundary><ImprovementsPage /></ConsolePageBoundary>;
-  }
-  if ((area !== 'improvements' && owner) || !status?.user?.id) return <OwnerConsoleRoute />;
+  if (owner || !status?.user?.id) return <OwnerConsoleRoute />;
   return <ConsolePageBoundary><ProjectActivityPage key={status.user.id} area={area} /></ConsolePageBoundary>;
+}
+
+/** 「持续优化」只保留项目性能。旧地址带着项目参数转到 /perf，书签和外部链接不失效。 */
+function ImprovementsMovedRoute(): JSX.Element {
+  const project = new URLSearchParams(useLocation().search).get('project');
+  return <Navigate replace to={project ? `/perf?project=${encodeURIComponent(project)}` : '/perf'} />;
 }
 
 const AgentRequestsPage = lazy(() => import('@/pages/AgentRequestsPage').then((m) => ({ default: m.AgentRequestsPage })));
@@ -58,7 +58,7 @@ const ReleaseApprovalPage = lazy(() => import('@/pages/release-center/ReleaseApp
 const ReleaseCenterPage = lazy(() => import('@/pages/ReleaseCenterPage').then((m) => ({ default: m.ReleaseCenterPage })));
 const ReleaseConsolePage = lazy(() => import('@/pages/ReleaseConsolePage').then((m) => ({ default: m.ReleaseConsolePage })));
 const ReportsPage = lazy(() => import('@/pages/ReportsPage').then((m) => ({ default: m.ReportsPage })));
-const ImprovementsPage = lazy(() => import('@/pages/ImprovementsPage').then(m => ({ default: m.ImprovementsPage })));
+const PerfPage = lazy(() => import('@/pages/PerfPage').then(m => ({ default: m.PerfPage })));
 const DtsPage = lazy(() => import('@/pages/DtsPage').then(m => ({ default: m.DtsPage })));
 const CodeReviewsPage = lazy(() => import('@/pages/CodeReviewsPage').then((m) => ({ default: m.CodeReviewsPage })));
 const DesignWorkspacePage = lazy(() => import('@/pages/DesignWorkspacePage').then(m => ({ default: m.DesignWorkspacePage })));
@@ -324,6 +324,7 @@ export function App(): JSX.Element {
               <Route path="/code-reviews" element={<CodeReviewsPage />} />
               <Route path="/engineering-planning" element={<EngineeringPlanningPage />} />
               <Route path="/design" element={<DesignWorkspacePage />} />
+              <Route path="/perf" element={<PerfPage />} />
               <Route path="/release-center/approval/:authorizationId?" element={<ReleaseApprovalPage />} />
               <Route element={<ProjectConsoleRoute area="release-center" />}>
                 <Route path="/release-center" element={<ReleaseCenterPage />} />
@@ -338,7 +339,7 @@ export function App(): JSX.Element {
                 <Route path="/status" element={<StatusPage />} />
                 <Route path="/status/:projectId" element={<ProjectStatusPage />} />
               </Route>
-              <Route path="/improvements" element={<ProjectConsoleRoute area="improvements" />} />
+              <Route path="/improvements" element={<ImprovementsMovedRoute />} />
               <Route element={<OwnerConsoleRoute />}>
               <Route path="/branch-topology" element={<BranchTopologyPage />} />
               <Route path="/release-console" element={<ReleaseConsolePage />} />

@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.35"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.36"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -6943,7 +6943,7 @@ def _register_design_parser(sub: Any) -> None:
             s_parser.add_argument("--title", help="新页面名称（如 '双栏分屏方案'；留空默认 '纸张 N'，勿加 '纸张 N · ' 前缀）")
             s_parser.add_argument("--from-sheet", help="可选：从已有纸张复制副本")
             s_parser.add_argument("--html", action="append", help="可选：直接推入新纸张的 .html 文件（可重复指定）")
-            s_parser.add_argument("--layout", choices=("row", "grid", "freeform"), help="排布预设")
+            s_parser.add_argument("--layout", choices=("grid", "compare-2", "grid-4", "autofit", "row", "freeform"), help="排布预设")
             s_parser.add_argument("--width", type=int)
             s_parser.add_argument("--height", type=int)
             s_parser.add_argument("--no-activate", action="store_true", help="创建后不自动切换到新纸张")
@@ -6953,7 +6953,7 @@ def _register_design_parser(sub: Any) -> None:
             s_parser.add_argument("--title", help="新纸张名称")
             s_parser.add_argument("--order", type=int, help="调整纸张顺序（1, 2, 3...）")
             s_parser.add_argument("--activate", action="store_true", help="将该纸张切换为当前激活纸张")
-            s_parser.add_argument("--layout", choices=("row", "grid", "freeform"))
+            s_parser.add_argument("--layout", choices=("grid", "compare-2", "grid-4", "autofit", "row", "freeform"))
             s_parser.add_argument("--arrange", action="store_true", help="按排布预设重新对齐该纸张画面")
             s_parser.add_argument("--expected-revision", type=int)
         if s_action == "delete":
@@ -6984,7 +6984,7 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--clear-group", action="store_true", help="移出文件夹回根目录")
             b_parser.add_argument("--tags", help="逗号分隔的草稿标签列表")
             b_parser.add_argument("--active-sheet", help="切换当前激活纸张 ID")
-            b_parser.add_argument("--layout", choices=("row", "grid", "freeform"))
+            b_parser.add_argument("--layout", choices=("grid", "compare-2", "grid-4", "autofit", "row", "freeform"))
             b_parser.add_argument("--expected-revision", type=int)
         if b_action == "merge":
             b_parser.add_argument("--from", dest="source", required=True, help="要并入本草稿的来源草稿编号（如 BRD-1EAC59）")
@@ -6994,7 +6994,7 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--title", help="新页面名称（如 '双栏分屏方案'；留空默认 '纸张 N'，勿加 '纸张 N · ' 前缀）")
             b_parser.add_argument("--from-sheet", help="可选：从已有纸张复制副本")
             b_parser.add_argument("--html", action="append", help="可选：直接推入新纸张的 .html 文件（可重复指定）")
-            b_parser.add_argument("--layout", choices=("row", "grid", "freeform"), help="排布预设")
+            b_parser.add_argument("--layout", choices=("grid", "compare-2", "grid-4", "autofit", "row", "freeform"), help="排布预设")
             b_parser.add_argument("--width", type=int)
             b_parser.add_argument("--height", type=int)
             b_parser.add_argument("--no-activate", action="store_true", help="创建后不自动切换到新纸张")
@@ -7004,7 +7004,7 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--title", help="新纸张名称")
             b_parser.add_argument("--order", type=int, help="调整纸张顺序（1, 2, 3...）")
             b_parser.add_argument("--activate", action="store_true", help="将该纸张切换为当前激活纸张")
-            b_parser.add_argument("--layout", choices=("row", "grid", "freeform"))
+            b_parser.add_argument("--layout", choices=("grid", "compare-2", "grid-4", "autofit", "row", "freeform"))
             b_parser.add_argument("--arrange", action="store_true", help="按排布预设重新对齐该纸张画面")
             b_parser.add_argument("--expected-revision", type=int)
         if b_action == "sheet-delete":
@@ -7059,7 +7059,7 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--team-id", help="可选团队空间编号")
             b_parser.add_argument("--team-label", help="可选团队空间展示名")
             b_parser.add_argument("--empty", action="store_true", help="创建 0 占位画框的纯净空草稿，随后用 put-frame 推入")
-            b_parser.add_argument("--layout", choices=("row", "grid", "freeform"), default="grid", help="默认 grid 双排矩阵适配屏幕")
+            b_parser.add_argument("--layout", choices=("grid", "compare-2", "grid-4", "autofit", "row", "freeform"), default="grid", help="默认 grid 双排矩阵适配屏幕")
             b_parser.add_argument("--tag-version", nargs="?", const="true", help="历史兼容参数")
             b_parser.add_argument("--version-note", help="历史兼容参数")
             b_parser.add_argument("--dc-html", help="从便携多画框 .dc.html 创建整份草稿")
@@ -7096,7 +7096,7 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--as-new-sheet", action="store_true", help="保留原纸张不变，直接新增一张新纸张承载这组画面")
             b_parser.add_argument("--sheet-title", help="纸张名称")
             b_parser.add_argument("--html", action="append", required=True, help="按顺序传入全部 .html 文件（可重复指定）")
-            b_parser.add_argument("--layout", choices=("row", "grid", "freeform"), help="可选：排布预设（grid 双排矩阵 / row 一行并排 / freeform 适屏顺序铺满）")
+            b_parser.add_argument("--layout", choices=("grid", "compare-2", "grid-4", "autofit", "row", "freeform"), help="可选：排布预设（grid 双排矩阵 / row 一行并排 / freeform 适屏顺序铺满）")
             b_parser.add_argument("--width", type=int, help="画框宽度（桌面默认 1280，移动 9:16 推荐 390）")
             b_parser.add_argument("--height", type=int, help="画框高度（桌面默认 800，移动 9:16 推荐 844）")
             b_parser.add_argument("--expected-revision", type=int, help="可选乐观锁修订号")

@@ -73,7 +73,7 @@ describe('CDS 壳层用户入口与授权提醒契约', () => {
     const mainItems = rail.slice(0, rail.indexOf('<div className="flex-1" />'));
     const destinations = mainItems.replace(/to=\{projectDestination\('([^']+)', projectId\)\}/g, 'to="/$1"');
     expect([...destinations.matchAll(/<Link\s+to="([^"]+)"/g)].map(([, href]) => href)).toEqual([
-      '/project-list', '/release-center', '/task-schedule', '/reports', '/status', '/improvements',
+      '/project-list', '/release-center', '/task-schedule', '/reports', '/status', '/perf',
       '/code-reviews', '/engineering-planning', '/design',
     ]);
     const planningItem = destinations.slice(destinations.indexOf('<Link to="/engineering-planning"'), destinations.indexOf('<Link to="/design"'));

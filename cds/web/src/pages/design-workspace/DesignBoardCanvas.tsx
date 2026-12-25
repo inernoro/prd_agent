@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Copy,
   Download,
   Edit3,
@@ -18,6 +19,7 @@ import {
   LayoutGrid,
   Link2,
   Map as MapIcon,
+  Maximize2,
   MessageSquare,
   Minus,
   MousePointer,
@@ -131,7 +133,11 @@ import {
   buildBoardFrameRuntimeBridge,
   buildBoardZipBytes,
   buildW3cDesignTokensJson,
+  clampBoardCameraToContent,
+  describeBoardLayoutMode,
+  evaluateBoardCameraVisibility,
   formatBoardVisualTweakPatch,
+  isDesignBoardLayoutMode,
   mergeParsedPortableBoards,
   parseBoardZipBytes,
   parsePortableDcHtml,
@@ -153,6 +159,7 @@ import {
   type DesignBoardShareRecord,
   type DesignBoardSheet,
   type JsonCanvasDocument,
+  type OffscreenCompassDirection,
   type ParsedPortableBoard,
 } from '../../../../src/shared/design-board';
 
@@ -219,8 +226,10 @@ export function readPreferredBoardLayout(
 ): DesignBoardLayoutMode {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
-      const saved = window.localStorage.getItem(PREFERRED_LAYOUT_STORAGE_KEY);
-      if (saved === 'grid' || saved === 'row' || saved === 'freeform') {
+      const saved =
+        window.localStorage.getItem(PREFERRED_LAYOUT_STORAGE_KEY) ??
+        window.localStorage.getItem('cds.design.board.preferred-layout');
+      if (isDesignBoardLayoutMode(saved)) {
         return saved;
       }
     }
@@ -234,6 +243,7 @@ function savePreferredBoardLayout(mode: DesignBoardLayoutMode): void {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem(PREFERRED_LAYOUT_STORAGE_KEY, mode);
+      window.localStorage.setItem('cds.design.board.preferred-layout', mode);
     }
   } catch {
     /* ignore storage access restriction */
@@ -306,6 +316,27 @@ function saveBoardCamera(
   } catch {
     /* ignore storage quota error */
   }
+}
+
+function clearSavedBoardCamera(projectId: string, boardId: string, sheetId?: string): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage && projectId && boardId) {
+      if (sheetId) {
+        window.localStorage.removeItem(`${BOARD_CAMERA_STORAGE_PREFIX}${projectId}:${boardId}:${sheetId}`);
+      }
+      if (!sheetId || sheetId === 'sheet-1') {
+        window.localStorage.removeItem(`${BOARD_CAMERA_STORAGE_PREFIX}${projectId}:${boardId}`);
+      }
+    }
+  } catch {
+    /* ignore storage access error */
+  }
+}
+
+export type BoardSaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+
+export interface BoardUpdateOptions {
+  immediate?: boolean;
 }
 
 export interface BoardFrameDecisionInput {
@@ -650,6 +681,7 @@ export function DesignBoardCanvas({
   onOpenDesign,
   onOpenBrief,
   onUpdateBoard: rawOnUpdateBoard,
+  saveStatus = 'idle',
   onForkBoard,
   onDecideFrame,
   onCreateShare,
@@ -686,7 +718,8 @@ export function DesignBoardCanvas({
   onBackToLibrary?: () => void;
   onOpenDesign: (designId: string) => void;
   onOpenBrief?: (designKey: string) => void;
-  onUpdateBoard: (updated: DesignBoardEntry) => void;
+  onUpdateBoard: (updated: DesignBoardEntry, options?: BoardUpdateOptions) => void;
+  saveStatus?: BoardSaveStatus;
   onForkBoard?: (board: DesignBoardEntry) => void | Promise<void>;
   onDecideFrame?: (frameId: string, input: BoardFrameDecisionInput) => Promise<DesignBoardEntry | void>;
   onCreateShare?: (expiresInHours: number, label?: string) => Promise<BoardShareCreationResult | void>;
@@ -738,8 +771,8 @@ export function DesignBoardCanvas({
   }, [rawActiveBoard, manuallyPositionedFrameIds]);
 
   const onUpdateBoard = useCallback(
-    (updated: DesignBoardEntry) => {
-      rawOnUpdateBoard(syncBoardSheetsFromActiveRoot(updated));
+    (updated: DesignBoardEntry, options?: BoardUpdateOptions) => {
+      rawOnUpdateBoard(syncBoardSheetsFromActiveRoot(updated), options);
     },
     [rawOnUpdateBoard],
   );
@@ -808,6 +841,11 @@ export function DesignBoardCanvas({
   const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([]);
   const [minimapOpen, setMinimapOpen] = useState(() => Boolean(initialMinimapOpen));
+  const [offscreenDirection, setOffscreenDirection] = useState<OffscreenCompassDirection | null>(null);
+  const hasManualPins = useMemo(
+    () => activeBoard.frames.some(f => Boolean(f.manualPos)),
+    [activeBoard.frames],
+  );
   const [localFullscreen, setLocalFullscreen] = useState(false);
   const isFullscreen = Boolean(fullscreenMode ?? localFullscreen);
   const toggleFullscreenCanvas = useCallback(
@@ -1168,8 +1206,16 @@ export function DesignBoardCanvas({
     if (worldRef.current) {
       worldRef.current.style.transform = `translate(${c.x.toFixed(2)}px, ${c.y.toFixed(2)}px) scale(${c.zoom})`;
     }
-    if (userMovedCameraRef.current && !embedMode) {
-      const curBoard = gestureCtxRef.current.activeBoard;
+    const curBoard = gestureCtxRef.current.activeBoard;
+    const el = stageRef.current;
+    const stageW = el ? el.clientWidth || el.getBoundingClientRect().width : 0;
+    const stageH = el ? el.clientHeight || el.getBoundingClientRect().height : 0;
+    const vis =
+      !presentMode && curBoard.frames.length > 0 && stageW >= 120 && stageH >= 120
+        ? evaluateBoardCameraVisibility(c, stageW, stageH, curBoard.frames)
+        : { visibleFrameCount: curBoard.frames.length, hasVisibleFrame: true, compassDirection: '右下方' as const };
+    setOffscreenDirection(!vis.hasVisibleFrame && curBoard.frames.length > 0 ? vis.compassDirection : null);
+    if (userMovedCameraRef.current && !embedMode && (vis.hasVisibleFrame || curBoard.frames.length === 0)) {
       saveBoardCamera(
         projectId,
         curBoard.id,
@@ -1179,10 +1225,26 @@ export function DesignBoardCanvas({
     }
     setZoom(c.zoom);
     setPan({ x: Math.round(c.x), y: Math.round(c.y) });
-  }, [embedMode, projectId]);
+  }, [embedMode, presentMode, projectId]);
 
-  const applyCameraDom = useCallback((nextX: number, nextY: number, nextZ: number, syncReact = true) => {
+  const applyCameraDom = useCallback((rawX: number, rawY: number, nextZ: number, syncReact = true) => {
     const clampedZ = Number(Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, nextZ)).toFixed(4));
+    const curBoard = gestureCtxRef.current.activeBoard;
+    const el = stageRef.current;
+    const stageW = el ? el.clientWidth || el.getBoundingClientRect().width : 0;
+    const stageH = el ? el.clientHeight || el.getBoundingClientRect().height : 0;
+    const clampedPos =
+      !presentMode && curBoard.frames.length > 0 && stageW >= 120 && stageH >= 120
+        ? clampBoardCameraToContent(
+            { x: rawX, y: rawY, zoom: clampedZ },
+            stageW,
+            stageH,
+            curBoard.frames,
+            notesVisibleRef.current ? curBoard.notes : undefined,
+          )
+        : { x: rawX, y: rawY };
+    const nextX = clampedPos.x;
+    const nextY = clampedPos.y;
     cameraRef.current = { x: nextX, y: nextY, zoom: clampedZ };
     gestureCtxRef.current.pan = { x: nextX, y: nextY };
     gestureCtxRef.current.zoom = clampedZ;
@@ -1248,7 +1310,7 @@ export function DesignBoardCanvas({
         }, 90);
       }
     }
-  }, [flushCameraReactState]);
+  }, [flushCameraReactState, presentMode]);
 
   const animateCameraTo = useCallback(
     (targetX: number, targetY: number, targetZoom: number, immediate = false) => {
@@ -1770,19 +1832,35 @@ export function DesignBoardCanvas({
         return undefined;
       }
     }
+    const sheetKeyForCam =
+      currentBoard.viewedSheetId ?? currentBoard.sheetId ?? currentBoard.activeSheetId;
     const remembered = !embedMode
-      ? readSavedBoardCamera(
-          projectId,
-          currentBoard.id,
-          currentBoard.viewedSheetId ?? currentBoard.sheetId ?? currentBoard.activeSheetId,
-        )
+      ? readSavedBoardCamera(projectId, currentBoard.id, sheetKeyForCam)
       : null;
     if (remembered) {
-      userMovedCameraRef.current = true;
-      applyCameraDom(remembered.x, remembered.y, remembered.zoom, true);
-      return undefined;
+      const stageEl = stageRef.current;
+      const stageW = stageEl ? stageEl.clientWidth || stageEl.getBoundingClientRect().width : 0;
+      const stageH = stageEl ? stageEl.clientHeight || stageEl.getBoundingClientRect().height : 0;
+      const hasFullFrames =
+        currentBoard.frames.length > 0 &&
+        !currentBoard.summaryProjection &&
+        !currentBoard.frames.some(f => f.htmlOmitted);
+      if (hasFullFrames && stageW >= 120 && stageH >= 120) {
+        const vis = evaluateBoardCameraVisibility(remembered, stageW, stageH, currentBoard.frames);
+        if (!vis.hasVisibleFrame) {
+          clearSavedBoardCamera(projectId, currentBoard.id, sheetKeyForCam);
+        } else {
+          userMovedCameraRef.current = true;
+          applyCameraDom(remembered.x, remembered.y, remembered.zoom, true);
+          return undefined;
+        }
+      } else {
+        userMovedCameraRef.current = true;
+        applyCameraDom(remembered.x, remembered.y, remembered.zoom, true);
+        return undefined;
+      }
     }
-    // 首次打开未记录镜头时始终完整适配当前屏幕（不裁剪出屏、不擅自改动任何已保存画框坐标）
+    // 首次打开未记录镜头或旧记忆镜头整屏无画框可见时，完整居中适配当前屏幕（绝不改变任何已保存画框坐标）
     fitAllFrames(currentBoard.frames, currentBoard.notes, true);
     const el = stageRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return undefined;
@@ -1826,18 +1904,33 @@ export function DesignBoardCanvas({
   useEffect(() => {
     if (!pendingHydrationFitRef.current.armed || isSummaryProjection) return;
     pendingHydrationFitRef.current.armed = false;
-    if (presentMode || initialFrameCode || userMovedCameraRef.current) return;
+    if (presentMode || initialFrameCode) return;
     const currentBoard = gestureCtxRef.current.activeBoard;
+    const sheetKeyForCam =
+      currentBoard.viewedSheetId ?? currentBoard.sheetId ?? currentBoard.activeSheetId;
     const remembered = !embedMode
-      ? readSavedBoardCamera(
-          projectId,
-          currentBoard.id,
-          currentBoard.viewedSheetId ?? currentBoard.sheetId ?? currentBoard.activeSheetId,
-        )
+      ? readSavedBoardCamera(projectId, currentBoard.id, sheetKeyForCam)
       : null;
-    if (remembered) return;
+    if (remembered) {
+      const stageEl = stageRef.current;
+      const stageW = stageEl ? stageEl.clientWidth || stageEl.getBoundingClientRect().width : 0;
+      const stageH = stageEl ? stageEl.clientHeight || stageEl.getBoundingClientRect().height : 0;
+      if (currentBoard.frames.length > 0 && stageW >= 120 && stageH >= 120) {
+        const vis = evaluateBoardCameraVisibility(remembered, stageW, stageH, currentBoard.frames);
+        if (vis.hasVisibleFrame) {
+          userMovedCameraRef.current = true;
+          applyCameraDom(remembered.x, remembered.y, remembered.zoom, true);
+          return;
+        }
+        clearSavedBoardCamera(projectId, currentBoard.id, sheetKeyForCam);
+        userMovedCameraRef.current = false;
+      } else {
+        return;
+      }
+    }
+    if (userMovedCameraRef.current) return;
     fitAllFrames(currentBoard.frames, currentBoard.notes, true);
-  }, [boardSheetKey, isSummaryProjection, activeBoard.frames.length, presentMode, initialFrameCode, embedMode, projectId, fitAllFrames]);
+  }, [boardSheetKey, isSummaryProjection, activeBoard.frames.length, presentMode, initialFrameCode, embedMode, projectId, applyCameraDom, fitAllFrames]);
 
   // 120fps GPU Pan/Zoom, Canvas-First Hit Shield, Local-Draft Node Drag (single commit on mouseup), and Smooth Exponential Pinch/Wheel
   useEffect(() => {
@@ -2232,20 +2325,23 @@ export function DesignBoardCanvas({
         }
         const nextFrames = ctx.activeBoard.frames.map(f => {
           const g = pendingGeo.frames.get(f.id);
-          return g ? { ...f, x: g.x, y: g.y, width: g.width, height: g.height } : f;
+          return g ? { ...f, x: g.x, y: g.y, width: g.width, height: g.height, manualPos: true } : f;
         });
         const nextNotes = ctx.activeBoard.notes?.map(n => {
           const g = pendingGeo.notes.get(n.id);
           return g ? { ...n, x: g.x, y: g.y } : n;
         });
-        ctx.onUpdateBoard({
-          ...ctx.activeBoard,
-          ...(dragState.kind === 'resize-frame'
-            ? { deviceHint: summarizeBoardDeviceHint(nextFrames) }
-            : {}),
-          frames: nextFrames,
-          ...(nextNotes ? { notes: nextNotes } : {}),
-        });
+        ctx.onUpdateBoard(
+          {
+            ...ctx.activeBoard,
+            ...(dragState.kind === 'resize-frame'
+              ? { deviceHint: summarizeBoardDeviceHint(nextFrames) }
+              : {}),
+            frames: nextFrames,
+            ...(nextNotes ? { notes: nextNotes } : {}),
+          },
+          { immediate: true },
+        );
       }
     };
 
@@ -2460,9 +2556,13 @@ export function DesignBoardCanvas({
       } else if (event.shiftKey && event.code === 'Digit1') {
         event.preventDefault();
         fitAllFrames();
-      } else if (event.shiftKey && event.code === 'Digit2' && selectedFrame) {
+      } else if (event.shiftKey && event.code === 'Digit2') {
         event.preventDefault();
-        focusSingleFrame(selectedFrame.id);
+        if (selectedFrame) {
+          focusSingleFrame(selectedFrame.id);
+        } else {
+          fitReadingView();
+        }
       } else if ((event.ctrlKey || event.metaKey) && event.code === 'Digit0') {
         event.preventDefault();
         userMovedCameraRef.current = true;
@@ -2595,15 +2695,17 @@ export function DesignBoardCanvas({
       liveAspect,
     );
     const arrangedNotes = alignNotesToFrames(arrangedFrames, activeBoard.notes);
-    onUpdateBoard({
-      ...activeBoard,
-      defaultLayout: mode,
-      frames: arrangedFrames,
-      ...(arrangedNotes ? { notes: arrangedNotes } : {}),
-    });
-    announce(
-      `已按「${mode === 'row' ? '一行并排' : mode === 'grid' ? '双排矩阵' : '适屏铺满'}」顺序重排全部 HTML 画面并记住你的排版偏好`,
+    const unlockedPayloadFrames = arrangedFrames.map(f => ({ ...f, manualPos: false }));
+    onUpdateBoard(
+      {
+        ...activeBoard,
+        defaultLayout: mode,
+        frames: unlockedPayloadFrames,
+        ...(arrangedNotes ? { notes: arrangedNotes } : {}),
+      },
+      { immediate: true },
     );
+    announce(`已按「${describeBoardLayoutMode(mode)}」顺序重排全部 HTML 画面并立即保存`);
     window.requestAnimationFrame(() => fitAllFrames(arrangedFrames, arrangedNotes));
   };
 
@@ -4790,39 +4892,71 @@ export function DesignBoardCanvas({
           </div>
 
           <div className="db-canvas-topbar-group" role="toolbar" aria-label="草稿排布与操作">
+            {saveStatus !== 'idle' && (
+              <span
+                className="db-save-status-pill"
+                data-status={saveStatus}
+                data-testid="board-save-status"
+                aria-live="polite"
+              >
+                {saveStatus === 'saving'
+                  ? '保存中…'
+                  : saveStatus === 'error'
+                    ? '保存重试中'
+                    : '已保存'}
+              </span>
+            )}
             <div className="db-studio-seg" role="group" aria-label="画面排布预设">
               <button
                 type="button"
-                className="db-dock-btn db-dock-btn--icon"
-                data-testid="layout-preset-grid"
-                aria-label="双排矩阵排布"
-                aria-pressed={layoutMode === 'grid'}
-                title="双排矩阵排布（默认 · 适配屏幕宽高）"
-                onClick={() => applyPresetLayout('grid')}
+                className="db-dock-btn db-dock-btn--preset"
+                data-testid="layout-preset-compare-2"
+                aria-label="2×2 双列对比排布"
+                aria-pressed={!hasManualPins && layoutMode === 'compare-2'}
+                title="2×2 双列对比排布（固定 2 列，适合前后对照或双方案并排审阅）"
+                onClick={() => applyPresetLayout('compare-2')}
               >
-                <Grid2X2 size={18} />
+                <Grid2X2 size={15} />
+                <span>2×2</span>
               </button>
               <button
                 type="button"
-                className="db-dock-btn db-dock-btn--icon"
+                className="db-dock-btn db-dock-btn--preset"
+                data-testid="layout-preset-grid-4"
+                aria-label="4×4 四列矩阵排布"
+                aria-pressed={!hasManualPins && layoutMode === 'grid-4'}
+                title="4×4 四列矩阵排布（固定 4 列，适合 8–16+ 屏完整业务流全览）"
+                onClick={() => applyPresetLayout('grid-4')}
+              >
+                <LayoutGrid size={15} />
+                <span>4×4</span>
+              </button>
+              <button
+                type="button"
+                className="db-dock-btn db-dock-btn--preset"
+                data-testid="layout-preset-grid"
+                aria-label="适屏智能排布"
+                aria-pressed={
+                  !hasManualPins &&
+                  (layoutMode === 'autofit' || layoutMode === 'grid' || layoutMode === 'freeform')
+                }
+                title="适屏智能排布（按当前屏幕比例与画框尺寸自动求解最优列数铺满）"
+                onClick={() => applyPresetLayout('autofit')}
+              >
+                <Maximize2 size={15} />
+                <span>适屏</span>
+              </button>
+              <button
+                type="button"
+                className="db-dock-btn db-dock-btn--preset"
                 data-testid="layout-preset-row"
-                aria-label="一行并排排布"
-                aria-pressed={layoutMode === 'row'}
-                title="一行并排横向对照"
+                aria-label="单行流程排布"
+                aria-pressed={!hasManualPins && layoutMode === 'row'}
+                title="单行横向流程排布（适合 2–5 步连续交互流）"
                 onClick={() => applyPresetLayout('row')}
               >
-                <Rows3 size={18} />
-              </button>
-              <button
-                type="button"
-                className="db-dock-btn db-dock-btn--icon"
-                data-testid="layout-preset-freeform"
-                aria-label="适屏铺满排布"
-                aria-pressed={layoutMode === 'freeform'}
-                title="适屏铺满排布（按当前屏幕比例横平竖直顺序铺满）"
-                onClick={() => applyPresetLayout('freeform')}
-              >
-                <LayoutGrid size={18} />
+                <Rows3 size={15} />
+                <span>单行</span>
               </button>
             </div>
 
@@ -5668,6 +5802,21 @@ export function DesignBoardCanvas({
         <span className="sr-only" data-testid="board-status-readout" role="status">
           {statusMessage}
         </span>
+
+        {!isMobile && offscreenDirection && activeBoard.frames.length > 0 && (
+          <div className="db-offscreen-recovery-dock">
+            <button
+              type="button"
+              className="db-offscreen-recovery-btn"
+              data-testid="board-return-to-content-btn"
+              onClick={() => fitAllFrames()}
+            >
+              <Compass size={15} />
+              <span>画面在{offscreenDirection} · 回到全部画面</span>
+              <kbd>Shift+1</kbd>
+            </button>
+          </div>
+        )}
 
         {!isMobile && (
           /* Bottom Floating Row: FigJam Tool & Zoom Capsule + Collapsible Radar Minimap */

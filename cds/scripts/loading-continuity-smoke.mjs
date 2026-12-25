@@ -74,7 +74,6 @@ try {
       if (p === '/api/reports/overview') payload = {overview:{window:{from:'2026-10-01',to:'2026-11-01',days:30,previousFrom:'2026-09-01'},headline:{status:'untested',statusLabel:'尚无记录',sentence:'合成空结果',supports:[]},releaseGate:{state:'unknown',reason:'尚无记录',latest:null,lastPass:null},totals:{archived:0,folded:0,counted:0,pass:0,conditional:0,fail:0,undetermined:0,previous:{counted:0,pass:0,conditional:0,fail:0,undetermined:0}},passRate:{kind:'acceptance',numerator:0,denominator:0,rate:null,previous:{numerator:0,denominator:0,rate:null}},kinds:[],clusters:[],daily:[],mergeCoverage:{items:[],counts:{verified:0,conditional:0,failed:0,unverified:0}},reports:[],supersededReports:[]}};
       if (p === '/api/reports/pipeline') payload = {pipeline:{generatedAt:new Date().toISOString(),recentDays:null,total:{changes:0,deployed:0,accepted:0,merged:0,pass:0,conditional:0,fail:0,undetermined:0},totalLeaks:{'deployed-not-accepted':0,'merged-not-accepted':0,'merged-while-failing':0,'report-missing-change-key':0},projects:[],staleReports:0,leaks:[]},series:null};
       if (/\/agent-requests$/.test(p)) payload = {items:[],users:[],apps:[],liveCount:0,historyCount:0};
-      if (p === '/api/improvements') payload = { revision: 0, records: [], latest: [], nextBefore: null };
       if (p === '/api/reports') payload = {reports:[]};
       if (p === '/api/report-folders') payload = {folders:[]};
       if (/\/identity-history$/.test(p)) payload = {records:[],nextCursor:null,coverage:'complete'};
@@ -152,8 +151,9 @@ try {
       await page.locator(`main .cds-workspace ${selector}`).first().waitFor({ state: 'hidden', timeout: 15000 });
       result.dataReplacedSkeleton = true;
       if (!before && scene.route === '/improvements') {
-        assert(requests.includes('/api/improvements'), 'improvements must read the first report page');
-        await page.getByRole('heading', { name: '从一次操作开始', exact: true }).waitFor();
+        // 「持续优化」只保留项目性能：旧地址转到 /perf，并读取平台性能汇总。
+        assert(new URL(page.url()).pathname === '/perf', 'improvements must redirect to /perf');
+        assert(requests.includes('/api/perf/platform'), 'improvements must read the platform performance summary');
       }
       if (!before && scene.kind === 'personal-settings') {
         await page.getByRole('heading', { name: '个人设置', exact: true }).waitFor();
