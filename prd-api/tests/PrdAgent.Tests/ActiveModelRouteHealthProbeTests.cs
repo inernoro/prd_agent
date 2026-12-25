@@ -196,4 +196,34 @@ public class ActiveModelRouteHealthProbeTests
         Assert.Equal(1, evaluated.FailureCount);
         Assert.Contains("default-chat-curated:ALL_TARGETS_UNROUTABLE", evaluated.Failures);
     }
+
+    [Fact]
+    public void MapLogicalModels_HandlesMissingOrNullCallerListsWithoutServerProjection()
+    {
+        var mapped = ActiveModelRouteHealthProbe.MapLogicalModels(
+        [
+            new GatewayLogicalModel
+            {
+                Id = "legacy-doc",
+                PublicId = "legacy-unbound",
+                ModelType = "chat",
+                IsDefaultForType = false,
+                DefaultForAppCallerCodes = null!,
+                AllowedAppCallerCodes = null!,
+            },
+            new GatewayLogicalModel
+            {
+                Id = "bound-doc",
+                PublicId = "image-quality",
+                ModelType = "generation",
+                IsDefaultForType = false,
+                DefaultForAppCallerCodes = null!,
+                AllowedAppCallerCodes = ["literary-agent.illustration.text2img::generation"],
+            },
+        ]);
+
+        Assert.Equal(2, mapped.Count);
+        Assert.False(mapped[0].IsBusinessBound);
+        Assert.True(mapped[1].IsBusinessBound);
+    }
 }
