@@ -6,7 +6,7 @@ import { AppShell, Crumb, TopBar, Workspace } from '@/components/layout/AppShell
 import { LoadingBlock } from '@/pages/cds-settings/components';
 import { apiRequest } from '@/lib/api';
 import { usePlanningRead, workspaceProjects, type WorkspaceProjectList } from './engineering-planning/planning-ui';
-import { buildBoard, drifts, disputes, hm, roundGroups, type PerfJobView, type PerfProjectView } from './perf/board-model';
+import { buildBoard, drifts, disputes, hm, pickRemeasureBranch, roundGroups, type PerfJobView, type PerfProjectView } from './perf/board-model';
 import { SnapshotDialog } from './perf/PerfDialogs';
 import { BannerCtx, Frame, Overview, PlusBtn, Tabs, type PerfView } from './perf/PerfOverview';
 import { PlatformBoard, type PerfPlatformView } from './perf/PerfPlatform';
@@ -59,7 +59,7 @@ export function PerfPage() {
   useEffect(() => {
     if (!data?.targets.length) return;
     // 默认复测默认分支（main），而不是列表里按名字排在最前的分支。
-    if (!data.targets.some(t => t.branch === branch)) setBranch((data.targets.find(t => t.isDefault) ?? data.targets[0]).branch);
+    if (!data.targets.some(t => t.branch === branch)) setBranch(pickRemeasureBranch(data.targets, data.snapshots.at(-1)?.branch) ?? '');
   }, [data, branch]);
   useEffect(() => {
     if (job?.state !== 'running' || !projectId) return;

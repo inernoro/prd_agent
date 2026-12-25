@@ -267,7 +267,7 @@ export function ReleasesView({ b, t1, canApprove, onSaved, onOpen }: { b: Board;
       <div className="pf-pb">{perfCategories.filter(c => b.apis.some(a => a.c === c.key)).map(c => {
         const v = hold(b, c.key, span), from = b.cols.length - span;
         return <div key={c.key} className="pv-hold"><span>{c.name}</span><div className="pv-weeks">{v.map((x, i) => <i key={i} data-v={x} title={md(b.cols[from + i]?.at)} />)}</div>
-          <span className="pv-num">{v.filter(x => x === 'ok').length}/{v.length}</span></div>;
+          <span className="pv-num">{v.every(x => x === 'none') ? '—' : `${v.filter(x => x === 'ok').length}/${v.filter(x => x !== 'none').length}`}</span></div>;
       })}
       <div className="pf-leg"><span><i data-v="ok" />守住</span><span><i data-v="warn" />越线后恢复</span><span><i data-v="bad" />持续越线</span></div></div>
     </section>

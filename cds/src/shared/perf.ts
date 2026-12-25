@@ -288,6 +288,8 @@ export interface PerfEndpointView {
   ratio?: number;
   code?: PerfCodeRefs;
   note?: string;
+  /** 最近一次 CDS 复测（来源为 cds 的快照）对这个接口的结果：测到了没有，没测到时 CDS 记下的原因。 */
+  lastCdsRun?: { at: number; level: PerfLevel; ok: boolean; reason?: string };
 }
 
 export interface PerfSnapshotSummary {
@@ -342,7 +344,12 @@ export function buildPerfOverview(projectId: string, events: readonly PerfEvent[
     const levels: (PerfLevel | null)[] = [];
     let current: PerfEndpointView['current'];
     let self: PerfEndpointView['self'];
+    let lastCdsRun: PerfEndpointView['lastCdsRun'];
     snapshots.forEach(s => {
+      if (s.source === 'cds') {
+        const run = s.measurements.find(x => x.key === key);
+        if (run) lastCdsRun = { at: s.at, level: s.level, ok: run.n > 0, ...(run.n === 0 && run.note ? { reason: run.note } : {}) };
+      }
       const m = s.measurements.find(x => x.key === key && !(x.failed && x.n === 0));
       history.push(m && s.level >= PERF_COUNTED_LEVEL ? m.p75 : null);
       levels.push(m ? s.level : null);
@@ -367,6 +374,7 @@ export function buildPerfOverview(projectId: string, events: readonly PerfEvent[
       category, ...(claim ? { claim } : {}), ...(ruling ? { ruled: true } : {}), status, level, history, levels,
       ...(current ? { current } : {}), ...(self ? { self } : {}), ...(ratio !== undefined ? { ratio } : {}),
       ...(meta.code ? { code: meta.code } : {}), ...(meta.note ? { note: meta.note } : {}),
+      ...(lastCdsRun ? { lastCdsRun } : {}),
     });
   }
   endpoints.sort((a, b) => (b.ratio ?? 0) - (a.ratio ?? 0));
