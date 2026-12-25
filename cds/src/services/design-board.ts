@@ -17,7 +17,9 @@ import {
   effectiveBoardVisibility,
   ensureBoardSheets,
   extractBoardFramePreviewMeta,
+  hasPathologicalAgentCoordinates,
   isBoardVisibleInActorList,
+  isDesignBoardLayoutMode,
   materializeBoardWithSheets,
   normalizeDraftTopicKey,
   parseBoardZipBytes,
@@ -344,7 +346,7 @@ function generateBoardId(existing: ReadonlyMap<string, unknown>): string {
 }
 
 function sanitizeLayoutMode(value: unknown, fallback: DesignBoardLayoutMode = 'row'): DesignBoardLayoutMode {
-  return value === 'row' || value === 'grid' || value === 'freeform' ? value : fallback;
+  return isDesignBoardLayoutMode(value) ? value : fallback;
 }
 
 function checkNoSecretInHtml(html: string) {
@@ -497,6 +499,14 @@ function sanitizeFrame(
       : Number.isFinite(Number(item.order)) && Number(item.order) >= 1
         ? Math.min(9999, Math.max(1, Math.round(Number(item.order))))
         : previous?.order;
+  const manualPos =
+    item.manualPos === null || item.manualPos === false
+      ? undefined
+      : item.manualPos === true
+        ? true
+        : previous?.manualPos
+          ? true
+          : undefined;
   const votes = sanitizeVotes(item.votes, previous?.votes);
   const comments = sanitizeComments(item.comments, previous?.comments);
 
@@ -512,6 +522,7 @@ function sanitizeFrame(
     height,
     ...(template ? { template } : {}),
     ...(html !== undefined ? { html } : {}),
+    ...(manualPos ? { manualPos: true } : {}),
     ...(votes ? { votes } : {}),
     ...(comments ? { comments } : {}),
   };
@@ -1062,13 +1073,26 @@ function sanitizeIncomingSheetFramesAndNotes(
   if (inlineNotes.length > 0) notes = inlineNotes;
   if (inlineEdges.length > 0) edges = inlineEdges;
 
+  const anyUnpositioned = rawFramesInput.some(
+    r =>
+      !r ||
+      typeof r !== 'object' ||
+      ((r as Record<string, unknown>).x === undefined && (r as Record<string, unknown>).y === undefined),
+  );
   const allUnpositioned = rawFramesInput.every(
     r =>
       !r ||
       typeof r !== 'object' ||
       ((r as Record<string, unknown>).x === undefined && (r as Record<string, unknown>).y === undefined),
   );
-  if (frames.length > 0 && (shouldArrange || (allUnpositioned && (frames.length > 1 || addedInlineNotes)))) {
+  const pathologicalCoords = !frames.some(f => f.manualPos) && hasPathologicalAgentCoordinates(frames, defaultLayout);
+  if (
+    frames.length > 0 &&
+    (shouldArrange ||
+      pathologicalCoords ||
+      (allUnpositioned && (frames.length > 1 || addedInlineNotes)) ||
+      (anyUnpositioned && frames.length > 1 && !frames.some(f => f.manualPos)))
+  ) {
     const hasLinked = Boolean(notes?.some(n => n.linkedFrameId));
     frames = arrangeBoardFrames(frames, defaultLayout, hasLinked, notes);
     if (notes?.length) {
@@ -2938,9 +2962,15 @@ export class DesignBoardService {
           ? Math.min(3200, Math.max(200, Math.round(Number(body.height))))
           : (targetSheet.frames[0]?.height ?? 520);
         const hasLinkedNotes = Boolean(body.note) || nextNotes.some(n => n.linkedFrameId);
+        const sheetLayout = targetSheet.defaultLayout ?? 'grid';
         const nextSlot =
-          body.x === undefined && body.y === undefined && (targetSheet.defaultLayout ?? 'grid') === 'grid'
-            ? computeNextGridFramePosition(nextFrames, { width: defaultWidth, height: defaultHeight }, hasLinkedNotes)
+          body.x === undefined && body.y === undefined
+            ? computeNextGridFramePosition(
+                nextFrames,
+                { width: defaultWidth, height: defaultHeight },
+                hasLinkedNotes,
+                sheetLayout,
+              )
             : {
                 x: nextFrames.length ? maxX + 28 : 40,
                 y: nextFrames[0]?.y ?? (body.note ? 204 : 56),
@@ -3007,13 +3037,32 @@ export class DesignBoardService {
         }
       }
 
+      let arrangedNextFrames = nextFrames;
+      if (
+        actor.kind === 'agent' &&
+        body.arrangeLayout !== false &&
+        !arrangedNextFrames.some(f => f.manualPos) &&
+        hasPathologicalAgentCoordinates(arrangedNextFrames, targetSheet.defaultLayout ?? 'grid')
+      ) {
+        const hasLinked = nextNotes.some(n => n.linkedFrameId);
+        arrangedNextFrames = arrangeBoardFrames(
+          arrangedNextFrames,
+          targetSheet.defaultLayout ?? 'grid',
+          hasLinked,
+          nextNotes,
+        );
+        if (nextNotes.length) {
+          nextNotes = alignNotesToFrames(arrangedNextFrames, nextNotes) ?? nextNotes;
+        }
+      }
+
       sheets[targetSheetIdx] = {
         ...targetSheet,
         updatedAt: now,
-        deviceHint: summarizeBoardDeviceHint(nextFrames),
+        deviceHint: summarizeBoardDeviceHint(arrangedNextFrames),
         ...(nextNotes.length ? { notes: nextNotes } : { notes: undefined }),
         ...(nextEdges.length ? { edges: nextEdges } : { edges: undefined }),
-        frames: nextFrames,
+        frames: arrangedNextFrames,
       };
       const updated: DesignBoardEntry = materializeBoardWithSheets(
         {
@@ -3199,7 +3248,11 @@ export class DesignBoardService {
             typeof r !== 'object' ||
             ((r as Record<string, unknown>).x === undefined && (r as Record<string, unknown>).y === undefined),
         );
-        if (allUnpositioned || body.arrangeLayout !== false) {
+        const pathologicalAgentReplace =
+          actor.kind === 'agent' &&
+          !nextFrames.some(f => f.manualPos) &&
+          hasPathologicalAgentCoordinates(nextFrames, nextLayout);
+        if (allUnpositioned || body.arrangeLayout !== false || pathologicalAgentReplace) {
           const hasLinked = nextNotes.some(n => n.linkedFrameId);
           nextFrames = arrangeBoardFrames(nextFrames, nextLayout, hasLinked, nextNotes);
           if (nextNotes.length) {
@@ -3328,7 +3381,13 @@ export class DesignBoardService {
         const nextEdges = (targetSheet.edges ?? [])
           .filter(e => !removedNodeIds.has(e.fromNode) && !removedNodeIds.has(e.toNode))
           .map(e => structuredClone(e));
-        if (body.arrangeLayout === true && nextFrames.length > 0) {
+        const hasHumanPinned = nextFrames.some(f => f.manualPos);
+        const shouldAutoCompact =
+          body.arrangeLayout === true ||
+          (body.arrangeLayout !== false &&
+            !hasHumanPinned &&
+            hasPathologicalAgentCoordinates(nextFrames, targetSheet.defaultLayout));
+        if (shouldAutoCompact && nextFrames.length > 0) {
           const hasLinked = nextNotes.some(n => n.linkedFrameId);
           nextFrames = arrangeBoardFrames(nextFrames, targetSheet.defaultLayout, hasLinked, nextNotes);
           if (nextNotes.length) {

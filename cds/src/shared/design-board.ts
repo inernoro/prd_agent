@@ -69,6 +69,8 @@ export interface DesignBoardFrame {
   template?: DesignBoardTemplateKind;
   /** 独立 HTML 源码（在 <iframe sandbox="allow-scripts"> 中硬隔离渲染） */
   html?: string;
+  /** 人类在画布上显式拖拽摆位或调宽后持久化的锁定标记；刷新页面绝不因自动行高净空校正而篡改原位 */
+  manualPos?: boolean;
   /** 列表摘要投影省去大体积 HTML 时的字节数、省略标记与真实视觉骨架摘要 */
   htmlBytes?: number;
   htmlOmitted?: boolean;
@@ -117,7 +119,44 @@ export interface DesignBoardShareRecord {
   revokedAt?: string;
 }
 
-export type DesignBoardLayoutMode = 'row' | 'grid' | 'freeform';
+export type DesignBoardLayoutMode = 'row' | 'grid' | 'compare-2' | 'grid-4' | 'autofit' | 'freeform';
+
+export const DESIGN_BOARD_LAYOUT_MODES: readonly DesignBoardLayoutMode[] = [
+  'grid',
+  'compare-2',
+  'grid-4',
+  'autofit',
+  'row',
+  'freeform',
+] as const;
+
+export function isDesignBoardLayoutMode(value: unknown): value is DesignBoardLayoutMode {
+  return (
+    value === 'grid' ||
+    value === 'compare-2' ||
+    value === 'grid-4' ||
+    value === 'autofit' ||
+    value === 'row' ||
+    value === 'freeform'
+  );
+}
+
+export function describeBoardLayoutMode(mode: DesignBoardLayoutMode): string {
+  switch (mode) {
+    case 'compare-2':
+      return '2×2 双列对比';
+    case 'grid-4':
+      return '4×4 四列矩阵';
+    case 'row':
+      return '单行流程';
+    case 'autofit':
+    case 'freeform':
+      return '适屏铺满';
+    case 'grid':
+    default:
+      return '双排智能';
+  }
+}
 
 export type DesignBoardVisibility = 'personal' | 'team';
 
@@ -3690,7 +3729,7 @@ export function ensureSafeRowVerticalClearance(
         const upperBottom = upperY + upper.height;
         for (const cur of currentRow) {
           const cf = cur.frame;
-          if (ignoreFrameIds?.has(cf.id)) continue;
+          if (cf.manualPos || ignoreFrameIds?.has(cf.id)) continue;
           if (!framesOverlapHorizontally(cf, upper)) continue;
           // 仅校正真正排布在上一行底边下方的紧凑行，不干预用户故意叠放的卡片组
           if (cf.y < upper.y + upper.height - 24) continue;
@@ -3704,7 +3743,8 @@ export function ensureSafeRowVerticalClearance(
     }
     const delta = Math.max(0, Math.ceil(rowDelta));
     for (const item of currentRow) {
-      const effectiveDelta = ignoreFrameIds?.has(item.frame.id) ? 0 : delta;
+      const isPinned = Boolean(item.frame.manualPos || ignoreFrameIds?.has(item.frame.id));
+      const effectiveDelta = isPinned ? 0 : delta;
       if (effectiveDelta > 0) yShiftById.set(item.frame.id, effectiveDelta);
       adjustedById.set(item.frame.id, item.frame.y + effectiveDelta);
     }
@@ -3794,8 +3834,9 @@ function layoutOrthogonalGrid(
   const arranged = orderedFrames.map((frame, index) => {
     const col = index % safeCols;
     const row = Math.floor(index / safeCols);
+    const { manualPos: _mp, ...cleanFrame } = frame;
     return {
-      ...frame,
+      ...cleanFrame,
       x: colOffsets[col],
       y: rowOffsets[row],
     };
@@ -3846,20 +3887,32 @@ export function arrangeBoardFrames(
   if (mode === 'row') {
     let cursorX = 40;
     return orderedFrames.map(frame => {
-      const next = { ...frame, x: cursorX, y: topY };
+      const { manualPos: _mp, ...cleanFrame } = frame;
+      const next = { ...cleanFrame, x: cursorX, y: topY };
       cursorX += frame.width + gapX;
       return next;
     });
+  }
+  if (mode === 'compare-2') {
+    const cols = Math.min(2, Math.max(1, orderedFrames.length));
+    return layoutOrthogonalGrid(orderedFrames, cols, gapX, baseGapY, headroomForFrame).arranged;
+  }
+  if (mode === 'grid-4') {
+    const cols = Math.min(4, Math.max(1, orderedFrames.length));
+    return layoutOrthogonalGrid(orderedFrames, cols, gapX, baseGapY, headroomForFrame).arranged;
   }
   if (mode === 'grid') {
     const cols = computeOptimalGridColumns(orderedFrames);
     return layoutOrthogonalGrid(orderedFrames, cols, gapX, baseGapY, headroomForFrame).arranged;
   }
-  // 适屏铺满（Viewport-Filling Orthogonal Sequential Grid）：
+  // 适屏铺满（autofit / freeform · Viewport-Filling Orthogonal Sequential Grid）：
   // 严格横平竖直 + 从左到右、从上到下顺序排列（零错位、零抖动、绝不乱序），
-  // 按当前屏幕可视宽高比（桌面 16:9 宽屏或竖屏 9:16 窗口）动态求解最铺满可视面积的列数矩阵。
+  // 按当前屏幕可视宽高比动态求解最铺满可视面积的列数矩阵，同时限制最大列数防止多屏排成细长蚂蚁条。
   if (orderedFrames.length <= 1) {
-    return orderedFrames.map(frame => ({ ...frame, x: 40, y: topY }));
+    return orderedFrames.map(frame => {
+      const { manualPos: _mp, ...cleanFrame } = frame;
+      return { ...cleanFrame, x: 40, y: topY };
+    });
   }
   const targetAspect =
     Number.isFinite(viewportAspect) && viewportAspect > 0.2
@@ -3870,13 +3923,17 @@ export function arrangeBoardFrames(
     return layoutOrthogonalGrid(orderedFrames, cols2, gapX, baseGapY, headroomForFrame).arranged;
   }
   const gridCols = computeOptimalGridColumns(orderedFrames);
+  const maxAutofitCols = Math.min(
+    orderedFrames.length - 1,
+    hasWideDesktop ? 6 : 8,
+  );
   const sumFrameArea = orderedFrames.reduce((acc, f) => acc + f.width * f.height, 0);
   const candidates: Array<{
     cols: number;
     score: number;
     arranged: DesignBoardFrame[];
   }> = [];
-  for (let cols = 1; cols < orderedFrames.length; cols += 1) {
+  for (let cols = 1; cols <= Math.max(1, maxAutofitCols); cols += 1) {
     const candidate = layoutOrthogonalGrid(orderedFrames, cols, gapX, baseGapY, headroomForFrame);
     const fitScale = Math.min(
       targetAspect / Math.max(1, candidate.spanWidth),
@@ -3888,30 +3945,49 @@ export function arrangeBoardFrames(
     candidates.push({ cols, score: renderedArea, arranged: candidate.arranged });
   }
   candidates.sort((a, b) => b.score - a.score);
-  // 在宽屏/竖屏下若最高分列数与默认双排（grid）列数重合，选取铺满度最高的相异列数，确保三个排布预设按钮各具明确区分度
   const chosen = candidates.find(item => item.cols !== gridCols) ?? candidates[0]!;
   return chosen.arranged;
 }
 
+export function resolveGridColumnsForLayoutMode(
+  frames: readonly Pick<DesignBoardFrame, 'width' | 'height'>[],
+  mode: DesignBoardLayoutMode = 'grid',
+): number {
+  const count = Math.max(1, frames.length);
+  if (mode === 'compare-2') return Math.min(2, count);
+  if (mode === 'grid-4') return Math.min(4, count);
+  if (mode === 'row') return Math.min(6, count);
+  if (mode === 'autofit' || mode === 'freeform') {
+    if (count <= 2) return count;
+    if (count <= 4) return 2;
+    if (count <= 9) return 3;
+    return 4;
+  }
+  return computeOptimalGridColumns(frames);
+}
+
 /**
- * 为新追加的未定位画框计算下一个双排网格空位，绝不改动任何已有画框的保存坐标。
+ * 为新追加的未定位画框计算下一个结构化网格空位，绝不改动任何已有画框的保存坐标，也绝不向右无限排到视口天边。
  */
 export function computeNextGridFramePosition(
   existingFrames: readonly DesignBoardFrame[],
   newSize: { width: number; height: number },
   hasLinkedNote = false,
+  mode: DesignBoardLayoutMode = 'grid',
 ): { x: number; y: number } {
   if (!existingFrames.length) {
     return { x: 40, y: hasLinkedNote ? 256 : 56 };
   }
   const allProbe = [...existingFrames, { width: newSize.width, height: newSize.height }];
-  const cols = computeOptimalGridColumns(allProbe);
+  const cols = resolveGridColumnsForLayoutMode(allProbe, mode);
   const gapX = allProbe.some(f => f.width >= 800) ? 56 : 32;
-  const gapY = 68 + (hasLinkedNote ? 236 : 0);
-  const baseX = Math.min(...existingFrames.map(f => f.x), 40);
-  const baseY = Math.min(...existingFrames.map(f => f.y), hasLinkedNote ? 256 : 56);
+  const baseGapY = allProbe.some(f => f.width >= 800) ? 104 : 76;
+  const notePad = hasLinkedNote ? 192 : 0;
+  const chromeClearance = estimateCounterScaledChromeClearance(newSize);
+  const baseX = Math.max(40, Math.min(...existingFrames.map(f => f.x), 40));
+  const baseY = Math.max(56, Math.min(...existingFrames.map(f => f.y), hasLinkedNote ? 256 : 56));
   const cellW = Math.max(newSize.width, ...existingFrames.map(f => f.width)) + gapX;
-  const cellH = Math.max(newSize.height, ...existingFrames.map(f => f.height)) + 84 + gapY;
+  const cellH = Math.max(newSize.height, ...existingFrames.map(f => f.height)) + chromeClearance + baseGapY + notePad;
 
   const overlapsExisting = (candX: number, candY: number) =>
     existingFrames.some(
@@ -3922,7 +3998,7 @@ export function computeNextGridFramePosition(
         candY + newSize.height + 64 > f.y,
     );
 
-  for (let slot = existingFrames.length; slot < existingFrames.length + 32; slot += 1) {
+  for (let slot = 0; slot < existingFrames.length + 48; slot += 1) {
     const col = slot % cols;
     const row = Math.floor(slot / cols);
     const candX = Math.round(baseX + col * cellW);
@@ -3931,8 +4007,187 @@ export function computeNextGridFramePosition(
       return { x: candX, y: candY };
     }
   }
-  const maxX = Math.max(...existingFrames.map(f => f.x + f.width), 40);
-  return { x: maxX + gapX, y: existingFrames[0]?.y ?? 56 };
+  const maxY = Math.max(...existingFrames.map(f => f.y + f.height), baseY);
+  return { x: baseX, y: Math.round(maxY + chromeClearance + baseGapY + notePad) };
+}
+
+/**
+ * 检测智能体提交的一组未锁定画框是否存在病态坐标（如严重重叠、删帧后孤悬两万像素外的离群空洞、超宽单行溢出），
+ * 命中时后端可自动按纸张结构化布局重排，确保即使智能体算不出有效坐标也能整齐呈现；人类手工锁定（manualPos）的画板永不触发。
+ */
+export function hasPathologicalAgentCoordinates(
+  frames: readonly DesignBoardFrame[],
+  mode: DesignBoardLayoutMode = 'grid',
+): boolean {
+  if (frames.length <= 1) return false;
+  if (frames.some(f => f.manualPos)) return false;
+
+  // 1. 严重二维重叠检测（面积重叠超过较小画框 20%）
+  for (let i = 0; i < frames.length; i += 1) {
+    const a = frames[i]!;
+    for (let j = i + 1; j < frames.length; j += 1) {
+      const b = frames[j]!;
+      const ix = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+      const iy = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+      if (ix > 24 && iy > 24) {
+        const minArea = Math.max(1, Math.min(a.width * a.height, b.width * b.height));
+        if ((ix * iy) / minArea > 0.2) return true;
+      }
+    }
+  }
+
+  // 2. 孤岛离群检测（任一画框距所有其他画框的边缘最近距离超过 3600px，或顶行前部空出 >5000px 大黑洞）
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  for (let i = 0; i < frames.length; i += 1) {
+    const a = frames[i]!;
+    minX = Math.min(minX, a.x);
+    minY = Math.min(minY, a.y);
+    maxX = Math.max(maxX, a.x + a.width);
+    let nearestGap = Infinity;
+    for (let j = 0; j < frames.length; j += 1) {
+      if (i === j) continue;
+      const b = frames[j]!;
+      const dx = Math.max(0, a.x - (b.x + b.width), b.x - (a.x + a.width));
+      const dy = Math.max(0, a.y - (b.y + b.height), b.y - (a.y + a.height));
+      nearestGap = Math.min(nearestGap, Math.hypot(dx, dy));
+    }
+    if (nearestGap > 3600) return true;
+  }
+
+  // 顶行左上角空洞检测（例如前排画框被删光，仅剩 x > 5000 的孤立顶行画框，其余画框全在 y > 2000）
+  const topBandFrames = frames.filter(f => f.y <= minY + 320);
+  if (topBandFrames.length > 0 && Math.min(...topBandFrames.map(f => f.x)) - minX > 4800) {
+    return true;
+  }
+
+  // 非单行模式下超过 6 张画框却横向拉成超过 13500px 的超长单条
+  if (mode !== 'row' && frames.length > 6 && maxX - minX > 13500) {
+    return true;
+  }
+
+  return false;
+}
+
+export type OffscreenCompassDirection =
+  | '左上方'
+  | '上方'
+  | '右上方'
+  | '左侧'
+  | '右侧'
+  | '左下方'
+  | '下方'
+  | '右下方';
+
+export interface BoardCameraVisibilityReport {
+  visibleFrameCount: number;
+  hasVisibleFrame: boolean;
+  compassDirection: OffscreenCompassDirection;
+}
+
+/**
+ * 评估指定相机镜头在当前视口下能看到多少张画框；当 0 张可见时给出内容所在的八方位指引。
+ * 用于：1) 刷新恢复 localStorage 镜头时校验是否整屏落空；2) 画布实时越界「回到全部画面」方位胶囊。
+ */
+export function evaluateBoardCameraVisibility(
+  cam: { x: number; y: number; zoom: number },
+  stageW: number,
+  stageH: number,
+  frames: readonly Pick<DesignBoardFrame, 'x' | 'y' | 'width' | 'height'>[],
+): BoardCameraVisibilityReport {
+  if (!frames.length || stageW <= 0 || stageH <= 0 || !(cam.zoom > 0)) {
+    return { visibleFrameCount: frames.length, hasVisibleFrame: true, compassDirection: '右下方' };
+  }
+  const safeLeft = Math.min(24, stageW * 0.05);
+  const safeTop = Math.min(16, stageH * 0.04);
+  const safeRight = Math.max(safeLeft + 40, stageW - Math.min(24, stageW * 0.05));
+  const safeBottom = Math.max(safeTop + 40, stageH - Math.min(72, stageH * 0.12));
+  let visibleFrameCount = 0;
+  let sumCx = 0;
+  let sumCy = 0;
+  for (const f of frames) {
+    const sx0 = cam.x + f.x * cam.zoom;
+    const sy0 = cam.y + f.y * cam.zoom;
+    const sx1 = cam.x + (f.x + f.width) * cam.zoom;
+    const sy1 = cam.y + (f.y + f.height) * cam.zoom;
+    const minReqW = Math.min(64, Math.max(14, (sx1 - sx0) * 0.3));
+    const minReqH = Math.min(64, Math.max(14, (sy1 - sy0) * 0.3));
+    const ix = Math.min(safeRight, sx1) - Math.max(safeLeft, sx0);
+    const iy = Math.min(safeBottom, sy1) - Math.max(safeTop, sy0);
+    if (ix >= minReqW && iy >= minReqH) {
+      visibleFrameCount += 1;
+    }
+    sumCx += (sx0 + sx1) / 2;
+    sumCy += (sy0 + sy1) / 2;
+  }
+  const avgSx = sumCx / frames.length - stageW / 2;
+  const avgSy = sumCy / frames.length - stageH / 2;
+  const absX = Math.abs(avgSx);
+  const absY = Math.abs(avgSy);
+  let compassDirection: OffscreenCompassDirection = '右下方';
+  if (absX > absY * 1.85) {
+    compassDirection = avgSx < 0 ? '左侧' : '右侧';
+  } else if (absY > absX * 1.85) {
+    compassDirection = avgSy < 0 ? '上方' : '下方';
+  } else if (avgSx < 0 && avgSy < 0) {
+    compassDirection = '左上方';
+  } else if (avgSx >= 0 && avgSy < 0) {
+    compassDirection = '右上方';
+  } else if (avgSx < 0 && avgSy >= 0) {
+    compassDirection = '左下方';
+  } else {
+    compassDirection = '右下方';
+  }
+  return {
+    visibleFrameCount,
+    hasVisibleFrame: visibleFrameCount > 0,
+    compassDirection,
+  };
+}
+
+/**
+ * 借鉴 Figma / tldraw 的画布平移软边界约束：
+ * 允许人类将任意画框摆到原视口外并跟随查看，但限制相机平移始终在内容总包围盒边缘留至少 20% 视口锚点，
+ * 物理杜绝误滑触控板把全部画框彻底甩出屏幕外十万像素导致迷失。
+ */
+export function clampBoardCameraToContent(
+  cam: { x: number; y: number; zoom: number },
+  stageW: number,
+  stageH: number,
+  frames: readonly Pick<DesignBoardFrame, 'x' | 'y' | 'width' | 'height'>[],
+  notes?: readonly Pick<DesignBoardNote, 'x' | 'y' | 'width' | 'height'>[],
+): { x: number; y: number } {
+  if (!frames.length || stageW < 120 || stageH < 120 || !(cam.zoom > 0)) {
+    return { x: cam.x, y: cam.y };
+  }
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const f of frames) {
+    const headerPad = f.width >= 720 ? 236 : 168;
+    minX = Math.min(minX, f.x);
+    minY = Math.min(minY, f.y - 40);
+    maxX = Math.max(maxX, f.x + f.width);
+    maxY = Math.max(maxY, f.y + headerPad + f.height + 74);
+  }
+  for (const n of notes ?? []) {
+    minX = Math.min(minX, n.x);
+    minY = Math.min(minY, n.y);
+    maxX = Math.max(maxX, n.x + n.width);
+    maxY = Math.max(maxY, n.y + n.height);
+  }
+  const anchorX = Math.min(180, Math.max(72, stageW * 0.18));
+  const anchorY = Math.min(140, Math.max(64, stageH * 0.18));
+  const minCamX = anchorX - maxX * cam.zoom;
+  const maxCamX = stageW - anchorX - minX * cam.zoom;
+  const minCamY = anchorY - maxY * cam.zoom;
+  const maxCamY = stageH - anchorY - minY * cam.zoom;
+  return {
+    x: Math.min(maxCamX, Math.max(minCamX, cam.x)),
+    y: Math.min(maxCamY, Math.max(minCamY, cam.y)),
+  };
 }
 
 const SAFE_PREVIEW_COLOR = /^(?:#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/;

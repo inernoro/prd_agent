@@ -29,7 +29,9 @@ import { AgentAssistBar } from './design-workspace/AgentAssistBar';
 import type {
   BoardFrameDecisionInput,
   BoardPanelKind,
+  BoardSaveStatus,
   BoardShareCreationResult,
+  BoardUpdateOptions,
 } from './design-workspace/DesignBoardCanvas';
 import {
   alignNotesToFrames,
@@ -37,6 +39,7 @@ import {
   attachBoardDesignReferences,
   canActorManageBoardOwnership,
   canActorMutateBoard,
+  isDesignBoardLayoutMode,
   isFullBoardSnapshot,
   mergeParsedPortableBoards,
   parseBoardZipBytes,
@@ -46,6 +49,7 @@ import {
   syncBoardSheetsFromActiveRoot,
   zipContainsDesignManifest,
   type DesignBoardEntry,
+  type DesignBoardFrame,
   type DesignBoardLayoutMode,
   type DesignBoardListResponse,
   type ParsedPortableBoard,
@@ -261,6 +265,29 @@ export function DesignWorkspacePage() {
   const pendingBoardDraftRef = useRef<Record<string, DesignBoardEntry>>({});
   const dirtyBoardRef = useRef<Record<string, DesignBoardEntry>>({});
   const latestServerRevisionRef = useRef<Record<string, number>>({});
+  const syncedServerBoardHtmlRef = useRef<Record<string, Map<string, string>>>({});
+  const [boardSaveStatusByKey, setBoardSaveStatusByKey] = useState<Record<string, BoardSaveStatus>>({});
+  const recordSyncedBoardHtml = useCallback((bKey: string, board: DesignBoardEntry) => {
+    const map = new Map<string, string>();
+    const activeSheet = board.viewedSheetId ?? board.sheetId ?? board.activeSheetId ?? 'sheet-1';
+    for (const f of board.frames ?? []) {
+      if (!f.htmlOmitted && typeof f.html === 'string') {
+        map.set(`${activeSheet}:${f.id}`, f.html);
+        map.set(`any:${f.id}`, f.html);
+      }
+    }
+    for (const s of board.sheets ?? []) {
+      for (const f of s.frames ?? []) {
+        if (!f.htmlOmitted && typeof f.html === 'string') {
+          map.set(`${s.id}:${f.id}`, f.html);
+          map.set(`any:${f.id}`, f.html);
+        }
+      }
+    }
+    if (map.size > 0) {
+      syncedServerBoardHtmlRef.current[bKey] = map;
+    }
+  }, []);
   const sideMutationInFlightRef = useRef<Record<string, number>>({});
   const acquireSideMutationLock = useCallback((lockKey: string) => {
     sideMutationInFlightRef.current[lockKey] = (sideMutationInFlightRef.current[lockKey] ?? 0) + 1;
@@ -411,6 +438,7 @@ export function DesignWorkspacePage() {
         const known = latestServerRevisionRef.current[bKey] ?? 0;
         if (b.revision >= known && !fullUpdates.has(bKey)) {
           latestServerRevisionRef.current[bKey] = b.revision;
+          recordSyncedBoardHtml(bKey, b);
           fullUpdates.set(bKey, b);
         }
       } else if (!fullUpdates.has(bKey)) {
@@ -549,8 +577,51 @@ export function DesignWorkspacePage() {
       if (typeof serverBoard.revision === 'number') {
         latestServerRevisionRef.current[bKey] = serverBoard.revision;
       }
+      recordSyncedBoardHtml(bKey, serverBoard);
       setBoardEdits(prev => ({ ...prev, [bKey]: serverBoard }));
       return serverBoard;
+    },
+    [recordSyncedBoardHtml],
+  );
+
+  const buildDeltaSavePayloadForKey = useCallback(
+    (bKey: string, snapshot: DesignBoardEntry, opts?: { stripAllUnchanged?: boolean }): DesignBoardEntry => {
+      const expectedRevision = latestServerRevisionRef.current[bKey] ?? snapshot.revision;
+      const effectiveEditSheetId = snapshot.viewedSheetId ?? snapshot.sheetId ?? snapshot.activeSheetId;
+      const { versions: _v, ...base } = snapshot;
+      const rawPayload: DesignBoardEntry = {
+        ...base,
+        ...(effectiveEditSheetId ? { sheetId: effectiveEditSheetId } : {}),
+        ...(expectedRevision !== undefined ? { revision: expectedRevision } : {}),
+      };
+      const syncedMap = syncedServerBoardHtmlRef.current[bKey];
+      if (!syncedMap || syncedMap.size === 0) return rawPayload;
+      const minStripChars = opts?.stripAllUnchanged || rawPayload.frames.length > 24 ? 0 : 1024;
+      const sheetKeyForRoot = effectiveEditSheetId || 'sheet-1';
+      const stripFrames = (frames: DesignBoardFrame[], sKey: string): DesignBoardFrame[] =>
+        frames.map(f => {
+          if (
+            typeof f.html === 'string' &&
+            f.html.length >= minStripChars &&
+            (syncedMap.get(`${sKey}:${f.id}`) === f.html || syncedMap.get(`any:${f.id}`) === f.html)
+          ) {
+            const { html: _h, ...light } = f;
+            return light;
+          }
+          return f;
+        });
+      return {
+        ...rawPayload,
+        frames: stripFrames(rawPayload.frames, sheetKeyForRoot),
+        ...(rawPayload.sheets?.length
+          ? {
+              sheets: rawPayload.sheets.map(s => ({
+                ...s,
+                frames: stripFrames(s.frames, s.id),
+              })),
+            }
+          : {}),
+      };
     },
     [],
   );
@@ -564,15 +635,10 @@ export function DesignWorkspacePage() {
     }
     const snapshot = pendingBoardDraftRef.current[bKey];
     if (!snapshot) return !dirtyBoardRef.current[bKey];
-    const expectedRevision = latestServerRevisionRef.current[bKey] ?? snapshot.revision;
-    const effectiveEditSheetId = snapshot.viewedSheetId ?? snapshot.sheetId ?? snapshot.activeSheetId;
-    const payload: DesignBoardEntry = {
-      ...snapshot,
-      ...(effectiveEditSheetId ? { sheetId: effectiveEditSheetId } : {}),
-      ...(expectedRevision !== undefined ? { revision: expectedRevision } : {}),
-    };
+    const payload = buildDeltaSavePayloadForKey(bKey, snapshot);
     let shouldFlushFollowup = false;
     let succeeded = false;
+    setBoardSaveStatusByKey(prev => (prev[bKey] === 'saving' ? prev : { ...prev, [bKey]: 'saving' }));
     const task = (async () => {
       try {
         const res = await apiRequest<{ projectId: string; board: DesignBoardEntry }>(
@@ -584,6 +650,7 @@ export function DesignWorkspacePage() {
         );
         if (res?.board) {
           succeeded = true;
+          recordSyncedBoardHtml(bKey, res.board);
           setIssue(prev =>
             prev.startsWith('草稿自动保存') || prev.startsWith('草稿保存失败') ? '' : prev,
           );
@@ -595,6 +662,7 @@ export function DesignWorkspacePage() {
             delete pendingBoardDraftRef.current[bKey];
             delete dirtyBoardRef.current[bKey];
             setBoardEdits(prev => ({ ...prev, [bKey]: res.board }));
+            setBoardSaveStatusByKey(prev => ({ ...prev, [bKey]: 'saved' }));
           } else {
             const merged = mergeServerMetaIntoPendingDraft(currentPending, res.board, 'put', true);
             pendingBoardDraftRef.current[bKey] = merged;
@@ -606,6 +674,7 @@ export function DesignWorkspacePage() {
           }
         }
       } catch (err) {
+        setBoardSaveStatusByKey(prev => ({ ...prev, [bKey]: 'error' }));
         const currentPending = pendingBoardDraftRef.current[bKey];
         if (err instanceof ApiError && err.status === 409) {
           delete pendingBoardDraftRef.current[bKey];
@@ -636,8 +705,68 @@ export function DesignWorkspacePage() {
       return flushBoardSave(targetProject, targetBoardId);
     }
     return succeeded && !dirtyBoardRef.current[bKey];
-  }, []);
+  }, [buildDeltaSavePayloadForKey, recordSyncedBoardHtml]);
   flushBoardSaveRef.current = flushBoardSave;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const flushPendingViaKeepalive = (event?: BeforeUnloadEvent) => {
+      const pendingKeys = Object.keys(pendingBoardDraftRef.current);
+      const inFlightKeys = Object.keys(boardSaveInFlightRef.current);
+      if (!pendingKeys.length && !inFlightKeys.length) return;
+      let hasOversizeUnsaved = false;
+      for (const bKey of pendingKeys) {
+        const snapshot = pendingBoardDraftRef.current[bKey];
+        if (!snapshot) continue;
+        if (boardSaveTimersRef.current[bKey]) {
+          window.clearTimeout(boardSaveTimersRef.current[bKey]);
+          delete boardSaveTimersRef.current[bKey];
+        }
+        const sep = bKey.indexOf(':');
+        if (sep <= 0) continue;
+        const targetProject = bKey.slice(0, sep);
+        const targetBoardId = bKey.slice(sep + 1);
+        const deltaPayload = buildDeltaSavePayloadForKey(bKey, snapshot, { stripAllUnchanged: true });
+        const serialized = JSON.stringify(deltaPayload);
+        if (serialized.length <= 60_000) {
+          if (!boardSaveInFlightRef.current[bKey]) {
+            delete pendingBoardDraftRef.current[bKey];
+            try {
+              void window.fetch(
+                apiUrl(`${designPath(targetProject)}/boards/${encodeURIComponent(targetBoardId)}`),
+                {
+                  method: 'PUT',
+                  credentials: 'include',
+                  keepalive: true,
+                  headers: { 'Content-Type': 'application/json' },
+                  body: serialized,
+                },
+              );
+            } catch {
+              /* ignore unload network errors */
+            }
+          }
+        } else {
+          hasOversizeUnsaved = true;
+        }
+      }
+      if (event && 'returnValue' in event && (hasOversizeUnsaved || inFlightKeys.some(k => {
+        const snap = dirtyBoardRef.current[k];
+        return snap ? JSON.stringify(buildDeltaSavePayloadForKey(k, snap, { stripAllUnchanged: true })).length > 60_000 : false;
+      }))) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    };
+    const onBeforeUnload = (event: BeforeUnloadEvent) => flushPendingViaKeepalive(event);
+    const onPageHide = () => flushPendingViaKeepalive();
+    window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [buildDeltaSavePayloadForKey]);
 
   const ensureCleanBoardBeforeSideAction = useCallback(async (targetProject: string, targetBoardId: string): Promise<number | undefined> => {
     const bKey = boardStateKey(targetProject, targetBoardId);
@@ -657,7 +786,7 @@ export function DesignWorkspacePage() {
     return latestServerRevisionRef.current[bKey];
   }, [flushBoardSave]);
 
-  const persistBoardUpdate = useCallback((updated: DesignBoardEntry) => {
+  const persistBoardUpdate = useCallback((updated: DesignBoardEntry, options?: BoardUpdateOptions) => {
     const targetProject = effectiveBoardProject || updated.projectId;
     if (!targetProject) return;
     const bKey = boardStateKey(targetProject, updated.id);
@@ -675,13 +804,19 @@ export function DesignWorkspacePage() {
     pendingBoardDraftRef.current[bKey] = nextDraft;
     setBoardEdits(prev => ({ ...prev, [bKey]: nextDraft }));
     if (isIsolatedOfflineCapture()) return;
+    setBoardSaveStatusByKey(prev => (prev[bKey] === 'saving' ? prev : { ...prev, [bKey]: 'saving' }));
     if (boardSaveTimersRef.current[bKey]) {
       window.clearTimeout(boardSaveTimersRef.current[bKey]);
+      delete boardSaveTimersRef.current[bKey];
+    }
+    if (options?.immediate) {
+      void flushBoardSave(targetProject, updated.id);
+      return;
     }
     boardSaveTimersRef.current[bKey] = window.setTimeout(() => {
       delete boardSaveTimersRef.current[bKey];
       void flushBoardSave(targetProject, updated.id);
-    }, 320);
+    }, 80);
   }, [effectiveBoardProject, flushBoardSave]);
 
   const decideBoardFrame = useCallback(async (frameId: string, input: BoardFrameDecisionInput) => {
@@ -2343,6 +2478,7 @@ export function DesignWorkspacePage() {
           onOpenDesign={designId => selectEntry(designId)}
           onOpenBrief={designKey => onChange({ board: '', draft: '', sheet: '', frame: '', mode: '', panel: '', brief: designKey })}
           onUpdateBoard={persistBoardUpdate}
+          saveStatus={boardSaveStatusByKey[boardStateKey(workspace?.projectId ?? effectiveBoardProject, activeBoard.id)] ?? 'idle'}
           onForkBoard={forkPersonalBoard}
           onDecideFrame={decideBoardFrame}
           onCreateShare={createBoardShare}
@@ -2400,6 +2536,7 @@ export function DesignWorkspacePage() {
           onOpenDesign={designId => selectEntry(designId)}
           onOpenBrief={designKey => onChange({ board: '', draft: '', sheet: '', frame: '', mode: '', panel: '', brief: designKey })}
           onUpdateBoard={persistBoardUpdate}
+          saveStatus={boardSaveStatusByKey[boardStateKey(workspace?.projectId ?? effectiveBoardProject, activeBoard.id)] ?? 'idle'}
           onForkBoard={forkPersonalBoard}
           onDecideFrame={decideBoardFrame}
           onCreateShare={createBoardShare}
@@ -2894,8 +3031,12 @@ function DesignUpload({ project, entries, existingBoardIds = [], actorId = 'memb
     try {
       const preferredLayout: DesignBoardLayoutMode = (() => {
         try {
-          const saved = typeof window !== 'undefined' ? window.localStorage?.getItem('cds.design.board.preferred-layout') : null;
-          if (saved === 'grid' || saved === 'row' || saved === 'freeform') return saved;
+          const saved =
+            typeof window !== 'undefined'
+              ? window.localStorage?.getItem('cds-board-preferred-layout') ??
+                window.localStorage?.getItem('cds.design.board.preferred-layout')
+              : null;
+          if (isDesignBoardLayoutMode(saved)) return saved;
         } catch {
           /* ignore storage access errors */
         }

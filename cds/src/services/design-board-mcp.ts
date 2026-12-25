@@ -111,8 +111,8 @@ export const DESIGN_BOARD_MCP_TOOLS = [
         },
         defaultLayout: {
           type: 'string',
-          enum: ['row', 'grid', 'freeform'],
-          description: '可选：排布预设（grid 双排矩阵 / row 一行并排 / freeform 适屏顺序铺满）',
+          enum: ['grid', 'compare-2', 'grid-4', 'autofit', 'row', 'freeform'],
+          description: '可选：结构化排布预设（compare-2 双列对比[2x2/2xN] / grid-4 四列矩阵[4x4/4xN] / autofit 适屏铺满 / grid 双排智能 / row 单行流程）',
         },
         visibility: {
           type: 'string',
@@ -153,7 +153,7 @@ export const DESIGN_BOARD_MCP_TOOLS = [
         group: { type: ['string', 'null'], description: '可选：移入已有文件夹名，传 null 移出文件夹' },
         tags: { type: 'array', items: { type: 'string' }, description: '可选：替换标签列表' },
         activeSheetId: { type: 'string', description: '可选：切换当前激活展示的纸张 ID' },
-        defaultLayout: { type: 'string', enum: ['row', 'grid', 'freeform'] },
+        defaultLayout: { type: 'string', enum: ['grid', 'compare-2', 'grid-4', 'autofit', 'row', 'freeform'] },
         expectedRevision: { type: 'integer', minimum: 1 },
         requestId: { type: 'string' },
       },
@@ -213,7 +213,7 @@ export const DESIGN_BOARD_MCP_TOOLS = [
         draftId: { type: 'string', description: '目标草稿编号别名' },
         title: { type: 'string', description: '可选：新页面名称，如 "双栏分屏优化" 或 "满宽监控方案"（留空默认 "纸张 N"，切勿冠以 "纸张 2 · " 或 "第 2 张 · " 前缀）' },
         fromSheetId: { type: 'string', description: '可选：基于已有某张纸复制一份副本再微调' },
-        defaultLayout: { type: 'string', enum: ['row', 'grid', 'freeform'] },
+        defaultLayout: { type: 'string', enum: ['grid', 'compare-2', 'grid-4', 'autofit', 'row', 'freeform'] },
         activate: { type: 'boolean', description: '可选：创建后是否立即激活展示此纸张，默认 true' },
         frames: {
           type: 'array',
@@ -238,7 +238,7 @@ export const DESIGN_BOARD_MCP_TOOLS = [
         title: { type: 'string', description: '可选：新纸张名称' },
         order: { type: 'integer', minimum: 1, description: '可选：调整纸张顺序（1, 2, 3...）' },
         activate: { type: 'boolean', description: '可选：设为 true 将该纸张切换为当前激活纸张' },
-        defaultLayout: { type: 'string', enum: ['row', 'grid', 'freeform'] },
+        defaultLayout: { type: 'string', enum: ['grid', 'compare-2', 'grid-4', 'autofit', 'row', 'freeform'] },
         arrangeLayout: { type: 'boolean', description: '可选：是否按排布模式重新对齐该纸张画面' },
         expectedRevision: { type: 'integer', minimum: 1 },
         requestId: { type: 'string' },
@@ -318,8 +318,8 @@ export const DESIGN_BOARD_MCP_TOOLS = [
         title: { type: 'string', description: '可选：同步更新草稿总标题' },
         defaultLayout: {
           type: 'string',
-          enum: ['row', 'grid', 'freeform'],
-          description: '可选：排布预设（grid 双排矩阵 / row 一行并排 / freeform 适屏顺序铺满）',
+          enum: ['grid', 'compare-2', 'grid-4', 'autofit', 'row', 'freeform'],
+          description: '可选：结构化排布预设（compare-2 双列对比[2x2/2xN] / grid-4 四列矩阵[4x4/4xN] / autofit 适屏铺满 / grid 双排智能 / row 单行流程）',
         },
         expectedRevision: { type: 'integer', minimum: 1 },
         requestId: { type: 'string' },
