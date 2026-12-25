@@ -4,8 +4,8 @@ import { Button } from '@/components/ui/button';
 import { Plus, RotateCcw } from 'lucide-react';
 import { perfCategories } from '../../../../src/shared/perf';
 import {
-  baseIndex, change, colLabel, counted, eligible, fmtMs, fx, hsh, lpos, maxAt, overAt, rateAt, ratioOf, shortPath, statusOf, tokMatch, tone, valueOf,
-  type Api, type Board, type Cmp, type Tok,
+  baseIndex, change, colLabel, counted, eligible, fmtMs, fx, hm, hsh, lpos, maxAt, overAt, rateAt, ratioOf, shortPath, statusOf, tokMatch, tone, uncounted, valueOf,
+  type Api, type Board, type Cmp, type Tok, type Uncounted,
 } from './board-model';
 import { Count, Delta, Gly, Head, IcoGo, Lv, pp, useWidth } from './PerfParts';
 
@@ -82,7 +82,8 @@ function SwarmMap({ b, cmp, tok, lanes, replay, onOpen }: { b: Board; cmp: Cmp; 
     else swarm(list, T + (H - T - 22) / 2, (H - T - 30) / 2);
     return list;
   }, [b, bi, W, lanes]); // eslint-disable-line react-hooks/exhaustive-deps
-  const tops = pts.slice().sort((p, q) => q.r - p.r).slice(0, 3).map(p => p.a.key);
+  /* 只给计入的点标名字：自报的空心点不进对比，标上名字会被读成「最慢的三个」 */
+  const tops = pts.filter(p => counted(p.a)).sort((p, q) => q.r - p.r).slice(0, 3).map(p => p.a.key);
   const labY = new Map<string, number>(), boxes: { x0: number; x1: number; y: number }[] = [];
   pts.filter(p => tops.includes(p.a.key)).sort((p, q) => p.cx - q.cx).forEach(p => {
     const w = (shortPath(p.a.p).length + 6) * 6.6, x0 = p.cx > W - 150 ? p.cx + rad - w : p.cx - w / 2, up = p.y - rad - 6, dn = p.y + rad + 14;
@@ -112,8 +113,10 @@ function SwarmMap({ b, cmp, tok, lanes, replay, onOpen }: { b: Board; cmp: Cmp; 
       <rect className="pf-scan" x={x1 - 1.5} y={T - 8} width="3" height="60" fill="url(#pf-scanz)" style={{ ['--h' as string]: `${(H - T - 70) / 16}rem` }} />
       <rect x={x1 - 34} y={T - 34} width="68" height="20" rx="10" fill="hsl(var(--foreground))" />
       <text x={x1} y={T - 20} textAnchor="middle" className="pf-pill">标准 1×</text>
-      <text x={x1 - 46} y={T - 18} textAnchor="end" className="pf-zone" fill="hsl(var(--ok-ink))">达标 <tspan className="pf-zn">{el.length - oN}</tspan></text>
-      <text x={x1 + 46} y={T - 18} className="pf-zone" fill="hsl(var(--bad))"><tspan className="pf-zn">{oN}</tspan> 超标</text>
+      {el.length > 0 ? <>
+        <text x={x1 - 46} y={T - 18} textAnchor="end" className="pf-zone" fill="hsl(var(--ok-ink))">达标 <tspan className="pf-zn">{el.length - oN}</tspan></text>
+        <text x={x1 + 46} y={T - 18} className="pf-zone" fill="hsl(var(--bad))"><tspan className="pf-zn">{oN}</tspan> 超标</text>
+      </> : <text x={x1 + 46} y={T - 18} className="pf-zone" fill="hsl(var(--muted-foreground))">空心 = 自报，未计入</text>}
       {pts.map((p, i) => {
         const a = p.a, tn = tone(p.r) || 'ok', dx = p.lx - p.cx, moved = Math.abs(dx) > 3, at = go ? p.cx : p.lx, end = p.cx > W - 150;
         return <g key={a.key} className={tokMatch(a, b, cmp, tok) ? 'dot mv' : 'dot mv dim'} style={{ transform: `translate(${at}px,${p.y}px)`, transitionDelay: `${i * 3}ms` }}
@@ -174,7 +177,8 @@ function CatPanel({ c, b, cmp, tok, onOpen, onMore }: { c: typeof perfCategories
   const rows = list.slice().sort((p, q) => (valueOf(q) ?? 0) / q.th - (valueOf(p) ?? 0) / p.th).slice(0, 3);
   return <section className="pf-p span-8 pf-cat" data-cat={c.key}>
     <Head title={c.name}><span className="pf-tag">≤ {fmtMs(c.thresholdMs)}</span>
-      <span className="pf-ct"><Gly s="ok" /><b>{okN}</b></span><span className="pf-ct"><Gly s="bad" /><b>{cl.length - okN}</b></span>
+      {cl.length > 0 ? <><span className="pf-ct"><Gly s="ok" /><b>{okN}</b></span><span className="pf-ct"><Gly s="bad" /><b>{cl.length - okN}</b></span></>
+        : <span className="pf-ct pf-ct-na">未计入</span>}
       {d !== undefined && Math.abs(d) >= 0.005 && <Delta d={d} lowerIsGood={false} format={pp} />}</Head>
     <div className="pf-cg">
       <div className="pf-bars" aria-label={`${b.cols.length} 次快照的达标率`}>{b.cols.map((s, i) => {
@@ -182,7 +186,7 @@ function CatPanel({ c, b, cmp, tok, onOpen, onMore }: { c: typeof perfCategories
         return <i key={s.id} style={{ ['--p' as string]: `${Math.round((r ?? 0) * 100)}%` }} data-t={r == null ? 'none' : r >= 0.999 ? 'ok' : r >= 0.5 ? 'warn' : 'bad'} data-now={i === b.NOW ? 'true' : 'false'}
           title={`${colLabel(b, i)} · ${r == null ? '未测' : `${Math.round(r * 100)}% 达标`}`} />;
       })}</div>
-      <div className="pf-bars-l"><span>{colLabel(b, 0).replace(/^#1 基线 /, '')}</span><span>达标率</span><b>{cl.length ? Math.round(okN / cl.length * 100) : 0}%</b></div>
+      <div className="pf-bars-l"><span>{b.cols.length ? colLabel(b, 0).replace(/^#1 基线 /, '') : ''}</span><span>达标率</span><b>{cl.length ? `${Math.round(okN / cl.length * 100)}%` : '—'}</b></div>
       <div className="pf-strip" aria-label="各接口相对标准的位置"><b style={{ left: '40%' }} /><em>1×</em>{list.map(a => {
         const r = ratioOf(a); if (r === undefined) return null;
         const p = lpos(r), wv = a.h?.[bi], was = wv != null ? lpos(wv / a.th) : p;
@@ -232,7 +236,12 @@ function MainRail({ b, cmp, onOpen, onView, todo }: { b: Board; cmp: Cmp; onOpen
   const rows = [...F.slice(0, 6), ...S.slice(0, 5)], mx = Math.max(0.2, ...rows.map(x => Math.min(1, Math.abs(x.c.d)))), tot = Math.max(1, ch.length);
   const q = (r: number) => Math.max(2, Math.min(98, (Math.log2(Math.max(0.35, Math.min(2.8, r))) + 1.5) / 3 * 100));
   return <>
-    <section className="pf-p pf-now">
+    {ch.length === 0 ? <section className="pf-p pf-now">
+      <Head title="本次" />
+      <p className="pf-now-na">{b.cols.length < 2
+        ? `要有两次计入的 CDS 复测才能比出谁变快、谁变慢。${b.cols.length ? '现在只有 1 次。' : '现在还没有。'}`
+        : '这两次复测没有同时测到的接口，比不出变化。'}</p>
+    </section> : <section className="pf-p pf-now">
       <Head title="本次" cc={`对比 ${colLabel(b, bi)}`} />
       <div className="pf-duo">
         <div data-t="ok"><span>变快</span><strong><Count to={F.length} /></strong><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M5 9 1 3h8z" fill="currentColor" /></svg></div>
@@ -248,7 +257,7 @@ function MainRail({ b, cmp, onOpen, onView, todo }: { b: Board; cmp: Cmp; onOpen
           <span className="nm">{shortPath(x.a.p)}</span><span className="tr"><i data-d={l ? 'l' : 'r'} style={{ width: `${w.toFixed(1)}%` }} /></span>
           <b data-t={l ? 'ok' : 'bad'}>{x.c.d >= 2 ? `×${(1 + x.c.d).toFixed(1)}` : `${l ? '−' : '+'}${Math.round(Math.abs(x.c.d) * 100)}%`}</b></button>;
       })}</div>}
-    </section>
+    </section>}
     {NP.length + NF.length > 0 && <section className="pf-p">
       <Head title="跨过标准线" cc={<><span className="pv-t-ok">{NP.length} 新达标</span> · <span className="pv-t-bad">{NF.length} 新超标</span></>} />
       <div className="pf-cxs">{[...NP.map(x => [x, 'ok'] as const), ...NF.map(x => [x, 'bad'] as const)].map(([x, t]) => {
@@ -269,6 +278,21 @@ function MainRail({ b, cmp, onOpen, onView, todo }: { b: Board; cmp: Cmp; onOpen
   </>;
 }
 
+/** 一个接口都没计入时放在概览最上面：说清达标率为什么还算不出来，以及要做什么。原因用 CDS 复测时记下的原话。 */
+function UncountedNote({ u }: { u: Uncounted }) {
+  const skipped = u.run ? Math.max(0, u.total - u.run.tried) : 0;
+  return <section className="pf-p span-24 pf-unc" role="status" aria-label="还没有计入的测量">
+    <Head title="还没有计入的测量" cc={`${u.total} 个接口`} />
+    <div className="pf-unc-b">
+      {u.run ? <p>最近一次 CDS 复测（{hm(u.run.at)}{u.run.branch ? ` · ${u.run.branch}` : ''}）请求了 {u.run.tried} 个接口，
+        {u.run.failed >= u.run.tried ? '全部没有测到' : `${u.run.failed} 个没有测到`}{skipped > 0 ? `，另有 ${skipped} 个没进这次复测` : ''}。达标率要等 CDS 测到才算得出来。</p>
+        : <p>现在只有智能体自报的数字，自报不计入达标率。发起一次「CDS 复测」，CDS 对分支预览测到的接口才计入。</p>}
+      {u.reasons.length > 0 && <ul>{u.reasons.slice(0, 4).map(r => <li key={r.text}><b>{r.n} 个</b><span>{r.text}</span></li>)}</ul>}
+      {u.run && <p className="pf-unc-next">处理好上面的原因后，再发起一次「CDS 复测」。</p>}
+    </div>
+  </section>;
+}
+
 export function Overview({ b, t1, onOpen, onView, todo }: {
   b: Board; t1: ReactNode; onOpen: (k: string) => void; onView: (v: PerfView) => void;
   todo: { disputes: number; drifts: number; round?: { no: number; n: number } };
@@ -285,16 +309,19 @@ export function Overview({ b, t1, onOpen, onView, todo }: {
     <TokBar tok={tok} onTok={setTok} list={[['all', '全部', b.apis.length], ['over', '超标', oN, 'bad'], ['faster', '变快', ch.filter(x => x.c.kind === 'faster').length, 'ok'],
       ['slower', '变慢', ch.filter(x => x.c.kind === 'slower').length, 'bad'], ['newPass', '新达标', ch.filter(x => x.c.newPass).length, 'ok'],
       ['newFail', '新超标', ch.filter(x => x.c.newFail).length, 'bad'], ['dispute', '争议', b.apis.filter(a => a.dispute).length, 'warn']]} />
-    <span className="sp" /><span className="pf-lab">对比</span>
-    <div className="pf-seg" role="group" aria-label="对比">
-      <button type="button" aria-pressed={cmp === 'last' ? 'true' : 'false'} onClick={() => setCmp('last')}>上次 #{b.NOW}</button>
-      <button type="button" aria-pressed={cmp === 'base' ? 'true' : 'false'} onClick={() => setCmp('base')}>基线 #1</button>
-    </div>
+    <span className="sp" />
+    {b.cols.length >= 2 && <><span className="pf-lab">对比</span>
+      <div className="pf-seg" role="group" aria-label="对比">
+        <button type="button" aria-pressed={cmp === 'last' ? 'true' : 'false'} onClick={() => setCmp('last')}>上次 #{b.NOW}</button>
+        <button type="button" aria-pressed={cmp === 'base' ? 'true' : 'false'} onClick={() => setCmp('base')}>基线 #1</button>
+      </div></>}
   </>;
+  const none = uncounted(b);
   const rows = ch.filter(x => tokMatch(x.a, b, cmp, tok)).sort((p, q) => p.c.d - q.c.d);
   return <Frame t1={t1} t2={t2} rail={<MainRail b={b} cmp={cmp} onOpen={onOpen} onView={onView} todo={todo} />}>
+    {none && <UncountedNote u={none} />}
     <section className="pf-p span-24 pf-hero">
-      <Head title="标准线" cc={`实测 ÷ 本类标准 · 对比 ${colLabel(b, bi)}`}>
+      <Head title="标准线" cc={b.cols.length >= 2 ? `实测 ÷ 本类标准 · 对比 ${colLabel(b, bi)}` : '实测 ÷ 本类标准'}>
         <div className="pf-seg" role="group" aria-label="排布">
           <button type="button" aria-pressed={!lanes ? 'true' : 'false'} onClick={() => setLanes(false)}>汇聚</button>
           <button type="button" aria-pressed={lanes ? 'true' : 'false'} onClick={() => setLanes(true)}>按分类</button>
@@ -304,15 +331,16 @@ export function Overview({ b, t1, onOpen, onView, todo }: {
       <div className="pf-hero-b">
         <div className="pf-ring">
           <svg viewBox="0 0 132 132" aria-label="达标率"><circle cx="66" cy="66" r="54" className="trk" />
-            <circle cx="66" cy="66" r="54" className="was" style={{ ['--p' as string]: rB }} />
-            <RingArc from={rB} to={rN} replay={replay} /></svg>
-          <div className="pf-ring-c"><strong><Count key={`${replay}-${cmp}`} to={rN} from={rB} /></strong><small>%</small></div>
-          <div className="pf-ring-l">达标率</div>
-          <Delta d={(rN - rB) / 100} lowerIsGood={false} format={pp} />
+            {el.length > 0 && <><circle cx="66" cy="66" r="54" className="was" style={{ ['--p' as string]: rB }} />
+              <RingArc from={rB} to={rN} replay={replay} /></>}</svg>
+          {el.length > 0 ? <div className="pf-ring-c"><strong><Count key={`${replay}-${cmp}`} to={rN} from={rB} /></strong><small>%</small></div>
+            : <div className="pf-ring-c" data-na="true"><strong>—</strong></div>}
+          <div className="pf-ring-l">{el.length > 0 ? '达标率' : '达标率 · 未计入'}</div>
+          {el.length > 0 && b.cols.length >= 2 && <Delta d={(rN - rB) / 100} lowerIsGood={false} format={pp} />}
           <dl className="pf-mini3">
-            <div><dt>达标</dt><dd className="pv-t-ok"><Count to={el.length - oN} /></dd></div>
-            <div><dt>超标</dt><dd className="pv-t-bad"><Count to={oN} /></dd></div>
-            <div><dt>最远</dt><dd className="pv-t-bad">{maxAt(b, b.NOW).toFixed(1)}×</dd></div>
+            <div><dt>达标</dt><dd className={el.length > 0 ? 'pv-t-ok' : 'pv-mute'}>{el.length > 0 ? <Count to={el.length - oN} /> : '—'}</dd></div>
+            <div><dt>超标</dt><dd className={el.length > 0 ? 'pv-t-bad' : 'pv-mute'}>{el.length > 0 ? <Count to={oN} /> : '—'}</dd></div>
+            <div><dt>最远</dt><dd className={oN > 0 ? 'pv-t-bad' : 'pv-mute'}>{oN > 0 ? fx(maxAt(b, b.NOW)) : '—'}</dd></div>
           </dl>
         </div>
         <SwarmMap b={b} cmp={cmp} tok={tok} lanes={lanes} replay={replay} onOpen={onOpen} />
@@ -323,7 +351,10 @@ export function Overview({ b, t1, onOpen, onView, todo }: {
       <Head title="接口" cc={rows.length} />
       <div className="pf-tbl-w"><table className="pv-tbl pf-tbl">
         <thead><tr><th>接口</th><th className="pv-hide-md">分类</th><th className="r pv-hide-sm">{cmp === 'base' ? '基线' : '上次'}</th><th className="r">本次</th><th>变化</th><th>距标准</th><th className="pv-hide-sm">{b.cols.length} 次</th><th className="pv-hide-md">证据</th></tr></thead>
-        <tbody>{rows.map(({ a, c }) => {
+        <tbody>{rows.length === 0 && <tr className="pf-tbl-na"><td colSpan={8}>{ch.length === 0
+          ? '要有两次计入的 CDS 复测，这里才会列出每个接口的变化。全部接口按分类列在上面的面板里，点开可看档案。'
+          : '没有符合这个筛选的接口。'}</td></tr>}
+        {rows.map(({ a, c }) => {
           const r = c.now / a.th;
           return <tr key={a.key} onClick={() => onOpen(a.key)}>
             <td><Gly s={statusOf(a)} /> <span className="pv-path" title={`${a.m} ${a.p}`}><b>{a.m}</b>{a.p}</span></td>
@@ -332,7 +363,8 @@ export function Overview({ b, t1, onOpen, onView, todo }: {
             <td><Delta d={c.d} lowerIsGood /></td><td><span className="pv-x" data-tone={tone(r)}>{fx(r)}</span></td>
             <td className="pv-hide-sm"><MiniTrend a={a} /></td><td className="pv-hide-md"><Lv lv={a.lv} /></td>
           </tr>;
-        })}</tbody>
+        })}
+        </tbody>
       </table></div>
     </section>
   </Frame>;

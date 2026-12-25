@@ -7,6 +7,14 @@
 import { perfCategory, type PerfCategoryKey, type PerfEndpointView, type PerfOverview, type PerfRoundView, type PerfSnapshotSummary } from '../../../../src/shared/perf';
 
 export type PerfTarget = { branch: string; isDefault: boolean };
+/**
+ * 复测默认选哪个分支：服务端标出的默认分支；没标时按 Git 惯例认 main / master，再认最近一次快照测的分支，最后才取第一个。
+ * 不拿按名字排第一的分支（例如某个临时分支）冒充要复测的分支。
+ */
+export function pickRemeasureBranch(targets: PerfTarget[], lastBranch?: string): string | undefined {
+  const pick = (name?: string) => name ? targets.find(t => t.branch === name) : undefined;
+  return (targets.find(t => t.isDefault) ?? pick('main') ?? pick('master') ?? pick(lastBranch) ?? targets[0])?.branch;
+}
 export type PerfJobView = {
   id: string; branch: string; state: 'running' | 'done' | 'failed' | 'cancelled'; total: number; done: number;
   current?: string; skipped: { key: string; reason: string }[]; message?: string; startedAt: number; finishedAt?: number;
@@ -97,6 +105,27 @@ export function overAt(b: Board, i: number) {
 }
 export function maxAt(b: Board, i: number) {
   return Math.max(0, ...b.apis.filter(a => eligible(a, b) && a.h![i] != null).map(a => a.h![i]! / a.th));
+}
+
+/** 一个接口都还没计入时，说明为什么：最近一次 CDS 复测测到几个、没测到的按 CDS 记下的原因合并。有计入的接口时返回 null。 */
+export interface Uncounted {
+  total: number;
+  /** 最近一次 CDS 复测；从来没复测过时没有。 */
+  run?: { at: number; branch?: string; tried: number; failed: number };
+  reasons: { text: string; n: number }[];
+}
+export function uncounted(b: Board): Uncounted | null {
+  if (b.apis.some(counted)) return null;
+  const snap = b.view.snapshots.filter(s => s.source === 'cds').at(-1);
+  if (!snap) return { total: b.apis.length, reasons: [] };
+  const runs = b.apis.flatMap(a => { const r = a.e.lastCdsRun; return r && r.at === snap.at ? [r] : []; });
+  const by = new Map<string, number>();
+  for (const r of runs) if (!r.ok) { const t = r.reason ?? '有效样本不足'; by.set(t, (by.get(t) ?? 0) + 1); }
+  return {
+    total: b.apis.length,
+    run: { at: snap.at, ...(snap.branch ? { branch: snap.branch } : {}), tried: snap.count, failed: snap.failed },
+    reasons: [...by.entries()].map(([text, n]) => ({ text, n })).sort((x, y) => y.n - x.n),
+  };
 }
 
 export type Tok = 'all' | 'over' | 'faster' | 'slower' | 'newPass' | 'newFail' | 'dispute';
@@ -264,11 +293,13 @@ export function dossier(b: Board, a: Api, groups: RoundGroup[]) {
 }
 function ladderOf(b: Board, a: Api) {
   const lastAt = (lv: number) => { for (let i = b.cols.length - 1; i >= 0; i--) if (b.cols[i].level === lv && a.h?.[i] != null) return a.h[i]!; return undefined; };
+  /* 这一级最近一次复测试过但没测到（例如需要登录）：如实写「没测到」，不写成还在等 */
+  const missed = (lv: number) => { const r = a.e.lastCdsRun; return r && !r.ok && r.level === lv ? `${md(r.at)} 没测到，原因见说明` : undefined; };
   const ladder = [
     { lv: 1, v: a.self, note: a.self !== undefined ? '智能体本地' : '未自报', counted: false },
-    { lv: 2, v: lastAt(2), note: lastAt(2) !== undefined ? `CDS 复测${a.n ? ` · n=${a.n}` : ''}` : '等待复测', counted: true },
-    { lv: 3, v: lastAt(3), note: lastAt(3) !== undefined ? '默认分支 · 发布后' : '待发布后验证', counted: true },
-    { lv: 4, v: lastAt(4), note: lastAt(4) !== undefined ? '常设探针' : b.view.monitor?.enabled ? '下一轮监控' : '未开启监控', counted: true },
+    { lv: 2, v: lastAt(2), note: lastAt(2) !== undefined ? `CDS 复测${a.n ? ` · n=${a.n}` : ''}` : missed(2) ?? '等待复测', counted: true },
+    { lv: 3, v: lastAt(3), note: lastAt(3) !== undefined ? '默认分支 · 发布后' : missed(3) ?? '待发布后验证', counted: true },
+    { lv: 4, v: lastAt(4), note: lastAt(4) !== undefined ? '常设探针' : missed(4) ?? (b.view.monitor?.enabled ? '下一轮监控' : '未开启监控'), counted: true },
   ];
   return ladder;
 }

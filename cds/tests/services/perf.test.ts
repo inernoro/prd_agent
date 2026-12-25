@@ -110,6 +110,11 @@ describe('PerfService', () => {
     expect(items.current).toMatchObject({ level: 2, n: 12 });
     expect(items.status).toBe('ok');
     expect(view.endpoints.find(e => e.key === 'GET /api/locked')!.status).toBe('uncounted');
+    // 最近一次 CDS 复测的结果逐个接口带回：测到的标 ok，没测到的带上 CDS 记下的原因；没进复测的接口没有这一项
+    expect(items.lastCdsRun).toMatchObject({ level: 2, ok: true });
+    expect(items.lastCdsRun?.reason).toBeUndefined();
+    expect(view.endpoints.find(e => e.key === 'GET /api/locked')!.lastCdsRun).toMatchObject({ ok: false, reason: expect.stringContaining('CDS_PERF_PROBE_HEADER') });
+    expect(view.endpoints.find(e => e.key === 'POST /api/items')!.lastCdsRun).toBeUndefined();
   });
 
   it('默认分支复测记为发布后验证，停止的复测不写入', async () => {
@@ -182,7 +187,9 @@ describe('PerfService', () => {
     });
     expect(perfDefaultBranchName(state('map-main'), 'map')).toBe('main');
     expect(perfDefaultBranchName(state('main'), 'map')).toBe('main');
-    expect(perfDefaultBranchName(state('other-main'), 'map')).toBeUndefined();
+    // 读到的默认分支属于别的项目（早期全局设置）：按没设置处理，认本项目的 main，没有 main 就如实返回空
+    expect(perfDefaultBranchName(state('other-main'), 'map')).toBe('main');
+    expect(perfDefaultBranchName(state('other-main'), 'none')).toBeUndefined();
   });
 
   it('项目没设默认分支时认 main，其次 master，都没有才返回空', () => {
