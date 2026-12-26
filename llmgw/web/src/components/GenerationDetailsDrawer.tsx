@@ -16,6 +16,7 @@ import { Chip, SectionLoader } from './ui';
 import { AppEntityIcon, ModelEntityIcon, ProviderEntityIcon } from './LogEntityIcon';
 import './GenerationDetailsDrawer.css';
 import { MODEL_FALLBACK_LABEL, MODEL_FALLBACK_SCOPE, formatModelFallback, DASH, appDisplayName, gatewayRejection, describeGatewayAuthDetail, computeTokPerSec, costKindBadgeLabel, costKindLabel, spendEvidence, fmtCost, fmtMs, deriveLifecycle, getProtocolMeta, requestPurposeLabel } from '@/lib/logsHelpers';
+import { diagnoseFailure } from '@/lib/failureDiagnosis';
 
 function MetricCard({ title, value, note, icon }: { title: string; value: string; note?: ReactNode; icon: ReactNode }) {
   return (
@@ -601,16 +602,51 @@ export function GenerationDetailsDrawer({
               </div>
 
                   {hasFailureEvidence ? (() => {
+                    const diag = diagnoseFailure(detail);
                     const authHint = rejection?.hint || describeGatewayAuthDetail(detail);
                     const isGatewayAuth = detail.provider === 'gateway-auth';
                     return (
-                      <div className="lg-generation-error">
-                        <div>{deriveLifecycle(detail).label}{detail.statusCode != null ? ` · HTTP ${detail.statusCode}` : ''}</div>
-                        {authHint && <div>{authHint}</div>}
-                        <pre>{detail.error || '错误原因未记录，请核对逐次上游尝试的状态与证据。'}</pre>
-                        <Link to={buildLogTraceHref(detail.id, context)}>
-                          {isGatewayAuth ? '查看完整关联调用链' : '核对上游尝试与失败依据'}
-                        </Link>
+                      <div className="lg-generation-error" data-testid="plain-failure-diagnosis">
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                          <strong>{diag.whatHappened}</strong>
+                          <span style={{ fontSize: 'var(--fs-caption)', color: 'var(--text-muted)' }}>
+                            责任归属：{diag.ownerLabel}{detail.statusCode != null ? ` · HTTP ${detail.statusCode}` : ''}
+                          </span>
+                        </div>
+                        <div style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-secondary)', marginTop: 4 }}>
+                          {authHint || diag.explanation}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginTop: 10 }}>
+                          {diag.actionLabel && diag.actionTo ? (
+                            <Link
+                              to={diag.actionTo}
+                              onClick={onClose}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                height: 'var(--control-h-sm)',
+                                padding: '0 12px',
+                                borderRadius: 'var(--radius)',
+                                background: 'var(--accent-fill)',
+                                color: 'var(--accent-contrast)',
+                                fontWeight: 600,
+                                fontSize: 'var(--fs-secondary)',
+                                textDecoration: 'none',
+                              }}
+                            >
+                              {diag.actionLabel}
+                            </Link>
+                          ) : null}
+                          <Link to={buildLogTraceHref(detail.id, context)}>
+                            {isGatewayAuth ? '查看完整关联调用链' : '核对上游尝试与失败依据'}
+                          </Link>
+                        </div>
+                        <details style={{ marginTop: 10 }}>
+                          <summary style={{ cursor: 'pointer', fontSize: 'var(--fs-caption)', color: 'var(--text-muted)' }}>
+                            查看技术详情与原始错误（供研发核对）
+                          </summary>
+                          <pre style={{ marginTop: 6 }}>{detail.error || '错误原因未记录，请核对逐次上游尝试的状态与证据。'}</pre>
+                        </details>
                       </div>
                     );
                   })() : null}

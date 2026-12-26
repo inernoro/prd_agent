@@ -319,12 +319,15 @@ test('方案A前端闭环：三口袋组抽屉、扁平四策略模型池、调�
         ),
       );
     });
-    const testPocketPushBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.includes('测试「口袋切换」推送'));
-    const testCriticalPushBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.includes('测试「全部不可用」强响铃'));
-    assert.ok(testPocketPushBtn && testCriticalPushBtn);
-    await act(async () => testPocketPushBtn.click());
+    const testAnomalyPushBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.includes('发一条测试提醒'));
+    const testCriticalPushBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.includes('测试紧急强响铃'));
+    const saveBarkBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.includes('保存提醒设置'));
+    assert.ok(testAnomalyPushBtn && testCriticalPushBtn && saveBarkBtn);
+    await act(async () => testAnomalyPushBtn.click());
     await act(async () => testCriticalPushBtn.click());
-    assert.deepEqual(state.testedBarkKinds, ['pocket_switch', 'all_unavailable']);
+    assert.deepEqual(state.testedBarkKinds, ['caller_anomaly', 'all_unavailable']);
+    await act(async () => saveBarkBtn.click());
+    assert.equal(state.savedBark?.notifyOnCallerAnomaly, true);
 
     // 5. 学习中心：包含三步操作指南且保留 10 个概念索引
     await act(async () => {

@@ -58,6 +58,7 @@ import {
   getProtocolMeta,
   requestPurposeLabel,
 } from '@/lib/logsHelpers';
+import { diagnoseFailure } from '@/lib/failureDiagnosis';
 
 const PAGE_SIZE = 30;
 // v4：默认可见列集合调整（隐藏用途/结束原因/客户端用户）+ 列宽改等比摊分。
@@ -1255,7 +1256,14 @@ export function LogsView() {
         // 表达留给真正需要人看一眼的失败与进行中（风格调性原则 4）。
         if (s.quiet) return <span className="tabular" style={{ color: 'var(--text-muted)' }}>{s.label}</span>;
         const rejection = gatewayRejection(it);
-        return <Chip label={rejection?.label ?? s.label} title={rejection ? 'HTTP 429 · ' + rejection.hint : s.label} color={s.color} bg={s.bg} />;
+        const diag = it.status === 'failed' ? diagnoseFailure(it) : null;
+        const label = rejection?.label ?? diag?.shortLabel ?? s.label;
+        const tip = rejection
+          ? 'HTTP 429 · ' + rejection.hint
+          : diag
+            ? `${diag.whatHappened}（${diag.ownerLabel}）`
+            : s.label;
+        return <Chip label={label} title={tip} color={s.color} bg={s.bg} />;
       }
       case 'usage':
         return <span style={{ color: 'var(--log-text-muted)' }}>{it.requestType || DASH}</span>;

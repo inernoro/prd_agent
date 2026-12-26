@@ -23,6 +23,12 @@ public sealed class BarkAlertSettingsDto
     public bool NotifyOnUpstreamFailover { get; set; } = true;
     public bool NotifyOnAllUnavailable { get; set; } = true;
     public bool NotifyOnRefillRecovered { get; set; } = true;
+    public bool NotifyOnCallerAnomaly { get; set; } = true;
+    public int AnomalyWindowMinutes { get; set; } = 10;
+    public int AnomalyMinFailures { get; set; } = 5;
+    public int AnomalyMinFailureRatePercent { get; set; } = 15;
+    public int AnomalyCooldownMinutes { get; set; } = 30;
+    public bool NotifyOnBusinessInputErrors { get; set; } = false;
     public int CooldownMinutes { get; set; } = 5;
     public List<BarkDeviceItemDto> Devices { get; set; } = new();
     public List<BarkDeliveryAuditDto> RecentDeliveries { get; set; } = new();
@@ -69,6 +75,12 @@ public sealed class SaveBarkAlertSettingsRequestDto
     public bool NotifyOnUpstreamFailover { get; set; } = true;
     public bool NotifyOnAllUnavailable { get; set; } = true;
     public bool NotifyOnRefillRecovered { get; set; } = true;
+    public bool? NotifyOnCallerAnomaly { get; set; }
+    public int? AnomalyWindowMinutes { get; set; }
+    public int? AnomalyMinFailures { get; set; }
+    public int? AnomalyMinFailureRatePercent { get; set; }
+    public int? AnomalyCooldownMinutes { get; set; }
+    public bool? NotifyOnBusinessInputErrors { get; set; }
     public int? CooldownMinutes { get; set; }
     public List<SaveBarkDeviceInputDto>? Devices { get; set; }
 }
@@ -96,6 +108,12 @@ public sealed class TestBarkAlertResultDto
     public string Summary { get; set; } = "";
     public List<BarkDeliveryAuditDto> Deliveries { get; set; } = new();
 }
+
+public sealed record BarkDrillPushOutcome(
+    bool Ok,
+    bool NotConfigured,
+    long? ElapsedMs,
+    string Detail);
 
 /// <summary>
 /// 控制台 Bark 手机告警配置、一键测试推送与第三方响应脱敏审计服务。
@@ -172,6 +190,12 @@ public sealed class BarkAlertConsoleService
             throw new KeyLoopException("INVALID_GROUP", "Bark 分组名称不能超过 80 个字符。", 400);
 
         var cooldown = Math.Clamp(body.CooldownMinutes ?? 5, 1, 120);
+        var notifyOnCallerAnomaly = body.NotifyOnCallerAnomaly ?? true;
+        var anomalyWindowMinutes = Math.Clamp(body.AnomalyWindowMinutes ?? 10, 5, 60);
+        var anomalyMinFailures = Math.Clamp(body.AnomalyMinFailures ?? 5, 3, 100);
+        var anomalyMinFailureRate = Math.Clamp(body.AnomalyMinFailureRatePercent ?? 15, 5, 100);
+        var anomalyCooldownMinutes = Math.Clamp(body.AnomalyCooldownMinutes ?? 30, 5, 240);
+        var notifyOnBusinessInput = body.NotifyOnBusinessInputErrors ?? false;
         var existingDoc = await Settings.Find(Builders<BsonDocument>.Filter.Eq("_id", tenantId)).FirstOrDefaultAsync(ct);
         var existingDevicesById = new Dictionary<string, BsonDocument>(StringComparer.Ordinal);
         if (existingDoc is not null && existingDoc.TryGetValue("Devices", out var devVal) && devVal.IsBsonArray)
@@ -258,6 +282,12 @@ public sealed class BarkAlertConsoleService
             { "NotifyOnUpstreamFailover", body.NotifyOnUpstreamFailover },
             { "NotifyOnAllUnavailable", body.NotifyOnAllUnavailable },
             { "NotifyOnRefillRecovered", body.NotifyOnRefillRecovered },
+            { "NotifyOnCallerAnomaly", notifyOnCallerAnomaly },
+            { "AnomalyWindowMinutes", anomalyWindowMinutes },
+            { "AnomalyMinFailures", anomalyMinFailures },
+            { "AnomalyMinFailureRatePercent", anomalyMinFailureRate },
+            { "AnomalyCooldownMinutes", anomalyCooldownMinutes },
+            { "NotifyOnBusinessInputErrors", notifyOnBusinessInput },
             { "CooldownMinutes", cooldown },
             { "Devices", deviceDocs },
             { "UpdatedAt", now },
@@ -333,6 +363,13 @@ public sealed class BarkAlertConsoleService
                 "active",
                 false,
                 "/platforms"),
+            "caller_anomaly" => (
+                "test_caller_anomaly",
+                "[测试业务报错提醒] 某常用业务近 10 分钟连续失败 12 次",
+                "这是来自 LLM Gateway 的业务连续报错聚合演练：同类异常每 30 分钟最多发 1 条，点击可直接查看失败原因。",
+                "timeSensitive",
+                false,
+                "/logs?status=failed"),
             _ => (
                 "test_pocket_switch",
                 "[测试口袋切换] 1 号主力口袋耗尽 -> 已切 2 号超限口袋",
@@ -434,6 +471,123 @@ public sealed class BarkAlertConsoleService
         }
     }
 
+    public async Task TrySendCallerAnomalyAlertAsync(
+        string tenantId,
+        PrdAgent.LlmGw.ProactiveGovernance.AnomalyCluster cluster,
+        int cooldownMinutes,
+        CancellationToken ct)
+    {
+        try
+        {
+            var doc = await Settings.Find(Builders<BsonDocument>.Filter.Eq("_id", tenantId)).FirstOrDefaultAsync(ct);
+            if (doc is null || doc.AsNullableBool("Enabled") != true || doc.AsNullableBool("NotifyOnCallerAnomaly") == false)
+                return;
+
+            var serverUrl = doc.AsNullableString("ServerUrl") ?? DefaultServerUrl;
+            if (!IsSafeBarkUrlFormat(serverUrl)) return;
+
+            var devices = ReadDeviceDocs(doc).Where(d => d.Enabled).ToList();
+            if (devices.Count == 0) return;
+
+            // 30 分钟冷却去重（写入 llmgw_bark_cooldowns，防止同类报错反复轰炸手机）
+            var cooldowns = _gatewayDb.GetCollection<BsonDocument>("llmgw_bark_cooldowns");
+            var dedupKey = $"caller-anomaly:{tenantId}:{cluster.ClusterKey}";
+            var now = DateTime.UtcNow;
+            var existingCooldown = await cooldowns.Find(Builders<BsonDocument>.Filter.Eq("_id", dedupKey)).FirstOrDefaultAsync(ct);
+            var lastSentAt = existingCooldown?.AsNullableUtcDateTime("LastSentAt");
+            if (lastSentAt is not null && (now - lastSentAt.Value).TotalMinutes < Math.Max(1, cooldownMinutes))
+                return;
+
+            await cooldowns.ReplaceOneAsync(
+                Builders<BsonDocument>.Filter.Eq("_id", dedupKey),
+                new BsonDocument
+                {
+                    { "_id", dedupKey },
+                    { "TenantId", tenantId },
+                    { "TriggerKind", "caller_anomaly" },
+                    { "LastSentAt", now },
+                },
+                new ReplaceOptions { IsUpsert = true },
+                ct);
+
+            var group = doc.AsNullableString("Group") ?? DefaultGroup;
+            var consoleBase = doc.AsNullableString("ConsoleBaseUrl");
+            var actionUrl = !string.IsNullOrWhiteSpace(consoleBase)
+                ? consoleBase.Trim().TrimEnd('/') + cluster.LogsHref
+                : null;
+            var pushEndpoint = $"{serverUrl.Trim().TrimEnd('/')}/push";
+            var correlationId = "bark-anom-" + Guid.NewGuid().ToString("N")[..16];
+            var title = $"[{cluster.OwnerLabel}] {cluster.CallerDisplayName} 近 {cluster.WindowMinutes} 分钟连续失败 {cluster.FailureCount} 次";
+            var body = $"{cluster.Detail} 点击直接打开对应失败记录查看原因。";
+
+            foreach (var dev in devices)
+            {
+                var decResult = GwApiKeyCrypto.Decrypt(dev.BarkKeyEncrypted, _config);
+                if (!decResult.Success || string.IsNullOrWhiteSpace(decResult.PlainText)) continue;
+                await SendSingleAndPersistAuditAsync(
+                    tenantId, correlationId, "caller_anomaly", pushEndpoint, group,
+                    dev, decResult.PlainText, title, body, "timeSensitive", false, actionUrl, ct);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[BarkAlertConsoleService] 发送调用方异常聚合 Bark 通知失败（已忽略）");
+        }
+    }
+
+    public async Task<BarkDrillPushOutcome> SendDrillTestPushAsync(
+        string tenantId,
+        string callerDisplayName,
+        CancellationToken ct)
+    {
+        try
+        {
+            var doc = await Settings.Find(Builders<BsonDocument>.Filter.Eq("_id", tenantId)).FirstOrDefaultAsync(ct);
+            if (doc is null || doc.AsNullableBool("Enabled") != true)
+                return new BarkDrillPushOutcome(false, true, null, "尚未开启手机提醒（Bark），去「服务网关设置」打开并绑定手机即可接收异常提醒。");
+
+            var devices = ReadDeviceDocs(doc).Where(d => d.Enabled).ToList();
+            if (devices.Count == 0)
+                return new BarkDrillPushOutcome(false, true, null, "已开启提醒但尚未添加启用的接收手机，请先绑定一台 Bark 设备。");
+
+            var serverUrl = doc.AsNullableString("ServerUrl") ?? DefaultServerUrl;
+            if (!IsSafeBarkUrlFormat(serverUrl))
+                return new BarkDrillPushOutcome(false, false, null, "Bark 服务器地址不合法，请检查配置。");
+
+            var group = doc.AsNullableString("Group") ?? DefaultGroup;
+            var consoleBase = doc.AsNullableString("ConsoleBaseUrl");
+            var actionUrl = !string.IsNullOrWhiteSpace(consoleBase)
+                ? consoleBase.Trim().TrimEnd('/') + "/governance"
+                : null;
+            var pushEndpoint = $"{serverUrl.Trim().TrimEnd('/')}/push";
+            var correlationId = "bark-drill-" + Guid.NewGuid().ToString("N")[..16];
+            var title = $"[测试] 防中断检查通过 · {callerDisplayName}";
+            var body = "这是一条来自 LLM Gateway 防中断检查的连通测试提醒（未改动任何线上配置）。";
+
+            var sw = Stopwatch.StartNew();
+            var delivered = 0;
+            foreach (var dev in devices)
+            {
+                var decResult = GwApiKeyCrypto.Decrypt(dev.BarkKeyEncrypted, _config);
+                if (!decResult.Success || string.IsNullOrWhiteSpace(decResult.PlainText)) continue;
+                var audit = await SendSingleAndPersistAuditAsync(
+                    tenantId, correlationId, "readiness_drill", pushEndpoint, group,
+                    dev, decResult.PlainText, title, body, "active", false, actionUrl, ct);
+                if (audit.LocalConclusion == "delivered") delivered++;
+            }
+            sw.Stop();
+
+            return delivered > 0
+                ? new BarkDrillPushOutcome(true, false, sw.ElapsedMilliseconds, $"已向 {delivered}/{devices.Count} 台值班手机发了一条「[测试] 防中断检查」提醒。")
+                : new BarkDrillPushOutcome(false, false, sw.ElapsedMilliseconds, "测试提醒未能送达手机，请到手机提醒设置核对 Bark Key 或网络连通性。");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[BarkAlertConsoleService] 演练测试推送异常");
+            return new BarkDrillPushOutcome(false, false, null, "发送测试提醒时发生网络异常，请稍后重试。");
+        }
+    }
+
     private async Task<BarkAlertSettingsDto> LoadSettingsDtoForTenantAsync(string tenantId, CancellationToken ct)
     {
         var doc = await Settings.Find(Builders<BsonDocument>.Filter.Eq("_id", tenantId)).FirstOrDefaultAsync(ct);
@@ -482,6 +636,12 @@ public sealed class BarkAlertConsoleService
             NotifyOnUpstreamFailover = doc.AsNullableBool("NotifyOnUpstreamFailover") ?? true,
             NotifyOnAllUnavailable = doc.AsNullableBool("NotifyOnAllUnavailable") ?? true,
             NotifyOnRefillRecovered = doc.AsNullableBool("NotifyOnRefillRecovered") ?? true,
+            NotifyOnCallerAnomaly = doc.AsNullableBool("NotifyOnCallerAnomaly") ?? true,
+            AnomalyWindowMinutes = doc.AsNullableInt("AnomalyWindowMinutes") ?? 10,
+            AnomalyMinFailures = doc.AsNullableInt("AnomalyMinFailures") ?? 5,
+            AnomalyMinFailureRatePercent = doc.AsNullableInt("AnomalyMinFailureRatePercent") ?? 15,
+            AnomalyCooldownMinutes = doc.AsNullableInt("AnomalyCooldownMinutes") ?? 30,
+            NotifyOnBusinessInputErrors = doc.AsNullableBool("NotifyOnBusinessInputErrors") ?? false,
             CooldownMinutes = doc.AsNullableInt("CooldownMinutes") ?? 5,
             Devices = devices,
             RecentDeliveries = recent,

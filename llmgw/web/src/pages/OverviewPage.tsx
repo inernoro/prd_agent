@@ -7,6 +7,7 @@ import { bulkClaimConfigAuthority, getPlatforms, getModels, getGatewayAppCallers
 import type { ApiResponse, PlatformItem, ModelItem, ExchangeItem, KeyHealthSummary, ConfigAuthoritySummary, ProtocolCoverageData } from '@/lib/types';
 import { Button, Card, InlineAlert, ReadOnlyNotice, SectionLoader } from '@/components/ui';
 import { HelpPopover, PageBody, PageHeader, PageShell } from '@/components/PageShell';
+import { FailoverReadinessPanel } from '@/components/a3/FailoverReadinessPanel';
 import { useAuth } from '@/lib/auth';
 import { canUseCapability } from '@/lib/access';
 import { CARD_BODY, GAP } from '@/lib/surface';
@@ -100,6 +101,8 @@ export function GovernancePage() {
         {/* 部分接口失败：明示故障，避免「计数为 0」被误读为网关健康 */}
         {error ? <InlineAlert tone="error">部分接口加载失败，计数可能不完整：{error}</InlineAlert> : null}
         {actionMessage ? <InlineAlert tone="info">{actionMessage}</InlineAlert> : null}
+
+        <FailoverReadinessPanel />
 
         <ProtocolCoveragePanel coverage={protocolCoverage!} unavailable={unavailable.has('protocols')} />
 

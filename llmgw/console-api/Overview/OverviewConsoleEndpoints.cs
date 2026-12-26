@@ -11,6 +11,7 @@ using PrdAgent.LlmGw.KeyLoop;
 using PrdAgent.LlmGw.Logs;
 using PrdAgent.LlmGw.Models;
 using PrdAgent.LlmGw.Mongo;
+using PrdAgent.LlmGw.ProactiveGovernance;
 using PrdAgent.LlmGw.Provisioning;
 using PrdAgent.LlmGw.Security;
 
@@ -89,6 +90,8 @@ public static class OverviewConsoleEndpoints
             // 流式游标聚合（BatchSize=2000）：先剥离大体积请求/响应正文，再统一走 GatewaySpend (WithAmounts + ForUsdSummary)，
             // 确保概览 KPI、费用可信度与消费日历、请求记录完全同源（优先采用上游回报金额并应用公开参考价修正）。
             var currentAcc = new CurrentWindowAccumulator(spec, currentFromUtc, nowUtc, keyNamesById);
+            var anomalyWindowCutoffUtc = nowUtc.AddMinutes(-10);
+            var recentAnomalySamples = new List<AnomalySample>();
             using (var curCursor = await logs.Aggregate(new AggregateOptions { BatchSize = CursorBatchSize })
                        .Match(currentFilter)
                        .AppendStage<BsonDocument>(LogTaskQuery.SummaryPreProjectStage)
@@ -106,7 +109,22 @@ public static class OverviewConsoleEndpoints
                         {
                             continue;
                         }
-                        currentAcc.Add(ParseLogSample(doc));
+                        var sample = ParseLogSample(doc);
+                        currentAcc.Add(sample);
+                        if (sample.StartedAtUtc is { } startedUtc && startedUtc >= anomalyWindowCutoffUtc && recentAnomalySamples.Count < 8000)
+                        {
+                            var callerCode = sample.CallerCode ?? string.Empty;
+                            var callerDisp = doc.AsNullableString("AppCallerCodeDisplayName")?.Trim();
+                            recentAnomalySamples.Add(new AnomalySample(
+                                StartedAtUtc: startedUtc,
+                                CallerCode: callerCode,
+                                CallerDisplayName: string.IsNullOrWhiteSpace(callerDisp) ? callerCode : callerDisp,
+                                IsFailed: sample.Status == "failed",
+                                Provider: doc.AsNullableString("Provider"),
+                                StatusCode: sample.StatusCode,
+                                Error: doc.AsNullableString("Error"),
+                                IsFallback: doc.AsNullableBool("IsFallback") == true));
+                        }
                     }
                 }
             }
@@ -206,6 +224,16 @@ public static class OverviewConsoleEndpoints
                     }
 
                     var ok = string.Equals(sample.Status, "succeeded", StringComparison.OrdinalIgnoreCase);
+                    var resultPhrase = ok
+                        ? OverviewConsolePolicy.FormatResultPhrase(
+                            sample.Status,
+                            doc.AsNullableInt("StatusCode"),
+                            doc.AsNullableBool("IsFallback") == true)
+                        : FailureDiagnosisPolicy.Classify(
+                            doc.AsNullableString("Provider"),
+                            doc.AsNullableInt("StatusCode"),
+                            doc.AsNullableString("Error"),
+                            doc.AsNullableBool("IsFallback") == true).ShortLabel;
                     recent.Add(new OverviewRecentDto(
                         Id: doc.GetStringOrEmpty("_id"),
                         RequestId: doc.GetStringOrEmpty("RequestId"),
@@ -214,10 +242,7 @@ public static class OverviewConsoleEndpoints
                         Caller: caller!,
                         Model: model!,
                         Ok: ok,
-                        Result: OverviewConsolePolicy.FormatResultPhrase(
-                            sample.Status,
-                            doc.AsNullableInt("StatusCode"),
-                            doc.AsNullableBool("IsFallback") == true),
+                        Result: resultPhrase,
                         Ms: OverviewConsolePolicy.FormatDurationMs(sample.DurationMs),
                         Cost: sample.UsdAmount is null && RequestSpend.Read(doc)?.Cny is { } cnyVal
                             ? string.Create(CultureInfo.InvariantCulture, $"¥{cnyVal:0.00}")
@@ -372,6 +397,46 @@ public static class OverviewConsoleEndpoints
                 }
             }
 
+            // ── 7b. 近 10 分钟同类异常主动聚合雷达（过滤单次抖动与正常取消保护）──
+            var anomalyClusters = FailureDiagnosisPolicy.AggregateAnomalies(
+                recentAnomalySamples,
+                nowUtc,
+                windowMinutes: 10,
+                minFailures: 5,
+                minFailureRatePercent: 15,
+                includeBusinessInput: false);
+
+            OverviewAnomalyBannerDto? anomalyBanner = null;
+            if (anomalyClusters.Count > 0)
+            {
+                var top = anomalyClusters[0];
+                anomalyBanner = new OverviewAnomalyBannerDto(
+                    ClusterKey: top.ClusterKey,
+                    CallerCode: top.CallerCode,
+                    CallerDisplayName: top.CallerDisplayName,
+                    CauseCode: top.CauseCode,
+                    ShortLabel: top.ShortLabel,
+                    OwnerLabel: top.OwnerLabel,
+                    OwnerTone: top.OwnerTone,
+                    FailureCount: top.FailureCount,
+                    WindowMinutes: top.WindowMinutes,
+                    FailureRatePercent: top.FailureRatePercent,
+                    Headline: top.Headline,
+                    Detail: top.Detail,
+                    LogsHref: top.LogsHref,
+                    ActionLabel: top.ActionLabel,
+                    ActionTo: top.ActionTo);
+
+                todoCandidates.Add(new OverviewTodoCandidate(
+                    Tone: top.OwnerTone == "err" ? "err" : "warn",
+                    CategoryOrder: 0,
+                    ImpactScore: Math.Max(100L, top.FailureCount * 25L),
+                    Title: $"「{top.CallerDisplayName}」近 {top.WindowMinutes} 分钟连续失败 {top.FailureCount} 次",
+                    Desc: $"{top.ShortLabel} · 点此查看白话原因",
+                    When: OverviewConsolePolicy.FormatRelativeWhen(top.LatestAtUtc, nowUtc),
+                    To: top.LogsHref));
+            }
+
             var todos = OverviewConsolePolicy.SelectTopTodos(todoCandidates, maxItems: 3);
 
             var gatewayOk = totalUnhealthyUpstreams == 0;
@@ -398,7 +463,8 @@ public static class OverviewConsoleEndpoints
                 Recent: recent,
                 Distribution: distribution,
                 Trust: trust,
-                Health: health);
+                Health: health,
+                AnomalyBanner: anomalyBanner);
 
             return Results.Json(ApiEnvelope<OverviewConsoleResponseDto>.Ok(response), jsonOptions);
         }).RequireAuthorization("UsageRead");
