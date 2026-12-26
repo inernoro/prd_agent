@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+"""标准驱动的视觉验收报告质量规则（VR-01 至 VR-10）与一周实战修复回归测试。
+
+对应正本：doc/rule.acceptance.report-quality.md
+覆盖：
+1. 规则发现引擎（report_quality_rules.py）对 VR-01..VR-10 的精确检出能力；
+2. 源头修复（archive_report.py / design_ledger_view.py）消除真实线上翻车场景：
+   - ad8b0064 场景：标题含「双分支 V13」、手机 10 步流程、双端重名视频跳点、重复 H1；
+   - c72e7284 / 5576d45e 场景：无 P0-P3 列的缺陷表、纯自然段覆盖缺口、看整体布局无单点机械尾巴、科普条噪音；
+   - 33690588 场景：P3 表格下方自然段夹带 P1、fail 不通过却输出占位套话导语；
+   - 69cb6579 场景：有视频与字幕轨但未传章节跳点；
+   - DSN-* 设计稿闭环绑定与 acceptance-meta 追溯校验。
+"""
+
+from __future__ import annotations
+
+import datetime
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+import unittest
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+import archive_report  # noqa: E402
+import design_ledger_view  # noqa: E402
+import report_quality_rules as qr  # noqa: E402
+
+
+def _make_args(**overrides):
+    base = {
+        "verdict": "pass",
+        "tier": "L2",
+        "report_kind": "功能验收",
+        "report_date": "2026-12-27",
+        "report_version": "v0.9",
+        "target": "测试目标",
+        "branch": "main",
+        "commit": "dabc4f1b22",
+        "task_id": "",
+        "design": "",
+    }
+    base.update(overrides)
+    return SimpleNamespace(**base)
+
+
+class ReportQualityRulesDetectionTests(unittest.TestCase):
+    """验证 VR-01..VR-10 能稳定检出每一类真实偏差。"""
+
+    def test_vr01_detects_empty_focus_fallback_on_conditional_report(self):
+        html = """<!doctype html><html><head><title>缺陷复测 · 样例</title></head><body>
+        <header class="hero"><span class="badge conditional">原则性通过</span><p class="lead">可以体验。</p></header>
+        <section class="failure-focus is-conditional"><div class="problem-card is-risk">
+        <strong><span>条件</span>请查看正文风险与缺口清单</strong>
+        <p>报告 Verdict 为原则性通过，但未抽取到结构化重点项。</p></div></section>
+        <article id="reportBody"><h1>标题</h1><h2>覆盖缺口</h2><p>缺少真机验证。</p></article>
+        </body></html>"""
+        res = qr.audit_report_html(html, verdict="conditional")
+        self.assertFalse(res["ok"])
+        rule_ids = {f["ruleId"] for f in res["errors"]}
+        self.assertIn("VR-01", rule_ids)
+
+    def test_vr02_and_vr08_detect_tautology_lead_and_fail_zero_defects(self):
+        html = """<!doctype html><html><head><title>功能验收 · 知识库</title></head><body>
+        <header class="hero"><span class="badge fail">不通过</span>
+        <p class="lead">「报告总判定为不通过（存在阻断放行条件）」没通过，修好复测后再放行。</p></header>
+        <section id="design-acceptance-ledger">
+        <script type="application/json" id="report-ssot-summary">{"verdict":"fail","totalChecks":10,"passedChecks":9,"failedChecks":1,"idleChecks":0,"screenshots":9,"defects":{"total":0,"P0":0,"P1":0,"P2":0},"scopeGaps":1}</script>
+        <span data-row-id="verdict-blocker-guard"></span></section>
+        <article id="reportBody"><h1>标题</h1></article></body></html>"""
+        res = qr.audit_report_html(html, verdict="fail")
+        self.assertFalse(res["ok"])
+        err_ids = {f["ruleId"] for f in res["errors"]}
+        self.assertIn("VR-02", err_ids)
+        self.assertIn("VR-08", err_ids)
+
+    def test_vr03_detects_misparsed_branch_v13_against_meta(self):
+        html = """<!doctype html><html><head><title>缺陷复测 · 模型网关双分支 V13 浮窗</title></head><body>
+        <header class="hero"><span class="badge pass">通过</span><p class="lead">可以正常使用。</p></header>
+        <section id="design-acceptance-ledger"><small class="dc-round">实走新测 · 分支 V13 · 2026-12-27</small></section>
+        <article id="reportBody"><h1>标题</h1><!-- acceptance-meta
+branch: main
+verdict: pass
+--></article></body></html>"""
+        res = qr.audit_report_html(html, verdict="pass")
+        self.assertFalse(res["ok"])
+        self.assertIn("VR-03", {f["ruleId"] for f in res["errors"]})
+
+    def test_vr04_detects_mobile_flow_dumped_into_compare(self):
+        rows = "".join(
+            f'<li class="dc-row" data-dc-row data-state="passed" data-way="compare" data-screen="移动端触控画面">'
+            f'<button class="dc-row-head"><span class="dc-what"><strong>窄屏 · 点击展开第 {i} 步并保存</strong>'
+            f'<small><span class="dc-slot">手机浅色 · 390x844</span></small></span></button></li>'
+            for i in range(1, 6)
+        )
+        html = f"""<!doctype html><html><head><title>手机流程测试</title></head><body>
+        <section id="design-acceptance-ledger">
+        <section class="dc-group" id="dc-way-card-compare" data-dc-group-mode="way"><ul class="dc-list">{rows}</ul></section>
+        </section><article id="reportBody"><h1>标题</h1></article></body></html>"""
+        res = qr.audit_report_html(html, verdict="pass")
+        self.assertIn("VR-04", {f["ruleId"] for f in res["warnings"]})
+
+    def test_vr05_blocks_zero_chapter_video_and_warns_duplicate_chapters(self):
+        html_zero = """<!doctype html><html><head><title>视频零跳点</title></head><body>
+        <section class="viewer has-video" id="acceptance-main-stage">
+        <video data-acceptance-video src="data:video/mp4;base64,AAAA"></video>
+        </section><article id="reportBody"><h1>标题</h1></article></body></html>"""
+        res_zero = qr.audit_report_html(html_zero, verdict="pass")
+        self.assertFalse(res_zero["ok"])
+        self.assertIn("VR-05", {f["ruleId"] for f in res_zero["errors"]})
+
+        html_dup = """<!doctype html><html><head><title>双端重名跳点</title></head><body>
+        <section class="viewer has-video" id="acceptance-main-stage">
+        <video data-acceptance-video src="data:video/mp4;base64,AAAA"></video>
+        <div class="vw-chapters">
+        <button class="vw-chapter" data-vw-seek="1.0"><b>0:01</b><span>点击黑洞</span></button>
+        <button class="vw-chapter" data-vw-seek="5.0"><b>0:05</b><span>收起面板</span></button>
+        <button class="vw-chapter" data-vw-seek="11.0"><b>0:11</b><span>点击黑洞</span></button>
+        <button class="vw-chapter" data-vw-seek="15.0"><b>0:15</b><span>收起面板</span></button>
+        </div></section><article id="reportBody"><h1>标题</h1></article></body></html>"""
+        res_dup = qr.audit_report_html(html_dup, verdict="pass")
+        self.assertTrue(res_dup["ok"])
+        self.assertIn("VR-05", {f["ruleId"] for f in res_dup["warnings"]})
+
+    def test_vr06_warns_on_bloat_and_long_video_unless_fault_exempt(self):
+        nav_items = "".join(
+            f'<a data-shot-name="{i:02d}-step"><div class="nav-copy"><span>图{i:02d}</span><small>步骤 {i}</small></div></a>'
+            for i in range(1, 45)
+        )
+        html = f"""<!doctype html><html><head><title>超大报告</title></head><body>
+        <aside><div class="evidence-nav">{nav_items}</div></div><div id="side-panel-contents"></div></aside>
+        <section class="viewer has-video" id="acceptance-main-stage">
+        <span class="vw-vnote">视频按原速播放，共 05:08。</span>
+        <video data-acceptance-video src="data:video/mp4;base64,AAAA"></video>
+        <button class="vw-chapter" data-vw-seek="10.0"><b>0:10</b><span>步骤一</span></button>
+        </section><article id="reportBody"><h1>标题</h1></article></body></html>"""
+        res = qr.audit_report_html(html, verdict="pass")
+        vr06 = [f for f in res["warnings"] if f["ruleId"] == "VR-06"]
+        self.assertEqual(len(vr06), 2)  # both shot count > 40 and video > 180s
+
+    def test_vr07_detects_dup_h1_boilerplate_note_and_emoji(self):
+        html = """<!doctype html><html><head><title>测试报告 \u2705</title></head><body>
+        <article id="reportBody"><h1>A</h1><h1>B</h1>
+        <div class="method-note"><strong>这是什么测试：</strong>测试 <span>基础知识：MAP 企业级自动化验收规范。</span></div>
+        </article></body></html>"""
+        res = qr.audit_report_html(html, verdict="pass")
+        self.assertFalse(res["ok"])
+        vr07 = [f for f in res["errors"] if f["ruleId"] == "VR-07"]
+        self.assertEqual(len(vr07), 3)
+
+    def test_vr09_and_vr10_detect_robotic_tail_single_viewport_dual_claim_and_unbound_dsn(self):
+        html = """<!doctype html><html><head><title>缺陷复测 · DSN-7D11579A 双端验收</title></head><body>
+        <aside><div class="evidence-nav">
+        <a data-shot-name="01m-a"><div class="nav-copy"><span>图01M</span><small>触控端 · 进入页 看整体布局，无单点。</small></div></a>
+        <a data-shot-name="02m-b"><div class="nav-copy"><span>图02M</span><small>触控端 · 恢复页 看整体布局，无单点。</small></div></a>
+        </div></div><div id="side-panel-contents"></div></aside>
+        <article id="reportBody"><h1>标题</h1><p>关联 DSN-7D11579A。</p></article></body></html>"""
+        res = qr.audit_report_html(html, verdict="pass")
+        warn_ids = [f["ruleId"] for f in res["warnings"]]
+        self.assertGreaterEqual(warn_ids.count("VR-09"), 2)
+        self.assertIn("VR-10", warn_ids)
+
+
+class EndToEndWeek1FixRegressionTests(unittest.TestCase):
+    """验证源头修复在真实一周问题样本场景下一次性全通过 VR-01..VR-10。"""
+
+    def test_ad8b0064_dual_branch_v13_recompiled_passes_all_rules(self):
+        """重现 2026-12-27 ad8b0064：标题含「双分支 V13」、双端 10 步流程、重名跳点、双 H1。"""
+        manifest = [
+            {"name": "01-desktop-a3-entry", "caption": "步骤 1 · 桌面 · 打开登录页并展开帮助", "isMobile": False, "viewport": {"width": 1440, "height": 900}},
+            {"name": "02-desktop-a3-open", "caption": "步骤 2 · 桌面 · 点击 A3 黑洞展开面板", "isMobile": False, "viewport": {"width": 1440, "height": 900}},
+            {"name": "03-desktop-a3-close", "caption": "步骤 3 · 桌面 · 点击 CDS 收起面板", "isMobile": False, "viewport": {"width": 1440, "height": 900}},
+            {"name": "04-mobile-a3-entry", "caption": "步骤 4 · 窄屏 · 展开登录帮助核对单黑洞", "isMobile": True, "viewportClass": "mobile", "viewport": {"width": 390, "height": 844}},
+            {"name": "05-mobile-a3-open", "caption": "步骤 5 · 窄屏 · 点击 A3 黑洞展开面板", "isMobile": True, "viewportClass": "mobile", "viewport": {"width": 390, "height": 844}},
+            {"name": "06-mobile-a3-close", "caption": "步骤 6 · 窄屏 · 点击 CDS 收起面板", "isMobile": True, "viewportClass": "mobile", "viewport": {"width": 390, "height": 844}},
+        ]
+        img_md = {m["name"]: f"![{m['caption']}](https://assets.example.test/{m['name']}.png)" for m in manifest}
+        fig_srcs = {archive_report._figure_anchor(archive_report._figure_key(m["name"])): f"https://assets.example.test/{m['name']}.png" for m in manifest}
+        body = (
+            "# 缺陷复测 · CDS 浮窗 / 模型网关双分支 V13 浮窗 · 2026-12-27\n\n"
+            "## 给你的一页结论\n\n"
+            "| 问题 | 回答 |\n|---|---|\n"
+            "| 现在能不能用 | 可以正常使用。两个登录页都只显示一个黑洞。 |\n\n"
+            "## 验收地址与操作入口\n\n"
+            "打开 https://main-prd-agent-llmgw.miduo.org/login\n\n"
+            "## 改动断言表\n\n| 目标 | 预期 |\n|---|---|\n| 单黑洞 | 只显示一个 |\n\n"
+            "## 缺陷清单\n\n| 编号 | 严重级 | 现象 |\n|---|---|---|\n| 无 | 无 | 均未发现 P0-P3 缺陷 |\n\n"
+            + "\n\n".join(f"## 步骤 {i}\n\n{{{{IMG:{m['name']}}}}}" for i, m in enumerate(manifest, 1))
+        )
+        now = datetime.datetime(2026, 12, 27, 2, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=8)))
+        args = _make_args(
+            target="模型网关双分支 V13 浮窗",
+            branch="main",
+            commit="4c039a7b60",
+            task_id="atask_demo001",
+            design="DSN-7D11579A",
+        )
+        body_with_time = archive_report.ensure_report_time(body, "2026-12-27 02:00")
+        meta = archive_report.build_meta("acc-demo", now, "cds", args, "")
+        md = archive_report.assemble(
+            "缺陷复测 · CDS 浮窗 / 模型网关双分支 V13 浮窗 · 2026-12-27",
+            body_with_time,
+            "",
+            meta,
+            img_md=img_md,
+            manifest_names=[m["name"] for m in manifest],
+        )
+        chapters = [
+            {"name": "01-desktop-a3-entry", "label": "展开登录帮助", "timeSec": 2.0},
+            {"name": "02-desktop-a3-open", "label": "点击黑洞", "timeSec": 6.0},
+            {"name": "03-desktop-a3-close", "label": "收起面板", "timeSec": 10.0},
+            {"name": "04-mobile-a3-entry", "label": "展开登录帮助", "timeSec": 18.0},
+            {"name": "05-mobile-a3-open", "label": "点击黑洞", "timeSec": 22.0},
+            {"name": "06-mobile-a3-close", "label": "收起面板", "timeSec": 26.0},
+        ]
+        html = archive_report.build_interactive_html(
+            "缺陷复测 · CDS 浮窗 / 模型网关双分支 V13 浮窗 · 2026-12-27",
+            "pass",
+            md,
+            manifest,
+            figure_srcs=fig_srcs,
+            video_src="data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDI=",
+            video_chapters=chapters,
+        )
+
+        # 1) 分支必须为 main，不得误抓 V13（标题含「双分支 V13」，因此断言账本元信息行）
+        self.assertIn("· 分支 main", html)
+        self.assertNotIn("· 分支 V13", html)
+        # 2) 双端重名跳点自动区分桌面/手机前缀
+        self.assertIn("桌面 · 点击黑洞", html)
+        self.assertIn("手机 · 点击黑洞", html)
+        # 3) 移动端流程步归入「流程」，而非全部归入「对照图」
+        self.assertNotIn('id="dc-way-card-compare"', html)
+        self.assertIn('id="dc-way-card-flow"', html)
+        # 4) 单 H1 + 零 method-note 科普条 + 自动生成跨视口 sceneSwitches
+        res = qr.audit_report_html(html, verdict="pass", metadata={"branch": "main"})
+        self.assertTrue(res["ok"], f"expected ok, got errors={res['errors']}")
+        self.assertEqual(res["warnings"], [], f"expected zero warnings, got {res['warnings']}")
+        self.assertEqual(res["metrics"]["bodyH1Count"], 1)
+        self.assertEqual(res["metrics"]["methodNoteCount"], 0)
+        self.assertGreaterEqual(res["metrics"]["sceneSwitchCount"], 1)
+
+    def test_c72e7284_ungraded_defects_prose_gap_and_robotic_tail_fixed(self):
+        """重现 c72e7284 / 5576d45e：无严重级缺陷表 + 自然段覆盖缺口 + 看整体布局机械尾巴。"""
+        manifest = [
+            {"name": "01-desktop-record", "caption": "电脑端 · 打开录音页 看整体布局，无单点。", "isMobile": False},
+            {"name": "02m-mobile-recover", "caption": "触控端 · 断网恢复后继续录音 看整体布局，无单点。", "isMobile": True, "viewportClass": "mobile"},
+        ]
+        img_md = {m["name"]: f"![{m['caption']}](https://assets.example.test/{m['name']}.png)" for m in manifest}
+        fig_srcs = {archive_report._figure_anchor(archive_report._figure_key(m["name"])): f"https://assets.example.test/{m['name']}.png" for m in manifest}
+        body = (
+            "# 缺陷复测 · 山野录音双端验收\n\n"
+            "## 覆盖缺口\n\n"
+            "手机画面来自触控浏览器，尚未在实体手机上验证系统锁屏持续收音。\n\n"
+            "## 缺陷清单\n\n"
+            "| 问题 | 观察结果 | 处理状态 |\n"
+            "|---|---|---|\n"
+            "| Android Chrome 曾在解锁后无响应 | 早前模拟器出现一次，之后三轮通过 | 保留风险，根因未确认 |\n\n"
+            "## 步骤 1\n\n{{IMG:01-desktop-record}}\n\n"
+            "## 步骤 2\n\n{{IMG:02m-mobile-recover}}\n"
+        )
+        now = datetime.datetime(2026, 12, 27, 2, 10, tzinfo=datetime.timezone(datetime.timedelta(hours=8)))
+        meta = archive_report.build_meta("acc-cond", now, "cds", _make_args(verdict="conditional"), "")
+        md = archive_report.assemble(
+            "缺陷复测 · 山野录音双端验收 · 2026-12-27",
+            body,
+            "",
+            meta,
+            img_md=img_md,
+            manifest_names=[m["name"] for m in manifest],
+        )
+        html = archive_report.build_interactive_html(
+            "缺陷复测 · 山野录音双端验收 · 2026-12-27",
+            "conditional",
+            md,
+            manifest,
+            figure_srcs=fig_srcs,
+            video_fallback_note="纯静态复核模式",
+        )
+        self.assertNotIn("未抽取到结构化重点项", html)
+        self.assertIn("Android Chrome 曾在解锁后无响应", html)
+        self.assertIn("GAP-01", html)
+        self.assertNotIn("看整体布局，无单点", html)
+        res = qr.audit_report_html(html, verdict="conditional", metadata={"branch": "main"})
+        self.assertTrue(res["ok"], f"expected ok, got errors={res['errors']}")
+        self.assertEqual(res["warnings"], [], f"expected zero warnings, got {res['warnings']}")
+
+    def test_33690588_prose_p1_after_p3_table_never_produces_tautology_lead(self):
+        """重现 33690588：P3 表格下方自然段含 P1 失败，不能漏抽也不能输出占位套话导语。"""
+        manifest = [
+            {"name": "01-desktop-search", "caption": "步骤 1 · 桌面 · 输入关键词搜索知识库", "isMobile": False},
+        ]
+        img_md = {m["name"]: f"![{m['caption']}](https://assets.example.test/{m['name']}.png)" for m in manifest}
+        fig_srcs = {archive_report._figure_anchor(archive_report._figure_key(m["name"])): f"https://assets.example.test/{m['name']}.png" for m in manifest}
+        body = (
+            "## 缺陷清单\n\n"
+            "| 编号 | 严重级 | 现象 | 证据 |\n"
+            "|---|---|---|---|\n"
+            "| D01 | P3 | 搜索框占位字轻微截断 | [图01](#fig-01-desktop-search) |\n\n"
+            "P1 见 00:50，预览挂件会话检查 5 次被浏览器拦截。\n\n"
+            "## 步骤 1\n\n{{IMG:01-desktop-search}}\n"
+        )
+        now = datetime.datetime(2026, 12, 27, 2, 15, tzinfo=datetime.timezone(datetime.timedelta(hours=8)))
+        meta = archive_report.build_meta("acc-fail", now, "cds", _make_args(verdict="fail"), "")
+        md = archive_report.assemble(
+            "功能验收 · 知识库复验 · 2026-12-27",
+            body,
+            "",
+            meta,
+            img_md=img_md,
+            manifest_names=[m["name"] for m in manifest],
+        )
+        html = archive_report.build_interactive_html(
+            "功能验收 · 知识库复验 · 2026-12-27",
+            "fail",
+            md,
+            manifest,
+            figure_srcs=fig_srcs,
+        )
+        self.assertNotIn("「报告总判定为不通过（存在阻断放行条件）」没通过", html)
+        self.assertIn("预览挂件会话检查", html)
+        res = qr.audit_report_html(html, verdict="fail", metadata={"branch": "main"})
+        self.assertTrue(res["ok"], f"expected ok, got errors={res['errors']}")
+
+    def test_69cb6579_video_with_subtitles_auto_derives_chapters(self):
+        """重现 69cb6579：有视频和字幕轨但未传 video_chapters，自动派生有效章节跳点。"""
+        manifest = [
+            {"name": "01-submit", "caption": "步骤 1 · 提交视频生成", "isMobile": False},
+        ]
+        img_md = {m["name"]: f"![{m['caption']}](https://assets.example.test/{m['name']}.png)" for m in manifest}
+        fig_srcs = {archive_report._figure_anchor(archive_report._figure_key(m["name"])): f"https://assets.example.test/{m['name']}.png" for m in manifest}
+        subtitles = [
+            {"phase": "intent", "badge": "即将操作", "text": "点击生成样片", "startSec": 2.0, "endSec": 5.0, "shotName": "01-submit", "status": "pass"},
+            {"phase": "verify", "badge": "通过", "text": "已有样片可播放下载", "startSec": 5.0, "endSec": 9.0, "shotName": "01-submit", "status": "pass"},
+        ]
+        now = datetime.datetime(2026, 12, 27, 2, 20, tzinfo=datetime.timezone(datetime.timedelta(hours=8)))
+        meta = archive_report.build_meta("acc-ch", now, "cds", _make_args(verdict="pass"), "")
+        md = archive_report.assemble(
+            "分支验收 · 快速创作视频 · 2026-12-27",
+            "## 步骤 1\n\n{{IMG:01-submit}}\n",
+            "",
+            meta,
+            img_md=img_md,
+            manifest_names=[m["name"] for m in manifest],
+        )
+        html = archive_report.build_interactive_html(
+            "分支验收 · 快速创作视频 · 2026-12-27",
+            "pass",
+            md,
+            manifest,
+            figure_srcs=fig_srcs,
+            video_src="data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDI=",
+            video_chapters=[],
+            video_subtitles=subtitles,
+        )
+        res = qr.audit_report_html(html, verdict="pass", metadata={"branch": "main"})
+        self.assertTrue(res["ok"], f"expected ok, got errors={res['errors']}")
+        self.assertGreaterEqual(res["metrics"]["chapterCount"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

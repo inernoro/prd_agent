@@ -32,6 +32,11 @@ SOURCES = [
         "target": "rule.acceptance.ssot.md",
     },
     {
+        "sourceId": "acceptance.rule.report-quality",
+        "path": "doc/rule.acceptance.report-quality.md",
+        "target": "rule.acceptance.report-quality.md",
+    },
+    {
         "sourceId": "acceptance.guide.daily-sop",
         "path": "doc/guide.acceptance.daily-sop.md",
         "target": "guide.acceptance.daily-sop.md",
@@ -153,7 +158,7 @@ def sync(check: bool) -> int:
                 if actual_hash != "sha256:" + d["contentHash"] or actual_content != expected_content:
                     failures.append(f"stale snapshot: {out.relative_to(ROOT)}")
             else:
-                out.write_text(d["body"], encoding="utf-8")
+                out.write_text(d["body"], encoding="utf-8", newline="\n")
         if check:
             if not manifest_path.is_file():
                 failures.append(f"missing manifest: {manifest_path.relative_to(ROOT)}")
@@ -174,7 +179,11 @@ def sync(check: bool) -> int:
                 if actual_sources != expected_sources:
                     failures.append(f"stale manifest sources: {manifest_path.relative_to(ROOT)}")
         else:
-            manifest_path.write_text(json.dumps(expected_manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            manifest_path.write_text(
+                json.dumps(expected_manifest, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
     generic_rules_dir = ROOT / ".claude" / "skills" / GENERIC_SKILL / "references" / "rules"
     generic_manifest_path = generic_rules_dir / "manifest.json"
     generic_baseline_path = generic_rules_dir / "baseline.md"

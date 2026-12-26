@@ -578,6 +578,7 @@ def build_scene_switches(
     shots_by_name = {str(s.get("name") or "").strip(): s for s in (manifest or []) if s.get("name")}
     prev_origin = ""
     prev_path = ""
+    prev_mobile: bool | None = None
     for idx, ch in enumerate(video_chapters or []):
         name = str(ch.get("name") or "").strip()
         shot = shots_by_name.get(name)
@@ -585,13 +586,23 @@ def build_scene_switches(
             continue
         origin = str(shot.get("pageOrigin") or "").strip()
         page_path = str(shot.get("pagePath") or "").strip()
-        if idx > 0 and (origin or page_path):
+        shot_is_mobile = bool(
+            shot.get("isMobile")
+            or shot.get("viewportClass") == "mobile"
+            or re.search(r"mobile|phone|窄屏|触控|手机", f"{name} {shot.get('caption') or ''}", re.I)
+        )
+        if idx > 0 and (origin or page_path or (prev_mobile is not None and shot_is_mobile != prev_mobile)):
             cross_origin = bool(origin and prev_origin and origin != prev_origin)
             cross_path = bool(page_path and prev_path and page_path != prev_path)
-            if cross_origin or cross_path:
+            cross_viewport = prev_mobile is not None and shot_is_mobile != prev_mobile
+            if cross_origin or cross_path or cross_viewport:
                 t_sec = max(0.0, round(float(ch.get("timeSec") or 0.0) - 0.35, 2))
                 if not any(abs(existing["timeSec"] - t_sec) < 1.2 for existing in switches):
-                    sys_name, page_name = _infer_system_and_page(origin, page_path)
+                    if cross_viewport and not cross_origin and not cross_path:
+                        sys_name = "触控移动端" if shot_is_mobile else "桌面端"
+                        page_name = "切换至手机触控视口" if shot_is_mobile else "切换至桌面视口"
+                    else:
+                        sys_name, page_name = _infer_system_and_page(origin, page_path)
                     switches.append(
                         {
                             "timeSec": t_sec,
@@ -604,6 +615,7 @@ def build_scene_switches(
             prev_origin = origin
         if page_path:
             prev_path = page_path
+        prev_mobile = shot_is_mobile
 
     switches.sort(key=lambda item: item["timeSec"])
     return switches
@@ -629,23 +641,46 @@ def _extract_step_notes(markdown_content: str) -> dict[str, str]:
 
 
 def _classify_way(idx: int, shot: dict, caption: str) -> str:
+    """按步骤实际验证语义归类（冒烟 / 对照图 / 历史易错 / 流程），不再因移动端视口一刀切归为对照图。"""
     case_id = str(shot.get("caseId") or "").lower()
     test_type = str(shot.get("testType") or "").strip()
-    text = f"{shot.get('name', '')} {caption} {test_type} {case_id}".lower()
+    name_str = str(shot.get("name") or "")
+    text = f"{name_str} {caption} {test_type} {case_id}".lower()
     if case_id.startswith("smoke") or test_type == "冒烟":
         return "smoke"
     if case_id.startswith(("visual", "compare")) or test_type == "视觉":
         return "compare"
     if case_id.startswith("regress") or test_type == "回归":
         return "regress"
-    if shot.get("isMobile") or shot.get("viewportClass") == "mobile":
+    if case_id.startswith("flow") or test_type == "流程":
+        return "flow"
+    if str(shot.get("referenceSrc") or "").strip():
         return "compare"
-    if any(k in text for k in ("对照", "移动端", "响应式", "双主题", "深色", "浅色", "像素", "版式")):
+
+    has_pure_visual = any(
+        k in text for k in ("对照", "双主题", "深色主题", "浅色主题", "视觉回归", "像素", "版式", "响应式", "溢出", "截断", "遮挡", "对齐")
+    )
+    has_flow_action = bool(
+        re.search(
+            r"点击|点开|展开|收起|收回|输入|提问|提交|保存|暂停|继续|恢复|断网|重连|"
+            r"切换|撤回|改字|修改|播放|回放|下载|返回|搜索|检索|追问|重试|草稿|"
+            r"open|close|back|state|draft|offline|online|submit|click|retry|flow",
+            text,
+            re.I,
+        )
+    )
+    if has_pure_visual and not has_flow_action:
         return "compare"
     if any(k in text for k in ("回归", "历史", "易错", "降级", "兜底")):
         return "regress"
     if idx == 0 and any(k in text for k in ("打开", "入口", "首页", "登录", "检索", "打得开")):
         return "smoke"
+    if has_flow_action:
+        return "flow"
+    if shot.get("isMobile") or shot.get("viewportClass") == "mobile":
+        return "compare"
+    if any(k in text for k in ("深色", "浅色", "移动端", "窄屏", "布局")):
+        return "compare"
     return "flow"
 
 
@@ -655,10 +690,27 @@ def _fmt_mmss(sec: float) -> str:
 
 
 def _extract_target_links(markdown_content: str) -> tuple[str, str]:
-    urls = re.findall(r"https?://[^\s<>)\]`\"']+", markdown_content or "")
+    text = markdown_content or ""
+    urls = re.findall(r"https?://[^\s<>)\]`\"']+", text)
     target_url = next((u for u in urls if "/api/reports/assets/" not in u), "")
-    branch_m = re.search(r"(?:分支|branch)[：:\s]*`?([A-Za-z0-9._/-]+)`?", markdown_content or "", re.I)
-    branch = branch_m.group(1) if branch_m else ""
+
+    # 优先从结构化 acceptance-meta 注释读取权威 branch，杜绝正文标题中的「双分支 V13」被误抓为分支名
+    branch = ""
+    meta_m = re.search(r"<!--\s*acceptance-meta(.*?)-->", text, re.S)
+    if meta_m:
+        bm = re.search(r"^branch:\s*([^\n]+)", meta_m.group(1), re.M)
+        if bm:
+            branch = bm.group(1).strip()
+    if not branch:
+        line_bm = re.search(
+            r"^(?:[-*]\s*|\|\s*)?(?:\*\*)?(?:分支|branch)(?:\*\*)?\s*(?:\||[：:])\s*`?([A-Za-z0-9._/-]+)`?",
+            text,
+            re.M | re.I,
+        )
+        if line_bm:
+            cand = line_bm.group(1).strip()
+            if cand not in {"无", "-", "—", "none", "null"} and not re.fullmatch(r"V\d+(?:\.\d+)?", cand, re.I):
+                branch = cand
     return target_url, branch
 
 
@@ -950,14 +1002,27 @@ def compute_report_ssot(
                 }
             )
 
-    # 首屏一句话只说人话（能不能用、下一步干嘛）；所有数字交给紧随其后的结构化指标条表达，绝不文字复读数字
-    first_fail = next((it["title"] for it in items if it["state"] == "failed"), "")
+    # 首屏一句话只说人话（能不能用、下一步干嘛）；所有数字交给紧随其后的结构化指标条表达，绝不文字复读数字，
+    # 且绝不把程序兜底占位项（verdict-blocker-guard）的套话标题拼进首屏导语。
+    first_fail = next(
+        (it["title"] for it in items if it["state"] == "failed" and it.get("id") != "verdict-blocker-guard"),
+        "",
+    )
+    if not first_fail:
+        first_fail = next(
+            (
+                _strip_md(str(p.get("title") or ""))
+                for p in problem_items
+                if str(p.get("severity") or "").upper() in {"P0", "P1", "P2"} and str(p.get("title") or "").strip()
+            ),
+            "",
+        )
     short_fail = (first_fail[:22] + "...") if len(first_fail) > 24 else first_fail
     if verdict == "fail" or failed_cnt > 0:
         plain_lead = (
             f"「{short_fail}」没通过，修好复测后再放行。"
             if short_fail
-            else "有检查项没通过，修好复测后再放行。"
+            else "本轮存在阻断放行问题，修好复测后再放行。"
         )
     elif verdict == "conditional":
         if idle_cnt > 0:
