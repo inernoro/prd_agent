@@ -172,6 +172,35 @@ describe('Design Framework MCP Code Template & Compliance Validator', () => {
       }
       if (fwId === 'FW-LLMGW') {
         expect(tpl.codeFramework.htmlPrototypeTemplate).toContain('M22 12h-2.48');
+        expect(tpl.codeFramework.htmlPrototypeTemplate).toContain('lg-console-shell');
+        expect(tpl.codeFramework.htmlPrototypeTemplate).toContain('lg-console-header');
+        expect(tpl.codeFramework.htmlPrototypeTemplate).toContain('lg-console-sidebar');
+        expect(tpl.codeFramework.htmlPrototypeTemplate).toContain('a3-page');
+        expect(tpl.codeFramework.tokensCss).toContain('#7C3AED');
+        expect(tpl.codeFramework.tokensCss).toContain('#03080A');
+        expect(tpl.codeFramework.tokensCss).toContain('#0C1114');
+        expect(tpl.codeFramework.reactPageTemplateTsx).toContain('PageHead');
+
+        // Reject missing 56px topbar or twin primary buttons on FW-LLMGW
+        const brokenGwHtml = (tpl.codeFramework.htmlPrototypeTemplate as string)
+          .replaceAll('lg-console-header', 'removed-header')
+          .replace(
+            '<button type="button" class="a3-btn">次要操作</button>',
+            '<button type="button" class="a3-btn is-primary">重复主操作</button>',
+          );
+        const brokenGwVal = JSON.parse(
+          (
+            await callTool('cds_framework_validate', {
+              frameworkId: 'FW-LLMGW',
+              html: brokenGwHtml,
+              tier: 'strict',
+              strict: true,
+            })
+          ).content[0].text,
+        );
+        expect(brokenGwVal.passed).toBe(false);
+        expect(brokenGwVal.issues.some((i: { ruleId: string }) => i.ruleId === 'G-SHELL-CONTRACT')).toBe(true);
+        expect(brokenGwVal.issues.some((i: { ruleId: string }) => i.ruleId === 'G-SINGLE-PRIMARY-CTA')).toBe(true);
       }
 
       const valRes = await callTool('cds_framework_validate', {
