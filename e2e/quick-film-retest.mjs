@@ -7,12 +7,12 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   announceVerify, createMobileContext, finalizeVideo, holdStatic, launch, loadConfig,
-  stepShot, withActionCue, writeManifest,
+  stepShot, waitForReady, withActionCue, writeManifest,
 } from '../.claude/skills/create-visual-test-to-kb/scripts/harness.mjs';
 
 const mode = process.env.FILM_CASE;
 assert.equal(process.env.GITHUB_ACTIONS, 'true');
-assert.ok(['main', 'candidate', 'recovery'].includes(mode));
+assert.ok(['main', 'candidate', 'recovery', 'mobile'].includes(mode));
 assert.ok(process.env.E2E_USER && process.env.E2E_PASSWORD);
 const origin = 'https://main-prd-agent.miduo.org';
 const candidate = 'https://hosted-source-downloads-fix-prd-agent.miduo.org';
@@ -87,15 +87,19 @@ async function journey(page, session, mobile) {
     return withActionCue(page, name, fn, { leadInMs: 1450, stepNo: index + 1 });
   };
   async function record(key, caption, target, failure = false) {
-    const name = String(index + 1).padStart(2, '0') + (mobile ? '-m-' : '-d-') + key;
+    const name = String(index + 1 + (mobile ? 30 : 0)).padStart(2, '0') + (mobile ? '-m-' : '-d-') + key;
     await target.waitFor({state: 'visible'});
-    await page.waitForTimeout(420);
+    // CDS 长连接存在时，以业务控件的可见与内容为准，仍逐次执行录屏工具的页面就绪与截图校验。
+    await target.scrollIntoViewIfNeeded();
+    await waitForReady(page, {timeout:1500});
+    await target.waitFor({state:'visible'});
     const view = await page.evaluate(() => ({
       width: innerWidth, height: innerHeight, overflow: document.documentElement.scrollWidth - innerWidth,
       theme: document.documentElement.dataset.theme, color: getComputedStyle(document.body).backgroundColor,
     }));
     session.views.push({ name, ...view, box: await target.boundingBox() });
     await stepShot(page, out, ++index, name, caption, target, {
+      skipReady:true, // 前面已执行同一 waitForReady，避免再次等候长连接。
       verifyHoldMs: failure ? 5400 : 2750,
       ...(failure ? { failureEvidence: true, failureReason:caption, failureSeverity: 'P1', color: '#dc2626' } : {}),
     });
@@ -234,13 +238,19 @@ async function exportMovie(page, session, action, record, run) {
     await record('error', '导出未完成，页面显示失败原因', err, true);
     await action('重试导出同一部作品', () => start.click());
   }
-  if (!await link.isVisible()) await record('progress', '正在合成，页面显示导出进度', status);
-  await link.or(err).first().waitFor({ timeout: Math.max(30000, 410000 - (Date.now()-started)) });
+  if (!await link.isVisible()) {
+    await status.scrollIntoViewIfNeeded();
+    await record('progress', '正在合成，页面显示导出进度', status);
+    session.progress = await status.innerText();
+    await persist();
+  }
+  await link.or(err).first().waitFor({ timeout: Math.max(35000, 456000 - (Date.now()-started)) });
   if (await err.isVisible()) {
     session.retryError = await err.innerText();
     await record('retry-error', '重试后仍未得到文件', err, true);
     throw Error('Export failed');
   }
+  await link.scrollIntoViewIfNeeded();
   await record('export', '合成完成，出现下载文件入口', status);
   const [download] = await action('下载已导出的文件', () => Promise.all([page.waitForEvent('download'), link.click()]));
   assert.ok(download.suggestedFilename().endsWith('.' + kind));
@@ -273,7 +283,7 @@ async function exportMovie(page, session, action, record, run) {
   await page.screenshot({ path: join(out, 'native-player.png') });
   await announceVerify(page, '下载原件可以重新播放，画面正常推进', { stepNo:index+1, holdMs:4000 });
 }
-const desktop = await launch(cfg, { outDir:out, environment:origin });
+const desktop = await launch(cfg, { outDir:out, environment:origin, launchArgs:['--disable-quic'] });
 async function capture({page,ctx}, mobile) {
   const device = mobile ? 'mobile' : 'desktop';
   const session = { device, views: [], started: new Date().toISOString(), requests: [] };
@@ -305,8 +315,9 @@ async function capture({page,ctx}, mobile) {
   }
 }
 try {
-  await capture(desktop, false);
-  if (mode !== 'recovery' && notes.sessions[0].auth && Date.now()-started < 350000) {
+  if (mode !== 'mobile') await capture(desktop, false);
+  else {
+    await desktop.ctx.close();
     const phone = await createMobileContext(desktop.browser,cfg, {
       recordVideoDir:join(out,'.phone-video'), mobilePathId:'quick-film', environment:origin,
     });
