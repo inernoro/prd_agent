@@ -771,7 +771,7 @@ export const AGENT_MISSION_DEFINITIONS: Record<AgentPageContextId, AgentMissionD
     goal: '为目标项目接入真实依赖服务，建立连接、健康和隔离验证。',
     steps: [READ_STARTUP_DEPENDENCIES, '查询 CDS 当前项目可用资源与连接元数据', DECLARE_PREVIEW_DEPENDENCIES,
       '选择复用、创建或外部接入方案，运行 cdscli verify',
-      '数据库写入须用目标项目凭据。db execute 申请后用 db wait <原编号> 跟进。受管 SQL Server 仅支持一次一库的 CREATE DATABASE，建表和写入数据需单独核实授权和执行能力。',
+      '数据库写入须用目标项目凭据。db execute 申请后用 db wait <原编号> 跟进。受管 SQL Server 的 db execute 只支持单条 CREATE DATABASE。独占空库的 EF Core 预览服务可查 database.sqlserver-preview，按 api.md 的 SQL Server 预览库初始化合同申请，迁移与样本由应用执行。',
       OPERATOR_FOLLOWUP, VERIFY_PREVIEW_DEPENDENCIES],
     checks: ['不假定不存在的服务已经提供', '连接信息和密钥不进入对话', '项目级与共享资源作用域必须明确'],
     completion: ['依赖资源状态健康', '应用连接成功', '作用域和生命周期符合预期'],
