@@ -2,12 +2,12 @@
 name: create-visual-test-to-kb
 description: "用于执行 /验收、/视觉验收、/video-check、视频验收、实走录屏与重剪、页面或功能验收、回归验收、视觉测试、功能交付收尾中的正式验收、验收报告纠偏与归档（create visual test）。先做验收设计和场景编排，真人路径取证，按 ZZ 照做风标准生成，经准入、CDS 项目归档和线上打开验证后交付可达深链。只列人工清单、代码审查或离线诊断不构成正式验收。先电脑后手机，按实际时间和原速呈现操作、结果与问题等级，复核压缩后的播放器、字幕和页面文字是否清晰。"
 metadata:
-  version: 1.5.0
+  version: 1.6.0
 ---
 
 # 验收归档 v2 — 统一视觉验收全流水线
 
-> **版本**：v1.5.0 | **状态**：已落地 | **触发**：`/验收`、`/视觉验收`、"视觉验收"、"验收"、"视觉测试"、"实走录屏"、"视频验收"、`/video-check`、"验收归档"、"create visual test"
+> **版本**：v1.6.0 | **状态**：已落地 | **触发**：`/验收`、`/视觉验收`、"视觉验收"、"验收"、"视觉测试"、"实走录屏"、"视频验收"、`/video-check`、"验收归档"、"create visual test"
 
 > 一条不可分的流水线:**标准定义测什么/怎么截/怎么命名 → 模拟人类浏览器取证 → 证据落 CDS 验收中心出直达深链**。
 > 主纲在此,完整规则按需加载(见下"按需文件")。规则 SSOT 先读仓库 `doc/`,外部技能包才读 `references/rules/`;`reference/standard-v2.md` 是执行协议和准入下限,同样必读。
@@ -23,6 +23,12 @@ metadata:
 技能发布到市场后，必须读回条目的 version/updatedAt，并重新下载安装包核对 CLI 与文档版本；上传成功不能代替消费端校验。
 
 ## 交付视频前先按人类视角验收
+
+## 技能版本单源同步与页面强绑定（强制）
+
+- 每次修改本技能的执行协议、归档脚本、页面模板或质量门禁（`SKILL.md`、`reference/standard-v2.md`、`scripts/` 非测试文件），**必须同步递增**本文件 `metadata.version` 与顶部 `> **版本**：vX.Y.Z`（CI `Acceptance Report Gate` 会自动拦截未升版改动）。
+- `archive_report.py` 动态读取本文件 `metadata.version`，强制写入每份生成页面的 `<html data-skill-version>`、`<meta name="acceptance-skill-version">`、首屏与页脚可见的 `模板 vX.Y.Z` 标识、`acceptance-meta` 以及 `report-ssot-summary`，并如实记录质量门禁执行态（`enforced` / `force-bypassed` / `diagnostic-failed`）；禁止在脚本中另写硬编码版本。
+- 业务文档版次（`report_version`，默认 `v0.9`）仍仅由人工显式改版，与技能模板版本各司其职、互不混淆。
 
 按 `guide.acceptance.report-evidence.md` §4.2 和 [成片步骤](reference/standard-v2.md#walkthrough) 执行，包含 `/video-check` 和重剪任务。
 

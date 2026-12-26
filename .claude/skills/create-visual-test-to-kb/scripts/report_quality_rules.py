@@ -125,6 +125,116 @@ _OFFICIALESE_LEAD_RE = re.compile(
 _FAULT_SPEED_EXEMPT_RE = re.compile(
     r"(?:故障|失败|卡顿|超时|重试|中断|断网|异常)[^。；;\n]{0,20}原速|原速[^。；;\n]{0,20}(?:保留|故障|失败|卡顿|超时|中断|断网|重试)"
 )
+_SKILL_VERSION_CACHE: str | None = None
+
+
+def get_current_skill_version(skill_md_path: Path | str | None = None) -> str:
+    """单一事实源：从同级 SKILL.md frontmatter 读取当前视觉验收技能版本（X.Y.Z）。"""
+    global _SKILL_VERSION_CACHE
+    if skill_md_path is None and _SKILL_VERSION_CACHE is not None:
+        return _SKILL_VERSION_CACHE
+    path = Path(skill_md_path) if skill_md_path is not None else (Path(__file__).resolve().parent.parent / "SKILL.md")
+    version = ""
+    try:
+        text = path.read_text(encoding="utf-8")
+        fm = re.match(r"^---\r?\n(.*?)\r?\n---", text, re.S)
+        if fm:
+            vm = re.search(r'(?m)^\s*version:\s*["\']?(\d+\.\d+\.\d+)["\']?\s*$', fm.group(1))
+            if vm:
+                version = vm.group(1)
+    except OSError:
+        pass
+    if skill_md_path is None:
+        _SKILL_VERSION_CACHE = version
+    return version
+
+
+def _parse_semver(version: str) -> tuple[int, int, int] | None:
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", (version or "").strip())
+    if not m:
+        return None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+
+
+def _extract_meta_content(slim: str, meta_name: str) -> str:
+    for m in re.finditer(r"<meta\b([^>]+)/?>", slim or "", re.I):
+        attrs = m.group(1)
+        nm = re.search(r'\bname\s*=\s*["\']([^"\']+)["\']', attrs, re.I)
+        if nm and nm.group(1).strip().lower() == meta_name.lower():
+            cm = re.search(r'\bcontent\s*=\s*["\']([^"\']*)["\']', attrs, re.I)
+            if cm:
+                return html_lib.unescape(cm.group(1)).strip()
+    return ""
+
+
+def _extract_provenance(
+    slim: str,
+    meta: dict[str, str],
+    ssot: dict[str, Any],
+    current_skill_version: str | None = None,
+) -> dict[str, str]:
+    """解析报告出厂指纹（技能版本、质量门禁模式与对照队列 cohort）。"""
+    gen = ssot.get("generator") if isinstance(ssot.get("generator"), dict) else {}
+    skill_version = _extract_meta_content(slim, "acceptance-skill-version")
+    if not skill_version:
+        hm = re.search(r'<html\b[^>]*\bdata-skill-version\s*=\s*["\']([^"\']+)["\']', slim or "", re.I)
+        if hm:
+            skill_version = html_lib.unescape(hm.group(1)).strip()
+    if not skill_version and gen.get("skillVersion"):
+        skill_version = str(gen.get("skillVersion") or "").strip()
+    if not skill_version and meta.get("skill_version"):
+        skill_version = str(meta.get("skill_version") or "").strip()
+
+    gate_raw = _extract_meta_content(slim, "acceptance-quality-gate")
+    if not gate_raw:
+        gm = re.search(r'<html\b[^>]*\bdata-quality-gate\s*=\s*["\']([^"\']+)["\']', slim or "", re.I)
+        if gm:
+            gate_raw = html_lib.unescape(gm.group(1)).strip()
+    if not gate_raw and meta.get("quality_gate"):
+        gate_raw = str(meta.get("quality_gate") or "").strip()
+
+    quality_gate = ""
+    gate_mode = ""
+    if gate_raw:
+        if ":" in gate_raw:
+            quality_gate, gate_mode = [p.strip() for p in gate_raw.split(":", 1)]
+        else:
+            quality_gate = gate_raw
+    if not quality_gate and gen.get("qualityGate"):
+        quality_gate = str(gen.get("qualityGate") or "").strip()
+    if not gate_mode and gen.get("gateMode"):
+        gate_mode = str(gen.get("gateMode") or "").strip()
+
+    expected_ver = (current_skill_version if current_skill_version is not None else get_current_skill_version()).strip()
+    parsed_ver = _parse_semver(skill_version)
+    parsed_expected = _parse_semver(expected_ver)
+
+    if not skill_version:
+        cohort = "legacy"
+    elif parsed_ver is None:
+        cohort = "unknown"
+    elif gate_mode == "force-bypassed":
+        cohort = "force-bypassed"
+    elif gate_mode == "diagnostic-failed":
+        cohort = "diagnostic-failed"
+    elif gate_mode == "not-applicable":
+        cohort = "not-applicable"
+    elif gate_mode != "enforced":
+        cohort = "unknown"
+    elif parsed_expected is not None and parsed_ver >= parsed_expected:
+        cohort = "current-enforced"
+    elif parsed_expected is None:
+        cohort = "current-enforced"
+    else:
+        cohort = "outdated-enforced"
+
+    return {
+        "skillVersion": skill_version,
+        "qualityGate": quality_gate,
+        "gateMode": gate_mode,
+        "cohort": cohort,
+        "currentSkillVersion": expected_ver,
+    }
 
 
 def _strip_tags(fragment: str) -> str:
@@ -547,6 +657,7 @@ def audit_report_html(
             "验收设计稿时传入 --design DSN-* --run RUN-* 或 --task-id atask_*，完成逐项回填与 bind-report 双向闭环。",
         )
 
+    provenance = _extract_provenance(slim, meta, ssot_summary)
     errors = [f for f in findings if f["severity"] == "error"]
     warnings = [f for f in findings if f["severity"] == "warn"]
     return {
@@ -554,6 +665,7 @@ def audit_report_html(
         "standard": STANDARD_DOC_REF,
         "verdict": resolved_verdict,
         "title": title,
+        "provenance": provenance,
         "errors": errors,
         "warnings": warnings,
         "findings": findings,
@@ -576,6 +688,10 @@ def audit_report_html(
             "displayedBranch": displayed_branch,
             "wayCounts": way_counts,
             "dsnIds": dsn_ids,
+            "skillVersion": provenance["skillVersion"],
+            "qualityGate": provenance["qualityGate"],
+            "gateMode": provenance["gateMode"],
+            "cohort": provenance["cohort"],
         },
     }
 
@@ -698,6 +814,7 @@ def _audit_cds_recent(days: int, limit: int, project: str) -> dict[str, Any]:
 
     rule_hits: Counter[str] = Counter()
     ok_cnt = 0
+    cohort_buckets: dict[str, dict[str, Any]] = {}
     for r in reports_out:
         if r.get("error"):
             continue
@@ -706,13 +823,48 @@ def _audit_cds_recent(days: int, limit: int, project: str) -> dict[str, Any]:
         seen_rules = {f["ruleId"] for f in r.get("findings") or []}
         for rid_code in seen_rules:
             rule_hits[rid_code] += 1
+        prov = r.get("provenance") if isinstance(r.get("provenance"), dict) else {}
+        c_key = str(prov.get("cohort") or "legacy")
+        bucket = cohort_buckets.setdefault(
+            c_key,
+            {
+                "count": 0,
+                "passedErrorGate": 0,
+                "withWarnings": 0,
+                "ruleHits": Counter(),
+                "skillVersions": set(),
+            },
+        )
+        bucket["count"] += 1
+        if r.get("ok"):
+            bucket["passedErrorGate"] += 1
+        if r.get("warnings"):
+            bucket["withWarnings"] += 1
+        for rid_code in seen_rules:
+            bucket["ruleHits"][rid_code] += 1
+        s_ver = str(prov.get("skillVersion") or "").strip()
+        if s_ver:
+            bucket["skillVersions"].add(s_ver)
+
+    by_cohort = {
+        k: {
+            "count": v["count"],
+            "passedErrorGate": v["passedErrorGate"],
+            "withWarnings": v["withWarnings"],
+            "ruleHits": dict(sorted(v["ruleHits"].items())),
+            "skillVersions": sorted(v["skillVersions"]),
+        }
+        for k, v in sorted(cohort_buckets.items())
+    }
 
     return {
         "days": days,
+        "currentSkillVersion": get_current_skill_version(),
         "totalMatched": len(acc),
         "audited": len(reports_out),
         "passedErrorGate": ok_cnt,
         "ruleHits": dict(sorted(rule_hits.items())),
+        "byCohort": by_cohort,
         "reports": reports_out,
     }
 
@@ -744,9 +896,30 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(summary, ensure_ascii=False, indent=2))
         else:
             print(
-                f"CDS 近 {summary['days']} 天验收报告巡检：共匹配 {summary['totalMatched']} 份，"
-                f"已检 {summary['audited']} 份，通过阻断门禁 {summary['passedErrorGate']}/{summary['audited']}"
+                f"CDS 近 {summary['days']} 天验收报告巡检（当前技能标准 v{summary.get('currentSkillVersion') or '?'}）："
+                f"共匹配 {summary['totalMatched']} 份，已检 {summary['audited']} 份，"
+                f"通过阻断门禁 {summary['passedErrorGate']}/{summary['audited']}"
             )
+            by_cohort = summary.get("byCohort") or {}
+            if by_cohort:
+                cohort_labels = {
+                    "current-enforced": "当前新版 · 正常过门禁",
+                    "outdated-enforced": "旧带指纹版 · 正常过门禁",
+                    "force-bypassed": "新版技能 · --force 绕过门禁",
+                    "diagnostic-failed": "新版技能 · 本地诊断未过门禁",
+                    "not-applicable": "非 HTML 格式 · 未走 HTML 门禁",
+                    "legacy": "旧分支 / 未升级技能（无版本指纹）",
+                    "unknown": "异常版本标记",
+                }
+                print("按技能版本队列分组：")
+                for ck, cb in by_cohort.items():
+                    vers = ",".join(f"v{v}" for v in (cb.get("skillVersions") or [])) or "无指纹"
+                    hits = ",".join(f"{rk}:{rv}" for rk, rv in (cb.get("ruleHits") or {}).items()) or "-"
+                    print(
+                        f"  [{ck}] {cohort_labels.get(ck, ck)} ({vers}): "
+                        f"{cb['count']} 份 | 过阻断 {cb['passedErrorGate']}/{cb['count']} | "
+                        f"含告警 {cb['withWarnings']} | 命中={hits}"
+                    )
             print("规则命中分布：")
             for rid_code, cnt in summary["ruleHits"].items():
                 spec = RULE_BY_ID.get(rid_code, {})
@@ -756,9 +929,15 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"  [ERR] {r['id'][:8]} {r['error']}")
                     continue
                 tags = sorted({f["ruleId"] for f in r.get("findings") or []})
+                prov = r.get("provenance") if isinstance(r.get("provenance"), dict) else {}
+                ver_tag = (
+                    f"v{prov['skillVersion']}/{prov.get('gateMode') or 'unknown'}"
+                    if prov.get("skillVersion")
+                    else "legacy"
+                )
                 status = "OK" if (r["ok"] and not (args.strict and r.get("warnings"))) else "FAIL"
                 print(
-                    f"  [{status:4s}] {r['createdAt']} {r['id'][:8]} | {r['verdict']:11s} | "
+                    f"  [{status:4s}] {r['createdAt']} {r['id'][:8]} | {ver_tag:18s} | {r['verdict']:11s} | "
                     f"rules={','.join(tags) or '-'} | {r['title']}"
                 )
         has_strict_warn = args.strict and any(
