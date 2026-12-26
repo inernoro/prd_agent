@@ -309,6 +309,7 @@ export function BatchDeleteClientsDialog({
                 <label key={client.keyId} className="flex cursor-pointer items-center gap-2.5 rounded-md px-1.5 py-1.5 text-xs hover:opacity-90">
                   <input
                     type="checkbox"
+                    style={{ accentColor: 'var(--accent-primary)' }}
                     checked={checkedIds.has(client.keyId)}
                     disabled={busy}
                     onChange={() => toggleId(client.keyId)}

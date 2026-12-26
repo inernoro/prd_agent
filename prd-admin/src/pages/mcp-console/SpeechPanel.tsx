@@ -96,6 +96,11 @@ interface UnifiedVoiceItem {
 const DIALECT_KEYWORDS = ['川', '京', '粤', '广州', '广西', '湾区', '豫州', '台湾', '妹坨'];
 const SPEED_OPTIONS = [0.7, 0.85, 1, 1.15, 1.3, 1.5, 2];
 
+function formatSpeed(speed: number): string {
+  if (!Number.isFinite(speed)) return '1.0';
+  return speed % 1 === 0 ? speed.toFixed(1) : String(speed);
+}
+
 function isDialectVoice(voice: SpeechVoice): boolean {
   const haystack = `${voice.name} ${voice.description ?? ''} ${(voice.tags ?? []).join(' ')}`;
   return DIALECT_KEYWORDS.some(keyword => haystack.includes(keyword));
@@ -166,6 +171,39 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
   const agentMenuRef = useRef<HTMLDivElement | null>(null);
   const [studioEl, setStudioEl] = useState<HTMLElement | null>(null);
   const invalidate = useCallback(() => { generation.current++; }, []);
+
+  const closeAllPopovers = useCallback(() => {
+    setVoicePopoverOpen(false);
+    setParamsPopoverOpen(false);
+    setAgentMenuOpen(false);
+  }, []);
+
+  const handleVoicePopoverChange = useCallback((next: boolean) => {
+    setVoicePopoverOpen(next);
+    if (next) {
+      setParamsPopoverOpen(false);
+      setAgentMenuOpen(false);
+    }
+  }, []);
+
+  const handleParamsPopoverChange = useCallback((next: boolean) => {
+    setParamsPopoverOpen(next);
+    if (next) {
+      setVoicePopoverOpen(false);
+      setAgentMenuOpen(false);
+    }
+  }, []);
+
+  const toggleAgentMenu = useCallback(() => {
+    setAgentMenuOpen(open => {
+      const next = !open;
+      if (next) {
+        setVoicePopoverOpen(false);
+        setParamsPopoverOpen(false);
+      }
+      return next;
+    });
+  }, []);
 
   const resolvedEndpoint = endpointUrl || `${window.location.origin}/api/mcp`;
 
@@ -474,7 +512,7 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
         size="sm"
         aria-haspopup="dialog"
         aria-expanded={agentMenuOpen}
-        onClick={() => setAgentMenuOpen(open => !open)}
+        onClick={toggleAgentMenu}
       >
         <Sparkles size={14} aria-hidden />
         <span>让智能体配音</span>
@@ -659,6 +697,8 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
                     className="speech-composer-textarea"
                     aria-label="需要朗读的文字"
                     value={draft.text}
+                    onFocus={closeAllPopovers}
+                    onMouseDown={closeAllPopovers}
                     onChange={event => setDraft(current => ({ ...current, text: event.target.value }))}
                     onKeyDown={event => {
                       if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
@@ -673,7 +713,7 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
                   <div className="speech-composer-tools">
                     <div className="speech-composer-pickers">
                       {/* 音色选择器：参考快速创作 StylePickerChip，就地浮动弹出，输入框完全不动 */}
-                      <Popover.Root open={voicePopoverOpen} onOpenChange={setVoicePopoverOpen}>
+                      <Popover.Root open={voicePopoverOpen} onOpenChange={handleVoicePopoverChange}>
                         <Popover.Trigger asChild>
                           <button
                             type="button"
@@ -817,7 +857,7 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
 
                       {/* 朗读参数浮层：语速、格式、情绪、指令与预设，同样就地浮动不挤动输入框 */}
                       {profile && (
-                        <Popover.Root open={paramsPopoverOpen} onOpenChange={setParamsPopoverOpen}>
+                        <Popover.Root open={paramsPopoverOpen} onOpenChange={handleParamsPopoverChange}>
                           <Popover.Trigger asChild>
                             <button
                               type="button"
@@ -827,7 +867,7 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
                             >
                               <SlidersHorizontal size={13} aria-hidden />
                               <span className="tabular-nums">
-                                {Number.isFinite(draft.speed) ? draft.speed.toFixed(draft.speed % 1 === 0 ? 1 : 2) : '1.0'}×
+                                {formatSpeed(draft.speed)}×
                                 {' · '}
                                 {draft.format.toUpperCase()}
                                 {activeEmotionLabel ? ` · ${activeEmotionLabel}` : ''}
@@ -863,7 +903,7 @@ export function SpeechPanel({ refreshToken, toolsHost, endpointUrl, onMobileBack
                                       data-active={draft.speed === val || undefined}
                                       onClick={() => setDraft(current => ({ ...current, speed: val }))}
                                     >
-                                      {val.toFixed(val % 1 === 0 ? 1 : 2)}×
+                                      {formatSpeed(val)}×
                                     </button>
                                   ))}
                                 </div>

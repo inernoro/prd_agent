@@ -308,4 +308,34 @@ describe('单页语音创作工作台', () => {
     await clickStudioButton('返回语音创作');
     expect(host.querySelector('textarea')?.value).toBe('保留我的配音原稿');
   });
+
+  it('选音色、朗读参数与让智能体配音三个浮层严格互斥，聚焦文本框自动收起', async () => {
+    services.getSpeechCapabilities.mockResolvedValue(ok({ environment: 'preview', profiles: [profile, doubaoProfile] }));
+    await render();
+
+    await clickStudioButton('全部音色（4）');
+    expect(host.querySelector('[aria-label="全部音色目录"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="朗读参数"]')).toBeNull();
+    expect(host.querySelector('[role="dialog"][aria-label="让智能体配音"]')).toBeNull();
+
+    await clickStudioButton('朗读参数设置');
+    expect(host.querySelector('[aria-label="朗读参数"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="全部音色目录"]')).toBeNull();
+    expect(host.querySelector('[role="dialog"][aria-label="让智能体配音"]')).toBeNull();
+    expect(host.querySelector('[aria-label="语速"]')?.textContent).toContain('0.7×');
+    expect(host.querySelector('[aria-label="语速"]')?.textContent).not.toContain('0.70×');
+
+    await clickStudioButton('让智能体配音');
+    expect(host.querySelector('[role="dialog"][aria-label="让智能体配音"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="朗读参数"]')).toBeNull();
+    expect(host.querySelector('[aria-label="全部音色目录"]')).toBeNull();
+
+    await clickStudioButton('全部音色（4）');
+    expect(host.querySelector('[aria-label="全部音色目录"]')).not.toBeNull();
+    expect(host.querySelector('[role="dialog"][aria-label="让智能体配音"]')).toBeNull();
+
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="需要朗读的文字"]')!;
+    await act(async () => { textarea.focus(); });
+    expect(host.querySelector('[aria-label="全部音色目录"]')).toBeNull();
+  });
 });
