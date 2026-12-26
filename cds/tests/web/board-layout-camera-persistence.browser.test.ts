@@ -574,6 +574,124 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
       const visibleAfterExtremePan = await countFramesInViewport();
       expect(visibleAfterExtremePan).toBeGreaterThan(0);
 
+      // 6. Folded narrow desktop window (680x900) & mobile phone (375x812) proportional scaling + unfold recovery
+      await page.setViewportSize({ width: 680, height: 900 });
+      await page.getByTestId('board-mobile-topbar').waitFor();
+      await page.waitForTimeout(160);
+
+      const foldedAudit = await page.evaluate(() => {
+        const bar = document.querySelector<HTMLElement>('[data-testid="board-mobile-topbar"]')!;
+        const barStyle = window.getComputedStyle(bar);
+        const importBtn = bar.querySelector<HTMLElement>('[data-testid="board-import-html-btn"]')!;
+        const presentBtn = bar.querySelector<HTMLElement>('[data-testid="board-open-present-btn"]')!;
+        const exportBtn = bar.querySelector<HTMLElement>('[data-testid="board-open-export-btn"]')!;
+        const rImp = importBtn.getBoundingClientRect();
+        const rPre = presentBtn.getBoundingClientRect();
+        const rExp = exportBtn.getBoundingClientRect();
+
+        const stage = document.querySelector<HTMLElement>('.db-canvas-stage')!;
+        const stageRect = stage.getBoundingClientRect();
+        const f5a = document.querySelector<HTMLElement>('[data-testid="board-frame-5a"]')!;
+        const f5aHandle = f5a.querySelector<HTMLElement>('.db-frame-handle')!;
+        const f5aVp = f5a.querySelector<HTMLElement>('.db-frame-viewport--mobile-scaled')!;
+        const f5aInner = f5a.querySelector<HTMLElement>('.db-frame-mobile-scale-inner')!;
+        const f5aIframe = f5a.querySelector<HTMLIFrameElement>('iframe.db-frame-iframe')!;
+        const f5aVpRect = f5aVp.getBoundingClientRect();
+
+        const f5m = document.querySelector<HTMLElement>('[data-testid="board-frame-5m"]')!;
+        const f5mVp = f5m.querySelector<HTMLElement>('.db-frame-viewport--mobile-scaled')!;
+        const f5mVpRect = f5mVp.getBoundingClientRect();
+
+        return {
+          barBorderBottom: barStyle.borderBottomWidth,
+          actionsSameRow:
+            Math.abs(rImp.top - rPre.top) <= 2 && Math.abs(rPre.top - rExp.top) <= 2,
+          actionsRightEdge: Math.round(rExp.right),
+          docOverflowX: document.documentElement.scrollWidth > window.innerWidth,
+          f5aHandleFontPx: parseFloat(window.getComputedStyle(f5aHandle).fontSize),
+          f5aVpW: Math.round(f5aVpRect.width),
+          f5aVpH: Math.round(f5aVpRect.height),
+          f5aRatio: f5aVpRect.height / Math.max(1, f5aVpRect.width),
+          f5aInnerW: f5aInner.style.width,
+          f5aInnerH: f5aInner.style.height,
+          f5aInnerTransform: f5aInner.style.transform,
+          f5aIframeClientW: f5aIframe.clientWidth,
+          f5aIframeClientH: f5aIframe.clientHeight,
+          f5mVpW: Math.round(f5mVpRect.width),
+          f5mVpH: Math.round(f5mVpRect.height),
+          f5mScrollable: f5mVp.getAttribute('data-mobile-scrollable'),
+          f5mCenterDelta: Math.abs(
+            (f5mVpRect.left + f5mVpRect.right) / 2 - (stageRect.left + stageRect.right) / 2,
+          ),
+        };
+      });
+
+      expect(foldedAudit.barBorderBottom).toBe('0px');
+      expect(foldedAudit.actionsSameRow).toBe(true);
+      expect(foldedAudit.actionsRightEdge).toBeLessThanOrEqual(680);
+      expect(foldedAudit.docOverflowX).toBe(false);
+      expect(foldedAudit.f5aHandleFontPx).toBeLessThanOrEqual(16);
+      // 1600x1000 desktop artboard must preserve exact 16:10 ratio (NOT crushed 540px!)
+      expect(foldedAudit.f5aVpW).toBeLessThanOrEqual(652);
+      expect(foldedAudit.f5aVpH).toBeLessThan(430);
+      expect(Math.abs(foldedAudit.f5aRatio - 1000 / 1600)).toBeLessThan(0.02);
+      expect(foldedAudit.f5aInnerW).toBe('1600px');
+      expect(foldedAudit.f5aInnerH).toBe('1000px');
+      expect(foldedAudit.f5aInnerTransform).toMatch(/^scale\(0\.\d+\)$/);
+      expect(foldedAudit.f5aIframeClientW).toBe(1600);
+      expect(foldedAudit.f5aIframeClientH).toBe(1000);
+      // 375x2400 mobile tall artboard stays centered at 375px width (never stretched to 637px) & caps height cleanly
+      expect(foldedAudit.f5mVpW).toBe(375);
+      expect(foldedAudit.f5mVpH).toBe(820);
+      expect(foldedAudit.f5mScrollable).toBe('true');
+      expect(foldedAudit.f5mCenterDelta).toBeLessThanOrEqual(3);
+
+      // 6b. Clicking per-frame "全屏" in narrow mode opens Present theater on that exact frame
+      await page.getByTestId('frame-present-btn-5a').click();
+      await page.locator('[data-board-screen="present"]').waitFor();
+      await page.keyboard.press('Escape');
+      await page.getByTestId('board-mobile-topbar').waitFor();
+
+      // 6c. Narrow mobile phone (375x812): zero horizontal overflow, cohesive actions row, crisp scaled frames
+      await page.setViewportSize({ width: 375, height: 812 });
+      await page.waitForTimeout(160);
+      const phoneAudit = await page.evaluate(() => {
+        const bar = document.querySelector<HTMLElement>('[data-testid="board-mobile-topbar"]')!;
+        const rImp = bar.querySelector<HTMLElement>('[data-testid="board-import-html-btn"]')!.getBoundingClientRect();
+        const rPre = bar.querySelector<HTMLElement>('[data-testid="board-open-present-btn"]')!.getBoundingClientRect();
+        const rExp = bar.querySelector<HTMLElement>('[data-testid="board-open-export-btn"]')!.getBoundingClientRect();
+        const f5aVp = document
+          .querySelector<HTMLElement>('[data-testid="board-frame-5a"] .db-frame-viewport--mobile-scaled')!
+          .getBoundingClientRect();
+        const f5mVp = document
+          .querySelector<HTMLElement>('[data-testid="board-frame-5m"] .db-frame-viewport--mobile-scaled')!
+          .getBoundingClientRect();
+        return {
+          docOverflowX: document.documentElement.scrollWidth > window.innerWidth,
+          actionsSameRow:
+            Math.abs(rImp.top - rPre.top) <= 2 && Math.abs(rPre.top - rExp.top) <= 2,
+          actionsRightEdge: Math.round(rExp.right),
+          f5aVpW: Math.round(f5aVp.width),
+          f5aRatio: f5aVp.height / Math.max(1, f5aVp.width),
+          f5mVpW: Math.round(f5mVp.width),
+          f5mVpH: Math.round(f5mVp.height),
+        };
+      });
+      expect(phoneAudit.docOverflowX).toBe(false);
+      expect(phoneAudit.actionsSameRow).toBe(true);
+      expect(phoneAudit.actionsRightEdge).toBeLessThanOrEqual(375);
+      expect(phoneAudit.f5aVpW).toBeLessThanOrEqual(355);
+      expect(Math.abs(phoneAudit.f5aRatio - 1000 / 1600)).toBeLessThan(0.025);
+      expect(phoneAudit.f5mVpW).toBeLessThanOrEqual(355);
+      expect(phoneAudit.f5mVpH).toBe(820);
+
+      // 6d. Unfolding back to desktop (1440x900) seamlessly restores 2D studio canvas with visible frames
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.getByTestId('board-canvas-topbar').waitFor();
+      await page.waitForTimeout(160);
+      const desktopAfterUnfold = await countFramesInViewport();
+      expect(desktopAfterUnfold).toBeGreaterThan(0);
+
       expect(pageErrors).toEqual([]);
 
       await context.close();

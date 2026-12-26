@@ -2482,15 +2482,128 @@ main.cds-main {
   border-radius: 14px;
 }
 
-/* Mobile Natural-Flow Fallback (< 768px / 375px R-07) */
+/* Mobile / Narrow-Window Natural-Flow Fallback (< 768px / folded desktop / 375px R-07) */
 .db-mobile-flow-bar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px 8px;
+  background: color-mix(in srgb, var(--db-canvas-bg) 92%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 0;
+}
+
+.db-mobile-flow-row {
+  display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 14px;
+  min-width: 0;
+  width: 100%;
+}
+
+.db-mobile-flow-row--secondary {
+  justify-content: space-between;
+}
+
+.db-mobile-embed-title {
+  flex: 1 1 0%;
+  min-width: 0;
+  font-size: 0.875rem;
+  font-weight: 650;
+  color: var(--db-ink);
+}
+
+.db-mobile-flow-bar .db-mobile-select-fill {
+  flex: 1 1 0%;
+  min-width: 0;
+  max-width: none;
+  border-color: transparent;
+  background: var(--db-card-alt);
+}
+
+.db-mobile-flow-bar .db-mobile-select-fill:hover {
   background: var(--db-card-bg);
-  border-bottom: 1px solid var(--db-line);
+  border-color: var(--db-line);
+}
+
+.db-mobile-flow-bar .db-mobile-fill-ctrl {
+  flex: none;
+  border-color: transparent;
+  background: var(--db-card-alt);
+}
+
+.db-mobile-flow-bar .db-mobile-fill-ctrl:hover {
+  background: var(--db-card-bg);
+  border-color: var(--db-line);
+}
+
+.db-mobile-flow-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  flex-wrap: nowrap;
+}
+
+.db-mobile-flow-actions > .db-dock-btn {
+  height: 2.125rem;
+  min-height: 2.125rem;
+  padding: 0 0.6875rem;
+  font-size: 0.84375rem;
+  border-radius: 0.5rem;
+  white-space: nowrap;
+}
+
+.db-mobile-sheet-summary {
+  flex: 1 1 0%;
+  min-width: 0;
+  font-size: 0.8125rem;
+  font-weight: 550;
+  color: var(--db-sub);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db-frame-viewport--mobile-scaled {
+  margin-inline: auto;
+  overflow: hidden;
+  background: var(--db-card-bg);
+}
+
+.db-frame-viewport--mobile-scaled[data-mobile-scrollable='true'] {
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+.db-frame-mobile-scale-box {
+  position: relative;
+  overflow: hidden;
+}
+
+.db-frame-mobile-scale-inner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: top left;
+}
+
+.db-frame-mobile-scale-inner > .db-frame-iframe {
+  border-radius: 0;
+}
+
+.db-frame-mobile-dims {
+  font-family: var(--db-font-mono);
+  font-size: 0.75rem;
+  font-weight: 550;
+  color: var(--db-muted);
+  white-space: nowrap;
+  padding-inline: 2px;
 }
 
 @media (max-width: 767px) {
@@ -2500,9 +2613,25 @@ main.cds-main {
     overflow: visible !important;
   }
 
-  .db-board-root {
+  .db-studio-shell {
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .db-board-root--fullscreen {
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .db-studio-shell > .db-board-root--fullscreen,
+  .db-board-root:not(.db-board-root--fullscreen) {
+    position: relative !important;
+    inset: auto !important;
     flex: none !important;
     height: auto !important;
+    min-height: 100%;
     overflow: visible !important;
   }
 
@@ -2510,7 +2639,7 @@ main.cds-main {
     flex: none;
     min-height: 0;
     overflow: visible;
-    padding: 14px 14px 32px;
+    padding: 12px 14px 36px;
     touch-action: pan-y;
     overscroll-behavior: auto;
   }
@@ -2518,9 +2647,10 @@ main.cds-main {
   .db-canvas-world {
     position: static !important;
     transform: none !important;
+    --inv-z: 1 !important;
     display: flex;
     flex-direction: column;
-    gap: 18px;
+    gap: 20px;
     width: 100%;
   }
 
@@ -2528,6 +2658,64 @@ main.cds-main {
   .db-note-card {
     position: static !important;
     width: 100% !important;
+    --hs: 1 !important;
+    --hbs: 1 !important;
+  }
+
+  .db-frame-node {
+    gap: 8px;
+  }
+
+  .db-frame-handle {
+    cursor: default;
+    min-height: 1.75rem;
+    padding: 0 2px;
+    gap: 8px;
+    font-size: 0.875rem;
+  }
+
+  .db-frame-handle-actions {
+    position: static !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    transform: none !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    font-size: 0.8125rem;
+  }
+
+  .db-frame-handle-actions::after {
+    display: none !important;
+  }
+
+  .db-frame-decision {
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    transform: none !important;
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    padding: 2px 2px 0 !important;
+    min-height: 1.75rem !important;
+    font-size: 0.8125rem !important;
+    border-radius: 0 !important;
+  }
+
+  .db-frame-node .db-frame-mini-btn {
+    border-color: transparent;
+    background: var(--db-card-alt);
+    box-shadow: none;
+  }
+
+  .db-frame-node .db-frame-mini-btn:hover {
+    background: var(--db-card-bg);
+    border-color: var(--db-line);
   }
 
   .db-edges-svg,
@@ -2535,11 +2723,6 @@ main.cds-main {
   .db-frame-resizer,
   .db-float-bottom-row {
     display: none !important;
-  }
-
-  .db-canvas-world .db-frame-viewport {
-    width: 100% !important;
-    height: 540px !important;
   }
 
   .db-note-card {
@@ -2627,6 +2810,31 @@ main.cds-main {
 
   .db-export-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 479px) {
+  .db-mobile-flow-bar {
+    padding: 8px 12px 6px;
+    gap: 6px;
+  }
+
+  .db-canvas-stage {
+    padding: 10px 12px 32px;
+  }
+
+  .db-mobile-flow-actions {
+    gap: 4px;
+  }
+
+  .db-mobile-flow-actions > .db-dock-btn {
+    padding: 0 0.5625rem;
+    font-size: 0.78125rem;
+    gap: 0.25rem;
+  }
+
+  .db-frame-mobile-dims {
+    display: none;
   }
 }
 
