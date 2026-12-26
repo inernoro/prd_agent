@@ -3371,12 +3371,7 @@ export class DesignBoardService {
         updatedAt: now,
         updatedBy: upsertActorBrief,
         lastChangeSummary: `${boardActorPrefix(actor)}${isNewUpsertFrame ? '新增' : '更新'}了 ${targetFrame.code}${targetFrame.title ? `（${targetFrame.title.slice(0, 24)}）` : ''}`,
-        lastChangedFrameCodes: [
-          targetFrame.code,
-          ...(targetSheet.lastChangedFrameCodes ?? []).filter(
-            c => c.toLowerCase() !== targetFrame.code.toLowerCase(),
-          ),
-        ].slice(0, MAX_BOARD_FRAMES),
+        lastChangedFrameCodes: [targetFrame.code],
         deviceHint: summarizeBoardDeviceHint(stampedUpsertFrames),
         ...(nextNotes.length ? { notes: nextNotes } : { notes: undefined }),
         ...(nextEdges.length ? { edges: nextEdges } : { edges: undefined }),

@@ -5313,14 +5313,27 @@ export function DesignBoardCanvas({
                 type="button"
                 className="db-sheet-trigger db-mobile-select-fill"
                 data-testid="board-sheet-switcher"
-                aria-expanded={sheetPopoverOpen}
-                aria-haspopup="listbox"
-                onClick={() => setSheetPopoverOpen(v => !v)}
-                title={`切换或管理稿纸（当前：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}，共 ${boardSheets.length} 页）`}
+                aria-expanded={allArtifactsOpen ? undefined : sheetPopoverOpen}
+                aria-haspopup={allArtifactsOpen ? undefined : 'listbox'}
+                onClick={() => {
+                  if (allArtifactsOpen) {
+                    setAllArtifactsOpen(false);
+                    setSheetPopoverOpen(false);
+                    return;
+                  }
+                  setSheetPopoverOpen(v => !v);
+                }}
+                title={
+                  allArtifactsOpen
+                    ? `返回当前稿纸画布：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}`
+                    : `切换或管理稿纸（当前：${cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}，共 ${boardSheets.length} 页）`
+                }
               >
                 <Layers size={14} className="shrink-0" />
                 <span className="db-sheet-trigger-title">
-                  {cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}
+                  {allArtifactsOpen
+                    ? '返回当前稿纸'
+                    : cleanBoardSheetTitle(activeSheet?.title, activeSheetIndex)}
                 </span>
                 <small className="db-sheet-index-hint">{`${activeSheetIndex + 1}/${boardSheets.length}`}</small>
                 {sheetFreshness.unseenOtherCount > 0 && (
@@ -5332,9 +5345,9 @@ export function DesignBoardCanvas({
                     <i className="db-dot-orange" />
                   </span>
                 )}
-                <ChevronDown size={13} className="db-board-select-arrow" />
+                {!allArtifactsOpen && <ChevronDown size={13} className="db-board-select-arrow" />}
               </button>
-              {renderRichSheetPopover()}
+              {!allArtifactsOpen && renderRichSheetPopover()}
             </div>
 
             <div className="db-mobile-flow-actions" role="toolbar" aria-label="窄屏草稿操作">

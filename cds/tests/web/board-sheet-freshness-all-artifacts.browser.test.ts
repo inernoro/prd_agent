@@ -82,7 +82,7 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
     const s2After = afterAgentPush.board.sheets!.find(s => s.id === s2Created.sheet.id)!;
     expect(s2After.updatedBy?.kind).toBe('agent');
     expect(s2After.lastChangeSummary).toContain('02-rel-after');
-    expect(s2After.lastChangedFrameCodes).toContain('02-rel-after');
+    expect(s2After.lastChangedFrameCodes).toEqual(['02-rel-after']);
     expect(afterAgentPush.board.sheets![0]!.updatedAt).toBe(sheet1UpdatedAtBefore);
 
     // listSheets summary endpoint includes updatedBy, lastChangeSummary, lastChangedFrameCodes
@@ -563,6 +563,14 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
         hasAllBtn: true,
         hasSheetBtn: true,
       });
+
+      // Regression (Bugbot 5062857187): mobile overview switcher returns to canvas instead of opening popover
+      await page.getByTestId('board-all-artifacts-btn').click();
+      await page.getByTestId('board-all-artifacts-view').waitFor();
+      expect(await page.getByTestId('board-sheet-switcher').textContent()).toContain('返回当前稿纸');
+      await page.getByTestId('board-sheet-switcher').click();
+      expect(await page.getByTestId('board-all-artifacts-view').count()).toBe(0);
+      expect(await page.getByTestId('board-sheet-popover').count()).toBe(0);
 
       expect(pageErrors).toEqual([]);
       await context.close();
