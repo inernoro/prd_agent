@@ -2466,8 +2466,12 @@ export function DesignWorkspacePage() {
           panel=""
           onSelectBoard={() => {}}
           onOpenPanel={() => {}}
-          onTogglePresent={(nextPresent, frameCode) =>
-            onChange({ mode: nextPresent ? 'present' : '', frame: frameCode ?? '' })
+          onTogglePresent={(nextPresent, frameCode, nextSheetId) =>
+            onChange({
+              mode: nextPresent ? 'present' : '',
+              frame: frameCode ?? '',
+              ...(nextSheetId ? { sheet: nextSheetId } : {}),
+            })
           }
           onOpenDesign={designId => selectEntry(designId)}
           onUpdateBoard={next => {
@@ -2510,8 +2514,13 @@ export function DesignWorkspacePage() {
           panel={boardPanel}
           onSelectBoard={nextId => onChange({ board: nextId, draft: '', sheet: '', frame: '', mode: '', panel: '' })}
           onOpenPanel={nextPanel => onChange({ panel: nextPanel }, true)}
-          onTogglePresent={(nextPresent, frameCode) =>
-            onChange({ mode: nextPresent ? 'present' : '', frame: frameCode ?? '', panel: '' })
+          onTogglePresent={(nextPresent, frameCode, nextSheetId) =>
+            onChange({
+              mode: nextPresent ? 'present' : '',
+              frame: frameCode ?? '',
+              panel: '',
+              ...(nextSheetId ? { sheet: nextSheetId } : {}),
+            })
           }
           onBackToLibrary={backFromBoard}
           onOpenDesign={designId => selectEntry(designId)}
@@ -2592,8 +2601,13 @@ export function DesignWorkspacePage() {
           panel={boardPanel}
           onSelectBoard={nextId => onChange({ board: nextId, draft: '', sheet: '', frame: '', note: '', minimap: '', mode: '', panel: '' })}
           onOpenPanel={nextPanel => onChange({ panel: nextPanel, ...(nextPanel ? {} : { note: '' }) }, true)}
-          onTogglePresent={(nextPresent, frameCode) =>
-            onChange({ mode: nextPresent ? 'present' : '', frame: frameCode ?? '', panel: '' })
+          onTogglePresent={(nextPresent, frameCode, nextSheetId) =>
+            onChange({
+              mode: nextPresent ? 'present' : '',
+              frame: frameCode ?? '',
+              panel: '',
+              ...(nextSheetId ? { sheet: nextSheetId } : {}),
+            })
           }
           onBackToLibrary={backFromBoard}
           onOpenDesign={designId => selectEntry(designId)}

@@ -412,6 +412,12 @@ describe('独立草稿顶栏减法、稿纸新旧与 Agent 改动感知，以及
       expect(await page.getByTestId('board-switcher').count()).toBe(0);
       expect(await page.getByTestId('board-static-title').textContent()).toContain('CDS 无横线重构总草稿');
       await page.getByTestId('board-static-title').dblclick();
+      await page.getByTestId('board-static-title-input').fill('临时取消标题');
+      await page.getByTestId('board-static-title-input').press('Escape');
+      expect(await page.getByTestId('board-static-title').textContent()).toContain('CDS 无横线重构总草稿');
+      expect((await svc.get(projectId, humanActor, 'BRD-NAV99')).title).toBe('CDS 无横线重构总草稿');
+
+      await page.getByTestId('board-static-title').dblclick();
       await page.getByTestId('board-static-title-input').fill('CDS 无横线重构 · 已改名');
       await page.getByTestId('board-static-title-input').press('Enter');
       await expect.poll(() => page.getByTestId('board-static-title').textContent()).toContain('CDS 无横线重构 · 已改名');

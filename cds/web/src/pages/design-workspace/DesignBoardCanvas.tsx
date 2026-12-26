@@ -739,7 +739,7 @@ export function DesignBoardCanvas({
   panel: BoardPanelKind;
   onSelectBoard: (boardId: string) => void;
   onOpenPanel: (next: BoardPanelKind) => void;
-  onTogglePresent: (present: boolean, frameCode?: string) => void;
+  onTogglePresent: (present: boolean, frameCode?: string, sheetId?: string) => void;
   onToggleFullscreen?: (fullscreen: boolean) => void;
   onBackToLibrary?: () => void;
   onOpenDesign: (designId: string) => void;
@@ -814,6 +814,7 @@ export function DesignBoardCanvas({
   const [inlineTitleEditing, setInlineTitleEditing] = useState(false);
   const [inlineTitleDraft, setInlineTitleDraft] = useState(rawActiveBoard.title);
   const inlineTitleComposingRef = useRef(false);
+  const inlineTitleHandledRef = useRef(false);
   const sheetPopoverRef = useRef<HTMLDivElement>(null);
   const pendingFocusTargetRef = useRef<{ sheetId: string; frameCode: string } | null>(null);
   const [agentUpdateToast, setAgentUpdateToast] = useState<BackgroundSheetUpdateNotice | null>(null);
@@ -4431,6 +4432,10 @@ export function DesignBoardCanvas({
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        const target = event.target as HTMLElement | null;
+        if (target && target.closest('.db-sp-rename-row')) {
+          return;
+        }
         setSheetPopoverOpen(false);
       }
     };
@@ -4498,6 +4503,8 @@ export function DesignBoardCanvas({
   }, [boardSheets, projectId, activeBoard.id, announce]);
 
   const commitInlineDraftTitle = useCallback(() => {
+    if (inlineTitleHandledRef.current) return;
+    inlineTitleHandledRef.current = true;
     const clean = inlineTitleDraft.trim();
     setInlineTitleEditing(false);
     if (!canWrite || !clean || clean === activeBoard.title) {
@@ -4632,6 +4639,27 @@ export function DesignBoardCanvas({
 
   const handlePresentFromOverview = async (sheetId: string, frameCode: string) => {
     if (sheetId !== activeSheet?.id) {
+      const usesReadOnlyUrlSwitch =
+        !(canWrite && onUpdateSheet && !isOfflineSandboxHost()) &&
+        Boolean(onSelectSheetUrl) &&
+        !isOfflineSandboxHost();
+      if (usesReadOnlyUrlSwitch) {
+        const targetBefore = boardSheets.find(s => s.id === sheetId);
+        if (targetBefore) {
+          setSheetSeenState(prev => {
+            const next = markSheetSeenInState(prev, targetBefore.id, targetBefore.updatedAt);
+            writeBoardSheetSeenState(projectId, activeBoard.id, next);
+            return next;
+          });
+          if (agentUpdateToast?.sheetId === targetBefore.id) {
+            setAgentUpdateToast(null);
+          }
+        }
+        setSheetPopoverOpen(false);
+        setAllArtifactsOpen(false);
+        onTogglePresent(true, frameCode, sheetId);
+        return;
+      }
       const switched = await handleActivateSheet(sheetId);
       if (!switched) return;
     } else {
@@ -5023,12 +5051,36 @@ export function DesignBoardCanvas({
               <div
                 key={sheet.id}
                 role="option"
+                tabIndex={isRenaming ? -1 : 0}
                 aria-selected={isCurrent}
                 data-testid={`sheet-popover-item-${sheet.id}`}
                 data-unseen={freshness?.unseen ? 'true' : undefined}
                 className={`db-sp-row${isCurrent ? ' db-sp-row--active' : ''}`}
                 onClick={() => {
                   if (!isRenaming) void handleActivateSheet(sheet.id);
+                }}
+                onKeyDown={event => {
+                  if (isRenaming || event.target !== event.currentTarget) return;
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    void handleActivateSheet(sheet.id);
+                    return;
+                  }
+                  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                    event.preventDefault();
+                    const listEl = event.currentTarget.closest('[role="listbox"]');
+                    if (!listEl) return;
+                    const options = Array.from(
+                      listEl.querySelectorAll<HTMLElement>('[role="option"]'),
+                    );
+                    const idx = options.indexOf(event.currentTarget);
+                    if (idx < 0 || options.length === 0) return;
+                    const nextIdx =
+                      event.key === 'ArrowDown'
+                        ? (idx + 1) % options.length
+                        : (idx - 1 + options.length) % options.length;
+                    options[nextIdx]?.focus();
+                  }
                 }}
               >
                 <span className="db-sp-dot-slot" aria-hidden="true">
@@ -5060,8 +5112,16 @@ export function DesignBoardCanvas({
                         autoFocus
                         onChange={event => setRenameSheetDraft(event.target.value)}
                         onKeyDown={event => {
-                          if (event.key === 'Enter') void handleRenameSheet(sheet.id);
-                          if (event.key === 'Escape') setRenamingSheetId(null);
+                          if (event.key === 'Enter') {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            void handleRenameSheet(sheet.id);
+                          }
+                          if (event.key === 'Escape') {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            setRenamingSheetId(null);
+                          }
                         }}
                       />
                       <button
@@ -5467,8 +5527,13 @@ export function DesignBoardCanvas({
                 onBlur={commitInlineDraftTitle}
                 onKeyDown={event => {
                   if (inlineTitleComposingRef.current) return;
-                  if (event.key === 'Enter') commitInlineDraftTitle();
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    commitInlineDraftTitle();
+                  }
                   if (event.key === 'Escape') {
+                    event.preventDefault();
+                    inlineTitleHandledRef.current = true;
                     setInlineTitleDraft(activeBoard.title);
                     setInlineTitleEditing(false);
                   }
@@ -5485,6 +5550,7 @@ export function DesignBoardCanvas({
                 }
                 onDoubleClick={() => {
                   if (!canWrite) return;
+                  inlineTitleHandledRef.current = false;
                   setInlineTitleDraft(activeBoard.title);
                   setInlineTitleEditing(true);
                 }}
