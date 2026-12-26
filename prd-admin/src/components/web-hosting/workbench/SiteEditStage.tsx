@@ -123,7 +123,7 @@ export default function SiteEditStage({
         : outcome.failure.text);
       return;
     }
-    const result = describeOfflineExportResult(outcome.summary);
+    const result = describeOfflineExportResult(outcome.summary, site.entryFile);
     if (result.tone === 'warning') toast.warning(`已下载 ${outcome.fileName}`, result.text, 8000);
     else toast.success(`已下载 ${outcome.fileName}`, result.text, 5000);
   };
@@ -553,11 +553,11 @@ export default function SiteEditStage({
             onClick={() => void downloadOfflineHtml()}
             disabled={exportingOffline}
             aria-busy={exportingOffline}
-            title="把线上版网页连同站内的样式、脚本、图片打成一个 HTML 文件；还需要联网的部分下载后会说明"
+            title="下载线上版 HTML，超过 20 MB 时改为下载完整源文件 ZIP"
             className="inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-[13px] text-token-secondary hover-bg-soft disabled:opacity-70"
           >
             {exportingOffline ? <MapSpinner size={12} /> : <FileDown size={13} />}
-            {exportingOffline ? offlineExportLabel : '下载离线 HTML'}
+            {exportingOffline ? offlineExportLabel : '下载源文件'}
           </button>
           <button
             type="button"

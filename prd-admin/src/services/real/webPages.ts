@@ -1720,16 +1720,16 @@ export async function getShareSiteContent(
 }
 
 /**
- * 下载单文件离线 HTML（站内工作台）：服务端把站内样式、脚本、图片、字体内嵌进一个文件。
+ * 站内工作台优先下载单文件 HTML，超限时接受完整源文件 ZIP。
  * 要求对这个网页有编辑权。文件下载不能走 apiRequest 的 JSON 通道，走 apiDownload（同一套鉴权与令牌刷新）。
  * 「漏了什么」在响应头里，由 offlineExport.ts 的 readOfflineExportSummary 解析。
  */
 export function downloadSiteOfflineHtml(siteId: string, fallbackFileName: string): Promise<ApiDownloadedFile> {
-  return apiDownload(api.webPages.offlineHtml(siteId), fallbackFileName);
+  return apiDownload(`${api.webPages.offlineHtml(siteId)}?allowSourceZip=true`, fallbackFileName);
 }
 
 /**
- * 经分享链接下载单文件离线 HTML（需登录）。分享门禁与分享页取正文是同一条：
+ * 经分享链接下载单文件离线 HTML（需登录），编辑者可接受超限时改用 ZIP。分享门禁与分享页取正文是同一条：
  * 撤销 / 过期 / 可见性 / 密码。密码不对时后端回 403 SHARE_PASSWORD_REQUIRED（不是 401，免得被当成登录失效）。
  */
 export function downloadShareOfflineHtml(
@@ -1737,8 +1737,10 @@ export function downloadShareOfflineHtml(
   siteId: string | undefined,
   password: string | undefined,
   fallbackFileName: string,
+  allowSourceZip = false,
 ): Promise<ApiDownloadedFile> {
   const params = new URLSearchParams();
+  if (allowSourceZip) params.set('allowSourceZip', 'true');
   if (siteId) params.set('siteId', siteId);
   if (password) params.set('password', password);
   const query = params.toString() ? `?${params.toString()}` : '';
