@@ -4,7 +4,9 @@
 :root {
   --font-sans: 'Plus Jakarta Sans Variable', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei',
     -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* 等宽字体给出 Windows 上真实存在的字体：只写 ui-monospace 时 Chrome 会退到系统默认等宽（中文 Windows 上是新宋体），
+     型号标识、密钥指纹和 requestId 会变成衬线宋体，和正文混排显得「脏」。 */
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, 'Cascadia Mono', Consolas, 'Liberation Mono', monospace;
 
   /* ── 字体阶梯（SSOT）────────────────────────────────────────────────
      基准 = 「请求记录」页：那一屏的字号是精心排过的，其余页面一律对齐它，
@@ -59,8 +61,14 @@
   --border-subtle: rgba(255, 255, 255, 0.1);
   --border-strong: rgba(255, 255, 255, 0.16);
 
+  /* --accent 用于文字、描边、指示条；--accent-fill 只用于实底按钮与进度条。
+     深色主题下 --accent 偏浅（保证链接对比度），若直接拿来做按钮底色，就会出现
+     「深色是浅紫底黑字、浅色是深紫底白字」两种主按钮——同一个按钮在两套主题里长得不像同一个。
+     实底一律走 --accent-fill + --accent-contrast（白字），两套主题外观一致。 */
   --accent: #a78bfa;
-  --accent-contrast: #09090b;
+  --accent-fill: #7c3aed;
+  --accent-fill-hover: #6d28d9;
+  --accent-contrast: #ffffff;
   --accent-soft: rgba(167, 139, 250, 0.14);
 
   --ok: #22c55e;
@@ -68,12 +76,31 @@
   --err: #ef4444;
   --err-bg: rgba(239, 68, 68, 0.12);
   --warn: #eab308;
+  --warn-text: #facc15;
   --warn-bg: rgba(234, 179, 8, 0.12);
   --info: #38bdf8;
   --info-bg: rgba(56, 189, 248, 0.12);
 
+  /* 圆角只有四档：控件 6 / 卡片 8 / 浮层 12 / 胶囊 999。新样式不得再写数值圆角。 */
   --radius: 8px;
   --radius-sm: 6px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+
+  /* 间距阶梯（4 的倍数）：控件间 8、卡片内 16、分区间 24、页面内边距 24。 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 40px;
+
+  /* 控件高度：按钮、输入框、下拉框、分段控件同高。 */
+  --control-h-sm: 32px;
+  --control-h: 36px;
+
   --shadow-card: none;
   --shadow-drawer: -18px 0 48px rgba(0, 0, 0, 0.5);
   --drawer-backdrop: rgba(0, 0, 0, 0.32);
@@ -327,7 +354,7 @@
 .lg-map-sso-card span[role] { display: block; margin-top: 10px; color: var(--text-secondary); font-size: var(--fs-caption); line-height: 1.7; }
 .lg-map-sso-spinner { animation: lg-map-sso-spin 0.8s linear infinite; color: var(--accent); }
 .lg-map-sso-progress { width: 100%; height: 3px; overflow: hidden; border-radius: 999px; background: var(--bg-hover); }
-.lg-map-sso-progress span { display: block; width: 42%; height: 100%; border-radius: inherit; background: var(--accent); animation: lg-map-sso-progress 1.15s ease-in-out infinite; }
+.lg-map-sso-progress span { display: block; width: 42%; height: 100%; border-radius: inherit; background: var(--accent-fill); animation: lg-map-sso-progress 1.15s ease-in-out infinite; }
 .lg-map-sso-return { min-height: 44px; display: inline-flex; align-items: center; gap: 8px; padding: 0 14px; border-radius: var(--radius-sm); color: var(--text-secondary); }
 .lg-map-sso-return:hover { background: var(--bg-hover); color: var(--text-primary); }
 .lg-map-sso-return:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -683,8 +710,13 @@
   --border-strong: #d1d5db;
 
   --accent: #7c3aed;
+  --accent-fill: #7c3aed;
+  --accent-fill-hover: #6d28d9;
   --accent-contrast: #ffffff;
   --accent-soft: rgba(124, 58, 237, 0.1);
+
+  /* 浅色底上 #eab308 只有 ~2:1 对比度，警告文字改用深琥珀。 */
+  --warn-text: #a16207;
 
   --shadow-card: none;
   --shadow-drawer: -18px 0 48px rgba(15, 23, 42, 0.12);
@@ -725,6 +757,15 @@ button {
 input,
 select {
   font-family: inherit;
+}
+
+/* 下拉框兜底：在 flex 工具栏里，旁边 width:100% 的搜索框会把下拉框挤到 ~36px，
+   选中项文字被迫竖排（「有\n效」「全部\n线路」）。下拉框按内容取宽、不参与收缩、不折行。
+   需要撑满的表单下拉照常写 width:100%，不受影响。 */
+select {
+  flex-shrink: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 button,
@@ -1123,6 +1164,8 @@ a:focus-visible {
   height: 34px;
   gap: 7px;
   padding: 0 9px;
+  white-space: nowrap;
+  flex-shrink: 0;
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
   font-size: var(--fs-body);
@@ -1155,7 +1198,7 @@ a:focus-visible {
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--accent-contrast);
   font-size: var(--fs-micro);
 }
@@ -1598,7 +1641,7 @@ a:focus-visible {
   min-height: 34px;
   padding: 0 12px;
   border-radius: var(--radius-sm);
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--accent-contrast);
 }
 
@@ -1759,6 +1802,12 @@ a:focus-visible {
 
 .lg-recent-row:hover {
   background: var(--bg-hover);
+}
+
+/* 状态徽标按内容取宽：网格单元默认 stretch，会把「403」撑成 70~90px 的长条，
+   与请求记录页 44px 的同款徽标不一致。 */
+.lg-recent-row > :last-child {
+  justify-self: start;
 }
 
 .lg-recent-time,
@@ -2657,8 +2706,10 @@ a:focus-visible {
   color: var(--text-primary);
 }
 
+/* 设置卡片贴边全宽（原则 6：容器贴边，限宽只作用在段落与表单列上）。
+   此前 max-width:620px 让卡片只占内容区 42%，三个主题选项被挤到描述折三行。 */
 .lg-settings-card {
-  max-width: 620px;
+  width: 100%;
 }
 
 .lg-setting-row {
@@ -2676,7 +2727,7 @@ a:focus-visible {
 
 .lg-theme-options {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(200px, 280px));
   gap: 10px;
   margin: 14px 0;
 }
@@ -3060,7 +3111,7 @@ a:focus-visible {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--accent-fill);
   animation: lg-qs-dot 1.1s ease-in-out infinite;
 }
 
@@ -3607,7 +3658,7 @@ a:focus-visible {
   width: 7px;
   height: 1em;
   margin-left: 2px;
-  background: var(--accent);
+  background: var(--accent-fill);
   vertical-align: text-bottom;
   animation: lg-qs-blink 1s step-end infinite;
 }
@@ -3811,7 +3862,7 @@ a:focus-visible {
   width: 4px;
   height: 4px;
   border-radius: 999px;
-  background: var(--accent);
+  background: var(--accent-fill);
   animation: lg-qs-io-dot 1.1s ease-in-out infinite;
 }
 
@@ -4131,7 +4182,7 @@ a:focus-visible {
   width: 32%;
   height: 100%;
   border-radius: 999px;
-  background: var(--accent);
+  background: var(--accent-fill);
   animation: lg-qs-sweep 1.15s ease-in-out infinite;
 }
 
@@ -4792,7 +4843,7 @@ a:focus-visible {
   margin: 64px auto 0;
   padding: 18px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius);
   background: var(--bg-surface);
   text-align: center;
 }
@@ -4802,7 +4853,7 @@ a:focus-visible {
   margin-top: 16px;
   padding: 0 14px;
   cursor: pointer;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   background: var(--bg-input);
   color: var(--text-primary);
@@ -6145,7 +6196,7 @@ a:focus-visible {
 
 .lg-log-column-toggle[aria-pressed='true'] .lg-log-column-check {
   border-color: var(--accent);
-  background: var(--accent);
+  background: var(--accent-fill);
 }
 
 .lg-log-column-order {
@@ -6238,7 +6289,7 @@ a:focus-visible {
   width: 8px;
   height: 8px;
   border-radius: 999px;
-  background: var(--accent);
+  background: var(--accent-fill);
 }
 
 .lg-generation-header-actions {
@@ -6443,7 +6494,7 @@ a:focus-visible {
   padding: 0 12px;
   border: 1px solid var(--border-strong);
   border-radius: 7px;
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--accent-contrast);
   font-size: var(--fs-secondary);
   font-weight: 560;
@@ -7967,7 +8018,7 @@ a:focus-visible {
     padding: 0 12px;
     border: 0;
     border-radius: var(--radius-sm);
-    background: var(--accent);
+    background: var(--accent-fill);
     color: var(--accent-contrast);
     font: inherit;
     font-weight: 650;
@@ -9171,3 +9222,16 @@ a:focus-visible {
 /* Global and bulk maintenance follow Provider data, preserving the per-row connection facts. */
 .lg-provider-maintenance-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 24px; flex-shrink: 0; }
 .lg-provider-maintenance-actions > .lg-upstream-global-control { margin-left: 0; }
+
+/* 顶栏中宽档（861-1180px）：侧栏还在、顶栏剩余宽度不够放「相关教程 / 文档 / 用户名」三段文字，
+   此前会被挤成「相关教 / 程」「文 / 档」两行。此档只保留图标，文字由 title / aria-label 承担。 */
+@media (min-width: 861px) and (max-width: 1180px) {
+  .lg-header-link span,
+  .lg-user-menu > summary strong {
+    display: none;
+  }
+
+  .lg-header-link {
+    padding: 0 8px;
+  }
+}

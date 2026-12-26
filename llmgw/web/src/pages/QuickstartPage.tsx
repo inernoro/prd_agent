@@ -2580,7 +2580,7 @@ curl "${shellDoubleQuoted(`${baseUrl}${protocolPathFor(definition, model)}`)}" \
 
 function Field({ label, value, onChange, placeholder, disabled = false, error }: { label: string; value: string; onChange: (value: string) => void; placeholder?: string; disabled?: boolean; error?: string }) {
   const errorId = useId();
-  return <label style={labelStyle}>{label}<input value={value} disabled={disabled} aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} style={inputStyle} />{error ? <span id={errorId} role="alert" style={{ color: 'var(--error)', fontWeight: 400 }}>{error}</span> : null}</label>;
+  return <label style={labelStyle}>{label}<input value={value} disabled={disabled} aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} style={inputStyle} />{error ? <span id={errorId} role="alert" style={{ color: 'var(--err)', fontWeight: 400 }}>{error}</span> : null}</label>;
 }
 
 function RouteRow({ name, text }: { name: string; text: string }) {

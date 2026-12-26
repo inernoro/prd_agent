@@ -1,6 +1,23 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { appDisplayName, gatewayRejection } from '../src/lib/logsHelpers.ts';
+import { appDisplayName, describeGatewayAuthDetail, gatewayRejection } from '../src/lib/logsHelpers.ts';
+
+test('网关准入拦截（403/404）在详情抽屉提供中文可读诊断说明，不影响 429 列表标签契约', () => {
+  const leaseMsg = describeGatewayAuthDetail({
+    provider: 'gateway-auth',
+    statusCode: 403,
+    error: 'TASK_EXECUTION_LEASE_INVALID',
+  });
+  assert.ok(leaseMsg && leaseMsg.includes('45 秒执行租约') && leaseMsg.includes('0 计费'));
+
+  const route404Msg = describeGatewayAuthDetail({
+    provider: 'gateway-auth',
+    statusCode: 404,
+    error: 'APP_CALLER_NOT_FOUND',
+  });
+  assert.ok(route404Msg && route404Msg.includes('调用方'));
+  assert.equal(describeGatewayAuthDetail({ provider: 'OpenAI', statusCode: 403, error: 'TASK_EXECUTION_LEASE_INVALID' }), null);
+});
 
 test('App labels use a known name or the original caller code', () => {
   const appCallerCode = 'example.summary::chat';

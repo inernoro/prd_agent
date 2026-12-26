@@ -1453,8 +1453,8 @@ ${previewSetupScript}
       var nx=Math.max(left,Math.min(x,right-w));
       var ny=Math.max(top+8,Math.min(y,bottom-h-8));
       if(accountTip&&root.classList.contains('open'))dismissOffer();
-      // The app's menu remains usable even while the binding probe has no result.
-      var selector='[role="menu"],[aria-haspopup="menu"]';
+      // The app's menu and sidebar account block remain usable even while the binding probe has no result.
+      var selector='[data-app-sidebar-account],[role="menu"],[aria-haspopup="menu"]';
       if(window.innerWidth<=640)selector+=',[role="alert"],[role="status"],[aria-live="polite"],[aria-live="assertive"]';
       if(siteLoginEntry)selector+=',button[type="submit"],input[type="submit"]';
       var controls=document.querySelectorAll(selector);

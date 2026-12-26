@@ -58,6 +58,7 @@ public sealed partial class TaskExecutionCoordinator(LlmGatewayDataContext data)
                 }
             });
             GatewayTaskPermitRecord stored;
+            var claimStartedTicks = Environment.TickCount64;
             try
             {
                 stored = await Permits.FindOneAndUpdateAsync(Builders<GatewayTaskPermitRecord>.Filter.Eq(x => x.Id, permit.Id), Pipeline(stage),
@@ -74,7 +75,7 @@ public sealed partial class TaskExecutionCoordinator(LlmGatewayDataContext data)
                 throw Denied("TASK_IDEMPOTENCY_CONFLICT", "这次提交标识已用于不同内容，未启动新任务；请使用新的操作标识重新提交。", 409);
             var own = inline && stored.AdmissionOwnerHash == OwnerHash(token);
             var newlyScheduled = !inline && stored.AdmissionOwnerHash == OwnerHash(token);
-            return new(stored, !own && !newlyScheduled, own ? new TaskExecutionLease(this, proof) : null);
+            return new(stored, !own && !newlyScheduled, own ? new TaskExecutionLease(this, proof, initialConfirmedTicks: claimStartedTicks) : null);
         });
 
     public Task<TaskExecutionLease> AcquireAsync(string permitId, string? runId, CancellationToken ct)
@@ -120,6 +121,7 @@ public sealed partial class TaskExecutionCoordinator(LlmGatewayDataContext data)
             var filter = baseFilter & AnyExecution(eligible);
             var patch = new BsonDocument { ["State"] = TaskExecutionLeaseStates.Running, ["OwnerHash"] = OwnerHash(token),
                 ["Fence"] = new BsonDocument("$add", new BsonArray { "$$e.Fence", 1L }), ["LeaseUntil"] = AddMilliseconds(LeaseMilliseconds) };
+            var claimStartedTicks = Environment.TickCount64;
             var claimed = await Permits.FindOneAndUpdateAsync(filter, MapExecutions(eligible, patch),
                 new FindOneAndUpdateOptions<GatewayTaskPermitRecord> { ReturnDocument = ReturnDocument.After }, ct);
             if (claimed is null)
@@ -142,7 +144,7 @@ public sealed partial class TaskExecutionCoordinator(LlmGatewayDataContext data)
                 throw Denied("TASK_EXECUTION_UNAVAILABLE", "任务已由其它执行者处理、已结束或上次结果待核对，未重复启动；请查看任务状态。", 409);
             }
             var entry = claimed.Executions.Single(x => x.RunId == key);
-            return new TaskExecutionLease(this, new(permitId, runId, token, entry.Fence));
+            return new TaskExecutionLease(this, new(permitId, runId, token, entry.Fence), initialConfirmedTicks: claimStartedTicks);
         });
 
     public Task<bool> RenewAsync(TaskExecutionLeaseProof proof, CancellationToken ct)

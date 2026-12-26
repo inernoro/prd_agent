@@ -519,6 +519,18 @@ export class DesignTaskExecutor {
         'Task-scoped model gateway credential is missing or malformed',
       );
     }
+    let activeRunId: string | undefined;
+    let terminalGatewayRejectionSeen = false;
+    const cancelledRunIds = new Set<string>();
+    const cancelActiveRunOnTerminalRejection = () => {
+      if (!terminalGatewayRejectionSeen || !activeRunId || cancelledRunIds.has(activeRunId)) return;
+      cancelledRunIds.add(activeRunId);
+      void client.cancelRun(activeRunId);
+    };
+    const setActiveRunId = (id: string | undefined) => {
+      activeRunId = id;
+      cancelActiveRunOnTerminalRejection();
+    };
     let relay: EgressRelay;
     try {
       relay = await this.startRelay({
@@ -531,6 +543,10 @@ export class DesignTaskExecutor {
         userId: model.userId,
         runId: model.runId,
         allowPrivateTarget: model.baseUrl.replace(/\/$/, '') === this.options.llmgwBaseUrl.replace(/\/$/, ''),
+        onTerminalGatewayRejection: () => {
+          terminalGatewayRejectionSeen = true;
+          cancelActiveRunOnTerminalRejection();
+        },
       });
     } catch (error) {
       throw new AgentWorkspaceRuntimeError(
@@ -560,7 +576,6 @@ export class DesignTaskExecutor {
       }
       return checkArtifactQuality(outputHtml.toString('utf8'), files.map((file) => file.path));
     };
-    let activeRunId: string | undefined;
     let closeFilmNotes: (() => void) | undefined;
     let previewPusher: PreviewPusher | undefined;
     try {
@@ -603,7 +618,7 @@ export class DesignTaskExecutor {
           if (!id) {
             throw new AgentWorkspaceRuntimeError('open_design_contract_mismatch', 'OpenDesign did not return a film run identity');
           }
-          activeRunId = id;
+          setActiveRunId(id);
           return id;
         };
         const daemon = this.options.daemon;
@@ -879,7 +894,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
       if (!runId) {
         throw new AgentWorkspaceRuntimeError('open_design_contract_mismatch', 'OpenDesign run creation returned no run id');
       }
-      activeRunId = runId;
+      setActiveRunId(runId);
       let finalRunId = runId;
       let runOutcome: OpenDesignRunOutcome = await client.waitForRun(runId, mainRunDeadline, signal, onStage, async status => {
         await previewPusher?.poll();
@@ -958,7 +973,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
         if (!finalRunId) {
           throw new AgentWorkspaceRuntimeError('open_design_contract_mismatch', 'OpenDesign review run returned no run id');
         }
-        activeRunId = finalRunId;
+        setActiveRunId(finalRunId);
         const reviewRunId = finalRunId;
         onStage('open_design_reviewing', {
           runId: finalRunId,
@@ -988,7 +1003,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
           finalRunId = stableRunId;
           runOutcome = stableOutcome;
           deliverableEntryFile = 'index.html';
-          activeRunId = undefined;
+          setActiveRunId(undefined);
           onStage(reviewBudgetExpired ? 'open_design_review_budget_exhausted' : 'open_design_review_checkpoint_restored', {
             completedPasses: reviewPass,
             skippedPasses: reviewPasses - reviewPass,
@@ -1039,7 +1054,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
         if (!(error instanceof AgentWorkspaceRuntimeError) || error.code !== 'browser_quality_runtime_unavailable') throw error;
         onStage('open_design_browser_quality_unavailable', { observationAvailable: false, reasonCode: error.code });
       }
-      activeRunId = undefined;
+      setActiveRunId(undefined);
       const browserEvidenceFiles: WorkspacePackageFile[] = [];
       if (browserAttempts.length > 0) {
         const browserQuality = {
