@@ -3,11 +3,11 @@ import express from 'express';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
-  addStat, bucketOf, curve, defaultStandards, diagnose, emptyStat, judge, normalizePath, okPercent, parsePageReport, quantile, requestTarget,
+  addStat, bucketOf, curve, defaultStandards, diagnose, emptyStat, judge, normalizePath, okPercent, parsePageReport, quantile, requestTarget, dayStart,
   type DayReading, type SpeedOverview,
 } from '../../src/shared/speed.js';
 import { SpeedRecorder } from '../../src/services/speed-recorder.js';
-import { MemorySpeedStore, dayStart } from '../../src/services/speed-store.js';
+import { MemorySpeedStore } from '../../src/services/speed-store.js';
 import { SpeedService } from '../../src/services/speed.js';
 import { createSpeedRouter } from '../../src/routes/speed.js';
 
@@ -118,7 +118,7 @@ describe('从转发记录到页面', () => {
     hit('/api/poll', 30, 5, 'imp-main', { requestKind: 'polling' });
     hit('/Order/List', 100, 5, '');
     await recorder.flush();
-    const day = [...store.docs.values()].filter(d => d.g === 'd');
+    const day = [...store.docs.values()];
     expect(day.map(d => [d.k, d.n, d.kind, d.p, d.bn])).toEqual([['GET /Order/List', 40, 'read', 'imp', 'main'], ['GET /', 5, 'doc', 'imp', 'main']]);
     await recorder.close();
   });
@@ -134,7 +134,7 @@ describe('从转发记录到页面', () => {
     expect(d.brief).toContain('GET /Order/List');
     expect(await s.service.report(P, 'https://cds.test')).not.toContain('/Order/Info');
     s.at(T0 + 2 * DAY + 3 * HOUR); s.hit('/Order/List', 150, 20, 'imp-fix'); await s.recorder.flush();
-    s.at(T0 + 2 * DAY + 3 * HOUR + 20_000);
+    s.at(T0 + 2 * DAY + 3 * HOUR + 40_000);
     o = await s.service.overview([P], true);
     expect(o.items.map(i => i.state)).toEqual(['fixed', 'ok']);
     expect(o.items[0].was).toBeGreaterThan(1600);
@@ -178,13 +178,43 @@ describe('从转发记录到页面', () => {
     await s.recorder.close();
   });
 
+  it('页面再多人刷新也只读一次；过去的日子只读一遍；看一个接口只读它自己的行', async () => {
+    const s = setup();
+    s.hit('/Order/List', 700); s.hit('/Order/Info', 80); await s.recorder.flush();
+    await Promise.all(Array.from({ length: 20 }, () => s.service.overview([P], true)));
+    const cold = s.store.reads.length;
+    expect(cold).toBe(31);
+    s.at(T0 + 60_000);
+    await Promise.all(Array.from({ length: 20 }, () => s.service.overview([P], true)));
+    expect(s.store.reads.length - cold).toBe(2);
+    await s.service.detail(P, 'GET /Order/List', true, '');
+    expect(s.store.reads.at(-1)).toMatchObject({ keys: ['GET /Order/List'] });
+    expect(s.store.reads.length - cold).toBe(3);
+    await s.recorder.close();
+  });
+
+  it('一行不随访问次数变大，接口数有上限', async () => {
+    const s = setup();
+    for (let i = 0; i < 20_000; i++) s.hit('/Order/List', 1 + (i * 7919) % 120_000, 1);
+    await s.recorder.flush();
+    const [doc] = s.store.docs.values();
+    expect(doc.n).toBe(20_000);
+    expect(doc.last).toHaveLength(20);
+    expect(JSON.stringify(doc).length).toBeLessThan(4096);
+    const word = (i: number) => String.fromCharCode(97 + Math.floor(i / 26), 97 + i % 26);
+    for (let b = 0; b < 40; b++) { for (let i = 0; i < 450; i++) s.hit(`/scan/${word(i)}`, 10, 1, `br-${b}`); await s.recorder.flush(); }
+    expect([...s.store.docs.values()].filter(d => d.b === 'br-0')).toHaveLength(400);
+    expect(s.store.docs.size).toBe(10_000);
+    await s.recorder.close();
+  });
+
   it('写库失败的数据留到下次，不丢也不重复', async () => {
     const s = setup();
     const write = s.store.write.bind(s.store);
     s.store.write = async () => { throw new Error('down'); };
     s.hit('/a', 100, 5); await s.recorder.flush();
     s.hit('/a', 100, 5); s.store.write = write; await s.recorder.flush();
-    expect([...s.store.docs.values()].map(d => d.n)).toEqual([10, 10]);
+    expect([...s.store.docs.values()].map(d => d.n)).toEqual([10]);
     await s.recorder.close();
   });
 

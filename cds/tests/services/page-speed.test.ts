@@ -21,7 +21,7 @@ function recorder() {
   const store = new MemorySpeedStore();
   const speed = new SpeedRecorder(store);
   closing.push(() => speed.close());
-  return { log: { record: vi.fn(), speed }, saved: async () => { await speed.flush(); return [...store.docs.values()].filter(d => d.g === 'd').map(d => [d.b, d.k, d.n]); } };
+  return { log: { record: vi.fn(), speed }, saved: async () => { await speed.flush(); return [...store.docs.values()].map(d => [d.b, d.k, d.n]); } };
 }
 async function listen(handle: http.RequestListener) {
   const server = http.createServer(handle);

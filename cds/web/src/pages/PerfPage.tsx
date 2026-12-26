@@ -41,7 +41,7 @@ export function PerfPage() {
   });
   const names = useMemo(() => new Map(data?.projects.map(p => [p.id, p.name])), [data]);
   const by = (state: SpeedItem['state']) => data?.items.filter(i => i.state === state) ?? [];
-  const slow = by('slow'), fixed = by('fixed'), ok = by('ok'), few = by('few');
+  const slow = by('slow'), fixed = by('fixed'), ok = by('ok'), few = data?.few ?? 0;
   const counted = slow.length + fixed.length + ok.length;
   const percent = okPercent({ ok: counted - slow.length, slow: slow.length });
   const open = (i: SpeedItem) => go({ api: i.key, of: i.projectId === projectId ? '' : i.projectId });
@@ -63,7 +63,7 @@ export function PerfPage() {
     </header>
     {read.error && <p className="sp-error" role="alert">{read.error}</p>}
     {data && !data.recording && <Blank title="这台 CDS 还没开始记录" text="接上 Mongo 并打开访问日志后，会自动记下每个接口的耗时。" />}
-    {data?.recording && counted === 0 && <Blank title="还没有结论" text={few.length ? `${few.length} 个接口有人访问了，每个满 5 次就会出现在这里。` : '有人打开这个项目的预览后，接口耗时会自动出现在这里。'} />}
+    {data?.recording && counted === 0 && <Blank title="还没有结论" text={few ? `${few} 个接口有人访问了，每个满 5 次就会出现在这里。` : '有人打开这个项目的预览后，接口耗时会自动出现在这里。'} />}
     {data?.recording && counted > 0 && <>
       <section className="sp-hero">
         <div className="sp-score">
@@ -75,7 +75,7 @@ export function PerfPage() {
       {slow.length > 0 && <Group title="慢" n={slow.length}>{rows(slow)}</Group>}
       {fixed.length > 0 && <Group title="改好了" n={fixed.length}>{rows(fixed)}</Group>}
       {ok.length > 0 && <Fold key={`ok${projectId}`} title="不慢" n={ok.length} start={slow.length + fixed.length === 0}>{rows(ok)}</Fold>}
-      {few.length > 0 && <p className="sp-few">另有 {few.length} 个访问不到 5 次，还没有结论</p>}
+      {few > 0 && <p className="sp-few">另有 {few} 个访问不到 5 次，还没有结论</p>}
     </>}
     {openKey && <SpeedDetailDialog projectId={openProject} projectName={names.get(openProject) ?? ''} endpoint={openKey} reload={reload}
       onClose={() => go({ api: '', of: '' })} onChanged={() => setReload(n => n + 1)} />}

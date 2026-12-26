@@ -152,6 +152,12 @@ export function quantile(h: Hist, q: number): number {
   return Math.round(edge(rows.at(-1)![0] + 1));
 }
 
+/* ---------- 一天按北京时间切 ---------- */
+
+const DAY = 86_400_000, OFFSET = 8 * 3_600_000;
+export const dayStart = (at: number): number => Math.floor((at + OFFSET) / DAY) * DAY - OFFSET;
+export const dayName = (at: number): string => new Date(at + OFFSET).toISOString().slice(0, 10);
+
 /* ---------- 一个接口的结论 ---------- */
 
 export interface Reading { n: number; p50: number; p75: number; p95: number }
@@ -314,6 +320,8 @@ export interface SpeedOverview {
   standards: SpeedStandards;
   canEditStandards: boolean;
   items: SpeedItem[];
+  /** 访问太少、还没有结论的接口个数，不逐条返回。 */
+  few: number;
   curve: CurvePoint[];
 }
 export interface SpeedDetail {

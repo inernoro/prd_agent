@@ -2,12 +2,12 @@
  * 持续优化 · 计时。CDS 转发的每一条请求都在这里归到接口、并进直方图，不抽样、不落原始请求。
  * 内存里攒 30 秒合并写一次，所以访问再多，写库次数也只跟接口数有关。
  */
-import { NOW_SAMPLES, bucketOf, emptyStat, parsePageReport, requestTarget, type Sample, type SpeedKind, type SpeedStat } from '../shared/speed.js';
+import { NOW_SAMPLES, dayStart, bucketOf, emptyStat, parsePageReport, requestTarget, type Sample, type SpeedKind, type SpeedStat } from '../shared/speed.js';
 import type { HttpLogRecord } from './http-log-store.js';
 
 export interface SpeedRow extends SpeedStat {
-  /** 小时起点（毫秒）。 */
-  hour: number;
+  /** 哪一天（北京时间零点，毫秒）。 */
+  day: number;
   branchId: string;
   key: string;
   kind?: SpeedKind;
@@ -20,8 +20,9 @@ const FLUSH_MS = 30_000;
 const MAX_ROWS = 6000;
 /** 一个分支最多记这么多个接口，防止扫描器用随机路径撑爆。 */
 const MAX_KEYS_PER_BRANCH = 400;
+/** 所有分支合计每天最多记这么多个接口。读写量由它封顶，和访问量无关。 */
+const MAX_KEYS = 10_000;
 const MAX_REPORTS_PER_MINUTE = 120;
-const HOUR = 3_600_000;
 
 const header = (headers: Record<string, unknown> | undefined, name: string): string => {
   const v = headers?.[name];
@@ -35,7 +36,8 @@ export class SpeedRecorder {
   private timer: NodeJS.Timeout;
   private flushing: Promise<void> = Promise.resolve();
   private warnedAt = 0;
-  private keysHour = 0;
+  private keysDay = 0;
+  private keyCount = 0;
 
   constructor(private readonly sink: SpeedSink, private readonly now = Date.now) {
     this.timer = setInterval(() => void this.flush(), FLUSH_MS);
@@ -82,17 +84,19 @@ export class SpeedRecorder {
   }
 
   private row(branchId: string, key: string): SpeedRow | null {
-    const hour = Math.floor(this.now() / HOUR) * HOUR;
-    const id = `${hour}|${branchId}|${key}`;
+    const day = dayStart(this.now());
+    const id = `${day}|${branchId}|${key}`;
     const found = this.rows.get(id);
     if (found) return found;
-    if (hour - this.keysHour >= 24 * HOUR) { this.keys.clear(); this.keysHour = hour; }
+    if (day !== this.keysDay) { this.keys.clear(); this.keyCount = 0; this.keysDay = day; }
     let known = this.keys.get(branchId);
     if (!known) { known = new Set(); this.keys.set(branchId, known); }
-    if (!known.has(key) && known.size >= MAX_KEYS_PER_BRANCH) return null;
     if (this.rows.size >= MAX_ROWS) return null;
-    known.add(key);
-    const row: SpeedRow = { hour, branchId, key, ...emptyStat(), last: [] };
+    if (!known.has(key)) {
+      if (known.size >= MAX_KEYS_PER_BRANCH || this.keyCount >= MAX_KEYS) return null;
+      known.add(key); this.keyCount++;
+    }
+    const row: SpeedRow = { day, branchId, key, ...emptyStat(), last: [] };
     this.rows.set(id, row);
     return row;
   }
