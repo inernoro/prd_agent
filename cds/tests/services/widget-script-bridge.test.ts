@@ -28,81 +28,23 @@ describe('widget bridge polling gate', () => {
     expect(script).toContain('var BRIDGE_ENABLED=true;');
   });
 
-  it('keeps the preview widget above mobile bottom navigation by default', () => {
+  it('只有一个 V13 挂载点，保留移动避让和键盘入口，删除旧版 DOM、样式与事件', () => {
     const script = buildWidgetScript('branch-a', 'branch/a');
-    expect(script).toContain('function defaultWidgetBottom(){');
-    expect(script).toContain('return window.innerWidth<=640?88:12;');
-    expect(script).toContain('var pos={x:defaultWidgetLeft(),y:defaultWidgetBottom()};');
-    expect(script).toContain('@media (max-width:640px)');
-    expect(script).toContain('#cds-widget .cds-branch,#cds-widget .cds-mode,#cds-widget .cds-tag{display:none}');
-    // 44px 和同步/失败可读性由真实 IIFE/CSS 夹具断言，不再把错误的通配隐藏规则锁成合同。
-    expect(script).toContain('#cds-widget .cds-panel{width:calc(100vw - 24px)');
-    expect(script).toContain('max-height:calc(100vh - 176px);overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain');
-    expect(script).toContain('data-action="close-panel" title="关闭 CDS 操纵面板" aria-label="关闭 CDS 操纵面板"');
-    // 收起后恢复展开前的位置，作为动画落点。
     const code = script.replace(/^\s*<script[^>]*>/, '').replace(/<\/script>\s*$/, '');
-    const file = ts.createSourceFile('widget.js', code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-    let setExpanded = '';
-    const visit = (node: ts.Node) => {
-      if (ts.isFunctionDeclaration(node) && node.name?.text === 'setPanelExpanded') setExpanded = node.getText(file);
-      ts.forEachChild(node, visit);
-    };
-    visit(file);
-    expect(setExpanded).not.toBe('');
-    const close = new Function(`var expanded=true,pos={x:12,y:46},panelOrigin={x:12,y:88};${setExpanded};setPanelExpanded(false);return {expanded,pos};`);
-    expect(close()).toEqual({ expanded: false, pos: { x: 12, y: 88 } });
-    expect(script).toContain('#cds-widget button{min-width:44px;min-height:44px}');
-    expect(script).toContain('#cds-widget .cds-mode-select{min-height:44px}');
+    expect(() => new Function(code)).not.toThrow();
+    expect(script.match(/=mountCdsPanel\(mount,/g)).toHaveLength(1);
+    expect(script).toContain('root.appendChild(v13Host)');
+    expect(script).toContain('function fitV13Panel(');
+    expect(script).toContain('role="dialog" aria-label="CDS 操纵面板"');
+    expect(script).toContain("more.setAttribute('aria-expanded'");
+    expect(script).not.toMatch(/widgetContent|cds-badge-main|cds-badge--compact|cds-login-button|renderCollapsed|scheduleMobileCompact|状态读取无权限/);
   });
 
-  it('keeps the preview widget in a right-side safe area outside expanded navigation', () => {
+  it('保留 AI 操作提示和桥接指示器', () => {
     const script = buildWidgetScript('branch-a', 'branch/a');
-    expect(script).toContain('function defaultWidgetLeft(){');
-    expect(script).toContain('return window.innerWidth<=640?12:Math.max(12,window.innerWidth-492);');
-    expect(script).toContain('var widgetWasDragged=false;');
-    expect(script).toContain("window.addEventListener('resize'");
-    expect(script).toContain('function setWidgetPosition(x,y){');
-    expect(script).toContain('var compactMobile=window.innerWidth<=640&&!expanded;');
-    expect(script).toContain('var widgetWidth=Math.max(compactMobile?44:180,root.offsetWidth||0);');
-    expect(script).toContain('var widgetHeight=Math.max(compactMobile?44:50,Math.ceil(root.getBoundingClientRect().height));');
-    expect(script).toContain('setWidgetPosition(pos.x,pos.y);');
-    expect(script).not.toContain('if(widgetWasDragged)return;');
-  });
-
-  it('exposes explicit labels and focus treatment for the controlled diagnostic panel', () => {
-    const script = buildWidgetScript('branch-a', 'branch/a');
-    expect(script).toContain('aria-expanded="\'+expanded+\'" aria-controls="cds-widget-panel"');
-    expect(script).toContain('role="region" aria-label="CDS 操纵面板"');
-    expect(script).toContain('#cds-widget button:focus-visible{outline:2px solid var(--cds-accent);outline-offset:2px;opacity:1}');
-    expect(script).toContain('aria-label="关闭 CDS 调试工具"');
-  });
-
-  it('uses text or SVG instead of emoji and symbolic state characters', () => {
-    const script = buildWidgetScript('branch-a', 'branch/a');
-    expect(script).not.toMatch(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
-    expect(script).toContain("else if(s.status==='done')h+='<span>完成</span>';");
-    expect(script).toContain("else if(s.status==='error')h+='<span>错误</span>';");
-    expect(script).toContain("if(s.status==='pending')icon='待';");
-    expect(script).toContain("else if(s.status==='running')icon='中';");
+    expect(script).toContain("v13Root?.querySelector('.cds-branch')");
     expect(script).toContain("addOpsStep('end','snapshot','AI 操作完成');");
     expect(script).toContain("showHandshakeToast('已授权 AI 操作此页面','#60a5fa');");
-  });
-
-  it('uses a hollow button for idle or manual collapse and keeps live sync feedback visible', () => {
-    const script = buildWidgetScript('branch-a', 'branch/a');
-    expect(script).toContain('function isMobileViewport(){');
-    expect(script).toContain('return window.innerWidth<=640;');
-    expect(script).toContain('function scheduleMobileCompact(delayMs){');
-    // 同步进行中或失败时不缩：否则自动更新的转圈与失败态在手机上完全不可见（Codex review 2026-09-15 P2）。
-    expect(script).toContain('var showSync=syncState.visible&&!delivery;');
-    expect(script).toContain('var compactNow=compact&&!expanded&&!showSync;');
-    expect(script).toContain("root.setAttribute('data-cds-layout',compactNow?'compact':'full');");
-    expect(script).toContain('if(compactNow){');
-    expect(script).toContain('cds-badge cds-badge--compact');
-    expect(script).toContain("if(action==='close-panel'||action==='toggle'||action==='expand-compact'){");
-    expect(script).toContain('type="button" data-action="expand-compact" aria-label="展开 CDS 操纵面板"');
-    expect(script).toContain('  render();\n  scheduleMobileCompact(4000);');
-    expect(script).toContain('if(!isMobileViewport()||expanded||compact||v13Panel)return;');
   });
 
   it('把生产徽标浏览器夹具接在已安装 Chromium 的既有离线入口', () => {
