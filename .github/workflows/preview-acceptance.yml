@@ -7,7 +7,7 @@ on:
       film_retest:
         description: '只读验证 CDS 现有成片，不触发生成或发布'
         type: choice
-        options: ['off', 'main', 'candidate', 'report']
+        options: ['off', 'main', 'candidate', 'recovery', 'report']
         default: 'off'
       film_report:
         description: '已归档的 CDS 验收报告编号，仅用于线上回读'
@@ -103,6 +103,9 @@ jobs:
           FILM_CASE: ${{ inputs.film_retest }}
         run: |
           mkdir -m 700 "$RUNNER_TEMP/film"
+          if [[ "$FILM_CASE" == 'recovery' ]]; then
+            export ACC_BROWSER_EXECUTABLE="$(command -v google-chrome)"
+          fi
           node e2e/quick-film-retest.mjs > "$RUNNER_TEMP/film/driver.log" 2>&1
       - name: 从 CDS 原始回执打开报告并验证视频
         id: review

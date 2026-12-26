@@ -12,7 +12,7 @@ import {
 
 const mode = process.env.FILM_CASE;
 assert.equal(process.env.GITHUB_ACTIONS, 'true');
-assert.ok(['main', 'candidate'].includes(mode));
+assert.ok(['main', 'candidate', 'recovery'].includes(mode));
 assert.ok(process.env.E2E_USER && process.env.E2E_PASSWORD);
 const origin = 'https://main-prd-agent.miduo.org';
 const candidate = 'https://hosted-source-downloads-fix-prd-agent.miduo.org';
@@ -32,7 +32,7 @@ async function version(page, host) {
 }
 async function open(page, session, mobile) {
   session.revision = await version(page, origin);
-  if (mode === 'candidate') {
+  if (mode !== 'main') {
     // 单独对照组。只从已部署的修复分支取静态前端文件，不代理任何业务请求或身份凭据。
     assert.equal(await version(page, candidate), fixed);
     session.staticSource = candidate;
@@ -136,10 +136,25 @@ async function journey(page, session, mobile) {
   const player = page.locator('[data-qc=browser-player]');
   const frame = player.frameLocator('iframe');
   const runPath = '/api/quick-creation/runs/' + session.id;
+  if (mode === 'recovery' && !mobile) {
+    // 只延迟这个浏览器的第一次预览读取。重试和后续数据仍由原 CDS 服务提供。
+    await page.route(u => u.origin === origin && u.pathname === runPath + '/film-bundle', async route => {
+      session.pendingAt = Date.now();
+      await new Promise(resolve => setTimeout(resolve, 36500));
+      await route.continue().catch(() => {});
+    }, { times: 1 });
+  }
   const [res] = await action('打开这部成片', () => Promise.all([page.waitForResponse(endpoint(runPath)), press(work)]));
   const run = (await res.json()).data;
   assert.ok(run.isOwner && run.bundleUrl && run.status === 'done');
   session.film = { duration: run.durationSec, title: run.title, template: run.templateId };
+  if (mode === 'recovery' && !mobile) {
+    const again = button('重新读取预览');
+    await again.waitFor({ timeout: 27500 });
+    session.slowNoticeMs = Date.now() - session.pendingAt;
+    await record('delay', '测试延迟时可主动重新读取预览', player);
+    await action('重新读取同一部影片', () => press(again));
+  }
   const play = frame.locator('#play-film:visible, #playback-toggle:visible').first();
   const audio = frame.locator('audio');
   await play.waitFor({ timeout: 195000 });
@@ -196,7 +211,21 @@ async function exportMovie(page, session, action, record, run) {
   await start.scrollIntoViewIfNeeded();
   const kind = /MP4/i.test(await start.innerText()) ? 'mp4' : 'webm';
   const link = section.getByRole('link', { name: '下载文件' });
-  const err = section.getByRole('alert');
+  const err = section.locator(':scope > [role=alert]');
+  if (mode === 'recovery') {
+    // 主动断开一次导出读取，验证原始网络错误与用户重试。不得改变其他请求或伪造成功响应。
+    const bundle = '/api/quick-creation/runs/' + run.id + '/film-bundle';
+    await page.route(u => u.origin === origin && u.pathname === bundle, async route => {
+      session.interrupted = true;
+      await route.abort('failed');
+    }, { times:1 });
+    await action('仅中断一次导出取片', () => start.click());
+    await err.waitFor();
+    session.expectedNotice = await err.innerText();
+    assert.ok(session.interrupted && /重试/.test(session.expectedNotice) && !/Failed to fetch/i.test(session.expectedNotice));
+    await section.getByRole('button', { name:/服务器导出|下载云端导出的 MP4/ }).first().waitFor();
+    await record('recovery', '主动中断后提示重试，并保留服务器导出', section);
+  }
   await action('导出 ' + kind.toUpperCase() + ' 文件', () => start.click());
   const status = section.getByRole('status').first();
   await section.getByRole('progressbar').or(err).or(link).first().waitFor({ timeout: 200000 });
@@ -206,7 +235,7 @@ async function exportMovie(page, session, action, record, run) {
     await action('重试导出同一部作品', () => start.click());
   }
   if (!await link.isVisible()) await record('progress', '正在合成，页面显示导出进度', status);
-  await link.or(err).first().waitFor({ timeout: 325000 });
+  await link.or(err).first().waitFor({ timeout: Math.max(30000, 410000 - (Date.now()-started)) });
   if (await err.isVisible()) {
     session.retryError = await err.innerText();
     await record('retry-error', '重试后仍未得到文件', err, true);
@@ -277,7 +306,7 @@ async function capture({page,ctx}, mobile) {
 }
 try {
   await capture(desktop, false);
-  if (notes.sessions[0].auth && Date.now()-started < 360000) {
+  if (mode !== 'recovery' && notes.sessions[0].auth && Date.now()-started < 350000) {
     const phone = await createMobileContext(desktop.browser,cfg, {
       recordVideoDir:join(out,'.phone-video'), mobilePathId:'quick-film', environment:origin,
     });
