@@ -664,7 +664,7 @@ def _classify_way(idx: int, shot: dict, caption: str) -> str:
         re.search(
             r"点击|点开|展开|收起|收回|输入|提问|提交|保存|暂停|继续|恢复|断网|重连|"
             r"切换|撤回|改字|修改|播放|回放|下载|返回|搜索|检索|追问|重试|草稿|"
-            r"open|close|back|state|draft|offline|online|submit|click|retry|flow",
+            r"(?:^|[^a-z])(?:open|close|back|state|draft|offline|online|submit|click|retry|flow)(?:[^a-z]|$)",
             text,
             re.I,
         )

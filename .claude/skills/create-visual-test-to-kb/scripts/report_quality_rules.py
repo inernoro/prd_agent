@@ -107,7 +107,7 @@ _ROBOTIC_CAPTION_TAIL_RE = re.compile(r"看整体布局[，,]\s*无单点[。.]?
 _FLOW_ACTION_RE = re.compile(
     r"点击|点开|展开|收起|收回|输入|提问|提交|保存|暂停|继续|恢复|断网|重连|"
     r"切换|撤回|改字|修改|播放|回放|下载|返回|登录|搜索|检索|追问|重试|草稿|"
-    r"open|close|back|draft|offline|online|submit|click|retry|flow|step",
+    r"(?:^|[^a-z])(?:open|close|back|draft|offline|online|submit|click|retry|flow|step)(?:[^a-z]|$)",
     re.I,
 )
 _PURE_LAYOUT_RE = re.compile(
@@ -593,6 +593,15 @@ def format_audit_messages(result: dict[str, Any]) -> tuple[list[str], list[str]]
     return err_lines, warn_lines
 
 
+def _build_reports_list_path(project: str) -> str:
+    from urllib.parse import quote
+
+    proj = (project or "").strip()
+    if not proj:
+        return "/api/reports"
+    return f"/api/reports?projectId={quote(proj, safe='')}"
+
+
 def _audit_cds_recent(days: int, limit: int, project: str) -> dict[str, Any]:
     from datetime import datetime, timedelta, timezone
 
@@ -605,14 +614,16 @@ def _audit_cds_recent(days: int, limit: int, project: str) -> dict[str, Any]:
     import cdscli  # noqa: E402
 
     cdscli._load_local_credentials()
-    st, body, _ = cdscli._request("GET", f"/api/reports?project={project}", timeout=30)
+    st, body, _ = cdscli._request("GET", _build_reports_list_path(project), timeout=30)
     if st < 200 or st >= 300:
         raise SystemExit(f"拉取 CDS 报告列表失败：HTTP {st}")
     items = body.get("reports", body) if isinstance(body, dict) else body
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S")
+    proj_filter = (project or "").strip()
     acc = [
         r for r in (items or [])
         if isinstance(r, dict)
+        and (not proj_filter or not r.get("projectId") or r.get("projectId") == proj_filter)
         and (r.get("createdAt") or "") >= cutoff
         and (r.get("reportType") == "acceptance" or r.get("format") == "html")
     ]

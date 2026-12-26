@@ -2200,8 +2200,23 @@ def _collect_problem_items(markdown, manifest):
         r"仅覆盖|未测试|未接入|无法确认|保留限制|局限|not-run|未在真机|未核验|未执行",
         re.I,
     )
+    def _numbered_section_text(section_name):
+        in_sec = False
+        buf = []
+        pat = rf"^##\s+(?:\d+\.\s*)?{re.escape(section_name)}\s*$"
+        for ln in (markdown or "").splitlines():
+            st_ln = ln.strip()
+            if re.match(pat, st_ln, re.I):
+                in_sec = True
+                continue
+            if in_sec and st_ln.startswith("## "):
+                break
+            if in_sec:
+                buf.append(ln)
+        return "\n".join(buf).strip()
+
     if extracted_gap_count == 0 and not gap_rows:
-        prose_gap_text = _section_text(markdown or "", "总缺口账本") or _section_text(markdown or "", "覆盖缺口")
+        prose_gap_text = _numbered_section_text("总缺口账本") or _numbered_section_text("覆盖缺口")
         if prose_gap_text:
             gap_candidates = []
             for raw_l in prose_gap_text.splitlines():
@@ -2210,12 +2225,18 @@ def _collect_problem_items(markdown, manifest):
                     continue
                 if line_t.endswith(("：", ":")) or re.search(r"^(?:见下表|详见|如下|以下说明)", line_t):
                     continue
-                if _PROSE_ZERO_GAP_RE.search(line_t):
+                # 按句拆分判定，避免同一行前半句是真实缺口、后半句写「其余已全部覆盖」而被整行误丢
+                real_sents = []
+                for sent in re.split(r"[。；;]+", line_t):
+                    st_sent = sent.strip()
+                    if not st_sent or _PROSE_ZERO_GAP_RE.search(st_sent):
+                        continue
+                    positive_probe = _strip_zero_coverage_gap_phrases(st_sent)
+                    if _PROSE_REAL_GAP_CUE_RE.search(positive_probe):
+                        real_sents.append(st_sent)
+                if not real_sents:
                     continue
-                positive_probe = _strip_zero_coverage_gap_phrases(line_t)
-                if not _PROSE_REAL_GAP_CUE_RE.search(positive_probe):
-                    continue
-                gap_candidates.append(line_t)
+                gap_candidates.append("。".join(real_sents) + "。")
             for g_idx, g_txt in enumerate(gap_candidates[:3], start=1):
                 gid = f"GAP-{g_idx:02d}"
                 short_title = g_txt.split("。", 1)[0][:42].strip() or "未覆盖边界"
@@ -3019,8 +3040,44 @@ def build_interactive_html(
         total_s = max(0, int(round(float(sec or 0))))
         return f"{total_s // 60}:{total_s % 60:02d}"
 
+    normalized_subtitles = _normalize_video_subtitles(video_subtitles, video_chapters, manifest) if video_src else []
+    subtitles_json = json.dumps(normalized_subtitles, ensure_ascii=False).replace("</", "<\\/")
+
+    # 统一在此处解析最终章节跳点（若未显式传 video_chapters 但有字幕轨，提前派生），
+    # 确保缩略图秒数、结构化账本 seekSec、sceneSwitches 与顶部跳点按钮共用同一份跳点真源。
+    effective_chapters = list(video_chapters or [])
+    if video_src and not effective_chapters and normalized_subtitles:
+        derived = []
+        for cue in normalized_subtitles:
+            badge = str(cue.get("badge") or "")
+            if badge == "验收范围" and len(normalized_subtitles) > 1:
+                continue
+            if cue.get("phase") == "intent" or cue.get("status") == "fail" or cue.get("shotName"):
+                txt = str(cue.get("text") or "").strip()
+                if not txt:
+                    continue
+                t_val = float(cue.get("startSec") or 0.0)
+                if derived and abs(t_val - derived[-1]["timeSec"]) < 1.5 and derived[-1]["label"] == txt:
+                    continue
+                derived.append({
+                    "timeSec": t_val,
+                    "label": txt,
+                    "name": str(cue.get("shotName") or ""),
+                })
+                if len(derived) >= 16:
+                    break
+        if not derived:
+            derived = [
+                {
+                    "timeSec": float(normalized_subtitles[0].get("startSec") or 0.0),
+                    "label": str(normalized_subtitles[0].get("text") or "全程实走").strip(),
+                    "name": str(normalized_subtitles[0].get("shotName") or ""),
+                }
+            ]
+        effective_chapters = derived
+
     chapter_time_by_name = {}
-    for ch in video_chapters or []:
+    for ch in effective_chapters:
         ch_name = str(ch.get("name") or "").strip()
         if ch_name and ch_name not in chapter_time_by_name:
             chapter_time_by_name[ch_name] = float(ch.get("timeSec") or 0.0)
@@ -3075,9 +3132,6 @@ def build_interactive_html(
             f'{thumb}<strong>{label}</strong><span>{cap}</span></a>'
         )
 
-    normalized_subtitles = _normalize_video_subtitles(video_subtitles, video_chapters, manifest) if video_src else []
-    subtitles_json = json.dumps(normalized_subtitles, ensure_ascii=False).replace("</", "<\\/")
-
     # 统一视觉验收首屏：左主舞台支持「带双态讲解字幕的实走视频 <-> 高清圈注大图」原位切换，
     # 右侧保留验收图片列表；无视频时优雅降级为关键帧大图并给出轻量提示。
     viewer_html = ""
@@ -3106,38 +3160,6 @@ def build_interactive_html(
             '<button type="button" data-vw-zoom>放大</button></div>'
         )
     if video_src:
-        effective_chapters = list(video_chapters or [])
-        # 若未显式传 chapters 但有字幕轨，从字幕关键点自动派生章节跳点，避免出现「有视频零跳点」（VR-05）
-        if not effective_chapters and normalized_subtitles:
-            derived = []
-            for cue in normalized_subtitles:
-                badge = str(cue.get("badge") or "")
-                if badge == "验收范围" and len(normalized_subtitles) > 1:
-                    continue
-                if cue.get("phase") == "intent" or cue.get("status") == "fail" or cue.get("shotName"):
-                    txt = str(cue.get("text") or "").strip()
-                    if not txt:
-                        continue
-                    t_val = float(cue.get("startSec") or 0.0)
-                    if derived and abs(t_val - derived[-1]["timeSec"]) < 1.5 and derived[-1]["label"] == txt:
-                        continue
-                    derived.append({
-                        "timeSec": t_val,
-                        "label": txt,
-                        "name": str(cue.get("shotName") or ""),
-                    })
-                    if len(derived) >= 16:
-                        break
-            if not derived:
-                derived = [
-                    {
-                        "timeSec": float(normalized_subtitles[0].get("startSec") or 0.0),
-                        "label": str(normalized_subtitles[0].get("text") or "全程实走").strip(),
-                        "name": str(normalized_subtitles[0].get("shotName") or ""),
-                    }
-                ]
-            effective_chapters = derived
-
         # 双端重名跳点自动补齐「桌面 · / 手机 ·」前缀，杜绝电脑与手机跳点名称完全相同（VR-05）
         shots_by_name_ch = {str(s.get("name") or "").strip(): s for s in (manifest or []) if s.get("name")}
         raw_labels = [
@@ -3281,7 +3303,7 @@ def build_interactive_html(
         markdown_content=render_markdown,
         manifest=manifest or [],
         figure_srcs=figure_srcs,
-        video_chapters=video_chapters,
+        video_chapters=effective_chapters,
         problem_items=problem_items,
         row_gap_count=row_gap_count,
         figure_key_fn=_figure_key,
@@ -3725,7 +3747,7 @@ def build_interactive_html(
         [PLAIN_SUMMARY_SECTION, "操作入口", "验收地址与操作入口", "验收地址", "执行覆盖账本", "昨日工作总结", "缺陷清单"],
         ensure_ascii=False,
     ).replace("</", "<\\/")
-    merged_scene_switches = _ledger_view.build_scene_switches(manifest, video_chapters, video_scene_switches)
+    merged_scene_switches = _ledger_view.build_scene_switches(manifest, effective_chapters, video_scene_switches)
     scene_switches_json = json.dumps(merged_scene_switches, ensure_ascii=False).replace("</", "<\\/")
     design_ledger_html = _ledger_view.build_design_ledger_html(
         title=title,
@@ -3733,7 +3755,7 @@ def build_interactive_html(
         markdown_content=render_markdown,
         manifest=manifest or [],
         figure_srcs=figure_srcs,
-        video_chapters=video_chapters,
+        video_chapters=effective_chapters,
         report_time=report_time,
         problem_items=problem_items,
         figure_key_fn=_figure_key,
@@ -5060,27 +5082,8 @@ def run_cds(
             asset_urls[m["path"]] = uri
         print(f"  上传截图 {m['name']} ({asset.get('sizeBytes', os.path.getsize(m['path']))}B) -> {asset.get('name', uri)}")
 
-    backfill_summary = None
-    if design_ctx and not getattr(a, "skip_design_backfill", False):
-        if cds_runner is None:
-            cds_runner = _cds_task_runner(getattr(a, "cds_cli", ""))
-        backfill_summary = _design_bridge.backfill_task_results(
-            cds_runner,
-            design_ctx["task"],
-            manifest,
-            asset_urls,
-            extra_observations=observations,
-        )
-        print(
-            f"  设计验收回填 {design_ctx['taskId']}：提交 {len(backfill_summary['submitted'])} 项，"
-            f"程序托管跳过 {len(backfill_summary['skippedProgram'])} 项，"
-            f"已锁定跳过 {len(backfill_summary['skippedLocked'])} 项，"
-            f"未匹配检查项 {len(backfill_summary['unmatchedCases'])} 项"
-        )
-        if backfill_summary["errors"]:
-            err_lines = "; ".join(f"{e['caseId']}({e['code']}): {e['message']}" for e in backfill_summary["errors"][:5])
-            raise RuntimeError(f"设计验收逐项回填失败：{err_lines}")
-
+    # 先构建并校验最终交互报告与 VR-01..VR-10 质量门禁，再执行远端设计任务回填，
+    # 防止门禁拒收时已把半成品结果写入远端 AcceptanceTask。
     meta = build_meta(report_id, now, "cds", a, "", design_ctx=design_ctx)
     content_md = assemble(title, body, "\n\n".join(evid_parts), meta, img_md)
     fmt = report_format(cfg, "cds")
@@ -5122,6 +5125,27 @@ def run_cds(
         raise RuntimeError(
             f"报告文本正文 {size/1048576:.1f}MB 超 CDS 10MB 上限。"
             "截图已独立存储，因此无需减少证据图；请拆分过长文字或日志附件后重跑。")
+
+    backfill_summary = None
+    if design_ctx and not getattr(a, "skip_design_backfill", False):
+        if cds_runner is None:
+            cds_runner = _cds_task_runner(getattr(a, "cds_cli", ""))
+        backfill_summary = _design_bridge.backfill_task_results(
+            cds_runner,
+            design_ctx["task"],
+            manifest,
+            asset_urls,
+            extra_observations=observations,
+        )
+        print(
+            f"  设计验收回填 {design_ctx['taskId']}：提交 {len(backfill_summary['submitted'])} 项，"
+            f"程序托管跳过 {len(backfill_summary['skippedProgram'])} 项，"
+            f"已锁定跳过 {len(backfill_summary['skippedLocked'])} 项，"
+            f"未匹配检查项 {len(backfill_summary['unmatchedCases'])} 项"
+        )
+        if backfill_summary["errors"]:
+            err_lines = "; ".join(f"{e['caseId']}({e['code']}): {e['message']}" for e in backfill_summary["errors"][:5])
+            raise RuntimeError(f"设计验收逐项回填失败：{err_lines}")
 
     payload = {
         "title": title, "format": fmt, "content": content,

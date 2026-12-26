@@ -37,6 +37,8 @@ def _make_args(**overrides):
         "report_date": "2026-12-27",
         "report_version": "v0.9",
         "target": "测试目标",
+        "module": "",
+        "folder_path": "",
         "branch": "main",
         "commit": "dabc4f1b22",
         "task_id": "",
@@ -409,6 +411,109 @@ commit: abc123
         res = qr.audit_report_html(leaked_html, verdict="pass")
         self.assertFalse(res["ok"])
         self.assertIn("VR-03", {f["ruleId"] for f in res["errors"]})
+
+    def test_overflow_and_background_visual_shots_stay_in_compare(self):
+        """PR #2639 第二轮修复：英文词 overflow/background 不得误命中 flow/back 动作词。"""
+        shot_overflow = {"name": "01-mobile-overflow-check", "isMobile": True, "viewportClass": "mobile"}
+        self.assertEqual(
+            design_ledger_view._classify_way(1, shot_overflow, "移动端溢出与版式核对"),
+            "compare",
+        )
+        shot_bg = {"name": "02-background-contrast", "isMobile": True, "viewportClass": "mobile"}
+        self.assertEqual(
+            design_ledger_view._classify_way(2, shot_bg, "深色背景对比度视觉对照"),
+            "compare",
+        )
+
+    def test_numbered_and_mixed_prose_gap_sentences_extracted(self):
+        """PR #2639 第二轮修复：带序号标题与混合句中的真实未覆盖边界仍可抽取。"""
+        md = (
+            "## 3. 覆盖缺口\n\n"
+            "尚未在实体手机验证系统锁屏持续收音。其余桌面核心场景已全部覆盖。\n"
+        )
+        items = archive_report._collect_problem_items(md, [])
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["badge"], "GAP-01")
+        self.assertIn("实体手机", items[0]["detail"])
+
+    def test_derived_chapters_propagate_to_ledger_figures_and_scene_switches(self):
+        """PR #2639 第二轮修复：字幕派生跳点必须同步驱动缩略图秒数、账本 seekSec 与双端 sceneSwitches。"""
+        manifest = [
+            {"name": "01-desktop-open", "caption": "步骤 1 · 桌面 · 打开登录页", "isMobile": False},
+            {"name": "02-mobile-open", "caption": "步骤 2 · 手机 · 点击展开面板", "isMobile": True, "viewportClass": "mobile"},
+        ]
+        img_md = {m["name"]: f"![{m['caption']}](https://assets.example.test/{m['name']}.png)" for m in manifest}
+        fig_srcs = {archive_report._figure_anchor(archive_report._figure_key(m["name"])): f"https://assets.example.test/{m['name']}.png" for m in manifest}
+        subtitles = [
+            {"phase": "intent", "badge": "即将操作", "text": "打开登录页", "startSec": 2.0, "endSec": 5.0, "shotName": "01-desktop-open", "status": "pass"},
+            {"phase": "intent", "badge": "即将操作", "text": "切换手机展开面板", "startSec": 12.0, "endSec": 16.0, "shotName": "02-mobile-open", "status": "pass"},
+        ]
+        now = datetime.datetime(2026, 12, 27, 4, 10, tzinfo=datetime.timezone(datetime.timedelta(hours=8)))
+        meta = archive_report.build_meta("acc-prop", now, "cds", _make_args(verdict="pass"), "")
+        md = archive_report.assemble(
+            "功能验收 · 双端派生跳点 · 2026-12-27",
+            "## 步骤 1\n\n{{IMG:01-desktop-open}}\n\n## 步骤 2\n\n{{IMG:02-mobile-open}}\n",
+            "",
+            meta,
+            img_md=img_md,
+            manifest_names=[m["name"] for m in manifest],
+        )
+        html = archive_report.build_interactive_html(
+            "功能验收 · 双端派生跳点 · 2026-12-27",
+            "pass",
+            md,
+            manifest,
+            figure_srcs=fig_srcs,
+            video_src="data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDI=",
+            video_chapters=[],
+            video_subtitles=subtitles,
+        )
+        self.assertIn('data-shot-seek="12.00"', html)
+        self.assertIn('data-dc-seek="12.00"', html)
+        res = qr.audit_report_html(html, verdict="pass", metadata={"branch": "main"})
+        self.assertTrue(res["ok"], f"expected ok, got {res['errors']}")
+        self.assertGreaterEqual(res["metrics"]["sceneSwitchCount"], 1)
+
+    def test_cds_recent_uses_encoded_project_id_query_param(self):
+        """PR #2639 第二轮修复：线上巡检列表接口必须传 projectId 并编码。"""
+        self.assertEqual(qr._build_reports_list_path("prd-agent"), "/api/reports?projectId=prd-agent")
+        self.assertEqual(qr._build_reports_list_path("a/b c"), "/api/reports?projectId=a%2Fb%20c")
+        self.assertEqual(qr._build_reports_list_path(""), "/api/reports")
+
+    def test_run_cds_blocks_quality_gate_before_mutating_design_task_backfill(self):
+        """PR #2639 第二轮修复：VR 质量门禁拒收时绝不能先向远端 AcceptanceTask 回填结果。"""
+        import tempfile
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            shot_path = Path(tmp) / "01-step.png"
+            shot_path.write_bytes(b"\x89PNG\r\n\x1a\n")
+            manifest = [{"name": "01-step", "caption": "步骤 1 · 打开首页", "path": str(shot_path)}]
+            cfg = {"project": "prd-agent", "report": {"mode": "cds", "format": "html"}}
+            args = _make_args(verdict="conditional", force=False)
+            now = datetime.datetime(2026, 12, 27, 4, 15, tzinfo=datetime.timezone(datetime.timedelta(hours=8)))
+            design_ctx = {"taskId": "atask_guard", "task": {"id": "atask_guard", "cases": []}}
+            with mock.patch.object(
+                archive_report,
+                "_cds_upload_asset",
+                return_value=("https://assets.example.test/01-step.png", {"sizeBytes": 8, "name": "01-step.png"}),
+            ), mock.patch.object(
+                archive_report._design_bridge, "backfill_task_results"
+            ) as mock_backfill, mock.patch.object(archive_report, "_cds_call") as mock_call:
+                with self.assertRaises(RuntimeError) as ctx:
+                    archive_report.run_cds(
+                        cfg,
+                        args,
+                        "功能验收 · 门禁先于回填 · 2026-12-27",
+                        "acc-order",
+                        "## 步骤 1\n\n{{IMG:01-step}}\n",
+                        manifest,
+                        now,
+                        design_ctx=design_ctx,
+                    )
+                self.assertIn("VR-01", str(ctx.exception))
+                mock_backfill.assert_not_called()
+                mock_call.assert_not_called()
 
 
 if __name__ == "__main__":
