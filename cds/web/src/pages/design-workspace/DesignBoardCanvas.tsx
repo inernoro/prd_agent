@@ -672,9 +672,6 @@ const MemoBoardFrameIframe = memo(
 
 function isMobileBoardViewport(): boolean {
   if (typeof window === 'undefined') return false;
-  if (typeof window.matchMedia === 'function') {
-    return window.matchMedia('(max-width: 767px)').matches;
-  }
   return window.innerWidth < 768;
 }
 
@@ -858,13 +855,9 @@ export function DesignBoardCanvas({
   useEffect(() => {
     const syncMobile = () => setIsMobile(isMobileBoardViewport());
     syncMobile();
-    const mq =
-      typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 767px)') : null;
     window.addEventListener('resize', syncMobile);
-    mq?.addEventListener?.('change', syncMobile);
     return () => {
       window.removeEventListener('resize', syncMobile);
-      mq?.removeEventListener?.('change', syncMobile);
     };
   }, []);
   useEffect(() => {
