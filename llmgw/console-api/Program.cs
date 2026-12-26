@@ -7524,7 +7524,7 @@ app.MapPost("/gw/logical-models/{id}/offerings", async (HttpContext http, string
         { "UpstreamModelId", createUpstreamModelId },
         { "Protocol", string.IsNullOrWhiteSpace(body?.Protocol) ? BsonNull.Value : body.Protocol.Trim().ToLowerInvariant() },
         { "EndpointPath", string.IsNullOrWhiteSpace(body?.EndpointPath) ? BsonNull.Value : body.EndpointPath.Trim() },
-        { "Priority", Math.Clamp(body?.Priority ?? 100, 0, 10000) }, { "Weight", Math.Clamp(body?.Weight ?? 100, 1, 10000) },
+        { "Priority", Math.Clamp(body?.Priority ?? 100, 0, 10000) }, { "Weight", Math.Clamp(body?.Weight ?? 100, 0, 10000) },
         { "Enabled", true }, { "HealthStatus", 0 }, { "ConsecutiveFailures", 0 }, { "ConsecutiveSuccesses", 0 },
         { "MaxConcurrency", body?.MaxConcurrency is > 0 ? body.MaxConcurrency.Value : BsonNull.Value },
         { "RateLimitPerMinute", body?.RateLimitPerMinute is > 0 ? body.RateLimitPerMinute.Value : BsonNull.Value },
@@ -7686,7 +7686,7 @@ app.MapPut("/gw/logical-models/{logicalId}/offerings/{offeringId}", async (HttpC
     if (body.Protocol is not null) updates.Add(SetOrUnset("Protocol", body.Protocol.ToLowerInvariant()));
     if (body.EndpointPath is not null) updates.Add(SetOrUnset("EndpointPath", body.EndpointPath));
     if (body.Priority is not null) updates.Add(Builders<BsonDocument>.Update.Set("Priority", Math.Clamp(body.Priority.Value, 0, 10000)));
-    if (body.Weight is not null) updates.Add(Builders<BsonDocument>.Update.Set("Weight", Math.Clamp(body.Weight.Value, 1, 10000)));
+    if (body.Weight is not null) updates.Add(Builders<BsonDocument>.Update.Set("Weight", Math.Clamp(body.Weight.Value, 0, 10000)));
     if (body.MaxConcurrency is not null) updates.Add(body.MaxConcurrency > 0 ? Builders<BsonDocument>.Update.Set("MaxConcurrency", body.MaxConcurrency.Value) : Builders<BsonDocument>.Update.Unset("MaxConcurrency"));
     if (body.RateLimitPerMinute is not null) updates.Add(body.RateLimitPerMinute > 0 ? Builders<BsonDocument>.Update.Set("RateLimitPerMinute", body.RateLimitPerMinute.Value) : Builders<BsonDocument>.Update.Unset("RateLimitPerMinute"));
     if (body.Notes is not null) updates.Add(SetOrUnset("Notes", body.Notes));
@@ -19478,7 +19478,7 @@ static void ApplyModelOfferingUpdate(BsonDocument document, UpdateModelOfferingR
     SetOrRemove("Protocol", body.Protocol?.ToLowerInvariant());
     SetOrRemove("EndpointPath", body.EndpointPath);
     if (body.Priority is not null) document["Priority"] = Math.Clamp(body.Priority.Value, 0, 10000);
-    if (body.Weight is not null) document["Weight"] = Math.Clamp(body.Weight.Value, 1, 10000);
+    if (body.Weight is not null) document["Weight"] = Math.Clamp(body.Weight.Value, 0, 10000);
     if (body.MaxConcurrency is not null)
     {
         if (body.MaxConcurrency > 0) document["MaxConcurrency"] = body.MaxConcurrency.Value;

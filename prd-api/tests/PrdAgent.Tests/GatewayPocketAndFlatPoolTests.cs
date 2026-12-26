@@ -703,6 +703,22 @@ public sealed class GatewayPocketAndFlatPoolTests
         Assert.Empty(barkEvents);
     }
 
+    [Fact]
+    public void ConsoleApiOfferingWriteAndPreviewPaths_PreserveZeroWeightStandbyInsteadOfClampingToOne()
+    {
+        var dir = new System.IO.DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, "llmgw", "console-api", "Program.cs")))
+            dir = dir.Parent;
+        Assert.NotNull(dir);
+        var program = System.IO.File.ReadAllText(System.IO.Path.Combine(dir!.FullName, "llmgw", "console-api", "Program.cs"));
+
+        Assert.Contains("Math.Clamp(body?.Weight ?? 100, 0, 10000)", program, StringComparison.Ordinal);
+        Assert.Contains("Builders<BsonDocument>.Update.Set(\"Weight\", Math.Clamp(body.Weight.Value, 0, 10000))", program, StringComparison.Ordinal);
+        Assert.Contains("document[\"Weight\"] = Math.Clamp(body.Weight.Value, 0, 10000);", program, StringComparison.Ordinal);
+        Assert.DoesNotContain("Math.Clamp(body?.Weight ?? 100, 1, 10000)", program, StringComparison.Ordinal);
+        Assert.DoesNotContain("Math.Clamp(body.Weight.Value, 1, 10000)", program, StringComparison.Ordinal);
+    }
+
     private static ModelResolutionResult BuildPocketResolution(bool isRefillTrialOnSlot2 = false, string? pocketKeyFingerprint = null) => new()
     {
         Success = true,
