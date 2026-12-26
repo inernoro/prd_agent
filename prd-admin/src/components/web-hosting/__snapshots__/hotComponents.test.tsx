@@ -106,7 +106,7 @@ describe('热点组件结构基线', () => {
   it('右栏 · 选中一个站点', async () => {
     await expect(snap(
       <SiteSelectionPanel
-        site={site} links={[link]} visitorCount={4}
+        site={site} links={[link]} visitorCount={4} onOpenSite={noop}
         onGuestPreview={noop} onManageShares={noop} onCreateShare={noop} onClearSelection={noop}
       />,
     )).toMatchFileSnapshot('./rail-selection.snap');
@@ -115,7 +115,7 @@ describe('热点组件结构基线', () => {
   it('右栏 · 选中一个站点但一条有效链接都没有（空态分支）', async () => {
     await expect(snap(
       <SiteSelectionPanel
-        site={site} links={[]} onGuestPreview={noop} onManageShares={noop}
+        site={site} links={[]} onOpenSite={noop} onGuestPreview={noop} onManageShares={noop}
         onCreateShare={noop} onClearSelection={noop}
       />,
     )).toMatchFileSnapshot('./rail-selection-empty.snap');

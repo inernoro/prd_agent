@@ -135,6 +135,7 @@ export function SiteSelectionPanel({
   visitorCount,
   pauseLivePreview,
   menuActions = [],
+  onOpenSite,
   onGuestPreview,
   onManageShares,
   onCreateShare,
@@ -148,6 +149,7 @@ export function SiteSelectionPanel({
   pauseLivePreview?: boolean;
   /** 和卡片「更多」同一份操作 */
   menuActions?: CardMoreAction[];
+  onOpenSite: (site: HostedSite) => void;
   onGuestPreview: (site: HostedSite) => void;
   onManageShares: (site: HostedSite) => void;
   /** 分享下拉要就地弹在按钮下方，所以回调带上那枚按钮当锚点 */
@@ -179,11 +181,17 @@ export function SiteSelectionPanel({
         ) : isPdfSite(site) ? (
           <PdfThumbnail sizeBytes={site.files.find((f) => f.path?.toLowerCase().endsWith('.pdf'))?.size ?? site.totalSize} className="h-full w-full" />
         ) : (
-          <SitePreview site={site} url={site.siteUrl} className="h-full w-full" paused={pauseLivePreview} />
+          <SitePreview site={site} url={site.siteUrl} className="h-full w-full" paused={pauseLivePreview} decorative />
         )}
+        <button type="button" aria-label={`打开网页「${site.title}」`} title={`打开网页「${site.title}」`}
+          className="absolute inset-0 z-30 cursor-pointer rounded-[inherit] hover:bg-black/5 focus-visible:outline focus-visible:-outline-offset-2"
+          onClick={() => onOpenSite(site)} />
       </div>
       <div>
-        <h2 className="qr-title">{site.title}</h2>
+        <h2>
+          <button type="button" className="qr-title cursor-pointer text-left hover:underline focus-visible:underline"
+            title={site.title} onClick={() => onOpenSite(site)}>{site.title}</button>
+        </h2>
         <p className="qr-meta" style={{ marginTop: 2 }}>{fmtSize(site.totalSize)} · 更新于 {relativeTime(site.updatedAt, now)}</p>
       </div>
 

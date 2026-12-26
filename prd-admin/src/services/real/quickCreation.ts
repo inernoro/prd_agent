@@ -1,4 +1,4 @@
-import { FilmDeliveryError, filmAddress, preferredFilmAudio, readDirectFilm, type FilmGrant } from './directFilm';
+import { FilmDeliveryError, filmAddress, preferredFilmAudio, readDirectFilm, withFilmRequestTimeout, type FilmGrant } from './directFilm';
 import { ApiDownloadError, apiDownload, apiRequest, resolveApiUrl } from '@/services/real/apiClient';
 import { useAuthStore } from '@/stores/authStore';
 import { connectSse } from '@/lib/useSseStream';
@@ -89,7 +89,15 @@ export function approveQuickCreationTrial(runId: string) {
 }
 
 async function loadQuickFilm(runId: string, codec: 'aac' | 'opus', player: boolean, signal?: AbortSignal) {
-  const request = () => apiDownload(`${base}/runs/${encodeURIComponent(runId)}/film-bundle?player=${player}&filmAudio=${codec}`, 'film-bundle', false, false, signal);
+  const path = `${base}/runs/${encodeURIComponent(runId)}/film-bundle?player=${player}&filmAudio=${codec}`;
+  const request = () => withFilmRequestTimeout(
+    requestSignal => apiDownload(path, 'film-bundle', false, false, requestSignal), signal,
+  ).catch((error: unknown) => {
+    signal?.throwIfAborted();
+    if (error instanceof FilmDeliveryError) throw error;
+    if (error instanceof ApiDownloadError) throw new FilmDeliveryError(error.message);
+    throw new FilmDeliveryError('影片画面和配音没有下载完成，请检查网络后重试。');
+  });
   signal?.throwIfAborted();
   const file = await request();
   signal?.throwIfAborted();
@@ -99,14 +107,14 @@ async function loadQuickFilm(runId: string, codec: 'aac' | 'opus', player: boole
     const grant = JSON.parse(await file.blob.text()) as FilmGrant;
     return readDirectFilm(grant, async () => {
       const retry = await request();
-      if (retry.contentType.split(';')[0] !== mediaType) throw new Error('请重新打开影片');
+      if (retry.contentType.split(';')[0] !== mediaType) throw new FilmDeliveryError('影片已更新，请重新打开。');
       return JSON.parse(await retry.blob.text()) as FilmGrant;
     }, signal);
   }
   // 非 COS 部署仍使用原有的播放器和播放包。
   if (player && type === 'text/html') return { html: await file.blob.text(), bundle: undefined };
   if (!player && type === 'application/json') return { html: '', bundle: JSON.parse(await file.blob.text()) as QcPlayBundle };
-  throw new Error('影片播放器暂未就绪');
+  throw new FilmDeliveryError('影片播放器暂未就绪，请稍后重试。');
 }
 
 export async function readQuickCreationBundle(runId: string, signal?: AbortSignal) {

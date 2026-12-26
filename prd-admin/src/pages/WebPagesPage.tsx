@@ -2258,6 +2258,7 @@ export default function WebPagesPage() {
                   omitShare: true,
                   ...siteActionHandlers(selectedSite),
                 }).menu}
+                onOpenSite={(site) => void openRelatedSite(site.id)}
                 onGuestPreview={(site) => handleVisitSite(site)}
                 onManageShares={(site) => { setShareTargetId(site.id); setShowSharesPanel(true); }}
                 onCreateShare={(site, anchor) => handleShare(site.id, anchor)}

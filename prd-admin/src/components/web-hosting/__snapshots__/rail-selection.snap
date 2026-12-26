@@ -7,9 +7,11 @@ div {aspect-ratio:16 / 10}
   div .h-full.w-full {overflow:hidden;position:relative}
     div .absolute.flex.flex-col.gap-1.inset-0.items-center.justify-center
       svg
+  button .absolute.inset-0.z-30 [aria-label=打开网页「多租户架构设计」 type=button]
 div
   h2
-    "多租户架构设计"
+    button .text-left [type=button]
+      "多租户架构设计"
   p {margin-top:2px}
     "11.0 KB · 更新于 12 小时前"
 div
