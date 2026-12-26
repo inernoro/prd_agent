@@ -135,9 +135,44 @@ public class TaskExecutionLeaseRenewalTests
         Assert.True(lease.IsLost);
     }
 
-    private sealed class StubTaskExecutionCoordinator(Func<TaskExecutionLeaseProof, Task<bool>> onRenew) : ITaskExecutionCoordinator
+    [Fact]
+    public async Task DisposeWhileInFlightRenewalThrowsWrappedException_DoesNotMarkLeaseLost()
     {
-        public Task<bool> RenewAsync(TaskExecutionLeaseProof proof, CancellationToken ct) => onRenew(proof);
+        var enteredRenewal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinator = new StubTaskExecutionCoordinator(async (_, ct) =>
+        {
+            enteredRenewal.TrySetResult();
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), ct);
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                // 模拟存储层将取消包装为 503 异常抛出
+                throw new TaskExecutionAdmissionException("TASK_EXECUTION_UNAVAILABLE", "aborted during shutdown", 503);
+            }
+        });
+
+        var lease = new TaskExecutionLease(
+            coordinator,
+            SampleProof,
+            renewInterval: TimeSpan.FromMilliseconds(20),
+            transientRetryInterval: TimeSpan.FromMilliseconds(15),
+            maxUnrenewedWindow: TimeSpan.FromMilliseconds(800));
+
+        await enteredRenewal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await lease.DisposeAsync();
+
+        Assert.False(lease.IsLost);
+    }
+
+    private sealed class StubTaskExecutionCoordinator(Func<TaskExecutionLeaseProof, CancellationToken, Task<bool>> onRenew) : ITaskExecutionCoordinator
+    {
+        public StubTaskExecutionCoordinator(Func<TaskExecutionLeaseProof, Task<bool>> simpleOnRenew)
+            : this((proof, _) => simpleOnRenew(proof)) { }
+
+        public Task<bool> RenewAsync(TaskExecutionLeaseProof proof, CancellationToken ct) => onRenew(proof, ct);
         public Task<bool> CompleteAsync(TaskExecutionLeaseProof proof, CancellationToken ct) => Task.FromResult(true);
         public Task<TaskExecutionAdmission> RegisterAsync(GatewayTaskPermitRecord permit, bool inline, CancellationToken ct) => throw new NotSupportedException();
         public Task<TaskExecutionLease> AcquireAsync(string permitId, string? runId, CancellationToken ct) => throw new NotSupportedException();

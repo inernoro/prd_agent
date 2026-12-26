@@ -126,12 +126,20 @@ public sealed class TaskExecutionLease : IAsyncDisposable
                 }
                 catch (TaskExecutionAdmissionException ex) when (ex.StatusCode is >= 400 and < 500)
                 {
+                    if (_stop.IsCancellationRequested)
+                    {
+                        return;
+                    }
                     // 4xx（如账号或触发凭据被停用 TASK_TRIGGER_REVOKED）属于确定性撤销，立即终止续期
                     _lost.Cancel();
                     return;
                 }
                 catch (Exception)
                 {
+                    if (_stop.IsCancellationRequested)
+                    {
+                        return;
+                    }
                     // 瞬时数据库抖动或网络超时（如 503 TASK_EXECUTION_UNAVAILABLE）：在剩余有效租约窗口内快速重试；
                     // 若当次调用本身已耗尽剩余窗口（callCts 超时或 WaitAsync 超时），立即触发 LostToken 失败关闭，绝不越过持久租约 TTL。
                     var elapsed = TimeSpan.FromMilliseconds(Environment.TickCount64 - lastConfirmedTicks);
