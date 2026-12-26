@@ -74,7 +74,10 @@ function snapshot(deps: Dependencies, a: Args, deploying: boolean) {
   const { stateService: state, config } = deps;
   const b = state.getBranch(a.branchId);
   if (isPreviewInstance() || !b || b.mirror || b.archive || b.deleting || b.projectId !== a.projectId) throw configError();
-  if (isRemoteExecutorOwned(b.executorId)) throw new DatabaseApprovalError('sqlserver_preview_local_only');
+  // At approval the recorded owner is the only placement we can check. On
+  // deployment the master-only launch hook proves locality. executorId can
+  // still point to the previous host after explicitly choosing the master.
+  if (!deploying && isRemoteExecutorOwned(b.executorId)) throw new DatabaseApprovalError('sqlserver_preview_local_only');
   const sql = service(state, a.projectId, a.resourceId);
   const appConfig = service(state, a.projectId, a.configResourceId);
   const redis = service(state, a.projectId, a.redisResourceId);

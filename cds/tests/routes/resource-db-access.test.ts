@@ -1098,7 +1098,22 @@ describe('resource database access', () => {
         expect(h.sql()).not.toContain('CREATE LOGIN');
       });
 
-      it.each(['explicit', 'auto'])('审批后 %s 调度到远端时在交接前拒绝迁移', async placement => {
+      it('切回主控本机时允许旧远端归属，仍复核实际镜像并在迁移后授权', async () => {
+        const h = await scenario();
+        const submitted = await submitPreview();
+        expect((await approve(submitted.body.request.id)).receipt.status).toBe('completed');
+        h.entry.executorId = 'remote-1';
+        h.env.DatabaseMigration__Enabled = 'true';
+        await expect(h.attach(h.runtime('sha256:' + '0'.repeat(64)))).rejects.toMatchObject({ code: 'sqlserver_target_changed' });
+        const runtime = h.runtime();
+        const grant = await h.attach(runtime);
+        expect(runtime.env.DatabaseMigration__Owner).toBe([args.projectId, args.branchId, args.resourceId].join('|'));
+        expect(h.sql()).not.toContain('GRANT SELECT ON OBJECT');
+        await grant!();
+        expect(h.sql()).toContain('GRANT SELECT ON OBJECT::[dbo].[Activity] TO [preview_ro]');
+      });
+
+      it.each(['explicit', 'auto', 'sticky'])('审批后 %s 调度到远端时在交接前拒绝迁移', async placement => {
         // A locally available image reaches dispatch without a registry wait queue.
         const h = await scenario(true);
         const submitted = await submitPreview();
@@ -1109,13 +1124,15 @@ describe('resource database access', () => {
         expect(requiresLocalSqlServerPreview(h.stateService, { ...h.entry, id: 'other' }, profiles)).toBe(false);
         new ExecutorRegistry(h.stateService).register({ id: 'remote-1', host: '127.0.0.1', port: 1,
           capacity: { maxBranches: 8, memoryMB: 4096, cpuCores: 2 } });
+        const previousExecutor = placement === 'sticky' ? 'remote-1' : undefined;
+        h.entry.executorId = previousExecutor;
         const remote = vi.fn().mockRejectedValue(new Error('unexpected executor request'));
         vi.stubGlobal('fetch', remote);
         const result = await request(server!, 'POST', `/api/branches/${args.branchId}/deploy`,
           { commitSha: sha, ...(placement === 'explicit' ? { targetExecutorId: 'remote-1' } : {}) }, project);
         expect(result.body).toMatchObject({ error: 'sqlserver_preview_local_only' });
         expect(result.status).toBe(409);
-        expect(h.entry.executorId).toBeUndefined();
+        expect(h.entry.executorId).toBe(previousExecutor);
         expect(remote).not.toHaveBeenCalled();
       });
 
