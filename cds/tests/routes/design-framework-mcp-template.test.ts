@@ -179,20 +179,28 @@ describe('Design Framework MCP Code Template & Compliance Validator', () => {
         expect(tpl.codeFramework.tokensCss).toContain('#7C3AED');
         expect(tpl.codeFramework.tokensCss).toContain('#03080A');
         expect(tpl.codeFramework.tokensCss).toContain('#0C1114');
+        expect(tpl.codeFramework.tokensCss).toMatch(/:root\s*\{[\s\S]*--font-sans:/);
+        expect(tpl.codeFramework.htmlPrototypeTemplate).toContain('lg-mobile-nav-btn');
         expect(tpl.codeFramework.reactPageTemplateTsx).toContain('PageHead');
+        expect(tpl.codeFramework.reactPageTemplateTsx).not.toContain('<div className="a3-actions">');
 
-        // Reject missing 56px topbar or twin primary buttons on FW-LLMGW
+        // Reject missing 56px topbar or twin primary buttons on FW-LLMGW (both HTML and TSX)
         const brokenGwHtml = (tpl.codeFramework.htmlPrototypeTemplate as string)
           .replaceAll('lg-console-header', 'removed-header')
           .replace(
             '<button type="button" class="a3-btn">次要操作</button>',
             '<button type="button" class="a3-btn is-primary">重复主操作</button>',
           );
+        const brokenGwTsx = (tpl.codeFramework.reactPageTemplateTsx as string).replace(
+          '<button type="button" className="a3-btn is-primary">执行主操作</button>',
+          '<button type="button" className="a3-btn is-primary">主操作一</button><button type="button" className="a3-btn is-primary">主操作二</button>',
+        );
         const brokenGwVal = JSON.parse(
           (
             await callTool('cds_framework_validate', {
               frameworkId: 'FW-LLMGW',
               html: brokenGwHtml,
+              tsx: brokenGwTsx,
               tier: 'strict',
               strict: true,
             })
@@ -200,7 +208,7 @@ describe('Design Framework MCP Code Template & Compliance Validator', () => {
         );
         expect(brokenGwVal.passed).toBe(false);
         expect(brokenGwVal.issues.some((i: { ruleId: string }) => i.ruleId === 'G-SHELL-CONTRACT')).toBe(true);
-        expect(brokenGwVal.issues.some((i: { ruleId: string }) => i.ruleId === 'G-SINGLE-PRIMARY-CTA')).toBe(true);
+        expect(brokenGwVal.issues.filter((i: { ruleId: string }) => i.ruleId === 'G-SINGLE-PRIMARY-CTA').length).toBeGreaterThanOrEqual(2);
       }
 
       const valRes = await callTool('cds_framework_validate', {

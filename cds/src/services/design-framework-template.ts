@@ -2739,10 +2739,12 @@ function buildLlmgwFrameworkTemplates(
   const tokensCss = `/* FW-LLMGW (LLMGW 统一模型网关 · A3 安静精密) 权威代码框架样式表
  * 权威源：llmgw/web/src/theme.css + llmgw/web/src/components/a3/a3.css + ConsoleLayout.tsx
  * A3 着色铁律：正常状态写灰字；只有待处理与失败着色；#7C3AED 实底紫只给每屏唯一主按钮。 */
-[data-theme='light'], :root:not([data-theme='dark']) {
-  color-scheme: light;
+:root {
   --font-sans: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', -apple-system, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, 'Cascadia Mono', Consolas, monospace;
+}
+[data-theme='light'], :root:not([data-theme='dark']) {
+  color-scheme: light;
   --bg-page: ${bgPage.light};
   --bg-surface: ${bgSurface.light};
   --bg-elevated: ${bgElevated.light};
@@ -2873,17 +2875,37 @@ html, body {
 .a3-dot.is-ok { background: var(--ok); }
 .a3-dot.is-warn { background: var(--warn); }
 .a3-dot.is-err { background: var(--err); }
+.lg-mobile-nav-btn {
+  display: none; align-items: center; justify-content: center; width: 32px; height: 32px; flex-shrink: 0;
+  border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); cursor: pointer;
+}
+.lg-mobile-search { display: none; }
 @media (max-width: 860px) {
-  .lg-console-sidebar, .lg-global-search { display: none; }
+  .lg-console-header { padding: 0 12px; gap: 8px; }
+  .lg-mobile-nav-btn { display: inline-flex; }
+  .lg-console-brand { flex: 0 1 auto; min-width: 0; font-size: 13px; }
+  .lg-tenant-btn, .lg-global-search, .lg-header-link { display: none; }
+  .lg-console-body { position: relative; }
+  .lg-console-sidebar {
+    display: none; position: fixed; top: 56px; left: 0; bottom: 0; z-index: 40;
+    width: min(260px, 82vw); box-shadow: 8px 0 24px rgba(0, 0, 0, 0.16);
+  }
+  .lg-console-sidebar.is-open { display: flex; }
+  .lg-mobile-search {
+    display: flex; align-items: center; gap: 6px; height: 34px; margin-bottom: 10px; padding: 0 10px;
+    border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--bg-input); color: var(--text-muted); font-size: 12px;
+  }
   .a3-head { padding: 16px 16px 0; flex-direction: column; }
   .a3-notice, .a3-kpis { margin-left: 16px; margin-right: 16px; }
   .a3-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 14px; }
+  .a3-kpi:nth-child(odd) { border-left: 0; padding-left: 0; }
 }
 `;
 
   const safeTitle = escapeHtmlText(opts.featureTitle);
   const safeSub = escapeHtmlText(opts.featureSubtitle);
   const pulseSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="width:16px;height:16px"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>`;
+  const menuSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="width:16px;height:16px"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>`;
 
   const htmlPrototypeTemplate = `<!doctype html>
 <html lang="zh-CN" data-theme="light">
@@ -2896,6 +2918,7 @@ html, body {
 <body>
   <div class="lg-console-shell" data-shell="FW-LLMGW">
     <header class="lg-console-header">
+      <button type="button" class="lg-mobile-nav-btn" id="fw-nav-btn" aria-label="展开导航菜单" aria-expanded="false">${menuSvg}</button>
       <div class="lg-console-brand">
         <span class="lg-brand-mark">${pulseSvg}</span>
         <span>LLM Gateway</span>
@@ -2903,14 +2926,15 @@ html, body {
       <div class="lg-tenant-btn"><small>组织</small><strong>MAP Internal</strong></div>
       <div class="lg-global-search"><span>按 requestId 定位请求</span><kbd>Enter</kbd></div>
       <div class="lg-header-actions">
-        <span>相关教程</span>
-        <span>文档</span>
+        <span class="lg-header-link">相关教程</span>
+        <span class="lg-header-link">文档</span>
         <button type="button" class="lg-header-btn" id="fw-theme-btn">切换主题</button>
         <span class="lg-user-avatar">管</span>
       </div>
     </header>
     <div class="lg-console-body">
-      <aside class="lg-console-sidebar" aria-label="主导航">
+      <aside class="lg-console-sidebar" id="fw-sidebar" aria-label="主导航">
+        <div class="lg-mobile-search"><span>按 requestId 定位请求</span></div>
         <div class="lg-nav-group-label">工作区</div>
         <a class="lg-nav-link is-active" href="#">${safeTitle}</a>
         <a class="lg-nav-link" href="#">请求记录</a>
@@ -2961,6 +2985,20 @@ html, body {
         var next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
         document.documentElement.setAttribute('data-theme', next);
       });
+      var navBtn = document.getElementById('fw-nav-btn');
+      var sidebar = document.getElementById('fw-sidebar');
+      if (navBtn && sidebar) {
+        navBtn.addEventListener('click', function () {
+          var open = sidebar.classList.toggle('is-open');
+          navBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        });
+        document.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape' && sidebar.classList.contains('is-open')) {
+            sidebar.classList.remove('is-open');
+            navBtn.setAttribute('aria-expanded', 'false');
+          }
+        });
+      }
     })();
   </script>
 </body>
@@ -2986,7 +3024,7 @@ export function ${opts.componentName}Page(): JSX.Element {
         title="${jsxTitle}"
         meta={<span>${jsxSub}</span>}
         actions={
-          <div className="a3-actions">
+          <>
             <Seg
               label="状态筛选"
               value={filter}
@@ -2997,7 +3035,7 @@ export function ${opts.componentName}Page(): JSX.Element {
               ]}
             />
             <button type="button" className="a3-btn is-primary">执行主操作</button>
-          </div>
+          </>
         }
       />
     </div>
@@ -4010,6 +4048,36 @@ export function validateFrameworkCode(
           message: `React 页头操作区同时出现了 ${primaryButtons.length} 个默认实心主 <Button>（缺省 variant 即为主按钮）`,
           evidence: primaryButtons.join(' '),
           fixHint: '页头仅保留 1 个主 <Button>，其余辅助动作必须显式声明 variant="outline" 或 variant="ghost"。',
+        });
+      }
+    }
+    const a3TsxBlocks: string[] = [
+      ...(tsx.match(/className=["'][^"']*a3-actions[^"']*["'][^>]*>([\s\S]*?)<\/div>/g) ?? []),
+    ];
+    for (const m of tsx.matchAll(/\bactions=\s*\{/g)) {
+      const start = (m.index ?? 0) + m[0].length;
+      let depth = 1;
+      let i = start;
+      while (i < tsx.length && depth > 0) {
+        if (tsx[i] === '{') depth++;
+        else if (tsx[i] === '}') depth--;
+        i++;
+      }
+      if (depth === 0) {
+        a3TsxBlocks.push(tsx.slice(start, i - 1));
+      }
+    }
+    for (const block of a3TsxBlocks) {
+      const primaryA3 = block.match(/\ba3-btn\b[^"']*\bis-primary\b|\bis-primary\b[^"']*\ba3-btn\b/g) ?? [];
+      if (primaryA3.length > 1) {
+        ctaClean = false;
+        issues.push({
+          ruleId: 'G-SINGLE-PRIMARY-CTA',
+          severity: structuralSeverity,
+          source: 'tsx',
+          message: `React A3 页头操作区同时出现了 ${primaryA3.length} 个实心主按钮（违反每屏唯一主动作原则）`,
+          evidence: primaryA3.join(' '),
+          fixHint: 'A3 页头仅保留 1 个 className="a3-btn is-primary" 主按钮，其余降为 className="a3-btn"。',
         });
       }
     }
