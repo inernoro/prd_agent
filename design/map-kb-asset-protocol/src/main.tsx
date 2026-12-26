@@ -1,4 +1,4 @@
-/* 正式设计稿入口：挂载于 MAP 正式 AppShell 内，分别呈现 3 处页面真实变更、概念协议边界与山野手机端视图。 */
+/* 正式设计稿入口：后台页面挂在正式 AppShell 内，访客分享页按真实 /s/lib/:token 形态独立呈现。 */
 import { demoApi } from './sandbox';
 import { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -8,22 +8,20 @@ import { useAuthStore } from '@/stores/authStore';
 import { useDailyTipsStore } from '@/stores/dailyTipsStore';
 import { useMobileThemeStore } from '@/stores/mobileThemeStore';
 import { KbUploadPage } from './pages/KbUploadPage';
-import { KbSharePanelPage } from './pages/KbSharePanelPage';
-import { KbGuestCodePage } from './pages/KbGuestCodePage';
-import { KbGuestGatePage } from './pages/KbGuestGatePage';
-import { KbConceptsPage } from './pages/KbConceptsPage';
+import { KbGuestSharePage } from './pages/KbGuestSharePage';
 import { KbMobileUploadPage } from './pages/KbMobileUploadPage';
 import '@/styles/tailwind.css';
 import '@/styles/tokens.css';
 import '@/styles/globals.css';
 
+/* 沿用 MAP 正式侧栏菜单结构，不新增独立网盘导航项 */
 const MENU = [
-  { appKey: 'kb-upload', path: '/kb/upload', label: '上传升级', description: '页面变更 01', icon: 'Library', group: 'tools', sortOrder: 1 },
-  { appKey: 'kb-share-panel', path: '/kb/share-panel', label: '分享设置', description: '页面变更 02', icon: 'Globe', group: 'tools', sortOrder: 2 },
-  { appKey: 'kb-guest-code', path: '/kb/guest-code', label: '提取码', description: '页面变更 03a', icon: 'FileText', group: 'tools', sortOrder: 3 },
-  { appKey: 'kb-guest-gate', path: '/kb/guest-gate', label: '访客门禁', description: '页面变更 03b', icon: 'UserCog', group: 'tools', sortOrder: 4 },
-  { appKey: 'kb-concepts', path: '/kb/concepts', label: '概念协议', description: '非新增页面说明', icon: 'Plug', group: 'tools', sortOrder: 5 },
-  { appKey: 'kb-mobile-upload', path: '/kb/mobile-upload', label: '手机端', description: '山野移动端', icon: 'Smartphone', group: 'tools', sortOrder: 6 },
+  { appKey: 'home', path: '/', label: '首页', description: null, icon: 'LayoutDashboard', group: 'home', sortOrder: 1 },
+  { appKey: 'ai-toolbox', path: '/ai-toolbox', label: '百宝箱', description: null, icon: 'Sparkles', group: 'tools', sortOrder: 10 },
+  { appKey: 'workflow-agent', path: '/workflow-agent', label: '工作流', description: null, icon: 'Workflow', group: 'tools', sortOrder: 20 },
+  { appKey: 'web-pages', path: '/web-pages', label: '网页托管', description: null, icon: 'Globe', group: 'personal', sortOrder: 45 },
+  { appKey: 'document-store', path: '/kb/upload', label: '知识库', description: null, icon: 'Library', group: 'personal', sortOrder: 46 },
+  { appKey: 'settings', path: '/settings', label: '设置', description: null, icon: 'UserCog', group: 'admin', sortOrder: 70 },
 ];
 
 demoApi(/\/menu-catalog/, () => ({ items: MENU }));
@@ -61,12 +59,16 @@ createRoot(document.getElementById('root')!).render(
   <MemoryRouter initialEntries={[routeOf()]}>
     <FollowHash />
     <Routes>
+      {/* 访客公开分享页：无后台左侧导航栏，与真实 LibraryShareViewPage 一致 */}
+      <Route path="/kb/guest-code" element={<KbGuestSharePage initialState="code" />} />
+      <Route path="/kb/guest-login" element={<KbGuestSharePage initialState="login" />} />
+      <Route path="/kb/guest-team" element={<KbGuestSharePage initialState="team" />} />
+      <Route path="/kb/guest-readonly" element={<KbGuestSharePage initialState="readonly" />} />
+
+      {/* 后台知识库工作区与弹窗：挂载于正式 AppShell */}
       <Route element={<AppShell />}>
         <Route path="/kb/upload" element={<KbUploadPage />} />
-        <Route path="/kb/share-panel" element={<KbSharePanelPage />} />
-        <Route path="/kb/guest-code" element={<KbGuestCodePage />} />
-        <Route path="/kb/guest-gate" element={<KbGuestGatePage />} />
-        <Route path="/kb/concepts" element={<KbConceptsPage />} />
+        <Route path="/kb/share-modal" element={<KbUploadPage defaultShareOpen />} />
         <Route path="/kb/mobile-upload" element={<KbMobileUploadPage />} />
         <Route path="*" element={<KbUploadPage />} />
       </Route>

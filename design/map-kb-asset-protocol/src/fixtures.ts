@@ -1,128 +1,178 @@
 /* 演示固件数据：全部虚构，不含真实姓名、邮箱、站点或凭据 */
 import type { DocumentStoreShareLink } from '@/services/contracts/documentStore';
 
-export interface DemoStoreItem {
-  id: string;
-  name: string;
-  fileCount: number;
-  usedLabel: string;
-}
-
 export interface DemoAssetEntry {
   id: string;
-  storeId: string;
   title: string;
+  category: 'docs' | 'media';
   format: string;
+  mimeType: string;
   sizeLabel: string;
-  mode: 'inline' | 'chunked' | 'instant';
-  status: 'indexed' | 'streaming' | 'mapped';
+  lineage: string;
+  statusLabel: string;
+  statusTone: 'success' | 'warning' | 'subtle';
+  mobileBadge: string;
   updatedAt: string;
+  summary: string;
+  sections: Array<{ heading: string; body: string }>;
 }
 
-export interface UploadScenario {
-  id: 'chunked-286m' | 'instant-12m' | 'quota-block';
-  label: string;
-  fileName: string;
-  sizeLabel: string;
-  format: string;
-  strategy: string;
-  resultStatus: 'done' | 'blocked';
-  stageSummary: string;
-  detailText: string;
-}
+export const DEMO_STORAGE_QUOTA = {
+  storeName: '产品研发资产库',
+  usedLabel: '3.84 GB',
+  totalLabel: '10.0 GB',
+  usedPercent: 38.4,
+  maxFileLabel: '单文件上限 2 GB',
+  activeSessions: 1,
+  maxSessions: 3,
+};
 
-export const DEMO_STORES: DemoStoreItem[] = [
-  { id: 'store-product', name: '产品研发资产库', fileCount: 18, usedLabel: '2.4 GB' },
-  { id: 'store-review', name: '季度评审音视频归档', fileCount: 9, usedLabel: '4.1 GB' },
-  { id: 'store-sync', name: '外部文档镜像仓', fileCount: 27, usedLabel: '0.8 GB' },
-];
+export const INITIAL_CHUNK_UPLOAD = {
+  fileName: '2026-Q4-客户访谈原始录屏.mp4',
+  sizeLabel: '642 MB',
+  uploadedParts: 115,
+  totalParts: 180,
+  percent: 64,
+  note: '8 MB/片 · 首片魔数校验通过（MP4）· 顺序流直写对象存储临时分片',
+};
+
+export const INSTANT_UPLOAD_ENTRY: DemoAssetEntry = {
+  id: 'entry-instant',
+  title: '2026-Q4-版本发布核对清单.pdf',
+  category: 'docs',
+  format: 'PDF 文档',
+  mimeType: 'application/pdf',
+  sizeLabel: '12.4 MB',
+  lineage: 'docs/release/2026-q4-checklist.pdf',
+  statusLabel: '同户秒传 · 已索引',
+  statusTone: 'success',
+  mobileBadge: '可检索',
+  updatedAt: '刚刚',
+  summary: '已命中当前账号历史内容摘要（SHA-256），0 秒复用对象键入库并完成全文索引。',
+  sections: [
+    {
+      heading: '发布前核对范围',
+      body: '涵盖上传通道分片完整性、个人配额原子预检、分享链接门禁响应与原件下载沙箱响应头四项核心指标。',
+    },
+    {
+      heading: '内容寻址校验记录',
+      body: '客户端在 64 MB 阈值内预计算 SHA-256 摘要，服务端仅在当前账号自有存储域内匹配复用，不跨用户共享探测结果。',
+    },
+  ],
+};
 
 export const DEMO_ENTRIES: DemoAssetEntry[] = [
   {
-    id: 'e-1',
-    storeId: 'store-product',
-    title: '2026 平台知识库协议规范.md',
-    format: 'Markdown',
-    sizeLabel: '42 KB',
-    mode: 'inline',
-    status: 'indexed',
-    updatedAt: '10 分钟前',
-  },
-  {
-    id: 'e-2',
-    storeId: 'store-product',
-    title: '端到端演练录屏与解说.mp4',
-    format: 'MP4 视频',
-    sizeLabel: '286 MB',
-    mode: 'chunked',
-    status: 'indexed',
-    updatedAt: '35 分钟前',
-  },
-  {
-    id: 'e-3',
-    storeId: 'store-product',
-    title: '企业客户方案合集.pptx',
-    format: 'PPTX 演示稿',
-    sizeLabel: '48 MB',
-    mode: 'chunked',
-    status: 'indexed',
-    updatedAt: '2 小时前',
-  },
-  {
-    id: 'e-4',
-    storeId: 'store-product',
-    title: '安全合规审计材料包.zip',
-    format: 'ZIP 归档',
-    sizeLabel: '124 MB',
-    mode: 'instant',
-    status: 'indexed',
-    updatedAt: '昨天',
-  },
-  {
-    id: 'e-5',
-    storeId: 'store-product',
-    title: '架构评审白板说明.pdf',
+    id: 'entry-spec',
+    title: 'MAP 知识库开放协议架构白皮书.pdf',
+    category: 'docs',
     format: 'PDF 文档',
-    sizeLabel: '12 MB',
-    mode: 'instant',
-    status: 'mapped',
+    mimeType: 'application/pdf',
+    sizeLabel: '18.4 MB',
+    lineage: 'docs/spec/kbp-v1.pdf',
+    statusLabel: '已提取正文与向量索引',
+    statusTone: 'success',
+    mobileBadge: '可检索',
+    updatedAt: '10 分钟前',
+    summary: '统一定义 MAP 知识库资产空间的流式分片上传、无损血缘增量同步、失败关闭权限映射与双模安全检索契约。',
+    sections: [
+      {
+        heading: '1. 流式分片与租户隔离',
+        body: '超过 20 MB 的多类型文件自动切换 8 MB 顺序流式分片写入，单文件支持至 2 GB，服务端不缓冲整包内容；按账号实施 10 GB 配额与 3 个并发上传会话上限。',
+      },
+      {
+        heading: '2. 受控分享与防下载门禁',
+        body: '所有分享端点共用同一道服务端鉴权门禁，支持持链接可看、仅登录用户、仅共享团队三级门槛与 4-32 位提取码校验；关闭原件下载时响应彻底屏蔽原件地址并拦截下载流。',
+      },
+      {
+        heading: '3. 开放协议与智能体互通',
+        body: '第三方平台与本地同步工具通过标准能力声明、血缘清单差量比对及短期上传票据接入，无需为单个平台重复编写适配代码，所有检索召回在返回前逐条执行二次鉴权。',
+      },
+    ],
+  },
+  {
+    id: 'entry-video',
+    title: '2026-Q4-客户访谈原始录屏.mp4',
+    category: 'media',
+    format: 'MP4 视频',
+    mimeType: 'video/mp4',
+    sizeLabel: '642 MB',
+    lineage: 'media/interview-2026q4.mp4',
+    statusLabel: '分片流式落盘',
+    statusTone: 'warning',
+    mobileBadge: '流式播放',
+    updatedAt: '35 分钟前',
+    summary: '通过 8 MB 分片流式直写完成落盘并已通过 MP4 文件头魔数校验，支持按 Range 顺序流式播放与下载。',
+    sections: [
+      {
+        heading: '访谈摘要',
+        body: '客户团队重点关注大体积演示视频与设计压缩包的集中沉淀、对外分享可控防泄漏，以及与外部文档平台按目录自动同步的能力。',
+      },
+      {
+        heading: '附件安全策略',
+        body: '下载流固定附加 X-Content-Type-Options: nosniff 与内容安全沙箱策略，阻断伪装脚本在浏览器同源上下文中执行。',
+      },
+    ],
+  },
+  {
+    id: 'entry-parquet',
+    title: '评测基准数据集.parquet',
+    category: 'docs',
+    format: 'Parquet 数据表',
+    mimeType: 'application/vnd.apache.parquet',
+    sizeLabel: '1.28 GB',
+    lineage: 'data/q4-eval.parquet',
+    statusLabel: '血缘增量同步',
+    statusTone: 'success',
+    mobileBadge: '已同步',
+    updatedAt: '2 小时前',
+    summary: '由外部评测平台按血缘路径与内容哈希自动增量同步入库，保留外部权限映射关系并在未命中内部团队时默认保持私有。',
+    sections: [
+      {
+        heading: '同步血缘信息',
+        body: '来源路径 data/q4-eval.parquet，上次同步比对耗时 140 ms，共跳过 18 个未变更资产并完成 1 个大文件分片更新。',
+      },
+    ],
+  },
+  {
+    id: 'entry-deck',
+    title: '企业客户方案合集.pptx',
+    category: 'media',
+    format: 'PPTX 演示稿',
+    mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    sizeLabel: '48.6 MB',
+    lineage: 'slides/enterprise-proposal.pptx',
+    statusLabel: '已提取正文与向量索引',
+    statusTone: 'success',
+    mobileBadge: '可检索',
+    updatedAt: '昨天',
+    summary: '已完成幻灯片文字提取并纳入双模检索索引，支持按关键词与语义片段定位具体页面。',
+    sections: [
+      {
+        heading: '核心章节',
+        body: '包含私有化部署架构、安全隔离基线、知识库开放协议对接流程与典型团队落地案例。',
+      },
+    ],
+  },
+  {
+    id: 'entry-archive',
+    title: '安全合规审计材料包.7z',
+    category: 'media',
+    format: '7Z 归档',
+    mimeType: 'application/x-7z-compressed',
+    sizeLabel: '124 MB',
+    lineage: 'audit/compliance-bundle.7z',
+    statusLabel: '校验 SHA-256 已封存',
+    statusTone: 'subtle',
+    mobileBadge: '已归档',
     updatedAt: '2 天前',
-  },
-];
-
-export const UPLOAD_SCENARIOS: UploadScenario[] = [
-  {
-    id: 'chunked-286m',
-    label: '286 MB 视频（8 MB 分片）',
-    fileName: '版本发布全链路实录.mp4',
-    sizeLabel: '286 MB',
-    format: 'MP4 · 超过 20 MB 自动切换分片',
-    strategy: '流式分片上传（36 片 x 8 MB）',
-    resultStatus: 'done',
-    stageSummary: '已完成 · 36 / 36 片校验通过并写入资产索引',
-    detailText: '服务端按 8 MB 逐片流式落盘至对象存储并校验魔数，内存零驻留整包，不影响其他租户请求。',
-  },
-  {
-    id: 'instant-12m',
-    label: '12 MB 方案（同户秒传）',
-    fileName: '架构评审白板说明.pdf',
-    sizeLabel: '12 MB',
-    format: 'PDF · 64 MB 内预算 SHA-256',
-    strategy: '同账号内容寻址秒传（CAS 隔离）',
-    resultStatus: 'done',
-    stageSummary: '已完成 · 命中本人历史哈希，0 秒复用入库',
-    detailText: '仅在当前登录账号自有对象内匹配内容哈希，绝不跨账号秒传，杜绝侧信道探测他人文件。',
-  },
-  {
-    id: 'quota-block',
-    label: '1.4 GB 归档（配额拦截）',
-    fileName: '历史原始素材全量打包.zip',
-    sizeLabel: '1.4 GB',
-    format: 'ZIP · 超出个人 10 GB 配额',
-    strategy: '初始化阶段预检配额并友好拦截',
-    resultStatus: 'blocked',
-    stageSummary: '已拦截 · 个人空间余额不足（已用 9.2 GB / 10 GB）',
-    detailText: '已保留现有目录与文件，未写入半成品。可清理大附件或通过外部协议按需映射后重试。',
+    summary: '多文件合规归档包，支持按受控分享策略限定仅共享团队访问并可随时撤销链接。',
+    sections: [
+      {
+        heading: '归档清单',
+        body: '收录第三方响应审计记录、存储隔离压测报告与分享门禁渗透验证结论。',
+      },
+    ],
   },
 ];
 
@@ -131,9 +181,9 @@ export const INITIAL_SHARE_LINK: DocumentStoreShareLink = {
   token: 'demo-kb-share',
   shortSeq: 0,
   storeId: 'store-product',
-  entryId: 'e-1',
-  title: '2026 平台知识库协议规范',
-  description: '用于对齐知识库资产空间与开放协议的核心文档。',
+  entryId: 'entry-spec',
+  title: 'MAP 知识库开放协议架构白皮书',
+  description: '产品研发资产库核心架构规范文档。',
   createdBy: 'demo-owner',
   createdByName: '示例成员甲',
   viewCount: 14,
@@ -145,9 +195,3 @@ export const INITIAL_SHARE_LINK: DocumentStoreShareLink = {
 };
 
 export const DEMO_GUEST_UNLOCK_CODE = '8848';
-
-export const DEMO_SHARED_DOC_PARAGRAPHS = [
-  '本篇文档处于受控分享阅读态：服务端已校验访问门槛与提取码（PBKDF2 慢哈希），并因创建者关闭了原件下载而在响应中彻底移除原件下载地址。',
-  '知识库升级为安全资产空间后，仅在现有知识库上传、分享设置弹窗和访客阅读页三处做最小界面增强，不新增侧栏菜单或独立网盘页面。',
-  '外部平台、本地同步客户端与 AI 智能体统一通过开放协议端点与内置 MCP 工具完成分片入库、权限映射和二次鉴权检索。',
-];

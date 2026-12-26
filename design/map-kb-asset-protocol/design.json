@@ -29,97 +29,101 @@
     },
     "debt": {
       "applicable": false,
-      "reason": "首版正式稿尚无历史验收债务条目，本轮全部需求通过新增验收项闭环。"
+      "reason": "当前无历史验收债务条目，本版全部目标通过新增与更新的验收项闭环。"
     }
   },
   "modelOutputs": {
-    "none": "本稿所有界面文案与交互反馈均为确定性规则文案（上传分片阶段、分享门禁提示、错误恢复建议），不包含由大模型实时生成的界面内容。"
+    "none": "本稿所有界面文案与交互反馈均为确定性规则提示（上传进度、存储配额、分享门禁与只读说明），不包含由大模型实时生成的界面内容。"
   },
   "demoData": {
     "files": [
       "src/fixtures.ts",
       "src/data-design.ts"
     ],
-    "sha256": "cb7bc7bf53436154fb28b258a93c7291e44549d9814bdd28d145b94867db1dec",
-    "note": "虚构知识库资产列表、上传演练场景、受控分享链接与开放协议说明数据，不含真实姓名、邮箱、站点或凭据。"
+    "sha256": "77833f72003ee2db969335376ef28c085453669973b6c940a9575c4d441f550b",
+    "note": "虚构知识库资产目录、分片上传进度、受控分享链接与后端协议参考数据，不含真实姓名、邮箱、站点或凭据。"
   },
   "demo": [
     {
       "screen": "kb-upload",
-      "title": "页面变更 01 · 知识库上传升级（/document-store）",
-      "tip": "切换改前/改后，点击选择文件上传核对 2 GB 分片、同户秒传与个人配额拦截反馈，确认外框布局零改动"
+      "title": "知识库工作区（/document-store）",
+      "tip": "核对个人存储配额、8 MB 分片流式上传进度、多类型目录筛选与右侧正文阅读，点击上传文件查看同户秒传入库"
     },
     {
-      "screen": "kb-share-panel",
-      "title": "页面变更 02 · 分享设置弹窗（ShareLinkPanel）",
-      "tip": "点开访问门槛、提取码与原件下载 3 行新增设置，核对原 5 行与不可枚举长链保持不变"
+      "screen": "kb-share-modal",
+      "title": "分享设置弹窗（ShareLinkPanel）",
+      "tip": "核对居中模态框内的 8 行清单：点开访问门槛、提取码与原件下载 3 行新增设置，确认原 5 行与不可枚举长链不变"
     },
     {
       "screen": "kb-guest-code",
-      "title": "页面变更 03a · 访客端提取码解锁态（/s/lib/:token）",
-      "tip": "输入演示提取码 8848 解锁，核对关闭原件下载后的只读阅读态与隐藏原件地址提示"
+      "title": "访客分享 · 提取码解锁（/s/lib/:token）",
+      "tip": "核对独立无后台侧栏的公开分享解锁页，输入演示口令 8848 验证解锁进入只读阅读态"
     },
     {
-      "screen": "kb-guest-gate",
-      "title": "页面变更 03b · 访客端门禁拦截态（401 / 403 / 只读）",
-      "tip": "切换需登录拦截、仅共享团队拦截与禁下载只读三种访客状态，确认引导明确且不泄露目录"
+      "screen": "kb-guest-login",
+      "title": "访客分享 · 需登录拦截（/s/lib/:token）",
+      "tip": "核对 401 登录门禁页的独立公开形态与回跳登录引导"
     },
     {
-      "screen": "kb-concepts",
-      "title": "概念与开放协议架构（非新增业务页面）",
-      "tip": "审阅四条安全底线、MAP-KBP v1 五步开放协议与 11 项 MCP 工具，确认其不作为新增后台菜单落地"
+      "screen": "kb-guest-team",
+      "title": "访客分享 · 仅共享团队拦截（/s/lib/:token）",
+      "tip": "核对 403 团队受限拦截态文案与安全回退至我的知识库动作"
+    },
+    {
+      "screen": "kb-guest-readonly",
+      "title": "访客分享 · 禁下载只读阅读（/s/lib/:token）",
+      "tip": "核对关闭原件下载后的独立公开双栏阅读态，确认展示仅在线阅读提示且不提供原件下载入口"
     },
     {
       "screen": "kb-mobile-upload",
-      "title": "手机端 · 知识库资产与受控分享（山野版 375px）",
-      "tip": "核对 375px 无横向溢出、AppShell 五格底栏触区与 MobileBottomSheet 受控分享交互"
+      "title": "手机端 · 产品研发资产库（山野版 375px）",
+      "tip": "核对个人空间配额条、大文件清单与底部受控分享面板（访问门槛、提取码保护、原件下载、复制链接）"
     }
   ],
   "highlights": {
-    "why": "承接已拍板草稿 BRD-2F7BBB，将知识库升级为可安全承载 2 GB 多格式文件的资产空间并开放 MAP-KBP v1 协议与 11 项 MCP 工具；前端严格收敛在 3 处现有入口，零新增菜单。",
+    "why": "V2 清除 V1 中混入画面的前后对比页签、评审旁白与非业务概念页，全部画面只呈现最终要落地的纯净目标界面，并与已拍板草稿 BRD-2F7BBB 对齐。",
     "newScreens": [
-      "kb-upload",
-      "kb-share-panel",
-      "kb-guest-code",
-      "kb-guest-gate",
-      "kb-concepts",
-      "kb-mobile-upload"
+      "kb-share-modal",
+      "kb-guest-login",
+      "kb-guest-team",
+      "kb-guest-readonly"
     ],
     "changes": [
       {
-        "kind": "add",
-        "text": "现有知识库上传升级为多格式白名单、2 GB 流式 8 MB 分片与同户 SHA-256 秒传，同时守住 10 GB 配额与并发限制",
+        "kind": "improve",
+        "text": "知识库工作区移除改前/改后对比与演练条，还原草稿完整双栏（配额进度条、8 MB 分片上传卡、目录树与右侧正文阅读）",
         "screens": [
           "kb-upload"
         ]
       },
       {
         "kind": "add",
-        "text": "在既有分享设置弹窗 5 行清单中精准插入访问门槛、提取码与原件下载 3 行折叠控制",
+        "text": "分享设置改为知识库之上的居中真实模态弹窗，去除对比页签与右侧调试说明卡",
         "screens": [
-          "kb-share-panel"
+          "kb-share-modal"
         ]
       },
       {
-        "kind": "add",
-        "text": "访客分享阅读页新增登录拦截、团队拦截、提取码解锁与禁下载只读四种安全状态视图",
+        "kind": "improve",
+        "text": "访客分享 4 个状态统一改为无后台侧栏的独立公开分享页，对齐真实 LibraryShareViewPage 与草稿形态",
         "screens": [
           "kb-guest-code",
-          "kb-guest-gate"
+          "kb-guest-login",
+          "kb-guest-team",
+          "kb-guest-readonly"
         ]
       },
       {
-        "kind": "add",
-        "text": "单拎概念与开放协议说明视图（明确不增菜单），并补齐山野版 375px 移动端资产与受控分享交互",
+        "kind": "improve",
+        "text": "手机端补齐个人空间配额条、提取码保护开关与复制受控分享链接按钮",
         "screens": [
-          "kb-concepts",
           "kb-mobile-upload"
         ]
       }
     ],
     "sources": []
   },
-  "prototypeVersion": 1,
+  "prototypeVersion": 2,
   "date": "2026-12-26",
   "prototype": "dist/index.html",
   "rationale": "思路.md",
@@ -127,12 +131,12 @@
   "docs": [
     "交付说明.md"
   ],
-  "notes": "V1 首稿：由草稿 BRD-2F7BBB 转化，严格拆分 3 处现有页面真实变更与底层概念/开放协议（前端无新菜单），采用 FW-MAP-ADMIN v6 正式壳与真实 ShareLinkPanel 覆盖构建。",
+  "notes": "V2 纯净目标稿：清除 V1 混入的对比页签与概念画面，1:1 对齐草稿 BRD-2F7BBB 目标产品形态（知识库工作区、居中分享弹窗、独立访客 4 态、山野版移动端）。",
   "source": "src",
   "screens": [
     {
       "id": "kb-upload",
-      "name": "页面变更 01 · 知识库上传升级（/document-store）",
+      "name": "知识库工作区（/document-store）",
       "route": "#/kb/upload",
       "viewport": "desktop",
       "themes": [
@@ -143,20 +147,20 @@
       "entryReadySelector": "main [data-page=\"kb-upload\"]"
     },
     {
-      "id": "kb-share-panel",
-      "name": "页面变更 02 · 分享设置弹窗（ShareLinkPanel）",
-      "route": "#/kb/share-panel",
+      "id": "kb-share-modal",
+      "name": "分享设置弹窗（ShareLinkPanel）",
+      "route": "#/kb/share-modal",
       "viewport": "desktop",
       "themes": [
         "light",
         "dark"
       ],
       "impl": "/document-store",
-      "entryReadySelector": "main [data-page=\"kb-share-panel\"]"
+      "entryReadySelector": "[data-testid=\"share-modal-dialog\"]"
     },
     {
       "id": "kb-guest-code",
-      "name": "页面变更 03a · 访客端提取码解锁态（/s/lib/:token）",
+      "name": "访客分享 · 提取码解锁（/s/lib/:token）",
       "route": "#/kb/guest-code",
       "viewport": "desktop",
       "themes": [
@@ -164,35 +168,47 @@
         "dark"
       ],
       "impl": "/s/lib/:token",
-      "entryReadySelector": "main [data-page=\"kb-guest-code\"]"
+      "entryReadySelector": "main[data-page=\"kb-guest-code\"]"
     },
     {
-      "id": "kb-guest-gate",
-      "name": "页面变更 03b · 访客端门禁状态（401 / 403 / 只读）",
-      "route": "#/kb/guest-gate",
+      "id": "kb-guest-login",
+      "name": "访客分享 · 需登录拦截（/s/lib/:token）",
+      "route": "#/kb/guest-login",
       "viewport": "desktop",
       "themes": [
         "light",
         "dark"
       ],
       "impl": "/s/lib/:token",
-      "entryReadySelector": "main [data-page=\"kb-guest-gate\"]"
+      "entryReadySelector": "main[data-page=\"kb-guest-login\"]"
     },
     {
-      "id": "kb-concepts",
-      "name": "概念与开放协议架构（非新增业务页面）",
-      "route": "#/kb/concepts",
+      "id": "kb-guest-team",
+      "name": "访客分享 · 仅共享团队拦截（/s/lib/:token）",
+      "route": "#/kb/guest-team",
       "viewport": "desktop",
       "themes": [
         "light",
         "dark"
       ],
-      "impl": null,
-      "entryReadySelector": "main [data-page=\"kb-concepts\"]"
+      "impl": "/s/lib/:token",
+      "entryReadySelector": "main[data-page=\"kb-guest-team\"]"
+    },
+    {
+      "id": "kb-guest-readonly",
+      "name": "访客分享 · 禁下载只读阅读（/s/lib/:token）",
+      "route": "#/kb/guest-readonly",
+      "viewport": "desktop",
+      "themes": [
+        "light",
+        "dark"
+      ],
+      "impl": "/s/lib/:token",
+      "entryReadySelector": "main[data-page=\"kb-guest-readonly\"]"
     },
     {
       "id": "kb-mobile-upload",
-      "name": "手机端 · 知识库资产与受控分享（山野版 375px）",
+      "name": "手机端 · 产品研发资产库（山野版 375px）",
       "route": "#/kb/mobile-upload",
       "viewport": "phone",
       "themes": [
@@ -206,8 +222,8 @@
   "goals": [
     {
       "id": "G1",
-      "goal": "在现有知识库页原位升级多类型大文件流式分片上传、同户秒传与个人配额拦截",
-      "doneWhen": "不改变 /document-store 外框布局与小文件上传路径，大于 20 MB 自动切换 8 MB 分片并展示阶段与配额恢复反馈",
+      "goal": "在既有知识库工作区原位升级 2 GB 分片流式上传、同户秒传与个人存储配额展示",
+      "doneWhen": "不新增后台侧栏菜单，保留知识库双栏目录与正文阅读骨架，清晰展示个人 10 GB 配额、8 MB 分片上传进度及同户秒传完成反馈",
       "items": [
         "A-01",
         "A-02",
@@ -216,8 +232,8 @@
     },
     {
       "id": "G2",
-      "goal": "在既有分享设置弹窗原位插入访问门槛、提取码与原件下载 3 行安全控制",
-      "doneWhen": "ShareLinkPanel 保持不可枚举长链与原 5 行顺序不变，可展开修改门槛、保存/清除提取码并切换仅在线阅读",
+      "goal": "在居中分享设置弹窗内原位插入访问门槛、提取码与原件下载 3 行折叠控制",
+      "doneWhen": "ShareLinkPanel 保持不可枚举长链与原 5 行顺序不变，可展开切换访问门槛、清除或保存提取码并切换仅在线阅读",
       "items": [
         "A-04",
         "A-05",
@@ -226,20 +242,20 @@
     },
     {
       "id": "G3",
-      "goal": "在访客分享阅读页补齐登录拦截、团队拦截、提取码解锁与禁下载只读状态",
-      "doneWhen": "401/403 拦截态清晰提示恢复路径，输入有效提取码可解锁阅读，关闭原件下载时彻底隐藏下载入口与 fileUrl",
+      "goal": "在无后台侧栏的独立访客分享页补齐提取码解锁、401/403 拦截与禁下载只读阅读态",
+      "doneWhen": "独立公开页清晰呈现提取码解锁、登录/团队拦截引导及关闭原件下载后的双栏只读阅读态且不暴露原件下载入口",
       "items": [
         "A-07",
         "A-08",
-        "A-09"
+        "A-09",
+        "A-10"
       ]
     },
     {
       "id": "G4",
-      "goal": "单拎底层概念与开放协议边界并达标山野版桌面/移动端视觉及可用性规范",
-      "doneWhen": "概念与 11 项 MCP 工具明确不增后台菜单，全画面双主题可读、无嵌套边框、手机 375px 无横向溢出且底栏触区合规",
+      "goal": "手机端山野版知识库与受控分享底部面板达标双端可用性与无溢出规范",
+      "doneWhen": "375px 手机端呈现个人配额、多类型大文件清单及含门槛/提取码/禁下载/复制链接的底部面板，无横向溢出与鼠标术语",
       "items": [
-        "A-10",
         "A-11",
         "A-12",
         "A-13",
@@ -260,8 +276,8 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "rule": "点击选择文件上传后，大于 20 MB 文件自动走 8 MB 分片流式上传并给出阶段完成结果与资产入库记录",
-      "expected": "触发 286 MB 分片上传场景后，状态区立即展示「已完成 · 36 / 36 片校验通过并写入资产索引」，并将新资产置顶写入列表"
+      "rule": "知识库工作区支持流式分片上传进度展示，点击上传文件可完成同户 SHA-256 秒传入库并即时切换正文预览",
+      "expected": "点击「上传文件」后，上传状态卡更新为「已完成 · 同户 SHA-256 秒传，0 秒入库」，新资产置顶进入目录并展示正文"
     },
     {
       "id": "A-02",
@@ -274,27 +290,27 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "rule": "单文件上限 2 GB、个人配额 10 GB 与并发 3 会话清晰可见，超出配额时拦截且给出明确恢复建议",
-      "expected": "上传区标明配额与分片阈值；配额超限时展示已拦截原因（已用空间/总额度）及清理或外部映射恢复指引，不留半成品"
+      "rule": "个人 10 GB 存储配额进度条、2 GB 单文件上限与并发 3 会话清晰可读，大文件分片逐片写入不出现静止等待",
+      "expected": "左侧清晰显示个人存储配额（3.84 GB / 10.0 GB）、单文件 2 GB 与在途会话计数，分片上传展示百分比与分片进度"
     },
     {
       "id": "A-03",
-      "ruleId": "R-13",
+      "ruleId": "R-07",
       "screenId": "kb-upload",
-      "dimension": "compatibility",
-      "priority": "normal",
+      "dimension": "operations",
+      "priority": "high",
       "how": "screenshot",
       "slots": [
         "desktop-light",
         "desktop-dark"
       ],
-      "rule": "改前/改后保持 /document-store 既有双栏骨架、目录树与小于等于 20 MB 单次上传流程零回归",
-      "expected": "切换改前与改后页签时，左侧知识库目录与主区文件列表结构一致，未新增额外侧栏或外框卡片"
+      "rule": "严格沿用既有 MAP 侧栏菜单与知识库双栏结构，不新增独立网盘导航项或非业务概念页面",
+      "expected": "左侧导航保持既有知识库入口，主区直接呈现资产目录与正文阅读，无额外侧栏入口或外框卡片"
     },
     {
       "id": "A-04",
       "ruleId": "R-19",
-      "screenId": "kb-share-panel",
+      "screenId": "kb-share-modal",
       "dimension": "security",
       "priority": "high",
       "interaction": true,
@@ -303,13 +319,13 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "rule": "分享设置弹窗的访问门槛、提取码与原件下载 3 行新增控制可展开交互并即时同步服务端策略",
-      "expected": "依次将访问门槛切换为「仅共享团队」、切换原件下载为「允许下载」、清除提取码后，清单当前值与右侧实时策略同步更新"
+      "rule": "居中分享弹窗内的访问门槛、提取码与原件下载 3 行新增设置可展开交互并即时回显新状态",
+      "expected": "依次将访问门槛改为「仅共享团队」、原件下载切换为「允许下载」、清除提取码后，清单当前值同步更新"
     },
     {
       "id": "A-05",
       "ruleId": "R-11",
-      "screenId": "kb-share-panel",
+      "screenId": "kb-share-modal",
       "dimension": "compatibility",
       "priority": "high",
       "how": "measure",
@@ -317,13 +333,13 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "rule": "分享弹窗保持主链不可枚举长链优先、原 5 行设置与撤销顺序不变，且主区不出现双层边框嵌套",
-      "expected": "检查：主区从外到内有边框元素不嵌套，改后 8 行清单保留原 5 行顺序并兼容旧链接默认行为"
+      "rule": "分享弹窗保持不可枚举长链高亮与原 5 行顺序不变，且弹窗内部不出现双层边框嵌套",
+      "expected": "检查：主区及弹窗内有边框元素不嵌套，8 行清单保留原 5 行与底部红色撤销项并兼容存量旧链接"
     },
     {
       "id": "A-06",
       "ruleId": "R-03",
-      "screenId": "kb-share-panel",
+      "screenId": "kb-share-modal",
       "dimension": "experience",
       "priority": "normal",
       "how": "measure",
@@ -331,8 +347,8 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "rule": "分享弹窗在浅色与深色主题下文字与背景对比度均不低于 4.5，禁用与危险操作清晰可辨",
-      "expected": "检查：light 与 dark 双主题下正文及控件文字对比度均大于等于 4.5，且不使用写死色值"
+      "rule": "居中分享弹窗在浅色与深色主题下文字与控件对比度均不低于 4.5，不使用写死色值",
+      "expected": "检查：light 与 dark 双主题下所有正文及控件文字对比度均大于等于 4.5"
     },
     {
       "id": "A-07",
@@ -346,56 +362,41 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "rule": "提取码保护链接先展示解锁卡，输入正确口令后解锁进入阅读态并提示已关闭原件下载",
-      "expected": "输入演示提取码 8848 并提交后，解锁卡片切换为受控阅读正文视图并展示「仅在线阅读」只读提示，不出现原件下载按钮"
+      "rule": "独立公开分享页在需要提取码时先展示解锁卡片，输入有效口令后解锁进入只读阅读态",
+      "expected": "输入演示提取码 8848 并点击「解锁查看」后，页面切换为双栏只读阅读视图并展示「仅在线阅读」横幅，无原件下载按钮"
     },
     {
       "id": "A-08",
-      "ruleId": "R-09",
-      "screenId": "kb-guest-gate",
+      "ruleId": "R-05",
+      "screenId": "kb-guest-login",
       "dimension": "security",
       "priority": "high",
-      "interaction": true,
-      "how": "human",
-      "slots": [
-        "desktop-light",
-        "desktop-dark"
-      ],
-      "rule": "访客端对 401 需登录、403 仅共享团队与禁下载只读态均提供明确门禁视图与安全回退动作",
-      "expected": "切换到「仅共享团队（403）」显示团队受限拦截与返回知识库按钮，切换到「禁下载只读态」显示正文与 fileUrl 屏蔽说明"
-    },
-    {
-      "id": "A-09",
-      "ruleId": "R-05",
-      "screenId": "kb-guest-gate",
-      "dimension": "experience",
-      "priority": "normal",
       "how": "measure",
       "slots": [
         "desktop-light",
         "desktop-dark"
       ],
-      "rule": "访客门禁画面每屏最多一个主按钮，错误与拦截文案先交代结果与恢复动作",
-      "expected": "检查：主区 primary 按钮不超过 1 个，401/403 拦截态不包含内部诊断堆栈"
+      "rule": "401 需登录拦截态独立居中展示，清晰说明登录后自动返回且全屏仅一个主按钮",
+      "expected": "检查：页面无后台侧栏、primary 按钮不超过 1 个，引导访客登录且不泄露知识库目录"
     },
     {
-      "id": "A-10",
-      "ruleId": "R-07",
-      "screenId": "kb-concepts",
-      "dimension": "operations",
-      "priority": "high",
-      "how": "human",
+      "id": "A-09",
+      "ruleId": "R-09",
+      "screenId": "kb-guest-team",
+      "dimension": "security",
+      "priority": "normal",
+      "how": "screenshot",
       "slots": [
         "desktop-light",
         "desktop-dark"
       ],
-      "rule": "明确声明概念定位、四条安全底线、MAP-KBP v1 开放协议与 11 项 MCP 工具不作为 MAP 新增后台菜单落地",
-      "expected": "画面顶部边界声明与三个页签清晰区分底层开放协议与前端 3 处界面改造，实现方不得擅自新增独立网盘导航项"
+      "rule": "403 仅共享团队拦截态明确告知权限边界并提供安全返回我的知识库入口",
+      "expected": "无后台侧栏与目录暴露，错误说明先交代结果和联系创建者/返回我的知识库动作"
     },
     {
-      "id": "A-11",
+      "id": "A-10",
       "ruleId": "R-17",
-      "screenId": "kb-concepts",
+      "screenId": "kb-guest-readonly",
       "dimension": "performance",
       "priority": "normal",
       "how": "measure",
@@ -403,11 +404,11 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "rule": "页面不自带背景动效或持续重绘循环，慢机器与无显卡环境下保持低处理器占用",
-      "expected": "检查：静止停留 2 秒期间主区不持续请求动画帧，无显卡闲置 CPU 占用低于 50%"
+      "rule": "禁下载只读阅读页无持续重绘循环，明确展示仅在线阅读标识并彻底隐藏原件下载按钮",
+      "expected": "检查：静止停留 2 秒期间不持续请求动画帧，无显卡闲置 CPU 占用低于 50%"
     },
     {
-      "id": "A-12",
+      "id": "A-11",
       "ruleId": "R-28",
       "screenId": "kb-mobile-upload",
       "dimension": "experience",
@@ -418,11 +419,11 @@
         "phone-light",
         "phone-dark"
       ],
-      "rule": "手机端短选项收进 MobileBottomSheet，点选访问门槛并关闭面板后策略回显同步更新且不丢滚动位置",
-      "expected": "点击「受控分享」打开底部面板，选中「仅共享团队」并关闭后，摘要条实时更新为「当前分享策略：仅共享团队 · 仅在线阅读」"
+      "rule": "手机端通过 MobileBottomSheet 配置访问门槛、提取码保护、原件下载与复制受控链接，关闭后摘要条同步更新",
+      "expected": "打开受控分享底部面板，将访问门槛改为「仅登录用户」并关闭后，摘要条更新为「当前分享：仅登录用户 · 已设提取码 · 仅在线阅读」"
     },
     {
-      "id": "A-13",
+      "id": "A-12",
       "ruleId": "R-06",
       "screenId": "kb-mobile-upload",
       "dimension": "compatibility",
@@ -435,11 +436,11 @@
         "phone-light",
         "phone-dark"
       ],
-      "rule": "375px 手机视口无整页横向溢出，自定义触区不小于 44px，标准山野底栏五格顺序与触区合规",
+      "rule": "375px 手机视口无整页横向溢出，自定义触区不小于 44px，山野底栏五格顺序与触区合规",
       "expected": "检查：375px 视口横向溢出为 0px，底栏为首页/浏览/+/知识库/我的且五格触区均不小于 44x44px"
     },
     {
-      "id": "A-14",
+      "id": "A-13",
       "ruleId": "R-27",
       "screenId": "kb-mobile-upload",
       "dimension": "experience",
@@ -449,58 +450,73 @@
         "phone-light",
         "phone-dark"
       ],
-      "rule": "手机端所有操作均可通过点按完成，界面文字与占位符不出现拖拽、右键、悬停、双击或快捷键字样",
-      "expected": "检查：375px 视口可见文本与输入框占位符中不包含任何鼠标或外接键盘术语及 emoji"
+      "rule": "手机端所有操作均可点按完成，界面文案与输入提示不含拖拽、右键、悬停、双击或快捷键词句",
+      "expected": "检查：375px 视口可见文字与占位符不含鼠标或键盘操作术语及 emoji"
+    },
+    {
+      "id": "A-14",
+      "ruleId": "R-12",
+      "screenId": "kb-upload",
+      "dimension": "experience",
+      "priority": "normal",
+      "interaction": true,
+      "how": "human",
+      "slots": [
+        "desktop-light",
+        "desktop-dark"
+      ],
+      "rule": "知识库工作区页头单行排布且点击分享按钮可直接拉起居中分享设置弹窗",
+      "expected": "点击知识库顶栏「分享」按钮后，居中分享弹窗立即出现并可操作 8 行设置"
     }
   ],
   "risks": [
     {
       "dimension": "correctness",
-      "risk": "大于 20 MB 分片上传与 <=20 MB 原上传路径边界切换出错，导致分片未提交或小文件走错接口",
+      "risk": "大文件分片流式上传与同户秒传状态反馈脱节，或新上传资产未即时写入目录",
       "ruleIds": [
         "A-01"
       ]
     },
     {
       "dimension": "security",
-      "risk": "关闭原件下载仅在前端隐藏按钮而未屏蔽服务端 fileUrl，或访客绕过登录/团队/提取码校验直读内容",
+      "risk": "访客分享页未隔离后台侧栏或未在关闭原件下载时同步隐藏 fileUrl 与下载入口，导致越权或泄漏",
       "ruleIds": [
         "A-04",
         "A-07",
-        "A-08"
+        "A-08",
+        "A-09"
       ]
     },
     {
       "dimension": "performance",
-      "risk": "大文件流式上传耗尽后端内存或单用户占满存储配额影响其他租户；前端存在闲置重绘拖慢低配设备",
+      "risk": "配额与并发上限提示缺失，或页面在无显卡低配机器上存在闲置重绘导致卡顿",
       "ruleIds": [
         "A-02",
-        "A-11"
-      ]
-    },
-    {
-      "dimension": "compatibility",
-      "risk": "分享弹窗扩容至 8 行后破坏存量旧链接兼容或在 375px 窄屏发生横向溢出与触区过小",
-      "ruleIds": [
-        "A-03",
-        "A-05",
-        "A-13"
-      ]
-    },
-    {
-      "dimension": "operations",
-      "risk": "实现方误将底层概念与开放协议做成独立网盘侧栏菜单，违背仅改 3 处现有页面的产品边界",
-      "ruleIds": [
         "A-10"
       ]
     },
     {
+      "dimension": "compatibility",
+      "risk": "分享弹窗扩容至 8 行后嵌套边框或破坏旧链接兼容，或在 375px 窄屏发生横向溢出",
+      "ruleIds": [
+        "A-05",
+        "A-12"
+      ]
+    },
+    {
+      "dimension": "operations",
+      "risk": "实现方新增独立网盘导航菜单，违背仅原位改造 3 处现有入口的既定边界",
+      "ruleIds": [
+        "A-03"
+      ]
+    },
+    {
       "dimension": "experience",
-      "risk": "深浅主题对比度不足、手机端出现鼠标文案或底部面板关闭后状态未回写",
+      "risk": "明暗主题对比度不足、手机底部面板修改未回写或出现鼠标术语",
       "ruleIds": [
         "A-06",
-        "A-09",
-        "A-12",
+        "A-11",
+        "A-13",
         "A-14"
       ]
     }
@@ -508,8 +524,8 @@
   "handoff": {
     "cases": [
       {
-        "id": "upload-chunked-flow",
-        "title": "知识库点击上传触发 286 MB 分片上传并写入完成状态",
+        "id": "upload-instant-flow",
+        "title": "知识库工作区点击上传文件完成同户秒传并刷新进度卡",
         "screenId": "kb-upload",
         "theme": "light",
         "ruleIds": [
@@ -518,20 +534,41 @@
         "steps": [
           {
             "action": "click",
-            "selector": "[data-testid=\"btn-simulate-upload\"]"
+            "selector": "[data-testid=\"btn-upload-file\"]"
           },
           {
             "action": "expect",
-            "selector": "[data-testid=\"upload-stage-badge\"]",
+            "selector": "[data-testid=\"upload-progress-label\"]",
             "check": "text",
-            "equals": "已完成 · 36 / 36 片校验通过并写入资产索引"
+            "equals": "已完成 · 同户 SHA-256 秒传，0 秒入库"
           }
         ]
       },
       {
-        "id": "share-panel-security-rows",
-        "title": "分享弹窗切换访问门槛、原件下载并清除提取码",
-        "screenId": "kb-share-panel",
+        "id": "kb-open-share-modal",
+        "title": "知识库顶栏点击分享按钮弹出居中分享设置弹窗",
+        "screenId": "kb-upload",
+        "theme": "light",
+        "ruleIds": [
+          "A-14"
+        ],
+        "steps": [
+          {
+            "action": "click",
+            "selector": "[data-testid=\"kb-open-share\"]"
+          },
+          {
+            "action": "expect",
+            "selector": "[data-testid=\"share-modal-dialog\"]",
+            "check": "visible",
+            "equals": true
+          }
+        ]
+      },
+      {
+        "id": "share-modal-security-rows",
+        "title": "居中分享弹窗切换访问门槛、原件下载并清除提取码",
+        "screenId": "kb-share-modal",
         "theme": "light",
         "ruleIds": [
           "A-04"
@@ -579,7 +616,7 @@
       },
       {
         "id": "guest-code-unlock-readonly",
-        "title": "访客端输入提取码 8848 解锁并显示禁下载只读提示",
+        "title": "独立访客分享页输入提取码 8848 解锁进入禁下载只读阅读态",
         "screenId": "kb-guest-code",
         "theme": "dark",
         "ruleIds": [
@@ -610,43 +647,12 @@
         ]
       },
       {
-        "id": "guest-gate-switch-states",
-        "title": "访客端门禁状态切换至 403 团队拦截与禁下载只读态",
-        "screenId": "kb-guest-gate",
-        "theme": "light",
-        "ruleIds": [
-          "A-08"
-        ],
-        "steps": [
-          {
-            "action": "click",
-            "selector": "[data-page=\"kb-guest-gate\"] header [role=\"group\"] button:nth-of-type(2)"
-          },
-          {
-            "action": "expect",
-            "selector": "[data-testid=\"guest-gate-team\"]",
-            "check": "visible",
-            "equals": true
-          },
-          {
-            "action": "click",
-            "selector": "[data-page=\"kb-guest-gate\"] header [role=\"group\"] button:nth-of-type(3)"
-          },
-          {
-            "action": "expect",
-            "selector": "[data-testid=\"guest-gate-readonly\"]",
-            "check": "visible",
-            "equals": true
-          }
-        ]
-      },
-      {
         "id": "mobile-share-bottom-sheet",
-        "title": "手机端通过 MobileBottomSheet 修改访问门槛并回显",
+        "title": "手机端受控分享底部面板修改访问门槛并同步回显",
         "screenId": "kb-mobile-upload",
         "theme": "light",
         "ruleIds": [
-          "A-12"
+          "A-11"
         ],
         "steps": [
           {
@@ -661,7 +667,7 @@
           },
           {
             "action": "click",
-            "selector": "[data-testid=\"mobile-level-team\"]"
+            "selector": "[data-testid=\"mobile-level-authenticated\"]"
           },
           {
             "action": "click",
@@ -671,7 +677,7 @@
             "action": "expect",
             "selector": "[data-testid=\"mobile-policy-summary\"]",
             "check": "text",
-            "equals": "当前分享策略：仅共享团队 · 仅在线阅读"
+            "equals": "当前分享：仅登录用户 · 已设提取码 · 仅在线阅读"
           }
         ]
       }

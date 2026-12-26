@@ -1,19 +1,26 @@
 {
  "policy": "local-prototype-v1",
  "status": "passed",
- "binding": "11d1a2dbac7bf7b76943481de37457cdfae5a83f022b508b977119f34ca1762c",
- "runAt": "2026-12-26T20:40:14.993Z",
+ "binding": "e7f7e0f6db82513f1a79651118483ed25d51ac25546123747dad1453a91719bb",
+ "runAt": "2026-12-26T21:26:52.043Z",
  "runner": "cds/src/services/design-handoff-browser.ts",
  "cases": [
   {
-   "caseId": "upload-chunked-flow",
+   "caseId": "upload-instant-flow",
    "status": "passed",
    "ruleIds": [
     "A-01"
    ]
   },
   {
-   "caseId": "share-panel-security-rows",
+   "caseId": "kb-open-share-modal",
+   "status": "passed",
+   "ruleIds": [
+    "A-14"
+   ]
+  },
+  {
+   "caseId": "share-modal-security-rows",
    "status": "passed",
    "ruleIds": [
     "A-04"
@@ -27,17 +34,10 @@
    ]
   },
   {
-   "caseId": "guest-gate-switch-states",
-   "status": "passed",
-   "ruleIds": [
-    "A-08"
-   ]
-  },
-  {
    "caseId": "mobile-share-bottom-sheet",
    "status": "passed",
    "ruleIds": [
-    "A-12"
+    "A-11"
    ]
   }
  ]

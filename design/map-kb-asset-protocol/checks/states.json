@@ -1,9 +1,9 @@
 {
  "policy": "states-v1",
  "status": "passed",
- "prototype": "41f2b133a4da2d1e647f96af29ced0952b5b0ef780fa28354e893da0c501f10f",
- "checkedAt": "2026-12-26T20:40:45.930Z",
- "seconds": 31,
+ "prototype": "5b86f4f599ae3b014a1c24d0fa19b4c9c3a9b5a8cde863055257986e437b672a",
+ "checkedAt": "2026-12-26T21:27:39.111Z",
+ "seconds": 47,
  "screens": {
   "kb-upload": [
    "1000",
@@ -14,7 +14,7 @@
    "慢机器",
    "手机打字"
   ],
-  "kb-share-panel": [
+  "kb-share-modal": [
    "1000",
    "1440",
    "1920",
@@ -32,7 +32,7 @@
    "慢机器",
    "手机打字"
   ],
-  "kb-guest-gate": [
+  "kb-guest-login": [
    "1000",
    "1440",
    "1920",
@@ -41,7 +41,16 @@
    "慢机器",
    "手机打字"
   ],
-  "kb-concepts": [
+  "kb-guest-team": [
+   "1000",
+   "1440",
+   "1920",
+   "375",
+   "减少动态",
+   "慢机器",
+   "手机打字"
+  ],
+  "kb-guest-readonly": [
    "1000",
    "1440",
    "1920",
@@ -57,7 +66,7 @@
    "手机打字"
   ]
  },
- "tried": 206,
+ "tried": 131,
  "kinds": [],
  "excused": {},
  "allow": []

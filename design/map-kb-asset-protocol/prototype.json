@@ -9,7 +9,7 @@
     "src/assets/model-avatars/",
     "src/assets/backdrops/"
   ],
-  "baseline": "d4ca4d9214a06e4493c4e7e5264120a9d65e89aa",
+  "baseline": "40a8cd3d886630cfb02ec0c780f0f7680068065c",
   "entry": "src/main.tsx",
   "overrides": {
     "src/services/contracts/documentStore.ts": "src/overrides/documentStore.ts",

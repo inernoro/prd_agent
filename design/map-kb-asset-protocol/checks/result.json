@@ -8,7 +8,7 @@
       "name": "A-01 R-11 桌面和手机沿用山野的无边界感与 MAP 的明暗配色。先用字号、留白和对齐分组，需要时才加一块底色。可点击、可拖动的内容卡也不描边、不做边缘高光，悬停和按下只换底色。选中、键盘焦点、报错、危险操作、拖放和置顶落点可以用边线表达状态",
       "status": "passed",
       "pass": true,
-      "evidence": "measure.mjs 实测 24 次都通过"
+      "evidence": "measure.mjs 实测 28 次都通过"
     },
     {
       "id": "A-02",
@@ -16,7 +16,7 @@
       "name": "A-02 R-12 页头只有一行：标题、分段控件、动作。用 PageHeader 或 TabBar，分区、范围、排序、视图切换都用 SegmentPills。不套外框，不放图标方块，不重复左侧导航已经写的页名",
       "status": "passed",
       "pass": true,
-      "evidence": "measure.mjs 实测 24 次都通过"
+      "evidence": "measure.mjs 实测 28 次都通过"
     },
     {
       "id": "A-03",
@@ -56,7 +56,7 @@
       "name": "A-07 R-17 页面不自带背景、渐变、星空或画布动画，停着不动时不重绘。读 store 只取要用的字段，每秒变多次的东西放进自己的小组件",
       "status": "passed",
       "pass": true,
-      "evidence": "measure.mjs 实测 24 次都通过"
+      "evidence": "measure.mjs 实测 28 次都通过"
     },
     {
       "id": "A-08",
@@ -80,7 +80,7 @@
       "name": "A-10 R-03 浅色和深色都可读，正文对比度不低于 4.5，状态色用成对的语义变量",
       "status": "passed",
       "pass": true,
-      "evidence": "measure.mjs 实测 24 次都通过"
+      "evidence": "measure.mjs 实测 28 次都通过"
     },
     {
       "id": "A-11",
@@ -88,7 +88,7 @@
       "name": "A-11 R-04 操作图标用 lucide-react。手机应用插画和文件夹封面见 R-26、R-36。代码、界面和文案不出现 emoji",
       "status": "passed",
       "pass": true,
-      "evidence": "measure.mjs 实测 24 次都通过"
+      "evidence": "measure.mjs 实测 28 次都通过"
     },
     {
       "id": "A-12",
@@ -96,7 +96,7 @@
       "name": "A-12 R-05 按钮用 Button。一屏只有一个主按钮，是用户来这页最常做的事；不可逆的操作放次要位置并二次确认",
       "status": "passed",
       "pass": true,
-      "evidence": "measure.mjs 实测 24 次都通过"
+      "evidence": "measure.mjs 实测 28 次都通过"
     },
     {
       "id": "A-13",
@@ -104,7 +104,7 @@
       "name": "A-13 R-06 小于 1024px 时普通两栏改成上下排列、整页一起滚动，目录与详情见 R-36。375px 宽没有整页横向溢出。共用控件沿用正式尺寸，自己新画的可点区域在手机上不小于 44px，打字的框不窄于 160px",
       "status": "passed",
       "pass": true,
-      "evidence": "measure.mjs 实测 24 次都通过"
+      "evidence": "measure.mjs 实测 28 次都通过"
     },
     {
       "id": "A-14",
@@ -152,7 +152,7 @@
       "name": "A-19 R-21 右下角只归当前页面的主要操作，最多一颗。通知、教程、账号这些全站入口在左侧导航",
       "status": "passed",
       "pass": true,
-      "evidence": "measure.mjs 实测 24 次都通过"
+      "evidence": "measure.mjs 实测 28 次都通过"
     },
     {
       "id": "A-20",
@@ -168,7 +168,7 @@
       "name": "A-21 R-01 页面挂在正式 AppShell 里，左侧导航来自服务端菜单，不另画导航",
       "status": "passed",
       "pass": true,
-      "evidence": "measure.mjs 实测 24 次都通过"
+      "evidence": "measure.mjs 实测 28 次都通过"
     },
     {
       "id": "A-22",
@@ -232,7 +232,7 @@
       "name": "A-29 R-27 手机操作不依赖鼠标或外接键盘。文案不写拖拽、右键、悬停、双击和快捷键，这些操作都要有能点的替代",
       "status": "passed",
       "pass": true,
-      "evidence": "measure.mjs 实测 24 次都通过"
+      "evidence": "measure.mjs 实测 28 次都通过"
     },
     {
       "id": "A-30",
@@ -272,7 +272,7 @@
       "name": "A-34 R-34 显示标准手机底栏时，四个导航项和中央新建各占一格，整格可按。加号可见圆面小于触区，页面接管时只露出一个触发按钮",
       "status": "passed",
       "pass": true,
-      "evidence": "measure.mjs 实测 12 次都通过"
+      "evidence": "measure.mjs 实测 6 次都通过"
     },
     {
       "id": "A-35",
