@@ -7,6 +7,7 @@ bundles, and CDS publishing from drifting into separate rule copies.
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import subprocess
@@ -15,6 +16,8 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+VISUAL_SKILL_REL = ".claude/skills/create-visual-test-to-kb"
+VISUAL_SKILL_MD_REL = f"{VISUAL_SKILL_REL}/SKILL.md"
 
 SOURCE_DOCS = [
     "doc/rule.acceptance.map-enterprise.md",
@@ -123,7 +126,130 @@ def check_official_catalog() -> None:
                 fail(f"official catalog stale embedded rule snapshot: {skill}/{embedded_path}")
 
 
-def main() -> None:
+def parse_skill_versions(text: str) -> tuple[str, str]:
+    """从 SKILL.md 解析 frontmatter metadata.version 与正文顶部 `> **版本**：vX.Y.Z`。"""
+    fm = re.match(r"^---\r?\n(.*?)\r?\n---", text or "", re.S)
+    if not fm:
+        fail(f"{VISUAL_SKILL_MD_REL} missing YAML frontmatter")
+    fm_ver_m = re.search(r'(?m)^\s*version:\s*["\']?(\d+\.\d+\.\d+)["\']?\s*$', fm.group(1))
+    if not fm_ver_m:
+        fail(f"{VISUAL_SKILL_MD_REL} frontmatter missing valid semver metadata.version (X.Y.Z)")
+    body_ver_m = re.search(r"(?m)^>\s*\*\*版本\*\*：v(\d+\.\d+\.\d+)\b", text or "")
+    if not body_ver_m:
+        fail(f"{VISUAL_SKILL_MD_REL} header missing `> **版本**：vX.Y.Z`")
+    return fm_ver_m.group(1), body_ver_m.group(1)
+
+
+def parse_semver_tuple(ver: str) -> tuple[int, int, int]:
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", (ver or "").strip())
+    if not m:
+        fail(f"invalid semver string: {ver!r}")
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+
+
+def functional_skill_changes(changed_files: list[str]) -> list[str]:
+    """筛出影响视觉验收技能协议、模板或生成页面的功能性变更路径（排除纯测试与同步快照）。"""
+    hits: list[str] = []
+    scripts_prefix = f"{VISUAL_SKILL_REL}/scripts/"
+    templates_prefix = f"{VISUAL_SKILL_REL}/templates/"
+    for raw in changed_files:
+        path = (raw or "").strip().replace("\\", "/")
+        if not path:
+            continue
+        if path in {VISUAL_SKILL_MD_REL, f"{VISUAL_SKILL_REL}/reference/standard-v2.md"}:
+            hits.append(path)
+            continue
+        if path.startswith(templates_prefix):
+            hits.append(path)
+            continue
+        if path.startswith(scripts_prefix):
+            rel_name = path[len(scripts_prefix):]
+            base_name = rel_name.rsplit("/", 1)[-1]
+            if "__pycache__/" in rel_name or base_name.startswith("test_") or ".test." in base_name:
+                continue
+            hits.append(path)
+    return hits
+
+
+def check_skill_version_ssot(require_bump_against: str | None = None) -> None:
+    """校验技能版本单源一致（SKILL.md <-> archive_report <-> report_quality_rules）及变更升版门禁。"""
+    skill_text = rel(VISUAL_SKILL_MD_REL).read_text(encoding="utf-8")
+    fm_ver, body_ver = parse_skill_versions(skill_text)
+    if fm_ver != body_ver:
+        fail(
+            f"{VISUAL_SKILL_MD_REL} version drift: frontmatter metadata.version={fm_ver} "
+            f"!= body header v{body_ver}"
+        )
+
+    scripts_dir = str(rel(f"{VISUAL_SKILL_REL}/scripts"))
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import archive_report  # noqa: E402
+    import report_quality_rules  # noqa: E402
+
+    archive_ver = archive_report.get_skill_version()
+    if archive_ver != fm_ver:
+        fail(f"archive_report.get_skill_version()={archive_ver!r} != SKILL.md version {fm_ver!r}")
+    rules_ver = report_quality_rules.get_current_skill_version()
+    if rules_ver != fm_ver:
+        fail(f"report_quality_rules.get_current_skill_version()={rules_ver!r} != SKILL.md version {fm_ver!r}")
+
+    if not require_bump_against:
+        return
+
+    verify_ref = subprocess.run(
+        ["git", "rev-parse", "--verify", f"{require_bump_against}^{{commit}}"],
+        cwd=ROOT,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    if verify_ref.returncode != 0:
+        fail(f"cannot resolve base ref {require_bump_against!r} for skill version bump check: {verify_ref.stdout.strip()}")
+
+    diff_proc = subprocess.run(
+        ["git", "diff", "--name-only", f"{require_bump_against}...HEAD"],
+        cwd=ROOT,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    if diff_proc.returncode != 0:
+        fail(f"git diff failed against {require_bump_against!r}: {diff_proc.stdout.strip()}")
+
+    func_changes = functional_skill_changes(diff_proc.stdout.splitlines())
+    if not func_changes:
+        return
+
+    base_proc = subprocess.run(
+        ["git", "show", f"{require_bump_against}:{VISUAL_SKILL_MD_REL}"],
+        cwd=ROOT,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    if base_proc.returncode != 0:
+        return
+    base_fm_ver, _ = parse_skill_versions(base_proc.stdout)
+    if parse_semver_tuple(fm_ver) <= parse_semver_tuple(base_fm_ver):
+        changed_preview = ", ".join(func_changes[:6])
+        fail(
+            "修改视觉验收技能实现或模板时必须递增版本号（禁止沿用旧版产出新页面）："
+            f"基线 {require_bump_against} 版本为 v{base_fm_ver}，当前仍为 v{fm_ver}；"
+            f"检测到功能性改动：[{changed_preview}]。"
+            f"请同步升级 {VISUAL_SKILL_MD_REL} 中的 metadata.version 与 `> **版本**：vX.Y.Z` 并重跑官方技能打包。"
+        )
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description="Validate acceptance-rule SSOT wiring and skill version bump contract.")
+    ap.add_argument(
+        "--require-bump-against",
+        default="",
+        help="Git base ref (e.g. origin/base) requiring create-visual-test-to-kb version bump on functional changes.",
+    )
+    args = ap.parse_args(argv)
+
     for path in SOURCE_DOCS:
         require_file(path)
         require_doc_header(path)
@@ -153,6 +279,7 @@ def main() -> None:
     if rel(".claude/skills/create-visual-test-to-kb/scripts/restyle_method_docs.py").exists():
         fail("restyle_method_docs.py must not exist; publish Markdown from repo docs instead")
 
+    check_skill_version_ssot(require_bump_against=(args.require_bump_against or "").strip() or None)
     run_snapshot_check()
     check_official_catalog()
     print("acceptance rule SSOT wiring is valid")
