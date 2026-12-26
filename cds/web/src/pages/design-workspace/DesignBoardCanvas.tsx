@@ -5671,16 +5671,25 @@ export function DesignBoardCanvas({
             const maxHbs = frame.width >= 720 ? 3.45 : 2.25;
             const frameW = Math.max(1, frame.width);
             const frameH = Math.max(1, frame.height);
-            const mobileScale = isMobile
+            const rawMobileScale = isMobile
               ? Math.min(1, Math.max(0.05, mobileStageWidth / frameW))
               : 1;
+            const mobileNeedsScroll = isMobile && Math.round(frameH * rawMobileScale) > 880;
+            const scrollbarGutter = mobileNeedsScroll ? 16 : 0;
+            const mobileAvailW = Math.max(160, mobileStageWidth - scrollbarGutter);
+            const mobileScale = isMobile
+              ? Math.min(1, Math.max(0.05, mobileAvailW / frameW))
+              : 1;
             const mobileScaledW = isMobile
-              ? Math.max(1, Math.min(mobileStageWidth, Math.round(frameW * mobileScale)))
+              ? Math.max(1, Math.min(mobileAvailW, Math.round(frameW * mobileScale)))
+              : frameW;
+            const mobileViewportW = isMobile
+              ? Math.min(mobileStageWidth, mobileScaledW + scrollbarGutter)
               : frameW;
             const mobileScaledH = isMobile ? Math.max(1, Math.round(frameH * mobileScale)) : frameH;
-            const mobileNeedsScroll = isMobile && mobileScaledH > 880;
             const mobileViewportH = mobileNeedsScroll ? 820 : mobileScaledH;
             const mobileIsScaled = isMobile && mobileScale < 0.999;
+            const isFrameViewportInteractive = mobileNeedsScroll ? false : isThisFrameInteractive;
             const frameRadius = isMobile
               ? frameW <= 440 && frameH >= 620
                 ? '1.375rem'
@@ -5835,7 +5844,7 @@ export function DesignBoardCanvas({
                     data-mobile-scale={mobileScale.toFixed(4)}
                     data-mobile-scrollable={mobileNeedsScroll ? 'true' : undefined}
                     style={{
-                      width: `${mobileScaledW}px`,
+                      width: `${mobileViewportW}px`,
                       height: `${mobileViewportH}px`,
                       borderRadius: frameRadius,
                     }}
@@ -5855,7 +5864,7 @@ export function DesignBoardCanvas({
                           transform: mobileIsScaled ? `scale(${mobileScale})` : undefined,
                         }}
                       >
-                        <MemoBoardFrameIframe frame={frame} interactive={isThisFrameInteractive} />
+                        <MemoBoardFrameIframe frame={frame} interactive={isFrameViewportInteractive} />
                       </div>
                     </div>
                   </div>

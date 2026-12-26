@@ -2584,6 +2584,7 @@ main.cds-main {
 .db-frame-mobile-scale-box {
   position: relative;
   overflow: hidden;
+  margin-inline: auto;
 }
 
 .db-frame-mobile-scale-inner {

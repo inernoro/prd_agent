@@ -601,7 +601,10 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
 
         const f5m = document.querySelector<HTMLElement>('[data-testid="board-frame-5m"]')!;
         const f5mVp = f5m.querySelector<HTMLElement>('.db-frame-viewport--mobile-scaled')!;
+        const f5mBox = f5m.querySelector<HTMLElement>('.db-frame-mobile-scale-box')!;
+        const f5mIframe = f5m.querySelector<HTMLIFrameElement>('iframe.db-frame-iframe')!;
         const f5mVpRect = f5mVp.getBoundingClientRect();
+        const f5mBoxRect = f5mBox.getBoundingClientRect();
 
         return {
           barBorderBottom: barStyle.borderBottomWidth,
@@ -618,9 +621,11 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
           f5aInnerTransform: f5aInner.style.transform,
           f5aIframeClientW: f5aIframe.clientWidth,
           f5aIframeClientH: f5aIframe.clientHeight,
-          f5mVpW: Math.round(f5mVpRect.width),
+          f5mBoxW: Math.round(f5mBoxRect.width),
+          f5mVpClientW: f5mVp.clientWidth,
           f5mVpH: Math.round(f5mVpRect.height),
           f5mScrollable: f5mVp.getAttribute('data-mobile-scrollable'),
+          f5mIframePointerEvents: window.getComputedStyle(f5mIframe).pointerEvents,
           f5mCenterDelta: Math.abs(
             (f5mVpRect.left + f5mVpRect.right) / 2 - (stageRect.left + stageRect.right) / 2,
           ),
@@ -641,11 +646,23 @@ describe('CDS 设计草稿结构化排布预设、人类坐标原位刷新与永
       expect(foldedAudit.f5aInnerTransform).toMatch(/^scale\(0\.\d+\)$/);
       expect(foldedAudit.f5aIframeClientW).toBe(1600);
       expect(foldedAudit.f5aIframeClientH).toBe(1000);
-      // 375x2400 mobile tall artboard stays centered at 375px width (never stretched to 637px) & caps height cleanly
-      expect(foldedAudit.f5mVpW).toBe(375);
+      // 375x2400 mobile tall artboard stays centered at 375px content width (never clipped by classic scrollbar) & allows wheel/touch scroll
+      expect(foldedAudit.f5mBoxW).toBe(375);
+      expect(foldedAudit.f5mVpClientW).toBeGreaterThanOrEqual(375);
       expect(foldedAudit.f5mVpH).toBe(820);
       expect(foldedAudit.f5mScrollable).toBe('true');
+      expect(foldedAudit.f5mIframePointerEvents).toBe('none');
       expect(foldedAudit.f5mCenterDelta).toBeLessThanOrEqual(3);
+
+      // Verify wheel scroll directly over capped tall frame actually scrolls its 820px viewport!
+      const f5mVpLoc = page.locator('[data-testid="board-frame-5m"] .db-frame-viewport--mobile-scaled');
+      await f5mVpLoc.scrollIntoViewIfNeeded();
+      const f5mBoxLive = (await f5mVpLoc.boundingBox())!;
+      await page.mouse.move(f5mBoxLive.x + f5mBoxLive.width / 2, f5mBoxLive.y + 120);
+      await page.mouse.wheel(0, 360);
+      await page.waitForTimeout(100);
+      const f5mScrollTop = await f5mVpLoc.evaluate(el => el.scrollTop);
+      expect(f5mScrollTop).toBeGreaterThan(0);
 
       // 6b. Clicking per-frame "全屏" in narrow mode opens Present theater on that exact frame
       await page.getByTestId('frame-present-btn-5a').click();
