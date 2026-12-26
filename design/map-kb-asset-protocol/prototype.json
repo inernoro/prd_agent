@@ -1,0 +1,21 @@
+{
+  "web": "prd-admin",
+  "shellFile": "src/layouts/AppShell.tsx",
+  "lazyPlaceholders": [
+    "src/app/navRegistry.tsx"
+  ],
+  "omitAssets": [
+    "src/assets/agent-card-art/",
+    "src/assets/model-avatars/",
+    "src/assets/backdrops/"
+  ],
+  "baseline": "d4ca4d9214a06e4493c4e7e5264120a9d65e89aa",
+  "entry": "src/main.tsx",
+  "overrides": {
+    "src/services/contracts/documentStore.ts": "src/overrides/documentStore.ts",
+    "src/pages/document-store/ShareLinkPanel.tsx": "src/overrides/ShareLinkPanel.tsx"
+  },
+  "added": {},
+  "skipPreloads": [],
+  "title": "MAP 知识库开放协议与安全资产空间"
+}
