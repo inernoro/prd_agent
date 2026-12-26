@@ -59,6 +59,8 @@ async function open(page, session, mobile) {
   const user = page.locator('input[autocomplete=username]:visible').first();
   await entry.or(user).first().waitFor();
   if (await entry.isVisible()) await press(entry);
+  await user.waitFor();
+  await page.waitForLoadState('domcontentloaded');
   assert.equal(new URL(page.url()).origin, origin);
   await page.addStyleTag({ content: 'input[autocomplete=username],input[type=password]{-webkit-text-security:disc!important;color:transparent!important;text-shadow:none!important}' });
   await user.fill(process.env.E2E_USER);
@@ -98,21 +100,23 @@ async function journey(page, session, mobile) {
   const tool = page.locator('nav button[title^="百宝箱"]:visible')
     .or(button(/^(?:AI\s*)?百宝箱$/).filter({ visible: true })).first();
   if (mobile) {
+    const light = button('切换到浅色');
+    if (await light.isVisible()) {
+      await action('选择浅色外观', () => press(light));
+      await record('appearance', '手机首页已切换到浅色', button('切换到暗色'));
+    }
     await action('点开手机导航', () => press(menu));
     await record('menu', '手机导航中可打开百宝箱', tool);
   }
   await action('打开百宝箱', () => press(tool));
-  if (mobile) {
-    const search = page.getByPlaceholder('搜索智能体、工具');
-    await record('tools', '手机百宝箱提供搜索入口', search);
-    await action('搜索快速创作', () => search.fill('快速创作'));
-  }
-  const card = mobile ? page.getByRole('button', { name: /^快速创作/ }).first()
-    : page.locator('.toolbox-tool-card').filter({ has: page.getByText('快速创作', { exact: true }) }).first();
+  const search = page.getByPlaceholder(/搜索工具|搜索智能体、工具/).filter({ visible:true }).first();
+  await record('tools', '百宝箱提供工具搜索入口', search);
+  await action('搜索快速创作', () => search.fill('快速创作'));
+  const card = page.getByText('快速创作', { exact:true }).filter({ visible:true }).first();
   await card.scrollIntoViewIfNeeded();
   await record('entry', '百宝箱列出快速创作', card);
   const [works] = await action('进入快速创作', () => Promise.all([
-    page.waitForResponse(endpoint('/api/quick-creation/works')), press(card.getByText('快速创作', { exact: true })),
+    page.waitForResponse(endpoint('/api/quick-creation/works')), press(card),
   ]));
   assert.equal(new URL(page.url()).pathname, '/quick-creation-agent');
   const items = (await works.json()).data.items;
@@ -252,7 +256,7 @@ async function capture({page,ctx}, mobile) {
     await journey(page, session, mobile);
     session.finished = true;
   } catch (err) {
-    session.failure = String(err.message).split('\n')[0].slice(0,150);
+    session.failure = String(err.message).slice(0,370);
     if (session.auth) {
       await page.screenshot({path:join(out,device+'-diagnostic.png')}).catch(()=>{});
       session.current = await page.locator('body').innerText({timeout:2000}).then(t=>t.slice(-1100)).catch(()=>'');

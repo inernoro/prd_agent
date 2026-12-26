@@ -9,6 +9,10 @@ on:
         type: choice
         options: ['off', 'main', 'candidate', 'report']
         default: 'off'
+      film_report:
+        description: '已归档的 CDS 验收报告编号，仅用于线上回读'
+        required: false
+        default: ''
       smoke_host:
         description: '冒烟测试目标 URL；留空则跳过 smoke'
         required: false
@@ -91,6 +95,7 @@ jobs:
           sudo apt-get -qq install -y ffmpeg fonts-noto-cjk
       - name: 在 CDS 核对已有视频
         id: capture
+        if: inputs.film_retest != 'report'
         timeout-minutes: 8
         env:
           E2E_USER: ${{ secrets.E2E_USER }}
@@ -99,8 +104,21 @@ jobs:
         run: |
           mkdir -m 700 "$RUNNER_TEMP/film"
           node e2e/quick-film-retest.mjs > "$RUNNER_TEMP/film/driver.log" 2>&1
+      - name: 从 CDS 原始回执打开报告并验证视频
+        id: review
+        if: inputs.film_retest == 'report'
+        env:
+          AI_ACCESS_KEY: ${{ secrets.AI_ACCESS_KEY }}
+          CDS_HOST: https://miduo.org
+          CDSCLI_NO_AUTO_UPDATE: '1'
+          FILM_REPORT: ${{ inputs.film_report }}
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/film"
+          [[ "$FILM_REPORT" =~ ^[0-9A-Za-z_-]{6,80}$ ]]
+          python3 .claude/skills/cds/cli/cdscli.py report deeplink "$FILM_REPORT" > "$RUNNER_TEMP/film/receipt.json" 2> "$RUNNER_TEMP/film/review.log"
+          node .claude/skills/create-visual-test-to-kb/scripts/verify-open.mjs --receipt "$RUNNER_TEMP/film/receipt.json" "快速创作" 6 --video >> "$RUNNER_TEMP/film/review.log" 2>&1
       - name: 仅为本次验收加密证据，禁止公开截图与影片
-        if: always() && steps.capture.outcome != 'skipped'
+        if: always() && (steps.capture.outcome != 'skipped' || steps.review.outcome != 'skipped')
         run: |
           set -eo pipefail
           cat > "$RUNNER_TEMP/reviewer.pem" <<'PEM'
@@ -131,7 +149,7 @@ jobs:
           PEM
           tar -C "$RUNNER_TEMP/film" -czf - . | openssl cms -encrypt -binary -aes-256-gcm -outform DER -out "$RUNNER_TEMP/film.cms" "$RUNNER_TEMP/reviewer.pem"
       - uses: actions/upload-artifact@v4
-        if: always() && steps.capture.outcome != 'skipped'
+        if: always() && (steps.capture.outcome != 'skipped' || steps.review.outcome != 'skipped')
         with:
           name: film-evidence
           path: ${{ runner.temp }}/film.cms
