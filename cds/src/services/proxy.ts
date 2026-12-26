@@ -1,4 +1,5 @@
 import { projectBranchPreviewSlugs } from './preview-entrypoints.js';
+import { widgetReadKind } from './widget-read-scope.js';
 import http from 'node:http';
 import { refusePublicApiDocs } from '../forwarder/private-api-docs.js';
 import { runningCommitSha } from './running-version.js';
@@ -476,9 +477,18 @@ export class ProxyService {
     // Allows widgets embedded in proxied apps to call CDS API without CORS issues.
     if (url.startsWith('/_cds/')) {
       const previewSlug = this.extractPreviewBranch(host);
-      const sourceEntry = previewSlug ? this.resolveBranchEntry(previewSlug) : undefined;
+      let sourceEntry = previewSlug ? this.resolveBranchEntry(previewSlug) : undefined;
       // Rewrite path: /_cds/api/branches → /api/branches
       req.url = url.slice(5); // strip "/_cds" prefix
+      // Direct worker mode uses the page router's declared, routable service
+      // match. Don't infer the owner by trimming the final DNS component.
+      const readKind = widgetReadKind(req.method, req.url);
+      if (readKind && !sourceEntry && previewSlug) {
+        sourceEntry = this.resolvePreviewServiceSubdomain(previewSlug)?.entry;
+      }
+      delete req.headers['x-cds-source-host'];
+      delete req.headers['x-cds-source-project-id'];
+      delete req.headers['x-cds-source-branch-id'];
       // Add internal header to bypass auth on master — this request comes
       // from a widget embedded in a proxied app, not an external caller.
       req.headers['x-cds-internal'] = '1';

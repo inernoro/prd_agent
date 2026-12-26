@@ -61,9 +61,9 @@ it('V13 用已核实的部署版本确认完成，同时保留镜像来源', () 
   const manifest = { commitSha, verifiedImageSha: runningSha };
   const update = vi.fn();
   const render = vm.runInNewContext([
-    script.slice(script.indexOf('function shortSha('), script.indexOf('function syncLabelText(')),
+    script.slice(script.indexOf('function shortSha('), script.indexOf('function clearSyncResetTimer(')),
     script.slice(script.indexOf('function getPreviewDelivery('), script.indexOf('function showV13Delivery(')),
-    script.slice(script.indexOf('function renderV13('), script.indexOf('    syncAccountPanel();', script.indexOf('function renderV13('))) + '}',
+    script.slice(script.indexOf('function renderV13('), script.indexOf("    v13Root.toggleAttribute('data-pending'", script.indexOf('function renderV13('))) + '}',
     "(facts, sha) => renderV13(getPreviewDelivery(facts, sha, 'running'), facts, sha)",
   ].join('\n'), {
     projectId: 'demo', BRANCH_NAME: 'main', deliveryFacts: {}, branchConnectionState: 'connected',
@@ -250,7 +250,7 @@ function gatewayClient(url = 'https://map.example.test/', mode = 'portal', pathn
   });
   vm.runInNewContext(script.slice(script.indexOf('function onLoginPage('), script.indexOf('async function readSiteSignInStatus(')), scope);
   const click = vm.runInNewContext(script.slice(script.indexOf('function syncLoginNavigation('),
-    script.indexOf('  var dragState=')) + 'signInToPreview', scope);
+    script.indexOf('  var avoidanceFrame=')) + 'signInToPreview', scope);
   const send = (status: string, from = origin, source = frame.contentWindow, type = 'map.gateway.cds') =>
     win.dispatchEvent(Object.assign(new Event('message'), { origin: from, source, data: { type, status } }));
   return { state, attrs, form, frame, appendChild, fetch, win, click, button, send, leave: () => { present = false; } };
@@ -335,7 +335,7 @@ it('网关离开登录页撤销未完成的检查，不复用过期结果', asyn
 it('跳转被取消或浏览器拒绝时允许手动重试，不会自动重复登录', async () => {
   vi.useFakeTimers();
   const script = buildWidgetScript('owned', 'main');
-  const navigation = script.slice(script.indexOf('function syncLoginNavigation('), script.indexOf('  var dragState='));
+  const navigation = script.slice(script.indexOf('function syncLoginNavigation('), script.indexOf('  var avoidanceFrame='));
   const assign = vi.fn();
   const button = { disabled: false, lastChild: { nodeValue: '' }, setAttribute: vi.fn(), removeAttribute: vi.fn() };
   const feedback = { dataset: { result: '' }, textContent: '', replaceChildren() { this.textContent = ''; } };

@@ -1254,7 +1254,7 @@ describe('ProxyService', () => {
       return { res, written };
     }
 
-    function setup(svcStatus: string) {
+    function namedProxy(svcStatus: string) {
       stateService.addProject({
         id: 'prd-agent', slug: 'prd-agent', name: 'PRD Agent', kind: 'git',
         legacyFlag: false, createdAt: new Date().toISOString(),
@@ -1277,6 +1277,31 @@ describe('ProxyService', () => {
         previewDomain: 'preview.example.com',
         rootDomains: ['preview.example.com'],
       } as any);
+      return previewProxy;
+    }
+
+    it.each([
+      ['running', 'GET', '/branches?branch=prd-agent-main', true],
+      ['running', 'GET', '/branches/stream?branch=prd-agent-main', true],
+      ['running', 'GET', '/build-profiles?project=prd-agent', true],
+      ['stopped', 'GET', '/branches?branch=prd-agent-main', false],
+      ['running', 'POST', '/branches/prd-agent-main/deploy', false],
+    ] as const)('命名服务重建来源头，%s %s %s', (status, method, endpoint, matched) => {
+      const service = namedProxy(status);
+      let headers: http.IncomingHttpHeaders = {};
+      (service as any).proxyRequest = (req: http.IncomingMessage) => { headers = req.headers; };
+      const host = 'main-prd-agent-llmgw.preview.example.com';
+      const request = makeReq({ host, 'x-cds-source-host': 'unrelated', 'x-cds-source-project-id': 'other',
+        'x-cds-source-branch-id': 'other' }, '/_cds/api' + endpoint);
+      request.method = method;
+      service.handleRequest(request, makeRes().res);
+      expect(headers['x-cds-source-host']).toBe(host);
+      expect(headers['x-cds-source-project-id']).toBe(matched ? 'prd-agent' : undefined);
+      expect(headers['x-cds-source-branch-id']).toBe(matched ? 'prd-agent-main' : undefined);
+    });
+
+    function setup(svcStatus: string) {
+      const previewProxy = namedProxy(svcStatus);
       let upstreamCalledWith: { branchId: string } | null = null;
       previewProxy.setResolveUpstream((branchId: string) => {
         upstreamCalledWith = { branchId };

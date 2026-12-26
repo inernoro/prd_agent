@@ -21,7 +21,7 @@ function client(bootFromActualEntry = false) {
   const state: Record<string, any> = {
     API: '/_cds/api', BRANCH_ID: 'owned', BRANCH_NAME: 'main',
     branchStatus: 'building', branchConnectionState: 'connecting', branchTags: [], branchEventSource: null,
-    branchStreamRetryTimer: null, branchInfoFetchTimer: null, syncClearTimer: null,
+    branchStreamRetryTimer: null, branchInfoFetchTimer: null, branchWatchdogDelay: 0, syncClearTimer: null,
     syncState: { visible: true, phase: 'syncing', progress: 34, stepsSeen: {} },
     profiles: [], commitSha: '', commitMsg: '', branchInfoFetchSequence: 0,
     initialBranchPending: bootFromActualEntry, branchStreamInterrupted: false, getPreviewDelivery: () => null, AbortController,
@@ -34,9 +34,8 @@ function client(bootFromActualEntry = false) {
   };
   vm.createContext(state);
   vm.runInContext(script.slice(script.indexOf('function shortSha('), script.indexOf('  var root=document.createElement')), state);
-  vm.runInContext(script.slice(script.indexOf('function fetchBranchInfo(){'), script.indexOf('function fetchContainerLog(')), state);
+  vm.runInContext(script.slice(script.indexOf('function fetchBranchInfo(){'), script.indexOf('function doDeploy(')), state);
   if (bootFromActualEntry) {
-    state.scheduleMobileCompact = () => {};
     state.initAiStream = () => {};
     vm.runInContext(script.slice(script.indexOf('// ── Initial:'), script.lastIndexOf('})();')), state);
   } else state.initBranchStream();
@@ -45,19 +44,26 @@ function client(bootFromActualEntry = false) {
 
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
 
-it.each(['connecting', 'connected', 'reconnecting'])('实际角标首次渲染%s状态不混淆初连和重连', connection => {
-  const script = buildWidgetScript('owned', 'main', 'a'.repeat(40));
-  const start = script.indexOf('function render(){');
-  const end = script.indexOf('    if(compactNow){', start);
-  expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
-  const state = { compact: false, expanded: false, siteSignInEnabled: false, siteAccountAction: '', loginChecking: false, syncState: { visible: false },
-    initialBranchPending: false, branchConnectionState: connection, root: { setAttribute: vi.fn() },
-    deliveryFacts: {}, liveDeliverySnapshot: null, commitSha: '', branchStatus: '',
-    getPreviewDelivery: () => null, noteDeliveryCompletion: () => {}, v13Panel: null, result: '' };
-  vm.runInNewContext(script.slice(start, end) + 'return h;} result=render();', state);
-  expect(state.root.setAttribute).toHaveBeenCalledWith('data-cds-connection', connection);
-  if (connection === 'reconnecting') expect(state.result).toContain('状态重连中，当前信息可能过期');
-  else expect(state.result).not.toMatch(/重连|过期/);
+it.each([
+  ['connecting', '正在核对状态'], ['connected', '运行中'], ['refreshing', '正在核对状态'],
+  ['reconnecting', '正在重连'], ['unavailable', '状态暂不可用'], ['forbidden', '无权读取状态'],
+  ['missing', '未找到分支'],
+])('首次读取和恢复都由 V13 显示 %s，不能用缓存冒充本次部署', (connection, label) => {
+  const script = buildWidgetScript('owned', 'main');
+  const renderV13 = vi.fn();
+  const state = { renderV13, initialBranchPending: connection === 'connecting', projectId: 'owned',
+    branchConnectionState: connection, liveDeliverySnapshot: null, commitSha: 'old', branchStatus: 'running',
+    deliveryFacts: { branch: 'main' }, navigator: { onLine: true }, alternateConsole: null, peerStatus: '',
+    clearTimeout, v13StageTimer: null, v13VisibleDelivery: { phase: 'deployed' }, v13LogSequence: 1,
+    v13Log: 'old log', v13LogKey: 'old', document: { hidden: true }, getPreviewDelivery: vi.fn(() => null) };
+  vm.runInNewContext(script.slice(script.indexOf('function statusOnly('), script.indexOf('function fetchBranchInfo(')) + 'render();', state);
+  expect(renderV13).toHaveBeenCalledWith({ phase: 'status', target: '', label, message: expect.any(String) },
+    connection === 'connected' ? state.deliveryFacts : {}, connection === 'connected' ? 'old' : '');
+  expect(state.v13VisibleDelivery).toBeNull();
+  if (connection !== 'connected') {
+    expect(state.v13Log).toBe('');
+    expect(state.getPreviewDelivery).not.toHaveBeenCalled();
+  }
 });
 
 it('首屏按真实初始化入口执行，流尚无快照时仍采用成功的权威读取', async () => {
@@ -77,6 +83,28 @@ it.each(['disconnect', 'reconnecting', 'unavailable', 'forbidden'])('首读期�
   expect(state.initialBranchPending).toBe(false);
   expect(state.branchConnectionState).toBe(reason === 'disconnect' ? 'reconnecting' : reason);
   expect(state.commitSha).toBe(reason === 'forbidden' ? '' : 'a'.repeat(40));
+});
+
+it.each([false, true])('删除通知优先于首次读取和断流，首次读取已完成 %s', async loaded => {
+  const { state } = client(true);
+  if (loaded) await vi.advanceTimersByTimeAsync(1);
+  const source = Source.instances[0];
+  source.emit('branch.removed', { branchId: 'owned' });
+  await vi.advanceTimersByTimeAsync(10);
+  expect(state.initialBranchPending).toBe(false);
+  expect(state.commitSha).toBe('');
+  expect(state.branchConnectionState).toBe('missing');
+  source.onerror?.();
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(state.branchConnectionState).toBe('missing');
+  const replacement = Source.instances[1];
+  replacement.emit('cds.transport', { state: 'reconnecting' });
+  expect(state.branchConnectionState).toBe('missing');
+  replacement.emit('cds.transport', { state: 'connected' });
+  replacement.emit('snapshot', {});
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state.branchConnectionState).toBe('connected');
+  expect(state.commitSha).toBe('a'.repeat(40));
 });
 
 it.each([false, true])('首次真实握手不把首读%s完成的正常连接改成过期', async loaded => {
@@ -216,7 +244,7 @@ it('先发后到的旧权威读取不能覆盖已恢复的失败终态', async (
   state.fetch = async (url: string) => {
     if (url.split('?')[0].endsWith('/branches') && ++reads === 1) return first;
     return { ok: true, json: async () => url.split('?')[0].endsWith('/branches')
-      ? { tabTitleEnabled: false, branches: [{ id: 'owned', status: 'error' }] }
+      ? { tabTitleEnabled: false, branches: [{ id: 'owned', projectId: 'project-owned', status: 'error' }] }
       : { profiles: [] } };
   };
   state.fetchBranchInfo(); state.fetchBranchInfo();
@@ -265,7 +293,7 @@ it('传输恢复不是分支健康，必须等权威补读；读取失败明确�
   expect(state.branchConnectionState).toBe('unavailable');
   expect(state.branchStatus).toBe('running');
   state.fetch = async (url: string) => ({ ok: true, json: async () => url.split('?')[0].endsWith('/branches')
-    ? { tabTitleEnabled: false, branches: [{ id: 'owned', status: 'error' }] } : { profiles: [] } });
+    ? { tabTitleEnabled: false, branches: [{ id: 'owned', projectId: 'project-owned', status: 'error' }] } : { profiles: [] } });
   source.emit('snapshot', {});
   await vi.advanceTimersByTimeAsync(1);
   expect(state.branchConnectionState).toBe('connected');

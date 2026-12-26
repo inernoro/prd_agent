@@ -2,6 +2,7 @@ import { clearReadPermits, forgetPermit, grantMonitorRead, readerSettings } from
 import type { BranchLifecycleService } from './services/branch-lifecycle.js';
 import { createBranchLifecycleRouter } from './routes/branch-lifecycle.js';
 import { serveMemberWidget } from './services/member-widget.js';
+import { widgetReadScope, widgetReadKind } from './services/widget-read-scope.js';
 import { MemberVersionDispatch, versionDispatchHeader } from './services/member-version-dispatch.js';
 import { lifecycleStopGate } from './services/branch-lifecycle.js';
 import { CodeReviewUserKeys } from './services/code-review-user-keys.js';
@@ -4087,7 +4088,26 @@ export function createServer(deps: ServerDeps): express.Express {
         const explicitSourceBranchId = String(req.headers['x-cds-source-branch-id'] || '').trim();
         let sourceProjectId: string | null = null;
         let sourceProjectSlug: string | null = null;
-        if (explicitSourceProjectId) {
+        // A service host need not end in the project slug. During master
+        // fallback the forwarder can supply the host without a branch ID.
+        // Use the published host index before any legacy suffix resolution.
+        const readKind = widgetReadKind(reqMethodUpper, url);
+        const previewHost = sourceHost.replace(/:\d+$/, '');
+        if (isLoopback && readKind) {
+          const routes = previewHost ? deps.getPublishedRoutes?.(previewHost) : undefined;
+          // No slug fallback when the publisher is active, including startup
+          // and route removal. Standalone workers attest their matched entry.
+          const published = routes?.length || process.env.CDS_USE_FORWARDER === '1' ? routes ?? [] : undefined;
+          const scope = widgetReadScope(previewHost, readKind, req.query,
+            explicitSourceBranchId, explicitSourceProjectId, published, deps.stateService);
+          if (!scope) {
+            res.status(403).json({ error: 'source_project_mismatch' });
+            return;
+          }
+          sourceProjectId = scope.projectId;
+          sourceProjectSlug = scope.projectSlug;
+        }
+        if (!sourceProjectId && explicitSourceProjectId) {
           const project = deps.stateService.getProject(explicitSourceProjectId);
           if (project) {
             sourceProjectId = project.id;
@@ -4103,7 +4123,7 @@ export function createServer(deps: ServerDeps): express.Express {
             sourceProjectSlug = project.slug || project.id;
           }
         }
-        if (sourceHost) {
+        if (!sourceProjectId && sourceHost) {
           const hostNoPort = sourceHost.split(':')[0];
           // Strip any of the configured root domains. We don't have direct
           // access to proxy.config.rootDomains here, but the host always ends
