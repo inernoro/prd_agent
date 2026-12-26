@@ -777,6 +777,16 @@ public sealed partial class DesignArtifactsController
         Response.Headers.CacheControl = "private, no-store";
         Response.Headers.Append("X-Content-Type-Options", "nosniff");
         var delivery = HttpContext.RequestServices?.GetService<QuickCreationFilmDelivery>();
+        // 限本次修复预览、本次样片的作者、指定单次请求。在产品发布候选中不包含这段取证代码。
+        if (DeploymentScope.CurrentDurable == "prd-agent::fix/hosted-source-downloads"
+            && run.UserId == this.GetRequiredUserId()
+            && Request.Headers.TryGetValue("X-Qc-Storage-Check", out var check)
+            && check.ToString() is "slow" or "retry"
+            && Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(run.Id)))
+                == "333750A779C10C708DB8F075F12B550B7EC2E0EF3BC08315A2A474A834B732B2")
+        {
+            CloudflareR2Storage.CdsFilmRead.Value = (run.WorkspaceResultAssetKey, player, check.ToString(), ct);
+        }
         if (!player && delivery is not { Enabled: true })
             return File(await narration.ReadPlaybackAsync(run, broker, ct), "application/json");
         Response.Headers.Append("Content-Security-Policy", "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'");

@@ -202,16 +202,42 @@ public sealed class CloudflareR2Storage : IAssetStorage, IDisposable
         return ["png", "jpg", "jpeg", "webp", "gif", "ttf", "otf", "woff", "woff2", "txt"];
     }
 
+    public static readonly AsyncLocal<(string? Key, bool Player, string? Mode, CancellationToken Client)> CdsFilmRead = new();
+
     public async Task<byte[]?> TryDownloadBytesAsync(string key, CancellationToken ct)
     {
         ThrowIfDisposed();
         var k = NormalizeKey(key);
         try
         {
-            var resp = await _s3.GetObjectAsync(_bucket, k, ct).ConfigureAwait(false);
+            using var resp = await _s3.GetObjectAsync(_bucket, k, ct).ConfigureAwait(false);
             await using var stream = resp.ResponseStream;
             using var ms = new MemoryStream();
+            var probe = CdsFilmRead.Value;
+            if (key == probe.Key && probe.Mode is "slow" or "retry")
+            {
+                // 实际打开 R2 对象，收到首字节后只暂停这一条响应流。正常请求、取消逻辑和客户端时钟不改。
+                var first = new byte[1];
+                var count = await stream.ReadAsync(first.AsMemory(), ct).ConfigureAwait(false);
+                if (count != 1) throw new IOException("测试片没有可读取的内容");
+                ms.WriteByte(first[0]);
+                _logger.LogInformation("QC-R2 {Case} player={Player} status={Status} first=1", probe.Mode, probe.Player, (int)resp.HttpStatusCode);
+                if (probe.Mode == "slow")
+                {
+                    using var wait = CancellationTokenSource.CreateLinkedTokenSource(probe.Client);
+                    wait.CancelAfter(TimeSpan.FromSeconds(70));
+                    var start = Environment.TickCount64;
+                    try { await Task.Delay(Timeout.InfiniteTimeSpan, wait.Token).ConfigureAwait(false); }
+                    catch (OperationCanceledException)
+                    {
+                        _logger.LogInformation("QC-R2 wait player={Player} elapsedMs={Elapsed} clientAborted={Client}", probe.Player, Environment.TickCount64 - start, probe.Client.IsCancellationRequested);
+                        throw;
+                    }
+                }
+            }
             await stream.CopyToAsync(ms, ct).ConfigureAwait(false);
+            if (key == probe.Key && probe.Mode == "retry")
+                _logger.LogInformation("QC-R2 complete player={Player} bytes={Length}", probe.Player, ms.Length);
             return ms.ToArray();
         }
         catch (AmazonS3Exception ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
