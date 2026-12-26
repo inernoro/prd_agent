@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using PrdAgent.Core.Interfaces;
@@ -13,6 +14,8 @@ namespace PrdAgent.Infrastructure.Services;
 public sealed class HostedSiteOfflineExportService : IHostedSiteOfflineExportService
 {
     public const long MaxOutputBytes = HostedSiteHtmlInliner.DefaultMaxOutputBytes;
+    // 下载端仍由浏览器接收 Blob，单独限制源文件总量，不扩大 HTML 内嵌预算。
+    public const long MaxSourceBytes = 200L * 1024 * 1024;
 
     private static readonly byte[] Utf8Bom = { 0xEF, 0xBB, 0xBF };
 
@@ -98,6 +101,58 @@ public sealed class HostedSiteOfflineExportService : IHostedSiteOfflineExportSer
         };
     }
 
+    public async Task<HostedSiteOfflineExportResult> ExportSourceZipAsync(HostedSite site, CancellationToken ct)
+    {
+        var files = site.Files;
+        if (files == null || files.Count == 0 || files.Count > HostedSiteService.MaxZipFileCount)
+            return Fail(HostedSiteOfflineExportFailure.SourceZipUnavailable);
+
+        // 只打包当前清单。版本目录属于物理键，压缩包内必须保留网页原本的相对路径。
+        const string marker = "index.html";
+        var prefix = _storage.BuildSiteKey(site.Id, marker)[..^marker.Length];
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        long total = 0;
+        foreach (var file in files)
+        {
+            if (!HostedSitePdfFiles.IsSafePath(file.Path) || !paths.Add(file.Path)
+                || string.IsNullOrEmpty(file.CosKey) || !file.CosKey.StartsWith(prefix, StringComparison.Ordinal)
+                || !HostedSitePdfFiles.IsSafePath(file.CosKey[prefix.Length..]) || file.Size < 0)
+                return Fail(HostedSiteOfflineExportFailure.SourceZipUnavailable);
+            if (file.Size > MaxSourceBytes - total)
+                return Fail(HostedSiteOfflineExportFailure.SourceZipTooLarge);
+            total += file.Size;
+        }
+        if (!paths.Contains(site.EntryFile))
+            return Fail(HostedSiteOfflineExportFailure.EntryMissing);
+
+        try
+        {
+            var zip = await HostedSiteOptimizationService.CreateTemporaryArchiveAsync(total, async output =>
+            {
+                using var archive = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true);
+                foreach (var file in files)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var bytes = await _storage.TryDownloadBytesAsync(file.CosKey, ct);
+                    if (bytes == null || bytes.LongLength != file.Size)
+                        throw new InvalidDataException("站点文件与当前清单不一致");
+                    await using var entry = archive.CreateEntry(file.Path, CompressionLevel.Fastest).Open();
+                    await entry.WriteAsync(bytes, ct);
+                }
+            });
+            return new HostedSiteOfflineExportResult
+            {
+                FileName = BuildBaseName(site.Title) + "（源文件）.zip",
+                SourceZip = zip,
+            };
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("网页源文件打包未完成 {SiteId} {FailureType}", site.Id, ex.GetType().Name);
+            return Fail(HostedSiteOfflineExportFailure.SourceZipUnavailable);
+        }
+    }
+
     /// <summary>失败文案的唯一构造器：外因（发生了什么）→ 影响 → 下一步，内因细节只作括号附注。</summary>
     internal static string DescribeFailure(HostedSiteOfflineExportFailure failure, string? detail = null) => failure switch
     {
@@ -116,6 +171,10 @@ public sealed class HostedSiteOfflineExportService : IHostedSiteOfflineExportSer
             "这个网页在页面里声明了自己的内容安全策略，它会拦下离线打包时内嵌进来的样式、脚本和图片，下载下来的文件打开后显示不正常，所以这次没有生成下载。线上网页不受影响；请改用在线分享链接查看，或去掉页面里的这条安全策略后重新发布再下载。",
         HostedSiteOfflineExportFailure.ContentSecurityPolicyLinkedCode =>
             "这张网页的部分样式或脚本分开存放，保留网页的安全设置时无法打成一个离线文件。请先用在线链接查看。",
+        HostedSiteOfflineExportFailure.SourceZipTooLarge =>
+            $"网页源文件总量超过 {MaxSourceBytes / 1024 / 1024} MB，无法打包。请压缩较大的资源或使用在线分享链接。",
+        HostedSiteOfflineExportFailure.SourceZipUnavailable =>
+            "未能取得完整的网页源文件，已停止打包。请刷新网页后重试，仍然失败时请联系管理员。",
         _ => "离线打包没有完成，请稍后再试。",
     };
 
@@ -138,7 +197,9 @@ public sealed class HostedSiteOfflineExportService : IHostedSiteOfflineExportSer
             _ => "read-failed",
         });
 
-    internal static string BuildFileName(string? title)
+    internal static string BuildFileName(string? title) => BuildBaseName(title) + "（离线版）.html";
+
+    private static string BuildBaseName(string? title)
     {
         var invalid = new HashSet<char>("\\/:*?\"<>|");
         var cleaned = new string((title ?? string.Empty)
@@ -150,6 +211,6 @@ public sealed class HostedSiteOfflineExportService : IHostedSiteOfflineExportSer
         while (cleaned.Contains("  ", StringComparison.Ordinal)) cleaned = cleaned.Replace("  ", " ", StringComparison.Ordinal);
         if (cleaned.Length == 0) cleaned = "page";
         if (cleaned.Length > 80) cleaned = cleaned[..80];
-        return cleaned + "（离线版）.html";
+        return cleaned;
     }
 }

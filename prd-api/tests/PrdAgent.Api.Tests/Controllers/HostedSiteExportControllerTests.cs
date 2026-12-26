@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -174,6 +175,89 @@ public sealed class HostedSiteExportControllerTests
         var obj = Assert.IsType<ObjectResult>(result);
         Assert.Equal(StatusCodes.Status413PayloadTooLarge, obj.StatusCode);
         Assert.Equal("OFFLINE_EXPORT_TOO_LARGE", ErrorCode(result));
+    }
+
+    [Fact]
+    public async Task 编辑者单文件超限后下载原目录并保留内容()
+    {
+        var (controller, sites, _) = Build();
+        var site = Site();
+        var storage = new Mock<IAssetStorage>(MockBehavior.Strict);
+        var html = "<link rel=stylesheet href='css/app.css'><img src='img/封面.png'>"u8.ToArray();
+        var css = "h1{color:red}"u8.ToArray();
+        var image = new byte[16 * 1024 * 1024];
+        site.Files[0].Size = html.Length;
+        site.Files[1].Size = css.Length;
+        site.Files.Add(new HostedSiteFile
+        {
+            Path = "img/封面.png", CosKey = $"web-hosting/sites/{site.Id}/v2/img/封面.png",
+            Size = image.Length, MimeType = "image/png",
+        });
+        storage.Setup(x => x.BuildSiteKey(site.Id, "index.html")).Returns(site.Files[0].CosKey);
+        foreach (var (file, bytes) in site.Files.Zip(new[] { html, css, image }))
+            storage.Setup(x => x.TryDownloadBytesAsync(file.CosKey, It.IsAny<CancellationToken>())).ReturnsAsync(bytes);
+        sites.Setup(x => x.ResolveShareSiteAsync("tok", site.Id, null, UserId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ShareSiteResolveResult { Site = site });
+        sites.Setup(x => x.CanEditSiteAsync(site, UserId, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var service = new HostedSiteOfflineExportService(storage.Object, NullLogger<HostedSiteOfflineExportService>.Instance);
+        var endpoint = new HostedSiteExportController(sites.Object, service) { ControllerContext = controller.ControllerContext };
+        var result = await endpoint.ExportSharedSite("tok", site.Id, null, allowSourceZip: true);
+
+        var download = Assert.IsType<FileStreamResult>(result);
+        await using var stream = download.FileStream;
+        Assert.Equal("application/zip", download.ContentType);
+        Assert.Equal("季度复盘（源文件）.zip", download.FileDownloadName);
+        Assert.Equal("no-store", endpoint.Response.Headers.CacheControl.ToString());
+        using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
+        Assert.Equal(site.Files.Select(f => f.Path), archive.Entries.Select(e => e.FullName));
+        Assert.Equal(image.LongLength, archive.GetEntry("img/封面.png")!.Length);
+        using var reader = new StreamReader(archive.GetEntry("index.html")!.Open());
+        Assert.Equal(Encoding.UTF8.GetString(html), await reader.ReadToEndAsync());
+    }
+
+    [Fact]
+    public async Task 分享访客主动请求ZIP也不能读取完整清单()
+    {
+        var (controller, sites, exporter) = Build();
+        var site = Site();
+        sites.Setup(x => x.ResolveShareSiteAsync("tok", null, null, UserId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ShareSiteResolveResult { Site = site });
+        sites.Setup(x => x.CanEditSiteAsync(site, UserId, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        exporter.Setup(x => x.ExportAsync(site, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HostedSiteOfflineExportResult { Failure = HostedSiteOfflineExportFailure.TooLarge });
+
+        var result = await controller.ExportSharedSite("tok", null, null, allowSourceZip: true);
+
+        Assert.Equal("OFFLINE_EXPORT_TOO_LARGE", ErrorCode(result));
+        exporter.Verify(x => x.ExportSourceZipAsync(It.IsAny<HostedSite>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task 源文件清单越界或不完整时不下发残包()
+    {
+        var site = Site();
+        var storage = new Mock<IAssetStorage>(MockBehavior.Strict);
+        storage.Setup(x => x.BuildSiteKey(site.Id, "index.html")).Returns(site.Files[0].CosKey);
+        var service = new HostedSiteOfflineExportService(storage.Object, NullLogger<HostedSiteOfflineExportService>.Instance);
+        var css = site.Files[1];
+        css.CosKey = "web-hosting/sites/site-b/css/app.css";
+        Assert.Equal(HostedSiteOfflineExportFailure.SourceZipUnavailable,
+            (await service.ExportSourceZipAsync(site, default)).Failure);
+        css.CosKey = $"web-hosting/sites/{site.Id}/css/app.css";
+        css.Path = "../other.css";
+        Assert.Equal(HostedSiteOfflineExportFailure.SourceZipUnavailable,
+            (await service.ExportSourceZipAsync(site, default)).Failure);
+        css.Path = "css/app.css";
+        css.Size = HostedSiteOfflineExportService.MaxSourceBytes;
+        Assert.Equal(HostedSiteOfflineExportFailure.SourceZipTooLarge,
+            (await service.ExportSourceZipAsync(site, default)).Failure);
+        storage.Verify(x => x.TryDownloadBytesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        css.Size = 16;
+        storage.Setup(x => x.TryDownloadBytesAsync(site.Files[0].CosKey, It.IsAny<CancellationToken>())).ReturnsAsync(new byte[64]);
+        storage.Setup(x => x.TryDownloadBytesAsync(css.CosKey, It.IsAny<CancellationToken>())).ReturnsAsync((byte[]?)null);
+        var incomplete = await service.ExportSourceZipAsync(site, default);
+        Assert.Equal(HostedSiteOfflineExportFailure.SourceZipUnavailable, incomplete.Failure);
+        Assert.Null(incomplete.SourceZip);
     }
 
     [Fact]
