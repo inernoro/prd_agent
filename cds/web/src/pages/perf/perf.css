@@ -164,9 +164,11 @@
 .pf-ring .trk { stroke: hsl(var(--surface-sunken)); }
 .pf-ring .was { stroke: hsl(var(--muted-foreground) / 0.3); stroke-dasharray: calc(var(--p) * 3.393) 339.3; }
 .pf-ring .arc { stroke: hsl(var(--ok)); stroke-linecap: round; stroke-dasharray: calc(var(--p) * 3.393) 339.3; transition: stroke-dasharray 700ms cubic-bezier(.22,.8,.24,1) 50ms; filter: drop-shadow(0 0 0.375rem hsl(var(--ok) / 0.45)); }
-.pf-ring-c { position: absolute; top: 3.15rem; left: 0; right: 0; text-align: center; }
-.pf-ring-c strong { font-size: 2.5rem; font-weight: 700; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; line-height: 1; }
-.pf-ring-c small { font-size: 1rem; color: hsl(var(--muted-foreground)); margin-left: 0.1rem; }
+.pf-ring-c { position: absolute; top: 0.5rem; left: 0; right: 0; height: 9.75rem; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+/* 百分号不占宽度：数字本身落在环心，百分号挂在右侧 */
+.pf-ring-c > * { line-height: 1; }
+.pf-ring-c strong { font-size: 2.375rem; font-weight: 700; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; line-height: 1; }
+.pf-ring-c small { display: inline-block; width: 0; overflow: visible; transform: translateY(0.6rem); padding-left: 0.1rem; font-size: 0.875rem; color: hsl(var(--muted-foreground)); white-space: nowrap; }
 .pf-ring-l { margin-top: -0.25rem; font-size: 0.75rem; color: hsl(var(--muted-foreground)); }
 .pf-mini3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.25rem; width: 100%; margin: 0.375rem 0 0; text-align: center; }
 .pf-mini3 dt { font-size: 0.6875rem; color: hsl(var(--muted-foreground)); }
@@ -557,7 +559,7 @@
   .pf-bf .nm, .pf-cx .nm { font-size: 0.875rem; }
   .pf-ring { flex-direction: row; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0.5rem 1rem; padding: 0.25rem 0.875rem 0.875rem; }
   .pf-ring > svg { width: 8.5rem; height: 8.5rem; }
-  .pf-ring-c { top: 2.85rem; left: 0.875rem; right: auto; width: 8.5rem; }
+  .pf-ring-c { top: 0.25rem; left: 0.875rem; right: auto; width: 8.5rem; height: 8.5rem; }
   .pf-ring-c strong { font-size: 2.25rem; }
   .pf-ring .pf-ring-l { display: none; }
   .pf-ring .pv-delta { position: absolute; left: 3.6rem; top: 8.6rem; }
