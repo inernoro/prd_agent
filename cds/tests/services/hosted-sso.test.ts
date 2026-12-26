@@ -316,6 +316,13 @@ describe('CDS hosted SSO', () => {
     expect((await sso.authorized(site, session.token))?.renewed).toBe(false);
     expect(Date.parse((await store.findSessionByToken(session.token))!.expiresAt)).toBe(initialExpiry);
 
+    // 被站点拒绝的账号即使传入 renew: true 也不得提前延长底层 CDS 会话，避免无 Set-Cookie 响应吞掉刷新窗口
+    branch.hostedSso.deniedUserIds = [user.id];
+    const deniedSite = sso.site(branch.id)!;
+    expect(await sso.authorized(deniedSite, session.token, { renew: true })).toBeNull();
+    expect(Date.parse((await store.findSessionByToken(session.token))!.expiresAt)).toBe(initialExpiry);
+    branch.hostedSso.deniedUserIds = [];
+
     // 浏览器交互授权（renew: true）应滑动底层 CDS 会话并返回 renewed: true 以便路由层同步下发 Set-Cookie
     const renewed = await sso.authorized(site, session.token, { renew: true });
     expect(renewed?.user.id).toBe(user.id);

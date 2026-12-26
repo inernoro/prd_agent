@@ -367,9 +367,12 @@ export class HostedSso {
   }
 
   async authorized(site: Site, token: string | null, options?: { renew?: boolean }): Promise<Identity | null> {
-    const identity = await this.auth.validateSession(token, { renew: options?.renew === true });
+    const identity = await this.auth.validateSession(token, { renew: false });
     const verified = this.authorizedIdentity(site, identity);
-    return verified && identity ? { ...verified, renewed: identity.renewed } : null;
+    if (!verified || options?.renew !== true) return verified ? { ...verified, renewed: false } : null;
+    const renewed = await this.auth.validateSession(token, { renew: true });
+    const rechecked = this.authorizedIdentity(site, renewed);
+    return rechecked && renewed ? { ...rechecked, renewed: renewed.renewed } : null;
   }
 
   private authorizedIdentity(site: Site, identity: Identity | null): Identity | null {
