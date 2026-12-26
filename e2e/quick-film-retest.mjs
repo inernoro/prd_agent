@@ -134,7 +134,8 @@ async function journey(page, session, mobile) {
     await page.route(u => u.origin===origin && u.pathname===runPath+'/film-bundle', async route => {
       const req=route.request();
       const preview=new URL(req.url()).searchParams.get('player')==='true';
-      if (preview !== (mode==='timeout')) return route.continue();
+      // R2 部署的导出先取播放器，再取 JSON。只标记点击导出后的第一步及其重试。
+      if (!preview || (mode==='export-timeout' && !session.exportAt)) return route.continue();
       const label=session.storage.length?'retry':'slow';
       session.storage.push({at:Date.now(),preview,label});
       return route.continue({headers:{...req.headers(),'x-qc-storage-check':label}});
@@ -264,7 +265,10 @@ async function exportMovie(page, session, action, record, run) {
   const link = section.getByRole('link', { name: '下载文件' });
   const err = section.locator(':scope > [role=alert]');
   if (mode==='export-timeout') {
-    await action('导出同一部影片，观察慢读提示',()=>start.click());
+    await action('导出同一部影片，观察慢读提示',()=>{
+      session.exportAt = Date.now();
+      return start.click();
+    });
     await err.waitFor({timeout:85000});
     session.timeoutMs=Date.now()-session.storage[0].at;
     session.expectedNotice=await err.innerText();
