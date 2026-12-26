@@ -9,8 +9,14 @@ it('选中网页的缩略图与名称都打开站内预览，不触发访客链�
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   const root = createRoot(host);
-  const site = { id: 'selected', title: '示例网页', files: [], totalSize: 123, updatedAt: '2026-12-01',
-    coverImageUrl: '/cover.png' } as HostedSite;
+  const site: HostedSite = {
+    id: 'selected', title: '示例网页', sourceType: 'upload', ownerUserId: 'owner',
+    cosPrefix: 'selected/', entryFile: 'index.html', siteUrl: '/selected/index.html',
+    coverImageUrl: '/cover.png', pdfAssetUrl: undefined,
+    files: [{ path: 'index.html', cosKey: 'selected/index.html', size: 123, mimeType: 'text/html' }],
+    totalSize: 123, tags: [], folderCanonicalName: '', viewCount: 0,
+    createdAt: '2026-12-01', updatedAt: '2026-12-01',
+  };
   const open = vi.fn();
   const guest = vi.fn();
   const share = vi.fn();
