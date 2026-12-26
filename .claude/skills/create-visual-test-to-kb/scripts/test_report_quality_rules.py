@@ -480,6 +480,106 @@ commit: abc123
         self.assertEqual(qr._build_reports_list_path("a/b c"), "/api/reports?projectId=a%2Fb%20c")
         self.assertEqual(qr._build_reports_list_path(""), "/api/reports")
 
+    def test_cds_recent_matches_canonical_project_id_via_project_slug(self):
+        """PR #2639 第三轮修复：--project 传 slug 时必须保留规范 projectId + projectSlug 匹配的报告。"""
+        calls = []
+
+        def fake_request(method, path, timeout=15):
+            calls.append((method, path))
+            return 200, {}, {}
+
+        items = [
+            {"id": "rep_keep", "projectId": "defd4695ab5f", "projectSlug": "prd-agent"},
+            {"id": "rep_other", "projectId": "other000111", "projectSlug": "other-app"},
+            {"id": "rep_legacy", "projectId": ""},
+        ]
+        tokens = qr._resolve_project_tokens(fake_request, "prd-agent", items)
+        self.assertEqual(calls, [])
+        kept = [r["id"] for r in items if qr._matches_project_filter(r, tokens)]
+        self.assertEqual(kept, ["rep_keep", "rep_legacy"])
+
+        # 直接传规范 projectId 同样命中
+        tokens_by_id = qr._resolve_project_tokens(fake_request, "defd4695ab5f", items)
+        kept_by_id = [r["id"] for r in items if qr._matches_project_filter(r, tokens_by_id)]
+        self.assertEqual(kept_by_id, ["rep_keep", "rep_legacy"])
+
+    def test_cds_recent_resolves_canonical_project_id_when_slug_omitted(self):
+        """PR #2639 第三轮修复：老接口未返回 projectSlug 时，查 /api/projects/<slug> 统一 ID 与 slug。"""
+        calls = []
+
+        def fake_request(method, path, timeout=15):
+            calls.append((method, path))
+            return 200, {"project": {"id": "defd4695ab5f", "slug": "prd-agent"}}, {}
+
+        items = [
+            {"id": "rep_keep", "projectId": "defd4695ab5f"},
+            {"id": "rep_other", "projectId": "other000111"},
+        ]
+        tokens = qr._resolve_project_tokens(fake_request, "prd-agent", items)
+        self.assertEqual(calls, [("GET", "/api/projects/prd-agent")])
+        self.assertIn("defd4695ab5f", tokens)
+        self.assertIn("prd-agent", tokens)
+        kept = [r["id"] for r in items if qr._matches_project_filter(r, tokens)]
+        self.assertEqual(kept, ["rep_keep"])
+
+    def test_audit_cds_recent_keeps_canonical_project_reports_end_to_end(self):
+        """端到端验证 _audit_cds_recent 在 --project 传 slug、响应带规范 projectId+projectSlug 时不会空跑。"""
+        import sys
+        import types
+        from unittest import mock
+
+        html = (
+            '<!doctype html><html><head><title>功能验收 · 巡检样例</title></head><body>'
+            '<header class="hero"><span class="badge pass">通过</span>'
+            '<p class="lead">本次全部核心检查通过，可以放行。</p></header>'
+            '<section id="design-acceptance-ledger">'
+            '<small class="dc-round">实走新测 · 分支 main · 2026-12-27</small>'
+            '<script type="application/json" id="report-ssot-summary">'
+            '{"verdict":"pass","totalChecks":2,"passedChecks":2,"failedChecks":0,"idleChecks":0,'
+            '"screenshots":2,"defects":{"total":0,"P0":0,"P1":0,"P2":0},"scopeGaps":0}</script>'
+            '</section><article id="reportBody"><h1>功能验收 · 巡检样例</h1></article></body></html>'
+        )
+        fake_cdscli = types.ModuleType("cdscli")
+        fake_cdscli._load_local_credentials = lambda: None
+        seen_paths = []
+
+        def fake_request(method, path, timeout=30):
+            seen_paths.append((method, path))
+            if path.startswith("/api/reports?"):
+                return 200, {
+                    "reports": [
+                        {
+                            "id": "rep_canonical",
+                            "projectId": "defd4695ab5f",
+                            "projectSlug": "prd-agent",
+                            "createdAt": "2099-01-01T00:00:00Z",
+                            "format": "html",
+                            "verdict": "pass",
+                            "branch": "main",
+                        },
+                        {
+                            "id": "rep_other_proj",
+                            "projectId": "other_999",
+                            "projectSlug": "other-app",
+                            "createdAt": "2099-01-01T00:00:00Z",
+                            "format": "html",
+                            "verdict": "pass",
+                            "branch": "main",
+                        },
+                    ]
+                }, {}
+            if path == "/api/reports/rep_canonical/raw":
+                return 200, html, {}
+            return 404, {}, {}
+
+        fake_cdscli._request = fake_request
+        with mock.patch.dict(sys.modules, {"cdscli": fake_cdscli}):
+            summary = qr._audit_cds_recent(days=7, limit=5, project="prd-agent")
+        self.assertEqual(summary["totalMatched"], 1)
+        self.assertEqual(summary["audited"], 1)
+        self.assertEqual(summary["reports"][0]["id"], "rep_canonical")
+        self.assertIn(("GET", "/api/reports?projectId=prd-agent"), seen_paths)
+
     def test_run_cds_blocks_quality_gate_before_mutating_design_task_backfill(self):
         """PR #2639 第二轮修复：VR 质量门禁拒收时绝不能先向远端 AcceptanceTask 回填结果。"""
         import tempfile

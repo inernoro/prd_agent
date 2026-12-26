@@ -602,6 +602,51 @@ def _build_reports_list_path(project: str) -> str:
     return f"/api/reports?projectId={quote(proj, safe='')}"
 
 
+def _resolve_project_tokens(request_fn: Any, project: str, items: list[dict[str, Any]]) -> set[str]:
+    """解析项目过滤 token 集合，同时覆盖 slug 与规范 projectId。
+
+    CDS `/api/reports?projectId=<slug>` 会把 slug 规范化为真实 projectId 并在响应中
+    附带 `projectSlug`。若响应含 `projectId` 但未附带 `projectSlug`，则补充查询一次
+    `/api/projects/<project>`（失败静默降级）收集规范 `id` 与 `slug`，避免把同项目
+    报告误过滤掉。
+    """
+    proj = (project or "").strip()
+    if not proj:
+        return set()
+    tokens: set[str] = {proj}
+    needs_lookup = any(
+        isinstance(r, dict)
+        and str(r.get("projectId") or "").strip()
+        and str(r.get("projectId") or "").strip() not in tokens
+        and not str(r.get("projectSlug") or "").strip()
+        for r in (items or [])
+    )
+    if needs_lookup and callable(request_fn):
+        from urllib.parse import quote
+
+        try:
+            pst, pbody, _ = request_fn("GET", f"/api/projects/{quote(proj, safe='')}", timeout=15)
+            if 200 <= pst < 300 and isinstance(pbody, dict):
+                proj_obj = pbody.get("project") if isinstance(pbody.get("project"), dict) else pbody
+                for key in ("id", "slug"):
+                    val = str(proj_obj.get(key) or "").strip()
+                    if val:
+                        tokens.add(val)
+        except Exception:
+            pass
+    return tokens
+
+
+def _matches_project_filter(report: dict[str, Any], allowed_tokens: set[str]) -> bool:
+    if not allowed_tokens:
+        return True
+    pid = str(report.get("projectId") or "").strip()
+    pslug = str(report.get("projectSlug") or "").strip()
+    if not pid and not pslug:
+        return True
+    return pid in allowed_tokens or pslug in allowed_tokens
+
+
 def _audit_cds_recent(days: int, limit: int, project: str) -> dict[str, Any]:
     from datetime import datetime, timedelta, timezone
 
@@ -619,11 +664,11 @@ def _audit_cds_recent(days: int, limit: int, project: str) -> dict[str, Any]:
         raise SystemExit(f"拉取 CDS 报告列表失败：HTTP {st}")
     items = body.get("reports", body) if isinstance(body, dict) else body
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S")
-    proj_filter = (project or "").strip()
+    allowed_project_tokens = _resolve_project_tokens(cdscli._request, project, items or [])
     acc = [
         r for r in (items or [])
         if isinstance(r, dict)
-        and (not proj_filter or not r.get("projectId") or r.get("projectId") == proj_filter)
+        and _matches_project_filter(r, allowed_project_tokens)
         and (r.get("createdAt") or "") >= cutoff
         and (r.get("reportType") == "acceptance" or r.get("format") == "html")
     ]
