@@ -129,7 +129,7 @@ export function SectionLoader({ text }: { text?: string }) {
 type BtnVariant = 'primary' | 'secondary' | 'ghost';
 
 const BTN_STYLE: Record<BtnVariant, CSSProperties> = {
-  primary: { background: 'var(--accent)', color: 'var(--accent-contrast)', border: '1px solid transparent' },
+  primary: { background: 'var(--accent-fill)', color: 'var(--accent-contrast)', border: '1px solid transparent' },
   secondary: { background: 'var(--bg-input)', color: 'var(--text-secondary)', border: '1px solid var(--border-subtle)' },
   ghost: { background: 'transparent', color: 'var(--text-secondary)', border: '1px solid transparent' },
 };

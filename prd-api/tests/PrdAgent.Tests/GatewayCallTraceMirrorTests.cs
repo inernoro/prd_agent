@@ -512,4 +512,27 @@ public sealed class GatewayCallTraceMirrorTests
         var verdict = CallTracePlanner.UnnamedVerdict(CallTracePlanner.CallerReach.TrafficRejected, true);
         Assert.Contains("不放行", verdict);
     }
+
+    [Fact]
+    public void 最低延迟与均匀轮询结论按真实策略推演()
+    {
+        var latencyRoutes = new List<CallTracePlanner.RouteCandidate>
+        {
+            new("route-slow-high-prio", Priority: 10, Weight: 100, HealthStatus: 0, Enabled: true, TargetUsable: true, AvgLatencyMs: 920),
+            new("route-fast-low-prio", Priority: 20, Weight: 100, HealthStatus: 0, Enabled: true, TargetUsable: true, AvgLatencyMs: 180),
+        };
+        var latencyConclusion = CallTracePlanner.ConclusionByStrategy(
+            latencyRoutes,
+            CallTracePlanner.StrategyLeastLatency,
+            id => id);
+        Assert.Contains("会落到 route-fast-low-prio", latencyConclusion);
+        Assert.Contains("180 ms", latencyConclusion);
+
+        var rrConclusion = CallTracePlanner.ConclusionByStrategy(
+            latencyRoutes,
+            CallTracePlanner.StrategyRoundRobin,
+            id => id);
+        Assert.Contains("按均匀轮询分到 2 条线路", rrConclusion);
+        Assert.Contains("50%", rrConclusion);
+    }
 }

@@ -1,0 +1,20 @@
+/* 上游密钥闭环（KeyFlow）补充样式：只用 theme.css 令牌与七档字阶，字重 400 / 600。
+ * 视觉规则以 a3.css 为准，这里只补设计稿未单列的「进行中」动画与粘贴框状态。 */
+@keyframes a3-kf-spin { to { transform: rotate(360deg); } }
+.a3-kf-spin { animation: a3-kf-spin 0.9s linear infinite; color: var(--a3-t2); }
+.a3-chk-ic.is-run { box-shadow: inset 0 0 0 1.5px var(--a3-line); }
+.a3-chk-ic.is-run svg { width: 12px; height: 12px; }
+.a3-chk-ic.is-warn { background: var(--warn-bg); color: var(--warn-text); }
+.a3-check .a3-why.is-warn { color: var(--warn-text); }
+.a3-check .a3-why.is-next { color: var(--a3-t2); }
+.a3-kf-input { font-family: var(--font-mono); }
+.a3-kf-keyrow { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.a3-kf-banner { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: var(--radius); background: var(--bg-page); font-size: var(--fs-secondary); color: var(--a3-t2); }
+.a3-kf-banner.is-err { background: color-mix(in srgb, var(--err) 8%, var(--bg-surface)); color: var(--text-primary); }
+.a3-kf-banner.is-warn { background: color-mix(in srgb, var(--warn) 9%, var(--bg-surface)); color: var(--text-primary); }
+.a3-kf-banner > .a3-ic { margin-top: 2px; color: var(--a3-t2); }
+.a3-kf-banner.is-err > .a3-ic { color: var(--err); }
+.a3-kf-banner.is-warn > .a3-ic { color: var(--warn); }
+.a3-kf-banner .a3-grow { flex: 1; min-width: 0; }
+.a3-kf-models { margin: 2px 0 0; color: var(--a3-t3); font-size: var(--fs-caption); overflow-wrap: anywhere; }
+.a3-kf-off { color: var(--a3-t3); font-size: var(--fs-caption); }
