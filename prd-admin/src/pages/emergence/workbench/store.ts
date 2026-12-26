@@ -81,7 +81,7 @@ type Workbench = {
   addFiles: (files: File[]) => Promise<void>;
   removeMaterial: (materialId: string) => Promise<void>;
   setSystem: (on: boolean) => Promise<void>;
-  ask: (question: string) => Promise<void>;
+  ask: (question: string, source?: 'draft' | 'followUp') => Promise<void>;
   launch: () => Promise<void>;
   grow: (input: StartEmergenceRunInput) => Promise<boolean>;
   stop: () => Promise<void>;
@@ -213,7 +213,7 @@ const workbench = create<Workbench>((set, get, api) => {
     return result.data.tree.id;
   }
 
-  async function start(input: StartEmergenceRunInput) {
+  async function start(input: StartEmergenceRunInput, { preserveDraft = false } = {}) {
     if (get().busy || active(get().session.run)) return false;
     const mine = generation, sent = { tree: get().session.id, edited: false };
     submitting = sent;
@@ -222,14 +222,22 @@ const workbench = create<Workbench>((set, get, api) => {
       const treeId = await ensureTree();
       if (!treeId || submitting !== sent) return false;
       sent.tree = treeId;
-      const submission = !sent.edited && get().session.id === treeId ? markSubmission(get().session, input) : undefined;
+      // 点追问时没有提交输入框里的草稿。
+      const submission = !preserveDraft && !sent.edited && get().session.id === treeId ? markSubmission(get().session, input) : undefined;
       const result = await startEmergenceRun(treeId, input, submission?.requestId ?? crypto.randomUUID());
       if (submitting !== sent) return false;
       // 刷新会中断旧页面的请求。连接断开时服务端可能已接单，留给重开画布时核对。
       if (!result.success && !['NETWORK_ERROR', 'DISCONNECTED', 'TIMEOUT', 'EMPTY', 'TASK_ALREADY_ACCEPTED'].includes(result.error?.code)) submission?.unmark();
       if (result.success && !sent.edited && (input.kind === 'launch' || input.kind === 'discuss')) {
-        writeDraft(draftKey(treeId), { text: '' });
-        if (get().session.id === treeId) set({ draft: '' });
+        const key = draftKey(treeId);
+        if (preserveDraft) {
+          // 追问受理后才解除同文原稿的待确认标记。失败时仍要核对之前超时的手动发送。
+          const draft = readDraft(key);
+          if (draft && draft.text.trim() === input.prompt) writeDraft(key, draft);
+        } else {
+          writeDraft(key, { text: '' });
+          if (get().session.id === treeId) set({ draft: '' });
+        }
       }
       if (mine !== generation) {
         if (result.success && result.data.treeId === treeId && get().session.id === treeId) await refresh();
@@ -364,14 +372,14 @@ const workbench = create<Workbench>((set, get, api) => {
       await refresh();
     },
 
-    ask: async (question) => {
+    ask: async (question, source = 'draft') => {
       const prompt = question.trim();
       if (!prompt) return;
-      // 与 CreateRun 的 Prompt 上限一致。只约束「问一句」，不截断草稿或「开始涌现」的目标。
+      // 与 CreateRun 的 Prompt 上限一致，不截断草稿或「开始涌现」的目标。
       if (prompt.length > 2000) return fail('提问未发送。请缩短到 2000 字以内，或分段提问。');
       set({ reading: undefined });
       /* 话先留在输入框里，真的开始了再清，没发出去不用重打 */
-      await start({ kind: 'discuss', prompt });
+      await start({ kind: 'discuss', prompt }, { preserveDraft: source === 'followUp' });
     },
     launch: async () => {
       const { setup, session, draft } = get();

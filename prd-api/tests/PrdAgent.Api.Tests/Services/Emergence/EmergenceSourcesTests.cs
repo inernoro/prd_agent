@@ -17,6 +17,69 @@ public class EmergenceSourcesTests
     });
 
     [Fact]
+    public void Discussion_keeps_suggested_questions_out_of_the_answer_and_its_citations()
+    {
+        const string raw = """
+            价目表发完还有人在问[M1-2]。
+            追问：用户在哪一步选不下去？
+            追问：基础套餐和协作套餐差在哪？
+            追问：怎样验证改写说明有没有用？
+            追问：还要不要调整价格？
+            """;
+        var (text, refs, questions) = Sample().Discussion(raw, []);
+        text.ShouldBe("价目表发完还有人在问[1]。");
+        refs.Single().Quote.ShouldBe("仍有 58 人接着问");
+        questions.ShouldBe(new[] { "用户在哪一步选不下去？", "基础套餐和协作套餐差在哪？", "怎样验证改写说明有没有用？" });
+    }
+
+    [Fact]
+    public void Discussion_never_turns_an_answer_sentence_into_a_suggestion()
+    {
+        const string answer = "用户为什么接着问？材料里没有原因。";
+        Sample().Discussion(answer, []).FollowUps.ShouldBeEmpty();
+        var (text, refs, questions) = Sample().Discussion(answer + "\r\n追问：还得再看一下。\n追问：已问过？\n追问:如何验证?\n追问：如何验证？\n追问：哪里说明了[M2-1]？\n追问：怎么选？如何判断？", ["已问过?"]);
+        text.ShouldBe(answer);
+        refs.ShouldBeEmpty();
+        questions.ShouldBe(new[] { "如何验证?" });
+    }
+
+    [Fact]
+    [Trait("Category", TestCategories.Integration)]
+    public async Task Discussion_filters_early_questions_without_expanding_the_model_context()
+    {
+        await using var fixture = await RunMongoFixture.CreateAsync("emergence_questions");
+        var messages = fixture.Db.EmergenceMessages;
+        var run = new EmergenceRun { TreeId = "here", Prompt = "如何排队？" };
+        var start = DateTime.UtcNow;
+        var rows = Enumerable.Range(0, 10).Select(i => new EmergenceMessage
+        {
+            TreeId = run.TreeId, CreatedAt = start.AddSeconds(i), Text = i == 0 ? "怎么限流?" : $"消息{i}",
+            Role = i % 2 == 0 ? EmergenceMessageRole.User : EmergenceMessageRole.Assistant,
+        }).ToList();
+        rows.Add(new EmergenceMessage { TreeId = "elsewhere", Role = EmergenceMessageRole.User, Text = "怎样验证？" });
+        rows.Add(new EmergenceMessage { TreeId = run.TreeId, Role = EmergenceMessageRole.User, Text = run.Prompt, RunId = run.Id, CreatedAt = start.AddSeconds(11) });
+        await messages.InsertManyAsync(rows);
+
+        var (history, asked) = await EmergenceRunner.DiscussionHistoryAsync(messages, run, CancellationToken.None);
+        history.Select(m => m.Text).ShouldBe(Enumerable.Range(2, 8).Select(i => $"消息{i}"));
+        asked.Count().ShouldBe(6);
+        var raw = "分开排队。\n追问：怎么限流？\n追问：如何排队？\n追问：怎样验证？";
+        Sample().Discussion(raw, asked).FollowUps.ShouldBe(new[] { "怎样验证？" });
+    }
+
+    [Fact]
+    public void Discussion_does_not_flash_partial_follow_ups_while_streaming()
+    {
+        const string suffix = "\n追问：为什么接着问？\n追问：怎么验证？";
+        for (var n = 0; n <= suffix.Length; n++)
+        {
+            var live = Sample().Discussion("还有人追问：怎么选[M1-2]？" + suffix[..n]);
+            live.Text.ShouldBe("还有人追问：怎么选[1]？");
+            live.FollowUps.ShouldBeEmpty();
+        }
+    }
+
+    [Fact]
     public void Cite_turns_codes_into_marks_that_open_the_right_paragraph()
     {
         var (text, refs) = Sample().Cite("发完价目表仍有人问[M1-2]，说明书却说可以自己选【M2-2】。");
