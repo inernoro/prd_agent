@@ -103,18 +103,22 @@ public sealed class TaskExecutionLease : IAsyncDisposable
             while (!_stop.IsCancellationRequested)
             {
                 await Task.Delay(nextDelay, _stop.Token);
-                if (TimeSpan.FromMilliseconds(Environment.TickCount64 - lastConfirmedTicks) >= _maxUnrenewedWindow)
+                var remainingBeforeCall = _maxUnrenewedWindow - TimeSpan.FromMilliseconds(Environment.TickCount64 - lastConfirmedTicks);
+                if (remainingBeforeCall <= TimeSpan.Zero)
                 {
                     _lost.Cancel();
                     return;
                 }
 
                 bool renewed;
+                using var callCts = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+                callCts.CancelAfter(remainingBeforeCall);
                 try
                 {
-                    renewed = await (_videoReceipt is null
-                        ? _coordinator.RenewAsync(Proof, _stop.Token)
-                        : _coordinator.RenewVideoReceiptAsync(Proof, _videoReceipt, _stop.Token));
+                    var renewTask = _videoReceipt is null
+                        ? _coordinator.RenewAsync(Proof, callCts.Token)
+                        : _coordinator.RenewVideoReceiptAsync(Proof, _videoReceipt, callCts.Token);
+                    renewed = await renewTask.WaitAsync(remainingBeforeCall, _stop.Token);
                 }
                 catch (OperationCanceledException) when (_stop.IsCancellationRequested)
                 {
@@ -128,9 +132,10 @@ public sealed class TaskExecutionLease : IAsyncDisposable
                 }
                 catch (Exception)
                 {
-                    // 瞬时数据库抖动或网络超时（如 503 TASK_EXECUTION_UNAVAILABLE）：在剩余有效租约窗口内快速重试，避免误杀长时生成任务
+                    // 瞬时数据库抖动或网络超时（如 503 TASK_EXECUTION_UNAVAILABLE）：在剩余有效租约窗口内快速重试；
+                    // 若当次调用本身已耗尽剩余窗口（callCts 超时或 WaitAsync 超时），立即触发 LostToken 失败关闭，绝不越过持久租约 TTL。
                     var elapsed = TimeSpan.FromMilliseconds(Environment.TickCount64 - lastConfirmedTicks);
-                    if (elapsed >= _maxUnrenewedWindow)
+                    if (callCts.IsCancellationRequested || elapsed >= _maxUnrenewedWindow)
                     {
                         _lost.Cancel();
                         return;

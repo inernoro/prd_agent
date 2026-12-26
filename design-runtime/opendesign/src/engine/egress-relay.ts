@@ -234,43 +234,63 @@ export async function startEgressRelay(options: EgressRelayOptions): Promise<Egr
           const chunks: Buffer[] = [];
           let totalBytes = 0;
           let overflowed = false;
+          const writeWithBackpressure = (buf: Buffer) => {
+            if (!res.write(buf)) {
+              upstreamResponse.pause();
+              res.once('drain', () => upstreamResponse.resume());
+            }
+          };
           upstreamResponse.on('data', (chunk: Buffer | string) => {
             const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            if (overflowed) {
+              writeWithBackpressure(buf);
+              return;
+            }
             totalBytes += buf.length;
             if (totalBytes <= MAX_TERMINAL_AUTH_BODY_BYTES) {
               chunks.push(buf);
-            } else {
-              overflowed = true;
+              return;
             }
+            // 超过 16 KiB 终态识别缓冲上限：立即切回原样流式透传（保留上游原始 Content-Length / Transfer-Encoding），
+            // 先刷出已缓存分片再转发当前及后续分片，绝不截断普通大体积 401/403 业务响应。
+            overflowed = true;
+            if (!res.headersSent) {
+              res.writeHead(statusCode, responseHeaders);
+            }
+            for (const buffered of chunks) {
+              res.write(buffered);
+            }
+            chunks.length = 0;
+            writeWithBackpressure(buf);
           });
           upstreamResponse.on('end', () => {
+            if (overflowed) {
+              res.end();
+              return;
+            }
             const fullBody = Buffer.concat(chunks);
-            if (!overflowed) {
-              const terminalCode = extractTerminalGatewayAuthCode(statusCode, fullBody);
-              if (terminalCode && !latchedTerminalAuth) {
-                latchedTerminalAuth = {
-                  statusCode,
-                  contentType: typeof responseHeaders['content-type'] === 'string'
-                    ? responseHeaders['content-type']
-                    : 'application/json; charset=utf-8',
-                  body: fullBody,
-                  errorCode: terminalCode,
-                };
-                if (!notifiedTerminalAuth) {
-                  notifiedTerminalAuth = true;
-                  try {
-                    options.onTerminalGatewayRejection?.({ statusCode, errorCode: terminalCode });
-                  } catch {
-                    // 回调异常不影响向客户端返回真实网关错误
-                  }
+            const terminalCode = extractTerminalGatewayAuthCode(statusCode, fullBody);
+            if (terminalCode && !latchedTerminalAuth) {
+              latchedTerminalAuth = {
+                statusCode,
+                contentType: typeof responseHeaders['content-type'] === 'string'
+                  ? responseHeaders['content-type']
+                  : 'application/json; charset=utf-8',
+                body: fullBody,
+                errorCode: terminalCode,
+              };
+              if (!notifiedTerminalAuth) {
+                notifiedTerminalAuth = true;
+                try {
+                  options.onTerminalGatewayRejection?.({ statusCode, errorCode: terminalCode });
+                } catch {
+                  // 回调异常不影响向客户端返回真实网关错误
                 }
               }
             }
             if (!res.headersSent) {
-              if (!overflowed) {
-                delete responseHeaders['transfer-encoding'];
-                responseHeaders['content-length'] = String(fullBody.length);
-              }
+              delete responseHeaders['transfer-encoding'];
+              responseHeaders['content-length'] = String(fullBody.length);
               res.writeHead(statusCode, responseHeaders);
             }
             res.end(fullBody);

@@ -436,6 +436,49 @@ describe('model egress relay', () => {
     expect(calls).toBe(2);
     expect(notifications).toEqual([]);
   });
+
+  it('streams oversized (> 16 KiB) non-terminal 403 responses intact without truncating or hanging Content-Length', async () => {
+    const largeDetail = 'x'.repeat(24 * 1024);
+    const largePayload = JSON.stringify({
+      error: {
+        code: 'UPSTREAM_VERBOSE_POLICY_REJECTION',
+        detail: largeDetail,
+      },
+    });
+    const payloadBuf = Buffer.from(largePayload, 'utf8');
+    expect(payloadBuf.length).toBeGreaterThan(16 * 1024);
+
+    upstream = http.createServer((_req, res) => {
+      res.writeHead(403, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': String(payloadBuf.length),
+      });
+      res.write(payloadBuf.subarray(0, 8192));
+      res.write(payloadBuf.subarray(8192, 18000));
+      res.end(payloadBuf.subarray(18000));
+    });
+    await new Promise<void>((resolve) => upstream!.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
+
+    const notifications: Array<{ statusCode: number; errorCode: string }> = [];
+    relay = await startEgressRelay({
+      modelBaseUrl: `${origin}/llm/v1`,
+      modelGatewayCredential: 'real-map-ticket',
+      relayClientToken: 'placeholder',
+      port: 0,
+      isDeniedAddress: () => false,
+      onTerminalGatewayRejection: (info) => notifications.push(info),
+    });
+
+    const resp = await fetch(`${relay.proxiedBaseUrl}/responses`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer placeholder', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    expect(resp.status).toBe(403);
+    expect(await resp.text()).toBe(largePayload);
+    expect(notifications).toEqual([]);
+  });
 });
 
 describe('web-prototype template preparation', () => {

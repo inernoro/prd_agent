@@ -115,6 +115,26 @@ public class TaskExecutionLeaseRenewalTests
         Assert.True(Volatile.Read(ref callCount) >= 2);
     }
 
+    [Fact]
+    public async Task HungRenewalCallIgnoringCancellationToken_CancelsLostTokenAtMaxWindow()
+    {
+        var neverCompletes = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lostObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinator = new StubTaskExecutionCoordinator(_ => neverCompletes.Task);
+
+        await using var lease = new TaskExecutionLease(
+            coordinator,
+            SampleProof,
+            renewInterval: TimeSpan.FromMilliseconds(20),
+            transientRetryInterval: TimeSpan.FromMilliseconds(15),
+            maxUnrenewedWindow: TimeSpan.FromMilliseconds(110));
+
+        using var reg = lease.LostToken.Register(() => lostObserved.TrySetResult());
+        await lostObserved.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.True(lease.IsLost);
+    }
+
     private sealed class StubTaskExecutionCoordinator(Func<TaskExecutionLeaseProof, Task<bool>> onRenew) : ITaskExecutionCoordinator
     {
         public Task<bool> RenewAsync(TaskExecutionLeaseProof proof, CancellationToken ct) => onRenew(proof);
