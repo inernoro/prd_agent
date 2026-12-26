@@ -235,7 +235,8 @@ function gatewayClient(url = 'https://map.example.test/', mode = 'portal', pathn
     'data-cds-portal-login': 'map.gateway.cds', action: origin + '/api/v1/auth/cds/gateway/start',
   };
   const form = { hidden: true, method: 'post', target: '_self', elements: [{ type: 'hidden', name: 'returnTo' }],
-    getAttribute: (name: string) => attrs[name], requestSubmit: vi.fn() };
+    getAttribute: (name: string) => attrs[name], removeAttribute: (name: string) => { delete attrs[name]; },
+    requestSubmit: vi.fn() };
   const frame = { contentWindow: {}, src: '', setAttribute: vi.fn(), remove: vi.fn() };
   const appendChild = vi.fn();
   const win = new EventTarget();
@@ -330,6 +331,43 @@ it('网关离开登录页撤销未完成的检查，不复用过期结果', asyn
   send('linked');
   await check;
   expect(state.siteSignInEnabled).toBe(false);
+});
+
+it('网关被动过期声明 data-cds-auto-renew 时，仅在已绑定在线账号下自动提交一次续签', async () => {
+  const signedOut = gatewayClient();
+  signedOut.attrs['data-cds-auto-renew'] = '1';
+  const unauthedCheck = signedOut.state.checkSiteSignIn();
+  await vi.advanceTimersByTimeAsync(1);
+  signedOut.send('signed-out');
+  await unauthedCheck;
+  expect(signedOut.form.requestSubmit).not.toHaveBeenCalled();
+
+  const linked = gatewayClient();
+  linked.attrs['data-cds-auto-renew'] = '1';
+  // 分支流暂时中断时 signInToPreview 提前返回，不得提前消耗单次自动续签锁
+  (linked.state as Record<string, unknown>).branchStreamInterrupted = true;
+  const interruptedCheck = linked.state.checkSiteSignIn();
+  await vi.advanceTimersByTimeAsync(1);
+  linked.send('linked');
+  await interruptedCheck;
+  expect(linked.form.requestSubmit).not.toHaveBeenCalled();
+  expect(linked.attrs['data-cds-auto-renew']).toBe('1');
+
+  // 连接恢复后再次检查，成功提交一次并锁定不再重复提交
+  (linked.state as Record<string, unknown>).branchStreamInterrupted = false;
+  const firstCheck = linked.state.checkSiteSignIn(true);
+  await vi.advanceTimersByTimeAsync(1);
+  linked.send('linked');
+  await firstCheck;
+  expect(linked.form.requestSubmit).toHaveBeenCalledOnce();
+  expect(linked.attrs['data-cds-auto-renew']).toBeUndefined();
+  linked.win.dispatchEvent(new Event('pagehide'));
+
+  const secondCheck = linked.state.checkSiteSignIn(true);
+  await vi.advanceTimersByTimeAsync(1);
+  linked.send('linked');
+  await secondCheck;
+  expect(linked.form.requestSubmit).toHaveBeenCalledOnce();
 });
 
 it('跳转被取消或浏览器拒绝时允许手动重试，不会自动重复登录', async () => {

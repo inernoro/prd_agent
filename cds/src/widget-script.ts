@@ -925,6 +925,7 @@ ${portalLoginScript}
       siteAccountAction=portal?.action||(!status?'retry':'');
       siteAccountLogin=siteAccountAction==='portal-bind'?portal.origin+'/':'';
       render();
+      tryAutoRenewPortal();
       return;
     }
     if(entry==='bind')previewSetup?.acceptStatus(status);
@@ -1960,6 +1961,7 @@ ${previewSetupScript}
       queueBranchInfoRefresh(delay,true);
     }
     renderV13(delivery,ready?facts:{},ready?runningSha:'');
+    if(typeof tryAutoRenewPortal==='function')tryAutoRenewPortal();
   }
 
   // ── CDS API calls ──
