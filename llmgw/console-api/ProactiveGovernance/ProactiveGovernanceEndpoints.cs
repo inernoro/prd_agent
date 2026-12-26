@@ -246,8 +246,16 @@ public static class ProactiveGovernanceEndpoints
             fb.Ne("AppCallerCode", BsonNull.Value),
             fb.Ne("AppCallerCode", "")));
 
-        var aggCallers = await logsCol.Aggregate()
+        var aggCallers = await logsCol.Aggregate(new AggregateOptions { AllowDiskUse = true })
             .Match(logFilter)
+            .Project(new BsonDocument
+            {
+                { "StartedAt", 1 },
+                { "AppCallerCode", 1 },
+                { "AppCallerCodeDisplayName", 1 },
+                { "LogicalModelId", 1 },
+                { "LogicalModelPublicId", 1 },
+            })
             .Sort(new BsonDocument("StartedAt", -1))
             .Group(new BsonDocument
             {
@@ -311,6 +319,23 @@ public static class ProactiveGovernanceEndpoints
                 fb.Not(fb.Exists("SupersededByOfferingId"))))
             .ToListAsync(ct);
 
+        var gwPlatforms = await gatewayDb.GetCollection<BsonDocument>("llmgw_platforms")
+            .Find(fb.Eq("TenantId", tenantId))
+            .Project(Builders<BsonDocument>.Projection.Include("Enabled"))
+            .ToListAsync(ct);
+        var mapPlatforms = isInternal
+            ? await mapDb.GetCollection<BsonDocument>("llmplatforms")
+                .Find(fb.Empty)
+                .Project(Builders<BsonDocument>.Projection.Include("Enabled"))
+                .ToListAsync(ct)
+            : new List<BsonDocument>();
+        var platformEnabledById = new Dictionary<string, bool>(StringComparer.Ordinal);
+        foreach (var p in mapPlatforms.Concat(gwPlatforms))
+        {
+            var pid = p.GetStringOrEmpty("_id");
+            if (pid.Length > 0) platformEnabledById[pid] = p.AsNullableBool("Enabled") != false;
+        }
+
         var gwModels = await gwModelsCol.Find(fb.Eq("TenantId", tenantId))
             .Project(Builders<BsonDocument>.Projection
                 .Include("PlatformId").Include("Enabled").Include("PocketGroupId").Include("ApiKeyEncrypted"))
@@ -328,7 +353,7 @@ public static class ProactiveGovernanceEndpoints
             if (mid.Length > 0) modelById[mid] = m;
         }
 
-        var pocketDocs = await pocketsCol.Find(fb.And(fb.Eq("TenantId", tenantId), fb.Ne("Enabled", false))).ToListAsync(ct);
+        var pocketDocs = await pocketsCol.Find(fb.Eq("TenantId", tenantId)).ToListAsync(ct);
 
         var drillDocs = await drillsCol.Find(fb.Eq("TenantId", tenantId))
             .Sort(Builders<BsonDocument>.Sort.Descending("RanAt"))
@@ -354,23 +379,27 @@ public static class ProactiveGovernanceEndpoints
             var lPublicId = logical?.AsNullableString("PublicId")?.Trim();
             var lName = logical?.AsNullableString("Name")?.Trim() ?? lPublicId;
 
-            var routes = lid is not null && offeringsByLogical.TryGetValue(lid, out var list) ? list : new List<BsonDocument>();
+            var rawRoutes = lid is not null && offeringsByLogical.TryGetValue(lid, out var list) ? list : new List<BsonDocument>();
+            // 与 serving ModelResolver 对齐：仅统计物理模型与所属上游均处于启用状态的真实可用线路
+            var routes = rawRoutes.Where(r =>
+            {
+                var tid = r.GetStringOrEmpty("TargetId");
+                if (!modelById.TryGetValue(tid, out var mDoc)) return false;
+                if (mDoc.AsNullableBool("Enabled") == false) return false;
+                var pid = mDoc.GetStringOrEmpty("PlatformId");
+                return pid.Length > 0 && platformEnabledById.GetValueOrDefault(pid, false);
+            }).ToList();
+
             var distinctPlatforms = routes
-                .Select(r =>
-                {
-                    var tid = r.GetStringOrEmpty("TargetId");
-                    return modelById.TryGetValue(tid, out var mDoc) ? mDoc.GetStringOrEmpty("PlatformId") : string.Empty;
-                })
-                .Where(p => p.Length > 0)
+                .Select(r => modelById[r.GetStringOrEmpty("TargetId")].GetStringOrEmpty("PlatformId"))
                 .Distinct(StringComparer.Ordinal)
                 .ToList();
 
             var hasBackupRoute = routes.Count >= 2;
-            // 按真实 serving 规则校验每条路由的有效口袋组（显式 PocketGroupId / 无独立密钥时的平台默认组）是否具备 >=2 个启用密钥，或跨上游备份
+            // 按真实 serving 规则校验每条启用路由的有效口袋组（显式 PocketGroupId / 无独立密钥时的平台默认组）是否具备 >=2 个启用密钥，或跨上游备份
             var hasEffectivePocketBackup = routes.Any(r =>
             {
-                var tid = r.GetStringOrEmpty("TargetId");
-                if (!modelById.TryGetValue(tid, out var mDoc)) return false;
+                var mDoc = modelById[r.GetStringOrEmpty("TargetId")];
                 var effectiveGroup = ResolveEffectivePocketGroup(mDoc, pocketDocs);
                 return CountConfiguredPocketSlots(effectiveGroup) >= 2;
             });
@@ -496,7 +525,7 @@ public static class ProactiveGovernanceEndpoints
         var routes = new List<BsonDocument>();
         if (!string.IsNullOrWhiteSpace(target?.LogicalModelId))
         {
-            routes = await gatewayDb.GetCollection<BsonDocument>("llmgw_model_offerings")
+            var rawRoutes = await gatewayDb.GetCollection<BsonDocument>("llmgw_model_offerings")
                 .Find(fb.And(
                     fb.Eq("TenantId", tenantId),
                     fb.Eq("LogicalModelId", target.LogicalModelId),
@@ -504,10 +533,21 @@ public static class ProactiveGovernanceEndpoints
                     fb.Not(fb.Exists("SupersededByOfferingId"))))
                 .Sort(Builders<BsonDocument>.Sort.Ascending("Priority"))
                 .ToListAsync(ct);
+
+            // 与 serving 对齐：过滤物理模型或所属上游已停用的线路，避免演练把停用目标误判为可自动接管
+            routes = rawRoutes.Where(r =>
+            {
+                var tid = r.GetStringOrEmpty("TargetId");
+                if (!modelById.TryGetValue(tid, out var mDoc)) return false;
+                if (mDoc.AsNullableBool("Enabled") == false) return false;
+                var pid = mDoc.GetStringOrEmpty("PlatformId");
+                return platformById.TryGetValue(pid, out var pDoc) && pDoc.AsNullableBool("Enabled") != false;
+            }).ToList();
         }
 
+        // 加载该租户全部口袋组（含停用），确保显式绑定的停用口袋组不会静默回落到平台密钥
         var pocketDocs = await gatewayDb.GetCollection<BsonDocument>(PocketSchedulePolicy.CollectionName)
-            .Find(fb.And(fb.Eq("TenantId", tenantId), fb.Ne("Enabled", false)))
+            .Find(fb.Eq("TenantId", tenantId))
             .ToListAsync(ct);
 
         var correlationId = "drill-" + Guid.NewGuid().ToString("N")[..16];
@@ -603,23 +643,51 @@ public static class ProactiveGovernanceEndpoints
         BsonDocument platformDoc,
         List<BsonDocument> pocketDocs)
     {
-        var effectiveGroup = ResolveEffectivePocketGroup(modelDoc, pocketDocs);
-        if (effectiveGroup is not null && effectiveGroup.TryGetValue("Pockets", out var pv) && pv.IsBsonArray)
+        var explicitGroupId = modelDoc.AsNullableString("PocketGroupId")?.Trim();
+        if (!string.IsNullOrWhiteSpace(explicitGroupId))
         {
-            var activeSlot = effectiveGroup.AsNullableInt("ActivePocketSlot") ?? 1;
-            var enabledSlots = pv.AsBsonArray
-                .Where(x => x.IsBsonDocument)
-                .Select(x => x.AsBsonDocument)
-                .Where(s => s.AsNullableBool("Enabled") != false
-                            && !string.IsNullOrWhiteSpace(s.AsNullableString("ApiKeyEncrypted")))
-                .OrderBy(s => s.AsNullableInt("Slot") ?? 99)
-                .ToList();
-            var picked = enabledSlots.FirstOrDefault(s => (s.AsNullableInt("Slot") ?? 1) == activeSlot)
-                         ?? enabledSlots.FirstOrDefault();
-            var pocketKey = picked?.AsNullableString("ApiKeyEncrypted");
-            if (!string.IsNullOrWhiteSpace(pocketKey)) return pocketKey;
+            // 模型显式绑定了口袋组：若该组停用或无可用槽位，serving 不会静默回退到模型/平台密钥
+            var explicitGroup = pocketDocs.FirstOrDefault(pg =>
+                string.Equals(pg.GetStringOrEmpty("_id"), explicitGroupId, StringComparison.Ordinal)
+                && pg.AsNullableBool("Enabled") != false);
+            return PickActivePocketEncryptedKey(explicitGroup);
         }
-        return modelDoc.AsNullableString("ApiKeyEncrypted") ?? platformDoc.AsNullableString("ApiKeyEncrypted");
+
+        var modelOwnKey = modelDoc.AsNullableString("ApiKeyEncrypted");
+        if (!string.IsNullOrWhiteSpace(modelOwnKey))
+            return modelOwnKey;
+
+        var platformId = modelDoc.GetStringOrEmpty("PlatformId");
+        var defaultGroup = !string.IsNullOrWhiteSpace(platformId)
+            ? pocketDocs.FirstOrDefault(pg =>
+                string.Equals(pg.GetStringOrEmpty("PlatformId"), platformId, StringComparison.Ordinal)
+                && pg.AsNullableBool("IsDefault") == true)
+            : null;
+        if (defaultGroup is not null)
+        {
+            if (defaultGroup.AsNullableBool("Enabled") == false)
+                return null;
+            return PickActivePocketEncryptedKey(defaultGroup);
+        }
+
+        return platformDoc.AsNullableString("ApiKeyEncrypted");
+    }
+
+    private static string? PickActivePocketEncryptedKey(BsonDocument? pocketGroup)
+    {
+        if (pocketGroup is null || !pocketGroup.TryGetValue("Pockets", out var pv) || !pv.IsBsonArray)
+            return null;
+        var activeSlot = pocketGroup.AsNullableInt("ActivePocketSlot") ?? 1;
+        var enabledSlots = pv.AsBsonArray
+            .Where(x => x.IsBsonDocument)
+            .Select(x => x.AsBsonDocument)
+            .Where(s => s.AsNullableBool("Enabled") != false
+                        && !string.IsNullOrWhiteSpace(s.AsNullableString("ApiKeyEncrypted")))
+            .OrderBy(s => s.AsNullableInt("Slot") ?? 99)
+            .ToList();
+        var picked = enabledSlots.FirstOrDefault(s => (s.AsNullableInt("Slot") ?? 1) == activeSlot)
+                     ?? enabledSlots.FirstOrDefault();
+        return picked?.AsNullableString("ApiKeyEncrypted");
     }
 
     private static (BsonDocument? PrimaryRoute, BsonDocument? StandbyRoute) SplitPrimaryAndStandbyRoutes(List<BsonDocument> routes)
@@ -823,7 +891,10 @@ public static class ProactiveGovernanceEndpoints
             };
         }
 
-        var baseUrl = pDoc.AsNullableString("ApiUrl")?.Trim() ?? string.Empty;
+        var modelApiUrl = mDoc.AsNullableString("ApiUrl")?.Trim();
+        var baseUrl = !string.IsNullOrWhiteSpace(modelApiUrl)
+            ? modelApiUrl
+            : (pDoc.AsNullableString("ApiUrl")?.Trim() ?? string.Empty);
         var pType = pDoc.AsNullableString("PlatformType")?.Trim() ?? "openai";
         var targetModelName = mDoc.AsNullableString("ModelName")?.Trim();
         var modelLabel = mDoc.AsNullableString("Name")?.Trim() ?? targetModelName ?? tid;
@@ -1017,17 +1088,17 @@ public static class ProactiveGovernanceEndpoints
             if (pid.Length > 0 && !string.IsNullOrWhiteSpace(pname)) platformNames[pid] = pname;
         }
 
-        static bool IsModelCurrentlyBillable(BsonDocument m)
+        static bool HasExistingConfiguredPrice(BsonDocument m)
         {
             var inP = m.AsNullableDecimal("InputPricePerMillion");
             var outP = m.AsNullableDecimal("OutputPricePerMillion");
             var callP = m.AsNullableDecimal("PricePerCall");
-            var cur = PricingPolicy.NormalizeCurrency(m.AsNullableString("PriceCurrency"));
-            return PricingPolicy.IsBillable(inP, outP, callP, cur);
+            // 任何币种（USD/CNY/按次）只要已填写价格就视为已有单价，绝不列为缺价或用美元参考价覆盖
+            return PricingPolicy.HasAnyPrice(inP, outP, callP);
         }
 
         var items = new List<UnpricedModelCandidateDto>();
-        // 1) 优先列出近 30 天有未计价调用且「当前仍未配置完整单价」的模型（按调用量降序，严格区分上游归属）
+        // 1) 优先列出近 30 天有未计价调用且「当前仍未配置任何单价」的模型（按调用量降序，严格区分上游归属）
         var matchedModelIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (_, info) in unpricedByModelPlatform.OrderByDescending(kv => kv.Value.Calls))
         {
@@ -1053,8 +1124,8 @@ public static class ProactiveGovernanceEndpoints
             {
                 var mid = doc.GetStringOrEmpty("_id");
                 if (mid.Length > 0) matchedModelIds.Add(mid);
-                // 历史日志保留请求时刻价格快照：若当前模型已经补好单价，不再重复出现在待补价列表中
-                if (IsModelCurrentlyBillable(doc)) continue;
+                // 历史日志保留请求时刻价格快照：若当前模型已经补好任意币种单价，不再重复出现在待补价列表中
+                if (HasExistingConfiguredPrice(doc)) continue;
             }
 
             var resolvedMid = doc?.GetStringOrEmpty("_id");
@@ -1076,7 +1147,7 @@ public static class ProactiveGovernanceEndpoints
             });
         }
 
-        // 2) 若活跃未计价列表不足 6 条，补充已启用但尚未配置单价的模型，方便新租户提前补价
+        // 2) 若活跃未计价列表不足 6 条，补充已启用但尚未配置任何单价的模型，方便新租户提前补价
         if (items.Count < 6)
         {
             foreach (var m in allModels)
@@ -1085,7 +1156,7 @@ public static class ProactiveGovernanceEndpoints
                 var mid = m.GetStringOrEmpty("_id");
                 if (mid.Length == 0 || matchedModelIds.Contains(mid)) continue;
                 if (m.AsNullableBool("Enabled") == false) continue;
-                if (IsModelCurrentlyBillable(m)) continue;
+                if (HasExistingConfiguredPrice(m)) continue;
 
                 var mName = m.AsNullableString("ModelName")?.Trim() ?? m.AsNullableString("Name")?.Trim() ?? mid;
                 var pid = m.AsNullableString("PlatformId")?.Trim();
@@ -1141,13 +1212,13 @@ public static class ProactiveGovernanceEndpoints
         var updated = 0;
         var skipped = 0;
 
-        static bool AlreadyBillable(BsonDocument doc)
+        static bool HasExistingConfiguredPrice(BsonDocument doc)
         {
             var inP = doc.AsNullableDecimal("InputPricePerMillion");
             var outP = doc.AsNullableDecimal("OutputPricePerMillion");
             var callP = doc.AsNullableDecimal("PricePerCall");
-            var cur = PricingPolicy.NormalizeCurrency(doc.AsNullableString("PriceCurrency"));
-            return PricingPolicy.IsBillable(inP, outP, callP, cur);
+            // 只要模型已配置任意币种单价（USD/CNY/按次计费），一律保护不覆写
+            return PricingPolicy.HasAnyPrice(inP, outP, callP);
         }
 
         foreach (var item in items)
@@ -1189,8 +1260,8 @@ public static class ProactiveGovernanceEndpoints
                 continue;
             }
 
-            // 防覆盖守卫：若该模型已有完整单价（含非美元单价或并发刚填好的价格），跳过不覆写
-            if (AlreadyBillable(targetDoc))
+            // 防覆盖守卫：若该模型已有任意币种单价（含人民币/按次/并发刚填好的价格），跳过不覆写
+            if (HasExistingConfiguredPrice(targetDoc))
             {
                 skipped++;
                 continue;
