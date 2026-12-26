@@ -78,6 +78,10 @@ async function open(page, session, mobile) {
   await holdStatic(page, 1500);
 }
 let index = 0;
+const mobileStages = {
+  appearance: 'state', menu: 'entry', tools: 'entry', entry: 'entry',
+  works: 'action', chat: 'action', ready: 'state', playing: 'result', pause: 'result', theme: 'state',
+};
 async function journey(page, session, mobile) {
   const button = name => page.getByRole('button', { name, exact: true });
   const press = locator => mobile ? locator.tap() : locator.click();
@@ -99,6 +103,7 @@ async function journey(page, session, mobile) {
     }));
     session.views.push({ name, ...view, box: await target.boundingBox() });
     await stepShot(page, out, ++index, name, caption, target, {
+      mobileStage: mobile ? mobileStages[key] : undefined,
       skipReady:true, // 前面已执行同一 waitForReady，避免再次等候长连接。
       verifyHoldMs: failure ? 5400 : 2750,
       ...(failure ? { failureEvidence: true, failureReason:caption, failureSeverity: 'P1', color: '#dc2626' } : {}),
