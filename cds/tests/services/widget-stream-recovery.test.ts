@@ -85,6 +85,28 @@ it.each(['disconnect', 'reconnecting', 'unavailable', 'forbidden'])('首读期�
   expect(state.commitSha).toBe(reason === 'forbidden' ? '' : 'a'.repeat(40));
 });
 
+it.each([false, true])('删除通知优先于首次读取和断流，首次读取已完成 %s', async loaded => {
+  const { state } = client(true);
+  if (loaded) await vi.advanceTimersByTimeAsync(1);
+  const source = Source.instances[0];
+  source.emit('branch.removed', { branchId: 'owned' });
+  await vi.advanceTimersByTimeAsync(10);
+  expect(state.initialBranchPending).toBe(false);
+  expect(state.commitSha).toBe('');
+  expect(state.branchConnectionState).toBe('missing');
+  source.onerror?.();
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(state.branchConnectionState).toBe('missing');
+  const replacement = Source.instances[1];
+  replacement.emit('cds.transport', { state: 'reconnecting' });
+  expect(state.branchConnectionState).toBe('missing');
+  replacement.emit('cds.transport', { state: 'connected' });
+  replacement.emit('snapshot', {});
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state.branchConnectionState).toBe('connected');
+  expect(state.commitSha).toBe('a'.repeat(40));
+});
+
 it.each([false, true])('首次真实握手不把首读%s完成的正常连接改成过期', async loaded => {
   const { state } = client(true);
   if (loaded) await vi.advanceTimersByTimeAsync(1);

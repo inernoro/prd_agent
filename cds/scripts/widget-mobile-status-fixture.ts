@@ -656,6 +656,22 @@ try {
       assert.equal((await geometry(page)).inside, true);
     });
   }
+  for (const tag of ['main', 'div', 'body']) await check('v13-fixed-' + tag + '-status', async page => {
+    await page.evaluate(tag => {
+      const shell = tag === 'body' ? document.body : document.body.appendChild(document.createElement(tag));
+      shell.style.cssText = 'position:fixed;inset:0;margin:0;';
+      const notice = document.createElement('section');
+      notice.id = 'fixture-status';
+      notice.setAttribute('role', 'status');
+      notice.style.cssText = 'position:absolute;left:8px;right:8px;bottom:0;height:72px;';
+      notice.textContent = '业务状态';
+      shell.append(notice);
+    }, tag);
+    await settle(page);
+    const measured = await geometry(page);
+    assert.equal(measured.overlap, false);
+    assert.equal(measured.inside, true);
+  });
   await check('v13-native-safe-area', async page => {
     const session = await page.context().newCDPSession(page);
     await session.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 34 } });

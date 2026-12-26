@@ -533,7 +533,7 @@ ${dialogSource}
           if(branchConnectionState!=='connecting'&&branchConnectionState!=='connected')branchConnectionState='refreshing';
         }
         else if(transport.state==='forbidden'||transport.state==='unavailable')branchConnectionState=transport.state;
-        else if(branchConnectionState!=='forbidden'&&branchConnectionState!=='unavailable')branchConnectionState='reconnecting';
+        else if(!['forbidden','unavailable','missing'].includes(branchConnectionState))branchConnectionState='reconnecting';
         render();
       }catch(e){}
     });
@@ -609,11 +609,17 @@ ${dialogSource}
       try{
         var evt=JSON.parse(msg.data);
         if(!evt||evt.branchId!==BRANCH_ID)return;
-        liveDeliverySnapshot=null;deliveryFacts={};commitSha='';branchStatus='';
+        // Removal is definitive, including while the first HTTP read is pending.
+        // Don't let that read or a delayed sync completion repopulate this branch.
+        initialBranchPending=false;
         invalidateBranchInfoRefresh();
-        projectId='';
+        clearSyncResetTimer();
+        syncState.visible=false;
+        syncState.phase='idle';
+        liveDeliverySnapshot=null;deliveryFacts={};commitSha='';branchStatus='';
+        profiles=[];projectId='';
         branchConnectionState='missing';
-        finishSync(false,'分支已被移除');
+        render();
       }catch(e){}
     });
 
@@ -621,7 +627,7 @@ ${dialogSource}
       if(branchEventSource!==source)return;
       liveDeliverySnapshot=null;
       branchStreamInterrupted=true;
-      if(branchConnectionState!=='forbidden'&&branchConnectionState!=='unavailable')branchConnectionState='reconnecting';
+      if(!['forbidden','unavailable','missing'].includes(branchConnectionState))branchConnectionState='reconnecting';
       render();
       invalidateBranchInfoRefresh();
       source.close();
@@ -1450,10 +1456,18 @@ ${previewSetupScript}
       if(controls.length){
         var obstacles=Array.from(controls,function(control){
           if(control.matches('[role="alert"],[role="status"],[aria-live]')){
-            for(var node=control;node&&node!==document.body;node=node.parentElement){
+            var region=visibleObstacle(control);
+            if(!region)return null;
+            for(var node=control;node;node=node.parentElement){
               var position=getComputedStyle(node).position;
-              if(position==='sticky'||position==='fixed')return visibleObstacle(node);
+              if(position!=='sticky'&&position!=='fixed')continue;
+              var bounds=visibleObstacle(node);
+              // An app shell provides positioning, not the dimensions of the notice.
+              var shell=node.matches('body,html,main,[role="main"],[role="application"]')||
+                (bounds&&bounds.right-bounds.left>=window.innerWidth-1&&bounds.bottom-bounds.top>=window.innerHeight-1);
+              return shell?region:bounds;
             }
+            return null;
           }
           return visibleObstacle(control);
         }).filter(Boolean);
@@ -1611,7 +1625,7 @@ ${previewSetupScript}
   function updateAlternate(stale){
     var link=v13Root.querySelector('.cds-alternate');
     var peer=alternateConsole;
-    var lost=stale&&branchConnectionState!=='forbidden'&&branchConnectionState!=='refreshing';
+    var lost=stale&&['unavailable','reconnecting'].includes(branchConnectionState);
     // A private network may still reach CDS when the OS reports offline.
     if(!lost||!peer){
       stopPeerCheck();link.hidden=true;link.removeAttribute('href');return;
