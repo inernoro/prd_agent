@@ -74,11 +74,11 @@ public static class FailureDiagnosisPolicy
         RegexOptions.Compiled);
 
     private static readonly Regex RateLimitRegex = new(
-        @"(?i)(rate.?limit|too many requests|rpm|tpm|throttl|overloaded|concurrency limit|限流)",
+        @"(?i)(rate.?limit|too many requests|requests per minute|tokens per minute|\b(?:rpm|tpm)\s*(?:limit|exceeded|quota)|throttl|overloaded|concurrency limit|限流)",
         RegexOptions.Compiled);
 
     private static readonly Regex ContextLengthRegex = new(
-        @"(?i)(context_length|maximum context|too many tokens|token limit|input.*too long|exceeds.*context|prompt is too long|max_tokens)",
+        @"(?i)(context_length|maximum context|too many tokens|token limit exceeded|input.*too long|exceeds.*context|prompt is too long|context window|max_tokens.*exceed)",
         RegexOptions.Compiled);
 
     private static readonly Regex ContentSafetyRegex = new(
@@ -86,7 +86,7 @@ public static class FailureDiagnosisPolicy
         RegexOptions.Compiled);
 
     private static readonly Regex Upstream5xxRegex = new(
-        @"(?i)(timeout|timed out|bad gateway|service unavailable|internal server error|connection refused|reset by peer|502|503|504)",
+        @"(?i)(timeout|timed out|bad gateway|service unavailable|internal server error|connection refused|reset by peer|\bhttp\s*(?:502|503|504)\b|\b(?:502|503|504)\s+(?:bad gateway|service unavailable|gateway timeout|error))",
         RegexOptions.Compiled);
 
     public static FailureDiagnosis Classify(
@@ -329,6 +329,118 @@ public static class FailureDiagnosisPolicy
     }
 
     /// <summary>
+    /// 流式无上限聚合器：按「调用方 + 根因」实时累加短窗口内全部样本，避免大流量租户截断未排序游标。
+    /// </summary>
+    public sealed class StreamingAnomalyWindow
+    {
+        private readonly DateTime _nowUtc;
+        private readonly DateTime _cutoffUtc;
+        private readonly int _windowMinutes;
+        private readonly int _minFailures;
+        private readonly double _minFailureRatePercent;
+        private readonly bool _includeBusinessInput;
+
+        private readonly Dictionary<string, int> _totalByCaller = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, (
+            string CallerCode,
+            string DisplayName,
+            FailureDiagnosis Diag,
+            int Count,
+            bool AnyFallback,
+            DateTime LatestAt)> _groups = new(StringComparer.OrdinalIgnoreCase);
+
+        public StreamingAnomalyWindow(
+            DateTime nowUtc,
+            int windowMinutes = 10,
+            int minFailures = 5,
+            double minFailureRatePercent = 15,
+            bool includeBusinessInput = false)
+        {
+            _nowUtc = nowUtc;
+            _windowMinutes = Math.Clamp(windowMinutes, 1, 120);
+            _cutoffUtc = nowUtc.AddMinutes(-_windowMinutes);
+            _minFailures = Math.Max(2, minFailures);
+            _minFailureRatePercent = Math.Clamp(minFailureRatePercent, 1, 100);
+            _includeBusinessInput = includeBusinessInput;
+        }
+
+        public void Add(AnomalySample s)
+        {
+            if (s.StartedAtUtc < _cutoffUtc || s.StartedAtUtc > _nowUtc.AddMinutes(1)) return;
+            var callerKey = NormalizeCaller(s.CallerCode);
+            _totalByCaller[callerKey] = _totalByCaller.GetValueOrDefault(callerKey, 0) + 1;
+
+            if (!s.IsFailed) return;
+            var diag = Classify(s.Provider, s.StatusCode, s.Error, s.IsFallback);
+            if (!diag.CountsAsAnomaly) return;
+            if (!_includeBusinessInput && diag.IsBusinessInputError) return;
+
+            var displayName = string.IsNullOrWhiteSpace(s.CallerDisplayName) ? callerKey : s.CallerDisplayName.Trim();
+            var clusterKey = $"{callerKey.ToLowerInvariant()}|{diag.Code}";
+
+            if (_groups.TryGetValue(clusterKey, out var cur))
+            {
+                _groups[clusterKey] = (
+                    cur.CallerCode,
+                    cur.DisplayName,
+                    cur.Diag,
+                    cur.Count + 1,
+                    cur.AnyFallback || s.IsFallback,
+                    s.StartedAtUtc > cur.LatestAt ? s.StartedAtUtc : cur.LatestAt);
+            }
+            else
+            {
+                _groups[clusterKey] = (callerKey, displayName, diag, 1, s.IsFallback, s.StartedAtUtc);
+            }
+        }
+
+        public List<AnomalyCluster> Build()
+        {
+            var results = new List<AnomalyCluster>();
+            foreach (var (clusterKey, g) in _groups)
+            {
+                var callerTotal = Math.Max(g.Count, _totalByCaller.GetValueOrDefault(g.CallerCode, g.Count));
+                var failRate = Math.Round(g.Count * 100.0 / callerTotal, 1, MidpointRounding.AwayFromZero);
+                if (g.Count < _minFailures || failRate < _minFailureRatePercent) continue;
+
+                var fallbackSuffix = g.AnyFallback ? "，已自动切到备用线路" : string.Empty;
+                var headline = $"「{g.DisplayName}」近 {_windowMinutes} 分钟连续失败 {g.Count} 次（{g.Diag.ShortLabel}）{fallbackSuffix}";
+                var detail = $"{g.Diag.WhatHappened}。失败占比 {failRate:0.#}%（{g.Count}/{callerTotal}）。";
+                var logsHref = g.CallerCode == "未声明调用方"
+                    ? "/logs?status=failed"
+                    : $"/logs?status=failed&appCallerCode={Uri.EscapeDataString(g.CallerCode)}";
+
+                results.Add(new AnomalyCluster(
+                    ClusterKey: clusterKey,
+                    CallerCode: g.CallerCode,
+                    CallerDisplayName: g.DisplayName,
+                    CauseCode: g.Diag.Code,
+                    ShortLabel: g.Diag.ShortLabel,
+                    OwnerCode: g.Diag.OwnerCode,
+                    OwnerLabel: g.Diag.OwnerLabel,
+                    OwnerTone: g.Diag.OwnerTone,
+                    FailureCount: g.Count,
+                    TotalCalls: callerTotal,
+                    FailureRatePercent: failRate,
+                    WindowMinutes: _windowMinutes,
+                    AnyFallback: g.AnyFallback,
+                    Headline: headline,
+                    Detail: detail,
+                    LogsHref: logsHref,
+                    ActionLabel: g.Diag.ActionLabel,
+                    ActionTo: g.Diag.ActionTo,
+                    LatestAtUtc: g.LatestAt));
+            }
+
+            return results
+                .OrderBy(r => r.OwnerTone == "err" ? 0 : 1)
+                .ThenByDescending(r => r.FailureCount)
+                .ThenByDescending(r => r.FailureRatePercent)
+                .ToList();
+        }
+    }
+
+    /// <summary>
     /// 按「调用方 + 根因类别」聚合短窗口内持续高频失败，自动过滤零星单次抖动与正常保护拦截。
     /// </summary>
     public static List<AnomalyCluster> AggregateAnomalies(
@@ -339,96 +451,9 @@ public static class FailureDiagnosisPolicy
         double minFailureRatePercent = 15,
         bool includeBusinessInput = false)
     {
-        var effWindow = Math.Clamp(windowMinutes, 1, 120);
-        var effMinFailures = Math.Max(2, minFailures);
-        var effMinRate = Math.Clamp(minFailureRatePercent, 1, 100);
-        var cutoff = nowUtc.AddMinutes(-effWindow);
-
-        var inWindow = samples
-            .Where(s => s.StartedAtUtc >= cutoff && s.StartedAtUtc <= nowUtc.AddMinutes(1))
-            .ToList();
-        if (inWindow.Count == 0) return [];
-
-        var totalByCaller = inWindow
-            .GroupBy(s => NormalizeCaller(s.CallerCode), StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
-
-        var groups = new Dictionary<string, (
-            string CallerCode,
-            string DisplayName,
-            FailureDiagnosis Diag,
-            int Count,
-            bool AnyFallback,
-            DateTime LatestAt)>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var s in inWindow)
-        {
-            if (!s.IsFailed) continue;
-            var diag = Classify(s.Provider, s.StatusCode, s.Error, s.IsFallback);
-            if (!diag.CountsAsAnomaly) continue;
-            if (!includeBusinessInput && diag.IsBusinessInputError) continue;
-
-            var callerKey = NormalizeCaller(s.CallerCode);
-            var displayName = string.IsNullOrWhiteSpace(s.CallerDisplayName) ? callerKey : s.CallerDisplayName.Trim();
-            var clusterKey = $"{callerKey.ToLowerInvariant()}|{diag.Code}";
-
-            if (groups.TryGetValue(clusterKey, out var cur))
-            {
-                groups[clusterKey] = (
-                    cur.CallerCode,
-                    cur.DisplayName,
-                    cur.Diag,
-                    cur.Count + 1,
-                    cur.AnyFallback || s.IsFallback,
-                    s.StartedAtUtc > cur.LatestAt ? s.StartedAtUtc : cur.LatestAt);
-            }
-            else
-            {
-                groups[clusterKey] = (callerKey, displayName, diag, 1, s.IsFallback, s.StartedAtUtc);
-            }
-        }
-
-        var results = new List<AnomalyCluster>();
-        foreach (var (clusterKey, g) in groups)
-        {
-            var callerTotal = Math.Max(g.Count, totalByCaller.GetValueOrDefault(g.CallerCode, g.Count));
-            var failRate = Math.Round(g.Count * 100.0 / callerTotal, 1, MidpointRounding.AwayFromZero);
-            if (g.Count < effMinFailures || failRate < effMinRate) continue;
-
-            var fallbackSuffix = g.AnyFallback ? "，已自动切到备用线路" : string.Empty;
-            var headline = $"「{g.DisplayName}」近 {effWindow} 分钟连续失败 {g.Count} 次（{g.Diag.ShortLabel}）{fallbackSuffix}";
-            var detail = $"{g.Diag.WhatHappened}。失败占比 {failRate:0.#}%（{g.Count}/{callerTotal}）。";
-            var logsHref = g.CallerCode == "未声明调用方"
-                ? "/logs?status=failed"
-                : $"/logs?status=failed&appCallerCode={Uri.EscapeDataString(g.CallerCode)}";
-
-            results.Add(new AnomalyCluster(
-                ClusterKey: clusterKey,
-                CallerCode: g.CallerCode,
-                CallerDisplayName: g.DisplayName,
-                CauseCode: g.Diag.Code,
-                ShortLabel: g.Diag.ShortLabel,
-                OwnerCode: g.Diag.OwnerCode,
-                OwnerLabel: g.Diag.OwnerLabel,
-                OwnerTone: g.Diag.OwnerTone,
-                FailureCount: g.Count,
-                TotalCalls: callerTotal,
-                FailureRatePercent: failRate,
-                WindowMinutes: effWindow,
-                AnyFallback: g.AnyFallback,
-                Headline: headline,
-                Detail: detail,
-                LogsHref: logsHref,
-                ActionLabel: g.Diag.ActionLabel,
-                ActionTo: g.Diag.ActionTo,
-                LatestAtUtc: g.LatestAt));
-        }
-
-        return results
-            .OrderBy(r => r.OwnerTone == "err" ? 0 : 1)
-            .ThenByDescending(r => r.FailureCount)
-            .ThenByDescending(r => r.FailureRatePercent)
-            .ToList();
+        var acc = new StreamingAnomalyWindow(nowUtc, windowMinutes, minFailures, minFailureRatePercent, includeBusinessInput);
+        foreach (var s in samples) acc.Add(s);
+        return acc.Build();
     }
 
     private static string NormalizeCaller(string? raw)

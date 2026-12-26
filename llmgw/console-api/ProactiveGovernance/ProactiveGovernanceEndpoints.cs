@@ -248,13 +248,14 @@ public static class ProactiveGovernanceEndpoints
 
         var aggCallers = await logsCol.Aggregate()
             .Match(logFilter)
+            .Sort(new BsonDocument("StartedAt", -1))
             .Group(new BsonDocument
             {
                 { "_id", "$AppCallerCode" },
                 { "Calls", new BsonDocument("$sum", 1) },
                 { "DisplayName", new BsonDocument("$first", "$AppCallerCodeDisplayName") },
-                { "LastLogicalModelId", new BsonDocument("$last", "$LogicalModelId") },
-                { "LastLogicalPublicId", new BsonDocument("$last", "$LogicalModelPublicId") },
+                { "LastLogicalModelId", new BsonDocument("$first", "$LogicalModelId") },
+                { "LastLogicalPublicId", new BsonDocument("$first", "$LogicalModelPublicId") },
             })
             .Sort(new BsonDocument("Calls", -1))
             .Limit(12)
@@ -311,36 +312,23 @@ public static class ProactiveGovernanceEndpoints
             .ToListAsync(ct);
 
         var gwModels = await gwModelsCol.Find(fb.Eq("TenantId", tenantId))
-            .Project(Builders<BsonDocument>.Projection.Include("PlatformId").Include("Enabled"))
+            .Project(Builders<BsonDocument>.Projection
+                .Include("PlatformId").Include("Enabled").Include("PocketGroupId").Include("ApiKeyEncrypted"))
             .ToListAsync(ct);
         var mapModels = isInternal
             ? await mapModelsCol.Find(fb.Empty)
-                .Project(Builders<BsonDocument>.Projection.Include("PlatformId").Include("Enabled"))
+                .Project(Builders<BsonDocument>.Projection
+                    .Include("PlatformId").Include("Enabled").Include("PocketGroupId").Include("ApiKeyEncrypted"))
                 .ToListAsync(ct)
             : new List<BsonDocument>();
-        var platformByModelId = new Dictionary<string, string>(StringComparer.Ordinal);
+        var modelById = new Dictionary<string, BsonDocument>(StringComparer.Ordinal);
         foreach (var m in mapModels.Concat(gwModels))
         {
             var mid = m.GetStringOrEmpty("_id");
-            var pid = m.GetStringOrEmpty("PlatformId");
-            if (mid.Length > 0 && pid.Length > 0) platformByModelId[mid] = pid;
+            if (mid.Length > 0) modelById[mid] = m;
         }
 
         var pocketDocs = await pocketsCol.Find(fb.And(fb.Eq("TenantId", tenantId), fb.Ne("Enabled", false))).ToListAsync(ct);
-        var platformsWithBackupPocket = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var pg in pocketDocs)
-        {
-            var pid = pg.GetStringOrEmpty("PlatformId");
-            if (pid.Length == 0) continue;
-            if (!pg.TryGetValue("Pockets", out var pv) || !pv.IsBsonArray) continue;
-            var configuredSlots = pv.AsBsonArray
-                .Where(x => x.IsBsonDocument)
-                .Select(x => x.AsBsonDocument)
-                .Count(s => s.AsNullableBool("Enabled") != false
-                            && !string.IsNullOrWhiteSpace(s.AsNullableString("ApiKeyEncrypted")));
-            if (configuredSlots >= 2)
-                platformsWithBackupPocket.Add(pid);
-        }
 
         var drillDocs = await drillsCol.Find(fb.Eq("TenantId", tenantId))
             .Sort(Builders<BsonDocument>.Sort.Descending("RanAt"))
@@ -371,15 +359,22 @@ public static class ProactiveGovernanceEndpoints
                 .Select(r =>
                 {
                     var tid = r.GetStringOrEmpty("TargetId");
-                    return platformByModelId.GetValueOrDefault(tid, string.Empty);
+                    return modelById.TryGetValue(tid, out var mDoc) ? mDoc.GetStringOrEmpty("PlatformId") : string.Empty;
                 })
                 .Where(p => p.Length > 0)
                 .Distinct(StringComparer.Ordinal)
                 .ToList();
 
             var hasBackupRoute = routes.Count >= 2;
-            var hasBackupKey = distinctPlatforms.Any(p => platformsWithBackupPocket.Contains(p))
-                               || distinctPlatforms.Count >= 2;
+            // 按真实 serving 规则校验每条路由的有效口袋组（显式 PocketGroupId / 无独立密钥时的平台默认组）是否具备 >=2 个启用密钥，或跨上游备份
+            var hasEffectivePocketBackup = routes.Any(r =>
+            {
+                var tid = r.GetStringOrEmpty("TargetId");
+                if (!modelById.TryGetValue(tid, out var mDoc)) return false;
+                var effectiveGroup = ResolveEffectivePocketGroup(mDoc, pocketDocs);
+                return CountConfiguredPocketSlots(effectiveGroup) >= 2;
+            });
+            var hasBackupKey = hasEffectivePocketBackup || distinctPlatforms.Count >= 2;
 
             string status;
             string statusText;
@@ -521,8 +516,8 @@ public static class ProactiveGovernanceEndpoints
         // Step 1: 备用密钥可用（只读鉴权探活，绝不修改任何口袋槽位状态）
         steps.Add(await ProbeBackupKeyStepAsync(tenantId, correlationId, routes, modelById, platformById, pocketDocs, config, invoker, ct));
 
-        // Step 2: 备用线路可用（只读连通探活，绝不修改任何线路权重）
-        steps.Add(await ProbeBackupRouteStepAsync(tenantId, correlationId, routes, modelById, platformById, config, invoker, ct));
+        // Step 2: 备用线路可用（只读连通探活，绝不修改任何线路权重；支持口袋密钥与型号存在性核对）
+        steps.Add(await ProbeBackupRouteStepAsync(tenantId, correlationId, routes, modelById, platformById, pocketDocs, config, invoker, ct));
 
         // Step 3: 手机提醒能收到（发出带 [测试] 前缀的 Bark 演练推送）
         var barkRes = await barkService.SendDrillTestPushAsync(tenantId, displayName, ct);
@@ -570,6 +565,75 @@ public static class ProactiveGovernanceEndpoints
         };
     }
 
+    private static BsonDocument? ResolveEffectivePocketGroup(BsonDocument modelDoc, List<BsonDocument> pocketDocs)
+    {
+        var explicitGroupId = modelDoc.AsNullableString("PocketGroupId")?.Trim();
+        if (!string.IsNullOrWhiteSpace(explicitGroupId))
+        {
+            return pocketDocs.FirstOrDefault(pg =>
+                string.Equals(pg.GetStringOrEmpty("_id"), explicitGroupId, StringComparison.Ordinal)
+                && pg.AsNullableBool("Enabled") != false);
+        }
+
+        // 模型自身配置了独立密钥时，serving 不会回落到平台默认口袋组
+        if (!string.IsNullOrWhiteSpace(modelDoc.AsNullableString("ApiKeyEncrypted")))
+            return null;
+
+        var platformId = modelDoc.GetStringOrEmpty("PlatformId");
+        if (string.IsNullOrWhiteSpace(platformId)) return null;
+        return pocketDocs.FirstOrDefault(pg =>
+            string.Equals(pg.GetStringOrEmpty("PlatformId"), platformId, StringComparison.Ordinal)
+            && pg.AsNullableBool("IsDefault") == true
+            && pg.AsNullableBool("Enabled") != false);
+    }
+
+    private static int CountConfiguredPocketSlots(BsonDocument? pocketGroup)
+    {
+        if (pocketGroup is null || !pocketGroup.TryGetValue("Pockets", out var pv) || !pv.IsBsonArray)
+            return 0;
+        return pv.AsBsonArray
+            .Where(x => x.IsBsonDocument)
+            .Select(x => x.AsBsonDocument)
+            .Count(s => s.AsNullableBool("Enabled") != false
+                        && !string.IsNullOrWhiteSpace(s.AsNullableString("ApiKeyEncrypted")));
+    }
+
+    private static string? ResolveActiveEncryptedKey(
+        BsonDocument modelDoc,
+        BsonDocument platformDoc,
+        List<BsonDocument> pocketDocs)
+    {
+        var effectiveGroup = ResolveEffectivePocketGroup(modelDoc, pocketDocs);
+        if (effectiveGroup is not null && effectiveGroup.TryGetValue("Pockets", out var pv) && pv.IsBsonArray)
+        {
+            var activeSlot = effectiveGroup.AsNullableInt("ActivePocketSlot") ?? 1;
+            var enabledSlots = pv.AsBsonArray
+                .Where(x => x.IsBsonDocument)
+                .Select(x => x.AsBsonDocument)
+                .Where(s => s.AsNullableBool("Enabled") != false
+                            && !string.IsNullOrWhiteSpace(s.AsNullableString("ApiKeyEncrypted")))
+                .OrderBy(s => s.AsNullableInt("Slot") ?? 99)
+                .ToList();
+            var picked = enabledSlots.FirstOrDefault(s => (s.AsNullableInt("Slot") ?? 1) == activeSlot)
+                         ?? enabledSlots.FirstOrDefault();
+            var pocketKey = picked?.AsNullableString("ApiKeyEncrypted");
+            if (!string.IsNullOrWhiteSpace(pocketKey)) return pocketKey;
+        }
+        return modelDoc.AsNullableString("ApiKeyEncrypted") ?? platformDoc.AsNullableString("ApiKeyEncrypted");
+    }
+
+    private static (BsonDocument? PrimaryRoute, BsonDocument? StandbyRoute) SplitPrimaryAndStandbyRoutes(List<BsonDocument> routes)
+    {
+        if (routes.Count == 0) return (null, null);
+        // 主力线路优先选择权重 > 0 的首条线路，防止权重为 0 的纯兜底线路因 Priority 靠前被误当成主力
+        var primary = routes.FirstOrDefault(r => (r.AsNullableInt("Weight") ?? 100) > 0) ?? routes[0];
+        var primaryId = primary.GetStringOrEmpty("_id");
+        var others = routes.Where(r => r.GetStringOrEmpty("_id") != primaryId).ToList();
+        var standby = others.FirstOrDefault(r => (r.AsNullableInt("Weight") ?? 100) == 0)
+                      ?? others.FirstOrDefault();
+        return (primary, standby);
+    }
+
     private static async Task<FailoverDrillStepDto> ProbeBackupKeyStepAsync(
         string tenantId,
         string correlationId,
@@ -581,32 +645,31 @@ public static class ProactiveGovernanceEndpoints
         UpstreamTestInvoker invoker,
         CancellationToken ct)
     {
-        // 找到主力路由对应的上游，并查找其 2 号/3 号备用口袋（绝不改动槽位状态）
+        var (primaryRoute, _) = SplitPrimaryAndStandbyRoutes(routes);
+        BsonDocument? primaryModel = null;
         string? primaryPlatformId = null;
-        foreach (var r in routes)
+        if (primaryRoute is not null && modelById.TryGetValue(primaryRoute.GetStringOrEmpty("TargetId"), out var pm))
         {
-            var tid = r.GetStringOrEmpty("TargetId");
-            if (modelById.TryGetValue(tid, out var mDoc))
-            {
-                primaryPlatformId = mDoc.GetStringOrEmpty("PlatformId");
-                if (primaryPlatformId.Length > 0) break;
-            }
+            primaryModel = pm;
+            primaryPlatformId = pm.GetStringOrEmpty("PlatformId");
         }
 
         BsonDocument? targetPlatform = null;
         string? backupEncKey = null;
         string? backupLabel = null;
 
-        if (!string.IsNullOrWhiteSpace(primaryPlatformId))
+        // 严格按主力模型实际生效的口袋组查找第 2/3 号备用密钥（与 serving ModelResolver 对齐）
+        if (primaryModel is not null && !string.IsNullOrWhiteSpace(primaryPlatformId))
         {
-            foreach (var pg in pocketDocs.Where(d => d.GetStringOrEmpty("PlatformId") == primaryPlatformId))
+            var effectiveGroup = ResolveEffectivePocketGroup(primaryModel, pocketDocs);
+            if (effectiveGroup is not null && effectiveGroup.TryGetValue("Pockets", out var pv) && pv.IsBsonArray)
             {
-                if (!pg.TryGetValue("Pockets", out var pv) || !pv.IsBsonArray) continue;
+                var activeSlot = effectiveGroup.AsNullableInt("ActivePocketSlot") ?? 1;
                 var backupSlot = pv.AsBsonArray
                     .Where(x => x.IsBsonDocument)
                     .Select(x => x.AsBsonDocument)
                     .OrderBy(s => s.AsNullableInt("Slot") ?? 99)
-                    .FirstOrDefault(s => (s.AsNullableInt("Slot") ?? 1) >= 2
+                    .FirstOrDefault(s => (s.AsNullableInt("Slot") ?? 1) != activeSlot
                                          && s.AsNullableBool("Enabled") != false
                                          && !string.IsNullOrWhiteSpace(s.AsNullableString("ApiKeyEncrypted")));
                 if (backupSlot is not null)
@@ -616,22 +679,22 @@ public static class ProactiveGovernanceEndpoints
                     var slotNo = backupSlot.AsNullableInt("Slot") ?? 2;
                     var pName = targetPlatform?.AsNullableString("Name") ?? "主力上游";
                     backupLabel = $"{pName} 第 {slotNo} 号备用密钥";
-                    break;
                 }
             }
         }
 
-        // 若无同上游多口袋，则检查是否有第二家上游的独立密钥
+        // 若无同上游有效备用口袋，则检查另一家上游的独立密钥（同样支持备用上游自身的口袋密钥）
         if (backupEncKey is null && routes.Count >= 2)
         {
-            foreach (var r in routes.Skip(1))
+            var primaryId = primaryRoute?.GetStringOrEmpty("_id");
+            foreach (var r in routes.Where(x => x.GetStringOrEmpty("_id") != primaryId))
             {
                 var tid = r.GetStringOrEmpty("TargetId");
                 if (!modelById.TryGetValue(tid, out var mDoc)) continue;
                 var pid = mDoc.GetStringOrEmpty("PlatformId");
                 if (pid.Length == 0 || pid == primaryPlatformId) continue;
                 if (!platformById.TryGetValue(pid, out var pDoc)) continue;
-                var enc = mDoc.AsNullableString("ApiKeyEncrypted") ?? pDoc.AsNullableString("ApiKeyEncrypted");
+                var enc = ResolveActiveEncryptedKey(mDoc, pDoc, pocketDocs);
                 if (!string.IsNullOrWhiteSpace(enc))
                 {
                     targetPlatform = pDoc;
@@ -697,11 +760,13 @@ public static class ProactiveGovernanceEndpoints
         List<BsonDocument> routes,
         Dictionary<string, BsonDocument> modelById,
         Dictionary<string, BsonDocument> platformById,
+        List<BsonDocument> pocketDocs,
         IConfiguration config,
         UpstreamTestInvoker invoker,
         CancellationToken ct)
     {
-        if (routes.Count < 2)
+        var (_, standbyRoute) = SplitPrimaryAndStandbyRoutes(routes);
+        if (standbyRoute is null)
         {
             return new FailoverDrillStepDto
             {
@@ -715,8 +780,6 @@ public static class ProactiveGovernanceEndpoints
             };
         }
 
-        // 优先挑选权重为 0 的兜底线路，否则挑第 2 条线路
-        var standbyRoute = routes.FirstOrDefault(r => (r.AsNullableInt("Weight") ?? 100) == 0) ?? routes[1];
         var tid = standbyRoute.GetStringOrEmpty("TargetId");
         if (!modelById.TryGetValue(tid, out var mDoc))
         {
@@ -745,7 +808,7 @@ public static class ProactiveGovernanceEndpoints
             };
         }
 
-        var enc = mDoc.AsNullableString("ApiKeyEncrypted") ?? pDoc.AsNullableString("ApiKeyEncrypted");
+        var enc = ResolveActiveEncryptedKey(mDoc, pDoc, pocketDocs);
         var dec = GwApiKeyCrypto.Decrypt(enc ?? string.Empty, config);
         if (!dec.Success || string.IsNullOrWhiteSpace(dec.PlainText))
         {
@@ -762,22 +825,63 @@ public static class ProactiveGovernanceEndpoints
 
         var baseUrl = pDoc.AsNullableString("ApiUrl")?.Trim() ?? string.Empty;
         var pType = pDoc.AsNullableString("PlatformType")?.Trim() ?? "openai";
-        var modelLabel = mDoc.AsNullableString("Name")?.Trim() ?? mDoc.AsNullableString("ModelName")?.Trim() ?? tid;
+        var targetModelName = mDoc.AsNullableString("ModelName")?.Trim();
+        var modelLabel = mDoc.AsNullableString("Name")?.Trim() ?? targetModelName ?? tid;
         var outcome = await invoker.VerifyAuthAndModelsAsync(
             tenantId, correlationId, "model", tid,
-            modelLabel, pType, baseUrl, dec.PlainText, pDoc, null, mDoc.AsNullableString("ModelName"), 8, ct);
+            modelLabel, pType, baseUrl, dec.PlainText, pDoc, null, targetModelName, 8, ct);
+
+        if (!outcome.AuthPassed)
+        {
+            return new FailoverDrillStepDto
+            {
+                Key = "backup_route",
+                Title = "备用线路可用",
+                Detail = $"备用线路「{modelLabel}」测试未通过：{outcome.ShortText}",
+                Ok = false,
+                ElapsedMs = outcome.ElapsedMs,
+                ResultText = "未通过",
+                FixTo = "/logical-models",
+            };
+        }
+
+        // 若上游返回了可用型号清单，额外校验目标型号是否仍在清单中，避免已下线型号被误报可用
+        if (!string.IsNullOrWhiteSpace(targetModelName) && outcome.DiscoveredModelIds is { Count: > 0 } discovered)
+        {
+            var matched = discovered.Any(id =>
+            {
+                var norm = id.StartsWith("models/", StringComparison.OrdinalIgnoreCase) ? id[7..] : id;
+                var targetNorm = targetModelName.StartsWith("models/", StringComparison.OrdinalIgnoreCase) ? targetModelName[7..] : targetModelName;
+                return string.Equals(norm, targetNorm, StringComparison.OrdinalIgnoreCase);
+            });
+            if (!matched)
+            {
+                return new FailoverDrillStepDto
+                {
+                    Key = "backup_route",
+                    Title = "备用线路可用",
+                    Detail = $"备用上游鉴权通过，但型号列表中未找到「{targetModelName}」（可能已下线或名称不匹配），请到公开模型核对。",
+                    Ok = false,
+                    ElapsedMs = outcome.ElapsedMs,
+                    ResultText = "型号缺失",
+                    FixTo = "/logical-models",
+                };
+            }
+        }
+
+        var routeDetail = outcome.ModelsListUnsupported
+            ? $"备用上游「{modelLabel}」鉴权连通正常（该上游不提供型号清单接口，建议额外做一次单型号测试）。"
+            : $"备用线路「{modelLabel}」连通且型号存在，主力故障时可自动接管。";
 
         return new FailoverDrillStepDto
         {
             Key = "backup_route",
             Title = "备用线路可用",
-            Detail = outcome.AuthPassed
-                ? $"备用线路「{modelLabel}」连通正常，主力故障时可自动接管。"
-                : $"备用线路「{modelLabel}」测试未通过：{outcome.ShortText}",
-            Ok = outcome.AuthPassed,
+            Detail = routeDetail,
+            Ok = true,
             ElapsedMs = outcome.ElapsedMs,
-            ResultText = outcome.AuthPassed ? $"{outcome.ElapsedMs}ms" : "未通过",
-            FixTo = outcome.AuthPassed ? null : "/logical-models",
+            ResultText = $"{outcome.ElapsedMs}ms",
+            FixTo = null,
         };
     }
 
@@ -846,9 +950,16 @@ public static class ProactiveGovernanceEndpoints
             .AppendStage<BsonDocument>(GatewaySpend.ForUsdSummary())
             .Group(new BsonDocument
             {
-                { "_id", new BsonDocument { { "Model", "$Model" }, { "CostStatus", "$CostStatus" } } },
+                {
+                    "_id",
+                    new BsonDocument
+                    {
+                        { "Model", "$Model" },
+                        { "PlatformId", "$PlatformId" },
+                        { "CostStatus", "$CostStatus" },
+                    }
+                },
                 { "Calls", new BsonDocument("$sum", 1) },
-                { "PlatformId", new BsonDocument("$first", "$PlatformId") },
                 { "PlatformName", new BsonDocument("$first", "$PlatformName") },
             })
             .ToListAsync(ct);
@@ -856,12 +967,13 @@ public static class ProactiveGovernanceEndpoints
         long totalReq = 0;
         long pricedReq = 0;
         long unpricedReq = 0;
-        var unpricedByModel = new Dictionary<string, (long Calls, string? PlatformId, string? PlatformName)>(StringComparer.OrdinalIgnoreCase);
+        var unpricedByModelPlatform = new Dictionary<string, (string ModelName, long Calls, string? PlatformId, string? PlatformName)>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var g in grouped)
         {
             var idDoc = g["_id"].AsBsonDocument;
             var modelName = idDoc.AsNullableString("Model")?.Trim() ?? string.Empty;
+            var platformId = idDoc.AsNullableString("PlatformId")?.Trim();
             var costStatus = idDoc.AsNullableString("CostStatus")?.Trim() ?? "unpriced";
             var calls = g.AsNullableLong("Calls") ?? 0;
             totalReq += calls;
@@ -870,15 +982,17 @@ public static class ProactiveGovernanceEndpoints
             {
                 pricedReq += calls;
             }
-            else if (costStatus is OverviewConsolePolicy.CostStatusUnpriced or OverviewConsolePolicy.CostStatusStaleCurrency)
+            else if (costStatus == OverviewConsolePolicy.CostStatusUnpriced)
             {
+                // 仅将真正缺价的调用纳入补价候选；stale_currency（如人民币计价）已有单价，绝不用美元参考价覆盖
                 unpricedReq += calls;
                 if (modelName.Length > 0)
                 {
-                    if (unpricedByModel.TryGetValue(modelName, out var cur))
-                        unpricedByModel[modelName] = (cur.Calls + calls, cur.PlatformId, cur.PlatformName);
+                    var key = $"{modelName}||{platformId ?? string.Empty}";
+                    if (unpricedByModelPlatform.TryGetValue(key, out var cur))
+                        unpricedByModelPlatform[key] = (cur.ModelName, cur.Calls + calls, cur.PlatformId, cur.PlatformName);
                     else
-                        unpricedByModel[modelName] = (calls, g.AsNullableString("PlatformId"), g.AsNullableString("PlatformName"));
+                        unpricedByModelPlatform[key] = (modelName, calls, platformId, g.AsNullableString("PlatformName"));
                 }
             }
         }
@@ -903,31 +1017,62 @@ public static class ProactiveGovernanceEndpoints
             if (pid.Length > 0 && !string.IsNullOrWhiteSpace(pname)) platformNames[pid] = pname;
         }
 
-        var items = new List<UnpricedModelCandidateDto>();
-        // 1) 优先列出近 30 天有真实未计价调用的模型（按调用量降序）
-        var matchedModelIds = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (modelName, info) in unpricedByModel.OrderByDescending(kv => kv.Value.Calls).Take(12))
+        static bool IsModelCurrentlyBillable(BsonDocument m)
         {
-            var doc = allModels.FirstOrDefault(m =>
-                string.Equals(m.AsNullableString("ModelName")?.Trim(), modelName, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(m.AsNullableString("Name")?.Trim(), modelName, StringComparison.OrdinalIgnoreCase));
-            var mid = doc?.GetStringOrEmpty("_id");
-            if (!string.IsNullOrWhiteSpace(mid)) matchedModelIds.Add(mid);
+            var inP = m.AsNullableDecimal("InputPricePerMillion");
+            var outP = m.AsNullableDecimal("OutputPricePerMillion");
+            var callP = m.AsNullableDecimal("PricePerCall");
+            var cur = PricingPolicy.NormalizeCurrency(m.AsNullableString("PriceCurrency"));
+            return PricingPolicy.IsBillable(inP, outP, callP, cur);
+        }
+
+        var items = new List<UnpricedModelCandidateDto>();
+        // 1) 优先列出近 30 天有未计价调用且「当前仍未配置完整单价」的模型（按调用量降序，严格区分上游归属）
+        var matchedModelIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (_, info) in unpricedByModelPlatform.OrderByDescending(kv => kv.Value.Calls))
+        {
+            if (items.Count >= 12) break;
+            BsonDocument? doc = null;
+            if (!string.IsNullOrWhiteSpace(info.PlatformId))
+            {
+                doc = allModels.FirstOrDefault(m =>
+                    string.Equals(m.AsNullableString("PlatformId")?.Trim(), info.PlatformId, StringComparison.Ordinal)
+                    && (string.Equals(m.AsNullableString("ModelName")?.Trim(), info.ModelName, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(m.AsNullableString("Name")?.Trim(), info.ModelName, StringComparison.OrdinalIgnoreCase)));
+            }
+            else
+            {
+                var nameMatches = allModels.Where(m =>
+                    string.Equals(m.AsNullableString("ModelName")?.Trim(), info.ModelName, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(m.AsNullableString("Name")?.Trim(), info.ModelName, StringComparison.OrdinalIgnoreCase)).ToList();
+                // 无 PlatformId 时仅当唯一匹配才自动关联，防止跨上游张冠李戴
+                if (nameMatches.Count == 1) doc = nameMatches[0];
+            }
+
+            if (doc is not null)
+            {
+                var mid = doc.GetStringOrEmpty("_id");
+                if (mid.Length > 0) matchedModelIds.Add(mid);
+                // 历史日志保留请求时刻价格快照：若当前模型已经补好单价，不再重复出现在待补价列表中
+                if (IsModelCurrentlyBillable(doc)) continue;
+            }
+
+            var resolvedMid = doc?.GetStringOrEmpty("_id");
             var pid = doc?.AsNullableString("PlatformId")?.Trim() ?? info.PlatformId;
             var pName = (!string.IsNullOrWhiteSpace(pid) ? platformNames.GetValueOrDefault(pid) : null) ?? info.PlatformName;
-            var refPrice = ReferencePricingCatalog.TryMatch(modelName);
+            var refPrice = ReferencePricingCatalog.TryMatch(info.ModelName);
             items.Add(new UnpricedModelCandidateDto
             {
-                ModelId = mid,
-                ModelName = modelName,
-                DisplayName = doc?.AsNullableString("Name")?.Trim() ?? modelName,
+                ModelId = resolvedMid,
+                ModelName = info.ModelName,
+                DisplayName = doc?.AsNullableString("Name")?.Trim() ?? info.ModelName,
                 PlatformId = pid,
                 PlatformName = pName,
                 Calls30d = info.Calls,
                 SuggestedInputPricePerMillion = refPrice?.InputPricePerMillion,
                 SuggestedOutputPricePerMillion = refPrice?.OutputPricePerMillion,
                 ReferenceSource = refPrice?.SourceLabel,
-                CanApplyDirectly = !string.IsNullOrWhiteSpace(mid),
+                CanApplyDirectly = !string.IsNullOrWhiteSpace(resolvedMid),
             });
         }
 
@@ -940,11 +1085,7 @@ public static class ProactiveGovernanceEndpoints
                 var mid = m.GetStringOrEmpty("_id");
                 if (mid.Length == 0 || matchedModelIds.Contains(mid)) continue;
                 if (m.AsNullableBool("Enabled") == false) continue;
-                var inP = m.AsNullableDecimal("InputPricePerMillion");
-                var outP = m.AsNullableDecimal("OutputPricePerMillion");
-                var callP = m.AsNullableDecimal("PricePerCall");
-                var cur = PricingPolicy.NormalizeCurrency(m.AsNullableString("PriceCurrency"));
-                if (PricingPolicy.IsBillable(inP, outP, callP, cur)) continue;
+                if (IsModelCurrentlyBillable(m)) continue;
 
                 var mName = m.AsNullableString("ModelName")?.Trim() ?? m.AsNullableString("Name")?.Trim() ?? mid;
                 var pid = m.AsNullableString("PlatformId")?.Trim();
@@ -1000,6 +1141,15 @@ public static class ProactiveGovernanceEndpoints
         var updated = 0;
         var skipped = 0;
 
+        static bool AlreadyBillable(BsonDocument doc)
+        {
+            var inP = doc.AsNullableDecimal("InputPricePerMillion");
+            var outP = doc.AsNullableDecimal("OutputPricePerMillion");
+            var callP = doc.AsNullableDecimal("PricePerCall");
+            var cur = PricingPolicy.NormalizeCurrency(doc.AsNullableString("PriceCurrency"));
+            return PricingPolicy.IsBillable(inP, outP, callP, cur);
+        }
+
         foreach (var item in items)
         {
             if (item.InputPricePerMillion < 0 || item.OutputPricePerMillion < 0
@@ -1010,65 +1160,67 @@ public static class ProactiveGovernanceEndpoints
             }
 
             var modelId = item.ModelId?.Trim();
+            var platformId = item.PlatformId?.Trim();
             BsonDocument? targetDoc = null;
+            var targetIsMap = false;
+
             if (!string.IsNullOrWhiteSpace(modelId))
             {
                 targetDoc = await gwModelsCol.Find(fb.And(fb.Eq("TenantId", tenantId), fb.Eq("_id", modelId)))
                     .FirstOrDefaultAsync(ct);
+                if (targetDoc is null && isInternal)
+                {
+                    targetDoc = await mapModelsCol.Find(fb.Eq("_id", modelId)).FirstOrDefaultAsync(ct);
+                    if (targetDoc is not null) targetIsMap = true;
+                }
             }
             else if (!string.IsNullOrWhiteSpace(item.ModelName))
             {
-                targetDoc = await gwModelsCol.Find(fb.And(
-                        fb.Eq("TenantId", tenantId),
-                        fb.Eq("ModelName", item.ModelName.Trim())))
-                    .FirstOrDefaultAsync(ct);
+                var nameFilter = !string.IsNullOrWhiteSpace(platformId)
+                    ? fb.And(fb.Eq("TenantId", tenantId), fb.Eq("PlatformId", platformId), fb.Eq("ModelName", item.ModelName.Trim()))
+                    : fb.And(fb.Eq("TenantId", tenantId), fb.Eq("ModelName", item.ModelName.Trim()));
+                var matches = await gwModelsCol.Find(nameFilter).Limit(2).ToListAsync(ct);
+                if (matches.Count == 1) targetDoc = matches[0];
             }
 
-            if (targetDoc is not null)
+            if (targetDoc is null)
             {
-                var upd = Builders<BsonDocument>.Update
-                    .Set("InputPricePerMillion", new BsonDecimal128(item.InputPricePerMillion))
-                    .Set("OutputPricePerMillion", new BsonDecimal128(item.OutputPricePerMillion))
-                    .Set("PriceCurrency", "USD")
-                    .Set("PriceSource", "reference_quick_fill")
-                    .Set("PriceObservedAt", now)
-                    .Set("UpdatedAt", now);
+                skipped++;
+                continue;
+            }
+
+            // 防覆盖守卫：若该模型已有完整单价（含非美元单价或并发刚填好的价格），跳过不覆写
+            if (AlreadyBillable(targetDoc))
+            {
+                skipped++;
+                continue;
+            }
+
+            var upd = Builders<BsonDocument>.Update
+                .Set("InputPricePerMillion", new BsonDecimal128(item.InputPricePerMillion))
+                .Set("OutputPricePerMillion", new BsonDecimal128(item.OutputPricePerMillion))
+                .Set("PriceCurrency", "USD")
+                .Set("PriceSource", PricingPolicy.SourceAdmin)
+                .Set("PriceObservedAt", now)
+                .Set("PriceUpdatedBy", access.Username)
+                .Set("UpdatedAt", now);
+
+            if (targetIsMap)
+            {
+                // 与 /gw/models/{id} 编辑保持一致：直接就地更新 llmmodels 单价字段，绝不克隆整条 MAP 文档造成影子覆盖
+                await mapModelsCol.UpdateOneAsync(
+                    fb.Eq("_id", targetDoc.GetStringOrEmpty("_id")),
+                    upd,
+                    cancellationToken: ct);
+            }
+            else
+            {
                 await gwModelsCol.UpdateOneAsync(
                     fb.And(fb.Eq("TenantId", tenantId), fb.Eq("_id", targetDoc.GetStringOrEmpty("_id"))),
                     upd,
                     cancellationToken: ct);
-                updated++;
             }
-            else if (isInternal && !string.IsNullOrWhiteSpace(modelId))
-            {
-                // 内部租户若模型仍在 MAP 遗留表，安全复制到 llmgw_models 并写入单价（不修改 MAP 遗留表）
-                var mapDoc = await mapModelsCol.Find(fb.Eq("_id", modelId)).FirstOrDefaultAsync(ct);
-                if (mapDoc is not null)
-                {
-                    var cloned = (BsonDocument)mapDoc.DeepClone();
-                    cloned["TenantId"] = tenantId;
-                    cloned["InputPricePerMillion"] = new BsonDecimal128(item.InputPricePerMillion);
-                    cloned["OutputPricePerMillion"] = new BsonDecimal128(item.OutputPricePerMillion);
-                    cloned["PriceCurrency"] = "USD";
-                    cloned["PriceSource"] = "reference_quick_fill";
-                    cloned["PriceObservedAt"] = now;
-                    cloned["UpdatedAt"] = now;
-                    await gwModelsCol.ReplaceOneAsync(
-                        fb.And(fb.Eq("TenantId", tenantId), fb.Eq("_id", modelId)),
-                        cloned,
-                        new ReplaceOptions { IsUpsert = true },
-                        ct);
-                    updated++;
-                }
-                else
-                {
-                    skipped++;
-                }
-            }
-            else
-            {
-                skipped++;
-            }
+            updated++;
         }
 
         await auditsCol.InsertOneAsync(new BsonDocument

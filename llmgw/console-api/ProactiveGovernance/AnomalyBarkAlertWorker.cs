@@ -1,6 +1,7 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
 using PrdAgent.LlmGw.Alerts;
+using PrdAgent.LlmGw.Logs;
 using PrdAgent.LlmGw.Mongo;
 using PrdAgent.LlmGw.Overview;
 
@@ -105,14 +106,29 @@ public sealed class AnomalyBarkAlertWorker : BackgroundService
 
             var fromUtc = nowUtc.AddMinutes(-windowMinutes);
             var fb = Builders<BsonDocument>.Filter;
+            var legacyOp = fb.Or(
+                fb.Exists("Operation", false),
+                fb.Eq("Operation", BsonNull.Value));
+            var legacyBusiness = fb.And(
+                legacyOp,
+                fb.Ne("IsHealthProbe", true),
+                fb.Or(
+                    fb.Ne("RequestType", "video-gen"),
+                    fb.Nin("HttpMethod", new[] { "GET", "DELETE" })));
+            var businessOp = fb.Or(
+                fb.In("Operation", new[] { "invoke", "submit" }),
+                legacyBusiness);
             var filter = fb.And(
                 fb.Eq("TenantId", tenantId),
                 fb.Gte("StartedAt", fromUtc),
                 fb.Lt("StartedAt", nowUtc.AddSeconds(5)),
+                fb.Not(LogTraceQuery.LegacySummary),
                 fb.Ne("IsHealthProbe", true),
-                fb.Nin("RequestPurpose", OverviewConsolePolicy.ExcludedRequestPurposes));
+                fb.Nin("RequestPurpose", OverviewConsolePolicy.ExcludedRequestPurposes),
+                businessOp);
 
             var docs = await logsCol.Find(filter)
+                .Sort(Builders<BsonDocument>.Sort.Descending("StartedAt"))
                 .Project(projection)
                 .Limit(5000)
                 .ToListAsync(ct);

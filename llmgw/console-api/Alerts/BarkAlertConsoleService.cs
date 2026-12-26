@@ -189,14 +189,14 @@ public sealed class BarkAlertConsoleService
         if (group.Length > 80)
             throw new KeyLoopException("INVALID_GROUP", "Bark 分组名称不能超过 80 个字符。", 400);
 
-        var cooldown = Math.Clamp(body.CooldownMinutes ?? 5, 1, 120);
-        var notifyOnCallerAnomaly = body.NotifyOnCallerAnomaly ?? true;
-        var anomalyWindowMinutes = Math.Clamp(body.AnomalyWindowMinutes ?? 10, 5, 60);
-        var anomalyMinFailures = Math.Clamp(body.AnomalyMinFailures ?? 5, 3, 100);
-        var anomalyMinFailureRate = Math.Clamp(body.AnomalyMinFailureRatePercent ?? 15, 5, 100);
-        var anomalyCooldownMinutes = Math.Clamp(body.AnomalyCooldownMinutes ?? 30, 5, 240);
-        var notifyOnBusinessInput = body.NotifyOnBusinessInputErrors ?? false;
         var existingDoc = await Settings.Find(Builders<BsonDocument>.Filter.Eq("_id", tenantId)).FirstOrDefaultAsync(ct);
+        var cooldown = Math.Clamp(body.CooldownMinutes ?? existingDoc?.AsNullableInt("CooldownMinutes") ?? 5, 1, 120);
+        var notifyOnCallerAnomaly = body.NotifyOnCallerAnomaly ?? existingDoc?.AsNullableBool("NotifyOnCallerAnomaly") ?? true;
+        var anomalyWindowMinutes = Math.Clamp(body.AnomalyWindowMinutes ?? existingDoc?.AsNullableInt("AnomalyWindowMinutes") ?? 10, 5, 60);
+        var anomalyMinFailures = Math.Clamp(body.AnomalyMinFailures ?? existingDoc?.AsNullableInt("AnomalyMinFailures") ?? 5, 3, 100);
+        var anomalyMinFailureRate = Math.Clamp(body.AnomalyMinFailureRatePercent ?? existingDoc?.AsNullableInt("AnomalyMinFailureRatePercent") ?? 15, 5, 100);
+        var anomalyCooldownMinutes = Math.Clamp(body.AnomalyCooldownMinutes ?? existingDoc?.AsNullableInt("AnomalyCooldownMinutes") ?? 30, 5, 240);
+        var notifyOnBusinessInput = body.NotifyOnBusinessInputErrors ?? existingDoc?.AsNullableBool("NotifyOnBusinessInputErrors") ?? false;
         var existingDevicesById = new Dictionary<string, BsonDocument>(StringComparer.Ordinal);
         if (existingDoc is not null && existingDoc.TryGetValue("Devices", out var devVal) && devVal.IsBsonArray)
         {
@@ -489,7 +489,7 @@ public sealed class BarkAlertConsoleService
             var devices = ReadDeviceDocs(doc).Where(d => d.Enabled).ToList();
             if (devices.Count == 0) return;
 
-            // 30 分钟冷却去重（写入 llmgw_bark_cooldowns，防止同类报错反复轰炸手机）
+            // 30 分钟冷却去重：先检查冷却，仅在至少有一台设备真实送达后才写入冷却，避免解密/网络失败导致静默漏报
             var cooldowns = _gatewayDb.GetCollection<BsonDocument>("llmgw_bark_cooldowns");
             var dedupKey = $"caller-anomaly:{tenantId}:{cluster.ClusterKey}";
             var now = DateTime.UtcNow;
@@ -497,18 +497,6 @@ public sealed class BarkAlertConsoleService
             var lastSentAt = existingCooldown?.AsNullableUtcDateTime("LastSentAt");
             if (lastSentAt is not null && (now - lastSentAt.Value).TotalMinutes < Math.Max(1, cooldownMinutes))
                 return;
-
-            await cooldowns.ReplaceOneAsync(
-                Builders<BsonDocument>.Filter.Eq("_id", dedupKey),
-                new BsonDocument
-                {
-                    { "_id", dedupKey },
-                    { "TenantId", tenantId },
-                    { "TriggerKind", "caller_anomaly" },
-                    { "LastSentAt", now },
-                },
-                new ReplaceOptions { IsUpsert = true },
-                ct);
 
             var group = doc.AsNullableString("Group") ?? DefaultGroup;
             var consoleBase = doc.AsNullableString("ConsoleBaseUrl");
@@ -520,13 +508,38 @@ public sealed class BarkAlertConsoleService
             var title = $"[{cluster.OwnerLabel}] {cluster.CallerDisplayName} 近 {cluster.WindowMinutes} 分钟连续失败 {cluster.FailureCount} 次";
             var body = $"{cluster.Detail} 点击直接打开对应失败记录查看原因。";
 
+            var deliveredCount = 0;
             foreach (var dev in devices)
             {
-                var decResult = GwApiKeyCrypto.Decrypt(dev.BarkKeyEncrypted, _config);
-                if (!decResult.Success || string.IsNullOrWhiteSpace(decResult.PlainText)) continue;
-                await SendSingleAndPersistAuditAsync(
-                    tenantId, correlationId, "caller_anomaly", pushEndpoint, group,
-                    dev, decResult.PlainText, title, body, "timeSensitive", false, actionUrl, ct);
+                try
+                {
+                    var decResult = GwApiKeyCrypto.Decrypt(dev.BarkKeyEncrypted, _config);
+                    if (!decResult.Success || string.IsNullOrWhiteSpace(decResult.PlainText)) continue;
+                    var delivery = await SendSingleAndPersistAuditAsync(
+                        tenantId, correlationId, "caller_anomaly", pushEndpoint, group,
+                        dev, decResult.PlainText, title, body, "timeSensitive", false, actionUrl, ct);
+                    if (string.Equals(delivery.LocalConclusion, "delivered", StringComparison.OrdinalIgnoreCase))
+                        deliveredCount++;
+                }
+                catch (Exception devEx)
+                {
+                    _logger.LogWarning(devEx, "[BarkAlertConsoleService] 向设备 {DeviceName} 发送调用方异常聚合通知失败", dev.Name);
+                }
+            }
+
+            if (deliveredCount > 0)
+            {
+                await cooldowns.ReplaceOneAsync(
+                    Builders<BsonDocument>.Filter.Eq("_id", dedupKey),
+                    new BsonDocument
+                    {
+                        { "_id", dedupKey },
+                        { "TenantId", tenantId },
+                        { "TriggerKind", "caller_anomaly" },
+                        { "LastSentAt", DateTime.UtcNow },
+                    },
+                    new ReplaceOptions { IsUpsert = true },
+                    ct);
             }
         }
         catch (Exception ex)

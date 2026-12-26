@@ -16,10 +16,10 @@ export type FailureDiagnosisResult = {
 const MODEL_NOT_FOUND_RE = /(model.*not.?found|does not exist|model_not_found|deprecated|decommissioned|unknown model|no such model)/i;
 const AUTH_KEY_RE = /(invalid_api_key|incorrect api key|invalid api key|authentication_error|unauthori[sz]ed|api key.*expired|invalid_authentication)/i;
 const QUOTA_RE = /(insufficient_quota|insufficient_balance|quota_exceeded|credit balance is too low|billing_hard_limit|out of credits|arrears|余额不足|欠费)/i;
-const RATE_LIMIT_RE = /(rate.?limit|too many requests|rpm|tpm|throttl|overloaded|concurrency limit|限流)/i;
-const CONTEXT_LENGTH_RE = /(context_length|maximum context|too many tokens|token limit|input.*too long|exceeds.*context|prompt is too long|max_tokens)/i;
+const RATE_LIMIT_RE = /(rate.?limit|too many requests|requests per minute|tokens per minute|\b(?:rpm|tpm)\s*(?:limit|exceeded|quota)|throttl|overloaded|concurrency limit|限流)/i;
+const CONTEXT_LENGTH_RE = /(context_length|maximum context|too many tokens|token limit exceeded|input.*too long|exceeds.*context|prompt is too long|context window|max_tokens.*exceed)/i;
 const CONTENT_SAFETY_RE = /(content_filter|content_policy|safety|moderation|sensitive|inappropriate|审核|敏感|内容安全)/i;
-const UPSTREAM_5XX_RE = /(timeout|timed out|bad gateway|service unavailable|internal server error|connection refused|reset by peer|502|503|504)/i;
+const UPSTREAM_5XX_RE = /(timeout|timed out|bad gateway|service unavailable|internal server error|connection refused|reset by peer|\bhttp\s*(?:502|503|504)\b|\b(?:502|503|504)\s+(?:bad gateway|service unavailable|gateway timeout|error))/i;
 
 export function diagnoseFailure(item: {
   provider?: string | null;

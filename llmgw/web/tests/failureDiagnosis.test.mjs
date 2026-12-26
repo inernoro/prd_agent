@@ -38,4 +38,13 @@ describe('diagnoseFailure plain-Chinese failure triage', () => {
     assert.equal(res.code, 'invalid_api_key');
     assert.equal(res.actionTo, '/platforms');
   });
+
+  it('does not misclassify ordinary parameter errors containing max_tokens, rpm, or 502 digits', () => {
+    const paramErr = diagnoseFailure({
+      provider: 'openai',
+      statusCode: 400,
+      error: "Unsupported parameter: 'max_tokens' is not supported; see trace 50219 for custom_rpm",
+    });
+    assert.equal(paramErr.code, 'bad_request_400');
+  });
 });

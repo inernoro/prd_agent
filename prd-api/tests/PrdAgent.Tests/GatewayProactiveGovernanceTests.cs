@@ -135,4 +135,34 @@ public class GatewayProactiveGovernanceTests
     {
         Assert.Null(ReferencePricingCatalog.TryMatch("custom-private-model-xyz"));
     }
+
+    [Fact]
+    public void Classify_DoesNotMisclassifyBenignParameterFragmentsAsRateLimitContextOr5xx()
+    {
+        var maxTokensParam = FailureDiagnosisPolicy.Classify("openai", 400, "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.");
+        Assert.Equal("bad_request_400", maxTokensParam.Code);
+
+        var numeric502 = FailureDiagnosisPolicy.Classify("openai", 400, "Invalid request id 50219 in custom_rpm field");
+        Assert.Equal("bad_request_400", numeric502.Code);
+    }
+
+    [Fact]
+    public void StreamingAnomalyWindow_HandlesLargeHighTrafficSampleWithoutTruncation()
+    {
+        var now = new DateTime(2026, 12, 26, 20, 0, 0, DateTimeKind.Utc);
+        var acc = new FailureDiagnosisPolicy.StreamingAnomalyWindow(now, windowMinutes: 10, minFailures: 5, minFailureRatePercent: 15);
+        for (var i = 0; i < 9000; i++)
+        {
+            acc.Add(new AnomalySample(now.AddMinutes(-5), "healthy-chat", "正常对话", false, "openai", 200, null, false));
+        }
+        // 8 failures AFTER the first 9,000 rows must still be captured cleanly
+        for (var i = 0; i < 8; i++)
+        {
+            acc.Add(new AnomalySample(now.AddMinutes(-1), "video-dub", "视频配音", true, "openai", 404, "The model does not exist", false));
+        }
+        var clusters = acc.Build();
+        Assert.Single(clusters);
+        Assert.Equal("video-dub", clusters[0].CallerCode);
+        Assert.Equal(8, clusters[0].FailureCount);
+    }
 }

@@ -91,7 +91,12 @@ public static class OverviewConsoleEndpoints
             // 确保概览 KPI、费用可信度与消费日历、请求记录完全同源（优先采用上游回报金额并应用公开参考价修正）。
             var currentAcc = new CurrentWindowAccumulator(spec, currentFromUtc, nowUtc, keyNamesById);
             var anomalyWindowCutoffUtc = nowUtc.AddMinutes(-10);
-            var recentAnomalySamples = new List<AnomalySample>();
+            var recentAnomalyAcc = new FailureDiagnosisPolicy.StreamingAnomalyWindow(
+                nowUtc,
+                windowMinutes: 10,
+                minFailures: 5,
+                minFailureRatePercent: 15,
+                includeBusinessInput: false);
             using (var curCursor = await logs.Aggregate(new AggregateOptions { BatchSize = CursorBatchSize })
                        .Match(currentFilter)
                        .AppendStage<BsonDocument>(LogTaskQuery.SummaryPreProjectStage)
@@ -111,11 +116,11 @@ public static class OverviewConsoleEndpoints
                         }
                         var sample = ParseLogSample(doc);
                         currentAcc.Add(sample);
-                        if (sample.StartedAtUtc is { } startedUtc && startedUtc >= anomalyWindowCutoffUtc && recentAnomalySamples.Count < 8000)
+                        if (sample.StartedAtUtc is { } startedUtc && startedUtc >= anomalyWindowCutoffUtc)
                         {
                             var callerCode = sample.CallerCode ?? string.Empty;
                             var callerDisp = doc.AsNullableString("AppCallerCodeDisplayName")?.Trim();
-                            recentAnomalySamples.Add(new AnomalySample(
+                            recentAnomalyAcc.Add(new AnomalySample(
                                 StartedAtUtc: startedUtc,
                                 CallerCode: callerCode,
                                 CallerDisplayName: string.IsNullOrWhiteSpace(callerDisp) ? callerCode : callerDisp,
@@ -224,16 +229,17 @@ public static class OverviewConsoleEndpoints
                     }
 
                     var ok = string.Equals(sample.Status, "succeeded", StringComparison.OrdinalIgnoreCase);
-                    var resultPhrase = ok
-                        ? OverviewConsolePolicy.FormatResultPhrase(
-                            sample.Status,
-                            doc.AsNullableInt("StatusCode"),
-                            doc.AsNullableBool("IsFallback") == true)
-                        : FailureDiagnosisPolicy.Classify(
+                    var isFailed = string.Equals(sample.Status, "failed", StringComparison.OrdinalIgnoreCase);
+                    var resultPhrase = isFailed
+                        ? FailureDiagnosisPolicy.Classify(
                             doc.AsNullableString("Provider"),
                             doc.AsNullableInt("StatusCode"),
                             doc.AsNullableString("Error"),
-                            doc.AsNullableBool("IsFallback") == true).ShortLabel;
+                            doc.AsNullableBool("IsFallback") == true).ShortLabel
+                        : OverviewConsolePolicy.FormatResultPhrase(
+                            sample.Status,
+                            doc.AsNullableInt("StatusCode"),
+                            doc.AsNullableBool("IsFallback") == true);
                     recent.Add(new OverviewRecentDto(
                         Id: doc.GetStringOrEmpty("_id"),
                         RequestId: doc.GetStringOrEmpty("RequestId"),
@@ -397,14 +403,8 @@ public static class OverviewConsoleEndpoints
                 }
             }
 
-            // ── 7b. 近 10 分钟同类异常主动聚合雷达（过滤单次抖动与正常取消保护）──
-            var anomalyClusters = FailureDiagnosisPolicy.AggregateAnomalies(
-                recentAnomalySamples,
-                nowUtc,
-                windowMinutes: 10,
-                minFailures: 5,
-                minFailureRatePercent: 15,
-                includeBusinessInput: false);
+            // ── 7b. 近 10 分钟同类异常主动聚合雷达（全量流式累计，过滤单次抖动与正常取消保护）──
+            var anomalyClusters = recentAnomalyAcc.Build();
 
             OverviewAnomalyBannerDto? anomalyBanner = null;
             if (anomalyClusters.Count > 0)

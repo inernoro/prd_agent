@@ -171,7 +171,7 @@ export function BarkAlertCenterCard() {
     void loadSettings();
   }
 
-  const notifyBackupAndRecovery = notifyOnPocketSwitch || notifyOnRefillRecovered;
+  const notifyBackupAndRecovery = notifyOnPocketSwitch || notifyOnRefillRecovered || notifyOnUpstreamFailover;
 
   return (
     <Card id="bark-alerts" className="lg-gws-card" data-testid="bark-alert-center">
