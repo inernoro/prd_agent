@@ -666,5 +666,237 @@ commit: abc123
                 mock_call.assert_not_called()
 
 
+class SkillVersionBindingAndCohortAuditTests(unittest.TestCase):
+    """验证技能版本单源绑定、页面出厂指纹、--force 诚实标记、队列分组与 CI 升版门禁。"""
+
+    def test_generated_html_binds_skill_md_version_visibly_and_in_metadata(self):
+        expected_ver = archive_report.get_skill_version()
+        self.assertRegex(expected_ver, r"^\d+\.\d+\.\d+$")
+        self.assertEqual(qr.get_current_skill_version(), expected_ver)
+
+        manifest = [{"name": "01-home", "caption": "步骤 1 · 打开首页", "path": "01-home.png"}]
+        args = _make_args(verdict="pass")
+        now = datetime.datetime(2026, 12, 27, 5, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=8)))
+        meta = archive_report.build_meta("acc-ver-01", now, "cds", args, "")
+        self.assertIn(f"skill_version: {expected_ver}", meta)
+        self.assertIn("quality_gate: vr-1.0:enforced", meta)
+
+        md = archive_report.assemble(
+            "功能验收 · 版本指纹校验 · 2026-12-27",
+            "## 步骤 1\n\n{{IMG:01-home}}\n",
+            archive_report._with_figure_anchor("01-home", "**步骤 1**\n\n![步骤 1](https://cdn.example/01.png)"),
+            meta,
+            {"01-home": "![步骤 1](https://cdn.example/01.png)"},
+        )
+        html = archive_report.build_interactive_html(
+            "功能验收 · 版本指纹校验 · 2026-12-27",
+            "pass",
+            md,
+            manifest,
+            figure_srcs={"fig-01-home": "https://cdn.example/01.png"},
+        )
+        self.assertIn(f'data-skill-version="{expected_ver}"', html)
+        self.assertIn(f'<meta name="acceptance-skill-version" content="{expected_ver}"/>', html)
+        self.assertIn('<meta name="acceptance-quality-gate" content="vr-1.0:enforced"/>', html)
+        self.assertEqual(html.count(f'class="skill-version" data-skill-version="{expected_ver}"'), 2)
+        self.assertEqual(html.count('class="edition-version">v0.9</small>'), 2)
+
+        res = qr.audit_report_html(html, verdict="pass", metadata={"branch": "main"})
+        self.assertTrue(res["ok"], f"expected ok, got {res['errors']}")
+        self.assertEqual(res["provenance"]["skillVersion"], expected_ver)
+        self.assertEqual(res["provenance"]["qualityGate"], "vr-1.0")
+        self.assertEqual(res["provenance"]["gateMode"], "enforced")
+        self.assertEqual(res["provenance"]["cohort"], "current-enforced")
+
+    def test_run_cds_force_bypass_stamps_force_bypassed_fingerprint(self):
+        """使用 --force 强绕阻断门禁时，入库 HTML 必须如实标注 vr-1.0:force-bypassed，不得伪装 enforced。"""
+        import tempfile
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            shot_path = Path(tmp) / "01-step.png"
+            shot_path.write_bytes(b"\x89PNG\r\n\x1a\n")
+            manifest = [{"name": "01-step", "caption": "步骤 1 · 打开首页", "path": str(shot_path)}]
+            cfg = {"project": "prd-agent", "report": {"mode": "cds", "format": "html"}}
+            args = _make_args(verdict="conditional", force=True)
+            now = datetime.datetime(2026, 12, 27, 5, 5, tzinfo=datetime.timezone(datetime.timedelta(hours=8)))
+            captured_payloads = []
+
+            def fake_cds_call(method, path, payload=None):
+                captured_payloads.append(payload)
+                return {"report": {"id": "rep_forced", "projectId": "defd4695ab5f", "folderId": "f1"}}
+
+            with mock.patch.object(
+                archive_report,
+                "_cds_upload_asset",
+                return_value=("https://assets.example.test/01-step.png", {"sizeBytes": 8, "name": "01-step.png"}),
+            ), mock.patch.object(archive_report, "_cds_call", side_effect=fake_cds_call), mock.patch.object(
+                archive_report, "_cds_base", return_value="https://cds.example.test"
+            ):
+                archive_report.run_cds(
+                    cfg,
+                    args,
+                    "功能验收 · 强绕门禁指纹 · 2026-12-27",
+                    "acc-force-stamp",
+                    "## 步骤 1\n\n{{IMG:01-step}}\n",
+                    manifest,
+                    now,
+                )
+            self.assertEqual(len(captured_payloads), 1)
+            uploaded_html = captured_payloads[0]["content"]
+            self.assertIn('<meta name="acceptance-quality-gate" content="vr-1.0:force-bypassed"/>', uploaded_html)
+            self.assertIn("quality_gate: vr-1.0:force-bypassed", uploaded_html)
+            res = qr.audit_report_html(uploaded_html, verdict="conditional", metadata={"branch": "main"})
+            self.assertEqual(res["provenance"]["gateMode"], "force-bypassed")
+            self.assertEqual(res["provenance"]["cohort"], "force-bypassed")
+
+    def test_run_local_with_vr_error_stamps_diagnostic_failed(self):
+        """本地诊断模式遇到阻断错误时，HTML 必须如实标注 diagnostic-failed。"""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            shot_path = Path(tmp) / "01-step.png"
+            shot_path.write_bytes(b"\x89PNG\r\n\x1a\n")
+            out_dir = Path(tmp) / "out"
+            manifest = [{"name": "01-step", "caption": "步骤 1 · 打开首页", "path": str(shot_path)}]
+            cfg = {"project": "prd-agent", "report": {"mode": "local", "format": "html", "localOutDir": str(out_dir)}}
+            args = _make_args(verdict="conditional", force=False)
+            now = datetime.datetime(2026, 12, 27, 5, 6, tzinfo=datetime.timezone(datetime.timedelta(hours=8)))
+            archive_report.run_local(
+                cfg,
+                args,
+                "功能验收 · 本地诊断指纹 · 2026-12-27",
+                "acc-local-diag",
+                "## 步骤 1\n\n{{IMG:01-step}}\n",
+                manifest,
+                now,
+            )
+            html_out = (out_dir / "acc-local-diag.html").read_text(encoding="utf-8")
+            self.assertIn('<meta name="acceptance-quality-gate" content="vr-1.0:diagnostic-failed"/>', html_out)
+            res = qr.audit_report_html(html_out, verdict="conditional", metadata={"branch": "main"})
+            self.assertEqual(res["provenance"]["cohort"], "diagnostic-failed")
+
+    def test_cds_recent_groups_reports_by_skill_version_cohort(self):
+        """批量巡检必须把旧分支无指纹、旧带指纹版、当前新版、强绕门禁与无门禁标记清晰分流统计。"""
+        import sys
+        import types
+        from unittest import mock
+
+        cur_ver = qr.get_current_skill_version()
+
+        def _make_html(skill_ver="", gate_stamp="", extra_body=""):
+            metas = ""
+            if skill_ver:
+                metas += f'<meta name="acceptance-skill-version" content="{skill_ver}"/>'
+            if gate_stamp:
+                metas += f'<meta name="acceptance-quality-gate" content="{gate_stamp}"/>'
+            return (
+                f'<!doctype html><html><head>{metas}<title>功能验收 · 队列样张</title></head><body>'
+                '<header class="hero"><span class="badge pass">通过</span>'
+                '<p class="lead">本次全部核心检查通过，可以放行。</p></header>'
+                '<section id="design-acceptance-ledger">'
+                '<small class="dc-round">实走新测 · 分支 main · 2026-12-27</small>'
+                '<script type="application/json" id="report-ssot-summary">'
+                '{"verdict":"pass","totalChecks":2,"passedChecks":2,"failedChecks":0,"idleChecks":0,'
+                '"screenshots":2,"defects":{"total":0,"P0":0,"P1":0,"P2":0},"scopeGaps":0}</script>'
+                f'</section><article id="reportBody"><h1>标题</h1>{extra_body}</article></body></html>'
+            )
+
+        raw_by_id = {
+            "r_cur": _make_html(cur_ver, "vr-1.0:enforced"),
+            "r_old": _make_html("1.5.0", "vr-1.0:enforced"),
+            "r_forced": _make_html(cur_ver, "vr-1.0:force-bypassed", "<h1>重复一级标题</h1>"),
+            "r_legacy": _make_html("", "", "<h1>重复一级标题</h1>"),
+            "r_nogate": _make_html(cur_ver, ""),
+        }
+        fake_cdscli = types.ModuleType("cdscli")
+        fake_cdscli._load_local_credentials = lambda: None
+
+        def fake_request(method, path, timeout=30):
+            if path.startswith("/api/reports?"):
+                return 200, {
+                    "reports": [
+                        {
+                            "id": rid,
+                            "projectId": "defd4695ab5f",
+                            "projectSlug": "prd-agent",
+                            "createdAt": "2099-01-01T00:00:00Z",
+                            "format": "html",
+                            "verdict": "pass",
+                            "branch": "main",
+                        }
+                        for rid in raw_by_id
+                    ]
+                }, {}
+            for rid, body in raw_by_id.items():
+                if path == f"/api/reports/{rid}/raw":
+                    return 200, body, {}
+            return 404, {}, {}
+
+        fake_cdscli._request = fake_request
+        with mock.patch.dict(sys.modules, {"cdscli": fake_cdscli}):
+            summary = qr._audit_cds_recent(days=7, limit=10, project="prd-agent")
+
+        cohorts = summary["byCohort"]
+        self.assertEqual(cohorts["current-enforced"]["count"], 1)
+        self.assertEqual(cohorts["current-enforced"]["passedErrorGate"], 1)
+        self.assertEqual(cohorts["outdated-enforced"]["count"], 1)
+        self.assertEqual(cohorts["outdated-enforced"]["skillVersions"], ["1.5.0"])
+        self.assertEqual(cohorts["force-bypassed"]["count"], 1)
+        self.assertEqual(cohorts["force-bypassed"]["passedErrorGate"], 0)
+        self.assertEqual(cohorts["legacy"]["count"], 1)
+        self.assertEqual(cohorts["unknown"]["count"], 1)
+
+    def test_ssot_script_version_bump_guard_blocks_unbumped_functional_changes(self):
+        """校验 check-acceptance-rule-ssot.py：改功能脚本未升版时必须阻断，纯改单测/快照不误伤。"""
+        import importlib.util
+        import subprocess
+        from unittest import mock
+
+        ssot_path = Path(__file__).resolve().parents[4] / "scripts" / "check-acceptance-rule-ssot.py"
+        spec = importlib.util.spec_from_file_location("check_acceptance_rule_ssot", ssot_path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        self.assertEqual(
+            mod.functional_skill_changes([
+                ".claude/skills/create-visual-test-to-kb/scripts/test_report_quality_rules.py",
+                ".claude/skills/create-visual-test-to-kb/references/rules/rule.acceptance.report-quality.md",
+                "doc/rule.acceptance.report-quality.md",
+            ]),
+            [],
+        )
+        self.assertEqual(
+            mod.functional_skill_changes([
+                ".claude/skills/create-visual-test-to-kb/scripts/archive_report.py",
+                ".claude/skills/create-visual-test-to-kb/SKILL.md",
+                ".claude/skills/create-visual-test-to-kb/scripts/test_ssot_and_scaffold.py",
+            ]),
+            [
+                ".claude/skills/create-visual-test-to-kb/scripts/archive_report.py",
+                ".claude/skills/create-visual-test-to-kb/SKILL.md",
+            ],
+        )
+
+        cur_ver = archive_report.get_skill_version()
+        same_base_skill = f"---\nname: create-visual-test-to-kb\nmetadata:\n  version: {cur_ver}\n---\n\n# 标题\n\n> **版本**：v{cur_ver} | **状态**：已落地\n"
+
+        def fake_run(cmd, **kwargs):
+            if cmd[:3] == ["git", "rev-parse", "--verify"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="deadbeef\n")
+            if cmd[:3] == ["git", "diff", "--name-only"]:
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout=".claude/skills/create-visual-test-to-kb/scripts/archive_report.py\n"
+                )
+            if cmd[:2] == ["git", "show"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout=same_base_skill)
+            raise AssertionError(f"unexpected subprocess cmd: {cmd}")
+
+        with mock.patch.object(mod.subprocess, "run", side_effect=fake_run):
+            with self.assertRaises(SystemExit) as ctx:
+                mod.check_skill_version_ssot(require_bump_against="origin/base")
+            self.assertIn("必须递增版本号", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

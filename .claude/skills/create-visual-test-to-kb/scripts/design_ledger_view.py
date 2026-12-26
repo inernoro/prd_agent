@@ -1077,6 +1077,7 @@ def build_design_ledger_html(
     evidence_caption_fn,
     ssot: dict | None = None,
     row_gap_count: int = 0,
+    generator_meta: dict | None = None,
 ) -> str:
     if not manifest:
         return ""
@@ -1372,24 +1373,24 @@ def build_design_ledger_html(
             g_items = [it for it in items if it["goalGroup"] == g_name]
             group_cards.append(_render_group_card("goal", g_name, g_name, "业务验收目标", g_items))
 
-    ssot_json = json.dumps(
-        {
-            "verdict": verdict,
-            "totalChecks": total,
-            "passedChecks": passed_cnt,
-            "failedChecks": failed_cnt,
-            "idleChecks": idle_cnt,
-            "screenshots": ssot["shot_count"],
-            "defects": {
-                "total": defect_total,
-                "P0": p0_count,
-                "P1": p1_count,
-                "P2": p2_count,
-            },
-            "scopeGaps": gap_count,
+    ssot_payload = {
+        "verdict": verdict,
+        "totalChecks": total,
+        "passedChecks": passed_cnt,
+        "failedChecks": failed_cnt,
+        "idleChecks": idle_cnt,
+        "screenshots": ssot["shot_count"],
+        "defects": {
+            "total": defect_total,
+            "P0": p0_count,
+            "P1": p1_count,
+            "P2": p2_count,
         },
-        ensure_ascii=False,
-    ).replace("</", "<\\/")
+        "scopeGaps": gap_count,
+    }
+    if isinstance(generator_meta, dict) and generator_meta:
+        ssot_payload["generator"] = generator_meta
+    ssot_json = json.dumps(ssot_payload, ensure_ascii=False).replace("</", "<\\/")
     check_done = ' data-done' if idle_cnt == 0 else ''
 
     return (
