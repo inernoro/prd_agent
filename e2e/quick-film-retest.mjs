@@ -6,7 +6,7 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
-  createMobileContext, finalizeVideo, holdStatic, launch, loadConfig,
+  announceVerify, createMobileContext, finalizeVideo, holdStatic, launch, loadConfig,
   stepShot, withActionCue, writeManifest,
 } from '../.claude/skills/create-visual-test-to-kb/scripts/harness.mjs';
 
@@ -37,17 +37,22 @@ async function open(page, session, mobile) {
     assert.equal(await version(page, candidate), fixed);
     session.staticSource = candidate;
     session.assets = [];
-    await page.route(url => url.origin === origin && (url.pathname === '/' || url.pathname.startsWith('/assets/')), async route => {
+    await page.route(url => url.origin === origin && !url.pathname.startsWith('/api/'), async route => {
       const req = route.request();
       const url = new URL(req.url());
-      if (req.method() !== 'GET' || !['document','script','stylesheet','font','image'].includes(req.resourceType())) {
+      const document = req.resourceType() === 'document' && req.frame() === page.mainFrame();
+      const asset = url.pathname.startsWith('/assets/') && ['script','stylesheet','font','image'].includes(req.resourceType());
+      if (req.method() !== 'GET' || !(document || asset)) {
         await route.continue();
         return;
       }
-      const response = await fetch(candidate + url.pathname, { redirect: 'error' });
+      const response = await fetch(candidate + (document ? '/' : url.pathname), { redirect: 'error' });
       const body = Buffer.from(await response.arrayBuffer());
       const contentType = response.headers.get('content-type');
-      session.assets.push([url.pathname, response.status, digest(body)]);
+      session.assets.push([url.pathname, response.status, digest(body), contentType]);
+      if (asset && req.resourceType() === 'script' && body.includes(Buffer.from('影片画面和配音没有下载完成'))) {
+        session.fixedClient = url.pathname;
+      }
       await route.fulfill({ status: response.status, contentType, body });
     });
   }
@@ -82,7 +87,7 @@ async function journey(page, session, mobile) {
     return withActionCue(page, name, fn, { leadInMs: 1450, stepNo: index + 1 });
   };
   async function record(key, caption, target, failure = false) {
-    const name = (mobile ? 'm-' : 'd-') + key;
+    const name = String(index + 1).padStart(2, '0') + (mobile ? '-m-' : '-d-') + key;
     await target.waitFor({state: 'visible'});
     await page.waitForTimeout(420);
     const view = await page.evaluate(() => ({
@@ -92,7 +97,7 @@ async function journey(page, session, mobile) {
     session.views.push({ name, ...view, box: await target.boundingBox() });
     await stepShot(page, out, ++index, name, caption, target, {
       verifyHoldMs: failure ? 5400 : 2750,
-      ...(failure ? { failureEvidence: true, failureSeverity: 'P1', color: '#dc2626' } : {}),
+      ...(failure ? { failureEvidence: true, failureReason:caption, failureSeverity: 'P1', color: '#dc2626' } : {}),
     });
     await persist();
   }
@@ -235,7 +240,9 @@ async function exportMovie(page, session, action, record, run) {
     time:v.currentTime, width:v.videoWidth, height:v.videoHeight, frames:v.getVideoPlaybackQuality().totalVideoFrames,
   }));
   assert.ok(session.replay.frames > 1 && session.replay.width === film.width);
-  await record('replay', '下载原件可以重新播放，画面正常推进', video);
+  // 浏览器原生播放器没有网页正文，保留原始回放画面与解码数据，另在视频时间轴上核验。
+  await page.screenshot({ path: join(out, 'native-player.png') });
+  await announceVerify(page, '下载原件可以重新播放，画面正常推进', { stepNo:index+1, holdMs:4000 });
 }
 const desktop = await launch(cfg, { outDir:out, environment:origin });
 async function capture({page,ctx}, mobile) {
