@@ -257,7 +257,13 @@ export function EngineeringPlanningPage() {
   const summary = data && planningBoardSummary(data);
   const branchLabel = branch === 'none' ? '未归属决策' : data?.decisions.find(row => row.id === branch)?.title;
   const unpaidCount = data?.debtBranches ? Object.values(data.debtBranches).reduce((sum, row) => sum + row.unpaid, 0) : stats.data?.backlogEnd;
-  const causes = debtLevel ? data?.timeline ? debtCauses(data, data.timeline.debts) : [] : timeline.causes;
+  const rawCauses = debtLevel ? data?.timeline ? debtCauses(data, data.timeline.debts) : [] : timeline.causes;
+  // Avoid repeating "N 条提议等确认" 3 times on the same desktop screen:
+  // - On 'plan' view, the user is already looking at the '待你确认' lane;
+  // - On 'timeline' view, the right-hand '待你处理' card and the '推进 待确认 N' tab badge already surface pending proposals.
+  const contextCauses = (!debtLevel && (view === 'plan' || view === 'timeline'))
+    ? rawCauses.filter(cause => cause.key !== 'proposals')
+    : rawCauses;
   const levels = data && <nav className="ep-level-tabs" aria-label="工程规划层级">
     <button type="button" aria-current={!debtLevel} onClick={() => selectView('timeline')}>决策主线 <small>{data.decisions.filter(row => row.status === 'accepted').length} 生效</small></button>
     {!demo && <button type="button" aria-current={debtLevel} aria-label={`债务分支 未还 ${unpaidCount ?? 0} 笔`}
@@ -315,7 +321,7 @@ export function EngineeringPlanningPage() {
           : board.error || !data ? <ReadStatus loading={board.loading} error={board.error} onRetry={refresh} />
             : <>
               <div className="ep-contextbar" data-level={debtLevel ? 'debt' : 'decision'}>
-                <PlanningContextBar causes={causes} loading={board.loading} onFocus={focusCause} />
+                <PlanningContextBar causes={contextCauses} loading={board.loading} onFocus={focusCause} />
                 <nav className="ep-tabs" aria-label={debtLevel ? '债务视图' : '决策视图'}>
                   {tabs.map(tab => {
                     const Icon = modes[tab];
@@ -343,7 +349,19 @@ export function EngineeringPlanningPage() {
                 }}
                 onReject={proposal => openAction({ kind: 'reject', proposal })} />}
               {!utility && view === 'timeline' && (data.timeline ? <PlanningTimelineLanes data={data} model={timeline} weeks={weeks}
-                onWeeks={value => change({ weeks: value === 8 ? '' : String(value) }, true)} focus={focus} onFocus={key => change({ focus: key }, true)} onSelect={selectItem} />
+                unpaidTotal={unpaidCount}
+                onWeeks={value => change({ weeks: value === 8 ? '' : String(value) }, true)} focus={focus}
+                onFocus={key => key === 'proposals' || key === 'ledger' ? focusCause(key) : change({ focus: key }, true)}
+                onOpenUnscheduledDebts={!demo ? () => {
+                  setPages([]);
+                  setSearch('');
+                  change({
+                    view: 'debts', status: 'unpaid', branch: '', q: '', tag: '', tagMatch: '',
+                    priority: '', owner: '', source: '', batch: '', tools: '', item: '', kind: '', focus: '',
+                  });
+                } : undefined}
+                canOpenDetail={kind => !demo || kind === 'decision'}
+                onSelect={selectItem} />
                 : <ReadStatus loading={board.loading} error={board.loading ? undefined : '当前工程规划服务未提供时间线数据，请刷新重试。'} onRetry={refresh} />)}
               {!utility && view === 'debts' && <>
                 <DebtLedger data={debts.data} stats={stats.data} label={branchLabel ? `${projectLabel} · ${branchLabel}` : projectLabel} />

@@ -70,6 +70,7 @@ public static class GatewayImageModelCatalog
                 Model = new AvailableModelPool
                 {
                     Id = model.Id, Name = model.Name, Code = model.Code, Description = model.Description,
+                    IdentityKind = model.IdentityKind,
                     Aliases = [.. model.Aliases],
                     LegacyPoolIds = [.. model.LegacyPoolIds],
                     Priority = model.Priority, ResolutionType = model.ResolutionType,

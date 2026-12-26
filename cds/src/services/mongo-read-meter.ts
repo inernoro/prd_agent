@@ -16,6 +16,7 @@ const labels = new Map([
   ['cds_activity_logs', '项目活动'], ['cds_acceptance_tasks', '验收任务'],
   ['http-history', 'HTTP 请求历史'], ['server-history', '系统事件历史'],
   ['http-prune', 'HTTP 日志回收'], ['server-prune', '系统事件回收'],
+  ['http-perf', '真实访问耗时'],
   ['account-reads', '账号与成员'],
 ]);
 interface Stat {

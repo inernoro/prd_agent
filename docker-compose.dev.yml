@@ -87,6 +87,8 @@ services:
       - "5000:8080"
     environment:
       - ASPNETCORE_ENVIRONMENT=Development
+      # 大文件表单缓冲与网页托管归档共用磁盘卷，保留 /tmp 给小型临时文件。
+      - ASPNETCORE_TEMP=/var/tmp/map-uploads
       # claude-sdk 零配置自启：ANTHROPIC_API_KEY 或 CLAUDE_SIDECAR_BASE_URL/TOKEN
       # 任一存在时，prd-api PostConfigure 会自动注入 sidecar + 打开 Enabled。
       # provider key 可由 MAP runtime profile/request 按次下发，不要求 prd-api 自己持有。
@@ -160,6 +162,7 @@ services:
       - /tmp
     volumes:
       - dataprotection_keys:/data/dataprotection-keys
+      - upload_staging:/var/tmp/map-uploads
       # ffmpeg 静态编译版（转录工作台 ASR 音频格式转换 + 知识库字幕生成用）
       - ${FFMPEG_PATH:-/opt/ffmpeg-static/ffmpeg}:/usr/local/bin/ffmpeg:ro
       - ${FFPROBE_PATH:-/opt/ffmpeg-static/ffprobe}:/usr/local/bin/ffprobe:ro
@@ -271,6 +274,7 @@ volumes:
   mongodb_data:
   redis_data:
   dataprotection_keys:
+  upload_staging:
 
 networks:
   prdagent-network:

@@ -12,7 +12,7 @@ function text(v: unknown, field: string, max = 500): string {
   return v.trim();
 }
 function link(v: unknown): string | undefined {
-  if (v === undefined || v === '') return undefined;
+  if (v === undefined || v === null || v === '') return undefined;
   const s = text(v, '证据链接', 2048);
   const url = new URL(s, 'https://cds.invalid');
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || s.startsWith('//') || [...url.searchParams.keys()].some(k => /^(token|api[-_]?key|access[-_]?key|authorization|secret)$/i.test(k))) throw Error('证据链接不能包含凭据或不安全协议');
@@ -31,7 +31,7 @@ export function parseProjectInspection(id: string, value: unknown, actor: string
   const checks = b.checks.map(value => {
     const c = object(value), checkId = text(c.id, '检查标识', 160);
     if (!['pass', 'fail', 'unknown', 'skipped'].includes(String(c.outcome))) throw Error('检查结论不正确');
-    return { id: checkId, name: text(c.name, '检查名称', 160), purpose: text(c.purpose, '检查目的'), outcome: c.outcome as ProjectInspectionCheck['outcome'], result: text(c.result, '检查结果'), evidenceUrl: link(c.evidenceUrl), checkedAt: c.checkedAt === undefined ? undefined : timestamp(c.checkedAt, '检查时间', now) };
+    return { id: checkId, name: text(c.name, '检查名称', 160), purpose: text(c.purpose, '检查目的'), outcome: c.outcome as ProjectInspectionCheck['outcome'], result: text(c.result, '检查结果'), evidenceUrl: link(c.evidenceUrl), checkedAt: c.checkedAt === undefined || c.checkedAt === null ? undefined : timestamp(c.checkedAt, '检查时间', now) };
   });
   if (checks.some(c => (c.outcome === 'pass' || c.outcome === 'fail') && !c.checkedAt)) throw Error('实际检查结果必须填写逐项检查时间');
   if (b.lastCompletedAt === null && checks.some(c => c.outcome === 'pass' || c.outcome === 'fail')) throw Error('实际检查结果必须填写完成时间');
@@ -39,7 +39,7 @@ export function parseProjectInspection(id: string, value: unknown, actor: string
   if (!['not-triggered', 'accepted', 'failed', 'unknown'].includes(String(notice.outcome))) throw Error('通知结论不正确');
   if (notice.outcome === 'accepted' && !notice.evidenceUrl) throw Error('通知已送出必须附回执证据');
   return { id, name: text(b.name, '巡检名称', 160), executor: text(b.executor, '执行方', 160), enabled: b.enabled, intervalSeconds: Number(b.intervalSeconds), lastCompletedAt: b.lastCompletedAt === null ? null : timestamp(b.lastCompletedAt, '完成时间', now), runKind: b.runKind as ProjectInspection['runKind'], reportUrl: link(b.reportUrl), checks,
-    notification: { channel: text(notice.channel, '通知渠道', 160), recipient: text(notice.recipient, '接收人', 160), policy: text(notice.policy, '通知条件'), outcome: notice.outcome as ProjectInspection['notification']['outcome'], at: notice.at === undefined ? undefined : timestamp(notice.at, '通知时间', now), evidenceUrl: link(notice.evidenceUrl) }, registeredAt: new Date(now).toISOString(), receivedAt: new Date(now).toISOString(), reportedBy: actor };
+    notification: { channel: text(notice.channel, '通知渠道', 160), recipient: text(notice.recipient, '接收人', 160), policy: text(notice.policy, '通知条件'), outcome: notice.outcome as ProjectInspection['notification']['outcome'], at: notice.at === undefined || notice.at === null ? undefined : timestamp(notice.at, '通知时间', now), evidenceUrl: link(notice.evidenceUrl) }, registeredAt: new Date(now).toISOString(), receivedAt: new Date(now).toISOString(), reportedBy: actor };
 }
 
 export function inspectionHealthDocument(inspections: ProjectInspection[], now = Date.now()) {

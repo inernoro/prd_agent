@@ -1,9 +1,9 @@
 /* ---------- V36 验收：一个总数、分类、条目；每一类上面原理下面条目 ---------- */
 .dw-acceptance { --dc-bad: color-mix(in srgb, hsl(var(--destructive)) 78%, hsl(var(--foreground))); }
-.dc-tabbar { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--dw-line); } .dc-tabs { display: flex; flex-wrap: wrap; gap: 0 4px; flex: 1 1 auto; min-width: 0; } .dc-add-way { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 13.5px; } .dc-add-way svg { width: 14px; height: 14px; }
-.dc-tabs button { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--dw-muted); font-size: 14px; cursor: pointer; }
-.dc-tabs button:hover { color: var(--dw-ink); }
-.dc-tabs button[aria-selected=true] { color: var(--dw-ink); font-weight: 700; border-bottom-color: hsl(var(--primary)); }
+.dc-tabbar { display: flex; align-items: center; gap: 12px; border-bottom: 0; padding-bottom: 2px; } .dc-tabs { display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 auto; min-width: 0; } .dc-add-way { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 13.5px; } .dc-add-way svg { width: 14px; height: 14px; }
+.dc-tabs button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: var(--dw-muted); font-size: 13.5px; cursor: pointer; transition: background-color .14s ease, color .14s ease; }
+.dc-tabs button:hover { color: var(--dw-ink); background: hsl(var(--foreground) / .045); }
+.dc-tabs button[aria-selected=true] { color: var(--dw-ink); font-weight: 650; background: var(--dw-sunken); }
 .dc-tabs small { font-size: 12.5px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--dw-muted); }
 .dc-panel { display: grid; gap: 16px; min-width: 0; }
 .dc { display: grid; gap: 16px; min-width: 0; }
@@ -73,7 +73,7 @@
 .dc-why-body > dl { margin: 0; display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px 14px; font-size: 14px; line-height: 1.6; } .dc-why-body dt { color: var(--dw-muted); font-size: 13.5px; } .dc-why-body dd { margin: 0; } .dc .dc-why-body dd ol { counter-reset: step; } .dc-why-body li { counter-increment: step; } .dc-why-body li::before { content: counter(step) ". "; color: var(--dw-muted); } .dc-why-body [data-pass] { font-weight: 650; }
 .dc-dims { grid-column: 1 / -1; overflow-x: auto; } .dc-dims table { width: 100%; border-collapse: collapse; font-size: 13.5px; } .dc-dims :is(th, td) { padding: 7px 10px; border-bottom: 1px solid var(--dw-line); text-align: start; white-space: nowrap; } .dc-dims thead th { font-weight: 650; } .dc-dims :is(thead th:first-child, tbody th) { font-size: 13px; font-weight: 400; color: var(--dw-muted); } .dc-dims td { font-variant-numeric: tabular-nums; } .dc-dims td[data-bad] { font-weight: 700; color: color-mix(in srgb, hsl(var(--destructive)) 72%, hsl(var(--foreground))); }
 .dc-locked { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 16px; border-radius: 12px; background: var(--dw-sunken); } .dc-locked > div { display: grid; gap: 2px; } .dc-locked small { font-size: 13px; color: var(--dw-muted); }
-.dc-choose { padding: 22px; border: 1px solid var(--dw-line); border-radius: 12px; background: var(--dw-pane); } .dc-choose h3 { margin: 0 0 4px; font-size: 20px; font-weight: 750; } .dc-choose p { margin: 0; font-size: 14px; color: var(--dw-muted); }
+.dc-choose { padding: 22px; border: 0; border-radius: 14px; background: var(--dw-pane); box-shadow: 0 0 0 1px hsl(var(--foreground) / .06), 0 8px 24px -14px hsl(var(--foreground) / .12); } .dc-choose h3 { margin: 0 0 4px; font-size: 20px; font-weight: 750; } .dc-choose p { margin: 0; font-size: 14px; color: var(--dw-muted); }
 .dc-scopes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; } .dc-scopes label { position: relative; display: grid; gap: 6px; align-content: start; padding: 16px 18px 16px 44px; border: 1px solid var(--dw-line); border-radius: 12px; cursor: pointer; } .dc-scopes input { position: absolute; inset: 20px auto auto 18px; margin: 0; } .dc-scopes strong { font-size: 16px; } .dc-scopes b { font-size: 15px; } .dc-scopes ul { display: grid; gap: 5px; font-size: 13.5px; color: var(--dw-muted); } .dc .dc-scopes li::before { content: "· "; }
 .dc-scopes label[data-on] { border-color: hsl(var(--primary)); box-shadow: 0 0 0 1px hsl(var(--primary)); } .dc-scopes label[data-off] { cursor: not-allowed; background: var(--dw-sunken); }
 .dc-choose > footer { display: flex; align-items: center; justify-content: flex-end; gap: 16px; } .dc-choose > footer > p { margin-inline-end: auto; } .dc-target { display: flex; gap: 12px; } .dc-target input, .dc-target select { width: 90px; min-height: 34px; margin-inline-start: 8px; padding: 0 10px; border: 1px solid var(--dw-line); border-radius: 8px; background: var(--dw-pane); color: var(--dw-ink); font: inherit; } .dc-target select { width: auto; }
@@ -109,9 +109,9 @@
 .dc-steps small { font-size: 13px; color: var(--dw-muted); font-variant-numeric: tabular-nums; }
 .dc-steps .dc-turn { color: var(--dw-ink); font-weight: 600; }
 .dc-steps em { font-style: normal; color: var(--dc-bad); }
-.dc-plan { display: grid; }
-.dc-plan > li { display: grid; grid-template-columns: 120px minmax(0, 1fr) auto; gap: 12px; padding: 10px 0; border-top: 1px solid var(--dw-line); font-size: 14px; }
-.dc-plan > li:last-child { border-bottom: 1px solid var(--dw-line); }
+.dc-plan { display: grid; gap: 6px; }
+.dc-plan > li { display: grid; grid-template-columns: 124px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 14px; border: 0; border-radius: 9px; background: var(--dw-sunken); font-size: 13.5px; }
+.dc-plan > li > b { padding: 1px 8px; border-radius: 999px; background: var(--dw-pane); font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dc-plan span { color: var(--dw-muted); }
 .dc-say { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
 .dc-say svg { width: 14px; height: 14px; }

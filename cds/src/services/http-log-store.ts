@@ -107,7 +107,13 @@ export interface HttpLogSink {
   completeActive?(id: string): void;
   findActive?(filter?: HttpActiveRequestFilter): ActiveHttpRequestRecord[];
   findRecent?(filter?: HttpRecentLogFilter): Promise<HttpLogRecord[]>;
+  findPerfSamples?(branchId: string, since: Date, limit?: number): Promise<HttpPerfSample[]>;
 }
+
+/** 持续优化汇总真实访问只要的字段：不取请求、响应预览，避免把正文读出来。 */
+export type HttpPerfSample = Pick<HttpLogRecord, 'layer' | 'method' | 'path' | 'status' | 'durationMs' | 'requestKind'> & {
+  request?: { headers?: Record<string, string> };
+};
 
 const DEFAULT_COLLECTION = 'cds_http_logs';
 const DEFAULT_RETENTION_DAYS = 3;
@@ -641,6 +647,8 @@ export class HttpLogStore {
       ensureIndexWithReconcile(collection, { status: 1, ts: -1 }, { name: 'status_ts_desc' }),
       ensureIndexWithReconcile(collection, { requestKind: 1, durationMs: -1, ts: -1 }, { name: 'kind_duration_ts_desc' }),
       ensureIndexWithReconcile(collection, { durationMs: -1, ts: -1 }, { name: 'duration_ts_desc' }),
+      // 持续优化按分支汇总真实访问耗时（每个项目一天一次），没有这条会扫整段时间窗。
+      ensureIndexWithReconcile(collection, { branchId: 1, ts: -1 }, { name: 'branch_ts_desc' }),
       ensureIndexWithReconcile(collection, { ts: 1 }, { name: 'ttl_ts', expireAfterSeconds: this.retentionDays * 86400 }),
     ]);
     const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
@@ -822,6 +830,17 @@ export class HttpLogStore {
       ? { durationMs: -1 as const, ts: -1 as const }
       : { ts: -1 as const };
     return await mongoReadMeter.read('http-history', this.collection.find(query).sort(sort).limit(limit));
+  }
+
+  /** 一个分支自 since 起经转发层的请求，只取汇总耗时需要的字段（含 user-agent 与复测标记头，用来排除 CDS 自己的请求）。 */
+  async findPerfSamples(branchId: string, since: Date, limit = 20_000): Promise<HttpPerfSample[]> {
+    if (!this.collection) return [];
+    const docs = await mongoReadMeter.read('http-perf', this.collection.find(
+      { branchId, layer: { $in: ['forwarder', 'master-proxy'] }, ts: { $gte: since } },
+      { projection: { _id: 0, layer: 1, method: 1, path: 1, status: 1, durationMs: 1, requestKind: 1,
+        'request.headers.user-agent': 1, 'request.headers.x-cds-perf': 1 } },
+    ).sort({ ts: -1 }).limit(Math.max(1, Math.min(limit, 50_000))));
+    return docs as unknown as HttpPerfSample[];
   }
 
   async flush(): Promise<void> {

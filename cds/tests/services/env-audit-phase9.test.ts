@@ -1,7 +1,7 @@
 /**
  * Phase 9.5 — env 修改审计日志测试。
  *
- * 锁住"appendEnvChangeLog ring buffer ≤ 200 + 不记 value 只记 key + 项目隔离"。
+ * 锁住"默认视图 ≤ 200 条 + 存储体积有上限 + 不记 value 只记 key + 项目隔离"。
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
@@ -10,6 +10,8 @@ import os from 'node:os';
 import type { Request } from 'express';
 import { appendEnvironmentAudit, freezeEnvironmentAudit } from '../../src/services/environment-audit.js';
 import { StateService } from '../../src/services/state.js';
+import { compactEnvironmentAudit, ENV_AUDIT_MAX_BYTES } from '../../src/services/environment-audit-retention.js';
+import type { EnvChangeLogEntry } from '../../src/types.js';
 
 import { flushAllJsonStateStores } from '../../src/infra/state-store/json-backing-store.js';
 describe('Phase 9.5 — StateService env audit log', () => {
@@ -70,6 +72,73 @@ describe('Phase 9.5 — StateService env audit log', () => {
       expect(svc.getEnvChangeLog('projA', true).flatMap(row => row.keys)).toEqual(['FIXTURE_KEY', 'CURRENT_KEY']);
       expect(svc.getEnvChangeLog('projB', true)).toEqual([]);
     } finally { vi.useRealTimers(); }
+  });
+
+  type Disposition = 'added' | 'changed' | 'deleted' | 'unchanged';
+  const auditRow = (op: EnvChangeLogEntry['op'], dispositions: Disposition[], label = 'K', filler = 0): Omit<EnvChangeLogEntry, 'ts'> => ({
+    op, keys: dispositions.map((_, i) => `${label}${i}`), actor: 'fixture-agent',
+    facts: dispositions.map((disposition, i) => ({ eventId: `${label}-${i}`, projectId: 'projA', ts: '2026-12-23T00:00:00.000Z',
+      key: `${label}${i}`, actor: 'fixture-agent', disposition, note: 'x'.repeat(filler),
+      effect: { state: disposition === 'unchanged' ? 'not-applicable' : 'pending' } })),
+  });
+
+  it('整体替换只留下真正变化的键,单键写入保留用户的明确动作', () => {
+    svc.appendEnvChangeLog('projA', auditRow('bulk-replace', ['unchanged', 'added', 'unchanged', 'changed', 'deleted']));
+    svc.appendEnvChangeLog('projA', auditRow('set', ['unchanged']));
+    const [bulk, single] = svc.getEnvChangeLog('projA', true);
+    expect(bulk.facts?.map(fact => fact.disposition)).toEqual(['added', 'changed', 'deleted']);
+    expect(bulk.keys).toHaveLength(5);
+    expect(single.facts?.map(fact => fact.disposition)).toEqual(['unchanged']);
+  });
+
+  it('留痕超过体积上限时从最旧开始移除,低于上限时不丢记录', () => {
+    const rows = Array.from({ length: 20 }, (_, i) => ({ ts: `2026-12-23T00:00:${String(i).padStart(2, '0')}.000Z`, ...auditRow('set', ['changed'], `K${i}-`, 1000) }));
+    expect(compactEnvironmentAudit(rows, 1_000_000)).toEqual({ entries: rows, removed: 0 });
+    expect(compactEnvironmentAudit(rows, 1_000_000).entries).toBe(rows);
+    const { entries, removed } = compactEnvironmentAudit(rows, 10_000);
+    expect(removed).toBeGreaterThan(0);
+    expect(entries).toEqual(rows.slice(removed));
+    expect(Buffer.byteLength(JSON.stringify(entries))).toBeLessThanOrEqual(10_000);
+    expect(compactEnvironmentAudit(rows, 1).entries).toEqual(rows.slice(-1));
+  });
+
+  it('持续写入真实变更也不会超过体积上限', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      for (let i = 0; i < 12; i++) svc.appendEnvChangeLog('projA', auditRow('bulk-replace', ['changed'], `R${i}-`, 1024 * 1024));
+      const log = svc.getEnvChangeLog('projA', true);
+      expect(Buffer.byteLength(JSON.stringify(log))).toBeLessThanOrEqual(ENV_AUDIT_MAX_BYTES);
+      expect(log.at(-1)?.keys).toEqual(['R11-0']);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('projA'));
+    } finally { warn.mockRestore(); }
+  });
+
+  it('启动加载时收敛已撑满的项目与全局留痕并落盘,项目其他字段不变', async () => {
+    const file = path.join(tmpDir, 'state.json');
+    svc.save();
+    await flushAllJsonStateStores();
+    const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const bloated = Array.from({ length: 18 }, (_, i) => ({ ts: new Date().toISOString(),
+      ...auditRow('bulk-replace', ['changed', 'unchanged'], `L${i}-`, 512 * 1024) }));
+    const target = stored.projects.find((project: { id: string }) => project.id === 'projA');
+    target.envChangeLog = bloated;
+    stored.globalEnvironmentChangeLog = bloated.slice(0, 1);
+    expect(Buffer.byteLength(JSON.stringify(bloated))).toBeGreaterThan(16 * 1024 * 1024);
+    fs.writeFileSync(file, JSON.stringify(stored));
+
+    const reloaded = new StateService(file, tmpDir);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try { reloaded.load(); } finally { warn.mockRestore(); }
+    await flushAllJsonStateStores();
+
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const { envChangeLog, ...rest } = saved.projects.find((project: { id: string }) => project.id === 'projA');
+    // updatedAt 会被加载阶段的其他迁移刷新，不属于留痕收敛的约定。
+    const { envChangeLog: _before, updatedAt: _updatedAt, ...expected } = target;
+    expect(rest).toMatchObject(expected);
+    expect(Buffer.byteLength(JSON.stringify(envChangeLog))).toBeLessThanOrEqual(ENV_AUDIT_MAX_BYTES);
+    expect(envChangeLog.at(-1).keys[0]).toBe('L17-0');
+    expect(JSON.stringify([envChangeLog, saved.globalEnvironmentChangeLog])).not.toContain('"unchanged"');
   });
 
   it('项目级隔离:appendEnvChangeLog projA 不影响 projB', () => {
