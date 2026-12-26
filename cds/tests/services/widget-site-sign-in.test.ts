@@ -344,7 +344,18 @@ it('网关被动过期声明 data-cds-auto-renew 时，仅在已绑定在线账�
 
   const linked = gatewayClient();
   linked.attrs['data-cds-auto-renew'] = '1';
-  const firstCheck = linked.state.checkSiteSignIn();
+  // 分支流暂时中断时 signInToPreview 提前返回，不得提前消耗单次自动续签锁
+  (linked.state as Record<string, unknown>).branchStreamInterrupted = true;
+  const interruptedCheck = linked.state.checkSiteSignIn();
+  await vi.advanceTimersByTimeAsync(1);
+  linked.send('linked');
+  await interruptedCheck;
+  expect(linked.form.requestSubmit).not.toHaveBeenCalled();
+  expect(linked.attrs['data-cds-auto-renew']).toBe('1');
+
+  // 连接恢复后再次检查，成功提交一次并锁定不再重复提交
+  (linked.state as Record<string, unknown>).branchStreamInterrupted = false;
+  const firstCheck = linked.state.checkSiteSignIn(true);
   await vi.advanceTimersByTimeAsync(1);
   linked.send('linked');
   await firstCheck;

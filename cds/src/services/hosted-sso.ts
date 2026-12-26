@@ -103,7 +103,7 @@ export type Site = {
 };
 
 export type BrowserAccounts = { id?: string; sessions: Map<string, string>; preferences: Map<string, string> };
-type Identity = { user: CdsUser; session: CdsSession };
+type Identity = { user: CdsUser; session: CdsSession; renewed?: boolean };
 
 export function isCommonSite(issuer: URL, site: URL): boolean {
   const domain = getDomain(issuer.hostname, { allowPrivateDomains: true });
@@ -368,7 +368,8 @@ export class HostedSso {
 
   async authorized(site: Site, token: string | null, options?: { renew?: boolean }): Promise<Identity | null> {
     const identity = await this.auth.validateSession(token, { renew: options?.renew === true });
-    return this.authorizedIdentity(site, identity);
+    const verified = this.authorizedIdentity(site, identity);
+    return verified && identity ? { ...verified, renewed: identity.renewed } : null;
   }
 
   private authorizedIdentity(site: Site, identity: Identity | null): Identity | null {
@@ -465,8 +466,19 @@ export class HostedSso {
       const idFor = (value: string) => `Browser:${createHash('sha256').update(value).digest('hex')}`;
       const existing = token && await this.persistence.findOne({ _id: idFor(token), expiresAt: { $gt: new Date() } });
       if (existing && existing.browser) {
-        return { accounts: { id: existing._id, sessions: new Map(Object.entries(existing.browser.sessions)),
-          preferences: new Map(Object.entries(existing.browser.preferences)) } };
+        let newCookie: string | undefined;
+        if (!existing.expiresAt || existing.expiresAt.getTime() - Date.now() < BROWSER_TTL / 2) {
+          await this.persistence.updateOne({ _id: existing._id }, { $set: { expiresAt: new Date(Date.now() + BROWSER_TTL) } });
+          newCookie = authCookie(BROWSER_COOKIE, token, BROWSER_TTL / 1000);
+        }
+        return {
+          accounts: {
+            id: existing._id,
+            sessions: new Map(Object.entries(existing.browser.sessions)),
+            preferences: new Map(Object.entries(existing.browser.preferences)),
+          },
+          ...(newCookie ? { newCookie } : {}),
+        };
       }
       const next = randomBytes(32).toString('base64url');
       const id = idFor(next);
@@ -492,10 +504,7 @@ export class HostedSso {
     if (!accounts.sessions.has(userId) && accounts.sessions.size >= 16) return undefined;
     if (accounts.id && accounts.sessions.get(userId) !== current.session.token) {
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(userId)) return undefined;
-      await this.persistence?.updateOne(
-        { _id: accounts.id },
-        { $set: { [`browser.sessions.${userId}`]: current.session.token, expiresAt: new Date(Date.now() + BROWSER_TTL) } },
-      );
+      await this.persistence?.updateOne({ _id: accounts.id }, { $set: { [`browser.sessions.${userId}`]: current.session.token } });
     }
     accounts.sessions.set(userId, current.session.token);
     return userId;
@@ -504,12 +513,7 @@ export class HostedSso {
   async rememberSelection(accounts: BrowserAccounts, site: Site, userId: string): Promise<void> {
     const key = preferenceKey(site);
     if (accounts.preferences.get(key) === userId) return;
-    if (accounts.id) {
-      await this.persistence?.updateOne(
-        { _id: accounts.id },
-        { $set: { [`browser.preferences.${key}`]: userId, expiresAt: new Date(Date.now() + BROWSER_TTL) } },
-      );
-    }
+    if (accounts.id) await this.persistence?.updateOne({ _id: accounts.id }, { $set: { [`browser.preferences.${key}`]: userId } });
     accounts.preferences.set(key, userId);
   }
 

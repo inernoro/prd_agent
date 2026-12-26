@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Router, urlencoded, type Request, type RequestHandler, type Response } from 'express';
-import { GH_SESSION_COOKIE, sessionCookieName } from './auth.js';
+import { buildAccountSessionCookies, GH_SESSION_COOKIE, sessionCookieName } from './auth.js';
 import { isRecentAuthentication, readAuthCookie, trustedAuthOrigin } from './passkeys.js';
 import { PROJECT_SITE_PREFIX, isApplicationPath, preferenceKey, siteReturnPath, type HostedSso, type Site } from '../services/hosted-sso.js';
 import type { AuthService } from '../services/auth-service.js';
@@ -137,7 +137,8 @@ async function createOidcProvider(sso: HostedSso, auth: AuthService, store: Coll
         const binding = grant?.authorization;
         const site = binding ? sso.site(binding.siteId) : undefined;
         if (!binding || !site?.application || site.revision !== binding.revision || ctx.oidc.client?.clientId !== `${CLIENT_PREFIX}${site.id}`) return undefined;
-        const verified = await sso.authorized(site, binding.cdsToken, { renew: true });
+        // 后台 UserInfo 校验无法向用户浏览器下发 Set-Cookie，此处不消费续期窗口，避免浏览器 Cookie 错过滑动刷新。
+        const verified = await sso.authorized(site, binding.cdsToken);
         if (verified?.user.id !== userId) return undefined;
         user = verified.user;
       } else {
@@ -303,10 +304,14 @@ export function createHostedSsoRouter(deps: {
       const selectExplicitly = reauthenticate || prompts.includes('select_account');
       const automatic = detail.params.login_hint === CURRENT_ACCOUNT_HINT ? current : browser.accounts.preferences.get(preferenceKey(site));
       const selected = req.method === 'POST' ? req.body?.account : selectExplicitly ? undefined : automatic;
+      const activeBrowserToken = readAuthCookie(req.get('cookie'), sessionCookieName(GH_SESSION_COOKIE, true));
       if (typeof selected === 'string') {
         const cdsToken = browser.accounts.sessions.get(selected);
-        const verified = cdsToken && await sso.authorized(site, cdsToken, { renew: true });
+        const verified = cdsToken && await sso.authorized(site, cdsToken, { renew: cdsToken === activeBrowserToken });
         if (cdsToken && verified) {
+          if (verified.renewed && cdsToken === activeBrowserToken) {
+            for (const cookie of buildAccountSessionCookies(verified.session, true, true)) res.append('Set-Cookie', cookie);
+          }
           const authenticatedAt = Math.floor(Date.parse(verified.session.createdAt) / 1000);
           const maxAge = detail.params.max_age === undefined ? undefined : Number(detail.params.max_age);
           const freshEnough = maxAge === 0 || reauthenticate

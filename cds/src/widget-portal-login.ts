@@ -64,4 +64,13 @@ export const portalLoginScript = String.raw`
     box.textContent=message;
     feedbackTimer=setTimeout(function(){box.replaceChildren();},7000);
   }
+  function tryAutoRenewPortal(){
+    if(document.hidden||!siteSignInEnabled||!portalLogin?.linked||portalAutoRenewed===portalLogin.form||
+      portalLogin.form?.getAttribute('data-cds-auto-renew')!=='1'||typeof signInToPreview!=='function')return;
+    var started=signInToPreview();
+    if(started){
+      portalAutoRenewed=portalLogin.form;
+      if(typeof portalLogin.form.removeAttribute==='function')portalLogin.form.removeAttribute('data-cds-auto-renew');
+    }
+  }
 `;

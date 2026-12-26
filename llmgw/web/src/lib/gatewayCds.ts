@@ -40,20 +40,20 @@ export function cdsLoginError(search: string) {
   }
 }
 
-const MAP_EXPIRED_SESSION_KEY = 'llmgw.mapExpired';
+const MAP_NATURAL_EXPIRY_KEY = 'llmgw.mapNaturalExpiry';
 const CDS_AUTO_RENEW_AT_KEY = 'llmgw.cdsAutoRenewAt';
 const CDS_AUTO_RENEW_COOLDOWN_MS = 60_000;
 const STORED_SESSION_KEYS = ['llmgw.token', 'llmgw.user', 'llmgw.tenant', 'llmgw.mustChangePwd', 'llmgw.expiresAt'];
 
-// Only passively expired MAP/CDS sessions request one-shot renewal when CDS
+// Only naturally expired MAP/CDS sessions request one-shot renewal when CDS
 // confirms the paired preview account is still live-linked. Manual logout,
-// revocation, callback errors and recent attempts never auto-submit.
+// early server-side revocation, callback errors and recent attempts never auto-submit.
 export function shouldAutoRenewCdsGateway(search: string, sessionExpiredReason?: string | null, now = Date.now()): boolean {
   if (cdsLoginError(search) !== null || sessionExpiredReason === 'revoked') return false;
   try {
-    const lastAt = Number(window.sessionStorage.getItem(CDS_AUTO_RENEW_AT_KEY) || '0');
+    const lastAt = Number(window.localStorage.getItem(CDS_AUTO_RENEW_AT_KEY) || '0');
     if (Number.isFinite(lastAt) && lastAt > 0 && now - lastAt < CDS_AUTO_RENEW_COOLDOWN_MS) return false;
-    if (window.sessionStorage.getItem(MAP_EXPIRED_SESSION_KEY) === '1') return true;
+    if (window.localStorage.getItem(MAP_NATURAL_EXPIRY_KEY) === '1') return true;
     const token = window.localStorage.getItem('llmgw.token');
     const expiresRaw = window.localStorage.getItem('llmgw.expiresAt');
     const userRaw = window.localStorage.getItem('llmgw.user');
@@ -69,8 +69,8 @@ export function shouldAutoRenewCdsGateway(search: string, sessionExpiredReason?:
 
 export function consumeCdsGatewayAutoRenew(now = Date.now()): void {
   try {
-    window.sessionStorage.removeItem(MAP_EXPIRED_SESSION_KEY);
-    window.sessionStorage.setItem(CDS_AUTO_RENEW_AT_KEY, String(now));
+    window.localStorage.removeItem(MAP_NATURAL_EXPIRY_KEY);
+    window.localStorage.setItem(CDS_AUTO_RENEW_AT_KEY, String(now));
     const expiresRaw = window.localStorage.getItem('llmgw.expiresAt');
     const expiresTs = expiresRaw ? Date.parse(expiresRaw) : NaN;
     if (Number.isFinite(expiresTs) && now >= expiresTs) {

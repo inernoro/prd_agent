@@ -133,7 +133,7 @@ const TENANT_KEY = 'llmgw.tenant';
 const MCP_KEY = 'llmgw.mustChangePwd';
 // 会话到期时间（后端签发的 expiresAt），用于主动过期而不是干等下一次 401。
 const EXPIRES_KEY = 'llmgw.expiresAt';
-const MAP_EXPIRED_SESSION_KEY = 'llmgw.mapExpired';
+const MAP_NATURAL_EXPIRY_KEY = 'llmgw.mapNaturalExpiry';
 const SESSION_KEYS = [TOKEN_KEY, USER_KEY, TENANT_KEY, MCP_KEY, EXPIRES_KEY];
 // 滑动续期：服务端在会话被自动延长时用这两个响应头下发新 token 与新的到期时间
 // （见 GwSessionHeaders）。到期时间必须跟着换，否则主动过期定时器会按旧时间把人踢下线。
@@ -205,10 +205,12 @@ export function expireSession(reason: SessionExpiredReason = 'expired', failedTo
   // 注意 failedToken 为 null（请求发出时本标签页还没登录）同样算不一致：
   // 会话现在共享 localStorage，别的标签页刚登录成功的会话不能被这条 401 清掉。
   if (failedToken !== undefined && token !== failedToken) return;
-  const wasMapExpired = reason === 'expired' && !!token && getStoredUser()?.identityProvider === 'map';
+  // 仅当本地记录的 expiresAt 确实已到期时才视为自然过期；若到期前收到服务端 401（如管理员 ForceExpire 提升 TokenVersion），
+  // 属于主动撤销，不得写入自动续签标记，避免强制下线被无感重登绕过。
+  const wasMapNaturalExpiry = reason === 'expired' && !!token && isSessionExpired() && getStoredUser()?.identityProvider === 'map';
   clearSession();
-  if (wasMapExpired) {
-    try { sessionStorage.setItem(MAP_EXPIRED_SESSION_KEY, '1'); } catch { /* 存储不可用时忽略 */ }
+  if (wasMapNaturalExpiry) {
+    try { sessionStore.setItem(MAP_NATURAL_EXPIRY_KEY, '1'); } catch { /* 存储不可用时忽略 */ }
   }
   if (!token || sessionExpiredNotified) return;
   sessionExpiredNotified = true;
@@ -309,7 +311,7 @@ function writeExpiresAt(expiresAt?: string | null) {
 
 export function setSession(result: LoginResult) {
   sessionExpiredNotified = false;
-  try { sessionStorage.removeItem(MAP_EXPIRED_SESSION_KEY); } catch { /* 存储不可用时忽略 */ }
+  try { sessionStore.removeItem(MAP_NATURAL_EXPIRY_KEY); } catch { /* 存储不可用时忽略 */ }
   sessionStore.setItem(TOKEN_KEY, result.token);
   sessionStore.setItem(
     USER_KEY,
@@ -344,7 +346,12 @@ export function applyChangePasswordResult(result: ChangePasswordResult) {
 }
 
 export function clearSession() {
-  try { sessionStorage.removeItem(MAP_EXPIRED_SESSION_KEY); } catch { /* 存储不可用时忽略 */ }
+  // 仅在清理真实在用会话（主动登出、强制下线等）时同步清除跨标签页共享的自然过期标记；
+  // 兄弟标签页收到 BroadcastChannel expired 广播做二次幂等清理时本地 token 已空，保留首标签页刚写下的自然过期标记。
+  const hadActiveToken = sessionStore.getItem(TOKEN_KEY) !== null;
+  if (hadActiveToken) {
+    try { sessionStore.removeItem(MAP_NATURAL_EXPIRY_KEY); } catch { /* 存储不可用时忽略 */ }
+  }
   for (const key of SESSION_KEYS) {
     sessionStore.removeItem(key);
     // 双保险：迁移逻辑已删过 sessionStorage 原件，这里再清一次，
@@ -377,7 +384,7 @@ export function importSessionSnapshot(snapshot: SessionSnapshot): boolean {
     if (Number.isFinite(ts) && Date.now() >= ts) return false;
   }
   sessionExpiredNotified = false;
-  try { sessionStorage.removeItem(MAP_EXPIRED_SESSION_KEY); } catch { /* 存储不可用时忽略 */ }
+  try { sessionStore.removeItem(MAP_NATURAL_EXPIRY_KEY); } catch { /* 存储不可用时忽略 */ }
   sessionStore.setItem(TOKEN_KEY, snapshot.token);
   writeExpiresAt(snapshot.expiresAt);
   if (snapshot.user) sessionStore.setItem(USER_KEY, JSON.stringify(snapshot.user));

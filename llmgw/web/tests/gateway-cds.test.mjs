@@ -122,6 +122,7 @@ test('the gateway keeps only tenant login visible and exposes a single destinati
     assert.deepEqual(checks, []);
 
     // 被动过期的 MAP 联合会话才声明 data-cds-auto-renew，主动退出、吊销、回调报错或租户本地账号均不声明。
+    dom.window.localStorage.clear();
     dom.window.sessionStorage.clear();
     globalThis.__cdsLoginFixture.location = { state: { from: '/models' }, search: '' };
     assert.equal(shouldAutoRenewCdsGateway(''), false);
@@ -145,8 +146,8 @@ test('the gateway keeps only tenant login visible and exposes a single destinati
     assert.equal(dom.window.localStorage.getItem('llmgw.token'), null, '提交续签后清理已过期旧 token');
     assert.equal(shouldAutoRenewCdsGateway(''), false, '60 秒冷却期内禁止重复自动提交');
     consumeCdsGatewayAutoRenew(Date.now() - 120_000);
-    dom.window.sessionStorage.setItem('llmgw.mapExpired', '1');
-    assert.equal(shouldAutoRenewCdsGateway(''), true, '在线超时触发被动过期标记时允许单次续签');
+    dom.window.localStorage.setItem('llmgw.mapNaturalExpiry', '1');
+    assert.equal(shouldAutoRenewCdsGateway(''), true, '在线到期定时器触发自然过期标记时允许单次续签');
   } finally {
     if (root) await act(async () => root.unmount());
     await server.close();
@@ -155,7 +156,7 @@ test('the gateway keeps only tenant login visible and exposes a single destinati
   }
 });
 
-test('api.expireSession records one-shot auto-renew marker only for passively expired MAP sessions', async () => {
+test('api.expireSession distinguishes natural expiry from early server revocation and syncs across tabs', async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: consoleUrl + '/models', pretendToBeVisual: true });
   const keys = ['window', 'document', 'localStorage', 'sessionStorage', 'fetch'];
   const before = Object.fromEntries(keys.map(k => [k, globalThis[k]]));
@@ -175,19 +176,35 @@ test('api.expireSession records one-shot auto-renew marker only for passively ex
   });
   try {
     const api = await server.ssrLoadModule('/src/lib/api.ts');
+    // 1. 到期前收到服务端 401（如管理员 ForceExpire 提升 TokenVersion）：属于强制下线，绝不写自动续签标记
     api.setSession({
-      token: 'preview-map-jwt',
+      token: 'preview-map-active-jwt',
       username: 'alice',
       displayName: 'Alice',
       identityProvider: 'map',
       expiresAt: new Date(Date.now() + 3600_000).toISOString(),
       tenant: { id: 't1', name: 'T1', role: 'admin', teamIds: [] },
     });
-    api.expireSession('expired', 'preview-map-jwt');
-    assert.equal(dom.window.sessionStorage.getItem('llmgw.mapExpired'), '1');
-    api.clearSession();
-    assert.equal(dom.window.sessionStorage.getItem('llmgw.mapExpired'), null);
+    api.expireSession('expired', 'preview-map-active-jwt');
+    assert.equal(dom.window.localStorage.getItem('llmgw.mapNaturalExpiry'), null, '未到期的服务端 401 强制撤销禁止自动续签');
+    assert.equal(shouldAutoRenewCdsGateway(''), false);
 
+    // 2. 会话真实到达 expiresAt 触发自然过期：写入跨标签页共享的 localStorage 标记，兄弟标签页幂等 clearSession 不误删
+    api.setSession({
+      token: 'preview-map-expired-jwt',
+      username: 'alice',
+      displayName: 'Alice',
+      identityProvider: 'map',
+      expiresAt: new Date(Date.now() - 1_000).toISOString(),
+      tenant: { id: 't1', name: 'T1', role: 'admin', teamIds: [] },
+    });
+    api.expireSession('expired', 'preview-map-expired-jwt');
+    assert.equal(dom.window.localStorage.getItem('llmgw.mapNaturalExpiry'), '1');
+    api.clearSession();
+    assert.equal(dom.window.localStorage.getItem('llmgw.mapNaturalExpiry'), '1', '兄弟标签页收到 expired 广播清理空会话时保留自然过期标记');
+    assert.equal(shouldAutoRenewCdsGateway(''), true);
+
+    // 3. 任一标签页重新登录或主动退出登录时，跨标签页共享标记立即清除，旧标签页不再静默重登
     api.setSession({
       token: 'preview-map-jwt-2',
       username: 'alice',
@@ -196,8 +213,11 @@ test('api.expireSession records one-shot auto-renew marker only for passively ex
       expiresAt: new Date(Date.now() + 3600_000).toISOString(),
       tenant: { id: 't1', name: 'T1', role: 'admin', teamIds: [] },
     });
-    api.expireSession('revoked', 'preview-map-jwt-2');
-    assert.equal(dom.window.sessionStorage.getItem('llmgw.mapExpired'), null, '权限吊销不得记录自动续签标记');
+    assert.equal(dom.window.localStorage.getItem('llmgw.mapNaturalExpiry'), null);
+    dom.window.localStorage.setItem('llmgw.mapNaturalExpiry', '1');
+    api.clearSession();
+    assert.equal(dom.window.localStorage.getItem('llmgw.mapNaturalExpiry'), null, '任一标签页主动登出即清除共享续签标记');
+    assert.equal(shouldAutoRenewCdsGateway(''), false);
   } finally {
     await server.close();
     dom.window.close();

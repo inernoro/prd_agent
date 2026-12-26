@@ -311,14 +311,41 @@ describe('CDS hosted SSO', () => {
     const sso = new HostedSso(authority, state, auth, () => routes);
     const site = sso.site(branch.id)!;
 
-    // 登录页被动探测不得延长即将到期的会话
+    // 登录页被动探测与后台 UserInfo 校验（默认 renew: false）不得延长即将到期的会话，避免浏览器 Cookie 错过刷新时机
     expect(await sso.panelSession(site, session.token, () => false)).toEqual({ ready: true });
-    expect(await sso.authorized(site, session.token)).not.toBeNull();
+    expect((await sso.authorized(site, session.token))?.renewed).toBe(false);
     expect(Date.parse((await store.findSessionByToken(session.token))!.expiresAt)).toBe(initialExpiry);
 
-    // 活跃登录或预览在线核验（renew: true）应把底层 CDS 会话滑回完整有效期
+    // 浏览器交互授权（renew: true）应滑动底层 CDS 会话并返回 renewed: true 以便路由层同步下发 Set-Cookie
     const renewed = await sso.authorized(site, session.token, { renew: true });
     expect(renewed?.user.id).toBe(user.id);
+    expect(renewed?.renewed).toBe(true);
     expect(Date.parse((await store.findSessionByToken(session.token))!.expiresAt)).toBeGreaterThan(initialExpiry + 4 * 24 * 60 * 60 * 1000);
+
+    // 持久化的 Browser 账号映射在剩余寿命低于一半时自动滑动续期并重发 __Host-cds-sso-browser Cookie
+    const rows = new Map<string, Record<string, unknown>>();
+    const persistence = {
+      findOne: async (q: { _id: string; expiresAt: { $gt: Date } }) => {
+        const doc = rows.get(q._id);
+        return doc && (doc.expiresAt as Date) > q.expiresAt.$gt ? doc : null;
+      },
+      insertOne: async (doc: Record<string, unknown>) => { rows.set(doc._id as string, doc); },
+      updateOne: async (q: { _id: string }, u: { $set: Record<string, unknown> }) => {
+        const doc = rows.get(q._id);
+        if (doc) Object.assign(doc, u.$set);
+      },
+      deleteMany: async () => ({ deletedCount: 0 }),
+    } as unknown as ConstructorParameters<typeof HostedSso>[4];
+    const persistentSso = new HostedSso(authority, state, auth, () => routes, persistence);
+    const created = (await persistentSso.browser(undefined))!;
+    expect(created.newCookie).toContain('__Host-cds-sso-browser=');
+    const cookieHeader = created.newCookie!.split(';', 1)[0];
+    expect((await persistentSso.browser(cookieHeader))?.newCookie).toBeUndefined();
+    const storedDoc = rows.get(created.accounts.id!)!;
+    const nearExpiry = new Date(Date.now() + 5 * 24 * 3_600_000);
+    storedDoc.expiresAt = nearExpiry;
+    const slid = (await persistentSso.browser(cookieHeader))!;
+    expect(slid.newCookie).toContain('__Host-cds-sso-browser=');
+    expect((storedDoc.expiresAt as Date).getTime()).toBeGreaterThan(Date.now() + 25 * 24 * 3_600_000);
   });
 });

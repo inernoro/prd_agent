@@ -925,11 +925,7 @@ ${portalLoginScript}
       siteAccountAction=portal?.action||(!status?'retry':'');
       siteAccountLogin=siteAccountAction==='portal-bind'?portal.origin+'/':'';
       render();
-      if(siteSignInEnabled&&portalAutoRenewed!==portal.form&&portal.form.getAttribute('data-cds-auto-renew')==='1'){
-        portalAutoRenewed=portal.form;
-        if(typeof portal.form.removeAttribute==='function')portal.form.removeAttribute('data-cds-auto-renew');
-        if(typeof signInToPreview==='function')void signInToPreview();
-      }
+      tryAutoRenewPortal();
       return;
     }
     if(entry==='bind')previewSetup?.acceptStatus(status);
@@ -1965,6 +1961,7 @@ ${previewSetupScript}
       queueBranchInfoRefresh(delay,true);
     }
     renderV13(delivery,ready?facts:{},ready?runningSha:'');
+    if(typeof tryAutoRenewPortal==='function')tryAutoRenewPortal();
   }
 
   // ── CDS API calls ──
