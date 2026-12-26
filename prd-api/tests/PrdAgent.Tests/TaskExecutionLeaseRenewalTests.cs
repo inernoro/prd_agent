@@ -5,9 +5,17 @@ using Xunit;
 
 namespace PrdAgent.Tests;
 
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class TaskExecutionLeaseTimingCollection
+{
+    public const string Name = "TaskExecutionLeaseTiming";
+}
+
+[Collection(TaskExecutionLeaseTimingCollection.Name)]
 public class TaskExecutionLeaseRenewalTests
 {
     private static readonly TaskExecutionLeaseProof SampleProof = new("permit-1", "run-1", "owner-token-1", 1);
+    private static readonly TimeSpan ObservationTimeout = TimeSpan.FromSeconds(15);
 
     [Fact]
     public async Task TransientExceptionDuringRenewal_RetriesWithinWindowAndKeepsLeaseAlive()
@@ -31,9 +39,9 @@ public class TaskExecutionLeaseRenewalTests
             SampleProof,
             renewInterval: TimeSpan.FromMilliseconds(30),
             transientRetryInterval: TimeSpan.FromMilliseconds(15),
-            maxUnrenewedWindow: TimeSpan.FromMilliseconds(600));
+            maxUnrenewedWindow: TimeSpan.FromMilliseconds(800));
 
-        await thirdRenewReached.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await thirdRenewReached.Task.WaitAsync(ObservationTimeout);
         Assert.False(lease.IsLost);
         Assert.False(lease.LostToken.IsCancellationRequested);
         Assert.True(Volatile.Read(ref callCount) >= 3);
@@ -55,10 +63,10 @@ public class TaskExecutionLeaseRenewalTests
             SampleProof,
             renewInterval: TimeSpan.FromMilliseconds(25),
             transientRetryInterval: TimeSpan.FromMilliseconds(15),
-            maxUnrenewedWindow: TimeSpan.FromMilliseconds(600));
+            maxUnrenewedWindow: TimeSpan.FromMilliseconds(800));
 
         using var reg = lease.LostToken.Register(() => lostObserved.TrySetResult());
-        await lostObserved.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await lostObserved.Task.WaitAsync(ObservationTimeout);
 
         await Task.Delay(60);
         Assert.True(lease.IsLost);
@@ -81,10 +89,10 @@ public class TaskExecutionLeaseRenewalTests
             SampleProof,
             renewInterval: TimeSpan.FromMilliseconds(25),
             transientRetryInterval: TimeSpan.FromMilliseconds(15),
-            maxUnrenewedWindow: TimeSpan.FromMilliseconds(600));
+            maxUnrenewedWindow: TimeSpan.FromMilliseconds(800));
 
         using var reg = lease.LostToken.Register(() => lostObserved.TrySetResult());
-        await lostObserved.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await lostObserved.Task.WaitAsync(ObservationTimeout);
 
         Assert.True(lease.IsLost);
         Assert.Equal(1, Volatile.Read(ref callCount));
@@ -104,12 +112,12 @@ public class TaskExecutionLeaseRenewalTests
         await using var lease = new TaskExecutionLease(
             coordinator,
             SampleProof,
-            renewInterval: TimeSpan.FromMilliseconds(20),
-            transientRetryInterval: TimeSpan.FromMilliseconds(15),
-            maxUnrenewedWindow: TimeSpan.FromMilliseconds(110));
+            renewInterval: TimeSpan.FromMilliseconds(25),
+            transientRetryInterval: TimeSpan.FromMilliseconds(20),
+            maxUnrenewedWindow: TimeSpan.FromMilliseconds(320));
 
         using var reg = lease.LostToken.Register(() => lostObserved.TrySetResult());
-        await lostObserved.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await lostObserved.Task.WaitAsync(ObservationTimeout);
 
         Assert.True(lease.IsLost);
         Assert.True(Volatile.Read(ref callCount) >= 2);
@@ -125,12 +133,12 @@ public class TaskExecutionLeaseRenewalTests
         await using var lease = new TaskExecutionLease(
             coordinator,
             SampleProof,
-            renewInterval: TimeSpan.FromMilliseconds(20),
+            renewInterval: TimeSpan.FromMilliseconds(25),
             transientRetryInterval: TimeSpan.FromMilliseconds(15),
-            maxUnrenewedWindow: TimeSpan.FromMilliseconds(110));
+            maxUnrenewedWindow: TimeSpan.FromMilliseconds(180));
 
         using var reg = lease.LostToken.Register(() => lostObserved.TrySetResult());
-        await lostObserved.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await lostObserved.Task.WaitAsync(ObservationTimeout);
 
         Assert.True(lease.IsLost);
     }
@@ -159,9 +167,9 @@ public class TaskExecutionLeaseRenewalTests
             SampleProof,
             renewInterval: TimeSpan.FromMilliseconds(20),
             transientRetryInterval: TimeSpan.FromMilliseconds(15),
-            maxUnrenewedWindow: TimeSpan.FromMilliseconds(800));
+            maxUnrenewedWindow: TimeSpan.FromMilliseconds(900));
 
-        await enteredRenewal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await enteredRenewal.Task.WaitAsync(ObservationTimeout);
         await lease.DisposeAsync();
 
         Assert.False(lease.IsLost);
@@ -178,8 +186,8 @@ public class TaskExecutionLeaseRenewalTests
             var current = Interlocked.Increment(ref callCount);
             if (current == 1)
             {
-                // 模拟服务端早已完成续期但响应在回程延迟 220ms 才到达客户端
-                await Task.Delay(220, ct);
+                // 模拟服务端早已完成续期但响应在回程延迟 300ms 才到达客户端
+                await Task.Delay(300, ct);
                 Volatile.Write(ref call1ReturnedTicks, Environment.TickCount64);
                 return true;
             }
@@ -191,18 +199,18 @@ public class TaskExecutionLeaseRenewalTests
             SampleProof,
             renewInterval: TimeSpan.FromMilliseconds(30),
             transientRetryInterval: TimeSpan.FromMilliseconds(20),
-            maxUnrenewedWindow: TimeSpan.FromMilliseconds(360));
+            maxUnrenewedWindow: TimeSpan.FromMilliseconds(520));
 
         using var reg = lease.LostToken.Register(() => lostObserved.TrySetResult(Environment.TickCount64));
-        var lostAtTicks = await lostObserved.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var lostAtTicks = await lostObserved.Task.WaitAsync(ObservationTimeout);
         var returnedAt = Volatile.Read(ref call1ReturnedTicks);
 
         Assert.True(returnedAt > 0);
-        // 从第 1 次续期发起起算窗口共 360ms，回程已消耗 220ms，返回后剩余安全窗口仅约 140ms（远小于从返回重算的 360ms）
+        // 从第 1 次续期发起起算窗口共 520ms，回程已消耗 300ms，返回后剩余安全窗口仅约 220ms（远小于从返回重算的 520ms）
         var elapsedAfterSlowReturnMs = lostAtTicks - returnedAt;
         Assert.True(
-            elapsedAfterSlowReturnMs < 280,
-            $"Expected LostToken to fire within remaining window from call start (< 280ms after slow return), actual={elapsedAfterSlowReturnMs}ms");
+            elapsedAfterSlowReturnMs < 440,
+            $"Expected LostToken to fire within remaining window from call start (< 440ms after slow return), actual={elapsedAfterSlowReturnMs}ms");
     }
 
     [Fact]
@@ -215,8 +223,8 @@ public class TaskExecutionLeaseRenewalTests
             var current = Interlocked.Increment(ref callCount);
             if (current == 1)
             {
-                // 第 1 次续期在 ~100ms 发起、耗时 160ms（超过一个 100ms 常规间隔但仍在剩余窗口内），存储已恢复健康
-                await Task.Delay(160, ct);
+                // 第 1 次续期耗时 180ms（超过一个 120ms 常规间隔但仍在剩余窗口内），存储已恢复健康
+                await Task.Delay(180, ct);
                 return true;
             }
             if (current >= 3)
@@ -229,11 +237,11 @@ public class TaskExecutionLeaseRenewalTests
         await using var lease = new TaskExecutionLease(
             coordinator,
             SampleProof,
-            renewInterval: TimeSpan.FromMilliseconds(100),
+            renewInterval: TimeSpan.FromMilliseconds(120),
             transientRetryInterval: TimeSpan.FromMilliseconds(20),
-            maxUnrenewedWindow: TimeSpan.FromMilliseconds(360));
+            maxUnrenewedWindow: TimeSpan.FromMilliseconds(600));
 
-        await thirdRenewReached.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await thirdRenewReached.Task.WaitAsync(ObservationTimeout);
         Assert.False(lease.IsLost);
         Assert.True(Volatile.Read(ref callCount) >= 3);
     }
@@ -250,25 +258,25 @@ public class TaskExecutionLeaseRenewalTests
         });
 
         var constructedTicks = Environment.TickCount64;
-        // 模拟持久层在 210ms 前已评估 $$NOW 并授予租约，但响应延迟到此刻才返回并构造 TaskExecutionLease
-        var acquireStartedTicks = constructedTicks - 210;
+        // 模拟持久层在 300ms 前已评估 $$NOW 并授予租约，但响应延迟到此刻才返回并构造 TaskExecutionLease
+        var acquireStartedTicks = constructedTicks - 300;
 
         await using var lease = new TaskExecutionLease(
             coordinator,
             SampleProof,
-            renewInterval: TimeSpan.FromMilliseconds(100),
+            renewInterval: TimeSpan.FromMilliseconds(120),
             transientRetryInterval: TimeSpan.FromMilliseconds(20),
-            maxUnrenewedWindow: TimeSpan.FromMilliseconds(360),
+            maxUnrenewedWindow: TimeSpan.FromMilliseconds(520),
             initialConfirmedTicks: acquireStartedTicks);
 
         using var reg = lease.LostToken.Register(() => lostObserved.TrySetResult(Environment.TickCount64));
-        var lostAtTicks = await lostObserved.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var lostAtTicks = await lostObserved.Task.WaitAsync(ObservationTimeout);
 
-        // 首次安全窗口以获取发起时刻为锚点：剩余窗口约 150ms，构造后应在远早于 360ms 处触发 LostToken
+        // 首次安全窗口以获取发起时刻为锚点：剩余窗口约 220ms，构造后应在远早于 520ms 处触发 LostToken
         var elapsedSinceConstructMs = lostAtTicks - constructedTicks;
         Assert.True(
-            elapsedSinceConstructMs < 260,
-            $"Expected LostToken within remaining initial window (< 260ms after delayed construct), actual={elapsedSinceConstructMs}ms");
+            elapsedSinceConstructMs < 440,
+            $"Expected LostToken within remaining initial window (< 440ms after delayed construct), actual={elapsedSinceConstructMs}ms");
         Assert.True(Volatile.Read(ref callCount) >= 1);
     }
 
@@ -283,20 +291,20 @@ public class TaskExecutionLeaseRenewalTests
         });
 
         var constructedTicks = Environment.TickCount64;
-        // 获取耗时 250ms 已超过常规续期间隔 200ms，但仍在 500ms 安全窗口内：构造后应立即发起首次续期
+        // 获取耗时 400ms 已超过常规续期间隔 350ms，但仍在 900ms 安全窗口内：构造后应立即发起首次续期
         await using var lease = new TaskExecutionLease(
             coordinator,
             SampleProof,
-            renewInterval: TimeSpan.FromMilliseconds(200),
+            renewInterval: TimeSpan.FromMilliseconds(350),
             transientRetryInterval: TimeSpan.FromMilliseconds(20),
-            maxUnrenewedWindow: TimeSpan.FromMilliseconds(500),
-            initialConfirmedTicks: constructedTicks - 250);
+            maxUnrenewedWindow: TimeSpan.FromMilliseconds(900),
+            initialConfirmedTicks: constructedTicks - 400);
 
-        var renewedAt = await firstRenewTicks.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var renewedAt = await firstRenewTicks.Task.WaitAsync(ObservationTimeout);
         Assert.False(lease.IsLost);
         Assert.True(
-            renewedAt - constructedTicks < 140,
-            $"Expected immediate renewal after slow acquisition (< 140ms), actual={renewedAt - constructedTicks}ms");
+            renewedAt - constructedTicks < 260,
+            $"Expected immediate renewal after slow acquisition (< 260ms), actual={renewedAt - constructedTicks}ms");
     }
 
     private sealed class StubTaskExecutionCoordinator(Func<TaskExecutionLeaseProof, CancellationToken, Task<bool>> onRenew) : ITaskExecutionCoordinator

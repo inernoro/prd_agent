@@ -714,7 +714,10 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
 
                 if (response.IsSuccessStatusCode)
                 {
-                    await _modelResolver.RecordOfferingLatencyAsync(activeResolution.OfferingId, attemptDurationMs, ct);
+                    if (!string.IsNullOrWhiteSpace(activeResolution.OfferingId))
+                    {
+                        await _modelResolver.RecordOfferingLatencyAsync(activeResolution.OfferingId, attemptDurationMs, ct);
+                    }
                     tokenUsage = activeAdapter.ParseTokenUsage(responseBody);
                     // 协议保真：提取工具调用（函数调用），归一为 OpenAI 形状（无则 null，不影响纯文本响应）
                     toolCalls = activeAdapter.ParseToolCalls(responseBody);
@@ -1136,7 +1139,10 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
 
                 if (rawResponse!.IsSuccessStatusCode)
                 {
-                    await _modelResolver.RecordOfferingLatencyAsync(resolution.OfferingId, attemptDurationMs, ct);
+                    if (!string.IsNullOrWhiteSpace(resolution.OfferingId))
+                    {
+                        await _modelResolver.RecordOfferingLatencyAsync(resolution.OfferingId, attemptDurationMs, ct);
+                    }
                     CompleteLastSendAttempt(providerAttempts, (int)rawResponse.StatusCode, attemptDurationMs, null);
                     break;
                 }
@@ -3814,7 +3820,10 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
 
             // 全部媒体/协议/异步轮询校验均通过后，再正式提交口袋充值回血恢复与耗时观测
             await CommitPocketRefillTrialIfNeededAsync(resolution, request.Context?.TenantId, ct);
-            await _modelResolver.RecordOfferingLatencyAsync(resolution.OfferingId, submitDurationMs, ct);
+            if (!string.IsNullOrWhiteSpace(resolution.OfferingId))
+            {
+                await _modelResolver.RecordOfferingLatencyAsync(resolution.OfferingId, submitDurationMs, ct);
+            }
             await TryBindSubmittedAsyncTaskPocketAsync(resolution, request, finalResponseBody);
             gatewayResolution = resolution.ToGatewayResolution(billingAlerts);
 
