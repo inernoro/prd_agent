@@ -7,12 +7,15 @@ import { createPortal } from 'react-dom';
 import { ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, Clock3, Coins, Copy, Gauge, Image as ImageIcon, RefreshCw, RotateCcw, Timer, X } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { buildLogDetailHref, buildLogTraceHref, getLogTaskContext, type LogTaskContext } from '@/lib/logNavigation';
-import { getLogDetail } from '@/lib/api';
+import { getKeyLoopEvidence, getLogDetail, getStoredTenant } from '@/lib/api';
+import { canUseCapability } from '@/lib/access';
+import * as AuthModule from '@/lib/auth';
+import type { UpstreamEvidenceItem } from '@/lib/keyLoopTypes';
 import type { LlmLogDetail } from '@/lib/types';
 import { Chip, SectionLoader } from './ui';
 import { AppEntityIcon, ModelEntityIcon, ProviderEntityIcon } from './LogEntityIcon';
 import './GenerationDetailsDrawer.css';
-import { MODEL_FALLBACK_LABEL, MODEL_FALLBACK_SCOPE, formatModelFallback, DASH, appDisplayName, gatewayRejection, computeTokPerSec, costKindBadgeLabel, costKindLabel, spendEvidence, fmtCost, fmtMs, deriveLifecycle, getProtocolMeta } from '@/lib/logsHelpers';
+import { MODEL_FALLBACK_LABEL, MODEL_FALLBACK_SCOPE, formatModelFallback, DASH, appDisplayName, gatewayRejection, describeGatewayAuthDetail, computeTokPerSec, costKindBadgeLabel, costKindLabel, spendEvidence, fmtCost, fmtMs, deriveLifecycle, getProtocolMeta, requestPurposeLabel } from '@/lib/logsHelpers';
 
 function MetricCard({ title, value, note, icon }: { title: string; value: string; note?: ReactNode; icon: ReactNode }) {
   return (
@@ -232,10 +235,13 @@ function RouterTracePanel({ detail }: { detail: LlmLogDetail }) {
 function ProviderResponses({ detail }: { detail: LlmLogDetail }) {
   const attempts = detail.providerAttempts ?? [];
   const maxDuration = Math.max(1, ...attempts.map((attempt) => attempt.durationMs ?? 0));
+  const isGatewayAuth = detail.provider === 'gateway-auth';
   return (
     <section>
       <div style={{ fontSize: 'var(--fs-secondary)', fontWeight: 600, color: 'var(--text-primary)', marginBottom: 6 }}>上游响应</div>
-      {!attempts.length ? <p>缺少逐次上游尝试证据</p> : null}
+      {!attempts.length ? (
+        <p>{isGatewayAuth ? '本次调用在网关准入阶段已被拦截，未向任何上游发送请求（0 上游耗时、0 计费）。' : '缺少逐次上游尝试证据'}</p>
+      ) : null}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {attempts.map((attempt) => {
           const warning = attempt.status === 'skipped' || attempt.status === 'failed';
@@ -358,7 +364,19 @@ export function GenerationDetailsDrawer({
   const isPage = presentation === 'page';
   const location = useLocation();
   const context = { ...(navigationContext || getLogTaskContext(location.search)), selectedLogId: getLogTaskContext(location.search).selectedLogId || logId };
+  const auth = typeof AuthModule.useOptionalAuth === 'function'
+    ? AuthModule.useOptionalAuth()
+    : (() => {
+        try {
+          return typeof AuthModule.useAuth === 'function' ? AuthModule.useAuth() : null;
+        } catch {
+          return null;
+        }
+      })();
+  const tenant = auth?.tenant ?? getStoredTenant();
+  const canReadUpstreamEvidence = canUseCapability(tenant?.role, 'configWrite');
   const [detail, setDetail] = useState<LlmLogDetail | null>(null);
+  const [upstreamEvidence, setUpstreamEvidence] = useState<UpstreamEvidenceItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [viewTab, setViewTab] = useState<'overview' | 'content' | 'routing' | 'audit'>('overview');
@@ -394,6 +412,24 @@ export function GenerationDetailsDrawer({
       alive = false;
     };
   }, [logId, reload]);
+
+  useEffect(() => {
+    if (!detail?.requestId || !canReadUpstreamEvidence || (detail.requestPurpose !== 'key-verification' && detail.requestPurpose !== 'model-test')) {
+      setUpstreamEvidence([]);
+      return;
+    }
+    let alive = true;
+    getKeyLoopEvidence({ requestId: detail.requestId, limit: 5 }).then((res) => {
+      if (alive && res.success && Array.isArray(res.data?.items)) {
+        setUpstreamEvidence(res.data.items);
+      }
+    }).catch(() => {
+      if (alive) setUpstreamEvidence([]);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [detail?.requestId, detail?.requestPurpose, canReadUpstreamEvidence]);
 
   useEffect(() => {
     if (isPage) return;
@@ -525,6 +561,25 @@ export function GenerationDetailsDrawer({
                     </span>
                   );
                 })() : null}
+                {requestPurposeLabel(detail.requestPurpose) ? (
+                  <span
+                    data-purpose={detail.requestPurpose || undefined}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      borderRadius: 999,
+                      padding: '0 8px',
+                      height: 22,
+                      fontSize: 'var(--fs-micro)',
+                      fontWeight: 400,
+                      color: 'var(--text-secondary)',
+                      background: 'var(--bg-elevated)',
+                      border: '1px solid var(--border-subtle)',
+                    }}
+                  >
+                    {requestPurposeLabel(detail.requestPurpose)}
+                  </span>
+                ) : null}
                 {fidelityChips(detail).map((c, i) => (
                   <span
                     key={i}
@@ -545,14 +600,20 @@ export function GenerationDetailsDrawer({
                 ))}
               </div>
 
-                  {hasFailureEvidence ? (
-                    <div className="lg-generation-error">
-                      <div>{deriveLifecycle(detail).label}{detail.statusCode != null ? ` · HTTP ${detail.statusCode}` : ''}</div>
-                      {rejection && <div>{rejection.hint}</div>}
-                      <pre>{detail.error || '错误原因未记录，请核对逐次上游尝试的状态与证据。'}</pre>
-                      <Link to={buildLogTraceHref(detail.id, context)}>核对上游尝试与失败依据</Link>
-                    </div>
-                  ) : null}
+                  {hasFailureEvidence ? (() => {
+                    const authHint = rejection?.hint || describeGatewayAuthDetail(detail);
+                    const isGatewayAuth = detail.provider === 'gateway-auth';
+                    return (
+                      <div className="lg-generation-error">
+                        <div>{deriveLifecycle(detail).label}{detail.statusCode != null ? ` · HTTP ${detail.statusCode}` : ''}</div>
+                        {authHint && <div>{authHint}</div>}
+                        <pre>{detail.error || '错误原因未记录，请核对逐次上游尝试的状态与证据。'}</pre>
+                        <Link to={buildLogTraceHref(detail.id, context)}>
+                          {isGatewayAuth ? '查看完整关联调用链' : '核对上游尝试与失败依据'}
+                        </Link>
+                      </div>
+                    );
+                  })() : null}
 
               <div className="lg-generation-view-tabs" role="tablist" aria-label="生成详情分类">
                 {[
@@ -643,6 +704,7 @@ export function GenerationDetailsDrawer({
                     {detail.logicalModelPublicId && detail.logicalModelPublicId !== detail.model ? <Row k="实际上游模型" v={detail.model} mono copy /> : null}
                     {detail.expectedModel && detail.expectedModel !== detail.model ? <Row k="期望模型" v={detail.expectedModel} mono /> : null}
                     {!detail.appCallerCode ? <Row k="应用" v={generationAppName(detail)} /> : null}
+                    {detail.requestPurpose ? <Row k="请求用途" v={requestPurposeLabel(detail.requestPurpose) ?? detail.requestPurpose} /> : null}
                     <Row k="操作类型" v={operationLabel(detail.operation)} />
                     <Row k="协议" v={detail.protocol || detail.ingressProtocol} />
                     <Row k="结束原因" v={detail.finishReason} />
@@ -775,6 +837,24 @@ export function GenerationDetailsDrawer({
                     <Row k="首字节时间" v={detail.firstByteAt} mono />
                     <Row k="结束时间" v={detail.endedAt} mono />
                   </section>
+                  {upstreamEvidence.length > 0 ? (
+                    <section data-testid="upstream-call-evidence">
+                      <div style={{ fontSize: 'var(--fs-secondary)', fontWeight: 600, marginBottom: 4, color: 'var(--text-primary)' }}>上游原始响应脱敏证据</div>
+                      {upstreamEvidence.map((ev) => (
+                        <div key={ev.id} style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+                          <Row k="本地判定" v={ev.localConclusion} />
+                          <Row k="故障分类" v={ev.failureKind || '无（成功）'} mono />
+                          {ev.recoveryNextStep ? <Row k="恢复建议" v={ev.recoveryNextStep} /> : null}
+                          <Row k="上游请求" v={`${ev.method} ${ev.redactedUrl}`} mono />
+                          <Row k="上游状态与耗时" v={`${ev.httpStatus != null ? `HTTP ${ev.httpStatus}` : (ev.failureStage || '未收到响应')} · ${ev.elapsedMs} ms`} mono />
+                          <Row k="密钥指纹" v={ev.keyFingerprint} mono />
+                          <Row k="上游请求 ID" v={ev.upstreamRequestId} mono copy />
+                          <Row k="响应解析" v={`${ev.parseSucceeded ? '解析成功' : '解析异常或非 JSON'} · ${ev.originalBytes} B${ev.truncated ? '（已截断）' : ''}`} />
+                          <CodeBlock body={prettyJson(ev.bodySnapshot)} empty="上游未返回响应体" />
+                        </div>
+                      ))}
+                    </section>
+                  ) : null}
                 </div>
               ) : null}
             </div>

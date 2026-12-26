@@ -430,8 +430,11 @@ function buildQuery(query?: RequestOptions['query']): string {
   return parts.length ? `?${parts.join('&')}` : '';
 }
 
-async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<ApiResponse<T>> {
+const PREVIEW_CHECK_UNAVAILABLE_CODE = 'PREVIEW_SESSION_CHECK_UNAVAILABLE';
+
+async function apiRequest<T>(path: string, options: RequestOptions = {}, retryAttempt = 0): Promise<ApiResponse<T>> {
   const url = `${API_BASE}${path}${buildQuery(options.query)}`;
+  const method = options.method || 'GET';
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   const token = getToken();
   const anonymous = ANONYMOUS_PATHS.some((p) => path === p || path.startsWith(`${p}?`));
@@ -446,7 +449,7 @@ async function apiRequest<T>(path: string, options: RequestOptions = {}): Promis
   let res: Response;
   try {
     res = await fetch(url, {
-      method: options.method || 'GET',
+      method,
       headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     });
@@ -481,6 +484,17 @@ async function apiRequest<T>(path: string, options: RequestOptions = {}): Promis
   const envelope = payload && typeof payload === 'object' && 'success' in (payload as Record<string, unknown>)
     ? (payload as ApiResponse<T>)
     : null;
+
+  // 预览源站滚动部署或瞬时抖动导致在线会话核验返回 503 时，不清空本地登录态；只读请求自动退避重试一次。
+  if (
+    res.status === 503
+    && envelope?.error?.code === PREVIEW_CHECK_UNAVAILABLE_CODE
+    && retryAttempt < 1
+    && (method.toUpperCase() === 'GET' || method.toUpperCase() === 'HEAD')
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    return apiRequest<T>(path, options, retryAttempt + 1);
+  }
 
   if (res.status === 401) {
     // 带着会话去调业务接口却被 401 → 会话确实失效：清会话 + 广播，路由守卫会把用户送回登录页。
@@ -557,9 +571,9 @@ export function getConsumptionAlerts(alertId?: string): Promise<ApiResponse<Cons
   return apiRequest<ConsumptionAlertFeed>('/logs/consumption-alerts', { query: { limit: 10, alertId } });
 }
 
-export function grantRateRelief(alertId: string, scope: RateRelief['scope'], reason: string) {
+export function grantRateRelief(alertId: string, scope: RateRelief['scope'], reason: string, durationMinutes = 15) {
   return apiRequest<RateRelief>('/logs/consumption-alerts/rate-relief', {
-    method: 'POST', body: { alertId, scope, reason },
+    method: 'POST', body: { alertId, scope, reason, durationMinutes },
   });
 }
 
@@ -982,9 +996,6 @@ export function setPlatformEnabled(id: string, enabled: boolean): Promise<ApiRes
 export function claimPlatformToGateway(id: string): Promise<ApiResponse<PlatformItem>> {
   return apiRequest<PlatformItem>(`/platforms/${encodeURIComponent(id)}/claim`, { method: 'PUT' });
 }
-export function rotatePlatformApiKey(id: string, apiKey: string): Promise<ApiResponse<PlatformItem>> {
-  return apiRequest<PlatformItem>(`/platforms/${encodeURIComponent(id)}/api-key`, { method: 'PUT', body: { apiKey } });
-}
 export function deletePlatformApiKey(id: string): Promise<ApiResponse<PlatformItem>> {
   return apiRequest<PlatformItem>(`/platforms/${encodeURIComponent(id)}/api-key`, { method: 'DELETE' });
 }
@@ -1021,7 +1032,7 @@ export function deleteTenant(id: string): Promise<ApiResponse<TenantDeleteBlocke
 export function updateTeam(id: string, name: string): Promise<ApiResponse<TeamUpdateResult>> {
   return apiRequest<TeamUpdateResult>(`/teams/${encodeURIComponent(id)}`, { method: 'PUT', body: { name } });
 }
-/** 编辑上游（名称/类型/地址/并发/备注）。密钥不在这里改，走 rotatePlatformApiKey。 */
+/** 编辑上游（名称/类型/地址/并发/备注）。密钥不在这里改，走 rotatePlatformApiKeyWithTest。 */
 export function updatePlatform(id: string, req: UpdatePlatformRequest): Promise<ApiResponse<PlatformItem>> {
   return apiRequest<PlatformItem>(`/platforms/${encodeURIComponent(id)}`, { method: 'PUT', body: req });
 }
@@ -1041,9 +1052,6 @@ export function setModelEnabled(id: string, enabled: boolean): Promise<ApiRespon
 }
 export function claimModelToGateway(id: string): Promise<ApiResponse<ModelItem>> {
   return apiRequest<ModelItem>(`/models/${encodeURIComponent(id)}/claim`, { method: 'PUT' });
-}
-export function rotateModelApiKey(id: string, apiKey: string): Promise<ApiResponse<ModelItem>> {
-  return apiRequest<ModelItem>(`/models/${encodeURIComponent(id)}/api-key`, { method: 'PUT', body: { apiKey } });
 }
 export function deleteModelApiKey(id: string): Promise<ApiResponse<ModelItem>> {
   return apiRequest<ModelItem>(`/models/${encodeURIComponent(id)}/api-key`, { method: 'DELETE' });
@@ -1154,4 +1162,154 @@ export function getModelBindingProbe(logicalId: string, offeringId: string, requ
 }
 export function startModelBindingProbe(logicalId: string, offeringId: string, body: { clientRequestId: string; appCallerCode: string; maxCostUsd: number }): Promise<ApiResponse<ModelBindingProbeView>> {
   return apiRequest(`/logical-models/${encodeURIComponent(logicalId)}/offerings/${encodeURIComponent(offeringId)}/test`, { method: 'POST', body });
+}
+
+// ── 上游密钥闭环（控制台 A3，设计稿 DSN-7D11579A；契约见 ./keyLoopTypes.ts）────────────
+// 完整上游密钥只在「验证」「保存」两次请求里从浏览器发给服务端；响应只回头尾指纹。
+const keyTargetPath = (type: import('./keyLoopTypes').KeyTargetType) => (type === 'platform' ? 'platforms' : type === 'model' ? 'models' : 'exchanges');
+
+export function getProviderKeyOverview(): Promise<ApiResponse<import('./keyLoopTypes').ProviderKeyOverviewData>> {
+  return apiRequest('/key-loop/providers');
+}
+/** 「验证全部密钥」：立即对指定（缺省为全部）供应方做一次连接与鉴权验证，不产生模型调用费用 */
+export function verifyProviderKeys(platformIds?: string[]): Promise<ApiResponse<import('./keyLoopTypes').ProviderKeyOverviewData>> {
+  return apiRequest('/key-loop/providers/verify', { method: 'POST', body: { platformIds: platformIds ?? null } });
+}
+export function getModelKeyUsage(): Promise<ApiResponse<import('./keyLoopTypes').ModelKeyUsageData>> {
+  return apiRequest('/key-loop/models');
+}
+export function getExchangeKeyOverview(): Promise<ApiResponse<import('./keyLoopTypes').ExchangeKeyOverviewData>> {
+  return apiRequest('/key-loop/exchanges');
+}
+export function getModelChanges(modelId: string): Promise<ApiResponse<{ items: import('./keyLoopTypes').ModelChangeEntry[] }>> {
+  return apiRequest(`/key-loop/models/${encodeURIComponent(modelId)}/changes`);
+}
+/** 查询密钥验证与型号测试落库的第三方上游脱敏响应证据（仅 ConfigWrite 角色可读） */
+export function getKeyLoopEvidence(params: { correlationId?: string; requestId?: string; limit?: number }): Promise<ApiResponse<{ items: import('./keyLoopTypes').UpstreamEvidenceItem[] }>> {
+  return apiRequest('/key-loop/evidence', { query: params });
+}
+/** 保存前四步验证（只验证不保存）；useStoredKey=true 时用当前保存的密钥 */
+export function checkApiKey(type: import('./keyLoopTypes').KeyTargetType, id: string, body: import('./keyLoopTypes').KeyCheckRequest): Promise<ApiResponse<import('./keyLoopTypes').KeyCheckResult>> {
+  return apiRequest(`/${keyTargetPath(type)}/${encodeURIComponent(id)}/api-key/check`, { method: 'POST', body });
+}
+/** 保存密钥并（可选）开始自动测试；testScope 缺省等同原「更新密钥」行为 */
+export function rotatePlatformApiKeyWithTest(id: string, body: import('./keyLoopTypes').RotateKeyRequest): Promise<ApiResponse<import('./keyLoopTypes').RotateKeyResult<PlatformItem>>> {
+  return apiRequest(`/platforms/${encodeURIComponent(id)}/api-key`, { method: 'PUT', body });
+}
+export function rotateModelApiKeyWithTest(id: string, body: import('./keyLoopTypes').RotateKeyRequest): Promise<ApiResponse<import('./keyLoopTypes').RotateKeyResult<ModelItem>>> {
+  return apiRequest(`/models/${encodeURIComponent(id)}/api-key`, { method: 'PUT', body });
+}
+export function rotateExchangeApiKeyWithTest(id: string, body: import('./keyLoopTypes').RotateKeyRequest): Promise<ApiResponse<import('./keyLoopTypes').RotateKeyResult<ExchangeItem>>> {
+  return apiRequest(`/exchanges/${encodeURIComponent(id)}/api-key`, { method: 'PUT', body });
+}
+export function getRotationTest(id: string): Promise<ApiResponse<import('./keyLoopTypes').RotationTest>> {
+  return apiRequest(`/key-rotation-tests/${encodeURIComponent(id)}`);
+}
+export function listRotationTests(params: { targetType?: import('./keyLoopTypes').KeyTargetType; targetId?: string; limit?: number }): Promise<ApiResponse<{ items: import('./keyLoopTypes').RotationTest[] }>> {
+  return apiRequest('/key-rotation-tests', { query: params });
+}
+export function startRotationTest(body: import('./keyLoopTypes').StartRotationTestRequest): Promise<ApiResponse<{ rotationTestId: string }>> {
+  return apiRequest('/key-rotation-tests', { method: 'POST', body });
+}
+export function getModelTests(modelId: string): Promise<ApiResponse<import('./keyLoopTypes').ModelTestsData>> {
+  return apiRequest(`/models/${encodeURIComponent(modelId)}/tests`);
+}
+export function setModelProbe(modelId: string, enabled: boolean): Promise<ApiResponse<import('./keyLoopTypes').ProbeSettings>> {
+  return apiRequest(`/models/${encodeURIComponent(modelId)}/probe`, { method: 'PUT', body: { enabled } });
+}
+/**
+ * 运行一次型号测试：SSE 逐帧回调（start / delta / done / error）。
+ * 与 draftAppCallerIntent 同一套鉴权头与 base；不走 apiRequest，因为它一次性读完响应拿不到流。
+ */
+export async function runModelTest(
+  modelId: string,
+  body: import('./keyLoopTypes').ModelTestRequest,
+  onFrame: (frame: import('./keyLoopTypes').ModelTestFrame) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const token = getToken();
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/models/${encodeURIComponent(modelId)}/tests`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch (e) {
+    onFrame({ type: 'error', code: 'NETWORK_ERROR', message: e instanceof Error ? e.message : '网络请求失败，请稍后重试' });
+    return;
+  }
+  applyRenewedToken(response, token);
+  const contentType = response.headers.get('content-type') ?? '';
+  if (!response.ok || !response.body || !contentType.includes('text/event-stream')) {
+    let message = `测试服务返回 ${response.status}，请稍后重试`;
+    try {
+      const payload = JSON.parse(await response.text()) as { error?: { code?: string; message?: string } };
+      if (payload?.error?.message) message = payload.error.message;
+      onFrame({ type: 'error', code: payload?.error?.code ?? 'MODEL_TEST_UNAVAILABLE', message });
+    } catch {
+      onFrame({ type: 'error', code: 'MODEL_TEST_UNAVAILABLE', message });
+    }
+    return;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const chunks = buffer.split('\n\n');
+    buffer = chunks.pop() ?? '';
+    for (const chunk of chunks) {
+      const line = chunk.split('\n').find((item) => item.startsWith('data:'));
+      if (!line) continue;
+      try {
+        onFrame(JSON.parse(line.slice(5).trim()) as import('./keyLoopTypes').ModelTestFrame);
+      } catch {
+        /* 半帧或心跳，跳过 */
+      }
+    }
+  }
+}
+
+// ───────────────────────────── 概览控制台 A3（B8 / F12）─────────────────────────────
+export function getOverviewConsole(
+  range: import('./overviewConsoleTypes').OverviewConsoleRange = '24h',
+): Promise<ApiResponse<import('./overviewConsoleTypes').OverviewConsoleResponse>> {
+  return apiRequest('/overview/console', { query: { range } });
+}
+
+// ───────────────────── 方案 A：多额度口袋组与 Bark 告警中心 ─────────────────────
+export async function getPocketGroups(platformId?: string): Promise<ApiResponse<{ items: import('./types').PocketGroupItem[] }>> {
+  return apiRequest('/pocket-groups', { query: { platformId } });
+}
+
+export async function createPocketGroup(body: import('./types').UpsertPocketGroupRequest): Promise<ApiResponse<import('./types').PocketGroupItem>> {
+  return apiRequest('/pocket-groups', { method: 'POST', body });
+}
+
+export async function updatePocketGroup(id: string, body: import('./types').UpsertPocketGroupRequest): Promise<ApiResponse<import('./types').PocketGroupItem>> {
+  return apiRequest(`/pocket-groups/${encodeURIComponent(id)}`, { method: 'PUT', body });
+}
+
+export async function recoverPocketSlot(id: string, slot: number): Promise<ApiResponse<import('./types').RecoverPocketSlotResult>> {
+  return apiRequest(`/pocket-groups/${encodeURIComponent(id)}/pockets/${slot}/recover`, { method: 'POST' });
+}
+
+export async function deletePocketGroup(id: string): Promise<ApiResponse<{ deleted: boolean; id: string }>> {
+  return apiRequest(`/pocket-groups/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function getBarkAlertSettings(): Promise<ApiResponse<import('./types').BarkAlertSettings>> {
+  return apiRequest('/bark-alerts');
+}
+
+export async function saveBarkAlertSettings(body: import('./types').SaveBarkAlertSettingsRequest): Promise<ApiResponse<import('./types').BarkAlertSettings>> {
+  return apiRequest('/bark-alerts', { method: 'PUT', body });
+}
+
+export async function testBarkAlert(body: { kind: 'pocket_switch' | 'all_unavailable' | 'refill_recovered'; deviceId?: string }): Promise<ApiResponse<import('./types').TestBarkAlertResult>> {
+  return apiRequest('/bark-alerts/test', { method: 'POST', body });
 }

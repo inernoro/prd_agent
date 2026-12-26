@@ -18,6 +18,7 @@ import { PageBody, PageHeader, PageShell, DetailsBlock } from '@/components/Page
 import './GatewaySettingsPage.css';
 import { GAP } from '@/lib/surface';
 import { FIELD_LABEL, HINT_TEXT, MONO_META, SECTION_TITLE } from '@/lib/typography';
+import { BarkAlertCenterCard } from '@/components/a3/BarkAlertCenterCard';
 
 type ModelSource = 'auto' | 'pool' | 'model';
 
@@ -339,6 +340,8 @@ export function GatewaySettingsPage() {
             </div>
           </div>
         </Card>
+
+        <BarkAlertCenterCard />
 
         <DetailsBlock title="系统功能与调用用途">
           <ul className="lg-gws-consumers" style={{ display: 'grid', gap: GAP.normal, margin: 0, padding: 0, listStyle: 'none' }}>

@@ -1,0 +1,14 @@
+{
+ "design": "DSN-7D11579A",
+ "path": "design/llmgw-console",
+ "note": "版本登记由程序写入（version-diff.mjs --register）。commit 是发布时的来源提交；tag 只在本地，供 git 计算差异。",
+ "versions": [
+  {
+   "version": 1,
+   "commit": "59752c3b78090aa97c7f6d7eefd46e2bd57f2151",
+   "tag": "design/DSN-7D11579A/v1",
+   "committedAt": "2026-12-20T00:23:36+08:00",
+   "subject": "docs(llmgw): 设计稿讨论来源改为需求方原话并刷新门禁记录"
+  }
+ ]
+}

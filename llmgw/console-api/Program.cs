@@ -1,6 +1,10 @@
 using PrdAgent.LlmGw.Logs;
 using PrdAgent.LlmGw.ModelUpgrades;
 using PrdAgent.LlmGw.ModelReferences;
+using PrdAgent.LlmGw.Overview;
+using PrdAgent.LlmGw.KeyLoop;
+using PrdAgent.LlmGw.KeyPockets;
+using PrdAgent.LlmGw.Alerts;
 // AI 大模型网关 —— 独立观测/登录后端（与 MAP 物理隔离）。
 //
 // 设计意图（见 doc/design.platform.llm-gateway.physical-isolation.md）：
@@ -203,12 +207,50 @@ builder.Services
                 if (context.Principal is not { } user || !GwJwt.IsPreviewSession(user)) return;
                 var now = DateTime.UtcNow;
                 if (mapPreviewScope is null || mapPreviewOrigin is null || user.FindFirst(GwJwt.PreviewScopeClaim)?.Value != mapPreviewScope
-                    || context.SecurityToken.ValidTo <= now
-                    || !await MapSsoTicketStore.IsSourceActiveAsync(mapSsoTickets, mapPreviewScope, mapPreviewOrigin,
-                        user.FindFirst(GwJwt.PreviewSessionClaim)!.Value, now, context.HttpContext.RequestAborted,
-                        row => AuditPreviewCheck(context.HttpContext, "request", row)))
+                    || context.SecurityToken.ValidTo <= now)
+                {
                     context.Fail("MAP preview session is no longer active");
-            }
+                    return;
+                }
+                var outcome = await MapSsoTicketStore.VerifySourceStateAsync(
+                    mapSsoTickets,
+                    mapPreviewScope,
+                    mapPreviewOrigin,
+                    user.FindFirst(GwJwt.PreviewSessionClaim)!.Value,
+                    now,
+                    context.HttpContext.RequestAborted,
+                    row => AuditPreviewCheck(context.HttpContext, "request", row));
+                if (outcome == PreviewSourceCheckOutcome.Active) return;
+                if (outcome == PreviewSourceCheckOutcome.Unavailable)
+                {
+                    // Fail-closed（绝不放行未核验请求），但由 OnChallenge 返回 503 而非 401，
+                    // 防止预览源站滚动升级或瞬时网络抖动误清空浏览器 localStorage 登录态。
+                    context.HttpContext.Items["PreviewSessionCheckUnavailable"] = true;
+                    context.Fail("MAP preview session check temporarily unavailable");
+                    return;
+                }
+                context.Fail("MAP preview session is no longer active");
+            },
+            OnChallenge = async context =>
+            {
+                if (!context.HttpContext.Items.ContainsKey("PreviewSessionCheckUnavailable")
+                    || context.Response.HasStarted)
+                {
+                    return;
+                }
+                context.HandleResponse();
+                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                context.Response.Headers.RetryAfter = "2";
+                await context.Response.WriteAsJsonAsync(new
+                {
+                    success = false,
+                    error = new
+                    {
+                        code = "PREVIEW_SESSION_CHECK_UNAVAILABLE",
+                        message = "预览登录状态核验暂时不可用，正在恢复，请稍后重试",
+                    },
+                });
+            },
         };
     });
 builder.Services.AddAuthorization(options =>
@@ -273,6 +315,9 @@ builder.Services.ConfigureHttpJsonOptions(o =>
 
 builder.Services.AddModelReferences(gatewayDatabase, mapDatabase, config, internalTenantId);
 builder.Services.AddModelUpgrades(gatewayDatabase, mapDatabase, config, internalTenantId);
+builder.Services.AddKeyLoop(gatewayDatabase, mapDatabase, config, internalTenantId);
+builder.Services.AddBarkAlerts(gatewayDatabase, config);
+builder.Services.AddPocketGroups(gatewayDatabase, mapDatabase, config, internalTenantId);
 
 var app = builder.Build();
 
@@ -2882,16 +2927,16 @@ app.MapGet("/gw/logs", async (
     string? sourceSystem, string? ingressProtocol, string? modelPolicy, string? releaseCommit,
     string? runId, string? requestId, string? sessionId, string? modelPoolId,
     string? serviceKeyId, string? clientCode, string? environment,
-    string? operation, string? view, string? platformId, bool? groupTasks, string? taskAnchor) =>
+    string? operation, string? view, string? platformId, bool? groupTasks, string? taskAnchor, string? purpose) =>
 {
     var p = page is > 0 ? page.Value : 1;
     var ps = pageSize is > 0 and <= 500 ? pageSize.Value : 50;
 
     var (fromUtc, toUtc) = ResolveRange(from, to, defaultDays: 7);
-    var filter = TenantAccess.FilterTeamScope(http, BuildFilter(fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, runId, requestId, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation, view, platformId));
+    var filter = TenantAccess.FilterTeamScope(http, BuildFilter(fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, runId, requestId, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation, view, platformId: platformId, purpose: purpose));
 
     var members = !string.IsNullOrEmpty(taskAnchor);
-    if (members || groupTasks == true)
+    if ((members || groupTasks == true) && string.IsNullOrWhiteSpace(purpose))
     {
         // Task mode is restricted to logical business requests.
         filter &= BuildBusinessOperationFilter();
@@ -2905,17 +2950,21 @@ app.MapGet("/gw/logs", async (
         }
     }
 
-    var total = await logs.CountDocumentsAsync(filter);
+    var totalTask = logs.CountDocumentsAsync(filter, cancellationToken: http.RequestAborted);
     // 排序必须带唯一 tiebreaker。只按 StartedAt 排时，并列的文档在两次查询之间不保证同序
     // （StartedAt 是毫秒精度，忙时并列很常见），跨页边界就会重复一批、漏掉一批。
     // 前端改成瀑布累加后这不再只是「某页重复一行」：重复行把 rows.length 顶高，
     // `rows.length < total` 提前变假，用户看到「已全部加载」而记录其实还缺。
-    var docs = await logs.Aggregate().Match(filter)
+    var docsTask = logs.Aggregate().Match(filter)
         .Sort(members ? Builders<BsonDocument>.Sort.Ascending("StartedAt").Ascending("_id")
             : Builders<BsonDocument>.Sort.Descending("StartedAt").Ascending("_id"))
         .Skip((p - 1) * ps)
         .Limit(ps)
+        .AppendStage<BsonDocument>(LogTaskQuery.SummaryPreProjectStage)
         .WithAmounts().ToListAsync(http.RequestAborted);
+    await Task.WhenAll(totalTask, docsTask);
+    var total = await totalTask;
+    var docs = await docsTask;
 
     await LogAppCallerNames.FillMissingAsync(http, docs, gatewayDatabase, mapDatabase, internalTenantId);
     var data = new LogsListData
@@ -2928,44 +2977,73 @@ app.MapGet("/gw/logs", async (
     return Json(ApiEnvelope<LogsListData>.Ok(data), jsonOptions);
 }).RequireAuthorization("LogsRead");
 
-// ───────────────────────────── 元信息（需鉴权）─────────────────────────────
+// ───────────────────────────── 元信息（需鉴权，60 秒租户级内存缓存 + 12 路并发）─────────────────────────────
+var logsMetaCache = new System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime ExpiresAtUtc, LogsMeta Data)>(StringComparer.Ordinal);
 app.MapGet("/gw/logs/meta", async (HttpContext http) =>
 {
-    var since = DateTime.UtcNow.AddDays(-30);
-    var recent = TenantAccess.FilterTeamScope(http, Builders<BsonDocument>.Filter.Gte("StartedAt", since));
-
-    var modelsRaw = await logs.Distinct<string>("Model", recent).ToListAsync();
-    var statusesRaw = await logs.Distinct<string>("Status", recent).ToListAsync();
-    var providersRaw = await logs.Distinct<string>("Provider", recent).ToListAsync();
-    var appCallersRaw = await logs.Distinct<string>("AppCallerCode", recent).ToListAsync();
-    var transportsRaw = await logs.Distinct<string>("GatewayTransport", recent).ToListAsync();
-    var requestTypesRaw = await logs.Distinct<string>("RequestType", recent).ToListAsync();
-    var sourceSystemsRaw = await logs.Distinct<string>("SourceSystem", recent).ToListAsync();
-    var ingressProtocolsRaw = await logs.Distinct<string>("IngressProtocol", recent).ToListAsync();
-    var modelPoliciesRaw = await logs.Distinct<string>("ModelPolicy", recent).ToListAsync();
-    var serviceKeyIdsRaw = await logs.Distinct<string>("ServiceKeyId", recent).ToListAsync();
-    var clientCodesRaw = await logs.Distinct<string>("ClientCode", recent).ToListAsync();
-    var environmentsRaw = await logs.Distinct<string>("Environment", recent).ToListAsync();
-
-    return Json(ApiEnvelope<LogsMeta>.Ok(new LogsMeta
+    var access = TenantAccess.GetRequired(http);
+    var isTenantWide = access.Role is LlmGwTenantRoles.Owner or LlmGwTenantRoles.Admin or LlmGwTenantRoles.Billing;
+    var teamScopeKey = isTenantWide
+        ? "*"
+        : $"u:{access.UserId}:{access.ExternalUserId}|t:{string.Join(",", access.TeamIds.OrderBy(x => x, StringComparer.Ordinal))}";
+    var cacheKey = $"{access.TenantId}::{teamScopeKey}";
+    var nowUtc = DateTime.UtcNow;
+    if (logsMetaCache.TryGetValue(cacheKey, out var cachedMeta) && cachedMeta.ExpiresAtUtc > nowUtc)
     {
-        Models = NormalizeDistinct(modelsRaw, 200),
-        Statuses = NormalizeDistinct(statusesRaw, 80),
-        Providers = NormalizeDistinct(providersRaw, 200),
-        AppCallers = NormalizeDistinct(appCallersRaw, 300),
-        Transports = NormalizeDistinct(transportsRaw, 40),
-        RequestTypes = NormalizeDistinct(requestTypesRaw, 80),
-        SourceSystems = NormalizeDistinct(sourceSystemsRaw, 80),
-        IngressProtocols = NormalizeDistinct(ingressProtocolsRaw, 80),
-        ModelPolicies = NormalizeDistinct(modelPoliciesRaw, 40),
-        ServiceKeyIds = NormalizeDistinct(serviceKeyIdsRaw, 300),
-        ClientCodes = NormalizeDistinct(clientCodesRaw, 300),
-        Environments = NormalizeDistinct(environmentsRaw, 20),
+        return Json(ApiEnvelope<LogsMeta>.Ok(cachedMeta.Data), jsonOptions);
+    }
+
+    var since = nowUtc.AddDays(-30);
+    var recent = TenantAccess.FilterTeamScope(http, Builders<BsonDocument>.Filter.Gte("StartedAt", since));
+    var ct = http.RequestAborted;
+
+    var modelsTask = logs.Distinct<string>("Model", recent, cancellationToken: ct).ToListAsync(ct);
+    var statusesTask = logs.Distinct<string>("Status", recent, cancellationToken: ct).ToListAsync(ct);
+    var providersTask = logs.Distinct<string>("Provider", recent, cancellationToken: ct).ToListAsync(ct);
+    var appCallersTask = logs.Distinct<string>("AppCallerCode", recent, cancellationToken: ct).ToListAsync(ct);
+    var transportsTask = logs.Distinct<string>("GatewayTransport", recent, cancellationToken: ct).ToListAsync(ct);
+    var requestTypesTask = logs.Distinct<string>("RequestType", recent, cancellationToken: ct).ToListAsync(ct);
+    var sourceSystemsTask = logs.Distinct<string>("SourceSystem", recent, cancellationToken: ct).ToListAsync(ct);
+    var ingressProtocolsTask = logs.Distinct<string>("IngressProtocol", recent, cancellationToken: ct).ToListAsync(ct);
+    var modelPoliciesTask = logs.Distinct<string>("ModelPolicy", recent, cancellationToken: ct).ToListAsync(ct);
+    var serviceKeyIdsTask = logs.Distinct<string>("ServiceKeyId", recent, cancellationToken: ct).ToListAsync(ct);
+    var clientCodesTask = logs.Distinct<string>("ClientCode", recent, cancellationToken: ct).ToListAsync(ct);
+    var environmentsTask = logs.Distinct<string>("Environment", recent, cancellationToken: ct).ToListAsync(ct);
+
+    await Task.WhenAll(
+        modelsTask, statusesTask, providersTask, appCallersTask,
+        transportsTask, requestTypesTask, sourceSystemsTask, ingressProtocolsTask,
+        modelPoliciesTask, serviceKeyIdsTask, clientCodesTask, environmentsTask);
+
+    var builtMeta = new LogsMeta
+    {
+        Models = NormalizeDistinct(await modelsTask, 200),
+        Statuses = NormalizeDistinct(await statusesTask, 80),
+        Providers = NormalizeDistinct(await providersTask, 200),
+        AppCallers = NormalizeDistinct(await appCallersTask, 300),
+        Transports = NormalizeDistinct(await transportsTask, 40),
+        RequestTypes = NormalizeDistinct(await requestTypesTask, 80),
+        SourceSystems = NormalizeDistinct(await sourceSystemsTask, 80),
+        IngressProtocols = NormalizeDistinct(await ingressProtocolsTask, 80),
+        ModelPolicies = NormalizeDistinct(await modelPoliciesTask, 40),
+        ServiceKeyIds = NormalizeDistinct(await serviceKeyIdsTask, 300),
+        ClientCodes = NormalizeDistinct(await clientCodesTask, 300),
+        Environments = NormalizeDistinct(await environmentsTask, 20),
         Operations = ["invoke", "submit", "status", "download", "cancel", "probe"],
-    }), jsonOptions);
+    };
+
+    if (logsMetaCache.Count > 128)
+    {
+        foreach (var kv in logsMetaCache)
+        {
+            if (kv.Value.ExpiresAtUtc <= nowUtc) logsMetaCache.TryRemove(kv.Key, out _);
+        }
+    }
+    logsMetaCache[cacheKey] = (nowUtc.AddSeconds(60), builtMeta);
+    return Json(ApiEnvelope<LogsMeta>.Ok(builtMeta), jsonOptions);
 }).RequireAuthorization("LogsRead");
 
-// ───────────────────────────── 时间序列（需鉴权）─────────────────────────────
+// ───────────────────────────── 时间序列（需鉴权，数据库端直接按 UTC 日分组）─────────────────────────────
 app.MapGet("/gw/logs/timeseries", async (
     HttpContext http,
     string? from, string? to, string? model, string? status,
@@ -2973,27 +3051,24 @@ app.MapGet("/gw/logs/timeseries", async (
     string? sourceSystem, string? ingressProtocol, string? modelPolicy, string? releaseCommit,
     string? runId, string? requestId, string? sessionId, string? modelPoolId,
     string? serviceKeyId, string? clientCode, string? environment,
-    string? operation, string? view, string? platformId) =>
+    string? operation, string? view, string? platformId, string? purpose) =>
 {
     var (fromUtc, toUtc) = ResolveRange(from, to, defaultDays: 7);
-    var filter = TenantAccess.FilterTeamScope(http, BuildFilter(fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, runId, requestId, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation, view, platformId));
+    var filter = TenantAccess.FilterTeamScope(http, BuildFilter(fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, runId, requestId, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation, view, platformId: platformId, purpose: purpose));
 
-    // 仅取 StartedAt 字段做内存分组（按 UTC 日期）。
-    var projection = Builders<BsonDocument>.Projection.Include("StartedAt");
-    var docs = await logs.Find(filter).Project(projection).ToListAsync();
+    var grouped = await logs.Aggregate()
+        .Match(filter & Builders<BsonDocument>.Filter.Ne("StartedAt", BsonNull.Value))
+        .Group(new BsonDocument
+        {
+            { "_id", new BsonDocument("$dateToString", new BsonDocument { { "format", "%Y-%m-%d" }, { "date", "$StartedAt" } }) },
+            { "count", new BsonDocument("$sum", 1) },
+        })
+        .Sort(Builders<BsonDocument>.Sort.Ascending("_id"))
+        .ToListAsync(http.RequestAborted);
 
-    var buckets = new Dictionary<string, int>();
-    foreach (var d in docs)
-    {
-        var started = d.AsNullableUtcDateTime("StartedAt");
-        if (started is null) continue;
-        var key = started.Value.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-        buckets[key] = buckets.TryGetValue(key, out var c) ? c + 1 : 1;
-    }
-
-    var items = buckets
-        .OrderBy(kv => kv.Key, StringComparer.Ordinal)
-        .Select(kv => new TimeseriesPoint { Date = kv.Key, Count = kv.Value })
+    var items = grouped
+        .Where(d => d.Contains("_id") && d["_id"].IsString)
+        .Select(d => new TimeseriesPoint { Date = d["_id"].AsString, Count = d.GetValue("count", 0).ToInt32() })
         .ToList();
 
     return Json(ApiEnvelope<TimeseriesData>.Ok(new TimeseriesData { Items = items }), jsonOptions);
@@ -3007,11 +3082,11 @@ app.MapGet("/gw/logs/summary", async (
     string? sourceSystem, string? ingressProtocol, string? modelPolicy, string? releaseCommit,
     string? runId, string? requestId, string? sessionId, string? modelPoolId,
     string? serviceKeyId, string? clientCode, string? environment,
-    string? operation, string? view, string? platformId) =>
+    string? operation, string? view, string? platformId, string? purpose) =>
 {
     var (fromUtc, toUtc) = ResolveRange(from, to, defaultDays: 7);
-    var filter = TenantAccess.FilterTeamScope(http, BuildFilter(fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, runId, requestId, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation, view, platformId));
-    var physicalFilter = TenantAccess.FilterTeamScope(http, BuildFilter(fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, runId, requestId, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation: null, view: "physical", platformId: platformId));
+    var filter = TenantAccess.FilterTeamScope(http, BuildFilter(fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, runId, requestId, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation, view, platformId: platformId, purpose: purpose));
+    var physicalFilter = TenantAccess.FilterTeamScope(http, BuildFilter(fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, runId, requestId, sessionId, modelPoolId, serviceKeyId, clientCode, environment, operation: null, view: "physical", platformId: platformId, purpose: purpose));
     var projection = Builders<BsonDocument>.Projection
         .Include("Status")
         .Include("DurationMs")
@@ -3040,8 +3115,11 @@ app.MapGet("/gw/logs/summary", async (
         .Include("Model")
         .Include("Provider")
         .Include("ProviderAttempts");
-    var docs = await logs.Aggregate().Match(filter).ForSummary().Project<BsonDocument>(projection).ToListAsync(http.RequestAborted);
-    var physicalDocs = await logs.Find(physicalFilter).Project(projection).ToListAsync();
+    var docsTask = logs.Aggregate().Match(filter).AppendStage<BsonDocument>(LogTaskQuery.SummaryPreProjectStage).ForSummary().Project<BsonDocument>(projection).ToListAsync(http.RequestAborted);
+    var physicalDocsTask = logs.Find(physicalFilter).Project(projection).ToListAsync(http.RequestAborted);
+    await Task.WhenAll(docsTask, physicalDocsTask);
+    var docs = await docsTask;
+    var physicalDocs = await physicalDocsTask;
     var physicalAttempts = physicalDocs
         .SelectMany(MapProviderAttempts)
         .Where(IsUpstreamProviderAttempt)
@@ -3420,7 +3498,7 @@ app.MapGet("/gw/logs/sessions", async (
     string? model, string? status, string? provider, string? appCallerCode, string? transport, string? requestType,
     string? sourceSystem, string? ingressProtocol, string? modelPolicy, string? releaseCommit,
     string? runId, string? requestId, string? sessionId, string? modelPoolId,
-    string? serviceKeyId, string? clientCode, string? environment, string? platformId) =>
+    string? serviceKeyId, string? clientCode, string? environment, string? platformId, string? purpose) =>
 {
     var p = page is > 0 ? page.Value : 1;
     var ps = pageSize is > 0 and <= 500 ? pageSize.Value : 50;
@@ -3429,7 +3507,7 @@ app.MapGet("/gw/logs/sessions", async (
     // platformId 必须跟着传：前端会话页与请求页共用同一份筛选参数，
     // 这里不收的话，用户从平台行「查看日志」深链进来切到会话页，
     // 界面上平台筛选还亮着，列出来的却是所有平台的会话——筛选条件在说谎。
-    var filter = TenantAccess.FilterTeamScope(http, BuildFilter(fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, runId, requestId, sessionId, modelPoolId, serviceKeyId, clientCode, environment, view: "logical", platformId: platformId));
+    var filter = TenantAccess.FilterTeamScope(http, BuildFilter(fromUtc, toUtc, model, status, provider, appCallerCode, transport, requestType, sourceSystem, ingressProtocol, modelPolicy, releaseCommit, runId, requestId, sessionId, modelPoolId, serviceKeyId, clientCode, environment, view: "logical", platformId: platformId, purpose: purpose));
 
     var docs = await logs.Find(filter)
         .Sort(Builders<BsonDocument>.Sort.Descending("StartedAt"))
@@ -3770,6 +3848,10 @@ var upstreamProxies = new UpstreamProxyService(gatewayDatabase, config, internal
 upstreamProxies.MapEndpoints(app, jsonOptions);
 app.MapModelUpgrades(jsonOptions);
 app.MapModelReferences(jsonOptions);
+app.MapOverviewConsoleEndpoints(gatewayDatabase, mapDatabase, config, jsonOptions, internalTenantId, gitCommit);
+app.MapKeyLoopEndpoints(jsonOptions);
+app.MapBarkAlertEndpoints(jsonOptions);
+app.MapPocketGroupEndpoints(jsonOptions);
 
 app.MapGet("/gw/platforms", async (HttpContext http) =>
 {
@@ -6142,9 +6224,12 @@ app.MapGet("/gw/logical-models/{id}/call-trace", async (HttpContext http, string
     // SkipReason 打架——同一屏给两个互相矛盾的答案，比不给还糟。
     var candidates = item.Offerings
         .Select(x => new CallTracePlanner.RouteCandidate(
-            x.Id, x.Priority, x.Weight, x.HealthStatus, x.Enabled, x.TargetUsable))
+            x.Id, x.Priority, x.Weight, x.HealthStatus, x.Enabled, x.TargetUsable, x.AvgLatencyMs))
         .ToList();
-    var weighted = CallTracePlanner.IsWeighted(item.RoutingStrategy);
+    var strategy = CallTracePlanner.NormalizeStrategy(item.RoutingStrategy) ?? CallTracePlanner.StrategyPriority;
+    var weighted = strategy == CallTracePlanner.StrategyWeighted;
+    var roundRobin = strategy == CallTracePlanner.StrategyRoundRobin;
+    var leastLatency = strategy == CallTracePlanner.StrategyLeastLatency;
     var nameById = item.Offerings.ToDictionary(
         x => x.Id,
         x => x.ProviderName is { Length: > 0 } p ? $"{p} 的 {x.UpstreamModelId ?? x.TargetName}" : x.TargetName,
@@ -6178,7 +6263,7 @@ app.MapGet("/gw/logical-models/{id}/call-trace", async (HttpContext http, string
         .Select(routeId => nameById.TryGetValue(routeId, out var label) ? label : routeId)
         .OrderBy(x => x, StringComparer.Ordinal)
         .ToList();
-    var conclusionCore = CallTracePlanner.Conclusion(candidates, weighted,
+    var conclusionCore = CallTracePlanner.ConclusionByStrategy(candidates, strategy,
         routeId => nameById.TryGetValue(routeId, out var label) ? label : routeId,
         halfOpenProbeLabels);
 
@@ -6333,9 +6418,12 @@ app.MapGet("/gw/logical-models/{id}/call-trace", async (HttpContext http, string
             ? "没有配授权名单，所有调用方都能点名它。"
             : $"只有名单里这 {item.AllowedAppCallerCodes.Count} 个调用方能点名它，别人点名会被拒。";
 
+    var rrPool = roundRobin ? CallTracePlanner.RoundRobinShare(candidates) : [];
     var share = weighted
         ? CallTracePlanner.WeightShare(candidates).ToDictionary(x => x.Id, x => x.Percent, StringComparer.Ordinal)
-        : new Dictionary<string, double>(StringComparer.Ordinal);
+        : roundRobin && rrPool.Count > 1
+            ? rrPool.ToDictionary(x => x.Id, x => x.Percent, StringComparer.Ordinal)
+            : new Dictionary<string, double>(StringComparer.Ordinal);
     var modelById = modelDocs.Where(x => x.GetStringOrEmpty("_id").Length > 0)
         .ToDictionary(x => x.GetStringOrEmpty("_id"), StringComparer.Ordinal);
     var offeringById = offeringDocs.Where(x => x.GetStringOrEmpty("_id").Length > 0)
@@ -6365,8 +6453,9 @@ app.MapGet("/gw/logical-models/{id}/call-trace", async (HttpContext http, string
     var usesCatalogCount = unnamedCallers.Count(x => x.Reach == nameof(CallTracePlanner.CallerReach.UsesModelCatalog));
     var rejectedCount = unnamedCallers.Count(x => x.Reach == nameof(CallTracePlanner.CallerReach.TrafficRejected));
     var eligibleCount = candidates.Count(x => CallTracePlanner.SkipReason(x) is null);
-    var queue = CallTracePlanner.Queue(candidates, weighted, 0);
+    var queue = CallTracePlanner.QueueByStrategy(candidates, strategy, 0);
     var headLabel = queue.Count > 0 && nameById.TryGetValue(queue[0].Id, out var headName) ? headName : null;
+    var activeShareCount = share.Count;
     var protocols = item.Offerings
         .Where(x => CallTracePlanner.SkipReason(new CallTracePlanner.RouteCandidate(
             x.Id, x.Priority, x.Weight, x.HealthStatus, x.Enabled, x.TargetUsable)) is null)
@@ -6425,7 +6514,7 @@ app.MapGet("/gw/logical-models/{id}/call-trace", async (HttpContext http, string
             Question = "还有线路参与吗（停用 / 熔断的先剔掉）",
             Branches =
             [
-                new() { Label = $"有 {eligibleCount} 条", Outcome = "排队：健康优先 → 顺位 → 标识",
+                new() { Label = $"有 {eligibleCount} 条", Outcome = leastLatency ? "排队：健康优先 → 最低延迟 → 顺位 → 标识" : "排队：健康优先 → 顺位 → 标识",
                         State = StateOf(hasEligibleRoute, hasEligibleRoute), Note = $"共 {candidates.Count} 条线路" },
                 new() { Label = "一条都没有", Outcome = "拒绝：全被停用或摘掉",
                         State = StateOf(!hasEligibleRoute, !hasEligibleRoute) },
@@ -6434,20 +6523,32 @@ app.MapGet("/gw/logical-models/{id}/call-trace", async (HttpContext http, string
         new()
         {
             Id = "pick",
-            Question = weighted ? "按权重分配" : "按顺位挑一条",
+            Question = weighted
+                ? "按权重分配"
+                : roundRobin
+                    ? "按均匀轮询分配"
+                    : leastLatency
+                        ? "按近期最低延迟挑一条"
+                        : "按顺位挑一条",
             Branches = weighted
                 ?
                 [
                     new() { Label = "分到各条线路", Outcome = "落点由请求本身派生，只给比例不指名",
-                            State = StateOf(hasEligibleRoute, hasEligibleRoute), Note = $"{eligibleCount} 条参与分配" },
+                            State = StateOf(hasEligibleRoute, hasEligibleRoute), Note = $"{(activeShareCount > 0 ? activeShareCount : eligibleCount)} 条参与分配" },
                 ]
-                :
-                [
-                    new() { Label = "队首", Outcome = headLabel is { Length: > 0 } ? $"落到 {headLabel}" : "没有队首",
-                            State = StateOf(headLabel is { Length: > 0 }, hasEligibleRoute) },
-                    new() { Label = "队首失败", Outcome = eligibleCount > 1 ? $"往下换，还有 {eligibleCount - 1} 条后备" : "没有后备，这次调用失败",
-                            State = "possible" },
-                ],
+                : roundRobin && activeShareCount > 1
+                    ?
+                    [
+                        new() { Label = "均匀轮询各条线路", Outcome = "落点由请求本身派生，同档线路 1:1 均匀轮询，不固定死守单一顺位",
+                                State = StateOf(hasEligibleRoute, hasEligibleRoute), Note = $"{activeShareCount} 条参与轮询" },
+                    ]
+                    :
+                    [
+                        new() { Label = "队首", Outcome = headLabel is { Length: > 0 } ? $"落到 {headLabel}" : "没有队首",
+                                State = StateOf(headLabel is { Length: > 0 }, hasEligibleRoute) },
+                        new() { Label = "队首失败", Outcome = eligibleCount > 1 ? $"往下换，还有 {eligibleCount - 1} 条后备" : "没有后备，这次调用失败",
+                                State = "possible" },
+                    ],
         },
         new()
         {
@@ -6516,9 +6617,9 @@ app.MapPost("/gw/logical-models", async (HttpContext http, [FromBody] CreateLogi
         return Json(ApiEnvelope<LogicalModelItem>.Fail("INVALID_NAME", "模型名称长度必须为 2 到 120"), jsonOptions, 400);
     if (modelType.Length is < 2 or > 40 || !System.Text.RegularExpressions.Regex.IsMatch(modelType, "^[a-z0-9-]+$"))
         return Json(ApiEnvelope<LogicalModelItem>.Fail("INVALID_MODEL_TYPE", "模型类型格式不正确"), jsonOptions, 400);
-    var strategy = (body?.RoutingStrategy ?? "priority").Trim().ToLowerInvariant();
-    if (strategy is not ("priority" or "weighted"))
-        return Json(ApiEnvelope<LogicalModelItem>.Fail("INVALID_STRATEGY", "路由策略仅支持 priority 或 weighted"), jsonOptions, 400);
+    var strategy = CallTracePlanner.NormalizeStrategy(body?.RoutingStrategy ?? "priority");
+    if (strategy is null)
+        return Json(ApiEnvelope<LogicalModelItem>.Fail("INVALID_STRATEGY", "路由策略仅支持 priority、weighted、round_robin 或 least_latency"), jsonOptions, 400);
 
     var tenantId = TenantAccess.GetRequired(http).TenantId;
     var normalized = publicId.ToLowerInvariant();
@@ -6987,9 +7088,9 @@ app.MapPut("/gw/logical-models/{id}", async (HttpContext http, string id, [FromB
     }
     if (body.RoutingStrategy is not null)
     {
-        var strategy = body.RoutingStrategy.Trim().ToLowerInvariant();
-        if (strategy is not ("priority" or "weighted"))
-            return Json(ApiEnvelope<LogicalModelItem>.Fail("INVALID_STRATEGY", "路由策略仅支持 priority 或 weighted"), jsonOptions, 400);
+        var strategy = CallTracePlanner.NormalizeStrategy(body.RoutingStrategy);
+        if (strategy is null)
+            return Json(ApiEnvelope<LogicalModelItem>.Fail("INVALID_STRATEGY", "路由策略仅支持 priority、weighted、round_robin 或 least_latency"), jsonOptions, 400);
         updates.Add(Builders<BsonDocument>.Update.Set("RoutingStrategy", strategy));
     }
     if (body.Capabilities is not null)
@@ -11754,29 +11855,69 @@ app.MapGet("/gw/service-keys", async (HttpContext http) =>
         .Sort(Builders<BsonDocument>.Sort.Descending("CreatedAt"))
         .Limit(500)
         .ToListAsync();
-    var items = docs.Select(d => new ServiceKeyItem
+    var teamIds = docs
+        .Select(d => d.AsNullableString("TeamId"))
+        .Where(id => !string.IsNullOrWhiteSpace(id))
+        .Select(id => id!)
+        .Distinct(StringComparer.Ordinal)
+        .ToList();
+    var teamNamesById = teamIds.Count == 0
+        ? new Dictionary<string, string>(StringComparer.Ordinal)
+        : (await teams.Find(x => x.TenantId == access.TenantId && teamIds.Contains(x.Id))
+            .ToListAsync())
+            .Where(t => !string.IsNullOrWhiteSpace(t.Name))
+            .ToDictionary(t => t.Id, t => t.Name, StringComparer.Ordinal);
+    var nowUtc = DateTime.UtcNow;
+    var items = docs.Select(d =>
     {
-        Id = d.GetStringOrEmpty("_id"),
-        Name = d.GetStringOrEmpty("Name"),
-        KeyPrefix = d.AsNullableString("KeyPrefix") ?? "gwk_",
-        Enabled = d.AsNullableBool("Enabled") ?? false,
-        TeamId = d.AsNullableString("TeamId"),
-        CreatedByUsername = d.AsNullableString("CreatedByUsername"),
-        SourceSystem = d.AsNullableString("SourceSystem") ?? "external",
-        ClientCode = d.AsNullableString("ClientCode") ?? d.AsNullableString("SourceSystem") ?? "历史未标注",
-        Environment = d.AsNullableString("Environment") ?? "unknown",
-        Purpose = d.AsNullableString("Purpose") ?? (string.Equals(d.AsNullableString("SourceSystem"), "map", StringComparison.OrdinalIgnoreCase) ? "runtime" : "external-platform"),
-        AppCallerCodes = d.AsStringList("AppCallerCodes"),
-        IngressProtocols = d.AsStringList("IngressProtocols"),
-        Scopes = d.AsStringList("Scopes"),
-        AllowedCidrs = d.AsStringList("AllowedCidrs"),
-        RateLimitPerMinute = d.AsNullableInt("RateLimitPerMinute"),
-        ExpiresAt = d.AsNullableUtcDateTime("ExpiresAt").ToIso(),
-        LastUsedAt = d.AsNullableUtcDateTime("LastUsedAt").ToIso(),
-        CreatedAt = d.AsNullableUtcDateTime("CreatedAt").ToIso(),
-        RotatesKeyId = d.AsNullableString("RotatesKeyId"),
-        RotatedByKeyId = d.AsNullableString("RotatedByKeyId"),
-        RotationState = d.AsNullableString("RotationState") ?? (d.AsNullableBool("Enabled") == false ? "revoked" : "active"),
+        var enabled = d.AsNullableBool("Enabled") ?? false;
+        var teamId = d.AsNullableString("TeamId");
+        var sourceSystem = d.AsNullableString("SourceSystem") ?? "external";
+        var clientCode = d.AsNullableString("ClientCode") ?? d.AsNullableString("SourceSystem") ?? "历史未标注";
+        var expiresAtUtc = d.AsNullableUtcDateTime("ExpiresAt");
+        var lastUsedAtUtc = d.AsNullableUtcDateTime("LastUsedAt");
+        var createdAtUtc = d.AsNullableUtcDateTime("CreatedAt");
+        var rotatedByKeyId = d.AsNullableString("RotatedByKeyId");
+        var rotationState = d.AsNullableString("RotationState") ?? (!enabled ? "revoked" : "active");
+        var attention = ServiceKeyAttentionPolicy.Evaluate(
+            enabled: enabled,
+            expiresAtUtc: expiresAtUtc,
+            lastUsedAtUtc: lastUsedAtUtc,
+            createdAtUtc: createdAtUtc,
+            rotationState: rotationState,
+            rotatedByKeyId: rotatedByKeyId,
+            sourceSystem: sourceSystem,
+            clientCode: d.AsNullableString("ClientCode"),
+            nowUtc: nowUtc);
+        return new ServiceKeyItem
+        {
+            Id = d.GetStringOrEmpty("_id"),
+            Name = d.GetStringOrEmpty("Name"),
+            KeyPrefix = d.AsNullableString("KeyPrefix") ?? "gwk_",
+            Enabled = enabled,
+            TeamId = teamId,
+            TeamName = !string.IsNullOrWhiteSpace(teamId) && teamNamesById.TryGetValue(teamId, out var resolvedTeamName)
+                ? resolvedTeamName
+                : null,
+            CreatedByUsername = d.AsNullableString("CreatedByUsername"),
+            SourceSystem = sourceSystem,
+            ClientCode = clientCode,
+            Environment = d.AsNullableString("Environment") ?? "unknown",
+            Purpose = d.AsNullableString("Purpose") ?? (string.Equals(d.AsNullableString("SourceSystem"), "map", StringComparison.OrdinalIgnoreCase) ? "runtime" : "external-platform"),
+            AppCallerCodes = d.AsStringList("AppCallerCodes"),
+            IngressProtocols = d.AsStringList("IngressProtocols"),
+            Scopes = d.AsStringList("Scopes"),
+            AllowedCidrs = d.AsStringList("AllowedCidrs"),
+            RateLimitPerMinute = d.AsNullableInt("RateLimitPerMinute"),
+            ExpiresAt = expiresAtUtc.ToIso(),
+            LastUsedAt = lastUsedAtUtc.ToIso(),
+            CreatedAt = createdAtUtc.ToIso(),
+            RotatesKeyId = d.AsNullableString("RotatesKeyId"),
+            RotatedByKeyId = rotatedByKeyId,
+            RotationState = rotationState,
+            AttentionState = attention.State,
+            AttentionReason = attention.Reason,
+        };
     }).ToList();
     return Json(ApiEnvelope<List<ServiceKeyItem>>.Ok(items), jsonOptions);
 }).RequireAuthorization("ServiceKeyWrite");
@@ -13189,6 +13330,7 @@ app.MapPost("/gw/platforms", async (HttpContext http, [FromBody] CreatePlatformR
             { "apiUrl", draft.ApiUrl },
             { "maxConcurrency", draft.MaxConcurrency },
             { "hasKey", true },
+            { "keyFingerprint", new BsonDocument { { "from", BsonNull.Value }, { "to", ToBsonAuditValue(KeyLoopPolicy.ComputeSafeFingerprint(draft.ApiKey)) } } },
         });
     return Json(ApiEnvelope<PlatformItem>.Ok(MapPlatform(document, config, revealFingerprint: true)), jsonOptions, 201);
 }).RequireAuthorization("ConfigWrite");
@@ -14137,6 +14279,16 @@ app.MapPost("/gw/models", async (HttpContext http, [FromBody] CreateModelRequest
     var now = DateTime.UtcNow;
     var document = GatewayConfigurationProvisioning.BuildModelDocument(draft, tenantId, id, encryptedApiKey, now);
     if (body?.ManualRoutingOnly == true) document["ManualRoutingOnly"] = true;
+    if (!string.IsNullOrWhiteSpace(body?.PocketGroupId))
+    {
+        var pgId = body.PocketGroupId.Trim();
+        var pgExists = await gatewayDatabase.GetCollection<BsonDocument>(PocketSchedulePolicy.CollectionName)
+            .Find(fb.And(fb.Eq("TenantId", tenantId), fb.Eq("PlatformId", draft.PlatformId), fb.Eq("_id", pgId)))
+            .AnyAsync();
+        if (!pgExists)
+            return Json(ApiEnvelope<CreateModelResult>.Fail("POCKET_GROUP_NOT_FOUND", "指定的额度口袋组不存在或不属于该上游供应方"), jsonOptions, 404);
+        document["PocketGroupId"] = pgId;
+    }
     /*
       手工新增这条路径同样要盖放行戳，否则它就是名录门的一个盲区：
       管理员一个字一个字敲进来的名录外模型，会被同步进托管默认池，然后在第一次真实请求时
@@ -14269,6 +14421,9 @@ app.MapPost("/gw/models", async (HttpContext http, [FromBody] CreateModelRequest
             { "imageSizeFieldFormat", ToBsonAuditValue(draft.ImageSizeFieldFormat) },
             { "priceCurrency", ToBsonAuditValue(draft.PriceCurrency) },
             { "hasDedicatedKey", encryptedApiKey is not null },
+            { "keyFingerprint", encryptedApiKey is not null
+                ? new BsonDocument { { "from", BsonNull.Value }, { "to", ToBsonAuditValue(KeyLoopPolicy.ComputeSafeFingerprint(draft.ApiKey)) } }
+                : BsonNull.Value },
             { "modelsAppended", ensured.ModelsAppended },
             { "poolSyncDegraded", poolSyncMessage is { Length: > 0 } },
             // 登没登上白名单要能查得到：调不通时第一个要排除的就是「它有没有公开名」。
@@ -14614,6 +14769,35 @@ app.MapPut("/gw/models/{id}", async (HttpContext http, string id, [FromBody] Upd
         });
     }
 
+    if (body.ClearPocketGroup == true)
+    {
+        update = update.Unset("PocketGroupId");
+        changes.Add("pocketGroupId", new BsonDocument
+        {
+            { "from", ToBsonAuditValue(doc.AsNullableString("PocketGroupId")) },
+            { "to", BsonNull.Value },
+        });
+    }
+    else if (!string.IsNullOrWhiteSpace(body.PocketGroupId))
+    {
+        var pgId = body.PocketGroupId.Trim();
+        var modelPlatformId = doc.AsNullableString("PlatformId") ?? string.Empty;
+        var pgExists = await gatewayDatabase.GetCollection<BsonDocument>(PocketSchedulePolicy.CollectionName)
+            .Find(Builders<BsonDocument>.Filter.And(
+                Builders<BsonDocument>.Filter.Eq("TenantId", TenantAccess.GetRequired(http).TenantId),
+                Builders<BsonDocument>.Filter.Eq("PlatformId", modelPlatformId),
+                Builders<BsonDocument>.Filter.Eq("_id", pgId)))
+            .AnyAsync();
+        if (!pgExists)
+            return Json(ApiEnvelope<ModelItem>.Fail("POCKET_GROUP_NOT_FOUND", "指定的额度口袋组不存在或不属于该模型所属上游"), jsonOptions, 404);
+        update = update.Set("PocketGroupId", pgId);
+        changes.Add("pocketGroupId", new BsonDocument
+        {
+            { "from", ToBsonAuditValue(doc.AsNullableString("PocketGroupId")) },
+            { "to", pgId },
+        });
+    }
+
     await targetModels.UpdateOneAsync(filter, update);
     var fresh = await targetModels.Find(filter).FirstOrDefaultAsync() ?? doc;
 
@@ -14801,13 +14985,16 @@ app.MapPut("/gw/platforms/{id}/claim", async (HttpContext http, string id) =>
 }).RequireAuthorization("ConfigWrite");
 
 // 平台密钥轮换：只允许写入已认领到 GW 的平台，不直接修改 MAP 来源平台。
-app.MapPut("/gw/platforms/{id}/api-key", async (HttpContext http, string id, [FromBody] RotateApiKeyRequest body) =>
+app.MapPut("/gw/platforms/{id}/api-key", async (HttpContext http, string id, [FromBody] RotateApiKeyRequest body, KeyLoopService keyLoopService) =>
 {
     var filter = TenantAccess.Filter(http, Builders<BsonDocument>.Filter.Eq("_id", id));
     var doc = await gwPlatforms.Find(filter).FirstOrDefaultAsync();
     if (doc is null) return Json(ApiEnvelope<PlatformItem>.Fail("NOT_GW_AUTHORITY", "请先将平台认领到 GW，再在 GW 中轮换密钥"), jsonOptions, 409);
     if (string.IsNullOrWhiteSpace(body?.ApiKey)) return Json(ApiEnvelope<PlatformItem>.Fail("INVALID_INPUT", "apiKey 不能为空"), jsonOptions, 400);
     if (body.ApiKey.Length > 20000) return Json(ApiEnvelope<PlatformItem>.Fail("INVALID_INPUT", "apiKey 长度超出限制"), jsonOptions, 400);
+    var normalizedScope = (body.TestScope ?? string.Empty).Trim().ToLowerInvariant();
+    if (normalizedScope.Length > 0 && normalizedScope is not ("top" or "all" or "none"))
+        return Json(ApiEnvelope<PlatformItem>.Fail("INVALID_INPUT", "testScope 仅支持 top、all 或 none"), jsonOptions, 400);
 
     string encrypted;
     try
@@ -14820,11 +15007,17 @@ app.MapPut("/gw/platforms/{id}/api-key", async (HttpContext http, string id, [Fr
     }
 
     var hadKey = !string.IsNullOrEmpty(doc.AsNullableString("ApiKeyEncrypted"));
+    var oldFp = keyLoopService.TryReadStoredFingerprint(doc);
+    var newFp = KeyLoopPolicy.ComputeSafeFingerprint(body.ApiKey);
     await gwPlatforms.UpdateOneAsync(filter, Builders<BsonDocument>.Update
         .Set("ApiKeyEncrypted", encrypted)
         .Set("UpdatedAt", DateTime.UtcNow));
     var resetOfferingCount = await ResetOfferingsAfterCredentialChangeAsync(
         http, "platform", [id], gwModels, gwModelOfferings);
+    var access = TenantAccess.GetRequired(http);
+    await keyLoopService.ResetKeyVerificationAfterRotateAsync(access.TenantId, "platform", id);
+    var rotationTestId = await keyLoopService.TryCreateRotationTestOnSaveAsync(
+        access, "platform", id, normalizedScope, oldFp, newFp, http.RequestAborted);
     await WriteOperationAuditAsync(
         operationAudits,
         http,
@@ -14837,23 +15030,30 @@ app.MapPut("/gw/platforms/{id}/api-key", async (HttpContext http, string id, [Fr
         changes: new BsonDocument
         {
             { "hasKey", new BsonDocument { { "from", hadKey }, { "to", true } } },
+            { "keyFingerprint", new BsonDocument { { "from", ToBsonAuditValue(oldFp) }, { "to", ToBsonAuditValue(newFp) } } },
+            { "rotationTestId", ToBsonAuditValue(rotationTestId) },
             { "authority", "llm_gateway" },
             { "offeringsReset", resetOfferingCount },
         });
     var fresh = await gwPlatforms.Find(filter).FirstOrDefaultAsync();
-    return Json(ApiEnvelope<PlatformItem>.Ok(MapPlatform(fresh, config, revealFingerprint: true)), jsonOptions);
+    var item = MapPlatform(fresh, config, revealFingerprint: true);
+    item.RotationTestId = rotationTestId;
+    return Json(ApiEnvelope<PlatformItem>.Ok(item), jsonOptions);
 }).RequireAuthorization("ConfigWrite");
 
 // 平台密钥删除：只允许清理 GW 权威平台的密钥，MAP 来源平台必须先认领。
-app.MapDelete("/gw/platforms/{id}/api-key", async (HttpContext http, string id) =>
+app.MapDelete("/gw/platforms/{id}/api-key", async (HttpContext http, string id, KeyLoopService keyLoopService) =>
 {
     var filter = TenantAccess.Filter(http, Builders<BsonDocument>.Filter.Eq("_id", id));
     var doc = await gwPlatforms.Find(filter).FirstOrDefaultAsync();
     if (doc is null) return Json(ApiEnvelope<PlatformItem>.Fail("NOT_GW_AUTHORITY", "请先将平台认领到 GW，再在 GW 中删除密钥"), jsonOptions, 409);
 
     var hadKey = !string.IsNullOrEmpty(doc.AsNullableString("ApiKeyEncrypted"));
+    var oldFp = keyLoopService.TryReadStoredFingerprint(doc);
     await gwPlatforms.UpdateOneAsync(filter, Builders<BsonDocument>.Update
         .Unset("ApiKeyEncrypted")
+        .Unset("KeyVerification")
+        .Unset("KeyVerificationLastAttemptAt")
         .Set("UpdatedAt", DateTime.UtcNow));
     var resetOfferingCount = await ResetOfferingsAfterCredentialChangeAsync(
         http, "platform", [id], gwModels, gwModelOfferings);
@@ -14869,6 +15069,7 @@ app.MapDelete("/gw/platforms/{id}/api-key", async (HttpContext http, string id) 
         changes: new BsonDocument
         {
             { "hasKey", new BsonDocument { { "from", hadKey }, { "to", false } } },
+            { "keyFingerprint", new BsonDocument { { "from", ToBsonAuditValue(oldFp) }, { "to", BsonNull.Value } } },
             { "authority", "llm_gateway" },
             { "offeringsReset", resetOfferingCount },
         });
@@ -15180,6 +15381,10 @@ app.MapDelete("/gw/platforms/{id}", async (HttpContext http, string id, bool? cl
         return Json(ApiEnvelope<PlatformDeleteBlockers>.Fail("PLATFORM_DELETE_INCOMPLETE",
             "上游副本清理尚未完成，可能已有一侧删除或被其他操作更新。请刷新并检查审计后重试；公开模型和 MAP 业务设置未删除。"), jsonOptions, 409);
     }
+    await gatewayDatabase.GetCollection<BsonDocument>(PocketSchedulePolicy.CollectionName)
+        .DeleteManyAsync(Builders<BsonDocument>.Filter.And(
+            Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
+            Builders<BsonDocument>.Filter.Eq("PlatformId", id)));
     try { await CompleteRequiredOperationAuditAsync(operationAudits, tenantId, deleteAudit, success: true, reason: null); }
     catch { return Json(ApiEnvelope<PlatformDeleteBlockers>.Fail("PLATFORM_AUDIT_PENDING", "上游及旧副本已删除，审计仍待收口，请刷新列表并检查审计"), jsonOptions, 503); }
     return Json(ApiEnvelope<PlatformDeleteBlockers>.Ok(new PlatformDeleteBlockers()), jsonOptions);
@@ -15308,13 +15513,16 @@ app.MapPut("/gw/models/{id}/claim", async (HttpContext http, string id) =>
 }).RequireAuthorization("ConfigWrite");
 
 // 模型密钥轮换：只允许写入已认领到 GW 的模型；模型未配置 key 时仍可继承平台 key。
-app.MapPut("/gw/models/{id}/api-key", async (HttpContext http, string id, [FromBody] RotateApiKeyRequest body) =>
+app.MapPut("/gw/models/{id}/api-key", async (HttpContext http, string id, [FromBody] RotateApiKeyRequest body, KeyLoopService keyLoopService) =>
 {
     var filter = TenantAccess.Filter(http, Builders<BsonDocument>.Filter.Eq("_id", id));
     var doc = await gwModels.Find(filter).FirstOrDefaultAsync();
     if (doc is null) return Json(ApiEnvelope<ModelItem>.Fail("NOT_GW_AUTHORITY", "请先将模型认领到 GW，再在 GW 中轮换密钥"), jsonOptions, 409);
     if (string.IsNullOrWhiteSpace(body?.ApiKey)) return Json(ApiEnvelope<ModelItem>.Fail("INVALID_INPUT", "apiKey 不能为空"), jsonOptions, 400);
     if (body.ApiKey.Length > 20000) return Json(ApiEnvelope<ModelItem>.Fail("INVALID_INPUT", "apiKey 长度超出限制"), jsonOptions, 400);
+    var normalizedScope = (body.TestScope ?? string.Empty).Trim().ToLowerInvariant();
+    if (normalizedScope.Length > 0 && normalizedScope is not ("top" or "all" or "none"))
+        return Json(ApiEnvelope<ModelItem>.Fail("INVALID_INPUT", "testScope 仅支持 top、all 或 none"), jsonOptions, 400);
 
     string encrypted;
     try
@@ -15327,11 +15535,15 @@ app.MapPut("/gw/models/{id}/api-key", async (HttpContext http, string id, [FromB
     }
 
     var hadKey = !string.IsNullOrEmpty(doc.AsNullableString("ApiKeyEncrypted"));
+    var oldFp = keyLoopService.TryReadStoredFingerprint(doc);
+    var newFp = KeyLoopPolicy.ComputeSafeFingerprint(body.ApiKey);
     await gwModels.UpdateOneAsync(filter, Builders<BsonDocument>.Update
         .Set("ApiKeyEncrypted", encrypted)
         .Set("UpdatedAt", DateTime.UtcNow));
     var resetOfferingCount = await ResetOfferingsAfterCredentialChangeAsync(
         http, "model", [id], gwModels, gwModelOfferings);
+    var rotationTestId = await keyLoopService.TryCreateRotationTestOnSaveAsync(
+        TenantAccess.GetRequired(http), "model", id, normalizedScope, oldFp, newFp, http.RequestAborted);
     await WriteOperationAuditAsync(
         operationAudits,
         http,
@@ -15344,21 +15556,26 @@ app.MapPut("/gw/models/{id}/api-key", async (HttpContext http, string id, [FromB
         changes: new BsonDocument
         {
             { "hasKey", new BsonDocument { { "from", hadKey }, { "to", true } } },
+            { "keyFingerprint", new BsonDocument { { "from", ToBsonAuditValue(oldFp) }, { "to", ToBsonAuditValue(newFp) } } },
+            { "rotationTestId", ToBsonAuditValue(rotationTestId) },
             { "authority", "llm_gateway" },
             { "offeringsReset", resetOfferingCount },
         });
     var fresh = await gwModels.Find(filter).FirstOrDefaultAsync();
-    return Json(ApiEnvelope<ModelItem>.Ok(MapModel(fresh)), jsonOptions);
+    var item = MapModel(fresh);
+    item.RotationTestId = rotationTestId;
+    return Json(ApiEnvelope<ModelItem>.Ok(item), jsonOptions);
 }).RequireAuthorization("ConfigWrite");
 
 // 模型密钥删除：只允许清理 GW 权威模型的模型级密钥；删除后可继续继承平台 key。
-app.MapDelete("/gw/models/{id}/api-key", async (HttpContext http, string id) =>
+app.MapDelete("/gw/models/{id}/api-key", async (HttpContext http, string id, KeyLoopService keyLoopService) =>
 {
     var filter = TenantAccess.Filter(http, Builders<BsonDocument>.Filter.Eq("_id", id));
     var doc = await gwModels.Find(filter).FirstOrDefaultAsync();
     if (doc is null) return Json(ApiEnvelope<ModelItem>.Fail("NOT_GW_AUTHORITY", "请先将模型认领到 GW，再在 GW 中删除密钥"), jsonOptions, 409);
 
     var hadKey = !string.IsNullOrEmpty(doc.AsNullableString("ApiKeyEncrypted"));
+    var oldFp = keyLoopService.TryReadStoredFingerprint(doc);
     await gwModels.UpdateOneAsync(filter, Builders<BsonDocument>.Update
         .Unset("ApiKeyEncrypted")
         .Set("UpdatedAt", DateTime.UtcNow));
@@ -15376,6 +15593,7 @@ app.MapDelete("/gw/models/{id}/api-key", async (HttpContext http, string id) =>
         changes: new BsonDocument
         {
             { "hasKey", new BsonDocument { { "from", hadKey }, { "to", false } } },
+            { "keyFingerprint", new BsonDocument { { "from", ToBsonAuditValue(oldFp) }, { "to", BsonNull.Value } } },
             { "authority", "llm_gateway" },
             { "offeringsReset", resetOfferingCount },
         });
@@ -15588,6 +15806,7 @@ app.MapPost("/gw/exchanges", async (HttpContext http, [FromBody] CreateExchangeR
                 { "hasResourceId", draft.ResourceId is not null },
                 { "enabled", draft.Enabled },
                 { "hasKey", true },
+                { "keyFingerprint", new BsonDocument { { "from", BsonNull.Value }, { "to", ToBsonAuditValue(KeyLoopPolicy.ComputeSafeFingerprint(draft.ApiKey)) } } },
                 { "authority", "llm_gateway" },
             });
     }
@@ -15906,13 +16125,16 @@ app.MapPut("/gw/exchanges/{id}/claim", async (HttpContext http, string id) =>
 }).RequireAuthorization("ConfigWrite");
 
 // Exchange 密钥轮换：只允许写入已认领到 GW 的 Exchange。
-app.MapPut("/gw/exchanges/{id}/api-key", async (HttpContext http, string id, [FromBody] RotateApiKeyRequest body) =>
+app.MapPut("/gw/exchanges/{id}/api-key", async (HttpContext http, string id, [FromBody] RotateApiKeyRequest body, KeyLoopService keyLoopService) =>
 {
     var filter = TenantAccess.Filter(http, Builders<BsonDocument>.Filter.Eq("_id", id));
     var doc = await gwModelExchanges.Find(filter).FirstOrDefaultAsync();
     if (doc is null) return Json(ApiEnvelope<ExchangeItem>.Fail("NOT_GW_AUTHORITY", "请先将 Exchange 认领到 GW，再在 GW 中轮换密钥"), jsonOptions, 409);
     if (string.IsNullOrWhiteSpace(body?.ApiKey)) return Json(ApiEnvelope<ExchangeItem>.Fail("INVALID_INPUT", "apiKey 不能为空"), jsonOptions, 400);
     if (body.ApiKey.Length > 20000) return Json(ApiEnvelope<ExchangeItem>.Fail("INVALID_INPUT", "apiKey 长度超出限制"), jsonOptions, 400);
+    var normalizedScope = (body.TestScope ?? string.Empty).Trim().ToLowerInvariant();
+    if (normalizedScope.Length > 0 && normalizedScope is not ("top" or "all" or "none"))
+        return Json(ApiEnvelope<ExchangeItem>.Fail("INVALID_INPUT", "testScope 仅支持 top、all 或 none"), jsonOptions, 400);
 
     string encrypted;
     try
@@ -15925,11 +16147,17 @@ app.MapPut("/gw/exchanges/{id}/api-key", async (HttpContext http, string id, [Fr
     }
 
     var hadKey = !string.IsNullOrEmpty(doc.AsNullableString("TargetApiKeyEncrypted"));
+    var oldFp = keyLoopService.TryReadStoredFingerprint(doc, "TargetApiKeyEncrypted");
+    var newFp = KeyLoopPolicy.ComputeSafeFingerprint(body.ApiKey);
     await gwModelExchanges.UpdateOneAsync(filter, Builders<BsonDocument>.Update
         .Set("TargetApiKeyEncrypted", encrypted)
         .Set("UpdatedAt", DateTime.UtcNow));
     var resetOfferingCount = await ResetOfferingsAfterCredentialChangeAsync(
         http, "exchange", [id], gwModels, gwModelOfferings);
+    var access = TenantAccess.GetRequired(http);
+    await keyLoopService.ResetKeyVerificationAfterRotateAsync(access.TenantId, "exchange", id);
+    var rotationTestId = await keyLoopService.TryCreateRotationTestOnSaveAsync(
+        access, "exchange", id, normalizedScope, oldFp, newFp, http.RequestAborted);
     await WriteOperationAuditAsync(
         operationAudits,
         http,
@@ -15942,23 +16170,30 @@ app.MapPut("/gw/exchanges/{id}/api-key", async (HttpContext http, string id, [Fr
         changes: new BsonDocument
         {
             { "hasKey", new BsonDocument { { "from", hadKey }, { "to", true } } },
+            { "keyFingerprint", new BsonDocument { { "from", ToBsonAuditValue(oldFp) }, { "to", ToBsonAuditValue(newFp) } } },
+            { "rotationTestId", ToBsonAuditValue(rotationTestId) },
             { "authority", "llm_gateway" },
             { "offeringsReset", resetOfferingCount },
         });
     var fresh = await gwModelExchanges.Find(filter).FirstOrDefaultAsync();
-    return Json(ApiEnvelope<ExchangeItem>.Ok(MapExchange(fresh)), jsonOptions);
+    var item = MapExchange(fresh);
+    item.RotationTestId = rotationTestId;
+    return Json(ApiEnvelope<ExchangeItem>.Ok(item), jsonOptions);
 }).RequireAuthorization("ConfigWrite");
 
 // Exchange 密钥删除：只允许清理 GW 权威 Exchange 的目标密钥。
-app.MapDelete("/gw/exchanges/{id}/api-key", async (HttpContext http, string id) =>
+app.MapDelete("/gw/exchanges/{id}/api-key", async (HttpContext http, string id, KeyLoopService keyLoopService) =>
 {
     var filter = TenantAccess.Filter(http, Builders<BsonDocument>.Filter.Eq("_id", id));
     var doc = await gwModelExchanges.Find(filter).FirstOrDefaultAsync();
     if (doc is null) return Json(ApiEnvelope<ExchangeItem>.Fail("NOT_GW_AUTHORITY", "请先将 Exchange 认领到 GW，再在 GW 中删除密钥"), jsonOptions, 409);
 
     var hadKey = !string.IsNullOrEmpty(doc.AsNullableString("TargetApiKeyEncrypted"));
+    var oldFp = keyLoopService.TryReadStoredFingerprint(doc, "TargetApiKeyEncrypted");
     await gwModelExchanges.UpdateOneAsync(filter, Builders<BsonDocument>.Update
         .Unset("TargetApiKeyEncrypted")
+        .Unset("KeyVerification")
+        .Unset("KeyVerificationLastAttemptAt")
         .Set("UpdatedAt", DateTime.UtcNow));
     var resetOfferingCount = await ResetOfferingsAfterCredentialChangeAsync(
         http, "exchange", [id], gwModels, gwModelOfferings);
@@ -15974,6 +16209,7 @@ app.MapDelete("/gw/exchanges/{id}/api-key", async (HttpContext http, string id) 
         changes: new BsonDocument
         {
             { "hasKey", new BsonDocument { { "from", hadKey }, { "to", false } } },
+            { "keyFingerprint", new BsonDocument { { "from", ToBsonAuditValue(oldFp) }, { "to", BsonNull.Value } } },
             { "authority", "llm_gateway" },
             { "offeringsReset", resetOfferingCount },
         });
@@ -17180,7 +17416,8 @@ static FilterDefinition<BsonDocument> BuildFilter(
     string? environment,
     string? operation = null,
     string? view = null,
-    string? platformId = null)
+    string? platformId = null,
+    string? purpose = null)
 {
     var fb = Builders<BsonDocument>.Filter;
     var filters = new List<FilterDefinition<BsonDocument>>
@@ -17208,11 +17445,17 @@ static FilterDefinition<BsonDocument> BuildFilter(
     if (!string.IsNullOrWhiteSpace(serviceKeyId)) filters.Add(fb.Eq("ServiceKeyId", serviceKeyId.Trim()));
     if (!string.IsNullOrWhiteSpace(clientCode)) filters.Add(fb.Eq("ClientCode", clientCode.Trim()));
     if (!string.IsNullOrWhiteSpace(environment)) filters.Add(fb.Eq("Environment", environment.Trim()));
+    if (!string.IsNullOrWhiteSpace(purpose))
+    {
+        filters.Add(fb.Eq("RequestPurpose", purpose.Trim()));
+    }
     if (!string.IsNullOrWhiteSpace(operation))
     {
         filters.Add(BuildOperationFilter(operation));
     }
-    else if (string.Equals(view, "logical", StringComparison.OrdinalIgnoreCase))
+    else if (string.Equals(view, "logical", StringComparison.OrdinalIgnoreCase)
+             && string.IsNullOrWhiteSpace(purpose)
+             && string.IsNullOrWhiteSpace(requestId))
     {
         filters.Add(BuildBusinessOperationFilter());
     }
@@ -17221,7 +17464,10 @@ static FilterDefinition<BsonDocument> BuildFilter(
     return fb.And(filters);
 }
 
-static FilterDefinition<BsonDocument> BuildBusinessOperationFilter() => GatewaySpendWindow.BusinessRequests();
+static FilterDefinition<BsonDocument> BuildBusinessOperationFilter() =>
+    Builders<BsonDocument>.Filter.And(
+        GatewaySpendWindow.BusinessRequests(),
+        Builders<BsonDocument>.Filter.Nin("RequestPurpose", KeyLoopPolicy.ExcludedRequestPurposes));
 
 static FilterDefinition<BsonDocument> BuildOperationFilter(string operation)
 {
@@ -17558,6 +17804,7 @@ static LlmLogListItem MapListItem(BsonDocument d) => new()
     ToolCallCount = d.AsNullableInt("ToolCallCount"),
     FinishReason = d.AsNullableString("FinishReason"),
     IsStreaming = d.AsNullableBool("IsStreaming"),
+    RequestPurpose = d.AsNullableString("RequestPurpose"),
 };
 
 static LlmLogDetail MapDetail(BsonDocument d) => new()
@@ -17666,6 +17913,7 @@ static LlmLogDetail MapDetail(BsonDocument d) => new()
     FinishReason = d.AsNullableString("FinishReason"),
     IsStreaming = d.AsNullableBool("IsStreaming"),
     Error = d.AsNullableString("Error"),
+    RequestPurpose = d.AsNullableString("RequestPurpose"),
 };
 
 static List<LogImageDto> MapLogImages(BsonDocument d, string field)
@@ -19034,6 +19282,7 @@ static ModelItem MapModel(BsonDocument d)
         ApiUrl = d.AsNullableString("ApiUrl"),
         Protocol = d.AsNullableString("Protocol"),
         PlatformId = d.AsNullableString("PlatformId"),
+        PocketGroupId = d.AsNullableString("PocketGroupId"),
         Group = d.AsNullableString("Group"),
         Timeout = d.AsNullableInt("Timeout") ?? 0,
         MaxRetries = d.AsNullableInt("MaxRetries") ?? 0,
@@ -19300,7 +19549,9 @@ static async Task<CallTraceLedger> BuildCallTraceLedgerAsync(
     var filter = TenantAccess.FilterTeamScope(http, fb.And(
         fb.Gte("StartedAt", fromUtc),
         fb.Lte("StartedAt", toUtc),
-        fb.Eq("LogicalModelPublicId", publicId)));
+        fb.Eq("LogicalModelPublicId", publicId),
+        fb.Ne("IsHealthProbe", true),
+        fb.Nin("RequestPurpose", KeyLoopPolicy.ExcludedRequestPurposes)));
 
     var group = new BsonDocument("$group", new BsonDocument
     {
@@ -19385,6 +19636,7 @@ static LogicalModelItem MapLogicalModel(
                 ConsecutiveSuccesses = x.AsNullableInt("ConsecutiveSuccesses") ?? 0,
                 MaxConcurrency = x.AsNullableInt("MaxConcurrency"),
                 RateLimitPerMinute = x.AsNullableInt("RateLimitPerMinute"),
+                AvgLatencyMs = x.AsNullableLong("AvgLatencyMs"),
                 Notes = x.AsNullableString("Notes"),
             };
         }).ToList();
@@ -19429,11 +19681,13 @@ static LogicalModelItem MapLogicalModel(
 
     var candidates = offerings
         .Select(x => new CallTracePlanner.RouteCandidate(
-            x.Id, x.Priority, x.Weight, x.HealthStatus, x.Enabled, TargetUsable(x)))
+            x.Id, x.Priority, x.Weight, x.HealthStatus, x.Enabled, TargetUsable(x), x.AvgLatencyMs))
         .ToList();
     // seed 固定 0：面板是给人看的静态推演，不能每刷新一次换一个答案。
     // 运行时那边的 seed 由 requestId 派生，所以按权重分配时面板不指名道姓，只给比例。
-    var queue = CallTracePlanner.Queue(candidates, CallTracePlanner.IsWeighted(strategy), 0);
+    var queue = string.Equals(CallTracePlanner.NormalizeStrategy(strategy), CallTracePlanner.StrategyLeastLatency, StringComparison.Ordinal)
+        ? CallTracePlanner.QueueByStrategy(candidates, strategy, 0)
+        : CallTracePlanner.Queue(candidates, CallTracePlanner.IsWeighted(strategy), 0);
     var positionById = queue
         .Select((x, index) => (x.Id, Position: index + 1))
         .ToDictionary(x => x.Id, x => x.Position, StringComparer.Ordinal);
@@ -20666,6 +20920,7 @@ static async Task<long> ResetOfferingsAfterCredentialChangeAsync(
     var tenantId = TenantAccess.GetRequired(http).TenantId;
     var targetKind = objectType;
     var targetIds = ids;
+    var newProbeEpoch = Guid.NewGuid().ToString("N");
     if (string.Equals(objectType, "platform", StringComparison.Ordinal))
     {
         targetKind = "model";
@@ -20675,6 +20930,34 @@ static async Task<long> ResetOfferingsAfterCredentialChangeAsync(
             .Project(Builders<BsonDocument>.Projection.Include("_id"))
             .ToListAsync();
         targetIds = modelDocs.Select(item => item.GetStringOrEmpty("_id")).ToList();
+
+        // 原子推进继承该平台密钥的型号探测纪元，避免平台轮换/删密钥前发起的定时探测用旧密钥结果回写
+        var inheritedModelFilter = Builders<BsonDocument>.Filter.And(
+            Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
+            Builders<BsonDocument>.Filter.In("PlatformId", ids),
+            Builders<BsonDocument>.Filter.Or(
+                Builders<BsonDocument>.Filter.Exists("ApiKeyEncrypted", false),
+                Builders<BsonDocument>.Filter.Eq("ApiKeyEncrypted", BsonNull.Value),
+                Builders<BsonDocument>.Filter.Eq("ApiKeyEncrypted", string.Empty)));
+        await gatewayModels.UpdateManyAsync(
+            inheritedModelFilter,
+            Builders<BsonDocument>.Update
+                .Set("ProbeCredentialEpoch", newProbeEpoch)
+                .Set("ProbeConsecutiveFailures", 0)
+                .Unset("ProbeLastRunAt")
+                .Unset("ProbeLastState"));
+    }
+    else if (string.Equals(objectType, "model", StringComparison.Ordinal))
+    {
+        await gatewayModels.UpdateManyAsync(
+            Builders<BsonDocument>.Filter.And(
+                Builders<BsonDocument>.Filter.Eq("TenantId", tenantId),
+                Builders<BsonDocument>.Filter.In("_id", ids)),
+            Builders<BsonDocument>.Update
+                .Set("ProbeCredentialEpoch", newProbeEpoch)
+                .Set("ProbeConsecutiveFailures", 0)
+                .Unset("ProbeLastRunAt")
+                .Unset("ProbeLastState"));
     }
     if (targetIds.Count == 0) return 0;
 

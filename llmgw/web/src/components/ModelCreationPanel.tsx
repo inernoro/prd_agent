@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { createLogicalModel, createModelOffering, getModelAdvisoryCatalog, getModels, getPlatforms, getUpstreamModels, importUpstreamModels } from '@/lib/api';
 import type { ModelAdvisoryCatalog } from '@/lib/api';
-import type { ExchangeItem, ExchangeOptionItem, LogicalModelItem, ModelItem, PlatformItem, UpstreamModelItem } from '@/lib/types';
+import type { ExchangeItem, ExchangeOptionItem, LogicalModelItem, ModelItem, PlatformItem, PoolRoutingStrategy, UpstreamModelItem } from '@/lib/types';
 import { Button, InlineAlert, SectionLoader } from '@/components/ui';
 import { FormGrid, HelpPopover } from '@/components/PageShell';
 import { FIELD_INPUT, FIELD_LABEL, HINT_TEXT } from '@/lib/typography';
+import { POOL_STRATEGY_CARDS } from '@/components/a3/FlatPoolWorkbench';
 
 const IMAGE_CAPABILITIES = ['image_generation', 'text2img', 'img2img', 'vision_generation'];
 const CATALOG_CAPABILITY_BY_MODEL_TYPE: Record<string, string> = {
@@ -17,7 +18,10 @@ export function ModelCreationPanel({ models, exchanges, modelTypes, onCreated, o
   models: ModelItem[]; exchanges: ExchangeItem[]; modelTypes: ExchangeOptionItem[];
   onCreated: (item: LogicalModelItem, needsBinding: boolean) => void; onCancel: () => void;
 }) {
-  const [mode, setMode] = useState<'custom' | 'upstream'>('custom');
+  const [mode, setMode] = useState<'custom' | 'upstream' | 'quick-pool'>('custom');
+  const [quickStrategy, setQuickStrategy] = useState<PoolRoutingStrategy>('weighted');
+  const [quickPickedModels, setQuickPickedModels] = useState<Set<string>>(() => new Set());
+  const [quickSearch, setQuickSearch] = useState('');
   const [platforms, setPlatforms] = useState<PlatformItem[]>([]);
   const [source, setSource] = useState('');
   const [discovered, setDiscovered] = useState<UpstreamModelItem[]>([]);
@@ -114,9 +118,38 @@ export function ModelCreationPanel({ models, exchanges, modelTypes, onCreated, o
         const result = await createLogicalModel({ name: name.trim(), publicId: publicId.trim(), modelType,
           identityKind, capabilities: capabilities.split(',').map(value => value.trim()).filter(Boolean),
           ...(identityKind === 'stable' ? { aliases: aliases.split(/\r?\n/).map(value => value.trim()).filter(Boolean) } : {}),
-          routingStrategy: 'priority', allowedAppCallerCodes: allowedCallers.split(',').map(value => value.trim()).filter(Boolean) });
+          routingStrategy: mode === 'quick-pool' ? quickStrategy : 'priority',
+          allowedAppCallerCodes: allowedCallers.split(',').map(value => value.trim()).filter(Boolean) });
         if (!result.success) throw new Error(result.error?.message || '创建模型失败。');
         logical = result.data; setCreated(logical);
+      }
+      if (mode === 'quick-pool') {
+        const pickedList = models.filter(m => quickPickedModels.has(m.id));
+        const boundOfferings = [...logical.offerings];
+        const failedModels: string[] = [];
+        const succeededIds = new Set<string>();
+        let pIdx = 1;
+        for (const m of pickedList) {
+          setBusy(`正在入池 ${pIdx}/${pickedList.length}：${m.modelName}`);
+          const b = await createModelOffering(logical.id, {
+            targetKind: 'model', targetId: m.id, upstreamModelId: m.modelName, priority: (boundOfferings.length + 1) * 10, weight: 50,
+          });
+          if (b.success) {
+            boundOfferings.push(b.data);
+            succeededIds.add(m.id);
+          } else {
+            failedModels.push(`${m.modelName}（${b.error?.message || '绑定被拒'}）`);
+          }
+          pIdx++;
+        }
+        const updatedLogical = { ...logical, offerings: boundOfferings };
+        setCreated(updatedLogical);
+        if (failedModels.length > 0) {
+          setQuickPickedModels(prev => new Set([...prev].filter(id => !succeededIds.has(id))));
+          throw new Error(`模型池已创建（已绑定 ${boundOfferings.length} 条），以下模型入池未完成：${failedModels.join('；')}。可调整勾选后点击重试，或关闭后在公开模型页继续绑定。`);
+        }
+        onCreated(updatedLogical, boundOfferings.length === 0);
+        return;
       }
       if (mode === 'custom') { onCreated(logical, true); return; }
       setBusy('正在绑定所选上游');
@@ -130,8 +163,74 @@ export function ModelCreationPanel({ models, exchanges, modelTypes, onCreated, o
   }
 
   return <form onSubmit={event => void submit(event)} aria-label="新建模型">
-    <div className="lg-model-create-mode"><Button type="button" size="sm" variant={mode === 'custom' ? 'primary' : 'ghost'} disabled={Boolean(created) || Boolean(busy)} onClick={() => setMode('custom')}>自定义创建</Button><Button type="button" size="sm" variant={mode === 'upstream' ? 'primary' : 'ghost'} disabled={Boolean(created) || Boolean(busy)} onClick={() => setMode('upstream')}>从上游登记</Button></div>
+    <div className="lg-model-create-mode"><Button type="button" size="sm" variant={mode === 'custom' ? 'primary' : 'ghost'} disabled={Boolean(created) || Boolean(busy)} onClick={() => setMode('custom')}>自定义创建</Button><Button type="button" size="sm" variant={mode === 'upstream' ? 'primary' : 'ghost'} disabled={Boolean(created) || Boolean(busy)} onClick={() => setMode('upstream')}>从上游登记</Button><Button type="button" size="sm" variant={mode === 'quick-pool' ? 'primary' : 'ghost'} disabled={Boolean(created) || Boolean(busy)} onClick={() => { setMode('quick-pool'); if (modelTypes.some(t => t.value === 'chat')) { setModelType('chat'); setCapabilities('chat'); } }}>快速建池（一次多选模型）</Button></div>
     {error ? <InlineAlert tone="error">{error}</InlineAlert> : null}
+    {mode === 'quick-pool' ? <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 12 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
+        {POOL_STRATEGY_CARDS.map((card) => (
+          <button
+            key={card.id}
+            type="button"
+            aria-pressed={quickStrategy === card.id}
+            onClick={() => setQuickStrategy(card.id)}
+            style={{
+              textAlign: 'left',
+              padding: '8px 10px',
+              borderRadius: 'var(--radius-sm)',
+              border: quickStrategy === card.id ? '1px solid var(--accent)' : '1px solid var(--border-subtle)',
+              background: quickStrategy === card.id ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+              color: 'var(--text-primary)',
+              cursor: 'pointer',
+              fontSize: 'var(--fs-secondary)',
+            }}
+          >
+            <strong>{card.title}</strong>
+            <span style={{ display: 'block', color: 'var(--text-secondary)', marginTop: 2 }}>{card.desc}</span>
+          </button>
+        ))}
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+        <span style={FIELD_LABEL}>勾选要放入此池的多家上游模型（已选 {quickPickedModels.size} 个）</span>
+        <input
+          type="search"
+          value={quickSearch}
+          onChange={(e) => setQuickSearch(e.target.value)}
+          placeholder="筛选上游或模型名"
+          style={{ ...FIELD_INPUT, width: 220, height: 32 }}
+        />
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 6, maxHeight: 180, overflowY: 'auto', padding: 8, borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)' }}>
+        {models
+          .filter((m) => {
+            const kw = quickSearch.trim().toLowerCase();
+            if (!kw) return true;
+            const pName = platforms.find((p) => p.id === m.platformId)?.name || '';
+            return `${pName} ${m.modelName} ${m.name}`.toLowerCase().includes(kw);
+          })
+          .slice(0, 60)
+          .map((m) => {
+            const pName = platforms.find((p) => p.id === m.platformId)?.name || '上游';
+            const checked = quickPickedModels.has(m.id);
+            return (
+              <label key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 8px', borderRadius: 'var(--radius-sm)', background: checked ? 'var(--accent-soft)' : 'var(--bg-elevated)', fontSize: 'var(--fs-secondary)', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => setQuickPickedModels((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(m.id)) next.delete(m.id);
+                    else next.add(m.id);
+                    return next;
+                  })}
+                />
+                <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  <strong>{pName}</strong> · <code>{m.modelName}</code>
+                </span>
+              </label>
+            );
+          })}
+      </div>
+    </div> : null}
     {mode === 'upstream' ? <FormGrid>
       <label style={FIELD_LABEL}><span>选择上游</span><select required value={source} disabled={Boolean(created) || Boolean(busy)} onChange={event => { setSource(event.target.value); setDiscovered([]); setWire(''); }} style={FIELD_INPUT}><option value="">请选择已配置上游</option><optgroup label="Provider">{platforms.map(item => <option key={item.id} value={`platform:${item.id}`}>{item.name}</option>)}</optgroup><optgroup label="协议适配器">{exchanges.map(item => <option key={item.id} value={`exchange:${item.id}`}>{item.name} · {item.transformerType}</option>)}</optgroup></select></label>
       <label style={FIELD_LABEL}><span>上游实际型号</span><input required value={wire} list="create-upstream-models" disabled={Boolean(created) || Boolean(busy)} onChange={event => chooseWire(event.target.value)} placeholder="搜索或选择上游返回的型号" style={FIELD_INPUT}/><datalist id="create-upstream-models">{available.map(value => <option key={value} value={value}/>)}</datalist></label>
@@ -146,6 +245,6 @@ export function ModelCreationPanel({ models, exchanges, modelTypes, onCreated, o
     </FormGrid>
     <details><summary style={HINT_TEXT}>更多设置</summary><label style={FIELD_LABEL}><span>版本方式</span><select aria-label="模型身份" value={identityKind} disabled={Boolean(created) || Boolean(busy)} onChange={event => setIdentityKind(event.target.value as 'stable' | 'fixed')} style={FIELD_INPUT}><option value="stable">稳定标识，支持后续升级</option><option value="fixed">固定版本</option></select></label>{identityKind === 'stable' ? <label style={FIELD_LABEL}><span>兼容旧标识</span><textarea aria-label="兼容旧标识（可选，一行一个）" value={aliases} disabled={Boolean(created) || Boolean(busy)} onChange={event => setAliases(event.target.value)} style={{...FIELD_INPUT,height:'auto'}} rows={3}/></label> : null}<label style={FIELD_LABEL}><span>能力，逗号分隔</span><input value={capabilities} disabled={Boolean(created) || Boolean(busy)} onChange={event => setCapabilities(event.target.value)} style={FIELD_INPUT}/></label><label style={FIELD_LABEL}><span>允许的 appCaller</span><input value={allowedCallers} disabled={Boolean(created) || Boolean(busy)} onChange={event => setAllowedCallers(event.target.value)} style={FIELD_INPUT}/></label></details>
     {busy ? <SectionLoader text={busy}/> : null}
-    <div className="lg-model-create-actions"><Button type="button" size="sm" disabled={Boolean(busy)} onClick={onCancel}>取消</Button><Button type="submit" size="sm" variant="primary" disabled={Boolean(busy) || !modelTypes.length}>{created ? '继续绑定' : mode === 'custom' ? '创建并绑定上游' : '登记并绑定上游'}</Button></div>
+    <div className="lg-model-create-actions"><Button type="button" size="sm" disabled={Boolean(busy)} onClick={onCancel}>取消</Button><Button type="submit" size="sm" variant="primary" disabled={Boolean(busy) || !modelTypes.length}>{created ? '继续绑定' : mode === 'quick-pool' ? `一键建池并入池 (${quickPickedModels.size})` : mode === 'custom' ? '创建并绑定上游' : '登记并绑定上游'}</Button></div>
   </form>;
 }

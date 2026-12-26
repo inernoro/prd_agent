@@ -31,6 +31,7 @@ public static class ModelReferenceFieldClassifications
         ["PrdAgent.Core.Models.DirectVideoJobOwnership.OfferingId"] = "snapshot:never-rewrite",
         ["PrdAgent.Core.Models.DocumentEmbedding.Model"] = "metadata:non-routing-or-specialized-catalog",
         ["PrdAgent.Core.Models.ExchangeModel.ModelId"] = "metadata:non-routing-or-specialized-catalog",
+        ["PrdAgent.Core.Models.GatewayKeyPocketGroup.PlatformId"] = "metadata:non-routing-or-specialized-catalog",
         ["PrdAgent.Core.Models.GatewayModelOffering.LogicalModelId"] = "handler:gateway.fixed-logical-versions",
         ["PrdAgent.Core.Models.GatewayModelOffering.UpstreamModelId"] = "handler:gateway.fixed-logical-versions",
         ["PrdAgent.Core.Models.GenerationSnapshot.ConfigModelId"] = "snapshot:never-rewrite",

@@ -214,6 +214,7 @@ public sealed class LlmLogListItem
     public int? ToolCallCount { get; set; }
     public string? FinishReason { get; set; }
     public bool? IsStreaming { get; set; }
+    public string? RequestPurpose { get; set; }
 }
 
 public sealed class LogsListData
@@ -340,6 +341,7 @@ public sealed class LlmLogDetail
     public string? FinishReason { get; set; }
     public bool? IsStreaming { get; set; }
     public string? Error { get; set; }
+    public string? RequestPurpose { get; set; }
 }
 
 public sealed class LogImageDto
@@ -686,7 +688,11 @@ public sealed class SessionsData
 // ── 配置写请求（网关配置面第二刀，可写）──
 // 字段用 nullable：缺字段/空 body 时为 null，处理器拒绝（避免默认 false 误关平台/模型/默认池）。
 public sealed class ToggleEnabledRequest { public bool? Enabled { get; set; } }
-public sealed class RotateApiKeyRequest { public string? ApiKey { get; set; } }
+public sealed class RotateApiKeyRequest
+{
+    public string? ApiKey { get; set; }
+    public string? TestScope { get; set; }
+}
 public sealed class BulkRotateApiKeysRequest
 {
     public string? ObjectType { get; set; }
@@ -1025,6 +1031,7 @@ public sealed class PlatformItem
 
     /// <summary>密钥可读性：missing（没配）/ ok（能解开）/ unreadable（密文在但当前密钥解不开，多半是换过 ApiKeyCrypto:Secret）。</summary>
     public string KeyStatus { get; set; } = "missing";
+    public string? RotationTestId { get; set; }
 }
 
 /// <summary>
@@ -1172,6 +1179,8 @@ public sealed class ModelItem
     /// <summary>这份价格能不能用来记账：有价且币种是美金。</summary>
     public bool PriceBillable { get; set; }
     public string? CreatedAt { get; set; } public string? UpdatedAt { get; set; }
+    public string? RotationTestId { get; set; }
+    public string? PocketGroupId { get; set; }
 }
 public sealed class CreateModelRequest
 {
@@ -1196,6 +1205,7 @@ public sealed class CreateModelRequest
     public decimal? PricePerCall { get; set; }
     public string? PriceCurrency { get; set; }
     public string? Remark { get; set; }
+    public string? PocketGroupId { get; set; }
 }
 
 /// <summary>
@@ -1228,6 +1238,8 @@ public sealed class UpdateModelRequest
     public bool? ClearMaxTokens { get; set; }
     /// <summary>保存后要把新价格同步过去的模型池 ID；不在表里的池保留它自己的覆盖价。</summary>
     public List<string>? SyncPoolIds { get; set; }
+    public string? PocketGroupId { get; set; }
+    public bool? ClearPocketGroup { get; set; }
 }
 
 /// <summary>一条模型被某个模型池引用的情况：继承档案价，还是用了自己的覆盖价。</summary>
@@ -1442,6 +1454,7 @@ public sealed class ModelOfferingItem
     public int ConsecutiveSuccesses { get; set; }
     public int? MaxConcurrency { get; set; }
     public int? RateLimitPerMinute { get; set; }
+    public long? AvgLatencyMs { get; set; }
     public string? Notes { get; set; }
 
     /// <summary>
@@ -1708,6 +1721,7 @@ public sealed class ExchangeItem
     public string? ClaimedAt { get; set; }
     public long Version { get; set; }
     public string? CreatedAt { get; set; } public string? UpdatedAt { get; set; }
+    public string? RotationTestId { get; set; }
 }
 public sealed class ExchangeModelItem
 {
@@ -1989,6 +2003,9 @@ public sealed class ServiceKeyItem
     public string? RotatesKeyId { get; set; }
     public string? RotatedByKeyId { get; set; }
     public string RotationState { get; set; } = "active";
+    public string? TeamName { get; set; }
+    public string AttentionState { get; set; } = Organization.ServiceKeyAttentionPolicy.StateOk;
+    public string? AttentionReason { get; set; }
 }
 
 public sealed class CreateTenantRequest

@@ -309,6 +309,7 @@ builder.Services.AddScoped<PrdAgent.Infrastructure.LlmGateway.ModelResolver>();
 builder.Services.AddScoped<PrdAgent.Core.LlmGateway.IModelResolver, CodeReviewUserKeyResolver>();
 
 // LLM Gateway 统一守门员（HOST 既有实现）
+builder.Services.AddSingleton<GatewayBarkAlertService>();
 builder.Services.AddScoped<PrdAgent.Infrastructure.LlmGateway.LlmGateway>();
 builder.Services.AddScoped<PrdAgent.Core.LlmGateway.ILlmGateway, TaskBudgetGateway>();
 builder.Services.AddScoped<DoubaoStreamAsrService>();

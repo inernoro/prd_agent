@@ -124,6 +124,57 @@ public sealed class GatewaySessionLifetimeTests
         accepted.ShouldBe(expected);
     }
 
+    [Fact]
+    public async Task ProbeSourceWithRetry_DistinguishesRevocationFromTransientUnavailabilityAndRecoversOnRetry()
+    {
+        var ticket = new BsonDocument(MapPreviewGrant.CheckField, "fixture");
+        var target = new Uri("https://preview.example.test/");
+        var evidence = new List<BsonDocument>();
+
+        // 1. 明确 401 吊销：立即返回 Rejected，绝不重试
+        var rejectHandler = new SourceHandler { Response = HttpStatusCode.Unauthorized };
+        using (var client = new HttpClient(rejectHandler))
+        {
+            var rejected = await MapSsoTicketStore.ProbeSourceWithRetryAsync(
+                ticket, target, default, row => { evidence.Add(row); return Task.CompletedTask; }, client);
+            rejected.ShouldBe(PreviewSourceCheckOutcome.Rejected);
+            rejectHandler.Calls.ShouldBe(1);
+        }
+
+        // 2. 瞬时 503 后恢复为 204：自动重试 1 次成功返回 Active，且两次尝试均落审计证据
+        evidence.Clear();
+        var calls = 0;
+        using (var recoveringClient = new HttpClient(new DelegatingStubHandler(_ =>
+        {
+            calls++;
+            return new HttpResponseMessage(calls == 1 ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.NoContent);
+        })))
+        {
+            var recovered = await MapSsoTicketStore.ProbeSourceWithRetryAsync(
+                ticket, target, default, row => { evidence.Add(row); return Task.CompletedTask; }, recoveringClient);
+            recovered.ShouldBe(PreviewSourceCheckOutcome.Active);
+            calls.ShouldBe(2);
+            evidence.Select(x => x["Attempt"].AsInt32).ShouldBe(new[] { 1, 2 });
+            evidence.Select(x => x["Outcome"].AsString).ShouldBe(new[] { "unexpected-response", "active" });
+        }
+
+        // 3. 持续 503（如源站滚动重启窗口）：严格 fail-closed 返回 Unavailable（不误判为 Active，也不混同为 Rejected 清会话）
+        var downHandler = new SourceHandler { Response = HttpStatusCode.ServiceUnavailable };
+        using (var downClient = new HttpClient(downHandler))
+        {
+            var unavailable = await MapSsoTicketStore.ProbeSourceWithRetryAsync(
+                ticket, target, default, _ => Task.CompletedTask, downClient);
+            unavailable.ShouldBe(PreviewSourceCheckOutcome.Unavailable);
+            downHandler.Calls.ShouldBe(2);
+        }
+    }
+
+    private sealed class DelegatingStubHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(responder(request));
+    }
+
     private static LlmGwUser BuildUser() => new()
     {
         Id = "user-1",

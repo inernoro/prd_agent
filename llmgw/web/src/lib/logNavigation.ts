@@ -1,5 +1,5 @@
 /** Finite, refresh-safe task context. Never carries arbitrary return URLs or request bodies. */
-export const LOG_FILTER_KEYS = ['model', 'status', 'provider', 'appCallerCode', 'transport', 'requestType', 'operation', 'sourceSystem', 'ingressProtocol', 'modelPolicy', 'releaseCommit', 'runId', 'requestId', 'sessionId', 'modelPoolId', 'serviceKeyId', 'clientCode', 'environment', 'platformId'] as const;
+export const LOG_FILTER_KEYS = ['model', 'status', 'provider', 'appCallerCode', 'transport', 'requestType', 'operation', 'sourceSystem', 'ingressProtocol', 'modelPolicy', 'releaseCommit', 'runId', 'requestId', 'sessionId', 'modelPoolId', 'serviceKeyId', 'clientCode', 'environment', 'platformId', 'purpose'] as const;
 const CONTEXT_KEYS = ['source', 'range', 'from', 'to', 'liveList', 'view', 'group', ...LOG_FILTER_KEYS, 'selectedLogId', 'traceReference', 'traceAnchor', 'tracePage'] as const;
 export type LogTaskContext = Partial<Record<typeof CONTEXT_KEYS[number], string>>;
 function clean(input: URLSearchParams): LogTaskContext {

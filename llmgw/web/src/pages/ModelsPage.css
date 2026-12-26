@@ -1,0 +1,68 @@
+/* 上游模型页（控制台 A3）局部排版补充：只用 theme.css 与 a3.css 语义令牌 */
+.a3-models-drop-val {
+  display: inline-block;
+  max-width: 148px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+
+.a3-menu button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.a3-menu button.is-picked {
+  background: var(--a3-sel);
+  color: var(--accent);
+}
+
+.a3-models-picklist {
+  max-height: 224px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--a3-line);
+  border-radius: var(--radius);
+  background: var(--bg-surface);
+}
+
+.a3-models-pickrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--a3-line-soft);
+  font-size: var(--fs-secondary);
+  cursor: pointer;
+}
+
+.a3-models-pickrow:last-child {
+  border-bottom: 0;
+}
+
+.a3-models-pickrow:hover {
+  background: var(--a3-hover);
+}
+
+.a3-models-pickrow.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.a3-models-inline-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.a3-models-checkline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-secondary);
+  color: var(--a3-t2);
+  cursor: pointer;
+}

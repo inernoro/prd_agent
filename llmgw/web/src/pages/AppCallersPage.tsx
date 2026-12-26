@@ -700,7 +700,8 @@ function formatGovernanceSummary(item: GatewayAppCaller) {
     item.monthlyBudgetUsd ? `预算 ${item.monthlyBudgetUsd} USD/月` : '预算未设置',
     item.rateLimitPerMinute ? `${item.rateLimitPerMinute} RPM` : '速率未设置',
   ];
-  return parts.join(' · ');
+  // 每段是一个不可拆的短语：窄列里只允许在「·」之间换行，不许把「速率未设置」拆成「速率未设 / 置」。
+  return parts.map((part, index) => <span key={part} style={{ whiteSpace: 'nowrap' }}>{index ? ' · ' : ''}{part}</span>);
 }
 
 

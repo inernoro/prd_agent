@@ -25,7 +25,7 @@ import {
   KeyRound, Rocket, Server, Shuffle, UsersRound,
 } from 'lucide-react';
 import './LearningCenterPage.css';
-import { HelpPopover, PageBody, PageHeader, PageShell, TutorialLink } from '@/components/PageShell';
+import { DetailsBlock, HelpPopover, PageBody, PageHeader, PageShell, TutorialLink } from '@/components/PageShell';
 import { useAuth } from '@/lib/auth';
 import { canAccessPage, canUseCapability, type ConsolePage } from '@/lib/access';
 import { GAP } from '@/lib/surface';
@@ -102,6 +102,33 @@ export function LearningCenterPage() {
             </div>
 
         </section>
+
+        <DetailsBlock title="三步配好不断流网关（三口袋防超限 + 扁平模型池 + Bark 手机告警）">
+          <div style={{ display: 'grid', gap: GAP.normal, fontSize: 'var(--fs-body)', color: 'var(--text-primary)' }}>
+            <div>
+              <strong>第一步：在「上游」给每个供应方放好最多 3 个额度口袋，设定财务自动充值时间</strong>
+              <p style={{ ...BODY_TEXT, margin: '4px 0 0' }}>
+                进入 <Link to="/platforms" style={{ color: 'var(--accent)' }}>上游（/platforms）</Link>，点击某家供应方行内的「配置三口袋防超限轮换」。
+                1 号主力口袋平时承接 100% 流量（保护 Prompt Cache 命中率与单卡对账）；仅当 1 号报余额不足时，网关在当次请求吐首字节前毫秒级切去 2 号超限口袋、3 号兜底口袋，业务调用方收到正常 200 零报错。
+                按财务充值班次选好「每日 10:00 与 18:00」等刷新时间，到点自动探测回血切回 1 号；若需要按部门独立结算，可新建多个隔离口袋组并在 <Link to="/models" style={{ color: 'var(--accent)' }}>自定义创建模型</Link> 时绑定。
+              </p>
+            </div>
+            <div>
+              <strong>第二步：在「公开模型」一键快速建池，勾选多家上游并拉动滑块</strong>
+              <p style={{ ...BODY_TEXT, margin: '4px 0 0' }}>
+                进入 <Link to="/logical-models" style={{ color: 'var(--accent)' }}>公开模型（/logical-models）</Link>，点右上角「新建模型 → 快速建池（一次多选模型）」，一次勾选多家上游的模型。
+                展开模型池即可一键切换「权重负载均衡 / 主备顺位容灾 / 均匀轮询 / 最低延迟优先」四种策略；在权重模式下把某家备用上游滑到 0，即成为「0% 池内宕机兜底位」——平时不花一分钱，遇主力上游全网 5xx 宕机时自动 100% 接管。
+              </p>
+            </div>
+            <div>
+              <strong>第三步：在「调用方」下拉一键绑池，并在「服务网关设置」开启手机 Bark 通知</strong>
+              <p style={{ ...BODY_TEXT, margin: '4px 0 0' }}>
+                进入 <Link to="/app-callers" style={{ color: 'var(--accent)' }}>调用方（/app-callers）</Link>，在列表行内直接下拉选择要对接的模型池，服务端即时生效，业务代码一行不用改。
+                最后前往 <Link to="/gateway-settings#bark-alerts" style={{ color: 'var(--accent)' }}>服务网关设置 · Bark 手机告警中心</Link> 填入手机 Bark Key：口袋切换发时效通知，池内全部不可用发忽略静音的强响铃告警。
+              </p>
+            </div>
+          </div>
+        </DetailsBlock>
 
         <section className="lg-learn-index">
           <div style={cardHeadStyle}>

@@ -670,24 +670,25 @@ for (const theme of ["light", "dark"])
       await page.locator(`nav a[href="/llmgw/${path}"]`).click();
     }
     await nav("platforms");
-    const providerEntry = page.getByRole("button", { name: "尚未接入模型", exact: false });
-    await providerEntry.click();
-    let pane = page.getByRole("complementary", { name: "清单详情" });
-    await pane.getByRole("button", { name: "连接配置", exact: true }).click();
+    const providerEntry = page.locator('[data-a3="provider-row"]').first();
+    await providerEntry.locator("td:first-child").click();
+    let pane = page.locator('[data-a3="provider-drawer"]');
+    await pane.getByRole("tab", { name: "连接", exact: true }).click();
     await reachable(
       pane.getByRole("button", { name: "编辑连接", exact: true }),
     );
-    await pane.getByRole("button", { name: "返回上游清单", exact: true }).click();
+    await pane.getByRole("button", { name: "关闭详情", exact: true }).click();
     await expect(providerEntry).toBeFocused();
     await nav("service-keys");
     await page
-      .getByRole("button", { name: "1 个调用用途", exact: true })
+      .locator('[data-a3="key-row"]')
       .first()
+      .locator("td:nth-child(2)")
       .click();
-    pane = page.getByRole("complementary", { name: "清单详情" });
-    await pane.getByRole("button", { name: "轮换与使用", exact: true }).click();
+    pane = page.locator('[data-a3="key-drawer"]');
+    await pane.getByRole("tab", { name: "轮换与使用", exact: true }).click();
     await pane.getByRole("button", { name: "撤销", exact: true }).click();
-    const revoke = page.getByRole("dialog");
+    const revoke = page.locator('[data-dialog="confirm"]');
     await reachable(revoke.getByRole("button", { name: "取消", exact: true }));
     await revoke.getByRole("button", { name: "取消", exact: true }).click();
     expect(fixture.writes.some((write) => write.method === "DELETE")).toBe(

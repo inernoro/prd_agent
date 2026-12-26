@@ -2111,6 +2111,90 @@ if (gatewayCollectionInfos.length === 0 && !gatewayDbDeclared) {
     { name: "ttl_llmgw_consumption_retry", expireAfterSeconds: 0 }
   )
   // end collection: llmgw_consumption_retries
+
+  // collection: llmgw_key_rotation_tests
+  // 上游密钥替换后自动测试任务（30 天 TTL + 租户查询与多实例租约领取）。启动期不建索引。
+  ensureCatalogIndex("llmgw_key_rotation_tests",
+    { "ExpiresAt": 1 },
+    { name: "ttl_llmgw_key_rotation_tests", expireAfterSeconds: 0 }
+  )
+  ensureCatalogIndex("llmgw_key_rotation_tests",
+    { "TenantId": 1, "TargetType": 1, "TargetId": 1, "StartedAt": -1 },
+    { name: "idx_llmgw_key_rotation_tests_target_started" }
+  )
+  ensureCatalogIndex("llmgw_key_rotation_tests",
+    { "Status": 1, "LeaseUntil": 1, "StartedAt": 1 },
+    { name: "idx_llmgw_key_rotation_tests_worker" }
+  )
+  // end collection: llmgw_key_rotation_tests
+
+  // collection: llmgw_upstream_call_evidence
+  // 第三方上游调用脱敏响应证据（30 天 TTL + correlationId / requestId 追溯查询）。
+  ensureCatalogIndex("llmgw_upstream_call_evidence",
+    { "ExpiresAt": 1 },
+    { name: "ttl_llmgw_upstream_call_evidence", expireAfterSeconds: 0 }
+  )
+  ensureCatalogIndex("llmgw_upstream_call_evidence",
+    { "TenantId": 1, "CorrelationId": 1, "CreatedAt": -1 },
+    { name: "idx_llmgw_upstream_evidence_tenant_corr" }
+  )
+  ensureCatalogIndex("llmgw_upstream_call_evidence",
+    { "TenantId": 1, "RequestId": 1, "CreatedAt": -1 },
+    { name: "idx_llmgw_upstream_evidence_tenant_req" }
+  )
+  // end collection: llmgw_upstream_call_evidence
+
+  // collection: llmgw_model_tests
+  // 型号测试与定时探测记录（30 天 TTL + 按型号查询最新 30 条历史）。
+  ensureCatalogIndex("llmgw_model_tests",
+    { "ExpiresAt": 1 },
+    { name: "ttl_llmgw_model_tests", expireAfterSeconds: 0 }
+  )
+  ensureCatalogIndex("llmgw_model_tests",
+    { "TenantId": 1, "ModelId": 1, "CreatedAt": -1 },
+    { name: "idx_llmgw_model_tests_tenant_model_created" }
+  )
+  // end collection: llmgw_model_tests
+
+  // collection: llmgw_key_loop_alerts
+  // 定时鉴权与型号探测连续失败告警记录。
+  ensureCatalogIndex("llmgw_key_loop_alerts",
+    { "TenantId": 1, "TargetType": 1, "TargetId": 1, "Status": 1, "CreatedAt": -1 },
+    { name: "idx_llmgw_key_loop_alerts_target_status" }
+  )
+  // end collection: llmgw_key_loop_alerts
+
+  // collection: llmgw_key_pocket_groups
+  // 上游多额度口袋组（1号主力 / 2号超限 / 3号兜底）按租户与平台查询，以及后台充值回血扫描。
+  ensureCatalogIndex("llmgw_key_pocket_groups",
+    { "TenantId": 1, "PlatformId": 1, "IsDefault": -1, "CreatedAt": 1 },
+    { name: "idx_llmgw_key_pocket_groups_tenant_platform" }
+  )
+  ensureCatalogIndex("llmgw_key_pocket_groups",
+    { "Enabled": 1, "Pockets.State": 1, "Pockets.NextRefillAt": 1 },
+    { name: "idx_llmgw_key_pocket_groups_refill_due" }
+  )
+  // end collection: llmgw_key_pocket_groups
+
+  // collection: llmgw_bark_deliveries
+  // Bark 手机推送第三方响应脱敏审计回执（30 天自动过期 + 按租户时间倒序查询）。
+  ensureCatalogIndex("llmgw_bark_deliveries",
+    { "StartedAt": 1 },
+    { name: "ttl_llmgw_bark_deliveries_30d", expireAfterSeconds: 2592000 }
+  )
+  ensureCatalogIndex("llmgw_bark_deliveries",
+    { "TenantId": 1, "StartedAt": -1 },
+    { name: "idx_llmgw_bark_deliveries_tenant_started" }
+  )
+  // end collection: llmgw_bark_deliveries
+
+  // collection: llmgw_bark_cooldowns
+  // Bark 同类事件防轰炸冷却去重键到期自动清理。
+  ensureCatalogIndex("llmgw_bark_cooldowns",
+    { "ExpiresAt": 1 },
+    { name: "ttl_llmgw_bark_cooldowns", expireAfterSeconds: 0 }
+  )
+  // end collection: llmgw_bark_cooldowns
 }
 
 

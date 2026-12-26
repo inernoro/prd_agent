@@ -24,7 +24,7 @@ test('动态增长预警展示历史依据且保留旧固定告警语义', async
     optimizeDeps: { noDiscovery: true, include: [] },
     plugins: [{ name: 'consumption-api-fixture', enforce: 'pre', load(id) {
       if (id.endsWith('/src/lib/api.ts')) return `
-        let rateReliefs = [], active = [];
+        let rateReliefs = [], rateReliefHistory = [], active = [];
         export async function getSpeechRate(account) {
           const matches=account==='alice'?[{username:'alice',key:'k',displayName:'甲'}]:[];
           return {success:true,data:{matches,active}};
@@ -41,16 +41,22 @@ test('动态增长预警展示历史依据且保留旧固定告警语义', async
         }
         export async function getConsumptionAlerts(alertId){
           return {success:true,data:{items:globalThis.__consumptionAlertsFixture,canManageSpeechRate:!globalThis.__reader && !globalThis.__consumptionAlertsFixture.length,canManageRateRelief:alertId==='actionable' && !globalThis.__reader,
-            rateReliefs:globalThis.__reader?rateReliefs.map(({scope,appCallerCode,expiresAt})=>({scope,appCallerCode,expiresAt})):rateReliefs}};
+            rateReliefs:globalThis.__reader?rateReliefs.map(({scope,appCallerCode,expiresAt})=>({scope,appCallerCode,expiresAt})):rateReliefs,
+            rateReliefHistory:globalThis.__reader?[]:rateReliefHistory}};
         }
-        export async function grantRateRelief(alertId,scope,reason){
-          if (alertId!=='actionable'||!reason.trim()) throw new Error();
-          rateReliefs=[{scope,id:'r1',appCallerCode:scope==='tenant'?null:'studio::chat',reason,expiresAt:new Date(Date.now()+900000).toISOString()}];
+        export async function grantRateRelief(alertId,scope,reason,durationMinutes=15){
+          if (alertId!=='actionable'||!reason.trim()||!(durationMinutes>=5&&durationMinutes<=1440)) throw new Error();
+          const now = Date.now();
+          const exp = new Date(now + durationMinutes * 60000).toISOString();
+          rateReliefs=[{scope,id:'r1',appCallerCode:scope==='tenant'?null:'studio::chat',durationMinutes,actorUsername:'admin',reason,expiresAt:exp}];
+          rateReliefHistory=[{id:'h-'+rateReliefHistory.length,reliefId:'r1',action:'rate_relief.start',scope,appCallerCode:scope==='tenant'?null:'studio::chat',durationMinutes,reason,actorUsername:'admin',createdAt:new Date(now).toISOString(),expiresAt:exp},...rateReliefHistory];
           return {success:true,data:rateReliefs[0]};
         }
         export async function restoreRateLimit(id){
           if(id!=='r1') throw new Error();
+          const prev = rateReliefs[0];
           rateReliefs=[];
+          rateReliefHistory=[{id:'h-'+rateReliefHistory.length,reliefId:id,action:'rate_relief.restore',scope:prev?.scope||'tenant',appCallerCode:prev?.appCallerCode||null,durationMinutes:prev?.durationMinutes||15,reason:'管理员从请求预警提前恢复限流',actorUsername:'admin',createdAt:new Date().toISOString(),expiresAt:prev?.expiresAt||null},...rateReliefHistory];
           return {success:true,data:{restored:true}};
         }
         export async function resolveConsumptionAlert(id, action){
@@ -101,9 +107,20 @@ test('动态增长预警展示历史依据且保留旧固定告警语义', async
     await click('提前恢复限流');
     assert.ok(button('放开此调用方'));
     await act(async () => document.querySelector('.lg-alert-target .lg-relief-controls button:last-child').click());
-    await click('确认放开当前租户 15 分钟');
+    // 验证可选放开时长（不再强制锁死 15 分钟）且保留放开记录
+    const durationSelect = document.querySelector('.lg-relief-form select[aria-label="放开时长"]');
+    assert.ok(durationSelect, '提供放开时长下拉选择器');
+    await act(async () => {
+      durationSelect.value = '120';
+      durationSelect.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    });
+    await click('确认放开当前租户 2 小时');
     assert.match(document.querySelector('.lg-relief-active').textContent, /全系统（当前租户）/);
+    assert.match(document.querySelector('.lg-relief-active').textContent, /2 小时/);
     assert.equal(button('放开全系统'), undefined);
+    await act(async () => document.querySelector('[data-testid="toggle-relief-history"]').click());
+    assert.match(document.querySelector('[data-testid="rate-relief-history"]').textContent, /放开 2 小时/);
+    assert.match(document.querySelector('[data-testid="rate-relief-history"]').textContent, /提前恢复/);
     // 没有告警也可提前处理大批量配音。模拟从 MAP 语音创作直达。
     globalThis.__consumptionAlertsFixture = [];
     await act(async () => root.render(React.createElement(ConsumptionAlertsPanel, { key:'speech', showSpeech:true, refreshToken:4 })));
